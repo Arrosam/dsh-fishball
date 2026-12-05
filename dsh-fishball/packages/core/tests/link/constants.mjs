@@ -61,6 +61,8 @@ export const TARGET = Object.freeze({
   anyLoopback: K1.HOSTS.loopbackNames[0],
   otherLoopback: K1.HOSTS.loopbackNames[1],
   remoteHost: 'b.example',
+  /** The refused rows' remote name, apart from the allowed row's so one network record serves both. */
+  refusedHost: 'c.example',
   ftpScheme: 'ftp:',
 })
 /** `<scheme>//<host>[:port]<mcp path>` for a host. */

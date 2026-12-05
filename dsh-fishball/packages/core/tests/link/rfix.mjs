@@ -19,7 +19,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { ANSWER, CODE, HARNESS, K1, LINK, LINK_BACKOFF, PRINCIPAL, RPC, STATE, TARGET, mcpUrl } from './constants.mjs'
 import { startFakeConnector } from './fake-connector.mjs'
-import { defer, mcpClient, openRawLink, untilState, untilTrue } from './link-driver.mjs'
+import { defer, mcpClient, openRawLink, sideBySide, untilState, untilTrue } from './link-driver.mjs'
 
 /** Fixture words of these rows (test data, not product values). */
 const RFIX = Object.freeze({
@@ -153,72 +153,61 @@ export function registerRfixLinkCases() {
   }
   const expectedArgs = (pages) => Array.from({ length: pages }, (_, i) => (i === 0 ? {} : { cursor: RFIX.cursor(i) }))
 
-  for (const pages of [  3]) {
-    caseTest('RFIX-F03-BVA-01', `${pages} page${pages === 1 ? '' : 's'}`, `a backlog of ${pages} page${pages === 1 ? '' : 's'} on connect → ${pages} poll${pages === 1 ? '' : 's'} following nextCursor; each page to onPoll in order`, async (t) => {
-      const f = await pagedConnector(t, chain(pages))
-      const raw = await connectedRaw(t, f)
-      await untilTrue(() => raw.polls.length >= pages)
-      await sleep(HARNESS.quietMs)
-      assert.deepEqual(pollArgs(f), expectedArgs(pages), 'inbox_poll arguments, in order')
-      assert.deepEqual(raw.polls.map((p) => p.nextCursor), expectedArgs(pages + 1).slice(1).map((a) => a.cursor), 'onPoll pages, in order')
-    })
+  /** A connected link to a paged connector, its drain run to `polls` polls and then a quiet window. */
+  async function drained(t, pageOf, polls, more) {
+    const f = await pagedConnector(t, pageOf, more)
+    const raw = await connectedRaw(t, f)
+    await untilTrue(() => f.callsOf(POLL).length >= polls)
+    await sleep(HARNESS.quietMs)
+    return { f, raw }
   }
-  caseTest('RFIX-F03-BVA-01', 'hint', 'an events hint on the open link drains too: from no cursor, following nextCursor', async (t) => {
-    let draining = false
-    const f = await pagedConnector(t, (cursor) => (draining ? chain(2)(cursor) : page(RFIX.end, false)))
-    const raw = await connectedRaw(t, f)
-    await untilTrue(() => raw.polls.length >= 1)
-    const from = f.callsOf(POLL).length
-    draining = true
-    f.hint()
-    assert.ok(await untilTrue(() => f.callsOf(POLL).length >= from + 2), 'the hint did not drain two pages: ' + JSON.stringify(pollArgs(f)))
-    await sleep(HARNESS.quietMs)
-    assert.deepEqual(pollArgs(f).slice(from), expectedArgs(2))
-  })
+  const resync = () => ({ resync: { reason: K1.RESYNC_REASON.staleCursor, headSequence: 0 } })
+  /**
+   * The drain on connect, one row per BVA value and DT rule, each its own fake side by side:
+   * `pageOf` answers inbox_poll, `polls` are the arguments expected in order. BVA-01: a 3-page
+   * backlog follows nextCursor (each page to onPoll in order); DT-01 rule 1: one resync restarts
+   * once from no cursor; rule 2: resync on every page restarts only once (no loop); rule 3:
+   * hasMore with no nextCursor ends; rule 4: nextCursor equal to the cursor just sent ends.
+   */
+  const DRAINS = [
+    { label: 'BVA-01 3 pages', pageOf: chain(3), polls: expectedArgs(3), check: (raw) => assert.deepEqual(raw.polls.map((p) => p.nextCursor), expectedArgs(4).slice(1).map((a) => a.cursor), 'onPoll pages, in order') },
+    { label: 'DT-01 rule 1 (resync once)', pageOf: (cursor, n) => (n === 1 ? resync() : chain(2)(cursor)), polls: [{}, ...expectedArgs(2)], check: (raw) => assert.equal(raw.link.status().state, STATE.connected) },
+    { label: 'DT-01 rule 2 (resync every time)', pageOf: resync, polls: [{}, {}] },
+    { label: 'DT-01 rule 3 (no nextCursor)', pageOf: () => page(undefined, true), polls: [{}] },
+    { label: 'DT-01 rule 4 (same cursor)', pageOf: () => page(RFIX.cursor(1), true), polls: [{}, { cursor: RFIX.cursor(1) }] },
+  ]
+  caseTest('RFIX-F03-BVA-01', '3 pages, hint / RFIX-F03-DT-01 rules 1–5', 'the mailbox drain on connect and on an events hint follows nextCursor page by page; it restarts once on resync and ends on a missing or repeated cursor (no loop) or a failed page (the link stays connected, the next hint polls from no cursor)', (t) => sideBySide([
+    ...DRAINS.map((row) => ({ label: row.label, run: async () => {
+      const { f, raw } = await drained(t, row.pageOf, row.polls.length)
+      assert.deepEqual(pollArgs(f), row.polls, 'inbox_poll arguments, in order')
+      row.check?.(raw)
+    } })),
+    { label: 'BVA-01 hint (an events hint on the open link drains too: from no cursor, following nextCursor)', run: async () => {
+      let draining = false
+      const f = await pagedConnector(t, (cursor) => (draining ? chain(2)(cursor) : page(RFIX.end, false)))
+      const raw = await connectedRaw(t, f)
+      await untilTrue(() => raw.polls.length >= 1)
+      const from = f.callsOf(POLL).length
+      draining = true
+      f.hint()
+      assert.ok(await untilTrue(() => f.callsOf(POLL).length >= from + 2), 'the hint did not drain two pages: ' + JSON.stringify(pollArgs(f)))
+      await sleep(HARNESS.quietMs)
+      assert.deepEqual(pollArgs(f).slice(from), expectedArgs(2))
+    } },
+    { label: 'DT-01 rule 5 (page 2 fails with HTTP 500)', run: async () => {
+      const { f, raw } = await drained(t, chain(3), 1, () => ({
+        onRpc: (m) => (m.method === RPC.toolsCall && m.params?.name === POLL && m.params?.arguments?.cursor === RFIX.cursor(1) ? { status: RFIX.serverError, body: {} } : undefined),
+      }))
+      assert.deepEqual(pollArgs(f), [{}], 'tools/call inbox_poll reaching the tool (the failed one is answered before it)')
+      assert.equal(raw.link.status().state, STATE.connected, 'a failed page took the link down')
+      f.hint()
+      assert.ok(await untilTrue(() => f.callsOf(POLL).length >= 2), 'the hint after a failed page did not poll')
+      assert.deepEqual(pollArgs(f)[1], {})
+    } },
+  ], (row) => row.run()))
 
-  caseTest('RFIX-F03-DT-01', 'rule 1 (resync once)', 'the first page answers resync → the drain restarts once from no cursor, then follows the pages', async (t) => {
-    const f = await pagedConnector(t, (cursor, n) => (n === 1 ? { resync: { reason: K1.RESYNC_REASON.staleCursor, headSequence: 0 } } : chain(2)(cursor)))
-    const raw = await connectedRaw(t, f)
-    await untilTrue(() => f.callsOf(POLL).length >= 3)
-    await sleep(HARNESS.quietMs)
-    assert.deepEqual(pollArgs(f), [{}, ...expectedArgs(2)])
-    assert.equal(raw.link.status().state, STATE.connected)
-  })
-  caseTest('RFIX-F03-DT-01', 'rule 2 (resync every time)', 'every page answers resync → one restart only: two polls, then the drain ends (no loop)', async (t) => {
-    const f = await pagedConnector(t, () => ({ resync: { reason: K1.RESYNC_REASON.staleCursor, headSequence: 0 } }))
-    await connectedRaw(t, f)
-    await untilTrue(() => f.callsOf(POLL).length >= 2)
-    await sleep(HARNESS.quietMs)
-    assert.deepEqual(pollArgs(f), [{}, {}])
-  })
-  caseTest('RFIX-F03-DT-01', 'rule 3 (no nextCursor)', 'hasMore true but no nextCursor → the drain ends after that page', async (t) => {
-    const f = await pagedConnector(t, () => page(undefined, true))
-    await connectedRaw(t, f)
-    await untilTrue(() => f.callsOf(POLL).length >= 1)
-    await sleep(HARNESS.quietMs)
-    assert.deepEqual(pollArgs(f), [{}])
-  })
-  caseTest('RFIX-F03-DT-01', 'rule 4 (same cursor)', 'hasMore true and nextCursor equal to the cursor just sent → the drain ends (no loop)', async (t) => {
-    const f = await pagedConnector(t, () => page(RFIX.cursor(1), true))
-    await connectedRaw(t, f)
-    await untilTrue(() => f.callsOf(POLL).length >= 2)
-    await sleep(HARNESS.quietMs)
-    assert.deepEqual(pollArgs(f), [{}, { cursor: RFIX.cursor(1) }])
-  })
-  caseTest('RFIX-F03-DT-01', 'rule 5 (failed page)', 'page 2 fails (HTTP 500) → the drain ends there; the link stays connected; the next hint polls again from no cursor', async (t) => {
-    const f = await pagedConnector(t, chain(3), () => ({
-      onRpc: (m) => (m.method === RPC.toolsCall && m.params?.name === POLL && m.params?.arguments?.cursor === RFIX.cursor(1) ? { status: RFIX.serverError, body: {} } : undefined),
-    }))
-    const raw = await connectedRaw(t, f)
-    await sleep(HARNESS.quietMs)
-    assert.deepEqual(pollArgs(f), [{}], 'tools/call inbox_poll reaching the tool (the failed one is answered before it)')
-    assert.equal(raw.link.status().state, STATE.connected, 'a failed page took the link down')
-    f.hint()
-    assert.ok(await untilTrue(() => f.callsOf(POLL).length >= 2), 'the hint after a failed page did not poll')
-    assert.deepEqual(pollArgs(f)[1], {})
-  })
-
-  caseTest('RFIX-F03-ST-01', 'single flight', 'three hints while the connect drain is held → never two polls at once; exactly one more drain (from no cursor) after it', async (t) => {
+  /** Single flight: three hints while the connect drain is held → never two polls at once, exactly one more drain after it. */
+  async function singleFlight(t) {
     const hold = holdOnce()
     let inFlight = 0
     let most = 0
@@ -239,25 +228,27 @@ export function registerRfixLinkCases() {
     await sleep(HARNESS.quietMs)
     assert.equal(most, 1, 'polls in flight at once')
     assert.deepEqual(pollArgs(f), [{}, {}], 'one drain on connect and exactly one after the hints')
-  })
-  for (const how of ['reconnect', 'stop']) {
-    caseTest('RFIX-F03-ST-01', `overtaken (${how})`, `a drain overtaken by ${how}() while its page 2 is in flight emits nothing more`, async (t) => {
-      const hold = holdOnce()
-      const f = await pagedConnector(t, async (cursor) => {
-        if (cursor === undefined) return page(RFIX.cursor(1), true)
-        return (await hold.wait()) ? page(RFIX.overtaken, false) : page(RFIX.end, false)
-      })
-      const raw = await rawLink(t, f)
-      raw.link.start()
-      await hold.reached
-      if (how === 'reconnect') raw.link.reconnect(); else await raw.link.stop()
-      hold.open()
-      await sleep(HARNESS.quietMs)
-      if (how === 'reconnect') await untilState(raw.link, STATE.connected)
-      await sleep(HARNESS.quietMs)
-      assert.deepEqual(raw.polls.filter((p) => p.nextCursor === RFIX.overtaken), [], 'the overtaken page reached onPoll')
-    })
   }
+  /** A drain overtaken by `how` (reconnect() or stop()) while its page 2 is in flight emits nothing more. */
+  async function overtaken(t, how) {
+    const hold = holdOnce()
+    const f = await pagedConnector(t, async (cursor) => {
+      if (cursor === undefined) return page(RFIX.cursor(1), true)
+      return (await hold.wait()) ? page(RFIX.overtaken, false) : page(RFIX.end, false)
+    })
+    const raw = await rawLink(t, f)
+    raw.link.start()
+    await hold.reached
+    if (how === 'reconnect') raw.link.reconnect(); else await raw.link.stop()
+    hold.open()
+    if (how === 'reconnect') await untilState(raw.link, STATE.connected)
+    await sleep(HARNESS.quietMs)
+    assert.deepEqual(raw.polls.filter((p) => p.nextCursor === RFIX.overtaken), [], 'the overtaken page reached onPoll')
+  }
+  caseTest('RFIX-F03-ST-01', 'single flight, overtaken (reconnect), overtaken (stop)', 'three hints while the connect drain is held → never two polls at once and exactly one more drain (from no cursor); a drain overtaken by reconnect() or stop() while its page 2 is in flight emits nothing more', (t) => sideBySide([
+    { label: 'single flight', run: () => singleFlight(t) },
+    ...['reconnect', 'stop'].map((how) => ({ label: `overtaken (${how})`, run: () => overtaken(t, how) })),
+  ], (row) => row.run()))
 
   // ================================================================ F04: runtime authentication refusal
   /** Breaks the connected link's authority for real: every access token dies and the secret is refused. */
