@@ -119,23 +119,13 @@ export const HOST = Object.freeze({
   pluginManager: 'pluginManager',
   loader: 'loader',
   changed: 'plugin-manager/changed',
-  settingsUpdated: 'settings/document-updated',
-  /** PluginChange.reason and a settings namespace/revision (event arguments, fixture values). */
+  /** PluginChange.reason (an event argument, fixture value). */
   changeReason: 'bundle',
-  settingsNamespace: 'fishball-core',
-  settingsRevision: 2,
-  /** cordis FiberState (a const enum, so not importable): LOADING, ACTIVE and FAILED (lib/types/fiber.d.ts, both SDKs). */
-  fiberLoading: 1,
+  /** cordis FiberState (a const enum, so not importable): ACTIVE and FAILED (lib/types/fiber.d.ts, both SDKs). */
   fiberActive: 2,
   fiberFailed: 3,
-  /** dsh-plugin-manager ManagementError codes used as fixtures. */
+  /** A dsh-plugin-manager ManagementError code used as a fixture. */
   incompatible: 'incompatible-version',
-  operationError: 'operation-error',
-  /** Selected but its package cannot be resolved or read (DSH's boot skips it: loadProfileDirectory skippedBundles). */
-  notBundle: 'not-bundle',
-  /** Cordis logger message type of `warn` (captured through the logger exporter). */
-  warn: 'warn',
-  allLevels: 3,
 })
 
 /** Bundles that are never reported (Q-G1, HOST-DT-03 rule 10, R-FB-07 withdrawn) and an ordinary other bundle. */

@@ -78,7 +78,7 @@ function fiber(state, settled = Promise.resolve()) {
  * Marks an entry with no fiber. An explicit marker, because an `undefined` state would take the
  * parameter default (ACTIVE) and build a loaded fiber instead.
  */
-export const NO_FIBER = Symbol('no fiber')
+const NO_FIBER = Symbol('no fiber')
 /**
  * One settled loader entry. `state: NO_FIBER` → no fiber: a disabled entry has none, and a live
  * entry whose import failed has none either (the loader catches the import error). `_initTask` is
@@ -88,36 +88,6 @@ export const NO_FIBER = Symbol('no fiber')
 export const entry = (id, { disabled = false, state = HOST.fiberActive } = {}) =>
   // `fiber` is a class field of the real Entry too: an own property, undefined when there is none.
   ({ id, disabled, _initTask: undefined, fiber: state === NO_FIBER ? undefined : fiber(state) })
-
-/** A deferred: `{promise, resolve}`. */
-function deferred() {
-  let resolve
-  const promise = new Promise((r) => { resolve = r })
-  return { promise, resolve }
-}
-/** A live entry whose fiber is still LOADING; `end(state)` settles it in that state. */
-export function loadingEntry(id) {
-  const gate = deferred()
-  const e = { id, disabled: false, fiber: fiber(HOST.fiberLoading, gate.promise) }
-  return { entry: e, end(state) { e.fiber.state = state; gate.resolve() } }
-}
-/**
- * A live entry whose import is still running (`_initTask` pending, no fiber yet); `end(state)`
- * ends it: with a fiber in `state`, or with no fiber when `state` is NO_FIBER (import failed),
- * and `_initTask` cleared, before the task resolves.
- */
-export function initializingEntry(id) {
-  const gate = deferred()
-  const e = { id, disabled: false, _initTask: gate.promise, fiber: undefined }
-  return {
-    entry: e,
-    end(state) {
-      if (state !== NO_FIBER) e.fiber = fiber(state)
-      e._initTask = undefined
-      gate.resolve()
-    },
-  }
-}
 
 /** One BundleInfo (types.d.ts) with the fields the status may read; the rest are filled as DSH fills them. */
 export function bundle(name, { enabled = true, installed = true, error, rows = [] } = {}) {
