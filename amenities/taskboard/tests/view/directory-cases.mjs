@@ -12,9 +12,11 @@ import assert from 'node:assert/strict'
 import { until } from 'fishball-test-helpers/wait'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { contains, findAll, textOf } from 'fishball-test-helpers/react-shim'
-import { DIR, FIXTURE, HOME } from './constants.mjs'
-import { DEFAULT_PROJECT, board, boardTab, layoutRoot, project, task } from './page.mjs'
+import { DIR, FIXTURE, HOME, Q, TIP } from './constants.mjs'
+import { DEFAULT_PROJECT, board, boardTab, layoutRoot, project, quoteSpy, task, throwingQuoteSpy } from './page.mjs'
 import { crumbs, current } from './project-cases.mjs'
+import { clickBubbling } from './approve-cases.mjs'
+import { assertTip, assertTipLifetime } from './quote-tip-cases.mjs'
 
 const H = DIR.hook
 const A = DIR.action
@@ -38,8 +40,8 @@ const TASKS = () => [
   task(3, { project: G }), task(4, { project: K }), task(5),
 ]
 const frame = () => ({ ...board(TASKS(), PROJECTS), procedures: [LIBRARY] })
-async function at(c, open) {
-  const tab = await boardTab(c, { open })
+async function at(c, open, quotes = quoteSpy()) {
+  const tab = await boardTab(c, { open, quotes })
   await tab.deliver(frame())
   return tab
 }
@@ -80,6 +82,23 @@ function assertChildBar(tab, name, why) {
   const header = findAll(tab.tree(), (x) => x !== n && contains(x, n) && contains(x, b)).at(-1)
   assert.ok(header, why + ': Back and the nav share the title bar')
 }
+
+// ------------------------------------------------------------------------------- PQ: the current Project's quote (feature 2)
+/** Test data: a pointer click's event members (the tip anchors at its point). */
+const POINTER = Object.freeze({ detail: 1, clientX: 120, clientY: 30 })
+/** Every quote control inside the directory nav. */
+const navQuotes = (tab) => tab.byAttr(DIR.quote, undefined, nav(tab))
+/** The composer's quote of Project `p`: the JSON {id, title} and a summary with no label. */
+const quoteOfProject = (p) => { const text = JSON.stringify({ id: p.id, title: p.name }); return { text, summary: { title: p.name, detail: p.id, body: text } } }
+/** The quote control of the current level: a native button in the current h2, reading and titled for Project `p`. */
+function projectQuote(tab, p) {
+  const [button, more] = findAll(heading(tab) ? [heading(tab)] : [], (n) => n.props?.[DIR.quote] !== undefined)
+  assert.ok(button && !more, 'one quote control in the current h2')
+  assert.deepEqual([button.tag, button.props[DIR.quote], norm(textOf(button)), button.props.title], ['button', p.id, p.name, DIR.copy.quoteTitle(p.name)], 'the current level\'s quote button')
+  return button
+}
+/** Board lines of either role (the refusal is the alert line). */
+const lines = (tab) => [...tab.lines(Q.role.status), ...tab.lines(Q.role.alert)].map(norm)
 
 export function registerDirectoryCases() {
   // ================================================================ title bars (EP)
@@ -191,6 +210,60 @@ export function registerDirectoryCases() {
     await offsetIs(tab, 0, 'Settings opens at the top')
     await pressBack(tab)
     await offsetIs(tab, 180, 'Settings\' Back restores Home')
+  })
+
+  // ================================================================ PQ: the directory bar quotes the current Project (feature 2)
+  for (const [label, p] of [['Default Project', DEFAULT_PROJECT], ['a root', R], ['a nested Project', C]]) {
+    caseTest('TBD-UC-01', label, label + ': the current level holds a native button [data-fishball-quote=' + p.id + '] "' + p.name + '" titled "' + DIR.copy.quoteTitle(p.name) + '"; a click inserts one quote (JSON {id, title}; summary {title, detail: id, body}, no label) and shows the "Quoted" tip; no request, no line, no move', async (c) => {
+      const tab = await at(c, p.id)
+      const before = [current(tab), crumbs(tab), tab.fetches().length]
+      await clickBubbling(tab, projectQuote(tab, p), POINTER)
+      assert.deepEqual(tab.quotes.calls, [quoteOfProject(p)], 'the Project\'s quote')
+      assertTip(tab)
+      assert.deepEqual(lines(tab).filter((l) => l === norm(Q.copy.quoteRefused)), [], 'no refusal line')
+      assert.deepEqual([current(tab), crumbs(tab), tab.fetches().length], before, 'the same screen, no request')
+    })
+  }
+  caseTest('TBD-ST-06', 'Project quote tip', 'the Project quote\'s tip lives as a task quote\'s: still there at ' + TIP.presentMs + ' ms, gone by ' + TIP.goneMs + ' ms', async (c) => {
+    const tab = await at(c, R.id)
+    const started = Date.now()
+    await clickBubbling(tab, projectQuote(tab, R), POINTER)
+    await assertTipLifetime(tab, started)
+  })
+  for (const [label, quotes] of [['insert false', () => quoteSpy(false)], ['insert throws', throwingQuoteSpy]]) {
+    caseTest('TBD-DT-03', label, label + ': a Project quote shows the alert line "' + Q.copy.quoteRefused + '" and no tip; the screen unchanged', async (c) => {
+      const spy = quotes()
+      const tab = await at(c, R.id, spy)
+      const before = [current(tab), crumbs(tab), tab.fetches().length]
+      await clickBubbling(tab, projectQuote(tab, R), POINTER)
+      assert.equal(spy.calls.length, 1, 'insertQuote was asked once')
+      assert.ok(tab.lines(Q.role.alert).map(norm).includes(norm(Q.copy.quoteRefused)), 'the alert line: ' + show(lines(tab)))
+      assert.deepEqual(tab.byAttr(TIP.hook), [], 'no tip')
+      assert.deepEqual([current(tab), crumbs(tab), tab.fetches().length], before, 'the same screen, no request')
+    })
+  }
+  caseTest('TBD-EP-03', 'ancestors', 'at 5 levels only the current level quotes: the Home fish, the parent and the folded levels (the "…" list open) carry no quote, and pressing a crumb moves without quoting', async (c) => {
+    const tab = await at(c, K.id)
+    assert.deepEqual(navQuotes(tab).map((n) => n.props[DIR.quote]), [K.id], 'closed list')
+    await tab.press(tab.action(A.ancestors)[0], '…')
+    assert.deepEqual(navQuotes(tab).map((n) => n.props[DIR.quote]), [K.id], 'the "…" list open')
+    await tab.press(tab.byAttr(H.crumb, R.id)[0], R.name)
+    await tab.press(tab.byAttr(H.crumb, DIR.crumb.home)[0], 'Home')
+    assert.deepEqual([tab.quotes.calls, nav(tab).length], [[], 0], 'crumbs moved to Root one, then Home, and quoted nothing')
+  })
+  caseTest('TBD-EP-03', 'child screens', 'the procedure library, the editor, a task\'s flow and Settings: no quote in the directory', async (c) => {
+    const tab = await at(c, C.id)
+    const none = (why) => assert.deepEqual([nav(tab).length, navQuotes(tab).length], [1, 0], why + ': the directory with no quote')
+    await tab.press(tab.action(A.procedures)[0], 'Procedures')
+    none('the library')
+    await tab.press(tab.byAttr(H.procedure, LIBRARY.id)[0], 'the procedure')
+    none('the editor')
+    await tab.press(tab.byAttr(H.crumb, C.id)[0], C.name)
+    await tab.press(findAll(tab.byAttr(H.procedure, FIXTURE.id(FLOW_TASK)), (n) => n.props?.['data-fishball-action'] === A.taskProcedure)[0], 'the task\'s Procedure link')
+    none('the task flow')
+    await tab.press(homeCrumb(tab), 'Home')
+    await tab.press(tab.action(A.settings)[0], 'gear')
+    none('Settings')
   })
 }
 

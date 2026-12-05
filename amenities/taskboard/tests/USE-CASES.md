@@ -65,6 +65,15 @@ Withdrawn with PW: TBW-V3-03 (a board-only stop did not re-wake edited work: the
 | TBD-ST-05 | view | ST | forward moves open at the top; Back and crumb jumps restore the place's offset |
 | TBV-UC-01, ST-01, BVA-01, DT-01, EP-03; TBQ-EP-16 | view | — | (updated) the gear is on Home only; Settings' back is "Back" and starts the title bar before the directory (rendered) |
 
+## PQ: the directory bar quotes the current Project (new; the owner's requirements of 2026-12-06, relayed by the lead, feature 2)
+
+| ids | file | technique | what |
+|---|---|---|---|
+| TBD-UC-01 | view (view/directory-cases.mjs) | EP, UC | Default / root / nested Project: the current h2 holds a native button [data-fishball-quote=<id>] with the name and title "Quote <name> in Fishball chat"; a click → one insertQuote(JSON {id, title}, {title, detail, body}) with no label, the "Quoted" tip, no request, no line, no move |
+| TBD-ST-06 | view | ST | the Project quote's tip lives like a task quote's (TBQT-BVA-01's bounds, shared helper) |
+| TBD-DT-03 | view | DT | insertQuote false / throws → the alert line "Can't add a quote to this composer right now.", no tip, nothing changes |
+| TBD-EP-03 | view | EP | 5 levels: only the current level quotes (closed and open "…" list); crumbs move and never quote; the library, editor, task flow and Settings directories have no quote |
+
 ## TIP: the quote tip (new; the owner, 2026-12-05)
 
 | ids | file | technique | what |

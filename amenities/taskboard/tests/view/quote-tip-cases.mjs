@@ -58,11 +58,20 @@ function plainSpot(tab, row) {
   return findAll([row], (n) => n !== row && !(n.children ?? []).some((ch) => typeof ch !== 'string') && !inButton(n))[0]
 }
 /** One tip with the expected text and role status; answers it. */
-function assertTip(tab, lang = 'en') {
+export function assertTip(tab, lang = 'en') {
   const [tip, more] = tips(tab)
   assert.ok(tip && !more, 'one tip: ' + show(tipTexts(tab)))
   assert.deepEqual([norm(textOf(tip)), tip.props.role], [TIP.text[lang], TIP.role], show(tip.props))
   return tip
+}
+/** The tip's life from `at` (the activation's time): one "Quoted" tip still there at TIP.presentMs, none by TIP.goneMs. */
+export async function assertTipLifetime(tab, at) {
+  await sleep(Math.max(0, at + TIP.presentMs - Date.now()))
+  await tab.settle()
+  assertTip(tab)
+  await sleep(Math.max(0, at + TIP.goneMs - Date.now()))
+  await tab.settle()
+  assert.deepEqual(tipTexts(tab), [], 'gone by ' + TIP.goneMs + ' ms')
 }
 /** The tip's anchor (its style left / top) is the point in the root's content coordinates, within TIP.slackPx. */
 function assertAnchor(tip, x, [yLow, yHigh], why) {
@@ -92,12 +101,7 @@ export function registerQuoteTipCases() {
     await activate(tab, quoteOf(tab, 1), 'pointer')
     assert.deepEqual(tab.quotes.calls, [quoteOfTask(1, FIXTURE.title(1))], 'the same quote as before')
     assertTip(tab)
-    await sleep(Math.max(0, at + TIP.presentMs - Date.now()))
-    await tab.settle()
-    assertTip(tab)
-    await sleep(Math.max(0, at + TIP.goneMs - Date.now()))
-    await tab.settle()
-    assert.deepEqual(tipTexts(tab), [], 'gone by ' + TIP.goneMs + ' ms')
+    await assertTipLifetime(tab, at)
     assert.ok(!tab.lines(Q.role.status).some((l) => norm(l).startsWith(norm(Q.copy.quoted('')))), 'no outcome line')
   })
   caseTest('TBQT-EP-01', 'activations', 'each activation inserts the quote once and shows the tip anchored at its point: a pointer click on the quote and a plain click on the card at the pointer, a keyboard activation at the control\'s centre (x) and top edge to centre (y), a Home row\'s title at the pointer (root coordinates: the point minus the root\'s origin plus its scroll offset)', async (c) => {

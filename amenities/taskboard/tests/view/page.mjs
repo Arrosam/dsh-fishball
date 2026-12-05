@@ -106,6 +106,12 @@ export function quoteSpy(answer = true) {
   spy.actions = Object.freeze({ insertQuote(text, summary) { spy.calls.push(summary === undefined ? { text } : { text, summary: structuredClone(summary) }); return spy.answer } })
   return spy
 }
+/** TIP: an insertQuote that records the call, then throws (test data): a refusal like false. */
+export function throwingQuoteSpy() {
+  const spy = quoteSpy()
+  spy.actions = Object.freeze({ insertQuote(text, summary) { spy.calls.push({ text, summary }); throw new Error('fbtest composer refused') } })
+  return spy
+}
 
 /**
  * The tab mounted on a scripted page with the page-stream stand-in, in the manager's session (or

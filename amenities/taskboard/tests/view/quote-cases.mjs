@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { textOf } from 'fishball-test-helpers/react-shim'
 import { FIXTURE, Q, TIP } from './constants.mjs'
-import { board, quoteSpy, task } from './page.mjs'
+import { board, quoteSpy, task, throwingQuoteSpy } from './page.mjs'
 import { H, P, id, norm, onBoard, openCompleted, own, quoteOf, show, summary } from './board-readers.mjs'
 
 export function registerQuoteCases() {
@@ -49,9 +49,7 @@ export function registerQuoteCases() {
     await tab.press(quoteOf(tab, 1), 'quote')
     assert.equal(tab.quotes.calls[0]?.summary?.label, Q.copy.taskLabel.zh, show(tab.quotes.calls))
   })
-  /** TIP: an insertQuote that throws (test data), a refusal like false. */
-  const throwingSpy = () => { const spy = quoteSpy(); spy.actions = Object.freeze({ insertQuote(text, summary) { spy.calls.push({ text, summary }); throw new Error('fbtest composer refused') } }); return spy }
-  for (const [label, quotes] of [['insert false', quoteSpy(false)], ['insert throws', throwingSpy()], ['no inputActions', null]]) {
+  for (const [label, quotes] of [['insert false', quoteSpy(false)], ['insert throws', throwingQuoteSpy()], ['no inputActions', null]]) {
     caseTest('TBQ-ST-03', label, '(updated, TIP) ' + label + ': "' + Q.copy.quoteRefused + '" (status or alert) and no "Quoted" tip; no request, the board unchanged', async (c) => {
       const tab = await onBoard(c, [P(1, 'todo'), P(2, 'blocked')], { quotes })
       const rows = () => show(tab.byAttr(H.task).map((r) => [r.props[H.task], r.props[H.status]]))

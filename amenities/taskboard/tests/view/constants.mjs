@@ -328,8 +328,14 @@ export const DIR = Object.freeze({
   }),
   crumb: Object.freeze({ home: 'home', procedures: 'procedures' }),
   action: Object.freeze({ back: 'back', ancestors: 'ancestors', procedures: 'procedures', proceduresTile: 'procedures-tile', deleteProject: 'delete-project', settings: 'settings', taskProcedure: 'task-procedure' }),
-  copy: Object.freeze({ title: 'Task board', back: 'Back', home: 'Home' }),
+  copy: Object.freeze({ title: 'Task board', back: 'Back', home: 'Home', quoteTitle: (name) => 'Quote ' + name + ' in Fishball chat' }),
   page: 'page',
+  /**
+   * PQ: the directory bar quotes the current Project (the owner's requirement of 2026-12-06, relayed by the lead, feature
+   * 2): a native button [data-fishball-quote=<project id>] in the current h2, its text the name, its title quoteTitle;
+   * the quote is insertQuote(JSON {id, title}, {title, detail: id, body}) with no label (a task's carries 'Task').
+   */
+  quote: 'data-fishball-quote',
   /** More than this many levels, Home and the current included, fold the middle ones. */
   foldAbove: 3,
   key: Object.freeze({ escape: 'Escape' }),

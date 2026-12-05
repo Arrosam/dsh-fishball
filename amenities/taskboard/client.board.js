@@ -79,7 +79,7 @@ window.__ModuleLoader__.load({
         })
         const { screen, here, visit, go, trailTo } = places
         const clock = React.useMemo(() => clockOf(board, language), [board.timeZone, board.now, language])
-        const { quote, tip } = useQuote({ t, write, inputActions, rootRef: places.scrollport.rootRef })
+        const { quote, quoteProject, tip } = useQuote({ t, write, inputActions, rootRef: places.scrollport.rootRef })
         const deletion = useProjectDelete({ t, write, forest, places, titleId: id + '-delete' })
         const lines = [lost ? { text: closed ? t('closed') : t('lost') } : null, write.outcome ? { text: write.outcome.text, error: write.outcome.error } : null]
         // Each screen is keyed by its name, so switching remounts its frame and its heading takes the focus.
@@ -154,6 +154,8 @@ window.__ModuleLoader__.load({
         // delete). The board's settings stay on Home's bar, so a narrow bar keeps room for the directory.
         return framed(h(Screen, {
           ...frame, title: project.name, trail: trailTo(project.parent_project_id ?? BOARD.home),
+          // The directory's current level quotes this Project, as a card's title quotes its task.
+          quote: { id: project.id, onClick: (event) => quoteProject(project, event) },
           back: { label: t('back'), onClick: () => visit({ at: project.parent_project_id ?? BOARD.home, back: true }) },
           band: h(Summary, { view, counts: project.subtree, direct }),
           corner: h(Corner, null,

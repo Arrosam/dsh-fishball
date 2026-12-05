@@ -50,8 +50,8 @@ window.__ModuleLoader__.load({
           task.wake?.delivery ? h('span', { [HOOK.delivery]: task.wake.delivery }, t('deliveryUnconfirmed')) : null)
       }
 
-      /** The quote a card puts in Fishball's composer: one JSON object, the full id and the title as shown. */
-      const quoteTextOf = (task) => JSON.stringify({ id: task.id, title: task.title })
+      /** The quote the board puts in Fishball's composer: one JSON object, the full id and the title as shown. */
+      const quoteTextOf = ({ id, title }) => JSON.stringify({ id, title })
       /**
        * Whether a click on a card's plain parts quotes it: not when it landed on one of the card's own
        * controls (they act for themselves) and not when it ends a text selection.
@@ -89,10 +89,11 @@ window.__ModuleLoader__.load({
         return { x: x - box.left + root.scrollLeft, y: y - box.top + root.scrollTop }
       }
       /**
-       * Quoting a task into the composer (`inputActions`, DSH's session composer face): `quote(task, event)`,
-       * and `tip`, the brief "Quoted" tip's element while it shows (in the board's scrolled content,
-       * `rootRef`). DSH's answer is authoritative: a refusal (a locked or busy composer) changes nothing
-       * and says so. Nothing is sent and the task is not touched.
+       * Quoting into the composer (`inputActions`, DSH's session composer face): `quote(task, event)` for a
+       * task, `quoteProject(project, event)` for a Project (the directory's current level), and `tip`, the
+       * brief "Quoted" tip's element while it shows (in the board's scrolled content, `rootRef`). DSH's answer
+       * is authoritative: a refusal (a locked or busy composer) changes nothing and says so. Nothing is sent
+       * and the board is not touched.
        */
       function useQuote({ t, write, inputActions, rootRef }) {
         // Where the tip shows (`{x, y}`), until BOARD.quoteTip.ms pass.
@@ -102,16 +103,20 @@ window.__ModuleLoader__.load({
           const timer = setTimeout(() => setAt(undefined), BOARD.quoteTip.ms)
           return () => clearTimeout(timer)
         }, [at])
-        const quote = (task, event) => {
-          const text = quoteTextOf(task)
+        /** One quote of `{ id, title }`; `kind` is the chip's label, if any. */
+        const insert = (subject, kind, event) => {
+          const text = quoteTextOf(subject)
           let accepted = false
-          try { accepted = inputActions?.insertQuote?.(text, { label: t('quoteLabel'), title: task.title, detail: task.id, body: text }) === true } catch { accepted = false }
+          try { accepted = inputActions?.insertQuote?.(text, { ...kind, title: subject.title, detail: subject.id, body: text }) === true } catch { accepted = false }
           // A quote that went in says so beside the pointer, briefly (the owner, 2026-12-05: the outcome
           // line was easy to miss); a refusal stays an outcome line.
           if (accepted) { write.clear(); setAt(tipAt(rootRef.current, event)) } else write.say({ text: t('quoteRefused'), error: true })
         }
+        const quote = (task, event) => insert(task, { label: t('quoteLabel') }, event)
+        // A Project's quote carries no label: its p_… id tells Fishball what it is (the owner, 2026-12-06: no new copy).
+        const quoteProject = (project, event) => insert({ id: project.id, title: project.name }, {}, event)
         const tip = at ? h('div', { className: S.quoteTip, role: 'status', [HOOK.quoteTip]: true, style: { left: at.x, top: at.y } }, t('quotedTip')) : null
-        return { quote, tip }
+        return { quote, quoteProject, tip }
       }
 
       /**

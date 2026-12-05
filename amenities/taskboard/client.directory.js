@@ -25,9 +25,10 @@ window.__ModuleLoader__.load({
        * fish and the title inside the cockpit band (docs/design/taskboard-home); every other screen's is
        * Back and its directory (`trail`: the levels above it, `title` its own), the owner, 2026-12-05:
        * "子级页面里改为显示返回按钮和 directory 导航". That bar stays at the top with its `band` (a
-       * Project's summary) as one sticky unit.
+       * Project's summary) as one sticky unit. `quote` (`{ id, onClick }`, a Project's screen) makes the
+       * directory's current level quote that Project.
        */
-      function Screen({ t, title, back, trail, corner, band, focus, headingRef, lines, extra, children }) {
+      function Screen({ t, title, back, trail, quote, corner, band, focus, headingRef, lines, extra, children }) {
         const own = React.useRef(null)
         // The board passes its own ref, so an action that removes the focused control can move focus here.
         const heading = headingRef ?? own
@@ -35,7 +36,7 @@ window.__ModuleLoader__.load({
         const top = back
           ? h('div', { className: S.top },
             iconButton(back.label, IconChevronLeftOutlineRegular, back.onClick, { [HOOK.action]: BOARD.action.back }),
-            h(Crumbs, { t, trail, title, headingRef: heading }), corner ?? null)
+            h(Crumbs, { t, trail, title, quote, headingRef: heading }), corner ?? null)
           : h('div', { className: S.top },
             h('span', { className: S.headingIcon, 'aria-hidden': true }, h(Fish, { size: BOARD.headingIconPx })),
             h('h2', { className: S.heading, tabIndex: -1, ref: heading }, title), corner ?? null)
@@ -49,9 +50,10 @@ window.__ModuleLoader__.load({
        * A child screen's directory: its levels from Home (the fish mark) to itself, each a jump. A path of
        * more than BOARD.shortPath levels keeps Home, the parent and itself and folds the rest behind "…",
        * whose list names them in order; in a narrow bar the parent gives way first, so the current level
-       * (the screen's heading) always shows. `trail`: `[{key, name, home?, onOpen}]`, Home first.
+       * (the screen's heading) always shows. `trail`: `[{key, name, home?, onOpen}]`, Home first. With
+       * `quote`, the current level is a button quoting what it names (the heading keeps the focus target).
        */
-      function Crumbs({ t, trail, title, headingRef }) {
+      function Crumbs({ t, trail, title, quote, headingRef }) {
         const [open, setOpen] = React.useState(false)
         const menu = React.useRef(null)
         const menuId = React.useId()
@@ -86,7 +88,9 @@ window.__ModuleLoader__.load({
         }
         return h('nav', { className: S.crumbs, 'aria-label': t('projectPath'), [HOOK.breadcrumb]: true, onKeyDown },
           parts, trail.length > 0 ? separator(BOARD.crumbKey.current) : null,
-          h('h2', { className: classes(S.heading, S.current), tabIndex: -1, 'aria-current': 'page', title, ref: headingRef }, title))
+          h('h2', { className: classes(S.heading, S.current), tabIndex: -1, 'aria-current': 'page', title, ref: headingRef }, quote
+            ? h(BOARD.native.button, { type: BOARD.button.type, className: S.currentQuote, title: t('quoteTask', { title }), [HOOK.quote]: quote.id, onClick: quote.onClick }, title)
+            : title))
       }
 
       const visibleNodes = (root, ...hooks) => [...root.querySelectorAll(hooks.map(marked).join(','))].filter((node) => node.getClientRects().length > 0)
