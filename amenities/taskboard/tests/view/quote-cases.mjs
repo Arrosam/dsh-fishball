@@ -13,7 +13,7 @@ import { BROWSER, chromeBinary } from 'fishball-test-helpers/browser'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { contains, findAll, textOf } from 'fishball-test-helpers/react-shim'
 import { STAND_IN } from 'fishball-test-helpers/dsh-primitives'
-import { BOUND, FIXTURE, GLYPH, HOOK, Q, STALE_COPY, THEME, TIP } from './constants.mjs'
+import { BOUND, FIXTURE, GLYPH, HOOK, Q, R3, STALE_COPY, THEME, TIP } from './constants.mjs'
 import { board, boardTab, inChromium, quoteSpy, session, task } from './page.mjs'
 
 const show = (v) => JSON.stringify(v)
@@ -64,6 +64,18 @@ async function openCompleted(tab) {
     const toggle = sectionToggle(tab, status)
     if (toggle && !truthy(toggle.props[H.expanded])) await tab.press(toggle, status + ' toggle')
   }
+}
+/**
+ * R3-P3: the value a browser leaves in `input` after `text` is pasted (harness model of the HTML standard): a
+ * type=text value drops line breaks, and `maxlength` keeps the longest prefix of whole symbols within that many UTF-16
+ * code units. A textarea or a field without maxlength keeps the text.
+ */
+function browserValue(input, text) {
+  const value = (input.props.type ?? R3.textInput) === R3.textInput && input.tag === 'input' ? text.replace(R3.lineBreaks, '') : text
+  const max = Number(input.props.maxLength ?? input.props.maxlength ?? Infinity)
+  let kept = ''
+  for (const symbol of value) { if (kept.length + symbol.length > max) break; kept += symbol }
+  return kept
 }
 /** Whether a node shows a label: its aria-label, its text, or its tooltip stand-in. */
 const labelled = (node, label) => [node.props[HOOK.ariaLabel], norm(textOf(node)), node.props['data-fbtest-tooltip'], node.props.title].includes(label)
@@ -405,6 +417,34 @@ export function registerQuoteCases() {
       await tab.keyBubbling(inputOf(tab, 1), Q.key.enter)
       assert.equal(bodies.length, 1, 'Enter confirms')
       assert.deepEqual(bodies[0].json(), { taskId: id(1), expectedVersion: 1, instruction: Q.copy.instruction })
+    })
+  }
+  // R3-P3 (the independent review, relayed by the lead 2026-12-06): the host's bound is 500 code points (C §3.1), so the
+  // field must take any valid instruction intact, whatever its UTF-16 length. Past the bound the client counts in the
+  // host's unit: it sends nothing, or exactly the first 500 symbols, never a shorter cut. A line break still never
+  // reaches the host (the one-line field drops it, or nothing is sent). BVA 499 / 500 / 501 astral symbols; EP: line
+  // breaks. `allowed`: the requests that may be sent (a list of instructions each).
+  const symbols = (n) => R3.astral.repeat(n)
+  const twoLines = ['fbtest first line', 'fbtest second line']
+  const RESTRICTED = [
+    ['499 astral symbols', symbols(R3.instructionMax - 1), [[symbols(R3.instructionMax - 1)]]],
+    ['500 astral symbols', symbols(R3.instructionMax), [[symbols(R3.instructionMax)]]],
+    ['501 astral symbols', symbols(R3.instructionMax + 1), [[], [symbols(R3.instructionMax)]]],
+    ['a line break', twoLines.join('\n'), [[], [twoLines.join('')]]],
+  ]
+  for (const [label, text, allowed] of RESTRICTED) {
+    caseTest('R3-P3', label, 'pasting ' + label + ' into the Reopen line, then Confirm (when enabled): the instructions sent are one of ' + allowed.map((a) => '[' + a.map((s) => [...s].length + ' code points').join() + ']').join(' or '), async (c) => {
+      const t1 = P(1, 'done')
+      const tab = await onBoard(c, [t1])
+      const bodies = reopenRoute(tab, reopened(t1))
+      await openCompleted(tab)
+      await tab.press(reopenOf(tab, 1)[0], 'reopen')
+      await tab.type(inputOf(tab, 1), browserValue(inputOf(tab, 1), text))
+      const confirm = confirmReopenOf(tab, 1)
+      if (!truthy(confirm?.props.disabled)) await tab.press(confirm, 'confirm')
+      const sent = bodies.map((b) => b.json().instruction)
+      const codePointsOf = (list) => list.map((s) => [...s].length)
+      assert.ok(allowed.some((a) => show(a) === show(sent)), 'sent instructions of ' + show(codePointsOf(sent)) + ' code points; allowed ' + show(allowed.map(codePointsOf)))
     })
   }
   caseTest('TBQ-ST-05', 'Escape', 'Escape in the input closes it without a request; the reopen button is back', async (c) => {
