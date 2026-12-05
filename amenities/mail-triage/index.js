@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { FISHBALL_HOST, followCore } from 'fishball-shared/instance-follower'
-import { MODE, TIME, hasBinding, normalizeConfig } from './src/config-values.js'
+import { MODE, PLUGIN_ID, TIME, hasBinding, normalizeConfig } from './src/config-values.js'
 import { createImap } from './src/imap.js'
 import { createModel } from './src/model.js'
 import { createRulesRepository, mountRules } from './src/rules.js'
@@ -9,7 +9,7 @@ import { createShadow } from './src/shadow.js'
 import { openShadowStore } from './src/store.js'
 
 export { Config } from './src/config.js'
-export const name = 'fishball-mail-triage'
+export const name = PLUGIN_ID
 // Neither a missing nor an incompatible Fishball core may stop the child loading.
 export const inject = []
 
@@ -26,21 +26,27 @@ const PORTS = Object.freeze({ createImap, createModel, openShadowStore, createSh
 
 /**
  * Everything one core binding acquired. Host registrations are withdrawn at once, newest first; the
- * ports (store lease, IMAP, watcher) close newest first only after those withdrawals settle. Release
- * drains, so a later call frees only what was acquired since (a store whose open was still running).
+ * ports (store lease, IMAP, watcher) close newest first only after every earlier withdrawal settled.
+ * Releases chain, so a later call (a store whose open was still running) frees only what was
+ * acquired since and never closes a port before an earlier route withdrawal finished.
  */
 class MailBindingLifetime {
   #withdrawals = []
   #ports = []
+  #tail = Promise.resolve()
   register(dispose) { if (typeof dispose === 'function') this.#withdrawals.push(dispose) }
   own(port) { this.#ports.push(port); return port }
-  async release() {
-    const withdrawn = await Promise.allSettled(this.#withdrawals.splice(0).reverse().map(async dispose => dispose()))
-    let failure = withdrawn.find(result => result.status === 'rejected')
-    for (const port of this.#ports.splice(0).reverse()) {
-      try { await port.close() } catch (reason) { failure ??= { reason } }
-    }
-    if (failure) throw failure.reason
+  release() {
+    const withdrawn = Promise.allSettled(this.#withdrawals.splice(0).reverse().map(async dispose => dispose()))
+    const released = this.#tail.then(async () => {
+      let failure = (await withdrawn).find(result => result.status === 'rejected')
+      for (const port of this.#ports.splice(0).reverse()) {
+        try { await port.close() } catch (reason) { failure ??= { reason } }
+      }
+      if (failure) throw failure.reason
+    })
+    this.#tail = released.catch(() => {})
+    return released
   }
 }
 
@@ -161,6 +167,8 @@ export function applyWith(ctx, value, overrides) {
       stopped = true
       cancelReady?.()
       ports.clearTimeout(timeout)
+      // Stop polling now, as before the lifetime existed; release() reports a failed close.
+      Promise.resolve(shadow?.close()).catch(() => {})
       // Withdraw now; a store still opening is released when its open settles, so a new
       // compatible instance (which waits on this promise) can reacquire the account lease.
       const released = Promise.all([lifetime.release(), Promise.resolve(starting).then(() => lifetime.release())])

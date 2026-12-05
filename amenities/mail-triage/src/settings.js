@@ -1,6 +1,6 @@
 import { Buffer } from 'node:buffer'
 import { abortRace } from './abort.js'
-import { MODE, SETTINGS, TIME, hasBinding, normalizeConfig, plainText, sameRoute } from './config-values.js'
+import { MODE, SETTINGS, TIME, boundedInteger, hasBinding, normalizeConfig, plainText, sameRoute } from './config-values.js'
 import { prepareModelRoute } from './model.js'
 import { EXTRA_FIELDS, recordWith, settingsFields, validSettingsFields } from './settings-fields.js'
 import { settingsStatus } from './settings-status.js'
@@ -81,7 +81,7 @@ async function parseSave(request, config, current) {
   if (!hasFields && !recordWith(save, SAVE_KEYS)) return
   try {
     const { revision, mode, route, excerptConsent, wakeConsent, pollIntervalSeconds, digestTime, timeZone } = save
-    if (!Number.isSafeInteger(revision) || revision < INITIAL_REVISION || revision === Number.MAX_SAFE_INTEGER ||
+    if (!boundedInteger(revision, INITIAL_REVISION, Number.MAX_SAFE_INTEGER - 1) ||
         typeof excerptConsent !== 'boolean' || typeof wakeConsent !== 'boolean' ||
         (route === null ? excerptConsent : !recordWith(route, ROUTE_KEYS) || !ROUTE_KEYS.every(key => plainText(route[key]))) ||
         !Object.values(MODE).includes(mode) ||
