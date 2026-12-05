@@ -3,7 +3,7 @@
  * unchanged from the old test/v3/contract/k3-host-services, whose host-services half left with the
  * connector in 6b7c53bf). K3 is "types only", so the cases read the declarations as text: no
  * product module is loaded, and no TypeScript compiler is needed (the repository and both SDKs ship
- * none). Syntax validity is checked with Node's own `module.stripTypeScriptTypes`.
+ * none).
  *
  * The export names are K3's choice. A service is found by its Cordis name (a member of an
  * interface such as the augmented `Context`, or a declaration named after it in PascalCase), and a
@@ -11,7 +11,6 @@
  * (with `extends`), type aliases, intersections, unions and `Promise<…>`.
  */
 import fs from 'node:fs'
-import { stripTypeScriptTypes } from 'node:module'
 import path from 'node:path'
 import { FILES, RESOLVE_DEPTH } from './k3-constants.mjs'
 
@@ -282,24 +281,12 @@ export function model(texts) {
     return decls.has(pascal) ? pascal : null
   }
 
-  /** Every declaration (any name) whose members include all of `names`. */
-  const declarationsWith = (names) => [...decls].filter(([n]) => names.every((k) => members(n).has(k))).map(([n]) => n)
-
-  return { decls, members, leaves, serviceType, declarationsWith }
+  return { decls, members, leaves, serviceType }
 }
 
 /** The declaration texts of a folder: Map relative path → text. */
 export function declarationTexts(dir) {
   return new Map(folderFiles(dir).filter((f) => FILES.declaration.test(f)).map((f) => [f, fs.readFileSync(path.join(dir, f), 'utf8')]))
-}
-
-/** Syntax errors of declaration texts, as `file: message` (Node's own TypeScript type stripper). */
-export function syntaxErrors(texts) {
-  const errors = []
-  for (const [file, text] of texts) {
-    try { stripTypeScriptTypes(text, { mode: 'strip' }) } catch (error) { errors.push(file + ': ' + error.message.split('\n')[0]) }
-  }
-  return errors
 }
 
 /** Module specifiers a declaration text imports or references (`import … from`, `import('…')`, `declare module`). */

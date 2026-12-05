@@ -11,12 +11,10 @@
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { elementType } from './contracts.mjs'
-import { needDeclarations } from './contracts.mjs'
+import { elementType, needDeclarations } from './contracts.mjs'
 import { blankComments, splitTop } from './declarations.mjs'
 import { MANAGED } from './k3a-constants.mjs'
-import { sameSet } from './k3a-cases.mjs'
-import { core, coreConstants, membersOf } from './surface.mjs'
+import { core, coreConstants, membersOf, sameSet } from './surface.mjs'
 
 /** The top-level union members of a type text (an array type is read as its element). */
 const unionOf = (type) => splitTop(elementType(type) ?? type.trim(), '|').map((p) => p.text.trim())
