@@ -26,11 +26,13 @@ import { exportPath } from 'fishball-test-helpers/packages'
 import { findAll, textOf } from 'fishball-test-helpers/react-shim'
 import { createWorld, loadPage } from 'fishball-test-helpers/scripted-page'
 import { SEAM_PAGE_STREAM } from 'fishball-shared/ui-seam'
-import { NAME, fileOf, manifestOf } from '../support/packages.mjs'
+import { show } from '../support/cases.mjs'
+import { CORE_PATCH } from '../support/core-patch.mjs'
+import { NAMES } from '../support/names.mjs'
+import { fileOf, manifestOf } from '../support/packages.mjs'
 import { ASK } from './constants.mjs'
 
 const F = ASK.fixture
-const show = (v) => JSON.stringify(v)
 let n = 0
 /** One of Fishball's own question cards with one question (contract shape; test data). */
 function questionCard({ question = F.question + (n + 1), header, options = F.options } = {}) {
@@ -56,7 +58,7 @@ function removedCard(argumentsStatus) {
 /** The Fishball page with fishball-ui's card dock mounted for Fishball's own conversation. */
 async function cardPage(t) {
   const sources = eventSourceClass()
-  const w = createWorld({ clients: [{ id: NAME.ui, file: exportPath(NAME.ui, ASK.clientExport) }] })
+  const w = createWorld({ clients: [{ id: NAMES.ui, file: exportPath(NAMES.ui, ASK.clientExport) }] })
   w.EventSource = sources.EventSource
   w.html.setAttribute(ASK.pageMark, '')
   const page = await loadPage(t, w)
@@ -137,19 +139,19 @@ export function registerAskCardCases() {
     })
   }
   caseTest('ASK-UC-04', 'main 1', `${ASK.chunk} exists in fishball-ui and ships in its package.json files`, () => {
-    assert.ok(fs.existsSync(fileOf(NAME.ui, ASK.chunk)))
-    const files = manifestOf(NAME.ui).files ?? []
+    assert.ok(fs.existsSync(fileOf(NAMES.ui, ASK.chunk)))
+    const files = manifestOf(NAMES.ui).files ?? []
     assert.ok(files.some((f) => f === ASK.chunk || path.matchesGlob(ASK.chunk, f)), show(files))
   })
   caseTest('ASK-UC-04', 'main 2', `${ASK.chunk} is a flat chunk of fishball-ui's own client (id fishball-ui, chunk ${ASK.chunk}), not a row of its own; core's patch inserts no row for it`, () => {
     const loads = []
     const sandbox = vm.createContext({ [ASK.loaderGlobal]: { load: (spec) => loads.push(spec) } })
     vm.runInContext('globalThis.window = globalThis; globalThis.self = globalThis', sandbox)
-    vm.runInContext(fs.readFileSync(fileOf(NAME.ui, ASK.chunk), 'utf8'), sandbox)
+    vm.runInContext(fs.readFileSync(fileOf(NAMES.ui, ASK.chunk), 'utf8'), sandbox)
     assert.equal(loads.length, 1)
-    assert.equal(loads[0].id, NAME.ui)
+    assert.equal(loads[0].id, NAMES.ui)
     assert.equal(loads[0].chunk, ASK.chunk)
     assert.equal(typeof loads[0].factory, 'function')
-    assert.equal(fs.readFileSync(fileOf(NAME.core, ASK.corePatch), 'utf8').includes(ASK.chunk), false)
+    assert.equal(fs.readFileSync(fileOf(NAMES.core, CORE_PATCH.file), 'utf8').includes(ASK.chunk), false)
   })
 }

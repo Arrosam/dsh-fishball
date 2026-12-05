@@ -17,7 +17,7 @@ export const ASK = Object.freeze({
   markupTags: Object.freeze(['fbtest-markup-q', 'fbtest-markup-h', 'fbtest-markup-o']),
   kind: 'question',
   state: Object.freeze({ open: 'open' }),
-  chunk: 'client.asks.js', corePatch: 'cordis.patch.yml', loaderGlobal: '__ModuleLoader__',
+  chunk: 'client.asks.js', loaderGlobal: '__ModuleLoader__',
   fixture: Object.freeze({
     manager: 'fbtest-fishball', session: 'fbtest-s1', title: 'FBTEST-T staging migration', question: 'FBTEST-Q Use the staging database? #',
     header: 'FBTEST-H Database', options: Object.freeze(['FBTEST-O staging', 'FBTEST-O production']),
