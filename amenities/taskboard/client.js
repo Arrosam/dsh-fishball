@@ -49,6 +49,8 @@ window.__ModuleLoader__.load({
       homeCrumb: 'home',
       /** The directory's own React keys beside its levels' IDs. */
       crumbKey: Object.freeze({ more: 'more', current: 'current' }),
+      /** The "Quoted" tip: how long it shows (ms) and its gap above the pointer (px). */
+      quoteTip: Object.freeze({ ms: 1500, gapPx: 8 }),
       /**
        * A narrow title bar: an ancestor takes at most `crumbShare` and shrinks `crumbGive` times faster
        * than the current level, down to `crumbMinEm` (an ellipsis); the current level keeps at least
@@ -230,7 +232,7 @@ window.__ModuleLoader__.load({
         procedure: 'data-fishball-procedure', step: 'data-fishball-step', stepState: 'data-fishball-step-state', stage: 'data-fishball-stage',
         editor: 'data-fishball-procedure-editor', flow: 'data-fishball-procedure-flow', field: 'data-fishball-field',
         current: 'data-current', parallel: 'data-parallel',
-        zone: 'data-fishball-zone', homeRow: 'data-fishball-home-row', pulse: 'data-fishball-pulse', completed: 'data-fishball-completed', needs: 'data-fishball-needs',
+        quoteTip: 'data-fishball-quote-tip', zone: 'data-fishball-zone', homeRow: 'data-fishball-home-row', pulse: 'data-fishball-pulse', completed: 'data-fishball-completed', needs: 'data-fishball-needs',
       }),
       /** The board's root wears its mode: the board is read-only, so always `view`. */
       mode: Object.freeze({ view: 'view' }),
@@ -282,7 +284,7 @@ window.__ModuleLoader__.load({
         stepBadge: 'fb-tb-step-badge', loop: 'fb-tb-loop',
         cardProc: 'fb-tb-card-proc', procHead: 'fb-tb-proc-head', cardSteps: 'fb-tb-card-steps', cardStep: 'fb-tb-card-step', cardStepHead: 'fb-tb-card-step-head', stepName: 'fb-tb-step-name', noSession: 'fb-tb-no-session',
         flow: 'fb-tb-flow', flowView: 'fb-tb-flow-view', stage: 'fb-tb-stage', parallel: 'fb-tb-parallel', stageSteps: 'fb-tb-stage-steps', stepNode: 'fb-tb-step-node', stepTop: 'fb-tb-step-top',
-        cockpit: 'fb-tb-cockpit', pulse: 'fb-tb-pulse', pulseTile: 'fb-tb-pulse-tile', zone: 'fb-tb-zone', zoneHead: 'fb-tb-zone-head', zoneCount: 'fb-tb-zone-count',
+        quoteTip: 'fb-tb-quote-tip', cockpit: 'fb-tb-cockpit', pulse: 'fb-tb-pulse', pulseTile: 'fb-tb-pulse-tile', zone: 'fb-tb-zone', zoneHead: 'fb-tb-zone-head', zoneCount: 'fb-tb-zone-count',
         homeList: 'fb-tb-home-list', homeRow: 'fb-tb-home-row', rowDot: 'fb-tb-row-dot', rowTitle: 'fb-tb-row-title', rowMeta: 'fb-tb-row-meta', rowPath: 'fb-tb-row-path', rowState: 'fb-tb-row-state',
         tiles: 'fb-tb-tiles', tile: 'fb-tb-tile', tileHead: 'fb-tb-tile-head', tileCounts: 'fb-tb-tile-counts', tileSub: 'fb-tb-tile-sub', needBadge: 'fb-tb-need-badge', proceduresTile: 'fb-tb-procedures-tile',
         stageTools: 'fb-tb-stage-tools', connector: 'fb-tb-connector', endNode: 'fb-tb-end-node', field: 'fb-tb-field', area: 'fb-tb-area', check: 'fb-tb-check', invalid: 'fb-tb-invalid', grid: 'fb-tb-grid',
@@ -322,7 +324,7 @@ window.__ModuleLoader__.load({
       // The summary.
       openByStatus: 'Open tasks by status', clean: 'Well done, board clean',
       // A card.
-      quoteTask: 'Quote {title} in Fishball chat', quoteLabel: 'Task', quoted: 'Quoted task: {title}',
+      quoteTask: 'Quote {title} in Fishball chat', quoteLabel: 'Task', quotedTip: 'Quoted',
       quoteRefused: "Can't add a quote to this composer right now.",
       running1: '1 session running', runningN: '{n} sessions running',
       sessionsOf: 'Sessions attached to {title}', untitledSession: 'Untitled session',
@@ -392,7 +394,7 @@ window.__ModuleLoader__.load({
       refused: '被拒绝（{code}）。{hint}',
       failed: '未完成：无法写入任务板，请重试。',
       openByStatus: '按状态统计的未结束任务', clean: '干得好，任务板清空了',
-      quoteTask: '在 Fishball 对话中引用 {title}', quoteLabel: '任务', quoted: '已引用任务：{title}',
+      quoteTask: '在 Fishball 对话中引用 {title}', quoteLabel: '任务', quotedTip: '已引用',
       quoteRefused: '现在无法向此输入框添加引用。',
       running1: '1 个会话运行中', runningN: '{n} 个会话运行中',
       sessionsOf: '{title} 的关联会话', untitledSession: '无标题会话',
@@ -496,6 +498,8 @@ window.__ModuleLoader__.load({
       `.${S.list}>li{display:flex;flex-direction:column;gap:6px;min-width:0}`,
       // One opaque sticky unit inside the board's own scrollport: breadcrumb and summary, growing as
       // its text wraps (no second sticky offset). It spans the pane's padding so cards pass under it.
+      // The "Quoted" tip: a small label just above where the quote was asked for; it never takes a click.
+      `.${S.quoteTip}{position:absolute;z-index:5;transform:translate(-50%,calc(-100% - ${BOARD.quoteTip.gapPx}px));padding:3px 8px;border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-label-primary);color:${layer};font:var(--dsw-font-xxs-strong-12);white-space:nowrap;pointer-events:none}`,
       // A child screen's title bar (Back, directory, tools) and its band stay at the top as one opaque unit.
       `.${S.sticky}{position:sticky;top:calc(-1*${BOARD.panePx}px);z-index:2;display:grid;gap:8px;margin:calc(-1*${BOARD.panePx}px) calc(-1*${BOARD.panePx}px) 0;padding:${BOARD.panePx}px ${BOARD.panePx}px 10px;background:${layer};border-bottom:1px solid var(--dsw-alias-border-l2)}`,
       `.${S.crumbs}{flex:1;display:flex;align-items:center;gap:2px;min-width:0;font:var(--dsw-font-xs-strong-13)}`,
@@ -1039,9 +1043,22 @@ window.__ModuleLoader__.load({
     const QuoteButton = ({ task, view }) => h(BOARD.native.button, {
       type: BOARD.button.type, className: S.quote, [HOOK.quote]: task.id, [HOOK.title]: true,
       'aria-label': view.t('quoteTask', { title: task.title }), title: view.t('quoteTask', { title: task.title }),
-      onClick: () => view.quote(task),
+      onClick: (event) => view.quote(task, event),
     }, h('span', { className: S.title }, task.title), h(QuoteGlyph))
-    const cardClick = (task, view) => (event) => { if (quotesOnClick(event)) view.quote(task) }
+    const cardClick = (task, view) => (event) => { if (quotesOnClick(event)) view.quote(task, event) }
+    /**
+     * Where the "Quoted" tip shows, in the board's scrolled content (`root`, its containing block): just
+     * above a pointer's click, else above the activated control (a key press has no pointer).
+     */
+    function tipAt(root, event) {
+      if (!root) return { x: 0, y: 0 }
+      const box = root.getBoundingClientRect()
+      const pointer = event?.detail > 0
+      const control = pointer ? null : (event?.currentTarget ?? root.ownerDocument.activeElement)?.getBoundingClientRect?.()
+      const x = pointer ? event.clientX : control ? control.left + control.width / 2 : box.left
+      const y = pointer ? event.clientY : control ? control.top : box.top
+      return { x: x - box.left + root.scrollLeft, y: y - box.top + root.scrollTop }
+    }
 
     /**
      * Reopen's glyph, the approved "Reverse loop" (amenities/taskboard/docs/proposals/reopen-icon/, B,
@@ -1307,7 +1324,7 @@ window.__ModuleLoader__.load({
       return h('li', { className: S.homeRow, [HOOK.status]: task.status, [HOOK.homeRow]: task.id },
         h('span', { className: S.rowDot, 'aria-hidden': true }),
         h('span', { className: S.grow },
-          h(BOARD.native.button, { type: BOARD.button.type, className: S.rowTitle, title: t('quoteTask', { title: task.title }), [HOOK.quote]: task.id, onClick: () => view.quote(task) }, task.title),
+          h(BOARD.native.button, { type: BOARD.button.type, className: S.rowTitle, title: t('quoteTask', { title: task.title }), [HOOK.quote]: task.id, onClick: (event) => view.quote(task, event) }, task.title),
           h('span', { className: S.rowMeta },
             h(BOARD.native.button, { type: BOARD.button.type, className: S.rowPath, title: joinText(t('projectPath'), task.project_path), onClick: () => view.navigate(task.project_id) },
               h(Glyph, { glyph: BOARD.folderGlyph, size: BOARD.glyphPx.step }), task.project_path),
@@ -1791,6 +1808,13 @@ window.__ModuleLoader__.load({
       const [sections, setSections] = React.useState(() => new Map())
       const [location, setLocation] = React.useState(BOARD.home)
       const [showCompleted, setShowCompleted] = React.useState(false)
+      // The brief "Quoted" tip: where it shows in the board's content (`{x, y}`), until BOARD.quoteTip.ms pass.
+      const [tip, setTip] = React.useState(undefined)
+      React.useEffect(() => {
+        if (!tip) return undefined
+        const timer = setTimeout(() => setTip(undefined), BOARD.quoteTip.ms)
+        return () => clearTimeout(timer)
+      }, [tip])
       // Home's pressed pulse numeral: the open status it lists across every Project (none: the zones).
       const [homeFilter, setHomeFilter] = React.useState(undefined)
       const [deleting, setDeleting] = React.useState(undefined)
@@ -1847,7 +1871,8 @@ window.__ModuleLoader__.load({
       ]
       const lines = [lost ? { text: closed ? t('closed') : t('lost') } : null, write.outcome ? { text: write.outcome.text, error: write.outcome.error } : null]
       // Each screen is keyed by its name, so switching remounts its frame and its heading takes the focus.
-      const framed = (content) => h(BoardPane, { ref: pane, active: screen === BOARD.screen.board, board, heading }, content)
+      const framed = (content) => h(BoardPane, { ref: pane, active: screen === BOARD.screen.board, board, heading }, content,
+        tip ? h('div', { className: S.quoteTip, role: 'status', [HOOK.quoteTip]: true, style: { left: tip.x, top: tip.y } }, t('quotedTip')) : null)
       // A screen's Back returns to the board place it was opened from, as that place was left.
       const toBoard = { label: t('back'), onClick: () => go(BOARD.screen.board, true) }
       if (screen === BOARD.screen.settings) return framed(h(Settings, { key: screen, t, board, write, back: toBoard, trail: trailTo(BOARD.home), lines }))
@@ -1897,11 +1922,13 @@ window.__ModuleLoader__.load({
        * Quote one task into the composer. DSH's answer is authoritative: a refusal (a locked or busy
        * composer) changes nothing and says so. Nothing is sent and the task is not touched.
        */
-      const quote = (task) => {
+      const quote = (task, event) => {
         const text = quoteTextOf(task)
         let accepted = false
         try { accepted = inputActions?.insertQuote?.(text, { label: t('quoteLabel'), title: task.title, detail: task.id, body: text }) === true } catch { accepted = false }
-        write.say(accepted ? { text: t('quoted', { title: task.title }) } : { text: t('quoteRefused'), error: true })
+        // A quote that went in says so beside the pointer, briefly (the owner, 2026-12-05: the outcome
+        // line was easy to miss); a refusal stays an outcome line.
+        if (accepted) { write.clear(); setTip(tipAt(pane.current?.root.current, event)) } else write.say({ text: t('quoteRefused'), error: true })
       }
       /**
        * One owner write; its outcome line names the task (or `title`, a step's name). `fields` are the
