@@ -19,7 +19,7 @@ import { after } from 'node:test'
 import { BROWSER, chromeBinary, stopBrowser } from 'fishball-test-helpers/browser'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { TempDirsHelper } from 'fishball-test-helpers/temp-dirs'
-import { ID, RENDER, RULE } from './icons/constants.mjs'
+import { ID, RENDER, RULE, SVG } from './icons/constants.mjs'
 import { baseOf, containmentProblems, drawingOf, glyphPaths, glyphProblems, parseXml, rootProblems } from './icons/document.mjs'
 import { FamilyIcons, IconMetaFixture, filesName, iconOf, renderIcon, showsIcon } from './icons/observe.mjs'
 import { packedFiles } from './support/pack.mjs'
@@ -35,8 +35,9 @@ const ANCHORS = Object.freeze([REFERENCE, PKG.ui])
 const DRAWN = Object.freeze([...ANCHORS, ...SUBJECTS])
 const REF_LABEL = REFERENCE.name + ' (reference)'
 
-/** The glyph rule's partitions: no path, missing / empty / blank data, drawn data (alone and beside a blank one). */
+/** The glyph rule's partitions: no glyph group, no path, missing / empty / blank data, drawn data (alone and beside a blank one). */
 const GLYPH_ORACLE = Object.freeze([
+  { paths: null, drawn: false },
   { paths: '', drawn: false },
   { paths: '<path/>', drawn: false },
   { paths: '<path d=""/>', drawn: false },
@@ -44,7 +45,7 @@ const GLYPH_ORACLE = Object.freeze([
   { paths: '<path d="M1 1H2"/><path d=""/>', drawn: false },
   { paths: '<path d="M1 1H2"/>', drawn: true },
 ].map(Object.freeze))
-const glyphSvg = (paths) => `<svg xmlns="http://www.w3.org/2000/svg"><g>${paths}</g></svg>`
+const glyphSvg = (paths) => `<svg xmlns="${SVG.namespace}">${paths === null ? '' : `<g>${paths}</g>`}</svg>`
 /** A package with both a manifest icon and a family asset, never read: only its file is chosen. */
 const ASSET_ORACLE = Object.freeze({ name: 'asset-oracle', dir: '/package', manifest: Object.freeze({ [RULE.field]: 'manifest.svg' }), asset: 'asset.svg' })
 

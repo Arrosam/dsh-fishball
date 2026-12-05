@@ -61,15 +61,17 @@ export class FamilyIcons extends IconDocuments {
  * each package's metadata is read once.
  */
 export class IconMetaFixture {
+  #pkgs
+  #temps
   #root
   #meta = new Map()
 
-  constructor(pkgs, temps) { this.pkgs = pkgs; this.temps = temps }
+  constructor(pkgs, temps) { this.#pkgs = pkgs; this.#temps = temps }
 
   #parentUrl() {
-    const root = this.temps.make(TEMP.prefix)
+    const root = this.#temps.make(TEMP.prefix)
     fs.writeFileSync(path.join(root, RULE.manifest), '{}')
-    for (const p of this.pkgs) {
+    for (const p of this.#pkgs) {
       const at = path.join(root, TEMP.modules, p.name)
       fs.mkdirSync(path.dirname(at), { recursive: true })
       fs.symlinkSync(p.dir, at)

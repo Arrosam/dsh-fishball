@@ -1,7 +1,7 @@
 /**
  * The packages these rows read, each found BY NAME in fishball-test-helpers/packages' catalogue (never
- * by a folder string), as immutable records `{name, dir, manifest}`: `dir` is the canonical folder
- * (realpath, for containment), `manifest` the catalogue's own snapshot. The three amenities and their
+ * by a folder string), as frozen records `{name, dir, manifest}`: `dir` is the canonical folder
+ * (realpath, for containment), `manifest` the catalogue's own snapshot (read, never written). The three amenities and their
  * umbrella, fishball-core (the icon family's reference), fishball-ui (its shipped icon asset) and the
  * library fishball-shared; all are this package's dependencies, so the independence check admits them.
  */
