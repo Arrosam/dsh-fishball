@@ -1,0 +1,71 @@
+/**
+ * The throwaway DSH homes of system tests, one owner for their allocation, validation and deletion.
+ *
+ * The homes root is the runner's (FBTEST_TEST_HOMES: `<base>/.runtime/test-homes`, a sibling of the
+ * worker's TMPDIR `<base>/tmp`), else a private folder under the OS temp folder. Either way it must end
+ * with the homes marker and lie inside the parent of the canonical temp folder, so a misconfigured root
+ * can never point a recursive delete at the user's files.
+ *
+ * - `allocate(label)`: a fresh direct child of the root; `label` must be one path component.
+ * - `contains(home)`: the canonical home when it is a direct child of the validated root, else throws
+ *   (the world child's check; it cannot know which homes its parent allocated).
+ * - `remove(home)`: deletes only a home this helper allocated, after the same containment check.
+ */
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { RUN } from './runner.mjs'
+import { tempPath } from './temp-path.mjs'
+
+export const HOMES = Object.freeze({
+  env: RUN.homesEnv, marker: RUN.dirs.homes, separator: '-', standalonePrefix: 'fbtest-',
+  /** One path component: a label may not climb, descend or be empty. */
+  label: /^(?!\.{1,2}$)[\w.-]+$/,
+  badLabel: 'a home label must be one path component: ', badRoot: 'refusing test-homes root ', outside: 'not a test home: ',
+})
+
+/** The root of the throwaway homes: the runner's FBTEST_TEST_HOMES, else a private folder under the OS temp folder. */
+export const TEST_HOMES = process.env[HOMES.env] ?? path.join(os.tmpdir(), HOMES.standalonePrefix + process.pid, HOMES.marker)
+
+export class WorldHomeHelper {
+  #owned = new Set()
+  #counter = 0
+  constructor(root = TEST_HOMES) { this.configuredRoot = root }
+
+  /** The canonical root (it may not exist yet), refused outside the temp folder's parent or without the marker. */
+  root() {
+    // The runner's TMPDIR and homes are siblings under its private base: that base is the trusted boundary.
+    const boundary = path.dirname(fs.realpathSync(os.tmpdir()))
+    const root = tempPath(path.resolve(this.configuredRoot), { root: boundary, boundary })
+    if (!root.endsWith(path.sep + HOMES.marker)) throw new Error(HOMES.badRoot + this.configuredRoot)
+    return root
+  }
+
+  /** The canonical `home` when it is a direct child of the root; anything else throws. */
+  contains(home) {
+    const root = this.root()
+    const resolved = tempPath(home, { root })
+    if (path.dirname(resolved) !== root) throw new Error(HOMES.outside + home)
+    return resolved
+  }
+
+  /** A fresh home `<label>-<time>-<pid>-<n>` directly under the root (real path). */
+  allocate(label) {
+    if (typeof label !== 'string' || !HOMES.label.test(label)) throw new Error(HOMES.badLabel + JSON.stringify(label))
+    const root = this.root()
+    fs.mkdirSync(root, { recursive: true })
+    const home = path.join(root, [label, Date.now(), process.pid, ++this.#counter].join(HOMES.separator))
+    // Not recursive: an existing folder is never adopted as a new allocation.
+    fs.mkdirSync(home)
+    this.#owned.add(home)
+    return home
+  }
+
+  /** Delete `home` when this helper allocated it (and it still lies directly under the root); else nothing. */
+  remove(home) {
+    if (!this.#owned.has(home)) return false
+    fs.rmSync(this.contains(home), { recursive: true, force: true })
+    this.#owned.delete(home)
+    return true
+  }
+}

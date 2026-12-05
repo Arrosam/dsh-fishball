@@ -17,6 +17,7 @@ import { FAKE, FAKE_LLM, FAKE_LLM_MODULE, model } from './fake-llm.mjs'
 import { importRuntime, runtimeFile } from './runtime.mjs'
 import { until } from './wait.mjs'
 import { WORLD, WORLD_BUDGET } from './dsh-world.mjs'
+import { WorldHomeHelper } from './world-home.mjs'
 
 const CHILD = Object.freeze({
   template: 'web', defaultModelRow: 'agent-default-model', patchFile: 'cordis.patch.yml', manifest: 'package.json', modules: 'node_modules', link: 'link:',
@@ -27,10 +28,12 @@ const CHILD = Object.freeze({
 
 // ---- the home: refuse anything outside the test homes ------------------------------------------
 const homesRoot = process.env[WORLD.env.homes]
-const home = process.env.DSH_HOME ? fs.realpathSync(process.env.DSH_HOME) : ''
-if (!homesRoot || !home.includes(WORLD.homesMarker) || !home.startsWith(fs.realpathSync(homesRoot) + path.sep)) {
-  throw new Error('the DSH world refuses a DSH_HOME outside the test homes (' + homesRoot + '): ' + process.env.DSH_HOME)
-}
+const home = (() => {
+  // A home is a direct child of a validated homes root, never merely a path that mentions one.
+  try { return new WorldHomeHelper(homesRoot).contains(process.env.DSH_HOME) } catch (cause) {
+    throw new Error('the DSH world refuses a DSH_HOME outside the test homes (' + homesRoot + '): ' + process.env.DSH_HOME, { cause })
+  }
+})()
 
 /**
  * Every log line of this process, {name, type, text}: DSH's own cordis Logger (the runtime's one copy)

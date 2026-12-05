@@ -4,7 +4,7 @@
  * scripted model (./fake-llm) as DSH's default model and the caller's package folders installed as
  * DSH's native add installs them. No Fishball package is assumed: a caller passes its own folders.
  *
- * - `newHome(label)`: a fresh home folder directly under the test homes.
+ * - `newHome(label)`: a fresh home folder directly under the test homes (./world-home's WorldHomeHelper).
  * - `bootWorld(home, {packages, env, extension, overlay})`: start one DSH process on `home`; answers a
  *   handle with `call(op, args)` (the world ops, BASE_OPS plus the extension's), `request(route, …)`
  *   (an owner request to DSH's web origin with the login cookie), `origin`, `cookie`, `token`,
@@ -26,21 +26,22 @@
  */
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { after } from 'node:test'
 import { DSH_ENV } from './dsh.mjs'
 import { RUNTIME } from './runtime.mjs'
-import { RUN } from './runner.mjs'
 import { until } from './wait.mjs'
+import { HOMES, TEST_HOMES, WorldHomeHelper } from './world-home.mjs'
+
+export { HOMES, TEST_HOMES, WorldHomeHelper }
 
 /** The parent–child protocol and the world's fixed names. */
 export const WORLD = Object.freeze({
   child: path.join(import.meta.dirname, 'dsh-world-child.mjs'),
   profile: 'fbtest', workDir: 'work', overlay: 'fbtest-world.overlay.yml',
   /** The fragment every test-homes root keeps (the runner's layout); a home outside it is refused. */
-  homesMarker: RUN.dirs.homes,
-  env: Object.freeze({ packages: 'FBTEST_WORLD_PACKAGES', extension: 'FBTEST_WORLD_EXTENSION', overlay: 'FBTEST_WORLD_OVERLAY', homes: RUN.homesEnv }),
+  homesMarker: HOMES.marker,
+  env: Object.freeze({ packages: 'FBTEST_WORLD_PACKAGES', extension: 'FBTEST_WORLD_EXTENSION', overlay: 'FBTEST_WORLD_OVERLAY', homes: HOMES.env }),
   message: Object.freeze({ ready: 'ready', reply: 'reply', call: 'call' }),
   shutdownOp: 'shutdown', waitReadyOp: 'waitReady',
   urlLine: /dsh web: (http\S+)/,
@@ -51,27 +52,18 @@ export const WORLD = Object.freeze({
   /** Variables handed down from the test process when set (FBTEST_* and the runner's isolation). */
   inherited: Object.freeze(['PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'npm_config_cache', 'npm_config_userconfig', 'FBTEST_CHROME']),
   inheritedPrefix: 'FBTEST_',
-  homeSeparator: '-', outputTail: 3000,
+  homeSeparator: HOMES.separator, outputTail: 3000,
 })
 
 /** Harness waits only; none is a product oracle. */
 export const WORLD_BUDGET = Object.freeze({ bootMs: 180000, readyMs: 90000, callMs: 120000, stopMs: 20000, killMs: 5000, pollMs: 100, turnMs: 60000 })
 
-/** The root of the throwaway homes: the runner's FBTEST_TEST_HOMES, else a private folder under the OS temp folder. */
-export const TEST_HOMES = process.env[WORLD.env.homes] ?? path.join(os.tmpdir(), 'fbtest-' + process.pid, WORLD.homesMarker)
+const homes = new WorldHomeHelper()
+/** A fresh home directly under TEST_HOMES, named `<label>-<time>-<pid>-<n>` (real path); `label` is one path component. */
+export const newHome = (label) => homes.allocate(label)
 
-let homeCounter = 0
-/** A fresh home directly under TEST_HOMES, named `<label>-<time>-<pid>-<n>` (real path). */
-export function newHome(label) {
-  const home = path.join(TEST_HOMES, [label, Date.now(), process.pid, ++homeCounter].join(WORLD.homeSeparator))
-  fs.mkdirSync(home, { recursive: true })
-  return fs.realpathSync(home)
-}
-
-/** Remove `home` only when it is a `label` home directly under TEST_HOMES (the one recursive delete). */
-export function removeHome(home, label) {
-  if (home && fs.existsSync(TEST_HOMES) && path.dirname(home) === fs.realpathSync(TEST_HOMES) && path.basename(home).startsWith(label)) fs.rmSync(home, { recursive: true, force: true })
-}
+/** Remove `home` only when newHome allocated it with `label` in this process (the one recursive delete). */
+export const removeHome = (home, label) => Boolean(home) && path.basename(home).startsWith(label + HOMES.separator) && homes.remove(home)
 
 const readManifest = (dir) => JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'))
 /** `{name, dir, selected}` of each package (the name from its own manifest when not given). */
@@ -86,13 +78,14 @@ function childEnv(home, { packages, extension, overlay, env }) {
   return {
     PATH: WORLD.defaultPath, npm_config_userconfig: WORLD.noUserConfig, FBTEST_CHROME: path.join(TEST_HOMES, WORLD.missingChrome),
     ...inherited, ...WORLD.childEnv,
+    // The caller's variables come before the world's own: they may not replace the home or its root.
+    ...env,
     DSH_HOME: home,
     [WORLD.env.homes]: TEST_HOMES,
     [DSH_ENV.runtime]: RUNTIME,
     [WORLD.env.packages]: JSON.stringify(normalisePackages(packages)),
     [WORLD.env.overlay]: JSON.stringify(overlay),
     ...(extension ? { [WORLD.env.extension]: extension } : {}),
-    ...env,
   }
 }
 
