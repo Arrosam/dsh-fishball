@@ -286,11 +286,12 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     let refused
     const done = await closeTask({
       taskId: args.taskId, reason: close.reason, endReason: close.endReason, noticePrefix: SCHEDULE.notice.owner,
-      ownerApproval: close === OWNER_CLOSE.approve, select: close.selector(store.read(), args),
+      ownerApproval: close.ownerApproval, select: close.selector(store.read(), args),
       check: async (doc) => {
         if (!decision) return close.check(doc, args)
         await verifyDecision(args)
-        ownedTask(store.read(), args)
+        // The board may have changed during the refresh: check the version against the current one.
+        return close.check(store.read(), args)
       },
       change: (doc, at) => {
         // The stops may take time. Recheck this task in the writer, not the board revision.
@@ -308,7 +309,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
         }
       },
       record: (doc, outcome) => close.record(doc, args.taskId, outcome),
-      notice: (closed) => decision && !closed.overtaken ? close.closedNotice(closed) : close.notice(closed),
+      notice: (closed) => close.notice(closed),
     })
     const sessions = sessionsOut(done.results)
     const task = taskOut(args.taskId)

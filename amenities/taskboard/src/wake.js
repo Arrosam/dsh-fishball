@@ -53,14 +53,6 @@ export const OWNER_TEXT = Object.freeze({
   ].join('\n'),
   dropActivity: ownerActivity('dropped by the owner'),
   dropOvertaken: ownerOvertaken('drop'),
-  /**
-   * Information only (the approved design): it must not read as a request for more work. The
-   * sessions the approval stopped and released (close.js) follow, as a drop's do; none, none listed.
-   */
-  approveNotice: (task, results) => [
-    `Task board: Owner approved ${JSON.stringify(task.title)} (task ${task.id}). Task is done. This is information only; no further work is requested.`,
-    ...sessionLines(results),
-  ].join('\n'),
   approveActivity: ownerActivity('approved by the owner'),
   stepApproveActivity: ownerActivity('step review approved by the owner'),
   approveOvertaken: ownerOvertaken('approval'),
