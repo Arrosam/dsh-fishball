@@ -27,10 +27,11 @@ const byId = (rows, ids) => ids.map((id) => rows.find((r) => r.id === id))
 /** DSH reads a package-relative row name (./…) as the file URL inside the package. */
 const resolvedName = (dir, name) => (name.startsWith('./') ? pathToFileURL(path.resolve(dir, name)).href : name)
 
-test('PG-MF-01 dsh-agent-connector depends on its members, ' + Object.keys(PACKAGING.external).join(', ') + ' and ' + PACKAGING.library + ' at pinned versions, bundles exactly those, ships ' + PACKAGING.shippedFile + ' and injects ' + PACKAGING.clientInject, () => {
+test('PG-MF-01 dsh-agent-connector depends on its members and ' + PACKAGING.library + ' at its version and on ' + [...Object.keys(PACKAGING.external), ...PACKAGING.ranged].join(', ') + ', bundles exactly ' + PACKAGING.bundled.join(', ') + ', ships ' + PACKAGING.shippedFile + ' and injects ' + PACKAGING.clientInject, () => {
   const manifest = manifestOf(PACKAGING.dir)
   for (const name of PACKAGING.internal) assert.equal(manifest.dependencies?.[name], manifest.version, name + ' is pinned to the connector\'s own version')
   for (const [name, pin] of Object.entries(PACKAGING.external)) assert.equal(manifest.dependencies?.[name], pin, name + ' pin')
+  for (const name of PACKAGING.ranged) assert.ok(manifest.dependencies?.[name], name + ' is a dependency')
   assert.deepEqual([...bundledOf(manifest)].sort(), [...PACKAGING.bundled].sort(), 'bundleDependencies')
   assert.ok(manifest.files?.includes(PACKAGING.shippedFile), 'files lists ' + PACKAGING.shippedFile + ': ' + JSON.stringify(manifest.files))
   assert.ok(fs.existsSync(path.join(PACKAGING.dir, PACKAGING.shippedFile)), PACKAGING.shippedFile + ' exists')

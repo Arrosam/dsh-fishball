@@ -87,17 +87,22 @@ export const PAGE = frozen({
 
 /**
  * Packaging of the part's host (owner decision 2026-12-05): dsh-agent-connector depends on and
- * bundles its members, the adapter's MCP client and the DSH side's library, pinning the internal
- * packages to its own version, and its patch inserts the members' rows unchanged after its own.
+ * bundles its members and the DSH side's library, pinning the internal packages to its own version,
+ * and its patch inserts the members' rows unchanged after its own. Owner, 2026-12-06: the adapter's
+ * MCP client stays a plain dependency and is no longer bundled (bundling it carried its closure,
+ * zod included, into the connector's tarball).
  */
 export const PACKAGING = frozen({
+  name: PRODUCT.connector.name,
   dir: PRODUCT.connector.dir,
   clientInject: '@deepseek-ai/dsh-client-ui-settings',
   /** Internal packages pinned to the connector's own version. */
   internal: [PRODUCT.adapter.name, PRODUCT.watchdog.name, PRODUCT.shared.name],
-  /** Third-party packages with their exact pins (the adapter's own pin). */
-  external: { '@modelcontextprotocol/client': '2.4.0' },
-  bundled: ['@modelcontextprotocol/client', PRODUCT.adapter.name, PRODUCT.watchdog.name, PRODUCT.shared.name],
+  /** Third-party packages with their exact pins (the client is the adapter's own pin). */
+  external: { '@modelcontextprotocol/client': '2.4.0', '@modelcontextprotocol/node': '2.1.2', '@modelcontextprotocol/server': '2.4.0' },
+  /** Third-party packages depended on at a range. */
+  ranged: ['hono'],
+  bundled: [PRODUCT.adapter.name, PRODUCT.shared.name, PRODUCT.watchdog.name],
   shippedFile: CHUNK,
   /** The library the members and the connector depend on and bundle. */
   library: PRODUCT.shared.name,

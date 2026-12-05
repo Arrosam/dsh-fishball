@@ -997,8 +997,8 @@ class SlotVerifySourceTest(LabHarness):
 class ProvisionBundledMembersTest(unittest.TestCase):
     """R5: the connector's bundled packages are found through the source's node_modules and stay inside it."""
 
-    REAL_MEMBERS = {"@modelcontextprotocol/client", "dsh-connector-adapter",
-                    "dsh-connector-watchdog", "dsh-connector-shared"}
+    # Owner, 2026-12-06: the connector no longer bundles @modelcontextprotocol/client (a plain dependency).
+    REAL_MEMBERS = {"dsh-connector-adapter", "dsh-connector-watchdog", "dsh-connector-shared"}
 
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()

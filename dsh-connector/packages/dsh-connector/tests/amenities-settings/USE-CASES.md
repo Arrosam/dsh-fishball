@@ -65,7 +65,7 @@ Configurable rows: `dsh-connector-adapter`, `dsh-connector-watchdog`; never: `pr
 | watchdog-model | PG-MD-UC-01 | UC | a plain or effort model is written at once; the empty option unsets |
 | watchdog-model | PG-MD-DT-01 | DT | over an inherited model the empty option names it exactly in en and zh (not "Disabled"), also after and clearing re-inherits it; a saved model missing from the catalog keeps a fallback label and can be cleared |
 | watchdog-model | PG-MD-ST-01 | ST | missing / failed / empty catalog shows a note, other settings stay; a refused pick shows an alert |
-| packaging | PG-MF-01 | EP | the connector depends on adapter, watchdog, shared (pinned to its own version) and @modelcontextprotocol/client 2.4.0, bundles exactly those, ships client.amenities.js, injects dsh-client-ui-settings |
+| packaging | PG-MF-01 | EP | the connector depends on adapter, watchdog, shared (pinned to its own version), @modelcontextprotocol/client 2.4.0, node 2.1.2, server 2.4.0 and hono; bundles exactly adapter, shared, watchdog (owner 2026-12-06: not the MCP client, whose closure carried zod); ships client.amenities.js, injects dsh-client-ui-settings |
 | packaging | PG-MF-02 | EP | the connector and both members depend on and bundle dsh-connector-shared |
 | packaging | PG-MF-03 | EP | the connector's patch = dsh-connector, dsh-connector-ui, then the adapter's and Watchdog's own patch rows unchanged and in order |
 | packaging | PG-MF-04 | EP | the all-in-one bundle's patch carries the same member rows |
