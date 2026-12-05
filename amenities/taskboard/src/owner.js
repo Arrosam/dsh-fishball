@@ -3,18 +3,19 @@
  * awaiting review (docs/proposals/taskboard-approve/), Reopen a done or dropped one. Nothing else on
  * the board is the owner's to write: tasks, notes and statuses are Fishball's, set through
  * its tools. Pure: the caller passes the clock and ids; Drop and Approve run through the shared close
- * (close.js, service.js closeTask), which stops, detaches and releases the sessions.
+ * (close.js, close-service.js closeTask), which stops, detaches and releases the sessions.
  */
 import { APPROVE, END_REASON, OWNER } from './constants/closes.js'
 import { ACTIVITY } from './constants/presentation.js'
 import { PROCEDURE } from './constants/procedures.js'
 import { STATUS } from './constants/statuses.js'
-import { CODE, TRANSITION_CODE } from './constants/transitions.js'
-import { codePoints, invalid, isRecord, refusal, transitionError } from './input.js'
+import { TRANSITION_CODE } from './constants/transitions.js'
+import { codePoints, invalid, isRecord, transitionError } from './input.js'
 import { checkVersion, revisedTask } from './revision.js'
 import { sessionsOf, settleProcedure, withActivity, withStatus } from './tasks.js'
 import { closeNotice, isClosed, stepCloseNotice } from './close.js'
 import { OWNER_TEXT, wakeEntry } from './wake.js'
+import { taskIn } from './board-context.js'
 import { stepReviewOf } from './procedure-snapshot.js'
 import { approvedStep } from './procedure-transitions.js'
 
@@ -44,8 +45,7 @@ export function instructionOf(value) {
 
 /** The task the owner named at the version they saw, or the refusal (not found, stale). */
 export function ownedTask(doc, { taskId, expectedVersion }) {
-  const task = doc.tasks.find((item) => item.id === taskId)
-  if (task === undefined) throw refusal(CODE.notFound, 'taskId')
+  const task = taskIn(doc, taskId)
   checkVersion(task, expectedVersion)
   return task
 }
@@ -60,7 +60,7 @@ const notAllowed = (task, to, hint, code = TRANSITION_CODE.notAllowed) => transi
 
 /**
  * The owner's closes (the user, 2026-11-30: a task that becomes done or dropped by any path has its
- * sessions stopped, detached and released), each one shared close (close.js, service ownerClose) that
+ * sessions stopped, detached and released), each one shared close (close.js, review-service.js ownerClose) that
  * differs only in these parts:
  * - `reason`, `endReason`: the connector's stop/release reason and the attachments' end reason;
  * - `from(task)` (task closes): whether the task may be closed so (checked before any stop, and again in

@@ -31,7 +31,7 @@ export function stepArgs(args) {
 /**
  * The procedure after one step change, and the steps whose sessions end with it (`closing`: stopped,
  * detached and released through the shared close). Refusals: NO_PROCEDURE, STEP_NOT_FOUND,
- * STEP_NOT_OPEN, PROCEDURE_COMPLETE. A review payload is the caller's (step-service.js).
+ * STEP_NOT_OPEN, PROCEDURE_COMPLETE. A review payload is the caller's (procedure-service.js).
  * @param change - {action, stepId?, stages?, review(): the step's normalized review record, asked for only by a review step's done}
  */
 export function stepped(procedure, change, { at, newId }) {

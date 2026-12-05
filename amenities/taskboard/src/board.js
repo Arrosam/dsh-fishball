@@ -63,6 +63,9 @@ function initialStatus(value, field, taskId) {
   })
 }
 
+/** The document with task `index` revised from `previous` to `task` (the same document when unchanged), and the task. */
+const withRevised = (doc, index, previous, task) => (task === previous ? { doc, task } : { doc: { ...doc, tasks: doc.tasks.with(index, task) }, task })
+
 /**
  * taskboard_add: `args.tasks` (1+ items) into one Project, appended in item order. `args.project`
  * is a Project ID or exact path; only its omission selects Default (never the owner's open folder).
@@ -107,7 +110,7 @@ function moveTask(doc, args, at) {
   const previous = doc.tasks[index]
   checkVersion(previous, args.expectedVersion)
   const task = revisedTask(previous, { project_id: projectById(doc, args.project_id, 'project_id').id }, at)
-  return task === previous ? { doc, task } : { doc: { ...doc, tasks: doc.tasks.with(index, task) }, task }
+  return withRevised(doc, index, previous, task)
 }
 
 function taskIndex(doc, args) {
@@ -151,7 +154,7 @@ export function updateTask(doc, args, at, sessionsOf, { newId } = {}) {
   if (changes.status === STATUS.watching) changes.watch = armWatch(doc, previous, args.watch, { at, newId })
   else if (Object.hasOwn(args, 'watch')) invalid('watch')
   const task = revisedTask(previous, changes, at)
-  return task === previous ? { doc, task } : { doc: { ...doc, tasks: doc.tasks.with(index, task) }, task }
+  return withRevised(doc, index, previous, task)
 }
 
 /** taskboard_read's request: only these keys, checked before the read. */

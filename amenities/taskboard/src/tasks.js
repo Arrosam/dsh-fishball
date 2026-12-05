@@ -5,10 +5,9 @@
  * takes the document and returns the next one (the same object when nothing changed); the caller
  * passes the clock, ids and the observed session states (`stateOf(binding)`).
  */
-import { END_REASON } from './constants/closes.js'
 import { ID, LIMITS } from './constants/persistence.js'
 import { ACTIVITY, TEXT } from './constants/presentation.js'
-import { BLOCKED_REASON, CLOSED_STATUSES, SESSION_STATE, STATUS } from './constants/statuses.js'
+import { BLOCKED_REASON, CLOSED_STATUSES, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { forcedBlocked, forcedInProgress, waitEnded } from './rules.js'
 import { activeBindings, isActive, sameSession } from './bindings.js'

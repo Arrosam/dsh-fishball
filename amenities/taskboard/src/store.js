@@ -14,6 +14,7 @@ import { CODE } from './constants/transitions.js'
 import { isRecord, refusal } from './input.js'
 import { latchDependencyChanges } from './blocks.js'
 import { assertForest, fenceDeletion } from './projects.js'
+import { serialQueue } from './serial.js'
 
 const CONTENT = Object.freeze(['projects', 'procedures', 'tasks', 'memos', 'bindings', 'watchHooks'])
 const LISTS = Object.freeze(['projects', 'procedures', 'tasks', 'memos', 'bindings', 'receipts', 'outbox', 'watchHooks', 'deletions'])
@@ -61,7 +62,7 @@ export const SPEC = Object.freeze({
 export async function openStore(ctx, { defineDomain }) {
   const domain = await ctx.storage.domain.open(defineDomain(SPEC))
   const listeners = new Set()
-  let tail = Promise.resolve()
+  const queue = serialQueue()
   let writesUncertain = false
 
   /**
@@ -72,7 +73,7 @@ export async function openStore(ctx, { defineDomain }) {
    * belongs to; every other writer is fenced off its claimed members, projects.js fenceDeletion).
    */
   function change(fn) {
-    const result = tail.then(async () => {
+    return queue(async () => {
       if (writesUncertain) throw refusal(CODE.unavailable)
       const before = domain.global.get()
       const { doc: changed = before, ownerApprovedTaskId, operationId, ...rest } = await fn(before)
@@ -91,8 +92,6 @@ export async function openStore(ctx, { defineDomain }) {
       }
       return { before, after, result: rest }
     })
-    tail = result.catch(() => {})
-    return result
   }
 
   return Object.freeze({

@@ -5,7 +5,7 @@
  * that can be stopped before detaching. Detaching also releases them from Fishball at the same time."
  * Every closer goes through here: Fishball's taskboard_update, the owner's Drop (and Approve), and a
  * Project deletion (one close per task). Pure:
- * service.js closeTask stops the sessions, commits `closeCommit` (detach and status in one write),
+ * close-service.js closeTask stops the sessions, commits `closeCommit` (detach and status in one write),
  * releases them, then commits `closeRecord` (what was done to each, and Fishball's notice). So a
  * closed task never keeps an attachment, whatever a stop or release did.
  */
@@ -77,7 +77,7 @@ export function closeCommit(doc, { taskId, endReason, at, change, select = ALL, 
   const detached = closePlan(doc, taskId, select)
   const next = closeBindings(doc, (binding) => detached.includes(binding), endReason, at)
   // A planned binding another write ended during the stops (a detach) was still stopped by this close,
-  // which owns its session until the release (service.js closingSessions): it is released and reported too.
+  // which owns its session until the release (close-service.js `owns`): it is released and reported too.
   const handled = [...detached, ...planned.filter((binding) => !detached.some((item) => item.bindingId === binding.bindingId))]
   const changed = before === undefined ? undefined : change(next, at)
   const overtaken = changed === undefined

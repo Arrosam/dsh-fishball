@@ -303,7 +303,7 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
     evaluate,
     /**
      * Keep `taskId` from waking Fishball, and from any host-forced status change, until the
-     * returned release is called (a close, service.js closeTask: its stops end a wait or a run, which
+     * returned release is called (a close, close-service.js closeTask: its stops end a wait or a run, which
      * would otherwise move the task or wake Fishball for the task being closed). A reserved wake of it
      * is not sent meanwhile either.
      */

@@ -62,7 +62,9 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
 | `src/wake.js`, `src/scheduler.js` | reminder eligibility, wake text and delivery |
 | `src/blocks.js`, `src/watches.js`, `src/watch-author.js` | block resolution; reusable watch definitions and arms; subagent authoring |
 | `src/sessions.js`, `src/updater.js`, `src/model.js`, `src/updater-constants.js` | session states; returns and auto-update; the model port |
-| `src/service.js`, `src/tools.js`, `src/routes.js`, `src/view.js` | shared operations; tools; owner routes; the board view |
+| `src/service.js`, `src/tools.js`, `src/routes.js`, `src/view.js` | shared task operations composing the services below; tools; owner routes; the board view |
+| `src/close-service.js`, `src/review-service.js`, `src/procedure-service.js`, `src/project-service.js` | the one close queue and its recovery; the owner's Drop, Approve, Send back and Reopen; steps and the procedure library; Projects and their deletion |
+| `src/board-context.js`, `src/session-control.js`, `src/serial.js` | the services' shared Store and helpers; the connector's session stop and release; the one-at-a-time queue |
 | `src/owner.js`, `src/reviews.js`, `src/close.js` | the owner's Drop, Approve and Reopen; review decisions; the shared close |
 | `src/store.js`, `src/reset.js` | the store; the one-time alpha reset |
 | `src/guide.js`, `src/reminder.js` | the prompt guide; the compaction reminder |

@@ -20,7 +20,8 @@ import { resetRetiredBoards } from './src/reset.js'
 import { createModelPort } from './src/model.js'
 import { createSessions } from './src/sessions.js'
 import { createScheduler } from './src/scheduler.js'
-import { createService, newId } from './src/service.js'
+import { createService } from './src/service.js'
+import { newId, unpaused } from './src/board-context.js'
 import { watchStatusNotices } from './src/notices.js'
 import { reviewProvider } from './src/reviews.js'
 import { FEEDBACK_SOURCE, feedbackProvider } from './src/feedback.js'
@@ -38,6 +39,11 @@ import { claimOf } from './src/projects.js'
 const INITIAL_CYCLE = 'initial'
 /** Inventory cleanup leaves a Project deletion's claimed bindings to that deletion's own close. */
 const unclaimed = (doc, binding) => !claimOf(doc)?.tasks.has(binding.taskId)
+/** Close the unclaimed active bindings `match` selects, as `reason`; a failed write leaves them for the next inventory. */
+const closeUnclaimed = (store, match, reason, at) => store.change((doc) => {
+  const next = closeBindings(doc, (item) => unclaimed(doc, item) && match(item), reason, at)
+  return next === doc ? {} : { doc: next }
+}).catch(() => {})
 const canRepeatAfter = (event) => event?.data?.reason?.kind === undefined || event.data.reason.kind === HOST.outcomeCompleted
 /**
  * A turn the host cut (a restart or crash), not a failure of Fishball: at setup it settles the manager
@@ -95,10 +101,7 @@ export async function apply(ctx) {
     const sessions = createSessions({
       instance: current, logger,
       onChange: () => { notifyChanged(); void scheduler.evaluate() },
-      onGone: (targetId, endpointEpoch, listed) => void store.change((doc) => {
-        const next = closeBindings(doc, (item) => unclaimed(doc, item) && item.targetId === targetId && item.endpointEpoch === endpointEpoch && !listed.has(item.sessionId), END_REASON.released, now())
-        return next === doc ? {} : { doc: next }
-      }).catch(() => {}),
+      onGone: (targetId, endpointEpoch, listed) => void closeUnclaimed(store, (item) => item.targetId === targetId && item.endpointEpoch === endpointEpoch && !listed.has(item.sessionId), END_REASON.released, now()),
     })
     const stateOf = (item) => sessions.stateOf(item.targetId, item.endpointEpoch, item.sessionId)
     // Review rows follow binding and session-state changes as well as task changes (onBoard hears both).
@@ -138,7 +141,7 @@ export async function apply(ctx) {
       if (disposed) return
       const targets = sessions.targets()
       const retired = (item) => targets.some((each) => each.targetId === item.targetId && each.endpointEpoch !== item.endpointEpoch && each.state === HOST.targetConnected)
-      await store.change((doc) => { const next = closeBindings(doc, (item) => unclaimed(doc, item) && retired(item), END_REASON.retired, now()); return next === doc ? {} : { doc: next } }).catch(() => {})
+      await closeUnclaimed(store, retired, END_REASON.retired, now())
       await sessions.refreshAll(connectedEpochs())
     }
     // Polled only while something is attached: unattached sessions need no timer of their own.
@@ -177,7 +180,7 @@ export async function apply(ctx) {
         if (session !== agent.session) return
         if (event.type === HOST.userMessage && event.data?.source?.kind === HOST.humanSource) {
           // The owner's own next message lifts the Stop latch.
-          void store.change((doc) => (doc.paused ? { doc: { ...doc, paused: null } } : {})).catch(() => {})
+          void store.change(unpaused).catch(() => {})
           return
         }
         // A new turn supersedes the stop held so far (one still waiting for the gap, its settle delay or
