@@ -27,16 +27,19 @@ export const HOMES = Object.freeze({
 /** The root of the throwaway homes: the runner's FBTEST_TEST_HOMES, else a private folder under the OS temp folder. */
 export const TEST_HOMES = process.env[HOMES.env] ?? path.join(os.tmpdir(), HOMES.standalonePrefix + process.pid, HOMES.marker)
 
+/** The runner's TMPDIR and homes are siblings under its private base: that base is the trusted boundary. */
+const boundary = () => path.dirname(fs.realpathSync(os.tmpdir()))
+
 export class WorldHomeHelper {
+  /** Process-wide, so two helpers on one root never pick the same name in the same millisecond. */
+  static #counter = 0
   #owned = new Set()
-  #counter = 0
   constructor(root = TEST_HOMES) { this.configuredRoot = root }
 
   /** The canonical root (it may not exist yet), refused outside the temp folder's parent or without the marker. */
   root() {
-    // The runner's TMPDIR and homes are siblings under its private base: that base is the trusted boundary.
-    const boundary = path.dirname(fs.realpathSync(os.tmpdir()))
-    const root = tempPath(path.resolve(this.configuredRoot), { root: boundary, boundary })
+    const edge = boundary()
+    const root = tempPath(path.resolve(this.configuredRoot), { root: edge, boundary: edge })
     if (!root.endsWith(path.sep + HOMES.marker)) throw new Error(HOMES.badRoot + this.configuredRoot)
     return root
   }
@@ -44,7 +47,7 @@ export class WorldHomeHelper {
   /** The canonical `home` when it is a direct child of the root; anything else throws. */
   contains(home) {
     const root = this.root()
-    const resolved = tempPath(home, { root })
+    const resolved = tempPath(home, { root, boundary: boundary() })
     if (path.dirname(resolved) !== root) throw new Error(HOMES.outside + home)
     return resolved
   }
@@ -54,7 +57,7 @@ export class WorldHomeHelper {
     if (typeof label !== 'string' || !HOMES.label.test(label)) throw new Error(HOMES.badLabel + JSON.stringify(label))
     const root = this.root()
     fs.mkdirSync(root, { recursive: true })
-    const home = path.join(root, [label, Date.now(), process.pid, ++this.#counter].join(HOMES.separator))
+    const home = path.join(root, [label, Date.now(), process.pid, ++WorldHomeHelper.#counter].join(HOMES.separator))
     // Not recursive: an existing folder is never adopted as a new allocation.
     fs.mkdirSync(home)
     this.#owned.add(home)
