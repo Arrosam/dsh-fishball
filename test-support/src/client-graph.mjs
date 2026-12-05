@@ -31,7 +31,8 @@ export function moduleTable({ page, platform, graph, loadChunk }) {
   const registered = new Map(page.registrations.map((r) => [keyOf(r), r]))
   const exportsOf = new Map()
   const required = []
-  const refresh = () => { for (const r of page.registrations) if (!registered.has(keyOf(r))) registered.set(keyOf(r), r) }
+  // A key registered twice (a script run again) answers its latest registration, as before any refresh.
+  const refresh = () => { for (const r of page.registrations) registered.set(keyOf(r), r) }
   const materialize = (key) => {
     refresh()
     if (!registered.has(key)) throw new Error('scripted page: nothing registered as ' + JSON.stringify(key))

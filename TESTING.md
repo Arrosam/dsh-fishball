@@ -44,7 +44,7 @@ See [the package inventory comparison](TESTING-INVENTORY.md) for the test-split 
 
 ## Independence
 
-Tests may import their own files or package, Node built-ins, and declared dependencies by package name through their public exports. Declare shared test helpers as dev dependencies in each consumer. Do not import other workspaces’ source or tests by path, or inherit a nested package’s dependency declarations from its parent. Cross-package scenarios belong in release-only integration workspaces. The runner checks static imports, re-exports, literal `import()` and `require()` calls, common path-literal references, and the existing amenity boundaries before executing the package.
+Tests may import their own files or package, Node built-ins, and declared dependencies by package name through their public exports. Declare shared test helpers as dev dependencies in each consumer; [dsh-test-support](<test-support/README.md>) is the neutral one both the Fishball and the connector/instance sides may use. Do not import other workspaces’ source or tests by path, or inherit a nested package’s dependency declarations from its parent. Cross-package scenarios belong in release-only integration workspaces. The runner checks static imports, re-exports, literal `import()` and `require()` calls, common path-literal references, and the existing amenity boundaries before executing the package.
 
 ## Client chunk stamps
 

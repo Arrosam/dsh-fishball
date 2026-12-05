@@ -2,8 +2,8 @@
  * `@deepseek-ai/dsh-client-ui-primitives` for a scripted page, over ./react-shim's React.
  *
  * The form logic is DSH's own: `SettingsFormModel` and `settingsTextField` are cut unchanged from
- * a DSH's shipped web frontend bundle (dsh-web-frontend/dist/assets/index-*.js) and evaluated here, so a page's staging, plan, save order and failure flag are the real ones. The
- * bundle cannot be imported in Node (a browser build that touches the DOM at load), so the two
+ * a DSH's shipped web frontend bundle (dsh-web-frontend/dist/assets/index-*.js) and evaluated here,
+ * so a page's staging, plan, save order and failure flag are the real ones. The bundle cannot be imported in Node (a browser build that touches the DOM at load), so the two
  * definitions are found by their export names and evaluated alone. The model's one outside
  * dependency, the bundle's snapshot store (`bind`), is ./react-shim `snapshotStore` (same face:
  * getSnapshot, subscribe, set, update).

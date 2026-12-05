@@ -222,7 +222,7 @@ export async function openPage(t, sdk, setup, name = PAGE_NAME.ipv4, options = {
   const host = await loginAs(setup, name)
   const storage = storageRecorder()
   const EventSource = eventSourceFor(host)
-  const prepare = (sandbox) => { storage.prepare(sandbox); sandbox.sandbox.EventSource = EventSource; sandbox.window.EventSource = EventSource }
+  const prepare = (sandbox) => { storage.prepare(sandbox); sandbox.window.EventSource = EventSource }
   const page = await openMainPage(t, { sdk, host, prepare, ...options })
   const embed = () => page.registrations.filter((r) => r.owner === V3.embed.name && !r.disposed)
   // The parts are package-local chunks loaded after their fetches: wait for embed-UI's first

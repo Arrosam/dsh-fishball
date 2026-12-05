@@ -23,7 +23,7 @@ SDK binding hook, temp folders, waits). This package is the one home both sides 
 - **Only what both sides use.** A module moves here when the same code exists (or is needed) on both
   sides. Side-specific worlds, fakes, runners, case naming and DSH selection stay in their side's
   helpers, which re-export these modules under their old names so no consumer changes.
-- Consumers declare it as a dev dependency (TESTING.md).
+- Consumers declare it as a dev dependency, like every shared test helper (TESTING.md).
 
 ## Modules
 
@@ -37,15 +37,17 @@ SDK binding hook, temp folders, waits). This package is the one home both sides 
 | `./primitives` | DSH's primitives module for a scripted page: `realFormLogic(assets)` (DSH's own `SettingsFormModel`/`settingsTextField` cut from the frontend bundle in `assets`), `primitivesFor(React, {assets, modal, extra})`, `STAND_IN`, `DESIGN` | two copies |
 | `./sdk-binder` | `SdkBinder({tag, versionsDir, roots})`: `url(file, version)`, `import(file, version)`, `versionOf(url)`, `addRoot(dir)`; a module graph whose DSH imports (`fromSdk`, override with super to add more) resolve from one installed version | three copies |
 | `./dsh-patch` | `DshPatchHelper({label, shipped})`: `load`, `compose`, `walk`, `findRows`, `insertedRows`, `rowFile`, `resolve`, `contextFor`, `profileContextOf`; a side binds it to its DSH by overriding `dshModule(name)` and `dshPackageDir(name)` | Fishball only; the connector side re-implemented `insertedRows` because it could not import it |
+| `./dispose` | `idempotent(fn)`, `effectDisposer(effect)` (a Cordis effect's result as one idempotent disposer) | Fishball; re-implemented (not idempotent) in the connector and instance page services |
+| `./leaks` | `filesUnder(dir)`, `leakHits(planted, {places, dirs, allowed})`, `modeOf(file)`, `LEAKS` | instance scratch and the connector adapter's tests |
 | `./frozen` | `FrozenObjectHelper` / `FrozenDataHelper`, `frozenObjects`, `frozenData` | Fishball class; inline copies on the connector side |
-| `./temp-path`, `./temp-dirs`, `./scope` | `tempPath(target, {root, allowRoot, boundary})`; `TempDirsHelper`, `canonicalTmp`, `tempRoot(scope, prefix)`; `cleanups(t)` (one LIFO cleanup stack per test) | two copies of cleanups / tempRoot / canonicalTmp |
+| `./temp-path`, `./temp-dirs`, `./scope` | `tempPath(target, {root, allowRoot, boundary})`; `TempDirsHelper`, `canonicalTmp`, `tempRoot(scope, prefix)`; `cleanups(t)` (one LIFO cleanup stack per test) | three copies of cleanups / tempRoot / canonicalTmp (Fishball, instance, connector adapter tests) |
 | `./wait` | `sleep`, `until(predicate, timeoutMs, stepMs)`, `spin`, `settle(rounds)`, `settleFor(ms)`, `deferred()` | two copies |
 
 ## What stays out
 
 Anything that names a side or a DSH selection policy: DSH version discovery and release matrices,
 case naming (`[DSH v]` vs `[SDK v]`), DSH worlds and workers, fake connectors and models, scripted
-pages and their services, the headless-Chromium tools, package catalogues and the runner. The
+pages and their side-specific services (layout, remote, configForms…), the headless-Chromium tools, package catalogues and the runner. The
 instance helpers' deadline-free waits (`gate`, `hold`, `until(cond, step)`) have a different
 contract from `./wait` and stay there.
 

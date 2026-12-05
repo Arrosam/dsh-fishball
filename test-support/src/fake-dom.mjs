@@ -1,5 +1,5 @@
 /**
- * A small DOM for pages run in node:vm (./browser-sandbox, ./scripted-page): elements with real
+ * A small DOM for pages run in node:vm (./browser-sandbox and the pages built on it): elements with real
  * attribute storage, a parent/children tree, capture and bubble listeners, the simple selectors
  * client scripts use, and MutationObservers that see attribute changes as a browser reports them.
  *

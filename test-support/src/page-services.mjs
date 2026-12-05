@@ -8,6 +8,7 @@
  * Translation is DSH's rule: the active language, then `en`, then the key itself; `{name}` is
  * replaced from `params` when present.
  */
+import { effectDisposer } from './dispose.mjs'
 
 const LOCALE = Object.freeze({ fallback: 'en', placeholder: /\{(\w+)\}/g })
 
@@ -28,13 +29,9 @@ export function pageServices(shim, lang) {
       bump()
       return () => { const at = list.indexOf(entry); if (at >= 0) { list.splice(at, 1); bump() } }
     },
-    // The slot is always declared here, so the injection runs once and its effect is disposed with it.
-    // An effect is a disposer or, from a generator callback, an iterable of disposers.
-    inject(_name, callback) {
-      const effect = callback()
-      const disposers = typeof effect === 'function' ? [effect] : effect && typeof effect[Symbol.iterator] === 'function' ? [...effect] : []
-      return () => { for (const dispose of disposers.reverse()) if (typeof dispose === 'function') dispose() }
-    },
+    // The slot is always declared here, so the injection runs once and its effect is disposed with it
+    // (a disposer or, from a generator callback, an iterable of disposers; disposed once).
+    inject: (_name, callback) => effectDisposer(callback()),
     entries: (name) => [...(entries.get(name) ?? [])],
     entriesOfSlot: (name) => [...(entries.get(name) ?? [])],
     subscribe: () => () => {},

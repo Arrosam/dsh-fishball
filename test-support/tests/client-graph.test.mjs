@@ -4,7 +4,8 @@
  * Techniques: EP for the module table's specifier kinds (platform module, graph entry by id and by
  * <id>/client, asset, miss) and lookups (registered entry, unregistered key); EP for where a chunk
  * comes from (the client's own folder, a <id>/<file> replacement) and for a chunk's owner (a scoped
- * id outside the graph, an unscoped graph entry); ST for a chunk (absent → loaded once on first use).
+ * id outside the graph, an unscoped graph entry); ST for a chunk (absent → loaded once on first use)
+ * and for a key registered twice (latest registration → refreshed → still that instance).
  */
 import assert from 'node:assert/strict'
 import path from 'node:path'
@@ -20,6 +21,9 @@ const FIXTURE = Object.freeze({
   asset: 'img.svg',
   missing: 'nowhere',
   miss: /missed the module table/,
+  twice: 'tstest-twice',
+  /** One script run twice: its registrations in order. */
+  runs: Object.freeze(['first run', 'second run']),
 })
 
 // ------------------------------------------------------------------------------- require
@@ -60,6 +64,16 @@ test('TS-GRAPH-EP-02 has answers registered entries only; materialize of an unre
   assert.throws(() => table.materialize(FIXTURE.missing))
   const a = table.materialize('a')
   assert.equal(a.get('b/client'), a.get('b'), '<id>/client is the same module instance as <id>')
+})
+
+test('TS-GRAPH-ST-02 a key registered twice answers its latest registration, the same instance after a refresh', () => {
+  const page = { registrations: [] }
+  const table = moduleTable({ page, platform: {}, graph: [{ id: FIXTURE.twice }], loadChunk: async () => {} })
+  for (const value of FIXTURE.runs) page.registrations.push({ id: FIXTURE.twice, factory: () => ({ value }) })
+  const latest = table.materialize(FIXTURE.twice)
+  assert.equal(latest.value, FIXTURE.runs.at(-1))
+  assert.equal(table.has(FIXTURE.twice), true)
+  assert.equal(table.materialize(FIXTURE.twice), latest, 'after has() refreshed the table: the same instance')
 })
 
 // ------------------------------------------------------------------------------- chunks

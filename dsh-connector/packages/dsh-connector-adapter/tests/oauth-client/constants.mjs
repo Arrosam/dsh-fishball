@@ -42,7 +42,6 @@ export const DSH = Object.freeze({
   allLevels: 3,
   /** R-OA-21 rule 9 / S7c S1: the credential file's mode. */
   fileMode: 0o600,
-  modeBits: 0o777,
   /** dsh-atomic-write's in-flight copy: `<file>.<random hex>.tmp`, renamed onto the file when written. */
   atomicTempSuffix: '.tmp',
 })

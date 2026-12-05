@@ -1,7 +1,7 @@
 /**
  * dsh-test-support ./fake-dom and ./browser-sandbox: the page classic client scripts run in.
  * Techniques: EP over selector kinds and event phases, DT for MutationObserver options × the
- * changed attribute, EP for what a page offers a script (registrations, currentScript, location,
+ * changed attribute, DT for location (baseURI fragment yes / no × hash empty / not), EP for what a page offers a script (registrations, currentScript, location,
  * fetch, window listeners, window.open, matchMedia, styles, timers).
  */
 import assert from 'node:assert/strict'
@@ -13,6 +13,7 @@ import { settle } from 'dsh-test-support/wait'
 
 const FIXTURE = Object.freeze({
   base: 'http://page.test/app/',
+  fragment: '#from-base', view: '#view=x',
   attr: 'data-fbtest-mark',
   other: 'data-fbtest-other',
 })
@@ -125,6 +126,19 @@ test('TS-SBX-EP-01 a classic script registers with __ModuleLoader__, sees curren
   assert.equal(page.registrations[1].chunk, 'part.js')
   assert.deepEqual(calls, ['api/x'])
   assert.equal(page.document.currentScript, null, 'currentScript is cleared after the script')
+})
+
+const HASH_ROWS = Object.freeze([
+  { row: 1, baseURI: FIXTURE.base, hash: '', location: FIXTURE.base, why: 'no fragment anywhere' },
+  { row: 2, baseURI: FIXTURE.base + FIXTURE.fragment, hash: '', location: FIXTURE.base + FIXTURE.fragment, why: 'empty hash keeps the base fragment' },
+  { row: 3, baseURI: FIXTURE.base, hash: FIXTURE.view, location: FIXTURE.base + FIXTURE.view, why: 'a hash is added' },
+  { row: 4, baseURI: FIXTURE.base + FIXTURE.fragment, hash: FIXTURE.view, location: FIXTURE.base + FIXTURE.view, why: 'a hash replaces the base fragment' },
+])
+test('TS-SBX-DT-01 location is baseURI with hash added: an empty hash keeps a fragment baseURI has, a non-empty one replaces it', () => {
+  for (const r of HASH_ROWS) {
+    const page = createBrowserSandbox({ lang: 'en', baseURI: r.baseURI, hash: r.hash })
+    assert.equal(String(page.window.location), r.location, `row ${r.row}: ${r.why}`)
+  }
 })
 
 test('TS-SBX-EP-02 window listeners, window.open, matchMedia changes, styles and timers', async (t) => {

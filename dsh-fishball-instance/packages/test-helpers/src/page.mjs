@@ -11,13 +11,13 @@
  * Observation points: the slot entries the plugins register (mount one with `mountEntry`), every
  * request the page sent, page console errors and plugin failures.
  */
-import fs from 'node:fs'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { loadClients } from 'dsh-test-support/client-graph'
 import { pageServices } from 'dsh-test-support/page-services'
+import { reactDomModules } from 'dsh-test-support/react-shim'
 import { settle as settleRounds } from 'dsh-test-support/wait'
 import { createBrowserSandbox } from './browser-sandbox.mjs'
-import { applyPlugins, moduleTable } from './client-graph.mjs'
+import { applyPlugins } from './client-graph.mjs'
 import { PAGE } from './constants.mjs'
 import { createReactShim, findAll, textOf } from './react-shim.mjs'
 import { cordisOf } from './sdk.mjs'
@@ -97,18 +97,9 @@ export async function openPage(t, { sdk, packageDir, id, entry = 'client.js', la
   const page = createBrowserSandbox({ lang, baseURI: base, fetch: pageFetch, console: pageConsole })
   const shim = createReactShim({ stale() {} })
   const { React } = shim
-  const reactDomClient = { createRoot: () => ({ render() {}, unmount() {} }) }
-  const platform = {
-    [PAGE.platform.react]: React,
-    [PAGE.platform.reactDom]: { createPortal: (node) => node, ...reactDomClient },
-    [PAGE.platform.reactDomClient]: reactDomClient,
-    [PAGE.platform.primitives]: primitives(React),
-  }
-  const run = (file) => { const at = path.join(packageDir, file); page.run(fs.readFileSync(at, 'utf8'), at, pathToFileURL(at).href) }
-  run(entry)
-  const graph = [{ id, rev: 'test' }]
-  const loads = new Set()
-  const table = moduleTable({ page, platform, graph, loadChunk: (_owner, file) => { const load = Promise.resolve().then(() => run(file)); loads.add(load); load.finally(() => loads.delete(load)).catch(() => {}); return load } })
+  const platform = { [PAGE.platform.react]: React, ...reactDomModules(), [PAGE.platform.primitives]: primitives(React) }
+  // Package-local chunks load from the entry's own folder, as DSH's chunk route serves them.
+  const { graph, table, settleChunks } = loadClients(page, [{ id, file: path.join(packageDir, entry) }], { platform })
   const services = pageServices(shim, lang)
   const Context = await cordisOf(sdk)
   const root = new Context()
@@ -117,7 +108,7 @@ export async function openPage(t, { sdk, packageDir, id, entry = 'client.js', la
   root.provide('locale', services.locale)
   for (const [name, service] of Object.entries(extraServices(shim))) root.provide(name, service)
   const plugins = applyPlugins(root, graph, table, errors)
-  const settleAll = async () => { await settle(); while (loads.size > 0) { await Promise.allSettled([...loads]); await settle() } }
+  const settleAll = () => settleChunks(settle)
   await settleAll()
   t.after(async () => {
     for (const key of shim.roots()) shim.unmountRoot(key)

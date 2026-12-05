@@ -11,6 +11,7 @@
     "../amenities/connector-amenities",
     "packages/dsh-connector-shared",
     "packages/dsh-connector-test-helpers",
+    "../test-support",
     "integration/*"
   ],
   "engines": {

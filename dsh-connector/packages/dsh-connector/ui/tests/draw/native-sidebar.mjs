@@ -15,8 +15,6 @@ export async function mountNativeSidebar(t, sdk, page, referenceLabel) {
   const { React } = page.shim
   const browser = createBrowserSandbox({ lang: 'en', baseURI: page.baseURI })
   browser.sandbox.process = { env: {} }
-  const createElement = browser.document.createElement
-  browser.document.createElement = () => ({ ...createElement(), dataset: {} })
   const reference = { options: { id: NATIVE.plugins, label: referenceLabel },
     Component: ({ size }) => React.createElement('svg', { width: size, height: size }) }
   const items = () => [...page.entries(SLOT.fish), reference]

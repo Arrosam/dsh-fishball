@@ -41,7 +41,6 @@ export const SDK_LAYOUT = Object.freeze({
   nodeModules: 'node_modules',
   packageFile: 'package.json',
   entry: path.join('lib', 'index.js'),
-  scope: '@deepseek-ai/',
 })
 
 /** The URL query tag that binds a module graph to one DSH version (sdk.mjs). */

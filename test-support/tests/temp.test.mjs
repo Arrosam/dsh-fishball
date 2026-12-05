@@ -3,8 +3,8 @@
  * Techniques: EP for temp-path containment (inside, the root itself, outside, an escaping symlink, a
  * dangling one); ST for a TempDirsHelper's folders (made → removed by remove / removeAll / within,
  * after return and after a throw) with EP over who made a folder (this helper, another helper, by
- * hand); BVA / EP for a folder prefix (one character, one component, empty, climbing, descending,
- * not a string); ST for a cleanup scope (deferred → run LIFO once from one after hook) and DT for its
+ * hand); BVA / EP for a folder prefix (one character, one component, a leading dot, empty, climbing,
+ * descending, not a string); ST for a cleanup scope (deferred → run LIFO once from one after hook) and DT for its
  * outcome (no cleanup throws / one throws / two throw).
  */
 import assert from 'node:assert/strict'
@@ -106,14 +106,18 @@ const PREFIX_ROWS = Object.freeze([
   { row: 4, prefix: 'a/b', valid: false, why: 'descends' },
   { row: 5, prefix: '..', valid: false, why: 'climbs' },
   { row: 6, prefix: '.', valid: false, why: 'the temp folder itself' },
-  { row: 7, prefix: 1, valid: false, why: 'not a string' },
-  { row: 8, prefix: undefined, valid: false, why: 'missing' },
+  { row: 7, prefix: '.hidden', valid: true, why: 'a leading dot in a longer name' },
+  { row: 8, prefix: 1, valid: false, why: 'not a string' },
+  { row: 9, prefix: undefined, valid: false, why: 'missing' },
 ])
-/** The folder `make` answers, or null when it throws; a folder made is removed at once (a wrongly accepted prefix may put it anywhere). */
+/**
+ * The folder `make` answers, or null when it throws. A folder made is removed at once (a wrongly
+ * accepted prefix may put it anywhere), with rmdir: it is fresh and empty, so nothing recursive runs.
+ */
 function attempt(make) {
   let made = null
   try { made = make() } catch { return null }
-  fs.rmSync(made, { recursive: true, force: true })
+  fs.rmdirSync(made)
   return made
 }
 test('TS-TMPD-BVA-01 a prefix must be one folder-name component: make and tempRoot refuse anything else', () => {

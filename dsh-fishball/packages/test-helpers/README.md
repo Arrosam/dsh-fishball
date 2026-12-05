@@ -17,7 +17,7 @@ instance helpers) and are re-exported here; `./dsh-primitives` and `./dsh-patch`
 | `./sdk-location` | the same discovery without requiring DSH (never throws): `optionalRuntime()`, `optionalDshUrl(name)`, `entryOf`, `launcherVersion`, `isInstalled`, `runtimeOf`, `VERSIONS_DIR`, `DSH_ENV` |
 | `./bind` | `importBound(file)`: a repository module with its `@deepseek-ai/*` imports bound to the current DSH |
 | `./cases` | `caseName` / `caseTest`: `<ID> <row> [DSH <v>] <title>` |
-| `./wait` † | `until`, `settle`, `settleFor`, `sleep` |
+| `./wait` † | `until`, `settle`, `settleFor`, `sleep`, `spin`, `deferred` |
 | `./packages` | the package catalogue (`packages`, `packageByName`, `exportPath`, `REPO`, `WORKSPACE_ROOT`) |
 | `./runtime` | `RUNTIME` (FBTEST_DSH_RUNTIME, else the current DSH's), `importRuntime(name)`, `runtimeFile(name, file)` |
 | `./fake-llm` | the scripted model row (`FAKE`, `FAKE_MODELS`, `FAKE_WINDOW`, `REQUEST_PLACEHOLDER`, `FAKE_LLM_MODULE`, `model`, `chunksFor`, `FakeAdapter`) |
@@ -32,7 +32,7 @@ instance helpers) and are re-exported here; `./dsh-primitives` and `./dsh-patch`
 | `./fake-dom` † | a DOM for node:vm pages: `createDom()` (elements, simple selectors, capture/bubble events, attribute MutationObservers, `hostRef` for the React shim), `createEvent`, `matchesSelector` |
 | `./browser-sandbox` † | `createBrowserSandbox({lang, baseURI, hash, fetch, console, EventSource, media, dom})`: a node:vm page for classic client scripts (`registrations`, `run`, `runFile`, `dispatchWindow`, `setMedia`, `styleTexts`, `clearTimers`) |
 | `./tree-queries` † | over a rendered host tree: `textOf`, `walk`, `findAll`, `byAttr`, `subtree`, `contains`, `buttons`, `press`, `edit` |
-| `./react-shim` † | `createReactShim(observe, {renderGuard})` (hooks, effects with cleanup, re-render, unmount), `jsxRuntime`, `reactDomModules`, `primitivesModule`, `fakePrimitives`; the `./tree-queries` (re-exported); `deferred`, `idempotent`, `effectDisposer`, `snapshotStore` |
+| `./react-shim` † | `createReactShim(observe, {renderGuard})` (hooks, effects with cleanup, re-render, unmount), `jsxRuntime`, `reactDomModules`, `primitivesModule`, `fakePrimitives`, `markedPrimitives`; the `./tree-queries` (re-exported); `deferred` (./wait), `idempotent`, `effectDisposer` (./dispose), `snapshotStore` |
 | `./client-graph` † | DSH's browser module table: `moduleTable({page, platform, graph, loadChunk})`, `applyPlugins(root, graph, table, errors)`, `loadClients(page, clients, {platform, chunkFiles})` |
 | `./dsh-primitives` † | `primitivesFor(React, {version, modal, extra})`: the primitives module with DSH's own `SettingsFormModel`/`settingsTextField` (`realFormLogic(version)`) and faithful stand-ins; `STAND_IN`, `DESIGN`, `frontendAssets` |
 | `./scripted-page` | the scripted DSH page: `createWorld({clients: [{id, file}], …})`, `loadPage(t, world)` → page handle, `cordisRemote`, `loadChunkAlone(file)`, `applyOps`, `settle`; `DSH_PAGE`, `SCRIPTED` |

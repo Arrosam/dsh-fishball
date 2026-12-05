@@ -19,7 +19,6 @@ export const SDK = Object.freeze({
   /** Query tag that binds one module graph to one installed SDK version. */
   versionTag: 'fbsdk',
   cordisEntry: path.join('@deepseek-ai', 'cordis', 'lib', 'index.js'),
-  frontendAssets: path.join('@deepseek-ai', 'dsh-web-frontend', 'dist', 'assets'),
 })
 
 /** What a scripted DSH page offers a classic client script. */

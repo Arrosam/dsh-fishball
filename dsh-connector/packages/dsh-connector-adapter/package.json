@@ -58,6 +58,7 @@
   "//devDependencies": "Test-only: the adapter's tests speak the connector's published MCP and OAuth contract (dsh-agent-connector/mcp-schema) to their fake connector, and use the shared test helpers. Neither ships.",
   "devDependencies": {
     "dsh-agent-connector": "1.1.0-alpha.1",
-    "dsh-connector-test-helpers": "1.0.0-alpha.1"
+    "dsh-connector-test-helpers": "1.0.0-alpha.1",
+    "dsh-test-support": "1.0.0-alpha.1"
   }
 }

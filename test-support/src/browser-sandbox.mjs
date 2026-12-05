@@ -14,7 +14,7 @@
  * - `matchMedia(query)`: `matches` is the caller's `media(query)` (default false); `setMedia(fn)`
  *   changes the answer and tells the listeners of every query whose answer changed;
  * - timers, tracked so `clearTimers()` stops what the page scheduled when a case ends;
- * - `EventSource`: the caller's (./event-source), else one that never delivers, so a client that
+ * - `EventSource`: the caller's (e.g. a side's EventSource stand-in), else one that never delivers, so a client that
  *   opens a stream at apply time keeps its first state instead of throwing on a missing global;
  * - `CSSStyleSheet` whose `replaceSync`/`replace` keep the text (`styleTexts()` reads them back).
  */
@@ -67,7 +67,8 @@ export function createBrowserSandbox({
   const track = (id) => { timers.add(id); return id }
   const untrack = (clear) => (id) => { timers.delete(id); clear(id) }
   dom.html.lang = lang
-  const location = new URL(hash, baseURI)
+  // An empty `hash` keeps a fragment `baseURI` already has (new URL('', base) would drop it).
+  const location = hash ? new URL(hash, baseURI) : new URL(baseURI)
   const document = {
     baseURI: new URL(baseURI).href,
     currentScript: null,

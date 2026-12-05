@@ -9,6 +9,7 @@
  */
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { FRONTEND, frontendAssetsIn } from 'dsh-test-support/primitives'
 import { SdkBinder } from 'dsh-test-support/sdk-binder'
 import { REPO, SDK } from './constants.mjs'
 
@@ -35,4 +36,4 @@ export async function cordisOf(version) {
 }
 
 /** The SDK's built web frontend assets folder (DSH's own browser bundle). */
-export const frontendAssetsOf = (version) => path.join(runtimeOf(version), SDK.frontendAssets)
+export const frontendAssetsOf = (version) => frontendAssetsIn(path.join(runtimeOf(version), SDK.scope, FRONTEND.package))
