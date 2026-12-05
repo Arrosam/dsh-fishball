@@ -7,7 +7,7 @@ import { LIMITS, MODE, boundedInteger as integer, codedError as error, normalize
 import { EXTRA_FIELDS, validSettingsFields } from './settings-fields.js'
 
 const VERSION = 1
-export const DELIVERY = Object.freeze({ sealed: 'sealed', accepted: 'accepted', admitted: 'admitted', dismissed: 'dismissed', unresolved: 'unresolved' })
+export const DELIVERY = Object.freeze({ sealed: 'sealed', accepted: 'accepted', admitted: 'admitted', dismissed: 'dismissed', unresolved: 'unresolved', expired: 'expired' })
 /** A read projection for decisions that need only the owner settings, not the mail journal. */
 export const ownerView = ({ ownerSettings }) => ({ ownerSettings })
 export const outstanding = batch => batch.delivery === DELIVERY.sealed || batch.delivery === DELIVERY.accepted
@@ -42,7 +42,10 @@ function validBatch(batch) {
     (batch.kind === 'digest' ? date(batch.occurrence) : batch.kind === 'important' && batch.occurrence === null) &&
     (batch.delivery === undefined || Object.values(DELIVERY).includes(batch.delivery)) &&
     (batch.attemptedAt === undefined || instant(batch.attemptedAt)) &&
-    Array.isArray(batch.entries) && integer(batch.entries.length, 1, LIMITS.batch) && batch.entries.every(item =>
+    (batch.delivery === DELIVERY.expired ? instant(batch.expiredAt) : batch.expiredAt === undefined) &&
+    // A digest may carry only the count of expired unconfirmed batches.
+    (batch.expiredUnconfirmed === undefined || batch.kind === 'digest' && integer(batch.expiredUnconfirmed, 1)) &&
+    Array.isArray(batch.entries) && integer(batch.entries.length, batch.expiredUnconfirmed ? 0 : 1, LIMITS.batch) && batch.entries.every(item =>
       record(item) && id(item.email_id) && typeof item.held === 'boolean' && text(item.sender, LIMITS.senderBytes) &&
       text(item.subject, LIMITS.subjectChars * 4) && text(item.reason, 256))
 }
@@ -65,7 +68,8 @@ function validState(value) {
   const { cursor, rows, batches, health, budget, rules, lastRuleConfirmation, lastImportantAt, lastDigest, digestSchedule, resetWindow, evictedBatches } = value
   const { livePlan, ownerSettings } = value
   if (!validOwnerSettings(ownerSettings) || (livePlan != null && (!record(livePlan) || !moment(livePlan.lastImportantAt) ||
-      !moment(livePlan.lastDispatchAt) || !validDigest(livePlan.lastDigest) || !validSchedule(livePlan.digestSchedule)))) return false
+      !moment(livePlan.lastDispatchAt) || !validDigest(livePlan.lastDigest) || !validSchedule(livePlan.digestSchedule) ||
+      (livePlan.expired != null && (!record(livePlan.expired) || !integer(livePlan.expired.count, 1) || !instant(livePlan.expired.at)))))) return false
   if (!(cursor === null || record(cursor) && integer(cursor.uidValidity, 1, LIMITS.uid) && integer(cursor.uid, 0, LIMITS.uid)) ||
       (resetWindow !== undefined && resetWindow !== null && !integer(resetWindow, 1, LIMITS.uid)) ||
       (evictedBatches !== undefined && !integer(evictedBatches)) ||

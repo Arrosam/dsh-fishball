@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { localDate } from 'fishball-shared/wall-clock'
 import { LIMITS, MODE, TIME, boundedInteger, codedError as error, isDue as due } from './config-values.js'
 import { createLiveDelivery, dispatchAt, headOf } from './delivery.js'
-import { ownerView, unsettled } from './store.js'
-import { STATE, bodyOf, importantDueAt, localDay, nextDigestAt, plan, planClock, readVerdict, senderOf, subjectOf } from './plans.js'
+import { ownerView } from './store.js'
+import { STATE, bodyOf, canSeal, importantDueAt, localDay, nextDigestAt, plan, planClock, readVerdict, senderOf, subjectOf } from './plans.js'
 
 const CODE = Object.freeze({ rate: 'rate-limited', epoch: 'epoch-changed', auth: 'auth', tls: 'tls', busy: 'storage-pressure',
   model: 'model-unavailable', privacy: 'privacy-denied', unverified: 'route-unverified', invalid: 'invalid-output', missing: 'body-unavailable', budget: 'budget-exhausted' })
@@ -201,7 +201,7 @@ export function createShadow({ config, store, mail, model, wake, now = Date.now,
     for (const row of state.rows) counts[row.state] += 1
     const at = now()
     const timer = monitoring(config) && !controller.signal.aborted ? [authenticationPaused ? null : nextPollAt ?? at,
-      clock ? nextDigestAt(clock, config, at) : null, clock && (!live || state.batches.filter(unsettled).length < LIMITS.evidence) ? importantDueAt(state, live, clock) : null,
+      clock ? nextDigestAt(clock, config, at) : null, clock && (!live || canSeal(state)) ? importantDueAt(state, live, clock) : null,
       live && headOf(state) ? dispatchAt(state) ?? at : null].filter(n => n !== null) : []
     return { mode: monitoring(config) ? config.mode : MODE.off, cursor, health, counts, batches, lastDigest: clock?.lastDigest ?? null,
       evictedBatches: state.evictedBatches ?? 0, nextPollAt, nextTickAt: timer.length ? Math.min(...timer) : null }

@@ -40,7 +40,7 @@ window.__ModuleLoader__.load({
       time: 'Time', zone: 'Time zone', quiet: 'Quiet hours', from: 'From', to: 'To', senders: 'Always-wake senders',
       open: 'Open review', close: 'Close review',
       noBatches: 'No batches', batch: 'Batch', delivery: 'Delivery', entries: 'Entries', important: 'Important', sealed: 'Sealed', accepted: 'Accepted',
-      admitted: 'Admitted', unresolved: 'Unconfirmed', dismissed: 'Dismissed', saved: 'Saved', unsaved: 'Unsaved changes',
+      admitted: 'Admitted', unresolved: 'Unconfirmed', dismissed: 'Dismissed', expired: 'Expired', saved: 'Saved', unsaved: 'Unsaved changes',
       blocked: 'Unsaved changes · disclosure not confirmed', savedRoute: 'Saved: {route}', discard: 'Discard', save: 'Save', saving: 'Saving…',
       invalid: 'Invalid settings', conflict: 'Settings changed', wakeRequired: 'Wake privacy required', modelRequired: 'Model required', retry: 'Retry',
     }
@@ -57,7 +57,7 @@ window.__ModuleLoader__.load({
       time: '时间', zone: '时区', quiet: '免打扰时段', from: '开始', to: '结束', senders: '始终唤醒的发件人',
       open: '打开审阅', close: '关闭审阅', noBatches: '无批次',
       batch: '批次', delivery: '投递', entries: '条目数', important: '重要邮件', sealed: '已封存', accepted: '已接受', admitted: '已接纳',
-      unresolved: '未确认', dismissed: '已忽略', saved: '已保存', unsaved: '未保存的更改', blocked: '未保存的更改 · 尚未确认披露',
+      unresolved: '未确认', dismissed: '已忽略', expired: '已过期', saved: '已保存', unsaved: '未保存的更改', blocked: '未保存的更改 · 尚未确认披露',
       savedRoute: '已保存：{route}', discard: '放弃', save: '保存', saving: '保存中…', invalid: '设置无效', conflict: '设置已更改',
       wakeRequired: '需要确认唤醒隐私', modelRequired: '需要选择模型', retry: '重试',
     }
