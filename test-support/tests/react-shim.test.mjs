@@ -1,13 +1,14 @@
 /**
- * fishball-test-helpers ./react-shim: the hook shim and the tree queries.
+ * dsh-test-support ./react-shim: the hook shim, its JSX runtime and the tree queries (./tree-queries).
  * Techniques: ST for a component's life (mount → state change → re-render → deps change → unmount),
  * EP for the hook kinds and the rendered node kinds, BVA for the render-loop guard (n and n + 1
  * renders), DT for the effect's deps (none / [] / unchanged / changed).
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { SHIM, byAttr, buttons, contains, createReactShim, deferred, edit, effectDisposer, fakePrimitives, findAll, idempotent, jsxRuntime, press, snapshotStore, subtree, textOf, walk } from '../react-shim.mjs'
-import { settle } from '../wait.mjs'
+import { SHIM, createReactShim, fakePrimitives, jsxRuntime, snapshotStore } from 'dsh-test-support/react-shim'
+import { buttons, byAttr, contains, edit, findAll, press, subtree, textOf, walk } from 'dsh-test-support/tree-queries'
+import { settle } from 'dsh-test-support/wait'
 
 const T = Object.freeze({ root: 'root', other: 'other', mark: 'data-fbtest', label: 'count' })
 
@@ -27,7 +28,7 @@ function counterWorld(observe = {}) {
   return { shim, React, h, log, Counter, set: (v) => setCount(v) }
 }
 
-test('HLP-SHIM-ST-01 mount runs the effect; a state change re-renders once per batch; a deps change cleans up then re-runs; unmount cleans up', async () => {
+test('TS-SHIM-ST-01 mount runs the effect; a state change re-renders once per batch; a deps change cleans up then re-runs; unmount cleans up', async () => {
   const w = counterWorld()
   let step = 1
   w.shim.mount(T.root, () => w.h(w.Counter, { step }))
@@ -48,7 +49,7 @@ test('HLP-SHIM-ST-01 mount runs the effect; a state change re-renders once per b
   assert.deepEqual(w.shim.roots(), [])
 })
 
-test('HLP-SHIM-ST-02 a state update after unmount is not applied and is reported as stale', async () => {
+test('TS-SHIM-ST-02 a state update after unmount is not applied and is reported as stale', async () => {
   let stale = 0
   const w = counterWorld({ stale: () => { stale += 1 } })
   w.shim.mount(T.root, () => w.h(w.Counter, { step: 1 }))
@@ -66,7 +67,7 @@ const DEPS_ROWS = Object.freeze([
   { row: 3, deps: (n) => [n % 1], reruns: false, why: 'unchanged value' },
   { row: 4, deps: (n) => [n], reruns: true, why: 'changed value' },
 ])
-test('HLP-SHIM-DT-01 unspecified, empty, stable and changing dependencies decide whether an effect reruns', async () => {
+test('TS-SHIM-DT-01 unspecified, empty, stable and changing dependencies decide whether an effect reruns', async () => {
   for (const r of DEPS_ROWS) {
     const shim = createReactShim()
     const { React } = shim
@@ -81,7 +82,7 @@ test('HLP-SHIM-DT-01 unspecified, empty, stable and changing dependencies decide
   }
 })
 
-test('HLP-SHIM-EP-01 hooks: reducer, memo, callback, ref, id, context, external store', async () => {
+test('TS-SHIM-EP-01 hooks: reducer, memo, callback, ref, id, context, external store', async () => {
   const shim = createReactShim()
   const { React } = shim
   const h = React.createElement
@@ -121,7 +122,7 @@ test('HLP-SHIM-EP-01 hooks: reducer, memo, callback, ref, id, context, external 
   assert.equal(seen.n, 3, 'update(draft) reaches the subscriber')
 })
 
-test('HLP-SHIM-EP-02 a changed key remounts a lone child; a removed child is unmounted', async () => {
+test('TS-SHIM-EP-02 a changed key remounts a lone child; a removed child is unmounted', async () => {
   const shim = createReactShim()
   const { React } = shim
   const h = React.createElement
@@ -137,7 +138,7 @@ test('HLP-SHIM-EP-02 a changed key remounts a lone child; a removed child is unm
   assert.deepEqual(mounts, ['+a', '-a', '+b', '-b'])
 })
 
-test('HLP-SHIM-BVA-01 the render guard allows renderGuard renders and fails the next one', () => {
+test('TS-SHIM-BVA-01 the render guard allows renderGuard renders and fails the next one', () => {
   const shim = createReactShim({}, { renderGuard: 2 })
   shim.mount(T.root, () => null)
   shim.mount(T.other, () => null)
@@ -145,7 +146,7 @@ test('HLP-SHIM-BVA-01 the render guard allows renderGuard renders and fails the 
   assert.equal(SHIM.renderGuard, 200)
 })
 
-test('HLP-SHIM-EP-03 hostRef sees host elements with a ref, during render; commit sees each pass', () => {
+test('TS-SHIM-EP-03 hostRef sees host elements with a ref, during render; commit sees each pass', () => {
   const refs = []
   let commits = 0
   const shim = createReactShim({ hostRef: (path, tag) => refs.push([path, tag]), commit: () => { commits += 1 } })
@@ -156,7 +157,7 @@ test('HLP-SHIM-EP-03 hostRef sees host elements with a ref, during render; commi
   assert.equal(commits, 1)
 })
 
-test('HLP-SHIM-EP-04 queries over the tree: text, walk, findAll, byAttr, subtree, contains, buttons; press and edit', () => {
+test('TS-SHIM-EP-04 queries over the tree: text, walk, findAll, byAttr, subtree, contains, buttons; press and edit', () => {
   const shim = createReactShim()
   const { React } = shim
   const h = React.createElement
@@ -188,20 +189,8 @@ test('HLP-SHIM-EP-04 queries over the tree: text, walk, findAll, byAttr, subtree
   assert.throws(() => press(undefined), /nothing to press/)
 })
 
-test('HLP-SHIM-EP-05 jsx runtime, deferred, idempotent and effect disposers', async () => {
+test('TS-SHIM-EP-05 the automatic JSX runtime takes the key as its third argument', () => {
   const { React } = createReactShim()
   const { jsx } = jsxRuntime(React)
   assert.equal(jsx('a', { href: 'x' }, 'k').key, 'k')
-  const d = deferred()
-  setTimeout(() => d.resolve('done'))
-  assert.equal(await d.promise, 'done')
-  let runs = 0
-  const once = idempotent(() => { runs += 1 })
-  once(); once()
-  assert.equal(runs, 1)
-  const order = []
-  const all = effectDisposer([() => order.push(1), () => order.push(2)])
-  all(); all()
-  assert.deepEqual(order, [2, 1], 'an iterable is disposed in reverse, once')
-  assert.doesNotThrow(() => effectDisposer(undefined)())
 })

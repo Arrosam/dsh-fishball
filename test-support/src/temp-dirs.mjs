@@ -17,8 +17,11 @@ import { tempPath } from './temp-path.mjs'
 export const TEMP_DIRS = Object.freeze({
   refused: 'refusing to remove a folder this helper did not make: ', badPrefix: 'a temp prefix must be one path component: ',
   trailingSeparators: /\/+$/,
-  /** A prefix is the start of one folder name: it may not climb or descend (mkdtemp appends to it). */
-  prefix: /^[\w.-]+$/,
+  /**
+   * A prefix is the start of one folder name: it may not climb or descend (mkdtemp appends to it), so
+   * a name of dots only ('.', '..') is refused too — path.join would resolve it to the temp folder or its parent.
+   */
+  prefix: /^(?!\.+$)[\w.-]+$/,
 })
 
 /** The canonical OS temp folder (`/private/var/...` on macOS), with no trailing separator. */
