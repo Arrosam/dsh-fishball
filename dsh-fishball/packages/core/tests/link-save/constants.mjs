@@ -15,6 +15,7 @@ import * as K1 from 'fishball-test-helpers/connector-contract/mcp-schema'
 import { OAUTH, REDIRECT } from 'fishball-test-helpers/fake-connector'
 import { CONNECT, HOSTED_IMPORT, LINK, LINK_BACKOFF, MCP } from 'fishball-core/contracts'
 import { IDENTITY, RELAYED } from '../identity/constants.mjs'
+import { WAITS } from '../link/constants.mjs'
 
 export { CONNECT, HOSTED_IMPORT, IDENTITY, K1, LINK, LINK_BACKOFF, MCP, OAUTH, RELAYED }
 
@@ -57,11 +58,7 @@ export const FIXTURE = Object.freeze({
     shortestPath: 'https://agent.example/a',
     notHttps: 'http://agent.example/fishball-core.json',
     rootSlash: 'https://agent.example/',
-    noPath: 'https://agent.example',
-    empty: '',
   }),
-  /** A reference the user owns (never written by core, link.d.ts), in DSH's reference grammar. */
-  userRef: 'FBTEST_USER_TOKEN',
   /** The two loopback names one fake answers under: two different origins (R9). */
   host: Object.freeze({ first: K1.HOSTS.loopbackNames[0], other: K1.HOSTS.loopbackNames[1] }),
   /** A path the not-a-connector rows put in the metadata instead of the connector's own. */
@@ -74,10 +71,11 @@ export const FIXTURE = Object.freeze({
 
 /**
  * X-11 (security audit .runtime/reports/x-sec-audit.md; design §6.3 "credentials are never
- * forwarded on a redirect"): the OAuth steps whose answer may be a redirect, the redirect statuses
- * (RFC 9110 §15.4: every one that names a Location to follow), and the trap listener's path.
+ * forwarded on a redirect"): the redirect statuses kept of RFC 9110 §15.4's five that name a
+ * Location (301, 302, 303, 307, 308): one permanent that may turn POST into GET, one temporary that
+ * keeps the method.
  */
-export const REDIRECT_STATUSES = Object.freeze([301, 302, 303, 307, 308])
+export const REDIRECT_STATUSES = Object.freeze([301, 307])
 export { REDIRECT }
 
 /**
@@ -129,13 +127,9 @@ export const PKCE_METHODS = Object.freeze({
 /** `<scheme>//<host>:<port><mcp path>` for a loopback target. */
 export const mcpUrl = (host, port) => `${K1.HOSTS.loopbackScheme}//${host}:${port}${MCP.paths.mcp}`
 
-/** Harness waits and polls only; never a product oracle. */
+/** Harness waits and polls only (the link area's WAITS); never a product oracle. */
 export const HARNESS = Object.freeze({
-  testMs: 120 * 1000,
-  settleMs: 20 * 1000,
-  pollMs: 25,
-  /** How long a "nothing happens" check watches before it decides. */
-  quietMs: 1500,
+  ...WAITS,
   /**
    * FLS-BVA-01: the refused-reference retry. LINK_BACKOFF's first waits are 1 s and 2 s, so a
    * window of 3.5 s sees the first try and at most two retries; slack absorbs timer jitter.

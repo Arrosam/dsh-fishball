@@ -25,16 +25,13 @@ import path from 'node:path'
 import { importBound } from 'fishball-test-helpers/bind'
 import { cleanups, logText, openHost, tempRoot } from 'fishball-test-helpers/dsh-host'
 import { startConnectFake } from 'fishball-test-helpers/fake-connector'
-import { until } from 'fishball-test-helpers/wait'
 import { storageContext } from '../identity/storage.mjs'
-import { identityModule } from '../identity/subject.mjs'
-import { mcpClient } from '../link/link-driver.mjs'
-import { TARGETS } from '../support/targets-oracle.mjs'
+import { PARENT_SOURCE, identityModule } from '../identity/subject.mjs'
+import { mcpClient, untilStateOf, untilTrue } from '../link/link-driver.mjs'
 import { CONNECT, EVENT, FIXTURE, HARNESS, HOSTED_IMPORT, IDENTITY, RELAYED, RFIX, SUBJECT } from './constants.mjs'
 import { leakHits, sweepableHome } from './leaks.mjs'
 
-/** The parent target on one fixed endpoint epoch (test data in the frozen grammar). */
-export const PARENT_SOURCE = Object.freeze({ targetId: TARGETS.parentId, endpointEpoch: TARGETS.epoch.prefix + TARGETS.epoch.alphabet[0].repeat(TARGETS.epoch.randomChars) })
+export { PARENT_SOURCE, untilTrue }
 
 const CREDENTIALS_PACKAGE = 'dsh-credentials'
 
@@ -45,9 +42,6 @@ export async function linkSaveModule() {
   for (const name of [SUBJECT.factory, SUBJECT.names]) assert.notEqual(mod[name], undefined, `${path.basename(SUBJECT.entry)} exports no ${name}`)
   return mod
 }
-
-/** Waits until `predicate()` holds (harness wait only); returns its last value. */
-export const untilTrue = (predicate, timeoutMs = HARNESS.settleMs) => until(predicate, timeoutMs, HARNESS.pollMs)
 
 /**
  * One F-LINK-SAVE world. Options:
@@ -99,7 +93,6 @@ export async function linkSaveWorld(t, options = {}) {
     const { credentialRef, credentialKey, credentialKeyScope } = host_.parts[CREDENTIALS_PACKAGE]
     names = {
       ref: credentialRef(HOSTED_IMPORT.credentialRef),
-      userRef: credentialRef(FIXTURE.userRef),
       hosted: credentialKey(...HOSTED_IMPORT.savedRecord.key.split('/')),
       // R-FIX-CORE F01: the pending reference's origin binding (RFIX.pendingTokenOrigin).
       pendingOrigin: credentialKey(...RFIX.pendingTokenOrigin.split('/')),
@@ -188,8 +181,6 @@ export async function linkSaveWorld(t, options = {}) {
     stop: closeCore,
     /** The user changes the target URL; F-WIRE tells the link (F-PAIR: `link.reconnect()`). */
     retarget(url) { settings.set('target', url); w.link.reconnect() },
-    /** The user changes `identity.name`; F-WIRE tells the pairing. */
-    rename(value) { settings.set(IDENTITY.nameKey, value); w.pairing.nameChanged() },
     /** Core's clock jumps `ms` ahead (R14). */
     skew(ms) { clock.skewMs += ms },
     /** Another connector at another origin, stopped after the test. */
@@ -224,22 +215,9 @@ export async function linkSaveWorld(t, options = {}) {
     status: () => w.link?.status(),
     view: () => w.pairing?.state(),
     connectStatus: () => w.connect?.status(),
-    async untilStatus(state, timeoutMs = HARNESS.settleMs) {
-      await untilTrue(() => w.status()?.state === state, timeoutMs)
-      assert.equal(w.status()?.state, state, `link status after ${timeoutMs} ms: ${JSON.stringify(w.status())} (pairing ${JSON.stringify(w.view())}, connect ${JSON.stringify(w.connectStatus())})`)
-      return w.status()
-    },
-    async untilConnect(state, timeoutMs = HARNESS.settleMs) {
-      await untilTrue(() => w.connectStatus()?.state === state, timeoutMs)
-      assert.equal(w.connectStatus()?.state, state, `Connect status after ${timeoutMs} ms: ${JSON.stringify(w.connectStatus())}; changes seen ${JSON.stringify(w.connectChanges)} (link ${JSON.stringify(w.status())})`)
-      return w.connectStatus()
-    },
-    async untilView(key, timeoutMs = HARNESS.settleMs) {
-      const want = RELAYED.state[key]
-      await untilTrue(() => w.view()?.state === want, timeoutMs)
-      assert.equal(w.view()?.state, want, `pairing state after ${timeoutMs} ms: ${JSON.stringify(w.view())} (link ${JSON.stringify(w.status())})`)
-      return w.view()
-    },
+    untilStatus: (state, timeoutMs) => untilStateOf(w.status, state, { label: 'link status', context: () => ` (pairing ${JSON.stringify(w.view())}, connect ${JSON.stringify(w.connectStatus())})`, timeoutMs }),
+    untilConnect: (state, timeoutMs) => untilStateOf(w.connectStatus, state, { label: 'Connect status', context: () => `; changes seen ${JSON.stringify(w.connectChanges)} (link ${JSON.stringify(w.status())})`, timeoutMs }),
+    untilView: (key, timeoutMs) => untilStateOf(w.view, RELAYED.state[key], { label: 'pairing state', context: () => ` (link ${JSON.stringify(w.status())})`, timeoutMs }),
 
     // ---------------------------------------------------------------- leak sweep (R-SEC-02)
     /**
