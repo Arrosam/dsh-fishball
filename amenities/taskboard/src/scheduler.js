@@ -11,8 +11,32 @@ import { claimOf } from './projects.js'
 
 const noticeKey = (noticeId) => SCHEDULE.notifyKeyPrefix + noticeId
 const batchSeparator = '\n\n'
+/**
+ * Whether a wake item or cause still stands for `task`: an Approve's notice while it is done, the
+ * owner's Reopen or Send back instruction only while it is todo (as wake.js ownerStands; Fishball moving
+ * it out of todo resolves it), anything else while it is open; a watch's only for its current arm.
+ */
 const ownsWake = (item, task) => item.taskIds?.includes(task.id) && watchNoticeCurrent(item, task)
-  && (item.closed ? task.status === STATUS.done : !CLOSED_STATUSES.includes(task.status))
+  && (item.closed ? task.status === STATUS.done
+    : item.instruction ? task.status === STATUS.todo : !CLOSED_STATUSES.includes(task.status))
+/** A cause with no task (a general notice) always stands; else while one of its tasks, not `held`, owns it. */
+const causeStands = (cause, byId, held = new Set()) => !cause.taskIds?.length
+  || cause.taskIds.some((id) => !held.has(id) && byId.has(id) && ownsWake(cause, byId.get(id)))
+
+/**
+ * One reason a reserved wake was composed, kept on the item so each is checked again before the first
+ * handoff (flush): `entry` a task entry of the merged notice (`context`: a dependency change that
+ * rides along only beside another cause), else a notice's own text.
+ */
+const entryCause = (taskId, text, context = false) => ({ taskIds: [taskId], text, entry: true, ...(context ? { context } : {}) })
+const causeOf = ({ taskIds = [], text, closed, instruction, watchId }) => ({
+  taskIds, text, ...(closed ? { closed } : {}), ...(instruction ? { instruction } : {}), ...(watchId !== undefined ? { watchId } : {}),
+})
+/** The wake's text: its task entries merged under one heading first, then each other cause's own text in order. */
+function causeText(causes) {
+  const entries = causes.filter((cause) => cause.entry).map(({ text }) => text)
+  return [...(entries.length ? [wakeNotice(entries)] : []), ...causes.filter((cause) => !cause.entry).map(({ text }) => text)].filter(Boolean).join(batchSeparator)
+}
 
 function dependencyChange(task, byId, prior) {
   const block = task.block
@@ -41,10 +65,7 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
   const canReserve = newStop && now >= gapEnd
   // Reopen and Send back are new explicit owner instructions, not repeat reminders from an already-spent stop.
   const pending = next.outbox.filter((item) => item.wake && !item.cycle && (canReserve || item.instruction))
-  const actionable = pending.filter((item) => !item.taskIds?.length || item.taskIds.some((id) => {
-    const task = byId.get(id)
-    return task && !held.has(id) && ownsWake(item, task)
-  }))
+  const actionable = pending.filter((item) => causeStands(item, byId, held))
   const entries = []
   const context = []
   /** The owner's Reopen or Send back texts that still stand: their tasks are still todo. */
@@ -62,13 +83,13 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
     const free = canRemind(task, sessions)
     const owner = free ? wakes[task.id]?.owner : undefined
     if (isEligible({ task, sessions }) || owner) {
-      if (owner) standing.push(owner.text)
-      else entries.push(wakeEntry({ task, sessions }))
+      if (owner) standing.push(causeOf({ taskIds: [task.id], text: owner.text, instruction: true }))
+      else entries.push(entryCause(task.id, wakeEntry({ task, sessions })))
       members.add(task.id)
       wakes[task.id] = consumed
     } else if (free && dependency?.pending) {
       // A changed dependency that did not resolve the hook is context, never a wake of its own.
-      context.push({ task, consumed, entry: wakeEntry({ task, sessions, instruction: WAKE_TEXT.dependencyChanged }) })
+      context.push({ task, consumed, entry: entryCause(task.id, wakeEntry({ task, sessions, instruction: WAKE_TEXT.dependencyChanged }), true) })
     }
   }
   if (entries.length > 0 || standing.length > 0 || actionable.length > 0) {
@@ -80,9 +101,10 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
   }
   let outbox = next.outbox
   if (available && (canReserve || pending.length)) {
-    const watchCauses = actionable.filter(({ watchId }) => watchId !== undefined)
-    const otherText = [...(entries.length ? [wakeNotice(entries)] : []), ...actionable.filter(({ watchId }) => watchId === undefined).map(({ text }) => text), ...standing].join(batchSeparator)
-    const text = [otherText, ...watchCauses.map(({ text }) => text)].filter(Boolean).join(batchSeparator)
+    // A fired watch's own text comes last, after the merged entries and the owner's notices.
+    const causes = [...entries, ...actionable.filter(({ watchId }) => watchId === undefined).map(causeOf), ...standing,
+      ...actionable.filter(({ watchId }) => watchId !== undefined).map(causeOf)]
+    const text = causeText(causes)
     outbox = outbox.filter((item) => !pending.includes(item) || (
       !actionable.includes(item) && item.taskIds?.some((id) => held.has(id) && byId.has(id) && ownsWake(item, byId.get(id)))))
     if (text) {
@@ -96,8 +118,7 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
       for (const item of actionable) if (item.instruction) for (const id of item.taskIds) {
         if (byId.get(id)?.status === STATUS.todo) wakes[id] = { ...wakes[id], owner: { text: item.text } }
       }
-      outbox = [...outbox, { noticeId, taskIds: [...members], text, cycle: canReserve ? stopKey : noticeId, wake: true,
-        ...(watchCauses.length ? { watchCauses, otherText } : {}) }]
+      outbox = [...outbox, { noticeId, taskIds: [...members], text, cycle: canReserve ? stopKey : noticeId, wake: true, causes }]
       // An owner instruction sent inside the gap spends a new stop too: a later stop must follow a turn.
       if (newStop) next = { ...next, stops: stopKey }
     }
@@ -189,16 +210,24 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
     ...doc, outbox: doc.outbox.filter((entry) => entry.noticeId !== item.noticeId), ...(item.wake ? { wokeAt: now() } : {}),
   } }))
 
-  async function prepareWatchNotice(noticeId) {
+  /**
+   * A reserved wake as it may be handed off now: before its first handoff, only the causes that still
+   * stand (a task closed, or an owner instruction resolved, since the reservation drops out), under the
+   * reserved key; frozen from then on. It waits while a task of a standing cause is held (hold()).
+   */
+  async function prepareWake(noticeId) {
     const { result } = await store.change((doc) => {
       const item = doc.outbox.find((entry) => entry.noticeId === noticeId)
       if (!item || !deliverable(doc)) return {}
-      const current = item.watchCauses.filter((cause) => doc.tasks.some((task) => ownsWake(cause, task)))
-      if (current.some((cause) => cause.taskIds.some((id) => holds.has(id)))) return {}
+      const byId = new Map(doc.tasks.map((task) => [task.id, task]))
+      const standing = item.causes.filter((cause) => causeStands(cause, byId))
+      const current = standing.some((cause) => !cause.context) ? standing : []
+      const held = heldTasks(doc)
+      if (current.some((cause) => cause.taskIds.some((id) => held.has(id)))) return {}
       // After the first possible handoff, never reuse a dedupe key with another payload.
       if (item.frozen) return { ready: item }
-      const text = [item.otherText, ...current.map((cause) => cause.text)].filter(Boolean).join(batchSeparator)
-      const ready = text ? { ...item, text, frozen: true } : undefined
+      const text = causeText(current)
+      const ready = text ? { ...item, taskIds: [...new Set(current.flatMap((cause) => cause.taskIds))], causes: current, text, frozen: true } : undefined
       const outbox = ready ? doc.outbox.with(doc.outbox.indexOf(item), ready) : doc.outbox.filter((entry) => entry !== item)
       // A batch retired before handoff never used its stop. Let other pending causes use it.
       return { doc: { ...doc, outbox, ...(!ready && doc.stops === item.cycle ? { stops: null } : {}) }, ready }
@@ -217,7 +246,7 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
     for (const queued of store.read().outbox) {
       if (disposed) return
       if (queued.wake && (!queued.cycle || !deliverable(store.read()))) continue
-      const item = queued.watchCauses ? await prepareWatchNotice(queued.noticeId) : queued
+      const item = queued.causes ? await prepareWake(queued.noticeId) : queued
       if (disposed || !item || (item.wake && !deliverable(store.read()))) continue
       try {
         await notify({ pluginId: NAMESPACE, dedupeKey: noticeKey(item.noticeId), text: item.text, wake: item.wake })
