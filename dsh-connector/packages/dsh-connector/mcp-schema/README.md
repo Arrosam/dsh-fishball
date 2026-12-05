@@ -46,7 +46,7 @@ domain's operation codes, payload vocabularies and payload bounds are this modul
 `sessions_list`, `workspaces_list`, `models_list`, `presets_list`, `session_start`, `session_message`,
 `session_redirect`, `session_stop`, `session_read`, `session_release`, `approvals_list`, `approval_answer`, `question_answer`,
 `prompts_list`, `prompt_answer`, `grants_list`, `grant_revoke`, `attachment_put`, `attachment_read`,
-`inbox_poll`, `inbox_ack`, `pair`, `set_name`, `set_access_url`.
+`inbox_poll`, `inbox_ack`, `pair`, `set_name`, `set_access_url`, `set_page_url`.
 No watch tools (R-WATCH-03), no attention tool (R-EXT-13). Core tools come before every contributed
 tool (R-EXT-12).
 
@@ -121,6 +121,16 @@ input is `{url: string | null}` (absolute HTTP(S) without URL userinfo, or null 
 success is `{ok: true}`. Invalid URLs do not change the offer. Offers are in memory and invisible
 while the principal is offline, disabled, or unpaired. The browser opens the offer in an isolated
 frame only when the DSH owner selects it. Do not include secrets in advertised URLs.
+
+### `set_page_url`
+
+The hosted agent's Exposed URL: the address of its own page that this DSH's Fishball sidebar entry
+opens (settings redesign, `docs/design/settings-redesign/IMPLEMENTATION.md`). The closed input,
+the URL rule and the success are `set_access_url`'s. Only a caller whose token entry is the
+current hosted entry (made by `dshConnectorTokens.createHosted`), with its current pairing, an
+enabled entry and the current generation, may set it; any other caller is refused `forbidden`, an
+invalid URL `invalid-arguments`. The offer is in memory and goes with a revocation. The entry
+opens the owner's Override URL first, then this URL, then the local default.
 
 ### `pair` and `set_name` (R-ID-03/04, R-NAME-02/06)
 

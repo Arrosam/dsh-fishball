@@ -615,9 +615,12 @@ window.__ModuleLoader__.load({
       return { ok: false, code: ROUTE.unreadable }
     }
 
-    /** The settings list as the page edits it: `{label, enabled, key}` items only. */
+    /** The settings list as the page edits it: `{label, enabled, key}` items, and a boolean `sidebar` kept as saved. */
     const listOf = (value) => (Array.isArray(value?.[PAGE.tokensField]) ? value[PAGE.tokensField] : [])
-      .map((item) => ({ label: typeof item?.label === 'string' ? item.label : '', enabled: item?.enabled === true, key: typeof item?.key === 'string' ? item.key : '' }))
+      .map((item) => ({
+        label: typeof item?.label === 'string' ? item.label : '', enabled: item?.enabled === true, key: typeof item?.key === 'string' ? item.key : '',
+        ...(typeof item?.sidebar === 'boolean' ? { sidebar: item.sidebar } : {}),
+      }))
     const sameList = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 
     /** The duplicate notice (R3, R5): labels only, one group per problem, in DSH's danger tint. */
@@ -1275,4 +1278,4 @@ window.__ModuleLoader__.load({
     return { name: PAGE.id, inject: ['slots', 'locale', 'configForms'], apply, ui: UI_CLIENT }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 8bd0dd495b13b948 */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): f4f2c946ab6e4d80 */

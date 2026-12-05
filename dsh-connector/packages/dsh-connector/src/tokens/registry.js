@@ -2,7 +2,7 @@
  * The token registry (tasks C-TOKENS, C-TOKENS-REVEAL; K1 `TokenRegistry`; design §5.1–§5.3, §5.6,
  * §5.9; R-TOK-03…11; requirements 1.27–1.29).
  *
- * A token entry is one item `{label, enabled, key}` of the connector's native settings list plus
+ * A token entry is one item `{label, enabled, key, sidebar?}` of the connector's native settings list plus
  * one durable record (store.js) holding the SHA-256 digest of its value. **Only the connector
  * generates a value** (`create`, `createHosted`), and each returns it **once**: nothing here keeps
  * it, and nothing can read it back (R-TOK-04, R-TOK-11). Nothing in this module touches
@@ -66,11 +66,15 @@ export class TokenCreateError extends Error {
   }
 }
 
-/** One settings item as the registry reads it; anything else in it is ignored. */
+/**
+ * One settings item as the registry reads it; anything else in it is ignored. A boolean `sidebar`
+ * (absent = shown) is kept as it is, so a refused save's write-back does not drop it.
+ */
 const itemOf = (raw) => ({
   label: typeof raw?.label === 'string' ? raw.label : NO_TEXT,
   enabled: raw?.enabled === true,
   key: typeof raw?.key === 'string' ? raw.key : NO_TEXT,
+  ...(typeof raw?.sidebar === 'boolean' ? { sidebar: raw.sidebar } : {}),
 })
 const itemsOf = (tokens) => (Array.isArray(tokens) ? tokens : []).map(itemOf)
 
@@ -289,6 +293,8 @@ export function createTokenRegistry({ ctx, logger, settings, restoreTokens }) {
         status: ENTRY_STATUS.ok,
         generation: next?.generation ?? GENERATION.first,
         hosted: next?.hosted ?? false,
+        // Display only: never a revocation, so a change of it bumps nothing.
+        sidebar: item.sidebar !== false,
       }),
       digest: problem ? null : next?.digest ?? null,
     }))

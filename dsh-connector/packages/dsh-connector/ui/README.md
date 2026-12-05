@@ -10,8 +10,8 @@ workspace. The connector's `cordis.patch.yml` inserts its row (`dsh-connector-ui
 The connector is the backend and this component its frontend. It draws; every state and operation
 is the connector's UI backend (`dshConnectorUi`). It holds no state and stores nothing.
 
-- **Sidebar quick access.** A connected, paired agent may supply one HTTP(S) URL through
-  `set_access_url`. Its optional sidebar entry opens a credentialless, sandboxed frame in DSH's
+- **Sidebar quick access.** A connected, paired agent other than the hosted one may supply one
+  HTTP(S) URL through `set_access_url`. Its optional sidebar entry opens a credentialless, sandboxed frame in DSH's
   main area, with no referrer or backend proxy. The page must permit framing. Browsers without
   credentialless frames show a message instead of loading the URL. Fishball publishes its optional
   **Quick access URL** setting as it changes. The connector owner can set a per-agent **Quick
@@ -22,14 +22,15 @@ is the connector's UI backend (`dshConnectorUi`). It holds no state and stores n
   entry follows hosted instance availability, not agent connectivity or the Quick access URL.
   The frame opens through a one-time loopback admission, so it works on a DSH page opened under
   `127.0.0.1`, `localhost` or `[::1]`. For a DSH page opened under any other name (your own HTTPS
-  proxy or tunnel), set the row's optional **remotePageUrl** (`dsh-connector-ui` in Plugins) to
-  the Fishball page's own address there, for example `https://fishball.example.com/`. On such a
-  page the entry frames that address instead, with the view and language in its fragment, and
-  never asks for an admission; that page must sign its visitor in itself and permit framing by
-  your DSH address. Loopback pages keep the admission either way. Use an `https:` address when DSH
-  itself is served over HTTPS: browsers block an `http:` frame there as mixed content, and the
-  entry shows "Fishball didn't load" after 15 s. A value that is not an absolute http(s) URL
-  without credentials is ignored with one warning in the log, and the admission is used. The quick access frame cannot
+  proxy or tunnel), the entry frames the hosted entry's page URL instead: the connector's
+  **Override URL** for that token entry, else the **Exposed URL** the hosted Fishball sends
+  (`set_page_url`), for example `https://fishball.example.com/`, with the view and language in its
+  fragment, and never asks for an admission; that page must sign its visitor in itself and permit
+  framing by your DSH address. A change applies without a restart. Loopback pages keep the
+  admission either way, and without a page URL the admission is used. Use an `https:` address
+  when DSH itself is served over HTTPS: browsers block an `http:` frame there as mixed content,
+  and the entry shows "Fishball didn't load" after 15 s. A hosted token entry saved with
+  `sidebar: false` hides the entry (Open Fishball still opens it). The quick access frame cannot
   serve this purpose: its sandbox gives the page no origin of its own, so DSH's own pages cannot
   sign in there.
 - **The light and the notify prompt.** A dot on the fish while an agent has lit it or a notice is
