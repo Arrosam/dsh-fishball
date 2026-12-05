@@ -21,21 +21,9 @@ export const CONTRACT = Object.freeze({
     skills: path.join(PACKAGE_DIR, 'src', 'manager', 'skills.js'),
     store: path.join(PACKAGE_DIR, 'src', 'manager', 'skills-store.js'),
   }),
-  pluginId: 'fishball-private-skills',
   provider: 'fishball-private',
-  /**
-   * S4 prompt section (implementer's contract note; S4/S2/decision 2). Its text must say the
-   * private_skill_* tools are the one exception to read-only (never changing a file), and that a
-   * worker gets the text, not a skill name. The patterns are requirement words, not the copy.
-   */
-  section: Object.freeze({
-    name: 'fishball-private-skills',
-    tools: /private_skill_/,
-    exception: /exception/i,
-    readOnly: /read-only|never chang/i,
-    workerText: /worker[\s\S]*\btext\b/i,
-    notName: /name alone|not a name|never (?:just )?a name|name is not/i,
-  }),
+  /** The S4 prompt section's name (implementer's contract note; S4/S2/decision 2). */
+  section: Object.freeze({ name: 'fishball-private-skills' }),
   /** `cause` on catalog-incomplete / refresh-failed: which source was incomplete. */
   catalogCause: Object.freeze({ privateLibrary: 'private-library', otherSource: 'other-skill-source' }),
   tool: Object.freeze({
@@ -71,8 +59,6 @@ export const HOSTILE = Object.freeze({
   /** A string that is not encodable as UTF-8 (lone surrogate) and an unparseable front matter. */
   loneSurrogate: '\uD800',
   unparseableFrontmatter: 'name: [unclosed\ndescription: d',
-  /** S8 semantic content: no scanner may refuse it (EP-22-05). Inert fake values. */
-  secretBody: 'API_KEY=sk-fbtest-0000000000000000 and Samuel lives at 1 Example Street.',
   /** Words a tool result must not use to claim a UI refresh or an erasure (decision 3, ST-09-T4). */
   menuClaim: /slash|menu/i,
   erasureClaim: /eras|retract|forg[eo]t/i,
@@ -83,8 +69,6 @@ export const HARNESS = Object.freeze({
   sessionId: 'fbtest-manager',
   workerIds: Object.freeze({ subagent: 'fbtest-native-subagent', session: 'fbtest-managed-worker' }),
   homeDirectory: 'home',
-  agentsDirectory: 'agents',
-  workspaceDirectory: 'workspace',
   outsideDirectory: 'outside',
   mainDirectory: 'main',
   faultProvider: 'fbtest-fault-provider',
@@ -141,14 +125,10 @@ export const SAMPLE = Object.freeze({
 /** Fixture names; each is a valid kebab name so only the property under test varies. */
 export const FIXTURE = Object.freeze({
   privateSkill: 'private-note',
-  mainDsh: 'main-dsh-only',
-  mainAgents: 'main-agents-only',
   mismatchDirectory: 'dir-name',
   mismatchDocument: 'doc-name',
   leak: 'leak',
   leakMarker: 'FOREIGN-CONTENT-MARKER-7f3a',
-  blankDescription: ' ',
-  emptyBody: '',
   // YAML-significant description: a colon, a comment marker, and a line that would inject a key if unquoted.
   trickyDescription: 'a: b # c\n' + 'disable-model-invocation: true',
   // A body that repeats the delimiter and a fake front matter after the real one has closed.
@@ -188,8 +168,8 @@ export const CASE = Object.freeze({
   thirdBody: SAMPLE.body + '\nrevised again.',
   correctedDescription: 'A corrected description.',
   /** BVA-D/B values (docs/test-design/private-skills.md §4). */
-  description: Object.freeze({ empty: '', space: ' ', one: 'a', padded: ' a ' }),
-  body: Object.freeze({ empty: '', whitespace: ' \n\t', one: 'x' }),
+  description: Object.freeze({ empty: '', space: ' ', padded: ' a ' }),
+  body: Object.freeze({ empty: '', whitespace: ' \n\t' }),
   /** EP-21-09: a non-string name/description, as raw YAML scalars. */
   nonString: Object.freeze({ number: 5, list: Object.freeze(['a']) }),
   /** EP-19-02/03: one uniquely named skill per main-home source. */
@@ -201,8 +181,6 @@ export const CASE = Object.freeze({
   }),
   /** EP-19-07: a worker's own skill root. */
   workerRoot: 'worker-skills',
-  /** EP-19-04: a bundled/runtime contribution sharing a private name. */
-  bundledBody: 'BUNDLED-BODY-colliding',
   /** EP-21-17 / DT-SK-04 bypass shapes. */
   bypass: Object.freeze({
     corrupt: 'corrupt-entry', nonRegular: 'non-regular', fifo: 'fifo-entry', hard: 'hard-link', stray: 'stray.txt',
@@ -214,5 +192,4 @@ export const CASE = Object.freeze({
   fifoWatchdogMs: 5000,
   /** Concurrent same-name attempts per case; several rounds widen the interleavings seen (Q5). */
   concurrencyRounds: 5,
-  renameClaim: /renam/i,
 })

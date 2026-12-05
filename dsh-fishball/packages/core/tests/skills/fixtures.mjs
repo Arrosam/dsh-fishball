@@ -1,39 +1,41 @@
 /**
- * Shared T-SK helpers: the SK-owned cases, disposable skill roots and the native document builder
- * used by the executable native-oracle premises.
+ * Shared T-SK fixtures (registration-free): the row registrar, disposable fixture folders and the
+ * native document builder used by the scenarios and the executable native-oracle premises.
  */
-import fs from 'node:fs'
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
-import os from 'node:os'
+import { mkdir, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { tempPath } from 'fishball-test-helpers/temp-path'
+import { TempDirsHelper } from 'fishball-test-helpers/temp-dirs'
 import { LAYOUT } from './constants.mjs'
 
 /**
- * SK-owned cases on the current DSH: `<id> [DSH v] <oracle>` (fishball-test-helpers/cases). Every
- * id needs its scenario; the old `todo` ids whose oracle needed a live manager→worker delivery are
- * not registered (README.md says why).
- * @param cases - [id, oracle] pairs.
- * @param scenarios - { [id]: (t) => Promise }.
+ * Registers the Skills rows on the current DSH: `<ID> <ID>… [DSH v] <oracle>`
+ * (fishball-test-helpers/cases). A row is one distinct setup, input and expected result: it names
+ * every requirement id whose oracle its scenario is, so `--test-name-pattern=<ID>` still selects
+ * it, and a scenario registered on a second row is refused (merge the ids instead).
  */
-export function skCases(cases, scenarios) {
-  for (const [id, oracle] of cases) {
-    const scenario = scenarios[id]
-    if (typeof scenario !== 'function') throw new Error(`${id} has no scenario`)
-    caseTest(id, undefined, oracle, (t) => scenario(t))
+export class SkillsCaseHelper {
+  #scenarios = new Set()
+
+  /** @param tables - lists of `[ids, oracle, scenario]` rows; `scenario` is `(t) => Promise`. */
+  register(...tables) {
+    for (const [ids, oracle, scenario] of tables.flat()) {
+      const id = ids.join(' ')
+      if (typeof scenario !== 'function') throw new Error(id + ' has no scenario')
+      if (this.#scenarios.has(scenario)) throw new Error(id + ' repeats another row\'s scenario: name both ids on one row')
+      this.#scenarios.add(scenario)
+      caseTest(id, undefined, oracle, (t) => scenario(t))
+    }
   }
 }
 
 /**
- * A fresh fixture folder under the run's own temp directory, canonical (symlinks resolved), so the
- * containment checks compare real paths. The old suite used /private/tmp for the same reason.
+ * Fixture folders under the run's own temp directory, canonical (symlinks resolved), so the
+ * containment checks compare real paths. Removal is limited to folders this helper made.
  */
-export async function freshTempDir() {
-  return tempPath(await mkdtemp(path.join(fs.realpathSync(os.tmpdir()), LAYOUT.tempPrefix)))
-}
-/** Remove a folder made by freshTempDir (checked again against the temp boundary just before). */
-export const removeTempDir = (dir) => rm(tempPath(dir), { recursive: true, force: true })
+const temp = new TempDirsHelper()
+export const freshTempDir = () => temp.make(LAYOUT.tempPrefix)
+export const removeTempDir = (dir) => temp.remove(dir)
 
 /** YAML double-quoted scalar: JSON strings are valid YAML, so any text survives exactly. */
 function scalar(value) {
@@ -48,17 +50,6 @@ export function skillDocument({ name, description, body, extra = {} }) {
   for (const [key, value] of Object.entries(extra)) lines.push(`${key}: ${scalar(value)}`)
   lines.push(LAYOUT.frontmatter, body ?? '')
   return lines.join('\n')
-}
-
-/** Disposable workspace under the run's temp directory holding `skills/` plus an `outside/` directory. */
-export async function skillWorkspace(t) {
-  const base = await freshTempDir()
-  const root = path.join(base, LAYOUT.root)
-  const outside = path.join(base, 'outside')
-  await mkdir(root)
-  await mkdir(outside)
-  t.after(() => removeTempDir(base))
-  return { base, root, outside }
 }
 
 /** Write `<root>/<directory>/SKILL.md`; returns the file path. */
