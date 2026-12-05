@@ -1,16 +1,15 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { FOCUS, REFUSAL, TEXT, TOOL } from './constants.js'
+import { REFUSAL, TEXT, TOOL } from './constants.js'
+import { withinFocusLimit } from './focus.js'
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const refused = code => ({ ok: false, code })
-// Code points, so a surrogate pair is one character.
-const length = text => [...text].length
 
 /** `{focus}` normalized, or undefined when the call is not exactly that shape within bounds. */
 function parse(args) {
   if (!isRecord(args) || !Object.keys(args).every(key => TOOL.argKeys.includes(key)) || typeof args.focus !== 'string') return undefined
   const focus = args.focus.trim()
-  return length(focus) <= FOCUS.maxChars ? focus : undefined
+  return withinFocusLimit(focus) ? focus : undefined
 }
 
 /**
