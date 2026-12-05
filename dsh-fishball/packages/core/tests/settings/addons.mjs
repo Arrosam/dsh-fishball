@@ -5,10 +5,13 @@
  * board's card ([data-fishball-addon="fishball-taskboard"]) appears only while the fishball-taskboard row exists
  * (DSH's plugin manager lists it among a bundle's rows).
  * Requirement (7), the Plugins tab: the installed, non-official bundles, each with its switch; fishball-core shows
- * Built in and no switch; a switch turns its bundle on or off through DSH's plugin manager.
+ * Built in and no switch; a switch turns its bundle on or off through DSH's plugin manager. A bundle that is not
+ * enabled and whose every row id is also a row of some enabled bundle (a member fishball-core carries, e.g.
+ * fishball-heartbeat) is not listed; an enabled bundle is always listed.
  *
- * Techniques: DT (host hosted / not → props and the bar; taskboard row present / absent → card), EP (bundle
- * partitions: core, installed non-official, official, not installed), UC (a switch toggled).
+ * Techniques: DT (host hosted / not → props and the bar; taskboard row present / absent → card; member enabled /
+ * not × every row carried / not → listed), EP (bundle partitions: core, installed non-official, official, not
+ * installed), UC (a switch toggled).
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
@@ -18,6 +21,9 @@ import { loadSettings, settingsWorld, show } from './page.mjs'
 /** A DSH BundleInfo (test data: only the fields the page may read). */
 const bundle = (name, extra = {}) => ({ name, official: false, availability: 'profile', version: '1.0.0', enabled: true, installed: true, optional: false, removable: true, rows: [], overrides: [], ...extra })
 const TASKBOARD = () => bundle(ADDON.taskboardRow, { rows: [{ rowId: ADDON.taskboardRow, moduleName: ADDON.taskboardRow, entryId: FIXTURE.entry }] })
+/** A member bundle's rows: one an enabled carrier also inserts (as fishball-core inserts fishball-heartbeat), one only it has. */
+const MEMBER = Object.freeze({ bundle: 'fbtest-member', carriedRow: 'fbtest-member', ownRow: 'fbtest-member-own' })
+const rowsOf = (...rowIds) => rowIds.map((rowId) => ({ rowId }))
 /** The test occupant's marker in an add-on slot. */
 const OCCUPANT = 'data-fbtest-addon'
 
@@ -71,6 +77,20 @@ export function registerAddonCases() {
     assert.equal(switchOf(items[0]), undefined, 'core has a switch')
     assert.equal(switchOf(items[1])?.props.checked, false, show(switchOf(items[1])?.props))
   })
+  for (const [part, enabled, rowIds, listed] of [
+    ['disabled, every row carried', false, [MEMBER.carriedRow], false],
+    ['disabled, a row not carried', false, [MEMBER.carriedRow, MEMBER.ownRow], true],
+    ['enabled, every row carried', true, [MEMBER.carriedRow], true],
+  ]) {
+    caseTest('SET4-PLG-DT-01', part, 'a member bundle ' + part + ' by the enabled fishball-core → Plugins ' + (listed ? 'lists it with its switch showing ' + enabled : 'does not list it'), async (t) => {
+      const bundles = [bundle(CORE.bundle, { rows: rowsOf(CORE.bundle, MEMBER.carriedRow) }), bundle(MEMBER.bundle, { enabled, rows: rowsOf(...rowIds) })]
+      const { page } = await addonsPage(t, { bundles, tab: TAB.plugins })
+      assert.deepEqual(page.byAttr(MARK.plugin).map((n) => n.props[MARK.plugin]), listed ? [CORE.bundle, MEMBER.bundle] : [CORE.bundle])
+      if (!listed) return
+      const toggle = page.within(page.byAttr(MARK.plugin, MEMBER.bundle)[0], (n) => n.props[MARK.primitive] === MARK.switch)[0]
+      assert.equal(toggle?.props.checked, enabled, show(toggle?.props))
+    })
+  }
   caseTest('SET4-PLG-UC-01', 'switch', 'turning a plugin switch on asks the plugin manager of DSH to enable that bundle', async (t) => {
     const { page } = await addonsPage(t, { bundles: [bundle(CORE.bundle), bundle(FIXTURE.plugin, { enabled: false })], tab: TAB.plugins })
     const item = page.byAttr(MARK.plugin, FIXTURE.plugin)[0]
