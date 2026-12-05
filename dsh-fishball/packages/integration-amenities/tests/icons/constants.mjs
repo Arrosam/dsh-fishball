@@ -1,20 +1,15 @@
 /**
- * Oracle values of the package-icon rows. They come from the requirement the lead relayed
- * (2026-11-21: every amenities package gets a plugin icon) and from DSH's own manifest-icon
- * reader, dsh-app-boot src/package-meta.ts (iconOf / readPluginMeta, read for the exact rule),
- * never from an implementation:
- * - each package declares a manifest "icon" naming an existing SVG under the package, listed in
- *   its "files" so it ships;
- * - DSH accepts it: a relative path with no URL scheme, inside the manifest's directory after
- *   realpath, a regular file of at most 256 KiB, embedded as a base64 data URL;
+ * Oracle values of the family icon rows. They come from the requirement the lead relayed (2026-11-21:
+ * every amenities package gets a plugin icon), the ICON-SET criteria (the user, 2026-11-18) and DSH's
+ * own manifest-icon reader, dsh-app-boot src/package-meta.ts (iconOf / readPluginMeta), never from an
+ * implementation:
+ * - a package declares a manifest "icon" naming an existing SVG under the package, listed in its
+ *   "files" so it ships; DSH accepts a relative path with no URL scheme, inside the manifest's folder
+ *   after realpath, a regular file of at most 256 KiB, embedded as a base64 data URL;
  * - it is a valid SVG (well-formed XML, an <svg> root with a viewBox) that renders in an <img> on
- *   light and dark themes, so it depends on no currentColor and no external reference, and runs
- *   no script;
- * - icons are distinct per package; the libraries declare none.
- * Integration half (2026-11-27, the test restructure): the same rules applied to fishball-core, the
- * family reference, and the distinctness and base rows across the amenities, fishball-core and
- * fishball-ui. A copy of fishball-amenities' tests/icons/constants.mjs, less its BVA and oracle rows
- * (those stay that package's own).
+ *   light and dark themes, so it depends on no currentColor and no external reference, and runs no script;
+ * - every icon keeps the family base and draws its own glyph in the badge; icons are distinct per package.
+ * The per-amenity rows, their shape against ICON-SET and the oracles' BVA rows are fishball-amenities' own.
  */
 
 export const ID = Object.freeze({
@@ -22,7 +17,7 @@ export const ID = Object.freeze({
   render: 'PI-RENDER-01', family: 'PI-CONSIST',
 })
 
-/** DSH's manifest-icon rule (package-meta.ts iconOf), the SVG case of it. */
+/** DSH's manifest-icon rule (package-meta.ts iconOf), the SVG case of it, and npm's `files` forms. */
 export const RULE = Object.freeze({
   field: 'icon',
   files: 'files',
@@ -33,7 +28,6 @@ export const RULE = Object.freeze({
   maxBytes: 256 * 1024,
   /** A URL scheme, which DSH refuses as "must be a relative file path". */
   scheme: /^[A-Za-z][A-Za-z\d+.-]*:/u,
-  parent: '..',
   negated: '!',
   dotSlash: './',
   slash: '/',
@@ -61,8 +55,21 @@ export const CONTAINED = Object.freeze({
   cssUrl: /url\(\s*(['"]?)([^'")]*)\1\s*\)/giu,
   cssImport: /@import/iu,
   stylesheet: /<\?xml-stylesheet/iu,
+  comment: /<!--[\s\S]*?-->/gu,
   /** References that stay inside the document: a fragment, or bytes embedded in it. */
   local: Object.freeze(['#', 'data:']),
+})
+
+/**
+ * The ICON-SET badge: a glyph group (framed by its transform and stroke) of paths. An empty or blank
+ * path draws nothing, so it is no glyph of its own.
+ */
+export const GLYPH = Object.freeze({
+  group: 'g',
+  path: 'path',
+  frame: Object.freeze(['transform', 'stroke']),
+  none: 'the badge draws no glyph',
+  blank: 'a glyph path has no path data',
 })
 
 /**
@@ -73,15 +80,14 @@ export const CONTAINED = Object.freeze({
  */
 export const RENDER = Object.freeze({
   schemes: Object.freeze(['light', 'dark']),
+  media: 'prefers-color-scheme',
   colorScheme: 'light dark',
-  blank: 'about:blank',
   /** The requirement names no area, so a row asserts only that the icon shows at all. */
   minVisiblePixels: 1,
   background: 'Canvas',
   canvasPx: 48,
   viewport: Object.freeze({ width: 200, height: 200 }),
   minContrast: 3,
-  rgb: /rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/u,
   channels: 4,
   channelMax: 255,
 })

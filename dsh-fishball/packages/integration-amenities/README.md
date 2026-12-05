@@ -22,13 +22,14 @@ npm run test:release -- --component=dsh-fishball --only=fishball-integration-ame
 
 | entry | ids | what | technique | observed through |
 |---|---|---|---|---|
-| `icons.test.mjs` ([icons/](<tests/icons/cases.mjs>)) | PI-EP-01…05, PI-RENDER-01 (fishball-core, the reference) | the family reference passes the same icon rules as the amenities (a guard on the rules) | EP (one more partition), state light/dark | manifest, `npm pack --dry-run`, DSH's `readPluginMeta`, DSH's saxes, headless Chromium `<img>` |
-| | PI-CONSIST (×3) | each amenity's base (tile, fish, ring, chip, glyph frame) equals fishball-core's, and it draws its own glyph | consistency | the SVGs as XML |
-| | PI-EP-06 | the five icons (the umbrella, two amenities, fishball-core, fishball-ui's shipped `assets/fishball-ui-icon.svg`) are pairwise different drawings and glyphs | EP pairwise | the SVGs as XML |
-| `repository.test.mjs` ([repository/](<tests/repository/cases.mjs>)) | AM-EP-07 (×5) | the root workspaces list each amenity's folder (the umbrella, heartbeat, taskboard, consultant) and fishball-shared's, and every listed folder (globs expanded) has a package.json | EP per folder | the root package.json |
+| `icons.test.mjs` | PI-EP-01…05, PI-RENDER-01 (fishball-core, the reference) | the family reference passes the same icon rules as the amenities (a guard on the rules) | EP (one more partition), state light/dark | manifest, `npm pack --dry-run`, DSH's `readPluginMeta`, DSH's saxes, headless Chromium `<img>` |
+| | PI-CONSIST (×3, + glyph oracle) | each amenity's base (tile, fish, ring, chip, glyph frame) equals fishball-core's, and it draws its own glyph (a path with nonblank data) | consistency; oracle partitions | the SVGs as XML |
+| | PI-EP-06 (+ asset oracle) | fishball-core's icon and fishball-ui's shipped `assets/fishball-ui-icon.svg` each draw a glyph and differ from each other and from the three amenities' (amenity-only pairs are fishball-amenities' own) | EP pairwise | the SVGs as XML |
+| `repository.test.mjs` | AM-EP-07 (members, manifests, layout oracle) | the install root's workspaces (the repository root `package.json`) list the umbrella's, heartbeat's, taskboard's, consultant's and fishball-shared's folders; every listed folder (globs expanded to folders) has a regular package.json | EP per folder; oracle partitions on a throwaway root | the root package.json |
 
-The icon helpers ([icons/](<tests/icons/>)) are copies of fishball-amenities' own (`tests/icons`), less its
-BVA and oracle rows, plus `baseOf`; packages' tests are never imported.
+The icon helpers ([icons/](<tests/icons/>)) mirror fishball-amenities' own `tests/icons` (packages'
+tests are never imported): `document.mjs` reads the SVG as XML, `observe.mjs` the manifests, DSH's
+reader and Chromium (`FamilyIcons` overrides the document source for a named asset).
 
 `settings.test.mjs` (HB-LC-SC-02, HB-LC-EP-01 row 3: fishball-board had no settings) was deleted with
 fishball-board (the user, 2026-11-30). The consultant is not an icon subject here.
