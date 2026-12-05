@@ -1,0 +1,295 @@
+/**
+ * A Project page: its task cards (quote, Drop / Reopen / Approve, wake, sessions, note, procedure stage),
+ * its summary counts and status sections, its child folders and Delete project's dialog.
+ * A package-local chunk of fishball-taskboard's client; client.js composes its `part`.
+ */
+window.__ModuleLoader__.load({
+  id: 'fishball-taskboard',
+  chunk: 'client.cards.js',
+  factory() {
+    function part({
+      React, h, ui, BOARD, S, HOOK, statuses, list, isOpen, openStatusesOf, statusText, classes,
+      projectTarget, button, iconButton, chevron, disclosure, Chip, codePoints, overChars, sendable,
+      SessionList, wakeText, runningText, runningOf, countText, tallyText, Glyph, DeleteDialog, marked,
+      StepBadge, LoopMark, sessionsOfStep, isStepReview, currentStepsOf, TaskApprove, StepApprove,
+    }) {
+      const {
+        IconArchiveOutlineRegular, IconCheckCircleFillRegular, IconChevronRightOutlineRegular,
+        IconCloseCircleFillRegular, IconCloseOutlineRegular, IconRefreshOutlineRegular,
+      } = ui
+      /** The quote mark at a card's top right: what activating the card does. */
+      const QuoteGlyph = () => h('span', { className: S.quoteMark, 'aria-hidden': true },
+        h('svg', { width: BOARD.smallIcon, height: BOARD.smallIcon, viewBox: BOARD.quoteGlyph.viewBox, fill: 'none' },
+          h('path', { d: BOARD.quoteGlyph.path, stroke: 'currentColor', strokeWidth: BOARD.quoteGlyph.stroke, strokeLinejoin: 'round' })))
+
+      /** A muted note; a long one (BOARD.note) is clamped behind Show more / Show less. */
+      function Note({ id, text, view }) {
+        if (!text) return null
+        const long = codePoints(text) > BOARD.note.clampChars || text.includes(BOARD.note.lineBreak)
+        const open = view.flipped(BOARD.flip.note + id)
+        return h('div', { className: S.noteBox },
+          h('p', { className: classes(S.note, long && !open && S.clamp), [HOOK.note]: true }, text),
+          long ? disclosure({ className: S.link, open, onClick: () => view.flip(BOARD.flip.note + id) }, view.t(open ? 'showLess' : 'showMore')) : null)
+      }
+
+      /**
+       * What keeps a task going, replacing the old "Waiting: session running": "2 sessions running" while
+       * any runs, else the host's wake line. "Waiting for you" stays beside running work, since a
+       * waiting session holds the task blocked whatever else runs; so does an unconfirmed delivery.
+       */
+      const BESIDE_RUNNING = Object.freeze([BOARD.wakeState.waitingForOwner])
+      function WakeMeta({ t, task, clock }) {
+        const running = runningOf(task)
+        const wakeShown = running === 0 || BESIDE_RUNNING.includes(task.wake?.state)
+        const wake = wakeShown ? wakeText(t, task.wake, clock) : null
+        if (running === 0 && !wake && !task.wake?.delivery) return null
+        return h('div', { className: S.meta },
+          running > 0 ? h('span', { className: S.running, [HOOK.running]: running }, runningText(t, running)) : null,
+          wake ? h('span', { [HOOK.wake]: task.wake.state }, wake) : null,
+          task.wake?.delivery ? h('span', { [HOOK.delivery]: task.wake.delivery }, t('deliveryUnconfirmed')) : null)
+      }
+
+      /** The quote a card puts in Fishball's composer: one JSON object, the full id and the title as shown. */
+      const quoteTextOf = (task) => JSON.stringify({ id: task.id, title: task.title })
+      /**
+       * Whether a click on a card's plain parts quotes it: not when it landed on one of the card's own
+       * controls (they act for themselves) and not when it ends a text selection.
+       */
+      function quotesOnClick(event) {
+        if (event.target?.closest?.(BOARD.interactive)) return false
+        const selection = globalThis.getSelection?.()
+        const selecting = selection && !selection.isCollapsed && selection.toString().trim() !== ''
+        // Only a selection made in this card holds the quote back; one elsewhere (the chat) does not.
+        return !(selecting && event.currentTarget?.contains?.(selection.anchorNode))
+      }
+      /**
+       * The card's one large target: its title as a native button with the quote mark at its right
+       * (Enter and Space quote too). The rest of the card forwards a plain click to it (`onClick` of
+       * the card); its other controls are siblings, never inside this button.
+       */
+      const QuoteButton = ({ task, view }) => h(BOARD.native.button, {
+        type: BOARD.button.type, className: S.quote, [HOOK.quote]: task.id, [HOOK.title]: true,
+        'aria-label': view.t('quoteTask', { title: task.title }), title: view.t('quoteTask', { title: task.title }),
+        onClick: (event) => view.quote(task, event),
+      }, h('span', { className: S.title }, task.title), h(QuoteGlyph))
+      const cardClick = (task, view) => (event) => { if (quotesOnClick(event)) view.quote(task, event) }
+      /**
+       * Where the "Quoted" tip shows, in the board's scrolled content (its root, the containing block): just
+       * above a pointer's click, else above the activated control (a key press has no pointer).
+       */
+      function tipAt(root, event) {
+        const pointer = event?.detail > 0
+        const control = event?.currentTarget ?? root?.ownerDocument.activeElement
+        if (!root) return { x: 0, y: 0 }
+        const box = root.getBoundingClientRect()
+        const rect = pointer ? null : control?.getBoundingClientRect?.()
+        const x = pointer ? event.clientX : rect ? rect.left + rect.width / 2 : box.left
+        const y = pointer ? event.clientY : rect ? rect.top : box.top
+        return { x: x - box.left + root.scrollLeft, y: y - box.top + root.scrollTop }
+      }
+
+      /**
+       * Reopen's glyph, the approved "Reverse loop" (amenities/taskboard/docs/proposals/reopen-icon/, B,
+       * the user's choice of 2026-11-30): DSH's own regular Refresh artwork mirrored, so it turns back
+       * (counter-clockwise) and no longer shares Drop's tray silhouette. Mirroring the DSH icon rather than
+       * copying its path keeps its size and 1-unit stroke DSH's.
+       */
+      const ReopenGlyph = ({ size }) => h('span', { className: S.mirror, 'aria-hidden': true }, h(IconRefreshOutlineRegular, { size }))
+      const isPending = (view, task, kind) => view.pending?.taskId === task.id && view.pending.kind === kind.name
+      const OWNER_CONTROLS = Object.freeze({
+        [BOARD.owner.drop.name]: Object.freeze({ label: 'dropTask', Icon: IconArchiveOutlineRegular, action: BOARD.action.drop }),
+        [BOARD.owner.reopen.name]: Object.freeze({ label: 'reopenTask', Icon: ReopenGlyph, action: BOARD.action.reopen }),
+        cancel: Object.freeze({ label: 'cancel', Icon: IconCloseOutlineRegular, action: BOARD.action.cancel }),
+      })
+
+      /**
+       * The owner's action on a card (Drop on an open task, Reopen on a closed one): a quiet icon button
+       * that, once pressed, becomes Cancel in the very same slot (the user's rule: the way back sits
+       * where the control was). The confirmation it opens takes the focus; Cancel stays under the pointer.
+       */
+      function OwnerSlot({ task, kind, view }) {
+        const pending = isPending(view, task, kind)
+        const { label, Icon, action } = pending ? OWNER_CONTROLS.cancel : OWNER_CONTROLS[kind.name]
+        return h('span', { className: S.slot }, iconButton(view.t(label), Icon, () => view.setPending(pending ? undefined : { taskId: task.id, kind: kind.name }), { [HOOK.action]: action, disabled: view.busy }))
+      }
+
+      /** Escape closes an open confirmation, as its Cancel does. */
+      const closeOnEscape = (view) => (event) => { if (event.key === BOARD.key.escape) { event.preventDefault(); view.setPending(undefined) } }
+      /** Drop's short confirmation under the card's facts. */
+      function DropConfirm({ task, view }) {
+        const ref = React.useRef(null)
+        React.useLayoutEffect(() => { ref.current?.querySelector(marked(HOOK.action))?.focus({ preventScroll: true }) }, [])
+        return h('div', { ref, className: S.confirm, [HOOK.confirm]: BOARD.owner.drop.name, onKeyDown: closeOnEscape(view) },
+          h('span', { className: S.note }, view.t('dropConfirm')),
+          button(view.t('confirmDrop'), () => view.act(BOARD.owner.drop, task), { variant: BOARD.variant.primary, disabled: view.busy, [HOOK.action]: BOARD.action.confirmDrop }))
+      }
+
+      /**
+       * Reopen's one line for Fishball, required (the user, 2026-11-30; the host refuses a blank one):
+       * Reopen stays disabled until it holds text within the host's bound; a line past it is marked
+       * invalid, as the procedure editor marks a refused field. Enter confirms, Escape closes it as Cancel does.
+       */
+      function ReopenConfirm({ task, view }) {
+        const [text, setText] = React.useState('')
+        const ready = sendable(text, BOARD.instructionChars)
+        const over = overChars(text, BOARD.instructionChars)
+        const confirm = () => { if (ready) view.act(BOARD.owner.reopen, task, { instruction: text }) }
+        // The field takes both keys itself: Enter confirms, Escape cancels (as Drop's confirmation does).
+        const onKeyDown = (event) => { if (event.key === BOARD.key.enter) { event.preventDefault(); confirm() } else closeOnEscape(view)(event) }
+        return h('div', { className: S.confirm, [HOOK.confirm]: BOARD.owner.reopen.name },
+          h('input', {
+            type: BOARD.native.text, className: classes(S.input, over && S.invalid), 'aria-invalid': over || undefined, [HOOK.reopenInput]: true, value: text, autoFocus: true,
+            placeholder: view.t('reopenPlaceholder'), 'aria-label': view.t('reopenPlaceholder'), disabled: view.busy,
+            onChange: (event) => setText(event.target.value), onKeyDown,
+          }),
+          button(view.t('confirmReopen'), confirm, { variant: BOARD.variant.primary, disabled: view.busy || !ready, [HOOK.action]: BOARD.action.confirmReopen }))
+      }
+
+      /** The owner's controls of an open card: Approve immediately left of Drop on a task awaiting review; else Drop alone. */
+      const OwnerActions = ({ task, kind, view }) => (task.status === BOARD.awaitingReview
+        ? h('span', { className: S.owners }, h(TaskApprove, { task, view }), h(OwnerSlot, { task, kind, view }))
+        : h(OwnerSlot, { task, kind, view }))
+
+      /**
+       * Shared card facts, kept as siblings for the full card and the expanded condensed row. A
+       * procedure step's sessions are listed under their step (CardProcedure), so only the others here.
+       */
+      const taskFacts = (task, view, sessions) => {
+        const { t } = view
+        return [h(SessionList, { t, sessions: sessions.filter((session) => !session.stepId), label: t('sessionsOf', { title: task.title }) }), h(Note, { id: task.id, text: task.note, view })]
+      }
+
+      /** A step's sessions, or "No session". */
+      const StepSessions = ({ t, sessions, step }) => (sessions.length > 0
+        ? h(SessionList, { t, sessions, label: t('sessionsOf', { title: step.name }) })
+        : h('ul', { className: S.sessions }, h('li', { className: classes(S.session, S.noSession) }, t('noSession'))))
+
+      /**
+       * A procedure task's card: the procedure's name with the way to its flow, then its current stage
+       * only, one row per step with its state, its sessions and, while it awaits the owner, Approve. No
+       * counter, bar or percentage (the approved design).
+       */
+      function CardProcedure({ task, view }) {
+        const { t } = view
+        const { procedure } = task
+        const steps = currentStepsOf(task)
+        return h('div', { className: S.cardProc, [HOOK.procedure]: task.id },
+          h('div', { className: S.procHead }, h(Glyph, { glyph: BOARD.flowGlyph, size: BOARD.smallIcon }), h('span', { className: S.grow }, procedure.name),
+            h(BOARD.native.button, { type: BOARD.button.type, className: S.link, [HOOK.action]: BOARD.action.taskProcedure, onClick: () => view.openFlow(task.id) }, t('procedure'))),
+          steps.length > 0 ? h('ul', { className: S.cardSteps }, steps.map((step) => h('li', { key: step.id, className: S.cardStep, [HOOK.step]: step.id, [HOOK.stepState]: step.state },
+            h('div', { className: S.cardStepHead },
+              h('span', { className: S.stepName }, step.name), step.review ? h(LoopMark, { t }) : null, h(StepBadge, { t, state: step.state }),
+              isStepReview(step) ? h(StepApprove, { view, task, step }) : null),
+            h(StepSessions, { t, sessions: sessionsOfStep(task, step), step })))) : null)
+      }
+
+      /** A task as the view draws it: a full card while open, condensed to one line once closed. */
+      const TaskNode = ({ task, view }) => h(isOpen(task) ? FullRow : CondensedRow, { task, view })
+
+      /**
+       * A full card: title (quoting it), status and the owner's Drop (with Approve while it awaits
+       * review); what keeps it going (running sessions or the wake); its sessions; its note.
+       */
+      function FullRow({ task, view }) {
+        const { t } = view
+        return h('li', { [HOOK.task]: task.id, [HOOK.status]: task.status },
+          h('div', { className: S.card, onClick: cardClick(task, view) },
+            h('div', { className: S.head }, h(QuoteButton, { task, view })),
+            h('div', { className: S.meta }, h(Chip, { t, status: task.status }), h(OwnerActions, { task, kind: BOARD.owner.drop, view })),
+            isPending(view, task, BOARD.owner.drop) ? h(DropConfirm, { task, view }) : null,
+            h(WakeMeta, { t, task, clock: view.clock }),
+            task.procedure ? h(CardProcedure, { task, view }) : null,
+            ...taskFacts(task, view, list(task.sessions))))
+      }
+
+      /**
+       * A closed task condensed to one line: a mark, the title (quoting it), the status, its details
+       * disclosure and Reopen; done glows green, dropped is grey. Its note hides behind the disclosure.
+       */
+      function CondensedRow({ task, view }) {
+        const { t } = view
+        const sessions = list(task.sessions)
+        const hasDetails = Boolean(task.note) || sessions.length > 0
+        const open = view.flipped(BOARD.flip.details + task.id)
+        const Mark = task.status === BOARD.done ? IconCheckCircleFillRegular : IconCloseCircleFillRegular
+        return h('li', { className: S.condensed, [HOOK.task]: task.id, [HOOK.status]: task.status, [HOOK.condensed]: true },
+          h('div', { className: S.line, onClick: cardClick(task, view) },
+            h('span', { className: S.mark, 'aria-hidden': true }, h(Mark, { size: BOARD.smallIcon })),
+            h(QuoteButton, { task, view }),
+            h(Chip, { t, status: task.status }),
+            hasDetails ? disclosure({ className: S.toggle, open, label: t('showDetails'), onClick: () => view.flip(BOARD.flip.details + task.id) }, chevron()) : null,
+            h(OwnerSlot, { task, kind: BOARD.owner.reopen, view })),
+          isPending(view, task, BOARD.owner.reopen) ? h('div', { className: S.details }, h(ReopenConfirm, { task, view })) : null,
+          hasDetails && open ? h('div', { className: S.details, [HOOK.details]: true }, ...taskFacts(task, view, sessions)) : null)
+      }
+
+      const sectionControls = (view, status) => ({
+        open: view.sectionOpen(status), 'aria-controls': view.sectionId(status), onClick: () => view.toggleSection(status),
+      })
+
+      /**
+       * A Project's sticky summary (this Project with its descendants): its label and total, then its open
+       * counts per status, with no bar (the owner removed every bar). A count controls a status section
+       * only when this Project has direct tasks in that status; a descendants-only count is plain data.
+       */
+      function Summary({ view, counts, direct }) {
+        const { t } = view
+        const shown = openStatusesOf(counts)
+        const count = (status) => {
+          const label = countText(t, status, counts[status])
+          const props = { key: status, className: S.count, [HOOK.count]: status }
+          const body = [h('strong', { key: status }, counts[status]), statusText(t, status)]
+          return direct.some((task) => task.status === status)
+            ? disclosure({ ...sectionControls(view, status), label, ...props }, ...body)
+            : h('span', { title: label, 'aria-label': label, role: 'img', ...props }, ...body)
+        }
+        return h('div', { className: S.summary, [HOOK.summary]: true },
+          h('div', { className: S.scope }, h('strong', null, t('projectScope')), h('small', null, tallyText(t, counts))),
+          shown.length > 0 ? h('div', { className: S.counts }, shown.map(count)) : null)
+      }
+
+      /** The direct tasks' sections in status order; each heading counts direct tasks only. */
+      function StatusSections({ view, tasks }) {
+        return statuses.map((status) => [status, tasks.filter((task) => task.status === status)]).filter(([, rows]) => rows.length > 0).map(([status, rows]) => {
+          const label = countText(view.t, status, rows.length)
+          const controls = sectionControls(view, status)
+          return h('section', { key: status, className: S.group, [HOOK.section]: status, 'aria-label': label },
+            h('h3', null, disclosure({ ...controls, className: S.groupToggle, [HOOK.sectionToggle]: status }, chevron(), label)),
+            h('div', { id: view.sectionId(status), hidden: !controls.open }, controls.open
+              ? h('ul', { className: S.list }, rows.map((task) => h(TaskNode, { key: task.id, task, view })))
+              : null))
+        })
+      }
+
+      /** A Project page's child Projects as rows, each with its subtree's counts (Home shows tiles instead). */
+      function FolderRows({ view, children }) {
+        const { t } = view
+        if (children.length === 0) return null
+        return h('div', { className: S.folders },
+          h('div', { className: S.sectionBar }, h('h3', null, t('projects'))),
+          h('ul', { className: S.list }, children.map((project) => h('li', { key: project.id },
+            h(BOARD.native.button, {
+              type: BOARD.button.type, className: S.folder, 'aria-label': project.name + BOARD.listSeparator + tallyText(t, project.subtree), ...projectTarget(view, project),
+            },
+            h('span', { className: S.folderIcon }, h(Glyph, { glyph: BOARD.folderGlyph })),
+            h('span', { className: S.grow }, h('strong', null, project.name), h('span', { className: S.tally }, tallyText(t, project.subtree))),
+            h('span', { className: S.ahead, 'aria-hidden': true }, h(IconChevronRightOutlineRegular, { size: BOARD.smallIcon })))))))
+      }
+
+      /**
+       * Delete project's confirmation with the server preview's facts (the same the manager tool
+       * shows): Projects removed, tasks dropped, sessions stopped and released, procedures removed (only
+       * when there are any), and where the tasks go.
+       */
+      const ProjectDeleteDialog = ({ view, preview }) => h(DeleteDialog, {
+        t: view.t, titleId: view.dialogTitleId, title: view.t('deleteTitle', { path: preview.project_path }), busy: view.busy,
+        facts: [['projectsToDelete', preview.projects], ['tasksToDrop', preview.tasks], ['sessionsToStop', preview.sessions],
+          ...(preview.procedures > 0 ? [['proceduresToDelete', preview.procedures]] : []), ['taskDestination', preview.destination.project_path]],
+        confirm: { label: 'deleteProject', action: BOARD.action.confirmDelete }, onConfirm: view.confirmDelete, onCancel: () => view.setDeleting(undefined),
+        hook: { [HOOK.deleteDialog]: preview.id },
+      })
+      return { quoteTextOf, tipAt, Summary, StatusSections, FolderRows, ProjectDeleteDialog }
+    }
+    return { part }
+  },
+})

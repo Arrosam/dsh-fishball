@@ -27,6 +27,7 @@
     "index.js",
     "client.js",
     "client.board.js",
+    "client.cards.js",
     "client.directory.js",
     "client.feed.js",
     "client.kit.js",
