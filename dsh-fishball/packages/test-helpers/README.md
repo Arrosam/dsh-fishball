@@ -10,6 +10,7 @@ rules it serves.
 | module | what it gives |
 |---|---|
 | `./dsh` | the current DSH (`DSH_VERSION`, `DSH_RUNTIME`), the release matrix, `importDsh(name)` |
+| `./sdk-location` | the same discovery without requiring DSH (never throws): `optionalRuntime()`, `optionalDshUrl(name)`, `entryOf`, `launcherVersion`, `isInstalled`, `runtimeOf`, `VERSIONS_DIR`, `DSH_ENV` |
 | `./bind` | `importBound(file)`: a repository module with its `@deepseek-ai/*` imports bound to the current DSH |
 | `./cases` | `caseName` / `caseTest`: `<ID> <row> [DSH <v>] <title>` |
 | `./wait` | `until`, `settle`, `settleFor`, `sleep` |

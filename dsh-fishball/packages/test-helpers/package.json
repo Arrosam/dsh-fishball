@@ -29,6 +29,7 @@
     "./react-shim": "./react-shim.mjs",
     "./runtime": "./runtime.mjs",
     "./scripted-page": "./scripted-page.mjs",
+    "./sdk-location": "./sdk-location.mjs",
     "./settings": "./settings.mjs",
     "./sse-wire": "./sse-wire.mjs",
     "./temp-dirs": "./temp-dirs.mjs",

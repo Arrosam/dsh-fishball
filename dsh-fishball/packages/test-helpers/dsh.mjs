@@ -4,43 +4,21 @@
  * Day to day: the current DSH, the one this machine's DSH launcher starts (`<data>/.bin/dsh` names
  * `versions/<version>/`). Release: every version of RELEASE_MATRIX, one run each
  * (scripts/test-release.mjs). The runner resolves the version once and hands it to every test process
- * as FBTEST_DSH_VERSION, so a run never mixes two versions.
+ * as FBTEST_DSH_VERSION, so a run never mixes two versions. Importing this module requires an
+ * installed DSH; an SDK-optional suite uses ./sdk-location instead.
  */
-import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { DSH_ENV, LAUNCHER, VERSIONS_DIR, entryOf, isInstalled, launcherVersion, runtimeOf } from './sdk-location.mjs'
 
-export const DSH_ENV = Object.freeze({
-  version: 'FBTEST_DSH_VERSION',
-  versions: 'FBTEST_DSH_VERSIONS',
-  data: 'FBTEST_DSH_DATA',
-  /** The runtime folder (`versions/<v>/node_modules`): older helpers and DSH workers read it. */
-  runtime: 'FBTEST_DSH_RUNTIME',
-})
-
-/**
- * DSH's data folder. os.userInfo() and not $HOME: the runner replaces HOME with a throwaway folder,
- * and the installed versions are still the real user's.
- */
-const DATA = process.env[DSH_ENV.data] ?? path.join(os.userInfo().homedir, 'Library', 'Application Support', 'DSH', 'data')
-export const VERSIONS_DIR = process.env[DSH_ENV.versions] ?? path.join(DATA, 'versions')
-const LAUNCHER = Object.freeze({ file: path.join(DATA, '.bin', 'dsh'), version: /versions\/([^/]+)\/node_modules\// })
-const LAYOUT = Object.freeze({ modules: 'node_modules', scope: '@deepseek-ai', entry: path.join('lib', 'index.js'), manifest: 'package.json' })
+export { DSH_ENV, VERSIONS_DIR, isInstalled, launcherVersion, runtimeOf }
+const LAYOUT = Object.freeze({ scope: '@deepseek-ai' })
 
 /**
  * The DSH versions a release is tested on: the versions the root README supports, and the current
  * one (added when it is not among them). Change this list with the README's "Supported DSH versions".
  */
 export const SUPPORTED = Object.freeze(['0.2.2-rc.3'])
-
-/** The launcher's version, or null when no launcher is installed. */
-export function launcherVersion() {
-  if (!fs.existsSync(LAUNCHER.file)) return null
-  return LAUNCHER.version.exec(fs.readFileSync(LAUNCHER.file, 'utf8'))?.[1] ?? null
-}
-
-export const isInstalled = (version) => fs.existsSync(path.join(VERSIONS_DIR, version, LAYOUT.modules, LAYOUT.scope))
 
 /** The version this process tests on: FBTEST_DSH_VERSION, else the launcher's. Throws when neither is installed. */
 export function currentVersion() {
@@ -52,8 +30,6 @@ export function currentVersion() {
 
 export const RELEASE_MATRIX = Object.freeze([...new Set([...SUPPORTED, ...(launcherVersion() ? [launcherVersion()] : [])])])
 
-/** `versions/<v>/node_modules` of one version. */
-export const runtimeOf = (version) => path.join(VERSIONS_DIR, version, LAYOUT.modules)
 /** The folder of one installed DSH package (`@deepseek-ai/<name>`). */
 export const dshPackageDir = (name, version = currentVersion()) => path.join(runtimeOf(version), LAYOUT.scope, name)
 /**
@@ -64,12 +40,6 @@ export const dshPackageDir = (name, version = currentVersion()) => path.join(run
 export async function importDsh(name, file, version = currentVersion()) {
   const dir = dshPackageDir(name, version)
   return import(pathToFileURL(path.join(dir, file ?? entryOf(dir))).href)
-}
-function entryOf(dir) {
-  const manifest = JSON.parse(fs.readFileSync(path.join(dir, LAYOUT.manifest), 'utf8'))
-  const root = manifest.exports?.['.'] ?? manifest.exports
-  const pick = (target) => (typeof target === 'string' ? target : target?.import ?? target?.default ?? (target?.node ? pick(target.node) : undefined))
-  return pick(root) ?? manifest.module ?? manifest.main ?? LAYOUT.entry
 }
 
 /** The current version, read once per process (case names carry it). */
