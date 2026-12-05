@@ -1861,6 +1861,9 @@ window.__ModuleLoader__.load({
       trail.current = path.map((project) => project.id)
       const clock = React.useMemo(() => clockOf(board, language), [board.timeZone, board.now, language])
       const navigated = React.useRef(false)
+      // Counts the owner's moves: an answer asked for at one place is dropped once the owner has moved on
+      // (even back to it), so a slow Delete-project preview never opens, or confirms, at another folder.
+      const moves = React.useRef(0)
       React.useLayoutEffect(() => {
         if (!navigated.current) return
         navigated.current = false
@@ -1874,6 +1877,7 @@ window.__ModuleLoader__.load({
        */
       const visit = ({ name = BOARD.screen.board, at = here, back = false, keepOutcome = false }) => {
         const root = scrollRoot.current
+        moves.current += 1
         if (root) scrolls.current.set(placeOf(screen, here), root.scrollTop)
         restore.current = back ? scrolls.current.get(placeOf(name, at)) ?? 0 : 0
         if (pane.current) pane.current.writeFocus = null
@@ -1972,7 +1976,9 @@ window.__ModuleLoader__.load({
       /** Delete project: the server's preview first, then the dialog; its confirm posts the preview's token. */
       const deleteRequest = (payload) => write.send(BOARD.route.projectDelete, payload, BOARD.owner.deleteProject, { title: path.at(-1)?.name })
       const previewDelete = async () => {
+        const asked = moves.current
         const { status, body } = await request(BOARD.route.projectDelete, { id: here })
+        if (moves.current !== asked) return
         if (status === BOARD.http.ok && body?.ok === true) { write.clear(); setDeleting(body.preview) } else write.say(outcomeOf(t, { status, body }, BOARD.owner.deleteProject, {}))
       }
       const confirmDelete = async () => {
