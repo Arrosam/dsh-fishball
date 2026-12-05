@@ -3,23 +3,23 @@ import { mkdir, open, realpath, rename, unlink } from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
-import { LIMITS, MODE, normalizeConfig } from './config-values.js'
+import { LIMITS, MODE, boundedInteger as integer, codedError as error, normalizeConfig } from './config-values.js'
 import { EXTRA_FIELDS, validSettingsFields } from './settings-fields.js'
 
 const VERSION = 1
 export const DELIVERY = Object.freeze({ sealed: 'sealed', accepted: 'accepted', admitted: 'admitted', dismissed: 'dismissed', unresolved: 'unresolved' })
+/** A read projection for decisions that need only the owner settings, not the mail journal. */
+export const ownerView = ({ ownerSettings }) => ({ ownerSettings })
 export const outstanding = batch => batch.delivery === DELIVERY.sealed || batch.delivery === DELIVERY.accepted
 export const unsettled = batch => outstanding(batch) || batch.delivery === DELIVERY.unresolved
 const PRIVATE = Object.freeze({ mode: 0o600, dirMode: 0o700, waitMs: 20 })
 const active = new Set()
-const error = (code) => Object.assign(new Error(code), { code })
 const initial = () => ({ version: VERSION, cursor: null, rows: [], batches: [], lastDigest: null, digestSchedule: null,
   ownerSettings: null, livePlan: null,
   rules: { instruction: '', revision: 0 }, lastRuleConfirmation: null, health: { watch: 'idle', model: 'idle', failures: 0, nextPollAt: null, nextModelAt: null,
     lastScanAt: null, lastClassificationAt: null, epochChanged: false }, lastImportantAt: null, budget: { date: null, calls: 0 } })
 
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
-const integer = (value, min = 0, max = Number.MAX_SAFE_INTEGER) => Number.isSafeInteger(value) && value >= min && value <= max
 const instant = value => Number.isSafeInteger(value) && Math.abs(value) <= 8_640_000_000_000_000
 const moment = value => value === null || instant(value)
 const text = (value, max) => typeof value === 'string' && Buffer.byteLength(value) <= max
@@ -71,8 +71,7 @@ function validState(value) {
       !Array.isArray(batches) || batches.length > LIMITS.evidence || !batches.every(validBatch)) return false
   return new Set(rows.map(row => row.email_id)).size === rows.length && new Set(rows.map(row => row.uidValidity + ':' + row.uid)).size === rows.length &&
     record(rules) && text(rules.instruction, LIMITS.ruleBytes) && integer(rules.revision) && (lastRuleConfirmation === null || text(lastRuleConfirmation, 256)) &&
-    moment(lastImportantAt) && (lastDigest === null || record(lastDigest) && date(lastDigest.date) && instant(lastDigest.at) && typeof lastDigest.skipped === 'boolean') &&
-    (digestSchedule === null || record(digestSchedule) && text(digestSchedule.zone, 128) && text(digestSchedule.time, 5) && instant(digestSchedule.since)) &&
+    moment(lastImportantAt) && validDigest(lastDigest) && validSchedule(digestSchedule) &&
     record(health) && text(health.watch, 64) && text(health.model, 64) && integer(health.failures) && typeof health.epochChanged === 'boolean' &&
     ['nextPollAt', 'nextModelAt', 'lastScanAt', 'lastClassificationAt'].every(field => moment(health[field])) &&
     record(budget) && (budget.date === null || date(budget.date)) && integer(budget.calls, 0, LIMITS.dailyCalls)

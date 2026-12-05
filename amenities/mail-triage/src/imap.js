@@ -1,13 +1,12 @@
-import { addAbortListener } from 'node:events'
 import { ImapFlow } from 'imapflow'
 import { MailParser } from 'mailparser'
+import { abortRace } from './abort.js'
+import { LIMITS as TRIAGE, SETTINGS, boundedInteger } from './config-values.js'
 
-const INBOX = 'INBOX'
-const DEFAULT_HOST = 'imap.gmail.com'
-const DEFAULT_PORT = 993
+const INBOX = SETTINGS.mailbox
 const LOOPBACK = new Set(['127.0.0.1', '::1', 'localhost'])
 const LIMITS = Object.freeze({
-  uid: 0xffffffff,
+  uid: TRIAGE.uid,
   headerRange: 200,
   bodyWireBytes: 64 * 1024,
   bodyTextBytes: 4 * 1024,
@@ -54,28 +53,7 @@ function safeError(error) {
   return new ImapReadError(error?.authenticationFailed ? 'auth' : 'unavailable')
 }
 
-function isUid(value) {
-  return Number.isSafeInteger(value) && value > 0 && value <= LIMITS.uid
-}
-
-async function abortable(signal, work, onAbort) {
-  signal.throwIfAborted()
-  let listener
-  try {
-    return await new Promise((resolve, reject) => {
-      listener = addAbortListener(signal, () => {
-        onAbort?.()
-        reject(signal.reason)
-      })
-      Promise.resolve().then(() => {
-        signal.throwIfAborted()
-        return work()
-      }).then(resolve, reject)
-    })
-  } finally {
-    listener?.[Symbol.dispose]()
-  }
-}
+const isUid = value => boundedInteger(value, 1, LIMITS.uid)
 
 function textExcerpt(value) {
   let text = ''
@@ -122,7 +100,7 @@ function header(row) {
 
 /** Read-only Inbox transport. The optional fixture CA is only accepted for a loopback server. */
 export function createImap({ config, resolvePassword, fixture }) {
-  const { host = DEFAULT_HOST, port = DEFAULT_PORT, user, mailbox = INBOX, credentialRef } = config
+  const { host = SETTINGS.host, port = SETTINGS.port, user, mailbox = INBOX, credentialRef } = config
   if (mailbox !== INBOX || (fixture && !LOOPBACK.has(host))) throw new ImapReadError('unavailable')
   const disposal = new AbortController()
   let current
@@ -177,7 +155,7 @@ export function createImap({ config, resolvePassword, fixture }) {
       const deadline = AbortSignal.timeout(LIMITS.operationMs)
       const active = AbortSignal.any([callerSignal, deadline])
       try {
-        return await abortable(active, () => task(active), disconnect)
+        return await abortRace(active, () => task(active), disconnect)
       } catch (error) {
         const socketError = current?.error
         disconnect()
@@ -187,7 +165,7 @@ export function createImap({ config, resolvePassword, fixture }) {
     })
     pending = operation.then(() => {}, () => {})
     // Cancellation of a queued request must not close the connection of the current read.
-    return abortable(callerSignal, () => operation)
+    return abortRace(callerSignal, () => operation)
   }
 
   async function examine(signal, expectedEpoch) {

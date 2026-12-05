@@ -1,9 +1,9 @@
 import path from 'node:path'
 import { FISHBALL_HOST, followCore } from 'fishball-shared/instance-follower'
-import { MODE, TIME, normalizeConfig } from './src/config-values.js'
+import { MODE, TIME, hasBinding, normalizeConfig } from './src/config-values.js'
 import { createImap } from './src/imap.js'
 import { createModel } from './src/model.js'
-import { mountRules } from './src/rules.js'
+import { createRulesRepository, mountRules } from './src/rules.js'
 import { mountSettings } from './src/settings.js'
 import { createShadow } from './src/shadow.js'
 import { openShadowStore } from './src/store.js'
@@ -51,9 +51,9 @@ export function apply(ctx, value) {
 // Code-only seams for isolated hosts; config cannot substitute any of these dependencies.
 export function applyWith(ctx, value, overrides) {
   // DSH projects the Shadow default before apply; an unbound row can be staged without a timezone.
-  const config = normalizeConfig(value?.mode === MODE.shadow && (!value.user || !value.credentialRef) ? { ...value, mode: undefined } : value)
+  const config = normalizeConfig(value?.mode === MODE.shadow && !hasBinding(value) ? { ...value, mode: undefined } : value)
   const { host, port, user, mailbox, credentialRef, pollIntervalSeconds } = config
-  const bound = Boolean(user && credentialRef)
+  const bound = hasBinding(config)
   const identity = bound ? { host, port, user, mailbox } : 'unbound-settings'
 
   const logger = ctx.logger(name)
@@ -138,8 +138,9 @@ export function applyWith(ctx, value, overrides) {
           ? async () => { await manager.resumeMailWakeAfterOwnerStop(); if (!stopped) void tick() } : undefined,
         onChange() { if (!stopped) { if (!offSettings) refreshPolicy(); ports.clearTimeout(timeout); void tick() } } }))
       const activeManager = { sessionId: () => stopped ? undefined : manager.sessionId() }
+      const rules = createRulesRepository(store)
       lifetime.register(manager.registerSetup(name, (agentCtx, live) => {
-        if (!stopped) mountRules(agentCtx, live, activeManager, shadow)
+        if (!stopped) mountRules(agentCtx, live, activeManager, rules)
       }))
       // No manager activation is needed to poll. This promise is owned by shadow.close().
       void tick()

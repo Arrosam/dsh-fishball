@@ -1,59 +1,56 @@
 import { randomUUID } from 'node:crypto'
 import { localDate } from 'fishball-shared/wall-clock'
-import { LIMITS, MODE, TIME } from './config-values.js'
-import { RuleConfirmation } from './rules.js'
-import { DELIVERY, outstanding, unsettled } from './store.js'
-import { KIND, STATE, bodyOf, importantDueAt, localDay, nextDigestAt, plan, planClock, readVerdict, senderOf, subjectOf } from './plans.js'
+import { LIMITS, MODE, TIME, boundedInteger, codedError as error, isDue as due } from './config-values.js'
+import { createLiveDelivery, dispatchAt, headOf } from './delivery.js'
+import { ownerView, unsettled } from './store.js'
+import { STATE, bodyOf, importantDueAt, localDay, nextDigestAt, plan, planClock, readVerdict, senderOf, subjectOf } from './plans.js'
 
 const CODE = Object.freeze({ rate: 'rate-limited', epoch: 'epoch-changed', auth: 'auth', tls: 'tls', busy: 'storage-pressure',
   model: 'model-unavailable', privacy: 'privacy-denied', unverified: 'route-unverified', invalid: 'invalid-output', missing: 'body-unavailable', budget: 'budget-exhausted' })
 const WATCH_CODES = new Set([CODE.rate, CODE.epoch, CODE.auth, CODE.tls, CODE.busy])
+// Credential and certificate failures stop polling until the owner acts; a rate limit only defers it.
+const PAUSE_CODES = new Set([CODE.auth, CODE.tls])
+const BACKOFF_CODES = new Set([CODE.rate, ...PAUSE_CODES])
 const PROBE_CODES = new Set([CODE.rate, CODE.privacy, CODE.unverified, CODE.model, 'unavailable', 'timeout', 'model-failed'])
-const boundedUid = (value, low, high) => Number.isSafeInteger(value) && value >= low && value <= high
-const error = (code) => Object.assign(new Error(code), { code })
 // DOM abort errors carry a numeric code; only the store's own string codes end a tick.
 const storeFailure = cause => typeof cause?.code === 'string' && cause.code.startsWith('store-')
-const due = (at, now) => at === null || at <= now
 const hint = error => Number.isSafeInteger(error?.retryAfterMs) && error.retryAfterMs > 0 ? error.retryAfterMs : 0
 const hold = (row, reason, at, retryAt = null) => Object.assign(row, { state: STATE.held, reason, heldAt: row.heldAt ?? at, retryAt })
-const itemOf = (row) => ({ email_id: row.email_id, uid: row.uid, uidValidity: row.uidValidity, sender: row.sender, subject: row.subject, state: row.state, reason: row.reason })
 const uidRows = (rows, from, to) => {
   if (!Array.isArray(rows)) throw error('invalid-headers')
   const items = new Map()
   for (const row of rows) {
-    if (!boundedUid(row?.uid, 1, LIMITS.uid)) throw error('invalid-headers')
+    if (!boundedInteger(row?.uid, 1, LIMITS.uid)) throw error('invalid-headers')
     if (row.uid < from || row.uid > to) continue // Unsolicited out-of-snapshot replies are not discoveries.
     if (!items.has(row.uid)) items.set(row.uid, row)
   }
   return [...items.values()]
 }
 
-const WAKE = Object.freeze({ pluginId: 'fishball-mail-triage', queued: 'queued', duplicate: 'duplicate', held: 'held' })
-const keyOf = batch => WAKE.pluginId + ':' + batch.id
-// Park sealed digests while disabled without dropping their mail or blocking important batches.
-const headOf = state => state.batches.find(batch => outstanding(batch) &&
-  (batch.kind !== KIND.digest || state.ownerSettings?.digestEnabled !== false))
-const dispatchAt = state => state.livePlan?.lastDispatchAt == null ? null : state.livePlan.lastDispatchAt + TIME.minuteMs
-
 /** UID discovery, classification, reservation and handoff are independently durable steps. */
 export function createShadow({ config, store, mail, model, wake, now = Date.now, jitter = Math.random }) {
   const controller = new AbortController()
   const lifetime = store.signal ? AbortSignal.any([controller.signal, store.signal]) : controller.signal
   let generation = new AbortController()
-  let permittedKey
   function effective(state) {
     const saved = state.ownerSettings
     if (!saved || config.mode === MODE.off) return { ...config, mode: config.mode === MODE.off ? MODE.off : MODE.shadow }
     const mode = saved.mode === MODE.live && (!saved.route || !saved.excerptConsent || !saved.wakeConsent || !wake) ? MODE.shadow : saved.mode
     return { ...saved, mode }
   }
-  const runtime = () => effective(store.read())
+  const runtime = () => effective(store.read(ownerView))
   const operation = signal => AbortSignal.any([lifetime, signal, AbortSignal.timeout(TIME.operationMs)])
   let run, closing, authenticationPaused = false
   let interval = runtime().pollIntervalSeconds
   // Healthy cadence is recalculated on attachment; provider cooldowns outlive restart and interval edits.
-  let nextPollAt = store.read().health.watch === 'ready' ? null : store.read().health.nextPollAt
+  let nextPollAt = store.read(({ health }) => health.watch === 'ready' ? null : health.nextPollAt)
   const patch = fn => store.change(state => { lifetime.throwIfAborted(); return fn(state) })
+  const delivery = createLiveDelivery({ store, wake, patch, now, signal: controller.signal, live: state => effective(state).mode === MODE.live })
+  // Shutdown and store failures end the tick; a newer settings generation only ends this unit of work.
+  function superseded(cause, active) {
+    if (controller.signal.aborted || storeFailure(cause)) throw cause
+    return active.aborted
+  }
 
   async function watch() {
     // An owner Save (Off included) ends this poll: it must not read headers, move the cursor or count a failure.
@@ -63,8 +60,8 @@ export function createShadow({ config, store, mail, model, wake, now = Date.now,
       const startedLive = runtime().mode === MODE.live
       const { uidValidity, uidNext } = await mail.snapshot(signal)
       active.throwIfAborted()
-      if (!boundedUid(uidValidity, 1, LIMITS.uid) || !boundedUid(uidNext, 1, LIMITS.uid + 1)) throw error('invalid-snapshot')
-      const snapshot = store.read()
+      if (!boundedInteger(uidValidity, 1, LIMITS.uid) || !boundedInteger(uidNext, 1, LIMITS.uid + 1)) throw error('invalid-snapshot')
+      const snapshot = store.read(({ cursor, resetWindow }) => ({ cursor, resetWindow }))
       const ceiling = uidNext - 1
       const reset = snapshot.cursor !== null && snapshot.cursor.uidValidity !== uidValidity
       if (snapshot.cursor !== null && !reset && ceiling < snapshot.cursor.uid) throw error('invalid-snapshot')
@@ -90,15 +87,14 @@ export function createShadow({ config, store, mail, model, wake, now = Date.now,
       })
       nextPollAt = store.read(state => state.health.nextPollAt)
     } catch (cause) {
-      if (controller.signal.aborted || storeFailure(cause)) throw cause
-      if (active.aborted) return
+      if (superseded(cause, active)) return
       const at = now()
-      const health = store.read().health
+      const health = store.read(state => state.health)
       const pollMs = runtime().pollIntervalSeconds * TIME.secondMs
       const code = WATCH_CODES.has(cause?.code) ? cause.code : 'unavailable'
       const failures = Math.min(health.failures + 1, Math.ceil(Math.log2(TIME.pollBackoffMaxMs / pollMs)) + 1)
       const delay = Math.round(Math.min(TIME.pollBackoffMaxMs, pollMs * (2 ** failures) * (1 + Math.max(0, Math.min(1, jitter())) / 4)))
-      authenticationPaused = code === CODE.auth || code === CODE.tls
+      authenticationPaused = PAUSE_CODES.has(code)
       nextPollAt = authenticationPaused ? null : at + Math.min(Math.max(delay, hint(cause)), Number.MAX_SAFE_INTEGER - at)
       await patch(state => Object.assign(state.health, { watch: code, failures, nextPollAt }))
     }
@@ -122,14 +118,16 @@ export function createShadow({ config, store, mail, model, wake, now = Date.now,
     const queue = [...pending.slice(0, LIMITS.workPerTick - Number(retries.length > 0)), ...retries.slice(0, LIMITS.workPerTick)].slice(0, LIMITS.workPerTick)
     for (const row of queue) {
       await planDue()
-      await dispatch()
-      const settings = runtime()
+      await delivery.dispatch()
+      // One snapshot serves this whole synchronous decision: nothing awaits between its reads.
+      const state = store.read()
+      const settings = effective(state)
       if (!monitoring(settings)) return
       const active = generation.signal
-      const current = store.read().rows.find(item => item.email_id === row.email_id)
+      const current = state.rows.find(item => item.email_id === row.email_id)
       if (current?.state !== row.state) continue // A due digest may have just consumed this retry.
       const at = now()
-      const { health, budget, rules, ownerSettings } = store.read()
+      const { health, budget, rules, ownerSettings } = state
       const revision = ownerSettings?.revision
       if (health.nextModelAt !== null && health.nextModelAt > at) { await outcome(row, STATE.held, health.model, revision, TIME.modelProbeMs); continue }
       const date = localDay(localDate(at, settings.timeZone))
@@ -138,26 +136,24 @@ export function createShadow({ config, store, mail, model, wake, now = Date.now,
         if (!await (model.probe ?? model.available)(operation(active))) throw error(CODE.model)
         if (active.aborted) return
       } catch (cause) {
-        if (controller.signal.aborted) throw cause
-        if (active.aborted) return
+        if (superseded(cause, active)) return
         await holdModel(row, cause, revision)
         continue
       }
       let body
       try { body = await mail.body({ uid: row.uid, uidValidity: row.uidValidity, signal: operation(active) }) }
       catch (cause) {
-        if (controller.signal.aborted) throw cause
-        if (active.aborted) return
+        if (superseded(cause, active)) return
         const code = cause?.code === CODE.epoch ? CODE.epoch : CODE.missing
         const watchCode = cause?.code
-        const paused = watchCode === CODE.auth || watchCode === CODE.tls
-        if (paused || watchCode === CODE.rate) {
+        const paused = PAUSE_CODES.has(watchCode)
+        if (BACKOFF_CODES.has(watchCode)) {
           authenticationPaused = paused
           nextPollAt = paused ? null : Math.max(nextPollAt ?? at, at + Math.max(TIME.modelProbeMs, hint(cause)))
           await patch(state => Object.assign(state.health, { watch: watchCode, nextPollAt }))
         }
         await outcome(row, STATE.held, code, revision, code === CODE.epoch ? null : TIME.retryHeldMs)
-        if (paused || watchCode === CODE.rate) break
+        if (BACKOFF_CODES.has(watchCode)) break
         continue
       }
       if (active.aborted) return
@@ -178,8 +174,7 @@ export function createShadow({ config, store, mail, model, wake, now = Date.now,
         else if (answer.verdict === 'ignore' && !clipped) await outcome(row, STATE.routine, answer.reason, revision, null, true)
         else await outcome(row, STATE.held, answer.verdict === 'uncertain' ? answer.reason : 'insufficient_evidence', revision, TIME.retryHeldMs, true)
       } catch (cause) {
-        if (controller.signal.aborted || storeFailure(cause)) throw cause
-        if (active.aborted) return
+        if (superseded(cause, active)) return
         if (PROBE_CODES.has(cause?.code)) await holdModel(row, cause, revision)
         else await outcome(row, STATE.held, CODE.invalid, revision, TIME.retryHeldMs)
       }
@@ -193,64 +188,6 @@ export function createShadow({ config, store, mail, model, wake, now = Date.now,
       if (state.ownerSettings?.revision === revision) Object.assign(state.health, { model: code, nextModelAt: now() + wait })
     })
     await outcome(row, STATE.held, code, revision, wait)
-  }
-
-  function allowWake({ dedupeKey, phase }) {
-    if (controller.signal.aborted || (phase !== 'admission' && dedupeKey !== permittedKey)) return false
-    const state = store.read()
-    const head = headOf(state)
-    return effective(state).mode === MODE.live && !!head && keyOf(head) === dedupeKey
-  }
-
-  async function settleDelivery(batch, delivery) {
-    if (![DELIVERY.admitted, DELIVERY.dismissed, DELIVERY.unresolved].includes(delivery)) return false
-    await patch(state => {
-      const current = state.batches.find(entry => entry.id === batch.id)
-      if (!current || !outstanding(current)) return
-      current.delivery = delivery
-      const members = new Set(current.entries.map(entry => entry.email_id))
-      for (const row of state.rows) if (members.has(row.email_id)) row.settledAt = now()
-    })
-    return true
-  }
-
-  async function dispatch() {
-    if (!wake) return
-    const before = store.read()
-    const head = headOf(before)
-    if (!head) return
-    if (head.attemptedAt !== undefined && wake.status) {
-      let delivery
-      try { delivery = await wake.status(keyOf(head)) } catch { /* Reconcile through the same-key handoff. */ }
-      if (await settleDelivery(head, delivery)) return
-    }
-    if (effective(before).mode !== MODE.live || !due(dispatchAt(before), now())) return
-    const batch = await patch(state => {
-      if (effective(state).mode !== MODE.live || !due(dispatchAt(state), now())) return
-      const head = headOf(state)
-      if (!head) return
-      // Reserve the global rate slot before crossing the core boundary. A crash
-      // after handoff cannot bypass pacing; even ambiguous attempts use the slot.
-      state.livePlan.lastDispatchAt = now()
-      head.attemptedAt ??= state.livePlan.lastDispatchAt
-      return structuredClone(head)
-    })
-    if (!batch) return
-    const dedupeKey = keyOf(batch)
-    permittedKey = dedupeKey
-    try {
-      if (!allowWake({ dedupeKey })) return
-      let result
-      try { result = await wake.submit({ dedupeKey, text: batch.text }) }
-      catch { return } // Unknown acceptance: keep this same key and retry, never mint another.
-      if (controller.signal.aborted) return
-      if (!await settleDelivery(batch, result?.delivery) && (result?.status === WAKE.queued || result?.status === WAKE.duplicate)) {
-        await patch(state => {
-          const current = state.batches.find(entry => entry.id === batch.id)
-          if (current && outstanding(current)) current.delivery = DELIVERY.accepted
-        })
-      }
-    } finally { permittedKey = undefined }
   }
 
   const monitoring = settings => settings.mode !== MODE.off && !!settings.timeZone
@@ -276,11 +213,11 @@ export function createShadow({ config, store, mail, model, wake, now = Date.now,
   })
 
   function settingsChanged() {
-    permittedKey = undefined
+    delivery.revoke()
     generation.abort()
     generation = new AbortController()
     const settings = runtime()
-    if (settings.pollIntervalSeconds !== interval && store.read().health.watch === 'ready') {
+    if (settings.pollIntervalSeconds !== interval && store.read(state => state.health.watch) === 'ready') {
       nextPollAt = now() + settings.pollIntervalSeconds * TIME.secondMs
     }
     interval = settings.pollIntervalSeconds
@@ -289,31 +226,17 @@ export function createShadow({ config, store, mail, model, wake, now = Date.now,
   async function step() {
     if (!monitoring(runtime()) || controller.signal.aborted) return status()
     await planDue()
-    await dispatch()
+    await delivery.dispatch()
     if (monitoring(runtime()) && due(nextPollAt, now()) && !authenticationPaused) await watch()
-    const afterWatch = store.read().health
-    if (monitoring(runtime()) && ![CODE.rate, CODE.auth, CODE.tls].includes(afterWatch.watch)) await classify()
+    if (monitoring(runtime()) && !BACKOFF_CODES.has(store.read(state => state.health.watch))) await classify()
     await planDue()
-    await dispatch()
+    await delivery.dispatch()
     return status()
   }
 
   return Object.freeze({
     tick() { return run ??= step().finally(() => { run = undefined }) },
-    status, settingsChanged, allowWake,
-    lookup(id) { const row = store.read().rows.find(item => item.email_id === id); return row ? itemOf(row) : null },
-    getRules: () => store.read().rules,
-    setRules({ instruction, expectedRevision, confirmation }) {
-      if (controller.signal.aborted || typeof instruction !== 'string' || Buffer.byteLength(instruction) > LIMITS.ruleBytes ||
-          !Number.isSafeInteger(expectedRevision) || expectedRevision < 0) return Promise.resolve({ ok: false, code: 'invalid-rule' })
-      return store.change(state => {
-        if (state.rules.revision !== expectedRevision || expectedRevision === Number.MAX_SAFE_INTEGER) return { ok: false, code: 'revision-conflict' }
-        if (confirmation !== undefined && RuleConfirmation.consumed(state.lastRuleConfirmation, confirmation)) return { ok: false, code: 'owner-confirmation-required' }
-        state.rules = { instruction, revision: expectedRevision + 1 }
-        state.lastRuleConfirmation = confirmation === undefined ? null : RuleConfirmation.marker(confirmation)
-        return { ok: true, rules: structuredClone(state.rules) }
-      })
-    },
+    status, settingsChanged, allowWake: delivery.allow,
     close() {
       controller.abort()
       return closing ??= (async () => { try { await run } catch { /* stopped generation */ } await mail.close?.() })()

@@ -8,6 +8,8 @@ window.__ModuleLoader__.load({
     const ROW = 'fishball-mail-triage'
     const SLOT = 'plugins.row.config'
     const SETTINGS_PATH = 'api/fishball/mail-triage/settings'
+    // Periodic refreshes skip model discovery; the catalog is read on open, retry and conflict reload.
+    const STATUS_VIEW = '?view=status'
     const MODE = Object.freeze({ off: 'off', shadow: 'shadow', live: 'live' })
     const POLL = Object.freeze({ min: 15, max: 600 })
     const TIME = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/
@@ -181,8 +183,8 @@ window.__ModuleLoader__.load({
       action(t(open ? 'close' : 'open'), () => { if (!open) refresh(); setOpen(!open) }, { 'aria-expanded': open }))
     }
 
-    async function exchange(options) {
-      const response = await fetch(new URL(SETTINGS_PATH, document.baseURI), { ...REQUEST, ...options })
+    async function exchange(options, view = EMPTY) {
+      const response = await fetch(new URL(SETTINGS_PATH + view, document.baseURI), { ...REQUEST, ...options })
       const result = await response.json()
       if (!response.ok || !result.ok) throw new Error(ERRORS[result.code] ?? 'unavailable')
       return result
@@ -203,9 +205,9 @@ window.__ModuleLoader__.load({
       }, [reload])
       const refresh = React.useCallback(async signal => {
         try {
-          const value = await exchange({ signal })
+          const value = await exchange({ signal }, STATUS_VIEW)
           // Status refreshes must never rebase a draft onto another owner's revision.
-          if (!signal?.aborted) setData(current => value.settings.revision === current?.settings.revision ? value : current)
+          if (!signal?.aborted) setData(current => value.settings.revision === current?.settings.revision ? { ...value, catalog: current.catalog } : current)
         } catch { /* Keep the last confirmed state. */ }
       }, [])
       React.useEffect(() => {

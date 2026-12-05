@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { normalizeConfig } from '../src/config-values.js'
-import { world, ZONE } from './fixtures.mjs'
+import { includesMail, LIVE, liveWorld, SECOND_MS, VERDICT, WAKE_REPLY, world, ZONE } from './fixtures.mjs'
 
 const NY = { timeZone: ZONE.newYork }
 const FIRST = 1
+const POLL_MS = LIVE.pollSeconds * SECOND_MS
 const at = (dateTime) => Date.parse(dateTime)
 const digests = (s) => s.batches.filter(({ kind }) => kind === 'digest')
 
@@ -100,4 +101,59 @@ test('offline catch-up records only the latest missed occurrence, even before to
   assert.equal(batch.at, at(resumedAt))
   await w.reopen()
   assert.deepEqual(digests(await w.tick()), [batch])
+})
+
+// Live delivery of the daily digest is the held-only wake. The default 09:00 owner-local boundary is
+// pinned above in Shadow; Live shares that schedule, so this case uses a configured time.
+test('configured 10:25 held-only wake occurs once per owner-local day, even across restarts', async (t) => {
+  const { w, sent } = await liveWorld(t, { start: '2026-02-10T13:00:00Z', timeZone: ZONE.newYork, digestTime: '10:25', initialMode: 'live' })
+  const held = w.add(FIRST, { answer: VERDICT.ambiguous })
+  const routine = w.add(FIRST + 1)
+  await w.after(POLL_MS)
+  await w.at('2026-02-10T15:24:59.999Z')
+  assert.deepEqual(sent, [], 'not due in the configured timezone yet')
+  await w.at('2026-02-10T15:25:00Z')
+  assert.equal(sent.length, 1)
+  includesMail(sent[0], [held], [routine])
+  await w.reopen()
+  const another = w.add(FIRST + 2, { answer: VERDICT.ambiguous })
+  await w.at('2026-02-10T16:00:00Z')
+  await w.at('2026-02-11T15:24:59.999Z')
+  assert.equal(sent.length, 1, 'restart and newly held work cannot repeat the local daily wake')
+  await w.at('2026-02-11T15:25:00Z')
+  assert.equal(sent.length, 2)
+  assert.notEqual(sent[1].dedupeKey, sent[0].dedupeKey)
+  includesMail(sent[1], [another], [held, routine])
+})
+
+test('disabling the daily digest parks a sealed digest without blocking important wakes; re-enabling retries it', async (t) => {
+  const clock = { start: '2026-02-10T08:00:00Z', firstDue: '2026-02-10T09:00:00Z', nextDue: '2026-02-11T09:00:00Z' }
+  const { w, sent, sink, select } = await liveWorld(t, { start: clock.start, initialMode: 'live' })
+  sink.reply = WAKE_REPLY.pending
+  const firstHeld = w.add(FIRST, { answer: VERDICT.ambiguous })
+  await w.after(LIVE.sendGapMs)
+  await w.at(clock.firstDue)
+  assert.equal(sent.length, 1, 'enabled digest submits held mail')
+  const [original] = sent
+  assert.ok(original.text.includes(firstHeld))
+
+  await select('live', true, { digestEnabled: false })
+  w.add(FIRST + 1, { answer: VERDICT.ambiguous })
+  await w.after(LIVE.sendGapMs)
+  const disabled = await w.at(clock.nextDue)
+  assert.equal(disabled.batches.filter(({ kind }) => kind === 'digest').length, 1, 'disabled digest does not seal again')
+  assert.deepEqual(sent, [original], 'previously sealed digest remains parked')
+
+  sink.reply = WAKE_REPLY.admitted
+  const important = w.add(FIRST + 2, { answer: VERDICT.important })
+  await w.after(LIVE.sendGapMs)
+  await w.after(LIVE.sendGapMs)
+  assert.equal(sent.length, 2, 'important mail still wakes without retrying the digest')
+  includesMail(sent[1], [important])
+  assert.notEqual(sent[1].dedupeKey, original.dedupeKey)
+
+  await select('live', true, { digestEnabled: true })
+  await w.after(LIVE.sendGapMs)
+  assert.equal(sent.length, 3)
+  assert.deepEqual([sent[2].dedupeKey, sent[2].text], [original.dedupeKey, original.text], 'reenabling retries the original sealed digest')
 })

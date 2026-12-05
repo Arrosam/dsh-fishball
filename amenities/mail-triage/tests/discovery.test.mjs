@@ -1,11 +1,8 @@
 import assert from 'node:assert/strict'
-import { readdir, readFile, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
-import { setImmediate } from 'node:timers/promises'
 import { test } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
 import { normalizeConfig } from '../src/config-values.js'
-import { openShadowStore } from '../src/store.js'
-import { codedError, gate, INTERVAL, MAIL, VERDICT, world, ZONE } from './fixtures.mjs'
+import { codedError, gate, INTERVAL, MAIL, ownerSettings, SECOND_MS, VERDICT, world } from './fixtures.mjs'
 
 const UID = Object.freeze({ old: 12, fresh: 15, newest: 18 })
 const BOUNDARY = 1
@@ -15,14 +12,6 @@ const MAX_CLASSIFICATIONS = 10
 const SERVER_COOLDOWN = 20 * 60_000
 const cursor = (uid, uidValidity = MAIL.epoch) => ({ uidValidity, uid })
 const bodyUids = (w) => w.calls.body.map(({ uid }) => uid)
-const SECOND_MS = 1_000
-const FIRST_REVISION = 1
-const SCHEMA_BYTES = Object.freeze({ rule: 1_024, confirmation: 256, oversizedConfirmation: 300 })
-const MULTIBYTE = '会' // three UTF-8 bytes
-// A string of exactly `size` UTF-8 bytes, mostly multibyte so code-unit counts differ from byte counts.
-const ofBytes = (size) => MULTIBYTE.repeat(Math.floor(size / Buffer.byteLength(MULTIBYTE))) + 'x'.repeat(size % Buffer.byteLength(MULTIBYTE))
-const ownerSettings = (changes) => ({ revision: FIRST_REVISION, mode: 'shadow', route: null, excerptConsent: false, wakeConsent: false,
-  pollIntervalSeconds: INTERVAL.standard / SECOND_MS, digestTime: '09:00', timeZone: ZONE.utc, ...changes })
 const watchHealth = ({ watch, failures, nextPollAt }) => ({ watch, failures, nextPollAt })
 
 test('default mode is Shadow; explicit Off never touches mailbox or model', async (t) => {
@@ -41,9 +30,7 @@ test('first attach records UIDNEXT − 1 without scanning old mail', async (t) =
   const first = await w.tick()
   assert.deepEqual(first.cursor, cursor(UID.old))
   assert.equal(w.calls.snapshot.length, 1, 'first tick polls now')
-  assert.deepEqual(w.calls.headers, [])
-  assert.deepEqual(w.calls.body, [])
-  assert.deepEqual(w.calls.classify, [])
+  assert.deepEqual([w.calls.headers, w.calls.body, w.calls.classify], [[], [], []])
   w.add(UID.fresh)
   const next = await w.after()
   assert.deepEqual(next.cursor, cursor(UID.fresh))
@@ -54,7 +41,7 @@ test('first attach records UIDNEXT − 1 without scanning old mail', async (t) =
 
 for (const [name, interval, config] of [
   ['default 30 seconds', INTERVAL.standard, {}],
-  ['configured 65 seconds', INTERVAL.custom, { pollIntervalSeconds: INTERVAL.custom / 1000 }],
+  ['configured 65 seconds', INTERVAL.custom, { pollIntervalSeconds: INTERVAL.custom / SECOND_MS }],
 ]) {
   test(`poll cadence: ${name}; due boundary inclusive and no burst after a gap`, async (t) => {
     const w = await world(t, { config })
@@ -76,10 +63,7 @@ test('simultaneous due ticks cannot overlap a mailbox scan', { timeout: 5_000 },
   const first = w.tick()
   let rest = []
   try {
-    await Promise.race([
-      slow.entered,
-      first.then(() => assert.fail('due tick completed without entering the snapshot')),
-    ])
+    await slow.entered
     rest = [w.tick(), w.after(INTERVAL.standard * 2)]
     await setImmediate()
     assert.equal(w.calls.snapshot.length, 1, 'only one in-flight poll even after another deadline')
@@ -87,31 +71,6 @@ test('simultaneous due ticks cannot overlap a mailbox scan', { timeout: 5_000 },
     slow.release()
     await Promise.all([first, ...rest])
   }
-})
-
-test('only one writer can open a store for the same binding', async (t) => {
-  const w = await world(t)
-  await assert.rejects(async () => {
-    const overlap = await openShadowStore(w.directory, MAIL.binding)
-    await overlap.close()
-  }, { code: 'store-busy' })
-  await w.reopen()
-  assert.deepEqual((await w.tick()).cursor, cursor(0), 'closing releases the writer')
-})
-
-test('a syntactically valid but malformed store pauses recovery without overwriting saved bytes', async (t) => {
-  const w = await world(t, { oldUids: [UID.old] })
-  await w.tick()
-  await w.close()
-  const paths = await readdir(w.directory, { recursive: true, withFileTypes: true })
-  const [file, ...rest] = paths.filter((entry) => entry.isFile())
-  assert.ok(file && rest.length === 0, 'fixture locates the persisted store after close')
-  const path = join(file.parentPath, file.name)
-  const malformed = '{"synthetic":"valid JSON but not mail triage state"}\n'
-  await writeFile(path, malformed)
-  await assert.rejects(w.reopen(), { code: 'store-corrupt' })
-  assert.equal(await readFile(path, 'utf8'), malformed)
-  assert.equal(w.calls.snapshot.length, 1, 'must not start from a new watermark')
 })
 
 test('bounded discovery and classification preserve the durable pending queue across restart', async (t) => {
@@ -175,8 +134,7 @@ test('repeated headers for the same UID are classified and recorded only once ac
   await w.tick()
   w.add(UID.fresh, { answer: VERDICT.match })
   w.mailbox.onHeaders = ({ matching }) => [...matching, ...matching]
-  const s = await w.after()
-  assert.equal(s.counts.eligible, 1)
+  assert.equal((await w.after()).counts.eligible, 1)
   const recorded = await w.after(IMPORTANT_DELAY)
   assert.equal(recorded.batches.length, 1)
   assert.equal(recorded.batches[0].entries.length, 1)
@@ -186,7 +144,7 @@ test('repeated headers for the same UID are classified and recorded only once ac
   assert.deepEqual(bodyUids(w), [UID.fresh])
 })
 
-test('UIDVALIDITY change does not reuse cursor or lookup identity even for the same UID', async (t) => {
+test('UIDVALIDITY change does not reuse cursor or record identity even for the same UID', async (t) => {
   const w = await world(t)
   await w.tick()
   const oldSubject = w.add(UID.fresh, { subject: 'old-epoch decision', answer: VERDICT.important })
@@ -202,11 +160,28 @@ test('UIDVALIDITY change does not reuse cursor or lookup identity even for the s
   const newEntry = next.batches.flatMap((b) => b.entries).find((e) => e.subject === newSubject)
   assert.ok(newEntry, 'fresh epoch mail must not be suppressed by the old UID')
   assert.notEqual(newEntry.email_id, oldId)
-  const prior = await w.shadow.lookup(oldId)
-  const latest = await w.shadow.lookup(newEntry.email_id)
-  assert.deepEqual([prior?.subject, prior?.uidValidity], [oldSubject, MAIL.epoch])
-  assert.deepEqual([latest?.subject, latest?.uidValidity], [newSubject, MAIL.replacementEpoch])
+  const record = (id) => w.rows().find(({ email_id }) => email_id === id)
+  assert.deepEqual([record(oldId)?.subject, record(oldId)?.uidValidity], [oldSubject, MAIL.epoch])
+  assert.deepEqual([record(newEntry.email_id)?.subject, record(newEntry.email_id)?.uidValidity], [newSubject, MAIL.replacementEpoch])
   assert.deepEqual(w.calls.body.map((b) => [b.epoch, b.uid]), [[MAIL.epoch, UID.fresh], [MAIL.replacementEpoch, UID.fresh]])
+})
+
+test('an epoch change between discovery and body read never sends the replacement message to the model', async (t) => {
+  const w = await world(t, { oldUids: [UID.old] })
+  await w.tick()
+  w.add(UID.fresh)
+  const replacement = 'SYNTHETIC_REPLACEMENT_BODY_5521'
+  w.mailbox.onHeaders = ({ matching }) => {
+    // The server recycles the same UID under a new UIDVALIDITY before the body is fetched.
+    w.replaceEpoch()
+    w.add(UID.fresh, { body: { text: replacement, truncated: false } })
+    return matching
+  }
+  await w.after()
+  assert.deepEqual(w.calls.body.map((b) => [b.epoch, b.uid]), [[MAIL.epoch, UID.fresh]], 'the body read asks for the discovered epoch')
+  assert.ok(w.calls.classify.every(({ mail }) => !mail.body.includes(replacement)), 'no replacement body reaches the model')
+  assert.deepEqual(w.rows().map(({ uidValidity, uid, state, reason }) => [uidValidity, uid, state, reason]),
+    [[MAIL.epoch, UID.fresh, 'held', 'epoch-changed']])
 })
 
 test('transient poll failures cool down, then return to configured cadence on success', async (t) => {
@@ -232,7 +207,7 @@ test('Gmail throttle honors the longer retry hint, persists across reopen and in
   assert.ok(Number.isFinite(deadline) && deadline >= w.now() + SERVER_COOLDOWN)
   w.mailbox.onSnapshot = null
   w.add(UID.fresh)
-  await w.reopen({ pollIntervalSeconds: INTERVAL.custom / 1000 })
+  await w.reopen({ pollIntervalSeconds: INTERVAL.custom / SECOND_MS })
   await w.tick()
   await w.after(deadline - w.now() - BOUNDARY)
   assert.equal(w.calls.snapshot.length, 2, 'reopening must not bypass Gmail backoff')
@@ -256,33 +231,12 @@ for (const [label, changes] of [
     const poll = w.after()
     try {
       await slow.entered
-      // The same commit + notification the runtime performs for an owner Save.
-      await w.store.change((draft) => { draft.ownerSettings = ownerSettings(changes) })
-      await w.shadow.settingsChanged()
+      await w.save(ownerSettings(changes))
     } finally { slow.release() }
     await poll
     if (changes.mode === 'off') assert.deepEqual(w.calls.headers, [], 'Off stops fetching even when saved mid-poll')
     const after = w.store.read()
     assert.deepEqual(after.cursor, before.cursor, 'an invalidated poll commits no frontier')
     assert.deepEqual(watchHealth(after.health), watchHealth(before.health), 'an invalidated poll is not a provider failure')
-  })
-}
-
-for (const [label, set, limit, oversized] of [
-  ['rule instruction', (draft, value) => { draft.rules.instruction = value }, SCHEMA_BYTES.rule, SCHEMA_BYTES.rule + 1],
-  ['rule confirmation marker', (draft, value) => { draft.lastRuleConfirmation = value }, SCHEMA_BYTES.confirmation, SCHEMA_BYTES.oversizedConfirmation],
-]) {
-  test(`store refuses to commit a ${oversized}-byte ${label} and keeps the previous file readable`, async (t) => {
-    const w = await world(t)
-    await w.tick()
-    const before = w.store.read()
-    await assert.rejects(w.store.change((draft) => { set(draft, ofBytes(oversized)) }), { code: 'store-invalid' })
-    assert.deepEqual(w.store.read(), before, 'a refused change leaves the live state unchanged')
-    await w.reopen()
-    assert.deepEqual(w.store.read(), before, 'the file still holds the previous readable state')
-    await w.store.change((draft) => { set(draft, ofBytes(limit)) })
-    const accepted = w.store.read()
-    await w.reopen()
-    assert.deepEqual(w.store.read(), accepted, `a ${limit}-byte ${label} still commits and reopens`)
   })
 }

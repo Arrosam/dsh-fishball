@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { execFile as execFileCallback } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createServer } from 'node:tls'
 import { promisify } from 'node:util'
 import { createImap } from '../src/imap.js'
+import { temps } from './fixtures.mjs'
 
 const execFile = promisify(execFileCallback)
 const WIRE = Object.freeze({
@@ -25,11 +26,23 @@ const ADDRESS = '(("Fixture" NIL "imap-fixture" "example.test"))'
 const ENVELOPE = '("Tue, 10 Feb 2026 12:00:00 +0000" "' + WIRE.subject + '" ' +
   [ADDRESS, ADDRESS, ADDRESS, ADDRESS, 'NIL', 'NIL', 'NIL', '"<synthetic@example.test>"'].join(' ') + ')'
 
+// One throwaway self-signed loopback certificate serves every case in this file.
+let certificate
+function fixtureCertificate() {
+  return certificate ??= temps.within('mail-triage-tls-', async (dir) => {
+    const keyPath = join(dir, 'key.pem')
+    const certPath = join(dir, 'cert.pem')
+    await execFile('openssl', [
+      'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=' + WIRE.host,
+      '-addext', 'subjectAltName=IP:' + WIRE.host, '-keyout', keyPath, '-out', certPath,
+    ])
+    const [key, cert] = await Promise.all([readFile(keyPath), readFile(certPath)])
+    return { key, cert }
+  })
+}
+
 // This fixture observes the actual TLS wire rather than trusting an adapter's "read-only" option.
 async function loopback(t) {
-  const dir = await mkdtemp('/tmp/mail-triage-tls-')
-  const keyPath = join(dir, 'key.pem')
-  const certPath = join(dir, 'cert.pem')
   const sockets = new Set()
   const commands = []
   const state = { seen: false, uidValidity: WIRE.uidValidity, throttle: false }
@@ -39,14 +52,9 @@ async function loopback(t) {
     try { await mail?.close() } finally {
       for (const socket of sockets) socket.destroy()
       if (server?.listening) await new Promise((resolve) => server.close(resolve))
-      await rm(dir, { recursive: true, force: true })
     }
   })
-  await execFile('openssl', [
-    'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=' + WIRE.host,
-    '-addext', 'subjectAltName=IP:' + WIRE.host, '-keyout', keyPath, '-out', certPath,
-  ])
-  const [key, cert] = await Promise.all([readFile(keyPath), readFile(certPath)])
+  const { key, cert } = await fixtureCertificate()
   server = createServer({ key, cert }, (socket) => {
     let input = ''
     const send = (...lines) => socket.write(lines.join(CRLF) + CRLF)
