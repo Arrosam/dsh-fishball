@@ -56,13 +56,6 @@ window.__ModuleLoader__.load({
       actions: Object.freeze({ display: 'flex', justifyContent: 'flex-end', gap: '8px' }),
     })
     const FORM_WORDS = Object.freeze(['unavailable', 'readOnly', 'saveFailed', 'save', 'saving'])
-    /**
-     * A list's rules its schema cannot state, checked before Save (dsh-connector-amenities' client
-     * has the adapter's). No Fishball amenity serves a list, so there are none here.
-     */
-    const LIST_RULES = Object.freeze({})
-    /** The message key of each list rule a draft breaks (LIST_RULES), beside the schema's `invalid`. */
-    const RULE_WORD = Object.freeze({ unique: 'invalid.unique', url: 'invalid.url' })
 
     const en = {
       hint: 'This installs the Fishball amenities, fishball-heartbeat, fishball-taskboard and fishball-consultant (each also installable on its own). Open a component below to configure it.',
@@ -80,8 +73,6 @@ window.__ModuleLoader__.load({
       overridden: 'Set',
       reset: 'Reset',
       invalid: 'Not a valid value.',
-      'invalid.unique': 'Each entry needs its own name.',
-      'invalid.url': 'Use an https URL, or http only on this computer (localhost, 127.0.0.1 or [::1]).',
       add: 'Add',
       remove: 'Remove',
       discard: 'Discard',
@@ -101,8 +92,6 @@ window.__ModuleLoader__.load({
       overridden: '已设置',
       reset: '重置',
       invalid: '不是有效的值。',
-      'invalid.unique': '每个条目需要各自的名称。',
-      'invalid.url': '请使用 https 地址；http 仅限本机（localhost、127.0.0.1 或 [::1]）。',
       add: '添加',
       remove: '移除',
       discard: '放弃',
@@ -116,30 +105,6 @@ window.__ModuleLoader__.load({
     const hintOf = (node) => (typeof node.meta?.description === 'string' ? node.meta.description : undefined)
     const isList = (node) => node.type === SCHEMA.array && node.inner?.type === SCHEMA.object
     const useSnapshot = (source) => React.useSyncExternalStore((listener) => source.subscribe(listener), () => source.getSnapshot())
-    const parseUrl = (text) => { try { return new URL(text) } catch { return undefined } }
-    const allowedUrl = (rule, text) => {
-      const url = parseUrl(text)
-      return url !== undefined && (url.protocol === rule.secure || (url.protocol === rule.loopback && rule.loopbackHosts.includes(url.hostname)))
-    }
-    /**
-     * The items a list's own rules refuse (LIST_RULES): `{index: {field: word}}`, empty when it passes.
-     * An empty name is the schema's to refuse (its pattern), so uniqueness compares filled names only.
-     * The URL is checked even when empty: the schema's `required` accepts '', which the member's
-     * apply refuses (isAllowedServerUrl('') is false).
-     */
-    function ruleProblems(field, items) {
-      const rule = LIST_RULES[field]
-      const problems = {}
-      const mark = (index, name, word) => { (problems[index] ??= {})[name] = word }
-      if (rule === undefined) return problems
-      items.forEach((item, index) => {
-        const value = item?.[rule.unique]
-        if (value && items.findIndex((other) => other?.[rule.unique] === value) !== index) mark(index, rule.unique, RULE_WORD.unique)
-        const url = item?.[rule.url.field]
-        if (!allowedUrl(rule.url, url ?? '')) mark(index, rule.url.field, RULE_WORD.url)
-      })
-      return problems
-    }
 
     /**
      * One namespace's page parts, built from one served schema: the staged form over its number and
@@ -167,7 +132,8 @@ window.__ModuleLoader__.load({
      * A list of objects (the adapter's servers): each item's string fields, Add, Remove, and one
      * Save writing the whole list, fenced by the revision read when editing began, so a list
      * changed elsewhere meanwhile refuses the save instead of being overwritten. Save waits until
-     * the list is valid under its schema and its own rules (LIST_RULES); a refused save keeps the draft.
+     * the list is valid under its schema; a refused save keeps the draft. Rules a schema cannot state
+     * (the adapter's unique names and allowed URLs) are dsh-connector-amenities' own, not served here.
      */
     function ListField({ ctx, t, scope, field, node, disabled, settings }) {
       const snapshot = useSnapshot(scope)
@@ -182,9 +148,7 @@ window.__ModuleLoader__.load({
         setFailed(false)
         setDraft((current) => ({ items: change([...(current?.items ?? saved)]), revision: current?.revision ?? snapshot.revision }))
       }
-      const problems = ruleProblems(field, items)
-      const broken = [...new Set(Object.values(problems).flatMap((item) => Object.values(item)))]
-      const invalid = draft !== null && (ctx.settingsSchema.validate(node, draft.items) !== undefined || broken.length > 0)
+      const invalid = draft !== null && ctx.settingsSchema.validate(node, draft.items) !== undefined
       const save = async () => {
         setBusy(true)
         let accepted = false
@@ -204,7 +168,7 @@ window.__ModuleLoader__.load({
             const label = labelOf(t, [field, name])
             return h('span', { key: name, style: STYLE.itemField }, h(Input, {
               id: baseId + index + name, 'aria-label': label, placeholder: label, title: settings ? undefined : hintOf(inner),
-              value: typeof item?.[name] === 'string' ? item[name] : '', disabled: off, 'aria-invalid': problems[index]?.[name] !== undefined,
+              value: typeof item?.[name] === 'string' ? item[name] : '', disabled: off,
               onChange: (event) => stage((next) => { next[index] = { ...next[index], [name]: event.target.value }; return next }),
             }))
           }),
@@ -213,7 +177,7 @@ window.__ModuleLoader__.load({
           listButton('outline', off, () => stage((next) => [...next, Object.fromEntries(itemFields.map(([name]) => [name, '']))]), 'add'),
           draft === null ? null : listButton('ghost', busy, () => { setDraft(null); setFailed(false) }, 'discard'),
           draft === null ? null : listButton('primary', off || invalid, () => void save(), busy ? 'saving' : 'save')),
-        invalid ? h('p', { style: STYLE.error, role: 'alert' }, broken.length > 0 ? broken.map((word) => t(word)).join(' ') : t('invalid')) : null,
+        invalid ? h('p', { style: STYLE.error, role: 'alert' }, t('invalid')) : null,
         failed ? h('p', { style: STYLE.error, role: 'alert' }, t('saveFailed')) : null)
     }
 
@@ -290,25 +254,18 @@ window.__ModuleLoader__.load({
 
     function apply(ctx) {
       const t = ctx.locale.bind(UMBRELLA.locale)
+      /** One entry in slot `name`, under this umbrella's dictionary; returns its disposer. */
+      const inject = (name, options, render) => ctx.slots.inject(name, () => ctx.slots.register({ name, locale: UMBRELLA.locale, ...options }, render))
       ctx.effect(() => ctx.locale.register(UMBRELLA.locale, { en, zh }), UMBRELLA.effect.locale)
-      ctx.effect(() => ctx.slots.inject(UMBRELLA.slot.bundle, () => ctx.slots.register({
-        name: UMBRELLA.slot.bundle,
-        key: UMBRELLA.id,
-        locale: UMBRELLA.locale,
-      }, () => h('p', { style: STYLE.hintLine }, t('hint')))), UMBRELLA.effect.hint)
+      ctx.effect(() => inject(UMBRELLA.slot.bundle, { key: UMBRELLA.id }, () => h('p', { style: STYLE.hintLine }, t('hint'))), UMBRELLA.effect.hint)
       // Registered only while DSH serves the row's namespace (configForms.whileServed), as DSH's own
       // settings pages and dsh-agent-connector's page are: a row that is not running has no page.
       for (const rowId of UMBRELLA.rows) {
         ctx.effect(() => ctx.configForms.whileServed([rowId], () => {
-          const row = ctx.slots.inject(UMBRELLA.slot.row, () => ctx.slots.register({
-            name: UMBRELLA.slot.row,
-            key: UMBRELLA.id + UMBRELLA.rowKeySeparator + rowId,
-            locale: UMBRELLA.locale,
-          }, ({ view }) => view === UMBRELLA.summaryView ? t(SUMMARY_PREFIX + rowId) : h(RowEditor, { ctx, t, rowId })))
-          const editor = ctx.slots.inject(UMBRELLA.slot.editor, () => ctx.slots.register({
-            name: UMBRELLA.slot.editor, id: rowId, order: UMBRELLA.editorOrder,
-            label: () => t(TITLE_PREFIX + rowId), locale: UMBRELLA.locale,
-          }, () => h(RowEditor, { ctx, t, rowId, settings: true })))
+          const row = inject(UMBRELLA.slot.row, { key: UMBRELLA.id + UMBRELLA.rowKeySeparator + rowId },
+            ({ view }) => view === UMBRELLA.summaryView ? t(SUMMARY_PREFIX + rowId) : h(RowEditor, { ctx, t, rowId }))
+          const editor = inject(UMBRELLA.slot.editor, { id: rowId, order: UMBRELLA.editorOrder, label: () => t(TITLE_PREFIX + rowId) },
+            () => h(RowEditor, { ctx, t, rowId, settings: true }))
           return () => { editor(); row() }
         }), UMBRELLA.effect.page + rowId)
       }
