@@ -222,7 +222,7 @@ window.__ModuleLoader__.load({
         procedure: 'data-fishball-procedure', step: 'data-fishball-step', stepState: 'data-fishball-step-state', stage: 'data-fishball-stage',
         editor: 'data-fishball-procedure-editor', flow: 'data-fishball-procedure-flow', field: 'data-fishball-field',
         current: 'data-current', parallel: 'data-parallel',
-        zone: 'data-fishball-zone', homeRow: 'data-fishball-home-row', pulse: 'data-fishball-pulse', completed: 'data-fishball-completed',
+        zone: 'data-fishball-zone', homeRow: 'data-fishball-home-row', pulse: 'data-fishball-pulse', completed: 'data-fishball-completed', needs: 'data-fishball-needs',
       }),
       /** The board's root wears its mode: the board is read-only, so always `view`. */
       mode: Object.freeze({ view: 'view' }),
@@ -1281,7 +1281,7 @@ window.__ModuleLoader__.load({
       return h(Tile, {
         glyph: BOARD.folderGlyph, name: project.name, attrs: { ...projectTarget(view, project), [HOOK.completed]: isCompleted(project) || undefined },
         label: joinText(project.name, tallyText(t, project.subtree), needs > 0 ? countLabel(t('needsYou'), needs) : null, children.map((child) => child.name).join(BOARD.listSeparator)),
-        badge: needs > 0 ? h('span', { className: S.needBadge, 'aria-hidden': true }, needs) : null,
+        badge: needs > 0 ? h('span', { className: S.needBadge, 'aria-hidden': true, [HOOK.needs]: needs }, needs) : null,
       },
       shown.length > 0
         ? h('span', { className: S.tileCounts }, shown.map((status) => h('span', { key: status, className: S.count, [HOOK.count]: status, title: countText(t, status, project.subtree[status]) }, h('strong', null, project.subtree[status]))))
