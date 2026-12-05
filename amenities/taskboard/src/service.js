@@ -84,7 +84,8 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     const target = resolveTarget(args.target)
     // A fresh, complete read proves the session exists there and is managed by this Fishball.
     if (!await sessions.refresh(target.targetId, target.endpointEpoch)) throw refusal(CODE.targetUnavailable, 'target')
-    const title = sessions.titleOf(target.targetId, target.endpointEpoch, args.sessionId)
+    // Only that read's own listing proves membership; a title cached from an earlier read never does.
+    const title = sessions.memberTitle(target.targetId, target.endpointEpoch, args.sessionId)
     // Absent from a complete list proves it is not managed here; absent from a full page proves nothing.
     if (title === undefined) throw refusal(sessions.complete(target.targetId, target.endpointEpoch) ? CODE.sessionNotManaged : CODE.targetUnavailable, 'sessionId')
     return write((doc, at) => {

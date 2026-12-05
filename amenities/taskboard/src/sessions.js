@@ -12,7 +12,11 @@
  *   the owner (a question, plan review or permission prompt). Waiting beats running, as DSH's
  *   warning dot beats its spinner; it holds its tasks blocked (rules.js);
  * - `unknown`: its target is not connected, its endpoint epoch is not the current one, or no
- *   successful read yet. Unknown never wakes Fishball and never moves a task (the user, 2026-11-29).
+ *   successful read yet, or the last successful read of its epoch was a full page that left it out.
+ *   Unknown never wakes Fishball and never moves a task (the user, 2026-11-29).
+ * Only the last successful read of an epoch proves a session is there and managed (`listed`): an
+ * entry a full page left out keeps its title for display but proves neither membership nor a state,
+ * so an absent worker can neither attach nor count as verified idle on cached data.
  * A complete successful read of a connected target that no longer lists a session reports it gone
  * (`onGone`): released, taken back or deleted. A partial page (the connector's maximum) proves nothing.
  * Reads happen on demand (attach, a Fishball stop, a return) and on a bounded poll only while some
@@ -35,7 +39,10 @@ const observed = (session) => (sessionWaiting(session) ? SESSION_STATE.waiting :
  * @param {{warn: Function}} deps.logger
  */
 export function createSessions({ instance, onGone, onChange, logger }) {
-  /** key → {state, title} of the last read; a missing key is unknown. */
+  /**
+   * key → {state, title, listed} of the last read; a missing key is unknown. `listed`: the last
+   * successful read of its epoch listed it (fresh proof); false keeps it only as display history.
+   */
   const seen = new Map()
   /** The epochs (`targetId|epoch`) whose last successful read was a complete list. */
   const completeEpochs = new Set()
@@ -49,21 +56,33 @@ export function createSessions({ instance, onGone, onChange, logger }) {
     return target?.endpointEpoch === endpointEpoch && target.state === HOST.targetConnected
   }
 
-  /** Take one answer; `complete`: it listed every managed session, so an absent one is gone. */
+  /** Store one entry; answers whether it differs from the one it replaces. */
+  function put(key, next) {
+    const before = seen.get(key)
+    if (before?.state === next.state && before?.title === next.title && before?.listed === next.listed) return false
+    seen.set(key, next)
+    return true
+  }
+  /** The state of one entry: unknown unless the last successful read of its connected epoch listed it. */
+  const stateIn = (targetId, endpointEpoch, entry) => (entry?.listed && connected(targetId, endpointEpoch) ? entry.state : SESSION_STATE.unknown)
+
+  /**
+   * Take one answer; `complete`: it listed every managed session, so an absent one is gone. A full
+   * page's absent ones stay as history but are no longer listed (unverifiable, not gone).
+   */
   function adopt(targetId, endpointEpoch, sessions, complete) {
     let changed = false
     const listed = new Set()
     for (const session of sessions) {
       if (typeof session?.sessionId !== 'string') continue
       listed.add(session.sessionId)
-      const next = { state: observed(session), title: typeof session.title === 'string' ? session.title : '' }
-      const key = sessionKey(targetId, endpointEpoch, session.sessionId)
-      const before = seen.get(key)
-      if (before?.state !== next.state || before?.title !== next.title) { seen.set(key, next); changed = true }
+      const next = { state: observed(session), title: typeof session.title === 'string' ? session.title : '', listed: true }
+      changed = put(sessionKey(targetId, endpointEpoch, session.sessionId), next) || changed
     }
-    for (const key of complete ? [...seen.keys()] : []) {
+    for (const [key, before] of [...seen]) {
       const [target, epoch, sessionId] = JSON.parse(key)
-      if (target === targetId && epoch === endpointEpoch && !listed.has(sessionId)) { seen.delete(key); changed = true }
+      if (target !== targetId || epoch !== endpointEpoch || listed.has(sessionId)) continue
+      if (complete) { seen.delete(key); changed = true } else changed = put(key, { ...before, listed: false }) || changed
     }
     return { changed, listed }
   }
@@ -107,29 +126,31 @@ export function createSessions({ instance, onGone, onChange, logger }) {
     targets,
     targetOf,
     /** The observed state of one session: running, waiting, idle or unknown. */
-    stateOf(targetId, endpointEpoch, sessionId) {
-      if (!connected(targetId, endpointEpoch)) return SESSION_STATE.unknown
-      return seen.get(sessionKey(targetId, endpointEpoch, sessionId))?.state ?? SESSION_STATE.unknown
-    },
+    stateOf: (targetId, endpointEpoch, sessionId) => stateIn(targetId, endpointEpoch, seen.get(sessionKey(targetId, endpointEpoch, sessionId))),
     complete: (targetId, endpointEpoch) => completeEpochs.has(TEXT.epochKey(targetId, endpointEpoch)),
-    titleOf: (targetId, endpointEpoch, sessionId) => seen.get(sessionKey(targetId, endpointEpoch, sessionId))?.title,
-    /** Every listed session of the connected targets: `{targetId, endpointEpoch, sessionId, title, state}`. */
+    /** Fresh proof of membership: its title when the last successful read of that epoch listed it, else undefined. */
+    memberTitle(targetId, endpointEpoch, sessionId) {
+      const entry = seen.get(sessionKey(targetId, endpointEpoch, sessionId))
+      return entry?.listed ? entry.title : undefined
+    },
+    /** Every session a read listed (`{targetId, endpointEpoch, sessionId, title, state}`); one the last read left out shows unknown. */
     listed() {
       return [...seen.entries()].map(([key, value]) => {
         const [targetId, endpointEpoch, sessionId] = JSON.parse(key)
-        return { targetId, endpointEpoch, sessionId, title: value.title, state: connected(targetId, endpointEpoch) ? value.state : SESSION_STATE.unknown }
+        return { targetId, endpointEpoch, sessionId, title: value.title, state: stateIn(targetId, endpointEpoch, value) }
       })
     },
     refresh,
     /** Read every given epoch (the targets of the active bindings); resolves when all settled. */
     refreshAll: (epochs) => Promise.all(epochs.map(({ targetId, endpointEpoch }) => refresh(targetId, endpointEpoch))),
-    /** A trusted standstill of the session's whole tree: idle until the next read says otherwise. */
+    /**
+     * A trusted standstill of the session's whole tree: idle until the next read says otherwise. It
+     * says nothing about membership, so an entry the last read did not list stays unknown.
+     */
     stopped(targetId, endpointEpoch, sessionId) {
       const key = sessionKey(targetId, endpointEpoch, sessionId)
       const before = seen.get(key)
-      if (before?.state === SESSION_STATE.idle) return
-      seen.set(key, { state: SESSION_STATE.idle, title: before?.title ?? '' })
-      onChange()
+      if (put(key, { state: SESSION_STATE.idle, title: before?.title ?? '', listed: before?.listed ?? false })) onChange()
     },
   })
 }
