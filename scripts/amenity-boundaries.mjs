@@ -6,7 +6,6 @@ import { bareName, specifiers, stripComments } from './module-specifiers.mjs'
 const POLICY = Object.freeze({
   fishball: Object.freeze(['amenities/heartbeat', 'amenities/taskboard', 'amenities/consultant']),
   connector: Object.freeze(['dsh-connector/packages/dsh-connector-adapter', 'amenities/watchdog']),
-  bundles: Object.freeze(['amenities/fishball-amenities', 'amenities/connector-amenities']),
   environment: Object.freeze({ fishball: ['fishball-core', 'fishball-shared', 'fishball-ui', 'fishball-page', 'fishball-child-plugins', 'fishball-recommend-plugins'], connector: ['dsh-agent-connector', 'dsh-connector-shared'] }),
   manifest: 'package.json', installed: 'node_modules',
   dependencies: Object.freeze(['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']),
@@ -30,12 +29,15 @@ function* sourceFiles(directory) {
   }
 }
 
-/** One-way boundary: packages in an umbrella must work without each other or the umbrella. */
+/**
+ * One-way boundary: an amenity must work without the other amenities. Its host (fishball-core or
+ * dsh-agent-connector, which depends on and bundles it) is part of its side's environment.
+ */
 export function checkAmenity(root, directory) {
   const relative = path.relative(root, directory).split(path.sep).join('/')
   const side = ['fishball', 'connector'].find((key) => POLICY[key].includes(relative))
   if (!side) return []
-  const forbiddenDirectories = [...POLICY.fishball, ...POLICY.connector, ...POLICY.bundles].filter((dir) => dir !== relative)
+  const forbiddenDirectories = [...POLICY.fishball, ...POLICY.connector].filter((dir) => dir !== relative)
   const forbiddenNames = new Set(Object.entries(POLICY.environment).flatMap(([key, names]) => key === side ? [] : names))
   for (const dir of forbiddenDirectories) {
     const file = path.join(root, dir, POLICY.manifest)
@@ -57,7 +59,7 @@ export function checkAmenity(root, directory) {
   }
   const forbidden = (from, specifier) => specifier.startsWith('.') || path.isAbsolute(specifier) || specifier.startsWith('file:')
     ? checkPath(from, specifier) : checkName(bareName(specifier))
-  const report = (file, line, text) => problems.push({ file: path.relative(root, file), line, text, why: manifest.name + ' may only use its own environment, not other amenities or their bundles' })
+  const report = (file, line, text) => problems.push({ file: path.relative(root, file), line, text, why: manifest.name + ' may only use its own environment, not other amenities' })
   for (const field of POLICY.dependencies) {
     for (const [name, value] of Object.entries(manifest[field] ?? {})) {
       const alias = POLICY.npmAlias.exec(value)?.[1]

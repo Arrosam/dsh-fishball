@@ -5,10 +5,16 @@ npm **trusted publishing**: npm trusts that one workflow through GitHub's OIDC i
 login or token is used on your machine or stored in GitHub. Each publish also gets a signed
 provenance statement linking it to this public repository and its commit.
 
-Packages, in publish order: `dsh-connector-shared`, `fishball-shared`, `dsh-agent-connector`,
-`dsh-connector-adapter`, `dsh-connector-watchdog`, `dsh-connector-amenities`, `fishball-core`,
-`fishball-heartbeat`, `fishball-taskboard`, `fishball-consultant`, `fishball-amenities`,
-`dsh-instance`, `dsh-fishball-bundle`.
+Packages, in publish order: `dsh-connector-shared`, `fishball-shared`, `dsh-connector-adapter`,
+`dsh-connector-watchdog`, `dsh-agent-connector`, `fishball-heartbeat`, `fishball-taskboard`,
+`fishball-consultant`, `fishball-core`, `dsh-instance`, `dsh-fishball-bundle`.
+
+`dsh-agent-connector` depends on and bundles the adapter and the watchdog, and `fishball-core` the
+heartbeat, task board and consultant, so installing either brings its side's plugins
+([packaging-bundle](design/packaging-bundle/README.md)). The former umbrellas
+`dsh-connector-amenities` and `fishball-amenities` are no longer released; their published versions
+stay on npm (deprecating them is the owner's call, for example
+`npm deprecate dsh-connector-amenities "Included in dsh-agent-connector; remove it before upgrading"`).
 
 ## One-time setup
 
@@ -24,7 +30,7 @@ On GitHub: **Arrosam/dsh-fishball → Settings → Environments → New environm
 
 ### 2. A trusted publisher on every package
 
-A package must already exist on npm before it can get a trusted publisher. All 13 do once
+A package must already exist on npm before it can get a trusted publisher. All 11 do once
 `fishball-consultant` is published (it is, from the 1.1.0-alpha.1 release).
 
 A new trusted publisher must complete a successful publish **within 2 days**, or it expires and must
@@ -43,14 +49,14 @@ On npmjs.com, for each package: **package page → Settings → Trusted publishi
 Every field is case-sensitive and npm does not check it when you save. A saved entry cannot be
 edited; delete it and add a new one.
 
-Instead of 13 forms you can use the npm CLI (npm 11.15.0 or newer, account 2FA on, logged in with
+Instead of 11 forms you can use the npm CLI (npm 11.15.0 or newer, account 2FA on, logged in with
 `npm login`). The first command asks for 2FA; on the npm web page choose to skip 2FA for the next
 5 minutes and the rest go through:
 
 ```bash
-for p in dsh-connector-shared fishball-shared dsh-agent-connector dsh-connector-adapter \
-  dsh-connector-watchdog dsh-connector-amenities fishball-core fishball-heartbeat \
-  fishball-taskboard fishball-consultant fishball-amenities dsh-instance dsh-fishball-bundle; do
+for p in dsh-connector-shared fishball-shared dsh-connector-adapter dsh-connector-watchdog \
+  dsh-agent-connector fishball-heartbeat fishball-taskboard fishball-consultant fishball-core \
+  dsh-instance dsh-fishball-bundle; do
   npm trust github "$p" --repo Arrosam/dsh-fishball --file publish.yml --env npm-publish --allow-publish --yes
   sleep 2
 done
@@ -65,7 +71,7 @@ leaked token) can no longer publish. Publishing from your terminal then needs yo
 
 ## A release
 
-1. Set the release version in every package (as for 1.1.0-alpha.1: all 13 manifests, their exact
+1. Set the release version in every package (all 11 manifests, their exact
    cross-pins, and `VERSION` in `dsh-fishball/scripts/release/constants.mjs` and
    `dsh-fishball-instance/scripts/release/constants.mjs`), commit, and get it onto the commit you release.
 2. Tag that commit `v<version>` and push the tag:
@@ -75,7 +81,7 @@ leaked token) can no longer publish. Publishing from your terminal then needs yo
    git push origin v1.2.0-alpha.1
    ```
 
-3. **Actions → Publish to npm**: the `pack` job packs the 13 tarballs with the repository's packers
+3. **Actions → Publish to npm**: the `pack` job packs the 11 tarballs with the repository's packers
    (each `--check`ed) and refuses to continue unless every tarball's version equals the tag (without
    the `v`) and names this repository.
 4. The `publish` job waits for you: **Review deployments → npm-publish → Approve and deploy**.

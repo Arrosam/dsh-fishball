@@ -28,7 +28,7 @@ env:
 
 jobs:
   pack:
-    name: Pack the 13 tarballs
+    name: Pack the 11 tarballs
     runs-on: ubuntu-latest
     permissions:
       contents: read
