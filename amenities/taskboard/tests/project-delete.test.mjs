@@ -134,7 +134,7 @@ row(world, 'TBP-DEL-ST-01', 'commit and replay', 'confirm drops every subtree ta
   const outside = await tb.task(f.t.outside)
   assert.deepEqual([outside.status, outside.version, outside.project_id], [STATUS.todo, before.get(f.t.outside).version, f.x.id])
   await tb.quiet()
-  assert.deepEqual((await tb.notices(mark)).filter((n) => n.wake === true && f.members.some((id) => String(n.text).includes(id))).map((n) => n.text), [], 'the delete is no action wake')
+  assert.deepEqual((await tb.wakes(mark)).filter((n) => f.members.some((id) => String(n.text).includes(id))).map((n) => n.text), [], 'the delete is no action wake')
 
   const [revision, replayBridge] = [(await tb.read()).revision, await tb.call('coreBridgeCount')]
   const replay = await tb.ok(TOOL.project, { action: action.delete, id: f.r.id, confirm_token: preview.confirm_token })
@@ -176,7 +176,7 @@ row(world, 'TBP-DEL-ST-02', 'claimed', 'while the confirm\'s session stops are h
   assert.equal(b?.ok, true, 'the retried confirm resumes, not PROJECT_DELETING: ' + json(b))
   assert.deepEqual(b.deleted, a.deleted, 'the same receipt')
   await tb.quiet()
-  assert.deepEqual((await tb.notices(mark)).filter((n) => n.wake === true && f.members.some((id) => String(n.text).includes(id))).map((n) => n.text), [], 'no member wakes')
+  assert.deepEqual((await tb.wakes(mark)).filter((n) => f.members.some((id) => String(n.text).includes(id))).map((n) => n.text), [], 'no member wakes')
   for (const id of f.members) assert.equal((await tb.task(id)).status, STATUS.dropped)
 })
 

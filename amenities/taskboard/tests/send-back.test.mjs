@@ -53,7 +53,7 @@ async function assertAccepted(tb, f, body) {
   assert.equal(after.review ?? null, null, 'the review is closed: ' + json(after.review))
   assert.ok(activityHas(after, body.feedback.trim()), 'the activity records the feedback: ' + json(after.activity))
   assert.deepEqual(after.sessions.map((s) => s.bindingId), before.sessions.map((s) => s.bindingId), 'idle bindings stay attached')
-  const wakes = (await tb.notices(mark)).filter((n) => n.wake === true)
+  const wakes = await tb.wakes(mark)
   assert.equal(wakes.length, 1, 'one coordinator wake: ' + json(wakes.map((n) => [n.dedupeKey, n.text])))
   assert.ok(String(wakes[0].dedupeKey).endsWith(SEND_BACK.dedupeEnd(f.reviewId)), 'keyed by the review: ' + wakes[0].dedupeKey)
   assert.ok(String(wakes[0].text).includes(f.id), 'the wake names the task')

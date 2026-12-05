@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { until } from 'fishball-test-helpers/wait'
 import { AUTHORED, CODE, DEFAULT_DESTINATION, FAKE_CORE, FIXTURE, GUIDE_V3, OWNER, PROJECT, REMOVED, SESSION_STATE, STATUS, TARGET, TOOL, WAIT } from './system/constants.mjs'
-import { inProgressUnattached, keysDeep, refusedWith, row, sessionOf, setWorker, sortedKeys, statusChange, worker } from './system/cases.mjs'
+import { inProgressUnattached, keysDeep, refusedWith, row, sessionOf, setWorker, sortedKeys, worker } from './system/cases.mjs'
 import { closedTask, openTask, sessionOps, unchanged } from './system/owner.mjs'
 import { json, sharedWorld } from './system/world.mjs'
 

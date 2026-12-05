@@ -8,8 +8,8 @@
 // Oracle values from system/constants.mjs only; no implementation file was read.
 import assert from 'node:assert/strict'
 import { sleep, until } from 'fishball-test-helpers/wait'
-import { CLOSE_END, CLOSING, CODE, DSH, FAKE_CORE, FIXTURE, OWNER, ROUTE, SESSION_STATE, STATUS, STORE, TABLE, TARGET, TOOL, WAIT } from './system/constants.mjs'
-import { statusChange, refused, row, sessionOf, setWorker, worker } from './system/cases.mjs'
+import { CLOSE_END, CLOSING, CODE, DSH, FAKE_CORE, FIXTURE, OWNER, ROUTE, SESSION_STATE, STATUS, TABLE, TARGET, TOOL, WAIT } from './system/constants.mjs'
+import { statusChange, refused, row, setWorker, worker } from './system/cases.mjs'
 import { OP_FAILURES, activityHas, assertStopThenRelease, bodyOf, closeAnswer, drop, sessionOps } from './system/owner.mjs'
 import { ask, blockedByWait, stateIs, taskAt, whenBlocked } from './system/waiting.mjs'
 import { failed, json, sharedWorld } from './system/world.mjs'
@@ -18,20 +18,8 @@ const world = sharedWorld('tb-close')
 const { released, stopped, failed: couldNotStop } = OWNER.outcome
 
 // ---------------------------------------------------------------- shared steps and checks
-/** The stored board (C §2, DSH's JSON storage unit), or null while not written. */
-async function storedBoard(tb) {
-  const raw = await tb.call('storageUnit', { domain: STORE.domain })
-  return raw === null ? null : JSON.parse(raw).global
-}
-/** C §2 Binding: waits until the stored binding has ended and answers it (harness timing). */
-async function endedBinding(tb, bindingId) {
-  let found
-  const ok = await until(async () => { found = (await storedBoard(tb))?.bindings?.find((b) => b.bindingId === bindingId); return Boolean(found?.endedAt) }, WAIT.untilMs, WAIT.pollMs)
-  assert.ok(ok, 'the stored binding ended: ' + json(found))
-  return found
-}
 /** The wake:false notices naming the task since `mark` (after quiet). */
-async function heldNotices(tb, id, mark) { await tb.quiet(); return (await tb.noticesOf(id, mark)).filter((n) => n.wake !== true) }
+async function heldNotices(tb, id, mark) { await tb.quiet(); return tb.heldOf(id, mark) }
 /** ST31: Fishball gets no notice for the close (every outcome released / detached, or no session). */
 async function assertNoCloseNotice(tb, id, mark) {
   assert.deepEqual((await heldNotices(tb, id, mark)).map((n) => n.text), [], 'no notice when nothing failed')
@@ -42,7 +30,7 @@ async function assertCloseNotice(tb, id, mark, sessionIds) {
   assert.equal(named.length, 1, 'one notice naming the closed task: ' + json(named.map((n) => [n.wake, n.text])))
   assert.equal(named[0].wake, false, 'the close notice never wakes')
   for (const s of sessionIds) assert.ok(String(named[0].text).includes(s), 'the notice names session ' + s + ': ' + named[0].text)
-  assert.deepEqual((await tb.noticesOf(id, mark)).filter((n) => n.wake === true), [], 'no wake for a closed task')
+  assert.deepEqual(await tb.wakesOf(id, mark), [], 'no wake for a closed task')
 }
 /** ST31: the task closed: status, version + 1 exactly once, no session left, the status line logged. */
 async function assertClosed(tb, id, before, to) {
@@ -122,7 +110,7 @@ for (const to of CLOSING) {
       if (e.ops) assertStopThenRelease(ops, t.s)
       else assert.ok(!ops.some((c) => c.op === FAKE_CORE.sessionRelease), 'an unreachable session is not released: ' + json(ops))
       assertDetachLines(after, [{ sessionId: t.s, bindingId: t.bindingId }])
-      assert.equal((await endedBinding(tb, t.bindingId)).endReason, CLOSE_END.closed, 'endReason closed')
+      assert.equal((await tb.endedBinding(t.bindingId)).endReason, CLOSE_END.closed, 'endReason closed')
       if (e.notice) await assertCloseNotice(tb, t.id, mark, [t.s])
       else await assertNoCloseNotice(tb, t.id, mark)
     })
@@ -141,7 +129,7 @@ for (const [label, answers, outcome, ops] of OP_FAILURES) {
     assert.equal(outcomes.get(t.s)?.outcome, outcome, json([...outcomes.values()]))
     assert.deepEqual((await sessionOps(tb, from, t.s)).map((c) => c.op), [...ops], 'the bridge calls')
     await assertClosed(tb, t.id, before, STATUS.done)
-    assert.equal((await endedBinding(tb, t.bindingId)).endReason, CLOSE_END.closed)
+    assert.equal((await tb.endedBinding(t.bindingId)).endReason, CLOSE_END.closed)
     await assertCloseNotice(tb, t.id, mark, [t.s])
   })
 }
@@ -238,7 +226,7 @@ row(world, 'TBC-ST-11', 'done ⇄ dropped', 'in_progress (idle session) → done
 })
 
 // ================================================================= TBC-ST-12: the task is held while its close runs (ST)
-/** Starts Fishball's close of `id` with its session `s`'s stop held in flight; answers {pending} (wrapped, see owner.test.mjs heldDrop). */
+/** Starts Fishball's close of `id` with its session `s`'s stop held in flight; answers {pending} (wrapped, see owner-drop.test.mjs heldDrop). */
 async function heldClose(tb, id, s, to) {
   await tb.call('coreSessionOps', { sessionId: s, answers: { [FAKE_CORE.sessionStop]: FAKE_CORE.opAnswer.hold } })
   const pending = tb.tool(TOOL.update, statusChange(id, to))
@@ -297,7 +285,7 @@ row(world, 'TBC-EP-13', 'drop end reason', 'the owner\'s Drop of an in_progress 
   const t = await attached(tb, 'drop end reason')
   const r = await drop(tb, await bodyOf(tb, t.id))
   assert.equal(r.status, ROUTE.status.ok, r.text)
-  assert.equal((await endedBinding(tb, t.bindingId)).endReason, CLOSE_END.dropped)
+  assert.equal((await tb.endedBinding(t.bindingId)).endReason, CLOSE_END.dropped)
 })
 
 // ================================================================= R3-P1-1: a detach while the close's stop is in flight

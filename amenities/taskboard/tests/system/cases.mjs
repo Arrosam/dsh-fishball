@@ -16,6 +16,16 @@ export function row(world, id, part, title, fn) {
   })
 }
 
+/**
+ * A table inside one case: runs `fn(...input)` for each input in order; each input's first member is its label, and a
+ * failure's message starts with it, so the failing input is named although the inputs share one case.
+ */
+export async function inputs(table, fn) {
+  for (const input of table) {
+    try { await fn(...input) } catch (error) { error.message = input[0] + ': ' + error.message; throw error }
+  }
+}
+
 /** Supply valid evidence even when a transition intentionally exercises a state-based refusal. */
 export function statusChange(id, status) {
   if (status === STATUS.blocked) return { id, status, block: AUTHORED.block }
@@ -127,3 +137,9 @@ export function keysDeep(value, into = new Set()) {
 export const sortedKeys = (value) => Object.keys(value ?? {}).sort()
 /** The task's active session entry for `sessionId`, or undefined. */
 export const sessionOf = (task, sessionId) => (task?.sessions ?? []).find((s) => s.sessionId === sessionId)
+/** C §5: the notice from `from` that names taskId; asserts exactly `count` of them. */
+export async function assertWakes(tb, taskId, from, count) {
+  const found = await tb.wakesOf(taskId, from)
+  assert.equal(found.length, count, count + ' wake notice(s) naming ' + taskId + ': ' + json(found.map((n) => n.text)))
+  return found
+}

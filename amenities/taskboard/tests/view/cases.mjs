@@ -15,7 +15,7 @@ import { BROWSER, chromeBinary, stopBrowser } from 'fishball-test-helpers/browse
 import { caseTest } from 'fishball-test-helpers/cases'
 import { contains, textOf } from 'fishball-test-helpers/react-shim'
 import { parseColour } from 'fishball-test-helpers/wcag'
-import { BOUND, COPY, DIR, FIXTURE, HARNESS, HOOK, PSEUDO, R3, THEME } from './constants.mjs'
+import { BOUND, COPY, DIR, HARNESS, HOOK, PSEUDO, R3, THEME } from './constants.mjs'
 import { board, boardTab, cornerProbe, inChromium, task } from './page.mjs'
 
 const show = (v) => JSON.stringify(v)

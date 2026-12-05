@@ -11,13 +11,15 @@ import path from 'node:path'
 import { after } from 'node:test'
 import { bootWorld, newHome, removeHome } from 'fishball-test-helpers/dsh-world'
 import { sleep, until } from 'fishball-test-helpers/wait'
-import { FAKE_CORE, POST_MEMO_KEYS, POST_TASK_KEYS, PROJECT, ROUTE, STATUS, SUBJECT, TARGET, TOOL, TURN_END, WAIT, WAKE_GAP_MS } from './constants.mjs'
+import { FAKE_CORE, POST_MEMO_KEYS, POST_TASK_KEYS, PROJECT, ROUTE, STATUS, STORE, SUBJECT, TARGET, TOOL, TURN_END, WAIT, WAKE_GAP_MS } from './constants.mjs'
 
 const EXTENSION = path.join(import.meta.dirname, 'ext.mjs')
 const FAKE_CORE_FILE = path.join(import.meta.dirname, 'fake-core.mjs')
 export const json = (value) => JSON.stringify(value)
 export const pick = (value, keys) => Object.fromEntries(keys.filter((k) => Object.hasOwn(value ?? {}, k)).map((k) => [k, value[k]]))
 const CLOSED = Object.freeze([STATUS.done, STATUS.dropped])
+/** C §5: a notice that wakes Fishball (the others are held information). */
+export const isWake = (n) => n.wake === true
 /** Diagnostics only: which log lines a failure message carries. */
 const LOG = Object.freeze({ info: 'info', tail: 8, chars: 400 })
 
@@ -54,12 +56,16 @@ export class Taskboard {
     await this.w.call('coreStart', { sessionId: this.manager })
     await this.reset()
   }
-  /** Per case: target a connected (b absent), no ui.asks (R6), no notice-started turns, current-work true. */
+  /** Per case: target a connected (b absent), no ui.asks (R6), current-work true, and every switch of release(). */
   async reset() {
+    await this.release()
     await this.call('coreTargets', { targets: [connected(TARGET.a)] })
     await this.call('coreCards', { cards: [] })
-    await this.call('coreBudget', { turns: 0 })
     await this.call('coreCurrentWork', { value: true })
+  }
+  /** No notice-started turns, core accepts notices, session ops answer ok, nothing held in flight. */
+  async release() {
+    await this.call('coreBudget', { turns: 0 })
     await this.call('coreRefuse', { value: false })
     await this.call('coreSessionOpsReset')
     await this.call('coreListHold', { value: false })
@@ -109,6 +115,22 @@ export class Taskboard {
   move(id, projectId, extra = {}) { return this.tool(TOOL.update, { id, project_id: projectId, ...extra }) }
   async task(id) { return (await this.read([id])).tasks.find((t) => t.id === id) }
   async attach(taskId, sessionId, target) { return this.ok(TOOL.attach, { taskId, sessionId, ...(target === undefined ? {} : { target }) }) }
+  // ---- the stored board (C §2; DSH's JSON storage unit, a harness observation)
+  /** The stored board, or null while not written. */
+  async storedBoard() {
+    const raw = await this.call('storageUnit', { domain: STORE.domain })
+    return raw === null ? null : JSON.parse(raw).global
+  }
+  /** The stored bindings, active and ended (C §2 Binding). */
+  async storedBindings() { return (await this.storedBoard())?.bindings ?? [] }
+  /** C §2 Binding: waits until the stored binding has ended and answers it (harness timing). */
+  async endedBinding(bindingId) {
+    let found
+    const ok = await until(async () => { found = (await this.storedBindings()).find((b) => b.bindingId === bindingId); return Boolean(found?.endedAt) }, WAIT.untilMs, WAIT.pollMs)
+    assert.ok(ok, 'the stored binding ended: ' + json(found))
+    return found
+  }
+
   /** Waits until the task matches `predicate` (harness timing); answers it. */
   async taskWhen(id, predicate, label) {
     let last
@@ -128,24 +150,33 @@ export class Taskboard {
   /** One owner turn, with no wait for the wake gap, whose model request fails (turn/end error: no stop), then quiet. */
   async failedTurn() { await this.call('failNextTurn', { sessionId: this.manager, code: TURN_END.failure }); await this.turnNow() }
   /**
-   * PW R3: waits what remains of WAKE_GAP_MS since the newest wake notice the fake core recorded (none: no wait). The
-   * gap runs from core's acceptance, a little after the record (the fake first starts the board turn): WAIT.gapMarginMs.
+   * PW R3: waits what remains of WAKE_GAP_MS since the newest wake notice the fake core recorded (none: no wait), or
+   * since `last` (ms) when given (a restarted world's fake core has no record of the wakes before it). The gap runs from
+   * core's acceptance, a little after the record (the fake first starts the board turn): WAIT.gapMarginMs.
    */
-  async wakeGap() {
-    const last = Math.max(0, ...(await this.notices()).filter((n) => n.wake === true).map((n) => n.at))
+  async wakeGap(last) {
+    last ??= await this.lastWakeAt()
     const remaining = last + WAKE_GAP_MS + WAIT.gapMarginMs - Date.now()
     if (remaining > 0) await sleep(remaining)
   }
+  /** The time (ms) of the newest wake notice the fake core recorded, 0 when none. */
+  async lastWakeAt() { return Math.max(0, ...(await this.wakes()).map((n) => n.at)) }
   /** Waits (harness timing) until at least `count` wake notices naming `taskId` exist since `from`; answers them. */
   async wakesUntil(taskId, from, count) {
     let found = []
-    await until(async () => { found = (await this.noticesOf(taskId, from)).filter((n) => n.wake === true); return found.length >= count }, WAKE_GAP_MS + WAIT.untilMs, WAIT.pollMs)
+    await until(async () => { found = await this.wakesOf(taskId, from); return found.length >= count }, WAKE_GAP_MS + WAIT.untilMs, WAIT.pollMs)
     return found
   }
   /** A manager turn left running: its first model request is held (the base op startTurn holdAt 1). */
   async heldTurn() {
     await this.w.call('startTurn', { sessionId: this.manager, holdAt: 1 })
     assert.ok(await until(() => this.w.call('held', { sessionId: this.manager }), WAIT.untilMs, WAIT.pollMs), 'precondition: the manager turn is running')
+  }
+  /** Runs `fn` while a manager turn is held running (heldTurn), then lets the turn go; answers fn's value. */
+  async whileTurnHeld(fn) {
+    await this.heldTurn()
+    const manager = { sessionId: this.manager }
+    try { return await fn() } finally { if (await this.w.call('held', manager)) await this.w.call('release', manager) }
   }
   /** The owner's Stop of a running manager turn: a held turn, then the base op stopTurn (DSH's user cancel reason; it lets the held request go). */
   async ownerStop() {
@@ -157,6 +188,11 @@ export class Taskboard {
   notices(from = 0) { return this.call('coreNotices', { from }) }
   /** The notices from `from` whose text names `taskId`. */
   async noticesOf(taskId, from = 0) { return (await this.notices(from)).filter((n) => String(n.text).includes(taskId)) }
+  /** The wake notices from `from` (all, or those naming `taskId`). */
+  async wakes(from = 0) { return (await this.notices(from)).filter(isWake) }
+  async wakesOf(taskId, from = 0) { return (await this.noticesOf(taskId, from)).filter(isWake) }
+  /** The held (wake false) notices from `from` naming `taskId`. */
+  async heldOf(taskId, from = 0) { return (await this.noticesOf(taskId, from)).filter((n) => !isWake(n)) }
   /** Waits until the manager is idle and the notice count stays still for WAIT.quietMs. */
   async quiet() {
     let last = null
@@ -186,17 +222,24 @@ export class Taskboard {
   }
 
   /**
-   * After a case: closes what it left open so later evaluations see only their own tasks (detach every
-   * active binding, then drop every open task), resumes a pause, and restores the fake core. Harness only.
+   * After a case: closes what it left open so later evaluations see only their own tasks, resumes a pause, and
+   * restores the fake core. Harness only. Open tasks are dropped first (a close detaches every session, C §3.1), and
+   * only then are targets reconnected and the pause lifted: detaching first, or reconnecting a failed target first,
+   * would leave a moment of eligible work (unattended in_progress, a session turning idle) that wakes Fishball, and that
+   * wake's 30 s gap would then delay the next case's owner turn (tb.ownerTurn waits it out).
    */
   async retire() {
+    await this.release()
+    const board = await this.read().catch(() => ({ tasks: [] }))
+    for (const t of board.tasks.filter((x) => !CLOSED.includes(x.status))) {
+      const out = await this.tool(TOOL.update, { id: t.id, status: STATUS.dropped }).catch(() => null)
+      if (out?.ok === true) continue
+      // A task its status table keeps from dropped with a session attached: detach, then drop.
+      for (const s of t.sessions ?? []) await this.tool(TOOL.detach, { taskId: t.id, bindingId: s.bindingId }).catch(() => {})
+      await this.tool(TOOL.update, { id: t.id, status: STATUS.dropped }).catch(() => {})
+    }
     await this.reset()
     await this.post(ROUTE.settings, { resume: true }).catch(() => {})
-    const board = await this.read().catch(() => ({ tasks: [] }))
-    for (const t of board.tasks) {
-      for (const s of t.sessions ?? []) await this.tool(TOOL.detach, { taskId: t.id, bindingId: s.bindingId }).catch(() => {})
-      if (!CLOSED.includes(t.status)) await this.tool(TOOL.update, { id: t.id, status: STATUS.dropped }).catch(() => {})
-    }
     await sleep(WAIT.pollMs)
     await this.quiet().catch(() => {})
   }

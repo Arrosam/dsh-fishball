@@ -10,7 +10,7 @@ import { closedTask, drop, dropAnswer, openTask, refusedRoute } from './system/o
 import { sharedWorld } from './system/world.mjs'
 import { AP, Q, TASKBOARD } from './view/constants.mjs'
 import { boardTab } from './view/page.mjs'
-import { openCompleted } from './view/quote-cases.mjs'
+import { openCompleted } from './view/board-readers.mjs'
 
 const world = sharedWorld('tb-owner-stale')
 const REVIEW = Object.freeze({

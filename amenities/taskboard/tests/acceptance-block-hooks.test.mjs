@@ -23,11 +23,10 @@ const questions = (tb) => tb.call('coreWaitingQuestions', DATA.question)
 const reply = Object.freeze({ selected: ['Current'], custom: DATA.answer })
 const answer = (tb, card, response = reply) => tb.call('coreWaitingAnswer', { ...DATA.question, cardId: card.cardId, questionId: card.question.id, ...response })
 const unlocked = (task) => task.status === STATUS.blocked && task.block?.unlockedAt
-const wakes = async (tb, id, mark) => (await tb.noticesOf(id, mark)).filter(({ wake }) => wake === true)
 /** PW R1 b: after the next completed stop, the newest wake naming the unlocked task carries the blocked entry. */
 async function assertUnlockedWake(tb, id, mark) {
   await tb.ownerTurn()
-  const last = (await wakes(tb, id, mark)).at(-1)
+  const last = (await tb.wakesOf(id, mark)).at(-1)
   assert.ok(String(last?.text).includes(WAKE_TEXT.blocked), 'the unlocked block wakes with its own entry: ' + last?.text)
 }
 
@@ -102,7 +101,7 @@ row(world, 'TBPICK-FEEDBACK-ST', 'replace → answer → replay', '(updated, PW 
   await answer(tb, stale)
   // Core does request validation; this fake seam sees replies only after admission.
   assert.deepEqual(await tb.task(id), before, 'a stale admitted reply does not settle the current block')
-  assert.deepEqual(await wakes(tb, id, mark), [])
+  assert.deepEqual(await tb.wakesOf(id, mark), [])
   await answer(tb, current)
   const after = await tb.taskWhen(id, unlocked, 'current reply unlocks but remains blocked')
   assert.deepEqual(after.block.resolution.answer, reply)
@@ -112,7 +111,7 @@ row(world, 'TBPICK-FEEDBACK-ST', 'replace → answer → replay', '(updated, PW 
   const replay = await tb.noticeMark()
   await answer(tb, current, { ...reply, custom: 'Unexpected replay payload' })
   await tb.quiet()
-  assert.deepEqual(await wakes(tb, id, replay), [], 'answer replay does not trigger another immediate wake')
+  assert.deepEqual(await tb.wakesOf(id, replay), [], 'answer replay does not trigger another immediate wake')
   assert.deepEqual((await tb.task(id)).block.resolution, after.block.resolution, 'replayed reply cannot overwrite the answer')
   await assertUnlockedWake(tb, id, mark)
 })

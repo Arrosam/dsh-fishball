@@ -10,7 +10,6 @@ const WATCHING = 'watching'
 const DATA = Object.freeze({ instruction: 'Create a reusable hook which fires after another task is done',
   title: 'On fixture completion', kind: 'taskDone', unknown: 'fbtest-nonexistent-hook' })
 const update = (tb, id, watch) => tb.tool(TOOL.update, { id, status: WATCHING, watch })
-const wakes = async (tb, id, mark) => (await tb.noticesOf(id, mark)).filter((notice) => notice.wake === true)
 
 row(world, 'TBPICK-WATCH-ST', 'author → arm → fire → reuse', 'author in a native structured child with ordinary permissions; fire each arm once on a separate Done edge', async (tb) => {
   const source = await inProgressUnattached(tb, 'first watch source')
@@ -41,13 +40,13 @@ row(world, 'TBPICK-WATCH-ST', 'author → arm → fire → reuse', 'author in a 
     await tb.quiet()
     const mark = await tb.noticeMark()
     await tb.ownerTurn()
-    assert.deepEqual(await wakes(tb, id, mark), [], 'an armed watch alone is passive')
+    assert.deepEqual(await tb.wakesOf(id, mark), [], 'an armed watch alone is passive')
     const triggerMark = await tb.noticeMark()
     await tb.ok(TOOL.update, { id: sourceId, status: STATUS.done })
     const fired = await tb.taskWhen(id, (task) => task.status === STATUS.inProgress, 'the source Done edge starts watched work')
     assert.ok(fired.version > armed.version)
     await tb.ownerTurn()
-    assert.equal((await wakes(tb, id, triggerMark)).length, 1, 'the firing and the first eligible in-progress nudge share delivery')
+    assert.equal((await tb.wakesOf(id, triggerMark)).length, 1, 'the firing and the first eligible in-progress nudge share delivery')
   }
   assert.equal((await tb.call('fakeWatchCalls')).length, 1, 're-arming reuses the authored definition')
 })

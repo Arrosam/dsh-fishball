@@ -4,9 +4,9 @@
 // expectedVersion, the read view's wake reason and today. See
 // system/USE-CASES.md (TBR-*).
 import assert from 'node:assert/strict'
-import { sleep, until } from 'fishball-test-helpers/wait'
-import { BLOCKED_REASON, FAKE_CORE, FIXTURE, MS_PER_SECOND, ROUTINE, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, WAITING, WAKE_REASON, WAKE_TEXT } from './system/constants.mjs'
-import { inProgressUnattached, row, sessionOf, setWorker, worker } from './system/cases.mjs'
+import { sleep } from 'fishball-test-helpers/wait'
+import { FAKE_CORE, FIXTURE, MS_PER_SECOND, STATUS, TARGET, TOOL, WAIT, WAKE_TEXT } from './system/constants.mjs'
+import { inProgressUnattached, row, sessionOf, worker } from './system/cases.mjs'
 import { backToTodo } from './system/owner.mjs'
 import { json, sharedWorld } from './system/world.mjs'
 
@@ -63,7 +63,7 @@ row(world, 'TBR-ST-05', 're-attach', '(updated, ST31) done (the session stopped,
   assert.deepEqual([t.status, t.sessions.filter((x) => x.sessionId === s).length], [STATUS.inProgress, 1])
 })
 // TBR-EP-01 (POST routine's expectedVersion) was withdrawn with the routine route (the lead's requirements of
-// 2026-11-30, A 2); the route now changes nothing: owner.test.mjs TBO-EP-21.
+// 2026-11-30, A 2); the route now changes nothing: board.test.mjs TBO-EP-21.
 row(world, 'TBR-EP-02', 'reason is state', 'without a routine wake.reason equals wake.state', async (tb) => {
   const t = await tb.task(await tb.addOne(FIXTURE.title('plain')))
   assert.equal(t.wake?.reason, t.wake?.state, json(t.wake))

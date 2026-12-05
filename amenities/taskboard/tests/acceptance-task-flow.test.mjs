@@ -13,7 +13,6 @@ const DATA = Object.freeze({
   unblockReason: 'Wait for the fixture prerequisite to finish',
   reopen: 'Reopen the prerequisite fixture',
 })
-const wakes = async (tb, mark) => (await tb.notices(mark)).filter(({ wake }) => wake === true)
 const names = (notice, id) => String(notice.text).includes(id)
 const managerRequests = (tb) => tb.call('requests', { sessionId: tb.manager })
 const requestText = (request) => [request.system, request.texts].join('\n')
@@ -32,7 +31,7 @@ const update = (tb, id, status, extra = {}) => tb.ok(TOOL.update, { id, status, 
 async function assertBatch(tb, mark, ids, evidence = []) {
   // Stabilise delivery, then count every waking message, including an unexpected second one.
   await tb.quiet()
-  const found = await wakes(tb, mark)
+  const found = await tb.wakes(mark)
   assert.equal(found.length, 1, 'one coordinator wake: ' + JSON.stringify(found))
   for (const id of ids) assert.ok(names(found[0], id), 'merged wake names task ' + id)
   for (const text of evidence) assert.ok(found[0].text.includes(text), 'wake delivers ' + text)
@@ -60,7 +59,7 @@ row(world, 'TBPICK-NUDGE-DT', 'passive Todo / active in progress', 'new and edit
   await tb.ok(TOOL.update, { id: todo, title: newTitle })
   const from = (await managerRequests(tb)).length
   await tb.ownerTurn()
-  assert.deepEqual(await wakes(tb, mark), [], 'no wake from either Todo version or the stop')
+  assert.deepEqual(await tb.wakes(mark), [], 'no wake from either Todo version or the stop')
   await assertPromptContext(tb, from, [['the edited passive Todo', [todo, newTitle, PROJECT.defaultId]]])
   const working = await inProgressUnattached(tb, 'active work')
   await assertBatch(tb, mark, [working])
@@ -82,7 +81,7 @@ row(world, 'TBPICK-NUDGE-ST', 'busy → settled', '(updated, PW) send-back feedb
     await sendBack(tb, review)
     await update(tb, prerequisite, STATUS.done)
     await tb.taskWhen(waiting, (t) => t.status === STATUS.blocked && t.block?.unlockedAt, 'completed dependency unlocks without changing status')
-    assert.deepEqual(await wakes(tb, mark), [], 'events accumulate without waking a busy manager')
+    assert.deepEqual(await tb.wakes(mark), [], 'events accumulate without waking a busy manager')
     // PW R3: the stop must fall outside the gap of the setup's wakes; inside it, the owner's feedback would go alone at
     // once and spend the stop (the unlocked block then waits for the next stop).
     await tb.wakeGap()

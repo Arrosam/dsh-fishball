@@ -1,0 +1,63 @@
+/**
+ * The booted world's harness: the fake core's names and vocabulary (CORE), the fake targets, DSH's vocabulary, unique
+ * test data and harness timing. Test data and timing only; never an oracle of the board.
+ */
+
+/** CORE: the fake core's names (its row, service, apiVersion) and the K1/K3 vocabulary it serves. */
+export const FAKE_CORE = Object.freeze({
+  row: 'fbtest-fake-core', service: 'fishballInstance', apiVersion: 2, stateKey: '__fbtestTaskScopesCore',
+  managerEnv: 'FBTEST_FAKE_CORE_MANAGER',
+  receipt: Object.freeze({ queued: 'queued', held: 'held', duplicate: 'duplicate' }),
+  noticeSource: Object.freeze({ kind: 'fishball-notice', form: 'plugin' }),
+  sessionsList: 'sessions_list', unknownTarget: 'unknown-target', disconnected: 'disconnected',
+  /** C §4 Drop: the per-target bridge operations the host calls, in this order, and the fake's answers (test data). */
+  sessionStop: 'session_stop', sessionRelease: 'session_release',
+  sessionOps: Object.freeze(['session_stop', 'session_release']),
+  opAnswer: Object.freeze({ ok: 'ok', refuse: 'refuse', throw: 'throw', hold: 'hold' }),
+  opRefused: 'fbtest-op-refused', opThrown: 'fbtest bridge threw on ',
+  targetsVersion: 1, turnFinished: 'turn-finished', outcome: Object.freeze({ completed: 'completed', stopped: 'stopped' }),
+  workPurpose: 'work', askOpen: 'open', textBlock: 'text', topic: 'fishball-taskboard',
+  /** ext.mjs coreWatch: which provider's onChange calls are counted. */
+  watch: Object.freeze({ waiting: 'waiting', topic: 'topic' }),
+  targetState: Object.freeze({ connected: 'connected', failed: 'failed' }),
+  /** Test data the fake fills an event with; "fishball" names core's ordinary delivery. */
+  /** CORE manager/service.js ExtensionError code a closed notice path throws. */
+  refused: 'closed',
+  mailbox: 'mbx-fbtest', assignment: 'asg-fbtest', digest: 'digest-fbtest', fishball: 'fishball', frameUrl: 'http://127.0.0.1/api/fishball/page/events',
+})
+/** Test data: the targets and remote sessions the fake connector reports. */
+export const TARGET = Object.freeze({
+  a: Object.freeze({ targetId: 't-fbtestaaaaaaaaaaaa', endpointEpoch: 'e-fbtestaaaaaaaaaaaa', name: 'fbtest-dsh-a' }),
+  b: Object.freeze({ targetId: 't-fbtestbbbbbbbbbbbb', endpointEpoch: 'e-fbtestbbbbbbbbbbbb', name: 'fbtest-dsh-b' }),
+})
+/** DSH: the world's scripted provider/model (fishball-test-helpers/fake-llm FAKE) and DSH's user cancel. */
+export const MODEL = Object.freeze({ provider: 'fishball-test', model: 'test-model' })
+export const DSH = Object.freeze({ userKind: 'user', textBlock: 'text', turnEnd: 'turn/end', userMessage: 'user/message', storagesDir: 'storages', json: '.json' })
+/** Test data. */
+let counter = 0
+/** A per-process unique suffix of test data (owner.mjs and updater.mjs build their own data with it). */
+export const unique = () => Date.now().toString(36) + '-' + (++counter)
+export const FIXTURE = Object.freeze({
+  title: (label) => 'fbtest ' + label + ' ' + unique(),
+  remoteSession: () => 'session-fbtest-remote-' + unique(),
+  remoteTitle: 'fbtest worker',
+  reportText: (label) => 'fbtest report ' + label + ' ' + unique(),
+  noteAppend: 'fbtest updater note',
+  emptyText: '', prose: 'fbtest not json',
+  humanText: 'fbtest owner message',
+  eventId: () => 'evt-fbtest-' + unique(),
+  turnId: () => 'turn-fbtest-' + unique(),
+  assignmentId: 'asg-fbtest',
+  routineSeconds: 1,
+  /** CORE ask-card.d.ts: an open managed question card of the manager. */
+  questionCard: (sessionId) => ({ kind: 'question', cardId: 'fbtest-card-' + unique(), handle: 'fbtest-handle-' + unique(), sessionId, questions: [], askedAt: Date.now(), state: 'open' }),
+  tz: 'Pacific/Auckland', badTz: 'Not/AZone',
+  /** A well-formed task id no board holds (unknown-task rows). */
+  oldId: (n) => 't_00000000-0000-4000-8000-' + String(n).padStart(12, '0'),
+  memo: 'fbtest memo',
+  /** V3: a unique Project name (no '/'). */
+  name: (label) => 'fbtest ' + label + ' ' + unique(),
+})
+export const MS_PER_SECOND = 1000
+/** Harness timing only; never an oracle. */
+export const WAIT = Object.freeze({ pollMs: 100, quietMs: 1500, untilMs: 20000, testMs: 240000, expiryMarginMs: 1500, gapMarginMs: 2000 })
