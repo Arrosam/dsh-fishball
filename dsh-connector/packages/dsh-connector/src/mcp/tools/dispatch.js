@@ -27,7 +27,9 @@
  * 4. the payload rules (payload-rules.js: contract 1.2 §8's lengths, counts, bytes and required
  *    reasons) → their K1 code, an `invalid-arguments` one naming its field the same way;
  *    session_start's missing or empty `folder` adds the folder advice to either;
- * 5. the tool's body (handlers.js). A `{ok: false, code}` is that refusal; a code outside K1's
+ * 5. the tool's body (handlers.js), through the plugins' tool overrides when `overrides` is wired
+ *    (src/overrides; docs/design/connector-tool-override): they run after steps 1–4, so a hook never
+ *    sees input K1 refuses, and every answer they produce passes step 6. A `{ok: false, code}` is that refusal; a code outside K1's
  *    REFUSAL is a wiring fault, logged by that code and answered `operation-failed`. A throw is a
  *    refusal only for a domain `RefusalError` whose code is in K1's REFUSAL (an `ArgumentRefusal`,
  *    session_start's preset, keeps its words naming the field); anything else
@@ -78,47 +80,97 @@ const refusalCode = (error) => (error instanceof RefusalError && REFUSAL_CODES.h
  * @param {object} deps
  * @param {Readonly<Record<string, Function>>} deps.handlers handlers.js
  * @param {{list(): readonly object[], call(name: string, args: unknown, context: object): Promise<object | undefined>}} [deps.contributions] C-EXT
+ * @param {{run(tool: string, context: object, port: object): Promise<object>}} [deps.overrides] src/overrides
  * @param {Pick<import('../../../mcp-schema/index.js').PairStore, 'byPrincipal'>} deps.pairs
  * @param {() => number} deps.now
  * @param {{warn(...args: unknown[]): void}} deps.logger
  */
-export function createDispatch({ handlers, contributions, pairs, now, logger }) {
+export function createDispatch({ handlers, contributions, overrides, pairs, now, logger }) {
   const failed = (line, diagnostic) => {
     logger.warn(LOG.format, line, diagnostic)
     return refusalResult(REFUSAL.operationFailed)
   }
 
-  /** Step 5's refusal and step 6's check: the envelope of a body's `{ok, …}` answer. */
-  function envelope(core, answer) {
+  /** The caller as a plugin sees it (R-EXT-10): contributed tools and tool overrides alike. */
+  const principalOf = (caller) => ({ key: caller.principalKey, name: pairs.byPrincipal(caller.principalKey)?.name ?? null })
+
+  /**
+   * Step 5's refusal and step 6's check of a body's `{ok, …}` answer: `{result}`, its K1 envelope,
+   * or `{fault}`, the log line and diagnostic of an answer that breaks K1.
+   */
+  function shaped(core, answer) {
     let result
     if (answer?.ok === true) result = okResult(answer)
-    else if (!REFUSAL_CODES.has(answer?.code)) return failed(LOG.unknownCode, String(answer?.code))
+    else if (!REFUSAL_CODES.has(answer?.code)) return { fault: [LOG.unknownCode, String(answer?.code)] }
     else result = refusalResult(answer.code, Object.fromEntries(core.extras.filter((key) => answer[key] !== undefined).map((key) => [key, answer[key]])))
     const checked = validateValue(core.definition.outputSchema, result.structuredContent)
-    return checked.ok ? result : failed(LOG.outputInvalid, checked.path)
+    return checked.ok ? { result } : { fault: [LOG.outputInvalid, checked.path] }
+  }
+  const envelope = (core, answer) => {
+    const { result, fault } = shaped(core, answer)
+    return result ?? failed(...fault)
   }
 
-  /** Steps 3–6 for one core tool. */
-  async function callCore(core, args, caller) {
+  /** A body's throw: a K1 refusal for a domain RefusalError, else `operation-failed` (logged). */
+  function thrown(error) {
+    const code = refusalCode(error)
+    if (code === undefined) return failed(LOG.toolFailed, diagnosticOf(error))
+    return refusalResult(code, {}, error instanceof FolderRefusal ? FOLDER_ADVICE : refusalDetail(error))
+  }
+
+  /** Steps 3–4: the refusal of arguments K1's input schema or the payload rules refuse, or undefined. */
+  function argumentRefusal(core, args) {
     const { name, inputSchema } = core.definition
+    if (exceedsToolInputLimit(args)) return refusalResult(REFUSAL.limitExceeded)
+    const refused = argumentsRefusal(inputSchema, args, { rule: (checked) => payloadRefusal(name, checked, now()), invalidCode: REFUSAL.invalidArguments, advice: folderAdvice(name), emptyArrays: EMPTY_ARRAYS })
+    return refused === undefined ? undefined : refusalResult(refused.code, {}, refused.message)
+  }
+
+  /** Steps 5–6 for the built-in body; `stages` are the overrides' inner points (TOOL_STAGES). Never rejects. */
+  async function body(core, args, caller, stages) {
     try {
-      if (exceedsToolInputLimit(args)) return refusalResult(REFUSAL.limitExceeded)
-      const refused = argumentsRefusal(inputSchema, args, { rule: (checked) => payloadRefusal(name, checked, now()), invalidCode: REFUSAL.invalidArguments, advice: folderAdvice(name), emptyArrays: EMPTY_ARRAYS })
-      if (refused !== undefined) return refusalResult(refused.code, {}, refused.message)
-      return envelope(core, await handlers[name](args, { caller }))
+      return envelope(core, await handlers[core.definition.name](args, { caller, stages }))
     } catch (error) {
-      const code = refusalCode(error)
-      if (code === undefined) return failed(LOG.toolFailed, diagnosticOf(error))
-      return refusalResult(code, {}, error instanceof FolderRefusal ? FOLDER_ADVICE : refusalDetail(error))
+      return thrown(error)
+    }
+  }
+
+  /**
+   * The port an override chain runs the built-in through (src/overrides/chain.js). `accepts` and
+   * `fit` are steps 3–4 and 6 again, for arguments and answers a plugin hands back.
+   */
+  const builtIn = (core, caller) => Object.freeze({
+    body: (args, stages) => body(core, args, caller, stages),
+    accepts(args) {
+      try { return argumentRefusal(core, args) === undefined } catch { return false }
+    },
+    fit(answer) {
+      try { return shaped(core, answer).result } catch { return undefined }
+    },
+  })
+
+  /** Steps 3–6 for one core tool. */
+  async function callCore(core, args, caller, signal) {
+    try {
+      const refused = argumentRefusal(core, args)
+      if (refused !== undefined) return refused
+    } catch (error) {
+      return thrown(error)
+    }
+    if (overrides === undefined) return body(core, args, caller)
+    try {
+      return await overrides.run(core.definition.name, { args, principal: principalOf(caller), signal }, builtIn(core, caller))
+    } catch (error) {
+      // The chain never rejects by design; should it, nothing of it reaches the client.
+      return failed(LOG.overridesFailed, diagnosticOf(error))
     }
   }
 
   /** Step 2: C-EXT's pipeline, with the caller as a contributor sees it (R-EXT-10); undefined = unknown. */
   async function callContributed(name, args, caller, signal) {
     if (contributions === undefined) return undefined
-    const principal = { key: caller.principalKey, name: pairs.byPrincipal(caller.principalKey)?.name ?? null }
     try {
-      return await contributions.call(name, args, { principal, signal })
+      return await contributions.call(name, args, { principal: principalOf(caller), signal })
     } catch (error) {
       return failed(LOG.contributedFailed, diagnosticOf(error))
     }
@@ -132,9 +184,10 @@ export function createDispatch({ handlers, contributions, pairs, now, logger }) 
     server.server.setRequestHandler(TOOLS_METHOD.call, async (request, ctx) => {
       const { name, arguments: args = {} } = request.params
       const core = CORE.get(name)
-      if (core !== undefined && (fullPower(caller) || PAIR_ONLY.tools.includes(name))) return callCore(core, args, caller)
+      const signal = ctx?.mcpReq?.signal
+      if (core !== undefined && (fullPower(caller) || PAIR_ONLY.tools.includes(name))) return callCore(core, args, caller, signal)
       if (core === undefined && fullPower(caller)) {
-        const result = await callContributed(name, args, caller, ctx?.mcpReq?.signal)
+        const result = await callContributed(name, args, caller, signal)
         if (result !== undefined) return result
       }
       throw unknownTool()

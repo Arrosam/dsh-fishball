@@ -10,7 +10,9 @@
  * - `tokens`: the token list, `{label, enabled, key}` items (K1d TokenSettingsItem);
  * - `approval.port`: the approval listener's port (R-OA-20, Q-OA-7 A);
  * - `approval.dshName`: the raw base of the MCP server name and the approval page's DSH name;
- *   unset or whitespace-only uses `node:os.hostname()` (MULTI-2).
+ *   unset or whitespace-only uses `node:os.hostname()` (MULTI-2);
+ * - `disabledOverrides`: the ids (`<plugin namespace>:<tool>`) of the plugins' tool overrides the
+ *   owner switched off (docs/design/connector-tool-override "Owner control").
  * The `requests` section is gone (the user, 2026-11-30, final): `requests.autoEscalatePermissions`
  * went with `escalate` (NO-DIRECT-TO-USER amendment, part 2, mcp-schema README),
  * `requests.allowHighRisk` with the connector's owner switch (HIGH-RISK-APPROVAL amendment; the
@@ -24,6 +26,7 @@ export const SETTING = Object.freeze({
   tokens: Object.freeze(['tokens']),
   approvalPort: Object.freeze(['approval', 'port']),
   dshName: Object.freeze(['approval', 'dshName']),
+  disabledOverrides: Object.freeze(['disabledOverrides']),
 })
 
 /** DSH's settings-service path edits (dsh-settings SettingsPathOp). */
@@ -47,6 +50,7 @@ export const SETTING_TEXT = Object.freeze({
   tokenKey: 'The entry\'s key, written when it was created. Do not edit it.',
   approvalPort: 'The port of the approval page that browser agents sign in on. It binds the same host as DSH.',
   dshName: 'The DSH name shown on the approval page and advertised over MCP with -DSH appended. Empty: the OS device name.',
+  disabledOverrides: 'Plugin tool overrides that are switched off, by id (plugin:tool).',
 })
 
 /** Programming errors (thrown, never shown to a user). */

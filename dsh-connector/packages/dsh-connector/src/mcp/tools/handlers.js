@@ -10,7 +10,7 @@
  */
 import { APPROVAL_DECISION, REFUSAL, TOOL } from '../../../mcp-schema/index.js'
 import { inboxAckTool, inboxPollTool } from '../../mailbox/index.js'
-import { AUTHORITY, SESSION_ACCESS } from './constants.js'
+import { AUTHORITY, SESSION_ACCESS, STAGE } from './constants.js'
 import { RefusalError } from '../../errors.js'
 import { startManaged } from './start.js'
 import { defined } from '../../domain/support.js'
@@ -28,7 +28,8 @@ const unwrapped = (result) => result.structuredContent
  * @param {object} ports see index.js
  * @param {ReturnType<import('./sessions.js').createSessionAccess>} access
  * @param {ReturnType<import('./offers.js').createOfferDesk>} offers
- * @returns {Readonly<Record<string, (args: object, call: {caller: object}) => Promise<object>>>}
+ * @returns {Readonly<Record<string, (args: object, call: {caller: object, stages?: object}) => Promise<object>>>}
+ *   `stages`: the tool overrides' inner points (constants.js TOOL_STAGES), absent without any
  */
 export function createHandlers({ pairs, mailbox, managed, manageWork, checkCurrentTurn, domain, quickAccess, now, logger }, access, offers) {
   const { sessions, interactions, attachments, models, workspaces, presets } = domain
@@ -88,10 +89,12 @@ export function createHandlers({ pairs, mailbox, managed, manageWork, checkCurre
     [TOOL.workspacesList]: async () => ok({ workspaces: await workspaces.list() }),
     [TOOL.modelsList]: async () => ok(await models.list()),
     [TOOL.presetsList]: async () => ok({ presets: await presets.list() }),
-    // The start and its manage are start.js's, shared with dshConnectorSessions.start.
-    [TOOL.sessionStart]: (args, { caller }) => startManaged(
+    // The start and its manage are start.js's, shared with dshConnectorSessions.start. A tool
+    // override's `afterManaged` stage (src/overrides) runs where a plugin start's own step does.
+    [TOOL.sessionStart]: (args, { caller, stages }) => startManaged(
       { sessions, managed, logger, manage: manageWork === undefined ? undefined : (sessionId) => manageWork(sessionId, caller) },
       args, caller.principalKey,
+      stages?.[STAGE.afterManaged] === undefined ? undefined : (sessionId, managedNow) => stages[STAGE.afterManaged]({ sessionId, managed: managedNow }),
     ),
     [TOOL.sessionMessage]: delivery((input) => sessions.message(input)),
     [TOOL.sessionRedirect]: delivery((input) => sessions.redirect(input)),

@@ -5,7 +5,7 @@
  * - `SETTINGS_SCHEMA` (schema.js): the V3 fields of the row's Config.
  * - `createSettings({ctx, config, namespace, limits, volatileEvent, logger})` →
  *   `{read, onChange, writer, restoreTokens, bind, start, follow, drain}`:
- *   - `read()`: the live limits and approval page settings;
+ *   - `read()`: the live limits, approval page settings and disabled tool overrides;
  *   - `onChange(fn) → dispose`: fires after every applied change, **after `TokenRegistry.apply`
  *     of it has resolved** (the routing contract, routing/index.js: a re-enable, an added or a
  *     removed entry reaches routing and revocation only through this port);
@@ -70,6 +70,7 @@ export function createSettings({ ctx, config, namespace, limits, volatileEvent, 
     maxMessageBytes: limits().maxMessageBytes,
     approvalPort: liveAt(config, SETTING.approvalPort) ?? APPROVAL_LISTENER.defaultPort,
     dshName: liveAt(config, SETTING.dshName),
+    disabledOverrides: Object.freeze((liveAt(config, SETTING.disabledOverrides) ?? []).filter((id) => typeof id === 'string')),
   })
 
   function fire() {

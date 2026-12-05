@@ -11,6 +11,7 @@ or a code here is a K3 amendment.
 | `dshConnectorTokens` | dsh-connector | the instance's host row | [tokens.d.ts](<tokens.d.ts>) |
 | `dshInstanceChild` | the instance's host row | dsh-connector-ui | [child.d.ts](<child.d.ts>) |
 | `dshConnectorSessions` | dsh-connector | dsh-connector-watchdog (dsh-connector-amenities): permission delegates, bounded reads, Stop (with an optional reason, recorded as DSH's `hook` cancel cause) and `start` (`session_start` for a principal, with an `afterManaged` step before the first message) for managed sessions | [sessions.d.ts](<sessions.d.ts>) |
+| `dshConnectorToolOverrides` | dsh-connector | dsh-connector-watchdog: a `session_start` override whose `afterManaged` stage briefs every started session (setting `superviseAllStarts`); any plugin may wrap or replace a built-in tool's body ([design](<../../../../docs/design/connector-tool-override/README.md>)) | [overrides.d.ts](<overrides.d.ts>) |
 | `dshConnectorUi` | dsh-connector | dsh-connector-ui (its routes are also read by the connector's own marks part, `client.marks.js`) | [ui.d.ts](<ui.d.ts>) |
 
 - Each is a Cordis service of the same process, with `apiVersion: 1`. A consumer looks it up at

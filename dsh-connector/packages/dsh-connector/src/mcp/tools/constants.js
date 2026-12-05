@@ -4,7 +4,7 @@
  * the payload bounds are K1's PAYLOAD_LIMITS, checked in payload-rules.js. This file holds only
  * what is this module's own: the session-access rows and log lines.
  */
-import { REFUSAL } from '../../../mcp-schema/index.js'
+import { REFUSAL, TOOL } from '../../../mcp-schema/index.js'
 
 /**
  * What an unmanaged session answers, by what the tool does with it (sessions.js has the whole
@@ -42,6 +42,14 @@ export const FOLDER_ADVICE = 'Set folder to a registered workspace ID or an abso
  */
 export const EMPTY_ARRAYS = Object.freeze(new Set(['attachments', 'receipts']))
 
+/**
+ * The inner points a built-in tool's body offers to tool overrides' `stages`
+ * (docs/design/connector-tool-override). session_start's `afterManaged({sessionId, managed})` runs
+ * after the new session is managed and before its first message (start.js).
+ */
+export const STAGE = Object.freeze({ afterManaged: 'afterManaged' })
+export const TOOL_STAGES = Object.freeze({ [TOOL.sessionStart]: Object.freeze([STAGE.afterManaged]) })
+
 /** The JSON-RPC -32602 message of an unknown tool. It names no tool: the client knows which it called. */
 export const UNKNOWN_TOOL = 'Unknown tool'
 
@@ -55,4 +63,5 @@ export const LOG = Object.freeze({
   // The diagnostic is the code itself: a domain constant, never client data.
   unknownCode: 'core tools: a domain refusal carried a code outside K1\'s vocabulary; answered operation-failed',
   contributedFailed: 'core tools: the contributed-tool pipeline threw; answered operation-failed',
+  overridesFailed: 'core tools: the tool-override chain threw; answered operation-failed',
 })

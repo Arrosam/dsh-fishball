@@ -23,6 +23,8 @@ export const SETTINGS_PAGE = Object.freeze({
      * order; the approval listener's status and port (R-OA-20). Each entry includes the saved
      * quickAccessOverride, quickAccessPublishedUrl (even when overridden), effective quickAccessUrl
      * and quickAccessSource (connector-override or fishball-published). Absent values are null.
+     * `overrides`: the plugins' tool overrides, `{id, namespace, plugin, version, tool, mode, state}`
+     * each (src/overrides `list`).
      */
     state: '/api/dsh-connector/settings/state',
     quickAccess: '/api/dsh-connector/settings/quick-access',

@@ -116,6 +116,8 @@ export interface DshConnectorSessions {
    * message is sent, so whatever the plugin sets up there (a delegate's claim, Watchdog's brief)
    * holds from the session's first turn (the user, 2026-11-21). A throw from it is logged and the
    * start still answers. Refusals are K1 codes (`invalid-arguments`, `limit-exceeded`, …).
+   * The session gets the native start's tracked-work assignment, so `session_read`'s `checkTurn`
+   * holds for it. Tool overrides (overrides.d.ts) never run here: this is not a tool call.
    */
   start(input: {
     principalKey: string

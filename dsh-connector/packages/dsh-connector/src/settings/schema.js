@@ -1,6 +1,6 @@
 /**
  * The V3 fields of the connector row's Config (task C-WIRE; design §5.1, §5.9; R-CON-10, R-TOK-08,
- * R-OA-20 Q-OA-7 A; C-WIRE-2): the token list and the approval page (no managed request settings
+ * R-OA-20 Q-OA-7 A; C-WIRE-2): the token list, the disabled tool overrides and the approval page (no managed request settings
  * since 2026-11-30: settings/constants.js).
  * Every field is `.volatile()`, so a save in DSH's settings service never remounts the row (spike S21).
  * The connector's limits stay src/config.js's. A module of its own, with no import beyond the
@@ -29,4 +29,5 @@ export const SETTINGS_SCHEMA = Object.freeze({
     // Optional, with no default: unset or whitespace-only uses the OS hostname.
     [SETTING.dshName[1]]: Schema.string().description(SETTING_TEXT.dshName).volatile(),
   }),
+  [SETTING.disabledOverrides[0]]: Schema.array(Schema.string()).default([]).description(SETTING_TEXT.disabledOverrides).volatile(),
 })

@@ -37,12 +37,14 @@ export type {
 } from './child.js'
 export type { DshConnectorUi, UiSnapshot, UiMark, UiTarget, UiAttention, UiNotice, UiRoutes } from './ui.js'
 export type { DshConnectorSessions, PermissionDelegate, DelegatedRequest, DelegatedDescriptor, DelegateVerdict, SessionReadMessage } from './sessions.js'
+export type { DshConnectorToolOverrides, ToolOverride, WrapOverride, ReplaceOverride, OverrideCall, ToolAnswer, AfterManagedStage, OverrideRefusalCode } from './overrides.js'
 
 import type { DshConnectorHandover } from './handover.js'
 import type { DshConnectorTokens } from './tokens.js'
 import type { DshInstanceChild } from './child.js'
 import type { DshConnectorUi } from './ui.js'
 import type { DshConnectorSessions } from './sessions.js'
+import type { DshConnectorToolOverrides } from './overrides.js'
 
 /**
  * The services as DSH declares its own: members of the cordis `Context`. A consumer must load and
@@ -61,5 +63,6 @@ declare module '@deepseek-ai/cordis' {
     dshInstanceChild: DshInstanceChild
     dshConnectorUi: DshConnectorUi
     dshConnectorSessions: DshConnectorSessions
+    dshConnectorToolOverrides: DshConnectorToolOverrides
   }
 }

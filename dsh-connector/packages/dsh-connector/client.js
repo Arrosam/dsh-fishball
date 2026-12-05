@@ -96,7 +96,10 @@ window.__ModuleLoader__.load({
     const SETTING_PATH = Object.freeze({
       approvalPort: Object.freeze(['approval', 'port']),
       dshName: Object.freeze(['approval', 'dshName']),
+      disabledOverrides: Object.freeze(['disabledOverrides']),
     })
+    /** The override row's mode and state words' key prefixes (src/overrides OVERRIDE_MODE, OVERRIDE_STATE). */
+    const OVERRIDE_KEY = Object.freeze({ mode: 'overrideMode.', state: 'overrideState.' })
     /** The `approval.port` bounds (src/settings/constants.js PORT_RANGE). */
     const PORT_RANGE = Object.freeze({ min: 0, max: 65535 })
     /** The approval listener's healthy status (mcp/oauth-web LISTENER_STATUS.ok); any other is shown as its code. */
@@ -116,6 +119,8 @@ window.__ModuleLoader__.load({
       approval: 'data-dsh-connector-approval',
       limits: 'data-dsh-connector-limits',
       setting: 'data-dsh-connector-setting',
+      overrides: 'data-dsh-connector-overrides',
+      override: 'data-dsh-connector-override',
     })
     const ACCESS_BADGE = Object.freeze({ 'fishball-published': 'publishedUrl', 'connector-override': 'connectorOverride' })
     /** The key that saves a field, as its blur does, and the key that discards its unsaved text. */
@@ -350,6 +355,13 @@ window.__ModuleLoader__.load({
       'compactField.maxMessageBytes': 'Message size (bytes)',
       'compactField.readSessionMessages': 'Session read (messages)',
       'compactField.readSessionBytes': 'Session read (bytes)',
+      overrides: 'Tool overrides',
+      overrideSeparator: ' · ',
+      'overrideMode.wrap': 'Wrap',
+      'overrideMode.replace': 'Replace',
+      'overrideState.active': 'Active',
+      'overrideState.shadowed': 'Shadowed',
+      'overrideState.disabled': 'Off',
     }
     const zh = {
       'compactField.maxQueuedInputs': '排队事件数',
@@ -427,6 +439,13 @@ window.__ModuleLoader__.load({
       'field.maxMessageBytes': '单条消息字节数',
       'field.readSessionMessages': 'session_read 返回的消息数',
       'field.readSessionBytes': 'session_read 返回的字节数',
+      overrides: '工具覆盖',
+      overrideSeparator: ' · ',
+      'overrideMode.wrap': '包装',
+      'overrideMode.replace': '替换',
+      'overrideState.active': '生效',
+      'overrideState.shadowed': '被遮蔽',
+      'overrideState.disabled': '关闭',
     }
 
     const routeUrl = (path) => new URL(path, document.baseURI).toString()
@@ -984,6 +1003,30 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * The plugins' tool overrides (the state route's `overrides`; docs/design/connector-tool-override):
+     * one row per override or disabled id, its switch saving the `disabledOverrides` list through
+     * the row's config form, as every other field of the page. Nothing is drawn while there is none.
+     */
+    function Overrides({ t, form, snapshot, overrides, disabled }) {
+      const { busy, problem, save } = useFieldSave(form, snapshot)
+      if (overrides.length === 0) return null
+      const off = valueAt(snapshot.value, SETTING_PATH.disabledOverrides) ?? []
+      const toggle = (id, on) => void save([{ op: OP_SET, path: SETTING_PATH.disabledOverrides, value: on ? off.filter((each) => each !== id) : [...off, id] }])
+      const words = (...parts) => parts.filter(Boolean).join(t('overrideSeparator'))
+      const rows = overrides.map((row) => {
+        const title = words(row.tool ?? row.id, row.plugin ?? row.namespace)
+        return h('div', { key: row.id, style: STYLE.tokenLine, [DATA.override]: row.id },
+          h('div', { style: STYLE.tokenMain },
+            h('h4', { style: { ...STYLE.tokenTitle, ...STYLE.ellipsis }, title }, title),
+            h('span', { style: STYLE.effective }, words(row.mode && t(OVERRIDE_KEY.mode + row.mode), t(OVERRIDE_KEY.state + row.state)))),
+          h('span', { style: STYLE.switchGap }, h(Switch, { checked: !off.includes(row.id), label: title, title: t('enabled'), disabled: disabled || busy, onChange: (on) => toggle(row.id, on) })))
+      })
+      return section(t('overrides'), String(rows.length), { [DATA.overrides]: true },
+        problem === null ? null : h('p', { style: STYLE.error, role: 'alert' }, t(problem.key, problem.values)),
+        card(rows))
+    }
+
+    /**
      * The connector's read-only state (the state route: pair rows, the approval listener), read
      * while `active` at once and every STATE_POLL_MS while the document is visible (review UI-04).
      * A poll is skipped while one is in flight, so a slow host is not asked twice; `read()` (Retry,
@@ -1169,6 +1212,7 @@ window.__ModuleLoader__.load({
             problem === null ? null : h('p', { style: STYLE.error, role: 'alert' }, problem)),
           h(Approval, { ...controls, approval: known ? state.approval : undefined }),
           h(Limits, controls),
+          h(Overrides, { ...controls, overrides: known ? state.overrides ?? [] : [] }),
           revealed === null ? null : h(Reveal, { t, value: revealed, onClose: () => setRevealed(null) }))
       }
     }

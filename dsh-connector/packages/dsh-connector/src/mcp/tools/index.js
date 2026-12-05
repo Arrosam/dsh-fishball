@@ -47,6 +47,8 @@
  *   - `domain.presets`: `list() → Promise<PresetSummary[]>` (DSH's agent presets; [] without a
  *     roster; an unreadable roster throws `RefusalError(feature-off)`) (SESSION-PRESETS);
  * - `contributions` (optional): C-EXT's `{list, call}`; contributed tools follow the core tools;
+ * - `overrides` (optional): src/overrides' `{run}`, the plugins' wraps and replacements of the core
+ *   tools' bodies (docs/design/connector-tool-override);
  * - `now`: the injected clock (epoch ms); `logger`: `{warn}`.
  *
  * No timer, no watch tool, no attention tool (R-WATCH-03, R-EXT-13).
@@ -57,9 +59,9 @@ import { createOfferDesk } from './offers.js'
 import { createSessionAccess } from './sessions.js'
 
 /** @returns {(server: import('@modelcontextprotocol/server').McpServer, caller: import('../../../mcp-schema/index.js').Caller) => void} */
-export function createCoreTools({ pairs, mailbox, managed, manageWork, checkCurrentTurn, domain, contributions, quickAccess, now, logger }) {
+export function createCoreTools({ pairs, mailbox, managed, manageWork, checkCurrentTurn, domain, contributions, overrides, quickAccess, now, logger }) {
   const access = createSessionAccess({ managed, sessions: domain.sessions })
   const offers = createOfferDesk({ interactions: domain.interactions })
   const handlers = createHandlers({ pairs, mailbox, managed, manageWork, checkCurrentTurn, domain, quickAccess, now, logger }, access, offers)
-  return createDispatch({ handlers, contributions, pairs, now, logger })
+  return createDispatch({ handlers, contributions, overrides, pairs, now, logger })
 }

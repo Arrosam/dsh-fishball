@@ -17,7 +17,7 @@
  *    tool); HTTP: the one request gate with DSH's listener facts, the token endpoint with
  *    C-OAUTH-WEB's two grants registered, the MCP endpoint with C-TOOLS' and C-EXT's tools, the
  *    approval listener on DSH's host and the `approval.port` setting;
- * 5. the host services: dshConnectorHandover, dshConnectorTools, dshConnectorSessions, dshConnectorTokens, dshConnectorUi,
+ * 5. the host services: dshConnectorHandover, dshConnectorTools, dshConnectorToolOverrides, dshConnectorSessions, dshConnectorTokens, dshConnectorUi,
  *    and the settings page's routes.
  * Every module's close and every provided service's disposer is one entry of `closers`, run last
  * opened first, when the row unloads or a later step fails: the services and routes leave before
@@ -43,6 +43,7 @@ import {
   approvalOriginFor, createApprovalHandler, createApprovalListener, createAuthorizationCodeGrant, createCimdFetcher, createRefreshTokenGrant,
 } from '../mcp/oauth-web/index.js'
 import { createCoreTools } from '../mcp/tools/index.js'
+import { createToolOverrides } from '../overrides/index.js'
 import { openPairStore } from '../pairs/index.js'
 import { createRevocation } from '../revocation/index.js'
 import { openRouting } from '../routing/index.js'
@@ -230,13 +231,14 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
 
     // Step 4: HTTP.
     const contributions = createContributions({ mailbox, router: routing.router, sessionExists: sessionExistsIn(ctx), onToolsChanged: () => endpoint?.toolsChanged(), logger })
+    const overrides = createToolOverrides({ logger, disabled: () => settings.read().disabledOverrides })
     const domain = await createSessionDomain(ctx, { storageDomain, readLimits: limits, routing, stoppedByManager: sessions.stoppedByManager, logger })
     closers.push(() => domain.close())
     const quickAccess = createQuickAccess({ tokens, pairs })
     closers.push(tokens.onRevoked(quickAccess.revoke))
     const populate = createCoreTools({
       pairs, mailbox, managed: routing.managed, manageWork: routing.manageWork, checkCurrentTurn: routing.checkCurrentTurn,
-      domain, contributions, quickAccess, now: Date.now, logger,
+      domain, contributions, overrides, quickAccess, now: Date.now, logger,
     })
     endpoint = createMcpEndpoint({
       gate, verifier, failures, pairs, secure: facts.secure,
@@ -278,12 +280,13 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
     closers.push(() => ui.close())
     closers.push(routing.provide(ctx))
     closers.push(contributions.provide(ctx))
+    closers.push(overrides.provide(ctx))
     closers.push(domain.provide(ctx))
     closers.push(ui.provide(ctx))
     closers.push(ctx.effect(() => ctx.provide(HOSTED_SERVICE.name, hosted.service), LABEL.services))
     closers.push(...registerSettingsPage(ctx, {
       tokens,
-      state: () => settingsState({ tokens, pairs, presence, quickAccess, approval }),
+      state: () => settingsState({ tokens, pairs, presence, quickAccess, approval, overrides }),
       setQuickAccess(entryKey, url) {
         const pair = pairs.pairOf(entryKey)
         if (pair === undefined) return false
@@ -302,8 +305,9 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
  * in settings order, its pair state, bound id, name, `lastSeenAt` and whether it is connected
  * now; and the approval listener's status and port. No value or digest: neither reaches here.
  * C-WIRE-2 dropped `designated` with the designated agent (the user's answer q5, 2026-11-17).
+ * `overrides` is the plugins' tool overrides as the owner sees them (src/overrides `list`).
  */
-function settingsState({ tokens, pairs, presence, quickAccess, approval }) {
+function settingsState({ tokens, pairs, presence, quickAccess, approval, overrides }) {
   return Object.freeze({
     entries: tokens.list().map((entry) => {
       const pair = pairs.pairOf(entry.entryKey)
@@ -318,5 +322,6 @@ function settingsState({ tokens, pairs, presence, quickAccess, approval }) {
       })
     }),
     approval: Object.freeze({ status: approval.status(), port: approval.port(), defaultPort: APPROVAL_LISTENER.defaultPort }),
+    overrides: overrides.list(),
   })
 }
