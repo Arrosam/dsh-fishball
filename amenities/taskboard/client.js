@@ -703,6 +703,8 @@ window.__ModuleLoader__.load({
       } catch { return { status: 0, body: null } }
     }
 
+    // What the feed holds with no subscriber: nothing of an earlier subscription's board survives it.
+    const FEED_START = Object.freeze({ board: undefined, lost: false, closed: false, unavailable: false })
     /**
      * The one board as the page holds it: `{board, lost, closed, unavailable}`, shared by every
      * mounted tab and header entry, and held only while one is mounted.
@@ -715,7 +717,7 @@ window.__ModuleLoader__.load({
      * route is opened instead; EventSource retries by itself and a valid frame clears `lost`.
      */
     function createFeed(ctx) {
-      let state = { board: undefined, lost: false, closed: false, unavailable: false }
+      let state = FEED_START
       const listeners = new Set()
       let leave
       const set = (next) => { state = { ...state, ...next }; listeners.forEach((listener) => listener()) }
@@ -725,9 +727,9 @@ window.__ModuleLoader__.load({
         set({ board, lost: false, closed: false, unavailable: false })
         return true
       }
-      function ownSource() {
+      function ownSource(takeFrame) {
         const source = new EventSource(url(zonePath(BOARD.route.events)), { withCredentials: true })
-        source.onmessage = (event) => { try { take(JSON.parse(event.data)) } catch { set({ lost: true }) } }
+        source.onmessage = (event) => { try { takeFrame(JSON.parse(event.data)) } catch { set({ lost: true }) } }
         source.onerror = () => set({ lost: true, closed: source.readyState === EventSource.CLOSED })
         return () => source.close()
       }
@@ -735,17 +737,26 @@ window.__ModuleLoader__.load({
       const pageBoard = (frame) => (isBoard(frame?.board) && frame.managerSessionId !== undefined ? { ...frame.board, managerSessionId: frame.managerSessionId } : frame?.board)
       function open() {
         const abort = new AbortController()
+        // Only a frame of this subscription supersedes its opening read: the read is then older news. A
+        // board left from an earlier subscription never does (it may be another manager's, or the core
+        // may have gone: the read's answer, a 503 included, is what the tab shows).
+        let framed = false
+        const takeFrame = (board) => {
+          const taken = take(board)
+          framed ||= taken
+          return taken
+        }
         void request(zonePath(BOARD.route.board), undefined, abort.signal).then(({ body }) => {
-          if (abort.signal.aborted || state.board !== undefined || take(body)) return
+          if (abort.signal.aborted || framed || take(body)) return
           set({ unavailable: body?.code === BOARD.code.unavailable })
         })
         const shared = ctx.get(BOARD.pageStream.client)
         const leaveSource = typeof shared?.subscribe === 'function'
           ? shared.subscribe(BOARD.pageStream.topic, {
-            frame: (frame) => take(pageBoard(frame)),
+            frame: (frame) => takeFrame(pageBoard(frame)),
             health: (word) => set({ lost: word !== BOARD.health.live, closed: word === BOARD.health.closed }),
           })
-          : ownSource()
+          : ownSource(takeFrame)
         return () => { abort.abort(); leaveSource?.() }
       }
       return {
@@ -758,7 +769,9 @@ window.__ModuleLoader__.load({
             if (listeners.size > 0) return
             leave?.()
             leave = undefined
-            state = { ...state, closed: false }
+            // The last subscriber gone, the snapshot goes too (§4: the board is drawn only on the
+            // manager's conversation, and the next mount may be another one, or the manager may change).
+            state = FEED_START
           }
         },
       }
