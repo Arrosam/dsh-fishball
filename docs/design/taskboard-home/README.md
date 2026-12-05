@@ -7,12 +7,12 @@
 | | Home (the cockpit) | Project page (a folder) |
 |---|---|---|
 | **Question it answers** | What needs me, what runs, what is stuck, across everything? | What is in this folder? |
-| **Header** | A dark *cockpit band* (ink in the light theme, magenta-tinted in the dark one) with the Fishball mark, Procedures and Settings. There's no breadcrumb because Home is the root. | The v3 light title bar, then the sticky breadcrumb (*Home / … / Project*) with Procedures and Delete project. The Home crumb carries the Fishball mark. |
+| **Header** | The *cockpit band* with the Fishball mark, Procedures and Settings, on the page's own background and set off from the zones by one divider line (the owner, 2026-12-06, replacing the mockup's dark band: "用普通的背景色，和主区划一条线分离就好"). There's no breadcrumb because Home is the root. | The v3 light title bar, then the sticky breadcrumb (*Home / … / Project*) with Procedures and Delete project. The Home crumb carries the Fishball mark. |
 | **First thing below the header** | The **pulse**: one large numeral per open status (In progress, Blocked, Awaiting review, Watching, To do), each with its status colour on top. No bar. Pressing a numeral lists every task in that status across all Projects; pressing it again (or ×) returns to the zones. | The scope summary: *Project + subprojects*, the tally and the status counts. No bar (see Q1). |
 | **Body** | Zones in priority order:<br>1. **Needs you**, a violet box: Awaiting review and Step review (each with **Approve**), Waiting for you, and Question.<br>2. **Running**.<br>3. **Blocked**: whatever does not need the owner, such as *Needs a session*.<br>4. **Projects**, as tiles.<br>5. **Memos**. | Child folders as rows, then the folder's own tasks as full cards in status sections, as in v3. |
 | **Tasks** | Never shown as cards. Each task is a two-line row: the title (quotes it, as a card does), then its **Project path** (opens that Project) and what it waits on. Only the owner's own action sits at the end. | Full cards with chip, Drop, sessions, steps and note. |
 | **Projects** | A two-column **tile grid**. Each tile has its name, rolled-up open counts (coloured dot and number only), its child folders' names, and a violet badge counting what inside needs the owner. Completed roots hide behind *Show completed (N)*. A dashed **Global procedures** tile ends the grid. | Child folders as list rows with their tally. |
-| **Tone** | Dark band, numerals, violet attention box, tiles. | Light, list and cards, as today. |
+| **Tone** | Plain band with a divider line, numerals, violet attention box, tiles. | Light, list and cards, as today. |
 
 **Kept consistent:** the status colours, chips, session rows, Approve, the Fishball mark, Procedures and Settings in the top corner, *Show completed*, memos staying on Home only, and the Project page's sticky breadcrumb and summary unit. Both remain one scrollport in the right sidebar.
 

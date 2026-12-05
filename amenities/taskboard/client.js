@@ -108,13 +108,11 @@ window.__ModuleLoader__.load({
       http: Object.freeze({ ok: 200 }),
       screen: Object.freeze({ board: 'board', settings: 'settings', procedures: 'procedures', editor: 'editor', flow: 'flow' }),
       /**
-       * Home's cockpit band (docs/design/taskboard-home): DSH's darkest static neutral in the light theme,
-       * the accent mixed into the layer in the dark one (DSH marks it on `body`), with light ink on both.
+       * Home's cockpit (docs/design/taskboard-home): the light ink on the accent's fills (the fish mark, the
+       * needs badge) and a pressed numeral's tone share. The band itself has no tint of its own, the owner,
+       * 2026-12-06: "用普通的背景色，和主区划一条线分离就好" — it takes the pane's own background and a divider line.
        */
-      cockpit: Object.freeze({
-        band: 'var(--dsw-static-neutral-bluish-950)', darkTheme: 'body[data-ds-dark-theme]', accentShare: '20%', bandAccent: '6%',
-        ink: '#fff', muted: 'rgb(255 255 255 / 62%)', tile: 'rgb(255 255 255 / 8%)', line: 'rgb(255 255 255 / 12%)', pressed: '30%',
-      }),
+      cockpit: Object.freeze({ ink: '#fff', pressed: '30%' }),
       /** Home's zones (docs/design/taskboard-home), in their order: what needs the owner, what runs, what is stuck. */
       zone: Object.freeze({ needs: 'needs', running: 'running', blocked: 'blocked', filter: 'filter', projects: 'projects', unassigned: 'unassigned', memos: 'memos', clean: 'clean' }),
       /**
@@ -205,7 +203,7 @@ window.__ModuleLoader__.load({
         smileEye: 'M15.0 6.9 L17.0 8.9 L16.4 9.5 L15.0 8.1 L13.6 9.5 L13.0 8.9 Z',
         fill: 'currentColor',
       }),
-      cssVar: Object.freeze({ accent: '--fb-tb-accent', tone: '--fb-tb-tone', fill: '--fb-tb-fill', cockpit: '--fb-tb-cockpit' }),
+      cssVar: Object.freeze({ accent: '--fb-tb-accent', tone: '--fb-tb-tone', fill: '--fb-tb-fill' }),
       token: Object.freeze({
         secondary: '--dsw-alias-label-secondary', tertiary: '--dsw-alias-label-tertiary',
         warn: '--dsw-alias-state-warn-primary', success: '--dsw-alias-state-success-primary',
@@ -434,6 +432,8 @@ window.__ModuleLoader__.load({
     const HOOK = BOARD.hook
     const mix = (color, share, base = 'transparent') => `color-mix(in srgb,${color} ${share},${base})`
     const layer = 'var(--dsw-alias-bg-layer-1)'
+    /** The pane's own background (DSH paints the sidebar pane with it): darker than `layer` in the dark theme. */
+    const page = 'var(--dsw-alias-bg-base)'
     /** A custom property read as a CSS value: each built `var(...)` comes from here. */
     const cssVar = (name) => `var(${name})`
     const accentVar = cssVar(BOARD.cssVar.accent)
@@ -500,8 +500,10 @@ window.__ModuleLoader__.load({
       // its text wraps (no second sticky offset). It spans the pane's padding so cards pass under it.
       // The "Quoted" tip: a small label just above where the quote was asked for; it never takes a click.
       `.${S.quoteTip}{position:absolute;z-index:5;transform:translate(-50%,calc(-100% - ${BOARD.quoteTip.gapPx}px));padding:3px 8px;border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-label-primary);color:${layer};font:var(--dsw-font-xxs-strong-12);white-space:nowrap;pointer-events:none}`,
-      // A child screen's title bar (Back, directory, tools) and its band stay at the top as one opaque unit.
-      `.${S.sticky}{position:sticky;top:calc(-1*${BOARD.panePx}px);z-index:2;display:grid;gap:8px;margin:calc(-1*${BOARD.panePx}px) calc(-1*${BOARD.panePx}px) 0;padding:${BOARD.panePx}px ${BOARD.panePx}px 10px;background:${layer};border-bottom:1px solid var(--dsw-alias-border-l2)}`,
+      // A screen's title bar and its band stay at the top as one opaque unit, set off from the content by
+      // one line: a child screen's (Back, directory, tools) and Home's cockpit (which takes the pane's own
+      // background below: the owner, 2026-12-06, wants no tint of its own there).
+      `:is(.${S.sticky},.${S.cockpit}){position:sticky;top:calc(-1*${BOARD.panePx}px);z-index:2;display:grid;gap:8px;margin:calc(-1*${BOARD.panePx}px) calc(-1*${BOARD.panePx}px) 0;padding:${BOARD.panePx}px ${BOARD.panePx}px 10px;background:${layer};border-bottom:1px solid var(--dsw-alias-border-l2)}`,
       `.${S.crumbs}{flex:1;display:flex;align-items:center;gap:2px;min-width:0;font:var(--dsw-font-xs-strong-13)}`,
       `:is(.${S.crumb},.${S.current}){min-width:0;padding:2px 4px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;border-radius:var(--dsw-radius-xs)}`,
       // In a narrow bar an ancestor gives way first: the current level (the heading) keeps the rest.
@@ -640,17 +642,14 @@ window.__ModuleLoader__.load({
       `.${S.field}{display:grid;gap:4px;font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-secondary)}`,
       `.${S.grid}{display:grid;gap:8px;min-width:0}`,
       // Home: the cockpit band (sticky, as a Project's breadcrumb unit is), its pulse numerals (no bar), the zones and the Project tiles.
-      `.${S.root}{container-type:inline-size;${BOARD.cssVar.cockpit}:color-mix(in srgb,${accentVar} ${BOARD.cockpit.bandAccent},${BOARD.cockpit.band})}`,
-      `${BOARD.cockpit.darkTheme} .${S.root}{${BOARD.cssVar.cockpit}:color-mix(in srgb,${accentVar} ${BOARD.cockpit.accentShare},${layer})}`,
-      `.${S.cockpit}{position:sticky;top:calc(-1*${BOARD.panePx}px);z-index:2;display:grid;gap:12px;margin:calc(-1*${BOARD.panePx}px) calc(-1*${BOARD.panePx}px) 0;padding:${BOARD.panePx}px ${BOARD.panePx}px 14px;background:${cssVar(BOARD.cssVar.cockpit)};color:${BOARD.cockpit.ink}}`,
+      `.${S.root}{container-type:inline-size}`,
+      `.${S.cockpit}{gap:12px;padding-bottom:14px;background:${page}}`,
       `.${S.cockpit} .${S.heading}{font:var(--dsw-font-s-strong-14);font-size:${BOARD.homePx.title}px}`,
       `.${S.cockpit} .${S.headingIcon}{background:${accentVar};color:${BOARD.cockpit.ink}}`,
-      `.${S.cockpit} .${S.corner} button{color:${BOARD.cockpit.muted}}`,
-      `.${S.cockpit} .${S.corner} button:hover,.${S.cockpit} .${S.corner} button:focus-visible{color:${BOARD.cockpit.ink}}`,
       `.${S.pulse}{display:grid;grid-template-columns:repeat(${BOARD.open.length},minmax(0,1fr));gap:6px}`,
-      `.${S.pulseTile}{display:grid;align-content:start;justify-items:start;gap:2px;min-width:0;padding:8px 8px 7px;text-align:start;border-radius:var(--dsw-radius-sm);border:1px solid ${BOARD.cockpit.line};border-top:3px solid ${toneVar};background:${BOARD.cockpit.tile};color:inherit;font:inherit;cursor:pointer}`,
+      `.${S.pulseTile}{display:grid;align-content:start;justify-items:start;gap:2px;min-width:0;padding:8px 8px 7px;text-align:start;border-radius:var(--dsw-radius-sm);border:1px solid var(--dsw-alias-border-l2);border-top:3px solid ${toneVar};background:none;color:inherit;font:inherit;cursor:pointer}`,
       `.${S.pulseTile} strong{font:var(--dsw-font-s-strong-14);font-size:${BOARD.homePx.numeral}px;line-height:${BOARD.homePx.numeralLine}px;font-variant-numeric:tabular-nums}`,
-      `.${S.pulseTile} span{font:var(--dsw-font-xxs-12);color:${BOARD.cockpit.muted};overflow-wrap:anywhere}`,
+      `.${S.pulseTile} span{font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}`,
       `.${S.pulseTile}[aria-pressed="true"]{background:${mix(toneVar, BOARD.cockpit.pressed)};border-color:${toneVar}}`,
       `.${S.pulseTile}[aria-disabled="true"]{opacity:.4;cursor:default}`,
       `.${S.zone}{display:grid;gap:6px;min-width:0}`,
