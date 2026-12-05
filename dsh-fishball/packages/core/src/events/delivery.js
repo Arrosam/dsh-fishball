@@ -201,11 +201,18 @@ export function createDelivery({ ledger, fishball, logger, delay = realDelay, li
    * The end of one message of core's, observed live (never by reading the log, decision 4.A): the
    * same outcome for every record it carries. `reasonOf(key)` gives each record's ledger reason.
    */
-  function settle(messageId, state, reasonOf) {
-    const keys = (keysOf(messageId) ?? []).filter(isTracked)
+  /** Forget a message of core's that reached its outcome; returns the batch it was handed as, if any. */
+  function release(messageId) {
+    const batch = handed.get(messageId)
     handed.delete(messageId)
     copies.delete(messageId)
     handover.forget(messageId)
+    return batch
+  }
+
+  function settle(messageId, state, reasonOf) {
+    const keys = (keysOf(messageId) ?? []).filter(isTracked)
+    release(messageId)
     for (const key of keys) {
       const reason = reasonOf(key)
       untrack(key)
@@ -219,10 +226,7 @@ export function createDelivery({ ledger, fishball, logger, delay = realDelay, li
    * nothing more: its records were queued by recovery.
    */
   function redeliver(messageId) {
-    const batch = handed.get(messageId)
-    handed.delete(messageId)
-    copies.delete(messageId)
-    handover.forget(messageId)
+    const batch = release(messageId)
     if (batch !== undefined) {
       const keys = batch.keys.filter(isTracked)
       // MULTI-1: `retire` leaves a handed batch to its own outcome, and this is that outcome. A

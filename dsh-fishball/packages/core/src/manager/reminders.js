@@ -213,24 +213,24 @@ const TEXT = Object.freeze({
  * The schedule tool's selector parameters, shared by create and update. DSH's generated catalog
  * states the same order and wording; one definition here keeps two tools from drifting apart.
  */
+const LOCAL_TIME = Object.freeze({
+  time: Object.freeze({ ...STRING, required: true, description: TEXT.time }),
+  time_zone: Object.freeze({ ...STRING, required: true, description: TEXT.zone }),
+})
 const SELECTOR_PARAMETERS = Object.freeze({
   every_seconds: Object.freeze({ ...NUMBER, description: TEXT.everySeconds }),
   daily: Object.freeze({
     type: 'object',
     additionalProperties: false,
     description: TEXT.daily,
-    properties: Object.freeze({
-      time: Object.freeze({ ...STRING, required: true, description: TEXT.time }),
-      time_zone: Object.freeze({ ...STRING, required: true, description: TEXT.zone }),
-    }),
+    properties: LOCAL_TIME,
   }),
   weekly: Object.freeze({
     type: 'object',
     additionalProperties: false,
     description: TEXT.weekly,
     properties: Object.freeze({
-      time: Object.freeze({ ...STRING, required: true, description: TEXT.time }),
-      time_zone: Object.freeze({ ...STRING, required: true, description: TEXT.zone }),
+      ...LOCAL_TIME,
       weekdays: Object.freeze({ type: 'array', required: true, description: TEXT.weekdays, items: Object.freeze({ type: 'integer' }) }),
     }),
   }),
