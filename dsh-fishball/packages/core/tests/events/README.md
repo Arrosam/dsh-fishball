@@ -15,6 +15,7 @@ presenter retry and give-up, recovery after a crash, MULTI-1's per-target tuples
 | [batch.mjs](<batch.mjs>) | WAKE-EVT-* (the wake batching design of 2026-11-21) |
 | [r3-redeliver.mjs](<r3-redeliver.mjs>) | R3-CORE-EVT-REDELIVER-ST-01 (teardown redelivery drops retired epochs; unit level) |
 | [r3-silent-backlog.mjs](<r3-silent-backlog.mjs>) | R3-CORE-EVT-SILENT-BVA-01 (150 000 silent events ride along; unit level) |
+| [r3-ledger-retention.mjs](<r3-ledger-retention.mjs>) | R3-CORE-LEDGER-RETENTION-ST-01 (prune reads the table only once a record may have expired; unit level) |
 
 ## How it is observed
 

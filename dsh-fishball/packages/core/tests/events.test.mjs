@@ -4,8 +4,10 @@
 import { registerInterceptCases } from './events/cases.mjs'
 import { registerR3RedeliverCases } from './events/r3-redeliver.mjs'
 import { registerR3SilentBacklogCases } from './events/r3-silent-backlog.mjs'
+import { registerR3LedgerRetentionCases } from './events/r3-ledger-retention.mjs'
 
 registerInterceptCases()
 // R3-CORE regression rows (unit level, events/unit-fakes.mjs).
 registerR3RedeliverCases()
 registerR3SilentBacklogCases()
+registerR3LedgerRetentionCases()
