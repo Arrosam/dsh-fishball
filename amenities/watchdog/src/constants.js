@@ -133,6 +133,12 @@ export const JUDGE = Object.freeze({
   patrolRules: 'Patrol check: judge only whether the session is still working towards its purpose. Answer {"verdict":"ok","reason":"..."} or {"verdict":"drifted","reason":"..."}.',
 })
 
+/** Why a judgement acts on nothing (lease.js): its brief's policy or manager changed during the wait. */
+export const LEASE = Object.freeze({
+  revoked: 'the brief changed or Watchdog closed during the judgement',
+  stale: 'the brief no longer speaks for the session\'s manager',
+})
+
 export const LOG = Object.freeze({
   format: '%s: %s (%s)',
   modelUnset: 'no model is configured; Watchdog is disabled',

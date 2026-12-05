@@ -29,7 +29,8 @@
  * @param deps.timers - `{setTimeout, clearTimeout}`; @param deps.now - epoch ms; @param deps.logger - `{warn}`
  * @param deps.defer - runs a function after the current request is answered (setImmediate)
  */
-import { CODE, DRIFT_EVENT, DURING, JUDGE, JUDGE_FAILURE, LOG, TEXT, TOOL, VERDICT, WATCHDOG } from './constants.js'
+import { CODE, DRIFT_EVENT, LEASE, DURING, JUDGE, JUDGE_FAILURE, LOG, TEXT, TOOL, VERDICT, WATCHDOG } from './constants.js'
+import { SupervisionLeases } from './lease.js'
 import { isJudgeFailure, judgeFailure } from './verdict.js'
 
 const MS_PER_SECOND = 1000
@@ -59,15 +60,7 @@ export function createWatchdog({ store, services, judge, config, timers = global
   /** sessionId → patrol timer. */
   const patrols = new Map()
   let closed = false
-
-  // ------------------------------------------------------------------ supervision
-  /** The brief Watchdog acts on for a root session now: unpaused and still from its manager. */
-  function activeBrief(sessionId) {
-    const brief = store.get(sessionId)
-    if (brief === undefined || brief.paused) return undefined
-    const manager = services()?.sessions.managerOf(sessionId)
-    return manager === brief.principalKey ? brief : undefined
-  }
+  const leases = new SupervisionLeases(store, services)
 
   /**
    * The supervised session's messages since the watermark, as one prompt section, and the new
@@ -83,22 +76,27 @@ export function createWatchdog({ store, services, judge, config, timers = global
     return { count: fresh.length, watermark, section: JUDGE.messages(text) + (cut ? '\n' + JUDGE.truncated : '') }
   }
 
-  // A returned answer advances the watermark even if its verdict is unreadable.
-  const saveWatermark = (sessionId, { watermark }) => store.update(sessionId, { watermark })
+  // A returned answer advances the watermark even if its verdict is unreadable; only a current lease commits.
+  const saveWatermark = (lease, { watermark }) => {
+    lease.assertCurrent()
+    return store.advanceWatermark(lease.sessionId, watermark)
+  }
 
   /**
    * One judgement under `checkTimeoutSeconds`, joined with the caller's signal. Rejects with the
    * caller's abort when the call ended, else with a JUDGE_FAILURE (timeout; the judge's own failure
    * code; `failed` for anything else).
    */
-  async function judged(brief, rules, section, extra, signal) {
+  async function judged(lease, rules, section, extra, signal) {
+    const { brief } = lease
     const timeout = AbortSignal.timeout(config.checkTimeoutSeconds * MS_PER_SECOND)
-    const joined = signal === undefined ? timeout : AbortSignal.any([signal, timeout])
+    const joined = AbortSignal.any([lease.signal, timeout, ...(signal === undefined ? [] : [signal])])
     const prompt = [JUDGE.intro, JUDGE.purpose(brief.purpose), JUDGE.scope(brief.scope), section, ...(extra === undefined ? [] : [extra]), rules].join('\n\n')
     try {
       return await judge.judge(brief, prompt, joined)
     } catch (error) {
       if (signal?.aborted) throw signal.reason
+      lease.assertCurrent()
       if (timeout.aborted) throw judgeFailure(JUDGE_FAILURE.timeout, error)
       throw isJudgeFailure(error) ? error : judgeFailure(JUDGE_FAILURE.failed, error)
     }
@@ -108,7 +106,9 @@ export function createWatchdog({ store, services, judge, config, timers = global
    * Drift: stop the turn and tell the manager. Each step is logged on failure; neither undoes the
    * other. The stop's reason is the drift text, so the manager's turn-finished names Watchdog.
    */
-  async function drifted(brief, during, reason) {
+  async function drifted(lease, during, reason) {
+    if (!lease.current) return
+    const { brief } = lease
     const { sessions, emit } = services() ?? {}
     const text = TEXT.drift(during, reason)
     try { await sessions?.stop({ sessionId: brief.sessionId, reason: text }) } catch (error) { warn(LOG.stopFailed, error) }
@@ -126,22 +126,25 @@ export function createWatchdog({ store, services, judge, config, timers = global
    * own abort rejects as that abort).
    */
   async function decide(request, { signal } = {}) {
-    const brief = activeBrief(request.sessionId)
-    if (brief === undefined) return PASS
+    const lease = leases.acquire(request.sessionId)
+    if (lease === undefined) return PASS
     try {
-      const fresh = await newMessages(brief)
-      const answer = await judged(brief, JUDGE.permissionRules, fresh.section, JUDGE.permission(request.descriptor), signal)
-      await saveWatermark(brief.sessionId, fresh)
+      const fresh = await newMessages(lease.brief)
+      const answer = await judged(lease, JUDGE.permissionRules, fresh.section, JUDGE.permission(request.descriptor), signal)
+      await saveWatermark(lease, fresh)
       const { verdict, reason } = readable(answer, PERMISSION_VERDICTS)
+      lease.assertCurrent()
       if (verdict === VERDICT.drifted) {
         // Stopped only once this request is answered: Stop aborts the request's own signal, and an
         // aborted request is "cancelled" (no settlement, no reason for the agent), not this reject.
-        defer(() => { void drifted(brief, DURING.permission, reason) })
+        defer(() => { void drifted(lease, DURING.permission, reason) })
         return Object.freeze({ verdict: VERDICT.reject, reason })
       }
       return verdict === VERDICT.pass && reason === '' ? PASS : Object.freeze({ verdict, reason })
     } catch (error) {
       if (signal?.aborted) throw signal.reason
+      // A judgement whose brief changed during the wait acts on nothing: the request is not Watchdog's.
+      if (!lease.current) return PASS
       const failure = isJudgeFailure(error) ? error : judgeFailure(JUDGE_FAILURE.failed, error)
       warn(LOG.judgeFailed, failure)
       throw failure
@@ -166,17 +169,17 @@ export function createWatchdog({ store, services, judge, config, timers = global
     const stored = store.get(sessionId)
     if (closed || stored === undefined || stored.paused) return
     try {
-      const brief = activeBrief(sessionId)
-      if (brief === undefined) return
-      const fresh = await newMessages(brief)
+      const lease = leases.acquire(sessionId)
+      if (lease === undefined) return
+      const fresh = await newMessages(lease.brief)
       // Nothing new happened: nothing to judge, no tokens spent.
       if (fresh.count === 0) return
-      const answer = await judged(brief, JUDGE.patrolRules, fresh.section, undefined, undefined)
-      await saveWatermark(sessionId, fresh)
+      const answer = await judged(lease, JUDGE.patrolRules, fresh.section, undefined, undefined)
+      await saveWatermark(lease, fresh)
       const { verdict, reason } = readable(answer, PATROL_VERDICTS)
-      if (verdict === VERDICT.drifted) await drifted(brief, DURING.patrol, reason)
+      if (verdict === VERDICT.drifted) await drifted(lease, DURING.patrol, reason)
     } catch (error) {
-      warn(LOG.patrolFailed, error)
+      if (error?.message !== LEASE.stale) warn(LOG.patrolFailed, error)
     } finally {
       const after = store.get(sessionId)
       if (!closed && after !== undefined && !after.paused && !patrols.has(sessionId)) arm(sessionId)
@@ -214,6 +217,7 @@ export function createWatchdog({ store, services, judge, config, timers = global
       sessionId: managed.sessionId, principalKey, purpose: trimmed(purpose), scope: trimmed(scope), paused: false,
       watermark: -1, sideSessionId: null, briefedAt: now(),
     }
+    leases.revoke(managed.sessionId)
     await store.put(record)
     arm(managed.sessionId)
     return ok(view(record))
@@ -224,6 +228,7 @@ export function createWatchdog({ store, services, judge, config, timers = global
     if (own.refusal !== undefined) return own.refusal
     if (purpose === undefined && scope === undefined) return refused(CODE.nothingToRefine)
     if (purpose !== undefined && trimmed(purpose) === '') return refused(CODE.emptyPurpose)
+    leases.revoke(own.brief.sessionId)
     const change = { ...(purpose === undefined ? {} : { purpose: trimmed(purpose) }), ...(scope === undefined ? {} : { scope: trimmed(scope) }) }
     return ok(view(await store.update(own.brief.sessionId, change)))
   }
@@ -232,6 +237,7 @@ export function createWatchdog({ store, services, judge, config, timers = global
   async function pause({ sessionId }, principalKey) {
     const own = ownBrief(sessionId, principalKey)
     if (own.refusal !== undefined) return own.refusal
+    leases.revoke(own.brief.sessionId)
     await services().sessions.stop({ sessionId: own.brief.sessionId, reason: TEXT.paused })
     disarm(own.brief.sessionId)
     return ok(view(await store.update(own.brief.sessionId, { paused: true })))
@@ -271,7 +277,7 @@ export function createWatchdog({ store, services, judge, config, timers = global
   return Object.freeze({
     /** Arms a patrol for every unpaused stored brief (a restart keeps supervising). */
     start() { for (const stored of store.list()) if (!stored.paused) arm(stored.sessionId) },
-    delegate: Object.freeze({ name: WATCHDOG.delegate, claims: (sessionId) => activeBrief(sessionId) !== undefined, decide }),
+    delegate: Object.freeze({ name: WATCHDOG.delegate, claims: (sessionId) => leases.active(sessionId) !== undefined, decide }),
     /** `(toolName, args, principalKey) → ContributedResult` */
     call: (toolName, args, principalKey) => handlers[toolName](args ?? {}, principalKey),
     /** For the cases: fire a patrol now. */
@@ -279,6 +285,7 @@ export function createWatchdog({ store, services, judge, config, timers = global
     close() {
       closed = true
       for (const sessionId of [...patrols.keys()]) disarm(sessionId)
+      leases.close()
     },
   })
 }
