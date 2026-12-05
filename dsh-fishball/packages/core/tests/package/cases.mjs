@@ -7,11 +7,10 @@
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { importDsh } from 'fishball-test-helpers/dsh'
+import { TempDirsHelper } from 'fishball-test-helpers/temp-dirs'
 import { CORE_FILES, coreImports, coreManifest, corePatchRows, insertedRows } from '../support/core-static.mjs'
 import { CORE, INSPECT } from './constants.mjs'
 
@@ -25,18 +24,13 @@ const isModuleOf = (name, pkg) => typeof name === 'string' && (name === pkg || n
 /** DSH's own inspection of a local path (the Plugins page's add), in a throwaway profile; nothing is fetched. */
 async function dshInspect(dir) {
   const { PluginManager } = await importDsh('dsh-plugin-manager')
-  const tmp = fs.realpathSync(os.tmpdir())
-  const scratch = await mkdtemp(path.join(tmp, INSPECT.tempPrefix))
-  try {
+  return new TempDirsHelper().within(INSPECT.tempPrefix, (scratch) => {
     fs.writeFileSync(path.join(scratch, INSPECT.manifest), JSON.stringify({ name: INSPECT.profileName, dependencies: {} }))
     fs.writeFileSync(path.join(scratch, INSPECT.anchor), JSON.stringify({ dependencies: {} }))
     // Only the fields inspect() reads for a local path; registries are answered empty, so nothing is fetched.
     const self = { profile: { dir: scratch, installAnchor: path.join(scratch, INSPECT.anchor) }, registries: async () => ({ registry: null, fallbackRegistries: [], resolved: null }) }
-    return await PluginManager.prototype.inspect.call(self, dir)
-  } finally {
-    // Guard the one recursive delete: the mkdtemp folder this call made.
-    if (path.dirname(scratch) === tmp && path.basename(scratch).startsWith(INSPECT.tempPrefix)) await rm(scratch, { recursive: true, force: true })
-  }
+    return PluginManager.prototype.inspect.call(self, dir)
+  })
 }
 
 export function registerPackageCases() {
