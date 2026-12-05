@@ -8,9 +8,10 @@
  * Two screens share one frame (`Screen`): the board and the settings (auto-update model,
  * paused-by-Stop). The board is read-only (the user, 2026-11-30): no task detail, no edit mode; tasks
  * and statuses are Fishball's, through its tools. Tasks live in nested Projects (the approved design,
- * docs/design/taskboard-v3): Home lists the root Projects, a Project its child folders and the tasks
- * directly in it, under one sticky unit of breadcrumb and summary (one stacked bar of the scope's open
- * tasks per status). Navigation is local, by Project ID. A task's card quotes it into Fishball's composer through DSH's own
+ * docs/design/taskboard-v3). Home is a cockpit (docs/design/taskboard-home): a sticky band with one
+ * numeral per open status, then what needs the owner, what runs and what is stuck across Projects, and
+ * the root Projects as tiles. A Project lists its child folders and the tasks directly in it, under one
+ * sticky unit of breadcrumb and summary counts. No bar anywhere (the owner, 2026-12-05). Navigation is local, by Project ID. A task's card quotes it into Fishball's composer through DSH's own
  * quote action (`inputActions.insertQuote`, the one DSH's "Quote" selection pill calls), so the owner
  * tells Fishball what to do in chat. The owner's only writes are Drop (an open task), Approve (one
  * awaiting review, docs/proposals/taskboard-approve/: one click, done), Reopen (a done or dropped
@@ -105,9 +106,16 @@ window.__ModuleLoader__.load({
         ink: '#fff', muted: 'rgb(255 255 255 / 62%)', tile: 'rgb(255 255 255 / 8%)', line: 'rgb(255 255 255 / 12%)', pressed: '30%',
       }),
       /** Home's zones (docs/design/taskboard-home), in their order: what needs the owner, what runs, what is stuck. */
-      zone: Object.freeze({ needs: 'needs', running: 'running', blocked: 'blocked', filter: 'filter', projects: 'projects' }),
-      /** A Project tile's and a pulse numeral's least width (px): the grids wrap to fewer columns below it. */
-      tilePx: 150, pulsePx: 62,
+      zone: Object.freeze({ needs: 'needs', running: 'running', blocked: 'blocked', filter: 'filter', projects: 'projects', unassigned: 'unassigned', memos: 'memos', clean: 'clean' }),
+      /**
+       * Home's grids (the design's Q7): tiles in two columns and one numeral per open status, then one
+       * column and three per row in a board narrower than `px` (a container query on the board's root).
+       */
+      grid: Object.freeze({ tiles: 2, narrowPx: 380, narrowPulse: 3 }),
+      /** Home's type and badge sizes (CSS px): the cockpit title, a numeral and its line, a zone count and a needs badge. */
+      homePx: Object.freeze({ title: 16, numeral: 22, numeralLine: 26, zoneCount: 18, needBadge: 20 }),
+      /** How much of a Home row the state may take before it ellipsizes. */
+      rowStateShare: '60%',
       /**
        * Procedures (docs/design/taskboard-procedure), restated from the host: step states, the
        * library's actions and bounds (the editor disables what the host would refuse), and the text of
@@ -187,7 +195,7 @@ window.__ModuleLoader__.load({
         smileEye: 'M15.0 6.9 L17.0 8.9 L16.4 9.5 L15.0 8.1 L13.6 9.5 L13.0 8.9 Z',
         fill: 'currentColor',
       }),
-      cssVar: Object.freeze({ accent: '--fb-tb-accent', tone: '--fb-tb-tone', fill: '--fb-tb-fill' }),
+      cssVar: Object.freeze({ accent: '--fb-tb-accent', tone: '--fb-tb-tone', fill: '--fb-tb-fill', cockpit: '--fb-tb-cockpit' }),
       token: Object.freeze({
         secondary: '--dsw-alias-label-secondary', tertiary: '--dsw-alias-label-tertiary',
         warn: '--dsw-alias-state-warn-primary', success: '--dsw-alias-state-success-primary',
@@ -424,7 +432,7 @@ window.__ModuleLoader__.load({
     const reviewVar = cssVar(BOARD.token.review)
     const secondaryVar = cssVar(BOARD.token.secondary)
     const successVar = cssVar(BOARD.token.success)
-    /** Each status's colour, for its chip's dot and tint, its summary segment and a condensed row's mark. */
+    /** Each status's colour, for its chip's dot and tint, its counts and numerals and a condensed row's mark. */
     const TONE = Object.freeze({
       todo: secondaryVar, in_progress: accentVar, blocked: warnVar, awaiting_review: reviewVar,
       watching: cssVar(BOARD.token.watching), done: successVar, dropped: cssVar(BOARD.token.tertiary),
@@ -464,13 +472,13 @@ window.__ModuleLoader__.load({
       `.${S.heading}:focus{outline:none}`,
       `.${S.subheading}{font:var(--dsw-font-xs-strong-13)}`,
       `.${S.section}{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:${layer};min-width:0}`,
-      // The summary: the scope and its total, one stacked bar of its open tasks (the user, 2026-11-30) and a legend.
+      // A Project's summary: the scope, its total and its open counts (no bar).
       `.${S.summary}{display:flex;flex-direction:column;gap:6px;padding:8px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:${mix(accentVar, BOARD.mix.summary, layer)}}`,
       `.${S.counts}{display:flex;flex-wrap:wrap;gap:2px 10px;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}`,
       `.${S.count}{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer}`,
       `.${S.count}::before{content:"";width:6px;height:6px;border-radius:50%;background:${toneVar}}`,
       `.${S.count} strong{font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-primary)}`,
-      `span.${S.count}{cursor:default}`,
+      `.${S.summary} span.${S.count}{cursor:default}`,
       `.${S.scope},.${S.sectionBar}{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}`,
       `.${S.scope} strong,.${S.sectionBar} h3{font:var(--dsw-font-xs-strong-13)}`,
       `:is(.${S.scope} small,.${S.tally},.${S.reveal}){font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary)}`,
@@ -615,24 +623,28 @@ window.__ModuleLoader__.load({
       `.${S.field}{display:grid;gap:4px;font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-secondary)}`,
       `.${S.grid}{display:grid;gap:8px;min-width:0}`,
       // Home: the cockpit band (sticky, as a Project's breadcrumb unit is), its pulse numerals (no bar), the zones and the Project tiles.
-      `.${S.root}{--fb-tb-cockpit:color-mix(in srgb,${accentVar} ${BOARD.cockpit.bandAccent},${BOARD.cockpit.band})}`,
-      `${BOARD.cockpit.darkTheme} .${S.root}{--fb-tb-cockpit:color-mix(in srgb,${accentVar} ${BOARD.cockpit.accentShare},${layer})}`,
-      `.${S.cockpit}{position:sticky;top:calc(-1*${BOARD.panePx}px);z-index:2;display:grid;gap:12px;margin:calc(-1*${BOARD.panePx}px) calc(-1*${BOARD.panePx}px) 0;padding:${BOARD.panePx}px ${BOARD.panePx}px 14px;background:var(--fb-tb-cockpit);color:${BOARD.cockpit.ink}}`,
-      `.${S.cockpit} .${S.heading}{font:var(--dsw-font-s-strong-14);font-size:16px}`,
+      `.${S.root}{container-type:inline-size;${BOARD.cssVar.cockpit}:color-mix(in srgb,${accentVar} ${BOARD.cockpit.bandAccent},${BOARD.cockpit.band})}`,
+      `${BOARD.cockpit.darkTheme} .${S.root}{${BOARD.cssVar.cockpit}:color-mix(in srgb,${accentVar} ${BOARD.cockpit.accentShare},${layer})}`,
+      `.${S.cockpit}{position:sticky;top:calc(-1*${BOARD.panePx}px);z-index:2;display:grid;gap:12px;margin:calc(-1*${BOARD.panePx}px) calc(-1*${BOARD.panePx}px) 0;padding:${BOARD.panePx}px ${BOARD.panePx}px 14px;background:${cssVar(BOARD.cssVar.cockpit)};color:${BOARD.cockpit.ink}}`,
+      `.${S.cockpit} .${S.heading}{font:var(--dsw-font-s-strong-14);font-size:${BOARD.homePx.title}px}`,
       `.${S.cockpit} .${S.headingIcon}{background:${accentVar};color:${BOARD.cockpit.ink}}`,
       `.${S.cockpit} .${S.corner} button{color:${BOARD.cockpit.muted}}`,
       `.${S.cockpit} .${S.corner} button:hover,.${S.cockpit} .${S.corner} button:focus-visible{color:${BOARD.cockpit.ink}}`,
-      `.${S.pulse}{display:grid;grid-template-columns:repeat(auto-fit,minmax(${BOARD.pulsePx}px,1fr));gap:6px}`,
-      `.${S.pulseTile}{display:grid;align-content:start;justify-items:start;gap:2px;padding:8px 8px 7px;text-align:start;border-radius:var(--dsw-radius-sm);border:1px solid ${BOARD.cockpit.line};border-top:3px solid ${toneVar};background:${BOARD.cockpit.tile};color:inherit;font:inherit;cursor:pointer}`,
-      `.${S.pulseTile} strong{font:var(--dsw-font-s-strong-14);font-size:22px;line-height:26px;font-variant-numeric:tabular-nums}`,
+      `.${S.pulse}{display:grid;grid-template-columns:repeat(${BOARD.open.length},minmax(0,1fr));gap:6px}`,
+      `.${S.pulseTile}{display:grid;align-content:start;justify-items:start;gap:2px;min-width:0;padding:8px 8px 7px;text-align:start;border-radius:var(--dsw-radius-sm);border:1px solid ${BOARD.cockpit.line};border-top:3px solid ${toneVar};background:${BOARD.cockpit.tile};color:inherit;font:inherit;cursor:pointer}`,
+      `.${S.pulseTile} strong{font:var(--dsw-font-s-strong-14);font-size:${BOARD.homePx.numeral}px;line-height:${BOARD.homePx.numeralLine}px;font-variant-numeric:tabular-nums}`,
       `.${S.pulseTile} span{font:var(--dsw-font-xxs-12);color:${BOARD.cockpit.muted};overflow-wrap:anywhere}`,
       `.${S.pulseTile}[aria-pressed="true"]{background:${mix(toneVar, BOARD.cockpit.pressed)};border-color:${toneVar}}`,
-      `.${S.pulseTile}:disabled{opacity:.4;cursor:default}`,
+      `.${S.pulseTile}[aria-disabled="true"]{opacity:.4;cursor:default}`,
       `.${S.zone}{display:grid;gap:6px;min-width:0}`,
-      `.${S.zoneHead}{display:flex;align-items:center;gap:6px;margin:0;font:var(--dsw-font-xs-strong-13)}`,
-      `.${S.zoneHead}>:last-child:not(:nth-child(2)){margin-inline-start:auto}`,
-      `.${S.zoneCount}{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;box-sizing:border-box;border-radius:9px;background:var(--dsw-alias-interactive-bg-hover);font:var(--dsw-font-xxs-strong-12)}`,
-      `.${S.zone}[${HOOK.zone}="${BOARD.zone.needs}"]{padding:10px;border-radius:var(--dsw-radius-md);border:1px solid ${mix(reviewVar, BOARD.mix.reviewBorder)};background:${mix(reviewVar, BOARD.mix.error, layer)}}`,
+      `.${S.zoneHead}{display:flex;align-items:center;gap:6px;min-width:0}`,
+      `.${S.zoneHead} h3{margin:0;font:var(--dsw-font-xs-strong-13)}`,
+      // The heading's tools (Show completed, the filter's ×) sit at its far end.
+      `.${S.zoneHead}>:not(h3):not(.${S.zoneCount}){margin-inline-start:auto}`,
+      `:is(.${S.zoneCount},.${S.needBadge}){display:inline-grid;place-items:center;box-sizing:border-box;font:var(--dsw-font-xxs-strong-12)}`,
+      `.${S.zoneCount}{min-width:${BOARD.homePx.zoneCount}px;height:${BOARD.homePx.zoneCount}px;padding:0 5px;border-radius:${BOARD.homePx.zoneCount / 2}px;background:var(--dsw-alias-interactive-bg-hover)}`,
+      `.${S.needBadge}{min-width:${BOARD.homePx.needBadge}px;height:${BOARD.homePx.needBadge}px;padding:0 6px;border-radius:${BOARD.homePx.needBadge / 2}px;background:${reviewVar};color:${BOARD.cockpit.ink}}`,
+      `.${S.zone}[${HOOK.zone}="${BOARD.zone.needs}"]{padding:10px;border-radius:var(--dsw-radius-md);border:1px solid ${mix(reviewVar, BOARD.mix.reviewBorder)};background:${mix(reviewVar, BOARD.mix.reviewFill, layer)}}`,
       `.${S.zone}[${HOOK.zone}="${BOARD.zone.needs}"] .${S.zoneCount}{background:${reviewVar};color:${BOARD.cockpit.ink}}`,
       `.${S.homeList}{display:grid;gap:4px;margin:0;padding:0;list-style:none}`,
       `.${S.homeRow}{display:flex;align-items:center;gap:8px;min-width:0;padding:6px 8px;border-radius:var(--dsw-radius-sm);border:1px solid var(--dsw-alias-border-l2);background:${layer}}`,
@@ -643,8 +655,8 @@ window.__ModuleLoader__.load({
       `.${S.rowMeta}{display:flex;align-items:center;gap:6px;min-width:0;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}`,
       `.${S.rowMeta}>*+*::before{content:"·";margin-inline-end:6px;color:var(--dsw-alias-label-tertiary)}`,
       `.${S.rowPath}{display:inline-flex;align-items:center;gap:4px;flex:0 1 auto;min-width:0;font:inherit;color:inherit}`,
-      `.${S.rowState}{flex:none;max-width:60%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--dsw-alias-label-primary)}`,
-      `.${S.tiles}{display:grid;grid-template-columns:repeat(auto-fill,minmax(${BOARD.tilePx}px,1fr));gap:8px;margin:0;padding:0;list-style:none}`,
+      `.${S.rowState}{flex:none;max-width:${BOARD.rowStateShare};overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--dsw-alias-label-primary)}`,
+      `.${S.tiles}{display:grid;grid-template-columns:repeat(${BOARD.grid.tiles},minmax(0,1fr));gap:8px;margin:0;padding:0;list-style:none}`,
       `.${S.tile}{width:100%;height:100%;box-sizing:border-box;display:grid;align-content:start;gap:6px;padding:10px;text-align:start;border-radius:var(--dsw-radius-md);border:1px solid var(--dsw-alias-border-l2);background:${layer};color:inherit;font:inherit;cursor:pointer}`,
       `.${S.tile}:hover{border-color:${mix(accentVar, BOARD.mix.glowBorder, 'var(--dsw-alias-border-l2)')}}`,
       `.${S.tile}[${HOOK.completed}]{opacity:.6}`,
@@ -653,7 +665,7 @@ window.__ModuleLoader__.load({
       `.${S.tileHead} strong{flex:1;min-width:0;font:var(--dsw-font-xs-strong-13);overflow-wrap:anywhere}`,
       `.${S.tileCounts}{display:flex;flex-wrap:wrap;gap:2px 8px}`,
       `.${S.tileSub}{font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}`,
-      `.${S.needBadge}{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 6px;box-sizing:border-box;border-radius:10px;background:${reviewVar};color:${BOARD.cockpit.ink};font:var(--dsw-font-xxs-strong-12)}`,
+      `@container (max-width:${BOARD.grid.narrowPx}px){.${S.tiles}{grid-template-columns:1fr}.${S.pulse}{grid-template-columns:repeat(${BOARD.grid.narrowPulse},minmax(0,1fr))}}`,
     ].join('')
     const url = (path) => new URL(path, document.baseURI)
     /** The browser's IANA zone, sent on each read so the board's day is the owner's (§6). */
@@ -814,6 +826,8 @@ window.__ModuleLoader__.load({
     const totalOf = (counts) => statuses.reduce((sum, status) => sum + (counts?.[status] ?? 0), 0)
     /** A folder whose whole subtree has tasks and all of them are closed (hidden at Home until requested). */
     const isCompleted = (project) => totalOf(project.subtree) > 0 && openOf(project.subtree) === 0
+    /** The open statuses with a count in `counts`, in BOARD.open's order. */
+    const openStatusesOf = (counts) => BOARD.open.filter((status) => counts?.[status] > 0)
     /**
      * The view's reading of the board's Projects (the host's preorder with subtree counts): each by ID,
      * its children, and its path from Home, walked by parent ID (iteratively: no depth limit).
@@ -838,6 +852,10 @@ window.__ModuleLoader__.load({
     /** Class names joined, the empty ones left out. */
     const classes = (...names) => names.filter(Boolean).join(BOARD.classSeparator)
     const joinText = (...parts) => parts.filter(Boolean).join(BOARD.textSeparator)
+    /** A label and its number as one phrase ("Needs you · 2"). */
+    const countLabel = (label, n) => joinText(label, String(n))
+    /** A control that opens a Project: its hook and the jump by ID (a folder row, a tile). */
+    const projectTarget = (view, project) => ({ [HOOK.project]: project.id, onClick: () => view.navigate(project.id) })
     const button = (label, onClick, props) => h(Button, { ...BOARD.button, onClick, ...props }, label)
     const iconButton = (label, Icon, onClick, extra) => h(Tooltip, { ...BOARD.tooltip, label }, h(Button, { ...BOARD.button, 'aria-label': label, onClick, ...extra }, h(Icon, { size: BOARD.icon })))
     /**
@@ -1062,11 +1080,11 @@ window.__ModuleLoader__.load({
     function CardProcedure({ task, view }) {
       const { t } = view
       const { procedure } = task
-      const stage = procedure.stages[procedure.stage]
+      const steps = currentStepsOf(task)
       return h('div', { className: S.cardProc, [HOOK.procedure]: task.id },
         h('div', { className: S.procHead }, h(Glyph, { glyph: BOARD.flowGlyph, size: BOARD.smallIcon }), h('span', { className: S.grow }, procedure.name),
           h(BOARD.native.button, { type: BOARD.button.type, className: S.link, [HOOK.action]: BOARD.action.taskProcedure, onClick: () => view.openFlow(task.id) }, t('procedure'))),
-        stage ? h('ul', { className: S.cardSteps }, stage.steps.map((step) => h('li', { key: step.id, className: S.cardStep, [HOOK.step]: step.id, [HOOK.stepState]: step.state },
+        steps.length > 0 ? h('ul', { className: S.cardSteps }, steps.map((step) => h('li', { key: step.id, className: S.cardStep, [HOOK.step]: step.id, [HOOK.stepState]: step.state },
           h('div', { className: S.cardStepHead },
             h('span', { className: S.stepName }, step.name), step.review ? h(LoopMark, { t }) : null, h(StepBadge, { t, state: step.state }),
             isStepReview(step) ? h(StepApprove, { view, task, step }) : null),
@@ -1129,7 +1147,7 @@ window.__ModuleLoader__.load({
      */
     function Summary({ view, counts, direct }) {
       const { t } = view
-      const shown = BOARD.open.filter((status) => counts[status] > 0)
+      const shown = openStatusesOf(counts)
       const count = (status) => {
         const label = countText(t, status, counts[status])
         const props = { key: status, className: S.count, [HOOK.count]: status }
@@ -1173,8 +1191,7 @@ window.__ModuleLoader__.load({
         h('div', { className: S.sectionBar }, h('h3', null, t('projects'))),
         h('ul', { className: S.list }, children.map((project) => h('li', { key: project.id },
           h(BOARD.native.button, {
-            type: BOARD.button.type, className: S.folder, [HOOK.project]: project.id, 'aria-label': project.name + BOARD.listSeparator + tallyText(t, project.subtree),
-            onClick: () => view.navigate(project.id),
+            type: BOARD.button.type, className: S.folder, 'aria-label': project.name + BOARD.listSeparator + tallyText(t, project.subtree), ...projectTarget(view, project),
           },
           h('span', { className: S.folderIcon }, h(Glyph, { glyph: BOARD.folderGlyph })),
           h('span', { className: S.grow }, h('strong', null, project.name), h('span', { className: S.tally }, tallyText(t, project.subtree))),
@@ -1183,7 +1200,9 @@ window.__ModuleLoader__.load({
 
     // ---- Home: the cockpit (docs/design/taskboard-home) ------------------------------------------
 
-    const stepReviewsOf = (task) => (task.procedure && !task.procedure.complete ? task.procedure.stages[task.procedure.stage].steps.filter(isStepReview) : [])
+    /** Where a task's procedure stands now: its current stage's steps (none once complete or without one). */
+    const currentStepsOf = (task) => (task.procedure && !task.procedure.complete ? task.procedure.stages[task.procedure.stage].steps : [])
+    const stepReviewsOf = (task) => currentStepsOf(task).filter(isStepReview)
     /** A block that asks the owner a question still unanswered (its userFeedback hook not resolved). */
     const isAsking = (task) => task.status === BOARD.blocked && task.block?.hook?.kind === BOARD.feedbackHook && task.block.unlockedAt == null
     /**
@@ -1202,14 +1221,21 @@ window.__ModuleLoader__.load({
     /** What keeps an open task going, or what it waits on, in one phrase. */
     const liveState = (view, task) => (runningOf(task) > 0 ? runningText(view.t, runningOf(task)) : wakeText(view.t, task.wake, view.clock))
 
-    /** The cockpit's numerals: one per open status, no bar; pressing one narrows Home to that status across every Project. */
+    /**
+     * The cockpit's numerals: one per open status, no bar; pressing one narrows Home to that status across
+     * every Project. A zero stays in the keyboard order (aria-disabled), and a pressed one can always be released.
+     */
     function Pulse({ view, counts }) {
       const { t } = view
-      return h('div', { className: S.pulse, role: 'group', 'aria-label': t('openByStatus') }, BOARD.open.map((status) => h(BOARD.native.button, {
-        key: status, type: BOARD.button.type, className: S.pulseTile, [HOOK.status]: status, [HOOK.pulse]: status,
-        'aria-pressed': view.filter === status, disabled: !counts?.[status], 'aria-label': countText(t, status, counts?.[status] ?? 0),
-        onClick: () => view.setFilter(view.filter === status ? undefined : status),
-      }, h('strong', null, counts?.[status] ?? 0), h('span', null, statusText(t, status)))))
+      return h('div', { className: S.pulse, role: 'group', 'aria-label': t('openByStatus') }, BOARD.open.map((status) => {
+        const n = counts?.[status] ?? 0
+        const pressed = view.filter === status
+        return h(BOARD.native.button, {
+          key: status, type: BOARD.button.type, className: S.pulseTile, [HOOK.status]: status, [HOOK.pulse]: status,
+          'aria-pressed': pressed, 'aria-disabled': n === 0 && !pressed, 'aria-label': countText(t, status, n),
+          onClick: () => { if (n > 0 || pressed) view.setFilter(pressed ? undefined : status) },
+        }, h('strong', null, n), h('span', null, statusText(t, status)))
+      }))
     }
 
     /** A task on Home: two lines, never a card. Its title quotes it, its path opens its Project; only the owner's action sits at the end. */
@@ -1220,15 +1246,18 @@ window.__ModuleLoader__.load({
         h('span', { className: S.grow },
           h(BOARD.native.button, { type: BOARD.button.type, className: S.rowTitle, title: t('quoteTask', { title: task.title }), [HOOK.quote]: task.id, onClick: () => view.quote(task) }, task.title),
           h('span', { className: S.rowMeta },
-            h(BOARD.native.button, { type: BOARD.button.type, className: S.rowPath, onClick: () => view.navigate(task.project_id) },
+            h(BOARD.native.button, { type: BOARD.button.type, className: S.rowPath, title: joinText(t('projectPath'), task.project_path), onClick: () => view.navigate(task.project_id) },
               h(Glyph, { glyph: BOARD.folderGlyph, size: BOARD.glyphPx.step }), task.project_path),
             state ? h('span', { className: S.rowState }, state) : null)),
         action ?? null)
     }
 
-    /** One of Home's zones: a heading with its count and the zone's rows (none drawn when empty). */
-    const Zone = ({ zone, title, count, extra, children }) => h('section', { className: S.zone, [HOOK.zone]: zone, 'aria-label': title },
-      h('h3', { className: S.zoneHead }, h('span', null, title), count === undefined ? null : h('span', { className: S.zoneCount }, count), extra), children)
+    /**
+     * One of Home's zones: its heading (with its count) and `tools` beside it, then its content. `attrs`
+     * are the zone's own hooks (the unassigned sessions keep theirs).
+     */
+    const Zone = ({ zone, title, count, tools, attrs, children }) => h('section', { className: S.zone, [HOOK.zone]: zone, 'aria-label': title, ...attrs },
+      h('div', { className: S.zoneHead }, h('h3', null, title), count === undefined ? null : h('span', { className: S.zoneCount }, count), tools), children)
     const rowsZone = (zone, title, rows) => (rows.length > 0 ? h(Zone, { key: zone, zone, title, count: rows.length }, h('ul', { className: S.homeList }, rows)) : null)
 
     /** "Show completed (N)" / "Hide completed (N)": the Project tiles whose whole subtree is closed. */
@@ -1237,70 +1266,73 @@ window.__ModuleLoader__.load({
       onClick: () => view.setShowCompleted(!view.showCompleted),
     }, view.t(view.showCompleted ? 'hideCompleted' : 'showCompleted', { n: hidden })) : null)
 
+    /** One Home tile: a glyph, a name, an optional badge, then its lines. `label` names the whole tile for screen readers. */
+    const Tile = ({ glyph, name, badge, label, className, attrs, onClick, children }) => h('li', null, h(BOARD.native.button, {
+      type: BOARD.button.type, className: classes(S.tile, className), 'aria-label': label, onClick, ...attrs,
+    }, h('span', { className: S.tileHead }, h('span', { className: S.folderIcon }, h(Glyph, { glyph, size: BOARD.folderGlyph.size })), h('strong', null, name), badge), children))
+    /** Names joined on one quiet line (a tile's child folders or procedures). */
+    const NamesLine = ({ items }) => (items.length > 0 ? h('span', { className: S.tileSub }, items.map((item) => item.name).join(BOARD.textSeparator)) : null)
+
     /** A root Project's tile: its open counts (dot and number), its child folders and how many of its tasks need the owner. */
     function ProjectTile({ view, project, needs }) {
       const { t } = view
       const children = view.forest.children(project.id)
-      const shown = BOARD.open.filter((status) => project.subtree[status] > 0)
-      return h('li', null, h(BOARD.native.button, {
-        type: BOARD.button.type, className: S.tile, [HOOK.project]: project.id, [HOOK.completed]: isCompleted(project) || undefined,
-        'aria-label': project.name + BOARD.listSeparator + tallyText(t, project.subtree), onClick: () => view.navigate(project.id),
+      const shown = openStatusesOf(project.subtree)
+      return h(Tile, {
+        glyph: BOARD.folderGlyph, name: project.name, attrs: { ...projectTarget(view, project), [HOOK.completed]: isCompleted(project) || undefined },
+        label: joinText(project.name, tallyText(t, project.subtree), needs > 0 ? countLabel(t('needsYou'), needs) : null, children.map((child) => child.name).join(BOARD.listSeparator)),
+        badge: needs > 0 ? h('span', { className: S.needBadge, 'aria-hidden': true }, needs) : null,
       },
-      h('span', { className: S.tileHead }, h('span', { className: S.folderIcon }, h(Glyph, { glyph: BOARD.folderGlyph })), h('strong', null, project.name),
-        needs > 0 ? h('span', { className: S.needBadge, title: t('needsYou') }, needs) : null),
       shown.length > 0
         ? h('span', { className: S.tileCounts }, shown.map((status) => h('span', { key: status, className: S.count, [HOOK.count]: status, title: countText(t, status, project.subtree[status]) }, h('strong', null, project.subtree[status]))))
         : h('span', { className: S.tally }, tallyText(t, project.subtree)),
-      children.length > 0 ? h('span', { className: S.tileSub }, children.map((child) => child.name).join(BOARD.textSeparator)) : null))
+      h(NamesLine, { items: children }))
     }
 
     /** The global procedures' tile ends the Project grid: it opens Home's procedure library. */
-    function ProceduresTile({ view, procedures }) {
-      return h('li', null, h(BOARD.native.button, { type: BOARD.button.type, className: classes(S.tile, S.proceduresTile), [HOOK.action]: BOARD.action.proceduresTile, onClick: view.openProcedures },
-        h('span', { className: S.tileHead }, h('span', { className: S.folderIcon }, h(Glyph, { glyph: BOARD.flowGlyph, size: BOARD.folderGlyph.size })),
-          h('strong', null, view.t('globalProcedures')), h('span', { className: S.zoneCount }, procedures.length)),
-        procedures.length > 0 ? h('span', { className: S.tileSub }, procedures.map((item) => item.name).join(BOARD.textSeparator)) : null))
-    }
+    const ProceduresTile = ({ view, procedures }) => h(Tile, {
+      glyph: BOARD.flowGlyph, name: view.t('globalProcedures'), className: S.proceduresTile, onClick: view.openProcedures,
+      label: countLabel(view.t('globalProcedures'), procedures.length), attrs: { [HOOK.action]: BOARD.action.proceduresTile },
+      badge: h('span', { className: S.zoneCount, 'aria-hidden': true }, procedures.length),
+    }, h(NamesLine, { items: procedures }))
 
     /**
-     * Home's body: with a pulse numeral pressed, every open task in that status; else the zones in
-     * order (Needs you, Running, Blocked), the root Projects as tiles (those with something that needs
-     * the owner first, then by open count, then by name; completed ones on request), the global
-     * procedures, the unassigned sessions and the memos.
+     * Home's body: with a pulse numeral pressed, every open task in that status (with the owner's
+     * Approve where it applies); else the zones in order (Needs you, Running, Blocked), the root
+     * Projects as tiles (those with something that needs the owner first, then by open count, then by
+     * name; completed ones on request), the global procedures, the unassigned sessions and the memos.
      */
     function Home({ view, board }) {
       const { t } = view
       const open = board.tasks.filter(isOpen)
+      const needs = new Map(open.map((task) => [task, needsOf(view, task)]))
       const row = (task, state, action, key = task.id) => h(HomeRow, { key, view, task, state, action })
       if (view.filter) {
-        const rows = open.filter((task) => task.status === view.filter).map((task) => row(task, liveState(view, task)))
+        const rows = open.filter((task) => task.status === view.filter).map((task) => row(task, liveState(view, task), needs.get(task).find((item) => item.action)?.action))
         const clear = iconButton(t('back'), IconCloseOutlineRegular, () => view.setFilter(undefined), { [HOOK.action]: BOARD.action.clearFilter })
-        return h(Zone, { zone: BOARD.zone.filter, title: statusText(t, view.filter), count: rows.length, extra: clear },
+        return h(Zone, { zone: BOARD.zone.filter, title: statusText(t, view.filter), count: rows.length, tools: clear },
           rows.length > 0 ? h('ul', { className: S.homeList }, rows) : h(Empty, { t }))
       }
-      const needs = open.map((task) => [task, needsOf(view, task)])
       // A Project's tile counts what needs the owner anywhere in its subtree.
       const needy = new Map()
       for (const [task, items] of needs) for (const level of view.forest.path(task.project_id)) needy.set(level.id, (needy.get(level.id) ?? 0) + items.length)
       const roots = view.forest.children(BOARD.home)
-      const hidden = roots.filter(isCompleted).length
       const tiles = roots.filter((project) => view.showCompleted || !isCompleted(project))
         .toSorted((a, b) => (needy.get(b.id) ?? 0) - (needy.get(a.id) ?? 0) || openOf(b.subtree) - openOf(a.subtree) || a.name.localeCompare(b.name))
       const unassigned = list(board.unassigned)
       return [
-        open.length === 0 ? h('div', { key: 'clean', className: S.clean, [HOOK.clean]: true }, h(Fish), h('span', null, t('clean'))) : null,
-        rowsZone(BOARD.zone.needs, t('needsYou'), needs.flatMap(([task, items]) => items.map((item) => row(task, item.state, item.action, task.id + item.key)))),
+        open.length === 0 ? h('div', { key: BOARD.zone.clean, className: S.clean, [HOOK.clean]: true }, h(Fish), h('span', null, t('clean'))) : null,
+        rowsZone(BOARD.zone.needs, t('needsYou'), [...needs].flatMap(([task, items]) => items.map((item) => row(task, item.state, item.action, task.id + item.key)))),
         rowsZone(BOARD.zone.running, t('runningZone'), open.filter((task) => runningOf(task) > 0).map((task) => row(task, liveState(view, task)))),
-        rowsZone(BOARD.zone.blocked, statusText(t, BOARD.blocked), needs.filter(([task, items]) => task.status === BOARD.blocked && items.length === 0).map(([task]) => row(task, liveState(view, task)))),
-        h(Zone, { key: BOARD.zone.projects, zone: BOARD.zone.projects, title: t('projects'), extra: h(CompletedToggle, { view, hidden }) },
+        rowsZone(BOARD.zone.blocked, statusText(t, BOARD.blocked), open.filter((task) => task.status === BOARD.blocked && needs.get(task).length === 0).map((task) => row(task, liveState(view, task)))),
+        h(Zone, { key: BOARD.zone.projects, zone: BOARD.zone.projects, title: t('projects'), tools: h(CompletedToggle, { view, hidden: roots.filter(isCompleted).length }) },
           h('ul', { className: S.tiles }, tiles.map((project) => h(ProjectTile, { key: project.id, view, project, needs: needy.get(project.id) ?? 0 })),
             h(ProceduresTile, { key: BOARD.action.proceduresTile, view, procedures: list(board.procedures).filter((item) => item.project_id === null) }))),
         unassigned.length > 0
-          ? h(Section, { key: 'unassigned', title: t('unassigned'), extra: { [HOOK.unassigned]: true } }, h(SessionList, { t, sessions: unassigned, label: t('unassigned') }))
+          ? h(Zone, { key: BOARD.zone.unassigned, zone: BOARD.zone.unassigned, title: t('unassigned'), attrs: { [HOOK.unassigned]: true } }, h(SessionList, { t, sessions: unassigned, label: t('unassigned') }))
           : null,
-        h('div', { key: 'memos-head', className: S.bar }, h('h3', { className: S.heading }, t('memos'))),
-        board.memos.length === 0 ? h(Empty, { key: 'memos', t }) : h('ul', { key: 'memos', className: S.list },
-          board.memos.map((memo) => h('li', { key: memo.id, className: classes(S.card, S.memo), [HOOK.memo]: memo.id }, h('p', { className: S.memoText }, memo.text)))),
+        h(Zone, { key: BOARD.zone.memos, zone: BOARD.zone.memos, title: t('memos') }, board.memos.length === 0 ? h(Empty, { t }) : h('ul', { className: S.list },
+          board.memos.map((memo) => h('li', { key: memo.id, className: classes(S.card, S.memo), [HOOK.memo]: memo.id }, h('p', { className: S.memoText }, memo.text))))),
       ]
     }
 
@@ -1600,8 +1632,9 @@ window.__ModuleLoader__.load({
       rememberWriteFocus(task) {
         const root = this.root.current
         const active = root?.ownerDocument.activeElement
-        const row = active?.closest(marked(HOOK.task))
-        if (row && root.contains(row) && attr(row, HOOK.task) === task.id) this.writeFocus = { id: task.id, status: sectionOf(row) }
+        // A card, or a Home row: either may leave the view when the write lands.
+        const row = active?.closest(marked(HOOK.task)) ?? active?.closest(marked(HOOK.homeRow))
+        if (row && root.contains(row) && (attr(row, HOOK.task) ?? attr(row, HOOK.homeRow)) === task.id) this.writeFocus = { id: task.id, status: sectionOf(row) }
       }
 
       getSnapshotBeforeUpdate(previous) {
@@ -1848,7 +1881,7 @@ window.__ModuleLoader__.load({
       const approveStep = (task, step) => act(BOARD.owner.approveStep, task, { reviewId: step.review_record.id }, step.name)
       // A deletion moves the view itself and keeps its outcome line; the owner's own navigation clears it.
       const navigate = (projectId, keepOutcome = false) => {
-        navigated.current = true; setLocation(projectId); setPending(undefined); setMenuOpen(false)
+        navigated.current = true; setLocation(projectId); setPending(undefined); setMenuOpen(false); setHomeFilter(undefined)
         if (!keepOutcome) write.clear()
       }
       const sectionKey = (status) => JSON.stringify([here, status])
