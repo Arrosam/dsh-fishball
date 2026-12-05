@@ -11,13 +11,11 @@ This is the Fishball component’s documentation index. See the [monorepo README
 | fishball-heartbeat | `amenities/heartbeat` | [README](<../../amenities/heartbeat/README.md>) | [tests](<../../amenities/heartbeat/tests/README.md>) |
 | fishball-taskboard | `amenities/taskboard` | [README](<../../amenities/taskboard/README.md>) | [tests](<../../amenities/taskboard/tests/README.md>) |
 | fishball-consultant | `amenities/consultant` | [README](<../../amenities/consultant/README.md>) | [tests](<../../amenities/consultant/tests/README.md>) |
-| fishball-amenities | `amenities/fishball-amenities` | [README](<../../amenities/fishball-amenities/README.md>) | [tests](<../../amenities/fishball-amenities/tests/README.md>) |
 | fishball-shared | `packages/shared` | [README](<../packages/shared/README.md>) | [tests](<../packages/shared/tests/README.md>) |
 | fishball-test-helpers | `packages/test-helpers` | [README](<../packages/test-helpers/README.md>) | its own `tests/` |
 | fishball-integration-core-ui | `packages/integration-core-ui` | [README](<../packages/integration-core-ui/README.md>) | its own `tests/` (release only) |
 | fishball-integration-page-ui | `packages/integration-page-ui` | [README](<../packages/integration-page-ui/README.md>) | its own `tests/` (release only) |
 | fishball-integration-page-stream | `packages/integration-page-stream` | [README](<../packages/integration-page-stream/README.md>) | its own `tests/` (release only) |
-| fishball-integration-amenities | `packages/integration-amenities` | [README](<../packages/integration-amenities/README.md>) | its own `tests/` (release only) |
 | fishball-integration-release | `packages/integration-release` | [README](<../packages/integration-release/README.md>) | its own `tests/` (release only) |
 
 ## Design and requirements

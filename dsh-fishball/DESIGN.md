@@ -2,8 +2,8 @@
 
 This is the approved plan and decision record for Fishball ([AGENTS.md](../AGENTS.md): change it when a spike
 or the user changes the design). It holds only what is in force for the packages here: fishball-core,
-fishball-ui, fishball-heartbeat, fishball-taskboard, fishball-consultant,
-fishball-amenities and fishball-shared, plus the test and release tooling (fishball-board was removed from the
+fishball-ui, fishball-heartbeat, fishball-taskboard, fishball-consultant
+and fishball-shared (fishball-amenities was deleted on 2026-12-05, §36), plus the test and release tooling (fishball-board was removed from the
 repo on 2026-11-30, §33). The full V3 design is
 [v3-design.md](<docs/planning/v3-design.md>) (§1.0 first) with
 [v3-requirements.md](<docs/planning/v3-requirements.md>); the package READMEs say what each package does
@@ -22,8 +22,8 @@ split out on 2026-11-20 (6b7c53bf) and are now in the [connector](../dsh-connect
 and §27 record decisions Fishball relies on. Keep the components independently packaged and the
 Fishball-to-connector boundary on public MCP.
 
-**Current release.** 1.1.0-alpha.1. The board ships again inside the fishball-amenities umbrella with
-fishball-heartbeat, fishball-taskboard (§33) and fishball-consultant; fishball-core and fishball-ui name none of them, and the
+**Current release.** 1.1.0-alpha.1. fishball-heartbeat, fishball-taskboard (§33) and fishball-consultant ship
+inside fishball-core, which depends on and bundles them (§36); core's code and fishball-ui name none of them, and the
 hosted child places only fishball-core.
 
 
@@ -441,6 +441,8 @@ The explicit reply tool is restored. [Direct replies](../docs/design/direct-repl
 
 ## 33. Every amenity is its own package; `fishball-amenities` is an umbrella (2026-11-21)
 
+*Superseded in part by [§36](#36-hosts-bundle-their-amenities-the-umbrellas-are-deleted-2026-12-05) (2026-12-05): the umbrella rows (Umbrella, its browser code, release through the umbrella, its icon) are history; fishball-core now carries the members. Every amenity stays its own package.*
+
 **Why.** The user decided that every amenities component is an independent package with its own package.json, name and version, installable on its own, and that `fishball-amenities` only pulls them in so they install together. Only a package with browser code declares `dsh.client`, so no package resolves from two loader sources. dsh-connector made the same split for `dsh-connector-amenities` (its d85037d).
 
 | Point | Decision |
@@ -594,4 +596,20 @@ The staging implementation superseded §31's manager-only board and the 2026-11-
 
 ## Fishball Consultant
 
-The Consultant is an independently installable amenity (redesigned by the user, 2026-11-29: "consultant就在fishball的内部开，不用去DSH里面开，直接就是fishball内的一个fishball子代理，结束咨询后回收"). `consultant_ask({subject?, question, evidence?})` starts one fresh `spawn` subagent of Fishball's own manager session on the user-configured consultant model, waits for its advice, returns it to Fishball and disposes of the subagent. It never reaches the main DSH or the connector. The subagent runs under the package's own tool-less `fishball-consultant` preset. The only setting is the model (provider/model plus effort, from the Fishball DSH's catalog; no default). There are no threads, approval cards, close tool, history replay, archive or limits: a follow-up is a new ask carrying the earlier advice as evidence. Advice stays advisory: Fishball decides and acts. Physical removal of a member supplied by the collection requires instance packaging changes; this build supports disabling its row. See the [amenity guide](../amenities/consultant/README.md).
+The Consultant is an independently installable amenity (redesigned by the user, 2026-11-29: "consultant就在fishball的内部开，不用去DSH里面开，直接就是fishball内的一个fishball子代理，结束咨询后回收"). `consultant_ask({subject?, question, evidence?})` starts one fresh `spawn` subagent of Fishball's own manager session on the user-configured consultant model, waits for its advice, returns it to Fishball and disposes of the subagent. It never reaches the main DSH or the connector. The subagent runs under the package's own tool-less `fishball-consultant` preset. The only setting is the model (provider/model plus effort, from the Fishball DSH's catalog; no default). There are no threads, approval cards, close tool, history replay, archive or limits: a follow-up is a new ask carrying the earlier advice as evidence. Advice stays advisory: Fishball decides and acts. A member supplied by fishball-core (§36) cannot be removed on its own; this build supports disabling its row. See the [amenity guide](../amenities/consultant/README.md).
+
+## 36. Hosts bundle their amenities; the umbrellas are deleted (2026-12-05)
+
+**Why.** The owner decided that every package stays its own npm package, but installing the connector
+or Fishball installs and activates all of its side's plugins, by plain npm dependency. The umbrellas
+`fishball-amenities` and `dsh-connector-amenities` (and the private suite `fishball-integration-amenities`)
+are deleted. Plan and migration: [packaging-bundle](<../docs/design/packaging-bundle/README.md>).
+
+| Point | Decision |
+|---|---|
+| Fishball side | `fishball-core` lists `fishball-heartbeat`, `fishball-taskboard` and `fishball-consultant` in `dependencies` and `bundleDependencies`; its patch inserts their rows and `preset-fishball-consultant` with unchanged ids, so saved settings carry over. Each member keeps its own patch for a standalone install. No member imports core and core's code imports none of them. `fishball-mail-triage` stays a private, opt-in pilot. |
+| Connector side | `dsh-agent-connector` depends on and bundles `dsh-connector-adapter` and `dsh-connector-watchdog`, inserts their rows (plus `preset-watchdog`) and carries their settings pages (`client.amenities.js`). The root `dsh-fishball-bundle` depends on `dsh-agent-connector` and `dsh-instance` only. |
+| Settings pages | fishball-heartbeat has its own `client.js` (as consultant has), registered for both origins: installed alone or through fishball-core. |
+| Hosted child | dsh-instance places `fishball-core` alone and withdraws an older `fishball-amenities` from an existing child before installing (no user action). |
+| Standalone migration | Remove `dsh-connector-amenities` / `fishball-amenities` **before** upgrading: two bundles inserting one row id stop DSH's boot. |
+| Release | 11 published packages, members before their hosts ([RELEASING.md](<../docs/RELEASING.md>)). |

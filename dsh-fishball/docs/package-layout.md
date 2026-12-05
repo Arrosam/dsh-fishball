@@ -10,7 +10,8 @@ change the MCP-only boundary (R-ARCH-10, [design §1.0](planning/v3-design.md)).
 
 ```
 dsh-fishball/packages/
-  core/                         plugin fishball-core: the backend (manager session, link, Connect, events, asks, status, guards)
+  core/                         plugin fishball-core: the backend (manager session, link, Connect, events, asks, status, guards);
+                                depends on and bundles the three amenities below, its patch inserts their rows
     client.js client.settings.js   its own settings page
     contracts/                  K3/K3a types and constants.js (runtime values, core's copy of the connector's MCP surface)
     src/                        main/ manager/ link/ targets/ events/ asks/ bridge/ guards/ identity/ session/ settings/ status/ page/
@@ -23,10 +24,10 @@ dsh-fishball/packages/
   test-helpers/                 private, never shipped: fishball-test-helpers, the shared test tools
   integration-*/                private, never shipped: cross-package integration test packages
 amenities/
-  heartbeat/                   plugin: cache-warming heartbeat turns
+  heartbeat/                   plugin: cache-warming heartbeat turns (its own settings page)
   taskboard/                   plugin: task board and memo pad (the Task board tab)
-  consultant/                  plugin: advisory-only consultant subagent
-  fishball-amenities/          umbrella: bundles the three Fishball amenities and inserts their rows
+  consultant/                  plugin: advisory-only consultant subagent (its own settings page)
+  mail-triage/                 private, opt-in pilot; not installed by core
 dsh-fishball/scripts/
   test.mjs                      one package's tests on the current DSH
   test-release.mjs              every package and integration package in parallel over the DSH matrix
@@ -45,6 +46,10 @@ lists `ui/` and excludes `ui/tests/`), and the release stage drops any `tests` f
   by core's contract tests against the vendored contract in `fishball-test-helpers/connector-contract`.
 - **One library.** `fishball-shared` holds only modules at least two Fishball packages use (R-ARCH-08,
   strict). Each user lists it in `dependencies` and `bundleDependencies`, so its tarball carries it.
+- **Core carries the amenities.** fishball-core lists `fishball-heartbeat`, `fishball-taskboard` and
+  `fishball-consultant` in `dependencies` and `bundleDependencies`, and its patch inserts their rows
+  under each member's own ids (a member's own patch serves a standalone install). No amenity imports
+  core and core's code imports none of them ([packaging-bundle](<../../docs/design/packaging-bundle/README.md>)).
 - **Chunks, not folders, for browser code.** DSH serves a package's `client.js` and only
   `client.<name>.js` files beside it, so browser parts are flat chunks.
 - **Tests are per package.** A package's tests import only its own files, `fishball-test-helpers`, and

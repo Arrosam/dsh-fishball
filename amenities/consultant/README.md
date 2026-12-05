@@ -1,8 +1,8 @@
 # Fishball Consultant
 
 An independent Fishball amenity for advisory-only second opinions. Fishball stays responsible for
-checking the advice, deciding and acting. Install it through Fishball Amenities or as a standalone
-bundle, not both. Without a compatible Fishball core it registers no manager tool; its settings page
+checking the advice, deciding and acting. It comes with `fishball-core` (which depends on and bundles
+it) or installs as a standalone bundle, not both. Without a compatible Fishball core it registers no manager tool; its settings page
 still opens. First published in `1.1.0-alpha.1` ([recovered releases](<../../docs/recovered-releases.md>)).
 
 ## How a consultation works
@@ -50,10 +50,10 @@ turns the consultant off. A stored value the setting cannot read, such as the pr
 
 ## Installing and removing
 
-The standalone tarball has its own patch and client. The collection installs it as a pinned bundled
-member, inserts the same rows (the amenity and its preset) and loads the same client. Do not activate
-both insert sources. In collection mode, **disable the row** to turn it off; physical removal of one
-member needs changes to the instance installer. Install or update it through the main DSH, which
+The standalone tarball has its own patch and client. `fishball-core` installs it as a pinned bundled
+member, its patch inserts the same rows (the amenity and its preset) and the same client loads, keyed
+for both origins (`fishball-consultant#…` and `fishball-core#…`). Do not activate both insert sources.
+Under `fishball-core`, **disable the row** to turn it off; core cannot drop one member. Install or update it through the main DSH, which
 restarts the hosted Fishball child.
 
 The consultant preset appears in DSH's preset list, because DSH presets have no hidden flag. It is

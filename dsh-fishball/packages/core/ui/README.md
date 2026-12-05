@@ -88,8 +88,7 @@ and counts):
 
 Rows that need fishball-core (or fishball-taskboard) beside fishball-ui run in the integration packages
 before a release: [`integration-page-stream`](<../../integration-page-stream/>) (the page stream with
-core and fishball-taskboard), [`integration-release`](<../../integration-release/>) (package
-boundaries, the release folder) and [`integration-amenities`](<../../integration-amenities/README.md>)
-(fishball-ui's icon in the family). The guard rows observed with fishball-ui present are core's
+core and fishball-taskboard) and [`integration-release`](<../../integration-release/>) (package
+boundaries, the release folder). The guard rows observed with fishball-ui present are core's
 ([tests/guards/README.md](<tests/guards/README.md>)). Rules and runner:
 [docs/testing/README.md](<../../../docs/testing/README.md>).

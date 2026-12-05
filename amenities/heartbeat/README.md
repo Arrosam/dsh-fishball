@@ -1,11 +1,11 @@
 # fishball-heartbeat
 
 Keeps Fishball's prompt cache warm while it is idle, and gives each warming turn useful work. Version
-`1.1.0-alpha.1`, DSH `>=0.2.2-rc.3 <0.2.3-0`; it has no browser code.
+`1.1.0-alpha.1`, DSH `>=0.2.2-rc.3 <0.2.3-0`; its browser code is its own settings page.
 
 ## What it does
 
-- **Off until you set both timer settings** (Fishball cannot change any of its settings). Installed through the [`fishball-amenities`](<../fishball-amenities/README.md>) umbrella, set them on the heartbeat's component page there; a saved change applies at once. Installed alone it has no settings page: set them in its row's `config` in the profile's `cordis.patch.yml`.
+- **Off until you set both timer settings** (Fishball cannot change any of its settings). Set them on its settings page (Plugins → Configure on the `fishball-heartbeat` row, or Fishball's settings card), whether it was installed alone or brought by `fishball-core`; a saved change applies at once.
   - `intervalSeconds`: seconds with no Fishball turn before a heartbeat turn is sent. Set it below your model's cache lifetime (for example 240 for a 5-minute cache).
   - `maxConsecutive`: heartbeat turns allowed in a row with no other turn between them. After that no heartbeat is sent and the cache cools until a real turn.
   - `compactThresholdTokens` (default 256000, DSH's "256K"): see **Compaction on cooling**. It has a default, so it never turns heartbeats on or off.
@@ -19,7 +19,7 @@ Keeps Fishball's prompt cache warm while it is idle, and gives each warming turn
 
 Each heartbeat is a real model turn over Fishball's cached context: cache-read input plus whatever Fishball does in it. `maxConsecutive` bounds the heartbeats between two real turns. A connector event batch is a real turn, so a heartbeat that pokes a managed session whose reply wakes Fishball starts a fresh count.
 
-Install it on its own, or with the other amenities through the [`fishball-amenities`](<../fishball-amenities/README.md>) umbrella. It needs `fishball-core` in the same DSH; without it the row loads, logs `fishball-core-missing` once and stays idle.
+`fishball-core` depends on and bundles it and inserts its row, so installing core installs and loads it; it can also be installed on its own (not both). It needs `fishball-core` in the same DSH; without it the row loads, logs `fishball-core-missing` once and stays idle.
 
 ## Structure
 
@@ -34,6 +34,7 @@ Install it on its own, or with the other amenities through the [`fishball-amenit
 | `src/focus.js`, `src/tool.js` | the focus file and the `heartbeat_focus` tool |
 | `src/live-settings.js` | `settingsSnapshot` / `runWithSettings`: a volatile settings change re-runs the row without a remount |
 | `src/constants.js` | the row's values |
+| `client.js` | the settings page (Plugins Configure and Fishball settings editor), keyed `fishball-heartbeat#fishball-heartbeat` and `fishball-core#fishball-heartbeat` |
 | `assets/` | the plugin icon |
 | `tests/` | its own tests (not shipped) |
 
@@ -53,7 +54,7 @@ node scripts/test.mjs fishball-heartbeat --file=cooling                    # one
 | `cooling.test.mjs` | compaction on cooling |
 | `caused.test.mjs` | what the heartbeat's own compaction causes |
 
-Details and the case-id index: [tests/README.md](<tests/README.md>). Integration:
-[`integration-amenities`](<../../dsh-fishball/packages/integration-amenities/README.md>) (the icon
-family), [`integration-release`](<../../dsh-fishball/packages/integration-release/README.md>) (package boundaries, release folder). Rules and
+Details and the case-id index: [tests/README.md](<tests/README.md>). The icon family is checked in
+[`fishball-core`](<../../dsh-fishball/packages/core/README.md>)'s tests. Integration:
+[`integration-release`](<../../dsh-fishball/packages/integration-release/README.md>) (package boundaries, release folder). Rules and
 runner: [docs/testing/README.md](<../../dsh-fishball/docs/testing/README.md>).

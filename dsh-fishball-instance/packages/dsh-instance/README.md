@@ -42,14 +42,18 @@ for packing and **24.9+** for DSH. After starting DSH, open Fishball from the si
   that, the two instance rows (the lifecycle row and the child-side row `dsh-instance-child`, whose config holds
   the target URL) and the isolation of the child's instructions and skills from yours. No guard row
   and no token: the guards are fishball-core's own patch.
-- **Placement:** at every start, before the profile loads, `fishball-amenities` and `fishball-core`
-  (which carries the Fishball UI) are copied into the child's profile and added to its bundles in
-  that order by default. The amenities bundle supplies consultant, heartbeat, and taskboard. A standalone
-  `fishball-ui` from an earlier instance is still treated as the child's own. Sources: the bundled
+- **Placement:** at every start, before the profile loads, `fishball-core` (which carries the
+  Fishball UI) is copied into the child's profile and added to its bundles, alone. Core depends on and
+  bundles consultant, heartbeat and taskboard, and its patch inserts their rows; they are placed beside
+  it as its member libraries. A standalone `fishball-ui` from an earlier instance is still treated as
+  the child's own. A `fishball-amenities` an earlier instance placed is withdrawn first, before
+  anything is installed: its declaration and `dsh.profile.bundles` entry are removed, a live link is
+  unlinked and a copy deleted (its patch would insert core's rows again and stop the child's boot).
+  Its rows and saved settings continue under core's patch, so nothing is asked of the user. Sources: the bundled
   tarballs in a packed instance. From a checkout, `FISHBALL_REPO` can explicitly select the monorepo
   root or a legacy Fishball checkout root; it overrides automatic source lookup. In the monorepo,
-  core and shared live in `dsh-fishball/packages/`, and the Fishball amenity packages (the umbrella,
-consultant, heartbeat, taskboard) live in `amenities/`.
+  core and shared live in `dsh-fishball/packages/`, and the Fishball amenity packages (consultant,
+  heartbeat, taskboard) live in `amenities/`.
   Only the files each manifest's `files` list ships are copied, read as npm pack reads them: an entry
   starting with `!` excludes that path. The record
   `fishball-placement.json` keeps your switches: a plugin is on at its first placement, a later
@@ -72,7 +76,7 @@ Set `fishballLiveRepo` on the `dsh-instance` row in the **parent** DSH's profile
 
 Use the absolute path to a trusted monorepo root (not its `dsh-fishball/` component directory),
 or to a trusted legacy Fishball checkout root. Start Fishball after the parent loads this setting; an already-running
-child needs one restart to change placement. Its seven Fishball packages are then absolute `link:`
+child needs one restart to change placement. Its five Fishball packages (core, shared and the three amenities) are then absolute `link:`
 dependencies, not vendor copies. Old vendor tarballs are not used in this mode. Bundle selections
 and data are kept. Remove the setting and start again to restore copy/packed placement.
 `FISHBALL_REPO` still selects only a source for copy placement.
@@ -172,7 +176,7 @@ On DSH's Plugins page (`client.fishball.js`):
   an on/off switch and **Uninstall** (confirmed first), plus **Restart** (the settings page's,
   same rules and confirmation) and **Install for Fishball**. Switching off keeps the package
   installed; the switch changes only the child's enabled bundle list. Fishball's own placed
-  bundles (fishball-amenities, fishball-core) follow as read-only cards;
+  bundle (fishball-core) follows as a read-only card;
 - version checks and updates on that tab (see below): **Check for updates** and **Update all**
   beside the list heading, one status line under it, and **Update to x.y.z** on an eligible card;
 - **Install for Fishball** in DSH's Add plugin menu;
@@ -187,7 +191,8 @@ On DSH's Plugins page (`client.fishball.js`):
 
 The child's base bundles, the Fishball set, its member libraries (fishball-consultant,
 fishball-heartbeat, fishball-shared, fishball-taskboard) and dsh-instance are never listed or
-uninstalled. (fishball-board was removed from the repository on 2026-11-30.)
+uninstalled, nor is a withdrawn `fishball-amenities` before the next start removes it. (fishball-board
+was removed from the repository on 2026-11-30.)
 Routes (owner-only, same-origin): `GET /api/dsh-instance/plugins`, `POST …/plugins/inspect`
 `{spec}`, `…/install` `{spec, requestId, approvedBuilds?}`, `…/cancel` `{requestId}`,
 `…/uninstall` `{name}`, `…/use` `{name}`, `…/toggle` `{name, enabled}`. Progress arrives as DSH's own

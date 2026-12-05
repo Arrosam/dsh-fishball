@@ -6,7 +6,7 @@
 Generic MCP connector plugins for DeepSeek Harness (DSH). The connector exposes a DSH's sessions
 over MCP with OAuth, so a managing agent (such as [Fishball](../dsh-fishball/docs/README.md))
 can start, read and message sessions and answer their permission requests and questions. The
-other packages are optional amenities around it, a shared library, and the test tooling. The
+other packages are the amenities it bundles, a shared library, and the test tooling. The
 connector was split from `dsh-fishball@84078e5f`; it now lives in the [monorepo](../README.md).
 Fishball uses its public MCP surface, not its package internals.
 
@@ -14,11 +14,10 @@ Fishball uses its public MCP surface, not its package internals.
 
 | Folder | npm name | Role | README |
 | --- | --- | --- | --- |
-| `packages/dsh-connector` | `dsh-agent-connector` | The connector plugin: MCP `/api/agent/mcp`, OAuth `/api/agent/oauth`, tokens, pairs, mailbox, routing, its settings page, Hand over / Take back. Ships the `dsh-connector-ui` component. | [README](<packages/dsh-connector/README.md>) |
+| `packages/dsh-connector` | `dsh-agent-connector` | The connector plugin: MCP `/api/agent/mcp`, OAuth `/api/agent/oauth`, tokens, pairs, mailbox, routing, its settings page, Hand over / Take back. Ships the `dsh-connector-ui` component; depends on and bundles the adapter and Watchdog, inserts their rows and carries their settings pages. | [README](<packages/dsh-connector/README.md>) |
 | `packages/dsh-connector/ui` | `dsh-connector-ui` (component, not a workspace) | Inside the connector tarball: the Fishball sidebar entries, the agent window, the light and notify prompt, the `notify` and `attention.*` tools. | [README](<packages/dsh-connector/ui/README.md>) |
-| `packages/dsh-connector-adapter` | `dsh-connector-adapter` | Optional amenity: lets a DSH sign in to another DSH's connector through `dsh-mcp-client`. Its own bundle. | [README](<packages/dsh-connector-adapter/README.md>) |
-| `../amenities/watchdog` | `dsh-connector-watchdog` | Optional amenity: supervises managed sessions against their purpose and approves in-scope permission requests for their manager. Its own bundle. | [README](<../amenities/watchdog/README.md>) |
-| `../amenities/connector-amenities` | `dsh-connector-amenities` | Umbrella: depends on the two amenities so one install brings both; carries their settings pages. | [README](<../amenities/connector-amenities/README.md>) |
+| `packages/dsh-connector-adapter` | `dsh-connector-adapter` | Amenity: lets a DSH sign in to another DSH's connector through `dsh-mcp-client`. Its own package and bundle; installed and loaded with the connector. | [README](<packages/dsh-connector-adapter/README.md>) |
+| `../amenities/watchdog` | `dsh-connector-watchdog` | Amenity: supervises managed sessions against their purpose and approves in-scope permission requests for their manager. Its own package and bundle; installed and loaded with the connector. | [README](<../amenities/watchdog/README.md>) |
 | `packages/dsh-connector-shared` | `dsh-connector-shared` | Internal library bundled into the DSH-side tarballs (`redact`, `request-host`, `live-settings`). Not a plugin. | [README](<packages/dsh-connector-shared/README.md>) |
 | `packages/dsh-connector-test-helpers` | `dsh-connector-test-helpers` (private) | Shared test tooling: the runner, DSH version binding, case naming, scripted pages, the real-DSH worlds. Never packed. | [README](<packages/dsh-connector-test-helpers/README.md>) |
 | `integration/connector-watchdog` | `dsh-connector-integration-watchdog` (private) | Release-only: Watchdog beside the connector in one real DSH. | [README](<integration/connector-watchdog/README.md>) |

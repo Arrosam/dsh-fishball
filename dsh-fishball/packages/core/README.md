@@ -44,6 +44,12 @@ row; in a standalone DSH you install it yourself, last (see the [Fishball instal
   for this Fishball are installed from the main DSH: Plugins → Fishball tab." where Add plugin was.
   Nothing is refused on the Host; the rule reads DSH's markup and words, so a later DSH can bring a
   control back.
+- The amenities' rows: `fishball-heartbeat`, `fishball-taskboard`, `fishball-consultant` and
+  `preset-fishball-consultant`. Core depends on and bundles these packages (DSH makes only a
+  profile's direct dependencies bundles, so core's patch inserts their rows); the ids are each
+  member's own, so a member's saved settings carry over. Installing core installs and loads them; do
+  not also install a member directly beside core. An older `fishball-amenities` must be removed first
+  (in a hosted child `dsh-instance` withdraws it).
 
 Core's rows are not `required`: a failure is that row's alone, and the DSH still boots.
 
@@ -183,9 +189,10 @@ sessions every 15 s for the sidebar (DESIGN §35); with no page open it sends no
 
 Core runs normally without `fishball-ui` (no page, no strip) and reports nothing about it. Core's
 status's set check has no member (its one member, fishball-board, was removed on 2026-11-30), so it
-always reports the set `ok`. Core and fishball-ui name the amenities nowhere (`fishball-heartbeat`, `fishball-taskboard`, `fishball-consultant` ship
-through the [`fishball-amenities`](<../../../amenities/fishball-amenities/README.md>) umbrella and bind to
-`fishballInstance` themselves).
+always reports the set `ok`. Core's code and fishball-ui name the amenities nowhere: core only depends on and bundles
+`fishball-heartbeat`, `fishball-taskboard` and `fishball-consultant` and its patch inserts their rows;
+they bind to `fishballInstance` themselves, and none of them imports core. `fishball-mail-triage` is a
+private, opt-in pilot that core does not install.
 
 ### Known limits
 
@@ -198,7 +205,7 @@ through the [`fishball-amenities`](<../../../amenities/fishball-amenities/README
 
 | path | what |
 |---|---|
-| `package.json`, `cordis.patch.yml` | the manifest (exports `./client`, `./link`, `./contracts`, `./main`, `./session-route`) and the bundle patch: guard rows, `preset-fishball`, core's and fishball-ui's rows |
+| `package.json`, `cordis.patch.yml` | the manifest (exports `./client`, `./link`, `./contracts`, `./main`, `./session-route`; depends on and bundles the three amenities) and the bundle patch: guard rows, `preset-fishball`, core's and fishball-ui's rows, the amenities' rows |
 | `client.js`, `client.settings.js` | core's own settings page (browser half; the chunk holds the page) |
 | `contracts/` | K3/K3a declarations (`*.d.ts`, not shipped) and `constants.js`, their runtime values and core's copy of the connector's MCP surface ([README](<contracts/README.md>)) |
 | `src/main/` | the main row: composes every module, its settings `Config`, the generated identity, service followers |
@@ -240,10 +247,12 @@ Entry files (the [test index](<tests/README.md>) has the case-id prefixes and co
 | `child-plugins.test.mjs` | which of the two mode rows core's patch turns on (DESIGN §28) |
 | `contracts.test.mjs` | `contracts/` against the connector's published K1/K2 and DSH's grammars |
 | `events.test.mjs` | interception, ledger, one wake per event, crash recovery, wake batching |
+| `icons.test.mjs` | the package icons of core (the family reference) and the amenities it bundles |
 | `identity.test.mjs` | identity and pairing against a fake connector |
 | `link-save.test.mjs` | saved credentials and Connect against DSH's real credential store |
 | `link.test.mjs` | the MCP link: target rule, status, drop and return, client-import failures |
 | `manager.test.mjs` | the manager session: reminders, singleton, identity, model, review fixes, persona |
+| `members.test.mjs` | the bundled amenities: manifests, patches, DSH's bundle inspection, pack listing, members' shipped imports |
 | `message-user.test.mjs` | `message_user` and the persona's rules for it |
 | `package.test.mjs` | core's manifest, patch and shipped source (static) |
 | `persona.test.mjs` | the persona's bold-punctuation rule against DSH's own chat markdown parser |
@@ -258,5 +267,4 @@ under its integration rows, and the integration packages run them before a relea
 development)
 ([`integration-page-stream`](<../integration-page-stream/>): core's page stream with fishball-ui and
 fishball-taskboard; [`integration-release`](<../integration-release/>): package boundaries and the
-release folder; [`integration-amenities`](<../integration-amenities/README.md>): core's icon as the
-family reference). Rules and runner: [docs/testing/README.md](<../../docs/testing/README.md>).
+release folder). Rules and runner: [docs/testing/README.md](<../../docs/testing/README.md>).

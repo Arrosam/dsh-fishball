@@ -5,8 +5,9 @@ generic MCP endpoint with its own OAuth 2.1 authorization server. An agent with 
 sessions, message them, read them, and answer their permission requests, questions and plan
 reviews. Fishball is one such agent, but any standard MCP client can connect.
 
-Its browser code is its own settings page and the hand-over marks (see
-[Hand over and Take back](#hand-over-and-take-back)), so every DSH with the connector shows them.
+Its browser code is its own settings page, the settings pages of its bundled amenities and the
+hand-over marks (see [Hand over and Take back](#hand-over-and-take-back)), so every DSH with the
+connector shows them.
 The sidebar entries, their windows, the light and the notify prompt come from optional
 [`dsh-connector-ui`](https://www.npmjs.com/package/dsh-connector-ui). It shows a **Fishball**
 entry for the hosted instance, independent of pairing and Quick access. Connected agents with an
@@ -30,6 +31,14 @@ dsh plugin --profile web add dsh-agent-connector
 
 Start DSH. pnpm may report DSH's own packages as missing peers. DSH provides them at run time, so
 you can ignore that warning.
+
+The connector depends on and bundles
+[`dsh-connector-adapter`](https://www.npmjs.com/package/dsh-connector-adapter) and
+[`dsh-connector-watchdog`](https://www.npmjs.com/package/dsh-connector-watchdog), and its patch
+inserts their rows, so this one install loads both; their settings are on its Plugins page. Do not
+also add either of them directly, and remove an older `dsh-connector-amenities` before upgrading
+(`dsh plugin --profile web remove dsh-connector-amenities`): both would insert the same rows and
+DSH would not start. Saved settings carry over (the row ids are unchanged).
 
 ## Uninstall
 
@@ -331,9 +340,11 @@ user-facing description.
 ```
 packages/dsh-connector/
   index.js           the dsh-connector row; composes src/wire/
-  client.js          browser half: the settings page, loads client.marks.js, exports `ui`
+  client.js          browser half: the settings page, loads client.marks.js and client.amenities.js, exports `ui`
   client.marks.js    Hand over / Take back, "Managed by", the managed row mark
-  cordis.patch.yml   inserts the dsh-connector and dsh-connector-ui rows
+  client.amenities.js  the adapter's and Watchdog's settings pages (Configure and Fishball settings card)
+  cordis.patch.yml   inserts the dsh-connector and dsh-connector-ui rows, then the members'
+                     dsh-connector-adapter, preset-watchdog and dsh-connector-watchdog rows
   src/               host code (table below)
   mcp-schema/        ./mcp-schema: the K1 contract (schemas, events, codes, limits)
   tools/             ./tools: the K2 contribution contract and defineTool

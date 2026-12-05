@@ -13,7 +13,7 @@ describes its public contract.
 
 | Folder | Package | Shipped | What it is |
 | --- | --- | --- | --- |
-| [packages/dsh-instance](<packages/dsh-instance/README.md>) | `dsh-instance` | yes (npm, `alpha`) | The plugin: launches Fishball in a private child DSH profile under `<DSH_HOME>/fishball/runtime`, places `fishball-core` (with `fishball-ui`) and `fishball-amenities` in it, provisions a hosted token from `dsh-agent-connector`, syncs model providers, its settings page, Fishball's plugins on DSH's Plugins page, and the `uninstall.js` cleanup command. |
+| [packages/dsh-instance](<packages/dsh-instance/README.md>) | `dsh-instance` | yes (npm, `alpha`) | The plugin: launches Fishball in a private child DSH profile under `<DSH_HOME>/fishball/runtime`, places `fishball-core` (with `fishball-ui` and its bundled amenities) in it and withdraws an older `fishball-amenities`, provisions a hosted token from `dsh-agent-connector`, syncs model providers, its settings page, Fishball's plugins on DSH's Plugins page, and the `uninstall.js` cleanup command. |
 | [packages/test-helpers](<packages/test-helpers/README.md>) | `@dsh-instance/test-helpers` | no (private) | Shared test tools: per-SDK module binding, case naming, scratch folders, waits, a scripted DSH page, a real host DSH, and the test runner. |
 
 ## Integration packages
@@ -90,7 +90,7 @@ For the opt-in `remoteEmbedUrl` override and companion sidebar patch, see
 - For copy and live checkout placement, see [The child](packages/dsh-instance/README.md#the-child)
   and [Live Fishball development](packages/dsh-instance/README.md#live-fishball-development-opt-in).
 - From `dsh-fishball-instance/`, `npm run pack` builds into `dsh-fishball-instance/.runtime/release/<version>/`.
-  It embeds core and amenities tarballs from `--fishball-release <dir>`, `FISHBALL_RELEASE_DIR`,
+  It embeds the `fishball-core` tarball (which bundles the amenities) from `--fishball-release <dir>`, `FISHBALL_RELEASE_DIR`,
   or, by default, `dsh-fishball/.runtime/release/<version>/` (build with `npm run pack:v3` from the
   monorepo root first). `npm run pack:check` checks an existing release offline.
 
