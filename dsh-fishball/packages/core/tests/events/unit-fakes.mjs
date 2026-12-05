@@ -4,7 +4,8 @@
  *
  * - `memoryTable()`: a `KvTable` (`get`, `entries`, `put`, `update`, `delete`) over a Map; it counts
  *   `entries()` calls (each is a full read of the table) and can fail the next `delete`s;
- * - `fakeTimers()`: the delivery's `{setTimeout, clearTimeout}`; `fire()` ends every armed window;
+ * - `fakeTimers()`: the delivery's `{setTimeout, clearTimeout}`; `fire()` ends every armed window
+ *   (a row that needs time, e.g. window − 1 ms, passes world.mjs `fakeClock().timers` instead);
  * - `fakeAgent()`: the parts of a DSH `Agent` core's hand-over uses (`ctx.on`, `runMaintenance`,
  *   `whenIdle`, `followup`, `inbox`, `session`), with the turn steps a row plays itself: a turn
  *   claims a message, the turn ends, the agent becomes idle (DSH's own event names, constants.mjs DSH);
@@ -13,11 +14,13 @@
  * Modules are imported bound to the current DSH (their `@deepseek-ai/*` imports resolve to it).
  */
 import path from 'node:path'
-import { setImmediate as nextTurn } from 'node:timers/promises'
 import { importBound } from 'fishball-test-helpers/bind'
 import { STATE } from '../../contracts/constants.js'
 import { TARGETS } from '../support/targets-oracle.mjs'
-import { DSH, SUBJECT, WAIT, keyOf } from './constants.mjs'
+import { DSH, SUBJECT, keyOf } from './constants.mjs'
+
+/** Lets queued microtasks and immediates run (a harness wait, never an oracle). */
+export { settle } from 'fishball-test-helpers/wait'
 
 /** One of core's events modules (`src/events/<file>`), bound to the current DSH. */
 export const eventsModule = (file) => importBound(path.join(SUBJECT.dir, file))
@@ -27,11 +30,6 @@ export const eventKey = (source, eventId) => keyOf(TARGETS.key.kind.event, sourc
 
 /** A source's target epoch (MULTI-1: `{targetId, endpointEpoch}`). */
 const epochOf = (source) => JSON.stringify([source.targetId, source.endpointEpoch])
-
-/** Lets queued microtasks and immediates run (a harness wait, never an oracle). */
-export async function settle() {
-  for (let i = 0; i < WAIT.immediateTurns; i += 1) await nextTurn()
-}
 
 /** A Map-backed KvTable. `reads` counts `entries()` calls; `failDeletes(n)` rejects the next n deletes. */
 export function memoryTable(records = []) {
@@ -115,16 +113,16 @@ export function fakeAgent() {
 const presentEvent = (event) => [{ type: 'text', text: `${event.type} ${event.eventId}` }]
 
 /**
- * Core's ledger and delivery list over fakes; `batching` is the wake settings the delivery reads.
+ * Core's ledger and delivery list over fakes; `batching` is the wake settings the delivery reads
+ * (one object, read live: a row may change its fields between events); `timers` its quiet-window timers.
  * `record(event, source)` writes the event's ledger record in state `fishball` (accepted for
  * Fishball) and returns it, for `delivery.add`. `retire(source)` retires that target epoch as core
  * does: `live` answers false for it from then on, and `delivery.retire` is told.
  */
-export async function openDelivery({ batching }) {
+export async function openDelivery({ batching, timers = fakeTimers() }) {
   const [{ createDelivery }, { createLedger }] = await Promise.all([eventsModule('delivery.js'), eventsModule('ledger.js')])
   const ledger = createLedger(memoryTable(), Date.now)
   const agent = fakeAgent()
-  const timers = fakeTimers()
   const retired = new Set()
   const presented = []
   const live = (source) => !retired.has(epochOf(source))

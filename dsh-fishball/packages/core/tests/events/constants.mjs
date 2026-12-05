@@ -191,6 +191,15 @@ export const WAKE_CONTRACT = Object.freeze({
   batchLimit: (n) => coreValue('TEXT').batchLimit(n),
   /** `createEvents`'s `batching` for the pre-batching suites: the defaults with a 0 s window. Undefined before WAKE exists. */
   get immediate() { const wake = EVENTS_CONSTANTS.WAKE; return wake === undefined ? undefined : { ...wake.defaults, classes: { ...wake.defaults.classes }, quietWindowSeconds: 0 } },
+  /**
+   * A mutable wake config for a row (`batching()` returns this one object, read at each event, so a
+   * row may change it live): the required defaults (WAKE_REQUIRED) unless overridden.
+   */
+  config(overrides = {}) {
+    const { wake, silent } = coreValue('WAKE').class
+    const classes = Object.fromEntries([...[...WAKE_REQUIRED.wake, WAKE_REQUIRED.drift].map((type) => [type, wake]), ...WAKE_REQUIRED.silent.map((type) => [type, silent])])
+    return { quietWindowSeconds: WAKE_REQUIRED.quietWindowSeconds, maxBatch: WAKE_REQUIRED.maxBatch, classes, ...overrides }
+  },
 })
 
 /** Harness waits only; never a product oracle. */
@@ -216,6 +225,8 @@ export const WAKE_REQUIRED = Object.freeze({
   minMaxBatch: 1,
   msPerSecond: 1000,
 })
+/** `seconds` of the quiet window in milliseconds (the fake clock's unit). */
+export const wakeMs = (seconds) => seconds * WAKE_REQUIRED.msPerSecond
 
 /** Node's process events a case listens to. */
 export const PROCESS_EVENT = Object.freeze({ unhandledRejection: 'unhandledRejection' })

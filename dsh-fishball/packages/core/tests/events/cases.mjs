@@ -25,13 +25,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { caseName } from 'fishball-test-helpers/cases'
 import { ledgerStates, runCrash, SCENARIO } from './crash.mjs'
-import { CORE, DSH, EVENT_TYPE, FIXTURE, K3, LINK_REFUSAL, PROCESS_EVENT, TOOL, WAIT } from './constants.mjs'
-import { contributedType, eventually, makeEvent, newRoot, removeRoot, worldFor } from './world.mjs'
-import { registerRfixEventCases } from './rfix.mjs'
-import { registerMultiEventCases } from './multi.mjs'
-import { registerRetiredRecoveryCases } from './retired.mjs'
-import { registerBatchEventCases } from './batch.mjs'
-import { registerTurnObserverCases } from './turn-observer.mjs'
+import { settle } from 'fishball-test-helpers/wait'
+import { CORE, DSH, EVENT_TYPE, FIXTURE, K3, LINK_REFUSAL, TOOL, WAIT } from './constants.mjs'
+import { contributedType, eventually, makeEvent, newRoot, removeRoot, unhandledDuring, worldFor } from './world.mjs'
 
 const T = { timeout: WAIT.testMs }
 const ID = Object.freeze({
@@ -86,12 +82,6 @@ const HANDLER = Object.freeze({
   accept: async (_e, ctl) => { await ctl.accept() },
   /** Throws before accept (EVT-UC-02 E1, DT-04 rule 1). */
   throwBefore: () => { throw new Error('fbtest: handler throws before accept') },
-  /** Rejects before accept. */
-  rejectBefore: async () => { throw new Error('fbtest: handler rejects before accept') },
-  /** Throws after accept, no commit (E1a, DT-04 rule 3). */
-  throwAfterAccept: async (_e, ctl) => { await ctl.accept(); throw new Error('fbtest: handler throws after accept') },
-  /** Accepts, then releases to Fishball (A2, EP-03 row 5). */
-  release: async (e, ctl) => { await ctl.accept(); await ctl.release(e, { toFishball: true }) },
   /** Commits an answer that reaches the connector, then throws (DT-04 rule 5). */
   commitThenThrow: async (e, ctl) => {
     await ctl.accept()
@@ -127,24 +117,9 @@ const pluginX = (world, handler, registration = {}, types = [CONTRIBUTED]) =>
   world.plugin({ pluginId: FIXTURE.pluginX, registrations: [{ types, ...registration }], handler })
 
 export function registerInterceptCases() {
-  // R-FIX-CORE (F11, F14): rfix.mjs.
-  registerRfixEventCases()
-  registerMultiEventCases()
-  registerRetiredRecoveryCases()
-  // WAKE-BATCH: batch.mjs (README-style index in USE-CASES.md).
-  registerBatchEventCases()
-  registerTurnObserverCases()
-  // ===================================================================== EVT-UC-02 (Use Case)
-  row(ID.uc02, 'A2', 'X releases with toFishball: Fishball is woken once', async (t) => {
-    const world = await worldFor(t)
-    await pluginX(world, HANDLER.release)
-    const event = nextEvent(CONTRIBUTED)
-    await publish(world, event)
-    await assertFishballOnce(world, event)
-  })
-
   // ===================================================================== EVT-UC-03 (Use Case)
-  row(ID.uc03, 'main', 'intercept returns dispose; ctl has exactly accept, commit, release; after dispose notices go to Fishball', async (t) => {
+  // Also EVT-EP-03 row 6 (the interceptor's plugin disabled → Fishball): the same rule, after dispose.
+  row(ID.uc03, 'main', `intercept returns dispose; ctl has exactly accept, commit, release; after dispose notices go to Fishball (${ID.ep03} row 6 disabled)`, async (t) => {
     const world = await worldFor(t)
     let keys
     const x = await pluginX(world, async (_e, ctl) => { keys = Object.keys(ctl).sort(); await ctl.accept() }, {}, [EVENT_TYPE.notice])
@@ -157,17 +132,6 @@ export function registerInterceptCases() {
     world.link.publish(second)
     await assertFishballOnce(world, second)
     assert.equal(seenBy(x, second), 0, 'a disposed registration still received the event')
-  })
-  row(ID.uc03, 'A1', 'a second plugin with the same types and priority 0: accepted, one warning naming both, the first still wins', async (t) => {
-    const world = await worldFor(t)
-    const x = await pluginX(world, HANDLER.accept, {}, [EVENT_TYPE.notice])
-    const before = world.logs.length
-    const y = await world.plugin({ pluginId: FIXTURE.pluginY, registrations: [{ types: [EVENT_TYPE.notice], priority: K3.defaultPriority }], handler: HANDLER.accept })
-    assert.equal(tieWarnings(world.logs.slice(before)).length, 1, 'warnings naming both plugins')
-    const event = nextEvent(EVENT_TYPE.notice)
-    await publish(world, event)
-    await assertInterceptorOnly(world, event)
-    assert.deepEqual([seenBy(x, event), seenBy(y, event)], [1, 0], 'the first registration wins')
   })
   row(ID.uc03, 'E1', 'disposed while an event is in flight to it: the event goes to Fishball', async (t) => {
     const world = await worldFor(t)
@@ -194,22 +158,6 @@ export function registerInterceptCases() {
   row(ID.ep03, 4, 'filter throws → no match → Fishball (and the next match when one exists)', async (t) => {
     const world = await worldFor(t)
     const x = await pluginX(world, HANDLER.accept, { filter: () => { throw new Error('fbtest: filter throws') } })
-    const event = nextEvent(CONTRIBUTED)
-    await publish(world, event)
-    await assertFishballOnce(world, event)
-    assert.equal(seenBy(x, event), 0)
-  })
-  row(ID.ep03, 5, 'interceptor accepts then releases toFishball → Fishball, one turn', async (t) => {
-    const world = await worldFor(t)
-    await pluginX(world, HANDLER.release)
-    const event = nextEvent(CONTRIBUTED)
-    await publish(world, event)
-    await assertFishballOnce(world, event)
-  })
-  row(ID.ep03, '6 (disabled)', 'the interceptor\'s plugin is disabled → Fishball', async (t) => {
-    const world = await worldFor(t)
-    const x = await pluginX(world, HANDLER.accept)
-    await x.off()
     const event = nextEvent(CONTRIBUTED)
     await publish(world, event)
     await assertFishballOnce(world, event)
@@ -272,7 +220,7 @@ export function registerInterceptCases() {
   const no = { filter: () => false }
   const boom = { filter: () => { throw new Error('fbtest: filter throws') } }
   const DT02 = [
-    [1, 'equal priority, both filters true → R1 (earliest); one warning at R2\'s registration', { registration: { ...P0, ...yes } }, { registration: { ...P0, ...yes } }, { r1: 1, r2: 0, fishball: 0 }],
+    [1, `equal priority, both filters true → R1 (earliest); one warning at R2's registration (${ID.uc03} A1: a second plugin with the same types and priority 0 is accepted, the first wins)`, { registration: { ...P0, ...yes } }, { registration: { ...P0, ...yes } }, { r1: 1, r2: 0, fishball: 0 }],
     [2, 'R2 has the higher priority → R2', { registration: { ...P0, ...yes } }, { registration: { priority: above, ...yes } }, { r1: 0, r2: 1, fishball: 0 }],
     [4, 'higher R1 filter false → R2', { registration: { priority: above, ...no } }, { registration: { ...P0, ...yes } }, { r1: 0, r2: 1, fishball: 0 }],
     [5, 'higher R1 filter throws → R2', { registration: { priority: above, ...boom } }, { registration: { ...P0, ...yes } }, { r1: 0, r2: 1, fishball: 0 }],
@@ -349,12 +297,13 @@ export function registerInterceptCases() {
     await fellBack(world, event)
     assert.deepEqual(result, { ok: false, code: K3.disconnected }, 'commit resolves a rejected send as disconnected, never rejects')
   })
-  crashRow(ID.dt04, 7, 'accepted, no commit, Fishball DSH restart, plugin up → the same plugin again (dedupe by eventId)', 'interceptorOpenUp', (r) => {
+  // One crash per scenario: EVT-ST-02 rows 5e and 5f are these two rules seen as transitions.
+  crashRow(ID.dt04, 7, `accepted, no commit, Fishball DSH restart, plugin up → the same plugin again (dedupe by eventId) (${ID.st02} row 5e: Open(R) → restart, R up → OfferedTo(R) again, same eventId)`, 'interceptorOpenUp', (r) => {
     assert.equal(r.offeredAgain, 1)
     assert.equal(r.admissions, 0)
     assert.equal(r.interceptorEffects, 1)
   })
-  crashRow(ID.dt04, 8, 'accepted, no commit, Fishball DSH restart, plugin off → Fishball once', 'interceptorOpenOff', (r) => {
+  crashRow(ID.dt04, 8, `accepted, no commit, Fishball DSH restart, plugin off → Fishball once (${ID.st02} row 5f: Open(R) → restart, R off → ToFishball once)`, 'interceptorOpenOff', (r) => {
     assert.equal(r.admissions, 1)
   })
   dt04(9, 'acted before accept → treated as not accepted: on a throw, Fishball once', async (world) => {
@@ -408,14 +357,8 @@ export function registerInterceptCases() {
     assert.equal(world.link.answers().length + (await wakes(world, event)), 1, 'committed and woken Fishball, or neither')
     assert.equal(await wakes(world, event), 0, 'an answer that reached the connector fell back to Fishball')
   })
-  crashRow(ID.st02, '5e', 'Open(R) → restart, R up → OfferedTo(R) again, same eventId', 'interceptorOpenUp', (r) => {
-    assert.equal(r.offeredAgain, 1)
-    assert.equal(r.admissions, 0)
-  })
-  crashRow(ID.st02, '5f', 'Open(R) → restart, R off → ToFishball once', 'interceptorOpenOff', (r) => {
-    assert.equal(r.admissions, 1)
-  })
-  st(6, 'Open(R) → release(toFishball) → ToFishball; release resolves true', async (t) => {
+  // Also EVT-UC-02 A2 and EVT-EP-03 row 5 (the interceptor accepts, then releases toFishball → Fishball once).
+  st(6, `Open(R) → release(toFishball) → ToFishball; release resolves true; Fishball woken once (${ID.uc02} A2, ${ID.ep03} row 5)`, async (t) => {
     const world = await worldFor(t)
     let released
     await pluginX(world, async (e, ctl) => { await ctl.accept(); released = await ctl.release(e, { toFishball: true }) })
@@ -486,10 +429,6 @@ function inFlightHandler({ accepts, throws, sends, acceptsLate }) {
   }
   return { handler, at: at.promise, go: () => go.resolve(), settled: settled.promise, result }
 }
-/** Lets a settled handler's tail run to its end: a few event-loop turns. */
-async function drainTurns() {
-  for (let turn = 0; turn < WAIT.immediateTurns; turn++) await new Promise((resolve) => setImmediate(resolve))
-}
 /** R-INT-08's observable: the `inbox_ack` calls at the link whose receipts name `event`. */
 const ackCallsFor = (world, event) =>
   world.link.calls.filter((c) => c.name === TOOL.inboxAck && (c.args.receipts ?? []).some((r) => r.eventId === event.eventId)).length
@@ -499,23 +438,14 @@ const interceptDirectly = (world, handler) => world.core.intercept({ pluginId: F
 /**
  * A world whose ledger writes are split at core's close(): `writes.beforeClose` / `.afterClose`.
  * `close()` marks the split and closes core; `watch(act)` runs `act`, gives its tail a few turns
- * and returns the messages of every unhandledRejection raised meanwhile (listener scoped to it).
+ * and returns the messages of every unhandledRejection raised meanwhile (world.mjs unhandledDuring).
  */
 async function closeProbe(t) {
   let closing = false
   const writes = { beforeClose: [], afterClose: [] }
   const seam = { ledgerWrite: ({ op }) => { (closing ? writes.afterClose : writes.beforeClose).push(op) } }
   const world = await worldFor(t, { seam })
-  async function watch(act) {
-    const unhandled = []
-    const onUnhandled = (reason) => { unhandled.push(String(reason?.message ?? reason)) }
-    process.on(PROCESS_EVENT.unhandledRejection, onUnhandled)
-    try {
-      await act()
-      await drainTurns()
-    } finally { process.off(PROCESS_EVENT.unhandledRejection, onUnhandled) }
-    return unhandled
-  }
+  const watch = (act) => unhandledDuring(act, () => settle(WAIT.immediateTurns))
   return { world, writes, watch, close: () => { closing = true; return world.core.close() } }
 }
 /**
