@@ -64,5 +64,4 @@ no browser.
 
 - MSG-PAGE-EP-04 ("outside the Fishball page nothing changes"): it cannot be observed. fishball-page's guards keep
   DSH's web UI of a core + fishball-ui install on the manager session, and no public route shows another session there.
- 
 - CP-R2-09 "aria-label" and CP-R4-05: old todos for an accepted limit and an unspecified placement (see the mapping).
