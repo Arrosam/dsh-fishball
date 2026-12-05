@@ -22,7 +22,7 @@ No folder strings are used.
 **Release only** — never run it during development; see [Testing](../../../TESTING.md). From the monorepo root:
 
 ```bash
-npm run test:release -- --component=dsh-fishball --only=fishball-integration-page-ui   # about 2 min per DSH
+npm run test:release -- --component=dsh-fishball --only=fishball-integration-page-ui   # about 15 s per DSH
 ```
 
 It also runs with the other Fishball packages in `npm run test:release -- --component=dsh-fishball`.
@@ -56,8 +56,9 @@ no browser.
 
 - The history control now holds every state's label (Load earlier, Loading earlier, …) as spans and hides all but
   the current one. The driver reads the shown label, which still works on 0.2.2-rc.1's single label.
+- An owner row's text now ends with its send time, so the rows find an owner turn by the text it starts with.
 - DSH now prepends an older page by itself when wheel input reaches the history edge, as well as on a click on
-  "Load earlier". `pageOnce` wheels one step at a time and clicks only when DSH waits at the top. MSG-PAGING-ST-02
+  "Load earlier". `pageOnce` wheels one step at a time and clicks only when DSH waits at the top. MSG-PAGING-ST-01
   takes its anchor from the last viewport before the window grew and discounts that wheel step's own scroll.
 
 ## Not ported

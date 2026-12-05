@@ -10,6 +10,8 @@ const id = 'SELECTION-QUOTE'
 const HOST = Object.freeze({
   launchUrl: /dsh web: (http:\/\/127\.0\.0\.1:\d+\/\?token=\S+)/,
   bootMs: 45000, interactionMs: 5000, caseMs: 180000, requests: 'requests',
+  /** A control must be clickable when first aimed at (no retry: the rows wait for it first). */
+  clickTries: 1,
   redact: Object.freeze({ with: 'DSH Web started' }),
 })
 const UI = Object.freeze({
@@ -29,13 +31,9 @@ const TEXT = Object.freeze({
 const excerpt = TEXT.first + '\n' + TEXT.second
 const unavailable = !chromeBinary() && BROWSER.skipNoChrome
 
-/** The first visible match of `selector`: its centre and whether it is the topmost element there. */
-const AIM_VISIBLE = String(function aim(selector) {
-  const element = [...document.querySelectorAll(selector)].find(element => element.checkVisibility({ visibilityProperty: true }))
-  if (!element) return { missing: 'no visible ' + selector }
-  const box = element.getBoundingClientRect()
-  const x = box.left + box.width / 2, y = box.top + box.height / 2
-  return { x, y, onTarget: element.contains(document.elementFromPoint(x, y)), cover: null }
+/** The first visible match of `selector`. */
+const VISIBLE = String(function visibleMatch(selector) {
+  return [...document.querySelectorAll(selector)].find(element => element.checkVisibility({ visibilityProperty: true }))
 })
 
 async function openFishball(t) {
@@ -48,9 +46,10 @@ async function openFishball(t) {
   const url = new URL(launchUrl)
   url.searchParams.set('lang', 'en')
   const { devtools, stop } = await launchChromium()
-  t.after(stop)
-  const tab = await DshTab.open(devtools, url.href)
-  t.after(() => tab.close())
+  let tab
+  // One hook, in order: the tab closes before its browser stops.
+  t.after(async () => { await tab?.close(); await stop() })
+  tab = await DshTab.open(devtools, url.href)
   const page = (fn, ...args) => tab.call(fn, ...args)
   const visible = selector => page(selector => [...document.querySelectorAll(selector)].some(element => element.checkVisibility({ visibilityProperty: true })), selector)
   const waitFor = (selector, ms) => until(() => visible(selector), selector, ms)
@@ -67,7 +66,7 @@ async function openFishball(t) {
     page, waitFor, visible, until,
     /** One trusted click on the first visible match, which must be the topmost element at its centre. */
     async click(selector) {
-      assert.equal(await tab.clickAimed(AIM_VISIBLE, [selector], 1), true, 'Control is not clickable: ' + selector)
+      assert.equal(await tab.clickFound(VISIBLE, [selector], selector, HOST.clickTries), true, 'Control is not clickable: ' + selector)
     },
     type: text => tab.send('Input.insertText', { text }),
     async requestWith(text) {

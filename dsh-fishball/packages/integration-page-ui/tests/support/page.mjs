@@ -21,8 +21,32 @@ export const DRIVER = Object.freeze({
   exceptionEvent: 'Runtime.exceptionThrown',
   /** A window property only the outgoing document carries, and the frame probe's records. */
   staleDocument: '__fbtestOutgoingDocument', probe: '__fbtestOpenTurnProbe',
-  noReload: 'no new Fishball document after reload', notAimed: 'covered by ',
+  noReload: 'no new Fishball document after reload', notAimed: 'covered by ', missing: 'no control ',
 })
+
+/**
+ * Page-side helpers spliced into the probes by name (a probe runs as plain source in the page):
+ * SHOWN_LABEL - the label a DSH history control shows. DSH 0.2.2-rc.3 renders every state's label (Load
+ *   earlier, Loading earlier, …) inside the one button and hides all but the current one (aria-hidden);
+ *   0.2.2-rc.1 renders only the current label.
+ * NORMAL_TEXT - an element's text with white space collapsed, cut to `chars` (all when undefined).
+ * AIM_CENTRE - an element's centre and whether it is the topmost element there (else what covers it).
+ */
+const PAGE_HELPERS = Object.freeze({
+  SHOWN_LABEL: function shownLabel(button) {
+    const live = [...button.children].filter((c) => c.tagName === 'SPAN' && c.getAttribute('aria-hidden') !== 'true')
+    return (live.length > 0 ? live.map((s) => s.textContent).join('') : button.textContent).trim()
+  },
+  NORMAL_TEXT: function normalText(el, chars) { return el.textContent.replace(/\s+/g, ' ').trim().slice(0, chars) },
+  AIM_CENTRE: function aimCentre(el) {
+    const r = el.getBoundingClientRect()
+    const x = r.x + r.width / 2
+    const y = r.y + r.height / 2
+    const hit = document.elementFromPoint(x, y)
+    return { x, y, onTarget: Boolean(hit && el.contains(hit)), cover: hit && !el.contains(hit) ? hit.outerHTML.replace(/ class="[^"]*"/g, '').slice(0, 160) : null }
+  },
+})
+const withPageHelpers = (fn) => Object.entries(PAGE_HELPERS).reduce((source, [name, helper]) => source.replaceAll(name, String(helper)), String(fn))
 
 /** One logged-out tab: open() configures it (beforeNavigate) and navigates; a failure closes it. */
 export class DshTab {
@@ -59,14 +83,15 @@ export class DshTab {
   call(fn, ...args) { return this.raw.call(fn, ...args) }
 
   /**
-   * A trusted click on the control `aim(...args)` locates in the page ({x, y, onTarget, cover} or
-   * {missing}), once it is the topmost element there: true, or why not after `tries` attempts.
+   * A trusted click on the element `find(...args)` returns in the page (`what` names it), once it is
+   * the topmost element at its centre: true, or why not after `tries` attempts.
    */
-  async clickAimed(aim, args, tries = DRIVER.aimTries) {
+  async clickFound(find, args, what, tries = DRIVER.aimTries) {
+    const aim = withPageHelpers('function aim(...args) { const el = (' + find + ')(...args); return el ? (AIM_CENTRE)(el) : null }')
     let at
     for (let i = 0; i < tries; i++) {
       at = await this.call(aim, ...args)
-      if (at.missing) return at.missing
+      if (!at) return DRIVER.missing + what
       if (at.onTarget) { await this.raw.click(at.x, at.y); return true }
       await sleep(DRIVER.pollMs)
     }
@@ -82,12 +107,13 @@ const MARK_DOCUMENT = String(function mark(key) { window[key] = true })
 const NEW_DOCUMENT = String(function fresh(key, pageMark) { return !window[key] && document.readyState === 'complete' && document.documentElement.hasAttribute(pageMark) })
 
 /** The transcript facts the cases read, in one page evaluation (`P`: the selectors); `strong` is the Markdown evidence. */
-const SNAPSHOT = String(function snapshot(P) {
+const SNAPSHOT = withPageHelpers(function snapshot(P) {
+  const text = NORMAL_TEXT
   const rows = [...document.querySelectorAll(P.row)].map((el) => {
     return {
       kind: el.getAttribute(P.kind), part: el.getAttribute(P.part), turn: el.getAttribute(P.turn),
-      text: el.textContent.replace(/\s+/g, ' ').trim().slice(0, P.textChars), length: el.textContent.length,
-      strong: [...el.querySelectorAll('strong')].map((s) => s.textContent),
+      text: text(el, P.textChars), length: el.textContent.length,
+      strong: [...el.querySelectorAll(P.strong)].map((s) => s.textContent),
       visible: el.checkVisibility(), inConversation: Boolean(el.closest(P.conversation)), bubble: Boolean(el.querySelector(P.bubble)),
     }
   })
@@ -99,28 +125,38 @@ const SNAPSHOT = String(function snapshot(P) {
  * The open-turn probe: on every animation frame (the state about to be painted, after fishball-page's
  * fold has run), every visible nonempty assistant response seat of a turn DSH has not closed yet (no
  * turn control) is recorded once as {turn, text}. A poll can miss a brief disclosure or a partial
- * prefix; a frame cannot. `frames` proves the probe ran.
+ * prefix; a frame cannot. The positive control: `open` lists every turn seen open with a nonempty
+ * response seat, visible or not, so a probe that stopped matching seats cannot pass silently; a
+ * frame that throws is reported (`error`) and the next one still runs.
  */
-const PROBE_START = String(function start(P, key) {
-  const state = { frames: 0, seen: new Map() }
+const PROBE_START = withPageHelpers(function start(P, key) {
+  const text = NORMAL_TEXT
+  const state = { frames: 0, open: new Set(), seen: new Map(), error: null }
   window[key] = state
   const tick = () => {
     if (window[key] !== state) return
-    state.frames++
-    const closed = new Set([...document.querySelectorAll(P.control)].map((el) => el.getAttribute(P.controlAttr)))
-    for (const el of document.querySelectorAll(P.response)) {
-      const turn = el.getAttribute(P.turn)
-      const text = el.textContent.replace(/\s+/g, ' ').trim().slice(0, P.textChars)
-      if (text && !closed.has(turn) && el.checkVisibility()) state.seen.set(turn + '\n' + text, { turn, text })
+    try {
+      state.frames++
+      const closed = new Set([...document.querySelectorAll(P.control)].map((el) => el.getAttribute(P.controlAttr)))
+      for (const el of document.querySelectorAll(P.response)) {
+        const turn = el.getAttribute(P.turn)
+        const shown = text(el, P.textChars)
+        if (!shown || closed.has(turn)) continue
+        state.open.add(turn)
+        if (el.checkVisibility()) state.seen.set(turn + '\n' + shown, { turn, text: shown })
+      }
+    } catch (error) {
+      state.error ??= String(error)
+    } finally {
+      requestAnimationFrame(tick)
     }
-    requestAnimationFrame(tick)
   }
   requestAnimationFrame(tick)
 })
 const PROBE_STOP = String(function stop(key) {
   const state = window[key]
   window[key] = null
-  return state ? { frames: state.frames, seen: [...state.seen.values()] } : null
+  return state ? { frames: state.frames, error: state.error, open: [...state.open], seen: [...state.seen.values()] } : null
 })
 
 /** A tab on the world's DSH, logged in with the boot's owner cookie; `selectors` are the caller's words. */
@@ -168,41 +204,26 @@ export class TranscriptTab extends DshTab {
   stopProbe() { return this.call(PROBE_STOP, DRIVER.probe) }
 }
 
-/**
- * The label a DSH history control shows. DSH 0.2.2-rc.3 renders every state's label (Load earlier,
- * Loading earlier, …) inside the one button and hides all but the current one (aria-hidden); 0.2.2-rc.1
- * renders only the current label. Spliced into the paging probes as SHOWN_LABEL.
- */
-function shownLabel(button) {
-  const live = [...button.children].filter((c) => c.tagName === 'SPAN' && c.getAttribute('aria-hidden') !== 'true')
-  return (live.length > 0 ? live.map((s) => s.textContent).join('') : button.textContent).trim()
-}
-const withLabel = (fn) => String(fn).replace('SHOWN_LABEL', String(shownLabel))
 
 /** The scrollport, every message row's top relative to it, and DSH's "Load earlier" control. */
-const VIEWPORT = withLabel(function viewport(P) {
+const VIEWPORT = withPageHelpers(function viewport(P) {
   const label = SHOWN_LABEL
+  const text = NORMAL_TEXT
   const scroller = document.querySelector(P.scroller)
   if (!scroller) return { missing: true }
   const top = scroller.getBoundingClientRect().top
   const messages = [...document.querySelectorAll('[' + P.kind + '="' + P.messageKind + '"]')].map((el) => {
     const r = el.getBoundingClientRect()
-    return { text: el.textContent.replace(/\s+/g, ' ').trim(), y: r.top - top, height: r.height, visible: el.checkVisibility() }
+    return { text: text(el), y: r.top - top, height: r.height, visible: el.checkVisibility() }
   })
   const older = [...document.querySelectorAll('button')].find((b) => P.loadOlder.includes(label(b)))
   return { scrollTop: scroller.scrollTop, clientHeight: scroller.clientHeight, messages, older: older ? { disabled: older.disabled } : null }
 })
 
-/** The centre of DSH's "Load earlier" control and whether it is the topmost element there. */
-const AIM_LOAD_OLDER = withLabel(function aim(P) {
+/** DSH's "Load earlier" control, if it shows. */
+const LOAD_OLDER = withPageHelpers(function loadOlder(P) {
   const label = SHOWN_LABEL
-  const button = [...document.querySelectorAll('button')].find((b) => P.loadOlder.includes(label(b)))
-  if (!button) return { missing: 'no control Load earlier' }
-  const r = button.getBoundingClientRect()
-  const x = r.x + r.width / 2
-  const y = r.y + r.height / 2
-  const hit = document.elementFromPoint(x, y)
-  return { x, y, onTarget: Boolean(hit && button.contains(hit)), cover: hit && !button.contains(hit) ? hit.outerHTML.replace(/ class="[^"]*"/g, '').slice(0, 160) : null }
+  return [...document.querySelectorAll('button')].find((b) => P.loadOlder.includes(label(b)))
 })
 
 /** The scrollport's centre (where wheel input is sent). */
@@ -215,7 +236,7 @@ const SCROLLER_POINT = String(function scrollerPoint(P) {
 export class PagingTab extends TranscriptTab {
   viewport() { return this.call(VIEWPORT, this.selectors) }
   /** A trusted click on DSH's own "Load earlier" control: true, or why not. */
-  clickLoadOlder() { return this.clickAimed(AIM_LOAD_OLDER, [this.selectors]) }
+  clickLoadOlder() { return this.clickFound(LOAD_OLDER, [this.selectors], this.selectors.loadOlder[0]) }
 
   /**
    * One trusted wheel step toward the top of the scrollport: the distance it asked to scroll (its delta,

@@ -9,7 +9,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 export const QUOTE_HOST = Object.freeze({
   shutdownMs: 3000, pollMs: 20, encoding: 'utf8', kill: 'SIGKILL',
-  silent: 'the fixture did not answer ', exited: 'the fixture exited (', timedOut: 'Timed out waiting for ',
+  silent: 'the fixture did not answer ', exited: 'the fixture exited (', disconnected: 'disconnected', timedOut: 'Timed out waiting for ',
 })
 
 export class QuoteHostHelper {
@@ -19,7 +19,9 @@ export class QuoteHostHelper {
   constructor(t, file, env, redact = null) {
     this.redact = redact
     this.child = fork(file, { env, silent: true })
+    // A spawn failure rejects this; stop() and request() report it, so it is never left unhandled.
     this.exited = once(this.child, 'exit')
+    this.exited.catch(() => {})
     for (const stream of [this.child.stdout, this.child.stderr]) stream.setEncoding(QUOTE_HOST.encoding).on('data', (chunk) => { this.#output += chunk })
     t.after(() => this.stop())
   }
@@ -36,9 +38,16 @@ export class QuoteHostHelper {
     try { await this.exited } finally { clearTimeout(kill) }
   }
 
-  /** The child's next IPC message, or the first one when `send` is given (sent once listening). */
+  /**
+   * The child's next IPC message, or its reply when `send` is given (sent once listening). Replies are not
+   * correlated: one arriving after a timeout would answer the next request (harmless for the idempotent
+   * 'requests' poll, which is the only message the fixture answers).
+   */
   request(send, budgetMs) {
     const { child } = this
+    if (!child.connected || child.exitCode !== null || child.signalCode !== null) {
+      return Promise.reject(new Error(QUOTE_HOST.exited + (child.exitCode ?? child.signalCode ?? QUOTE_HOST.disconnected) + '):\n' + this.report()))
+    }
     return new Promise((resolve, reject) => {
       const settle = (fn, value) => { clearTimeout(timer); child.off('message', onMessage); child.off('exit', onExit); fn(value) }
       const onMessage = (message) => settle(resolve, message)
@@ -47,7 +56,8 @@ export class QuoteHostHelper {
       child.on('message', onMessage)
       child.once('exit', onExit)
       if (send === undefined) return
-      try { child.send(send) } catch (error) { settle(reject, error) }
+      // A failed send is reported to the callback (it would otherwise be an unhandled 'error' event).
+      child.send(send, (error) => { if (error) settle(reject, error) })
     })
   }
 

@@ -42,9 +42,14 @@ function assertSent(snap, phase) {
   assert.deepEqual(visibleTexts(snap, SENT.after), [], phase + ': the ordinary final also showed beside the delivered send')
 }
 
-/** What the frame probe saw of `turn`'s assistant text while DSH had not closed it. */
-function openTurnText(f, turn) {
+/**
+ * What the frame probe saw painted of `turn`'s assistant text while DSH had not closed it. `seenOpen`:
+ * the probe must also have seen the turn open with a reply seat (its draft), so it cannot pass blind.
+ */
+function openTurnText(f, turn, { seenOpen = true } = {}) {
   assert.ok(f.probe?.frames > 0, 'the frame probe never ran')
+  assert.equal(f.probe.error, null, 'the frame probe failed')
+  if (seenOpen) assert.ok(f.probe.open.includes(turn), 'the frame probe never saw turn ' + turn + ' open with a reply seat')
   return f.probe.seen.filter((seen) => seen.turn === turn).map((seen) => seen.text)
 }
 
@@ -81,7 +86,7 @@ export function registerMessagePageCases() {
   test('MSG-PAGE-ST-02', 'owner Stop closes the turn without promoting the draft', (f) => {
     assert.equal(settled(f.beforeStop, STOPPED), false, 'the turn was already closed before Stop')
     assert.deepEqual(openTurnText(f, f.turns.stopped), [], 'the stopped turn painted its draft while open')
-    assert.deepEqual(visibleTexts(f.stopped, STOPPED.draft), [], 'the stopped turn exposed its draft')
+    for (const snap of [f.beforeStop, f.stopped]) assert.deepEqual(visibleTexts(snap, STOPPED.draft), [], 'the stopped turn exposed its draft')
     assertFinal(f.stopped)
   })
   test('MSG-PAGE-ST-03', 'reload (a new document) restores the same final and keeps the stopped turn quiet', (f) => {
@@ -91,7 +96,8 @@ export function registerMessagePageCases() {
   test('MSG-PAGE-ST-04', 'a delivered send is the turn\'s one visible reply, live and after reload; its ordinary final stays hidden', (f) => {
     assert.equal(f.sendRequests.length, 2, 'the send turn did not run both scripted steps')
     assert.ok(f.sendRequests[0].tools.includes(SENT.tool), 'the manager was not offered ' + SENT.tool)
-    assert.deepEqual(openTurnText(f, f.turns.sent), [], 'the send turn painted assistant text while open')
+    // The send turn runs unheld, so it may close before a frame sees its seat.
+    assert.deepEqual(openTurnText(f, f.turns.sent, { seenOpen: false }), [], 'the send turn painted assistant text while open')
     assertSent(f.sent, 'live')
     assertSent(f.reloaded, 'replay')
   })

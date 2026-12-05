@@ -179,5 +179,9 @@ for (const [scenario, transcript, expected] of settledCases) {
     assert.deepEqual(page.bubbles(), expected, 'live transcript')
     page.replay(entries)
     assert.deepEqual(page.bubbles(), expected, 'replayed transcript')
+    // Cold replay (a fresh page, as after reload) must agree without any live state.
+    const cold = await openConversation(t)
+    cold.replay(entries)
+    assert.deepEqual(cold.bubbles(), expected, 'cold-replayed transcript')
   })
 }

@@ -19,6 +19,8 @@ export const PAGE = Object.freeze({
     turn: 'data-chat-turn',
     conversation: '[data-slot="main.conversation"]',
     bubble: '[data-fishball-message]',
+    // Markdown evidence: the bold words a row draws.
+    strong: 'strong',
     // DSH's ordinary assistant reply seat (also a turn's tool-calling draft).
     response: '[data-chat-flow-kind="assistant-step"][data-chat-group-part="response"]',
     control: 'button[data-turn-process]',
