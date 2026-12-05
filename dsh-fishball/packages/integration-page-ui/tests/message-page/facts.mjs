@@ -8,7 +8,8 @@ import { pageWorld } from '../support/world.mjs'
 import { BUDGET, PAGE, READ_ONLY_TOOL, SESSION_ROUTE, SKIP_NO_CHROME } from './constants.mjs'
 
 export const draftStep = (text) => [{ text }, READ_ONLY_TOOL]
-export const turnOf = (snap, marker) => snap.rows.find((row) => row.text === marker)?.turn
+// DSH 0.2.2-rc.3 appends the send time to an owner row's text, so the owner's words only start it.
+export const turnOf = (snap, owner) => snap.rows.find((row) => row.text.startsWith(owner))?.turn
 export const markedRows = (snap, marker) => snap.rows.filter((row) => row.inConversation && row.text.startsWith(marker))
 export const visibleTexts = (snap, marker) => markedRows(snap, marker).filter((row) => row.visible).map((row) => row.text)
 export const controlOf = (snap, turn) => snap.controls.find((control) => control.turn === turn)

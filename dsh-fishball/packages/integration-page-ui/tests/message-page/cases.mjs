@@ -9,7 +9,7 @@ async function startHeld(h, sessionId, turn, final) {
   assert.ok(await until(() => h.call('held', { sessionId }), BUDGET.heldMs, BUDGET.pollMs), 'the second model request never arrived')
 }
 
-const ownerVisible = (snap, turn) => visibleTexts(snap, turn.owner).includes(turn.owner)
+const ownerVisible = (snap, turn) => visibleTexts(snap, turn.owner).length > 0
 const settled = (snap, turn) => ownerVisible(snap, turn) && Boolean(controlOf(snap, turnOf(snap, turn.owner)))
 
 async function sampleUntilClosed(tab) {

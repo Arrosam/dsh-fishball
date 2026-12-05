@@ -53,7 +53,8 @@ const subscribe = () => noop
 async function openPage(t) {
   let plugin, definition, bubbleSlot
   const directReply = { version: 1, sessionId: UI.session, afterSeq: UI.legacyEndSeq, lastLegacyTurn: HOST.turn }
-  const element = { setAttribute: noop, removeAttribute: noop, toggleAttribute: noop }
+  // fishball-page's reply fold reads whether the page is ready (hasAttribute) since the direct-reply cutover.
+  const element = { setAttribute: noop, removeAttribute: noop, toggleAttribute: noop, hasAttribute: () => false, matches: () => false }
   const document = {
     documentElement: element, baseURI: UI.origin, body: {}, adoptedStyleSheets: [],
     addEventListener: noop, removeEventListener: noop, querySelector: () => null, querySelectorAll: () => [],
