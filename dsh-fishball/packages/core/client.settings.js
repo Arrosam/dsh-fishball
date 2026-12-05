@@ -538,6 +538,7 @@ window.__ModuleLoader__.load({
         id: 'target:' + target.targetId,
         values: parent ? { token: '' } : { url: target.url, token: '' },
         rules: parent ? {} : { url: kit.rules.mcpUrl },
+        writeOnly: ['token'],
         save: async (draft) => {
           if (draft.token !== '' && !await token.write(ref, draft.token)) return { token: t('saveFailed') }
           if (!parent && draft.url !== target.url) {

@@ -1097,9 +1097,10 @@ window.__ModuleLoader__.load({
        * A staged card's draft (README §3). `values`: the saved texts by field; `rules`: field → RULES check;
        * `save(draft)`: resolves to true, or to {field: phrase} for server refusals shown in the same slot.
        * Errors show on blur and on Save; Save focuses the first invalid field. A change of the saved values
-       * (another writer) resets an untouched draft only.
+       * (another writer) resets an untouched draft only. `writeOnly` fields (secrets) are never read back, so a
+       * successful Save empties them itself.
        */
-      function useStaged({ id, values, rules = {}, save, extraDirty = false, onDiscard }) {
+      function useStaged({ id, values, rules = {}, save, extraDirty = false, onDiscard, writeOnly = [] }) {
         const [draft, setDraft] = React.useState(values)
         const [shown, setShown] = React.useState({})
         const [refused, setRefused] = React.useState({})
@@ -1140,6 +1141,7 @@ window.__ModuleLoader__.load({
           setSaving(false)
           if (answer === true) {
             touched.current = false
+            if (writeOnly.length) setDraft((current) => ({ ...current, ...Object.fromEntries(writeOnly.map((field) => [field, values[field]])) }))
             setShown({})
             setRefused({})
             flash()
