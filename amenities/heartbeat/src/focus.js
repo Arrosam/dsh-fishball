@@ -19,6 +19,8 @@ export function withinFocusLimit(text) {
  * the row's child and a row replacement re-applies the row, each with a new store, while an older
  * store's write may still be in flight: the atomic rename keeps the file whole, not the order, so
  * the queue cannot belong to one store. An entry is dropped once its file has no write pending.
+ * Keyed by path.resolve, not realpath: every store gets its home from the same profileContext, so
+ * one home is never reached by two spellings within a process.
  */
 const queues = new Map()
 
