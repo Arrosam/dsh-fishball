@@ -362,6 +362,35 @@ row(world, 'TBPF-ST-13', 'authored hook', 'an authored time hook added on the ga
   assert.equal((await wakesOf(tb, id, next)).length, 1, 'the resolved gate wakes again')
 })
 
+// R3 P2 (the review of 2026-12-06): an authored hook may defer only the step gate (TBPF-ST-13 shows it defer, then
+// wake). A step in review waits on its owner, so a time hook there is refused and installs nothing; installed, it
+// would unlock and wake Fishball again and again while the owner decides. DT over the blockedReason.
+const timedBlock = (at) => ({ reason: AUTHORED.block.reason, hook: { kind: AUTHORED.block.hook.kind, at } })
+for (const [reason, prepare, accepted] of [
+  ['next_step', async (tb) => (await gatedTask(tb, 'hook on gate')).id, true],
+  ['step_review', async (tb) => {
+    const id = await taskWith(tb, 'hook on step review', [[reviewStep('R')], ['B']])
+    await inReview(tb, id, 'R')
+    return id
+  }, false],
+]) {
+  row(world, 'R3-P2-step-review:', reason, 'a time hook added (blocked → blocked) on a task blocked ' + reason + (accepted ? ' is accepted and keeps the gate' : ' is refused: the task, its block and the revision stay as they were'), async (tb) => {
+    const id = await prepare(tb)
+    await tb.quiet()
+    const [before, revision] = [await tb.task(id), (await tb.read()).revision]
+    const out = await tb.tool(TOOL.update, { id, status: STATUS.blocked, block: timedBlock(Date.now() + HOOK_MS) })
+    const after = await tb.task(id)
+    if (accepted) {
+      assert.equal(out?.ok, true, json(out))
+      assert.ok(gated(after) && after.block?.hook?.kind === AUTHORED.block.hook.kind, json(after))
+      return
+    }
+    assert.equal(out?.ok, false, 'no hook on a step review: ' + json(out))
+    assert.ok(inStepReview(after), json(after))
+    assert.deepEqual([after.version, after.block ?? null, (await tb.read()).revision], [before.version, before.block ?? null, revision], json(after))
+  })
+}
+
 // ================================================================= Drop and Reopen (§2.5)
 row(world, 'TBPF-ST-14', 'drop and reopen', 'the owner\'s Drop of a task with a step in review: dropped, the snapshot kept (same steps and stage) with the review step back to open and no record; Reopen: todo with the same step states; attaching the open step starts it', async (tb) => {
   const id = await taskWith(tb, 'drop reopen', [['A'], [reviewStep('R')], ['B']])
