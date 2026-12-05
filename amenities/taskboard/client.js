@@ -640,7 +640,7 @@ window.__ModuleLoader__.load({
       `.${S.field}{display:grid;gap:4px;font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-secondary)}`,
       `.${S.grid}{display:grid;gap:8px;min-width:0}`,
       // Home: the cockpit band (sticky, as a Project's breadcrumb unit is), its pulse numerals (no bar), the zones and the Project tiles.
-      `.${S.root}{position:relative;container-type:inline-size;${BOARD.cssVar.cockpit}:color-mix(in srgb,${accentVar} ${BOARD.cockpit.bandAccent},${BOARD.cockpit.band})}`,
+      `.${S.root}{container-type:inline-size;${BOARD.cssVar.cockpit}:color-mix(in srgb,${accentVar} ${BOARD.cockpit.bandAccent},${BOARD.cockpit.band})}`,
       `${BOARD.cockpit.darkTheme} .${S.root}{${BOARD.cssVar.cockpit}:color-mix(in srgb,${accentVar} ${BOARD.cockpit.accentShare},${layer})}`,
       `.${S.cockpit}{position:sticky;top:calc(-1*${BOARD.panePx}px);z-index:2;display:grid;gap:12px;margin:calc(-1*${BOARD.panePx}px) calc(-1*${BOARD.panePx}px) 0;padding:${BOARD.panePx}px ${BOARD.panePx}px 14px;background:${cssVar(BOARD.cssVar.cockpit)};color:${BOARD.cockpit.ink}}`,
       `.${S.cockpit} .${S.heading}{font:var(--dsw-font-s-strong-14);font-size:${BOARD.homePx.title}px}`,
