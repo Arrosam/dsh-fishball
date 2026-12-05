@@ -4,7 +4,8 @@ The package's own tests (docs/testing/README.md). They are black box: they obser
 fishball-core can observe (the notices sent, the manager scope's tools, the session log, files under the
 profile home, log lines by level, the Loader's fibers, DSH's settings service) and the exported contracts
 of `src/turns.js` (`initialTurns`, `foldTurn`), `src/focus.js` (`createFocusStore`) and
-`src/live-settings.js`. The settings page cases run this package's `client.js` unread in fishball-test-helpers' scripted DSH page.
+`src/live-settings.js`. The settings card cases run this package's `client.js` unread in fishball-test-helpers'
+scripted DSH page (`fishball-test-helpers/addon-card`).
 They import only `node:`, this package's own files and `fishball-test-helpers/*`;
 DSH's packages come through `importDsh`, the code under test through `importBound`/`rowModule`.
 
@@ -16,9 +17,9 @@ DSH's packages come through `importDsh`, the code under test through `importBoun
 | [binding.test.mjs](<binding.test.mjs>) | the core seam (X2), disabling and disposal, the row's live settings, `src/live-settings.js` on a fixture row |
 | [cooling.test.mjs](<cooling.test.mjs>) | compaction on cooling: threshold, reasons, engines, once per cooling, stale sends |
 | [caused.test.mjs](<caused.test.mjs>) | what the heartbeat's own compaction causes is no activity: anchor, count, restarts, the incident of 2026-11-22 |
-| [settings-discovery.test.mjs](<settings-discovery.test.mjs>) | the settings page's placements: both Configure keys (alone, through fishball-core), the Settings editor, no bundle hint, the summary, the client manifest ([settings-page/](<settings-page/README.md>)) |
-| [settings-editing.test.mjs](<settings-editing.test.mjs>) | editing the settings on that page: fields, labels, boundaries, save/unset, states, drafts ([settings-page/](<settings-page/README.md>)) |
-| [support/](<support/README.md>) | constants, the in-process world, the scenario helpers, the live-settings fixture row |
+| [card-placement.test.mjs](<card-placement.test.mjs>) | the settings card (redesign): both add-on slots (order 10, always), the kit chunk, no Settings editor, the Configure page under both bundles, row off → switch only, the head switch and requestRestart (shared cases of fishball-test-helpers/addon-card) |
+| [card-editing.test.mjs](<card-editing.test.mjs>) | editing the card: stored values and the compact placeholder, each field's bounds, the one mutate of changed fields (emptied → unset), dirty reports and discard |
+| [support/](<support/README.md>) | constants, the in-process world, the scenario helpers, the live-settings fixture row, the settings card's opener |
 
 ## Running
 
@@ -56,7 +57,8 @@ write waits for the earlier one".
 | LS-EP-01/02, LS-UC-01, LS-ST-01, LS-DT-01 | EP/UC/ST/DT | binding | `settingsSnapshot`, `runWithSettings` |
 | HB-CMP-EP/BVA/DT/ST/INT | all | cooling | compaction on cooling (ST 9/10: a send refused after a later turn started cools nothing) |
 | HB-CAU-ST 1–5, HB-CAU-INT | ST/INT | caused | the row's anchor and count around its own compaction, restarts, the incident |
-| PG-EP-01…08, PG-DT-01, PG-ST-01…04, PG-BVA-01, PG-UC-02/03, PG-MF-01 | EP/DT/ST/BVA/UC | settings-discovery, settings-editing | the settings page ([settings-page/](<settings-page/README.md>)) |
+| HB-CARD-EP-01/02, HB-CARD-ST-01, HB-CARD-DT-01 | EP/ST/DT | card-placement | slots and kit chunk, Configure page = add-on card, row off → title, purpose, switch; switch × answer → requestRestart |
+| HB-CARD-EP-03, HB-CARD-BVA-01/02, HB-CARD-DT-02, HB-CARD-ST-02 | EP/BVA/DT/ST | card-editing | stored values and placeholder; invalid → phrase, nothing written; bounds saved; changed fields in one mutate, emptied → unset; dirty → discard |
 
 ## Retired rows
 
@@ -64,4 +66,6 @@ HB-LC-SC-02 and HB-LC-EP-01 row 3 read fishball-board's row; they were retired w
 (deleted, the user, 2026-11-30). Merged in the 2026-12-05 restructuring (each boundary kept): HB-BVA-05
 rows 1/4 into HB-EP-01 row 4; HB-EP-04 row 2 into row 1; HB-EP-01 row 6 into HB-LC-ST-01 row 3; HB-ST-02
 row 2 into row 4 (the same history plus a neutral empty turn); HB-EP-05 rows 2/3 and the classification
-rows of HB-DT-01 and HB-CAU onto the fold (HB-CAU-INT 3/4 became HB-CAU-DT 3/4).
+rows of HB-DT-01 and HB-CAU onto the fold (HB-CAU-INT 3/4 became HB-CAU-DT 3/4). The settings page rows PG-* (the
+Configure page and Settings editor over DSH's settings form, the summary view, the manifest row) were retired with
+that page by the settings redesign (2026-12-06); the HB-CARD rows replace them.
