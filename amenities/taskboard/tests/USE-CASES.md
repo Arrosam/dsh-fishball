@@ -101,6 +101,16 @@ pure module.
 | TBH-ST-01 | view | ST, BVA | pulse pressed → filter of every blocked task (Approve kept) → clear-filter; pressed twice releases; a zero numeral is 0 and aria-disabled |
 | TBH-BVA-01 | view | BVA | Q4 tile order (needs first over a busier tile, tie by name, empty last), needs badges with subtree counts, completed root hidden then data-fishball-completed |
 
+## R3: the independent review's regressions (new; relayed by the lead, 2026-12-06)
+
+| id | file | technique | case |
+|---|---|---|---|
+| R3-P1-4 | view/feed-cases | ST, EP | mount → frame → unmount → remount without frames: a read naming another manager (old and new manager's conversation), a 503 `board-unavailable`, a late frame on the left subscription; no old contents or control |
+| R3-P2-preview | view/project-cases | ST | A's delete preview answered after a move to B: no dialog or Delete on B, none on return to A; a fresh trash confirms A |
+| R3-P2-filter | view/home-cases | ST | two sibling step reviews under the Blocked filter: one Approve step each by name; approving the second leaves the first pending |
+| R3-P2-updater | auto-update, view/cases | EP | the request row's `step: {id, name}` of the bound step only (no sibling, no instruction), none when Off; the privacy note names the step (en, zh; the owner's copy) |
+| R3-P3 | view/quote-cases | BVA, EP | Reopen line with 499 / 500 / 501 astral symbols (the host's code-point bound) and a line break: intact round trip; never a cut short of 500 or a line break sent |
+
 ## Kept, updated for v3
 
 | file | ids | change |

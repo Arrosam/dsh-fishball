@@ -8,6 +8,7 @@ import { FAKE_CORE, FIXTURE, MODEL, ROUTE, STATUS, TOOL, UPDATER, UPDATER_FIXTUR
 import { row, sortedKeys, statusChange } from './system/cases.mjs'
 import { USER_ONLY, activityNames, bound, finish, patch, requestOf, setModel, settledCalls } from './system/updater.mjs'
 import { json, sharedWorld } from './system/world.mjs'
+import { bodyOf, procedureTask, staff, stepIdOf, stepOf } from './system/procedures.mjs'
 
 const world = sharedWorld('tb-update')
 const facts = (t) => ({ note: t.note, status: t.status, version: t.version })
@@ -59,6 +60,24 @@ row(world, 'TBU-UC-01', 'request and patch', 'one request with no session, no to
   assert.equal(t.status, STATUS.inProgress, 'never a status change')
   const [second] = await returnWith(tb, s, [patch([])])
   assert.equal(second.system, call.system, 'the fixed system text')
+})
+// R3-P2 (the independent review; the owner's decision of 2026-12-06, relayed by the lead): the request row names the
+// procedure step the returning session is bound to, {id, name} and nothing else of the procedure (no sibling step, no
+// instruction), as the settings' disclosure now says (view/cases.mjs R3-P2-updater); Off still sends nothing.
+row(world, 'R3-P2-updater', 'procedure step', 'a session bound to one of two sibling steps returns: with the model off zero requests; with it on, the user JSON is exactly {report, tasks:[{id, title, status, note, step:{id, name}}]} with the bound step only, and neither the sibling\'s name nor any step instruction appears in the request', async (tb) => {
+  const [boundName, siblingName] = [FIXTURE.name('r3 bound step'), FIXTURE.name('r3 sibling step')]
+  const [boundInstruction, siblingInstruction] = [FIXTURE.name('r3 bound instruction'), FIXTURE.name('r3 sibling instruction')]
+  const id = await procedureTask(tb, 'r3 updater', bodyOf('r3 updater', [[stepOf(boundName, { instruction: boundInstruction }), stepOf(siblingName, { instruction: siblingInstruction })]]))
+  await setModel(tb, null)
+  const { s } = await staff(tb, id, boundName)
+  assert.deepEqual(await returnWith(tb, s, [patch([])]), [], 'off: no request')
+  await setModel(tb, MODEL)
+  const report = FIXTURE.reportText('r3 step')
+  const [call, ...more] = await returnWith(tb, s, [patch([])], { text: report })
+  assert.deepEqual(more, [], 'one request')
+  const t = await tb.task(id)
+  assert.deepEqual(requestOf(call), { report, tasks: [{ id, title: t.title, status: t.status, note: t.note, step: { id: stepIdOf(t, boundName), name: boundName } }] }, 'the disclosed projection: ' + call.user)
+  for (const word of [siblingName, boundInstruction, siblingInstruction]) assert.ok(!call.user.includes(word), 'not sent: ' + word)
 })
 for (const [label, answer] of [
   ['invalid JSON', (id) => patch([{ taskId: id, noteAppend: note() }]).slice(0, -1)],

@@ -15,7 +15,7 @@ import { BROWSER, chromeBinary, stopBrowser } from 'fishball-test-helpers/browse
 import { caseTest } from 'fishball-test-helpers/cases'
 import { contains, textOf } from 'fishball-test-helpers/react-shim'
 import { parseColour } from 'fishball-test-helpers/wcag'
-import { BOUND, COPY, DIR, FIXTURE, HARNESS, HOOK, PSEUDO, THEME } from './constants.mjs'
+import { BOUND, COPY, DIR, FIXTURE, HARNESS, HOOK, PSEUDO, R3, THEME } from './constants.mjs'
 import { board, boardTab, cornerProbe, inChromium, task } from './page.mjs'
 
 const show = (v) => JSON.stringify(v)
@@ -30,8 +30,8 @@ const tr = (id, row, title, fn) => caseTest(id, row, title, async (c) => {
  * The tab at Home with one board delivered on the page stream (two tasks; the first's title optionally long). Updated,
  * DIR: the Settings gear is on Home only, so the corner rows start at Home (was the Default Project).
  */
-async function onBoard(c, { title } = {}) {
-  const tab = await boardTab(c, { open: null })
+async function onBoard(c, { title, lang } = {}) {
+  const tab = await boardTab(c, { open: null, lang })
   await tab.deliver(board([task(1, title ? { title } : {}), task(2)]))
   assert.ok(tab.byAttr(DIR.hook.sticky).length === 1, 'precondition: Home is drawn: ' + tab.text().slice(0, 300))
   return tab
@@ -90,6 +90,16 @@ export function registerCornerCases() {
     await tab.press(back(tab)[0], 'back button')
     assertBoard(tab, 'after Back')
   })
+  // R3-P2 (the owner's decision of 2026-12-06, relayed by the lead): the auto-update's privacy note says the bound
+  // procedure step goes to the model too (auto-update.test.mjs R3-P2-updater checks the request itself), in both locales.
+  for (const lang of Object.keys(R3.stepDisclosure)) {
+    caseTest('R3-P2-updater', 'disclosure ' + lang, '(' + lang + ') the settings screen\'s auto-update privacy note names the bound procedure step: "' + R3.stepDisclosure[lang] + '"', async (c) => {
+      const tab = await onBoard(c, { lang })
+      await openSettings(tab)
+      const text = textOf(settingsScreen(tab))
+      assert.ok(text.includes(R3.stepDisclosure[lang]), 'the note: ' + text)
+    })
+  }
   caseTest('TBV-EP-03', 'settings content', 'settings holds the auto-update model picker [data-fishball-updater-model] and no review or judge control (no [data-fishball-review], no text "Turn-end judge")', async (c) => {
     const tab = await onBoard(c)
     await openSettings(tab)

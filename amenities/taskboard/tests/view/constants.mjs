@@ -346,4 +346,9 @@ export const R3 = Object.freeze({
   astral: '🐟',
   lineBreaks: /[\r\n]/g,
   textInput: 'text',
+  /**
+   * P2 updater (the owner's decision of 2026-12-06, relayed by the lead): the auto-update model's privacy note adds the
+   * bound procedure step to the list of what is sent, in these words, verbatim.
+   */
+  stepDisclosure: Object.freeze({ en: 'and the procedure step (id and name) each task is bound to', zh: '以及每个任务绑定的流程步骤（编号和名称）' }),
 })
