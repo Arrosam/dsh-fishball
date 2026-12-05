@@ -54,8 +54,8 @@ export class PageArea extends StreamArea {
       await measure('Task board hidden', await page.collapseRight())
       await measure('topics withdrawn', await h.call('pageDisposeAll'))
       f.counts = counts
-      f.ever = page.ever()
-      f.pageConsole = page.console()
+      f.ever = page.ever
+      f.pageConsole = page.consoleLines
     } finally { await page.close() }
   }
 

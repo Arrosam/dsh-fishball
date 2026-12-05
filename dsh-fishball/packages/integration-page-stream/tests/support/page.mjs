@@ -48,9 +48,10 @@ const leftSending = (state) => state.page && state.text !== null && !state.sendi
 
 export class StreamTab {
   #live = new Map()
-  #ever = []
-  #console = []
   #temp = new TempDirsHelper()
+  /** Every EventSource URL the page ever opened, and its console lines (`{type, text}`). */
+  ever = []
+  consoleLines = []
 
   constructor(h, devtools, tab) {
     this.h = h
@@ -76,14 +77,10 @@ export class StreamTab {
   #send(method, params = {}) { return this.devtools.send(method, params, this.tab.sessionId) }
 
   #observe(method, p) {
-    if (method === 'Network.requestWillBeSent' && p.type === PAGE.eventSource) { this.#live.set(p.requestId, p.request.url); this.#ever.push(p.request.url) }
+    if (method === 'Network.requestWillBeSent' && p.type === PAGE.eventSource) { this.#live.set(p.requestId, p.request.url); this.ever.push(p.request.url) }
     if (method === 'Network.loadingFinished' || method === 'Network.loadingFailed') this.#live.delete(p.requestId)
-    if (method === 'Runtime.consoleAPICalled') this.#console.push({ type: p.type, text: p.args.map((a) => a.value ?? a.description ?? '').join(' ') })
+    if (method === 'Runtime.consoleAPICalled') this.consoleLines.push({ type: p.type, text: p.args.map((a) => a.value ?? a.description ?? '').join(' ') })
   }
-
-  /** Every EventSource URL the page ever opened, and its console lines. */
-  ever() { return [...this.#ever] }
-  console() { return [...this.#console] }
 
   /** Open EventSources: to the origin, Fishball's (its routes), and to other origins. */
   split() {
