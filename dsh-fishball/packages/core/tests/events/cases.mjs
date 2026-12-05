@@ -26,7 +26,7 @@ import test from 'node:test'
 import { caseName } from 'fishball-test-helpers/cases'
 import { ledgerStates, runCrash, SCENARIO } from './crash.mjs'
 import { settle } from 'fishball-test-helpers/wait'
-import { CORE, DSH, EVENT_TYPE, FIXTURE, K3, LINK_REFUSAL, TOOL, WAIT } from './constants.mjs'
+import { CLAIM_END_REASON, CORE, DSH, EVENT_TYPE, FIXTURE, K3, LINK_REFUSAL, TOOL, WAIT } from './constants.mjs'
 import { contributedType, eventually, makeEvent, newRoot, removeRoot, unhandledDuring, worldFor } from './world.mjs'
 
 const T = { timeout: WAIT.testMs }
@@ -603,18 +603,12 @@ function backoffSeries(failed) {
  * Decision 1: ends the turn that claims `event` (its pre-step), once, before the event is admitted.
  * Only the first claim is ended, so a retry would show as a wake.
  */
-const cancelWith = (cause) => ({ end: (world) => { world.agent.cancel(cause) }, reason: { kind: DSH.ended.aborted, reason: cause } })
 const CLAIM_END = Object.freeze({
-  stop: cancelWith(DSH.userCancel),
-  parent: cancelWith(DSH.parentCancel),
-  hook: cancelWith(DSH.hookCancel),
-  disposed: cancelWith(DSH.disposedCancel),
-  error: { end: () => { throw new Error(FIXTURE.fault) }, reason: { kind: DSH.ended.error } },
-  blocked: { end: () => DSH.rejectStep, reason: { kind: DSH.ended.blocked } },
+  stop: (world) => { world.agent.cancel(CLAIM_END_REASON.stop.reason) },
 })
 /** Harness check: the Fishball log has a `turn/end` with `how`'s reason, so the row ran its path. */
 async function assertClaimEnded(world, how) {
-  const { reason } = CLAIM_END[how]
+  const reason = CLAIM_END_REASON[how]
   const ends = (await world.sessionLog()).filter((e) => e.type === DSH.turnEnd).map((e) => e.data?.reason)
   const matches = (got) => got?.kind === reason.kind && (reason.reason === undefined || got?.reason?.kind === reason.reason.kind)
   assert.ok(ends.some(matches), `harness: no turn ended ${JSON.stringify(reason)}; turn ends ${JSON.stringify(ends)}`)
@@ -624,7 +618,7 @@ function endClaimingTurn(world, event, how) {
   world.ctx.on(DSH.preStep, (input, next) => {
     if (done || !JSON.stringify(input.messages).includes(event.marker)) return next()
     done = true
-    return CLAIM_END[how].end(world) ?? next()
+    return CLAIM_END[how](world) ?? next()
   })
 }
 
@@ -700,13 +694,12 @@ function registerDecisionCases() {
     await assertFishballOnce(world, later)
     assert.equal(await wakes(world, event), 0, 'the discarded event was retried')
   }
+  // One system row (the user's Stop); every turn end (stop, error, parent) is a unit row of discard-unit.mjs.
   const DISCARDED = [
     ['stop', 'the user\'s Stop (S2-Q3 A, unchanged)'],
-    ['error', 'the turn ends in an error'],
-    ['parent', 'stopped by its parent (aborted, cause parent)'],
   ]
   for (const [how, title] of DISCARDED) {
-    st(`12a (${D.d1}, ${how})`, `AcceptedBy(Fishball), not admitted → ${title} → Discarded: acked once, no wake, never retried`, async (t) => {
+    st(`12a (${D.d1}, ${how}, system)`, `AcceptedBy(Fishball), not admitted → ${title} → Discarded: acked once, no wake, never retried`, async (t) => {
       const world = await worldFor(t)
       const event = nextEvent(EVENT_TYPE.permission)
       endClaimingTurn(world, event, how)

@@ -140,6 +140,19 @@ export const DSH = Object.freeze({
   allLevels: 3,
 })
 
+/**
+ * How the turn that claimed an event ended before admitting it (decision 2026-11-14 1): the
+ * dsh-session `turn/end` reason DSH writes for each way a row ends that turn.
+ */
+export const CLAIM_END_REASON = Object.freeze({
+  stop: Object.freeze({ kind: DSH.ended.aborted, reason: DSH.userCancel }),
+  parent: Object.freeze({ kind: DSH.ended.aborted, reason: DSH.parentCancel }),
+  hook: Object.freeze({ kind: DSH.ended.aborted, reason: DSH.hookCancel }),
+  disposed: Object.freeze({ kind: DSH.ended.aborted, reason: DSH.disposedCancel }),
+  error: Object.freeze({ kind: DSH.ended.error }),
+  blocked: Object.freeze({ kind: DSH.ended.blocked }),
+})
+
 /** Fixture data: not product values. */
 export const FIXTURE = Object.freeze({
   pluginX: 'fbtest-x',

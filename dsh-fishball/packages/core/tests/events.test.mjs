@@ -4,6 +4,7 @@ import { registerInterceptCases } from './events/cases.mjs'
 import { registerRfixEventCases } from './events/rfix.mjs'
 import { registerMultiEventCases } from './events/multi.mjs'
 import { registerRetiredRecoveryCases } from './events/retired.mjs'
+import { registerDiscardUnitCases } from './events/discard-unit.mjs'
 import { registerBatchEventCases } from './events/batch.mjs'
 import { registerBatchUnitCases } from './events/batch-unit.mjs'
 import { registerTurnObserverCases } from './events/turn-observer.mjs'
@@ -13,6 +14,7 @@ import { registerR3LedgerRetentionCases } from './events/r3-ledger-retention.mjs
 
 // Interception, the acceptance ledger and the one wake (EVT-*), with R-FIX-CORE F11/F14.
 registerInterceptCases()
+registerDiscardUnitCases()
 registerRfixEventCases()
 // MULTI-1: per-target tuples and recovery of a retired epoch.
 registerMultiEventCases()

@@ -93,10 +93,12 @@ export function fakeAgent() {
       agent.emit(DSH.agentStatus, { agent, status: DSH.running })
       agent.emit(DSH.inboxClaimed, { agent, message, turn: {} })
     },
-    /** That turn ends cancelled by `cause` (dsh-session `turn/end` aborted, its `reason` the cause). */
-    endTurn(cause) {
-      agent.emit(DSH.sessionEvent, agent.session, { type: DSH.turnEnd, data: { reason: { kind: DSH.ended.aborted, reason: cause } } })
+    /** That turn ends with dsh-session's `turn/end` `reason` (constants.mjs CLAIM_END_REASON). */
+    endTurnWith(reason) {
+      agent.emit(DSH.sessionEvent, agent.session, { type: DSH.turnEnd, data: { reason } })
     },
+    /** That turn ends cancelled by `cause` (`turn/end` aborted, its `reason` the cause). */
+    endTurn(cause) { agent.endTurnWith({ kind: DSH.ended.aborted, reason: cause }) },
     /** The agent is truly idle again (`whenIdle` resolves, `agent/status` idle). */
     becomeIdle() {
       agent.busy = false
