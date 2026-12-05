@@ -7,7 +7,7 @@
 // edit / delete after use). No implementation file was read.
 import assert from 'node:assert/strict'
 import { FIXTURE, OWNER, PROCEDURE, PROJECT, ROUTE, STATUS, TARGET, TOOL, codePoints } from './system/constants.mjs'
-import { refusedWith, row, worker } from './system/cases.mjs'
+import { inputs, refusedWith, row, worker } from './system/cases.mjs'
 import { backToTodo, refusedRoute } from './system/owner.mjs'
 import { json, sharedWorld } from './system/world.mjs'
 import { MISSING_PROCEDURE, bodyOf, createProcedure, idsOf, listed, procedureRoute, procedureTask, procedureTool, stagesOf, staff, stepOf, stepsOf } from './system/procedures.mjs'
@@ -89,14 +89,14 @@ const REFUSED = Object.freeze([
   ['instruction 2001 code points', (b) => ({ ...b, stages: stagesOf(stepWith({ instruction: 'i'.repeat(limit.instruction + 1) })) }), field.stages],
   ['review not a boolean', (b) => ({ ...b, stages: stagesOf(stepWith({ review: 'yes' })) }), field.stages],
 ])
-for (const [label, make, named] of REFUSED) {
-  row(world, 'TBPR-BVA-01', label, 'create with ' + label + ' is refused invalid-input naming ' + named + '; no revision, nothing listed', async (tb) => {
+row(world, 'TBPR-BVA-01', 'refused', 'create with ' + REFUSED.map(([label]) => label).join(' / ') + ': each refused invalid-input naming its field; no revision, nothing listed', async (tb) => {
+  await inputs(REFUSED, async (label, make, named) => {
     const body = make(bodyOf('bound ' + label, ONE))
     const [revision, count] = [(await tb.read()).revision, (await listed(tb)).length]
     refusedAt(await create(tb, body), code.invalidInput, named)
     assert.deepEqual([(await tb.read()).revision, (await listed(tb)).length], [revision, count], 'nothing written')
   })
-}
+})
 /** Test data at the upper bounds: 200 emoji are 200 code points (400 UTF-16 units). */
 const cp200 = OWNER.emoji.repeat(limit.name)
 /** [label, make(body)]: each accepted and stored as given. */
@@ -109,8 +109,8 @@ const ACCEPTED = Object.freeze([
   ['step name 200 code points', (b) => ({ ...b, stages: stagesOf(stepWith({ name: cp200 })) })],
   ['instruction 2000 code points', (b) => ({ ...b, stages: stagesOf(stepWith({ instruction: 'i'.repeat(limit.instruction) })) })],
 ])
-for (const [label, make] of ACCEPTED) {
-  row(world, 'TBPR-BVA-01', label, 'create with ' + label + ' is accepted and stored as given', async (tb) => {
+row(world, 'TBPR-BVA-01', 'accepted', 'create with ' + ACCEPTED.map(([label]) => label).join(' / ') + ': each accepted and stored as given', async (tb) => {
+  await inputs(ACCEPTED, async (label, make) => {
     const body = make(bodyOf('bound ' + label, ONE))
     assert.ok(codePoints(body.name) <= limit.name, 'test data within the bound')
     const p = await createProcedure(tb, body)
@@ -118,12 +118,14 @@ for (const [label, make] of ACCEPTED) {
       assert.deepEqual([p.name, p.stages], [body.name, body.stages], json(p))
     } finally { await remove(tb, p.id) }
   })
-}
-row(world, 'TBPR-BVA-02', 'ceiling', 'the library fills to exactly 100 procedures; the 101st create is limit-reached and writes nothing; a temporary procedure on a task is no library record and is still accepted; after one delete a create is accepted again', async (tb) => {
+})
+row(world, 'TBPR-BVA-02', 'ceiling', 'seeded with 99 procedures, the 100th create is accepted; the 101st is limit-reached and writes nothing; a temporary procedure on a task is no library record and is still accepted; after one delete a create is accepted again', async (tb) => {
   const made = []
   try {
-    for (let n = (await listed(tb)).length; n < limit.perBoard; n += 1) made.push((await createProcedure(tb, bodyOf('fill ' + n, ONE))).id)
-    assert.equal((await listed(tb)).length, limit.perBoard, 'precondition: 100 procedures')
+    for (let n = (await listed(tb)).length; n < limit.perBoard - 1; n += 1) made.push((await createProcedure(tb, bodyOf('fill ' + n, ONE))).id)
+    assert.equal((await listed(tb)).length, limit.perBoard - 1, 'precondition: 99 procedures')
+    made.push((await createProcedure(tb, bodyOf('100th', ONE))).id)
+    assert.equal((await listed(tb)).length, limit.perBoard, 'the 100th is accepted')
     const revision = (await tb.read()).revision
     refusedWith(await create(tb, bodyOf('101st', ONE)), code.limitReached)
     assert.deepEqual([(await tb.read()).revision, (await listed(tb)).length], [revision, limit.perBoard], 'nothing written')
