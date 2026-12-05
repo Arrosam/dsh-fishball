@@ -17,7 +17,8 @@ window.__ModuleLoader__.load({
     const SUMMARY = 'summary'
     const UNSET = ''
     const ROUTE_SEPARATOR = ' / '
-    const FORM_UNAVAILABLE = 'unavailable'
+    // A form that is not ready has no accepted value or writability yet: it shows only this status (DSH's ConfigFormSnapshot).
+    const FORM_NOTE = Object.freeze({ loading: 'formLoading', unavailable: 'unavailable' })
     const REMOTE_SESSION = 'remote.session'
     const CATALOG = Object.freeze({ loading: 'loading', ready: 'ready', failed: 'failed' })
     const STYLE = Object.freeze({
@@ -39,7 +40,7 @@ window.__ModuleLoader__.load({
       model: 'Consultant model', unset: 'Not set (consultant off)', effort: 'Reasoning effort', effortUnset: 'Not set',
       effortNote: 'Offered by the selected model.',
       modelNote: 'Models come from this Fishball DSH\'s own catalog. There is no default. With no model set, consultant_ask returns “Configure the consultant model in Plugins → fishball-consultant.”',
-      loading: 'Loading the models…', failed: 'The models could not be read.', none: 'No model is configured in this DSH yet.',
+      formLoading: 'Loading the settings…', loading: 'Loading the models…', failed: 'The models could not be read.', none: 'No model is configured in this DSH yet.',
       stored: '{route} (saved, not in the catalog)', effortUnavailable: 'Saved reasoning effort is unavailable: {effort}',
       ready: 'Ready. Each consultation starts a fresh subagent on this model and reclaims it once the advice is returned.',
       off: 'The consultant is off until a model is chosen.', saveFailed: 'The settings change was not confirmed.',
@@ -53,7 +54,7 @@ window.__ModuleLoader__.load({
       model: '顾问模型', unset: '未设置（顾问关闭）', effort: '推理强度', effortUnset: '未设置',
       effortNote: '由所选模型提供。',
       modelNote: '模型来自本 Fishball DSH 自己的模型目录，没有默认值。未设置时 consultant_ask 返回“请在 插件 → fishball-consultant 中配置顾问模型”。',
-      loading: '正在读取模型…', failed: '无法读取模型。', none: '此 DSH 还没有配置模型。',
+      formLoading: '正在读取设置…', loading: '正在读取模型…', failed: '无法读取模型。', none: '此 DSH 还没有配置模型。',
       stored: '{route}（已保存，目录中没有）', effortUnavailable: '已保存的推理强度不可用：{effort}',
       ready: '已就绪。每次咨询都会用此模型新开一个子代理，返回建议后即回收。',
       off: '选择模型之前，顾问处于关闭状态。', saveFailed: '未能确认设置已保存。',
@@ -62,9 +63,17 @@ window.__ModuleLoader__.load({
       howText: '顾问是 Fishball 自身会话的子代理，只收到 Fishball 发来的问题和依据。它没有任何工具，不能读写文件、执行命令或调用 Fishball 的工具。它的回答仅供参考。',
     })
 
-    const hasText = (value) => typeof value === 'string' && value.trim() !== UNSET
+    const trimmed = (value) => typeof value === 'string' ? value.trim() : UNSET
     const routeLabel = (provider, model) => provider + ROUTE_SEPARATOR + model
-    const routeOf = (value) => hasText(value?.provider) && hasText(value?.model) ? value : undefined
+    /**
+     * Browser copy of src/consultant.js modelOf: the saved route as consultant_ask runs it, so the page
+     * never disagrees with the model that answers. Only the comparison is normalized; nothing is rewritten.
+     */
+    function routeOf(value) {
+      const provider = trimmed(value?.provider), model = trimmed(value?.model), reasoningEffort = trimmed(value?.reasoningEffort)
+      if (!provider || !model || (value.reasoningEffort !== undefined && typeof value.reasoningEffort !== 'string')) return undefined
+      return reasoningEffort ? { provider, model, reasoningEffort } : { provider, model }
+    }
     const modelValue = (selection) => selection === undefined ? UNSET : JSON.stringify([selection.provider, selection.model])
 
     /** DSH's ModelCatalog (remote.session.modelCatalog), as core's model picker reads it: efforts under model.reasoning. */
@@ -106,10 +115,12 @@ window.__ModuleLoader__.load({
       const [failed, setFailed] = React.useState(false)
       const modelId = React.useId()
       const effortId = React.useId()
-      if (snapshot.status === FORM_UNAVAILABLE) return h('p', { style: STYLE.caption, role: 'status' }, t('unavailable'))
+      const formNote = FORM_NOTE[snapshot.status]
+      if (formNote) return h('p', { style: STYLE.caption, role: 'status' }, t(formNote))
       const choices = catalog.status === CATALOG.ready ? modelChoices(catalog.value) : []
       const stored = routeOf(snapshot.value?.[FIELD])
       const current = modelValue(stored)
+      const storedLabel = stored && routeLabel(stored.provider, stored.model)
       const selected = choices.find((choice) => choice.value === current)
       const efforts = selected?.efforts ?? []
       const supportsEffort = (id) => efforts.some((effort) => effort.id === id)
@@ -137,8 +148,9 @@ window.__ModuleLoader__.load({
           h('label', { style: STYLE.label, htmlFor: modelId }, t('model')),
           h(Select, { id: modelId, value: current, disabled: off, onChange: pickModel },
             h('option', { key: UNSET, value: UNSET }, t('unset')),
-            // Keep a saved route missing from the catalog visible without offering it as a new choice.
-            stored && !selected ? h('option', { key: current, value: current, disabled: true }, t('stored', { route: routeLabel(stored.provider, stored.model) })) : null,
+            // Keep a saved route missing from the catalog visible without offering it as a new choice. Only a
+            // catalog that was read proves it missing; while loading or after a failed read it is shown neutrally.
+            stored && !selected ? h('option', { key: current, value: current, disabled: true }, catalog.status === CATALOG.ready ? t('stored', { route: storedLabel }) : storedLabel) : null,
             ...choices.map((choice) => h('option', { key: choice.value, value: choice.value }, choice.label)))),
         efforts.length === 0 ? null : h('div', { style: STYLE.field },
           h('label', { style: STYLE.label, htmlFor: effortId }, t('effort')),
@@ -149,7 +161,7 @@ window.__ModuleLoader__.load({
         h('section', { style: settings ? STYLE.editorCard : STYLE.card },
           settings ? h('h2', { style: STYLE.title }, t('title')) : null,
           fields,
-          selected && hasText(stored?.reasoningEffort) && !effortSupported ? h('p', { style: STYLE.caption }, t('effortUnavailable', { effort: stored.reasoningEffort })) : null,
+          selected && stored.reasoningEffort !== undefined && !effortSupported ? h('p', { style: STYLE.caption }, t('effortUnavailable', { effort: stored.reasoningEffort })) : null,
           !settings && efforts.length > 0 ? h('p', { style: STYLE.caption }, t('effortNote')) : null,
           settings ? null : h('p', { style: STYLE.caption }, t('modelNote')),
           note ? h('p', { style: STYLE.caption, role: 'status' }, note) : null,
