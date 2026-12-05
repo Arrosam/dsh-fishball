@@ -149,11 +149,6 @@ export const MODEL_SELECT = Object.freeze({
   none: Object.freeze({ en: 'No model is configured in this DSH yet.' }),
   select: 'select',
   option: 'option',
-  /** The base commit the mutating-test check loads the chunk from (the commit before E-FIX-3). */
-  baseRef: 'c4845000',
-  /** The chunk's Git-tree path before core moved into dsh-fishball/. */
-  baseChunk: 'packages/core/client.settings.js',
-  tempPrefix: 'fbtest-efix3-base-',
 })
 const model = (id, name, efforts) => Object.freeze({ id, name, ...(efforts ? { reasoning: Object.freeze({ efforts: Object.freeze(efforts.map(([eid, ename]) => Object.freeze({ id: eid, name: ename }))) }) } : {}) })
 const group = (id, name, models) => Object.freeze({ id, name, models: Object.freeze(models) })
@@ -176,6 +171,12 @@ export const CATALOG_ANSWER = Object.freeze({ ok: 'ok', refused: 'refused', reje
 
 /** A token value made fresh per call, so no secret is a literal of this folder. */
 export const freshToken = () => 'fbtest-token-' + randomBytes(18).toString('base64url')
+
+/** Core's stored settings in the nested shape the namespace holds (requirement 2; MULTI-1 removed target.url). */
+export const STORED = Object.freeze({
+  connect: Object.freeze({ clientMetadataUrl: FIXTURE.storedMetadataUrl }),
+  identity: Object.freeze({ id: FIXTURE.coreId, name: FIXTURE.storedName }),
+})
 
 /** Harness waits only; never a product oracle. */
 export const HARNESS = Object.freeze({ settleRounds: 80, waitMs: 1500, pollMs: 15 })

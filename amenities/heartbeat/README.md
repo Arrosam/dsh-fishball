@@ -12,7 +12,7 @@ Keeps Fishball's prompt cache warm while it is idle, and gives each warming turn
 - **Timer.** Every Fishball turn resets it, heartbeat turns included: it starts when a turn ends and is cleared when a turn starts, so a heartbeat never arrives during a turn.
 - **Count.** A turn is a heartbeat turn when it carried the heartbeat message and no work: nothing you typed, no batch of connector events, no reminder, no other plugin's notice. A heartbeat turn adds one; any other turn resets the count to zero. A turn that made no model request changes neither the count nor the timer.
 - **Batched events.** fishball-core hands connector events to Fishball in batches (one turn per batch). Each batch turn resets the timer and the count like any real turn; events still waiting in core's quiet window are not a turn yet, so a heartbeat can fire meanwhile.
-- **Focus.** Fishball's `heartbeat_focus` tool sets what the next heartbeat should focus on (`{focus: string}`, at most 2000 characters, empty clears). It is stored in `<profile home>/fishball-heartbeat/focus.json`. Every heartbeat message carries the focus and tells Fishball to call `heartbeat_focus` at the end of that turn, from the current state (for example its managed sessions' progress).
+- **Focus.** Fishball's `heartbeat_focus` tool sets what the next heartbeat should focus on (`{focus: string}`, at most 2000 characters, empty clears). It is stored in `<profile home>/fishball-heartbeat/focus.json`; saves land in the order they were made, and a stored focus over the limit is treated as unreadable (that heartbeat carries none). Every heartbeat message carries the focus and tells Fishball to call `heartbeat_focus` at the end of that turn, from the current state (for example its managed sessions' progress).
 - **Restart.** When Fishball's session next opens, the count and the last turn's end are read back from its log. A heartbeat that came due while DSH was down, or whose timer fires late because the machine slept, is not sent (the cache is presumed cold); the next turn re-arms the timer.
 - A failed send is logged and not retried; the next turn re-arms the timer.
 - **Compaction on cooling.** Whenever the heartbeat gives up warming the cache (the limit reached, an overdue or late heartbeat dropped, a failed send), it measures Fishball's context with DSH's token meter (`tokenMeter.measure`, the size DSH's own compaction compares against). If it is longer than `compactThresholdTokens`, it compacts it once, with DSH's idle compaction (`compaction.compactNow`, what `/compact` runs), after Fishball's turn has finished. The next real turn pays a cold cache write anyway, so this is when a shorter context costs least. Once per cooling: after an attempt (compacted, nothing to compact, or failed) nothing more is compacted until a real turn; a heartbeat turn does not reset it, and an idle compaction already in the log counts after a restart. At or below the threshold nothing happens. A failure is logged and not retried. A message arriving while it runs waits for it, as during `/compact`. It needs a `compaction` service in Fishball's composition (fishball-core's own preset carries DSH's `compaction-basic` with automatic compaction off); without one, or without the token meter, it logs that once and only keeps the heartbeats.
@@ -26,7 +26,7 @@ Install it on its own, or with the other amenities through the [`fishball-amenit
 | path | what |
 |---|---|
 | `package.json`, `cordis.patch.yml` | manifest (depends on and bundles `fishball-shared`) and the patch inserting row `fishball-heartbeat` |
-| `index.js` | the row: binds `fishballInstance` (`fishball-shared/instance-follower`), re-applies itself on a live settings change |
+| `index.js` | the row: binds `fishballInstance` (`followCore` from `fishball-shared/instance-follower`), re-applies itself on a live settings change |
 | `src/config.js` | the `Config` (`intervalSeconds`, `maxConsecutive`, `compactThresholdTokens`) and the on/off rule |
 | `src/heartbeat.js` | the per-manager timer, the count and the heartbeat send |
 | `src/turns.js` | the pure fold of the session log into turn state (also used at restart) |
@@ -41,14 +41,17 @@ Install it on its own, or with the other amenities through the [`fishball-amenit
 
 ```bash
 node scripts/test.mjs fishball-heartbeat                                   # everything, current DSH
-node scripts/test.mjs fishball-heartbeat --file=live-settings              # one entry file
-node scripts/test.mjs fishball-heartbeat --against=23e334c8 -- --test-name-pattern=HB-CAU   # the regression rows on the code before 2a375e82 (9 fail)
+node scripts/test.mjs fishball-heartbeat --file=cooling                    # one business area
 ```
 
 | entry | what it covers |
 |---|---|
-| `heartbeat.test.mjs` | the heartbeat row: timer, count, `heartbeat_focus`, restart, the core seam, live settings, compaction on cooling, what its own compaction causes (199 cases) |
-| `live-settings.test.mjs` | `src/live-settings.js` on a fixture row (25 cases) |
+| `scheduling.test.mjs` | the timer, the count limit, late and overdue heartbeats, delivery |
+| `turns.test.mjs` | turn classification (the pure fold, plus one real-session case) and restart replay |
+| `focus.test.mjs` | `heartbeat_focus`, the focus file, its limit and write order |
+| `binding.test.mjs` | the core seam and live settings (`src/live-settings.js`) |
+| `cooling.test.mjs` | compaction on cooling |
+| `caused.test.mjs` | what the heartbeat's own compaction causes |
 
 Details and the case-id index: [tests/README.md](<tests/README.md>). Integration:
 [`integration-amenities`](<../../dsh-fishball/packages/integration-amenities/README.md>) (the icon

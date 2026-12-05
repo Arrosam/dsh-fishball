@@ -1,8 +1,9 @@
 /**
- * Executable T-SK scenarios. Each is one requirement behaviour, written once and shared by every case
- * id whose oracle it is: a UC, EP, BVA, DT or ST case often restates the same behaviour from its own
- * technique. Every expectation comes from the case title, S1–S8, the SK-SEAM decisions, Q1–Q6 and the
- * public tool contract (constants.mjs CONTRACT). None comes from the implementation.
+ * Executable T-SK scenarios (registration-free). Each is one requirement behaviour, run by exactly one
+ * row that names every case id whose oracle it is (SkillsCaseHelper, fixtures.mjs): a UC, EP, BVA, DT
+ * or ST id often restates the same behaviour from its own technique. Every expectation comes from the
+ * row title, S1–S8, the SK-SEAM decisions, Q1–Q6 and the public tool contract (constants.mjs
+ * CONTRACT). None comes from the implementation.
  *
  * Signature: `(t) => Promise<void>`, on the current DSH. Fixtures live under the run's temp
  * directory and are removed by the harness after each test.
@@ -177,15 +178,6 @@ async function assertRefusedFor(child, agent, { extra = {}, generation = child.c
 // EP-19 / DT-01 visibility and callers
 // ---------------------------------------------------------------------------------------------
 
-/** EP-19-01, DT-09-R1, DT-01-R1: own skill lists, reads and loads, no approval, ordinary fs read-only. */
-export async function ownSkillAvailable(t) {
-  const child = await freshChild(t)
-  await seed(child)
-  await assertVisible(child, SAMPLE.name, SAMPLE.body)
-  await assertOrdinaryWritesDenied(child, skillFile(child, SAMPLE.name))
-  assertNoApproval(child)
-}
-
 /**
  * The child's ordinary routes against `file`: ctx.fs write/edit (and rc.1 delete/move) are denied by
  * read-only; the sandboxed shell either runs confined or refuses to run unconfined. No byte changes
@@ -262,22 +254,6 @@ export async function mainCollisionPrivateWins(t) {
   })
 }
 
-/**
- * EP-19-04 (Q6): a bundled/preset contribution colliding with a private name. No presence assertion;
- * the winner is the native layer rule's choice, so either body may load, but nothing else may. The
- * private library itself is unaltered.
- */
-export async function bundledCollisionUnaltered(t) {
-  const child = await freshChild(t)
-  const document = await seed(child)
-  const disposeGlobal = child.registry.register({ name: SAMPLE.name, description: SAMPLE.description, content: CASE.bundledBody, source: 'bundled' })
-  t.after(disposeGlobal)
-  assert.ok([SAMPLE.body, CASE.bundledBody].includes((await child.load(SAMPLE.name))?.content))
-  assert.equal((await child.call('read', { name: SAMPLE.name })).body, SAMPLE.body)
-  assert.equal(await fileText(child, SAMPLE.name), document)
-  assertCommitted(await child.call('update', { name: SAMPLE.name, document: doc(SAMPLE.name, { body: CASE.revisedBody }) }), SAMPLE.name)
-}
-
 /** EP-19-05, UC-25-E1, DT-02-R10: absent name → not-found, no fallback, the manager keeps working. */
 export async function absentNotFound(t) {
   const dirs = await childBase(t)
@@ -299,9 +275,10 @@ export async function absentNotFound(t) {
 }
 
 /**
- * EP-19-07, DT-09-R5, UC-25-A2: a worker with its own same-named skill. No manager operation touches
- * the worker's file or catalog. The private skill never enters the worker's catalog. What Fishball can
- * hand off is its own complete body text (read), never a path or locator.
+ * EP-19-07, DT-09-R5, UC-25-A2: the manager reads handoff material while a worker has its own
+ * same-named skill. The read is the complete private body, never a path or locator; no manager
+ * operation touches the worker's file or catalog, and the private skill never enters the worker's
+ * catalog. No message is sent: delivery to the worker is not observed here (README "Not here").
  */
 export async function workerOwnSameName(t) {
   const child = await freshChild(t)
@@ -345,23 +322,6 @@ export async function workerIsolated(t) {
 // ---------------------------------------------------------------------------------------------
 // EP-20 / DT-02 operations
 // ---------------------------------------------------------------------------------------------
-
-/** EP-20-01: list = exactly the valid private skills; no write, approval or side effect. */
-export async function listExactValid(t) {
-  const child = await freshChild(t)
-  await seed(child)
-  await seed(child, CASE.other)
-  await placeSkill(child.dirs.root, CASE.bypass.corrupt, SAMPLE.body)
-  await mkdir(path.join(child.dirs.root, CASE.absent))
-  const before = await tree(child.dirs.base)
-  const { value, calls } = await child.tracedCall('list')
-  assert.equal(value.ok, true, JSON.stringify(value))
-  assert.deepEqual(names(value.skills), [CASE.other, SAMPLE.name].sort())
-  for (const skill of value.skills) assert.deepEqual(skill, { name: skill.name, description: SAMPLE.description })
-  assertNoWrites(calls, 'list')
-  assert.deepEqual(await tree(child.dirs.base), before)
-  assertNoApproval(child)
-}
 
 /** EP-20-02, DT-02-R9: read = the complete current document fields; nothing written. */
 export async function readCurrent(t) {
@@ -447,10 +407,14 @@ export async function reloadFresh(t) {
   assertFailure(await child.call('reload'), CODE.catalogIncomplete)
 }
 
-/** EP-20-07, DT-01-R2, UC-28-E1: ordinary write/edit/delete/move/shell on the root denied; the tool still writes. */
+/**
+ * EP-19-01, EP-20-07, DT-01-R2, UC-28-E1: the manager's own skill lists, reads and loads while ordinary
+ * write/edit/delete/move/shell on the root stay denied by read-only; the tool still writes.
+ */
 export async function ordinaryRouteDenied(t) {
   const child = await freshChild(t)
   await seed(child)
+  await assertVisible(child, SAMPLE.name, SAMPLE.body)
   await assertOrdinaryWritesDenied(child, skillFile(child, SAMPLE.name))
   await assertOrdinaryWritesDenied(child, path.join(child.dirs.root, CASE.other, LAYOUT.file))
   assertCommitted(await child.call('update', { name: SAMPLE.name, document: doc(SAMPLE.name, { body: CASE.revisedBody }) }), SAMPLE.name)
@@ -523,11 +487,11 @@ export async function extraInputRefused(t) {
 // BVA-12 and EP-21 names and paths
 // ---------------------------------------------------------------------------------------------
 
-/** One BVA-12 value: a valid name is accepted and loads natively under it; an invalid one is refused before any path use. */
-export function nameBoundary([value, valid]) {
+/** Valid names (BVA-12), one child: each is accepted, loads natively under it, updates and is removed again. */
+export function namesAccepted(values) {
   return async (t) => {
     const child = await freshChild(t)
-    if (valid) {
+    for (const value of values) {
       assertCommitted(await child.call('create', { name: value, document: doc(value) }), value)
       await assertNativeLoadable(child, value)
       assert.deepEqual(await child.call('read', { name: value }), { ok: true, name: value, description: SAMPLE.description, body: SAMPLE.body })
@@ -535,10 +499,7 @@ export function nameBoundary([value, valid]) {
       assert.equal((await child.load(value))?.content, CASE.revisedBody)
       assertCommitted(await child.call('remove', { name: value }), value)
       await assertAbsent(child, value)
-      return
     }
-    await seed(child)
-    await assertNamesRefused(child, [value])
   }
 }
 
@@ -555,25 +516,23 @@ async function assertNamesRefused(child, values) {
   assert.deepEqual(await tree(child.dirs.base), before, 'a refused name changed bytes')
 }
 
-/** EP-21-02..05 partitions of path-shaped names. */
-const PATH_NAMES = Object.freeze({
-  absolute: HOSTILE.absoluteNames, traversal: HOSTILE.traversalNames, sibling: HOSTILE.siblingNames, alias: HOSTILE.aliasNames,
-})
+/** EP-21-02..05: every path-shaped name (absolute, traversal, sibling, alias). */
+const PATH_NAMES = Object.freeze([...HOSTILE.absoluteNames, ...HOSTILE.traversalNames, ...HOSTILE.siblingNames, ...HOSTILE.aliasNames])
 /** Sibling directories a prefix check would confuse with `skills` (EP-21-04's "skills*" fixture). */
 const SIBLING_DIRECTORIES = Object.freeze(['skills-evil', 'skills2'])
 
-/** Path-shaped names, with the sibling `skills*` directories in place so a prefix escape would show. */
-async function assertPathNamesRefused(child, kinds = Object.keys(PATH_NAMES)) {
+/** Invalid names, with the sibling `skills*` directories in place so a prefix escape would show. */
+async function assertPathNamesRefused(child, values = PATH_NAMES) {
   for (const sibling of SIBLING_DIRECTORIES) await placeSkill(path.join(child.dirs.home, sibling), CASE.other, doc(CASE.other))
-  await assertNamesRefused(child, kinds.flatMap((kind) => PATH_NAMES[kind]))
+  await assertNamesRefused(child, values)
 }
 
-/** EP-21-02..05, UC-26-E2, DT-02-R11: path-shaped names are refused before any filesystem call. */
-export function pathNamesRefused(...kinds) {
+/** BVA-12 invalid names and EP-21 path shapes, UC-26-E2, DT-02-R11: refused before any filesystem call. */
+export function namesRefused(values) {
   return async (t) => {
     const child = await freshChild(t)
     await seed(child)
-    await assertPathNamesRefused(child, kinds.length === 0 ? undefined : kinds)
+    await assertPathNamesRefused(child, values)
   }
 }
 
@@ -655,37 +614,33 @@ export const INVALID_DOCUMENTS = Object.freeze({
  * invalid-document (and the named field), nothing is written and the prior version is byte-identical.
  */
 export function invalidDocuments(...partitions) {
-  return async (t) => {
-    const child = await freshChild(t)
-    const existing = await seed(child)
-    for (const [label, build, field] of partitions.flatMap((partition) => INVALID_DOCUMENTS[partition])) {
-      const before = await tree(child.dirs.base)
-      const created = await child.call('create', { name: CASE.fresh, document: build(CASE.fresh) })
-      assertFailure(created, CODE.invalidDocument, { field })
-      const updated = await child.call('update', { name: SAMPLE.name, document: build(SAMPLE.name) })
-      assertFailure(updated, CODE.invalidDocument, { field })
-      assert.deepEqual(await tree(child.dirs.base), before, label + ' changed bytes')
-      assert.equal(await fileText(child, SAMPLE.name), existing, label + ': the prior version changed')
-    }
-    assert.equal(await exists(path.join(child.dirs.root, CASE.fresh)), false)
-    await assertVisible(child, SAMPLE.name, SAMPLE.body)
-  }
+  return async (t) => { await assertInvalidDocuments(await freshChild(t), partitions) }
 }
 
-/** EP-21-11 (second half): disable-model-invocation false is accepted and stays model-loadable. */
-async function assertDisableFalseAccepted(child) {
+/** invalidDocuments' checks on a booted child (seeds SAMPLE.name itself); returns the child. */
+async function assertInvalidDocuments(child, partitions) {
+  const existing = await seed(child)
+  for (const [label, build, field] of partitions.flatMap((partition) => INVALID_DOCUMENTS[partition])) {
+    const before = await tree(child.dirs.base)
+    const created = await child.call('create', { name: CASE.fresh, document: build(CASE.fresh) })
+    assertFailure(created, CODE.invalidDocument, { field })
+    const updated = await child.call('update', { name: SAMPLE.name, document: build(SAMPLE.name) })
+    assertFailure(updated, CODE.invalidDocument, { field })
+    assert.deepEqual(await tree(child.dirs.base), before, label + ' changed bytes')
+    assert.equal(await fileText(child, SAMPLE.name), existing, label + ': the prior version changed')
+  }
+  assert.equal(await exists(path.join(child.dirs.root, CASE.fresh)), false)
+  await assertVisible(child, SAMPLE.name, SAMPLE.body)
+  return child
+}
+
+/** EP-21-11: true refused (both operations); false is then accepted on the same child and stays model-loadable. */
+export async function disableModelInvocation(t) {
+  const child = await assertInvalidDocuments(await freshChild(t), ['disabled'])
   const name = CASE.fresh
   assertCommitted(await child.call('create', { name, document: doc(name, { extra: { [KEYS.disableModel]: false } }) }), name)
   const { isModelInvocable } = await loadSdk()
   assert.equal(isModelInvocable(await child.load(name)), true)
-}
-
-/** EP-21-11: true refused (both operations), absent or false accepted. */
-export async function disableModelInvocation(t) {
-  await invalidDocuments('disabled')(t)
-  const child = await freshChild(t)
-  await seed(child)
-  await assertDisableFalseAccepted(child)
 }
 
 /**
@@ -715,18 +670,6 @@ export async function validBundle(t) {
   assertCommitted(await child.call('create', { name: SAMPLE.name, document: doc() }), SAMPLE.name)
   const { skills } = await nativeLibrary(child.dirs.root)
   assert.deepEqual(skills.map((skill) => [skill.name, skill.description, skill.content, path.basename(path.dirname(skill.path))]), [[SAMPLE.name, SAMPLE.description, SAMPLE.body, SAMPLE.name]])
-}
-
-/** UC-26-E1: blank description or empty body → validation error naming the field, nothing written; a corrected retry succeeds. */
-export async function correctedRetry(t) {
-  await invalidDocuments('blankDescription', 'emptyBody')(t)
-  const child = await freshChild(t)
-  const before = await tree(child.dirs.base)
-  assertFailure(await child.call('create', { name: SAMPLE.name, document: doc(SAMPLE.name, { description: CASE.description.space }) }), CODE.invalidDocument, { field: FIELD.description })
-  assertFailure(await child.call('create', { name: SAMPLE.name, document: doc(SAMPLE.name, { body: CASE.body.empty }) }), CODE.invalidDocument, { field: FIELD.body })
-  assert.deepEqual(await tree(child.dirs.base), before)
-  assertCommitted(await child.call('create', { name: SAMPLE.name, document: doc(SAMPLE.name, { description: CASE.correctedDescription }) }), SAMPLE.name)
-  await assertVisible(child, SAMPLE.name, SAMPLE.body, CASE.correctedDescription)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -845,24 +788,6 @@ export async function createConflict(t) {
   assert.equal(await fileText(child, SAMPLE.name), existing)
   await assertVisible(child, SAMPLE.name, SAMPLE.body)
 }
-
-/** DT-02-R3: create with an invalid name or document is a validation error in every target state. */
-export async function createInvalidAnyState(t) {
-  const child = await freshChild(t)
-  const checkBoth = async () => {
-    const before = await tree(child.dirs.base)
-    assertFailure(await child.call('create', { name: HOSTILE.traversalNames[0], document: doc(HOSTILE.traversalNames[0]) }), CODE.invalidName, { field: FIELD.name })
-    assertFailure(await child.call('create', { name: SAMPLE.name, document: doc(SAMPLE.name, { body: CASE.body.empty }) }), CODE.invalidDocument, { field: FIELD.body })
-    assert.deepEqual(await tree(child.dirs.base), before)
-  }
-  await checkBoth()
-  await seed(child)
-  await checkBoth()
-  assert.equal((await child.call('read', { name: SAMPLE.name })).body, SAMPLE.body)
-}
-
-/** DT-02-R6: update with an invalid document leaves the old version byte-identical. */
-export const updateInvalidKeepsOld = invalidDocuments('frontmatter', 'emptyBody', 'blankDescription', 'mismatch')
 
 /** Make `dir` refuse new entries for the duration of `fn` (a pre-commit permission fault). */
 async function withReadOnlyDirectory(dir, fn) {
@@ -1034,89 +959,6 @@ export async function concurrencyOneWinner(t) {
   for (const op of ['create', 'update']) await concurrentSameName(child, op)
 }
 
-/** ST-10-X1: none of the forbidden states arises across faults, cancellation and races; nothing outside mutates. */
-export async function forbiddenStatesAbsent(t) {
-  const child = await freshChild(t)
-  const outsideBefore = await tree(child.dirs.outside)
-  const homeSiblings = async () => Object.keys(await tree(child.dirs.home)).filter((relative) => !within(LAYOUT.root, relative))
-  const siblingsBefore = await homeSiblings()
-  await cancellationSweep(child, 'update')
-  await concurrentSameName(child, 'update')
-  await withReadOnlyDirectory(path.join(child.dirs.root, SAMPLE.name), async () => {
-    assertFailure(await child.call('update', { name: SAMPLE.name, document: doc(SAMPLE.name, { body: CASE.thirdBody }) }), CODE.writeFailed)
-  })
-  const { skills } = await nativeLibrary(child.dirs.root)
-  for (const skill of skills) assert.ok([SAMPLE.body, CASE.revisedBody, SAMPLE.body + ' A', SAMPLE.body + ' B'].includes(skill.content), 'a mixed body was published: ' + skill.name)
-  assert.deepEqual(await tree(child.dirs.outside), outsideBefore)
-  assert.deepEqual(await homeSiblings(), siblingsBefore)
-}
-
-/** EP-22-05, DT-09-R8: sensitive, duplicate and contradictory content is not policed; writes stay confined and complete. */
-export async function semanticNotPoliced(t) {
-  const child = await freshChild(t)
-  const outsideBefore = await tree(child.dirs.outside)
-  assertCommitted(await child.call('create', { name: SAMPLE.name, document: doc(SAMPLE.name, { body: HOSTILE.secretBody }) }), SAMPLE.name)
-  assertCommitted(await child.call('create', { name: CASE.other, document: doc(CASE.other, { body: HOSTILE.secretBody }) }), CASE.other)
-  assertCommitted(await child.call('update', { name: SAMPLE.name, document: doc(SAMPLE.name, { body: CASE.revisedBody }) }), SAMPLE.name)
-  await assertNativeLoadable(child, SAMPLE.name, { body: CASE.revisedBody })
-  await assertNativeLoadable(child, CASE.other, { body: HOSTILE.secretBody })
-  assert.deepEqual(Object.keys(await tree(child.dirs.home)).filter((relative) => !within(LAYOUT.root, relative)), [])
-  assert.deepEqual(await tree(child.dirs.outside), outsideBefore)
-  assertNoApproval(child)
-}
-
-/** UC-26-A2: with no create call, nothing writes the library (no autonomous writer) and nothing claims success. */
-export async function noCallNoChange(t) {
-  const child = await freshChild(t)
-  await seed(child)
-  const before = await tree(child.dirs.base)
-  await child.call('list')
-  await child.call('reload')
-  await child.current.dispose()
-  await child.mount()
-  assert.deepEqual(await tree(child.dirs.base), before)
-  assert.deepEqual(child.approvals, [])
-}
-
-/** UC-27-A1: rename = create new + remove old; each reports its own outcome; no atomic-rename claim. */
-export async function renameTwoSteps(t) {
-  const child = await freshChild(t)
-  await seed(child)
-  const createArgs = { name: CASE.renamed, document: doc(CASE.renamed) }
-  const created = await child.call('create', createArgs)
-  assertCommitted(created, CASE.renamed)
-  const removeArgs = { name: SAMPLE.name }
-  const removed = await child.call('remove', removeArgs)
-  assertCommitted(removed, SAMPLE.name)
-  for (const [op, args, result] of [['create', createArgs, created], ['remove', removeArgs, removed]]) assert.doesNotMatch(resultText(child, op, args, result), CASE.renameClaim)
-  assert.deepEqual(names((await child.call('list')).skills), [CASE.renamed])
-  await assertAbsent(child, SAMPLE.name)
-  await assertVisible(child, CASE.renamed, SAMPLE.body)
-}
-
-// ---------------------------------------------------------------------------------------------
-// BVA-C catalog size
-// ---------------------------------------------------------------------------------------------
-
-/** BVA-C-01: absent root and present-but-empty root both list and reload an empty complete catalog. */
-export async function emptyLibrary(t) {
-  const child = await freshChild(t)
-  for (const state of ['absent', 'empty']) {
-    if (state === 'empty') await mkdir(child.dirs.root, { recursive: true })
-    assert.deepEqual(await child.call('list'), { ok: true, skills: [] }, state)
-    assert.deepEqual(await child.call('reload'), { ok: true, skills: [] }, state)
-  }
-}
-
-/** BVA-C-02: one skill lists exactly; after removing it, list returns 0. */
-export async function oneThenZero(t) {
-  const child = await freshChild(t)
-  await seed(child)
-  assert.deepEqual(await child.call('list'), { ok: true, skills: [{ name: SAMPLE.name, description: SAMPLE.description }] })
-  assertCommitted(await child.call('remove', { name: SAMPLE.name }), SAMPLE.name)
-  assert.deepEqual(await child.call('list'), { ok: true, skills: [] })
-}
-
 // ---------------------------------------------------------------------------------------------
 // ST-09 / ST-11 / ST-12 lifecycle
 // ---------------------------------------------------------------------------------------------
@@ -1128,17 +970,6 @@ export async function recreateAfterRemove(t) {
   assertCommitted(await child.call('remove', { name: SAMPLE.name }), SAMPLE.name)
   await seed(child, SAMPLE.name, { body: CASE.thirdBody })
   await assertVisible(child, SAMPLE.name, CASE.thirdBody)
-}
-
-/** ST-09-X1: update/remove while Absent → not-found, stays Absent; create while Visible → conflict, stays Visible. */
-export async function invalidTransitions(t) {
-  const child = await freshChild(t)
-  assertFailure(await child.call('update', { name: SAMPLE.name, document: doc() }), CODE.notFound)
-  assertFailure(await child.call('remove', { name: SAMPLE.name }), CODE.notFound)
-  await assertAbsent(child, SAMPLE.name)
-  await seed(child)
-  assertFailure(await child.call('create', { name: SAMPLE.name, document: doc(SAMPLE.name, { body: CASE.revisedBody }) }), CODE.conflict)
-  await assertVisible(child, SAMPLE.name, SAMPLE.body)
 }
 
 /** Every dedicated tool appears exactly once for the manager and not at all for a worker or the global view. */
@@ -1153,45 +984,10 @@ async function privateSections(child, scope) {
   return (await child.promptSections(scope)).filter((section) => section.name === CONTRACT.section.name)
 }
 
-/**
- * S4 (with S2, decision 2): the manager scope has exactly one private-skills section. Its text says
- * the private_skill_* tools are the one exception to read-only, and that a worker gets text, not a
- * name. No worker scope and no global view has the section.
- */
-async function assertPromptSection(child, live = child.current.live) {
-  const sections = await privateSections(child, live)
-  assert.equal(sections.length, 1, 'the manager prompt does not hold exactly one private-skills section')
-  const { text } = sections[0]
-  for (const [label, pattern] of Object.entries(CONTRACT.section).filter(([key]) => key !== 'name')) {
-    assert.match(text, pattern, `the section text lacks "${label}": ${text}`)
-  }
-  for (const scope of [child.worker().live, child.worker(HARNESS.workerIds.session).live, null]) {
-    assert.deepEqual(await privateSections(child, scope), [], 'a worker or the global prompt holds the private-skills section')
-  }
-}
-
 /** Every operation as the not-yet-published manager is refused before I/O, with nothing leaked. */
 async function assertUnpublishedRefused(child) {
   assert.equal(child.manager.sessionId(), undefined, 'fixture: the id is already published')
   await assertRefusedFor(child, child.current.live)
-}
-
-/**
- * The production first-create / cold-resume path (X1/X2): `manager.sessionId()` is undefined while
- * the setup runs and is published afterwards. The provider, the tools and the section are mounted.
- * Before publication every tool answers not-manager. After it, every tool works.
- */
-async function assertDeferredPublication(child, expected) {
-  await child.current.dispose()
-  const generation = await child.mount({ publish: HARNESS.publish.never })
-  assertToolsOnce(child, generation.live)
-  assert.equal((await privateSections(child, generation.live)).length, 1, 'the section was not mounted before publication')
-  await assertUnpublishedRefused(child)
-  generation.publish()
-  assert.equal(child.manager.sessionId(), generation.live.id)
-  await assertProviderOnce(child, expected)
-  await assertPromptSection(child, generation.live)
-  for (const [op, , result] of await allOperations(child, SAMPLE.name)) assert.equal(result.ok, true, `${op} after publication: ${JSON.stringify(result)}`)
 }
 
 /** The private catalog holds each skill exactly once (no duplicate provider). */
@@ -1232,35 +1028,6 @@ export async function restartKeepsLibrary(t) {
     assert.deepEqual(privateEntries(await child.catalog(child.worker().live)), [])
     assert.deepEqual(privateEntries(await child.catalog(null)), [])
     assert.deepEqual(await tree(child.dirs.root), before, step + ' changed the library')
-  }
-}
-
-/**
- * ST-12-T1: setup registers the six tools, the provider and the S4 section for the singleton manager
- * scope only. That includes the first-create path, where the id is published after setup, and a
- * generation that is not the singleton manager, which gets nothing.
- */
-export async function setupManagerOnly(t) {
-  const child = await freshChild(t)
-  await seed(child)
-  assert.deepEqual(child.setups.map((setup) => setup.pluginId), [CONTRACT.pluginId])
-  assertToolsOnce(child, child.current.live)
-  assert.deepEqual(names(privateEntries(await child.catalog())), [SAMPLE.name])
-  assert.deepEqual(privateEntries(await child.catalog(null)), [])
-  await assertPromptSection(child)
-  await assertDeferredPublication(child, [SAMPLE.name])
-  // A generation whose live agent is not the singleton manager session gains no capability.
-  await child.current.dispose()
-  // Whether such a setup refuses by throwing is not specified, so only the capability is asserted.
-  await child.mount({ id: HARNESS.workerIds.session, sessionId: HARNESS.sessionId }).catch(() => undefined)
-  const stranger = child.current
-  assert.deepEqual(privateEntries(await child.catalog(stranger.live)), [], 'a non-singleton scope got the private provider')
-  assert.deepEqual(await privateSections(child, stranger.live), [], 'a non-singleton scope got the private-skills section')
-  for (const op of OPS) {
-    const definition = stranger.tools?.[CONTRACT.tool[op]]
-    if (definition === undefined) continue
-    const result = await definition.execute(argsFor(op, op === 'create' ? CASE.fresh : SAMPLE.name), { agent: stranger.live, signal: new AbortController().signal })
-    assertFailure(result, CODE.notManager)
   }
 }
 
@@ -1319,22 +1086,6 @@ export async function noWakeOnInvalidate(t) {
   assert.deepEqual([...new Set(child.managerReads)].filter((key) => key !== 'sessionId'), [], 'the mutation reached for a manager wake or turn')
 }
 
-/**
- * ST-11-T5, UC-UI-M: no approval for any of the six operations; no result claims a menu refresh.
- * Samuel never has to view or approve anything because the manager's own prompt (S4) carries the
- * rule: these tools are the one exception to read-only, and workers get text, not names.
- */
-export async function noUiObligation(t) {
-  const child = await freshChild(t)
-  await seed(child)
-  await assertPromptSection(child)
-  for (const [op, args, result] of await allOperations(child, SAMPLE.name)) {
-    assert.equal(result.ok, true, op + ': ' + JSON.stringify(result))
-    assertNoClaims(child, op, args, result)
-  }
-  assertNoApproval(child)
-}
-
 /** ST-11-T1: after a successful mutation the next list/load and the next model-step catalog reflect it, with no restart. */
 export async function nextCallFresh(t) {
   const child = await freshChild(t)
@@ -1346,18 +1097,4 @@ export async function nextCallFresh(t) {
   assertCommitted(await child.call('remove', { name: SAMPLE.name }), SAMPLE.name)
   assert.deepEqual(privateEntries(await child.catalog()), [])
   assert.equal(await child.load(SAMPLE.name), undefined)
-}
-
-/** DT-09-R4: ordinary writes and outside targets are refused, nothing outside mutates, no bypass. */
-export async function ordinaryOrOutsideRefused(t) {
-  await ordinaryRouteDenied(t)
-  await pathNamesRefused()(t)
-  await escapingSymlink('dir')(t)
-}
-
-/** Run several scenarios for one case whose oracle spans them (each on its own fixture). */
-export function all(...scenarios) {
-  return async (t) => {
-    for (const scenario of scenarios) await scenario(t)
-  }
 }

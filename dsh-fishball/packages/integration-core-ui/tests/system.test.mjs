@@ -1,5 +1,9 @@
-// A booted standalone DSH with fishball-core and fishball-ui, registered once on the current DSH; see
-// system/cases.mjs.
-import { registerSystemCases } from './system/cases.mjs'
+// A booted standalone DSH with fishball-core and fishball-ui (one boot for every area), registered once on
+// the current DSH; see system/facts.mjs.
+import { registerCompositionCases } from './system/composition.mjs'
+import { bothFacts } from './system/facts.mjs'
+import { registerModelStripCases } from './system/model-strip.mjs'
 
-registerSystemCases()
+const facts = bothFacts()
+registerCompositionCases(facts)
+registerModelStripCases(facts)

@@ -21,6 +21,14 @@ import { CORE, DSH, FIXTURE, MARK, MULTI_SET, ROUTE, SUBJECT } from './constants
 
 export { settle }
 
+/** A value as the oracles' messages print it. */
+export const show = (v) => JSON.stringify(v)
+/** A controlled input's change to `value` (as React delivers it), then the page settles. */
+export async function change(node, value) {
+  node.props.onChange?.({ target: { value }, currentTarget: { value } })
+  await settle()
+}
+
 /** Core's browser half, the one client these pages run. */
 export const CORE_CLIENT = Object.freeze({ id: CORE.moduleId, file: SUBJECT.coreClient })
 

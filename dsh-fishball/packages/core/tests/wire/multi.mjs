@@ -52,21 +52,8 @@ export function registerMultiCases() {
   const hostedWith = (targetUrl) => multiWorld({ child: { targetUrl } })
 
   // ============================================================== MULTI-TGT: the collection
-  row('MULTI-TGT-EP-01', 'standalone empty', 'standalone first run: list() is {version: 1, targets: []}; GET /api/fishball/targets answers the same; apiVersion 2; ui has targets and no scalar link/connect/pairing', async () => {
-    const w = await standalone()
-    assert.deepEqual(await w.list(), { version: SEAM_TARGETS.snapshotVersion, targets: [] })
-    const got = await w.route(SEAM_TARGETS.route.list)
-    assert.equal(got.status, SEAM_TARGETS.http.ok)
-    assert.deepEqual(got.json, { version: SEAM_TARGETS.snapshotVersion, targets: [] })
-    const f = await w.h.call('shape')
-    assert.equal(f.apiVersion, MULTI.apiVersion)
-    for (const key of MULTI.uiMembers) assert.ok(f.shape.ui[key], key)
-    for (const key of MULTI.withdrawnUiMembers) assert.equal(f.shape.ui[key], undefined, 'withdrawn ui.' + key)
-    for (const key of MULTI.targetsMembers) assert.equal(f.shape.ui.targets[key], 'function', 'ui.targets.' + key)
-    for (const route of MULTI.withdrawnRoutes) assert.notEqual((await w.route(route)).status, SEAM_TARGETS.http.ok, route + ' still answers')
-  })
-
-  row('MULTI-TGT-EP-02', 'add refusals', 'add(): insecure http → target-insecure; malformed / blank → target-invalid; an https URL → {ok, targetId t-<16 base32>}, epoch e-<16>; the same canonical URL again (a syntactic variant too) → target-duplicate', async () => {
+  // Also MULTI-TGT-EP-03 (the added target, never connected: its view before discovery) and MULTI-CRED-EP-02 (one CIMD URL).
+  row('MULTI-TGT-EP-02', 'add refusals', 'add(): insecure http → target-insecure; malformed / blank → target-invalid; an https URL → {ok, targetId t-<16 base32>}, epoch e-<16>; the same canonical URL again (a syntactic variant too) → target-duplicate; that target never connected has every TargetView field, name and serverName null (never URL-derived), state not-set, identity pending, removable and urlEditable true, kind remote (MULTI-TGT-EP-03 view shape before discovery); connect.clientMetadataUrl is one global setting: setting it once moves every target\'s Connect out of metadata-url-missing (MULTI-CRED-EP-02 one CIMD URL)', async () => {
     const w = await standalone()
     refused(await w.act('add', MULTI.url.insecure), LINK.code.insecure)
     for (const bad of [MULTI.url.malformed, MULTI.url.blank]) refused(await w.act('add', bad), LINK.code.invalid)
@@ -79,9 +66,22 @@ export function registerMultiCases() {
     refused(await w.act('add', MULTI.url.remote), R.targetDuplicate)
     refused(await w.act('add', MULTI.url.remoteVariant), R.targetDuplicate)
     assert.equal((await w.list()).targets.length, 1)
+    // EP-03: the view before discovery.
+    assert.deepEqual(Object.keys(view).sort(), [...VIEW_FIELDS].sort())
+    assert.equal(view.name, null); assert.equal(view.serverName, null)
+    assert.equal(view.state, S.notSet)
+    assert.equal(view.identity, SEAM_TARGETS.identity.pending)
+    assert.equal(view.kind, SEAM_TARGETS.kind.remote)
+    assert.equal(view.removable, true); assert.equal(view.urlEditable, true)
+    // CRED-EP-02: one global CIMD URL for every target.
+    const other = await w.act('add', new URL(MULTI.url.otherPath, MULTI.url.remote).href)
+    for (const t of [added, other]) assert.equal((await w.view(t.targetId)).connect?.code, CONNECT.configuration.metadataUrlMissing)
+    await setMetadataUrl(w)
+    for (const t of [added, other]) await w.until(t.targetId, (v) => v.connect?.code !== CONNECT.configuration.metadataUrlMissing, 'the global CIMD URL in force')
   })
 
-  row('MULTI-TGT-DT-01', 'remove / setUrl', 'remove/setUrl: unconfirmed → confirmation-required (nothing changes); unknown id → unknown-target; confirmed remove → gone; setUrl to a new endpoint replaces the epoch, a variant canonicalising to the same endpoint keeps it', async () => {
+  // Also MULTI-TGT-EP-04 (a loopback alias is another endpoint).
+  row('MULTI-TGT-DT-01', 'remove / setUrl', 'remove/setUrl: unconfirmed → confirmation-required (nothing changes); unknown id → unknown-target; confirmed remove → gone; setUrl to a new endpoint replaces the epoch, a variant canonicalising to the same endpoint keeps it; setUrl from http://127.0.0.1:P/… to http://localhost:P/… (two origins, R9) replaces the epoch (MULTI-TGT-EP-04 loopback alias is another endpoint)', async () => {
     const w = await standalone()
     const { targetId } = await w.act('add', MULTI.url.remote)
     const before = await w.view(targetId)
@@ -100,6 +100,12 @@ export function registerMultiCases() {
     ok(await w.act('remove', targetId, { confirmed: true }))
     assert.deepEqual((await w.list()).targets, [])
     refused(await w.act('retry', targetId), R.unknownTarget)
+    // EP-04: a loopback alias is another origin, so another endpoint.
+    const fake = await w.fake({ name: MULTI.name.office })
+    const local = await w.act('add', fake.url(FAKE_HOST.first))
+    const first = (await w.view(local.targetId)).endpointEpoch
+    ok(await w.act('setUrl', local.targetId, fake.url(FAKE_HOST.other), { confirmed: true }))
+    assert.notEqual((await w.view(local.targetId)).endpointEpoch, first, 'a change of origin kept the endpoint epoch')
   })
 
   row('MULTI-TGT-BVA-01', 'no cap and order', `${MULTI.manyTargets} targets are all accepted (Q12: no cap) and listed in ascending order; restart keeps every record (id, url, epoch, order)`, async () => {
@@ -115,27 +121,6 @@ export function registerMultiCases() {
     const again = await standalone({ home, expect: keep.length })
     // Every target add() acknowledged is durable: a graceful restart right after keeps all of them.
     assert.deepEqual((await again.list()).targets.map((t) => [t.targetId, t.url, t.endpointEpoch, t.order]), keep, 'a target add() had acknowledged was lost across the restart')
-  })
-
-  row('MULTI-TGT-EP-03', 'view shape before discovery', 'a target added but never connected: every TargetView field; name and serverName null (never URL-derived); state not-set; identity pending; removable and urlEditable true; kind remote', async () => {
-    const w = await standalone()
-    const { targetId } = await w.act('add', MULTI.url.remote)
-    const v = await w.view(targetId)
-    assert.deepEqual(Object.keys(v).sort(), [...VIEW_FIELDS].sort())
-    assert.equal(v.name, null); assert.equal(v.serverName, null)
-    assert.equal(v.state, S.notSet)
-    assert.equal(v.identity, SEAM_TARGETS.identity.pending)
-    assert.equal(v.kind, SEAM_TARGETS.kind.remote)
-    assert.equal(v.removable, true); assert.equal(v.urlEditable, true)
-  })
-
-  row('MULTI-TGT-EP-04', 'loopback alias is another endpoint', 'setUrl from http://127.0.0.1:P/… to http://localhost:P/… (two origins, R9) replaces the epoch', async () => {
-    const w = await standalone()
-    const fake = await w.fake({ name: MULTI.name.office })
-    const { targetId } = await w.act('add', fake.url(FAKE_HOST.first))
-    const before = (await w.view(targetId)).endpointEpoch
-    ok(await w.act('setUrl', targetId, fake.url(FAKE_HOST.other), { confirmed: true }))
-    assert.notEqual((await w.view(targetId)).endpointEpoch, before, 'a change of origin kept the endpoint epoch')
   })
 
   // ============================================================== MULTI-HOST: the reserved parent
@@ -209,33 +194,59 @@ export function registerMultiCases() {
     assert.equal(fake.calls.filter((c) => ![K1.TOOL.inboxPoll, K1.TOOL.pair, K1.TOOL.setName].includes(c.name)).length, sentBefore, 'removal sent a remote call')
   })
 
-  row('MULTI-CRED-EP-02', 'one CIMD URL', 'connect.clientMetadataUrl is one global setting: setting it once moves every target\'s Connect out of metadata-url-missing (no per-target override)', async () => {
-    const w = await standalone()
-    const a = await w.act('add', MULTI.url.remote)
-    const b = await w.act('add', new URL(MULTI.url.otherPath, MULTI.url.remote).href)
-    for (const t of [a, b]) assert.equal((await w.view(t.targetId)).connect?.code, CONNECT.configuration.metadataUrlMissing)
-    await setMetadataUrl(w)
-    for (const t of [a, b]) await w.until(t.targetId, (v) => v.connect?.code !== CONNECT.configuration.metadataUrlMissing, 'the global CIMD URL in force')
-  })
-
   // ============================================================== MULTI-NAME: discovery, duplicates, live rename
-  row('MULTI-NAME-EP-01', 'name from discovery', 'the name is _meta[serverInfo].name from server/discover (not the title, not a top-level serverInfo); identity live; one listen stream subscribes to both dsh-agent://events and dsh-agent://identity', async () => {
+  // One target's name through its life (state transitions on one world): discovery → no polling,
+  // coalesced pushes → a transient failure keeps it → a stream reopen re-reads it → an auth refusal
+  // tears it down. A second target without the identity resource stands beside it (MULTI-NAME-EP-02).
+  row('MULTI-NAME-ST-02', 'one target\'s name, discovery to teardown', 'the name is _meta[serverInfo].name from server/discover (MULTI-NAME-EP-01: not the title, not a top-level serverInfo; identity live; one listen stream subscribes to both dsh-agent://events and dsh-agent://identity); a server lacking dsh-agent://identity → identity unsupported, its name still shown (MULTI-NAME-EP-02); no discovery without a push (no polling) and a burst of 5 pushes → at most 2 more discoveries, ending on the last name (MULTI-NAME-ST-02); a transient rediscovery failure keeps the last name, identity stale, the next push recovers it (MULTI-NAME-ST-04); the listen stream drops and reopens → rediscovered after the new acknowledgement, picking up a name changed meanwhile (MULTI-NAME-ST-03); the target revokes every token → the link is torn down (failed) and its namespaced tools are withdrawn (MULTI-NAME-ST-05)', async () => {
     const w = await standalone()
     const fake = await w.fake({ name: MULTI.name.office })
     const a = await w.connect(fake)
+    // EP-01: the discovered name and the one listen stream.
     assert.equal(a.view.serverName, MULTI.name.office)
     assert.equal(a.view.name, MULTI.name.office)
     assert.equal(a.view.identity, SEAM_TARGETS.identity.live)
     const subscribed = fake.listens.map((l) => [...(l.filter.resourceSubscriptions ?? [])].sort())
     assert.ok(subscribed.length >= 1)
     for (const s of subscribed) assert.deepEqual(s, [MCP.events.uri, MCP.identity.uri].sort(), 'a listen stream without both URIs')
-  })
-  row('MULTI-NAME-EP-02', 'identity unsupported', 'a server whose resources/list lacks dsh-agent://identity → identity unsupported; the discovered name is still shown', async () => {
-    const w = await standalone()
-    const fake = await w.fake({ name: MULTI.name.lab, identity: false })
-    const a = await w.connect(fake)
-    assert.equal(a.view.identity, SEAM_TARGETS.identity.unsupported)
-    assert.equal(a.view.name, MULTI.name.lab)
+    // EP-02: a server without the identity resource.
+    const plain = await w.connect(await w.fake({ name: MULTI.name.lab, identity: false }))
+    assert.equal(plain.view.identity, SEAM_TARGETS.identity.unsupported)
+    assert.equal(plain.view.name, MULTI.name.lab)
+    // ST-02: no polling; a burst of pushes coalesces.
+    await quiet()
+    const idle = fake.discovers.length
+    await sleep(MULTI.budget.quietMs * 2)
+    assert.equal(fake.discovers.length, idle, 'a discovery without a push or a reconnect (polling)')
+    const before = fake.discovers.length
+    const names = [1, 2, 3, 4, 5].map((n) => MULTI.name.renamed + n)
+    for (const n of names) fake.rename(n)
+    await w.until(a.targetId, (v) => v.name === names.at(-1), 'the last pushed name')
+    await quiet()
+    assert.ok(fake.discovers.length - before <= 2, `${fake.discovers.length - before} discoveries for one burst`)
+    assert.ok(fake.discovers.length - before >= 1)
+    // ST-04: a transient failure keeps the name; the next push recovers it.
+    fake.state.failDiscover = 1
+    fake.pushIdentity()
+    await w.until(a.targetId, (v) => v.identity === SEAM_TARGETS.identity.stale, 'stale')
+    assert.equal((await w.view(a.targetId)).name, names.at(-1))
+    fake.rename(MULTI.name.office)
+    await w.until(a.targetId, (v) => v.name === MULTI.name.office && v.identity === SEAM_TARGETS.identity.live, 'recovered')
+    // ST-03: a name changed while the stream was down is read after it reopens.
+    const listens = fake.listens.length
+    fake.state.name = MULTI.name.renamed
+    fake.dropStreams()
+    await until(() => fake.listens.length > listens, MULTI.budget.connectMs, MULTI.budget.pollMs)
+    await w.until(a.targetId, (v) => v.name === MULTI.name.renamed, 'the name read after the reopened stream')
+    // ST-05: an auth refusal tears the link down and withdraws its tools.
+    const name = toolNameOf(sourceOf(await w.view(a.targetId)), K1.TOOL.sessionsList)
+    assert.ok((await w.tools()).some((t) => t.name === name), 'precondition: the tool is offered')
+    fake.revokeAll()
+    fake.pushIdentity()
+    await w.until(a.targetId, (v) => v.state === S.failed, 'failed after the refusal')
+    let offered = true
+    await until(async () => { offered = (await w.tools()).some((t) => t.name === name); return !offered }, MULTI.budget.connectMs, MULTI.budget.pollMs)
+    assert.equal(offered, false, 'a refused target\'s tools are still offered')
   })
   row('MULTI-NAME-DT-01', 'duplicates (D07, Q03)', 'A and B advertise Office-DSH → A Office-DSH (null), B Office-DSH (2); A renames to Lab-DSH → B stays (2); C Office-DSH → Office-DSH (lowest free); a literal "Office-DSH (2)" while (2) is held → its own (2) alias; restart keeps every allocation', async () => {
     const w = await standalone()
@@ -275,65 +286,16 @@ export function registerMultiCases() {
     assert.equal((await w.view(b.targetId)).name, resolvedName(MULTI.name.office, TARGETS.duplicate.firstSuffix))
     assert.equal((await w.view(a.targetId)).name, MULTI.name.office)
   })
-  row('MULTI-NAME-ST-02', 'push and coalescing', 'a rename push triggers rediscovery at once (well under any reconnect); a burst of 5 pushes leads to at most 2 more discoveries (one in flight + one follow-up), ending on the last name; with no push for a quiet window there is no discovery (no polling)', async () => {
-    const w = await standalone()
-    const fake = await w.fake({ name: MULTI.name.office })
-    const a = await w.connect(fake)
-    await quiet()
-    const idle = fake.discovers.length
-    await sleep(MULTI.budget.quietMs * 2)
-    assert.equal(fake.discovers.length, idle, 'a discovery without a push or a reconnect (polling)')
-    const before = fake.discovers.length
-    const names = [1, 2, 3, 4, 5].map((n) => MULTI.name.lab + n)
-    for (const n of names) fake.rename(n)
-    await w.until(a.targetId, (v) => v.name === names.at(-1), 'the last pushed name')
-    await quiet()
-    assert.ok(fake.discovers.length - before <= 2, `${fake.discovers.length - before} discoveries for one burst`)
-    assert.ok(fake.discovers.length - before >= 1)
-  })
-  row('MULTI-NAME-ST-03', 'rediscover after listen ack', 'the listen stream drops and reopens: core rediscovers after the new acknowledgement and picks up a name changed while the stream was down (no push)', async () => {
-    const w = await standalone()
-    const fake = await w.fake({ name: MULTI.name.office })
-    const a = await w.connect(fake)
-    const listens = fake.listens.length
-    fake.state.name = MULTI.name.lab
-    fake.dropStreams()
-    await until(() => fake.listens.length > listens, MULTI.budget.connectMs, MULTI.budget.pollMs)
-    await w.until(a.targetId, (v) => v.name === MULTI.name.lab, 'the name read after the reopened stream')
-  })
-  row('MULTI-NAME-ST-04', 'transient failure keeps the name', 'a rediscovery that fails transiently keeps the last name and shows identity stale; the next push recovers it', async () => {
-    const w = await standalone()
-    const fake = await w.fake({ name: MULTI.name.office })
-    const a = await w.connect(fake)
-    fake.state.failDiscover = 1
-    fake.pushIdentity()
-    await w.until(a.targetId, (v) => v.identity === SEAM_TARGETS.identity.stale, 'stale')
-    assert.equal((await w.view(a.targetId)).name, MULTI.name.office)
-    fake.rename(MULTI.name.lab)
-    await w.until(a.targetId, (v) => v.name === MULTI.name.lab && v.identity === SEAM_TARGETS.identity.live, 'recovered')
-  })
-  row('MULTI-NAME-ST-05', 'auth refusal tears down', 'the target revokes every token: the link is torn down (state failed, not connected) and its namespaced tools are withdrawn from the manager', async () => {
-    const w = await standalone()
-    const fake = await w.fake({ name: MULTI.name.office })
-    const a = await w.connect(fake)
-    const name = toolNameOf(sourceOf(a.view), K1.TOOL.sessionsList)
-    assert.ok((await w.tools()).some((t) => t.name === name), 'precondition: the tool is offered')
-    fake.revokeAll()
-    fake.pushIdentity()
-    await w.until(a.targetId, (v) => v.state === S.failed, 'failed after the refusal')
-    let offered = true
-    await until(async () => { offered = (await w.tools()).some((t) => t.name === name); return !offered }, MULTI.budget.connectMs, MULTI.budget.pollMs)
-    assert.equal(offered, false, 'a refused target\'s tools are still offered')
-  })
-
   // ============================================================== MULTI-TOOL: namespaces
   // Re-baselined by NO-DIRECT-TO-USER part 2 (the user, 2026-11-30, R2): no target-namespaced ask_user for any target.
-  row('MULTI-TOOL-EP-01', 'every exposed tool namespaced', 'the manager sees, per target, exactly mcp__<readable>__<facade>_<12hex> for every model-visible K1 tool and no local ask_user of any target; no link-owned or bare remote tool names; reminders unprefixed, once; every name ≤ 64 of [A-Za-z0-9_-]; each description starts with the framed source text', async () => {
+  // Also MULTI-SVC-ST-01 (one manager with two connected targets).
+  row('MULTI-TOOL-EP-01', 'every exposed tool namespaced', 'the manager sees, per target, exactly mcp__<readable>__<facade>_<12hex> for every model-visible K1 tool and no local ask_user of any target; no link-owned or bare remote tool names; reminders unprefixed, once; every name ≤ 64 of [A-Za-z0-9_-]; each description starts with the framed source text; with the two targets connected there is exactly one manager session (MULTI-SVC-ST-01 one manager)', async () => {
     const w = await standalone()
     const fa = await w.fake({ name: MULTI.name.office })
     const fb = await w.fake({ name: MULTI.name.office })
     const a = await w.connect(fa)
     const b = await w.connect(fb)
+    assert.equal((await w.h.call('ensure')).ids.length, C.one, 'not exactly one manager session')
     const tools = await w.tools()
     const names = tools.map((t) => t.name)
     const expected = [a.view, b.view].flatMap((v) => EXPOSED_CORE.map(({ name }) => toolNameOf(sourceOf(v), name)))
@@ -360,7 +322,8 @@ export function registerMultiCases() {
       assert.ok(t.description.endsWith(K1.TOOLS.find((x) => x.name === K1.TOOL.sessionsList).description), 'the trusted description does not follow')
     }
   })
-  row('MULTI-TOOL-BVA-01', 'normative examples', 'names follow the README examples: 办公室-DSH → readable dsh; <b>x</b> → b-x-b; a 200-char name → readable cut to 16 and the name exactly 64 for a long facade', async () => {
+  // Also MULTI-TOOL-EP-02 (adversarial names stay data), a fourth server name in the same world.
+  row('MULTI-TOOL-BVA-01', 'normative examples', 'names follow the README examples: 办公室-DSH → readable dsh; <b>x</b> → b-x-b; a 200-char name → readable cut to 16 and the name exactly 64 for a long facade; a server name holding quotes, a newline, a fake closing marker tag and a role-looking line stays entirely inside the framed block of each description, and the manager persona names the tool scheme by role (mcp__<dsh>__<tool>_<id>) and never a server name (MULTI-TOOL-EP-02 adversarial names stay data)', async () => {
     const w = await standalone()
     for (const [serverName, readable] of [['办公室-DSH', 'dsh'], [MULTI.name.markup, 'b-x-b'], ['n'.repeat(200), 'n'.repeat(TARGETS.toolName.readableMaxChars)]]) {
       const f = await w.fake({ name: serverName })
@@ -371,6 +334,22 @@ export function registerMultiCases() {
       assert.ok(names.includes(expected), expected + ' not offered')
       assert.equal(t.view.name, serverName, 'the display name is not the raw name (D06)')
     }
+    // EP-02: an adversarial server name stays inside its framed block.
+    const a = await w.connect(await w.fake({ name: MULTI.name.adversarial }))
+    const tools = await w.tools()
+    for (const t of tools.filter((x) => x.name.startsWith(TARGETS.toolName.prefix + readableOf(a.view.name)))) {
+      const inner = TARGETS.text.toolSource(JSON.stringify(a.view.name))
+      const at = t.description.indexOf(inner)
+      assert.ok(at > 0, 'no framed source text: ' + t.description)
+      const marker = /^<untrusted-([0-9a-f-]{36})>$/.exec(t.description.slice(0, at).trim())?.[1]
+      assert.ok(marker, 'not opened by a random marker')
+      assert.equal(t.description.split('<untrusted-' + marker + '>').length, 2, 'the marker appears twice before the block')
+      const outside = t.description.slice(0, at) + t.description.slice(at + inner.length)
+      assert.equal(outside.includes(MULTI.name.adversarialNeedle), false, 'the server name leaks outside the framed block')
+    }
+    const system = await w.h.call('managerSystem')
+    assert.equal(system.includes(MULTI.name.adversarialNeedle), false, 'a server name in the persona')
+    assert.ok(system.includes(MULTI.personaScheme), 'the persona does not name the tool scheme by role: ' + MULTI.personaScheme)
   })
   row('MULTI-TOOL-ST-01', 'rename and binding', 'on rename the old names are withdrawn and the new ones offered; a call reaches only its own target; after A renames to B\'s former name nothing is rebound to another tuple', async () => {
     const w = await standalone()
@@ -409,26 +388,6 @@ export function registerMultiCases() {
     assert.deepEqual(ownCalls(fa, MULTI.callArgs).map((c) => c.endpoint), [K1.PATHS.mcp], 'the call was re-sent or moved to the new endpoint')
   })
 
-  row('MULTI-TOOL-EP-02', 'adversarial names stay data', 'a server name holding quotes, a newline, a fake closing marker tag and a role-looking line stays entirely inside the framed block of each description; the manager persona names the tool scheme by role (mcp__<dsh>__<tool>_<id>) and never a server name', async () => {
-    const w = await standalone()
-    const f = await w.fake({ name: MULTI.name.adversarial })
-    const a = await w.connect(f)
-    const tools = await w.tools()
-    for (const t of tools.filter((x) => x.name.startsWith(TARGETS.toolName.prefix + readableOf(a.view.name)))) {
-      const inner = TARGETS.text.toolSource(JSON.stringify(a.view.name))
-      const at = t.description.indexOf(inner)
-      assert.ok(at > 0, 'no framed source text: ' + t.description)
-      const marker = /^<untrusted-([0-9a-f-]{36})>$/.exec(t.description.slice(0, at).trim())?.[1]
-      assert.ok(marker, 'not opened by a random marker')
-      assert.equal(t.description.split('<untrusted-' + marker + '>').length, 2, 'the marker appears twice before the block')
-      const outside = t.description.slice(0, at) + t.description.slice(at + inner.length)
-      assert.equal(outside.includes(MULTI.name.adversarialNeedle), false, 'the server name leaks outside the framed block')
-    }
-    const system = await w.h.call('managerSystem')
-    assert.equal(system.includes(MULTI.name.adversarialNeedle), false, 'a server name in the persona')
-    assert.ok(system.includes(MULTI.personaScheme), 'the persona does not name the tool scheme by role: ' + MULTI.personaScheme)
-  })
-
   // ============================================================== MULTI-CONN: Connect per target (Q05)
   /** Two Connect-capable targets (the link-save fake: approval page, code + PKCE), the CIMD URL set; both begun. */
   async function twoAttempts(w) {
@@ -440,9 +399,13 @@ export function registerMultiCases() {
     for (const r of [ra, rb]) assert.equal(r?.outcome, CONNECT_OUTCOME.approvalUrl, JSON.stringify(r))
     return { fa, fb, a: ta.targetId, b: tb.targetId, ra, rb }
   }
+  // The Connect rows share one booted world (in order): each works on its own fresh fakes and targets and
+  // reads only their own grant records and views, so one row's targets never decide another's outcome.
+  let connectBoot
+  const connectWorld = () => (connectBoot ??= standalone())
   const grantOf = async (w, targetId) => credentialNamesOf(await w.view(targetId)).grantRecord
   row('MULTI-CONN-ST-01', 'concurrent', 'A and B begin Connect at once: two pending attempts with distinct state; a second begin on A answers the same URL; completing B first then A authorizes each with its own grant record (connect-<id>-<epoch>); neither overwrites the other', async () => {
-    const w = await standalone()
+    const w = await connectWorld()
     const { fa, fb, a, b, ra, rb } = await twoAttempts(w)
     assert.notEqual(new URL(ra.url).searchParams.get(OAUTH_STATE), new URL(rb.url).searchParams.get(OAUTH_STATE))
     assert.equal((await w.act('begin', a)).url, ra.url, 'a second begin started another attempt')
@@ -460,7 +423,7 @@ export function registerMultiCases() {
     ['url edit', async (w, t) => w.act('setUrl', t, (await connectFake()).url(), { confirmed: true })],
   ]) {
     row('MULTI-CONN-DT-01', part, `A's pending attempt, then ${part}; the approval completed late → nothing is saved for A (no grant record), A not authorized by it; B's attempt is unaffected and completes`, async () => {
-      const w = await standalone()
+      const w = await connectWorld()
       const { fa, fb, a, b, ra, rb } = await twoAttempts(w)
       const before = await grantOf(w, a)
       ok(await act(w, a, fa))
@@ -475,7 +438,7 @@ export function registerMultiCases() {
     })
   }
   row('MULTI-CONN-DT-01', 'url edit to another origin of the same listener', 'A\'s attempt pending on http://127.0.0.1:P; setUrl to http://localhost:P (another origin, so another endpoint) → a new epoch; the late completion of the old attempt saves no grant and does not authorize A', async () => {
-    const w = await standalone()
+    const w = await connectWorld()
     const fa = await connectFake()
     await setMetadataUrl(w)
     const { targetId } = await w.act('add', fa.url(FAKE_HOST.first))
@@ -499,13 +462,16 @@ export function registerMultiCases() {
   // so never deduplicated against the other's), each reaches the manager exactly once, and each is
   // acked only on its own target. The records are read from the delivery's source (§29: `{kind:
   // 'fishball-event', events: [{key, eventId, type, targetId}]}`) and the message ids from DSH's inbox.
-  row('MULTI-EVT-SYS-01', 'same eventId, two targets', 'A and B both deliver eventId X → the manager receives both, each as its own record (A\'s and B\'s tuple) exactly once, in messages whose ids are fbe_<handle> of a record they carry; each acked only on its own target', async () => {
+  // Also MULTI-ASK-SYS-02 (an equal permission offer on both targets), in the same world afterwards. The
+  // quiet window is set to 0 s (a harness choice: no row here is about the window, WAKE-SYS-ST-01 is).
+  row('MULTI-EVT-SYS-01', 'same eventId, two targets', 'A and B both deliver eventId X → the manager receives both, each as its own record (A\'s and B\'s tuple) exactly once, in messages whose ids are fbe_<handle> of a record they carry; each acked only on its own target; then A and B offer the same approvalId → the asks events frame has no card, no target ask_user is offered, no approval_answer and no notice is sent on either target, each target\'s offer reaches Fishball\'s conversation (MULTI-ASK-SYS-02 two targets, equal approvalId, no card)', async () => {
     const w = await standalone()
     const fa = await w.fake({ name: MULTI.name.office })
     const fb = await w.fake({ name: MULTI.name.lab })
     const a = await w.connect(fa)
     const b = await w.connect(fb)
     await w.h.call('ensure')
+    ok(await w.h.call('mutate', { ns: C.core, ops: [{ op: 'set', path: MULTI.wakeWindow, value: 0 }] }))
     const event = mailboxEvent(MULTI.event.id)
     fa.enqueue(structuredClone(event))
     fb.enqueue(structuredClone(event))
@@ -522,10 +488,36 @@ export function registerMultiCases() {
     for (const x of delivered) assert.equal(inbox.filter((id) => id === x.id).length, 1, x.id + ' in ' + JSON.stringify(inbox))
     await until(() => fa.acked.length > 0 && fb.acked.length > 0, MULTI.budget.connectMs, MULTI.budget.pollMs)
     assert.deepEqual(fa.acked.map((r) => r.eventId), [event.eventId]); assert.deepEqual(fb.acked.map((r) => r.eventId), [event.eventId])
+    // ASK-SYS-02, re-baselined by NO-DIRECT-TO-USER part 2 (R2): a polled permission offer is never a card on any
+    // target; the manager has no target ask_user to file it; the offer still reaches Fishball's conversation.
+    await offerOnBoth(w, fa, fb, a, b)
   })
+  /** MULTI-ASK-SYS-02's half of MULTI-EVT-SYS-01. */
+  async function offerOnBoth(w, fa, fb, a, b) {
+    const event = permissionEvent()
+    fa.enqueue(structuredClone(event)); fb.enqueue(structuredClone(event))
+    await until(() => [fa, fb].every((f) => f.acked.some((r) => r.eventId === event.eventId)), MULTI.budget.connectMs, MULTI.budget.pollMs)
+    await quiet()
+    const names = (await w.tools()).map((t) => t.name)
+    for (const t of [a, b]) assert.equal(names.includes(askToolNameOf(sourceOf(await w.view(t.targetId)), MULTI.ask)), false, 'a target ask_user is offered')
+    const { status, frame } = await w.firstFrame(MULTI.askEventsRoute)
+    assert.equal(status, SEAM_TARGETS.http.ok)
+    assert.deepEqual(frame.cards, [], 'a card for a permission offer')
+    for (const fake of [fa, fb]) {
+      assert.equal(fake.callsOf(K1.TOOL.approvalAnswer).length, 0, 'an approval_answer was sent')
+      assert.equal(fake.callsOf(MULTI.notify).length, 0, 'a notice was sent for a permission')
+    }
+    let carried = []
+    await until(async () => {
+      carried = (await w.h.call('managerEventBatches')).flatMap((x) => x.records ?? []).filter((r) => r.eventId === event.eventId)
+      return carried.length >= 2
+    }, MULTI.budget.connectMs, MULTI.budget.pollMs)
+    assert.deepEqual(carried.map((r) => r.targetId).sort(), [a.targetId, b.targetId].sort(), 'the offer did not reach Fishball from both targets')
+  }
   // Re-baselined by NO-DIRECT-TO-USER part 2 (the user, 2026-11-30, R2): the answer route takes {cardId, answers}
   // only, so the removed {handle, choice} body is 400 invalid-arguments, whatever handle it names; nothing is sent.
-  row('MULTI-ASK-SYS-01', 'answer route and unknown', 'POST /api/fishball/asks/answer {handle, choice} (the removed body, a target-qualified handle) → 400 invalid-arguments, nothing sent; POST target routes with an unknown targetId → 404 unknown-target; a body without targetId → 400 or 404 (never 200)', async () => {
+  // Also MULTI-SVC-EP-01 (the status snapshot with that one connected target), afterwards in the same world.
+  row('MULTI-ASK-SYS-01', 'answer route and unknown', 'POST /api/fishball/asks/answer {handle, choice} (the removed body, a target-qualified handle) → 400 invalid-arguments, nothing sent; POST target routes with an unknown targetId → 404 unknown-target; a body without targetId → 400 or 404 (never 200); then fishballStatus.snapshot() is {fishball, set, targets: {version: 1, targets}, brand: {style}} with no scalar link/connect/line/control/contributedTools, targets equal ui.targets.list(), contributedTools counts zero, an absent stored logo theme is fishball (MULTI-SVC-EP-01 status snapshot)', async () => {
     const w = await standalone()
     const fa = await w.fake({ name: MULTI.name.office })
     const a = await w.connect(fa)
@@ -547,36 +539,14 @@ export function registerMultiCases() {
     assert.equal(insecure.status, SEAM_TARGETS.http.badRequest)
     const unconfirmed = await w.route(SEAM_TARGETS.route.remove, { [SEAM_TARGETS.route.targetIdField]: a.targetId })
     assert.equal(unconfirmed.status, SEAM_TARGETS.http.conflict); assert.equal(unconfirmed.json?.code, R.confirmationRequired)
-  })
-
-  // Re-baselined by NO-DIRECT-TO-USER part 2 (R2): a polled permission offer is never a card on any target; the
-  // manager has no target ask_user to file it; the offer still reaches Fishball's conversation; nothing is sent.
-  row('MULTI-ASK-SYS-02', 'two targets, equal approvalId, no card', 'A and B offer the same approvalId → the asks events frame has no card; no target ask_user is offered; no approval_answer and no notice is sent on either target; each target\'s offer reaches Fishball\'s conversation', async () => {
-    const w = await standalone()
-    const fa = await w.fake({ name: MULTI.name.office })
-    const fb = await w.fake({ name: MULTI.name.lab })
-    const a = await w.connect(fa)
-    const b = await w.connect(fb)
-    await w.h.call('ensure')
-    const event = permissionEvent()
-    fa.enqueue(structuredClone(event)); fb.enqueue(structuredClone(event))
-    await until(() => fa.acked.length > 0 && fb.acked.length > 0, MULTI.budget.connectMs, MULTI.budget.pollMs)
-    await quiet()
-    const names = (await w.tools()).map((t) => t.name)
-    for (const t of [a, b]) assert.equal(names.includes(askToolNameOf(sourceOf(await w.view(t.targetId)), MULTI.ask)), false, 'a target ask_user is offered')
-    const { status, frame } = await w.firstFrame(MULTI.askEventsRoute)
-    assert.equal(status, SEAM_TARGETS.http.ok)
-    assert.deepEqual(frame.cards, [], 'a card for a permission offer')
-    for (const fake of [fa, fb]) {
-      assert.equal(fake.callsOf(K1.TOOL.approvalAnswer).length, 0, 'an approval_answer was sent')
-      assert.equal(fake.callsOf(MULTI.notify).length, 0, 'a notice was sent for a permission')
-    }
-    let carried = []
-    await until(async () => {
-      carried = (await w.h.call('managerEventBatches')).flatMap((x) => x.records ?? []).filter((r) => r.eventId === event.eventId)
-      return carried.length >= 2
-    }, MULTI.budget.connectMs, MULTI.budget.pollMs)
-    assert.deepEqual(carried.map((r) => r.targetId).sort(), [a.targetId, b.targetId].sort(), 'the offer did not reach Fishball from both targets')
+    // SVC-EP-01: the status snapshot.
+    let snap
+    await until(async () => { snap = await w.h.call('snapshot'); return snap?.set != null }, MULTI.budget.connectMs, MULTI.budget.pollMs)
+    assert.deepEqual(Object.keys(snap).sort(), [...MULTI.statusMembers].sort())
+    assert.deepEqual(snap.brand, { style: 'fishball' }, 'the normalized logo theme')
+    for (const k of MULTI.withdrawnStatusMembers) assert.equal(Object.hasOwn(snap, k), false, k)
+    assert.deepEqual(snap.targets, await w.list())
+    assert.equal(snap.targets.targets[0].contributedTools, 0, 'zero contributed tools is not counted as 0')
   })
 
   // ============================================================== MULTI-SVC: target-bound seams, status
@@ -599,27 +569,6 @@ export function registerMultiCases() {
     assert.equal(ownCalls(fa, MULTI.callArgs).length, 1, 'a removed target got a call')
     const signal = await w.h.call('attention', { pluginId: MULTI.bridgePlugin, input: { important: true }, target: { targetId: a.targetId } })
     assert.equal(signal?.code, R.unknownTarget)
-  })
-  row('MULTI-SVC-EP-01', 'status snapshot', 'fishballStatus.snapshot() is {fishball, set, targets: {version: 1, targets}, brand: {style}} with no scalar link/connect/line/control/contributedTools; targets equals ui.targets.list(); contributedTools counts zero; an absent stored logo theme is fishball', async () => {
-    const w = await standalone()
-    const fa = await w.fake({ name: MULTI.name.office })
-    await w.connect(fa)
-    let snap
-    await until(async () => { snap = await w.h.call('snapshot'); return snap?.set != null }, MULTI.budget.connectMs, MULTI.budget.pollMs)
-    assert.deepEqual(Object.keys(snap).sort(), [...MULTI.statusMembers].sort())
-    assert.deepEqual(snap.brand, { style: 'fishball' }, 'the normalized logo theme')
-    for (const k of MULTI.withdrawnStatusMembers) assert.equal(Object.hasOwn(snap, k), false, k)
-    assert.deepEqual(snap.targets, await w.list())
-    assert.equal(snap.targets.targets[0].contributedTools, 0, 'zero contributed tools is not counted as 0')
-  })
-  row('MULTI-SVC-ST-01', 'one manager', 'with two connected targets there is still exactly one manager session and one set of reminder tools', async () => {
-    const w = await standalone()
-    await w.connect(await w.fake({ name: MULTI.name.office }))
-    await w.connect(await w.fake({ name: MULTI.name.lab }))
-    const f = await w.h.call('ensure')
-    assert.equal(f.ids.length, C.one)
-    const names = (await w.tools()).map((t) => t.name)
-    for (const r of MULTI.reminderTools) assert.equal(names.filter((n) => n === r).length, 1, r)
   })
 }
 

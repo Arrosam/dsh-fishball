@@ -16,7 +16,7 @@ import { findAll, textOf } from 'fishball-test-helpers/react-shim'
 import { until } from 'fishball-test-helpers/wait'
 import { importBound } from 'fishball-test-helpers/bind'
 import { CORE, DSH, SUBJECT } from './constants.mjs'
-import { corePage, settle } from './page.mjs'
+import { corePage, settle, show } from './page.mjs'
 
 const H = Object.freeze({
   path: Object.freeze(['approvals', 'highRiskNeedsUser']),
@@ -28,7 +28,6 @@ const H = Object.freeze({
   answer: Object.freeze({ refused: false, rejected: 'reject' }),
   waitMs: 3000, pollMs: 20,
 })
-const show = (v) => JSON.stringify(v)
 const withSetting = (value) => ({ [H.path[0]]: { [H.path[1]]: value } })
 
 /** The card titled `title` (a <section> or any element whose heading is the title), and its one Switch. */

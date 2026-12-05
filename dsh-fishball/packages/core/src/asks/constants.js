@@ -130,9 +130,6 @@ export const ASK_TOOL_DEFINITION = Object.freeze({ schema: Object.freeze({}) })
 export const ASK_ROUTE = Object.freeze({
   events: '/api/fishball/asks/events',
   answer: '/api/fishball/asks/answer',
-  get: 'GET',
-  post: 'POST',
-  requestBody: 'buffered',
   /** One send of Fishball's own question cards: `{cards: [{cardId, answers}]}` (questions.js `answer`). */
   cardsField: 'cards',
   /** The older one-card body `{cardId, answers}`, a send of that one card; `cards` wins when a body has both. */
@@ -145,9 +142,6 @@ export const ASK_HTTP = Object.freeze({
   // An unknown card handle (MULTI-0 `SEAM_TARGETS.http`, the answer route's own status for it).
   notFound: SEAM_TARGETS.http.notFound,
   conflict: 409,
-  json: Object.freeze({ 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }),
-  eventStream: Object.freeze({ 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', connection: 'keep-alive' }),
-  frame: (json) => `data: ${json}\n\n`,
 })
 
 /** Background log lines (printf format); never a question, reason or token. */

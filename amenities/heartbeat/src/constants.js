@@ -1,13 +1,14 @@
+import { FISHBALL_HOST } from 'fishball-shared/instance-follower'
+
 export const NAMESPACE = 'fishball-heartbeat'
 
 /**
- * The optional service this row binds to (extension points §1). apiVersion is fishball-core's
- * current one (MULTI-0: 2; core's MAIN.apiVersion). Not imported from fishball-core: amenities
- * must load with no core installed (R-FB-06), so they cannot resolve its modules.
+ * fishball-shared's v2 host contract (the fishballInstance this row binds to, extension points §1),
+ * plus the DSH services this row reads.
  */
 export const HOST = Object.freeze({
-  service: 'fishballInstance', profile: 'profileContext', apiVersion: 2, serviceEvent: 'internal/service',
-  appReady: 'appReady',
+  ...FISHBALL_HOST,
+  profile: 'profileContext',
   /**
    * DSH's context measure and compaction (dsh-token-meter, dsh-compaction). The token meter stays on
    * the host plane (dsh-web-app's patch); the compaction service lives inside the manager's agent

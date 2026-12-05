@@ -7,6 +7,8 @@ export const GUARDS = Object.freeze({
   rows: Object.freeze(['ui-subagent', 'ui-schedule', 'schedule', 'ui-permission', 'ui-agent-preset', 'entry-customization', 'ui-open-in-app', 'open-in-app', 'ui-sidebar-terminal', 'terminal-controller', 'dsh-instance', 'ui-model-selection']),
   shippedPresets: Object.freeze(['preset-standard', 'preset-ptc', 'preset-cordis', 'preset-minimal']),
   offeredPresets: Object.freeze(['fishball']),
+  /** DSH's native question tool, kept by controller sessions on the Fishball preset. */
+  controllerAskTool: 'ask_user_question',
   policy: Object.freeze({ sandbox: 'read-only', approval: 'ask', permissionPresets: Object.freeze(['read-only']), defaultPermissionPreset: 'read-only', defaultAgentPreset: 'fishball' }),
   instanceRow: 'dsh-instance',
   uiRow: 'ui-subagent',
@@ -15,7 +17,7 @@ export const GUARDS = Object.freeze({
 export const FIXTURE = Object.freeze({
   instance: 'dsh-instance', other: 'fbtest-other-plugin', deselected: 'fbtest-deselected',
   extraPreset: Object.freeze({ name: 'fbtest-extra-presets', id: 'fbtest-extra' }),
-  hmrRow: 'hmr',
+  hmrRow: 'hmr', patchFile: 'cordis.patch.yml',
 })
 /** The owner's own values (test inputs on DSH's rows). */
 export const OWNER = Object.freeze({

@@ -15,6 +15,21 @@ suite reused the connector's real pair store (C-PAIR, test/v3/dsh-connector/pair
 with the connector (6b7c53bf), so FakePairs stands in. Every title is `<case id> <row> [DSH <v>] …`
 (fishball-test-helpers/cases). Run: `node scripts/test.mjs fishball-core`.
 
+## Suites
+
+`link-save.test.mjs` registers one suite per business area: `saved-credential.mjs` (the hosted or
+pasted token: REM-UC-04 hosted, A2, E2, E8; REM-ST-01 2–10; FLS-EP-03 1, FLS-EP-05, FLS-DT-01 rule 4,
+FLS-DT-02, FLS-BVA-01; RFIX-F01-*), `connect.mjs` (Connect: REM-UC-04 Connect main, A3, A4, E3–E9;
+REM-ST-01 14–19; FLS-EP-03 2–3, FLS-EP-04 2, FLS-DT-01 rule 1, FLS-DT-03, FLS-BVA-03; X-11 code
+exchange and refresh; RFIX-F10-*, RFIX-F16-*), `discovery.mjs` (FLS-EP-01, FLS-EP-02, FLS-BVA-02,
+X-11 discovery, X-12, X-13, FLS-FIXTURE), `import-fault.mjs` (EFIX3-LS-*) and `multi.mjs`
+(MULTI-CRED-*). `flows.mjs` holds the shared arrange steps and oracles; `subject.mjs` the world.
+Rows that share one setup run as one walk, and a table whose rows each watch a quiet window runs its
+rows side by side (../link/link-driver.mjs `sideBySide`); every test name lists the rows it covers.
+FLS-BVA-02 row 1 ("/") is FLS-EP-01 row 4's input and outcome, so they are one row; FLS-EP-01 row 1
+(absent) is REM-UC-04 E3. X-11 keeps 301 and 307 of the five redirect statuses
+(constants.mjs `REDIRECT_STATUSES`).
+
 ## Actors
 
 - **Instance**: writes the hosted import or its Reconnect into `DSH_AGENT_TOKEN`. In the tests this

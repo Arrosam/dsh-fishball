@@ -1,8 +1,10 @@
 import { Buffer } from 'node:buffer'
-import { LIMITS, MODE, SETTINGS, TIME, normalizeConfig } from './config-values.js'
+import { abortRace } from './abort.js'
+import { MODE, SETTINGS, TIME, boundedInteger, hasBinding, normalizeConfig, plainText, sameRoute } from './config-values.js'
 import { prepareModelRoute } from './model.js'
 import { EXTRA_FIELDS, recordWith, settingsFields, validSettingsFields } from './settings-fields.js'
 import { settingsStatus } from './settings-status.js'
+import { ownerView } from './store.js'
 
 export const SETTINGS_ROUTE = '/api/fishball/mail-triage/settings'
 export const RESUME_ROUTE = '/api/fishball/mail-triage/resume'
@@ -22,14 +24,12 @@ const CATALOG = Object.freeze({
   llm: 'llm', text: 'text', disclosure: 'external', ready: 'ready', partial: 'partial', empty: 'empty', error: 'error',
   listConcurrency: 8,
 })
+// The page's periodic refresh asks for this view: status and the saved route's health, not the whole catalog.
+const VIEW = Object.freeze({ param: 'view', status: 'status' })
 const INITIAL_REVISION = 0
 const ROUTE_KEYS = Object.freeze(['provider', 'model'])
 const SAVE_KEYS = Object.freeze(['revision', 'mode', 'route', 'excerptConsent', 'wakeConsent', 'pollIntervalSeconds', 'digestTime', 'timeZone'])
 const FORM_KEYS = [...SAVE_KEYS, ...EXTRA_FIELDS]
-const hasBinding = config => Boolean(config?.user && config?.credentialRef)
-const routePart = value => typeof value === 'string' && value.length > 0 && value.length <= LIMITS.senderBytes &&
-  value === value.trim() && !/[\p{Cc}\p{Cf}]/u.test(value)
-const sameRoute = (a, b) => a?.provider === b?.provider && a?.model === b?.model
 const json = (status, value) => new Response(JSON.stringify(value), { status, headers: FETCH.headers })
 const refusal = (status, code) => json(status, { ok: false, code })
 
@@ -81,11 +81,11 @@ async function parseSave(request, config, current) {
   if (!hasFields && !recordWith(save, SAVE_KEYS)) return
   try {
     const { revision, mode, route, excerptConsent, wakeConsent, pollIntervalSeconds, digestTime, timeZone } = save
-    if (!Number.isSafeInteger(revision) || revision < INITIAL_REVISION || revision === Number.MAX_SAFE_INTEGER ||
+    if (!boundedInteger(revision, INITIAL_REVISION, Number.MAX_SAFE_INTEGER - 1) ||
         typeof excerptConsent !== 'boolean' || typeof wakeConsent !== 'boolean' ||
-        (route === null ? excerptConsent : !recordWith(route, ROUTE_KEYS) || !ROUTE_KEYS.every(key => routePart(route[key]))) ||
+        (route === null ? excerptConsent : !recordWith(route, ROUTE_KEYS) || !ROUTE_KEYS.every(key => plainText(route[key]))) ||
         !Object.values(MODE).includes(mode) ||
-        (timeZone === null ? mode === MODE.live || hasBinding(config) && mode === MODE.shadow : !routePart(timeZone))) return
+        (timeZone === null ? mode === MODE.live || hasBinding(config) && mode === MODE.shadow : !plainText(timeZone))) return
     normalizeConfig({ mode: timeZone === null ? MODE.off : mode, pollIntervalSeconds, digestTime, timeZone: timeZone ?? undefined })
     const result = { ...settingsFields(current, config), ...save }
     if (!validSettingsFields(result)) return
@@ -99,35 +99,24 @@ function linkedDeadline(signal) {
 }
 
 // listModels has no signal parameter on rc.3. Bound the owner request even if a metadata lookup stalls.
-async function beforeAbort(signal, operation) {
-  signal.throwIfAborted()
-  let abort
-  const cancelled = new Promise((_, reject) => {
-    abort = () => reject(signal.reason)
-    signal.addEventListener('abort', abort, { once: true })
-  })
-  try { return await Promise.race([cancelled, operation()]) }
-  finally { signal.removeEventListener('abort', abort) }
-}
-
 async function listedModels(llm, provider, signal) {
-  const entries = await beforeAbort(signal, () => llm.listModels(provider))
+  const entries = await abortRace(signal, () => llm.listModels(provider))
   if (!Array.isArray(entries)) throw new TypeError(CODE.route)
-  return entries.filter(entry => routePart(entry?.id) && (entry.provider === undefined || entry.provider === provider) &&
+  return entries.filter(entry => plainText(entry?.id) && (entry.provider === undefined || entry.provider === provider) &&
     (entry.inputModalities === undefined || (Array.isArray(entry.inputModalities) && entry.inputModalities.includes(CATALOG.text))))
 }
 
 async function pickable(llm, route, signal) {
-  try { return Boolean(await beforeAbort(signal, () => prepareModelRoute(llm, route, signal))) }
+  try { return Boolean(await abortRace(signal, () => prepareModelRoute(llm, route, signal))) }
   catch { return false }
 }
 
 async function readCatalog(llm, modelsFor, signal) {
   try {
-    const entries = await beforeAbort(signal, () => llm.listProviders())
+    const entries = await abortRace(signal, () => llm.listProviders())
     if (!Array.isArray(entries)) return { status: CATALOG.error, providers: [] }
     const known = new Set()
-    const providers = entries.filter(entry => routePart(entry?.id) && !known.has(entry.id) && known.add(entry.id))
+    const providers = entries.filter(entry => plainText(entry?.id) && !known.has(entry.id) && known.add(entry.id))
     const groups = []
     let next = 0, completed = 0
     // Catalog membership is advisory. Bound discovery locally, retain groups that completed, and
@@ -140,9 +129,9 @@ async function readCatalog(llm, modelsFor, signal) {
         try { listed = await modelsFor(id) } catch { continue }
         const seen = new Set()
         const models = listed.filter(model => !seen.has(model.id) && seen.add(model.id)).map(model => ({
-          id: model.id, name: routePart(model.name) ? model.name : model.id, disclosure: CATALOG.disclosure,
+          id: model.id, name: plainText(model.name) ? model.name : model.id, disclosure: CATALOG.disclosure,
         }))
-        if (models.length) groups[index] = { id, name: routePart(name) ? name : id, models }
+        if (models.length) groups[index] = { id, name: plainText(name) ? name : id, models }
         completed++
       }
     }
@@ -168,9 +157,9 @@ export function mountSettings(ctx, { config, store, onChange, effectiveMode, res
   if (typeof connection?.fetch?.register !== 'function' || typeof connection.requestRejection !== 'function') return
   const lifetime = new AbortController()
   const llm = () => ctx.get(CATALOG.llm)
-  const snapshot = () => readOwnerSettings(config, store?.read())
+  const snapshot = () => readOwnerSettings(config, store?.read(ownerView))
 
-  async function get(signal) {
+  async function get(request, signal) {
     const state = store?.read()
     const settings = readOwnerSettings(config, state)
     const service = llm()
@@ -179,8 +168,9 @@ export function mountSettings(ctx, { config, store, onChange, effectiveMode, res
       if (!listings.has(provider)) listings.set(provider, listedModels(service, provider, signal))
       return listings.get(provider)
     }
+    const statusOnly = new URL(request.url).searchParams.get(VIEW.param) === VIEW.status
     const [catalog, routeAvailable] = await Promise.all([
-      readCatalog(service, modelsFor, signal),
+      statusOnly ? undefined : readCatalog(service, modelsFor, signal),
       settings.route ? routeIsAvailable(service, settings.route, signal, modelsFor(settings.route.provider)) : false,
     ])
     const mode = effectiveMode?.(settings) ?? (!store || !hasBinding(config) ? MODE.off : settings.mode)
@@ -245,7 +235,7 @@ export function mountSettings(ctx, { config, store, onChange, effectiveMode, res
   try {
     // The rc.3 streaming bridge attaches a body even to GET; the Fetch constructor rejects that.
     withdraw.push(register(SETTINGS_ROUTE, [FETCH.get, FETCH.post], FETCH.buffered, (request, signal) =>
-      request.method === FETCH.get ? get(signal) : post(request, signal)))
+      request.method === FETCH.get ? get(request, signal) : post(request, signal)))
   } catch { return undefined }
   if (typeof resumeWake === 'function') {
     try { withdraw.push(register(RESUME_ROUTE, [FETCH.post], FETCH.streaming, resume)) }

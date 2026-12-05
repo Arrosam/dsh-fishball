@@ -1,14 +1,9 @@
 // fishball-core's private Skills (src/manager/skills.js, skills-store.js), registered once on the current
-// DSH (fishball-test-helpers/dsh DSH_VERSION): T-SK use cases, EP, BVA, decision tables and state
-// transitions, plus the native-oracle premises (DSH's own skill grammar and provider). See skills/README.md.
-import { registerSkillBvaCases } from './skills/bva.mjs'
-import { registerSkillDtCases } from './skills/dt.mjs'
-import { registerSkillEpCases } from './skills/ep.mjs'
-import { registerSkillStCases } from './skills/st.mjs'
-import { registerSkillUcCases } from './skills/uc.mjs'
+// DSH (fishball-test-helpers/dsh DSH_VERSION), one row per distinct scenario naming every requirement id
+// it is the oracle of, by business area. See skills/README.md.
+import { CATALOG } from './skills/catalog.mjs'
+import { SkillsCaseHelper } from './skills/fixtures.mjs'
+import { LIBRARY } from './skills/library.mjs'
+import { MUTATIONS } from './skills/mutations.mjs'
 
-registerSkillUcCases()
-registerSkillEpCases()
-registerSkillBvaCases()
-registerSkillDtCases()
-registerSkillStCases()
+new SkillsCaseHelper().register(CATALOG, LIBRARY, MUTATIONS)

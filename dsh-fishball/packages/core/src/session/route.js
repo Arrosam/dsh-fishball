@@ -5,20 +5,19 @@
  * standalone DSH and in a hosted child alike. Until I-HOST the hosted child's instance row served
  * it (dsh-instance `session-route.js`), so a hosted child had no Fishball page from fishball-ui.
  */
+import { HTTP, jsonResponse } from '../http/routes.js'
 import { MAIN } from '../main/constants.js'
 
 const SESSION_ROUTE = Object.freeze({
   path: '/api/fishball/session',
-  read: 'GET',
-  ensure: 'POST',
+  read: HTTP.get,
+  ensure: HTTP.post,
   service: MAIN.service,
   readMember: 'sessionId',
   ensureMember: 'ensureSession',
   // The one `fishballInstance` version core provides (MULTI-0: 2), defined once by the main row.
   apiVersion: MAIN.apiVersion,
-  requestBody: 'buffered',
   event: 'connection/request',
-  ok: 200,
   methodNotAllowed: 405,
   unavailable: 503,
   methodCode: 'METHOD_NOT_ALLOWED',
@@ -30,9 +29,7 @@ const METHODS = Object.freeze([SESSION_ROUTE.read, SESSION_ROUTE.ensure])
 
 function isSessionId(value) { return typeof value === 'string' && value.trim() !== '' }
 
-function json(status, body) {
-  return new Response(JSON.stringify(body), { status, headers: SESSION_ROUTE.headers })
-}
+const json = (status, body) => jsonResponse(status, body, SESSION_ROUTE.headers)
 
 /** Resolve per request: service replacement, absence and manager changes must not be cached. */
 function manager(ctx, member) {
@@ -73,10 +70,10 @@ export function registerSessionRoute(ctx) {
   ctx.connection.fetch.register({
     path: SESSION_ROUTE.path,
     methods: METHODS,
-    requestBody: SESSION_ROUTE.requestBody,
+    requestBody: HTTP.requestBody,
     async fetch(request) {
       try {
-        return json(SESSION_ROUTE.ok, await sessionView(ctx, request.method === SESSION_ROUTE.ensure))
+        return json(HTTP.ok, await sessionView(ctx, request.method === SESSION_ROUTE.ensure))
       } catch {
         // Never serialize SDK exceptions, service objects or private native admission values.
         return json(SESSION_ROUTE.unavailable, { code: SESSION_ROUTE.unavailableCode })

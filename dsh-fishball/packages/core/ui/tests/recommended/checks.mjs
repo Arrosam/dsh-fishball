@@ -11,7 +11,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
-import { CJK, RP, byAttr, contains, createWorld, deferred, findAll, loadNodeRoute, loadUi, openTab, settle, subtree, textOf } from '../support/recommend-world.mjs'
+import { CJK, RP, byAttr, contains, createWorld, deferred, findAll, loadNodeRoute, openTab, settle, subtree, textOf } from '../support/recommend-world.mjs'
 import { UI } from '../support/ui-page.mjs'
 import { RECOMMENDATION_TEST_DATA } from './data.mjs'
 
@@ -44,11 +44,12 @@ export const RP_CHECK = freezeData({
     managerInject: '@deepseek-ai/dsh-client-ui-plugin-manager',
     /**
      * V3 F-UI (R-FB-14): the tab is part of fishball-ui (its own package folder
-     * `fishball-recommend-plugins/`, data `src/recommended.js`), and fishball-ui ships both in its `files`.
+     * `fishball-recommend-plugins/`), and fishball-ui ships it in its `files`; its data is fishball-shared's
+     * `recommended` module, which core's persona reads too.
      */
     ownerPackage: 'fishball-ui',
     ownerDir: UI.dir,
-    shippedFiles: ['fishball-recommend-plugins/index.js', 'fishball-recommend-plugins/client.js', 'fishball-recommend-plugins/package.json', 'src/recommended.js'],
+    shippedFiles: ['fishball-recommend-plugins/index.js', 'fishball-recommend-plugins/client.js', 'fishball-recommend-plugins/package.json'],
   },
   /** Historical checked versions (DESIGN §10f): not new install pins (AC2). */
   historicalVersions: ['0.3.0', '2.4.1', '0.3.15', '0.3.12', '0.32.4', '0.31.1', '3.3.17', '0.1.8', '0.1.7', '1.0.21', '1.0.17', '0.2.3', '0.1.0'],
@@ -90,7 +91,7 @@ export const RP_CHECK = freezeData({
 
 const sdkFile = (ctx, parts) => path.join(ctx.sdkModules, ...parts)
 const readSdk = (ctx, parts) => readFileSync(sdkFile(ctx, parts), 'utf8')
-const loadData = () => loadUi(RP.dataModule)
+const loadData = () => import(RP.dataModule)
 const allIds = () => C.categoryOrder.flatMap((alias) => C.entryIds[alias])
 const pkgOf = (row) => row.props[RP.attr.pkg]
 const catOf = (node) => node.props[RP.attr.category]

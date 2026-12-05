@@ -1,30 +1,54 @@
 import path from 'node:path'
-import { followInstance, reportCoreMissing } from 'fishball-shared/instance-follower'
-import { MODE, TIME, normalizeConfig } from './src/config-values.js'
+import { FISHBALL_HOST, followCore } from 'fishball-shared/instance-follower'
+import { MODE, PLUGIN_ID, TIME, hasBinding, normalizeConfig } from './src/config-values.js'
 import { createImap } from './src/imap.js'
 import { createModel } from './src/model.js'
-import { mountRules } from './src/rules.js'
+import { createRulesRepository, mountRules } from './src/rules.js'
 import { mountSettings } from './src/settings.js'
 import { createShadow } from './src/shadow.js'
 import { openShadowStore } from './src/store.js'
 
 export { Config } from './src/config.js'
-export const name = 'fishball-mail-triage'
+export const name = PLUGIN_ID
 // Neither a missing nor an incompatible Fishball core may stop the child loading.
 export const inject = []
 
-const HOST = Object.freeze({
-  service: 'fishballInstance', apiVersion: 2, serviceEvent: 'internal/service',
-  appReady: 'appReady', profile: 'profileContext', child: 'nativeRuntime', credentials: 'credentials',
-})
+const HOST = Object.freeze({ ...FISHBALL_HOST, profile: 'profileContext', child: 'nativeRuntime', credentials: 'credentials' })
 const LOG = Object.freeze({
   coreMissing: 'No compatible Fishball core: mail triage is inactive.',
   startFailed: 'Mail triage could not start.', tickFailed: 'Mail triage background work failed.',
   stopFailed: 'Mail triage did not shut down cleanly.',
 })
 const TIMER = Object.freeze({ minMs: TIME.secondMs, maxMs: TIME.dayMs })
+const ABORT = 'abort'
 
 const PORTS = Object.freeze({ createImap, createModel, openShadowStore, createShadow, now: Date.now, setTimeout, clearTimeout })
+
+/**
+ * Everything one core binding acquired. Host registrations are withdrawn at once, newest first; the
+ * ports (store lease, IMAP, watcher) close newest first only after every earlier withdrawal settled.
+ * Releases chain, so a later call (a store whose open was still running) frees only what was
+ * acquired since and never closes a port before an earlier route withdrawal finished.
+ */
+class MailBindingLifetime {
+  #withdrawals = []
+  #ports = []
+  #tail = Promise.resolve()
+  register(dispose) { if (typeof dispose === 'function') this.#withdrawals.push(dispose) }
+  own(port) { this.#ports.push(port); return port }
+  release() {
+    const withdrawn = Promise.allSettled(this.#withdrawals.splice(0).reverse().map(async dispose => dispose()))
+    const released = this.#tail.then(async () => {
+      let failure = (await withdrawn).find(result => result.status === 'rejected')
+      for (const port of this.#ports.splice(0).reverse()) {
+        try { await port.close() } catch (reason) { failure ??= { reason } }
+      }
+      if (failure) throw failure.reason
+    })
+    this.#tail = released.catch(() => {})
+    return released
+  }
+}
 
 export function apply(ctx, value) {
   applyWith(ctx, value)
@@ -33,9 +57,9 @@ export function apply(ctx, value) {
 // Code-only seams for isolated hosts; config cannot substitute any of these dependencies.
 export function applyWith(ctx, value, overrides) {
   // DSH projects the Shadow default before apply; an unbound row can be staged without a timezone.
-  const config = normalizeConfig(value?.mode === MODE.shadow && (!value.user || !value.credentialRef) ? { ...value, mode: undefined } : value)
+  const config = normalizeConfig(value?.mode === MODE.shadow && !hasBinding(value) ? { ...value, mode: undefined } : value)
   const { host, port, user, mailbox, credentialRef, pollIntervalSeconds } = config
-  const bound = Boolean(user && credentialRef)
+  const bound = hasBinding(config)
   const identity = bound ? { host, port, user, mailbox } : 'unbound-settings'
 
   const logger = ctx.logger(name)
@@ -48,25 +72,14 @@ export function applyWith(ctx, value, overrides) {
   // The follower can detach synchronously on service changes; a row unload must also
   // await the complete retirement so a reload can reacquire the same account lease.
   ctx.effect(() => () => { disposed = true; return stopCurrent?.() ?? retiring })
-  const binding = followInstance(ctx, HOST, ({ manager }) => {
+  followCore(ctx, ({ manager }) => {
     const appReady = ctx.get(HOST.appReady)
+    const lifetime = new MailBindingLifetime()
     let starting
     let stopping
-    let closing
     let stopped = false
-    let store
-    let mail
     let shadow
-    let unregister
-    let unmountSettings
-    let unmountPolicy
-    let offSettings
-    let offStoreAbort
     let timeout
-    const closePorts = () => closing ??= (async () => {
-      try { await (shadow ? shadow.close() : mail?.close()) }
-      finally { await store?.close() }
-    })()
 
     function schedule(status) {
       if (stopped || disposed) return
@@ -91,52 +104,60 @@ export function applyWith(ctx, value, overrides) {
       }
     }
 
+    async function start() {
+      if (stopped || disposed) return
+      // A main/standalone profile can also provide a compatible Fishball core.
+      // Only the instance's authenticated child lifecycle row supplies nativeRuntime.
+      const child = ctx.get(HOST.child)
+      if (!child?.hostId || !child?.instanceId) return
+      const home = ctx.get(HOST.profile)?.home
+      if (typeof home !== 'string' || !path.isAbsolute(home) || (bound &&
+          (typeof ctx.get(HOST.credentials)?.resolve !== 'function' || typeof manager?.registerSetup !== 'function' ||
+          typeof manager?.sessionId !== 'function'))) {
+        logger.warn(LOG.startFailed)
+        return
+      }
+      const store = lifetime.own(await ports.openShadowStore(path.join(home, name), identity))
+      if (stopped || disposed) return
+      // Do not carry a pre-binding route grant to a newly configured mailbox.
+      if (!bound) { lifetime.register(mountSettings(ctx, { config, store, now, allowLive: false })); return }
+      // The watcher closes its mailbox; until it exists the mailbox is closed directly.
+      let mail
+      lifetime.own({ close: () => (shadow ?? mail)?.close() })
+      mail = ports.createImap({ config, resolvePassword: async () => (await ctx.get(HOST.credentials)?.resolve(credentialRef))?.value })
+      const model = ports.createModel({ ctx, config, ownerSelection: () => stopped ? null : store.read(state => state.ownerSettings) })
+      const wake = typeof manager.notify === 'function' && typeof manager.registerMailWakePolicy === 'function'
+        ? { submit: ({ dedupeKey, text }) => manager.notify({ pluginId: name, dedupeKey, text, wake: true }),
+          status: manager.mailWakeStatus } : undefined
+      shadow = ports.createShadow({ config, store, mail, model, now, wake })
+      if (wake) lifetime.register(manager.registerMailWakePolicy(request => !stopped && shadow.allowWake(request)))
+      function refreshPolicy() {
+        manager.refreshMailWakePolicy?.()
+        if (!store.signal?.aborted) shadow.settingsChanged()
+      }
+      const offSettings = store.onSettingsChange?.(refreshPolicy)
+      lifetime.register(offSettings)
+      store.signal?.addEventListener(ABORT, refreshPolicy, { once: true })
+      lifetime.register(() => store.signal?.removeEventListener(ABORT, refreshPolicy))
+      lifetime.register(mountSettings(ctx, { config, store, now, allowLive: Boolean(wake) && config.mode !== MODE.off, effectiveMode: () => shadow.status().mode,
+        resumeWake: wake && typeof manager.resumeMailWakeAfterOwnerStop === 'function'
+          ? async () => { await manager.resumeMailWakeAfterOwnerStop(); if (!stopped) void tick() } : undefined,
+        onChange() { if (!stopped) { if (!offSettings) refreshPolicy(); ports.clearTimeout(timeout); void tick() } } }))
+      const activeManager = { sessionId: () => stopped ? undefined : manager.sessionId() }
+      const rules = createRulesRepository(store)
+      lifetime.register(manager.registerSetup(name, (agentCtx, live) => {
+        if (!stopped) mountRules(agentCtx, live, activeManager, rules)
+      }))
+      // No manager activation is needed to poll. This promise is owned by shadow.close().
+      void tick()
+    }
+
     function ready() {
       if (stopped || disposed || starting) return
-      starting = retiring.then(async () => {
-        if (stopped || disposed) return
-        // A main/standalone profile can also provide a compatible Fishball core.
-        // Only the instance's authenticated child lifecycle row supplies nativeRuntime.
-        const child = ctx.get(HOST.child)
-        if (!child?.hostId || !child?.instanceId) return
-        const home = ctx.get(HOST.profile)?.home
-        if (typeof home !== 'string' || !path.isAbsolute(home) || (bound &&
-            (typeof ctx.get(HOST.credentials)?.resolve !== 'function' || typeof manager?.registerSetup !== 'function' ||
-            typeof manager?.sessionId !== 'function'))) {
-          logger.warn(LOG.startFailed)
-          return
-        }
-        store = await ports.openShadowStore(path.join(home, name), identity)
-        if (stopped || disposed) return
-        // Do not carry a pre-binding route grant to a newly configured mailbox.
-        if (!bound) { unmountSettings = mountSettings(ctx, { config, store, now, allowLive: false }); return }
-        mail = ports.createImap({ config, resolvePassword: async () => (await ctx.get(HOST.credentials)?.resolve(credentialRef))?.value })
-        const model = ports.createModel({ ctx, config, ownerSelection: () => stopped ? null : store.read().ownerSettings })
-        const wake = typeof manager.notify === 'function' && typeof manager.registerMailWakePolicy === 'function'
-          ? { submit: ({ dedupeKey, text }) => manager.notify({ pluginId: name, dedupeKey, text, wake: true }),
-            status: manager.mailWakeStatus } : undefined
-        shadow = ports.createShadow({ config, store, mail, model, now, wake })
-        if (wake) unmountPolicy = manager.registerMailWakePolicy(request => !stopped && shadow.allowWake(request))
-        unmountSettings = mountSettings(ctx, { config, store, now, allowLive: Boolean(wake) && config.mode !== MODE.off, effectiveMode: () => shadow.status().mode,
-          resumeWake: wake && typeof manager.resumeMailWakeAfterOwnerStop === 'function'
-            ? async () => { await manager.resumeMailWakeAfterOwnerStop(); if (!stopped) void tick() } : undefined,
-          onChange() { if (!stopped) { if (!offSettings) refreshPolicy(); ports.clearTimeout(timeout); void tick() } } })
-        function refreshPolicy() {
-          manager.refreshMailWakePolicy?.()
-          if (!store.signal?.aborted) shadow.settingsChanged()
-        }
-        offSettings = store.onSettingsChange?.(refreshPolicy)
-        store.signal?.addEventListener('abort', refreshPolicy, { once: true })
-        offStoreAbort = () => store.signal?.removeEventListener('abort', refreshPolicy)
-        const activeManager = { sessionId: () => stopped ? undefined : manager.sessionId() }
-        unregister = manager.registerSetup(name, (agentCtx, live) => {
-          if (!stopped) mountRules(agentCtx, live, activeManager, shadow)
-        })
-        // No manager activation is needed to poll. This promise is owned by shadow.close().
-        void tick()
-      }).catch(async () => {
+      starting = retiring.then(start).catch(async () => {
         if (!stopped) logger.warn(LOG.startFailed)
-        try { await closePorts() } catch { logger.warn(LOG.stopFailed) }
+        // A partial start withdraws what it registered now, not when the row is unloaded.
+        try { await lifetime.release() } catch { logger.warn(LOG.stopFailed) }
       })
     }
 
@@ -146,19 +167,15 @@ export function applyWith(ctx, value, overrides) {
       stopped = true
       cancelReady?.()
       ports.clearTimeout(timeout)
-      unregister?.()
-      unmountSettings?.()
-      offSettings?.()
-      offStoreAbort?.()
-      unmountPolicy?.()
-      // If a tick is running, close it now; if we were opening the store, wait to
-      // release the acquired lease. A new compatible instance waits on this promise.
-      const closed = shadow ? closePorts() : Promise.resolve(starting).then(closePorts)
-      retiring = stopping = Promise.all([retiring, closed]).then(() => {}).catch(() => { logger.warn(LOG.stopFailed) })
+      // Stop polling now, as before the lifetime existed; release() reports a failed close.
+      Promise.resolve(shadow?.close()).catch(() => {})
+      // Withdraw now; a store still opening is released when its open settles, so a new
+      // compatible instance (which waits on this promise) can reacquire the account lease.
+      const released = Promise.all([lifetime.release(), Promise.resolve(starting).then(() => lifetime.release())])
+      retiring = stopping = Promise.all([retiring, released]).then(() => {}).catch(() => { logger.warn(LOG.stopFailed) })
       return stopping
     }
     stopCurrent = stop
     return stop
-  })
-  reportCoreMissing(ctx, HOST, binding, () => logger.warn(LOG.coreMissing))
+  }, () => logger.warn(LOG.coreMissing), HOST)
 }

@@ -1,8 +1,9 @@
 /**
  * fishball-core's wire area (USE-CASES.md): core's package surface (WIRE-EP/DT, static, its own
  * manifest, patch and contracts) and core alone in a real standalone DSH (WIRE-SYS fishball-core).
- * The MULTI-1, lifecycle, retirement, running-sessions, brand and wake-batch rows register from their
- * own modules. Compositions with fishball-ui or the board stand-in moved to the integration packages.
+ * The MULTI-1, lifecycle, retirement, running-sessions, brand and wake-batch suites are their own
+ * modules, registered by the entry. Compositions with fishball-ui or the board stand-in moved to the
+ * integration packages.
  */
 import assert from 'node:assert/strict'
 import path from 'node:path'
@@ -12,17 +13,7 @@ import { until } from 'fishball-test-helpers/wait'
 import { coreImports, coreManifest as manifest, corePatchRows as patches } from '../support/core-static.mjs'
 import { NATIVE_MANAGER, requestAs } from '../support/core-world.mjs'
 import { SEAM_TARGETS } from '../support/targets-oracle.mjs'
-import { registerBrandConfigCases } from './brand-config.mjs'
-import { registerWakeSystemCases } from './batch.mjs'
-import { registerGuardAdmissionCases } from './guard-admission.mjs'
 import { C, MULTI } from './constants.mjs'
-import { registerLifecycleCases } from './lifecycle.mjs'
-import { registerMultiCases } from './multi.mjs'
-import { registerRetirementCases } from './retirement.mjs'
-import { registerRunningSessionsCases } from './running-sessions.mjs'
-import { registerRunningSessionsWatchCases } from './running-sessions-watch.mjs'
-import { registerRunningSessionsSubagentsCases } from './running-sessions-subagents.mjs'
-import { registerRunningSessionsWaitingCases } from './running-sessions-waiting.mjs'
 import { bootWire } from './world.mjs'
 
 const SYS = Object.freeze({ timeout: C.budget.boot + C.budget.call * 4 })
@@ -37,17 +28,6 @@ async function settledSet(h) {
 }
 
 export function registerWireCases() {
-  registerMultiCases()
-  registerLifecycleCases()
-  registerRetirementCases()
-  registerRunningSessionsCases()
-  registerRunningSessionsWatchCases()
-  registerRunningSessionsSubagentsCases()
-  registerRunningSessionsWaitingCases()
-  registerBrandConfigCases()
-  registerWakeSystemCases()
-  registerGuardAdmissionCases()
-
   caseTest('WIRE-EP-01', '', 'manifest exports and dependency boundary', () => {
     const pkg = manifest()
     for (const key of C.exports) assert.ok(pkg.exports[key], key)
@@ -72,14 +52,23 @@ export function registerWireCases() {
   const get = () => (first ??= bootWire({ profileConfig: NATIVE_MANAGER }).then((h) => { live = h; return h }))
   after(async () => live?.stop())
   const sys = (title, fn) => caseTest('WIRE-SYS', C.core, title, SYS, fn)
-  sys('apiVersion and complete public service shape', async () => {
-    const f = await (await get()).call('shape')
+  // The first row on the fresh world: it is also MULTI-TGT-EP-01 (the standalone first run's empty collection).
+  sys('apiVersion and complete public service shape; standalone first run: list() is {version: 1, targets: []}, GET /api/fishball/targets answers the same, every ui.targets member, the withdrawn routes refused (MULTI-TGT-EP-01 standalone empty)', async () => {
+    const h = await get()
+    const f = await h.call('shape')
     // MULTI-0: apiVersion 2; ui.targets replaces the scalar ui.link / connect / pairing.
     assert.equal(f.apiVersion, MULTI.apiVersion)
     for (const key of C.members) assert.ok(f.shape[key], key)
     for (const key of C.managerMembers) assert.equal(f.shape.manager[key], 'function', key)
     for (const key of MULTI.uiMembers) assert.ok(f.shape.ui[key], key)
     for (const key of MULTI.withdrawnUiMembers) assert.equal(f.shape.ui[key], undefined, 'withdrawn ui.' + key)
+    for (const key of MULTI.targetsMembers) assert.equal(f.shape.ui.targets[key], 'function', 'ui.targets.' + key)
+    const empty = { version: SEAM_TARGETS.snapshotVersion, targets: [] }
+    assert.deepEqual(await h.call('targets'), empty)
+    const got = await h.request(SEAM_TARGETS.route.list, {})
+    assert.equal(got.status, SEAM_TARGETS.http.ok)
+    assert.deepEqual(got.json, empty)
+    for (const route of MULTI.withdrawnRoutes) assert.notEqual((await h.request(route, {})).status, SEAM_TARGETS.http.ok, route + ' still answers')
   })
   // MULTI-0 (StatusSnapshot): the scalar `line` moved into each TargetView; standalone has none.
   sys('no-target status is on with an empty target list', async () => {

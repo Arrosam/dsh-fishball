@@ -16,6 +16,7 @@ import { after } from 'node:test'
 import * as K1 from 'fishball-test-helpers/connector-contract/mcp-schema'
 import { newHome, removeHome } from 'fishball-test-helpers/dsh-world'
 import { startFakeDsh } from 'fishball-test-helpers/fake-connector'
+import { JsonSseProbe } from 'fishball-test-helpers/sse-wire'
 import { until } from 'fishball-test-helpers/wait'
 import { bootCore, NATIVE_MANAGER } from '../support/core-world.mjs'
 import { SEAM_TARGETS, connectorTools, credentialNamesOf } from '../support/targets-oracle.mjs'
@@ -25,7 +26,10 @@ import { C, MULTI } from './constants.mjs'
 const childRow = (child) => ({ insert: [{ id: C.childRow, name: C.childStandIn, config: child }] })
 export const HOME_LABEL = 'fbwire'
 
-/** Every booted DSH, fake and home of this file, stopped / removed after it. */
+/**
+ * Every booted DSH, fake and home made through this module, stopped / removed after the file. The hook
+ * stays here (not in an entry) because another entry (pending-request-wake.test.mjs) boots worlds too.
+ */
 const live = []
 const homes = []
 after(async () => {
@@ -78,19 +82,14 @@ export function multiWorld({ child, liveChild = false, coreConfig = NATIVE_MANAG
         return last
       },
       route: (route, body) => h.request(route, body === undefined ? {} : { method: C.method.post, body }),
-      /** The first frame of an owner SSE route (e.g. the asks events), then the stream is cancelled. */
+      /** The first frame of an owner SSE route (e.g. the asks events), then the stream is closed. */
       async firstFrame(route) {
-        const response = await fetch(h.origin + route, { headers: { cookie: h.cookie, origin: h.origin } })
-        const reader = response.body.getReader()
-        let text = ''
+        const probe = await JsonSseProbe.world(h, route)
         try {
-          while (!text.includes(MULTI.frameEnd)) {
-            const { value, done } = await reader.read()
-            if (done) break
-            text += new TextDecoder().decode(value)
-          }
-        } finally { await reader.cancel().catch(() => {}) }
-        return { status: response.status, frame: JSON.parse(text.slice(text.indexOf(MULTI.framePrefix) + MULTI.framePrefix.length, text.indexOf(MULTI.frameEnd))) }
+          const got = await probe.wait((messages) => messages.length > 0, MULTI.budget.connectMs)
+          assert.ok(got, 'no frame on ' + route)
+          return { status: probe.status, frame: probe.messages[0] }
+        } finally { await probe.close() }
       },
       /** A DSH restart: DSH's own graceful shutdown, then the process stop (dsh-world stop does both). */
       stop: () => h.stop(),

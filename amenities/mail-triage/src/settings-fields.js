@@ -1,3 +1,5 @@
+import { hasBinding } from './config-values.js'
+
 const QUIET = Object.freeze({ enabled: false, from: '22:00', to: '07:00' })
 export const EXTRA_FIELDS = Object.freeze(['digestEnabled', 'quietHours', 'alwaysWakeSenders'])
 const QUIET_FIELDS = Object.keys(QUIET)
@@ -6,7 +8,7 @@ export const recordWith = (value, keys) => value !== null && typeof value === 'o
 
 export function settingsFields(saved, config) {
   return {
-    digestEnabled: saved?.digestEnabled ?? Boolean(config?.user && config?.credentialRef && (saved ?? config)?.timeZone),
+    digestEnabled: saved?.digestEnabled ?? (hasBinding(config) && Boolean((saved ?? config)?.timeZone)),
     quietHours: QUIET,
     alwaysWakeSenders: [],
   }

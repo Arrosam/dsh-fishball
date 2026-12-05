@@ -62,8 +62,7 @@ export function createInterception({ ledger, registry, delivery, link, logger })
 
   /**
    * Retention, off the dispatch path: never awaited by intake, one pass at a time, a failure only
-   * logged. It scans the in-memory table, so it costs one pass per intake and writes only when a
-   * record expired.
+   * logged. The ledger skips the pass until a record may have expired (ledger.js `prune`).
    */
   function prune() {
     if (pruning) return
@@ -388,7 +387,12 @@ export function createInterception({ ledger, registry, delivery, link, logger })
      * Fishball are dropped from the delivery list; their records stay in the ledger as read-only
      * history (state `fishball`, never delivered, never acked). Sends nothing.
      */
-    retire: (retired) => delivery.retire(retired),
+    retire(retired) {
+      delivery.retire(retired)
+      ledger.sweepSoon()
+    },
+    /** A target epoch stopped being live without a retirement (its runtime stopped): see `retire`'s sweep. */
+    sweepSoon: () => ledger.sweepSoon(),
     close() { closed = true; turnObservers.clear(); delivery.close() },
   })
 }

@@ -79,7 +79,7 @@ export function registerImportFaultCases() {
   })
 
   // ---------------------------------------------------------------- EFIX3-LS-BVA-01: 1, 2, 3 failing begins
-  for (const begins of [ 2, ]) {
+  for (const begins of [2]) {
     caseTest('EFIX3-LS-BVA-01', `${begins} begins`, `${begins} begin()${begins === 1 ? '' : 's'} while the import fails → as many import warnings as failed loads (at least ${begins}); each begin gives no approval URL`, async (t) => {
       const log = logRecorder()
       const w = await linkSaveWorld(t, { noSdk: true, logger: log.of })

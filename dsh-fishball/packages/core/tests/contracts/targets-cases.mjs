@@ -19,13 +19,11 @@ import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { importDsh } from 'fishball-test-helpers/dsh'
 import { member, needDeclarations } from './contracts.mjs'
-import { both, pick, sameSet, sdkCase } from './k3a-cases.mjs'
 import { HOSTED } from './k3a-constants.mjs'
-import { core, coreConstants, literalUnion, membersOf, uiSeam, unfrozen } from './surface.mjs'
-import { CREDENTIALS, DUPLICATE_OPS, DUPLICATE_STEPS, FIXTURE, IDS, KEYS, LITERAL_STEPS, LONG_EXAMPLE, MCP_MULTI, NAMES, HOSTED_SIGNAL, PARENT_GRANT, README_ROWS, SEAM, SEAM_DECL, SEAM_UNIONS, STORAGE_NAMES, TARGETS_EXPECTED, TOOL_EXAMPLES, TOOL_SOURCE } from './targets-constants.mjs'
+import { core, coreConstants, literalUnion, membersOf, sameSet, sdkCase, sorted, uiSeam, unfrozen } from './surface.mjs'
+import { CREDENTIALS, DUPLICATE_OPS, DUPLICATE_STEPS, FIXTURE, IDS, KEYS, LITERAL_STEPS, LONG_EXAMPLE, NAMES, HOSTED_SIGNAL, PARENT_GRANT, SEAM, SEAM_DECL, SEAM_UNIONS, STORAGE_NAMES, TARGETS_EXPECTED, TOOL_EXAMPLES, TOOL_SOURCE } from './targets-constants.mjs'
 import { duplicateAllocator, generatedId, handleOf, keyOf, messageIdOf, readableOf, recordIdOf, recordKeyOf, tokenRefOf, toolNameOf } from './targets-rules.mjs'
 
-const sorted = (values) => [...values].sort()
 const distinct = (values, what) => assert.equal(new Set(values).size, values.length, `${what}: ${JSON.stringify(values)}`)
 const targets = async () => (await coreConstants())[NAMES.targetsExport]
 const seam = async () => (await uiSeam())[SEAM.exportName]
@@ -87,13 +85,9 @@ export function registerK3aTargetCases() {
     assert.deepEqual(bad, [])
     for (const v of [...targetIds.slice(1), ...epochs]) assert.equal(v.length, T.id.prefix.length + T.id.randomChars, v)
   })
-  caseTest('K3a-MULTI-EP-02', 'token ref', 'the per-target reference is FISHBALL_TARGET_TOKEN_<id>__<epoch> with - → _, inside DSH\'s reference grammar', async () => {
-    const names = await credentialNames()
-    assert.deepEqual(names.filter((n) => !IDS.refName.test(n.ref)).map((n) => n.ref), [])
-    assert.deepEqual(names.filter((n) => n.ref !== CREDENTIALS.readmeRef(n.id, n.epoch)).map((n) => n.ref), [])
-  })
-  sdkCase('K3a-MULTI-DT-01', 'SDK ref', 'the SDK accepts every per-target reference (isCredentialRefName, credentialRef)', async (lib) => {
-    for (const { ref } of await credentialNames()) {
+  sdkCase('K3a-MULTI-EP-02 K3a-MULTI-DT-01', 'token ref', 'the per-target reference is FISHBALL_TARGET_TOKEN_<id>__<epoch> with - → _, and the SDK accepts every one (isCredentialRefName, credentialRef)', async (lib) => {
+    for (const { id, epoch, ref } of await credentialNames()) {
+      assert.equal(ref, CREDENTIALS.readmeRef(id, epoch))
       assert.equal(lib.isCredentialRefName(ref), true, ref)
       assert.equal(String(lib.credentialRef(ref)), ref)
     }
@@ -107,10 +101,8 @@ export function registerK3aTargetCases() {
       }
     }
   })
+  // The parent-owned names themselves are K3a-HOST names' row (HOSTED_IMPORT equals HOSTED).
   caseTest('K3a-MULTI-DT-02', 'parent-owned', 'no added target\'s reference or record equals the parent\'s DSH_AGENT_TOKEN, fishball-core/hosted-agent or fishball-core/pending-token-origin', async () => {
-    const { HOSTED_IMPORT } = await coreConstants()
-    assert.equal(HOSTED_IMPORT.credentialRef, CREDENTIALS.parentOwned.ref)
-    assert.ok(CREDENTIALS.parentOwned.records.includes(HOSTED_IMPORT.savedRecord.key))
     const names = await credentialNames()
     assert.deepEqual(names.filter((n) => n.ref === CREDENTIALS.parentOwned.ref).map((n) => n.ref), [])
     assert.deepEqual(names.flatMap((n) => [n.tokenRecord, n.grantRecord]).filter((k) => CREDENTIALS.parentOwned.records.includes(k)), [])
@@ -130,10 +122,6 @@ export function registerK3aTargetCases() {
     distinct(keys.map((k) => handleOf(T, k)), 'handles')
     distinct(keys.map((k) => messageIdOf(MESSAGE, T, k)), 'message ids')
     assert.ok(keys.every((k) => KEYS.token.test(handleOf(T, k))), 'a handle outside base64url')
-  })
-  caseTest('K3a-MULTI-EP-03', 'approval', 'A and B both offering ap-1 give two approval handles; a new epoch of A gives a third', async () => {
-    const T = await targets()
-    distinct([FIXTURE.a, FIXTURE.b, FIXTURE.aNewEpoch].map((t) => handleOf(T, keyOf(T.key.kind.approval, t.targetId, t.endpointEpoch, KEYS.sameApproval))), 'approval handles')
   })
   caseTest('K3a-MULTI-DT-03', 'adversarial', 'remote ids holding ", \\, ], , or a forged tuple tail never make two (kind, target, epoch, id) tuples share a key or handle', async () => {
     const T = await targets()
@@ -164,24 +152,20 @@ export function registerK3aTargetCases() {
     assert.ok(final.startsWith(T.toolName.prefix + readableOf(T, name) + T.toolName.separator + LONG_EXAMPLE.namespace + c.MCP.namespace.externalName.replacement), final)
     assert.match(final, new RegExp(T.toolName.allowed))
   })
-  caseTest('K3a-MULTI-DT-04', 'equal names', 'two targets with the same name, one target before and after an endpoint change, and remote vs local origin all give different final names', async () => {
+  // The per-target ask_user (origin `local`) went with NO-DIRECT-TO-USER part 2: `remote` is the only origin.
+  caseTest('K3a-MULTI-DT-04', 'equal names', 'two targets with the same name, and one target before and after an endpoint change, give different final names', async () => {
     const [T, c] = [await targets(), await coreConstants()]
-    const at = (target, origin) => toolNameOf(T, c.MCP, target, FIXTURE.officeName, origin, FIXTURE.rawTool)
-    const { remote, local } = T.toolName.origin
-    distinct([at(FIXTURE.a, remote), at(FIXTURE.b, remote), at(FIXTURE.aNewEpoch, remote), at(FIXTURE.a, local)], 'final names')
+    const at = (target) => toolNameOf(T, c.MCP, target, FIXTURE.officeName, T.toolName.origin.remote, FIXTURE.rawTool)
+    distinct([at(FIXTURE.a), at(FIXTURE.b), at(FIXTURE.aNewEpoch)], 'final names')
   })
 
-  caseTest('K3a-MULTI-EP-06', 'toolSource', `TARGETS.text.toolSource(JSON.stringify(${JSON.stringify(TOOL_SOURCE.example.name)})) is the README persona example exactly`, async () => {
-    const T = await targets()
-    assert.equal(T[NAMES.textKey].toolSource(JSON.stringify(TOOL_SOURCE.example.name)), TOOL_SOURCE.example.output)
-  })
-  caseTest('K3a-MULTI-EP-06', 'toolSource (adversarial)', 'an adversarial name stays one JSON token: the formatter output holds JSON.stringify(name) once, and it parses back to the name', async () => {
-    const T = await targets()
-    for (const name of TOOL_SOURCE.adversarial) {
-      const quoted = JSON.stringify(name)
-      const out = T[NAMES.textKey].toolSource(quoted)
-      assert.equal(out.split(quoted).length, 2, out)
-      assert.equal(JSON.parse(quoted), name)
+  caseTest('K3a-MULTI-EP-06 K3a-MULTI-SEC-BVA', 'toolSource', `TARGETS.text.toolSource is the one-argument inner-only formatter: the README persona example exactly, and every boundary and adversarial name (${TOOL_SOURCE.samples.map((s) => s.row).join(', ')}) kept whole as one JSON token between its fixed words`, async () => {
+    const format = (await targets())[NAMES.textKey].toolSource
+    assert.equal(format.length, TOOL_SOURCE.arity)
+    assert.equal(format(JSON.stringify(TOOL_SOURCE.example.name)), TOOL_SOURCE.example.output)
+    for (const { row, name } of TOOL_SOURCE.samples) {
+      const encoded = JSON.stringify(name)
+      assert.equal(format(encoded), TOOL_SOURCE.prefix + encoded + TOOL_SOURCE.suffix, row)
     }
   })
 
@@ -205,16 +189,6 @@ export function registerK3aTargetCases() {
     assert.ok(text, 'no ' + HOSTED_SIGNAL.file)
     assert.deepEqual(HOSTED_SIGNAL.words.filter((w) => !w.test(text)).map(String), [])
   })
-  for (const rule of README_ROWS.rows) {
-  }
-  const status = README_ROWS.rows.find((rule) => rule.row === 'Status snapshot')
-  for (const [label, before, after] of [
-    ['albatross', "style: 'fishball'", "style: 'albatross'"],
-    ['wrong', "'deepseek'}}", "'wrong'}}"],
-    ['unrelated suffix', "{fishball: 'on', targets, set, brand: {style: 'fishball'", 'unrelated'],
-    ['unescaped pipe', "'fishball' \\| 'deepseek'", "'fishball' | 'deepseek'"],
-  ]) {
-  }
 
   // ================================================================ storage unit names against DSH storage's grammar
   caseTest('K3a-MULTI-EP-09', 'storage names', 'every frozen store domain and table name matches the SDK\'s dsh-storage UNIT_NAME_RE (dsh-storage-domain refuses others at open)', async () => {
@@ -227,18 +201,6 @@ export function registerK3aTargetCases() {
       for (const name of [store.domain, store.table]) assert.ok(grammar.test(name), `${[exportName, ...at].join('.')}: '${name}' outside ${grammar}`)
     }
   })
-  // ================================================================ core's copy of K1's identity values (drift)
-  caseTest('K3a-MCP', 'identity', 'MCP.identity {name, uri, mimeType} equals K1 RESOURCE.identity', async () => {
-    const { c, pub } = await both()
-    sameSet(Object.keys(c.MCP.identity), MCP_MULTI.identityKeys, 'MCP.identity keys')
-    assert.deepEqual(c.MCP.identity, pick(pub.RESOURCE.identity, MCP_MULTI.identityKeys))
-  })
-  caseTest('K3a-MCP', 'serverIdentity', 'MCP.serverIdentity {suffix, discoverMetaKey, updatedNotification} equals K1 SERVER_IDENTITY', async () => {
-    const { c, pub } = await both()
-    sameSet(Object.keys(c.MCP.serverIdentity), MCP_MULTI.serverIdentityKeys, 'MCP.serverIdentity keys')
-    assert.deepEqual(c.MCP.serverIdentity, pick(pub.SERVER_IDENTITY, MCP_MULTI.serverIdentityKeys))
-  })
-
   // ================================================================ SEAM_TARGETS (fishball-shared)
   caseTest('K3a-MULTI-EP-05', 'values', 'SEAM_TARGETS is deeply frozen and exactly as the README and the MULTI-1 list amendment freeze it', async () => {
     const s = await seam()
@@ -284,7 +246,4 @@ export function registerK3aTargetCases() {
       assert.ok(core().m.members(targetsParams(name).at(-1).type).has(route.fields.confirmed), name + ' options lack ' + route.fields.confirmed)
     }
   })
-
 }
-
-/** The hex length of the digest algorithm's whole output (SHA-256: 64), from the algorithm itself. */

@@ -13,17 +13,18 @@ export const ASK = Object.freeze({
   /** fishball-ui's row title: the own session's label, the separator, then the header or the question. */
   ownSession: 'Fishball', titleSeparator: ' · ',
   label: Object.freeze({ confirm: /^confirm$/i, skip: /^skip$/i, allow: /^allow\b/i, reject: /^reject\b/i }),
-  markupTags: Object.freeze(['b', 'i', 'img', 'script']),
+  /** Inert custom tag names, one per field: no dock draws them, so any element of these names was created from markup. */
+  markupTags: Object.freeze(['fbtest-markup-q', 'fbtest-markup-h', 'fbtest-markup-o']),
   kind: 'question',
   state: Object.freeze({ open: 'open' }),
-  chunk: 'client.asks.js', corePatch: 'cordis.patch.yml', loaderGlobal: '__ModuleLoader__',
+  chunk: 'client.asks.js', loaderGlobal: '__ModuleLoader__',
   fixture: Object.freeze({
     manager: 'fbtest-fishball', session: 'fbtest-s1', title: 'FBTEST-T staging migration', question: 'FBTEST-Q Use the staging database? #',
     header: 'FBTEST-H Database', options: Object.freeze(['FBTEST-O staging', 'FBTEST-O production']),
     askedAt: 1_800_000_000_000, cardPrefix: 'fbtest-card-', questionPrefix: 'fbtest-q-',
     /** Markup in a question, a header and an option label (EP: markup is text). */
-    markupQuestion: 'FBTEST-Q <img src=x onerror=alert(1)> & <script>alert(2)</script>',
-    markupHeader: 'FBTEST-H <b>bold</b>', markupOption: 'FBTEST-O <i>italic</i>',
+    markupQuestion: 'FBTEST-Q <fbtest-markup-q src=x onerror=alert(1)> & <fbtest-markup-q>alert(2)</fbtest-markup-q>',
+    markupHeader: 'FBTEST-H <fbtest-markup-h>bold</fbtest-markup-h>', markupOption: 'FBTEST-O <fbtest-markup-o>italic</fbtest-markup-o>',
     /** The removed permission AskCard's shape (MULTI-0 / F-FIX, deleted in fe73df66). */
     removed: Object.freeze({
       handlePrefix: 'fbtest-handle-', approvalPrefix: 'fbtest-ask-', offerSuffix: '.r1', reason: 'FBTEST-R the session asked',

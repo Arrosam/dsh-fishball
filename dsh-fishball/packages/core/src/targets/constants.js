@@ -67,8 +67,6 @@ export const TARGET_SESSIONS = Object.freeze({
 
 /** The target routes' own HTTP words (the statuses and the unavailable code are `SEAM_TARGETS.http`). */
 export const TARGET_HTTP = Object.freeze({
-  requestBody: 'buffered',
-  headers: Object.freeze({ 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }),
   /** The `ConnectBegin` members each outcome carries besides `outcome` (connect.d.ts); any other outcome is not answered. */
   beginMembers: Object.freeze({
     authorized: Object.freeze([]),

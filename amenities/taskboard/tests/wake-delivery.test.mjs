@@ -5,8 +5,8 @@
 // gap; its boundaries are scheduler rows in wake-persist.test.mjs).
 import assert from 'node:assert/strict'
 import { sleep } from 'fishball-test-helpers/wait'
-import { FAKE_CORE, FIXTURE, NTW, PLUGIN_ID, PROJECT, ROUTE, SESSION_STATE, STATUS, TARGET, TOOL, WAKE_ENTRY, WAKE_TEXT } from './system/constants.mjs'
-import { assertWakeView, statusChange, inProgressUnattached, row, setWorker, unlockedBlocked, worker } from './system/cases.mjs'
+import { DSH, FAKE_CORE, FIXTURE, NTW, PLUGIN_ID, PROJECT, ROUTE, SESSION_STATE, STATUS, TARGET, TOOL, TURN_END, WAKE_ENTRY, WAKE_GAP_MS, WAKE_TEXT } from './system/constants.mjs'
+import { assertWakeView, statusChange, inProgressUnattached, row, sessionOf, setWorker, unlockedBlocked, worker } from './system/cases.mjs'
 import { failed, json, sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-wake')
@@ -80,6 +80,51 @@ row(world, 'TBW-ST-01', 'notice-run turns', '(updated, PW: the reported bug) an 
     assert.ok(n.text.includes(WAKE_ENTRY.head(prog, prior.title, STATUS.inProgress)) && n.text.includes(WAKE_TEXT.inProgress + WAKE_TEXT.noAttachment), 'the in_progress entry: ' + n.text)
     assert.ok(n.text.includes(WAKE_ENTRY.head(blocked, title, STATUS.blocked)) && n.text.includes(WAKE_TEXT.blocked), 'the unlocked blocked entry: ' + n.text)
   }
+})
+// PW R1 (the owner, 2026-12-05): the chain runs on the woken turns alone. Test data: the fake core starts a turn for the
+// first CHAIN.wokenTurns wakes; the wake after them finds no budget, so it is the last stop's wake.
+const CHAIN = Object.freeze({ wokenTurns: 2 })
+row(world, 'TBW-ST-05', 'woken turns only', 'an in_progress task whose attached session is idle: after one owner turn, every quickly ending woken turn is followed by a new wake (new dedupe key) at least WAKE_GAP_MS after the previous one, with no owner input in between', async (tb) => {
+  const id = await tb.addOne(FIXTURE.title('attached chain'))
+  const s = await worker(tb)
+  await tb.attach(id, s, TARGET.a.targetId)
+  await tb.taskWhen(id, (t) => sessionOf(t, s)?.state === SESSION_STATE.idle, 'the attached session is idle')
+  await tb.quiet()
+  const mark = await tb.noticeMark()
+  const ownerMessages = async () => (await tb.call('userTexts', { sessionId: tb.manager })).filter((m) => m.kind === DSH.userKind).length
+  const owned = await ownerMessages()
+  await tb.call('coreBudget', { turns: CHAIN.wokenTurns })
+  await tb.ownerTurn()
+  for (let count = 2; count <= CHAIN.wokenTurns + 1; count += 1) await tb.wakesUntil(id, mark, count)
+  await tb.quiet()
+  const wakes = wakeNotices(await tb.noticesOf(id, mark))
+  assert.deepEqual(wakes.map((n) => n.startedTurn), [...Array(CHAIN.wokenTurns).fill(true), false], 'one wake per stop: ' + json(wakes.map((n) => n.text)))
+  assert.equal(await ownerMessages() - owned, 1, 'the owner spoke once, before the chain')
+  assert.equal(new Set(wakes.map((n) => n.dedupeKey)).size, wakes.length, 'a new dedupe key per wake')
+  for (const [i, n] of wakes.entries()) {
+    assert.ok(n.text.includes(WAKE_TEXT.inProgress) && !n.text.includes(WAKE_TEXT.inProgress + WAKE_TEXT.noAttachment), 'the attached in_progress text: ' + n.text)
+    if (i > 0) assert.ok(n.at - wakes[i - 1].at >= WAKE_GAP_MS, 'spaced by the gap: ' + (n.at - wakes[i - 1].at) + ' ms')
+  }
+})
+// PW R2 d (the lead, 2026-12-05): a manager turn's start drops a held, not yet used stop. Contrast: TBW-ST-01 notice-run
+// turns (a completed turn inside the gap, no later turn, wakes at the gap).
+row(world, 'TBW-ST-06', 'new turn drops a held stop', 'an unattended in_progress task: right after a wake, a completed owner turn inside the gap holds its stop; another turn starts inside the gap and ends in error: no wake at the gap end; the next completed owner turn wakes once', async (tb) => {
+  const id = await inProgressUnattached(tb, 'dropped stop')
+  await tb.quiet()
+  let mark = await tb.noticeMark()
+  await tb.ownerTurn()
+  const [first] = await wakesOf(tb, id, mark, 1)
+  mark = await tb.noticeMark()
+  const ends = (await tb.call('turnEnds', { sessionId: tb.manager })).length
+  await tb.turnNow()
+  await tb.failedTurn()
+  assert.ok(Date.now() - first.at < WAKE_GAP_MS, 'precondition: both turns ended inside the gap')
+  assert.deepEqual((await tb.call('turnEnds', { sessionId: tb.manager })).slice(ends).map((e) => e.kind), [TURN_END.completed, TURN_END.error], 'precondition: completed, then error')
+  await tb.wakeGap()
+  await tb.quiet()
+  await wakesOf(tb, id, mark, 0)
+  await tb.ownerTurn()
+  await wakesOf(tb, id, mark, 1)
 })
 row(world, 'TBW-ST-02', 'owner stop', '(updated, NTW: an in_progress task with no attachment) an owner Stop of Fishball latches pause: later stops deliver nothing until the owner\'s next message', async (tb) => {
   const id = await inProgressUnattached(tb, 'stop')

@@ -24,7 +24,7 @@ import {
   BOARD, CONNECT_STATUS, FIXTURE, HOST, LINE, LINK_STATUS, MODEL, NEVER_REPORTED, SECRET,
   SNAPSHOT_KEYS, SUBJECT, TARGET, TARGETS_SNAPSHOT, WAIT, WITHDRAWN_KEYS,
 } from './constants.mjs'
-import { bundle, entry, initializingEntry, loadingEntry } from './fakes.mjs'
+import { bundle, entry } from './fakes.mjs'
 import { statusModule, statusOf } from './subject.mjs'
 import { ABSENT, settle, worldFor } from './world.mjs'
 
@@ -74,8 +74,6 @@ async function readySet(w) {
 export function registerStatusCases() {
   const t = (id, row, title, fn) => caseTest(id, row, title, fn)
 
-  // ---------------------------------------------------------------- the exported surface
-
   // ---------------------------------------------------------------- MULTI-STATUS: the snapshot shape (MULTI-0 StatusSnapshot)
   t('F-STATUS-01', 'snapshot', 'the snapshot is frozen, has exactly {fishball, set, targets, brand}, fishball on, brand {style} fishball for an absent stored value, no withdrawn scalar member, and null for set before ready', async (c) => {
     const w = await worldFor(c)
@@ -90,12 +88,10 @@ export function registerStatusCases() {
     assert.deepEqual(s.brand, { style: 'fishball' })
     assert.ok(Object.isFrozen(s.brand), 'brand is not frozen')
   })
-  for (const [part, snapshot] of [ ['two, zero tools counted', TARGETS_SNAPSHOT.two], ]) {
-    t('MULTI-STATUS-EP-01', part, `snapshot.targets is the targets port's list() exactly (${part})`, async (c) => {
-      const w = await worldFor(c, { targets: snapshot })
-      assert.deepEqual(w.snapshot().targets, snapshot)
-    })
-  }
+  t('MULTI-STATUS-EP-01', 'two, zero tools counted', "snapshot.targets is the targets port's list() exactly (two, zero tools counted)", async (c) => {
+    const w = await worldFor(c, { targets: TARGETS_SNAPSHOT.two })
+    assert.deepEqual(w.snapshot().targets, TARGETS_SNAPSHOT.two)
+  })
   t('MULTI-STATUS-ST-01', 'change', 'a target list change is emitted once with the new list; an equal list does not re-emit', async (c) => {
     const w = await worldFor(c, { targets: TARGETS_SNAPSHOT.one })
     await settle()
@@ -130,17 +126,18 @@ export function registerStatusCases() {
     ['rule 2 authorized unreachable', 'Connect authorized, target unreachable: the link line, no control', { link: LINK_STATUS.unreachable, connect: CONNECT_STATUS.authorized }, linkLine(LINK_STATUS.unreachable), null],
     ['rule 3', 'attempt pending: "finish on the approval page", cancel', { link: LINK_STATUS.unset, connect: CONNECT_STATUS.authorizing }, { kind: LINE.authorizing, code: null }, MODEL.control.cancel],
     ['rule 4', 'no connect.clientMetadataUrl: needs-configuration with its code, no control', { link: LINK_STATUS.unset, connect: CONNECT_STATUS.needsConfiguration }, linkLine({ state: LINE.needsConfiguration, code: CONNECT_STATUS.needsConfiguration.code }), null],
-    ['rule 5 unset', 'target set, no grant: needs-authorization, Connect', { link: LINK_STATUS.unset, connect: CONNECT_STATUS.needsAuthorization }, linkLine(CONNECT_STATUS.needsAuthorization), MODEL.control.connect],
-    ['rule 5 unset failed', 'target set, attempt failed (access_denied): failed with its code, Connect', { link: LINK_STATUS.unset, connect: CONNECT_STATUS.failedDenied }, linkLine(CONNECT_STATUS.failedDenied), MODEL.control.connect],
+    // 'rule 5 unset' (an https target, no grant) is F-STATUS-EP-01's 'usable https' row.
+    // F-STATUS-ST-01 'failed' (authorizing → failed: Connect offered again) is this rule's state.
+    ['rule 5 unset failed', 'target set, attempt failed (access_denied): failed with its code, Connect', { link: LINK_STATUS.unset, connect: CONNECT_STATUS.failedDenied }, linkLine(CONNECT_STATUS.failedDenied), MODEL.control.connect, 'F-STATUS-ST-01 failed'],
     ['rule 5 refused', 'token refused, needs authorization: the link word kept, Connect', { link: LINK_STATUS.refused, connect: CONNECT_STATUS.needsAuthorization }, linkLine(LINK_STATUS.refused), MODEL.control.connect],
   ]
-  for (const [rule, title, inputs, line, control] of dtRules) {
-    t('F-STATUS-DT-01', rule, title, async () => { await assertLine(inputs, line, control, rule) })
+  for (const [rule, title, inputs, line, control, also] of dtRules) {
+    t(also ? 'F-STATUS-DT-01 ' + also : 'F-STATUS-DT-01', rule, title, async () => { await assertLine(inputs, line, control, rule) })
   }
 
   // ---------------------------------------------------------------- F-STATUS-EP-01: target usability (F-LINK's rule)
   for (const [name, url] of Object.entries(TARGET.usable)) {
-    t('F-STATUS-EP-01', 'usable ' + name, `usable target ${url}: no grant shows Connect (rule 5)`, async (c) => {
+    t(url === TARGET.usable.https ? 'F-STATUS-EP-01 F-STATUS-DT-01' : 'F-STATUS-EP-01', 'usable ' + name + (url === TARGET.usable.https ? ' = rule 5 unset' : ''), `usable target ${url}: no grant shows Connect (rule 5)`, async () => {
       await assertLine({ link: LINK_STATUS.unset, target: url, connect: CONNECT_STATUS.needsAuthorization }, linkLine(CONNECT_STATUS.needsAuthorization), MODEL.control.connect, name)
     })
   }
@@ -149,7 +146,7 @@ export function registerStatusCases() {
     nearLoopbackV6: LINK_STATUS.insecure, userinfo: LINK_STATUS.invalid, otherScheme: LINK_STATUS.invalid, notUrl: LINK_STATUS.invalid,
   }
   for (const [name, url] of Object.entries(TARGET.unusable)) {
-    t('F-STATUS-EP-01', 'unusable ' + name, `unusable target ${show(name)}: the link word, no Connect (rule 1)`, async (c) => {
+    t('F-STATUS-EP-01', 'unusable ' + name, `unusable target ${show(name)}: the link word, no Connect (rule 1)`, async () => {
       const link = unusableLink[name]
       await assertLine({ link, target: url, connect: CONNECT_STATUS.needsAuthorization }, linkLine(link), null, name)
     })
@@ -161,9 +158,6 @@ export function registerStatusCases() {
     await assertLine({ link: LINK_STATUS.unset, connect: CONNECT_STATUS.authorizing }, { kind: LINE.authorizing, code: null }, MODEL.control.cancel, 'authorizing')
     await assertLine({ link: LINK_STATUS.unset, connect: CONNECT_STATUS.authorized }, linkLine(LINK_STATUS.unset), null, 'authorized')
     await assertLine({ link: LINK_STATUS.connected, connect: CONNECT_STATUS.authorized }, { kind: LINE.connected, code: null }, null, 'connected')
-  })
-  t('F-STATUS-ST-01', 'failed', 'authorizing → failed (access_denied): Connect is offered again', async () => {
-    await assertLine({ link: LINK_STATUS.unset, connect: CONNECT_STATUS.failedDenied }, linkLine(CONNECT_STATUS.failedDenied), MODEL.control.connect, 'failed')
   })
 
   t('UC-STATUS-01', 'E4', 'a throwing listener affects no other listener and not the port that announced the change', async (c) => {
@@ -221,16 +215,8 @@ export function registerStatusCases() {
   const setRules = [
     ['rule 2', 'board not installed (absent from the list) → ok, nothing reported', [], []],
     ['rule 2 listed', 'board listed but not installed and not selected → ok', [bundle(BOARD.name, { enabled: false, installed: false })], []],
-    // SHELVE-BOARD (the user, 2026-11-18): was "reported, skipped with the manager code"; the board is no member.
-    ['rule 3', 'board enabled but skipped (incompatible) → ok, never reported', [bundle(BOARD.name, { error: HOST.incompatible })], []],
-    // SHELVE-BOARD (the user, 2026-11-18): was "reported with that code"; any skip code is not reported.
-    // Dev session decision 2026-11-16 (R-BND-05, design §8.2): selected but unresolvable or unreadable is
-    // "enabled but skipped". SHELVE-BOARD (the user, 2026-11-18): it was reported with DSH's error.code;
-    // the board is no member now, so unresolved and unreadable are not reported either.
-    // SHELVE-BOARD (the user, 2026-11-18): was "reported, failed, code null"; a failed board row is not reported.
-    ['rule 4', 'board enabled, its row failed to load (fiber FAILED) → ok, never reported', [boardBundle()], [boardEntry({ state: HOST.fiberFailed })]],
-    // Dev session amendment 2026-11-16: the loader catches an import error and leaves fiber undefined.
-    // SHELVE-BOARD (the user, 2026-11-18): was "reported, failed, code null"; the board is no member.
+    // Rules 3 (board enabled but skipped, incompatible) and 4 (its row failed, fiber FAILED) are the
+    // states F-STATUS-ST-02 walks through, set ok and never reported at each.
   ]
   for (const [rule, title, bundles, entries] of setRules) {
     t('PLAT-DT-02', rule, title, async (c) => {
@@ -239,9 +225,6 @@ export function registerStatusCases() {
       await assertBoardNeverReported(w.snapshot(), rule)
     })
   }
-
-  // SHELVE-BOARD (the user, 2026-11-18): was "ACTIVE (2) is loaded and FAILED (3) is failed"; the board
-  // is no member, so both sides of the boundary give ok.
 
   t('HOST-DT-03', 'rule 10', 'standalone: fishball-hosted-settings is never reported missing, even enabled and skipped or failed', async (c) => {
     const w = await worldFor(c, {
@@ -268,7 +251,7 @@ export function registerStatusCases() {
   // SHELVE-BOARD (the user, 2026-11-18): was "ok → skipped → failed → ok, each emitted"; the board is no
   // member, so the set stays ok through every board state, and (UC-STATUS-01 main 4: equal snapshots
   // do not re-emit) no emission follows a change that leaves the snapshot equal.
-  t('F-STATUS-ST-02', 'changed', 'the set stays ok across plugin-manager/changed while the board goes loaded → skipped → failed → loaded; nothing re-emitted', async (c) => {
+  t('F-STATUS-ST-02 PLAT-DT-02', 'changed = rules 3, 4', 'the set stays ok across plugin-manager/changed while the board goes loaded → skipped (rule 3: incompatible) → failed (rule 4: fiber FAILED) → loaded; never reported; nothing re-emitted', async (c) => {
     const w = await worldFor(c, { bundles: [boardBundle()], entries: [boardEntry()] })
     assert.deepEqual(await readySet(w), SET_OK)
     await settle()
@@ -287,19 +270,6 @@ export function registerStatusCases() {
     assert.equal(w.emitted.length, before, `re-emitted an equal snapshot: ${show(w.emitted.slice(before))}`)
     assert.deepEqual(w.pluginManager.mutations, [], 'the check changed the plugin manager')
   })
-
-  /** No snapshot the status emitted carried a set other than null (before app ready) or ok. */
-  const assertNeverIncomplete = (w) => {
-    const sets = w.emitted.map((s) => s.set).filter((set) => set !== null)
-    assert.deepEqual(sets.filter((set) => show(set) !== show(SET_OK)), [], 'an emitted set that is not ok')
-  }
-  for (const [name, start] of [['fiber loading', loadingEntry], ['import running', initializingEntry]]) {
-    for (const end of [HOST.fiberFailed, HOST.fiberActive]) {
-      // SHELVE-BOARD (the user, 2026-11-18): for end 3 it was "failed"; the board is no member, so the row
-      // ending FAILED gives ok too. End 2 was ok already.
-    }
-  }
-  // SHELVE-BOARD (the user, 2026-11-18): was "→ failed"; the board is no member, so its import failing is not reported.
 
   t('UC-STATUS-02', 'A3', 'no pluginManager service: set stays null after app ready and plugin-manager/changed', async (c) => {
     const w = await worldFor(c, { bundles: ABSENT, entries: [boardEntry()] })
@@ -338,15 +308,12 @@ export function registerStatusCases() {
   })
 
   // ---------------------------------------------------------------- R-FB-10: fishball-off
-  for (const [name, service] of [['undefined', undefined],   ]) {
-    t('UC-STATUS-05', 'off ' + name, `statusOf(${name}) is the frozen fishball-off status; the strip shows one fishball-off line`, async () => {
-      const s = await statusOf(service)
-      assert.deepEqual(s, { fishball: MODEL.fishball.off })
-      assert.ok(Object.isFrozen(s), 'not frozen')
-      // StatusSnapshot: without core, exactly {fishball: 'fishball-off'} with no `targets`.
-      assert.equal(Object.hasOwn(s, 'targets'), false)
-    })
-  }
+  t('UC-STATUS-05', 'off undefined', 'statusOf(undefined) is the frozen fishball-off status; the strip shows one fishball-off line', async () => {
+    const s = await statusOf(undefined)
+    // StatusSnapshot: without core, exactly {fishball: 'fishball-off'} with no `targets`.
+    assert.deepEqual(s, { fishball: MODEL.fishball.off })
+    assert.ok(Object.isFrozen(s), 'not frozen')
+  })
 
   t('UC-STATUS-05', 'on', 'statusOf(a live status) is its snapshot', async (c) => {
     const w = await worldFor(c, { targets: TARGETS_SNAPSHOT.one })

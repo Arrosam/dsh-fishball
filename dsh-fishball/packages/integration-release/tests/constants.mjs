@@ -21,12 +21,14 @@ export const FISHBALL = Object.freeze({
   heartbeat: 'fishball-heartbeat',
   taskboard: 'fishball-taskboard',
   consultant: 'fishball-consultant',
+  mailTriage: 'fishball-mail-triage',
   helpers: 'fishball-test-helpers',
 })
 /** The private test tools no shipped file may reach: Fishball's helpers and the neutral dsh-test-support both sides use. */
 export const TEST_TOOLS = Object.freeze([FISHBALL.helpers, 'dsh-test-support'])
 /** Every package under test (fishball-test-helpers is a test tool, not one of them). */
-export const NAMES = Object.freeze([FISHBALL.library, FISHBALL.core, FISHBALL.ui, FISHBALL.heartbeat, FISHBALL.taskboard, FISHBALL.consultant, FISHBALL.amenities])
+// fishball-mail-triage imports fishball-shared (wall-clock), so the library-users rule (row 6) must see it.
+export const NAMES = Object.freeze([FISHBALL.library, FISHBALL.core, FISHBALL.ui, FISHBALL.heartbeat, FISHBALL.taskboard, FISHBALL.consultant, FISHBALL.amenities, FISHBALL.mailTriage])
 /**
  * The amenities, the one list every rule reads (DESIGN.md: heartbeat, taskboard and consultant, each
  * its own package, collected by the fishball-amenities umbrella): each finds core only through the
@@ -131,16 +133,22 @@ export const USERS_RULE = Object.freeze({
  * shipped data file (READMEs and licences are prose) and no manifest field names the board. Since
  * fishball-board was deleted (the user, 2026-11-30) the rule guards that core keeps no special case
  * for it; the name is a literal here because the package no longer exists.
+ *
+ * The Task Board (fishball-taskboard) is a live feature and is not that board (the owner, 2026-12-05):
+ * "Task Board" / "task-board" / "TASK_BOARD", and core's RETIRED_BOARD_EVENT (the retired Task Board v2
+ * event types core discards), are its names, so `liveTaskBoard` samples must pass while the deleted
+ * package's spellings (`hit`) are still caught.
  */
 export const SHELVED_BOARD = Object.freeze({
   pkg: 'fishball-board',
   holders: Object.freeze([FISHBALL.core, FISHBALL.ui]),
-  mention: /fishball-board|(?<![a-z])board(?![a-z])/i,
+  mention: /fishball-board|(?<![a-z])(?<!task[\s_-]?)(?<!retired_)board(?![a-z])/i,
   prose: /(?:^|\/)(?:README|LICENSE|THIRD_PARTY_NOTICES)[^/]*$/i,
   samples: Object.freeze({
-    hit: Object.freeze(['fishball-board', '/api/fishball/board', 'board_search', 'Board', 'open the board']),
+    hit: Object.freeze(['fishball-board', '/api/fishball/board', 'board_search', 'Board', 'open the board', 'the retired board', 'BOARD_EVENT']),
     clean: Object.freeze(['dashboard', 'clipboard-write', 'onboarding', 'keyboard', 'settings.onboarding', 'fishball-taskboard', 'taskboard']),
   }),
+  liveTaskBoard: Object.freeze(['Task Board wakes', 'the task board', 'retired-task-board-event', 'TASK_BOARD', 'RETIRED_BOARD_EVENT']),
 })
 /** A package with browser code ships a client entry (the amenities split: only such a package carries dsh.client). */
 export const CLIENT = Object.freeze({ file: /^client(?:\.[\w-]+)?\.js$/ })

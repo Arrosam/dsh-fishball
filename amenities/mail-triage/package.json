@@ -12,6 +12,16 @@
     "./client": "./client.js",
     "./locale/*.json": "./locale/*.json"
   },
+  "files": [
+    "mail.svg",
+    "index.js",
+    "client.js",
+    "status.js",
+    "src/",
+    "locale/",
+    "cordis.patch.yml",
+    "README.md"
+  ],
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
     "client": {
@@ -31,6 +41,12 @@
     "fishball-shared": "1.1.0-alpha.1",
     "imapflow": "2.9.1",
     "mailparser": "3.12.4"
+  },
+  "bundleDependencies": [
+    "fishball-shared"
+  ],
+  "devDependencies": {
+    "fishball-test-helpers": "1.0.0-alpha.1"
   },
   "peerDependencies": {
     "@deepseek-ai/dsh-atomic-write": "*",

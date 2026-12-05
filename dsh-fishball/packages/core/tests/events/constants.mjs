@@ -104,6 +104,10 @@ export const DSH = Object.freeze({
   /** dsh-agent's live notice of an agent's status change (`idle` ⇄ `running`). */
   agentStatus: 'agent/status',
   running: 'running',
+  /** dsh-agent's live notice that a turn took a pending message, `{agent, message, turn}`. */
+  inboxClaimed: 'agent/inbox/claimed',
+  /** Each appended session event, `(session, event)`, on the agent's context. */
+  sessionEvent: 'session/event',
   /** dsh-agent's durable inbox mutation (`data.inserted` holds the messages it queued). */
   inboxSpliced: 'agent/inbox/spliced',
   /** The closer resume appends for a turn a crash interrupted (DSH's crash notice). */
@@ -134,6 +138,19 @@ export const DSH = Object.freeze({
   llm: 'dsh-llm',
   /** cordis LoggerLevel.DEBUG: the exporter takes every level, so nothing core logs is missed. */
   allLevels: 3,
+})
+
+/**
+ * How the turn that claimed an event ended before admitting it (decision 2026-11-14 1): the
+ * dsh-session `turn/end` reason DSH writes for each way a row ends that turn.
+ */
+export const CLAIM_END_REASON = Object.freeze({
+  stop: Object.freeze({ kind: DSH.ended.aborted, reason: DSH.userCancel }),
+  parent: Object.freeze({ kind: DSH.ended.aborted, reason: DSH.parentCancel }),
+  hook: Object.freeze({ kind: DSH.ended.aborted, reason: DSH.hookCancel }),
+  disposed: Object.freeze({ kind: DSH.ended.aborted, reason: DSH.disposedCancel }),
+  error: Object.freeze({ kind: DSH.ended.error }),
+  blocked: Object.freeze({ kind: DSH.ended.blocked }),
 })
 
 /** Fixture data: not product values. */
@@ -187,6 +204,15 @@ export const WAKE_CONTRACT = Object.freeze({
   batchLimit: (n) => coreValue('TEXT').batchLimit(n),
   /** `createEvents`'s `batching` for the pre-batching suites: the defaults with a 0 s window. Undefined before WAKE exists. */
   get immediate() { const wake = EVENTS_CONSTANTS.WAKE; return wake === undefined ? undefined : { ...wake.defaults, classes: { ...wake.defaults.classes }, quietWindowSeconds: 0 } },
+  /**
+   * A mutable wake config for a row (`batching()` returns this one object, read at each event, so a
+   * row may change it live): the required defaults (WAKE_REQUIRED) unless overridden.
+   */
+  config(overrides = {}) {
+    const { wake, silent } = coreValue('WAKE').class
+    const classes = Object.fromEntries([...[...WAKE_REQUIRED.wake, WAKE_REQUIRED.drift].map((type) => [type, wake]), ...WAKE_REQUIRED.silent.map((type) => [type, silent])])
+    return { quietWindowSeconds: WAKE_REQUIRED.quietWindowSeconds, maxBatch: WAKE_REQUIRED.maxBatch, classes, ...overrides }
+  },
 })
 
 /** Harness waits only; never a product oracle. */
@@ -212,6 +238,8 @@ export const WAKE_REQUIRED = Object.freeze({
   minMaxBatch: 1,
   msPerSecond: 1000,
 })
+/** `seconds` of the quiet window in milliseconds (the fake clock's unit). */
+export const wakeMs = (seconds) => seconds * WAKE_REQUIRED.msPerSecond
 
 /** Node's process events a case listens to. */
 export const PROCESS_EVENT = Object.freeze({ unhandledRejection: 'unhandledRejection' })

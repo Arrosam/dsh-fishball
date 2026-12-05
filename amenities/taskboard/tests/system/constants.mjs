@@ -167,6 +167,12 @@ export const TARGET = Object.freeze({
 /** DSH: the world's scripted provider/model (fishball-test-helpers/fake-llm FAKE) and DSH's user cancel. */
 export const MODEL = Object.freeze({ provider: 'fishball-test', model: 'test-model' })
 export const DSH = Object.freeze({ userKind: 'user', textBlock: 'text', turnEnd: 'turn/end', userMessage: 'user/message', storagesDir: 'storages', json: '.json' })
+/**
+ * PW R2 (the owner, 2026-12-05, revised by the lead the same day): the stored turn/end reasons a manager setup reads.
+ * completed, and a turn the host cut (aborted with cause disposed, or interrupted), are a settled stop; an error and the
+ * owner's Stop (aborted with cause user, DSH.userKind) are not. `failure` is test data: the scripted model's error code.
+ */
+export const TURN_END = Object.freeze({ completed: 'completed', aborted: 'aborted', interrupted: 'interrupted', disposed: 'disposed', error: 'error', failure: 'fbtest-turn-failure' })
 /** Test data. */
 let counter = 0
 const unique = () => Date.now().toString(36) + '-' + (++counter)

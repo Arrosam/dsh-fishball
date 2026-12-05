@@ -255,6 +255,7 @@ samplesRow(CASE.oracle, 'junk', 'the junk rule flags each banned segment and nam
 samplesRow(CASE.oracle, 'sums', 'the SHA256SUMS line shape admits 64 hex + two spaces + a name and nothing at 63/65 hex, one or three spaces (BVA)', (l) => RELEASE.sumLine.test(l), { hit: RELEASE.sumSamples.valid, clean: RELEASE.sumSamples.invalid })
 samplesRow(CASE.oracle, 'publish line', 'the publish-line rule reads the tarball of each npm publish line and of nothing else', (l) => RELEASE.publishLine.test(l), RELEASE.publishSamples)
 samplesRow(CASE.shelve, 'rule', 'the board-mention rule flags the package name, a board route, the board_ tool prefix and the word, and none of dashboard, clipboard, onboarding, keyboard, taskboard', (t) => SHELVED_BOARD.mention.test(t), SHELVED_BOARD.samples)
+samplesRow(CASE.shelve, 'live Task Board', 'the board-mention rule still flags the deleted board\'s spellings and none of the live Task Board\'s (Task Board, task-board, TASK_BOARD, core\'s RETIRED_BOARD_EVENT)', (t) => SHELVED_BOARD.mention.test(t), { hit: SHELVED_BOARD.samples.hit, clean: SHELVED_BOARD.liveTaskBoard })
 samplesRow(CASE.tests, 'rule', 'the tests-folder rule flags a tests/, test/ or __tests__/ segment and none of its look-alikes', (s) => TESTS_RULE.folder.test(s), TESTS_RULE.samples)
 caseTest(CASE.engines, 'range', `engines.dsh ${MANIFEST.enginesDsh}: the current DSH and ${MANIFEST.dshInside.join(', ')} satisfy it; ${[MANIFEST.dshBelowBound, ...MANIFEST.dshAboveCap].join(', ')} do not (BVA)`, () => {
   const semver = dshModule(MANIFEST.semver)

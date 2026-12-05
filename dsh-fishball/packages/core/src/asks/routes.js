@@ -9,8 +9,7 @@
  *   once and then one per change of the card list or of the manager session's id. The manager id
  *   tells the page which conversation is Fishball's, so the card shows there only; a frame on its
  *   change is what shows cards already stored when the page connected before the manager existed.
- *   The stream is the connector's state stream (dsh-connector src/http.js `events`), copied because
- *   the two sides share no package (requirements 1.39).
+ *   Its lifetime is core's `StreamingRouteHelper` (http/routes.js).
  * - POST `ASK_ROUTE.answer` `{cards: [{cardId, answers}]}`: `service.answer` (Fishball's own
  *   question cards, questions.js): one send, all or nothing, delivered to Fishball as one message;
  *   the older one-card body `{cardId, answers}` is that send with one card. 200 `{ok: true}`, 404
@@ -21,11 +20,11 @@
  */
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
 import { MCP } from '../../contracts/constants.js'
+import { HTTP, jsonResponse as json, StreamingRouteHelper } from '../http/routes.js'
 import { ASK_HTTP, ASK_ROUTE } from './constants.js'
 
 const REFUSAL = MCP.refusal
 
-const json = (status, value) => new Response(JSON.stringify(value), { status, headers: ASK_HTTP.json })
 const statusOf = (result) => {
   if (result.ok === true) return ASK_HTTP.ok
   if (result.code === SEAM_TARGETS.refusal.unknownTarget) return ASK_HTTP.notFound
@@ -53,31 +52,14 @@ export function registerAskRoutes(ctx, { service, managerSessionId, onManagerCha
     return () => { offCards(); offManager?.() }
   },
 }) {
-  const streams = new Set()
-  const snapshot = () => JSON.stringify(frame())
-
-  async function events(request) {
-    const encoder = new TextEncoder()
-    let close = () => {}
-    const body = new ReadableStream({
-      start(controller) {
-        // A stream the browser already closed throws on enqueue; close it so it never breaks a listener.
-        const push = () => { try { controller.enqueue(encoder.encode(ASK_HTTP.frame(snapshot()))) } catch { close() } }
-        const unsubscribe = onChange(push)
-        close = () => {
-          if (!streams.delete(close)) return
-          unsubscribe()
-          request.signal?.removeEventListener('abort', close)
-          try { controller.close() } catch { /* already closed by the reader */ }
-        }
-        streams.add(close)
-        request.signal?.addEventListener('abort', close)
-        push()
-      },
-      cancel: () => close(),
-    })
-    return new Response(body, { status: ASK_HTTP.ok, headers: ASK_HTTP.eventStream })
-  }
+  const routes = new StreamingRouteHelper(ctx.connection.fetch)
+  const events = (request) => routes.stream(request, (send, close) => {
+    // A frame that cannot be built ends this stream, never the card store's listener.
+    const push = () => { try { send(JSON.stringify(frame())) } catch { close() } }
+    const unsubscribe = onChange(push)
+    push()
+    return unsubscribe
+  })
 
   async function answer(request) {
     let body
@@ -89,20 +71,8 @@ export function registerAskRoutes(ctx, { service, managerSessionId, onManagerCha
     return json(statusOf(result), result)
   }
 
-  const disposers = []
-  const dispose = async () => {
-    for (const close of [...streams]) close()
-    await Promise.all(disposers.splice(0).map((withdraw) => withdraw?.()))
-  }
-  try {
-    for (const route of [
-      { path: ASK_ROUTE.events, methods: [ASK_ROUTE.get], fetch: events },
-      { path: ASK_ROUTE.answer, methods: [ASK_ROUTE.post], fetch: answer },
-    ]) disposers.push(ctx.connection.fetch.register({ ...route, requestBody: ASK_ROUTE.requestBody }))
-  } catch (error) {
-    // A path another row claimed: withdraw what was registered, so no half-registered pair remains.
-    void dispose().catch(() => {})
-    throw error
-  }
-  return dispose
+  return routes.install([
+    { path: ASK_ROUTE.events, methods: [HTTP.get], fetch: events },
+    { path: ASK_ROUTE.answer, methods: [HTTP.post], fetch: answer },
+  ])
 }

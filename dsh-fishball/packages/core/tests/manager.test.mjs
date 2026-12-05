@@ -1,18 +1,30 @@
-// fishball-core's manager area, registered once on the current DSH (fishball-test-helpers/dsh DSH_VERSION):
-// reminders, the manager singleton and setup, the generated identity and Fishball's model in a real DSH
-// (manager/cases.mjs), the R-FIX-CORE rows in-process (rfix.mjs, rfix2.mjs) and the Watchdog persona
-// (watchdog-persona.mjs). See manager/README.md.
+// fishball-core's manager area, registered once on the current DSH (fishball-test-helpers/dsh DSH_VERSION). Each
+// suite module is registration-free, one per business area; this entry registers them in order. See manager/README.md.
 import { registerManagerCases } from './manager/cases.mjs'
-
-import './manager/ptc.mjs'
-import './manager/question-cards.mjs'
-import { registerQuestionValidationCases } from './manager/question-validation.mjs'
+import { registerManagerSessionCases } from './manager/manager-session.mjs'
 import { registerPendingRequestCases } from './manager/pending-requests.mjs'
-import { registerQuestionMultiCases } from './manager/question-multiselect.mjs'
+import { registerPersonaCases } from './manager/persona.mjs'
+import { registerPtcCases } from './manager/ptc.mjs'
+import { registerQuestionBatchingCases } from './manager/question-batching.mjs'
+import { registerQuestionDeliveryCases } from './manager/question-delivery.mjs'
+import { registerQuestionLifecycleCases } from './manager/question-lifecycle.mjs'
+import { registerQuestionValidationCases } from './manager/question-validation.mjs'
+import { registerReminderDeliveryCases } from './manager/reminder-delivery.mjs'
+import { registerReminderStoreCases } from './manager/reminder-store.mjs'
 
+registerPtcCases()
+// Question cards: card lifecycle and withdrawal, batching (R8/R9, merged send), held delivery and restart (R1–R4).
+registerQuestionLifecycleCases()
+registerQuestionBatchingCases()
+registerQuestionDeliveryCases()
+// R-FIX-CORE / R-FIX-CORE-2 / R3-CORE in-process rows: the manager session, the reminder store, reminder delivery.
+registerManagerSessionCases()
+registerReminderStoreCases()
+registerReminderDeliveryCases()
+// F-WIRE: one booted DSH scenario (reminders, singleton, identity, model), then the persona text.
 registerManagerCases()
+registerPersonaCases()
+// UX-POLISH R1/R2 (2026-11-29) and fix-ask-user-multiselect (2026-12-01): validation and the answer summary.
 registerQuestionValidationCases()
 // R3 (the user, 2026-11-30): the turn-end reminder of undecided managed-session requests.
 registerPendingRequestCases()
-// fix-ask-user-multiselect (the lead, 2026-12-01, R1–R4): multi-choice questions and the refused multiSelect.
-registerQuestionMultiCases()

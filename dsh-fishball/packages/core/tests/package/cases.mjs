@@ -7,11 +7,10 @@
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { importDsh } from 'fishball-test-helpers/dsh'
+import { TempDirsHelper } from 'fishball-test-helpers/temp-dirs'
 import { CORE_FILES, coreImports, coreManifest, corePatchRows, insertedRows } from '../support/core-static.mjs'
 import { CORE, INSPECT } from './constants.mjs'
 
@@ -25,18 +24,13 @@ const isModuleOf = (name, pkg) => typeof name === 'string' && (name === pkg || n
 /** DSH's own inspection of a local path (the Plugins page's add), in a throwaway profile; nothing is fetched. */
 async function dshInspect(dir) {
   const { PluginManager } = await importDsh('dsh-plugin-manager')
-  const tmp = fs.realpathSync(os.tmpdir())
-  const scratch = await mkdtemp(path.join(tmp, INSPECT.tempPrefix))
-  try {
+  return new TempDirsHelper().within(INSPECT.tempPrefix, (scratch) => {
     fs.writeFileSync(path.join(scratch, INSPECT.manifest), JSON.stringify({ name: INSPECT.profileName, dependencies: {} }))
     fs.writeFileSync(path.join(scratch, INSPECT.anchor), JSON.stringify({ dependencies: {} }))
     // Only the fields inspect() reads for a local path; registries are answered empty, so nothing is fetched.
     const self = { profile: { dir: scratch, installAnchor: path.join(scratch, INSPECT.anchor) }, registries: async () => ({ registry: null, fallbackRegistries: [], resolved: null }) }
-    return await PluginManager.prototype.inspect.call(self, dir)
-  } finally {
-    // Guard the one recursive delete: the mkdtemp folder this call made.
-    if (path.dirname(scratch) === tmp && path.basename(scratch).startsWith(INSPECT.tempPrefix)) await rm(scratch, { recursive: true, force: true })
-  }
+    return PluginManager.prototype.inspect.call(self, dir)
+  })
 }
 
 export function registerPackageCases() {
@@ -73,6 +67,11 @@ export function registerPackageCases() {
   // Re-baselined (F-WIRE, same decision): no module of core imports the DSH side, ./contract included.
   row(1, 'core imports nothing of dsh-agent-connector, dsh-instance or dsh-connector-shared (no ./contract either)', () => {
     assert.deepEqual(coreImports().filter((r) => Object.values(CORE.dshSide).includes(bare(r.specifier))).map((r) => r.file + ': ' + r.specifier), [])
+  })
+  row(1, 'core imports nothing of fishball-ui, by name or by a path into its ui/ folder (core is the backend; Q-G1)', () => {
+    const uiDir = path.join(CORE_FILES.dir, CORE.ui.folder)
+    const intoUi = (r) => r.specifier.startsWith('.') && path.resolve(CORE_FILES.dir, path.dirname(r.file), r.specifier).startsWith(uiDir + path.sep)
+    assert.deepEqual(coreImports().filter((r) => bare(r.specifier) === CORE.ui.name || intoUi(r)).map((r) => r.file + ': ' + r.specifier), [])
   })
   // Re-baselined (F-WIRE): DESIGN.md §20 deletes `src/slim/**` and the V2 child rows ("V2 was never deployed").
   row(1, 'core ships no file under src/slim/ (DESIGN §20 deletes it)', () => {

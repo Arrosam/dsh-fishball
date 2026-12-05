@@ -15,7 +15,9 @@ const F = {
   messageTool: 'message_user', unknownTool: 'fbtest_unknown_tool', cardTool: 'ask_user', listTool: 'schedule_list',
   welcome: /\b(?:greet|introduce)\w*\b[^.\n]*\b(?:owner|Fishball)\b/i,
   sendMarkdown: /\bmessage_user\b[^.\n]*\bMarkdown\b/i,
-  retryId: 'owner-continue', retryableError: 'EMPTY_RESPONSE', failureResponses: 8,
+  // A model failure DSH's owner continuation accepts but its automatic retry policy does not retry: one error finish
+  // ends the turn at once (a retryable code would first run DSH's whole backoff).
+  retryId: 'owner-continue', continuableError: 'STREAM_CLOSED',
   connector: { kind: 'fishball-event', events: [{ key: 'worker-finished', eventId: 'worker-finished', type: 'turn-finished', targetId: 'fixture-target' }] },
   routine: { kind: 'fishball-notice', form: 'plugin', pluginId: 'fishball-heartbeat' },
   mail: Object.freeze({
@@ -154,7 +156,7 @@ test('direct reply: admitted origin and terminal step select chat without alteri
   await admit(world, F.routine, F.input, [step(F.quiet)])
   await admit(world, F.scheduleChange, F.input, [step(F.quiet)])
   await send(world, [[{ text: F.draft, finish: 'max-tokens' }]])
-  await send(world, Array.from({ length: F.failureResponses }, () => [{ fail: F.retryableError }]))
+  await send(world, [[{ fail: F.continuableError }]])
   const beforeRetry = await journalOf(world)
   assert.deepEqual(selectedReplies(beforeRetry), [[F.finalA, F.finalB], [F.finalB]], 'only the two successful owner finals qualify so far')
   const before = beforeRetry.at(-1).seq
@@ -273,13 +275,7 @@ async function wakeWithTool(world, pluginId) {
   return selectedReplies(events)
 }
 
-test('direct reply: a pending-request reminder publishes its short final Markdown after a tool call', OPTIONS, async (t) => {
-  const B = F.background
-  const world = await manager(t)
-  assert.deepEqual(await wakeWithTool(world, B.pending), [[B.final]], 'the pending permission report must be selected for a bubble')
-})
-
-test('direct reply: restarting keeps older untagged permission reminders private and preserves the new reply', OPTIONS, async (t) => {
+test('direct reply: a pending-request reminder publishes its short final Markdown after a tool call; restarting keeps older untagged permission reminders private and preserves the new reply', OPTIONS, async (t) => {
   const B = F.background
   const world = await manager(t)
   const legacy = noticeSource(B.pending)
@@ -292,7 +288,7 @@ test('direct reply: restarting keeps older untagged permission reminders private
   assert.equal(eventsOf(history, F.end).at(-1)?.data.reason.kind, 'completed')
   assert.deepEqual(selectedReplies(history), [], 'a matching plugin id alone cannot publish a final')
 
-  await wakeWithTool(world, B.pending)
+  assert.deepEqual(await wakeWithTool(world, B.pending), [[B.final]], 'the pending permission report must be selected for a bubble')
   const replay = await restartManager(t, world)
   const restored = await journalOf(replay)
   const oldFinalSeq = eventsOf(history, F.assistant).at(-1).seq

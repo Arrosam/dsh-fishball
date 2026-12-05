@@ -16,9 +16,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { caseName } from 'fishball-test-helpers/cases'
-import { CORE, DSH, EVENT_TYPE, FIXTURE, SOURCE, WAIT, keyOf } from './constants.mjs'
-import { contributedType, eventually, makeEvent, newRoot, openWorld, removeRoot, worldFor } from './world.mjs'
-import { TARGETS } from '../support/targets-oracle.mjs'
+import { CORE, DSH, EVENT_TYPE, FIXTURE, SOURCE, WAIT } from './constants.mjs'
+import { contributedType, eventually, ledgerRecord, makeEvent, newRoot, openWorld, removeRoot, worldFor } from './world.mjs'
 
 const T = { timeout: WAIT.testMs }
 const ID = Object.freeze({ ep: 'MULTI-EVT-EP-01', dt: 'MULTI-EVT-DT-01', st: 'MULTI-EVT-ST-01' })
@@ -27,11 +26,6 @@ const SOURCE_FIELDS = Object.freeze(['targetId', 'endpointEpoch', 'serverName', 
 
 function row(id, part, title, fn) { test(caseName(id, part, title), T, fn) }
 
-/** The ledger's records whose key is `event`'s tuple for `source` (TARGETS.key, kind event). */
-function ledgerRecord(world, source, event) {
-  const table = world.ctx.storageDomain.get(CORE.ledger.domain)?.table(CORE.ledger.table)
-  return table?.get(keyOf(TARGETS.key.kind.event, source, event.eventId))
-}
 /** Every DSH inbox message id core queued for the Fishball agent (durable splices of its session log). */
 async function queuedIds(world) {
   return (await world.sessionLog()).filter((e) => e.type === DSH.inboxSpliced).flatMap((e) => (e.data?.inserted ?? []).map((m) => m.id))
@@ -41,6 +35,9 @@ const twin = (type, n) => makeEvent(type, n)
 let counter = 9000
 const next = (type) => twin(type, ++counter)
 
+/** Plugin X for the contributed type (optionally filtered): it records each event it is offered and accepts it. */
+const interceptor = (record, filter) => ({ pluginId: FIXTURE.pluginX, registrations: [{ types: [CONTRIBUTED], ...(filter ? { filter } : {}) }], handler: async (e, ctl) => { record(e); await ctl.accept() } })
+
 /** Publishes `event` on `mailbox` and waits until core polled it. */
 async function publishOn(world, mailbox, event) {
   mailbox.publish(event)
@@ -49,7 +46,8 @@ async function publishOn(world, mailbox, event) {
 
 export function registerMultiEventCases() {
   // ------------------------------------------------------------------ EP: where the event came from
-  row(ID.ep, '1 same eventId on A and B', 'A and B both send eventId X → two ledger records (one per tuple), two manager messages fbe_<handle A> / fbe_<handle B>, each acked only on its own mailbox', async (t) => {
+  // Also MULTI-EVT-DT-01 rule 2 (no registration matches the equal eventId of A and B → two wakes, per-mailbox acks).
+  row(ID.ep, '1 same eventId on A and B', `A and B both send eventId X → two ledger records (one per tuple), two manager messages fbe_<handle A> / fbe_<handle B>, two wakes, each acked only on its own mailbox (${ID.dt} 2 both to Fishball)`, async (t) => {
     const world = await worldFor(t, { secondTarget: true })
     const event = next(EVENT_TYPE.message)
     await publishOn(world, world.link, event)
@@ -75,50 +73,33 @@ export function registerMultiEventCases() {
     assert.ok(world.second.acked(event.eventId), 'not acked on B')
     assert.equal(world.link.calls.some((c) => c.name === 'inbox_ack'), false, 'an ack reached A for B\'s event')
   })
-  row(ID.ep, '3 source shape', 'an interceptor sees event.source = exactly {targetId, endpointEpoch, serverName, name} of the target the event came from, and the mailbox fields unchanged', async (t) => {
-    const seen = []
-    const world = await worldFor(t, {
-      secondTarget: true,
-      plugins: [{ pluginId: FIXTURE.pluginX, registrations: [{ types: [CONTRIBUTED] }], handler: async (e, ctl) => { seen.push(e); await ctl.accept() } }],
-    })
-    const event = next(CONTRIBUTED)
-    await publishOn(world, world.second, event)
-    await world.settle()
-    assert.equal(seen.length, 1, 'the interceptor did not see the event once')
-    assert.deepEqual(Object.keys(seen[0].source).sort(), [...SOURCE_FIELDS].sort())
-    for (const field of SOURCE_FIELDS) assert.equal(seen[0].source[field], SOURCE.b[field], 'source.' + field)
-    const { marker, ...wire } = event
-    for (const [field, value] of Object.entries(wire)) assert.deepEqual(seen[0][field], value, 'mailbox field ' + field + ' changed')
-  })
-
   // ------------------------------------------------------------------ DT: one registration for every target; who acks
-  for (const [rule, intercepts] of [['1 both intercepted', true], ['2 both to Fishball', false]]) {
-    row(ID.dt, rule, `one registration, the same eventId from A and B, ${intercepts ? 'the handler accepts' : 'no registration matches'} → ${intercepts ? 'two offers (A then B source), no wake' : 'two wakes'}; each acked on its own mailbox only`, async (t) => {
-      const seen = []
-      const plugins = intercepts ? [{ pluginId: FIXTURE.pluginX, registrations: [{ types: [CONTRIBUTED] }], handler: async (e, ctl) => { seen.push(e.source.targetId); await ctl.accept() } }] : []
-      const world = await worldFor(t, { secondTarget: true, plugins })
-      const event = next(CONTRIBUTED)
-      await publishOn(world, world.link, event)
-      await publishOn(world, world.second, event)
-      await world.settle()
-      if (intercepts) assert.deepEqual(seen.sort(), [SOURCE.a.targetId, SOURCE.b.targetId].sort(), 'the one registration did not cover both targets')
-      assert.equal((await world.admissions(event.marker)).length, intercepts ? 0 : 2)
-      assert.ok(world.link.acked(event.eventId), 'not acked on A')
-      assert.ok(world.second.acked(event.eventId), 'not acked on B')
-      assert.deepEqual(world.core.misrouted, [])
-    })
-  }
-  row(ID.dt, '3 filter by source', 'a filter reading source.targetId === B takes only B\'s copy; A\'s equal eventId goes to Fishball once', async (t) => {
+  row(ID.dt, '1 both intercepted', 'one registration, the same eventId from A and B, the handler accepts → two offers (A then B source), no wake; each acked on its own mailbox only', async (t) => {
     const seen = []
-    const world = await worldFor(t, {
-      secondTarget: true,
-      plugins: [{ pluginId: FIXTURE.pluginX, registrations: [{ types: [CONTRIBUTED], filter: (e) => e.source.targetId === SOURCE.b.targetId }], handler: async (e, ctl) => { seen.push(e.source.targetId); await ctl.accept() } }],
-    })
+    const world = await worldFor(t, { secondTarget: true, plugins: [interceptor((e) => seen.push(e.source.targetId))] })
     const event = next(CONTRIBUTED)
     await publishOn(world, world.link, event)
     await publishOn(world, world.second, event)
     await world.settle()
-    assert.deepEqual(seen, [SOURCE.b.targetId])
+    assert.deepEqual(seen.sort(), [SOURCE.a.targetId, SOURCE.b.targetId].sort(), 'the one registration did not cover both targets')
+    assert.equal((await world.admissions(event.marker)).length, 0)
+    assert.ok(world.link.acked(event.eventId), 'not acked on A')
+    assert.ok(world.second.acked(event.eventId), 'not acked on B')
+    assert.deepEqual(world.core.misrouted, [])
+  })
+  // Also MULTI-EVT-EP-01 row 3: the copy the interceptor takes carries B's source, exactly, and the mailbox fields unchanged.
+  row(ID.dt, '3 filter by source', `a filter reading source.targetId === B takes only B's copy, whose event.source is exactly {targetId, endpointEpoch, serverName, name} of B with the mailbox fields unchanged (${ID.ep} 3 source shape); A's equal eventId goes to Fishball once`, async (t) => {
+    const seen = []
+    const world = await worldFor(t, { secondTarget: true, plugins: [interceptor((e) => seen.push(e), (e) => e.source.targetId === SOURCE.b.targetId)] })
+    const event = next(CONTRIBUTED)
+    await publishOn(world, world.link, event)
+    await publishOn(world, world.second, event)
+    await world.settle()
+    assert.deepEqual(seen.map((e) => e.source.targetId), [SOURCE.b.targetId])
+    assert.deepEqual(Object.keys(seen[0].source).sort(), [...SOURCE_FIELDS].sort())
+    for (const field of SOURCE_FIELDS) assert.equal(seen[0].source[field], SOURCE.b[field], 'source.' + field)
+    const { marker, ...wire } = event
+    for (const [field, value] of Object.entries(wire)) assert.deepEqual(seen[0][field], value, 'mailbox field ' + field + ' changed')
     assert.equal((await world.admissions(event.marker)).length, 1, 'A\'s copy did not wake Fishball once')
   })
 

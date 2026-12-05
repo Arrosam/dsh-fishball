@@ -13,14 +13,14 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { ANSWERABLE_TYPES, DECISION_KIND_OF, OFFER_ID, REFUSAL, RESOURCE, formatOfferId } from 'fishball-test-helpers/connector-contract/mcp-schema'
 import { importDsh } from 'fishball-test-helpers/dsh'
+import { TempDirsHelper } from 'fishball-test-helpers/temp-dirs'
 import { until } from 'fishball-test-helpers/wait'
 import { dshParts } from '../support/events-dsh.mjs'
-import { CONTRIBUTED_TYPE_PREFIX, DSH, EVENT_TYPE, FIXTURE, TOOL, WAIT } from './constants.mjs'
+import { TARGETS } from '../support/targets-oracle.mjs'
+import { CONTRIBUTED_TYPE_PREFIX, CORE, DSH, EVENT_TYPE, FIXTURE, PROCESS_EVENT, TOOL, WAIT, keyOf } from './constants.mjs'
 import { makeSubject } from './subject.mjs'
 
 const json = (value) => JSON.stringify(value)
@@ -31,9 +31,29 @@ const durableWrite = (file, text, append = false) => {
 }
 export const readLines = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [])
 
-/** A throwaway root under the OS temp directory. */
-export const newRoot = () => mkdtemp(path.join(os.tmpdir(), FIXTURE.tempPrefix))
-export const removeRoot = (root) => rm(root, { recursive: true, force: true })
+/** Throwaway roots under the OS temp directory; a root is removed only by the helper that made it. */
+const ROOTS = new TempDirsHelper()
+export const newRoot = () => ROOTS.make(FIXTURE.tempPrefix)
+export const removeRoot = (root) => ROOTS.remove(root)
+
+/** Core's acceptance-ledger record of `event` from `source` (MULTI-0 TARGETS.key tuple), or undefined. */
+export const ledgerRecord = (world, source, event) =>
+  world.ctx.storageDomain.get(CORE.ledger.domain)?.table(CORE.ledger.table)?.get(keyOf(TARGETS.key.kind.event, source, event.eventId))
+
+/**
+ * The messages of every unhandledRejection raised while `act` runs and `drain()` then lets its
+ * detached tail run (the listener is scoped to both).
+ */
+export async function unhandledDuring(act, drain) {
+  const seen = []
+  const on = (reason) => { seen.push(String(reason?.message ?? reason)) }
+  process.on(PROCESS_EVENT.unhandledRejection, on)
+  try {
+    await act()
+    await drain()
+  } finally { process.off(PROCESS_EVENT.unhandledRejection, on) }
+  return seen
+}
 
 /**
  * One K1 mailbox event (mcp-schema `mailboxEvent`). The marker is in its id and payload, so every

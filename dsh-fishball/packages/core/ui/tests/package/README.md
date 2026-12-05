@@ -35,7 +35,7 @@ rows live in core's `cordis.patch.yml`); UI-POLISH-F SPEC §1; PLAN-MULTI §6.4.
 | UI-UC-06 rows (2) | UC | `fishball-page/` and `fishball-recommend-plugins/` are their own packages with `./client` and `dsh.client` |
 | UI-BVA-01 no UI patch | BVA | No `cordis.patch.yml` in fishball-ui |
 | EFIX3-UI-GUARD-01 gone | EP | No `src/guards.js`, no dsh-app-boot peer |
-| UI-UC-06 moved (3) | UC | PAIRING_TEXT answers as at e3cf8d5b for every old key and adds title, chooseFailed, locale; `src/status/index.js` and `src/recommended.js` exports |
+| UI-UC-06 moved (3) | UC | PAIRING_TEXT answers as at e3cf8d5b for every old key and adds title, chooseFailed, locale; `src/status/index.js` and `fishball-shared/recommended` exports |
 | UI-UC-04 main 1 / main 2 / E1 (5) / E2 | UC, EP | One module registration; the five parts load in order and start; one failing chunk loses only its part; all failing → nothing starts, nothing fails |
 | UI-ST-03 mountStyle | ST, BVA | none → one `<style id>` → disposed → disposing again changes nothing |
 | UI-UC-05 `<part>` (5) | UC | Each chunk registers `{id: fishball-ui, chunk}` and exports its part factory → a named plugin `{inject, apply}` requiring only the page's modules |

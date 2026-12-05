@@ -20,6 +20,7 @@ shared across the two sides.
 | `session-running` | `sessionRunning`, `sessionWaiting`, `SESSION_RUNNING`: whether a `sessions_list` summary runs (DSH's spinner) or waits on the owner (DSH's warning dot, which beats running) | fishball-core's session sidebar, fishball-taskboard's session state |
 | `wall-clock` | calendar arithmetic over IANA zones: plain dates, local wall-clock instants (gap → none, overlap → earlier) | fishball-core's reminders, fishball-mail-triage's digests |
 | `notify-transport` | best-effort sidebar notices over embed-UI: parent or connected targets, epoch-bound, no retry, clipped to 4000 code points | fishball-core's asks, fishball-taskboard's notices |
+| `recommended` | Fishball's curated recommended plugins: `RECOMMENDED_PLUGINS`, `RECOMMENDED_CATEGORY`, `recommendedList()` | fishball-core's persona, fishball-ui's Recommended tab |
 
 ### Binding an amenity to core
 

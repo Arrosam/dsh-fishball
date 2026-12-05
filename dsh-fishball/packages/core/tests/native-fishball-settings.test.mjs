@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { textOf, walk } from 'fishball-test-helpers/react-shim'
 import { DSH_PAGE } from 'fishball-test-helpers/scripted-page'
-import { CATALOG, CORE, DSH, FIELDS, FIXTURE, MARK } from './settings/constants.mjs'
+import { CATALOG, CORE, DSH, FIELDS, FIXTURE, MARK, STORED } from './settings/constants.mjs'
 import { coreWorld, loadCorePage } from './settings/page.mjs'
 
 const SECTION = 'settings.section'
@@ -22,7 +22,6 @@ const HOST = Object.freeze({
 })
 const PLUGINS_FALLBACK = /\b(?:open|go to|use) (?:the )?Plugins\b|\b(?:edit|configure)\b[^.!?]*\bin Plugins\b/i
 const FIELD = FIELDS.metadata
-const STORED = { connect: { clientMetadataUrl: FIXTURE.storedMetadataUrl } }
 const LEGACY_EDIT = 'https://owner.test/edited-in-plugins/client.json'
 
 async function openSettings(t, { navigation = true, taskboard = false } = {}) {

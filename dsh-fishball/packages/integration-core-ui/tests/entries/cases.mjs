@@ -1,8 +1,8 @@
 /**
  * The two Fishball-page header entries and the `#view=settings` continuation (old test/v3/fishball-core/
  * settings with CLIENTS.both: SET3-UC-07 main 1 / F-UI ids, SET3-BVA-03 entries, SET3-DT-02/03/04,
- * SET3-UC-08, SET3-EP-05, SET3-ST-04, SET3-UC-10's entries halves, UIPF-ENTRY-EP-01 / ST-01). Since F-UI the
- * entries are fishball-ui's (client.entries.js); what they open is core's own settings page (its bundle
+ * SET3-UC-08, SET3-EP-05, SET3-ST-04, SET3-UC-10's entries halves (main 3: held by the exact per-locale
+ * labels), UIPF-ENTRY-EP-01 / ST-01). Since F-UI the entries are fishball-ui's (client.entries.js); what they open is core's own settings page (its bundle
  * `fishball-core`, served by core's client.js). Requirements 7, 8 and 10 of F-SETTINGS, UI-POLISH-F §5.
  *
  * Techniques: DT (SET3-DT-02 pluginNavigation present / absent; SET3-DT-03 launcher on / off / later;
@@ -16,17 +16,18 @@ import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { STAND_IN, DESIGN } from 'fishball-test-helpers/dsh-primitives'
 import { exportPath } from 'fishball-test-helpers/packages'
-import { findAll, textOf } from 'fishball-test-helpers/react-shim'
 import { DSH_PAGE, createWorld, loadPage } from 'fishball-test-helpers/scripted-page'
-import { NAME } from '../support/packages.mjs'
+import { show } from '../support/cases.mjs'
+import { NAMES } from '../support/names.mjs'
 import { ENTRIES } from './constants.mjs'
 
-const show = (v) => JSON.stringify(v)
 const CLIENTS = Object.freeze({
-  both: () => [{ id: NAME.core, file: exportPath(NAME.core, ENTRIES.clientExport) }, { id: NAME.ui, file: exportPath(NAME.ui, ENTRIES.clientExport) }],
-  coreOnly: () => [{ id: NAME.core, file: exportPath(NAME.core, ENTRIES.clientExport) }],
+  both: () => [{ id: NAMES.core, file: exportPath(NAMES.core, ENTRIES.clientExport) }, { id: NAMES.ui, file: exportPath(NAMES.ui, ENTRIES.clientExport) }],
+  coreOnly: () => [{ id: NAMES.core, file: exportPath(NAMES.core, ENTRIES.clientExport) }],
 })
 const subtree = (node) => [node, ...(node.children ?? []).filter((c) => typeof c !== 'string').flatMap(subtree)]
+/** The world's settings-navigation calls named by `expected`, to compare with it. */
+const calls = (world, expected) => Object.fromEntries(Object.keys(expected).map((key) => [key, world[key]]))
 const texts = (node) => (typeof node === 'string' ? [node.trim()].filter(Boolean) : (node.children ?? []).flatMap(texts))
 
 /**
@@ -34,7 +35,7 @@ const texts = (node) => (typeof node === 'string' ? [node.trim()].filter(Boolean
  * and DSH's launcher element when `launcher`. `launcherPresses()` counts its clicks.
  */
 async function entriesPage(t, { launcher = true, lang = ENTRIES.lang, clients = CLIENTS.both(), ...options } = {}) {
-  const w = createWorld({ clients, lang, namespaces: { [NAME.core]: {} }, ...options })
+  const w = createWorld({ clients, lang, namespaces: { [NAMES.core]: {} }, ...options })
   w.html.setAttribute(ENTRIES.pageMark, '')
   let presses = 0
   const launcherEl = w.dom.createElement(ENTRIES.launcherTag)
@@ -62,46 +63,37 @@ async function entriesPage(t, { launcher = true, lang = ENTRIES.lang, clients = 
 }
 
 export function registerEntryCases() {
-  caseTest('SET3-UC-07', 'main 1', 'two header actions with distinct ids: Fishball settings and DSH settings', async (t) => {
+  caseTest('SET3-UC-07', 'main 1 / F-UI ids', `exactly one header entry of each kind (SET3-BVA-03), distinct header ids, ${ENTRIES.action.fishball.id} (order ${ENTRIES.action.fishball.order}) and ${ENTRIES.action.dsh.id} (order ${ENTRIES.action.dsh.order})`, async (t) => {
     const p = await entriesPage(t)
-    const fishball = await p.entry(ENTRIES.which.fishball)
-    const dsh = await p.entry(ENTRIES.which.dsh)
-    assert.notEqual(fishball.id, undefined)
-    assert.notEqual(fishball.id, dsh.id)
-    const ids = p.world.headerEntries().map((e) => e.options.id)
-    assert.equal(new Set(ids).size, ids.length, 'duplicate header ids')
-  })
-  caseTest('SET3-UC-07', 'F-UI ids', `the two header actions are ${ENTRIES.action.fishball.id} (order ${ENTRIES.action.fishball.order}) and ${ENTRIES.action.dsh.id} (order ${ENTRIES.action.dsh.order})`, async (t) => {
-    const p = await entriesPage(t)
+    const headers = await p.page.headers()
+    const registered = p.world.headerEntries().map((e) => e.options)
+    assert.equal(new Set(registered.map((o) => o.id)).size, registered.length, 'duplicate header ids')
     for (const [which, action] of Object.entries(ENTRIES.action)) {
+      assert.equal(headers.flatMap((h) => p.page.byAttr(ENTRIES.hook, ENTRIES.which[which], h.tree)).length, 1, which)
       assert.equal((await p.entry(ENTRIES.which[which])).id, action.id, which)
-      assert.equal(p.world.headerEntries().find((e) => e.options.id === action.id)?.options.order, action.order, which + ' order')
+      assert.equal(registered.find((o) => o.id === action.id)?.order, action.order, which + ' order')
     }
   })
   caseTest('SET3-UC-07', 'F-UI core only', "core's client alone: its settings page registers; no Fishball-page header entry and no view=settings open", async (t) => {
     const p = await entriesPage(t, { clients: CLIENTS.coreOnly(), hash: ENTRIES.continuation })
-    assert.equal(p.world.configEntries(NAME.core).length, 1, "core's settings page entry")
+    assert.equal(p.world.configEntries(NAMES.core).length, 1, "core's settings page entry")
     const headers = await p.page.headers()
     for (const which of Object.values(ENTRIES.which)) assert.equal(headers.flatMap((h) => p.page.byAttr(ENTRIES.hook, which, h.tree)).length, 0, which)
     assert.equal(p.settingsOpens(), 0)
   })
-  caseTest('SET3-BVA-03', 'entries', 'exactly one entry of each kind across the header actions', async (t) => {
-    const p = await entriesPage(t)
-    const headers = await p.page.headers()
-    for (const which of Object.values(ENTRIES.which)) assert.equal(headers.flatMap((h) => p.page.byAttr(ENTRIES.hook, which, h.tree)).length, 1, which)
-  })
-  caseTest('SET3-DT-02', 1, `pluginNavigation present → openBundle('${NAME.core}'), no selectPanel`, async (t) => {
-    const p = await entriesPage(t)
-    await p.press(await p.entry(ENTRIES.which.fishball))
-    assert.deepEqual(p.world.openBundle, [NAME.core])
-    assert.deepEqual(p.world.selectPanel, [])
-  })
-  caseTest('SET3-DT-02', 2, `pluginNavigation absent → layout.selectPanel('${DSH_PAGE.pluginsPanel}'), nothing else`, async (t) => {
-    const p = await entriesPage(t, { navigation: false })
-    await p.press(await p.entry(ENTRIES.which.fishball))
-    assert.deepEqual(p.world.selectPanel, [DSH_PAGE.pluginsPanel])
-    assert.deepEqual(p.world.opened, [])
-  })
+  // DT: pluginNavigation present / absent, reached by a press (SET3-DT-02) or by #view=settings at load (SET3-UC-08).
+  for (const [id, row, title, options, press, expected] of [
+    ['SET3-DT-02', 1, `pluginNavigation present → openBundle('${NAMES.core}'), no selectPanel`, {}, true, { openBundle: [NAMES.core], selectPanel: [] }],
+    ['SET3-DT-02', 2, `pluginNavigation absent → layout.selectPanel('${DSH_PAGE.pluginsPanel}'), nothing else`, { navigation: false }, true, { selectPanel: [DSH_PAGE.pluginsPanel], opened: [] }],
+    ['SET3-UC-08', 'main 1', "#view=settings at load → core's settings page opens once (the Fishball-settings action)", { hash: ENTRIES.continuation }, false, { openBundle: [NAMES.core] }],
+    ['SET3-UC-08', 'main 1 nav', `#view=settings without pluginNavigation → selectPanel('${DSH_PAGE.pluginsPanel}') once`, { hash: ENTRIES.continuation, navigation: false }, false, { selectPanel: [DSH_PAGE.pluginsPanel] }],
+  ]) {
+    caseTest(id, row, title, async (t) => {
+      const p = await entriesPage(t, options)
+      if (press) await p.press(await p.entry(ENTRIES.which.fishball))
+      assert.deepEqual(calls(p.world, expected), expected)
+    })
+  }
   caseTest('SET3-DT-03', 1, "DSH's launcher on the page → it is pressed once; no alert; no navigation", async (t) => {
     const p = await entriesPage(t, { launcher: true })
     const e = await p.entry(ENTRIES.which.dsh)
@@ -127,14 +119,6 @@ export function registerEntryCases() {
     await p.press(e)
     assert.equal(p.launcherPresses(), 1)
   })
-  caseTest('SET3-UC-08', 'main 1', "#view=settings at load → core's settings page opens once (the Fishball-settings action)", async (t) => {
-    const p = await entriesPage(t, { hash: ENTRIES.continuation })
-    assert.deepEqual(p.world.openBundle, [NAME.core])
-  })
-  caseTest('SET3-UC-08', 'main 1', `#view=settings without pluginNavigation → selectPanel('${DSH_PAGE.pluginsPanel}') once`, async (t) => {
-    const p = await entriesPage(t, { hash: ENTRIES.continuation, navigation: false })
-    assert.deepEqual(p.world.selectPanel, [DSH_PAGE.pluginsPanel])
-  })
   for (const [rule, title, between, opens] of [
     [1, 'active panel still Plugins when the session mark arrives → opens again (2 in all)', () => {}, 2],
     [2, 'active panel none when the session mark arrives → opens again (2 in all)', (w) => w.setActivePanel(null), 2],
@@ -156,21 +140,14 @@ export function registerEntryCases() {
     await p.markSession()
     assert.equal(p.settingsOpens(), after)
   })
-  for (const [row, hash] of ENTRIES.fragments) {
-    caseTest('SET3-EP-05', row, `fragment ${show(hash)} → nothing opens, at load or at the session mark`, async (t) => {
-      const p = await entriesPage(t, { hash })
+  caseTest('SET3-EP-05', 'fragments', `no fragment but exactly #view=settings opens anything, at load or at the session mark (${ENTRIES.fragments.map(([row]) => row).join(', ')}, and view=settings in the query)`, async (t) => {
+    const opens = {}
+    for (const [row, options] of [...ENTRIES.fragments.map(([row, hash]) => [row, { hash }]), ['query', { base: ENTRIES.queryBase }]]) {
+      const p = await entriesPage(t, options)
       await p.markSession()
-      assert.equal(p.settingsOpens(), 0, show({ openBundle: p.world.openBundle, selectPanel: p.world.selectPanel }))
-    })
-  }
-  caseTest('SET3-EP-05', 'query', 'view=settings in the query, not the fragment → nothing opens', async (t) => {
-    const p = await entriesPage(t, { base: ENTRIES.queryBase })
-    await p.markSession()
-    assert.equal(p.settingsOpens(), 0)
-  })
-  caseTest('SET3-UC-10', 'main 3', 'the entries read in the active locale: zh differs from en', async (t) => {
-    const read = async (lang) => { const p = await entriesPage(t, { lang }); return (await p.page.headers()).map((h) => h.tree.map(textOf).join('') + JSON.stringify(findAll(h.tree, () => true).map((n) => n.props['aria-label'] ?? null))).join('|') }
-    assert.notEqual(await read(ENTRIES.langs[1]), await read(ENTRIES.langs[0]))
+      opens[row] = p.settingsOpens()
+    }
+    assert.deepEqual(Object.entries(opens).filter(([, n]) => n !== 0), [])
   })
   caseTest('SET3-UC-10', 'A1', 'configForms missing: the Fishball-page entries still register; nothing fails', async (t) => {
     const p = await entriesPage(t, { omit: [ENTRIES.configForms] })
@@ -183,32 +160,30 @@ export function registerEntryCases() {
     const p = await entriesPage(t)
     const mine = p.world.localeRegistrations.filter((r) => r.ns === ENTRIES.locale)
     assert.ok(mine.length > 0, show(p.world.localeRegistrations.map((r) => r.ns)))
-    for (const r of mine) assert.equal(JSON.stringify(Object.keys(r.dicts.zh ?? {}).sort()), JSON.stringify(Object.keys(r.dicts.en ?? {}).sort()))
+    for (const r of mine) assert.deepEqual(Object.keys(r.dicts.zh ?? {}).sort(), Object.keys(r.dicts.en ?? {}).sort())
     const entries = p.world.headerEntries().filter((e) => Object.values(ENTRIES.action).some((a) => a.id === e.options.id))
     assert.deepEqual(entries.map((e) => e.options.locale), entries.map(() => ENTRIES.locale))
   })
+  // EP entry × language on one page per language; the exact labels per locale also prove the locale is read (SET3-UC-10 main 3).
   for (const lang of ENTRIES.langs) {
-    for (const which of Object.values(ENTRIES.which)) {
-      const label = ENTRIES.labels[lang][which]
-      caseTest('UIPF-ENTRY-EP-01', `${which} ${lang}`, `(${lang}) the ${which} entry: a button, icon only, aria-label ${show(label)}, Tooltip label equals it, side ${ENTRIES.side}`, async (t) => {
-        const p = await entriesPage(t, { lang })
+    caseTest('UIPF-ENTRY-EP-01', lang, `(${lang}) each entry is an icon-only button whose aria-label and Tooltip are its exact label, side ${ENTRIES.side}; the DSH entry keeps aria-haspopup="${ENTRIES.haspopup}"`, async (t) => {
+      const p = await entriesPage(t, { lang })
+      for (const which of Object.values(ENTRIES.which)) {
+        const label = ENTRIES.labels[lang][which]
         const node = (await p.entry(which)).node()
-        assert.equal(node.tag, ENTRIES.button)
+        assert.equal(node.tag, ENTRIES.button, which)
         const svgs = subtree(node).filter((n) => n.tag === ENTRIES.svg)
-        assert.equal(svgs.length, 1)
+        assert.equal(svgs.length, 1, which)
         assert.equal(String(svgs[0].props['aria-hidden']), DESIGN.hidden)
-        assert.deepEqual(texts(node), [], 'icon only')
+        assert.deepEqual(texts(node), [], which + ': icon only')
         assert.equal(node.props['aria-label'], label)
         assert.equal(node.props[STAND_IN.tooltip], label)
         assert.equal(node.props[STAND_IN.tooltipSide], ENTRIES.side)
         assert.match(String(svgs[0].props[STAND_IN.primitive]), ENTRIES.glyph[which])
-      })
-    }
+      }
+      assert.equal((await p.entry(ENTRIES.which.dsh)).node().props['aria-haspopup'], ENTRIES.haspopup)
+    })
   }
-  caseTest('UIPF-ENTRY-EP-01', 'dsh haspopup', `the DSH entry keeps aria-haspopup="${ENTRIES.haspopup}"`, async (t) => {
-    const p = await entriesPage(t)
-    assert.equal((await p.entry(ENTRIES.which.dsh)).node().props['aria-haspopup'], ENTRIES.haspopup)
-  })
   caseTest('UIPF-ENTRY-ST-01', 'tooltip', "an entry's Tooltip shows on hover with its label and goes on leave", async (t) => {
     const p = await entriesPage(t)
     const e = await p.entry(ENTRIES.which.fishball)

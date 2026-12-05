@@ -13,11 +13,10 @@
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { DSH, FIXTURE, HOSTED_IMPORT, MULTI_SET as M, OPEN, ROUTE, freshToken } from './constants.mjs'
-import { coreWorld, loadCorePage, settle } from './page.mjs'
+import { coreWorld, loadCorePage, settle, show, change } from './page.mjs'
 // The MULTI-0 oracle (port-core-wire's tests/support/): the per-target credential names.
 import { credentialNamesOf } from '../support/targets-oracle.mjs'
 
-const show = (v) => JSON.stringify(v)
 const A = () => M.view(M.idA)
 const B = () => M.view(M.idB, { order: 2, url: M.newUrl })
 const PARENT = () => M.view(M.parentId, { kind: 'parent', removable: false, urlEditable: false, order: 0 })
@@ -48,12 +47,11 @@ const buttonsIn = (page, node) => page.find((n) => n.tag === M.tag.button, [node
 const unmarked = (b) => !ACTION_MARKS.some((m) => b.props[m] !== undefined)
 const dialog = (page) => page.find((n) => n.props.role === M.tag.dialog, page.all())[0]
 const confirmIn = (page) => page.byAttr(M.mark.confirm, undefined, [dialog(page)]).find((n) => n.tag === M.tag.button)
-const type = async (page, node, value) => { node.props.onChange?.({ target: { value }, currentTarget: { value } }); await settle() }
 const secretInput = (page, id) => page.find((n) => n.tag === M.tag.input && n.props.type === M.tag.password, [cardOf(page, id)])[0]
 /** The card's control a token edit enables (its own Save): unmarked, disabled before, enabled after. */
 async function tokenSave(page, id, value) {
   const before = buttonsIn(page, cardOf(page, id)).filter(unmarked).map((b) => b.props.disabled === true)
-  await type(page, secretInput(page, id), value)
+  await change(secretInput(page, id), value)
   const after = buttonsIn(page, cardOf(page, id)).filter(unmarked)
   return after.find((b, i) => b.props.disabled !== true && before[i] === true) ?? after.find((b) => b.props.disabled !== true && b.props[M.mark.url] === undefined && page.find((n) => n.tag === M.tag.input && n.props.type === M.tag.password, [b]).length === 0)
 }
@@ -163,7 +161,7 @@ export function registerMultiSettingsCases() {
       let added = false
       const { world, page } = await pageListing(t, () => ({ status: ROUTE.ok, json: { version: M.snapshotVersion, targets: added ? [A(), B()] : [A()] } }))
       world.targetAnswers[M.rel.add] = (body) => { const a = answer(body); added = a.status === ROUTE.ok; return a }
-      await type(page, page.byAttr(M.mark.addUrl)[0], M.newUrl)
+      await change(page.byAttr(M.mark.addUrl)[0], M.newUrl)
       await page.press(page.byAttr(M.mark.add).find((n) => n.tag === M.tag.button) ?? page.byAttr(M.mark.add)[0])
       assert.deepEqual(posts(world, M.rel.add).map((b) => b?.[M.route.fields.url]), [M.newUrl])
       assert.deepEqual(page.byAttr(M.mark.card).map((n) => n.props[M.mark.card]), appears ? [M.idA, M.idB] : [M.idA])
@@ -186,7 +184,7 @@ export function registerMultiSettingsCases() {
       const page = await pageWith(t, [A()], { [M.rel.url]: (b) => (b?.[M.route.fields.confirmed] === true ? { status: ROUTE.ok, json: { ok: true } } : { status: M.http.conflict, json: { ok: false, code: M.refusal.confirmationRequired } }) })
       const field = inCard(page, M.idA, M.mark.url)
       const before = buttonsIn(page, cardOf(page, M.idA)).filter(unmarked).map((b) => b.props.disabled === true)
-      await type(page, field, M.newUrl)
+      await change(field, M.newUrl)
       const save = buttonsIn(page, cardOf(page, M.idA)).filter(unmarked).find((b, i) => before[i] === true && b.props.disabled !== true)
       assert.ok(save, 'no URL Save enabled by the edit')
       await page.press(save)

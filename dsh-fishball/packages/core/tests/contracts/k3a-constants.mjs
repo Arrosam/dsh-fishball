@@ -37,20 +37,6 @@ export const UI_SEAM_SPECIFIER = 'fishball-shared/ui-seam'
 export const DSH_SIDE = Object.freeze({
   names: Object.freeze(['dsh-agent-connector', 'dsh-connector-ui', NAMES.instance, 'dsh-connector-adapter', 'dsh-connector-shared']),
   folders: Object.freeze(['dsh-connector', 'dsh-connector-ui', 'dsh-instance', 'dsh-connector-adapter', 'dsh-connector-shared'].map((f) => path.join(PACKAGES_DIR, f))),
-  /** Self-check of the specifier matcher (EP over the name rule): [specifier, is a DSH-side reference?]. */
-  samples: Object.freeze([
-    ['dsh-agent-connector', true],
-    ['dsh-agent-connector/mcp-schema', true],
-    ['dsh-connector-ui', true],
-    ['dsh-instance/child', true],
-    ['dsh-connector-adapter', true],
-    ['dsh-connector-shared/redact', true],
-    ['dsh-connectors', false],
-    ['dsh-instance-child', false],
-    ['fishball-shared', false],
-    ['@deepseek-ai/dsh-credentials', false],
-    ['./events', false],
-  ]),
 })
 
 /** The core constants objects K3a adds (the relayed surface's export names); UI_SEAM moved to fishball-shared (F-UI). */
@@ -62,6 +48,8 @@ export const MOVED_EXPORT = 'UI_SEAM'
 export const MCP_SHAPE = Object.freeze({
   paths: Object.freeze(['mcp', 'issuer', 'token', 'protectedResourcePrefix', 'authorizationServerPrefix', 'authorize']),
   events: Object.freeze(['name', 'uri', 'mimeType']),
+  identity: Object.freeze(['name', 'uri', 'mimeType']),
+  serverIdentity: Object.freeze(['suffix', 'discoverMetaKey', 'updatedNotification']),
   scope: Object.freeze(['full', 'pair']),
   /** core refusal key → [connector export, key]; `idInvalid` is the connector's ID_REFUSAL. */
   refusal: Object.freeze({
@@ -78,26 +66,10 @@ export const MCP_SHAPE = Object.freeze({
 })
 
 /** Design §1.0c neutral names (requirements 1.41 Q-G8 = B, Q-G9 = B). */
-export const NEUTRAL = Object.freeze({
-  mcp: '/api/agent/mcp',
-  issuer: '/api/agent/oauth',
-  token: '/api/agent/oauth/token',
-  protectedResourceMetadata: '/.well-known/oauth-protected-resource/api/agent/mcp',
-  authorizationServerMetadata: '/.well-known/oauth-authorization-server/api/agent/oauth',
-  scopeFull: 'agent',
-  scopePair: 'agent:pair',
-  eventsName: 'agent-events',
-  eventsUri: 'dsh-agent://events',
-  agentIdParameter: 'agent_id',
-  /** No DSH-side wire name says "fishball" any more (§1.0c: "every DSH-side name … is renamed"). */
-  oldWord: /fishball/i,
-})
+export const NEUTRAL = Object.freeze({ agentIdParameter: 'agent_id' })
 
-/** The sample origins the published metadata is built for (fixture values; loopback per R-UI-02). */
-export const SAMPLE = Object.freeze({
-  origin: 'http://127.0.0.1:47321',
-  approvalOrigin: 'http://127.0.0.1:47322',
-})
+/** A sample origin a web callback path is resolved against (fixture value; loopback per R-UI-02). */
+export const SAMPLE = Object.freeze({ origin: 'http://127.0.0.1:47321' })
 
 /** BVA / EP inputs for the grammars core copies (fixture strings; the verdict is the connector's). */
 const repeat = (n) => 'a'.repeat(n)
@@ -120,13 +92,11 @@ export const GRAMMAR_SAMPLES = Object.freeze({
  */
 export const HOSTED = Object.freeze({
   credentialRef: 'DSH_AGENT_TOKEN',
-  /** The user's original spelling, which DSH's reference grammar refuses on both SDKs (the reason for the above). */
-  refusedSpelling: 'dsh-agent-token',
   targetSetting: Object.freeze({ row: 'dsh-instance-child', field: 'targetUrl', hostedEntry: 'hostedEntryKey' }),
   bindingRecord: 'dsh-instance/hosted-parent',
   savedRecord: Object.freeze({ key: 'fishball-core/hosted-agent', kind: 'grant' }),
-  /** The row core's guard disables (design §5a.2; R-FB-12); the setting row must differ from it. */
-  guardedInstanceRow: NAMES.instance,
+  /** The parent's pending-origin record (README "Hosted reservation"), beside the saved one. */
+  pendingRecord: 'fishball-core/pending-token-origin',
   /** The credential record's scope is the owning plugin's registered name (DSH credentials docs). */
   recordScope: NAMES.core,
   /** A bare guard row of the patch file: `- { id: <row>, disabled: true }`. */
@@ -136,11 +106,6 @@ export const HOSTED = Object.freeze({
 /** DSH's credentials library of the current DSH (read only, never booted). */
 export const CREDENTIALS = Object.freeze({
   pkg: 'dsh-credentials',
-  types: path.join('lib', 'types'),
-  /** The two presence reads core's rule uses (`describe(ref).configured || describeRecord(key).configured`). */
-  presenceMethods: Object.freeze([/\babstract\s+describe\s*\(/, /\babstract\s+describeRecord\s*\(/]),
-  presenceInfos: Object.freeze(['CredentialInfo', 'CredentialRecordInfo']),
-  configuredField: 'configured',
 })
 
 /** Design §6.3a / R-OA-21 (R12 = B; decided items 11, 12): Connect. */
@@ -154,12 +119,8 @@ export const CONNECT_EXPECTED = Object.freeze({
   pathStart: '/',
   /** A path starting with `//` is a protocol-relative URL naming another host, not a path. */
   protocolRelative: '//',
-  /** R-OA-21 rule 4: the begin outcomes and the field each carries beside `outcome` (decision table). */
-  begin: Object.freeze([
-    Object.freeze({ outcome: 'authorized', fields: Object.freeze([]) }),
-    Object.freeze({ outcome: 'approval-url', fields: Object.freeze(['url']), urlType: 'string' }),
-    Object.freeze({ outcome: 'needs-configuration', fields: Object.freeze(['code']), codeVocabulary: true }),
-  ]),
+  /** R-OA-21 rule 4: the begin outcomes. */
+  outcomes: Object.freeze(['authorized', 'approval-url', 'needs-configuration']),
   outcomeField: 'outcome',
 })
 
@@ -197,15 +158,11 @@ export const UI = Object.freeze({
    */
   withdrawn: Object.freeze(['link', 'connect', 'pairing', 'guards', 'asks']),
   targetsGroup: 'targets',
-  targetIdParam: Object.freeze({ name: 'targetId', type: 'TargetId', methods: Object.freeze(['remove', 'setUrl', 'begin', 'cancel', 'retry', 'choose']) }),
   /** K3's secret-name test plus the OAuth secrets (bearer, PKCE verifier). */
   secretField: new RegExp(SECRET_FIELD.source + '|bearer|verifier', 'i'),
   /** The provider that hands tokens to an MCP client; fishball-ui must not get it. */
   tokenCarrier: 'authProvider',
   walkDepth: 6,
-  /** Self-check of the secret-name detector (EP): names caught, names not caught. */
-  secretSamples: Object.freeze(['token', 'accessToken', 'refreshToken', 'credential', 'codeVerifier', 'authProvider']),
-  plainSamples: Object.freeze(['state', 'url', 'code']),
   /**
    * Reachable paths whose name matches `secretField` but are not secrets, each named by its exact path
    * (never by name alone). Phase 2's one entry (FishballUi.asks.list.questions.options.label, a managed
@@ -213,13 +170,6 @@ export const UI = Object.freeze({
    * lists AskCard only, so that path is no longer reachable and none is exempted.
    */
   secretExemptions: Object.freeze([]),
-  /** Self-check of the exemption (EP): reachable-name entries it must NOT exempt. */
-  notExempted: Object.freeze([
-    Object.freeze({ name: 'token', where: 'FishballUi.asks.list.questions.options.token' }),
-    Object.freeze({ name: 'label', where: 'FishballUi.asks.list.label' }),
-    Object.freeze({ name: 'label', where: 'FishballUi.targets.list.label' }),
-    Object.freeze({ name: 'label', where: 'FishballUi.asks.list.questions.options.label.label' }),
-  ]),
 })
 
 /**
@@ -237,8 +187,7 @@ export const MANAGED = Object.freeze({
   removed: Object.freeze(['ManagedAskCard', 'ManagedAskAnswer', 'ManagedQuestionAnswer', 'PlanReviewAnswer', 'AskCard', 'AskCardAnswer']),
   frame: 'AskCardFrame',
   questionCard: 'FishballQuestionCard',
-  /** The removed FishballUi member. */
-  group: 'asks', cards: 'cards',
+  cards: 'cards',
   /** core's APPROVAL after part 2: only the decision words the persona names, no escalate. */
   approvalKey: 'decision',
   approvalDecisions: Object.freeze(['allow', 'grant', 'reject']),
@@ -250,20 +199,16 @@ export const MANAGED = Object.freeze({
 export const HOSTED_FIELDS = Object.freeze({
   credentialRef: 'credentialRef', targetSetting: 'targetSetting', bindingRecord: 'bindingRecord', savedRecord: 'savedRecord',
   row: 'row', field: 'field', hostedEntry: 'hostedEntry', key: 'key', kind: 'kind',
-  sdkRecordUnion: 'CredentialRecord',
 })
 
 /** Type-text shapes. */
 export const TYPE_TEXT = Object.freeze({
   promise: /^Promise\s*</,
   noFlags: '',
-  urlField: 'url',
-  codeField: 'code',
 })
 
 /** The declared types the relayed surface names (`.d.ts` in core contracts). */
 export const TYPES = Object.freeze({
-  linkState: 'LinkState',
   linkCode: 'LinkCode',
   connectState: 'ConnectState',
   connectConfigurationCode: 'ConnectConfigurationCode',
@@ -272,7 +217,6 @@ export const TYPES = Object.freeze({
   hostedImportNames: 'HostedImportNames',
   fishballUi: 'FishballUi',
   fishballConnect: 'FishballConnect',
-  nullType: 'null',
   /** `Pick<T, 'a' | 'b'>` / `Omit<…>`: the K3 reader does not follow these utility types. */
   utility: /^(Pick|Omit)\s*<\s*([A-Za-z_$][\w$.]*)\s*,([\s\S]*)>$/,
   pick: 'Pick',

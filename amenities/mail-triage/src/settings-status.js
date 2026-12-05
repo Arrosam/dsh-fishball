@@ -1,10 +1,10 @@
-import { LIMITS } from './config-values.js'
+import { LIMITS, hasBinding } from './config-values.js'
 import { lastDigestAt, STATE } from './plans.js'
 import { DELIVERY, unsettled } from './store.js'
 
 // Project status explicitly, never send stored headers, payloads, credentials or raw errors.
 export function settingsStatus(config, settings, state, at) {
-  const configured = Boolean(config?.user && config?.credentialRef)
+  const configured = hasBinding(config)
   const health = state?.health
   const held = state?.rows.filter(row => row.state === STATE.held) ?? []
   const unconfirmed = state?.batches.filter(unsettled) ?? []

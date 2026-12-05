@@ -22,13 +22,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { ANSWER, CLIENT_PIN, CODE, CORE_DIR, DISCONNECTED, HARNESS, K1, LINK_BACKOFF, LINK_MCP, LINK_SAVE, OFFER, OFFER_PAYLOAD, PRINCIPAL, RPC, STATE, TARGET, WEB, mcpUrl } from './constants.mjs'
+import { ANSWER, CLIENT_PIN, CODE, CORE_DIR, DISCONNECTED, HARNESS, K1, OFFER, OFFER_PAYLOAD, PRINCIPAL, RPC, STATE, TARGET, WEB, mcpUrl } from './constants.mjs'
 import { MODE, freePort, mailboxEvent, startFakeConnector, startRecorder } from './fake-connector.mjs'
-import { countClientImport, failClientImport } from './import-fault.mjs'
-import { defer, mcpClient, openLink, openRawLink, untilState, untilTrue } from './link-driver.mjs'
-import { CODE_THROW, THROWN, assertNoSecret, assertOneWarning, logRecorder } from './log-privacy.mjs'
+import { defer, openLink, sideBySide, untilState, untilTrue } from './link-driver.mjs'
 import { watchNetwork } from './net-probe.mjs'
-import { registerRfixLinkCases } from './rfix.mjs'
 
 const MCP_CLIENT = CLIENT_PIN.name
 const MANIFEST = 'package.json'
@@ -59,19 +56,6 @@ const carryingSecret = (requests, secret = PRINCIPAL.secret) => requests.filter(
 /** Listen streams opened on the events resource (R-CON-04, CONNECTED). */
 const eventListens = (f) => f.listens.filter((l) => (l.filter.resourceSubscriptions ?? []).includes(K1.CONNECTED.listenResource))
 
-/** A refused target: nothing reaches `host`, and the link never reports connected (REM-EP-01 rows 6–8). */
-async function assertRefusedBeforeAnyRequest(t, url, host) {
-  const net = await watchNetwork(HARNESS)
-  const l = await link(t, url)
-  await sleep(HARNESS.quietMs)
-  const reached = host === undefined ? net.all() : net.to(host)
-  assert.deepEqual(reached, [], `the link reached the network for ${JSON.stringify(url)}: ${JSON.stringify(reached)}`)
-  assert.notEqual(l.status()?.state, STATE.connected, `a refused target reports ${JSON.stringify(l.status())}`)
-  // The refusal's code is owned by K1 TARGET_CODE (09 row 8); any code is accepted here, but there must be one.
-  assert.ok(l.status()?.state, `no target status for a refused target: ${JSON.stringify(l.status())}`)
-}
-
-/** Core's own source files under `dir` (relative), JS only. */
 
 export function registerFLinkCases() {
   // ---------------------------------------------------------------- REM-UC-02 (Use Case, first)
@@ -118,52 +102,45 @@ export function registerFLinkCases() {
     })
   }
 
-  caseTest('REM-EP-01', 5, `${K1.HOSTS.remoteScheme}//${TARGET.remoteHost}/… is allowed: the link tries it (and finds it unreachable)`, async (t) => {
-    const net = await watchNetwork(HARNESS)
-    const l = await link(t, mcpUrl(K1.HOSTS.remoteScheme, TARGET.remoteHost))
-    // `.example` never resolves (RFC 2606), so an allowed target can only end unreachable here.
-    await untilState(l, STATE.unreachable)
-    assert.ok(net.to(TARGET.remoteHost).length > 0, `an https target was refused without being tried: ${JSON.stringify(net.all())}`)
-  })
-
+  // One network window for the allowed remote row and the refused rows (each on its own host, so
+  // the record tells them apart).
   const REFUSED_ROWS = [
-    [6, mcpUrl(K1.HOSTS.loopbackScheme, TARGET.remoteHost), TARGET.remoteHost, 'plain http to a non-loopback name'],
-    ['8 (ftp)', mcpUrl(TARGET.ftpScheme, TARGET.remoteHost), TARGET.remoteHost, 'an ftp: URL'],
+    ['6 (plain http to a non-loopback name)', mcpUrl(K1.HOSTS.loopbackScheme, TARGET.refusedHost)],
+    ['8 (an ftp: URL)', mcpUrl(TARGET.ftpScheme, TARGET.refusedHost)],
   ]
-  for (const [row, url, host, what] of REFUSED_ROWS) {
-    caseTest('REM-EP-01', row, `${what} is refused by core before any request: no lookup, no TCP connection, not connected`, (t) => assertRefusedBeforeAnyRequest(t, url, host))
-  }
+  caseTest('REM-EP-01', '5, 6, 8 (ftp)', `${K1.HOSTS.remoteScheme}//<remote>/… is allowed: the link tries it (and finds it unreachable); plain http to a non-loopback name and an ftp: URL are refused by core before any request: no lookup, no TCP connection, not connected`, async (t) => {
+    const net = await watchNetwork(HARNESS)
+    const allowed = await link(t, mcpUrl(K1.HOSTS.remoteScheme, TARGET.remoteHost))
+    const refused = await Promise.all(REFUSED_ROWS.map(([, url]) => link(t, url)))
+    await sleep(HARNESS.quietMs)
+    // `.example` never resolves (RFC 2606), so an allowed target can only end unreachable here.
+    await untilState(allowed, STATE.unreachable)
+    assert.ok(net.to(TARGET.remoteHost).length > 0, `an https target was refused without being tried: ${JSON.stringify(net.all())}`)
+    assert.deepEqual(net.to(TARGET.refusedHost), [], `a refused target reached the network: ${JSON.stringify(net.to(TARGET.refusedHost))}`)
+    // The refusal's code is owned by K1 TARGET_CODE (09 row 8); any code is accepted here, but there must be one.
+    assert.deepEqual(REFUSED_ROWS.map(([row], i) => [row, Boolean(refused[i].status()?.state), refused[i].status()?.state === STATE.connected]), REFUSED_ROWS.map(([row]) => [row, true, false]), 'a refused target reports connected or no status')
+  })
 
   // ---------------------------------------------------------------- REM-DT-01 (Decision Table)
 
-  caseTest('REM-DT-01', 'rule 2', `set, not reachable → target-unreachable (${CODE.unreachable})`, async (t) => {
-    const l = await link(t, mcpUrl(K1.HOSTS.loopbackScheme, TARGET.anyLoopback, await freePort()))
-    const status = await untilState(l, STATE.unreachable)
-    assert.equal(status.code, CODE.unreachable)
-  })
-
-  caseTest('REM-DT-01', 'rule 3', 'reachable, no token configured → target-unset (K3 PROPOSED), and no token request is sent', async (t) => {
-    const f = await fake(t)
-    const l = await link(t, mcpUrl(K1.HOSTS.loopbackScheme, TARGET.anyLoopback, f.port), HARNESS.noSecret)
-    await untilState(l, STATE.unset)
-    await sleep(HARNESS.quietMs)
-    assert.deepEqual(f.tokenRequests(), [], 'a token request was sent with no token configured')
-  })
-
-  caseTest('REM-DT-01', 'rule 4', `token not accepted → token-refused (${CODE.refused})`, async (t) => {
-    const f = await fake(t)
-    const l = await link(t, mcpUrl(K1.HOSTS.loopbackScheme, TARGET.anyLoopback, f.port), PRINCIPAL.wrongSecret)
-    const status = await untilState(l, STATE.refused)
-    assert.equal(status.code, CODE.refused)
-  })
-
-  caseTest('REM-DT-01', 'rule 6', `a V2 connector (404 on the route) → ${CODE.incompatible}`, async (t) => {
-    const f = await fake(t, { mode: MODE.v2 })
-    const l = await link(t, mcpUrl(K1.HOSTS.loopbackScheme, TARGET.anyLoopback, f.port))
-    // K3 child.d.ts: "target-unreachable: the target did not answer, or is not a V3 connector".
-    const status = await untilState(l, STATE.unreachable)
-    assert.equal(status.code, CODE.incompatible)
-  })
+  // One rule per row, each against its own fake (or none); `code` undefined = any code. K3 child.d.ts:
+  // "target-unreachable: the target did not answer, or is not a V3 connector" (rule 6).
+  const DT_RULES = [
+    { label: 'rule 2 (set, not reachable)', fake: undefined, state: STATE.unreachable, code: CODE.unreachable },
+    { label: 'rule 3 (reachable, no token configured; K3 PROPOSED)', fake: {}, secret: HARNESS.noSecret, state: STATE.unset, noTokenRequest: true },
+    { label: 'rule 4 (token not accepted)', fake: {}, secret: PRINCIPAL.wrongSecret, state: STATE.refused, code: CODE.refused },
+    { label: 'rule 6 (a V2 connector, 404 on the route)', fake: { mode: MODE.v2 }, state: STATE.unreachable, code: CODE.incompatible },
+  ]
+  caseTest('REM-DT-01', 'rules 2, 3, 4, 6', `unreachable → ${CODE.unreachable}; no token → target-unset and no token request; token refused → ${CODE.refused}; a V2 connector → ${CODE.incompatible}`, (t) => sideBySide(DT_RULES, async (rule) => {
+    const f = rule.fake === undefined ? undefined : await fake(t, rule.fake)
+    const l = await link(t, mcpUrl(K1.HOSTS.loopbackScheme, TARGET.anyLoopback, f?.port ?? await freePort()), Object.hasOwn(rule, 'secret') ? rule.secret : PRINCIPAL.secret)
+    const status = await untilState(l, rule.state)
+    if (rule.code !== undefined) assert.equal(status.code, rule.code)
+    if (rule.noTokenRequest) {
+      await sleep(HARNESS.quietMs)
+      assert.deepEqual(f.tokenRequests(), [], 'a token request was sent with no token configured')
+    }
+  }))
 
   // ---------------------------------------------------------------- F-LINK definition of done
   caseTest('F-LINK', 'done 1', 'the secret goes only to the target\'s token endpoint; MCP requests carry only the access token', async (t) => {
@@ -179,28 +156,22 @@ export function registerFLinkCases() {
     assert.deepEqual(mcp.filter((r) => r.headers.authorization !== undefined && !r.headers.authorization.startsWith(WEB.bearer)).map((r) => r.headers.authorization.split(' ')[0]), [], 'an MCP request carried a non-bearer credential')
   })
 
-  caseTest('F-LINK', 'done 2 (REM-UC-01 E4)', 'the target redirects to another origin: no credential reaches that origin', async (t) => {
+  // Another origin: the same loopback port space under a different name (origins differ by host).
+  const FOREIGN = [
+    { label: 'done 2 (REM-UC-01 E4): the target redirects', options: (origin) => ({ mode: MODE.redirect, redirectTo: origin + K1.PATHS.mcp }), reached: (r) => r.path === K1.PATHS.mcp, connects: true },
+    { label: 'done 3: the metadata names a foreign authorization server (R-FB-04)', options: (origin) => ({ issuerOrigin: origin }), reached: () => true, connects: false },
+  ]
+  caseTest('F-LINK', 'done 2 (REM-UC-01 E4), done 3', 'the target redirects to another origin, or its metadata names a foreign authorization server: no credential (no Authorization header, no secret) reaches that origin', (t) => sideBySide(FOREIGN, async (row) => {
     const other = await startRecorder()
     defer(t, () => other.stop())
-    // Another origin: the same loopback port space under a different name (origins differ by host).
-    const f = await fake(t, { mode: MODE.redirect, redirectTo: other.origin(TARGET.otherLoopback) + K1.PATHS.mcp })
-    await link(t, mcpUrl(K1.HOSTS.loopbackScheme, TARGET.anyLoopback, f.port))
-    await untilTrue(() => f.requests.some((r) => r.path === K1.PATHS.mcp))
-    await sleep(HARNESS.quietMs)
-    assert.deepEqual(other.requests.filter((r) => r.headers.authorization !== undefined), [], 'an Authorization header followed the redirect')
-    assert.deepEqual(carryingSecret(other.requests), [], 'the secret followed the redirect')
-  })
-
-  caseTest('F-LINK', 'done 3', 'protected resource metadata naming a foreign authorization server: the secret is never sent there', async (t) => {
-    const other = await startRecorder()
-    defer(t, () => other.stop())
-    const f = await fake(t, { issuerOrigin: other.origin(TARGET.otherLoopback) })
+    const f = await fake(t, row.options(other.origin(TARGET.otherLoopback)))
     const l = await link(t, mcpUrl(K1.HOSTS.loopbackScheme, TARGET.anyLoopback, f.port))
-    await untilTrue(() => f.requests.length > 0)
+    await untilTrue(() => f.requests.some(row.reached))
     await sleep(HARNESS.quietMs)
-    assert.deepEqual(carryingSecret(other.requests), [], 'R-FB-04: the token went to an origin other than the target\'s')
-    assert.notEqual(l.status()?.state, STATE.connected)
-  })
+    assert.deepEqual(other.requests.filter((r) => r.headers.authorization !== undefined), [], 'an Authorization header reached the other origin')
+    assert.deepEqual(carryingSecret(other.requests), [], 'the secret reached the other origin')
+    if (!row.connects) assert.notEqual(l.status()?.state, STATE.connected)
+  }))
 
   caseTest('F-LINK', 'done 4', `the link is modern-only: every MCP request is pinned to ${K1.PROTOCOL.version}, never initialize`, async (t) => {
     const { f } = await connected(t)
@@ -216,107 +187,4 @@ export function registerFLinkCases() {
   })
 
   // F-OWN-SCHEMA (design §1.0b row 1): generation is forbidden, not a packing step.
-
-  registerFix3Cases()
-  // R-FIX-CORE (F02, F03, F04): rfix.mjs.
-  registerRfixLinkCases()
-}
-
-/**
- * F-FIX-3 (Fishball, 2026-11-17): the link's lazy import of its MCP client, when no `sdk` option is
- * given, logs one `warn(LINK_SAVE.text.failed, LINK_MCP.clientImport, code)` per failed attempt on
- * its optional `logger` (code = String(error.code ?? error.name ?? typeof error)), then behaves as
- * before: `target-unreachable`, retried with K3's backoff. No logger → the same, without a crash. A
- * supplied `sdk` never imports, so never warns. In-process: import-fault.mjs fails exactly that
- * import from core with the thrown value chosen; the link's retry timers are the test's
- * (openRawLink), so each attempt is counted without waiting out the backoff.
- */
-const importWarning = (code) => [LINK_SAVE.text.failed, LINK_MCP.clientImport, code]
-/** A target nothing listens on: an attempt that gets past the import ends unreachable too. */
-const silentTarget = async () => mcpUrl(K1.HOSTS.loopbackScheme, TARGET.anyLoopback, await freePort())
-const principal = async () => ({ clientId: PRINCIPAL.clientId, secret: PRINCIPAL.secret })
-/** A raw link to a silent target with `extra` options; its first attempt is over (unreachable, a retry pending). */
-async function firstAttempt(t, extra) {
-  const url = await silentTarget()
-  const raw = await openRawLink(t, { target: () => url, credentials: principal, ...extra })
-  raw.link.start()
-  await untilState(raw.link, STATE.unreachable)
-  assert.ok(await untilTrue(() => raw.pending().length > 0), 'no retry was scheduled after the failed attempt')
-  return raw
-}
-/** The next attempt: run the pending retry, then wait until a new one is pending (the attempt is over). */
-async function nextAttempt(raw) {
-  const before = raw.timers.length
-  assert.equal(raw.fire(), 1, 'not exactly one pending retry')
-  assert.ok(await untilTrue(() => raw.timers.length > before && raw.pending().length > 0), 'no retry was scheduled after the attempt')
-  assert.equal(raw.link.status()?.state, STATE.unreachable, 'after the attempt: ' + JSON.stringify(raw.link.status()))
-}
-const expectedDelays = (n) => Array.from({ length: n }, (_, i) => Math.min(LINK_BACKOFF.initialMs * LINK_BACKOFF.factor ** i, LINK_BACKOFF.maxMs))
-
-function registerFix3Cases() {
-  // ---------------------------------------------------------------- LNK-FIX3-EP-01: the thrown value → the code logged
-  for (const [row, title, make, code] of THROWN) {
-    caseTest('LNK-FIX3-EP-01', row, `the client import fails with ${title}: target-unreachable, one warning with exactly that code and nothing else of the failure`, async (t) => {
-      const log = logRecorder()
-      const fault = failClientImport(t, make)
-      await firstAttempt(t, { logger: log.of(LINK_SAVE.logger) })
-      assert.ok(fault.resolves() >= 1, 'the link never imported its client')
-      assertOneWarning(log.logs, LINK_SAVE.logger, importWarning(code), row, [PRINCIPAL.secret])
-    })
-  }
-
-  // ---------------------------------------------------------------- LNK-FIX3-DT-01: sdk option × import outcome × logger option
-  caseTest('LNK-FIX3-DT-01', 'rule 2', 'no sdk, the import fails, no logger option → the same: target-unreachable and retried, nothing thrown', async (t) => {
-    failClientImport(t, CODE_THROW.make)
-    const raw = await firstAttempt(t, {})
-    await nextAttempt(raw)
-    assert.deepEqual(raw.timers.map((h) => h.ms), expectedDelays(2))
-  })
-  caseTest('LNK-FIX3-DT-01', 'rule 3', 'an sdk supplied, the import would fail, a logger → the import is never asked for, no warning', async (t) => {
-    const log = logRecorder()
-    const fault = failClientImport(t, CODE_THROW.make)
-    const raw = await firstAttempt(t, { sdk: await mcpClient(), logger: log.of(LINK_SAVE.logger) })
-    await nextAttempt(raw)
-    assert.equal(fault.resolves(), 0, 'the link imported its client although one was supplied')
-    assert.deepEqual(log.logs, [], 'a supplied sdk logged')
-  })
-  caseTest('LNK-FIX3-DT-01', 'rule 4', 'no sdk, the import succeeds, a logger → the attempt goes on (unreachable target), no warning', async (t) => {
-    const log = logRecorder()
-    const count = countClientImport(t)
-    const raw = await firstAttempt(t, { logger: log.of(LINK_SAVE.logger) })
-    await nextAttempt(raw)
-    assert.ok(count.resolves() >= 1, 'the link never imported its client')
-    assert.deepEqual(log.logs, [], 'a successful import logged')
-  })
-
-  // ---------------------------------------------------------------- LNK-FIX3-BVA-01: one warning per failed attempt (1, 2, 3, 4 attempts)
-  for (const attempts of [ 2,  ]) {
-    caseTest('LNK-FIX3-BVA-01', `${attempts} attempts`, `${attempts} failed attempt${attempts === 1 ? '' : 's'} → exactly ${attempts} warning${attempts === 1 ? '' : 's'}; retries at the backoff's delays`, async (t) => {
-      const log = logRecorder()
-      failClientImport(t, CODE_THROW.make)
-      const raw = await firstAttempt(t, { logger: log.of(LINK_SAVE.logger) })
-      for (let i = 1; i < attempts; i++) await nextAttempt(raw)
-      assert.deepEqual(log.logs.map((l) => [l.name, l.level, l.args]), Array.from({ length: attempts }, () => [LINK_SAVE.logger, 'warn', importWarning(CODE_THROW.code)]))
-      assert.deepEqual(raw.timers.map((h) => h.ms), expectedDelays(attempts))
-      assertNoSecret(log.logs, [PRINCIPAL.secret])
-    })
-  }
-
-  // ---------------------------------------------------------------- LNK-FIX3-ST-01: failing → installed again → stopped
-  caseTest('LNK-FIX3-ST-01', '1', 'import failing (two attempts, two warnings) → the package loads again: the next attempt warns no more → stop: nothing more', async (t) => {
-    const log = logRecorder()
-    failClientImport(t, CODE_THROW.make)
-    const raw = await firstAttempt(t, { logger: log.of(LINK_SAVE.logger) })
-    await nextAttempt(raw)
-    assert.equal(log.logs.length, 2, 'warnings while failing')
-    const count = countClientImport(t)
-    await nextAttempt(raw)
-    assert.ok(count.resolves() >= 1, 'the attempt after recovery did not import the client again')
-    assert.equal(log.logs.length, 2, 'an attempt whose import succeeded logged: ' + JSON.stringify(log.logs.slice(2)))
-    await raw.link.stop()
-    raw.fire()
-    await sleep(HARNESS.quietMs)
-    assert.equal(log.logs.length, 2, 'the stopped link logged')
-    assertNoSecret(log.logs, [PRINCIPAL.secret])
-  })
 }

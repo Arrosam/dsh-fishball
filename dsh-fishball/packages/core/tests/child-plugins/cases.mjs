@@ -18,13 +18,16 @@
  * | CP-R1-06 | BVA (empty) | an overlay file with no patch | standalone |
  * | CP-R1-07 | BVA (near miss), 4 rows | dsh-instance, dsh-instance-child-extra, xdsh-instance-child, upper case | standalone |
  * | CP-R1-08 | BVA (no context) | no profileContext (not a dsh-launched profile) | standalone |
- * | CP-R1-09 | EP (exclusive) | both modes | each row composed once; exactly one of the two on |
+ * | CP-R1-09 | EP (exclusive) | both modes (the CP-R1-01 and -02 rows) | each row composed once; exactly one of the two on |
+ *
+ * Every row asserts CP-R1-09's "composed once" as well as its mode, so CP-R1-09 is named on the two
+ * rows whose inputs are its two modes.
  */
 import assert from 'node:assert/strict'
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
-import os from 'node:os'
+import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
+import { TempDirsHelper } from 'fishball-test-helpers/temp-dirs'
 import { composedWith, corePatchRows, findRows, patchOf, resolvedWith } from '../support/core-static.mjs'
 import { ROWS, SCRATCH } from './constants.mjs'
 
@@ -32,23 +35,31 @@ const json = (value) => JSON.stringify(value)
 /** One launch overlay file's text: a patch inserting the given row ids. */
 const overlayYaml = (ids) => SCRATCH.insertHead + ids.map((id) => '    - { id: ' + id + ', name: ' + ROWS.moduleName + ' }\n').join('')
 
-/** A scratch folder removed when the case ends (guarded: only one this helper created). */
-async function scratch(t) {
-  const tmp = await realpath(os.tmpdir())
-  const dir = await mkdtemp(path.join(tmp, SCRATCH.prefix))
-  t.after(async () => {
-    if (path.dirname(dir) !== tmp || !path.basename(dir).startsWith(SCRATCH.prefix)) throw new Error('unexpected temp dir ' + dir)
-    await rm(dir, { recursive: true, force: true })
-  })
+const temp = new TempDirsHelper()
+/** A scratch folder removed when the case ends. */
+function scratch(t) {
+  const dir = temp.make(SCRATCH.prefix)
+  t.after(() => temp.remove(dir))
   return dir
 }
+
+const mode = (on) => Object.freeze({ child: on, recommend: !on })
+const INSTANCE_RUN = mode(true)
+const STANDALONE = mode(false)
+/** [ids, row, title, overlay files (each a list of inserted row ids), expected mode]. */
+const R1 = Object.freeze([
+  ['CP-R1-01 CP-R1-09', 'mode', 'no launch overlay', [], STANDALONE],
+  ['CP-R1-02 CP-R1-09', 'mode', 'one overlay inserting dsh-instance-child', [[ROWS.instanceChild]], INSTANCE_RUN],
+  ['CP-R1-05', 'mode', 'two overlay files, the second inserts the child row', [[ROWS.other], [ROWS.instanceChild]], INSTANCE_RUN],
+  ...ROWS.nearMisses.map((id) => ['CP-R1-07', id, 'an overlay row id next to dsh-instance-child is standalone', [[id]], STANDALONE]),
+])
 
 /**
  * The profile DSH composes for a launch with these overlay files (each a list of inserted row ids;
  * [] is an overlay file inserting nothing), and the two rows' effective state ('on' = the row runs).
  */
 async function launch(t, overlayFiles, { noProfileContext = false } = {}) {
-  const dir = await scratch(t)
+  const dir = scratch(t)
   const overlays = []
   for (const [i, ids] of overlayFiles.entries()) {
     const file = i + '-' + SCRATCH.overlayFile
@@ -67,31 +78,11 @@ async function launch(t, overlayFiles, { noProfileContext = false } = {}) {
 }
 
 export function registerChildPluginCases() {
-  const mode = (on) => ({ child: on, recommend: !on })
-  const INSTANCE_RUN = mode(true)
-  const STANDALONE = mode(false)
-  const r1 = [
-    ['01', 'no launch overlay', [], STANDALONE],
-    ['02', 'one overlay inserting dsh-instance-child', [[ROWS.instanceChild]], INSTANCE_RUN],
-    ['05', 'two overlay files, the second inserts the child row', [[ROWS.other], [ROWS.instanceChild]], INSTANCE_RUN],
-  ]
-  for (const [row, title, overlays, expected] of r1) {
-    caseTest('CP-R1-' + row, 'mode', title, async (t) => {
-      const { on } = await launch(t, overlays)
+  for (const [ids, row, title, overlays, expected] of R1) {
+    caseTest(ids, row, title, async (t) => {
+      const { on, count } = await launch(t, overlays)
+      assert.deepEqual(count, { child: 1, recommend: 1 }, 'composed rows ' + json(count))
       assert.deepEqual(on, expected, title + ': ' + json(on))
     })
   }
-  for (const id of ROWS.nearMisses) {
-    caseTest('CP-R1-07', id, 'an overlay row id next to dsh-instance-child is standalone', async (t) => {
-      const { on } = await launch(t, [[id]])
-      assert.deepEqual(on, STANDALONE, id + ': ' + json(on))
-    })
-  }
-  caseTest('CP-R1-09', 'exclusive', 'each row is composed once and exactly one of them runs, in both modes', async (t) => {
-    for (const overlays of [[], [[ROWS.instanceChild]]]) {
-      const { on, count: n } = await launch(t, overlays)
-      assert.deepEqual(n, { child: 1, recommend: 1 }, 'composed rows ' + json(n))
-      assert.notEqual(on.child, on.recommend, json(on))
-    }
-  })
 }

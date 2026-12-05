@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { assertNoGeneratedSchema } from './absence.mjs'
 import { OWN } from './own-schema-constants.mjs'
 
 /** Every source file under core's runtime code (OWN.sourceDirs; a listed file is taken as it is). */
@@ -20,7 +19,13 @@ const files = () => OWN.sourceDirs.map((rel) => path.join(OWN.core, rel)).filter
  * to dsh-connector with the connector (split 6b7c53bf).
  */
 export function registerOwnSchemaCases() {
-  caseTest('OWN-ARCH', 'absence', 'F-OWN-SCHEMA removes generated schema, generator, export and packed vendor entry', assertNoGeneratedSchema)
+  // Design §1.0b row 1: generation is forbidden, not a packing prerequisite (also K3a-MCP's "own schema" row).
+  caseTest('OWN-ARCH K3a-MCP', 'absence', 'F-OWN-SCHEMA removes generated schema, generator, export and packed vendor entry: core carries no generated connector copy', () => {
+    for (const name of [OWN.vendor, OWN.generator]) assert.equal(fs.existsSync(path.join(OWN.core, name)), false, name)
+    const manifest = JSON.parse(fs.readFileSync(path.join(OWN.core, OWN.manifest), 'utf8'))
+    assert.equal(Object.hasOwn(manifest.exports ?? {}, OWN.schemaExport), false)
+    assert.deepEqual((manifest.files ?? []).filter((s) => OWN.vendorEntry.test(s)), [])
+  })
   caseTest('OWN-ARCH', 'imports', 'core\'s manifest and runtime sources have no DSH-side import and no relative import out of core\'s folder', () => {
     const bad = []
     const manifest = JSON.parse(fs.readFileSync(path.join(OWN.core, OWN.manifest), 'utf8'))

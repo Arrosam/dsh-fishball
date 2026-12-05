@@ -1,5 +1,6 @@
 import { Buffer } from 'node:buffer'
-import { LIMITS } from './config-values.js'
+import { abortRace } from './abort.js'
+import { LIMITS, boundedInteger, plainText, sameRoute } from './config-values.js'
 import { readVerdict } from './plans.js'
 
 const LIMIT = Object.freeze({
@@ -13,7 +14,7 @@ const CODE = Object.freeze({
   input: 'invalid-input', output: 'invalid-output',
 })
 const SDK = Object.freeze({
-  llm: 'llm', text: 'text', reasoning: 'reasoning', off: 'off', user: 'user', abort: 'abort',
+  llm: 'llm', text: 'text', reasoning: 'reasoning', off: 'off', user: 'user',
   start: 'block-start', end: 'block-end', delta: 'text-delta', thought: 'reasoning-delta', usage: 'usage',
   finish: 'finish', stop: 'stop', error: 'error', aborted: 'aborted',
   timeoutName: 'TimeoutError', rateLimitStatus: 429, timeout: 'TIMEOUT', cancelled: 'ABORTED',
@@ -28,13 +29,9 @@ const SYSTEM = [
   'Return only one JSON object with keys verdict and reason. Allowed pairs: wake with important, rule_match or both; ignore with routine; uncertain with insufficient_evidence or ambiguous.',
 ].join(' ')
 const MARKERS = Object.freeze({ '<': '\\u003c', '｜': '\\uff5c' })
-const IDENTIFIER_CONTROLS = /[\p{Cc}\p{Cf}]/u
 const string = value => typeof value === 'string'
 const countBytes = value => Buffer.byteLength(value)
-const nonnegative = value => Number.isSafeInteger(value) && value >= 0
-const identifier = (value, max = LIMIT.idChars) => string(value) && value.length > 0 && value.length <= max &&
-  value.trim() === value && !IDENTIFIER_CONTROLS.test(value)
-const sameRoute = (a, b) => a?.provider === b.provider && a?.model === b.model
+const nonnegative = value => boundedInteger(value)
 const supportsText = value => value.inputModalities === undefined ||
   (Array.isArray(value.inputModalities) && value.inputModalities.includes(SDK.text))
 
@@ -69,21 +66,15 @@ function safeFailure(error, fallback) {
 async function bounded(caller, work) {
   const deadline = new AbortController()
   const timer = setTimeout(() => deadline.abort(), LIMIT.timeoutMs)
-  let signal
-  let abort
+  const signal = caller ? AbortSignal.any([caller, deadline.signal]) : deadline.signal
   try {
-    signal = caller ? AbortSignal.any([caller, deadline.signal]) : deadline.signal
-    const cancelled = () => new ModelError(deadline.signal.aborted ? CODE.timeout : CODE.aborted)
-    if (signal.aborted) throw cancelled()
-    const cancellation = new Promise((_, reject) => {
-      abort = () => reject(cancelled())
-      signal.addEventListener(SDK.abort, abort, { once: true })
-    })
-    const result = await Promise.race([cancellation, work(signal)])
-    if (signal.aborted) throw cancelled()
+    const result = await abortRace(signal, () => work(signal))
+    signal.throwIfAborted()
     return result
+  } catch (error) {
+    // Cancellation is reported as this port's own deadline or abort, never the SDK's reason.
+    throw signal.aborted ? new ModelError(deadline.signal.aborted ? CODE.timeout : CODE.aborted) : error
   } finally {
-    if (abort) signal.removeEventListener(SDK.abort, abort)
     clearTimeout(timer)
   }
 }
@@ -206,7 +197,7 @@ export function createModel({ ctx, config, routeTrust, ownerSelection } = {}) {
     const saved = ownerSelection?.()
     const stock = typeof ownerSelection === 'function'
     const { provider, model } = (stock ? saved?.route : config?.route) ?? {}
-    if (!identifier(provider) || !identifier(model)) fail(CODE.unavailable)
+    if (!plainText(provider, LIMIT.idChars) || !plainText(model, LIMIT.idChars)) fail(CODE.unavailable)
     const route = { provider, model }
     // Consent binds the exact child DSH selection, not its physical endpoint: rc.3
     // does not attest the endpoint (including same-profile edits and redirects).
@@ -232,7 +223,7 @@ export function createModel({ ctx, config, routeTrust, ownerSelection } = {}) {
     catch { fail(CODE.unverified) }
     signal.throwIfAborted()
     const trust = { destination: attestation?.destination, local: attestation?.local }
-    if (!sameRoute(attestation, route) || !identifier(trust.destination, LIMIT.destinationChars)) fail(CODE.unverified)
+    if (!sameRoute(attestation, route) || !plainText(trust.destination, LIMIT.destinationChars)) fail(CODE.unverified)
     authorize(route, trust)
     return { call, route, maxTokens, reasoningEffort, authorize: () => authorize(route, trust) }
   }

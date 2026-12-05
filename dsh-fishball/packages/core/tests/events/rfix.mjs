@@ -16,26 +16,17 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { caseName } from 'fishball-test-helpers/cases'
 import { runCrash } from './crash.mjs'
-import { CORE, FIXTURE, K3, PROCESS_EVENT, TOOL, WAIT } from './constants.mjs'
-import { contributedType as contributed, eventually, makeEvent, newRoot, removeRoot, worldFor } from './world.mjs'
+import { sleep } from 'fishball-test-helpers/wait'
+import { CORE, FIXTURE, K3, TOOL, WAIT } from './constants.mjs'
+import { contributedType as contributed, eventually, makeEvent, newRoot, removeRoot, unhandledDuring, worldFor } from './world.mjs'
 
 const T = { timeout: WAIT.testMs }
 const row = (id, part, title, fn) => test(caseName(id, part, title), T, fn)
 let counter = 9000
 const nextEvent = () => makeEvent(contributed(), ++counter)
 
-/** Every unhandledRejection raised while `act` runs (listener scoped to it). */
-async function unhandledDuring(act) {
-  const seen = []
-  const on = (reason) => { seen.push(String(reason?.message ?? reason)) }
-  process.on(PROCESS_EVENT.unhandledRejection, on)
-  try {
-    await act()
-    // Let a detached tail settle before the listener goes.
-    await new Promise((resolve) => setTimeout(resolve, WAIT.quietMs))
-  } finally { process.off(PROCESS_EVENT.unhandledRejection, on) }
-  return seen
-}
+/** Every unhandledRejection raised while `act` runs, then a quiet wait for a detached tail. */
+const unhandledQuiet = (act) => unhandledDuring(act, () => sleep(WAIT.quietMs))
 
 /** The ledger write that moves a record to `committing` (the seam's view of a write). */
 function movesTo(write, state) {
@@ -97,7 +88,7 @@ export function registerRfixEventCases() {
     const { world, failures } = await fencedWorld(t)
     const ic = await interceptAndCommit(world)
     const event = nextEvent()
-    const unhandled = await unhandledDuring(async () => {
+    const unhandled = await unhandledQuiet(async () => {
       world.link.publish(event)
       await ic.settled
       await world.settle()
@@ -116,7 +107,7 @@ export function registerRfixEventCases() {
     const ic = await interceptAndCommit(world)
     const event = nextEvent()
     const before = world.logs.length
-    const unhandled = await unhandledDuring(async () => {
+    const unhandled = await unhandledQuiet(async () => {
       world.link.publish(event)
       await eventually(() => ic.outcome.commit !== undefined, 'the handler committed')
       fenced = true

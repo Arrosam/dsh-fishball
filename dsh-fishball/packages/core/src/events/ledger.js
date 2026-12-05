@@ -81,6 +81,14 @@ export function createLedger(table, now) {
   let sequence = [...table.entries()].reduce((highest, [, record]) => Math.max(highest, record.sequence), 0)
 
   const records = () => [...table.entries()].map(([, record]) => record)
+  const expiryOf = (record) => record.finishedAt + LEDGER.finishedRetentionMs
+  /**
+   * When `prune` next has work: the earliest expiry of a finished record. Intake prunes at every
+   * event, and a sweep reads the whole table, so a sweep before this time is skipped. -Infinity
+   * (the start, a failed sweep, `sweepSoon`) sweeps at the next call. A move that finishes or acks
+   * a record brings it forward, so an ack after expiry is swept at the next call.
+   */
+  let sweepAt = -Infinity
 
   return Object.freeze({
     get: (key) => table.get(key),
@@ -108,28 +116,47 @@ export function createLedger(table, now) {
      * @returns whether this call won the move.
      */
     async move(key, guard, next) {
-      let won = false
+      let won
       await table.update(key, (current) => {
         if (!guard(current)) return current
-        won = true
         const moved = { ...current, ...next(current) }
-        return FINISHED.includes(moved.state) && moved.finishedAt === undefined ? { ...moved, finishedAt: now() } : moved
+        won = FINISHED.includes(moved.state) && moved.finishedAt === undefined ? { ...moved, finishedAt: now() } : moved
+        return won
       })
-      return won
+      // Only once the write is stored: a sweep in between would not see it and set `sweepAt` past it.
+      if (won?.finishedAt !== undefined) sweepAt = Math.min(sweepAt, expiryOf(won))
+      return won !== undefined
     },
     /**
      * Delete acked records (or, MULTI-1, records of an epoch `live` says is retired) that finished
-     * more than LEDGER.finishedRetentionMs ago. One `delete` per
-     * key: `KvTable.deleteMany` exists on 0.2.2-rc.1 only, `delete` on both SDKs.
+     * more than LEDGER.finishedRetentionMs ago, in one pass over the table, and only once one may
+     * have expired (`sweepAt`). One `delete` per key: `KvTable.deleteMany` exists on 0.2.2-rc.1
+     * only, `delete` on both SDKs.
      * @returns {Promise<number>} how many were deleted.
      */
     async prune(live = () => true) {
-      const cutoff = now() - LEDGER.finishedRetentionMs
-      // A retired epoch's finished record is never acked (its link is gone), and its replay can
-      // never come back through a current link, so it ages out by `finishedAt` alone (review m6).
-      const expired = records().filter((record) => (record.acked || !live(record.event.source)) && record.finishedAt !== undefined && record.finishedAt < cutoff)
-      for (const record of expired) await table.delete(record.key)
+      const at = now()
+      if (at < sweepAt) return 0
+      const cutoff = at - LEDGER.finishedRetentionMs
+      const expired = []
+      let next = Infinity
+      for (const [, record] of table.entries()) {
+        if (record.finishedAt === undefined) continue
+        if (record.finishedAt >= cutoff) next = Math.min(next, expiryOf(record))
+        // A retired epoch's finished record is never acked (its link is gone), and its replay can
+        // never come back through a current link, so it ages out by `finishedAt` alone (review m6).
+        else if (record.acked || !live(record.event.source)) expired.push(record.key)
+      }
+      sweepAt = next
+      try {
+        for (const key of expired) await table.delete(key)
+      } catch (error) {
+        sweepAt = -Infinity
+        throw error
+      }
       return expired.length
     },
+    /** An epoch stopped being live (retired, or its runtime stopped): its expired records may go now, so the next `prune` sweeps. */
+    sweepSoon() { sweepAt = -Infinity },
   })
 }

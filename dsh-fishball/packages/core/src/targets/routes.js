@@ -15,6 +15,7 @@
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
 import { LINK, MCP } from '../../contracts/constants.js'
 import { codeOf } from '../events/diagnostics.js'
+import { jsonResponse as json, RouteRegistrationHelper } from '../http/routes.js'
 import { TARGET_HTTP, TARGET_LOG } from './constants.js'
 
 const ROUTE = SEAM_TARGETS.route
@@ -22,7 +23,6 @@ const FIELD = ROUTE.fields
 const REFUSAL = SEAM_TARGETS.refusal
 const HTTP = SEAM_TARGETS.http
 
-const json = (status, body) => new Response(JSON.stringify(body), { status, headers: TARGET_HTTP.headers })
 const BAD_REQUEST = Object.freeze([MCP.refusal.invalidArguments, LINK.code.insecure, LINK.code.invalid])
 const statusOf = (result) => {
   if (result?.ok === true || result?.outcome !== undefined) return HTTP.ok
@@ -81,17 +81,8 @@ export function registerTargetRoutes(ctx, targets, { callbackFor = () => undefin
     return json(statusOf(result), result)
   })
 
-  const disposers = []
-  const dispose = async () => { await Promise.all(disposers.splice(0).map((withdraw) => withdraw?.())) }
-  try {
-    disposers.push(ctx.connection.fetch.register({ path: ROUTE.list, methods: [ROUTE.read], requestBody: TARGET_HTTP.requestBody, fetch: guarded(async () => json(HTTP.ok, service.list())) }))
-    for (const path of Object.keys(actions)) {
-      disposers.push(ctx.connection.fetch.register({ path, methods: [ROUTE.method], requestBody: TARGET_HTTP.requestBody, fetch: post(path) }))
-    }
-  } catch (error) {
-    // A path another row claimed: withdraw what was registered, so no half-registered set remains.
-    void dispose().catch(() => {})
-    throw error
-  }
-  return dispose
+  return new RouteRegistrationHelper(ctx.connection.fetch).install([
+    { path: ROUTE.list, methods: [ROUTE.read], fetch: guarded(async () => json(HTTP.ok, service.list())) },
+    ...Object.keys(actions).map((path) => ({ path, methods: [ROUTE.method], fetch: post(path) })),
+  ])
 }

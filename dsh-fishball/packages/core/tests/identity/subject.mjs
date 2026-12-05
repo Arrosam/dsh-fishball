@@ -33,30 +33,20 @@
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { importBound } from 'fishball-test-helpers/bind'
 import { FakePairs, startFakeConnector } from 'fishball-test-helpers/fake-connector'
-import { until } from 'fishball-test-helpers/wait'
-import { mcpClient } from '../link/link-driver.mjs'
+import { TempDirsHelper } from 'fishball-test-helpers/temp-dirs'
+import { defer, mcpClient, untilStateOf, untilTrue } from '../link/link-driver.mjs'
 import { TARGETS } from '../support/targets-oracle.mjs'
 import { HARNESS, IDENTITY, RELAYED, SETTING, SUBJECT, mcpUrl } from './constants.mjs'
 import { storageContext } from './storage.mjs'
 
-/** The one target these pairing worlds play (the parent on a fixed epoch; test data in the frozen grammar). */
-const RECORDS_SOURCE = Object.freeze({ targetId: TARGETS.parentId, endpointEpoch: TARGETS.epoch.prefix + TARGETS.epoch.alphabet[0].repeat(TARGETS.epoch.randomChars) })
+export { defer, untilTrue }
 
-const stacks = new WeakMap()
-/** Registers `fn` to run after the test, last registered first (the pairing stops before its fake). */
-export function defer(t, fn) {
-  if (!stacks.has(t)) {
-    const stack = []
-    stacks.set(t, stack)
-    t.after(async () => { while (stack.length > 0) await stack.pop()() })
-  }
-  stacks.get(t).push(fn)
-}
+/** The parent target on one fixed endpoint epoch, the one these pairing worlds and link-save's play (test data in the frozen grammar). */
+export const PARENT_SOURCE = Object.freeze({ targetId: TARGETS.parentId, endpointEpoch: TARGETS.epoch.prefix + TARGETS.epoch.alphabet[0].repeat(TARGETS.epoch.randomChars) })
+const temps = new TempDirsHelper()
 
 /** F-PAIR's entry bound to the current DSH, with the exports the cases use required. */
 export async function identityModule() {
@@ -111,13 +101,8 @@ const treeText = (dir) => (fs.existsSync(dir)
  */
 export async function pairingWorld(t, { entries, refs, settings = {}, store = new FakePairs(), now, extraTokenFields, start = true }) {
   const mod = await identityModule()
-  const tmp = fs.realpathSync(os.tmpdir())
-  const root = await mkdtemp(path.join(tmp, HARNESS.tempPrefix))
-  defer(t, async () => {
-    // Guard the one recursive delete: only the directory this helper created under the OS temp dir.
-    assert.ok(path.dirname(root) === tmp && path.basename(root).startsWith(HARNESS.tempPrefix), 'refusing to remove ' + root)
-    await rm(root, { recursive: true, force: true })
-  })
+  const root = temps.make(HARNESS.tempPrefix)
+  defer(t, () => temps.remove(root))
   const f = await startFakeConnector({ store, entries, now, extraTokenFields })
   defer(t, () => f.stop())
   const credentialValues = new Map(Object.entries(refs))
@@ -132,7 +117,7 @@ export async function pairingWorld(t, { entries, refs, settings = {}, store = ne
     const { ctx, helpers } = await storageContext(root)
     const opened = await mod[SUBJECT.openRecords](ctx, helpers)
     // MULTI-1 seam (relayed 2026-11-18): records are scoped to one target and endpoint epoch.
-    const records = mod[SUBJECT.createRecords](opened.table, RECORDS_SOURCE)
+    const records = mod[SUBJECT.createRecords](opened.table, PARENT_SOURCE)
     const pairing = mod[SUBJECT.factory]({
       records,
       name: () => s.get(IDENTITY.nameKey),
@@ -190,23 +175,12 @@ export async function pairingWorld(t, { entries, refs, settings = {}, store = ne
       for (const ref of Object.keys(refs)) { const r = await world.record(ref); if (r !== undefined) found.push(r) }
       return found
     },
-    /** Stores a value under a reference in the credential store (the user's action). */
-    setCredential: (ref, value) => { credentialValues.set(ref, value) },
     /** Everything core stored, raw (the records' storage files). */
     storedText: () => treeText(root),
     /** Waits until the pairing reports AUTH-ST-03 state `key`. */
-    async untilView(key, timeoutMs = HARNESS.settleMs) {
-      const want = world.state(key)
-      await until(() => world.view()?.state === want, timeoutMs, HARNESS.pollMs)
-      assert.equal(world.view()?.state, want, `pairing state after ${timeoutMs} ms: ${JSON.stringify(world.view())} (status ${JSON.stringify(world.status())})`)
-      return world.view()
-    },
+    untilView: (key, timeoutMs) => untilStateOf(world.view, world.state(key), { label: 'pairing state', context: () => ` (status ${JSON.stringify(world.status())})`, timeoutMs }),
     /** Waits until core's link reports target state `state`. */
-    async untilStatus(state, timeoutMs = HARNESS.settleMs) {
-      await until(() => world.status()?.state === state, timeoutMs, HARNESS.pollMs)
-      assert.equal(world.status()?.state, state, `target status after ${timeoutMs} ms: ${JSON.stringify(world.status())} (pairing ${JSON.stringify(world.view())})`)
-      return world.status()
-    },
+    untilStatus: (state, timeoutMs) => untilStateOf(world.status, state, { label: 'target status', context: () => ` (pairing ${JSON.stringify(world.view())})`, timeoutMs }),
   }
   if (start) await openAll()
   return world
@@ -221,6 +195,3 @@ export async function checkId(value, previous) {
   const { ok, code } = (await identityModule())[SUBJECT.acceptId](value, previous)
   return ok ? { ok } : { ok, code }
 }
-
-/** Waits until `predicate()` holds (harness wait only). */
-export const untilTrue = (predicate, timeoutMs = HARNESS.settleMs) => until(predicate, timeoutMs, HARNESS.pollMs)

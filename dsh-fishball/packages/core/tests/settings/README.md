@@ -25,10 +25,14 @@ Entry file: [settings.test.mjs](<../settings.test.mjs>), registered once on the 
   the scalar `target.url` field, the one `DSH_AGENT_TOKEN` token field, the single Connect block over
   `/api/fishball/connect`, `registerSettingsRoutes` / `registerConnectCancelRoute` / `effectiveTarget`,
   the instance line, the UIPF-CORE Connect section), and the two `e2e` todo placeholders.
-- **Regression (E-FIX-3):** EFIX3-SET-MUT-01 loads `client.settings.js` at c4845000 (`git show`, into the
-  run's temp folder) in the same world and shows it fails the catalog oracle; the current chunk passes
-  EFIX3-SET-UC-01 / BVA-01 / DT-01. (`--against=c4845000` cannot load today's tests: that tree predates
-  `SEAM_TARGETS`, so the base-commit chunk is the mutating check instead.)
+- **R3 slimming (2026-12-05):** model-picker.mjs is merged into [model-catalog.mjs](<model-catalog.mjs>):
+  SET-MODEL-PICKER-DT-01's two values (supported default; first effort when there is no default) and ST-02's
+  (one effort, `efforts: []`, a cleared effort stays cleared, the DSH default unsets) are steps of
+  EFIX3-SET-UC-01 (named with both IDs); ST-01 (a stored selection) is its own row. CONNECT-DT-01 runs every
+  rule in en and only "another code of the same state" (the rule that reads the alert's text) in zh.
+  The helpers `show` / `change` live in page.mjs, the stored value `STORED` in constants.mjs.
+- **Retired earlier:** EFIX3-SET-MUT-01 / EFIX3-SET-RULE-01 had no registered row any more; their dead
+  base-chunk loader and constants are removed.
 
 The rest of this file is the old suite's README, kept as the requirement record.
 

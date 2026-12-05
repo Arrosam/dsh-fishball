@@ -8,6 +8,8 @@
  */
 export const CORE = Object.freeze({
   name: 'fishball-core', shared: 'fishball-shared',
+  /** Q-G1, R-FB-14: core is the backend and never reaches fishball-ui, by name or by a path into its folder. */
+  ui: Object.freeze({ name: 'fishball-ui', folder: 'ui' }),
   /**
    * Package names of the DSH side core never names (R-ARCH-10, R-BND-01; requirements 1.40): the
    * connector, the instance and the DSH side's library. Re-baselined (F-WIRE): "V2 was never deployed,

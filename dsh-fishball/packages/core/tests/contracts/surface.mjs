@@ -7,13 +7,11 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
-import { dshPackageDir, importDsh } from 'fishball-test-helpers/dsh'
+import { caseTest } from 'fishball-test-helpers/cases'
+import { importDsh } from 'fishball-test-helpers/dsh'
 import { contracts, elementType, needDeclarations } from './contracts.mjs'
-import { folderFiles, model, specifiers } from './declarations.mjs'
+import { folderFiles, specifiers } from './declarations.mjs'
 import { CREDENTIALS, DSH_SIDE, FILE, HOSTED, TYPES, UI, UI_SEAM_SPECIFIER } from './k3a-constants.mjs'
-
-export const importFile = (file) => import(pathToFileURL(file).href)
 
 export const core = () => contracts(FILE.coreContracts)
 export const coreConstants = () => import('fishball-core/contracts')
@@ -44,13 +42,6 @@ export function dshSideReferences() {
 
 /** The current DSH's credentials library. */
 export const credentials = () => importDsh(CREDENTIALS.pkg)
-/** The current DSH's credentials declarations, read with the K3 reader. */
-export function credentialTypes() {
-  const typesDir = path.join(dshPackageDir(CREDENTIALS.pkg), CREDENTIALS.types)
-  const texts = new Map(fs.readdirSync(typesDir).filter((f) => f.endsWith('.d.ts')).map((f) => [f, fs.readFileSync(path.join(typesDir, f), 'utf8')]))
-  return { texts, m: model(texts) }
-}
-
 /** Core's declarative guard rows: bare `{id, disabled: true}` rows of cordis.patch.yml. */
 export function guardedRows() {
   return [...fs.readFileSync(FILE.corePatch, 'utf8').matchAll(HOSTED.guardRow)].map((m) => m[1])
@@ -124,3 +115,13 @@ export function unfrozen(value, at) {
 
 /** A URL's path (the metadata documents carry absolute URLs). */
 export const pathOf = (url) => new URL(url).pathname
+
+export const pick = (object, keys) => Object.fromEntries(keys.map((k) => [k, object[k]]))
+export const sorted = (values) => [...values].sort()
+export const sameSet = (actual, expected, what) => assert.deepEqual(sorted(actual), sorted(expected), what)
+/** Both sides at once: core's constants module (`c`) and the connector's published values (`pub`). */
+export const both = async () => ({ c: await coreConstants(), pub: await connector() })
+/** A case over the current DSH's credentials library. */
+export function sdkCase(id, row, title, fn) {
+  caseTest(id, row, title, async (t) => fn(await credentials(), t))
+}

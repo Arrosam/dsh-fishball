@@ -19,20 +19,15 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import test from 'node:test'
 import { caseName } from 'fishball-test-helpers/cases'
-import { CORE, EVENT_TYPE, FIXTURE, SOURCE, WAIT, keyOf } from './constants.mjs'
+import { EVENT_TYPE, SOURCE, WAIT } from './constants.mjs'
 import { holdPending, kill, pendingIn } from './crash.mjs'
-import { makeEvent, newRoot, openWorld, removeRoot } from './world.mjs'
-import { TARGETS } from '../support/targets-oracle.mjs'
+import { ledgerRecord, makeEvent, newRoot, openWorld, removeRoot } from './world.mjs'
 import { until } from 'fishball-test-helpers/wait'
 
 const PHASE = Object.freeze({ cut: 'cut', recover: 'recover' })
 const EVENT_NUMBER = Object.freeze({ a: 41, b: 42 })
 const json = (v) => JSON.stringify(v)
 
-/** The ledger record of `event` from `source` (TARGETS.key tuple), or undefined. */
-function ledgerRecord(world, source, event) {
-  return world.ctx.storageDomain.get(CORE.ledger.domain)?.table(CORE.ledger.table)?.get(keyOf(TARGETS.key.kind.event, source, event.eventId))
-}
 
 async function child(root, phase) {
   const a = makeEvent(EVENT_TYPE.message, EVENT_NUMBER.a)

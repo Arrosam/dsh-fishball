@@ -72,18 +72,21 @@ async function assertQuiet(f, turns = 0, admissions = []) {
   return snapshot
 }
 
-async function assertAdmittedOnce(f, notice, { turns, id, insertions } = {}) {
+/** `notice` is admitted exactly once; `alongside` are every other notice admission the world holds (none by default). */
+async function assertAdmittedOnce(f, notice, { turns, id, insertions, alongside = [] } = {}) {
   await f.idle()
   assert.equal(await f.delivery(notice), TEST.admitted.delivery)
   assert.deepEqual(await f.notify(notice), TEST.admitted)
   const snapshot = await f.snapshot()
-  const [message] = snapshot.admissions
+  const own = (entries) => entries.filter((entry) => entry.text === notice.text)
+  const [message] = own(snapshot.admissions)
   assert.ok(message?.id, 'mail admission did not persist its message identity')
   if (id !== undefined) assert.equal(message.id, id, 'recovery changed the original identity')
-  assert.deepEqual(snapshot.admissions, [{ id: message.id, text: notice.text, pluginId: F.pluginId }])
+  assert.deepEqual(own(snapshot.admissions), [{ id: message.id, text: notice.text, pluginId: F.pluginId }])
+  assert.deepEqual(snapshot.admissions.filter((entry) => entry.text !== notice.text), alongside, 'unexpected other notice admissions')
   assert.deepEqual(snapshot.pending, [], 'a duplicate copy is still queued')
-  assert.ok(snapshot.insertions.every((entry) => entry.id === message.id), 'another ID was inserted for the same notice')
-  if (insertions !== undefined) assert.equal(snapshot.insertions.length, insertions, 'duplicate durable queue insertion')
+  assert.ok(own(snapshot.insertions).every((entry) => entry.id === message.id), 'another ID was inserted for the same notice')
+  if (insertions !== undefined) assert.equal(own(snapshot.insertions).length, insertions, 'duplicate durable queue insertion')
   if (turns !== undefined) assert.equal(snapshot.turns, turns, 'retry started another turn')
   return message.id
 }
@@ -231,38 +234,47 @@ test('MAIL-ST: refresh after native pre-step revokes mail before durable admissi
   assert.equal((await f.snapshot()).requests, 1)
 })
 
-for (const [cut, terminal] of [
-  [F.cut.journalOnly, null], [F.cut.parked, null], [F.cut.admitted, TEST.admitted],
-  [F.cut.dismissed, TEST.dismissed], [F.cut.unknown, TEST.unresolved],
-]) {
-  test('MAIL-CRASH: ' + cut + ' is reconciled without replay on restart', options, async (t) => {
-    const f = await fixture(t)
-    const notice = mail('crash-cut')
-    const id = randomUUID()
-    const existing = cut === F.cut.admitted ? [{ id, text: notice.text, pluginId: F.pluginId }] : []
-    // DSH requires a protected system head before appending a historical user/message.
-    const previousTurns = cut === F.cut.admitted ? 1 : 0
-    if (previousTurns) await f.userTurn()
-    await f.session('seedMailCrash', { notice, id, cut })
-    await f.reboot(true)
-    await f.policy(F.modes.allow)
-    assert.equal(await f.delivery(notice), (terminal ?? TEST.held).delivery)
-    await assertQuiet(f, previousTurns, existing)
-    // No old mail should hitch a ride on an unrelated turn, even after policy registration.
-    await f.userTurn()
-    const beforeRetry = await assertQuiet(f, previousTurns + 1, existing)
+// Every crash cut in one home and one SIGKILL: each notice has its own key and text, so each is reconciled on its own.
+// Seed order matters: "dismissed" clears the whole driver inbox, and "parked" must be last (right before the kill) so
+// no turn can start on its queued copy.
+const CRASH_CUTS = [
+  [F.cut.unknown, TEST.unresolved], [F.cut.journalOnly, null], [F.cut.admitted, TEST.admitted],
+  [F.cut.dismissed, TEST.dismissed], [F.cut.parked, null],
+]
+test('MAIL-CRASH: journal only, parked, after admission, dismissed and unresolved are each reconciled without replay on one restart', options, async (t) => {
+  const f = await fixture(t)
+  const cuts = CRASH_CUTS.map(([cut, terminal]) => ({ cut, terminal, notice: mail('crash-' + cut.replace(/\W/g, '-')), id: randomUUID() }))
+  const viewOf = ({ id, notice }) => ({ id, text: notice.text, pluginId: F.pluginId })
+  // DSH requires a protected system head before appending a historical user/message.
+  await f.userTurn()
+  for (const { notice, id, cut } of cuts) await f.session('seedMailCrash', { notice, id, cut })
+  await f.reboot(true)
+  await f.policy(F.modes.allow)
+  const admitted = cuts.filter(({ cut }) => cut === F.cut.admitted).map(viewOf)
+  for (const { cut, terminal, notice } of cuts) assert.equal(await f.delivery(notice), (terminal ?? TEST.held).delivery, cut)
+  await assertQuiet(f, 1, admitted)
+  // No old mail should hitch a ride on an unrelated turn, even after policy registration.
+  await f.userTurn()
+  const beforeRetry = await assertQuiet(f, 2, admitted)
+  const insertionsOf = ({ notice }) => beforeRetry.insertions.filter(({ text }) => text === notice.text).length + 1
 
-    if (terminal !== null) {
-      for (let attempt = 0; attempt < 2; attempt++) assert.deepEqual(await f.notify(notice), terminal)
-      assert.deepEqual((await assertQuiet(f, previousTurns + 1, existing)).insertions, beforeRetry.insertions)
-    } else {
-      assert.deepEqual(await f.notify(notice), TEST.queued)
-      await assertAdmittedOnce(f, notice, { id, turns: 2, insertions: beforeRetry.insertions.length + 1 })
-      await f.reboot()
-      await assertAdmittedOnce(f, notice, { id, turns: 2, insertions: beforeRetry.insertions.length + 1 })
-    }
-  })
-}
+  for (const { cut, terminal, notice } of cuts.filter(({ terminal }) => terminal !== null)) {
+    for (let attempt = 0; attempt < 2; attempt++) assert.deepEqual(await f.notify(notice), terminal, cut)
+  }
+  assert.deepEqual((await assertQuiet(f, 2, admitted)).insertions, beforeRetry.insertions)
+
+  const retried = cuts.filter(({ terminal }) => terminal === null)
+  for (const [i, c] of retried.entries()) {
+    assert.deepEqual(await f.notify(c.notice), TEST.queued, c.cut)
+    // Each retry is its own wake: one more turn after the two user turns.
+    await assertAdmittedOnce(f, c.notice, { id: c.id, turns: 2 + i + 1, insertions: insertionsOf(c), alongside: [...admitted] })
+    admitted.push(viewOf(c))
+  }
+  await f.reboot()
+  for (const c of retried) {
+    await assertAdmittedOnce(f, c.notice, { id: c.id, turns: 2 + retried.length, insertions: insertionsOf(c), alongside: admitted.filter(({ id }) => id !== c.id) })
+  }
+})
 
 test('MAIL-REG: mail policy never gates legacy notifications or changes legacy receipt shape', options, async (t) => {
   const f = await fixture(t)

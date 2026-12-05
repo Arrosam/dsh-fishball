@@ -81,7 +81,7 @@ test/v3/fishball-core/settings	UIPF-ENTRY-EP-01	packages/integration-core-ui/tes
 test/v3/fishball-core/settings	UIPF-ENTRY-ST-01	packages/integration-core-ui/tests/entries.test.mjs
 test/v3/fishball-core/status	PLAT-DT-02	packages/integration-core-ui/tests/system.test.mjs (integration row)
 test/v3/fishball-core/status	UC-STATUS-01	retired: the integration part needed the hosted child (dsh-fishball-instance, 6b7c53bf), as port-core-settings mapped it
-test/v3/fishball-core/wire	SESSIONS-WATCH	packages/integration-core-ui/tests/system.test.mjs (SYS S1–S4, 5 rows)
+test/v3/fishball-core/wire	SESSIONS-WATCH	packages/integration-core-ui/tests/sessions-watch.test.mjs (SYS S1–S4, 5 rows)
 test/v3/fishball-core/wire	WIRE-SYS	packages/integration-core-ui/tests/system.test.mjs (ui+core, board stand-in+ui+core, SHELVE broken; guards row = bug: CORE-WIRE-B1)
 test/v3/fishball-ui/connections	CONN-SYS-DT-01	packages/integration-page-stream/tests/stream.test.mjs
 test/v3/fishball-ui/connections	CONN-SYS-EP-01	packages/integration-page-stream/tests/stream.test.mjs
@@ -109,23 +109,23 @@ test/v3/fishball-ui/guards	PLAT-DT-04	packages/integration-core-ui/tests/guards.
 test/v3/fishball-ui/guards	PLAT-UC-04	packages/integration-core-ui/tests/guards.test.mjs (4 todo and the withdrawn skip retired: F-WIRE/E2E-CORE/REL-PACK todos, instance launch code moved out 6b7c53bf)
 test/v3/fishball-ui/guards	UIM-DT-01	packages/integration-core-ui/tests/guards.test.mjs (rows 9, 10b, 14, all rows; todo 9 manual token and 10b real dsh-instance retired)
 test/v3/fishball-ui/model-dialog	MODEL-ST-03	packages/integration-core-ui/tests/system.test.mjs
-test/v3/fishball-ui/model-dialog	MODEL-SYS-01	packages/integration-core-ui/tests/system.test.mjs
+test/v3/fishball-ui/model-dialog	MODEL-SYS-01	packages/integration-core-ui/tests/system.test.mjs (folded into UI-UC-01 main 2: the picker is a UI guard row)
 test/v3/fishball-ui/model-dialog	STRIP-DT-02	packages/integration-core-ui/tests/system.test.mjs
 test/v3/fishball-ui/model-dialog	STRIP-SYS-01	packages/integration-core-ui/tests/system.test.mjs
-test/v3/fishball-ui/package	EFIX3-UI-DT-01	packages/integration-core-ui/tests/patch.test.mjs
-test/v3/fishball-ui/package	EFIX3-UI-EP-01	packages/integration-core-ui/tests/patch.test.mjs
-test/v3/fishball-ui/package	EFIX3-UI-EP-02	packages/integration-core-ui/tests/patch.test.mjs
+test/v3/fishball-ui/package	EFIX3-UI-DT-01	packages/integration-core-ui/tests/notice.test.mjs (rules 1–3: rows of the one input table)
+test/v3/fishball-ui/package	EFIX3-UI-EP-01	packages/integration-core-ui/tests/notice.test.mjs (6 overlay rows of the one input table)
+test/v3/fishball-ui/package	EFIX3-UI-EP-02	packages/integration-core-ui/tests/notice.test.mjs (a row of the one input table)
 test/v3/fishball-ui/package	EFIX3-UI-GUARD-01	packages/integration-core-ui/tests/patch.test.mjs
-test/v3/fishball-ui/package	EFIX3-UI-OWNER-01	packages/integration-core-ui/tests/patch.test.mjs
-test/v3/fishball-ui/package	EFIX3-UI-SHAPE-01	packages/integration-core-ui/tests/patch.test.mjs
+test/v3/fishball-ui/package	EFIX3-UI-OWNER-01	packages/integration-core-ui/tests/notice.test.mjs
+test/v3/fishball-ui/package	EFIX3-UI-SHAPE-01	packages/integration-core-ui/tests/notice.test.mjs
 test/v3/fishball-ui/package	EFIX3-UI-SYS-01	packages/integration-core-ui/tests/system.test.mjs (standalone; hosted todo retired)
-test/v3/fishball-ui/package	NOCORE-ARCH	packages/integration-core-ui/tests/patch.test.mjs
+test/v3/fishball-ui/package	NOCORE-ARCH	packages/integration-core-ui/tests/patch.test.mjs (folded into UI-DT-01 composed)
 test/v3/fishball-ui/package	NOCORE-GUARDS	packages/integration-core-ui/tests/patch.test.mjs
-test/v3/fishball-ui/package	NOCORE-NOTICE	packages/integration-core-ui/tests/patch.test.mjs
-test/v3/fishball-ui/package	UI-BVA-01	packages/integration-core-ui/tests/patch.test.mjs (inserted)
+test/v3/fishball-ui/package	NOCORE-NOTICE	packages/integration-core-ui/tests/notice.test.mjs (hosted / standalone: rows of the one input table)
+test/v3/fishball-ui/package	UI-BVA-01	packages/integration-core-ui/tests/patch.test.mjs (inserted: folded into UI-UC-08 main)
 test/v3/fishball-ui/package	UI-DT-01	packages/integration-core-ui/tests/patch.test.mjs
 test/v3/fishball-ui/package	UI-EP-02	packages/integration-core-ui/tests/patch.test.mjs (reverse)
-test/v3/fishball-ui/package	UI-EP-03	packages/integration-core-ui/tests/patch.test.mjs
+test/v3/fishball-ui/package	UI-EP-03	packages/integration-core-ui/tests/patch.test.mjs (startedBundles × HMR table)
 test/v3/fishball-ui/package	UI-UC-01	packages/integration-core-ui/tests/system.test.mjs (main 1–5, E1, A1, A2; hosted todo retired)
 test/v3/fishball-ui/package	UI-UC-06	packages/integration-core-ui/tests/patch.test.mjs (rows ×5)
 test/v3/fishball-ui/package	UI-UC-07	packages/integration-core-ui/tests/patch.test.mjs (E1 drift ×3)

@@ -34,3 +34,11 @@ unchanged from `test/v3/fishball-core/status/`).
   nothing", F-STATUS-BVA-01): retired, successors named in the mapping.
 - The old `todo` rows: the strip control's press (fishball-ui / E2E), the status read through
   `fishballStatus` in a real DSH (integration, F-WIRE), core in a hosted child (the instance repository).
+
+## R3 slimming (2026-12-05)
+
+Merged rows keep every ID in their names: PLAT-DT-02 rules 3 and 4 (board skipped / its row failed: ok,
+never reported) are the states F-STATUS-ST-02 walks through; F-STATUS-ST-01 'failed' is F-STATUS-DT-01
+'rule 5 unset failed' (same input and answer); F-STATUS-DT-01 'rule 5 unset' is F-STATUS-EP-01 'usable https'.
+Dead helpers left by SHELVE-BOARD (the loading / initializing entries, an empty table loop, unused
+host words and the unused log capture) are removed.

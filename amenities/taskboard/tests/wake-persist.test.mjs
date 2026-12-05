@@ -70,6 +70,32 @@ test('TBWP-BVA-01 / DT-01: a stop 29 999 ms after the last wake defers it to a t
   wakesSoFar(fixture, 4, 'the next idle stop wakes')
 })
 
+// PW R2 (the owner, 2026-12-05, revised by the lead the same day): at a restart's manager setup the last stored turn end,
+// when it completed or the host cut it, is the stop (here the new key 'cut'); the gap since the last accepted wake still
+// holds across the restart, and a stop already used by a wake (here 's1') does not wake again.
+test('TBWP-BVA-02: R2 a: a restart whose setup stop falls 29 999 ms after the last wake wakes nothing at once; the timer wakes at 30 000 ms with a new key', async (t) => {
+  const { fixture } = await firedTask(t)
+  fixture.restart()
+  fixture.advance(WAKE_GAP_MS - 1)
+  await fixture.evaluate('cut')
+  wakesSoFar(fixture, 1, 'no wake 1 ms inside the gap')
+  fixture.advance(1)
+  t.mock.timers.tick(1)
+  await settle()
+  const woken = wakesSoFar(fixture, 2, 'the setup stop wakes at the gap')
+  assert.ok(woken.text.includes(UNATTENDED), 'the unattended in_progress text: ' + woken.text)
+})
+
+test('TBWP-ST-03: R2 c: after a restart the setup reads the stop that already woke Fishball: no wake at once, at the gap or later', async (t) => {
+  const { fixture } = await firedTask(t)
+  fixture.restart()
+  fixture.advance(WAKE_GAP_MS)
+  await fixture.evaluate('s1')
+  t.mock.timers.tick(WAKE_GAP_MS)
+  await settle()
+  wakesSoFar(fixture, 1, 'a used stop wakes no more')
+})
+
 test('TBWP-ST-01: R5 a: the condition resolved (the task left in_progress) ends the repeats; a later stop wakes nothing', async (t) => {
   const { fixture } = await firedTask(t)
   fixture.advance(WAKE_GAP_MS)

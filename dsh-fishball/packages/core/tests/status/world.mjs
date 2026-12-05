@@ -1,11 +1,10 @@
 /**
  * One world per case: a real Cordis `Context` of the current DSH (its event bus, service
  * registry and logger), with DSH's host services provided as the fakes in fakes.mjs, and core's
- * status created over the fake ports (subject.mjs). Every warning the status logs is captured
- * through the SDK's own logger exporter. `t.after` closes the status and disposes the context.
+ * status created over the fake ports (subject.mjs). `t.after` closes the status and disposes the context.
  */
 import { importDsh } from 'fishball-test-helpers/dsh'
-import { until } from 'fishball-test-helpers/wait'
+import { settle as settleRounds, until } from 'fishball-test-helpers/wait'
 import { HOST, TARGETS_SNAPSHOT, WAIT } from './constants.mjs'
 import { FakeAppReady, FakeLoader, FakePluginManager, FakeTargets } from './fakes.mjs'
 import { makeStatus, openStatus, statusModule } from './subject.mjs'
@@ -35,8 +34,6 @@ export const ABSENT = Symbol('absent')
 export async function worldFor(t, o = {}) {
   const { Context } = await cordis()
   const ctx = new Context()
-  const logs = []
-  ctx.logger.exporter({ levels: { default: HOST.allLevels }, export: (m) => logs.push({ name: m.name, type: m.type, text: m.args.map(String).join(' ') }) })
 
   const appReady = new FakeAppReady(o.ready ?? false)
   const pluginManager = o.bundles === ABSENT ? undefined : new FakePluginManager(o.bundles ?? [])
@@ -69,7 +66,7 @@ export async function worldFor(t, o = {}) {
   t.after(() => { close(); ctx.fiber.dispose() })
 
   return {
-    ctx, status, ports, targets, appReady, pluginManager, loader, logs, emitted, fiber,
+    ctx, status, ports, targets, appReady, pluginManager, loader, emitted, fiber,
     close,
     /** Another status over the same ports models a recompose after the stored brand changes. */
     async recompose() {
@@ -89,6 +86,4 @@ export async function worldFor(t, o = {}) {
 }
 
 /** Lets pending promise jobs and timers of the status run (a bounded number of macrotask turns). */
-export async function settle() {
-  for (let i = 0; i < WAIT.settleTicks; i++) await new Promise((resolve) => setImmediate(resolve))
-}
+export const settle = () => settleRounds(WAIT.settleTicks)

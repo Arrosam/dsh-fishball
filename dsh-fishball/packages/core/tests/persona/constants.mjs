@@ -60,7 +60,7 @@ export const DSH_MARKDOWN = Object.freeze({
   compatMode: 'CSS1Compat',
   indexModule: 'dsh-renderer.mjs',
   vendorModule: 'vendor.mjs',
-  /** The extracted module is written under the run's temp directory (removed with it). */
+  /** The extracted modules are written to a temp folder removed once they are imported. */
   tempPrefix: 'fbtest-dsh-markdown-',
 })
 

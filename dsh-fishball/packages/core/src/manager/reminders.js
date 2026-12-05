@@ -38,7 +38,7 @@
  */
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, open, rename, writeFile } from 'node:fs/promises'
 import { freezeMessage } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { createHandover } from '../events/handover.js'
@@ -209,6 +209,9 @@ const TEXT = Object.freeze({
   date: 'Four-digit ISO calendar date, for example 2026-11-06.',
 })
 
+/** The zone of every zoned selector, and the local time of daily, weekly and a local `at`. */
+const TIME_ZONE = Object.freeze({ time_zone: Object.freeze({ ...STRING, required: true, description: TEXT.zone }) })
+const LOCAL_TIME = Object.freeze({ time: Object.freeze({ ...STRING, required: true, description: TEXT.time }), ...TIME_ZONE })
 /**
  * The schedule tool's selector parameters, shared by create and update. DSH's generated catalog
  * states the same order and wording; one definition here keeps two tools from drifting apart.
@@ -219,18 +222,14 @@ const SELECTOR_PARAMETERS = Object.freeze({
     type: 'object',
     additionalProperties: false,
     description: TEXT.daily,
-    properties: Object.freeze({
-      time: Object.freeze({ ...STRING, required: true, description: TEXT.time }),
-      time_zone: Object.freeze({ ...STRING, required: true, description: TEXT.zone }),
-    }),
+    properties: LOCAL_TIME,
   }),
   weekly: Object.freeze({
     type: 'object',
     additionalProperties: false,
     description: TEXT.weekly,
     properties: Object.freeze({
-      time: Object.freeze({ ...STRING, required: true, description: TEXT.time }),
-      time_zone: Object.freeze({ ...STRING, required: true, description: TEXT.zone }),
+      ...LOCAL_TIME,
       weekdays: Object.freeze({ type: 'array', required: true, description: TEXT.weekdays, items: Object.freeze({ type: 'integer' }) }),
     }),
   }),
@@ -240,7 +239,7 @@ const SELECTOR_PARAMETERS = Object.freeze({
     description: TEXT.cron,
     properties: Object.freeze({
       expression: Object.freeze({ ...STRING, required: true, description: TEXT.cronExpression }),
-      time_zone: Object.freeze({ ...STRING, required: true, description: TEXT.zone }),
+      ...TIME_ZONE,
     }),
   }),
   at: Object.freeze({
@@ -252,8 +251,7 @@ const SELECTOR_PARAMETERS = Object.freeze({
         additionalProperties: false,
         properties: Object.freeze({
           date: Object.freeze({ ...STRING, required: true, description: TEXT.date }),
-          time: Object.freeze({ ...STRING, required: true, description: TEXT.time }),
-          time_zone: Object.freeze({ ...STRING, required: true, description: TEXT.zone }),
+          ...LOCAL_TIME,
         }),
       }),
     ]),
@@ -371,6 +369,27 @@ function renderFraming(record, occurrenceAt) {
 }
 
 /**
+ * The file's bytes when it holds at most `maxBytes`, else undefined. It reads no more than
+ * `maxBytes + 1` bytes, so a damaged, oversized (or endless) store cannot exhaust memory before it
+ * is reported; a size check before reading would not bound a file that grows meanwhile.
+ */
+async function readBounded(file, maxBytes) {
+  const handle = await open(file)
+  try {
+    const buffer = Buffer.alloc(maxBytes + 1)
+    let length = 0
+    while (length < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, length, buffer.length - length, null)
+      if (bytesRead === 0) break
+      length += bytesRead
+    }
+    return length > maxBytes ? undefined : buffer.subarray(0, length)
+  } finally {
+    await handle.close()
+  }
+}
+
+/**
  * Create the reminder store and its delivery over a row's Cordis context.
  *
  * @param {object} ctx - the owning row's context; it must have `get` and `on`.
@@ -437,18 +456,17 @@ export function createReminders(ctx, options = {}) {
    * is lost by a later write (R-FIX F07). Ended reminders of an older store are dropped.
    */
   async function load() {
-    let raw
+    let stored
     try {
-      raw = await readFile(file, STORE.encoding)
+      stored = await readBounded(file, STORE.maxBytes)
     } catch (error) {
       if (error?.code !== STORE.missingFile) closeStore(LOG.unreadable, codeOf(error))
       return
     }
-    const bytes = Buffer.byteLength(raw, STORE.encoding)
-    if (bytes > STORE.maxBytes) return closeStore(LOG.tooLarge)
+    if (stored === undefined) return closeStore(LOG.tooLarge)
     let parsed
     try {
-      parsed = JSON.parse(raw)
+      parsed = JSON.parse(stored.toString(STORE.encoding))
     } catch {
       return closeStore(LOG.notJson)
     }
@@ -465,7 +483,7 @@ export function createReminders(ctx, options = {}) {
     if (ignored > 0) logger?.warn(LOG.malformed, ignored)
     if (ended > 0) logger?.info?.(LOG.ended, ended)
     tasks = loaded
-    storedBytes = bytes
+    storedBytes = stored.length
   }
 
   /** The store cannot be read whole: it stays closed (`storeClosed`) and untouched in this process. */

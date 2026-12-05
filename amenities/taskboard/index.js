@@ -34,6 +34,13 @@ const INITIAL_CYCLE = 'initial'
 /** Inventory cleanup leaves a Project deletion's claimed bindings to that deletion's own close. */
 const unclaimed = (doc, binding) => !claimOf(doc)?.tasks.has(binding.taskId)
 const canRepeatAfter = (event) => event?.data?.reason?.kind === undefined || event.data.reason.kind === HOST.outcomeCompleted
+/**
+ * A turn the host cut (a restart or crash), not a failure of Fishball: at setup it settles the manager
+ * like a completed turn. Keying the setup stop by it (not by a fresh id) keeps it one stop: a reload
+ * of the board finds it spent, and a failed turn is still no stop (the owner, 2026-12-05).
+ */
+const cutByHost = (event) => event?.data?.reason?.kind === HOST.interrupted
+  || (event?.data?.reason?.kind === HOST.aborted && event.data.reason.reason?.kind === HOST.hostCancel)
 
 export const name = NAMESPACE
 // `storage` + `storageDomain` for the board, `connection` for the routes; `fishballInstance` and
@@ -164,6 +171,9 @@ export async function apply(ctx) {
           void store.change((doc) => (doc.paused ? { doc: { ...doc, paused: null } } : {})).catch(() => {})
           return
         }
+        // A new turn supersedes the stop held so far (one still waiting for the gap, or the setup's):
+        // only this turn's own end may wake Fishball next, so a failed turn is still no stop.
+        if (event.type === HOST.turnStart) { void scheduler.evaluate(null); return }
         if (event.type !== HOST.turnEnd) return
         const reason = event.data?.reason
         if (reason?.kind === HOST.aborted && reason.reason?.kind === HOST.humanCancel) {
@@ -194,10 +204,13 @@ export async function apply(ctx) {
         if (pollContext === pollScope) pollContext = undefined
         if (live === agent) live = undefined
       })
+      // A restart cuts the running turn (aborted: disposed, or interrupted after a crash). Dropping that
+      // end left an idle Fishball unwoken after the restart until someone else started a turn.
       const lastStop = agent.session.snapshotEvents?.().findLast((event) => event.type === HOST.turnEnd)
-      const bootstrap = canRepeatAfter(lastStop) ? agent.session.id + TEXT.keySeparator + (lastStop?.seq ?? INITIAL_CYCLE) : undefined
+      const bootstrap = canRepeatAfter(lastStop) || cutByHost(lastStop) ? agent.session.id + TEXT.keySeparator + (lastStop?.seq ?? INITIAL_CYCLE) : undefined
       void refresh().then(() => {
-        if (!disposed && pendingStop === undefined) return scheduler.evaluate(bootstrap)
+        // A turn already running at setup (a reload mid-turn, or a recovered notice) settles by its own end.
+        if (!disposed && pendingStop === undefined) return scheduler.evaluate(agent.status === HOST.idle ? bootstrap : null)
       })
     }))
 

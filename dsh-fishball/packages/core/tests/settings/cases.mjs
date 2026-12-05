@@ -19,28 +19,20 @@ import { caseTest } from 'fishball-test-helpers/cases'
 import { loadChunkAlone } from 'fishball-test-helpers/scripted-page'
 import { STAND_IN } from 'fishball-test-helpers/dsh-primitives'
 import { textOf } from 'fishball-test-helpers/react-shim'
-import { CHUNK_REQUIRES, CORE, DSH, FIELDS, FIXTURE, MARK, SUBJECT } from './constants.mjs'
-import { corePage, settle } from './page.mjs'
+import { CHUNK_REQUIRES, CORE, DSH, FIELDS, FIXTURE, MARK, STORED, SUBJECT } from './constants.mjs'
+import { corePage, settle, show } from './page.mjs'
 import { registerBrandSettingCases } from './brand.mjs'
 import { registerConnectRaceCases } from './connect-cases.mjs'
 import { registerModelCatalogCases } from './model-catalog.mjs'
 import { registerMultiSettingsCases } from './multi.mjs'
 import { registerWakeSettingCases } from './wake.mjs'
 
-const show = (v) => JSON.stringify(v)
-
-/** Core's stored settings in the nested shape the namespace holds (requirement 2; MULTI-1 removed target.url). */
-const STORED = Object.freeze({
-  connect: { clientMetadataUrl: FIXTURE.storedMetadataUrl },
-  identity: { id: FIXTURE.coreId, name: FIXTURE.storedName },
-})
 const set = (field, value) => ({ op: DSH.op.set, path: [...field.path], value })
 const unset = (field) => ({ op: DSH.op.unset, path: [...field.path] })
 const byPath = (a, b) => a.path.join('.').localeCompare(b.path.join('.'))
 const pageOf = (t, options = {}, view = DSH.view.page) => corePage(t, { core: STORED, ...options }, view)
 const inputValue = (page, name) => page.field(name).input?.props.value
 const failedLine = (page) => page.byAttr(STAND_IN.saveFailed).length > 0
-/** Every request to open core's settings page, by either route (requirement 7). */
 
 export function registerSettingsCases() {
   registerMultiSettingsCases()
@@ -109,9 +101,6 @@ export function registerSettingsCases() {
     assert.equal(failedLine(page), false)
   })
 
-  // ============================================================== SET3-UC-09: removed (req 9; 1.34 item 4, R-HOST-11 withdrawn)
-  // Core's half of requirement 9 (the slim panel was core's): core's client alone registers none of it.
-
   // ============================================================== SET3-UC-10: load, locales, plugin shape (req 10)
   caseTest('SET3-UC-10', 'main 1', "the chunk registers {id:'fishball-core', chunk:'client.settings.js'} and exports settingsPlugin {name, inject, apply}", () => {
     const { registrations, exports, required } = loadChunkAlone(SUBJECT.chunk)
@@ -138,8 +127,6 @@ export function registerSettingsCases() {
     assert.deepEqual(page.world.failedFibers, [])
     assert.deepEqual(page.world.errors, [])
   })
-
-  // ============================================================== F-UI: core alone (interface items 8–9)
 
   // ============================================================== SET3-ST-01: the page entry follows the Host
   caseTest('SET3-ST-01', '1', 'not served → served: the entry appears', async (t) => {

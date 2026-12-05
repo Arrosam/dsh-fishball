@@ -21,8 +21,8 @@
  *     contributedCount(), onChange(fn), close()
  *   }
  *
- * `makeBridge` mounts the façade on the world's `ctx.tools` (what Fishball's agent sees) and
- * returns the Bridge plus `unmount` and a `close` that undoes both.
+ * `makeBridge` mounts the façade on the world's tools service (`ctx.tools`, what Fishball's agent sees,
+ * or a recording registry) and returns the Bridge plus `unmount` and a `close` that undoes both.
  *
  * F-INTERCEPT's merged entry (`packages/core/src/events/index.js`) is used as test/v3/fishball-core/events
  * binds it: `openLedger(ctx, storageDomain)` and `createEvents({table, link: {ack}, fishball:
@@ -41,10 +41,10 @@ async function bound(file, owner) {
 }
 
 /**
- * One façade over `link`, mounted on `ctx.tools`. `gate` and `imagesSupported` are passed only
+ * One façade over `link`, mounted on `tools`. `gate` and `imagesSupported` are passed only
  * when a case sets them, so the module's own defaults apply otherwise.
  */
-export async function makeBridge({ ctx, link, logger, gate, imagesSupported, attachments }) {
+export async function makeBridge({ tools, link, logger, gate, imagesSupported, attachments }) {
   const mod = await bound(SUBJECT.entry, 'F-FACADE "Owns" packages/core/src/bridge/')
   assert.equal(typeof mod[SUBJECT.factory], 'function', `packages/core/src/bridge/index.js exports no ${SUBJECT.factory}()`)
   const bridge = mod[SUBJECT.factory]({
@@ -56,7 +56,7 @@ export async function makeBridge({ ctx, link, logger, gate, imagesSupported, att
     ...(attachments === undefined ? {} : { attachments }),
   })
   assert.equal(typeof bridge?.mount, 'function', `${SUBJECT.factory}() returned no mount()`)
-  let dispose = bridge.mount(ctx.tools)
+  let dispose = bridge.mount(tools)
   const unmount = () => { dispose?.(); dispose = undefined }
   // A plain view: the module's object may be frozen (a Proxy over it could not replace `close`).
   // Every member is the module's own, called on the module's object (it may hold private state).

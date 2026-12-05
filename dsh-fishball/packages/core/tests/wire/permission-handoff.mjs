@@ -131,31 +131,30 @@ async function assertNothingToUser(world, target) {
   assert.equal(calls(target.remote, TOOL.approvalAnswer).some((args) => args.answer?.decision === HANDOFF.escalate), false, 'an escalate was sent')
 }
 
-for (const [label, flag] of [['flag true', true],  ]) {
-  caseTest(id, 'EP-01 ' + label, 'a polled permission offer (removed autoEscalatePermissions ' + label + ') and a manager turn end → no card, no notice, no approval_answer at all; the offer reaches Fishball\'s conversation; no target ask_user is offered', testOptions, async () => {
-    const world = await standalone()
-    await setWake(world, HANDOFF.wake.window, HANDOFF.wake.deferredSeconds)
-    await world.h.call('ensure')
-    const box = mailbox()
-    const target = await openTarget(world, HANDOFF.office)
-    const offer = box.offer('ep01', flag)
-    await target.enqueue(offer)
-    const requests = await endTurn(world)
-    assert.ok(requests.some((request) => request.texts.includes(offer.offer.offerId)), 'the offer did not reach the manager turn')
-    assert.equal(requests.some((request) => (request.tools ?? []).some((t) => t.name === askToolNameOf(target.source, MULTI.ask))), false, 'a target ask_user was offered')
-    await endTurn(world)
-    await sleep(MULTI.budget.quietMs)
-    await assertNothingToUser(world, target)
-    assert.deepEqual(calls(target.remote, TOOL.approvalAnswer), [], 'a turn end answered the permission')
-  })
-}
-
-caseTest(id, 'EP-02 permission-escalated notice', 'a polled notice with the removed code permission-escalated, correlated to a live permission → no card, no notice; Fishball\'s own approval_answer then reaches the target unchanged', testOptions, async () => {
+/** A standalone world with a deferred quiet window (events wait for a turn) and the manager open. */
+async function deferredWorld() {
   const world = await standalone()
   await setWake(world, HANDOFF.wake.window, HANDOFF.wake.deferredSeconds)
   await world.h.call('ensure')
+  return world
+}
+
+// One world: DT-01's turn end over every kind (the permission flag-true offer is EP-01's), then EP-02's notice.
+const handoffRow = () => caseTest(id, 'DT-01 turn end over every kind', 'one turn end over permissions (flag true / false / absent), a question and a plan review → every offer reaches the manager turn and no target ask_user is offered (EP-01 flag true); nothing sent to the target (no approval_answer, no question_answer, no notice), no card; then a polled notice with the removed code permission-escalated, correlated to a live permission → no card, no notice on either target, and Fishball\'s own approval_answer reaches the target unchanged (EP-02 permission-escalated notice)', testOptions, async () => {
+  const world = await deferredWorld()
   const box = mailbox()
   const office = await openTarget(world, HANDOFF.office)
+  const offers = [box.offer('t', true), box.offer('f', false), box.offer('a', undefined), box.offer('q', true, EVENT.question), box.offer('p', true, EVENT.planReview)]
+  await office.enqueue(...offers)
+  const requests = await endTurn(world)
+  for (const offer of offers) assert.ok(requests.some((request) => request.texts.includes(offer.offer.offerId)), 'the offer did not reach the manager turn: ' + offer.offer.offerId)
+  assert.equal(requests.some((request) => (request.tools ?? []).some((t) => t.name === askToolNameOf(office.source, MULTI.ask))), false, 'a target ask_user was offered')
+  await endTurn(world)
+  await sleep(MULTI.budget.quietMs)
+  await assertNothingToUser(world, office)
+  assert.deepEqual(calls(office.remote, TOOL.approvalAnswer), [], 'a turn end answered a permission')
+  assert.deepEqual(calls(office.remote, TOOL.questionAnswer), [])
+  // EP-02: the removed permission-escalated notice, with a second target.
   const lab = await openTarget(world, HANDOFF.lab)
   const offer = box.offer('escalated', true)
   await office.enqueue(offer)
@@ -170,21 +169,6 @@ caseTest(id, 'EP-02 permission-escalated notice', 'a polled notice with the remo
   assert.deepEqual(await cards(world), [])
 })
 
-caseTest(id, 'DT-01 turn end over every kind', 'one turn end over permissions (flag true / false / absent), a question and a plan review → nothing sent to the target (no approval_answer, no question_answer, no notice), no card', testOptions, async () => {
-  const world = await standalone()
-  await setWake(world, HANDOFF.wake.window, HANDOFF.wake.deferredSeconds)
-  await world.h.call('ensure')
-  const box = mailbox()
-  const target = await openTarget(world, HANDOFF.office)
-  await target.enqueue(box.offer('t', true), box.offer('f', false), box.offer('a', undefined), box.offer('q', true, EVENT.question), box.offer('p', true, EVENT.planReview))
-  await endTurn(world)
-  await endTurn(world)
-  await sleep(MULTI.budget.quietMs)
-  await assertNothingToUser(world, target)
-  assert.deepEqual(calls(target.remote, TOOL.approvalAnswer), [])
-  assert.deepEqual(calls(target.remote, TOOL.questionAnswer), [])
-})
-
 // W1 (the lead, 2026-11-28), re-baselined by NO-DIRECT-TO-USER (the user, 2026-11-30, R2): a managed session's
 // question is never a card, so Fishball's own question_answer for it files nothing and sends no notice; the answer
 // reaches the target unchanged, and ask_user_withdraw naming it (by handle or approvalId) answers unknown-card.
@@ -192,10 +176,8 @@ const WITHDRAW = Object.freeze({
   id: 'MANAGED-WITHDRAW-DT-01', tool: 'ask_user_withdraw', unknownCard: 'unknown-card',
   question: Object.freeze({ id: 'fbtest-q-deploy', question: 'FBTEST Deploy to staging?', options: Object.freeze([Object.freeze({ label: 'FBTEST-Yes' }), Object.freeze({ label: 'FBTEST-No' })]) }),
 })
-caseTest(WITHDRAW.id, '', "a managed question offer and Fishball's own question_answer for it list no card and send no notice; the answer reaches the target as sent; ask_user_withdraw naming it by its approvalId or offerId (all or its one question) answers unknown-card and sends nothing", testOptions, async () => {
-  const world = await standalone()
-  await setWake(world, HANDOFF.wake.window, HANDOFF.wake.deferredSeconds)
-  await world.h.call('ensure')
+const withdrawRow = () => caseTest(WITHDRAW.id, '', "a managed question offer and Fishball's own question_answer for it list no card and send no notice; the answer reaches the target as sent; ask_user_withdraw naming it by its approvalId or offerId (all or its one question) answers unknown-card and sends nothing", testOptions, async () => {
+  const world = await deferredWorld()
   const box = mailbox()
   const target = await openTarget(world, HANDOFF.office, { answersQuestions: true })
   const offer = box.offer('managed-withdraw', undefined, EVENT.question, K1.OFFER_ID.firstRevision, { questions: [WITHDRAW.question] })
@@ -231,10 +213,8 @@ const OWN_NOTICE = Object.freeze({
     Object.freeze({ id: 'fbtest-own-c', header: 'FBTEST-H Name', question: 'FBTEST Which name?' }),
   ]),
 })
-caseTest(OWN_NOTICE.id, 'standalone, three questions', "Two connected targets each receive one important notice for Fishball's three-question card; answering it and a normal reply do not notify or signal attention", testOptions, async () => {
-  const world = await standalone()
-  await setWake(world, HANDOFF.wake.window, HANDOFF.wake.deferredSeconds)
-  await world.h.call('ensure')
+const noticeRow = () => caseTest(OWN_NOTICE.id, 'standalone, three questions', "Two connected targets each receive one important notice for Fishball's three-question card; answering it and a normal reply do not notify or signal attention", testOptions, async () => {
+  const world = await deferredWorld()
   const office = await openTarget(world, HANDOFF.office)
   const lab = await openTarget(world, HANDOFF.lab)
   const filed = await runTool(world, MULTI.ask, { questions: OWN_NOTICE.questions })
@@ -260,3 +240,9 @@ caseTest(OWN_NOTICE.id, 'standalone, three questions', "Two connected targets ea
     assert.deepEqual(calls(target.remote, HANDOFF.signal), [], 'chat or card notice also signalled ' + target.source.name)
   }
 })
+/** PERMISSION-NODIRECT, MANAGED-WITHDRAW-DT-01 and NOTICE-SYS-01 (registered by the entry). */
+export function registerPermissionHandoffCases() {
+  handoffRow()
+  withdrawRow()
+  noticeRow()
+}

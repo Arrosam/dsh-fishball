@@ -8,6 +8,8 @@ window.__ModuleLoader__.load({
     const ROW = 'fishball-mail-triage'
     const SLOT = 'plugins.row.config'
     const SETTINGS_PATH = 'api/fishball/mail-triage/settings'
+    // Periodic refreshes skip model discovery; the catalog is read on open, retry and conflict reload.
+    const STATUS_VIEW = '?view=status'
     const MODE = Object.freeze({ off: 'off', shadow: 'shadow', live: 'live' })
     const POLL = Object.freeze({ min: 15, max: 600 })
     const TIME = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/
@@ -38,7 +40,7 @@ window.__ModuleLoader__.load({
       time: 'Time', zone: 'Time zone', quiet: 'Quiet hours', from: 'From', to: 'To', senders: 'Always-wake senders',
       open: 'Open review', close: 'Close review',
       noBatches: 'No batches', batch: 'Batch', delivery: 'Delivery', entries: 'Entries', important: 'Important', sealed: 'Sealed', accepted: 'Accepted',
-      admitted: 'Admitted', unresolved: 'Unconfirmed', dismissed: 'Dismissed', saved: 'Saved', unsaved: 'Unsaved changes',
+      admitted: 'Admitted', unresolved: 'Unconfirmed', dismissed: 'Dismissed', expired: 'Expired', saved: 'Saved', unsaved: 'Unsaved changes',
       blocked: 'Unsaved changes · disclosure not confirmed', savedRoute: 'Saved: {route}', discard: 'Discard', save: 'Save', saving: 'Saving…',
       invalid: 'Invalid settings', conflict: 'Settings changed', wakeRequired: 'Wake privacy required', modelRequired: 'Model required', retry: 'Retry',
     }
@@ -55,7 +57,7 @@ window.__ModuleLoader__.load({
       time: '时间', zone: '时区', quiet: '免打扰时段', from: '开始', to: '结束', senders: '始终唤醒的发件人',
       open: '打开审阅', close: '关闭审阅', noBatches: '无批次',
       batch: '批次', delivery: '投递', entries: '条目数', important: '重要邮件', sealed: '已封存', accepted: '已接受', admitted: '已接纳',
-      unresolved: '未确认', dismissed: '已忽略', saved: '已保存', unsaved: '未保存的更改', blocked: '未保存的更改 · 尚未确认披露',
+      unresolved: '未确认', dismissed: '已忽略', expired: '已过期', saved: '已保存', unsaved: '未保存的更改', blocked: '未保存的更改 · 尚未确认披露',
       savedRoute: '已保存：{route}', discard: '放弃', save: '保存', saving: '保存中…', invalid: '设置无效', conflict: '设置已更改',
       wakeRequired: '需要确认唤醒隐私', modelRequired: '需要选择模型', retry: '重试',
     }
@@ -181,8 +183,8 @@ window.__ModuleLoader__.load({
       action(t(open ? 'close' : 'open'), () => { if (!open) refresh(); setOpen(!open) }, { 'aria-expanded': open }))
     }
 
-    async function exchange(options) {
-      const response = await fetch(new URL(SETTINGS_PATH, document.baseURI), { ...REQUEST, ...options })
+    async function exchange(options, view = EMPTY) {
+      const response = await fetch(new URL(SETTINGS_PATH + view, document.baseURI), { ...REQUEST, ...options })
       const result = await response.json()
       if (!response.ok || !result.ok) throw new Error(ERRORS[result.code] ?? 'unavailable')
       return result
@@ -203,9 +205,9 @@ window.__ModuleLoader__.load({
       }, [reload])
       const refresh = React.useCallback(async signal => {
         try {
-          const value = await exchange({ signal })
+          const value = await exchange({ signal }, STATUS_VIEW)
           // Status refreshes must never rebase a draft onto another owner's revision.
-          if (!signal?.aborted) setData(current => value.settings.revision === current?.settings.revision ? value : current)
+          if (!signal?.aborted) setData(current => value.settings.revision === current?.settings.revision ? { ...value, catalog: current.catalog } : current)
         } catch { /* Keep the last confirmed state. */ }
       }, [])
       React.useEffect(() => {
