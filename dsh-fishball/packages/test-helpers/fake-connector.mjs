@@ -333,10 +333,18 @@ export class FakeConnector {
     this.remember(entry.secret)
     return { entryKey: entry.entryKey, secret: entry.secret }
   }
-  /** The owner switches an entry off or on; off kills its access tokens and listen streams at once. */
+  /** The owner switches an entry off or on; off revokes its access tokens and ends its listen streams at once. */
   setEnabled(entryKey, enabled) {
     this.registry.get(entryKey).enabled = enabled
-    if (!enabled) for (const l of this.listens) if (l.entryKey === entryKey) l.res.destroy()
+    if (!enabled) this.revokeEntry(entryKey)
+  }
+  /**
+   * One entry's grants die for good (switching it on again issues only new tokens); other entries keep theirs.
+   * A variant with more grant kinds extends this through super.
+   */
+  revokeEntry(entryKey) {
+    for (const [token, grant] of this.access) if (grant.entryKey === entryKey) this.access.delete(token)
+    for (const l of this.listens) if (l.entryKey === entryKey) l.res.destroy()
   }
   /** Another client binds `entryKey` to `id` just before the next `pair` on it. */
   bindBeforeNextPair(entryKey, id) { this.racers.set(entryKey, id) }
@@ -729,6 +737,12 @@ class ConnectConnector extends FakeConnector {
     for (const [k, v] of Object.entries(reply)) back.searchParams.set(k, v)
     res.writeHead(K1.APPROVAL_LISTENER.redirectStatus, { [WEB.location]: back.href })
     return res.end()
+  }
+
+  /** Revocation also ends the entry's refresh chains: a refresh token issued before it never works again. */
+  revokeEntry(entryKey) {
+    super.revokeEntry(entryKey)
+    for (const { chain } of this.refresh.values()) if (chain.entryKey === entryKey) chain.live = false
   }
 
   /** The entry is deleted (or retired by a succession): its tokens die and its pair is gone. */
