@@ -59,7 +59,8 @@ window.__ModuleLoader__.load({
         const id = React.useId()
         const [sections, setSections] = React.useState(() => new Map())
         const [showCompleted, setShowCompleted] = React.useState(false)
-        // Home's pressed pulse numeral: the open status it lists across every Project (none: the zones).
+        // Home's filter: a pressed pulse numeral's `{ status }` (that open status across every Project) or an
+        // expanded zone's `{ zone }` (all its rows); none: the zones.
         const [homeFilter, setHomeFilter] = React.useState(undefined)
         // The procedure screens: the library's location, the editor's draft and the task whose flow is open.
         const [procedureScope, setProcedureScope] = React.useState(BOARD.home)

@@ -10,8 +10,10 @@
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { contains, findAll, textOf } from 'fishball-test-helpers/react-shim'
-import { AP, FIXTURE, HOME, V3 } from './constants.mjs'
-import { DEFAULT_PROJECT, board, boardTab, project, session, task } from './page.mjs'
+import { AP, BOUND, FIXTURE, HOME, THEME, V3, ZONE } from './constants.mjs'
+import { DEFAULT_PROJECT, board, boardTab, inChromium, project, session, task } from './page.mjs'
+import { clickBubbling } from './approve-cases.mjs'
+import { tr } from './board-readers.mjs'
 
 const H = HOME.hook
 const id = FIXTURE.id
@@ -108,14 +110,109 @@ const siblingsTask = (states) => task(20, {
     stages: [{ steps: SIBLINGS.map((s, i) => ({ id: s.id, name: s.name, instruction: '', review: true, state: states[i], sessions: [], ...(states[i] === 'review' ? { review_record: { id: s.reviewId, ...REVIEW } } : {}) })) }],
   },
 })
-async function home(c, options = {}) {
-  const tab = await boardTab(c, { open: null, ...options })
-  await tab.deliver({ ...board(homeTasks(), PROJECTS), memos: [{ id: 'm_fbtest', text: 'fbtest memo', createdAt: 1, updatedAt: 1 }] })
+/** Home on one frame of `tasks` (default the zones fixture) with the PROJECTS tiles and one memo. */
+async function home(c, tasks = homeTasks()) {
+  const tab = await boardTab(c, { open: null })
+  await tab.deliver({ ...board(tasks, PROJECTS), memos: [{ id: 'm_fbtest', text: 'fbtest memo', createdAt: 1, updatedAt: 1 }] })
   return tab
 }
 
+// ------------------------------------------------------------------------------- ZONE: capped zones (feature 1)
+const Z = ZONE.hook
+const norm = (s) => String(s).replace(/[\s\u00a0]+/g, ' ').trim()
+const attrOn = (v) => v === true || v === '' || v === 'true'
+const peeksIn = (tab, name) => { const z = zoneOf(tab, name); return z ? tab.byAttr(Z.peek, undefined, [z]) : [] }
+const expandOf = (tab, name) => { const z = zoneOf(tab, name); return z ? tab.action(HOME.action.expandZone, [z])[0] : undefined }
+const clearFilter = (tab) => tab.press(tab.action(HOME.action.clearFilter)[0], 'clear filter ×')
+/** Every zone drawn, by its data-fishball-zone value, in order. */
+const zonesDrawn = (tab) => tab.byAttr(H.zone).map((z) => z.props[H.zone])
+/** A zone's own text with its list items left out: the heading and the count. */
+const labelText = (node) => (typeof node === 'string' ? node : node.tag === Z.item ? ' ' : (node.children ?? []).map(labelText).join(' '))
+const countPattern = (k) => new RegExp('(^|\\D)' + k + '(\\D|$)')
+/**
+ * Whether a drawn node is inert: its inert prop, or the inert attribute on its page element (a ref'd host element of the
+ * scripted page, as a page sets it where React writes no inert property).
+ */
+const inert = (tab, node) => attrOn(node?.props?.[Z.inert]) || tab.world.dom.hosted().some((e) => e.hasAttribute?.(Z.inert) && e.getAttribute(Z.peek) !== null && e.getAttribute(Z.peek) === String(node.props[Z.peek] ?? '\u0000'))
+const parentOf = (tab, node) => tab.walk().find((e) => e.node === node)?.parent
+/** Test data: a pointer click's event members. */
+const POINTER = Object.freeze({ detail: 1, clientX: 40, clientY: 40 })
+/**
+ * A pointer click as a browser delivers it: an inert subtree is not hit, so the click lands on the nearest ancestor outside
+ * it and bubbles from there (approve-cases clickBubbling).
+ */
+async function clickAt(tab, node) {
+  if (!node) throw new Error('nothing to click')
+  const parents = new Map(tab.walk().map(({ node: n, parent }) => [n, parent]))
+  let hit = node
+  for (let at = node; at; at = parents.get(at)) if (attrOn(at.props?.[Z.inert])) hit = parents.get(at)
+  await clickBubbling(tab, hit, POINTER)
+}
+/** The rows of zone `name` in its order, all of them (expanded first when it has an expand button, then back). */
+async function allRows(tab, name, read = (rid) => rid) {
+  const button = expandOf(tab, name)
+  if (button) await tab.press(button, 'expand ' + name)
+  const out = rowsIn(tab, name).map(read)
+  if (button) await clearFilter(tab)
+  return out
+}
+/** ZONE test data: the first task number of each capped zone's tasks. */
+const ZONE_BASE = Object.freeze({ needs: 100, running: 200, blocked: 300 })
+/** One task of each capped zone's kind: Needs you an awaiting_review, Running a running session, Blocked a pending time hook. */
+const ZONE_TASK = Object.freeze({
+  needs: (n) => task(n, { status: 'awaiting_review', review: { id: 'r_fbtest_' + n, ...REVIEW } }),
+  running: (n) => task(n, { status: 'in_progress', sessions: [session(FIXTURE.sessionId(n), { state: 'running' })] }),
+  blocked: (n) => task(n, { status: 'blocked', block: { id: 'k_fbtest' + n, reason: 'fbtest wait', hook: { kind: 'time', at: '2099-01-01T00:00:00Z' }, createdAt: 1 } }),
+})
+const zoneNumbers = (zone, k) => Array.from({ length: k }, (_, i) => ZONE_BASE[zone] + i + 1)
+/** `counts` tasks in each capped zone (absent: none). */
+const zoneTasks = (counts) => ZONE.capped.flatMap((z) => zoneNumbers(z, counts[z] ?? 0).map(ZONE_TASK[z]))
+const zoneIds = (zone, k) => zoneNumbers(zone, k).map(id)
+/**
+ * A collapsed capped zone holding the task ids `all`: min(k, 2) rows of them, the full count k in its heading, and from
+ * 3 rows on one peek li (another of them, inert, aria-hidden, no row hook, last in its list) and the native expand button
+ * (aria-expanded false, the zone title); none of both below. Answers {rows, peek} when capped.
+ */
+function assertCapped(tab, zone, all) {
+  const what = zone + ' with ' + all.length
+  const rows = rowsIn(tab, zone)
+  assert.equal(rows.length, Math.min(all.length, ZONE.rows), what + ': rows ' + show(rows))
+  assert.ok(rows.every((r) => all.includes(r)), what + ': rows of the zone ' + show(rows))
+  assert.match(norm(labelText(zoneOf(tab, zone))), countPattern(all.length), what + ': the heading shows the full count')
+  const [peek, more] = peeksIn(tab, zone)
+  const button = expandOf(tab, zone)
+  if (all.length <= ZONE.rows) {
+    assert.deepEqual([Boolean(peek), Boolean(button)], [false, false], what + ': no peek and no expand button')
+    return null
+  }
+  assert.ok(peek && !more, what + ': one peek')
+  const peeked = peek.props[Z.peek]
+  assert.ok(all.includes(peeked) && !rows.includes(peeked), what + ': the peek is a further row of the zone: ' + peeked)
+  assert.deepEqual([peek.tag, peek.props[H.row], String(peek.props[Z.hidden]), inert(tab, peek)], [Z.item, undefined, 'true', true], what + ': the peek li ' + show(peek.props))
+  const items = (parentOf(tab, peek)?.children ?? []).filter((n) => typeof n !== 'string' && n.tag === Z.item)
+  assert.equal(items.at(-1), peek, what + ': the peek is its list\'s last item')
+  assert.ok(button, what + ': the expand button')
+  assert.deepEqual([button.tag, String(button.props[Z.expanded])], ['button', 'false'], what + ': a native button, aria-expanded false')
+  assert.ok(norm(textOf(button)).includes(ZONE.title[zone]), what + ': the button reads the zone title: ' + norm(textOf(button)))
+  return { rows, peek: peeked }
+}
+/**
+ * Home expanded to capped zone `zone`: that zone alone (no other zone, tile, memo or unassigned session), every row of
+ * `all` (in the zone's order: the collapsed rows, then the peeked one), no peek, aria-expanded true, the ×, the pulse kept.
+ */
+function assertExpanded(tab, zone, all, collapsed) {
+  const rows = rowsIn(tab, zone)
+  assert.deepEqual(sorted(rows), sorted(all), zone + ' expanded: every row')
+  if (collapsed) assert.deepEqual(rows.slice(0, ZONE.rows + 1), [...collapsed.rows, collapsed.peek], zone + ': the zone order (the drawn rows, then the peeked one)')
+  assert.deepEqual([zonesDrawn(tab), peeksIn(tab, zone).length], [[zone], 0], zone + ' expanded: only the zone, no peek')
+  assert.deepEqual([tab.byAttr(V3.hook.project).length, tab.byAttr(H.memo).length, tab.byAttr(H.unassigned).length], [0, 0, 0], 'no tile, memo or unassigned session')
+  assert.equal(String(expandOf(tab, zone)?.props[Z.expanded]), 'true', zone + ': aria-expanded true')
+  assert.equal(tab.action(HOME.action.clearFilter).length, 1, 'the clear-filter ×')
+  assert.ok(HOME.pulse.every((s) => pulseOf(tab, s)), 'the pulse numerals stay')
+}
+
 export function registerHomeCases() {
-  caseTest('TBH-EP-01', 'cockpit vs Project page', 'Home: no breadcrumb, the sticky header holds the five pulse numerals with their counts, the zones in order (needs, running, blocked, projects, memos) with the memo and the Global procedures tile, no task card, no unassigned section, no status bar; a Project page (a tile pressed): the breadcrumb and the summary counts, no pulse, no zone, no status bar', async (c) => {
+  caseTest('TBH-EP-01', 'cockpit vs Project page', '(updated, ZONE) Home: no breadcrumb, the sticky header holds the five pulse numerals with their counts, the zones in order (needs, running, blocked, projects, memos) with the memo, no Global procedures tile (the corner Procedures button instead), no task card, no unassigned section, no status bar; a Project page (a tile pressed): the breadcrumb and the summary counts, no pulse, no zone, no status bar', async (c) => {
     const tab = await home(c)
     assert.deepEqual(tab.byAttr(V3.hook.breadcrumb), [], 'Home has no breadcrumb')
     const sticky = tab.byAttr(H.sticky)[0]
@@ -127,7 +224,7 @@ export function registerHomeCases() {
     assert.ok(zones.every(Boolean), 'every zone is drawn: ' + show(HOME.zoneOrder.map((z, i) => [z, Boolean(zones[i])])))
     assert.deepEqual(zones.map((z) => order.indexOf(z)), [...zones.map((z) => order.indexOf(z))].sort((a, b) => a - b), 'the zones in priority order')
     assert.ok(tab.byAttr(H.memo).length >= 1 && contains(zoneOf(tab, HOME.zone.memos), tab.byAttr(H.memo)[0]), 'the memo in the memos zone')
-    assert.equal(tab.action(HOME.action.proceduresTile).length, 1, 'the Global procedures tile')
+    assert.deepEqual([tab.action(HOME.action.proceduresTile).length, tab.action(HOME.action.procedures).length], [0, 1], 'ZONE: no Global procedures tile; Home\'s corner Procedures button')
     assert.deepEqual(tab.byAttr('data-fishball-task').map((n) => n.props['data-fishball-task']), [], 'Q5: no task card on Home')
     assert.deepEqual(tab.byAttr(H.unassigned), [], 'Q6: no unassigned section while there is none')
     assertNoBar(tab, 'Home')
@@ -137,23 +234,27 @@ export function registerHomeCases() {
     assert.deepEqual([tab.byAttr(H.pulse).length, tab.byAttr(H.zone).length], [0, 0], 'no pulse and no zone on a Project page')
     assertNoBar(tab, 'a Project page')
   })
-  caseTest('TBH-DT-01', 'zones', 'Needs you holds exactly the awaiting_review task, the step in review, the session waiting for the owner and the unresolved userFeedback block; Running the task with a running session; Blocked the step gate and the pending time hook; todo and watching tasks are in no zone; Approve only on the awaiting_review row and Approve step only on the step-review row (Q2); a row\'s title quotes its task', async (c) => {
+  caseTest('TBH-DT-01', 'zones', '(updated, ZONE: each zone read whole, expanded when capped) Needs you holds exactly the awaiting_review task, the step in review, the session waiting for the owner and the unresolved userFeedback block; Running the task with a running session; Blocked the step gate and the pending time hook; todo and watching tasks are in no zone; Approve only on the awaiting_review row and Approve step only on the step-review row (Q2); a row\'s title quotes its task', async (c) => {
     const tab = await home(c)
-    assert.deepEqual(sorted(rowsIn(tab, HOME.zone.needs)), sorted(NEEDS), 'Needs you')
-    assert.deepEqual(rowsIn(tab, HOME.zone.running), RUNNING, 'Running')
-    assert.deepEqual(sorted(rowsIn(tab, HOME.zone.blocked)), sorted(BLOCKED), 'Blocked')
-    for (const n of ELSEWHERE) assert.equal(rowOf(tab, n), undefined, id(n) + ' is in no zone')
-    const approves = (n) => [actionsIn(rowOf(tab, n), HOME.action.approve).length, actionsIn(rowOf(tab, n), HOME.action.approveStep).length]
-    assert.deepEqual([1, 2, 3, 4, 5, 6, 7].map(approves), [[1, 0], [0, 1], [0, 0], [0, 0], [0, 0], [0, 0], [0, 0]], 'Approve per row')
-    const quote = findAll([rowOf(tab, 3)], (n) => n.props?.['data-fishball-quote'] !== undefined)[0]
-    await tab.press(quote, 'the title of row 3')
+    const approves = (rid) => { const row = tab.byAttr(H.row, rid)[0]; return [rid, [actionsIn(row, HOME.action.approve).length, actionsIn(row, HOME.action.approveStep).length]] }
+    const seen = {}
+    for (const zone of ZONE.capped) seen[zone] = await allRows(tab, zone, approves)
+    const ids = (zone) => seen[zone].map(([rid]) => rid)
+    assert.deepEqual([sorted(ids(HOME.zone.needs)), ids(HOME.zone.running), sorted(ids(HOME.zone.blocked))], [sorted(NEEDS), RUNNING, sorted(BLOCKED)], 'Needs you, Running, Blocked')
+    for (const n of ELSEWHERE) assert.ok(!Object.values(seen).flat().some(([rid]) => rid === id(n)), id(n) + ' is in no zone')
+    const byRow = Object.fromEntries(Object.values(seen).flat())
+    assert.deepEqual([1, 2, 3, 4, 5, 6, 7].map((n) => byRow[id(n)]), [[1, 0], [0, 1], [0, 0], [0, 0], [0, 0], [0, 0], [0, 0]], 'Approve per row')
+    const first = rowsIn(tab, HOME.zone.needs)[0]
+    const quote = findAll(tab.byAttr(H.row, first), (n) => n.props?.['data-fishball-quote'] !== undefined)[0]
+    await tab.press(quote, 'the title of the first Needs you row')
     assert.equal(tab.quotes.calls.length, 1, 'one quote: ' + show(tab.quotes.calls))
-    assert.ok(tab.quotes.calls[0].text.includes(id(3)), 'the quote names the task: ' + tab.quotes.calls[0].text)
+    assert.ok(tab.quotes.calls[0].text.includes(first), 'the quote names the task: ' + tab.quotes.calls[0].text)
   })
-  caseTest('TBH-UC-01', 'approve on Home', 'Approve on the awaiting_review row posts one approve with its task and review id; Approve step on the step-review row posts one approve with the step\'s review id', async (c) => {
+  caseTest('TBH-UC-01', 'approve on Home', '(updated, ZONE: in the expanded Needs you) Approve on the awaiting_review row posts one approve with its task and review id; Approve step on the step-review row posts one approve with the step\'s review id', async (c) => {
     const tab = await home(c)
     const calls = []
     tab.answer(HOME.route.approve, (call) => { calls.push(call.json()); return { status: 200, json: { ok: true, revision: 2, task: { ...homeTasks()[0], status: 'done', version: 2 }, sessions: [] } } })
+    await tab.press(expandOf(tab, HOME.zone.needs), 'expand Needs you')
     await tab.press(actionsIn(rowOf(tab, 1), HOME.action.approve)[0], 'Approve')
     await tab.press(actionsIn(rowOf(tab, 2), HOME.action.approveStep)[0], 'Approve step')
     assert.deepEqual(calls.map((b) => [b?.taskId, b?.reviewId]), [[id(1), TASK_REVIEW_ID], [id(2), STEP_REVIEW_ID]], show(calls))
@@ -205,5 +306,76 @@ export function registerHomeCases() {
     await tab.press(tab.action(HOME.action.toggleCompleted)[0], 'Show completed')
     const archive = tile(tab, P.archive.id)
     assert.ok(archive && archive.props[H.completed] !== undefined && archive.props[H.completed] !== false, 'the completed tile: ' + show(archive?.props))
+  })
+
+  // ================================================================ ZONE: capped zones, peek and expand (feature 1)
+  for (const k of [ZONE.rows - 1, ZONE.rows, ZONE.rows + 1, ZONE.rows + 2]) {
+    caseTest('TBH-BVA-02', k + ' rows', 'with ' + k + ' row(s) in each of Needs you, Running and Blocked, each zone draws at most ' + ZONE.rows + ' rows and its heading counts ' + k + '; from ' + (ZONE.rows + 1) + ' rows on one inert, aria-hidden peek li of the next row (no row hook), last in the list, and the expand button (aria-expanded false, the zone title); expanding shows every row in the zone\'s order (the drawn rows, then the peeked one)', async (c) => {
+      const tab = await home(c, zoneTasks(Object.fromEntries(ZONE.capped.map((z) => [z, k]))))
+      for (const zone of ZONE.capped) {
+        const all = zoneIds(zone, k)
+        const collapsed = assertCapped(tab, zone, all)
+        if (!collapsed) continue
+        await tab.press(expandOf(tab, zone), 'expand ' + zone)
+        assertExpanded(tab, zone, all, collapsed)
+        await clearFilter(tab)
+      }
+    })
+  }
+  caseTest('TBH-ST-02', 'expand and return', 'Needs you (4 rows) expanded by its heading button → × returns to the capped zones; expanded again → its heading button pressed again returns; expanded → a pulse numeral switches to that status filter; × returns to the capped zones', async (c) => {
+    const tab = await home(c)
+    const needs = HOME.zone.needs
+    const collapsed = () => { const at = assertCapped(tab, needs, NEEDS); assert.deepEqual(zonesDrawn(tab), HOME.zoneOrder, 'the normal zones'); return at }
+    const first = collapsed()
+    await tab.press(expandOf(tab, needs), 'expand Needs you')
+    assertExpanded(tab, needs, NEEDS, first)
+    await clearFilter(tab)
+    collapsed()
+    await tab.press(expandOf(tab, needs), 'expand Needs you')
+    await tab.press(expandOf(tab, needs), 'the expanded heading button')
+    collapsed()
+    await tab.press(expandOf(tab, needs), 'expand Needs you')
+    await tab.press(pulseOf(tab, 'blocked'), 'Blocked numeral')
+    const blocked = homeTasks().filter((t) => t.status === 'blocked').map((t) => t.id)
+    assert.deepEqual([zonesDrawn(tab), sorted(rowsIn(tab, HOME.zone.filter))], [[HOME.zone.filter], sorted(blocked)], 'the Blocked status filter')
+    await clearFilter(tab)
+    collapsed()
+  })
+  /** DT inputs: what is clicked in Home with Needs you 3 rows, Running 2, Blocked 1; `expands`: Needs you expands. */
+  const CLICKS = Object.freeze([
+    { label: 'the peek', expands: true, target: (tab) => peeksIn(tab, HOME.zone.needs)[0] },
+    { label: 'the peek\'s title', expands: true, target: (tab) => tab.byAttr('data-fishball-quote', undefined, peeksIn(tab, HOME.zone.needs))[0] },
+    { label: 'the zone background', expands: true, target: (tab) => zoneOf(tab, HOME.zone.needs) },
+    { label: 'the heading area', expands: true, target: (tab) => parentOf(tab, expandOf(tab, HOME.zone.needs)) },
+    { label: 'a row title', expands: false, quotes: 1, target: (tab) => tab.byAttr('data-fishball-quote', undefined, tab.byAttr(H.row, rowsIn(tab, HOME.zone.needs)[0]))[0] },
+    { label: 'a row\'s Approve', expands: false, approves: 1, target: (tab) => actionsIn(tab.byAttr(H.row, rowsIn(tab, HOME.zone.needs)[0])[0], HOME.action.approve)[0] },
+    { label: 'a 2-row zone', expands: false, target: (tab) => zoneOf(tab, HOME.zone.running) },
+  ])
+  for (const input of CLICKS) {
+    caseTest('TBH-DT-02', input.label, 'a click on ' + input.label + (input.expands ? ' expands Needs you (no quote, no approve)' : ' does not expand (' + (input.quotes ? 'it quotes its task' : input.approves ? 'it posts its Approve' : 'no expand button there') + ')'), async (c) => {
+      const tab = await home(c, zoneTasks({ needs: ZONE.rows + 1, running: ZONE.rows, blocked: ZONE.rows - 1 }))
+      const approves = []
+      tab.answer(HOME.route.approve, (call) => { approves.push(call.json()); return { status: 200, json: { ok: true, revision: 2, task: { ...ZONE_TASK.needs(ZONE_BASE.needs + 1), status: 'done', version: 2 }, sessions: [] } } })
+      const all = zoneIds(HOME.zone.needs, ZONE.rows + 1)
+      const before = assertCapped(tab, HOME.zone.needs, all)
+      assert.equal(expandOf(tab, HOME.zone.running), undefined, 'a 2-row zone has no expand button')
+      await clickAt(tab, input.target(tab))
+      assert.deepEqual([tab.quotes.calls.length, approves.length], [input.quotes ?? 0, input.approves ?? 0], 'quotes and approves: ' + show([tab.quotes.calls, approves]))
+      if (input.expands) assertExpanded(tab, HOME.zone.needs, all, before)
+      else assert.deepEqual([zonesDrawn(tab), tab.action(HOME.action.clearFilter).length], [HOME.zoneOrder, 0], 'not expanded: the normal zones, no ×')
+    })
+  }
+  tr('TBH-BVA-03', 'peek height', 'rendered at ' + BOUND.tabPx + ' px: the peek is drawn ' + ZONE.peekRatio.low + '–' + ZONE.peekRatio.high + ' of a Home row\'s height (about half, clipped)', async (c) => {
+    const tab = await home(c, zoneTasks({ needs: ZONE.rows + 1 }))
+    const probe = (sel) => {
+      const zone = document.querySelector(sel.zone)
+      const h = (el) => (el ? el.getBoundingClientRect().height : null)
+      return { peek: h(zone?.querySelector(sel.peek)), row: h(zone?.querySelector(sel.row)) }
+    }
+    const sel = { zone: '[' + H.zone + '="' + HOME.zone.needs + '"]', peek: '[' + Z.peek + ']', row: '[' + H.row + ']' }
+    const p = await inChromium(tab, { theme: THEME.light, width: BOUND.tabPx }, (page) => page.evaluate(probe, sel))
+    assert.ok(p.peek > 0 && p.row > 0, 'both drawn: ' + show(p))
+    const ratio = p.peek / p.row
+    assert.ok(ratio >= ZONE.peekRatio.low && ratio <= ZONE.peekRatio.high, 'peek / row height ' + ratio.toFixed(2) + ': ' + show(p))
   })
 }

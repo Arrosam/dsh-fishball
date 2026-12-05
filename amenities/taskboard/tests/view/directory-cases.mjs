@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 import { until } from 'fishball-test-helpers/wait'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { contains, findAll, textOf } from 'fishball-test-helpers/react-shim'
-import { DIR, FIXTURE } from './constants.mjs'
+import { DIR, FIXTURE, HOME } from './constants.mjs'
 import { DEFAULT_PROJECT, board, boardTab, layoutRoot, project, task } from './page.mjs'
 import { crumbs, current } from './project-cases.mjs'
 
@@ -138,14 +138,14 @@ export function registerDirectoryCases() {
     await tab.press(homeCrumb(tab), 'Home')
     assert.deepEqual([nav(tab).length, back(tab).length], [0, 0], 'Home')
   })
-  caseTest('TBD-ST-04', 'child screens', 'Settings (from Home), the library (from Home and from Child two), the editor (from the library; its "procedures" crumb) and a task\'s procedure flow (from Child two) each show Back and the directory, and Back returns to the place each was opened from (the editor to the library)', async (c) => {
+  caseTest('TBD-ST-04', 'child screens', '(updated, ZONE: the library from Home\'s corner Procedures button, titled "Global procedures") Settings (from Home), the library (from Home and from Child two), the editor (from the library; its "procedures" crumb) and a task\'s procedure flow (from Child two) each show Back and the directory, and Back returns to the place each was opened from (the editor to the library)', async (c) => {
     const tab = await at(c, null)
     await tab.press(tab.action(A.settings)[0], 'gear')
     assertChildBar(tab, undefined, 'Settings')
     await pressBack(tab)
     assert.deepEqual([nav(tab).length, Boolean(sticky(tab))], [0, true], 'Settings → Home')
-    await tab.press(tab.action(A.proceduresTile)[0], 'Global procedures')
-    assertChildBar(tab, undefined, 'the library from Home')
+    await tab.press(tab.action(A.procedures)[0], 'Home\'s corner Procedures')
+    assertChildBar(tab, HOME.libraryTitle, 'the library from Home')
     const row = () => tab.byAttr(H.procedure, LIBRARY.id)[0]
     assert.ok(row(), 'the library lists the procedure')
     await tab.press(row(), 'the procedure')

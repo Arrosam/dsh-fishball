@@ -104,6 +104,11 @@ window.__ModuleLoader__.load({
         /** How much of a Home row the state may take before it ellipsizes. */
         rowStateShare: '60%',
         /**
+         * Home's row zones (Needs you, Running, Blocked) show this many rows; the next one peeks at this
+         * share of its height, and the zone expands into Home's filter of its own (the owner, 2026-12-06).
+         */
+        zoneRows: 2, peekShare: '0.5fr',
+        /**
          * Procedures (docs/design/taskboard-procedure), restated from the host: step states, the
          * library's actions and bounds (the editor disables what the host would refuse), and the text of
          * a procedure's one-line outline (data, not copy: step names joined).
@@ -210,6 +215,7 @@ window.__ModuleLoader__.load({
           editor: 'data-fishball-procedure-editor', flow: 'data-fishball-procedure-flow', field: 'data-fishball-field',
           current: 'data-current', parallel: 'data-parallel',
           quoteTip: 'data-fishball-quote-tip', zone: 'data-fishball-zone', homeRow: 'data-fishball-home-row', pulse: 'data-fishball-pulse', completed: 'data-fishball-completed', needs: 'data-fishball-needs',
+          peek: 'data-fishball-peek',
         }),
         /** The board's root wears its mode: the board is read-only, so always `view`. */
         mode: Object.freeze({ view: 'view' }),
@@ -221,7 +227,7 @@ window.__ModuleLoader__.load({
           sendBack: 'send-back', confirmSendBack: 'confirm-send-back',
           procedures: 'procedures', newProcedure: 'new-procedure', openProcedure: 'open-procedure', saveProcedure: 'save-procedure',
           deleteProcedure: 'delete-procedure', confirmDeleteProcedure: 'confirm-delete-procedure', taskProcedure: 'task-procedure', approveStep: 'approve-step',
-          proceduresTile: 'procedures-tile', clearFilter: 'clear-filter',
+          expandZone: 'expand-zone', clearFilter: 'clear-filter',
           addStage: 'add-stage', addStep: 'add-step', moveUp: 'move-up', moveDown: 'move-down', removeStage: 'remove-stage', removeStep: 'remove-step',
         }),
         /**
@@ -263,7 +269,8 @@ window.__ModuleLoader__.load({
           flow: 'fb-tb-flow', flowView: 'fb-tb-flow-view', stage: 'fb-tb-stage', parallel: 'fb-tb-parallel', stageSteps: 'fb-tb-stage-steps', stepNode: 'fb-tb-step-node', stepTop: 'fb-tb-step-top',
           quoteTip: 'fb-tb-quote-tip', cockpit: 'fb-tb-cockpit', pulse: 'fb-tb-pulse', pulseTile: 'fb-tb-pulse-tile', zone: 'fb-tb-zone', zoneHead: 'fb-tb-zone-head', zoneCount: 'fb-tb-zone-count',
           homeList: 'fb-tb-home-list', homeRow: 'fb-tb-home-row', rowDot: 'fb-tb-row-dot', rowTitle: 'fb-tb-row-title', rowMeta: 'fb-tb-row-meta', rowPath: 'fb-tb-row-path', rowState: 'fb-tb-row-state',
-          tiles: 'fb-tb-tiles', tile: 'fb-tb-tile', tileHead: 'fb-tb-tile-head', tileCounts: 'fb-tb-tile-counts', tileSub: 'fb-tb-tile-sub', needBadge: 'fb-tb-need-badge', proceduresTile: 'fb-tb-procedures-tile',
+          tiles: 'fb-tb-tiles', tile: 'fb-tb-tile', tileHead: 'fb-tb-tile-head', tileCounts: 'fb-tb-tile-counts', tileSub: 'fb-tb-tile-sub', needBadge: 'fb-tb-need-badge',
+          zoneToggle: 'fb-tb-zone-toggle', peek: 'fb-tb-peek',
           stageTools: 'fb-tb-stage-tools', connector: 'fb-tb-connector', endNode: 'fb-tb-end-node', field: 'fb-tb-field', area: 'fb-tb-area', check: 'fb-tb-check', invalid: 'fb-tb-invalid', grid: 'fb-tb-grid',
         }),
       })

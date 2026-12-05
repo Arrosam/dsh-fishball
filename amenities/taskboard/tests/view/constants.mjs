@@ -285,10 +285,28 @@ export const HOME = Object.freeze({
   zone: Object.freeze({ needs: 'needs', running: 'running', blocked: 'blocked', projects: 'projects', memos: 'memos', filter: 'filter' }),
   /** The zones' fixed order on Home (the design's "Body" row). */
   zoneOrder: Object.freeze(['needs', 'running', 'blocked', 'projects', 'memos']),
-  action: Object.freeze({ clearFilter: 'clear-filter', approve: 'approve', approveStep: 'approve-step', proceduresTile: 'procedures-tile', toggleCompleted: 'toggle-completed' }),
+  /** ZONE: proceduresTile is the removed Global procedures tile (none may be drawn); procedures is Home's corner button. */
+  action: Object.freeze({ clearFilter: 'clear-filter', approve: 'approve', approveStep: 'approve-step', proceduresTile: 'procedures-tile', procedures: 'procedures', toggleCompleted: 'toggle-completed', expandZone: 'expand-zone' }),
   /** The pulse: one numeral per open status. */
   pulse: Object.freeze(['in_progress', 'blocked', 'awaiting_review', 'watching', 'todo']),
   route: Object.freeze({ approve: '/api/fishball-taskboard/approve' }),
+  /** ZONE: the procedure library's screen title, opened from Home's corner button. */
+  libraryTitle: 'Global procedures',
+})
+/**
+ * ZONE: Home's capped zones (the owner's requirement of 2026-12-06, relayed by the lead, feature 1): Needs you, Running
+ * and Blocked each draw at most `rows` Home rows, the zone's count keeps the full number; from `rows` + 1 rows on, the
+ * next row in the zone's order is drawn as one inert, aria-hidden peek li (no home-row hook) last in the list, about half
+ * a row high, and the zone's heading is a native expand button (aria-expanded, its text the zone title). Expanding
+ * filters Home to that zone with all its rows and the clear-filter ×.
+ */
+export const ZONE = Object.freeze({
+  capped: Object.freeze(['needs', 'running', 'blocked']),
+  title: Object.freeze({ needs: 'Needs you', running: 'Running', blocked: 'Blocked' }),
+  rows: 2,
+  hook: Object.freeze({ peek: 'data-fishball-peek', hidden: 'aria-hidden', expanded: 'aria-expanded', inert: 'inert', item: 'li' }),
+  /** Test reading of "about half a normal row": the peek's rendered height over a Home row's, within these bounds. */
+  peekRatio: Object.freeze({ low: 0.3, high: 0.7 }),
 })
 
 /**

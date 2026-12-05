@@ -101,6 +101,18 @@ pure module.
 | TBH-ST-01 | view | ST, BVA | pulse pressed → filter of every blocked task (Approve kept) → clear-filter; pressed twice releases; a zero numeral is 0 and aria-disabled |
 | TBH-BVA-01 | view | BVA | Q4 tile order (needs first over a busier tile, tie by name, empty last), needs badges with subtree counts, completed root hidden then data-fishball-completed |
 
+## ZONE: capped Home zones (new; the owner's requirements of 2026-12-06, relayed by the lead, feature 1)
+
+| ids | file | technique | what |
+|---|---|---|---|
+| TBH-BVA-02 | view (view/home-cases.mjs) | BVA, EP | 1 / 2 / 3 / 4 rows in each of Needs you, Running, Blocked: at most 2 rows, the heading counts all; from 3 one peek li (inert, aria-hidden, no row hook, last item) and the expand button (aria-expanded false, the title); none below 3; expanded: every row in the zone's order (drawn rows, then the peeked one) |
+| TBH-ST-02 | view | ST | expand (heading button) → only that zone, all rows, no peek, aria-expanded true, ×, no tiles / memos / unassigned, the pulse kept → × back; heading pressed again → back; a pulse numeral → that status filter; × → back |
+| TBH-DT-02 | view | DT | clicks as a browser delivers them (an inert subtree is not hit): the peek, the peek's title, the zone background, the heading area → expand, no quote; a row title → quote only; Approve → approve only; a 2-row zone → nothing (no expand button) |
+| TBH-BVA-03 | view | BVA | rendered 360 px: the peek is 0.3–0.7 of a Home row's height |
+| TBH-EP-01, TBH-DT-01, TBH-UC-01, TBD-ST-04 | view | — | (updated) no Global procedures tile, Home's corner Procedures button opens the library titled "Global procedures"; each capped zone is read whole by expanding it (Needs you has 4 rows) |
+
+Not covered: opening a Project while a zone is expanded (no Project entry point is drawn then: tiles are hidden).
+
 ## R3: the independent review's regressions (new; relayed by the lead, 2026-12-06)
 
 | id | file | technique | case |
