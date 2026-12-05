@@ -104,6 +104,10 @@ export const DSH = Object.freeze({
   /** dsh-agent's live notice of an agent's status change (`idle` ⇄ `running`). */
   agentStatus: 'agent/status',
   running: 'running',
+  /** dsh-agent's live notice that a turn took a pending message, `{agent, message, turn}`. */
+  inboxClaimed: 'agent/inbox/claimed',
+  /** Each appended session event, `(session, event)`, on the agent's context. */
+  sessionEvent: 'session/event',
   /** dsh-agent's durable inbox mutation (`data.inserted` holds the messages it queued). */
   inboxSpliced: 'agent/inbox/spliced',
   /** The closer resume appends for a turn a crash interrupted (DSH's crash notice). */

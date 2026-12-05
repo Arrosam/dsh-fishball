@@ -61,6 +61,29 @@ const backoffAfter = (attempt) => PRESENT_RETRY.backoffMs * PRESENT_RETRY.backof
 /** A timer that never keeps the process alive: a held event is delivered again at the next start. */
 const realDelay = (ms) => new Promise((resolve) => { setTimeout(resolve, ms).unref?.() })
 
+/**
+ * Linear list edits with no spread call arguments. Silent records are uncapped, and a spread of a
+ * long key list as call arguments (`push(...keys)`) throws a RangeError past the engine's argument
+ * limit, which would leave its records tracked but queued nowhere.
+ */
+function append(list, items) {
+  for (const item of items) list.push(item)
+  return list
+}
+function prepend(list, items) {
+  const rest = list.splice(0)
+  append(append(list, items), rest)
+}
+/** Takes the items `take` selects out of `list`, in place; both keep their order. */
+function extract(list, take) {
+  const taken = []
+  const kept = []
+  for (const item of list) (take(item) ? taken : kept).push(item)
+  list.length = 0
+  append(list, kept)
+  return taken
+}
+
 /** The global timers; each handle is unref'd where it is armed (see `arm`). */
 const GLOBAL_TIMERS = Object.freeze({ setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (handle) => clearTimeout(handle) })
 
@@ -202,8 +225,11 @@ export function createDelivery({ ledger, fishball, logger, delay = realDelay, li
     handover.forget(messageId)
     if (batch !== undefined) {
       const keys = batch.keys.filter(isTracked)
+      // MULTI-1: `retire` leaves a handed batch to its own outcome, and this is that outcome. A
+      // retired epoch's record leaves it; a batch that lost one is presented again from the rest.
+      for (const key of extract(keys, (key) => !live(ledger.get(key).event.source))) untrack(key)
       // A user's step may have taken silent records only: those never wake Fishball by themselves.
-      if (wakeCount(keys) === 0) buffer.unshift(...keys)
+      if (wakeCount(keys) === 0) prepend(buffer, keys)
       else due.unshift({ keys, limit: batch.limit, message: keys.length === batch.keys.length ? batch.message : undefined })
     }
     void drain()
@@ -261,9 +287,7 @@ export function createDelivery({ ledger, fishball, logger, delay = realDelay, li
    */
   function absorbSilent(batch) {
     if (batch.message !== undefined) return
-    const silent = buffer.filter((key) => !isWake(key))
-    for (const key of silent) drop(buffer, key)
-    batch.keys.push(...silent)
+    append(batch.keys, extract(buffer, (key) => !isWake(key)))
   }
 
   // ---------------------------------------------------------------- presentation
@@ -320,10 +344,10 @@ export function createDelivery({ ledger, fishball, logger, delay = realDelay, li
       if (!live(record.event.source)) { untrack(key); continue }
       if (!isWake(key)) { kept.push(record); continue }
       const blocks = contentOf(record)
-      if (blocks !== undefined) { content.push(...blocks); kept.push(record) }
+      if (blocks !== undefined) { append(content, blocks); kept.push(record) }
     }
     batch.keys = kept.map((record) => record.key)
-    if (needsWake && wakeCount(batch.keys) === 0) buffer.unshift(...batch.keys.splice(0))
+    if (needsWake && wakeCount(batch.keys) === 0) prepend(buffer, batch.keys.splice(0))
     if (batch.keys.length === 0) return undefined
     const silent = kept.filter((record) => !isWake(record.key))
     if (silent.length > 0) content.push({ type: TEXT.blockType, text: TEXT.silentSummary(silent.map((record) => TEXT.silentLine(record.event))) })

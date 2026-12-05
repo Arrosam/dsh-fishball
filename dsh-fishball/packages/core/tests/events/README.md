@@ -13,6 +13,8 @@ presenter retry and give-up, recovery after a crash, MULTI-1's per-target tuples
 | [rfix.mjs](<rfix.mjs>) | RFIX-F11-ST-01, RFIX-F14-DT-01 |
 | [multi.mjs](<multi.mjs>), [retired.mjs](<retired.mjs>) | MULTI-EVT-EP-01, -DT-01, -ST-01, MULTI-EVT-RETIRED-ST-01 |
 | [batch.mjs](<batch.mjs>) | WAKE-EVT-* (the wake batching design of 2026-11-21) |
+| [r3-redeliver.mjs](<r3-redeliver.mjs>) | R3-CORE-EVT-REDELIVER-ST-01 (teardown redelivery drops retired epochs; unit level) |
+| [r3-silent-backlog.mjs](<r3-silent-backlog.mjs>) | R3-CORE-EVT-SILENT-BVA-01 (150 000 silent events ride along; unit level) |
 
 ## How it is observed
 
@@ -29,6 +31,10 @@ the logger exporter's lines, and the ledger table by its contract name.
 Crash rows ([crash.mjs](<crash.mjs>), [retired.mjs](<retired.mjs>)) SIGKILL a real child process holding one world and
 reopen the same root in a second one (the child inherits FBTEST_DSH_VERSION). Wake batching runs on an
 injected fake clock (`fakeClock`); one row keeps the real clock.
+
+The R3-CORE rows (r3-*.mjs) are unit level instead: [unit-fakes.mjs](<unit-fakes.mjs>) composes core's real
+ledger and delivery list over a Map-backed KvTable, fake quiet-window timers and a fake agent that plays
+DSH's claim, turn-end and idle events.
 
 [constants.mjs](<constants.mjs>) holds every value (K1, K3, DSH vocabulary, fixture data, harness waits). Its
 `WAKE_CONTRACT` (with the 0 s window for the pre-batching rows) is also what core's other areas import
