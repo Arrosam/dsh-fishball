@@ -32,9 +32,10 @@ export const LIMITS = Object.freeze([
  * session started with the connector's `session_start` is briefed with a purpose taken from its
  * title and message and `defaultScope` as its scope (src/supervise-all.js).
  */
+// No description: the owner writes the settings' words (no model-written UI text).
 export const SUPERVISE_SETTING = Object.freeze({
-  enabled: Object.freeze({ field: 'superviseAllStarts', defaultValue: false, description: 'Supervise every session started with session_start. Its purpose is taken from the session\'s title and first message.' }),
-  scope: Object.freeze({ field: 'defaultScope', defaultValue: '', description: 'Approvable scope of those sessions. Empty: every permission request goes to the manager.' }),
+  enabled: Object.freeze({ field: 'superviseAllStarts', defaultValue: false }),
+  scope: Object.freeze({ field: 'defaultScope', defaultValue: '' }),
 })
 
 export const Config = Schema.object({
@@ -46,6 +47,6 @@ export const Config = Schema.object({
   ...Object.fromEntries(LIMITS.map(({ field, defaultValue, min, max, description }) => [
     field, Schema.natural().min(min).max(max).default(defaultValue).description(description).volatile(),
   ])),
-  [SUPERVISE_SETTING.enabled.field]: Schema.boolean().default(SUPERVISE_SETTING.enabled.defaultValue).description(SUPERVISE_SETTING.enabled.description).volatile(),
-  [SUPERVISE_SETTING.scope.field]: Schema.string().default(SUPERVISE_SETTING.scope.defaultValue).description(SUPERVISE_SETTING.scope.description).volatile(),
+  [SUPERVISE_SETTING.enabled.field]: Schema.boolean().default(SUPERVISE_SETTING.enabled.defaultValue).volatile(),
+  [SUPERVISE_SETTING.scope.field]: Schema.string().default(SUPERVISE_SETTING.scope.defaultValue).volatile(),
 })

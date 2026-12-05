@@ -62,7 +62,7 @@ async function applyWith(ctx, config) {
     const sessions = scope[WATCHDOG.service.sessions]
     const contributions = scope[WATCHDOG.service.tools]
     if (!usable(sessions) || !usable(contributions)) {
-      logger.warn(LOG.format, WATCHDOG.name, LOG.servicesMissing, 'api-version')
+      logger.warn(LOG.format, WATCHDOG.name, LOG.servicesMissing, LOG.apiVersion)
       return
     }
     // Bound to the sub-scope's own handle, so the connector traces this package as the contributor.
@@ -90,7 +90,7 @@ async function applyWith(ctx, config) {
   if (watchdog.startOverride === undefined) return
   ctx.inject([WATCHDOG.service.overrides], (scope) => {
     if (!usable(scope[WATCHDOG.service.overrides])) {
-      logger.warn(LOG.format, WATCHDOG.name, LOG.overridesMissing, 'api-version')
+      logger.warn(LOG.format, WATCHDOG.name, LOG.overridesMissing, LOG.apiVersion)
       return
     }
     scope.effect(() => {

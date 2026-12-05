@@ -23,7 +23,9 @@ export function startOverride({ config, call, warn }) {
   async function afterManaged({ sessionId, managed }, { args, principal }) {
     if (!managed) return
     try {
-      await call(TOOL.brief, { sessionId, purpose: derivedPurpose(args), scope: config.defaultScope }, principal.key)
+      const briefed = await call(TOOL.brief, { sessionId, purpose: derivedPurpose(args), scope: config.defaultScope }, principal.key)
+      // Logged by code, so the owner can tell why a started session runs unsupervised.
+      if (briefed.ok !== true) warn(LOG.startBriefRefused, briefed)
     } catch (error) {
       warn(LOG.startBriefFailed, error)
     }

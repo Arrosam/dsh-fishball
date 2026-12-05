@@ -29,5 +29,5 @@ export const SETTINGS_SCHEMA = Object.freeze({
     // Optional, with no default: unset or whitespace-only uses the OS hostname.
     [SETTING.dshName[1]]: Schema.string().description(SETTING_TEXT.dshName).volatile(),
   }),
-  [SETTING.disabledOverrides[0]]: Schema.array(Schema.string()).default([]).description(SETTING_TEXT.disabledOverrides).volatile(),
+  [SETTING.disabledOverrides[0]]: Schema.array(Schema.string()).default([]).volatile(),
 })

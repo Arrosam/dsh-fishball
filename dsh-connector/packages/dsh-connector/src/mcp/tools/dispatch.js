@@ -27,9 +27,10 @@
  * 4. the payload rules (payload-rules.js: contract 1.2 §8's lengths, counts, bytes and required
  *    reasons) → their K1 code, an `invalid-arguments` one naming its field the same way;
  *    session_start's missing or empty `folder` adds the folder advice to either;
- * 5. the tool's body (handlers.js), through the plugins' tool overrides when `overrides` is wired
- *    (src/overrides; docs/design/connector-tool-override): they run after steps 1–4, so a hook never
- *    sees input K1 refuses, and every answer they produce passes step 6. A `{ok: false, code}` is that refusal; a code outside K1's
+ * 5. the tool's body (handlers.js), through the plugins' tool overrides when `overrides` is
+ *    wired (src/overrides; docs/design/connector-tool-override): they run after steps 1–4, so a
+ *    hook never sees input K1 refuses, and every answer they produce passes step 6.
+ *    A `{ok: false, code}` is that refusal; a code outside K1's
  *    REFUSAL is a wiring fault, logged by that code and answered `operation-failed`. A throw is a
  *    refusal only for a domain `RefusalError` whose code is in K1's REFUSAL (an `ArgumentRefusal`,
  *    session_start's preset, keeps its words naming the field); anything else
@@ -159,7 +160,9 @@ export function createDispatch({ handlers, contributions, overrides, pairs, now,
     }
     if (overrides === undefined) return body(core, args, caller)
     try {
-      return await overrides.run(core.definition.name, { args, principal: principalOf(caller), signal }, builtIn(core, caller))
+      // A getter: the chain reads the principal only when an override of this tool is active.
+      const context = { args, signal, get principal() { return principalOf(caller) } }
+      return await overrides.run(core.definition.name, context, builtIn(core, caller))
     } catch (error) {
       // The chain never rejects by design; should it, nothing of it reaches the client.
       return failed(LOG.overridesFailed, diagnosticOf(error))

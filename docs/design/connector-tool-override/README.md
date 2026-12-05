@@ -45,15 +45,18 @@ override({
 - `before` hooks run outer → inner in that order; then the body; then `after` hooks inner → outer.
 - The body is the first enabled `replace` in that order, else the built-in. Other replacements of
   the tool are listed as shadowed and take over when the first is disabled or gone.
-- Stages of every enabled override run in namespace order.
+- Stages of every active override (wraps and the running replacement) run in namespace order;
+  a shadowed replacement is inactive as a whole. A stage's `call.args` are the arguments the body
+  runs with.
 
 ## Validation and isolation
 
 - Arguments a `before` hook returns are checked again against the K1 input schema and payload
   rules; an answer a hook or replacement returns must fit the K1 output schema.
-- A hook fails when it throws or rejects, exceeds the hook timeout (K2's
-  `TOOL_LIMITS.ceiling.timeoutMs`, so a hanging plugin is answered before DSH's MCP client gives
-  up), returns a value that fails the checks above, or calls `next` twice.
+- A hook fails when it throws or rejects, is still running at the call's hook deadline (one
+  budget per call from its start, K2's `TOOL_LIMITS.ceiling.timeoutMs`, so several hooks cannot
+  add up past DSH's MCP client's timeout), returns a value that fails the checks above, or calls
+  `next` twice, after a refused `next`, or after it settled.
 - `failure: 'open'` (default): the failing step is skipped. `before` keeps the previous arguments,
   `after` the previous answer; a failed replacement answers the built-in's result if `next`
   already ran, else the built-in runs. `failure: 'closed'`: the call answers `operation-failed`.
@@ -64,8 +67,9 @@ override({
 ## Loop protection
 
 - `next` runs the inner body at most once per call.
-- Code running inside a hook carries an async-context mark. A core tool reached in-process from
-  inside a hook runs without overrides. (A plugin that loops back over HTTP cannot be seen by this
+- Code running inside a hook carries an async-context mark, live until that hook settles. A core
+  tool reached in-process from inside a running hook runs without overrides (logged once per tool).
+  Work the hook leaves behind (a timer) is not marked once the hook settled. (A plugin that loops back over HTTP cannot be seen by this
   mark; that loop is the plugin's own fault.)
 
 ## Owner control
@@ -80,7 +84,9 @@ override({
 - While on (and Watchdog is enabled), Watchdog registers a `session_start` override with the
   `afterManaged` stage only: a managed session is briefed for its manager with purpose = title and
   message, shortened, and scope = `defaultScope`. A refused brief (for example `conflict`) changes
-  nothing. Off: no override is registered.
+  nothing and is logged by code. Off: no override is registered.
+- The new settings carry no description: their words are the owner's to write. The settings
+  page's override section uses nouns only (title, mode, state).
 
 ## Side defect: checkTurn after watchdog_session_start
 

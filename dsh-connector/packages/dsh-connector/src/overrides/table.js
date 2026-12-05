@@ -38,7 +38,8 @@ export function createOverrideTable({ logger, disabled }) {
   let hostFiber
   const isClosed = () => closed || (hostFiber !== undefined && !isLive(hostFiber))
   const isLiveEntry = (entry) => !isClosed() && !entry.disposed && isLive(entry.owner) && isLive(entry.root)
-  const disabledIds = () => new Set((disabled() ?? []).filter((id) => typeof id === 'string'))
+  // The settings read owns the field's shape (strings only, settings/index.js).
+  const disabledIds = () => new Set(disabled())
 
   function refuse(code, who) {
     logger.info(LOG.refused, who?.namespace ?? LOG.unidentified, code)
@@ -57,8 +58,8 @@ export function createOverrideTable({ logger, disabled }) {
     try { def = defineOverride(definition) } catch (error) { refuse(error.code ?? OVERRIDE_REFUSAL.invalid, who) }
     const id = idOf(who.namespace, def.tool)
     const holder = table.get(id)
-    // A holder whose owner fiber is gone only waits for its disposer; it holds no id.
-    if (holder !== undefined && isLive(holder.owner)) refuse(OVERRIDE_REFUSAL.exists, who)
+    // A holder that is no longer live (its fiber is gone) only waits for its disposer; it holds no id.
+    if (holder !== undefined && isLiveEntry(holder)) refuse(OVERRIDE_REFUSAL.exists, who)
     if (holder !== undefined) holder.disposed = true
     const entry = { id, namespace: who.namespace, plugin: who.pkg, version: who.version, def, owner: who.fiber, root: who.root, disposed: false, logged: new Set() }
     const remove = () => {

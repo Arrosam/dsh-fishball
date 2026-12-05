@@ -15,7 +15,8 @@ import { LOG } from './constants.js'
 /**
  * @param deps.sessions - the domain's `sessions` port (`start`)
  * @param deps.managed - K1c `ManagedState` (`manage`)
- * @param deps.manage - optional internal assignment path for the native MCP start
+ * @param deps.manage - optional `(sessionId, principalKey)` work-assignment path: the native MCP
+ *   start's `manageWork` for its caller, or routing's `manageWorkNow` for a plugin start
  * @param deps.logger - `{warn}`
  * @param args - session_start's arguments, already checked against its schema and payload rules
  * @param principalKey - the principal that will manage the session

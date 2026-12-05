@@ -1014,6 +1014,8 @@ window.__ModuleLoader__.load({
       const toggle = (id, on) => void save([{ op: OP_SET, path: SETTING_PATH.disabledOverrides, value: on ? off.filter((each) => each !== id) : [...off, id] }])
       const words = (...parts) => parts.filter(Boolean).join(t('overrideSeparator'))
       const rows = overrides.map((row) => {
+        // A disabled id no plugin holds now has no tool name or package when its id is unreadable,
+        // and never a package: its row is named by what the id itself says.
         const title = words(row.tool ?? row.id, row.plugin ?? row.namespace)
         return h('div', { key: row.id, style: STYLE.tokenLine, [DATA.override]: row.id },
           h('div', { style: STYLE.tokenMain },

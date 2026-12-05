@@ -170,6 +170,9 @@ export const LOG = Object.freeze({
   patrolFailed: 'a patrol failed',
   stopFailed: 'a drifted session could not be stopped',
   emitRefused: 'the drift event was refused',
+  /** The diagnostic of a connector service that is missing or has another apiVersion. */
+  apiVersion: 'api-version',
+  startBriefRefused: 'a session started with session_start was not briefed',
   /** The emit failure's code when the connector's services are gone. */
   noService: 'no-service',
 })
