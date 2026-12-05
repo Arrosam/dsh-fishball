@@ -14,6 +14,7 @@ import { findAll, textOf } from 'fishball-test-helpers/react-shim'
 import { HARNESS, HOME, HOOK, Q, V3 } from './constants.mjs'
 import { DEFAULT_PROJECT, board, boardTab, pathOf, project, session, task } from './page.mjs'
 import { pulseCounts, tileIds } from './home-cases.mjs'
+import { deferred } from 'fishball-test-helpers/wait'
 
 const H = V3.hook
 const C = V3.copy
@@ -67,6 +68,9 @@ export function crumbs(tab) {
   return tab.byAttr(H.crumb).filter((n) => !hidden(n)).map((n) => n.props[H.crumb])
 }
 export const current = (tab) => norm(textOf(findAll(tab.byAttr(H.breadcrumb), (n) => n.props?.[H.current] === 'page')[0] ?? { children: [] }))
+/** The server's delete preview of Project `target` (test data: 6 Projects, 10 tasks, 3 sessions, to Default). */
+const previewOf = (target) => ({ id: target.id, project_path: pathOf(target), project_ids: [target.id], projects: 6, task_ids: [], tasks: 10, sessions: 3, destination: { id: V3.defaultId, project_path: V3.defaultName }, confirm_token: 'fbtest-token-' + target.id })
+const previewAnswer = (target) => ({ status: HARNESS.ok, json: { ok: true, revision: 1, preview: previewOf(target) } })
 async function home(c, overrides) {
   const tab = await boardTab(c, { open: null })
   await tab.deliver(frame(overrides))
@@ -188,7 +192,7 @@ export function registerProjectCases() {
   for (const [label, target, landing, outcomes] of DELETE_ROWS) {
     caseTest('TBPV-ST-03', label, 'trash → the server\'s preview in a dialog (Delete <path>?, Projects / Tasks / Sessions / destination) → Cancel sends nothing → trash → Delete posts the token once → the outcome line → the next frame without the folder lands on ' + (landing ? 'its nearest surviving ancestor' : 'Home'), async (c) => {
       const tab = await inProject(c, target)
-      const preview = { id: target.id, project_path: pathOf(target), project_ids: [target.id], projects: 6, task_ids: [], tasks: 10, sessions: 3, destination: { id: V3.defaultId, project_path: V3.defaultName }, confirm_token: 'fbtest-token' }
+      const preview = previewOf(target)
       const sessions = outcomes.map((outcome, i) => ({ taskId: 't_fbtest_' + i, bindingId: 'b_fbtest_' + i, sessionId: 'session-' + i + 'abcdef-fbtest', targetId: 't-fbtestviewaaaaaaaa', outcome }))
       const calls = []
       tab.answer(V3.route, (call) => {
@@ -225,6 +229,34 @@ export function registerProjectCases() {
       else assert.ok(folders(tab).includes(P.studio.id) && cards(tab).length === 0, 'Home')
     })
   }
+
+  // R3-P2 (the independent review, relayed by the lead 2026-12-06): a preview belongs to the folder that asked for it.
+  // A's preview answered after the owner moved to B opens no dialog on B (whose Delete would confirm A), and is not
+  // kept for a later return to A; a fresh trash on A still previews and confirms A. ST: trash A → B → A's answer → A.
+  caseTest('R3-P2-preview', 'answered after a move', 'trash on Studio notes, then Field research opened before the preview answers: the late answer opens no delete dialog and no Delete there; back on Studio notes no dialog either; a fresh trash previews Studio notes again and Delete confirms Studio notes\' token', async (c) => {
+    const [a, b] = [P.studio, P.empty]
+    const tab = await inProject(c, a)
+    const late = deferred()
+    const calls = []
+    tab.answer(V3.route, (call) => {
+      calls.push(call.json())
+      if (calls.length === 1) return late.promise
+      return call.json()?.confirm_token ? { status: HARNESS.ok, json: { ok: false, code: 'stale' } } : previewAnswer(a)
+    })
+    const dialogs = () => [tab.byAttr(H.deleteDialog).length, tab.action(V3.action.confirmDelete).length]
+    await tab.press(tab.action(V3.action.deleteProject)[0], 'trash on ' + a.name)
+    await tab.openProject(b.id)
+    assert.equal(current(tab), b.name, 'precondition: on ' + b.name)
+    late.resolve(previewAnswer(a))
+    await tab.settle()
+    assert.deepEqual(dialogs(), [0, 0], 'no delete dialog and no Delete on ' + b.name)
+    await tab.openProject(a.id)
+    assert.deepEqual(dialogs(), [0, 0], 'back on ' + a.name + ': the stale preview is not shown')
+    await tab.press(tab.action(V3.action.deleteProject)[0], 'trash on ' + a.name + ' again')
+    assert.equal(tab.byAttr(H.deleteDialog)[0]?.props[H.deleteDialog], a.id, 'the fresh preview\'s dialog is ' + a.name + '\'s')
+    await tab.press(tab.action(V3.action.confirmDelete)[0], 'Delete project')
+    assert.deepEqual(calls, [{ id: a.id }, { id: a.id }, { id: a.id, confirm_token: previewOf(a).confirm_token }], 'only ' + a.name + ' is previewed and confirmed')
+  })
 
   // ================================================================ no progress measure (EP over the screens)
   caseTest('TBPV-EP-04', 'no progress', 'neither Home nor a Project draws a meter, a progress bar, an average or a percentage', async (c) => {
