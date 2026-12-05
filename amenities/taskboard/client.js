@@ -1400,8 +1400,11 @@ window.__ModuleLoader__.load({
       const open = board.tasks.filter(isOpen)
       const needs = new Map(open.map((task) => [task, needsOf(view, task)]))
       const row = (task, state, action, key = task.id) => h(HomeRow, { key, view, task, state, action })
+      // Every decision a task waits on, each Approve named by its own review: sibling step reviews of one
+      // stage can wait at once, and a filtered row must not hide any of them.
+      const actionsOf = (task) => needs.get(task).filter((item) => item.action).map((item) => h(React.Fragment, { key: item.key }, item.action))
       if (view.filter) {
-        const rows = open.filter((task) => task.status === view.filter).map((task) => row(task, liveState(view, task), needs.get(task).find((item) => item.action)?.action))
+        const rows = open.filter((task) => task.status === view.filter).map((task) => row(task, liveState(view, task), actionsOf(task)))
         const clear = iconButton(t('back'), IconCloseOutlineRegular, () => view.setFilter(undefined), { [HOOK.action]: BOARD.action.clearFilter })
         return h(Zone, { zone: BOARD.zone.filter, title: statusText(t, view.filter), count: rows.length, tools: clear },
           rows.length > 0 ? h('ul', { className: S.homeList }, rows) : h(Empty, { t }))
