@@ -69,8 +69,8 @@ window.__ModuleLoader__.load({
        */
       iframeAllow: 'clipboard-write *',
       /**
-       * The framed page is an admission launch that the child redirects after redeeming its
-       * ticket, so the frame sends no referrer onward.
+       * The framed page is an admission launch, or a hosted URL that may carry the owner's `?token=`,
+       * which the child or the edge redirects after redeeming, so the frame sends no referrer onward.
        */
       iframeReferrerPolicy: 'no-referrer',
       /** Open in new window (Q7): a framed URL top-level, with first-party cookies (Safari; sites that refuse framing); no opener or referrer. */

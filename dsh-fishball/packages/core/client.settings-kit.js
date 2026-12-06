@@ -45,6 +45,8 @@ window.__ModuleLoader__.load({
       button: Object.freeze({ primary: 'primary', outline: 'outline', ghost: 'ghost', size: 'sm' }),
       loopback: Object.freeze(['localhost', '127.0.0.1', '[::1]']),
       protocol: Object.freeze({ https: 'https:', http: 'http:' }),
+      /** The connector's set_access_url form (quick-access.js WEB_URL): `https?://` then a host, so `https:host` is refused here too. */
+      webUrl: /^https?:\/\/[^/\\\s?#]/i,
       id: /^[A-Za-z0-9_-]{1,64}$/,
       digits: /^\d+$/,
       escape: 'Escape',
@@ -751,7 +753,7 @@ window.__ModuleLoader__.load({
       range: (min, max, optional = false) => (text) => (optional && text === '') || (KIT.digits.test(text) && Number(text) >= min && Number(text) <= max) ? '' : { key: 'range', values: { min, max } },
       id: (text) => (KIT.id.test(text) ? '' : { key: 'id' }),
       /** Any absolute http(s) URL without user or password (the quick access URL's server rule). */
-      webUrl: (text) => (text === '' ? '' : urlCheck(text, { httpLoopbackOnly: false })),
+      webUrl: (text) => (text === '' ? '' : KIT.webUrl.test(text) ? urlCheck(text, { httpLoopbackOnly: false }) : { key: 'notUrl' }),
       /** https only (client metadata URLs). */
       httpsUrl: (text) => (text === '' ? '' : urlCheck(text, { httpsOnly: true })),
       /** A required MCP URL: https, http on loopback. */

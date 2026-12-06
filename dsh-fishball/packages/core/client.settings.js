@@ -381,6 +381,7 @@ window.__ModuleLoader__.load({
     }
 
     /** A staged card over plain text fields at nested paths (identity, links, advanced). */
+    /** A card of staged text fields; a field's optional `Action` component sits beside its input (`{kit, staged, field}`). */
     function TextCard({ card, k, id, fields }) {
       const { kit, value } = card
       const staged = kit.useStaged({
@@ -389,7 +390,8 @@ window.__ModuleLoader__.load({
         save: async (draft) => (await card.write(fields.map((field) => op(field.path, draft[field.name])))) || { [fields[0].name]: card.t('saveFailed') },
       })
       return h(kit.Card, { k, state: card.state, dirty: staged.dirty, saved: staged.saved, footer: staged.footer },
-        fields.map((field) => h(kit.StagedRow, { key: field.name, k: field.k, staged, field: field.name, inputProps: { disabled: card.disabled, placeholder: field.placeholder } })))
+        fields.map((field) => h(kit.StagedRow, { key: field.name, k: field.k, staged, field: field.name, inputProps: { disabled: card.disabled, placeholder: field.placeholder } },
+          field.Action && h(field.Action, { kit, staged, field: field.name }))))
     }
 
     // ---- General
@@ -601,40 +603,32 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Sidebar links: the Quick access URL, staged, with its Test (single sidebar URL; every profile). The main DSH's
+     * The Quick access URL's Test (single sidebar URL; every profile) and its result, beside the field. The main DSH's
      * Fishball entry frames this URL, which may carry the owner's `?token=`; the Test route never probes the query.
      */
-    function LinksCard({ card }) {
-      const { kit } = card
+    function UrlTest({ kit, staged, field }) {
       const [test, setTest] = React.useState(null)
-      const staged = kit.useStaged({
-        id: 'fb.card.links',
-        values: { url: text(at(card.value, SHARED.path.quickAccessUrl)) },
-        rules: { url: kit.rules.webUrl },
-        save: async (draft) => (await card.write([op(SHARED.path.quickAccessUrl, draft.url)])) || { url: card.t('saveFailed') },
-      })
+      const url = staged.draft[field].trim()
+      React.useEffect(() => setTest(null), [url])
       const runTest = async () => {
-        const url = staged.draft.url.trim()
-        staged.blur('url')
-        if (kit.rules.webUrl(url) || url === '') return
+        staged.blur(field)
+        if (url === '' || kit.rules.webUrl(url)) return
         setTest(kit.state.busy)
         const answer = await request(SHARED.exposure.test, { url })
         setTest(answer?.ok === true && typeof answer.result === 'string' ? answer.result : 'unreachable')
       }
-      React.useEffect(() => setTest(null), [staged.draft.url])
-      const testTag = test === null ? null : test === kit.state.busy ? h(kit.StateLine, { tone: 'busy' }, kit.copy.word('testing'))
-        : h(kit.KitTag, { tone: PAGE.testTone[test] ?? 'bad' }, kit.copy.test(test))
-      return h(kit.Card, { k: 'fb.card.links', state: card.state, dirty: staged.dirty, saved: staged.saved, footer: staged.footer },
-        h(kit.StagedRow, { k: 'fb.quickAccessUrl', staged, field: 'url', inputProps: { placeholder: kit.copy.word('notSet'), disabled: card.disabled } },
-          h(kit.Button, { type: 'button', size: PAGE.button.size, variant: PAGE.button.outline, disabled: test === kit.state.busy || staged.draft.url.trim() === '', onClick: () => void runTest(), 'data-fishball-exposed-test': true }, kit.copy.word('test'))),
-        testTag === null ? null : h(kit.Row, { label: '' }, h(kit.Line, null, testTag)))
+      return h(React.Fragment, null,
+        h(kit.Button, { type: 'button', size: PAGE.button.size, variant: PAGE.button.outline, disabled: test === kit.state.busy || url === '', onClick: () => void runTest(), 'data-fishball-exposed-test': true }, kit.copy.word('test')),
+        test === null ? null : test === kit.state.busy ? h(kit.StateLine, { tone: 'busy' }, kit.copy.word('testing'))
+          : h(kit.KitTag, { tone: PAGE.testTone[test] ?? 'bad' }, kit.copy.test(test)))
     }
 
     function ConnectionsSection({ card }) {
       const [targets, refresh, invalidate] = useRoute(SHARED.targets.list, isTargets)
       return h(React.Fragment, null,
         h(TargetsBlock, { card, targets, refresh, invalidate }),
-        h(LinksCard, { card }),
+        h(TextCard, { card, k: 'fb.card.links', id: 'fb.card.links', fields: [
+          { name: 'url', k: 'fb.quickAccessUrl', path: SHARED.path.quickAccessUrl, rule: card.kit.rules.webUrl, placeholder: card.kit.copy.word('notSet'), Action: UrlTest }] }),
         h(TextCard, { card, k: 'fb.card.advanced', id: 'fb.card.advanced', fields: [
           { name: 'url', k: 'fb.clientMetadataUrl', path: SHARED.path.clientMetadataUrl, rule: card.kit.rules.httpsUrl }] }))
     }
