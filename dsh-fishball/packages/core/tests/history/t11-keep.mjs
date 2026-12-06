@@ -238,10 +238,14 @@ const POINTERS = Object.freeze({
 })
 const line = (value) => JSON.stringify(value) + '\n'
 const parsed = async (file) => { const text = await contentOf(file); return text === undefined ? undefined : JSON.parse(text) }
+/** A write's own temp beside file (<file>.<unique>.tmp; round 4: every write fills its own), never chat.json, its aside copy or a lock. */
+const isTempOf = (file, name) => path.dirname(String(name)) === path.dirname(file) && path.basename(String(name)).startsWith(path.basename(file) + '.') && String(name).endsWith(V3.tempSuffix)
+/** The temps beside file whose pointer satisfies accepts (the switches being made now). */
+const pendingTemps = (file, accepts) => fs.readdirSync(path.dirname(file)).map((name) => path.join(path.dirname(file), name)).filter((name) => isTempOf(file, name) && accepts(tempPointer(name) ?? {}))
 /** durable files (root = the temp folder) over a spy port, for <root>/chat.json; fail(op, target, args, world) may act and inject. */
 async function swapWorld(root, fail) {
   const file = path.join(root, T9.dirs.pointer)
-  const world = { file, prev: file + V3.prevSuffix, temp: file + V3.tempSuffix, root }
+  const world = { file, prev: file + V3.prevSuffix, root }
   const spy = spyFs({ fail: (op, target, args) => fail?.(op, target, args, world) })
   world.durable = (await moduleOf('durable')).createDurableFiles(spy.port, { root })
   world.log = spy.log
@@ -363,9 +367,9 @@ function registerPub(t) {
     const checks = []
     await w.durable.swap(w.file, NEXT, OLD, async () => { checks.push(w.log.length) })
     assert.deepEqual(await parsed(w.file), NEXT, 'chat.json')
-    const synced = w.log.findIndex((e) => e.op === SPY.sync && e.file === w.temp)
+    const synced = w.log.findIndex((e) => e.op === SPY.sync && isTempOf(w.file, e.file))
     const aside = w.log.findIndex((e) => isAside(e.op, e.args, w.file))
-    const linked = w.log.findIndex((e) => e.op === V3.link && String(e.args[0]) === w.temp && String(e.args[1]) === w.file)
+    const linked = w.log.findIndex((e) => e.op === V3.link && isTempOf(w.file, e.args[0]) && String(e.args[1]) === w.file)
     const folder = w.log.findIndex((e, i) => i > linked && e.op === SPY.sync && e.file === root)
     assert.equal(checks.length, 1, 'check() did not run once')
     assert.ok(synced >= 0 && synced < checks[0], 'the temp is not fsynced before check()')
@@ -739,7 +743,7 @@ function registerDur(t) {
     const inj = { committed: false, done: false }
     const fail = (op, file, args) => {
       // only the switch's own link of its temp (start-up recovery's repair links chat.json.prev, and fails on a fresh home)
-      if (isOnto(op, args, s.home.pointerFile) && String(args[0]) === s.home.pointerFile + V3.tempSuffix) inj.committed = true
+      if (isOnto(op, args, s.home.pointerFile) && isTempOf(s.home.pointerFile, args[0])) inj.committed = true
       if (inj.committed && !inj.done && op === SPY.sync && file === s.home.directory) { inj.done = true; return fsError(V3.eio) }
       return undefined
     }
@@ -798,7 +802,7 @@ function registerDur(t) {
       const w = await swapWorld(root, (op, file, args, world) => {
         if (isOnto(op, args, world.file)) inj.linked = true
         if (inj.linked && !inj.synced && op === SPY.sync && file === world.root) { inj.synced = true; return fsError(V3.eio) }
-        if (restoreFails && inj.synced && op === SPY.rename && String(args[0]) === world.prev) return fsError(V3.eio)
+        if (restoreFails && inj.synced && op === V3.link && String(args[0]) === world.prev) return fsError(V3.eio)
         return undefined
       })
       await fsp.writeFile(w.file, line(OLD))
@@ -1037,17 +1041,24 @@ function tempPointer(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return undefined }
 }
 
+/** The flip's switch fails after its aside rename (EIO linking the temp of the previous pointer): answers {done} once it fired. */
+function failFlipLink(tc, s) {
+  const inj = { done: false }
+  patchFs(tc, 'link', (link) => async (from, to, ...rest) => {
+    const target = isTempOf(s.home.pointerFile, from) && tempPointer(String(from))
+    if (!inj.done && String(to) === s.home.pointerFile && s.home.seeded && target?.sessionId === sourceOf(s) && target.generation === undefined) {
+      inj.done = true
+      throw errnoError(V3.errno.eio)
+    }
+    return link(from, to, ...rest)
+  })
+  return inj
+}
+
 function registerR4FlipPause(t) {
   t('HT-V3-R4-FLIPPAUSE-ST-01', 'EIO on the flip\'s link', "a participant's forward rebind fails (successor unwritten), then the flip's switch fails after the aside rename (EIO on linking the previous pointer into place; the expected pointer is restored): paused, chat.json still the successor's, and every participant still (or again) on the successor, the successor the manager: pointer and references agree; nothing deleted", async (tc) => {
     const s = t9Scope(tc)
-    const inj = { done: false }
-    patchFs(tc, 'link', (link) => async (from, to, ...rest) => {
-      if (!inj.done && String(to) === s.home.pointerFile && String(from) === s.home.pointerFile + V3.tempSuffix && s.home.seeded && tempPointer(String(from))?.sessionId === sourceOf(s) && tempPointer(String(from))?.generation === undefined) {
-        inj.done = true
-        throw errnoError(V3.errno.eio)
-      }
-      return link(from, to, ...rest)
-    })
+    const inj = failFlipLink(tc, s)
     const { p } = await seededRun(s, { setup: (proc) => failForward(proc) })
     assert.ok(inj.done, "harness: the flip's link was not reached")
     const j = await s.home.latest()
@@ -1061,6 +1072,9 @@ function registerR4FlipPause(t) {
     assert.equal(acceptedOf([p], 0).at(-1)?.to, successor, T9.participants[0] + ' (moved forward) is not on the successor')
     assert.equal(idOf(p.port.live() ?? (await bounded(p.manager.activate())).value), successor, 'the manager is not the successor')
     await assertStored(p, [sourceOf(s), ...idsOf(j)])
+    // the paused job released the old source's lease (§2.8 layer 1)
+    const lease = await p.store.lease(sourceOf(s)).catch((e) => assert.fail('the old lease is still held after the pause (' + e?.name + ')'))
+    await lease.release()
   })
 }
 
@@ -1070,9 +1084,9 @@ function registerR4SameTarget(t) {
     const s = t9Scope(tc)
     const box = {}
     patchFs(tc, 'rename', (rename) => async (from, to, ...rest) => {
-      const target = s.home.seeded && tempPointer(s.home.pointerFile + V3.tempSuffix)
-      if (box.bytes === undefined && String(from) === s.home.pointerFile && String(to) === s.home.pointerFile + V3.prevSuffix
-        && target?.sessionId === sourceOf(s) && target.generation === undefined) box.bytes = foreignPointer(s.home, target)
+      const flip = (pointer) => pointer.sessionId === sourceOf(s) && pointer.generation === undefined
+      if (box.bytes === undefined && s.home.seeded && String(from) === s.home.pointerFile && String(to) === s.home.pointerFile + V3.prevSuffix
+        && pendingTemps(s.home.pointerFile, flip).length > 0) box.bytes = foreignPointer(s.home, { sessionId: sourceOf(s) })
       return rename(from, to, ...rest)
     })
     const { p } = await seededRun(s, { setup: (proc) => failForward(proc) })
@@ -1107,8 +1121,7 @@ function registerR4Temp(t) {
     const s = t9Scope(tc)
     const inj = { done: false }
     patchFs(tc, 'rm', (rm) => async (target, ...rest) => {
-      const temp = s.home.pointerFile + V3.tempSuffix
-      if (!inj.done && String(target) === temp && s.home.seeded && sameFile(temp, s.home.pointerFile) && tempPointer(temp)?.generation !== undefined) {
+      if (!inj.done && isTempOf(s.home.pointerFile, target) && s.home.seeded && sameFile(String(target), s.home.pointerFile) && tempPointer(String(target))?.generation !== undefined) {
         inj.done = true
         throw errnoError(V3.errno.eperm)
       }
@@ -1133,7 +1146,7 @@ function registerR4Temp(t) {
     const inj = { linked: false, done: false }
     const w = await swapWorld(root, (op, file, args, world) => {
       if (isOnto(op, args, world.file)) inj.linked = true
-      if (inj.linked && !inj.done && op === 'rm' && file === world.temp) { inj.done = true; return errnoError(V3.errno.eperm) }
+      if (inj.linked && !inj.done && op === 'rm' && isTempOf(world.file, file)) { inj.done = true; return errnoError(V3.errno.eperm) }
       return undefined
     })
     await fsp.writeFile(w.file, line(OLD))
@@ -1144,14 +1157,6 @@ function registerR4Temp(t) {
 }
 
 // ---------------------------------------------------------------- R4-REPAIR: chat.json.prev is repaired only for a live generation
-/** A flip whose switch fails after its aside rename (EIO linking the previous pointer's temp): the generation pauses. */
-function failFlipLink(tc, s) {
-  patchFs(tc, 'link', (link) => async (from, to, ...rest) => {
-    const temp = s.home.pointerFile + V3.tempSuffix
-    if (String(to) === s.home.pointerFile && String(from) === temp && s.home.seeded && tempPointer(temp)?.sessionId === sourceOf(s) && tempPointer(temp)?.generation === undefined) throw errnoError(V3.errno.eio)
-    return link(from, to, ...rest)
-  })
-}
 const crashAfter = (point) => async (arg) => { if (arg.point === point && arg.phase === V3.point.after) throw new Error(V3.crash) }
 
 function registerR4Repair(t) {
@@ -1163,7 +1168,7 @@ function registerR4Repair(t) {
     // a running generation's repair: HT-V3-R5-RESTART-ST-01 (a cut between the aside rename and the link, two more switches)
   ]
   for (const [row, arrange, state, repaired] of ROWS) {
-    const outcome = repaired ? 'repairs it: chat.json holds the aside pointer again and the manager is its session' : 'does not resurrect it: no chat.json (the legacy path: the next activation creates a new manager), chat.json.prev kept'
+    const outcome = repaired ? 'repairs it: chat.json holds the aside pointer again (the .prev name dropped, no alias) and the manager is its session' : 'does not resurrect it: no chat.json (the legacy path: the next activation creates a new manager), chat.json.prev kept'
     t('HT-V3-R4-REPAIR-DT-01', row, 'a generation ' + row + ', then chat.json absent beside chat.json.prev (removed by hand / a crash between aside and link): start-up recovery ' + outcome, async (tc) => {
       const s = t9Scope(tc)
       const { p } = await seededRun(s, arrange(tc, s))
@@ -1172,17 +1177,19 @@ function registerR4Repair(t) {
       await p.close()
       const prev = s.home.pointerFile + V3.prevSuffix
       // repaired rows: a crash between the aside rename and the link (chat.json moved aside); the others: removed by hand
-      if (repaired) await fsp.rename(s.home.pointerFile, prev)
+      // beside an earlier switch's chat.json.prev (a failed flip drops its own aside name, so one is put there if none is left)
+      if (repaired || await contentOf(prev) === undefined) await fsp.rename(s.home.pointerFile, prev)
       else await fsp.rm(s.home.pointerFile)
       const aside = await fsp.readFile(prev, 'utf8')
       const next = await reopenHome(s)
       await resumeOnce(next)
-      assert.equal(await fsp.readFile(prev, 'utf8'), aside, 'chat.json.prev changed or was deleted')
       if (repaired) {
+        assert.equal(await contentOf(prev), undefined, 'chat.json.prev was kept beside the repaired chat.json')
         assert.equal(await s.home.pointerBytes(), aside, 'chat.json was not repaired from chat.json.prev')
         assert.equal(idOf((await bounded(next.manager.activate())).value), JSON.parse(aside).sessionId, 'the manager is not the repaired pointer\'s session')
         return
       }
+      assert.equal(await fsp.readFile(prev, 'utf8'), aside, 'chat.json.prev changed or was deleted')
       assert.equal(await s.home.pointerBytes(), undefined, 'start-up recovery resurrected chat.json.prev (' + aside.trim() + ')')
       await bounded(next.manager.activate())
       const created = (await s.home.pointer())?.sessionId
@@ -1552,8 +1559,6 @@ function step() {
 function registerR5Cas(t) {
   const { old: OLD, next: NEXT, theirs: THEIRS } = POINTERS
   const R = V3.r5
-  /** A file beside chat.json that a writer fills (a temp, whatever its name): not chat.json itself nor its aside copy. */
-  const isTempOf = (file, name) => name !== file && name !== file + V3.prevSuffix && path.dirname(name) === path.dirname(file) && path.basename(name).startsWith(path.basename(file))
   tempCase('HT-V3-R5-CAS-ST-01', 'first record racing a swap', "a first manager's record (one process) and a rotation's swap old → next (another) interleaved step by step (the record fills its temp after the swap filled its own, the swap's aside rename waits for that, the record's commit waits for the swap): the swap never reports success while chat.json holds the record's value, and the record never replaces the valid pointer that existed", async (root) => {
     const file = path.join(root, T9.dirs.pointer)
     await fsp.writeFile(file, line(OLD))
