@@ -67,7 +67,7 @@ export const DETAIL = Object.freeze({ uninstall: 'Uninstall from Fishball', use:
 
 /** The page's own handles. */
 export const HOOK = Object.freeze({
-  state: 'data-fishball-instance-state', retry: 'data-fishball-instance-retry', port: 'data-fishball-instance-port',
+  state: 'data-fishball-instance-state', retry: 'data-fishball-instance-retry', port: 'data-fishball-instance-port', portBusy: 'data-fishball-instance-port-busy',
   open: 'data-dsh-instance-open', reconnect: 'data-dsh-instance-reconnect', target: 'data-dsh-instance-target',
   check: 'data-fishball-model-check', add: 'data-fishball-model-add', entry: 'data-fishball-model-entry',
   tab: 'data-fishball-tab', installOpen: 'data-fishball-install-open',
@@ -80,7 +80,7 @@ export const WORDS = Object.freeze({ open: Object.freeze({ en: 'Open Fishball', 
 
 /**
  * The status card's Fishball port row (README "Fishball port and Exposed URL"; the design's copy): its
- * label and words, and the status's `launch` {requestedPort, port, busy, configuredPort} that drive
+ * label and words, the busy-port notice's words, and the status's `launch` {requestedPort, port, busy, configuredPort} that drive
  * it; "Restart needed" beside Restart while running and configuredPort differs from requestedPort.
  */
 export const PORT_ROW = Object.freeze({
@@ -96,15 +96,17 @@ export const PORT_ROW = Object.freeze({
 
 /**
  * The staged Launch form (README "Settings page"): Enabled and the Fishball port (row config
- * `childPort`, 1024–65535, empty = unset), written by one Save as DSH ConfigForm ops.
+ * `childPort`, 1–65535, empty = unset), written by one Save as DSH ConfigForm ops; the full Plugins
+ * page shows the field's hint under it, the compact Settings section hides it.
  */
 export const PORT_FORM = Object.freeze({
   field: 'childPort',
   enabled: 'enabled',
   label: 'Fishball port',
   placeholder: 'Automatic',
-  invalid: '1024–65535',
-  min: 1024,
+  invalid: '1–65535',
+  hint: "A fixed local port for Fishball's DSH, so a tunnel can point straight at it. Empty: automatic. Restart Fishball to apply; if the port is busy, Fishball starts on an automatic port and warns with the port it used. Sign-in stays required on this port.",
+  min: 1,
   max: 65535,
   set: (path, value) => ({ op: 'set', path: [path], value }),
   unset: (path) => ({ op: 'unset', path: [path] }),

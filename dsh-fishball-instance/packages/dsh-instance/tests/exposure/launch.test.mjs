@@ -3,9 +3,10 @@
  * Exposed URL", "Hosted child permissions"; IMPLEMENTATION.md "Instance", Decisions 1 and 2), through
  * the real host row and native runtime up to the OS spawn boundary (host/launch-world.mjs; no process
  * starts).
- * - the port is the row's config `childPort` (a whole number 1024–65535, absent = automatic,
+ * - the port is the row's config `childPort` (a whole number 1–65535, absent = automatic,
  *   volatile), read live at each launch; an invalid one is automatic. A set port is probed on
- *   127.0.0.1: free → the launch's `--port` and the overlay's webserver row both name it; busy → the
+ *   127.0.0.1: free → the launch's `--port` and the overlay's webserver row both name it; busy or refused
+ *   by the OS (EACCES) → the
  *   automatic port 0, recorded as busy; the child-side row's config carries the requested port
  *   either way;
  * - the kept exposure.json `{format: 1, exposedUrl}`: a missing or unreadable one adds no trusted
@@ -19,9 +20,9 @@
  *
  * | Case | Technique | Input | Expected launch |
  * |---|---|---|---|
- * | XL-DT-01 ×5 | EP + BVA (automatic) | childPort absent / 1023 / 65536 / 8080.5 / '8080' | port 0, requestedPort null, launch not busy (configuredPort null when absent) |
+ * | XL-DT-01 ×5 | EP + BVA (automatic) | childPort absent / 0 / 65536 / 8080.5 / '8080' | port 0, requestedPort null, launch not busy (configuredPort null when absent) |
  * | XL-DT-02 | DT | childPort p, free | --port p = webserver port; requestedPort p; launch {p, null, false, p} |
- * | XL-DT-03 ×3 | DT + BVA | childPort held by another listener: an OS-picked port / 1024 / 65535 | port 0; requestedPort p; launch {p, null, true, p} |
+ * | XL-DT-03 ×3 | DT + BVA | childPort held by another listener: an OS-picked port / 1 (held, or refused by the OS) / 65535 | port 0; requestedPort p; launch {p, null, true, p} |
  * | XL-DT-04 ×5 | DT + EP over the URL host | kept https / https with port / three loopback URLs | --trusted-host fb.example.com / fb.example.com:8443 / none |
  * | XL-DT-06 ×4 | EP over the kept file | not JSON / format 2 / an older file with a free port and https / a URL carrying a user | automatic port; trusted host none / none / fb.example.com / none |
  * | XL-ST-07 | ST (live read) | childPort absent → free p → absent, a launch at each | automatic → p → automatic, with no re-apply |
@@ -49,7 +50,8 @@ const TRUSTED = Object.freeze([
   [URLS.withPort, URLS.withPortAuthority],
   ...URLS.loopback.map((url) => [url, undefined]),
 ])
-const ADDRESS_IN_USE = 'EADDRINUSE'
+/** A bind the OS refuses: the port is in use, or a low port this user may not bind. */
+const REFUSED_BINDS = Object.freeze(['EADDRINUSE', 'EACCES'])
 
 const listen = (port) => {
   const server = net.createServer().listen(port, LAUNCH_ARGS.loopback)
@@ -62,14 +64,14 @@ async function freePort() {
   await new Promise((resolve) => server.close(resolve))
   return port
 }
-/** `port` (default: one the OS picks) held by another listener until the case ends; one already in use is busy as it is. */
+/** `port` (default: one the OS picks) held by another listener until the case ends; one already in use or refused by the OS is busy as it is. */
 async function heldPort(t, port = PORT.zero) {
   try {
     const server = await listen(port)
     scopeOf(t).defer(() => new Promise((resolve) => server.close(resolve)))
     return server.address().port
   } catch (error) {
-    if (error.code !== ADDRESS_IN_USE) throw error
+    if (!REFUSED_BINDS.includes(error.code)) throw error
     return port
   }
 }
@@ -163,7 +165,7 @@ eachSdk((sdk) => {
     assertLaunch(await launchWith(t, sdk, { childPort: port }), fixed(port, false))
   })
 
-  for (const [part, wanted] of [['OS-picked', PORT.zero], ['min 1024', PORT.min], ['max 65535', PORT.max]]) {
+  for (const [part, wanted] of [['OS-picked', PORT.zero], ['min 1', PORT.min], ['max 65535', PORT.max]]) {
     caseTest(sdk, 'XL-DT-03', part, 'a childPort another listener holds: automatic port 0, the child row still carries it, launch busy', async (t) => {
       const port = await heldPort(t, wanted)
       assertLaunch(await launchWith(t, sdk, { childPort: port }), fixed(port, true))

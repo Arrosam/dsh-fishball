@@ -52,7 +52,7 @@ export const OVERLAY_ROW = Object.freeze({ webserver: 'webserver', child: 'dsh-i
 export const YAML = Object.freeze({ package: 'yaml', entry: 'dist/index.js' })
 
 /** The Fishball port's bounds (BVA; the instance's row config childPort) and test ports. */
-export const PORT = Object.freeze({ min: 1024, max: 65535, belowMin: 1023, aboveMax: 65536, fraction: 8080.5, asText: '8080', zero: 0, negative: -1, fixed: 47123, other: 52011 })
+export const PORT = Object.freeze({ min: 1, max: 65535, belowMin: 0, aboveMax: 65536, fraction: 8080.5, asText: '8080', zero: 0, negative: -1, fixed: 47123, other: 52011 })
 
 /**
  * Exposed URLs under core's rule (README): https, or http only on localhost / 127.0.0.1 / [::1]; no

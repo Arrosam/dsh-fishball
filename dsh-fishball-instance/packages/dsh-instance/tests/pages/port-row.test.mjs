@@ -1,24 +1,28 @@
 /**
  * The Fishball port on the instance's settings page (README "Settings page", "Fishball port and
  * Exposed URL"; the instance status route's `launch` {requestedPort, port, busy, configuredPort}):
- * - the status card's row [data-fishball-instance-port] says "Automatic" without a requested port,
- *   "Listening on {p}" when the ready child uses the requested port, "{p} in use · on {q}" when the
- *   requested port was busy, and is hidden while a requested port's child is not running (port null);
+ * - the status card's row [data-fishball-instance-port] shows the effective port: "Automatic" without a
+ *   requested port, "Listening on {port}" for the port the ready child uses (also after a busy
+ *   fallback), and is hidden while a requested port's child is not running (port null);
+ * - a busy launch adds the warning notice [data-fishball-instance-port-busy] role=alert
+ *   "{p} in use · on {q}"; it is absent otherwise;
  * - "Restart needed" beside Restart while the child runs (ready) and configuredPort differs from
  *   requestedPort;
  * - the staged Launch form holds Enabled and a "Fishball port" text field (placeholder "Automatic",
- *   invalid text "1024–65535", empty = unset), both written by the same Save.
+ *   invalid text "1–65535", empty = unset), both written by the same Save; its hint shows under it on the
+ *   full Plugins page and is hidden in the compact Settings → Fishball section.
  *
  * | Case | Technique | Input | Expected |
  * |---|---|---|---|
- * | PORT-DT automatic ×2 | DT | ready / stopped, no requested port | Automatic |
- * | PORT-DT listening | DT | ready, requested p, listening on p | Listening on p |
- * | PORT-DT busy | DT | ready, requested p busy, on q | p in use · on q |
- * | PORT-DT requested ×2 | DT | stopped / failed, requested p, no port (busy false / true) | no row |
+ * | PORT-DT automatic ×2 | DT | ready / stopped, no requested port | Automatic; no busy notice |
+ * | PORT-DT listening | DT | ready, requested p, listening on p | Listening on p; no busy notice |
+ * | PORT-DT busy | DT | ready, requested p busy, on q | Listening on q; alert "p in use · on q" |
+ * | PORT-DT requested ×2 | DT | stopped / failed, requested p, no port (busy false / true) | no row (notice: none / not claimed) |
  * | PORT-RESTART-DT ×6 | DT state × (configuredPort vs requestedPort) | ready: null→p / p→null / p→q / p=p; stopped, failed: differ | Restart needed beside Restart ×3 / none ×3 |
  * | PORT-FORM-EP ×2 | EP over the stored value | childPort unset / p | Enabled switch and a "Fishball port" text field, placeholder Automatic, text '' / 'p' |
- * | PORT-FORM-DT ×3 | BVA + EP (valid) | '1024' / '65535' on unset; '' on p | Save writes one [set 1024] / [set 65535] / [unset] |
- * | PORT-FORM-BVA ×4 | BVA + EP (invalid) | '1023' / '65536' / '8080.5' / 'abc' | "1024–65535" under the field; Save writes nothing |
+ * | PORT-FORM-HINT ×2 | EP over the surface | Plugins page / Settings → Fishball section | the hint under the field / the field without it |
+ * | PORT-FORM-DT ×3 | BVA + EP (valid) | '1' / '65535' on unset; '' on p | Save writes one [set 1] / [set 65535] / [unset] |
+ * | PORT-FORM-BVA ×4 | BVA + EP (invalid) | '0' / '65536' / '8080.5' / 'abc' | "1–65535" under the field; Save writes nothing |
  * | PORT-FORM-ST | ST | Enabled off and port typed, then Save | one write holding both fields |
  */
 import assert from 'node:assert/strict'
@@ -27,20 +31,21 @@ import { wordsOf } from '@dsh-instance/test-helpers/page'
 import { STAND_IN } from '@dsh-instance/test-helpers/primitives'
 import { findAll, textOf } from '@dsh-instance/test-helpers/react-shim'
 import { NO_PORT } from '../support/constants.mjs'
-import { HOOK, PORT_FORM, PORT_ROW, STATE } from './constants.mjs'
+import { HOOK, PORT_FORM, PORT_ROW, SLOT, STATE } from './constants.mjs'
 import { restartButton, scriptedInstance, statusOf } from './fakes.mjs'
 import { openSettings } from './open.mjs'
+import { openInstancePage } from './page.mjs'
 
 const { requested: p, actual: q, other: r } = PORT_ROW
 const launch = (requestedPort, port, busy, configuredPort) => ({ requestedPort, port, busy, ...(configuredPort === undefined ? {} : { configuredPort }) })
-/** [part, state, launch, the row's words or null (hidden)]. */
+/** [part, state, launch, the row's words or null (hidden), the busy notice's words, null (absent) or undefined (not claimed)]. */
 const ROWS = Object.freeze([
-  ['automatic, ready', STATE.ready, launch(null, q, false), PORT_ROW.automatic],
-  ['automatic, stopped', STATE.stopped, NO_PORT, PORT_ROW.automatic],
-  ['listening', STATE.ready, launch(p, p, false), PORT_ROW.listening(p)],
-  ['busy', STATE.ready, launch(p, q, true), PORT_ROW.busy(p, q)],
-  ['requested, stopped', STATE.stopped, launch(p, null, false), null],
-  ['requested busy, failed', STATE.failed, launch(p, null, true), null],
+  ['automatic, ready', STATE.ready, launch(null, q, false), PORT_ROW.automatic, null],
+  ['automatic, stopped', STATE.stopped, NO_PORT, PORT_ROW.automatic, null],
+  ['listening', STATE.ready, launch(p, p, false), PORT_ROW.listening(p), null],
+  ['busy', STATE.ready, launch(p, q, true), PORT_ROW.listening(q), PORT_ROW.busy(p, q)],
+  ['requested, stopped', STATE.stopped, launch(p, null, false), null, null],
+  ['requested busy, failed', STATE.failed, launch(p, null, true), null, undefined],
 ])
 /** [part, state, launch, Restart needed shown]. */
 const RESTART_NEEDED = Object.freeze([
@@ -62,30 +67,59 @@ const isNode = (n) => typeof n !== 'string'
 /** A node's own text, without attribute values. */
 const said = (n) => textOf(n).trim()
 
+/**
+ * The Fishball port field in `tree`, once it shows: its input and its own words (label, input, the
+ * text under it), read from its outermost block that holds no other field's label.
+ */
+async function portField(page, tree) {
+  const label = () => findAll(tree(), (n) => n.tag === 'label' && said(n) === PORT_FORM.label)[0]
+  await page.until(() => label())
+  const labels = (n) => findAll([n], (m) => m.tag === 'label')
+  return {
+    input: () => findAll(tree(), (n) => n.tag === 'input' && n.props.id === label().props.htmlFor)[0],
+    fieldWords: () => said(findAll(tree(), (n) => labels(n).length === 1 && labels(n)[0] === label())[0]),
+  }
+}
+
+/** The Fishball port field in the compact Settings → Fishball section, which renders the instance's editor slot. */
+async function compactField(t, sdk) {
+  const page = await openInstancePage(t, { sdk, respond: scriptedInstance().respond })
+  const [section] = page.entriesOf(SLOT.settingsSection)
+  const [editor] = page.entriesOf(SLOT.fishballEditor)
+  const renderSlot = (name, props) => (name === SLOT.fishballEditor ? page.React.createElement(editor.Component, props) : null)
+  const tree = await page.mount(SLOT.settingsSection, section, { close() {}, renderSlot })
+  return portField(page, tree)
+}
+
 /** The staged form's controls on a settings page whose stored childPort is `stored` (undefined: unset). */
 async function launchForm(t, sdk, stored) {
   const opened = await openSettings(t, sdk, { config: stored === undefined ? {} : { [PORT_FORM.field]: stored } })
   const { page, tree } = opened
-  const label = () => findAll(tree(), (n) => n.tag === 'label' && said(n) === PORT_FORM.label)[0]
-  await page.until(() => label())
-  const input = () => findAll(tree(), (n) => n.tag === 'input' && n.props.id === label().props.htmlFor)[0]
   const save = () => findAll(tree(), (n) => n.props[STAND_IN.save] !== undefined)[0]
+  const field = await portField(page, tree)
+  const { input } = field
   return {
-    ...opened, input,
+    ...opened, ...field,
     switches: () => findAll(tree(), (n) => n.props[STAND_IN.primitive] === 'Switch'),
     async type(text) { input().props.onChange({ target: { value: text }, currentTarget: { value: text } }); await page.settle() },
     save: () => page.press(save()),
-    /** The field's own words (label, input, the invalid text under it). */
-    fieldWords: () => said(findAll(tree(), (n) => n.children?.some((c) => c === label()))[0]),
   }
 }
 const byPath = (ops) => [...ops].sort((a, b) => a.path.join('.').localeCompare(b.path.join('.')))
 
 eachSdk((sdk) => {
-  for (const [part, state, value, words] of ROWS) {
-    caseTest(sdk, 'PORT-DT', part, `${state} with launch ${JSON.stringify(value)} → ${words === null ? 'no port row' : '"' + words + '"'}`, async (t) => {
+  for (const [part, state, value, words, notice] of ROWS) {
+    caseTest(sdk, 'PORT-DT', part, `${state} with launch ${JSON.stringify(value)} → ${words === null ? 'no port row' : '"' + words + '"'}${notice ? ', alert "' + notice + '"' : ''}`, async (t) => {
       const { page, tree } = await settingsWith(t, sdk, state, value)
-      const rows = findAll(tree(), (n) => n.props[HOOK.port] !== undefined && n.props[HOOK.port] !== false)
+      const hooked = (name) => findAll(tree(), (n) => n.props[name] !== undefined && n.props[name] !== false)
+      const notices = hooked(HOOK.portBusy)
+      if (notice === null) assert.deepEqual(notices, [], 'a busy notice: ' + notices.map(wordsOf))
+      if (notice) {
+        assert.equal(notices.length, 1, 'busy notices: ' + wordsOf(tree()))
+        assert.equal(notices[0].props.role, 'alert')
+        assert.ok(wordsOf(notices[0]).includes(notice), 'the notice says ' + wordsOf(notices[0]))
+      }
+      const rows = hooked(HOOK.port)
       if (words === null) return assert.deepEqual(rows, [])
       assert.equal(rows.length, 1)
       assert.ok(wordsOf(rows[0]).includes(PORT_ROW.label), 'the row has no label: ' + wordsOf(rows[0]))
@@ -116,6 +150,13 @@ eachSdk((sdk) => {
       assert.equal(form.input().props.placeholder, PORT_FORM.placeholder)
       assert.equal(form.input().props.value, text)
       assert.deepEqual(form.page.writes, [])
+    })
+  }
+
+  for (const [part, open, shown] of [['Plugins page', (t) => launchForm(t, sdk), true], ['Settings section', (t) => compactField(t, sdk), false]]) {
+    caseTest(sdk, 'PORT-FORM-HINT', part, `the ${part} → the Fishball port field ${shown ? 'with' : 'without'} its hint`, async (t) => {
+      const words = (await open(t)).fieldWords()
+      assert.equal(words.includes(PORT_FORM.hint), shown, 'the field says ' + words)
     })
   }
 
