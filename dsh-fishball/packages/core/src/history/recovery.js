@@ -32,9 +32,9 @@ async function refuse({ files, logger }, journal) {
 
 /**
  * The one reconcile (§2.10 settle table) of start-up recovery, every job and the failure handler, on the durable
- * `journal`; `failure` is the failing step's (never a deferral: those journal nothing). `deps.flip(journal, failure)`
- * and `deps.back(journal, failure)` are steps.js's way back after publication.
- * @param {{files: object, writer?: object, faults?: Function, logger?: object, flip: Function, back: Function}} deps
+ * `journal`; `failure` is the failing step's (never a deferral: those journal nothing). `deps.flip(journal, failure)`,
+ * `deps.back(journal, failure)` and `deps.late(journal)` are steps.js's ways back after publication.
+ * @param {{files: object, writer?: object, faults?: Function, logger?: object, flip: Function, back: Function, late: Function}} deps
  * @throws {HistoryError} history-pointer-unknown (no manager may be activated)
  */
 export async function settle(deps, journal, failure) {
@@ -44,10 +44,10 @@ export async function settle(deps, journal, failure) {
   await deps.files.repairPointer()
   const side = await pointerSide(deps.files, journal)
   const { state } = journal
-  // A finished generation is still watched (§2.10 I5); a pointer naming neither of its sessions is the owner's.
+  // A finished generation is still watched (§2.10 I5, I6); a pointer naming neither of its sessions is the owner's.
   if (state === STATE.done) {
     if (side === SIDE.source) return deps.back(journal, { code: CODE.pointerMoved, at: state })
-    return journal
+    return side === SIDE.successor ? deps.late(journal) : journal
   }
   if (side === undefined) return refuse(deps, journal)
   if (side === SIDE.source) {
