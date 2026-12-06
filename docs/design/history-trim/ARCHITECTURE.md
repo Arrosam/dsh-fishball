@@ -385,6 +385,10 @@ Then `fn({ events })` runs with the frozen log (seq 0 … H). The lease is relea
 | **Activation scan.** Every activation of the manager (X1 `onChange` to an id) queues a job, so a boundary that a restart missed is found even when app ready had no live manager. | main/index.js |
 | **close()** stops the job after its current step. | rotation.js `drive` |
 
+**Owner decisions (2026-12-06, after T9).**
+- **Search tools stay blocked in mail-notice conversations.** Core's mail guard (`manager/mail-guard.js`) denies every tool except the two mail-triage rule tools once the manager's log holds a mail notice, and the five session-query tools are no exception: untrusted mail content in context must not get broad history search. History trim changes nothing here. A successor whose carried tail still holds a notice is guarded the same way; one whose notices were all archived starts unguarded, as any new manager does. Covered by HT-MAILGUARD.
+- **Q12 accepted:** a message that reaches the old session after the switch stays there (§2.8 layer 3: the generation pauses, both logs are kept) and is not re-delivered.
+
 **Open (T9):** under full-suite load, the archive parity check of a rotation that follows an earlier rolled-back one occasionally fails (HT-CORRUPT-ST-01 2 of 15 loops, HT-REV-09 1 of 1 full run, never in isolation). The generation then rolls back and the next boundary retries: no data is lost, but the root cause (persistence read after remove + re-stage) is not yet found.
 
 The fixed temp file name stays. Every rotation write now runs under the process lock. The only other pointer writer, the first manager's record, runs only while no pointer exists, so it never races a rotation.
@@ -560,7 +564,7 @@ Integration fix: `session-store.js` throws `errors.js`'s `HistoryError` (exporte
 10. **Q10: Reading the frozen log.** `snapshotEvents` is deprecated for new calls. **Plan reads use the live snapshot that core already reads; the frozen read under the fence uses `sessionQuery.readSession` (cold).**
 
 11. **Q11 (B6): state outside §2.4 at the cut. Decided (owner, 2026-12-06):** everything carries over and only the context is slimmed: turn 1 re-seeds every `goal/change`, the last `todo/write` and the last `working-directory/change` from before the cut (§2.7 decisions); the successor's title is `Fishball：<its creation time>` (Q6's formatter) and the source's title is neither carried nor derived.
-12. **Q12 (T9): a message that reached the old session after the switch** (§2.8 layer 3). **Kept, not re-delivered:** the generation pauses and the message stays in the old session. Owner to decide whether core should re-deliver it into the successor, and in what form.
+12. **Q12 (T9): a message that reached the old session after the switch** (§2.8 layer 3). **Decided (owner, 2026-12-06): kept, not re-delivered.** The generation pauses and the message stays in the old session.
 
 **Host gates in G0** (each one is a stop condition from the plan):
 - G0-1: staging a cold session and resuming it as a live agent;
