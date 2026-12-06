@@ -31,7 +31,7 @@ function wakeOf(doc, task, sessions, step) {
     ...(unconfirmed ? { delivery: DELIVERY.unconfirmed } : {}),
   })
   const ownerWaits = ownerStands(doc, task, unit)
-  const due = dueUnits({ task, sessions }).filter((item) => !step || item === step)
+  const due = dueUnits({ task, sessions }).filter((item) => !step || item.id === step.id)
   if (anyIn(own, SESSION_STATE.waiting)) return at(WAKE_STATE.waitingForOwner)
   if (unit.status === STATUS.todo && !ownerWaits && due.length === 0) return at(WAKE_STATE.notActionable)
   if (anyIn(own, SESSION_STATE.running)) return at(WAKE_STATE.running)

@@ -146,9 +146,13 @@ export function attach(doc, { taskId, targetId, endpointEpoch, sessionId, title,
   let next = withActivity(bindings === doc.bindings && tasks === doc.tasks ? doc : { ...doc, bindings, tasks }, taskId, ACTIVITY.attach, sessionId, at)
   const current = next.tasks[index]
   const unit = unitOf(current, binding.stepId ?? undefined)
-  // The step keeps the sessions that worked on it in its history.
-  if (unit !== current) next = withTask(next, current, revisedUnit(current, unit, { ...(started(unit) ? changedStep(unit, { status: STATUS.inProgress }) : unit), workers: [...(unit.workers ?? []), sessionId] }, at, true))
-  else if (started(current)) next = withStatus(next, current, STATUS.inProgress, at)
+  if (unit === current) {
+    if (started(current)) next = withStatus(next, current, STATUS.inProgress, at)
+  } else {
+    // A step starts like a task (rule 3) and keeps the sessions that worked on it in its history.
+    const step = { ...(started(unit) ? changedStep(unit, { status: STATUS.inProgress }) : unit), workers: [...(unit.workers ?? []), sessionId] }
+    next = withTask(next, current, revisedTask(current, { procedure: withStep(current.procedure, unit.id, () => step) }, at))
+  }
   next = settleProcedure(next, taskId, at)
   return { doc: next, binding, from: task.status, to: next.tasks[index].status, unstaffed: unstaffed(next.tasks[index].procedure, activeBindings(next, taskId)) }
 }

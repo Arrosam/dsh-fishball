@@ -13,6 +13,7 @@ import { codePoints } from './input.js'
 import { HOOK } from './blocks.js'
 import { projection } from './projects.js'
 import { currentSteps } from './procedures.js'
+import { unitsOf } from './tasks.js'
 
 const GUIDE_TEXT = [
   '**Task board.** Your task board is the plan of the work you manage. Keep it current.',
@@ -76,11 +77,14 @@ function renderLiveBoard(board) {
         ...(task.procedure ? { procedure: { name: task.procedure.name, steps: currentSteps(task.procedure).map(({ id, name, status }) => ({ id, name, status })) } } : {}),
       })
     }
-    if (task.status !== STATUS.blocked) continue
-    const hook = task.block?.hook
-    if (hook?.kind === HOOK.dependency) dependencies.push({ id: task.id, dependsOn: hook.taskId, status: statuses.get(hook.taskId) ?? LIVE_BOARD_CONTEXT.noTask, unlocked: task.block.unlockedAt != null })
-    const answer = task.block?.resolution?.answer
-    if (answer) feedback.push({ id: task.id, answer })
+    // A blocked step carries its own block (a step is an internal task); `id` names it.
+    for (const unit of unitsOf(task)) {
+      if (unit.status !== STATUS.blocked) continue
+      const hook = unit.block?.hook
+      if (hook?.kind === HOOK.dependency) dependencies.push({ id: unit.id, dependsOn: hook.taskId, status: statuses.get(hook.taskId) ?? LIVE_BOARD_CONTEXT.noTask, unlocked: unit.block.unlockedAt != null })
+      const answer = unit.block?.resolution?.answer
+      if (answer) feedback.push({ id: unit.id, answer })
+    }
   }
   return todo.length || dependencies.length || feedback.length
     ? LIVE_BOARD_CONTEXT.heading + '\n' + JSON.stringify({ todo, dependencies, feedback }) : MEMO_CONTEXT.absent

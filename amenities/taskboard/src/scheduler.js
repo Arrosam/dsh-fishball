@@ -3,6 +3,7 @@
  * one, while any wake condition holds; retry it under the same dedupe key.
  */
 import { NAMESPACE } from './constants/host.js'
+import { ID } from './constants/persistence.js'
 import { LOG } from './constants/presentation.js'
 import { SCHEDULE } from './constants/scheduling.js'
 import { CLOSED_STATUSES, STATUS } from './constants/statuses.js'
@@ -99,6 +100,9 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
       wakes[unitId] = consumed
     }
   }
+  // A step's wake record goes with the step: only current steps keep one (the map never grows with the stages).
+  const current = new Set(next.tasks.flatMap(unitsOf).map((unit) => unit.id))
+  for (const id of Object.keys(wakes)) if (id.startsWith(ID.step) && !current.has(id)) delete wakes[id]
   let outbox = next.outbox
   if (available && (canReserve || pending.length)) {
     // A fired watch's own text comes last, after the merged entries and the owner's notices.
@@ -118,7 +122,9 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
       for (const { stepId } of entries) if (stepId) wakes[stepId] = { ...wakes[stepId], lastAt: now }
       // An owner instruction stands until Fishball moves its unit out of todo: later stops repeat its text.
       for (const item of actionable) if (item.instruction) for (const id of item.taskIds) {
-        if (byId.has(id) && unitOf(byId.get(id), item.stepId)?.status === STATUS.todo) wakes[item.stepId ?? id] = { ...wakes[item.stepId ?? id], owner: { text: item.text } }
+        // Only a unit stands (a running procedure's Reopen is told once; its todo steps wake by themselves).
+        const unit = byId.has(id) ? unitsOf(byId.get(id)).find((each) => each.id === (item.stepId ?? id)) : undefined
+        if (unit?.status === STATUS.todo) wakes[unit.id] = { ...wakes[unit.id], owner: { text: item.text } }
       }
       outbox = [...outbox, { noticeId, taskIds: [...members], text, cycle: canReserve ? stopKey : noticeId, wake: true, causes }]
       // An owner instruction sent inside the gap spends a new stop too: a later stop must follow a turn.

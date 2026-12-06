@@ -32,7 +32,7 @@ window.__ModuleLoader__.load({
       /** The task's own review waits: a running procedure's awaiting_review is a step's (derived, 2026-12-06), decided on that step. */
       const awaitsOwnReview = (task) => task.status === BOARD.awaitingReview && currentStepsOf(task).length === 0
       /** A block that asks the owner a question still unanswered (its userFeedback hook not resolved). */
-      const isAsking = (task) => task.status === BOARD.blocked && task.block?.hook?.kind === BOARD.feedbackHook && task.block.unlockedAt == null
+      const isAsking = (task) => [task, ...currentStepsOf(task)].some((unit) => unit.status === BOARD.blocked && unit.block?.hook?.kind === BOARD.feedbackHook && unit.block.unlockedAt == null)
       /** What only the owner can move on a task (Home's Needs you), one entry per decision or wait. */
       function needsOf(view, task) {
         const { t } = view
@@ -76,7 +76,7 @@ window.__ModuleLoader__.load({
           const cancel = () => { setEditing(false); setFeedback(''); write.clear() }
           const canSend = sendable(feedback, BOARD.feedbackChars)
           return h('div', { className: S.reviewBody, 'data-fishball-task-review': review.id },
-            row.step ? h('p', { className: S.reviewFact }, h('strong', null, t('stepReviewOf', row.step.stage ? { stage: row.step.stage, stages: row.step.stages, step: row.step.name } : { step: row.step.name }))) : null,
+            row.step ? h('p', { className: S.reviewFact }, h('strong', null, t('stepReviewOf', { stage: row.step.stage, stages: row.step.stages, step: row.step.name }))) : null,
             fact('whatToReview', review.whatToReview),
             fact('howToVerify', review.howToVerify),
             // The current roster, refreshed in place on attach, detach and state changes (same row, same draft).
