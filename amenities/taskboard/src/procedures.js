@@ -137,7 +137,6 @@ export const isComplete = (procedure) => procedure.stage >= procedure.stages.len
 export const currentSteps = (procedure) => procedure.stages[procedure.stage]?.steps ?? []
 export const isEnded = (step) => ENDED.includes(step.status)
 const isIncomplete = (procedure) => procedure !== undefined && !isComplete(procedure)
-export const findStep = (procedure, stepId) => procedure?.stages.flatMap(({ steps }) => steps).find((step) => step.id === stepId)
 function locate(procedure, stepId) {
   if (typeof stepId !== 'string') invalid('stepId')
   for (const [stage, { steps }] of procedure.stages.entries()) {
@@ -158,10 +157,11 @@ export const withStep = (procedure, stepId, fn) => mapSteps(procedure, (step) =>
 export const changedStep = ({ block: _block, blockedReason: _reason, review_record: _record, endedAt: _ended, handoff: _handoff, ...step }, changes) => ({ ...step, ...changes })
 /** A rewound step forgets its last run's redo note and the owner's decision on it (a stale approval must not stand). */
 const rewound = ({ note: _note, decision: _decision, ...step }) => step
-/** A step opened again (stage opening or redo): one more run (Q3; a never-opened pending step has none, an older step one); a redo's `note` briefs it (Q2). */
-const reopened = (step, note) => changedStep(rewound(step), {
-  status: STATUS.todo, run: (step.run ?? (step.status === PENDING ? 0 : PROCEDURE.firstRun)) + 1, ...(note ? { note } : {}),
-})
+/** How often a step was opened (Q3): stored, else none for a pending step and one for a step stored before runs were counted. */
+export const runOf = (step) => step.run ?? (step.status === PENDING ? 0 : PROCEDURE.firstRun)
+const runField = (step) => (runOf(step) ? { run: runOf(step) } : {})
+/** A step opened again (stage opening or redo): one more run; a redo's `note` briefs its next session (Q2). */
+const reopened = (step, note) => changedStep(rewound(step), { status: STATUS.todo, run: runOf(step) + 1, ...(note ? { note } : {}) })
 const ended = (procedure, stepId, status, at, extra) => withStep(procedure, stepId, (step) => changedStep(step, { status, endedAt: at, ...extra }))
 
 /** The next stage opened once every current step is done or skipped (its steps created as todo); the same procedure otherwise. */
@@ -194,8 +194,9 @@ export const stepReviewOf = (task, reviewId) => (task ? stepReviews(task).find((
 export const procedureView = (procedure, bindings, wakeOf) => ({
   source: procedure.source, name: procedure.name, stage: procedure.stage, complete: isComplete(procedure),
   stages: procedure.stages.map(({ steps }, index) => ({
+    // A step stored before auto-judge instructions and runs reads with their defaults.
     steps: steps.map((step) => ({
-      ...step, sessions: bindings.filter((binding) => binding.stepId === step.id).map((binding) => binding.bindingId),
+      autoJudge: '', ...step, ...runField(step), sessions: bindings.filter((binding) => binding.stepId === step.id).map((binding) => binding.bindingId),
       ...(index === procedure.stage && !isEnded(step) ? { wake: wakeOf(step) } : {}),
     })),
   })),
@@ -239,7 +240,7 @@ export function stepped(procedure, change, { at, newId }) {
       const closing = [stepId, ...(isComplete(procedure) ? [null] : []),
         ...procedure.stages.slice(stage + 1).flatMap(({ steps }) => steps.filter((item) => item.status !== PENDING && !isEnded(item)).map((item) => item.id))]
       const steps = mapSteps(procedure, (item, index) => (item.id === stepId ? reopened(item, note)
-        : index > stage ? changedStep(rewound(item), { status: PENDING }) : item))
+        : index > stage ? changedStep(rewound(item), { status: PENDING, ...runField(item) }) : item))
       return { procedure: { ...steps, stage }, closing, step }
     }
     default: {
