@@ -3,6 +3,7 @@
 import { registerRuleCases } from './exposure/rules.mjs'
 import { registerDeliveryCases } from './exposure/delivery.mjs'
 import { registerProbeCases } from './exposure/probe.mjs'
+import { registerCleanupCases } from './exposure/cleanup.mjs'
 
 // A: the settings and the URL rule (pure, Config).
 registerRuleCases()
@@ -10,3 +11,5 @@ registerRuleCases()
 registerProbeCases()
 // B: the delivery to the parent, hosted children with fake target DSHs.
 registerDeliveryCases()
+// The one-time removal of a stored exposure.port through DSH's config editor.
+registerCleanupCases()

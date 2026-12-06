@@ -37,7 +37,7 @@ Counts are the pre-merge baseline for entries present before the staging port. S
 | `persona.test.mjs` | [persona/](<persona/README.md>) | the bold-punctuation rule against DSH's own chat markdown parser | PBR-01…06 | 27 |
 | `settings.test.mjs` | [settings/](<settings/README.md>) | core's settings page (settings redesign) in a scripted DSH page: five tabs, immediate and staged saves, targets and their Connect races, the hosted Exposed URL card and the read-only Fishball port, add-ons and plugins; core's Config and brand status | SET4-*, CONNECT-*, HIGHRISK-CFG-*, WAKE-SET-CFG-*, BRAND-STATUS-* | 100 |
 | `native-fishball-settings.test.mjs` | [settings/](<settings/README.md>) | the page's two hosts: Settings → Fishball and Plugins → fishball-core | SET4-HOSTS-* | 6 |
-| `exposure.test.mjs` | [exposure/](<exposure/README.md>) | the Exposed URL rule and settings, the Test route against a fake site, the delivery to the parent | EXPOSE-* | 66 |
+| `exposure.test.mjs` | [exposure/](<exposure/README.md>) | the Exposed URL rule and settings, the Test route against a fake site, the delivery to the parent, the one-time removal of a stored exposure.port | EXPOSE-* | 74 |
 | `skills.test.mjs` | [skills/](<skills/README.md>) | private Skills tools, provider and confined store | SK-UC/EP/BVA/DT/ST-* (one row per scenario, every id named) | 45 |
 | `start-panels.test.mjs` | — | Fishball Start entries and workspace-files guards against real DSH | START-PANELS-DT-01 | 3 scenarios |
 | `status.test.mjs` | [status/](<status/README.md>) | the status snapshot, strip line, set check, guards notice, gentle tools notice | UC-STATUS-*, F-STATUS-*, MULTI-STATUS-*, TOOLS-*, PLAT-*, HOST-DT, REM-DT | 42 |
