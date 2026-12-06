@@ -58,14 +58,14 @@ async function scriptedRow(t, { config = CONFIG, manager, saved } = {}) {
     touched: async () => Boolean(await until(() => mailbox.calls > 0, WATCH_MS)),
     /** The transport's EXISTS: new mail announced. */
     announce: () => mailbox.onChange?.(),
-    /** Fire the loop's one timer at its due time and wait until it is scheduled again. */
+    /** Fire the loop's one timer at its due time. */
     async nextTimer() {
+      await until(() => timers.size > 0, WATCH_MS) // the tick that schedules it may still be running
       assert.equal(timers.size, 1, 'plugin has one scheduled loop')
       const [[handle, { callback, delay }]] = timers
       timers.delete(handle)
       time += delay
       await callback()
-      await until(() => timers.size > 0, WATCH_MS)
     },
   }
   return r

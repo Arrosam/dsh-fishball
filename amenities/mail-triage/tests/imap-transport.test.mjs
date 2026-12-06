@@ -185,13 +185,24 @@ async function waitFor(predicate, ms = PUSH.waitMs) {
   return Boolean(predicate())
 }
 
-test('PUSH wire: an IDLE server — snapshot reports push; the session idles; EXISTS calls onChange; IDLE is re-issued at 25 min (BVA ±1 ms); a drop calls onChange; disconnect() closes and the next snapshot reconnects', { timeout: WIRE.timeoutMs }, async (t) => {
+/**
+ * A transport on the fake server with fake timers enabled before it connects (imapflow arms its auto-IDLE timer when EXAMINE
+ * completes), connected by one snapshot whose `push` is checked; then the quiet delay passes so auto-IDLE (or its NOOP fallback) starts.
+ */
+async function idleSession(t, { idle }) {
   const fixture = await loopback(t)
-  const mail = fixture.open()
-  const snapshot = () => mail.snapshot(AbortSignal.timeout(WIRE.timeoutMs))
-  assert.equal((await snapshot()).push, true)
+  fixture.state.idle = idle
   const clock = fakeDeadlines(t)
+  const mail = fixture.open()
+  const snapshot = () => mail.snapshot(new AbortController().signal)
+  assert.equal((await snapshot()).push, idle)
+  await waitFor(() => false, PUSH.quietMs) // let EXAMINE's completion arm the auto-IDLE timer
   await clock.advance(PUSH.autoIdleMs)
+  return { fixture, mail, clock, snapshot }
+}
+
+test('PUSH wire: an IDLE server — snapshot reports push; the session idles; EXISTS calls onChange; IDLE is re-issued at 25 min (BVA ±1 ms); a drop calls onChange; disconnect() closes and the next snapshot reconnects', { timeout: WIRE.timeoutMs }, async (t) => {
+  const { fixture, mail, clock, snapshot } = await idleSession(t, { idle: true })
   assert.ok(await waitFor(() => fixture.count('IDLE') === 1), 'the connection stays open in IDLE: ' + fixture.commands)
   fixture.arrive()
   assert.ok(await waitFor(() => fixture.state.changes === 1), 'the announced mail calls onChange at once, with no timer advance')
@@ -210,13 +221,9 @@ test('PUSH wire: an IDLE server — snapshot reports push; the session idles; EX
 })
 
 test('PUSH wire: a server without IDLE — snapshot reports push false; the NOOP check every 2 min delivers new mail to onChange', { timeout: WIRE.timeoutMs }, async (t) => {
-  const fixture = await loopback(t)
-  fixture.state.idle = false
-  const mail = fixture.open()
-  assert.equal((await mail.snapshot(AbortSignal.timeout(WIRE.timeoutMs))).push, false)
-  const clock = fakeDeadlines(t)
-  await clock.advance(PUSH.autoIdleMs)
+  const { fixture, clock } = await idleSession(t, { idle: false })
   assert.ok(await waitFor(() => fixture.count('NOOP') >= 1), 'the fallback check starts: ' + fixture.commands)
+  await waitFor(() => false, PUSH.quietMs) // the next check is armed when this one's reply is read
   const noops = fixture.count('NOOP')
   fixture.arrive()
   await clock.advance(PUSH.noopMs - PUSH.edgeMs)

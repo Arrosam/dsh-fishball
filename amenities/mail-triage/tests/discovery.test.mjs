@@ -46,7 +46,7 @@ for (const [push, watch] of [[true, 'ready'], [false, 'no-idle']]) {
   })
 }
 
-test('PUSH more than 200 new UIDs are read in consecutive passes without another arrival or clock advance', async (t) => {
+test('PUSH more than 200 new UIDs are read in consecutive passes without another arrival or clock advance; classification (10 a tick) lags as durable pending work that a restart resumes, never classifying twice', async (t) => {
   const w = await attachedWorld(t)
   const last = 2 * MAX_RANGE + BOUNDARY
   for (let uid = 1; uid <= last; uid++) w.add(uid)
@@ -56,6 +56,11 @@ test('PUSH more than 200 new UIDs are read in consecutive passes without another
   }
   assert.deepEqual(w.store.read().cursor, cursor(last))
   assert.ok(w.calls.headers.every(({ from, to }) => to - from + 1 <= MAX_RANGE), 'each pass reads at most 200 UIDs')
+  const pending = () => w.rows().filter(({ state }) => state === 'pending').length
+  const queued = pending()
+  await w.reopen()
+  await w.tick()
+  assert.deepEqual([pending(), new Set(bodyUids(w)).size], [queued - MAX_CLASSIFICATIONS, w.calls.body.length], 'the durable queue resumes; nothing is classified twice')
 })
 
 test('ticks during a mailbox scan (an arrival announced meanwhile) cannot overlap it', { timeout: 5_000 }, async (t) => {
@@ -71,20 +76,6 @@ test('ticks during a mailbox scan (an arrival announced meanwhile) cannot overla
   slow.release()
   await Promise.all([first, ...rest])
   assert.equal(scans, 1, 'only one in-flight scan')
-})
-
-test('bounded discovery and classification preserve the durable pending queue across restart', async (t) => {
-  const w = await attachedWorld(t)
-  for (let uid = 1; uid <= MAX_CLASSIFICATIONS + BOUNDARY; uid++) w.add(uid)
-  w.add(MAX_RANGE + BOUNDARY)
-  const scanned = await w.after()
-  assert.equal(w.calls.classify.length, MAX_CLASSIFICATIONS)
-  assert.ok(scanned.cursor.uid >= MAX_CLASSIFICATIONS + BOUNDARY && scanned.counts.pending > 0, 'discovery gets ahead of classification; the rest is durable work')
-  await w.reopen()
-  const restored = await w.after()
-  assert.deepEqual([restored.cursor, restored.counts.pending, restored.counts.routine], [cursor(MAX_RANGE + BOUNDARY), 0, MAX_CLASSIFICATIONS + 2])
-  assert.ok(w.calls.headers.length >= 2 && w.calls.headers.every(({ from, to }) => to - from + 1 <= MAX_RANGE), 'a range over the maximum is paged')
-  assert.equal(new Set(bodyUids(w)).size, w.calls.body.length, 'restart does not reclassify routine records')
 })
 
 test('snapshot bounds discovery: arrivals during a fetch do not advance its cursor', async (t) => {

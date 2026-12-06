@@ -28,10 +28,8 @@ export const TIMEOUT = Object.freeze({ defaultSeconds: 120, minSeconds: 5, maxSe
 /** The settings keys, exactly, of GET and POST (store v2). */
 export const SETTINGS_KEYS = Object.freeze(['revision', 'enabled', 'route', 'modelTimeoutSeconds', 'digestTime', 'timeZone', 'digestEnabled'])
 
-/**
- * A saved v2 owner-settings record, ON with the primary model; no modelTimeoutSeconds unless given (resolves to row config ▸ 120).
- * It still carries the retired pollIntervalSeconds, as records saved before push do: such a record must not be refused.
- */
+/** A saved v2 owner record, ON with the primary model, no modelTimeoutSeconds unless given; it still carries the retired
+ *  pollIntervalSeconds, as records saved before push do (such a record must not be refused). */
 export const ownerSettings = (changes) => ({ revision: 1, enabled: true, route: PRIMARY, pollIntervalSeconds: INTERVAL.standard / SECOND_MS,
   digestTime: OWNER_DEFAULTS.digestTime, timeZone: ZONE.utc,
   digestEnabled: true, ...changes })
