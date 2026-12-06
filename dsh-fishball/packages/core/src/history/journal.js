@@ -39,6 +39,8 @@ const JOURNAL = Object.freeze({
   identity: Object.freeze(['version', 'generation', 'sourceSessionId', 'trigger']),
   /** HistoryError.reason of a write the state machine refuses. */
   refused: 'transition',
+  /** HistoryError.reason of a journal outside its own folder or naming one session twice (review P1-7). */
+  ownership: 'ownership',
   /** HistoryError.reason of a pointer with a usable id beside invalid history fields (fails closed). */
   pointerFields: 'pointer-fields',
   generationName: /^(0|[1-9]\d*)$/,
@@ -105,10 +107,24 @@ export function createJournalStore({ directory, pointerFile, files = createDurab
     return valid
   }
 
-  const readJournal = (generation) => read(paths(generation).journal, JournalSchema)
+  /**
+   * A journal names its own generation's folder and distinct sessions (review P1-7): a shape-valid journal
+   * that lists the source as an archive, or lies in another generation's folder, is corrupt, so nothing is
+   * removed on its word.
+   */
+  function owned(journal, generation) {
+    const ids = [journal.sourceSessionId, journal.successor?.sessionId, ...journal.archives.map(({ sessionId }) => sessionId)].filter((id) => id !== undefined)
+    if (journal.generation !== generation || new Set(ids).size !== ids.length) throw new HistoryError(CODE.corrupt, JOURNAL.ownership)
+    return journal
+  }
+
+  const readJournal = async (generation) => {
+    const journal = await read(paths(generation).journal, JournalSchema)
+    return journal === undefined ? undefined : owned(journal, generation)
+  }
 
   async function writeJournal(next) {
-    const journal = validated(JournalSchema, { ...next, updatedAt: now() }, CODE.corrupt)
+    const journal = owned(validated(JournalSchema, { ...next, updatedAt: now() }, CODE.corrupt), next?.generation)
     if (!admits(await readJournal(journal.generation), journal)) throw new HistoryError(CODE.corrupt, JOURNAL.refused)
     await files.writeJson(paths(journal.generation).journal, journal)
     return journal
