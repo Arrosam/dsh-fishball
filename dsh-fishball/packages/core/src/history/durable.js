@@ -207,13 +207,13 @@ export function createDurableFiles(fs = nodeFs, { root } = {}) {
     for (const suffix of SPARE) if (await textOf(file + suffix) !== undefined) return putBack(file, file + suffix)
   }
 
-  /** Parsed JSON, or undefined when the file is absent; a file we could not have written is corrupt. */
-  async function readJson(file, { maxChars } = {}) {
-    const raw = await textOf(file)
+  /** Parsed JSON of a file's `raw` text, or undefined when it is absent; a file we could not have written is corrupt. */
+  function parseJson(raw, { maxChars } = {}) {
     if (raw === undefined) return undefined
     if (maxChars !== undefined && raw.length > maxChars) throw new HistoryError(HISTORY.logCode.corrupt, DURABLE.read.tooLarge)
     try { return JSON.parse(raw) } catch (cause) { throw new HistoryError(HISTORY.logCode.corrupt, DURABLE.read.notJson, cause) }
   }
+  const readJson = async (file, options) => parseJson(await textOf(file), options)
 
   /**
    * Byte length and sha256 of a streamed read of `file`, or of its first `length` bytes (a manager log is tens of MB; it is
@@ -241,5 +241,5 @@ export function createDurableFiles(fs = nodeFs, { root } = {}) {
     try { return await fs.readdir(directory) } catch (error) { ignoreMissing(error); return [] }
   }
 
-  return Object.freeze({ writeJson, readJson, readText: textOf, swap, repair, makeDirectory, syncDirectory, digestOf, list })
+  return Object.freeze({ writeJson, readJson, parseJson, readText: textOf, swap, repair, makeDirectory, syncDirectory, digestOf, list })
 }

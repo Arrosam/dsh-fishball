@@ -94,10 +94,8 @@ export function createJournalStore({ directory, pointerFile, files = createDurab
   }
 
   /** One read rule for every history file: absent is undefined, anything else must match its schema. */
-  async function read(file, schema, options, reasonOf) {
-    const raw = await files.readJson(file, options)
-    return raw === undefined ? undefined : validated(schema, raw, CODE.corrupt, reasonOf?.(raw))
-  }
+  const valueOf = (raw, schema, reasonOf) => (raw === undefined ? undefined : validated(schema, raw, CODE.corrupt, reasonOf?.(raw)))
+  const read = async (file, schema) => valueOf(await files.readJson(file), schema)
 
   async function write(file, schema, value, code = CODE.corrupt) {
     const valid = validated(schema, value, code)
@@ -170,20 +168,30 @@ export function createJournalStore({ directory, pointerFile, files = createDurab
     return valid
   }
 
+  /** The pointer chat.json's `text` holds (undefined: no file); text that is not one throws its HistoryError. */
+  const pointerIn = (text) => valueOf(files.parseJson(text, { maxChars: JOURNAL.pointerChars }), PointerSchema, pointerReason)
+  /** Whether `text` is no file, or one readRecord ignores (DURABLE.read: too large, not JSON, names no session). */
+  const ignorable = (text) => {
+    try { return pointerIn(text) === undefined } catch (error) { return Object.values(DURABLE.read).includes(error?.reason) }
+  }
+
   /**
    * The first manager's record (session.js): create-if-absent, or over `foreign`, the exact text of a file readRecord
-   * ignored (not a pointer), only while it still holds those bytes; anything else is never overwritten.
+   * ignored (not a pointer). Under the lock chat.json is read once and those same bytes are classified (absent or
+   * ignorable), compared with `foreign` and expected by the switch: a read error, any pointer (a damaged one too) or other
+   * bytes are never replaced.
    */
   async function recordPointer(pointer, foreign) {
     const valid = pointerOf(pointer)
     await locked(async () => {
-      if (await readPointer().then((stored) => stored !== undefined, () => false)) throw new HistoryError(CODE.publishFailed, HISTORY.rotation.moved)
-      await files.swap(pointerFile, valid, foreign)
+      const text = await files.readText(pointerFile)
+      if (text !== foreign || !ignorable(text)) throw new HistoryError(CODE.publishFailed, HISTORY.rotation.moved)
+      await files.swap(pointerFile, valid, text)
     })
     return valid
   }
 
-  const readPointer = () => read(pointerFile, PointerSchema, { maxChars: JOURNAL.pointerChars }, pointerReason)
+  const readPointer = async () => pointerIn(await files.readText(pointerFile))
 
   return Object.freeze({
     /** `<home>/fishball`: the topmost folder history makes durable (durable.js makeDirectory). */
@@ -193,8 +201,9 @@ export function createJournalStore({ directory, pointerFile, files = createDurab
     lockFile: path.join(historyFolder, HISTORY.files.lock),
     manifestRef: (generation) => path.posix.join(HISTORY.files.directory, String(generation), HISTORY.files.manifest),
     readPointer,
-    /** chat.json's text as it is (readRecord keeps an ignored file's, so the first record replaces only that). */
+    /** chat.json's text as it is (readRecord classifies it with pointerIn and keeps an ignored file's for the first record). */
     readPointerText: () => files.readText(pointerFile),
+    pointerIn,
     writePointer,
     recordPointer,
     /** A crash inside a switch left no chat.json: its aside copy goes back (start-up recovery, before any read). */

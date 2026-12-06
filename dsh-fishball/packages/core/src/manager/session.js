@@ -397,19 +397,21 @@ export function createManagerSession(ctx, options) {
    * fails closed, so no activation creates a second manager over it (owner, 2026-12-06).
    */
   async function readRecord() {
-    let stored
+    let text
     try {
-      stored = await historyFiles.readPointer()
+      // One read: the bytes classified are the bytes the first record may replace.
+      text = await historyFiles.readPointerText()
+      const stored = historyFiles.pointerIn(text)
+      if (stored !== undefined) adopt(stored)
     } catch (error) {
       const history = error instanceof HistoryError
       const warning = history ? RECORD_WARNING[error.reason] : undefined
       // An ignored file is replaced by the first record only while it still holds these bytes (create-if-absent else).
-      if (warning !== undefined) { logger?.warn(warning); foreign = await historyFiles.readPointerText().catch(() => undefined) }
+      if (warning !== undefined) { logger?.warn(warning); foreign = text }
       else if (history) { recordRefusal = error; logger?.warn(MANAGER_SESSION.log.recordRefused, error.code) }
+      // An unreadable record is not an absent one: the first record re-reads and classifies it under the lock.
       else logger?.warn(MANAGER_SESSION.log.recordUnreadable, String(error?.code ?? error))
-      return
     }
-    if (stored !== undefined) adopt(stored)
   }
 
   /**

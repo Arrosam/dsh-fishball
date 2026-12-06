@@ -86,7 +86,7 @@ const V3 = Object.freeze({
   /** NB-TAMPER: a header byte of the stored log (outside every event, so the events' digest cannot see it) is changed. */
   tamper: Object.freeze({ marker: '"agentPreset":"', from: 'f', to: 'g' }),
   /** Round 5 (Astra's review of ddbb7c0e). */
-  r5: Object.freeze({ registry: 'sessionProjections', prose: 'prose', historySource: '/src/history/', callerFrame: 2, deferred: 'deferred', legacyState: 'backed-up', rotations: 2, participants: Object.freeze(['t9-first', 't9-second', 't9-third']), successorWrite: 'fbtest ht-v3-r5 the successor accepted this', directReply: 'plugin:fishball/direct-reply', planMode: 'plan/mode', verifyFailed: 'history-verify-failed', blocker: 'rebind-card-open', message: 'fbtest ht-v3-r5 an owner message after the deferred switch', stepMs: 400, notJson: '{"sessionId": ', noSession: '{"note":"not a pointer"}\n', changed: ' (edited)' }),
+  r5: Object.freeze({ registry: 'sessionProjections', prose: 'prose', historySource: '/src/history/', callerFrame: 2, deferred: 'deferred', legacyState: 'backed-up', rotations: 2, participants: Object.freeze(['t9-first', 't9-second', 't9-third']), successorWrite: 'fbtest ht-v3-r5 the successor accepted this', directReply: 'plugin:fishball/direct-reply', planMode: 'plan/mode', verifyFailed: 'history-verify-failed', blocker: 'rebind-card-open', message: 'fbtest ht-v3-r5 an owner message after the deferred switch', stepMs: 400, notJson: '{"sessionId": ', noSession: '{"note":"not a pointer"}\n', changed: ' (edited)', damaged: '{"sessionId":"session-fishball-ht-v3-damaged","generation":-1}\n' }),
   busyTurn: 'fbtest ht-v3-r4 a turn the successor manager is running',
   unrelatedTurn: 'fbtest ht-v3-agree unrelated second turn',
   /** "an unrelated stored session (12+ events)" */
@@ -1631,6 +1631,8 @@ function registerR5Cas(t) {
     ['names no session, exactly the ignored bytes', R.noSession, R.noSession, true],
     ['not JSON, changed since it was ignored', R.notJson + R.changed, R.notJson, false],
     ['not JSON, no foreign text given', R.notJson, undefined, false],
+    // round 5: readRecord's bytes swapped for a damaged history pointer, given as foreign (the record must classify them)
+    ['a damaged history pointer (generation -1), exactly the given bytes', R.damaged, R.damaged, false],
   ]
   for (const [row, before, foreign, replaces] of RECORDS) {
     tempCase('HT-V3-R5-CAS-DT-03', row, "journal.recordPointer (the first record, create-if-absent) with " + row + ': ' + (replaces ? 'chat.json becomes the record' : 'chat.json keeps its bytes'), async (root) => {
