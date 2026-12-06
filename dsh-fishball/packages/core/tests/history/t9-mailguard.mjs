@@ -10,7 +10,7 @@
  * the scripted model offering tools directly (no PTC program), and ./t9-mailguard-world.mjs in the child. A mail
  * notice is admitted the way core's mail wake admits one (an allowing mail wake policy, then
  * fishballInstance.manager.notify of a 'fishball-mail-triage' notice with wake), a rotation is triggered by DSH's
- * own compactNow and one settled turn (§2.3, Q4) and followed through the journal to 'cleaned'.
+ * own compactNow and one settled turn (§2.3, Q4) and followed through the journal to 'done'.
  *
  * One scenario walks the manager through the states below in order and records, per state, each tool's result
  * and every sessionQuery method it executed; each case then judges one (state, tool) pair. Oracle: denied ⇔ the
@@ -30,8 +30,8 @@ const REQ = Object.freeze({
   /** The mail guard's denial (owner decision §2.9; the text the integration-release e2e observed). */
   denial: 'Sensitive tools are disabled in this manager conversation because it contains untrusted mail notices.',
   /** §2.3: a rotation that ran to its end. */
-  cleaned: 'cleaned',
-  terminal: Object.freeze(['cleaned', 'rolled-back', 'paused']),
+  done: 'done',
+  terminal: Object.freeze(['done', 'rolled-back', 'paused']),
 })
 
 const MG = Object.freeze({
@@ -87,14 +87,14 @@ async function admit(h, n) {
 }
 /** The manager's next model call fails before any reply (see MG.failedCall). */
 const failNextCall = async (h) => h.call('queue', { sessionId: await managerOf(h), scripts: [MG.failedCall] })
-/** compactNow, one settled turn (the trigger), then the new generation's journal until terminal; it must be cleaned. */
+/** compactNow, one settled turn (the trigger), then the new generation's journal until terminal; it must be done. */
 async function rotate(h) {
   const before = (await h.call('latestJournal'))?.generation ?? -1
   const sessionId = await managerOf(h)
   assert.ok(await h.call('compactManager', { sessionId }, MG.wait.opMs), 'harness: compactNow compacted nothing')
   await h.call('turn', { sessionId })
   const end = await untilOrFail(async () => { const j = await h.call('latestJournal'); return j && j.generation > before && REQ.terminal.includes(j.state) && j }, MG.wait.rotationMs, 'a terminal journal', MG.wait.pollMs)
-  assert.equal(end.state, REQ.cleaned, 'harness: the rotation ended ' + JSON.stringify(end))
+  assert.equal(end.state, REQ.done, 'harness: the rotation ended ' + JSON.stringify(end))
 }
 /** Records the state: the manager's id, its precondition and each tool's spied call. */
 async function record(h, facts, { state, notice: n }) {

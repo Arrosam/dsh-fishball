@@ -4,10 +4,11 @@
  * free space or answers ENOSPC for one target; a staged archive's stored file gets one changed byte between its
  * stage and its verification (faults-port barrier); a journal is truncated between two processes.
  *
- * Techniques: DT (where the disk fills: free-space report, backup copy), ST (corrupt archive → rolled-back → same boundary not retried → next boundary restages and
- * cleans), EP (a corrupt journal fails closed at start).
- * Oracle: the source keeps every event it had before the job, stays the pointer and the live manager; every object
- * of the generation is gone; the journal ends rolled-back with the documented failure code.
+ * Techniques: DT (where the disk fills: free-space report, backup copy), ST (corrupt archive → rolled-back → same
+ * boundary not retried → the next boundary rotates to done), EP (a corrupt journal fails closed at start).
+ * Oracle (§2.10 v3): the source keeps every event it had before the job, stays the pointer and the live manager; the
+ * generation's objects stay as unreferenced orphans (nothing deleted); the journal ends rolled-back with the
+ * documented failure code.
  */
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
@@ -18,7 +19,7 @@ import { rejectsHistory } from './b6-fixtures.mjs'
 import { REQ, barrier, idOf, t9Scope } from './t9-fixtures.mjs'
 
 const CASE = Object.freeze({ timeout: 240000 })
-const ALL = Object.freeze(['cleaned', 'rolled-back', 'paused'])
+const ALL = REQ.terminal
 const DISK = Object.freeze({ bsize: 4096, noBlocks: 0, backupSegment: path.sep + 'backup' + path.sep, errno: SPY.errno.ENOSPC })
 /** Every port op a file's bytes can reach the disk through, including the temp file's rename onto it. */
 const WRITE_OPS = Object.freeze([...SPY.writes, SPY.rename, SPY.open])
@@ -53,7 +54,7 @@ async function heldJob(s, options) {
   await ready
   return { p, source, before }
 }
-/** The §2.6 oracle of a rolled-back generation: source untouched, pointer and manager on it, owned objects gone. */
+/** The oracle of a rolled-back generation: source untouched, pointer and manager on it, its staged objects kept (§2.10 I1). */
 async function assertRolledBack(s, p, source, before, failure) {
   const j = await s.home.until(ALL)
   assert.equal(j.state, REQ.rolledBack)
@@ -61,16 +62,16 @@ async function assertRolledBack(s, p, source, before, failure) {
   assert.deepEqual((await p.events(source)).slice(0, before.length), before, 'the source changed')
   assert.deepEqual(await s.home.pointer(), { sessionId: source })
   assert.equal(idOf(p.port.live() ?? await p.manager.activate()), source)
-  assert.deepEqual(await p.listed(), [source], 'an archive or the successor was kept')
+  for (const a of j.archives.filter((x) => x.staged)) assert.ok(await p.exists(a.sessionId), 'the staged archive ' + a.sessionId + ' was deleted')
+  assert.deepEqual((await p.listed()).sort(), await s.home.keptSessions((id) => p.exists(id)), 'a session outside the generation')
   return j
 }
 
 /**
  * HT-CORRUPT-ST-01's scenario on scope s (t9Scope), shared with HT-STRESS (t9-flush.mjs): a seeded rotation whose
- * staged archive gets one changed byte → paused (§2.10 "Consequences": a changed staged archive is a guard refusal
- * before publication; the generation keeps the failure it was rolling back for, history-verify-failed at archived),
- * the changed archive kept (I1: a session that no longer holds its frozen content is never deleted), the source
- * still the manager; trim stays stopped: neither resume() nor the next real boundary starts a generation.
+ * staged archive gets one changed byte → rolled-back (history-verify-failed at archived; §2.10 settle: a failure
+ * before publication), the changed archive kept as an orphan (I1), the source still the manager; resume() does not
+ * retry the same boundary; the next real boundary rotates to done.
  */
 export async function corruptArchiveRun(s) {
   let changed
@@ -94,18 +95,20 @@ export async function corruptArchiveRun(s) {
   await ready.catch(() => {})
   assert.ok(changed, 'harness: the archive was not changed')
   const j = await s.home.until(ALL)
-  assert.equal(j.state, REQ.paused, 'the generation ended ' + j.state + ' ' + JSON.stringify(j.failure ?? null))
+  assert.equal(j.state, REQ.rolledBack, 'the generation ended ' + j.state + ' ' + JSON.stringify(j.failure ?? null))
   assert.deepEqual(j.failure, { code: REQ.code.verifyFailed, at: 'archived' })
   assert.equal(await p.exists(changed), true, 'the changed archive was deleted')
   assert.deepEqual(await s.home.pointer(), { sessionId: source })
   assert.ok(await p.exists(source), 'the source was deleted')
   const generations = await s.home.generations()
   await p.coordinator.resume().catch(() => {})
-  await p.boundary(p.port.live() ?? await p.manager.activate())
   await p.quiet()
-  assert.deepEqual(await s.home.generations(), generations, 'a generation started after the pause')
-  assert.equal((await s.home.latest()).state, REQ.paused, 'the paused generation changed')
+  assert.deepEqual(await s.home.generations(), generations, 'the failed boundary was retried')
+  await p.boundary(p.port.live() ?? await p.manager.activate())
+  const next = await s.home.untilAfter(j.generation, ALL)
+  assert.equal(next.state, REQ.done, 'the next boundary ended ' + next.state + ' ' + JSON.stringify(next.failure ?? null))
   assert.equal(await p.exists(changed), true, 'the changed archive was deleted later')
+  assert.ok(await p.exists(source), 'the source was deleted later')
 }
 
 export function registerT9FaultCases() {
@@ -121,18 +124,18 @@ export function registerT9FaultCases() {
   // the session port owns (port.files), not the coordinator's durable dependency, so this rig cannot reach them;
   // the successor session itself is written by DSH's persistence.
   for (const [row, at, portOf] of DISKS) {
-    t('HT-ENOSPC-DT-01', row, row + ' → rolled back with history-no-space at ' + at + '; the source untouched, still the manager; no archive, successor or backup left', async (tc) => {
+    t('HT-ENOSPC-DT-01', row, row + ' → rolled back with history-no-space at ' + at + '; the source untouched, still the manager; the staged archive kept, no successor', async (tc) => {
       const s = scope(tc)
       const { port, injected } = portOf()
       const { p, source, before } = await heldJob(s, { durablePort: port })
       if (injected) assert.ok(injected.injected > 0, 'harness: no ENOSPC was injected')
       const j = await assertRolledBack(s, p, source, before, { code: REQ.code.noSpace, at })
-      assert.equal(await s.home.backupExists(j.generation), false, 'a backup was kept')
+      assert.equal(j.successor, undefined, 'a successor was made')
     })
   }
 
   // ============================================================== HT-CORRUPT (ST, EP)
-  t('HT-CORRUPT-ST-01', 'flipped byte in a staged archive', 'one changed byte in the staged archive\'s stored frame fails verification: paused (history-verify-failed at archived) with the changed archive kept, source still the manager; neither resume() nor the next boundary starts a generation (§2.10)', async (tc) => corruptArchiveRun(scope(tc)))
+  t('HT-CORRUPT-ST-01', 'flipped byte in a staged archive', 'one changed byte in the staged archive\'s stored frame fails verification: rolled-back (history-verify-failed at archived) with the changed archive kept, source still the manager; resume() does not retry the boundary, the next boundary rotates to done (§2.10)', async (tc) => corruptArchiveRun(scope(tc)))
 
   t('HT-CORRUPT-EP-01', 'corrupt journal', 'a truncated journal fails closed at start: recover() rejects history-corrupt, session.start logs the refusal with its code, no manager is activated, the pointer is unchanged', async (tc) => {
     const s = scope(tc)

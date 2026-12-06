@@ -12,9 +12,9 @@
  * buffered until something calls sessions.flush; nothing else of DSH is changed.
  *
  * Techniques: ST (HT-FLUSH-ST-01: the live trigger of a first rotation and of a successor's next rotation, its
- * settled attempt unwritten → a generation starts and is cleaned), EP (HT-FLUSH-EP-01: readCold of a live session
+ * settled attempt unwritten → a generation starts and is done), EP (HT-FLUSH-EP-01: readCold of a live session
  * with a buffered tail / of a stored session no longer live), stress (HT-STRESS-ST-01: the scenarios that flaked,
- * HT-CORRUPT-ST-01 and both HT-REV-09 rows, 30 fresh worlds each, every run must pass; no sleep and no retry, and
+ * HT-CORRUPT-ST-01 and the HT-REV-09 row, 30 fresh worlds each, every run must pass; no sleep and no retry, and
  * every run is executed whatever the earlier ones did, so a failure reports its count).
  */
 import assert from 'node:assert/strict'
@@ -124,12 +124,12 @@ export function registerT9FlushCases() {
       const p = await s.open({ coordinator: 'rotation', seed: true, ...options })
       await p.ready()
       const first = await s.home.until(ALL)
-      assert.equal(first.state, 'cleaned', 'harness: the seeded rotation ended ' + first.state)
+      assert.equal(first.state, REQ.done, 'harness: the seeded rotation ended ' + first.state)
       return { p, agent: p.port.live() ?? await p.manager.activate(), after: first.generation }
     }],
   ]
   for (const [row, arrange] of TRIGGERS) {
-    t('HT-FLUSH-ST-01', row, row + ': DSH has not written the settled attempt that fires the trigger when the job reads the manager\'s log; a generation still starts and reaches cleaned', CASE, async (tc) => {
+    t('HT-FLUSH-ST-01', row, row + ': DSH has not written the settled attempt that fires the trigger when the job reads the manager\'s log; a generation still starts and reaches done', CASE, async (tc) => {
       const s = t9Scope(tc)
       const window = flushWindow(tc)
       const { p, agent, after } = await arrange(s, { storeWrap: window.storeWrap })
@@ -141,7 +141,7 @@ export function registerT9FlushCases() {
       const started = await s.home.untilAfter(after, ANY, FLUSH.startMs).then(() => true, () => false)
       assert.ok(started, 'no generation started after the live trigger (its job planned from a log without the settled attempt)')
       const j = await s.home.untilAfter(after, ALL)
-      assert.equal(j.state, 'cleaned', 'the generation ended ' + j.state + ' ' + JSON.stringify(j.failure ?? null))
+      assert.equal(j.state, REQ.done, 'the generation ended ' + j.state + ' ' + JSON.stringify(j.failure ?? null))
       assert.equal(j.sourceSessionId, idOf(agent))
     })
   }
@@ -176,8 +176,8 @@ export function registerT9FlushCases() {
   // ============================================================== HT-STRESS (ST): the scenarios that flaked
   /** [row, scenario(s)]: each run is a fresh home with fresh processes. */
   const FLAKED = [
-    ['HT-CORRUPT-ST-01 corrupt first archive → paused, the archive kept, trim stopped', corruptArchiveRun],
-    ...LEAKS.map(([row, options]) => ['HT-REV-09 ' + row + ' → reboot → a new rotation cleans', (s) => leakRun(s, options)]),
+    ['HT-CORRUPT-ST-01 corrupt first archive → rolled-back, the archive kept, the next boundary done', corruptArchiveRun],
+    ...LEAKS.map(([row, options]) => ['HT-REV-09 ' + row + ' → reboot → a new rotation is done', (s) => leakRun(s, options)]),
   ]
   for (const [row, scenario] of FLAKED) {
     t('HT-STRESS-ST-01', row, row + ': ' + STRESS.runs + '/' + STRESS.runs + ' fresh runs pass', { timeout: STRESS.runs * STRESS.perRunMs }, async () => {
