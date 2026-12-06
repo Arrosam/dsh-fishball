@@ -1,13 +1,13 @@
 // Regressions of the step judge's interleavings (review round 2, 2026-12-07; the reviewer's probes RR2-A…E, H): a redo
-// that would undo the owner's review goes to Fishball, parallel steps keep their verdicts, the close queue never waits on
+// that would undo the owner's review goes to Fishball, parallel steps keep their verdicts (a refused one is tried again), the close queue never waits on
 // the host's turn check, a skipped round leaves no old handoff, and no judge line is written for a verdict not applied.
 import assert from 'node:assert/strict'
 import { until } from 'fishball-test-helpers/wait'
-import { JUDGE, JUDGE_FIXTURE, MODEL, PROCEDURE, ROUTE, STATUS, WAIT, FIXTURE } from './system/constants.mjs'
+import { FAKE_CORE, FIXTURE, JUDGE, JUDGE_FIXTURE, MODEL, PROCEDURE, ROUTE, STATUS, WAIT } from './system/constants.mjs'
 import { row } from './system/cases.mjs'
 import { approve, bodyOf as ownerBodyOf, drop } from './system/owner.mjs'
 import { json, sharedWorld } from './system/world.mjs'
-import { finish, inReview, reviewStep, staff, stepOf, stepOk, stepsOf, taskWith } from './system/procedures.mjs'
+import { STEP_REVIEW, finish, inReview, reviewStep, staff, stepAct, stepOf, stepOk, stepsOf, taskWith } from './system/procedures.mjs'
 import { assertHandoff, handedOff, judgeLines, judgedStep, keyOf, reply, returnWith, sessionReturn, setModel, skipLines, verdictOf } from './system/judge.mjs'
 
 const world = sharedWorld('tb-step-judge-rr2')
@@ -47,6 +47,55 @@ row(world, 'TBJ-RR2-01', 'P1 redo never undoes a review', 'the owner (2026-12-07
     assertHandoff(t, 'A', V.redo, note, stepsOf(t)[target].id)
     assert.deepEqual([stepsOf(t).R.status, stepsOf(t).R.decision], [STATUS.done, PROCEDURE.decision.approved], label + ': the approval stands: ' + brief(t))
   }
+})
+
+// ---------------------------------------------------------------- P2-2: parallel steps keep their verdicts
+row(world, 'TBJ-RR2-02', 'P2-2 parallel verdicts', 'the judge re-checks its own step, not the task version: two parallel steps judged done at once are both done; a done in flight while Fishball staffs the sibling is applied; a redo refused because a sibling entered review meanwhile is tried again and handed to Fishball; no skip line', async (tb) => {
+  await setModel(tb, MODEL)
+  const both = await taskWith(tb, 'both done', [[stepOf('A', { autoJudge: X.autoJudge('rr2 a') }), stepOf('B', { autoJudge: X.autoJudge('rr2 b') })], ['Z']])
+  const [a, b] = [await staff(tb, both, 'A'), await staff(tb, both, 'B')]
+  await tb.quiet()
+  await tb.call('judgeAnswers', { answers: [reply(verdictOf(V.done, X.note('a')), { hold: true }), reply(verdictOf(V.done, X.note('b')), { hold: true })] })
+  const returns = [sessionReturn(tb, a.s), sessionReturn(tb, b.s)]
+  assert.ok(await heldAtLeast(tb, 2), 'precondition: both requests in flight')
+  await tb.call('judgeRelease')
+  await Promise.all(returns)
+  await tb.quiet()
+  let t = await tb.task(both)
+  assert.deepEqual([stepsOf(t).A.status, stepsOf(t).B.status, skipLines(t)], [STATUS.done, STATUS.done, []], 'both done: ' + brief(t) + ' ' + json(t.activity))
+  const sibling = await taskWith(tb, 'sibling staffed', [[stepOf('A', { autoJudge: X.autoJudge('rr2 s') }), 'B'], ['Z']])
+  const sa = await staff(tb, sibling, 'A')
+  const { returned } = await heldDone(tb, sa.s, X.note('sibling'))
+  await staff(tb, sibling, 'B')
+  await tb.call('judgeRelease')
+  await returned
+  await tb.quiet()
+  t = await tb.task(sibling)
+  assert.deepEqual([stepsOf(t).A.status, stepsOf(t).B.status, skipLines(t)], [STATUS.done, STATUS.inProgress, []], 'A done, B staffed: ' + brief(t) + ' ' + json(t.activity))
+  // A redo of P queued behind C's held close; B's review, queued first, makes it Fishball's: tried again, handed off.
+  const flip = await taskWith(tb, 'route flips', [['P'], [stepOf('A', { autoJudge: X.autoJudge('rr2 flip') }), reviewStep('B'), 'C'], ['Z']])
+  await finish(tb, flip, 'P')
+  const [fa, , fc] = [await staff(tb, flip, 'A'), await staff(tb, flip, 'B'), await staff(tb, flip, 'C')]
+  await tb.quiet()
+  const note = X.note('flip')
+  await tb.call('judgeAnswers', { answers: [reply(verdictOf(V.redo, note, keyOf('P')), { hold: true })] })
+  const flipped = sessionReturn(tb, fa.s)
+  assert.ok(await heldAtLeast(tb, 1), 'precondition: the request is in flight')
+  await tb.call('coreSessionOps', { sessionId: fc.s, answers: { [FAKE_CORE.sessionStop]: FAKE_CORE.opAnswer.hold } })
+  try {
+    const skipped = stepAct(tb, flip, 'C', step.skip)
+    assert.ok(await until(async () => (await tb.call('coreSessionOpsHeld')) > 0, WAIT.untilMs, WAIT.pollMs), 'precondition: C\'s close holds the queue')
+    const reviewed = stepAct(tb, flip, 'B', step.done, STEP_REVIEW)
+    await tb.quiet()
+    await tb.call('judgeRelease')
+    await tb.quiet()
+    await tb.call('coreSessionOpsRelease')
+    assert.deepEqual([(await skipped)?.ok, (await reviewed)?.ok], [true, true], 'C skipped, B in review: ' + json(await reviewed))
+  } finally { await tb.call('coreSessionOpsReset') }
+  await flipped
+  t = await handedOff(tb, flip, 'A')
+  assertHandoff(t, 'A', V.redo, note, stepsOf(t).P.id)
+  assert.deepEqual([stepsOf(t).P.status, stepsOf(t).B.status, skipLines(t)], [STATUS.done, STATUS.awaitingReview, []], brief(t))
 })
 
 // ---------------------------------------------------------------- P2-3: the close queue never waits on the host

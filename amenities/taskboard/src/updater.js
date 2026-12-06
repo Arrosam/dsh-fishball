@@ -122,7 +122,7 @@ export function createReturns({ store, sessions, scheduler, model, judgeStep, in
   /**
    * Judge one binding's step under one deadline; the setting is read again before the call and before applying. After the turn
    * is checked again, the verdict is applied or handed to Fishball on the close queue (procedure-service.js `judged`), which
-   * checks the setting and the step again; a step whose state would now route otherwise is stale.
+   * checks the setting and the step again; a step whose state would now route otherwise is tried again.
    */
   async function judge(event, binding) {
     const start = judged(store.read(), binding)
@@ -143,27 +143,30 @@ export function createReturns({ store, sessions, scheduler, model, judgeStep, in
       logger.warn(LOG.updateFailed, error?.code ?? error?.message, error?.field ?? LOG.noField)
       verdict = unsure(Object.values(WHY).includes(error?.code) ? error.code : WHY.modelFailed)
     }
-    if (store.read().updater.model === null) return skip(WHY.off)
     const redoStepId = targets.find(({ id }) => id === verdict.redoStepId)?.stepId
-    const toFishball = forFishball(start, verdict.verdict, redoStepId)
-    const found = (doc) => [judged(doc, binding)].find((at) => at && forFishball(at, verdict.verdict, redoStepId) === toFishball)
-    const ready = () => store.read().updater.model !== null && found(store.read()) !== undefined
     // The handoff stays on the step for its wake line until the step changes status; bookkeeping, no new task version.
     const handoff = { verdict: verdict.verdict, note: verdict.note, ...(redoStepId ? { redoStepId } : {}), at: now() }
-    // The host's turn check (a fresh deadline: the call's may be spent) may wait, so it runs before the close queue, never in it.
-    if (!await isCurrent(event, AbortSignal.timeout(UPDATE_LIMIT.timeoutMs))) return skip(WHY.stale)
-    try {
-      await judgeStep(toFishball ? { ready, handoff: (doc) => found(doc) && handedOff(doc, found(doc), handoff) } : {
-        ready, change: { taskId: start.task.id, expectedVersion: start.task.version, ...(redoStepId
-          ? { action: PROCEDURE.stepAction.redo, stepId: redoStepId, note: verdict.note } : { action: PROCEDURE.stepAction.done, stepId: start.step.id }) },
-      })
-    } catch (error) {
-      // A refusal (the step, task, turn or setting moved meanwhile) is stale; anything else is logged too.
-      if (error?.code !== CODE.stale) logger.warn(LOG.updateFailed, error?.code ?? error?.message, LOG.noField)
-      return skip(WHY.stale)
+    const change = { taskId: start.task.id, ...(redoStepId
+      ? { action: PROCEDURE.stepAction.redo, stepId: redoStepId, note: verdict.note } : { action: PROCEDURE.stepAction.done, stepId: start.step.id }) }
+    // Each try re-checks this step's own binding, status and route (not the task's version, which a sibling's change moves too).
+    // A refusal while the step still stands is tried once more, then handed to Fishball.
+    for (const last of [false, false, true]) {
+      const at = judged(store.read(), binding)
+      // The host's turn check (a fresh deadline: the call's may be spent) may wait, so it runs before the close queue, never in it.
+      if (store.read().updater.model === null || !at || !await isCurrent(event, AbortSignal.timeout(UPDATE_LIMIT.timeoutMs))) break
+      const toFishball = last || forFishball(at, verdict.verdict, redoStepId)
+      const found = (doc) => [judged(doc, binding)].find((item) => item && (last || forFishball(item, verdict.verdict, redoStepId) === toFishball))
+      const ready = () => store.read().updater.model !== null && found(store.read()) !== undefined
+      try {
+        await judgeStep(toFishball ? { ready, handoff: (doc) => found(doc) && handedOff(doc, found(doc), handoff) } : { ready, change })
+        // Only once applied or handed off: the line never shows a verdict that did not land.
+        return logLine(start.task.id, ACTIVITY.update, JUDGE.activity(verdict.verdict, start.step.id, verdict.note))
+      } catch (error) {
+        // A refusal (the step, task or setting moved meanwhile) is stale; anything else is logged too.
+        if (error?.code !== CODE.stale) logger.warn(LOG.updateFailed, error?.code ?? error?.message, LOG.noField)
+      }
     }
-    // Only once applied or handed off: the line never shows a verdict that did not land.
-    await logLine(start.task.id, ACTIVITY.update, JUDGE.activity(verdict.verdict, start.step.id, verdict.note))
+    return skip(store.read().updater.model === null ? WHY.off : WHY.stale)
   }
 
   const filter = (event) => event?.type === HOST.turnFinished && boundAt(store.read(), event).length > 0
