@@ -20,9 +20,10 @@ const observed = (session) => (sessionWaiting(session) ? SESSION_STATE.waiting :
 
 /**
  * @param deps.instance() - the bound core; deps.onChange() - after any observed state changed;
- *   deps.onGone(targetId, endpointEpoch, listedIds) - after a complete read (the caller closes the rest).
+ *   deps.onGone(targetId, endpointEpoch, listedIds) - after a complete read (the caller closes the rest);
+ *   deps.onIdle(targetId, endpointEpoch, sessionId) - a read saw a running session idle (its return may still be in flight).
  */
-export function createSessions({ instance, onGone, onChange, logger }) {
+export function createSessions({ instance, onGone, onChange, onIdle, logger }) {
   /** key → {state, title, listed} of the last read (a missing key is unknown; unlisted entries are display history). */
   const seen = new Map()
   const completeEpochs = new Set()
@@ -51,7 +52,9 @@ export function createSessions({ instance, onGone, onChange, logger }) {
       if (typeof session?.sessionId !== 'string') continue
       listed.add(session.sessionId)
       const next = { state: observed(session), title: typeof session.title === 'string' ? session.title : '', listed: true }
-      changed = put(sessionKey(targetId, endpointEpoch, session.sessionId), next) || changed
+      const key = sessionKey(targetId, endpointEpoch, session.sessionId)
+      if (seen.get(key)?.state === SESSION_STATE.running && next.state === SESSION_STATE.idle) onIdle?.(targetId, endpointEpoch, session.sessionId)
+      changed = put(key, next) || changed
     }
     for (const [key, before] of [...seen]) {
       const [target, epoch, sessionId] = JSON.parse(key)

@@ -77,27 +77,33 @@ export function createReturns({ store, sessions, scheduler, model, step: changeS
   const judgedAt = (doc, event) => (doc.updater.model === null ? [] : boundAt(doc, event).filter((binding) => judged(doc, binding)))
 
   /**
-   * Fishball's wakes for a judged return's tasks wait for the verdict, so a decided step saves Fishball's judgement
-   * turn. Core starts `observe` a macrotask after `intercept`, whose evaluate could wake first: both take the hold
-   * synchronously (the first one wins), and it ends with the judge or at the model's deadline, whichever is first.
+   * Fishball's wakes for a judged step's task wait for the verdict (≤ the model's deadline), so a decided step saves
+   * Fishball's judgement turn. A session list can show the step's session idle before its turn-finished arrives, and
+   * core starts `observe` a macrotask after `intercept`, whose evaluate could wake first: the idle edge, `intercept`
+   * and `observe` all take the hold synchronously (one per binding). It ends with the judge or at the deadline.
    */
   const holds = new Map()
-  function holdJudged(event) {
-    const key = receiptOf(event)
-    if (holds.has(key) || unusable(reportOf(event))) return
-    const releases = [...new Set(judgedAt(store.read(), event).map((binding) => binding.taskId))].map((taskId) => scheduler.hold(taskId))
-    const release = () => {
-      clearTimeout(timer)
-      // Spent, not forgotten: an intercept that runs after a finished observe must not hold the task again.
-      holds.set(key, () => {})
-      setTimeout(() => holds.delete(key), UPDATE_LIMIT.timeoutMs).unref?.()
-      for (const each of releases) each()
+  /** Returns already judged: an `intercept` that runs after its `observe` finished must not hold the task again. */
+  const judgedReturns = new Set()
+  function holdSteps(doc, bindings) {
+    for (const binding of bindings) {
+      if (holds.has(binding.bindingId) || !judged(doc, binding)) continue
+      const release = scheduler.hold(binding.taskId)
+      const timer = setTimeout(() => holds.get(binding.bindingId)?.(), UPDATE_LIMIT.timeoutMs)
+      timer.unref?.()
+      holds.set(binding.bindingId, () => { clearTimeout(timer); holds.delete(binding.bindingId); release() })
     }
-    const timer = setTimeout(release, UPDATE_LIMIT.timeoutMs)
-    timer.unref?.()
-    holds.set(key, release)
   }
-  const releaseJudged = (event) => holds.get(receiptOf(event))?.()
+  const releaseSteps = (bindings) => { for (const binding of bindings) holds.get(binding.bindingId)?.() }
+  function holdReturn(event) {
+    const doc = store.read()
+    if (doc.updater.model !== null && !judgedReturns.has(receiptOf(event)) && !unusable(reportOf(event))) holdSteps(doc, boundAt(doc, event))
+  }
+  function spend(event) {
+    const receipt = receiptOf(event)
+    judgedReturns.add(receipt)
+    setTimeout(() => judgedReturns.delete(receipt), UPDATE_LIMIT.timeoutMs).unref?.()
+  }
 
   /** Record the return and its held report notice in the receipt's commit, so a re-offered event records nothing. */
   async function record(event) {
@@ -152,7 +158,7 @@ export function createReturns({ store, sessions, scheduler, model, step: changeS
     return undefined
   }
 
-  /** Judge one binding's step (under `holdJudged`'s hold); every call and check shares the model's deadline. */
+  /** Judge one binding's step (under the step's hold, `holdSteps`); every call and check shares the model's deadline. */
   async function judge(event, binding, route, report) {
     const found = judged(store.read(), binding)
     if (!found) return
@@ -178,20 +184,28 @@ export function createReturns({ store, sessions, scheduler, model, step: changeS
 
   return Object.freeze({
     registration: Object.freeze({ pluginId: NAMESPACE, types: Object.freeze([HOST.turnFinished]), filter }),
+    /** A step session seen going idle (sessions.js): its return will be judged, so Fishball waits for it. */
+    awaitReturn(targetId, endpointEpoch, sessionId) {
+      const doc = store.read()
+      if (doc.updater.model !== null) holdSteps(doc, activeBindings(doc).filter((binding) => binding.targetId === targetId && binding.endpointEpoch === endpointEpoch && binding.sessionId === sessionId))
+    },
     async intercept(event, ctl) {
-      holdJudged(event)
-      if (!await ctl.accept()) return releaseJudged(event)
+      holdReturn(event)
+      if (!await ctl.accept()) return releaseSteps(boundAt(store.read(), event))
       await record(event)
       sessions.stopped(event.source.targetId, event.source.endpointEpoch, event.payload.sessionId)
       void scheduler.evaluate()
     },
     async observe(event) {
-      holdJudged(event)
+      holdReturn(event)
       const doc = store.read()
       const bindings = judgedAt(doc, event)
       try {
         await Promise.all(bindings.map((binding) => judge(event, binding, doc.updater.model, reportOf(event))))
-      } finally { releaseJudged(event) }
+      } finally {
+        spend(event)
+        releaseSteps(bindings)
+      }
       if (bindings.length > 0) void scheduler.evaluate()
     },
   })
