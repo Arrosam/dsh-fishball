@@ -7,11 +7,22 @@
  */
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
+import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { historyError, hostError } from './b6-fixtures.mjs'
-import { REQ, cutRun, idOf, t9Scope } from './t9-fixtures.mjs'
+import { REQ, barrier, cutRun, idOf, t9Scope } from './t9-fixtures.mjs'
 
 const CASE = Object.freeze({ timeout: 240000 })
+/** A one-letter change inside a stored text block (the JSON line stays valid). */
+const DAMAGE = Object.freeze({ textKey: '"text":"', letter: /[a-z]/, from: 'a', to: 'b', blocker: 'rebind-question-open' })
+/** Changes one letter of the first text block in a stored session file. */
+async function damageText(file) {
+  const text = await fsp.readFile(file, 'utf8')
+  const at = text.indexOf(DAMAGE.textKey) + DAMAGE.textKey.length
+  const i = text.slice(at).search(DAMAGE.letter) + at
+  await fsp.writeFile(file, text.slice(0, i) + (text[i] === DAMAGE.from ? DAMAGE.to : DAMAGE.from) + text.slice(i + 1))
+}
+const locationOf = async (p, id) => (await p.ctx.sessionPersistence.stat(id)).location.path
 const ALL = Object.freeze(['cleaned', 'rolled-back', 'paused'])
 
 const scope = t9Scope
@@ -22,6 +33,12 @@ async function settle(s, p) {
   await p.ready().catch(() => {})
   await p.quiet()
   return s.home.latest()
+}
+/** A seeded rotation process; setup(p) runs before ready() (the job runs inside it). */
+async function seededReady(s, setup, options = {}) {
+  const p = await s.open({ coordinator: 'rotation', seed: true, ...options })
+  await setup?.(p)
+  return { p, ready: p.ready() }
 }
 /** A restart as the app does it (recover in start, activation, resume); answers the new process. */
 async function restart(s) {
@@ -113,4 +130,41 @@ export function registerT9ReviewCases() {
       assert.ok(await s.home.backupExists(journal.generation), 'the backup was deleted')
     })
   }
+
+  // ============================================================== P1-3: cleanup verifies the stored copies
+  t('HT-REV-03', 'the successor\'s disk image damaged after reopen', 'the live successor stays intact but its stored seed is damaged: cleanup does not delete the source or the backup', async (tc) => {
+    const s = scope(tc)
+    let p
+    const hold = barrier('rebind', 'before', { onReach: async () => damageText(await locationOf(p, (await s.home.latest()).successor.sessionId)) })
+    p = await s.open({ coordinator: 'rotation', seed: true, faults: hold.faults })
+    const ready = p.ready()
+    await hold.reached
+    hold.open()
+    await ready.catch(() => {})
+    await p.quiet()
+    const j = await s.home.latest()
+    assert.notEqual(j.state, 'cleaned', 'cleaned over a damaged stored successor')
+    assert.ok(await p.exists(s.home.seeded.header.id), 'the source was deleted')
+    assert.ok(await s.home.backupExists(j.generation), 'the backup was deleted')
+  })
+  t('HT-REV-03', 'an archive removed during a deferral', 'an archive verified before a deferral is gone when the job continues: no generation is cleaned without its stored archives; otherwise source and backup are kept', async (tc) => {
+    const s = scope(tc)
+    const { p, ready } = await seededReady(s, (proc) => { proc.participants[0].codes = [DAMAGE.blocker] })
+    await ready
+    const deferred = await s.home.latest()
+    assert.equal(deferred.state, 'archive-verified', 'harness: the fence did not defer')
+    const archive = deferred.archives[0].sessionId
+    await fsp.rm(path.dirname(await locationOf(p, archive)), { recursive: true, force: true })
+    p.participants[0].codes = []
+    p.coordinator.notice({ sessionId: s.home.seeded.header.id, ...deferred.trigger })
+    await s.home.until(ALL).catch(() => {})
+    await p.quiet()
+    const j = await s.home.latest()
+    if (j.state === 'cleaned') {
+      for (const a of j.archives) assert.ok(await p.exists(a.sessionId), 'cleaned while archive ' + a.sessionId + ' is not stored')
+      return
+    }
+    assert.ok(await p.exists(s.home.seeded.header.id), 'the source was deleted')
+    if (j.backup) assert.ok(await s.home.backupExists(j.generation), 'the backup was deleted')
+  })
 }
