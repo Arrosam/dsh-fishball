@@ -242,6 +242,7 @@ export function registerKeepCases() {
   registerR4SameTarget(t)
   registerR4Temp(t)
   registerR4Repair(t)
+  registerR4OldPointer(t)
 }
 
 // ============================================================== HT-V3-PUB: I2 publication is a compare-and-swap
@@ -1097,4 +1098,29 @@ function registerR4Repair(t) {
       await assertStored(next, [sourceOf(s), ...idsOf(j)])
     })
   }
+}
+
+// ---------------------------------------------------------------- R4-OLDPTR: an older core rewrote chat.json without history's fields
+function registerR4OldPointer(t) {
+  t('HT-V3-R4-OLDPTR-ST-01', 'plain {sessionId} after a rotation', "after a done rotation chat.json is rewritten as a plain {sessionId: <current manager>} (an older core drops generation and manifest): the next completed boundary still rotates — a new generation ends done and publishes its pointer (no pointer-moved stop); the earlier generation stays done; every session and backup is kept", async (tc) => {
+    const s = t9Scope(tc)
+    const first = await seededRun(s)
+    const j = await s.home.latest()
+    assert.equal(j.state, S.done, 'harness: the rotation ended ' + show({ state: j.state, failure: j.failure }) + ', not done')
+    await first.p.close()
+    foreignPointer(s.home, { sessionId: j.successor.sessionId })
+    const p = await reopenHome(s)
+    const live = (await bounded(p.manager.activate())).value
+    assert.equal(idOf(live), j.successor.sessionId, 'harness: the manager is not the successor')
+    await p.boundary(live)
+    await s.home.untilAfter(j.generation, [S.done, S.rolledBack, S.paused], V3.settleMs * 3).catch(() => {})
+    const next = await s.home.latest()
+    assert.ok(next.generation > j.generation, 'no new generation started')
+    assert.equal(next.state, S.done, 'the next rotation is ' + show({ state: next.state, failure: next.failure }) + ', expected done')
+    assert.deepEqual(await s.home.pointer(), { sessionId: next.successor.sessionId, generation: next.generation, manifest: REQ.manifestRef(next.generation) }, 'chat.json')
+    assert.equal((await s.home.journalOf(j.generation)).state, S.done, 'the earlier generation changed')
+    assertReferences([first.p, p], next.successor.sessionId, sourceOf(s))
+    await assertStored(p, [sourceOf(s), ...idsOf(j), ...idsOf(next)])
+    for (const g of [j.generation, next.generation]) assert.ok(await s.home.backupExists(g), 'generation ' + g + "'s backup was deleted")
+  })
 }
