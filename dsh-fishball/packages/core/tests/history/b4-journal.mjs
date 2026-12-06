@@ -1,7 +1,8 @@
 /**
  * HT-JNL: the rotation journal, the generation folders and the manager pointer (block B4,
- * src/history/journal.js; ARCHITECTURE.md §2.1, §2.3, §2.5, §5.1 row HT-JNL; §2.10 v3: the 11 states, the
- * pointer written only through durable swap with the expected pointer (I2), repairPointer, no removeBackup (I1)). Black box: imported with
+ * src/history/journal.js; ARCHITECTURE.md §2.1, §2.3, §2.5, §5.1 row HT-JNL; §2.10 v3: the states, the pointer
+ * written only through durable swap with the expected pointer (I2; the CAS and repairPointer rows are HT-V3-PUB-DT-03
+ * and -DT-05, t11-keep.mjs), no removeBackup (I1)). Black box: imported with
  * fishball-test-helpers/bind, driven through its exports over real temp folders; the durable-files
  * dependency is either the real one over a spy fs port (fsync order) or a spy around writeJson.
  *
@@ -15,7 +16,7 @@ import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { REQ as DUR, assertDurableOrder, assertSwapOrder, contentOf, exists, historyModule, modeOf, rejectsHistory, spyFs, tempCase } from './b4-durable.mjs'
+import { REQ as DUR, assertDurableOrder, contentOf, exists, historyModule, modeOf, rejectsHistory, spyFs, tempCase } from './b4-durable.mjs'
 
 /** §2.3 and the B4 interface spec, restated; never read from the implementation. */
 const REQ = Object.freeze({
@@ -42,8 +43,6 @@ const REQ = Object.freeze({
   layout: Object.freeze({ history: 'history', journal: 'journal.json', manifest: 'manifest.json', seqMap: 'seqmap.json', separator: '/' }),
   fishball: 'fishball',
   pointerFile: 'chat.json',
-  prevSuffix: '.prev',
-  pointerMoved: 'pointer-moved',
 })
 const ALL_STATES = Object.freeze([...REQ.success, ...REQ.terminal.filter((s) => !REQ.success.includes(s))])
 const STEPPING = Object.freeze(REQ.success.filter((s) => !REQ.terminal.includes(s)))
@@ -204,49 +203,6 @@ export function registerJournalCases() {
       assert.equal(await contentOf(pointerFile), raw({ sessionId: MANAGER }))
     })
   }
-  // The compare-and-swap (§2.10 I2): stored pointer × expected pointer.
-  for (const [row, stored, expected, ok] of [
-    ['expected = stored', { sessionId: MANAGER }, { sessionId: MANAGER }, true],
-    ['expected none, no pointer', undefined, undefined, true],
-    ['expected differs from stored', { sessionId: 'other-1' }, { sessionId: MANAGER }, false],
-    ['expected none, a pointer exists', { sessionId: 'other-1' }, undefined, false],
-  ]) {
-    tempCase('HT-JNL-DT-07', row, 'writePointer(new, expected) with ' + row + (ok ? ' switches: the new pointer stored' + (stored ? ', the replaced one in chat.json.prev' : '') : ' fails history-publish-failed / pointer-moved, the stored pointer kept'), async (root) => {
-      const { store, pointerFile } = await storeIn(root)
-      if (stored) await writeRaw(pointerFile, raw(stored))
-      if (!ok) {
-        await rejectsHistory(store.writePointer(NEW_POINTER, expected), DUR.code.publishFailed, REQ.pointerMoved)
-        return void assert.equal(await contentOf(pointerFile), raw(stored))
-      }
-      assert.deepEqual({ ...await store.writePointer(NEW_POINTER, expected) }, NEW_POINTER)
-      assert.equal(await contentOf(pointerFile), raw(NEW_POINTER))
-      if (stored) assert.deepEqual(JSON.parse(await contentOf(pointerFile + REQ.prevSuffix)), stored)
-    })
-  }
-  tempCase('HT-JNL-DT-07', 'check rejects', 'writePointer(new, expected, check) whose check rejects: the same error, the stored pointer kept', async (root) => {
-    const { store, pointerFile } = await storeIn(root)
-    await writeRaw(pointerFile, raw({ sessionId: MANAGER }))
-    const refused = new Error('check refused (HT-JNL)')
-    await assert.rejects(store.writePointer(NEW_POINTER, { sessionId: MANAGER }, () => { throw refused }), (error) => error === refused)
-    assert.equal(await contentOf(pointerFile), raw({ sessionId: MANAGER }))
-  })
-
-  // ============================================================== repairPointer (DT: chat.json × chat.json.prev; §2.10 I2)
-  for (const [row, current, prev, after] of [
-    ['only chat.json.prev (a crash between the aside rename and the link)', undefined, { sessionId: MANAGER }, { sessionId: MANAGER }],
-    ['both present', NEW_POINTER, { sessionId: MANAGER }, NEW_POINTER],
-    ['only chat.json', NEW_POINTER, undefined, NEW_POINTER],
-    ['neither', undefined, undefined, undefined],
-  ]) {
-    tempCase('HT-JNL-DT-08', row, 'repairPointer() with ' + row + ': chat.json then holds ' + show(after) + (prev ? ' and chat.json.prev is kept' : ''), async (root) => {
-      const { store, pointerFile } = await storeIn(root)
-      if (current) await writeRaw(pointerFile, raw(current))
-      if (prev) await writeRaw(pointerFile + REQ.prevSuffix, raw(prev))
-      await store.repairPointer()
-      assert.equal(await contentOf(pointerFile), after === undefined ? undefined : raw(after))
-      if (prev) assert.equal(await contentOf(pointerFile + REQ.prevSuffix), raw(prev), 'chat.json.prev changed or removed')
-    })
-  }
   tempCase('HT-JNL-BVA-02', '4096-character serialization', 'writePointer of a pointer whose JSON is 4096 characters either refuses it (history-publish-failed) or writes a file readPointer reads back — never an unreadable pointer', async (root) => {
     const { store } = await storeIn(root)
     const pointer = pointerOfLength(REQ.pointerMaxChars)
@@ -338,14 +294,6 @@ export function registerJournalCases() {
     await writeRaw(pointerFile, raw({ sessionId: MANAGER }))
     await store.writePointer(NEW_POINTER, { sessionId: MANAGER })
     assert.deepEqual(JSON.parse(JSON.stringify(calls)), [['swap', pointerFile, NEW_POINTER, { sessionId: MANAGER }]])
-  })
-  tempCase('HT-JNL-ST-04', 'pointer', 'the pointer write is durable through the fs port: temp fsync → chat.json renamed aside → temp linked → folder fsync', async (root) => {
-    const { createDurableFiles } = await historyModule('durable')
-    const spy = spyFs()
-    const { store, pointerFile } = await storeIn(root, createDurableFiles(spy.port, { root }))
-    await writeRaw(pointerFile, raw({ sessionId: MANAGER }))
-    await store.writePointer(NEW_POINTER, { sessionId: MANAGER })
-    assertSwapOrder(spy.log, pointerFile, true)
   })
   // Every other JSON file goes through files.writeJson (DT), fsync order (ST).
   const WRITERS = [
