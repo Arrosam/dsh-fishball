@@ -385,6 +385,8 @@ Then `fn({ events })` runs with the frozen log (seq 0 … H). The lease is relea
 | **Activation scan.** Every activation of the manager (X1 `onChange` to an id) queues a job, so a boundary that a restart missed is found even when app ready had no live manager. | main/index.js |
 | **close()** stops the job after its current step. | rotation.js `drive` |
 
+**Open (T9):** under full-suite load, the archive parity check of a rotation that follows an earlier rolled-back one occasionally fails (HT-CORRUPT-ST-01 2 of 15 loops, HT-REV-09 1 of 1 full run, never in isolation). The generation then rolls back and the next boundary retries: no data is lost, but the root cause (persistence read after remove + re-stage) is not yet found.
+
 The fixed temp file name stays. Every rotation write now runs under the process lock. The only other pointer writer, the first manager's record, runs only while no pointer exists, so it never races a rotation.
 
 ## 3. Reuse (SOLID and DRY)
@@ -538,7 +540,7 @@ The tests are written by a separate test subagent from this document and the pla
 | `feat/history-trim-b3` | `83bf3495` | merged |
 | `feat/history-trim-b7` | `2dc0e941` | merged (907 history cases green after both) |
 | `feat/history-trim-b6` | `a87c1816` | merged (1070 history cases green; DESIGN.md sections the B6 edit dropped restored) |
-| T9 | — | on `feat/history-trim-t9` |
+| T9 | — | on `feat/history-trim-t9`: §2.8/§2.9 fixes, owner Q6/Q11, T9 tests (history 1298 cases; one intermittent parity failure under full-suite load, see §2.9 open item) |
 
 Integration fix: `session-store.js` throws `errors.js`'s `HistoryError` (exported as B2's `HistoryStoreError` too) and `durable.js` reads its digest from `HISTORY.digest`, so history has one error type and one digest constant.
 
