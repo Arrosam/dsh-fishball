@@ -90,10 +90,10 @@ Fishball is a highly extensible personal agent that **stays on your machine**. Y
 
 ### 1. Install
 
-Quit DSH first. Then install from DSH's UI (**Plugins → Add plugin → `dsh-fishball-bundle@1.1.0-alpha.1`**), or from your terminal (replace `web` with your DSH profile name):
+Quit DSH first. Then install from DSH's UI (**Plugins → Add plugin → `dsh-fishball-bundle@1.2.0-alpha.1`**), or from your terminal (replace `web` with your DSH profile name):
 
 ```bash
-dsh plugin --profile web add dsh-fishball-bundle@1.1.0-alpha.1
+dsh plugin --profile web add dsh-fishball-bundle@1.2.0-alpha.1
 ```
 
 *(pnpm may print missing-peer warnings for `@deepseek-ai/*` packages. DSH provides those at runtime, so the warnings are expected.)*
@@ -140,7 +140,7 @@ Run Fishball in its own DSH and point it at one or more DSH instances you want i
 **1. On each managed DSH:** quit it, then install the connector:
 
 ```bash
-dsh plugin --profile web add dsh-agent-connector@1.1.0-alpha.1
+dsh plugin --profile web add dsh-agent-connector@1.2.0-alpha.1
 ```
 
 The connector brings and loads `dsh-connector-adapter` and `dsh-connector-watchdog`; their settings are on its plugin page.
@@ -150,7 +150,7 @@ Start it, open **Plugins → Fishball connector**, and click **New token** under
 **2. On the Fishball DSH:** quit it, then install Fishball:
 
 ```bash
-dsh plugin --profile fishball add fishball-core@1.1.0-alpha.1
+dsh plugin --profile fishball add fishball-core@1.2.0-alpha.1
 ```
 
 `fishball-core` brings and loads `fishball-heartbeat`, `fishball-taskboard` and `fishball-consultant`.

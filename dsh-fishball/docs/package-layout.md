@@ -57,5 +57,5 @@ lists `ui/` and excludes `ui/tests/`), and the release stage drops any `tests` f
 
 ## Packing
 
-From the monorepo root, `npm run pack:v3` builds the Fishball tarballs (one shared version `1.1.0-alpha.1`, `engines.dsh`
+From the monorepo root, `npm run pack:v3` builds the Fishball tarballs (one shared version `1.2.0-alpha.1`, `engines.dsh`
 `>=0.2.2-rc.3 <0.2.3-0`, the bundled libraries) into `dsh-fishball/.runtime/release/<version>/`; `npm run pack:v3:check` re-verifies them.

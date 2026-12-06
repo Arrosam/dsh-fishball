@@ -100,7 +100,8 @@ leaked token) can no longer publish. Publishing from your terminal then needs yo
    npm view dsh-connector-amenities deprecated   # check
    ```
 
-   Replace `<version>` with the release version. Upgrade steps for users, as the README's upgrade note
+   Replace `<version>` with the release version: `1.2.0-alpha.1` is the first release without the
+   umbrellas ([release notes](releases/1.2.0-alpha.1.md)), so this step runs after it. Upgrade steps for users, as the README's upgrade note
    gives them:
    - **Embedded** (`dsh-fishball-bundle`): nothing to do. The parent never had an umbrella, and
      `dsh-instance` removes `fishball-amenities` from the Fishball child at its next start.

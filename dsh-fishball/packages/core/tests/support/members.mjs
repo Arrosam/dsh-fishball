@@ -18,7 +18,7 @@ const require = createRequire(import.meta.url)
 export const MANIFEST_FILE = 'package.json'
 
 /** The release version every Fishball package of the set carries; core pins its members at exactly it. */
-export const VERSION = '1.1.0-alpha.1'
+export const VERSION = '1.2.0-alpha.1'
 
 const OWN_DIR = path.resolve(import.meta.dirname, '..', '..')
 const dirs = new Map()

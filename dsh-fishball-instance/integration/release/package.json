@@ -6,7 +6,7 @@
   "description": "The packed dsh-instance: scripts/pack.mjs output layout and --check, and a packed instance placing fishball-core (with its bundled amenities) from its bundled tarball with a dead registry.",
   "devDependencies": {
     "@dsh-instance/test-helpers": "0.0.0",
-    "dsh-instance": "1.1.0-alpha.1"
+    "dsh-instance": "1.2.0-alpha.1"
   },
   "scripts": {
     "test": "node ../../scripts/test-package.mjs"

@@ -1,7 +1,7 @@
 # fishball-heartbeat
 
 Keeps Fishball's prompt cache warm while it is idle, and gives each warming turn useful work. Version
-`1.1.0-alpha.1`, DSH `>=0.2.2-rc.3 <0.2.3-0`; its browser code is its own settings page.
+`1.2.0-alpha.1`, DSH `>=0.2.2-rc.3 <0.2.3-0`; its browser code is its own settings page.
 
 ## What it does
 

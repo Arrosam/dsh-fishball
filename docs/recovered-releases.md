@@ -8,4 +8,4 @@ The deleted component repositories survive under the monorepo’s local `archive
 | `archive/dsh-fishball-instance/main` | `e0cf1c1` | `dsh-instance@1.0.0-alpha.2` |
 | `archive/dsh-fishball-bundle/main` | `f750080` | `dsh-fishball-bundle@1.0.0-alpha.3`; the bundle is already at the monorepo root. |
 
-Release notes: [1.1.0-alpha.1](<releases/1.1.0-alpha.1.md>).
+Release notes: [1.1.0-alpha.1](<releases/1.1.0-alpha.1.md>), [1.2.0-alpha.1](<releases/1.2.0-alpha.1.md>).

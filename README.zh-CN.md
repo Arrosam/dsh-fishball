@@ -86,10 +86,10 @@
 
 安装前请先**退出 DSH**。如果之前安装过旧的预览版包（`dsh-fishball`、`fishball-connector`、`fishball-instance`、`fishball-embed-ui`、`dsh-fishball-*`）或单独安装过 `dsh-agent-connector` / `dsh-connector-amenities` / `dsh-instance`，请先卸载它们（若从旧预览版升级，请一并删除 `<DSH_HOME>/fishball/`）。Fishball 子实例无需任何操作：`dsh-instance` 会自动撤下其中旧的 `fishball-amenities`。
 
-在 DSH 界面中进入 **Plugins（插件）→ 添加插件 → `dsh-fishball-bundle@1.1.0-alpha.1`**，或在终端执行（如使用非 `web` profile 请替换 `--profile` 参数）：
+在 DSH 界面中进入 **Plugins（插件）→ 添加插件 → `dsh-fishball-bundle@1.2.0-alpha.1`**，或在终端执行（如使用非 `web` profile 请替换 `--profile` 参数）：
 
 ```bash
-dsh plugin --profile web add dsh-fishball-bundle@1.1.0-alpha.1
+dsh plugin --profile web add dsh-fishball-bundle@1.2.0-alpha.1
 ```
 
 *（安装过程中 pnpm 可能会提示 `@deepseek-ai/*` 为 missing peer dependencies，这些包由 DSH 在运行时提供，属于正常现象，忽略即可。）*
@@ -133,7 +133,7 @@ dsh plugin --profile web add dsh-fishball-bundle@1.1.0-alpha.1
 先退出被管理的 DSH，然后执行：
 
 ```bash
-dsh plugin --profile web add dsh-agent-connector@1.1.0-alpha.1
+dsh plugin --profile web add dsh-agent-connector@1.2.0-alpha.1
 ```
 
 Connector 会一并安装并加载 `dsh-connector-adapter` 与 `dsh-connector-watchdog`，它们的设置位于 Connector 的插件页面。
@@ -145,7 +145,7 @@ Connector 会一并安装并加载 `dsh-connector-adapter` 与 `dsh-connector-wa
 先退出专门用于运行 Fishball 的 DSH，然后执行：
 
 ```bash
-dsh plugin --profile fishball add fishball-core@1.1.0-alpha.1
+dsh plugin --profile fishball add fishball-core@1.2.0-alpha.1
 ```
 
 *（请按实际 profile 名称替换 `--profile fishball`。）* `fishball-core` 会一并安装并加载 `fishball-heartbeat`、`fishball-taskboard` 与 `fishball-consultant`。

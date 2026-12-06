@@ -6,18 +6,18 @@ plugins in the child, gives the child a token from this DSH's connector once, sy
 and has its own settings page. It imports no Fishball-side code and has no `dsh-connector` peer: it
 looks the connector's services up at runtime (`dshConnectorTokens`).
 
-Version `1.1.0-alpha.1`. Uninstall instructions and the instance index are in the
+Version `1.2.0-alpha.1`. Uninstall instructions and the instance index are in the
 [instance README](<../../README.md>).
 
 ## Installation options
 
 Use [`dsh-fishball-bundle`](https://github.com/Arrosam/dsh-fishball/tree/main) for an all-in-one
 install; do not install it alongside `dsh-instance`. To install the components manually, quit DSH,
-then install the published `dsh-agent-connector@1.1.0-alpha.1` and `dsh-instance@1.1.0-alpha.1` in
+then install the published `dsh-agent-connector@1.2.0-alpha.1` and `dsh-instance@1.2.0-alpha.1` in
 the same profile through the Plugins page, or run (replace `web` with your profile name):
 
 ```bash
-dsh plugin --profile web add dsh-agent-connector@1.1.0-alpha.1 dsh-instance@1.1.0-alpha.1
+dsh plugin --profile web add dsh-agent-connector@1.2.0-alpha.1 dsh-instance@1.2.0-alpha.1
 ```
 
 The published `dsh-instance` places the published Fishball set of the same version, including the
