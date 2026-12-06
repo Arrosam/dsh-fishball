@@ -29,12 +29,11 @@ const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 export const connectorTools = (k1Tools) => k1Tools.filter((t) => Object.values(MCP.tools).includes(t.name))
 
 /**
- * Connector tools that must remain listed but are never offered to the model. The settings redesign's
- * set_page_url (the hosted child's Exposed URL, delivered by core's link to its parent) is link-owned like
- * set_access_url.
+ * Connector tools that must remain listed but are never offered to the model (set_page_url is removed: single
+ * sidebar URL).
  */
 export const CORE_TOOL_VISIBILITY = Object.freeze({
-  linkOwned: Object.freeze([MCP.tools.inboxPoll, MCP.tools.inboxAck, MCP.tools.pair, MCP.tools.setName, MCP.tools.setAccessUrl, MCP.tools.setPageUrl]),
+  linkOwned: Object.freeze([MCP.tools.inboxPoll, MCP.tools.inboxAck, MCP.tools.pair, MCP.tools.setName, MCP.tools.setAccessUrl]),
 })
 
 /** Generated id / epoch grammars (README "Ids"): prefix + 16 lowercase base32 letters. */

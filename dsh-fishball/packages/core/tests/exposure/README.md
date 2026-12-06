@@ -1,22 +1,15 @@
-# fishball-core tests: exposure (the hosted Fishball's Exposed URL)
+# fishball-core tests: exposure (the Quick access URL offer and its Test)
 
 Entry file: [exposure.test.mjs](<../exposure.test.mjs>), registered once on the current DSH. Requirements: the
-approved design (docs/design/settings-redesign/README.md §6 on branch design/fb-exposed-url),
-docs/design/settings-redesign/IMPLEMENTATION.md "Fishball side", and the lead's requirements A–C.
+single-sidebar-url design (docs/design/single-sidebar-url/PLAN.md F1, F2, F4; ARCHITECTURE.md "Core").
 
 | file | requirement | ids | cases |
 |---|---|---|---|
-| [rules.mjs](<rules.mjs>) | A: checkExposedUrl / exposedUrlOf (src/exposure/url.js, pure), exposure.url in core's Config (no exposure.port; a stored one is ignored) | EXPOSE-URL-EP-01…03, EXPOSE-CFG-01/02 | 33 |
-| [probe.mjs](<probe.mjs>) | C: POST api/fishball/exposure/test against a local fake site; B's no-parent row | EXPOSE-TEST-DT-01, ST-01, EP-01, EXPOSE-DLV-DT-01 no parent | 30 |
-| [delivery.mjs](<delivery.mjs>) | B: set_page_url to the parent only, set_access_url to every target, GET api/fishball/exposure states | EXPOSE-DLV-ST-01, DT-01 | 3 |
+| [probe.mjs](<probe.mjs>) | F2: POST api/fishball/exposure/test against a local fake site (query and fragment never sent); GET api/fishball/exposure gone | EXPOSE-TEST-DT-01, EP-01, EP-02, ST-01, EXPOSE-READ-01 | 35 |
+| [offers.mjs](<offers.mjs>) | F1, F4: set_access_url to the parent and every target, set_page_url never; a stored exposure.url inert | EXPOSE-OFFER-ST-01, EP-02 | 2 |
 
 [world.mjs](<world.mjs>): the booted Fishball DSH (the wire area's multiWorld, a hosted stand-in child whose parent
 is a fake target DSH connected through the handoff token, or standalone; one standalone world is shared by the
-probe rows) and the fake site: its page answer is scripted per row; every other request (the client script a
-Fishball page loads) is forwarded to the booted DSH, as a tunnel in front of this Fishball would forward it, or
-answered by the site itself (another site). The fakes answer set_page_url / set_access_url with the connector's
-own success (an empty result) and refuse set_page_url with forbidden while asked to.
-
-Requirement D (the manager never sees set_page_url) is the shared oracle
-[../support/targets-oracle.mjs](<../support/targets-oracle.mjs>) CORE_TOOL_VISIBILITY.linkOwned, which the bridge
-and wire rows use.
+probe rows) and the fake site: its page answer (at a scripted path) is scripted per row; every other request (the
+client script a Fishball page loads) is forwarded to the booted DSH, as a tunnel in front of this Fishball would
+forward it, or answered by the site itself (another site).

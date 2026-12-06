@@ -1,38 +1,33 @@
 /**
- * Vocabulary of the exposure area (README.md here): the hosted Fishball's Exposed URL (the Fishball port
- * is not a Fishball setting any more, owner 2026-12-06)
- * (settings redesign, docs/design/settings-redesign/IMPLEMENTATION.md "Fishball side"; the approved design
- * README §6). Restated from the requirements, never read from src/exposure/: the settings, the URL rule, the
- * delivery states, the routes and their answers, the Test's results and the headers it judges.
+ * Vocabulary of the exposure area (README.md here), restated from the single-sidebar-url PLAN.md, never read from
+ * src/: Fishball has one address setting, the Quick access URL (core's quickAccessUrl), offered with
+ * set_access_url to every target; the Exposed URL (exposure.url), GET api/fishball/exposure and set_page_url are
+ * gone. The Test route POST api/fishball/exposure/test stays, its results and the headers it judges.
  */
 import { MCP } from '../../contracts/constants.js'
 
 /** Core's settings (row fishball-core) and their paths in its namespace. */
 export const SETTING = Object.freeze({
   namespace: 'fishball-core',
-  url: Object.freeze(['exposure', 'url']),
-  /** No longer a setting (owner, 2026-12-06): a stored value left from before, which core ignores. */
-  legacyPort: Object.freeze(['exposure', 'port']),
   quickAccess: Object.freeze(['quickAccessUrl']),
+  /** The removed Exposed URL: a value stored by an older Fishball, which nothing reads. */
+  staleExposedUrl: Object.freeze(['exposure', 'url']),
 })
 
-/** The connector tools the delivery uses: set_page_url to the parent only; set_access_url to every target. */
-export const TOOL = Object.freeze({ pageUrl: MCP.tools.setPageUrl, accessUrl: MCP.tools.setAccessUrl })
+/** set_access_url carries the Quick access URL; set_page_url is the removed tool core must never call. */
+export const TOOL = Object.freeze({ accessUrl: MCP.tools.setAccessUrl, removedPageUrl: 'set_page_url' })
 
-/** GET api/fishball/exposure and POST api/fishball/exposure/test (owner-only routes). */
+/** The removed read route and the kept Test route (owner-only). */
 export const ROUTE = Object.freeze({
   read: '/api/fishball/exposure',
   test: '/api/fishball/exposure/test',
-  version: 1,
   ok: 200,
   badRequest: 400,
+  notFound: 404,
   invalidUrl: 'invalid-url',
   post: 'POST',
 })
-export const DELIVERY = Object.freeze({ none: 'none', sent: 'sent', waiting: 'waiting', refused: 'refused' })
 export const RESULT = Object.freeze({ reachable: 'reachable', unreachable: 'unreachable', notFishball: 'not-fishball', blocksFraming: 'blocks-framing' })
-/** The connector's refusal codes for set_page_url (IMPLEMENTATION.md "Connector"). */
-export const REFUSAL = Object.freeze({ forbidden: 'forbidden', invalidArguments: 'invalid-arguments' })
 
 /** HTTP words the fake site answers with and the Test must judge. */
 export const HTTP = Object.freeze({
@@ -41,12 +36,10 @@ export const HTTP = Object.freeze({
   location: 'location',
   cookie: 'cookie',
   authorization: 'authorization',
-  head: 'HEAD',
-  get: 'GET',
   ok: 200,
   found: 302,
   notFound: 404,
-  /** Gateway answers that mean the origin is down (requirement C) and their neighbours that do not. */
+  /** Gateway answers that mean the origin is down and their neighbours that do not. */
   gatewayDown: Object.freeze([502, 503, 504, 530]),
   otherErrors: Object.freeze([500, 501, 505]),
 })
@@ -55,11 +48,16 @@ export const HTTP = Object.freeze({
 export const FIXTURE = Object.freeze({
   parentName: 'Parent-DSH',
   remoteName: 'Remote-DSH',
-  url: 'https://fb.example',
-  urlNormalised: 'https://fb.example/',
+  /** Quick access URLs: the owner's token form (query kept unchanged) and a plain one. */
+  tokenUrl: 'https://fb.example/?token=fbtest-owner-token',
   otherUrl: 'https://tunnel.example/fishball/',
-  rejectedUrl: 'ftp://fb.example/',
-  quickAccess: 'https://links.example/',
+  staleExposedUrl: 'https://exposed.example/',
+  /** The Test's URL parts the probe must drop, and the page path the site serves. */
+  query: '?token=fbtest-owner-token',
+  fragment: '#view=chat',
+  pagePath: '/p',
+  /** A public http host that never resolves (RFC 2606 .invalid). */
+  unresolvable: 'http://fbtest.invalid/',
   /** A redirect target on the fake site that a probe must never request. */
   elsewhere: '/fbtest-elsewhere',
   site: '127.0.0.1',

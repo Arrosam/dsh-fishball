@@ -9,7 +9,7 @@
  *   listPlugins, setBundleEnabled, setPluginEnabled; every call recorded in world.manager.calls);
  * - core's routes: the target list (world.targets: a list of views, or a function answering
  *   {status, json} or a promise of one), every target POST (world.answers[route](body), default {ok: true}),
- *   GET api/fishball/exposure (world.exposure), POST api/fishball/exposure/test (default reachable), and the
+ *   POST api/fishball/exposure/test (default reachable), and the
  *   hosted routes GET api/dsh-instance-child/launch (world.launch) and POST .../restart;
  * - DSH's renderer outlet for an entry's declared child slots (renderSlot), so the add-on slots render.
  *
@@ -84,7 +84,6 @@ function coreRoutes(world) {
     return typeof world.targets === 'function' ? world.targets() : ok({ version: TARGET.snapshotVersion, targets: world.targets })
   }, { method: ROUTE.get })
   for (const rel of Object.values(ROUTE.targets).filter((p) => p !== ROUTE.targets.list)) world.route(rel, answer(rel, () => ok({ ok: true })), { method: ROUTE.post })
-  world.route(ROUTE.exposure, () => (world.exposure === undefined ? { status: TARGET.http.notFound, text: '' } : ok(world.exposure)), { method: ROUTE.get })
   world.route(ROUTE.exposureTest, answer(ROUTE.exposureTest, () => ok({ ok: true, result: 'reachable' })), { method: ROUTE.post })
   world.route(ROUTE.launch, () => (world.launch === undefined ? { status: TARGET.http.notFound, text: '' } : ok(world.launch)), { method: ROUTE.get })
   world.route(ROUTE.restart, answer(ROUTE.restart, () => ok({ ok: true })), { method: ROUTE.post })
@@ -113,7 +112,6 @@ export function settingsWorld({ core = {}, hosted = false, ...options } = {}) {
   childOutlets(world)
   world.targets = undefined
   world.answers = {}
-  world.exposure = undefined
   world.launch = undefined
   coreRoutes(world)
   if (core !== null) world.serve(CORE.namespace, core, { revision: FIXTURE.revision })
