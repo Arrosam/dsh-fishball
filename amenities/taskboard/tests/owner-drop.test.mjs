@@ -1,8 +1,7 @@
 // System rows of the owner's Drop (the lead's requirements of 2026-11-30, E; the user confirmed E's shared-session and
 // could-not-stop rules the same day): refusals, the commit over the open statuses, per-binding outcomes and concurrency.
-// The core's stop / release failures per close and the isolation of other tasks are close.test.mjs; Reopen is
-// owner-reopen.test.mjs; a dropped task never waking is owner-waiting.test.mjs. One booted DSH with the fake core; see
-// USE-CASES.md (TBO-*).
+// The shared close per core answer and its isolation are close.test.mjs; a dropped task never waking is
+// owner-waiting.test.mjs. See USE-CASES.md (TBO-*).
 import assert from 'node:assert/strict'
 import { sleep, until } from 'fishball-test-helpers/wait'
 import { CLOSED_STATUSES, CODE, FAKE_CORE, FIXTURE, OPEN_STATUSES, OWNER, ROUTE, SESSION_STATE, STATUS, TARGET, TOOL, WAIT } from './system/constants.mjs'
@@ -45,7 +44,8 @@ row(world, 'TBO-EP-04', 'open statuses', 'POST drop of a ' + OPEN_STATUSES.join(
   })
 })
 
-// ================================================================= E: Drop — per-binding outcomes (DT)
+// ================================================================= E: Drop — per-binding outcomes (DT; the stop then release of a
+// released worker is close.test.mjs TBC-DT-03)
 /** An in_progress task with one attached session `s` (running or idle). */
 async function withSession(tb, label, { running = false } = {}) {
   const id = await tb.addOne(FIXTURE.title(label))
@@ -54,19 +54,7 @@ async function withSession(tb, label, { running = false } = {}) {
   if (running) { await setWorker(tb, s, { running: true }); await tb.taskWhen(id, (t) => sessionOf(t, s)?.state === SESSION_STATE.running, 'the session runs') }
   return { id, s, title: (await tb.task(id)).title }
 }
-row(world, 'TBO-DT-01', 'ok', 'an idle and a running unshared session: the host calls session_stop then session_release (non-empty reason) on its target; both ok → outcome released; the task dropped with no active attachment; one notice, wake false, names id, title and session', async (tb) => {
-  await inputs([['idle', false], ['running', true]], async (label, running) => {
-    const t = await withSession(tb, 'drop release', { running })
-    const [mark, from] = [await tb.noticeMark(), await tb.call('coreBridgeCount')]
-    const outcomes = dropAnswer(await drop(tb, await bodyOf(tb, t.id)), t.id)
-    assert.deepEqual([outcomes.get(t.s)?.outcome, outcomes.get(t.s)?.targetId], [released, TARGET.a.targetId], json([...outcomes.values()]))
-    const after = await tb.task(t.id)
-    assert.deepEqual([after.status, sessionOf(after, t.s)], [STATUS.dropped, undefined], 'dropped, no active attachment: ' + json(after))
-    assertStopThenRelease(await sessionOps(tb, from, t.s), t.s)
-    await assertDropNotice(tb, t, mark, [t.s])
-  })
-})
-row(world, 'TBO-DT-03', 'three bindings', 'one task with three sessions — success, stop refused, release refused — answers released / failed / stopped, closes all three, one notice naming all three', async (tb) => {
+row(world, 'TBO-DT-03', 'three bindings', 'one task with three sessions — success, stop refused, release refused — answers released / failed / stopped, closes all three, one notice (wake false) naming the task\'s id, title and all three sessions', async (tb) => {
   const t = await withSession(tb, 'drop mixed')
   const [refusing, unreleased] = [await worker(tb), await worker(tb)]
   for (const s of [refusing, unreleased]) await tb.attach(t.id, s, TARGET.a.targetId)
