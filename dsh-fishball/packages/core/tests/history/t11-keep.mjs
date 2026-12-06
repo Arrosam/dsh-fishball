@@ -151,6 +151,8 @@ function foreignPointer(home, pointer) {
 async function assertStored(p, ids, what = 'session') {
   for (const id of ids) assert.ok(await p.exists(id), what + ' ' + id + ' was deleted (I1)')
 }
+/** Whether a log holds a user/message whose text blocks include text. */
+const holdsText = (events, value) => events.some((e) => e.type === T9.event.user && (e.data?.content ?? []).some((b) => b.type === T9.textBlock && b.text.includes(value)))
 /** The stored log file's bytes of a session. */
 const bytesOf = async (p, id) => fsp.readFile((await p.ctx.sessionPersistence.stat(id)).location.path)
 
