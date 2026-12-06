@@ -120,9 +120,9 @@ export function createReturns({ store, sessions, scheduler, model, judgeStep, in
   }
 
   /**
-   * Judge one binding's step under one deadline; the setting is read again before the call and before applying. The verdict
-   * is applied or handed to Fishball on the close queue (procedure-service.js `judged`), which checks the setting, the turn
-   * (a fresh deadline: the call's may be spent) and the step again; a step whose state would now route otherwise is stale.
+   * Judge one binding's step under one deadline; the setting is read again before the call and before applying. After the turn
+   * is checked again, the verdict is applied or handed to Fishball on the close queue (procedure-service.js `judged`), which
+   * checks the setting and the step again; a step whose state would now route otherwise is stale.
    */
   async function judge(event, binding) {
     const start = judged(store.read(), binding)
@@ -148,10 +148,11 @@ export function createReturns({ store, sessions, scheduler, model, judgeStep, in
     const redoStepId = targets.find(({ id }) => id === verdict.redoStepId)?.stepId
     const toFishball = forFishball(start, verdict.verdict, redoStepId)
     const found = (doc) => [judged(doc, binding)].find((at) => at && forFishball(at, verdict.verdict, redoStepId) === toFishball)
-    const ready = async () => store.read().updater.model !== null && found(store.read()) !== undefined
-      && await isCurrent(event, AbortSignal.timeout(UPDATE_LIMIT.timeoutMs))
+    const ready = () => store.read().updater.model !== null && found(store.read()) !== undefined
     // The handoff stays on the step for its wake line until the step changes status; bookkeeping, no new task version.
     const handoff = { verdict: verdict.verdict, note: verdict.note, ...(redoStepId ? { redoStepId } : {}), at: now() }
+    // The host's turn check (a fresh deadline: the call's may be spent) may wait, so it runs before the close queue, never in it.
+    if (!await isCurrent(event, AbortSignal.timeout(UPDATE_LIMIT.timeoutMs))) return skip(WHY.stale)
     try {
       await judgeStep(toFishball ? { ready, handoff: (doc) => found(doc) && handedOff(doc, found(doc), handoff) } : {
         ready, change: { taskId: start.task.id, expectedVersion: start.task.version, ...(redoStepId

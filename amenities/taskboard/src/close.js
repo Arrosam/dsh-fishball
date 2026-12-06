@@ -140,13 +140,13 @@ export function createCloseService({ board, instance, scheduler }) {
     }
   }
 
-  /** A close by a tool write `apply`: checked (after the optional async `ready`) before any stop, applied again in the detach commit (a refusal there is thrown). */
+  /** A close by a tool write `apply`: checked (after the optional synchronous `ready`: nothing waits in the queue) before any stop, applied again in the detach commit (a refusal there is thrown). */
   async function closeApplying({ apply, ready, ...close }) {
     let refused
     const done = await closeTask({
       ...close,
-      check: async () => {
-        if (ready && !await ready()) throw refusal(CODE.stale)
+      check: () => {
+        if (ready && !ready()) throw refusal(CODE.stale)
         apply(board.read(), board.now())
       },
       change: (doc, at) => {

@@ -48,3 +48,24 @@ row(world, 'TBJ-RR2-01', 'P1 redo never undoes a review', 'the owner (2026-12-07
     assert.deepEqual([stepsOf(t).R.status, stepsOf(t).R.decision], [STATUS.done, PROCEDURE.decision.approved], label + ': the approval stands: ' + brief(t))
   }
 })
+
+// ---------------------------------------------------------------- P2-3: the close queue never waits on the host
+row(world, 'TBJ-RR2-03', 'P2-3 queue not held by turn check', 'the judge\'s current-turn check after the model call runs before the close queue: while it is held, the owner\'s Drop answers at once; the late done is then stale', async (tb) => {
+  await setModel(tb, MODEL)
+  const f = await judgedStep(tb, 'queue', [[stepOf('A', { autoJudge: X.autoJudge('rr2 e') })], ['Z']])
+  const { returned } = await heldDone(tb, f.s, X.note('queue'))
+  await tb.call('coreCurrentWorkHold', { value: true })
+  try {
+    await tb.call('judgeRelease')
+    assert.ok(await until(async () => (await tb.call('coreCurrentWorkHeld')) > 0, WAIT.untilMs, WAIT.pollMs), 'precondition: the check is held')
+    const started = Date.now()
+    const r = await drop(tb, await ownerBodyOf(tb, f.id))
+    const ms = Date.now() - started
+    assert.equal(r.status, ROUTE.status.ok, 'the Drop')
+    assert.ok(ms < PROMPT_MS, 'the Drop did not wait for the judge: ' + ms + ' ms')
+  } finally { await tb.call('coreCurrentWorkHold', { value: false }) }
+  await returned
+  await tb.quiet()
+  const t = await tb.task(f.id)
+  assert.ok(t.status === STATUS.dropped && stepsOf(t).A.status !== STATUS.done && skipLines(t).includes(SKIP.stale), json([t.status, brief(t), t.activity]))
+})

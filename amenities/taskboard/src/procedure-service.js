@@ -93,9 +93,9 @@ export function createProcedureService({ board, closes, sessionsFor, taskOut }) 
   function judged({ ready, change, handoff }) {
     if (change) return step(change, ready)
     const stale = () => { throw refusal(CODE.stale) }
-    return closes.enqueue(async () => {
-      if (!await ready()) stale()
-      await board.change((doc) => ({ doc: handoff(doc) || stale() }))
+    return closes.enqueue(() => {
+      if (!ready()) stale()
+      return board.change((doc) => ({ doc: handoff(doc) || stale() }))
     })
   }
 
