@@ -122,7 +122,7 @@ export function registerT9FaultCases() {
     assert.deepEqual(await s.home.generations(), generations, 'the failed boundary was retried')
     await p.boundary(p.port.live() ?? await p.manager.activate())
     const next = await s.home.until(ALL)
-    assert.equal(next.state, 'cleaned')
+    assert.equal(next.state, 'cleaned', 'the restaged generation ended ' + next.state + ' ' + JSON.stringify(next.failure ?? null))
     assert.ok(next.generation > j.generation)
     assert.notEqual(next.archives[0].sessionId, changed, 'not restaged')
     assert.ok(next.archives.every((a) => a.verified), 'an unverified archive')
