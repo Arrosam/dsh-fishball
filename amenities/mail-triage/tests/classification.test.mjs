@@ -5,7 +5,7 @@ import { promisify } from 'node:util'
 import { test } from 'node:test'
 import { normalizeConfig } from '../src/config-values.js'
 import { createModel } from '../src/model.js'
-import { codedError, INTERVAL, MAIL, OTHER_MODEL, OTHER_PROVIDER, ownerSettings, PRIMARY, SECOND_MS, TIMEOUT, VERDICT, world } from './fixtures.mjs'
+import { attachedWorld, codedError, includesMail, INTERVAL, MAIL, OTHER_MODEL, OTHER_PROVIDER, ownerSettings, PRIMARY, SECOND_MS, TIMEOUT, VERDICT } from './fixtures.mjs'
 import { fakeLlm } from './host.mjs'
 import { fakeDeadlines, observe, reached } from './support/deadlines.mjs'
 
@@ -16,7 +16,10 @@ const CAP = Object.freeze({ senderBytes: 254, subjectCodePoints: 160, reasonCode
 const FIRST = 1
 const MISSING_ID = 'not-a-fixture-email-id'
 const FREE_TEXT = 'SYNTHETIC_RAW_MODEL_OUTPUT_9471'
+const DIAGNOSTIC = /PRIVATE_SYNTHETIC_PROVIDER_DIAGNOSTIC/
 const UNSAFE_HEADER = /[\p{Cc}\u202A-\u202E\u2066-\u2069]/u
+const MODEL_RETRY_MS = 60_000
+const RATE_RETRY_MS = INTERVAL.standard * 4
 
 /** The documented operator lookup: node status.js DIR HOST PORT LOGIN INBOX [EMAIL_ID]. */
 async function statusLookup(directory, id) {
@@ -25,6 +28,7 @@ async function statusLookup(directory, id) {
   return JSON.parse(stdout)
 }
 
+// [label, model answer, state, mail options]: an expunged body or a clipped negative verdict is held, not ignored.
 const VERDICTS = Object.freeze([
   ['valid routine', VERDICT.routine, 'routine'],
   ['valid important', VERDICT.important, 'eligible'],
@@ -43,90 +47,67 @@ const VERDICTS = Object.freeze([
   ['trailing JSON object', VERDICT.important + VERDICT.routine, 'held'],
   ['incomplete JSON', VERDICT.important.slice(0, -1), 'held'],
   ['embedded raw control', '{"verdict":"wake","reason":"impor\u0000tant"}', 'held'],
+  ['expunged message', VERDICT.important, 'held', { body: null }],
+  ['truncated body, routine verdict', VERDICT.routine, 'held', { body: { text: MAIL.body, truncated: true } }],
 ])
 
 test('strict verdict table: only exact known verdict/reason pairs settle; everything else is held', async (t) => {
-  const w = await world(t)
-  await w.tick()
-  VERDICTS.forEach(([label, answer], offset) => w.add(FIRST + offset, { subject: label, answer }))
+  const w = await attachedWorld(t)
+  VERDICTS.forEach(([label, answer, , options], offset) => w.add(FIRST + offset, { subject: label, answer, ...options }))
   await w.after()
   const classified = await w.tick() // A tick classifies at most ten; the rest follow on the next tick.
   assert.deepEqual(Object.fromEntries(w.rows().map(({ subject, state }) => [subject, state])),
     Object.fromEntries(VERDICTS.map(([label, , outcome]) => [label, outcome])))
   assert.deepEqual(classified.batches, [], 'not dispatched or sealed immediately')
   const [batch, ...others] = (await w.after(DEBOUNCE)).batches
-  assert.deepEqual(others, [])
-  assert.deepEqual(batch.entries.filter(({ held }) => !held).map(({ subject }) => subject).sort(),
-    VERDICTS.filter(([, , outcome]) => outcome === 'eligible').map(([label]) => label).sort())
+  assert.deepEqual([others, batch.entries.filter(({ held }) => !held).map(({ subject }) => subject).sort()],
+    [[], VERDICTS.filter(([, , outcome]) => outcome === 'eligible').map(([label]) => label).sort()])
 })
 
-test('model outage continues discovery, holds work without fetching bodies, and opens no important batch', async (t) => {
-  const w = await world(t)
-  await w.tick()
-  w.classifier.available = false
-  w.add(FIRST)
-  assert.equal((await w.after()).counts.held, 1)
-  w.add(FIRST + 1)
-  const b = await w.after()
-  assert.equal(b.cursor.uid, FIRST + 1)
-  assert.equal(b.counts.held, 2)
-  assert.deepEqual([b.batches, w.calls.body, w.calls.classify], [[], [], []])
-})
+// [id, failure, held reason, retry after (ms), model and body calls]: the mail is held for the model's retry time, the rest of the
+// pass waits for it, discovery goes on, no batch opens and no provider diagnostic leaks.
+for (const [id, label, fail, reason, retryMs, calls] of [
+  ['', 'the model is unavailable at the probe', (w) => { w.classifier.available = false }, 'model-unavailable', MODEL_RETRY_MS, 0],
+  ['', 'the model is rate limited', (w) => { w.classifier.defaultReply = codedError('rate-limited', { retryAfterMs: RATE_RETRY_MS }) }, 'rate-limited', RATE_RETRY_MS, 1],
+  ['TT-13', 'a classification runs past its limit', (w) => { w.classifier.defaultReply = codedError('timeout') }, 'model-unavailable', MODEL_RETRY_MS, 1],
+]) {
+  test((id ? id + ' ' : '') + 'when ' + label + ', mail is held ' + reason + ' for ' + retryMs + ' ms; the rest waits for the probe; discovery goes on', async (t) => {
+    const w = await attachedWorld(t)
+    fail(w)
+    w.add(FIRST)
+    w.add(FIRST + 1)
+    const held = await w.after()
+    const retryAt = w.now() + retryMs
+    assert.deepEqual(w.rows().map((row) => [row.state, row.reason]), [['held', reason], ['held', reason]])
+    assert.deepEqual([held.health.model, held.health.nextModelAt, w.rows()[0].retryAt], [reason, retryAt, retryAt])
+    w.add(FIRST + 2)
+    const scanned = await w.after()
+    assert.deepEqual([scanned.cursor.uid, scanned.counts.held, scanned.batches, w.calls.classify.length, w.calls.body.length], [FIRST + 2, 3, [], calls, calls])
+    assert.doesNotMatch(JSON.stringify(scanned), DIAGNOSTIC)
+  })
+}
 
-test('an expunged message and a truncated negative verdict are held, not ignored', async (t) => {
-  const w = await world(t)
-  await w.tick()
-  w.add(FIRST, { body: null })
-  w.add(FIRST + 1, { body: { text: MAIL.body, truncated: true }, answer: VERDICT.routine })
-  const s = await w.after()
-  assert.equal(s.counts.held, 2)
-  assert.equal(s.counts.routine, 0)
-  assert.deepEqual(s.batches, [])
-})
-
-test('model rate limit is held; mailbox progresses during cooldown with no extra model charge', async (t) => {
-  const w = await world(t)
-  await w.tick()
-  w.add(FIRST, { answer: codedError('rate-limited', { retryAfterMs: INTERVAL.standard * 4 }) })
-  const limited = await w.after()
-  assert.equal(limited.counts.held, 1)
-  assert.ok(limited.health.nextModelAt > w.now() + INTERVAL.standard)
-  w.add(FIRST + 1)
-  const scanned = await w.after()
-  assert.equal(scanned.cursor.uid, FIRST + 1)
-  assert.equal(scanned.counts.held, 2)
-  assert.equal(w.calls.classify.length, 1)
-  assert.equal(w.calls.body.length, 1)
-  assert.deepEqual(scanned.batches, [])
-  assert.doesNotMatch(JSON.stringify(scanned), /PRIVATE_SYNTHETIC_PROVIDER_DIAGNOSTIC/)
-})
-
-test('important batch piggybacks the oldest held mail; routine work is excluded', async (t) => {
-  const w = await world(t)
-  await w.tick()
+test('important mail is handed over with the oldest held mail at the debounce boundary; routine work is excluded', async (t) => {
+  const w = await attachedWorld(t)
   const old = w.add(FIRST, { answer: VERDICT.ambiguous })
   const invalid = w.add(FIRST + 1, { answer: '{"verdict":"wake"}' })
-  w.add(FIRST + 2)
+  const routine = w.add(FIRST + 2)
   assert.deepEqual((await w.after()).batches, [], 'held and routine alone cannot open an important batch')
   const important = w.add(FIRST + 3, { answer: VERDICT.important })
   await w.after()
-  assert.deepEqual((await w.after(DEBOUNCE - 1)).batches, [], 'debounce is not yet due')
+  assert.deepEqual([(await w.after(DEBOUNCE - 1)).batches, w.sent], [[], []], 'debounce is not yet due')
   const sealed = await w.after(1)
-  assert.equal(sealed.batches.length, 1)
-  const [batch] = sealed.batches
-  assert.equal(batch.kind, 'important')
-  assert.equal(batch.occurrence, null)
-  assert.deepEqual(batch.entries.filter((e) => !e.held).map((e) => e.subject), [important])
-  assert.deepEqual(batch.entries.filter((e) => e.held).map((e) => e.subject), [old, invalid])
-  assert.equal(sealed.counts.recorded, 3)
-  assert.equal(sealed.counts.routine, 1)
+  const [batch, ...others] = sealed.batches
+  assert.deepEqual([others, batch.kind, batch.occurrence, sealed.counts.recorded, sealed.counts.routine], [[], 'important', null, 3, 1])
+  assert.deepEqual([batch.entries.filter((e) => !e.held).map((e) => e.subject), batch.entries.filter((e) => e.held).map((e) => e.subject)], [[important], [old, invalid]])
+  assert.equal(w.sent.length, 1)
+  includesMail(w.sent[0], [important, old, invalid], [routine])
   await w.reopen()
   assert.deepEqual((await w.tick()).batches, [batch])
 })
 
-test('durable state, operator lookup and would-wake payload hold only capped sanitized headers; not body or raw model text', async (t) => {
-  const w = await world(t)
-  await w.tick()
+test('durable state, operator lookup and hand-off payload hold only capped sanitized headers; not body or raw model text', async (t) => {
+  const w = await attachedWorld(t)
   const sender = 'UNTRUSTED_DISPLAY_NAME_8423 <fixture@example.test>'
   const subject = 'Fixture heading\r\n\u202e\u2066\u0000' + '🐟'.repeat(CAP.subjectCodePoints * 2)
   w.classifier.defaultReply = VERDICT.important
@@ -136,14 +117,10 @@ test('durable state, operator lookup and would-wake payload hold only capped san
   assert.equal(w.calls.classify.length, 2, 'exercised classification with a fixture body')
   assert.ok(JSON.stringify(w.calls.classify[0].mail).includes(MAIL.body), 'body reached the synthetic triager')
   const [batch] = (await w.after(DEBOUNCE)).batches
-  assert.equal(batch.entries.length, 2)
   const entry = batch.entries.find(({ held }) => !held)
-  assert.equal(entry.sender, MAIL.sender, 'address only, not display name')
-  assert.ok(entry.subject.startsWith('Fixture heading'))
+  assert.deepEqual([batch.entries.length, entry.sender, entry.subject.startsWith('Fixture heading')], [2, MAIL.sender, true], 'address only, not display name')
   for (const row of batch.entries) {
-    assert.ok(Buffer.byteLength(row.sender, 'utf8') <= CAP.senderBytes)
-    assert.ok([...row.subject].length <= CAP.subjectCodePoints)
-    assert.ok([...row.reason].length <= CAP.reasonCodePoints)
+    assert.ok(Buffer.byteLength(row.sender, 'utf8') <= CAP.senderBytes && [...row.subject].length <= CAP.subjectCodePoints && [...row.reason].length <= CAP.reasonCodePoints)
     assert.doesNotMatch(row.sender + row.subject + row.reason, UNSAFE_HEADER)
   }
   assert.ok(Buffer.byteLength(batch.text, 'utf8') <= CAP.batchBytes)
@@ -189,22 +166,18 @@ function ownerRoute({ saved = {}, config = {}, finish } = {}) {
   }
 }
 
-/** Scripts every stream to answer after `answerMs` of fake time, or to stall until cancelled; `entered()` awaits the next stream. */
-function streams(s, answerMs) {
-  let entry = Promise.withResolvers()
-  s.controls.onStream = (options) => {
-    entry.resolve()
-    return answerMs === undefined ? untilAborted(options.signal) : delay(answerMs)
-  }
-  return { async entered() { await entry.promise; entry = Promise.withResolvers() } }
+/** Scripts the next stream to answer after `answerMs` of fake time, or to stall until cancelled; resolves once the call reached it or settled. */
+function streamed(s, call, answerMs) {
+  const entry = Promise.withResolvers()
+  s.controls.onStream = (options) => { entry.resolve(); return answerMs === undefined ? untilAborted(options.signal) : delay(answerMs) }
+  const state = observe(call())
+  return reached(entry.promise, state).then(() => state)
 }
 
 test('TS-04 the saved route receives one bounded excerpt with no consent field anywhere', async () => {
   const s = ownerRoute()
-  assert.equal(await s.available(), true)
-  assert.deepEqual(s.calls.streams, [], 'a metadata probe contains no excerpts')
-  assert.equal(await s.classify(LARGE_BODY), VERDICT.important)
-  assert.deepEqual(s.calls.streams.map(routeOf), [PRIMARY])
+  assert.deepEqual([await s.available(), s.calls.streams], [true, []], 'a metadata probe contains no excerpts')
+  assert.deepEqual([await s.classify(LARGE_BODY), s.calls.streams.map(routeOf)], [VERDICT.important, [PRIMARY]])
   const [{ system, messages }] = s.calls.streams
   const wireText = [system, ...messages.flatMap(({ content }) => content.map(({ text }) => text))].join('')
   for (const expected of [MAIL.sender, SUBJECT, MAIL.body]) assert.ok(wireText.includes(expected), expected)
@@ -232,61 +205,39 @@ test('the port returns a typed throttle, not a partial valid verdict or diagnost
   const privateMessage = 'SYNTHETIC_PRIVATE_PROVIDER_MESSAGE'
   const s = ownerRoute({ finish: { kind: 'error', failure: { status: 429, code: 'HTTP_429', providerRetryAfterMs: RETRY, message: privateMessage } } })
   await assert.rejects(s.classify(), (error) => {
-    assert.equal(error.code, 'rate-limited')
-    assert.equal(error.retryAfterMs, RETRY)
-    assert.ok(!error.message.includes(privateMessage))
+    assert.deepEqual([error.code, error.retryAfterMs, error.message.includes(privateMessage)], ['rate-limited', RETRY, false])
     return true
   })
   assert.equal(s.calls.streams.length, 1, 'no retry inside a classification attempt')
 })
 
-// TT-06 / TT-09 / TT-10: one classification (prepare + stream) is bounded by saved ▸ row config ▸ 120 s (BVA: limit − 1 ms / limit).
-// [id, saved modelTimeoutSeconds (undefined: absent), row config modelTimeoutSeconds, effective seconds]
-for (const [id, saved, configured, seconds] of [
+// TT-06 / TT-09 / TT-10 / TT-14: one classification (prepare + stream) is bounded by saved ▸ row config ▸ 120 s (BVA: limit − 1 ms /
+// limit), read for every call. [id, saved modelTimeoutSeconds (undefined: absent), row config, effective seconds, seconds saved next]
+for (const [id, saved, configured, seconds, next] of [
   ['TT-06 TT-09', undefined, undefined, TIMEOUT.defaultSeconds],
   ['TT-06', undefined, MODEL_TIME.configSeconds, MODEL_TIME.configSeconds],
   ['TT-06', MODEL_TIME.savedSeconds, undefined, MODEL_TIME.savedSeconds],
   ['TT-06', MODEL_TIME.savedSeconds, MODEL_TIME.configSeconds, MODEL_TIME.savedSeconds],
-  ['TT-10', MODEL_TIME.shortSeconds, undefined, MODEL_TIME.shortSeconds],
+  ['TT-10 TT-14', MODEL_TIME.shortSeconds, undefined, MODEL_TIME.shortSeconds, MODEL_TIME.longerSeconds],
 ]) {
-  const limitMs = seconds * SECOND_MS
   const options = { saved: saved === undefined ? {} : { modelTimeoutSeconds: saved }, config: configured === undefined ? {} : { modelTimeoutSeconds: configured } }
-  test(id + ' model limit with saved ' + (saved ?? 'absent') + ', row config ' + (configured ?? 'absent') + ' is ' + seconds +
-    ' s: an answer at limit − 1 ms is returned; a stream still running at the limit is a typed timeout and the SDK call is cancelled', async (t) => {
+  test(id + ' model limit with saved ' + (saved ?? 'absent') + ', row config ' + (configured ?? 'absent') + ' is ' + seconds + ' s: an answer at limit − 1 ms is ' +
+    'returned; a stream still running at the limit is a typed timeout, the SDK call cancelled' + (next ? '; after a Save of ' + next + ' s the next call uses it' : ''), async (t) => {
     const clock = fakeDeadlines(t)
     const s = ownerRoute(options)
-    const answered = streams(s, limitMs - MODEL_TIME.edgeMs)
-    const call = observe(s.classify())
-    await reached(answered.entered(), call)
-    await clock.advance(limitMs - MODEL_TIME.edgeMs)
-    assert.deepEqual([call.status, call.value], ['fulfilled', VERDICT.important])
-    const stalled = streams(s)
-    const late = observe(s.classify())
-    await reached(stalled.entered(), late)
-    await clock.advance(limitMs - MODEL_TIME.edgeMs)
-    assert.equal(late.status, 'pending')
-    await clock.advance(MODEL_TIME.edgeMs)
-    assert.deepEqual([late.status, late.value?.code], ['rejected', 'timeout'])
-    assert.equal(s.calls.streams.at(-1).signal.aborted, true)
+    const answered = await streamed(s, s.classify, seconds * SECOND_MS - MODEL_TIME.edgeMs)
+    await clock.advance(seconds * SECOND_MS - MODEL_TIME.edgeMs)
+    assert.deepEqual([answered.status, answered.value], ['fulfilled', VERDICT.important])
+    for (const limit of next ? [seconds, next] : [seconds]) {
+      if (limit !== seconds) s.change({ modelTimeoutSeconds: limit })
+      const late = await streamed(s, s.classify)
+      await clock.advance(limit * SECOND_MS - MODEL_TIME.edgeMs)
+      assert.equal(late.status, 'pending')
+      await clock.advance(MODEL_TIME.edgeMs)
+      assert.deepEqual([late.status, late.value?.code, s.calls.streams.at(-1).signal.aborted], ['rejected', 'timeout', true])
+    }
   })
 }
-
-test('TT-14 the port reads the limit for every call: after a Save from 30 s to 60 s the next call times out at 60 s', async (t) => {
-  const clock = fakeDeadlines(t)
-  const s = ownerRoute({ saved: { modelTimeoutSeconds: MODEL_TIME.shortSeconds } })
-  const stream = streams(s)
-  const first = observe(s.classify())
-  await reached(stream.entered(), first)
-  await clock.advance(MODEL_TIME.shortSeconds * SECOND_MS)
-  assert.equal(first.value?.code, 'timeout')
-  s.change({ modelTimeoutSeconds: MODEL_TIME.longerSeconds })
-  const second = observe(s.classify())
-  await reached(stream.entered(), second)
-  await clock.advance(MODEL_TIME.longerSeconds * SECOND_MS - MODEL_TIME.edgeMs)
-  assert.equal(second.status, 'pending')
-  await clock.advance(MODEL_TIME.edgeMs)
-  assert.equal(second.value?.code, 'timeout')
-})
 
 test('TT-11 the metadata probe keeps its own 15 s limit, regardless of a 5 s model timeout', async (t) => {
   const clock = fakeDeadlines(t)
@@ -299,41 +250,32 @@ test('TT-11 the metadata probe keeps its own 15 s limit, regardless of a 5 s mod
   await clock.advance(MODEL_TIME.probeMs - MODEL_TIME.edgeMs)
   assert.equal(probe.status, 'pending')
   await clock.advance(MODEL_TIME.edgeMs)
-  assert.deepEqual([probe.status, probe.value?.code], ['rejected', 'timeout'])
-  assert.deepEqual(s.calls.streams, [])
+  assert.deepEqual([probe.status, probe.value?.code, s.calls.streams], ['rejected', 'timeout', []])
 })
 
 // The watcher's side of the model timeout and of cancellation.
 const SLOW_CLASSIFY_MS = 45_000
 const SLOW_CALL_MS = 20_000
-const MODEL_RETRY_MS = 60_000
 
-test('TT-12 the watcher sets no 30 s deadline of its own: a 45 s classification (limit 120 s) is classified, not held invalid-output', { timeout: 5_000 }, async (t) => {
-  const w = await world(t)
-  await w.tick()
-  const clock = fakeDeadlines(t)
+/** An attached ON world with one new mail whose classification `onClassify` scripts; resolves once that call started. */
+async function classifying(t, onClassify) {
+  const w = await attachedWorld(t)
   const entered = Promise.withResolvers()
-  w.classifier.onClassify = ({ signal }) => { entered.resolve(); return Promise.race([delay(SLOW_CLASSIFY_MS), untilAborted(signal)]) }
+  w.classifier.onClassify = (input) => { entered.resolve(input.signal); return onClassify(input) }
   w.add(FIRST)
   const pass = observe(w.after())
   await reached(entered.promise, pass)
+  assert.equal(pass.status, 'pending', 'the call is running: ' + String(pass.value))
+  return { w, pass, signal: await entered.promise }
+}
+
+test('TT-12 the watcher sets no 30 s deadline of its own: a 45 s classification (limit 120 s) is classified, not held invalid-output', { timeout: 5_000 }, async (t) => {
+  const clock = fakeDeadlines(t)
+  const { w, pass } = await classifying(t, ({ signal }) => Promise.race([delay(SLOW_CLASSIFY_MS), untilAborted(signal)]))
   await clock.advance(SLOW_CLASSIFY_MS)
   await pass.done
   assert.equal(pass.status, 'fulfilled', String(pass.value))
   assert.deepEqual(w.rows().map(({ state, reason }) => [state, reason]), [['routine', 'routine']])
-})
-
-test('TT-13 a classification past its limit is held model-unavailable for a retry after 60 s; the rest of the pass waits for the probe', async (t) => {
-  const w = await world(t)
-  await w.tick()
-  w.classifier.defaultReply = codedError('timeout')
-  w.add(FIRST)
-  w.add(FIRST + 1)
-  const s = await w.after()
-  const retryAt = w.now() + MODEL_RETRY_MS
-  assert.equal(w.calls.classify.length, 1)
-  assert.deepEqual(w.rows().map((row) => [row.state, row.reason, row.retryAt]), [['held', 'model-unavailable', retryAt], ['held', 'model-unavailable', retryAt]])
-  assert.deepEqual([s.health.model, s.health.nextModelAt], ['model-unavailable', retryAt])
 })
 
 // TS-14 / TT-14: a Save (any field) or shutdown cancels a running call at once; no verdict, no invalid-output, no privacy code.
@@ -345,15 +287,7 @@ for (const [id, label, act, reopens] of [
   ['TT-14', 'shutdown', (w) => w.close(), true],
 ]) {
   test(id + ' ' + label + ' during a model call cancels it at once, with no verdict; the next pass classifies the mail', { timeout: 5_000 }, async (t) => {
-    const w = await world(t)
-    await w.tick()
-    const entered = Promise.withResolvers()
-    w.classifier.onClassify = ({ signal }) => { entered.resolve(signal); return untilAborted(signal) }
-    w.add(FIRST)
-    const pass = observe(w.after())
-    await reached(entered.promise, pass)
-    assert.equal(pass.status, 'pending', 'the call is running: ' + String(pass.value))
-    const signal = await entered.promise
+    const { w, pass, signal } = await classifying(t, ({ signal }) => untilAborted(signal))
     await act(w)
     assert.equal(signal.aborted, true, 'cancelled at once')
     await pass.done
@@ -369,8 +303,7 @@ for (const [id, label, act, reopens] of [
 }
 
 test('TT-16 a batch that falls due during a slow pass is handed over between two model calls', async (t) => {
-  const w = await world(t)
-  await w.tick()
+  const w = await attachedWorld(t)
   const handedBeforeCall = []
   w.classifier.onClassify = () => { handedBeforeCall.push(w.sent.length); w.elapse(SLOW_CALL_MS) }
   w.add(FIRST, { answer: VERDICT.important })

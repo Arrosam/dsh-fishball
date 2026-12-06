@@ -5,6 +5,8 @@ import { OTHER_MODEL, OTHER_PROVIDER, PRIMARY, temps, VERDICT } from './fixtures
 export const ENDPOINT = '/api/fishball/mail-triage/settings'
 export const RESUME_ENDPOINT = '/api/fishball/mail-triage/resume'
 export const MANAGER_ID = 'fixture-manager'
+/** What the row's credential service resolves; no response may carry it. */
+export const CREDENTIAL = 'SYNTHETIC_RESOLVED_CREDENTIAL'
 const HOST = '127.0.0.1:1234'
 const ORIGIN = 'http://' + HOST
 export const OWNER_BROWSER = Object.freeze({ origin: ORIGIN, 'sec-fetch-site': 'same-origin' })
@@ -51,13 +53,9 @@ export function fakeOwnerConnection({ log = [] } = {}) {
   }
 }
 
-/**
- * DSH's llm service with a scripted catalog; every stream answers important, then finishes with `finish`.
- * Hooks: `onList(provider)` and `onPrepare(config)` run (and are awaited) before the listing and the preparation
- * answer; `onStream(options)` before the answer streams (a slow or stalled model).
- */
+/** DSH's llm service with a scripted catalog; streams answer important, then `finish`. Awaited hooks: onList, onPrepare, onStream. */
 export function fakeLlm({ catalog = CATALOG, finish = { kind: 'stop' } } = {}) {
-  const calls = { providerLists: 0, modelLists: [], prepares: [], dispatched: [], streams: [] }
+  const calls = { providerLists: 0, modelLists: [], prepares: [], streams: [] }
   const controls = { onList: null, onPrepare: null, onStream: null, unavailable: new Set() }
   const llm = {
     async listProviders() {
@@ -78,13 +76,10 @@ export function fakeLlm({ catalog = CATALOG, finish = { kind: 'stop' } } = {}) {
         context: { contextWindow: 8_192 },
         inputModalities: ['text'],
         async *stream(options) {
-          calls.dispatched.push(handle)
           calls.streams.push(options)
           await controls.onStream?.(options)
-          yield { type: 'block-start', index: 0, blockType: 'text' }
-          yield { type: 'text-delta', index: 0, text: VERDICT.important }
-          yield { type: 'block-end', index: 0, block: { type: 'text', text: VERDICT.important } }
-          yield { type: 'finish', reason: finish }
+          yield* [{ type: 'block-start', index: 0, blockType: 'text' }, { type: 'text-delta', index: 0, text: VERDICT.important },
+            { type: 'block-end', index: 0, block: { type: 'text', text: VERDICT.important } }, { type: 'finish', reason: finish }]
         },
       }
       return handle
@@ -93,11 +88,8 @@ export function fakeLlm({ catalog = CATALOG, finish = { kind: 'stop' } } = {}) {
   return { llm, calls, controls, ctx: { get: (key) => key === 'llm' ? llm : undefined } }
 }
 
-/**
- * One hosted plugin row on a Fishball child: the services index.js needs, with code-only port overrides.
- * `apply()` loads the row; `readyAll()` signals child readiness; `start()` does both and awaits the settings route.
- */
-export function hostedRow(t, { config, manager, ports, log, credential = 'SYNTHETIC_RESOLVED_CREDENTIAL' } = {}) {
+/** A hosted plugin row on a Fishball child with port overrides: apply() loads, readyAll() readies, start() both + the route. */
+export function hostedRow(t, { config, manager, ports, log, credential = CREDENTIAL } = {}) {
   const home = temps.make('mail-triage-row-')
   const http = fakeOwnerConnection({ log })
   const sdk = fakeLlm()

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { HANDOFF, includesMail, INTERVAL, MAIL, VERDICT, WAKE_REPLY as MANAGER, world } from './fixtures.mjs'
+import { attachedWorld, HANDOFF, includesMail, INTERVAL, MAIL, VERDICT, WAKE_REPLY as MANAGER, world } from './fixtures.mjs'
 
 const FIRST_UID = 1
 const EDGE_MS = 1
@@ -15,12 +15,6 @@ const EXPIRED_TEXT = '"Expired unconfirmed batches":1'
 /** The manager's admission check of a queued hand-off (its wake policy request phase). */
 const ADMISSION = 'admission'
 
-/** A watcher switched ON and attached to the mailbox. */
-async function onWorld(t) {
-  const w = await world(t)
-  await w.tick()
-  return w
-}
 /** Earlier batches already in the store, oldest first, each the shape plan() seals. */
 async function seedBatches(w, count, delivery) {
   const batches = Array.from({ length: count }, (_, offset) => ({
@@ -31,56 +25,43 @@ async function seedBatches(w, count, delivery) {
   await w.store.change((draft) => { draft.batches.push(...batches) })
   return batches
 }
-const unresolvedIds = (state) => state.batches.filter(({ delivery }) => delivery === 'unresolved').map(({ id }) => id)
 const sealedWith = (state, subject) => state.batches.find(({ entries }) => entries.some((entry) => entry.subject === subject))
-/** One fresh important mail, past its debounce. */
-async function importantArrives(w, subject) {
-  w.add(FIRST_UID, { subject, answer: VERDICT.important })
+/** The next poll, then the debounce of what it found. */
+async function debounced(w) {
   await w.after(POLL_MS)
   await w.after(DEBOUNCE_MS)
 }
 
-test('TS-13 at the cap of 200 unsettled batches, a new seal expires the oldest unconfirmed one; the next digest reports it, even after restart', async (t) => {
-  const w = await onWorld(t)
-  const seeded = await seedBatches(w, UNSETTLED_CAP, 'unresolved')
-  const evicted = w.store.read().evictedBatches ?? 0
-  const subject = 'Fresh wake at the cap'
-  await importantArrives(w, subject)
-  const state = w.store.read()
-  const fresh = sealedWith(state, subject)
-  assert.ok(fresh, 'the new important mail is sealed despite 200 unconfirmed batches')
-  assert.deepEqual(w.sent.map(({ dedupeKey }) => dedupeKey), [HANDOFF.keyPrefix + fresh.id], 'the new batch is handed to the manager')
-  const oldest = state.batches.find(({ id }) => id === seeded[0].id)
-  assert.ok(oldest ? oldest.delivery === 'expired' && Number.isSafeInteger(oldest.expiredAt) : state.evictedBatches === evicted + 1,
-    'the oldest unconfirmed batch expired (or was evicted and counted)')
-  assert.deepEqual(unresolvedIds(state), seeded.slice(1).map(({ id }) => id), 'the other 199 stay unconfirmed')
-  assert.equal(state.expired.count, 1)
-  await w.reopen()
-  await w.at(NEXT_DIGEST)
-  assert.equal(w.sent.length, 2)
-  assert.ok(w.sent[1].text.includes(EXPIRED_TEXT), 'the digest reports one expired unconfirmed batch')
-  const after = w.store.read()
-  assert.equal(after.batches.find(({ kind }) => kind === 'digest')?.expiredUnconfirmed, 1)
-  assert.equal(after.expired, null)
-})
-
-for (const [label, count, delivery, reply, seals] of [
-  ['199 unconfirmed batches leave room: nothing expires', UNSETTLED_CAP - 1, 'unresolved', MANAGER.admitted, true],
-  ['200 batches still awaiting the manager, none unconfirmed: no seal, the mail stays eligible', UNSETTLED_CAP, 'accepted', MANAGER.pending, false],
+// TS-13: [label, seeded batches, their delivery, the manager's reply, outcome of the next important seal]
+for (const [label, count, delivery, reply, outcome] of [
+  ['200 unconfirmed: the new seal expires the oldest; the next digest reports it, even after restart', UNSETTLED_CAP, 'unresolved', MANAGER.admitted, 'expires'],
+  ['199 unconfirmed leave room: nothing expires', UNSETTLED_CAP - 1, 'unresolved', MANAGER.admitted, 'seals'],
+  ['200 awaiting the manager, none unconfirmed: no seal, the mail stays eligible', UNSETTLED_CAP, 'accepted', MANAGER.pending, 'waits'],
 ]) {
-  test('TS-13 cap boundary: ' + label, async (t) => {
-    const w = await onWorld(t)
+  test('TS-13 cap of 200 unsettled batches: ' + label, async (t) => {
+    const w = await attachedWorld(t)
     w.sink.reply = reply
     const seeded = await seedBatches(w, count, delivery)
-    const subject = 'Fresh wake at the boundary'
-    await importantArrives(w, subject)
+    const evicted = w.store.read().evictedBatches ?? 0
+    const subject = w.add(FIRST_UID, { subject: 'Fresh important mail', answer: VERDICT.important })
+    await debounced(w)
     const state = w.store.read()
-    assert.equal(Boolean(sealedWith(state, subject)), seals, 'a new batch is sealed only when there is room')
-    assert.equal(w.sent.some(({ text }) => text.includes(subject)), seals)
-    if (!seals) assert.deepEqual(state.rows.filter((row) => row.subject === subject).map((row) => row.state), ['eligible'])
-    assert.deepEqual(state.batches.filter(({ id }) => seeded.some((batch) => batch.id === id)).map(({ delivery }) => delivery),
-      seeded.map(() => delivery), 'no earlier batch expires or is evicted')
-    assert.equal(state.expired ?? null, null)
+    const fresh = sealedWith(state, subject)
+    assert.deepEqual([Boolean(fresh), w.sent.some(({ text }) => text.includes(subject))], [outcome !== 'waits', outcome !== 'waits'], 'sealed and handed over only when there is room')
+    if (!fresh) assert.deepEqual(state.rows.filter((row) => row.subject === subject).map((row) => row.state), ['eligible'])
+    const expires = outcome === 'expires'
+    const oldest = state.batches.find(({ id }) => id === seeded[0].id)
+    if (expires) assert.ok(oldest ? oldest.delivery === 'expired' && Number.isSafeInteger(oldest.expiredAt) : state.evictedBatches === evicted + 1,
+      'the oldest unconfirmed batch expired (or was evicted and counted)')
+    assert.deepEqual(state.batches.filter(({ id }) => seeded.slice(Number(expires)).some((batch) => batch.id === id)).map((batch) => batch.delivery),
+      seeded.slice(Number(expires)).map(() => delivery), 'no other earlier batch expires or is evicted')
+    assert.equal(state.expired?.count ?? null, expires ? 1 : null)
+    if (!expires) return
+    await w.reopen()
+    await w.at(NEXT_DIGEST)
+    assert.ok(w.sent.at(-1).text.includes(EXPIRED_TEXT), 'the digest reports one expired unconfirmed batch')
+    const after = w.store.read()
+    assert.deepEqual([after.batches.find(({ kind }) => kind === 'digest')?.expiredUnconfirmed, after.expired], [1, null])
   })
 }
 
@@ -95,11 +76,9 @@ test('TS-05 OFF → ON → OFF → ON: OFF does no mailbox, model or hand-off wo
   await w.set({})
   await w.tick()
   const important = w.add(FIRST_UID, { answer: VERDICT.important })
-  await w.after(POLL_MS)
-  await w.after(DEBOUNCE_MS)
-  assert.equal(w.sent.length, 1)
-  const [original] = w.sent
-  assert.match(original.dedupeKey, /^fishball-mail-triage:.+$/)
+  await debounced(w)
+  const [original, ...more] = w.sent
+  assert.deepEqual([more, original.dedupeKey.startsWith(HANDOFF.keyPrefix)], [[], true])
   includesMail(original, [important])
   assert.deepEqual([admits(original.dedupeKey), admits(HANDOFF.keyPrefix + randomUUID())], [true, false], 'ON admits only the head batch')
   await w.set({ enabled: false })
@@ -109,37 +88,20 @@ test('TS-05 OFF → ON → OFF → ON: OFF does no mailbox, model or hand-off wo
   await w.reopen()
   await w.after(SEND_GAP_MS)
   await w.after(SEND_GAP_MS)
-  assert.deepEqual(work(), off, 'OFF: no mailbox or model call')
-  assert.deepEqual(w.sent, [original], 'OFF: no hand-off, not even a retry')
+  assert.deepEqual([work(), w.sent], [off, [original]], 'OFF: no mailbox or model call, no hand-off, not even a retry')
   await w.set({ enabled: true })
   assert.equal(admits(original.dedupeKey), true)
   w.sink.reply = MANAGER.duplicateAdmitted
   await w.after(SEND_GAP_MS)
-  assert.equal(w.sent.length, 2)
-  assert.deepEqual([w.sent[1].dedupeKey, w.sent[1].text], [original.dedupeKey, original.text])
+  assert.deepEqual([w.sent.length, w.sent[1].dedupeKey, w.sent[1].text], [2, original.dedupeKey, original.text])
   includesMail(w.sent[1], [important], [whileOff])
   await w.reopen()
   await w.after(SEND_GAP_MS)
   assert.equal(w.sent.filter(({ dedupeKey }) => dedupeKey === original.dedupeKey).length, 2, 'a durably admitted batch is not retried after restart')
 })
 
-test('important mail is handed over at the normal debounce boundary; held and routine alone do not trigger it', async (t) => {
-  const w = await onWorld(t)
-  const held = w.add(FIRST_UID, { answer: VERDICT.ambiguous })
-  const routine = w.add(FIRST_UID + 1)
-  await w.after(POLL_MS)
-  assert.deepEqual(w.sent, [], 'held and routine headers alone do not open an important batch')
-  const important = w.add(FIRST_UID + 2, { answer: VERDICT.important })
-  await w.after(POLL_MS)
-  await w.after(DEBOUNCE_MS - EDGE_MS)
-  assert.deepEqual(w.sent, [], 'one millisecond before the debounce deadline')
-  await w.after(EDGE_MS)
-  assert.equal(w.sent.length, 1)
-  includesMail(w.sent[0], [important, held], [routine])
-})
-
 test('a full important batch reserves room for the oldest held header and leaves overflow out', async (t) => {
-  const w = await onWorld(t)
+  const w = await attachedWorld(t)
   const oldest = w.add(FIRST_UID, { subject: 'First held fixture', answer: VERDICT.ambiguous })
   await w.after(POLL_MS)
   // Queue age, rather than a potentially out-of-order message timestamp, determines priority.
@@ -151,27 +113,23 @@ test('a full important batch reserves room for the oldest held header and leaves
   await w.after(POLL_MS)
   assert.equal(w.sent.length, 1, 'capacity seals the batch without waiting for debounce')
   includesMail(w.sent[0], [oldest], [younger])
-  assert.equal(important.filter((subject) => w.sent[0].text.includes(subject)).length, MAX_BATCH - 1)
   const left = w.shadow.status().counts
-  assert.ok(left.eligible + left.pending >= 1, 'the surplus important mail is retained for a later batch')
+  assert.deepEqual([important.filter((subject) => w.sent[0].text.includes(subject)).length, left.eligible + left.pending >= 1], [MAX_BATCH - 1, true],
+    'the surplus important mail is retained for a later batch')
 })
 
 test('separate important batches respect the persisted minimum gap', async (t) => {
-  const w = await onWorld(t)
+  const w = await attachedWorld(t)
   const first = w.add(FIRST_UID, { answer: VERDICT.important })
-  await w.after(POLL_MS)
-  await w.after(DEBOUNCE_MS)
-  assert.equal(w.sent.length, 1)
+  await debounced(w)
   includesMail(w.sent[0], [first])
   const second = w.add(FIRST_UID + 1, { answer: VERDICT.important })
-  await w.after(POLL_MS)
-  await w.after(DEBOUNCE_MS)
+  await debounced(w)
   assert.equal(w.sent.length, 1, 'second batch is due but not paced yet')
   await w.reopen()
   await w.after(SEND_GAP_MS - (w.now() - w.sent[0].at) - EDGE_MS)
   assert.equal(w.sent.length, 1, 'restart cannot shorten pacing by even a millisecond')
   await w.after(EDGE_MS)
-  assert.equal(w.sent.length, 2)
-  assert.notEqual(w.sent[1].dedupeKey, w.sent[0].dedupeKey)
+  assert.deepEqual([w.sent.length, w.sent[1].dedupeKey !== w.sent[0].dedupeKey], [2, true])
   includesMail(w.sent[1], [second], [first])
 })

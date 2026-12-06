@@ -16,13 +16,8 @@ export const MAIL = Object.freeze({
   epoch: 101, replacementEpoch: 202,
   sender: 'fixture@example.test', body: 'SYNTHETIC_BODY_MUST_NOT_BE_RETAINED_2417',
 })
-export const VERDICT = Object.freeze({
-  routine: '{"verdict":"ignore","reason":"routine"}',
-  important: '{"verdict":"wake","reason":"important"}',
-  match: '{"verdict":"wake","reason":"rule_match"}',
-  both: '{"verdict":"wake","reason":"both"}',
-  ambiguous: '{"verdict":"uncertain","reason":"ambiguous"}',
-})
+export const VERDICT = Object.freeze({ routine: '{"verdict":"ignore","reason":"routine"}', important: '{"verdict":"wake","reason":"important"}',
+  match: '{"verdict":"wake","reason":"rule_match"}', both: '{"verdict":"wake","reason":"both"}', ambiguous: '{"verdict":"uncertain","reason":"ambiguous"}' })
 export const PRIMARY = Object.freeze({ provider: 'fixture-custom', model: 'shared-name' })
 export const OTHER_PROVIDER = Object.freeze({ ...PRIMARY, provider: 'fixture-stock' })
 export const OTHER_MODEL = Object.freeze({ ...PRIMARY, model: 'custom-second' })
@@ -32,10 +27,7 @@ export const TIMEOUT = Object.freeze({ defaultSeconds: 120, minSeconds: 5, maxSe
 /** The settings keys, exactly, of GET and POST (store v2). */
 export const SETTINGS_KEYS = Object.freeze(['revision', 'enabled', 'route', 'modelTimeoutSeconds', 'pollIntervalSeconds', 'digestTime', 'timeZone', 'digestEnabled'])
 
-/**
- * A saved owner-settings record of store v2, switched ON with the primary model. modelTimeoutSeconds is absent
- * unless a case gives it (a record saved before the timeout existed; it resolves to row config ▸ 120).
- */
+/** A saved v2 owner-settings record, ON with the primary model; no modelTimeoutSeconds unless given (resolves to row config ▸ 120). */
 export const ownerSettings = (changes) => ({ revision: 1, enabled: true, route: PRIMARY,
   pollIntervalSeconds: INTERVAL.standard / SECOND_MS, digestTime: OWNER_DEFAULTS.digestTime, timeZone: ZONE.utc,
   digestEnabled: true, ...changes })
@@ -55,17 +47,12 @@ export function codedError(code, fields = {}) {
 }
 
 export const HANDOFF = Object.freeze({ sendGapMs: 60_000, maxBytes: 8_192, keyPrefix: 'fishball-mail-triage:' })
-export const WAKE_REPLY = Object.freeze({
-  admitted: { status: 'queued', delivery: 'admitted' },
-  pending: { status: 'queued', delivery: 'pending' },
-  duplicateAdmitted: { status: 'duplicate', delivery: 'admitted' },
-})
+export const WAKE_REPLY = Object.freeze({ admitted: { status: 'queued', delivery: 'admitted' }, pending: { status: 'queued', delivery: 'pending' },
+  duplicateAdmitted: { status: 'duplicate', delivery: 'admitted' } })
 
 /**
- * One mailbox watcher on a disk-backed account store, with scripted mailbox and model ports and a recording
- * Fishball hand-off (`sent`, answered with `sink.reply`).
- * @param options.owner - changes to the ON owner settings saved before the first tick; null saves nothing (OFF).
- * @param options.stored - a store record written to the account file before it is first opened (an older release's file).
+ * A mailbox watcher on a disk-backed store with scripted mailbox and model ports and a recording hand-off (`sent`, answered with
+ * `sink.reply`). `owner`: changes to the ON settings saved first (null: none, OFF); `stored`: a record written before opening.
  */
 export async function world(t, { start = INSTANT.start, config: overrides, oldUids = [], owner = {}, stored } = {}) {
   const directory = temps.make('mail-triage-state-')
@@ -101,10 +88,7 @@ export async function world(t, { start = INSTANT.start, config: overrides, oldUi
     },
   }
   const model = {
-    async available(signal) {
-      calls.available.push({ at: now(), signal })
-      return classifier.available
-    },
+    async available(signal) { calls.available.push({ at: now(), signal }); return classifier.available },
     async classify({ mail, rules, signal }) {
       calls.classify.push({ at: now(), mail: structuredClone(mail), rules: structuredClone(rules), signal })
       await classifier.onClassify?.({ mail, rules, signal })
@@ -127,9 +111,7 @@ export async function world(t, { start = INSTANT.start, config: overrides, oldUi
   async function close() {
     const instance = current
     current = undefined
-    if (instance) {
-      try { await instance.shadow.close() } finally { await instance.store.close() }
-    }
+    if (instance) try { await instance.shadow.close() } finally { await instance.store.close() }
   }
   async function open(changes) {
     assert.equal(current, undefined, 'close before reopening')
@@ -144,9 +126,7 @@ export async function world(t, { start = INSTANT.start, config: overrides, oldUi
     await current.store.change((draft) => { draft.ownerSettings = settings })
     await current.shadow.settingsChanged()
   }
-  t.after(async () => {
-    try { await close() } finally { temps.remove(directory) }
-  })
+  t.after(async () => { try { await close() } finally { temps.remove(directory) } })
   if (stored !== undefined) await writeFile(storeFile(directory), JSON.stringify(stored))
   for (const uid of oldUids) add(uid)
   await open()
@@ -161,9 +141,8 @@ export async function world(t, { start = INSTANT.start, config: overrides, oldUi
     elapse(ms) { clock += ms },
     async after(ms = INTERVAL.standard) { clock += ms; return current.shadow.tick() },
     async at(iso) {
-      const next = Date.parse(iso)
-      assert.ok(next >= clock, 'fixture clock only moves forward')
-      clock = next
+      assert.ok(Date.parse(iso) >= clock, 'fixture clock only moves forward')
+      clock = Date.parse(iso)
       return current.shadow.tick()
     },
     /** The owner saves `changes` over the saved settings (or the ON defaults) at the next revision. */
@@ -177,6 +156,13 @@ export async function world(t, { start = INSTANT.start, config: overrides, oldUi
       return Promise.all(paths.filter((p) => p.isFile()).map((p) => readFile(join(p.parentPath, p.name))))
     },
   }
+}
+
+/** A world already attached to its mailbox: the first tick recorded the UID frontier. */
+export async function attachedWorld(t, options) {
+  const w = await world(t, options)
+  await w.tick()
+  return w
 }
 
 /** A hand-off carries these headers, never the body or the excluded ones, within the manager's byte cap. */

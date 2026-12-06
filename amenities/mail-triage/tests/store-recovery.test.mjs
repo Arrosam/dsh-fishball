@@ -51,9 +51,9 @@ for (const [label, set, limit, oversized] of [
     const w = await world(t, { owner: null })
     const before = w.store.read()
     await assert.rejects(w.store.change((draft) => { set(draft, ofBytes(oversized)) }), { code: 'store-invalid' })
-    assert.deepEqual(w.store.read(), before, 'a refused change leaves the live state unchanged')
+    const live = w.store.read()
     await w.reopen()
-    assert.deepEqual(w.store.read(), before, 'the file still holds the previous readable state')
+    assert.deepEqual([live, w.store.read()], [before, before], 'a refused change leaves the live state and the file unchanged')
     await w.store.change((draft) => { set(draft, ofBytes(limit)) })
     const accepted = w.store.read()
     await w.reopen()
@@ -115,9 +115,8 @@ test('TS-08 migration drops Shadow rows and batches, moves the Live clocks to th
   const w = await world(t, { owner: null, oldUids: [1, 2, 3], stored })
   const { live, ...keptRow } = kept
   const migrated = w.store.read()
-  assert.equal(migrated.version, VERSION.current)
-  assert.ok(!Object.hasOwn(migrated, 'livePlan'))
-  assert.deepEqual([migrated.rows, migrated.batches], [[keptRow], [liveBatch]], 'Shadow rows and batches are dropped; rows lose their live flag')
+  assert.deepEqual([migrated.version, Object.hasOwn(migrated, 'livePlan'), migrated.rows, migrated.batches], [VERSION.current, false, [keptRow], [liveBatch]],
+    'Shadow rows and batches are dropped; rows lose their live flag')
   assert.partialDeepStrictEqual(migrated, { ...unchanged, ...livePlan, ownerSettings: { ...V1_SETTINGS, enabled: true, route: PRIMARY },
     health: { model: 'idle', nextModelAt: null } })
   await w.reopen()
@@ -125,10 +124,9 @@ test('TS-08 migration drops Shadow rows and batches, moves the Live clocks to th
   await w.tick()
   const written = JSON.parse(await readFile(storeFile(w.directory), 'utf8'))
   assert.deepEqual([written.version, Object.hasOwn(written, 'livePlan')], [VERSION.current, false], 'the next change writes v2')
-  const digest = w.store.read().batches.find(({ kind }) => kind === 'digest')
-  assert.equal(digest?.expiredUnconfirmed, EXPIRED_COUNT, 'the first digest after migration reports the 3 expired batches')
+  const after = w.store.read()
+  assert.deepEqual([after.batches.find(({ kind }) => kind === 'digest')?.expiredUnconfirmed, after.expired], [EXPIRED_COUNT, null], 'the first digest reports the 3 expired batches')
   assert.ok(w.sent.some(({ text }) => text.includes('"Expired unconfirmed batches":' + EXPIRED_COUNT)))
-  assert.equal(w.store.read().expired, null)
 })
 
 // TS-09: a malformed record pauses recovery without overwriting the saved bytes.
