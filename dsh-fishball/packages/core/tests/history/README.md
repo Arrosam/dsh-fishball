@@ -21,6 +21,9 @@ registered once on the current DSH. Each block adds one module here and one regi
 | [b6-fence.mjs](<b6-fence.mjs>) (rig and fakes: [b6-fixtures.mjs](<b6-fixtures.mjs>)) | B6 fence | `fence.js` createFence: refusals in order (lock, blockers, lease, head) → history-deferred with the documented reason, fn not run, nothing held; minHead BVA; held while fn runs, released on resolve and reject; dsh-atomic-write's default lock | HT-FEN-* | 14 |
 | [b6-rotation.mjs](<b6-rotation.mjs>) | B6 coordinator | `rotation.js` createRotation over the B6 rig: observe trigger ST, notice collapse, job gating (enabled true / false / undefined, paused, no coverage, closed, started generation, search disabled), the full happy path (states, journal, pointer, archive, manifest, seqmap, successor, rebind change, write order, end state), stale plan under the fence, failure policy per state (roll-back of owned objects only, defer, roll-back-unless-written vs paused, forward) | HT-ROT-* | 49 |
 | [b6-recovery.mjs](<b6-recovery.mjs>) | B6 recovery and crash points | `recovery.js` recover and the coordinator's recover()/resume(): every §2.7 recovery-table row through both entry points; a crash before and after every occurrence of every §2.7 fault point, then recovery and one cleaned generation | HT-REC-*, HT-CRASH-* | 100 (54 + 46) |
+| [t9-integration.mjs](<t9-integration.mjs>) (rig: [t9-fixtures.mjs](<t9-fixtures.mjs>), child: [t9-child.mjs](<t9-child.mjs>)) | T9 integration | `session.js historyPort()` and the coordinator over a real in-process DSH (real compactNow trigger, SessionStore, sqlite search, fence, createRotation / createHistory); §2.8 layers 1–3 and the interrupted post-publication rollback; §5.2 HT-INT in core | HT-PORT-*, HT-T9-*, HT-INT-* | 32 |
+| [t9-kill.mjs](<t9-kill.mjs>) | T9 real kill | a child process SIGKILLed at a faults barrier (pointer before / after its rename, the fence's lock + lease, the kept old lease), then a fresh process recovers | HT-KILL-* | 4 |
+| [t9-faults.mjs](<t9-faults.mjs>) | T9 faults | disk full (free-space report, ENOSPC on the backup) and a corrupt staged archive / journal on the T9 rig | HT-ENOSPC-*, HT-CORRUPT-* | 4 |
 | [b8-row.mjs](<b8-row.mjs>) | B8 row | `row.js` loaded by DSH's cordis in a wrapper mount: exports, Config identity, config → frozen `{enabled}` service, scope (DSH `leakedServices`, root realm), two mounts, dispose. Not testable at row level: "a non-manager agent is ignored" (no manager logic in the row; the coordinator filters) | HT-ROW-* | 15 |
 | [q6-archive-title.mjs](<q6-archive-title.mjs>) | owner Q6 (archive title) | `archive-events.js` archiveTitle and HISTORY.archive.title: 'Fishball：' + the first turn's UTC date (zero turns: createdAt), time-zone independent, one session/title right after turn 1 | HT-ATT-* | 24 |
 | [q11-successor-state.mjs](<q11-successor-state.mjs>) (data: [b3-fixtures.mjs](<b3-fixtures.mjs>)) | owner Q11 (successor state and title) | `successor-events.js`: turn 1 re-seeds every goal/change and the last todo/write, working-directory/change and permission/preset before the cut; the tail carries later ones; the fixed title 'Fishball'; DSH oracles and dsh-goal's foldGoal parity | HT-SST-* | 116 |
@@ -269,8 +272,35 @@ counted through `enabled(live)`. Waits are harness timing only (journal state, t
 | HT-REC-DT-01 (27 rows × 2 entry points) | DT | §2.7 table: none (pointer / no pointer), cleaned, rolled-back, paused → nothing; pending, archive-verified → nothing; planned, archived → unverified archives removed, journal planned; fenced, backed-up, successor-staged, published + source → rolled-back without failure (history-corrupt and backup kept when the old log changed); successor-staged + successor → published, then forward; published…complete + successor → resume() finishes cleaned; other pointer, no pointer, complete + source → history-pointer-unknown, nothing changed; corrupt journal → history-corrupt |
 | HT-CRASH-<point>-<before/after> (23 points × 2) | ST | every occurrence of journal:<state> (13 states), stage:<archive>, backup, stage:<successor>, seqmap, manifest, pointer, rebind, retire, remove:<source>, backup-removed: resume() rejects with the crash itself, no failure policy, the coordinator is closed; backup kept backed-up…retired, old log kept before complete, participants untouched before reopened, the pointer names a resumable session; a fresh process recovers per the table, then resume() and the next boundary leave one cleaned generation, its pointer, no orphan or duplicate archive / successor, no backup |
 
-Not covered here: `session.js historyPort()` (busy / not-owned refusals, reopen after quiesce) and `createHistory` wiring
-(export only); both need the manager session and a booted DSH (T9 integration).
+`session.js historyPort()` and `createHistory` wiring are covered by T9 below.
+
+## Case index (T9: HT-PORT, HT-T9, HT-INT, HT-KILL, HT-ENOSPC, HT-CORRUPT)
+
+The T9 rig ([t9-fixtures.mjs](<t9-fixtures.mjs>)) is one temp home and in-process DSH processes over it: the current
+DSH's session, agent loop, JSONL persistence, workspace, sqlite search (openAt first-search), token meter and basic
+compaction (auto off); core's real manager session and `historyPort()`; history's real SessionStore, journal,
+durable files, rebind registry, fence and `createRotation` (or `createHistory`). Stand-ins: the model
+(inproc.mjs `fakeModel`), recording participants (b6-fixtures), `enabled`, the faults port. A rotation is
+triggered by a seeded T1 manager log (§8.1, scanned at `resume()`) or by DSH's `compactNow` and a settled turn
+seen through the manager's `session/event` hook. [t9-child.mjs](<t9-child.mjs>) runs the rig in a second process
+(lease holder, or a rotation held at a barrier for SIGKILL).
+
+| ids | technique | covers |
+|---|---|---|
+| HT-PORT-DT-01 (2 rows) | DT | quiesce refuses a busy (turn running) or not-owned (resumed by another owner) manager: history-deferred busy / not-owned, fn not run, nothing changed |
+| HT-PORT-ST-01…03, DT-02 | ST/DT | idle owned quiesce: disposed, X1 absent, fn gets the pointer id, a waiting activate() gets the reopened manager, fn's value / error; publish adopts the pointer, reopen() returns the successor, the replaced id resolves to it; an invalid pointer → history-publish-failed, nothing written |
+| HT-T9-L1-BVA-01 (4 rows), L1-DT-01 (4 rows) | BVA/DT | §2.8 layer 1: from journal:published to the complete write a resume of the old id is refused (SessionAlreadyOwnedError) and its lease held; released after an undo, a crash, close(), paused |
+| HT-T9-L2-DT-01 (4 rows) | DT | layer 2: resolveAgent(replaced id) after a restart before resume() → the manager; unrelated id, generation 0, unreadable manifest → next |
+| HT-T9-L3-DT-01 (2 rows) | DT | layer 3: an owner message stored in the old log after frozenHead → complete → paused (history-late-write), both logs kept, trim stopped; end-seed only → cleaned |
+| HT-T9-RB-DT-01 (2 rows), ST-02, DT-02, DT-03 | DT/ST | an undo cut before / after its pointer write → history-rollback-interrupted, one warning naming generation, state, ids and journal, start refusal line, no "damaged", nothing changed; by hand (folder moved) the source resumes; a failure inside the undo → paused; published + source still rolls back |
+| HT-INT-01, 03, 04 (2 rows), 05, 07 (2 rows) | ST/DT | compaction → settled turn → rotation → restart on the successor; a blocker defers, the next boundary continues the generation; createHistory without the row starts nothing but recovers an interrupted generation; enabled false; a second process holding the old lease defers (lease); duplicate or failed compaction/end → no job |
+| HT-KILL-ST-01 (4 rows) | ST | SIGKILL at pointer before / after, backup before (lock + lease held), rebind before (old lease kept): one live writable manager, pointer stored, sessions = cleaned archives + successor, no backup left, nothing stuck |
+| HT-ENOSPC-DT-01 (2 rows) | DT | free space short, ENOSPC on the backup copy → rolled-back, history-no-space at fenced, source events unchanged, still the manager, nothing left |
+| HT-CORRUPT-ST-01, EP-01 | ST/EP | a changed byte in the staged archive → rolled-back (history-verify-failed at archived), same boundary not retried, the next boundary restages and cleans; a truncated journal fails closed at start (history-corrupt) |
+
+Not covered in T9: HT-INT-02 (live arrivals during the fence) beyond HT-PORT-ST-01's waiting activation; HT-INT-06
+(cross-cwd session_event_read); ENOSPC on the successor's seqmap/manifest (written through the port's own journal
+store, out of the rig's reach).
 
 ## Run
 
