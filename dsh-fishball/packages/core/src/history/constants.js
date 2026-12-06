@@ -180,7 +180,7 @@ export const HISTORY = Object.freeze({
   /** The preset row (core's patch, inside `preset-fishball.config.plugins`) and the scoped service it provides. */
   row: Object.freeze({ id: 'history-trim', name: 'fishball-core/history-trim', service: 'fishballHistoryTrim' }),
   /** The agent-scope lookup the coordinator reads the row through (as heartbeat reads its compaction engine). */
-  services: Object.freeze({ agentPresets: 'agentPresets', sessionPersistence: 'sessionPersistence', sessionQuery: 'sessionQuery', sessionController: 'sessionController', workspaceRegistry: 'workspaceRegistry', projectionCache: 'sessionProjectionCache', sessions: 'sessions' }),
+  services: Object.freeze({ agentPresets: 'agentPresets', sessionPersistence: 'sessionPersistence', sessionQuery: 'sessionQuery', workspaceRegistry: 'workspaceRegistry', projectionCache: 'sessionProjectionCache', sessions: 'sessions', sessionProjections: 'sessionProjections' }),
   state: STATE,
   onFailure: ON_FAILURE,
   transitions: TRANSITIONS,
@@ -277,6 +277,11 @@ export const HISTORY = Object.freeze({
     // permission/preset too: without it DSH's permission plugin pins one on the successor's first resume,
     // which would count as an accepted write and turn every roll back after publication into a pause.
     reseed: Object.freeze({ all: Object.freeze(['goal/change']), latest: Object.freeze(['todo/write', 'working-directory/change', 'permission/preset']) }),
+    /**
+     * DSH session projection units that drive the agent (verify.js state check): the successor's must equal the source's,
+     * else the rotation is declined. Statistics, outlines, usage and the title differ by design and are not compared.
+     */
+    state: Object.freeze(['goal', 'plan', 'permissions', 'todos', 'inbox', 'worktree']),
   }),
   /**
    * The sidebar's search filters (dsh-api-session-controller list.ts), the fallback for the discovery

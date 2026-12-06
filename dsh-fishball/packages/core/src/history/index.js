@@ -34,6 +34,7 @@ export function createHistory(ctx, { session, participants, logger }) {
     fence: createFence({ lockFile: files.lockFile, store, registry, durable }),
     query: Object.freeze({ searchSessions: (request) => ctx.get(services.sessionQuery).searchSessions(request) }),
     projections: () => ctx.get(services.sessions)?.messageProjections ?? [],
+    operational: () => ctx.get(services.sessionProjections),
     // The row's service for the manager: undefined when its preset has no history-trim row.
     enabled: (live) => ctx.get(services.agentPresets)?.serviceFor?.(live, HISTORY.row.service)?.enabled,
     logger,
