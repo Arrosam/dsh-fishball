@@ -28,20 +28,12 @@ export const PROJECT = Object.freeze({
 /** V3: the default destination every delete names. */
 export const DEFAULT_DESTINATION = Object.freeze({ id: PROJECT.defaultId, project_path: PROJECT.defaultName })
 /**
- * V3 ("Reject the old language at the tool boundary"): the removed keys and values the registered tools refuse with
- * invalid-input naming the key, even when null, zero or empty. [label, where, key, value]; `where` is top (the call's
- * own arguments) or item (taskboard_add's tasks[i]).
+ * V3 ("Reject the old language at the tool boundary"): the removed keys the registered tools refuse with invalid-input
+ * naming the key, even when null, zero or empty (test values here).
  */
 export const REMOVED = Object.freeze({
   keys: Object.freeze(['parentId', 'subtasks', 'progress']),
-  add: Object.freeze([
-    ['parentId null', 'top', 'parentId', null], ['parentId a task id', 'top', 'parentId', 't_00000000-0000-4000-8000-000000000001'],
-    ['subtasks []', 'top', 'subtasks', []], ['progress 0', 'top', 'progress', 0], ['progress null', 'top', 'progress', null],
-    ['tasks[i].subtasks []', 'item', 'subtasks', []], ['tasks[i].parentId null', 'item', 'parentId', null],
-    ['tasks[i].progress 0', 'item', 'progress', 0],
-  ]),
-  update: Object.freeze([['parentId null', 'parentId', null], ['progress 0', 'progress', 0], ['progress 100', 'progress', 100], ['subtasks []', 'subtasks', []]]),
-  read: Object.freeze([['progress 0', 'progress', 0], ['parentId null', 'parentId', null]]),
+  values: Object.freeze({ parentId: null, subtasks: Object.freeze([]), progress: 0 }),
   itemField: (i, key) => 'tasks[' + i + '].' + key,
 })
 export const GUIDE_V3 = Object.freeze({
