@@ -264,6 +264,7 @@ export function registerKeepCases() {
   registerR4Deadlock(t)
   registerNbNoCopy(t)
   registerNbRecord(t)
+  registerNbLate(t)
 }
 
 // ============================================================== HT-V3-PUB: I2 publication is a compare-and-swap
@@ -1287,4 +1288,51 @@ function registerNbRecord(t) {
     assert.equal(now.length, j.frozen.bytes, 'the untouched source file no longer has frozen.bytes bytes')
     assert.equal(sha256Of(now), j.frozen.sha256, 'the untouched source file no longer hashes to frozen.sha256')
   })
+}
+
+function registerNbLate(t) {
+  /** [row, legacy: the done journal is rewritten as an older core left it (backup {path, bytes, sha256} + its kept file; frozen without bytes/sha256)]. */
+  const ROWS = [['a new journal (frozen.bytes)', false], ['a legacy journal with a kept backup file (backup.bytes)', true]]
+  for (const [row, legacy] of ROWS) {
+    t('HT-V3-NB-LATE-DT-01', row, 'after done, a second writer stores an owner message in the old session; with ' + row + ' I6 compares the source log size with ' + (legacy ? 'backup.bytes' : 'frozen.bytes') + ' → switched back (successor unwritten): rolled-back (history-late-write), chat.json {sessionId: source}, the late message in the source' + (legacy ? '; the kept backup file stays present and byte-identical' : '; the journal carries no backup'), async (tc) => {
+      const s = t9Scope(tc)
+      const first = await seededRun(s)
+      const source = sourceOf(s)
+      let j = await s.home.latest()
+      assert.equal(j.state, S.done, 'harness: the rotation ended ' + show({ state: j.state, failure: j.failure }))
+      let p = first.p
+      const kept = {}
+      if (legacy) {
+        const file = (await p.ctx.sessionPersistence.stat(source)).location.path
+        await p.close()
+        const copy = path.join(s.home.directory, T9.dirs.history, String(j.generation), V3.noBackup.folder, path.basename(file))
+        await fsp.mkdir(path.dirname(copy), { recursive: true })
+        kept.bytes = await fsp.readFile(file)
+        await fsp.writeFile(copy, kept.bytes)
+        kept.path = copy
+        const { bytes, sha256, ...frozen } = j.frozen
+        j = { ...j, frozen, backup: { path: copy, bytes: kept.bytes.length, sha256: sha256Of(kept.bytes) } }
+        await fsp.writeFile(path.join(s.home.directory, journalRef(j.generation)), JSON.stringify(j) + '\n')
+        const probe = await s.open({ coordinator: 'none', recover: false })
+        await lateWrite(probe, source, LATE.source)
+        await probe.close()
+        p = await reopenHome(s)
+      } else {
+        assert.equal(Object.hasOwn(j, V3.noBackup.field), false, 'the new journal carries a backup: ' + show(j.backup))
+        assert.equal(typeof j.frozen?.bytes, 'number', 'the new journal carries no frozen.bytes')
+        await lateWrite(p, source, LATE.source)
+      }
+      assert.ok(holdsText((await p.events(source)).slice(j.frozen.head + 1), LATE.source), 'harness: the late message is not stored in the old session')
+      await bounded(p.manager.activate())
+      await resumeOnce(p)
+      const last = await s.home.journalOf(j.generation)
+      assert.equal(last.state, S.rolledBack, 'the generation is ' + show({ state: last.state, failure: last.failure }))
+      assert.equal(last.failure?.code, V3.code.lateWrite, 'failure code')
+      assert.deepEqual(await s.home.pointer(), { sessionId: source }, 'chat.json')
+      assert.equal(idOf(p.port.live() ?? (await bounded(p.manager.activate())).value), source, 'the manager is not the source')
+      assert.ok(holdsText(await p.events(source), LATE.source), 'the late message is no longer in the old session')
+      await assertStored(p, [source, ...idsOf(j)])
+      if (legacy) assert.ok((await fsp.readFile(kept.path).catch(() => Buffer.alloc(0))).equals(kept.bytes), 'the kept backup file changed or was deleted')
+    })
+  }
 }
