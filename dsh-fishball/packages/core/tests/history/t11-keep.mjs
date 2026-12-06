@@ -23,6 +23,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
+import { createRequire, syncBuiltinESMExports } from 'node:module'
 import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { untilOrFail } from 'fishball-test-helpers/wait'
@@ -61,6 +62,8 @@ const V3 = Object.freeze({
   eio: 'EIO',
   journalFile: 'journal.json',
   generationFolder: Object.freeze(['history', '7']),
+  /** Injected fs errors (fs/promises patched process-wide for one case). */
+  errno: Object.freeze({ eio: 'EIO', eperm: 'EPERM' }),
   busyTurn: 'fbtest ht-v3-r4 a turn the successor manager is running',
   unrelatedTurn: 'fbtest ht-v3-agree unrelated second turn',
   /** "an unrelated stored session (12+ events)" */
@@ -235,6 +238,7 @@ export function registerKeepCases() {
   registerPage(t)
   registerLate(t)
   registerR4Back(t)
+  registerR4FlipPause(t)
 }
 
 // ============================================================== HT-V3-PUB: I2 publication is a compare-and-swap
@@ -915,5 +919,51 @@ function registerR4Back(t) {
     assert.equal(idOf((await bounded(p.manager.activate())).value), source, 'the manager is not the session chat.json names')
     await assertStored(p, [source, ...idsOf(j)])
     assert.deepEqual((await p.events(source)).slice(0, frozen.length), frozen, 'the source lost its frozen prefix')
+  })
+}
+
+// ---------------------------------------------------------------- R4-FLIPPAUSE: the flip's switch fails with the pointer restored
+const builtinFs = createRequire(import.meta.url)('node:fs/promises')
+/**
+ * Replaces fs/promises' \`name\` for every module of this process (node:module syncBuiltinESMExports updates the ESM
+ * bindings, so core's session.js, whose journal store uses the real fs, is reached too) until the case ends.
+ * wrap(original) answers the replacement; it must call original for everything it does not inject.
+ */
+function patchFs(tc, name, wrap) {
+  const original = builtinFs[name]
+  builtinFs[name] = wrap(original)
+  syncBuiltinESMExports()
+  tc.after(() => { builtinFs[name] = original; syncBuiltinESMExports() })
+}
+const errnoError = (code) => Object.assign(new Error(code + ': injected by HT-V3-R4'), { code })
+/** The pointer a temp beside chat.json holds (the switch being made), or undefined. */
+function tempPointer(file) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return undefined }
+}
+
+function registerR4FlipPause(t) {
+  t('HT-V3-R4-FLIPPAUSE-ST-01', 'EIO on the flip\'s link', "a participant's forward rebind fails (successor unwritten), then the flip's switch fails after the aside rename (EIO on linking the previous pointer into place; the expected pointer is restored): paused, chat.json still the successor's, and every participant still (or again) on the successor, the successor the manager: pointer and references agree; nothing deleted", async (tc) => {
+    const s = t9Scope(tc)
+    const inj = { done: false }
+    patchFs(tc, 'link', (link) => async (from, to, ...rest) => {
+      if (!inj.done && String(to) === s.home.pointerFile && String(from) === s.home.pointerFile + V3.tempSuffix && s.home.seeded && tempPointer(String(from))?.sessionId === sourceOf(s) && tempPointer(String(from))?.generation === undefined) {
+        inj.done = true
+        throw errnoError(V3.errno.eio)
+      }
+      return link(from, to, ...rest)
+    })
+    const { p } = await seededRun(s, { setup: (proc) => failForward(proc) })
+    assert.ok(inj.done, "harness: the flip's link was not reached")
+    const j = await s.home.latest()
+    const successor = j.successor.sessionId
+    assert.equal(j.state, S.paused, 'the generation is ' + show({ state: j.state, failure: j.failure }) + ', expected paused')
+    assert.deepEqual(await s.home.pointer(), { sessionId: successor, generation: j.generation, manifest: REQ.manifestRef(j.generation) }, 'chat.json')
+    for (let i = 0; i < T9.participants.length; i++) {
+      const last = acceptedOf([p], i).at(-1)
+      assert.ok(last === undefined || last.to === successor, T9.participants[i] + ' names ' + last?.to + ' while chat.json names the successor')
+    }
+    assert.equal(acceptedOf([p], 0).at(-1)?.to, successor, T9.participants[0] + ' (moved forward) is not on the successor')
+    assert.equal(idOf(p.port.live() ?? (await bounded(p.manager.activate())).value), successor, 'the manager is not the successor')
+    await assertStored(p, [sourceOf(s), ...idsOf(j)])
   })
 }
