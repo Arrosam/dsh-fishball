@@ -125,7 +125,9 @@ export function updateTask(doc, args, at, sessionsOf, { newId } = {}) {
   checkVersion(previous, args.expectedVersion)
   if (Object.hasOwn(args, 'procedure')) changes.procedure = replacedProcedure(doc, previous, args.procedure, newId)
   if (changes.status !== undefined) {
-    const refused = transitionRefusal({ task: previous, to: changes.status, sessions: sessionsOf(previous.id) })
+    // A procedure set in the same call governs the status at once (its steps derive it): refused, never half applied.
+    const task = Object.hasOwn(changes, 'procedure') ? { ...previous, procedure: changes.procedure } : previous
+    const refused = transitionRefusal({ task, to: changes.status, sessions: sessionsOf(previous.id) })
     if (refused) throw transitionError(refused)
   }
   if (changes.status === STATUS.blocked) changes.block = normalizeBlock(doc, previous, args.block, at, newId)
