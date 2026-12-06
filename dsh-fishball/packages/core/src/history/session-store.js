@@ -80,7 +80,10 @@ export class SessionStore {
   }
 
   async #write(stored, events) {
-    const handle = await this.#persistence.create(stored)
+    // `stat` misses an id whose stored header is unreadable, but `create` still refuses it: that id is taken.
+    const handle = await this.#persistence.create(stored).catch((error) => {
+      throw error?.name === HISTORY.hostError.exists ? new HistoryStoreError(logCode.idConflict, error) : error
+    })
     try {
       await handle.append(events)
       await handle.flush()

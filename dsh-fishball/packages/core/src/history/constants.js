@@ -163,6 +163,8 @@ export const HISTORY = Object.freeze({
   storedHeader: Object.freeze({ isSeeded: false, delegationDepth: 0 }),
   /** A staged log's content digest (SessionStore.stage idempotence, journal and manifest digests). */
   digest: Object.freeze({ algorithm: 'sha256', encoding: 'hex' }),
+  /** DSH error names SessionStore maps to log codes (dsh-session-persistence errors.ts). */
+  hostError: Object.freeze({ exists: 'SessionAlreadyExistsError' }),
   /** The persistence access of SessionStore.lease: single-writer ownership (dsh-session-persistence `open`). */
   leaseAccess: 'write',
   /** The persistence location kind whose folder SessionStore.remove may delete (dsh-session-persistence-jsonl). */
