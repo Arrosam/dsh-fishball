@@ -1,0 +1,131 @@
+/**
+ * History trim T9 end to end on a real-sized fixture (ARCHITECTURE.md §5.4, §8.1 step 5, §2.7, §2.8),
+ * black box: one throwaway DSH home with the T1 generator's manager log installed as the Fishball
+ * manager's log, cold starts before and after one real rotation, DSH's stored-format check on the
+ * successor and the archives, and the manager's session-query tools on the archive.
+ *
+ * Release only (integration-release). Light by default (the unit fixture, N = 1); FBTEST_HEAVY=1 runs the
+ * manager-28mb fixture with N = 3 and judges the §5.4 acceptance "reproducibly faster usable chat".
+ * FBTEST_E2E_REPORT=<file> writes the numbers as markdown (./E2E-RESULTS.md holds the heavy run's).
+ *
+ * Techniques: ST (the journal's success path), EP (stored-format partitions, traces of the old id, cold
+ * open reads per run, disk parts), DT (caller cwd × tool), UC (cold start before/after, acceptance).
+ */
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import { caseTest } from 'fishball-test-helpers/cases'
+import { DSH_VERSION } from 'fishball-test-helpers/dsh'
+import { everyPartition, show } from '../support/report.mjs'
+import { CASE, E2E } from './constants.mjs'
+import { coldMetrics, diskMetrics, renderReport, sideSummary, summary, trimMetrics } from './report.mjs'
+import { MODE, e2eFacts } from './world.mjs'
+
+const OPTIONS = Object.freeze({ timeout: E2E.budget.testMs })
+/** The scenario's facts; a failed step fails every case with its own error. */
+async function facts() {
+  const f = await e2eFacts()
+  if (f.error) throw f.error
+  return f
+}
+/** One row over a whole table: every partition checked, each failing one named. */
+const table = (id, title, partitions) => caseTest(id, MODE.name, title, OPTIONS, async () => {
+  const f = await facts()
+  await everyPartition(partitions(f), ([, check]) => check(f), ([name]) => name)
+})
+const sessionsIn = (reads, ids) => reads.filter((r) => ids.some((id) => r.file.includes(id))).reduce((n, r) => n + r.bytes, 0)
+const archiveIds = (f) => f.facts.manifest.archives.map((a) => a.sessionId)
+/** Bytes each after-trim cold open read from the logs of idsOf(f, run). */
+const openBytes = (f, idsOf) => f.after.map((r) => sessionsIn(r.openReads, idsOf(f, r)))
+
+// ---- ST: the journal's success path (§2.3) and the pointer it publishes (§2.1)
+table(CASE.state, 'the rotation runs pending → … → cleaned in the success order; before runs (opted out) start none; the pointer names the successor', () => [
+  ['the restart boundary scan starts the rotation (§2.3, §8.1 step 2: no new compaction needed)', (f) => assert.equal(f.trim.scanStarted, true, 'no generation within ' + E2E.budget.startMs + ' ms of the activation; the rotation ran only after a live compaction ' + show(f.trim.trigger))],
+  ['before runs start no generation', (f) => assert.deepEqual(f.before.map((r) => r.history), f.before.map(() => null))],
+  ['the latest journal ends cleaned without failure', (f) => assert.deepEqual([f.trim.journal?.state, f.trim.journal?.failure ?? null], [E2E.done, null], show(f.trim.logs))],
+  ['states seen in success order', (f) => {
+    const seen = Object.entries(f.trim.seen).sort(([, a], [, b]) => a - b).map(([s]) => s)
+    assert.deepEqual(seen.filter((s) => !E2E.states.includes(s)), [], 'non-success states seen')
+    assert.deepEqual(seen, [...seen].sort((a, b) => E2E.states.indexOf(a) - E2E.states.indexOf(b)))
+  }],
+  ['pointer = {successor, generation, manifest}', (f) => assert.deepEqual(f.facts.pointer, { sessionId: f.facts.manifest.current, generation: f.facts.generation, manifest: E2E.files.history + '/' + f.facts.generation + '/' + E2E.files.manifest })],
+  ['manifest.previous is the fixture', (f) => assert.equal(f.facts.manifest.previous, f.fixture.id)],
+  ['the reopened manager is the successor', (f) => assert.equal(f.trim.managerId, f.facts.manifest.current)],
+])
+
+// ---- EP: DSH's stored-format check (stored V4 reader, restoreReleasedV4Artifact with KNOWN_SESSION_EVENT_TYPES, Session.create)
+table(CASE.stored, 'the successor and every archive pass DSH\'s stored-V4 check, in the manager\'s cwd; the successor resumes cold', () => [
+  ['successor', (f) => { const s = f.facts.stored[f.facts.manifest.current]; assert.equal(s?.ok, true, show(s?.error)); assert.equal(s.header.cwd, f.facts.cwd); assert.equal(s.header.isSeeded, false) }],
+  ['archives', (f) => {
+    assert.ok(archiveIds(f).length > 0, 'no archive')
+    for (const id of archiveIds(f)) { const s = f.facts.stored[id]; assert.equal(s?.ok, true, id + ' ' + show(s?.error)); assert.equal(s.header.cwd, f.facts.cwd) }
+  }],
+  ['cold resume after trim names the successor', (f) => assert.deepEqual(f.after.map((r) => r.managerId), f.after.map(() => f.facts.manifest.current))],
+])
+
+// ---- EP: the old id after cleanup (§2.4 'cleaned', §2.8)
+table(CASE.retired, 'the old id is gone: not stored, not listed, not queried, no workspace member, folder and backup removed, named by no search', () => [
+  ['persistence.stat', (f) => assert.equal(f.facts.old.stat, false)],
+  ['persistence.list', (f) => assert.equal(f.facts.old.listed, false)],
+  ['sessionQuery by id', (f) => assert.equal(f.facts.old.queried, 0)],
+  ['workspace membership', (f) => assert.equal(f.facts.old.member, false)],
+  ['log folder', (f) => assert.equal(f.facts.old.folder, false)],
+  ['backup after cleaned', (f) => assert.equal(f.facts.sizes.backupNow, 0)],
+  ['archives listed', (f) => assert.equal(f.facts.archivesListed, true)],
+  ['search hits', (f) => assert.deepEqual([f.search.direct.old, f.search.manager.search?.old], [false, false])],
+])
+
+// ---- EP: what a cold open reads (§5.4 acceptance: no reads of retired logs or archives on a normal cold open)
+table(CASE.coldReads, 'every cold open after trim reads its own log and no archive or retired log', () => [
+  // Harness check: the recorder saw each cold open read the manager's own log.
+  ['own log read', (f) => { const own = openBytes(f, (_, r) => [r.managerId]); assert.ok(own.every((b) => b > 0), show(own)) }],
+  ['no archive bytes', (f) => assert.deepEqual(openBytes(f, archiveIds), f.after.map(() => 0))],
+  ['no retired-log bytes', (f) => assert.deepEqual(openBytes(f, (x) => [x.fixture.id]), f.after.map(() => 0))],
+])
+
+// ---- DT: caller cwd × tool (§8.1 step 5, §8.2: the tools are scoped by the caller's cwd)
+const SEARCH_ROWS = Object.freeze([
+  ['manager cwd × session_search → names the archive', 'manager', 'search', (r) => assert.deepEqual([r.isError, r.archive], [false, true])],
+  ['manager cwd × session_event_read → the verbatim block', 'manager', 'read', (r) => assert.deepEqual([r.isError, r.verbatim], [false, true])],
+  ['other cwd × session_search → no archive', 'other', 'search', (r) => assert.equal(r.archive, false)],
+  ['other cwd × session_event_read → refused', 'other', 'read', (r) => assert.deepEqual([r.isError, r.token], [true, false])],
+])
+table(CASE.search, 'the manager\'s session-query tools find and read the archive for a planted probe; another cwd is refused', () => [
+  ['probe planted in an archive, byte-equal to the fixture', (f) => assert.deepEqual(f.facts.probe, { found: true, parity: true })],
+  ['DSH\'s own search in the manager\'s cwd names the archive', (f) => assert.equal(f.search.direct.archive, true)],
+  ...SEARCH_ROWS.map(([name, caller, tool, check]) => [name, (f) => {
+    assert.ok(f.search[caller].offered.includes(E2E.tool[tool]), caller + ' was not offered ' + E2E.tool[tool] + ': ' + show(f.search[caller].offered))
+    assert.ok(f.search[caller][tool], 'no tool result')
+    check(f.search[caller][tool])
+  }]),
+])
+
+// ---- EP: disk parts (§5.4 measures active, archive and backup separately)
+table(CASE.disk, 'disk: the active log shrinks, archives exist, the backup held a copy of the old log during the rotation and is gone after', () => [
+  ['active after < active before', (f) => { const d = diskMetrics(f); assert.ok(d.activeAfter < d.activeBefore, show(d)) }],
+  ['archives > 0 bytes', (f) => assert.ok(diskMetrics(f).archives > 0)],
+  ['backup seen during the rotation', (f) => assert.ok(f.trim.backupMax > 0)],
+])
+
+// ---- UC: cold starts before and after, with the numbers
+caseTest(CASE.cold, MODE.name, 'cold starts before (fixture) and after (successor) trim: the manager resumes the recorded id and replies; numbers reported', OPTIONS, async (t) => {
+  const f = await facts()
+  assert.deepEqual(f.before.map((r) => r.managerId), f.before.map(() => f.fixture.id), 'before: the manager is not the fixture')
+  const numbers = { before: sideSummary(f.before), after: sideSummary(f.after), trim: trimMetrics(f.trim), firstSearchMs: f.search.firstSearchMs, disk: diskMetrics(f) }
+  t.diagnostic(JSON.stringify(numbers))
+  const report = renderReport({ mode: MODE, dshVersion: DSH_VERSION, f, date: new Date().toISOString() })
+  console.log(report)
+  if (process.env[E2E.reportEnv]) fs.writeFileSync(process.env[E2E.reportEnv], report)
+})
+
+// ---- UC: the acceptance (§5.4: reproducibly faster usable chat), on the real-sized fixture only
+caseTest(CASE.faster, MODE.name, 'reproducibly faster: every after-trim run reaches the manager and its first reply sooner than every before-trim run', {
+  ...OPTIONS, skip: MODE === E2E.modes.heavy ? false : 'acceptance is judged on the manager-28mb fixture (set ' + E2E.heavy.env + '=' + E2E.heavy.on + ')',
+}, async () => {
+  const f = await facts()
+  const [before, after] = [f.before, f.after].map((runs) => runs.map(coldMetrics))
+  for (const key of ['managerReadyMs', 'firstReplyMs']) {
+    const slowestAfter = summary(after.map((m) => m[key])).max
+    const fastestBefore = summary(before.map((m) => m[key])).min
+    assert.ok(slowestAfter < fastestBefore, key + ': slowest after ' + slowestAfter + ' ms ≥ fastest before ' + fastestBefore + ' ms')
+  }
+})
