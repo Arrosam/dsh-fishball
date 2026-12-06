@@ -69,7 +69,7 @@ class NativeRuntime {
   /** The last launch's requested port and whether it was busy (Decision 1), for the instance page. */
   launchPorts() { return { ...this.ports } }
   /**
-   * Keeps the child's reported Exposed URL (already normalized, exposure.js) for the next
+   * Keeps the child's reported Quick access URL (already normalized, exposure.js) for the next
    * launch, in the runtime root proved as uninstall proves it (no link, private): a report only
    * comes from a running child, whose root exists.
    */
@@ -326,7 +326,7 @@ class NativeRuntime {
       this.warnings = profile.warnings
       const childModule = await copyChildCode(this.paths, record)
       // The instance's configured Fishball port, read live at each launch as `enabled` is
-      // (options.childPort), and the kept Exposed URL (Decision 2): one port for the overlay's
+      // (options.childPort), and the kept Quick access URL (Decision 2): one port for the overlay's
       // webserver row and `--port`, and the URL's host on the /api trust fence. `--trusted-host`
       // reaches DSH's connection row through web-startup (dsh-web-app's patch), a row the overlay
       // leaves alone.

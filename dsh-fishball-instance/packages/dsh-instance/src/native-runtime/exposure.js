@@ -1,10 +1,10 @@
 /**
- * The hosted Fishball's port and Exposed URL (EXPOSURE in constants.js; IMPLEMENTATION.md
- * "Instance", Decisions 1 and 2).
+ * The hosted Fishball's port and public URL (EXPOSURE in constants.js; IMPLEMENTATION.md
+ * "Instance", Decisions 1 and 2; the URL is core's Quick access URL, docs/design/single-sidebar-url).
  * - The Fishball port is the instance's own setting (its row config `childPort`, the owner,
  *   2026-12-06): the host reads it at each launch (`childPortOf`), probes it and falls back to an
  *   automatic port when it is busy (`launchPort`).
- * - The Exposed URL is core's setting: the child-side row reads it and reports it, and asks for a
+ * - The URL is core's setting: the child-side row reads it and reports it, and asks for a
  *   restart, on the `child-exposure` channel (src/child/exposure-target.js); the host keeps it
  *   privately under the runtime root and trusts its host at the next launch. Here the child asks and
  *   the host answers, the reverse of the other channels, so the ends are named by role, not by side.
@@ -18,7 +18,7 @@ import { jsonPrivate, writePrivate } from './files.js'
 import { createChannelClient, createChannelReceiver, isRecord } from './channel-rpc.js'
 
 const { op: OP } = EXPOSURE
-/** No Exposed URL: no extra trusted host, as before. */
+/** No URL: no extra trusted host, as before. */
 export const NO_EXPOSURE = Object.freeze({ exposedUrl: null })
 
 /**
@@ -29,13 +29,9 @@ export const NO_EXPOSURE = Object.freeze({ exposedUrl: null })
 export const childPortOf = (value) => (Number.isInteger(value) && value >= EXPOSURE.port.min && value <= EXPOSURE.port.max ? value : null)
 /** A URL core's rule accepts (EXPOSURE.url), as its href, else null (none: the local default). */
 function validUrl(value) {
-  if (typeof value !== 'string') return null
-  const text = value.trim()
-  if (text === '' || EXPOSURE.url.forbidden.some((mark) => text.includes(mark))) return null
   let url
-  try { url = new URL(text) } catch { return null }
-  const scheme = url.protocol === EXPOSURE.url.secure || (url.protocol === EXPOSURE.url.plain && EXPOSURE.url.loopbackHosts.includes(url.hostname))
-  return scheme && !url.username && !url.password ? url.href : null
+  try { url = new URL(typeof value === 'string' ? value.trim() : undefined) } catch { return null }
+  return EXPOSURE.url.schemes.includes(url.protocol) && !url.username && !url.password ? url.href : null
 }
 /**
  * `{exposedUrl}` from a report, a kept file or core's settings, an absent or invalid URL as null.
@@ -85,7 +81,7 @@ export async function launchPort(requestedPort) {
 }
 
 /**
- * The Exposed URL's authority for the child's `--trusted-host`, or undefined without a URL or for a
+ * The URL's authority for the child's `--trusted-host`, or undefined without a URL or for a
  * loopback name, which DSH's /api fence accepts already. WHATWG's `host` is the canonical
  * `host[:port]` DSH's trusted-host check requires (no default port, punycode, bracketed IPv6).
  */
@@ -102,14 +98,14 @@ export const originPort = (origin) => (typeof origin === 'string' ? Number(new U
  * The child's `GET api/dsh-instance-child/launch` answer: the launch's requested port and the
  * authority it passed as `--trusted-host` (child-row config; null without one), the port it listens
  * on, and `busy` when a requested port could not be used. With `trustedHost` the page can tell a
- * saved Exposed URL whose host this launch does not trust yet (Restart needed).
+ * saved URL whose host this launch does not trust yet (Restart needed).
  */
 export function childLaunch(requestedPort, trustedHost, origin) {
   const port = originPort(origin)
   return { version: EXPOSURE.launchVersion, requestedPort, port, busy: requestedPort !== null && port !== requestedPort, trustedHost }
 }
 
-/** Core's Exposed URL setting, normalized as the host keeps it, from its `settings.describe()` row. */
+/** Core's Quick access URL setting, normalized as the host keeps it, from its `settings.describe()` row. */
 export function exposureOf(descriptor) {
   const exposedUrl = EXPOSURE.urlPath.reduce((value, key) => (isRecord(value) ? value[key] : undefined), descriptor?.value)
   return normalizeExposure({ exposedUrl })
@@ -139,7 +135,7 @@ export function createExposureClient(transport, { timeoutMs }) {
  *   keeps a report; `restart` answers at once and restarts after the reply is sent.
  * @returns {{attach(transport): void, close(): void}}
  *
- * A restart frame carries the Exposed URL and it is saved before the restart: the receiver answers
+ * A restart frame carries the URL and it is saved before the restart: the receiver answers
  * frames concurrently (channel-rpc.js), so an earlier fire-and-forget report could still be saving
  * when a restart arrives, and the new launch would read the old file. Saves also run one after
  * another in arrival order, so a slow earlier report never overwrites the restart's newer value.

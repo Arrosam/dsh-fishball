@@ -7,7 +7,7 @@
  * child's first start and on Reconnect, and finishes a reinstall's succession (src/host/hosted.js,
  * I-SUCCEED), supplies the child its target URL
  * (the child-side row's `targetUrl`), and serves its own settings page's routes (src/host/routes.js).
- * It keeps the child's reported Fishball port and Exposed URL for the next launch, and restarts
+ * It keeps the child's reported Fishball port and Quick access URL for the next launch, and restarts
  * Fishball when the child asks (src/native-runtime/exposure.js).
  * It imports no Fishball-side code (R-ARCH-10).
  */
@@ -179,7 +179,7 @@ export async function apply(ctx, config) {
   let childModelClient
   let unsubscribeChildModel = () => {}
   let unsubscribeChildModelClose = () => {}
-  /** The child's port and Exposed URL reports and restart requests (exposure.js), for every wire. */
+  /** The child's port and Quick access URL reports and restart requests (exposure.js), for every wire. */
   let exposureReceiver
   let unsubscribeExposure = () => {}
   /** Listeners of the locator's onChange (K3: status, origin or target status changed). */
@@ -334,7 +334,7 @@ export async function apply(ctx, config) {
       childModelClient = next
       unsubscribeChildModelClose = transport.onClose(() => { if (childModelClient === next) childModelClient = undefined })
     })
-    // The child reports its Exposed URL (kept for the next launch, index.js) and asks for a restart
+    // The child reports its Quick access URL (kept for the next launch, index.js) and asks for a restart
     // (core's Restart needed bar) on its own channel of each wire.
     exposureReceiver = createExposureReceiver({ save: (exposure) => owner.saveExposure(exposure), restart: () => restartFromChild() })
     unsubscribeExposure = owner.onExposureTransport((transport) => { if (!closed) exposureReceiver.attach(transport) })

@@ -9,7 +9,7 @@ import { RUNTIME, HOSTED, CHILD_MODEL, EXPOSURE, NativeRuntimeError, fail } from
  * (`PROVIDER_SYNC_TARGET.channel` in src/lib/provider-sync-codec.js), the hosted
  * token's probe and one import own `mcp-credential` (`HOSTED.channel`, credential.js; design §5.4),
  * onboarding model inspection/selection owns `child-model` (`CHILD_MODEL.channel`, child-model.js),
- * and the child's port and Exposed URL report and restart request own `child-exposure`
+ * and the child's port and Quick access URL report and restart request own `child-exposure`
  * (`EXPOSURE.channel`, exposure.js).
  * Any other channel closes the connection, so this list is the wire's protocol, not an open
  * tunnel. I-READY removed V2's `control` (the session bridge), `admin` (the admin relay, the
@@ -156,7 +156,7 @@ export class Wire extends EventEmitter {
   credentialTransport() { return this.payloadTransport(this.channels.get(PAYLOAD_CHANNEL.credential.name)) }
   /** Onboarding's child-model channel (child-model.js), on the same wire. */
   childModelTransport() { return this.payloadTransport(this.channels.get(PAYLOAD_CHANNEL.childModel.name)) }
-  /** The child's port and Exposed URL channel (exposure.js), on the same wire. */
+  /** The child's port and Quick access URL channel (exposure.js), on the same wire. */
   exposureTransport() { return this.payloadTransport(this.channels.get(PAYLOAD_CHANNEL.exposure.name)) }
   close() { this.socket.destroy() }
 }

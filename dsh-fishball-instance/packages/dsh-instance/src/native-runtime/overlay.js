@@ -31,7 +31,7 @@ const WEB_RUNTIME_CONFIG = Object.freeze({ openBrowser: false, printUrl: false, 
  * No token value and no key: the hosted import travels on the wire (credential.js), and the
  * admission key is derived from the lifecycle secret at both ends (ticket.js).
  *
- * The `connection` row is never patched: the child's `--trusted-host` (the Exposed URL's host)
+ * The `connection` row is never patched: the child's `--trusted-host` (the Quick access URL's host)
  * reaches its trusted hosts through dsh-web-app's web-startup service, which a whole-row config
  * here would replace.
  *
