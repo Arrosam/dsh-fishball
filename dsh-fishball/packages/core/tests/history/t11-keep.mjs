@@ -81,6 +81,8 @@ const V3 = Object.freeze({
   noBackup: Object.freeze({ field: 'backup', folder: 'backup', withdrawnState: 'backed-up', withdrawnPoint: 'backup', digest: 'sha256', encoding: 'hex' }),
   /** NB-TAMPER: a header byte of the stored log (outside every event, so the events' digest cannot see it) is changed. */
   tamper: Object.freeze({ marker: '"agentPreset":"', from: 'f', to: 'g' }),
+  /** Round 5 (Astra's review of ddbb7c0e). */
+  r5: Object.freeze({ stepMs: 400, notJson: '{"sessionId": ', noSession: '{"note":"not a pointer"}\n', changed: ' (edited)' }),
   busyTurn: 'fbtest ht-v3-r4 a turn the successor manager is running',
   unrelatedTurn: 'fbtest ht-v3-agree unrelated second turn',
   /** "an unrelated stored session (12+ events)" */
@@ -269,6 +271,7 @@ export function registerKeepCases() {
   registerNbLate(t)
   registerNbTamper(t)
   registerNbApi()
+  registerR5Cas(t)
 }
 
 // ============================================================== HT-V3-PUB: I2 publication is a compare-and-swap
@@ -1442,6 +1445,119 @@ function registerNbApi() {
       const out = plain(JournalSchema(structuredClone(value)))
       assert.deepEqual(out.frozen, plain(value.frozen), 'frozen read back')
       assert.deepEqual(out.backup, plain(value.backup), 'backup read back')
+    })
+  }
+}
+
+// ============================================================== HT-V3-R5: Astra's round-4 review (ddbb7c0e)
+// ---------------------------------------------------------------- R5-CAS: every pointer writer is a compare-and-swap
+/**
+ * fs/promises with hook(op, args) awaited before every call (FileHandle methods as 'handle.<name>' with the opened path
+ * first): two journal stores over two such ports act as two writers whose steps a test interleaves.
+ */
+function gatedFs(hook) {
+  const handleOf = (handle, file) => new Proxy(handle, {
+    get(target, key) {
+      const value = Reflect.get(target, key, target)
+      if (typeof value !== 'function') return value
+      if (typeof key !== 'string' || key === SPY.createReadStream) return value.bind(target)
+      return async (...args) => { await hook(SPY.handle + key, [file, ...args]); return value.apply(target, args) }
+    },
+  })
+  const port = {}
+  for (const [name, fn] of Object.entries(fsp)) {
+    port[name] = typeof fn !== 'function' ? fn : async (...args) => {
+      await hook(name, args)
+      const out = await fn(...args)
+      return name === SPY.open ? handleOf(out, String(args[0])) : out
+    }
+  }
+  return Object.freeze(port)
+}
+/** A promise and its resolver: a step of one writer another waits for (never longer than V3.r5.stepMs). */
+function step() {
+  const done = Promise.withResolvers()
+  return { fire: () => done.resolve(), reached: () => Promise.race([done.promise, settleFor(V3.r5.stepMs)]) }
+}
+
+function registerR5Cas(t) {
+  const { old: OLD, next: NEXT, theirs: THEIRS } = POINTERS
+  const R = V3.r5
+  /** A file beside chat.json that a writer fills (a temp, whatever its name): not chat.json itself nor its aside copy. */
+  const isTempOf = (file, name) => name !== file && name !== file + V3.prevSuffix && path.dirname(name) === path.dirname(file) && path.basename(name).startsWith(path.basename(file))
+  tempCase('HT-V3-R5-CAS-ST-01', 'first record racing a swap', "a first manager's record (one process) and a rotation's swap old → next (another) interleaved step by step (the record fills its temp after the swap filled its own, the swap's aside rename waits for that, the record's commit waits for the swap): the swap never reports success while chat.json holds the record's value, and the record never replaces the valid pointer that existed", async (root) => {
+    const file = path.join(root, T9.dirs.pointer)
+    await fsp.writeFile(file, line(OLD))
+    const [swapFilled, recordFilled, swapEnded] = [step(), step(), step()]
+    const recordPort = gatedFs(async (op, args) => {
+      if (op === SPY.open && isTempOf(file, String(args[0])) && /w/.test(String(args[1]))) await swapFilled.reached()
+      if ([SPY.rename, V3.link].includes(op) && String(args[1]) === file) await swapEnded.reached()
+    })
+    const swapPort = gatedFs(async (op, args) => {
+      if (op === SPY.close && isTempOf(file, String(args[0]))) swapFilled.fire()
+      if (op === SPY.rename && String(args[0]) === file) await recordFilled.reached()
+    })
+    // the record's port also reports when its temp is filled (closed)
+    const recordGated = Object.freeze(Object.fromEntries(Object.entries(recordPort).map(([name, fn]) => [name, typeof fn !== 'function' ? fn : async (...args) => {
+      const out = await fn(...args)
+      return name === SPY.open && isTempOf(file, String(args[0])) ? new Proxy(out, { get: (target, key) => (key === 'close' ? async () => { await target.close(); recordFilled.fire() } : Reflect.get(target, key, target)) }) : out
+    }])))
+    const store = async (port) => (await moduleOf('journal')).createJournalStore({ directory: root, pointerFile: file, files: (await moduleOf('durable')).createDurableFiles(port, { root }) })
+    const [recorder, switcher] = await Promise.all([store(recordGated), store(swapPort)])
+    const swap = switcher.writePointer(NEXT, OLD).finally(() => swapEnded.fire())
+    const record = recorder.recordPointer(THEIRS)
+    const [swapped] = await Promise.allSettled([swap, record])
+    const now = await parsed(file)
+    assert.notDeepEqual(now, plain(THEIRS), "the record replaced the pointer that existed (chat.json holds the record's value; the swap " + swapped.status + ')')
+    if (swapped.status === 'fulfilled') assert.deepEqual(now, plain(NEXT), 'the swap reported success while chat.json holds ' + show(now))
+  })
+
+  /** [row, when the competitor installs its pointer: at the failed folder fsync / at the restore's own write onto chat.json]. */
+  const RESTORES = [['before the restore', 'sync'], ['during the restore', 'restore']]
+  for (const [row, when] of RESTORES) {
+    tempCase('HT-V3-R5-CAS-DT-02', row, 'durable.swap old → next: the folder fsync after the link fails (EIO) and another writer installs its pointer ' + row + ': the restore never overwrites it (chat.json keeps theirs) and the swap rejects with HistoryError history-pointer-unknown (the coordinator stops)', async (root) => {
+      const inj = { linked: false, failed: false, installed: false }
+      const install = (target) => { inj.installed = true; fs.writeFileSync(target + V3.foreignSuffix, line(THEIRS)); fs.renameSync(target + V3.foreignSuffix, target) }
+      const w = await swapWorld(root, (op, target, args, world) => {
+        if (!inj.failed && isOnto(op, args, world.file) && isTempOf(world.file, String(args[0]))) inj.linked = true
+        if (inj.linked && !inj.failed && op === SPY.sync && target === world.root) {
+          inj.failed = true
+          if (when === 'sync') install(world.file)
+          return fsError(V3.eio)
+        }
+        if (inj.failed && !inj.installed && when === 'restore' && isOnto(op, args, world.file)) install(world.file)
+        return undefined
+      })
+      await fsp.writeFile(w.file, line(OLD))
+      const outcome = w.durable.swap(w.file, NEXT, OLD)
+      await outcome.catch(() => {})
+      assert.ok(inj.installed, 'harness: the competitor was not installed')
+      assert.deepEqual(await parsed(w.file), plain(THEIRS), "the restore overwrote the other writer's pointer")
+      await rejectsHistory(outcome, V3.code.pointerUnknown)
+    })
+  }
+
+  /** [row, chat.json before (undefined: none; a string: raw bytes), foreign (the raw text readRecord ignored), the record replaces it]. */
+  const RECORDS = [
+    ['no file', undefined, undefined, true],
+    ['a valid pointer', line(THEIRS), undefined, false],
+    ['a valid pointer, foreign given', line(THEIRS), line(THEIRS), false],
+    ['not JSON, exactly the ignored bytes', R.notJson, R.notJson, true],
+    ['names no session, exactly the ignored bytes', R.noSession, R.noSession, true],
+    ['not JSON, changed since it was ignored', R.notJson + R.changed, R.notJson, false],
+    ['not JSON, no foreign text given', R.notJson, undefined, false],
+  ]
+  for (const [row, before, foreign, replaces] of RECORDS) {
+    tempCase('HT-V3-R5-CAS-DT-03', row, "journal.recordPointer (the first record, create-if-absent) with " + row + ': ' + (replaces ? 'chat.json becomes the record' : 'chat.json keeps its bytes'), async (root) => {
+      const file = path.join(root, T9.dirs.pointer)
+      if (before !== undefined) await fsp.writeFile(file, before)
+      const store = (await moduleOf('journal')).createJournalStore({ directory: root, pointerFile: file })
+      const outcome = await (foreign === undefined ? store.recordPointer(OLD) : store.recordPointer(OLD, foreign)).then(() => undefined, (error) => error)
+      if (replaces) {
+        assert.equal(outcome, undefined, 'the record was refused: ' + outcome?.message)
+        return assert.deepEqual(await parsed(file), plain(OLD))
+      }
+      assert.equal(await contentOf(file), before, 'the record replaced ' + row)
     })
   }
 }
