@@ -1,8 +1,8 @@
 import { Buffer } from 'node:buffer'
 import { abortRace } from './abort.js'
-import { MODE, SETTINGS, TIME, boundedInteger, hasBinding, normalizeConfig, plainText, sameRoute } from './config-values.js'
+import { SETTINGS, TIME, boundedInteger, plainText, sameRoute } from './config-values.js'
 import { prepareModelRoute } from './model.js'
-import { EXTRA_FIELDS, recordWith, settingsFields, validSettingsFields } from './settings-fields.js'
+import { SETTING_KEYS, modelTimeoutSeconds, recordWith, settingsFields, validSettingsFields } from './settings-fields.js'
 import { settingsStatus } from './settings-status.js'
 import { ownerView } from './store.js'
 
@@ -18,31 +18,27 @@ const FETCH = Object.freeze({
 const CODE = Object.freeze({
   invalid: 'invalid-settings', forbidden: 'origin-denied', conflict: 'revision-conflict',
   unavailable: 'settings-unavailable', route: 'route-unavailable',
-  excerpt: 'excerpt-consent-required', wake: 'wake-consent-required',
 })
 const CATALOG = Object.freeze({
-  llm: 'llm', text: 'text', disclosure: 'external', ready: 'ready', partial: 'partial', empty: 'empty', error: 'error',
+  llm: 'llm', text: 'text', ready: 'ready', partial: 'partial', empty: 'empty', error: 'error',
   listConcurrency: 8,
 })
 // The page's periodic refresh asks for this view: status and the saved route's health, not the whole catalog.
 const VIEW = Object.freeze({ param: 'view', status: 'status' })
 const INITIAL_REVISION = 0
-const ROUTE_KEYS = Object.freeze(['provider', 'model'])
-const SAVE_KEYS = Object.freeze(['revision', 'mode', 'route', 'excerptConsent', 'wakeConsent', 'pollIntervalSeconds', 'digestTime', 'timeZone'])
-const FORM_KEYS = [...SAVE_KEYS, ...EXTRA_FIELDS]
 const json = (status, value) => new Response(JSON.stringify(value), { status, headers: FETCH.headers })
 const refusal = (status, code) => json(status, { ok: false, code })
 
-/** One authoritative saved snapshot. Config may supply defaults but never a route or consent. */
+/** One authoritative saved snapshot. Config may supply defaults but never a route or the switch: nothing saved is Off. */
 export function readOwnerSettings(config, state) {
   const saved = state?.ownerSettings
   const base = saved ?? {
-    revision: INITIAL_REVISION, mode: config?.mode === MODE.off ? MODE.off : MODE.shadow,
-    route: null, excerptConsent: false, wakeConsent: false,
+    revision: INITIAL_REVISION, enabled: false, route: null,
     pollIntervalSeconds: config?.pollIntervalSeconds ?? SETTINGS.pollIntervalSeconds,
     digestTime: config?.digestTime ?? SETTINGS.digestTime, timeZone: config?.timeZone ?? null,
   }
-  return { ...Object.fromEntries(SAVE_KEYS.map(key => [key, base[key]])), ...settingsFields(saved, config) }
+  return { ...Object.fromEntries(SETTING_KEYS.map(key => [key, base[key]])), modelTimeoutSeconds: modelTimeoutSeconds(saved, config),
+    ...settingsFields(saved, config) }
 }
 
 function sameOrigin(connection, request) {
@@ -75,22 +71,11 @@ async function readJson(request) {
   finally { reader.releaseLock() }
 }
 
-async function parseSave(request, config, current) {
+// Only an invalid-settings refusal is exposed, never submitted text or validation details.
+async function parseSave(request) {
   const save = await readJson(request)
-  const hasFields = recordWith(save, FORM_KEYS)
-  if (!hasFields && !recordWith(save, SAVE_KEYS)) return
-  try {
-    const { revision, mode, route, excerptConsent, wakeConsent, pollIntervalSeconds, digestTime, timeZone } = save
-    if (!boundedInteger(revision, INITIAL_REVISION, Number.MAX_SAFE_INTEGER - 1) ||
-        typeof excerptConsent !== 'boolean' || typeof wakeConsent !== 'boolean' ||
-        (route === null ? excerptConsent : !recordWith(route, ROUTE_KEYS) || !ROUTE_KEYS.every(key => plainText(route[key]))) ||
-        !Object.values(MODE).includes(mode) ||
-        (timeZone === null ? mode === MODE.live || hasBinding(config) && mode === MODE.shadow : !plainText(timeZone))) return
-    normalizeConfig({ mode: timeZone === null ? MODE.off : mode, pollIntervalSeconds, digestTime, timeZone: timeZone ?? undefined })
-    const result = { ...settingsFields(current, config), ...save }
-    if (!validSettingsFields(result)) return
-    return result
-  } catch { /* Only expose an invalid-settings refusal, not submitted text or validation details. */ }
+  if (recordWith(save, SETTING_KEYS) && boundedInteger(save.revision, INITIAL_REVISION, Number.MAX_SAFE_INTEGER - 1) &&
+      validSettingsFields(save)) return save
 }
 
 function linkedDeadline(signal) {
@@ -129,7 +114,7 @@ async function readCatalog(llm, modelsFor, signal) {
         try { listed = await modelsFor(id) } catch { continue }
         const seen = new Set()
         const models = listed.filter(model => !seen.has(model.id) && seen.add(model.id)).map(model => ({
-          id: model.id, name: plainText(model.name) ? model.name : model.id, disclosure: CATALOG.disclosure,
+          id: model.id, name: plainText(model.name) ? model.name : model.id,
         }))
         if (models.length) groups[index] = { id, name: plainText(name) ? name : id, models }
         completed++
@@ -151,7 +136,7 @@ async function routeIsAvailable(llm, route, signal, listing = listedModels(llm, 
 }
 
 /** Mount only on the hosted child. DSH's exact Fetch registry rejects non-owner peers before invoking this handler. */
-export function mountSettings(ctx, { config, store, onChange, effectiveMode, resumeWake, allowLive = true, now = Date.now } = {}) {
+export function mountSettings(ctx, { config, store, onChange, resumeWake, now = Date.now } = {}) {
   // Fetch is optional for headless child profiles; Cordis access must be explicit.
   const connection = ctx.get?.('connection') ?? Object.getOwnPropertyDescriptor(ctx, 'connection')?.value
   if (typeof connection?.fetch?.register !== 'function' || typeof connection.requestRejection !== 'function') return
@@ -173,35 +158,23 @@ export function mountSettings(ctx, { config, store, onChange, effectiveMode, res
       statusOnly ? undefined : readCatalog(service, modelsFor, signal),
       settings.route ? routeIsAvailable(service, settings.route, signal, modelsFor(settings.route.provider)) : false,
     ])
-    const mode = effectiveMode?.(settings) ?? (!store || !hasBinding(config) ? MODE.off : settings.mode)
-    return json(FETCH.ok, { ok: true, settings, effectiveMode: mode, routeAvailable, catalog, allowLive,
-      status: settingsStatus(config, settings, state, now()) })
+    return json(FETCH.ok, { ok: true, settings, routeAvailable, catalog, status: settingsStatus(config, settings, state, now()) })
   }
 
   async function post(request, signal) {
     if (!store) return refusal(FETCH.unavailable, CODE.unavailable)
     const current = snapshot()
-    const save = await parseSave(request, config, current)
+    const save = await parseSave(request)
     if (!save) return refusal(FETCH.invalid, CODE.invalid)
     if (current.revision !== save.revision) return refusal(FETCH.conflict, CODE.conflict)
-    const changedRoute = !sameRoute(save.route, current.route)
-    const enablingLive = save.mode === MODE.live && current.mode !== MODE.live
-    const restoringWake = save.mode === MODE.live && save.wakeConsent && !current.wakeConsent
-    if (enablingLive && !save.wakeConsent) return refusal(FETCH.invalid, CODE.wake)
-    if (enablingLive && !allowLive) return refusal(FETCH.conflict, CODE.unavailable)
-    if ((save.route && changedRoute || enablingLive || restoringWake) && !save.excerptConsent) return refusal(FETCH.invalid, CODE.excerpt)
-    // A stale/missing route never blocks privacy revocation. Only a new grant or activation must probe.
-    if ((save.excerptConsent && (changedRoute || !current.excerptConsent || enablingLive || restoringWake)) &&
+    // A stale route never blocks switching off; only a new model or switching on must reach a pickable route.
+    if (save.route && (!sameRoute(save.route, current.route) || save.enabled && !current.enabled) &&
         !await routeIsAvailable(llm(), save.route, signal)) return refusal(FETCH.conflict, CODE.route)
     const settings = await store.change(draft => {
       signal.throwIfAborted()
       if (readOwnerSettings(config, draft).revision !== save.revision) return undefined
-      // Both clocks are reset even when the watcher is paused or running the other mode.
-      if (save.digestEnabled !== current.digestEnabled) {
-        draft.digestSchedule = null
-        if (draft.livePlan) draft.livePlan.digestSchedule = null
-      }
-      // Route and checkbox share one revision, so no dispatch can combine a new route with old consent.
+      if (save.digestEnabled !== current.digestEnabled) draft.digestSchedule = null
+      // Route and switch share one revision, so a running call is cancelled by the same commit.
       draft.ownerSettings = { ...save, revision: save.revision + 1 }
       return draft.ownerSettings
     })

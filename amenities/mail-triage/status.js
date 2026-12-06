@@ -16,8 +16,8 @@ try {
     for (const { state: kind } of state.rows) counts[kind] = (counts[kind] ?? 0) + 1
     const heldTimes = state.rows.filter(row => row.state === 'held').map(row => row.heldAt)
     console.log(JSON.stringify({ counts, health: state.health, oldestHeldAt: heldTimes.length ? Math.min(...heldTimes) : null,
-      digest: state.livePlan?.lastDigest ?? state.lastDigest, retainedBatches: state.batches.length, evictedBatches: state.evictedBatches ?? 0,
-      recent: state.batches.slice(-LIMITS.batch).map(batch => ({ id: batch.id, kind: batch.kind, delivery: batch.delivery ?? 'shadow', at: batch.at, ids: batch.entries.map(entry => entry.email_id) })) }, null, 2))
+      digest: state.lastDigest, retainedBatches: state.batches.length, evictedBatches: state.evictedBatches ?? 0,
+      recent: state.batches.slice(-LIMITS.batch).map(batch => ({ id: batch.id, kind: batch.kind, delivery: batch.delivery, at: batch.at, ids: batch.entries.map(entry => entry.email_id) })) }, null, 2))
   }
 } catch (error) {
   console.error(error.message === 'usage' ? 'Usage: node status.js ABSOLUTE_STATE_DIR IMAP_HOST IMAP_PORT LOGIN INBOX [EMAIL_ID]' : 'Mail triage state is unavailable or corrupt.')
