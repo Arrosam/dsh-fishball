@@ -16,7 +16,6 @@ window.__ModuleLoader__.load({
         state === BOARD.done ? h(Glyph, { glyph: BOARD.tickGlyph, size: BOARD.glyphPx.step }) : null, vocabText(t, BOARD.vocab.step, state, statusText(t, state)))
       /** A step that ends in the owner's review: the loop mark of the approved mock. */
       const LoopMark = ({ t }) => h('span', { className: S.loop, role: 'img', title: t('ownerReview'), 'aria-label': t('ownerReview') }, h(Glyph, { glyph: BOARD.loopGlyph, size: BOARD.glyphPx.loop }))
-      const JudgeGlyph = ({ size }) => h(Glyph, { glyph: BOARD.judgeGlyph, size })
       /** A procedure's head line: `before`, the flow glyph and its name, `after` (a card's way to its flow). */
       const ProcHead = ({ procedure, before, after }) => h('div', { className: S.procHead },
         before, h(Glyph, { glyph: BOARD.flowGlyph, size: BOARD.smallIcon }), h('span', { className: S.grow }, procedure.name), after)
@@ -62,7 +61,7 @@ window.__ModuleLoader__.load({
         return h('div', { className: S.stepNode, [HOOK.step]: step.id, [HOOK.stepState]: step.status },
           h('div', { className: S.stepTop }, h('strong', null, step.name), step.review ? h(LoopMark, { t }) : null,
             step.autoJudge ? disclosure({ open: shown, label: t('autoJudge'), title: t('autoJudge'), className: S.judgeMark, onClick: () => setShown(!shown), [HOOK.judge]: step.id },
-              h(JudgeGlyph, { size: BOARD.glyphPx.judge })) : null),
+              h(Glyph, { glyph: BOARD.judgeGlyph, size: BOARD.glyphPx.judge })) : null),
           h(StepBadge, { t, state: step.status }),
           step.autoJudge && shown ? h('p', { className: S.judgeText, [HOOK.judgeText]: true }, step.autoJudge) : null,
           h(SessionList, { t, sessions: sessionsOfStep(task, step), title: step.name }))
@@ -120,9 +119,9 @@ window.__ModuleLoader__.load({
           value, 'aria-label': label, placeholder: label, disabled: busy, onChange: (event) => onChange(event.target.value),
         })
         const setStep = (stage, index, key, value) => change((next) => { next.stages[stage].steps[index][key] = value })
-        /** A step's text field in its disclosure (Instruction, Auto-judge instructions); `max` adds the scale mark and the "n / max" count. */
+        // Instruction and Auto-judge instructions; `max` adds the scale mark and the "n / max" count.
         const textField = (step, stage, index, key, max) => h('details', { open: step.shown[key] || undefined },
-          h('summary', null, max ? h('span', { className: S.judge }, h(JudgeGlyph, { size: BOARD.glyphPx.judgeSummary })) : null, t(key)),
+          h('summary', null, max ? h('span', { className: S.judge }, h(Glyph, { glyph: BOARD.judgeGlyph, size: BOARD.glyphPx.judgeSummary })) : null, t(key)),
           h('textarea', input(stepField(stage, index, key), step[key], t(key), (value) => setStep(stage, index, key, value), S.area)),
           max ? h('span', { className: S.charCount, [HOOK.charCount]: true, 'aria-hidden': true }, codePoints(step[key]) + limits.countSeparator + max) : null)
         const stepOf = (step, stage, index) => h('div', { key: step.key, className: classes(S.stepNode, S.enter) },
