@@ -237,6 +237,8 @@ export function createManagerSession(ctx, options) {
   const historyFiles = createJournalStore({ directory, pointerFile: recordPath })
   // The HistoryError of a damaged record (readRecord); while set, no Session is created.
   let recordRefusal
+  // The text of a record readRecord ignored (not a pointer), the only file the first record may replace.
+  let foreign
   const listeners = new Set()
   // Distinct unroutable settings already logged, so a setting is reported once, not per activation.
   const reported = new Set()
@@ -381,7 +383,7 @@ export function createManagerSession(ctx, options) {
    * the two must not make the next start create a second Session.
    */
   async function record(id) {
-    adopt(await historyFiles.recordPointer({ sessionId: id }))
+    adopt(await historyFiles.recordPointer({ sessionId: id }, foreign))
   }
 
   function adopt(next) {
@@ -401,7 +403,8 @@ export function createManagerSession(ctx, options) {
     } catch (error) {
       const history = error instanceof HistoryError
       const warning = history ? RECORD_WARNING[error.reason] : undefined
-      if (warning !== undefined) logger?.warn(warning)
+      // An ignored file is replaced by the first record only while it still holds these bytes (create-if-absent else).
+      if (warning !== undefined) { logger?.warn(warning); foreign = await historyFiles.readPointerText().catch(() => undefined) }
       else if (history) { recordRefusal = error; logger?.warn(MANAGER_SESSION.log.recordRefused, error.code) }
       else logger?.warn(MANAGER_SESSION.log.recordUnreadable, String(error?.code ?? error))
       return
