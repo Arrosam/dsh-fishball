@@ -19,7 +19,7 @@ code, and the view keeps one case per control and flow.
 | watches and hooks | poll-watch, poll-watch-examples, acceptance-watching, acceptance-block-hooks | TBPICK-WATCH-ST, TBPICK-BLOCK-*, TBPICK-FEEDBACK-ST | poll definitions and polling; the shipped examples; structured-child watches; resolved blocks wake in place |
 | Projects | projects, project-delete | TBP-*, TBP-DEL-* | create, rename, move, names, removed keys; deletion preview, stale confirm, commit as Drop, owner route |
 | procedures | procedure-library, procedure-flow, procedure-history | TBPR-*, TBPF-* | library bounds and scopes (autoJudge too); step flow, gates, step reviews; redo notes, run counts, the rewind fix; PROCEDURE_STARTED after any binding |
-| step judge | step-judge, view/procedure-judge-cases | TBJ-* | the Auto-update model judges a returning step with autoJudge (below); the note-append auto-update (TBU-*) is gone |
+| step judge | step-judge, step-judge-rr2, view/procedure-judge-cases | TBJ-* | the Auto-update model judges a returning step with autoJudge (below); the note-append auto-update (TBU-*) is gone |
 | upgrade | fresh-install | TBV3-UP-* | first start keeps only Default and deletes old domains; an undeletable file keeps the board unavailable |
 | view | view (view/*-cases.mjs), acceptance-board-scroll, acceptance-review-actions | TBV-*, TBQ-*, TBQT-*, TBA-V-*, TBRI-*, TBPV-*, TBD-*, TBH-*, TBM-*, TBBAR-* | corner and settings; cards and quotes with the tip; owner controls by status; Projects, directory and Back; Home cockpit with capped zones; motion; the Project status bar; the scroll kept across closes; the waiting-row slot |
 
@@ -185,3 +185,13 @@ interceptor alone (`observe: false`); a scripted redoStepId `{target: name}` bec
 | TBJ-ST-03 | step-judge | R6 | a return re-offered to the interceptor alone holds the step at most 30 s and the held stop then wakes by itself; a recorded return re-offered holds nothing |
 | TBJ-ST-04 | step-judge | P2a | a due parallel sibling wakes while one step is judged; a first round ending late does not release the second round's hold |
 | TBPS-R-12 | fresh-install | P2c | a stored board without autoJudge / run reads '' and run 1 on opened steps; a rewound step that ran reopens with run 2 |
+
+### Review round 2 of the step judge (2026-12-07; failing-first rows from the reviewer's probes RR2-A…E, H)
+
+| id | file | finding | case |
+|---|---|---|---|
+| TBJ-RR2-01 | step-judge-rr2 | P1 | a redo to an approved owner-review step, or rewinding past one, → handoff {redo, real target}; the approval stands |
+| TBJ-RR2-02 | step-judge-rr2 | P2-2 | two parallel steps judged done at once → both done; a done while Fishball staffs the sibling → applied; a redo refused because a sibling entered review meanwhile → tried again, handed off; no skip line |
+| TBJ-RR2-03 | step-judge-rr2 | P2-3 | while the judge's post-call current-turn check is held, the owner's Drop answers at once; the late done → stale |
+| TBJ-RR2-04 | step-judge-rr2 | P3-4 | a handoff, then a skipped (truncated) round → the old handoff is gone |
+| TBJ-RR2-05 | step-judge-rr2 | P3-5 | a done in flight while Fishball redoes and re-staffs, or the model is turned off → no step-judge line, only skip stale / off |
