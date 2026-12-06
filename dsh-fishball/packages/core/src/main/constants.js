@@ -9,7 +9,6 @@ import { QUICK_ACCESS_FIELD, SETTINGS } from '../settings/constants.js'
 import { MANAGER_PTC } from '../manager/ptc.js'
 import { PENDING_REQUESTS } from '../manager/pending-requests.js'
 import { HIGH_RISK } from '../asks/high-risk.js'
-import { EXPOSURE } from '../exposure/constants.js'
 
 export const MAIN = Object.freeze({
   /** The row id and Cordis plugin name: also its settings namespace (SETTINGS.namespace, FISHBALL_MODEL). */
@@ -42,8 +41,6 @@ export const MAIN = Object.freeze({
     id: Object.freeze(['identity', 'id']),
     name: Object.freeze(['identity', 'name']),
     quickAccessUrl: Object.freeze([QUICK_ACCESS_FIELD]),
-    /** The Exposed URL (src/exposure/), offered to the parent only. */
-    exposureUrl: Object.freeze([EXPOSURE.setting.group, EXPOSURE.setting.url]),
     model: FISHBALL_MODEL.path,
     ptc: Object.freeze([MANAGER_PTC.setting]),
     /** LOGO-BUTTON: the sidebar logo's theme (`SEAM_BRAND.setting`, a top-level scalar field). */

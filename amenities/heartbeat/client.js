@@ -146,4 +146,4 @@ window.__ModuleLoader__.load({
     return { name: HEARTBEAT.id, apply }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): eb52e97c763bc5a8 */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 58a003339be4a1a2 */

@@ -1,6 +1,6 @@
 /**
- * The Exposed URL Test (`POST api/fishball/exposure/test`): one probe from core's Node process to
- * the URL, as an anonymous visitor. Each request is bounded (`EXPOSURE.probe.timeoutMs`), carries no
+ * The Quick access URL Test (`POST api/fishball/exposure/test`): one probe from core's Node process to
+ * the URL (without its query and fragment, routes.js), as an anonymous visitor. Each request is bounded (`EXPOSURE.probe.timeoutMs`), carries no
  * cookie or credential, and follows no redirect: a redirect is what the first request of an anonymous
  * visitor gets, and following it could leave the URL's origin. The URL itself is never logged.
  *
@@ -12,7 +12,7 @@
  *   `clientModules.graph()` advertises). DSH serves it to anyone (scripts load before sign-in) and
  *   refuses any other revision with 404; the revision is derived from the installed file's
  *   metadata, so another DSH, another Fishball or the main DSH answers 404. It is read relative to
- *   the Exposed URL, as the browser's page reads it. No route is added and nothing secret is
+ *   the URL, as the browser's page reads it. No route is added and nothing secret is
  *   compared. Without DSH's client-module registry (no web page at all) this check is skipped;
  * - `blocks-framing`: the page's answer forbids framing by other origins (CSP `frame-ancestors`
  *   allowing only `'none'` / `'self'`, else X-Frame-Options DENY / SAMEORIGIN). It is the anonymous
@@ -52,7 +52,7 @@ function blocksFraming(headers) {
 }
 
 /**
- * @param {string} url a URL `checkExposedUrl` accepted (normalised, trailing `/`)
+ * @param {string} url an http(s) URL without credentials, query or fragment (routes.js)
  * @param {{clientModules?: object, fetch?: typeof fetch}} deps DSH's client-module registry, read now
  * @returns {Promise<string>} one of `EXPOSURE.result`
  */

@@ -84,8 +84,7 @@ function instanceOf(ctx) {
  * @param {object} deps.identityRecords the identity records KvTable
  * @param {object} deps.events the interception service (events/index.js): `intake`, `retire`, `sweepSoon`
  * @param {Promise<void>} deps.recovered settles once the ledger's recovery ran
- * @param {object} deps.settings `{clientId, clientMetadataUrl, name, quickAccessUrl?, pageUrl?}` live reads of
- *   core's settings (`pageUrl`: the Exposed URL in force, or `null`)
+ * @param {object} deps.settings `{clientId, clientMetadataUrl, name, quickAccessUrl?}` live reads of core's settings
  * @param {object} deps.bridgeOptions the façade options every target shares
  * @param {{watching(): boolean, onWatch(fn: (watching: boolean) => void): () => void}} [deps.watch] whether a
  *   Fishball page watches (core's page stream): each target's running sessions poll only then
@@ -161,13 +160,12 @@ export function createTargets(ctx, { tables, identityRecords, events, recovered,
   }
 
   /**
-   * The volatile offers of one target (offer.js): the quick access URL to every target, the page URL
-   * (`exposure.url`) to the parent only (IMPLEMENTATION.md "Fishball side"). An offer whose setting
-   * reader is not given is not made.
+   * The volatile offers of one target (offer.js): the quick access URL to every target, the parent
+   * included, whose sidebar Fishball entry frames it (docs/design/single-sidebar-url). An offer whose
+   * setting reader is not given is not made.
    */
-  const offersOf = (record) => Object.freeze({
+  const offersOf = () => Object.freeze({
     ...(settings.quickAccessUrl && { quickAccess: { tool: MCP.tools.setAccessUrl, value: () => settings.quickAccessUrl()?.trim() || null } }),
-    ...(record.kind === KIND.parent && settings.pageUrl && { pageUrl: { tool: MCP.tools.setPageUrl, value: settings.pageUrl } }),
   })
 
   function startRuntime(record) {
@@ -178,7 +176,7 @@ export function createTargets(ctx, { tables, identityRecords, events, recovered,
       names: () => namesOf(records.get(record.id) ?? record),
       url: () => urlOf(record),
       isClosing: () => closed,
-      clientId: settings.clientId, clientMetadataUrl: settings.clientMetadataUrl, name: settings.name, offers: offersOf(record),
+      clientId: settings.clientId, clientMetadataUrl: settings.clientMetadataUrl, name: settings.name, offers: offersOf(),
       onServerName: (serverName) => named(record.id, serverName),
     })
     runtimes.set(record.id, runtime)
@@ -463,17 +461,16 @@ export function createTargets(ctx, { tables, identityRecords, events, recovered,
 
   /**
    * Core's settings changed (main/index.js): `link` (the client metadata URL or `identity.id`)
-   * reconnects every link, `name` asks every pairing to send it, `quickAccess` / `pageUrl` offer
-   * the new value to every target that has that offer; the instance's setting is followed
+   * reconnects every link, `name` asks every pairing to send it, `quickAccess` offers
+   * the new value to every target; the instance's setting is followed
    * by `syncParent` (a new parent epoch, or the parent's appearance or removal).
    */
-  function settingsChanged({ link, name, quickAccess, pageUrl }) {
+  function settingsChanged({ link, name, quickAccess }) {
     void syncParent()
     for (const runtime of runtimes.values()) {
       if (link) runtime.reconnect()
       if (name) void runtime.pairing.nameChanged()
       if (quickAccess) runtime.offers.quickAccess?.announce()
-      if (pageUrl) runtime.offers.pageUrl?.announce()
     }
     refresh()
   }
@@ -494,17 +491,6 @@ export function createTargets(ctx, { tables, identityRecords, events, recovered,
     callTool,
     isCurrentWorkTurn,
     ack: (receipts, source) => callTool(source, MCP.tools.inboxAck, { receipts }),
-    /**
-     * The page URL's delivery to the parent (exposure/routes.js): `{state, name}`, `state` the
-     * parent's `pageUrl` offer state (`OFFER.state`) and `name` its resolved name or `null`; `undefined`
-     * while no parent runs (standalone, or not yet started).
-     */
-    parentPageUrl() {
-      const offer = runtimes.get(TARGETS.parentId)?.offers.pageUrl
-      const record = records.get(TARGETS.parentId)
-      // A runtime and its record come and go together; the guard keeps a removal in between from throwing.
-      return offer === undefined || record === undefined ? undefined : Object.freeze({ state: offer.state(), name: namesOf(record).name })
-    },
     /** Resolves once the parent follows the instance's current setting (a start or change in flight). */
     settled: () => parentSync,
     async close() {

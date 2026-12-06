@@ -1,33 +1,15 @@
 /**
- * Values of the Exposed URL feature (settings redesign, IMPLEMENTATION.md "Fishball side"): the hosted
- * Fishball's public page address, delivered to the parent DSH (`set_page_url`). Core owns the setting; the
- * instance reads it by these names. The port Fishball listens on is the instance's setting, not core's.
+ * Values of the Quick access URL Test (single sidebar URL): an anonymous probe of the address the main
+ * DSH's Fishball entry frames (core's `quickAccessUrl`, which the instance also reads for its trusted host).
  */
-import { OFFER } from '../targets/constants.js'
-
 export const EXPOSURE = Object.freeze({
-  /** Core's setting `exposure.url` ('' or absent = the local default). */
-  setting: Object.freeze({ group: 'exposure', url: 'url' }),
-  /**
-   * The URL rule (url.js): https, or http only on a loopback host; no user or password, no query or
-   * fragment (`forbidden`, checked on the parsed href, where a literal `?` or `#` can only start
-   * one); normalised with a trailing `/`. Hosts are spelled as WHATWG `URL.hostname` gives them.
-   */
-  url: Object.freeze({
-    secure: 'https:',
-    plain: 'http:',
-    loopbackHosts: Object.freeze(['localhost', '127.0.0.1', '[::1]']),
-    forbidden: Object.freeze(['?', '#']),
-    trailing: '/',
-  }),
+  /** The Quick access rule the Test applies (routes.js): http(s), no user or password (URL protocols). */
+  url: Object.freeze({ schemes: Object.freeze(['https:', 'http:']) }),
   refusal: Object.freeze({ invalidUrl: 'invalid-url' }),
-  /** The delivery to the parent: its offer's state (targets/offer.js), or `none` (no URL or no parent). */
-  delivery: Object.freeze({ ...OFFER.state, none: 'none' }),
   /** The Test's answers (probe.js). */
   result: Object.freeze({ reachable: 'reachable', unreachable: 'unreachable', notFishball: 'not-fishball', blocksFraming: 'blocks-framing' }),
-  /** Core's owner-only routes (routes.js); the browser half restates the paths. */
-  route: Object.freeze({ read: '/api/fishball/exposure', test: '/api/fishball/exposure/test', field: 'url' }),
-  snapshotVersion: 1,
+  /** Core's owner-only route (routes.js); the browser half restates the path. */
+  route: Object.freeze({ test: '/api/fishball/exposure/test', field: 'url' }),
   /** The Test's status for a refused URL (the other statuses are http/routes.js `HTTP`'s). */
   http: Object.freeze({ badRequest: 400 }),
   probe: Object.freeze({

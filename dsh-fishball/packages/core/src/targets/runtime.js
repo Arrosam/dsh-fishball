@@ -37,7 +37,7 @@ const ORIGIN = TARGETS.toolName.origin
  * @param {object} options.bridgeOptions the façade's shared options (logger, attachments, imagesSupported, guard)
  * @param {(serverName: string) => void} options.onServerName the link discovered a (new) server name
  * @param {Object<string, {tool: string, value: () => string | null}>} [options.offers] this epoch's volatile
- *   offers by kind (offer.js), e.g. `quickAccess` to every target and `pageUrl` to the parent only
+ *   offers by kind (offer.js): `quickAccess` to every target
  * @param {object} [options.watch] whether a Fishball page watches (targets/index.js `deps.watch`)
  */
 export function createTargetRuntime(ctx, options) {

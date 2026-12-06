@@ -32,7 +32,7 @@ window.__ModuleLoader__.load({
      * - `tokenRef`: a target's token entry (MULTI-0 `TARGETS.credentials`, `HOSTED_IMPORT.credentialRef`);
      * - `targets`: `fishball-shared/ui-seam` `SEAM_TARGETS`; `connectState` / `configuration`: K3a `CONNECT`;
      * - `wake`: `contracts/constants.js` `WAKE`; `highRisk`: src/asks/high-risk.js; `brand`: `SEAM_BRAND`;
-     * - `exposure`: src/main/config.js `exposure` and its routes (IMPLEMENTATION.md, Fishball side);
+     * - `exposure`: the Quick access URL Test route (src/exposure/routes.js);
      * - `hosted`: the instance's child-side row namespace and its launch routes (IMPLEMENTATION.md, Instance).
      */
     const SHARED = Object.freeze({
@@ -58,7 +58,6 @@ window.__ModuleLoader__.load({
         identityName: Object.freeze(['identity', 'name']),
         identityId: Object.freeze(['identity', 'id']),
         quickAccessUrl: Object.freeze(['quickAccessUrl']),
-        exposedUrl: Object.freeze(['exposure', 'url']),
         highRisk: Object.freeze(['approvals', 'highRiskNeedsUser']),
         brand: Object.freeze(['brandStyle']),
         wake: Object.freeze(['wake']),
@@ -78,10 +77,7 @@ window.__ModuleLoader__.load({
         }),
       }),
       brand: Object.freeze({ default: 'fishball', style: Object.freeze({ fishball: 'fishball', deepseek: 'deepseek' }) }),
-      exposure: Object.freeze({
-        read: 'api/fishball/exposure', test: 'api/fishball/exposure/test', version: 1,
-        delivery: Object.freeze({ sent: 'sent', waiting: 'waiting', refused: 'refused', none: 'none' }),
-      }),
+      exposure: Object.freeze({ test: 'api/fishball/exposure/test' }),
       hosted: Object.freeze({
         namespace: 'dsh-instance-child', launch: 'api/dsh-instance-child/launch', restart: 'api/dsh-instance-child/restart',
         // The launch answer's field naming the --trusted-host this start passed, and the restart refusals with shipped words.
@@ -146,8 +142,7 @@ window.__ModuleLoader__.load({
       /** The design's add-target placeholder (mockup.js addTargetPanel). */
       addPlaceholder: 'https://host/api/agent/mcp',
       tokenPlaceholder: '•••',
-      trailingSlash: '/',
-      /** The loopback names the child already admits (the Exposed URL rule's http names). */
+      /** The loopback names the child already admits (no --trusted-host needed). */
       loopback: Object.freeze(['localhost', '127.0.0.1', '[::1]']),
       remotePlugins: 'remote.pluginManager',
       navigation: 'pluginNavigation',
@@ -220,8 +215,6 @@ window.__ModuleLoader__.load({
     const text = (value) => (typeof value === 'string' ? value : value === undefined || value === null ? '' : String(value))
     /** One form op for a path: '' or undefined clears it (absent = the default). */
     const op = (path, value) => (value === '' || value === undefined ? { op: PAGE.mutate.unset, path: [...path] } : { op: PAGE.mutate.set, path: [...path], value })
-    /** The Exposed URL as saved: a trailing slash added (README §6). */
-    const withSlash = (url) => (url === '' || url.endsWith(PAGE.trailingSlash) ? url : url + PAGE.trailingSlash)
 
     /** A target's token entry reference: the parent's import, or the target epoch's own. */
     const tokenRefOf = (target) => (target.targetId === SHARED.tokenRef.parentId ? SHARED.tokenRef.parent
@@ -302,7 +295,6 @@ window.__ModuleLoader__.load({
       return [snapshot, read, invalidate]
     }
     const isTargets = (answer) => answer?.version === SHARED.targets.snapshotVersion && Array.isArray(answer.targets)
-    const isExposure = (answer) => answer?.version === SHARED.exposure.version && isObject(answer.delivery)
     const isLaunch = isObject
 
     /**
@@ -609,55 +601,40 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * The Exposed URL (hosted child only), staged: the delivery tag and the Test result sit under it. Nothing about
-     * the port Fishball listens on: Fishball is a complete DSH that the instance manages, and the port is the
-     * instance's own setting (dsh-instance `childPort`; the owner, 2026-12-06).
+     * Sidebar links: the Quick access URL, staged, with its Test (single sidebar URL; every profile). The main DSH's
+     * Fishball entry frames this URL, which may carry the owner's `?token=`; the Test route never probes the query.
      */
-    function ExposureCard({ card, exposure, refreshExposure }) {
+    function LinksCard({ card }) {
       const { kit } = card
-      const savedUrl = text(at(card.value, SHARED.path.exposedUrl))
       const [test, setTest] = React.useState(null)
       const staged = kit.useStaged({
-        id: 'fb.card.exposure',
-        values: { url: savedUrl },
-        rules: { url: kit.rules.exposedUrl },
-        save: async (draft) => {
-          const ok = await card.write([op(SHARED.path.exposedUrl, withSlash(draft.url))])
-          if (ok) await refreshExposure()
-          return ok || { url: card.t('saveFailed') }
-        },
+        id: 'fb.card.links',
+        values: { url: text(at(card.value, SHARED.path.quickAccessUrl)) },
+        rules: { url: kit.rules.webUrl },
+        save: async (draft) => (await card.write([op(SHARED.path.quickAccessUrl, draft.url)])) || { url: card.t('saveFailed') },
       })
       const runTest = async () => {
         const url = staged.draft.url.trim()
-        const failure = kit.rules.exposedUrl(url)
         staged.blur('url')
-        if (failure || url === '') return
+        if (kit.rules.webUrl(url) || url === '') return
         setTest(kit.state.busy)
-        const answer = await request(SHARED.exposure.test, { url: withSlash(url) })
+        const answer = await request(SHARED.exposure.test, { url })
         setTest(answer?.ok === true && typeof answer.result === 'string' ? answer.result : 'unreachable')
       }
       React.useEffect(() => setTest(null), [staged.draft.url])
-      const delivery = exposure?.delivery
-      const deliveryTag = savedUrl === '' ? h(kit.KitTag, { tone: 'plain' }, kit.copy.word('localDefault'))
-        : delivery?.state === SHARED.exposure.delivery.sent ? h(kit.KitTag, { tone: 'ok' }, kit.copy.word('sentTo', { n: delivery.target ?? '' }))
-          : delivery?.state === SHARED.exposure.delivery.refused ? h(kit.KitTag, { tone: 'bad' }, kit.copy.word('refused'))
-            : h(kit.KitTag, { tone: 'plain' }, kit.copy.word('waiting'))
       const testTag = test === null ? null : test === kit.state.busy ? h(kit.StateLine, { tone: 'busy' }, kit.copy.word('testing'))
         : h(kit.KitTag, { tone: PAGE.testTone[test] ?? 'bad' }, kit.copy.test(test))
-      return h(kit.Card, { k: 'fb.card.exposure', state: card.state, dirty: staged.dirty, saved: staged.saved, footer: staged.footer, 'data-fishball-exposure': true },
-        h(kit.StagedRow, { k: 'fb.exposedUrl', staged, field: 'url', inputProps: { placeholder: kit.copy.word('localDefault'), disabled: card.disabled, 'data-fishball-exposed-url': true } },
+      return h(kit.Card, { k: 'fb.card.links', state: card.state, dirty: staged.dirty, saved: staged.saved, footer: staged.footer },
+        h(kit.StagedRow, { k: 'fb.quickAccessUrl', staged, field: 'url', inputProps: { placeholder: kit.copy.word('notSet'), disabled: card.disabled } },
           h(kit.Button, { type: 'button', size: PAGE.button.size, variant: PAGE.button.outline, disabled: test === kit.state.busy || staged.draft.url.trim() === '', onClick: () => void runTest(), 'data-fishball-exposed-test': true }, kit.copy.word('test'))),
-        h(kit.Row, { label: '' }, h(kit.Line, null, deliveryTag, testTag)))
+        testTag === null ? null : h(kit.Row, { label: '' }, h(kit.Line, null, testTag)))
     }
 
-
-    function ConnectionsSection({ card, hosted, exposure, refreshExposure }) {
+    function ConnectionsSection({ card }) {
       const [targets, refresh, invalidate] = useRoute(SHARED.targets.list, isTargets)
       return h(React.Fragment, null,
         h(TargetsBlock, { card, targets, refresh, invalidate }),
-        hosted ? h(ExposureCard, { card, exposure, refreshExposure }) : null,
-        h(TextCard, { card, k: 'fb.card.links', id: 'fb.card.links', fields: [
-          { name: 'url', k: 'fb.quickAccessUrl', path: SHARED.path.quickAccessUrl, rule: card.kit.rules.webUrl, placeholder: card.kit.copy.word('notSet') }] }),
+        h(LinksCard, { card }),
         h(TextCard, { card, k: 'fb.card.advanced', id: 'fb.card.advanced', fields: [
           { name: 'url', k: 'fb.clientMetadataUrl', path: SHARED.path.clientMetadataUrl, rule: card.kit.rules.httpsUrl }] }))
     }
@@ -803,7 +780,7 @@ window.__ModuleLoader__.load({
     // ---- the page
 
     /**
-     * The trusted host a saved Exposed URL needs: its authority, unless it is a loopback name (the child admits those
+     * The trusted host a saved Quick access URL needs: its authority, unless it is a loopback name (the child admits those
      * already), else null. Compared with the launch's `trustedHost`: the child reads it only at start.
      */
     function trustedHostOf(url) {
@@ -815,12 +792,12 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * What this start differs in from the saved settings (hosted only): the Exposed URL's trusted host, which the
+     * What this start differs in from the saved settings (hosted only): the Quick access URL's trusted host, which the
      * child reads only at start (a launch that does not report it, an older instance, is not compared).
      */
     function restartReasons(value, launch) {
       return Boolean(launch) && Object.hasOwn(launch, SHARED.hosted.trustedHost)
-        && trustedHostOf(text(at(value, SHARED.path.exposedUrl))) !== (launch.trustedHost ?? null)
+        && trustedHostOf(text(at(value, SHARED.path.quickAccessUrl))) !== (launch.trustedHost ?? null)
     }
 
     function FishballSettings({ ctx, kit, t, renderSlot, addonSlot }) {
@@ -829,7 +806,6 @@ window.__ModuleLoader__.load({
       const directory = React.useMemo(() => ctx.configForms.describe(), [ctx])
       const listing = React.useSyncExternalStore((listener) => directory.subscribe(listener), () => directory.getSnapshot())
       const hosted = listing.view?.namespaces?.some(({ ns }) => ns === SHARED.hosted.namespace) === true
-      const [exposure, refreshExposure] = useRoute(SHARED.exposure.read, isExposure, hosted)
       const [launch] = useRoute(SHARED.hosted.launch, isLaunch, hosted)
       const [restart, setRestart] = React.useState({ asked: false, running: false, refused: null })
       const restartNeeded = (hosted && restartReasons(card.value, launch)) || restart.asked
@@ -846,7 +822,7 @@ window.__ModuleLoader__.load({
       const S = PAGE.section
       const sections = [
         { id: S.general, key: 'fb.general', render: () => [h(ModelCard, { key: 'model', card }), h(LogoCard, { key: 'logo', card }), h(IdentityCard, { key: 'identity', card })] },
-        { id: S.connections, key: 'fb.connections', render: () => h(ConnectionsSection, { card, hosted, exposure, refreshExposure }) },
+        { id: S.connections, key: 'fb.connections', render: () => h(ConnectionsSection, { card }) },
         { id: S.approvals, key: 'fb.approvals', render: () => [h(ApprovalsCard, { key: 'approvals', card }), h(WakeCard, { key: 'wake', card }), h(EventsCard, { key: 'events', card })] },
         { id: S.addons, key: 'fb.addons', render: ({ registry }) => renderSlot?.(addonSlot, { registry, hosted, requestRestart: () => setRestart((current) => ({ ...current, asked: true })) }) ?? null },
         { id: S.plugins, key: 'fb.plugins', render: () => h(PluginsCard, { card }) },

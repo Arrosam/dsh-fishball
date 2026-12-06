@@ -882,7 +882,7 @@ window.__ModuleLoader__.load({
 
     /**
      * The hosted Fishball entry as the connector's snapshot states it, live (`hosted`: `{show, url}`,
-     * url the Override URL ▸ Exposed URL or null for the local default; null without a hosted
+     * url the Override URL ▸ Quick access URL or null for the local default; null without a hosted
      * entry). The last frame's value is kept while the stream has none (the empty state of a hidden
      * tab or a reconnect has no `windows`), so a gap neither reloads the frame nor brings a hidden
      * row back. @returns `{get, subscribe, dispose}`

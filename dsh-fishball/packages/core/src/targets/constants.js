@@ -66,13 +66,9 @@ export const TARGET_SESSIONS = Object.freeze({
 })
 
 /**
- * A volatile offer to a target (offer.js): the tools' one argument (K1 `set_access_url({url})`,
- * `set_page_url({url})`) and the delivery state of the current value.
+ * A volatile offer to a target (offer.js): the tool's one argument (K1 `set_access_url({url})`).
  */
-export const OFFER = Object.freeze({
-  argument: 'url',
-  state: Object.freeze({ sent: 'sent', waiting: 'waiting', refused: 'refused' }),
-})
+export const OFFER = Object.freeze({ argument: 'url' })
 
 /** The target routes' own HTTP words (the statuses and the unavailable code are `SEAM_TARGETS.http`). */
 export const TARGET_HTTP = Object.freeze({
