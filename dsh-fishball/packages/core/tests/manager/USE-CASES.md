@@ -73,6 +73,7 @@ One scenario per SDK, two boots of one home under the repo's TEST_HOMES (os.tmpd
 | MGR-MERGED-ST-03 (+ MGR-QUESTION restart of one answer) / ST-05 | R3(c) (restart) | one batch / three separate sends never admitted; clean restart | back with returnedAnswers; nothing delivered alone; a re-send (of all / of one) arrives once and clears only its own |
 | MGR-MERGED-DT-06 | R4 (steer refused) | DSH's steer throws | 409 operation-failed; nothing queued; pending without returnedAnswers; later send arrives once |
 | MGR-MERGED-DT-04 | DT (replaced manager) | send never admitted; restart without `fishball/chat.json` → new manager; it files and gets an answer | the new manager's answer arrives once |
+| HT-PTR-DT-01 ×2 | DT (record content, history trim B4, owner 2026-12-06) | in-process: `fishball/chat.json` = {sessionId: session-fishball-…, generation: -1} / {sessionId: ""} before start(), then an activation | fails closed: start() resolves with a warning, activation rejects, no create, record bytes unchanged, no session-fishball-* log / legacy: ignored, a new manager is created and recorded |
 | MGR-MERGED-DT-07 | DT (queue edit) | busy; the queued answer replaced in place (inbox.replace, same id) | not given back; admitted once |
 | MGR-MERGED-DT-08 | DT (send during recovery) | restart gives back A; B sent first thing in the new process | B delivered once, never given back; A back with returnedAnswers |
 | MGR-MERGED-DT-09 | DT (flush fault) | sessions.flush rejects once after the steer | 200 ok; off the pile, no returnedAnswers; admitted once |

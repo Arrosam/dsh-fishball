@@ -36,6 +36,8 @@ const REQ = Object.freeze({
   unknownStates: Object.freeze(['idle', 'done', '']),
   firstGeneration: 0,
   pointerMaxChars: 4096,
+  /** A pointer with a usable sessionId but an invalid generation or manifest fails closed with this reason (owner 2026-12-06). */
+  pointerFields: 'pointer-fields',
   layout: Object.freeze({ history: 'history', journal: 'journal.json', manifest: 'manifest.json', seqMap: 'seqmap.json', backup: 'backup', separator: '/' }),
   fishball: 'fishball',
   pointerFile: 'chat.json',
@@ -146,14 +148,19 @@ export function registerJournalCases() {
     ['empty file', '', { reason: DUR.durable.read.notJson }],
     ['truncated', raw(NEW_POINTER).slice(0, 20), { reason: DUR.durable.read.notJson }],
     ['not JSON', 'sessionId=' + MANAGER, { reason: DUR.durable.read.notJson }],
+    // No usable sessionId → shape, whatever the other fields hold.
     ['array', raw([MANAGER]), { reason: DUR.durable.read.shape }],
     ['null', raw(null), { reason: DUR.durable.read.shape }],
     ['string', raw(MANAGER), { reason: DUR.durable.read.shape }],
     ['missing sessionId', raw({ generation: 1 }), { reason: DUR.durable.read.shape }],
     ['empty sessionId', raw({ sessionId: '' }), { reason: DUR.durable.read.shape }],
-    ['generation -1', raw({ sessionId: MANAGER, generation: -1 }), { reason: DUR.durable.read.shape }],
-    ['generation 1.5', raw({ sessionId: MANAGER, generation: 1.5 }), { reason: DUR.durable.read.shape }],
-    ['empty manifest', raw({ ...NEW_POINTER, manifest: '' }), { reason: DUR.durable.read.shape }],
+    ['numeric sessionId', raw({ sessionId: 7 }), { reason: DUR.durable.read.shape }],
+    ['empty sessionId, generation -1', raw({ sessionId: '', generation: -1 }), { reason: DUR.durable.read.shape }],
+    // A usable sessionId with an invalid generation or manifest → pointer-fields.
+    ['generation -1', raw({ sessionId: MANAGER, generation: -1 }), { reason: REQ.pointerFields }],
+    ['generation 1.5', raw({ sessionId: MANAGER, generation: 1.5 }), { reason: REQ.pointerFields }],
+    ['generation "1"', raw({ sessionId: MANAGER, generation: '1' }), { reason: REQ.pointerFields }],
+    ['empty manifest', raw({ ...NEW_POINTER, manifest: '' }), { reason: REQ.pointerFields }],
   ]
   for (const [row, text, expected] of POINTER_READS) {
     tempCase('HT-JNL-DT-01', row, 'readPointer of ' + row + ' answers ' + (expected.reason ? 'history-corrupt, reason ' + expected.reason : show(expected.value)), async (root) => {

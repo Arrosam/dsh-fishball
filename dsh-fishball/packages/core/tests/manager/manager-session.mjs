@@ -5,6 +5,9 @@
  *   refuse chat-session and never create;
  * - F06: overlapping applyModel() calls and an activation during a setting change end on the newest setting;
  * - F18: the manager's scope shadows harness:source (section and runtime context) with empty text.
+ * History trim B4 (owner 2026-12-06, ARCHITECTURE.md §2.5):
+ * - HT-PTR: a record with a usable sessionId but an invalid generation fails closed (start() resolves with a warning,
+ *   activation fails, the record and the sessions stay as they are); a legacy invalid record is still ignored.
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -23,6 +26,10 @@ const SESSION = Object.freeze({
   harnessSource: 'harness:source',
   harnessText: 'FBTEST-RFIX harness source checkout text',
   harnessContextText: 'FBTEST-RFIX harness source runtime context',
+  /** Core's manager record (<home>/fishball/chat.json) and the manager's session id prefix. */
+  record: Object.freeze(['fishball', 'chat.json']),
+  managerPrefix: 'session-fishball-',
+  warn: 'warn',
 })
 
 /**
@@ -45,6 +52,7 @@ export function registerManagerSessionCases() {
   registerF05()
   registerF06()
   registerF18()
+  registerPointer()
 }
 
 // ================================================================== F05: a dangling manager record
@@ -105,6 +113,45 @@ function registerF05() {
     assert.deepEqual(second.calls.create, [recorded])
     assert.ok(second.calls.resume.includes(recorded), 'harness: the recorded session was not tried by resume first')
   })
+}
+
+// ================================================================== HT-PTR: a manager record that fails closed
+function registerPointer() {
+  /** The manager session directories under DSH's JSONL root (<sessions>/<project key>/<id>/). */
+  const managerLogs = (sessionsDir) => !fs.existsSync(sessionsDir) ? [] : fs.readdirSync(sessionsDir)
+    .flatMap((project) => fs.readdirSync(path.join(sessionsDir, project))).filter((id) => id.startsWith(SESSION.managerPrefix))
+  const warnings = (w) => w.logs.filter((l) => l.type === SESSION.warn).length
+  // [row, record, fails closed]: a usable id with an invalid generation fails closed; a legacy invalid record is ignored.
+  for (const [row, record, failsClosed] of [
+    ['usable id, generation -1', { sessionId: SESSION.managerPrefix + 'fbtest-ptr', generation: -1 }, true],
+    ['legacy empty sessionId', { sessionId: '' }, false],
+  ]) {
+    const outcome = failsClosed ? 'start() resolves with a warning; activation fails, the record bytes are unchanged and no manager session is created'
+      : 'the record is ignored; activation creates a new manager and records it'
+    test(name('HT-PTR-DT-01', row, 'chat.json ' + JSON.stringify(record) + ': ' + outcome), T, async (t) => {
+      const first = await openInproc(t)
+      const baseline = warnings(first)
+      await first.close()
+      const file = path.join(first.root, ...SESSION.record)
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      fs.writeFileSync(file, JSON.stringify(record) + '\n')
+      const bytes = fs.readFileSync(file)
+      const second = await openInproc(t, { root: first.root })
+      if (!failsClosed) {
+        const agent = await second.activate()
+        const id = agent.id ?? agent.session?.id
+        assert.ok(String(id).startsWith(SESSION.managerPrefix), 'not a manager id: ' + id)
+        assert.deepEqual(second.calls.create, [id])
+        assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).sessionId, id, 'the new manager is not recorded')
+        return
+      }
+      assert.ok(warnings(second) > baseline, 'start() logged no warning for the invalid record')
+      await assert.rejects(second.activate(), 'an activation over the invalid record did not fail')
+      assert.deepEqual(second.calls.create, [], 'a manager was created over the invalid record')
+      assert.deepEqual(fs.readFileSync(file), bytes, 'the record changed')
+      assert.deepEqual(managerLogs(second.sessionsDir()), [], 'a manager session exists')
+    })
+  }
 }
 
 // ================================================================== F06: last write wins

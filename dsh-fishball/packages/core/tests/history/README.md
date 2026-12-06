@@ -9,8 +9,8 @@ registered once on the current DSH. Each block adds one module here and one regi
 | module | block | what it covers | case ids | cases |
 |---|---|---|---|---|
 | [contracts.mjs](<contracts.mjs>) | contracts (logic-free) | `constants.js` HISTORY, `config.js` Config and HISTORY_CONFIG, `schema.js`'s six schemas, `types.js` | HT-CON-* | 185 |
-| [b4-durable.mjs](<b4-durable.mjs>) | B4 durable files | `durable.js`: DURABLE, HistoryError, createDurableFiles over a spy fs port (atomic fsynced JSON, reads, digests, copy, free space, remove) | HT-DUR-* | 41 |
-| [b4-journal.mjs](<b4-journal.mjs>) | B4 journal, pointer | `journal.js`: legalTransition, generationOf, createJournalStore (pointer, journal, manifest, seqmap, generation folders, backup) | HT-JNL-* | 112 |
+| [b4-durable.mjs](<b4-durable.mjs>) | B4 durable files | `durable.js`: DURABLE, HistoryError, createDurableFiles over a spy fs port (atomic fsynced JSON, reads, digests, copy, free space, remove) | HT-DUR-* | 42 |
+| [b4-journal.mjs](<b4-journal.mjs>) | B4 journal, pointer | `journal.js`: legalTransition, generationOf, createJournalStore (pointer, journal, manifest, seqmap, generation folders, backup) | HT-JNL-* | 115 |
 
 ## How it is observed
 
@@ -45,7 +45,7 @@ rename onto the copy target (the re-read).
 
 | ids | technique | covers |
 |---|---|---|
-| EP-01…03 | EP | DURABLE deep-frozen with the spec's fields; HistoryError an Error subclass thrown by the module; createDurableFiles() frozen with eight operations |
+| EP-01…03, EP-09 | EP | DURABLE deep-frozen with the spec's fields; HistoryError (from `errors.js`) an Error subclass thrown by the module, and not exported by `durable.js`; createDurableFiles() frozen with eight operations |
 | EP-04, ST-01 | EP/ST | writeJson: JSON+newline, 0o600, parents 0o700, no temp left; order temp open → fsync → close → rename → folder open + fsync |
 | DT-01 (8 rows) | DT | {ENOSPC on write, ENOSPC on fsync, EIO on fsync, EACCES on rename} × {old file, no file}: ENOSPC is history-no-space with the cause, temp removed, file unchanged |
 | BVA-01 (9 rows), EP-05 | BVA/EP | readJson: absent → undefined; length maxChars / maxChars+1 (too-large); maxChars characters of 2-byte text; no limit; empty, truncated, non-JSON (not-json); EISDIR rethrown unchanged |
@@ -61,7 +61,7 @@ rename onto the copy target (the re-read).
 | ST-01 (19 rows) | ST | legalTransition for every state × every state (plus unknown from/to states), oracle restated from §2.3/§2.5: same state, next, failure edges by phase, the retry to planned from pending…archive-verified; nothing leaves cleaned, rolled-back, paused |
 | BVA-01 (4 rows) | BVA | generationOf: absent → 0, 0, 1, 12 |
 | EP-01 (4 rows), EP-02 (3 rows) | EP | createJournalStore TypeError for relative or missing paths; paths, manifestRef, backupPath for generations 0, 1, 12; frozen store |
-| DT-01 (17 rows) | DT/BVA | readPointer: absent; old `{sessionId}` (no generation, generationOf 0); new; 4096 vs 4097 characters; not-json; shape (array, null, string, missing/empty sessionId, generation -1 / 1.5, empty manifest) |
+| DT-01 (20 rows) | DT/BVA | readPointer: absent; old `{sessionId}` (no generation, generationOf 0); new; 4096 vs 4097 characters; not-json; no usable sessionId → shape (array, null, string, missing / empty / numeric sessionId, empty sessionId with generation -1); a usable sessionId with generation -1 / 1.5 / '1' or an empty manifest → pointer-fields (owner 2026-12-06). The manager-level fail-closed case is HT-PTR-DT-01 in tests/manager/manager-session.mjs |
 | DT-02 (3 rows), DT-03 (6 rows), BVA-02 | DT/BVA | writePointer: JSON+newline, 0o600/0o700, older cores read `sessionId`, 4096-character file; invalid or over-long pointers → history-publish-failed, stored pointer kept; a 4096-character JSON is refused or still readable |
 | EP-03, EP-04 (7 rows) | EP | readJournal: absent → undefined; empty, truncated, non-JSON, `{}`, version 2, unknown state, array → history-corrupt (fail closed) |
 | EP-05, ST-02, EP-06 | EP/ST | writeJournal: first pending write with updatedAt = now(); a first write in any other state refused (reason transition); schema failure refused; nothing written |

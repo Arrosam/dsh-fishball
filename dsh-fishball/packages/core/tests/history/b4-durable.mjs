@@ -5,6 +5,8 @@
  * driven through its exports only; its fs port is a spy around node:fs/promises that logs every call,
  * injects faults and can flip a byte of a re-read. Real temp folders under the OS temp folder.
  *
+ * HistoryError comes from src/history/errors.js (its own module; durable.js does not re-export it).
+ *
  * Techniques: EP (DURABLE data, error class, read outcomes), BVA (maxChars at N / N+1, characters vs
  * bytes, free space F-1 / F / F+1, empty and one-byte files), DT (fault × prior content for writeJson,
  * fault for copyWithDigest), ST/order (temp open → temp sync → close → rename → directory sync).
@@ -201,13 +203,17 @@ export function registerDurableCases() {
     const named = Object.fromEntries(Object.keys(REQ.durable).map((key) => [key, DURABLE[key]]))
     assert.deepEqual(JSON.parse(JSON.stringify(named)), JSON.parse(JSON.stringify(REQ.durable)))
   })
-  t('HT-DUR-EP-02', 'HistoryError', 'HistoryError is an Error subclass and the errors durable files throw are its instances', async (root) => {
-    const { HistoryError, createDurableFiles } = await durable()
+  t('HT-DUR-EP-02', 'HistoryError', 'errors.js exports HistoryError, an Error subclass, and the errors durable files throw are its instances', async (root) => {
+    const { HistoryError } = await historyModule('errors')
+    const { createDurableFiles } = await durable()
     assert.equal(typeof HistoryError, 'function')
     assert.ok(HistoryError.prototype instanceof Error)
     const file = path.join(root, 'bad.json')
     await fsp.writeFile(file, '{')
     assert.ok((await rejectsHistory(createDurableFiles().readJson(file), REQ.code.corrupt)) instanceof HistoryError)
+  })
+  t('HT-DUR-EP-09', 'no HistoryError export', 'durable.js does not export HistoryError (it lives in errors.js only)', async () => {
+    assert.equal(Object.hasOwn(await durable(), REQ.errorName), false)
   })
   t('HT-DUR-EP-03', 'createDurableFiles', 'createDurableFiles() (default fs) answers a frozen object with the eight operations', async () => {
     const files = (await durable()).createDurableFiles()
