@@ -26,10 +26,11 @@ const REQ = Object.freeze({
   rolledBack: 'rolled-back',
   paused: 'paused',
   /**
-   * Failure before published rolls back; published…retired rolls back unless written (or pauses); the fence defers;
-   * complete is forward-only except cleanup's late-write guard, which pauses (T9 §2.8 layer 3: complete → paused).
+   * Every stepping state but two rolls back or pauses: before published too (§2.10 "Consequences": a guard refusal,
+   * e.g. a changed staged archive or a source that no longer holds its frozen content, pauses there); the fence
+   * (archive-verified) defers; complete is forward-only except a guard refusal or the late-write guard, which pause
+   * (T9 §2.8 layer 3, §2.10: complete → paused).
    */
-  firstUnlessWritten: 'published',
   deferState: 'archive-verified',
   forwardState: 'complete',
   /** §2.5: pending … archive-verified retry from planned. */
@@ -52,7 +53,7 @@ const nextOf = (state) => REQ.success[REQ.success.indexOf(state) + 1]
 const failureEdges = (state) => {
   if (state === REQ.deferState) return []
   if (state === REQ.forwardState) return [REQ.paused]
-  return REQ.success.indexOf(state) < REQ.success.indexOf(REQ.firstUnlessWritten) ? [REQ.rolledBack] : [REQ.rolledBack, REQ.paused]
+  return [REQ.rolledBack, REQ.paused]
 }
 /** The oracle: same state, next, failure edge or the recovery retry; nothing from a terminal or unknown state. */
 const legal = (from, to) => STEPPING.includes(from) && ALL_STATES.includes(to) &&

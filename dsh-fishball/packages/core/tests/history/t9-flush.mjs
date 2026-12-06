@@ -176,7 +176,7 @@ export function registerT9FlushCases() {
   // ============================================================== HT-STRESS (ST): the scenarios that flaked
   /** [row, scenario(s)]: each run is a fresh home with fresh processes. */
   const FLAKED = [
-    ['HT-CORRUPT-ST-01 corrupt first archive → the next boundary restages and cleans', corruptArchiveRun],
+    ['HT-CORRUPT-ST-01 corrupt first archive → paused, the archive kept, trim stopped', corruptArchiveRun],
     ...LEAKS.map(([row, options]) => ['HT-REV-09 ' + row + ' → reboot → a new rotation cleans', (s) => leakRun(s, options)]),
   ]
   for (const [row, scenario] of FLAKED) {

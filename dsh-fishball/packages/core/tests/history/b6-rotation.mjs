@@ -14,8 +14,9 @@
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
 import { caseTest } from 'fishball-test-helpers/cases'
+import { untilOrFail } from 'fishball-test-helpers/wait'
 import {
-  B6, LOG, NO_COMPACTION, REQ, Rig, crashAt, hostError, historyError, modules, nth, planOracle, plain, searchDisabledError, stateIndex, between,
+  B6, LOG, NO_COMPACTION, REQ, Rig, changeFrozenPrefix, crashAt, hostError, historyError, modules, nth, planOracle, plain, searchDisabledError, stateIndex, between,
 } from './b6-fixtures.mjs'
 
 const rigs = []
@@ -72,8 +73,10 @@ const HAPPY = once(async () => {
 /** Owned-only rule (§2.6) for any failure: unrelated kept, removals only of journal-named objects, source bytes kept. */
 async function assertOwnedOnly(rig, journal, before, { sourceChanged = false } = {}) {
   assert.ok(rig.store.has(B6.unrelated), 'an unrelated session was removed')
-  // From complete on, remove(old) is cleanUp's own step (§2.3), so a removal attempt of the source is allowed.
-  const removable = stateIndex(journal.state) >= stateIndex('complete') ? [rig.source] : []
+  // From complete on, remove(old) is cleanUp's own step (§2.3), so a removal attempt of the source is allowed; also for a
+  // generation paused at complete (§2.10: the guarded removal refused under the delete's lease; the source is kept).
+  const reached = journal.state === REQ.paused ? journal.failure?.at : journal.state
+  const removable = stateIndex(reached) >= stateIndex('complete') ? [rig.source] : []
   const owned = new Set([...journal.archives.map((a) => a.sessionId), journal.successor?.sessionId, ...removable].filter(Boolean))
   const removed = rig.store.calls.filter(([op]) => op === 'remove').map(([, id]) => id)
   assert.deepEqual(removed.filter((id) => !owned.has(id)), [], 'removed objects the journal does not name')
@@ -83,10 +86,14 @@ async function assertOwnedOnly(rig, journal, before, { sourceChanged = false } =
 
 // ================================================================= failure policy rows (DT)
 const SUCC = (rig) => (id) => id !== rig.source && id !== B6.unrelated
+/** Harness bound for a roll back intent to be journaled (never an oracle). */
+const INTENT_MS = 60000
 /**
  * [row, setup(rig, proc), expected]. expected: state, failure ({code, at} | {at} any code | undefined), pointer
  * ('source' | 'successor'), successor / archives stored, backup kept, changes ('none' | 'back' | 'kept'),
- * retry ('none': the same boundary is not retried | 'cleaned': after undo(rig, proc), the next notice finishes).
+ * retry ('none': the same boundary is not retried | 'cleaned': after undo(rig, proc), the next notice finishes |
+ * 'rolled-back': after undo, the next notice finishes the roll back), intent (the roll back intent, §2.10 I5, is
+ * journaled in the same state and kept).
  */
 const FAILURES = [
   ['planned: the archive stage rejects (host error)', (rig) => { rig.store.fail.stage = nth(1, hostError()) },
@@ -107,9 +114,11 @@ const FAILURES = [
     { state: REQ.rolledBack, failure: { code: REQ.code.noSpace, at: 'fenced' }, pointer: 'source', successor: false, archives: false, backup: false, changes: 'none', retry: 'none' }],
   ['backed-up: the successor stage rejects', (rig) => { rig.store.fail.stage = nth(2, hostError()) },
     { state: REQ.rolledBack, failure: { code: REQ.code.stepFailed, at: 'backed-up' }, pointer: 'source', successor: false, archives: false, backup: false, changes: 'none', retry: 'none' }],
-  ['backed-up: the successor stage rejects after the old log changed', (rig) => {
-    rig.store.fail.stage = nth(2, () => { rig.store.append(rig.source, [rig.store.archives.get(rig.source).events.at(-1)]); return hostError() })
-  }, { state: REQ.rolledBack, failure: { code: REQ.code.corrupt, at: 'backed-up' }, pointer: 'source', successor: false, archives: false, backup: true, changes: 'none', retry: 'none', sourceChanged: true }],
+  // §2.10: the source no longer holds its frozen content (a change inside its frozen prefix; a later append is allowed),
+  // so the roll back's guard refuses: paused with the failure it was rolling back for, every copy kept.
+  ['backed-up: the successor stage rejects after the old log\'s frozen prefix changed', (rig) => {
+    rig.store.fail.stage = nth(2, () => { void changeFrozenPrefix(rig, rig.source); return hostError() })
+  }, { state: REQ.paused, failure: { code: REQ.code.stepFailed, at: 'backed-up' }, pointer: 'source', successor: false, archives: true, backup: true, changes: 'none', retry: 'none', sourceChanged: true, paused: true }],
   ['successor-staged: publishing rejects', (rig, proc) => { proc.manager.fail.publish = nth(1, hostError()) },
     { state: REQ.rolledBack, failure: { code: REQ.code.stepFailed, at: 'successor-staged' }, pointer: 'source', successor: false, archives: false, backup: false, changes: 'none', retry: 'none' }],
   ['published: reopen rejects, the successor accepted no write', (rig, proc) => { proc.manager.fail.reopen = nth(1, hostError()) },
@@ -126,15 +135,18 @@ const FAILURES = [
     { state: REQ.rolledBack, failure: { code: REQ.code.stepFailed, at: 'rebound' }, pointer: 'source', successor: false, archives: false, backup: false, changes: 'back', retry: 'none' }],
   ['retired: the complete journal write rejects, no write', () => {}, { failJournal: nth(1, hostError(), (next) => next.state === 'complete') },
     { state: REQ.rolledBack, failure: { code: REQ.code.stepFailed, at: 'retired' }, pointer: 'source', successor: false, archives: false, backup: false, changes: 'back', retry: 'none' }],
-  ['published: reopen rejects and the rollback fence is refused (pauses)', (rig, proc) => {
+  // §2.10: a refused fence over the successor inside the reverse body is a deferral: the intent stays (not paused) and the
+  // next job retries it; once the fence is free the roll back finishes.
+  ['published: reopen rejects and the rollback fence is refused (intent kept, retried)', (rig, proc) => {
     proc.manager.fail.reopen = nth(1, hostError())
     rig.store.fail.lease = (id) => (SUCC(rig)(id) ? hostError() : undefined)
-  }, { state: REQ.paused, failure: { at: 'published' }, pointer: 'successor', successor: true, archives: true, backup: true, changes: 'none', retry: 'none', paused: true }],
+  }, { state: 'published', intent: true, failure: { code: REQ.code.stepFailed, at: 'published' }, pointer: 'successor', successor: true, archives: true, backup: true, changes: 'none', retry: REQ.rolledBack, undo: (rig) => { delete rig.store.fail.lease } }],
   ['complete: removing the old log rejects (forward)', (rig) => { rig.store.fail.remove = nth(1, hostError(), (id) => id === rig.source) },
     { state: 'complete', pointer: 'successor', successor: true, archives: true, backup: true, changes: 'forward', retry: 'cleaned', undo: () => {} }],
   ['complete: the successor changed below stagedHead (cleanup refused)', (rig, proc) => {
     proc.manager.hooks.reopen = async () => { const s = rig.store.archives.get(proc.manager.pointer.sessionId); s.events[1] = { ...s.events[1], time: s.events[1].time + 1 } }
-  }, { state: 'complete', pointer: 'successor', successor: true, archives: true, backup: true, changes: 'forward', noRemove: true }],
+  // §2.10: a guard refusal at complete (the successor no longer holds its frozen content) pauses; nothing is retried.
+  }, { state: REQ.paused, failure: { at: 'complete' }, pointer: 'successor', successor: true, archives: true, backup: true, changes: 'forward', paused: true, retry: 'none' }],
 ]
 
 export function registerRotationCases() {
@@ -361,9 +373,11 @@ export function registerRotationCases() {
       const proc = await rig.start(bootOptions, setup)
       proc.formats = formatsNow
       if (expected.deferred) await rig.quiet()
+      else if (expected.intent) { await untilOrFail(async () => (await rig.latest())?.reverse === true, INTENT_MS, 'the roll back intent'); await rig.quiet() }
       else await rig.until([expected.state, 'cleaned', REQ.rolledBack, REQ.paused])
       const journal = await rig.latest()
       assert.equal(journal.state, expected.state)
+      if (expected.intent) assert.equal(journal.reverse, true, 'the roll back intent was not kept')
       if (expected.failure === undefined) assert.equal(journal.failure, undefined, 'no failure recorded')
       else if (expected.failure.code) assert.deepEqual(journal.failure, expected.failure)
       else assert.equal(journal.failure?.at, expected.failure.at)
@@ -403,6 +417,15 @@ export function registerRotationCases() {
         assert.deepEqual(done.archives.map((a) => a.sessionId), journal.archives.map((a) => a.sessionId), 'archives reused')
         assert.equal(rig.store.has(rig.source), false)
         assert.equal(await rig.backupExists(done.generation), false)
+      } else if (expected.retry === REQ.rolledBack) {
+        await rig.until(['cleaned', REQ.rolledBack, REQ.paused])
+        const done = await rig.latest()
+        assert.deepEqual([done.state, done.failure], [REQ.rolledBack, expected.failure], 'the retried roll back')
+        assert.deepEqual(await rig.generations(), generations, 'the same generation finished')
+        assert.deepEqual(await rig.pointer(), { sessionId: rig.source })
+        assert.equal(rig.store.has(succ), false, 'successor kept')
+        assert.equal(done.archives.some((a) => rig.store.has(a.sessionId)), false, 'archives kept')
+        assert.equal(await rig.backupExists(done.generation), false, 'backup kept')
       } else {
         await rig.quiet()
         if (expected.retry === 'none') assert.deepEqual(await rig.generations(), generations, 'no new generation for the same boundary')

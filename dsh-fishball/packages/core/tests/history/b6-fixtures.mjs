@@ -199,6 +199,15 @@ export class FakeSessions {
   ids() { return [...this.archives.keys()].sort() }
 }
 
+/**
+ * Changes one event inside the frozen prefix of stored session id (event 1's time), in memory and on disk: the
+ * session no longer holds its frozen content (§2.10 Terms), unlike a later append.
+ */
+export async function changeFrozenPrefix(rig, id) {
+  const stored = rig.store.archives.get(id)
+  await rig.store.put(stored.header, stored.events.map((e, i) => (i === 1 ? { ...e, time: e.time + 1 } : e)))
+}
+
 /** fail on the nth call (1-based) of a FakeSessions/FakeManager op, optionally only for ids that match. */
 export const nth = (n, error, match = () => true) => { let seen = 0; return (arg) => (match(arg) && ++seen === n ? (typeof error === 'function' ? error(arg) : error) : undefined) }
 
@@ -225,11 +234,12 @@ export class FakeManager {
     this.agent = undefined
     try { return await fn({ id: this.pointer.sessionId }) } finally { this.agent = await this.activate(this.pointer.sessionId) }
   }
-  async publish(next) {
+  /** ManagerPort publish(next, check): `check` is the rotation's compare-and-swap, run by writePointer right before the rename (§2.10 I3). */
+  async publish(next, check) {
     this.rig.note('manager:publish:' + next.sessionId)
     const error = this.fail.publish?.(next)
     if (error) throw error
-    await this.files.writePointer(next)
+    await this.files.writePointer(next, check)
     const back = await this.files.readPointer()
     if (!isDeepStrictEqual(plain(back), plain(next))) throw await historyError(REQ.code.publishFailed)
     this.pointer = back

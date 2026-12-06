@@ -67,8 +67,10 @@ async function assertRolledBack(s, p, source, before, failure) {
 
 /**
  * HT-CORRUPT-ST-01's scenario on scope s (t9Scope), shared with HT-STRESS (t9-flush.mjs): a seeded rotation whose
- * staged archive gets one changed byte → rolled back (history-verify-failed at archived), the same boundary not
- * retried; the next real boundary (compactNow and a settled turn) restages and cleans.
+ * staged archive gets one changed byte → paused (§2.10 "Consequences": a changed staged archive is a guard refusal
+ * before publication; the generation keeps the failure it was rolling back for, history-verify-failed at archived),
+ * the changed archive kept (I1: a session that no longer holds its frozen content is never deleted), the source
+ * still the manager; trim stays stopped: neither resume() nor the next real boundary starts a generation.
  */
 export async function corruptArchiveRun(s) {
   let changed
@@ -89,24 +91,21 @@ export async function corruptArchiveRun(s) {
   const ready = p.ready()
   await hold.reached
   hold.open()
-  await ready
+  await ready.catch(() => {})
   assert.ok(changed, 'harness: the archive was not changed')
   const j = await s.home.until(ALL)
-  assert.equal(j.state, REQ.rolledBack)
+  assert.equal(j.state, REQ.paused, 'the generation ended ' + j.state + ' ' + JSON.stringify(j.failure ?? null))
   assert.deepEqual(j.failure, { code: REQ.code.verifyFailed, at: 'archived' })
-  assert.equal(await p.exists(changed), false, 'the corrupt archive was kept')
+  assert.equal(await p.exists(changed), true, 'the changed archive was deleted')
   assert.deepEqual(await s.home.pointer(), { sessionId: source })
+  assert.ok(await p.exists(source), 'the source was deleted')
   const generations = await s.home.generations()
-  await p.coordinator.resume()
-  await p.quiet()
-  assert.deepEqual(await s.home.generations(), generations, 'the failed boundary was retried')
+  await p.coordinator.resume().catch(() => {})
   await p.boundary(p.port.live() ?? await p.manager.activate())
-  // The next rotation is a later generation; the latest journal is the rolled-back one until its job writes.
-  const next = await s.home.untilAfter(j.generation, ALL)
-  assert.equal(next.state, 'cleaned', 'the restaged generation ended ' + next.state + ' ' + JSON.stringify(next.failure ?? null))
-  assert.ok(next.generation > j.generation)
-  assert.notEqual(next.archives[0].sessionId, changed, 'not restaged')
-  assert.ok(next.archives.every((a) => a.verified), 'an unverified archive')
+  await p.quiet()
+  assert.deepEqual(await s.home.generations(), generations, 'a generation started after the pause')
+  assert.equal((await s.home.latest()).state, REQ.paused, 'the paused generation changed')
+  assert.equal(await p.exists(changed), true, 'the changed archive was deleted later')
 }
 
 export function registerT9FaultCases() {
@@ -133,7 +132,7 @@ export function registerT9FaultCases() {
   }
 
   // ============================================================== HT-CORRUPT (ST, EP)
-  t('HT-CORRUPT-ST-01', 'flipped byte in a staged archive', 'one changed byte in the staged archive\'s stored frame fails verification: rolled back (history-verify-failed at archived), the same boundary is not retried, the next boundary restages and cleans', async (tc) => corruptArchiveRun(scope(tc)))
+  t('HT-CORRUPT-ST-01', 'flipped byte in a staged archive', 'one changed byte in the staged archive\'s stored frame fails verification: paused (history-verify-failed at archived) with the changed archive kept, source still the manager; neither resume() nor the next boundary starts a generation (§2.10)', async (tc) => corruptArchiveRun(scope(tc)))
 
   t('HT-CORRUPT-EP-01', 'corrupt journal', 'a truncated journal fails closed at start: recover() rejects history-corrupt, session.start logs the refusal with its code, no manager is activated, the pointer is unchanged', async (tc) => {
     const s = scope(tc)

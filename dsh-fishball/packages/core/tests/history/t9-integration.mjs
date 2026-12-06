@@ -305,11 +305,18 @@ function registerLayer3(t) {
 function registerInterrupted(t) {
   /** A post-publication undo (participant rejects, no write) cut at its own pointer write (the second one). */
   const interrupted = (s, phase = 'after') => cut(s, 'pointer', phase, { occurrence: 2, setup: (p) => { p.participants[1].fail = nth(1, hostError()) } })
-  /** [row, phase of the cut, the pointer then names]: either way the journal is past published with a failure. */
+  /**
+   * [row, phase of the cut, the pointer then names]: either way the journal is past published with a failure. §2.10
+   * "Consequences": a bare recovery.js recover() refuses (history-rollback-interrupted, nothing changed) only while the
+   * intent still needs the flip (pointer on the successor); once the pointer names the source it finishes the roll back.
+   */
   const CUTS = [['before the undo\'s pointer write', 'before', 'successor'], ['after the undo\'s pointer write', 'after', 'source']]
+  const bareTitle = (names) => (names === 'source'
+    ? 'a bare recovery.js recover() finishes the roll back: rolled-back with the failure, successor, archives and backup gone'
+    : 'a bare recovery.js recover() refuses (history-rollback-interrupted) and changes nothing')
 
   for (const [row, phase, names] of CUTS) {
-    t('HT-T9-RB-DT-01', row, 'undo cut ' + row + ' (pointer on the ' + names + '), intent journaled: a bare recovery.js recover() refuses (history-rollback-interrupted) and changes nothing; the app\'s start replays the undo: rolled-back, one resumable manager on the source, never a damaged record', async (tc) => {
+    t('HT-T9-RB-DT-01', row, 'undo cut ' + row + ' (pointer on the ' + names + '), intent journaled: ' + bareTitle(names) + '; the app\'s start ends rolled-back, one resumable manager on the source, never a damaged record', async (tc) => {
       const s = scope(tc)
       const { source, journal } = await interrupted(s, phase)
       assert.ok(REQ.recovery.forward.includes(journal.state), 'harness: journal ' + journal.state)
@@ -318,12 +325,23 @@ function registerInterrupted(t) {
       assert.equal((await s.home.pointer()).sessionId, pointed, 'harness: the pointer does not name the ' + names)
       const journalFile = await s.home.journalPath(journal.generation)
       const bytes = { pointer: await s.home.pointerBytes(), journal: await fsp.readFile(journalFile, 'utf8') }
-      // §2.8: no replay is available to a bare recovery.js recover(), so it fails closed.
       const bare = await s.open({ coordinator: 'none', recover: false })
       const M = await t9Modules()
-      await rejectsHistory(M.recovery.recover({ files: await s.home.files(), store: bare.store, durable: M.durable.createDurableFiles() }), REQ.code.rollbackInterrupted)
-      assert.equal(await s.home.pointerBytes(), bytes.pointer)
-      assert.equal(await fsp.readFile(journalFile, 'utf8'), bytes.journal)
+      const recovered = M.recovery.recover({ files: await s.home.files(), store: bare.store, durable: M.durable.createDurableFiles() })
+      if (names === 'source') {
+        await recovered
+        const done = await s.home.latest()
+        assert.deepEqual([done.state, done.failure], [REQ.rolledBack, journal.failure], 'the bare recovery did not finish the roll back')
+        assert.deepEqual(await s.home.pointer(), { sessionId: source })
+        assert.equal(await bare.exists(journal.successor.sessionId), false, 'the successor was kept')
+        for (const a of journal.archives) assert.equal(await bare.exists(a.sessionId), false, 'archive ' + a.sessionId + ' was kept')
+        assert.equal(await s.home.backupExists(journal.generation), false, 'the backup was kept')
+      } else {
+        // No flip is available to a bare recovery.js recover(), so it fails closed.
+        await rejectsHistory(recovered, REQ.code.rollbackInterrupted)
+        assert.equal(await s.home.pointerBytes(), bytes.pointer)
+        assert.equal(await fsp.readFile(journalFile, 'utf8'), bytes.journal)
+      }
       await bare.close()
       const p = await s.open({ coordinator: 'rotation' })
       assert.equal((await s.home.latest()).state, REQ.rolledBack, 'the start did not replay the undo')

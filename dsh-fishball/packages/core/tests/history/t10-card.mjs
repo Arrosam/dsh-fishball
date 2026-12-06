@@ -82,6 +82,8 @@ async function rotateWithQuestionAt(tc, point, phase) {
 
 /** The owner answers the projected question; resolves once the amenity got the answer (DSH admitted the reply). */
 async function answerIt(p, cards, amenity) {
+  // The owner answers on the page, whose open activates (attaches) the manager it shows (X1).
+  await p.manager.activate()
   assert.deepEqual(plain(await cards.answer(answerOf())), CARD.ok, 'the answer was refused')
   await untilOrFail(() => amenity().answers.length > 0, CARD.waitMs, 'the amenity\'s answer')
   await (p.port.live() ?? await p.manager.activate()).whenIdle()
@@ -99,7 +101,10 @@ export function registerCardCases() {
   for (const [row, point, phase] of FENCED) {
     caseTest('HT-V2-CARD-DT-01', row, 'an amenity question projected to the quiesced manager ' + row + ' (after both blockers() reads): the pointer does not switch while it is unsettled; once answered, a later job rotates', CASE, async (tc) => {
       const { s, p, cards, amenity, source } = await rotateWithQuestionAt(tc, point, phase)
-      assert.ok((await cards.participant.blockers(p.manager.sessionId())).includes(RBD.blocker.questionWaiting), 'harness: the question is not pending for the recorded manager')
+      // The recorded manager is the durable pointer's session (the id the fence asks blockers() about, review P1-8):
+      // after a quiesce the manager reopens unattached, so the page's managerSessionId() reads absent (X1) until its next open.
+      const recorded = (await s.home.pointer()).sessionId
+      assert.ok((await cards.participant.blockers(recorded)).includes(RBD.blocker.questionWaiting), 'harness: the question is not pending for the recorded manager')
       const unsettled = await s.home.latest()
       assert.equal((await s.home.pointer()).sessionId, source, 'the pointer switched while a projected question was unsettled (journal ' + unsettled?.state + ')')
       assert.equal(CARD.published.includes(unsettled?.state), false, 'the generation went past the switch: ' + unsettled?.state)
