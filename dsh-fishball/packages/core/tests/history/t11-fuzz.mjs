@@ -35,7 +35,8 @@
  *
  * Oracle (after the last process: restarts until settled, at most FUZZ.restarts after the last eventful one; then a
  * fresh process over the same home: recovery, activation, resume, trim disabled):
- * - pointer / manager / load: chat.json names a session; exactly one live session, the manager, and it is that one;
+ * - pointer / manager / load: chat.json names the seeded manager or a session some generation's journal names as its
+ *   source or successor (a fresh manager would hold none of the history); exactly one live session, the manager, and it is that one;
  *   it loads (sessionQuery.readSession);
  * - chain: every session the pointer's manifest lineage names (each generation's archives and its previous session,
  *   following manifest.previous to the manifest whose current it is) loads. The archive chain the ledger is read in is
@@ -636,6 +637,10 @@ class World {
       const pointer = this.pointer()
       if (!pointer?.sessionId) { this.violate('pointer', 'chat.json is unreadable or names no session: ' + show(pointer) + (fs.existsSync(this.pointerFile + REQ.files.prevSuffix) ? ' (chat.json.prev present)' : '')); return }
       const id = pointer.sessionId
+      // The pointer names the seeded manager or a session a generation's journal names as source or successor: no
+      // history path may leave the manager on a session outside the rotation (a fresh manager loses every chain).
+      const managers = new Set([this.source, ...this.generations().map((g) => this.journal(g)).filter(Boolean).flatMap((j) => [j.sourceSessionId, j.successor?.sessionId])])
+      if (!managers.has(id)) this.violate('pointer', 'chat.json names ' + id + ', neither the seeded manager nor any generation\'s source or successor')
       if (activated === HUNG || activated.error) this.violate('manager', 'no manager activates: ' + (activated === HUNG ? FUZZ.hung : (activated.error.code ?? '') + ' ' + activated.error.message))
       else if (idOf(activated.value) !== id) this.violate('manager', 'the activated manager is ' + idOf(activated.value) + ', the pointer names ' + id)
       const live = (await query.listSessions()).filter((r) => r.live).map((r) => r.header.id)
