@@ -38,10 +38,13 @@
  * - pointer / manager / load: chat.json names a session; exactly one live session, the manager, and it is that one;
  *   it loads (sessionQuery.readSession);
  * - chain: every session the pointer's manifest lineage names (each generation's archives and its previous session,
- *   following manifest.previous to the manifest whose current it is) loads;
+ *   following manifest.previous to the manifest whose current it is) loads. The archive chain the ledger is read in is
+ *   {pointer} ∪ that lineage ∪ every session any generation's journal names (source, archives, successor; rolled-back
+ *   and paused generations included: spec decision of 2026-12-06, nothing is deleted and all of them are in the
+ *   manager's cwd, read by the search tools);
  * - ledger: every owner message occurrence a session durably accepted (the fixture's genuine owner text blocks, and
  *   each unique message the test wrote, recorded only after its user/message line was read back from the session's
- *   JSONL file) is found by sessionQuery.searchSessions (cwd = the manager's) in a session of {pointer} ∪ chain, and
+ *   JSONL file) is found by sessionQuery.searchSessions (cwd = the manager's) in a session of the archive chain, and
  *   readSession of that session holds a user/message (not a checkpoint) with that text block (card envelope dropped);
  * - unrelated: both unrelated session folders are byte-identical to their state before the first rotation;
  * - kept (I1): at every faults-port call, after every process and at the end, every file that ever existed under
@@ -615,6 +618,11 @@ class World {
     chain.delete(pointer.sessionId)
     return chain
   }
+  /** Every session any generation's journal names (source, archives, successor), read from history/<g>/journal.json. */
+  journalNamed() {
+    return this.generations().map((g) => this.journal(g)).filter(Boolean)
+      .flatMap((j) => [j.sourceSessionId, j.successor?.sessionId, ...(j.archives ?? []).map((a) => a.sessionId)]).filter(Boolean)
+  }
   /** A fresh process over the home (trim disabled, no faults): recovery, activation, resume; then every check. */
   async oracle({ semanticOnly = false } = {}) {
     this.active = false
@@ -639,7 +647,10 @@ class World {
         const read = await query.readSession(member).catch((error) => ({ error }))
         if (read.error) this.violate('chain', 'the chain\'s ' + this.roleOf(member) + ' ' + member + ' does not load: ' + read.error.message)
       }
-      const scope = new Set([id, ...chain])
+      // Spec decision (lead, 2026-12-06): every object any generation created lives in the manager's cwd and is read by
+      // the search tools, so the archive chain is every session any generation's journal names (rolled-back and paused
+      // ones included); the lineage above stays the set that must load (a removed lineage archive is a violation).
+      const scope = new Set([id, ...chain, ...this.journalNamed()])
       const cwd = head.session.cwd
       for (const [text, acceptedBy] of this.ledger) {
         const hits = []
