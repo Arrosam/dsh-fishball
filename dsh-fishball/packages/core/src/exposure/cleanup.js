@@ -20,7 +20,8 @@ export function dropStalePort(ctx, config, rowId, warn) {
   return ctx.fiber.await().then(async () => {
     const editor = ctx.get(EXPOSURE.stale.editor)
     const entry = editor?.entries().find((row) => row.options.id === rowId)
-    if (entry === undefined) return
+    // No editor or no entry of its own: the value stays, so the failure is logged like a refused edit.
+    if (entry === undefined) throw Object.assign(new Error(EXPOSURE.stale.unavailable), { code: EXPOSURE.stale.unavailable })
     await editor.edit(entry, (current) => {
       const { [EXPOSURE.stale.port]: dropped, ...rest } = current[EXPOSURE.setting.group] ?? {}
       return { ...current, [EXPOSURE.setting.group]: rest }
