@@ -1,0 +1,188 @@
+/**
+ * History trim's vocabulary (docs/design/history-trim/ARCHITECTURE.md §1.2, §2; block B0). Every
+ * name, file, state, event type and log code the history modules use lives here, so behaviour code
+ * holds no bare value. Data only: no function of this module decides anything.
+ *
+ * Owner decisions (2026-12-06) this file encodes: content search is on (Q1, core's patch); the old
+ * full log's folder is deleted directly once the switch, the successor's reopen and the old
+ * session's retirement are verified (Q3); the switch waits for the first settled model attempt after
+ * the compaction (Q4); trim is on by default in the fishball preset (`config.js`).
+ *
+ * Host facts from the G0 spike (dsh-fishball/spikes/history-trim/README.md) that the values below
+ * depend on: stored V4 logs number turns densely from 1 and keep the system head inside turn 1
+ * (G0-2), so a successor renumbers its turns; resuming a staged log appends `session/end-seed`.
+ */
+import { HOST } from '../events/constants.js'
+
+/** The rotation states (ARCHITECTURE.md §2.3), in the order a successful generation passes them. */
+const STATE = Object.freeze({
+  pending: 'pending',
+  planned: 'planned',
+  archived: 'archived',
+  archiveVerified: 'archive-verified',
+  fenced: 'fenced',
+  backedUp: 'backed-up',
+  successorStaged: 'successor-staged',
+  published: 'published',
+  reopened: 'reopened',
+  rebound: 'rebound',
+  retired: 'retired',
+  complete: 'complete',
+  cleaned: 'cleaned',
+  // Terminal non-success states.
+  rolledBack: 'rolled-back',
+  paused: 'paused',
+})
+
+/**
+ * What a failure in a state leads to (§2.3, §2.6). `rollBack`: nothing outside the owned set has
+ * changed yet (before publication), so the owned objects are undone and the generation ends
+ * rolled-back. `rollBackUnlessWritten`: after publication, the pointer goes back only while the
+ * successor has accepted no write under the fence, otherwise the generation pauses with both logs
+ * kept. `forward`: from `complete` on, recovery only finishes forward.
+ */
+const ON_FAILURE = Object.freeze({ rollBack: 'roll-back', rollBackUnlessWritten: 'roll-back-unless-written', forward: 'forward' })
+
+/**
+ * The step table rotation.js runs (§2.3): each non-terminal state's action, the state it leads to
+ * and its failure policy. Action names are the coordinator's step names; recovery runs the same
+ * table, so a resumed generation executes the same code as a normal one.
+ */
+const TRANSITIONS = Object.freeze({
+  [STATE.pending]: Object.freeze({ action: 'plan', next: STATE.planned, onFailure: ON_FAILURE.rollBack }),
+  [STATE.planned]: Object.freeze({ action: 'stageArchives', next: STATE.archived, onFailure: ON_FAILURE.rollBack }),
+  [STATE.archived]: Object.freeze({ action: 'verifyArchives', next: STATE.archiveVerified, onFailure: ON_FAILURE.rollBack }),
+  [STATE.archiveVerified]: Object.freeze({ action: 'fence', next: STATE.fenced, onFailure: ON_FAILURE.rollBack }),
+  [STATE.fenced]: Object.freeze({ action: 'backUp', next: STATE.backedUp, onFailure: ON_FAILURE.rollBack }),
+  [STATE.backedUp]: Object.freeze({ action: 'stageSuccessor', next: STATE.successorStaged, onFailure: ON_FAILURE.rollBack }),
+  [STATE.successorStaged]: Object.freeze({ action: 'publish', next: STATE.published, onFailure: ON_FAILURE.rollBack }),
+  [STATE.published]: Object.freeze({ action: 'reopen', next: STATE.reopened, onFailure: ON_FAILURE.rollBackUnlessWritten }),
+  [STATE.reopened]: Object.freeze({ action: 'rebind', next: STATE.rebound, onFailure: ON_FAILURE.rollBackUnlessWritten }),
+  [STATE.rebound]: Object.freeze({ action: 'retire', next: STATE.retired, onFailure: ON_FAILURE.rollBackUnlessWritten }),
+  [STATE.retired]: Object.freeze({ action: 'markComplete', next: STATE.complete, onFailure: ON_FAILURE.rollBackUnlessWritten }),
+  [STATE.complete]: Object.freeze({ action: 'cleanUp', next: STATE.cleaned, onFailure: ON_FAILURE.forward }),
+})
+
+/**
+ * Startup recovery per journal state (§2.5), before any manager activation and whether trim is
+ * enabled or not. `none`: nothing to do. `reuseArchives`: the pointer still names the old session;
+ * verified archives are kept for reuse under the same plan digest, unverified staged ones removed.
+ * `rollBack`: the old pointer stands; the staged successor goes, the old log is checked against the
+ * backup, the old session resumes. `forward`: the pointer names the successor; finish every later
+ * step idempotently. A pointer naming neither id fails closed (`LOG_CODE.pointerUnknown`).
+ */
+const RECOVERY = Object.freeze({
+  none: Object.freeze([STATE.cleaned, STATE.rolledBack]),
+  reuseArchives: Object.freeze([STATE.pending, STATE.planned, STATE.archived, STATE.archiveVerified]),
+  rollBack: Object.freeze([STATE.fenced, STATE.backedUp, STATE.successorStaged]),
+  forward: Object.freeze([STATE.published, STATE.reopened, STATE.rebound, STATE.retired, STATE.complete]),
+  /** Kept as is: reconciliation after a paused generation is never automatic (§2.6). */
+  hold: Object.freeze([STATE.paused]),
+})
+
+/** Log and failure codes (journal `failure.code`, diagnostics). Never message content. */
+const LOG_CODE = Object.freeze({
+  /** Content search is off (an owner overlay switched it off): no switch, logged once, coordinator idle. */
+  searchDisabled: 'history-search-disabled',
+  /** A staged id already holds another log (SessionStore.stage). */
+  idConflict: 'history-id-conflict',
+  /** The pointer names neither the journal's source nor its successor: fail closed, no activation. */
+  pointerUnknown: 'history-pointer-unknown',
+  /** Not enough free space for the backup and the successor, or ENOSPC on a write. */
+  noSpace: 'history-no-space',
+  /** A read-back or backup digest differs (bad checksum, flipped byte). */
+  corrupt: 'history-corrupt',
+  /** The frozen log holds a required event type this DSH does not know. */
+  unknownEvent: 'history-unknown-event',
+  /** A built log fails DSH's stored-V4 validation before it is written (G0-2). */
+  invalidLog: 'history-invalid-log',
+  /** Cold parity, model-context equivalence or the discovery probe failed. */
+  verifyFailed: 'history-verify-failed',
+  /** The pointer could not be published or re-read as intended. */
+  publishFailed: 'history-publish-failed',
+  /** The successor could not be reopened as the manager. */
+  reopenFailed: 'history-reopen-failed',
+})
+
+/** Background log lines (printf format); codes and ids only, never a message. */
+const LOG = Object.freeze({
+  searchDisabled: 'history trim is idle: DSH content search is off (%s)',
+  deferred: 'history trim deferred for %s: %s',
+  failed: 'history trim generation %d failed at %s (%s)',
+  paused: 'history trim paused at generation %d; both logs are kept (%s)',
+  pointerUnknown: 'the manager pointer names neither generation %d session (%s); the manager is not activated',
+})
+
+export const HISTORY = Object.freeze({
+  /** The preset row (core's patch, inside `preset-fishball.config.plugins`) and the scoped service it provides. */
+  row: Object.freeze({ id: 'history-trim', name: 'fishball-core/history-trim', service: 'fishballHistoryTrim' }),
+  /** The agent-scope lookup the coordinator reads the row through (as heartbeat reads its compaction engine). */
+  services: Object.freeze({ agentPresets: 'agentPresets', sessionPersistence: 'sessionPersistence', sessionQuery: 'sessionQuery', sessionController: 'sessionController', workspaceRegistry: 'workspaceRegistry', projectionCache: 'sessionProjectionCache' }),
+  state: STATE,
+  onFailure: ON_FAILURE,
+  transitions: TRANSITIONS,
+  recovery: RECOVERY,
+  /** Generation of a pointer without `generation` (never rotated), as older cores wrote it. */
+  firstGeneration: 0,
+  /** Files under `<home>/fishball/` (the manager record's own folder, session.js). */
+  files: Object.freeze({
+    directory: 'history',
+    journal: 'journal.json',
+    manifest: 'manifest.json',
+    seqMap: 'seqmap.json',
+    backup: 'backup',
+    tempSuffix: '.tmp',
+    encoding: 'utf8',
+  }),
+  /** `chat.json` fields: `sessionId` is the one older cores read; the other two are added by history trim. */
+  pointer: Object.freeze({ sessionId: 'sessionId', generation: 'generation', manifest: 'manifest' }),
+  journalVersion: 1,
+  /** Archive session ids: the manager's prefix family, so an archive is recognisable beside the manager. */
+  archiveIdPrefix: 'session-fishball-history-',
+  /** DSH vocabulary the history modules read (dsh-session, dsh-compaction-basic; checked on 0.2.2-rc.3). */
+  event: Object.freeze({
+    sessionEvent: HOST.sessionEvent,
+    turnStart: HOST.turnStart,
+    turnEnd: HOST.turnEnd,
+    stepStart: 'step/start',
+    stepEnd: 'step/end',
+    userMessage: HOST.userMessage,
+    assistantMessage: 'assistant/message',
+    systemMessage: 'system/message',
+    toolCall: 'tool/call',
+    toolResult: 'tool/result',
+    compactionStart: 'compaction/start',
+    compactionSummary: 'compaction/summary',
+    compactionEnd: 'compaction/end',
+    sessionTitle: 'session/title',
+    /** Appended by DSH when a staged log is resumed (G0-1); not a write the successor accepted. */
+    endSeed: 'session/end-seed',
+    /**
+     * Q4: a completed compaction is eligible once one of these settles after it. The same rule as
+     * fishball-taskboard's memo reminder (amenities/taskboard/src/constants/host.js
+     * `settledAttempt`), restated because core imports no amenity; the two must stay equal, since
+     * Q4 relies on the memo having been consumed by then.
+     */
+    settledAttempt: Object.freeze(['assistant/message', 'assistant/attempt']),
+  }),
+  /** Surface operations and the checkpoint's source kind (dsh-session surface, dsh-compaction-basic). */
+  surface: Object.freeze({ append: 'append', replace: 'replace' }),
+  checkpointSource: 'compact-checkpoint',
+  /** Archive message blocks: ordered text blocks only (README "Archive contract"). */
+  block: Object.freeze({ text: 'text' }),
+  /** The kinds of assistant prose an archive turn carries (types.js ArchiveTurn). */
+  proseKind: Object.freeze({ prose: 'prose', directReply: 'direct-reply', sent: 'sent', legacySent: 'legacy-sent' }),
+  /**
+   * The successor's first turn holds only an empty system head (G0-2: stored V4 logs need the head
+   * inside an open turn and step, numbered from 1); carried turns are renumbered from the next one.
+   */
+  successor: Object.freeze({ headTurn: 1, headStep: 1, systemSource: 'system-prompt' }),
+  /**
+   * The sidebar's search filters (dsh-api-session-controller list.ts), the fallback for the discovery
+   * probe if the controller route cannot be called server-side (G0-4 showed it can).
+   */
+  searchFilters: Object.freeze({ types: Object.freeze(['user/message', 'assistant/message']), surface: 'current' }),
+  logCode: LOG_CODE,
+  log: LOG,
+  logger: 'fishball-history-trim',
+})

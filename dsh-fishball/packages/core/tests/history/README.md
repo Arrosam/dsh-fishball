@@ -1,0 +1,42 @@
+# fishball-core tests: history trim
+
+The history-trim feature (`src/history/`, design [ARCHITECTURE.md](<../../../../../docs/design/history-trim/ARCHITECTURE.md>) §2,
+plan [README.md](<../../../../../docs/design/history-trim/README.md>)). Entry file: [history.test.mjs](<../history.test.mjs>),
+registered once on the current DSH. Each block adds one module here and one register call in the entry.
+
+## Areas
+
+| module | block | what it covers | case ids | cases |
+|---|---|---|---|---|
+| [contracts.mjs](<contracts.mjs>) | contracts (logic-free) | `constants.js` HISTORY, `config.js` Config and HISTORY_CONFIG, `schema.js`'s six schemas, `types.js` | HT-CON-* | 185 |
+
+## How it is observed
+
+- **Level:** unit, black box. The modules are imported with `fishball-test-helpers/bind` (`importBound`), so
+  `@deepseek-ai/schemastery` is the current DSH's; only exports are read, never the implementation source.
+- **Oracle:** the requirements as restated in `contracts.mjs` (`REQ`). The settled-attempt rule is the literal of
+  fishball-taskboard's `HOST.settledAttempt`: that file is not a public export of fishball-taskboard, so the
+  runner's independence check does not allow importing it.
+
+## Case index (HT-CON)
+
+| ids | technique | covers |
+|---|---|---|
+| EP-01…03 | EP | HISTORY deep-frozen data; the 15 states; the 3 onFailure values |
+| ST-01 | ST | transition keys are the 12 success-path non-terminal states; one row per terminal (cleaned, rolled-back, paused) without an entry |
+| ST-02 (12 rows) | ST | each state's next edge and non-empty action |
+| DT-01 (12 rows) | DT | each state's failure edge: roll-back before published, roll-back-unless-written for published…retired, forward for complete |
+| ST-03…05 | ST | walk from pending visits the success order once and stops at cleaned; next/onFailure in their domains; distinct actions |
+| EP-04, EP-05, ST-06 (15 rows) | EP/ST | recovery groups, partition of all 15 states, each state's recovery class |
+| EP-06…11, BVA-01 | EP/BVA | row, pointer field names, files, logCode (distinct `history-*`, three required codes), event, successor, checkpointSource, firstGeneration 0, journalVersion 1 |
+| EP-12, DT-02 (10 rows), BVA-02 | EP/DT/BVA | HISTORY_CONFIG; Config for absent / true / false / malformed (no, 0, null, 'false', 1, object) values; Config(undefined) |
+| EP-13, EP-14 | EP | types.js has no runtime export; schema.js exports six callables |
+| EP-15, BVA-03 | EP/BVA | PointerSchema: old `{sessionId}` pointer; generation 0 / -1 / 1.5; empty sessionId or manifest |
+| BVA-04, EP-16, BVA-05, EP-17 | BVA/EP | SourceRefSchema, CoverageSchema, SeqMapSchema (naturals at 0 / -1 / 1.5), ManifestSchema (each required field missing) |
+| EP-18, BVA-06, EP-19, DT-03, EP-20, DT-04 | EP/BVA/DT | JournalSchema: required fields, truncated journal, version 0/1/2/'1', naturals, all 15 states and unknown ones, archive flags (intent/staged/verified exactly true, digest non-empty), absent optionals stay absent, present optional objects missing a field, failure code ∈ logCode and failure.at a state |
+
+## Run
+
+```bash
+node scripts/test.mjs fishball-core --file=history
+```
