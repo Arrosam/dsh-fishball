@@ -212,6 +212,8 @@ for (const [label, changes] of [['OFF', { enabled: false }], ['a model timeout c
     await scan
     if (changes.enabled === false) assert.deepEqual(w.calls.headers, [], 'OFF stops fetching even when saved mid-scan')
     const after = w.store.read()
-    assert.deepEqual([after.cursor, watchHealth(after.health)], [before.cursor, watchHealth(before.health)], 'an invalidated scan commits no frontier and is not a provider failure')
+    // Off holds no connection, so the watch reads idle (owner decision); any other save keeps it.
+    const expected = changes.enabled === false ? { ...watchHealth(before.health), watch: 'idle' } : watchHealth(before.health)
+    assert.deepEqual([after.cursor, watchHealth(after.health)], [before.cursor, expected], 'an invalidated scan commits no frontier and is not a provider failure')
   })
 }

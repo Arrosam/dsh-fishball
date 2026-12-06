@@ -5,7 +5,7 @@ import { createDelivery, dispatchAt, headOf } from './delivery.js'
 import { ownerView } from './store.js'
 import { STATE, bodyOf, canSeal, importantDueAt, localDay, nextDigestAt, plan, readVerdict, senderOf, subjectOf } from './plans.js'
 
-const CODE = Object.freeze({ ready: 'ready', noIdle: 'no-idle', rate: 'rate-limited', epoch: 'epoch-changed', auth: 'auth', tls: 'tls', busy: 'storage-pressure',
+const CODE = Object.freeze({ idle: 'idle', ready: 'ready', noIdle: 'no-idle', rate: 'rate-limited', epoch: 'epoch-changed', auth: 'auth', tls: 'tls', busy: 'storage-pressure',
   model: 'model-unavailable', invalid: 'invalid-output', missing: 'body-unavailable', budget: 'budget-exhausted' })
 const WATCH_CODES = new Set([CODE.rate, CODE.epoch, CODE.auth, CODE.tls, CODE.busy])
 const CONNECTED = new Set([CODE.ready, CODE.noIdle])
@@ -224,8 +224,10 @@ export function createShadow({ store, mail, model, wake, now = Date.now, jitter 
     generation = new AbortController()
     // Off holds no connection; on again reconnects and catches up from the stored cursor (any Save while on also
     // reads the Inbox once, which is harmless).
-    if (running()) mailChanged()
-    else mail.disconnect?.()
+    if (running()) return mailChanged()
+    mail.disconnect?.()
+    // Off holds no connection, so the status must not keep saying Connected.
+    void patch(state => { if (!on(state)) state.health.watch = CODE.idle }).catch(() => {})
   }
 
   async function step() {
