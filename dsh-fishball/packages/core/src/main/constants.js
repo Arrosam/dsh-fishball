@@ -70,6 +70,7 @@ export const MAIN = Object.freeze({
     questionRecovery: 'recovering pending question replies',
     model: 'applying Fishball\'s model',
     id: 'applying Fishball\'s id setting',
+    stalePort: 'dropping the stored exposure.port',
   }),
 })
 

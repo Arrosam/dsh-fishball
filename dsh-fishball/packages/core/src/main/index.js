@@ -60,6 +60,7 @@ import { openTargets } from '../targets/store.js'
 import { EXPOSURE } from '../exposure/constants.js'
 import { registerExposureRoutes } from '../exposure/routes.js'
 import { exposedUrlOf } from '../exposure/url.js'
+import { dropStalePort } from '../exposure/cleanup.js'
 import { Config, valueAt } from './config.js'
 import { openGeneratedId } from './identity.js'
 import { MAIN } from './constants.js'
@@ -100,6 +101,7 @@ export async function apply(ctx, config) {
   const setting = (key) => valueAt(config, MAIN.setting[key])
   // The Exposed URL in force: a stored value the rule refuses is the local default (`null`).
   const exposedUrl = () => exposedUrlOf(setting('exposureUrl'))
+  void dropStalePort(ctx, config, MAIN.name, warn(MAIN.text.stalePort))
 
   // 1. tables, and the generated id (identity.js)
   let targets, questions
