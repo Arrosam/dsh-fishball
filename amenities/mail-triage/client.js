@@ -23,9 +23,9 @@ window.__ModuleLoader__.load({
       button: Object.freeze({ size: 'sm', variant: 'outline' }),
       card: 'fb.card.mail',
       /** The design's unit symbol for seconds. */
-      pollUnit: 's',
+      secondsUnit: 's',
       /** Browser copy of src/config-values.js SETTINGS defaults, shown as placeholders. */
-      defaults: Object.freeze({ pollIntervalSeconds: 30 }),
+      defaults: Object.freeze({ pollIntervalSeconds: 30, modelTimeoutSeconds: 120 }),
       /** The staged card's slot for a refusal that belongs to no single field (conflict, invalid, unavailable). */
       form: 'form',
       /** A staged switch or checkbox as text (the kit stages texts): on, or empty. */
@@ -35,8 +35,11 @@ window.__ModuleLoader__.load({
     const SETTINGS_PATH = 'api/fishball/mail-triage/settings'
     // Periodic refreshes skip model discovery; the catalog is read on open, retry and conflict reload.
     const STATUS_VIEW = '?view=status'
-    const MODE = Object.freeze({ off: 'off', shadow: 'shadow', live: 'live' })
+    /** Browser copies of src/config-values.js ranges (the owner route checks them again). */
     const POLL = Object.freeze({ min: 15, max: 600 })
+    const MODEL_TIMEOUT = Object.freeze({ min: 5, max: 25_535 })
+    /** An empty time zone is prefilled with the browser's; it is saved with the next Save. */
+    const BROWSER_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone
     const TIME = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/
     const HOUR_MS = 3_600_000
     const STATUS_REFRESH_MS = 30_000
@@ -50,47 +53,45 @@ window.__ModuleLoader__.load({
     /** The kit's state tones (its StateLine) for this page's states. */
     const TONE = Object.freeze({ ready: 'ok', warning: 'warn', idle: 'idle', error: 'bad' })
     const ERRORS = Object.freeze({ 'invalid-settings': 'invalid', 'settings-unavailable': 'unavailable', 'route-unavailable': 'routeUnavailable',
-      'revision-conflict': 'conflict', 'excerpt-consent-required': 'required', 'wake-consent-required': 'wakeRequired' })
+      'revision-conflict': 'conflict' })
     /** The field a refusal word is shown under; any other word is the card's own (MAIL.form). */
-    const REFUSAL_FIELD = Object.freeze({ required: 'excerptConsent', wakeRequired: 'wakeConsent', modelRequired: 'route', routeUnavailable: 'route' })
+    const REFUSAL_FIELD = Object.freeze({ modelRequired: 'route', routeUnavailable: 'route' })
+    /** Model health that still lets the switch run (src/shadow.js); any other is held. */
+    const MODEL_OK = Object.freeze(['idle', 'ready'])
     /** The route's catalog status as the kit's model rows read it; notes for a catalog that was read but is short. */
     const CATALOG = Object.freeze({ status: Object.freeze({ error: 'failed' }), ready: 'ready', note: Object.freeze({ empty: 'catalogEmpty', partial: 'catalogPartial' }) })
     const HEALTH = Object.freeze({ ready: 'connected', idle: 'notConnected', auth: 'auth', tls: 'tls', 'rate-limited': 'cooldown',
       'epoch-changed': 'epochChanged', 'storage-pressure': 'storagePressure' })
     const en = {
-      status: 'Status', monitoring: 'Monitoring', model: 'Triage model', privacy: 'Wake privacy', digest: 'Daily digest', advanced: 'Advanced', review: 'Review',
-      mode: 'Mode', off: 'Off', shadow: 'Shadow', live: 'Live', holding: 'Holding', watch: 'Inbox watch', notConfigured: 'Not configured',
+      status: 'Status', monitoring: 'Monitoring', model: 'Triage model', digest: 'Daily digest', advanced: 'Advanced', review: 'Review',
+      mode: 'Mode', off: 'Off', holding: 'Holding', watch: 'Inbox watch', notConfigured: 'Not configured',
       notConnected: 'Not connected', connected: 'Connected', auth: 'Authentication failed', tls: 'TLS failed', cooldown: 'Cooldown',
       epochChanged: 'Mailbox identity changed', storagePressure: 'Storage pressure', lastScan: 'Last scan', lastClassification: 'Last classification',
       nextProbe: 'Next probe', nextCheck: 'Next check', held: 'Held', oldest: 'Oldest held', overdue: 'Overdue', manual: 'Manual review',
       unconfirmed: 'Unconfirmed', poll: 'Check every (seconds)', account: 'Account', mailbox: 'Mailbox', inbox: 'Inbox', route: 'Provider / model',
       unset: 'Not set', ready: 'Ready', unavailable: 'Unavailable', routeUnavailable: 'Model unavailable', savedUnavailable: 'saved, unavailable',
       catalogEmpty: 'No models', catalogError: 'Catalog unavailable', catalogPartial: 'Catalog incomplete', loading: 'Loading…',
-      disclose: 'Send sender, subject, excerpt and rules to {provider}, which may retain them', required: 'Required to save',
-      wakeConsent: 'Allow Fishball to receive email headers', wakeCopy: 'Fishball’s model provider sees sender, subject and reason in chat history, never the body.',
       time: 'Time', zone: 'Time zone', quiet: 'Quiet hours', from: 'From', to: 'To', senders: 'Always-wake senders',
       open: 'Open review', close: 'Close review',
       noBatches: 'No batches', batch: 'Batch', delivery: 'Delivery', entries: 'Entries', important: 'Important', sealed: 'Sealed', accepted: 'Accepted',
       admitted: 'Admitted', unresolved: 'Unconfirmed', dismissed: 'Dismissed', expired: 'Expired', saved: 'Saved', unsaved: 'Unsaved changes',
-      blocked: 'Unsaved changes · disclosure not confirmed', savedRoute: 'Saved: {route}', discard: 'Discard', save: 'Save', saving: 'Saving…',
-      invalid: 'Invalid settings', conflict: 'Settings changed', wakeRequired: 'Wake privacy required', modelRequired: 'Model required', retry: 'Retry',
+      discard: 'Discard', save: 'Save', saving: 'Saving…',
+      invalid: 'Invalid settings', conflict: 'Settings changed', modelRequired: 'Model required', retry: 'Retry',
     }
     const zh = {
-      status: '状态', monitoring: '监控', model: '分拣模型', privacy: '唤醒隐私', digest: '每日摘要', advanced: '高级', review: '审阅',
-      mode: '模式', off: '关闭', shadow: '影子', live: '实时', holding: '暂存中', watch: '收件箱监控', notConfigured: '未配置',
+      status: '状态', monitoring: '监控', model: '分拣模型', digest: '每日摘要', advanced: '高级', review: '审阅',
+      mode: '模式', off: '关闭', holding: '暂存中', watch: '收件箱监控', notConfigured: '未配置',
       notConnected: '未连接', connected: '已连接', auth: '认证失败', tls: 'TLS 失败', cooldown: '冷却中', epochChanged: '邮箱标识已更改',
       storagePressure: '存储空间不足', lastScan: '最近扫描', lastClassification: '最近分拣', nextProbe: '下次探测', nextCheck: '下次检查',
       held: '暂存', oldest: '最久暂存', overdue: '逾期', manual: '人工审阅', unconfirmed: '未确认', poll: '检查间隔（秒）',
       account: '帐户', mailbox: '邮箱', inbox: '收件箱', route: '提供商 / 模型', unset: '未设置', ready: '就绪', unavailable: '不可用',
       routeUnavailable: '模型不可用', savedUnavailable: '已保存，不可用', catalogEmpty: '无模型', catalogError: '模型目录不可用',
-      catalogPartial: '模型目录不完整', loading: '加载中…', disclose: '将发件人、主题、摘录及规则发送给 {provider}，对方可能保留这些信息',
-      required: '确认后才能保存', wakeConsent: '允许 Fishball 接收邮件头', wakeCopy: 'Fishball 的模型提供商可以看到聊天记录中的发件人、主题及原因，但看不到正文。',
+      catalogPartial: '模型目录不完整', loading: '加载中…',
       time: '时间', zone: '时区', quiet: '免打扰时段', from: '开始', to: '结束', senders: '始终唤醒的发件人',
       open: '打开审阅', close: '关闭审阅', noBatches: '无批次',
       batch: '批次', delivery: '投递', entries: '条目数', important: '重要邮件', sealed: '已封存', accepted: '已接受', admitted: '已接纳',
-      unresolved: '未确认', dismissed: '已忽略', expired: '已过期', saved: '已保存', unsaved: '未保存的更改', blocked: '未保存的更改 · 尚未确认披露',
-      savedRoute: '已保存：{route}', discard: '放弃', save: '保存', saving: '保存中…', invalid: '设置无效', conflict: '设置已更改',
-      wakeRequired: '需要确认唤醒隐私', modelRequired: '需要选择模型', retry: '重试',
+      unresolved: '未确认', dismissed: '已忽略', expired: '已过期', saved: '已保存', unsaved: '未保存的更改',
+      discard: '放弃', save: '保存', saving: '保存中…', invalid: '设置无效', conflict: '设置已更改', modelRequired: '需要选择模型', retry: '重试',
     }
 
     const routeKey = route => route ? JSON.stringify([route.provider, route.model]) : EMPTY
@@ -107,23 +108,21 @@ window.__ModuleLoader__.load({
     const flag = on => (on ? MAIL.flag.on : MAIL.flag.off)
     /** The saved settings as the card's staged texts (the kit stages texts; booleans and the route are encoded). */
     const textsOf = settings => ({
-      mode: settings?.mode ?? MODE.shadow, route: routeKey(settings?.route), excerptConsent: flag(settings?.excerptConsent),
-      wakeConsent: flag(settings?.wakeConsent), pollIntervalSeconds: settings ? String(settings.pollIntervalSeconds) : EMPTY,
-      digestTime: settings?.digestTime ?? EMPTY, digestEnabled: flag(settings?.digestEnabled), timeZone: settings?.timeZone ?? EMPTY,
+      enabled: flag(settings?.enabled), route: routeKey(settings?.route),
+      modelTimeoutSeconds: settings ? String(settings.modelTimeoutSeconds) : EMPTY, pollIntervalSeconds: settings ? String(settings.pollIntervalSeconds) : EMPTY,
+      digestTime: settings?.digestTime ?? EMPTY, digestEnabled: flag(settings?.digestEnabled),
+      timeZone: settings ? settings.timeZone ?? BROWSER_ZONE : EMPTY,
     })
     const fallback = value => value ?? DASH
     const timestamp = (at, zone) => at == null ? DASH : new Intl.DateTimeFormat(undefined, {
       dateStyle: 'short', timeStyle: 'medium', timeZone: zone ?? 'UTC',
     }).format(at)
 
-    /** The effective mode as one status line (the card's head and the status details). */
-    function modeFact(data, t) {
-      const { settings, effectiveMode, routeAvailable } = data
-      const shown = t(effectiveMode)
-      const holding = effectiveMode === MODE.live && settings.route && !routeAvailable
-      const text = effectiveMode !== settings.mode ? shown + FACT_SEP + t('savedRoute', { route: t(settings.mode) }) :
-        holding ? shown + FACT_SEP + t('holding') : shown
-      return { text, tone: holding ? TONE.warning : effectiveMode === MODE.off ? TONE.idle : TONE.ready }
+    /** The saved switch as one status line (the card's head and the Monitoring fact): ON holds while it cannot run. */
+    function stateOf({ settings, status, routeAvailable }, kit, t) {
+      if (!settings.enabled) return { text: t('off'), tone: TONE.idle }
+      return !status.configured || !routeAvailable || !MODEL_OK.includes(status.model) ? { text: t('holding'), tone: TONE.warning }
+        : { text: kit.copy.word('running'), tone: TONE.ready }
     }
 
     async function exchange(options, view = EMPTY) {
@@ -178,19 +177,9 @@ window.__ModuleLoader__.load({
         [EMPTY, ...zones].map(zone => h('option', { key: zone, value: zone }, zone || DASH)))
     })
 
-    /** A consent checkbox with its design label and tip, and the refusal under it. */
-    function Consent({ kit, k, staged, field, disabled }) {
-      return h(React.Fragment, null,
-        h('div', { className: kit.css.check, 'data-mail-triage-consent': field },
-          h(kit.Checkbox, { label: kit.copy.label(k), checked: staged.draft[field] === MAIL.flag.on, disabled, onChange: checked => staged.edit(field, flag(checked)) }),
-          h(kit.InfoTip, { k })),
-        h(kit.FieldError, { text: staged.errorOf(field) }))
-    }
-
     /**
-     * The design's card, one staged Save through the owner route. The consents appear only where Save needs them
-     * (a newly picked model, Live) or where one is given and can be withdrawn; the server checks them again, and
-     * its refusals show under the field they name.
+     * The design's card, one staged Save through the owner route. The server checks every field again, and its
+     * refusals show under the field they name.
      */
     function MailCard({ kit, t, mail }) {
       kit.useLanguage()
@@ -199,7 +188,7 @@ window.__ModuleLoader__.load({
       const conflict = React.useRef(false)
       const staged = kit.useStaged({
         id: MAIL.card, values: textsOf(settings),
-        rules: { pollIntervalSeconds: kit.rules.range(POLL.min, POLL.max) },
+        rules: { pollIntervalSeconds: kit.rules.range(POLL.min, POLL.max), modelTimeoutSeconds: kit.rules.range(MODEL_TIMEOUT.min, MODEL_TIMEOUT.max) },
         // A discard after a conflict reads the other owner's settings, as the Discard of the earlier page did.
         onDiscard: () => { if (conflict.current) mail.retry(); conflict.current = false },
         save: draft => save(draft),
@@ -209,29 +198,20 @@ window.__ModuleLoader__.load({
       const route = routeOf(draft.route)
       const savedKey = routeKey(settings?.route)
       const routeChanged = draft.route !== savedKey
-      const live = draft.mode === MODE.live
-      const enabling = live && settings?.mode !== MODE.live
-      const restoringWake = live && draft.wakeConsent === MAIL.flag.on && !settings?.wakeConsent
-      const excerptNeeded = Boolean(route) && (routeChanged || enabling || restoringWake)
-      /** The client's own checks, the same as the owner route's (src/settings.js post), keyed by field. */
-      const refusals = texts => {
-        const zoneMissing = !texts.timeZone && (texts.digestEnabled === MAIL.flag.on || texts.mode !== MODE.off && data.status.configured)
-        return Object.fromEntries([
-          excerptNeeded && texts.excerptConsent !== MAIL.flag.on && ['required'],
-          enabling && texts.wakeConsent !== MAIL.flag.on && ['wakeRequired'],
-          enabling && !texts.route && ['modelRequired'],
-          !TIME.test(texts.digestTime) && ['invalid', 'digestTime'],
-          zoneMissing && ['invalid', 'timeZone'],
-        ].filter(Boolean).map(([word, field]) => [field ?? REFUSAL_FIELD[word], t(word)]))
-      }
+      /** The client's own checks, the same as the owner route's (src/settings-fields.js), keyed by field. */
+      const refusals = texts => Object.fromEntries([
+        texts.enabled === MAIL.flag.on && !texts.route && ['modelRequired'],
+        !TIME.test(texts.digestTime) && ['invalid', 'digestTime'],
+        texts.digestEnabled === MAIL.flag.on && !texts.timeZone && ['invalid', 'timeZone'],
+      ].filter(Boolean).map(([word, field]) => [field ?? REFUSAL_FIELD[word], t(word)]))
       async function save(texts) {
         const local = refusals(texts)
         if (Object.keys(local).length) return local
         conflict.current = false
         try {
           const { settings: next } = await exchange({ method: 'POST', headers: JSON_HEADER, body: JSON.stringify({
-            ...settings, mode: texts.mode, route: routeOf(texts.route), excerptConsent: texts.excerptConsent === MAIL.flag.on,
-            wakeConsent: texts.wakeConsent === MAIL.flag.on, pollIntervalSeconds: Number(texts.pollIntervalSeconds), digestTime: texts.digestTime,
+            ...settings, enabled: texts.enabled === MAIL.flag.on, route: routeOf(texts.route),
+            modelTimeoutSeconds: Number(texts.modelTimeoutSeconds), pollIntervalSeconds: Number(texts.pollIntervalSeconds), digestTime: texts.digestTime,
             digestEnabled: texts.digestEnabled === MAIL.flag.on, timeZone: texts.timeZone || null,
           }) })
           mail.commit(next, routeChanged)
@@ -242,36 +222,26 @@ window.__ModuleLoader__.load({
           return { [REFUSAL_FIELD[word] ?? MAIL.form]: t(word) }
         }
       }
-      // A newly picked model needs the excerpt consent again; going back to the saved one restores the saved consent.
-      const pickRoute = selection => {
-        const key = routeKey(selection)
-        staged.edit('route', key)
-        staged.edit('excerptConsent', flag(key === savedKey && settings.excerptConsent))
-      }
       const disabled = staged.saving
-      const modeId = React.useId()
-      const fact = data ? modeFact(data, t) : null
+      const fact = data ? stateOf(data, kit, t) : null
       const catalogNote = CATALOG.note[data?.catalog?.status]
       return h(kit.Card, {
         k: MAIL.card, state, onRetry: mail.retry, dirty: staged.dirty, saved: staged.saved, footer: staged.footer, 'data-fishball-addon': ROW,
         tags: settings && !settings.route ? h(kit.KitTag, { tone: 'warn' }, kit.copy.word('modelNotSet')) : null,
         end: fact ? h(kit.StateLine, { tone: fact.tone }, fact.text) : null,
       }, settings ? [
-        h(kit.Row, { key: 'mode', k: 'fb.mail.mode' },
-          h(kit.Segmented, { id: modeId, label: kit.copy.label('fb.mail.mode'), value: draft.mode, disabled, onChange: mode => staged.edit('mode', mode),
-            options: Object.values(MODE).map(mode => ({ value: mode, label: t(mode), disabled: mode === MODE.live && !data.allowLive })) })),
+        h(kit.Row, { key: 'enabled', k: 'fb.mail.enabled' },
+          h(kit.Switch, { label: kit.copy.label('fb.mail.enabled'), checked: draft.enabled === MAIL.flag.on, disabled, onChange: on => staged.edit('enabled', flag(on)) })),
         h(kit.ModelRows, { key: 'model', k: 'fb.mail.model', value: route ?? undefined, unsetLabel: DASH, disabled,
-          groups: data.catalog?.providers ?? [], status: CATALOG.status[data.catalog?.status] ?? CATALOG.ready, onChange: pickRoute }),
+          groups: data.catalog?.providers ?? [], status: CATALOG.status[data.catalog?.status] ?? CATALOG.ready, onChange: selection => staged.edit('route', routeKey(selection)) }),
         catalogNote ? h('p', { key: 'catalog', className: kit.css.purpose, role: 'status' }, t(catalogNote)) : null,
         h(kit.FieldError, { key: 'route', text: staged.errorOf('route') }),
-        h(kit.Collapse, { key: 'excerpt', open: excerptNeeded || Boolean(route) && settings.excerptConsent },
-          h(Consent, { kit, k: 'fb.mail.excerptConsent', staged, field: 'excerptConsent', disabled })),
-        h(kit.Collapse, { key: 'wake', open: live || settings.wakeConsent },
-          h(Consent, { kit, k: 'fb.mail.wakeConsent', staged, field: 'wakeConsent', disabled })),
+        h(kit.StagedRow, { key: 'timeout', k: 'fb.mail.modelTimeout', staged, field: 'modelTimeoutSeconds', input: kit.NumberInput,
+          inputProps: { unit: MAIL.secondsUnit, placeholder: String(MAIL.defaults.modelTimeoutSeconds), disabled } }),
         h(kit.Row, { key: 'mailbox', k: 'fb.mail.mailbox' },
           h('span', { className: kit.css.muted }, (data.status.account ?? t('unset')) + FACT_SEP + t('inbox'))),
         h(kit.StagedRow, { key: 'poll', k: 'fb.mail.poll', staged, field: 'pollIntervalSeconds', input: kit.NumberInput,
-          inputProps: { unit: MAIL.pollUnit, placeholder: String(MAIL.defaults.pollIntervalSeconds), disabled } }),
+          inputProps: { unit: MAIL.secondsUnit, placeholder: String(MAIL.defaults.pollIntervalSeconds), disabled } }),
         // The digest's own switch: the design's card has none, but the owner route saves it with the time.
         h(kit.StagedRow, { key: 'digest', k: 'fb.mail.digestTime', staged, field: 'digestTime', inputProps: { type: 'time', disabled } },
           h(kit.Switch, { label: t('digest'), checked: draft.digestEnabled === MAIL.flag.on, disabled, onChange: on => staged.edit('digestEnabled', flag(on)) })),
@@ -283,13 +253,13 @@ window.__ModuleLoader__.load({
     function StatusCard({ kit, t, data }) {
       const { status, settings, routeAvailable, catalog } = data
       const stamp = at => timestamp(at, settings.timeZone)
-      const mode = modeFact(data, t)
+      const monitoring = stateOf(data, kit, t)
       const watch = status.configured ? t(HEALTH[status.watch] ?? 'unavailable') : t('notConfigured')
       const modelState = !settings.route ? 'unset' : !routeAvailable ? 'unavailable' :
-        !settings.excerptConsent || !['idle', 'ready'].includes(status.model) ? 'holding' : 'ready'
+        !MODEL_OK.includes(status.model) ? 'holding' : 'ready'
       const model = settings.route ? t(modelState) + FACT_SEP + displayRoute(settings.route, catalog?.providers ?? []) : t(modelState)
       const facts = [
-        ['mode', mode.text, mode.tone],
+        ['monitoring', monitoring.text, monitoring.tone],
         ['watch', watch, status.watch === 'ready' ? TONE.ready : status.watch === 'idle' ? TONE.idle : TONE.warning],
         ['model', model, { unset: TONE.idle, unavailable: TONE.error, holding: TONE.warning, ready: TONE.ready }[modelState]],
         ...(status.nextModelAt == null ? [] : [['nextProbe', stamp(status.nextModelAt)]]),
@@ -393,4 +363,4 @@ window.__ModuleLoader__.load({
     return { default: { name: ROW, apply } }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): af989f806af69ad3 */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 835c67a45b28e2e9 */
