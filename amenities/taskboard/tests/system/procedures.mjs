@@ -1,8 +1,6 @@
 /**
- * Shared steps of the procedure rows (procedure-library.test.mjs, procedure-flow.test.mjs; TBP3 in ./constants.mjs):
- * procedure bodies as test data, the library and step tools, a task's step views by name, staffing a step with a new
- * session and the oracle checks the rows reuse. Every expected value comes from ./constants.mjs (the requirements),
- * never from the implementation.
+ * Shared steps of the procedure rows (TBP3 in ./constants.mjs): procedure bodies as test data, the library and step
+ * tools, a task's step views by name, staffing a step with a new session and the checks the rows reuse.
  */
 import assert from 'node:assert/strict'
 import { AUTHORED, BLOCKED_REASON, FIXTURE, PROCEDURE, SEND_BACK, STATUS, TARGET, TOOL, WAKE_ENTRY } from './constants.mjs'
@@ -104,4 +102,3 @@ export function assertGateEntry(notice, id, task) {
 // ---------------------------------------------------------------- the waiting panel, wakes
 /** Q8: the task's row in the Waiting-for-you provider (the task review row reused), or undefined. */
 export const waitingRow = async (tb, taskId) => (await tb.call('coreWaitingRows', { source: SEND_BACK.source })).find((r) => r.taskId === taskId)
-/** The wake notices naming `id` since `mark`. */

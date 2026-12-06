@@ -1,14 +1,11 @@
-// TBP3 procedure library (docs/design/taskboard-procedure/README.md §1, §3, §2.6 "Project folders", §5; the owner's
-// answers Q2, Q9; the lead's fixed names of 2026-12-05): create / list / update / delete through taskboard_procedure
-// and the owner route, the bounds of a procedure, unique names per scope, the 100-per-board ceiling, availability by
-// Project ancestry, the three ways a task starts (library, temporary, none), copy on use, taskboard_update's procedure
-// before work starts, and Project deletion removing the procedures it owns. Techniques: BVA (Q9 bounds, the ceiling),
-// EP (scopes, procedure sources, tool vs route), DT (name collisions; update procedure × task history), ST (library
-// edit / delete after use). No implementation file was read.
+// TBP3 procedure library (docs/design/taskboard-procedure/README.md §1, §3, §2.6, §5; the owner's answers Q2, Q9): the
+// tool and the owner route, the Q9 bounds, names per scope, the 100-per-board ceiling, availability by Project ancestry,
+// how a task starts, copy on use, taskboard_update's procedure before work starts (once staffed: procedure-history) and
+// Project deletion. BVA, EP, DT, ST. No implementation file was read.
 import assert from 'node:assert/strict'
-import { FIXTURE, OWNER, PROCEDURE, PROJECT, ROUTE, STATUS, TARGET, TOOL, codePoints } from './system/constants.mjs'
-import { inputs, refusedWith, row, worker } from './system/cases.mjs'
-import { backToTodo, refusedRoute } from './system/owner.mjs'
+import { FIXTURE, OWNER, PROCEDURE, PROJECT, ROUTE, STATUS, TOOL, codePoints } from './system/constants.mjs'
+import { inputs, refusedWith, row } from './system/cases.mjs'
+import { refusedRoute } from './system/owner.mjs'
 import { json, sharedWorld } from './system/world.mjs'
 import { MISSING_PROCEDURE, bodyOf, createProcedure, idsOf, listed, procedureRoute, procedureTask, procedureTool, stagesOf, staff, stepOf, stepsOf } from './system/procedures.mjs'
 
@@ -233,7 +230,7 @@ row(world, 'TBPR-ST-01', 'copy on use', 'a task started from a library procedure
 })
 
 // ================================================================= taskboard_update procedure × task history (DT)
-row(world, 'TBPR-DT-02', 'update procedure', 'on a todo task that never had a binding taskboard_update sets a procedure by ID, replaces it inline (source null) and removes it (null); on an in_progress procedure task and on a todo task reopened after a binding it is PROCEDURE_STARTED and changes nothing', async (tb) => {
+row(world, 'TBPR-DT-02', 'update procedure', 'on a todo task that never had a binding taskboard_update sets a procedure by ID, replaces it inline (source null) and removes it (null); on an in_progress procedure task it is PROCEDURE_STARTED and changes nothing (a reopened todo task: procedure-history)', async (tb) => {
   const lib = await createProcedure(tb, bodyOf('update', [['A'], ['B']]))
   const fresh = await tb.addOne(FIXTURE.title('fresh'))
   await tb.ok(TOOL.update, { id: fresh, procedure: lib.id })
@@ -245,15 +242,10 @@ row(world, 'TBPR-DT-02', 'update procedure', 'on a todo task that never had a bi
   assert.equal((await tb.task(fresh)).procedure ?? null, null)
   const working = await procedureTask(tb, 'working', lib.id)
   await staff(tb, working, 'A')
-  const reopened = await tb.addOne(FIXTURE.title('reopened'))
-  await tb.attach(reopened, await worker(tb), TARGET.a.targetId)
-  await backToTodo(tb, reopened)
-  for (const [label, id, procedure] of [['in_progress', working, null], ['reopened todo', reopened, lib.id]]) {
-    const before = await tb.task(id)
-    refusedWith(await tb.tool(TOOL.update, { id, procedure }), code.started)
-    const after = await tb.task(id)
-    assert.deepEqual([after.status, after.version, after.procedure], [before.status, before.version, before.procedure], label + ': unchanged')
-  }
+  const before = await tb.task(working)
+  refusedWith(await tb.tool(TOOL.update, { id: working, procedure: null }), code.started)
+  const after = await tb.task(working)
+  assert.deepEqual([after.status, after.version, after.procedure], [before.status, before.version, before.procedure], 'unchanged')
 })
 
 // ================================================================= Project deletion (§2.6, §5)
