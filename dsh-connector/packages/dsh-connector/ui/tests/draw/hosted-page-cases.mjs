@@ -1,21 +1,18 @@
 /**
- * The hosted Fishball window's page URL and sidebar row (constants.mjs REMOTE; the settings redesign): the
- * connector snapshot's `hosted: {show, url}`, followed live. Techniques: a decision table (page hostname loopback?
- * × hosted url set?), BVA on the hostname (127.0.0.1 vs 127.0.0.2), a state transition of the url while the window
- * is open, the remote frame's readiness contract (origin, deadline, Refresh, language, the child becoming ready),
- * a state transition of `show` (the sidebar row only; the panel and Hand over stay), and the removed setting.
+ * The hosted Fishball window's page URL and sidebar row (constants.mjs REMOTE; the settings redesign, the single
+ * sidebar URL): the connector snapshot's `hosted: {show, url}`, followed live. Techniques: a decision table (page
+ * hostname loopback? × hosted url set?), BVA on the hostname (127.0.0.1 vs 127.0.0.2), the trusted frame's policy, a
+ * state transition of the url while the window is open (per page kind), the remote frame's readiness contract
+ * (origin, deadline, Refresh, language, the child becoming ready), a state transition of `show` (the sidebar row
+ * only; the panel and Hand over stay), and the removed setting.
  * The host world's quick access service states the hosted entry (world.mjs `options.hosted`, `publishHosted`).
  */
 import assert from 'node:assert/strict'
-import path from 'node:path'
 import test from 'node:test'
-import { pathToFileURL } from 'node:url'
 import { caseName } from 'dsh-connector-test-helpers/cases'
-import { readWithWorker } from 'dsh-connector-test-helpers/static/worker'
 import { assertNotReady, handOverButtons, mountHeader, mountMain, world } from './cases.mjs'
 import { windowView } from './frame-ready-cases.mjs'
-import { ATTR, CHILD, EMBED, EXPECT, FRAME_READY, LOOPBACK, PAGE_HOST, POLISH, PORTAL, REMOTE, ROUTE, SLOT, TAG, TEXT, WAIT } from './constants.mjs'
-import { HOST_CONSTANTS } from '../shell/constants.mjs'
+import { ATTR, CHILD, EXPECT, FRAME_READY, LOOPBACK, PAGE_HOST, POLISH, PORTAL, REMOTE, ROUTE, SLOT, TAG, TEXT, WAIT } from './constants.mjs'
 import { byTag, hostWorld, press, textIn, withAttr } from './world.mjs'
 
 const [en, zh] = TEXT.langs
@@ -45,19 +42,20 @@ async function assertRemoteFrame(v, framed = REMOTE.framed(en)) {
   assert.deepEqual(withAttr(v.view.tree(), ATTR.hostnameRefused), [], 'the hostname refusal beside a remote page')
   assertNoAdmission(v)
 }
-/** The loopback behaviour: one admit POST, the frame is its one-time url; the page URL is neither sent to admit nor framed. */
-async function assertAdmittedFrame(v) {
-  assert.ok(await v.page.waitFor(() => v.w.child.admissions.length > 0 && v.frame()?.props.src === v.w.child.admissions.at(-1).url), 'frame src: ' + v.frame()?.props.src)
-  assert.equal(admitPosts(v.page).length, EXPECT.once, 'admit POSTs')
-  assert.ok(![...admitPosts(v.page).map((r) => r.body ?? ''), ...v.w.child.admissions.map((a) => JSON.stringify(a))].some((text) => text.includes(REMOTE.hostname)), 'the page URL reached the admit route')
-  assert.deepEqual(framesNaming(v.view.tree(), REMOTE.hostname), [], 'the page URL was framed on a loopback page')
+/** The loopback behaviour without a page URL (H3): one more admit POST, the frame is its one-time url. */
+async function assertAdmitted(page, view, w, posts = 0) {
+  const src = () => byTag(view.tree(), TAG.iframe)[0]?.props.src
+  assert.ok(await page.waitFor(() => w.child.admissions.length > 0 && src() === w.child.admissions.at(-1).url), 'frame src: ' + src())
+  assert.equal(admitPosts(page).length, posts + EXPECT.once, 'admit POSTs')
 }
-/** The non-loopback behaviour without a page URL: the window POSTs admit and shows the hostname refusal, no frame. */
-async function assertAdmitRefused(page, view) {
-  assert.ok(await page.waitFor(() => admitPosts(page).length > 0), 'the window did not POST the admit route')
+/** The non-loopback behaviour without a page URL (H4): the window POSTs admit and shows the hostname refusal, no frame. */
+async function assertAdmitRefused(page, view, w, posts = 0) {
+  assert.ok(await page.waitFor(() => admitPosts(page).length > posts), 'the window did not POST the admit route')
   assert.ok(await page.waitFor(() => withAttr(view.tree(), ATTR.hostnameRefused).length > 0), 'no hostname refusal: ' + textIn(view.tree()))
   assert.deepEqual(byTag(view.tree(), TAG.iframe), [], 'a frame beside the refusal')
 }
+/** [page host, what the window does without a page URL] (DT-01 rules 2 and 3). */
+const WITHOUT_URL = Object.freeze([[PAGE_HOST.loopback, 'the admission', assertAdmitted], [PAGE_HOST.tunnel, 'the hostname refusal', assertAdmitRefused]])
 /** A fresh frame (new browsing context) at `framed`, hidden until its own readiness; the old frame's message cannot reveal it. */
 async function assertFreshRemoteFrame(v, stale, framed) {
   assert.ok(await v.page.waitFor(() => v.source() && v.source() !== stale), 'no fresh browsing context')
@@ -79,22 +77,19 @@ async function readyRemote(v) {
 
 export function registerHostedPageCases(sdk) {
   // ============================================================ DT-01: page hostname × hosted url
-  for (const host of LOOPBACK) {
-    rowCase(sdk, REMOTE.id.dt, 'rule 1 ' + host, `loopback page ${host}, hosted url set → POST admit once and frame its one-time url; the page URL is never sent to admit`, async (t) => {
-      await assertAdmittedFrame(await remoteWindow(t, sdk, host))
-    })
-  }
   rowCase(sdk, REMOTE.id.dt, 'rule 2', 'loopback page, hosted url null → POST admit and frame its one-time url', async (t) => {
-    await assertAdmittedFrame(await remoteWindow(t, sdk, PAGE_HOST.loopback, { hosted: REMOTE.noPage[0][1] }))
+    const v = await remoteWindow(t, sdk, PAGE_HOST.loopback, { hosted: REMOTE.noPage[0][1] })
+    await assertAdmitted(v.page, v.view, v.w)
   })
   for (const [label, hosted] of REMOTE.noPage) {
     rowCase(sdk, REMOTE.id.dt, 'rule 3 ' + label, `non-loopback page, ${label} → POST admit: the hostname refusal, no frame`, async (t) => {
-      const { page } = await world(t, sdk, { host: { hosted }, page: { host: PAGE_HOST.tunnel }, quickAccess: false })
-      await assertAdmitRefused(page, await mountMain(page))
+      const { w, page } = await world(t, sdk, { host: { hosted }, page: { host: PAGE_HOST.tunnel }, quickAccess: false })
+      await assertAdmitRefused(page, await mountMain(page), w)
     })
   }
-  for (const host of NON_LOOPBACK) {
-    rowCase(sdk, REMOTE.id.dt, 'rule 4 ' + host, `non-loopback page ${host}, hosted url set → no admit POST; the frame is the page URL with #view=chat&lang=en, hidden until ready`, async (t) => {
+  // Rule 1 (H1; loopback pages are new with the single sidebar URL): every page name frames the url, never admits.
+  for (const host of [...LOOPBACK, ...NON_LOOPBACK]) {
+    rowCase(sdk, REMOTE.id.dt, 'rule 1 ' + host, `page ${host}, hosted url set → no admit POST; the frame is the page URL (its token query kept) with #view=chat&lang=en, hidden until ready`, async (t) => {
       const v = await remoteWindow(t, sdk, host)
       await assertRemoteFrame(v)
       assert.ok(v.hidden(), 'the remote frame showed before its readiness')
@@ -104,22 +99,31 @@ export function registerHostedPageCases(sdk) {
       assertNoAdmission(v)
     })
   }
+  rowCase(sdk, REMOTE.id.policy, 'trusted frame', `the url's frame on a loopback page: no ${REMOTE.untrusted.join(' / ')}, exactly ${JSON.stringify(REMOTE.policy)}`, async (t) => {
+    const v = await remoteWindow(t, sdk, PAGE_HOST.loopback)
+    await assertRemoteFrame(v)
+    const { props } = v.frame()
+    assert.deepEqual(REMOTE.untrusted.filter((name) => props[name] !== undefined && props[name] !== false), [], JSON.stringify(props))
+    assert.deepEqual({ allow: props.allow, referrerPolicy: props.referrerPolicy }, REMOTE.policy)
+  })
 
   // ============================================================ ST-02: the url followed live
-  rowCase(sdk, REMOTE.id.live, 'live', 'non-loopback page, window open: url null (refusal) → set (the remote frame, no reload, no admit) → another url (a fresh frame there) → null (the admission again)', async (t) => {
-    const { w, page } = await world(t, sdk, { host: { hosted: REMOTE.noPage[0][1] }, page: { host: PAGE_HOST.tunnel }, quickAccess: false })
-    const view = await mountMain(page)
-    await assertAdmitRefused(page, view)
-    const posts = admitPosts(page).length
-    const src = () => byTag(view.tree(), TAG.iframe)[0]?.props.src
-    w.publishHosted(PAGE)
-    assert.ok(await page.waitFor(() => src() === REMOTE.framed(en)), 'no remote frame after the url arrived: ' + textIn(view.tree()))
-    w.publishHosted({ show: true, url: REMOTE.newer })
-    assert.ok(await page.waitFor(() => src() === REMOTE.newerFramed(en)), 'the frame did not follow the new url: ' + src())
-    assert.equal(admitPosts(page).length, posts, 'a page URL asked for an admission')
-    w.publishHosted(REMOTE.noPage[0][1])
-    assert.ok(await page.waitFor(() => admitPosts(page).length > posts && byTag(view.tree(), TAG.iframe).length === 0), 'the url left without the admission coming back')
-  })
+  for (const [host, label, withoutUrl] of WITHOUT_URL) {
+    rowCase(sdk, REMOTE.id.live, 'live ' + host, `page ${host}, window open: url null (${label}) → set (the remote frame, no reload, no admit) → another url (a fresh frame there) → null (${label} again)`, async (t) => {
+      const { w, page } = await world(t, sdk, { host: { hosted: REMOTE.noPage[0][1] }, page: { host }, quickAccess: false })
+      const view = await mountMain(page)
+      await withoutUrl(page, view, w)
+      const posts = admitPosts(page).length
+      const src = () => byTag(view.tree(), TAG.iframe)[0]?.props.src
+      w.publishHosted(PAGE)
+      assert.ok(await page.waitFor(() => src() === REMOTE.framed(en)), 'no remote frame after the url arrived: ' + textIn(view.tree()))
+      w.publishHosted({ show: true, url: REMOTE.newer })
+      assert.ok(await page.waitFor(() => src() === REMOTE.newerFramed(en)), 'the frame did not follow the new url: ' + src())
+      assert.equal(admitPosts(page).length, posts, 'a page URL asked for an admission')
+      w.publishHosted(REMOTE.noPage[0][1])
+      await withoutUrl(page, view, w, posts)
+    })
+  }
 
   // ============================================================ FR-01 / ST-01: the remote frame's readiness contract
   rowCase(sdk, REMOTE.id.ready, 'origin', "only a frame-ready message from the current remote frame AND the page URL's origin reveals it", async (t) => {
@@ -179,7 +183,7 @@ export function registerHostedPageCases(sdk) {
   // ============================================================ EP-06: the removed row setting
   rowCase(sdk, REMOTE.id.removed, 'ignored', `embed-UI's row configured with the removed ${REMOTE.removedKey} on a non-loopback page, no hosted url → the admission (hostname refusal), that address never framed or answered`, async (t) => {
     const { w, page } = await world(t, sdk, { host: { hosted: REMOTE.noPage[0][1], embedConfig: { [REMOTE.removedKey]: REMOTE.removedValue } }, page: { host: PAGE_HOST.tunnel }, quickAccess: false })
-    await assertAdmitRefused(page, await mountMain(page))
+    await assertAdmitRefused(page, await mountMain(page), w)
     assert.deepEqual(framesNaming(page.tree(), REMOTE.removedHost), [], 'the removed setting was framed')
     assert.ok(!(await w.request('GET', ROUTE.services)).text.includes(REMOTE.removedHost), 'the services answer carries the removed setting')
   })
@@ -198,13 +202,5 @@ export function registerHostedPageCases(sdk) {
     assert.ok(await page.waitFor(() => byTag(view.tree(), TAG.iframe).length === EXPECT.once), 'Open Fishball did not open the hidden entry\'s panel')
     w.publishHosted({ show: true, url: null })
     assert.ok(await page.waitFor(() => hostedRow(page).length === EXPECT.once), 'the Fishball row did not come back')
-  })
-
-  // ============================================================ the browser half's loopback names equal the host half's
-  rowCase(sdk, REMOTE.id.loopback, 'consistency', "client.shell.js's loopbackHostnames equal the host half's LOOPBACK.hostnames", async () => {
-    const { LOOPBACK: host } = await import(pathToFileURL(HOST_CONSTANTS.file).href)
-    const shell = path.join(EMBED.clientDir, REMOTE.shellChunk)
-    const { [shell]: read } = await readWithWorker(new URL(REMOTE.namesWorker, import.meta.url), { files: [shell] })
-    assert.deepEqual(read.lists, [[...host.hostnames]], read.error ?? 'loopbackHostnames in ' + REMOTE.shellChunk)
   })
 }

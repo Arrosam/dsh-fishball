@@ -210,18 +210,19 @@ Hand over / Take back, "Managed by", the managed row mark and their rows (UDRAW-
 
 ## Hosted page URL and sidebar row (hosted-page-cases.mjs)
 
-The settings redesign (IMPLEMENTATION.md "Connector"): the connector's UI snapshot states the hosted Fishball entry as
-`hosted: {show, url}` (url = Override URL ▸ Quick access URL, null for the local default; null without a hosted entry), which
-the shell follows live; embed-UI's YAML-only `remotePageUrl` is removed. The host world's quick access service states
+The settings redesign (IMPLEMENTATION.md "Connector") and the single sidebar URL (PLAN.md H1–H6, U1–U8): the connector's UI
+snapshot states the hosted Fishball entry as `hosted: {show, url}` (url = Override URL ▸ the current hosted entry's Quick
+access URL offer, null for the local default; null without a hosted entry), which the shell follows live; embed-UI's YAML-only `remotePageUrl` is removed. The host world's quick access service states
 the entry (`options.hosted`, `publishHosted`). Ids `HOSTED-PAGE-*`, `HOSTED-SHOW-*`.
 
 | Id | Technique | Rows |
 | --- | --- | --- |
-| HOSTED-PAGE-DT-01 | DT (page hostname loopback? × hosted url) | rule 1: 127.0.0.1, localhost, [::1] × url → admission, the url never sent or framed; rule 2: loopback × null → admission; rule 3: tunnel × url null / hosted null / not stated → admit POSTed, hostname refusal; rule 4: tunnel, 127.0.0.2 (BVA) × url → the url with #view=chat&lang=en, no admission, hidden until ready |
-| HOSTED-PAGE-ST-02 | ST | window open on a tunnel page: null → url → another url → null, followed without a reload |
+| HOSTED-PAGE-DT-01 | DT (page hostname loopback? × hosted url) | rule 1: 127.0.0.1, localhost, [::1], tunnel, 127.0.0.2 (BVA) × url → the url (token query kept, fragment replaced) with #view=chat&lang=en, no admission, hidden until ready; rule 2: loopback × null → admission; rule 3: tunnel × url null / hosted null / not stated → admit POSTed, hostname refusal |
+| HOSTED-PAGE-EP-07 | EP | the url's frame on a loopback page: no sandbox, not credentialless, `allow` clipboard-write *, no-referrer |
+| HOSTED-PAGE-ST-02 | ST | window open on a loopback page (admission) and on a tunnel page (refusal): null → url → another url → null, followed without a reload |
 | HOSTED-PAGE-FR-01, -ST-01, -EP-04, -EP-05 | EP / BVA / ST | the remote frame's readiness (origins, version, deadline, Open again), Refresh, language, the child becoming ready, zh, the services read failing |
 | HOSTED-PAGE-EP-06 | EP | a hand-configured `remotePageUrl` on embed-UI's row is ignored (never framed or answered) |
 | HOSTED-SHOW-ST-01 | ST | show false removes the Fishball sidebar row only (panel, Open Fishball and Hand over stay); true brings it back |
-| HOSTED-PAGE-LOOPBACK | EP | the browser half's loopback names equal the host half's |
+| OPEN-WINDOW (open-window-cases.mjs) | DT, EP | Open in new window: present on the hosted row framing a url (loopback en, tunnel zh: label and lang) and on quick access rows (also without credentialless); absent on the admission, the hostname refusal, a child not ready and the hint; a click calls window.open(src, _blank, noopener,noreferrer) once |
 
-Retired: remote-page-cases.mjs (REMOTE-EP-01…05, REMOTE-DT-01, REMOTE-FR-01, REMOTE-ST-01: the removed setting).
+Retired: HOSTED-PAGE-LOOPBACK (the browser half has no loopback list since the single sidebar URL); remote-page-cases.mjs (REMOTE-EP-01…05, REMOTE-DT-01, REMOTE-FR-01, REMOTE-ST-01: the removed setting).

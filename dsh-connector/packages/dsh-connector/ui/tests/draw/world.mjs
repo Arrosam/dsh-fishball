@@ -395,10 +395,11 @@ function eventSourceClass(world, page, timers, beforeFrame) {
  * @param options.connector - DESIGN.md §28: load dsh-agent-connector's browser entry too (default
  *   true; the marks part is its chunk). false is a page without the connector's client entry.
  * @param options.failConnectorChunks - connector chunk files whose load rejects (a failed fetch).
+ * The page records every window.open call's arguments in `opened`.
  */
 export async function openPage(t, world, { host = PAGE_HOST.loopback, failServices = false, withoutConfigForms = false, embed = true, connector = true, failConnectorChunks = [], lang = TEXT.langs[0], holdChunks = [], interceptFetch, hidden = false, timers, onCommit, prepareBrowser, beforeFrame, prepare = () => {}, adaptReact } = {}) {
   const baseURI = PAGE_HOST.scheme + host + ':' + PAGE_HOST.port + ROUTE.absolutePrefix
-  const page = { baseURI, requests: [], chunks: [], streams: [], navigations: [], dictionaries: [], errors: [] }
+  const page = { baseURI, requests: [], chunks: [], streams: [], navigations: [], dictionaries: [], errors: [], opened: [] }
   const pageFetch = async (input, init = {}) => {
     const url = new URL(String(input instanceof Request ? input.url : input), baseURI)
     const method = String(init.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase()
@@ -420,6 +421,8 @@ export async function openPage(t, world, { host = PAGE_HOST.loopback, failServic
   class FrameElement {}
   FrameElement.prototype.credentialless = false
   sandbox.sandbox.HTMLIFrameElement = sandbox.window.HTMLIFrameElement = FrameElement
+  // window.open records its arguments (Open in new window) and opens nothing.
+  sandbox.sandbox.open = sandbox.window.open = (...args) => { page.opened.push(args); return null }
   prepareBrowser?.(sandbox, frames)
 
   prepare(sandbox)

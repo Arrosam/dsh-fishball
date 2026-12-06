@@ -9,7 +9,7 @@ import { scenario } from 'dsh-connector-test-helpers/connector-world/world'
 import { BUDGET, HTTP } from 'dsh-connector-test-helpers/connector-world/constants'
 import { K1, SIDEBAR, SURFACE } from './constants.mjs'
 
-export { call, eventually, okCall, refusedCall }
+export { eventually, okCall, refusedCall }
 const { TOOL } = K1
 
 /** The scenario's DSH with an empty token list. */
@@ -43,11 +43,11 @@ export async function listenOn(t, w, a) {
 }
 
 export const entryOf = async (w, key) => (await stateOf(w)).entries.find((entry) => entry.key === key)
-/** The entry's sidebar view as the state route answers it: {hosted, show, url, source, exposedUrl, agentUrl}. */
+/** The entry's sidebar view as the state route answers it: {hosted, show, url, source, agentUrl, publishedUrl}. */
 export async function sidebarOf(w, key) {
   const e = await entryOf(w, key)
   assert.ok(e, 'no state entry ' + key)
-  return { hosted: e.hosted, ...e.sidebar, exposedUrl: e.exposedUrl, agentUrl: e.agentUrl }
+  return { hosted: e.hosted, ...e.sidebar, agentUrl: e.agentUrl, publishedUrl: e.quickAccessPublishedUrl }
 }
 /** Waits until the entry's sidebar view has every field of `expected`; then asserts it (the oracle). */
 export async function expectSidebar(w, key, expected, what) {

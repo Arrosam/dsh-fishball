@@ -18,7 +18,7 @@ export const WORLD = Object.freeze({
   tokensField: 'tokens',
   op: Object.freeze({ set: 'set', unset: 'unset' }),
   status: Object.freeze({ ready: 'ready', unavailable: 'unavailable' }),
-  source: Object.freeze({ override: 'override', exposed: 'exposed', agent: 'agent', local: 'local', none: 'none' }),
+  source: Object.freeze({ override: 'override', agent: 'agent', local: 'local', none: 'none' }),
   route: Object.freeze({
     state: '/api/dsh-connector/settings/state',
     notice: '/api/dsh-connector/tokens/notice',
@@ -98,8 +98,10 @@ export const WORD = Object.freeze({
   newToken: 'New token', tokenName: 'Name', create: 'Create', copy: 'Copy', done: 'Done', cancel: 'Cancel', shownOnce: 'Shown once',
   enabled: 'Enabled', del: 'Delete', deleteUnused: 'Delete unused', more: (n) => 'Show ' + n + ' more', menu: 'Edit', noTokens: 'No tokens',
   show: 'Show in sidebar', order: 'Order', edit: 'Edit', save: 'Save', discard: 'Discard', displayName: 'Display name', overrideUrl: 'Override URL',
-  hosted: 'Hosted', exposedFrom: 'From Fishball', overrideWins: 'Override wins', noUrl: '—', separator: ' · ', up: '↑', down: '↓',
-  source: Object.freeze({ override: 'Override', exposed: 'Exposed URL', agent: 'From agent', local: 'Local default', none: 'Not set' }),
+  hosted: 'Hosted', hostedFrom: 'From Fishball', overrideWins: 'Override wins', noUrl: '—', separator: ' · ', up: '↑', down: '↓',
+  source: Object.freeze({ override: 'Override', agent: 'From agent', local: 'Local default', none: 'Not set' }),
+  /** The source word the single sidebar URL removed (the Exposed URL): never shown. */
+  removedSource: 'Exposed URL',
   saveFailed: 'The settings were not saved.',
   createFailed: (code) => 'No token was created (' + code + ').',
   copied: 'Copied',
