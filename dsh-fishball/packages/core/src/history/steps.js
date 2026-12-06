@@ -1,11 +1,7 @@
 /**
- * The rotation's actions (ARCHITECTURE.md §2.3, §2.4, §2.7, §2.10): one function per action name of HISTORY.transitions,
- * each doing its step's writes and returning the journal in the next state, and the late-write check after `done`.
- * rotation.js runs them in table order; recovery.js settle decides every failure. Add and switch only (§2.10 I1, I2):
- * no action removes, retires or rewrites anything that existed before it, and nothing switches back.
- *
- * Identity across generations: a manager log produced by generation p is described by p's manifest
- * (its coverage) and seqmap (its SeqMap); lineageOf finds them. Generation 0 has neither.
+ * The rotation's actions (ARCHITECTURE.md §2.3), each returning the journal in the next state, and the late-write check.
+ * Add and switch only (§2.5 I1, I2): no action removes or rewrites anything that existed before it. A log produced by
+ * generation p is described by p's manifest (coverage) and seqmap; lineageOf finds them. Generation 0 has neither.
  */
 import { isDeepStrictEqual } from 'node:util'
 import { coverage } from './coverage.js'
@@ -23,26 +19,18 @@ import { selectionIn } from '../manager/session.js'
 const { state: STATE, logCode: CODE, rotation: ROTATION, log: LOG, event: EVENT } = HISTORY
 const { fault: FAULT } = ROTATION
 
-/** A Verdict that is not ok becomes the step's failure. */
 function required(verdict) {
   if (!verdict.ok) throw new HistoryError(verdict.code, verdict.reason)
 }
 
-/** Owner messages and assistant entries of the turns: an archive's message count (manifest). */
 const messagesOf = (turns) => turns.reduce((count, { user, assistant }) => count + (user === undefined ? 0 : 1) + assistant.length, 0)
 
-/**
- * Whether a log accepted a write after `head` (§2.10 I6): any event but the session/end-seed a resume of
- * a staged log appends. Events are contiguous from seq 0, so seq is the index.
- */
+/** Whether a log accepted a write after `head` (I6): any event but a resume's session/end-seed. seq is the index. */
 const acceptedWrite = (events, head) => events.slice(head + 1).some(({ type }) => type !== EVENT.endSeed)
 
 /** The marker a fence callback returns when the plan no longer matches the frozen log. */
 const STALE = Symbol('stale-plan')
 
-/**
- * @param {object} deps  createRotation's deps (ARCHITECTURE.md §2.7) and its `writer` (writer.js)
- */
 export function createSteps(deps) {
   const { files, durable, store, manager, registry, fence, query, projections, operational, newId, now, writer, logger } = deps
   const { durably, journal: write } = writer
@@ -60,13 +48,12 @@ export function createSteps(deps) {
     return { origin: { sessionId } }
   }
 
-  /** The next coverage of `events` (the manager's log), or undefined when nothing new is eligible. */
   async function nextCoverage(sessionId, events) {
     const { previous, origin } = await lineageOf(sessionId)
     return coverage(events, previous, origin)
   }
 
-  /** The archive plan of `events` with one segment stored as `archiveId` (§2.7 Plan), or undefined. */
+  /** The archive plan of `events` with one segment stored as `archiveId`, or undefined. */
   async function planOf(journal, events, archiveId) {
     const lineage = await lineageOf(journal.sourceSessionId)
     const covered = coverage(events, lineage.previous, lineage.origin)
@@ -95,10 +82,7 @@ export function createSteps(deps) {
     return held.plan
   }
 
-  /**
-   * The successor of `log` (from seq 0) under `id`, checked (§2.6, I3): its model context and native operational state
-   * equal the source's and every owner-visible occurrence is accounted for; a failed check is the step's failure.
-   */
+  /** The successor of `log` under `id`, checked (§2.6, I3); a failed check is the step's failure. */
   async function checkedSuccessor(log, plan, id, createdAt) {
     const messageProjections = projections()
     const built = successorEvents(log, {
@@ -110,10 +94,9 @@ export function createSteps(deps) {
   }
 
   /**
-   * A plan over the log as it is now, under a new archive id; undefined when nothing new is eligible. The successor it
-   * implies is built and checked in memory first (review P2-B), so a rotation that would be declined writes no archive:
-   * no disk and no duplicate search hits per compaction. The manager must be idle (a turn still open defers): a log
-   * that ends inside a turn is never a valid successor. The fence checks again on the frozen log.
+   * A plan over the log now, under a new archive id. Its successor is checked in memory first, so a declined rotation
+   * writes no archive (no disk and no duplicate search hits per compaction); the fence checks again on the frozen log.
+   * A turn still open defers: a log ending inside a turn is never a valid successor.
    */
   async function freshPlan(journal) {
     await manager.live()?.whenIdle()
@@ -129,11 +112,10 @@ export function createSteps(deps) {
   async function adopt(journal, plan) {
     memo.delete(journal.generation)
     memoOf(journal.generation).plan = plan
-    // Each archive's intended digest is journaled with its id (review P1-7): the manifest and ownership checks compare it.
+    // Each archive's intended digest is journaled with its id: the manifest and ownership checks compare it.
     return write(journal, STATE.planned, { frozenHead: plan.frozenHead, plannedDigest: plan.digest, archives: plan.segments.map(({ sessionId, digest }) => ({ sessionId, intent: true, digest })) })
   }
 
-  /** The pointer this generation publishes. */
   const pointerOf = ({ successor, generation }) => ({ sessionId: successor.sessionId, generation, manifest: files.manifestRef(generation) })
 
   const actions = {
@@ -157,11 +139,7 @@ export function createSteps(deps) {
       return write(journal, STATE.archiveVerified, { archives: journal.archives.map((archive) => ({ ...archive, verified: true })) })
     },
 
-    /**
-     * Quiesce the manager, hold the fence over the source and run `inside` (the fenced span) on the
-     * journal written `fenced`. A plan the frozen log no longer matches is planned again (§2.7); its staged
-     * archives stay as unreferenced orphans (§2.10 I1).
-     */
+    /** Quiesce, hold the fence and run `inside` (the fenced span); a stale plan is planned again, its archives orphaned. */
     async fence(journal, inside) {
       const plan = await currentPlan(journal)
       await manager.live()?.whenIdle()
@@ -174,17 +152,16 @@ export function createSteps(deps) {
         const current = await files.readPointer()
         if (current?.sessionId !== journal.sourceSessionId) throw new HistoryError(CODE.publishFailed, ROTATION.moved)
         Object.assign(memoOf(journal.generation), { frozen: events, expected: current })
-        // No copy of the source is made (owner, §2.10): it is never written again, so its file's length and hash under
-        // the lease are enough to recognise it later (I4) and to notice a late write (I6).
+        // No copy of the source is made (owner): it is never written again, so its length and hash under the lease are
+        // enough to recognise it later (I4) and to notice a late write (I6).
         const { bytes, sha256 } = await durable.digestOf(await logOf(journal.sourceSessionId))
         const ended = await inside(await write(journal, STATE.fenced, { frozen: { head: events.at(-1).seq, bytes, sha256 } }))
-        // §2.8 layer 1: the published source stays leased until the job ends, so no stale tab or delivery by
-        // the old id can resume it while the successor is reopened and the references move.
+        // §2.5 Locks: the published source stays leased until the job ends.
         if (ended.state === STATE.published) memoOf(journal.generation).lease = keep()
         return ended
       }))
       if (outcome !== STALE) return outcome
-      // A stale plan's replacement (§2.7), unless a compaction is still in progress (the archives stay valid until it ends).
+      // A stale plan's replacement, unless a compaction is still in progress (the archives stay valid until it ends).
       const replanned = await freshPlan(journal)
       if (replanned === undefined) throw deferred(ROTATION.stale)
       return adopt(journal, replanned)
@@ -197,7 +174,7 @@ export function createSteps(deps) {
       // One clock read: the header's createdAt and the title's start (owner Q11) are the same instant.
       const createdAt = now()
       const built = await checkedSuccessor(frozen, plan, id, createdAt)
-      // Record before create (§2.1), with what it will hold (review P1-7): the ownership checks compare it.
+      // Record before create (§2.1), with what it will hold: the ownership checks compare it.
       const intent = { sessionId: id, stagedHead: built.events.at(-1).seq, digest: eventsDigest(built.events) }
       journal = await write(journal, STATE.fenced, { successor: intent })
       const { cwd, agentPreset } = plan.source
@@ -213,11 +190,7 @@ export function createSteps(deps) {
       return write(journal, STATE.successorStaged)
     },
 
-    /**
-     * The commit point (§2.10 I2), a compare-and-swap from the pointer the fence read. A card, notice or reminder admitted
-     * during the fenced span refuses the switch (review-2 item 8), and so does any written output that is no longer what
-     * was verified: both are re-checked right before the rename. An uncertain switch halts the coordinator.
-     */
+    /** The commit point (§2.5 I2): blockers and written outputs are re-checked right before the rename; uncertain halts. */
     async publish(journal) {
       const ready = async () => {
         await admit(registry, journal.sourceSessionId)
@@ -254,7 +227,7 @@ export function createSteps(deps) {
   /** Halt with every copy kept (a crash: start-up recovery then fails closed) unless `holds`. */
   const ownedOr = (holds) => { if (!holds) throw new Crash(new HistoryError(CODE.corrupt, ROTATION.ownership)) }
 
-  /** §2.10 I4: before any reference moves, the manifest agrees with the journal and both sessions hold their prefixes. */
+  /** §2.5 I4: before any reference moves, the manifest agrees with the journal and both sessions hold their prefixes. */
   async function owned(journal) {
     const { generation, sourceSessionId, successor, frozen, archives } = journal
     const manifest = await files.readManifest(generation).catch(() => undefined)
@@ -279,10 +252,7 @@ export function createSteps(deps) {
     await durably(FAULT.rebind, () => registry.rebind({ from, to, createdAt: header.createdAt, seqMap: physicalSeqMap(seqMap, origin) }))
   }
 
-  /**
-   * Every source lease a generation kept past its fence (§2.8 layer 1), when a job ends; a refused release is logged,
-   * never thrown (it must not replace a crash).
-   */
+  /** At a job's end, every source lease kept past its fence; a refused release is logged, never thrown (not a crash). */
   async function releaseAll() {
     for (const { lease } of memo.values()) {
       try { await lease?.release() } catch (error) { logger?.warn(LOG.leaseRelease, error?.name ?? String(error)) }
@@ -294,10 +264,7 @@ export function createSteps(deps) {
   /** Per generation, the source log size last read for a late write: a grown log is read once per new size. */
   const lateRead = new Map()
 
-  /**
-   * §2.10 I6 (owner Q12): a write the old source accepted after the switch stays in it (kept and searchable) and is only
-   * logged; nothing is re-delivered, rolled back or waited for. A source DSH cannot stat or read (removed by hand) is no finding.
-   */
+  /** §2.5 I6 (owner Q12): a late write to the old source is only logged; a source DSH cannot stat or read is no finding. */
   async function late({ generation, sourceSessionId: source, frozen }) {
     const size = (await store.stat(source).catch(() => undefined))?.sizeBytes
     if (!(size > frozen?.bytes) || lateRead.get(generation) === size) return

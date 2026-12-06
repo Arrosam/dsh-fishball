@@ -1,12 +1,8 @@
 /**
- * Crash-durable files for history trim (ARCHITECTURE.md §1.2, §2.4; block B4). DSH's
- * `writeFileAtomic` renames atomically but leaves fsync out ("crash durability is out of scope"), so
- * history's commit points (journal, manifest, pointer) need this small layer: write a temp sibling,
- * fsync it, rename it over the target, fsync the directory. A crash then leaves either the old or the
- * new complete file, and a renamed file survives power loss. Every filesystem call goes through one
- * injected port (node:fs/promises by default) so tests can observe the fsync order and inject faults.
- * Writers are serialized by their callers' locks (fence.js, journal.js). Nothing here deletes a file (§2.10 I1): the only
- * names unlinked are this module's own temps.
+ * Crash-durable files (ARCHITECTURE.md §2.5 I7). DSH's `writeFileAtomic` renames atomically but leaves fsync out
+ * ("crash durability is out of scope"), so history's commit points write a temp sibling, fsync it, rename it over the
+ * target and fsync the directory. All filesystem calls go through one injected port so tests can observe the fsync
+ * order and inject faults. Callers' locks serialize writers. Only this module's own temps are ever unlinked (I1).
  */
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -35,13 +31,9 @@ export const DURABLE = Object.freeze({
 export const serialize = (value) => JSON.stringify(value) + DURABLE.newline
 
 const ignoreMissing = (error) => { if (error?.code !== DURABLE.errno.missing) throw error }
-/** ENOSPC means "no space" to the coordinator (§2.6), whichever write hit it. */
 const spaceAware = (error) => error?.code === DURABLE.errno.noSpace ? new HistoryError(HISTORY.logCode.noSpace, undefined, error) : error
 
-/**
- * @param {typeof nodeFs} [fs] - the node:fs/promises surface used: open, rename, link, mkdir, readFile, readdir, rm.
- * @param {{root?: string}} [options] - `root`: the topmost folder makeDirectory makes durable (`<home>/fishball`)
- */
+/** `root`: the topmost folder makeDirectory makes durable (`<home>/fishball`). */
 export function createDurableFiles(fs = nodeFs, { root } = {}) {
   /** Open, run `fn`, fsync and close: the one place a file's content is made durable. */
   async function synced(file, flag, fn) {
@@ -61,10 +53,9 @@ export function createDurableFiles(fs = nodeFs, { root } = {}) {
   }
 
   /**
-   * Create `directory` and any missing parent, then fsync the parent of every folder from `directory` up to `root`
-   * (without a root: up to the first one created, else `directory` itself), on every call (review P2-11, §2.10 I7):
-   * a new generation folder must survive power loss before the journal that names it, and a retry after a failed
-   * sync must not skip a folder only because it now exists.
+   * Create `directory`, then fsync the parent of every folder up to `root` (else the first one created) on every call:
+   * a new generation folder must survive power loss before the journal naming it, and a retry after a failed sync must
+   * not skip a folder only because it now exists.
    */
   async function makeDirectory(directory) {
     const first = await fs.mkdir(directory, { recursive: true, mode: DURABLE.directoryMode })
@@ -93,7 +84,7 @@ export function createDurableFiles(fs = nodeFs, { root } = {}) {
   const fillJson = (value) => (temp) => synced(temp, DURABLE.flag.write, (handle) => handle.writeFile(serialize(value)))
   const writeJson = (file, value) => commit(file, fillJson(value))
 
-  /** The pointer's compare-and-swap failure (§2.10 I2): the pointer on disk is not the one expected, or a competitor wrote one. */
+  /** The compare-and-swap failure: the pointer on disk is not the expected one, or a competitor wrote one. */
   const moved = (cause) => new HistoryError(HISTORY.logCode.publishFailed, HISTORY.rotation.moved, cause)
   /** A name of this write only (never shared with another writer, so no two writers fill one temp). */
   const own = (file) => file + '.' + randomUUID() + HISTORY.files.tempSuffix
@@ -103,13 +94,9 @@ export function createDurableFiles(fs = nodeFs, { root } = {}) {
   const textOf = (file) => fs.readFile(file, HISTORY.files.encoding).catch((error) => { ignoreMissing(error) })
 
   /**
-   * §2.10 I2: replace `file` by `value` only while it holds `expected` (undefined: no file; a string: exactly that text).
-   * The caller holds the pointer lock (journal.js), so every Fishball writer compares and replaces in turn: its own temp
-   * is filled, `check` runs, the file is read and compared, then the temp replaces it (renamed over it, or linked when no
-   * file is expected: create-if-absent, so a pointer another writer created meanwhile is never overwritten) and the
-   * folder is fsynced. Holding `value` already is the switch done.
-   * @throws {HistoryError} publish-failed, nothing changed (`moved`: not `expected`); pointer-unknown when the folder
-   *   fsync after the replacement failed (whether it survives a power loss is unknown: the next start decides from disk)
+   * §2.5 I2: replace `file` by `value` only while it holds `expected` (undefined: no file; a string: that exact text),
+   * under the caller's lock. With no file expected the temp is linked (create-if-absent), so a pointer created meanwhile
+   * is never overwritten. A failed folder fsync after the replacement is pointer-unknown: the next start decides.
    */
   async function swap(file, value, expected, check) {
     const directory = path.dirname(file)
@@ -139,10 +126,7 @@ export function createDurableFiles(fs = nodeFs, { root } = {}) {
   }
   const readJson = async (file, options) => parseJson(await textOf(file), options)
 
-  /**
-   * Byte length and sha256 of a streamed read of `file`, or of its first `length` bytes (a manager log is tens of MB; it is
-   * never held in memory). The rotation journals a source log's at the fence (§2.10 I4, I6).
-   */
+  /** Byte length and sha256 of `file` or its first `length` bytes, streamed: a manager log is tens of MB (§2.5 I4, I6). */
   async function digestOf(file, length) {
     const handle = await fs.open(file, DURABLE.flag.read)
     try {
@@ -160,7 +144,6 @@ export function createDurableFiles(fs = nodeFs, { root } = {}) {
     }
   }
 
-  /** Entry names of a folder; an absent folder has none. */
   async function list(directory) {
     try { return await fs.readdir(directory) } catch (error) { ignoreMissing(error); return [] }
   }

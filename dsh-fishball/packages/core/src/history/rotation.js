@@ -1,10 +1,7 @@
 /**
- * The RotationCoordinator (ARCHITECTURE.md §2.7, §2.10): one job at a time, under the process lock, first settles the
- * latest generation against the pointer on disk (recovery.js `settle`, the reconcile restart uses too), then runs the
- * step table HISTORY.transitions. The fenced span runs inside the fence action, so the old log stays leased and the
- * manager quiesced until the pointer is published; `finish` then reopens the successor and moves the references, and
- * is retried by later jobs until it succeeds (forward only). When settle refuses, the coordinator stops for the rest of
- * the process with every copy kept. Nothing is ever deleted.
+ * The RotationCoordinator (ARCHITECTURE.md §2.3, §2.4): one job at a time, under the process lock, settles the latest
+ * generation against the pointer on disk, then runs HISTORY.transitions. The fenced span runs inside the fence action,
+ * so the old log stays leased and the manager quiesced until publication. When settle refuses, the coordinator stops.
  */
 import { randomUUID } from 'node:crypto'
 import { newManagerSessionId } from '../manager/session.js'
@@ -23,10 +20,6 @@ const FENCED_SPAN = HISTORY.recovery.fenced
 const isRunning = (journal) => journal !== undefined && Object.hasOwn(TRANSITIONS, journal.state)
 const defaultId = (prefix) => (prefix === undefined ? newManagerSessionId() : prefix + randomUUID())
 
-/**
- * @param {object} deps  ARCHITECTURE.md §2.7: files, durable, store, manager, registry, fence, query,
- *   projections, enabled, newId, now, logger, faults (test only)
- */
 export function createRotation(deps) {
   const { files, store, manager, enabled, logger, faults, fence } = deps
   const writer = createWriter({ files, faults })
@@ -44,7 +37,6 @@ export function createRotation(deps) {
     closed = true
   }
 
-  /** §2.10's one reconcile on the durable `journal`. */
   const settleWith = (journal, failure) => settle({ files, writer, logger, late: steps.late }, journal, failure)
 
   /** The failure handler: a deferral journals nothing; any other failure goes to settle with the journal on disk. */
@@ -62,15 +54,14 @@ export function createRotation(deps) {
     }
     const journal = await files.readJournal(stale.generation)
     const settled = await settleWith(journal, { code, at: journal.state })
-    // A compare-and-swap that found another pointer than ours (§2.10 I2, I5): nothing more starts in this process.
+    // A compare-and-swap that found another pointer than ours (§2.5 I2, I5): nothing more starts in this process.
     if (error?.reason === HISTORY.rotation.moved && settled?.state !== STATE.published) stop(code)
     return settled
   }
 
   /**
-   * Run the table from `journal` while `more(state)` holds; stops at a terminal state, a failure or close(). The fenced
-   * span runs only inside the fence action: left there (a deferral at the switch), the job ends, and the next one rolls
-   * the generation back and fences, freezes and checks again, never publishing without the fence.
+   * Run the table from `journal` while `more(state)` holds. The fenced span runs only inside the fence action: left there,
+   * the job ends and the next one rolls back and fences again, never publishing without the fence (§2.3 Deferrals).
    */
   async function drive(journal, more = (state) => !FENCED_SPAN.includes(state)) {
     while (!closed && isRunning(journal) && more(journal.state)) {
@@ -85,10 +76,8 @@ export function createRotation(deps) {
   }
 
   /**
-   * A new generation over the live manager, when its row allows one and its log has new coverage. A
-   * boundary whose generation failed and rolled back is retried only at the next boundary (§2.3), so a
-   * deterministic failure does not restage archives on every model attempt; a crash's rollback (no
-   * failure recorded) retries at once. The source is the session the pointer on disk names.
+   * A new generation over the live manager (§2.3 Trigger). A boundary whose generation rolled back with a failure is not
+   * retried, so a deterministic failure does not restage archives on every model attempt; a crash's rollback retries.
    */
   async function startNew(latest) {
     const live = manager.live()
@@ -129,7 +118,7 @@ export function createRotation(deps) {
       try {
         while (again && !closed) {
           again = false
-          // A lease kept past the fence lives only within its job (§2.8 layer 1): every job end gives it back.
+          // A lease kept past the fence lives only within its job (§2.5 Locks): every job end gives it back.
           try { await job() } finally { await steps.releaseAll() }
         }
       } catch (error) {
@@ -165,10 +154,7 @@ export function createRotation(deps) {
   return Object.freeze({
     observe,
     notice,
-    /**
-     * §2.5 under the process lock, before any manager exists. A refusal fails closed and also stops this coordinator,
-     * so neither app ready nor a notice can advance it (review P1-2).
-     */
+    /** §2.4 under the process lock, before any manager exists. A refusal also stops the coordinator, so nothing advances it. */
     recover: () => fence.exclusive(settleLatest).catch((error) => {
       stop(codeOf(error instanceof Crash ? error.error : error))
       throw error instanceof Crash ? error.error : error

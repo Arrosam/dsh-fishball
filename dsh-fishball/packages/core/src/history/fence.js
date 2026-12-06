@@ -1,13 +1,8 @@
 /**
- * The rotation fence (ARCHITECTURE.md §1.2, §2.3 "Preconditions at fenced", §2.7; block B6). Two layers
- * keep every other writer out of the old manager log while the successor is built and published:
- * Fishball's process lock (dsh-atomic-write's withFileLock, which takes over a lock whose process
- * exited) and DSH's cross-process write lease on the session (SessionStore.lease, G0-6). Between them the
- * rebind blockers are re-checked, so a card, notice, mail hand-off or reminder that appeared since the
- * coordinator's pre-check still defers the rotation.
- *
- * Every refusal is a deferral (HISTORY.logCode.deferred), never a failure: §2.3 "any failure defers,
- * never cancels". The manager itself is quiesced by the session port before hold() is called.
+ * The rotation fence (ARCHITECTURE.md §2.3, §2.5 Locks): Fishball's process lock (dsh-atomic-write's withFileLock, which
+ * takes over a lock whose process exited) and DSH's cross-process write lease (SessionStore.lease, G0-6) keep every other
+ * writer out of the old manager log. Between them the rebind blockers are re-checked, so anything that appeared since
+ * the pre-check still defers. Every refusal is a deferral, never a failure. The manager is quiesced before hold().
  */
 import path from 'node:path'
 import { AsyncLocalStorage } from 'node:async_hooks'
@@ -21,10 +16,8 @@ const { defer: DEFER } = HISTORY.rotation
 export const deferred = (reason, cause) => new HistoryError(HISTORY.logCode.deferred, reason, cause)
 
 /**
- * The rebind blockers of manager `id`: any code defers. Asked within the manager's quiesce, a participant's own serial
- * queue may be waiting on an activation the quiesce holds (a card answer resolving the manager): an answer that does not
- * come in time defers too, which ends the quiesce and so breaks that wait instead of deadlocking.
- * @throws {HistoryError} logCode.deferred (the codes, or DEFER.blockersLate)
+ * Any rebind blocker of manager `id` defers, and so does a late answer: a participant's queue may wait on an activation
+ * the quiesce holds (a card answer resolving the manager), and deferring ends the quiesce instead of deadlocking.
  */
 export async function admit(registry, id) {
   let timer
@@ -37,17 +30,11 @@ export async function admit(registry, id) {
   }
 }
 
-/**
- * @param {{lockFile: string, store: import('./session-store.js').SessionStore,
- *   registry: {blockers(id: string): Promise<string[]>}, lock?: typeof withFileLock, durable?: object}} deps
- *   `lockFile` is `<home>/fishball/history/rotation` (HISTORY.files.lock); `durable` creates its folder (I7)
- */
+/** `lockFile` is `<home>/fishball/history/rotation`; `durable` creates its folder (I7). */
 export function createFence({ lockFile, store, registry, lock = withFileLock, durable = createDurableFiles() }) {
   /**
-   * Hold the fence over session `id` while `fn({events, keep})` runs on its frozen log (seq 0 … H, H ≥ minHead).
-   * `keep()` hands the write lease to the caller (`{release()}`, idempotent); hold then drops the process lock only.
-   * @throws {HistoryError} logCode.deferred (reason lock, the blocker codes, lease or head) before fn runs;
-   *   otherwise fn's own outcome
+   * Hold the fence over session `id` while `fn({events, keep})` runs on its frozen log (head ≥ minHead). `keep()` hands
+   * the write lease to the caller; hold then drops the process lock only. Refusals before fn runs are deferrals.
    */
   async function hold(id, minHead, fn) {
     let entered = false
@@ -56,7 +43,7 @@ export function createFence({ lockFile, store, registry, lock = withFileLock, du
         entered = true
         await admit(registry, id)
         const lease = await store.lease(id).catch((error) => { throw deferred(DEFER.lease, error) })
-        // §2.8 layer 1: fn may keep the lease past the fence (the published source until its job ends).
+        // §2.5 Locks: fn may keep the lease past the fence (the published source until its job ends).
         let kept = false
         const keep = () => { kept = true; return lease }
         try {
@@ -73,11 +60,9 @@ export function createFence({ lockFile, store, registry, lock = withFileLock, du
     }
   }
   /**
-   * The process lock alone: one writer of the history files across processes. The coordinator holds it for a
-   * whole job and for recovery (review P1-6), so generation allocation, every journal write and recovery are
-   * serialized across processes. The lock file is per pid, not re-entrant, so the holder's own async chain (a job's
-   * hold()) runs under the lock it already holds, while any other caller in this process waits for it as another
-   * process does: re-entry is decided by the call chain, never by a shared counter.
+   * The process lock alone (§2.5 Locks): one writer of the history files across processes, held for a whole job and for
+   * recovery. The lock file is per pid, not re-entrant: re-entry is decided by the holder's async call chain, never a
+   * shared counter, so any other caller in this process waits as another process does.
    */
   const holder = new AsyncLocalStorage()
   async function exclusive(fn) {

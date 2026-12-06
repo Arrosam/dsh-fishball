@@ -1,33 +1,18 @@
 /**
- * The successor's seed log (docs/design/history-trim/ARCHITECTURE.md §2.2 `successorEvents`, §2.4
- * "Successor events"; block B3). Pure: the frozen manager log in, the successor's events and its SeqMap
- * out. SessionStore.stage runs DSH's stored-V4 check and Session.create before anything is written.
- *
- * Layout (G0-2: stored V4 numbers turns densely from 1 and keeps the system head inside turn 1):
- * 1. the policies, through DSH's own writers (setSandboxMode, setApprovalPolicy), as session.js configures;
- * 2. turn 1: an empty system head (node 0), then copies of the request header (and route context) in force
- *    at the cut, so recorded selection, retries' provider and developer `headerSeq` still resolve, and the
- *    session state from before the cut (HISTORY.successor.reseed: goal changes, the todo list, the working
- *    directory; owner Q11: only the context is slimmed); after turn 1 its title, historyTitle of its creation time;
- * 3. the model selection, after those copies, so it stays the newest choice (session.js recordedSelection);
- * 4. the inbox still pending at the cut, as one splice per target: DSH refuses to resume a log whose
- *    splices do not fold (dsh-agent-loop inbox.ts), and a claim in the tail may take a message queued
- *    before the cut;
- * 5. the tail: every event from the cut on, turns renumbered from 2. Current surface nodes are written
- *    as appends of their projected messages (image offload applied); a pruned tool/result stands at its
- *    original's position; the checkpoint (any other replacement) goes before the turn holding the next
- *    kept node. Compaction may split a turn (owner message shadowed, reply kept) but never separates a
- *    tool/result from its call, so a tool/call travels only with its carried result.
- * Direct replies: a fresh cutover for the new id where the source's stood (legacy turns stay before it),
- * then markers chosen by direct-reply.js's own turnReducer, so installDirectReplies({existingOnly}) accepts
- * the log. They equal the source's markers except for a split turn: its eligible owner message was
- * compacted away, so the reducer, like installDirectReplies, no longer selects its reply.
- *
- * Identity: seqMap.seqs lists the events copied at their own position, under coverage.js's SourceRefs
- * (original identity across generations). Synthetic events and relocated copies (head header and
- * context, the checkpoint) are not listed, which keeps the map monotone, as rebind.js successorSeqOf
- * needs. On a second rotation those refs name the first session, not the frozen one, so rebind gets
- * physicalSeqMap(seqMap, origin), whose refs name the frozen log's own seqs.
+ * The successor's seed log (ARCHITECTURE.md §2.6 "Successor events"). Pure. Layout, and why:
+ * 1. the policies, through DSH's own writers, as session.js configures;
+ * 2. turn 1 (G0-2): an empty system head, the request header copies and route context in force at the cut (so recorded
+ *    selection, retries' provider and developer `headerSeq` resolve) and the re-seeded session state; then the title;
+ * 3. the model selection after those copies, so it stays the newest choice (session.js recordedSelection);
+ * 4. the inbox pending at the cut, one splice per target: DSH refuses to resume a log whose splices do not fold
+ *    (dsh-agent-loop inbox.ts), and a claim in the tail may take a message queued before the cut;
+ * 5. the tail from the cut, turns renumbered: current nodes as appends of their projected messages, a pruned tool/result
+ *    at its original's position, the checkpoint before the turn holding the next kept node. Compaction never separates
+ *    a tool/result from its call, so a tool/call travels only with its carried result.
+ * Direct replies: a fresh cutover where the source's stood, then markers from direct-reply.js's turnReducer, so
+ * installDirectReplies({existingOnly}) accepts the log (a split turn's reply is no longer selected, as it would decide).
+ * seqMap.seqs lists only events copied at their own position (coverage.js SourceRefs): synthetic and relocated copies
+ * are left out, which keeps the map monotone, as rebind.js successorSeqOf needs.
  */
 import { foldSurface, isSurfaceEvent } from '@deepseek-ai/dsh-session'
 import { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
@@ -40,7 +25,7 @@ import { historyTitle, titleData } from './archive-events.js'
 
 const { event: EVENT, successor: HEAD, archive: ARCHIVE } = HISTORY
 
-/** B3's own DSH vocabulary (dsh-session, dsh-agent, dsh-agent-loop, dsh-compaction-image-offload on 0.2.2-rc.3). */
+/** The successor's DSH vocabulary (dsh-session, dsh-agent, dsh-agent-loop, dsh-compaction-image-offload on 0.2.2-rc.3). */
 const SUCCESSOR = Object.freeze({
   /**
    * Never carried: compaction brackets and titles cite shadowed nodes; end-seed markers and delivery
@@ -133,10 +118,6 @@ function tailOf(frozen, fold, turns) {
   return { kept, detached, cut: Math.min(cut, frozen.length) }
 }
 
-/**
- * The session state before the cut that turn 1 re-seeds (owner, Q11: everything but the context carries
- * over): every event of HEAD.reseed.all and the last of each HEAD.reseed.latest type.
- */
 function reseededBefore(before) {
   const latest = HEAD.reseed.latest.map((type) => before.findLast((event) => event.type === type)).filter((event) => event !== undefined)
   return [...before.filter(({ type }) => HEAD.reseed.all.includes(type)), ...latest]
@@ -154,7 +135,7 @@ function stateAt(frozen, cut, kept) {
   }
   return {
     // In log order: a fold that reads one kind beside another (plan mode's activeAtLastHeader at each request/header)
-    // replays the source's sequence (review P2-B).
+    // replays the source's sequence.
     copies: [...headers.map((seq) => frozen[seq]), ...before.filter(({ type }) => type === SUCCESSOR.context).slice(-1), ...reseededBefore(before)]
       .sort((a, b) => a.seq - b.seq),
     inbox: Object.entries(inbox).filter(([, messages]) => messages.length > 0),
@@ -167,7 +148,6 @@ class SuccessorLog {
     Object.assign(this, { sessionId, refOf, time, events: [], seqs: [], turns: new Map(), moved: new Map(), reducer: turnReducer(), lastTurn: HEAD.headTurn })
   }
 
-  /** @returns the turn the reducer closed with this event, if any */
   add(type, data, extra = {}, time = this.time) {
     const event = { type, seq: this.events.length, time, data, ...extra }
     this.events.push(event)
@@ -197,7 +177,6 @@ class SuccessorLog {
     return out
   }
 
-  /** Turn 1: the empty system head in its own step, then the request state in force. */
   head(copies) {
     const turn = HEAD.headTurn
     const step = HEAD.headStep
@@ -227,14 +206,9 @@ class SuccessorLog {
 }
 
 /**
- * @param {object[]} frozen  the complete frozen manager log, seq contiguous from 0
- * @param {{sessionId: string, origin: {sessionId: string, seqMap?: object}, policies: {sandbox: string, approval: string},
- *   model?: {provider: string, model: string, reasoningEffort?: string}, projections?: object[], createdAt?: number}} options
- *   `createdAt` the successor header's createdAt, which its title shows (default: the cut event's time)
- *   `sessionId` the successor's id; `origin` the frozen log's identity (B1); `projections` DSH's message
- *   projection definitions (`ctx.sessions.messageProjections`), needed for plugin events such as image/offload
- * @returns {{events: object[], seqMap: object}} seqMap: SeqMapSchema
- * @throws {HistoryError} logCode.invalidLog when DSH's surface fold rejects the log or it has no cutover of its own
+ * `createdAt`: the successor header's, which its title shows (default: the cut's time); `projections`: DSH's message
+ * projections, needed for plugin events such as image/offload. Throws invalidLog when DSH's surface fold rejects the
+ * log or it has no cutover of its own.
  */
 export function successorEvents(frozen, { sessionId, origin, policies, model, projections = [], createdAt }) {
   const fold = foldOf(frozen, projections)
@@ -242,7 +216,6 @@ export function successorEvents(frozen, { sessionId, origin, policies, model, pr
   const { kept, detached, cut } = tailOf(frozen, fold, turnsOf(frozen))
   const state = stateAt(frozen, cut, kept)
   const log = new SuccessorLog(sessionId, sourceRefs(origin), (frozen[cut] ?? frozen.at(-1)).time)
-  // The title's start: the successor's creation (its header's createdAt), else the cut's own time.
   log.createdAt = createdAt ?? log.time
   // DSH's own writers; each appends its one event to the session it is given.
   const writer = { append: (type, data) => log.add(type, data) }
@@ -253,8 +226,8 @@ export function successorEvents(frozen, { sessionId, origin, policies, model, pr
   for (const [target, inserted] of state.inbox) log.add(SUCCESSOR.inbox, { target, start: 0, inserted })
 
   const roots = callRoots(frozen)
-  // A tool call, and a nested program dispatch under it (rootCallId), travels only with its carried result
-  // (review P2-10), matched by occurrence (I6): a compacted root's nested message_user send is archived, never shown twice.
+  // A tool call, and a nested program dispatch under it, travels only with its carried result, matched by occurrence
+  // (§2.5 I8): a compacted root's nested message_user send is archived, never shown twice.
   const calls = new Set([...kept.keys()].filter((place) => frozen[place].type === EVENT.toolResult).map((place) => roots.get(place)))
   const carried = (event) => !SUCCESSOR.dropped.includes(event.type) && !isSurfaceEvent(event)
     && (event.type !== EVENT.toolCall || calls.has(event.seq))
@@ -276,11 +249,8 @@ export function successorEvents(frozen, { sessionId, origin, policies, model, pr
 }
 
 /**
- * The SeqMap with every source rewritten to the frozen log's own seq (carried events through the inverted
- * `origin.seqMap`). rebind.js successorSeqOf maps only entries that name the session being replaced, so B6
- * hands this one to RebindRegistry.rebind, while seqmap.json keeps original identity for coverage.
- * @param {object} seqMap  successorEvents' map
- * @param {{sessionId: string, seqMap?: object}} origin  the frozen log's identity
+ * The SeqMap with every source rewritten to the frozen log's own seq. seqmap.json keeps original identity for coverage
+ * (on a second rotation its refs name the first session), but successorSeqOf maps only the replaced session's entries.
  */
 export function physicalSeqMap({ seqs, turns }, { sessionId, seqMap }) {
   const physical = new Map(seqMap?.seqs.map(({ successorSeq, source }) => [refKey(source), successorSeq]))

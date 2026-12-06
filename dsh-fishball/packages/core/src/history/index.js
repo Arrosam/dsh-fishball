@@ -1,8 +1,6 @@
 /**
- * createHistory (ARCHITECTURE.md §1.2, §2.7 Wiring; block B6): history trim's one entry for core's main
- * row. It composes the coordinator over the manager session's port, DSH's stores (SessionStore), the
- * rebind participants and the preset row's switch, read per call through `ctx.get` so services that
- * load later or are replaced are used.
+ * createHistory (ARCHITECTURE.md §1.2): history trim's one entry for core's main row. Host services are read per
+ * call through `ctx.get`, so services that load later or are replaced are used.
  */
 import { HISTORY } from './constants.js'
 import { createDurableFiles } from './durable.js'
@@ -13,11 +11,7 @@ import { SessionStore } from './session-store.js'
 
 const { services } = HISTORY
 
-/**
- * @param {{get(name: string): any}} ctx  core's main row context
- * @param {{session: object, participants: readonly object[], logger?: object}} options
- *   `session` is session.js historyPort(); `participants` the RebindParticipants in HISTORY.rebind.participant order
- */
+/** `session` is session.js historyPort(); `participants` the RebindParticipants in HISTORY.rebind.participant order. */
 export function createHistory(ctx, { session, participants, logger }) {
   const registry = createRebindRegistry()
   for (const participant of participants) registry.register(participant)

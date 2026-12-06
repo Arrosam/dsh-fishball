@@ -1,13 +1,8 @@
 /**
- * What the next archive takes from one frozen log (docs/design/history-trim/ARCHITECTURE.md §2.2
- * "B1 builders"; block B1), and the compaction boundary that makes it eligible. Pure: events in,
- * plain data out.
- *
- * "Old" is what completed compaction checkpoints superseded (plan, "The retention boundary"), never
- * every row before an end sequence: the originals reached through each checkpoint's replacement
- * chain. Only append-surface events are originals; a replacement (an earlier checkpoint, a pruned
- * tool/result) is a model-only copy of the originals it replaced. A replacement still on the surface
- * keeps its originals out, because the successor carries that content (B3).
+ * What the next archive takes from one frozen log, and the compaction boundary that makes it eligible
+ * (ARCHITECTURE.md §2.2). Pure. "Old" is what completed checkpoints superseded, never every row before an end seq:
+ * the append-surface originals reached through each checkpoint's replacement chain. A replacement still on the
+ * surface keeps its originals out, because the successor carries that content.
  */
 import { isAppendSurfaceEvent, isReplacementSurfaceEvent, isSurfaceEvent, pluginRecordOf } from '@deepseek-ai/dsh-session'
 import { DIRECT } from '../manager/direct-reply.js'
@@ -16,18 +11,11 @@ import { HISTORY } from './constants.js'
 const { event: EVENT } = HISTORY
 /** Q4: a settled model attempt after the end proves taskboard's memo reminder was dispatched. */
 const SETTLED = Object.freeze([DIRECT.assistant, DIRECT.attempt])
-/**
- * Whether `event` settles a completed compaction (Q4): the one rule of the restart scan below and the live
- * trigger (rotation.js observe), so they cannot diverge (review P3-12).
- */
+/** Whether `event` settles a completed compaction (Q4); shared with rotation.js observe so the two cannot diverge. */
 export const settles = (event) => SETTLED.includes(event?.type)
 const NOTHING_COVERED = Object.freeze({ sources: Object.freeze([]) })
 
-/**
- * The SourceRef resolver of one log: `origin = {sessionId, seqMap?}`. An event the SeqMap lists was
- * carried from an earlier generation and keeps its original identity (schema.js SeqMapSchema); any other is
- * this log's own. Shared with projection.js so both name an event the same way.
- */
+/** One log's SourceRef resolver (§2.2 Identity); shared with projection.js so both name an event the same way. */
 export function sourceRefs({ sessionId, seqMap }) {
   const carried = new Map(seqMap?.seqs.map(({ successorSeq, source }) => [successorSeq, source]))
   return (seq) => carried.get(seq) ?? { sessionId, seq }
@@ -36,12 +24,7 @@ export function sourceRefs({ sessionId, seqMap }) {
 const checkpointId = (event) => isReplacementSurfaceEvent(event) && event.type === EVENT.userMessage
   && event.data.source?.kind === HISTORY.checkpointSource ? event.data.source.compactionId : undefined
 
-/**
- * The latest completed compaction: start, its checkpoint, then an end without error. A failed end,
- * a bracket without checkpoint (aborted) or an end with no start and checkpoint here (foreign) never
- * qualifies. A start after it still lacking its end means the surface may still change (in progress,
- * or a crashed close that already replaced nodes): no boundary until a later compaction completes.
- */
+/** The latest completed compaction (§2.2); none while a later start lacks its end (the surface may still change). */
 function latestCompaction(events) {
   const open = new Map()
   let latest
@@ -60,9 +43,8 @@ function latestCompaction(events) {
 }
 
 /**
- * The surface fold up to `endSeq`, node membership only: live nodes and what each replacement
- * shadowed. DSH's foldSurface also folds message projections and throws for one whose plugin is not
- * loaded here (image/offload); projections change content, never membership, so these sets are DSH's.
+ * The surface fold up to `endSeq`, membership only. Not DSH's foldSurface: it also folds message projections and throws
+ * for one whose plugin is not loaded here (image/offload); projections never change membership.
  */
 function foldMembership(events, endSeq) {
   const nodes = []
@@ -88,8 +70,8 @@ function superseded(events, endSeq, eventAt) {
 }
 
 /**
- * I6: a call is its occurrence, never its id (a later turn may reuse it). seq of an event naming a call (rootCallId,
- * a tool/result's toolCallId) → seq of the nearest preceding tool/call with that id; successor-events.js pairs alike.
+ * §2.5 I8: a call is its occurrence, never its id (a later turn may reuse it). seq of an event naming a call (rootCallId,
+ * a tool/result's toolCallId) → seq of the nearest preceding tool/call with that id.
  */
 export function callRoots(events) {
   const latest = new Map()
@@ -115,12 +97,7 @@ function stepIndex() {
   }
 }
 
-/**
- * The originals with the log-only events projection reads beside them, in seq order: their turn
- * brackets (a user/message has no turn field and belongs to the turn opened before it), the events
- * of a covered assistant message's step (tool/call, attempts, step brackets), nested dispatches of
- * those calls, the direct-reply records naming them and the cutover record.
- */
+/** The originals plus their log-only pairs, in seq order (§2.2 `covered`). */
 function withPairs(events, originals) {
   const turns = new Set()
   const steps = stepIndex()
@@ -166,13 +143,7 @@ function mergeRanges(ranges) {
   return merged
 }
 
-/**
- * @param {object[]} events one log's events, contiguous from its first seq
- * @param {object} [previous] (CoverageSchema) what earlier generations archived
- * @param {{sessionId: string, seqMap?: object}} origin this log's identity (seqMap: SeqMapSchema)
- * @returns {{covered: object[], boundary: {compactionId: string, endSeq: number, settledSeq: number}, after: object}|undefined}
- *   undefined when nothing new is eligible (§2.2 "B1 builders")
- */
+/** §2.2: `{covered, boundary, after}`, or undefined when nothing new is eligible. `previous` is a CoverageSchema. */
 export function coverage(events, previous = NOTHING_COVERED, origin) {
   const latest = latestCompaction(events)
   if (latest === undefined || latest.compactionId === previous.lastCompactionId) return undefined

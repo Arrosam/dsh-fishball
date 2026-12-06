@@ -1,9 +1,7 @@
 /**
- * Covered events → ArchiveTurn[] (docs/design/history-trim/ARCHITECTURE.md §2.2 "B1 builders"; block
- * B1): the owner's own text and every piece of assistant prose, verbatim, each tagged with how the
- * owner saw it. The rules are the manager's reply rules, imported from direct-reply.js, and the
- * page's legacy rule below; a shared fixture set checks parity with the page (§5.2 HT-PAGE-01)
- * rather than a second copy of its Definition. Pure: events in, plain data out.
+ * Covered events → ArchiveTurn[] (ARCHITECTURE.md §2.2 `project`): the owner's text and all assistant prose, verbatim,
+ * tagged with how the owner saw it. The rules are direct-reply.js's plus the page's legacy rule; a shared fixture set
+ * checks parity with the page (§5.2 HT-PAGE-01) instead of a second copy of its Definition. Pure.
  */
 import { isReplacementSurfaceEvent, pluginRecordOf } from '@deepseek-ai/dsh-session'
 import { DIRECT, deliveredMessage, ownerMessage } from '../manager/direct-reply.js'
@@ -32,10 +30,8 @@ const isCardAnswers = (value) => typeof value?.cardId === 'string' && Array.isAr
 const isEnvelope = (value) => isCardAnswers(value) || (Array.isArray(value?.cards) && value.cards.length > 0 && value.cards.every(isCardAnswers))
 
 /**
- * A card answer's readable lines ("Answered: question → answer", asks/questions.js replyText) without
- * its trailing machine envelope: the owner (2026-12-06) wants plain conversation text in archives.
- * The page hides the same suffix (client.js answerEnvelopeRule), older builds' one-card body included;
- * anything that does not parse as an envelope stays verbatim. Undefined when nothing readable is left.
+ * A card answer's readable lines without its machine envelope (owner, 2026-12-06: plain conversation text in archives),
+ * as the page hides it (client.js answerEnvelopeRule). A suffix that is no envelope stays; undefined when nothing is left.
  */
 function withoutEnvelope(text) {
   const start = text.lastIndexOf(ENVELOPE)
@@ -46,7 +42,6 @@ function withoutEnvelope(text) {
   return start === 0 ? undefined : text.slice(0, start)
 }
 
-/** The owner's text blocks, each card answer reduced to its readable lines. */
 const ownerBlocks = (content) => textBlocks(content).flatMap(({ text }) => {
   const readable = withoutEnvelope(text)
   return readable === undefined ? [] : [textBlock(readable)]
@@ -69,8 +64,8 @@ function validCutover(data, sessionId) {
 }
 
 /**
- * The log-wide facts the per-event rules need: the cutover, the direct-reply records and the retracted calls. A
- * retraction answers one call occurrence, the nearest earlier start with its id (§2.10 I8): a later turn may reuse the id.
+ * The cutover, the direct-reply records and the retracted calls. A retraction answers one call occurrence, the nearest
+ * earlier start with its id (§2.5 I8).
  */
 function replyRules(covered, sessionId) {
   let cutover
@@ -105,12 +100,7 @@ function contentOf(event, rules) {
   return legacy === undefined ? undefined : { kind: KIND.legacySent, blocks: [textBlock(legacy)] }
 }
 
-/**
- * @param {object[]} covered coverage()'s `covered`, in seq order
- * @param {{sessionId: string, seqMap?: object}} origin the log's identity (coverage.js sourceRefs)
- * @returns {object[]} source turns with content (ArchiveTurns: `{user?: {blocks, source}, assistant: {blocks, sources, kind}[],
- *   time}`, blocks `{type: 'text', text}` verbatim, kind HISTORY.proseKind); steering splits a turn at each later owner message
- */
+/** ArchiveTurns `{user?: {blocks, source}, assistant: {blocks, sources, kind}[], time}` of coverage()'s `covered` (§2.2). */
 export function project(covered, origin) {
   const refOf = sourceRefs(origin)
   const rules = replyRules(covered, origin.sessionId)

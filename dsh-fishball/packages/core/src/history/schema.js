@@ -1,8 +1,6 @@
 /**
- * The shapes of history trim's own files (ARCHITECTURE.md §2.1; block B0): the extended manager
- * pointer `chat.json`, `history/<g>/journal.json`, `manifest.json` and `seqmap.json`. journal.js
- * (B4) parses every read through these and fails closed on a mismatch (§5.1 HT-JNL: a truncated or
- * corrupt journal never drives a step). Declarations only: these are the one statement of each shape.
+ * The one statement of each history file's shape (ARCHITECTURE.md §2.1). journal.js parses every read through these
+ * and fails closed on a mismatch, so a truncated or corrupt journal never drives a step.
  */
 import Schema from '@deepseek-ai/schemastery'
 import { HISTORY } from './constants.js'
@@ -57,8 +55,7 @@ export const JournalSchema = Schema.object({
   trigger: Schema.object({ compactionId: id().required(), endSeq: seq().required() }).required(),
   frozenHead: seq(),
   plannedDigest: id(),
-  // The source at the fence (§2.10): its head and its stored log file (bytes, sha256), the prefix the ownership check (I4)
-  // and the late-write check (I6) compare.
+  // The source at the fence (§2.3): head and log file bytes and sha256, compared by the I4 and I6 checks.
   frozen: optional(Schema.object({ head: seq().required(), bytes: Schema.natural(), sha256: id() })),
   // Every id is recorded with `intent` before the object it names is created (§2.1 "record before create").
   archives: Schema.array(Schema.object({

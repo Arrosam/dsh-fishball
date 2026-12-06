@@ -1,17 +1,7 @@
 /**
- * SessionStore (ARCHITECTURE.md §2.2; block B2): the only history module that touches DSH's session
- * persistence, session query and workspace registry. It serves both archives and the successor.
- *
- * - stage: DSH's stored-V4 validation and `Session.create` first, then the chat importer's writer
- *   (dsh-deepseek-chat-import importer.ts writeSession: create → append → flush → close, the projection
- *   cache's cold snapshot) and the workspace membership. G0-2: `Session.create` alone accepted a log the
- *   stored reader refused, and one unreadable stored log made EVERY content search of the profile fail, so
- *   nothing is written before both checks pass.
- * - Nothing is ever removed, retired or rewritten (owner, v3, ARCHITECTURE.md §2.10 I1/I2): this store only adds
- *   sessions and reads them; it has no delete, archive or detach operation.
- *
- * Services are read through `ctx.get` at each call (HISTORY.services names), as session.js does, so a
- * service that is replaced or loads later is used. The projection cache is optional, as for the importer.
+ * SessionStore (ARCHITECTURE.md §1.2): the only history module that touches DSH's session persistence and workspace
+ * registry. It only adds and reads sessions (§2.5 I1). Services are read through `ctx.get` at each call, so a replaced
+ * or later-loaded service is used; the projection cache is optional, as for the importer.
  */
 import { createHash } from 'node:crypto'
 import { KNOWN_SESSION_EVENT_TYPES, SESSION_FORMAT_VERSION, Session } from '@deepseek-ai/dsh-session'
@@ -21,11 +11,7 @@ import { HistoryError } from './errors.js'
 
 const { logCode, services } = HISTORY
 
-/**
- * A refusal of this module: history's one error type (errors.js, B4), so the coordinator records every
- * module's failure the same way. `code` is one of HISTORY.logCode, `cause` the host's error when there is
- * one. Exported under B2's name too, which the store's callers and tests use.
- */
+/** A refusal is history's one error type, also exported as HistoryStoreError, the name callers and tests use. */
 const storeError = (code, cause) => new HistoryError(code, undefined, cause)
 export { HistoryError as HistoryStoreError }
 
@@ -37,7 +23,6 @@ const canonical = (value) => JSON.stringify(value, (_key, item) => (item !== nul
 /** A log's content digest (HISTORY.digest): stage's idempotence test, and the journal's and manifest's digests. */
 export const eventsDigest = (events) => createHash(HISTORY.digest.algorithm).update(canonical(events)).digest(HISTORY.digest.encoding)
 
-/** Run `fn`; any failure becomes a HistoryStoreError with `code`. */
 async function refuse(code, fn) {
   try {
     return await fn()
@@ -47,7 +32,6 @@ async function refuse(code, fn) {
 }
 
 export class SessionStore {
-  /** @param {{get(name: string): any}} ctx  a Cordis context (or any `get`) composing HISTORY.services */
   constructor(ctx) {
     this.ctx = ctx
   }
@@ -56,12 +40,10 @@ export class SessionStore {
   get #workspaces() { return this.ctx.get(services.workspaceRegistry) }
 
   /**
-   * Write one complete session cold, or accept an equal one already stored (a retry after a crash).
-   * @param {{id: string, cwd: string, createdAt: number, agentPreset?: string}} header  completed with the
-   *   format version and HISTORY.storedHeader, which always win
-   * @param {object[]} events  contiguous from seq 0
-   * @throws {HistoryStoreError} logCode.invalidLog before anything is written; logCode.idConflict when the id
-   *   holds another or an unreadable log
+   * Write one complete session cold, or accept an equal one already stored (a retry after a crash). DSH's stored-V4
+   * validation and `Session.create` both run before any write (G0-2: `Session.create` alone accepted a log the stored
+   * reader refused, and one unreadable stored log made EVERY content search of the profile fail); then the chat
+   * importer's writer (importer.ts writeSession) and the workspace membership.
    */
   async stage(header, events) {
     const stored = { ...header, version: SESSION_FORMAT_VERSION, ...HISTORY.storedHeader }
@@ -97,13 +79,11 @@ export class SessionStore {
   }
 
   /**
-   * The stored log, read from persistence only (review P1-3): DSH's session query prefers a live session's
-   * memory, which can differ from the durable copy the ownership checks rely on. A live session is flushed first.
+   * The stored log, from persistence only: DSH's session query prefers a live session's memory, which can differ from
+   * the durable copy the ownership checks rely on. A live session is flushed first, else an unflushed tail read right
+   * after the triggering attempt would hide the boundary (the T9 flake).
    */
   async readCold(id) {
-    // A live session's buffered events reach storage first (DSH's "consumers that flush themselves before
-    // reading storage"): the manager's own log is read at a trigger right after the settled attempt that
-    // fired it, and an unflushed tail would hide that boundary (the T9 flake: no rotation started).
     const sessions = this.ctx.get(services.sessions)
     const live = sessions?.get?.(id)
     if (live !== undefined) await sessions.flush(live)
@@ -122,7 +102,6 @@ export class SessionStore {
     return { release: () => handle.close() }
   }
 
-  /** @returns the persistence snapshot, or undefined when no such session is stored */
   stat(id) {
     return this.#persistence.stat(id)
   }

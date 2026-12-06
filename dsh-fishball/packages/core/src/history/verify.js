@@ -1,11 +1,7 @@
 /**
- * Verification of one rotation's archives and successor (ARCHITECTURE.md §2.4, §2.10 I3; block B7). Each failed check
- * is a Verdict, never a throw; `reason` names the check, never content.
- * - verifyArchive: archives hold plain text only (B2), so the plan is the only source of identities. Parity rebuilds the
- *   archive from the plan (archive-events.js) and compares digests; discovery follows the manager's `session_search`
- *   request (owner, after G0-3: its search tools are the only way archives are found).
- * - verifyContext: the successor's model context and native state equal the frozen source's, and the manager's
- *   direct-reply reconstruction accepts it; verifyOwners: every owner-visible occurrence is accounted for exactly once.
+ * Verification of archives and successor (ARCHITECTURE.md §2.6, §2.5 I3). A failed check is a Verdict, never a throw;
+ * `reason` names the check, never content. Archives hold plain text only, so the plan is the only source of identities;
+ * discovery follows the manager's `session_search` request (owner, after G0-3: the only way archives are found).
  */
 import { isDeepStrictEqual } from 'node:util'
 import { Session } from '@deepseek-ai/dsh-session'
@@ -17,13 +13,9 @@ import { HISTORY } from './constants.js'
 import { eventsDigest } from './session-store.js'
 
 export const VERIFY = Object.freeze({
-  /** Verdict.reason: the check that failed (diagnostics only). */
   reason: Object.freeze({ segments: 'segments', identity: 'identity', parity: 'parity', probe: 'probe', context: 'context', replies: 'replies', state: 'state', owners: 'owners' }),
-  /**
-   * A word-like token as FTS5's unicode61 tokenizer (dsh-session-query-sqlite) splits text: letters,
-   * digits and marks. The term is sent as one quoted phrase, so a mark FTS treats as a separator still
-   * matches the same adjacent tokens.
-   */
+  // A token as FTS5's unicode61 tokenizer (dsh-session-query-sqlite) splits text. The term is sent as one quoted
+  // phrase, so a mark FTS treats as a separator still matches the same adjacent tokens.
   token: /[\p{L}\p{N}\p{M}]+/gu,
   /** DSH's session-query refusal when content search is off (openAt "never"). */
   searchDisabled: 'SESSION_QUERY_SEARCH_DISABLED',
@@ -91,7 +83,7 @@ function probeTerm(turns) {
 /** The manager's session_search request (cwd-scoped, no event filters), paged until it names the archive. */
 async function discoverable(sessionId, turns, query, cwd) {
   const term = probeTerm(turns)
-  // Nothing searchable (no turns, whitespace or punctuation only): parity is the whole proof (§2.4).
+  // Nothing searchable (no turns, whitespace or punctuation only): parity is the whole proof (§2.6).
   if (term === undefined) return true
   const request = { query: term, sessionFilters: [{ kind: VERIFY.cwdFilter, values: [cwd] }] }
   let cursor
@@ -114,12 +106,7 @@ function* archiveChecks(plan, { store, query, cwd }) {
   }
 }
 
-/**
- * @param {object} plan  steps.js planOf's plan (turns, segments)
- * @param {{store: import('./session-store.js').SessionStore, query: {searchSessions: Function}, cwd: string}} ports
- *   `query` is DSH's sessionQuery service, `cwd` the manager's header.cwd
- * @returns {Promise<{ok: boolean, code?: string, reason?: string}>}
- */
+/** §2.6: `plan` is steps.js planOf's plan, `query` DSH's sessionQuery service, `cwd` the manager's header.cwd. */
 export const verifyArchive = (plan, ports) => firstFailure(archiveChecks(plan, ports))
 
 /** The model-facing history: derived messages without the system head; message ids may be fresh in a successor. */
@@ -128,21 +115,12 @@ const modelContext = (session) => {
   return (messages[0]?.role === HISTORY.archive.role.system ? messages.slice(1) : messages).map(({ id, ...message }) => message)
 }
 
-/**
- * installDirectReplies' host port for a dry run: flushing succeeds and nothing subscribes, so the detached
- * replay is only read (a missing marker it would append stays in the throwaway Session).
- */
+// installDirectReplies' dry-run host port: nothing is flushed or subscribed (a marker it appends stays in the throwaway).
 const DRY_RUN = Object.freeze({ get: () => Object.freeze({ flush: async () => true }), on: () => undefined })
 
 /**
- * @param {object[]} sourceFrozen the source log at the frozen head, from seq 0
- * @param {{id: string, events: object[]}} successor the staged successor
- * @param {readonly object[]} [projections] the host's message projections (sessions.messageProjections)
- * @param {{checkpoint(session: object): Record<string, {val: unknown}>}} [operational] DSH's session projection registry:
- *   the successor's native unit states (HISTORY.successor.state: goal rounds, plan mode, todos, …; the folded state that
- *   drives behaviour, e.g. dsh-plan-mode's `entered`, not the client view) must equal the source's. Without the registry
- *   equivalence is unproven and the rotation is declined; a unit this DSH does not register drives nothing here.
- * @returns {Promise<{ok: boolean, code?: string, reason?: string}>}
+ * §2.6. `operational` is DSH's session projection registry: the folded unit states (e.g. dsh-plan-mode's `entered`, not
+ * the client view) must equal the source's; without it the rotation is declined. Unregistered units drive nothing.
  */
 export function verifyContext(sourceFrozen, { id, events }, projections = [], operational) {
   // The id only names the detached replays; derivation never reads it.
@@ -168,15 +146,8 @@ export function verifyContext(sourceFrozen, { id, events }, projections = [], op
 }
 
 /**
- * I3 (§2.10): every owner-visible occurrence of the frozen source (each owner message and each assistant reply or send,
- * as projection.js reads the page's rules) is accounted for before the switch, by occurrence and in order: in this
- * plan's archive turns or carried by the successor (its own projection, through its SeqMap) with the same blocks, each
- * list in the source's order, or archived by an earlier generation (`previous.sources`); and the two lists hold nothing
- * else. Anything else (e.g. shadowed by the checkpoint of a compaction that then failed, or a copy twice) is a gap.
- * @param {object[]} sourceFrozen the source log at the frozen head, from seq 0
- * @param {{origin: object, previous?: object, turns: object[]}} plan
- * @param {{id: string, events: object[], seqMap: object}} successor the built successor
- * @returns {{ok: boolean, code?: string, reason?: string}}
+ * §2.5 I3: every owner-visible occurrence of the frozen source is, in order, in this plan's archive turns, carried by the
+ * successor with the same blocks, or archived earlier, and nothing else (e.g. shadowed by a failed compaction) is a gap.
  */
 export function verifyOwners(sourceFrozen, { origin, previous = { sources: [] }, turns }, { id, events, seqMap }) {
   const key = ({ sources: [{ sessionId, seq }] }) => JSON.stringify([sessionId, seq])

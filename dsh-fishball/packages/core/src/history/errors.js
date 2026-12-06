@@ -1,8 +1,6 @@
 /**
- * History trim's one error type (block B4). Every history module throws it for a failure the
- * coordinator records: `code` is one of HISTORY.logCode (journal `failure.code`), `reason` an
- * optional detail of the module that threw (durable.js DURABLE.read, journal.js JOURNAL). Never
- * message content.
+ * History trim's one error type: `code` is a HISTORY.logCode (journal `failure.code`), `reason` an optional
+ * detail of the throwing module. Never message content.
  */
 import { HISTORY } from './constants.js'
 

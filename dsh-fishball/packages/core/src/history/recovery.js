@@ -1,8 +1,6 @@
 /**
- * Startup recovery and the one reconcile (ARCHITECTURE.md §2.10). session.start() awaits recover() before reading the
- * manager record, enabled or not; every job and its failure handler call the same `settle`, always on the durable
- * pointer and journal. Forward only after publication: before it a failed generation rolls back (its objects stay as
- * orphans, §2.10 I1); from it on, the generation is only finished, never undone.
+ * Start-up recovery and the one reconcile (ARCHITECTURE.md §2.4), always on the durable pointer and journal. Forward only
+ * after publication: before it a failed generation rolls back (its objects stay as orphans); after it, it is only finished.
  */
 import { HISTORY } from './constants.js'
 import { HistoryError } from './errors.js'
@@ -25,12 +23,8 @@ async function refuse({ files, logger }, journal) {
 }
 
 /**
- * The one reconcile (§2.10 settle table) of start-up recovery, every job and the failure handler, on the durable
- * `journal`; `failure` is the failing step's (never a deferral: those journal nothing). A terminal generation settles
- * nothing: after `done` the pointer is the owner's (moved or removed by hand, it is not followed), and `deps.late` only
- * looks for a write the old source accepted (I6, logged).
- * @param {{files: object, writer?: object, faults?: Function, logger?: object, late?: Function}} deps
- * @throws {HistoryError} history-pointer-unknown (no manager may be activated)
+ * §2.4's table on the durable `journal`; `failure` is the failing step's (never a deferral: those journal nothing). After
+ * `done` the pointer is the owner's (not followed) and `deps.late` only looks for a late write (I6).
  */
 export async function settle(deps, journal, failure) {
   if (journal?.state === STATE.done) await deps.late?.(journal)
@@ -50,5 +44,5 @@ export async function settle(deps, journal, failure) {
   return state === STATE.successorStaged ? writer.journal(journal, STATE.published) : journal
 }
 
-/** §2.10: settle the latest generation (deps as settle's); resolves with its journal after recovery. */
+/** §2.4: settle the latest generation; resolves with its journal. */
 export const recover = async (deps) => settle(deps, await deps.files.latestJournal())

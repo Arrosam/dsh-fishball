@@ -1,10 +1,8 @@
 /**
- * History trim's own files under `<home>/fishball/` (ARCHITECTURE.md §1.2, §2.1, §2.5; block B4): the manager pointer
- * `chat.json` and, per generation, `history/<g>/` with journal.json, manifest.json and seqmap.json. The only module
- * that knows their layout; every write is durable.js's and every read is validated by schema.js and fails closed.
- * A journal write may only follow an edge of HISTORY.transitions (legalTransition), so a coordinator defect cannot skip
- * a step; the coordinator is its one writer, under the process lock (fence.js). Generations are write-once and never
- * removed (§2.10 I1): the next attempt takes nextGeneration(); the pointer's `generation` is the published one.
+ * History trim's files under `<home>/fishball/` (ARCHITECTURE.md §2.1): the pointer `chat.json` and each generation's
+ * journal, manifest and seqmap. The only module that knows their layout; writes are durable.js's, reads are validated
+ * by schema.js and fail closed. A journal write may only follow a HISTORY.transitions edge, so a coordinator defect
+ * cannot skip a step. Generations are write-once and never removed (§2.5 I1).
  */
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -22,21 +20,15 @@ const JOURNAL = Object.freeze({
   pointerChars: 4096,
   /** Journal fields fixed for a generation's whole life. */
   identity: Object.freeze(['version', 'generation', 'sourceSessionId', 'trigger']),
-  /** HistoryError.reason of a write the state machine refuses. */
+  // HistoryError reasons.
   refused: 'transition',
-  /** HistoryError.reason of a journal outside its own folder or naming one session twice (review P1-7). */
   ownership: 'ownership',
-  /** HistoryError.reason of a pointer with a usable id beside invalid history fields (fails closed). */
   pointerFields: 'pointer-fields',
   generationName: /^(0|[1-9]\d*)$/,
   message: Object.freeze({ paths: 'history journal: directory and pointerFile must be absolute paths' }),
 })
 
-/**
- * Whether the journal may go from `from` to `to`: the same state (flag updates, the fence's defer), the table's next
- * state, recovery's retry from planned with reused archives (§2.5, HISTORY.recovery.reuseArchives), or a rollback
- * before publication (after it a generation only goes forward). Terminal states (no table row) admit nothing.
- */
+/** §2.3: the same or next state, the retry back to `planned` before the fence, or a rollback before publication. */
 export function legalTransition(from, to) {
   const row = Object.hasOwn(HISTORY.transitions, from) ? HISTORY.transitions[from] : undefined
   if (row === undefined) return false
@@ -45,19 +37,13 @@ export function legalTransition(from, to) {
   return to === STATE.rolledBack && from !== STATE.published
 }
 
-/** A pointer without `generation` is generation 0: what older cores wrote (never rotated). */
 export const generationOf = (pointer) => pointer.generation ?? HISTORY.firstGeneration
 
-/** Validate with a schema.js schema; a mismatch is a HistoryError with `code` and `reason`. */
 function validated(schema, value, code, reason = DURABLE.read.shape) {
   try { return schema(value) } catch (cause) { throw new HistoryError(code, reason, cause) }
 }
 
-/**
- * A pointer naming a session beside invalid `generation`/`manifest` fields is history's, damaged:
- * its own reason, so session.js fails closed instead of ignoring it and creating a second manager
- * (owner, 2026-12-06). One without a usable id stays the legacy "names no session" shape.
- */
+/** A usable id beside invalid history fields is a damaged pointer: session.js fails closed, never makes a second manager. */
 const pointerReason = (raw) => typeof raw?.[HISTORY.pointer.sessionId] === 'string' && raw[HISTORY.pointer.sessionId] !== '' ? JOURNAL.pointerFields : DURABLE.read.shape
 
 function admits(stored, next) {
@@ -65,10 +51,7 @@ function admits(stored, next) {
   return legalTransition(stored.state, next.state) && JOURNAL.identity.every((key) => isDeepStrictEqual(stored[key], next[key]))
 }
 
-/**
- * @param {{directory: string, pointerFile: string, files?: ReturnType<typeof createDurableFiles>, now?: () => number}} options
- *   `directory` is `<home>/fishball`, `pointerFile` its chat.json (both owned by session.js).
- */
+/** `directory` is `<home>/fishball`, `pointerFile` its chat.json (both owned by session.js). */
 export function createJournalStore({ directory, pointerFile, files = createDurableFiles(undefined, { root: directory }), now = Date.now, lock = withFileLock } = {}) {
   if (![directory, pointerFile].every((value) => typeof value === 'string' && path.isAbsolute(value))) throw new TypeError(JOURNAL.message.paths)
   const historyFolder = path.join(directory, HISTORY.files.directory)
@@ -89,11 +72,7 @@ export function createJournalStore({ directory, pointerFile, files = createDurab
     return valid
   }
 
-  /**
-   * A journal names its own generation's folder and distinct sessions (review P1-7): a shape-valid journal
-   * that lists the source as an archive, or lies in another generation's folder, is corrupt, so nothing acts
-   * on its word.
-   */
+  /** A journal outside its own generation's folder or naming one session twice is corrupt: nothing acts on its word. */
   function owned(journal, generation) {
     const ids = [journal.sourceSessionId, journal.successor?.sessionId, ...journal.archives.map(({ sessionId }) => sessionId)].filter((id) => id !== undefined)
     if (journal.generation !== generation || new Set(ids).size !== ids.length) throw new HistoryError(CODE.corrupt, JOURNAL.ownership)
@@ -138,16 +117,13 @@ export function createJournalStore({ directory, pointerFile, files = createDurab
     return valid
   }
 
-  /**
-   * Every pointer write, in this and any other process, is serialized by one lock on chat.json (§2.10 I2): the first
-   * record and the rotation's switches never interleave, and each still compares the file before it links its own.
-   */
+  /** §2.5 I2: one lock on chat.json serializes every pointer write in any process; each still compares before it writes. */
   const locked = async (fn) => {
     await files.makeDirectory(directory)
     return lock(pointerFile, fn)
   }
 
-  /** The rotation's switch (§2.10 I2): chat.json becomes `pointer` only while it holds `expected`; `check` runs right before. */
+  /** The rotation's switch (§2.5 I2): chat.json becomes `pointer` only while it holds `expected`. */
   async function writePointer(pointer, expected, check) {
     const valid = pointerOf(pointer)
     await locked(() => files.swap(pointerFile, valid, expected, check))
@@ -163,9 +139,8 @@ export function createJournalStore({ directory, pointerFile, files = createDurab
 
   /**
    * The first manager's record (session.js): create-if-absent, or over `foreign`, the exact text of a file readRecord
-   * ignored (not a pointer). Under the lock chat.json is read once and those same bytes are classified (absent or
-   * ignorable), compared with `foreign` and expected by the switch: a read error, any pointer (a damaged one too) or other
-   * bytes are never replaced.
+   * ignored. Under the lock the same bytes read once are classified, compared with `foreign` and expected by the swap:
+   * a read error, any pointer (a damaged one too) or other bytes are never replaced.
    */
   async function recordPointer(pointer, foreign) {
     const valid = pointerOf(pointer)
@@ -183,7 +158,6 @@ export function createJournalStore({ directory, pointerFile, files = createDurab
     /** `<home>/fishball`: the topmost folder history makes durable (durable.js makeDirectory). */
     directory,
     paths,
-    /** The rotation's process lock (fence.js), beside the generation folders. */
     lockFile: path.join(historyFolder, HISTORY.files.lock),
     manifestRef: (generation) => path.posix.join(HISTORY.files.directory, String(generation), HISTORY.files.manifest),
     readPointer,

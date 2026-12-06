@@ -1,19 +1,13 @@
 /**
- * The rebind registry (docs/design/history-trim/ARCHITECTURE.md §2.2, §4; block B5). Every holder of
- * the manager's physical session id (the notify queue, mail wake, reminders, question cards) is one
- * RebindParticipant. The coordinator (B6) asks the registry, never a holder:
- * - `blockers(managerId)` under the fence: codes of holders that cannot change hands now (empty = may
- *   rotate). A holder whose check throws blocks too, so a failure defers and never cancels (§2.3);
- * - `rebind(change)` after the successor was reopened: each holder moves its references from
- *   `change.from` to `change.to`, in registration order. Every participant is idempotent, so
- *   recovery reruns the whole step after a crash (§2.5).
- * A new kind of reference adds a participant; the coordinator does not change (§3 open/closed).
+ * The rebind registry (ARCHITECTURE.md §4): every holder of the manager's physical session id (notify queue, mail wake,
+ * reminders, question cards) is one RebindParticipant, so a new kind of reference adds a participant and the coordinator
+ * does not change. `blockers` runs under the fence (a throwing check blocks too: a failure defers, never cancels);
+ * `rebind` runs after the successor is reopened, in order, idempotent so recovery reruns the whole step (§2.4).
  */
 import Schema from '@deepseek-ai/schemastery'
 import { HISTORY } from './constants.js'
 import { SeqMapSchema } from './schema.js'
 
-/** HISTORY.rebind (constants.js), re-exported for the participants. */
 export const REBIND = HISTORY.rebind
 
 const id = () => Schema.string().min(1).required()
@@ -29,12 +23,8 @@ export class RebindError extends Error {
 }
 
 /**
- * The successor seq standing for `seq` of session `from`: the carried event itself, else the last
- * carried event before it. When every carried event follows `seq`, the seq just before the first of
- * them, so a fence at `seq` keeps every later carried event after it and every earlier one before
- * it (the SeqMap is monotone on carried events, ARCHITECTURE.md §2.1).
- * @param {object} seqMap  SeqMapSchema
- * @throws {RebindError} `REBIND.error.unmapped` when the SeqMap carries no event of `from`
+ * The successor seq standing for `seq` of `from`: the carried event itself, else the last carried one before it, else the
+ * seq just before the first, so a fence at `seq` keeps later carried events after it (the SeqMap is monotone, §2.1).
  */
 export function successorSeqOf(seqMap, from, seq) {
   const carried = seqMap.seqs.filter(({ source }) => source.sessionId === from).sort((left, right) => left.source.seq - right.source.seq)
@@ -43,10 +33,7 @@ export function successorSeqOf(seqMap, from, seq) {
   return floor ? floor.successorSeq : carried[0].successorSeq - 1
 }
 
-/**
- * A participant is `{id, blockers(managerId) → codes (empty = may rotate now), rebind({from, to, createdAt, seqMap})}`, rebind idempotent.
- * @returns {{register(participant: object): () => void, blockers(managerId: string): Promise<string[]>, rebind(change: object): Promise<void>}}
- */
+/** A participant is `{id, blockers(managerId) → codes (empty = may rotate now), rebind({from, to, createdAt, seqMap})}`, rebind idempotent. */
 export function createRebindRegistry() {
   const participants = new Map()
   return Object.freeze({
