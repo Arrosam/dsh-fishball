@@ -55,6 +55,5 @@ export const FIXTURE = Object.freeze({
   /** V3: a unique Project name (no '/'). */
   name: (label) => 'fbtest ' + label + ' ' + unique(),
 })
-export const MS_PER_SECOND = 1000
 /** Harness timing only; never an oracle. */
 export const WAIT = Object.freeze({ pollMs: 100, quietMs: 1500, untilMs: 20000, testMs: 240000, expiryMarginMs: 1500, gapMarginMs: 2000 })

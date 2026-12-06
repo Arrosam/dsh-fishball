@@ -36,16 +36,6 @@ export async function taskAt(tb, status, label = status) {
   return { id, s, bindingId }
 }
 /**
- * ST31: the only way a todo task gets a session is the attach, which starts it (rule 3): a todo task with a new
- * session listed with `summary` (fishball-test-helpers worker options), attached. Answers {id, s, bindingId, attached}.
- */
-export async function todoWith(tb, summary, label) {
-  const id = await tb.addOne(FIXTURE.title('todo ' + label))
-  const s = await worker(tb, summary)
-  const attached = await tb.attach(id, s, TARGET.a.targetId)
-  return { id, s, bindingId: attached.bindingId, attached }
-}
-/**
  * A task that started at open `status`, now blocked (waiting_for_owner) by its one attached session `s` that waits.
  * Updated, ST31: a todo task holds no binding (a reopened task has none, an attach starts the task), so "from todo" is
  * an attach of an already-waiting session to a todo task (rule 3 then rule 0). Answers {id, s, bindingId, before}
