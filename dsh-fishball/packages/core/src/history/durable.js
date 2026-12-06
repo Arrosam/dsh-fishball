@@ -5,11 +5,8 @@
  * fsync it, rename it over the target, fsync the directory. A crash then leaves either the old or the
  * new complete file, and a renamed file survives power loss. Every filesystem call goes through one
  * injected port (node:fs/promises by default) so tests can observe the fsync order and inject faults.
- *
- * The temp name is fixed (`<file>.tmp`, as session.js always wrote it), not random: a temp left by a
- * crash is overwritten by the next write instead of piling up. Writers are serialized by the
- * coordinator and its process lock (fence.js), never by this module. Nothing here deletes a file
- * (ARCHITECTURE.md §2.10 I1); the only names unlinked are this module's own temps.
+ * Writers are serialized by their callers' locks (fence.js, journal.js). Nothing here deletes a file (§2.10 I1): the only
+ * names unlinked are this module's own temps and spare names of the pointer's own file.
  */
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -45,8 +42,7 @@ const ignoreMissing = (error) => { if (!isMissing(error)) throw error }
 const spaceAware = (error) => error?.code === DURABLE.errno.noSpace ? new HistoryError(HISTORY.logCode.noSpace, undefined, error) : error
 
 /**
- * @param {typeof nodeFs} [fs] - the node:fs/promises surface used: open, rename, link, mkdir, readFile,
- *   readdir, rm, copyFile, statfs.
+ * @param {typeof nodeFs} [fs] - the node:fs/promises surface used: open, rename, link, mkdir, readFile, readdir, rm, stat.
  * @param {{root?: string}} [options] - `root`: the topmost folder makeDirectory makes durable (`<home>/fishball`)
  */
 export function createDurableFiles(fs = nodeFs, { root } = {}) {
@@ -110,9 +106,8 @@ export function createDurableFiles(fs = nodeFs, { root } = {}) {
   const textOf = (file) => fs.readFile(file, HISTORY.files.encoding).catch((error) => { ignoreMissing(error) })
 
   /**
-   * Put `from` back as `file` with a link (create-if-absent: a pointer another writer installed meanwhile is never
-   * overwritten; then the ownership is uncertain and the caller stops) and drop the `from` name, so the two names
-   * never share one file (a later rename onto an alias would do nothing).
+   * Put `from` back as `file` with a link (create-if-absent: another writer's pointer is never overwritten) and drop the
+   * `from` name (a later rename onto an alias would do nothing).
    * @throws {HistoryError} pointer-unknown when it cannot be put back; else `cause` (publish-failed), if any
    */
   async function putBack(file, from, cause) {
@@ -127,12 +122,9 @@ export function createDurableFiles(fs = nodeFs, { root } = {}) {
   }
 
   /**
-   * §2.10 I2: replace `file` by `value` only while it holds `expected` (undefined: no file; a string: exactly that text),
-   * never overwriting a pointer anyone else wrote. Every write fills its own temp. The current file is renamed aside
-   * (`<file>.prev`: exactly the file present now, kept afterwards) and compared; the temp is hard-linked in its place
-   * (create-if-absent) and the folder fsynced. Holding `value` already, the pointer is the switch done. After a failed
-   * folder fsync the installed file is taken back only while it is ours; another writer's stays and the caller stops.
-   * Callers serialize their writes (journal.js's pointer lock). `check` runs right before the switch.
+   * §2.10 I2: replace `file` by `value` only while it holds `expected` (undefined: no file; a string: exactly that text).
+   * Its own temp is filled; `check` runs; the current file is renamed aside (`<file>.prev`, kept) and compared; the temp
+   * is hard-linked in its place (create-if-absent) and the folder fsynced. Holding `value` already is the switch done.
    * @throws {HistoryError} publish-failed (`moved`: not `expected`, or a competitor); pointer-unknown when uncertain
    */
   async function swap(file, value, expected, check) {

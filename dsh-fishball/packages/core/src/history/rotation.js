@@ -45,17 +45,12 @@ export function createRotation(deps) {
     closed = true
   }
 
-  /**
-   * §2.10's one reconcile on the durable `journal`, with the ways back after publication: `quiesce` for the flip
-   * (start-up recovery quiesces nothing).
-   */
+  /** §2.10's one reconcile on the durable `journal`; `quiesce` is the flip's (start-up recovery quiesces nothing). */
   const settleWith = (journal, failure, quiesce) => settle({
     files, writer, logger,
     flip: (current, why) => steps.flip(current, why, quiesce),
-    // The pointer names the source after publication: something else moved it (or a flip crashed after its switch).
-    // An empty quiesce first, so a live manager left on the successor follows the disk when it ends (a busy one defers:
-    // the next notice retries); then the references follow, outside it (a participant's queue may wait on an activation
-    // the quiesce holds), and no new rotation starts in this process (§2.10 I5).
+    // The pointer names the source after publication: an empty quiesce lets a live manager follow the disk (a busy one
+    // defers), then the references follow outside it, and no new rotation starts in this process (§2.10 I5).
     back: async (current, why) => {
       await manager.live()?.whenIdle()
       await quiesce(async () => {})
@@ -70,10 +65,8 @@ export function createRotation(deps) {
   const inQuiesce = () => { throw new HistoryError(CODE.deferred, HISTORY.rotation.defer.busy) }
 
   /**
-   * The failure handler: a deferral journals nothing (the next notice retries); any other failure goes to settle with
-   * the journal as it is on disk. A failure in the fenced span runs inside the manager's quiesce, so a flip there would
-   * wait on itself: it defers instead (a switch that failed yet left our own pointer on disk then simply continues to
-   * `finish`). A failure after publication happens in `finish`, outside any quiesce.
+   * The failure handler: a deferral journals nothing; any other failure goes to settle with the journal on disk. In the
+   * fenced span the quiesce is already held, so a flip there defers (our own pointer on disk then continues to `finish`).
    */
   async function fail(stale, error) {
     if (error instanceof Crash) throw error

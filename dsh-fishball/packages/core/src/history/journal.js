@@ -1,17 +1,10 @@
 /**
- * History trim's own files under `<home>/fishball/` (ARCHITECTURE.md §1.2, §2.1, §2.3, §2.5; block
- * B4): the manager pointer `chat.json` and, per generation, `history/<g>/` with journal.json,
- * manifest.json and seqmap.json (a backup folder an earlier build left is never touched). The only module that knows
- * these files' layout and format; every write is durable.js's fsynced atomic write and every read is validated by
- * schema.js and fails closed (§5.1 HT-JNL): a truncated or corrupt journal never drives a step.
- *
- * The journal also guards its state machine: a write may only follow an edge of HISTORY.transitions
- * (see legalTransition), so a coordinator defect cannot skip a step or leave a terminal state.
- * Read-check-write is not atomic across writers; the coordinator is the journal's one writer and
- * holds the process lock (fence.js) while it writes.
- *
- * Generations are write-once and never removed (§2.10 I1): an attempt that ends rolled-back keeps its folder,
- * and the next attempt takes nextGeneration(). The pointer's `generation` is the published one.
+ * History trim's own files under `<home>/fishball/` (ARCHITECTURE.md §1.2, §2.1, §2.5; block B4): the manager pointer
+ * `chat.json` and, per generation, `history/<g>/` with journal.json, manifest.json and seqmap.json. The only module
+ * that knows their layout; every write is durable.js's and every read is validated by schema.js and fails closed.
+ * A journal write may only follow an edge of HISTORY.transitions (legalTransition), so a coordinator defect cannot skip
+ * a step; the coordinator is its one writer, under the process lock (fence.js). Generations are write-once and never
+ * removed (§2.10 I1): the next attempt takes nextGeneration(); the pointer's `generation` is the published one.
  */
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -27,10 +20,7 @@ const JOURNAL = Object.freeze({
   // chat.json holds a session id and two short fields; anything larger is not ours (session.js's
   // established limit, which older cores still apply when they read the extended pointer).
   pointerChars: 4096,
-  /**
-   * The failure edges of every running state, and the two that still leave `done` (§2.10 I5, I6: a pointer moved back
-   * to the source, a late write). What a failure leads to is settle's decision (recovery.js); a deferral journals nothing.
-   */
+  /** The failure edges of every running state and of `done` (§2.10 I5, I6); settle (recovery.js) decides which. */
   ends: Object.freeze([STATE.rolledBack, STATE.paused]),
   /** Journal fields fixed for a generation's whole life. */
   identity: Object.freeze(['version', 'generation', 'sourceSessionId', 'trigger']),

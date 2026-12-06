@@ -1,18 +1,8 @@
 /**
  * History trim's data types and ports (ARCHITECTURE.md §2.1, §2.2; block B0), as JSDoc typedefs for
  * the modules of blocks B1–B8. No runtime code: the enums are HISTORY's (constants.js) and the file
- * shapes are validated by schema.js.
- *
- * G0 spike facts folded in (dsh-fishball/spikes/history-trim/README.md):
- * - DSH's stored-V4 reader is stricter than `Session.create`: it requires turns numbered densely from 1,
- *   the system head inside an open turn and step, every message inside its turn and step. A log that
- *   passes `Session.create` but not the stored reader is written fine and then breaks EVERY content
- *   search of the profile (`SESSION_QUERY_PERSISTENCE_FAILED`), so SessionStore.stage validates
- *   with DSH's own stored-V4 rules before `persistence.create`.
- * - A compaction can split a turn (it shadowed a turn's user message and kept its reply), so a
- *   successor carries whole turn envelopes with their live nodes only.
- * - Resuming a staged log appends `session/end-seed`; that is not a write the successor accepted.
- *
+ * shapes (chat.json, manifest.json, journal.json, seqmap.json) are schema.js's, the one authority every read and write
+ * is validated by. The G0 spike facts they rely on are in constants.js and dsh-fishball/spikes/history-trim/README.md.
  * @module
  */
 
@@ -58,11 +48,6 @@
  * empty system head of turn 1, have no source and are not listed) and the turn renumbering, which
  * maps `lastLegacyTurn` and direct-reply markers (B3).
  * @typedef {{seqs: SeqMapEntry[], turns: TurnMapEntry[]}} SeqMap
- */
-
-/**
- * The files' shapes (chat.json Pointer, manifest.json, journal.json and its RotationState) are schema.js's
- * PointerSchema, ManifestSchema and JournalSchema, the one authority every read and write is validated by.
  */
 
 /**

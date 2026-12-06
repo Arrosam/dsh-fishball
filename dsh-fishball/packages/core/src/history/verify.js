@@ -1,15 +1,11 @@
 /**
- * Verification of one rotation's archives and successor (docs/design/history-trim/ARCHITECTURE.md §2.4,
- * "B7 contract"; block B7). Each failed check is a Verdict, never a throw, so the coordinator records it
- * with its step's failure policy; `reason` names the check, never content.
- *
- * - verifyArchive: archives hold plain text only (no SourceRef, no proseKind; B2), so the plan is the
- *   only source of identities and kinds. Parity rebuilds the archive from the plan with the stored header
- *   and compares digests: one rule (archive-events.js) for what an archive is, whether written or checked.
- *   Discovery follows the manager's `session_search` request (owner decision after G0-3: the manager's
- *   search tools are the only way archives are found), so a probe hit proves the manager can find it.
- * - verifyContext: the successor's model context equals the frozen source's, and the manager's
- *   direct-reply reconstruction accepts the successor before it is ever resumed.
+ * Verification of one rotation's archives and successor (ARCHITECTURE.md §2.4, §2.10 I3; block B7). Each failed check
+ * is a Verdict, never a throw; `reason` names the check, never content.
+ * - verifyArchive: archives hold plain text only (B2), so the plan is the only source of identities. Parity rebuilds the
+ *   archive from the plan (archive-events.js) and compares digests; discovery follows the manager's `session_search`
+ *   request (owner, after G0-3: its search tools are the only way archives are found).
+ * - verifyContext: the successor's model context and native state equal the frozen source's, and the manager's
+ *   direct-reply reconstruction accepts it; verifyOwners: every owner-visible occurrence is accounted for exactly once.
  */
 import { isDeepStrictEqual } from 'node:util'
 import { Session } from '@deepseek-ai/dsh-session'
