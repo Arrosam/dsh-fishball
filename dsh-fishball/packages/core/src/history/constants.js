@@ -115,6 +115,47 @@ const LOG = Object.freeze({
   pointerUnknown: 'the manager pointer names neither generation %d session (%s); the manager is not activated',
 })
 
+/**
+ * rebind.js's vocabulary (block B5): participant ids, blocker codes and errors. Blocker codes are
+ * deferral diagnostics, never message content.
+ */
+const REBIND = Object.freeze({
+  /** Participant ids, in the order core registers them. */
+  participant: Object.freeze({ notices: 'notices', mailWake: 'mail-wake', reminders: 'reminders', questions: 'questions' }),
+  /** Blocker codes (deferral diagnostics; never message content). */
+  blocker: Object.freeze({
+    /** An ordinary notice is not yet accepted into the manager's queue. */
+    noticePending: 'rebind-notice-pending',
+    /** An accepted notice waits for the next turn's start to be injected. */
+    noticeHeld: 'rebind-notice-held',
+    /** A mail notice bound to the manager has no outcome its log can settle; moving it would make it pending again. */
+    mailUnresolved: 'rebind-mail-unresolved',
+    /** The owner's Stop holds mail wakes. */
+    mailStopLocked: 'rebind-mail-stop-locked',
+    /** A mail hand-off is in flight or its admission waits for a flush. */
+    mailHandoff: 'rebind-mail-handoff',
+    /** A reminder occurrence was handed over and is not settled. */
+    reminderInFlight: 'rebind-reminder-in-flight',
+    /** The reminder store cannot be read whole, so its references cannot be moved. */
+    reminderStoreUnavailable: 'rebind-reminder-store-unavailable',
+    /** A question card of the manager is not settled. */
+    cardOpen: 'rebind-card-open',
+    /** A question card of the manager has a reply that is not yet admitted. */
+    cardOutbox: 'rebind-card-outbox',
+    /** An amenity's question projected to the manager still waits for an answer (the owner, 2026-12-06: losing it is worse than delaying rotation). */
+    questionWaiting: 'rebind-question-waiting',
+    /** A participant's own check failed. */
+    participantFailed: 'rebind-participant-failed',
+  }),
+  error: Object.freeze({
+    participant: 'a rebind participant needs a unique non-empty id, blockers() and rebind()',
+    managerId: 'blockers() needs the manager session id',
+    sameSession: 'a rebind moves references between two different sessions',
+    /** The SeqMap carries no event of the source session, so a source seq has no successor seq. */
+    unmapped: 'rebind-seq-unmapped',
+  }),
+})
+
 export const HISTORY = Object.freeze({
   /** The preset row (core's patch, inside `preset-fishball.config.plugins`) and the scoped service it provides. */
   row: Object.freeze({ id: 'history-trim', name: 'fishball-core/history-trim', service: 'fishballHistoryTrim' }),
@@ -178,5 +219,6 @@ export const HISTORY = Object.freeze({
   searchFilters: Object.freeze({ types: Object.freeze(['user/message', 'assistant/message']), surface: 'current' }),
   logCode: LOG_CODE,
   log: LOG,
+  rebind: REBIND,
   logger: 'fishball-history-trim',
 })

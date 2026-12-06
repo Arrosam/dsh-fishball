@@ -10,42 +10,11 @@
  * A new kind of reference adds a participant; the coordinator does not change (§3 open/closed).
  */
 import Schema from '@deepseek-ai/schemastery'
+import { HISTORY } from './constants.js'
 import { SeqMapSchema } from './schema.js'
 
-export const REBIND = Object.freeze({
-  /** Participant ids, in the order core registers them. */
-  participant: Object.freeze({ notices: 'notices', mailWake: 'mail-wake', reminders: 'reminders', questions: 'questions' }),
-  /** Blocker codes (deferral diagnostics; never message content). */
-  blocker: Object.freeze({
-    /** An ordinary notice is not yet accepted into the manager's queue. */
-    noticePending: 'rebind-notice-pending',
-    /** An accepted notice waits for the next turn's start to be injected. */
-    noticeHeld: 'rebind-notice-held',
-    /** A mail notice bound to the manager has no outcome its log can settle; moving it would make it pending again. */
-    mailUnresolved: 'rebind-mail-unresolved',
-    /** The owner's Stop holds mail wakes. */
-    mailStopLocked: 'rebind-mail-stop-locked',
-    /** A mail hand-off is in flight or its admission waits for a flush. */
-    mailHandoff: 'rebind-mail-handoff',
-    /** A reminder occurrence was handed over and is not settled. */
-    reminderInFlight: 'rebind-reminder-in-flight',
-    /** The reminder store cannot be read whole, so its references cannot be moved. */
-    reminderStoreUnavailable: 'rebind-reminder-store-unavailable',
-    /** A question card of the manager is not settled. */
-    cardOpen: 'rebind-card-open',
-    /** A question card of the manager has a reply that is not yet admitted. */
-    cardOutbox: 'rebind-card-outbox',
-    /** A participant's own check failed. */
-    participantFailed: 'rebind-participant-failed',
-  }),
-  error: Object.freeze({
-    participant: 'a rebind participant needs a unique non-empty id, blockers() and rebind()',
-    managerId: 'blockers() needs the manager session id',
-    sameSession: 'a rebind moves references between two different sessions',
-    /** The SeqMap carries no event of the source session, so a source seq has no successor seq. */
-    unmapped: 'rebind-seq-unmapped',
-  }),
-})
+/** HISTORY.rebind (constants.js), re-exported for the participants. */
+export const REBIND = HISTORY.rebind
 
 const id = () => Schema.string().min(1).required()
 // DSH's session header requires createdAt to be a non-negative safe integer (dsh-session index.ts).
