@@ -6,7 +6,9 @@
  * Layout (G0-2: stored V4 numbers turns densely from 1 and keeps the system head inside turn 1):
  * 1. the policies, through DSH's own writers (setSandboxMode, setApprovalPolicy), as session.js configures;
  * 2. turn 1: an empty system head (node 0), then copies of the request header (and route context) in force
- *    at the cut, so recorded selection, retries' provider and developer `headerSeq` still resolve;
+ *    at the cut, so recorded selection, retries' provider and developer `headerSeq` still resolve, and the
+ *    session state from before the cut (HISTORY.successor.reseed: goal changes, the todo list, the working
+ *    directory; owner Q11: only the context is slimmed); after turn 1 the fixed title (HISTORY.successor.title);
  * 3. the model selection, after those copies, so it stays the newest choice (session.js recordedSelection);
  * 4. the inbox still pending at the cut, as one splice per target: DSH refuses to resume a log whose
  *    splices do not fold (dsh-agent-loop inbox.ts), and a claim in the tail may take a message queued
@@ -34,6 +36,7 @@ import { DIRECT, turnReducer } from '../manager/direct-reply.js'
 import { HISTORY } from './constants.js'
 import { sourceRefs } from './coverage.js'
 import { HistoryError } from './errors.js'
+import { titleData } from './archive-events.js'
 
 const { event: EVENT, successor: HEAD, archive: ARCHIVE } = HISTORY
 
@@ -130,7 +133,16 @@ function tailOf(frozen, fold, turns) {
   return { kept, detached, cut: Math.min(cut, frozen.length) }
 }
 
-/** State in force at the cut that the head re-seeds: header copies, the route context, the pending inbox. */
+/**
+ * The session state before the cut that turn 1 re-seeds (owner, Q11: everything but the context carries
+ * over): every event of HEAD.reseed.all and the last of each HEAD.reseed.latest type, in log order.
+ */
+function reseededBefore(before) {
+  const latest = HEAD.reseed.latest.map((type) => before.findLast((event) => event.type === type)).filter((event) => event !== undefined)
+  return [...before.filter(({ type }) => HEAD.reseed.all.includes(type)), ...latest].sort((a, b) => a.seq - b.seq)
+}
+
+/** State in force at the cut that the head re-seeds: header copies, the route context, session state, the pending inbox. */
 function stateAt(frozen, cut, kept) {
   const before = frozen.slice(0, cut)
   const cited = [...kept.values()].map((seq) => frozen[seq].data).filter((data) => data.headerSeq < cut).map(({ headerSeq }) => headerSeq)
@@ -141,7 +153,7 @@ function stateAt(frozen, cut, kept) {
     if (type === SUCCESSOR.inbox) inbox[data.target] = (inbox[data.target] ?? []).toSpliced(data.start, data.removedCount ?? 0, ...data.inserted)
   }
   return {
-    copies: [...headers.map((seq) => frozen[seq]), ...before.filter(({ type }) => type === SUCCESSOR.context).slice(-1)],
+    copies: [...headers.map((seq) => frozen[seq]), ...before.filter(({ type }) => type === SUCCESSOR.context).slice(-1), ...reseededBefore(before)],
     inbox: Object.entries(inbox).filter(([, messages]) => messages.length > 0),
   }
 }
@@ -193,6 +205,8 @@ class SuccessorLog {
     this.add(DIRECT.stepEnd, { turn, step })
     for (const event of copies) this.copy(event, { listed: false })
     this.add(EVENT.turnEnd, { turn, reason: { kind: DIRECT.completed } })
+    // The fixed title (owner, Q11): the source's titles are dropped, never derived.
+    this.add(EVENT.sessionTitle, titleData(HEAD.title))
   }
 
   /** The fresh cutover at its own seq, after the turns that stay legacy (installDirectReplies' checks). */

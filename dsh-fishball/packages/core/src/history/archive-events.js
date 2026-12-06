@@ -5,7 +5,7 @@
  * The shape is DSH's chat importer's (dsh-deepseek-chat-import conversation.ts LogBuilder), which stored V4
  * accepts (G0-2): turns numbered densely from 1, an empty system head holding surface node 0 inside turn 1's
  * first step, every message an unshadowed append inside its turn and step, one assistant message per step,
- * the title after turn 1. Only text reaches the log: sources, kinds and digests stay in the journal, never
+ * the fixed title (archiveTitle) after turn 1. Only text reaches the log: sources, kinds and digests stay in the journal, never
  * in searchable prose (plan, "Archive contract"). Times never decrease (the importer's rule).
  */
 import { HOST } from '../events/constants.js'
@@ -13,6 +13,12 @@ import { DIRECT } from '../manager/direct-reply.js'
 import { HISTORY } from './constants.js'
 
 const { archive, event, successor } = HISTORY
+
+/** The archive's fixed title for its start time (HISTORY.archive.title, owner Q6): never model-written. */
+export const archiveTitle = (time) => archive.title.prefix + new Date(time).toISOString().slice(0, archive.title.dateChars)
+
+/** A fixed, owner-set session/title's data (the importer's shape): the archive's and the successor's. */
+export const titleData = (title) => ({ title, messageSeqs: [], source: { kind: HOST.userSource } })
 
 /** Verbatim text blocks; anything else a block carries stays out of the archive. */
 const textBlocks = (blocks) => blocks.map(({ text }) => ({ type: DIRECT.text, text }))
@@ -52,7 +58,8 @@ export function archiveEvents(turns, header) {
     })
     add(DIRECT.stepEnd, { turn, step })
     add(event.turnEnd, { turn, reason: { kind: DIRECT.completed } })
-    if (turn === successor.headTurn) add(event.sessionTitle, { title: archive.title, messageSeqs: [], source: { kind: HOST.userSource } })
+    // The start date is the first archived turn's (the header's createdAt for a planned archive).
+    if (turn === successor.headTurn) add(event.sessionTitle, titleData(archiveTitle(entries[0].time)))
   })
   return events
 }

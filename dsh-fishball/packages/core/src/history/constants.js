@@ -229,8 +229,12 @@ export const HISTORY = Object.freeze({
   archiveIdPrefix: 'session-fishball-history-',
   /** One archive session's own vocabulary (archive-events.js, block B2). */
   archive: Object.freeze({
-    /** PLACEHOLDER: the owner approves the archive title's wording later (Q6); no model-written microcopy. */
-    title: 'Fishball history archive',
+    /**
+     * The archive's fixed title (owner, Q6, 2026-12-06): the prefix (with a fullwidth colon) and the archive's
+     * start date as YYYY-MM-DD in UTC (archive-events.js archiveTitle). Never model-written. UTC keeps a re-planned
+     * archive byte-equal whatever the host's time zone (SessionStore.stage accepts a re-stage only with an equal digest).
+     */
+    title: Object.freeze({ prefix: 'Fishball：', dateChars: 10 }),
     /**
      * The source of every archived assistant message. Like DSH's chat importer (IMPORTED_MODEL_SOURCE), the
      * archive names itself instead of a model: the prose is copied history, not a response of this session.
@@ -282,7 +286,18 @@ export const HISTORY = Object.freeze({
    * The successor's first turn holds only an empty system head (G0-2: stored V4 logs need the head
    * inside an open turn and step, numbered from 1); carried turns are renumbered from the next one.
    */
-  successor: Object.freeze({ headTurn: 1, headStep: 1, systemSource: 'system-prompt' }),
+  successor: Object.freeze({
+    headTurn: 1, headStep: 1, systemSource: 'system-prompt',
+    /** The successor's fixed title (owner, Q11, 2026-12-06): the source's titles are neither carried nor derived. */
+    title: 'Fishball',
+    /**
+     * Session state re-seeded in turn 1 from before the cut (owner, Q11, 2026-12-06: everything but the context
+     * carries over). `all`: every event of the type, in order (DSH's goal fold replays each change strictly);
+     * `latest`: the last one is the whole state (todo list, working directory). Events of these types from the
+     * cut on travel with the tail.
+     */
+    reseed: Object.freeze({ all: Object.freeze(['goal/change']), latest: Object.freeze(['todo/write', 'working-directory/change']) }),
+  }),
   /**
    * The sidebar's search filters (dsh-api-session-controller list.ts), the fallback for the discovery
    * probe if the controller route cannot be called server-side (G0-4 showed it can).
