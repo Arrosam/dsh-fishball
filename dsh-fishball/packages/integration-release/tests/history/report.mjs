@@ -41,6 +41,8 @@ export function diskMetrics(f) {
     activeBefore: sideSummary(f.before).diskBytes.max,
     activeAfter: f.facts.sizes.active, archives: f.facts.sizes.archives.reduce((n, b) => n + b, 0), archiveCount: f.facts.sizes.archives.length,
     backupMax: f.trim.backupMax, backupNow: f.facts.sizes.backupNow,
+    // §2.10: the replaced log is kept for ever (nothing shrinks automatically).
+    replacedKept: f.facts.old.log.bytes ?? 0,
   }
 }
 
@@ -73,15 +75,16 @@ export function renderReport({ mode, dshVersion, f, date }) {
     ...cold.map(([label, key, fmt]) => row([label, range(before[key], fmt), range(after[key], fmt)])), '',
     '## Trim', '',
     row(['measure', 'value']), row(['---', '---']),
-    row(['trim pause (journal fenced → reopened, polled every ' + E2E.budget.pollMs + ' ms)', ms(trim.fenceMs)]),
+    row(['trim pause (journal ' + E2E.fence.from + ' → ' + E2E.fence.to + ', polled every ' + E2E.budget.pollMs + ' ms)', ms(trim.fenceMs)]),
     row(['manager absent to the page (X1) during the rotation', ms(trim.absentMs)]),
-    row(['rotation total (first journal state → cleaned)', ms(trim.totalMs)]),
+    row(['rotation total (first journal state → ' + E2E.done + ')', ms(trim.totalMs)]),
     row(['started by', f.trim.scanStarted ? 'the restart boundary scan' : 'a live compaction (the restart scan started none)']),
     row(['first content search in a cold process', ms(f.search.firstSearchMs)]), '',
     '## Disk', '',
     row(['file', 'bytes']), row(['---', '---']),
     row(['active log before trim (largest of the before runs)', mb(disk.activeBefore)]), row(['active log after trim', mb(disk.activeAfter)]),
     row(['archives (' + disk.archiveCount + ')', mb(disk.archives)]), row(['backup (largest seen during the rotation)', mb(disk.backupMax)]),
-    row(['backup after cleanup', mb(disk.backupNow)]), '',
+    row(['backup after ' + E2E.done + ' (kept)', mb(disk.backupNow)]), row(['replaced log after ' + E2E.done + ' (kept)', mb(disk.replacedKept)]),
+    row(['added by the rotation (successor + archives + backup)', mb(disk.activeAfter + disk.archives + disk.backupNow)]), '',
   ].join('\n')
 }
