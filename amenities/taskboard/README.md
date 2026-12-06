@@ -18,7 +18,8 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
 - **Procedures**: a library (global or per Project, inherited by subprojects) of ordered stages of
   one or more parallel steps. A task copies one when it is added; each step gets its own newly attached
   session. A finished step's session is stopped, detached and released, and the task is held `blocked`
-  (`next_step`, a wake condition until the next step has a session). A step may
+  (`next_step`) until the next step has a session. Each parallel step wakes Fishball on its own, like a
+  task, while it has no session or only idle ones; the stage advances once all its steps are done or skipped. A step may
   end in the owner's review (`step_review`, decided in the waiting panel or on the card). The task
   reaches `awaiting_review` only after its last stage; the owner approves it as done.
 - **Host-enforced statuses**: attaching a session to a `todo` task starts it; a running attached

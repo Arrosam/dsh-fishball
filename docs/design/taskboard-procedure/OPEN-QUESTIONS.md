@@ -15,6 +15,7 @@ Each question has a recommended answer. The [design](README.md) follows the reco
 
 <a id="q4"></a>**Q4. Parallel stage: when does Blocked end?**
 *Recommend:* at the first session attached in the stage, as you described ("until a session is attached"). Steps still without a session stay listed on the card and in every wake. If the staffed steps finish while one is still unstaffed, the gate returns.
+*Owner (m06828):* each parallel step is handled like its own task: a step with no session, or with only idle sessions, wakes Fishball on its own even while a sibling runs, and each step is attached and ended by itself; the stage advances only when all are done or skipped.
 
 <a id="q5"></a>**Q5. May Fishball mark a procedure task Done itself?**
 *Recommend:* no. A procedure task ends through Awaiting review and your Approve. Drop always stays available.

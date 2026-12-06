@@ -202,10 +202,14 @@ export const stepReviewOf = (task, reviewId) => (isIncomplete(task?.procedure)
   ? currentSteps(task.procedure).find((step) => step.state === STATE.review && step.review_record?.id === reviewId)
   : undefined)
 export const stepReviews = (task) => (isIncomplete(task.procedure) ? currentSteps(task.procedure).filter((step) => step.state === STATE.review && step.review_record) : [])
-export const procedureView = (procedure, bindings) => ({
+/** A procedure as the board shows it; each open step of the current stage carries its own wake (`wakeOf(step)`). */
+export const procedureView = (procedure, bindings, wakeOf) => ({
   source: procedure.source, name: procedure.name, stage: procedure.stage, complete: isComplete(procedure),
-  stages: procedure.stages.map(({ steps }) => ({
-    steps: steps.map((step) => ({ ...step, sessions: bindings.filter((binding) => binding.stepId === step.id).map((binding) => binding.bindingId) })),
+  stages: procedure.stages.map(({ steps }, index) => ({
+    steps: steps.map((step) => ({
+      ...step, sessions: bindings.filter((binding) => binding.stepId === step.id).map((binding) => binding.bindingId),
+      ...(index === procedure.stage && step.state === STATE.open ? { wake: wakeOf(step) } : {}),
+    })),
   })),
 })
 

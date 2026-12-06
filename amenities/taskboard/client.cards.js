@@ -107,13 +107,18 @@ window.__ModuleLoader__.load({
 
       /** What keeps a task going: its running sessions, else the wake line; "Waiting for you" (a waiting session blocks the task) and an unconfirmed delivery stay beside running work. */
       const BESIDE_RUNNING = Object.freeze([BOARD.wakeState.waitingForOwner])
+      /** A task's or a procedure step's wake line, when its state has copy. */
+      function WakeLine({ t, wake, clock }) {
+        const text = wakeText(t, wake, clock)
+        return text ? h('span', { [HOOK.wake]: wake.state }, text) : null
+      }
       function WakeMeta({ t, task, clock }) {
         const running = runningOf(task)
         const wake = running === 0 || BESIDE_RUNNING.includes(task.wake?.state) ? wakeText(t, task.wake, clock) : null
         if (running === 0 && !wake && !task.wake?.delivery) return null
         return h('div', { className: S.meta },
           running > 0 ? h('span', { className: S.running, [HOOK.running]: running }, plural(t, 'running', running)) : null,
-          wake ? h('span', { [HOOK.wake]: task.wake.state }, wake) : null,
+          wake ? h(WakeLine, { t, wake: task.wake, clock }) : null,
           task.wake?.delivery ? h('span', { [HOOK.delivery]: task.wake.delivery }, t('deliveryUnconfirmed')) : null)
       }
 
@@ -251,6 +256,8 @@ window.__ModuleLoader__.load({
           steps.length > 0 ? h('ul', { className: S.cardSteps }, steps.map((step) => h('li', { key: step.id, className: S.cardStep, [HOOK.step]: step.id, [HOOK.stepState]: step.state },
             h('div', { className: S.cardStepHead },
               h('span', { className: S.stepName }, step.name), step.review ? h(LoopMark, { t }) : null, h(StepBadge, { t, state: step.state }),
+              // Each parallel step wakes Fishball on its own (the owner, m06828): its own wake line.
+              step.wake ? h(WakeLine, { t, wake: step.wake, clock: view.clock }) : null,
               isStepReview(step) ? h(Approve, { view, decision: REVIEW_DECISION.step(view, task, step) }) : null),
             h(StepSessions, { t, sessions: sessionsOfStep(task, step), step })))) : null)
       }
