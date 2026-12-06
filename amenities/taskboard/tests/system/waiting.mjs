@@ -51,9 +51,9 @@ export async function todoWith(tb, summary, label) {
  * A task that started at open `status`, now blocked (waiting_for_owner) by its one attached session `s` that waits.
  * Updated, ST31: a todo task holds no binding (a reopened task has none, an attach starts the task), so "from todo" is
  * an attach of an already-waiting session to a todo task (rule 3 then rule 0). Answers {id, s, bindingId, before}
- * with the task as it was before the wait (todo: right after taskboard_add).
+ * with the task as it was before the wait (todo: right after taskboard_add). `summary`: the wait's other listed fields.
  */
-export async function waitingFrom(tb, status, label = status) {
+export async function waitingFrom(tb, status, label = status, summary = {}) {
   if (status === STATUS.todo) {
     const id = await tb.addOne(FIXTURE.title('wait ' + label))
     const before = await tb.task(id)
@@ -64,7 +64,7 @@ export async function waitingFrom(tb, status, label = status) {
   }
   const t = await taskAt(tb, status, label)
   const before = await tb.task(t.id)
-  await ask(tb, t.s)
+  await ask(tb, t.s, summary)
   await whenBlocked(tb, t.id, t.s)
   return { ...t, before }
 }
