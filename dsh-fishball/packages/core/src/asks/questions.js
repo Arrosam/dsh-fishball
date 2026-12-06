@@ -10,6 +10,7 @@ import { codeOf } from '../events/diagnostics.js'
 import { createHandover } from '../events/handover.js'
 import { emitIsolated, subscribe } from '../link/listeners.js'
 import { renderJson } from '../tool-output.js'
+import { REBIND } from '../history/rebind.js'
 import { HIGH_RISK } from './high-risk.js'
 import { ASK_LOG, ASK_TOOL, ASK_TOOL_DEFINITION, CARD_STATE, QUESTION_CARD as Q } from './constants.js'
 import { answersOf, isRecord, isSkip, questionProblems, questionsOf, questionSchema, QUESTION_PARAMETERS, WITHDRAW_PARAMETERS, withdrawalOf } from './question-shape.js'
@@ -421,7 +422,38 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
     })
   }
 
+  /** run() answers a refusal instead of throwing; a rebind participant rejects, so the rotation defers or stops. */
+  const strictly = async (task) => {
+    const result = await run(task)
+    if (result?.ok === false) throw new Error(result.code)
+    return result
+  }
+  /**
+   * History trim's participant (ARCHITECTURE.md §4): a card of the manager that is open or has a reply
+   * in flight blocks, so no card is orphaned or redirected; so does an amenity's projected question that
+   * still waits for an answer (the owner, 2026-12-06: losing it is worse than delaying rotation). A settled card moves to the successor:
+   * useApproval and ask_user_withdraw check that the card names the current manager, so an approval in
+   * hand stays usable and a withdrawal still reports the card's questions.
+   */
+  const participant = Object.freeze({
+    id: REBIND.participant.questions,
+    blockers: (managerId) => strictly(async () => {
+      const codes = new Set()
+      for (const record of records().filter(({ sessionId }) => sessionId === managerId)) {
+        if (record.outbox?.length) codes.add(REBIND.blocker.cardOutbox)
+        if (!record.settled) codes.add(REBIND.blocker.cardOpen)
+      }
+      const live = projected()
+      if (live.some(({ cardId, sessionId }) => sessionId === managerId && pendingOf(recordOf(cardId, live)).length > 0)) codes.add(REBIND.blocker.questionWaiting)
+      return [...codes]
+    }),
+    rebind: ({ from, to }) => strictly(async () => {
+      for (const record of records()) if (record.settled && record.sessionId === from) await table.put(record.cardId, { ...record, sessionId: to })
+    }),
+  })
+
   return Object.freeze({
+    participant,
     /** The panel's cards, oldest first: every card of the manager with a pending question. */
     list: () => {
       const live = projected()

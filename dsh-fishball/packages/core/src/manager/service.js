@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto'
 import { open, readFile, rename, writeFile } from 'node:fs/promises'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { appendPluginRecord } from '@deepseek-ai/dsh-session'
+import { REBIND } from '../history/rebind.js'
 import { createMailWake, MAIL_WAKE, trustedOwnerMessage } from './mail-wake.js'
 import { PLUGIN_NOTICE_SOURCE } from './notice-source.js'
 import { PENDING_REQUESTS, pendingRequestNoticeSource } from './pending-requests.js'
@@ -69,7 +70,7 @@ function observeAcceptance(index, event) {
  * @param {object} ctx - the owning row's Cordis context (`get`, `on`, optional `logger`).
  * @returns {{manager: Readonly<object>, setup(agentCtx: object, live: object): Promise<void>,
  *   published(live: object): Promise<void>, start(): Promise<void>, close(): void,
- *   markReady(): void, resumePending(): Promise<void>,
+ *   markReady(): void, resumePending(): Promise<void>, participants: ReadonlyArray<object>,
  *   bind(session: {activate: Function, activateAttached: Function, sessionId: Function}): void}}
  *   setup and published are the manager session's options of the same names; bind takes that
  *   session (src/manager/session.js) before anything activates it.
@@ -484,12 +485,39 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     registrations.clear()
     current = undefined
   }
+  /**
+   * History trim's participant for the notify queue (ARCHITECTURE.md §4). An ordinary notice names no
+   * session: one not yet accepted, or held for the next turn, belongs to the old queue and blocks. A
+   * mail notice is bound to its log: its outcome is settled now from the old log's evidence, which the
+   * successor does not carry whole, and one that stays unresolved blocks (moving it would make it
+   * pending, so deliverable twice). Mail of another session never blocks. Open mail moves to the successor.
+   */
+  const openMail = (entry) => isMail(entry) && !entry.delivery
+  const noticesParticipant = Object.freeze({
+    id: REBIND.participant.notices,
+    blockers: (managerId) => exclusive(async () => {
+      const { blocker: BLOCKER } = REBIND
+      const codes = new Set()
+      for (const entry of [...notices.values()]) {
+        if (isMail(entry)) {
+          if (openMail(entry) && (!entry.sessionId || entry.sessionId === managerId) && await reconcileMail(entry) === MAIL_WAKE.delivery.unresolved) codes.add(BLOCKER.mailUnresolved)
+        } else if (entry.state === STATE.pending) codes.add(BLOCKER.noticePending)
+        else if (entry.holding) codes.add(BLOCKER.noticeHeld)
+      }
+      return [...codes]
+    }),
+    rebind: ({ from, to, createdAt }) => exclusive(async () => {
+      for (const entry of [...notices.values()]) if (openMail(entry) && entry.sessionId === from) await save({ ...entry, sessionId: to, sessionCreatedAt: createdAt })
+    }),
+  })
   const manager = Object.freeze({
     sessionId: () => session?.sessionId(), directReply: () => session?.directReply?.(), ensureSession, registerSetup, notify, userTexts,
     registerMailWakePolicy: mail.register, refreshMailWakePolicy: mail.refresh, mailWakeStatus, resumeMailWakeAfterOwnerStop: mail.resumeAfterStop,
   })
   return {
     manager, start, setup, close, prepareMailWake: mail.prepare,
+    /** History trim's rebind participants (history/rebind.js), registered by main/index.js. */
+    participants: Object.freeze([noticesParticipant, mail.participant]),
     async published(live) {
       await mail.prepare(live)
       if (current?.live === live) current.published = true
