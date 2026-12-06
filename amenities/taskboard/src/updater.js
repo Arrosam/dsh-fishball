@@ -2,9 +2,8 @@
  * Returns of attached sessions (contract §5, §7):
  * - `intercept`: an attached session's turn-finished is the board's (core does not wake Fishball for
  *   it); its report becomes the binding's `lastReport` and one held notice (never a wake).
- * - `observe`: the step judge (the owner, Q8/Q16: the Auto-update model only judges steps). A normally completed,
- *   current turn of a step with auto-judge instructions gets one forced `step_transition` call; done and redo go
- *   through the procedure service's close queue, anything else is handed to Fishball's wake.
+ * - `observe`: the step judge (Q8/Q16): a completed, current turn of a step with auto-judge instructions gets one forced
+ *   `step_transition` call; done and redo go through the close queue, anything else is handed to Fishball's wake.
  */
 import { createHash } from 'node:crypto'
 import { HOST, NAMESPACE } from './constants/host.js'
@@ -35,10 +34,7 @@ function reportOf(event) {
   const text = typeof payload.finalMessage?.text === 'string' ? payload.finalMessage.text : typeof payload.stop?.message === 'string' ? payload.stop.message : ''
   return { outcome: payload.outcome, text, truncated: payload.finalMessage?.truncated === true }
 }
-/**
- * What the judge may read: only this turn's own final message (the connector's `turnFinal`), of a normally completed
- * turn. `finalMessage` is the session's last text, possibly an older turn's, so it is never a fallback.
- */
+/** The judge reads only this normally completed turn's own message (`turnFinal`); `finalMessage` may be an older turn's. */
 function turnReport(event) {
   const { outcome, turnFinal } = event.payload ?? {}
   const message = turnFinal?.message
@@ -50,10 +46,6 @@ function turnReport(event) {
 /** The legal redo targets (one redo per step ending, Q7), under per-request keys: the step itself and every earlier stage's step. */
 const targetsOf = (procedure, step) => procedure.stages.slice(0, procedure.stage + 1).flatMap(({ steps }, stage) =>
   steps.filter((item) => stage < procedure.stage || item.id === step.id)).map((item, index) => ({ id: JUDGE.targetKey(index), name: item.name, stepId: item.id }))
-/** Only what the judge needs (Q12): the step's instruction and auto-judge instructions, its run, the report and the targets by name. */
-const requestOf = (step, targets, report) => ({
-  instruction: step.instruction, autoJudge: step.autoJudge, run: runOf(step), report, targets: targets.map(({ id, name }) => ({ id, name })),
-})
 const unsure = (note) => ({ verdict: JUDGE.verdict.unsure, note })
 
 /** The one call's arguments when they pass the declared `tool`, re-checked here (the provider may not enforce it); else invalid-output. */
@@ -74,24 +66,21 @@ function judged(doc, binding) {
   const live = doc.bindings.some((item) => item.bindingId === binding.bindingId && isActive(item))
   return live && step?.status === STATUS.inProgress && step.autoJudge ? { task, step } : undefined
 }
+const handedOff = (doc, { task, step }, handoff) => withTask(doc, task, { ...task, procedure: withStep(task.procedure, step.id, (item) => ({ ...item, handoff })) })
 /** Fishball's to decide (Q5, Q6, the owner's review): unsure, any verdict on an owner-review or last-stage step, a redo past a pending owner review. */
 const forFishball = ({ task, step }, verdict) => verdict === JUDGE.verdict.unsure || step.review || task.procedure.stage === task.procedure.stages.length - 1
   || (verdict === JUDGE.verdict.redo && currentSteps(task.procedure).some((item) => item.status === STATUS.awaitingReview))
-/** The handoff kept on the step for its wake line until the step changes status; bookkeeping, so the task's version stays. */
-const handedOff = (doc, { task, step }, handoff) => withTask(doc, task, { ...task, procedure: withStep(task.procedure, step.id, (item) => ({ ...item, handoff })) })
 
 export function createReturns({ store, sessions, scheduler, model, judgeStep, instance, now, logger }) {
   const log = (doc, taskIds, kind, text, at) => taskIds.reduce((next, taskId) => withActivity(next, taskId, kind, text, at), doc)
   const logLine = (taskId, kind, text) => store.change((doc) => ({ doc: log(doc, [taskId], kind, text, now()) })).catch(() => {})
   const isCurrent = async (event, signal) => await instance()?.events?.isCurrentWorkTurn?.(event, { signal }) === true
-  /** The bindings of a return whose step the judge takes: the owner's model is set and the step qualifies. */
   const judgedAt = (doc, event) => (doc.updater.model === null ? [] : boundAt(doc, event).filter((binding) => judged(doc, binding)))
 
   /**
-   * Fishball's wake for a judged step waits for its verdict (scheduler.hold of the step only), so a decided step saves
-   * Fishball's judgement turn. A step can only wake Fishball once the board sees its session idle, so a hold starts at
-   * that edge (sessions.js) and the round's `observe` claims it; unclaimed (no observer, e.g. a re-offer after a
-   * restart) it ends at the model deadline. Each round releases only its own hold, which evaluates again.
+   * A judged step's own wake waits for its verdict, so a decided step saves Fishball's judgement turn. It can only wake
+   * once the board sees its session idle: the hold starts at that edge (sessions.js) and the round's `observe` claims
+   * it; unclaimed (no observer, e.g. a re-offer after a restart) it ends at the model deadline.
    */
   const pending = new Map()
   function holdAtEdge(binding) {
@@ -128,57 +117,48 @@ export function createReturns({ store, sessions, scheduler, model, judgeStep, in
   }
 
   /**
-   * Apply a verdict on the close queue (procedure-service.js `judged`). Whether it is applied or handed to Fishball is
-   * chosen now; inside the queue the setting, the turn (with a fresh deadline: the model's may have run out) and the
-   * step are checked again, and a step whose state would now choose otherwise is stale. Answers a skip word or nothing.
+   * Judge one binding's step under one deadline; the setting is read again before the call and before applying. The verdict
+   * is applied or handed to Fishball on the close queue (procedure-service.js `judged`), which checks the setting, the turn
+   * (a fresh deadline: the call's may be spent) and the step again; a step whose state would now route otherwise is stale.
    */
-  async function apply(event, binding, verdict, targets) {
+  async function judge(event, binding) {
     const start = judged(store.read(), binding)
-    if (store.read().updater.model === null) return WHY.off
-    if (!start) return WHY.stale
-    const toFishball = forFishball(start, verdict.verdict)
-    const redoStepId = targets.find(({ id }) => id === verdict.redoStepId)?.stepId
-    const found = (doc) => {
-      const at = judged(doc, binding)
-      return at && forFishball(at, verdict.verdict) === toFishball ? at : undefined
+    if (!start) return
+    const skip = (why) => logLine(start.task.id, ACTIVITY.skip, why)
+    const report = turnReport(event)
+    const deadline = AbortSignal.timeout(UPDATE_LIMIT.timeoutMs)
+    const route = report.why ? undefined : await isCurrent(event, deadline) ? store.read().updater.model : undefined
+    if (!route) return skip(report.why ?? (route === null ? WHY.off : WHY.notCurrent))
+    const targets = targetsOf(start.task.procedure, start.step)
+    const tool = JUDGE.schema(targets.map(({ id }) => id))
+    // Only what the judge needs (Q12): the instruction, the auto-judge instructions, the run, the report and the targets by name.
+    const data = { instruction: start.step.instruction, autoJudge: start.step.autoJudge, run: runOf(start.step), report: report.text, targets: targets.map(({ id, name }) => ({ id, name })) }
+    let verdict
+    try {
+      verdict = verdictOf(await model.call(route, { data, tools: [tool] }, deadline), tool)
+    } catch (error) {
+      logger.warn(LOG.updateFailed, error?.code ?? error?.message, error?.field ?? LOG.noField)
+      verdict = unsure(Object.values(WHY).includes(error?.code) ? error.code : WHY.modelFailed)
     }
+    await logLine(start.task.id, ACTIVITY.update, JUDGE.activity(verdict.verdict, start.step.id, verdict.note))
+    if (store.read().updater.model === null) return skip(WHY.off)
+    const toFishball = forFishball(start, verdict.verdict)
+    const found = (doc) => [judged(doc, binding)].find((at) => at && forFishball(at, verdict.verdict) === toFishball)
     const ready = async () => store.read().updater.model !== null && found(store.read()) !== undefined
       && await isCurrent(event, AbortSignal.timeout(UPDATE_LIMIT.timeoutMs))
-    const handoff = { verdict: verdict.verdict, note: verdict.note, ...(redoStepId ? { redoStepId } : {}) }
+    const redoStepId = targets.find(({ id }) => id === verdict.redoStepId)?.stepId
+    // The handoff stays on the step for its wake line until the step changes status; bookkeeping, no new task version.
+    const handoff = { verdict: verdict.verdict, note: verdict.note, ...(redoStepId ? { redoStepId } : {}), at: now() }
     try {
-      await judgeStep(toFishball ? { ready, handoff: (doc) => found(doc) && handedOff(doc, found(doc), { ...handoff, at: now() }) } : {
+      await judgeStep(toFishball ? { ready, handoff: (doc) => found(doc) && handedOff(doc, found(doc), handoff) } : {
         ready, change: { taskId: start.task.id, expectedVersion: start.task.version, ...(redoStepId
           ? { action: PROCEDURE.stepAction.redo, stepId: redoStepId, note: verdict.note } : { action: PROCEDURE.stepAction.done, stepId: start.step.id }) },
       })
     } catch (error) {
       // A refusal (the step, task, turn or setting moved meanwhile) is stale; anything else is logged too.
       if (error?.code !== CODE.stale) logger.warn(LOG.updateFailed, error?.code ?? error?.message, LOG.noField)
-      return WHY.stale
+      await skip(WHY.stale)
     }
-  }
-
-  /** Judge one binding's step: the model call is bounded by its deadline; the setting is read again right before it. */
-  async function judge(event, binding) {
-    const found = judged(store.read(), binding)
-    if (!found) return
-    const report = turnReport(event)
-    if (report.why) return logLine(found.task.id, ACTIVITY.skip, report.why)
-    const deadline = AbortSignal.timeout(UPDATE_LIMIT.timeoutMs)
-    if (!await isCurrent(event, deadline)) return logLine(found.task.id, ACTIVITY.skip, WHY.notCurrent)
-    const route = store.read().updater.model
-    if (route === null) return logLine(found.task.id, ACTIVITY.skip, WHY.off)
-    const targets = targetsOf(found.task.procedure, found.step)
-    const tool = JUDGE.schema(targets.map(({ id }) => id))
-    let verdict
-    try {
-      verdict = verdictOf(await model.call(route, { data: requestOf(found.step, targets, report.text), tools: [tool] }, deadline), tool)
-    } catch (error) {
-      logger.warn(LOG.updateFailed, error?.code ?? error?.message, error?.field ?? LOG.noField)
-      verdict = unsure(Object.values(WHY).includes(error?.code) ? error.code : WHY.modelFailed)
-    }
-    await logLine(found.task.id, ACTIVITY.update, JUDGE.activity(verdict.verdict, found.step.id, verdict.note))
-    const skipped = await apply(event, binding, verdict, targets)
-    if (skipped) await logLine(found.task.id, ACTIVITY.skip, skipped)
   }
 
   const filter = (event) => event?.type === HOST.turnFinished && boundAt(store.read(), event).length > 0

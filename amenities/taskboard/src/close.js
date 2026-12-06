@@ -140,10 +140,7 @@ export function createCloseService({ board, instance, scheduler }) {
     }
   }
 
-  /**
-   * A close by Fishball's tool write `apply`: checked before any stop, applied again in the detach commit (a refusal there
-   * is thrown). `ready` (optional, async) is awaited first inside the queue; false refuses it as stale before any stop.
-   */
+  /** A close by a tool write `apply`: checked (after the optional async `ready`) before any stop, applied again in the detach commit (a refusal there is thrown). */
   async function closeApplying({ apply, ready, ...close }) {
     let refused
     const done = await closeTask({
