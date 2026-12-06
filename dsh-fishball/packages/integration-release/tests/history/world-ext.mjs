@@ -259,15 +259,18 @@ export function ops({ ctx, model, world }) {
       const { search, read } = E2E.tool
       const ids = E2E.callId
       const manager = await ensure()
+      // Whether the manager's log (the successor: its carried tail) holds a mail notice before the tools run (§2.9).
+      const mail = E2E.mailGuard.source
+      const mailNotice = (await world.logEvents(manager)).some((e) => e.type === D.user && e.data?.source?.kind === mail.kind && e.data.source.pluginId === mail.pluginId)
       await scriptedTurn(manager, [[search, { query: token }, ids.search], [read, { session_id: archiveId, seq }, ids.read]])
       const own = await toolResults(manager, [ids.search, ids.read])
       const other = (await world.ops.create({})).sessionId
       await scriptedTurn(other, [[search, { query: token }, ids.otherSearch], [read, { session_id: archiveId, seq }, ids.otherRead]])
       const foreign = await toolResults(other, [ids.otherSearch, ids.otherRead])
-      const judge = (result) => result && { isError: result.isError, code: result.code, archive: result.text.includes(archiveId), old: result.text.includes(oldId), token: result.text.includes(token), verbatim: carries(result.text, block) }
+      const judge = (result) => result && { isError: result.isError, code: result.code, archive: result.text.includes(archiveId), old: result.text.includes(oldId), token: result.text.includes(token), verbatim: carries(result.text, block), denied: result.text.includes(E2E.mailGuard.denial) }
       return {
         firstSearchMs, direct: { archive: hits.includes(archiveId), old: hits.includes(oldId) },
-        manager: { offered: offered(manager), search: judge(own[ids.search]), read: judge(own[ids.read]) },
+        manager: { mailNotice, offered: offered(manager), search: judge(own[ids.search]), read: judge(own[ids.read]) },
         other: { offered: offered(other), search: judge(foreign[ids.otherSearch]), read: judge(foreign[ids.otherRead]) },
       }
     },

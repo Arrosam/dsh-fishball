@@ -82,20 +82,24 @@ table(CASE.coldReads, 'every cold open after trim reads its own log and no archi
   ['no retired-log bytes', (f) => assert.deepEqual(openBytes(f, (x) => [x.fixture.id]), f.after.map(() => 0))],
 ])
 
-// ---- DT: caller cwd × tool (§8.1 step 5, §8.2: the tools are scoped by the caller's cwd)
+// ---- DT: caller cwd × tool × mail notice in the manager's log (§8.1 step 5, §8.2: the tools are scoped by the
+// caller's cwd; §2.9 owner decision, HT-MAILGUARD: in the manager they are denied while its log holds a mail notice)
+/** The manager's own calls: denied by the mail guard (nothing found or read) exactly while its log holds a mail notice. */
+const managerRow = (found) => (r, s) => assert.deepEqual([r.isError, r.denied, r[found]], s.mailNotice ? [true, true, false] : [false, false, true], 'mail notice in the manager\'s log: ' + s.mailNotice)
 const SEARCH_ROWS = Object.freeze([
-  ['manager cwd × session_search → names the archive', 'manager', 'search', (r) => assert.deepEqual([r.isError, r.archive], [false, true])],
-  ['manager cwd × session_event_read → the verbatim block', 'manager', 'read', (r) => assert.deepEqual([r.isError, r.verbatim], [false, true])],
+  ['manager cwd × session_search → names the archive; denied while the log holds a mail notice', 'manager', 'search', managerRow('archive')],
+  ['manager cwd × session_event_read → the verbatim block; denied while the log holds a mail notice', 'manager', 'read', managerRow('verbatim')],
   ['other cwd × session_search → no archive', 'other', 'search', (r) => assert.equal(r.archive, false)],
   ['other cwd × session_event_read → refused', 'other', 'read', (r) => assert.deepEqual([r.isError, r.token], [true, false])],
 ])
-table(CASE.search, 'the manager\'s session-query tools find and read the archive for a planted probe; another cwd is refused', () => [
+table(CASE.search, 'the manager\'s session-query tools find and read the archive for a planted probe (denied by the mail guard while the manager\'s log holds a mail notice); another cwd is refused', () => [
+  ['harness: whether the manager\'s log holds a mail notice was observed', (f) => assert.equal(typeof f.search.manager.mailNotice, 'boolean')],
   ['probe planted in an archive, byte-equal to the fixture', (f) => assert.deepEqual(f.facts.probe, { found: true, parity: true })],
   ['DSH\'s own search in the manager\'s cwd names the archive', (f) => assert.equal(f.search.direct.archive, true)],
   ...SEARCH_ROWS.map(([name, caller, tool, check]) => [name, (f) => {
     assert.ok(f.search[caller].offered.includes(E2E.tool[tool]), caller + ' was not offered ' + E2E.tool[tool] + ': ' + show(f.search[caller].offered))
     assert.ok(f.search[caller][tool], 'no tool result')
-    try { check(f.search[caller][tool]) } catch (error) { throw new Error(error.message + ' (tool error code ' + show(f.search[caller][tool].code) + ')') }
+    try { check(f.search[caller][tool], f.search[caller]) } catch (error) { throw new Error(error.message + ' (tool error code ' + show(f.search[caller][tool].code) + ')') }
   }]),
 ])
 

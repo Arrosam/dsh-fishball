@@ -47,6 +47,14 @@ export const E2E = Object.freeze({
   tool: Object.freeze({ search: 'session_search', read: 'session_event_read' }),
   callId: Object.freeze({ search: 'call_e2e_search', read: 'call_e2e_read', otherSearch: 'call_e2e_other_search', otherRead: 'call_e2e_other_read' }),
   replyText: 'ok',
+  /**
+   * §2.9 owner decision (HT-MAILGUARD): core's mail guard denies the session-query tools, with this text, exactly
+   * while the manager's log holds a mail notice (a user/message from the mail amenity's plugin notice source).
+   */
+  mailGuard: Object.freeze({
+    denial: 'Sensitive tools are disabled in this manager conversation because it contains untrusted mail notices.',
+    source: Object.freeze({ kind: 'fishball-notice', pluginId: 'fishball-mail-triage' }),
+  }),
   /** DSH names the child reads. */
   dsh: Object.freeze({
     instance: 'fishballInstance', compaction: 'compaction', read: 'read', toolResult: 'tool/result', toolCall: 'tool/call', text: 'text',
