@@ -15,6 +15,7 @@ registered once on the current DSH. Each block adds one module here and one regi
 | [b2-store.mjs](<b2-store.mjs>) | B2 | `session-store.js` eventsDigest, HistoryStoreError, SessionStore stage / readCold / lease / stat / retire / remove over DSH's real persistence, query and workspace; HISTORY's store values | HT-STO-* | 41 |
 | [b1-coverage.mjs](<b1-coverage.mjs>) | B1 | `coverage.js` coverage(events, previous, origin): completed boundary, settled attempt (Q4), covered originals through checkpoint ancestry, log-only pairs, `after` ranges, identity through the SeqMap | HT-COV-* | 45 |
 | [b1-projection.mjs](<b1-projection.mjs>) | B1 | `projection.js` project(covered, origin): owner text, prose, direct replies, sent / legacy sends, verbatim blocks, turn splitting; `direct-reply.js` exports (smoke) | HT-PRJ-* | 66 |
+| [b3-successor.mjs](<b3-successor.mjs>) (data and oracles: [b3-fixtures.mjs](<b3-fixtures.mjs>)) | B3 successor events | `successor-events.js` successorEvents (exact layout and SeqMap per scenario, judged by DSH's stored-V4 check, `Session.create`, `deriveMessages` parity and core's `installDirectReplies(existingOnly)`) and physicalSeqMap (with rebind.js successorSeqOf) | HT-SUC-* | 114 |
 | [b5-registry.mjs](<b5-registry.mjs>), [b5-reminders.mjs](<b5-reminders.mjs>), [b5-questions.mjs](<b5-questions.mjs>), [b5-manager.mjs](<b5-manager.mjs>) (data: [b5-fixtures.mjs](<b5-fixtures.mjs>)) | B5 rebind participants and blockers | `rebind.js` REBIND, RebindError, successorSeqOf, createRebindRegistry; the participants of `reminders.js`, `asks/questions.js` and `service.js` (notices, mail-wake) | HT-RBD-* | 116 (55 + 17 + 26 + 18) |
 | [b8-row.mjs](<b8-row.mjs>) | B8 row | `row.js` loaded by DSH's cordis in a wrapper mount: exports, Config identity, config → frozen `{enabled}` service, scope (DSH `leakedServices`, root realm), two mounts, dispose. Not testable at row level: "a non-manager agent is ignored" (no manager logic in the row; the coordinator filters) | HT-ROW-* | 15 |
 | [b8-patch.mjs](<b8-patch.mjs>) | B8 patch + exports | core's patch through `DshPatchHelper`: `session-query-sqlite` restates DSH's shipped keys with `openAt: first-search`; `preset-fishball` rows `tool-session-query` (disabled per started bundles) and `history-trim` (once, after `compaction`, config `{}`); `package.json` exports and peer | HT-PAT-* | 20 |
@@ -139,6 +140,32 @@ Each case boots its own in-process host on a throwaway home (DSH's `dsh-session`
 | ST-01…05 | ST | steering after assistant entries and two owner messages in a row; entries in seq order; turn brackets; each content event outside a turn opens its own ArchiveTurn; a split turn; SourceRefs through origin.seqMap |
 | EP-05 (10 rows) | EP/BVA | question-card answers: multi-card and older one-card envelopes stripped (readable lines kept); bad JSON, non-envelope JSON and a prefix without the blank line kept verbatim; envelope-only block dropped (alone → no user); only the last envelope occurrence counts (valid / invalid); a non-owner message with an envelope contributes nothing |
 | EP-03, EP-04 (8 rows) | EP | direct-reply.js exports; ownerMessage(message) for owner, empty owner and every non-owner source |
+
+## Case index (HT-SUC)
+
+Source logs are built with [b3-fixtures.mjs](<b3-fixtures.mjs>)'s `SourceLog` (b1-log.mjs plus prelude, request header
+and context, developer additions, inbox splices, compactions between turns, metered prunes, image offload, titles,
+delivery markers, restarts). Each scenario states its successor as rows (head, moved header/context copies, relocated
+checkpoint, carried copies, cutover, markers); `expectedSuccessor` turns them into exact events and a SeqMap. EP-02
+checks that oracle itself: the requirement-derived successor passes DSH and its carried set equals `tailOracle` (the
+contract's cut rule). Scenarios: split turn; whole turns with queued input; two inbox targets; tool pairs and a pruned
+result; offloaded images; developer tool additions; legacy turns before the cutover; log-only records; no compaction;
+direct-reply eligibility; second rotation.
+
+| ids | technique | covers |
+|---|---|---|
+| EP-01 | EP | exports |
+| EP-02 (11 rows) | EP | fixture check: source valid for DSH; requirement-derived successor storable, same model context, accepted by installDirectReplies; rows = tailOracle |
+| ST-01, ST-02 (10 rows each) | ST/EP | exact events (synthetic events at the cut event's time, copies at their own, turns from 2, headerSeq / sourceEventSeqs remapped, projected appends, pruned result at its original's position) and SeqMap (refs through origin, turns) |
+| ST-03…05, EP-03 (11 rows each) | ST | stored-V4 check + Session.create (unseeded header); deriveMessages parity without node 0; installDirectReplies(existingOnly) accepts, adds no marker, one fresh cutover; inbox fold equal |
+| DT-01 | DT | two inbox targets pending at the cut: one `{target, start: 0, inserted}` seed each, before the tail (their order is open) |
+| DT-02 (6 rows) | DT | policies: 3 sandbox modes × 2 approval policies are events 0 and 1; DSH accepts each |
+| EP-04 (3 rows) | EP | model with / without reasoningEffort → model/selection after the head turn; absent → none |
+| DT-03 (8 rows) | DT | no cutover, version 2, another session, the new id, origin naming another session, image/offload without its projection → HistoryError history-invalid-log; two controls |
+| EP-05 (2 rows) | EP | deep-frozen input unchanged, same output twice |
+| ST-06 | ST | second rotation: carried-twice events keep the original SourceRef, new ones name the frozen log |
+| BVA-01…03 | BVA | physicalSeqMap on rotations 1 and 2 (physical seqs, turns, input unchanged); successorSeqOf over it maps every carried seq, first and last included; empty SeqMap |
+| UC-01…03 (4 rows each) | UC | T1 generator (unit profile; compaction every turn, never, every 5): storable, model context, one cutover after carried legacy turns, markers = carried unsplit source markers, head copies of the header and context in force at the cut, SeqMap = the carried tail, monotone, same type and time |
 
 ## Case index (HT-RBD)
 

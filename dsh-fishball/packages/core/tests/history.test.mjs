@@ -8,6 +8,7 @@ import { registerArchiveEventCases } from './history/b2-archive-events.mjs'
 import { registerStoreCases } from './history/b2-store.mjs'
 import { registerCoverageCases } from './history/b1-coverage.mjs'
 import { registerProjectionCases } from './history/b1-projection.mjs'
+import { registerSuccessorCases } from './history/b3-successor.mjs'
 import { registerRebindManagerCases } from './history/b5-manager.mjs'
 import { registerRebindQuestionCases } from './history/b5-questions.mjs'
 import { registerRebindRegistryCases } from './history/b5-registry.mjs'
@@ -22,6 +23,7 @@ registerArchiveEventCases()
 registerStoreCases()
 registerCoverageCases()
 registerProjectionCases()
+registerSuccessorCases()
 registerRebindRegistryCases()
 registerRebindReminderCases()
 registerRebindQuestionCases()
