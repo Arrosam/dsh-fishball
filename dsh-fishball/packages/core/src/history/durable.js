@@ -37,6 +37,8 @@ export const DURABLE = Object.freeze({
 /** JSON as every history file stores it: one line, newline-terminated (chat.json's established form). */
 export const serialize = (value) => JSON.stringify(value) + DURABLE.newline
 
+/** The names a switch leaves beside the pointer, newest first: a take-back's, then the aside copy. */
+const SPARE = Object.freeze([HISTORY.files.takenSuffix, HISTORY.files.asideSuffix])
 const isMissing = (error) => error?.code === DURABLE.errno.missing
 const ignoreMissing = (error) => { if (!isMissing(error)) throw error }
 /** ENOSPC means "no space" to the coordinator (§2.6), whichever write hit it. */
@@ -138,6 +140,7 @@ export function createDurableFiles(fs = nodeFs, { root } = {}) {
     const temp = own(file)
     const aside = file + HISTORY.files.asideSuffix
     await makeDirectory(directory)
+    await tidy(file)
     try {
       await fillJson(value)(temp)
       await check?.()
@@ -161,21 +164,47 @@ export function createDurableFiles(fs = nodeFs, { root } = {}) {
     }
   }
 
-  /** A switch whose folder fsync failed: the file goes back to `aside` only while it is ours, else it stays (uncertain). */
+  /**
+   * A switch whose folder fsync failed: the file goes back to `aside` only while it is ours, else it stays (uncertain).
+   * It is taken under the fixed `.taken` name and dropped only once known to be ours, so a crash at any point leaves a
+   * state repair reads back: no `file` beside `.taken` (put back first), or beside the aside copy alone.
+   */
   async function takeBack(file, value, aside, cause) {
-    const mine = own(file)
-    try { await fs.rename(file, mine) } catch (failed) { throw new HistoryError(HISTORY.logCode.pointerUnknown, undefined, failed) }
-    if (aside === undefined || !holds(await textOf(mine), value)) {
-      await putBack(file, mine)
+    const taken = file + HISTORY.files.takenSuffix
+    try { await fs.rename(file, taken) } catch (failed) { throw new HistoryError(HISTORY.logCode.pointerUnknown, undefined, failed) }
+    if (aside === undefined || !holds(await textOf(taken), value)) {
+      await putBack(file, taken)
       throw new HistoryError(HISTORY.logCode.pointerUnknown, undefined, cause)
     }
-    await fs.rm(mine, { force: true })
+    await fs.rm(taken, { force: true })
     await putBack(file, aside, cause)
   }
 
-  /** After a crash between the aside rename and the link (§2.10 I2): no `file`, so its aside copy goes back (no alias). */
+  /** The (dev, inode) of a name, or undefined when it is absent. */
+  const inode = (name) => fs.stat(name).then(({ dev, ino }) => dev + ':' + ino, ignoreMissing)
+
+  /**
+   * Before every switch and repair (§2.10 I2): a crash between a put-back's link and its unlink left two names on one
+   * file, so the extra name goes (a rename onto an alias does nothing, and repair would skip the pair); a `.taken` beside
+   * a distinct `file` (another writer's pointer won) is no longer the pointer and moves to a temp name of its own (kept).
+   */
+  async function tidy(file) {
+    const [current, ...others] = await Promise.all([file, ...SPARE.map((suffix) => file + suffix)].map(inode))
+    if (current === undefined) return
+    for (const [at, suffix] of SPARE.entries()) {
+      if (others[at] === current) await fs.rm(file + suffix, { force: true })
+      else if (others[at] !== undefined && suffix === HISTORY.files.takenSuffix) await fs.rename(file + suffix, own(file))
+    }
+  }
+
+  /**
+   * After a crash inside a switch (§2.10 I2): no `file`, so the newest copy goes back (no alias): the one a take-back
+   * moved off it, else the aside copy; never the aside copy while a taken one exists.
+   */
   async function repair(file) {
-    if (await textOf(file) === undefined && await textOf(file + HISTORY.files.asideSuffix) !== undefined) await putBack(file, file + HISTORY.files.asideSuffix)
+    await tidy(file)
+    if (await textOf(file) !== undefined) return
+    for (const suffix of SPARE) if (await textOf(file + suffix) !== undefined) return putBack(file, file + suffix)
   }
 
   /** Parsed JSON, or undefined when the file is absent; a file we could not have written is corrupt. */

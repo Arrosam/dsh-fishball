@@ -252,6 +252,8 @@ async function swapWorld(root, fail) {
   world.journal = async () => (await moduleOf('journal')).createJournalStore({ directory: root, pointerFile: file, files: world.durable })
   return world
 }
+/** Another writer installs POINTERS.theirs as file (atomically, under its own temp name). */
+const installTheirs = (file) => { fs.writeFileSync(file + V3.foreignSuffix, line(POINTERS.theirs)); fs.renameSync(file + V3.foreignSuffix, file) }
 /** chat.json renamed aside to chat.json.prev (I2). */
 const isAside = (op, args, file) => op === SPY.rename && String(args[0]) === file && String(args[1]) === file + V3.prevSuffix
 /** A rename or link whose target is file. */
@@ -285,6 +287,7 @@ export function registerKeepCases() {
   registerR5Partial(t)
   registerR5Restart(t)
   registerR5LateIo(t)
+  registerR6Window()
 }
 
 // ============================================================== HT-V3-PUB: I2 publication is a compare-and-swap
@@ -1599,7 +1602,7 @@ function registerR5Cas(t) {
   for (const [row, when] of RESTORES) {
     tempCase('HT-V3-R5-CAS-DT-02', row, 'durable.swap old → next: the folder fsync after the link fails (EIO) and another writer installs its pointer ' + row + ': the restore never overwrites it (chat.json keeps theirs) and the swap rejects with HistoryError history-pointer-unknown (the coordinator stops)', async (root) => {
       const inj = { linked: false, failed: false, installed: false }
-      const install = (target) => { inj.installed = true; fs.writeFileSync(target + V3.foreignSuffix, line(THEIRS)); fs.renameSync(target + V3.foreignSuffix, target) }
+      const install = (target) => { inj.installed = true; installTheirs(target) }
       const w = await swapWorld(root, (op, target, args, world) => {
         if (!inj.failed && isOnto(op, args, world.file) && isTempOf(world.file, String(args[0]))) inj.linked = true
         if (inj.linked && !inj.failed && op === SPY.sync && target === world.root) {
@@ -1842,4 +1845,51 @@ function registerR5LateIo(t) {
       assert.equal(last.failure?.code, V3.code.lateWrite, 'failure code')
     })
   }
+}
+
+// ============================================================== HT-V3-R6: Astra's round-5 review (524e6cb8)
+// ---------------------------------------------------------------- R6-WINDOW: a crash inside a switch's take-back
+/**
+ * durable.swap old → next whose folder fsync after the link fails (EIO); diesAfter(op, args, world) names the op right
+ * after which the process dies (every later op fails). Answers the world after the swap settled, with a restarted port.
+ */
+async function crashedSwap(root, diesAfter, onSync = () => {}) {
+  const { old: OLD, next: NEXT } = POINTERS
+  const inj = { linked: false, failed: false, dying: false, crashed: false }
+  const w = await swapWorld(root, (op, target, args, world) => {
+    inj.crashed ||= inj.dying
+    if (inj.crashed) return fsError(V3.crash)
+    if (!inj.failed && isOnto(op, args, world.file) && isTempOf(world.file, String(args[0]))) inj.linked = true
+    if (inj.linked && !inj.failed && op === SPY.sync && target === world.root) {
+      inj.failed = true
+      onSync(world)
+      return fsError(V3.eio)
+    }
+    inj.dying = inj.failed && diesAfter(op, args, world)
+    return undefined
+  })
+  await fsp.writeFile(w.file, line(OLD))
+  await w.durable.swap(w.file, NEXT, OLD).catch(() => {})
+  assert.ok(inj.crashed, 'harness: the crash point was not reached')
+  w.restarted = (await moduleOf('durable')).createDurableFiles(undefined, { root })
+  return w
+}
+
+function registerR6Window() {
+  const { old: OLD, next: NEXT, theirs: THEIRS } = POINTERS
+  tempCase('HT-V3-R6-WINDOW-DT-01', 'theirs installed, crash after the take-back moved it', "durable.swap old → next: another writer installs theirs, the folder fsync fails (EIO) and the process dies right after the take-back moved chat.json off its name: a restart's repair puts theirs back as chat.json (never old from chat.json.prev alone), under no other name", async (root) => {
+    const w = await crashedSwap(root, (op, args, world) => op === SPY.rename && String(args[0]) === world.file, (world) => installTheirs(world.file))
+    await w.restarted.repair(w.file)
+    assert.deepEqual(await parsed(w.file), plain(THEIRS), 'chat.json after the repair')
+    const names = fs.readdirSync(root).filter((name) => path.join(root, name) !== w.file && fs.readFileSync(path.join(root, name), 'utf8') === line(THEIRS))
+    assert.deepEqual(names, [], 'theirs is also kept under ' + names)
+  })
+  tempCase('HT-V3-R6-WINDOW-DT-02', 'crash after the put-back link', "durable.swap old → next: the folder fsync fails (EIO), the take-back links chat.json.prev back and the process dies before dropping that name (two names, one file): after a restart's repair no alias is left and the next two switches (old → next, next → theirs) succeed", async (root) => {
+    const w = await crashedSwap(root, (op, args, world) => op === V3.link && String(args[0]) === world.prev)
+    await w.restarted.repair(w.file)
+    assert.equal(sameFile(w.file, w.prev), false, 'chat.json is still a hard link of chat.json.prev')
+    await w.restarted.swap(w.file, NEXT, OLD)
+    await w.restarted.swap(w.file, THEIRS, NEXT)
+    assert.deepEqual(await parsed(w.file), plain(THEIRS), 'chat.json after the two switches')
+  })
 }

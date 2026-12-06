@@ -194,6 +194,11 @@ export const HISTORY = Object.freeze({
     tempSuffix: '.tmp',
     /** The pointer a switch replaced (durable.js swap, §2.10 I2): kept, and linked back after a crash in the switch. */
     asideSuffix: '.prev',
+    /**
+     * The file a switch whose folder fsync failed takes off chat.json to see whose it is (durable.js takeBack): a fixed
+     * name, so a crash right then leaves it where start-up repair finds it (it is newer than the aside copy).
+     */
+    takenSuffix: '.taken',
     encoding: 'utf8',
   }),
   /** `chat.json` fields: `sessionId` is the one older cores read; the other two are added by history trim. */
