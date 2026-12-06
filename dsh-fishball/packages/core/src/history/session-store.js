@@ -100,9 +100,17 @@ export class SessionStore {
     if (!sameHeader || eventsDigest(read) !== eventsDigest(events)) throw storeError(logCode.idConflict)
   }
 
-  /** The stored log, read without a live agent. */
+  /**
+   * The stored log, read from persistence only (review P1-3): DSH's session query prefers a live session's
+   * memory, which can differ from the durable copy a deletion relies on.
+   */
   async readCold(id) {
-    return (await this.ctx.get(services.sessionQuery).readSession(id)).events
+    const handle = await this.#persistence.open(id, HISTORY.readAccess)
+    try {
+      return (await handle.read()).events
+    } finally {
+      await handle.close()
+    }
   }
 
   /** The session's write lease: refused (SessionAlreadyOwnedError) while another writer, a resume or another process holds it (G0-6). */
