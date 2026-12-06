@@ -397,7 +397,6 @@ export function createManagerSession(ctx, options) {
     if (stored !== undefined) adopt(stored)
   }
 
-  /** Fishball's persona in the agent's own scope, then the caller's setup, on create and on every resume. */
   /**
    * The manager's composition, on create and on every resume: core's own agent preset first (the
    * registry's default, `fishball`, which core's patch sets: its tools are the manager's read-only
