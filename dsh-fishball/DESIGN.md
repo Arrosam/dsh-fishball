@@ -541,6 +541,17 @@ settled stop); optional owner review per step; skip, redo and revise only throug
 Awaiting review only after the last stage. The v3 board is wiped once (alpha policy). See
 [the Task Board contract §9](<docs/plugins/fishball-taskboard.md#9-procedures>).
 
+## Task Board procedure loops: the step judge
+
+The owner's decisions (2026-12-07; design branch `design/procedure-loops-arch`): a step's Instruction is
+Fishball's rule; the one new step field is **Auto-judge instructions** (`autoJudge`, 0–1000). When the
+Auto-update model is set, it judges a returning step that has them with exactly one `step_transition`
+tool call (done, redo to a named earlier step, or unsure); anything else is unsure and Fishball is woken as
+before, the task held meanwhile (≤ 30 s). Owner-review steps and redo past a pending owner review stay
+Fishball's. Task statuses stay host rules, and the old note-append on every return is removed. Redo
+takes a note; steps count their runs; a rewind drops the stale owner decision. See
+[the Task Board contract §7](<docs/plugins/fishball-taskboard.md#7-auto-update-model-the-step-judge>).
+
 ## Task Board Home: the cockpit
 
 The owner sent the procedure review back because Home looked like a Project page. The approved

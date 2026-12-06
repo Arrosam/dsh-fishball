@@ -37,6 +37,6 @@ export const LOG = Object.freeze({
   resetFailed: 'Task Board v3 could not retire the earlier board (%s); the board remains unavailable. Check the stores and retry by restarting the plugin.',
   inventoryFailed: 'could not read the managed sessions of target %s (%s)',
   /** The reason, then which model-port check refused the reply (`noField` when none named one). */
-  updateFailed: 'task board auto-update skipped (%s; check %s)', noField: 'none',
+  updateFailed: 'task board step judge handed the step to Fishball (%s; check %s)', noField: 'none',
   coreMissing: 'fishball-core-missing: the task board is Fishball\'s and stays inert without a compatible fishball-core',
 })

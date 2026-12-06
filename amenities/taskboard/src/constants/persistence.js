@@ -13,8 +13,7 @@ export const LIMITS = Object.freeze({
   receipts: 64,
   /** Finished Project deletions kept to answer a replayed confirm token (newest last). */
   deletionReceipts: 64,
-  /** One auto-update note fragment; a report is quoted to the activity at most this long. */
-  noteAppendChars: 400,
+  /** A report is quoted to the activity at most this long. */
   reportChars: 400,
   firstVersion: 1,
 })

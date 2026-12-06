@@ -1,11 +1,11 @@
 /**
- * The updater's model port: one tool-less, session-less request on the owner's route (no agent loop, no
- * retry, never another model). A reply ending in tool calls or at max-tokens, or with any chunk but
- * text or reasoning, is refused; only the visible text is returned. Also lists the pickable models.
+ * The step judge's model port: one session-less request on the owner's route declaring the given tools (no
+ * agent loop, no retry, never another model). Only a reply ending in tool calls with exactly one call is
+ * accepted, and only that call is returned; text and reasoning are never applied. Also lists the pickable models.
  */
 import { Buffer } from 'node:buffer'
 import { HOST } from './constants/host.js'
-import { UPDATE_LIMIT, UPDATE_SYSTEM as SYSTEM, MODEL, WHY } from './updater-constants.js'
+import { UPDATE_LIMIT, JUDGE, MODEL, WHY } from './updater-constants.js'
 
 const identifier = (value) => typeof value === 'string' && value.length > 0 && value.length <= UPDATE_LIMIT.idChars
 const modelRoute = (value) => value !== null && typeof value === 'object' && !Array.isArray(value) &&
@@ -16,8 +16,9 @@ const BYTE_LIMIT = Object.freeze({
   answer: UPDATE_LIMIT.outputTokens * MODEL.bytesPerToken,
   reasoning: UPDATE_LIMIT.reasoningOutputTokens * MODEL.bytesPerToken,
 })
-const CHUNK = Object.freeze({ start: 'block-start', delta: 'text-delta', reasoning: 'reasoning-delta', end: 'block-end', usage: 'usage', finish: 'finish' })
-const { textInput: TEXT, reasoningBlock: REASONING } = MODEL
+const CHUNK = Object.freeze({ start: 'block-start', delta: 'text-delta', reasoning: 'reasoning-delta', toolDelta: 'tool-call-delta', end: 'block-end', usage: 'usage', finish: 'finish' })
+const { textInput: TEXT, reasoningBlock: REASONING, toolCallBlock: CALL } = MODEL
+const SYSTEM = JUDGE.system
 const FINISH = Object.freeze({ stop: 'stop', error: 'error', aborted: 'aborted', length: 'max-tokens', tools: 'tool-calls' })
 const MIN_INPUT = Buffer.byteLength(SYSTEM)
 const supportsText = value => value.inputModalities === undefined || value.inputModalities.includes(TEXT)
@@ -71,12 +72,12 @@ async function untilAbort(signal, work) {
   }
 }
 
-function requestInput(input) {
+function requestInput({ data, tools }) {
   // Escape control-marker starters in the serialized data only; decoded JSON is unchanged.
-  const text = JSON.stringify(input).replace(/[<｜]/gu, char => char === '<' ? '\\u003c' : '\\uff5c')
+  const text = JSON.stringify(data).replace(/[<｜]/gu, char => char === '<' ? '\\u003c' : '\\uff5c')
   // Bound the local payload without assuming a provider's tokenizer: bytes over-count tokens, so a
-  // payload that fits is within the budget. Too large is skipped, never trimmed (no partial board).
-  const tokens = Buffer.byteLength(SYSTEM) + Buffer.byteLength(text)
+  // payload that fits is within the budget. Too large is skipped, never trimmed (no partial report).
+  const tokens = Buffer.byteLength(SYSTEM) + Buffer.byteLength(text) + Buffer.byteLength(JSON.stringify(tools))
   if (tokens > UPDATE_LIMIT.inputTokens) throw new ModelError(WHY.inputBudget)
   return { text, tokens }
 }
@@ -90,9 +91,10 @@ function checkUsage(usage, contextWindow, maxTokens) {
   if (output > maxTokens) throw new ModelError(WHY.invalidOutput, MODEL.check.outputTokens)
 }
 
-async function readText(call, options, signal) {
+/** The reply's one tool call `{name, arguments}` (block-end's canonical form); any other reply is refused. */
+async function readCall(call, options, signal) {
   const blocks = new Map()
-  // Reasoning and the answer are bounded apart: the answer always by its own cap.
+  // Reasoning and the answer (text and the call's arguments) are bounded apart: the answer always by its own cap.
   const buffered = { [TEXT]: 0, [REASONING]: 0 }
   let finish
   for await (const chunk of call.stream(options)) {
@@ -102,8 +104,8 @@ async function readText(call, options, signal) {
       case CHUNK.finish:
         finish = chunk.reason?.kind
         if (finish === FINISH.error || finish === FINISH.aborted) throw safeFailure(chunk.reason.failure, signal)
-        if (finish === FINISH.length || finish === FINISH.tools) throw new ModelError(WHY.invalidOutput, MODEL.check.finish + finish)
-        if (finish !== FINISH.stop) throw new ModelError(WHY.modelFailed)
+        if (finish === FINISH.length || finish === FINISH.stop) throw new ModelError(WHY.invalidOutput, MODEL.check.finish + finish)
+        if (finish !== FINISH.tools) throw new ModelError(WHY.modelFailed)
         break
       case CHUNK.usage:
         checkUsage(chunk.usage, call.context?.contextWindow, call.config.maxTokens ?? UPDATE_LIMIT.outputTokens)
@@ -111,34 +113,38 @@ async function readText(call, options, signal) {
       case CHUNK.start:
       case CHUNK.delta:
       case CHUNK.reasoning:
+      case CHUNK.toolDelta:
       case CHUNK.end: {
         const { index, type } = chunk
         const kind = type === CHUNK.start ? chunk.blockType : type === CHUNK.end ? chunk.block?.type
-          : type === CHUNK.reasoning ? REASONING : TEXT
+          : type === CHUNK.reasoning ? REASONING : type === CHUNK.toolDelta ? CALL : TEXT
         const previous = blocks.get(index)
-        if ((kind !== TEXT && kind !== REASONING) || !Number.isSafeInteger(index) || index < 0 ||
+        if (![TEXT, REASONING, CALL].includes(kind) || !Number.isSafeInteger(index) || index < 0 ||
             previous?.closed || (previous && previous.kind !== kind)) throw new ModelError(WHY.invalidOutput)
         if (type === CHUNK.start) {
           if (previous) throw new ModelError(WHY.invalidOutput)
           blocks.set(index, { kind, text: '', framed: true })
           break
         }
-        const next = type === CHUNK.end ? chunk.block?.text : chunk.text
+        // A call's arguments are its text: raw JSON, parsed by the caller.
+        const next = type === CHUNK.end ? (kind === CALL ? chunk.block.arguments : chunk.block.text) : type === CHUNK.toolDelta ? chunk.argumentsDelta : chunk.text
         if (typeof next !== 'string') throw new ModelError(WHY.invalidOutput)
         // DSH treats the finalized block as canonical, even if the adapter amended its deltas.
-        buffered[kind] += Buffer.byteLength(next) - (type === CHUNK.end ? Buffer.byteLength(previous?.text ?? '') : 0)
+        buffered[kind === REASONING ? REASONING : TEXT] += Buffer.byteLength(next) - (type === CHUNK.end ? Buffer.byteLength(previous?.text ?? '') : 0)
         if (buffered[TEXT] > BYTE_LIMIT.answer || buffered[REASONING] > BYTE_LIMIT.reasoning) throw new ModelError(WHY.invalidOutput, MODEL.check.bytes)
         blocks.set(index, { kind, text: type === CHUNK.end ? next : (previous?.text ?? '') + next,
-          framed: previous?.framed, closed: type === CHUNK.end })
+          framed: previous?.framed, closed: type === CHUNK.end, ...(type === CHUNK.end && kind === CALL ? { name: chunk.block.name } : {}) })
         break
       }
       default:
         throw new ModelError(WHY.invalidOutput, MODEL.check.chunk + chunk?.type)
     }
   }
-  if (finish !== FINISH.stop || [...blocks.values()].some(block => block.framed && !block.closed)) throw new ModelError(WHY.invalidOutput)
-  // Reasoning is never part of the answer; the protocol parses the visible text strictly.
-  return [...blocks.values()].filter(block => block.kind === TEXT).map(block => block.text).join('')
+  if (finish !== FINISH.tools || [...blocks.values()].some(block => block.framed && !block.closed)) throw new ModelError(WHY.invalidOutput)
+  // Exactly one call: the request cannot require one (no tool choice in DSH), so the reply is checked instead.
+  const calls = [...blocks.values()].filter(block => block.kind === CALL)
+  if (calls.length !== 1 || !calls[0].closed) throw new ModelError(WHY.invalidOutput, MODEL.check.calls)
+  return { name: calls[0].name, arguments: calls[0].text }
 }
 
 export function createModelPort(ctx) {
@@ -190,16 +196,17 @@ export function createModelPort(ctx) {
       }))
       return groups.flat().filter(Boolean)
     },
-    async prepare(model, input, signal) {
+    /** `request`: `{data, tools}`, the user JSON and the declared tools. */
+    async prepare(model, request, signal) {
       const deadline = AbortSignal.timeout(UPDATE_LIMIT.timeoutMs)
       const bounded = signal ? AbortSignal.any([signal, deadline]) : deadline
       try {
         bounded.throwIfAborted()
-        const request = requestInput(input)
-        const call = await prepareRoute(model, request.tokens, bounded)
-        const options = Object.freeze({ ...call.config, system: SYSTEM, signal: bounded, messages: Object.freeze([
+        const input = requestInput(request)
+        const call = await prepareRoute(model, input.tokens, bounded)
+        const options = Object.freeze({ ...call.config, system: SYSTEM, tools: request.tools, signal: bounded, messages: Object.freeze([
           Object.freeze({ role: MODEL.userRole, source: Object.freeze({ kind: MODEL.userRole }), content: Object.freeze([
-            Object.freeze({ type: TEXT, text: request.text }),
+            Object.freeze({ type: TEXT, text: input.text }),
           ]) }),
         ]) })
         let sent = false
@@ -208,8 +215,8 @@ export function createModelPort(ctx) {
             bounded.throwIfAborted()
             if (sent) throw new ModelError(WHY.modelFailed)
             sent = true
-            // No agent loop, session identity, tools, or retry executor. Prepared SDK streams are single-dispatch.
-            return await untilAbort(bounded, () => readText(call, options, bounded))
+            // No agent loop, session identity, tool executor, or retry. Prepared SDK streams are single-dispatch.
+            return await untilAbort(bounded, () => readCall(call, options, bounded))
           } catch (error) {
             throw safeFailure(error, bounded)
           }

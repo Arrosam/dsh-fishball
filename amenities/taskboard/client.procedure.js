@@ -7,8 +7,8 @@ window.__ModuleLoader__.load({
   chunk: 'client.procedure.js',
   factory() {
     function part({
-      React, h, ui, BOARD, S, HOOK, list, vocabText, statusText, plural, classes, joinText, button, iconButton, Chip, Empty,
-      SessionList, Glyph, glyphIcon, DeleteDialog, FolderSection, FolderRow, Screen,
+      React, h, ui, BOARD, S, HOOK, list, vocabText, statusText, plural, classes, joinText, button, iconButton, disclosure, Chip, Empty,
+      SessionList, Glyph, glyphIcon, DeleteDialog, FolderSection, FolderRow, Screen, codePoints,
     }) {
       const { IconCloseOutlineRegular, IconPlusOutlineRegular, IconTrashOutlineRegular } = ui
       /** A step's status: the task status names (a step is an internal task), or its own pending and skipped. */
@@ -16,6 +16,7 @@ window.__ModuleLoader__.load({
         state === BOARD.done ? h(Glyph, { glyph: BOARD.tickGlyph, size: BOARD.glyphPx.step }) : null, vocabText(t, BOARD.vocab.step, state, statusText(t, state)))
       /** A step that ends in the owner's review: the loop mark of the approved mock. */
       const LoopMark = ({ t }) => h('span', { className: S.loop, role: 'img', title: t('ownerReview'), 'aria-label': t('ownerReview') }, h(Glyph, { glyph: BOARD.loopGlyph, size: BOARD.glyphPx.loop }))
+      const JudgeGlyph = ({ size }) => h(Glyph, { glyph: BOARD.judgeGlyph, size })
       /** A procedure's head line: `before`, the flow glyph and its name, `after` (a card's way to its flow). */
       const ProcHead = ({ procedure, before, after }) => h('div', { className: S.procHead },
         before, h(Glyph, { glyph: BOARD.flowGlyph, size: BOARD.smallIcon }), h('span', { className: S.grow }, procedure.name), after)
@@ -55,13 +56,21 @@ window.__ModuleLoader__.load({
           h('li', { key: 'end', className: S.endNode }, h(Chip, { t, status: BOARD.awaitingReview })))
       }
 
+      /** One step of the flow; a step with auto-judge instructions has the scale mark, which shows the owner's text in place (procedure-loops mock). */
+      function FlowStep({ t, task, step }) {
+        const [shown, setShown] = React.useState(false)
+        return h('div', { className: S.stepNode, [HOOK.step]: step.id, [HOOK.stepState]: step.status },
+          h('div', { className: S.stepTop }, h('strong', null, step.name), step.review ? h(LoopMark, { t }) : null,
+            step.autoJudge ? disclosure({ open: shown, label: t('autoJudge'), title: t('autoJudge'), className: S.judgeMark, onClick: () => setShown(!shown), [HOOK.judge]: step.id },
+              h(JudgeGlyph, { size: BOARD.glyphPx.judge })) : null),
+          h(StepBadge, { t, state: step.status }),
+          step.autoJudge && shown ? h('p', { className: S.judgeText, [HOOK.judgeText]: true }, step.autoJudge) : null,
+          h(SessionList, { t, sessions: sessionsOfStep(task, step), title: step.name }))
+      }
       /** A task's own procedure, read-only: done steps ticked, the current stage outlined, pending muted, skipped struck through. */
       function TaskFlow({ t, task, frame }) {
         const { procedure } = task
-        const stepOf = (step) => h('div', { key: step.id, className: S.stepNode, [HOOK.step]: step.id, [HOOK.stepState]: step.status },
-          h('div', { className: S.stepTop }, h('strong', null, step.name), step.review ? h(LoopMark, { t }) : null),
-          h(StepBadge, { t, state: step.status }),
-          h(SessionList, { t, sessions: sessionsOfStep(task, step), title: step.name }))
+        const stepOf = (step) => h(FlowStep, { key: step.id, t, task, step })
         return h(Screen, { ...frame, title: task.title, extra: { [HOOK.procedure]: task.id } },
           h(ProcHead, { procedure, before: h(Chip, { t, status: task.status }) }),
           h(Flow, { t, stages: procedure.stages, current: procedure.complete ? undefined : procedure.stage, stepOf }))
@@ -88,15 +97,17 @@ window.__ModuleLoader__.load({
       // The editor's draft: stages and steps carry a local key, so a moved or removed one keeps its inputs.
       let draftKey = 0
       const keyed = (item) => ({ ...item, key: ++draftKey })
-      const blankStep = () => keyed({ name: '', instruction: '', review: false })
+      const blankStep = () => keyed({ name: '', instruction: '', review: false, autoJudge: '', shown: {} })
       const blankStage = () => keyed({ steps: [blankStep()] })
       /** An editable copy of a library record, or a new one in `project_id`'s scope (null: global). */
       const draftOf = (item) => ({
         id: item.id, project_id: item.project_id ?? null, version: item.version, name: item.name ?? '',
-        // `shown`: the instruction starts open when it has text; editing it never folds it.
-        stages: item.stages ? item.stages.map((stage) => keyed({ steps: stage.steps.map((step) => keyed({ ...step, shown: step.instruction !== '' })) })) : [blankStage()],
+        // `shown`: a text field starts open when it has text; editing it never folds it.
+        stages: item.stages ? item.stages.map((stage) => keyed({ steps: stage.steps.map(({ autoJudge = '', ...step }) => keyed({
+          ...step, autoJudge, shown: { instruction: step.instruction !== '', autoJudge: autoJudge !== '' },
+        })) })) : [blankStage()],
       })
-      const stagesOut = (stages) => stages.map((stage) => ({ steps: stage.steps.map(({ name, instruction, review }) => ({ name, instruction, review })) }))
+      const stagesOut = (stages) => stages.map((stage) => ({ steps: stage.steps.map(({ name, instruction, review, autoJudge }) => ({ name, instruction, review, autoJudge })) }))
       /** The host's refusal field of one step's input (procedures.js normalizeStages). */
       const stepField = (stage, index, key) => 'stages[' + stage + '].steps[' + index + '].' + key
 
@@ -109,6 +120,11 @@ window.__ModuleLoader__.load({
           value, 'aria-label': label, placeholder: label, disabled: busy, onChange: (event) => onChange(event.target.value),
         })
         const setStep = (stage, index, key, value) => change((next) => { next.stages[stage].steps[index][key] = value })
+        /** A step's text field in its disclosure (Instruction, Auto-judge instructions); `max` adds the scale mark and the "n / max" count. */
+        const textField = (step, stage, index, key, max) => h('details', { open: step.shown[key] || undefined },
+          h('summary', null, max ? h('span', { className: S.judge }, h(JudgeGlyph, { size: BOARD.glyphPx.judgeSummary })) : null, t(key)),
+          h('textarea', input(stepField(stage, index, key), step[key], t(key), (value) => setStep(stage, index, key, value), S.area)),
+          max ? h('span', { className: S.charCount, [HOOK.charCount]: true, 'aria-hidden': true }, codePoints(step[key]) + limits.countSeparator + max) : null)
         const stepOf = (step, stage, index) => h('div', { key: step.key, className: classes(S.stepNode, S.enter) },
           h('div', { className: S.stepTop },
             h('input', { type: BOARD.native.text, ...input(stepField(stage, index, 'name'), step.name, t('stepName'), (value) => setStep(stage, index, 'name', value)) }),
@@ -118,8 +134,8 @@ window.__ModuleLoader__.load({
           h('label', { className: S.check },
             h('input', { type: BOARD.native.checkbox, checked: step.review, disabled: busy, onChange: (event) => setStep(stage, index, 'review', event.target.checked) }),
             h('span', { className: S.loop }, h(Glyph, { glyph: BOARD.loopGlyph, size: BOARD.glyphPx.loop })), t('ownerReview')),
-          h('details', { open: step.shown || undefined }, h('summary', null, t('instruction')),
-            h('textarea', input(stepField(stage, index, 'instruction'), step.instruction, t('instruction'), (value) => setStep(stage, index, 'instruction', value), S.area))))
+          textField(step, stage, index, 'instruction'),
+          textField(step, stage, index, 'autoJudge', limits.autoJudgeChars))
         const moveStage = (from, to) => change((next) => next.stages.splice(to, 0, ...next.stages.splice(from, 1)))
         const tools = (stage) => h('div', { className: S.stageTools },
           button(plusLabel(t('addStep')), () => change((next) => next.stages[stage].steps.push(blankStep())), {

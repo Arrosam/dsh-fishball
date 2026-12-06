@@ -100,6 +100,8 @@ window.__ModuleLoader__.load({
         procedure: Object.freeze({
           action: Object.freeze({ create: 'create', update: 'update', delete: 'delete' }),
           stages: 20, steps: 5,
+          /** A step's auto-judge instructions (PROCEDURE.autoJudgeChars), counted as "n / max" under its field. */
+          autoJudgeChars: 1000, countSeparator: ' / ',
           outline: Object.freeze({ parallel: ' ‖ ', next: ' → ' }),
         }),
         /** The select value of "no auto-update model": the settings route takes it as `null`. */
@@ -141,7 +143,9 @@ window.__ModuleLoader__.load({
         tickGlyph: Object.freeze({ viewBox: '0 0 16 16', stroke: 1.6, paths: Object.freeze(['m3.5 8.5 3 3 6-7']) }),
         upGlyph: Object.freeze({ viewBox: '0 0 16 16', stroke: 1.4, paths: Object.freeze(['M8 13V3M4 7l4-4 4 4']) }),
         downGlyph: Object.freeze({ viewBox: '0 0 16 16', stroke: 1.4, paths: Object.freeze(['M8 3v10M4 9l4 4 4-4']) }),
-        glyphPx: Object.freeze({ step: 12, loop: 13 }),
+        /** The procedure-loops mock's auto-judge mark: a small scale (DSH ships none). */
+        judgeGlyph: Object.freeze({ viewBox: '0 0 24 24', stroke: 1.6, paths: Object.freeze(['M12 3.5v16M7.5 20h9M4.5 7h15', 'm4.5 7-2.5 6a2.5 2.5 0 0 0 5 0Zm15 0-2.5 6a2.5 2.5 0 0 0 5 0Z']) }),
+        glyphPx: Object.freeze({ step: 12, loop: 13, judge: 13, judgeSummary: 11 }),
         /** A card step's name keeps at least this width (em) before its badge and Approve wrap below it. */
         stepNameEm: 8,
         headingIconPx: 18,
@@ -169,7 +173,7 @@ window.__ModuleLoader__.load({
         }),
         /** View-only disclosure keys (never saved, reset when the tab remounts); each names a state flipped from its default. */
         flip: Object.freeze({ details: 'details:', note: 'note:' }),
-        mix: Object.freeze({ headingIcon: '9%', chip: '14%', summary: '4%', memo: '5%', glowBorder: '55%', glowRing: '14%', doneFill: '6%', error: '8%', reviewBorder: '45%', reviewFill: '5%', badge: '45%', hover: '6%', approveText: '60%', approveHover: '8%', accentText: '70%' }),
+        mix: Object.freeze({ headingIcon: '9%', chip: '14%', summary: '4%', memo: '5%', glowBorder: '55%', glowRing: '14%', doneFill: '6%', error: '8%', reviewBorder: '45%', reviewFill: '5%', badge: '45%', hover: '6%', approveText: '60%', approveHover: '8%', accentText: '70%', judgeMark: '12%' }),
         /** Locale key prefixes of the server's vocabularies; a value without copy is shown as given (or not at all, `wake.`). */
         vocab: Object.freeze({ status: 'status.', session: 'session.', wake: 'wake.', step: 'step.' }),
         /** The public hooks of the tab's markup (what tests and other parts may read). */
@@ -186,6 +190,7 @@ window.__ModuleLoader__.load({
           deleteDialog: 'data-fishball-delete-dialog',
           procedure: 'data-fishball-procedure', step: 'data-fishball-step', stepState: 'data-fishball-step-state', stage: 'data-fishball-stage',
           editor: 'data-fishball-procedure-editor', flow: 'data-fishball-procedure-flow', field: 'data-fishball-field',
+          judge: 'data-fishball-judge', judgeText: 'data-fishball-judge-text', charCount: 'data-fishball-char-count',
           current: 'data-current', parallel: 'data-parallel',
           quoteTip: 'data-fishball-quote-tip', zone: 'data-fishball-zone', homeRow: 'data-fishball-home-row', pulse: 'data-fishball-pulse', completed: 'data-fishball-completed', needs: 'data-fishball-needs',
           peek: 'data-fishball-peek', group: 'data-fishball-group',
@@ -233,7 +238,7 @@ window.__ModuleLoader__.load({
           reviewBody: 'fb-tb-review', reviewFact: 'fb-tb-review-fact', reviewActions: 'fb-tb-review-actions',
           sessions: 'fb-tb-sessions', session: 'fb-tb-session', shortId: 'fb-tb-short-id', badge: 'fb-tb-badge',
           screen: 'fb-tb-screen', top: 'fb-tb-top', corner: 'fb-tb-corner', srOnly: 'fb-tb-sr-only',
-          stepBadge: 'fb-tb-step-badge', loop: 'fb-tb-loop',
+          stepBadge: 'fb-tb-step-badge', loop: 'fb-tb-loop', judge: 'fb-tb-judge', judgeMark: 'fb-tb-judge-mark', judgeText: 'fb-tb-judge-text', charCount: 'fb-tb-char-count',
           cardProc: 'fb-tb-card-proc', procHead: 'fb-tb-proc-head', cardSteps: 'fb-tb-card-steps', cardStep: 'fb-tb-card-step', cardStepHead: 'fb-tb-card-step-head', stepName: 'fb-tb-step-name', noSession: 'fb-tb-no-session',
           flow: 'fb-tb-flow', flowView: 'fb-tb-flow-view', stage: 'fb-tb-stage', parallel: 'fb-tb-parallel', stageSteps: 'fb-tb-stage-steps', stepNode: 'fb-tb-step-node', stepTop: 'fb-tb-step-top',
           quoteTip: 'fb-tb-quote-tip', cockpit: 'fb-tb-cockpit', pulse: 'fb-tb-pulse', pulseTile: 'fb-tb-pulse-tile', zone: 'fb-tb-zone', zoneHead: 'fb-tb-zone-head', zoneCount: 'fb-tb-zone-count',
@@ -288,7 +293,7 @@ window.__ModuleLoader__.load({
         approvedUnstopped: 'Approved: {title}. These sessions could not be stopped and were only detached: {sessions}. Fishball has been told.',
         // Procedures.
         procedures: 'Procedures', globalProcedures: 'Global procedures', global: 'Global', newProcedure: 'New procedure', editProcedure: 'Edit procedure',
-        procedureName: 'Name', stepName: 'Step name', instruction: 'Instruction', ownerReview: 'Owner review', parallel: 'Parallel',
+        procedureName: 'Name', stepName: 'Step name', instruction: 'Instruction', autoJudge: 'Auto-judge instructions', ownerReview: 'Owner review', parallel: 'Parallel',
         addStage: 'Add stage', addStep: 'Add parallel step', moveUp: 'Move up', moveDown: 'Move down', removeStage: 'Remove stage', removeStep: 'Remove step',
         save: 'Save', back: 'Back', deleteProcedure: 'Delete procedure', deleteNamed: 'Delete {name}?', tasksUsing: 'Tasks using it', proceduresToDelete: 'Procedures to delete',
         procedure: 'Procedure', noSession: 'No session', stages1: '1 stage', stagesN: '{n} stages',
@@ -297,7 +302,7 @@ window.__ModuleLoader__.load({
         'wake.next-step': 'Needs a session',
         // Settings.
         updaterModel: 'Auto-update model', updaterOff: 'Off (no automatic updates)',
-        updaterPrivacy: 'When on, each time a session attached to a task returns, its final report and the attached tasks’ titles, notes and status, and the procedure step (id and name) each task is bound to, are sent to this model. It only adds to notes; it never changes a status. Off: no request is made; Fishball is still woken.',
+        updaterPrivacy: 'Used to update procedure steps that have auto-judge instructions.',
         modelsFailed: 'Could not load the models. Try again later.', settingSaved: 'Setting saved.',
         paused: 'Paused by your Stop: tasks do not wake Fishball until you send it a message or resume.', resume: 'Resume',
       }
@@ -339,7 +344,7 @@ window.__ModuleLoader__.load({
         reviewUnavailable: '未完成：无法连接会话 {session}。请在它可用后重试。',
         approvedUnstopped: '已批准：{title}。以下会话无法停止，仅已解除关联：{sessions}。已告知 Fishball。',
         procedures: '流程', globalProcedures: '全局流程', global: '全局', newProcedure: '新建流程', editProcedure: '编辑流程',
-        procedureName: '名称', stepName: '步骤名称', instruction: '说明', ownerReview: '由你复核', parallel: '并行',
+        procedureName: '名称', stepName: '步骤名称', instruction: '说明', autoJudge: '自动判断说明', ownerReview: '由你复核', parallel: '并行',
         addStage: '添加阶段', addStep: '添加并行步骤', moveUp: '上移', moveDown: '下移', removeStage: '移除阶段', removeStep: '移除步骤',
         save: '保存', back: '返回', deleteProcedure: '删除流程', deleteNamed: '删除 {name}？', tasksUsing: '使用它的任务', proceduresToDelete: '要删除的流程',
         procedure: '流程', noSession: '无会话', stages1: '1 个阶段', stagesN: '{n} 个阶段',
@@ -347,7 +352,7 @@ window.__ModuleLoader__.load({
         'step.pending': '待开始', 'step.skipped': '已跳过',
         'wake.next-step': '需要会话',
         updaterModel: '自动更新模型', updaterOff: '关闭（不自动更新）',
-        updaterPrivacy: '开启后，每当关联到任务的会话返回，它的最终回报以及所关联任务的标题、备注和状态，以及每个任务绑定的流程步骤（编号和名称）会发送给此模型。它只追加备注，从不更改状态。关闭时不发出任何请求，Fishball 仍会被唤醒。',
+        updaterPrivacy: '用于更新带自动判断说明的流程步骤。',
         modelsFailed: '无法载入模型列表，请稍后重试。', settingSaved: '设置已保存。',
         paused: '已因你的停止而暂停：在你给 Fishball 发消息或恢复之前，任务不会唤醒它。', resume: '恢复',
       }

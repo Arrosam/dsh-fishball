@@ -4,6 +4,11 @@ export const PROCEDURE = Object.freeze({
   steps: Object.freeze({ min: 1, max: 5 }),
   stepNameChars: Object.freeze({ min: 1, max: 200 }),
   instructionChars: Object.freeze({ min: 0, max: 2000 }),
+  /** The owner's auto-judge instructions for the step judge (OPEN-QUESTIONS Q1) and a redo's note to the next session (Q2). */
+  autoJudgeChars: Object.freeze({ min: 0, max: 1000 }),
+  noteChars: Object.freeze({ min: 0, max: 1000 }),
+  /** A step's run count before it is ever reopened (information only, Q3). */
+  firstRun: 1,
   perBoard: 100,
   action: Object.freeze({ list: 'list', create: 'create', update: 'update', delete: 'delete' }),
   stepAction: Object.freeze({ done: 'done', skip: 'skip', redo: 'redo', revise: 'revise', block: 'block' }),

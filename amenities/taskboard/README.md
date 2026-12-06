@@ -37,7 +37,8 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
 - **Blocks and watches**: A manual block requires one time, dependency, or user-feedback hook. A
   saved watch moves the task to Watching when armed, then to In progress when its condition fires.
 - **Returns**: an attached session's `turn-finished` is the board's (no competing core wake); with an
-  owner-picked model, a scoped auto-update appends notes, never a status.
+  owner-picked Auto-update model, a returning step with auto-judge instructions is judged by one forced
+  `step_transition` call (done, redo or a handoff to Fishball). Task statuses stay host rules.
 - **Task board tab** on the Fishball page. **Home** is a cockpit: a dark band with one numeral per
   open status (no bars), then **Needs you** (with Approve), Running and Blocked rows across Projects
   (two rows, the third peeking; a zone's heading lists it alone as a numeral lists its status, both shown pressed), root Project tiles; the band's Procedures button
@@ -65,7 +66,7 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
 | `src/projects.js`, `src/procedures.js` | Projects: names, paths, counts, the deletion scope and its fence; procedures: the library, a task's copy and its hold, the step actions |
 | `src/wake.js`, `src/scheduler.js` | reminder eligibility, wake text and delivery |
 | `src/blocks.js`, `src/watches.js`, `src/watch-runner.js` | block resolution; reusable watch definitions and arms; running watches and subagent authoring |
-| `src/sessions.js`, `src/updater.js`, `src/model.js`, `src/updater-constants.js` | session states; returns and auto-update; the model port |
+| `src/sessions.js`, `src/updater.js`, `src/model.js`, `src/updater-constants.js` | session states; returns and the step judge; the model port |
 | `src/service.js`, `src/tools.js`, `src/routes.js`, `src/view.js` | shared task operations composing the services below; tools; owner routes; the board view |
 | `src/close.js`, `src/owner.js`, `src/reviews.js` | the one close queue, its recovery and the connector's stop and release; the owner's Drop, Approve, Send back and Reopen; review payloads and the decision rule |
 | `src/procedure-service.js`, `src/project-service.js`, `src/board-context.js` | steps and the procedure library; Projects and their deletion; the services' shared Store and helpers |

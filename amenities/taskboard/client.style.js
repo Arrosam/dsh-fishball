@@ -75,7 +75,7 @@ window.__ModuleLoader__.load({
         ...toneRules([HOOK.sessionState], SESSION_TONE),
         ...toneRules([HOOK.stepState], STEP_TONE),
         // Only the tab's own native controls: DSH's Buttons keep their own focus style.
-        `${[S.toggle, S.link, S.groupToggle, S.select, S.quote, S.input, S.segment, S.count, S.pulseTile, S.zoneToggle, S.rowTitle, S.rowPath, S.currentQuote, S.tile, S.crumb, S.ancestor, S.folder, S.reveal].map((name) => `.${name}:focus-visible`).join(',')},.${S.root} summary:focus-visible{${focusRing}}`,
+        `${[S.toggle, S.link, S.groupToggle, S.select, S.quote, S.input, S.segment, S.count, S.pulseTile, S.zoneToggle, S.rowTitle, S.rowPath, S.currentQuote, S.tile, S.crumb, S.ancestor, S.folder, S.reveal, S.judgeMark].map((name) => `.${name}:focus-visible`).join(',')},.${S.root} summary:focus-visible{${focusRing}}`,
         `.${S.screen}{display:flex;flex-direction:column;gap:12px;min-width:0;overflow-wrap:anywhere}`,
         `.${S.screen} :is(h3,p){margin:0}`,
         `.${S.heading}{margin:0;font:var(--dsw-font-s-strong-14);flex:1;min-width:0}`,
@@ -217,6 +217,12 @@ window.__ModuleLoader__.load({
         `.${S.stepBadge}{display:inline-flex;align-items:center;gap:3px;height:18px;padding:0 6px;border-radius:var(--dsw-radius-xs);border:1px solid ${mix(toneVar, BOARD.mix.badge, 'var(--dsw-alias-border-l3)')};font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary);white-space:nowrap;justify-self:start}`,
         `.${S.stepBadge} svg{color:${toneVar}}`,
         `.${S.loop}{display:inline-flex;flex:none;color:${reviewVar}}`,
+        // The auto-judge scale (procedure-loops mock): the flow's mark opens the owner's text in place; the editor's field counts code points.
+        `.${S.judge}{display:inline-block;vertical-align:-2px;margin-inline-end:4px;color:${accentVar}}`,
+        `.${S.judgeMark}{display:inline-grid;place-items:center;flex:none;width:20px;height:20px;padding:0;border:0;border-radius:var(--dsw-radius-xs);background:none;color:${accentVar};cursor:pointer}`,
+        `.${S.judgeMark}:is(:hover,[aria-expanded=true]){background:${mix(accentVar, BOARD.mix.judgeMark)}}`,
+        `.${S.judgeText}{margin:0;padding:4px 8px;border-inline-start:2px solid ${accentVar};font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary);white-space:pre-wrap;overflow-wrap:anywhere}`,
+        `.${S.charCount}{display:block;text-align:end;font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary)}`,
         `.${S.cardProc}{display:grid;gap:6px;min-width:0}`,
         `.${S.procHead}{display:flex;align-items:center;gap:6px;min-width:0;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}`,
         `.${S.procHead} .${S.grow}{overflow-wrap:anywhere}`,

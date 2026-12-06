@@ -17,7 +17,7 @@ const WORKING = Object.freeze([STATUS.todo, STATUS.inProgress, STATUS.blocked])
 const UNFINISHED = Object.freeze([...WORKING, STATUS.awaitingReview])
 const FIELD = Object.freeze({
   stage: Object.freeze(['steps']),
-  step: Object.freeze(['name', 'instruction', 'review']),
+  step: Object.freeze(['name', 'instruction', 'review', 'autoJudge']),
   inline: Object.freeze(['name', 'stages']),
 })
 const LIBRARY_ARGS = Object.freeze({
@@ -29,7 +29,7 @@ const LIBRARY_ARGS = Object.freeze({
 const STEP_ARGS = Object.freeze({
   [PROCEDURE.stepAction.done]: Object.freeze(['taskId', 'stepId', 'action', 'expectedVersion', 'review']),
   [PROCEDURE.stepAction.skip]: Object.freeze(['taskId', 'stepId', 'action', 'expectedVersion']),
-  [PROCEDURE.stepAction.redo]: Object.freeze(['taskId', 'stepId', 'action', 'expectedVersion']),
+  [PROCEDURE.stepAction.redo]: Object.freeze(['taskId', 'stepId', 'action', 'expectedVersion', 'note']),
   [PROCEDURE.stepAction.revise]: Object.freeze(['taskId', 'action', 'stages', 'expectedVersion']),
   [PROCEDURE.stepAction.block]: Object.freeze(['taskId', 'stepId', 'action', 'expectedVersion', 'block']),
 })
@@ -42,6 +42,7 @@ function normalizeStep(step, field) {
     name: taskText(step.name, PROCEDURE.stepNameChars, field + '.name'),
     instruction: taskText(step.instruction ?? '', PROCEDURE.instructionChars, field + '.instruction'),
     review: step.review === true,
+    autoJudge: taskText(step.autoJudge ?? '', PROCEDURE.autoJudgeChars, field + '.autoJudge'),
   }
 }
 
@@ -151,15 +152,21 @@ function currentStep(procedure, stepId, statuses) {
 const mapSteps = (procedure, fn) => ({ ...procedure, stages: procedure.stages.map((stage, index) => ({ steps: stage.steps.map((step) => fn(step, index)) })) })
 /** `procedure` with step `stepId` replaced by `fn(step)`. */
 export const withStep = (procedure, stepId, fn) => mapSteps(procedure, (step) => (step.id === stepId ? fn(step) : step))
-/** A step moved to another status leaves its block, reason and review behind (as tasks.js withTasks does); its history stays. */
-export const changedStep = ({ block: _block, blockedReason: _reason, review_record: _record, endedAt: _ended, ...step }, changes) => ({ ...step, ...changes })
+/** A step moved to another status leaves its block, reason, review and step-judge handoff behind (as tasks.js withTasks does); its history stays. */
+export const changedStep = ({ block: _block, blockedReason: _reason, review_record: _record, endedAt: _ended, handoff: _handoff, ...step }, changes) => ({ ...step, ...changes })
+/** A rewound step forgets its last run's redo note and the owner's decision on it (a stale approval must not stand). */
+const rewound = ({ note: _note, decision: _decision, ...step }) => step
+/** A step opened again (its stage opening, or a redo): todo with one more run (Q3); a redo's `note` briefs the next session (Q2). */
+const reopened = (step, note) => changedStep(rewound(step), {
+  status: STATUS.todo, run: (step.run ?? (step.status === PENDING ? 0 : PROCEDURE.firstRun)) + 1, ...(note ? { note } : {}),
+})
 const ended = (procedure, stepId, status, at, extra) => withStep(procedure, stepId, (step) => changedStep(step, { status, endedAt: at, ...extra }))
 
 /** The next stage opened once every current step is done or skipped (its steps created as todo); the same procedure otherwise. */
 export function advanced(procedure) {
   if (isComplete(procedure) || !currentSteps(procedure).every(isEnded)) return procedure
   const stage = procedure.stage + 1
-  return { ...mapSteps(procedure, (step, index) => (index === stage ? { ...step, status: STATUS.todo } : step)), stage }
+  return { ...mapSteps(procedure, (step, index) => (index === stage ? reopened(step) : step)), stage }
 }
 
 /** The step a new binding works on: an unstaffed working step of the current stage; none for a complete procedure (rework after Send back). */
@@ -224,13 +231,14 @@ export function stepped(procedure, change, { at, newId }) {
       // every later step is pending again. Redo means a new session: the step's own ones end too.
       const { stage, step } = locate(procedure, stepId)
       if (stage > procedure.stage) throw refusal(CODE.stepNotOpen, 'stepId')
+      const note = taskText(change.note ?? '', PROCEDURE.noteChars, 'note')
       // A complete procedure's rework bindings name no step (null): reopening it ends them too, so
       // every live binding of an incomplete procedure names a step again.
       const closing = [stepId, ...(isComplete(procedure) ? [null] : []),
         ...procedure.stages.slice(stage + 1).flatMap(({ steps }) => steps.filter((item) => item.status !== PENDING && !isEnded(item)).map((item) => item.id))]
-      const rewound = mapSteps(procedure, (item, index) => (item.id === stepId ? changedStep(item, { status: STATUS.todo })
-        : index > stage ? changedStep(item, { status: PENDING }) : item))
-      return { procedure: { ...rewound, stage }, closing, step }
+      const steps = mapSteps(procedure, (item, index) => (item.id === stepId ? reopened(item, note)
+        : index > stage ? changedStep(rewound(item), { status: PENDING }) : item))
+      return { procedure: { ...steps, stage }, closing, step }
     }
     default: {
       // Only the stages after the current one change; done and current stages are kept as they are.
