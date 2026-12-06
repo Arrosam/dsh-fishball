@@ -123,7 +123,7 @@ host block (`unstaffed` is gone).
 | TBPS-R-03 | procedure-regressions | Reopen of a dropped never-attached procedure task: the instruction is delivered and repeated after a stop; its steps never wake on their own |
 | TBPS-R-04 | procedure-regressions | re-attaching a step's session is a no-op (workers once); after Send back with B blocked, re-attaching A's session starts A |
 | TBPS-R-05 | procedure-regressions | {procedure, watching, watch} on a never-attached todo task: PROCEDURE_INCOMPLETE, nothing written |
-| TBPS-R-06 | procedure-regressions | re-block over a pending userFeedback (step) or pending time hook (task): STATUS_TRANSITION_NOT_ALLOWED; a waiting session: SESSIONS_WAITING_FOR_OWNER; the question stays; a resolved block may be re-blocked |
+| TBPS-R-06 | procedure-regressions | a step block follows the task rule: a todo step is STATUS_TRANSITION_NOT_ALLOWED; over a pending question it replaces it (one current question, the old card gone); over a waiting session it is accepted and the step stays blocked / waiting_for_owner with the new block |
 | TBPS-R-07 | procedure-regressions | sessions_list throws / answers ok false: the attached session reads unknown, no wake, binding kept; a good read restores idle |
 | TBPS-R-08 | procedure-regressions | one sidebar line "<Status>: <title> · <step>" per step entering blocked / awaiting_review, none for the derived task change |
 | TBPS-R-09 | procedure-regressions | the heading counts tasks: two due steps of one task read "1 task needs you" (TBPS-DT-01, ST-02, ST-03 updated) |

@@ -3,11 +3,11 @@
 // in view/review-wording-cases and acceptance-review-actions, R11 (core's collapsed waiting row) in fishball-ui's tests.
 import assert from 'node:assert/strict'
 import { until } from 'fishball-test-helpers/wait'
-import { AUTHORED, CODE, FAKE_CORE, FIXTURE, PARALLEL, PROCEDURE, ROUTE, SEND_BACK, SESSION_STATE, STATUS, TARGET, TOOL, WAIT } from './system/constants.mjs'
-import { inputs, refusedWith, row, sessionOf, setWorker, unlockedBlocked } from './system/cases.mjs'
+import { AUTHORED, BLOCKED_REASON, CODE, FAKE_CORE, FIXTURE, PARALLEL, PROCEDURE, ROUTE, SEND_BACK, SESSION_STATE, STATUS, TARGET, TOOL, WAIT } from './system/constants.mjs'
+import { inputs, refusedWith, row, sessionOf, setWorker } from './system/cases.mjs'
 import { approve, bodyOf as ownerBodyOf, drop, openTask, reopen, reopenBodyOf } from './system/owner.mjs'
 import {
-  assertHeading, assertStepEntry, entriesOfTask, inReview, waitingRow, reviewStep, staff, startedTask, stepIdOf, stepOk,
+  assertHeading, assertStatuses, assertStepEntry, entriesOfTask, inReview, waitingRow, reviewStep, staff, startedTask, stepIdOf, stepOk,
   stepsOf, taskWith,
 } from './system/procedures.mjs'
 import { ask, stateIs } from './system/waiting.mjs'
@@ -120,39 +120,47 @@ row(world, 'TBPS-R-05', 'procedure with watching', 'P2: taskboard_update {proced
   assert.deepEqual([t.status, t.procedure ?? null, t.watch ?? null, (await tb.read()).revision], [STATUS.todo, null, null, revision], json(t))
 })
 
-// ---------------------------------------------------------------- R6 (P2): no block over a pending hook or a wait
-/** [label, make: answers {id, block()} where block() re-blocks, expected refusal code or null (accepted)]. */
+// ---------------------------------------------------------------- R6: a step block follows the task rule
+/** Test data: the replacing block's question (the owner's TBPICK-FEEDBACK-ST "replace": one current question). */
+const REPLACED = Object.freeze({ ...FEEDBACK.hook, question: Object.freeze({ ...FEEDBACK.hook.question, question: 'fbtest which source now?' }) })
+const cardsAsking = async (tb, text) => (await questions(tb)).filter((c) => c.question?.question === text)
+/** [label, make(tb): answers {id, block(), check(out)}] — each re-block as a task's blocked → blocked would go. */
 const REBLOCK = Object.freeze([
-  ['a step blocked on a pending userFeedback question', async (tb) => {
+  ['a todo step: STATUS_TRANSITION_NOT_ALLOWED, nothing written', async (tb) => {
+    const id = await startedTask(tb, 'R6 todo', SPEC)
+    const revision = (await tb.read()).revision
+    return { id, block: () => blockStep(tb, id, 'A'), check: async (out) => { refusedWith(out, CODE.notAllowed); assert.equal((await tb.read()).revision, revision) } }
+  }],
+  ['a step blocked on a pending question: accepted, the new block\'s question replaces the old card', async (tb) => {
     const id = await startedTask(tb, 'R6 feedback', SPEC)
     await staff(tb, id, 'A')
     assert.equal((await blockStep(tb, id, 'A', FEEDBACK.hook))?.ok, true, 'precondition: A blocked on a question')
-    return { id, block: () => blockStep(tb, id, 'A') }
-  }, CODE.notAllowed],
-  ['a step whose session waits on the owner', async (tb) => {
+    assert.ok(await until(async () => (await cardsAsking(tb, FEEDBACK.hook.question.question)).length === 1, WAIT.untilMs, WAIT.pollMs), 'precondition: its question card')
+    const [old] = await cardsAsking(tb, FEEDBACK.hook.question.question)
+    return { id, block: () => blockStep(tb, id, 'A', REPLACED), check: async (out) => {
+      assert.equal(out?.ok, true, json(out))
+      assert.ok(await until(async () => (await cardsAsking(tb, REPLACED.question.question)).length === 1 && (await cardsAsking(tb, FEEDBACK.hook.question.question)).length === 0, WAIT.untilMs, WAIT.pollMs), 'one current question, the new one: ' + json(await questions(tb)))
+      assert.ok(!(await questions(tb)).some((c) => c.cardId === old.cardId), 'the old card is gone')
+      assertStatuses(await tb.task(id), { A: status.blocked })
+    } }
+  }],
+  ['a step whose session waits on the owner: accepted, still blocked waiting_for_owner with the new block', async (tb) => {
     const id = await startedTask(tb, 'R6 waiting', SPEC)
     const { s } = await staff(tb, id, 'A')
     await ask(tb, s)
     await tb.taskWhen(id, stateIs(s, SESSION_STATE.waiting), 'precondition: A\'s session waits')
-    return { id, block: () => blockStep(tb, id, 'A') }
-  }, CODE.waitingForOwner],
-  ['a plain task blocked on a pending time hook', async (tb) => {
-    const id = await openTask(tb, 'R6 plain', STATUS.blocked)
-    return { id, block: () => tb.tool(TOOL.update, { id, status: STATUS.blocked, block: { reason: AUTHORED.block.reason, hook: { kind: 'time', at: AUTHORED.block.hook.at } } }) }
-  }, CODE.notAllowed],
-  ['a plain task whose hook resolved', async (tb) => {
-    const id = await unlockedBlocked(tb, 'R6 resolved')
-    return { id, block: () => tb.tool(TOOL.update, { id, status: STATUS.blocked, block: AUTHORED.block }) }
-  }, null],
+    return { id, block: () => blockStep(tb, id, 'A'), check: async (out) => {
+      assert.equal(out?.ok, true, json(out))
+      const t = await tb.task(id)
+      const a = stepsOf(t).A
+      assert.deepEqual([a.status, a.blockedReason, a.block?.reason, t.status], [status.blocked, BLOCKED_REASON.waitingForOwner, AUTHORED.block.reason, STATUS.blocked], 'the wait is not lost: ' + json(t.procedure))
+    } }
+  }],
 ])
-row(world, 'TBPS-R-06', 're-block', 'P2: blocked again over ' + REBLOCK.map(([l, , c]) => l + ' → ' + (c ?? 'accepted')).join('; ') + '; a refusal writes nothing and the pending question stays', async (tb) => {
-  await inputs(REBLOCK, async (label, make, expected) => {
-    const { id, block } = await make(tb)
-    const [revision, asked] = [(await tb.read()).revision, (await questions(tb)).length]
-    const out = await block()
-    if (expected === null) { assert.equal(out?.ok, true, json(out)); return }
-    refusedWith(out, expected)
-    assert.deepEqual([(await tb.read()).revision, (await questions(tb)).length], [revision, asked], 'nothing written; the question stays')
+row(world, 'TBPS-R-06', 're-block a step', 'taskboard_step block follows the task rule: ' + REBLOCK.map(([l]) => l).join('; '), async (tb) => {
+  await inputs(REBLOCK, async (label, make) => {
+    const { id, block, check } = await make(tb)
+    await check(await block())
     await tb.ok(TOOL.update, { id, status: STATUS.dropped })
   })
 })
