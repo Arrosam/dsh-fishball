@@ -69,3 +69,26 @@ row(world, 'TBJ-RR2-03', 'P2-3 queue not held by turn check', 'the judge\'s curr
   const t = await tb.task(f.id)
   assert.ok(t.status === STATUS.dropped && stepsOf(t).A.status !== STATUS.done && skipLines(t).includes(SKIP.stale), json([t.status, brief(t), t.activity]))
 })
+
+// ---------------------------------------------------------------- P3-5: a judge line only for what was applied
+row(world, 'TBJ-RR2-05', 'P3-5 line after apply', 'a done in flight while Fishball redoes and re-staffs the step, or while the owner turns the model off: no step-judge line, only the skip (stale, off)', async (tb) => {
+  await setModel(tb, MODEL)
+  const f = await judgedStep(tb, 'late done', [[stepOf('A', { autoJudge: X.autoJudge('rr2 h') })], ['Z']])
+  let { returned } = await heldDone(tb, f.s, X.note('late'))
+  await stepOk(tb, f.id, 'A', step.redo, { note: X.note('fishball redo') })
+  await staff(tb, f.id, 'A')
+  await tb.call('judgeRelease')
+  await returned
+  await tb.quiet()
+  let t = await tb.task(f.id)
+  assert.deepEqual([stepsOf(t).A.status, judgeLines(t), skipLines(t)], [STATUS.inProgress, [], [SKIP.stale]], json(t.activity))
+  const g = await judgedStep(tb, 'off done', [[stepOf('A', { autoJudge: X.autoJudge('rr2 off') })], ['Z']])
+  ;({ returned } = await heldDone(tb, g.s, X.note('off')))
+  await setModel(tb, null)
+  await tb.call('judgeRelease')
+  await returned
+  await tb.quiet()
+  t = await tb.task(g.id)
+  assert.deepEqual([stepsOf(t).A.status, judgeLines(t), skipLines(t)], [STATUS.inProgress, [], [SKIP.off]], json(t.activity))
+  await setModel(tb, MODEL)
+})

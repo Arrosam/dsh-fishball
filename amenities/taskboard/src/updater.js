@@ -143,7 +143,6 @@ export function createReturns({ store, sessions, scheduler, model, judgeStep, in
       logger.warn(LOG.updateFailed, error?.code ?? error?.message, error?.field ?? LOG.noField)
       verdict = unsure(Object.values(WHY).includes(error?.code) ? error.code : WHY.modelFailed)
     }
-    await logLine(start.task.id, ACTIVITY.update, JUDGE.activity(verdict.verdict, start.step.id, verdict.note))
     if (store.read().updater.model === null) return skip(WHY.off)
     const redoStepId = targets.find(({ id }) => id === verdict.redoStepId)?.stepId
     const toFishball = forFishball(start, verdict.verdict, redoStepId)
@@ -161,8 +160,10 @@ export function createReturns({ store, sessions, scheduler, model, judgeStep, in
     } catch (error) {
       // A refusal (the step, task, turn or setting moved meanwhile) is stale; anything else is logged too.
       if (error?.code !== CODE.stale) logger.warn(LOG.updateFailed, error?.code ?? error?.message, LOG.noField)
-      await skip(WHY.stale)
+      return skip(WHY.stale)
     }
+    // Only once applied or handed off: the line never shows a verdict that did not land.
+    await logLine(start.task.id, ACTIVITY.update, JUDGE.activity(verdict.verdict, start.step.id, verdict.note))
   }
 
   const filter = (event) => event?.type === HOST.turnFinished && boundAt(store.read(), event).length > 0
