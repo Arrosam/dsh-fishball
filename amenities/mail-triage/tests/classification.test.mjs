@@ -20,6 +20,7 @@ const DIAGNOSTIC = /PRIVATE_SYNTHETIC_PROVIDER_DIAGNOSTIC/
 const UNSAFE_HEADER = /[\p{Cc}\u202A-\u202E\u2066-\u2069]/u
 const MODEL_RETRY_MS = 60_000
 const RATE_RETRY_MS = INTERVAL.standard * 4
+const MAX_RETRIES = 6
 
 /** The documented operator lookup: node status.js DIR HOST PORT LOGIN INBOX [EMAIL_ID]. */
 async function statusLookup(directory, id) {
@@ -80,10 +81,17 @@ for (const [id, label, fail, reason, retryMs, calls] of [
     const retryAt = w.now() + retryMs
     assert.deepEqual(w.rows().map((row) => [row.state, row.reason]), [['held', reason], ['held', reason]])
     assert.deepEqual([held.health.model, held.health.nextModelAt, w.rows()[0].retryAt], [reason, retryAt, retryAt])
+    assert.equal(w.shadow.status().nextTickAt, Math.min(...w.rows().map((row) => row.retryAt)), 'PUSH: the earliest held retry is the next tick')
     w.add(FIRST + 2)
     const scanned = await w.after()
     assert.deepEqual([scanned.cursor.uid, scanned.counts.held, scanned.batches, w.calls.classify.length, w.calls.body.length], [FIRST + 2, 3, [], calls, calls])
     assert.doesNotMatch(JSON.stringify(scanned), DIAGNOSTIC)
+    Object.assign(w.classifier, { available: true, defaultReply: VERDICT.routine })
+    for (let retry = 0; retry < MAX_RETRIES && w.rows().some(({ state }) => state === 'held'); retry++) {
+      assert.ok(w.shadow.status().nextTickAt > w.now(), 'a held retry is a timer, not an immediate tick')
+      await w.after(w.shadow.status().nextTickAt - w.now())
+    }
+    assert.deepEqual(w.rows().map(({ state }) => state), ['routine', 'routine', 'routine'], 'PUSH: held mail is retried at its retry time with no new arrival')
   })
 }
 

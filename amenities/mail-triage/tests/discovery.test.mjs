@@ -46,8 +46,8 @@ for (const [push, watch] of [[true, 'ready'], [false, 'no-idle']]) {
   })
 }
 
-test('PUSH more than 200 new UIDs are read in consecutive passes without another arrival or clock advance; classification (10 a tick) lags as durable pending work that a restart resumes, never classifying twice', async (t) => {
-  const w = await attachedWorld(t)
+test('PUSH more than 200 new UIDs are read in consecutive passes without another arrival or clock advance; classification (10 a tick) lags as durable pending work, due at once until done, that a restart resumes, never classifying twice', async (t) => {
+  const w = await attachedWorld(t, { owner: { digestEnabled: false } })
   const last = 2 * MAX_RANGE + BOUNDARY
   for (let uid = 1; uid <= last; uid++) w.add(uid)
   for (let pass = 0; pass < 3 && w.store.read().cursor.uid < last; pass++) {
@@ -61,6 +61,11 @@ test('PUSH more than 200 new UIDs are read in consecutive passes without another
   await w.reopen()
   await w.tick()
   assert.deepEqual([pending(), new Set(bodyUids(w)).size], [queued - MAX_CLASSIFICATIONS, w.calls.body.length], 'the durable queue resumes; nothing is classified twice')
+  for (let pass = 0; pending() && pass < last; pass++) {
+    assert.ok(w.shadow.status().nextTickAt <= w.now(), 'pending work beyond one pass is due at once, with no arrival')
+    await w.tick()
+  }
+  assert.deepEqual([pending(), timers(w)], [0, IDLE], 'all classified: idle again')
 })
 
 test('ticks during a mailbox scan (an arrival announced meanwhile) cannot overlap it', { timeout: 5_000 }, async (t) => {
@@ -159,6 +164,7 @@ test('PUSH a dropped connection reconnects with exponential backoff (30 s base, 
   const delays = []
   for (let attempt = 0; attempt < BACKOFF.attempts; attempt++, w.elapse(BOUNDARY)) {
     const { health, cursor: at } = await w.tick()
+    w.shadow.mailChanged() // a drop or arrival announced during the backoff does not bring the retry forward
     assert.deepEqual([w.shadow.status().nextTickAt, at, DIAGNOSTIC.test(JSON.stringify(health))], [health.nextPollAt, cursor(UID.fresh), false], 'the next tick is the retry')
     delays.push(health.nextPollAt - w.now())
     const attempts = w.calls.snapshot.length
@@ -173,19 +179,22 @@ test('PUSH a dropped connection reconnects with exponential backoff (30 s base, 
     'reconnected: the mail that arrived meanwhile is read once, then idle again')
 })
 
-test('Gmail throttle honors the longer retry hint and persists across reopen', async (t) => {
+test('Gmail throttle honors the longer retry hint, persists across reopen and holds pending work (no immediate tick) until then', async (t) => {
   const w = await attachedWorld(t)
+  for (let uid = 1; uid <= MAX_CLASSIFICATIONS + BOUNDARY; uid++) w.add(uid)
+  await w.tick() // one pass leaves one mail pending
   w.mailbox.onSnapshot = () => { throw codedError('rate-limited', { retryAfterMs: SERVER_COOLDOWN }) }
   w.add(UID.fresh)
   const deadline = (await w.after()).health.nextPollAt
   assert.ok(Number.isFinite(deadline) && deadline >= w.now() + SERVER_COOLDOWN)
+  assert.equal(w.shadow.status().nextTickAt, deadline, 'the Inbox cannot be read: pending work waits for the throttle')
   w.mailbox.onSnapshot = null
   await w.reopen()
   await w.tick()
   await w.after(deadline - w.now() - BOUNDARY)
-  assert.equal(w.calls.snapshot.length, 2, 'reopening must not bypass Gmail backoff')
+  assert.equal(w.calls.snapshot.length, 3, 'reopening must not bypass Gmail backoff')
   const recovered = await w.after(BOUNDARY)
-  assert.deepEqual([w.calls.snapshot.length, recovered.cursor, recovered.health.nextPollAt], [3, cursor(UID.fresh), null])
+  assert.deepEqual([w.calls.snapshot.length, recovered.cursor, recovered.health.nextPollAt], [4, cursor(UID.fresh), null])
 })
 
 for (const [label, changes] of [['OFF', { enabled: false }], ['a model timeout change', { modelTimeoutSeconds: 300 }]]) {

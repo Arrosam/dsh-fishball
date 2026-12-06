@@ -130,7 +130,8 @@ test('TS-04 PUSH switched ON with a model and no consent field, mail announced b
   const { body: { settings: defaults } } = await http.request()
   const { body } = await http.request({ ...defaults, enabled: true, route: PRIMARY })
   assert.equal(body.ok, true, JSON.stringify(body))
-  assert.ok(await until(() => r.mailbox.calls > 0, WATCH_MS), 'switched ON, the row connects at once')
+  // The first tick has ended once it scheduled the loop's timer (the digest's); an announcement during it may join it.
+  assert.ok(await until(() => r.mailbox.calls > 0 && r.timers.size > 0, WATCH_MS), 'switched ON, the row connects at once')
   r.mailbox.uidNext = FIRST + 1
   r.announce()
   assert.ok(await until(() => sdk.calls.streams.length > 0, WATCH_MS), 'the announced mail is read and classified with no timer fired')
