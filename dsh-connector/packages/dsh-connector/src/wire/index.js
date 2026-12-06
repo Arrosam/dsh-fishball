@@ -307,22 +307,22 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
  * now; and the approval listener's status and port. No value or digest: neither reaches here.
  * C-WIRE-2 dropped `designated` with the designated agent (the user's answer q5, 2026-11-17).
  * `overrides` is the plugins' tool overrides as the owner sees them (src/overrides `list`).
- * Each entry's `hosted`, `sidebar` (`{show, url, source}`), `exposedUrl` and `agentUrl` are
+ * Each entry's `hosted`, `sidebar` (`{show, url, source}`) and `agentUrl` are
  * quick-access.js `sidebar` (IMPLEMENTATION.md "Connector").
  */
 function settingsState({ tokens, pairs, presence, quickAccess, approval, overrides }) {
   return Object.freeze({
     entries: tokens.list().map((entry) => {
       const pair = pairs.pairOf(entry.entryKey)
-      const { hosted, show, url, source, exposedUrl, agentUrl } = quickAccess.sidebar(entry.entryKey)
+      const { hosted, show, url, source, agentUrl } = quickAccess.sidebar(entry.entryKey)
       return Object.freeze({
         key: entry.entryKey, label: entry.label, enabled: entry.enabled, paired: pair !== undefined,
         id: pair?.id ?? null, name: pair?.name ?? null, lastSeenAt: pair?.lastSeenAt ?? null,
         connected: pair !== undefined && presence.isConnected(pair.principalKey),
-        hosted, sidebar: Object.freeze({ show, url, source }), exposedUrl, agentUrl,
+        hosted, sidebar: Object.freeze({ show, url, source }), agentUrl,
         // The current settings page's fields, derived from the same sidebar rule.
         quickAccessOverride: pair?.quickAccessOverride ?? null,
-        quickAccessPublishedUrl: exposedUrl ?? agentUrl,
+        quickAccessPublishedUrl: agentUrl,
         quickAccessUrl: url, quickAccessSource: QUICK_ACCESS_SOURCE[source] ?? null,
       })
     }),

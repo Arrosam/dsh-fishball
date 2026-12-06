@@ -183,6 +183,5 @@ export function createHandlers({ pairs, mailbox, managed, manageWork, checkCurre
     [TOOL.pair]: async (args, { caller }) => pairs.pair(caller.entryKey, caller.clientId, args.name, now(), { hosted: caller.hosted === true }),
     [TOOL.setName]: async (args, { caller }) => pairs.setName(caller.principalKey, args.name),
     [TOOL.setAccessUrl]: (args, { caller }) => quickAccess?.setAccessUrl(caller, args.url) ?? refused(REFUSAL.featureOff),
-    [TOOL.setPageUrl]: (args, { caller }) => quickAccess?.setPageUrl(caller, args.url) ?? refused(REFUSAL.featureOff),
   })
 }

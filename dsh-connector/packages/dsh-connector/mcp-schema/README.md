@@ -46,7 +46,7 @@ domain's operation codes, payload vocabularies and payload bounds are this modul
 `sessions_list`, `workspaces_list`, `models_list`, `presets_list`, `session_start`, `session_message`,
 `session_redirect`, `session_stop`, `session_read`, `session_release`, `approvals_list`, `approval_answer`, `question_answer`,
 `prompts_list`, `prompt_answer`, `grants_list`, `grant_revoke`, `attachment_put`, `attachment_read`,
-`inbox_poll`, `inbox_ack`, `pair`, `set_name`, `set_access_url`, `set_page_url`.
+`inbox_poll`, `inbox_ack`, `pair`, `set_name`, `set_access_url`.
 No watch tools (R-WATCH-03), no attention tool (R-EXT-13). Core tools come before every contributed
 tool (R-EXT-12).
 
@@ -120,19 +120,11 @@ A fully paired MCP caller can set one sidebar quick access URL for its own princ
 input is `{url: string | null}` (absolute HTTP(S) without URL userinfo, or null to clear); the
 success is `{ok: true}`. Invalid URLs do not change the offer. Offers are in memory and invisible
 while the principal is offline, disabled, or unpaired. The browser opens the offer in an isolated
-frame only when the DSH owner selects it. Do not include secrets in advertised URLs.
-
-### `set_page_url`
-
-The hosted agent's Exposed URL: the address of its own page that this DSH's Fishball sidebar entry
-opens (settings redesign, `docs/design/settings-redesign/IMPLEMENTATION.md`). The closed input and
-the success are `set_access_url`'s; the URL rule is the Exposed URL's: https, or http only on
-`localhost`, `127.0.0.1` or `[::1]`, with no userinfo and no `?` or `#` part. Only a caller whose token
-entry is the current hosted entry may set it: the first entry in settings order that was made by
-`dshConnectorTokens.createHosted`, is enabled and paired and is not marked for succession (the same
-entry the sidebar's Fishball entry follows), called with its current pairing and generation. Any
-other caller is refused `forbidden`, an invalid URL `invalid-arguments`. The offer is in memory and goes with a revocation. The entry
-opens the owner's Override URL first, then this URL, then the local default.
+frame only when the DSH owner selects it. The current hosted entry's offer (the first entry in
+settings order made by `dshConnectorTokens.createHosted`, enabled, paired and not marked for
+succession) is instead the address this DSH's Fishball sidebar entry frames as a trusted page, on
+every page name (docs/design/single-sidebar-url): the owner's Override URL first, then this URL,
+then the local default. Such a URL may carry the owner's own sign-in token; it is never logged.
 
 ### `pair` and `set_name` (R-ID-03/04, R-NAME-02/06)
 

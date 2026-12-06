@@ -1,5 +1,5 @@
 import { REFUSAL } from '../../mcp-schema/index.js'
-import { EXPOSED_URL, SIDEBAR_SOURCE } from './constants.js'
+import { SIDEBAR_SOURCE } from './constants.js'
 
 const WEB_URL = /^https?:\/\/[^/\\\s?#]/i
 
@@ -12,17 +12,6 @@ export function parseAccessUrl(value) {
     if (!url.username && !url.password) return url.href
   } catch { /* Invalid URL. */ }
   return undefined
-}
-
-/**
- * The Exposed URL (`set_page_url`): parseAccessUrl's answers, narrowed to https, or http on a loopback
- * host, with no query or fragment (EXPOSED_URL). Never echo the input.
- */
-export function parseExposedUrl(value) {
-  const url = parseAccessUrl(value)
-  if (typeof url !== 'string' || EXPOSED_URL.forbidden.some((mark) => value.includes(mark))) return url === null ? null : undefined
-  const { protocol, hostname } = new URL(url)
-  return protocol === EXPOSED_URL.https || (protocol === EXPOSED_URL.http && EXPOSED_URL.loopbackHosts.includes(hostname)) ? url : undefined
 }
 
 /**
@@ -58,43 +47,39 @@ function createOfferStore({ tokens, pairs, admits, parse, changed }) {
 }
 
 /**
- * The agents' URL offers and the one sidebar rule built on them (settings state and the sidebar
- * both read `sidebar`). Two offer stores of one kind: `set_access_url` (any paired agent's quick
- * access URL, parseAccessUrl) and `set_page_url` (the Exposed URL, parseExposedUrl, admitted only from
- * the current hosted entry). A revocation clears both.
+ * The agents' URL offers (`set_access_url`, any paired agent's quick access URL, parseAccessUrl) and the
+ * one sidebar rule built on them (settings state and the sidebar both read `sidebar`). The hosted
+ * Fishball offers its URL the same way as any agent (single sidebar URL, owner 2026-12-07): one value,
+ * one offer, one rule. A revocation clears the offer.
  * @param deps.isHosted - `(entryKey) => boolean`: the entry is a hosted entry (hosted/ `isHosted`): its tag and source words
- * @param deps.currentHosted - `() => entryKey | undefined`: hosted/ `currentHosted`, the one rule both
- *   `set_page_url` acceptance and the sidebar's Fishball entry follow
+ * @param deps.currentHosted - `() => entryKey | undefined`: hosted/ `currentHosted`, the one hosted entry
+ *   whose offer the sidebar's Fishball entry uses
  */
 export function createQuickAccess({ tokens, pairs, isHosted, currentHosted }) {
   const listeners = new Set()
   const changed = () => { for (const listener of listeners) listener() }
   const isCurrentHosted = (entryKey) => entryKey !== undefined && entryKey === currentHosted()
   const access = createOfferStore({ tokens, pairs, admits: () => true, parse: parseAccessUrl, changed })
-  const page = createOfferStore({ tokens, pairs, admits: isCurrentHosted, parse: parseExposedUrl, changed })
 
   /**
-   * An entry's sidebar entry (IMPLEMENTATION.md "Connector"): the hosted entry opens Override URL ▸
-   * Exposed URL ▸ the local default (url null); any other entry Override URL ▸ its agent's quick
-   * access URL ▸ none. `show` is the token entry's `sidebar` field (absent = shown).
+   * An entry's sidebar entry (IMPLEMENTATION.md "Connector"): Override URL ▸ its agent's quick access
+   * URL ▸ the local default (hosted, url null) or none. `show` is the token entry's `sidebar` field
+   * (absent = shown).
    */
   function sidebar(entryKey) {
     const pair = pairs.pairOf(entryKey)
     const hosted = isHosted(entryKey)
-    // Only the current hosted entry's offer counts, so an entry that stopped being current shows none.
-    const exposedUrl = isCurrentHosted(entryKey) && pair !== undefined ? page.of(pair) ?? null : null
-    const agentUrl = !hosted && pair !== undefined ? access.of(pair) ?? null : null
+    // Of the hosted entries only the current one's offer counts, so an entry that stopped being current shows none.
+    const agentUrl = (!hosted || isCurrentHosted(entryKey)) && pair !== undefined ? access.of(pair) ?? null : null
     const override = parseAccessUrl(pair?.quickAccessOverride)
-    const offered = hosted ? exposedUrl : agentUrl
     const [url, source] = typeof override === 'string' ? [override, SIDEBAR_SOURCE.override]
-      : offered !== null ? [offered, hosted ? SIDEBAR_SOURCE.exposed : SIDEBAR_SOURCE.agent]
+      : agentUrl !== null ? [agentUrl, SIDEBAR_SOURCE.agent]
         : [null, hosted ? SIDEBAR_SOURCE.local : SIDEBAR_SOURCE.none]
-    return Object.freeze({ hosted, show: tokens.get(entryKey)?.sidebar !== false, url, source, exposedUrl, agentUrl })
+    return Object.freeze({ hosted, show: tokens.get(entryKey)?.sidebar !== false, url, source, agentUrl })
   }
 
   return Object.freeze({
     setAccessUrl: access.set,
-    setPageUrl: page.set,
     sidebar,
     /**
      * The sidebar quick access row URL of a principal's entry, or undefined: never for the hosted
@@ -111,10 +96,7 @@ export function createQuickAccess({ tokens, pairs, isHosted, currentHosted }) {
       const entryKey = currentHosted()
       return entryKey === undefined ? null : sidebar(entryKey)
     },
-    revoke(entryKey) {
-      access.revoke(entryKey)
-      page.revoke(entryKey)
-    },
+    revoke: access.revoke,
     onChange(listener) {
       listeners.add(listener)
       return () => listeners.delete(listener)

@@ -75,8 +75,8 @@ export interface UiSnapshot {
   readonly quickAccess?: readonly (UiWindow & { readonly url: string })[]
   /**
    * The hosted Fishball entry (the first current hosted token entry), or null without one: `show`
-   * is its token entry's `sidebar` (absent = true) and `url` its Override URL ▸ Exposed URL
-   * (`set_page_url`), null for the local default. Served with `quickAccess`.
+   * is its token entry's `sidebar` (absent = true) and `url` its Override URL ▸ its quick access
+   * URL (`set_access_url`), null for the local default. Served with `quickAccess`.
    */
   readonly hosted?: { readonly show: boolean; readonly url: string | null } | null
   readonly attention: UiAttention

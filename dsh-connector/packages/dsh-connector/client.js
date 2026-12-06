@@ -150,7 +150,7 @@ window.__ModuleLoader__.load({
     /** A long group shows this many rows, then "Show {n} more" (mockup.js UNUSED_SHOWN). */
     const GROUP_SHOWN = 4
     /** The Sidebar row's source words (src/ui/constants.js SIDEBAR_SOURCE → the kit's words). */
-    const SOURCE_WORD = Object.freeze({ override: 'override', exposed: 'fromFishball', agent: 'fromAgent', local: 'localDefault', none: 'notSet' })
+    const SOURCE_WORD = Object.freeze({ override: 'override', agent: 'fromAgent', local: 'localDefault', none: 'notSet' })
     /** SIDEBAR_SOURCE.none: an entry the state route did not describe (yet). */
     const NO_SOURCE = 'none'
     /** The design's placeholder for a URL that is not set (mockup.js sidebarItem). */
@@ -633,7 +633,7 @@ window.__ModuleLoader__.load({
     /**
      * One paired agent's sidebar row: order, display name, Hosted, the URL its entry opens and its source, Show in
      * sidebar, and Edit, which folds open the drawer (display name, Override URL; for the hosted Fishball also the
-     * Exposed URL it sent and whether the override wins). Offline agents are dimmed but keep every control.
+     * Quick access URL it sent and whether the override wins). Offline agents are dimmed but keep every control.
      */
     function AgentRow({ page, immediate, item, index, position, count, move }) {
       const { kit, t } = page
@@ -680,9 +680,9 @@ window.__ModuleLoader__.load({
         h(kit.Collapse, { open },
           h('div', { style: { display: 'grid', gap: '12px', padding: '12px 16px 14px', borderTop: '.5px solid var(--dsw-alias-settings-card-stroke)', background: 'color-mix(in srgb, var(--dsw-alias-bg-layer-1) 60%, transparent)' } },
             h(kit.StagedRow, { k: 'cn.sidebar.displayName', staged, field: 'name', inputProps: { disabled: page.disabled } }),
-            h(kit.StagedRow, { k: 'cn.sidebar.overrideUrl', staged, field: 'url', inputProps: { type: 'url', placeholder: entry?.exposedUrl ?? entry?.agentUrl ?? NO_URL, disabled: page.disabled || !urlWritable } }),
-            entry?.hosted && entry.exposedUrl ? h(kit.Row, { label: '' }, h(kit.Line, null,
-              h(kit.KitTag, { tone: 'plain' }, kit.copy.word('exposedFrom')), h('span', { className: kit.css.mono }, entry.exposedUrl),
+            h(kit.StagedRow, { k: 'cn.sidebar.overrideUrl', staged, field: 'url', inputProps: { type: 'url', placeholder: entry?.agentUrl ?? NO_URL, disabled: page.disabled || !urlWritable } }),
+            entry?.hosted && entry.agentUrl ? h(kit.Row, { label: '' }, h(kit.Line, null,
+              h(kit.KitTag, { tone: 'plain' }, kit.copy.word('exposedFrom')), h('span', { className: kit.css.mono }, entry.agentUrl),
               override ? h(kit.KitTag, { tone: 'accent' }, kit.copy.word('usesOverride')) : null)) : null,
             h(kit.Line, { style: { justifyContent: 'flex-end' } },
               h(kit.Button, { type: 'button', size: 'sm', variant: 'outline', onClick: close }, kit.copy.word('cancel')),
