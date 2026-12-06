@@ -45,8 +45,10 @@ export const REQ = Object.freeze({
   storedHeader: Object.freeze({ isSeeded: false, delegationDepth: 0 }),
   digest: Object.freeze({ algorithm: 'sha256', encoding: 'hex', pattern: /^[0-9a-f]{64}$/ }),
   leaseAccess: 'write',
-  removableLocation: 'jsonl',
-  logCode: Object.freeze({ invalidLog: 'history-invalid-log', idConflict: 'history-id-conflict', removeRefused: 'history-remove-refused' }),
+  logCode: Object.freeze({ invalidLog: 'history-invalid-log', idConflict: 'history-id-conflict' }),
+  /** SessionStore's operations (§2.10 I1: no retire, restore or remove). */
+  storeMethods: Object.freeze(['stage', 'readCold', 'lease', 'stat']),
+  withdrawnStoreMethods: Object.freeze(['retire', 'restore', 'remove']),
   ownedError: 'SessionAlreadyOwnedError',
   services: Object.freeze({ persistence: 'sessionPersistence', query: 'sessionQuery', workspaces: 'workspaceRegistry' }),
 })
