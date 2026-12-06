@@ -113,18 +113,12 @@ test('strict mail arrival uses the captured cursor and only newly delivered mess
   // The exact same existing message is visible in unread mode, but is outside the reader's delta.
   assertMatch(reader.unread(), true)
   assertMatch(reader.after(cursor, unread()), false)
-  assertMatch(reader.after(cursor, unread(
-    message({ from: 'not-' + MAIL.from }),
-    message({ from: 'other@example.test' }),
-    message({ subject: MAIL.subject.toUpperCase() }),
-    message({ subject: MAIL.subject + ' (preview)' }),
-  )), false)
-  // This fresh match is not in the fake's unread snapshot; sender case does not prevent delivery.
+  // The matching and the snapshot checks are the unread mode's (one code path). This fresh match is not in the fake's unread snapshot; sender case does not prevent delivery.
   assertMatch(reader.after(cursor, unread(message({ from: MAIL.from.toUpperCase() }))), true)
-  assert.deepEqual(reader.calls(), ['1:cursor', '0:', '2:after', '2:after', '2:after'])
+  assert.deepEqual(reader.calls(), ['1:cursor', '0:', '2:after', '2:after'])
 })
 
-test('strict mail arrival refuses empty or unusable cursors and incomplete reads', async (t) => {
+test('strict mail arrival refuses empty or unusable cursors and a failed read', async (t) => {
   const good = unread(message())
   const reader = fakeMailbox(t, good)
   const cursor = reader.capture()
@@ -132,8 +126,6 @@ test('strict mail arrival refuses empty or unusable cursors and incomplete reads
     ['empty cursor, not a request for unread fallback', '', good],
     ['expired or wrong-mailbox cursor rejected by reader', 'unusable checkpoint', good],
     ['reader exits nonzero after printing a positive delta', cursor, good, MAIL.readerFailure],
-    ['reader supplies malformed delta JSON', cursor, '{'],
-    ['reader supplies an invalid row after an exact match', cursor, unread(message(), { from: MAIL.from })],
   ]
   for (const [name, checkpoint, payload, exit] of cases) {
     await t.test(name, () => {

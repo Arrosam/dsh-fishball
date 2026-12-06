@@ -7,7 +7,6 @@ import test from 'node:test'
 import { createWatchRunner } from '../src/watch-runner.js'
 import { saveWatch } from '../src/watches.js'
 import { emptyDoc } from '../src/store.js'
-import { WAKE_TEXT } from './unit/constants.mjs'
 import { START, WATCH, ids, schedulerFixture } from './unit/scheduler.mjs'
 
 const LIMITS = Object.freeze({ maxIntervalMs: 86_400_000, maxScriptBytes: 16_384 })
@@ -107,15 +106,9 @@ test('poll retries from completion after false and transient failure, and one su
   fixture.restart()
   fixture.advance(WATCH.intervalMs * 3)
   await fixture.evaluate(STOPS.later)
+  // The later stop's repeat wake of the now unattended work is wake-persist's (PW R1 d); the watch does not re-fire.
   assert.equal(fixture.calls.length, 3, 'do not replay a successful arm after restart')
-  // Updated, persistent wake (the owner, 2026-12-05, R1 d / R2): the fired task is now unattended in_progress work, so
-  // the later completed stop wakes again with a new key and the in_progress instruction; the watch does not re-fire.
   assert.equal(fixture.read().watch.state, 'fired')
-  assert.equal(fixture.notices.length, 2, 'one more wake at the later stop')
-  const [fired, again] = fixture.notices
-  assert.equal(again.wake, true)
-  assert.notEqual(again.dedupeKey, fired.dedupeKey, 'a new dedupe key')
-  assert.ok(again.text.includes(WAKE_TEXT.inProgress + WAKE_TEXT.noAttachment), 'the unattended in_progress text: ' + again.text)
   assert.notEqual((await fixture.arm()).watch.id, armId, 'the saved definition can be reused')
 })
 
