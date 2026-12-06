@@ -7,16 +7,12 @@
  *   cache's cold snapshot) and the workspace membership. G0-2: `Session.create` alone accepted a log the
  *   stored reader refused, and one unreadable stored log made EVERY content search of the profile fail, so
  *   nothing is written before both checks pass.
- * - remove (Q3, owner 2026-12-06: delete directly): DSH has no delete API; G0-5 showed that removing the
- *   session's own folder under its write lease leaves `list`, `stat` and content search consistent. The
- *   caller decides when (only after `complete` and a verified successor); this module only refuses to
- *   delete anything but one jsonl session's own folder.
+ * - Nothing is ever removed, retired or rewritten (owner, v3, ARCHITECTURE.md §2.10 I1/I2): this store only adds
+ *   sessions and reads them; it has no delete, archive or detach operation.
  *
  * Services are read through `ctx.get` at each call (HISTORY.services names), as session.js does, so a
  * service that is replaced or loads later is used. The projection cache is optional, as for the importer.
  */
-import fs from 'node:fs/promises'
-import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { KNOWN_SESSION_EVENT_TYPES, SESSION_FORMAT_VERSION, Session } from '@deepseek-ai/dsh-session'
 import { restoreReleasedV4Artifact } from '@deepseek-ai/dsh-session-format-v3-to-v4'
@@ -129,54 +125,5 @@ export class SessionStore {
   /** @returns the persistence snapshot, or undefined when no such session is stored */
   stat(id) {
     return this.#persistence.stat(id)
-  }
-
-  /**
-   * Hide the old manager from normal lookup and resume: archived first (DSH's archived gate blocks its model
-   * steps from then on), then out of its workspace. Both host calls are idempotent.
-   */
-  async retire(id) {
-    await this.#workspaces.archiveSession(id)
-    await this.#detach(await this.stat(id))
-  }
-
-  /**
-   * Undo retire (B6, a rollback after publication): out of the archive set first, then back in the
-   * workspace over its cwd. Both host calls are idempotent.
-   */
-  async restore(id) {
-    await this.#workspaces.unarchiveSession(id)
-    const cwd = (await this.stat(id))?.header.cwd
-    if (cwd !== undefined) await (await this.#workspaces.create(cwd)).attachSession(id)
-  }
-
-  /**
-   * Delete one stored session's folder under its write lease; nothing to do when it is already gone.
-   * `guard()` (T9 §2.8 layer 3) runs under that lease before anything is detached or deleted, so no write
-   * can land between its check and the delete; a rejection leaves the session untouched. `held` is a lease of
-   * this session the caller already holds (the rotation's kept one); it is used instead and released here.
-   */
-  async remove(id, guard, held) {
-    const snapshot = await this.stat(id)
-    if (snapshot === undefined) return
-    const { location } = snapshot
-    const folder = location === undefined ? undefined : path.dirname(location.path)
-    // A destructive delete: only the jsonl backend's per-session folder, which is named by the id.
-    if (location?.kind !== HISTORY.removableLocation || path.basename(folder) !== id) throw storeError(logCode.removeRefused)
-    const lease = held ?? await this.lease(id)
-    try {
-      await guard?.()
-      await this.#detach(snapshot)
-      await fs.rm(folder, { recursive: true, force: true })
-    } finally {
-      await lease.release()
-    }
-  }
-
-  /** Leave the workspace over the session's cwd, when one owns it. */
-  async #detach(snapshot) {
-    const cwd = snapshot?.header.cwd
-    if (cwd === undefined) return
-    await (await this.#workspaces.resolveByPath(cwd))?.detachSession(snapshot.header.id)
   }
 }

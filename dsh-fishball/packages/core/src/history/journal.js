@@ -10,8 +10,8 @@
  * Read-check-write is not atomic across writers; the coordinator is the journal's one writer and
  * holds the process lock (fence.js) while it writes.
  *
- * Generations are write-once: an attempt that ends rolled-back keeps its folder as a tombstone, and
- * the next attempt takes nextGeneration(). The pointer's `generation` is the published one.
+ * Generations are write-once and never removed (§2.10 I1): an attempt that ends rolled-back keeps its folder,
+ * and the next attempt takes nextGeneration(). The pointer's `generation` is the published one.
  */
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -26,16 +26,18 @@ const JOURNAL = Object.freeze({
   // chat.json holds a session id and two short fields; anything larger is not ours (session.js's
   // established limit, which older cores still apply when they read the extended pointer).
   pointerChars: 4096,
-  /** The failure edges each HISTORY.onFailure policy allows (§2.3, §2.6, §2.8); defer stays put. */
+  /** The failure edges each HISTORY.onFailure policy allows (§2.10); defer stays put. */
   failureEdges: Object.freeze({
-    // paused: a guard refusal (§2.10 I2) keeps every copy, before publication too.
     [ON_FAILURE.rollBack]: Object.freeze([STATE.rolledBack, STATE.paused]),
     [ON_FAILURE.rollBackUnlessWritten]: Object.freeze([STATE.rolledBack, STATE.paused]),
-    [ON_FAILURE.defer]: Object.freeze([]),
-    // T9 §2.8 layer 3: a late write to the old log pauses a complete generation (the coordinator takes
-    // this edge for history-late-write only; other cleanup failures stay complete and retry).
-    [ON_FAILURE.forward]: Object.freeze([STATE.paused]),
+    // A deferral journals nothing; a failure that is not one (a stale plan's rebuild) still ends the generation.
+    [ON_FAILURE.defer]: Object.freeze([STATE.rolledBack, STATE.paused]),
   }),
+  /**
+   * `done` is terminal for the table but still watched (§2.10 I5, I6): a pointer moved back to the source or a late
+   * write to it ends the generation rolled-back (the flip) or paused.
+   */
+  doneEdges: Object.freeze([STATE.rolledBack, STATE.paused]),
   /** Journal fields fixed for a generation's whole life. */
   identity: Object.freeze(['version', 'generation', 'sourceSessionId', 'trigger']),
   /** HistoryError.reason of a write the state machine refuses. */
@@ -55,6 +57,7 @@ const JOURNAL = Object.freeze({
  * (no table row) admit nothing.
  */
 export function legalTransition(from, to) {
+  if (from === STATE.done) return JOURNAL.doneEdges.includes(to)
   const row = Object.hasOwn(HISTORY.transitions, from) ? HISTORY.transitions[from] : undefined
   if (row === undefined) return false
   if (to === from || to === row.next) return true
@@ -110,8 +113,8 @@ export function createJournalStore({ directory, pointerFile, files = createDurab
 
   /**
    * A journal names its own generation's folder and distinct sessions (review P1-7): a shape-valid journal
-   * that lists the source as an archive, or lies in another generation's folder, is corrupt, so nothing is
-   * removed on its word.
+   * that lists the source as an archive, or lies in another generation's folder, is corrupt, so nothing acts
+   * on its word.
    */
   function owned(journal, generation) {
     const ids = [journal.sourceSessionId, journal.successor?.sessionId, ...journal.archives.map(({ sessionId }) => sessionId)].filter((id) => id !== undefined)
@@ -178,6 +181,5 @@ export function createJournalStore({ directory, pointerFile, files = createDurab
     readSeqMap: (generation) => read(paths(generation).seqMap, SeqMapSchema),
     writeSeqMap: (generation, seqMap) => write(paths(generation).seqMap, SeqMapSchema, seqMap),
     backupPath: (generation, name) => path.join(paths(generation).backup, name),
-    removeBackup: (generation) => files.remove(paths(generation).backup),
   })
 }

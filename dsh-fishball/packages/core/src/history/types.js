@@ -76,9 +76,9 @@
  */
 
 /**
- * One of HISTORY.state's values; `rolled-back` and `paused` are the terminal non-success states.
+ * One of HISTORY.state's values; `done` is the terminal success state, `rolled-back` and `paused` the others.
  * @typedef {'pending'|'planned'|'archived'|'archive-verified'|'fenced'|'backed-up'|'successor-staged'
- *   |'published'|'reopened'|'rebound'|'retired'|'complete'|'cleaned'|'rolled-back'|'paused'} RotationState
+ *   |'published'|'done'|'rolled-back'|'paused'} RotationState
  */
 
 /**
@@ -91,10 +91,10 @@
  *   archives: {sessionId: SessionId, intent: true, staged?: true, verified?: true, digest?: string}[],
  *   successor?: {sessionId: SessionId, stagedHead?: Seq, digest?: string},
  *   backup?: {path: string, bytes: number, sha256: string},
- *   frozen?: {head: Seq, digest: string}, reverse?: true,
+ *   frozen?: {head: Seq, digest: string},
  *   failure?: {code: string, at: RotationState},
  *   updatedAt: number,
- * }} Journal  `frozen`: the source at the fence; `reverse`: the roll back intent (ARCHITECTURE.md §2.10)
+ * }} Journal  `frozen`: the source at the fence (ARCHITECTURE.md §2.10)
  */
 
 /**
@@ -106,16 +106,13 @@
 
 /**
  * session-store.js (B2): the only module that touches DSH persistence and workspace for history (see its
- * methods' contracts there); `remove` runs `guard` under the lease it deletes with (recovery.js guardedRemove).
+ * methods' contracts there). It adds and reads sessions only: nothing is removed, retired or rewritten (§2.10 I1).
  * @typedef {{
  *   stage(header: {id: SessionId, cwd: string, createdAt: number}, events: object[]): Promise<void>,
  *   readCold(id: SessionId): Promise<object[]>,
  *   lease(id: SessionId): Promise<{release(): Promise<void>}>,
  *   stat(id: SessionId): Promise<object|undefined>,
- *   retire(id: SessionId): Promise<void>,
- *   remove(id: SessionId, guard?: () => Promise<void>, held?: object): Promise<void>,
- *   restore(id: SessionId): Promise<void>,
- * }} SessionStore  `restore` (B6) undoes `retire`: unarchiveSession, then the cwd's workspace membership
+ * }} SessionStore
  */
 
 /**

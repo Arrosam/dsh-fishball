@@ -60,8 +60,6 @@ export const JournalSchema = Schema.object({
   plannedDigest: id(),
   // The source log 0…head at the fence: the frozen content every guard verifies the source against (§2.10).
   frozen: optional(Schema.object({ head: seq().required(), digest: id().required() })),
-  // The roll back intent (§2.10 I5): once set, the generation only goes back.
-  reverse: Schema.const(true),
   // Every id is recorded with `intent` before the object it names is created (§2.1 "record before create").
   archives: Schema.array(Schema.object({
     sessionId: id().required(), intent: Schema.const(true).required(), staged: Schema.const(true), verified: Schema.const(true), digest: id(),

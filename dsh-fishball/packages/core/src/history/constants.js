@@ -3,10 +3,10 @@
  * name, file, state, event type and log code the history modules use lives here, so behaviour code
  * holds no bare value. Data only: no function of this module decides anything.
  *
- * Owner decisions (2026-12-06) this file encodes: content search is on (Q1, core's patch); the old
- * full log's folder is deleted directly once the switch, the successor's reopen and the old
- * session's retirement are verified (Q3); the switch waits for the first settled model attempt after
- * the compaction (Q4); trim is on by default in the fishball preset (`config.js`).
+ * Owner decisions (2026-12-06) this file encodes: content search is on (Q1, core's patch); nothing is
+ * ever deleted: the old log and its backup are kept for ever and users clean up by hand (v3, §2.10,
+ * superseding Q3); the switch waits for the first settled model attempt after the compaction (Q4); trim
+ * is on by default in the fishball preset (`config.js`).
  *
  * Host facts from the G0 spike (dsh-fishball/spikes/history-trim/README.md) that the values below
  * depend on: stored V4 logs number turns densely from 1 and keep the system head inside turn 1
@@ -24,22 +24,19 @@ const STATE = Object.freeze({
   backedUp: 'backed-up',
   successorStaged: 'successor-staged',
   published: 'published',
-  reopened: 'reopened',
-  rebound: 'rebound',
-  retired: 'retired',
-  complete: 'complete',
-  cleaned: 'cleaned',
+  /** Terminal: the successor is the manager; the old log, its backup and the archives are kept for ever (§2.10 I1). */
+  done: 'done',
   // Terminal non-success states.
   rolledBack: 'rolled-back',
   paused: 'paused',
 })
 
 /**
- * Each state's failure class (§2.3, §2.6): the journal's legal failure edges (journal.js). What a failure
- * actually leads to is decided in one place, recovery.js settle (§2.10): `rollBack` before publication,
- * `rollBackUnlessWritten` after it, `forward` from `complete`, `defer` at the fence (nothing is undone).
+ * Each state's failure class (§2.10): the journal's legal failure edges (journal.js). What a failure actually
+ * leads to is decided in one place, recovery.js settle: `rollBack` before publication (nothing is undone),
+ * `rollBackUnlessWritten` after it (the flip back), `defer` at the fence (nothing is journaled).
  */
-const ON_FAILURE = Object.freeze({ rollBack: 'roll-back', rollBackUnlessWritten: 'roll-back-unless-written', forward: 'forward', defer: 'defer' })
+const ON_FAILURE = Object.freeze({ rollBack: 'roll-back', rollBackUnlessWritten: 'roll-back-unless-written', defer: 'defer' })
 
 /**
  * The step table rotation.js runs (§2.3): each non-terminal state's action, the state it leads to
@@ -54,24 +51,18 @@ const TRANSITIONS = Object.freeze({
   [STATE.fenced]: Object.freeze({ action: 'backUp', next: STATE.backedUp, onFailure: ON_FAILURE.rollBack }),
   [STATE.backedUp]: Object.freeze({ action: 'stageSuccessor', next: STATE.successorStaged, onFailure: ON_FAILURE.rollBack }),
   [STATE.successorStaged]: Object.freeze({ action: 'publish', next: STATE.published, onFailure: ON_FAILURE.rollBack }),
-  [STATE.published]: Object.freeze({ action: 'reopen', next: STATE.reopened, onFailure: ON_FAILURE.rollBackUnlessWritten }),
-  [STATE.reopened]: Object.freeze({ action: 'rebind', next: STATE.rebound, onFailure: ON_FAILURE.rollBackUnlessWritten }),
-  [STATE.rebound]: Object.freeze({ action: 'retire', next: STATE.retired, onFailure: ON_FAILURE.rollBackUnlessWritten }),
-  [STATE.retired]: Object.freeze({ action: 'markComplete', next: STATE.complete, onFailure: ON_FAILURE.rollBackUnlessWritten }),
-  [STATE.complete]: Object.freeze({ action: 'cleanUp', next: STATE.cleaned, onFailure: ON_FAILURE.forward }),
+  [STATE.published]: Object.freeze({ action: 'finish', next: STATE.done, onFailure: ON_FAILURE.rollBackUnlessWritten }),
 })
 
 /**
- * The state groups of recovery.js settle's table (§2.5, §2.10): `reuseArchives` before the fence (verified
- * archives are reused), `rollBack` the fenced span, `forward` from publication; `none` and `hold` are terminal.
+ * The state groups of recovery.js settle's table (§2.10): `reuseArchives` before the fence (the table continues
+ * after a crash; a staged archive is re-staged idempotently), `fenced` the span a crash rolls back (its frozen
+ * read is gone); `terminal` states settle nothing (`done` alone is still watched, I5/I6).
  */
 const RECOVERY = Object.freeze({
-  none: Object.freeze([STATE.cleaned, STATE.rolledBack]),
   reuseArchives: Object.freeze([STATE.pending, STATE.planned, STATE.archived, STATE.archiveVerified]),
-  rollBack: Object.freeze([STATE.fenced, STATE.backedUp, STATE.successorStaged]),
-  forward: Object.freeze([STATE.published, STATE.reopened, STATE.rebound, STATE.retired, STATE.complete]),
-  /** Kept as is: reconciliation after a paused generation is never automatic (§2.6). */
-  hold: Object.freeze([STATE.paused]),
+  fenced: Object.freeze([STATE.fenced, STATE.backedUp, STATE.successorStaged]),
+  terminal: Object.freeze([STATE.done, STATE.rolledBack, STATE.paused]),
 })
 
 /** Log and failure codes (journal `failure.code`, diagnostics). Never message content. */
@@ -90,8 +81,6 @@ const LOG_CODE = Object.freeze({
   unknownEvent: 'history-unknown-event',
   /** A built log fails DSH's stored-V4 validation before it is written (G0-2). */
   invalidLog: 'history-invalid-log',
-  /** SessionStore.remove refused a stored location that is not one session's own jsonl folder. */
-  removeRefused: 'history-remove-refused',
   /** Cold parity, model-context equivalence or the discovery probe failed. */
   verifyFailed: 'history-verify-failed',
   /** The pointer could not be published or re-read as intended. */
@@ -102,12 +91,10 @@ const LOG_CODE = Object.freeze({
   deferred: 'history-deferred',
   /** A step failed with an error that carries no history code (a host error, a participant's RebindError). */
   stepFailed: 'history-step-failed',
-  /** A session accepted a write after its frozen head (§2.8 layer 3, §2.10 I1): nothing is deleted, the generation pauses. */
+  /** A session accepted a write after its frozen head (§2.10 I6): the flip back, or a pause when the successor was written. */
   lateWrite: 'history-late-write',
-  /** A generation past publication with the pointer on the source and no roll back intent, or an intent without its flip (§2.10). */
-  rollbackInterrupted: 'history-rollback-interrupted',
-  /** A session that does not hold its journaled frozen content (§2.10 I1): it is kept and the generation pauses. */
-  notOwned: 'history-not-owned',
+  /** The pointer was moved by something else than this rotation (§2.10 I5): everything follows the disk, no new rotation here. */
+  pointerMoved: 'history-pointer-moved',
 })
 
 /** Background log lines (printf format); codes and ids only, never a message. */
@@ -117,12 +104,10 @@ const LOG = Object.freeze({
   failed: 'history trim generation %d failed at %s (%s)',
   paused: 'history trim paused at generation %d; both logs are kept (%s)',
   pointerUnknown: 'the manager pointer names neither generation %d session (%s); the manager is not activated',
-  rollbackInterrupted: 'history trim generation %d was rolling back after its switch when the process stopped (journal state %s; the pointer names %s; previous session %s, successor %s). The manager is not started so that neither log is lost; both sessions are kept. Reconcile by hand as ARCHITECTURE.md §2.8 describes (journal %s)',
   rowAbsent: 'history trim starts nothing: the manager\'s preset has no %s row (an owner patch replaced its plugins)',
   recovered: 'history trim generation %d recovered from %s (%s)',
   jobFailed: 'history trim job failed (%s)',
   leaseRelease: 'history trim could not release the old session\'s write lease (%s)',
-  kept: 'history trim kept session %s (%s)',
   stopped: 'history trim stopped in this process (%s); every copy is kept, the next start decides',
 })
 
@@ -144,8 +129,8 @@ const ROTATION = Object.freeze({
   spaceCopies: 2,
   /** Fault points (test-only port): awaited with {point, phase} around each durable write. */
   fault: Object.freeze({
-    journal: 'journal:', stage: 'stage:', remove: 'remove:', backup: 'backup', seqMap: 'seqmap', manifest: 'manifest',
-    pointer: 'pointer', rebind: 'rebind', retire: 'retire', backupRemoved: 'backup-removed', before: 'before', after: 'after',
+    journal: 'journal:', stage: 'stage:', backup: 'backup', seqMap: 'seqmap', manifest: 'manifest', pointer: 'pointer', rebind: 'rebind',
+    before: 'before', after: 'after',
   }),
 })
 
@@ -250,8 +235,6 @@ export const HISTORY = Object.freeze({
   leaseAccess: 'write',
   /** The persistence access of SessionStore.readCold: a reader beside any writer (dsh-session-persistence `open`). */
   readAccess: 'read',
-  /** The persistence location kind whose folder SessionStore.remove may delete (dsh-session-persistence-jsonl). */
-  removableLocation: 'jsonl',
   /**
    * DSH vocabulary the history modules read (dsh-session, dsh-compaction-basic; checked on 0.2.2-rc.3).
    * Step, assistant, attempt and text-block names are direct-reply.js's DIRECT, which B1 exports; Q4's

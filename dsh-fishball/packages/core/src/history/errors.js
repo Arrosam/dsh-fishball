@@ -4,6 +4,8 @@
  * optional detail of the module that threw (durable.js DURABLE.read, journal.js JOURNAL). Never
  * message content.
  */
+import { HISTORY } from './constants.js'
+
 const ERROR_NAME = 'HistoryError'
 
 export class HistoryError extends Error {
@@ -14,3 +16,6 @@ export class HistoryError extends Error {
     if (reason !== undefined) this.reason = reason
   }
 }
+
+/** A failure's journal code: its history code, else history-step-failed (a host error; never a message). */
+export const codeOf = (error) => (Object.values(HISTORY.logCode).includes(error?.code) ? error.code : HISTORY.logCode.stepFailed)
