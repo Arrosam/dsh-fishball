@@ -127,7 +127,10 @@ export function createReturns({ store, sessions, scheduler, model, judgeStep, in
   async function judge(event, binding) {
     const start = judged(store.read(), binding)
     if (!start) return
-    const skip = (why) => logLine(start.task.id, ACTIVITY.skip, why)
+    // A skipped round also drops the last round's handoff: its note would read as this round's.
+    const skip = (why) => store.change((doc) => ({
+      doc: log([judged(doc, binding)].reduce((next, at) => (at?.step.handoff ? handedOff(next, at, undefined) : next), doc), [start.task.id], ACTIVITY.skip, why, now()),
+    })).catch(() => {})
     const report = turnReport(event)
     const deadline = AbortSignal.timeout(UPDATE_LIMIT.timeoutMs)
     const route = report.why ? undefined : await isCurrent(event, deadline) ? store.read().updater.model : undefined

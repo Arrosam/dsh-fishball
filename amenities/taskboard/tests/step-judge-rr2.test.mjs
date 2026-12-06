@@ -119,6 +119,18 @@ row(world, 'TBJ-RR2-03', 'P2-3 queue not held by turn check', 'the judge\'s curr
   assert.ok(t.status === STATUS.dropped && stepsOf(t).A.status !== STATUS.done && skipLines(t).includes(SKIP.stale), json([t.status, brief(t), t.activity]))
 })
 
+// ---------------------------------------------------------------- P3-4: a new round drops the old handoff
+row(world, 'TBJ-RR2-04', 'P3-4 no stale handoff', 'a handoff (unsure), then the next return of the step is skipped (truncated): the old handoff is gone from the step', async (tb) => {
+  await setModel(tb, MODEL)
+  const f = await judgedStep(tb, 'stale handoff', [[stepOf('A', { autoJudge: X.autoJudge('rr2 d') })], ['Z']])
+  await returnWith(tb, f.s, [reply(verdictOf(V.unsure, X.note('old round')))])
+  await handedOff(tb, f.id, 'A')
+  await returnWith(tb, f.s, [], { message: { text: FIXTURE.reportText('cut'), truncated: true } })
+  await tb.quiet()
+  const t = await tb.task(f.id)
+  assert.deepEqual([stepsOf(t).A.status, stepsOf(t).A.handoff, skipLines(t)], [STATUS.inProgress, undefined, [SKIP.truncated]], brief(t))
+})
+
 // ---------------------------------------------------------------- P3-5: a judge line only for what was applied
 row(world, 'TBJ-RR2-05', 'P3-5 line after apply', 'a done in flight while Fishball redoes and re-staffs the step, or while the owner turns the model off: no step-judge line, only the skip (stale, off)', async (tb) => {
   await setModel(tb, MODEL)
