@@ -37,6 +37,8 @@ const REQ = Object.freeze({
   legacyStates: Object.freeze(['backed-up']),
   /** No failure policy per state any more: settle alone decides (round 4). */
   withdrawnPolicy: 'onFailure',
+  /** The fenced span's one step (no backup step since the owner's decision after review 4). */
+  fencedAction: 'stageSuccessor',
   /** Failure policy by phase (decision table, §2.10 table): before published roll back; published flips back
    * unless the successor was written; the fence step (archive-verified → fenced) defers, never cancels. */
   /** recovery.js settle's state groups (lead's v3 contract): published is in none (its rows depend on the pointer). */
@@ -139,7 +141,6 @@ export function registerContractCases() {
   })
 
   // ============================================================== transitions: the state machine (ST, DT)
-  // The state set, the transition keys and the walk from pending are HT-V3-NB-API-EP-01 / -ST-02 (t11-keep.mjs).
   for (const state of STEPPING) {
     const next = REQ.success[REQ.success.indexOf(state) + 1]
     t('HT-CON-ST-02', state, state + ' → next ' + next + ' with a non-empty action name', async () => {
@@ -150,10 +151,13 @@ export function registerContractCases() {
       assert.equal(entry.next, next)
     })
   }
-  t('HT-CON-ST-04', 'domain', 'every entry\'s next is a HISTORY.state value', async () => {
+  t('HT-CON-ST-04', 'domain', 'HISTORY.state is exactly the 10 states (no backed-up), the table has one row per stepping state, every next is a state, and fenced runs stageSuccessor (no backUp step)', async () => {
     const h = await history()
     const states = Object.values(h.state)
+    assert.deepEqual([...states].sort(), [...ALL_STATES].sort())
+    assert.deepEqual(Object.keys(h.transitions).sort(), [...STEPPING].sort())
     for (const [state, entry] of Object.entries(h.transitions)) assert.ok(states.includes(entry.next), state + '.next ' + entry.next)
+    assert.equal(h.transitions.fenced.action, REQ.fencedAction)
   })
   t('HT-CON-ST-05', 'actions', 'the 7 action names are distinct', async () => {
     const actions = Object.values((await history()).transitions).map((entry) => entry.action)

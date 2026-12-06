@@ -1476,11 +1476,6 @@ function registerNbTamper(t) {
 
 // ---------------------------------------------------------------- NB-API: the contract without a backup
 const NB_API = Object.freeze({
-  /** The 10 states in success order, then the two non-success terminals. */
-  states: Object.freeze(['pending', 'planned', 'archived', 'archive-verified', 'fenced', 'successor-staged', 'published', 'done', 'rolled-back', 'paused']),
-  stepping: Object.freeze(['pending', 'planned', 'archived', 'archive-verified', 'fenced', 'successor-staged', 'published']),
-  fenced: Object.freeze({ action: 'stageSuccessor', next: 'successor-staged' }),
-  withdrawnAction: 'backUp',
   livePoints: Object.freeze(['journal:', 'stage:', 'seqmap', 'manifest', 'pointer', 'rebind']),
   recoveryFenced: Object.freeze(['fenced', 'successor-staged']),
   withdrawnDurable: Object.freeze(['copyWithDigest', 'ensureSpace', 'freeBytes']),
@@ -1494,20 +1489,7 @@ const NB_API = Object.freeze({
 function registerNbApi() {
   const t = (id, row, title, fn) => caseTest(id, row, title, {}, fn)
   const history = async () => (await moduleOf('constants')).HISTORY
-  t('HT-V3-NB-API-EP-01', 'states', 'HISTORY.state holds exactly the 10 states (no backed-up)', async () => {
-    const values = Object.values((await history()).state)
-    assert.deepEqual([...values].sort(), [...NB_API.states].sort())
-    assert.equal(values.includes(V3.noBackup.withdrawnState), false)
-  })
-  t('HT-V3-NB-API-ST-02', 'transitions', 'HISTORY.transitions: one row per stepping state (pending … published), fenced → stageSuccessor → successor-staged, no backUp action, and next from pending walks the 8 success states to done', async () => {
-    const { transitions } = await history()
-    assert.deepEqual(Object.keys(transitions).sort(), [...NB_API.stepping].sort())
-    assert.deepEqual({ action: transitions.fenced?.action, next: transitions.fenced?.next }, NB_API.fenced)
-    assert.equal(Object.values(transitions).some((row) => row.action === NB_API.withdrawnAction), false, 'a backUp action remains')
-    const visited = [NB_API.states[0]]
-    while (transitions[visited.at(-1)] && visited.length <= NB_API.states.length) visited.push(transitions[visited.at(-1)].next)
-    assert.deepEqual(visited, NB_API.states.slice(0, NB_API.stepping.length + 1))
-  })
+  // The state set, the table's rows and the fenced action: HT-CON-ST-02 / -ST-04 (contracts.mjs).
   t('HT-V3-NB-API-EP-03', 'fault points, space, recovery', 'HISTORY.rotation.fault names no backup point (journal:, stage:, seqmap, manifest, pointer, rebind remain); HISTORY.rotation has no spaceCopies; HISTORY.recovery.fenced is [fenced, successor-staged]', async () => {
     const h = await history()
     const points = Object.values(h.rotation.fault)
