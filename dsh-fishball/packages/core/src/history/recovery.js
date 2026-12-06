@@ -29,8 +29,7 @@ async function pointerSide(files, journal) {
 /** The codes of a guard's refusal: the generation pauses with every remaining copy kept (I2). */
 const REFUSALS = Object.freeze([CODE.pointerUnknown, CODE.corrupt, CODE.notOwned, CODE.lateWrite])
 
-/** The backup as a guardedRemove target (a file, not a session). */
-export const BACKUP = Symbol('backup')
+export const BACKUP = Symbol('backup') // the backup as a guardedRemove target (a file, not a session)
 
 /** The frozen content of each session a generation may delete (§2.10 Terms): `{sessionId, digest, head}`, head absent = the whole log. */
 export const frozenOf = (journal) => ({
@@ -56,6 +55,7 @@ const agrees = (manifest, journal) => manifest.generation === journal.generation
  * own lease (the process lock for the backup), the durable journal is `journal`, the manifest (required forward) agrees,
  * the pointer names the keeper (forward: this generation's successor; else the source) and not the target, and the target
  * and the keeper's copies hold their frozen content. An absent session is already removed. `held`: the caller's lease.
+ * Checked before the lease too, so a refusal is not hidden behind a lease the pointer's new owner holds.
  * @throws {HistoryError} one of REFUSALS; nothing is removed
  */
 export async function guardedRemove({ files, store, writer }, journal, target, { forward = false, held } = {}) {
@@ -72,7 +72,7 @@ export async function guardedRemove({ files, store, writer }, journal, target, {
     if (forward) for (const kept of [frozen.successor, ...frozen.archives]) await verify(store, kept)
     else if (journal.frozen !== undefined || journal.backup !== undefined) await verify(store, frozen.source, true)
   }
-  // Checked before the lease too, so a refusal is not hidden behind a lease the session's new owner holds.
+  if (target !== BACKUP && await store.stat(target.sessionId) === undefined) return
   await check()
   if (target !== BACKUP) return writer.durably(FAULT.remove + target.sessionId, () => store.remove(target.sessionId, check, held))
   await writer.durably(FAULT.backupRemoved, () => files.removeBackup(journal.generation))
