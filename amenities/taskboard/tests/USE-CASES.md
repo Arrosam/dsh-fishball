@@ -18,8 +18,8 @@ code, and the view keeps one case per control and flow.
 | wakes | wake (unit), wake-persist (scheduler seam), wake-eligibility, wake-delivery, wake-restart | WK-*, TBWP-*, TBW-*, TBW-RS-* | eligibility and entry texts; the 30 s gap boundaries (29 999 / 30 000 ms); Stop / Resume; delivery per completed stop; restart keyed by the last stored turn end |
 | watches and hooks | poll-watch, poll-watch-examples, acceptance-watching, acceptance-block-hooks | TBPICK-WATCH-ST, TBPICK-BLOCK-*, TBPICK-FEEDBACK-ST | poll definitions and polling; the shipped examples; structured-child watches; resolved blocks wake in place |
 | Projects | projects, project-delete | TBP-*, TBP-DEL-* | create, rename, move, names, removed keys; deletion preview, stale confirm, commit as Drop, owner route |
-| procedures | procedure-library, procedure-flow, procedure-history | TBPR-*, TBPF-* | library bounds and scopes; step flow, gates, step reviews; PROCEDURE_STARTED after any binding |
-| auto-update | auto-update | TBU-* | one request per return, whole-answer rejection, noteAppend bound, fencing, no wake |
+| procedures | procedure-library, procedure-flow, procedure-history | TBPR-*, TBPF-* | library bounds and scopes (autoJudge too); step flow, gates, step reviews; redo notes, run counts, the rewind fix; PROCEDURE_STARTED after any binding |
+| step judge | step-judge, view/procedure-judge-cases | TBJ-* | the Auto-update model judges a returning step with autoJudge (below); the note-append auto-update (TBU-*) is gone |
 | upgrade | fresh-install | TBV3-UP-* | first start keeps only Default and deletes old domains; an undeletable file keeps the board unavailable |
 | view | view (view/*-cases.mjs), acceptance-board-scroll, acceptance-review-actions | TBV-*, TBQ-*, TBQT-*, TBA-V-*, TBRI-*, TBPV-*, TBD-*, TBH-*, TBM-*, TBBAR-* | corner and settings; cards and quotes with the tip; owner controls by status; Projects, directory and Back; Home cockpit with capped zones; motion; the Project status bar; the scroll kept across closes; the waiting-row slot |
 
@@ -38,7 +38,7 @@ code, and the view keeps one case per control and flow.
 | R3-P2-never-attached | procedure-history | a once-staffed task keeps PROCEDURE_STARTED past the binding history size |
 | R3-P2-filter | view/home-cases | the Blocked filter offers each sibling step review's Approve |
 | R3-P2-preview | view/project-cases | a delete preview answered after a move opens no dialog |
-| R3-P2-updater | auto-update, view/cases | only the bound step {id, name} is sent; the privacy note names it |
+| (R3-P2-updater) | — | removed with the note-append request (J §0); the request is TBJ-UC-01, the privacy note TBJ-V-01 |
 | R3-P3 | view/owner-action-cases | the Reopen line is bounded in code points (499 / 500 astral intact, 501 refused) |
 
 ## UI wave (the owner's requirements of 2026-12-06, relayed by the lead)
@@ -129,3 +129,38 @@ host block (`unstaffed` is gone).
 | TBPS-R-09 | procedure-regressions | the heading counts tasks: two due steps of one task read "1 task needs you" (TBPS-DT-01, ST-02, ST-03 updated) |
 | TBPS-R-10 | view/review-wording-cases | Accept / 接受 for a final review (plain tasks too), Approve / 批准 with "Review stage n/N: <step>" for a step review: card, Home Needs you, waiting-row slot (AP.label updated) |
 | TBPS-R-11 | dsh-fishball/packages/core/ui/tests/step-review-waiting-row | core's collapsed waiting panel shows "Review stage n/N: <step>" from row.contributed.step |
+
+## Procedure auto-judge (the lead's requirements of 2026-12-07; J §n is their section)
+
+The owner's decision Q16 ("去掉，只做步骤判断"): a return no longer appends notes (TBU-UC-01, EP-02..04, DT-01, ST-01 and
+R3-P2-updater deleted with their constants and the `patch` helper). Oracle values in system/constants/judge.mjs `JUDGE`
+(test data `JUDGE_FIXTURE`) and view/constants.mjs `AUTO_JUDGE`; the scripted judge (system/ext.mjs `judge*`) records each
+call's tools, user blocks, output cap and reasoning effort, and answers fake-llm scripts with raw tail chunks, a finish
+override or a hold. Wake entries derive the step line's suffixes (run, auto-judge, redo note, step judge) from the step
+view (system/procedures.mjs `assertStepEntry`).
+
+| id | file | technique | case |
+|---|---|---|---|
+| TBPR-BVA-03 | procedure-library | BVA, EP | autoJudge omitted / '' / blank → '', padded → trimmed, 1000 emoji / CJK kept; 1001, number, null, object → invalid-input `stages[1].steps[1].autoJudge`, nothing written |
+| TBPR-UC-04 | procedure-library | UC | update, owner route, inline add (`tasks[0].procedure.…`), inline update, revise accept and refuse it; a task copy keeps it through a library edit |
+| TBPF-BVA-02 | procedure-flow | BVA, EP | redo note 1000 / padded / '' (drops) / again / omitted (drops), run +1 each; 1001, number, null, object → field note; a note on done / skip / block / revise → field note; nothing written |
+| TBPF-ST-15 | procedure-flow | ST | run absent or 1 at first; redo +1; a rewound later step reopens with run +1 and without its old note; attach and block keep the run |
+| TBPF-ST-16 | procedure-flow | ST | the rewind fix: redo clears approved on the target and on steps reset to pending; Send back keeps the run; a fresh step review and Approve are needed again |
+| TBJ-UC-01 | step-judge | UC | the request: fixed system text, one user text block {task, step, targets, report} with < / ｜ escaped, targets = the step and every earlier-stage step in stage order, one step_transition schema |
+| TBJ-DT-01 | step-judge | DT a, b | model off, no / blank autoJudge, a plain task, a blocked step, a step in review, a complete procedure: no request, no judge line |
+| TBJ-DT-02 | step-judge | DT c, d | stopped / truncated / empty / blank / not current: no request, one skip line with its word |
+| TBJ-EP-01 | step-judge | EP, BVA | accepted: the call alone, beside text, beside reasoning; note 1 and 1000 code points → handoff {unsure, note} and one step-judge line |
+| TBJ-EP-02, EP-03 | step-judge | EP | invalid-output: reply shapes (text only, two calls, wrong name, bad JSON, max-tokens, finish stop, unknown chunk) and arguments (extra key, verdict, redoStepId rules, note bounds and type) |
+| TBJ-EP-04 | step-judge | EP | model-failed, rate-limited (RATE_LIMIT / 429), input-budget with no stream; a 20 KB report fits whole |
+| TBJ-BVA-01 | step-judge | BVA | input bytes exactly 32768 → sent; 32769 → no stream, input-budget |
+| TBJ-ST-01 | step-judge | ST | done applied: stopped then released, the next stage todo and woken, the judged step not named; the last step completes the procedure and Fishball is woken to file the review |
+| TBJ-DT-03 | step-judge | DT | done on an owner-review step → handoff (removed by a later status change); redo applied to an earlier step (run 2, note, sessions closed, wake suffixes) or to itself; redo beside a step review → handoff |
+| TBJ-DT-04 | step-judge | DT | fences at apply: the step skipped meanwhile / binding detached → stale, current work refused → not-current, an unrelated add → applied |
+| TBJ-BVA-02 | step-judge | BVA, ST | a request that never answers holds the wake through a settled stop, is handed off {unsure, timeout} by the ≈30 s deadline, then wakes with " · step judge: unsure \"timeout\"" |
+| TBJ-ST-02 | step-judge | UC | a judged return still records lastReport and a held notice; no note change, no patch |
+| TBJ-V-01 | view/cases | EP en / zh | the one-sentence privacy note; the old disclosure gone |
+| TBJ-V-02..04 | view/procedure-judge-cases | EP, ST | the editor's Auto-judge disclosure (after Instruction, open with text, field, labels, code-point counter), Save's round trip and typed text, a refusal's aria-invalid |
+| TBJ-V-05 | view/procedure-judge-cases | ST en / zh | the task flow's judge button: shown only with autoJudge, toggles its text and aria-expanded |
+
+Not covered: model-unavailable (no harness way to make the owner's route unavailable without the settings route refusing
+it), old stored steps without autoJudge (no seeding of a v3_2 board with old steps), and a restart while a judge runs.

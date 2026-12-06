@@ -3,15 +3,15 @@
  * tools, a task's step views by name, staffing a step with a new session and the checks the rows reuse.
  */
 import assert from 'node:assert/strict'
-import { AUTHORED, FIXTURE, PARALLEL, PROCEDURE, SEND_BACK, TARGET, TOOL, WAKE_ENTRY } from './constants.mjs'
+import { AUTHORED, FIXTURE, JUDGE, PARALLEL, PROCEDURE, SEND_BACK, TARGET, TOOL, WAKE_ENTRY } from './constants.mjs'
 import { worker } from './cases.mjs'
 import { json } from './world.mjs'
 
 const { action } = PROCEDURE
 
 // ---------------------------------------------------------------- test data
-/** One step; the empty instruction is its lower bound (Q9). */
-export const stepOf = (name, { review = false, instruction = '' } = {}) => ({ name, instruction, review })
+/** One step; the empty instruction is its lower bound (Q9); autoJudge only when given (omitted is stored ''). */
+export const stepOf = (name, { review = false, instruction = '', autoJudge } = {}) => ({ name, instruction, review, ...(autoJudge === undefined ? {} : { autoJudge }) })
 /** A review step (§2.1: it ends in the owner-review loop). */
 export const reviewStep = (name) => stepOf(name, { review: true })
 /** Stages from a spec: one array per stage, each item a step name or a step. */
@@ -112,14 +112,15 @@ export function assertHeading(notice, n) {
 }
 /**
  * Step `name` of `task` (as read before the stop: the head's task status and the step's own status) has exactly one
- * entry: the head, its own idle sessions `sessionIds` (on target a), its step line and the instruction for its status;
- * no other step or session line (no sibling).
+ * entry: the head, its own idle sessions `sessionIds` (on target a, with the last report `task` shows), its step line (with the judge suffixes of its run,
+ * autoJudge, redo note and handoff as `task` shows them) and the instruction for its status; no other step or session
+ * line (no sibling).
  */
 export function assertStepEntry(notice, task, name, sessionIds = []) {
-  const { id: stepId, status } = stepsOf(task)[name]
+  const { id: stepId, status, run, autoJudge, note, handoff } = stepsOf(task)[name]
   const found = entriesOfStep(notice, stepId)
   assert.equal(found.length, 1, 'one entry for step ' + name + ': ' + notice.text)
-  const expected = PARALLEL.entry({ head: WAKE_ENTRY.head(task.id, task.title, task.status), stepId, name, status, sessions: sessionIds.map((s) => [s, TARGET.a.targetId]) })
+  const expected = PARALLEL.entry({ head: WAKE_ENTRY.head(task.id, task.title, task.status), stepId, name, status, sessions: sessionIds.map((s) => [s, TARGET.a.targetId, (task.sessions ?? []).find((x) => x.sessionId === s)?.lastReport?.text]), suffix: JUDGE.suffix({ run, autoJudge, note, handoff }) })
   const [lines] = found
   // The bullets' two-space indent is fixed; the instruction line is compared without its indent.
   const got = lines.slice(0, expected.length).map((l, i) => (i === expected.length - 1 ? l.trim() : l))

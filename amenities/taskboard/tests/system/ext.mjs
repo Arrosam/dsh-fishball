@@ -1,7 +1,10 @@
 /**
  * World ops of the system rows, run inside the DSH child on public state and the fake core's records. The scripted
- * updater: an auto-update request (C §7: "one tool-less request", not DSH's compaction or title call) is recorded and
- * answered with the next scripted answer (default an empty patch): text, or `{script, hold}` held until updaterRelease.
+ * judge: a step-judge request (C §7: a session-less call offering the one step_transition tool, not DSH's compaction or
+ * title call) is recorded with its tool schemas, output cap and reasoning effort, and answered with the next scripted
+ * answer (default plain text, an invalid output): text, or `{script, tail, finish, hold}` — fake-llm steps, raw chunks put
+ * before the usage chunk (their `index` the next block's), a finish kind replacing the script's, held until judgeRelease
+ * or the call's abort.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -9,19 +12,29 @@ import { FakeAdapter, chunksFor } from 'fishball-test-helpers/fake-llm'
 import { FAKE_CORE } from './constants.mjs'
 
 const EXT = Object.freeze({
-  dshPurposes: Object.freeze(['compaction', 'session-title']), emptyPatch: '{"patch":[]}', userRole: 'user',
-  callPrefix: 'fbtest-tb-call-', rawChars: 20000, userKind: 'user', turnEnd: 'turn/end', userMessage: 'user/message',
+  dshPurposes: Object.freeze(['compaction', 'session-title']), defaultAnswer: 'fbtest no verdict', userRole: 'user', judgeTool: 'step_transition',
+  usage: 'usage', finish: 'finish', callPrefix: 'fbtest-tb-call-', rawChars: 70000, userKind: 'user', turnEnd: 'turn/end', userMessage: 'user/message',
 })
 const STORAGE = Object.freeze({ dir: 'storages', ext: '.json' })
 const textOf = (content) => (Array.isArray(content) ? content.map((b) => b?.text ?? '').join('') : String(content ?? ''))
 const core = () => globalThis[FAKE_CORE.stateKey]
+/** A scripted judge answer's chunks: its tail before the usage chunk, its finish (a kind or a whole reason) replacing the script's. */
+function scripted(answer) {
+  if (typeof answer === 'string') return chunksFor([{ text: answer }])
+  const chunks = chunksFor(answer.script ?? [])
+  const blocks = (answer.script ?? []).filter((s) => s.fail === undefined).length
+  const at = chunks.findIndex((c) => c.type === EXT.usage)
+  chunks.splice(at, 0, ...(answer.tail ?? []).map((c) => (Object.hasOwn(c, 'index') ? { ...c, index: blocks } : c)))
+  const reason = typeof answer.finish === 'string' ? { kind: answer.finish } : answer.finish
+  return reason ? chunks.map((c) => (c.type === EXT.finish ? { ...c, reason } : c)) : chunks
+}
 
 export const ops = ({ ctx, model, world }) => {
-  model.updater ??= { answers: [], calls: [], releases: [] }
+  model.judge ??= { answers: [], calls: [], releases: [] }
   let watchOutput
   const watchCalls = []
-  if (!model.updaterWrapped) {
-    model.updaterWrapped = true
+  if (!model.judgeWrapped) {
+    model.judgeWrapped = true
     const stream = FakeAdapter.prototype.stream
     FakeAdapter.prototype.stream = async function* (options) {
       const outputTool = (options.tools ?? []).find(({ name }) => name === 'structured_output')
@@ -33,12 +46,22 @@ export const ops = ({ ctx, model, world }) => {
       }
       const dsh = EXT.dshPurposes.includes(options.purpose)
       const noSession = options.sessionId === undefined || options.sessionId === null
-      if (dsh || !(noSession || (options.tools ?? []).length === 0)) { yield* stream.call(this, options); return }
+      const judged = (options.tools ?? []).some(({ name }) => name === EXT.judgeTool)
+      if (dsh || !(noSession || judged)) { yield* stream.call(this, options); return }
       const users = (options.messages ?? []).filter((m) => m.role === EXT.userRole)
-      model.updater.calls.push({ at: Date.now(), sessionId: options.sessionId ?? null, purpose: options.purpose ?? null, tools: (options.tools ?? []).length, model: options.model ?? null, user: textOf(users.at(-1)?.content).slice(0, EXT.rawChars), system: String(options.system ?? '').slice(0, EXT.rawChars), roles: (options.messages ?? []).map((m) => m.role) })
-      const answer = model.updater.answers.shift() ?? EXT.emptyPatch
-      if (typeof answer === 'object' && answer.hold) await new Promise((resolve) => model.updater.releases.push(resolve))
-      for (const chunk of chunksFor(typeof answer === 'string' ? [{ text: answer }] : answer.script)) yield chunk
+      const content = users.at(-1)?.content
+      model.judge.calls.push({
+        at: Date.now(), sessionId: options.sessionId ?? null, purpose: options.purpose ?? null, model: options.model ?? null,
+        tools: (options.tools ?? []).map(({ name, description, parameters }) => ({ name, description: description ?? null, parameters: parameters ?? null })),
+        maxTokens: options.maxTokens ?? null, reasoningEffort: options.reasoningEffort ?? null,
+        user: textOf(content).slice(0, EXT.rawChars), userBlocks: Array.isArray(content) ? content.map((b) => b?.type ?? null) : null,
+        system: String(options.system ?? '').slice(0, EXT.rawChars), roles: (options.messages ?? []).map((m) => m.role),
+      })
+      const answer = model.judge.answers.shift() ?? EXT.defaultAnswer
+      if (typeof answer === 'object' && answer.hold) {
+        await new Promise((resolve) => { model.judge.releases.push(resolve); options.signal?.addEventListener?.('abort', resolve, { once: true }) })
+      }
+      for (const chunk of scripted(answer)) yield chunk
     }
   }
   let callSeq = 0
@@ -115,13 +138,13 @@ export const ops = ({ ctx, model, world }) => {
       s.dispatched.push({ eventId, to: winner.pluginId, accepted })
       return { to: winner.pluginId, accepted }
     },
-    // ---- the scripted updater
-    updaterAnswers({ answers }) { model.updater.answers.push(...answers); return true },
-    updaterCalls: ({ from = 0 } = {}) => model.updater.calls.slice(from),
-    updaterCallCount: () => model.updater.calls.length,
-    updaterHeld: () => model.updater.releases.length,
-    updaterRelease() { for (const release of model.updater.releases.splice(0)) release(); return true },
-    updaterReset() { model.updater.answers.length = 0; return true },
+    // ---- the scripted judge
+    judgeAnswers({ answers }) { model.judge.answers.push(...answers); return true },
+    judgeCalls: ({ from = 0 } = {}) => model.judge.calls.slice(from),
+    judgeCallCount: () => model.judge.calls.length,
+    judgeHeld: () => model.judge.releases.length,
+    judgeRelease() { for (const release of model.judge.releases.splice(0)) release(); return true },
+    judgeReset() { model.judge.answers.length = 0; return true },
     // ---- tools in an agent's own scope
     async tool({ sessionId, name, args }) {
       const agent = await world.agentOf(sessionId)

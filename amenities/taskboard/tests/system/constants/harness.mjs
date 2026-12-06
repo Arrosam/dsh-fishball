@@ -37,14 +37,13 @@ export const MODEL = Object.freeze({ provider: 'fishball-test', model: 'test-mod
 export const DSH = Object.freeze({ userKind: 'user', textBlock: 'text', turnEnd: 'turn/end', userMessage: 'user/message', storagesDir: 'storages', json: '.json' })
 /** Test data. */
 let counter = 0
-/** A per-process unique suffix of test data (owner.mjs and updater.mjs build their own data with it). */
+/** A per-process unique suffix of test data (owner.mjs and judge.mjs build their own data with it). */
 export const unique = () => Date.now().toString(36) + '-' + (++counter)
 export const FIXTURE = Object.freeze({
   title: (label) => 'fbtest ' + label + ' ' + unique(),
   remoteSession: () => 'session-fbtest-remote-' + unique(),
   remoteTitle: 'fbtest worker',
   reportText: (label) => 'fbtest report ' + label + ' ' + unique(),
-  noteAppend: 'fbtest updater note',
   emptyText: '', prose: 'fbtest not json',
   eventId: () => 'evt-fbtest-' + unique(),
   turnId: () => 'turn-fbtest-' + unique(),

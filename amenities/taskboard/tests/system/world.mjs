@@ -53,9 +53,9 @@ export class Taskboard {
     await this.call('coreCards', { cards: [] })
     await this.call('coreCurrentWork', { value: true })
   }
-  /** No notice-started turns, notices accepted, session ops ok, nothing held, no updater answer left for the next case. */
+  /** No notice-started turns, notices accepted, session ops ok, nothing held, no judge answer left for the next case. */
   async release() {
-    for (const [op, args] of [['coreBudget', { turns: 0 }], ['coreRefuse', { value: false }], ['coreSessionOpsReset'], ['coreListHold', { value: false }], ['coreListFail', { value: false }], ['updaterRelease'], ['updaterReset']]) await this.call(op, args)
+    for (const [op, args] of [['coreBudget', { turns: 0 }], ['coreRefuse', { value: false }], ['coreSessionOpsReset'], ['coreListHold', { value: false }], ['coreListFail', { value: false }], ['judgeRelease'], ['judgeReset']]) await this.call(op, args)
   }
   sessions(t, sessions) { return this.call('coreSessions', { targetId: t.targetId, sessions }) }
 
@@ -149,12 +149,12 @@ export class Taskboard {
   async wakes(from = 0) { return (await this.notices(from)).filter(isWake) }
   async wakesOf(taskId, from = 0) { return (await this.noticesOf(taskId, from)).filter(isWake) }
   async heldOf(taskId, from = 0) { return (await this.noticesOf(taskId, from)).filter((n) => !isWake(n)) }
-  /** Waits until the manager is idle and nothing (notices, updater calls) changes for WAIT.quietMs. */
+  /** Waits until the manager is idle and nothing (notices, judge calls) changes for WAIT.quietMs. */
   async quiet() {
     let last = null
     let since = Date.now()
     const done = await until(async () => {
-      const [status, count, calls] = await Promise.all([this.call('status', { sessionId: this.manager }), this.noticeMark(), this.call('updaterCallCount')])
+      const [status, count, calls] = await Promise.all([this.call('status', { sessionId: this.manager }), this.noticeMark(), this.call('judgeCallCount')])
       const now = json([status, count, calls])
       if (now !== last) { last = now; since = Date.now(); return false }
       return status.status === 'idle' && status.turn === 0 && Date.now() - since >= WAIT.quietMs

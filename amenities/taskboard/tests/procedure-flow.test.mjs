@@ -3,13 +3,13 @@
 // step's todo, the step review loop (kind step), completion and the final review, skip / redo / revise, Drop / Reopen.
 // The derived task status, step blocks, todo-step wakes and parallel stages: procedure-steps and procedure-parallel.
 import assert from 'node:assert/strict'
-import { AUTHORED, CLOSE_END, FIXTURE, OWNER, PROCEDURE, ROUTE, SEND_BACK, SESSION_STATE, STATUS, TARGET, TOOL } from './system/constants.mjs'
+import { AUTHORED, CLOSE_END, FIXTURE, JUDGE, JUDGE_FIXTURE, OWNER, PROCEDURE, ROUTE, SEND_BACK, SESSION_STATE, STATUS, TARGET, TOOL } from './system/constants.mjs'
 import { inputs, refusedWith, row, sessionOf, setWorker, statusChange, worker } from './system/cases.mjs'
 import { approve, assertStopThenRelease, bodyOf as ownerBodyOf, drop, reopen, reopenBodyOf, sessionOps } from './system/owner.mjs'
 import { connected, failed, json, sharedWorld } from './system/world.mjs'
 import {
   STEP_REVIEW, assertStatuses, bodyOf, createProcedure, finish, taskWith, inReview, listed,
-  procedureTask, reviewStep, stagesOf, staff, stepAct, stepIdOf, stepOk, stepsOf, waitingRow,
+  procedureTask, reviewStep, stagesOf, staff, stepAct, stepIdOf, stepOf, stepOk, stepsOf, waitingRow,
 } from './system/procedures.mjs'
 
 const world = sharedWorld('tb-procedure-flow')
@@ -114,6 +114,93 @@ row(world, 'TBPF-ST-05', 'skip and redo', 'taskboard_step refusals write and sto
   assertStatuses(out.task, { A: status.skipped, B: status.todo, C: status.pending })
   assert.deepEqual([out.task.procedure.stage, stepIdOf(out.task, 'B'), out.task.status], [1, stepIdOf(t, 'B'), STATUS.todo])
   await stoppedThenReleased(tb, redoFrom, c.s)
+})
+// The procedure auto-judge (2026-12-07, J §2): redo's optional note (trimmed, 0–1000 code points; refused on every other
+// action), the information-only run count (absent reads 1), a stage's opening dropping old notes, and the rewind fix: a
+// redo clears the owner's decision on its target and on every step it resets to pending.
+const runAtMostOne = (s) => s.run === undefined || s.run === 1
+row(world, 'TBPF-BVA-02', 'redo note', 'J §2: redo of A with note ' + ['1000 code points', 'padded', 'empty (drops the earlier note)', 'a note again', 'omitted (drops it)'].join(' / ') + ': A todo, run +1 each time, the note stored trimmed or absent; 1001 code points, a number, null and an object are invalid-input field "note"; a note on done, skip, block and revise is invalid-input field "note"; no refusal writes anything', async (tb) => {
+  const id = await taskWith(tb, 'redo note', [['A'], ['B']])
+  await finish(tb, id, 'A')
+  const max = JUDGE_FIXTURE.codePointsOf(JUDGE.redoNoteMax)
+  const written = async (act) => {
+    const revision = (await tb.read()).revision
+    refusedWith(await act(), code.invalidInput, JUDGE.field.note)
+    assert.equal((await tb.read()).revision, revision, 'nothing written')
+  }
+  await inputs([['1001 code points', max + OWNER.emoji], ['a number', 42], ['null', null], ['an object', {}]], (label, note) => written(() => stepAct(tb, id, 'A', step.redo, { note })))
+  let run = stepsOf(await tb.task(id)).A.run ?? 1
+  await inputs([
+    ['1000 code points', { note: max }, max], ['padded', { note: '  fbtest note  ' }, 'fbtest note'],
+    ['empty drops the earlier note', { note: '' }, undefined], ['a note again', { note: 'n' }, 'n'], ['omitted drops it', {}, undefined],
+  ], async (label, extra, stored) => {
+    const out = await stepOk(tb, id, 'A', step.redo, extra)
+    run += 1
+    const a = stepsOf(out.task).A
+    assert.deepEqual([a.status, a.run, a.note], [status.todo, run, stored], json(a))
+    await finish(tb, id, 'A')
+  })
+  await staff(tb, id, 'B')
+  const note = { note: 'fbtest note' }
+  await inputs([
+    ['done', () => stepAct(tb, id, 'B', step.done, note)], ['skip', () => stepAct(tb, id, 'B', step.skip, note)],
+    ['block', () => stepAct(tb, id, 'B', step.block, { block: AUTHORED.block, ...note })],
+    ['revise', () => tb.tool(TOOL.step, { taskId: id, action: step.revise, stages: stagesOf([['X']]), ...note })],
+  ], (label, act) => written(act))
+})
+row(world, 'TBPF-ST-15', 'run and notes', 'J §2 (ST): A (autoJudge) and B read run absent or 1, A\'s autoJudge as stored, B\'s ""; redo of in_progress B with a note: B todo, run 2, the note, its session stopped then released; redo of A with a note: A todo, run 2, its note, B pending (run 2); attach keeps A\'s run; A done reopens B: todo, run 3, its old note gone; attach and block keep B\'s run', async (tb) => {
+  const aj = JUDGE_FIXTURE.autoJudge('run')
+  const id = await taskWith(tb, 'run', [[stepOf('A', { autoJudge: aj })], ['B']])
+  const t0 = await tb.task(id)
+  assert.deepEqual([runAtMostOne(stepsOf(t0).A), runAtMostOne(stepsOf(t0).B), stepsOf(t0).A.autoJudge, stepsOf(t0).B.autoJudge], [true, true, aj, ''], json(t0.procedure))
+  await finish(tb, id, 'A')
+  assert.ok(runAtMostOne(stepsOf(await tb.task(id)).B), 'B\'s first opening')
+  const { s } = await staff(tb, id, 'B')
+  const from = await tb.call('coreBridgeCount')
+  const [nb, na] = [JUDGE_FIXTURE.note('B'), JUDGE_FIXTURE.note('A')]
+  const b = stepsOf((await stepOk(tb, id, 'B', step.redo, { note: nb })).task).B
+  assert.deepEqual([b.status, b.run, b.note], [status.todo, 2, nb])
+  await stoppedThenReleased(tb, from, s)
+  const rewound = (await stepOk(tb, id, 'A', step.redo, { note: na })).task
+  assertStatuses(rewound, { A: status.todo, B: status.pending })
+  assert.deepEqual([stepsOf(rewound).A.run, stepsOf(rewound).A.note, stepsOf(rewound).B.run], [2, na, 2])
+  await staff(tb, id, 'A')
+  assert.equal(stepsOf(await tb.task(id)).A.run, 2, 'attach keeps the run')
+  const opened = (await stepOk(tb, id, 'A', step.done)).task
+  assert.deepEqual([stepsOf(opened).B.status, stepsOf(opened).B.run, stepsOf(opened).B.note], [status.todo, 3, undefined], json(stepsOf(opened).B))
+  await staff(tb, id, 'B')
+  await stepOk(tb, id, 'B', step.block, { block: AUTHORED.block })
+  assert.equal(stepsOf(await tb.task(id)).B.run, 3, 'attach and block keep the run')
+})
+row(world, 'TBPF-ST-16', 'rewind clears decisions', 'J §2 rewind fix: R and B approved (decision approved), Z todo; redo of R clears the decision on R and on B (reset to pending); R then needs a fresh step review and Approve: attach keeps run 2, Send back keeps run 2, its session running again and the review filed again (a new record) leave the stage until Approve, which records approved and opens B', async (tb) => {
+  const id = await taskWith(tb, 'rewind', [[reviewStep('R')], [reviewStep('B')], ['Z']])
+  for (const n of ['R', 'B']) {
+    const { recordId } = await inReview(tb, id, n)
+    assert.equal((await approve(tb, { taskId: id, expectedVersion: (await tb.task(id)).version, reviewId: recordId })).status, ROUTE.status.ok, 'Approve of ' + n)
+  }
+  const approved = await tb.task(id)
+  assert.deepEqual([stepsOf(approved).R.decision, stepsOf(approved).B.decision, stepsOf(approved).Z.status], [PROCEDURE.decision.approved, PROCEDURE.decision.approved, status.todo])
+  const out = await stepOk(tb, id, 'R', step.redo)
+  assertStatuses(out.task, { R: status.todo, B: status.pending, Z: status.pending })
+  assert.deepEqual([stepsOf(out.task).R.decision, stepsOf(out.task).B.decision, stepsOf(out.task).R.run], [undefined, undefined, 2], 'decisions cleared: ' + json(out.task.procedure))
+  const first = await inReview(tb, id, 'R')
+  assert.equal(stepsOf(first.task).R.run, 2, 'attach keeps the run')
+  assert.equal((await tb.post(SEND_BACK.route, { taskId: id, reviewId: first.recordId, feedback: SEND_BACK.feedback('rewind') })).status, ROUTE.status.ok)
+  const sent = await tb.task(id)
+  assert.deepEqual([stepsOf(sent).R.status, stepsOf(sent).R.run], [status.todo, 2], 'Send back keeps the run')
+  await setWorker(tb, first.s, { running: true })
+  await tb.taskWhen(id, (x) => stepsOf(x).R.status === status.inProgress, 'R runs again')
+  await setWorker(tb, first.s, { running: false })
+  await tb.taskWhen(id, (x) => sessionOf(x, first.s)?.state === SESSION_STATE.idle, 'R idle')
+  await stepOk(tb, id, 'R', step.done, STEP_REVIEW)
+  const again = await tb.task(id)
+  const record = stepsOf(again).R.review_record
+  assertStatuses(again, { R: status.awaitingReview, B: status.pending })
+  assert.ok(record?.id && record.id !== first.recordId, 'a fresh step review: ' + json(record))
+  assert.equal((await approve(tb, { taskId: id, expectedVersion: again.version, reviewId: record.id })).status, ROUTE.status.ok)
+  const done = await tb.task(id)
+  assertStatuses(done, { R: status.done, B: status.todo })
+  assert.deepEqual([stepsOf(done).R.decision, stepsOf(done).B.decision], [PROCEDURE.decision.approved, undefined])
 })
 row(world, 'TBPF-ST-07', 'revise', 'revise replaces only the stages after the current one (the current step keeps its id, status and session; new steps are pending ps_ steps); an invalid revise is invalid-input and changes nothing; the library procedure is untouched', async (tb) => {
   const lib = await createProcedure(tb, bodyOf('revise lib', [['A'], ['B'], ['C']]))

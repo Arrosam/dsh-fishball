@@ -2,7 +2,7 @@
 // the bounds, names per scope, the ceiling, availability by Project ancestry, how a task starts, copy on use, setting a
 // task's procedure before work starts (once staffed: procedure-history) and Project deletion.
 import assert from 'node:assert/strict'
-import { FIXTURE, OWNER, PROCEDURE, PROJECT, ROUTE, STATUS, TOOL } from './system/constants.mjs'
+import { FIXTURE, JUDGE, JUDGE_FIXTURE, OWNER, PROCEDURE, PROJECT, ROUTE, STATUS, TOOL } from './system/constants.mjs'
 import { inputs, refusedWith, row } from './system/cases.mjs'
 import { refusedRoute } from './system/owner.mjs'
 import { json, sharedWorld } from './system/world.mjs'
@@ -67,12 +67,14 @@ const BOUNDS = Object.freeze([
   ['an empty step name', (b) => ({ ...b, stages: stepWith({ name: '' }) }), field.stages],
   ['review not a boolean', (b) => ({ ...b, stages: stepWith({ review: 'yes' }) }), field.stages],
 ])
-row(world, 'TBPR-BVA-01', 'bounds', 'create: ' + BOUNDS.map(([l, , f]) => l + (f ? ' refused' : ' accepted')).join(', ') + '; a refusal is invalid-input naming its field (or a member of it) and writes nothing; an accepted one is stored as given', async (tb) => {
+row(world, 'TBPR-BVA-01', 'bounds', 'create: ' + BOUNDS.map(([l, , f]) => l + (f ? ' refused' : ' accepted')).join(', ') + '; a refusal is invalid-input naming its field (or a member of it) and writes nothing; an accepted one is stored as given (updated, J §1: each step with autoJudge "")', async (tb) => {
   await inputs(BOUNDS, async (label, make, named) => {
     const body = make(bodyOf('bound ' + label, ONE))
     if (!named) {
       const p = await createProcedure(tb, body)
-      try { assert.deepEqual([p.name, p.stages], [body.name, body.stages]) } finally { await remove(tb, p.id) }
+      // (updated, J §1) a stored step always carries autoJudge, '' when omitted.
+      const stored = body.stages.map((s) => ({ ...s, steps: s.steps.map((x) => ({ autoJudge: '', ...x })) }))
+      try { assert.deepEqual([p.name, p.stages], [body.name, stored]) } finally { await remove(tb, p.id) }
       return
     }
     const [revision, count] = [(await tb.read()).revision, (await listed(tb)).length]
@@ -82,6 +84,78 @@ row(world, 'TBPR-BVA-01', 'bounds', 'create: ' + BOUNDS.map(([l, , f]) => l + (f
     assert.deepEqual([(await tb.read()).revision, (await listed(tb)).length], [revision, count], 'nothing written')
   })
 })
+// The procedure auto-judge (2026-12-07, J §1): every step takes an optional autoJudge, a trimmed string of 0–1000 code
+// points (omitted: ''); the refusal names stages[i].steps[j].autoJudge. Index 1 / 1 shows the indices are the step's.
+const AJ = Object.freeze({ i: 1, j: 1 })
+const withAutoJudge = (value) => [['A', 'B'], ['C', value === undefined ? stepOf('D') : { ...stepOf('D'), autoJudge: value }]]
+const storedD = (stages) => stages?.[AJ.i]?.steps?.[AJ.j]?.autoJudge
+const allStrings = (stages) => stages.every((s) => s.steps.every((x) => typeof x.autoJudge === 'string'))
+/** [label, value (undefined: omitted), stored]. */
+const AUTO_JUDGE_OK = Object.freeze([
+  ['omitted', undefined, ''], ['empty', '', ''], ['whitespace only', JUDGE_FIXTURE.blank, ''],
+  ['padded', '  fbtest judge  ', 'fbtest judge'],
+  ['1000 emoji', OWNER.emoji.repeat(JUDGE.autoJudgeMax), OWNER.emoji.repeat(JUDGE.autoJudgeMax)],
+  ['1000 CJK', '判'.repeat(JUDGE.autoJudgeMax), '判'.repeat(JUDGE.autoJudgeMax)],
+])
+const AUTO_JUDGE_BAD = Object.freeze([
+  ['1001 code points', OWNER.emoji.repeat(JUDGE.autoJudgeMax + 1)], ['a number', 42], ['null', null], ['an object', {}],
+])
+row(world, 'TBPR-BVA-03', 'autoJudge bounds', 'J §1 create: autoJudge ' + AUTO_JUDGE_OK.map(([l]) => l).join(' / ') + ' is stored trimmed (every stored step carries a string); ' + AUTO_JUDGE_BAD.map(([l]) => l).join(' / ') + ' is invalid-input field "' + JUDGE.field.autoJudge(AJ.i, AJ.j) + '" and writes nothing', async (tb) => {
+  await inputs(AUTO_JUDGE_OK, async (label, value, stored) => {
+    const p = await createProcedure(tb, bodyOf('aj ' + label, withAutoJudge(value)))
+    try { assert.deepEqual([storedD(p.stages), allStrings(p.stages)], [stored, true], json(p.stages)) } finally { await remove(tb, p.id) }
+  })
+  await inputs(AUTO_JUDGE_BAD, async (label, value) => {
+    const [revision, count] = [(await tb.read()).revision, (await listed(tb)).length]
+    refusedWith(await create(tb, bodyOf('aj bad ' + label, withAutoJudge(value))), code.invalidInput, JUDGE.field.autoJudge(AJ.i, AJ.j))
+    assert.deepEqual([(await tb.read()).revision, (await listed(tb)).length], [revision, count], 'nothing written')
+  })
+})
+row(world, 'TBPR-UC-04', 'autoJudge on every path', 'J §1: autoJudge is accepted and stored by update, the owner route, an inline procedure on taskboard_add and taskboard_update and revise; 1001 code points is refused on each (update / revise / route field "' + JUDGE.field.autoJudge(0, 0) + '", add "' + JUDGE.field.inline + JUDGE.field.autoJudge(0, 0) + '", update ending in it) and writes nothing; a task copy keeps its autoJudge through a library edit', async (tb) => {
+  const [ok, bad] = [JUDGE_FIXTURE.autoJudge('path'), OWNER.emoji.repeat(JUDGE.autoJudgeMax + 1)]
+  const one = (value) => stagesOf([[{ ...stepOf('A'), autoJudge: value }]])
+  const field = JUDGE.field.autoJudge(0, 0)
+  const refusedAt = (out, expected, exact = true) => {
+    refusedWith(out, code.invalidInput)
+    assert.ok(exact ? out.field === expected : String(out.field).endsWith(expected), 'field ' + expected + ': ' + json(out))
+  }
+  // the library: update and the owner route
+  const p = await createProcedure(tb, { name: FIXTURE.name('aj path'), stages: one(ok) })
+  const id = await procedureTask(tb, 'aj copy', p.id)
+  let revision = (await tb.read()).revision
+  refusedAt(await update(tb, p, 1, { stages: one(bad) }), field)
+  assert.equal((await tb.read()).revision, revision, 'a refused update writes nothing')
+  const v2 = (await update(tb, p, 1, { stages: one(ok + ' v2') })).procedure
+  assert.deepEqual([v2?.stages[0].steps[0].autoJudge, stepsOf(await tb.task(id)).A.autoJudge], [ok + ' v2', ok], 'the copy keeps its autoJudge')
+  const routed = await procedureRoute(tb, { action: action.create, name: FIXTURE.name('aj route'), stages: one(ok) })
+  assert.deepEqual([routed.status, routed.json?.procedure?.stages?.[0]?.steps?.[0]?.autoJudge], [ROUTE.status.ok, ok], routed.text)
+  revision = (await tb.read()).revision
+  refusedRoute(await procedureRoute(tb, { action: action.create, name: FIXTURE.name('aj route bad'), stages: one(bad) }), ROUTE.status.badRequest, code.invalidInput, field)
+  assert.equal((await tb.read()).revision, revision)
+  // inline procedures
+  const inline = (value) => ({ name: FIXTURE.name('aj inline'), stages: one(value) })
+  const added = await procedureTask(tb, 'aj inline', inline(ok))
+  assert.equal(stepsOf(await tb.task(added)).A.autoJudge, ok)
+  const count = (await tb.read()).tasks.length
+  refusedAt(await tb.tool(TOOL.add, { tasks: [{ title: FIXTURE.title('aj inline bad'), procedure: inline(bad) }] }), JUDGE.field.inline + field)
+  assert.equal((await tb.read()).tasks.length, count, 'no task created')
+  const fresh = await tb.addOne(FIXTURE.title('aj update'))
+  await tb.ok(TOOL.update, { id: fresh, procedure: inline(ok) })
+  assert.equal(stepsOf(await tb.task(fresh)).A.autoJudge, ok)
+  const freshBefore = await tb.task(fresh)
+  refusedAt(await tb.tool(TOOL.update, { id: fresh, procedure: inline(bad) }), field, false)
+  assert.equal((await tb.task(fresh)).version, freshBefore.version, 'a refused update writes nothing')
+  // revise (the stages after the current one)
+  const working = await procedureTask(tb, 'aj revise', bodyOf('aj revise', [['A']]))
+  await staff(tb, working, 'A')
+  const reviseTo = (value) => tb.tool(TOOL.step, { taskId: working, action: PROCEDURE.step.revise, stages: stagesOf([[{ ...stepOf('X'), autoJudge: value }]]) })
+  const workingBefore = await tb.task(working)
+  refusedAt(await reviseTo(bad), field)
+  assert.deepEqual(withoutWakes((await tb.task(working)).procedure), withoutWakes(workingBefore.procedure), 'a refused revise changes nothing')
+  assert.equal((await reviseTo(ok))?.ok, true)
+  assert.equal(stepsOf(await tb.task(working)).X.autoJudge, ok)
+})
+
 row(world, 'TBPR-BVA-02', 'ceiling', 'with 99 procedures the 100th create is accepted, the 101st is limit-reached and writes nothing; a temporary procedure on a task is no library record and still accepted; after one delete a create is accepted again', async (tb) => {
   const made = []
   try {

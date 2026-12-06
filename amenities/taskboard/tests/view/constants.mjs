@@ -208,7 +208,19 @@ export const R3 = Object.freeze({
   nextManager: 'session-fbtest-r3-next-manager',
   unavailable: Object.freeze({ status: 503, json: Object.freeze({ ok: false, code: 'board-unavailable' }) }),
   instructionMax: 500, astral: '🐟', lineBreaks: /[\r\n]/g, textInput: 'text',
-  stepDisclosure: Object.freeze({ en: 'and the procedure step (id and name) each task is bound to', zh: '以及每个任务绑定的流程步骤（编号和名称）' }),
+})
+// The procedure auto-judge (the lead's requirements of 2026-12-07, J §7): the settings' one-sentence privacy note (the R3
+// step disclosure it replaced is `oldDisclosure`), the editor's Auto-judge disclosure with its field and code-point counter,
+// and the task flow's judge button and text.
+export const AUTO_JUDGE = Object.freeze({
+  privacy: Object.freeze({ en: 'Used to update procedure steps that have auto-judge instructions.', zh: '用于更新带自动判断说明的流程步骤。' }),
+  oldDisclosure: Object.freeze({ en: 'and the procedure step (id and name) each task is bound to', zh: '以及每个任务绑定的流程步骤（编号和名称）' }),
+  label: Object.freeze({ en: 'Auto-judge instructions', zh: '自动判断说明' }),
+  field: (i, j) => 'stages[' + i + '].steps[' + j + '].autoJudge',
+  counter: (n) => n + ' / 1000',
+  hook: Object.freeze({ field: 'data-fishball-field', counter: 'data-fishball-char-count', judge: 'data-fishball-judge', judgeText: 'data-fishball-judge-text', invalid: 'aria-invalid', expanded: 'aria-expanded', placeholder: 'placeholder' }),
+  tag: Object.freeze({ details: 'details', summary: 'summary', textarea: 'textarea', span: 'span', p: 'p' }),
+  save: 'Save', route: '/api/fishball-taskboard/procedure',
 })
 // BAR (the owner, 2026-12-06; supersedes HOME Q1 for Project pages): one group "Open tasks by status" in the Project summary,
 // a segment per non-zero open status in pulse order, named like its count legend: a disclosure button when the Project has

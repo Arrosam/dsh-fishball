@@ -23,5 +23,5 @@ caseTest('TBS-EP-07', 'inert', 'without core no session has a board tool, ' + RO
     const r = method === 'GET' ? await tb.get(route) : await tb.post(route, body)
     assert.deepEqual([r.status, r.json?.code], [ROUTE.status.unavailable, CODE.unavailable], r.text)
   })
-  assert.equal(await tb.call('updaterCallCount'), 0)
+  assert.equal(await tb.call('judgeCallCount'), 0)
 })

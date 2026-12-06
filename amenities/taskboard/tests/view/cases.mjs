@@ -6,9 +6,9 @@ import assert from 'node:assert/strict'
 import { after } from 'node:test'
 import { stopBrowser } from 'fishball-test-helpers/browser'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { contains, textOf } from 'fishball-test-helpers/react-shim'
+import { contains, findAll, textOf } from 'fishball-test-helpers/react-shim'
 import { parseColour } from 'fishball-test-helpers/wcag'
-import { BOUND, COPY, DIR, HARNESS, HOME, HOOK, PSEUDO, R3, THEME, V3 } from './constants.mjs'
+import { AUTO_JUDGE, BOUND, COPY, DIR, HARNESS, HOME, HOOK, PSEUDO, THEME, V3 } from './constants.mjs'
 import { board, boardTab, inChromium, task } from './page.mjs'
 import { evidence, show, tr } from './board-readers.mjs'
 
@@ -86,13 +86,15 @@ export function registerCornerCases() {
     await tab.press(back(tab)[0], 'back button')
     assert.deepEqual([tab.byAttr(HOME.hook.sticky).length, settingsScreen(tab), gear(tab).length], [1, undefined, 1], 'Home again')
   })
-  // R3-P2 (the owner, 2026-12-06): the auto-update's privacy note says the bound procedure step goes to the model too
-  // (auto-update.test.mjs R3-P2-updater checks the request itself), in both locales.
-  for (const lang of Object.keys(R3.stepDisclosure)) {
-    caseTest('R3-P2-updater', 'disclosure ' + lang, '(' + lang + ') the settings screen\'s auto-update privacy note names the bound procedure step: "' + R3.stepDisclosure[lang] + '"', async (c) => {
+  // J §7 (the procedure auto-judge, 2026-12-07): the Auto-update model's privacy note is one sentence (R3-P2's long
+  // disclosure is gone), in both locales.
+  for (const lang of Object.keys(AUTO_JUDGE.privacy)) {
+    caseTest('TBJ-V-01', 'privacy note ' + lang, '(' + lang + ') the settings screen\'s auto-update privacy note is exactly "' + AUTO_JUDGE.privacy[lang] + '"; the old step disclosure is gone', async (c) => {
       const tab = await onHome(c, { lang })
       await openSettings(tab)
-      assert.ok(textOf(settingsScreen(tab)).includes(R3.stepDisclosure[lang]), 'the note: ' + textOf(settingsScreen(tab)))
+      const screen = settingsScreen(tab)
+      assert.ok(findAll([screen], (n) => textOf(n).trim() === AUTO_JUDGE.privacy[lang]).length > 0, 'a note reading exactly the sentence: ' + textOf(screen))
+      assert.ok(!textOf(screen).includes(AUTO_JUDGE.oldDisclosure[lang]), 'the old disclosure: ' + textOf(screen))
     })
   }
 
