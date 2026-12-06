@@ -416,6 +416,9 @@ function registerMoved(t) {
         assert.notEqual(a, HUNG, 'the activation hung')
         assert.equal(idOf(a.value), sourceOf(s), 'the next activation did not open the session the disk names (' + (a.error?.message ?? idOf(a.value)) + ')')
         await settled(s, g, [S.rolledBack, S.paused])
+        // harness: the notified job journals rolled-back before it ends (its quiesce reopens the manager); wait for the job, not the write
+        await untilOrFail(() => p.port.live() !== undefined, V3.settleMs, 'a live manager after the notified job').catch(() => {})
+        await p.quiet()
       } else {
         await resumeOnce(p)
         assert.notEqual(idOf(p.port.live()), successor, 'after the job the live manager is still the successor')
