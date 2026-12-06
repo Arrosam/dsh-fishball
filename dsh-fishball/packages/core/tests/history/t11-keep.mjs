@@ -228,6 +228,7 @@ export function registerKeepCases() {
   registerOwn(t)
   registerAgree(t)
   registerDur(t)
+  registerOcc()
 }
 
 // ============================================================== HT-V3-PUB: I2 publication is a compare-and-swap
@@ -714,4 +715,50 @@ function registerDur(t) {
       assert.ok(opened >= 0 && retry.some((e, i) => i > opened && e.op === SPY.sync && e.file === parent), 'the retry did not fsync ' + parent)
     }
   })
+}
+
+// ============================================================== HT-V3-OCC: I8 an UNKNOWN_TOOL retraction answers its own call occurrence
+const OCC = Object.freeze({
+  prelude: Object.freeze(['fbtest ht-v3-occ prelude ask', 'fbtest ht-v3-occ prelude answer']),
+  asks: Object.freeze(['fbtest ht-v3-occ first ask', 'fbtest ht-v3-occ second ask']),
+  sends: Object.freeze(['fbtest ht-v3-occ the first legacy send', 'fbtest ht-v3-occ the second legacy send']),
+  legacySent: 'legacy-sent',
+  delivered: Object.freeze({}),
+  retracted: Object.freeze({ isError: true, error: FIX.error.retracted }),
+})
+/** One owner turn whose step calls the native message_user tool (legacy: before the cutover) as call number callIndex + 1. */
+function legacyTurn(b, ask, message, callIndex, result) {
+  b.turnStart(); b.stepStart(); b.user(ask)
+  b.calls = callIndex // DSH stores the model's call id as given, so a later call may reuse an earlier one's
+  const args = { [FIX.tool.argument]: message }
+  b.say([b.callBlock(FIX.tool.send, args)])
+  const call = b.call(FIX.tool.send, args)
+  b.result(call.callId, result)
+  b.stepEnd(); b.turnEnd()
+  return call
+}
+
+function registerOcc() {
+  const { delivered: OK, retracted: GONE } = OCC
+  /** [row, first call's result, second call's result, the second reuses the first's id, the sends kept (indexes)]. */
+  const ROWS = [
+    ['reused id: first delivered, second answered UNKNOWN_TOOL', OK, GONE, true, [0]],
+    ['distinct ids: first delivered, second answered UNKNOWN_TOOL (control)', OK, GONE, false, [0]],
+    ['reused id: first answered UNKNOWN_TOOL, second delivered', GONE, OK, true, [1]],
+    ['reused id: both delivered (control)', OK, OK, true, [0, 1]],
+  ]
+  for (const [row, first, second, reused, kept] of ROWS) {
+    caseTest('HT-V3-OCC-DT-01', row, 'two legacy message_user calls (' + row + '): project keeps exactly the legacy sends ' + kept.map((i) => '#' + (i + 1)).join(' and ') + ', each from its own call; a retraction drops only the call it answers', {}, async () => {
+      const b = new Log()
+      b.exchange(...OCC.prelude)
+      const from = b.next
+      const calls = [legacyTurn(b, OCC.asks[0], OCC.sends[0], 0, first)]
+      calls.push(legacyTurn(b, OCC.asks[1], OCC.sends[1], reused ? 0 : 1, second))
+      assert.equal(calls[0].callId === calls[1].callId, reused, 'harness: call ids ' + calls.map((c) => c.callId).join(', '))
+      b.cutover()
+      const turns = (await moduleOf('projection')).project((await b.valid()).slice(from), { sessionId: FIX.session })
+      const sends = turns.flatMap((turn) => turn.assistant).filter((entry) => entry.kind === OCC.legacySent)
+      assert.deepEqual(plain(sends), kept.map((i) => ({ blocks: [text(OCC.sends[i])], sources: [{ sessionId: FIX.session, seq: calls[i].seq }], kind: OCC.legacySent })))
+    })
+  }
 }
