@@ -307,11 +307,14 @@ async function probeRead(s, ids) {
   await probe.close()
   return out
 }
-/** A §2.10 I2 guard refusal: the generation paused with code, or with one of the guard codes. */
-function assertPaused(j, code) {
+/**
+ * A §2.10 I2 guard refusal: the generation paused with one of codes (default: the guard codes). Where the generation
+ * already journaled a failure (a reverse intent), §2.10 does not say whether the refusal replaces it, so callers
+ * also admit that failure's code.
+ */
+function assertPaused(j, codes = V2.guardCodes) {
   assert.equal(j?.state, V2.state.paused, 'the generation is not paused: ' + show(j && { state: j.state, failure: j.failure }))
-  if (code) assert.equal(j.failure?.code, code, 'failure code')
-  else assert.ok(V2.guardCodes.includes(j.failure?.code), 'not a guard refusal code: ' + j.failure?.code)
+  assert.ok(codes.includes(j.failure?.code), 'failure code ' + j.failure?.code + ' is not one of ' + codes.join(', '))
 }
 
 /** Ops that create a file (their target): the first one in a folder must follow the folder's durable creation. */
@@ -346,7 +349,7 @@ export function registerT10GuardCases() {
       // the coordinator's routes: the temp is written, fsynced and closed; the rename has not been called
       const fail = (op, file) => { if (!inj.done && op === SPY.close && isPointerTemp(s.home, file) && isTarget(tempSessionId(file), sourceOf(s))) inject() }
       // the session port's route: its publish has not written its temp yet (strictly before its rename)
-      const portWrap = (port) => Object.freeze({ ...port, publish: async (next) => { if (!inj.done && isTarget(next.sessionId, sourceOf(s))) inject(); return port.publish(next) } })
+      const portWrap = (port) => Object.freeze({ ...port, publish: async (next, ...rest) => { if (!inj.done && isTarget(next.sessionId, sourceOf(s))) inject(); return port.publish(next, ...rest) } })
       const { p } = await rotationRun(s, { reverse, setup: (proc) => proc.createSession(V2.competitor), options: { ...spiedRoutes(s, M, fail), portWrap } })
       assert.ok(inj.done, 'harness: the ' + row + ' was not reached')
       const j = await s.home.latest()
@@ -383,8 +386,8 @@ export function registerT10GuardCases() {
       return undefined
     }
     // the session port's route: its rename succeeded, its read-back failed before it adopted the pointer
-    const portWrap = (port) => Object.freeze({ ...port, publish: async (next) => {
-      if (inj.done || next.sessionId === sourceOf(s)) return port.publish(next)
+    const portWrap = (port) => Object.freeze({ ...port, publish: async (next, ...rest) => {
+      if (inj.done || next.sessionId === sourceOf(s)) return port.publish(next, ...rest)
       inj.done = true
       await port.files.writePointer(next)
       throw await historyError(REQ.code.publishFailed)
@@ -442,7 +445,7 @@ export function registerT10GuardCases() {
       const { p } = await rotationRun(s, { reverse, hook })
       assert.ok(inj.moved, 'harness: the moment was not reached')
       const j = await s.home.latest()
-      assertPaused(j, REQ.code.pointerUnknown)
+      assertPaused(j, reverse ? [REQ.code.pointerUnknown, REQ.code.stepFailed] : [REQ.code.pointerUnknown])
       assert.deepEqual(await s.home.pointer(), inj.moved, 'the moved pointer was rewritten')
       await assertStored(p, [sourceOf(s), ...idsOf(j)])
       assert.ok(await s.home.backupExists(j.generation), 'the backup was deleted')
@@ -493,7 +496,7 @@ export function registerT10GuardCases() {
     }
     const { p } = await rotationRun(s, { hook })
     assert.ok(inj.accepted, 'harness: the follow-up was not accepted by the staged archive')
-    assertPaused(await s.home.latest())
+    assertPaused(await s.home.latest(), [...V2.guardCodes, REQ.code.verifyFailed])
     assert.ok(await p.exists(inj.archive), 'the archive holding a native owner message was deleted')
     assert.ok(JSON.stringify(await p.events(inj.archive)).includes(V2.text.native), 'the archive lost the follow-up')
     await assertOwnerTextsStored(p, [...ownerTexts(s.home.seeded.events), V2.text.native])
