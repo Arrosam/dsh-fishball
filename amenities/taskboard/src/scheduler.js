@@ -66,9 +66,12 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
   const context = []
   const standing = []
   const members = new Set(actionable.flatMap((item) => item.taskIds ?? []))
+  // A notice covers its own unit only (a step's decision never masks a sibling step, the hostile review P1-B); an owner
+  // instruction sent between stops takes its task's other due units along in the same turn.
+  const covered = new Set(actionable.flatMap((item) => (item.taskIds ?? []).map((id) => item.stepId ?? id)))
+  const riding = new Set(actionable.filter((item) => item.instruction).flatMap((item) => item.taskIds ?? []))
   for (const task of next.tasks) {
     if (held.has(task.id)) continue
-    const busy = !canReserve || members.has(task.id)
     const sessions = sessionsOf(next, task.id, stateOf)
     // Each unit (the task, or each step of its running procedure, the owner m06860) is woken by the same rules.
     for (const unit of unitsOf(task)) {
@@ -78,7 +81,7 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
       const dependency = dependencyChange(unit, byId, prior.dependency)
       if (dependency) wakes[unit.id] = { ...prior, dependency }
       if (prior.owner && unit.status !== STATUS.todo) wakes[unit.id] = withoutOwner(wakes[unit.id])
-      if (busy) continue
+      if (!(canReserve || riding.has(task.id)) || covered.has(unit.id)) continue
       const consumed = { ...wakes[unit.id], ...(dependency ? { dependency: { ...dependency, pending: false } } : {}) }
       const free = canRemind(unit, own)
       const owner = free ? wakes[unit.id]?.owner : undefined
