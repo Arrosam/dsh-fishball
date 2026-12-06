@@ -1,0 +1,67 @@
+/**
+ * The rotation fence (ARCHITECTURE.md §1.2, §2.3 "Preconditions at fenced", §2.7; block B6). Two layers
+ * keep every other writer out of the old manager log while the successor is built and published:
+ * Fishball's process lock (dsh-atomic-write's withFileLock, which takes over a lock whose process
+ * exited) and DSH's cross-process write lease on the session (SessionStore.lease, G0-6). Between them the
+ * rebind blockers are re-checked, so a card, notice, mail hand-off or reminder that appeared since the
+ * coordinator's pre-check still defers the rotation.
+ *
+ * Every refusal is a deferral (HISTORY.logCode.deferred), never a failure: §2.3 "any failure defers,
+ * never cancels". The manager itself is quiesced by the session port before hold() is called.
+ */
+import path from 'node:path'
+import { mkdir } from 'node:fs/promises'
+import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
+import { HISTORY } from './constants.js'
+import { DURABLE } from './durable.js'
+import { HistoryError } from './errors.js'
+
+const { defer: DEFER } = HISTORY.rotation
+
+export const deferred = (reason, cause) => new HistoryError(HISTORY.logCode.deferred, reason, cause)
+
+/** Run `fn`; any rejection becomes a deferral with `reason`. */
+async function orDefer(reason, fn) {
+  try { return await fn() } catch (error) { throw deferred(reason, error) }
+}
+
+/**
+ * @param {{lockFile: string, store: import('./types.js').SessionStore,
+ *   registry: {blockers(id: string): Promise<string[]>}, lock?: typeof withFileLock}} deps
+ *   `lockFile` is `<home>/fishball/history/rotation` (HISTORY.files.lock)
+ */
+export function createFence({ lockFile, store, registry, lock = withFileLock }) {
+  /**
+   * Hold the fence over session `id` while `fn({events})` runs on its frozen log (seq 0 … H, H ≥ minHead).
+   * @throws {HistoryError} logCode.deferred (reason lock, the blocker codes, lease or head) before fn runs;
+   *   otherwise fn's own outcome
+   */
+  async function hold(id, minHead, fn) {
+    let entered = false
+    try {
+      return await exclusive(async () => {
+        entered = true
+        const blockers = await registry.blockers(id)
+        if (blockers.length > 0) throw deferred(blockers.join(DEFER.blockersSeparator))
+        const lease = await orDefer(DEFER.lease, () => store.lease(id))
+        try {
+          const events = await store.readCold(id)
+          if (!(events.at(-1)?.seq >= minHead)) throw deferred(DEFER.head)
+          return await fn({ events })
+        } finally {
+          await lease.release()
+        }
+      })
+    } catch (error) {
+      // Only a lock that was never taken is the lock's refusal; fn's errors pass through unchanged.
+      throw entered ? error : deferred(DEFER.lock, error)
+    }
+  }
+  /** The process lock alone (startup recovery): one writer of the history files across processes. */
+  async function exclusive(fn) {
+    await mkdir(path.dirname(lockFile), { recursive: true, mode: DURABLE.directoryMode })
+    return lock(lockFile, fn)
+  }
+
+  return Object.freeze({ hold, exclusive })
+}

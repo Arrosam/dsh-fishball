@@ -106,6 +106,10 @@ const LOG_CODE = Object.freeze({
   publishFailed: 'history-publish-failed',
   /** The successor could not be reopened as the manager. */
   reopenFailed: 'history-reopen-failed',
+  /** A fence precondition failed (busy, not owned, lock, blockers, lease, head): the step waits; never journaled. */
+  deferred: 'history-deferred',
+  /** A step failed with an error that carries no history code (a host error, a participant's RebindError). */
+  stepFailed: 'history-step-failed',
 })
 
 /** Background log lines (printf format); codes and ids only, never a message. */
@@ -115,6 +119,32 @@ const LOG = Object.freeze({
   failed: 'history trim generation %d failed at %s (%s)',
   paused: 'history trim paused at generation %d; both logs are kept (%s)',
   pointerUnknown: 'the manager pointer names neither generation %d session (%s); the manager is not activated',
+  rowAbsent: 'history trim starts nothing: the manager\'s preset has no %s row (an owner patch replaced its plugins)',
+  recovered: 'history trim generation %d recovered from %s (%s)',
+  jobFailed: 'history trim job failed (%s)',
+})
+
+/**
+ * The coordinator's own vocabulary (block B6): fence refusal reasons, the fault points a crash test
+ * can cut at, and the stale-plan reason. Diagnostics only, never content.
+ */
+const ROTATION = Object.freeze({
+  /** HistoryError.reason of a deferral (code LOG_CODE.deferred). */
+  defer: Object.freeze({ busy: 'busy', notOwned: 'not-owned', lock: 'lock', lease: 'lease', head: 'head', blockersSeparator: ',' }),
+  /** HistoryError.reason of a plan that no longer matches the log (code LOG_CODE.verifyFailed). */
+  stale: 'stale-plan',
+  /** HistoryError.reason of a publish whose pointer no longer names the source (code LOG_CODE.publishFailed). */
+  moved: 'pointer-moved',
+  /**
+   * Free space the backup step requires, in copies of the old log: the backup and the successor, which
+   * carries only the source's tail (§2.4 "enough free space for backup + successor").
+   */
+  spaceCopies: 2,
+  /** Fault points (test-only port): awaited with {point, phase} around each durable write. */
+  fault: Object.freeze({
+    journal: 'journal:', stage: 'stage:', remove: 'remove:', backup: 'backup', seqMap: 'seqmap', manifest: 'manifest',
+    pointer: 'pointer', rebind: 'rebind', retire: 'retire', backupRemoved: 'backup-removed', before: 'before', after: 'after',
+  }),
 })
 
 /**
@@ -162,7 +192,7 @@ export const HISTORY = Object.freeze({
   /** The preset row (core's patch, inside `preset-fishball.config.plugins`) and the scoped service it provides. */
   row: Object.freeze({ id: 'history-trim', name: 'fishball-core/history-trim', service: 'fishballHistoryTrim' }),
   /** The agent-scope lookup the coordinator reads the row through (as heartbeat reads its compaction engine). */
-  services: Object.freeze({ agentPresets: 'agentPresets', sessionPersistence: 'sessionPersistence', sessionQuery: 'sessionQuery', sessionController: 'sessionController', workspaceRegistry: 'workspaceRegistry', projectionCache: 'sessionProjectionCache' }),
+  services: Object.freeze({ agentPresets: 'agentPresets', sessionPersistence: 'sessionPersistence', sessionQuery: 'sessionQuery', sessionController: 'sessionController', workspaceRegistry: 'workspaceRegistry', projectionCache: 'sessionProjectionCache', sessions: 'sessions' }),
   state: STATE,
   onFailure: ON_FAILURE,
   transitions: TRANSITIONS,
@@ -176,6 +206,8 @@ export const HISTORY = Object.freeze({
     manifest: 'manifest.json',
     seqMap: 'seqmap.json',
     backup: 'backup',
+    /** The process lock (fence.js): dsh-atomic-write's withFileLock appends its own '.lock'. */
+    lock: 'rotation',
     tempSuffix: '.tmp',
     encoding: 'utf8',
   }),
@@ -248,5 +280,6 @@ export const HISTORY = Object.freeze({
   logCode: LOG_CODE,
   log: LOG,
   rebind: REBIND,
+  rotation: ROTATION,
   logger: 'fishball-history-trim',
 })

@@ -141,6 +141,8 @@ export function createJournalStore({ directory, pointerFile, files = createDurab
 
   return Object.freeze({
     paths,
+    /** The rotation's process lock (fence.js), beside the generation folders. */
+    lockFile: path.join(historyFolder, HISTORY.files.lock),
     manifestRef: (generation) => path.posix.join(HISTORY.files.directory, String(generation), HISTORY.files.manifest),
     readPointer: () => read(pointerFile, PointerSchema, { maxChars: JOURNAL.pointerChars }, pointerReason),
     writePointer,
