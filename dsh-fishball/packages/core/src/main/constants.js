@@ -55,7 +55,7 @@ export const MAIN = Object.freeze({
   /** The plugin id core's own manager-scope contributions register under (X2). */
   setupId: Object.freeze({
     reminders: 'fishball-core-reminders', bridge: 'fishball-core-bridge', questions: 'fishball-core-questions',
-    message: 'fishball-core-message-user', pendingRequests: PENDING_REQUESTS.pluginId,
+    message: 'fishball-core-message-user', pendingRequests: PENDING_REQUESTS.pluginId, history: 'fishball-core-history',
   }),
   /** The image input modality of a model (dsh-llm `inputModalities`, 0.2.2; absent = unknown, allowed, as the V2 image gate judged it). */
   imageModality: 'image',
@@ -67,6 +67,7 @@ export const MAIN = Object.freeze({
     questionRecovery: 'recovering pending question replies',
     model: 'applying Fishball\'s model',
     id: 'applying Fishball\'s id setting',
+    history: 'resuming history trim',
   }),
 })
 

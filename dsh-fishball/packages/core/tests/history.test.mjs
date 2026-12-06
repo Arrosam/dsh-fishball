@@ -16,6 +16,9 @@ import { registerRebindReminderCases } from './history/b5-reminders.mjs'
 import { registerPatchCases } from './history/b8-patch.mjs'
 import { registerRowCases } from './history/b8-row.mjs'
 import { registerVerifyCases } from './history/b7-verify.mjs'
+import { registerFenceCases } from './history/b6-fence.mjs'
+import { registerRotationCases } from './history/b6-rotation.mjs'
+import { registerRecoveryCases } from './history/b6-recovery.mjs'
 
 registerContractCases()
 registerDurableCases()
@@ -32,3 +35,6 @@ registerRebindManagerCases()
 registerRowCases()
 registerPatchCases()
 registerVerifyCases()
+registerFenceCases()
+registerRotationCases()
+registerRecoveryCases()

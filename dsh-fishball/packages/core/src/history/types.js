@@ -122,7 +122,8 @@
  *   stat(id: SessionId): Promise<object|undefined>,
  *   retire(id: SessionId): Promise<void>,
  *   remove(id: SessionId): Promise<void>,
- * }} SessionStore
+ *   restore(id: SessionId): Promise<void>,
+ * }} SessionStore  `restore` (B6) undoes `retire`: unarchiveSession, then the cwd's workspace membership
  */
 
 /**
@@ -140,15 +141,15 @@
  * @typedef {(events: object[], previous: Coverage, origin: LogOrigin) => ({covered: object[], boundary: ArchivePlan['boundary'], after: Coverage}|undefined)} CoverageFn
  * @typedef {(covered: object[], origin: LogOrigin) => ArchiveTurn[]} ProjectFn
  * @typedef {(turns: ArchiveTurn[], header: {id: SessionId, cwd: string, createdAt: number}) => object[]} ArchiveEventsFn
- * @typedef {(frozen: object[], options: {sessionId: SessionId, policies: object, model: object}) => {events: object[], seqMap: SeqMap}} SuccessorEventsFn
+ * @typedef {(frozen: object[], options: {sessionId: SessionId, origin: LogOrigin, policies: {sandbox: string, approval: string}, model?: object, projections?: object[]}) => {events: object[], seqMap: SeqMap}} SuccessorEventsFn
  */
 
 /**
- * verify.js (B7). The discovery probe calls the sidebar's own session-controller search route
- * server-side (G0-4: callable) and then reads the archive cold.
- * @typedef {{ok: true}|{ok: false, code: string}} Verdict `code` is one of HISTORY.logCode
- * @typedef {(plan: ArchivePlan, store: SessionStore) => Promise<Verdict>} VerifyArchiveFn
- * @typedef {(sourceFrozen: object[], successorEvents: object[]) => Verdict} VerifyContextFn
+ * verify.js (B7). The discovery probe follows the manager's `session_search` request (owner decision
+ * after G0-3), then the archive is compared cold.
+ * @typedef {{ok: true}|{ok: false, code: string, reason: string}} Verdict `code` is one of HISTORY.logCode
+ * @typedef {(plan: ArchivePlan, ports: {store: SessionStore, query: object, cwd: string}) => Promise<Verdict>} VerifyArchiveFn
+ * @typedef {(sourceFrozen: object[], successor: {id: SessionId, events: object[]}, projections?: object[]) => Promise<Verdict>} VerifyContextFn
  */
 
 /**
@@ -163,10 +164,13 @@
 /**
  * rotation.js (B6).
  * @typedef {{
- *   notice(trigger: {sessionId: SessionId, compactionId: string, endSeq: Seq}): void,
- *   recover(): Promise<void>,
+ *   observe(live: object, event: object): void,
+ *   notice(trigger?: {sessionId: SessionId, compactionId: string, endSeq: Seq}): void,
+ *   recover(): Promise<unknown>,
+ *   resume(): Promise<void>,
  *   close(): Promise<void>,
- * }} RotationCoordinator  `notice` only queues; `recover` runs before any manager activation
+ * }} RotationCoordinator  `observe`/`notice` only queue; `recover` runs before any manager activation,
+ *   `resume` at app ready (ARCHITECTURE.md §2.7)
  */
 
 /**
@@ -174,11 +178,13 @@
  * activation slot with `prepare()`, so activation and rotation never interleave.
  * @typedef {{
  *   live(): object|undefined,
- *   quiesce(fn: (frozen: {id: SessionId, head: Seq}) => Promise<any>): Promise<any>,
+ *   quiesce(fn: (frozen: {id: SessionId}) => Promise<any>): Promise<any>,
  *   publish(next: Pointer): Promise<void>,
  *   reopen(): Promise<object>,
- *   recorded(): Pointer,
- * }} ManagerPort
+ *   recorded(): Pointer|undefined,
+ *   files: object,
+ *   policy: {sandbox: string, approval: string},
+ * }} ManagerPort  `files` is journal.js's store over `<home>/fishball`; the fence reads the frozen head
  */
 
 export {}
