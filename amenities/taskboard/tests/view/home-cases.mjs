@@ -1,8 +1,4 @@
-/**
- * The Home cockpit (TBH-*; docs/design/taskboard-home/, the owner's Q1–Q7 and the lead's hooks of 2026-12-05): the
- * pulse numerals, the zones of task rows (never cards) with Approve per row kind (Q2), the pulse filter, the tile order
- * (Q4) and no status bar or progress measure. The fixture is test data.
- */
+// The Home cockpit (TBH-*; docs/design/taskboard-home/): pulse, zones, filter, tiles.
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { contains, findAll, textOf } from 'fishball-test-helpers/react-shim'
@@ -12,19 +8,16 @@ import { id, norm, openCounts, pulseCount, pulseCounts, pulseOf, show, tileIds, 
 
 const H = HOME.hook
 const sorted = (list) => [...list].sort()
-/** The task ids of the Home rows inside zone `name` ([] when the zone is not drawn). */
 const rowsIn = (tab, name) => { const z = zoneOf(tab, name); return z ? tab.byAttr(H.row, undefined, [z]).map((n) => n.props[H.row]) : [] }
 const tile = (tab, pid) => tilesOf(tab).find((n) => n.props[V3.hook.project] === pid)
 const rowOf = (tab, n) => tab.byAttr(H.row, id(n))[0]
 const actionsIn = (node, name) => findAll([node], (n) => n.props?.['data-fishball-action'] === name)
-/** Q1 and V3: no status bar, segment, meter, progress bar, average or percentage on the current screen. */
+// Q1 and V3: no status bar, segment, meter, progress bar, average or percentage on the current screen.
 function assertNoProgress(tab, where) {
   assert.deepEqual([tab.byAttr(Q.hook.statusBar).length, tab.byAttr(Q.hook.segment).length], [0, 0], where + ': no status bar or segment')
   assert.deepEqual(tab.all().filter((n) => V3.copy.goneRoles.includes(n.props?.role) || n.props?.[Q.hook.average] !== undefined).map((n) => n.tag), [], where + ': no meter')
   assert.ok(!V3.copy.gone.test(tab.text()), where + ': no average or percentage: ' + norm(tab.text()).slice(0, 300))
 }
-
-// ------------------------------------------------------------------------------- the fixture (test data)
 const P = Object.freeze((() => {
   const alpha = project('p_alpha', 'Alpha lab')
   return {
@@ -34,19 +27,12 @@ const P = Object.freeze((() => {
 })())
 const PROJECTS = [DEFAULT_PROJECT, P.alpha, P.beta, P.gamma, P.busy, P.zeta, P.archive]
 const REVIEW = Object.freeze({ whatToReview: 'fbtest check the cut', howToVerify: 'fbtest compare the totals', createdAt: 1 })
-const TASK_REVIEW_ID = 'r_fbtest_task1'
-const STEP_REVIEW_ID = 'r_fbtest_step2'
-/** A one-stage procedure snapshot of `steps` ({id, name, state, reviewId?}); a step in review carries its record. */
+const [TASK_REVIEW_ID, STEP_REVIEW_ID] = ['r_fbtest_task1', 'r_fbtest_step2']
 const flow = (steps) => ({
   source: null, name: 'fbtest flow', stage: 0, complete: false,
   stages: [{ steps: steps.map(({ reviewId, ...s }) => ({ ...s, instruction: '', review: Boolean(reviewId), sessions: [], ...(s.state === 'review' ? { review_record: { id: reviewId, ...REVIEW } } : {}) })) }],
 })
 const STEP = Object.freeze({ id: 'ps_fbtest_step', name: 'fbtest step' })
-/**
- * Needs you: 1 awaiting_review (task review), 2 a step in review (step_review), 3 a session waiting for the owner,
- * 4 an unresolved userFeedback block. Running: 5. Blocked zone: 6 the step gate, 7 a pending time hook. In no zone:
- * 8, 11–16 todo, 9 watching. 10 done (Archive box is a completed root).
- */
 function homeTasks({ watching = true } = {}) {
   const busy = [12, 13, 14, 15, 16].map((n) => task(n, { project: P.busy }))
   return [
@@ -64,18 +50,10 @@ function homeTasks({ watching = true } = {}) {
     ...busy,
   ]
 }
-const NEEDS = [1, 2, 3, 4].map(id)
-const RUNNING = [5].map(id)
-const BLOCKED = [6, 7].map(id)
-/** Task numbers in no zone. */
+const [NEEDS, RUNNING, BLOCKED] = [[1, 2, 3, 4], [5], [6, 7]].map((ns) => ns.map(id))
 const ELSEWHERE = Object.freeze([8, 9, 11, 12])
-/**
- * Q4: tiles needing the owner first (Gamma desk 2 needs / 4 open, Alpha lab 1 / 3, Default 1 / 3: the tie broken by
- * name), then Busy yard (5 open, more than any needs tile, no needs), then Zeta shelf (empty); Archive box is hidden.
- */
 const TILE_ORDER = [P.gamma.id, P.alpha.id, DEFAULT_PROJECT.id, P.busy.id, P.zeta.id]
 const NEEDS_BADGE = Object.freeze({ [P.gamma.id]: 2, [P.alpha.id]: 1, [DEFAULT_PROJECT.id]: 1 })
-/** R3-P2: two sibling steps of one stage, both with the owner's review pending in `states` order (test data). */
 const SIBLINGS = Object.freeze([
   Object.freeze({ id: 'ps_fbtest_r3_first', name: 'fbtest R3 first check', reviewId: 'r_fbtest_r3_first' }),
   Object.freeze({ id: 'ps_fbtest_r3_second', name: 'fbtest R3 second check', reviewId: 'r_fbtest_r3_second' }),
@@ -86,7 +64,6 @@ async function home(c, options = {}) {
   await tab.deliver({ ...board(homeTasks(), PROJECTS), memos: [{ id: 'm_fbtest', text: 'fbtest memo', createdAt: 1, updatedAt: 1 }] })
   return tab
 }
-
 export function registerHomeCases() {
   caseTest('TBH-EP-01', 'cockpit vs Project page', 'Home: no breadcrumb, the sticky header holds the five pulse numerals with their counts, the zones in order (needs, running, blocked, projects, memos) with the memo and the Global procedures tile, no task card, no unassigned section; a Project page (a tile pressed): the breadcrumb and the summary counts, no pulse, no zone; neither draws a status bar or progress measure', async (c) => {
     const tab = await home(c)
@@ -145,8 +122,6 @@ export function registerHomeCases() {
     await tab.deliver({ ...board(homeTasks({ watching: false }), PROJECTS), revision: 2 })
     assert.deepEqual([pulseCount(tab, 'watching'), String(pulseOf(tab, 'watching')?.props[H.disabled])], [0, 'true'], 'a zero numeral')
   })
-  // R3-P2 (the independent review, 2026-12-06): parallel decisions are each the owner's; the filter lists every step
-  // review's Approve by its step name, as Needs you does.
   caseTest('R3-P2-filter', 'sibling step reviews', 'with two sibling steps in review, the Blocked filter offers Approve step for each step by its name; approving the second posts only its review id; the next frame keeps the first one\'s Approve pending in the filter', async (c) => {
     const tab = await boardTab(c, { open: null })
     await tab.deliver(board([siblingsTask(['review', 'review'])], PROJECTS))
