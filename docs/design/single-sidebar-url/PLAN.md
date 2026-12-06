@@ -209,19 +209,23 @@ its own follower socket pointing at dev-2, its own lab token file). Never route 
 - **S4 DSH Desktop (only if the owner uses it; no lab slot).** Not run here. Known from DSH 0.2.2-rc.x: `dshDesktop.browser.acquire(<string>)`
   gives a named, in-memory partition; cookies are lost on restart.
 
-## Open questions (recommended answers)
+## Open questions
 
-- **Q0 (new, security).** Allow the one-time ticket on the public path (30 s, single-use, generation + audience bound, HTTPS;
-  Cloudflare already sees the session cookies) and change the child cookie to `SameSite=None; Partitioned` with the CSRF fence
-  moved to Fetch Metadata + Origin + `frame-ancestors`. Recommended: yes (ARCHITECTURE §5).
-- Q1 URL rule for the hosted frame: keep the one Quick access rule (any http(s), no credentials). Recommended: yes.
+Decided (owner, 2026-12-07, binding):
+- **Q0 security — DECIDED: fixed token.** "登录用固定的 token，用户自己为自己的安全负责". The one-time public ticket is
+  dropped entirely; the Quick access URL may carry `?token=<owner token>`, redeemed by the edge in the frame; the owner
+  accepts that the value reaches every connected DSH (ARCHITECTURE §5).
+- **Q7 Open in new window — DECIDED: yes**, on H1 and every A1 row (Safari and external sites). +6 lines, new copy.
+- **Q8 main-DSH port — DECIDED: out of scope.** "这是我自己要做的设置，不是 fishball 要管的事，Fishball 只是个插件，不要管太多".
+  No port, relay or main-DSH reachability topic in this plan; the edge's `frame-ancestors` names loopback hosts with `:*`.
+- **Q9 auto sign-in on non-loopback pages — OBSOLETE**: the token URL signs in on every page name.
+
+Still open (recommended answers; development can start with them):
+- Q1 URL rule for the hosted frame: keep the one Quick access rule (any http(s), no credentials, query allowed). Recommended: yes.
 - Q2 Test button: keep, on the Quick access row, every profile. Recommended: yes.
-- Q3 New copy (en/zh) for the Quick access tip and the connector Override/Page URL tips: owner approves wording.
+- Q3 New copy (en/zh) for the Quick access tip (mentions `?token=` and that every connected DSH receives the URL), the
+  connector Override/Page URL tips and "Open in new window" / "在新窗口打开": owner approves wording at review.
 - Q4 Source word for the hosted row: reuse "From agent"/"来自 agent" (no new copy). Recommended: yes.
 - Q5 Was 1.2.0-alpha.1 (contains the Exposed URL) published? If yes, add the release note above.
-- Q6 H2 unsigned-in frame shows DSH's 401 page and, after 15 s, "Fishball didn't load". Recommended: accept; sign in top-level (step 7).
-- Q7 "Open in a new window" link (top-level `window.open(url, name)`) in the hosted recovery state when a URL is set: the
-  Safari path and the seed of the external-site path. +8 lines, new copy. Recommended: yes.
-- Q8 `frame-ancestors` for loopback: exact main port if it is fixed; `http://127.0.0.1:*` (and localhost) only if the main DSH
-  port changes per launch. Owner tells which.
-- Q9 Auto sign-in for H2 too (admit route on non-loopback pages): not recommended now; it widens the admit route.
+- Q6 A URL without `?token=` in a frame with no cookie shows DSH's 401 page and, after 15 s, "Fishball didn't load".
+  Recommended: accept (put the token in the URL, or use Open in new window).
