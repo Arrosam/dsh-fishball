@@ -83,9 +83,8 @@ row(world, 'TBPS-DT-03', 'step block', '§0 block {stepId, block}: from a todo s
   assert.equal(wakes.length, 1, json(wakes.map((n) => n.text)))
   assertStepEntry(wakes[0], t, 'A', [s])
   await setWorker(tb, s, { running: true })
-  await tb.taskWhen(id, stateIs(s, SESSION_STATE.running), 'A\'s session runs')
-  const running = await tb.task(id)
-  assert.deepEqual([stepsOf(running).A.status, running.status], [status.inProgress, STATUS.inProgress], 'a running session lifts the step block: ' + json(running.procedure))
+  // The host applies session-driven statuses at its next evaluation (as for tasks): wait for the outcome.
+  await tb.taskWhen(id, (x) => stateIs(s, SESSION_STATE.running)(x) && stepsOf(x).A.status === status.inProgress && x.status === STATUS.inProgress, 'a running session lifts the step block (A and the task in_progress)')
 })
 
 /** Test data: consecutive settled stops a todo step keeps waking at (more than any bound). */
