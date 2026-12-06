@@ -64,12 +64,14 @@ export function createSessions({ instance, onGone, onChange, logger }) {
   async function readOnce(targetId, endpointEpoch) {
     const bound = instance()
     if (!bound || !connected(targetId, endpointEpoch)) return false
+    // A failed read proves no state: the epoch's sessions read unknown (no wake, no forced status) until a read succeeds.
+    const failed = () => { if (adopt(targetId, endpointEpoch, [], false).changed) onChange(); return false }
     let answer
     try {
       answer = await bound.bridge(NAMESPACE, [HOST.sessionsList], { targetId, endpointEpoch })
         .call(HOST.sessionsList, { [HOST.listLimitArgument]: HOST.listLimit })
-    } catch (error) { logger.warn(LOG.inventoryFailed, targetId, error?.code ?? error?.name); return false }
-    if (answer?.ok !== true || !Array.isArray(answer.sessions) || !connected(targetId, endpointEpoch)) return false
+    } catch (error) { logger.warn(LOG.inventoryFailed, targetId, error?.code ?? error?.name); return failed() }
+    if (answer?.ok !== true || !Array.isArray(answer.sessions) || !connected(targetId, endpointEpoch)) return failed()
     const complete = answer.sessions.length < HOST.listLimit
     if (complete) completeEpochs.add(TEXT.epochKey(targetId, endpointEpoch))
     else completeEpochs.delete(TEXT.epochKey(targetId, endpointEpoch))
