@@ -2,8 +2,8 @@
  * HT-DUR: durable files (block B4, src/history/durable.js; §3 "durable.js adds only fsync and directory sync";
  * §2.10 v3: I1 nothing is ever deleted (no remove), digestOf hashes a file or its first bytes (HT-V3-NB-API), I2 the pointer switch `swap`, I7 makeDirectory fsyncs every ancestor up to the root). Black box: the module is imported with fishball-test-helpers/bind and
  * driven through its exports only; its fs port is a spy around node:fs/promises that logs every call and
- * injects faults. Real temp folders under the OS temp folder. The swap protocol (I2) is HT-V3-PUB-DT-03…05 and
- * HT-V3-DUR-DT-03 (t11-keep.mjs).
+ * injects faults. Real temp folders under the OS temp folder. The swap protocol (I2, R5) is HT-V3-PUB-DT-03
+ * (t11-keep.mjs).
  *
  * HistoryError comes from src/history/errors.js (its own module; durable.js does not re-export it).
  *
@@ -32,8 +32,8 @@ export const REQ = Object.freeze({
   encoding: 'utf8',
   permissionBits: 0o777,
   methods: Object.freeze(['writeJson', 'readJson', 'makeDirectory', 'syncDirectory', 'digestOf', 'list', 'swap']),
-  /** §2.10 I1: no remove operation exists. */
-  withdrawn: Object.freeze(['remove']),
+  /** §2.10 I1: no remove operation exists; R5: no repair (the pointer switch leaves nothing to repair). */
+  withdrawn: Object.freeze(['remove', 'repair']),
   /** The directory fsync is skipped on win32. */
   syncsDirectories: process.platform !== 'win32',
 })
@@ -170,7 +170,7 @@ export function registerDurableCases() {
   t('HT-DUR-EP-09', 'no HistoryError export', 'durable.js does not export HistoryError (it lives in errors.js only)', async () => {
     assert.equal(Object.hasOwn(await durable(), REQ.errorName), false)
   })
-  t('HT-DUR-EP-03', 'createDurableFiles', 'createDurableFiles() (default fs) answers a frozen object with the ten operations and no remove (§2.10 I1)', async () => {
+  t('HT-DUR-EP-03', 'createDurableFiles', 'createDurableFiles() (default fs) answers a frozen object with the ten operations, no remove (§2.10 I1) and no repair (R5)', async () => {
     const files = (await durable()).createDurableFiles()
     assert.ok(Object.isFrozen(files))
     for (const name of REQ.methods) assert.equal(typeof files[name], 'function', name)

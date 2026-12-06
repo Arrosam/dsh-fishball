@@ -1,8 +1,7 @@
 /**
  * HT-JNL: the rotation journal, the generation folders and the manager pointer (block B4,
  * src/history/journal.js; ARCHITECTURE.md §2.1, §2.3, §2.5, §5.1 row HT-JNL; §2.10 v3: the states, the pointer
- * written only through durable swap with the expected pointer (I2; the CAS and repairPointer rows are HT-V3-PUB-DT-03
- * and -DT-05, t11-keep.mjs)). Black box: imported with
+ * written only through durable swap with the expected pointer (I2; the swap table is HT-V3-PUB-DT-03, t11-keep.mjs); no repairPointer (R5)). Black box: imported with
  * fishball-test-helpers/bind, driven through its exports over real temp folders; the durable-files
  * dependency is either the real one over a spy fs port (fsync order) or a spy around writeJson.
  *
@@ -42,6 +41,8 @@ const REQ = Object.freeze({
   layout: Object.freeze({ history: 'history', journal: 'journal.json', manifest: 'manifest.json', seqMap: 'seqmap.json', separator: '/' }),
   fishball: 'fishball',
   pointerFile: 'chat.json',
+  /** R5: the pointer switch leaves nothing to repair. */
+  withdrawn: 'repairPointer',
 })
 const ALL_STATES = Object.freeze([...REQ.success, ...REQ.terminal.filter((s) => !REQ.success.includes(s))])
 const STEPPING = Object.freeze(REQ.success.filter((s) => !REQ.terminal.includes(s)))
@@ -122,10 +123,11 @@ export function registerJournalCases() {
     })
   }
   for (const g of [0, 1, 12]) {
-    tempCase('HT-JNL-EP-02', 'generation ' + g, 'paths(' + g + ') (folder, journal, manifest, seqMap) and manifestRef(' + g + ') name <directory>/history/' + g + '/…; the store is frozen', async (root) => {
+    tempCase('HT-JNL-EP-02', 'generation ' + g, 'paths(' + g + ') (folder, journal, manifest, seqMap) and manifestRef(' + g + ') name <directory>/history/' + g + '/…; the store is frozen and has no repairPointer (R5)', async (root) => {
       const { store, directory } = await storeIn(root)
       const folder = path.join(directory, REQ.layout.history, String(g))
       assert.ok(Object.isFrozen(store))
+      assert.equal(REQ.withdrawn in store, false, REQ.withdrawn)
       const { folder: at, journal, manifest, seqMap } = store.paths(g)
       assert.deepEqual({ folder: at, journal, manifest, seqMap }, {
         folder, journal: path.join(folder, REQ.layout.journal), manifest: path.join(folder, REQ.layout.manifest),

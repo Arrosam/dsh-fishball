@@ -1,6 +1,6 @@
 /**
- * HT-V2-CARD: ARCHITECTURE.md §2.10 (v3 table: "publish: swap (I2) with the rebind blockers re-checked before the
- * aside rename"; re-review of 8ca8ea3e item 8, review P1-8): a card admitted during the fenced span refuses the switch;
+ * HT-V2-CARD: ARCHITECTURE.md §2.10 (v3 table: "publish: swap (I2) with the rebind blockers re-checked in its check, before
+ * chat.json is read"; re-review of 8ca8ea3e item 8, review P1-8): a card admitted during the fenced span refuses the switch;
  * §4 (cards stay intact): no question is lost across a rotation.
  *
  * World: the T9 rig (t9-fixtures.mjs: a real in-process DSH, core's manager session and history port, the real

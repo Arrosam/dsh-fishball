@@ -17,7 +17,7 @@
  * whichever of the two it takes).
  *
  * v3 public API assumed (the lead's contract): durable.js createDurableFiles(fs?, { root }?) with swap(file, value,
- * expected, check?) and no remove; journal.js writePointer(pointer, expected, check?) and repairPointer(); session.js
+ * expected, check?) and no remove or repair (R5); journal.js writePointer(pointer, expected, check?); session.js
  * historyPort().publish(next, expected, check); verify.js verifyOwners; HISTORY states … → published → done.
  */
 import assert from 'node:assert/strict'
@@ -31,7 +31,7 @@ import { settleFor, untilOrFail } from 'fishball-test-helpers/wait'
 import { INPROC } from '../manager/inproc.mjs'
 import { FIX, Log, text } from './b1-log.mjs'
 import { moduleOf, show } from './b2-fixtures.mjs'
-import { SPY, contentOf, fsError, rejectsHistory, spyFs, tempCase } from './b4-durable.mjs'
+import { SPY, contentOf, fsError, logText, rejectsHistory, spyFs, tempCase } from './b4-durable.mjs'
 import { LOG, hostError, lineOf, plain, rigOf } from './b6-fixtures.mjs'
 import { projectQuestions } from './b5-questions.mjs'
 import { answerOf, managerCards } from './t10-card.mjs'
@@ -53,9 +53,9 @@ const V3 = Object.freeze({
   }),
   reason: Object.freeze({ pointerMoved: 'pointer-moved', owners: 'owners' }),
   point: Object.freeze({ journal: 'journal:', pointer: 'pointer', rebind: 'rebind', before: 'before', after: 'after' }),
-  /** I2: history's temp and the aside copy of chat.json during a swap. */
+  /** I2: history's own temp beside chat.json during a swap; the ops that remove it. */
   tempSuffix: '.tmp',
-  prevSuffix: '.prev',
+  removals: Object.freeze(['rm', 'unlink']),
   /** A test-side writer's own temp name beside chat.json (never history's). */
   foreignSuffix: '.fbtest-foreign',
   link: 'link',
@@ -68,25 +68,15 @@ const V3 = Object.freeze({
   eio: 'EIO',
   journalFile: 'journal.json',
   generationFolder: Object.freeze(['history', '7']),
-  /** Injected fs errors (fs/promises patched process-wide for one case). */
+  /** Injected fs errors. */
   errno: Object.freeze({ eio: 'EIO', eperm: 'EPERM' }),
-  /** A due one-shot reminder in core's store (manager/reminders.js: <home>/fishball/reminders.json, version 1). */
-  reminder: Object.freeze({
-    store: Object.freeze(['fishball', 'reminders.json']), version: 1, status: 'active', kind: 'at',
-    id: 'fbtest-ht-v3-r4-reminder', title: 'fbtest ht-v3-r4 reminder', prompt: 'fbtestHtV3R4ReminderDuringTheFlip', overdueMs: 1000,
-  }),
   ok: Object.freeze({ ok: true }),
   /** Harness: a microtask-free pause so a queued card task reaches its activation wait. */
   queueMs: 100,
   /** The source log file's length and digest journaled in frozen. */
   sha: Object.freeze({ digest: 'sha256', encoding: 'hex' }),
-  /** NB-TAMPER: a header byte of the stored log (outside every event, so the events' digest cannot see it) is changed. */
-  tamper: Object.freeze({ marker: '"agentPreset":"', from: 'f', to: 'g' }),
-  /** Round 6 (Astra's review of 524e6cb8). */
-  r6: Object.freeze({ busy: 'busy' }),
   /** Round 5 (Astra's review of ddbb7c0e). */
-  r5: Object.freeze({ prose: 'prose', deferred: 'deferred', rotations: 2, participants: Object.freeze(['t9-first', 't9-second', 't9-third']), successorWrite: 'fbtest ht-v3-r5 the successor accepted this', directReply: 'plugin:fishball/direct-reply', planMode: 'plan/mode', verifyFailed: 'history-verify-failed', blocker: 'rebind-card-open', message: 'fbtest ht-v3-r5 an owner message after the deferred switch', stepMs: 400, notJson: '{"sessionId": ', noSession: '{"note":"not a pointer"}\n', changed: ' (edited)', damaged: '{"sessionId":"session-fishball-ht-v3-damaged","generation":-1}\n' }),
-  busyTurn: 'fbtest ht-v3-r4 a turn the successor manager is running',
+  r5: Object.freeze({ prose: 'prose', participants: Object.freeze(['t9-first', 't9-second', 't9-third']), successorWrite: 'fbtest ht-v3-r5 the successor accepted this', directReply: 'plugin:fishball/direct-reply', planMode: 'plan/mode', verifyFailed: 'history-verify-failed', blocker: 'rebind-card-open', message: 'fbtest ht-v3-r5 an owner message after the deferred switch', stepMs: 400, notJson: '{"sessionId": ', noSession: '{"note":"not a pointer"}\n', changed: ' (edited)', damaged: '{"sessionId":"session-fishball-ht-v3-damaged","generation":-1}\n' }),
   unrelatedTurn: 'fbtest ht-v3-agree unrelated second turn',
   /** "an unrelated stored session (12+ events)" */
   unrelatedEvents: 12,
@@ -212,8 +202,8 @@ function failForward(p) {
 /**
  * Wraps the pointer writers the coordinator may use (the session port's publish, the journal store's writePointer) so
  * that, on the first write whose next pointer satisfies isTarget, inject() runs at the latest moment a caller lets a
- * test reach: inside the caller's compare-and-swap check (after the temp is synced, right before the aside rename,
- * §2.10 I2), or just before the write when no check is passed. Answers T9Process's portWrap and filesWrap.
+ * test reach: inside the caller's compare-and-swap check (after the temp is synced, right before chat.json is read,
+ * R5), or just before the write when no check is passed. Answers T9Process's portWrap and filesWrap.
  */
 function atSwitch(isTarget, inject) {
   const once = { done: false }
@@ -239,23 +229,20 @@ const POINTERS = Object.freeze({
 })
 const { old: OLD, next: NEXT, theirs: THEIRS } = POINTERS
 const parsed = async (file) => { const text = await contentOf(file); return text === undefined ? undefined : JSON.parse(text) }
-/** A write's own temp beside file (<file>.<unique>.tmp; round 4: every write fills its own), never chat.json, its aside copy or a lock. */
+/** A write's own temp beside file (<file>.<unique>.tmp: every write fills its own), never chat.json or a lock. */
 const isTempOf = (file, name) => path.dirname(String(name)) === path.dirname(file) && path.basename(String(name)).startsWith(path.basename(file) + '.') && String(name).endsWith(V3.tempSuffix)
-/** durable files (root = the temp folder) over a spy port, for <root>/chat.json (holding prior, when given); fail(op, target, args, world) may act and inject. */
+/** durable files (root = the temp folder) over a spy port, for <root>/chat.json (holding prior, a pointer or raw text, when given); fail(op, target, args, world) may act and inject. */
 async function swapWorld(root, fail, prior) {
   const file = path.join(root, T9.dirs.pointer)
-  const world = { file, prev: file + V3.prevSuffix, root }
+  const world = { file, root }
   const spy = spyFs({ fail: (op, target, args) => fail?.(op, target, args, world) })
   world.durable = (await moduleOf('durable')).createDurableFiles(spy.port, { root })
   world.log = spy.log
   world.journal = async () => (await moduleOf('journal')).createJournalStore({ directory: root, pointerFile: file, files: world.durable })
-  if (prior !== undefined) await fsp.writeFile(file, lineOf(prior))
+  if (prior !== undefined) await fsp.writeFile(file, typeof prior === 'string' ? prior : lineOf(prior))
   return world
 }
-/** Another writer installs POINTERS.theirs as file (atomically, under its own temp name). */
-const installTheirs = (file) => { fs.writeFileSync(file + V3.foreignSuffix, lineOf(POINTERS.theirs)); fs.renameSync(file + V3.foreignSuffix, file) }
-/** chat.json renamed aside to chat.json.prev (I2). */
-const isAside = (op, args, file) => op === SPY.rename && String(args[0]) === file && String(args[1]) === file + V3.prevSuffix
+/** A rename or link onto file. */
 const isOnto = (op, args, file) => [SPY.rename, V3.link].includes(op) && String(args[1]) === file
 
 export function registerKeepCases() {
@@ -268,7 +255,6 @@ export function registerKeepCases() {
   registerOcc()
   registerPage(t)
   registerLate(t)
-  registerR4Temp(t)
   registerR4Deadlock(t)
   registerNbRecord(t)
   registerNbApi(t)
@@ -276,13 +262,11 @@ export function registerKeepCases() {
   registerR5Fence(t)
   registerR5State(t)
   registerR5Partial(t)
-  registerR5Restart(t)
-  registerR6Window()
 }
 
 // ============================================================== HT-V3-PUB: I2 publication is a compare-and-swap
 function registerPub(t) {
-  t('HT-V3-PUB-DT-01', 'forward switch', 'a competing chat.json written at the moment of the forward switch (after the CAS check, before the aside rename) is never overwritten: chat.json keeps its bytes, the generation is rolled-back (history-publish-failed) or stopped, never done; nothing deleted; a restart changes neither', async (tc) => {
+  t('HT-V3-PUB-DT-01', 'forward switch', 'a competing chat.json written at the moment of the forward switch (inside its check, before chat.json is read) is never overwritten: chat.json keeps its bytes, the generation is rolled-back (history-publish-failed) or stopped, never done; nothing deleted; a restart changes neither', async (tc) => {
     const s = t9Scope(tc)
     const box = {}
     const sw = atSwitch((next) => next?.sessionId !== undefined && next.sessionId !== sourceOf(s), () => { box.bytes = foreignPointer(s.home, { sessionId: V3.competitor }) })
@@ -328,64 +312,66 @@ function registerPub(t) {
     assert.ok((await bytesOf(p, V3.competitor)).subarray(0, before.length).equals(before), 'the session the disk names lost its log')
   })
 
-  // ---------------------------------------------------------------- durable.swap over a spy fs port
-  /** [row, prior chat.json, expected, inject(op, args, world) → true once it acted]. */
-  const COMPETING = [
-    ['a competitor replaces chat.json right before the aside rename', OLD, OLD, (op, args, w) => isAside(op, args, w.file) && (fs.writeFileSync(w.file, lineOf(THEIRS)), true)],
-    ['a competitor creates chat.json between the aside rename and the link (EEXIST)', OLD, OLD, (op, args, w) => op === V3.link && String(args[1]) === w.file && (fs.writeFileSync(w.file, lineOf(THEIRS)), true)],
-    ['chat.json already holds another pointer than expected', THEIRS, OLD, () => false],
-    ['expected none (a first record) but chat.json exists', THEIRS, undefined, () => false],
+  // ---------------------------------------------------------------- durable.swap: one decision table over the R5 order
+  /** The swap's own commit onto chat.json: its temp renamed or linked there. */
+  const commits = (op, args, w) => isOnto(op, args, w.file) && isTempOf(w.file, args[0])
+  /** Another writer's chat.json right before the swap commits (after its read), once. */
+  const competitorBeforeCommit = (op, file, args, w, state) => { if (!state.done && commits(op, args, w)) { state.done = true; fs.writeFileSync(w.file, lineOf(THEIRS)) } }
+  const failCommit = (ops, errno) => (op, file, args, w, state) => (!state.done && ops.includes(op) && commits(op, args, w) ? ((state.done = true), fsError(errno)) : undefined)
+  const failAfterCommit = (when, errno) => (op, file, args, w, state) => {
+    if (commits(op, args, w)) state.committed = true
+    return state.committed && !state.done && when(op, file, w) ? ((state.done = true), fsError(errno)) : undefined
+  }
+  const PRETTY = JSON.stringify(OLD, null, 2) + '\n'
+  const MOVED = { code: V3.code.publishFailed, reason: V3.reason.pointerMoved }
+  /**
+   * [row, chat.json before (a pointer, raw text, or undefined: none), expected, fail(op, file, args, world, state), outcome]:
+   * outcome {value} resolves with chat.json holding value; {code, reason?, file} rejects with a HistoryError and chat.json
+   * holds file (undefined: absent); {refused, file} rejects with check()'s own error. Every row: no other file than
+   * chat.json and the swap's own temps (no aside or taken copy); a resolved row leaves no temp (the EPERM row excepted).
+   */
+  const SWAPS = [
+    ['the expected pointer on disk (order)', OLD, OLD, undefined, { value: NEXT, order: true }],
+    ['expected given as the exact text on disk', OLD, lineOf(OLD), undefined, { value: NEXT }],
+    ['expected text, the same pointer spelled differently on disk', PRETTY, lineOf(OLD), undefined, { ...MOVED, file: OLD }],
+    ['chat.json already holds the value (nothing written)', NEXT, OLD, undefined, { value: NEXT, unwritten: true }],
+    ['chat.json holds another pointer', THEIRS, OLD, undefined, { ...MOVED, file: THEIRS }],
+    ['check() rejects', OLD, OLD, undefined, { refused: true, file: OLD }],
+    ['a competitor writes chat.json between the read and the rename (overwritten: accepted)', OLD, OLD, competitorBeforeCommit, { value: NEXT }],
+    ['EIO on the rename', OLD, OLD, failCommit([SPY.rename], V3.eio), { code: V3.code.publishFailed, file: OLD }],
+    ['EIO on the folder fsync after the rename', OLD, OLD, failAfterCommit((op, file, w) => op === SPY.sync && file === w.root, V3.eio), { code: V3.code.pointerUnknown, file: NEXT }],
+    ['expected none, no chat.json (create-if-absent link)', undefined, undefined, undefined, { value: NEXT }],
+    ['expected none, chat.json exists', THEIRS, undefined, undefined, { ...MOVED, file: THEIRS }],
+    ['expected none, a competitor creates chat.json before the link (EEXIST)', undefined, undefined, competitorBeforeCommit, { ...MOVED, file: THEIRS }],
+    ['expected none, EPERM removing the temp after the link', undefined, undefined, failAfterCommit((op, file, w) => V3.removals.includes(op) && isTempOf(w.file, file), V3.errno.eperm), { value: NEXT, temp: true }],
   ]
-  for (const [row, prior, expected, inject] of COMPETING) {
-    tempCase('HT-V3-PUB-DT-03', row, 'durable.swap: ' + row + ' → HistoryError history-publish-failed (reason pointer-moved); chat.json holds the other pointer, never ours', async (root) => {
-      const acted = { done: false }
-      const w = await swapWorld(root, (op, file, args, world) => { if (!acted.done && inject(op, args, world)) acted.done = true }, prior)
-      await rejectsHistory(w.durable.swap(w.file, NEXT, expected), V3.code.publishFailed, V3.reason.pointerMoved)
-      assert.deepEqual(await parsed(w.file), THEIRS, 'chat.json does not hold the competing pointer')
-      if (row.includes('EEXIST')) assert.deepEqual(await parsed(w.prev), OLD, 'the expected pointer is not kept aside (I1)')
+  for (const [row, prior, expected, fail, outcome] of SWAPS) {
+    tempCase('HT-V3-PUB-DT-03', row, 'durable.swap(chat.json, next, expected): ' + row + ' → ' + (outcome.value ? 'resolves, chat.json holds next' : outcome.refused ? "check()'s error" : 'HistoryError ' + outcome.code + (outcome.reason ? ' (' + outcome.reason + ')' : '')), async (root) => {
+      const state = {}
+      const w = await swapWorld(root, fail && ((op, file, args, world) => fail(op, file, args, world, state)), prior)
+      const checks = []
+      const refusal = new Error('fbtest ht-v3 check refused')
+      const swap = w.durable.swap(w.file, NEXT, expected, async () => { checks.push(w.log.length); if (outcome.refused) throw refusal })
+      if (outcome.value) assert.equal(await swap, undefined)
+      else if (outcome.refused) await assert.rejects(swap, (error) => error === refusal)
+      else await rejectsHistory(swap, outcome.code, outcome.reason)
+      assert.deepEqual(await parsed(w.file), plain(outcome.value ?? outcome.file), 'chat.json')
+      assert.equal(checks.length, 1, 'check() did not run exactly once')
+      const others = fs.readdirSync(root).filter((name) => name !== T9.dirs.pointer)
+      assert.deepEqual(others.filter((name) => !isTempOf(w.file, path.join(root, name))), [], 'files beside chat.json')
+      if (outcome.value && !outcome.temp) assert.deepEqual(others, [], 'a temp was left')
+      if (outcome.unwritten) assert.equal(w.log.some((e) => isOnto(e.op, e.args, w.file)), false, 'chat.json was written')
+      if (!outcome.order) return
+      // the temp filled and fsynced → check() → chat.json read → the temp renamed over it → the folder fsynced
+      const synced = w.log.findIndex((e) => e.op === SPY.sync && isTempOf(w.file, e.file))
+      const read = w.log.findIndex((e, i) => i >= checks[0] && e.file === w.file && !isOnto(e.op, e.args, w.file))
+      const renamed = w.log.findIndex((e) => e.op === SPY.rename && commits(e.op, e.args, w))
+      const folder = w.log.findIndex((e, i) => i > renamed && e.op === SPY.sync && e.file === root)
+      assert.ok(synced >= 0 && synced < checks[0], 'the temp is not fsynced before check()')
+      assert.ok(read >= checks[0] && renamed > read, 'chat.json is not read between check() and the rename: ' + logText(w.log))
+      assert.ok(folder > renamed, 'the folder is not fsynced after the rename')
     })
   }
-  tempCase('HT-V3-PUB-ST-04', 'swap order', 'durable.swap(chat.json, next, old): the temp fsynced, then check(), then chat.json renamed aside to chat.json.prev, then the temp hard-linked to chat.json, then the folder fsynced; chat.json holds next', async (root) => {
-    const w = await swapWorld(root, undefined, OLD)
-    const checks = []
-    await w.durable.swap(w.file, NEXT, OLD, async () => { checks.push(w.log.length) })
-    assert.deepEqual(await parsed(w.file), NEXT, 'chat.json')
-    const synced = w.log.findIndex((e) => e.op === SPY.sync && isTempOf(w.file, e.file))
-    const aside = w.log.findIndex((e) => isAside(e.op, e.args, w.file))
-    const linked = w.log.findIndex((e) => e.op === V3.link && isTempOf(w.file, e.args[0]) && String(e.args[1]) === w.file)
-    const folder = w.log.findIndex((e, i) => i > linked && e.op === SPY.sync && e.file === root)
-    assert.equal(checks.length, 1, 'check() did not run once')
-    assert.ok(synced >= 0 && synced < checks[0], 'the temp is not fsynced before check()')
-    assert.ok(aside >= checks[0], 'chat.json is not renamed aside after check()')
-    assert.ok(linked > aside, 'the temp is not hard-linked to chat.json after the aside rename')
-    assert.equal(w.log.some((e) => e.op === SPY.rename && String(e.args[1]) === w.file), false, 'a rename (not a link) replaced chat.json')
-    assert.ok(folder > linked, 'the folder is not fsynced after the link')
-  })
-  tempCase('HT-V3-PUB-DT-05', 'check rejects', 'durable.swap: a rejecting check() → the same error, chat.json unchanged and never renamed aside', async (root) => {
-    const w = await swapWorld(root, undefined, OLD)
-    const refusal = new Error('fbtest ht-v3 check refused')
-    await assert.rejects(w.durable.swap(w.file, NEXT, OLD, async () => { throw refusal }), (error) => error === refusal)
-    assert.deepEqual(await parsed(w.file), OLD)
-    assert.equal(w.log.some((e) => isAside(e.op, e.args, w.file)), false, 'chat.json was renamed aside')
-  })
-  tempCase('HT-V3-PUB-DT-05', 'first record, no file', 'durable.swap with expected none and no chat.json → linked into place; chat.json holds the value', async (root) => {
-    const w = await swapWorld(root)
-    await w.durable.swap(w.file, OLD, undefined)
-    assert.deepEqual(await parsed(w.file), OLD)
-  })
-  tempCase('HT-V3-PUB-DT-05', 'journal first record', 'journal.writePointer(pointer, undefined) over an existing chat.json → history-publish-failed (pointer-moved), chat.json unchanged', async (root) => {
-    const w = await swapWorld(root, undefined, THEIRS)
-    await rejectsHistory((await w.journal()).writePointer(OLD, undefined), V3.code.publishFailed, V3.reason.pointerMoved)
-    assert.deepEqual(await parsed(w.file), THEIRS)
-  })
-  tempCase('HT-V3-PUB-DT-05', 'repair after a cut between aside and link', 'journal.repairPointer(): chat.json absent beside chat.json.prev → chat.json holds the .prev pointer again (linked back), readPointer answers it', async (root) => {
-    const w = await swapWorld(root)
-    await fsp.writeFile(w.prev, lineOf(OLD))
-    const files = await w.journal()
-    await files.repairPointer()
-    assert.deepEqual(await parsed(w.file), OLD)
-    assert.deepEqual(plain(await files.readPointer()), OLD)
-  })
 }
 
 // ============================================================== HT-V3-MOVED: R3 a done generation never follows the pointer
@@ -696,25 +682,75 @@ async function spiedRoutes(s, fail) {
   }
 }
 
+const builtinFs = createRequire(import.meta.url)('node:fs/promises')
+/**
+ * Replaces fs/promises' `name` for every module of this process (node:module syncBuiltinESMExports updates the ESM
+ * bindings, so core's session.js is reached too) until the case ends; wrap(original) answers the replacement.
+ */
+function patchFs(tc, name, wrap) {
+  const original = builtinFs[name]
+  builtinFs[name] = wrap(original)
+  syncBuiltinESMExports()
+  tc.after(() => { builtinFs[name] = original; syncBuiltinESMExports() })
+}
+
 function registerDur(t) {
-  t('HT-V3-DUR-ST-01', 'EIO on the folder fsync after the switch', "the pointer's parent-folder fsync fails (EIO) after the forward switch put the successor's chat.json in place: the switch is aborted, chat.json holds the old pointer again (its bytes), the generation is rolled-back (history-publish-failed), the source is the live manager, nothing deleted, no participant moved", async (tc) => {
+  /** [row, chat.json reverted to the source before the restart, the generation's end state after it]. */
+  const UNKNOWN = [['the restart as it is', false, S.done], ['chat.json reverted to the source before the restart', true, S.rolledBack]]
+  for (const [row, revert, end] of UNKNOWN) {
+    t('HT-V3-DUR-ST-01', row, "R5: the pointer's folder fsync fails (EIO) right after the switch renamed the successor's pointer over chat.json → history-pointer-unknown: the coordinator stops (no rollback in process: the journal stays successor-staged, chat.json the successor's, another resume() writes nothing); the next start decides from disk (" + row + ' → ' + end + '), nothing deleted', async (tc) => {
+      const s = t9Scope(tc)
+      const inj = { committed: false, done: false }
+      const fail = (op, file, args) => {
+        if (isOnto(op, args, s.home.pointerFile) && isTempOf(s.home.pointerFile, args[0])) inj.committed = true
+        if (inj.committed && !inj.done && op === SPY.sync && file === s.home.directory) { inj.done = true; return fsError(V3.eio) }
+        return undefined
+      }
+      const { p } = await seededRun(s, { options: await spiedRoutes(s, fail) })
+      assert.ok(inj.done, 'harness: no folder fsync after the switch was failed')
+      const j = await s.home.latest()
+      assert.equal(j.state, S.staged, 'the generation moved on in process: ' + show({ state: j.state, failure: j.failure }))
+      assert.deepEqual(await s.home.pointer(), { sessionId: j.successor.sessionId, generation: j.generation, manifest: REQ.manifestRef(j.generation) }, 'chat.json')
+      const journalBytes = await fsp.readFile(await s.home.journalPath(j.generation), 'utf8')
+      await resumeOnce(p)
+      assert.equal(await fsp.readFile(await s.home.journalPath(j.generation), 'utf8'), journalBytes, 'the stopped coordinator wrote the journal again')
+      assertUntouched([p])
+      await p.close()
+      if (revert) foreignPointer(s.home, { sessionId: sourceOf(s) })
+      const next = await reopenHome(s)
+      await bounded(next.manager.activate())
+      await runIdle(s, next)
+      const last = await s.home.journalOf(j.generation)
+      assert.equal(last.state, end, 'after the restart: ' + show({ state: last.state, failure: last.failure }))
+      // a crash rollback retries its boundary at once: a later done generation may own chat.json by now
+      const latest = await s.home.latest()
+      const owner = end === S.done ? j.successor.sessionId : latest.generation > j.generation && latest.state === S.done ? latest.successor.sessionId : sourceOf(s)
+      assert.equal((await s.home.pointer()).sessionId, owner, 'chat.json after the restart')
+      assertReferences([p, next], owner, sourceOf(s))
+      await assertStored(next, [sourceOf(s), ...idsOf(j)])
+    })
+  }
+
+  t('HT-V3-DUR-ST-03', 'EIO on the rename at the switch', "review P3 (R5): the rename at the publish switch fails once (EIO, chat.json unchanged) → history-publish-failed: the generation is rolled-back with that failure, the source stays the manager and the coordinator keeps running: the next completed boundary rotates to done", async (tc) => {
     const s = t9Scope(tc)
-    const inj = { committed: false, done: false }
-    const fail = (op, file, args) => {
-      // only the switch's own link of its temp (start-up recovery's repair links chat.json.prev, and fails on a fresh home)
-      if (isOnto(op, args, s.home.pointerFile) && isTempOf(s.home.pointerFile, args[0])) inj.committed = true
-      if (inj.committed && !inj.done && op === SPY.sync && file === s.home.directory) { inj.done = true; return fsError(V3.eio) }
-      return undefined
-    }
-    const box = {}
-    const { p } = await seededRun(s, { setup: async () => { box.bytes = await s.home.pointerBytes() }, options: await spiedRoutes(s, fail) })
-    assert.ok(inj.done, 'harness: no folder fsync after the switch was failed')
+    const inj = { done: false }
+    // the first rename touching chat.json, whatever its order (an older switch renamed chat.json aside first), on every route
+    patchFs(tc, 'rename', (rename) => async (from, to, ...rest) => {
+      if (!inj.done && [String(from), String(to)].includes(s.home.pointerFile)) { inj.done = true; throw fsError(V3.eio) }
+      return rename(from, to, ...rest)
+    })
+    const { p } = await seededRun(s)
+    assert.ok(inj.done, 'harness: the switch was not reached')
     const j = await s.home.latest()
     assertEnded(j, S.rolledBack, V3.code.publishFailed)
-    assert.equal(await s.home.pointerBytes(), box.bytes, 'chat.json does not hold the old pointer')
-    assert.equal(idOf(p.port.live() ?? await p.manager.activate()), sourceOf(s), 'the live manager is not the source')
-    await assertStored(p, [sourceOf(s), ...idsOf(j)])
-    assertUntouched([p])
+    assert.deepEqual(await s.home.pointer(), { sessionId: sourceOf(s) }, 'chat.json')
+    const live = p.port.live() ?? (await bounded(p.manager.activate())).value
+    assert.equal(idOf(live), sourceOf(s), 'the live manager is not the source')
+    await p.boundary(live)
+    const next = await s.home.untilAfter(j.generation, [S.done, S.rolledBack], V3.settleMs * 3).catch(() => s.home.latest())
+    assert.ok(next.generation > j.generation && next.state === S.done, 'the next boundary did not rotate: ' + show({ generation: next.generation, state: next.state, failure: next.failure }))
+    assert.deepEqual(await s.home.pointer(), { sessionId: next.successor.sessionId, generation: next.generation, manifest: REQ.manifestRef(next.generation) }, 'chat.json after the next boundary')
+    await assertStored(p, [sourceOf(s), ...idsOf(j), ...idsOf(next)])
   })
 
   t('HT-V3-DUR-ST-02', "the 'published' journal renamed, then EIO", "the 'published' journal write renames, then reports EIO: the coordinator stops (no read-back reconciliation): the journal on disk stays published, chat.json names the successor, no participant moves and another resume() writes nothing; a restart finishes the generation done with every participant on the successor, nothing deleted", async (tc) => {
@@ -750,26 +786,6 @@ function registerDur(t) {
     await assertStored(next, [sourceOf(s), ...idsOf(j)])
   })
 
-  // ---------------------------------------------------------------- the file protocol over a spy fs port
-  /** [row, extra fault on the restore (chat.json.prev renamed back), expected code]. */
-  const AFTER_LINK = [['the restore succeeds', false, undefined], ['the restore fails too', true, V3.code.pointerUnknown]]
-  for (const [row, restoreFails, code] of AFTER_LINK) {
-    tempCase('HT-V3-DUR-DT-03', row, 'durable.swap: EIO on the folder fsync after the link, ' + row + ' → rejects' + (code ? ' with HistoryError ' + code + ' (the state is uncertain)' : ' and chat.json holds the expected pointer again'), async (root) => {
-      const inj = { linked: false, synced: false }
-      const w = await swapWorld(root, (op, file, args, world) => {
-        if (isOnto(op, args, world.file)) inj.linked = true
-        if (inj.linked && !inj.synced && op === SPY.sync && file === world.root) { inj.synced = true; return fsError(V3.eio) }
-        if (restoreFails && inj.synced && op === V3.link && String(args[0]) === world.prev) return fsError(V3.eio)
-        return undefined
-      }, OLD)
-      if (code) await rejectsHistory(w.durable.swap(w.file, NEXT, OLD), code)
-      else {
-        await assert.rejects(w.durable.swap(w.file, NEXT, OLD))
-        assert.deepEqual(await parsed(w.file), OLD, 'chat.json was not restored')
-      }
-      assert.ok(inj.synced, 'harness: the folder fsync after the link was not reached')
-    })
-  }
   tempCase('HT-V3-DUR-ST-04', 'makeDirectory retried', 'makeDirectory(<root>/history/7): the first call fails on a parent fsync (EIO); the retry, with every folder now existing, opens and fsyncs <root>/history and <root> again (I7: a retry never skips a directory because it exists)', async (root) => {
     const inj = { done: false }
     const w = await swapWorld(root, (op) => { if (!inj.done && op === SPY.sync) { inj.done = true; return fsError(V3.eio) } return undefined })
@@ -919,70 +935,6 @@ function registerLate(t) {
 }
 
 // ============================================================== HT-V3-R4: the fourth review (a3ff148b)
-// ---------------------------------------------------------------- fs/promises patched process-wide for one case
-const builtinFs = createRequire(import.meta.url)('node:fs/promises')
-/**
- * Replaces fs/promises' \`name\` for every module of this process (node:module syncBuiltinESMExports updates the ESM
- * bindings, so core's session.js, whose journal store uses the real fs, is reached too) until the case ends.
- * wrap(original) answers the replacement; it must call original for everything it does not inject.
- */
-function patchFs(tc, name, wrap) {
-  const original = builtinFs[name]
-  builtinFs[name] = wrap(original)
-  syncBuiltinESMExports()
-  const restore = () => { if (builtinFs[name] === original) return; builtinFs[name] = original; syncBuiltinESMExports() }
-  tc.after(restore)
-  return restore
-}
-/** The pointer a temp beside chat.json holds (the switch being made), or undefined. */
-function tempPointer(file) {
-  try { return JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return undefined }
-}
-
-// ---------------------------------------------------------------- R4-TEMP: the temp's removal fails after a successful switch
-/** Whether two paths name the same file (inode, hard links of one file), both existing. */
-function sameFile(a, b) {
-  try { const [x, y] = [fs.statSync(a), fs.statSync(b)]; return x.ino === y.ino && x.dev === y.dev } catch { return false }
-}
-
-function registerR4Temp(t) {
-  t('HT-V3-R4-TEMP-ST-01', "EPERM removing the forward switch's temp", "the forward switch links the successor's pointer into chat.json, then removing its temp fails (EPERM): the switch is done — the generation ends done, chat.json the successor's pointer, the successor the live manager (X1, the next activation) without a restart, every participant on it", async (tc) => {
-    const s = t9Scope(tc)
-    const inj = { done: false }
-    patchFs(tc, 'rm', (rm) => async (target, ...rest) => {
-      if (!inj.done && isTempOf(s.home.pointerFile, target) && s.home.seeded && sameFile(String(target), s.home.pointerFile) && tempPointer(String(target))?.generation !== undefined) {
-        inj.done = true
-        throw fsError(V3.errno.eperm)
-      }
-      return rm(target, ...rest)
-    })
-    const { p } = await seededRun(s)
-    assert.ok(inj.done, "harness: the temp's removal after the link was not reached")
-    const j = await s.home.latest()
-    const successor = j.successor?.sessionId
-    assert.equal(j.state, S.done, 'the generation is ' + show({ state: j.state, failure: j.failure }) + ', expected done')
-    assert.deepEqual(await s.home.pointer(), { sessionId: successor, generation: j.generation, manifest: REQ.manifestRef(j.generation) }, 'chat.json')
-    const activated = await bounded(p.manager.activate())
-    assert.equal(activated.error, undefined, 'the next activation failed: ' + activated.error?.message)
-    assert.equal(idOf(activated.value), successor, 'the next activation is not the successor')
-    assert.equal(p.manager.sessionId(), successor, 'X1 does not name the successor')
-    assertReferences([p], successor, sourceOf(s))
-    await assertStored(p, [sourceOf(s), ...idsOf(j)])
-  })
-
-  tempCase('HT-V3-R4-TEMP-DT-02', 'EPERM on the temp after the link', "durable.swap: the temp's removal after a successful link and folder fsync fails (EPERM) → the switch is done: swap resolves and chat.json holds the new pointer", async (root) => {
-    const inj = { linked: false, done: false }
-    const w = await swapWorld(root, (op, file, args, world) => {
-      if (isOnto(op, args, world.file)) inj.linked = true
-      if (inj.linked && !inj.done && op === 'rm' && isTempOf(world.file, file)) { inj.done = true; return fsError(V3.errno.eperm) }
-      return undefined
-    }, OLD)
-    await w.durable.swap(w.file, NEXT, OLD)
-    assert.ok(inj.done, "harness: the temp's removal after the link was not reached")
-    assert.deepEqual(await parsed(w.file), NEXT)
-  })
-}
-
 // ---------------------------------------------------------------- R4-DEADLOCK: participants' own queues vs the manager's quiesce
 function registerR4Deadlock(t) {
   t('HT-V3-R4-DEADLOCK-ST-02', 'a card answer as the quiesce starts', "core's question cards as the first participant; the moment the rotation's quiesce stands the manager down (inside its runMaintenance, X1 still naming it) an amenity question is projected and the owner answers it: the card task resolves the manager (waiting on the quiesce) while holding the cards' queue, and the switch re-checks the cards' blockers → no deadlock: the rotation defers (chat.json stays the source's, no participant moved), the answer is accepted and reaches the amenity once, and a later job rotates to done", async (tc) => {
@@ -1118,7 +1070,7 @@ function step() {
 
 function registerR5Cas(t) {
   const R = V3.r5
-  tempCase('HT-V3-R5-CAS-ST-01', 'first record racing a swap', "a first manager's record (one process) and a rotation's swap old → next (another) interleaved step by step (the record fills its temp after the swap filled its own, the swap's aside rename waits for that, the record's commit waits for the swap): the swap never reports success while chat.json holds the record's value, and the record never replaces the valid pointer that existed", async (root) => {
+  tempCase('HT-V3-R5-CAS-ST-01', 'first record racing a swap', "a first manager's record (one process) and a rotation's swap old → next (another) interleaved step by step (the record fills its temp after the swap filled its own, the swap's rename waits for that, the record's commit waits for the swap): the swap never reports success while chat.json holds the record's value, and the record never replaces the valid pointer that existed", async (root) => {
     const file = path.join(root, T9.dirs.pointer)
     await fsp.writeFile(file, lineOf(OLD))
     const [swapFilled, recordFilled, swapEnded] = [step(), step(), step()]
@@ -1128,7 +1080,7 @@ function registerR5Cas(t) {
     })
     const swapPort = gatedFs(async (op, args) => {
       if (op === SPY.close && isTempOf(file, String(args[0]))) swapFilled.fire()
-      if (op === SPY.rename && String(args[0]) === file) await recordFilled.reached()
+      if (op === SPY.rename && String(args[1]) === file) await recordFilled.reached()
     })
     // the record's port also reports when its temp is filled (closed)
     const recordGated = Object.freeze(Object.fromEntries(Object.entries(recordPort).map(([name, fn]) => [name, typeof fn !== 'function' ? fn : async (...args) => {
@@ -1144,30 +1096,6 @@ function registerR5Cas(t) {
     assert.notDeepEqual(now, plain(THEIRS), "the record replaced the pointer that existed (chat.json holds the record's value; the swap " + swapped.status + ')')
     if (swapped.status === 'fulfilled') assert.deepEqual(now, plain(NEXT), 'the swap reported success while chat.json holds ' + show(now))
   })
-
-  /** [row, when the competitor installs its pointer: at the failed folder fsync / at the restore's own write onto chat.json]. */
-  const RESTORES = [['before the restore', 'sync'], ['during the restore', 'restore']]
-  for (const [row, when] of RESTORES) {
-    tempCase('HT-V3-R5-CAS-DT-02', row, 'durable.swap old → next: the folder fsync after the link fails (EIO) and another writer installs its pointer ' + row + ': the restore never overwrites it (chat.json keeps theirs) and the swap rejects with HistoryError history-pointer-unknown (the coordinator stops)', async (root) => {
-      const inj = { linked: false, failed: false, installed: false }
-      const install = (target) => { inj.installed = true; installTheirs(target) }
-      const w = await swapWorld(root, (op, target, args, world) => {
-        if (!inj.failed && isOnto(op, args, world.file) && isTempOf(world.file, String(args[0]))) inj.linked = true
-        if (inj.linked && !inj.failed && op === SPY.sync && target === world.root) {
-          inj.failed = true
-          if (when === 'sync') install(world.file)
-          return fsError(V3.eio)
-        }
-        if (inj.failed && !inj.installed && when === 'restore' && isOnto(op, args, world.file)) install(world.file)
-        return undefined
-      }, OLD)
-      const outcome = w.durable.swap(w.file, NEXT, OLD)
-      await outcome.catch(() => {})
-      assert.ok(inj.installed, 'harness: the competitor was not installed')
-      assert.deepEqual(await parsed(w.file), plain(THEIRS), "the restore overwrote the other writer's pointer")
-      await rejectsHistory(outcome, V3.code.pointerUnknown)
-    })
-  }
 
   /** [row, chat.json before (undefined: none; a string: raw bytes), foreign (the raw text readRecord ignored), the record replaces it]. */
   const RECORDS = [
@@ -1281,76 +1209,3 @@ function registerR5Partial(t) {
     assert.ok(holdsText(await p.events(successor), V3.r5.successorWrite), "the successor lost the owner's message")
   })
 }
-
-// ---------------------------------------------------------------- R5-RESTART: a cut inside a switch
-
-function registerR5Restart(t) {
-  t('HT-V3-R5-RESTART-ST-01', 'a cut between the aside rename and the link', "a crash right before the forward switch, its aside rename done (chat.json moved to chat.json.prev), then a restart: the repaired chat.json is not a hard link of chat.json.prev (no alias), and the next two rotations still switch (no EEXIST, no no-op rename): each ends done with chat.json its successor's pointer", async (tc) => {
-    const s = t9Scope(tc)
-    const first = await seededRun(s, { hook: async (arg) => { if (arg.point === V3.point.pointer && arg.phase === V3.point.before) throw new Error(V3.crash) } })
-    const cut = await s.home.latest()
-    assert.equal(cut.state, S.staged, 'harness: the cut generation is ' + cut.state)
-    await first.p.close()
-    const prev = s.home.pointerFile + V3.prevSuffix
-    await fsp.rename(s.home.pointerFile, prev)
-    const p = await reopenHome(s)
-    assert.deepEqual(await s.home.pointer(), { sessionId: sourceOf(s) }, 'chat.json was not repaired')
-    assert.equal(sameFile(s.home.pointerFile, prev), false, 'the repaired chat.json is a hard link of chat.json.prev')
-    let live = (await bounded(p.manager.activate())).value
-    for (let round = 0; round < V3.r5.rotations; round++) {
-      const before = (await s.home.latest()).generation
-      if (round > 0) await p.boundary(live)
-      await resumeOnce(p)
-      await s.home.untilAfter(round > 0 ? before : cut.generation, [S.done, S.rolledBack], V3.settleMs * 3).catch(() => {})
-      const j = await s.home.latest()
-      assert.equal(j.state, S.done, 'rotation ' + (round + 1) + ' after the repair did not switch: ' + show({ generation: j.generation, state: j.state, failure: j.failure }))
-      assert.deepEqual(await s.home.pointer(), { sessionId: j.successor.sessionId, generation: j.generation, manifest: REQ.manifestRef(j.generation) }, 'chat.json after rotation ' + (round + 1))
-      live = p.port.live() ?? (await bounded(p.manager.activate())).value
-    }
-  })
-}
-
-// ============================================================== HT-V3-R6: Astra's round-5 review (524e6cb8)
-// ---------------------------------------------------------------- R6-WINDOW: a crash inside a switch's take-back
-/**
- * durable.swap old → next whose folder fsync after the link fails (EIO); diesAfter(op, args, world) names the op right
- * after which the process dies (every later op fails). Answers the world after the swap settled, with a restarted port.
- */
-async function crashedSwap(root, diesAfter, onSync = () => {}) {
-  const inj = { linked: false, failed: false, dying: false, crashed: false }
-  const w = await swapWorld(root, (op, target, args, world) => {
-    inj.crashed ||= inj.dying
-    if (inj.crashed) return fsError(V3.crash)
-    if (!inj.failed && isOnto(op, args, world.file) && isTempOf(world.file, String(args[0]))) inj.linked = true
-    if (inj.linked && !inj.failed && op === SPY.sync && target === world.root) {
-      inj.failed = true
-      onSync(world)
-      return fsError(V3.eio)
-    }
-    inj.dying = inj.failed && diesAfter(op, args, world)
-    return undefined
-  }, OLD)
-  await w.durable.swap(w.file, NEXT, OLD).catch(() => {})
-  assert.ok(inj.crashed, 'harness: the crash point was not reached')
-  w.restarted = (await moduleOf('durable')).createDurableFiles(undefined, { root })
-  return w
-}
-
-function registerR6Window() {
-  tempCase('HT-V3-R6-WINDOW-DT-01', 'theirs installed, crash after the take-back moved it', "durable.swap old → next: another writer installs theirs, the folder fsync fails (EIO) and the process dies right after the take-back moved chat.json off its name: a restart's repair puts theirs back as chat.json (never old from chat.json.prev alone), under no other name", async (root) => {
-    const w = await crashedSwap(root, (op, args, world) => op === SPY.rename && String(args[0]) === world.file, (world) => installTheirs(world.file))
-    await w.restarted.repair(w.file)
-    assert.deepEqual(await parsed(w.file), plain(THEIRS), 'chat.json after the repair')
-    const names = fs.readdirSync(root).filter((name) => path.join(root, name) !== w.file && fs.readFileSync(path.join(root, name), 'utf8') === lineOf(THEIRS))
-    assert.deepEqual(names, [], 'theirs is also kept under ' + names)
-  })
-  tempCase('HT-V3-R6-WINDOW-DT-02', 'crash after the put-back link', "durable.swap old → next: the folder fsync fails (EIO), the take-back links chat.json.prev back and the process dies before dropping that name (two names, one file): after a restart's repair no alias is left and the next two switches (old → next, next → theirs) succeed", async (root) => {
-    const w = await crashedSwap(root, (op, args, world) => op === V3.link && String(args[0]) === world.prev)
-    await w.restarted.repair(w.file)
-    assert.equal(sameFile(w.file, w.prev), false, 'chat.json is still a hard link of chat.json.prev')
-    await w.restarted.swap(w.file, NEXT, OLD)
-    await w.restarted.swap(w.file, THEIRS, NEXT)
-    assert.deepEqual(await parsed(w.file), plain(THEIRS), 'chat.json after the two switches')
-  })
-}
-

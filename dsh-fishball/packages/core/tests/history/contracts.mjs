@@ -44,6 +44,8 @@ const REQ = Object.freeze({
   journalVersion: 1,
   pointer: Object.freeze({ sessionId: 'sessionId', generation: 'generation', manifest: 'manifest' }),
   files: Object.freeze({ directory: 'history', journal: 'journal.json', manifest: 'manifest.json', seqMap: 'seqmap.json' }),
+  /** R5: no aside copy and no take-back name beside chat.json. */
+  withdrawnFiles: Object.freeze(['asideSuffix', 'takenSuffix']),
   logPrefix: 'history-',
   logCodes: Object.freeze(['history-search-disabled', 'history-id-conflict', 'history-pointer-unknown', 'history-owner-gap']),
   /** logCode keys withdrawn: v2's delete guards (§2.10 I1); a moved pointer and a late write are no failures (R2, R3). */
@@ -184,6 +186,10 @@ export function registerContractCases() {
       assert.equal((await history()).files?.[key], value)
     })
   }
+  caseTest('HT-CON-EP-08', 'no aside or taken name', 'HISTORY.files has no asideSuffix and no takenSuffix (R5)', async () => {
+    const { files } = await history()
+    for (const key of REQ.withdrawnFiles) assert.equal(Object.hasOwn(files, key), false, 'HISTORY.files.' + key)
+  })
   caseTest('HT-CON-EP-09', 'logCode', 'HISTORY.logCode values are distinct history-* strings including search-disabled, id-conflict, pointer-unknown and owner-gap; ownerGap / pointerUnknown keyed so; no removeRefused, notOwned, rollbackInterrupted, pointerMoved, lateWrite', async () => {
     const { logCode } = await history()
     const codes = Object.values(logCode)

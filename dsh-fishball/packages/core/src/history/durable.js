@@ -6,7 +6,7 @@
  * new complete file, and a renamed file survives power loss. Every filesystem call goes through one
  * injected port (node:fs/promises by default) so tests can observe the fsync order and inject faults.
  * Writers are serialized by their callers' locks (fence.js, journal.js). Nothing here deletes a file (§2.10 I1): the only
- * names unlinked are this module's own temps and spare names of the pointer's own file.
+ * names unlinked are this module's own temps.
  */
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -34,15 +34,12 @@ export const DURABLE = Object.freeze({
 /** JSON as every history file stores it: one line, newline-terminated (chat.json's established form). */
 export const serialize = (value) => JSON.stringify(value) + DURABLE.newline
 
-/** The names a switch leaves beside the pointer, newest first: a take-back's, then the aside copy. */
-const SPARE = Object.freeze([HISTORY.files.takenSuffix, HISTORY.files.asideSuffix])
-const isMissing = (error) => error?.code === DURABLE.errno.missing
-const ignoreMissing = (error) => { if (!isMissing(error)) throw error }
+const ignoreMissing = (error) => { if (error?.code !== DURABLE.errno.missing) throw error }
 /** ENOSPC means "no space" to the coordinator (§2.6), whichever write hit it. */
 const spaceAware = (error) => error?.code === DURABLE.errno.noSpace ? new HistoryError(HISTORY.logCode.noSpace, undefined, error) : error
 
 /**
- * @param {typeof nodeFs} [fs] - the node:fs/promises surface used: open, rename, link, mkdir, readFile, readdir, rm, stat.
+ * @param {typeof nodeFs} [fs] - the node:fs/promises surface used: open, rename, link, mkdir, readFile, readdir, rm.
  * @param {{root?: string}} [options] - `root`: the topmost folder makeDirectory makes durable (`<home>/fishball`)
  */
 export function createDurableFiles(fs = nodeFs, { root } = {}) {
@@ -106,97 +103,32 @@ export function createDurableFiles(fs = nodeFs, { root } = {}) {
   const textOf = (file) => fs.readFile(file, HISTORY.files.encoding).catch((error) => { ignoreMissing(error) })
 
   /**
-   * Put `from` back as `file` with a link (create-if-absent: another writer's pointer is never overwritten) and drop the
-   * `from` name (a later rename onto an alias would do nothing).
-   * @throws {HistoryError} pointer-unknown when it cannot be put back; else `cause` (publish-failed), if any
-   */
-  async function putBack(file, from, cause) {
-    try {
-      await fs.link(from, file)
-      await fs.rm(from, { force: true })
-      await syncDirectory(path.dirname(file))
-    } catch (failed) {
-      throw new HistoryError(HISTORY.logCode.pointerUnknown, undefined, failed)
-    }
-    if (cause !== undefined) throw cause instanceof HistoryError ? cause : new HistoryError(HISTORY.logCode.publishFailed, undefined, cause)
-  }
-
-  /**
    * §2.10 I2: replace `file` by `value` only while it holds `expected` (undefined: no file; a string: exactly that text).
-   * Its own temp is filled; `check` runs; the current file is renamed aside (`<file>.prev`, kept) and compared; the temp
-   * is hard-linked in its place (create-if-absent) and the folder fsynced. Holding `value` already is the switch done.
-   * @throws {HistoryError} publish-failed (`moved`: not `expected`, or a competitor); pointer-unknown when uncertain
+   * The caller holds the pointer lock (journal.js), so every Fishball writer compares and replaces in turn: its own temp
+   * is filled, `check` runs, the file is read and compared, then the temp replaces it (renamed over it, or linked when no
+   * file is expected: create-if-absent, so a pointer another writer created meanwhile is never overwritten) and the
+   * folder is fsynced. Holding `value` already is the switch done.
+   * @throws {HistoryError} publish-failed, nothing changed (`moved`: not `expected`); pointer-unknown when the folder
+   *   fsync after the replacement failed (whether it survives a power loss is unknown: the next start decides from disk)
    */
   async function swap(file, value, expected, check) {
     const directory = path.dirname(file)
     const temp = own(file)
-    const aside = file + HISTORY.files.asideSuffix
     await makeDirectory(directory)
-    await tidy(file)
     try {
       await fillJson(value)(temp)
       await check?.()
-      if (expected !== undefined) {
-        try { await fs.rename(file, aside) } catch (error) { if (isMissing(error)) throw moved(error); return await putBack(file, aside, error) }
-        const current = await textOf(aside)
-        if (!holds(current, expected)) return await putBack(file, aside, holds(current, value) ? undefined : moved())
-      }
-      try {
-        await fs.link(temp, file)
-      } catch (error) {
-        const current = await textOf(file)
-        if (current === undefined && expected === undefined) throw new HistoryError(HISTORY.logCode.publishFailed, undefined, error)
-        if (current === undefined) return await putBack(file, aside, error)
-        if (!holds(current, value)) throw holds(current, expected) ? new HistoryError(HISTORY.logCode.publishFailed, undefined, error) : moved(error)
-      }
-      try { await syncDirectory(directory) } catch (error) { await takeBack(file, value, expected === undefined ? undefined : aside, error) }
+      const current = await textOf(file)
+      if (holds(current, value)) return
+      if (expected === undefined ? current !== undefined : !holds(current, expected)) throw moved()
+      await (expected === undefined ? fs.link(temp, file) : fs.rename(temp, file)).catch((error) => {
+        throw error?.code === DURABLE.errno.exists ? moved(error) : new HistoryError(HISTORY.logCode.publishFailed, undefined, error)
+      })
     } finally {
-      // Best effort: the switch is decided by now; a temp that cannot be dropped is only a stray name.
+      // Best effort: a temp that cannot be dropped is only a stray name.
       await fs.rm(temp, { force: true }).catch(() => {})
     }
-  }
-
-  /**
-   * A switch whose folder fsync failed: the file goes back to `aside` only while it is ours, else it stays (uncertain).
-   * It is taken under the fixed `.taken` name and dropped only once known to be ours, so a crash at any point leaves a
-   * state repair reads back: no `file` beside `.taken` (put back first), or beside the aside copy alone.
-   */
-  async function takeBack(file, value, aside, cause) {
-    const taken = file + HISTORY.files.takenSuffix
-    try { await fs.rename(file, taken) } catch (failed) { throw new HistoryError(HISTORY.logCode.pointerUnknown, undefined, failed) }
-    if (aside === undefined || !holds(await textOf(taken), value)) {
-      await putBack(file, taken)
-      throw new HistoryError(HISTORY.logCode.pointerUnknown, undefined, cause)
-    }
-    await fs.rm(taken, { force: true })
-    await putBack(file, aside, cause)
-  }
-
-  /** The (dev, inode) of a name, or undefined when it is absent. */
-  const inode = (name) => fs.stat(name).then(({ dev, ino }) => dev + ':' + ino, ignoreMissing)
-
-  /**
-   * Before every switch and repair (§2.10 I2): a crash between a put-back's link and its unlink left two names on one
-   * file, so the extra name goes (a rename onto an alias does nothing, and repair would skip the pair); a `.taken` beside
-   * a distinct `file` (another writer's pointer won) is no longer the pointer and moves to a temp name of its own (kept).
-   */
-  async function tidy(file) {
-    const [current, ...others] = await Promise.all([file, ...SPARE.map((suffix) => file + suffix)].map(inode))
-    if (current === undefined) return
-    for (const [at, suffix] of SPARE.entries()) {
-      if (others[at] === current) await fs.rm(file + suffix, { force: true })
-      else if (others[at] !== undefined && suffix === HISTORY.files.takenSuffix) await fs.rename(file + suffix, own(file))
-    }
-  }
-
-  /**
-   * After a crash inside a switch (§2.10 I2): no `file`, so the newest copy goes back (no alias): the one a take-back
-   * moved off it, else the aside copy; never the aside copy while a taken one exists.
-   */
-  async function repair(file) {
-    await tidy(file)
-    if (await textOf(file) !== undefined) return
-    for (const suffix of SPARE) if (await textOf(file + suffix) !== undefined) return putBack(file, file + suffix)
+    try { await syncDirectory(directory) } catch (error) { throw new HistoryError(HISTORY.logCode.pointerUnknown, undefined, error) }
   }
 
   /** Parsed JSON of a file's `raw` text, or undefined when it is absent; a file we could not have written is corrupt. */
@@ -233,5 +165,5 @@ export function createDurableFiles(fs = nodeFs, { root } = {}) {
     try { return await fs.readdir(directory) } catch (error) { ignoreMissing(error); return [] }
   }
 
-  return Object.freeze({ writeJson, readJson, parseJson, readText: textOf, swap, repair, makeDirectory, syncDirectory, digestOf, list })
+  return Object.freeze({ writeJson, readJson, parseJson, readText: textOf, swap, makeDirectory, syncDirectory, digestOf, list })
 }

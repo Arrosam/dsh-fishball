@@ -192,8 +192,6 @@ export function createJournalStore({ directory, pointerFile, files = createDurab
     pointerIn,
     writePointer,
     recordPointer,
-    /** A crash inside a switch left no chat.json: its aside copy goes back (start-up recovery, before any read). */
-    repairPointer: () => locked(() => files.repair(pointerFile)),
     readJournal,
     writeJournal,
     generations,

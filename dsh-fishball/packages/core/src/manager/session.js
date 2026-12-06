@@ -827,7 +827,7 @@ export function createManagerSession(ctx, options) {
   /**
    * Publish history's pointer (the commit point, §2.10 I2): a compare-and-swap from `expected`, `check` right before
    * it, then the recorded one. After an error the pointer on disk decides: the quiesce's end follows it when it is the
-   * one attempted (a switch that took effect yet reported an error), or restored.
+   * one attempted (a switch that took effect yet reported an error), else the old one stays.
    */
   async function publish(next, expected, check) {
     attempted = next

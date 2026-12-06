@@ -14,12 +14,18 @@
  * seeded as the manager, two unrelated sessions (one in the manager's cwd, one in another cwd), then 1–3 faults:
  * - crash: the faults port throws at a (point, phase) of §2.7/§2.10 (journal:<state>, stage:<archive|successor>,
  *   seqmap, manifest, pointer, rebind; before/after), first occurrence in the seed;
- * - pointer-error: EIO on the n-th pointer switch: the aside rename refused, the aside rename done then EIO, the
- *   hard link refused, or the parent directory's fsync after the link (§2.10 I2, I7);
+ * - pointer-error: EIO on the n-th pointer switch: its rename over chat.json refused (publish-failed: rolled back, the
+ *   coordinator keeps running), or the parent directory's fsync after that rename (pointer-unknown: the coordinator
+ *   stops, the next start decides from disk) (R5, I7);
  * - journal-error: EIO on the journal write of one state (refused, or renamed then EIO) (I7);
- * - competing-pointer: another writer's chat.json at the n-th switch, right before the aside rename (the CAS) or
- *   in the gap between the aside rename and the link (EEXIST); its value names the same manager session
- *   ("equivalent": generation 0 spelled out) or the switch's own target ("target") (I2);
+ * - competing-pointer: another writer's chat.json at the n-th switch, between the switch's read and its rename; the
+ *   switch then overwrites it (accepted: its value names the same manager session, "equivalent": generation 0 spelled
+ *   out, or the switch's own target, "target") (R5);
+ * - pointer-moved: chat.json deleted by hand or moved to another stored session (FUZZ.tag.foreign, the manager's cwd)
+ *   between two processes, after a generation settled ("settled") or while one is running or published ("running"):
+ *   settled + deleted → the next activation creates a fresh manager and nothing is rebound; settled + foreign → that
+ *   session is the manager; running → every later start refuses (history-pointer-unknown, a documented stop) (R3).
+ *   Owner messages accepted before the move leave the main line (the move breaks it by hand);
  * - lease-refused: the write lease of the source (fence) refused once;
  * - owner-message: an owner's message (DSH: resume and followup, as a stale tab; the live manager's own turn when
  *   the target is live) to the source, the successor or an archive at a (point, phase);
@@ -28,7 +34,7 @@
  * - late-write: an owner's message to the old source after the generation is done (only logged, R2).
  * Half the seeds also drive a second real boundary (owner turns, DSH's compactNow, a settled turn) once the first
  * generation settled, so later faults get a rotation from a successor (generation 2, lineage of two).
- * fs-level faults are injected by intercepting node:fs/promises (rename, link, open + FileHandle.sync), routed to
+ * fs-level faults are injected by intercepting node:fs/promises (rename, open + FileHandle.sync), routed to
  * the seed whose home the path is in; the faults port is the coordinator's test-only port.
  *
  * Every fault records whether it was effective: it fired into a real operation (an error thrown into it, a crash
@@ -40,8 +46,10 @@
  * - settled: after the last restart the latest generation is done or rolled-back, or start-up refuses with a
  *   documented stop (history-pointer-unknown, history-corrupt);
  * - pointer / manager / load: chat.json names the seeded manager or a session some generation's journal names as its
- *   source or successor (a fresh manager would hold none of the history); exactly one live session, the manager, and it is that one;
- *   it loads (sessionQuery.readSession);
+ *   source or successor (a fresh manager would hold none of the history; only a pointer-moved fault allows a fresh
+ *   manager or the foreign session); exactly one live session, the manager, and it is that one; it loads
+ *   (sessionQuery.readSession). After a pointer move during a running generation: start-up refuses with
+ *   history-pointer-unknown, no manager activates, and only ledger and unrelated are checked;
  * - chain: every session the pointer's manifest lineage names (each generation's archives and its previous session,
  *   following manifest.previous to the manifest whose current it is) loads. The archive chain the ledger is read in is
  *   {pointer} ∪ that lineage ∪ every session any generation's journal names (source, archives, successor; rolled-back
@@ -98,8 +106,8 @@ const REQ = Object.freeze({
   failurePoints: Object.freeze(['journal:rolled-back']),
   phases: Object.freeze(['before', 'after']),
   stagePoint: /^stage:(.+)$/,
-  /** §2.1 layout under <home>/fishball; §2.10 I2's aside copy and temp. */
-  files: Object.freeze({ history: 'history', journal: 'journal.json', manifest: 'manifest.json', prevSuffix: '.prev', sessions: 'sessions', lock: 'session.lock', temp: '.tmp' }),
+  /** §2.1 layout under <home>/fishball; the switch's own temp beside chat.json. */
+  files: Object.freeze({ history: 'history', journal: 'journal.json', manifest: 'manifest.json', sessions: 'sessions', lock: 'session.lock', temp: '.tmp' }),
   event: Object.freeze({ user: 'user/message', title: 'session/title' }),
   ownerKind: 'user', textBlock: 'text',
   /** The page hides a question card's JSON envelope; archives keep the readable lines only (§2.2 project). */
@@ -124,18 +132,20 @@ const FUZZ = Object.freeze({
   truncateKeep: 0.5,
   /** pointer switches a fault may target (the first is the first publication; the second needs a second rotation) */
   switches: Object.freeze([1, 1, 2]),
-  pointerModes: Object.freeze(['aside-refused', 'aside-renamed-then-errored', 'link-refused', 'dir-fsync-errored']),
+  pointerModes: Object.freeze(['rename-refused', 'dir-fsync-errored']),
   journalModes: Object.freeze(['refused', 'renamed-then-errored']),
-  competitorWindows: Object.freeze(['before-aside', 'gap']),
   competitorValues: Object.freeze(['equivalent', 'target']),
   leaseTargets: Object.freeze(['source']),
   ownerTargets: Object.freeze(['source', 'successor', 'archive']),
   steps: Object.freeze(['reopen', 'rebind']),
+  /** pointer-moved: what chat.json becomes, and when (the first is reached by a fault-free run) */
+  movedTo: Object.freeze(['deleted', 'foreign']),
+  movedWhen: Object.freeze(['settled', 'running']),
   errno: 'EIO',
   /** harness timing only (never an oracle) */
   wait: Object.freeze({ boundMs: 60000, pollMs: 150, stablePolls: 2, stableMs: 3000, jobStartMs: 5000, deliverMs: 8000, idleMs: 15000, searchPages: 50 }),
   caseTimeoutMs: 400000,
-  tag: Object.freeze({ archive: 't11a-', successor: 'session-fishball-t11s-', unrelated: 'session-fishball-t11-unrelated-', other: 'other-cwd', messageId: 'fbtest-ht-t11-u' }),
+  tag: Object.freeze({ archive: 't11a-', successor: 'session-fishball-t11s-', unrelated: 'session-fishball-t11-unrelated-', foreign: 'session-fishball-t11-foreign', other: 'other-cwd', messageId: 'fbtest-ht-t11-u' }),
   text: Object.freeze({ owner: 'fbtest ht-t11 owner message', repeated: 'fbtest ht-t11 approve', unrelated: 'fbtest ht-t11 unrelated turn', placeholder: 'fbtest ht-t11 placeholder' }),
   crash: 'injected crash (HT-V3-FUZZ faults port)',
   hostError: 'injected host error (HT-V3-FUZZ)',
@@ -164,11 +174,12 @@ const FAULT = Object.freeze({
   crash: (rng) => ({ kind: 'crash', ...at(rng, rng() < FUZZ.successPathOdds ? REQ.points : REQ.failurePoints) }),
   pointerError: (rng) => ({ kind: 'pointer-error', mode: pick(rng, FUZZ.pointerModes), n: pick(rng, FUZZ.switches) }),
   journalError: (rng) => ({ kind: 'journal-error', mode: pick(rng, FUZZ.journalModes), state: pick(rng, REQ.journalStates) }),
-  competitor: (rng) => ({ kind: 'competing-pointer', window: pick(rng, FUZZ.competitorWindows), value: pick(rng, FUZZ.competitorValues), n: pick(rng, FUZZ.switches) }),
+  competitor: (rng) => ({ kind: 'competing-pointer', value: pick(rng, FUZZ.competitorValues), n: pick(rng, FUZZ.switches) }),
   lease: (rng) => ({ kind: 'lease-refused', target: pick(rng, FUZZ.leaseTargets) }),
   owner: (rng) => ({ kind: 'owner-message', target: pick(rng, FUZZ.ownerTargets), ...at(rng) }),
   step: (rng) => ({ kind: 'step-failure', step: pick(rng, FUZZ.steps) }),
   late: () => ({ kind: 'late-write' }),
+  moved: (rng) => ({ kind: 'pointer-moved', to: pick(rng, FUZZ.movedTo), when: pick(rng, FUZZ.movedWhen) }),
 })
 const pointIndex = (f) => REQ.points.indexOf(f.point) * REQ.phases.length + REQ.phases.indexOf(f.phase)
 const fromStaged = (role) => (f) => pointIndex(f) >= pointIndex({ point: 'stage:' + role, phase: 'after' })
@@ -183,6 +194,7 @@ const REACHED = Object.freeze({
   'owner-message': (f) => (f.target === REQ.role.source ? pointIndex(f) < pointIndex({ point: 'journal:fenced', phase: 'before' }) : fromStaged(f.target)(f)),
   'step-failure': () => true,
   'late-write': () => true,
+  'pointer-moved': (f) => f.when === FUZZ.movedWhen[0],
 })
 /** The seed's plan: fixture, second boundary, faults (the first one reached by a fault-free run). */
 export function planOf(seed) {
@@ -238,9 +250,8 @@ async function installFs() {
   const probe = await promises.open(os.tmpdir(), 'r')
   const proto = Object.getPrototypeOf(probe)
   await probe.close()
-  const saved = INTERCEPT.saved = { rename: promises.rename, link: promises.link, open: promises.open, sync: proto.sync, proto, promises }
+  const saved = INTERCEPT.saved = { rename: promises.rename, open: promises.open, sync: proto.sync, proto, promises }
   promises.rename = async (from, to) => { const w = worldOf(to); return w ? w.rename(saved.rename, from, to) : saved.rename(from, to) }
-  promises.link = async (existing, target) => { const w = worldOf(target); return w ? w.link(saved.link, existing, target) : saved.link(existing, target) }
   promises.open = async (file, ...rest) => {
     const handle = await saved.open(file, ...rest)
     if (worldOf(file)) INTERCEPT.handles.set(handle, String(file))
@@ -257,7 +268,7 @@ async function installFs() {
 function restoreFs() {
   const saved = INTERCEPT.saved
   if (!saved) return
-  Object.assign(saved.promises, { rename: saved.rename, link: saved.link, open: saved.open })
+  Object.assign(saved.promises, { rename: saved.rename, open: saved.open })
   saved.proto.sync = saved.sync
   syncBuiltinESMExports()
   INTERCEPT.saved = undefined
@@ -269,7 +280,7 @@ function count(world) {
   STATS.seeds++
   if (world.faults.some((f) => f.effect)) STATS.effectiveSeeds++
   for (const f of world.faults) {
-    const key = f.kind + (f.mode ? ':' + f.mode : '') + (f.window ? ':' + f.window : '')
+    const key = [f.kind, f.mode, f.to, f.when].filter(Boolean).join(':')
     STATS.faults[key] = (STATS.faults[key] ?? 0) + 1
     if (f.effect) STATS.effective[key] = (STATS.effective[key] ?? 0) + 1
   }
@@ -278,7 +289,7 @@ function count(world) {
 // ================================================================= one seed's world
 class World {
   constructor(seed, plan) {
-    Object.assign(this, { seed, ...plan, ledger: [], seen: new Map(), violations: [], reported: new Set(), messages: 0, swaps: 0, processes: 0, lastEventful: 0, log: [] })
+    Object.assign(this, { seed, ...plan, ledger: [], seen: new Map(), violations: [], reported: new Set(), messages: 0, swaps: 0, processes: 0, lastEventful: 0, log: [], managersAllowed: new Set() })
   }
   get rendered() { return 'seed ' + this.seed + ' fixture ' + this.fixtureSeed + (this.second ? ' +second boundary' : '') + ' faults ' + show(this.faults) }
   owns(file) {
@@ -385,26 +396,27 @@ class World {
   }
 
   // ------------------------------------------------------------- fs-level faults (called by the interception)
+  /** The switch's own temp beside chat.json (<file>.<unique>.tmp). */
+  isSwitchTemp(file) { const name = path.basename(this.canonical(file)); return path.dirname(this.canonical(file)) === path.dirname(this.pointerFile) && name.startsWith(path.basename(this.pointerFile) + '.') && name.endsWith(REQ.files.temp) }
   async rename(real, from, to) {
-    const src = this.canonical(from)
     const dst = this.canonical(to)
-    if (this.active && src === this.pointerFile && dst === this.pointerFile + REQ.files.prevSuffix) {
+    if (this.active && dst === this.pointerFile && this.isSwitchTemp(from)) {
       const n = ++this.swaps
-      const competitor = this.pending('competing-pointer', (f) => f.n === n && f.window === 'before-aside')
+      const competitor = this.pending('competing-pointer', (f) => f.n === n)
       if (competitor) {
         const current = readJson(this.pointerFile)
         const value = this.competitorValue(competitor, current)
         fs.writeFileSync(this.pointerFile, JSON.stringify(value) + '\n')
-        this.fire(competitor, 'chat.json ← ' + show(value) + ' before the aside rename', !isDeepStrictEqual(value, current))
+        this.fire(competitor, 'chat.json ← ' + show(value) + ' between the read and the rename', !isDeepStrictEqual(value, current))
       }
-      const error = this.pending('pointer-error', (f) => f.n === n && f.mode.startsWith('aside'))
-      if (error?.mode === 'aside-refused') { this.fire(error, 'aside rename refused'); throw ioError() }
+      const error = this.pending('pointer-error', (f) => f.n === n && f.mode === 'rename-refused')
+      if (error) { this.fire(error, 'rename over chat.json refused'); throw ioError() }
       await real(from, to)
-      if (error) { this.fire(error, 'aside renamed, then EIO'); throw ioError() }
+      this.renamed = n
       return
     }
     if (this.active && path.basename(dst) === REQ.files.journal) {
-      const state = readJson(src)?.state
+      const state = readJson(this.canonical(from))?.state
       const error = this.pending('journal-error', (f) => f.state === state)
       if (error?.mode === 'refused') { this.fire(error, 'journal ' + state + ' refused'); throw ioError() }
       await real(from, to)
@@ -413,27 +425,12 @@ class World {
     }
     return real(from, to)
   }
-  async link(real, existing, target) {
-    const dst = this.canonical(target)
-    if (!this.active || dst !== this.pointerFile || this.canonical(existing) === this.pointerFile + REQ.files.prevSuffix) return real(existing, target)
-    const n = this.swaps
-    const competitor = this.pending('competing-pointer', (f) => f.n === n && f.window === 'gap')
-    if (competitor && !fs.existsSync(this.pointerFile)) {
-      const value = this.competitorValue(competitor, readJson(this.pointerFile + REQ.files.prevSuffix), readJson(String(existing)))
-      fs.writeFileSync(this.pointerFile, JSON.stringify(value) + '\n', { flag: 'wx' })
-      this.fire(competitor, 'chat.json ← ' + show(value) + ' between the aside rename and the link')
-    }
-    const error = this.pending('pointer-error', (f) => f.n === n && f.mode === 'link-refused')
-    if (error) { this.fire(error, 'link refused'); throw ioError() }
-    await real(existing, target)
-    this.linked = n
-  }
   async beforeSync(file) {
-    if (!this.active || this.canonical(file) !== this.home.directory || this.linked === undefined) return
-    const n = this.linked
-    this.linked = undefined
+    if (!this.active || this.canonical(file) !== this.home.directory || this.renamed === undefined) return
+    const n = this.renamed
+    this.renamed = undefined
     const error = this.pending('pointer-error', (f) => f.n === n && f.mode === 'dir-fsync-errored')
-    if (error) { this.fire(error, 'directory fsync after the link: EIO'); throw ioError() }
+    if (error) { this.fire(error, 'directory fsync after the rename: EIO'); throw ioError() }
   }
   /** The pointer the switch under way installs: its own temp beside chat.json (<file>.<unique>.tmp; the newest one). */
   switchTemp() {
@@ -530,6 +527,13 @@ class World {
         await handle.dispose()
         this.unrelated[id] = await this.folderHash(p, id)
       }
+      // pointer-moved "foreign": another stored session in the manager's cwd (not an unrelated one: it may become the manager)
+      if (this.faults.some((f) => f.kind === 'pointer-moved' && f.to === FUZZ.movedTo[1])) {
+        const handle = await p.ctx.get(T9.services.agents).create({ sessionId: FUZZ.tag.foreign, agentOptions: { provider: INPROC.provider, model: INPROC.models.dshDefault }, meta: { cwd: this.home.cwd } })
+        await p.turn(handle.agent, FUZZ.text.unrelated + ' ' + FUZZ.tag.foreign)
+        await p.ctx.sessions.flush(handle.agent.session)
+        await handle.dispose()
+      }
     } finally {
       await p.close()
     }
@@ -591,6 +595,7 @@ class World {
   /** One app process: recover (in start), activation, resume; then the in-process actions; close. */
   async process() {
     this.processes++
+    const moved = this.movePointer()
     const { holder, options } = this.options()
     const opened = await bounded(T9Process.open(this.home, options))
     if (opened === HUNG || opened.error) { this.violate('harness', 'process ' + this.processes + ' did not open: ' + (opened.error?.stack ?? FUZZ.hung)); return }
@@ -601,6 +606,7 @@ class World {
     if (ready === HUNG) { this.hung = true; this.violate('hung', 'process ' + this.processes + ': activation + resume did not settle in ' + FUZZ.wait.boundMs + ' ms (latest ' + this.summary() + '; last logs: ' + show(p.logs.slice(-FUZZ.logTail).map((l) => l.text)) + ')') }
     if (this.hung) return
     await this.settle(p)
+    if (moved) this.checkMoved(p, moved)
     let j = this.latest()
     if (this.second && !this.secondDone && this.crashed !== this.processes && [REQ.state.done, REQ.state.rolledBack].includes(j?.state)) await this.boundary(p)
     j = this.latest()
@@ -613,6 +619,41 @@ class World {
     this.log.push('p' + this.processes + ': ready ' + outcome + ', latest ' + this.summary())
     await this.close(p)
     await this.checkKept('after process ' + this.processes)
+  }
+  /** The sessions a manager may be without a pointer fault: the seeded manager, every generation's source and successor. */
+  managerIds() { return new Set([this.source, ...this.generations().map((g) => this.journal(g)).filter(Boolean).flatMap((j) => [j.sourceSessionId, j.successor?.sessionId])]) }
+  /** pointer-moved, right before a process starts: chat.json deleted or naming the foreign session (R3). */
+  movePointer() {
+    const j = this.latest()
+    const settled = REQ.terminal.includes(j?.state)
+    const f = j && this.pending('pointer-moved', (x) => (x.when === FUZZ.movedWhen[0]) === settled)
+    if (!f) return undefined
+    const before = this.pointer()
+    const deleted = f.to === FUZZ.movedTo[0]
+    if (deleted) fs.rmSync(this.pointerFile, { force: true })
+    else fs.writeFileSync(this.pointerFile, JSON.stringify({ sessionId: FUZZ.tag.foreign }) + '\n')
+    this.fire(f, 'chat.json ' + (deleted ? 'deleted' : '→ ' + FUZZ.tag.foreign) + ' with g' + j.generation + ' ' + j.state, deleted ? before !== undefined : before?.sessionId !== FUZZ.tag.foreign)
+    // the move breaks the main line by hand: earlier messages are only required to stay findable
+    for (const e of this.ledger) e.main = false
+    if (!settled) this.refusalExpected = true
+    else if (deleted) this.freshAllowed = true
+    else this.managersAllowed.add(FUZZ.tag.foreign)
+    return { deleted, settled, generation: j.generation, managers: this.managerIds() }
+  }
+  /** The start right after a pointer move: running → refused (pointer-unknown); settled → nothing rebound, a fresh manager / the foreign one. */
+  checkMoved(p, moved) {
+    const refusal = p.logText(T9REQ.startRefusal).map((l) => l.text).join(' ')
+    if (!moved.settled) {
+      if (!refusal.includes(T9REQ.code.pointerUnknown)) this.violate('pointer-moved', 'the start after the move during g' + moved.generation + ' did not refuse with ' + T9REQ.code.pointerUnknown + ': ' + (refusal || 'no refusal'))
+      return
+    }
+    if (this.latest()?.generation === moved.generation) {
+      const rebound = p.participants.flatMap((x) => x.changes)
+      if (rebound.length) this.violate('pointer-moved', 'participants rebound after the move: ' + show(rebound))
+    }
+    const id = this.pointer()?.sessionId
+    const expected = moved.deleted ? id !== undefined && !moved.managers.has(id) && !Object.hasOwn(this.unrelated, id) : id === FUZZ.tag.foreign
+    if (!expected) this.violate('pointer-moved', 'after the move chat.json names ' + id + (moved.deleted ? ', not a fresh manager' : ', not ' + FUZZ.tag.foreign))
   }
   summary() {
     const j = this.latest()
@@ -687,13 +728,21 @@ class World {
       await bounded(p.coordinator.resume())
       await p.quiet(FUZZ.wait.pollMs)
       const query = p.ctx.get(T9.services.query)
+      if (this.refusalExpected) {
+        // a pointer moved during a running or published generation: every start refuses (a documented stop)
+        if (!refusal.includes(T9REQ.code.pointerUnknown)) this.violate('pointer-moved', 'the final start did not refuse with ' + T9REQ.code.pointerUnknown + ': ' + (refusal || 'no refusal'))
+        if (activated !== HUNG && !activated.error) this.violate('manager', 'a manager activated over a refused pointer: ' + idOf(activated.value))
+        await this.checkLedger(p, query, new Set([this.source, ...this.journalNamed()]), this.home.cwd)
+        return
+      }
       const pointer = this.pointer()
-      if (!pointer?.sessionId) { this.violate('pointer', 'chat.json is unreadable or names no session: ' + show(pointer) + (fs.existsSync(this.pointerFile + REQ.files.prevSuffix) ? ' (chat.json.prev present)' : '')); return }
+      if (!pointer?.sessionId) { this.violate('pointer', 'chat.json is unreadable or names no session: ' + show(pointer)); return }
       const id = pointer.sessionId
       // The pointer names the seeded manager or a session a generation's journal names as source or successor: no
-      // history path may leave the manager on a session outside the rotation (a fresh manager loses every chain).
-      const managers = new Set([this.source, ...this.generations().map((g) => this.journal(g)).filter(Boolean).flatMap((j) => [j.sourceSessionId, j.successor?.sessionId])])
-      if (!managers.has(id)) this.violate('pointer', 'chat.json names ' + id + ', neither the seeded manager nor any generation\'s source or successor')
+      // history path may leave the manager on a session outside the rotation (a fresh manager loses every chain), unless
+      // a pointer-moved fault put it there (a fresh manager after a deletion, the foreign session).
+      const fresh = this.freshAllowed && !Object.hasOwn(this.unrelated, id)
+      if (!this.managerIds().has(id) && !this.managersAllowed.has(id) && !fresh) this.violate('pointer', 'chat.json names ' + id + ', neither the seeded manager nor any generation\'s source or successor')
       if (activated === HUNG || activated.error) this.violate('manager', 'no manager activates: ' + (activated === HUNG ? FUZZ.hung : (activated.error.code ?? '') + ' ' + activated.error.message))
       else if (idOf(activated.value) !== id) this.violate('manager', 'the activated manager is ' + idOf(activated.value) + ', the pointer names ' + id)
       const live = (await query.listSessions()).filter((r) => r.live).map((r) => r.header.id)
@@ -709,33 +758,35 @@ class World {
       // Spec decision (lead, 2026-12-06): every object any generation created lives in the manager's cwd and is read by
       // the search tools, so the archive chain is every session any generation's journal names (rolled-back
       // ones included); the lineage above stays the set that must load (a removed lineage archive is a violation).
-      const scope = new Set([id, ...chain, ...this.journalNamed()])
-      const cwd = head.session.cwd
       await this.checkOrder(query, pointer, lineage)
-      // Per distinct text, as many stored occurrences in the chain as acceptances (two equal texts need two copies).
-      const accepted = countsOf(this.ledger.map((e) => e.text))
-      for (const [text, acceptedBy] of new Map(this.ledger.map((e) => [e.text, e.by]))) {
-        const hits = []
-        let cursor
-        for (let page = 0; page < FUZZ.wait.searchPages; page++) {
-          const result = await query.searchSessions({ query: text, sessionFilters: [{ kind: 'cwd', values: [cwd] }], ...(cursor ? { cursor } : {}) })
-          hits.push(...result.items.map((h) => h.header.id))
-          cursor = result.nextCursor
-          if (!cursor) break
-        }
-        let found = 0
-        for (const hit of new Set(hits.filter((h) => scope.has(h)))) {
-          found += (await query.readSession(hit).catch(() => undefined))?.events.filter((e) => holds(e, text)).length ?? 0
-        }
-        if (found < accepted.get(text)) this.violate('ledger', found + ' of ' + accepted.get(text) + ' copies, accepted by ' + this.roleOf(acceptedBy) + ' ' + acceptedBy + ', not found in the pointer\'s chain (search hits ' + show(hits.map((h) => (scope.has(h) ? 'chain:' : 'outside:') + h)) + '): ' + show(text.slice(0, 60)))
-      }
-      for (const [unrelated, hash] of Object.entries(this.unrelated)) {
-        const now = await this.folderHash(p, unrelated).catch(() => undefined)
-        if (now !== hash) this.violate('unrelated', 'the unrelated session ' + unrelated + (now ? ' changed' : ' is gone'))
-      }
+      await this.checkLedger(p, query, new Set([id, ...chain, ...this.journalNamed()]), head.session.cwd)
     } finally {
       await this.close(p)
       if (!semanticOnly) await this.checkKept('at the oracle')
+    }
+  }
+  /** ledger and unrelated: every accepted owner message found (search + read) in scope; the unrelated folders unchanged. */
+  async checkLedger(p, query, scope, cwd) {
+    // Per distinct text, as many stored occurrences in the chain as acceptances (two equal texts need two copies).
+    const accepted = countsOf(this.ledger.map((e) => e.text))
+    for (const [text, acceptedBy] of new Map(this.ledger.map((e) => [e.text, e.by]))) {
+      const hits = []
+      let cursor
+      for (let page = 0; page < FUZZ.wait.searchPages; page++) {
+        const result = await query.searchSessions({ query: text, sessionFilters: [{ kind: 'cwd', values: [cwd] }], ...(cursor ? { cursor } : {}) })
+        hits.push(...result.items.map((h) => h.header.id))
+        cursor = result.nextCursor
+        if (!cursor) break
+      }
+      let found = 0
+      for (const hit of new Set(hits.filter((h) => scope.has(h)))) {
+        found += (await query.readSession(hit).catch(() => undefined))?.events.filter((e) => holds(e, text)).length ?? 0
+      }
+      if (found < accepted.get(text)) this.violate('ledger', found + ' of ' + accepted.get(text) + ' copies, accepted by ' + this.roleOf(acceptedBy) + ' ' + acceptedBy + ', not found in the pointer\'s chain (search hits ' + show(hits.map((h) => (scope.has(h) ? 'chain:' : 'outside:') + h)) + '): ' + show(text.slice(0, 60)))
+    }
+    for (const [unrelated, hash] of Object.entries(this.unrelated)) {
+      const now = await this.folderHash(p, unrelated).catch(() => undefined)
+      if (now !== hash) this.violate('unrelated', 'the unrelated session ' + unrelated + (now ? ' changed' : ' is gone'))
     }
   }
   dispose() { INTERCEPT.worlds.delete(this); this.home?.dispose() }

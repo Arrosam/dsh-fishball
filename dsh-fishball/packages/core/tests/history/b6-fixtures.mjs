@@ -224,7 +224,7 @@ export class FakeManager {
   }
   /**
    * ManagerPort publish(next, expected, check): the switch is the journal store's compare-and-swap from expected
-   * (§2.10 I2); check runs right before the aside rename. A write that reports an error is not read back (I7).
+   * (§2.10 I2); check runs before chat.json is read (R5). A write that reports an error is not read back (I7).
    */
   async publish(next, expected, check) {
     this.rig.note('manager:publish:' + next.sessionId)
