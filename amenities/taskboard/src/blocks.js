@@ -1,9 +1,7 @@
 /** Authored blocks are additive task data; old waiting/routine blocks have no explicit hook. */
 import { STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
-import { explicitInstant } from './time-zone.js'
-import { extraKey, invalid, isRecord, refusal, taskText } from './input.js'
-import { revisedTask } from './revision.js'
+import { explicitInstant, extraKey, invalid, isRecord, refusal, revisedTask, taskText } from './input.js'
 
 export const HOOK = Object.freeze({ time: 'time', dependency: 'dependency', feedback: 'userFeedback' })
 const BLOCK = Object.freeze({

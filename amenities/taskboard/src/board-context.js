@@ -6,8 +6,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { CODE } from './constants/transitions.js'
-import { invalid, refusal } from './input.js'
-import { checkVersion } from './revision.js'
+import { checkVersion, invalid, refusal } from './input.js'
 import { isClosed } from './close.js'
 
 export const newId = (prefix) => prefix + randomUUID()

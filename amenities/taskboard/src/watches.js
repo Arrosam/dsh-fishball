@@ -2,9 +2,7 @@
 import { LIMITS } from './constants/persistence.js'
 import { STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
-import { extraKey, invalid, isRecord, refusal, taskText } from './input.js'
-import { revisedTask } from './revision.js'
-import { explicitInstant } from './time-zone.js'
+import { explicitInstant, extraKey, invalid, isRecord, refusal, revisedTask, taskText } from './input.js'
 import { withTasks } from './tasks.js'
 
 export const WATCH_KIND = Object.freeze({ timer: 'timer', time: 'time', taskDone: 'taskDone', poll: 'poll' })

@@ -6,22 +6,24 @@
  *
  * `revision` tracks board content (Projects, tasks, memos, bindings and watch hooks), not scheduler
  * bookkeeping: an empty new folder publishes too. It is a read/feed counter, not a precondition for an
- * owner task action. There is no reader of earlier boards: v3 is a destructive alpha cutover (reset.js).
+ * owner task action. There is no reader of earlier boards: v3 is a destructive alpha cutover (resetRetiredBoards).
  */
+import { rm, stat } from 'node:fs/promises'
+import path from 'node:path'
+import { HOST } from './constants/host.js'
 import { STORE } from './constants/persistence.js'
 import { PROJECT } from './constants/projects.js'
 import { CODE } from './constants/transitions.js'
 import { isRecord, refusal } from './input.js'
 import { latchDependencyChanges } from './blocks.js'
 import { assertForest, fenceDeletion } from './projects.js'
-import { serialQueue } from './serial.js'
 
 const CONTENT = Object.freeze(['projects', 'procedures', 'tasks', 'memos', 'bindings', 'watchHooks'])
 const LISTS = Object.freeze(['projects', 'procedures', 'tasks', 'memos', 'bindings', 'receipts', 'outbox', 'watchHooks', 'deletions'])
 const MAPS = Object.freeze(['wakes', 'activity'])
 const broken = () => { throw refusal(CODE.unavailable) }
 /** A schema object in zod's shape (defineDomain probes `safeParse(null)` on a global). */
-export const schemaOf = (parse) => ({ parse, safeParse: (value) => { try { return { success: true, data: parse(value) } } catch (error) { return { success: false, error } } } })
+const schemaOf = (parse) => ({ parse, safeParse: (value) => { try { return { success: true, data: parse(value) } } catch (error) { return { success: false, error } } } })
 
 /** A fresh board: only the Default Project, at Home. `reset` records the one-time retirement of earlier boards. */
 export const emptyDoc = () => ({
@@ -35,7 +37,7 @@ export const emptyDoc = () => ({
  * corrupt data is refused rather than repaired; field bounds stay with the writers, so a later,
  * smaller limit never makes a stored board unreadable.
  */
-export function assertDoc(value) {
+function assertDoc(value) {
   if (!isRecord(value) || !Number.isSafeInteger(value.revision)) broken()
   if (!LISTS.every((name) => Array.isArray(value[name])) || !MAPS.every((name) => isRecord(value[name]))) broken()
   if (!value.tasks.every((task) => isRecord(task) && typeof task.id === 'string' && Number.isSafeInteger(task.version))) broken()
@@ -49,7 +51,21 @@ export function assertDoc(value) {
   return value
 }
 
-export const SPEC = Object.freeze({
+/**
+ * A queue that runs async work one at a time, each item after the previous one settled: a failure is
+ * the caller's, never the next item's (the store's writer, the close queue, Project deletions).
+ * @returns {(work: () => Promise<T>) => Promise<T>}
+ */
+export function serialQueue() {
+  let tail = Promise.resolve()
+  return (work) => {
+    const run = tail.then(work)
+    tail = run.catch(() => {})
+    return run
+  }
+}
+
+const SPEC = Object.freeze({
   name: STORE.domain, version: STORE.version, tables: {},
   global: { schema: schemaOf(assertDoc), initial: emptyDoc() },
 })
@@ -101,4 +117,23 @@ export async function openStore(ctx, { defineDomain }) {
     onChange: (fn) => { listeners.add(fn); return () => listeners.delete(fn) },
     close: () => domain.close(),
   })
+}
+
+/**
+ * The destructive alpha cutover (docs/design/taskboard-v3 "Destructive alpha cutover"): the first
+ * start of a v3 board deletes the board-owned domains of earlier boards (STORE.retired) by name, never
+ * by a wildcard, and imports nothing. It runs before any tool, observer or route can use the board. A
+ * failure leaves the board unavailable (fail closed); the reset stamp makes a restart no wipe.
+ */
+export async function resetRetiredBoards(ctx, store, now) {
+  if (store.read().reset !== null) return
+  const home = ctx.get(HOST.profileContext)?.home
+  if (typeof home !== 'string' || !path.isAbsolute(home)) throw refusal(CODE.unavailable)
+  // The JSON backend's root must exist (the v3 store just opened there); otherwise the units live
+  // elsewhere and nothing could be positively removed. `force` ignores only a missing file; a
+  // directory or any other failure stops the cutover, and the stamp is not written.
+  const root = path.join(home, STORE.directory)
+  if (!(await stat(root)).isDirectory()) throw refusal(CODE.unavailable)
+  for (const name of STORE.retired) await rm(path.join(root, name + STORE.extension), { force: true })
+  await store.change((doc) => ({ doc: { ...doc, reset: { at: now() } } }))
 }

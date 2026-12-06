@@ -23,7 +23,7 @@
  */
 import { BLOCKED_REASON, CLOSED_STATUSES, SESSION_STATE, STATUS } from './constants/statuses.js'
 import { MANUAL_TARGETS, TRANSITION_CODE, TRANSITION_HINT } from './constants/transitions.js'
-import { anyIn } from './bindings.js'
+import { anyIn } from './tasks.js'
 import { currentSteps, isComplete } from './procedure-snapshot.js'
 
 const inState = (sessions, state) => sessions.filter((session) => session.state === state)

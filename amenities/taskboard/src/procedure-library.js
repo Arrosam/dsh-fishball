@@ -7,8 +7,7 @@
 import { ID, LIMITS } from './constants/persistence.js'
 import { PROCEDURE } from './constants/procedures.js'
 import { CODE } from './constants/transitions.js'
-import { actionArgs, checkFields, invalid, refusal, taskText } from './input.js'
-import { checkVersion, revisedTask } from './revision.js'
+import { actionArgs, checkFields, checkVersion, invalid, refusal, revisedTask, taskText } from './input.js'
 import { projectById, projectName } from './projects.js'
 
 const FIELD = Object.freeze({

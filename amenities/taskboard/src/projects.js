@@ -9,7 +9,7 @@ import { ID, LIMITS } from './constants/persistence.js'
 import { PROJECT } from './constants/projects.js'
 import { STATUSES } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
-import { activeBindings } from './bindings.js'
+import { activeBindings, sessionKey } from './tasks.js'
 import { actionArgs, invalid, isRecord, refusal, taskText } from './input.js'
 
 const zero = () => Object.fromEntries(STATUSES.map((status) => [status, 0]))
@@ -162,7 +162,7 @@ export function deletionScope(doc, id, caller) {
   const tasks = doc.tasks.filter((task) => inside.has(task.project_id))
   const taskIds = new Set(tasks.map((task) => task.id))
   const bindings = activeBindings(doc).filter((binding) => taskIds.has(binding.taskId))
-  const sessions = new Set(bindings.map((binding) => JSON.stringify([binding.targetId, binding.endpointEpoch, binding.sessionId])))
+  const sessions = new Set(bindings.map(sessionKey))
   // The subtree's own procedures go with it; tasks keep their copies (docs/design/taskboard-procedure §2.6).
   const procedureIds = doc.procedures.filter((item) => inside.has(item.project_id)).map((item) => item.id)
   const path = view.path(id)

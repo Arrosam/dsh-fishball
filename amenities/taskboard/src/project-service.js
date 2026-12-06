@@ -10,14 +10,13 @@ import { PROJECT } from './constants/projects.js'
 import { SCHEDULE } from './constants/scheduling.js'
 import { STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
-import { checkFields, invalid, isRecord, refusal } from './input.js'
-import { revisedTask } from './revision.js'
+import { checkFields, invalid, isRecord, refusal, revisedTask } from './input.js'
 import { newId, taskIn } from './board-context.js'
 import { withActivity, withStatus } from './tasks.js'
 import { sessionOut } from './close.js'
 import { OWNER_TEXT } from './wake.js'
 import { createProject, deletionScope, projectArgs, projection, renameProject } from './projects.js'
-import { serialQueue } from './serial.js'
+import { serialQueue } from './store.js'
 
 /** The owner route's Project deletion body: the manager tool's delete without its `action`. */
 const OWNER_DELETE_ARGS = Object.freeze(['id', 'confirm_token'])

@@ -12,16 +12,13 @@ import { SCHEDULE } from './constants/scheduling.js'
 import { CLOSED_STATUSES, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { addTasks, changeMemo, readArgs, updateTask } from './board.js'
-import { invalid, isRecord, refusal } from './input.js'
-import { isTimeZone } from './time-zone.js'
+import { invalid, isRecord, isTimeZone, refusal } from './input.js'
 import { boardStore, newId, openTaskIn, sessionsOut, taskIn, unpaused } from './board-context.js'
 import { attach, closeBindings, sessionsOf, settleProcedure, withTasks, zoneOf } from './tasks.js'
-import { closeNotice } from './close.js'
+import { closeNotice, createCloseService } from './close.js'
 import { boardView } from './view.js'
 import { workersRefusal } from './reviews.js'
 import { resolveProject } from './projects.js'
-import { createSessionControl } from './session-control.js'
-import { createCloseService } from './close-service.js'
 import { createReviewService } from './review-service.js'
 import { createProcedureService } from './procedure-service.js'
 import { createProjectService } from './project-service.js'
@@ -44,7 +41,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   }
   const taskOut = (taskId) => view({ taskIds: [taskId] }).tasks[0]
 
-  const closes = createCloseService({ board, control: createSessionControl(instance), scheduler })
+  const closes = createCloseService({ board, instance, scheduler })
   const reviews = createReviewService({ board, inventory: sessions, closes, sessionsFor, stateOf, taskOut })
   const procedures = createProcedureService({ board, closes, sessionsFor, taskOut })
   const projects = createProjectService({ board, closes, scheduler })

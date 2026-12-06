@@ -1,20 +1,26 @@
 /**
- * The board document's bookkeeping beside the task rules (contract §2–§3.1, §6): attachments,
- * per-task activity, the host-forced statuses (blocked while a session waits, in_progress while one
- * runs). Pure: every function
- * takes the document and returns the next one (the same object when nothing changed); the caller
- * passes the clock, ids and the observed session states (`stateOf(binding)`).
+ * The board document's bookkeeping beside the task rules (contract §2–§3.1, §6): attachments
+ * (bindings) and the managed session identity they name, per-task activity, the host-forced statuses
+ * (blocked while a session waits, in_progress while one runs). Pure: every function takes the document
+ * and returns the next one (the same object when nothing changed); the caller passes the clock, ids
+ * and the observed session states (`stateOf(binding)`).
  */
 import { ID, LIMITS } from './constants/persistence.js'
 import { ACTIVITY, TEXT } from './constants/presentation.js'
 import { BLOCKED_REASON, CLOSED_STATUSES, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { forcedBlocked, forcedInProgress, waitEnded } from './rules.js'
-import { activeBindings, isActive, sameSession } from './bindings.js'
-import { refusal } from './input.js'
-import { revisedTask } from './revision.js'
+import { refusal, revisedTask } from './input.js'
 import { recordWatchEvents, WATCH_STATE } from './watches.js'
 import { claimStep, procedureChange, stepReviews, supersededReviews, unstaffed, withoutStepReviews } from './procedure-snapshot.js'
+
+export const isActive = (binding) => binding.endedAt === null
+export const activeBindings = (doc, taskId) => doc.bindings.filter((binding) => isActive(binding) && (taskId === undefined || binding.taskId === taskId))
+/** The one identity of a managed session: (targetId, endpointEpoch, remote root sessionId). */
+export const sessionKey = ({ targetId, endpointEpoch, sessionId }) => JSON.stringify([targetId, endpointEpoch, sessionId])
+const sameSession = (a, b) => sessionKey(a) === sessionKey(b)
+/** Whether any of `sessions` is in `state`. */
+export const anyIn = (sessions, state) => sessions.some((session) => session.state === state)
 
 /** The host's zone when the owner's page has not told one yet (the proposal: the owner's local zone). */
 export const zoneOf = (doc) => doc.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
