@@ -323,6 +323,9 @@ export function createSteps(deps) {
       }))
     } catch (error) {
       if (error instanceof Crash) throw error
+      // A written successor is never left by going back; after publication the forward rebind is simply retried by the
+      // next job until every participant follows the pointer.
+      if (error?.code === CODE.lateWrite && journal.state === STATE.published) return journal
       // Another pointer than ours at the switch back (I2): never overwritten; the coordinator stops at published.
       if (error?.reason === ROTATION.moved) throw new Crash(error)
       // A refused fence is retried by the next job (meanwhile finish is retried forward, equally safe).
