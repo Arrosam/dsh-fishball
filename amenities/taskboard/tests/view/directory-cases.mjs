@@ -1,26 +1,22 @@
 /**
- * The title bar and the directory (TBD-*; DIR in view/constants.mjs, the owner's decision of 2026-12-05): Home's title
- * bar is the fish and "Task board" in the cockpit band, with no breadcrumb; every child screen (a Project at any depth,
- * the procedure library, the editor, a task's procedure flow, Settings) has Back and the directory nav in its title bar,
- * the current level being the screen's h2 (aria-current page, focused after a move). Back goes to the parent level or
- * the place a screen was opened from and restores that place's scroll offset; forward moves open at the top; a crumb
- * jump counts as going back. Techniques: EP (Home / Default / root / nested; the child screens), ST (Back climbs
- * K → G → C → R → Home; the ancestors list open → Escape / outside press; scroll offsets across forward, Back and crumb
- * moves). The fold's boundary (3 / 4 levels) and its jumps are in project-cases TBPV-BVA-02.
+ * The title bar and the directory (TBD-*; DIR, the owner's decision of 2026-12-05): Home's title bar is the fish and
+ * "Task board" in the cockpit band, with no breadcrumb; every child screen (a Project at any depth, the procedure
+ * library, the editor, a task's procedure flow, Settings) has Back and the directory nav, the current level being the
+ * screen's h2 (aria-current page, focused after a move). Back goes to the parent level or the place a screen was opened
+ * from and restores that place's scroll offset; forward moves open at the top; a crumb jump counts as going back.
+ * Techniques: EP (Home / Default / root / nested; the child screens), ST (Back climbs K → G → C → R → Home; the ancestors
+ * list open → Escape / outside press; scroll offsets). The fold's boundary (3 / 4 levels) is project-cases TBPV-BVA-02.
  */
 import assert from 'node:assert/strict'
 import { until } from 'fishball-test-helpers/wait'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { contains, findAll, textOf } from 'fishball-test-helpers/react-shim'
-import { DIR, FIXTURE } from './constants.mjs'
+import { DIR, FIXTURE, HOME, V3 } from './constants.mjs'
 import { DEFAULT_PROJECT, board, boardTab, layoutRoot, project, task } from './page.mjs'
-import { crumbs, current } from './project-cases.mjs'
+import { crumbs, current, norm } from './board-readers.mjs'
 
-const H = DIR.hook
+const H = { ...V3.hook, sticky: HOME.hook.sticky, count: HOME.hook.count, procedure: DIR.procedure }
 const A = DIR.action
-const show = (v) => JSON.stringify(v)
-const norm = (s) => String(s).replace(/[\s\u00a0]+/g, ' ').trim()
-const truthy = (v) => v === true || v === 'true'
 /** Harness timing for the offset written back after render; never an oracle. */
 const SETTLE = Object.freeze({ untilMs: 1000, pollMs: 20 })
 
@@ -83,12 +79,12 @@ function assertChildBar(tab, name, why) {
 
 export function registerDirectoryCases() {
   // ================================================================ title bars (EP)
-  caseTest('TBD-EP-01', 'Home', 'Home\'s title bar is the fish and "Task board" in the cockpit band: no breadcrumb, no Back, the Settings gear there', async (c) => {
+  caseTest('TBD-EP-01', 'Home', 'Home\'s title bar is the fish and "Task board" in the cockpit band: no breadcrumb, no Back, no Delete project, the Settings gear there', async (c) => {
     const tab = await at(c, null)
     const band = sticky(tab)
     assert.ok(band, 'the cockpit band')
     assert.ok(findAll([band], (n) => n.tag === 'svg').length > 0 && norm(textOf(band)).includes(DIR.copy.title), 'the fish and the title: ' + norm(textOf(band)).slice(0, 120))
-    assert.deepEqual([nav(tab).length, back(tab).length], [0, 0], 'no directory and no Back on Home')
+    assert.deepEqual([nav(tab).length, back(tab).length, tab.action(A.deleteProject).length], [0, 0, 0], 'no directory, Back or Delete project on Home')
     assert.ok(tab.action(A.settings).some((g) => contains(band, g)), 'the gear in the band')
   })
   for (const [label, p, ancestors, deletable] of [['Default Project', DEFAULT_PROJECT, [], false], ['a root', R, [], true], ['a nested Project', C, [R], true]]) {
@@ -130,13 +126,6 @@ export function registerDirectoryCases() {
     }
     await pressBack(tab)
     assert.deepEqual([nav(tab).length, back(tab).length, Boolean(sticky(tab))], [0, 0, true], 'Home')
-  })
-  caseTest('TBD-ST-03', 'crumb jumps', 'at K a crumb jumps to its level (the parent Grand three, then the Home fish to Home)', async (c) => {
-    const tab = await at(c, K.id)
-    await tab.press(tab.byAttr(H.crumb, G.id)[0], G.name)
-    assert.equal(current(tab), G.name)
-    await tab.press(homeCrumb(tab), 'Home')
-    assert.deepEqual([nav(tab).length, back(tab).length], [0, 0], 'Home')
   })
   caseTest('TBD-ST-04', 'child screens', 'Settings (from Home), the library (from Home and from Child two), the editor (from the library; its "procedures" crumb) and a task\'s procedure flow (from Child two) each show Back and the directory, and Back returns to the place each was opened from (the editor to the library)', async (c) => {
     const tab = await at(c, null)

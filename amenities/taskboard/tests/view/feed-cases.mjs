@@ -10,8 +10,8 @@ import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { FIXTURE, HARNESS, HOOK, Q, R3 } from './constants.mjs'
 import { board, boardTab, project, task } from './page.mjs'
+import { show } from './board-readers.mjs'
 
-const show = (v) => JSON.stringify(v)
 const review = (n) => ({ id: 'r_fbtest_r3_feed' + n, whatToReview: 'fbtest r3 what ' + n, howToVerify: 'fbtest r3 how ' + n, createdAt: 1 })
 /** One awaiting_review task in its own root folder: Home draws its row, its Approve and its tile. */
 function boardOf(n, name) {

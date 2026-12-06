@@ -1,20 +1,12 @@
 /**
- * The Task board tab, drawn from fishball-taskboard's real browser half (its published ./client export),
- * at two observation levels over the SAME tab (adapted from the removed view harness of 32160546):
- * - scripted (structure and interaction): the client alone in fishball-test-helpers/scripted-page, with
- *   the right sidebar's two services recorded and a stand-in for fishball-ui's `fishballPageStream`
- *   (DESIGN §34: `subscribe(topic, {frame, health})`), on which the board arrives as C §4's page-stream
- *   frame `{managerSessionId, board}` under topic `fishball-taskboard`. The tab is mounted in the
- *   manager's session (the slot's `sessionId` owner prop). Presses call the drawn element's handlers;
- * - rendered (layout and colour): the drawn tree written out by fishball-test-helpers/browser
- *   `documentOf` (DSH's page styles, its theme sheets, then the sheets the tab mounted), laid out in
- *   the shared headless Chromium inside a test-owned wrapper of a fixed width. A probe runs in the page;
- *   CSS.forcePseudoState forces :hover / :focus-visible; Page.captureScreenshot writes evidence.
- * DSH's icons, drawn by the stand-in as a bare <svg>, are written with DSH's own default size, as the
- * real components render them (otherwise Chromium lays an svg out at 300×150).
- * Limitation: DSH's Button is a stand-in (a plain <button>), so only the tab's own sheets and DSH's page
- * and theme sheets style it; the real Button's module CSS is not on the page.
- * Nothing of the implementation is read: the hooks are the requirements' public markup.
+ * The Task board tab drawn from fishball-taskboard's published ./client, at two observation levels over the same tab:
+ * - scripted (structure and interaction): the client alone in fishball-test-helpers/scripted-page, with the right
+ *   sidebar's services recorded and a stand-in for fishball-ui's page stream (DESIGN §34: subscribe(topic, {frame,
+ *   health})), on which the board arrives as C §4's frame {managerSessionId, board}; presses call the drawn handlers;
+ * - rendered (layout and colour): the drawn tree written out by fishball-test-helpers/browser documentOf (DSH's page and
+ *   theme sheets, then the tab's), laid out in the shared headless Chromium in a wrapper of a fixed width. DSH's icons
+ *   are written at DSH's own default size, as the real components render them (Chromium would lay a bare svg out at
+ *   300×150). Limitation: DSH's Button is a plain <button> stand-in, so its module CSS is not on the page.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -34,10 +26,8 @@ export const DEFAULT_PROJECT = project(V3.defaultId, V3.defaultName)
 export const pathOf = (p) => (p.parent ? pathOf(p.parent) + V3.separator : '') + p.name
 
 /**
- * One TaskView (C §3; test data): no session, routine or activity unless given; V3: in `project` (default the
- * Default Project), with no parent or progress. `routine` the routine's gates (a full Routine view is filled in);
- * `wake` the host's wake view (default the state "due" for a waking status, else the status itself). Updated, NTW
- * (the user, 2026-12-02): only in_progress wakes; a todo task's default wake view is "not-actionable".
+ * One TaskView (C §3; test data) in `project` (default the Default Project); `routine` its gates (a full Routine view is
+ * filled in); `wake` the host's view (NTW, 2026-12-02: "due" for in_progress, "not-actionable" for todo, else the status).
  */
 export function task(n, { title = FIXTURE.title(n), status = 'todo', version = 1, sessions = [], routine, wake, project: p = DEFAULT_PROJECT, ...more } = {}) {
   const idle = status === 'in_progress' ? FIXTURE.wakeDue : status === 'todo' ? FIXTURE.notActionable : status
@@ -193,7 +183,6 @@ export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteS
       for (const step of chain) await tab.press(tab.folder(step), 'folder ' + step)
     },
     root: () => all().find((n) => has(n, HOOK.root)),
-    mode: () => tab.root()?.props[HOOK.root],
     byAttr: (name, value, nodes = tree()) => findAll(nodes, (n) => has(n, name, value)),
     action: (name, nodes = tree()) => tab.byAttr(HOOK.action, name, nodes),
     buttons: (nodes = tree()) => findAll(nodes, (n) => n.tag === HOOK.button),
@@ -206,14 +195,6 @@ export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteS
     },
     /** Pointer over a node (its onMouseEnter, as the Tooltip stand-in listens). */
     async hover(node) { node.props.onMouseEnter?.({ currentTarget: node, target: node }); await page.settled() },
-    /** A key pressed in a focused node (its onKeyDown, then onKeyUp; a key event with `key`). */
-    async key(node, key) {
-      if (!node) throw new Error('no node for key ' + key)
-      const event = { key, code: key, preventDefault() {}, stopPropagation() {}, currentTarget: node, target: node, nativeEvent: { isComposing: false } }
-      node.props.onKeyDown?.(event)
-      node.props.onKeyUp?.(event)
-      await page.settled()
-    },
     /**
      * A key pressed with focus in `node`, bubbling as in the DOM: onKeyDown of `node`, then of each
      * ancestor up to the tab's root, until a handler calls stopPropagation.
@@ -247,18 +228,6 @@ export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteS
     fetches: () => w.fetches,
     /** Text-bearing `role` nodes (status / alert lines). */
     lines: (role) => findAll(tree(), (n) => n.props?.role === role && textOf(n).trim() !== '').map((n) => textOf(n).trim()),
-    /** The child-index path of `node` from the tab's root (its slot in the tree). */
-    pathOf(node) {
-      const find = (nodes, at) => {
-        for (let i = 0; i < nodes.length; i += 1) {
-          const n = nodes[i]
-          if (n === node) return [...at, i]
-          if (typeof n !== 'string') { const p = find(n.children ?? [], [...at, i]); if (p) return p }
-        }
-        return null
-      }
-      return find(tree(), [])
-    },
   }
   return tab
 }

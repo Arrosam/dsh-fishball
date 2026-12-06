@@ -1,49 +1,29 @@
 /**
- * The Task board Home cockpit (TBH-*; docs/design/taskboard-home/README.md with the owner's answers Q1–Q7 and the lead's
- * public hooks of 2026-12-05, view/constants.mjs HOME): Home is no folder — no breadcrumb, the pulse numerals in the
- * sticky header, the zones Needs you / Running / Blocked of two-line task rows (never cards), Project tiles ordered
- * needs first, then open count, then name, and no status bar anywhere; a Project page keeps its breadcrumb and counts.
- * Techniques: EP (cockpit vs Project page; the zone of each kind of task), DT (needs-you conditions × zone; Approve per
- * row kind, Q2), ST (pulse pressed → filter → cleared / released), BVA (tile order ties; a zero numeral).
- * The fixture is test data; its counts come from page.mjs board(). Nothing of the implementation is read.
+ * The Home cockpit (TBH-*; docs/design/taskboard-home/ with the owner's Q1–Q7 and the lead's hooks of 2026-12-05): no
+ * breadcrumb, the pulse numerals in the sticky header, the zones Needs you / Running / Blocked of task rows (never
+ * cards), Project tiles ordered needs first, then open count, then name, and no status bar or progress measure anywhere.
+ * Techniques: EP (cockpit vs Project page; each task's zone), DT (needs-you conditions × zone; Approve per row kind, Q2),
+ * ST (pulse pressed → filter → cleared / released), BVA (tile order ties; a zero numeral). The fixture is test data.
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { contains, findAll, textOf } from 'fishball-test-helpers/react-shim'
-import { AP, FIXTURE, HOME, V3 } from './constants.mjs'
+import { AP, FIXTURE, HOME, Q, V3 } from './constants.mjs'
 import { DEFAULT_PROJECT, board, boardTab, project, session, task } from './page.mjs'
+import { id, norm, openCounts, pulseCount, pulseCounts, pulseOf, show, tileIds, tilesOf, truthy, zoneOf } from './board-readers.mjs'
 
 const H = HOME.hook
-const id = FIXTURE.id
-const show = (v) => JSON.stringify(v)
-const truthy = (v) => v === true || v === 'true'
 const sorted = (list) => [...list].sort()
-
-// ------------------------------------------------------------------------------- readers (shared with project-cases)
-/** The pulse numeral of `status`, and its count (the <strong> text). */
-export const pulseOf = (tab, status) => tab.byAttr(H.pulse, status)[0]
-export function pulseCount(tab, status) {
-  const node = pulseOf(tab, status)
-  const strong = node && findAll([node], (n) => n.tag === H.strong)[0]
-  return strong ? Number(textOf(strong).trim()) : undefined
-}
-/** Every pulse count by open status (undefined where no numeral is drawn). */
-export const pulseCounts = (tab) => Object.fromEntries(HOME.pulse.map((s) => [s, pulseCount(tab, s)]))
-export const zoneOf = (tab, name) => tab.byAttr(H.zone, name)[0]
 /** The task ids of the Home rows inside zone `name` ([] when the zone is not drawn). */
-export const rowsIn = (tab, name) => { const z = zoneOf(tab, name); return z ? tab.byAttr(H.row, undefined, [z]).map((n) => n.props[H.row]) : [] }
-/** The Project tiles in the projects zone, in drawn order. */
-export const tilesOf = (tab) => { const z = zoneOf(tab, HOME.zone.projects); return z ? tab.byAttr(V3.hook.project, undefined, [z]) : [] }
-export const tileIds = (tab) => tilesOf(tab).map((n) => n.props[V3.hook.project])
+const rowsIn = (tab, name) => { const z = zoneOf(tab, name); return z ? tab.byAttr(H.row, undefined, [z]).map((n) => n.props[H.row]) : [] }
 const tile = (tab, pid) => tilesOf(tab).find((n) => n.props[V3.hook.project] === pid)
 const rowOf = (tab, n) => tab.byAttr(H.row, id(n))[0]
 const actionsIn = (node, name) => findAll([node], (n) => n.props?.['data-fishball-action'] === name)
-/** The open-task numbers of a frame by status (the pulse's oracle). */
-const OPEN = new Set(HOME.pulse)
-const countsOf = (tasks) => Object.fromEntries(HOME.pulse.map((s) => [s, tasks.filter((t) => t.status === s && OPEN.has(t.status)).length]))
-/** Q1: no status bar and no segment on the current screen. */
-export function assertNoBar(tab, where) {
-  assert.deepEqual([tab.byAttr(H.statusBar).length, tab.byAttr(H.segment).length], [0, 0], where + ': no status bar or segment')
+/** Q1 and V3: no status bar, segment, meter, progress bar, average or percentage on the current screen. */
+function assertNoProgress(tab, where) {
+  assert.deepEqual([tab.byAttr(Q.hook.statusBar).length, tab.byAttr(Q.hook.segment).length], [0, 0], where + ': no status bar or segment')
+  assert.deepEqual(tab.all().filter((n) => V3.copy.goneRoles.includes(n.props?.role) || n.props?.[Q.hook.average] !== undefined).map((n) => n.tag), [], where + ': no meter')
+  assert.ok(!V3.copy.gone.test(tab.text()), where + ': no average or percentage: ' + norm(tab.text()).slice(0, 300))
 }
 
 // ------------------------------------------------------------------------------- the fixture (test data)
@@ -115,13 +95,13 @@ async function home(c, options = {}) {
 }
 
 export function registerHomeCases() {
-  caseTest('TBH-EP-01', 'cockpit vs Project page', 'Home: no breadcrumb, the sticky header holds the five pulse numerals with their counts, the zones in order (needs, running, blocked, projects, memos) with the memo and the Global procedures tile, no task card, no unassigned section, no status bar; a Project page (a tile pressed): the breadcrumb and the summary counts, no pulse, no zone, no status bar', async (c) => {
+  caseTest('TBH-EP-01', 'cockpit vs Project page', 'Home: no breadcrumb, the sticky header holds the five pulse numerals with their counts, the zones in order (needs, running, blocked, projects, memos) with the memo and the Global procedures tile, no task card, no unassigned section; a Project page (a tile pressed): the breadcrumb and the summary counts, no pulse, no zone; neither draws a status bar or progress measure', async (c) => {
     const tab = await home(c)
     assert.deepEqual(tab.byAttr(V3.hook.breadcrumb), [], 'Home has no breadcrumb')
     const sticky = tab.byAttr(H.sticky)[0]
     assert.ok(sticky, 'the sticky header')
     for (const s of HOME.pulse) assert.ok(pulseOf(tab, s) && contains(sticky, pulseOf(tab, s)), 'the ' + s + ' numeral sits in the sticky header')
-    assert.deepEqual(pulseCounts(tab), countsOf(homeTasks()), 'the numerals count every open task')
+    assert.deepEqual(pulseCounts(tab), openCounts(homeTasks()), 'the numerals count every open task')
     const order = tab.walk().map((e) => e.node)
     const zones = HOME.zoneOrder.map((z) => zoneOf(tab, z))
     assert.ok(zones.every(Boolean), 'every zone is drawn: ' + show(HOME.zoneOrder.map((z, i) => [z, Boolean(zones[i])])))
@@ -130,12 +110,12 @@ export function registerHomeCases() {
     assert.equal(tab.action(HOME.action.proceduresTile).length, 1, 'the Global procedures tile')
     assert.deepEqual(tab.byAttr('data-fishball-task').map((n) => n.props['data-fishball-task']), [], 'Q5: no task card on Home')
     assert.deepEqual(tab.byAttr(H.unassigned), [], 'Q6: no unassigned section while there is none')
-    assertNoBar(tab, 'Home')
+    assertNoProgress(tab, 'Home')
     await tab.press(tile(tab, P.alpha.id), P.alpha.name)
     assert.ok(tab.byAttr(V3.hook.breadcrumb).length >= 1, 'the Project page keeps its breadcrumb')
     assert.ok(tab.byAttr(H.count).length >= 1, 'and its summary counts')
     assert.deepEqual([tab.byAttr(H.pulse).length, tab.byAttr(H.zone).length], [0, 0], 'no pulse and no zone on a Project page')
-    assertNoBar(tab, 'a Project page')
+    assertNoProgress(tab, 'a Project page')
   })
   caseTest('TBH-DT-01', 'zones', 'Needs you holds exactly the awaiting_review task, the step in review, the session waiting for the owner and the unresolved userFeedback block; Running the task with a running session; Blocked the step gate and the pending time hook; todo and watching tasks are in no zone; Approve only on the awaiting_review row and Approve step only on the step-review row (Q2); a row\'s title quotes its task', async (c) => {
     const tab = await home(c)
@@ -143,7 +123,7 @@ export function registerHomeCases() {
     assert.deepEqual(rowsIn(tab, HOME.zone.running), RUNNING, 'Running')
     assert.deepEqual(sorted(rowsIn(tab, HOME.zone.blocked)), sorted(BLOCKED), 'Blocked')
     for (const n of ELSEWHERE) assert.equal(rowOf(tab, n), undefined, id(n) + ' is in no zone')
-    const approves = (n) => [actionsIn(rowOf(tab, n), HOME.action.approve).length, actionsIn(rowOf(tab, n), HOME.action.approveStep).length]
+    const approves = (n) => [actionsIn(rowOf(tab, n), AP.action).length, actionsIn(rowOf(tab, n), HOME.action.approveStep).length]
     assert.deepEqual([1, 2, 3, 4, 5, 6, 7].map(approves), [[1, 0], [0, 1], [0, 0], [0, 0], [0, 0], [0, 0], [0, 0]], 'Approve per row')
     const quote = findAll([rowOf(tab, 3)], (n) => n.props?.['data-fishball-quote'] !== undefined)[0]
     await tab.press(quote, 'the title of row 3')
@@ -153,8 +133,8 @@ export function registerHomeCases() {
   caseTest('TBH-UC-01', 'approve on Home', 'Approve on the awaiting_review row posts one approve with its task and review id; Approve step on the step-review row posts one approve with the step\'s review id', async (c) => {
     const tab = await home(c)
     const calls = []
-    tab.answer(HOME.route.approve, (call) => { calls.push(call.json()); return { status: 200, json: { ok: true, revision: 2, task: { ...homeTasks()[0], status: 'done', version: 2 }, sessions: [] } } })
-    await tab.press(actionsIn(rowOf(tab, 1), HOME.action.approve)[0], 'Approve')
+    tab.answer(AP.route, (call) => { calls.push(call.json()); return { status: 200, json: { ok: true, revision: 2, task: { ...homeTasks()[0], status: 'done', version: 2 }, sessions: [] } } })
+    await tab.press(actionsIn(rowOf(tab, 1), AP.action)[0], 'Approve')
     await tab.press(actionsIn(rowOf(tab, 2), HOME.action.approveStep)[0], 'Approve step')
     assert.deepEqual(calls.map((b) => [b?.taskId, b?.reviewId]), [[id(1), TASK_REVIEW_ID], [id(2), STEP_REVIEW_ID]], show(calls))
   })
@@ -184,7 +164,7 @@ export function registerHomeCases() {
     const stepApproves = () => actionsIn(zoneOf(tab, HOME.zone.filter), HOME.action.approveStep)
     const labels = () => stepApproves().map((n) => n.props['aria-label']).sort()
     const calls = []
-    tab.answer(HOME.route.approve, (call) => { calls.push(call.json()); return { status: 200, json: { ok: true, revision: 2, task: siblingsTask(['review', 'done']), sessions: [] } } })
+    tab.answer(AP.route, (call) => { calls.push(call.json()); return { status: 200, json: { ok: true, revision: 2, task: siblingsTask(['review', 'done']), sessions: [] } } })
     await tab.press(pulseOf(tab, 'blocked'), 'Blocked numeral')
     assert.deepEqual(labels(), SIBLINGS.map((s) => AP.aria(s.name)).sort(), 'one Approve step per sibling review, by name')
     const [first, second] = SIBLINGS
@@ -202,7 +182,7 @@ export function registerHomeCases() {
       assert.deepEqual(badge ? [String(badge.props[H.needs]), textOf(badge).trim()] : null, want ? [String(want), String(want)] : null, 'the needs badge of ' + pid)
     }
     assert.ok(!tileIds(tab).includes(P.archive.id), 'the completed root is hidden')
-    await tab.press(tab.action(HOME.action.toggleCompleted)[0], 'Show completed')
+    await tab.press(tab.action(V3.action.toggleCompleted)[0], 'Show completed')
     const archive = tile(tab, P.archive.id)
     assert.ok(archive && archive.props[H.completed] !== undefined && archive.props[H.completed] !== false, 'the completed tile: ' + show(archive?.props))
   })

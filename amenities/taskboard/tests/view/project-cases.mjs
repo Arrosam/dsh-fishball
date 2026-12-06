@@ -1,25 +1,21 @@
 /**
- * V3 Projects on the Task board tab (TBPV-*; docs/design/taskboard-v3/README.md "Board behaviour" and "Acceptance
- * criteria", the approved mockup index.html / board.js / screens, the lead's contract "UI"): Home lists root folders
- * and no task card, hides completed roots behind Show completed (N) without changing the header counts, a Project
- * shows its child folders and only its direct tasks by status with a subtree summary, the breadcrumb collapses long
- * paths behind "…", the trash opens a dialog of the server's preview facts and Delete confirms with its token, and no
- * progress measure is drawn anywhere. Techniques: EP (Home / Project / Default), BVA (path depth 2 / 3 / 5, completed
- * roots 0 / 1 / 2), ST (close last → hidden → reopen → shown; trash → cancel → trash → delete → nearest ancestor).
- * The fixture mirrors the mockup's (test data); its counts come from page.mjs board().
+ * V3 Projects (TBPV-*; docs/design/taskboard-v3/ "Board behaviour", the approved mockup, the lead's contract "UI"): Home
+ * hides completed roots behind Show completed (N) without changing its header counts; a Project shows its child folders
+ * and only its direct tasks by status with a subtree summary; a path of more than 3 levels folds behind "…"; the trash
+ * opens a dialog of the server's preview and Delete confirms with its token. Techniques: BVA (path depth 2 / 3,
+ * completed roots 0 / 1), ST (close last → hidden → reopen → shown; trash → cancel → trash → delete → nearest ancestor).
+ * The fixture mirrors the mockup's (test data).
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { findAll, textOf } from 'fishball-test-helpers/react-shim'
+import { deferred } from 'fishball-test-helpers/wait'
 import { HARNESS, HOME, HOOK, Q, V3 } from './constants.mjs'
 import { DEFAULT_PROJECT, board, boardTab, pathOf, project, session, task } from './page.mjs'
-import { pulseCounts, tileIds } from './home-cases.mjs'
-import { deferred } from 'fishball-test-helpers/wait'
+import { completedCount, crumbs, current, norm, openCompleted, openCounts, pulseCounts, truthy } from './board-readers.mjs'
 
 const H = V3.hook
 const C = V3.copy
-const norm = (s) => String(s).replace(/[\s\u00a0]+/g, ' ').trim()
-const truthy = (v) => v === true || v === 'true'
 
 // ------------------------------------------------------------------------------- the fixture (test data)
 const P = Object.freeze((() => {
@@ -57,17 +53,8 @@ const folders = (tab) => tab.byAttr(H.project).map((n) => n.props[H.project])
 const summaryText = (tab) => norm(textOf(tab.byAttr(HOOK.summary)[0] ?? { children: [] }))
 /** HOME: the cockpit's sticky header (the pulse numerals), which replaced Home's summary. */
 const stickyText = (tab) => norm(textOf(tab.byAttr(HOME.hook.sticky)[0] ?? { children: [] }))
-/** HOME: the pulse's oracle, the open tasks of a frame by status. */
-const openCounts = (list) => Object.fromEntries(HOME.pulse.map((s) => [s, list.filter((t) => t.status === s).length]))
 const toggle = (tab) => tab.action(V3.action.toggleCompleted)[0]
 const cards = (tab) => tab.byAttr(Q.hook.task).map((n) => n.props[Q.hook.task])
-/** The breadcrumb jumps the owner can see: a jump inside a `hidden` element (the closed "…" list) does not count. */
-export function crumbs(tab) {
-  const parents = new Map(tab.walk().map(({ node, parent }) => [node, parent]))
-  const hidden = (n) => { for (let at = n; at; at = parents.get(at)) if (truthy(at.props?.hidden) || at.props?.hidden === '') return true; return false }
-  return tab.byAttr(H.crumb).filter((n) => !hidden(n)).map((n) => n.props[H.crumb])
-}
-export const current = (tab) => norm(textOf(findAll(tab.byAttr(H.breadcrumb), (n) => n.props?.[H.current] === 'page')[0] ?? { children: [] }))
 /** The server's delete preview of Project `target` (test data: 6 Projects, 10 tasks, 3 sessions, to Default). */
 const previewOf = (target) => ({ id: target.id, project_path: pathOf(target), project_ids: [target.id], projects: 6, task_ids: [], tasks: 10, sessions: 3, destination: { id: V3.defaultId, project_path: V3.defaultName }, confirm_token: 'fbtest-token-' + target.id })
 const previewAnswer = (target) => ({ status: HARNESS.ok, json: { ok: true, revision: 1, preview: previewOf(target) } })
@@ -83,17 +70,6 @@ async function inProject(c, p) {
 }
 
 export function registerProjectCases() {
-  // ================================================================ Home (EP, BVA over the completed roots)
-  // Updated, HOME (the owner's Home answers of 2026-12-05): roots are tiles ordered by Q4 (was creation order) and Home
-  // has no breadcrumb or summary; the pulse numerals count every open task (TBH-EP-01).
-  caseTest('TBPV-EP-01', 'Home', '(updated, HOME Q4) Home shows the visible root Projects (empty Field research included) as tiles: Release kit (two reviews need the owner) first, then Default Project and Studio notes (one open task each, by name), then Field research; no child folder, no task card, no breadcrumb; the numerals count every open task', async (c) => {
-    const tab = await home(c)
-    assert.deepEqual(cards(tab), [], 'no task card on Home')
-    assert.deepEqual(tileIds(tab), [P.release, DEFAULT_PROJECT, P.studio, P.empty].map((p) => p.id), 'the visible roots in Q4 order')
-    assert.deepEqual(tab.byAttr(H.breadcrumb), [], 'no breadcrumb on Home')
-    assert.deepEqual(pulseCounts(tab), openCounts(tasks()), 'the numerals')
-    assert.ok(norm(tab.text()).includes(C.projects), 'the Projects heading')
-  })
   caseTest('TBPV-BVA-01', 'one completed root', '(updated, HOME: the header is the sticky pulse) a root whose whole subtree is done / dropped is hidden; "Show completed (1)" reveals it and becomes "Hide completed (1)"; the header text never changes', async (c) => {
     const tab = await home(c)
     const header = stickyText(tab)
@@ -135,7 +111,7 @@ export function registerProjectCases() {
     assert.deepEqual(folders(tab), [P.distribution.id, P.graphics.id], 'the direct child folders only')
     const all = tasks()
     assert.equal(tab.folder(P.graphics.id).props[HOOK.ariaLabel], P.graphics.name + ', ' + tally(scopeOf(all, P.graphics)))
-    await openClosed(tab)
+    await openCompleted(tab)
     const direct = all.filter((t) => t.project_id === P.release.id).map((t) => t.id)
     assert.deepEqual([...cards(tab)].sort(), [...direct].sort(), 'only direct tasks, each once')
     const sections = tab.byAttr(H.section).map((n) => n.props[H.section])
@@ -145,15 +121,9 @@ export function registerProjectCases() {
     const text = summaryText(tab)
     assert.ok(text.includes(C.scope) && text.includes(tally(scopeOf(all, P.release))), 'the subtree summary: ' + text)
   })
-  caseTest('TBPV-EP-03', 'Default', 'the Default Project has no trash; Home has none either', async (c) => {
-    const tab = await inProject(c, DEFAULT_PROJECT)
-    assert.equal(current(tab), DEFAULT_PROJECT.name)
-    assert.deepEqual(tab.action(V3.action.deleteProject), [])
-    await tab.press(tab.byAttr(H.crumb, V3.home)[0], 'Home')
-    assert.deepEqual(tab.action(V3.action.deleteProject), [])
-  })
-  caseTest('TBPV-ST-02', 'sections', 'open sections start expanded and closed ones collapsed; a section toggle folds and unfolds its cards', async (c) => {
+  caseTest('TBPV-ST-02', 'sections', 'open sections start expanded and closed ones collapsed, Done and Dropped counting the folder\'s own closed tasks; a section toggle folds and unfolds its cards', async (c) => {
     const tab = await inProject(c, P.release)
+    assert.equal(completedCount(tab), RELEASE_DIRECT.filter((s) => V3.closed.includes(s)).length, 'the Done and Dropped counts')
     for (const s of V3.order.filter((x) => RELEASE_DIRECT.includes(x))) {
       assert.equal(truthy(tab.byAttr(H.sectionToggle, s)[0]?.props[H.expanded]), !V3.closed.includes(s), s + ' disclosure')
     }
@@ -164,8 +134,8 @@ export function registerProjectCases() {
     assert.ok(cards(tab).includes(tasks()[6].id), 'unfolded')
   })
 
-  // ================================================================ the breadcrumb (BVA over the depth)
-  for (const [label, p, omitted] of [['depth 2', P.distribution, []], ['depth 3', P.desktop, [P.release]], ['depth 5', P.signing, [P.release, P.distribution, P.desktop]]]) {
+  // ================================================================ the breadcrumb (BVA over the depth; 5 levels: directory-cases TBD-ST-01)
+  for (const [label, p, omitted] of [['depth 2', P.distribution, []], ['depth 3', P.desktop, [P.release]]]) {
     caseTest('TBPV-BVA-02', label, (omitted.length ? 'a ' + label + ' path collapses ' + omitted.map((x) => x.name).join(', ') + ' behind "…"; Home, the parent and the current folder stay; the list jumps to an omitted level' : 'a ' + label + ' path shows every level, no "…"'), async (c) => {
       const tab = await inProject(c, p)
       assert.equal(current(tab), p.name)
@@ -258,23 +228,4 @@ export function registerProjectCases() {
     assert.deepEqual(calls, [{ id: a.id }, { id: a.id }, { id: a.id, confirm_token: previewOf(a).confirm_token }], 'only ' + a.name + ' is previewed and confirmed')
   })
 
-  // ================================================================ no progress measure (EP over the screens)
-  caseTest('TBPV-EP-04', 'no progress', 'neither Home nor a Project draws a meter, a progress bar, an average or a percentage', async (c) => {
-    const tab = await home(c)
-    const check = (where) => {
-      assert.deepEqual(tab.all().filter((n) => C.goneRoles.includes(n.props?.role) || n.props?.[Q.hook.average] !== undefined).map((n) => n.tag), [], where + ': no meter')
-      assert.ok(!C.gone.test(tab.text()), where + ': no average or percentage: ' + norm(tab.text()).slice(0, 300))
-    }
-    check('Home')
-    await tab.press(tab.folder(P.release.id), 'Release kit')
-    await openClosed(tab)
-    check('Release kit')
-  })
-}
-/** Opens the collapsed closed sections of the current Project. */
-async function openClosed(tab) {
-  for (const s of V3.closed) {
-    const t = tab.byAttr(H.sectionToggle, s)[0]
-    if (t && !truthy(t.props[H.expanded])) await tab.press(t, s)
-  }
 }

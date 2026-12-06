@@ -1,28 +1,13 @@
-// fishball-taskboard's Task board tab (its browser half alone, ./client): the header corner — the settings
-// gear, the way back in the same spot, quiet until hovered (the user's U1–U7, 2026-11-29) — and the
-// read-only board with task quotes, owner Drop and Reopen (the lead's requirements of 2026-11-30), and the owner's
-// Approve (C §4, docs/proposals/taskboard-approve/), V3 Projects (docs/design/taskboard-v3/) and the Home cockpit
-// (docs/design/taskboard-home/). See view/cases.mjs, view/card-cases.mjs, view/quote-cases.mjs, view/owner-action-cases.mjs, view/approve-cases.mjs,
-// view/project-cases.mjs, view/home-cases.mjs, the title bar and directory (view/directory-cases.mjs), the quote tip
-// (view/quote-tip-cases.mjs) and USE-CASES.md "View".
+// fishball-taskboard's Task board tab (its browser half alone, ./client), by business area: the header corner and
+// Settings, the cards, quoting, the owner's Approve / Drop / Reopen, V3 Projects, the Home cockpit, the title bar and
+// directory, and the board feed across mounts. See view/page.mjs and tests/USE-CASES.md "View".
 import { registerCornerCases } from './view/cases.mjs'
 import { registerCardCases } from './view/card-cases.mjs'
 import { registerQuoteCases } from './view/quote-cases.mjs'
 import { registerOwnerActionCases } from './view/owner-action-cases.mjs'
-import { registerApproveCases } from './view/approve-cases.mjs'
 import { registerProjectCases } from './view/project-cases.mjs'
 import { registerHomeCases } from './view/home-cases.mjs'
 import { registerDirectoryCases } from './view/directory-cases.mjs'
-import { registerQuoteTipCases } from './view/quote-tip-cases.mjs'
 import { registerFeedCases } from './view/feed-cases.mjs'
 
-registerCornerCases()
-registerCardCases()
-registerQuoteCases()
-registerOwnerActionCases()
-registerApproveCases()
-registerProjectCases()
-registerHomeCases()
-registerDirectoryCases()
-registerQuoteTipCases()
-registerFeedCases()
+for (const register of [registerCornerCases, registerCardCases, registerQuoteCases, registerOwnerActionCases, registerProjectCases, registerHomeCases, registerDirectoryCases, registerFeedCases]) register()
