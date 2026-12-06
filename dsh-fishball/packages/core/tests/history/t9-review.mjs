@@ -13,6 +13,9 @@ import { caseTest } from 'fishball-test-helpers/cases'
 import { historyError, hostError } from './b6-fixtures.mjs'
 import { REQ as RBD } from './b5-fixtures.mjs'
 import { cardWorld } from './b5-questions.mjs'
+import { FIX, text } from './b1-log.mjs'
+import { SourceLog, baseOptions, successorModule } from './b3-fixtures.mjs'
+import { moduleOf } from './b2-fixtures.mjs'
 import { settleFor } from 'fishball-test-helpers/wait'
 import { REQ, T9, barrier, cutRun, idOf, spawnChild, t9Scope } from './t9-fixtures.mjs'
 
@@ -45,6 +48,42 @@ async function storedSomewhere(p, text) {
 }
 /** HT-REV-06: how long process B may take to start before it counts as waiting for A (harness bound). */
 const SECOND = Object.freeze({ startMs: 15000, archivePoint: 'stage:' + REQ.successorPrefix + 'history-' })
+/** HT-REV-10's split turn: the delivered nested send and the private sibling result of the compacted program call. */
+const SPLIT = Object.freeze({
+  send: 'fbtest ht-rev-10 the one delivered send', private: 'fbtest ht-rev-10 private sibling payload', code: 'await tools.message_user({})', calling: 'calling',
+  asks: Object.freeze(['fbtest ht-rev-10 first ask', 'fbtest ht-rev-10 second ask', 'fbtest ht-rev-10 third ask']),
+  replies: Object.freeze(['first reply', 'second reply', 'third reply']),
+  dispatch: Object.freeze(['tool/ptc-dispatch-start', 'tool/ptc-dispatch']), privatePath: Object.freeze({ path: 'fbtest-private' }),
+})
+/**
+ * Turn 2 holds a program step (run_code) whose nested dispatches are a delivered message_user send and a private
+ * read; a compaction between turns shadows turn 1 through that step's result (the turn is split after its tool
+ * step), turn 3 follows. Built with b3's SourceLog (DSH surface rules kept).
+ */
+function splitSendLog() {
+  const b = new SourceLog()
+  b.prelude()
+  b.cutover()
+  const t1 = b.open(SPLIT.asks[0])
+  b.header()
+  b.context()
+  b.marker(b.close(SPLIT.replies[0]).reply)
+  b.open(SPLIT.asks[1])
+  const args = { code: SPLIT.code }
+  b.say([text(SPLIT.calling), b.callBlock(FIX.tool.program, args)])
+  const { callId, seq: call } = b.call(FIX.tool.program, args)
+  b.ptc(callId, FIX.tool.send, { [FIX.tool.argument]: SPLIT.send }, { meta: { [FIX.tool.meta]: SPLIT.send } })
+  b.ptc(callId, FIX.tool.other, SPLIT.privatePath)
+  const result = b.result(callId, { content: SPLIT.private })
+  b.events[result].sourceEventSeqs = [call]
+  b.stepEnd()
+  b.stepStart()
+  b.marker(b.close(SPLIT.replies[1]).reply)
+  b.between([t1.user, result])
+  b.open(SPLIT.asks[2])
+  b.marker(b.close(SPLIT.replies[2]).reply)
+  return { events: b.events, callId }
+}
 const WRITE = Object.freeze({ forward: 'fbtest ht-rev-04 stale write during reopen', reverse: 'fbtest ht-rev-04 stale write before the undo deletes' })
 const ALL = Object.freeze(['cleaned', 'rolled-back', 'paused'])
 
@@ -353,4 +392,20 @@ export function registerT9ReviewCases() {
       for (const g of await s.home.generations()) assert.equal(await s.home.backupExists(g), false, 'obsolete backup in generation ' + g)
     })
   }
+
+  // ============================================================== P2-10: a split tool turn keeps one visible send
+  t('HT-REV-10', 'split after a program step with a delivered send', 'the successor carries no nested dispatch of the dropped root call: the send is visible once (archived), and neither the send nor the private sibling payload stays in the successor', async () => {
+    const { events, callId } = splitSendLog()
+    const origin = { sessionId: FIX.session }
+    const covered = (await moduleOf('coverage')).coverage(events, undefined, origin)
+    const archived = (await moduleOf('projection')).project(covered.covered, origin)
+      .flatMap((turn) => turn.assistant).filter((entry) => entry.blocks.some((block) => block.text === SPLIT.send))
+    const successor = (await successorModule()).successorEvents(events, baseOptions()).events
+    const dangling = successor.filter((e) => SPLIT.dispatch.includes(e.type) && e.data?.rootCallId === callId)
+    const shown = successor.filter((e) => JSON.stringify(e.data ?? {}).includes(SPLIT.send))
+    assert.equal(archived.length, 1, 'harness: the archive does not hold the send once')
+    assert.deepEqual(dangling.map((e) => e.type), [], 'nested dispatches of the compacted root call were carried')
+    assert.equal(shown.length, 0, 'the archived send is still in the successor')
+    assert.equal(JSON.stringify(successor).includes(SPLIT.private), false, 'the private sibling payload is in the successor')
+  })
 }
