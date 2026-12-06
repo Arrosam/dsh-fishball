@@ -42,6 +42,7 @@ import { mkdir, open, rename, writeFile } from 'node:fs/promises'
 import { freezeMessage } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { createHandover } from '../events/handover.js'
+import { REBIND } from '../history/rebind.js'
 import { renderJson } from '../tool-output.js'
 import { REMINDER_OCCURRENCE, TOOL } from './reminder-tools.js'
 import {
@@ -401,10 +402,10 @@ async function readBounded(file, maxBytes) {
  *   Session through it; a target it does not own is asked to `next()` and an `undefined` answer
  *   means no live Agent, so the reminder cannot be delivered. `schedule_create` uses the same
  *   answer to refuse a Session it does not own.
- * @returns {{ registerTools: (tools: {register(definition: object): () => void}) => () => void, close: () => void }}
+ * @returns {{ registerTools: (tools: {register(definition: object): () => void}) => () => void, close: () => void, participant: object }}
  *   `registerTools` registers the four schedule tools into the given DSH `tools` service (an agent
  *   scope's) and returns one disposer that removes all four; `close` stops delivery and the timer
- *   (idempotent; the row's effect calls it too).
+ *   (idempotent; the row's effect calls it too); `participant` is history trim's (history/rebind.js).
  */
 export function createReminders(ctx, options = {}) {
   if (!ctx || typeof ctx.get !== 'function' || typeof ctx.on !== 'function') {
@@ -919,9 +920,30 @@ export function createReminders(ctx, options = {}) {
     return () => { for (const remove of removers) remove() }
   }
 
+  /**
+   * History trim's participant (ARCHITECTURE.md §4): an occurrence handed over and not settled blocks
+   * (its message sits in the old session's queue), and so does a store that cannot be read whole (its
+   * references could not be moved). Moving a task changes only its target: schedules and pending
+   * occurrences stay, so an overdue reminder fires once, on the successor.
+   */
+  const participant = Object.freeze({
+    id: REBIND.participant.reminders,
+    async blockers() {
+      await ready
+      if (storeClosed) return [REBIND.blocker.reminderStoreUnavailable]
+      return handed.size > 0 ? [REBIND.blocker.reminderInFlight] : []
+    },
+    rebind: ({ from, to }) => mutate(async () => {
+      await requireStore()
+      const next = tasks.map((task) => (task.sessionId === from ? Object.freeze({ ...task, sessionId: to }) : task))
+      if (next.some((task, index) => task !== tasks[index])) await commit(next)
+      requestDrive()
+    }),
+  })
+
   if (typeof ctx.effect === 'function') ctx.effect(() => () => close())
 
   void ready.then(() => requestDrive())
 
-  return Object.freeze({ registerTools, close })
+  return Object.freeze({ registerTools, close, participant })
 }
