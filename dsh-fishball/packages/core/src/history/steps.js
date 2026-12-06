@@ -321,8 +321,9 @@ export function createSteps(deps) {
    * The flip back after publication (§2.10): under the fence over the successor, only while it accepted no write after its
    * staged head and the generation owns both sessions (I4), the source's kept lease goes (it resumes as the manager) and
    * the previous pointer is published through the one switch; then, outside the quiesce (a participant's queue may be
-   * waiting on an activation it holds), the references follow the pointer (`back`). A refused or failed switch leaves
-   * pointer and references together on the successor: paused (a written successor, a switch error) or retried (deferred).
+   * waiting on an activation it holds), the references follow the pointer (`back`). After publication anything else leaves
+   * the generation published, so the forward rebind is retried by the disk pointer; from done (every reference already
+   * on the successor) a written successor or a switch error pauses.
    * @param {Function} quiesce the manager port's quiesce; start-up recovery passes one that quiesces nothing
    */
   async function flip(journal, failure, quiesce) {
@@ -336,12 +337,13 @@ export function createSteps(deps) {
       }))
     } catch (error) {
       if (error instanceof Crash) throw error
-      // A written successor is never left by going back; after publication the forward rebind is simply retried by the
-      // next job until every participant follows the pointer.
-      if (error?.code === CODE.lateWrite && journal.state === STATE.published) return journal
       // Another pointer than ours at the switch back (I2): never overwritten; the coordinator stops at published.
       if (error?.reason === ROTATION.moved) throw new Crash(error)
-      // A refused fence is retried by the next job (meanwhile finish is retried forward, equally safe).
+      // After publication the pointer still names the successor (a written successor, a refused fence or a failed
+      // switch): never paused with the references split; the next job rebinds forward by the disk pointer until every
+      // participant follows it.
+      if (journal.state === STATE.published) return journal
+      // A refused fence is retried by the next job.
       if (error?.code === CODE.deferred) return journal
       logger?.warn(LOG.paused, journal.generation, error?.code ?? CODE.stepFailed)
       return write(journal, STATE.paused, { failure: failure ?? { code: codeOf(error), at: journal.state } })

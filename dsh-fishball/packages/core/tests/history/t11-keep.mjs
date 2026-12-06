@@ -1091,25 +1091,23 @@ function failFlipLink(tc, s) {
 }
 
 function registerR4FlipPause(t) {
-  t('HT-V3-R4-FLIPPAUSE-ST-01', 'EIO on the flip\'s link', "a participant's forward rebind fails (successor unwritten), then the flip's switch fails after the aside rename (EIO on linking the previous pointer into place; the expected pointer is restored): paused, chat.json still the successor's, and every participant still (or again) on the successor, the successor the manager: pointer and references agree; nothing deleted", async (tc) => {
+  t('HT-V3-R4-FLIPPAUSE-ST-01', 'EIO on the flip\'s link', "a participant's forward rebind fails (successor unwritten), then the flip's switch fails after the aside rename (EIO on linking the previous pointer into place; the expected pointer is restored): never paused with the references split — the generation stays published (chat.json the successor's, the job's lease released) and the next job rebinds by the disk pointer: done, every participant on the successor, the successor the manager; nothing deleted", async (tc) => {
     const s = t9Scope(tc)
     const inj = failFlipLink(tc, s)
     const { p } = await seededRun(s, { setup: (proc) => failForward(proc) })
     assert.ok(inj.done, "harness: the flip's link was not reached")
     const j = await s.home.latest()
     const successor = j.successor.sessionId
-    assert.equal(j.state, S.paused, 'the generation is ' + show({ state: j.state, failure: j.failure }) + ', expected paused')
+    assert.ok([S.published, S.done].includes(j.state), 'the generation is ' + show({ state: j.state, failure: j.failure }) + ', expected published (or done by a later job)')
     assert.deepEqual(await s.home.pointer(), { sessionId: successor, generation: j.generation, manifest: REQ.manifestRef(j.generation) }, 'chat.json')
-    for (let i = 0; i < T9.participants.length; i++) {
-      const last = acceptedOf([p], i).at(-1)
-      assert.ok(last === undefined || last.to === successor, T9.participants[i] + ' names ' + last?.to + ' while chat.json names the successor')
-    }
-    assert.equal(acceptedOf([p], 0).at(-1)?.to, successor, T9.participants[0] + ' (moved forward) is not on the successor')
+    // the job released the old source's lease (§2.8 layer 1)
+    const lease = await p.store.lease(sourceOf(s)).catch((e) => assert.fail('the old lease is still held after the job (' + e?.name + ')'))
+    await lease.release()
+    await resumeOnce(p)
+    assert.equal((await s.home.journalOf(j.generation)).state, S.done, 'the next job did not finish forward')
+    assertReferences([p], successor, sourceOf(s))
     assert.equal(idOf(p.port.live() ?? (await bounded(p.manager.activate())).value), successor, 'the manager is not the successor')
     await assertStored(p, [sourceOf(s), ...idsOf(j)])
-    // the paused job released the old source's lease (§2.8 layer 1)
-    const lease = await p.store.lease(sourceOf(s)).catch((e) => assert.fail('the old lease is still held after the pause (' + e?.name + ')'))
-    await lease.release()
   })
 }
 
@@ -1198,7 +1196,6 @@ function registerR4Repair(t) {
   /** [row, how the generation ends (setup of the seeded run), the state it ends in, repaired after a restart]. */
   const ROWS = [
     ['rolled-back (a completed flip)', (tc, s) => ({ setup: (p) => failForward(p) }), S.rolledBack, false],
-    ['paused (a flip whose switch failed)', (tc, s) => { failFlipLink(tc, s); return { setup: (p) => failForward(p) } }, S.paused, false],
     ['done', () => ({}), S.done, true],
     // a running generation's repair: HT-V3-R5-RESTART-ST-01 (a cut between the aside rename and the link, two more switches)
   ]
