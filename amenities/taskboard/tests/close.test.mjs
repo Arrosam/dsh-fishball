@@ -1,11 +1,9 @@
 // System rows of ST31 (the user, 2026-11-30: "As soon as a task enters done or dropped, automatically detach ALL its
 // sessions, even if they are still running. Stop the ones that can be stopped before detaching. Detaching also releases
-// them from Fishball at the same time."; C §3.1 "Closing detaches every session", rule 4, precedence, Drop / Reopen):
-// Fishball's taskboard_update to done / dropped × the session's state × the stop / release outcome, the notice only on
-// failed / stopped, every close kind touching only its own workers, attach to a closed task refused TASK_CLOSED, closing
-// an already-closed task, the task held while its close runs, an update refused at commit after its sessions were
-// handled, and R3-P1-1 (a stopped worker is never lost from the release accounting). One booted DSH with the fake core;
-// see USE-CASES.md (TBC-*). Oracle values from system/constants.mjs only; no implementation file was read.
+// them"; C §3.1): Fishball's close × the session's state × the core's stop / release answer, the notice only on failed /
+// stopped, every close kind touching only its own workers, attach to a closed task, an update refused at commit after
+// its sessions were handled, and R3-P1-1 (a stopped worker is never lost from the release accounting). A closed task
+// moved by hand is status-table.test.mjs TBT-DT-02. One booted DSH with the fake core; see USE-CASES.md (TBC-*).
 import assert from 'node:assert/strict'
 import { sleep, until } from 'fishball-test-helpers/wait'
 import { CLOSE_END, CLOSING, CODE, FAKE_CORE, FIXTURE, OWNER, ROUTE, SESSION_STATE, STATUS, TARGET, TOOL, WAIT } from './system/constants.mjs'
@@ -171,21 +169,6 @@ row(world, 'TBC-EP-12', 'closed', 'taskboard_attach of a managed idle session to
     const after = await tb.task(id)
     assert.deepEqual([after.status, after.version, after.sessions, (await tb.read()).revision], [status, before.version, [], revision], 'nothing changes: ' + json(after))
   })
-})
-
-// ================================================================= TBC-ST-11: closing an already-closed task (ST)
-row(world, 'TBC-ST-11', 'done ⇄ dropped', 'in_progress (idle session) → done (released) → dropped → done: each later close answers sessions [], makes no bridge call and no notice; the version rises once per move', async (tb) => {
-  const t = await attached(tb, 'reclose')
-  closeAnswer(await tb.tool(TOOL.update, { id: t.id, status: STATUS.done }), t.id, STATUS.done)
-  await tb.quiet()
-  for (const to of [STATUS.dropped, STATUS.done]) {
-    const before = await tb.task(t.id)
-    const [mark, from] = [await tb.noticeMark(), await tb.call('coreBridgeCount')]
-    assert.equal(closeAnswer(await tb.tool(TOOL.update, { id: t.id, status: to }), t.id, to).size, 0, 'nothing to handle')
-    await assertClosed(tb, t.id, before, to)
-    assert.deepEqual(await sessionOps(tb, from), [], 'no session op')
-    await assertNoCloseNotice(tb, t.id, mark)
-  }
 })
 
 // ================================================================= TBC-ST-13, R3-P1-1: the close's stop held in flight (ST)

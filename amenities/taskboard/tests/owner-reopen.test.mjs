@@ -1,7 +1,6 @@
 // System rows of the owner's Reopen (the lead's requirements of 2026-11-30, F; B: the instruction is required): the
-// refusals, the instruction's bounds and the commit with its one wake. Reopen after a closing Fishball update is
-// review-findings.test.mjs TBR-ST-05, after a Drop owner-waiting.test.mjs TBOW-ST-01; the wake's delivery (paused, busy,
-// retired, repeated) is owner-action-delivery.test.mjs. One booted DSH with the fake core; see USE-CASES.md (TBO-*).
+// refusals, the instruction's bounds and the commit with its one wake. Reopen after a Drop of a task with sessions is
+// owner-waiting.test.mjs TBOW-ST-01; the wake's delivery is owner-action-delivery.test.mjs. See USE-CASES.md (TBO-*).
 import assert from 'node:assert/strict'
 import { CODE, OPEN_STATUSES, OWNER, ROUTE, STATUS, codePoints } from './system/constants.mjs'
 import { inputs, row } from './system/cases.mjs'

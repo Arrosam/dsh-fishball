@@ -74,7 +74,7 @@ row(world, 'TBT-EP-01', 'every status', 'the board view and taskboard_read list 
 // the former session's listing as running / waiting (as a connector would if it were managed again). One manager stop
 // serves every cell (each task is its own input).
 const CLOSED_CELLS = Object.freeze(CLOSED_STATUSES.flatMap((status) => [SESSION_STATE.running, SESSION_STATE.waiting].map((state) => [status + ' × ' + state, status, state])))
-row(world, 'TBT-DT-02', 'closed × session', '(updated, ST31) a done / dropped task has no session after its close; its former session listed running / waiting again moves nothing (same status, version and activity after the host evaluated and after a manager stop) and locks nothing: the view lists allowed [the other closed status], and that move by hand is allowed (sessions []) and stays', async (tb) => {
+row(world, 'TBT-DT-02', 'closed × session', '(updated, ST31) a done / dropped task has no session after its close; its former session listed running / waiting again moves nothing (same status, version and activity after the host evaluated and after a manager stop) and locks nothing: the view lists allowed [the other closed status], and that move by hand is allowed (sessions [], version + 1) and stays', async (tb) => {
   const cells = []
   for (const [label, status, state] of CLOSED_CELLS) {
     const { id, s } = await taskAt(tb, status, label)
@@ -98,7 +98,10 @@ row(world, 'TBT-DT-02', 'closed × session', '(updated, ST31) a done / dropped t
     assert.deepEqual(out.sessions, [], 'ST31: an already-closed task has no sessions to handle: ' + json(out.sessions))
   })
   await tb.quiet()
-  await inputs(cells, async (label, id, before) => assert.equal((await tb.task(id)).status, TABLE[before.status][0], 'not moved afterwards'))
+  await inputs(cells, async (label, id, before) => {
+    const after = await tb.task(id)
+    assert.deepEqual([after.status, after.version], [TABLE[before.status][0], before.version + 1], 'moved once by hand, not afterwards')
+  })
 })
 
 // ================================================================= C: the host's moves of the open statuses (DT)
