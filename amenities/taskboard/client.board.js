@@ -1,82 +1,64 @@
 /**
- * The tab itself: Home (the cockpit), the settings screen, the manager's board (its screens, places and
- * the owner's writes), the tab body, the header entry, and the registrations that start them.
- * A package-local chunk of fishball-taskboard's client; client.js composes its `part`.
+ * The tab itself: Home (the cockpit), the settings screen, the manager's board (its screens, places and the
+ * owner's writes), the tab body, the header entry, and the registrations that start them. A part of client.js.
  */
 window.__ModuleLoader__.load({
   id: 'fishball-taskboard',
   chunk: 'client.board.js',
   factory() {
     function part({
-      React, h, ui, BOARD, S, HOOK, list, isOpen, openOf, isCompleted, openStatusesOf, statusText, classes,
-      joinText, countLabel, projectTarget, iconButton, Empty, Fish, SessionList, wakeText, runningText,
-      runningOf, countText, tallyText, Glyph, FolderIcon, needsOf, request, button, Notice, Section, Screen,
-      en, zh, useLanguage, useWrite, Root, css, createFeed, useFeed, Corner, cornerButton, BoardPane,
-      usePlaces, FlowIcon, TaskFlow, ProcedureLibrary, draftOf, ProcedureEditorScreen, taskDecision,
-      makeReviewRow, useQuote, Summary, StatusSections, FolderRows, ProjectDeleteDialog, useProjectDelete,
+      React, h, ui, BOARD, en, zh, S, HOOK, css, list, request, useLanguage, useWrite, isOpen, openOf, isCompleted,
+      openStatusesOf, statusText, classes, joinText, countLabel, projectTarget, button, iconButton, native, Notice, Empty,
+      Section, Fish, SessionList, runningOf, liveState, countText, tallyText, Glyph, FolderIcon, Root, createFeed,
+      useFeed, Corner, cornerButton, Screen, BoardPane, usePlaces, FlowIcon, TaskFlow, ProcedureLibrary, draftOf,
+      ProcedureEditorScreen, needsOf, taskDecision, makeReviewRow, useQuote, Summary, StatusSections, FolderRows,
+      ProjectDeleteDialog, useProjectDelete,
     }) {
-      const {
-        IconChecklistOutlineRegular, IconCloseOutlineRegular, IconSettingsOutlineRegular,
-        IconTrashOutlineRegular,
-      } = ui
-      /** What keeps an open task going, or what it waits on, in one phrase. */
-      const liveState = (view, task) => (runningOf(task) > 0 ? runningText(view.t, runningOf(task)) : wakeText(view.t, task.wake, view.clock))
+      const { IconChecklistOutlineRegular, IconCloseOutlineRegular, IconSettingsOutlineRegular, IconTrashOutlineRegular } = ui
 
       /**
-       * The cockpit's numerals: one per open status, no bar; pressing one narrows Home to that status across
-       * every Project. A zero stays in the keyboard order (aria-disabled), and a pressed one can always be released.
+       * The cockpit's numerals: one per open status, no bar; pressing one narrows Home to that status across every
+       * Project. A zero stays in the keyboard order (aria-disabled), and a pressed one can always be released.
        */
-      function Pulse({ view, counts }) {
-        const { t } = view
-        return h('div', { className: S.pulse, role: 'group', 'aria-label': t('openByStatus') }, BOARD.open.map((status) => {
-          const n = counts?.[status] ?? 0
-          const pressed = view.filter === status
-          return h(BOARD.native.button, {
-            key: status, type: BOARD.button.type, className: S.pulseTile, [HOOK.status]: status, [HOOK.pulse]: status,
-            'aria-pressed': pressed, 'aria-disabled': n === 0 && !pressed, 'aria-label': countText(t, status, n),
-            onClick: () => { if (n > 0 || pressed) view.setFilter(pressed ? undefined : status) },
-          }, h('strong', null, n), h('span', null, statusText(t, status)))
-        }))
-      }
+      const Pulse = ({ view, view: { t }, counts }) => h('div', { className: S.pulse, role: 'group', 'aria-label': t('openByStatus') }, BOARD.open.map((status) => {
+        const n = counts?.[status] ?? 0
+        const pressed = view.filter === status
+        return native({
+          key: status, className: S.pulseTile, [HOOK.status]: status, [HOOK.pulse]: status,
+          'aria-pressed': pressed, 'aria-disabled': n === 0 && !pressed, 'aria-label': countText(t, status, n),
+          onClick: () => { if (n > 0 || pressed) view.setFilter(pressed ? undefined : status) },
+        }, h('strong', null, n), h('span', null, statusText(t, status)))
+      }))
 
       /** A task on Home: two lines, never a card. Its title quotes it, its path opens its Project; only the owner's action sits at the end. */
-      function HomeRow({ view, task, state, action }) {
-        const { t } = view
-        return h('li', { className: S.homeRow, [HOOK.status]: task.status, [HOOK.homeRow]: task.id },
-          h('span', { className: S.rowDot, 'aria-hidden': true }),
-          h('span', { className: S.grow },
-            h(BOARD.native.button, { type: BOARD.button.type, className: S.rowTitle, title: t('quoteTask', { title: task.title }), [HOOK.quote]: task.id, onClick: (event) => view.quote(task, event) }, task.title),
-            h('span', { className: S.rowMeta },
-              h(BOARD.native.button, { type: BOARD.button.type, className: S.rowPath, title: joinText(t('projectPath'), task.project_path), onClick: () => view.navigate(task.project_id) },
-                h(Glyph, { glyph: BOARD.folderGlyph, size: BOARD.glyphPx.step }), task.project_path),
-              state ? h('span', { className: S.rowState }, state) : null)),
-          action ?? null)
-      }
+      const HomeRow = ({ view, view: { t }, task, state, action }) => h('li', { className: S.homeRow, [HOOK.status]: task.status, [HOOK.homeRow]: task.id },
+        h('span', { className: S.rowDot, 'aria-hidden': true }),
+        h('span', { className: S.grow },
+          native({ className: S.rowTitle, title: t('quoteTask', { title: task.title }), [HOOK.quote]: task.id, onClick: (event) => view.quote(task, event) }, task.title),
+          h('span', { className: S.rowMeta },
+            native({ className: S.rowPath, title: joinText(t('projectPath'), task.project_path), onClick: () => view.navigate(task.project_id) },
+              h(Glyph, { glyph: BOARD.folderGlyph, size: BOARD.glyphPx.step }), task.project_path),
+            state ? h('span', { className: S.rowState }, state) : null)),
+        action ?? null)
 
-      /**
-       * One of Home's zones: its heading (with its count) and `tools` beside it, then its content. `attrs`
-       * are the zone's own hooks (the unassigned sessions keep theirs).
-       */
+      /** One of Home's zones: its heading (with its count) and `tools` beside it, then its content; `attrs` are its own hooks. */
       const Zone = ({ zone, title, count, tools, attrs, children }) => h('section', { className: S.zone, [HOOK.zone]: zone, 'aria-label': title, ...attrs },
         h('div', { className: S.zoneHead }, h('h3', null, title), count === undefined ? null : h('span', { className: S.zoneCount }, count), tools), children)
       const rowsZone = (zone, title, rows) => (rows.length > 0 ? h(Zone, { key: zone, zone, title, count: rows.length }, h('ul', { className: S.homeList }, rows)) : null)
 
       /** "Show completed (N)" / "Hide completed (N)": the Project tiles whose whole subtree is closed. */
-      const CompletedToggle = ({ view, hidden }) => (hidden > 0 ? h(BOARD.native.button, {
-        type: BOARD.button.type, className: S.reveal, 'aria-pressed': view.showCompleted, [HOOK.action]: BOARD.action.toggleCompleted,
-        onClick: () => view.setShowCompleted(!view.showCompleted),
+      const CompletedToggle = ({ view, hidden }) => (hidden > 0 ? native({
+        className: S.reveal, 'aria-pressed': view.showCompleted, [HOOK.action]: BOARD.action.toggleCompleted, onClick: () => view.setShowCompleted(!view.showCompleted),
       }, view.t(view.showCompleted ? 'hideCompleted' : 'showCompleted', { n: hidden })) : null)
 
       /** One Home tile: a glyph, a name, an optional badge, then its lines. `label` names the whole tile for screen readers. */
-      const Tile = ({ glyph, name, badge, label, className, attrs, onClick, children }) => h('li', null, h(BOARD.native.button, {
-        type: BOARD.button.type, className: classes(S.tile, className), 'aria-label': label, onClick, ...attrs,
-      }, h('span', { className: S.tileHead }, h(FolderIcon, { glyph }), h('strong', null, name), badge), children))
+      const Tile = ({ glyph, name, badge, label, className, attrs, onClick, children }) => h('li', null,
+        native({ className: classes(S.tile, className), 'aria-label': label, onClick, ...attrs }, h('span', { className: S.tileHead }, h(FolderIcon, { glyph }), h('strong', null, name), badge), children))
       /** Names joined on one quiet line (a tile's child folders or procedures). */
       const NamesLine = ({ items }) => (items.length > 0 ? h('span', { className: S.tileSub }, items.map((item) => item.name).join(BOARD.textSeparator)) : null)
 
       /** A root Project's tile: its open counts (dot and number), its child folders and how many of its tasks need the owner. */
-      function ProjectTile({ view, project, needs }) {
-        const { t } = view
+      function ProjectTile({ view, view: { t }, project, needs }) {
         const children = view.forest.children(project.id)
         const shown = openStatusesOf(project.subtree)
         return h(Tile, {
@@ -98,21 +80,21 @@ window.__ModuleLoader__.load({
       }, h(NamesLine, { items: procedures }))
 
       /**
-       * Home's body: with a pulse numeral pressed, every open task in that status (with the owner's
-       * Approve where it applies); else the zones in order (Needs you, Running, Blocked), the root
-       * Projects as tiles (those with something that needs the owner first, then by open count, then by
-       * name; completed ones on request), the global procedures, the unassigned sessions and the memos.
+       * Home's body: with a pulse numeral pressed, every open task in that status (with the owner's Approve where it
+       * applies); else the zones in order (Needs you, Running, Blocked), the root Projects as tiles (those needing
+       * the owner first, then by open count, then by name; completed ones on request), the global procedures, the
+       * unassigned sessions and the memos.
        */
-      function Home({ view, board }) {
-        const { t } = view
+      function Home({ view, view: { t }, board }) {
         const open = board.tasks.filter(isOpen)
         const needs = new Map(open.map((task) => [task, needsOf(view, task)]))
         const row = (task, state, action, key = task.id) => h(HomeRow, { key, view, task, state, action })
+        const live = (task) => liveState(t, task, view.clock)
         // Every decision a task waits on, each Approve named by its own review: sibling step reviews of one
         // stage can wait at once, and a filtered row must not hide any of them.
         const actionsOf = (task) => needs.get(task).filter((item) => item.action).map((item) => h(React.Fragment, { key: item.key }, item.action))
         if (view.filter) {
-          const rows = open.filter((task) => task.status === view.filter).map((task) => row(task, liveState(view, task), actionsOf(task)))
+          const rows = open.filter((task) => task.status === view.filter).map((task) => row(task, live(task), actionsOf(task)))
           const clear = iconButton(t('back'), IconCloseOutlineRegular, () => view.setFilter(undefined), { [HOOK.action]: BOARD.action.clearFilter })
           return h(Zone, { zone: BOARD.zone.filter, title: statusText(t, view.filter), count: rows.length, tools: clear },
             rows.length > 0 ? h('ul', { className: S.homeList }, rows) : h(Empty, { t }))
@@ -127,8 +109,8 @@ window.__ModuleLoader__.load({
         return [
           open.length === 0 ? h('div', { key: BOARD.zone.clean, className: S.clean, [HOOK.clean]: true }, h(Fish), h('span', null, t('clean'))) : null,
           rowsZone(BOARD.zone.needs, t('needsYou'), [...needs].flatMap(([task, items]) => items.map((item) => row(task, item.state, item.action, task.id + item.key)))),
-          rowsZone(BOARD.zone.running, t('runningZone'), open.filter((task) => runningOf(task) > 0).map((task) => row(task, liveState(view, task)))),
-          rowsZone(BOARD.zone.blocked, statusText(t, BOARD.blocked), open.filter((task) => task.status === BOARD.blocked && needs.get(task).length === 0).map((task) => row(task, liveState(view, task)))),
+          rowsZone(BOARD.zone.running, t('runningZone'), open.filter((task) => runningOf(task) > 0).map((task) => row(task, live(task)))),
+          rowsZone(BOARD.zone.blocked, statusText(t, BOARD.blocked), open.filter((task) => task.status === BOARD.blocked && needs.get(task).length === 0).map((task) => row(task, live(task)))),
           h(Zone, { key: BOARD.zone.projects, zone: BOARD.zone.projects, title: t('projects'), tools: h(CompletedToggle, { view, hidden: roots.filter(isCompleted).length }) },
             h('ul', { className: S.tiles }, tiles.map((project) => h(ProjectTile, { key: project.id, view, project, needs: needy.get(project.id) ?? 0 })),
               h(ProceduresTile, { key: BOARD.action.proceduresTile, view, procedures: list(board.procedures).filter((item) => item.project_id === null) }))),
@@ -140,11 +122,8 @@ window.__ModuleLoader__.load({
         ]
       }
 
-      // ---- Settings ------------------------------------------------------------------------------
-
       const modelKey = (model) => (model ? JSON.stringify([model.provider, model.model]) : BOARD.offModel)
       const modelText = (model) => [model.providerName ?? model.provider, model.name ?? model.model].join(BOARD.routeSeparator)
-
       /** Fishball's own DSH models the updater may use, read when the settings screen opens. */
       function useModels() {
         const [models, setModels] = React.useState(undefined)
@@ -160,7 +139,7 @@ window.__ModuleLoader__.load({
       }
 
       /** The settings screen: the auto-update model with its privacy note and the Stop pause. */
-      function Settings({ t, board, write, back, trail, lines }) {
+      function Settings({ t, board, write, frame }) {
         const models = useModels()
         const id = React.useId()
         const choices = new Map(list(models?.list).map((model) => [modelKey(model), model]))
@@ -171,9 +150,7 @@ window.__ModuleLoader__.load({
           const model = choices.get(event.target.value)
           setting({ updaterModel: model ? { provider: model.provider, model: model.model } : null })
         }
-        const settingButton = (label, payload, action) =>
-          h('div', null, button(t(label), () => setting(payload), { variant: BOARD.variant.primary, disabled: write.busy, [HOOK.action]: action }))
-        return h(Screen, { t, title: t('settings'), back, trail, focus: true, lines, extra: { [HOOK.settings]: true } },
+        return h(Screen, { ...frame, title: t('settings'), extra: { [HOOK.settings]: true } },
           // The section's heading names the picker; the label only ties it to the select (no second heading).
           h(Section, { title: t('updaterModel') },
             h('label', { htmlFor: id, className: S.srOnly }, t('updaterModel')),
@@ -185,32 +162,25 @@ window.__ModuleLoader__.load({
             models?.failed ? h(Notice, { text: t('modelsFailed'), error: true }) : null,
             h('p', { className: S.note }, t('updaterPrivacy'))),
           board.paused
-            ? h(Section, { title: t('wake.paused'), extra: { [HOOK.paused]: board.paused.reason } },
-              h(Notice, { text: t('paused') }),
-              settingButton('resume', { resume: true }, BOARD.action.resume))
+            ? h(Section, { title: t('wake.paused'), extra: { [HOOK.paused]: board.paused.reason } }, h(Notice, { text: t('paused') }),
+              h('div', null, button(t('resume'), () => setting({ resume: true }), { variant: BOARD.variant.primary, disabled: write.busy, [HOOK.action]: BOARD.action.resume })))
             : null)
       }
 
       /**
-       * The board's clock: an instant in the board's zone, as a time when it is on the board's today
-       * (server `now`), else with its date. A zone or language Intl does not know falls back to the
-       * browser's own rather than breaking the tab.
+       * The board's clock: an instant in the board's zone, as a time when it is on the board's today (server
+       * `now`), else with its date. A zone or language Intl does not know falls back to the browser's own.
        */
       function clockOf(board, language) {
         const make = (options) => {
           try { return new Intl.DateTimeFormat(language, { ...options, timeZone: board.timeZone }) } catch { return new Intl.DateTimeFormat(undefined, options) }
         }
-        const day = make(BOARD.clock.day)
-        const time = make(BOARD.clock.time)
-        const dated = make(BOARD.clock.dated)
+        const [day, time, dated] = [BOARD.clock.day, BOARD.clock.time, BOARD.clock.dated].map(make)
         const today = Number.isFinite(board.now) ? day.format(board.now) : undefined
         return (at) => (Number.isFinite(at) ? (day.format(at) === today ? time : dated).format(at) : undefined)
       }
 
-      /**
-       * The view's reading of the board's Projects (the host's preorder with subtree counts): each by ID,
-       * its children, and its path from Home, walked by parent ID (iteratively: no depth limit).
-       */
+      /** The board's Projects (the host's preorder with subtree counts): each by ID, its children, and its path from Home (iterative: no depth limit). */
       function forestOf(projects) {
         const byId = new Map(projects.map((project) => [project.id, project]))
         const children = new Map()
@@ -224,11 +194,10 @@ window.__ModuleLoader__.load({
       }
 
       /**
-       * The manager's board: the board and settings screens, the view's disclosures, and the owner's one
-       * pending action (Drop's confirmation or Reopen's line, one card at a time). `inputActions` is DSH's
-       * session composer action face (the slot's standard prop): a card's quote goes in through it,
-       * exactly as DSH's own selection Quote does, so DSH keeps the draft, its undo and its persistence,
-       * and serializes the quote's text as a Markdown blockquote when the owner sends.
+       * The manager's board: its screens, the view's disclosures and the owner's one pending action (Drop's
+       * confirmation or Reopen's line, one card at a time). `inputActions` is DSH's session composer face (the
+       * slot's standard prop): a card's quote goes in through it exactly as DSH's own Quote does, so DSH keeps the
+       * draft, its undo and persistence, and sends the quote as a Markdown blockquote.
        */
       function ManagerBoard({ t, board, lost, closed, language, inputActions }) {
         const [flips, setFlips] = React.useState(() => new Set())
@@ -260,30 +229,26 @@ window.__ModuleLoader__.load({
         const lines = [lost ? { text: closed ? t('closed') : t('lost') } : null, write.outcome ? { text: write.outcome.text, error: write.outcome.error } : null]
         // Each screen is keyed by its name, so switching remounts its frame and its heading takes the focus.
         const framed = (content) => h(BoardPane, { ...places.scrollport, board }, content, tip)
-        // A screen's Back returns to the board place it was opened from, as that place was left.
-        const toBoard = { label: t('back'), onClick: () => go(BOARD.screen.board, true) }
-        if (screen === BOARD.screen.settings) return framed(h(Settings, { key: screen, t, board, write, back: toBoard, trail: trailTo(BOARD.home), lines }))
-        const toLibrary = { label: t('back'), onClick: () => go(BOARD.screen.procedures, true) }
+        /** A child screen's frame: Back (to `to`, the place it was opened from, as it was left), its directory and lines. */
+        const child = (to, trail) => ({ t, back: { label: t('back'), onClick: () => go(to, true) }, trail, focus: true, lines })
+        if (screen === BOARD.screen.settings) return framed(h(Settings, { key: screen, t, board, write, frame: child(BOARD.screen.board, trailTo(BOARD.home)) }))
         const openDraft = (item) => { setDraft(draftOf(item)); go(BOARD.screen.editor) }
         // A deleted Project's library falls back to Home's, so New never lands in a scope it does not name.
         const libraryScope = procedureScope === BOARD.home || forest.byId.has(procedureScope) ? procedureScope : BOARD.home
         const libraryTitle = t(libraryScope === BOARD.home ? 'globalProcedures' : 'procedures')
         if (screen === BOARD.screen.procedures) {
-          return framed(h(ProcedureLibrary, { key: screen, t, board, forest, scope: libraryScope, title: libraryTitle, open: openDraft, back: toBoard, trail: trailTo(libraryScope), lines }))
+          return framed(h(ProcedureLibrary, { key: screen, t, board, forest, scope: libraryScope, title: libraryTitle, open: openDraft, frame: child(BOARD.screen.board, trailTo(libraryScope)) }))
         }
         if (screen === BOARD.screen.editor && draft) {
-          return framed(h(ProcedureEditorScreen, {
-            key: screen, t, board, draft, setDraft, write, back: toLibrary, lines, titleId: id + '-delete-procedure',
-            trail: [...trailTo(libraryScope), { key: BOARD.screen.procedures, name: libraryTitle, onOpen: toLibrary.onClick }],
-            // A finished library write returns to the list with its outcome line.
-            done: (result) => { go(BOARD.screen.procedures, true); write.say(result) },
-          }))
+          const frame = child(BOARD.screen.procedures, [...trailTo(libraryScope), { key: BOARD.screen.procedures, name: libraryTitle, onOpen: () => go(BOARD.screen.procedures, true) }])
+          // A finished library write returns to the list with its outcome line.
+          return framed(h(ProcedureEditorScreen, { key: screen, t, board, draft, setDraft, write, frame, titleId: id + '-delete-procedure', done: (result) => { go(BOARD.screen.procedures, true); write.say(result) } }))
         }
         const flowTask = board.tasks.find((task) => task.id === flowTaskId)
-        if (screen === BOARD.screen.flow && flowTask?.procedure) return framed(h(TaskFlow, { key: screen, t, task: flowTask, back: toBoard, trail: trailTo(flowTask.project_id), lines }))
+        if (screen === BOARD.screen.flow && flowTask?.procedure) return framed(h(TaskFlow, { key: screen, t, task: flowTask, frame: child(BOARD.screen.board, trailTo(flowTask.project_id)) }))
         /**
-         * One owner write; its outcome line names the task (or `title`, a step's name). `fields` are the
-         * write's own (Reopen's instruction, a decision's review ID). Answers whether it was done.
+         * One owner write; its outcome line names the task (or `title`, a step's name). `fields` are the write's
+         * own (Reopen's instruction, a decision's review ID). Answers whether it was done.
          */
         const act = async (kind, task, fields = {}, title = task.title) => {
           const pane = places.scrollport.ref
@@ -293,20 +258,15 @@ window.__ModuleLoader__.load({
           else if (pane.current?.writeFocus?.id === task.id) pane.current.writeFocus = null
           return done
         }
-        const approve = (task) => act(BOARD.owner.approve, task, { reviewId: task.review?.id })
-        // A step review's Approve on its card: the same route as the waiting row's, by the step's review ID.
-        const approveStep = (task, step) => act(BOARD.owner.approveStep, task, { reviewId: step.review_record.id }, step.name)
-        /** Open a board location: a folder, a tile, a row's path (forward, from the top). */
-        const navigate = (projectId) => visit({ at: projectId })
         const sectionKey = (status) => JSON.stringify([here, status])
         // Open statuses start expanded, closed ones folded; each folder keeps its own choice.
         const sectionOpen = (status) => sections.get(sectionKey(status)) ?? BOARD.open.includes(status)
         const view = {
-          t, clock, pending, busy: write.busy, quote, act, approve, approveStep, forest,
-          filter: homeFilter, setFilter: setHomeFilter,
+          t, clock, pending, busy: write.busy, quote, act, forest, filter: homeFilter, setFilter: setHomeFilter,
           openProcedures: () => { setProcedureScope(here); go(BOARD.screen.procedures) },
           openFlow: (taskId) => { setFlowTaskId(taskId); go(BOARD.screen.flow) },
-          navigate, showCompleted, setShowCompleted,
+          // Open a board location: a folder, a tile, a row's path (forward, from the top).
+          navigate: (projectId) => visit({ at: projectId }), showCompleted, setShowCompleted,
           sectionOpen, sectionId: (status) => id + '-' + status,
           toggleSection: (status) => setSections((current) => new Map(current).set(sectionKey(status), !sectionOpen(status))),
           setPending: (next) => { setPending(next); write.clear() },
@@ -318,10 +278,7 @@ window.__ModuleLoader__.load({
         const frame = { key: screen, t, focus: places.moved, headingRef: places.scrollport.heading, lines }
         // Home is the cockpit (docs/design/taskboard-home): its band, the procedures beside settings, no breadcrumb.
         if (here === BOARD.home) {
-          return framed(h(Screen, {
-            ...frame, title: t('title'), band: h(Pulse, { view, counts: board.home }),
-            corner: h(Corner, null, procedures, settings),
-          }, h(Home, { view, board })))
+          return framed(h(Screen, { ...frame, title: t('title'), band: h(Pulse, { view, counts: board.home }), corner: h(Corner, null, procedures, settings) }, h(Home, { view, board })))
         }
         const direct = board.tasks.filter((task) => task.project_id === here)
         const children = forest.children(here)
@@ -342,33 +299,23 @@ window.__ModuleLoader__.load({
         deletion.preview ? h(ProjectDeleteDialog, { view, deletion }) : null))
       }
 
-      function makeTab(ctx, feed, t) {
-        /**
-         * The tab on one session: the board itself only on the manager's conversation, a short note on
-         * any other (the board's data is never drawn there). `inputActions` is that session's composer.
-         */
-        return function TaskboardTab({ sessionId, inputActions }) {
-          const language = useLanguage(ctx)
-          const { board, lost, closed, unavailable } = useFeed(feed)
-          // Without the board, the tab holds one line in the board's root.
-          const note = (notice) => h(Root, { mode: BOARD.mode.view }, h(Notice, notice))
-          if (board === undefined) return note({ text: unavailable ? t('unavailable') : lost ? t(closed ? 'closed' : 'lost') : t('loading') })
-          if (board.managerSessionId !== sessionId) return note({ text: t('foreign'), extra: { [HOOK.foreign]: true } })
-          return h(ManagerBoard, { t, board, lost, closed, language, inputActions })
-        }
+      /** The tab on one session: the board only on the manager's conversation, a short note on any other (no board data there). */
+      const makeTab = (ctx, feed, t) => function TaskboardTab({ sessionId, inputActions }) {
+        const language = useLanguage(ctx)
+        const { board, lost, closed, unavailable } = useFeed(feed)
+        // Without the board, the tab holds one line in the board's root.
+        const note = (notice) => h(Root, { mode: BOARD.mode.view }, h(Notice, notice))
+        if (board === undefined) return note({ text: unavailable ? t('unavailable') : lost ? t(closed ? 'closed' : 'lost') : t('loading') })
+        if (board.managerSessionId !== sessionId) return note({ text: t('foreign'), extra: { [HOOK.foreign]: true } })
+        return h(ManagerBoard, { t, board, lost, closed, language, inputActions })
       }
 
-      function makeHeaderEntry(ctx, feed, t) {
-        /**
-         * The checklist button, only on the manager's conversation: it needs the board's
-         * `managerSessionId`, so a mounted entry holds the board feed like a mounted tab does.
-         */
-        return function TaskboardEntry({ sessionId }) {
-          useLanguage(ctx)
-          const { board } = useFeed(feed)
-          if (board === undefined || board.managerSessionId !== sessionId) return null
-          return iconButton(t('open'), IconChecklistOutlineRegular, () => ctx.sidebarRight.openTab(BOARD.kind))
-        }
+      /** The checklist button, only on the manager's conversation: it needs the board's `managerSessionId`, so it holds the feed as a tab does. */
+      const makeHeaderEntry = (ctx, feed, t) => function TaskboardEntry({ sessionId }) {
+        useLanguage(ctx)
+        const { board } = useFeed(feed)
+        if (board === undefined || board.managerSessionId !== sessionId) return null
+        return iconButton(t('open'), IconChecklistOutlineRegular, () => ctx.sidebarRight.openTab(BOARD.kind))
       }
 
       function apply(ctx) {
@@ -382,20 +329,17 @@ window.__ModuleLoader__.load({
           document.head.appendChild(style)
           return () => style.remove()
         }, BOARD.name + ': styles')
-        // A page type: opened by kind, one per pane, recognising no resource address. `keepMounted`: the
-        // disclosures and a half-typed Reopen line live in the body's state, so hiding the column or
-        // docking must not unmount it (§4).
+        // A page type: opened by kind, one per pane, recognising no resource address. `keepMounted`: the disclosures
+        // and a half-typed Reopen line live in the body's state, so hiding the column or docking must not unmount it (§4).
         ctx.effect(() => ctx.sidebarRightTabs.register({
           id: BOARD.name, kind: BOARD.kind, keepMounted: true, title: () => t('title'),
           guide: [{ id: BOARD.guide.id, order: BOARD.guide.order, title: () => t('title'), description: () => t('guideDescription'), icon: IconChecklistOutlineRegular }],
         }), BOARD.name + ': tab type')
-        ctx.effect(() => ctx.slots.inject(BOARD.tabSlot, () => ctx.slots.register({ name: BOARD.tabSlot, key: BOARD.name, locale: BOARD.locale }, makeTab(ctx, feed, t))), BOARD.name + ': tab body')
-        ctx.effect(() => ctx.slots.inject(BOARD.header.slot, () => ctx.slots.register({
-          name: BOARD.header.slot, id: BOARD.header.id, order: BOARD.header.order, locale: BOARD.locale,
-        }, makeHeaderEntry(ctx, feed, t))), BOARD.name + ': header entry')
-        ctx.effect(() => ctx.slots.inject(BOARD.waitingSlot, () => ctx.slots.register({
-          name: BOARD.waitingSlot, id: BOARD.name, locale: BOARD.locale,
-        }, makeReviewRow(ctx, t))), BOARD.name + ': chat review row')
+        // Each slot entry: its registration and the component it draws.
+        const slot = (name, registration, component, label) => ctx.effect(() => ctx.slots.inject(name, () => ctx.slots.register({ name, locale: BOARD.locale, ...registration }, component)), BOARD.name + ': ' + label)
+        slot(BOARD.tabSlot, { key: BOARD.name }, makeTab(ctx, feed, t), 'tab body')
+        slot(BOARD.header.slot, { id: BOARD.header.id, order: BOARD.header.order }, makeHeaderEntry(ctx, feed, t), 'header entry')
+        slot(BOARD.waitingSlot, { id: BOARD.name }, makeReviewRow(ctx, t), 'chat review row')
       }
       return { apply }
     }

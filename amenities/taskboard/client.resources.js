@@ -1,8 +1,4 @@
-/**
- * The Task board's resources: the row's constants as the browser needs them (`BOARD`) and the tab's
- * copy in English and Chinese (`en`, `zh`). A package-local chunk of fishball-taskboard's client;
- * client.js composes its `part`.
- */
+/** The Task board's resources: the row's constants as the browser needs them (`BOARD`) and its en/zh copy (a part of client.js). */
 window.__ModuleLoader__.load({
   id: 'fishball-taskboard',
   chunk: 'client.resources.js',
@@ -30,27 +26,17 @@ window.__ModuleLoader__.load({
         crumbKey: Object.freeze({ more: 'more', current: 'current' }),
         /** The "Quoted" tip: how long it shows (ms) and its gap above the pointer (px). */
         quoteTip: Object.freeze({ ms: 1500, gapPx: 8 }),
-        /**
-         * A narrow title bar: an ancestor takes at most `crumbShare` and shrinks `crumbGive` times faster
-         * than the current level, down to `crumbMinEm` (an ellipsis); the current level keeps at least
-         * `currentShare` of the directory.
-         */
+        /** A narrow title bar: an ancestor takes at most `crumbShare`, shrinks `crumbGive` times faster than the current level down to `crumbMinEm`; the current level keeps `currentShare`. */
         crumbShare: '40%', crumbGive: 100, crumbMinEm: 1.5, currentShare: '40%',
         /** A breadcrumb longer than this many levels (Home included) folds its middle ancestors behind "…". */
         shortPath: 3,
         ellipsis: '…',
         /** The reads name the owner's IANA zone; the server keeps the last valid one as the board's day (§6). */
         zoneQuery: '?tz=',
-        /**
-         * Core's page stream (fishball-shared `SEAM_PAGE_STREAM`, restated): the browser service
-         * fishball-ui provides, and the board's topic on it. Its frames are `{managerSessionId, board}`.
-         */
+        /** Core's page stream (fishball-shared `SEAM_PAGE_STREAM`, restated): fishball-ui's service and the board's topic; frames are `{managerSessionId, board}`. */
         pageStream: Object.freeze({ client: 'fishballPageStream', topic: 'fishball-taskboard' }),
         health: Object.freeze({ live: 'live', closed: 'closed' }),
-        /**
-         * The open statuses in the counts' order (the approved design, 2026-11-30): what runs, what
-         * is stuck, what waits on the owner, what is next. done and dropped are never counted there.
-         */
+        /** The open statuses in the counts' order (approved design, 2026-11-30): what runs, is stuck, waits on the owner, is next. */
         open: Object.freeze(['in_progress', 'blocked', 'awaiting_review', 'watching', 'todo']),
         closed: Object.freeze(['done', 'dropped']),
         blocked: 'blocked',
@@ -60,10 +46,7 @@ window.__ModuleLoader__.load({
         done: 'done',
         dropped: 'dropped',
         running: 'running',
-        /**
-         * The wake states the view acts on (TaskView.wake.state); waiting-for-owner stays
-         * visible beside running sessions (a waiting session blocks the task even while another runs).
-         */
+        /** The wake states the view acts on (TaskView.wake.state). */
         wakeState: Object.freeze({ waiting: 'waiting', waitingForOwner: 'waiting-for-owner' }),
         /** The Reopen line's bound, restated from the host (OWNER.instructionChars), in its unit: code points of the trimmed line. */
         instructionChars: 500,
@@ -71,11 +54,10 @@ window.__ModuleLoader__.load({
         pathSeparator: '/',
         classSeparator: ' ',
         textSeparator: ' · ',
+        /** A count's copy key ends in its singular or plural form (`running1`, `runningN`). */
+        plural: Object.freeze({ one: '1', many: 'N' }),
         listSeparator: ', ',
-        /**
-         * A close's outcomes for a session it could not stop or release, or whose stop or release a
-         * restart interrupted (the host's SESSION_OUTCOME.failed and .unknown): the owner's line names them.
-         */
+        /** A close's outcomes for a session it could not stop or release, or a restart interrupted (the host's SESSION_OUTCOME.failed, .unknown). */
         failedOutcomes: Object.freeze(['failed', 'unknown']),
         routeSeparator: ' / ',
         /** A session's short id: this prefix and the first characters of its id (the mock's `S-…`). */
@@ -86,28 +68,17 @@ window.__ModuleLoader__.load({
         }),
         http: Object.freeze({ ok: 200 }),
         screen: Object.freeze({ board: 'board', settings: 'settings', procedures: 'procedures', editor: 'editor', flow: 'flow' }),
-        /**
-         * Home's cockpit (docs/design/taskboard-home): the light ink on the accent's fills (the fish mark, the
-         * needs badge) and a pressed numeral's tone share. The band itself has no tint of its own, the owner,
-         * 2026-12-06: "用普通的背景色，和主区划一条线分离就好" — it takes the pane's own background and a divider line.
-         */
+        /** Home's cockpit (docs/design/taskboard-home): the light ink on accent fills and a pressed numeral's tone share. */
         cockpit: Object.freeze({ ink: '#fff', pressed: '30%' }),
         /** Home's zones (docs/design/taskboard-home), in their order: what needs the owner, what runs, what is stuck. */
         zone: Object.freeze({ needs: 'needs', running: 'running', blocked: 'blocked', filter: 'filter', projects: 'projects', unassigned: 'unassigned', memos: 'memos', clean: 'clean' }),
-        /**
-         * Home's grids (the design's Q7): tiles in two columns and one numeral per open status, then one
-         * column and three per row in a board narrower than `px` (a container query on the board's root).
-         */
+        /** Home's grids (the design's Q7): two tile columns, then one column and three numerals per row below `narrowPx`. */
         grid: Object.freeze({ tiles: 2, narrowPx: 380, narrowPulse: 3 }),
         /** Home's type and badge sizes (CSS px): the cockpit title, a numeral and its line, a zone count and a needs badge. */
         homePx: Object.freeze({ title: 16, numeral: 22, numeralLine: 26, zoneCount: 18, needBadge: 20 }),
         /** How much of a Home row the state may take before it ellipsizes. */
         rowStateShare: '60%',
-        /**
-         * Procedures (docs/design/taskboard-procedure), restated from the host: step states, the
-         * library's actions and bounds (the editor disables what the host would refuse), and the text of
-         * a procedure's one-line outline (data, not copy: step names joined).
-         */
+        /** Procedures, restated from the host: step states, the library's actions and bounds (the editor disables what the host refuses), the outline's joiners. */
         procedure: Object.freeze({
           step: Object.freeze({ pending: 'pending', open: 'open', review: 'review', done: 'done', skipped: 'skipped' }),
           action: Object.freeze({ create: 'create', update: 'update', delete: 'delete' }),
@@ -134,10 +105,7 @@ window.__ModuleLoader__.load({
         /** The board pane's padding (CSS px): the sticky unit spans it so cards scroll under it. */
         panePx: 12,
         smallIcon: 14,
-        /**
-         * The owner's Drop / Reopen slot box (CSS px): the action and the Cancel that replaces it have this
-         * one size whatever their icon, so the way back covers exactly the control that was pressed.
-         */
+        /** The owner's Drop / Reopen slot (CSS px): the action and the Cancel replacing it share it, so the way back covers the pressed control. */
         slotPx: 28,
         /** The board-clean fish's size (CSS px). */
         fishPx: 44,
@@ -165,17 +133,9 @@ window.__ModuleLoader__.load({
         /** What a click on a card's plain parts leaves to the control it landed on, or to an open confirmation (it never quotes then). */
         interactive: 'button,a,input,textarea,select,summary,label,[data-fishball-confirm]',
         styleId: 'fishball-taskboard-style',
-        /**
-         * The accent: Fishball's magenta (fishball-ui's brand `accent.fishball.color`), or DSH's own
-         * accent while the Fishball page wears the DeepSeek brand. Only fills and marks use it, never
-         * small text: #EC0A6E is 4.36:1 on white, under the 4.5:1 text minimum.
-         */
+        /** Fishball's magenta (fishball-ui's brand), or DSH's accent under the DeepSeek brand. Fills and marks only: #EC0A6E is 4.36:1 on white, under the 4.5:1 text minimum. */
         accent: Object.freeze({ fishball: '#EC0A6E', brandAttribute: 'data-fishball-page-brand', deepseek: 'deepseek', business: '--dsw-alias-state-business-primary' }),
-        /**
-         * The smiling fish of the instance's onboarding welcome (dsh-instance client.onboarding.js
-         * `FISH_MARK`, hero view box and `smileEye`), restated: a browser chunk imports nothing, and the
-         * board shows it when no open task is left (the user, 2026-11-30). Change both together.
-         */
+        /** The onboarding welcome's smiling fish (dsh-instance client.onboarding.js `FISH_MARK`, hero view box, `smileEye`), restated: change both together. */
         fish: Object.freeze({
           viewBox: '1.6 4.6 17.8 17.8',
           body: 'M7.4 16.6 L7.4 9.9 L11.3 5.6 L18.4 5.6 L18.4 12.7 L14.1 16.6 Z M7.4 16.6 L2.6 21.4 L7.4 21.4 Z',
@@ -224,11 +184,7 @@ window.__ModuleLoader__.load({
           proceduresTile: 'procedures-tile', clearFilter: 'clear-filter',
           addStage: 'add-stage', addStep: 'add-step', moveUp: 'move-up', moveDown: 'move-down', removeStage: 'remove-stage', removeStep: 'remove-step',
         }),
-        /**
-         * The owner actions: the route each posts to, its success copy (given the task's `title`) and,
-         * for the two that close a task (and so stop its sessions), the copy naming sessions that could
-         * not be stopped.
-         */
+        /** The owner actions: the route each posts to, its success copy (given `title`) and, for a close, the copy naming sessions it could not stop. */
         owner: Object.freeze({
           drop: Object.freeze({ name: 'drop', route: 'drop', done: 'dropped', unstopped: 'droppedUnstopped' }),
           approve: Object.freeze({ name: 'approve', route: 'approve', done: 'approved', unstopped: 'approvedUnstopped' }),
@@ -274,8 +230,7 @@ window.__ModuleLoader__.load({
         guideDescription: "Fishball's tasks, the sessions working on them and when they wake Fishball.",
         foreign: 'The task board belongs to Fishball.',
         unavailable: 'The task board is unavailable: Fishball is not running here.',
-        tasks: 'Tasks', memos: 'Memos',
-        unfinished: '{n} unfinished',
+        memos: 'Memos',
         empty: 'Nothing yet.',
         statusSection: '{status} ({n})',
         showDetails: 'Show details',
@@ -346,8 +301,7 @@ window.__ModuleLoader__.load({
         guideDescription: 'Fishball 的任务、在做这些任务的会话，以及它们何时唤醒 Fishball。',
         foreign: '任务板属于 Fishball。',
         unavailable: '任务板不可用：此处没有运行 Fishball。',
-        tasks: '任务', memos: '备忘',
-        unfinished: '{n} 项未完成',
+        memos: '备忘',
         empty: '还没有内容。',
         statusSection: '{status}（{n}）',
         showDetails: '显示详情',

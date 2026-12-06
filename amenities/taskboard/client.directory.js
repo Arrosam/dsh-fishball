@@ -1,31 +1,22 @@
 /**
- * Every screen's frame and its directory (Back, the levels from Home, the "…" fold) and the board's
- * scrollport, which keeps each place's offset, the anchor row in view and the focus across live changes.
- * A package-local chunk of fishball-taskboard's client; client.js composes its `part`.
+ * Every screen's frame and its directory (Back, the levels from Home, the "…" fold) and the board's scrollport,
+ * which keeps each place's offset, the anchor row in view and the focus across live changes. A part of client.js.
  */
 window.__ModuleLoader__.load({
   id: 'fishball-taskboard',
   chunk: 'client.directory.js',
   factory() {
-    function part({ React, h, ui, BOARD, S, HOOK, classes, iconButton, Notice, Fish, marked, attr, Root }) {
+    function part({ React, h, ui, BOARD, S, HOOK, classes, iconButton, native, Notice, Fish, marked, attr, Root }) {
       const { IconChevronLeftOutlineRegular } = ui
-      /**
-       * The screen header's corner control, icon-only and quiet until hovered: the board's settings gear,
-       * and on the settings screen the way back in exactly the same spot and size (the user, 2026-11-29:
-       * after a click the eyes stay where they clicked, so the way back must appear right there).
-       */
+      /** The screen header's corner controls, icon-only and quiet until hovered, at the top right of every screen. */
       const Corner = ({ children }) => h('span', { className: S.corner }, children)
       const cornerButton = (label, Icon, onClick, action) => iconButton(label, Icon, onClick, { [HOOK.action]: action })
 
       /**
-       * Every screen's frame: its heading (focused when the screen opens, so a keyboard or screen-reader
-       * user lands on it), its corner control (`corner`: the board's settings gear, or `back`: the close
-       * button the settings screen puts in that same corner) and its outcome and connection lines. The
-       * header never wraps the corner: it stays at the top right on every screen. Home's title bar is the
-       * fish and the title inside the cockpit band (docs/design/taskboard-home); every other screen's is
-       * Back and its directory (`trail`: the levels above it, `title` its own), the owner, 2026-12-05:
-       * "子级页面里改为显示返回按钮和 directory 导航". That bar stays at the top with its `band` (a
-       * Project's summary) as one sticky unit.
+       * Every screen's frame: its heading (focused when the screen opens, so a keyboard or screen-reader user lands
+       * on it), its `corner` controls and its outcome and connection `lines`. Home's title bar is the fish and the
+       * title inside the cockpit band; every other screen's is Back and its directory (`trail`: the levels above
+       * it; the owner, 2026-12-05: "子级页面里改为显示返回按钮和 directory 导航"), sticky with its `band`.
        */
       function Screen({ t, title, back, trail, corner, band, focus, headingRef, lines, extra, children }) {
         const own = React.useRef(null)
@@ -46,10 +37,9 @@ window.__ModuleLoader__.load({
       }
 
       /**
-       * A child screen's directory: its levels from Home (the fish mark) to itself, each a jump. A path of
-       * more than BOARD.shortPath levels keeps Home, the parent and itself and folds the rest behind "…",
-       * whose list names them in order; in a narrow bar the parent gives way first, so the current level
-       * (the screen's heading) always shows. `trail`: `[{key, name, home?, onOpen}]`, Home first.
+       * A child screen's directory: its levels from Home (the fish mark) to itself, each a jump. A path longer than
+       * BOARD.shortPath keeps Home, the parent and itself and folds the rest behind "…"; in a narrow bar the parent
+       * gives way first, so the current level (the heading) always shows. `trail`: `[{key, name, home?, onOpen}]`.
        */
       function Crumbs({ t, trail, title, headingRef }) {
         const [open, setOpen] = React.useState(false)
@@ -63,9 +53,8 @@ window.__ModuleLoader__.load({
           return () => document.removeEventListener('pointerdown', close)
         }, [open])
         const folded = trail.length + 1 > BOARD.shortPath ? trail.slice(1, -1) : []
-        const jump = (level, className) => h(BOARD.native.button, {
-          key: level.key, type: BOARD.button.type, className, title: level.name, [HOOK.crumb]: level.key, onClick: level.onOpen,
-          ...(level.home ? { 'aria-label': level.name } : {}),
+        const jump = (level, className) => native({
+          key: level.key, className, title: level.name, [HOOK.crumb]: level.key, onClick: level.onOpen, ...(level.home ? { 'aria-label': level.name } : {}),
         }, level.home ? h(Fish, { size: BOARD.smallIcon }) : level.name)
         // A separator's key is the level's after it, marked so it never collides with that level's own.
         const separator = (key) => h('span', { key: BOARD.pathSeparator + key, className: S.separator, 'aria-hidden': true }, BOARD.pathSeparator)
@@ -73,17 +62,13 @@ window.__ModuleLoader__.load({
           index > 0 ? separator(level.key) : null,
           jump(level, classes(S.crumb, level.home && S.homeCrumb)),
           index === 0 && folded.length > 0 ? [separator(BOARD.crumbKey.more), h('span', { key: BOARD.crumbKey.more, className: S.more, ref: menu },
-            h(BOARD.native.button, {
-              type: BOARD.button.type, className: S.crumb, 'aria-label': t('earlierProjects'), title: t('earlierProjects'),
+            native({
+              className: S.crumb, 'aria-label': t('earlierProjects'), title: t('earlierProjects'),
               'aria-expanded': open, 'aria-controls': menuId, [HOOK.action]: BOARD.action.ancestors, onClick: () => setOpen(!open),
             }, BOARD.ellipsis),
             h('ul', { className: S.ancestors, id: menuId, hidden: !open }, folded.map((level) => h('li', { key: level.key }, jump(level, S.ancestor)))))] : null,
         ])
-        const onKeyDown = (event) => {
-          if (event.key !== BOARD.key.escape || !open) return
-          event.preventDefault()
-          setOpen(false)
-        }
+        const onKeyDown = (event) => { if (event.key === BOARD.key.escape && open) { event.preventDefault(); setOpen(false) } }
         return h('nav', { className: S.crumbs, 'aria-label': t('projectPath'), [HOOK.breadcrumb]: true, onKeyDown },
           parts, trail.length > 0 ? separator(BOARD.crumbKey.current) : null,
           h('h2', { className: classes(S.heading, S.current), tabIndex: -1, 'aria-current': 'page', title, ref: headingRef }, title))
@@ -249,11 +234,10 @@ window.__ModuleLoader__.load({
         render() { return h(Root, { mode: BOARD.mode.view, rootRef: this.root }, this.props.children) }
       }
       /**
-       * The board's places and the moves between them: the screen and the board location (a Project, or
-       * Home), each place's last scroll offset, the focus a move hands to the new heading and the
-       * directory's levels. `onMove({ located, keepOutcome })` drops what the board keeps for the place it
-       * leaves (`located`: the board location changed; `keepOutcome`: the move reports an outcome line).
-       * `scrollport` is BoardPane's props for the current place, but its `board`.
+       * The board's places and the moves between them: the screen and the board location (a Project, or Home), each
+       * place's last scroll offset, the focus a move hands to the new heading and the directory's levels.
+       * `onMove({ located, keepOutcome })` drops what the board keeps for the place it leaves. `scrollport` is
+       * BoardPane's props for the current place, but its `board`.
        */
       function usePlaces({ t, forest, onMove }) {
         const [screen, setScreen] = React.useState(BOARD.screen.board)
@@ -272,8 +256,7 @@ window.__ModuleLoader__.load({
         const path = here === BOARD.home ? [] : forest.path(here)
         trail.current = path.map((project) => project.id)
         const navigated = React.useRef(false)
-        // Counts the owner's moves: an answer asked for at one place is dropped once the owner has moved on
-        // (even back to it), so a slow Delete-project preview never opens, or confirms, at another folder.
+        // Counts the owner's moves: an answer asked for at one place is dropped once the owner has moved on.
         const moves = React.useRef(0)
         React.useLayoutEffect(() => {
           if (!navigated.current) return
@@ -281,11 +264,7 @@ window.__ModuleLoader__.load({
           heading.current?.focus({ preventScroll: true })
         }, [screen, here])
         const placeOf = (name, at) => (name === BOARD.screen.board ? JSON.stringify([name, at]) : name)
-        /**
-         * Every move between places (a screen, or a board location `at`): it keeps the place it leaves
-         * scrolled where it was, and a move `back` returns to the target's own offset; any other opens at
-         * the top. The outcome line stays only for a move that reports it (`keepOutcome`).
-         */
+        /** Every move between places (a screen, or a board location `at`): a move `back` returns to the target's own offset, any other opens at the top. */
         const visit = ({ name = BOARD.screen.board, at = here, back = false, keepOutcome = false }) => {
           const root = scrollRoot.current
           moves.current += 1

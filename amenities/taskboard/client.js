@@ -1,30 +1,17 @@
 /**
- * fishball-taskboard's browser half (docs/plugins/fishball-taskboard.md §4): the "Task board" tab of
- * DSH's right sidebar (a page type of `sidebarRightTabs`, opened by kind), a checklist entry in the
- * conversation header and one on the sidebar guide. There is one board, Fishball's own: the tab and
- * the entry show it only on the Fishball manager's conversation (the board's `managerSessionId`);
- * any other session's tab says the board belongs to Fishball and shows no data.
+ * fishball-taskboard's browser half (docs/plugins/fishball-taskboard.md §4): the "Task board" tab of DSH's
+ * right sidebar (a page type opened by kind), a checklist entry in the conversation header and one on the
+ * sidebar guide. There is one board, Fishball's own, shown only on the manager's conversation (the board's
+ * `managerSessionId`); any other session's tab says it belongs to Fishball and shows no data. The board is
+ * read-only (the user, 2026-11-30): tasks and statuses are Fishball's, through its tools; a card quotes its
+ * task into Fishball's composer (`inputActions.insertQuote`, DSH's own Quote). The owner's only writes are
+ * Drop, Approve, Send back, Reopen (with a required line), Delete project (after the server's preview) and
+ * the procedure library; the server is authoritative and its refusal is shown as it comes.
  *
- * Two screens share one frame (`Screen`): the board and the settings (auto-update model,
- * paused-by-Stop). The board is read-only (the user, 2026-11-30): no task detail, no edit mode; tasks
- * and statuses are Fishball's, through its tools. Tasks live in nested Projects (the approved design,
- * docs/design/taskboard-v3). Home is a cockpit (docs/design/taskboard-home): a sticky band with one
- * numeral per open status, then what needs the owner, what runs and what is stuck across Projects, and
- * the root Projects as tiles. A Project lists its child folders and the tasks directly in it, under one
- * sticky unit of breadcrumb and summary counts. No bar anywhere (the owner, 2026-12-05). Navigation is local, by Project ID. A task's card quotes it into Fishball's composer through DSH's own
- * quote action (`inputActions.insertQuote`, the one DSH's "Quote" selection pill calls), so the owner
- * tells Fishball what to do in chat. The owner's only writes are Drop (an open task), Approve (one
- * awaiting review, docs/proposals/taskboard-approve/: one click, done), Reopen (a done or dropped
- * one, with a required line for Fishball) and Delete project (after the server's preview). The server
- * is authoritative for every rule and its refusal is shown as it comes.
- *
- * The tab's parts are package-local chunks beside this file (DSH serves only flat `client.<name>.js`
- * siblings of a package's client.js), one per business area, listed in `ENTRY.parts`. Each chunk's
- * `part(kit)` takes the kit the parts before it built and adds its own members; this entry loads them
- * all, then starts the tab as one sub-plugin (the load-then-start pattern of fishball-ui's client.js).
- * Nothing is registered until every part is in, so the tab never draws a partial board; a part that
- * fails to load is logged once and the tab stays off, and parts that arrive after this row stopped
- * are not started.
+ * The parts are package-local chunks beside this file (DSH serves only flat `client.<name>.js` siblings),
+ * one per area, in `ENTRY.parts`: each `part(kit)` adds its members to the kit the parts before it built.
+ * The tab starts as one sub-plugin once every part is in (fishball-ui's load-then-start pattern), so it never
+ * draws a partial board; a part that fails to load is logged once and the tab stays off.
  */
 window.__ModuleLoader__.load({
   id: 'fishball-taskboard',
@@ -61,4 +48,4 @@ window.__ModuleLoader__.load({
     return { name: ENTRY.name, inject: ENTRY.inject, apply }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 7924f64cda9f0d56 */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 82c919ba25c075a5 */
