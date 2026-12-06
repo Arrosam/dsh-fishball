@@ -126,6 +126,16 @@ export class SessionStore {
     await this.#detach(await this.stat(id))
   }
 
+  /**
+   * Undo retire (B6, a rollback after publication): out of the archive set first, then back in the
+   * workspace over its cwd. Both host calls are idempotent.
+   */
+  async restore(id) {
+    await this.#workspaces.unarchiveSession(id)
+    const cwd = (await this.stat(id))?.header.cwd
+    if (cwd !== undefined) await (await this.#workspaces.create(cwd)).attachSession(id)
+  }
+
   /** Delete one stored session's folder under its write lease; nothing to do when it is already gone. */
   async remove(id) {
     const snapshot = await this.stat(id)

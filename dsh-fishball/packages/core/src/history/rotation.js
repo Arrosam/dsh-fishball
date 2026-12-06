@@ -87,8 +87,13 @@ export function createRotation(deps) {
     return drive(FENCED_SPAN.includes(journal.state) ? await steps.undo(journal) : journal)
   }
 
-  /** A new generation over the live manager, when its row allows one and its log has new coverage. */
-  async function startNew() {
+  /**
+   * A new generation over the live manager, when its row allows one and its log has new coverage. A
+   * boundary whose generation failed and rolled back is retried only at the next boundary (§2.3), so a
+   * deterministic failure does not restage archives on every model attempt; a crash's rollback (no
+   * failure recorded) retries at once.
+   */
+  async function startNew(latest) {
     const live = manager.live()
     if (live === undefined) return
     const allowed = enabled(live)
@@ -101,6 +106,7 @@ export function createRotation(deps) {
     const covered = await steps.nextCoverage(pointer.sessionId, await store.readCold(pointer.sessionId))
     if (covered === undefined) return
     const { compactionId, endSeq } = covered.boundary
+    if (latest?.failure !== undefined && latest.trigger.compactionId === compactionId) return
     const journal = await writer.journal({
       version: HISTORY.journalVersion, generation: await files.nextGeneration(pointer), sourceSessionId: pointer.sessionId,
       trigger: { compactionId, endSeq }, archives: [],
@@ -113,7 +119,7 @@ export function createRotation(deps) {
     const latest = await files.latestJournal()
     if (latest?.state === STATE.paused) return
     if (isRunning(latest)) return proceed(latest)
-    return startNew()
+    return startNew(latest)
   }
 
   /** Run jobs one at a time; requests while one runs collapse into one rerun. A crash closes the coordinator. */
