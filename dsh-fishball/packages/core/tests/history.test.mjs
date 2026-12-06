@@ -15,6 +15,7 @@ import { registerRebindRegistryCases } from './history/b5-registry.mjs'
 import { registerRebindReminderCases } from './history/b5-reminders.mjs'
 import { registerPatchCases } from './history/b8-patch.mjs'
 import { registerRowCases } from './history/b8-row.mjs'
+import { registerVerifyCases } from './history/b7-verify.mjs'
 
 registerContractCases()
 registerDurableCases()
@@ -30,3 +31,4 @@ registerRebindQuestionCases()
 registerRebindManagerCases()
 registerRowCases()
 registerPatchCases()
+registerVerifyCases()
