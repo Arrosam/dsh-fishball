@@ -16,7 +16,7 @@ entry imports and registers each one explicitly, in this order:
 | [question-lifecycle.mjs](<question-lifecycle.mjs>) | a card's lifecycle and withdrawal | MGR-QUESTION (offer, cardId, reload/restart, refused steer, withdraw) |
 | [question-batching.mjs](<question-batching.mjs>) | several answers / cards in one send | MGR-QBATCH, MGR-MERGED BVA/REG/EP/DT-01/ST-01/ST-02 |
 | [question-delivery.mjs](<question-delivery.mjs>) | held delivery and restart (R1–R4) | MGR-MERGED ST-03…05, DT-02…10; MGR-QUESTION partial restart |
-| [manager-session.mjs](<manager-session.mjs>) | the manager session over DSH's agents | RFIX-F05, F06, F18 |
+| [manager-session.mjs](<manager-session.mjs>) | the manager session over DSH's agents | RFIX-F05, F06, F18; HT-PTR (history trim B4: a record that fails closed) |
 | [reminder-store.mjs](<reminder-store.mjs>) | the reminder store and its bounds | R3-CORE-REM-STORE-BVA-01, RFIX-F07, RFIX2 CREATE/UPDATE/ABOVE-DT/FULL |
 | [reminder-delivery.mjs](<reminder-delivery.mjs>) | a reminder coming due | RFIX-F08, RFIX2 DELIVER/ABOVE-ST, RFIX-F15 |
 | [cases.mjs](<cases.mjs>) | the booted manager (one scenario: boot A, then boot B after a downtime) | MGR-REM, MGR-SET, MGR-ID, RFIX-F09, MGR-MOD, WD-PERSONA-SYS-01 |

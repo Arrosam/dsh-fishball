@@ -265,6 +265,8 @@ The whole step table is data: `HISTORY.transitions` in `constants.js` maps each 
 | `complete` | new | finish cleanup only |
 | any | neither id | fail closed: `history-pointer-unknown`; manager not activated; diagnostics only |
 
+**Generations and retries (B4, owner 2026-12-06).** Each rotation attempt takes a new generation (`journal.js` `nextGeneration()`: one above both the published pointer's generation and every `history/<g>/` folder); a rolled-back attempt keeps its folder as a tombstone and is never reused. The journal admits only edges of `HISTORY.transitions` (same state, next state, the failure policy's `rolled-back`/`paused`) plus recovery's retry edge: from any `reuseArchives` state back to `planned`, so verified archives are reused under the same plan digest. A `chat.json` whose `sessionId` is valid but whose `generation` or `manifest` is invalid fails closed with a `HistoryError`; no new manager is created over it.
+
 ### 2.6 Rollback is limited to rotation-owned changes
 
 - **Owned** objects are those the journal names: staged archive and successor sessions, the backup, `seqmap.json`, the pointer (only while it still holds our value) and the archive flag set by `retire`.

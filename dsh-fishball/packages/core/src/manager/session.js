@@ -16,7 +16,7 @@
  */
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises'
+import { mkdir, realpath } from 'node:fs/promises'
 import { installModelSelection } from '@deepseek-ai/dsh-agent'
 import { setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 import { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
@@ -26,6 +26,9 @@ import { installDirectReplies } from './direct-reply.js'
 import { installManagerPtc, MANAGER_PTC } from './ptc.js'
 import { installManagerMailGuard } from './mail-guard.js'
 import { emitIsolated, subscribe } from '../link/listeners.js'
+import { createJournalStore } from '../history/journal.js'
+import { DURABLE } from '../history/durable.js'
+import { HistoryError } from '../history/errors.js'
 
 const MANAGER_SESSION = Object.freeze({
   /** The one sandbox and approval policy Fishball's session is hard-wired to (8.4, D8). */
@@ -33,16 +36,13 @@ const MANAGER_SESSION = Object.freeze({
   /** The legacy Fishball session-id prefix, kept so the log is recognisable beside older ones. */
   sessionPrefix: 'session-fishball-',
   /** The durable record and the session's own folder, both under `<home>/fishball/`. */
-  record: Object.freeze({ directory: 'fishball', file: 'chat.json', cwd: 'assistant', tempSuffix: '.tmp', encoding: 'utf8' }),
+  record: Object.freeze({ directory: 'fishball', file: 'chat.json', cwd: 'assistant' }),
   limits: Object.freeze({
     // A writer that still holds the log (a restart racing the old process) is waited for briefly,
     // as the legacy lifecycle does: 4 attempts 200 ms apart.
     resumeAttempts: 4,
     resumeRetryMs: 200,
     directoryMode: 0o700,
-    recordFileMode: 0o600,
-    // The record holds one session id; anything larger is not ours.
-    recordChars: 4096,
     // Bounds the unexpected-error detail a failed workspace attach or model apply logs.
     detailChars: 300,
   }),
@@ -60,7 +60,6 @@ const MANAGER_SESSION = Object.freeze({
   writerHeld: 'SessionAlreadyOwnedError',
   /** dsh-session-persistence's refusal for an id with no durable log (both SDKs). */
   logMissing: 'SessionPersistenceNotFoundError',
-  missingFile: 'ENOENT',
   /** The durable model-selection event and request header DSH records for a Session. */
   modelEvent: Object.freeze({ selection: 'model/selection', header: 'request/header' }),
   /** Typed refusals of the activation entries; the session route maps any refusal to 503. */
@@ -77,6 +76,7 @@ const MANAGER_SESSION = Object.freeze({
     recordTooLarge: 'the manager session record is too large; it is ignored',
     recordNotJson: 'the manager session record is not JSON; it is ignored',
     recordNoSession: 'the manager session record names no session; it is ignored',
+    recordRefused: 'the manager session record is damaged (%s); the manager is not activated',
     resumeFailed: 'Fishball session %s could not be resumed (%s)',
     recreated: 'Fishball session %s has no log; it is created again under the same id',
     storedElsewhere: 'Fishball session %s is stored under another folder (moved home); it stays outside the current folder\'s workspace',
@@ -95,6 +95,13 @@ const MANAGER_SESSION = Object.freeze({
     // Log-only diagnostic.
     noWorkspaces: 'the workspace registry is not composed',
   }),
+})
+
+/** The warning for each reason history's journal.js refuses a record it read (durable.js DURABLE.read). */
+const RECORD_WARNING = Object.freeze({
+  [DURABLE.read.tooLarge]: MANAGER_SESSION.log.recordTooLarge,
+  [DURABLE.read.notJson]: MANAGER_SESSION.log.recordNotJson,
+  [DURABLE.read.shape]: MANAGER_SESSION.log.recordNoSession,
 })
 
 const isRecord = (value) => typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -215,6 +222,10 @@ export function createManagerSession(ctx, options) {
   const directory = path.join(profile.home, MANAGER_SESSION.record.directory)
   const recordPath = path.join(directory, MANAGER_SESSION.record.file)
   const cwd = path.join(directory, MANAGER_SESSION.record.cwd)
+  // The record is history trim's pointer (history/journal.js): one fsynced writer and one validated reader.
+  const historyFiles = createJournalStore({ directory, pointerFile: recordPath })
+  // The HistoryError of a damaged record (readRecord); while set, no Session is created.
+  let recordRefusal
   const listeners = new Set()
   // Distinct unroutable settings already logged, so a setting is reported once, not per activation.
   const reported = new Set()
@@ -345,33 +356,28 @@ export function createManagerSession(ctx, options) {
    * the two must not make the next start create a second Session.
    */
   async function record(id) {
-    await mkdir(directory, { recursive: true, mode: limits.directoryMode })
-    const temp = recordPath + MANAGER_SESSION.record.tempSuffix
-    await writeFile(temp, JSON.stringify({ sessionId: id }) + '\n', { mode: limits.recordFileMode })
-    await rename(temp, recordPath)
+    await historyFiles.writePointer({ sessionId: id })
     sessionId = id
   }
 
+  /**
+   * An absent record leaves the manager unnamed; one that cannot be ours is ignored with a warning.
+   * A damaged history pointer (a usable id, invalid history fields) is kept as `recordRefusal`: it
+   * fails closed, so no activation creates a second manager over it (owner, 2026-12-06).
+   */
   async function readRecord() {
-    let raw
+    let pointer
     try {
-      raw = await readFile(recordPath, MANAGER_SESSION.record.encoding)
+      pointer = await historyFiles.readPointer()
     } catch (error) {
-      if (error?.code === MANAGER_SESSION.missingFile) return
-      logger?.warn(MANAGER_SESSION.log.recordUnreadable, String(error?.code ?? error))
+      const history = error instanceof HistoryError
+      const warning = history ? RECORD_WARNING[error.reason] : undefined
+      if (warning !== undefined) logger?.warn(warning)
+      else if (history) { recordRefusal = error; logger?.warn(MANAGER_SESSION.log.recordRefused, error.code) }
+      else logger?.warn(MANAGER_SESSION.log.recordUnreadable, String(error?.code ?? error))
       return
     }
-    if (raw.length > limits.recordChars) {
-      logger?.warn(MANAGER_SESSION.log.recordTooLarge)
-      return
-    }
-    let parsed
-    try { parsed = JSON.parse(raw) } catch { logger?.warn(MANAGER_SESSION.log.recordNotJson); return }
-    if (!isRecord(parsed) || typeof parsed.sessionId !== 'string' || parsed.sessionId === '') {
-      logger?.warn(MANAGER_SESSION.log.recordNoSession)
-      return
-    }
-    sessionId = parsed.sessionId
+    if (pointer !== undefined) sessionId = pointer.sessionId
   }
 
   /** Fishball's persona in the agent's own scope, then the caller's setup, on create and on every resume. */
@@ -427,6 +433,7 @@ export function createManagerSession(ctx, options) {
   }
 
   async function createSession(agents, selection) {
+    if (recordRefusal !== undefined) throw recordRefusal
     const id = MANAGER_SESSION.sessionPrefix + randomUUID()
     await record(id)
     return createWithId(agents, id, selection)
