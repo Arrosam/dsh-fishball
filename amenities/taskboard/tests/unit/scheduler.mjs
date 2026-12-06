@@ -25,7 +25,7 @@ export function ids() {
 }
 
 /** `onCommit(doc)`: the test's view of each committed document (e.g. Fishball turning busy right after a write). */
-function memoryStore(initial, onCommit) {
+export function memoryStore(initial, onCommit) {
   let doc = initial
   let tail = Promise.resolve()
   return {

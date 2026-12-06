@@ -86,3 +86,18 @@ R6 runs with view/page.mjs `dom`: every drawn node gets a page element at each c
 when no longer drawn), the document answers activeElement, and a click first focuses the pressed button as Chromium does.
 The rendered Chromium rows are static snapshots without the client's script, so focus moves cannot run there. The listed status's heading is read hook-free (the section's one heading button), since R1
 names no hook for it. Whether listing a zone also presses its coinciding numeral is unspecified and not asserted.
+## Parallel steps (the owner, m06828)
+
+Each open step of a parallel stage wakes Fishball like its own task; the stage advances only when every step is done or
+skipped. Oracle in system/constants/parallel.mjs (the lead's contract PS of 2026-12-06). The owner is changing how a procedure
+task's status follows its steps, so until that contract is confirmed these rows assert no task status, blocked reason, step
+wake view (PS §6) or card wake line (PS §7); those rows, (g) a waiting sibling and (h) a sibling in owner review, are left out.
+
+| id | file | case |
+|---|---|---|
+| TBPS-DT-01 | procedure-parallel | rows (a)–(f) at one settled stop: one merged wake, the heading counting entries, each due step its own entry (own idle sessions, its no-session or idle instruction, no sibling line), no running or finished step named |
+| TBPS-ST-01 | procedure-parallel | (a) A done (released), B unstaffed: B wakes at each stop, again at the gap's end for a stop inside it (new key, >= 30 s); B attached idle wakes with the idle instruction; B running ends it |
+| TBPS-ST-02 | procedure-parallel | (e) A idle, B unstaffed wake as two entries; A running before the held stop's gap ends: that wake carries B only |
+| TBPS-ST-03 | procedure-parallel | (k) the owner's Stop holds every step's wake; after Resume one wake carries the three due steps |
+| TBPS-ST-04 | procedure-parallel | (i) done / skip in either order: the stage holds after the first, advances (Z open) only after both |
+| TBPS-BVA-01 | procedure-parallel-gap | scheduler seam, (a): a stop 29 999 ms after B's wake waits for the timer at 30 000 ms; a stop at the gap wakes at once; one wake per stop; B idle → idle instruction; B running → none |
