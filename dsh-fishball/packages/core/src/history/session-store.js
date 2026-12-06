@@ -102,9 +102,15 @@ export class SessionStore {
 
   /**
    * The stored log, read from persistence only (review P1-3): DSH's session query prefers a live session's
-   * memory, which can differ from the durable copy a deletion relies on.
+   * memory, which can differ from the durable copy a deletion relies on. A live session is flushed first.
    */
   async readCold(id) {
+    // A live session's buffered events reach storage first (DSH's "consumers that flush themselves before
+    // reading storage"): the manager's own log is read at a trigger right after the settled attempt that
+    // fired it, and an unflushed tail would hide that boundary (the T9 flake: no rotation started).
+    const sessions = this.ctx.get(services.sessions)
+    const live = sessions?.get?.(id)
+    if (live !== undefined) await sessions.flush(live)
     const handle = await this.#persistence.open(id, HISTORY.readAccess)
     try {
       return (await handle.read()).events
