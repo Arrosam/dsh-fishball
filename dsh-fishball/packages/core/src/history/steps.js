@@ -253,7 +253,11 @@ export function createSteps(deps) {
     const ids = (list) => list.map(({ sessionId, digest }) => [sessionId, digest])
     ownedOr(manifest?.generation === generation && manifest.previous === sourceSessionId && manifest.current === successor?.sessionId
       && manifest.frozenHead === frozen?.head && isDeepStrictEqual(ids(manifest.archives), ids(archives)))
-    await holds(sourceSessionId, frozen)
+    // The source: the first recorded bytes of its log file still hash as at the fence (later appends allowed).
+    const { bytes, sha256 } = recorded(journal) ?? {}
+    const log = await logOf(sourceSessionId)
+    const prefix = log === undefined || bytes === undefined ? undefined : await durable.digestOf(log, bytes).catch(() => undefined)
+    ownedOr(prefix?.bytes === bytes && prefix.sha256 === sha256)
     await holds(successor.sessionId, { head: successor.stagedHead, digest: successor.digest })
   }
 
