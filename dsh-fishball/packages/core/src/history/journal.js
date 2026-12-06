@@ -1,0 +1,149 @@
+/**
+ * History trim's own files under `<home>/fishball/` (ARCHITECTURE.md §1.2, §2.1, §2.3, §2.5; block
+ * B4): the manager pointer `chat.json` and, per generation, `history/<g>/` with journal.json,
+ * manifest.json, seqmap.json and the backup folder. The only module that knows these files' layout
+ * and format; every write is durable.js's fsynced atomic write and every read is validated by
+ * schema.js and fails closed (§5.1 HT-JNL): a truncated or corrupt journal never drives a step.
+ *
+ * The journal also guards its state machine: a write may only follow an edge of HISTORY.transitions
+ * (see legalTransition), so a coordinator defect cannot skip a step or leave a terminal state.
+ * Read-check-write is not atomic across writers; the coordinator is the journal's one writer and
+ * holds the process lock (fence.js) while it writes.
+ *
+ * Generations are write-once: an attempt that ends rolled-back keeps its folder as a tombstone, and
+ * the next attempt takes nextGeneration(). The pointer's `generation` is the published one.
+ */
+import path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
+import { HISTORY } from './constants.js'
+import { JournalSchema, ManifestSchema, PointerSchema, SeqMapSchema } from './schema.js'
+import { createDurableFiles, DURABLE, HistoryError, serialize } from './durable.js'
+
+const { state: STATE, onFailure: ON_FAILURE, logCode: CODE } = HISTORY
+
+const JOURNAL = Object.freeze({
+  // chat.json holds a session id and two short fields; anything larger is not ours (session.js's
+  // established limit, which older cores still apply when they read the extended pointer).
+  pointerChars: 4096,
+  /** The failure edges each HISTORY.onFailure policy allows (§2.3, §2.6); defer and forward stay put. */
+  failureEdges: Object.freeze({
+    [ON_FAILURE.rollBack]: Object.freeze([STATE.rolledBack]),
+    [ON_FAILURE.rollBackUnlessWritten]: Object.freeze([STATE.rolledBack, STATE.paused]),
+    [ON_FAILURE.defer]: Object.freeze([]),
+    [ON_FAILURE.forward]: Object.freeze([]),
+  }),
+  /** Journal fields fixed for a generation's whole life. */
+  identity: Object.freeze(['version', 'generation', 'sourceSessionId', 'trigger']),
+  /** HistoryError.reason of a write the state machine refuses. */
+  refused: 'transition',
+  generationName: /^(0|[1-9]\d*)$/,
+  message: Object.freeze({ paths: 'history journal: directory and pointerFile must be absolute paths' }),
+})
+
+/**
+ * Whether the journal may go from `from` to `to`: the same state (flag updates, the fence's defer,
+ * complete's forward-only retry), the table's next state, the failure policy's edges, or recovery's
+ * retry from planned with reused archives (§2.5, HISTORY.recovery.reuseArchives). Terminal states
+ * (no table row) admit nothing.
+ */
+export function legalTransition(from, to) {
+  const row = Object.hasOwn(HISTORY.transitions, from) ? HISTORY.transitions[from] : undefined
+  if (row === undefined) return false
+  if (to === from || to === row.next) return true
+  if (to === STATE.planned && HISTORY.recovery.reuseArchives.includes(from)) return true
+  return JOURNAL.failureEdges[row.onFailure].includes(to)
+}
+
+/** A pointer without `generation` is generation 0: what older cores wrote (never rotated). */
+export const generationOf = (pointer) => pointer.generation ?? HISTORY.firstGeneration
+
+/** Validate with a schema.js schema; a mismatch is a HistoryError with `code`. */
+function validated(schema, value, code) {
+  try { return schema(value) } catch (cause) { throw new HistoryError(code, DURABLE.read.shape, cause) }
+}
+
+function admits(stored, next) {
+  if (stored === undefined) return next.state === STATE.pending
+  return legalTransition(stored.state, next.state) && JOURNAL.identity.every((key) => isDeepStrictEqual(stored[key], next[key]))
+}
+
+/**
+ * @param {{directory: string, pointerFile: string, files?: ReturnType<typeof createDurableFiles>, now?: () => number}} options
+ *   `directory` is `<home>/fishball`, `pointerFile` its chat.json (both owned by session.js).
+ */
+export function createJournalStore({ directory, pointerFile, files = createDurableFiles(), now = Date.now } = {}) {
+  if (![directory, pointerFile].every((value) => typeof value === 'string' && path.isAbsolute(value))) throw new TypeError(JOURNAL.message.paths)
+  const historyFolder = path.join(directory, HISTORY.files.directory)
+
+  function paths(generation) {
+    const folder = path.join(historyFolder, String(generation))
+    const { journal, manifest, seqMap, backup } = HISTORY.files
+    return { folder, journal: path.join(folder, journal), manifest: path.join(folder, manifest), seqMap: path.join(folder, seqMap), backup: path.join(folder, backup) }
+  }
+
+  /** One read rule for every history file: absent is undefined, anything else must match its schema. */
+  async function read(file, schema, options) {
+    const raw = await files.readJson(file, options)
+    return raw === undefined ? undefined : validated(schema, raw, CODE.corrupt)
+  }
+
+  async function write(file, schema, value, code = CODE.corrupt) {
+    const valid = validated(schema, value, code)
+    await files.writeJson(file, valid)
+    return valid
+  }
+
+  const readJournal = (generation) => read(paths(generation).journal, JournalSchema)
+
+  async function writeJournal(next) {
+    const journal = validated(JournalSchema, { ...next, updatedAt: now() }, CODE.corrupt)
+    if (!admits(await readJournal(journal.generation), journal)) throw new HistoryError(CODE.corrupt, JOURNAL.refused)
+    await files.writeJson(paths(journal.generation).journal, journal)
+    return journal
+  }
+
+  async function generations() {
+    const names = await files.list(historyFolder)
+    return names.filter((name) => JOURNAL.generationName.test(name)).map(Number).sort((a, b) => a - b)
+  }
+
+  /** The newest generation's journal; a folder without one never started (its journal is written first). */
+  async function latestJournal() {
+    for (const generation of (await generations()).reverse()) {
+      const journal = await readJournal(generation)
+      if (journal !== undefined) return journal
+    }
+    return undefined
+  }
+
+  async function nextGeneration(pointer) {
+    const published = pointer === undefined ? HISTORY.firstGeneration : generationOf(pointer)
+    return Math.max(published, ...await generations()) + 1
+  }
+
+  /** chat.json: an older core reads only its `sessionId`, so the extended pointer stays within its limit. */
+  async function writePointer(pointer) {
+    const valid = validated(PointerSchema, pointer, CODE.publishFailed)
+    if (serialize(valid).length > JOURNAL.pointerChars) throw new HistoryError(CODE.publishFailed, DURABLE.read.tooLarge)
+    await files.writeJson(pointerFile, valid)
+    return valid
+  }
+
+  return Object.freeze({
+    paths,
+    manifestRef: (generation) => path.posix.join(HISTORY.files.directory, String(generation), HISTORY.files.manifest),
+    readPointer: () => read(pointerFile, PointerSchema, { maxChars: JOURNAL.pointerChars }),
+    writePointer,
+    readJournal,
+    writeJournal,
+    generations,
+    latestJournal,
+    nextGeneration,
+    readManifest: (generation) => read(paths(generation).manifest, ManifestSchema),
+    writeManifest: (manifest) => write(paths(manifest?.generation).manifest, ManifestSchema, manifest),
+    readSeqMap: (generation) => read(paths(generation).seqMap, SeqMapSchema),
+    writeSeqMap: (generation, seqMap) => write(paths(generation).seqMap, SeqMapSchema, seqMap),
+    backupPath: (generation, name) => path.join(paths(generation).backup, name),
+    removeBackup: (generation) => files.remove(paths(generation).backup),
+  })
+}
