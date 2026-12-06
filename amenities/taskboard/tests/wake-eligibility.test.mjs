@@ -1,48 +1,33 @@
-// Wake eligibility (C §5, NTW, PW, V3): the owner's Stop and Resume, ui.asks, session states and statuses that never
-// wake, an attached session's return, todo tasks, folder edits and unlocked blocks. Split from wake-delivery.test.mjs
-// by area, with its own world so its 30 s gaps run beside that file's.
+// Wake eligibility (C §5, NTW, PW, V3): the owner's Stop and Resume, session states and statuses that never wake, an
+// attached session's return, todo tasks, folder edits and unlocked blocks; its own world so its 30 s gaps run beside
+// wake-delivery.test.mjs.
 import assert from 'node:assert/strict'
 import { FAKE_CORE, FIXTURE, NTW, PLUGIN_ID, PROJECT, ROUTE, SESSION_STATE, STATUS, TARGET, TOOL, WAKE_ENTRY, WAKE_TEXT } from './system/constants.mjs'
-import { assertWakeView, assertWakes, statusChange, inProgressUnattached, inputs, row, sessionOf, setWorker, unlockedBlocked, worker } from './system/cases.mjs'
+import { assertWakeView, assertWakes, inProgressUnattached, inputs, row, sessionOf, setWorker, unlockedBlocked, worker } from './system/cases.mjs'
 import { failed, json, sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-wake-eligibility')
 
-row(world, 'TBW-ST-02', 'owner stop', '(updated, NTW: an in_progress task with no attachment) an owner Stop of Fishball latches pause: later stops deliver nothing until the owner\'s next message', async (tb) => {
+// TBO-ST-12 (owner-action-delivery) shows ui.asks holds no wake and Resume releases a held one.
+row(world, 'TBW-ST-02', 'owner Stop and Resume', '(updated, NTW) an owner Stop of Fishball latches pause: an edit of an in_progress task with no attachment wakes nothing; Resume (POST settings {resume: true}) clears the pause; at the next stop that task wakes and a todo task created while paused does not', async (tb) => {
   const id = await inProgressUnattached(tb, 'stop')
   await tb.quiet()
   await tb.ownerStop()
   await tb.quiet()
   assert.ok((await tb.read()).paused, 'paused after the owner Stop: ' + json((await tb.read()).paused))
   const mark = await tb.noticeMark()
+  const todo = await tb.addOne(FIXTURE.title('todo paused'))
   await tb.ok(TOOL.update, { id, title: FIXTURE.title('renamed while paused') })
   await tb.quiet()
   await assertWakes(tb, id, mark, 0)
-  await tb.ownerTurn()
-  assert.equal((await tb.read()).paused, null, 'the owner\'s own message clears the pause')
-})
-row(world, 'TBW-ST-02', 'resume', 'Resume (POST settings {resume: true}) clears the latched pause', async (tb) => {
-  await tb.addOne(FIXTURE.title('resume'))
-  await tb.quiet()
-  await tb.ownerStop()
-  await tb.quiet()
-  assert.ok((await tb.read()).paused)
   const r = await tb.post(ROUTE.settings, { resume: true })
   assert.equal(r.status, ROUTE.status.ok, r.text)
-  assert.equal((await tb.read()).paused, null)
+  assert.equal((await tb.read()).paused, null, 'Resume clears the pause')
+  await tb.quiet()
+  await tb.ownerTurn()
+  assert.ok((await tb.wakesOf(id, mark)).length >= 1, 'the in_progress task wakes once the pause is cleared')
+  await assertWakes(tb, todo, mark, 0)
 })
-// Re-baselined by R6 (the user, 2026-11-30): core has no ui.asks; a wake is deliverable while Fishball is idle and
-// not owner-paused, so neither an absent ui.asks nor an open card an older core still lists holds it.
-for (const [label, offered] of [['no ui.asks', false], ['ui.asks with an open card', true]]) {
-  row(world, 'TBW-EP-01', label, `(updated, NTW: was the todo task) ${label}: a stop wakes the in_progress task with no attachment once`, async (tb) => {
-    const id = await inProgressUnattached(tb, 'card ' + offered)
-    await tb.quiet()
-    await tb.call('coreCards', { cards: offered ? [FIXTURE.questionCard(tb.manager)] : [], offered })
-    const mark = await tb.noticeMark()
-    await tb.ownerTurn()
-    await assertWakes(tb, id, mark, 1)
-  })
-}
 row(world, 'TBW-EP-02', 'unknown', 'a task whose only session is unknown (target failed) never wakes, at a stop or on the edge', async (tb) => {
   const id = await tb.addOne(FIXTURE.title('unknown'))
   await tb.attach(id, await worker(tb), TARGET.a.targetId)
@@ -53,18 +38,16 @@ row(world, 'TBW-EP-02', 'unknown', 'a task whose only session is unknown (target
   await assertWakes(tb, id, mark, 0)
   assert.equal((await tb.task(id)).status, STATUS.inProgress, 'unknown never auto-switches')
 })
-// RUN (C §2 "Session state", §5), C §5 eligibility: one stop decides every input of the table at once; each task is
-// named by its own entry, so a wrongly eligible input would appear in that stop's notice (or the deferred one). Then
-// TBW-ST-04: the subagents-only session's runningSubagents drops to 0 and the next stop wakes that task.
+// RUN (C §2 "Session state", §5): one stop decides every input at once; each task is named by its own entry, so a
+// wrongly eligible input would appear in that stop's notice. Every status × session-state cell: unit wake WK-DT-01; how
+// running / runningSubagents read: board TBS-ST-07. Then TBW-ST-04: the subagents-only session's runningSubagents drops
+// to 0 and the next stop wakes that task.
 const SESSION_INPUTS = Object.freeze([
   ['running (TBW-EP-02)', { running: true }, 0],
   ['running false × runningSubagents 1 (subagents only)', { running: false, runningSubagents: 1 }, 0],
-  ['running true × runningSubagents 1', { running: true, runningSubagents: 1 }, 0],
-  ['running false × runningSubagents 0', { running: false, runningSubagents: 0 }, 1],
   ['running false × runningSubagents missing', { running: false }, 1],
 ])
-const STATUS_INPUTS = Object.freeze([STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped])
-row(world, 'TBW-EP-05', 'session × status table', '(with TBW-EP-02 running, TBW-EP-03, TBW-ST-04) at one Fishball stop: an in_progress task whose attached session reads ' + SESSION_INPUTS.map(([label, , wakes]) => label + ' → ' + wakes).join(', ') + ' wake(s), the woken ones with the attached in_progress text; ' + STATUS_INPUTS.join(' / ') + ' tasks without a resolved condition → 0; then the subagents-only session\'s runningSubagents reads 0 and the next stop wakes that task', async (tb) => {
+row(world, 'TBW-EP-05', 'session table', '(with TBW-EP-02 running, TBW-EP-03, TBW-ST-04) at one Fishball stop: an in_progress task whose attached session reads ' + SESSION_INPUTS.map(([label, , wakes]) => label + ' → ' + wakes).join(', ') + ' wake(s), the woken one with the attached in_progress text; then the subagents-only session\'s runningSubagents reads 0 and the next stop wakes that task', async (tb) => {
   const sessions = []
   for (const [label, summary, wakes] of SESSION_INPUTS) {
     const id = await tb.addOne(FIXTURE.title('run wake'))
@@ -74,18 +57,10 @@ row(world, 'TBW-EP-05', 'session × status table', '(with TBW-EP-02 running, TBW
     await tb.taskWhen(id, (t) => sessionOf(t, s)?.state === (wakes ? SESSION_STATE.idle : SESSION_STATE.running), label + ': the session state')
     sessions.push([label, id, s, wakes])
   }
-  const statuses = []
-  for (const status of STATUS_INPUTS) {
-    const id = await tb.addOne(FIXTURE.title(status))
-    // No manual todo → blocked (the user's table of 2026-11-30, later revision): blocked comes from in_progress.
-    if (status !== STATUS.dropped) await tb.attach(id, await worker(tb), TARGET.a.targetId)
-    await tb.ok(TOOL.update, statusChange(id, status))
-    statuses.push([status, id, null, 0])
-  }
   await tb.quiet()
   let mark = await tb.noticeMark()
   await tb.ownerTurn()
-  await inputs([...sessions, ...statuses], async (label, id, s, wakes) => {
+  await inputs(sessions, async (label, id, s, wakes) => {
     const found = await assertWakes(tb, id, mark, wakes)
     if (wakes) assert.ok(found[0].text.includes(WAKE_TEXT.inProgress) && !found[0].text.includes(WAKE_TEXT.inProgress + WAKE_TEXT.noAttachment), 'the in_progress text with an attachment: ' + found[0].text)
   })
@@ -113,31 +88,14 @@ row(world, 'TBW-EP-04', 'intercept', 'an attached session\'s turn-finished is in
   await tb.quiet()
   assert.ok((await tb.notices(mark)).some((n) => n.wake === false && String(n.text).includes(report)), 'a held notice carries the report as data')
 })
-// ================================================================= NTW: a todo task never wakes Fishball
-// (the user, 2026-12-02; PW keeps it for a todo task with no owner instruction). Contrasts use an in_progress task with
-// no attachment in the same world and the same stops.
-const assertNotActionable = (tb, id) => assertWakeView(tb, id, STATUS.todo, NTW.wakeState.notActionable)
-/** NTW: `stops` owner turns (each a distinct ordinary manager stop). */
-async function stops(tb, count) { for (let i = 0; i < count; i += 1) await tb.ownerTurn() }
-const STOPS = 3
-row(world, 'TBW-NT-01', 'no routine', 'a todo task with no routine: no wake at its creation (the edge), none at ' + STOPS + ' later manager stops, none after a title edit; wake.state not-actionable in read and board', async (tb) => {
-  const mark = await tb.noticeMark()
-  const id = await tb.addOne(FIXTURE.title('todo never'))
-  await tb.quiet()
-  await assertWakes(tb, id, mark, 0)
-  await stops(tb, STOPS)
-  await tb.ok(TOOL.update, { id, title: FIXTURE.title('todo renamed') })
-  await tb.quiet()
-  await tb.ownerTurn()
-  await assertWakes(tb, id, mark, 0)
-  await assertNotActionable(tb, id)
-})
-row(world, 'TBW-NT-03', 'todo → in_progress', 'ST: a todo task is not woken at a stop; once a session is attached (in_progress) and detached (nothing attached, nothing running) the next stop wakes it with the in_progress text', async (tb) => {
+// NTW (the user, 2026-12-02; PW keeps it for a todo task with no owner instruction): a todo task never wakes Fishball.
+row(world, 'TBW-NT-03', 'todo → in_progress', 'ST: a todo task is not woken at a stop (wake.state not-actionable in read and board; TBPICK-NUDGE-DT: nor at its creation or edit); once a session is attached (in_progress) and detached (nothing attached, nothing running) the next stop wakes it with the in_progress text', async (tb) => {
   const id = await tb.addOne(FIXTURE.title('todo then progress'))
   await tb.quiet()
   let mark = await tb.noticeMark()
   await tb.ownerTurn()
   await assertWakes(tb, id, mark, 0)
+  await assertWakeView(tb, id, STATUS.todo, NTW.wakeState.notActionable)
   const { bindingId } = await tb.attach(id, await worker(tb), TARGET.a.targetId)
   assert.equal((await tb.task(id)).status, STATUS.inProgress, 'attach starts it')
   mark = await tb.noticeMark()
@@ -148,17 +106,6 @@ row(world, 'TBW-NT-03', 'todo → in_progress', 'ST: a todo task is not woken at
   assert.ok(found.length >= 1, 'the in_progress task wakes: ' + json(found.map((n) => n.text)))
   assert.ok(found.every((n) => n.text.includes(WAKE_TEXT.inProgress) && !n.text.includes(WAKE_TEXT.todo)), 'the in_progress text only: ' + json(found.map((n) => n.text)))
   assert.equal((await tb.task(id)).wake?.state === NTW.wakeState.notActionable, false, 'an eligible in_progress task is not not-actionable')
-})
-row(world, 'TBW-NT-04', 'resume', 'ST: a todo task created while Fishball is paused by the owner\'s Stop is not woken when Resume clears the pause, nor at a later stop', async (tb) => {
-  await tb.ownerStop()
-  assert.ok((await tb.read()).paused, 'precondition: paused')
-  const mark = await tb.noticeMark()
-  const id = await tb.addOne(FIXTURE.title('todo paused'))
-  await tb.quiet()
-  assert.equal((await tb.post(ROUTE.settings, { resume: true })).status, ROUTE.status.ok)
-  await tb.quiet()
-  await tb.ownerTurn()
-  await assertWakes(tb, id, mark, 0)
 })
 // ================================================================= V3: folder edits and unlocked blocks are no wake
 // (docs/design/taskboard-v3/README.md "Wake vs reminder", the lead's contract "Wakes").

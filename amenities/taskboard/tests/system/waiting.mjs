@@ -1,8 +1,6 @@
 /**
- * Shared steps of the rows where an attached session waits on the owner (waiting.test.mjs, owner-waiting.test.mjs;
- * the user's decisions of 2026-11-30, W1–W9; C §2 Session state, §3.1 rule 0): a task at a given status with one
- * idle attached session, the session asking the owner (sessions_list pendingInteraction true) and the wait's end.
- * Test data and harness steps only; every expected value comes from ./constants.mjs (the requirements).
+ * Shared steps of the rows where an attached session waits on the owner (W1–W9, the user's decisions of 2026-11-30; C §2,
+ * §3.1 rule 0): a task at a status with one idle attached session, the session asking the owner and the wait's end.
  */
 import assert from 'node:assert/strict'
 import { BLOCKED_REASON, FIXTURE, SESSION_STATE, STATUS, TARGET, TOOL } from './constants.mjs'
