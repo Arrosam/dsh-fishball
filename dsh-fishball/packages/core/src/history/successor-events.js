@@ -247,8 +247,11 @@ export function successorEvents(frozen, { sessionId, origin, policies, model, pr
   for (const [target, inserted] of state.inbox) log.add(SUCCESSOR.inbox, { target, start: 0, inserted })
 
   const calls = new Set([...kept.values()].filter((seq) => frozen[seq].type === EVENT.toolResult).map((seq) => frozen[seq].data.message.toolCallId))
+  // A tool call, and a nested program dispatch under it (rootCallId), travels only with its carried result
+  // (review P2-10): a compacted root's nested message_user send is archived, never shown twice.
   const carried = (event) => !SUCCESSOR.dropped.includes(event.type) && !isSurfaceEvent(event)
     && (event.type !== EVENT.toolCall || calls.has(event.data.callId))
+    && (event.data?.rootCallId === undefined || calls.has(event.data.rootCallId))
   /** A current node as an append of its projected message, at `place`'s position and under its identity. */
   const node = (seq, place = seq) => {
     const live = frozen[seq]
