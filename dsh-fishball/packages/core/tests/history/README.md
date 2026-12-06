@@ -25,6 +25,7 @@ registered once on the current DSH. Each block adds one module here and one regi
 | [t9-kill.mjs](<t9-kill.mjs>) | T9 real kill | a child process SIGKILLed at a faults barrier (pointer before / after its rename, the fence's lock + lease, the kept old lease), then a fresh process recovers | HT-KILL-* | 4 |
 | [t9-faults.mjs](<t9-faults.mjs>) | T9 faults | disk full (free-space report, ENOSPC on the backup) and a corrupt staged archive / journal on the T9 rig | HT-ENOSPC-*, HT-CORRUPT-* | 4 |
 | [t9-review.mjs](<t9-review.mjs>) | T9 review regressions | one case group per finding of the independent review (P1-1 … P3-12) on the T9 rig: an uncertain pointer, journal or ownership preserves both copies and stops; each written failing first (pre-fix 655bfe06) | HT-REV-* | 33 |
+| [t9-mailguard.mjs](<t9-mailguard.mjs>) (child: [t9-mailguard-world.mjs](<t9-mailguard-world.mjs>)) | T9 owner decision (§2.9, mail guard) | the five session-query tools called by the manager of a booted DSH with core (../support/core-world.mjs, scripted model, tools offered directly): denied by core's mail guard, with no sessionQuery method executed, exactly while the manager's log holds a mail notice; across rotations (notice archived / carried in the tail) | HT-MAILGUARD-* | 25 |
 | [b8-row.mjs](<b8-row.mjs>) | B8 row | `row.js` loaded by DSH's cordis in a wrapper mount: exports, Config identity, config → frozen `{enabled}` service, scope (DSH `leakedServices`, root realm), two mounts, dispose. Not testable at row level: "a non-manager agent is ignored" (no manager logic in the row; the coordinator filters) | HT-ROW-* | 15 |
 | [q6-archive-title.mjs](<q6-archive-title.mjs>) | owner Q6 (history title) | `archive-events.js` historyTitle and HISTORY.title: 'Fishball：' + the start as ISO 8601 UTC to the second (archive: first turn, zero turns: createdAt), time-zone independent, one session/title right after turn 1 | HT-ATT-* | 28 |
 | [q11-successor-state.mjs](<q11-successor-state.mjs>) (data: [b3-fixtures.mjs](<b3-fixtures.mjs>)) | owner Q11 (successor state and title) | `successor-events.js`: turn 1 re-seeds every goal/change and the last todo/write, working-directory/change and permission/preset before the cut; the tail carries later ones; the title historyTitle(createdAt); DSH oracles and dsh-goal's foldGoal parity; one B6-rig rotation (title = stored header createdAt) | HT-SST-* | 121 |
@@ -319,6 +320,22 @@ seen through the manager's `session/event` hook. [t9-child.mjs](<t9-child.mjs>) 
 Not covered in T9: HT-INT-02 (live arrivals during the fence) beyond HT-PORT-ST-01's waiting activation; HT-INT-06
 (cross-cwd session_event_read); ENOSPC on the successor's seqmap/manifest (written through the port's own journal
 store, out of the rig's reach).
+
+## Case index (HT-MAILGUARD)
+
+One scenario (fishball-test-helpers dsh-world `scenario`) boots DSH with core once and walks the manager through the
+states below in order. A mail notice is admitted as core's mail wake admits one (an allowing wake policy, then
+`fishballInstance.manager.notify` of a `fishball-mail-triage` notice); a rotation is DSH's `compactNow`, one settled
+turn and the journal followed to `cleaned`. In each state the scripted model calls each tool once (current session,
+seq 0, or a search in the manager's cwd) while the child records every `sessionQuery` method call. Oracle: denied ⇔
+an error result carrying "Sensitive tools are disabled in this manager conversation because it contains untrusted
+mail notices." and no `sessionQuery` call; otherwise no denial and at least one call. Each state's precondition (the
+notice's text in a user/message of the manager's stored log; a new manager session after a rotation) is checked.
+
+| ids | technique | covers (one row per state × the five tools) |
+|---|---|---|
+| HT-MAILGUARD-EP-01 (15 rows) | EP | the manager's log holds no notice → not denied; an ordinary (non-mail) notice only → not denied; a mail notice → denied |
+| HT-MAILGUARD-ST-01 (10 rows) | ST | mail notice → rotation whose compaction archived it → the successor is not denied; → a second mail notice left as the last surface node (its wake call failed, `compactNow` keeps only the last node) → rotation carrying it in the tail → denied |
 
 ## Run
 
