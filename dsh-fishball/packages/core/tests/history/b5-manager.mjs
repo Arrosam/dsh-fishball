@@ -17,6 +17,10 @@
  *   successorSeqOf(seqMap, from, oldSeq), locked: false}, persisted (read by a restarted service); a locked Stop,
  *   another session's Stop or no Stop is unchanged; idempotent.
  *
+ * - mailWake.blockers(): rebind-mail-handoff while a mail hand-off is in flight (until the turn it starts ends and
+ *   its flush settles); the gate admits a hand-off only when the service is ready (markReady), one policy allows
+ *   it, no locked Stop, the live agent was published and guarded, idle with an empty inbox (the lead, 2026-12-06).
+ *
  * Techniques: EP (notice kind × owner), DT (Stop state × owner → rewritten or kept; old seq exact / floor), ST
  * (pending → delivered; held → injected; Stop locked → resumed; rebind → restart → rebind).
  */
@@ -71,6 +75,8 @@ async function serviceWorld(t, { root, onRequest, beforeStart } = {}) {
   const session = createManagerSession(w.ctx, { setup: service.setup, published: service.published, prepareMailWake: service.prepareMailWake, model: () => undefined })
   service.bind(session)
   await service.start()
+  // main/index.js marks the generation ready at DSH's app ready; until then every mail hand-off is held.
+  service.markReady()
   let closed = false
   const close = async () => {
     if (closed) return
@@ -231,6 +237,32 @@ export function registerRebindManagerCases() {
   })
 
   // ============================================================== mail-wake: the owner Stop (ST, DT)
+  t('HT-RBD-ST-35', 'hand-off in flight → settled', 'a mail notice queued under an allowing policy: while the turn it started is held at the model call → mail-wake holds ' + B.mailHandoff + '; once the turn ended and the log is flushed → []', async (t) => {
+    const notice = mail('handoff')
+    const reached = Promise.withResolvers()
+    const gate = Promise.withResolvers()
+    let held = false
+    const s = await serviceWorld(t, {
+      onRequest: async (options) => {
+        if (held || !JSON.stringify(options.messages ?? []).includes(notice.text)) return undefined
+        held = true
+        reached.resolve()
+        await gate.promise
+        return undefined
+      },
+    })
+    s.w.defer(() => gate.resolve())
+    const agent = await s.activate()
+    s.manager.registerMailWakePolicy(() => true)
+    assert.deepEqual(await s.manager.notify(notice), { status: 'queued', delivery: 'pending' }, 'harness: the mail hand-off was not queued')
+    await reached.promise
+    assert.ok((await s.mailWake.blockers(agent.id)).includes(B.mailHandoff), 'no ' + B.mailHandoff + ' while the hand-off turn runs')
+    gate.resolve()
+    await agent.whenIdle()
+    await s.w.ctx.sessions.flush(agent.session)
+    assert.equal(await s.manager.mailWakeStatus(notice.dedupeKey), 'admitted', 'harness: the mail notice was not admitted')
+    assert.deepEqual(await s.mailWake.blockers(agent.id), [])
+  })
   t('HT-RBD-ST-33', 'Stop locked → resumed', 'an owner Stop → mail-wake [' + B.mailStopLocked + ']; the owner\'s resume unlocks it → []', async (t) => {
     const s = await stoppedWorld(t)
     assert.equal(stopOf(s.root).locked, true, 'harness: the Stop is not locked')

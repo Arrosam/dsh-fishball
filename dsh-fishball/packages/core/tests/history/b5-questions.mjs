@@ -6,6 +6,10 @@
  * ask_user_withdraw tool of a session. Requirements (the block's interface spec):
  * - blockers(managerId): rebind-card-outbox when a stored card of managerId has a reply not yet admitted;
  *   rebind-card-open when a stored card of managerId is not settled; cards of other sessions never block;
+ * - blockers(managerId) also: rebind-question-waiting while an amenity's question projected to the manager (the
+ *   waiting rows' questions(), shown when managerSessionId() === managerId and managerId is owned) is still pending,
+ *   i.e. not answered, queued or withdrawn; once its reply is queued the stored card gives rebind-card-outbox
+ *   (the owner, 2026-12-06);
  * - rebind(change): settled cards of change.from get sessionId change.to (an approval in hand stays usable by
  *   useApproval and ask_user_withdraw from change.to still reports them); unsettled cards and cards of other
  *   sessions are unchanged; idempotent.
@@ -21,13 +25,17 @@ import { TempDirsHelper } from 'fishball-test-helpers/temp-dirs'
 import { AGENT, DSH, FIXTURE, WAIT } from '../asks/constants.mjs'
 import { FakeManager, subject, turns } from '../asks/world.mjs'
 import { dshParts } from '../support/events-dsh.mjs'
-import { REQ, changeOf } from './b5-fixtures.mjs'
+import { importBound } from 'fishball-test-helpers/bind'
+import { CORE, REQ, changeOf } from './b5-fixtures.mjs'
 
 const t = (id, row, title, fn) => caseTest(id, row, title, { timeout: WAIT.testMs }, fn)
 const FROM = FIXTURE.managerSession
 const TO = 'fbtest-rbd-successor'
 const OTHER = FIXTURE.otherSession
-const { cardOpen, cardOutbox } = REQ.blocker
+const { cardOpen, cardOutbox, questionWaiting } = REQ.blocker
+const AMENITY = 'fbtest-rbd-amenity'
+/** One amenity question projected to the manager (contracts/index.d.ts WaitingRowProvider.questions). */
+const PROJECTED = Object.freeze({ cardId: 'fbtest-rbd-projected', askedAt: 1765000000000, question: Object.freeze({ id: 'fbtest-rbd-pq', question: 'FBTEST Keep the draft?' }) })
 
 /** Fishball's own questions: a plain one, and one approving a request (one approve option). */
 const PLAIN = Object.freeze({ id: 'fbtest-rbd-q', question: 'FBTEST Which branch?' })
@@ -50,7 +58,8 @@ class AdmittingManager extends FakeManager {
   admittedEvents() { return this.#events }
   watch(fn) { this.#watchers.add(fn); return () => this.#watchers.delete(fn) }
   async admit(message) {
-    const event = { type: AGENT.event.admitted, data: { id: message.id, role: AGENT.userRole } }
+    // DSH's user/message event carries the admitted message itself.
+    const event = { type: AGENT.event.admitted, data: { ...structuredClone(message), role: AGENT.userRole } }
     this.#events.push(event)
     this.inbox.nextStep = this.inbox.nextStep.filter((m) => m.id !== message.id)
     for (const fn of this.#watchers) fn(this.session, event)
@@ -69,6 +78,10 @@ async function cardWorld(t) {
   // One live agent per owned session (a card is answered through its own session's agent).
   const agents = new Map([FROM, OTHER].map((id) => [id, new AdmittingManager(id)]))
   const owned = new Set([FROM, OTHER])
+  // The manager the page shows (main/index.js passes session.sessionId): FROM until a case changes it.
+  let managerId = FROM
+  const { createWaitingRows } = await importBound(path.join(CORE, 'src', 'asks', 'waiting.js'))
+  const waiting = createWaitingRows({ watchRows: () => () => {} })
   const p = await (parts ??= dshParts([DSH.cordis, DSH.storage, DSH.storageDomain, DSH.storageJson]))
   const { questions: mod } = await subject()
   const ctx = new p[DSH.cordis].Context()
@@ -82,13 +95,34 @@ async function cardWorld(t) {
   const questions = mod.createQuestionCards({
     table: opened.table, ownsSession: (id) => owned.has(id), resolveAgent: async (id) => (owned.has(id) ? agents.get(id) : undefined),
     flush: async () => true, watchSession: (fn) => { const offs = [...agents.values()].map((a) => a.watch(fn)); return () => offs.forEach((off) => off()) }, logger: ctx.logger(FIXTURE.loggerName),
+    waiting: () => waiting, managerSessionId: () => managerId,
   })
   closers.push(() => questions.close())
+  // As main/index.js wires it: a provider's change reaches the cards.
+  closers.push(waiting.onChange(questions.providerChanged))
   const w = {
     root, agents, questions,
     participant: questions.participant,
     blockers: (id = FROM) => questions.participant.blockers(id),
     handOver() { owned.delete(FROM); owned.add(TO) },
+    setManager(id) { managerId = id },
+    /**
+     * An amenity projecting `cards` (a provider without questions when null); onAnswer drops the answered card and
+     * records the answer. `withdraw(cardId)` drops a card as the amenity would.
+     */
+    project(cards = [PROJECTED]) {
+      let list = cards === null ? [] : [...cards]
+      const listeners = new Set()
+      const changed = () => { for (const fn of [...listeners]) fn() }
+      const answers = []
+      const questionsOf = cards === null ? undefined : {
+        list: () => list,
+        async onAnswer(answer) { answers.push(answer); list = list.filter((c) => c.cardId !== answer.cardId); changed() },
+      }
+      const off = waiting.register(AMENITY, { list: () => [], onChange: (fn) => { listeners.add(fn); return () => listeners.delete(fn) }, ...(questionsOf ? { questions: questionsOf } : {}) })
+      closers.push(off)
+      return { answers, withdraw(cardId) { list = list.filter((c) => c.cardId !== cardId); changed() } }
+    },
     async ask(sessionId, ...qs) {
       const result = await questions.toolFor(sessionId).execute({ questions: structuredClone(qs) })
       assert.equal(typeof result?.cardId, 'string', 'harness: ask_user filed no card: ' + JSON.stringify(result))
@@ -172,6 +206,46 @@ export function registerRebindQuestionCases() {
     const agent = w.agents.get(FROM)
     await agent.admit(agent.inbox.nextStep.at(-1))
     assert.deepEqual(await w.blockers(), [])
+  })
+
+  // ============================================================== blockers: projected amenity questions (DT, ST)
+  const reply = (w, admit) => w.reply(PROJECTED.cardId, [free(PROJECTED.question)], { admit })
+  const WAITING = [
+    ['pending, shown for the manager', (w) => { w.project() }, FROM, [questionWaiting]],
+    ['pending, asked for another owned session', (w) => { w.project() }, OTHER, []],
+    ['pending, no manager shown (managerSessionId undefined)', (w) => { w.project(); w.setManager(undefined) }, FROM, []],
+    ['pending, the shown manager not owned', (w) => { w.project(); w.handOver() }, FROM, []],
+    ['the provider lists no question', (w) => { w.project([]) }, FROM, []],
+    ['the provider has no questions member', (w) => { w.project(null) }, FROM, []],
+    ['withdrawn by its amenity', async (w) => { w.project().withdraw(PROJECTED.cardId); await turns() }, FROM, []],
+    ['answered and admitted', async (w) => { w.project(); await reply(w, true) }, FROM, []],
+    ['pending beside an open own card', async (w) => { w.project(); await w.ask(FROM, PLAIN) }, FROM, [cardOpen, questionWaiting]],
+  ]
+  for (const [row, arrange, managerId, expected] of WAITING) {
+    t('HT-RBD-DT-21', row, 'a projected amenity question ' + row + ' → blockers(' + (managerId === FROM ? 'manager' : 'other') + ') ' + JSON.stringify(expected), async (t) => {
+      const w = await cardWorld(t)
+      await arrange(w)
+      assert.deepEqual(sorted(await w.blockers(managerId)), sorted(expected))
+    })
+  }
+  t('HT-RBD-DT-21', 'reply queued', 'a projected question whose reply is queued (not admitted) → no ' + questionWaiting + '; the stored card gives ' + cardOutbox, async (t) => {
+    const w = await cardWorld(t)
+    w.project()
+    await reply(w, false)
+    const codes = await w.blockers()
+    assert.ok(!codes.includes(questionWaiting), JSON.stringify(codes))
+    assert.ok(codes.includes(cardOutbox), JSON.stringify(codes))
+  })
+  t('HT-RBD-ST-23', 'pending → queued → admitted', 'a projected question: [' + questionWaiting + '] → reply queued: outbox, not waiting → admitted: [] and the amenity got the answer once', async (t) => {
+    const w = await cardWorld(t)
+    const amenity = w.project()
+    assert.deepEqual(await w.blockers(), [questionWaiting])
+    await reply(w, false)
+    assert.ok(!(await w.blockers()).includes(questionWaiting))
+    const agent = w.agents.get(FROM)
+    await agent.admit(agent.inbox.nextStep.at(-1))
+    assert.deepEqual(await w.blockers(), [])
+    assert.deepEqual(amenity.answers.map((a) => [a.cardId, a.questionId]), [[PROJECTED.cardId, PROJECTED.question.id]])
   })
 
   // ============================================================== rebind (ST, EP)

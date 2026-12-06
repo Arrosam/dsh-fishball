@@ -11,6 +11,8 @@ import { importBound } from 'fishball-test-helpers/bind'
 /** fishball-core's folder (tests/history/ is two levels below it). */
 export const CORE = path.join(import.meta.dirname, '..', '..')
 export const rebindModule = () => importBound(path.join(CORE, 'src', 'history', 'rebind.js'))
+/** constants.js: HISTORY.rebind is the same object rebind.js exports as REBIND (the owner, 2026-12-06). */
+export const constantsModule = () => importBound(path.join(CORE, 'src', 'history', 'constants.js'))
 
 /** The contract as the requirements state it. */
 export const REQ = Object.freeze({
@@ -19,6 +21,7 @@ export const REQ = Object.freeze({
     noticePending: 'rebind-notice-pending', noticeHeld: 'rebind-notice-held', mailUnresolved: 'rebind-mail-unresolved',
     mailStopLocked: 'rebind-mail-stop-locked', mailHandoff: 'rebind-mail-handoff', reminderInFlight: 'rebind-reminder-in-flight',
     reminderStoreUnavailable: 'rebind-reminder-store-unavailable', cardOpen: 'rebind-card-open', cardOutbox: 'rebind-card-outbox',
+    questionWaiting: 'rebind-question-waiting',
     participantFailed: 'rebind-participant-failed',
   }),
   error: Object.freeze({ unmapped: 'rebind-seq-unmapped' }),

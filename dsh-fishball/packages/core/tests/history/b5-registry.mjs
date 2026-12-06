@@ -11,7 +11,7 @@
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { frozenData } from 'fishball-test-helpers/frozen'
-import { CREATED_AT, ID, REQ, changeOf, rebindModule, seqMapOf } from './b5-fixtures.mjs'
+import { CREATED_AT, ID, REQ, changeOf, constantsModule, rebindModule, seqMapOf } from './b5-fixtures.mjs'
 
 const show = (value) => value === undefined ? 'undefined' : JSON.stringify(value)
 const t = (id, row, title, fn) => caseTest(id, row, title, fn)
@@ -49,8 +49,9 @@ const SEQ_ROWS = [
 
 export function registerRebindRegistryCases() {
   // ============================================================== REBIND and RebindError (EP)
-  t('HT-RBD-EP-01', 'REBIND', 'REBIND is deep-frozen data holding exactly the participant ids, the blocker codes and error.unmapped', async () => {
+  t('HT-RBD-EP-01', 'REBIND', 'REBIND is deep-frozen data holding exactly the participant ids, the blocker codes and error.unmapped; it is the same object as HISTORY.rebind', async () => {
     const { REBIND } = await rebindModule()
+    assert.equal((await constantsModule()).HISTORY.rebind, REBIND, 'HISTORY.rebind is not rebind.js\'s REBIND')
     frozenData.assertDeepFrozen(REBIND, 'REBIND')
     assert.deepEqual({ ...REBIND.participant }, { ...REQ.participant })
     assert.deepEqual({ ...REBIND.blocker }, { ...REQ.blocker })
