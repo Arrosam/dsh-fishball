@@ -12,7 +12,6 @@
 import { BLOCKED_REASON, CLOSED_STATUSES, SESSION_STATE, STATUS } from './constants/statuses.js'
 import { MANUAL_TARGETS, TRANSITION_CODE, TRANSITION_HINT } from './constants/transitions.js'
 import { anyIn, runsProcedure, unitsOf } from './tasks.js'
-import { pendingHook } from './blocks.js'
 
 const inState = (sessions, state) => sessions.filter((session) => session.state === state)
 const isOpen = (task) => !CLOSED_STATUSES.includes(task.status)
@@ -61,9 +60,8 @@ function lockedOf(task, to, sessions) {
 
 export function transitionRefusal({ task, to, sessions }) {
   const rearming = to === STATUS.watching && task.status === STATUS.watching
-  // A running procedure's status is never set (refused, not ignored); re-blocking never drops a pending question or wait.
-  const holds = to === STATUS.blocked && (pendingHook(task) !== undefined || anyIn(sessions, SESSION_STATE.waiting))
-  if (to === task.status && !rearming && !holds && !runsProcedure(task)) return undefined
+  // A running procedure's own status is never set, not even to the one it has (refused, not ignored).
+  if (to === task.status && !rearming && !runsProcedure(task)) return undefined
   const allowed = allowedTargets(task, sessions)
   if (allowed.includes(to) || (rearming && !lockOf(task, sessions, to))) return undefined
   const { code, sessions: holding, steps } = lockedOf(task, to, sessions)

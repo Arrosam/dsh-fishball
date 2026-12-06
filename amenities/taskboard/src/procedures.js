@@ -216,7 +216,8 @@ export function stepped(procedure, change, { at, newId }) {
     }
     case PROCEDURE.stepAction.block: {
       const { step } = currentStep(procedure, stepId, WORKING)
-      return { procedure: withStep(procedure, stepId, (item) => changedStep(item, change.block(item))), closing: [], step }
+      // Blocked again replaces the hook as a task's does, keeping the block's reason (a wait stays a wait).
+      return { procedure: withStep(procedure, stepId, (item) => (item.status === STATUS.blocked ? { ...item, ...change.block(item) } : changedStep(item, change.block(item)))), closing: [], step }
     }
     case PROCEDURE.stepAction.redo: {
       // Any step of the current or an earlier stage; an earlier one rewinds the procedure there and
