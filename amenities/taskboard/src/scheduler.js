@@ -77,6 +77,8 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
     const ownerOnly = runsProcedure(task)
     for (const unit of ownerOnly ? [...unitsOf(task), task] : unitsOf(task)) {
       const step = unit === task ? null : unit
+      // A step being judged (updater.js) waits for its verdict; its siblings wake as usual.
+      if (step && held.has(step.id)) continue
       const own = unitSessions(task, unit, sessions)
       const prior = wakes[unit.id] ?? {}
       const dependency = dependencyChange(unit, byId, prior.dependency)
@@ -225,7 +227,7 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
       const standing = item.causes.filter((cause) => causeStands(cause, byId) && eligible(cause))
       const current = standing.some((cause) => !cause.context) ? standing : []
       const held = heldTasks(doc)
-      if (current.some((cause) => cause.taskIds.some((id) => held.has(id)))) return {}
+      if (current.some((cause) => held.has(cause.stepId) || cause.taskIds.some((id) => held.has(id)))) return {}
       // After the first possible handoff, never reuse a dedupe key with another payload.
       if (item.frozen) return { ready: item }
       const text = causeText(current)
@@ -291,19 +293,21 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
   return Object.freeze({
     evaluate,
     /**
-     * Keep `taskId` from waking Fishball or any host-forced status change, and its reserved wake unsent,
-     * until the returned release is called (a close: its stops would otherwise move or wake the task).
+     * Keep `id` from waking Fishball until the returned release is called, which evaluates again. A task's id also
+     * holds its host-forced status changes and its reserved wake (a close: its stops would otherwise move or wake
+     * the task); a procedure step's id holds only that step's wake (a step being judged, updater.js).
      */
-    hold(taskId) {
-      holds.set(taskId, (holds.get(taskId) ?? 0) + 1)
+    hold(id) {
+      holds.set(id, (holds.get(id) ?? 0) + 1)
       cancelStalePoll(store.read())
       let released = false
       return () => {
         if (released) return
         released = true
-        const left = holds.get(taskId) - 1
-        if (left > 0) holds.set(taskId, left)
-        else holds.delete(taskId)
+        const left = holds.get(id) - 1
+        if (left > 0) holds.set(id, left)
+        else holds.delete(id)
+        void evaluate()
       }
     },
     flush: () => evaluate(),
