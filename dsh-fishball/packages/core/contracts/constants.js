@@ -380,6 +380,14 @@ export const WATCHDOG = Object.freeze({
 })
 
 /**
+ * fishball-consultant's manager tool the persona names (amenities/consultant/src/constants.js
+ * TOOL.ask; core does not import the amenity). The amenity is optional, so the persona tells
+ * Fishball to use it only when offered. The user, 2026-12-06: every decision-type question goes
+ * to the consultant first.
+ */
+export const CONSULTANT = Object.freeze({ tools: Object.freeze({ ask: 'consultant_ask' }) })
+
+/**
  * The decision words of the connector's published `approval_answer` input schema (its `answer`
  * object's `decision` enum), which the persona names. They sit beside `MCP`, not in it, because
  * `MCP.refusal` is K3a's frozen set; `packages/core/tests/contracts/` checks them against the
