@@ -113,6 +113,10 @@ function turnReducer() {
   }
 }
 
+// The reply rules have one source: history trim's projection and successor builders read them here
+// (docs/design/history-trim/ARCHITECTURE.md §3) instead of restating them.
+export { DIRECT, deliveredMessage, hasReply, ownerMessage, turnReducer }
+
 /**
  * Run from factory setup / serial agent-created, not from first activation of an ambient live Agent.
  * Both hooks are inside native maintenance, before queued work can enter; restore already repaired
