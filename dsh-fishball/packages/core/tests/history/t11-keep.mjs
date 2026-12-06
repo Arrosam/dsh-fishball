@@ -35,6 +35,10 @@ import { hostError, plain } from './b6-fixtures.mjs'
 import { CORE } from './b5-fixtures.mjs'
 import { projectQuestions } from './b5-questions.mjs'
 import { answerOf, managerCards } from './t10-card.mjs'
+import { GoalScript } from './q11-successor-state.mjs'
+import { splitTurn } from './b3-fixtures.mjs'
+import { LOG, Rig } from './b6-fixtures.mjs'
+import { importRuntime } from 'fishball-test-helpers/runtime'
 import { importBound } from 'fishball-test-helpers/bind'
 import { settleFor } from 'fishball-test-helpers/wait'
 import { REQ, T9, idOf, t9Scope } from './t9-fixtures.mjs'
@@ -82,7 +86,7 @@ const V3 = Object.freeze({
   /** NB-TAMPER: a header byte of the stored log (outside every event, so the events' digest cannot see it) is changed. */
   tamper: Object.freeze({ marker: '"agentPreset":"', from: 'f', to: 'g' }),
   /** Round 5 (Astra's review of ddbb7c0e). */
-  r5: Object.freeze({ blocker: 'rebind-card-open', message: 'fbtest ht-v3-r5 an owner message after the deferred switch', stepMs: 400, notJson: '{"sessionId": ', noSession: '{"note":"not a pointer"}\n', changed: ' (edited)' }),
+  r5: Object.freeze({ planMode: 'plan/mode', verifyFailed: 'history-verify-failed', blocker: 'rebind-card-open', message: 'fbtest ht-v3-r5 an owner message after the deferred switch', stepMs: 400, notJson: '{"sessionId": ', noSession: '{"note":"not a pointer"}\n', changed: ' (edited)' }),
   busyTurn: 'fbtest ht-v3-r4 a turn the successor manager is running',
   unrelatedTurn: 'fbtest ht-v3-agree unrelated second turn',
   /** "an unrelated stored session (12+ events)" */
@@ -273,6 +277,7 @@ export function registerKeepCases() {
   registerNbApi()
   registerR5Cas(t)
   registerR5Fence(t)
+  registerR5State(t)
 }
 
 // ============================================================== HT-V3-PUB: I2 publication is a compare-and-swap
@@ -1593,4 +1598,31 @@ function registerR5Fence(t) {
     else assert.equal(pointer.sessionId, source, 'the pointer left the source without a done generation')
     assert.ok(holdsText(await p.events(pointer.sessionId), V3.r5.message), 'the owner message is not in the pointed-to session (journal ' + show({ generation: last.generation, state: last.state }) + ')')
   })
+}
+
+// ---------------------------------------------------------------- R5-STATE: a successor whose operational state differs is not published
+function registerR5State(t) {
+  /** [row, splitTurn hooks over a dsh-goal script (before: turn 2, compacted; edge: a whole turn before the cut; tail: carried), published]. */
+  const ROWS = [
+    ['a goal created before the cut, its rounds in the tail (control)', (g) => ({ before: (b) => g.create(b), tail: (b) => { g.round(b) } }), true],
+    ['plan mode entered in the tail (control)', () => ({ tail: (b) => b.push(V3.r5.planMode, { active: true }) }), true],
+    ['an admitted goal round compacted away (roundsStarted 1 in the source)', (g) => ({ before: (b) => g.create(b), edge: (b) => { g.round(b) } }), false],
+    ['plan mode active, entered before the cut', () => ({ before: (b) => b.push(V3.r5.planMode, { active: true }) }), false],
+  ]
+  for (const [row, hooks, published] of ROWS) {
+    t('HT-V3-R5-STATE-DT-01', row, 'the B6 rig rotates a source log with ' + row + ': ' + (published ? 'the successor carries the same goal / plan state, done' : "the successor's goal / plan projection would differ from the source's → not published: rolled-back history-verify-failed, chat.json still the source's"), async (tc) => {
+      const g = new GoalScript((await importRuntime('dsh-goal')).GOAL_CHANGE_VERSION)
+      const { events } = splitTurn(hooks(g))
+      const rig = await Rig.create({ events, header: { ...LOG().header, id: FIX.session } })
+      tc.after(() => rig.dispose())
+      const proc = await rig.start()
+      tc.after(() => proc.rotation.close())
+      await rig.until([S.done, S.rolledBack, S.paused])
+      const j = await rig.latest()
+      if (published) return assert.equal(j.state, S.done, 'the control did not rotate: ' + show({ state: j.state, failure: j.failure }))
+      assert.equal(j.state, S.rolledBack, 'the generation is ' + show({ state: j.state, failure: j.failure }) + ', expected rolled-back')
+      assert.equal(j.failure?.code, V3.r5.verifyFailed, 'failure code')
+      assert.deepEqual(await rig.pointer(), { sessionId: FIX.session }, 'chat.json left the source')
+    }, CASE)
+  }
 }
