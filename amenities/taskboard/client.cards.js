@@ -16,20 +16,13 @@ window.__ModuleLoader__.load({
       const {
         IconArchiveOutlineRegular, IconCheckCircleFillRegular, IconCloseCircleFillRegular, IconCloseOutlineRegular, IconRefreshOutlineRegular,
       } = ui
-      /**
-       * The owner's review decisions on a task, the one source of every Approve the board offers (a card, its
-       * procedure's current steps, Home's Needs you and its filter): `key` tells sibling decisions of one task
-       * apart, `title` names the button, `action` is its hook and `approve` decides it.
-       */
+      /** The owner's review decisions on a task, the one source of every Approve: `key` tells sibling decisions apart, `title` names the button, `action` is its hook. */
       const REVIEW_DECISION = Object.freeze({
         task: (view, task) => Object.freeze({ key: task.status, title: task.title, action: BOARD.action.approve, approve: () => view.act(BOARD.owner.approve, task, { reviewId: task.review?.id }) }),
         // One step's review: the same route as the task's own, by the step's review ID; its line names the step.
         step: (view, task, step) => Object.freeze({ key: step.id, title: step.name, action: BOARD.action.approveStep, approve: () => view.act(BOARD.owner.approveStep, task, { reviewId: step.review_record.id }, step.name) }),
       })
-      /**
-       * Approve (docs/proposals/taskboard-approve/): a labeled native button outside the title's quote button, so
-       * the card's click guard (BOARD.interactive) never quotes on it. One click, no confirmation, no note.
-       */
+      /** Approve (docs/proposals/taskboard-approve/): one click, outside the title's quote button so the card's click guard never quotes on it. */
       const Approve = ({ view, decision }) => button(view.t('approve'), decision.approve, {
         variant: BOARD.variant.outline, className: S.approve, 'aria-label': view.t('approveTask', { title: decision.title }),
         disabled: view.busy, [HOOK.action]: decision.action,
@@ -117,11 +110,7 @@ window.__ModuleLoader__.load({
           long ? disclosure({ className: S.link, open, onClick: () => view.flip(BOARD.flip.note + id) }, view.t(open ? 'showLess' : 'showMore')) : null)
       }
 
-      /**
-       * What keeps a task going: "2 sessions running" while any runs, else the host's wake line. "Waiting for
-       * you" stays beside running work, since a waiting session holds the task blocked whatever else runs; so
-       * does an unconfirmed delivery.
-       */
+      /** What keeps a task going: its running sessions, else the wake line; "Waiting for you" (a waiting session blocks the task) and an unconfirmed delivery stay beside running work. */
       const BESIDE_RUNNING = Object.freeze([BOARD.wakeState.waitingForOwner])
       function WakeMeta({ t, task, clock }) {
         const running = runningOf(task)
@@ -143,10 +132,7 @@ window.__ModuleLoader__.load({
         // Only a selection made in this card holds the quote back; one elsewhere (the chat) does not.
         return !(selecting && event.currentTarget?.contains?.(selection.anchorNode))
       }
-      /**
-       * The card's one large target: its title as a native button with the quote mark at its right (Enter and
-       * Space quote too). The rest of the card forwards a plain click to it; its other controls are siblings.
-       */
+      /** The card's one large target: its title as a native button with the quote mark (the rest of the card forwards a plain click to it). */
       const QuoteButton = ({ task, view }) => native({
         className: S.quote, [HOOK.quote]: task.id, [HOOK.title]: true,
         'aria-label': view.t('quoteTask', { title: task.title }), title: view.t('quoteTask', { title: task.title }),
@@ -164,11 +150,7 @@ window.__ModuleLoader__.load({
         const y = pointer ? event.clientY : rect ? rect.top : box.top
         return { x: x - box.left + root.scrollLeft, y: y - box.top + root.scrollTop }
       }
-      /**
-       * Quoting a task into the composer (`inputActions`, DSH's session composer face): `quote(task, event)` and
-       * `tip`, the brief "Quoted" tip while it shows (in `rootRef`). DSH's answer is authoritative: a refusal (a
-       * locked or busy composer) changes nothing and says so. Nothing is sent and the task is not touched.
-       */
+      /** Quoting into the composer (`inputActions`): `quote(task, event)` and the brief "Quoted" `tip`; DSH's answer is authoritative, a refusal says so and touches nothing. */
       function useQuote({ t, write, inputActions, rootRef }) {
         // Where the tip shows (`{x, y}`), until BOARD.quoteTip.ms pass.
         const [at, setAt] = React.useState(undefined)
@@ -188,10 +170,7 @@ window.__ModuleLoader__.load({
         return { quote, tip }
       }
 
-      /**
-       * Reopen's glyph, the approved "Reverse loop" (docs/proposals/reopen-icon/, B, the user's choice of
-       * 2026-11-30): DSH's own Refresh artwork mirrored, so it turns back and keeps DSH's size and stroke.
-       */
+      /** Reopen's glyph, the approved "Reverse loop" (docs/proposals/reopen-icon/, B): DSH's own Refresh artwork mirrored, keeping DSH's size and stroke. */
       const ReopenGlyph = ({ size }) => h('span', { className: S.mirror, 'aria-hidden': true }, h(IconRefreshOutlineRegular, { size }))
       const isPending = (view, task, kind) => view.pending?.taskId === task.id && view.pending.kind === kind.name
       const OWNER_CONTROLS = Object.freeze({
@@ -200,10 +179,7 @@ window.__ModuleLoader__.load({
         cancel: Object.freeze({ label: 'cancel', Icon: IconCloseOutlineRegular, action: BOARD.action.cancel }),
       })
 
-      /**
-       * The owner's action on a card (Drop on an open task, Reopen on a closed one): a quiet icon button that, once
-       * pressed, becomes Cancel in the very same slot (the user's rule: the way back sits where the control was).
-       */
+      /** Drop (open task) or Reopen (closed): a quiet icon button that, once pressed, becomes Cancel in the same slot (the user's rule: the way back sits there). */
       function OwnerSlot({ task, kind, view }) {
         const pending = isPending(view, task, kind)
         const { label, Icon, action } = pending ? OWNER_CONTROLS.cancel : OWNER_CONTROLS[kind.name]
@@ -221,10 +197,7 @@ window.__ModuleLoader__.load({
           button(view.t('confirmDrop'), () => view.act(BOARD.owner.drop, task), { variant: BOARD.variant.primary, disabled: view.busy, [HOOK.action]: BOARD.action.confirmDrop }))
       }
 
-      /**
-       * Reopen's one required line for Fishball (the user, 2026-11-30): Reopen stays disabled until it holds text
-       * within the host's bound; a line past it is marked invalid. Enter confirms, Escape closes it as Cancel does.
-       */
+      /** Reopen's required line (the user, 2026-11-30): sendable only within the host's bound, invalid past it; Enter confirms, Escape cancels. */
       function ReopenConfirm({ task, view }) {
         const [text, setText] = React.useState('')
         const ready = sendable(text, BOARD.instructionChars)
@@ -255,10 +228,7 @@ window.__ModuleLoader__.load({
         ? h(SessionList, { t, sessions, title: step.name })
         : h('ul', { className: S.sessions }, h('li', { className: classes(S.session, S.noSession) }, t('noSession'))))
 
-      /**
-       * A procedure task's card: the procedure's name with the way to its flow, then its current stage only, one
-       * row per step with its state, its sessions and, while it awaits the owner, Approve (no counter or bar).
-       */
+      /** A procedure task's card: the procedure with the way to its flow, then its current stage's steps (state, sessions, Approve); no counter or bar. */
       function CardProcedure({ task, view, view: { t } }) {
         const steps = currentStepsOf(task)
         return h('div', { className: S.cardProc, [HOOK.procedure]: task.id },
@@ -286,10 +256,7 @@ window.__ModuleLoader__.load({
           task.procedure ? h(CardProcedure, { task, view }) : null,
           ...taskFacts(task, view, list(task.sessions))))
 
-      /**
-       * A closed task condensed to one line: a mark, the title (quoting it), the status, its details disclosure
-       * and Reopen; done glows green, dropped is grey. Its note hides behind the disclosure.
-       */
+      /** A closed task condensed to one line: mark, title (quoting it), status, details disclosure (its note and sessions) and Reopen. */
       function CondensedRow({ task, view, view: { t } }) {
         const sessions = list(task.sessions)
         const hasDetails = Boolean(task.note) || sessions.length > 0
@@ -308,10 +275,7 @@ window.__ModuleLoader__.load({
 
       const sectionControls = (view, status) => ({ open: view.sectionOpen(status), 'aria-controls': view.sectionId(status), onClick: () => view.toggleSection(status) })
 
-      /**
-       * A Project's sticky summary (with its descendants): its label and total, then its open counts per status. A
-       * count controls a status section only when this Project has direct tasks in it; else it is plain data.
-       */
+      /** A Project's sticky summary (with descendants): a count controls a status section only when the Project has direct tasks in it; else it is plain data. */
       function Summary({ view, view: { t }, counts, direct }) {
         const count = (status) => {
           const label = countText(t, status, counts[status])
@@ -343,10 +307,7 @@ window.__ModuleLoader__.load({
           attrs: { 'aria-label': project.name + BOARD.listSeparator + tallyText(t, project.subtree), ...projectTarget(view, project) },
         })))))
 
-      /**
-       * Delete project's confirmation with the server preview's facts (the manager tool's): Projects removed, tasks
-       * dropped, sessions stopped and released, procedures removed (when any), and where the tasks go.
-       */
+      /** Delete project's confirmation with the server preview's facts (the manager tool's); procedures only when there are any. */
       const ProjectDeleteDialog = ({ view, deletion: { preview, titleId, confirm, cancel } }) => h(DeleteDialog, {
         t: view.t, titleId, title: view.t('deleteTitle', { path: preview.project_path }), busy: view.busy,
         facts: [['projectsToDelete', preview.projects], ['tasksToDrop', preview.tasks], ['sessionsToStop', preview.sessions],
@@ -356,10 +317,8 @@ window.__ModuleLoader__.load({
       })
 
       /**
-       * Delete project at the board's current place (`places`): `ask` reads the server's preview, whose dialog
-       * confirms with its token. An answer asked for at one place is dropped once the owner has moved on (even
-       * back to it), so a slow preview never opens, or confirms, at another folder. A deletion moves the view
-       * itself and keeps its outcome line.
+       * Delete project here: `ask` reads the server's preview, whose dialog confirms with its token. An answer asked
+       * for at one place is dropped once the owner moved on (even back), so a slow preview never opens at another folder.
        */
       function useProjectDelete({ t, write, forest, places, titleId }) {
         const [preview, setPreview] = React.useState(undefined)

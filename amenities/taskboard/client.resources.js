@@ -22,7 +22,6 @@ window.__ModuleLoader__.load({
         /** Home in the view's navigation: no Project (the host's Projects at Home have no parent). */
         home: null,
         homeCrumb: 'home',
-        /** The directory's own React keys beside its levels' IDs. */
         crumbKey: Object.freeze({ more: 'more', current: 'current' }),
         /** The "Quoted" tip: how long it shows (ms) and its gap above the pointer (px). */
         quoteTip: Object.freeze({ ms: 1500, gapPx: 8 }),
@@ -46,7 +45,6 @@ window.__ModuleLoader__.load({
         done: 'done',
         dropped: 'dropped',
         running: 'running',
-        /** The wake states the view acts on (TaskView.wake.state). */
         wakeState: Object.freeze({ waiting: 'waiting', waitingForOwner: 'waiting-for-owner' }),
         /** The Reopen line's bound, restated from the host (OWNER.instructionChars), in its unit: code points of the trimmed line. */
         instructionChars: 500,
@@ -99,7 +97,6 @@ window.__ModuleLoader__.load({
         tooltip: Object.freeze({ side: 'bottom', align: 'end', portal: true }),
         button: Object.freeze({ type: 'button', size: 'sm', variant: 'ghost' }),
         variant: Object.freeze({ primary: 'primary', outline: 'outline' }),
-        /** The view's own controls are native elements of these types. */
         native: Object.freeze({ button: 'button', text: 'text', checkbox: 'checkbox' }),
         icon: 16,
         /** The board pane's padding (CSS px): the sticky unit spans it so cards scroll under it. */
@@ -107,7 +104,6 @@ window.__ModuleLoader__.load({
         smallIcon: 14,
         /** The owner's Drop / Reopen slot (CSS px): the action and the Cancel replacing it share it, so the way back covers the pressed control. */
         slotPx: 28,
-        /** The board-clean fish's size (CSS px). */
         fishPx: 44,
         /** A note longer than this many code points, or with a line break, is clamped behind "Show more". */
         note: Object.freeze({ clampChars: 120, lineBreak: '\n' }),
@@ -195,7 +191,6 @@ window.__ModuleLoader__.load({
           saveProcedure: Object.freeze({ name: 'saveProcedure', route: 'procedure', done: 'procedureSaved' }),
           deleteProcedure: Object.freeze({ name: 'deleteProcedure', route: 'procedure', done: 'procedureDeleted' }),
         }),
-        /** A settings write's success copy (in the owner actions' shape). */
         settingCopy: Object.freeze({ done: 'settingSaved' }),
         css: Object.freeze({
           root: 'fb-tb', heading: 'fb-tb-heading', list: 'fb-tb-list', head: 'fb-tb-head',

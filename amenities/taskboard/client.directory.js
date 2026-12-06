@@ -10,37 +10,23 @@ window.__ModuleLoader__.load({
       const { IconChevronLeftOutlineRegular } = ui
       /** The screen header's corner controls, icon-only and quiet until hovered, at the top right of every screen. */
       const Corner = ({ children }) => h('span', { className: S.corner }, children)
-      const cornerButton = (label, Icon, onClick, action) => iconButton(label, Icon, onClick, { [HOOK.action]: action })
 
-      /**
-       * Every screen's frame: its heading (focused when the screen opens, so a keyboard or screen-reader user lands
-       * on it), its `corner` controls and its outcome and connection `lines`. Home's title bar is the fish and the
-       * title inside the cockpit band; every other screen's is Back and its directory (`trail`: the levels above
-       * it; the owner, 2026-12-05: "子级页面里改为显示返回按钮和 directory 导航"), sticky with its `band`.
-       */
+      /** Every screen's frame: its heading (focused on open), `corner` and `lines`; Home's bar is the fish in the cockpit band, a child's is Back and its directory (the owner, 2026-12-05). */
       function Screen({ t, title, back, trail, corner, band, focus, headingRef, lines, extra, children }) {
         const own = React.useRef(null)
         // The board passes its own ref, so an action that removes the focused control can move focus here.
         const heading = headingRef ?? own
         React.useEffect(() => { if (focus) heading.current?.focus({ preventScroll: true }) }, [])
-        const top = back
-          ? h('div', { className: S.top },
-            iconButton(back.label, IconChevronLeftOutlineRegular, back.onClick, { [HOOK.action]: BOARD.action.back }),
-            h(Crumbs, { t, trail, title, headingRef: heading }), corner ?? null)
-          : h('div', { className: S.top },
-            h('span', { className: S.headingIcon, 'aria-hidden': true }, h(Fish, { size: BOARD.headingIconPx })),
-            h('h2', { className: S.heading, tabIndex: -1, ref: heading }, title), corner ?? null)
+        const top = h('div', { className: S.top }, ...(back
+          ? [iconButton(back.label, IconChevronLeftOutlineRegular, back.onClick, { [HOOK.action]: BOARD.action.back }), h(Crumbs, { t, trail, title, headingRef: heading })]
+          : [h('span', { className: S.headingIcon, 'aria-hidden': true }, h(Fish, { size: BOARD.headingIconPx })), h('h2', { className: S.heading, tabIndex: -1, ref: heading }, title)]), corner ?? null)
         return h('section', { className: S.screen, 'aria-label': title, ...extra },
           h('header', { className: back ? S.sticky : S.cockpit, [HOOK.sticky]: true }, top, band),
           lines.filter(Boolean).map((line, index) => h(Notice, { key: index, ...line })),
           children)
       }
 
-      /**
-       * A child screen's directory: its levels from Home (the fish mark) to itself, each a jump. A path longer than
-       * BOARD.shortPath keeps Home, the parent and itself and folds the rest behind "…"; in a narrow bar the parent
-       * gives way first, so the current level (the heading) always shows. `trail`: `[{key, name, home?, onOpen}]`.
-       */
+      /** A child screen's directory (`trail`: `[{key, name, home?, onOpen}]`, Home first): past BOARD.shortPath the middle levels fold behind "…". */
       function Crumbs({ t, trail, title, headingRef }) {
         const [open, setOpen] = React.useState(false)
         const menu = React.useRef(null)
@@ -233,12 +219,7 @@ window.__ModuleLoader__.load({
 
         render() { return h(Root, { mode: BOARD.mode.view, rootRef: this.root }, this.props.children) }
       }
-      /**
-       * The board's places and the moves between them: the screen and the board location (a Project, or Home), each
-       * place's last scroll offset, the focus a move hands to the new heading and the directory's levels.
-       * `onMove({ located, keepOutcome })` drops what the board keeps for the place it leaves. `scrollport` is
-       * BoardPane's props for the current place, but its `board`.
-       */
+      /** The board's places (screen and location), their scroll offsets, the focus a move hands on and the directory's levels; `onMove` drops what a left place kept. */
       function usePlaces({ t, forest, onMove }) {
         const [screen, setScreen] = React.useState(BOARD.screen.board)
         // Focus moves to a screen's heading on every switch, but not when the tab first mounts.
@@ -284,7 +265,7 @@ window.__ModuleLoader__.load({
         const scrollport = { ref: pane, rootRef: scrollRoot, place: placeOf(screen, here), restore, active: screen === BOARD.screen.board, heading }
         return { screen, here, path, moved, moves, visit, go, trailTo, scrollport }
       }
-      return { Corner, cornerButton, Screen, BoardPane, usePlaces }
+      return { Corner, Screen, BoardPane, usePlaces }
     }
     return { part }
   },

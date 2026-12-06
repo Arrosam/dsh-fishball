@@ -10,16 +10,13 @@ window.__ModuleLoader__.load({
       React, h, ui, BOARD, en, zh, S, HOOK, css, list, request, useLanguage, useWrite, isOpen, openOf, isCompleted,
       openStatusesOf, statusText, classes, joinText, countLabel, projectTarget, button, iconButton, native, Notice, Empty,
       Section, Fish, SessionList, runningOf, liveState, countText, tallyText, Glyph, FolderIcon, Root, createFeed,
-      useFeed, Corner, cornerButton, Screen, BoardPane, usePlaces, FlowIcon, TaskFlow, ProcedureLibrary, draftOf,
+      useFeed, Corner, Screen, BoardPane, usePlaces, FlowIcon, TaskFlow, ProcedureLibrary, draftOf,
       ProcedureEditorScreen, needsOf, taskDecision, makeReviewRow, useQuote, Summary, StatusSections, FolderRows,
       ProjectDeleteDialog, useProjectDelete,
     }) {
       const { IconChecklistOutlineRegular, IconCloseOutlineRegular, IconSettingsOutlineRegular, IconTrashOutlineRegular } = ui
 
-      /**
-       * The cockpit's numerals: one per open status, no bar; pressing one narrows Home to that status across every
-       * Project. A zero stays in the keyboard order (aria-disabled), and a pressed one can always be released.
-       */
+      /** The cockpit's numerals: one per open status; pressing one lists that status across Projects. A zero stays focusable (aria-disabled); a pressed one always releases. */
       const Pulse = ({ view, view: { t }, counts }) => h('div', { className: S.pulse, role: 'group', 'aria-label': t('openByStatus') }, BOARD.open.map((status) => {
         const n = counts?.[status] ?? 0
         const pressed = view.filter === status
@@ -79,12 +76,7 @@ window.__ModuleLoader__.load({
         badge: h('span', { className: S.zoneCount, 'aria-hidden': true }, procedures.length),
       }, h(NamesLine, { items: procedures }))
 
-      /**
-       * Home's body: with a pulse numeral pressed, every open task in that status (with the owner's Approve where it
-       * applies); else the zones in order (Needs you, Running, Blocked), the root Projects as tiles (those needing
-       * the owner first, then by open count, then by name; completed ones on request), the global procedures, the
-       * unassigned sessions and the memos.
-       */
+      /** Home's body: a pressed numeral's tasks; else the zones (Needs you, Running, Blocked), the root Projects' tiles, the global procedures, unassigned sessions, memos. */
       function Home({ view, view: { t }, board }) {
         const open = board.tasks.filter(isOpen)
         const needs = new Map(open.map((task) => [task, needsOf(view, task)]))
@@ -167,10 +159,7 @@ window.__ModuleLoader__.load({
             : null)
       }
 
-      /**
-       * The board's clock: an instant in the board's zone, as a time when it is on the board's today (server
-       * `now`), else with its date. A zone or language Intl does not know falls back to the browser's own.
-       */
+      /** The board's clock in its zone: a time on the board's today (server `now`), else with its date; an unknown zone or language falls back to the browser's. */
       function clockOf(board, language) {
         const make = (options) => {
           try { return new Intl.DateTimeFormat(language, { ...options, timeZone: board.timeZone }) } catch { return new Intl.DateTimeFormat(undefined, options) }
@@ -193,12 +182,7 @@ window.__ModuleLoader__.load({
         return { byId, children: (id) => children.get(id) ?? [], path }
       }
 
-      /**
-       * The manager's board: its screens, the view's disclosures and the owner's one pending action (Drop's
-       * confirmation or Reopen's line, one card at a time). `inputActions` is DSH's session composer face (the
-       * slot's standard prop): a card's quote goes in through it exactly as DSH's own Quote does, so DSH keeps the
-       * draft, its undo and persistence, and sends the quote as a Markdown blockquote.
-       */
+      /** The manager's board: its screens, disclosures and the owner's one pending action; a card's quote goes into `inputActions` (DSH's composer face) as DSH's own Quote does. */
       function ManagerBoard({ t, board, lost, closed, language, inputActions }) {
         const [flips, setFlips] = React.useState(() => new Set())
         const [pending, setPending] = React.useState(undefined)
@@ -246,10 +230,7 @@ window.__ModuleLoader__.load({
         }
         const flowTask = board.tasks.find((task) => task.id === flowTaskId)
         if (screen === BOARD.screen.flow && flowTask?.procedure) return framed(h(TaskFlow, { key: screen, t, task: flowTask, frame: child(BOARD.screen.board, trailTo(flowTask.project_id)) }))
-        /**
-         * One owner write; its outcome line names the task (or `title`, a step's name). `fields` are the write's
-         * own (Reopen's instruction, a decision's review ID). Answers whether it was done.
-         */
+        /** One owner write, its line naming the task (or `title`, a step's name), with the write's own `fields`. Answers whether it was done. */
         const act = async (kind, task, fields = {}, title = task.title) => {
           const pane = places.scrollport.ref
           pane.current?.rememberWriteFocus(task)
@@ -273,8 +254,8 @@ window.__ModuleLoader__.load({
           flipped: (key) => flips.has(key),
           flip: (key) => setFlips((current) => { const next = new Set(current); if (!next.delete(key)) next.add(key); return next }),
         }
-        const settings = cornerButton(t('boardSettings'), IconSettingsOutlineRegular, () => go(BOARD.screen.settings), BOARD.action.settings)
-        const procedures = cornerButton(t('procedures'), FlowIcon, view.openProcedures, BOARD.action.procedures)
+        const settings = iconButton(t('boardSettings'), IconSettingsOutlineRegular, () => go(BOARD.screen.settings), { [HOOK.action]: BOARD.action.settings })
+        const procedures = iconButton(t('procedures'), FlowIcon, view.openProcedures, { [HOOK.action]: BOARD.action.procedures })
         const frame = { key: screen, t, focus: places.moved, headingRef: places.scrollport.heading, lines }
         // Home is the cockpit (docs/design/taskboard-home): its band, the procedures beside settings, no breadcrumb.
         if (here === BOARD.home) {

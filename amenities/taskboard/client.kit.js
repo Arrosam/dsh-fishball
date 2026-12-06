@@ -185,12 +185,9 @@ window.__ModuleLoader__.load({
       // What the feed holds with no subscriber: nothing of an earlier subscription's board survives it.
       const FEED_START = Object.freeze({ board: undefined, lost: false, closed: false, unavailable: false })
       /**
-       * The one board as the page holds it, `{board, lost, closed, unavailable}`, shared by every mounted tab and
-       * header entry and held only while one is mounted. Opening reads it once (GET with the owner's zone: that
-       * read stores the zone and draws the board before a first frame), then follows it as a topic of core's
-       * page stream (`BOARD.pageStream`): a browser holds at most 6 HTTP/1.1 connections per host and DSH's own
-       * calls queue behind open streams, so an amenity adds a topic, never a connection (the user, 2026-11-21).
-       * Without that service the row's own SSE route is opened; EventSource retries and a valid frame clears `lost`.
+       * The one board as the page holds it, `{board, lost, closed, unavailable}`, held while a tab or entry is mounted:
+       * read once (with the owner's zone, which the read stores), then followed as a topic of core's page stream, since a
+       * browser holds 6 connections per host and DSH's calls queue behind streams (the user, 2026-11-21); else own SSE.
        */
       function createFeed(ctx) {
         let state = FEED_START
@@ -200,7 +197,7 @@ window.__ModuleLoader__.load({
         // `false` refuses the frame on the page connection, so its health does not clear the tab's notice.
         const take = (board) => {
           if (!isBoard(board)) return false
-          set({ board, lost: false, closed: false, unavailable: false })
+          set({ ...FEED_START, board })
           return true
         }
         function ownSource(takeFrame) {

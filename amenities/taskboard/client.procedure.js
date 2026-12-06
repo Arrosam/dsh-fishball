@@ -31,11 +31,7 @@ window.__ModuleLoader__.load({
       const outlineOf = (stages) => stages.map((stage) => stage.steps.map((step) => step.name).join(BOARD.procedure.outline.parallel)).join(BOARD.procedure.outline.next)
       const plusLabel = (label) => [h(IconPlusOutlineRegular, { key: 'icon', size: BOARD.smallIcon }), label]
 
-      /**
-       * The flowchart the editor and a task's procedure share (the approved mock): stages top to bottom, parallel
-       * steps side by side, then the fixed end node Awaiting review. `stepOf(step, stage, index)` draws a step;
-       * `edit` adds each stage's tools and the insert control between stages.
-       */
+      /** The flowchart (approved mock): stages top to bottom, parallel steps side by side, the end node; `stepOf` draws a step, `edit` adds the editor's tools. */
       function Flow({ t, stages, current, stepOf, edit }) {
         const arrow = (key) => h('li', { key, className: S.connector, 'aria-hidden': true }, h(Glyph, { glyph: BOARD.downGlyph, size: BOARD.smallIcon }))
         const between = (index) => (edit ? edit.connector(index) : index > 0 ? arrow('arrow-' + index) : null)
@@ -66,11 +62,7 @@ window.__ModuleLoader__.load({
           h(Flow, { t, stages: procedure.stages, current: procedure.complete ? undefined : procedure.stage, stepOf }))
       }
 
-      /**
-       * The procedures a location offers: at Home the global library; in a Project its own, then each ancestor's
-       * and the global ones (the owner, Q2: inherited), each group labelled by its scope. A row opens the editor
-       * in its procedure's own scope; New adds one to the location's scope.
-       */
+      /** A location's procedures: its own, then each ancestor's and the global ones (the owner, Q2: inherited), by scope; New adds to the location's scope. */
       function ProcedureLibrary({ t, board, forest, scope, title, open, frame }) {
         const pathOf = (id) => forest.path(id).map((project) => project.name).join(BOARD.routeSeparator)
         const groups = [...(scope === BOARD.home ? [] : forest.path(scope).reverse().map((project) => ({ id: project.id, label: pathOf(project.id) }))), { id: null, label: t('global') }]
@@ -147,11 +139,7 @@ window.__ModuleLoader__.load({
             button(t('save'), save, { variant: BOARD.variant.primary, disabled: busy, [HOOK.action]: BOARD.action.saveProcedure })))
       }
 
-      /**
-       * The editor's screen: the editor and, once Delete procedure is pressed, its confirmation. `write` is the
-       * board's; `done(result)` takes a finished save or deletion back to the library. The field the host
-       * refused is marked until the next edit.
-       */
+      /** The editor's screen and its Delete confirmation; `done(result)` returns a finished write to the library. A refused field stays marked until the next edit. */
       function ProcedureEditorScreen({ t, board, draft, setDraft, write, frame, titleId, done }) {
         const [invalidField, setInvalidField] = React.useState(undefined)
         const [removing, setRemoving] = React.useState(false)
