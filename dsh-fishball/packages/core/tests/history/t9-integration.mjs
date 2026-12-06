@@ -20,8 +20,8 @@ import { REQ, T9, barrier, crashAt, cutRun, gate, holdLease, idOf, t9Scope } fro
 
 const CASE = Object.freeze({ timeout: 240000 })
 const VALUE = Object.freeze({ fnResult: 'fbtest-ht-t9-quiesce-value', fnError: 'fbtest-ht-t9-quiesce-error', unrelated: 'session-fbtest-ht-t9-unrelated', next: 'fbtest-ht-t9-next' })
-/** A late owner message in the old log (§2.8 layer 3) and the text of a successor write (§2.6). */
-const TEXT = Object.freeze({ late: 'fbtest ht-t9 a stale tab message', write: 'fbtest ht-t9 successor write', reply: 'fbtest ht-t9 next reply' })
+/** The text of a successor write (§2.6) and of the next reply. */
+const TEXT = Object.freeze({ write: 'fbtest ht-t9 successor write', reply: 'fbtest ht-t9 next reply' })
 const ALL = REQ.terminal
 
 const scope = t9Scope
@@ -264,42 +264,25 @@ function registerLayer2(t) {
   }
 }
 
-// ================================================================= §2.8 layer 3 / §2.10 I6: a late write to the old session after done
+// ================================================================= §2.8 layer 3 / §2.10 I6: not a late write
+// An accepted owner message in the old log after done is HT-V3-LATE-DT-01 / HT-V3-NB-LATE-DT-01 (t11-keep.mjs).
 function registerLayer3(t) {
-  /** [row, write(p, source), accepted]: after a restart (no lease), something resumes the old id of a done generation. */
-  const ROWS = [
-    ['an owner message stored in the old log', async (p, source) => {
-      const handle = await p.resumeElsewhere(source)
-      await p.turn(handle.agent, TEXT.late).catch(() => {})
-      await handle.dispose()
-    }, true],
-    ['a resume that leaves only session/end-seed', async (p, source) => { await (await p.resumeElsewhere(source)).dispose() }, false],
-  ]
-  for (const [row, write, accepted] of ROWS) {
-    t('HT-T9-L3-DT-01', row, row + ' after frozenHead of a done generation → ' + (accepted ? 'the successor accepted no write: flipped back (rolled-back, history-late-write), the late message in the pointed-to source, both logs kept' : 'not a write: stays done on the successor, the old log kept'), async (tc) => {
-      const s = scope(tc)
-      const { source } = await cut(s, 'journal:done', 'after')
-      const p = await s.open({ coordinator: 'rotation' })
-      await p.manager.activate()
-      await write(p, source)
-      const frozenHead = (await s.home.latest()).frozenHead
-      const after = (await p.events(source)).filter((e) => e.seq > frozenHead).map((e) => e.type)
-      assert.equal(after.some((type) => type !== REQ.notAWrite), accepted, 'harness: events after frozenHead ' + after.join(','))
-      await p.coordinator.resume()
-      await p.quiet()
-      const j = await s.home.until(ALL)
-      assert.ok(await p.exists(source), 'the old log was deleted')
-      assert.ok(await p.exists(j.successor.sessionId), 'the successor was deleted')
-      if (!accepted) {
-        assert.equal(j.state, REQ.done)
-        return assert.equal((await s.home.pointer()).sessionId, j.successor.sessionId)
-      }
-      assert.equal(j.state, REQ.rolledBack)
-      assert.equal(j.failure?.code, REQ.code.lateWrite)
-      assert.deepEqual(await s.home.pointer(), { sessionId: source }, 'the pointer is not back on the source')
-      assert.ok((await p.events(source)).some((e) => JSON.stringify(e.data ?? {}).includes(TEXT.late)), 'the late message is not in the old log')
-    })
-  }
+  t('HT-T9-L3-DT-01', 'a resume that leaves only session/end-seed', 'a resume of the old id of a done generation that leaves only session/end-seed after frozenHead is not a write: stays done on the successor, the old log kept', async (tc) => {
+    const s = scope(tc)
+    const { source } = await cut(s, 'journal:done', 'after')
+    const p = await s.open({ coordinator: 'rotation' })
+    await p.manager.activate()
+    await (await p.resumeElsewhere(source)).dispose()
+    const frozenHead = (await s.home.latest()).frozenHead
+    const after = (await p.events(source)).filter((e) => e.seq > frozenHead).map((e) => e.type)
+    assert.deepEqual(after.filter((type) => type !== REQ.notAWrite), [], 'harness: events after frozenHead ' + after.join(','))
+    await p.coordinator.resume()
+    await p.quiet()
+    const j = await s.home.until(ALL)
+    assert.equal(j.state, REQ.done)
+    assert.equal((await s.home.pointer()).sessionId, j.successor.sessionId)
+    assert.ok(await p.exists(source), 'the old log was deleted')
+  })
 }
 
 // ================================================================= §2.10 I5: the pointer moved back after publication
@@ -344,23 +327,8 @@ function registerIntegration(t) {
     assert.equal(await s.home.backupExists(j.generation), false, 'a backup was written')
   })
 
-  t('HT-INT-03', 'a blocker defers, then the next boundary rotates', 'a participant blocker (an open card) defers at the fence: no publication, nothing lost; cleared, the next boundary finishes the generation', async (tc) => {
-    const s = scope(tc)
-    const p = await s.open({ coordinator: 'rotation' })
-    const agent = await p.ready()
-    p.participants[0].codes = ['rebind-question-open']
-    await p.boundary(agent)
-    await p.quiet()
-    const j = await s.home.latest()
-    assert.equal(j.state, 'archive-verified', 'the fence did not defer')
-    assert.equal((await s.home.pointer()).sessionId, idOf(agent))
-    p.participants[0].codes = []
-    await p.boundary(p.port.live() ?? await p.manager.activate())
-    const done = await s.home.until(ALL)
-    assert.equal(done.state, REQ.done)
-    assert.equal(done.generation, j.generation, 'the deferred generation was not continued')
-  })
-
+  // A blocker's deferral and the next boundary (HT-INT-03): HT-ROT-DT-03 'archive-verified: a participant blocks'; enabled
+  // false (HT-INT-04): HT-ROT-DT-01; a duplicate or failed compaction/end (HT-INT-07): HT-ROT-ST-11, HT-ROT-ST-01.
   t('HT-INT-04', 'createHistory without the preset row', 'createHistory over the real port: no row → no new rotation (rowAbsent logged), but an interrupted generation still recovers and finishes', async (tc) => {
     const s = scope(tc)
     const { journal } = await cut(s, 'rebind', 'before')
@@ -375,37 +343,6 @@ function registerIntegration(t) {
     await p.quiet()
     assert.deepEqual(await s.home.generations(), generations, 'a rotation started without the row')
   })
-
-  t('HT-INT-04', 'enabled false', 'enabled(live) false: a boundary starts no generation, silently', async (tc) => {
-    const s = scope(tc)
-    const p = await s.open({ coordinator: 'rotation', enabled: () => false })
-    await p.boundary(await p.ready())
-    await p.quiet()
-    assert.deepEqual(await s.home.generations(), [])
-  })
-
-  /** [row, event(compactionEnd)] observed on the manager after a done generation, then a settled assistant message. */
-  const OBSERVED = [
-    ['the same compaction/end again (duplicate)', (end) => end],
-    ['a failed compaction/end', (end) => ({ ...end, data: { ...end.data, compactionId: randomUUID(), error: { message: 'fbtest ht-t9 failed' } } })],
-  ]
-  for (const [row, eventOf] of OBSERVED) {
-    t('HT-INT-07', row, row + ' followed by a settled attempt creates no job', async (tc) => {
-      const s = scope(tc)
-      const p = await s.open({ coordinator: 'rotation' })
-      const agent = await p.ready()
-      await p.boundary(agent)
-      await s.home.until(ALL)
-      const live = p.port.live()
-      const { trigger } = await s.home.latest()
-      const generations = await s.home.generations()
-      // The covered boundary's own end, as the manager's hook would see it again.
-      p.coordinator.observe(live, eventOf({ type: T9.event.compactionEnd, seq: trigger.endSeq, time: Date.now(), data: { compactionId: trigger.compactionId } }))
-      await p.turn(live, TEXT.reply)
-      await p.quiet()
-      assert.deepEqual(await s.home.generations(), generations)
-    })
-  }
 
   t('HT-INT-05', 'a second process holds the old lease', 'another process leasing the old session makes the fence defer (lease): nothing published, the source unchanged; once it lets go, the generation finishes', async (tc) => {
     const s = scope(tc)

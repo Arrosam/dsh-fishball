@@ -133,25 +133,12 @@ export function registerContractCases() {
     assert.equal(typeof h, 'object')
     frozenData.assertDeepFrozen(h, 'HISTORY')
   })
-  t('HT-CON-EP-02', 'states', 'HISTORY.state holds exactly the 10 rotation states, each once (none of reopened, rebound, retired, complete, cleaned, backed-up)', async () => {
-    const values = Object.values((await history()).state)
-    assert.equal(values.length, ALL_STATES.length)
-    assert.deepEqual([...values].sort(), [...ALL_STATES].sort())
-    for (const state of REQ.withdrawnStates) assert.equal(values.includes(state), false, state)
-  })
   t('HT-CON-EP-03', 'onFailure', 'HISTORY.onFailure holds exactly roll-back, roll-back-unless-written and defer', async () => {
     assert.deepEqual(Object.values((await history()).onFailure).sort(), Object.values(REQ.onFailure).sort())
   })
 
   // ============================================================== transitions: the state machine (ST, DT)
-  t('HT-CON-ST-01', 'keys', 'HISTORY.transitions has one entry per success-path non-terminal state (7: pending … published) and none other', async () => {
-    assert.deepEqual(Object.keys((await history()).transitions).sort(), [...STEPPING].sort())
-  })
-  for (const state of REQ.terminal) {
-    t('HT-CON-ST-01', state, 'terminal state ' + state + ' has no transition entry', async () => {
-      assert.equal(Object.hasOwn((await history()).transitions, state), false)
-    })
-  }
+  // The state set, the transition keys and the walk from pending are HT-V3-NB-API-EP-01 / -ST-02 (t11-keep.mjs).
   for (const state of STEPPING) {
     const next = REQ.success[REQ.success.indexOf(state) + 1]
     t('HT-CON-ST-02', state, state + ' → next ' + next + ' with a non-empty action name', async () => {
@@ -165,12 +152,6 @@ export function registerContractCases() {
       assert.equal((await history()).transitions[state]?.onFailure, failureOf(state))
     })
   }
-  t('HT-CON-ST-03', 'walk', 'following next from pending visits pending … done in order, each state once, and stops at done', async () => {
-    const { transitions } = await history()
-    const visited = ['pending']
-    while (transitions[visited.at(-1)] && visited.length <= ALL_STATES.length) visited.push(transitions[visited.at(-1)].next)
-    assert.deepEqual(visited, [...REQ.success])
-  })
   t('HT-CON-ST-04', 'domain', 'every entry\'s next is a HISTORY.state value and its onFailure a HISTORY.onFailure value', async () => {
     const h = await history()
     const states = Object.values(h.state)

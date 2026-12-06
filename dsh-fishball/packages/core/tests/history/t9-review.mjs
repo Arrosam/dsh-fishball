@@ -32,22 +32,6 @@ async function damageText(file) {
   await fsp.writeFile(file, text.slice(0, i) + (text[i] === DAMAGE.from ? DAMAGE.to : DAMAGE.from) + text.slice(i + 1))
 }
 const locationOf = async (p, id) => (await p.ctx.sessionPersistence.stat(id)).location.path
-/**
- * A second writer (a stale tab's POST: DSH resumes the session and stores the owner's message); answers whether
- * the message was accepted. A refused resume (the session is leased) accepts nothing.
- */
-async function staleWrite(p, id, text) {
-  const handle = await p.resumeElsewhere(id).catch(() => undefined)
-  if (!handle) return false
-  await p.turn(handle.agent, text).catch(() => {})
-  await handle.dispose()
-  return true
-}
-/** Whether text is stored in any session the persistence lists (a cold read of each). */
-async function storedSomewhere(p, text) {
-  for (const id of await p.listed()) if (JSON.stringify(await p.events(id).catch(() => [])).includes(text)) return true
-  return false
-}
 /** HT-REV-06: how long process B may take to start before it counts as waiting for A (harness bound). */
 const SECOND = Object.freeze({ startMs: 15000, archivePoint: 'stage:' + REQ.successorPrefix + 'history-' })
 /** HT-REV-10's split turn: the delivered nested send and the private sibling result of the compacted program call. */
@@ -119,7 +103,6 @@ const SETTLES = Object.freeze([
   ['assistant/message', true], ['assistant/attempt', true],
   ['tool/result', false], ['user/message', false], ['turn/end', false], ['step/start', false],
 ])
-const WRITE = Object.freeze({ forward: 'fbtest ht-rev-04 stale write during reopen' })
 const ALL = REQ.terminal
 /** A pointer written on disk as the owner (or another core) would, outside history's compare-and-swap. */
 const ownPointer = async (s, pointer) => fsp.writeFile(s.home.pointerFile, JSON.stringify(pointer) + '\n')
@@ -132,12 +115,6 @@ async function settle(s, p) {
   await p.ready().catch(() => {})
   await p.quiet()
   return s.home.latest()
-}
-/** A seeded rotation process; setup(p) runs before ready() (the job runs inside it). */
-async function seededReady(s, setup, options = {}) {
-  const p = await s.open({ coordinator: 'rotation', seed: true, ...options })
-  await setup?.(p)
-  return { p, ready: p.ready() }
 }
 /** A restart as the app does it (recover in start, activation, resume); answers the new process. */
 async function restart(s) {
@@ -175,51 +152,24 @@ export async function leakRun(s, options) {
 export function registerT9ReviewCases() {
   const t = (id, row, title, fn) => caseTest(id, row, title, CASE, fn)
 
-  // ============================================================== P1-1: a successful rename is a publication
-  /** [row, options(s) for the first process]: the rename itself succeeds; what follows it fails. */
-  const AFTER_RENAME = [
-    ['the published journal write fails', () => ({
-      filesWrap: (files) => {
-        const write = once(async (j) => { if (j.state === 'published') throw hostError(); return files.writeJournal(j) }, (j) => files.writeJournal(j))
-        return Object.freeze({ ...files, writeJournal: (j) => (j.state === 'published' ? write(j) : files.writeJournal(j)) })
-      },
-    })],
-    ['the pointer read-back fails', () => ({
-      portWrap: (port) => Object.freeze({ ...port, publish: once(async (next, ...rest) => { await port.publish(next, ...rest); throw await historyError(REQ.code.publishFailed) }, (next, ...rest) => port.publish(next, ...rest)) }),
-    })],
-  ]
-  for (const [row, optionsOf] of AFTER_RENAME) {
-    t('HT-REV-01', row, 'the pointer switch succeeded but ' + row + ': no rolled-back journal over a published pointer, source and successor kept; after a restart the successor is the manager', async (tc) => {
-      const s = scope(tc)
-      const p = await s.open({ coordinator: 'rotation', seed: true, ...optionsOf(s) })
-      const j = await settle(s, p)
-      const successor = j.successor?.sessionId
-      assert.ok(successor, 'harness: no successor was staged')
-      assert.equal((await s.home.pointer()).sessionId, successor, 'harness: the rename did not happen')
-      assert.ok(await p.exists(successor), 'the pointed-to successor was deleted')
-      assert.notEqual(j.state, REQ.rolledBack, 'the journal says rolled-back while the pointer names the successor')
-      assert.ok(await p.exists(s.home.seeded.header.id), 'the source was deleted')
-      await p.close()
-      const next = await restart(s)
-      assert.equal((await s.home.pointer()).sessionId, successor, 'the restart moved the pointer')
-      assert.equal(idOf(next.port.live()), successor, 'the rightful manager is not live after the restart')
-    })
-  }
-  t('HT-REV-01', 'the disk pointer was replaced, the cached one was not', 'chat.json names another session while the port still caches the source: the rotation does not overwrite it and deletes nothing', async (tc) => {
+  // ============================================================== P1-1: a successful switch is a publication
+  // The 'published' journal write failing after the switch is HT-V3-DUR-ST-02; a competing chat.json at the switch is
+  // HT-V3-PUB-DT-01 (t11-keep.mjs).
+  t('HT-REV-01', 'the pointer read-back fails', 'the pointer switch succeeded but publish then reports an error: no rolled-back journal over a published pointer, source and successor kept; after a restart the successor is the manager', async (tc) => {
     const s = scope(tc)
-    const other = { sessionId: REQ.successorPrefix + 'ht-rev-01-other' }
-    let replaced = false
-    const p = await s.open({
-      coordinator: 'rotation', seed: true,
-      // just before the publication: the owner (or another core) moved the pointer on disk
-      faults: async ({ point, phase }) => { if (!replaced && point === 'pointer' && phase === 'before') { replaced = true; await p.createSession(other.sessionId); await ownPointer(s, other) } },
-    })
+    const portWrap = (port) => Object.freeze({ ...port, publish: once(async (next, ...rest) => { await port.publish(next, ...rest); throw await historyError(REQ.code.publishFailed) }, (next, ...rest) => port.publish(next, ...rest)) })
+    const p = await s.open({ coordinator: 'rotation', seed: true, portWrap })
     const j = await settle(s, p)
-    assert.ok(replaced, 'harness: the publication was not reached')
-    assert.deepEqual(await s.home.pointer(), other, 'the disk pointer was overwritten')
+    const successor = j.successor?.sessionId
+    assert.ok(successor, 'harness: no successor was staged')
+    assert.equal((await s.home.pointer()).sessionId, successor, 'harness: the switch did not happen')
+    assert.ok(await p.exists(successor), 'the pointed-to successor was deleted')
+    assert.notEqual(j.state, REQ.rolledBack, 'the journal says rolled-back while the pointer names the successor')
     assert.ok(await p.exists(s.home.seeded.header.id), 'the source was deleted')
-    assert.ok(await p.exists(j.successor.sessionId), 'the successor was deleted')
-    assert.ok(await p.exists(other.sessionId), 'the pointed-to session was deleted')
+    await p.close()
+    const next = await restart(s)
+    assert.equal((await s.home.pointer()).sessionId, successor, 'the restart moved the pointer')
+    assert.equal(idOf(next.port.live()), successor, 'the rightful manager is not live after the restart')
   })
 
   // ============================================================== P1-2: app-ready keeps a fail-closed recovery closed
@@ -245,28 +195,6 @@ export function registerT9ReviewCases() {
       assert.equal(await fsp.readFile(journalFile, 'utf8'), before.journal, 'the journal advanced')
       assert.ok(await p.exists(source), 'the source was deleted')
       assert.ok(await p.exists(journal.successor.sessionId), 'the successor was deleted')
-    })
-  }
-
-  // ============================================================== P1-4: a second writer's accepted message survives
-  /** [row, barrier (point, phase), the session written, setup(p)]: a second writer at that moment. */
-  const WRITERS = [
-    ['the old log during reopen (forward)', (point) => point === 'rebind', 'before', (j) => j.sourceSessionId, WRITE.forward, () => {}],
-  ]
-  for (const [row, match, phase, target, text, setup] of WRITERS) {
-    t('HT-REV-04', row, 'a second writer appends a unique owner message to ' + row + ': if it was accepted, its durable copy survives the job', async (tc) => {
-      const s = scope(tc)
-      let p
-      let accepted
-      const hold = barrier(match, phase, { onReach: async () => { accepted = await staleWrite(p, target(await s.home.latest()), text) } })
-      p = await s.open({ coordinator: 'rotation', seed: true, faults: hold.faults })
-      await setup(p)
-      const ready = p.ready()
-      await hold.reached
-      hold.open()
-      await ready.catch(() => {})
-      await p.quiet()
-      if (accepted) assert.ok(await storedSomewhere(p, text), 'the accepted message was deleted (state ' + (await s.home.latest()).state + ')')
     })
   }
 

@@ -6,15 +6,17 @@
  *
  * Techniques: DT (each refusal in order: lock, blockers, lease, head → HistoryError history-deferred with the
  * documented reason, fn not run, nothing held), BVA (minHead at H - 1, H, H + 1, 0), ST (held while fn runs,
- * released after it resolves and after it rejects; the outcome propagates).
+ * released after it resolves and after it rejects; the outcome propagates). HT-V2-DIR (§2.10 I7): the lock's folder is
+ * made durable through the fence's durable port before the lock file is created in it.
  */
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { REQ, Rig, hostError, modules, plain, rejectsHistory } from './b6-fixtures.mjs'
+import { SPY, spyFs } from './b4-durable.mjs'
 
-const FEN = Object.freeze({ blocker: 'rebind-card-open', other: 'rebind-notice-held', timeout: 'atomic-write: timed out waiting for the writer lock (HT-B6 stand-in)', result: 'fn-result' })
+const FEN = Object.freeze({ mkdir: 'mkdir', blocker: 'rebind-card-open', other: 'rebind-notice-held', timeout: 'atomic-write: timed out waiting for the writer lock (HT-B6 stand-in)', result: 'fn-result' })
 
 /** A recording stand-in for withFileLock(file, op): refuse = cannot be taken. */
 function recordingLock({ refuse = false } = {}) {
@@ -141,4 +143,33 @@ export function registerFenceCases() {
     assert.equal(await f.rig.exists(lockPath), true)
     assert.equal(f.calls('lease'), 0)
   }))
+
+  // ============================================================== HT-V2-DIR: I7 the process-lock folder is durable
+  t('HT-V2-DIR', 'the process-lock folder', 'the fence on a home without fishball/history creates that folder through the durable port and fsyncs its parent before the lock file is created in it (I7)', async () => {
+    const M = await modules()
+    const rig = await Rig.create()
+    try {
+      const spy = spyFs()
+      const durable = M.durable.createDurableFiles(spy.port, { root: rig.directory })
+      const files = M.journal.createJournalStore({ directory: rig.directory, pointerFile: rig.pointerFile, files: durable })
+      const registry = M.rebind.createRebindRegistry()
+      for (const p of rig.participants) registry.register(p)
+      const lockFile = path.join(rig.directory, REQ.lock.folder, REQ.lock.file)
+      const folder = path.dirname(lockFile)
+      let taken
+      // A stand-in for withFileLock(file, op): it creates <file>.lock, the first file in the folder.
+      const lock = async (file, op) => {
+        taken = spy.log.length
+        await fsp.writeFile(file + REQ.lock.suffix, String(process.pid))
+        try { return await op() } finally { await fsp.rm(file + REQ.lock.suffix, { force: true }) }
+      }
+      assert.equal(await rig.exists(folder), false, 'harness: the history folder exists')
+      await M.fence.createFence({ lockFile, store: rig.store, registry, lock, durable, files }).hold(rig.source, 0, async () => {})
+      assert.ok(taken !== undefined, 'harness: the lock was not taken')
+      const made = spy.log.findIndex((e, i) => i < taken && e.op === FEN.mkdir && (e.file === folder || e.file.startsWith(folder + path.sep)))
+      const opened = spy.log.findIndex((e, i) => i > made && i < taken && e.op === SPY.open && e.file === rig.directory)
+      const synced = opened < 0 ? -1 : spy.log.findIndex((e, i) => i > opened && i < taken && e.op === SPY.sync && e.file === rig.directory)
+      assert.ok(made >= 0 && opened > made && synced > opened, 'the folder ' + folder + ' is not created and its parent fsynced before the lock file')
+    } finally { rig.dispose() }
+  })
 }
