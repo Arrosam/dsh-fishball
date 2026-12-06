@@ -76,6 +76,7 @@ const MANAGER_SESSION = Object.freeze({
     recordTooLarge: 'the manager session record is too large; it is ignored',
     recordNotJson: 'the manager session record is not JSON; it is ignored',
     recordNoSession: 'the manager session record names no session; it is ignored',
+    recordRefused: 'the manager session record is damaged (%s); the manager is not activated',
     resumeFailed: 'Fishball session %s could not be resumed (%s)',
     recreated: 'Fishball session %s has no log; it is created again under the same id',
     storedElsewhere: 'Fishball session %s is stored under another folder (moved home); it stays outside the current folder\'s workspace',
@@ -223,6 +224,8 @@ export function createManagerSession(ctx, options) {
   const cwd = path.join(directory, MANAGER_SESSION.record.cwd)
   // The record is history trim's pointer (history/journal.js): one fsynced writer and one validated reader.
   const historyFiles = createJournalStore({ directory, pointerFile: recordPath })
+  // The HistoryError of a damaged record (readRecord); while set, no Session is created.
+  let recordRefusal
   const listeners = new Set()
   // Distinct unroutable settings already logged, so a setting is reported once, not per activation.
   const reported = new Set()
@@ -357,15 +360,21 @@ export function createManagerSession(ctx, options) {
     sessionId = id
   }
 
-  /** An absent record leaves the manager unnamed; one that cannot be ours is ignored with a warning. */
+  /**
+   * An absent record leaves the manager unnamed; one that cannot be ours is ignored with a warning.
+   * A damaged history pointer (a usable id, invalid history fields) is kept as `recordRefusal`: it
+   * fails closed, so no activation creates a second manager over it (owner, 2026-12-06).
+   */
   async function readRecord() {
     let pointer
     try {
       pointer = await historyFiles.readPointer()
     } catch (error) {
-      const warning = error instanceof HistoryError ? RECORD_WARNING[error.reason] : undefined
-      if (warning === undefined) logger?.warn(MANAGER_SESSION.log.recordUnreadable, String(error?.code ?? error))
-      else logger?.warn(warning)
+      const history = error instanceof HistoryError
+      const warning = history ? RECORD_WARNING[error.reason] : undefined
+      if (warning !== undefined) logger?.warn(warning)
+      else if (history) { recordRefusal = error; logger?.warn(MANAGER_SESSION.log.recordRefused, error.code) }
+      else logger?.warn(MANAGER_SESSION.log.recordUnreadable, String(error?.code ?? error))
       return
     }
     if (pointer !== undefined) sessionId = pointer.sessionId
@@ -424,6 +433,7 @@ export function createManagerSession(ctx, options) {
   }
 
   async function createSession(agents, selection) {
+    if (recordRefusal !== undefined) throw recordRefusal
     const id = MANAGER_SESSION.sessionPrefix + randomUUID()
     await record(id)
     return createWithId(agents, id, selection)

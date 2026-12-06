@@ -37,6 +37,8 @@ const JOURNAL = Object.freeze({
   identity: Object.freeze(['version', 'generation', 'sourceSessionId', 'trigger']),
   /** HistoryError.reason of a write the state machine refuses. */
   refused: 'transition',
+  /** HistoryError.reason of a pointer with a usable id beside invalid history fields (fails closed). */
+  pointerFields: 'pointer-fields',
   generationName: /^(0|[1-9]\d*)$/,
   message: Object.freeze({ paths: 'history journal: directory and pointerFile must be absolute paths' }),
 })
@@ -58,10 +60,17 @@ export function legalTransition(from, to) {
 /** A pointer without `generation` is generation 0: what older cores wrote (never rotated). */
 export const generationOf = (pointer) => pointer.generation ?? HISTORY.firstGeneration
 
-/** Validate with a schema.js schema; a mismatch is a HistoryError with `code`. */
-function validated(schema, value, code) {
-  try { return schema(value) } catch (cause) { throw new HistoryError(code, DURABLE.read.shape, cause) }
+/** Validate with a schema.js schema; a mismatch is a HistoryError with `code` and `reason`. */
+function validated(schema, value, code, reason = DURABLE.read.shape) {
+  try { return schema(value) } catch (cause) { throw new HistoryError(code, reason, cause) }
 }
+
+/**
+ * A pointer naming a session beside invalid `generation`/`manifest` fields is history's, damaged:
+ * its own reason, so session.js fails closed instead of ignoring it and creating a second manager
+ * (owner, 2026-12-06). One without a usable id stays the legacy "names no session" shape.
+ */
+const pointerReason = (raw) => typeof raw?.[HISTORY.pointer.sessionId] === 'string' && raw[HISTORY.pointer.sessionId] !== '' ? JOURNAL.pointerFields : DURABLE.read.shape
 
 function admits(stored, next) {
   if (stored === undefined) return next.state === STATE.pending
@@ -83,9 +92,9 @@ export function createJournalStore({ directory, pointerFile, files = createDurab
   }
 
   /** One read rule for every history file: absent is undefined, anything else must match its schema. */
-  async function read(file, schema, options) {
+  async function read(file, schema, options, reasonOf) {
     const raw = await files.readJson(file, options)
-    return raw === undefined ? undefined : validated(schema, raw, CODE.corrupt)
+    return raw === undefined ? undefined : validated(schema, raw, CODE.corrupt, reasonOf?.(raw))
   }
 
   async function write(file, schema, value, code = CODE.corrupt) {
@@ -133,7 +142,7 @@ export function createJournalStore({ directory, pointerFile, files = createDurab
   return Object.freeze({
     paths,
     manifestRef: (generation) => path.posix.join(HISTORY.files.directory, String(generation), HISTORY.files.manifest),
-    readPointer: () => read(pointerFile, PointerSchema, { maxChars: JOURNAL.pointerChars }),
+    readPointer: () => read(pointerFile, PointerSchema, { maxChars: JOURNAL.pointerChars }, pointerReason),
     writePointer,
     readJournal,
     writeJournal,
