@@ -52,23 +52,22 @@ export function createRotation(deps) {
       return { journal, halt: true }
     }
     logger?.warn(LOG.failed, journal.generation, journal.state, failure.code)
-    // §2.8 layer 3: a late write to the old log never goes away by retrying; both logs are kept.
-    if (policy === ON_FAILURE.forward && failure.code === CODE.lateWrite) return { journal: await paused(journal, failure) }
-    if (policy === ON_FAILURE.forward) return { journal, halt: true }
+    if (policy === ON_FAILURE.forward) {
+      // §2.8 layer 3: a late write to the old log never goes away by retrying; both logs are kept.
+      return failure.code === CODE.lateWrite ? { journal: reportPaused(await writer.journal(journal, STATE.paused, { failure })) } : { journal, halt: true }
+    }
     if (failure.code === CODE.searchDisabled && !searchOff) {
       searchOff = true
       logger?.warn(LOG.searchDisabled, failure.code)
     }
     if (policy === ON_FAILURE.rollBack) return { journal: await steps.undo(journal, failure) }
-    const next = await steps.undoPublished(journal, failure)
-    if (next.state === STATE.paused) logger?.warn(LOG.paused, journal.generation, failure.code)
-    return { journal: next }
+    return { journal: reportPaused(await steps.undoPublished(journal, failure)) }
   }
 
-  async function paused(journal, failure) {
-    const next = await writer.journal(journal, STATE.paused, { failure })
-    logger?.warn(LOG.paused, journal.generation, failure.code)
-    return next
+  /** The one LOG.paused line of a generation that ended paused. */
+  function reportPaused(journal) {
+    if (journal.state === STATE.paused) logger?.warn(LOG.paused, journal.generation, journal.failure?.code)
+    return journal
   }
 
   /** Run the table from `journal` while `more(state)` holds; stops at a terminal state or a halt. */

@@ -810,11 +810,14 @@ export function createManagerSession(ctx, options) {
     if (started) return
     try {
       await recover?.()
-      await readRecord()
-      await readReplaced()
     } catch (error) {
       recordRefusal = error
       logger?.warn(MANAGER_SESSION.log.recoveryRefused, String(error?.code ?? error?.name ?? error))
+    }
+    // readRecord and readReplaced report their own problems and never throw.
+    if (recordRefusal === undefined) {
+      await readRecord()
+      await readReplaced()
     }
     if (closed || started) return
     // DSH releases queued work after this hook, so mount every Fishball contribution here, not

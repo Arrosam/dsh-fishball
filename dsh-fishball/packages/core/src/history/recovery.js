@@ -62,9 +62,9 @@ const failClosed = (journal, pointer, logger) => {
  * Deliberately not finished automatically (§2.6, §2.8): the successor may have accepted a write since the
  * crash. One start-up warning says what happened, that both logs are kept, and how to reconcile by hand.
  */
-const rollbackInterrupted = (journal, files, logger) => {
+const rollbackInterrupted = (journal, pointer, files, logger) => {
   const { generation, state, sourceSessionId, successor } = journal
-  logger?.warn(HISTORY.log.rollbackInterrupted, generation, state, sourceSessionId, successor?.sessionId ?? null, files.paths(generation).journal)
+  logger?.warn(HISTORY.log.rollbackInterrupted, generation, state, pointer?.sessionId ?? null, sourceSessionId, successor?.sessionId ?? null, files.paths(generation).journal)
   throw new HistoryError(CODE.rollbackInterrupted)
 }
 
@@ -107,9 +107,12 @@ export async function recover(deps) {
   const pointer = await files.readPointer()
   const names = pointer?.sessionId === journal.sourceSessionId ? NAMES.source
     : pointer?.sessionId !== undefined && pointer.sessionId === journal.successor?.sessionId ? NAMES.successor : undefined
-  const rule = names === undefined ? undefined : RULES[names][journal.state]
+  // A failure recorded past published on an unfinished journal marks an undo after publication that the
+  // process did not finish (steps.js undoPublished): references may have moved back already (§2.8).
+  const undoing = journal.failure !== undefined && GROUP.forward.includes(journal.state) && journal.state !== STATE.published
+  const rule = undoing ? ACTION.interrupted : names === undefined ? undefined : RULES[names][journal.state]
   if (rule === undefined) failClosed(journal, pointer, logger)
-  if (rule === ACTION.interrupted) rollbackInterrupted(journal, files, logger)
+  if (rule === ACTION.interrupted) rollbackInterrupted(journal, pointer, files, logger)
   if (rule === ACTION.keep) return journal
   logger?.info?.(HISTORY.log.recovered, journal.generation, journal.state, rule)
   if (rule === ACTION.replan) return replanArchives({ ...deps, writer }, journal)

@@ -129,10 +129,11 @@ const LOG = Object.freeze({
   failed: 'history trim generation %d failed at %s (%s)',
   paused: 'history trim paused at generation %d; both logs are kept (%s)',
   pointerUnknown: 'the manager pointer names neither generation %d session (%s); the manager is not activated',
-  rollbackInterrupted: 'history trim generation %d was rolling back after its switch when the process stopped (journal state %s): the pointer names the previous session %s again, the successor %s is kept. The manager is not started so that neither log is lost. To resume on the previous session, move the generation folder holding %s out of the history folder (keep it for diagnostics); see ARCHITECTURE.md §2.8',
+  rollbackInterrupted: 'history trim generation %d was rolling back after its switch when the process stopped (journal state %s; the pointer names %s; previous session %s, successor %s). The manager is not started so that neither log is lost; both sessions are kept. Reconcile by hand as ARCHITECTURE.md §2.8 describes (journal %s)',
   rowAbsent: 'history trim starts nothing: the manager\'s preset has no %s row (an owner patch replaced its plugins)',
   recovered: 'history trim generation %d recovered from %s (%s)',
   jobFailed: 'history trim job failed (%s)',
+  leaseRelease: 'history trim could not release the old session\'s write lease (%s)',
 })
 
 /**
@@ -296,7 +297,9 @@ export const HISTORY = Object.freeze({
      * `latest`: the last one is the whole state (todo list, working directory). Events of these types from the
      * cut on travel with the tail.
      */
-    reseed: Object.freeze({ all: Object.freeze(['goal/change']), latest: Object.freeze(['todo/write', 'working-directory/change']) }),
+    // permission/preset too: without it DSH's permission plugin pins one on the successor's first resume,
+    // which would count as an accepted write and turn every roll back after publication into a pause.
+    reseed: Object.freeze({ all: Object.freeze(['goal/change']), latest: Object.freeze(['todo/write', 'working-directory/change', 'permission/preset']) }),
   }),
   /**
    * The sidebar's search filters (dsh-api-session-controller list.ts), the fallback for the discovery
