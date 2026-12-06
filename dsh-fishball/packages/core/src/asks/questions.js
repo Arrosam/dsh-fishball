@@ -430,7 +430,8 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
   }
   /**
    * History trim's participant (ARCHITECTURE.md §4): a card of the manager that is open or has a reply
-   * in flight blocks, so no card is orphaned or redirected. A settled card moves to the successor:
+   * in flight blocks, so no card is orphaned or redirected; so does an amenity's projected question that
+   * still waits for an answer (the owner, 2026-12-06: losing it is worse than delaying rotation). A settled card moves to the successor:
    * useApproval and ask_user_withdraw check that the card names the current manager, so an approval in
    * hand stays usable and a withdrawal still reports the card's questions.
    */
@@ -442,6 +443,8 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
         if (record.outbox?.length) codes.add(REBIND.blocker.cardOutbox)
         if (!record.settled) codes.add(REBIND.blocker.cardOpen)
       }
+      const live = projected()
+      if (live.some(({ cardId, sessionId }) => sessionId === managerId && pendingOf(recordOf(cardId, live)).length > 0)) codes.add(REBIND.blocker.questionWaiting)
       return [...codes]
     }),
     rebind: ({ from, to }) => strictly(async () => {
