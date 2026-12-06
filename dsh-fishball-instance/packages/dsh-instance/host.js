@@ -14,11 +14,11 @@
 import path from 'node:path'
 import Schema from '@deepseek-ai/schemastery'
 import { createNativeRuntime, RUNTIME_LIMITS } from './src/native-runtime/index.js'
-import { INSTANCE_PACKAGE, LIFETIME, HOSTED, LOCATOR, LOOPBACK, CHILD_STATE, LIFECYCLE_CODE, PLACEMENT, REFUSAL, RUNTIME } from './src/native-runtime/constants.js'
+import { INSTANCE_PACKAGE, LIFETIME, HOSTED, LOCATOR, LOOPBACK, CHILD_STATE, LIFECYCLE_CODE, PLACEMENT, REFUSAL, RUNTIME, EXPOSURE } from './src/native-runtime/constants.js'
 import { ensureFishballDirectory, existingLayout, pathsFor, privateDirectory } from './src/native-runtime/files.js'
 import { createCredentialClient } from './src/native-runtime/credential.js'
 import { createChildModelClient } from './src/native-runtime/child-model.js'
-import { createExposureReceiver, originPort } from './src/native-runtime/exposure.js'
+import { childPortOf, createExposureReceiver, originPort } from './src/native-runtime/exposure.js'
 import { openHostedRecord } from './src/host/hosted-record.js'
 import { childTargetUrl, createHostedToken, usableTokens } from './src/host/hosted.js'
 import { createChildLocator } from './src/host/locator.js'
@@ -91,8 +91,10 @@ export const name = PLUGIN.name
 export const inject = [...PLUGIN.dependencies]
 /**
  * The main DSH's whole form for the instance, and nothing else of its settings (§0.7, D23,
- * inst-OQ-04): `enabled`, the one field needed before the child exists. Volatile so DSH's Plugins
- * form can write it (§0.7); model sync is the "Model for Fishball" button I6 adds, an action
+ * inst-OQ-04): `enabled`, the one field needed before the child exists, and `childPort`, the
+ * Fishball port (the owner, 2026-12-06: a DSH-level setting the instance owns; Fishball only shows
+ * it). Both volatile so DSH's Plugins form can write them (§0.7); `childPort` applies at the next
+ * start, as the instance page's port row says; model sync is the "Model for Fishball" button I6 adds, an action
  * rather than a field, and there is no `providerSync` switch (D26). There is no launch field: the
  * child is started as the main DSH is (D28, src/native-runtime/constants.js HOST_LAUNCH), and an
  * old stored `nodeExecutable` or `executableSearchPath` is ignored. `remoteEmbedUrl` is an
@@ -103,6 +105,7 @@ export const Config = Schema.object({
   fishballLiveRepo: Schema.string().description('Opt in to live Fishball development from an absolute path to a trusted Fishball checkout.'),
   remoteEmbedUrl: Schema.string().description('Opt in to owner-only Fishball embedding through the main DSH public HTTPS URL.'),
   enabled: Schema.boolean().default(true).volatile().description('Start the private native child after main appReady. Turning it off stops the child at once and turning it on starts it, as the row switch does; private data is retained.'),
+  [EXPOSURE.childPortField]: Schema.natural().min(EXPOSURE.port.min).max(EXPOSURE.port.max).volatile().description('A fixed loopback port for the hosted Fishball, so a tunnel can point straight at it. Absent: an automatic port. Applies at the next start; a busy port starts on an automatic one.'),
 })
 const unavailable = code => Object.assign(new Error(code), { code })
 /**
@@ -297,6 +300,8 @@ export async function apply(ctx, config) {
       // MULTI-2: only the actual parent is handed off here. Core reserves it first/read-only;
       // additional targets are configured inside Fishball and never affect parent credentials.
       child: () => ({ [HOSTED.targetField]: parentTargetUrl(), [HOSTED.entryField]: hostedNow?.agentEntry() ?? '' }),
+      // The Fishball port, read live at each launch (a volatile field, like `enabled`).
+      childPort: () => fieldValue(config[EXPOSURE.childPortField]),
       onExit() { if (state === PLUGIN.state.ready || state === PLUGIN.state.starting) set(PLUGIN.state.failed, PLUGIN.code.exited) },
     })
     // No V2 connector binding, admin relay or settings relay (I-HOST, I-READY; user decision
@@ -329,8 +334,8 @@ export async function apply(ctx, config) {
       childModelClient = next
       unsubscribeChildModelClose = transport.onClose(() => { if (childModelClient === next) childModelClient = undefined })
     })
-    // The child reports its port and Exposed URL (kept for the next launch, index.js) and asks for
-    // a restart (core's Fishball port row) on its own channel of each wire.
+    // The child reports its Exposed URL (kept for the next launch, index.js) and asks for a restart
+    // (core's Restart needed bar) on its own channel of each wire.
     exposureReceiver = createExposureReceiver({ save: (exposure) => owner.saveExposure(exposure), restart: () => restartFromChild() })
     unsubscribeExposure = owner.onExposureTransport((transport) => { if (!closed) exposureReceiver.attach(transport) })
   } catch (error) { failStart(error, PLUGIN.code.failed) }
@@ -579,8 +584,13 @@ export async function apply(ctx, config) {
       return refused === undefined ? requestRestart() : { ...status(), refused }
     },
     // The Fishball port row (Decision 1): the last launch's requested port and whether it was busy,
-    // and the port the ready child listens on (its origin).
-    launch: () => ({ ...(owner?.launchPorts() ?? { requestedPort: null, busy: false }), port: originPort(state === CHILD_STATE.ready ? childOrigin() : undefined) }),
+    // the port the ready child listens on (its origin), and the configured port the next start uses
+    // (the page shows Restart needed while it differs from the running launch's).
+    launch: () => ({
+      ...(owner?.launchPorts() ?? { requestedPort: null, busy: false }),
+      port: originPort(state === CHILD_STATE.ready ? childOrigin() : undefined),
+      configuredPort: childPortOf(fieldValue(config[EXPOSURE.childPortField])),
+    }),
     reconnect: () => locator.reconnect(),
     open: async ({ hostname, lang, request }) => {
       try {

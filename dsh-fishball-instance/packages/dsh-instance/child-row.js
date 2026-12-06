@@ -13,8 +13,9 @@
  *   registered the row publishes the child's web server to the lifecycle row, which is the last of
  *   the child's readiness signals (I-READY, src/native-runtime/child.js childReadiness);
  * - the child half of model sync (src/child/provider-sync-target.js), moved from core;
- * - the exposure part (src/child/exposure-target.js): core's port and Exposed URL reported to the
- *   host, and the child's own launch and restart routes.
+ * - the exposure part (src/child/exposure-target.js): core's Exposed URL reported to the host, and
+ *   the child's own launch and restart routes (the launch's port, the instance's `childPort`, read
+ *   only).
  * The admin relay's child half is gone (I-READY; the user's answer 2026-11-16: delete it): its only
  * caller was core's V2 settings page.
  */

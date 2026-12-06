@@ -1,15 +1,16 @@
 /**
  * The child-side row's exposure part (IMPLEMENTATION.md "Instance"; EXPOSURE in
  * src/native-runtime/constants.js). In the hosted child only:
- * - it reads core's published settings `exposure.port` and `exposure.url` through DSH's
- *   `settings.describe()` (as core reads `dsh-instance-child.targetUrl`), follows the events core
- *   follows, and reports `{port, exposedUrl}` to the host on the `child-exposure` channel at each
- *   wire and change; the host keeps them for the next launch;
+ * - it reads core's published setting `exposure.url` through DSH's `settings.describe()` (as core
+ *   reads `dsh-instance-child.targetUrl`), follows the events core follows, and reports
+ *   `{exposedUrl}` to the host on the `child-exposure` channel at each wire and change; the host
+ *   keeps it for the next launch. The Fishball port is the instance's own setting (host.js
+ *   `childPort`), so nothing about it is reported from here;
  * - it serves two authenticated routes on DSH's Connection fetch registry (owner-only, Host/Origin
  *   fenced by DSH; core's page calls them page-relative):
  *   `GET api/dsh-instance-child/launch` → `{version, requestedPort, port, busy, trustedHost}`, and
  *   `POST api/dsh-instance-child/restart` → `{ok: true}` or `{ok: false, code}`: the host keeps the
- *   current values, then restarts Fishball as the instance page's Restart does (host.js).
+ *   current Exposed URL, then restarts Fishball as the instance page's Restart does (host.js).
  * It imports no Fishball-side code.
  */
 import { EXPOSURE, REFUSAL, RUNTIME_LIMITS } from '../native-runtime/constants.js'

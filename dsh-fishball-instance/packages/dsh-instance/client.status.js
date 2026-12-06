@@ -50,6 +50,12 @@ window.__ModuleLoader__.load({
       portCase: Object.freeze({ listening: 'listening', busy: 'busy', automatic: 'automatic' }),
       portTone: Object.freeze({ listening: 'info', busy: 'warning', automatic: 'neutral' }),
       /**
+       * The running state in which a saved Fishball port that differs from the launch's asks for a
+       * restart (the port applies at the next start), and that tag's tone.
+       */
+      running: 'ready',
+      restartTone: 'warning',
+      /**
        * DSH's StateDot per state (green running, red failed, grey at rest); a state not listed is
        * moving (starting, stopping, waiting, checking) and shows DSH's spinner. The Tag's words
        * carry the state, so the dot is never the only signal.
@@ -122,6 +128,7 @@ window.__ModuleLoader__.load({
       'port.listening': 'Listening on {p}',
       'port.busy': '{p} in use · on {q}',
       'port.automatic': 'Automatic',
+      'port.restartNeeded': 'Restart needed',
     }
     const zh = {
       status: '状态',
@@ -153,6 +160,7 @@ window.__ModuleLoader__.load({
       'port.listening': '监听 {p}',
       'port.busy': '{p} 被占用 · 改用 {q}',
       'port.automatic': '自动',
+      'port.restartNeeded': '需要重启',
     }
 
     /**
@@ -230,6 +238,14 @@ window.__ModuleLoader__.load({
      * requested port; with one, the port the ready child listens on, or the busy warning with the
      * requested and the actual port. Nothing while a requested port's child is not running.
      */
+    /**
+     * Whether the instance's saved Fishball port (`launch.configuredPort`) differs from the one the
+     * running child was started with: it applies only at the next start. A status without
+     * `configuredPort` (an older host) is never compared.
+     */
+    const portRestartNeeded = (status) => status?.state === STATUS_UI.running && typeof status.launch === 'object' && status.launch !== null
+      && Object.hasOwn(status.launch, 'configuredPort') && status.launch.configuredPort !== status.launch.requestedPort
+
     function PortRow({ t, launch }) {
       if (launch === null || typeof launch !== 'object') return null
       const CASE = STATUS_UI.portCase
@@ -276,6 +292,7 @@ window.__ModuleLoader__.load({
             state === STATUS_UI.failed
               ? h(Button, { type: 'button', size: 'sm', variant: 'primary', disabled: retrying, 'data-fishball-instance-retry': true, onClick: () => void retry() }, retrying ? t('retrying') : t('retry'))
               : null,
+            portRestartNeeded(status) ? h(Tag, { tone: STATUS_UI.restartTone }, h('span', { 'data-fishball-instance-restart-needed': true }, t('port.restartNeeded'))) : null,
             h(RestartAction, { t, status, setStatus }))),
         h(PortRow, { t, launch: status?.launch }),
         reason ? h('p', { className: CLS.hint }, reason) : null,

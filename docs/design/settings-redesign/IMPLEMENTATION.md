@@ -24,21 +24,24 @@ already shipped strings; the shared kit (below) carries that copy.
 Settings (core row `fishball-core`, volatile):
 - `exposure.url`: the Exposed URL. '' or absent = local default. Valid: https, or http only on localhost /
   127.0.0.1 / [::1]; no user/password; no query or fragment; normalised with a trailing `/`.
-- `exposure.port`: integer 1024–65535, or absent = automatic. Applies at the next Fishball start (hosted only).
+- The Fishball port is **not** a Fishball setting (owner, 2026-12-06): it is dsh-instance's `childPort` (below). In a
+  hosted child Fishball shows it read-only from `GET api/dsh-instance-child/launch`.
 
 Delivery: core sends `set_page_url({url: string|null})` to its **parent target only** (hosted child) whenever the
 parent is connected and the URL changes or the link reconnects. Delivery state, read by the page through
 `GET api/fishball/exposure`: `sent` (with the parent's name) / `waiting` / `refused` / `none` (no URL or no parent).
 Test: `POST api/fishball/exposure/test {url}` → `reachable | unreachable | not-fishball | blocks-framing`.
 
-The Exposed URL card and the Fishball port row show only in a hosted child (the main DSH's Fishball entry and the
-fixed port exist only there).
+The Exposed URL card and the read-only Fishball port row show only in a hosted child (the main DSH's Fishball entry
+and the fixed port exist only there).
 
 ## Instance (dsh-instance, main profile + child-side row)
 
-- The child-side row reads core's `exposure.port` and `exposure.url` (published setting names, like core reads
-  `dsh-instance-child.targetUrl`) and sends them to the host over the authenticated lifecycle wire; the host keeps them
-  privately for the next launch.
+- Fishball port: the instance row's config key `childPort` (Schema natural 1024–65535, volatile, absent = automatic),
+  edited on the instance's settings page beside **Enabled**. The host reads it live at each launch (as `enabled`).
+- The child-side row reads core's `exposure.url` (published setting name, like core reads
+  `dsh-instance-child.targetUrl`) and sends `{exposedUrl}` to the host over the authenticated lifecycle wire; the host
+  keeps it privately for the next launch (a stray `port` from an older child or file is ignored).
 - Launch: with a port, the host checks `127.0.0.1:<port>` is free and launches with it; if busy, it launches on an
   automatic port and records the conflict (Decision 1, an assumption the owner may revise). The Exposed URL's host
   (non-loopback) is passed as `--trusted-host`.
@@ -46,9 +49,11 @@ fixed port exist only there).
   Exposed URL's host on the /api trust fence. Unchanged: the child binds 127.0.0.1 only (the tunnel connects to it),
   DSH's token sign-in is required on every page (no unauthenticated page is added), debugger flags are still dropped
   (the inspector stays off), no own TLS, plugin operations still run from the main DSH.
-- Child routes (authenticated, page-relative): `GET api/dsh-instance-child/launch` → requested and actual port and
-  `busy`; `POST api/dsh-instance-child/restart` asks the host to restart Fishball.
-- The instance page shows the Fishball port read-only, with the busy warning.
+- Child routes (authenticated, page-relative): `GET api/dsh-instance-child/launch` → `{version, requestedPort, port,
+  busy, trustedHost}`; `POST api/dsh-instance-child/restart` carries `{exposedUrl}` and asks the host to restart Fishball.
+- The instance page's status line shows the port state (Automatic / Listening on / busy warning) and **Restart needed**
+  beside **Restart** while the saved `childPort` differs from the running start's (`GET /api/dsh-instance/status`
+  `launch.configuredPort` vs `launch.requestedPort`).
 
 ## Connector (dsh-agent-connector)
 

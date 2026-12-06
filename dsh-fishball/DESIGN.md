@@ -626,6 +626,6 @@ Fishball at the owner's own public address.
 | Copy | Only the design's `copy.js`/`mockup.js` words or already shipped strings. "Refused" and the four Test results have no Chinese yet. |
 | Fishball page | Tabs General, Connections, Approvals & wake, Add-ons (a slot the add-ons register into), Plugins; the Fishball section shows only core's editor. |
 | Exposed URL | `exposure.url` (https, http only on loopback, no user, `?` or `#`); sent to the parent only with `set_page_url`; the connector accepts it only from the current hosted entry; Override URL ▸ Exposed URL ▸ local default; `remotePageUrl` removed. |
-| Fishball port | `exposure.port` (1024–65535); the child reports it to the host, which probes it at launch and falls back to an automatic port with a warning (Decision 1, an assumption). |
+| Fishball port | A DSH-level setting the instance owns (owner, 2026-12-06): dsh-instance's `childPort` (1024–65535), set on the instance's settings page; read at each launch, probed, with a fallback to an automatic port and a warning (Decision 1, an assumption). Fishball shows it read-only. |
 | Hosted permissions | Only a fixed loopback port and the Exposed URL host on the /api fence; sign-in, debugger-flag removal and plugin operations from the main DSH are unchanged ([instance README](<../dsh-fishball-instance/packages/dsh-instance/README.md>)). |
 | Connector | Tabs Access tokens, Sidebar (show, display name, Override URL, order), Watchdog, Tool overrides, Advanced, About, on the Plugins page and as a "Fishball connector" Settings section. |

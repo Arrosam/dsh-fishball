@@ -5,8 +5,9 @@
  * Host/Origin fenced by DSH), JSON, no-store. None carries a token, a ticket or an origin, except
  * `open`'s one admission URL, which is never logged.
  * - GET status → `{state, code, detail, notice, busy, launch}`; POST retry → the same after the retry.
- *   `launch` is the Fishball port row's `{requestedPort: number|null, port: number|null, busy}`:
- *   the last launch's requested port, the ready child's port, and whether the requested one was busy;
+ *   `launch` is the Fishball port row's `{requestedPort: number|null, port: number|null, busy,
+ *   configuredPort: number|null}`: the last launch's requested port, the ready child's port, whether
+ *   the requested one was busy, and the instance's configured `childPort` the next start uses;
  * - POST restart → the status after the restart, like retry; with `refused: <code>` beside it when
  *   the restart was refused (`instance-disabled` while the instance is off, `busy` while a Fishball
  *   plugin change or the restart it queued runs) — the settings page's Restart button (the user,

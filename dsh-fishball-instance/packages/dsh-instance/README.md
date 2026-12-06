@@ -136,28 +136,34 @@ Fishball tab is `client.fishball.js`, below):
 - **Reconnect** and **Open Fishball**. Open Fishball uses the same trusted panel as the sidebar
   when the connector UI provides it; otherwise it opens the child in a new tab. Use `127.0.0.1`,
   `localhost` or the configured HTTPS URL below;
-- `enabled` (saving it off stops the child at once, on starts it; private data is kept);
+- `enabled` (saving it off stops the child at once, on starts it; private data is kept) and
+  **Fishball port** (`childPort`, 1024–65535, empty = automatic; saved with the same Save, applied at
+  the next start: below);
 - **Model for Fishball**: model sync;
-- **Fishball port**, read-only (below): "Automatic", "Listening on <port>", or the warning
-  "<port> in use · on <actual port>". `GET /api/dsh-instance/status` carries it as
-  `launch: {requestedPort, port, busy}`.
+- the Fishball port's state in the status line (below): "Automatic", "Listening on <port>", or the
+  warning "<port> in use · on <actual port>", and **Restart needed** beside **Restart** while the
+  saved port differs from the running start's. `GET /api/dsh-instance/status` carries it as
+  `launch: {requestedPort, port, busy, configuredPort}`.
 
 ## Fishball port and Exposed URL
 
-Fishball's own port may be published and bound (settings redesign, Decision 2). Fishball's
-settings hold **Fishball port** (`exposure.port`, 1024–65535, empty = automatic) and **Exposed URL**
-(`exposure.url`). The child-side row reads both through DSH's settings and reports them to this
-DSH over the authenticated lifecycle wire (channel `child-exposure`); this DSH keeps them in
-`<home>/fishball/runtime/exposure.json` and uses them at the next Fishball start:
+Fishball's own port may be published and bound (settings redesign, Decision 2).
 
-- with a port, it checks that `127.0.0.1:<port>` is free and starts Fishball on it; if the port is
-  busy, Fishball starts on an automatic port and the instance page and Fishball show the warning
-  with the port it used (Decision 1, an assumption the owner may revise);
-- a non-loopback host of the Exposed URL is passed to the child as `--trusted-host`.
-
-Both values are checked on their own with Fishball's rules (port 1024–65535; Exposed URL https, or
-http only on localhost, 127.0.0.1 or [::1], no user or password, no `?` or `#`); an invalid one
-counts as unset, so a report is always kept.
+- **Fishball port** is this DSH's setting (the owner, 2026-12-06): the instance row's config key
+  `childPort` (1024–65535, absent = automatic), set in the instance's settings page beside
+  **Enabled** (Plugins → Fishball instance, or Settings → Fishball). It applies at the next Fishball
+  start: the instance reads it at each launch, checks that `127.0.0.1:<port>` is free and starts
+  Fishball on it; if the port is busy, Fishball starts on an automatic port and the instance page
+  and Fishball show the warning with the port it used (Decision 1, an assumption the owner may
+  revise). While the saved port differs from the running start's, the status line shows
+  **Restart needed** beside **Restart**. Fishball only shows the port, read-only.
+- **Exposed URL** is Fishball's setting (`exposure.url` in core's row). The child-side row reads it
+  through DSH's settings and reports it to this DSH over the authenticated lifecycle wire (channel
+  `child-exposure`); this DSH keeps it in `<home>/fishball/runtime/exposure.json` and, at the next
+  start, passes a non-loopback host as the child's `--trusted-host`. It is checked with Fishball's
+  rule (https, or http only on localhost, 127.0.0.1 or [::1], no user or password, no `?` or `#`);
+  an invalid one counts as unset, so a report is always kept. A `port` field an older child reports
+  or an older file holds is ignored.
 
 The hosted Fishball gets exactly these permissions beyond before (the minimal set):
 
@@ -170,10 +176,13 @@ inspector stays off); it has no TLS of its own; plugin operations still run from
 
 In the child, two authenticated routes (page-relative, on DSH's Connection fetch registry) serve
 Fishball's settings: `GET api/dsh-instance-child/launch` → `{version: 1, requestedPort, port, busy,
-trustedHost}` (`trustedHost`: the authority this start passed as `--trusted-host`, or null), and
-`POST api/dsh-instance-child/restart` → `{ok: true}` or `{ok: false, code}`, which carries the
-current values (kept first, so the restart never reads an older report) and asks this DSH to restart
-Fishball as the instance page's **Restart** does (same refusals).
+trustedHost}` (the running start's port, for Fishball's read-only display; `trustedHost`: the
+authority this start passed as `--trusted-host`, or null), and `POST api/dsh-instance-child/restart`
+→ `{ok: true}` or `{ok: false, code}`, which carries the current Exposed URL (kept first, so the
+restart never reads an older report) and asks this DSH to restart Fishball as the instance page's
+**Restart** does (same refusals). This DSH's own `GET /api/dsh-instance/status` answers `launch` as
+`{requestedPort, port, busy, configuredPort}` (`configuredPort`: the saved `childPort` the next start
+uses).
 
 ## Remote embedding (opt-in)
 

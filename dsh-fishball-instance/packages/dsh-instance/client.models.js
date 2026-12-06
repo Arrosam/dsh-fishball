@@ -5,7 +5,8 @@
  * here from dsh-connector-ui's `client.instance.js`: dsh-connector-ui draws no instance card any
  * more. A chunk of the instance's `client.js`, which loads it with the status line chunk.
  *
- * The main DSH holds only `enabled`, needed before the child exists. The actual parent is fixed;
+ * The main DSH holds `enabled`, needed before the child exists, and the Fishball port (`childPort`,
+ * the owner, 2026-12-06: a DSH-level setting; Fishball only shows it). The actual parent is fixed;
  * additional targets are configured inside Fishball, never through this instance page. No token
  * and no credential reference is editable here. Above the switch:
  * - the status line (client.status.js) with Retry, and Retry's notice after a deleted hosted entry;
@@ -23,7 +24,7 @@ window.__ModuleLoader__.load({
     const module = { exports: {} }
     const exports = module.exports
     const React = require('react')
-    const { Button, Checkbox, IconRightUpOutlineRegular, SettingsForm, SettingsFormModel, Switch, Tag } = require('@deepseek-ai/dsh-client-ui-primitives')
+    const { Button, Checkbox, IconRightUpOutlineRegular, SettingsForm, SettingsFormModel, SettingsValueField, Switch, Tag } = require('@deepseek-ai/dsh-client-ui-primitives')
 
     const h = React.createElement
 
@@ -40,9 +41,14 @@ window.__ModuleLoader__.load({
     })
     /** The form's two views; `summary` is the row's one-liner, `page` the form and its Save. */
     const VIEW = Object.freeze({ summary: 'summary', page: 'page' })
-    /** The only launch field: the parent URL is supplied by the host, not editable here. */
-    const FIELD = Object.freeze({ enabled: 'enabled' })
-    const LAUNCH_FIELDS = Object.freeze([FIELD.enabled])
+    /**
+     * The launch fields: the parent URL is supplied by the host, not editable here. `childPort` is
+     * host.js Config's EXPOSURE.childPortField with EXPOSURE.port's bounds (restated: a browser chunk
+     * cannot import the Node constants; keep in step). It applies at the next start.
+     */
+    const FIELD = Object.freeze({ enabled: 'enabled', childPort: 'childPort' })
+    const LAUNCH_FIELDS = Object.freeze([FIELD.enabled, FIELD.childPort])
+    const PORT = Object.freeze({ min: 1024, max: 65535 })
     /**
      * The page's own actions (src/host/routes.js INSTANCE_ROUTE, page-relative): Reconnect answers
      * `{ok}` or `{ok: false, code}`; Open answers `{ok: true, url}`, opened in a new tab with no
@@ -136,6 +142,8 @@ window.__ModuleLoader__.load({
       title: 'Instance',
       summary: 'Fishball\'s private instance: how DSH starts it.',
       'field.enabled': 'Enabled',
+      // The design's range phrase for the Fishball port (mockup.js check('port')).
+      'port.range': '1024–65535',
       launch: 'Launch',
       actions: 'Fishball',
       reconnect: 'Reconnect',
@@ -206,6 +214,7 @@ window.__ModuleLoader__.load({
       title: '实例',
       summary: 'Fishball 的私有实例：DSH 如何启动它。',
       'field.enabled': '启用',
+      'port.range': '1024–65535',
       launch: '启动',
       actions: 'Fishball',
       reconnect: '重新连接',
@@ -288,6 +297,22 @@ window.__ModuleLoader__.load({
       },
     })
 
+    /**
+     * The Fishball port as a staged text field, spelled out like `enabledField`: empty clears it
+     * (automatic); a whole number within PORT is set; anything else does not parse, so the field shows
+     * invalid and Save writes nothing out of bounds.
+     */
+    const childPortField = Object.freeze({
+      field: FIELD.childPort,
+      format: (value) => (typeof value === 'number' ? String(value) : ''),
+      parse: (text) => {
+        const spelled = text.trim()
+        if (spelled === '') return { kind: 'clear' }
+        const port = Number(spelled)
+        return Number.isInteger(port) && port >= PORT.min && port <= PORT.max ? { kind: 'set', value: port } : undefined
+      },
+    })
+
     /** The form frame's copy, read from this card's dictionary. */
     function formLabels(t) {
       return {
@@ -300,13 +325,14 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * The staged form over the row's live config: one Save writes `enabled`.
+     * The staged form over the row's live config: one Save writes `enabled` and `childPort`.
      * @param scope - the row's configuration form (`configForms.get`).
      * @returns the page's snapshot, its form actions and its disposer.
      */
     function launchSection(scope) {
       const form = new SettingsFormModel(scope, [
         enabledField,
+        childPortField,
       ])
       const store = form.bind(() => ({
         ...form.shell(),
@@ -470,6 +496,7 @@ window.__ModuleLoader__.load({
 
     function LaunchForm({ section, t, CLS, compact }) {
       const { store, actions } = section
+      const portId = React.useId()
       const subscribe = React.useCallback((listener) => store.subscribe(listener), [store])
       const getSnapshot = React.useCallback(() => store.getSnapshot(), [store])
       const state = React.useSyncExternalStore(subscribe, getSnapshot)
@@ -484,7 +511,15 @@ window.__ModuleLoader__.load({
                 disabled: !state.writable || state.saving,
                 onChange: (on) => actions.edit(FIELD.enabled, on ? FLAG.on : FLAG.off),
               })),
-            compact ? null : h('p', { className: CLS.hint }, t('enabledHint')))))
+            compact ? null : h('p', { className: CLS.hint }, t('enabledHint'))),
+          // The Fishball port (the status line's `port` words): applies at the next start, which the
+          // status line's Restart needed tag says while it differs from the running launch's.
+          h('div', { key: FIELD.childPort, className: CLS.feature, 'data-fishball-instance-child-port': true },
+            h(SettingsValueField, {
+              id: portId, label: t('port'), text: state.fields[FIELD.childPort].text, numeric: true, placeholder: t('port.automatic'),
+              invalid: state.fields[FIELD.childPort].invalid, invalidLabel: t('port.range'),
+              disabled: !state.writable || state.saving, onEdit: (text) => actions.edit(FIELD.childPort, text),
+            }))))
     }
 
     /** Both placements share one editor and one status poll per mounted editor. */

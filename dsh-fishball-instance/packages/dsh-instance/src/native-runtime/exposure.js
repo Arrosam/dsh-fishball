@@ -1,13 +1,15 @@
 /**
- * The hosted Fishball's own port and Exposed URL (EXPOSURE in constants.js; IMPLEMENTATION.md
- * "Instance", Decisions 1 and 2): the rules both ends share.
- * - the host validates a report, keeps it privately under the runtime root, and at each launch
- *   probes the fixed port and trusts the Exposed URL's host (index.js launch);
- * - the child-side row reads core's two settings and reports them, and asks for a restart, on the
- *   `child-exposure` channel (src/child/exposure-target.js). Here the child asks and the host
- *   answers, the reverse of the other channels, so the ends are named by role, not by side.
- * Both ends normalize with the same `normalizeExposure`: each value on its own, an invalid one
- * reading as null, so a report is always accepted and the child never keeps a stale "sent" mark.
+ * The hosted Fishball's port and Exposed URL (EXPOSURE in constants.js; IMPLEMENTATION.md
+ * "Instance", Decisions 1 and 2).
+ * - The Fishball port is the instance's own setting (its row config `childPort`, the owner,
+ *   2026-12-06): the host reads it at each launch (`childPortOf`), probes it and falls back to an
+ *   automatic port when it is busy (`launchPort`).
+ * - The Exposed URL is core's setting: the child-side row reads it and reports it, and asks for a
+ *   restart, on the `child-exposure` channel (src/child/exposure-target.js); the host keeps it
+ *   privately under the runtime root and trusts its host at the next launch. Here the child asks and
+ *   the host answers, the reverse of the other channels, so the ends are named by role, not by side.
+ * Both ends normalize with the same `normalizeExposure`; an invalid URL reads as null, so a report
+ * is always accepted and the child never keeps a stale "sent" mark.
  */
 import net from 'node:net'
 import path from 'node:path'
@@ -16,11 +18,15 @@ import { jsonPrivate, writePrivate } from './files.js'
 import { createChannelClient, createChannelReceiver, isRecord } from './channel-rpc.js'
 
 const { op: OP } = EXPOSURE
-/** Neither a fixed port nor an Exposed URL: an automatic port and no extra trusted host, as before. */
-export const NO_EXPOSURE = Object.freeze({ port: null, exposedUrl: null })
+/** No Exposed URL: no extra trusted host, as before. */
+export const NO_EXPOSURE = Object.freeze({ exposedUrl: null })
 
-/** An integer within EXPOSURE.port, else null (automatic). */
-const validPort = (value) => (Number.isInteger(value) && value >= EXPOSURE.port.min && value <= EXPOSURE.port.max ? value : null)
+/**
+ * The instance's configured Fishball port (row config `childPort`): an integer within EXPOSURE.port,
+ * else null (automatic). The schema enforces the bounds already; this read keeps a hand-edited or
+ * old value from reaching `--port`.
+ */
+export const childPortOf = (value) => (Number.isInteger(value) && value >= EXPOSURE.port.min && value <= EXPOSURE.port.max ? value : null)
 /** A URL core's rule accepts (EXPOSURE.url), as its href, else null (none: the local default). */
 function validUrl(value) {
   if (typeof value !== 'string') return null
@@ -32,11 +38,12 @@ function validUrl(value) {
   return scheme && !url.username && !url.password ? url.href : null
 }
 /**
- * `{port, exposedUrl}` from a report, a kept file or core's settings: each value checked on its own,
- * an absent or invalid one as null. Other fields are dropped.
+ * `{exposedUrl}` from a report, a kept file or core's settings, an absent or invalid URL as null.
+ * Other fields are dropped, among them the `port` an older child reported and an older file kept:
+ * the port is the instance's own setting now.
  */
 export function normalizeExposure(value) {
-  return isRecord(value) ? Object.freeze({ port: validPort(value.port), exposedUrl: validUrl(value.exposedUrl) }) : NO_EXPOSURE
+  return isRecord(value) ? Object.freeze({ exposedUrl: validUrl(value.exposedUrl) }) : NO_EXPOSURE
 }
 
 const exposureFile = (root) => path.join(root, EXPOSURE.file)
@@ -51,7 +58,7 @@ export async function readExposure(root) {
   } catch { return NO_EXPOSURE }
 }
 /** Keeps a normalized exposure for the next launch (private file, atomic replace). */
-export const writeExposure = (root, exposure) => writePrivate(exposureFile(root), { format: EXPOSURE.format, port: exposure.port, exposedUrl: exposure.exposedUrl })
+export const writeExposure = (root, exposure) => writePrivate(exposureFile(root), { format: EXPOSURE.format, exposedUrl: exposure.exposedUrl })
 
 /** Whether the loopback port is free: one listen, then close. Any listen failure counts as busy. */
 export function portFree(port) {
@@ -99,10 +106,10 @@ export function childLaunch(requestedPort, trustedHost, origin) {
   return { version: EXPOSURE.launchVersion, requestedPort, port, busy: requestedPort !== null && port !== requestedPort, trustedHost }
 }
 
-/** Core's two settings, normalized as the host keeps them, from its `settings.describe()` row. */
+/** Core's Exposed URL setting, normalized as the host keeps it, from its `settings.describe()` row. */
 export function exposureOf(descriptor) {
-  const read = (keys) => keys.reduce((value, key) => (isRecord(value) ? value[key] : undefined), descriptor?.value)
-  return normalizeExposure({ port: read(EXPOSURE.portPath), exposedUrl: read(EXPOSURE.urlPath) })
+  const exposedUrl = EXPOSURE.urlPath.reduce((value, key) => (isRecord(value) ? value[key] : undefined), descriptor?.value)
+  return normalizeExposure({ exposedUrl })
 }
 
 /**
@@ -116,9 +123,9 @@ export function createExposureClient(transport, { timeoutMs }) {
     return reply.ok === true ? { ok: true } : { ok: false, code: typeof reply.code === 'string' ? reply.code : REFUSAL.failed }
   }
   return Object.freeze({
-    report: (exposure) => ask({ op: OP.report, port: exposure.port, exposedUrl: exposure.exposedUrl }),
-    /** Carries the current values: the host keeps them before restarting (createExposureReceiver). */
-    restart: (exposure) => ask({ op: OP.restart, port: exposure.port, exposedUrl: exposure.exposedUrl }),
+    report: (exposure) => ask({ op: OP.report, exposedUrl: exposure.exposedUrl }),
+    /** Carries the current value: the host keeps it before restarting (createExposureReceiver). */
+    restart: (exposure) => ask({ op: OP.restart, exposedUrl: exposure.exposedUrl }),
     close: () => rpc.close(),
   })
 }
@@ -129,11 +136,11 @@ export function createExposureClient(transport, { timeoutMs }) {
  *   keeps a report; `restart` answers at once and restarts after the reply is sent.
  * @returns {{attach(transport): void, close(): void}}
  *
- * A restart frame carries the values and they are saved before the restart: the receiver answers
+ * A restart frame carries the Exposed URL and it is saved before the restart: the receiver answers
  * frames concurrently (channel-rpc.js), so an earlier fire-and-forget report could still be saving
  * when a restart arrives, and the new launch would read the old file. Saves also run one after
- * another in arrival order, so a slow earlier report never overwrites the restart's newer values.
- * A failed save refuses the restart rather than launching on stale values.
+ * another in arrival order, so a slow earlier report never overwrites the restart's newer value.
+ * A failed save refuses the restart rather than launching on a stale value.
  */
 export function createExposureReceiver({ save, restart }) {
   let saving = Promise.resolve()

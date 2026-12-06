@@ -4,7 +4,7 @@ import { spawn as nodeSpawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { RUNTIME, RUNTIME_LIMITS, READY_CAPABILITIES, LIFETIME, UNINSTALL, NativeRuntimeError, fail, runtimeLimits, loopbackOrigin } from './constants.js'
-import { launchPort, readExposure, trustedAuthority, writeExposure } from './exposure.js'
+import { childPortOf, launchPort, readExposure, trustedAuthority, writeExposure } from './exposure.js'
 import { pathsFor, prepareLayout, existingLayout, removeRuntime, exists, jsonPrivate, writePrivate, privateDirectory, launchPath, removeLaunch, removeInterruptedLaunch, lifecycleLog, validId } from './files.js'
 import { resolveInstallation, isolatedEnvironment, childExecArgv, initializeProfile, copyChildCode, runProbe } from './installation.js'
 import { connectWire, ChannelPublisher } from './wire.js'
@@ -15,7 +15,8 @@ import { preflight as defaultPreflight } from '../native-preflight.js'
 
 // launchOverlay is public so a reader can compute a start's overlay operations from the same
 // arguments the start uses (paths, record, childModule, limits, control, composed entries, the
-// child-side row's `{targetUrl}` from `options.child()` at each start, and the start's port); the
+// child-side row's `{targetUrl}` from `options.child()` at each start, and the start's port, from
+// `options.childPort()`: the instance's configured Fishball port or null for automatic); the
 // file each start writes (launches/<instanceId>/launch.patch.yml) holds exactly its result.
 export { RUNTIME_LIMITS, NativeRuntimeError, launchOverlay }
 export { composedProfile, COMPOSE_RECORD } from './compose.js'
@@ -68,7 +69,7 @@ class NativeRuntime {
   /** The last launch's requested port and whether it was busy (Decision 1), for the instance page. */
   launchPorts() { return { ...this.ports } }
   /**
-   * Keeps the child's reported port and Exposed URL (already normalized, exposure.js) for the next
+   * Keeps the child's reported Exposed URL (already normalized, exposure.js) for the next
    * launch, in the runtime root proved as uninstall proves it (no link, private): a report only
    * comes from a running child, whose root exists.
    */
@@ -324,11 +325,13 @@ class NativeRuntime {
       const profile = await initializeProfile(this.paths, this.installation, this.options.preflight ?? defaultPreflight, this.options.mainWorkspaces ?? [], signal, this.options.fishballLiveRepo)
       this.warnings = profile.warnings
       const childModule = await copyChildCode(this.paths, record)
-      // The kept port and Exposed URL (Decision 2): one port for the overlay's webserver row and
-      // `--port`, and the URL's host on the /api trust fence. `--trusted-host` reaches DSH's
-      // connection row through web-startup (dsh-web-app's patch), a row the overlay leaves alone.
+      // The instance's configured Fishball port, read live at each launch as `enabled` is
+      // (options.childPort), and the kept Exposed URL (Decision 2): one port for the overlay's
+      // webserver row and `--port`, and the URL's host on the /api trust fence. `--trusted-host`
+      // reaches DSH's connection row through web-startup (dsh-web-app's patch), a row the overlay
+      // leaves alone.
       const exposure = await readExposure(this.paths.root)
-      const ports = await launchPort(exposure.port)
+      const ports = await launchPort(childPortOf(this.options.childPort?.()))
       this.ports = { requestedPort: ports.requestedPort, busy: ports.busy }
       const trusted = trustedAuthority(exposure.exposedUrl)
       const overlay = path.join(directory, 'launch.patch.yml')

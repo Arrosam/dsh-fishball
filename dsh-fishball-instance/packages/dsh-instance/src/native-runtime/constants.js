@@ -506,14 +506,18 @@ export const CHILD_MODEL = Object.freeze({
 })
 
 /**
- * The hosted Fishball's own port and Exposed URL (settings redesign, IMPLEMENTATION.md "Instance";
- * Decision 2: its port may be published and bound). Core owns the published setting names
- * (`fishball-core` row, `exposure.port` and `exposure.url`); this is the instance's own copy, as
- * HOSTED is of core's HOSTED_IMPORT. The child-side row reads them through DSH's `settings` and
- * reports `{port, exposedUrl}` to the host on the `child-exposure` channel, on which the child asks
- * and the host answers (the reverse of the other channels); the host keeps them in `file` under the
- * runtime root for the next launch (src/native-runtime/exposure.js).
- * - `port`: the fixed port's bounds; a busy one launches on RUNTIME.automaticPort (Decision 1);
+ * The hosted Fishball's port and Exposed URL (settings redesign, IMPLEMENTATION.md "Instance";
+ * Decision 2: its port may be published and bound).
+ * - The Fishball port is the instance's own setting (the owner, 2026-12-06: a DSH-level setting,
+ *   not Fishball's): the row config field `childPortField` (host.js Config), read at each launch.
+ * - The Exposed URL is core's: core owns the published setting name (`fishball-core` row,
+ *   `exposure.url`); this is the instance's own copy, as HOSTED is of core's HOSTED_IMPORT. The
+ *   child-side row reads it through DSH's `settings` and reports `{exposedUrl}` to the host on the
+ *   `child-exposure` channel, on which the child asks and the host answers (the reverse of the other
+ *   channels); the host keeps it in `file` under the runtime root for the next launch
+ *   (src/native-runtime/exposure.js).
+ * - `port`: the fixed port's bounds, the one source for the schema and the launch read; a busy port
+ *   launches on RUNTIME.automaticPort (Decision 1);
  * - `url`: core's Exposed URL rule (owned by core src/exposure/url.js; restated, keep in step):
  *   https, or http only on a loopback host; no user or password; no `?` or `#` anywhere in the
  *   text. A non-loopback host of a valid URL becomes `--trusted-host`. Each value is checked on its
@@ -524,8 +528,8 @@ export const CHILD_MODEL = Object.freeze({
  */
 export const EXPOSURE = Object.freeze({
   settingsNamespace: CHILD_MODEL.settingsNamespace,
-  portPath: Object.freeze(['exposure', 'port']),
   urlPath: Object.freeze(['exposure', 'url']),
+  childPortField: 'childPort',
   channel: 'child-exposure',
   op: Object.freeze({ report: 'report', restart: 'restart' }),
   code: Object.freeze({ unavailable: 'EXPOSURE_CHANNEL_UNAVAILABLE' }),
@@ -540,7 +544,7 @@ export const EXPOSURE = Object.freeze({
   }),
   requestedPortField: 'requestedPort',
   trustedHostField: 'trustedHost',
-  // DSH events after which core's settings may read differently (core follows the same two).
+  // DSH events after which core's setting may read differently (core follows the same two).
   events: Object.freeze(['loader/volatile-update', 'settings/document-updated']),
   route: Object.freeze({ launch: '/api/dsh-instance-child/launch', restart: '/api/dsh-instance-child/restart' }),
   launchVersion: 1,
