@@ -7,7 +7,7 @@ import { AUTHORED, CODE, FAKE_CORE, FIXTURE, PARALLEL, PROCEDURE, ROUTE, SEND_BA
 import { inputs, refusedWith, row, sessionOf, setWorker, unlockedBlocked } from './system/cases.mjs'
 import { approve, bodyOf as ownerBodyOf, drop, openTask, reopen, reopenBodyOf } from './system/owner.mjs'
 import {
-  assertHeading, assertStepEntry, entriesOfTask, inReview, reviewStep, staff, startedTask, stepIdOf, stepOk,
+  assertHeading, assertStepEntry, entriesOfTask, inReview, waitingRow, reviewStep, staff, startedTask, stepIdOf, stepOk,
   stepsOf, taskWith,
 } from './system/procedures.mjs'
 import { ask, stateIs } from './system/waiting.mjs'
@@ -187,7 +187,7 @@ async function sidebarOf(tb, from, title) {
   await tb.quiet()
   return (await sidebarSince(tb, from)).filter((m) => m.includes(title))
 }
-row(world, 'TBPS-R-08', 'sidebar per step', 'a step entering blocked or awaiting_review sends exactly one sidebar line "<Status>: <title> · <step>": A blocks (the task in_progress → blocked: no separate task line), then B blocks with the task already blocked; a review step entering awaiting_review', async (tb) => {
+row(world, 'TBPS-R-08', 'sidebar per step', 'a step entering blocked sends exactly one sidebar line "<Status>: <title> · <step>": A blocks (the task in_progress → blocked: no separate task line), then B blocks with the task already blocked; a review step entering awaiting_review sends none (the task rule: while the waiting panel shows reviews its row is the notice)', async (tb) => {
   const id = await startedTask(tb, 'R8 block', SPEC)
   await staff(tb, id, 'A')
   await staff(tb, id, 'B')
@@ -205,7 +205,9 @@ row(world, 'TBPS-R-08', 'sidebar per step', 'a step entering blocked or awaiting
   await tb.quiet()
   const from = await tb.call('coreBridgeCount')
   await inReview(tb, reviewed, 'A')
-  assert.deepEqual(await sidebarOf(tb, from, t.title), [line(label.awaiting_review, t.title, 'A')])
+  assert.ok(await until(async () => Boolean(await waitingRow(tb, reviewed)), WAIT.untilMs, WAIT.pollMs), 'precondition: the review is in the waiting panel')
+  await tb.quiet()
+  assert.deepEqual((await sidebarSince(tb, from)).filter((l) => l.includes(t.title)), [], 'no sidebar line for a step awaiting review')
 })
 
 // ---------------------------------------------------------------- R9: the heading counts tasks

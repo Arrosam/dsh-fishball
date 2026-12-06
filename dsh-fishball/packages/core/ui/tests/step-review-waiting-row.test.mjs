@@ -1,6 +1,7 @@
 // TBPS-R-11 (the hostile review of 2026-12-06, the Task Board's procedure §0): the collapsed chat waiting panel names a
-// procedure step review by its stage. The row's contributed data carries the step {name, stage, stages}; the collapsed
-// line reads "Review stage n/N: <step>". Same harness as acceptance-task-review-waiting; no implementation file was read.
+// procedure step review by its stage. The board's frame row carries the step {name, stage, stages} at its top level (core
+// wraps each frame row as row.contributed); the collapsed line reads "Review stage n/N: <step>" beside the task title.
+// Same harness as acceptance-task-review-waiting; no implementation file was read.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { FORM } from 'fishball-test-helpers/manager-question-cards'
@@ -23,7 +24,7 @@ test('TBPS-R-11: the collapsed waiting panel shows a step review as "' + LABEL +
   await page.mountAll(key, FORM.slot, { sessionId: FORM.sessionId })
   const trees = () => world.entries(FORM.slot).flatMap((_, i) => world.shim.treeOf(key + i))
   const panel = () => byAttr(trees(), UI.panel)
-  const row = { id: UI.id, source: UI.source, title: UI.title, contributed: { step: { ...UI.step } } }
+  const row = { id: UI.id, source: UI.source, title: UI.title, step: { ...UI.step } }
   await page.deliver(PAGE_STREAM.topic.asks, { managerSessionId: FORM.sessionId, cards: [askCard({ sessionId: FORM.sessionId })], rows: [row] })
   assert.equal(panel().length, 1, 'the waiting panel')
   const toggle = byAttr(panel(), UI.toggle)[0]
@@ -32,5 +33,6 @@ test('TBPS-R-11: the collapsed waiting panel shows a step review as "' + LABEL +
     await page.settle()
   }
   assert.equal(String(byAttr(panel(), UI.toggle)[0]?.props[ASK.expanded]), 'false', 'precondition: collapsed')
-  assert.ok(textOf(panel()[0]).includes(LABEL), 'the collapsed line: ' + textOf(panel()[0]))
+  const text = textOf(panel()[0])
+  assert.ok(text.includes(LABEL) && text.includes(UI.title), 'the collapsed line: ' + text)
 })

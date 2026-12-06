@@ -14,7 +14,7 @@ const INSTRUCTION = Object.freeze({
 /** R8: the owner's sidebar status notice of one step edge (the task status names of the board). */
 const SIDEBAR = Object.freeze({
   op: 'embed-ui.notify',
-  label: Object.freeze({ blocked: 'Blocked', awaiting_review: 'Awaiting review' }),
+  label: Object.freeze({ blocked: 'Blocked' }),
   line: (label, title, step) => label + ': ' + title + ' · ' + step,
 })
 export const PARALLEL = Object.freeze({
