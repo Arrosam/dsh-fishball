@@ -452,34 +452,33 @@ export const FRAME_READY = Object.freeze({
 })
 
 /**
- * The hosted Fishball window's page URL (hosted-page-cases.mjs; the settings redesign, IMPLEMENTATION.md
- * "Connector"): the connector's UI snapshot states the hosted entry as `hosted: {show, url}` (url the Override URL ▸
- * Exposed URL, null for the local default; null without a hosted entry). On a page opened under a non-loopback name
- * the window frames `url` (its fragment replaced by the view and the language) and never asks for an admission;
- * loopback pages keep the admission. `show: false` hides the Fishball sidebar row only. The row's old
- * `remotePageUrl` setting is removed. Fixture hosts only (example / invalid TLDs).
+ * The hosted Fishball window's page URL (hosted-page-cases.mjs; the settings redesign, IMPLEMENTATION.md "Connector";
+ * the single sidebar URL, PLAN.md H1-H6): the connector's UI snapshot states the hosted entry as `hosted: {show, url}`
+ * (url the Override URL ▸ the current hosted entry's Quick access URL offer, null for the local default; null without
+ * a hosted entry). With a url the window frames it on every page name, loopback included (its fragment replaced by
+ * the view and the language; its query, e.g. ?token=, kept) and never asks for an admission; without one a loopback
+ * page uses the one-time admission and any other name shows the hostname refusal. `show: false` hides the Fishball
+ * sidebar row only. The row's old `remotePageUrl` setting is removed. Fixture hosts only (example / invalid TLDs).
  */
 export const REMOTE = Object.freeze({
-  id: Object.freeze({ dt: 'HOSTED-PAGE-DT-01', live: 'HOSTED-PAGE-ST-02', ready: 'HOSTED-PAGE-FR-01', st: 'HOSTED-PAGE-ST-01', lang: 'HOSTED-PAGE-EP-04', fallback: 'HOSTED-PAGE-EP-05', removed: 'HOSTED-PAGE-EP-06', show: 'HOSTED-SHOW-ST-01', loopback: 'HOSTED-PAGE-LOOPBACK' }),
+  id: Object.freeze({ dt: 'HOSTED-PAGE-DT-01', live: 'HOSTED-PAGE-ST-02', ready: 'HOSTED-PAGE-FR-01', st: 'HOSTED-PAGE-ST-01', lang: 'HOSTED-PAGE-EP-04', fallback: 'HOSTED-PAGE-EP-05', removed: 'HOSTED-PAGE-EP-06', show: 'HOSTED-SHOW-ST-01', policy: 'HOSTED-PAGE-EP-07' }),
   /** The removed row setting, configured by hand on an old profile: it must change nothing. */
   removedKey: 'remotePageUrl',
   removedValue: 'https://fbtest-removed.example/board',
   removedHost: 'fbtest-removed.example',
-  /** The hosted page URL the snapshot states: a query of its own, which the window keeps. */
-  page: 'https://fishball.example/board?team=a',
+  /** The hosted page URL the snapshot states: a token query, which the window keeps, and a fragment it replaces. */
+  page: 'https://fishball.example/board?token=fbtest-token#stale',
   origin: 'https://fishball.example',
-  hostname: 'fishball.example',
   /** What the window frames: the page URL with the fragment view=chat&lang=<lang>. */
-  framed: (lang) => 'https://fishball.example/board?team=a#view=chat&lang=' + lang,
+  framed: (lang) => 'https://fishball.example/board?token=fbtest-token#view=chat&lang=' + lang,
   /** A second page URL (the live switch): another origin. */
   newer: 'https://fishball-newer.example/',
   newerFramed: (lang) => 'https://fishball-newer.example/#view=chat&lang=' + lang,
-  /** The browser half's loopback names: this property of the shell chunk, read by the parser worker. */
-  shellChunk: 'client.shell.js',
-  clientLoopbackKey: 'loopbackHostnames',
-  namesWorker: './loopback-names-worker.mjs',
   /** The neighbour of 127.0.0.1 (BVA): not one of the three loopback names. */
   edgeHost: '127.0.0.2',
+  /** The trusted frame's policy (ARCHITECTURE.md §3): no sandbox, not credentialless, only these two. */
+  policy: Object.freeze({ allow: 'clipboard-write *', referrerPolicy: 'no-referrer' }),
+  untrusted: Object.freeze(['sandbox', 'credentialless']),
   /** [label, the hosted option] that leave a non-loopback page on the admission (DT-01 rule 3). */
   noPage: Object.freeze([
     Object.freeze(['url null (local default)', Object.freeze({ show: true, url: null })]),
@@ -496,4 +495,17 @@ export const REMOTE = Object.freeze({
     Object.freeze(['a trailing slash', 'https://fishball.example/']),
     Object.freeze(['an opaque origin', 'null']),
   ]),
+})
+
+/**
+ * "Open in new window" (PLAN.md Q7, U8; the lead's contract 2026-12-07): a ghost button in the window header of the
+ * hosted row framing a URL and of every quick access row with a URL; a click calls window.open(url, target, features)
+ * once. The quick access frame keeps its sandbox (unchanged, A1).
+ */
+export const OPEN_WINDOW = Object.freeze({
+  id: 'OPEN-WINDOW',
+  label: Object.freeze({ en: 'Open in new window', zh: '在新窗口打开' }),
+  target: '_blank',
+  features: 'noopener,noreferrer',
+  quickAccessSandbox: 'allow-scripts',
 })
