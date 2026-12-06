@@ -57,6 +57,10 @@ const V3 = Object.freeze({
   /** The coordinator's newId in these cases tags the successor. */
   successorTag: 'v3succ-',
   services: Object.freeze({ workspaces: 'workspaceRegistry' }),
+  crash: 'injected crash (HT-V3 faults port)',
+  unrelatedTurn: 'fbtest ht-v3-agree unrelated second turn',
+  /** "an unrelated stored session (12+ events)" */
+  unrelatedEvents: 12,
   /** A synthetic compaction whose checkpoint shadows one owner message and whose end carries data.error (review-3 item 2). */
   failedCompaction: Object.freeze({
     idPrefix: 'fbtest-ht-v3-own-', summary: 'fbtest ht-v3-own synthetic checkpoint', error: 'fbtest ht-v3-own: the compaction failed',
@@ -219,6 +223,7 @@ export function registerKeepCases() {
   registerPub(t)
   registerMoved(t)
   registerOwn(t)
+  registerAgree(t)
 }
 
 // ============================================================== HT-V3-PUB: I2 publication is a compare-and-swap
@@ -533,6 +538,67 @@ function registerOwn(t) {
       const previous = sources.length > 0 ? { sources } : undefined
       const verdict = await (await moduleOf('verify')).verifyOwners(frozen, { origin: { sessionId: FIX.session }, previous, turns }, { events, seqMap: { seqs, turns: [] } })
       assert.deepEqual(plain(verdict), ok ? { ok: true } : { ok: false, code: V3.code.ownerGap, reason: V3.reason.owners })
+    })
+  }
+}
+
+// ============================================================== HT-V3-AGREE: I4 ownership before any reference moves
+/** A stored session other than the manager with two owner turns. */
+async function unrelatedSession(p, id) {
+  const handle = await p.openSession(id)
+  await p.turn(handle.agent, V3.unrelatedTurn)
+  await p.ctx.sessions.flush(handle.agent.session)
+  await handle.dispose()
+}
+/** A session's stored bytes and workspace membership. */
+async function storedState(p, id) {
+  const registry = p.ctx.get(V3.services.workspaces)
+  const attached = (await registry.resolveByPath(p.home.cwd))?.sessionIds.includes(id) ?? false
+  return { bytes: (await bytesOf(p, id)).toString('base64'), attached, archived: registry.archivedSessionIds.includes(id) }
+}
+/** A file of generation g's folder (§2.1 layout). */
+const generationFile = (home, ref) => path.join(home.directory, ref)
+const journalRef = (g) => REQ.manifestRef(g).replace(/manifest\.json$/, 'journal.json')
+/** Rewrites one field of a stored JSON file (as an outside edit would). */
+async function editJson(file, patch) {
+  const value = JSON.parse(await fsp.readFile(file, 'utf8'))
+  await fsp.writeFile(file, JSON.stringify({ ...value, ...patch }) + '\n')
+}
+
+function registerAgree(t) {
+  /** [row, state the generation stopped in, file whose field changes, the field, where chat.json then points]. */
+  const ROWS = [
+    ['published: journal.sourceSessionId', S.published, 'journal', 'sourceSessionId', 'successor'],
+    ['published: manifest.previous', S.published, 'manifest', 'previous', 'successor'],
+    ['done: manifest.previous, chat.json moved back to the source', S.done, 'manifest', 'previous', 'source'],
+    ['done: journal.sourceSessionId, chat.json moved to that session', S.done, 'journal', 'sourceSessionId', 'unrelated'],
+  ]
+  for (const [row, state, file, field, pointsTo] of ROWS) {
+    t('HT-V3-AGREE-DT-01', row, 'a ' + state + ' generation whose ' + file + '.' + field + ' alone names an unrelated stored session (chat.json on the ' + pointsTo + '): after a restart no participant is rebound from or to anything, the unrelated session keeps its bytes and workspace membership, journal and chat.json unchanged, nothing deleted; recovery fails closed / the coordinator stops (history-corrupt)', async (tc) => {
+      const s = t9Scope(tc)
+      const crash = new Error(V3.crash)
+      const hook = async (arg) => { if (state === S.published && arg.point === V3.point.journal + S.published && arg.phase === V3.point.after) throw crash }
+      const first = await seededRun(s, { hook, setup: (p) => unrelatedSession(p, V3.unrelated) })
+      const j = await s.home.latest()
+      if (state === S.published) assert.equal(first.outcome, crash, 'harness: the job did not crash after journal published (' + (first.outcome?.message ?? show(j?.state)) + ')')
+      assert.equal(j.state, state, 'harness: the generation is ' + show({ state: j.state, failure: j.failure }) + ', not ' + state)
+      await first.p.close()
+      const g = j.generation
+      await editJson(generationFile(s.home, file === 'journal' ? journalRef(g) : REQ.manifestRef(g)), { [field]: V3.unrelated })
+      if (pointsTo !== 'successor') foreignPointer(s.home, { sessionId: pointsTo === 'source' ? sourceOf(s) : V3.unrelated })
+      const probe = await s.open({ coordinator: 'none', recover: false })
+      const before = await storedState(probe, V3.unrelated)
+      assert.ok((await probe.events(V3.unrelated)).length >= V3.unrelatedEvents, 'harness: the unrelated session is too short')
+      await probe.close()
+      const files = { journal: await fsp.readFile(generationFile(s.home, journalRef(g)), 'utf8'), pointer: await s.home.pointerBytes() }
+      const p = await reopenHome(s)
+      await runIdle(s, p)
+      for (let i = 0; i < T9.participants.length; i++) assert.deepEqual(p.participants[i].changes, [], T9.participants[i] + ' was asked to rebind')
+      assert.deepEqual(await storedState(p, V3.unrelated), before, 'the unrelated session changed (bytes or workspace membership)')
+      assert.equal(await fsp.readFile(generationFile(s.home, journalRef(g)), 'utf8'), files.journal, 'the journal was rewritten')
+      assert.equal(await s.home.pointerBytes(), files.pointer, 'chat.json was rewritten')
+      await assertStored(p, [sourceOf(s), V3.unrelated, ...idsOf(j)])
+      assert.ok(p.logs.some((l) => l.text.includes(V3.code.corrupt)), 'no history-corrupt refusal or stop was logged')
     })
   }
 }
