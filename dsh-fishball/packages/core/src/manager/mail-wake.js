@@ -75,7 +75,10 @@ export function createMailWake({ ctx, flush, persistStop, mayRun, hasMailGuard, 
     stop = { kind: MAIL_WAKE.journalKind, sessionId: current.live.id, createdAt: current.createdAt, seq, locked }
   }
   function saveStop() {
-    if (stop === durableStop) return Promise.resolve()
+    // A Stop a new log merely re-derived by prepare's replay (a successor's carried history) never overwrites
+    // the durable decision of another session: only rebind moves that, so a restart between a rotation's
+    // reopen and rebind cannot re-lock a Stop the owner resumed (review-2 item 5). Replay re-derives it anyway.
+    if (stop === durableStop || (stop === state?.scanned && stop?.sessionId !== durableStop?.sessionId)) return Promise.resolve()
     if (stop === writingStop) return stopSave
     const record = writingStop = stop
     stopSave = persistStop(record).then(() => { durableStop = record }, (error) => {
