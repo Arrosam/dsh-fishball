@@ -24,6 +24,7 @@ registered once on the current DSH. Each block adds one module here and one regi
 | [t9-integration.mjs](<t9-integration.mjs>) (rig: [t9-fixtures.mjs](<t9-fixtures.mjs>), child: [t9-child.mjs](<t9-child.mjs>)) | T9 integration | `session.js historyPort()` and the coordinator over a real in-process DSH (real compactNow trigger, SessionStore, sqlite search, fence, createRotation / createHistory); §2.8 layers 1–3 and the interrupted post-publication rollback; §5.2 HT-INT in core | HT-PORT-*, HT-T9-*, HT-INT-* | 32 |
 | [t9-kill.mjs](<t9-kill.mjs>) | T9 real kill | a child process SIGKILLed at a faults barrier (pointer before / after its rename, the fence's lock + lease, the kept old lease), then a fresh process recovers | HT-KILL-* | 4 |
 | [t9-faults.mjs](<t9-faults.mjs>) | T9 faults | disk full (free-space report, ENOSPC on the backup) and a corrupt staged archive / journal on the T9 rig | HT-ENOSPC-*, HT-CORRUPT-* | 4 |
+| [t9-review.mjs](<t9-review.mjs>) | T9 review regressions | one case group per finding of the independent review (P1-1 … P3-12) on the T9 rig: an uncertain pointer, journal or ownership preserves both copies and stops; each written failing first (pre-fix 655bfe06) | HT-REV-* | 3 |
 | [b8-row.mjs](<b8-row.mjs>) | B8 row | `row.js` loaded by DSH's cordis in a wrapper mount: exports, Config identity, config → frozen `{enabled}` service, scope (DSH `leakedServices`, root realm), two mounts, dispose. Not testable at row level: "a non-manager agent is ignored" (no manager logic in the row; the coordinator filters) | HT-ROW-* | 15 |
 | [q6-archive-title.mjs](<q6-archive-title.mjs>) | owner Q6 (archive title) | `archive-events.js` archiveTitle and HISTORY.archive.title: 'Fishball：' + the first turn's UTC date (zero turns: createdAt), time-zone independent, one session/title right after turn 1 | HT-ATT-* | 24 |
 | [q11-successor-state.mjs](<q11-successor-state.mjs>) (data: [b3-fixtures.mjs](<b3-fixtures.mjs>)) | owner Q11 (successor state and title) | `successor-events.js`: turn 1 re-seeds every goal/change and the last todo/write, working-directory/change and permission/preset before the cut; the tail carries later ones; the fixed title 'Fishball'; DSH oracles and dsh-goal's foldGoal parity | HT-SST-* | 116 |
@@ -297,6 +298,10 @@ seen through the manager's `session/event` hook. [t9-child.mjs](<t9-child.mjs>) 
 | HT-KILL-ST-01 (4 rows) | ST | SIGKILL at pointer before / after, backup before (lock + lease held), rebind before (old lease kept): one live writable manager, pointer stored, sessions = cleaned archives + successor, no backup left, nothing stuck |
 | HT-ENOSPC-DT-01 (2 rows) | DT | free space short, ENOSPC on the backup copy → rolled-back, history-no-space at fenced, source events unchanged, still the manager, nothing left |
 | HT-CORRUPT-ST-01, EP-01 | ST/EP | a changed byte in the staged archive → rolled-back (history-verify-failed at archived), same boundary not retried, the next boundary restages and cleans; a truncated journal fails closed at start (history-corrupt) |
+
+| ids | technique | covers (HT-REV, review findings) |
+|---|---|---|
+| HT-REV-01 (3 rows) | DT | P1-1: the rename succeeded, then the published journal write or the read-back fails → no rolled-back journal over a published pointer, source, successor and backup kept, the successor is the manager after a restart; the disk pointer replaced while the port's cache is not → not overwritten, nothing deleted |
 
 Not covered in T9: HT-INT-02 (live arrivals during the fence) beyond HT-PORT-ST-01's waiting activation; HT-INT-06
 (cross-cwd session_event_read); ENOSPC on the successor's seqmap/manifest (written through the port's own journal
