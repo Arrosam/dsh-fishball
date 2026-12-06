@@ -33,6 +33,8 @@ const STEP_ARGS = Object.freeze({
   [PROCEDURE.stepAction.revise]: Object.freeze(['taskId', 'action', 'stages', 'expectedVersion']),
   [PROCEDURE.stepAction.block]: Object.freeze(['taskId', 'stepId', 'action', 'expectedVersion', 'block']),
 })
+/** An optional text: omitted is '', anything but a string (null too) is refused. */
+const optionalText = (value, bounds, field) => taskText(value === undefined ? '' : value, bounds, field)
 const path = (field, index, key) => field + '[' + index + ']' + (key ? '.' + key : '')
 const inRange = (list, bounds) => Array.isArray(list) && list.length >= bounds.min && list.length <= bounds.max
 function normalizeStep(step, field) {
@@ -42,7 +44,7 @@ function normalizeStep(step, field) {
     name: taskText(step.name, PROCEDURE.stepNameChars, field + '.name'),
     instruction: taskText(step.instruction ?? '', PROCEDURE.instructionChars, field + '.instruction'),
     review: step.review === true,
-    autoJudge: taskText(step.autoJudge ?? '', PROCEDURE.autoJudgeChars, field + '.autoJudge'),
+    autoJudge: optionalText(step.autoJudge, PROCEDURE.autoJudgeChars, field + '.autoJudge'),
   }
 }
 
@@ -234,7 +236,7 @@ export function stepped(procedure, change, { at, newId }) {
       // every later step is pending again. Redo means a new session: the step's own ones end too.
       const { stage, step } = locate(procedure, stepId)
       if (stage > procedure.stage) throw refusal(CODE.stepNotOpen, 'stepId')
-      const note = taskText(change.note ?? '', PROCEDURE.noteChars, 'note')
+      const note = optionalText(change.note, PROCEDURE.noteChars, 'note')
       // A complete procedure's rework bindings name no step (null): reopening it ends them too, so
       // every live binding of an incomplete procedure names a step again.
       const closing = [stepId, ...(isComplete(procedure) ? [null] : []),
