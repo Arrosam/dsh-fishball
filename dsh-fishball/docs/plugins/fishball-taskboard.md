@@ -488,8 +488,9 @@ On a trusted `turn-finished` (`events.observeTurnFinished`), for each binding ac
   `in_progress` and has non-empty `autoJudge`; the outcome is `completed` with non-empty, untruncated final
   text; `events.isCurrentWorkTurn` confirms it. With no model or no such step nothing happens; otherwise a
   failed condition is one `skip` activity line (`not-completed`, `truncated`, `empty-report`, `not-current`).
-- **Hold**: from then until the verdict is applied the task is held (`scheduler.hold`, in memory, bounded by the
-  model's 30 s deadline), so Fishball is not woken for it meanwhile. A restart drops the hold: Fishball judges.
+- **Hold**: from then (or from a session read that already saw the step's session go idle, which can come before
+  its turn-finished) until the verdict is applied, the task is held (`scheduler.hold`, per binding, in memory, at
+  most the model's 30 s deadline), so Fishball is not woken for it meanwhile. A restart drops the hold: Fishball judges.
 - **Request**: one `llm.prepareCall` and one stream, no agent loop, session or retry. The fixed judge rules as
   the system text; one user message, the JSON `{task:{id, title}, step:{id, name, instruction, autoJudge, run,
   review}, targets:[{id, name, stage}], report}` (`targets`: the step itself and every step of an earlier
