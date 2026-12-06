@@ -1,17 +1,17 @@
 /**
- * The current review of a task awaiting it (its structured payload on the task) and the owner's
- * decision rule. The owner decides a particular review, not the roster of workers that filed it
- * (docs/design/taskboard-v3 "Send back"): the review ID is the decision token, and only the task
- * leaving awaiting_review, a newer review, or a current worker running or waiting refuses it.
+ * A task's review payload and the owner's decision rule (docs/design/taskboard-v3 "Send back"): the
+ * review ID is the decision token; only the task leaving awaiting_review, a newer review, or a current
+ * worker running or waiting refuses it.
  */
 import { extraKey, invalid, isRecord, refusal, taskText } from './input.js'
 import { SESSION_STATE, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
-import { activeBindings } from './bindings.js'
-import { stepReviewOf, stepReviews } from './procedure-snapshot.js'
+import { stepReviewOf } from './procedures.js'
 
 export const REVIEW = Object.freeze({
   idPrefix: 'review:',
+  /** What a review decides (the owner, 2026-12-06): one procedure step, or the task's final result. */
+  kind: Object.freeze({ step: 'step', final: 'final' }),
   fields: Object.freeze(['whatToReview', 'howToVerify']),
   text: Object.freeze({ min: 1, max: 2000 }), feedback: Object.freeze({ min: 1, max: 500 }),
   approved: 'Review approved', sentBack: 'Review sent back',
@@ -25,29 +25,24 @@ export const REVIEW = Object.freeze({
   step: Object.freeze({
     approved: 'Step review approved', sentBack: 'Step review sent back',
     approvedDetail: (step) => `Step ${step.id} ${JSON.stringify(step.name)} is done. This is information only.`,
-    sentBackDetail: (step) => `Step ${step.id} ${JSON.stringify(step.name)} is open again and the task is todo. Address the owner’s reason or question. No worker was started.`,
+    sentBackDetail: (step) => `Step ${step.id} ${JSON.stringify(step.name)} is todo again. Address the owner’s reason or question. No worker was started.`,
   }),
 })
 
-export function normalizeReview(value, at, newId) {
+export function normalizeReview(value, at, newId, kind = REVIEW.kind.final) {
   if (!isRecord(value) || extraKey(value, REVIEW.fields)) invalid('review')
   const text = Object.fromEntries(REVIEW.fields.map((field) => [field, taskText(value[field], REVIEW.text, 'review.' + field)]))
-  return { id: newId(REVIEW.idPrefix), createdAt: at, ...text }
+  return { id: newId(REVIEW.idPrefix), kind, createdAt: at, ...text }
 }
 
-/** The public copy of the task's pending review, or undefined when it awaits none. */
 export function reviewOf(task) {
   if (task?.status !== STATUS.awaitingReview || !task.review) return undefined
-  const { id, whatToReview, howToVerify } = task.review
-  return { id, whatToReview, howToVerify }
+  const { id, kind, whatToReview, howToVerify } = task.review
+  return { id, kind, whatToReview, howToVerify }
 }
 
 const sessionOf = ({ sessionId, targetId }) => ({ sessionId, targetId })
-/**
- * Why the current workers keep a review from being filed or decided, or undefined when none runs or
- * waits and every state is known. A running or waiting worker is a definite refusal and wins over
- * an unknown one, which is a verification failure naming the unreachable session.
- */
+/** Why the workers keep a review from being filed or decided: a running or waiting one wins over an unknown one (a verification failure). */
 export function workersRefusal(sessions) {
   const busy = sessions.find(({ state }) => state === SESSION_STATE.running || state === SESSION_STATE.waiting)
   if (busy) return refusal(CODE.reviewSessionBusy, undefined, undefined, { ...sessionOf(busy), state: busy.state })
@@ -55,11 +50,7 @@ export function workersRefusal(sessions) {
   return unknown && refusal(CODE.reviewUnavailable, undefined, undefined, sessionOf(unknown))
 }
 
-/**
- * Why a decision on `reviewId` cannot apply to the task now (its actual reason), or undefined. A
- * running or waiting worker is named first: the host's own rule then moves the task out of review,
- * so that worker, not the status it forced, is the reason the owner needs.
- */
+/** Why a decision on `reviewId` cannot apply now; a busy worker is named before the status it forced. */
 export function decisionRefusal(task, reviewId, sessions) {
   // A step review is decided against that step's own workers; its siblings may keep working.
   const step = stepReviewOf(task, reviewId)
@@ -68,40 +59,4 @@ export function decisionRefusal(task, reviewId, sessions) {
   if (!step && task.status !== STATUS.awaitingReview) return refusal(CODE.reviewStatusChanged, undefined, undefined, { status: task.status })
   if (!step && task.review?.id !== reviewId) return refusal(CODE.reviewReplaced, 'reviewId')
   return workers
-}
-
-/**
- * The chat waiting panel's review rows, with each row's current roster. Rows are republished on any
- * board or session-state change that changes them (a detach of the last worker, an idle attach,
- * inventory reconciliation), keyed by the review ID so the panel keeps the owner's typed feedback.
- */
-export function reviewProvider({ store, onBoard, stateOf }) {
-  const list = () => {
-    const doc = store.read()
-    const row = (task, review, bindings, step) => ({
-      id: review.id, taskId: task.id, title: task.title, version: task.version, review, ...(step ? { step } : {}),
-      sessions: bindings.map((binding) => ({ bindingId: binding.bindingId, sessionId: binding.sessionId, title: binding.title, state: stateOf(binding) })),
-    })
-    return doc.tasks.flatMap((task) => {
-      const review = reviewOf(task)
-      const bindings = activeBindings(doc, task.id)
-      return [
-        ...(review ? [row(task, review, bindings)] : []),
-        ...stepReviews(task).map(({ id, name, review_record: { id: reviewId, whatToReview, howToVerify } }) => row(
-          task, { id: reviewId, whatToReview, howToVerify }, bindings.filter((binding) => binding.stepId === id), { id, name })),
-      ]
-    })
-  }
-  return {
-    list,
-    onChange: (fn) => {
-      let last = JSON.stringify(list())
-      return onBoard(() => {
-        const next = JSON.stringify(list())
-        if (next === last) return
-        last = next
-        fn()
-      })
-    },
-  }
 }

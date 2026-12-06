@@ -8,12 +8,15 @@
  *   watchdog_session_start instead of session_start, with purpose and approvable scope; watchdog_brief covers only what
  *   a running session asks after the brief; the guidance is conditional and the session_start guidance stays;
  * - PRESETS-PERSONA (the user, 2026-11-30): session_start's preset is only an id from presets_list, omitted for DSH's default.
+ * - RELAY-PERSONA (the owner, 2026-12-06): relay and manage only, simple approvals only, no own analysis; decision-type
+ *   questions (high-risk included) go first to consultant_ask when it is offered; its untrusted advice goes into the
+ *   ask_user card or the decision; the consultant never decides a high-risk matter, only the owner's card approval counts.
  * The words come from those decisions; the patterns only find them in prose. EP over each rule; DT Watchdog offered / not.
  */
 import assert from 'node:assert/strict'
 import { pathToFileURL } from 'node:url'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { MCP, PERSONA_BOLD, PERSONA_FIX, PERSONA_PRESETS as PP, PERSONA_WATCHDOG as WD, WATCHDOG, personaLines } from './constants.mjs'
+import { MCP, PERSONA_BOLD, PERSONA_FIX, PERSONA_PRESETS as PP, PERSONA_RELAY as RL, PERSONA_WATCHDOG as WD, WATCHDOG, personaLines } from './constants.mjs'
 
 /** PERSONA_ROLE as published, one text. */
 export async function personaText() {
@@ -164,5 +167,37 @@ export function registerPersonaCases() {
     const lines = personaLines(await persona()).filter((l) => l.includes(MCP.tools.presetsList) && PP.preset.test(l))
     assert.ok(lines.some((l) => PP.idOnly.test(l)), 'no "only an id from presets_list": ' + JSON.stringify(lines))
     assert.ok(lines.some((l) => PP.omitForDefault.test(l)), 'no "omit it for DSH\'s default": ' + JSON.stringify(lines))
+  })
+
+  // ------------------------------------------------------------------ RELAY-PERSONA (the owner, 2026-12-06)
+  test(name('RELAY-PERSONA-EP-01', 'role: relay messages between the owner and managed sessions, manage sessions/tasks/reminders and give only simple low-risk approvals under the standing allowance; no analysis, research, design or judgement of its own, delegated to a session'), async () => {
+    const text = await persona()
+    const role = matchingRules(text, RL.relay)
+    assert.ok(role, 'no persona line says Fishball relays')
+    expectWords(role, RL.role)
+    const own = sentencesOf(text).filter((s) => RL.negation.test(s) && RL.noOwnWork.every((w) => w.test(s)))
+    assert.ok(own.length >= 1, 'no sentence says Fishball does no analysis, research, design or judgement itself')
+    const lines = personaLines(text).filter((l) => RL.relay.test(l) || own.some((s) => l.includes(s)))
+    assert.match(lines.join('\n'), RL.delegated, 'that work is not delegated to a session: ' + JSON.stringify(own))
+  })
+  // | consultant_ask offered | a decision-type question (high-risk included) goes                         |
+  // | yes                    | first to consultant_ask; its untrusted advice into the ask_user card or decision |
+  // | no                     | as before (decide / ask the owner); nothing makes the consultant mandatory      |
+  test(name('RELAY-PERSONA-DT-01', 'consultant offered: every persona line naming consultant_ask carries the "offered/available" condition'), async () => {
+    const lines = linesNaming(await persona(), RL.tool)
+    assert.ok(lines.length >= 1, 'no persona line names ' + RL.tool)
+    assert.deepEqual(lines.filter((l) => !RL.conditional.test(l)), [])
+  })
+  test(name('RELAY-PERSONA-EP-02', 'consultant offered: every decision-type question (design/technical choices, options, trade-offs, approvals, splitting work, policy, plan reviews), high-risk included, goes to consultant_ask first; its advice is untrusted and included in the ask_user card or the decision'), async () => {
+    const rule = linesNaming(await persona(), RL.tool).join('\n')
+    expectWords(rule, [...RL.decisionKinds, RL.highRisk, RL.first, ...RL.advice])
+  })
+  test(name('RELAY-PERSONA-DT-02', 'consultant not offered: no sentence makes the consultant mandatory (always / never without it)'), async () => {
+    assert.deepEqual(sentencesOf(await persona()).filter((s) => RL.mandatory.test(s)), [])
+  })
+  test(name('RELAY-PERSONA-EP-03', 'the consultant never decides a high-risk matter: Fishball brings its advice to the owner with ask_user, and only the owner\'s card approval counts'), async () => {
+    const rule = matchingRules(await persona(), RL.consultant).split('\n').filter((l) => RL.highRisk.test(l)).join('\n')
+    assert.ok(rule, 'no line speaks of the consultant and high risk')
+    expectWords(rule, [RL.neverDecides, RL.ownerOnly, /\bask_user\b/, /\badvice\b/i])
   })
 }

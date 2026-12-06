@@ -4,7 +4,10 @@
  * window)"; R-HOST-10). Owner-only DSH Fetch routes (`connection.fetch`: exact path, owner-only,
  * Host/Origin fenced by DSH), JSON, no-store. None carries a token, a ticket or an origin, except
  * `open`'s one admission URL, which is never logged.
- * - GET status → `{state, code, detail, notice}`; POST retry → the same after the retry;
+ * - GET status → `{state, code, detail, notice, busy, launch}`; POST retry → the same after the retry.
+ *   `launch` is the Fishball port row's `{requestedPort: number|null, port: number|null, busy,
+ *   configuredPort: number|null}`: the last launch's requested port, the ready child's port, whether
+ *   the requested one was busy, and the instance's configured `childPort` the next start uses;
  * - POST restart → the status after the restart, like retry; with `refused: <code>` beside it when
  *   the restart was refused (`instance-disabled` while the instance is off, `busy` while a Fishball
  *   plugin change or the restart it queued runs) — the settings page's Restart button (the user,
@@ -61,12 +64,12 @@ async function openBody(request) {
 
 /**
  * @param ctx - the host row's context (`connection`)
- * @param service - `{status(), notice(), busy(), retry(), restart(), reconnect(), open({hostname, lang, request})}`;
+ * @param service - `{status(), notice(), busy(), launch(), retry(), restart(), reconnect(), open({hostname, lang, request})}`;
  *   `busy()` tells whether a Fishball package operation runs; `restart()` resolves `{refused?: code}`.
  */
 export function registerInstanceRoutes(ctx, service) {
   // `busy` lets the page disable Restart while a Fishball install or uninstall runs.
-  const current = () => ({ ...publicStatus(service.status()), notice: service.notice(), busy: service.busy() })
+  const current = () => ({ ...publicStatus(service.status()), notice: service.notice(), busy: service.busy(), launch: service.launch() })
   registerGetRoute(ctx, { path: R.status, fetch: () => json(current()) })
   registerPostRoutes(ctx, [
     { path: R.retry, fetch: async () => { try { await service.retry() } catch { /* the status says what happened */ } return json(current()) } },

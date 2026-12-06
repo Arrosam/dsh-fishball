@@ -49,7 +49,8 @@ export const FACADE = Object.freeze({
    * Core tools of the link itself, never offered to the model (PROPOSED, Fishball's answer
    * pending). `inbox_poll` / `inbox_ack` belong to the link and core's acceptance ledger: a model
    * ack would remove an event the ledger never accepted (R-INT-08). `pair` / `set_name` belong to
-   * the pairing module (F-PAIR). The model offer separately excludes light-only attention; these
+   * the pairing module (F-PAIR). `set_access_url` is core's own settings offer
+   * (src/targets/offer.js). The model offer separately excludes light-only attention; these
    * names are withheld from both the model and the operation-scoped bridge.
    */
   withheld: Object.freeze([TOOL.inboxPoll, TOOL.inboxAck, TOOL.pair, TOOL.setName, TOOL.setAccessUrl]),

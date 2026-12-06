@@ -1,27 +1,23 @@
 /**
- * C-TOKENS-REVEAL black-box cases, settings page and route level (../tokens/USE-CASES.md):
- * AUTH-UC-01 main 2 and 4–6, E1, E2 at the route; AUTH-UC-15 (create and copy once); AUTH-ST-08
- * (the reveal modal); the create body's boundaries (BVA within AUTH-UC-01 E1); PLAT-EP-03 row 1
- * and HAND-EP-01 row 3 (reworded: the connector's settings page and its own routes are the only
- * browser surface). Requirements R-ARCH-03, R-ARCH-04, R-CON-10, R-TOK-03, R-TOK-04, R-TOK-11;
- * design §5.9.
+ * C-TOKENS-REVEAL black-box cases at the route level (../tokens/USE-CASES.md): AUTH-UC-01 main 2
+ * and 4–6, E1, E2 at the route; the create body's boundaries (BVA within AUTH-UC-01 E1); PLAT-EP-03
+ * row 1 (the routes and the one client module's slots) and HAND-EP-01 row 3 (reworded: the
+ * connector's settings page and its own routes are the only browser surface). Requirements
+ * R-ARCH-03, R-ARCH-04, R-CON-10, R-TOK-03, R-TOK-04, R-TOK-11; design §5.9.
  *
  * Level: integration. The routes run over the real registry of ../tokens/world.mjs (a DSH storage
- * domain of the SDK under test); the page runs the real client.js in a scripted page (page.mjs)
- * whose fetch goes to those routes. DSH's own Host/Origin fence and the Plugins page in a browser
- * are other levels (`todo`, LATER).
+ * domain of the SDK under test). The page itself (the settings redesign) is in the area files
+ * beside this one (README.md).
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { caseName } from 'dsh-connector-test-helpers/cases'
-import { textOf } from 'dsh-connector-test-helpers/page/react-shim'
 import { eventually, leaksOf, worldFor } from '../tokens/world.mjs'
-import { CLIENT, FIXTURE, HTTP, ROUTE, SETTINGS_REFUSAL, SUBJECT, TOKEN_ACTION, VALUE_ANYWHERE, VALUE_PATTERN, WAIT } from './constants.mjs'
-import { click, fieldNamed, input, openTokenEditor, openTokensPage, pressNamed, saveNewToken, treeText } from './page.mjs'
+import { CLIENT, FIXTURE, HTTP, ROUTE, SETTINGS_REFUSAL, SUBJECT, VALUE_ANYWHERE, VALUE_PATTERN, WAIT } from './constants.mjs'
 import { clientSource, pageModule, routesOf, send } from './subject.mjs'
 
 const T = { timeout: WAIT.testMs }
-const ID = Object.freeze({ uc01: 'AUTH-UC-01', uc15: 'AUTH-UC-15', st08: 'AUTH-ST-08', plat03: 'PLAT-EP-03', hand01: 'HAND-EP-01' })
+const ID = Object.freeze({ uc01: 'AUTH-UC-01', plat03: 'PLAT-EP-03', hand01: 'HAND-EP-01' })
 
 function row(sdk, id, part, title, fn, todo) {
   const name = caseName(sdk, id, part, title)
@@ -203,192 +199,8 @@ export function registerSettingsPageCases(sdk) {
     assert.ok(!notice.text.includes(made.value))
   })
 
-  // ---- PLAT-EP-03 row 1 (reworded): the connector's one browser module ----
-
-  row(sdk, ID.plat03, '1 (module)', `client.js loads one module ${CLIENT.moduleId}: a client plugin ${CLIENT.pluginName} injecting exactly slots, locale and configForms, requiring only react and the primitives`, async (t) => {
-    const world = await worldFor(t, sdk)
-    const page = await openTokensPage(t, { sdk, world, routes: await routesOf(sdk, world) })
-    assert.equal(page.definition.id, CLIENT.moduleId)
-    assert.equal((page.plugin.default ?? page.plugin).name, CLIENT.pluginName)
-    assert.deepEqual([...((page.plugin.default ?? page.plugin).inject ?? [])].sort(), [...CLIENT.inject].sort())
-    assert.deepEqual(page.required.filter((r) => !CLIENT.requires.includes(r)), [])
-    assert.deepEqual(page.errors, [])
-  })
-  for (const fishballSettings of [false, true]) {
-    const surface = fishballSettings ? 'Plugins and Fishball Settings' : 'standalone Plugins'
-    row(sdk, ID.plat03, '1 (slot: ' + surface + ')', 'Connector contributes only its editors to ' + surface + ' and withdraws all of them on unload', async (t) => {
-      const world = await worldFor(t, sdk)
-      const page = await openTokensPage(t, { sdk, world, routes: await routesOf(sdk, world), fishballSettings })
-      const expected = [[CLIENT.slot, CLIENT.slotKey]]
-      if (fishballSettings) expected.push([CLIENT.fishballEditorSlot, CLIENT.servedNamespace])
-      const live = () => page.registrations.filter((r) => !r.disposed).map(({ options }) => [options.name, options.key ?? options.id]).sort()
-      assert.deepEqual(live(), expected.sort())
-      assert.deepEqual(page.served, [[CLIENT.servedNamespace]])
-      await page.dispose()
-      assert.deepEqual(live(), [], 'all live settings registrations are removed')
-    })
-  }
-  row(sdk, ID.plat03, '1 (locale)', `its locale namespace ${CLIENT.localeNamespace} has en and zh with the same keys`, async (t) => {
-    const world = await worldFor(t, sdk)
-    const page = await openTokensPage(t, { sdk, world, routes: await routesOf(sdk, world) })
-    const mine = page.dictionaries.filter((d) => d.ns === CLIENT.localeNamespace)
-    assert.equal(mine.length, 1, 'locale registrations of the namespace')
-    for (const lang of CLIENT.locales) assert.ok(mine[0].dicts[lang] && Object.keys(mine[0].dicts[lang]).length > 0, 'no ' + lang + ' dictionary')
-    assert.deepEqual(Object.keys(mine[0].dicts.zh).sort(), Object.keys(mine[0].dicts.en).sort())
-    assert.deepEqual(page.dictionaries.filter((d) => d.ns !== CLIENT.localeNamespace).map((d) => d.ns), [], 'another locale namespace')
-  })
-  row(sdk, ID.plat03, '1 (no style)', 'loading and opening the page adds no style element, stylesheet link, adopted stylesheet or head/body node', async (t) => {
-    const world = await worldFor(t, sdk)
-    const page = await openTokensPage(t, { sdk, world, routes: await routesOf(sdk, world) })
-    await page.open()
-    assert.deepEqual(page.created.tags.filter((tag) => CLIENT.styleTags.includes(tag)), [])
-    assert.deepEqual(page.created.appended, [])
-    assert.deepEqual(page.document.adoptedStyleSheets, [])
-  })
   row(sdk, ID.plat03, '1 (no other slot)', 'client.js names no other host-DSH slot (no sidebar, header, chat or bundle card)', () => {
     const source = clientSource()
     assert.deepEqual(CLIENT.otherSlots.filter((s) => source.includes(`'${s}'`) || source.includes(`"${s}"`) || source.includes('`' + s + '`')), [])
   })
-  row(sdk, ID.plat03, '1 (no embed-UI)', 'with embed-UI absent (only the connector\'s client loaded), the page, New token and the modal work', async (t) => {
-    const world = await worldFor(t, sdk)
-    const page = await openTokensPage(t, { sdk, world, routes: await routesOf(sdk, world) })
-    const view = await page.open()
-    await saveNewToken(page, view, FIXTURE.labelA)
-    // The create answer lands after real storage writes, so the modal is waited for as in openWithModal.
-    await page.until(() => view.modal().length === 1)
-    assert.equal(view.modal().length, 1)
-  })
-
-  // ---- AUTH-UC-15 and AUTH-ST-08: create, copy once, close (Use Case, State Transition) ----
-
-  /** The value the modal shows (its value element's text or value). */
-  function revealed(view) {
-    const node = view.one(CLIENT.attr.reveal)
-    return (typeof node.props.value === 'string' ? node.props.value : textOf(node)).trim()
-  }
-  async function openWithModal(t, sdk_, options) {
-    const world = await worldFor(t, sdk_, options)
-    const page = await openTokensPage(t, { sdk: sdk_, world, routes: await routesOf(sdk_, world) })
-    const view = await page.open()
-    assert.equal(view.modal().length, 0, 'a modal is open before New token')
-    await saveNewToken(page, view, FIXTURE.labelA)
-    await page.until(() => view.modal().length === 1)
-    const value = revealed(view)
-    return { world, page, view, value }
-  }
-
-  row(sdk, ID.uc15, 'main 1', 'New token POSTs {label} to the page-relative create route, never with a value in the URL', async (t) => {
-    const { page, value } = await openWithModal(t, sdk)
-    const posts = page.requests.filter((r) => r.method === ROUTE.post)
-    assert.equal(posts.length, 1)
-    assert.equal(posts[0].url, new URL(ROUTE.createRelative, FIXTURE.baseURI).href)
-    assert.deepEqual(JSON.parse(posts[0].body), { label: FIXTURE.labelA })
-    assert.ok(page.requests.every((r) => !r.url.includes(value)), 'a request URL carries the value')
-  })
-  row(sdk, ID.st08, 1, 'Closed → New token, created → Open: the value element shows exactly the created value, which authenticates as the new entry', async (t) => {
-    const { world, view, value } = await openWithModal(t, sdk)
-    assert.match(value, VALUE_PATTERN)
-    const entry = world.registry.match(value)
-    assert.ok(entry, 'the shown value matches no entry')
-    assert.equal(entry.label, FIXTURE.labelA)
-    assert.equal(view.find(CLIENT.attr.reveal).length, 1)
-  })
-  row(sdk, ID.st08, 2, 'Open → Copy → Open (copied): navigator.clipboard.writeText gets exactly the value, once', async (t) => {
-    const { page, view, value } = await openWithModal(t, sdk)
-    click(view.one(CLIENT.attr.copy))
-    await page.until(() => page.clipboard.length > 0)
-    assert.deepEqual(page.clipboard, [value])
-    assert.equal(view.modal().length, 1, 'Copy closed the modal')
-  })
-  for (const copied of [false, true]) {
-    row(sdk, ID.st08, `3 (${copied ? 'after Copy' : 'without Copy'})`, `Open${copied ? ' (copied)' : ''} → Close → Closed: the modal is gone and no value is anywhere in the page tree`, async (t) => {
-      const { page, view, value } = await openWithModal(t, sdk)
-      if (copied) click(view.one(CLIENT.attr.copy))
-      const [modal] = view.modal()
-      assert.equal(typeof modal.props.onClose, 'function', 'the Modal has no onClose (Close)')
-      modal.props.onClose()
-      await page.until(() => view.modal().length === 0)
-      assert.ok(!treeText(view.tree()).includes(value), 'the value is still in the page')
-      assert.deepEqual(view.find(CLIENT.attr.reveal), [])
-      assert.deepEqual(page.clipboard, copied ? [value] : [])
-    })
-  }
-  row(sdk, ID.st08, 4, 'Closed → the page re-rendered and opened again → Closed: the new entry is listed by key without a value; nothing reopens the modal', async (t) => {
-    const { world, page, view, value } = await openWithModal(t, sdk)
-    view.modal()[0].props.onClose()
-    await page.until(() => view.modal().length === 0)
-    const { entryKey } = world.registry.match(value)
-    await page.settle()
-    assert.equal(view.modal().length, 0, 'the modal reopened on a re-render')
-    view.close()
-    const again = await page.open()
-    assert.equal(again.find(CLIENT.attr.row, entryKey).length, 1, 'the new entry is not listed')
-    assert.equal(again.modal().length, 0, 'the modal reopened')
-    assert.ok(!treeText(again.tree()).includes(value), 'the reopened page shows the value')
-  })
-  row(sdk, ID.st08, 5, 'Closed → New token, refused (the create fails) → Closed: no modal; the refusal code is shown; nothing created', async (t) => {
-    const world = await worldFor(t, sdk)
-    const page = await openTokensPage(t, { sdk, world, routes: await routesOf(sdk, world) })
-    const view = await page.open()
-    world.failSaves = true
-    await saveNewToken(page, view, FIXTURE.labelA)
-    await page.until(() => view.text().includes(ROUTE.operationFailed))
-    assert.equal(view.modal().length, 0, 'a modal opened for a refused create')
-    assert.ok(view.text().includes(ROUTE.operationFailed), 'the refusal code is not shown')
-    assert.ok(!VALUE_ANYWHERE.test(treeText(view.tree())))
-    assert.deepEqual(world.registry.list(), [])
-  })
-  row(sdk, ID.uc15, 'main 6', 'the page lists each entry by its key with its label, and never a value', async (t) => {
-    const { world, page, view, value } = await openWithModal(t, sdk)
-    view.modal()[0].props.onClose()
-    await page.until(() => view.modal().length === 0)
-    for (const item of world.doc.tokens) {
-      const rows = view.find(CLIENT.attr.row, item.key)
-      assert.equal(rows.length, 1, 'no row for ' + item.label)
-      // The label is shown in its row, as text or as the value of its (editable) label field.
-      assert.ok(view.shown(rows[0]).includes(item.label), 'the row does not show its label ' + item.label)
-    }
-    assert.ok(world.doc.tokens.some((i) => i.label === FIXTURE.labelA))
-    assert.ok(!VALUE_ANYWHERE.test(treeText(view.tree())), 'a value is on the page')
-    assert.ok(!treeText(view.tree()).includes(value))
-  })
-  row(sdk, ID.uc15, 'save', 'a label edit saved from the page goes through form.mutate as one set of [tokens] with the read revision; the notice is fetched after the save', async (t) => {
-    const { world, page, view } = await openWithModal(t, sdk)
-    view.modal()[0].props.onClose()
-    await page.until(() => view.modal().length === 0)
-    const [item] = world.doc.tokens
-    await editTokenLabel(page, view, item.key, FIXTURE.renamed)
-    const noticesBefore = page.requests.filter((r) => r.url.endsWith(ROUTE.noticeRelative)).length
-    pressNamed(view.find(CLIENT.attr.row, item.key), TOKEN_ACTION.save)
-    await page.until(() => page.mutations.length > 0)
-    const [{ ops, expected }] = page.mutations
-    assert.equal(expected, FIXTURE.revision)
-    assert.deepEqual(ops.map((o) => [o.op, o.path]), [[CLIENT.setOp, [CLIENT.tokensField]]])
-    assert.deepEqual(ops[0].value, [{ ...item, label: FIXTURE.renamed }])
-    await page.until(() => page.requests.filter((r) => r.url.endsWith(ROUTE.noticeRelative)).length > noticesBefore)
-    assert.equal(world.registry.get(item.key).label, FIXTURE.renamed)
-  })
-  row(sdk, ID.uc15, 'notice', 'a save of a list with a hand-added item is refused token-duplicate; the page shows the notice naming its label, and no key or value', async (t) => {
-    const world = await worldFor(t, sdk)
-    const made = await world.registry.create(FIXTURE.labelA)
-    // The document was edited by hand (an item with no record), and the owner presses Save on it.
-    world.doc.tokens = [...world.doc.tokens, { label: FIXTURE.handLabel, enabled: true, key: FIXTURE.handKey }]
-    const page = await openTokensPage(t, { sdk, world, routes: await routesOf(sdk, world) })
-    const view = await page.open()
-    // An ordinary edit (so the save is not empty), saved together with the hand-added item.
-    await editTokenLabel(page, view, made.entryKey, FIXTURE.renamed)
-    pressNamed(view.find(CLIENT.attr.row, made.entryKey), TOKEN_ACTION.save)
-    await page.until(() => view.find(CLIENT.attr.notice).length === 1 && textOf(view.one(CLIENT.attr.notice)).includes(FIXTURE.handLabel))
-    assert.equal(world.restored.length, 1, 'the refused save was not restored')
-    const notice = textOf(view.one(CLIENT.attr.notice))
-    assert.ok(!notice.includes(FIXTURE.handKey), 'the notice shows the entry key')
-    assert.ok(!treeText(view.tree()).includes(made.value), 'the page shows a value')
-  })
-}
-
-/** Opens the inline editor in the specified row and types a label draft. */
-async function editTokenLabel(page, view, key, label) {
-  await openTokenEditor(page, view, key)
-  input(fieldNamed(view.find(CLIENT.attr.row, key), TOKEN_ACTION.label), label)
-  await page.settle()
 }

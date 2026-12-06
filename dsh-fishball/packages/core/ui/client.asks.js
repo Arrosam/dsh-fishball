@@ -53,6 +53,7 @@ window.__ModuleLoader__.load({
       choiceSeparator: ', ',
       // The middle dot between a row's session and title, and in the meta line.
       dot: '·',
+      stageSeparator: '/', wordSeparator: ' ', labelSeparator: ': ',
       /**
        * The whole pile folds to its heading (the user, 2026-11-28: collapsed by default). The choice
        * is kept in sessionStorage so remounts (switching conversations) and reloads in the same tab
@@ -151,7 +152,7 @@ window.__ModuleLoader__.load({
     const en = {
       waiting: 'Waiting for you',
       'header.question': 'Question',
-      'header.review': 'Task review', 'header.stepReview': 'Step review',
+      'header.review': 'Task review', 'header.stepReview': 'Review stage',
       'question.custom': 'Your own answer (optional)',
       'question.approves': 'Choosing this approves one high-risk request',
       'question.skip': 'Skip',
@@ -167,7 +168,7 @@ window.__ModuleLoader__.load({
     const zh = {
       waiting: '等你处理',
       'header.question': '问题',
-      'header.review': '任务复核', 'header.stepReview': '步骤复核',
+      'header.review': '任务复核', 'header.stepReview': '复核阶段',
       'question.custom': '你自己的回答（可选）',
       'question.approves': '选择此项即批准一个高风险请求',
       'question.skip': '跳过',
@@ -484,10 +485,11 @@ window.__ModuleLoader__.load({
      * A row's title: its header, else the question text, since a generic "Question" title would
      * leave collapsed rows indistinguishable.
      */
-    // A task board step review names its step beside the task's title (the procedure design, Q8).
-    const titleOf = ({ question, contributed }) => (contributed
-      ? [contributed.title, contributed.step?.name].filter(Boolean).join(ASKS_UI.summarySeparator)
-      : question.header?.trim() || question.question)
+    const titleOf = ({ question, contributed }) => (contributed ? contributed.title : question.header?.trim() || question.question)
+    /** A task board review's row label; a step's names its stage and itself, "Review stage n/N: <step>" (the owner, 2026-12-06). */
+    const reviewLabel = (t, step) => (step
+      ? t('header.stepReview') + ASKS_UI.wordSeparator + step.stage + ASKS_UI.stageSeparator + step.stages + ASKS_UI.labelSeparator + step.name
+      : t('header.review'))
     const contributedRows = (rows) => (Array.isArray(rows) ? rows : [])
       .filter((row) => typeof row?.id === 'string' && typeof row.source === 'string' && typeof row.title === 'string')
       .map((contributed) => ({ contributed, key: JSON.stringify([contributed.source, contributed.id]) }))
@@ -799,7 +801,7 @@ window.__ModuleLoader__.load({
                 return row.contributed
                   ? h(WaitingRow, {
                     ...props, glyph: GLYPH_NAME.review,
-                    label: row.contributed.source === ASKS_UI.reviewSource ? t(row.contributed.step ? 'header.stepReview' : 'header.review') : undefined,
+                    label: row.contributed.source === ASKS_UI.reviewSource ? reviewLabel(t, row.contributed.step) : undefined,
                     attributes: { 'data-fishball-waiting-source': row.contributed.source },
                   },
                     renderSlot?.(ASKS_UI.rowSlot, { row: row.contributed, stale, expanded: open && pileOpen, refresh: stream.refresh }, { only: row.contributed.source }))

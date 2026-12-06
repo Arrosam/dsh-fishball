@@ -9,7 +9,7 @@ export function settingsStatus(config, settings, state, at) {
   const held = state?.rows.filter(row => row.state === STATE.held) ?? []
   const unconfirmed = state?.batches.filter(unsettled) ?? []
   const review = state?.batches.slice(-LIMITS.batch).reverse().map(({ id, kind, at, delivery, entries }) =>
-    ({ id, kind, at, delivery: delivery ?? 'shadow', count: entries.length })) ?? []
+    ({ id, kind, at, delivery, count: entries.length })) ?? []
   const dueAt = settings.digestEnabled ? lastDigestAt(settings, at) : null
   return {
     configured, account: configured ? config.user : null,

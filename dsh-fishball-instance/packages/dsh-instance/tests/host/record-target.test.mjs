@@ -7,7 +7,8 @@
  * - childTargetUrl (hosted.js JSDoc, MULTI-2): the reserved parent's URL, or '' without a usable
  *   connector; no remote override exists;
  * - the launch overlay (overlay.js JSDoc, R-HOST-04): the child-side row with config exactly
- *   `{targetUrl}`, no token and no key;
+ *   `{targetUrl, requestedPort, trustedHost}` (the settings redesign added the launch's Fishball port
+ *   and trusted host, both null for a launch that names none), no token and no key;
  * - the host row's surface (R-ARCH-05, R-HOST-05, MULTI-2) and model sync's names (Q-G7).
  */
 import assert from 'node:assert/strict'
@@ -108,9 +109,9 @@ eachSdk((sdk) => {
   }
   const inserted = (ops) => ops.filter((op) => Array.isArray(op?.insert)).flatMap((op) => op.insert)
   for (const [title, targetUrl] of [['a blank target', FIXTURE.blank], ['the host connector URL', parent], ['a remote target', FIXTURE.remote]]) {
-    caseTest(sdk, 'HOST-UC-06', 'post', `the overlay inserts dsh-instance-child with config exactly {targetUrl} for ${title}`, async (t) => {
+    caseTest(sdk, 'HOST-UC-06', 'post', `the overlay inserts dsh-instance-child with config exactly {targetUrl, requestedPort: null, trustedHost: null} for ${title} (no port named)`, async (t) => {
       const row = inserted(await overlayFor(t, { targetUrl })).find((r) => r.id === IMPORT.childRow)
-      assert.deepEqual(row?.config, { [IMPORT.targetField]: targetUrl })
+      assert.deepEqual(row?.config, { [IMPORT.targetField]: targetUrl, ...IMPORT.noLaunchExposure })
     })
   }
   caseTest(sdk, 'HOST-UC-06', 'post', 'no row config of the child-side row holds admissionKey or a 64-hex secret (the key derives from the lifecycle secret)', async (t) => {

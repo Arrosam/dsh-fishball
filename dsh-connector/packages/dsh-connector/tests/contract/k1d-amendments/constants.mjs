@@ -220,7 +220,8 @@ export const PORTS = Object.freeze({
   /** C-WIRE-2 (the user's q5, "Remove agentToken entirely"): setDesignated is withdrawn. */
   writerMembers: Object.freeze([['addToken', 1], ['removeToken', 1]]),
   withdrawnMember: 'setDesignated',
-  item: Object.freeze(['label', 'enabled', 'key']),
+  /** The settings redesign (2026-12-06) adds the optional `sidebar` (Show in sidebar; absent = shown). */
+  item: Object.freeze(['label', 'enabled', 'key', 'sidebar']),
   /** §5.1: "never the value, a digest or a reference". */
   itemForbidden: /value|digest|ref|secret|token/i,
   writerDoc: Object.freeze([['resolves once the document is saved', /saved/i], ['and the registry has applied it', /registry/i]]),

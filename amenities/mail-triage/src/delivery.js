@@ -5,26 +5,26 @@ import { DELIVERY, outstanding } from './store.js'
 const WAKE = Object.freeze({ queued: 'queued', duplicate: 'duplicate', admission: 'admission',
   settled: Object.freeze([DELIVERY.admitted, DELIVERY.dismissed, DELIVERY.unresolved]) })
 // Everything a delivery decision reads, without copying the mail rows.
-const deliveryView = ({ batches, ownerSettings, livePlan }) => ({ batches, ownerSettings, livePlan })
+const deliveryView = ({ batches, ownerSettings, lastDispatchAt }) => ({ batches, ownerSettings, lastDispatchAt })
 export const keyOf = batch => PLUGIN_ID + ':' + batch.id
 // Park sealed digests while disabled without dropping their mail or blocking important batches.
 export const headOf = state => state.batches.find(batch => outstanding(batch) &&
   (batch.kind !== KIND.digest || state.ownerSettings?.digestEnabled !== false))
-export const dispatchAt = state => state.livePlan?.lastDispatchAt == null ? null : state.livePlan.lastDispatchAt + TIME.minuteMs
+export const dispatchAt = state => state.lastDispatchAt === null ? null : state.lastDispatchAt + TIME.minuteMs
 
 /**
- * Live handoff of sealed batches to the core: only the oldest outstanding batch, at most one per
- * minute, retried under the same key. `live(state)` is the watcher's effective-mode decision; `patch`
- * is its lifetime-fenced store change; `signal` is the watcher's lifetime.
+ * Handoff of sealed batches to the core: only the oldest outstanding batch, at most one per
+ * minute, retried under the same key. `on(state)` is the owner's switch; `patch`
+ * is the watcher's lifetime-fenced store change; `signal` is the watcher's lifetime.
  */
-export function createLiveDelivery({ store, wake, live, patch, now, signal }) {
+export function createDelivery({ store, wake, on, patch, now, signal }) {
   let permittedKey
 
   function allow({ dedupeKey, phase }) {
     if (signal.aborted || (phase !== WAKE.admission && dedupeKey !== permittedKey)) return false
     const state = store.read(deliveryView)
     const head = headOf(state)
-    return live(state) && !!head && keyOf(head) === dedupeKey
+    return on(state) && !!head && keyOf(head) === dedupeKey
   }
 
   // Record a delivery outcome on the batch while it is still outstanding.
@@ -44,7 +44,6 @@ export function createLiveDelivery({ store, wake, live, patch, now, signal }) {
   }
 
   async function dispatch() {
-    if (!wake) return
     const before = store.read(deliveryView)
     const head = headOf(before)
     if (!head) return
@@ -53,15 +52,15 @@ export function createLiveDelivery({ store, wake, live, patch, now, signal }) {
       try { delivery = await wake.status(keyOf(head)) } catch { /* Reconcile through the same-key handoff. */ }
       if (await settle(head, delivery)) return
     }
-    const ready = state => live(state) && due(dispatchAt(state), now())
+    const ready = state => on(state) && due(dispatchAt(state), now())
     if (!ready(before)) return
     const batch = await patch(state => {
       const head = ready(state) && headOf(state)
       if (!head) return
       // Reserve the global rate slot before crossing the core boundary. A crash
       // after handoff cannot bypass pacing; even ambiguous attempts use the slot.
-      state.livePlan.lastDispatchAt = now()
-      head.attemptedAt ??= state.livePlan.lastDispatchAt
+      state.lastDispatchAt = now()
+      head.attemptedAt ??= state.lastDispatchAt
       return structuredClone(head)
     })
     if (!batch) return

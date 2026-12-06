@@ -2,14 +2,7 @@
 import { STATUS } from './statuses.js'
 import { TEXT } from './presentation.js'
 
-/**
- * The manual status table (the user, 2026-11-30): where Fishball may move a task by hand; nothing
- * else is allowed. Any status may become dropped; any but todo may become done; only in_progress and
- * blocked may become awaiting_review; only in_progress may become blocked (todo leaves only to
- * dropped by hand; the host starts it or blocks it for a wait). in_progress is
- * never set by hand: the host enters it (attach to a todo task, a running attached session, a wait's
- * end; rules.js). The owner's Reopen of a done or dropped task to todo is the owner's own write (owner.js).
- */
+/** The manual status table (the user, 2026-11-30): where Fishball may move a task by hand; in_progress is the host's. */
 export const MANUAL_TARGETS = Object.freeze({
   [STATUS.todo]: Object.freeze([STATUS.watching, STATUS.dropped]),
   [STATUS.inProgress]: Object.freeze([STATUS.watching, STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped]),
@@ -33,7 +26,7 @@ export const TRANSITION_CODE = Object.freeze({
   stateUnknown: 'SESSION_STATE_UNKNOWN',
   notAllowed: 'STATUS_TRANSITION_NOT_ALLOWED',
   initialTodo: 'INITIAL_STATUS_MUST_BE_TODO',
-  /** A procedure task reaches awaiting_review only after its last stage, and is never set done by hand. */
+  /** A running procedure's task status follows its steps; a complete one is never set done by hand. */
   procedureIncomplete: 'PROCEDURE_INCOMPLETE',
 })
 /** The recovery line each transition refusal carries. */
@@ -45,7 +38,7 @@ export const TRANSITION_HINT = Object.freeze({
   [TRANSITION_CODE.stateUnknown]: 'An attached session\'s state is unknown (its DSH is not connected). Wait until it is known, or detach it, then change the status. Marking it done or dropped is allowed now: its sessions are detached (one that cannot be reached is named in the result).',
   [TRANSITION_CODE.notAllowed]: 'Pick one of the allowed statuses. The table: ' + MANUAL_TABLE_TEXT + '. For rework on an awaiting_review task, prompt its attached session: once it runs, the task is in_progress again.',
   [TRANSITION_CODE.initialTodo]: 'New tasks start as todo; attach a session to start one.',
-  [TRANSITION_CODE.procedureIncomplete]: 'This task follows a procedure. Finish its open steps with taskboard_step (done or skip); the last one may carry the review that moves it to awaiting_review. A procedure task is never set done by hand: the owner approves its review. You can always set dropped.',
+  [TRANSITION_CODE.procedureIncomplete]: 'This task follows a procedure: its status follows its current steps until the last stage ends. Change a step instead with taskboard_attach (stepId) or taskboard_step (done, skip, redo, block); the last done may carry the review that moves it to awaiting_review. A procedure task is never set done by hand: the owner approves its review. You can always set dropped.',
 })
 
 export const CODE = Object.freeze({
@@ -54,12 +47,7 @@ export const CODE = Object.freeze({
   limitReached: 'limit-reached',
   unavailable: 'board-unavailable',
   stale: 'stale',
-  /**
-   * A review decision refused for its actual reason (docs/design/taskboard-v3 "Send back"): the task
-   * left awaiting_review (`status` names where it is now), a newer review replaced it, or an attached
-   * session runs or waits (`sessionId`, `state`). An unknown session state is a verification
-   * failure (`reviewUnavailable` naming the session), never a stale review.
-   */
+  /** A review decision refused for its actual reason; an unknown session state is a verification failure, never a stale review. */
   reviewStatusChanged: 'REVIEW_STATUS_CHANGED',
   reviewReplaced: 'REVIEW_REPLACED',
   reviewSessionBusy: 'REVIEW_SESSION_BUSY',
@@ -78,7 +66,6 @@ export const CODE = Object.freeze({
   sessionAlreadyBound: 'SESSION_ALREADY_BOUND',
   targetUnavailable: 'TARGET_UNAVAILABLE',
   targetAmbiguous: 'TARGET_AMBIGUOUS',
-  /** An attach to a done or dropped task: a closed task never has sessions (the user, 2026-11-30). */
   taskClosed: 'TASK_CLOSED',
   /** Procedures (docs/design/taskboard-procedure): the library, a task's steps and their attachments. */
   procedureNotFound: 'PROCEDURE_NOT_FOUND',

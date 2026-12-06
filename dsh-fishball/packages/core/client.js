@@ -6,8 +6,9 @@
  * src/guards/row.js); every other core row is a package subpath (`fishball-core/...`), so DSH's
  * client modules never see core mounted twice (I-PLACE probe Q-13, both SDKs).
  *
- * It starts the settings page, the package-local chunk client.settings.js, as a sub-plugin of this
- * row (F-SETTINGS), the same in a hosted child and in a standalone DSH.
+ * It starts the settings page, the package-local chunk client.settings.js, with the settings kit
+ * (client.settings-kit.js) as a sub-plugin of this row (F-SETTINGS), the same in a hosted child and in a
+ * standalone DSH.
  *
  * A chunk that fails to load loses only the settings page, logged once; a chunk that arrives after
  * this row stopped is not started (the same rule as dsh-connector-ui's parts).
@@ -18,13 +19,14 @@ window.__ModuleLoader__.load({
     const CORE = Object.freeze({
       name: 'fishball-core',
       settings: './client.settings.js',
+      // The settings kit (client.settings-kit.js): the page's look, save rule, motion and copy (docs/design/settings-redesign).
+      kit: './client.settings-kit.js',
       section: './client.fishball-settings.js',
       sectionOptions: Object.freeze({
         namespace: 'fishball-core',
         bundles: Object.freeze(['fishball-core']),
-        editors: Object.freeze(['fishball-core', 'fishball-heartbeat', 'fishball-consultant']),
-        hostedNamespace: 'dsh-instance-child',
-        extraEditors: Object.freeze(['dsh-connector', 'dsh-connector-adapter', 'dsh-connector-watchdog']),
+        // One page with tabs; the add-ons draw their cards inside it (its add-on slot), and the connector has its own section.
+        editors: Object.freeze(['fishball-core']),
       }),
       effect: 'fishball-core: settings page',
       unavailable: 'fishball core: settings page unavailable',
@@ -40,7 +42,7 @@ window.__ModuleLoader__.load({
         require.async(CORE.section)
           .then(({ sectionPlugin }) => { if (live) ctx.plugin(sectionPlugin(CORE.sectionOptions)) })
           .catch((error) => { ctx.logger?.warn?.(CORE.unavailable, error) })
-        require.async(CORE.settings).then(({ settingsPlugin }) => { if (live) ctx.plugin(settingsPlugin) })
+        Promise.all([require.async(CORE.settings), require.async(CORE.kit)]).then(([{ settingsPlugin }, kit]) => { if (live) ctx.plugin(settingsPlugin(kit)) })
           .catch((error) => { ctx.logger?.warn?.(CORE.unavailable, error) })
         return () => { live = false }
       }, CORE.effect)
@@ -50,4 +52,4 @@ window.__ModuleLoader__.load({
     return { name: CORE.name, apply }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 0e4d5c05889fe3b2 */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 851b5541e30c6b96 */

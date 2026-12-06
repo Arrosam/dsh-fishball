@@ -1,8 +1,6 @@
 /**
- * Projects (docs/design/taskboard-v3): board folders, never DSH working directories. The Default
- * Project is identified by its reserved ID, never by its display name, and is never deleted.
- * `idSpelling`: names that would read as a Project ID are reserved, so a one-segment path is never
- * ambiguous with an ID.
+ * Projects (docs/design/taskboard-v3): board folders. The Default Project is known by its reserved ID
+ * and never deleted; `idSpelling` names are reserved, so a one-segment path is never ambiguous with an ID.
  */
 export const PROJECT = Object.freeze({
   defaultId: 'p_default',

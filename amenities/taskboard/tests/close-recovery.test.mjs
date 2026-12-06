@@ -1,13 +1,7 @@
-// R3-P1-1 (review fishball-taskboard-v2 P1-1, relayed by the lead 2026-12-06; design taskboard-v3 "Recover": "If a
-// stop/release outcome is unknown, reconcile current ownership/epoch/generation; do not retry an uncertain remote effect
-// blindly. Surface unresolved outcomes for operator attention."): a crash in the middle of a close's releases. Fishball
-// closes an in_progress task with three attached idle sessions; every stop succeeds and the close commits; the releases
-// run in attach order: the first completes, the second is held in flight, the third is not yet called; then the host
-// crashes (killed, no shutdown). After the restart the close is reconciled once: the completed release is not repeated,
-// each session whose release is unknown or never made is released at most once or reported to Fishball (a wake:false
-// notice naming it, never a wake); a further restart reconciles nothing again. Technique: ST over one scenario home
-// (crash → restart → restart). The fake core's state is per process, so each boot lists again the sessions it still
-// manages.
+// R3-P1-1 (design taskboard-v3 "Recover": reconcile an unknown stop/release outcome; never retry it blindly): the host
+// crashes while Fishball's close releases three sessions (the first released, the second held, the third not yet called).
+// After the restart the close is reconciled once; a further restart reconciles nothing. The fake core's state is per
+// process, so each boot lists again the sessions it still manages.
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { scenario } from 'fishball-test-helpers/dsh-world'

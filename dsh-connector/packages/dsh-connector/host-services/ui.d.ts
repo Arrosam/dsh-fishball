@@ -68,8 +68,17 @@ export interface UiSnapshot {
   readonly marks: readonly UiMark[]
   readonly targets: readonly UiTarget[]
   readonly windows: readonly UiWindow[]
-  /** Online paired agents that provided an access URL. Served only on owner routes. */
+  /**
+   * Online paired agents with an effective sidebar URL (Override URL ▸ the agent's quick access URL),
+   * except the hosted agent and entries saved with `sidebar: false`. Served only on owner routes.
+   */
   readonly quickAccess?: readonly (UiWindow & { readonly url: string })[]
+  /**
+   * The hosted Fishball entry (the first current hosted token entry), or null without one: `show`
+   * is its token entry's `sidebar` (absent = true) and `url` its Override URL ▸ its quick access
+   * URL (`set_access_url`), null for the local default. Served with `quickAccess`.
+   */
+  readonly hosted?: { readonly show: boolean; readonly url: string | null } | null
   readonly attention: UiAttention
   readonly notice: UiNotice | null
   readonly light: { readonly on: boolean; readonly important: boolean }

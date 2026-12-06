@@ -3,10 +3,10 @@ import { mkdir, open, realpath, rename, unlink } from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
-import { LIMITS, MODE, boundedInteger as integer, codedError as error, normalizeConfig } from './config-values.js'
-import { EXTRA_FIELDS, validSettingsFields } from './settings-fields.js'
+import { LIMITS, boundedInteger as integer, codedError as error } from './config-values.js'
+import { SETTING_KEYS, validSettingsFields } from './settings-fields.js'
 
-const VERSION = 1
+const VERSION = 2
 export const DELIVERY = Object.freeze({ sealed: 'sealed', accepted: 'accepted', admitted: 'admitted', dismissed: 'dismissed', unresolved: 'unresolved', expired: 'expired' })
 /** A read projection for decisions that need only the owner settings, not the mail journal. */
 export const ownerView = ({ ownerSettings }) => ({ ownerSettings })
@@ -17,7 +17,7 @@ const PRIVATE = Object.freeze({ mode: 0o600, dirMode: 0o700, waitMs: 20 })
 const MARKER_BYTES = 256
 const active = new Set()
 const initial = () => ({ version: VERSION, cursor: null, rows: [], batches: [], lastDigest: null, digestSchedule: null,
-  ownerSettings: null, livePlan: null,
+  ownerSettings: null, lastDispatchAt: null, expired: null,
   rules: { instruction: '', revision: 0 }, lastRuleConfirmation: null, health: { watch: 'idle', model: 'idle', failures: 0, nextPollAt: null, nextModelAt: null,
     lastScanAt: null, lastClassificationAt: null, epochChanged: false }, lastImportantAt: null, budget: { date: null, calls: 0 } })
 
@@ -31,7 +31,6 @@ const stateNames = new Set(['pending', 'held', 'eligible', 'routine', 'recorded'
 function validRow(row) {
   return record(row) && id(row.email_id) && integer(row.uid, 1, LIMITS.uid) && integer(row.uidValidity, 1, LIMITS.uid) &&
     text(row.sender, LIMITS.senderBytes) && text(row.subject, LIMITS.subjectChars * 4) && stateNames.has(row.state) &&
-    (row.live === undefined || typeof row.live === 'boolean') &&
     (row.reason === null || text(row.reason, 64)) && instant(row.discoveredAt) &&
     (row.state !== 'held' || instant(row.heldAt) && moment(row.retryAt)) &&
     (row.state !== 'eligible' || instant(row.eligibleAt)) &&
@@ -40,7 +39,7 @@ function validRow(row) {
 function validBatch(batch) {
   return record(batch) && id(batch.id) && instant(batch.at) && text(batch.text, LIMITS.payloadBytes) &&
     (batch.kind === 'digest' ? date(batch.occurrence) : batch.kind === 'important' && batch.occurrence === null) &&
-    (batch.delivery === undefined || Object.values(DELIVERY).includes(batch.delivery)) &&
+    Object.values(DELIVERY).includes(batch.delivery) &&
     (batch.attemptedAt === undefined || instant(batch.attemptedAt)) &&
     (batch.delivery === DELIVERY.expired ? instant(batch.expiredAt) : batch.expiredAt === undefined) &&
     // A digest may carry only the count of expired unconfirmed batches.
@@ -51,25 +50,16 @@ function validBatch(batch) {
 }
 const validDigest = value => value === null || record(value) && date(value.date) && instant(value.at) && typeof value.skipped === 'boolean'
 const validSchedule = value => value === null || record(value) && text(value.zone, 128) && text(value.time, 5) && instant(value.since)
-function validOwnerSettings(saved) {
-  if (saved == null) return true // Phase 1 records have no owner settings.
-  if (!record(saved) || !integer(saved.revision, 1) || typeof saved.excerptConsent !== 'boolean' || typeof saved.wakeConsent !== 'boolean' ||
-      !Object.values(MODE).includes(saved.mode) || (saved.route !== null && !record(saved.route)) ||
-      (saved.route === null && saved.excerptConsent)) return false
-  try {
-    const config = normalizeConfig({ ...saved, mode: saved.timeZone === null && saved.mode === MODE.shadow ? undefined : saved.mode,
-      timeZone: saved.timeZone ?? undefined, route: saved.route ?? undefined })
-    return saved.pollIntervalSeconds === config.pollIntervalSeconds && saved.digestTime === config.digestTime &&
-      (!EXTRA_FIELDS.some(key => Object.hasOwn(saved, key)) || validSettingsFields(saved))
-  } catch { return false }
-}
+// Nothing saved yet means Off. A migrated save may lack the timeout and (Phase 1) the digest flag; readers default both.
+const OPTIONAL_SAVED = Object.freeze(['modelTimeoutSeconds', 'digestEnabled'])
+const validOwnerSettings = saved => saved === null || record(saved) && integer(saved.revision, 1) &&
+  SETTING_KEYS.every(key => OPTIONAL_SAVED.includes(key) || Object.hasOwn(saved, key)) && validSettingsFields({ digestEnabled: false, ...saved })
 function validState(value) {
   if (!record(value) || value.version !== VERSION) return false
   const { cursor, rows, batches, health, budget, rules, lastRuleConfirmation, lastImportantAt, lastDigest, digestSchedule, resetWindow, evictedBatches } = value
-  const { livePlan, ownerSettings } = value
-  if (!validOwnerSettings(ownerSettings) || (livePlan != null && (!record(livePlan) || !moment(livePlan.lastImportantAt) ||
-      !moment(livePlan.lastDispatchAt) || !validDigest(livePlan.lastDigest) || !validSchedule(livePlan.digestSchedule) ||
-      (livePlan.expired != null && (!record(livePlan.expired) || !integer(livePlan.expired.count, 1) || !instant(livePlan.expired.at)))))) return false
+  const { ownerSettings, lastDispatchAt, expired } = value
+  if (!validOwnerSettings(ownerSettings) || !moment(lastDispatchAt) ||
+      (expired !== null && (!record(expired) || !integer(expired.count, 1) || !instant(expired.at)))) return false
   if (!(cursor === null || record(cursor) && integer(cursor.uidValidity, 1, LIMITS.uid) && integer(cursor.uid, 0, LIMITS.uid)) ||
       (resetWindow !== undefined && resetWindow !== null && !integer(resetWindow, 1, LIMITS.uid)) ||
       (evictedBatches !== undefined && !integer(evictedBatches)) ||
@@ -88,6 +78,32 @@ export function stateFilename(binding) {
   return createHash('sha256').update(key).digest('hex') + '.json'
 }
 
+const V1 = Object.freeze({ version: 1, live: 'live', modes: Object.freeze(['off', 'shadow', 'live']), unsettled: Object.freeze(['pending', 'held', 'eligible']),
+  // Codes of the deleted route attestation and consent re-check.
+  modelCodes: Object.freeze(['privacy-denied', 'route-unverified']), idle: 'idle' })
+/**
+ * Store v1 → v2 (one switch), in memory; the next change writes v2. Only an owner really running Live (route and both
+ * consents) stays on. Shadow evidence never wakes, so its unsettled rows, its batches and its clocks are dropped; the
+ * Live clocks move to the top level. Anything else malformed is left for validState to refuse.
+ */
+function migrate(value) {
+  if (value?.version !== V1.version) return value
+  const { livePlan, ownerSettings: saved, rows, batches, health, ...kept } = value
+  if (saved != null && (!V1.modes.includes(saved.mode) || typeof saved.excerptConsent !== 'boolean' || typeof saved.wakeConsent !== 'boolean')) return value
+  const model = V1.modelCodes.includes(health?.model) ? { model: V1.idle, nextModelAt: null } : {}
+  return {
+    ...kept, version: VERSION, lastImportantAt: livePlan?.lastImportantAt ?? null, lastDispatchAt: livePlan?.lastDispatchAt ?? null,
+    lastDigest: livePlan?.lastDigest ?? null, digestSchedule: livePlan?.digestSchedule ?? null, expired: livePlan?.expired ?? null,
+    ownerSettings: saved == null ? null : {
+      revision: saved.revision, enabled: saved.mode === V1.live && saved.route !== null && saved.excerptConsent && saved.wakeConsent,
+      route: saved.route, digestTime: saved.digestTime, timeZone: saved.timeZone,
+      ...(saved.digestEnabled === undefined ? {} : { digestEnabled: saved.digestEnabled }),
+    },
+    rows: rows?.filter(row => row?.live === true || !V1.unsettled.includes(row?.state)).map(({ live, ...row }) => row),
+    batches: batches?.filter(batch => batch?.delivery !== undefined), health: { ...health, ...model },
+  }
+}
+
 export async function readShadowFile(file) {
   let fd
   try { fd = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW) }
@@ -95,7 +111,7 @@ export async function readShadowFile(file) {
   try {
     const stat = await fd.stat()
     if (!stat.isFile() || stat.nlink !== 1 || stat.size > LIMITS.storeBytes) throw error('store-corrupt')
-    const value = JSON.parse(await fd.readFile('utf8'))
+    const value = migrate(JSON.parse(await fd.readFile('utf8')))
     if (!validState(value)) throw error('store-corrupt')
     return value
   } catch { throw error('store-corrupt') } finally { await fd.close() }
@@ -130,7 +146,7 @@ export async function openShadowStore(directory, binding) {
   return Object.freeze({
     signal: privacy.signal,
     onSettingsChange(fn) { settingsListeners.add(fn); return () => settingsListeners.delete(fn) },
-    // A caller that needs one field passes a projection, so a consent check does not copy the whole journal.
+    // A caller that needs one field passes a projection, so a settings check does not copy the whole journal.
     read(select = whole => whole) {
       if (uncertain) throw error('store-reconcile-required')
       return structuredClone(select(state))

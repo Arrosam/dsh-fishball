@@ -1,7 +1,4 @@
-/**
- * The Task board's one style sheet (`css`), built from the resources' class names, hooks and tokens.
- * A package-local chunk of fishball-taskboard's client; client.js composes its `part`.
- */
+/** The Task board's one style sheet (`css`), built from the resources' class names, hooks and tokens. A part of client.js. */
 window.__ModuleLoader__.load({
   id: 'fishball-taskboard',
   chunk: 'client.style.js',
@@ -14,6 +11,7 @@ window.__ModuleLoader__.load({
       /** A custom property read as a CSS value: each built `var(...)` comes from here. */
       const cssVar = (name) => `var(${name})`
       const accentVar = cssVar(BOARD.cssVar.accent)
+      const accentTextVar = cssVar(BOARD.cssVar.accentText)
       const toneVar = cssVar(BOARD.cssVar.tone)
       const warnVar = cssVar(BOARD.token.warn)
       const reviewVar = cssVar(BOARD.token.review)
@@ -26,30 +24,62 @@ window.__ModuleLoader__.load({
       })
       /** Each session state's colour, for its badge: running is the accent, unknown a warning. */
       const SESSION_TONE = Object.freeze({ running: accentVar, waiting: warnVar, idle: secondaryVar, unknown: warnVar })
-      /** Each procedure step state's colour, for its badge and its card row's edge. */
-      const STEP_TONE = Object.freeze({
-        pending: cssVar(BOARD.token.tertiary), open: accentVar, review: reviewVar, done: successVar, skipped: cssVar(BOARD.token.tertiary),
-      })
+      /** Each procedure step status's colour, for its badge and its card row's edge: a task status's, or its own pending and skipped. */
+      const STEP_TONE = Object.freeze({ ...TONE, pending: cssVar(BOARD.token.tertiary), skipped: cssVar(BOARD.token.tertiary) })
 
-      // A chip carries its own tone, so it reads right outside a task's row too (the procedure screens).
-      const tones = statuses.map((status) => [HOOK.status, HOOK.count, HOOK.chip].map((hook) => `.${S.root} [${hook}="${status}"]`).join(',') + `{${BOARD.cssVar.tone}:${TONE[status]}}`)
-      const sessionTones = Object.entries(SESSION_TONE).map(([state, tone]) => `.${S.root} [${HOOK.sessionState}="${state}"]{${BOARD.cssVar.tone}:${tone}}`)
-      const stepTones = Object.entries(STEP_TONE).map(([state, tone]) => `.${S.root} [${HOOK.stepState}="${state}"]{${BOARD.cssVar.tone}:${tone}}`)
+      /** Each value's tone for the elements wearing it under `hooks`. A chip carries its own tone, so it reads right outside a task's row too. */
+      const toneRules = (hooks, table) => Object.entries(table).map(([value, tone]) => hooks.map((hook) => `.${S.root} [${hook}="${value}"]`).join(',') + `{${BOARD.cssVar.tone}:${tone}}`)
       const condensedOf = (status) => `.${S.condensed}[${HOOK.status}="${status}"]`
+      const M = BOARD.motion
+      /**
+       * The board's shared motions (BOARD.motion), CSS only: each class names its own keyframes. A move slides
+       * from `fromY` and a recolor animates the registered status colour from `fromTone` (both set by the
+       * scrollport); a row that moves and recolours wears both. Enter slides by `translate`, so it composes
+       * with a positioning transform (the "Quoted" tip's). Changes of colour or state (a status, a pressed or
+       * hovered control, a chevron turning) transition over the change token. Reduced motion turns all off.
+       */
+      const CHANGING = [
+        ...[HOOK.status, HOOK.chip, HOOK.count, HOOK.sessionState, HOOK.stepState].map((hook) => `.${S.root} [${hook}]`),
+        ...[S.card, S.line, S.homeRow, S.tile, S.pulseTile, S.folder, S.crumb, S.ancestor, S.reveal, S.zoneToggle, S.toggle, S.chevron, S.quote, S.quoteMark, S.quoteBox, S.count, S.rowTitle, S.rowPath, S.currentQuote, S.link, S.groupToggle].map((name) => '.' + name),
+      ]
+      const motionCss = [
+        `@property ${BOARD.cssVar.tone}{syntax:'<color>';inherits:true;initial-value:transparent}`,
+        `@keyframes ${S.enter}{from{opacity:0;translate:0 ${M.entryPx}px}}`,
+        `@keyframes ${S.exit}{to{opacity:0}}`,
+        // Opening and closing regions grow from and shrink to no height (keywords interpolate: the board's
+        // root allows it), clipped only while they move so a glow or focus ring is never cut afterwards.
+        `.${S.root}{interpolate-size:allow-keywords}`,
+        `@keyframes ${S.expand}{from{height:0;padding-block:0;opacity:0;overflow:hidden}to{overflow:hidden}}`,
+        `@keyframes ${S.collapse}{from{overflow:hidden}to{height:0;padding-block:0;opacity:0;overflow:hidden}}`,
+        `.${S.expand}{animation:${S.expand} ${M.enter.ms}ms ${M.enter.easing}}`,
+        `.${S.collapse}{animation:${S.collapse} ${M.exit.ms}ms ${M.exit.easing} forwards}`,
+        // A native disclosure (a procedure step's instruction) opens and closes the same way.
+        `.${S.root} details::details-content{block-size:0;opacity:0;overflow:clip;transition:block-size ${M.exit.ms}ms ${M.exit.easing},opacity ${M.exit.ms}ms ${M.exit.easing},content-visibility ${M.exit.ms}ms ${M.exit.easing} allow-discrete}`,
+        `.${S.root} details[open]::details-content{block-size:auto;opacity:1;transition-duration:${M.enter.ms}ms;transition-timing-function:${M.enter.easing}}`,
+        `@keyframes ${S.move}{from{transform:translateY(var(${M.fromY}))}}`,
+        `@keyframes ${S.recolor}{from{${BOARD.cssVar.tone}:var(${M.fromTone})}}`,
+        `.${S.enter}{animation:${S.enter} ${M.enter.ms}ms ${M.enter.easing} backwards}`,
+        `.${S.exit}{animation:${S.exit} ${M.exit.ms}ms ${M.exit.easing} forwards}`,
+        `.${S.move}{animation:${S.move} ${M.move.ms}ms ${M.move.easing}}`,
+        `.${S.recolor}{animation:${S.recolor} ${M.change.ms}ms}`,
+        `.${S.move}.${S.recolor}{animation:${S.move} ${M.move.ms}ms ${M.move.easing},${S.recolor} ${M.change.ms}ms}`,
+        `:is(${CHANGING.join(',')}){transition-property:${BOARD.cssVar.tone},background-color,border-color,color,opacity,box-shadow,transform;transition-duration:${M.change.ms}ms}`,
+        // Important: the reduced-motion choice beats every motion rule above, whatever its specificity.
+        `@media ${M.query}{.${S.root},.${S.root} *{animation:none!important;transition:none!important}}`,
+      ]
       const focusRing = 'outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px'
       const css = [
-        `.${S.root}{${BOARD.cssVar.accent}:${BOARD.accent.fishball};position:relative;display:flex;flex-direction:column;gap:12px;padding:${BOARD.panePx}px;height:100%;box-sizing:border-box;overflow:auto;overflow-x:hidden;overflow-anchor:none;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-primary)}`,
+        `.${S.root}{${BOARD.cssVar.accent}:${BOARD.accent.fishball};${BOARD.cssVar.accentText}:${mix(accentVar, BOARD.mix.accentText, 'var(--dsw-alias-label-primary)')};position:relative;display:flex;flex-direction:column;gap:12px;padding:${BOARD.panePx}px;height:100%;box-sizing:border-box;overflow:auto;overflow-x:hidden;overflow-anchor:none;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-primary)}`,
         `[${BOARD.accent.brandAttribute}="${BOARD.accent.deepseek}"] .${S.root}{${BOARD.cssVar.accent}:${cssVar(BOARD.accent.business)}}`,
-        ...tones,
-        ...sessionTones,
-        ...stepTones,
+        ...toneRules([HOOK.status, HOOK.count, HOOK.segment, HOOK.chip], Object.fromEntries(statuses.map((status) => [status, TONE[status]]))),
+        ...toneRules([HOOK.sessionState], SESSION_TONE),
+        ...toneRules([HOOK.stepState], STEP_TONE),
         // Only the tab's own native controls: DSH's Buttons keep their own focus style.
-        `${[S.toggle, S.link, S.groupToggle, S.select, S.quote, S.input, S.count, S.pulseTile, S.rowTitle, S.rowPath, S.tile, S.crumb, S.ancestor, S.folder, S.reveal].map((name) => `.${name}:focus-visible`).join(',')},.${S.root} summary:focus-visible{${focusRing}}`,
+        `${[S.toggle, S.link, S.groupToggle, S.select, S.quote, S.input, S.segment, S.count, S.pulseTile, S.zoneToggle, S.rowTitle, S.rowPath, S.currentQuote, S.tile, S.crumb, S.ancestor, S.folder, S.reveal, S.judgeMark].map((name) => `.${name}:focus-visible`).join(',')},.${S.root} summary:focus-visible{${focusRing}}`,
         `.${S.screen}{display:flex;flex-direction:column;gap:12px;min-width:0;overflow-wrap:anywhere}`,
         `.${S.screen} :is(h3,p){margin:0}`,
         `.${S.heading}{margin:0;font:var(--dsw-font-s-strong-14);flex:1;min-width:0}`,
-        // A screen's header: the heading and the corner control, which never wraps and sits at the top
-        // right, so a screen switch never moves it.
+        // A screen's header: the corner control never wraps and sits at the top right, so a screen switch never moves it.
         `.${S.top}{display:flex;align-items:center;gap:8px;min-width:0}`,
         `.${S.corner}{flex:none;align-self:flex-start;display:inline-flex}`,
         `.${S.srOnly}{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}`,
@@ -62,9 +92,16 @@ window.__ModuleLoader__.load({
         `.${S.summary}{display:flex;flex-direction:column;gap:6px;padding:8px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:${mix(accentVar, BOARD.mix.summary, layer)}}`,
         `.${S.counts}{display:flex;flex-wrap:wrap;gap:2px 10px;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}`,
         `.${S.count}{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer}`,
-        `.${S.count}::before{content:"";width:6px;height:6px;border-radius:50%;background:${toneVar}}`,
+        `:is(.${S.count},.${S.chip})::before{content:"";width:6px;height:6px;border-radius:50%;background:${toneVar}}`,
         `.${S.count} strong{font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-primary)}`,
-        `.${S.summary} span.${S.count}{cursor:default}`,
+        // The v3 stacked bar of the Project's open tasks (restored, the owner, 2026-12-06): each segment's share is
+        // its count; a count change resizes it over the move token and a new segment grows in from nothing.
+        `.${S.stack}{display:flex;height:8px;border-radius:var(--dsw-radius-xs);overflow:hidden;background:var(--dsw-alias-border-l2)}`,
+        `.${S.segment}{display:block;flex:1 1 0;min-width:0;height:100%;padding:0;border:0;background:${toneVar};cursor:pointer;transition:flex-grow ${BOARD.motion.move.ms}ms ${BOARD.motion.move.easing}}`,
+        `@starting-style{.${S.segment}{flex-grow:0}}`,
+        `.${S.segment}:focus-visible{outline-offset:-2px}`,
+        `.${S.segment}+.${S.segment}{box-shadow:inset 1px 0 0 ${layer}}`,
+        `.${S.summary} :is(span.${S.count},span.${S.segment}){cursor:default}`,
         `.${S.scope},.${S.sectionBar}{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}`,
         `.${S.scope} strong,.${S.sectionBar} h3{font:var(--dsw-font-xs-strong-13)}`,
         `:is(.${S.scope} small,.${S.tally},.${S.reveal}){font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary)}`,
@@ -72,18 +109,15 @@ window.__ModuleLoader__.load({
         `.${S.fish}{flex:none;width:${BOARD.fishPx}px;height:${BOARD.fishPx}px}`,
         `.${S.list}{display:flex;flex-direction:column;gap:6px;margin:0;padding:0;list-style:none;min-width:0}`,
         `.${S.list}>li{display:flex;flex-direction:column;gap:6px;min-width:0}`,
-        // One opaque sticky unit inside the board's own scrollport: breadcrumb and summary, growing as
-        // its text wraps (no second sticky offset). It spans the pane's padding so cards pass under it.
         // The "Quoted" tip: a small label just above where the quote was asked for; it never takes a click.
         `.${S.quoteTip}{position:absolute;z-index:5;transform:translate(-50%,calc(-100% - ${BOARD.quoteTip.gapPx}px));padding:3px 8px;border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-label-primary);color:${layer};font:var(--dsw-font-xxs-strong-12);white-space:nowrap;pointer-events:none}`,
-        // A screen's title bar and its band stay at the top as one opaque unit, set off from the content by
-        // one line: a child screen's (Back, directory, tools) and Home's cockpit (which takes the pane's own
-        // background below: the owner, 2026-12-06, wants no tint of its own there).
+        `.${S.quoteTip}.${S.tipBelow}{transform:translate(-50%,${BOARD.quoteTip.gapPx}px)}`,
+        // A screen's title bar and band: one opaque sticky unit spanning the pane's padding, set off by one line (Home's
+        // cockpit takes the pane's own background below: the owner, 2026-12-06, wants no tint of its own there).
         `:is(.${S.sticky},.${S.cockpit}){position:sticky;top:calc(-1*${BOARD.panePx}px);z-index:2;display:grid;gap:8px;margin:calc(-1*${BOARD.panePx}px) calc(-1*${BOARD.panePx}px) 0;padding:${BOARD.panePx}px ${BOARD.panePx}px 10px;background:${layer};border-bottom:1px solid var(--dsw-alias-border-l2)}`,
         `.${S.crumbs}{flex:1;display:flex;align-items:center;gap:2px;min-width:0;font:var(--dsw-font-xs-strong-13)}`,
         `:is(.${S.crumb},.${S.current}){min-width:0;padding:2px 4px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;border-radius:var(--dsw-radius-xs)}`,
-        // In a narrow bar an ancestor gives way first: the current level (the heading) keeps the rest.
-        // Only the directory's own levels: the "…" toggle and its list size to their content.
+        // In a narrow bar an ancestor gives way first (the "…" toggle and its list size to their content).
         `.${S.crumbs}>.${S.crumb}{flex:0 ${BOARD.crumbGive} auto;min-width:${BOARD.crumbMinEm}em;max-width:${BOARD.crumbShare}}`,
         `.${S.crumbs} .${S.current}{flex:1 1 auto;min-width:${BOARD.currentShare};font:var(--dsw-font-s-strong-14)}`,
         `:is(.${S.crumb},.${S.ancestor},.${S.folder},.${S.reveal}){border:0;background:none;font:inherit;color:inherit;cursor:pointer}`,
@@ -92,15 +126,16 @@ window.__ModuleLoader__.load({
         `.${S.crumbs} .${S.homeCrumb}{flex:none;display:inline-grid;place-items:center;color:${accentVar}}`,
         `.${S.current}:focus{outline:none}`,
         `.${S.more}{position:relative;flex:none}`,
-        // The list's own display would beat the hidden attribute: a folded path showed it open.
-        `.${S.ancestors}[hidden]{display:none}`,
+        // A part's own display would beat the hidden attribute (a folded path showed its list open; a closed
+        // region kept its flex box): hidden always hides inside the board.
+        `.${S.root} [hidden]{display:none}`,
         `.${S.ancestors}{position:absolute;top:100%;left:0;z-index:3;display:grid;min-width:145px;max-height:45vh;overflow:auto;margin:0;padding:4px;list-style:none;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:${layer};box-shadow:0 4px 16px rgba(0,0,0,.14)}`,
         `.${S.ancestor}{display:flex;width:100%;padding:6px 8px;text-align:start;border-radius:var(--dsw-radius-xs)}`,
         `:is(.${S.crumb},.${S.ancestor},.${S.folder},.${S.reveal}):hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}`,
         `.${S.headingIcon}{flex:none;display:grid;place-items:center;width:26px;height:26px;border-radius:var(--dsw-radius-sm);background:${mix(accentVar, BOARD.mix.headingIcon)};color:${accentVar}}`,
         `.${S.folders}{display:grid;gap:6px}`,
         `.${S.reveal}{padding:3px 6px;border-radius:var(--dsw-radius-xs)}`,
-        `.${S.reveal}[aria-pressed="true"]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}`,
+        `:is(.${S.reveal},.${S.zoneToggle})[aria-pressed="true"]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}`,
         `.${S.folder}{display:flex;align-items:center;gap:10px;width:100%;padding:8px 10px;text-align:start;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:${layer}}`,
         `.${S.folderIcon}{flex:none;display:grid;place-items:center;width:30px;height:30px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);color:var(--dsw-alias-label-secondary)}`,
         `.${S.grow}{flex:1;min-width:0;display:grid;gap:1px}`,
@@ -126,11 +161,9 @@ window.__ModuleLoader__.load({
         `.${S.quoteMark}{flex:none;display:inline-flex;color:var(--dsw-alias-label-tertiary)}`,
         `:is(.${S.card},.${S.line}):hover .${S.quoteMark},.${S.quote}:focus-visible .${S.quoteMark}{color:${accentVar}}`,
         `.${S.chip}{flex-shrink:0;display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px;border-radius:var(--dsw-radius-xl);background:${mix(toneVar, BOARD.mix.chip)};font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary);white-space:nowrap}`,
-        `.${S.chip}::before{content:"";width:6px;height:6px;border-radius:50%;background:${toneVar}}`,
         `.${S.meta}{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}`,
         `.${S.slot}{margin-inline-start:auto;flex:none;display:inline-flex}`,
-        // An awaiting-review card's Approve sits immediately left of Drop (the approved design); the pair
-        // takes the trailing place, so Drop keeps its usual slot.
+        // An awaiting-review card's Approve sits immediately left of Drop, the pair in the trailing place (approved design).
         `.${S.owners}{margin-inline-start:auto;flex:none;display:inline-flex;align-items:center;gap:4px}`,
         `.${S.owners}>.${S.slot}{margin-inline-start:0}`,
         `.${S.root} .${S.approve}{flex:none;height:${BOARD.slotPx}px;padding:0 10px;border-color:${mix(reviewVar, BOARD.mix.reviewBorder)};background:${layer};color:${mix(reviewVar, BOARD.mix.approveText, 'var(--dsw-alias-label-primary)')};font:var(--dsw-font-xxs-strong-12)}`,
@@ -146,9 +179,8 @@ window.__ModuleLoader__.load({
         `.${S.link}{padding:0;border:0;background:none;font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-primary);cursor:pointer}`,
         `.${S.toggle}{flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border:0;border-radius:var(--dsw-radius-xs);background:none;color:var(--dsw-alias-label-tertiary);cursor:pointer}`,
         `.${S.toggle}:hover{background:var(--dsw-alias-interactive-bg-hover)}`,
-        `.${S.chevron}{display:inline-flex;flex-shrink:0;color:var(--dsw-alias-label-tertiary);transition:transform .15s}`,
+        `.${S.chevron}{display:inline-flex;flex-shrink:0;color:var(--dsw-alias-label-tertiary)}`,
         `[aria-expanded="false"]>.${S.chevron}{transform:rotate(-90deg)}`,
-        `@media (prefers-reduced-motion:reduce){.${S.chevron}{transition:none}}`,
         // A closed task condensed to one line (the user, 2026-11-22: "condensing, not folding"): done glows green, dropped is grey.
         `li.${S.condensed}{gap:0;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:${layer}}`,
         `${condensedOf(BOARD.done)}{border-color:${mix(toneVar, BOARD.mix.glowBorder)};background:${mix(toneVar, BOARD.mix.doneFill, layer)};box-shadow:0 0 0 3px ${mix(toneVar, BOARD.mix.glowRing)},0 0 10px ${mix(toneVar, BOARD.mix.glowRing)}}`,
@@ -158,7 +190,7 @@ window.__ModuleLoader__.load({
         `${condensedOf(BOARD.dropped)} .${S.title}{color:var(--dsw-alias-label-tertiary);text-decoration:line-through}`,
         `.${S.line}{display:flex;align-items:center;gap:8px;width:100%;box-sizing:border-box;min-width:0;padding:5px 10px;cursor:pointer;border-radius:inherit}`,
         `.${S.line} .${S.quote}{align-items:center;font:var(--dsw-font-xs-13)}`,
-        `.${S.line} .${S.title}{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}`,
+        `:is(.${S.line},.${S.currentQuote}) .${S.title}{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}`,
         `.${S.mark}{display:inline-flex;flex-shrink:0;color:${toneVar}}`,
         `.${S.details}{display:flex;flex-direction:column;gap:6px;padding:0 10px 8px}`,
         `.${S.confirm}{display:flex;align-items:center;gap:8px;flex-wrap:wrap;cursor:auto}`,
@@ -185,6 +217,12 @@ window.__ModuleLoader__.load({
         `.${S.stepBadge}{display:inline-flex;align-items:center;gap:3px;height:18px;padding:0 6px;border-radius:var(--dsw-radius-xs);border:1px solid ${mix(toneVar, BOARD.mix.badge, 'var(--dsw-alias-border-l3)')};font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary);white-space:nowrap;justify-self:start}`,
         `.${S.stepBadge} svg{color:${toneVar}}`,
         `.${S.loop}{display:inline-flex;flex:none;color:${reviewVar}}`,
+        // The auto-judge scale (procedure-loops mock): the flow's mark opens the owner's text in place; the editor's field counts code points.
+        `.${S.judge}{display:inline-block;vertical-align:-2px;margin-inline-end:4px;color:${accentVar}}`,
+        `.${S.judgeMark}{display:inline-grid;place-items:center;flex:none;width:20px;height:20px;padding:0;border:0;border-radius:var(--dsw-radius-xs);background:none;color:${accentVar};cursor:pointer}`,
+        `.${S.judgeMark}:is(:hover,[aria-expanded=true]){background:${mix(accentVar, BOARD.mix.judgeMark)}}`,
+        `.${S.judgeText}{margin:0;padding:4px 8px;border-inline-start:2px solid ${accentVar};font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary);white-space:pre-wrap;overflow-wrap:anywhere}`,
+        `.${S.charCount}{display:block;text-align:end;font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary)}`,
         `.${S.cardProc}{display:grid;gap:6px;min-width:0}`,
         `.${S.procHead}{display:flex;align-items:center;gap:6px;min-width:0;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}`,
         `.${S.procHead} .${S.grow}{overflow-wrap:anywhere}`,
@@ -241,22 +279,35 @@ window.__ModuleLoader__.load({
         `.${S.homeList}{display:grid;gap:4px;margin:0;padding:0;list-style:none}`,
         `.${S.homeRow}{display:flex;align-items:center;gap:8px;min-width:0;padding:6px 8px;border-radius:var(--dsw-radius-sm);border:1px solid var(--dsw-alias-border-l2);background:${layer}}`,
         `.${S.rowDot}{flex:none;width:8px;height:8px;border-radius:50%;background:${toneVar}}`,
-        `:is(.${S.rowTitle},.${S.rowPath}){max-width:100%;padding:0;border:0;background:none;color:inherit;text-align:start;cursor:pointer;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}`,
+        // A Home row's title and path, and the directory's current level, are quiet text buttons (the first and last quote).
+        `:is(.${S.rowTitle},.${S.rowPath},.${S.currentQuote}){max-width:100%;padding:0;border:0;background:none;font:inherit;color:inherit;text-align:start;cursor:pointer;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}`,
         `.${S.rowTitle}{font:var(--dsw-font-xs-strong-13)}`,
-        `:is(.${S.rowTitle},.${S.rowPath}):hover{text-decoration:underline}`,
+        `:is(.${S.rowTitle},.${S.rowPath},.${S.currentQuote}):hover{text-decoration:underline}`,
+        // The directory's current Project quotes it: its name in the accent's text colour, the quote mark boxed beside it.
+        `.${S.currentQuote}{display:inline-flex;align-items:center;gap:6px;color:${accentTextVar}}`,
+        `.${S.quoteBox}{flex:none;display:inline-grid;place-items:center;box-sizing:border-box;width:${BOARD.quoteBoxPx}px;height:${BOARD.quoteBoxPx}px;border:1px solid ${mix(accentVar, BOARD.mix.glowBorder)};border-radius:var(--dsw-radius-xs);background:${mix(accentVar, BOARD.mix.headingIcon)};color:${accentTextVar}}`,
+        `.${S.currentQuote}:hover .${S.quoteBox}{background:${mix(accentVar, BOARD.mix.chip)}}`,
+        `.${S.currentQuote}:active .${S.quoteBox}{background:${mix(accentVar, BOARD.cockpit.pressed)}}`,
         `.${S.rowMeta}{display:flex;align-items:center;gap:6px;min-width:0;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}`,
         `.${S.rowMeta}>*+*::before{content:"·";margin-inline-end:6px;color:var(--dsw-alias-label-tertiary)}`,
         `.${S.rowPath}{display:inline-flex;align-items:center;gap:4px;flex:0 1 auto;min-width:0;font:inherit;color:inherit}`,
+        // A zone's next row peeks as a top crop of a full row: the grid's fractional row is that share of the
+        // row's own height and clips it, while the crop box (allowed to shrink) leaves the row at its full
+        // height, so its padding, text and controls sit exactly as in a full row (the owner, 2026-12-06).
+        `.${S.peek}{display:grid;grid-template-rows:${BOARD.peekShare};overflow:hidden;mask-image:linear-gradient(#000,transparent)}`,
+        `.${S.peekCrop}{min-height:0}`,
+        `.${S.zone}:has(>.${S.zoneHead} .${S.zoneToggle}[aria-pressed="false"]){cursor:pointer}`,
+        `.${S.zoneToggle}{display:inline-flex;align-items:center;gap:4px;margin:-2px -6px;padding:2px 6px;border:0;border-radius:var(--dsw-radius-xs);background:none;color:inherit;font:inherit;cursor:pointer}`,
         `.${S.rowState}{flex:none;max-width:${BOARD.rowStateShare};overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--dsw-alias-label-primary)}`,
         `.${S.tiles}{display:grid;grid-template-columns:repeat(${BOARD.grid.tiles},minmax(0,1fr));gap:8px;margin:0;padding:0;list-style:none}`,
         `.${S.tile}{width:100%;height:100%;box-sizing:border-box;display:grid;align-content:start;gap:6px;padding:10px;text-align:start;border-radius:var(--dsw-radius-md);border:1px solid var(--dsw-alias-border-l2);background:${layer};color:inherit;font:inherit;cursor:pointer}`,
         `.${S.tile}:hover{border-color:${mix(accentVar, BOARD.mix.glowBorder, 'var(--dsw-alias-border-l2)')}}`,
         `.${S.tile}[${HOOK.completed}]{opacity:.6}`,
-        `.${S.proceduresTile}{border-style:dashed;background:transparent}`,
         `.${S.tileHead}{display:flex;align-items:center;gap:8px;min-width:0}`,
         `.${S.tileHead} strong{flex:1;min-width:0;font:var(--dsw-font-xs-strong-13);overflow-wrap:anywhere}`,
         `.${S.tileCounts}{display:flex;flex-wrap:wrap;gap:2px 8px}`,
         `.${S.tileSub}{font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}`,
+        ...motionCss,
         `@container (max-width:${BOARD.grid.narrowPx}px){.${S.tiles}{grid-template-columns:1fr}.${S.pulse}{grid-template-columns:repeat(${BOARD.grid.narrowPulse},minmax(0,1fr))}}`,
       ].join('')
       return { css }

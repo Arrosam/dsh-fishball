@@ -42,17 +42,21 @@ const live = (initial) => {
  * @param options.credentials - the child store a ready start's credential receiver writes into (none: no credential channel).
  * @param options.syncTransport - the provider-sync transport a ready start offers (none: never offered).
  * @param options.holdStarts - how many starts wait on `ctl.startGate`.
+ * @param options.ports - what the runtime's launchPorts() answers (none: an automatic launch).
+ * @param options.onExposureWire - called with each ready start's `child-exposure` wire (`ctl.exposureWires`).
  * @param options.hostId / childOrigin / webOrigin / launchToken / generation - what the fake runtime and ctx answer.
  * @param options.members - `(services) → extra ctx members` (the main DSH's services a module reads).
  * @param options.release - run at cleanup before the row's effects are disposed (open what the caller holds).
  */
 export async function hostRowWorld(scope, sdk, options) {
-  const { home, fields: initial, volatileUpdate, tokens, credentials, syncTransport, holdStarts = 0, hostId, childOrigin, webOrigin, launchToken, generation, members = () => ({}), release = () => {} } = options
+  const { home, fields: initial, volatileUpdate, tokens, credentials, syncTransport, holdStarts = 0, ports, onExposureWire, hostId, childOrigin, webOrigin, launchToken, generation, members = () => ({}), release = () => {} } = options
   // Loads the package's own modules bound to the SDK (and installs the SDK hook before the swap hook).
   const { RUNTIME_LIMITS } = await importInstance(sdk, MODULE.constants)
   const { createCredentialReceiver } = await importInstance(sdk, MODULE.credential)
   const ctl = {
     runtimeLimits: RUNTIME_LIMITS, createCredentialReceiver, credentials, syncTransport, hostId, childOrigin, launchToken, generation,
+    // The Fishball port the runtime reports, each start's exposure wire and every exposure it kept.
+    ports, onExposureWire, exposureWires: [], saved: [],
     instances: [], launches: [], wires: [], calls: { start: 0, stop: 0, shutdown: 0, parentExit: 0 },
     holdStarts, startGate: gate(), cleanupGate: gate(),
     holdRecord: false, recordGate: gate(), recordHeld: gate(),

@@ -4,15 +4,17 @@
  * consults its per-instance `failShutdown` flag and optional `shutdownGate`.
  */
 import { worldOf } from '@dsh-instance/test-helpers/swap'
+import { RuntimeSurface } from '../support/runtime-surface.mjs'
 import { HMR } from './constants.mjs'
 
 const world = () => worldOf(HMR.tag, import.meta.url)
 export const RUNTIME_LIMITS = world().limits
 
-class ControllableRuntime {
+class ControllableRuntime extends RuntimeSurface {
   #ctl = world()
   #ready = false
   constructor(options) {
+    super()
     this.options = options
     this.hostId = HMR.hostId
     this.limits = RUNTIME_LIMITS
@@ -21,9 +23,6 @@ class ControllableRuntime {
     this.shutdownGate = null
     this.#ctl.instances.push(this)
   }
-  onCredentialTransport() { return () => {} }
-  onProviderSyncTransport() { return () => {} }
-  onChildModelTransport() { return () => {} }
   childOrigin() { return this.#ready ? HMR.childOrigin : undefined }
   async mintTicket() { return HMR.ticket }
   async health() { return { state: this.#ready ? 'ready' : 'stopped', warnings: [] } }

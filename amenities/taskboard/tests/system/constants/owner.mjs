@@ -1,22 +1,18 @@
 /**
- * The owner's decisions and the closes they cause (ST31, Q E/F/G, AP, V3 Send back): close ends, Drop / Reopen,
- * Approve, Send back and the review-decision refusals.
+ * The owner's decisions and the closes they cause (ST31, Q E/F/G, AP, V3 Send back): close ends, Drop / Reopen, Approve,
+ * Send back and the review-decision refusals. Sources as in ../constants.mjs.
  */
 import { unique } from './harness.mjs'
 
 /**
- * ST31 (the user, 2026-11-30: "As soon as a task enters done or dropped, automatically detach ALL its sessions, even if
- * they are still running. Stop the ones that can be stopped before detaching. Detaching also releases them"; C §3.1;
- * the lead's update of the same day): the closing targets, and the endReason of a binding a close ended (Fishball's
- * update and the start-up sweep: closed; the owner's Drop: dropped).
+ * ST31 (the user, 2026-11-30: a task entering done or dropped detaches, stops and releases ALL its sessions; C §3.1):
+ * the closing targets, and a closed binding's endReason (Fishball's update and the start-up sweep: closed; Drop: dropped).
  */
 export const CLOSING = Object.freeze(['done', 'dropped'])
 export const CLOSE_END = Object.freeze({ closed: 'closed', dropped: 'dropped' })
 /**
- * Q (the lead's requirements of 2026-11-30): the owner's Drop (E) and Reopen (F), and Fishball's guide (G).
- * - Drop's per-binding outcomes; the activity's owner kind and status line;
- * - Reopen's instruction bound (Unicode code points after trimming) and the reopen wake's parts;
- * - the guide section's name and the facts it must state.
+ * Q (the lead's requirements of 2026-11-30): Drop's per-binding outcomes and owner activity, Reopen's instruction bound
+ * (Unicode code points after trimming) and wake, and the facts Fishball's guide (G) must state.
  */
 export const OWNER = Object.freeze({
   outcome: Object.freeze({ released: 'released', stopped: 'stopped', detached: 'detached', failed: 'failed' }),
@@ -42,13 +38,11 @@ export const OWNER = Object.freeze({
   emoji: '🐟',
   instruction: (label) => 'fbtest continue ' + label + ' ' + unique(),
   hostileInstruction: 'fbtest say "hi" to <b>them</b> \\ now',
-  lineBreaks: Object.freeze([['\n', 'a line feed'], ['\r', 'a carriage return']]),
   /** Test data: whitespace only (blank after trimming). */
   blank: '   ',
   /**
-   * C §3.1 (the lead, 2026-11-30): the host's fixed text per close outcome, the same for every close (Drop, Approve,
-   * Fishball's close), and the per-session line "session <sessionId> on <targetId>: <text>" the owner line and the
-   * notice carry.
+   * C §3.1 (the lead, 2026-11-30): the host's fixed text per close outcome, the same for every close, and the
+   * per-session line the owner line and the notice carry.
    */
   outcomeText: Object.freeze({
     released: 'stopped and released to the user',
@@ -61,36 +55,22 @@ export const OWNER = Object.freeze({
 /** Code points of a string (an emoji counts once). */
 export const codePoints = (s) => [...s].length
 /**
- * AP: the owner's Approve (C §3.1 "Approve", §4 Approve and its routes row; the approved design
- * docs/proposals/taskboard-approve/ on taskboard-approve-design @5227ccf1; the lead's requirements of 2026-11-30):
- * - its route (C §4 routes table);
- * - a refusal's fixed `to` (the target status of an approve);
- * - the task's owner activity line, verbatim;
- * - Fishball's one notice, verbatim, the title JSON-quoted;
- * - the line Fishball's guide (system prompt section fishball-taskboard) gains, verbatim (the lead's wording of
- *   2026-11-30, second revision).
+ * AP: the owner's Approve (C §3.1 "Approve", §4; the approved design docs/proposals/taskboard-approve/; the lead,
+ * 2026-11-30): its route, the owner line, Fishball's decision notice (the title JSON-quoted) and the guide line, verbatim.
  */
 export const APPROVE = Object.freeze({
   route: '/api/fishball-taskboard/approve',
-  to: 'done',
-  /** V3 (the lead, 2026-12-04): reviewId is mandatory; test data for a task that has no review (any id is refused by status). */
+  /** V3 (the lead, 2026-12-04): reviewId is mandatory; test data for a task that has no review (refused by status). */
   noReview: 'r_fbtest_none',
   ownerText: 'approved by the owner',
-  notice: (title, id) => 'Task board: Owner approved ' + JSON.stringify(title) + ' (task ' + id + '). Task is done. This is information only; no further work is requested.',
-  /**
-   * C §3.1 Approve (the lead, 2026-11-30): with sessions, the owner line is "approved by the owner" then "; " and each
-   * OWNER.sessionLine joined by "; "; the notice is its first line then "\n  · " and each line (none without a session).
-   */
+  /** C §3.1 Approve: "approved by the owner" then "; " and each OWNER.sessionLine joined by "; ". */
   ownerLine: (lines) => [APPROVE.ownerText, ...lines].join('; '),
   decisionNotice: (title, id) => 'Task board: Review approved ' + JSON.stringify(title) + ' (task ' + id + '). Task is done. This is information only; no further work is requested.',
   guideLine: '- Besides drop and reopen (below), the user can approve a task that is awaiting_review from the board: it becomes done and you are told once. That notice is information only; do not start more work on the task because of it.',
   /** Test data: a title JSON must escape (quotes, a backslash, markup). */
   hostileTitle: () => 'fbtest "approve" \\ <b>me</b> ' + unique(),
 })
-/**
- * V3 (the lead, 2026-12-04): the refusals of an owner review decision, Send back's and Approve's alike (REVIEW_STALE is
- * gone; Approve's version mismatch is the ordinary stale).
- */
+/** V3 (the lead, 2026-12-04): the refusals of an owner review decision, Send back's and Approve's alike. */
 export const REVIEW_DECISION = Object.freeze({ statusChanged: 'REVIEW_STATUS_CHANGED', replaced: 'REVIEW_REPLACED', busy: 'REVIEW_SESSION_BUSY', unavailable: 'REVIEW_UNAVAILABLE' })
 /**
  * V3 Send back (the lead's contract, "Owner routes"): the route, the feedback bound (code points after trimming), the

@@ -11,7 +11,7 @@ import { caseTest } from 'dsh-connector-test-helpers/cases'
 import { CONN_FIXTURE as F, CONN_TOOLS as C } from '../contract/k1-mcp-schema/conn-tools-constants.mjs'
 import { assertRefusal, assertSuccess } from './cases.mjs'
 import { assertGeneratedName } from '../pairs/cases.mjs'
-import { SCOPE_HINT } from '../contract/k1-mcp-schema/constants.mjs'
+import { REMOVED_PAGE_URL, SCOPE_HINT } from '../contract/k1-mcp-schema/constants.mjs'
 import { sdkClient } from '../mcp-http/subject.mjs'
 import { EVENT_TYPE, FIXTURE, MAILBOX, PAIR_ONLY, REFUSAL, SCOPE, TOOL } from './constants.mjs'
 import { protocolCodes, toolsWorld } from './subject.mjs'
@@ -55,7 +55,7 @@ async function unknown(client, code, name, args) {
 }
 
 export function registerConnToolsBoundaryCases(sdk) {
-  row(sdk, 'CONN-TOOLS-EP-03', 'tools/list', 'two independently authenticated clients each see exactly the 23 core tools (the retained 20, DISCOVERY-TOOLS\' two and SESSION-PRESETS\' presets_list), in order', async (t) => {
+  row(sdk, 'CONN-TOOLS-EP-03', 'tools/list', `two independently authenticated clients each see exactly the ${C.retained.length} core tools (the retained 20, DISCOVERY-TOOLS' two and SESSION-PRESETS' presets_list; no set_page_url since the single sidebar URL), in order`, async (t) => {
     const w = await toolsWorld(t, sdk)
     for (const [id, name] of [[FIXTURE.idP, FIXTURE.nameP], [FIXTURE.idQ, FIXTURE.nameQ]]) {
       const { token } = await w.full(id, name)
@@ -81,6 +81,13 @@ export function registerConnToolsBoundaryCases(sdk) {
       assert.deepEqual(await toolNames(client), [...C.retained], 'failed calls changed advertised tools')
     })
   }
+
+  row(sdk, 'PAGEURL-RM-02', 'tools/call', `${REMOVED_PAGE_URL.name} (withdrawn by the single sidebar URL) is an unknown tool: the protocol error, no effect`, async (t) => {
+    const env = await pairedWorld(t, sdk)
+    const before = await snapshot(env)
+    await unknown(env.client, (await protocolCodes(sdk)).InvalidParams, REMOVED_PAGE_URL.name, { url: null })
+    assert.equal(await snapshot(env), before)
+  })
 
   // Explicit clarification: R-OA-04/R-ID-06 scope-first precedence survives tool removal. The
   // SDK's typed transport error represents HTTP 403 + Bearer insufficient_scope, not JSON-RPC.

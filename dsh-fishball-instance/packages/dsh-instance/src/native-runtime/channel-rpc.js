@@ -1,7 +1,8 @@
 /**
  * Shared request/reply RPC framing over one authenticated lifecycle wire payload channel
- * (used by both `mcp-credential` and `child-model`). Frames are JSON strings `{id, ...payload}`;
- * replies are `{id, ok, ...}` sent back on the transport that delivered the request.
+ * (`mcp-credential`, `child-model` and `child-exposure`). Frames are JSON strings `{id, ...payload}`;
+ * replies are `{id, ok, ...}` sent back on the transport that delivered the request. The host asks
+ * on every channel but `child-exposure`, where the child asks (exposure.js).
  */
 import { randomUUID } from 'node:crypto'
 import { NativeRuntimeError } from './constants.js'
@@ -10,7 +11,7 @@ export const isRecord = (value) => value !== null && typeof value === 'object' &
 const parse = (text) => { try { return JSON.parse(text) } catch { return undefined } }
 
 /**
- * The host's end of a payload channel: correlates `{id}` frames with bounded per-request timers
+ * The asking end of a payload channel: correlates `{id}` frames with bounded per-request timers
  * and rejects every pending request with `unavailableCode` on timeout, disconnect or close.
  * @param transport - `{send(text), onMessage(fn) → dispose, onClose(fn) → dispose}`
  * @param {string} unavailableCode - `NativeRuntimeError.code` rejected when the channel cannot answer
@@ -55,7 +56,7 @@ export function createChannelClient(transport, unavailableCode) {
 }
 
 /**
- * The child's end of a payload channel: dispatches each `{id}` request to `answer(request)` and
+ * The answering end of a payload channel: dispatches each `{id}` request to `answer(request)` and
  * writes the reply back on the transport that received it so replies never cross generations.
  * @param {(request: object) => Promise<object>} answer
  * @param {(request: object) => object} onError - fallback reply when `answer` throws

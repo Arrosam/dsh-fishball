@@ -9,7 +9,14 @@ const BUNDLE = Object.freeze({
   configure: 'plugins.bundle.config',
   shellChunk: './client.fishball-settings.js',
   amenitiesChunk: './client.amenities.js',
+  /** Harness bound: event-loop turns to wait for the chunk loads to settle (never a product value). */
+  settleTurns: 50,
 })
+
+/** Waits (event-loop turns, bounded) until `done()` holds: the chunks load asynchronously. */
+async function settleUntil(done) {
+  for (let turn = 0; turn < BUNDLE.settleTurns && !done(); turn += 1) await new Promise((resolve) => setImmediate(resolve))
+}
 
 test('the all-in-one client exposes Configure without loading or registering a native Settings shell', async () => {
   let entry
@@ -41,7 +48,8 @@ test('the all-in-one client exposes Configure without loading or registering a n
     },
   }
   entry.factory(require).apply(ctx)
-  await Promise.resolve()
+  // The Adapter + Watchdog part starts once both the settings kit and the amenities chunk have loaded.
+  await settleUntil(() => parts.length > 0)
 
   assert.ok(!chunks.includes(BUNDLE.shellChunk), 'the root client does not request the native shell chunk')
   assert.ok(plugins.includes(BUNDLE.amenitiesChunk), 'unrelated amenities still load')

@@ -25,6 +25,10 @@
  * WAKE: `wake.quietWindowSeconds`, `wake.maxBatch` and `wake.classes` (event type → `wake` |
  * `silent`), the batching of events to Fishball, written by core's settings page. Read at each
  * event, so a save applies to the next event without a restart.
+ *
+ * Single sidebar URL: `exposure.url` is gone; a stored value is an unknown key, kept and never read. The
+ * Fishball port is not core's: it is the instance's own setting (dsh-instance `childPort`, owner
+ * 2026-12-06), which core's page only shows.
  */
 import Schema from '@deepseek-ai/schemastery'
 import { SEAM_BRAND } from 'fishball-shared/ui-seam'

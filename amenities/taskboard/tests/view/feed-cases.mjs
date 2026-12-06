@@ -1,17 +1,13 @@
 /**
- * The tab's board feed across mounts (R3-P1-4; the independent review relayed by the lead, 2026-12-06; C §4: the tab on
- * the Fishball manager's conversation only, the page-stream frame {managerSessionId, board}, GET board answering the
- * current manager or 503 `board-unavailable`). A board drawn in one mount must not outlive it: after an unmount, a
- * remount with no frame of its own shows only what its own read says. Techniques: ST (mount → frame → unmount → remount
- * without frames), EP over the remount's read (another manager's board in the old manager's conversation, the same in the
- * new manager's, 503) and over the frame's source (a late frame on the left subscription). Test data below.
+ * The board feed across mounts (R3-P1-4; C §4: the tab on the manager's conversation only, the page-stream frame, GET
+ * board answering the current manager or 503 board-unavailable): a board drawn in one mount must not outlive it.
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { FIXTURE, HARNESS, HOOK, Q, R3 } from './constants.mjs'
 import { board, boardTab, project, task } from './page.mjs'
+import { show } from './board-readers.mjs'
 
-const show = (v) => JSON.stringify(v)
 const review = (n) => ({ id: 'r_fbtest_r3_feed' + n, whatToReview: 'fbtest r3 what ' + n, howToVerify: 'fbtest r3 how ' + n, createdAt: 1 })
 /** One awaiting_review task in its own root folder: Home draws its row, its Approve and its tile. */
 function boardOf(n, name) {

@@ -20,11 +20,12 @@ node dsh-fishball/scripts/test.mjs fishball-taskboard --file=projects
   real registered manager tools in the manager's own scope and the real owner routes. The fake core records notices
   (wake flag, dedupe key), bridge calls (`sessions_list`, `session_stop`, `session_release`) and the waiting-panel and
   page-topic providers; [system/ext.mjs](<system/ext.mjs>) adds world ops: counting a provider's `onChange`
-  (`coreWatch`) and changing the session listing without notifying the host (`coreSessionsQuiet`, a decision-time race).
+  (`coreWatch`; with `taskId` it records that task of the page topic's frame inside each board commit, `coreWatchFrames`) and changing the session listing without notifying the host (`coreSessionsQuiet`, a decision-time race).
   Shared steps: [system/world.mjs](<system/world.mjs>) (tools, Projects, moves, the stored board and ended bindings,
   wake / held notices, a held manager turn), [system/cases.mjs](<system/cases.mjs>) (`inputs`: a table inside one case,
   each input labelled in its failure),
-  [system/owner.mjs](<system/owner.mjs>), [system/waiting.mjs](<system/waiting.mjs>), [system/updater.mjs](<system/updater.mjs>).
+  [system/owner.mjs](<system/owner.mjs>), [system/waiting.mjs](<system/waiting.mjs>), [system/judge.mjs](<system/judge.mjs>) (the step judge;
+  ext.mjs scripts its model call).
   Each row retires its tasks afterwards (dropping them before targets reconnect or the pause lifts, so retiring never
   wakes Fishball and delays the next row's owner turn); Projects keep unique names. `fresh-install.test.mjs` uses scenario homes seeded
   with old domain files (the fail-closed row needs macOS `chflags` and skips elsewhere).
@@ -35,7 +36,7 @@ node dsh-fishball/scripts/test.mjs fishball-taskboard --file=projects
   the hooks in `view/constants.mjs` `V3`. Rendered rows skip without Chromium.
 
 Waits are harness timing only (`WAIT`); no oracle depends on them. The one real wait derived from an oracle is the
-board's 30 s wake gap (`WAKE_GAP_MS`): `tb.ownerTurn` waits out its remainder first (see USE-CASES.md "PW"), and the
+board's 30 s wake gap (`WAKE_GAP_MS`): `tb.ownerTurn` waits out its remainder first (the wake rows in USE-CASES.md), and the
 gap's boundaries are tested at the scheduler seam ([unit/scheduler.mjs](<unit/scheduler.mjs>), wake-persist). Not covered: the composer's own quote serialization,
 native keyboard activation in the scripted page, concurrent overlapping deletes and crash recovery mid-delete (no
 harness hook to crash between a stop and its release). A crash between a close's commit and its releases is

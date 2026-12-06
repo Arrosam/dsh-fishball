@@ -12,7 +12,7 @@ const CASES = [
 ]
 for (const { action, confirm, route, from, to } of CASES) {
   test('TBPICK-CLOSE-SCROLL: ' + action + ' does not jump the native task board to the top', async (t) => {
-    const tab = await boardTab(t, { hostRefs: true })
+    const tab = await boardTab(t)
     const active = task(ACTIVE, { status: from })
     const nearby = [1, 2, 3, 5, 6, 7].map((n) => task(n, { status: from }))
     await tab.deliver(board([...nearby, active]))

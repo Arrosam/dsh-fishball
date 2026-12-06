@@ -1,4 +1,9 @@
-/** Profile-local Settings shell. Generated sibling in fishball-core; no runtime package imports. */
+/**
+ * Profile-local Settings shell: one section of DSH's Settings window holding a title, Plugin details and the
+ * editors registered in its editor slot. Generated siblings in fishball-core and dsh-agent-connector; no
+ * runtime package imports. The defaults are the Fishball section; the connector passes its own id, title,
+ * order and editor slot (its "Fishball connector" section, docs/design/settings-redesign Decision 5).
+ */
 window.__ModuleLoader__.load({
   id: 'dsh-instance',
   chunk: 'client.fishball-settings.js',
@@ -17,15 +22,19 @@ window.__ModuleLoader__.load({
       headStyle: Object.freeze({ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }),
       titleStyle: Object.freeze({ margin: 0, font: 'var(--dsw-font-l-strong-20, 500 20px/28px sans-serif)' }),
     })
-    const words = { en: { title: 'Fishball', details: 'Plugin details' }, zh: { title: 'Fishball', details: '插件详情' } }
+    const TITLE = Object.freeze({ en: 'Fishball', zh: 'Fishball' })
+    const words = (title) => ({ en: { title: title.en, details: 'Plugin details' }, zh: { title: title.zh, details: '插件详情' } })
 
-    function sectionPlugin({ namespace, editors, bundles, extraEditors = [], hostedNamespace, bundledDetails }) {
+    function sectionPlugin({
+      namespace, editors, bundles, extraEditors = [], hostedNamespace, bundledDetails,
+      id = PAGE.id, title = TITLE, order = PAGE.order, editorSlot = PAGE.editors, locale = PAGE.locale,
+    }) {
       return {
-        name: PAGE.locale,
+        name: locale,
         inject: ['slots', 'locale', 'configForms'],
         apply(ctx) {
-          const t = ctx.locale.bind(PAGE.locale)
-          ctx.effect(() => ctx.locale.register(PAGE.locale, words), PAGE.locale)
+          const t = ctx.locale.bind(locale)
+          ctx.effect(() => ctx.locale.register(locale, words(title)), locale)
 
           const directory = ctx.configForms.describe()
           const subscribe = (listener) => directory.subscribe(listener)
@@ -62,7 +71,7 @@ window.__ModuleLoader__.load({
                   offConfig?.()
                   if (mounted) setBundle(undefined)
                 }
-              }, PAGE.locale))
+              }, locale))
               return () => { mounted = false; void activation.dispose() }
             }, [])
             const open = () => {
@@ -75,14 +84,14 @@ window.__ModuleLoader__.load({
               h('header', { style: PAGE.headStyle },
                 h('h2', { style: PAGE.titleStyle }, t('title')),
                 bundle ? h(Button, { ...PAGE.link, onClick: open }, h(IconRightUpOutlineRegular, { size: PAGE.iconSize }), t('details')) : null),
-              ...visibleEditors.map((id) => h(React.Fragment, { key: id }, renderSlot(PAGE.editors, { close }, { only: id }))))
+              ...visibleEditors.map((editor) => h(React.Fragment, { key: editor }, renderSlot(editorSlot, { close }, { only: editor }))))
           }
 
           const register = () => ctx.slots.inject(PAGE.section, () => ctx.slots.register({
-            name: PAGE.section, id: PAGE.id, order: PAGE.order, label: () => t('title'), locale: PAGE.locale,
-            children: { [PAGE.editors]: { kind: PAGE.kind, scope: PAGE.scope } },
+            name: PAGE.section, id, order, label: () => t('title'), locale,
+            children: { [editorSlot]: { kind: PAGE.kind, scope: PAGE.scope } },
           }, Settings))
-          ctx.effect(() => namespace ? ctx.configForms.whileServed([namespace], register) : register(), PAGE.locale)
+          ctx.effect(() => namespace ? ctx.configForms.whileServed([namespace], register) : register(), locale)
         },
       }
     }

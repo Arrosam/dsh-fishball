@@ -21,8 +21,9 @@ Status: Task Board v3 (2026-12-04, `feat/taskboard-v3`), the owner-approved
 - **Wakes** (§5): Todo is passive context; unattended In progress work and unlocked blocks wake
   Fishball by their status. Fired watches and owner instructions wake it too. Every condition keeps
   waking Fishball after each of its turns until it is resolved. Routines and wake limits are removed.
-- **Auto-update** (§7): when an attached session returns, one tool-less request, with a model the owner
-  picked from Fishball's own DSH, appends notes to that session's tasks only. Never a status.
+- **Auto-update model = step judge** (§7): when an attached session of a procedure step with auto-judge
+  instructions returns, one request to the model the owner picked from Fishball's own DSH must answer with one
+  `step_transition` call (done, redo or unsure). Task statuses stay host rules; it writes no notes.
 - **Native /goal is no longer taken over**: the bundle patches no longer disable the goal driver or bar.
 
 ## 2. Data
@@ -56,7 +57,7 @@ Binding = { bindingId, taskId, targetId, endpointEpoch, sessionId, title, attach
             endedAt: null | number, endReason: null | 'detached'|'released'|'retired'|'dropped'|'closed',
             lastReport?: { at, outcome, text, truncated } }
 WakeState = { lastAt?: number, dependency?: {id, status, pending},
-              owner?: {text} }      // owner: a Reopen or Send back notice that stands while the task is todo
+              owner?: {text} }      // owner: a Reopen or Send back notice that stands while the task (or step) is todo; keyed by task or step ID (§9)
 ```
 
 A fresh board holds one Project, `p_default` named **Default Project**, at Home; it is identified by
@@ -352,7 +353,8 @@ Reopen, Send back and deleting a Project. The approved mockup is the
 [v3 design](<../../../docs/design/taskboard-v3/README.md>); quotes follow
 [docs/proposals/taskboard-quotes/](<../proposals/taskboard-quotes/README.md>).
 
-- **No bars** (the owner, 2026-12-05): counts are numbers only, everywhere.
+- **No bars** (the owner, 2026-12-05): counts are numbers only, except a Project page's summary, which keeps
+  the v3 stacked status bar (the owner, 2026-12-06).
 - **Home is the cockpit** ([Home design](<../../../docs/design/taskboard-home/README.md>), approved
   2026-12-05). There is no breadcrumb. A sticky dark band holds the title, Procedures and Settings, and
   one numeral per open status. Pressing a numeral lists every open task in that status across
@@ -364,16 +366,19 @@ Reopen, Send back and deleting a Project. The approved mockup is the
   - **Projects** as tiles: open counts as dots and numbers, child names and a badge counting what
     needs the owner inside. Tiles with something that needs the owner come first, then by open count,
     then by name. A root whose whole subtree is done or dropped is hidden behind "Show completed (N)".
-  - A **Global procedures** tile.
   - **Unassigned sessions**, shown only when there are any.
   - **Memos**.
 
+  Needs you, Running and Blocked show two rows with the third peeking. A zone's heading (or any plain part
+  of the zone) lists that zone alone as a numeral lists its status: one control, pressed while its group is
+  listed, released by a second press or × (the owner, 2026-12-06). The global procedures open from the band's Procedures button.
   On Home a task is a two-line row, never a card: its title quotes it, and its Project path opens that
   Project. With no open task, Home shows the smiling fish and "Well done, board clean".
 - **A Project page** keeps a sticky unit: the breadcrumb (Home, with the Fishball mark, / … /
   current; a path deeper than Home plus three levels folds its middle into "…") and the summary
-  ("Project + subprojects", "<n> tasks · <m> unfinished", and the open counts; a count toggles the
-  section of its status when it has direct tasks). It lists all its child Projects (empty and
+  ("Project + subprojects", "<n> tasks · <m> unfinished", the stacked bar of open statuses and the open
+  counts; a segment or count toggles the section of its status when it has direct tasks). The current
+  level's name quotes the Project into Fishball's chat. It lists all its child Projects (empty and
   completed included) as rows, then its **direct** tasks in status sections: In progress, Blocked,
   Awaiting review, Watching, To do, Done, Dropped. Open sections start expanded; closed ones start
   collapsed with condensed rows.
@@ -443,6 +448,7 @@ wake the coordinator, for any task with no running, waiting or unknown attached 
 | Condition | Resolved when |
 |---|---|
 | In progress | a session runs or waits, or the status changes |
+| A current procedure step (§9), by the rows above on its own sessions; and a todo step of a started task | the step's session runs or waits, it changes status or ends, or the task closes |
 | Blocked with a resolved hook (time, completed dependency, user feedback answer): "constraint lifted, task still blocked" | a session runs or waits, or the task leaves Blocked |
 | A fired watch: the task becomes In progress and the watch supplies the first wake's reason | as In progress |
 | Todo after the owner's Reopen or Send back: the owner's notice, repeated as it was | the task leaves Todo (attach, block, watch or close) |
@@ -471,32 +477,49 @@ return handling.
 
 There are no routines, wake limits, durations or expiries; the only spacing is §5's minimum gap.
 
-## 7. Auto-update
+## 7. Auto-update model: the step judge
 
-On a trusted `turn-finished` (`events.observeTurnFinished`) of a session with active bindings:
-- only the tasks bound **at that moment** are in scope, and only those `todo`/`in_progress`;
-- no owner-picked model (`updater.model` null) → no request; waking still works;
-- only an `outcome: completed` turn with non-truncated, non-empty final text that
-  `events.isCurrentWorkTurn` confirms; otherwise zero requests (recorded in activity);
-- exactly one plain model request per return (the user, 2026-11-29: "a simple single-turn request that
-  only updates the task board"): DSH's `llm.prepareCall` and one stream, no agent loop, no session, no
-  tool declarations, no retry, no subagent, no message and no wake. It sends the fixed instructions as
-  the system text and one user message, the JSON `{tasks:[{id, title, status, note, step?: {id, name}}], report}`
-  (`step`: the procedure step the returning session's binding to that task names, if any; the settings'
-  privacy note discloses it, the owner, 2026-12-06) (`<`/`｜` escaped; over 8192 bytes → skipped `input-budget`, never trimmed). A model that offers
-  reasoning off gets it off and `maxTokens` 1024; one that cannot gets `maxTokens` 8192 as reasoning
-  headroom, while the visible answer stays capped at 1024 tokens' worth of bytes. A reply that ends in
-  tool calls or at max-tokens, or carries any other chunk, is `invalid-output`;
-- the only accepted answer is the visible text being exactly one JSON object
-  `{"patch":[{"taskId", "noteAppend"?}]}`: no other key, each row only those keys, each `taskId` one of
-  the request's tasks at most once, `noteAppend` a non-blank string of at most 400 characters. A
-  `progress` or `status` field (any value), an unknown task, prose, a code fence or any other shape
-  rejects the whole answer (`invalid-output`, nothing written);
-- before the commit `isCurrentWorkTurn` is checked again; the patch is applied all or nothing, only
-  while every patched task's binding captured at the return is still active and the task still
-  `todo`/`in_progress`, else nothing is written (`stale`). It appends the notes and never changes a
-  status. A valid patch is applied directly: it is not proposed to the owner and waits for no
-  confirmation (the user, 2026-11-29). Every skip is a fixed word in the task's activity.
+The owner's decisions (2026-12-07, design branch `design/procedure-loops-arch`, docs/design/taskboard-procedure-loops):
+when the Auto-update model is set it has priority for the **step** transitions of steps with auto-judge instructions;
+task statuses stay host rules (§3.1, §5). The earlier note-append request on every return is removed (Q16: "去掉，只做步骤判断").
+
+On a trusted `turn-finished` (`events.observeTurnFinished`), for each binding active at that moment:
+- **Trigger**, all of: `updater.model` is set; the binding names a step of the current stage that is
+  `in_progress` and has non-empty `autoJudge`; the outcome is `completed`, `turnFinal.reason` is `completed` and
+  `turnFinal.message` (this turn's own final text; `finalMessage` is never a fallback) is non-empty and untruncated;
+  `events.isCurrentWorkTurn` confirms it. With no model or no such step nothing happens; otherwise a failed
+  condition is one `skip` activity line (`not-completed`, `truncated`, `empty-report`, `not-current`, `off`).
+- **Hold**: the step's own wake (`scheduler.hold` of the step id; its siblings still wake) waits from the board seeing
+  its session go idle (a session read or the return's stop) or from `observe`, until that round's verdict is applied;
+  an unclaimed hold (no observer, e.g. a re-offer after a restart) ends at the 30 s deadline. Each release evaluates.
+- **Request**: one `llm.prepareCall` and one stream, no agent loop, session or retry; the setting is read again
+  right before. The fixed judge rules as the system text; one user message, only the JSON
+  `{instruction, autoJudge, run, report, targets:[{id, name}]}` (`targets`: the step itself and every step of an
+  earlier stage under per-request keys `S1`, `S2`, …; no task, real step id, stage or review flag; `<`/`｜`
+  escaped). Exactly one declared tool, `step_transition` `{verdict: done|redo|unsure, redoStepId? (enum: the keys),
+  note (1–1000)}`, `additionalProperties: false`. Over 32768 bytes (system + data + tools, Q14) → `input-budget`,
+  never trimmed. Reasoning off where offered and `maxTokens` 1024, else 8192 as reasoning headroom.
+- **Forced single call** (Q15; DSH's request has no tool choice): the reply must finish `tool-calls` with exactly
+  one `step_transition` call whose arguments re-check host-side against the declared tool. Text blocks are ignored.
+  Anything else is `invalid-output`; it and every failure (`model-unavailable`, `timeout`, `rate-limited`,
+  `model-failed`, `input-budget`) count as `unsure` with that word as the note.
+- **Apply**: the turn is checked again (a fresh deadline) before the board's close queue, so nothing in the queue waits
+  on the host; on the queue (serialized with every close and owner action) the setting and the step's own state
+  (current, `in_progress`, binding active, the same route) are checked synchronously before any side effect, else
+  `stale`. The task's version is not checked (a sibling's change moves it); a refused verdict whose step still stands is
+  tried once more, its route read again, then handed to Fishball. `done` and `redo` (the key mapped back to the real
+  step, with the note) go through `taskboard_step`. Never applied but handed to Fishball (the review, 2026-12-07):
+  `unsure`, any verdict on an owner-review step or a step of the last stage, `redo` while a current-stage step awaits
+  the owner's review (Q5), and `redo` whose target is an owner-review step or whose rewind passes a step the owner
+  approved (the owner, 2026-12-07: owner-review steps are always Fishball's). A handoff stores
+  `step.handoff = {verdict, note, at, redoStepId?}` as bookkeeping (no new task version; dropped when the step changes
+  status or a later round of it is skipped); the step's wake line shows it, a redo with its target. Every judged outcome
+  is one activity line `step-judge <verdict> <stepId> "<note>"`, written in the same commit as the step change or the handoff
+  (a reader never sees either without it).
+- **After a restart** a return core delivers again is **not judged**: core calls the observer only for a new ledger
+  entry (core `events/interception.js`), and the redelivered event is already in its ledger. Its step's hold (from the
+  board seeing the session idle) ends at the 30 s deadline and Fishball is woken **without** a step-judge note; it judges
+  the report itself.
 
 ## 8. Cutover
 
@@ -513,6 +536,9 @@ stays unavailable (503 `board-unavailable`, no tools) until a restart succeeds. 
 `fishball_task_scopes_v3.json` joined the deleted files, so the first v3.1 start wipes the v3 board once
 the same way (no migration).
 
+**v3.2 (steps as task-like units, the owner, 2026-12-06):** the board moved to `fishball_task_scopes_v3_2`; the
+v3.1 board joined the deleted files (no compatibility in alpha, no migration): the first v3.2 start wipes it once.
+
 **Known leftovers (by the owner's decision, 2026-12-04):** the shared `taskboard_sessions` table keeps
 its old Fishball manager row; v3 never reads or writes it, and it is not ours to erase. The v2
 rollback's `*.rollback-*.bak` copies beside the old store files are the owner's own backups and stay.
@@ -521,9 +547,10 @@ rollback's `*.rollback-*.bak` copies beside the old store files are the owner's 
 
 The owner-approved [procedure design](<../../../docs/design/taskboard-procedure/README.md>) (2026-12-04; owner answers: the step gate wakes, skip and redo happen in chat, every other open question as recommended).
 
-- **Library** (`board.procedures`): `{id: 'pr_…', project_id | null, name, stages: [{steps: [{name, instruction, review}]}], version}`. 1–20 stages, 1–5 parallel steps each, names in the Project name grammar (unique per scope), step names 1–200 and instructions 0–2000 code points, at most 100 per board. A task in a Project may use the global procedures and those of its Project and every ancestor. Deleting a Project deletes the procedures of its subtree (preview `procedure_ids`, `procedures`).
-- **Task copy** (`task.procedure`): `{source | null, name, stage, stages}` with step ids `ps_…` and states `pending | open | review | done | skipped`, copied on `taskboard_add` (or set by `taskboard_update` before the task ever had a binding; else `PROCEDURE_STARTED`). Library edits never change a task. Each binding names its `stepId`; while the procedure is incomplete an attach needs an open, unstaffed step of the current stage (`STEP_REQUIRED`, `STEP_NOT_OPEN`, `STEP_ALREADY_STAFFED`).
-- **Rule 0b (host):** an `in_progress` task whose current stage has an open step but no binding on any open step is `blocked` / `next_step`; with no open step and a step in review it is `blocked` / `step_review`. The attach (or step change) that ends the hold returns it to `in_progress` in the same commit; waiting (rule 0) is evaluated first. A running or waiting session of a step in review supersedes that review (the step is open again). A `next_step` gate is a wake condition like unattended in_progress. It wakes Fishball at every settled stop, at least the wake gap after the last wake, until a session is attached (wake state `next-step`). It stays quiet while an authored hook on it is pending. `step_review` never wakes.
+- **Library** (`board.procedures`): `{id: 'pr_…', project_id | null, name, stages: [{steps: [{name, instruction, review, autoJudge}]}], version}`. 1–20 stages, 1–5 parallel steps each, names in the Project name grammar (unique per scope), step names 1–200 and instructions 0–2000 and auto-judge instructions (`autoJudge`, §7) 0–1000 code points, at most 100 per board. A task in a Project may use the global procedures and those of its Project and every ancestor. Deleting a Project deletes the procedures of its subtree (preview `procedure_ids`, `procedures`).
+- **Task copy** (`task.procedure`): `{source | null, name, stage, stages}` with step ids `ps_…` and step statuses (see below), copied on `taskboard_add` (or set by `taskboard_update` before the task ever had a binding; else `PROCEDURE_STARTED`). Library edits never change a task. Each binding names its `stepId`; while the procedure is incomplete an attach needs an unstaffed todo, in_progress or blocked step of the current stage (`STEP_REQUIRED`, `STEP_NOT_OPEN`, `STEP_ALREADY_STAFFED`).
+- **Loops** (the owner, 2026-12-07): `taskboard_step redo` takes `note?` (0–1000 code points), kept on the redone step for its next session and shown on its wake line. A step's `run` (absent: 1) counts its openings: +1 on a redo and on its stage reopening after a rewind; information only. A rewind drops the redone and the re-pended steps' owner `decision` and note. A step's wake line adds ` · run N` (N > 1), ` · auto-judge "…"`, ` · redo note "…"` and ` · step judge: <verdict> "…"` when present.
+- **Steps as task-like units (the owner, 2026-12-06; [design §0](<../../../docs/design/taskboard-procedure/README.md>)):** each current step has a task status (`todo | in_progress | blocked | awaiting_review | done`, plus `pending` and `skipped`) and takes the task rules (§3.1 rules 0–3 on its own sessions, hooks, wakes). While the procedure runs, the task's status is derived: `blocked` > `awaiting_review` > `todo` > `in_progress` (its `blockedReason` the step's); `taskboard_update` with a status is `PROCEDURE_INCOMPLETE` except `dropped`. The next stage opens (its steps `todo`) in the commit where the last step ends, else at the next evaluation. A todo step wakes once its task started, under the ordinary persistent rule. Reviews carry `kind: step | final`. `next_step` and `step_review` are retired. Each due step is its own wake entry `- Task <id> "<title>" (<status>):` with only that step's sessions, its `· step <id> "<name>" (<step status>): …` line and an instruction by its status; due steps of one stop share one merged wake, under the usual gap and Stop. `wakes` is keyed by unit (task or step ID); the view gives each unfinished current step its own `wake`, shown on its card row.
 - **`taskboard_step`** `{taskId, stepId, action: done | skip | redo}` or `{taskId, action: revise, stages}`: `done` ends an open step (its sessions stopped, detached as `closed` and released by the shared close, restricted to that step), or files a review step's review (`review` required, its session idle and kept). The last step's `done` may carry the task's review (→ `awaiting_review`); without it Fishball is woken to file it. `skip` ends an open or in-review step; `redo` reopens a step of the current or an earlier stage (rewinding; its own and later steps' sessions end); `revise` replaces only the stages after the current one. A stage whose steps are all done or skipped opens the next.
 - **Status table:** a procedure task is never set `done` by hand and reaches `awaiting_review` only once complete (`PROCEDURE_INCOMPLETE` with the current steps). Closing a task resets a step in review to open.
 - **Owner:** `POST /api/fishball-taskboard/procedure` `{action: create | update | delete, …}` (the tool's bodies). Approve and Send back take a step review's `reviewId`: Approve ends the step (its sessions released; Fishball told once, no wake), Send back reopens it and returns the task to `todo` with one owner-instruction wake. The waiting panel labels the row *Step review* with the step's name.

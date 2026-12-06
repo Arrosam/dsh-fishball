@@ -541,6 +541,17 @@ settled stop); optional owner review per step; skip, redo and revise only throug
 Awaiting review only after the last stage. The v3 board is wiped once (alpha policy). See
 [the Task Board contract §9](<docs/plugins/fishball-taskboard.md#9-procedures>).
 
+## Task Board procedure loops: the step judge
+
+The owner's decisions (2026-12-07; design branch `design/procedure-loops-arch`): a step's Instruction is
+Fishball's rule; the one new step field is **Auto-judge instructions** (`autoJudge`, 0–1000). When the
+Auto-update model is set, it judges a returning step that has them with exactly one `step_transition`
+tool call (done, redo to a named earlier step, or unsure); anything else is unsure and Fishball is woken as
+before, its step's wake held meanwhile (≤ 30 s). Owner-review steps and the last stage's steps always go to
+Fishball (the owner, 2026-12-07, superseding Q13), as does a redo past a pending owner review. Task statuses stay host rules, and the old note-append on every return is removed. Redo
+takes a note; steps count their runs; a rewind drops the stale owner decision. See
+[the Task Board contract §7](<docs/plugins/fishball-taskboard.md#7-auto-update-model-the-step-judge>).
+
 ## Task Board Home: the cockpit
 
 The owner sent the procedure review back because Home looked like a Project page. The approved
@@ -614,7 +625,37 @@ are deleted. Plan and migration: [packaging-bundle](<../docs/design/packaging-bu
 | Standalone migration | Remove `dsh-connector-amenities` / `fishball-amenities` **before** upgrading: two bundles inserting one row id stop DSH's boot. |
 | Release | 11 published packages, members before their hosts ([RELEASING.md](<../docs/RELEASING.md>)). |
 
-## 37. Manager history trim (2026-12-06)
+## 37. Settings redesign: one settings system, Exposed URL and a fixed Fishball port (2026-12-06)
+
+**Why.** The owner approved the settings redesign ([design branch `design/fb-exposed-url`](<../docs/design/settings-redesign/IMPLEMENTATION.md>)):
+one look, save rule and motion for every Fishball and connector page in both hosts, and a way for the main DSH to open
+Fishball at the owner's own public address.
+
+| Point | Decision |
+|---|---|
+| Kit | `fishball-core/client.settings-kit.js` is the one source (tabs, cards, rows, (i) tooltips, staged save, motion tokens, the design's copy); `scripts/client-stamps.mjs` copies it into the connector, heartbeat, consultant, mail triage and the root bundle. |
+| Copy | Only the design's `copy.js`/`mockup.js` words or already shipped strings. "Refused" and the four Test results have no Chinese yet. |
+| Fishball page | Tabs General, Connections, Approvals & wake, Add-ons (a slot the add-ons register into), Plugins; the Fishball section shows only core's editor. |
+| Exposed URL | Superseded by §38: merged into the Quick access URL. `remotePageUrl` removed. |
+| Fishball port | A DSH-level setting the instance owns (owner, 2026-12-06): dsh-instance's `childPort` (1–65535, empty = automatic), set on the instance's settings page; read at each launch, probed, with a fallback to an automatic port and a warning on that page (Decision 1, an assumption). Fishball's own settings do not show it: Fishball is a complete DSH that the instance manages. |
+| Hosted permissions | Only a fixed loopback port and the Quick access URL host on the /api fence; sign-in, debugger-flag removal and plugin operations from the main DSH are unchanged ([instance README](<../dsh-fishball-instance/packages/dsh-instance/README.md>)). |
+| Connector | Tabs Access tokens, Sidebar (show, display name, Override URL, order), Watchdog, Tool overrides, Advanced, About, on the Plugins page and as a "Fishball connector" Settings section. |
+
+## 38. Single sidebar URL (2026-12-07)
+
+**Why.** The main DSH ignored the address of the Fishball it hosts, and two address settings confused the owner
+(m07312). Design: [docs/design/single-sidebar-url](<../docs/design/single-sidebar-url/PLAN.md>).
+
+| Point | Decision |
+|---|---|
+| One setting | core's `quickAccessUrl`, sent with `set_access_url` to every target, the parent included. Exposed URL, `set_page_url` and `GET api/fishball/exposure` are removed; a stored `exposure.url` is inert (no migration). |
+| Hosted row | Override URL ▸ the current hosted entry's offer ▸ local admission; with a URL the trusted frame opens it on every page name, loopback included. |
+| Sign-in | The owner may put the fixed public token in the URL (`https://<host>/?token=…`); the edge redeems it into a partitioned cookie and redirects to `/`. The owner accepts that every connected DSH receives the URL (Q0). |
+| Test | On the Quick access URL row, every profile; the probe never sends the query or fragment. |
+| Open in new window | On a framed hosted URL and on quick access rows (Safari, sites that refuse framing). |
+| Trusted host | dsh-instance passes the Quick access URL's non-loopback host as `--trusted-host` (Restart needed after a change). |
+
+## 39. Manager history trim (2026-12-06)
 
 **Why.** The manager's one session log grows without bound (a measured 28.7 MB log decodes 82.8 MB on every cold
 resume), while compaction already shadows most of it. History trim moves the superseded part out after each

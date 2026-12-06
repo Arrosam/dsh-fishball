@@ -15,7 +15,9 @@
  *   Hand over control lists (R-UI-10: enabled and paired, online or not, in `principals()` order);
  *   `light` is the fish's light, on for a set latch or a pending notice; `windows` is who gets a
  *   sidebar entry of their own (windows.js): an enabled, paired and online principal whose token
- *   entry a window source names, in `principals()` order, so the entries keep the settings order.
+ *   entry a window source names, in `principals()` order, so the entries keep the settings order;
+ *   `quickAccess` the online agents' quick access rows (quick-access.js `effective`) and `hosted`
+ *   the hosted Fishball entry's `{show, url}` (`hostedSidebar`; null without a hosted entry).
  * Nothing here is stored: the latch and the notice are in memory, as V2's latch was (D3).
  */
 import { LATCH } from './constants.js'
@@ -70,11 +72,15 @@ export function createUiState({ handover, pairs, windows, quickAccess, changed }
       const targets = freezeAll(listed.map(({ key, name, id, online }) => ({ key, name, id, online })))
       const hasWindow = (row) => row.online && windows.claims(pairs?.byPrincipal(row.key)?.entryKey)
       const windowRows = freezeAll(listed.filter(hasWindow).map(({ key, name, id }) => ({ key, name, id })))
+      // `hostedSidebar` is optional: a quick access port without it (a world that draws rows only)
+      // states no `hosted`, which the shell reads as shown with the local default.
+      const hosted = quickAccess?.hostedSidebar?.()
       const accessRows = quickAccess === undefined ? {} : {
         quickAccess: freezeAll(targets.flatMap(({ key, name, id, online }) => {
           const url = online ? quickAccess.effective(key) : undefined
           return url === undefined ? [] : [{ key, name, id, url }]
         })),
+        ...(hosted === undefined ? {} : { hosted: hosted === null ? null : Object.freeze({ show: hosted.show, url: hosted.url }) }),
       }
       const light = Object.freeze({ on: latch.count === LATCH.set || notice !== null, important: latch.important || notice?.important === true })
       return Object.freeze({ marks, targets, windows: windowRows, ...accessRows, attention: attention(), notice, light })

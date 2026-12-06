@@ -28,7 +28,10 @@ const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
  */
 export const connectorTools = (k1Tools) => k1Tools.filter((t) => Object.values(MCP.tools).includes(t.name))
 
-/** Connector tools that must remain listed but are never offered to the model. */
+/**
+ * Connector tools that must remain listed but are never offered to the model (set_page_url is removed: single
+ * sidebar URL).
+ */
 export const CORE_TOOL_VISIBILITY = Object.freeze({
   linkOwned: Object.freeze([MCP.tools.inboxPoll, MCP.tools.inboxAck, MCP.tools.pair, MCP.tools.setName, MCP.tools.setAccessUrl]),
 })

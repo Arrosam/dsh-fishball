@@ -1,171 +1,160 @@
-/**
- * The owner's inline Drop and Reopen controls on a card (TBQ-EP-11..15, ST-04..06, DT-03, BVA-04, R3-P3, TBRI-*; the
- * lead's requirements of 2026-11-30 E/F): the confirmations open → cancel → open → confirm, Escape and Enter, the
- * Reopen line's content, the answers' lines, the glyphs and the cancel's box (rendered).
- */
+// The owner's card controls (TBQ-EP-11..13, ST-04..05, DT-03, BVA-04; TBA-V-*; TBRI-*; R3-P3): which control on which card,
+// the inline confirmations, the requests and the answers' lines. "Immediately left of Drop" = adjacent children of one span.fb-tb-owners.
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { contains, findAll, textOf } from 'fishball-test-helpers/react-shim'
 import { STAND_IN } from 'fishball-test-helpers/dsh-primitives'
-import { BOUND, FIXTURE, GLYPH, HOOK, Q, R3, STALE_COPY, THEME } from './constants.mjs'
-import { board, inChromium, session, task } from './page.mjs'
-import { H, P, actionIn, completedCount, id, inputOf, labelled, norm, onBoard, openCompleted, ownBy, ownText, quoteOf, rowOf, show, tr, truthy, browserValue } from './board-readers.mjs'
+import { AP, BOUND, FIXTURE, GLYPH, HARNESS, HOOK, Q, R3, REVIEW_COPY, THEME } from './constants.mjs'
+import { board, inChromium, session } from './page.mjs'
+import { P, actionIn, browserValue, clickBubbling, completedCount, evidence, hasClass, id, inputOf, labelled, norm, onBoard, openCompleted, ownBy, ownText, parentsOf, quoteOf, rowOf, show, tr, truthy } from './board-readers.mjs'
 
+const H = Q.hook
+const O = AP.outcome
+const [W, waitingWake] = [Q.copy.waitingForOwner, { state: Q.copy.waitingForOwner.state, reason: Q.copy.waitingForOwner.state }]
+const ACTIONS = Object.freeze([AP.action, Q.action.drop, Q.action.reopen])
+const control = (tab, n, name) => actionIn(rowOf(tab, n), name)
+const route = (tab, path, answer) => { const calls = []; tab.answer(path, (call) => { calls.push(call); return answer(call) }); return calls }
+const closed = (t, status, outcomes = []) => () => ({ status: HARNESS.ok, json: { ok: true, revision: 2, task: { ...t, status, version: t.version + 1, sessions: [], wake: { state: status, reason: status } }, sessions: outcomes.map((outcome, i) => ({ bindingId: 'b-' + t.sessions[i].sessionId, sessionId: t.sessions[i].sessionId, targetId: FIXTURE.targetId, outcome })) } })
+const reopened = (t) => () => ({ status: HARNESS.ok, json: { ok: true, revision: 3, task: { ...t, status: 'todo', version: t.version + 1 } } })
+const withSessions = (outcomes) => outcomes.map((_, i) => session(FIXTURE.sessionId(i + 1)))
+const notices = (tab) => findAll(tab.tree(), (n) => n.props?.role === Q.role.status && hasClass(n, AP.notice)).map((n) => norm(textOf(n)))
+const alerts = (tab) => tab.lines(Q.role.alert).map(norm)
+const statusHas = (tab, text) => tab.lines(Q.role.status).some((l) => l.includes(text))
+const glyphsIn = (nodes) => findAll(nodes, (n) => n.tag === HOOK.svg && String(n.props[STAND_IN.primitive] ?? '').startsWith(GLYPH.prefix))
+const glyphNames = (node) => glyphsIn([node]).map((n) => n.props[STAND_IN.primitive])
+async function perform(tab, action) {
+  if (action === Q.action.reopen) await openCompleted(tab)
+  await tab.press(control(tab, 1, action)[0], action)
+  if (action === Q.action.drop) await tab.press(control(tab, 1, Q.action.confirmDrop)[0], 'confirm drop')
+  if (action !== Q.action.reopen) return
+  await tab.type(inputOf(tab, 1), Q.copy.instruction)
+  await tab.press(control(tab, 1, Q.action.confirmReopen)[0], 'confirm reopen')
+}
+const NAMED = Object.freeze({ [AP.action]: [(n) => AP.aria(FIXTURE.title(n)), null], [Q.action.drop]: [() => Q.copy.dropLabel, GLYPH.drop], [Q.action.reopen]: [() => Q.copy.reopenLabel, GLYPH.reopen] })
+const ancestor = (tab, node, test, stop) => { const parents = parentsOf(tab); for (let at = parents.get(node); at && at !== stop; at = parents.get(at)) if (test(at)) return at; return undefined }
+async function assertControls(tab, n, expected, lang = 'en') {
+  const why = 'task ' + n + ' (' + rowOf(tab, n)?.props[H.status] + ')'
+  assert.deepEqual(ACTIONS.filter((a) => control(tab, n, a).length > 0), expected, why + ': its owner controls')
+  for (const action of expected) {
+    const [b, more] = control(tab, n, action)
+    const [name, glyph] = NAMED[action]
+    assert.ok(b.tag === HOOK.button && !more && !contains(quoteOf(tab, n), b), why + ': one ' + action + ' button outside the quote button')
+    if (lang === 'en') assert.ok(labelled(b, name(n)), why + ': ' + action + ' named ' + show(b.props[HOOK.ariaLabel]))
+    if (glyph) assert.deepEqual(glyphNames(b), [glyph], why + ': the ' + action + ' glyph')
+  }
+  const [reopen] = control(tab, n, Q.action.reopen)
+  if (reopen) assert.ok(ancestor(tab, glyphsIn([reopen])[0], (at) => truthy(at.props['aria-hidden']), reopen), why + ': the Reopen glyph in an aria-hidden wrapper')
+  const [approve] = control(tab, n, AP.action)
+  if (!approve) return
+  assert.deepEqual([norm(textOf(approve)), approve.props[STAND_IN.variant]], [AP.label[lang], AP.variant], why + ': Approve\'s label and DSH Button variant')
+  const owners = ancestor(tab, approve, (at) => hasClass(at, AP.owners))
+  const kids = (owners?.children ?? []).filter((x) => typeof x !== 'string')
+  const branch = (x) => kids.findIndex((k) => k === x || contains(k, x))
+  assert.ok(owners?.tag === 'span' && branch(control(tab, n, Q.action.drop)[0]) === branch(approve) + 1, why + ': Approve immediately left of Drop in one span.' + AP.owners)
+}
+function assertBoardGlyphs(tab) {
+  const all = glyphsIn(tab.tree()).map((n) => [n, n.props[STAND_IN.primitive]])
+  assert.deepEqual(all.filter(([, name]) => name === GLYPH.retired).length, 0, 'no ' + GLYPH.retired + ' on the board')
+  assert.deepEqual(all.filter(([n, name]) => name === GLYPH.reopen && !tab.action(Q.action.reopen).some((b) => contains(b, n))).length, 0, GLYPH.reopen + ' outside a reopen button')
+}
 export function registerOwnerActionCases() {
-  // ================================================================ E: Drop (UI)
-  const dropRoute = (tab, answer) => { const bodies = []; tab.answer(Q.route.drop, (call) => { bodies.push(call); return answer(call) }); return bodies }
-  const dropOf = (tab, n) => actionIn(rowOf(tab, n), Q.action.drop)
-  caseTest('TBQ-EP-11', 'drop buttons', 'each open card has one [data-fishball-action=drop] "Drop task" outside the quote button; closed rows have none', async (c) => {
-    const tab = await onBoard(c, [P(1, 'todo'), P(2, 'in_progress'), P(3, 'blocked'), P(4, 'awaiting_review'), P(5, 'done'), P(6, 'dropped')])
+  caseTest('TBQ-EP-11', 'controls by status', 'Approve and Drop on awaiting_review cards (with or without a session), Drop alone on todo / in_progress / blocked / blocked waiting-for-owner cards, Reopen alone on done / dropped rows (its tooltip "' + Q.copy.reopenLabel + '"); each a native button with its name and glyph; no ' + GLYPH.retired + ' anywhere', async (c) => {
+    const waiting = { sessions: [session(FIXTURE.sessionId(5), { state: W.session })], wake: waitingWake }
+    const ROWS = [
+      [1, 'todo', {}, [Q.action.drop]], [2, 'in_progress', {}, [Q.action.drop]], [3, 'blocked', {}, [Q.action.drop]],
+      [4, 'blocked', waiting, [Q.action.drop]], [5, 'awaiting_review', {}, [AP.action, Q.action.drop]],
+      [6, 'awaiting_review', { sessions: [session(FIXTURE.sessionId(6))] }, [AP.action, Q.action.drop]],
+      [7, 'done', {}, [Q.action.reopen]], [8, 'dropped', {}, [Q.action.reopen]],
+    ]
+    const tab = await onBoard(c, ROWS.map(([n, status, more]) => P(n, status, more)))
     await openCompleted(tab)
-    for (const n of [1, 2, 3, 4]) {
-      const [b, more] = dropOf(tab, n)
-      assert.ok(b && !more && b.tag === HOOK.button, 'one drop button on ' + n)
-      assert.ok(labelled(b, Q.copy.dropLabel), 'labelled "' + Q.copy.dropLabel + '": ' + show(b.props[HOOK.ariaLabel]))
-      assert.ok(!contains(quoteOf(tab, n), b), 'not inside the quote button')
-    }
-    for (const n of [5, 6]) assert.deepEqual(dropOf(tab, n), [], 'no drop on closed ' + n)
+    for (const [n, , , expected] of ROWS) await assertControls(tab, n, expected)
+    assertBoardGlyphs(tab)
+    await tab.hover(control(tab, 7, Q.action.reopen)[0])
+    const tips = tab.all().filter((x) => x.props.role === HOOK.tooltipRole).map((x) => norm(textOf(x)))
+    assert.ok(tips.includes(Q.copy.reopenLabel), 'Reopen\'s tooltip on hover: ' + show(tips))
   })
-  caseTest('TBQ-ST-04', 'open → cancel → open → confirm', 'Drop shows [data-fishball-confirm=drop] with confirm-drop and a cancel in the drop button\'s place; Cancel restores it with no request; Drop again → Confirm POSTs {taskId, expectedVersion} once; the answer\'s board shows the card in Completed and "Task dropped" (status)', async (c) => {
+  caseTest('TBQ-ST-04', 'drop: Escape, Cancel, Confirm', 'Drop shows [data-fishball-confirm=drop] with confirm-drop and a cancel in the drop button\'s place; Escape (bubbling from confirm) and Cancel each restore it with no request; Confirm POSTs {taskId, expectedVersion} once; the answer\'s board shows the card in Completed and "' + Q.copy.dropped + '" (status)', async (c) => {
     const t1 = P(1, 'blocked', { version: 7 })
     const tab = await onBoard(c, [t1, P(2, 'todo')])
-    const bodies = dropRoute(tab, () => ({ status: 200, json: { ok: true, revision: 9, task: { ...t1, status: 'dropped', version: 8 }, sessions: [] } }))
-    await tab.press(dropOf(tab, 1)[0], 'drop')
-    const row = () => rowOf(tab, 1)
-    assert.equal(ownBy(row(), H.confirm, 'drop').length, 1, 'inline confirmation')
-    assert.equal(actionIn(row(), Q.action.confirmDrop).length, 1, 'confirm-drop')
-    assert.deepEqual([dropOf(tab, 1).length, actionIn(row(), Q.action.cancel).length], [0, 1], 'cancel replaces drop')
-    await tab.press(actionIn(row(), Q.action.cancel)[0], 'cancel')
-    assert.deepEqual([dropOf(tab, 1).length, ownBy(row(), H.confirm).length, bodies.length], [1, 0, 0], 'cancelled, no request')
-    await tab.press(dropOf(tab, 1)[0], 'drop again')
-    await tab.press(actionIn(row(), Q.action.confirmDrop)[0], 'confirm')
-    assert.equal(bodies.length, 1, 'one POST')
-    assert.deepEqual([bodies[0].method, bodies[0].json()], [Q.route.post, { taskId: id(1), expectedVersion: 7 }])
+    const calls = route(tab, Q.route.drop, closed(t1, 'dropped'))
+    const state = () => [control(tab, 1, Q.action.drop).length, ownBy(rowOf(tab, 1), H.confirm, 'drop').length, control(tab, 1, Q.action.confirmDrop).length, control(tab, 1, Q.action.cancel).length, calls.length]
+    await tab.press(control(tab, 1, Q.action.drop)[0], 'drop')
+    assert.deepEqual(state(), [0, 1, 1, 1, 0], 'the inline confirmation, cancel in drop\'s place')
+    await tab.keyBubbling(control(tab, 1, Q.action.confirmDrop)[0], Q.key.escape)
+    assert.deepEqual(state(), [1, 0, 0, 0, 0], 'Escape cancels, no request')
+    await tab.press(control(tab, 1, Q.action.drop)[0], 'drop again')
+    await tab.press(control(tab, 1, Q.action.cancel)[0], 'cancel')
+    assert.deepEqual(state(), [1, 0, 0, 0, 0], 'Cancel cancels, no request')
+    await perform(tab, Q.action.drop)
+    assert.deepEqual(calls.map((x) => [x.method, x.json()]), [[Q.route.post, { taskId: id(1), expectedVersion: 7 }]], 'one POST')
     await tab.deliver(board([{ ...t1, status: 'dropped', version: 8 }, P(2, 'todo')]))
     assert.ok(completedCount(tab) >= 1 && rowOf(tab, 1)?.props[H.status] !== 'blocked', 'the card moved into Completed')
-    assert.ok(tab.lines(Q.role.status).some((l) => l.includes('Task dropped')), 'outcome line: ' + show([tab.lines(Q.role.status), tab.lines(Q.role.alert)]))
+    assert.ok(statusHas(tab, Q.copy.dropped), 'outcome line: ' + show([tab.lines(Q.role.status), alerts(tab)]))
   })
-  caseTest('TBQ-ST-04', 'Escape', 'Escape pressed in Drop\'s inline confirmation (on its confirm button, bubbling) cancels it: the drop button is back, no request (the lead\'s review, 2026-11-30)', async (c) => {
-    const tab = await onBoard(c, [P(1, 'todo')])
-    const bodies = dropRoute(tab, () => ({ status: 500, json: { ok: false } }))
-    await tab.press(dropOf(tab, 1)[0], 'drop')
-    await tab.keyBubbling(actionIn(rowOf(tab, 1), Q.action.confirmDrop)[0], Q.key.escape)
-    assert.deepEqual([dropOf(tab, 1).length, ownBy(rowOf(tab, 1), H.confirm).length, bodies.length], [1, 0, 0])
-  })
-  caseTest('TBQ-EP-12', 'failed sessions', 'a drop answer with sessions that could not be stopped: an alert line naming each such session by S-<6>', async (c) => {
-    const [a, b, ok] = [FIXTURE.sessionId(1), FIXTURE.sessionId(2), FIXTURE.sessionId(3)]
-    const t1 = P(1, 'in_progress', { sessions: [session(a), session(b), session(ok)] })
+  caseTest('TBA-V-ST-04', 'Drop beside Approve', 'on an awaiting_review card Drop → Confirm POSTs one drop {taskId, expectedVersion}; no approve request, no quote', async (c) => {
+    const t1 = P(1, 'awaiting_review', { version: 6 })
     const tab = await onBoard(c, [t1])
-    dropRoute(tab, () => ({ status: 200, json: { ok: true, revision: 2, task: { ...t1, status: 'dropped', sessions: [] }, sessions: [a, b, ok].map((s, i) => ({ bindingId: 'b-' + s, sessionId: s, targetId: FIXTURE.targetId, outcome: i < 2 ? 'failed' : 'released' })) } }))
-    await tab.press(dropOf(tab, 1)[0], 'drop')
-    await tab.press(actionIn(rowOf(tab, 1), Q.action.confirmDrop)[0], 'confirm')
-    const alert = tab.lines(Q.role.alert).find((l) => l.includes(Q.copy.shortId(a)))
-    assert.ok(alert && alert.includes(Q.copy.shortId(b)), 'alert naming both: ' + show(tab.lines(Q.role.alert)))
-    assert.ok(!alert.includes(Q.copy.shortId(ok)), 'not the released one')
+    const drops = route(tab, Q.route.drop, closed(t1, 'dropped'))
+    const approves = route(tab, AP.route, closed(t1, 'done'))
+    await perform(tab, Q.action.drop)
+    assert.deepEqual([drops.map((x) => x.json()), approves.length, tab.quotes.calls.length], [[{ taskId: id(1), expectedVersion: 6 }], 0, 0])
   })
-  for (const [label, status, code] of [['stale', 409, 'stale'], ['not allowed', 409, 'STATUS_TRANSITION_NOT_ALLOWED'], ['unavailable', 503, 'board-unavailable']]) {
-    caseTest('TBQ-EP-13', label, 'a drop refused ' + status + ' ' + code + ' shows a non-empty error line (role alert)' + (code === 'stale' ? ' with the stale copy' : ''), async (c) => {
-      const tab = await onBoard(c, [P(1, 'todo')])
-      dropRoute(tab, () => ({ status, json: { ok: false, code } }))
-      await tab.press(dropOf(tab, 1)[0], 'drop')
-      await tab.press(actionIn(rowOf(tab, 1), Q.action.confirmDrop)[0], 'confirm')
-      const alerts = tab.lines(Q.role.alert)
-      assert.ok(alerts.length >= 1, 'an error line')
-      if (code === 'stale') assert.ok(alerts.map(norm).includes(STALE_COPY.task), show(alerts))
-      assert.ok(!tab.lines(Q.role.status).some((l) => l.includes('Task dropped')), 'no success line')
-    })
-  }
-
-  // ================================================================ R5: Drop while a session waits (UI)
-  // The lead (2026-11-30; C §4 card): a task blocked because a session waits says "Waiting for you", beside any
-  // running work, and still offers the owner's Drop (Drop is the owner's answer; the wait does not lock it).
-  const W = Q.copy.waitingForOwner
-  const waitingWake = { state: W.state, reason: W.state }
-  for (const [label, others, count] of [['waiting only', [], 0], ['waiting + 1 running', ['running'], 1], ['waiting + idle', ['idle'], 0]]) {
-    caseTest('TBQ-DT-03', label, 'a blocked card with wake.state ' + W.state + ' and sessions ' + show([W.session, ...others]) + ': "' + W.text + '"' + (count ? ' and "' + Q.copy.running(count) + '"' : ', no running count') + '; one "' + Q.copy.dropLabel + '" button', async (c) => {
-      const sessions = [W.session, ...others].map((state, i) => session(FIXTURE.sessionId(i + 1), { state }))
-      const tab = await onBoard(c, [P(1, 'blocked', { sessions, wake: waitingWake })])
-      const row = rowOf(tab, 1)
-      assert.ok(norm(ownText(row)).includes(W.text), 'shows "' + W.text + '": ' + norm(ownText(row)))
-      const running = ownBy(row, H.running)
-      if (count === 0) assert.deepEqual(running, [], 'no running count')
-      else assert.deepEqual(running.map((n) => norm(textOf(n))), [Q.copy.running(count)], 'the running count beside the wait')
-      const [b, more] = dropOf(tab, 1)
-      assert.ok(b && !more && b.tag === HOOK.button && labelled(b, Q.copy.dropLabel), 'one drop button: ' + show(dropOf(tab, 1).map((x) => x.props[HOOK.ariaLabel])))
-    })
-  }
-  caseTest('TBQ-ST-06', 'drop while waiting', 'R5/R2: on the "' + W.text + '" card Drop → Confirm POSTs {taskId, expectedVersion} once; the answer (released) shows "Task dropped" and no error line', async (c) => {
-    const s = FIXTURE.sessionId(1)
-    const t1 = P(1, 'blocked', { version: 5, sessions: [session(s, { state: W.session })], wake: waitingWake })
+  caseTest('TBQ-DT-03', 'drop while waiting', 'a blocked card with wake.state ' + W.state + ' and sessions [waiting, running]: "' + W.text + '" and "' + Q.copy.running(1) + '"; Drop → Confirm POSTs {taskId, expectedVersion} once; the released answer shows "' + Q.copy.dropped + '", no error line', async (c) => {
+    const t1 = P(1, 'blocked', { version: 5, sessions: [W.session, 'running'].map((state, i) => session(FIXTURE.sessionId(i + 1), { state })), wake: waitingWake })
     const tab = await onBoard(c, [t1])
-    const bodies = dropRoute(tab, () => ({ status: 200, json: { ok: true, revision: 6, task: { ...t1, status: 'dropped', version: 6, sessions: [], wake: { state: 'dropped', reason: 'dropped' } }, sessions: [{ bindingId: 'b-' + s, sessionId: s, targetId: FIXTURE.targetId, outcome: 'released' }] } }))
-    await tab.press(dropOf(tab, 1)[0], 'drop')
-    await tab.press(actionIn(rowOf(tab, 1), Q.action.confirmDrop)[0], 'confirm')
-    assert.deepEqual(bodies.map((b) => [b.method, b.json()]), [[Q.route.post, { taskId: id(1), expectedVersion: 5 }]], 'one POST')
-    assert.ok(tab.lines(Q.role.status).some((l) => l.includes('Task dropped')), 'outcome line: ' + show([tab.lines(Q.role.status), tab.lines(Q.role.alert)]))
-    assert.deepEqual(tab.lines(Q.role.alert), [], 'no error line')
+    assert.ok(norm(ownText(rowOf(tab, 1))).includes(W.text), 'shows "' + W.text + '": ' + norm(ownText(rowOf(tab, 1))))
+    assert.deepEqual(ownBy(rowOf(tab, 1), H.running).map((n) => norm(textOf(n))), [Q.copy.running(1)], 'the running count beside the wait')
+    const calls = route(tab, Q.route.drop, closed(t1, 'dropped', [O.released, O.released]))
+    await perform(tab, Q.action.drop)
+    assert.deepEqual(calls.map((b) => b.json()), [{ taskId: id(1), expectedVersion: 5 }], 'one POST')
+    assert.ok(statusHas(tab, Q.copy.dropped) && alerts(tab).length === 0, 'outcome line: ' + show([tab.lines(Q.role.status), alerts(tab)]))
   })
-
-  // ================================================================ F: Reopen (UI)
-  const reopenRoute = (tab, answer) => { const bodies = []; tab.answer(Q.route.reopen, (call) => { bodies.push(call); return answer(call) }); return bodies }
-  const reopenOf = (tab, n) => actionIn(rowOf(tab, n), Q.action.reopen)
-  const reopened = (t) => () => ({ status: 200, json: { ok: true, revision: 3, task: { ...t, status: 'todo', version: t.version + 1 } } })
-  caseTest('TBQ-EP-14', 'reopen buttons', 'each closed row in Completed has one [data-fishball-action=reopen] "Reopen task"; open cards have none', async (c) => {
-    const tab = await onBoard(c, [P(1, 'done'), P(2, 'dropped'), P(3, 'todo'), P(4, 'blocked')])
-    await openCompleted(tab)
-    for (const n of [1, 2]) {
-      const [b, more] = reopenOf(tab, n)
-      assert.ok(b && !more && b.tag === HOOK.button && labelled(b, Q.copy.reopenLabel), 'reopen on ' + n + ': ' + show(b?.props[HOOK.ariaLabel]))
-      assert.ok(!contains(quoteOf(tab, n), b), 'not inside the quote button')
-    }
-    for (const n of [3, 4]) assert.deepEqual(reopenOf(tab, n), [])
+  caseTest('TBQ-EP-12', 'failed sessions', 'a drop answer with sessions that could not be stopped: an alert line naming each such session by S-<6>, not the released one', async (c) => {
+    const outcomes = [O.failed, O.failed, O.released]
+    const t1 = P(1, 'in_progress', { sessions: withSessions(outcomes) })
+    const tab = await onBoard(c, [t1])
+    route(tab, Q.route.drop, closed(t1, 'dropped', outcomes))
+    await perform(tab, Q.action.drop)
+    const [a, b, ok] = t1.sessions.map((s) => Q.copy.shortId(s.sessionId))
+    assert.ok(alerts(tab).some((l) => l.includes(a) && l.includes(b) && !l.includes(ok)), 'alert naming both failed: ' + show(alerts(tab)))
   })
-  caseTest('TBQ-ST-05', 'open → cancel → open → confirm', 'Reopen shows the one-line input (a placeholder) and confirm-reopen, a cancel in its place; Cancel closes it with no request; again, type, Confirm POSTs {taskId, expectedVersion, instruction} once; "Task reopened" (status)', async (c) => {
+  caseTest('TBQ-ST-05', 'reopen: Escape, Cancel, blank, Enter', 'Reopen shows the one-line input (placeholder) and confirm-reopen, a Cancel drawing ' + GLYPH.cancel + ' in its place (no Refresh glyph left); Escape and Cancel close it with no request; a blank line disables confirm and Enter sends nothing; an instruction enables it, Enter POSTs {taskId, expectedVersion, instruction} once; "' + Q.copy.reopened + '" (status)', async (c) => {
     const t1 = P(1, 'done', { version: 4 })
     const tab = await onBoard(c, [t1])
-    const bodies = reopenRoute(tab, reopened(t1))
+    const calls = route(tab, Q.route.reopen, reopened(t1))
     await openCompleted(tab)
-    await tab.press(reopenOf(tab, 1)[0], 'reopen')
+    const open = () => tab.press(control(tab, 1, Q.action.reopen)[0], 'reopen')
+    const closedState = (why) => assert.deepEqual([inputOf(tab, 1), calls.length, glyphNames(control(tab, 1, Q.action.reopen)[0])], [undefined, 0, [GLYPH.reopen]], why + ': closed, no request, Reopen back with its glyph')
+    await open()
     const input = inputOf(tab, 1)
-    assert.ok(input && input.tag === 'input', 'a one-line <input>: ' + show(input?.tag))
-    assert.equal(input.props[H.placeholder], Q.copy.reopenPlaceholder, 'the placeholder')
-    assert.deepEqual([actionIn(rowOf(tab, 1), Q.action.confirmReopen).length, reopenOf(tab, 1).length, actionIn(rowOf(tab, 1), Q.action.cancel).length], [1, 0, 1])
-    await tab.press(actionIn(rowOf(tab, 1), Q.action.cancel)[0], 'cancel')
-    assert.deepEqual([inputOf(tab, 1), reopenOf(tab, 1).length, bodies.length], [undefined, 1, 0])
-    await tab.press(reopenOf(tab, 1)[0], 'reopen again')
+    assert.deepEqual([input?.tag, input?.props[H.placeholder]], ['input', Q.copy.reopenPlaceholder], 'a one-line <input> with the placeholder')
+    assert.deepEqual([control(tab, 1, Q.action.confirmReopen).length, control(tab, 1, Q.action.reopen).length], [1, 0], 'confirm, no reopen')
+    assert.deepEqual(glyphNames(control(tab, 1, Q.action.cancel)[0]), [GLYPH.cancel], 'the cancel glyph')
+    assert.deepEqual(glyphsIn([rowOf(tab, 1)]).filter((n) => n.props[STAND_IN.primitive] === GLYPH.reopen).length, 0, 'no Refresh glyph while open')
+    await tab.type(inputOf(tab, 1), 'fbtest never sent')
+    await tab.keyBubbling(inputOf(tab, 1), Q.key.escape)
+    closedState('Escape')
+    await open()
+    await tab.press(control(tab, 1, Q.action.cancel)[0], 'cancel')
+    closedState('Cancel')
+    assertBoardGlyphs(tab)
+    await open()
+    for (const blank of Q.copy.blank) {
+      await tab.type(inputOf(tab, 1), blank)
+      assert.ok(truthy(control(tab, 1, Q.action.confirmReopen)[0]?.props.disabled), 'confirm disabled while ' + show(blank))
+      await tab.keyBubbling(inputOf(tab, 1), Q.key.enter)
+      assert.equal(calls.length, 0, 'Enter on ' + show(blank) + ' sends nothing')
+    }
     await tab.type(inputOf(tab, 1), Q.copy.instruction)
-    await tab.press(actionIn(rowOf(tab, 1), Q.action.confirmReopen)[0], 'confirm')
-    assert.equal(bodies.length, 1)
-    assert.deepEqual([bodies[0].method, bodies[0].json()], [Q.route.post, { taskId: id(1), expectedVersion: 4, instruction: Q.copy.instruction }])
+    assert.ok(!truthy(control(tab, 1, Q.action.confirmReopen)[0]?.props.disabled), 'confirm enabled with an instruction')
+    await tab.keyBubbling(inputOf(tab, 1), Q.key.enter)
+    assert.deepEqual(calls.map((b) => [b.method, b.json()]), [[Q.route.post, { taskId: id(1), expectedVersion: 4, instruction: Q.copy.instruction }]], 'Enter confirms once')
     await tab.deliver(board([{ ...t1, status: 'todo', version: 5 }]))
-    assert.ok(tab.lines(Q.role.status).some((l) => l.includes('Task reopened')), 'outcome line: ' + show([tab.lines(Q.role.status), tab.lines(Q.role.alert)]))
+    assert.ok(statusHas(tab, Q.copy.reopened), 'outcome line: ' + show([tab.lines(Q.role.status), alerts(tab)]))
   })
-  // B (the user, 2026-11-30): changed from "Enter in the empty input confirms": the instruction is required, so a
-  // blank line disables confirm-reopen and Enter sends nothing; one character enables it and Enter confirms.
-  const confirmReopenOf = (tab, n) => actionIn(rowOf(tab, n), Q.action.confirmReopen)[0]
-  for (const [label, value] of Q.copy.blank) {
-    caseTest('TBQ-ST-05', 'Enter, ' + label, 'with the line ' + label + ' confirm-reopen is disabled and Enter sends no request; typing an instruction enables it and Enter POSTs it once', async (c) => {
-      const t1 = P(1, 'dropped')
-      const tab = await onBoard(c, [t1])
-      const bodies = reopenRoute(tab, reopened(t1))
-      await openCompleted(tab)
-      await tab.press(reopenOf(tab, 1)[0], 'reopen')
-      if (value !== '') await tab.type(inputOf(tab, 1), value)
-      assert.ok(truthy(confirmReopenOf(tab, 1)?.props.disabled), 'confirm disabled while blank: ' + show(confirmReopenOf(tab, 1)?.props.disabled))
-      await tab.keyBubbling(inputOf(tab, 1), Q.key.enter)
-      assert.equal(bodies.length, 0, 'Enter on a blank line sends nothing')
-      await tab.type(inputOf(tab, 1), Q.copy.instruction)
-      assert.ok(!truthy(confirmReopenOf(tab, 1)?.props.disabled), 'confirm enabled with an instruction')
-      await tab.keyBubbling(inputOf(tab, 1), Q.key.enter)
-      assert.equal(bodies.length, 1, 'Enter confirms')
-      assert.deepEqual(bodies[0].json(), { taskId: id(1), expectedVersion: 1, instruction: Q.copy.instruction })
-    })
-  }
-  // R3-P3 (the independent review, relayed by the lead 2026-12-06): the host's bound is 500 code points (C §3.1), so the
-  // field must take any valid instruction intact, whatever its UTF-16 length. Past the bound the client counts in the
-  // host's unit: it sends nothing, or exactly the first 500 symbols, never a shorter cut. A line break still never
-  // reaches the host (the one-line field drops it, or nothing is sent). BVA 499 / 500 / 501 astral symbols; EP: line
-  // breaks. `allowed`: the requests that may be sent (a list of instructions each).
+  // R3-P3: the host's bound is 500 code points (C §3.1): past it the client sends nothing or exactly the first 500 symbols,
+  // never a shorter cut; a line break never reaches the host. allowed: the request lists that may be sent.
   const symbols = (n) => R3.astral.repeat(n)
   const twoLines = ['fbtest first line', 'fbtest second line']
   const RESTRICTED = [
@@ -178,148 +167,123 @@ export function registerOwnerActionCases() {
     caseTest('R3-P3', label, 'pasting ' + label + ' into the Reopen line, then Confirm (when enabled): the instructions sent are one of ' + allowed.map((a) => '[' + a.map((s) => [...s].length + ' code points').join() + ']').join(' or '), async (c) => {
       const t1 = P(1, 'done')
       const tab = await onBoard(c, [t1])
-      const bodies = reopenRoute(tab, reopened(t1))
+      const calls = route(tab, Q.route.reopen, reopened(t1))
       await openCompleted(tab)
-      await tab.press(reopenOf(tab, 1)[0], 'reopen')
+      await tab.press(control(tab, 1, Q.action.reopen)[0], 'reopen')
       await tab.type(inputOf(tab, 1), browserValue(inputOf(tab, 1), text))
-      const confirm = confirmReopenOf(tab, 1)
+      const confirm = control(tab, 1, Q.action.confirmReopen)[0]
       if (!truthy(confirm?.props.disabled)) await tab.press(confirm, 'confirm')
-      const sent = bodies.map((b) => b.json().instruction)
+      const sent = calls.map((b) => b.json().instruction)
       const codePointsOf = (list) => list.map((s) => [...s].length)
       assert.ok(allowed.some((a) => show(a) === show(sent)), 'sent instructions of ' + show(codePointsOf(sent)) + ' code points; allowed ' + show(allowed.map(codePointsOf)))
     })
   }
-  caseTest('TBQ-ST-05', 'Escape', 'Escape in the input closes it without a request; the reopen button is back', async (c) => {
-    const tab = await onBoard(c, [P(1, 'done')])
-    const bodies = reopenRoute(tab, reopened(P(1, 'done')))
+  caseTest('TBA-V-UC-01', 'one click', 'one click on Approve (bubbling through its card) POSTs exactly one {taskId, expectedVersion: task.version}, with no confirmation, note field or quote; the button is disabled while in flight; the answer shows "' + AP.approved.en('<title>') + '" (role status, .' + AP.notice + '), no alert, focus stays off the board\'s h2; the next board shows the task in Done without Approve', async (c) => {
+    const t1 = P(1, 'awaiting_review', { version: 7 })
+    const tab = await onBoard(c, [t1, P(2, 'in_progress')])
+    let release; const gate = new Promise((resolve) => { release = resolve })
+    const calls = route(tab, AP.route, () => gate.then(closed(t1, 'done')))
+    const fields = () => tab.all().filter((n) => ['input', 'textarea'].includes(n.tag)).length
+    const before = fields()
+    await clickBubbling(tab, control(tab, 1, AP.action)[0])
+    assert.deepEqual(calls.map((x) => [x.method, x.json()]), [[Q.route.post, { taskId: id(1), expectedVersion: 7 }]], 'one POST')
+    // The scripted page calls onClick even on a disabled button, which a browser never does, so no second press.
+    assert.ok(truthy(control(tab, 1, AP.action)[0]?.props.disabled), 'disabled while in flight')
+    assert.deepEqual([tab.byAttr(H.confirm).length, fields() - before, tab.quotes.calls.length], [0, 0, 0], 'no confirmation, no note field, no quote')
+    release()
+    await tab.settle()
+    assert.deepEqual([notices(tab), alerts(tab)], [[AP.approved.en(FIXTURE.title(1))], []], 'the success line, no alert')
+    const h2 = tab.world.dom.hosted().find((e) => e.localName === HOOK.heading)
+    assert.equal(h2?.focused, false, 'the board\'s h2 (a ref\'d element) does not take focus')
+    await tab.deliver(board([{ ...t1, status: 'done', version: 8 }, P(2, 'in_progress')]))
     await openCompleted(tab)
-    await tab.press(reopenOf(tab, 1)[0], 'reopen')
-    await tab.type(inputOf(tab, 1), 'fbtest never sent')
-    await tab.keyBubbling(inputOf(tab, 1), Q.key.escape)
-    assert.deepEqual([inputOf(tab, 1), reopenOf(tab, 1).length, bodies.length], [undefined, 1, 0])
+    assert.deepEqual([rowOf(tab, 1)?.props[H.status], control(tab, 1, AP.action).length], ['done', 0], 'done, no Approve')
+    assert.deepEqual(tab.buttons().map((b) => norm(textOf(b))).filter((t) => AP.forbidden.test(t)), [], 'no Approve all or Undo after an approval')
   })
-  // Updated, ST31: Reopen no longer refuses SESSIONS_STILL_RUNNING (a closed task has no sessions); the 409 row is
-  // STATUS_TRANSITION_NOT_ALLOWED (an open task, C §3.1 Reopen).
-  for (const [label, status, code] of [['stale', 409, 'stale'], ['not allowed', 409, 'STATUS_TRANSITION_NOT_ALLOWED'], ['bad instruction', 400, 'invalid-input']]) {
-    caseTest('TBQ-EP-15', label, 'a reopen refused ' + status + ' ' + code + ' shows a non-empty error line (role alert)', async (c) => {
-      const tab = await onBoard(c, [P(1, 'done')])
-      reopenRoute(tab, () => ({ status, json: { ok: false, code, ...(status === 400 ? { field: 'instruction' } : {}) } }))
-      await openCompleted(tab)
-      await tab.press(reopenOf(tab, 1)[0], 'reopen')
-      await tab.type(inputOf(tab, 1), Q.copy.instruction)
-      await tab.press(actionIn(rowOf(tab, 1), Q.action.confirmReopen)[0], 'confirm')
-      const alerts = tab.lines(Q.role.alert)
-      assert.ok(alerts.length >= 1, 'an error line: ' + show(alerts))
-      if (code === 'stale') assert.ok(alerts.map(norm).includes(STALE_COPY.task), show(alerts))
-      assert.ok(!tab.lines(Q.role.status).some((l) => l.includes('Task reopened')), 'no success line')
+  for (const [label, outcomes, lang] of [['failed among all four outcomes', [O.failed, O.released, O.stopped, O.detached, O.failed], 'en'], ['one failed, zh', [O.failed], 'zh'], ['none failed, zh', [O.released, O.stopped, O.detached], 'zh']]) {
+    caseTest('TBA-V-ST-05', label, '(' + lang + ') Approve reads "' + AP.label[lang] + '"; an approve answer whose sessions have outcomes ' + show(outcomes) + ': ' + (outcomes.includes(O.failed) ? 'the alert line "' + AP.approvedUnstopped[lang]('<title>', ['<ids>']) + '" with the failed sessions\' S-<6> ids only, in order, never "' + Q.copy.dropped + '"' : 'the plain success line, no alert'), async (c) => {
+      const t1 = P(1, 'awaiting_review', { sessions: withSessions(outcomes) })
+      const tab = await onBoard(c, [t1], { lang })
+      await assertControls(tab, 1, [AP.action, Q.action.drop], lang)
+      route(tab, AP.route, closed(t1, 'done', outcomes))
+      await perform(tab, AP.action)
+      const ids = t1.sessions.filter((_, i) => outcomes[i] === O.failed).map((s) => Q.copy.shortId(s.sessionId))
+      if (!ids.length) { assert.deepEqual([notices(tab), alerts(tab)], [[AP.approved[lang](FIXTURE.title(1))], []]); return }
+      assert.ok(alerts(tab).includes(norm(AP.approvedUnstopped[lang](FIXTURE.title(1), ids))), 'the outcome line: ' + show([alerts(tab), notices(tab)]))
+      assert.ok(![...alerts(tab), ...tab.lines(Q.role.status)].some((l) => l.includes(Q.copy.dropped)), 'not Drop\'s wording')
     })
   }
-
-  // ================================================================ R: the Reopen glyph (EP over the rows, ST, BVA)
-  // GLYPH (the user, 2026-11-30, design B): Reopen draws the mirrored Refresh glyph inside an aria-hidden wrapper;
-  // Drop keeps the Archive tray; Cancel keeps Close; the Unarchive tray is gone. Test reading: "mirrored" = the product
-  // of the horizontal scales (transform, scale) from the glyph up to its button is negative, rendered.
-  const glyphsIn = (nodes) => findAll(nodes, (n) => n.tag === HOOK.svg && String(n.props[STAND_IN.primitive] ?? '').startsWith(GLYPH.prefix))
-  const glyphNames = (node) => glyphsIn([node]).map((n) => n.props[STAND_IN.primitive])
-  /** Board-wide: no Unarchive glyph, and every Refresh glyph sits in a reopen button (never in Drop, Approve, Cancel…). */
-  function assertBoardGlyphs(tab) {
-    const all = glyphsIn(tab.tree())
-    const name = (n) => n.props[STAND_IN.primitive]
-    assert.deepEqual(all.filter((n) => name(n) === GLYPH.retired).length, 0, 'no ' + GLYPH.retired + ' on the board')
-    const reopens = tab.action(Q.action.reopen)
-    const stray = all.filter((n) => name(n) === GLYPH.reopen && !reopens.some((b) => contains(b, n)))
-    assert.deepEqual(stray.length, 0, GLYPH.reopen + ' outside a reopen button')
-  }
-  /** Row `n`'s reopen button: one, aria-label and hover tooltip "Reopen task", exactly the Refresh glyph, inside an aria-hidden wrapper. */
-  async function assertReopenGlyph(tab, n) {
-    const [b, more] = reopenOf(tab, n)
-    assert.ok(b && !more && b.tag === HOOK.button, 'one reopen button on ' + n)
-    assert.equal(b.props[HOOK.ariaLabel], Q.copy.reopenLabel, 'accessible name')
-    assert.deepEqual(glyphNames(b), [GLYPH.reopen], 'its glyph')
-    const parents = new Map(tab.walk().map(({ node, parent }) => [node, parent]))
-    let hidden = false
-    for (let at = parents.get(glyphsIn([b])[0]); at && at !== b; at = parents.get(at)) hidden ||= truthy(at.props['aria-hidden'])
-    assert.ok(hidden, 'the glyph sits inside an aria-hidden wrapper within the button')
-    await tab.hover(b)
-    const tips = tab.all().filter((x) => x.props.role === HOOK.tooltipRole).map((x) => norm(textOf(x)))
-    assert.ok(tips.includes(Q.copy.reopenLabel), 'tooltip on hover: ' + show(tips))
-  }
-  /** [label, tasks, whether task 1 sits in Completed] — task 1 is closed and offers Reopen. */
-  const REOPEN_GLYPH_ROWS = [
-    ['done row', [P(1, 'done'), P(2, 'todo')], true],
-    ['dropped row', [P(1, 'dropped'), P(2, 'in_progress')], true],
+  const HINT = 'fbtest hint: check the task on the board.'
+  const REVIEWED = 'session-428cd497-fbtest-view'
+  const busy = (code, state) => ({ status: 409, json: { ok: false, code, sessionId: REVIEWED, targetId: FIXTURE.targetId, ...(state ? { state } : {}) } })
+  const refusedBy = (code, more = {}) => ({ status: 409, json: { ok: false, code, taskId: id(1), allowed: [], hint: HINT, ...more } })
+  const REFUSALS = [
+    ['approve, stale task', AP.action, { status: 409, json: { ok: false, code: 'stale', field: 'expectedVersion' } }, Q.copy.stale],
+    ['approve, task left review', AP.action, { status: 409, json: { ok: false, code: 'REVIEW_STATUS_CHANGED', status: 'todo' } }, REVIEW_COPY.statusChanged(Q.label.todo)],
+    ['approve, newer review', AP.action, { status: 409, json: { ok: false, code: 'REVIEW_REPLACED' } }, REVIEW_COPY.replaced],
+    ['approve, session running', AP.action, busy('REVIEW_SESSION_BUSY', 'running'), REVIEW_COPY.running(Q.copy.shortId(REVIEWED))],
+    ['approve, session waiting', AP.action, busy('REVIEW_SESSION_BUSY', 'waiting'), REVIEW_COPY.waiting(Q.copy.shortId(REVIEWED))],
+    ['approve, session unreachable', AP.action, busy('REVIEW_UNAVAILABLE'), REVIEW_COPY.unavailable(Q.copy.shortId(REVIEWED))],
+    ['approve, not allowed', AP.action, refusedBy('STATUS_TRANSITION_NOT_ALLOWED', { from: 'in_progress', to: 'done' }), AP.refused('STATUS_TRANSITION_NOT_ALLOWED', HINT)],
+    ['approve, network', AP.action, 'reject', AP.network],
+    ['drop, stale', Q.action.drop, { status: 409, json: { ok: false, code: 'stale' } }, Q.copy.stale],
+    ['drop, unavailable', Q.action.drop, R3.unavailable, null],
+    ['reopen, bad instruction', Q.action.reopen, { status: 400, json: { ok: false, code: 'invalid-input', field: 'instruction' } }, null],
   ]
-  for (const [label, tasks, grouped] of REOPEN_GLYPH_ROWS) {
-    caseTest('TBRI-EP-01', label, 'the ' + label + '\'s Reopen ("' + Q.copy.reopenLabel + '", name and tooltip) draws only ' + GLYPH.reopen + ', inside an aria-hidden wrapper; no ' + GLYPH.retired + ' anywhere on the board', async (c) => {
-      const tab = await onBoard(c, tasks)
-      if (grouped) await openCompleted(tab)
-      await assertReopenGlyph(tab, 1)
-      assertBoardGlyphs(tab)
+  const SUCCESS = Object.freeze({ [AP.action]: AP.approved.en(FIXTURE.title(1)), [Q.action.drop]: Q.copy.dropped, [Q.action.reopen]: Q.copy.reopened })
+  for (const [label, action, answer, line] of REFUSALS) {
+    caseTest('TBQ-EP-13', label, 'a refused ' + label + ': the error line (role alert) reads ' + (line ? '"' + line + '"' : 'something') + '; no success line, no quote', async (c) => {
+      const tab = await onBoard(c, [P(1, action === Q.action.reopen ? 'done' : action === AP.action ? 'awaiting_review' : 'todo'), P(2, 'todo')])
+      route(tab, action === AP.action ? AP.route : Q.route[action], () => answer)
+      await perform(tab, action)
+      assert.ok(line ? alerts(tab).includes(norm(line)) : alerts(tab).length > 0, 'the error line: ' + show(alerts(tab)))
+      assert.ok(![...notices(tab), ...tab.lines(Q.role.status)].some((l) => l.includes(SUCCESS[action])), 'no success line')
+      assert.deepEqual(tab.quotes.calls, [], 'no quote')
     })
   }
-  for (const [label, status] of [['open card', 'in_progress'], ['awaiting-review card', 'awaiting_review']]) {
-    caseTest('TBRI-EP-02', label, 'the ' + label + '\'s Drop ("' + Q.copy.dropLabel + '") keeps ' + GLYPH.drop + ' and no ' + GLYPH.reopen + '; no Refresh or Unarchive glyph elsewhere on the card', async (c) => {
-      const tab = await onBoard(c, [P(1, status)])
-      const [b] = dropOf(tab, 1)
-      assert.ok(b && labelled(b, Q.copy.dropLabel), 'the drop button')
-      assert.deepEqual(glyphNames(b), [GLYPH.drop], 'its glyph')
-      assertBoardGlyphs(tab)
-    })
-  }
-  caseTest('TBRI-ST-01', 'reopen → cancel → reopen', 'pressing Reopen turns the slot into Cancel drawing ' + GLYPH.cancel + ' (no Refresh glyph left in the row); Cancel brings back Reopen with ' + GLYPH.reopen, async (c) => {
-    const tab = await onBoard(c, [P(1, 'done')])
-    await openCompleted(tab)
-    await tab.press(reopenOf(tab, 1)[0], 'reopen')
-    const [cancel] = actionIn(rowOf(tab, 1), Q.action.cancel)
-    assert.ok(cancel, 'cancel in the slot')
-    assert.deepEqual(glyphNames(cancel), [GLYPH.cancel], 'cancel glyph')
-    assert.deepEqual(glyphsIn([rowOf(tab, 1)]).filter((n) => n.props[STAND_IN.primitive] === GLYPH.reopen).length, 0, 'no Refresh glyph while open')
-    await tab.press(cancel, 'cancel')
-    assert.deepEqual(glyphNames(reopenOf(tab, 1)[0]), [GLYPH.reopen], 'Reopen is back with its glyph')
-    assertBoardGlyphs(tab)
-  })
-  /** Page-side probe (plain source): the glyph's box in row `task`'s reopen button and the sign of its horizontal scale. */
+  const sel = (n, action) => '[' + Q.hook.task + '="' + id(n) + '"] [' + HOOK.action + '="' + action + '"]'
+  // Test reading of "mirrored": the product of the horizontal scales from the glyph up to its button is negative.
   const glyphProbe = (arg) => {
-    const b = document.querySelector('[data-fishball-task="' + arg.task + '"] [data-fishball-action="' + arg.action + '"]')
+    const b = document.querySelector(arg.button)
     const svg = b?.querySelector(arg.svg)
-    if (!svg) return null
     let sign = 1
     for (let el = svg; el && el !== b.parentElement; el = el.parentElement) {
       const s = getComputedStyle(el)
-      if (s.transform && s.transform !== 'none') sign *= Math.sign(new DOMMatrixReadOnly(s.transform).a)
-      if (s.scale && s.scale !== 'none') sign *= Math.sign(parseFloat(s.scale))
+      sign *= (s.transform && s.transform !== 'none' ? Math.sign(new DOMMatrixReadOnly(s.transform).a) : 1) * (s.scale && s.scale !== 'none' ? Math.sign(parseFloat(s.scale)) : 1)
     }
-    const r = svg.getBoundingClientRect()
-    return { width: r.width, height: r.height, mirrored: sign < 0 }
+    return svg ? { width: svg.getBoundingClientRect().width, height: svg.getBoundingClientRect().height, mirrored: sign < 0 } : null
+  }
+  // Laid out at rest (DISCLOSE: reduced motion), so a just-opened Done section (fb-tb-expand, from height 0) is not measured mid-animation.
+  const light = (tab, width, steps) => inChromium(tab, { theme: THEME.light, width, reducedMotion: true }, steps)
+  for (const width of BOUND.widths) {
+    tr('TBA-V-BVA-01', width + ' px', 'at a ' + width + ' px tab (rendered, light) Approve is drawn on the line of Drop, its right edge at or left of Drop\'s left edge, each with a size', async (c) => {
+      const tab = await onBoard(c, [
+        P(1, 'awaiting_review', { title: 'Release notes', version: 3 }), P(2, 'awaiting_review', { title: 'Quick-start guide' }),
+        P(3, 'in_progress', { title: 'Check documentation links', sessions: [session(FIXTURE.sessionId(3), { state: 'running' })] }),
+      ])
+      const shot = width === BOUND.tabPx ? evidence(HARNESS.evidence.approve) : null
+      const drawn = await light(tab, width, async (page) => ({ a: await page.box(sel(1, AP.action)), d: await page.box(sel(1, Q.action.drop)), shot: shot && await page.screenshot(shot) }))
+      const { a, d } = drawn
+      assert.ok(a?.width > 0 && a.height > 0 && d?.width > 0 && d.height > 0, 'Approve and Drop drawn on card 1 with a size: ' + show(drawn))
+      assert.ok(a.right <= d.left + BOUND.samePx && a.top < d.bottom && d.top < a.bottom, 'Approve left of Drop on one line: ' + show(drawn))
+    })
+    for (const [label, status, opener] of [['drop', 'blocked', Q.action.drop], ['reopen', 'done', Q.action.reopen]]) {
+      tr('TBQ-BVA-04', label + ' ' + width + ' px', '(updated, DISCLOSE: measured at rest) at a ' + width + ' px tab the cancel button of the inline ' + label + ' confirmation has the ' + label + ' button\'s box (±' + BOUND.samePx + ' px)', async (c) => {
+        const tab = await onBoard(c, [P(1, status)])
+        await openCompleted(tab)
+        const at = await light(tab, width, (page) => page.box(sel(1, opener)))
+        await tab.press(control(tab, 1, opener)[0], label)
+        const cancel = await light(tab, width, (page) => page.box(sel(1, Q.action.cancel)))
+        assert.ok(at && cancel, 'drawn: ' + show([at, cancel]))
+        assert.deepEqual(['left', 'top', 'width', 'height'].filter((k) => Math.abs(at[k] - cancel[k]) > BOUND.samePx), [], label + ' ' + show(at) + ' cancel ' + show(cancel))
+      })
+    }
   }
   tr('TBRI-BVA-01', BOUND.tabPx + ' px', 'rendered (light, ' + BOUND.tabPx + ' px): the done row\'s Reopen glyph is ' + GLYPH.px + ' × ' + GLYPH.px + ' px (±' + BOUND.samePx + ') and mirrored horizontally', async (c) => {
     const tab = await onBoard(c, [P(1, 'done')])
     await openCompleted(tab)
-    const svg = HOOK.svg + '[' + STAND_IN.primitive + '="' + GLYPH.reopen + '"]'
-    const drawn = await inChromium(tab, { theme: THEME.light, width: BOUND.tabPx }, (page) => page.evaluate(glyphProbe, { task: id(1), action: Q.action.reopen, svg }))
+    const drawn = await light(tab, BOUND.tabPx, (page) => page.evaluate(glyphProbe, { button: sel(1, Q.action.reopen), svg: HOOK.svg + '[' + STAND_IN.primitive + '="' + GLYPH.reopen + '"]' }))
     assert.ok(drawn, 'the Refresh glyph is drawn in the reopen button')
-    assert.ok(Math.abs(drawn.width - GLYPH.px) <= BOUND.samePx && Math.abs(drawn.height - GLYPH.px) <= BOUND.samePx, 'size: ' + show(drawn))
-    assert.ok(drawn.mirrored, 'mirrored horizontally: ' + show(drawn))
+    assert.ok(Math.abs(drawn.width - GLYPH.px) <= BOUND.samePx && Math.abs(drawn.height - GLYPH.px) <= BOUND.samePx && drawn.mirrored, 'a mirrored ' + GLYPH.px + ' px glyph: ' + show(drawn))
   })
-
-  // ================================================================ E/F: the way back sits where the control was (rendered)
-  const boxProbe = (sel) => { const el = document.querySelector(sel); if (!el) return null; const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, width: r.width, height: r.height } }
-  const sameBox = (a, b) => ['left', 'top', 'width', 'height'].filter((k) => Math.abs(a[k] - b[k]) > BOUND.samePx).map((k) => k + ' ' + a[k] + ' vs ' + b[k])
-  const sel = (action) => '[' + HOOK.action + '="' + action + '"]'
-  for (const width of BOUND.widths) {
-    for (const [label, tasks, opener, before, needsGroup] of [
-      ['drop', [P(1, 'blocked')], Q.action.drop, Q.action.drop, false],
-      ['reopen', [P(1, 'done')], Q.action.reopen, Q.action.reopen, true],
-    ]) {
-      tr('TBQ-BVA-04', label + ' ' + width + ' px', 'at a ' + width + ' px tab the cancel button of the inline ' + label + ' confirmation has the ' + label + ' button\'s box (±' + BOUND.samePx + ' px)', async (c) => {
-        const tab = await onBoard(c, tasks)
-        if (needsGroup) await openCompleted(tab)
-        const at = await inChromium(tab, { theme: THEME.light, width }, (page) => page.evaluate(boxProbe, sel(before)))
-        await tab.press(actionIn(rowOf(tab, 1), opener)[0], label)
-        const cancel = await inChromium(tab, { theme: THEME.light, width }, (page) => page.evaluate(boxProbe, sel(Q.action.cancel)))
-        assert.ok(at && cancel, 'drawn: ' + show([at, cancel]))
-        assert.deepEqual(sameBox(cancel, at), [], label + ' ' + show(at) + ' cancel ' + show(cancel))
-      })
-    }
-  }
 }

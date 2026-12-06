@@ -38,13 +38,27 @@ export const STAMP = Object.freeze({
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 const SETTINGS_CHUNK = 'client.fishball-settings.js'
+// The settings kit (docs/design/settings-redesign): authored once in fishball-core, copied into every package
+// whose settings page uses it.
+const KIT_CHUNK = 'client.settings-kit.js'
+const KIT_SOURCE = 'dsh-fishball/packages/core/' + KIT_CHUNK
+const kitCopy = (dir, toId) => Object.freeze({ from: KIT_SOURCE, to: dir + '/' + KIT_CHUNK, fromId: 'fishball-core', toId })
 // DSH serves only package-local chunks. These shipped copies are checked byte-for-byte, with
 // only ModuleLoader's package/chunk identity replaced. There is no runtime cross-package import.
 const CLIENT_COPIES = Object.freeze([
   Object.freeze({ from: 'dsh-fishball-instance/packages/dsh-instance/' + SETTINGS_CHUNK,
     to: 'dsh-fishball/packages/core/' + SETTINGS_CHUNK, fromId: 'dsh-instance', toId: 'fishball-core' }),
+  // The connector's own "Fishball connector" section in DSH's Settings window uses the same shell.
+  Object.freeze({ from: 'dsh-fishball-instance/packages/dsh-instance/' + SETTINGS_CHUNK,
+    to: 'dsh-connector/packages/dsh-connector/' + SETTINGS_CHUNK, fromId: 'dsh-instance', toId: 'dsh-agent-connector' }),
   Object.freeze({ from: 'dsh-connector/packages/dsh-connector/client.amenities.js', to: 'client.amenities.js',
     fromId: 'dsh-agent-connector', toId: 'dsh-fishball-bundle' }),
+  kitCopy('dsh-connector/packages/dsh-connector', 'dsh-agent-connector'),
+  // The root bundle's copy of client.amenities.js draws its cards with the kit too.
+  kitCopy('.', 'dsh-fishball-bundle'),
+  kitCopy('amenities/heartbeat', 'fishball-heartbeat'),
+  kitCopy('amenities/consultant', 'fishball-consultant'),
+  kitCopy('amenities/mail-triage', 'fishball-mail-triage'),
 ])
 
 function pendingCopies(root) {

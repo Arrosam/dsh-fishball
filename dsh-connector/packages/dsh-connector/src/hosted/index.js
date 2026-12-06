@@ -6,7 +6,7 @@
  *
  * - `openHostedStore(ctx, {defineDomain, domainTable})` → `{table, close}`: which instance each
  *   hosted entry was made for.
- * - `createHostedTokens(ports)` → `{service, resume, close}`.
+ * - `createHostedTokens(ports)` → `{service, isHosted, currentHosted, resume, close}`.
  *
  * `retire(old, successor)`: the refusals first, as data, each moving nothing (`unknown-entry`,
  * `not-hosted`, `successor-unpaired`), then the transfer as one step on the managed chain
@@ -103,7 +103,7 @@ const labelOf = (pair) => {
  * @param ports.notes - K1d `SessionNotes`
  * @param ports.timers - `{setTimeout, clearTimeout}`, the globals by default
  * @param ports.logger - `{warn}`
- * @returns `{service, resume, close}`; `service` is the frozen K3 `DshConnectorTokens`
+ * @returns `{service, isHosted, currentHosted, resume, close}`; `service` is the frozen K3 `DshConnectorTokens`
  */
 export function createHostedTokens({ table, tokens, pairs, routing, writer, notes, presence, waitForRevocation, timers = globalThis, logger }) {
   const warn = (line) => (error) => logger.warn(LOG.format, line, diagnosticOf(error))
@@ -307,6 +307,25 @@ export function createHostedTokens({ table, tokens, pairs, routing, writer, note
 
   return Object.freeze({
     service,
+    /** Whether `entryKey` is a current hosted entry (made by `createHosted`, not succeeded); connector-internal. */
+    isHosted: (entryKey) => hostedOf(entryKey) !== undefined,
+    /**
+     * The one hosted entry the hosted Fishball's sidebar URL belongs to, or undefined; connector-internal.
+     * The sidebar's Fishball entry uses only this entry's `set_access_url` offer: the first entry in
+     * settings order that is hosted (hostedOf), enabled, paired, and not marked for succession — the one connected now when there is one,
+     * else the first. A prepared succession marks the old entry before anything moves (module comment), so
+     * from then on its successor is the current one. Connected first because older hosted entries whose
+     * retirement has not run yet (an instance reinstalled while its succession was pending) stay eligible,
+     * and only the live Fishball sends its URL (found in the lab, 2026-12-06: "Refused" from the
+     * running Fishball while an older offline entry came first).
+     */
+    currentHosted: () => {
+      const eligible = tokens.list().filter(({ entryKey }) => {
+        const hosted = hostedOf(entryKey)
+        return hosted !== undefined && hosted.entry.enabled === true && hosted.record.succeededBy === undefined && pairs.pairOf(entryKey) !== undefined
+      })
+      return (eligible.find(({ entryKey }) => presence?.isConnected(pairs.pairOf(entryKey).principalKey) === true) ?? eligible[0])?.entryKey
+    },
     /**
      * Run once at start (C-WIRE), after the token registry's start sync: settles every succession
      * journalled before the connector stopped (module comment). A committed one (the old entry has

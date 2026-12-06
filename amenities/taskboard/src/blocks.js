@@ -1,9 +1,8 @@
 /** Authored blocks are additive task data; old waiting/routine blocks have no explicit hook. */
 import { STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
-import { explicitInstant } from './time-zone.js'
-import { extraKey, invalid, isRecord, refusal, taskText } from './input.js'
-import { revisedTask } from './revision.js'
+import { explicitInstant, extraKey, invalid, isRecord, refusal, taskText } from './input.js'
+import { revisedUnit, unitOf, unitsOf, withTask } from './tasks.js'
 
 export const HOOK = Object.freeze({ time: 'time', dependency: 'dependency', feedback: 'userFeedback' })
 const BLOCK = Object.freeze({
@@ -57,12 +56,17 @@ export function normalizeBlock(doc, task, input, at, newId) {
     const tasks = new Map(doc.tasks.map((item) => [item.id, item]))
     const dependency = tasks.get(hook.taskId)
     if (!dependency || dependency.status === STATUS.done) invalid('block.hook.taskId')
-    const seen = new Set([task.id])
-    for (let current = dependency; current;) {
-      if (seen.has(current.id)) throw refusal(CODE.dependencyCycle, 'block.hook.taskId')
+    // `task` is the blocked unit's task: a step waiting on its own task, or on a task that waits on it, never ends.
+    const seen = new Set()
+    for (const stack = [dependency]; stack.length > 0;) {
+      const current = stack.pop()
+      if (current.id === task.id) throw refusal(CODE.dependencyCycle, 'block.hook.taskId')
+      if (seen.has(current.id)) continue
       seen.add(current.id)
-      const next = pendingHook(current)
-      current = next?.kind === HOOK.dependency ? tasks.get(next.taskId) : undefined
+      for (const unit of unitsOf(current)) {
+        const next = pendingHook(unit)
+        if (next?.kind === HOOK.dependency && tasks.has(next.taskId)) stack.push(tasks.get(next.taskId))
+      }
     }
     return { id, reason, hook: { kind: hook.kind, taskId: dependency.id } }
   }
@@ -71,12 +75,14 @@ export function normalizeBlock(doc, task, input, at, newId) {
 
 export const pendingHook = (task) => task.status === STATUS.blocked && task.block?.unlockedAt === undefined ? task.block?.hook : undefined
 
-/** Latch immutable resolution evidence without selecting the task's next status. */
-export function unlockBlock(doc, task, at, details = {}) {
-  const hook = pendingHook(task)
+/** Latch immutable resolution evidence on a unit (the task or a step of it, by ID) without selecting its next status. */
+export function unlockBlock(doc, taskId, unitId, at, details = {}) {
+  const task = doc.tasks.find((item) => item.id === taskId)
+  const unit = task && unitOf(task, unitId)
+  const hook = unit && pendingHook(unit)
   if (!hook) return doc
-  const block = { ...task.block, unlockedAt: at, resolution: { kind: hook.kind, at, ...details } }
-  return { ...doc, tasks: doc.tasks.with(doc.tasks.indexOf(task), revisedTask(task, { block }, at)) }
+  const block = { ...unit.block, unlockedAt: at, resolution: { kind: hook.kind, at, ...details } }
+  return withTask(doc, task, revisedUnit(task, unit, { block }, at))
 }
 
 /** Preserve a dependency transition even if another writer changes its status before the scheduler runs. */
@@ -86,17 +92,18 @@ export function latchDependencyChanges(before, proposed) {
   const current = new Map(proposed.tasks.map((task) => [task.id, task]))
   let next = proposed
   let wakes = proposed.wakes
-  for (const task of proposed.tasks) {
-    const hook = pendingHook(task)
-    if (hook?.kind !== HOOK.dependency || previous.get(task.id)?.block?.id !== task.block.id) continue
+  for (const task of proposed.tasks) for (const unit of unitsOf(task)) {
+    const hook = pendingHook(unit)
+    const prior = previous.has(task.id) ? unitOf(previous.get(task.id), unit.id) : undefined
+    if (hook?.kind !== HOOK.dependency || prior?.block?.id !== unit.block.id) continue
     const dependency = current.get(hook.taskId)
     const status = dependency?.status ?? null
     if (status === (previous.get(hook.taskId)?.status ?? null)) continue
     if (status === STATUS.done) {
-      next = unlockBlock(next, task, dependency.updatedAt, { taskId: hook.taskId })
+      next = unlockBlock(next, task.id, unit.id, dependency.updatedAt, { taskId: hook.taskId })
     } else {
       if (wakes === proposed.wakes) wakes = { ...wakes }
-      wakes[task.id] = { ...wakes[task.id], dependency: { id: task.block.id, status, pending: true } }
+      wakes[unit.id] = { ...wakes[unit.id], dependency: { id: unit.block.id, status, pending: true } }
     }
   }
   return wakes === proposed.wakes ? next : { ...next, wakes }
@@ -106,14 +113,14 @@ export function latchDependencyChanges(before, proposed) {
 export function resolveBlocks(doc, { now, held = new Set() }) {
   let nextAt
   const done = new Set(doc.tasks.filter(({ status }) => status === STATUS.done).map(({ id }) => id))
-  for (const task of doc.tasks) {
-    const hook = pendingHook(task)
+  for (const task of doc.tasks) for (const unit of unitsOf(task)) {
+    const hook = pendingHook(unit)
     if (!hook || held.has(task.id)) continue
     if (hook.kind === HOOK.time) {
       if (hook.at > now) nextAt = Math.min(nextAt ?? hook.at, hook.at)
-      else if (hook.at <= now) doc = unlockBlock(doc, task, now)
+      else doc = unlockBlock(doc, task.id, unit.id, now)
     } else if (hook.kind === HOOK.dependency && done.has(hook.taskId)) {
-      doc = unlockBlock(doc, task, now, { taskId: hook.taskId })
+      doc = unlockBlock(doc, task.id, unit.id, now, { taskId: hook.taskId })
     }
   }
   return { doc, nextAt }

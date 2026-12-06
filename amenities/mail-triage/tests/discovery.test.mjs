@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
-import { normalizeConfig } from '../src/config-values.js'
-import { codedError, gate, INTERVAL, MAIL, ownerSettings, SECOND_MS, VERDICT, world } from './fixtures.mjs'
+import { attachedWorld, codedError, gate, INTERVAL, MAIL, VERDICT, world } from './fixtures.mjs'
 
 const UID = Object.freeze({ old: 12, fresh: 15, newest: 18 })
 const BOUNDARY = 1
@@ -10,165 +9,138 @@ const IMPORTANT_DELAY = 15_000
 const MAX_RANGE = 200
 const MAX_CLASSIFICATIONS = 10
 const SERVER_COOLDOWN = 20 * 60_000
+const HOUR_MS = 3_600_000
+/** Reconnect backoff: exponential from a 30 s base, capped at 15 min; enough failed attempts to reach the cap. */
+const BACKOFF = Object.freeze({ baseMs: 30_000, capMs: 900_000, attempts: 8 })
+const IDLE = Object.freeze({ nextTickAt: null, nextPollAt: null })
+const DIAGNOSTIC = /PRIVATE_SYNTHETIC_PROVIDER_DIAGNOSTIC/
 const cursor = (uid, uidValidity = MAIL.epoch) => ({ uidValidity, uid })
 const bodyUids = (w) => w.calls.body.map(({ uid }) => uid)
+const bodyKeys = (w) => w.calls.body.map((b) => [b.epoch, b.uid])
 const watchHealth = ({ watch, failures, nextPollAt }) => ({ watch, failures, nextPollAt })
+/** The watcher's timers: no polling timer while connected and idle (nothing else due). */
+const timers = (w) => { const { nextTickAt, health } = w.shadow.status(); return { nextTickAt, nextPollAt: health.nextPollAt } }
 
-test('default mode is Shadow; explicit Off never touches mailbox or model', async (t) => {
-  assert.equal(normalizeConfig({}).mode, 'shadow')
-  const w = await world(t, { config: { mode: 'off' }, oldUids: [UID.old] })
-  await w.tick()
-  const s = await w.after()
-  assert.equal(s.mode, 'off')
-  assert.equal(s.cursor, null)
-  assert.deepEqual(s.batches, [])
-  for (const calls of Object.values(w.calls)) assert.deepEqual(calls, [])
-})
-
-test('first attach records UIDNEXT − 1 without scanning old mail', async (t) => {
-  const w = await world(t, { oldUids: [UID.old] })
-  const first = await w.tick()
-  assert.deepEqual(first.cursor, cursor(UID.old))
-  assert.equal(w.calls.snapshot.length, 1, 'first tick polls now')
-  assert.deepEqual([w.calls.headers, w.calls.body, w.calls.classify], [[], [], []])
-  w.add(UID.fresh)
-  const next = await w.after()
-  assert.deepEqual(next.cursor, cursor(UID.fresh))
-  assert.deepEqual(w.calls.headers.map(({ from, to }) => [from, to]), [[UID.old + 1, UID.fresh]])
-  assert.deepEqual(bodyUids(w), [UID.fresh])
-  assert.equal(next.counts.routine, 1)
-})
-
-for (const [name, interval, config] of [
-  ['default 30 seconds', INTERVAL.standard, {}],
-  ['configured 65 seconds', INTERVAL.custom, { pollIntervalSeconds: INTERVAL.custom / SECOND_MS }],
-]) {
-  test(`poll cadence: ${name}; due boundary inclusive and no burst after a gap`, async (t) => {
-    const w = await world(t, { config })
+// PUSH: [server offers IDLE, health.watch] — mail is read when announced, never on a timer, also without IDLE (imapflow's NOOP check).
+for (const [push, watch] of [[true, 'ready'], [false, 'no-idle']]) {
+  test('PUSH ' + watch + ': the first connect records UIDNEXT − 1 without scanning old mail; new mail is read when announced with no clock advance; nothing is due while idle; a repeated EXISTS reads nothing twice; a restart catches up', async (t) => {
+    const w = await world(t, { owner: { digestEnabled: false }, oldUids: [UID.old] })
+    w.mailbox.push = push
+    const attached = await w.tick()
+    assert.deepEqual([attached.health.watch, attached.cursor, w.calls.headers, w.calls.body], [watch, cursor(UID.old), [], []])
+    assert.deepEqual(timers(w), IDLE, 'connected and idle: no polling timer')
+    await w.after(HOUR_MS)
+    assert.equal(w.calls.snapshot.length, 1, 'time alone never reads the mailbox')
+    w.add(UID.fresh)
+    assert.ok(w.shadow.status().nextTickAt <= w.now(), 'an announcement makes the next tick due now')
     await w.tick()
-    await w.after(interval - BOUNDARY)
-    assert.equal(w.calls.snapshot.length, 1)
-    await w.after(BOUNDARY)
-    assert.equal(w.calls.snapshot.length, 2)
-    await w.after(interval * 5)
+    assert.deepEqual([w.calls.headers.map(({ from, to }) => [from, to]), bodyUids(w), timers(w)], [[[UID.old + 1, UID.fresh]], [UID.fresh], IDLE])
+    w.shadow.mailChanged?.()
     await w.tick()
-    assert.equal(w.calls.snapshot.length, 3, 'reconcile once, without replaying missed ticks')
+    assert.deepEqual(bodyUids(w), [UID.fresh], 'a repeated EXISTS reads nothing twice')
+    await w.close()
+    w.add(UID.newest)
+    await w.reopen()
+    await w.tick()
+    assert.deepEqual(bodyUids(w), [UID.fresh, UID.newest], 'a restart catches up from the cursor')
   })
 }
 
-test('simultaneous due ticks cannot overlap a mailbox scan', { timeout: 5_000 }, async (t) => {
+test('PUSH more than 200 new UIDs are read in consecutive passes without another arrival or clock advance; classification (10 a tick) lags as durable pending work, due at once until done, that a restart resumes, never classifying twice', async (t) => {
+  const w = await attachedWorld(t, { owner: { digestEnabled: false } })
+  const last = 2 * MAX_RANGE + BOUNDARY
+  for (let uid = 1; uid <= last; uid++) w.add(uid)
+  for (let pass = 0; pass < 3 && w.store.read().cursor.uid < last; pass++) {
+    if (pass) assert.ok(w.shadow.status().nextTickAt <= w.now(), 'a catch-up pass is due at once')
+    await w.tick()
+  }
+  assert.deepEqual(w.store.read().cursor, cursor(last))
+  assert.ok(w.calls.headers.every(({ from, to }) => to - from + 1 <= MAX_RANGE), 'each pass reads at most 200 UIDs')
+  const pending = () => w.rows().filter(({ state }) => state === 'pending').length
+  const queued = pending()
+  await w.reopen()
+  await w.tick()
+  assert.deepEqual([pending(), new Set(bodyUids(w)).size], [queued - MAX_CLASSIFICATIONS, w.calls.body.length], 'the durable queue resumes; nothing is classified twice')
+  for (let pass = 0; pending() && pass < last; pass++) {
+    assert.ok(w.shadow.status().nextTickAt <= w.now(), 'pending work beyond one pass is due at once, with no arrival')
+    await w.tick()
+  }
+  assert.deepEqual([pending(), timers(w)], [0, IDLE], 'all classified: idle again')
+})
+
+test('ticks during a mailbox scan (an arrival announced meanwhile) cannot overlap it', { timeout: 5_000 }, async (t) => {
   const w = await world(t)
   const slow = gate()
   w.mailbox.onSnapshot = () => slow.hold()
   const first = w.tick()
-  let rest = []
-  try {
-    await slow.entered
-    rest = [w.tick(), w.after(INTERVAL.standard * 2)]
-    await setImmediate()
-    assert.equal(w.calls.snapshot.length, 1, 'only one in-flight poll even after another deadline')
-  } finally {
-    slow.release()
-    await Promise.all([first, ...rest])
-  }
-})
-
-test('bounded discovery and classification preserve the durable pending queue across restart', async (t) => {
-  const w = await world(t)
-  await w.tick()
-  for (let uid = 1; uid <= MAX_CLASSIFICATIONS + BOUNDARY; uid++) w.add(uid)
-  w.add(MAX_RANGE + BOUNDARY)
-  const scanned = await w.after()
-  assert.equal(w.calls.classify.length, MAX_CLASSIFICATIONS)
-  assert.ok(scanned.cursor.uid >= MAX_CLASSIFICATIONS + BOUNDARY, 'discovery gets ahead of classification')
-  assert.ok(scanned.counts.pending > 0, 'unclassified discovered UIDs are durable work')
-  await w.reopen()
-  const restored = await w.after()
-  assert.deepEqual(restored.cursor, cursor(MAX_RANGE + BOUNDARY))
-  assert.equal(restored.counts.pending, 0)
-  assert.equal(restored.counts.routine, MAX_CLASSIFICATIONS + 2)
-  assert.ok(w.calls.headers.length >= 2, 'a range over the maximum is paged')
-  assert.ok(w.calls.headers.every(({ from, to }) => to - from + 1 <= MAX_RANGE))
-  assert.equal(new Set(bodyUids(w)).size, w.calls.body.length, 'restart does not reclassify routine records')
+  await slow.entered
+  w.add(UID.fresh)
+  const rest = [w.tick(), w.after(INTERVAL.standard * 2)]
+  await setImmediate()
+  const scans = w.calls.snapshot.length
+  slow.release()
+  await Promise.all([first, ...rest])
+  assert.equal(scans, 1, 'only one in-flight scan')
 })
 
 test('snapshot bounds discovery: arrivals during a fetch do not advance its cursor', async (t) => {
-  const w = await world(t, { oldUids: [UID.old] })
-  await w.tick()
+  const w = await attachedWorld(t, { oldUids: [UID.old] })
   w.add(UID.fresh)
   w.mailbox.onHeaders = ({ matching }) => {
     w.add(UID.newest)
     // A response outside the captured range cannot create work in this scan.
     return [...matching, w.mailbox.entries.get(UID.newest).header]
   }
-  const scanned = await w.after()
-  assert.deepEqual(scanned.cursor, cursor(UID.fresh))
-  assert.deepEqual(bodyUids(w), [UID.fresh])
+  assert.deepEqual([(await w.after()).cursor, bodyUids(w)], [cursor(UID.fresh), [UID.fresh]])
   w.mailbox.onHeaders = null
-  const reconciled = await w.after()
-  assert.deepEqual(reconciled.cursor, cursor(UID.newest))
-  assert.deepEqual(bodyUids(w), [UID.fresh, UID.newest])
+  assert.deepEqual([(await w.after()).cursor, bodyUids(w)], [cursor(UID.newest), [UID.fresh, UID.newest]])
 })
 
 test('failed enumeration commits no frontier; recovery after reopen backfills retained UIDs once', async (t) => {
-  const w = await world(t, { oldUids: [UID.old] })
-  await w.tick()
+  const w = await attachedWorld(t, { oldUids: [UID.old] })
   w.add(UID.fresh)
   w.mailbox.onHeaders = () => { throw codedError('transient') }
   const failed = await w.after()
-  assert.deepEqual(failed.cursor, cursor(UID.old), 'no durable progress past failed enumeration')
-  assert.deepEqual(bodyUids(w), [])
+  assert.deepEqual([failed.cursor, bodyUids(w)], [cursor(UID.old), []], 'no durable progress past failed enumeration')
   w.mailbox.onHeaders = null
   w.add(UID.newest)
   await w.reopen()
   const resumed = await w.after(Math.max(0, failed.health.nextPollAt - w.now()))
-  assert.deepEqual(resumed.cursor, cursor(UID.newest))
-  assert.deepEqual(bodyUids(w), [UID.fresh, UID.newest])
+  assert.deepEqual([resumed.cursor, bodyUids(w)], [cursor(UID.newest), [UID.fresh, UID.newest]])
   await w.reopen()
-  assert.deepEqual((await w.tick()).cursor, cursor(UID.newest))
-  assert.deepEqual(bodyUids(w), [UID.fresh, UID.newest], 'settled work is not billed a second time')
+  assert.deepEqual([(await w.tick()).cursor, bodyUids(w)], [cursor(UID.newest), [UID.fresh, UID.newest]], 'settled work is not billed a second time')
 })
 
 test('repeated headers for the same UID are classified and recorded only once across restart', async (t) => {
-  const w = await world(t)
-  await w.tick()
+  const w = await attachedWorld(t)
   w.add(UID.fresh, { answer: VERDICT.match })
   w.mailbox.onHeaders = ({ matching }) => [...matching, ...matching]
   assert.equal((await w.after()).counts.eligible, 1)
-  const recorded = await w.after(IMPORTANT_DELAY)
-  assert.equal(recorded.batches.length, 1)
-  assert.equal(recorded.batches[0].entries.length, 1)
-  const [batch] = recorded.batches
+  const { batches } = await w.after(IMPORTANT_DELAY)
+  assert.deepEqual([batches.length, batches[0].entries.length], [1, 1])
   await w.reopen()
-  assert.deepEqual((await w.after()).batches, [batch])
-  assert.deepEqual(bodyUids(w), [UID.fresh])
+  assert.deepEqual([(await w.after()).batches, bodyUids(w)], [batches, [UID.fresh]])
 })
 
 test('UIDVALIDITY change does not reuse cursor or record identity even for the same UID', async (t) => {
-  const w = await world(t)
-  await w.tick()
+  const w = await attachedWorld(t)
   const oldSubject = w.add(UID.fresh, { subject: 'old-epoch decision', answer: VERDICT.important })
   await w.after()
-  const old = await w.after(IMPORTANT_DELAY)
-  const { email_id: oldId } = old.batches[0].entries[0]
+  const { email_id: oldId } = (await w.after(IMPORTANT_DELAY)).batches[0].entries[0]
   w.replaceEpoch()
   const newSubject = w.add(UID.fresh, { subject: 'new-epoch decision', answer: VERDICT.important })
   const changed = await w.after()
-  assert.deepEqual(changed.cursor, cursor(UID.fresh, MAIL.replacementEpoch))
-  assert.ok(changed.health.epochChanged, 'surface the epoch change')
+  assert.deepEqual([changed.cursor, changed.health.epochChanged], [cursor(UID.fresh, MAIL.replacementEpoch), true], 'surface the epoch change')
   const next = await w.after(INTERVAL.standard * 3)
   const newEntry = next.batches.flatMap((b) => b.entries).find((e) => e.subject === newSubject)
-  assert.ok(newEntry, 'fresh epoch mail must not be suppressed by the old UID')
-  assert.notEqual(newEntry.email_id, oldId)
-  const record = (id) => w.rows().find(({ email_id }) => email_id === id)
-  assert.deepEqual([record(oldId)?.subject, record(oldId)?.uidValidity], [oldSubject, MAIL.epoch])
-  assert.deepEqual([record(newEntry.email_id)?.subject, record(newEntry.email_id)?.uidValidity], [newSubject, MAIL.replacementEpoch])
-  assert.deepEqual(w.calls.body.map((b) => [b.epoch, b.uid]), [[MAIL.epoch, UID.fresh], [MAIL.replacementEpoch, UID.fresh]])
+  assert.ok(newEntry && newEntry.email_id !== oldId, 'fresh epoch mail must not be suppressed by the old UID')
+  const record = (id) => w.rows().filter(({ email_id }) => email_id === id).map(({ subject, uidValidity }) => [subject, uidValidity])
+  assert.deepEqual([record(oldId), record(newEntry.email_id)], [[[oldSubject, MAIL.epoch]], [[newSubject, MAIL.replacementEpoch]]])
+  assert.deepEqual(bodyKeys(w), [[MAIL.epoch, UID.fresh], [MAIL.replacementEpoch, UID.fresh]])
 })
 
 test('an epoch change between discovery and body read never sends the replacement message to the model', async (t) => {
-  const w = await world(t, { oldUids: [UID.old] })
-  await w.tick()
+  const w = await attachedWorld(t, { oldUids: [UID.old] })
   w.add(UID.fresh)
   const replacement = 'SYNTHETIC_REPLACEMENT_BODY_5521'
   w.mailbox.onHeaders = ({ matching }) => {
@@ -178,65 +150,70 @@ test('an epoch change between discovery and body read never sends the replacemen
     return matching
   }
   await w.after()
-  assert.deepEqual(w.calls.body.map((b) => [b.epoch, b.uid]), [[MAIL.epoch, UID.fresh]], 'the body read asks for the discovered epoch')
+  assert.deepEqual(bodyKeys(w), [[MAIL.epoch, UID.fresh]], 'the body read asks for the discovered epoch')
   assert.ok(w.calls.classify.every(({ mail }) => !mail.body.includes(replacement)), 'no replacement body reaches the model')
-  assert.deepEqual(w.rows().map(({ uidValidity, uid, state, reason }) => [uidValidity, uid, state, reason]),
-    [[MAIL.epoch, UID.fresh, 'held', 'epoch-changed']])
+  assert.deepEqual(w.rows().map(({ uidValidity, uid, state, reason }) => [uidValidity, uid, state, reason]), [[MAIL.epoch, UID.fresh, 'held', 'epoch-changed']])
 })
 
-test('transient poll failures cool down, then return to configured cadence on success', async (t) => {
-  const w = await world(t)
-  w.mailbox.onSnapshot = () => { throw codedError('transient') }
-  const failed = await w.tick()
-  assert.ok(Number.isFinite(failed.health.nextPollAt) && failed.health.nextPollAt > w.now())
-  await w.after(failed.health.nextPollAt - w.now() - BOUNDARY)
-  assert.equal(w.calls.snapshot.length, 1)
-  w.mailbox.onSnapshot = null
-  const recovered = await w.after(BOUNDARY)
-  assert.equal(w.calls.snapshot.length, 2)
-  assert.equal(recovered.health.nextPollAt, w.now() + INTERVAL.standard)
-  assert.doesNotMatch(JSON.stringify(failed.health), /PRIVATE_SYNTHETIC_PROVIDER_DIAGNOSTIC/)
-})
-
-test('Gmail throttle honors the longer retry hint, persists across reopen and interval change', async (t) => {
-  const w = await world(t)
-  await w.tick()
-  w.mailbox.onSnapshot = () => { throw codedError('rate-limited', { retryAfterMs: SERVER_COOLDOWN }) }
-  const throttled = await w.after()
-  const deadline = throttled.health.nextPollAt
-  assert.ok(Number.isFinite(deadline) && deadline >= w.now() + SERVER_COOLDOWN)
-  w.mailbox.onSnapshot = null
+test('PUSH a dropped connection reconnects with exponential backoff (30 s base, 15 min cap, BVA at the retry), then catches up once', async (t) => {
+  const w = await attachedWorld(t, { owner: { digestEnabled: false } })
   w.add(UID.fresh)
-  await w.reopen({ pollIntervalSeconds: INTERVAL.custom / SECOND_MS })
+  await w.tick()
+  w.drop()
+  w.add(UID.newest) // arrives while the connection is down: nobody announces it
+  const delays = []
+  for (let attempt = 0; attempt < BACKOFF.attempts; attempt++, w.elapse(BOUNDARY)) {
+    const { health, cursor: at } = await w.tick()
+    w.shadow.mailChanged() // a drop or arrival announced during the backoff does not bring the retry forward
+    assert.deepEqual([w.shadow.status().nextTickAt, at, DIAGNOSTIC.test(JSON.stringify(health))], [health.nextPollAt, cursor(UID.fresh), false], 'the next tick is the retry')
+    delays.push(health.nextPollAt - w.now())
+    const attempts = w.calls.snapshot.length
+    await w.after(health.nextPollAt - w.now() - BOUNDARY)
+    assert.equal(w.calls.snapshot.length, attempts, 'no reconnect before the retry time')
+  }
+  assert.ok(delays.every((ms, i) => ms >= BACKOFF.baseMs && ms <= BACKOFF.capMs && (i === 0 || ms >= delays[i - 1])), 'exponential, capped: ' + delays)
+  assert.equal(delays.at(-1), BACKOFF.capMs)
+  w.mailbox.down = false
+  const recovered = await w.tick()
+  assert.deepEqual([recovered.cursor, bodyUids(w), recovered.health.watch, timers(w)], [cursor(UID.newest), [UID.fresh, UID.newest], 'ready', IDLE],
+    'reconnected: the mail that arrived meanwhile is read once, then idle again')
+})
+
+test('Gmail throttle honors the longer retry hint, persists across reopen and holds pending work (no immediate tick) until then', async (t) => {
+  const w = await attachedWorld(t)
+  for (let uid = 1; uid <= MAX_CLASSIFICATIONS + BOUNDARY; uid++) w.add(uid)
+  await w.tick() // one pass leaves one mail pending
+  w.mailbox.onSnapshot = () => { throw codedError('rate-limited', { retryAfterMs: SERVER_COOLDOWN }) }
+  w.add(UID.fresh)
+  const deadline = (await w.after()).health.nextPollAt
+  assert.ok(Number.isFinite(deadline) && deadline >= w.now() + SERVER_COOLDOWN)
+  assert.equal(w.shadow.status().nextTickAt, deadline, 'the Inbox cannot be read: pending work waits for the throttle')
+  w.mailbox.onSnapshot = null
+  await w.reopen()
   await w.tick()
   await w.after(deadline - w.now() - BOUNDARY)
-  assert.equal(w.calls.snapshot.length, 2, 'reopening must not bypass Gmail backoff')
+  assert.equal(w.calls.snapshot.length, 3, 'reopening must not bypass Gmail backoff')
   const recovered = await w.after(BOUNDARY)
-  assert.equal(w.calls.snapshot.length, 3)
-  assert.deepEqual(recovered.cursor, cursor(UID.fresh))
-  assert.equal(recovered.health.nextPollAt, w.now() + INTERVAL.custom)
+  assert.deepEqual([w.calls.snapshot.length, recovered.cursor, recovered.health.nextPollAt], [4, cursor(UID.fresh), null])
 })
 
-for (const [label, changes] of [
-  ['Off', { mode: 'off' }],
-  ['a poll interval change', { pollIntervalSeconds: INTERVAL.custom / SECOND_MS }],
-]) {
+for (const [label, changes] of [['OFF', { enabled: false }], ['a model timeout change', { modelTimeoutSeconds: 300 }]]) {
   test(`owner saving ${label} during a pending snapshot neither advances the cursor nor records a watch failure`, { timeout: 5_000 }, async (t) => {
-    const w = await world(t, { oldUids: [UID.old] })
-    await w.tick()
+    const w = await attachedWorld(t, { oldUids: [UID.old] })
     const before = w.store.read()
     w.add(UID.fresh)
     const slow = gate()
     w.mailbox.onSnapshot = () => { w.mailbox.onSnapshot = null; return slow.hold() }
-    const poll = w.after()
+    const scan = w.after()
     try {
       await slow.entered
-      await w.save(ownerSettings(changes))
+      await w.set(changes)
     } finally { slow.release() }
-    await poll
-    if (changes.mode === 'off') assert.deepEqual(w.calls.headers, [], 'Off stops fetching even when saved mid-poll')
+    await scan
+    if (changes.enabled === false) assert.deepEqual(w.calls.headers, [], 'OFF stops fetching even when saved mid-scan')
     const after = w.store.read()
-    assert.deepEqual(after.cursor, before.cursor, 'an invalidated poll commits no frontier')
-    assert.deepEqual(watchHealth(after.health), watchHealth(before.health), 'an invalidated poll is not a provider failure')
+    // Off holds no connection, so the watch reads idle (owner decision); any other save keeps it.
+    const expected = changes.enabled === false ? { ...watchHealth(before.health), watch: 'idle' } : watchHealth(before.health)
+    assert.deepEqual([after.cursor, watchHealth(after.health)], [before.cursor, expected], 'an invalidated scan commits no frontier and is not a provider failure')
   })
 }

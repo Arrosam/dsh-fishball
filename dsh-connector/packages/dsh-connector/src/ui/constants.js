@@ -92,6 +92,22 @@ export const UI_TOOL = Object.freeze({
   }),
 })
 
+/**
+ * Where an entry's sidebar URL comes from (quick-access.js `sidebar`; the settings state's
+ * `sidebar.source`, IMPLEMENTATION.md "Connector"): the owner's Override URL, the agent's quick access
+ * URL (`set_access_url`, the hosted agent's too), the hosted entry's local default (no URL), or none.
+ */
+export const SIDEBAR_SOURCE = Object.freeze({ override: 'override', agent: 'agent', local: 'local', none: 'none' })
+
+/**
+ * The settings state's older `quickAccessSource` words, still read by the current settings page
+ * (client.js ACCESS_BADGE), derived from SIDEBAR_SOURCE; a source without a URL has none (null).
+ */
+export const QUICK_ACCESS_SOURCE = Object.freeze({
+  [SIDEBAR_SOURCE.override]: 'connector-override',
+  [SIDEBAR_SOURCE.agent]: 'fishball-published',
+})
+
 /** The latch's two counts (design §13.6, D3: a 0/1 latch with importance). */
 export const LATCH = Object.freeze({ clear: 0, set: 1 })
 

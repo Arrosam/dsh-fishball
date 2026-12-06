@@ -48,6 +48,10 @@ One scenario per SDK, two boots of one home under the repo's TEST_HOMES (os.tmpd
 | WD-PERSONA-EP-07 | EP | session_start lines | placement (workspaceId as folder, verified ID or absolute path, workspaceError), model from models_list, hand-over still there |
 | WD-PERSONA-ST-01 | ST (before → after) | persona of the parent of the commit that brought WATCHDOG into persona.js vs now | every earlier line kept in order; the only new line is the Watchdog one (skipped if the clone lacks that history) |
 | WD-PERSONA-EP-08 / 09 | EP (style) | `PERSONA_ROLE` | one bold rule line, still last; no CR, no trailing newline; the Watchdog line has balanced `**` and no Chinese mark before a closing `**` |
+| RELAY-PERSONA-EP-01 | EP (role, the owner 2026-12-06) | `PERSONA_ROLE` | the "relay" line(s): only, manage, messages, owner/user, sessions, tasks, reminders, simple/low-risk approvals, allowance; one sentence denies analysis, research, design and judgement; that work delegated to a session |
+| RELAY-PERSONA-DT-01 / 02 | DT (consultant_ask offered / not) | `PERSONA_ROLE` | every consultant_ask line says "offered"/"available"; no sentence makes the consultant mandatory (always / never without it) |
+| RELAY-PERSONA-EP-02 | EP (decision questions) | consultant_ask lines | design, technical, options, trade-offs, approvals, splitting work, policy, plan reviews, high-risk; first/before; untrusted advice in the ask_user card or the decision |
+| RELAY-PERSONA-EP-03 | EP (high risk) | lines naming the consultant and high risk | the consultant never decides; advice to the owner with ask_user; only the owner's card approval counts |
 | WD-PERSONA-SYS-01 | EP (system) | the manager's model request in boot A | carries the Watchdog line, both Watchdog tools and session_start |
 | MGR-ID-EP-01 | BVA (first start) | profile/home `cordis.patch.yml` and DSH's settings document before vs after A's start | unchanged; no `identity.id` in the user layer |
 | MGR-ID-EP-02 | EP | Connect POST with a fake loopback target + CIMD URL | approval URL `agent_id` matches `^fb-[a-z2-7]{16}$`; still not in settings |

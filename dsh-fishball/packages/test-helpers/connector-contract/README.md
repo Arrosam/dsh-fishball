@@ -12,7 +12,10 @@ truth. Fishball's tests may not import another workspace's source, so its two mo
 Version mirrored: neither module's README names a dsh-connector release. Both folders were copied
 again, unchanged, from `dsh-connector/packages/dsh-connector/{mcp-schema,tools}` at staging 9ef195d7
 (2026-11-30), and their code files again on branch `session-presets` (presets_list and
-`session_start`'s `preset`; the mcp-schema README got that amendment section). Before that the
+`session_start`'s `preset`; the mcp-schema README got that amendment section). `mcp-schema/` was
+copied again, whole and unchanged, on branch `feat/settings-redesign` (`set_page_url`, and the
+`set_access_url` README section it had missed), and again on branch `feat/single-sidebar-url`
+(`set_page_url` removed). Before that the
 copy was the one of `test/fixtures/dsh-connector-contract/` at 165b734c
 and had fallen behind the source.
 

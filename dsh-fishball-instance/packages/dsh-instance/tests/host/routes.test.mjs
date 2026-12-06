@@ -1,17 +1,20 @@
 /**
  * The instance's settings-page routes (routes.js JSDoc; README "Settings page"; QD1 = B): owner-only
- * DSH Fetch routes, JSON, no-store. GET status → {state, code, detail, notice, busy}; POST retry →
+ * DSH Fetch routes, JSON, no-store. GET status → {state, code, detail, notice, busy, launch}; POST retry →
  * the same after the retry; POST restart → the status, with `refused` when refused; POST reconnect →
  * reconnect()'s answer; POST open {lang} → one admission under the page's own loopback hostname.
  * None carries a token. The route contract gained `busy()` and the restart route in fafbb5f ("Manage
  * the embedded Fishball's plugins from the main DSH; Restart button"), so the service stand-in
- * offers `busy()` and the status shape includes `busy`.
+ * offers `busy()` and the status shape includes `busy`. The settings redesign added `launch()` (README
+ * "Fishball port and Exposed URL"): the status carries it as `launch` {requestedPort, port, busy}.
  *
  * Techniques: EP over Host headers (served / upper-case / non-loopback) and open bodies.
  */
 import assert from 'node:assert/strict'
 import { caseTest, eachSdk } from '@dsh-instance/test-helpers/cases'
 import { FIXTURE, HOSTNAME, K3, NOTICE, ROUTE, TICKET } from './constants.mjs'
+import { NO_PORT } from '../support/constants.mjs'
+import { instanceServiceDefaults } from '../support/fakes.mjs'
 import { fakeProviderSync, routeContext } from './fakes.mjs'
 import { load, routesWorld } from './worlds.mjs'
 
@@ -20,9 +23,8 @@ function routeService(over = {}) {
   const calls = { retry: 0, restart: 0, reconnect: 0, open: [] }
   let state = K3.state.ready
   const service = {
+    ...instanceServiceDefaults(),
     status: () => ({ state, code: null, detail: FIXTURE.detail }),
-    notice: () => null,
-    busy: () => false,
     async retry() { calls.retry += 1; state = K3.state.starting; return service.status() },
     async restart() { calls.restart += 1; return service.status() },
     async reconnect() { calls.reconnect += 1; return { ok: false, code: K3.refusal.connectorMissing } },
@@ -41,13 +43,17 @@ function routeService(over = {}) {
 eachSdk((sdk) => {
   const world = (over) => { const s = routeService(over); return routesWorld(sdk, s.service, routeContext()).then((r) => ({ ...r, ...s })) }
 
-  caseTest(sdk, 'ROUTES', 'status', 'GET /api/dsh-instance/status → 200 JSON no-store {state, code, detail, notice, busy}', async () => {
+  caseTest(sdk, 'ROUTES', 'status', 'GET /api/dsh-instance/status → 200 JSON no-store {state, code, detail, notice, busy, launch}', async () => {
     const r = await world({ notice: () => NOTICE })
     const out = await r.call('GET', ROUTE.status)
     assert.equal(out.status, ROUTE.ok)
     assert.match(out.headers.get('content-type'), ROUTE.json)
     assert.equal(out.headers.get('cache-control'), ROUTE.noStore)
-    assert.deepEqual(out.json, { state: K3.state.ready, code: null, detail: FIXTURE.detail, notice: NOTICE, busy: false })
+    assert.deepEqual(out.json, { state: K3.state.ready, code: null, detail: FIXTURE.detail, notice: NOTICE, busy: false, launch: NO_PORT })
+  })
+  caseTest(sdk, 'ROUTES', 'status launch', "GET status carries the service's launch() as it answers (a busy requested port)", async () => {
+    const r = await world({ launch: () => ({ ...FIXTURE.busyLaunch }) })
+    assert.deepEqual((await r.call('GET', ROUTE.status)).json.launch, FIXTURE.busyLaunch)
   })
   caseTest(sdk, 'ROUTES', 'status busy', 'GET status says busy: true while a Fishball plugin change runs', async () => {
     const r = await world({ busy: () => true })

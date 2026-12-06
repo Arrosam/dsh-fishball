@@ -14,9 +14,11 @@ export const FAKE_CORE = Object.freeze({
   sessionStop: 'session_stop', sessionRelease: 'session_release',
   sessionOps: Object.freeze(['session_stop', 'session_release']),
   opAnswer: Object.freeze({ ok: 'ok', refuse: 'refuse', throw: 'throw', hold: 'hold' }),
+  /** A failed inventory read of a connected target (test data, ext.mjs coreListFail): sessions_list throws or answers ok false. */
+  listFail: Object.freeze({ throw: 'throw', refuse: 'refuse' }), listThrown: 'fbtest sessions_list threw', listRefused: 'fbtest-list-refused',
   opRefused: 'fbtest-op-refused', opThrown: 'fbtest bridge threw on ',
   targetsVersion: 1, turnFinished: 'turn-finished', outcome: Object.freeze({ completed: 'completed', stopped: 'stopped' }),
-  workPurpose: 'work', askOpen: 'open', textBlock: 'text', topic: 'fishball-taskboard',
+  workPurpose: 'work', textBlock: 'text', topic: 'fishball-taskboard',
   /** ext.mjs coreWatch: which provider's onChange calls are counted. */
   watch: Object.freeze({ waiting: 'waiting', topic: 'topic' }),
   targetState: Object.freeze({ connected: 'connected', failed: 'failed' }),
@@ -35,20 +37,16 @@ export const MODEL = Object.freeze({ provider: 'fishball-test', model: 'test-mod
 export const DSH = Object.freeze({ userKind: 'user', textBlock: 'text', turnEnd: 'turn/end', userMessage: 'user/message', storagesDir: 'storages', json: '.json' })
 /** Test data. */
 let counter = 0
-/** A per-process unique suffix of test data (owner.mjs and updater.mjs build their own data with it). */
+/** A per-process unique suffix of test data (owner.mjs and judge.mjs build their own data with it). */
 export const unique = () => Date.now().toString(36) + '-' + (++counter)
 export const FIXTURE = Object.freeze({
   title: (label) => 'fbtest ' + label + ' ' + unique(),
   remoteSession: () => 'session-fbtest-remote-' + unique(),
   remoteTitle: 'fbtest worker',
   reportText: (label) => 'fbtest report ' + label + ' ' + unique(),
-  noteAppend: 'fbtest updater note',
   emptyText: '', prose: 'fbtest not json',
-  humanText: 'fbtest owner message',
   eventId: () => 'evt-fbtest-' + unique(),
   turnId: () => 'turn-fbtest-' + unique(),
-  assignmentId: 'asg-fbtest',
-  routineSeconds: 1,
   /** CORE ask-card.d.ts: an open managed question card of the manager. */
   questionCard: (sessionId) => ({ kind: 'question', cardId: 'fbtest-card-' + unique(), handle: 'fbtest-handle-' + unique(), sessionId, questions: [], askedAt: Date.now(), state: 'open' }),
   tz: 'Pacific/Auckland', badTz: 'Not/AZone',
@@ -58,6 +56,5 @@ export const FIXTURE = Object.freeze({
   /** V3: a unique Project name (no '/'). */
   name: (label) => 'fbtest ' + label + ' ' + unique(),
 })
-export const MS_PER_SECOND = 1000
 /** Harness timing only; never an oracle. */
 export const WAIT = Object.freeze({ pollMs: 100, quietMs: 1500, untilMs: 20000, testMs: 240000, expiryMarginMs: 1500, gapMarginMs: 2000 })

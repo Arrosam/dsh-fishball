@@ -1,47 +1,42 @@
 /**
- * Procedures (docs/design/taskboard-procedure): the step marks a card shares, a task's read-only flow,
- * the library and the flowchart editor.
- * A package-local chunk of fishball-taskboard's client; client.js composes its `part`.
+ * Procedures (docs/design/taskboard-procedure): the step marks a card shares, a task's read-only flow, the
+ * library and the flowchart editor. A part of client.js.
  */
 window.__ModuleLoader__.load({
   id: 'fishball-taskboard',
   chunk: 'client.procedure.js',
   factory() {
     function part({
-      React, h, ui, BOARD, S, HOOK, list, vocabText, classes, joinText, button, iconButton, Chip, Empty,
-      SessionList, Glyph, glyphIcon, DeleteDialog, FolderSection, FolderRow, Screen,
+      React, h, ui, BOARD, S, HOOK, list, vocabText, statusText, plural, classes, joinText, button, iconButton, disclosure, Chip, Empty,
+      SessionList, Glyph, glyphIcon, DeleteDialog, FolderSection, FolderRow, Screen, codePoints,
     }) {
       const { IconCloseOutlineRegular, IconPlusOutlineRegular, IconTrashOutlineRegular } = ui
+      /** A step's status: the task status names (a step is an internal task), or its own pending and skipped. */
       const StepBadge = ({ t, state }) => h('span', { className: S.stepBadge, [HOOK.stepState]: state },
-        state === BOARD.procedure.step.done ? h(Glyph, { glyph: BOARD.tickGlyph, size: BOARD.glyphPx.step }) : null, vocabText(t, BOARD.vocab.step, state))
+        state === BOARD.done ? h(Glyph, { glyph: BOARD.tickGlyph, size: BOARD.glyphPx.step }) : null, vocabText(t, BOARD.vocab.step, state, statusText(t, state)))
       /** A step that ends in the owner's review: the loop mark of the approved mock. */
       const LoopMark = ({ t }) => h('span', { className: S.loop, role: 'img', title: t('ownerReview'), 'aria-label': t('ownerReview') }, h(Glyph, { glyph: BOARD.loopGlyph, size: BOARD.glyphPx.loop }))
+      /** A procedure's head line: `before`, the flow glyph and its name, `after` (a card's way to its flow). */
+      const ProcHead = ({ procedure, before, after }) => h('div', { className: S.procHead },
+        before, h(Glyph, { glyph: BOARD.flowGlyph, size: BOARD.smallIcon }), h('span', { className: S.grow }, procedure.name), after)
 
       const sessionsOfStep = (task, step) => list(task.sessions).filter((session) => list(step.sessions).includes(session.bindingId))
-      const isStepReview = (step) => step.state === BOARD.procedure.step.review && step.review_record
-
+      const isStepReview = (step) => step.status === BOARD.awaitingReview && step.review_record
+      /** Where a running procedure stands, "Stage n/N" (the owner, 2026-12-06), and "· staffing" while its task is todo, apart from a passive todo. */
+      const stageNumbers = (procedure) => ({ stage: procedure.stage + 1, stages: procedure.stages.length })
+      const stageLabel = (t, task) => (task.procedure.complete ? null
+        : task.status === BOARD.todo ? t('staffing', { stage: t('stageOf', stageNumbers(task.procedure)) }) : t('stageOf', stageNumbers(task.procedure)))
       const FlowIcon = glyphIcon(BOARD.flowGlyph)
       const UpIcon = glyphIcon(BOARD.upGlyph)
       const DownIcon = glyphIcon(BOARD.downGlyph)
-
       /** Where a task's procedure stands now: its current stage's steps (none once complete or without one). */
       const currentStepsOf = (task) => (task.procedure && !task.procedure.complete ? task.procedure.stages[task.procedure.stage].steps : [])
       const stepReviewsOf = (task) => currentStepsOf(task).filter(isStepReview)
-
-      // ---- Procedures ----------------------------------------------------------------------------
-
       /** A procedure's one-line outline: its steps' names, parallel ones joined, stages in order (data, not copy). */
       const outlineOf = (stages) => stages.map((stage) => stage.steps.map((step) => step.name).join(BOARD.procedure.outline.parallel)).join(BOARD.procedure.outline.next)
-      const stagesText = (t, n) => (n === 1 ? t('stages1') : t('stagesN', { n }))
-      /** A Project's path from Home as one label (a procedure's scope). */
-      const pathText = (forest, id) => forest.path(id).map((project) => project.name).join(BOARD.routeSeparator)
       const plusLabel = (label) => [h(IconPlusOutlineRegular, { key: 'icon', size: BOARD.smallIcon }), label]
 
-      /**
-       * The flowchart the editor and a task's procedure share (the approved mock): stages top to bottom,
-       * parallel steps side by side, then the fixed end node Awaiting review. `stepOf(step, stage, index)`
-       * draws a step; `edit` adds each stage's tools and the insert control between stages.
-       */
+      /** The flowchart (approved mock): stages top to bottom, parallel steps side by side, the end node; `stepOf` draws a step, `edit` adds the editor's tools. */
       function Flow({ t, stages, current, stepOf, edit }) {
         const arrow = (key) => h('li', { key, className: S.connector, 'aria-hidden': true }, h(Glyph, { glyph: BOARD.downGlyph, size: BOARD.smallIcon }))
         const between = (index) => (edit ? edit.connector(index) : index > 0 ? arrow('arrow-' + index) : null)
@@ -49,7 +44,7 @@ window.__ModuleLoader__.load({
           stages.flatMap((stage, index) => [
             between(index),
             h('li', {
-              key: 'stage-' + (stage.key ?? index), className: S.stage, [HOOK.stage]: index,
+              key: 'stage-' + (stage.key ?? index), className: classes(S.stage, S.enter), [HOOK.stage]: index,
               [HOOK.current]: index === current || undefined, [HOOK.parallel]: stage.steps.length > 1 || undefined,
             },
             stage.steps.length > 1 ? h('span', { className: S.parallel }, t('parallel')) : null,
@@ -60,39 +55,39 @@ window.__ModuleLoader__.load({
           h('li', { key: 'end', className: S.endNode }, h(Chip, { t, status: BOARD.awaitingReview })))
       }
 
+      /** One step of the flow; a step with auto-judge instructions has the scale mark, which shows the owner's text in place (procedure-loops mock). */
+      function FlowStep({ t, task, step }) {
+        const [shown, setShown] = React.useState(false)
+        return h('div', { className: S.stepNode, [HOOK.step]: step.id, [HOOK.stepState]: step.status },
+          h('div', { className: S.stepTop }, h('strong', null, step.name), step.review ? h(LoopMark, { t }) : null,
+            step.autoJudge ? disclosure({ open: shown, label: t('autoJudge'), title: t('autoJudge'), className: S.judgeMark, onClick: () => setShown(!shown), [HOOK.judge]: step.id },
+              h(Glyph, { glyph: BOARD.judgeGlyph, size: BOARD.glyphPx.judge })) : null),
+          h(StepBadge, { t, state: step.status }),
+          step.autoJudge && shown ? h('p', { className: S.judgeText, [HOOK.judgeText]: true }, step.autoJudge) : null,
+          h(SessionList, { t, sessions: sessionsOfStep(task, step), title: step.name }))
+      }
       /** A task's own procedure, read-only: done steps ticked, the current stage outlined, pending muted, skipped struck through. */
-      function TaskFlow({ t, task, back, trail, lines }) {
+      function TaskFlow({ t, task, frame }) {
         const { procedure } = task
-        const stepOf = (step) => {
-          const sessions = sessionsOfStep(task, step)
-          return h('div', { key: step.id, className: S.stepNode, [HOOK.step]: step.id, [HOOK.stepState]: step.state },
-            h('div', { className: S.stepTop }, h('strong', null, step.name), step.review ? h(LoopMark, { t }) : null),
-            h(StepBadge, { t, state: step.state }),
-            sessions.length > 0 ? h(SessionList, { t, sessions, label: t('sessionsOf', { title: step.name }) }) : null)
-        }
-        return h(Screen, { t, title: task.title, back, trail, focus: true, lines, extra: { [HOOK.procedure]: task.id } },
-          h('div', { className: S.procHead }, h(Chip, { t, status: task.status }), h(Glyph, { glyph: BOARD.flowGlyph, size: BOARD.smallIcon }), h('span', { className: S.grow }, procedure.name)),
+        const stepOf = (step) => h(FlowStep, { key: step.id, t, task, step })
+        return h(Screen, { ...frame, title: task.title, extra: { [HOOK.procedure]: task.id } },
+          h(ProcHead, { procedure, before: h(Chip, { t, status: task.status }) }),
           h(Flow, { t, stages: procedure.stages, current: procedure.complete ? undefined : procedure.stage, stepOf }))
       }
 
-      /**
-       * The procedures a location offers: at Home the global library; in a Project its own, then each
-       * ancestor's and the global ones (the owner, Q2: they are inherited), each group labelled by its
-       * scope. A row opens the editor in its procedure's own scope; New adds one to the location's scope.
-       */
-      function ProcedureLibrary({ t, board, forest, scope, title, open, back, trail, lines }) {
-        const pathOf = (id) => pathText(forest, id)
-        const home = scope === BOARD.home
-        const groups = [...(home ? [] : forest.path(scope).reverse().map((project) => ({ id: project.id, label: pathOf(project.id) }))), { id: null, label: t('global') }]
+      /** A location's procedures: its own, then each ancestor's and the global ones (the owner, Q2: inherited), by scope; New adds to the location's scope. */
+      function ProcedureLibrary({ t, board, forest, scope, title, open, frame }) {
+        const pathOf = (id) => forest.path(id).map((project) => project.name).join(BOARD.routeSeparator)
+        const groups = [...(scope === BOARD.home ? [] : forest.path(scope).reverse().map((project) => ({ id: project.id, label: pathOf(project.id) }))), { id: null, label: t('global') }]
         const library = list(board.procedures)
-        return h(Screen, { t, title, back, trail, focus: true, lines },
+        return h(Screen, { ...frame, title },
           groups.map((group, index) => {
             const items = library.filter((item) => item.project_id === group.id)
             if (index > 0 && items.length === 0) return null
             const tools = index === 0 ? button(plusLabel(t('newProcedure')), () => open({ project_id: group.id }), { variant: BOARD.variant.outline, [HOOK.action]: BOARD.action.newProcedure }) : null
             return h(FolderSection, { key: String(group.id), title: group.label, tools },
               items.length === 0 ? h(Empty, { t }) : h('ul', { className: S.list }, items.map((item) => h(FolderRow, {
-                key: item.id, glyph: BOARD.flowGlyph, name: item.name, line: joinText(stagesText(t, item.stages.length), outlineOf(item.stages)),
+                key: item.id, glyph: BOARD.flowGlyph, name: item.name, line: joinText(plural(t, 'stages', item.stages.length), outlineOf(item.stages)),
                 attrs: { [HOOK.procedure]: item.id, onClick: () => open(item) },
               }))))
           }))
@@ -101,39 +96,45 @@ window.__ModuleLoader__.load({
       // The editor's draft: stages and steps carry a local key, so a moved or removed one keeps its inputs.
       let draftKey = 0
       const keyed = (item) => ({ ...item, key: ++draftKey })
-      const blankStep = () => keyed({ name: '', instruction: '', review: false })
+      const blankStep = () => keyed({ name: '', instruction: '', review: false, autoJudge: '', shown: {} })
+      const blankStage = () => keyed({ steps: [blankStep()] })
       /** An editable copy of a library record, or a new one in `project_id`'s scope (null: global). */
       const draftOf = (item) => ({
         id: item.id, project_id: item.project_id ?? null, version: item.version, name: item.name ?? '',
-        // `shown`: the instruction starts open when it has text; editing it never folds it.
-        stages: item.stages ? item.stages.map((stage) => keyed({ steps: stage.steps.map((step) => keyed({ ...step, shown: step.instruction !== '' })) })) : [keyed({ steps: [blankStep()] })],
+        // `shown`: a text field starts open when it has text; editing it never folds it.
+        stages: item.stages ? item.stages.map((stage) => keyed({ steps: stage.steps.map(({ autoJudge = '', ...step }) => keyed({
+          ...step, autoJudge, shown: { instruction: step.instruction !== '', autoJudge: autoJudge !== '' },
+        })) })) : [blankStage()],
       })
-      const stagesOut = (stages) => stages.map((stage) => ({ steps: stage.steps.map(({ name, instruction, review }) => ({ name, instruction, review })) }))
+      const stagesOut = (stages) => stages.map((stage) => ({ steps: stage.steps.map(({ name, instruction, review, autoJudge }) => ({ name, instruction, review, autoJudge })) }))
       /** The host's refusal field of one step's input (procedures.js normalizeStages). */
       const stepField = (stage, index, key) => 'stages[' + stage + '].steps[' + index + '].' + key
 
-      /**
-       * The flowchart editor: the name, then each stage with its parallel steps (name, owner review,
-       * instruction) and its tools. The host validates; its refusal marks the field it names.
-       */
-      function ProcedureEditor({ t, draft, setDraft, busy, invalidField, back, trail, save, remove, lines }) {
+      /** The flowchart editor: the name, then each stage's parallel steps (name, owner review, instruction) and tools. The host's refusal marks its field. */
+      function ProcedureEditor({ t, draft, setDraft, busy, invalidField, save, remove, frame }) {
         const limits = BOARD.procedure
         const change = (fn) => setDraft((current) => { const next = structuredClone(current); fn(next); return next })
         const input = (field, value, label, onChange, className) => ({
           className: classes(S.input, className, invalidField === field && S.invalid), 'aria-invalid': invalidField === field || undefined, [HOOK.field]: field,
           value, 'aria-label': label, placeholder: label, disabled: busy, onChange: (event) => onChange(event.target.value),
         })
-        const stepOf = (step, stage, index) => h('div', { key: step.key, className: S.stepNode },
+        const setStep = (stage, index, key, value) => change((next) => { next.stages[stage].steps[index][key] = value })
+        // Instruction and Auto-judge instructions; `max` adds the scale mark and the "n / max" count.
+        const textField = (step, stage, index, key, max) => h('details', { open: step.shown[key] || undefined },
+          h('summary', null, max ? h('span', { className: S.judge }, h(Glyph, { glyph: BOARD.judgeGlyph, size: BOARD.glyphPx.judgeSummary })) : null, t(key)),
+          h('textarea', input(stepField(stage, index, key), step[key], t(key), (value) => setStep(stage, index, key, value), S.area)),
+          max ? h('span', { className: S.charCount, [HOOK.charCount]: true, 'aria-hidden': true }, codePoints(step[key]) + limits.countSeparator + max) : null)
+        const stepOf = (step, stage, index) => h('div', { key: step.key, className: classes(S.stepNode, S.enter) },
           h('div', { className: S.stepTop },
-            h('input', { type: BOARD.native.text, ...input(stepField(stage, index, 'name'), step.name, t('stepName'), (value) => change((next) => { next.stages[stage].steps[index].name = value })) }),
+            h('input', { type: BOARD.native.text, ...input(stepField(stage, index, 'name'), step.name, t('stepName'), (value) => setStep(stage, index, 'name', value)) }),
             draft.stages[stage].steps.length > 1
               ? iconButton(t('removeStep'), IconCloseOutlineRegular, () => change((next) => next.stages[stage].steps.splice(index, 1)), { disabled: busy, [HOOK.action]: BOARD.action.removeStep })
               : null),
           h('label', { className: S.check },
-            h('input', { type: BOARD.native.checkbox, checked: step.review, disabled: busy, onChange: (event) => change((next) => { next.stages[stage].steps[index].review = event.target.checked }) }),
+            h('input', { type: BOARD.native.checkbox, checked: step.review, disabled: busy, onChange: (event) => setStep(stage, index, 'review', event.target.checked) }),
             h('span', { className: S.loop }, h(Glyph, { glyph: BOARD.loopGlyph, size: BOARD.glyphPx.loop })), t('ownerReview')),
-          h('details', { open: step.shown || undefined }, h('summary', null, t('instruction')),
-            h('textarea', input(stepField(stage, index, 'instruction'), step.instruction, t('instruction'), (value) => change((next) => { next.stages[stage].steps[index].instruction = value }), S.area))))
+          textField(step, stage, index, 'instruction'),
+          textField(step, stage, index, 'autoJudge', limits.autoJudgeChars))
         const moveStage = (from, to) => change((next) => next.stages.splice(to, 0, ...next.stages.splice(from, 1)))
         const tools = (stage) => h('div', { className: S.stageTools },
           button(plusLabel(t('addStep')), () => change((next) => next.stages[stage].steps.push(blankStep())), {
@@ -143,10 +144,10 @@ window.__ModuleLoader__.load({
           iconButton(t('moveDown'), DownIcon, () => moveStage(stage, stage + 1), { disabled: busy || stage === draft.stages.length - 1, [HOOK.action]: BOARD.action.moveDown }),
           iconButton(t('removeStage'), IconTrashOutlineRegular, () => change((next) => next.stages.splice(stage, 1)), { disabled: busy || draft.stages.length === 1, [HOOK.action]: BOARD.action.removeStage }))
         const connector = (at) => h('li', { key: 'add-' + at, className: S.connector },
-          iconButton(t('addStage'), IconPlusOutlineRegular, () => change((next) => next.stages.splice(at, 0, keyed({ steps: [blankStep()] }))), {
+          iconButton(t('addStage'), IconPlusOutlineRegular, () => change((next) => next.stages.splice(at, 0, blankStage())), {
             disabled: busy || draft.stages.length >= limits.stages, [HOOK.action]: BOARD.action.addStage,
           }))
-        return h(Screen, { t, title: t(draft.id ? 'editProcedure' : 'newProcedure'), back, trail, focus: true, lines, extra: { [HOOK.editor]: draft.id ?? '' } },
+        return h(Screen, { ...frame, title: t(draft.id ? 'editProcedure' : 'newProcedure'), extra: { [HOOK.editor]: draft.id ?? '' } },
           h('div', { className: S.grid },
             h('label', { className: S.field }, h('span', null, t('procedureName')),
               h('input', { type: BOARD.native.text, ...input('name', draft.name, t('procedureName'), (value) => change((next) => { next.name = value })) }))),
@@ -154,20 +155,17 @@ window.__ModuleLoader__.load({
           h('div', { className: S.dialogActions },
             draft.id ? button(t('deleteProcedure'), remove, { variant: BOARD.variant.outline, disabled: busy, [HOOK.action]: BOARD.action.deleteProcedure }) : null,
             h('span', { className: S.grow }),
-            button(t('cancel'), back.onClick, { variant: BOARD.variant.outline, disabled: busy, [HOOK.action]: BOARD.action.cancel }),
+            button(t('cancel'), frame.back.onClick, { variant: BOARD.variant.outline, disabled: busy, [HOOK.action]: BOARD.action.cancel }),
             button(t('save'), save, { variant: BOARD.variant.primary, disabled: busy, [HOOK.action]: BOARD.action.saveProcedure })))
       }
 
-      /**
-       * The editor's screen: the editor and, once Delete procedure is pressed, its confirmation. `write` is
-       * the board's write (its outcome line and busy state); `done(result)` takes a finished save or
-       * deletion back to the library. The field the host refused is marked until the next edit.
-       */
-      function ProcedureEditorScreen({ t, board, draft, setDraft, write, back, trail, lines, titleId, done }) {
+      /** The editor's screen and its Delete confirmation; `done(result)` returns a finished write to the library. A refused field stays marked until the next edit. */
+      function ProcedureEditorScreen({ t, board, draft, setDraft, write, frame, titleId, done }) {
         const [invalidField, setInvalidField] = React.useState(undefined)
         const [removing, setRemoving] = React.useState(false)
         // The dialog names the saved procedure, not the draft's edited name.
         const saved = list(board.procedures).find((item) => item.id === draft.id)
+        const savedName = saved?.name ?? draft.name
         const save = async () => {
           const fields = { name: draft.name, stages: stagesOut(draft.stages) }
           const payload = draft.id
@@ -178,25 +176,20 @@ window.__ModuleLoader__.load({
           else setInvalidField(result.field)
         }
         const remove = async () => {
-          const result = await write.send(BOARD.route.procedure, { action: BOARD.procedure.action.delete, id: draft.id }, BOARD.owner.deleteProcedure, { title: saved?.name ?? draft.name })
+          const result = await write.send(BOARD.route.procedure, { action: BOARD.procedure.action.delete, id: draft.id }, BOARD.owner.deleteProcedure, { title: savedName })
           setRemoving(false)
           if (result.done) done(result)
         }
         return h(React.Fragment, null,
           // An edit clears the host's last refusal mark: it named the draft as it was saved.
-          h(ProcedureEditor, {
-            t, draft, setDraft: (next) => { setInvalidField(undefined); setDraft(next) }, busy: write.busy, invalidField, back, save, remove: () => setRemoving(true), lines, trail,
-          }),
+          h(ProcedureEditor, { t, draft, setDraft: (next) => { setInvalidField(undefined); setDraft(next) }, busy: write.busy, invalidField, save, remove: () => setRemoving(true), frame }),
           removing ? h(DeleteDialog, {
-            t, titleId, title: t('deleteNamed', { name: saved?.name ?? draft.name }), facts: [['tasksUsing', saved?.tasks_using ?? 0]], busy: write.busy,
+            t, titleId, title: t('deleteNamed', { name: savedName }), facts: [['tasksUsing', saved?.tasks_using ?? 0]], busy: write.busy,
             confirm: { label: 'deleteProcedure', action: BOARD.action.confirmDeleteProcedure }, onConfirm: remove, onCancel: () => setRemoving(false),
             hook: { [HOOK.deleteDialog]: draft.id },
           }) : null)
       }
-      return {
-        StepBadge, LoopMark, sessionsOfStep, isStepReview, FlowIcon, currentStepsOf, stepReviewsOf, TaskFlow,
-        ProcedureLibrary, draftOf, ProcedureEditorScreen,
-      }
+      return { StepBadge, LoopMark, ProcHead, sessionsOfStep, isStepReview, stageNumbers, stageLabel, FlowIcon, currentStepsOf, stepReviewsOf, TaskFlow, ProcedureLibrary, draftOf, ProcedureEditorScreen }
     }
     return { part }
   },

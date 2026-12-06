@@ -118,6 +118,8 @@ export interface TokenEntry {
    * C-SUCCEED's `hosted/` storage keeps which instance it was made for.
    */
   readonly hosted: boolean
+  /** The settings item's `sidebar` (absent = true): whether the entry gets a sidebar entry. Display only, never a revocation. */
+  readonly sidebar: boolean
 }
 
 /** REVOCATION_KIND's values: `disabled` or `deleted` (K1d withdrew `value-changed`: a value never changes). */
@@ -145,6 +147,8 @@ export interface TokenSettingsItem {
   readonly enabled: boolean
   /** The entry's EntryKey. */
   readonly key: EntryKey
+  /** Show in sidebar (settings redesign); absent = shown. Affects the sidebar only, not Hand over menus. */
+  readonly sidebar?: boolean
 }
 
 /**

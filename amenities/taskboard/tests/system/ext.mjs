@@ -1,37 +1,66 @@
 /**
- * The booted DSH world's extension for the fishball-taskboard system rows
- * (fishball-test-helpers/dsh-world): more world ops, run inside the DSH child. Everything they read is
- * public: DSH's tool registry in an agent's own scope, the session log, the scripted model's requests
- * and the fake Fishball core's records (fake-core.mjs, through its global state).
- *
- * The scripted updater. An auto-update request (C §7: "one tool-less request") is told apart from a
- * conversation request as the request that has no session id or offers no tool (every manager turn
- * offers the board's tools) and is not DSH's own compaction or title call. Each such request is recorded
- * and answered with the next scripted answer (default `{"patch":[]}`): a string is the visible text; an
- * object `{script, hold}` is a fake-llm script (so a case can end the reply in tool calls, at max-tokens or
- * with an error) and, with `hold`, is recorded and then kept in flight until `updaterRelease`.
+ * World ops of the system rows, run inside the DSH child on public state and the fake core's records. The scripted
+ * judge: a step-judge request (C §7: a session-less call offering the one step_transition tool, not DSH's compaction or
+ * title call) is recorded with its tool schemas, output cap and reasoning effort, and answered with the next scripted
+ * answer (default plain text, an invalid output): text, or `{script, tail, finish, hold}` — fake-llm steps (a redoStepId
+ * {target: name} becomes that target's request key), raw chunks put before the usage chunk (their `index` the next
+ * block's), a finish kind replacing the script's, held until judgeRelease or the call's abort.
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { FAKE, FakeAdapter, chunksFor } from 'fishball-test-helpers/fake-llm'
-import { importRuntime } from 'fishball-test-helpers/runtime'
+import { FakeAdapter, chunksFor } from 'fishball-test-helpers/fake-llm'
 import { FAKE_CORE } from './constants.mjs'
 
-const { createUserMessage } = await importRuntime('dsh-llm')
 const EXT = Object.freeze({
-  dshPurposes: Object.freeze(['compaction', 'session-title']), emptyPatch: '{"patch":[]}', userRole: 'user', textBlock: 'text',
-  callPrefix: 'fbtest-tb-call-', rawChars: 20000, userKind: 'user', turnEnd: 'turn/end', userMessage: 'user/message',
+  dshPurposes: Object.freeze(['compaction', 'session-title']), defaultAnswer: 'fbtest no verdict', userRole: 'user', judgeTool: 'step_transition',
+  usage: 'usage', finish: 'finish', callPrefix: 'fbtest-tb-call-', rawChars: 70000, userKind: 'user', turnEnd: 'turn/end', userMessage: 'user/message',
 })
 const STORAGE = Object.freeze({ dir: 'storages', ext: '.json' })
 const textOf = (content) => (Array.isArray(content) ? content.map((b) => b?.text ?? '').join('') : String(content ?? ''))
 const core = () => globalThis[FAKE_CORE.stateKey]
+/** A payload member: `given` (null omits it), else `fallback` when defined. */
+const optional = (key, given, fallback) => { const value = given === undefined ? fallback : given; return value === null || value === undefined ? {} : { [key]: value } }
+/** A redoStepId scripted as {target: name} becomes that target's request key (the request's targets, by name). */
+function resolveTargets(steps, user) {
+  let targets
+  return steps.map((s) => {
+    const want = s.args?.redoStepId?.target
+    if (want === undefined) return s
+    try { targets ??= JSON.parse(user).targets ?? [] } catch { targets = [] }
+    return { ...s, args: { ...s.args, redoStepId: targets.find((t) => t.name === want)?.id ?? null } }
+  })
+}
+/** A scripted judge answer's chunks: its tail before the usage chunk, its finish (a kind or a whole reason) replacing the script's. */
+function scripted(answer, user) {
+  if (typeof answer === 'string') return chunksFor([{ text: answer }])
+  const chunks = chunksFor(resolveTargets(answer.script ?? [], user))
+  const blocks = (answer.script ?? []).filter((s) => s.fail === undefined).length
+  const at = chunks.findIndex((c) => c.type === EXT.usage)
+  chunks.splice(at, 0, ...(answer.tail ?? []).map((c) => (Object.hasOwn(c, 'index') ? { ...c, index: blocks } : c)))
+  const reason = typeof answer.finish === 'string' ? { kind: answer.finish } : answer.finish
+  return reason ? chunks.map((c) => (c.type === EXT.finish ? { ...c, reason } : c)) : chunks
+}
+
+/** The event to the highest-priority live interceptor (earliest among equals), else Fishball; answers where it went. */
+async function offer(s, event) {
+  const { eventId } = event
+  const candidates = s.intercepts.filter((r) => { if (!r.live || !r.types.includes(event.type)) return false; try { return r.filter ? r.filter(event) === true : true } catch { return false } })
+  candidates.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0) || a.order - b.order)
+  const winner = candidates[0]
+  if (!winner) { s.dispatched.push({ eventId, to: FAKE_CORE.fishball }); return { to: FAKE_CORE.fishball } }
+  let accepted = false
+  const ctl = { accept: async () => { accepted = true; return true }, commit: async (send) => send(), release: async () => false }
+  try { await winner.handler(event, ctl) } catch (error) { s.dispatched.push({ eventId, to: FAKE_CORE.fishball, error: String(error?.message) }); return { to: FAKE_CORE.fishball, threw: true } }
+  s.dispatched.push({ eventId, to: winner.pluginId, accepted })
+  return { to: winner.pluginId, accepted }
+}
 
 export const ops = ({ ctx, model, world }) => {
-  model.updater ??= { answers: [], calls: [], releases: [] }
+  model.judge ??= { answers: [], calls: [], releases: [] }
   let watchOutput
   const watchCalls = []
-  if (!model.updaterWrapped) {
-    model.updaterWrapped = true
+  if (!model.judgeWrapped) {
+    model.judgeWrapped = true
     const stream = FakeAdapter.prototype.stream
     FakeAdapter.prototype.stream = async function* (options) {
       const outputTool = (options.tools ?? []).find(({ name }) => name === 'structured_output')
@@ -39,98 +68,94 @@ export const ops = ({ ctx, model, world }) => {
         watchCalls.push({ sessionId: options.sessionId, name: outputTool.name })
         const args = watchOutput
         watchOutput = undefined
-        yield* chunksFor([{ tool: outputTool.name, args }])
-        return
+        return yield* chunksFor([{ tool: outputTool.name, args }])
       }
       const dsh = EXT.dshPurposes.includes(options.purpose)
       const noSession = options.sessionId === undefined || options.sessionId === null
-      if (dsh || !(noSession || (options.tools ?? []).length === 0)) { yield* stream.call(this, options); return }
+      const judged = (options.tools ?? []).some(({ name }) => name === EXT.judgeTool)
+      if (dsh || !(noSession || judged)) { yield* stream.call(this, options); return }
       const users = (options.messages ?? []).filter((m) => m.role === EXT.userRole)
-      model.updater.calls.push({ at: Date.now(), sessionId: options.sessionId ?? null, purpose: options.purpose ?? null, tools: (options.tools ?? []).length, model: options.model ?? null, user: textOf(users.at(-1)?.content).slice(0, EXT.rawChars), system: String(options.system ?? '').slice(0, EXT.rawChars), roles: (options.messages ?? []).map((m) => m.role) })
-      const answer = model.updater.answers.shift() ?? EXT.emptyPatch
-      if (typeof answer === 'object' && answer.hold) await new Promise((resolve) => model.updater.releases.push(resolve))
-      for (const chunk of chunksFor(typeof answer === 'string' ? [{ text: answer }] : answer.script)) yield chunk
+      const content = users.at(-1)?.content
+      model.judge.calls.push({
+        at: Date.now(), sessionId: options.sessionId ?? null, purpose: options.purpose ?? null, model: options.model ?? null,
+        tools: (options.tools ?? []).map(({ name, description, parameters }) => ({ name, description: description ?? null, parameters: parameters ?? null })),
+        maxTokens: options.maxTokens ?? null, reasoningEffort: options.reasoningEffort ?? null,
+        user: textOf(content).slice(0, EXT.rawChars), userBlocks: Array.isArray(content) ? content.map((b) => b?.type ?? null) : null,
+        system: String(options.system ?? '').slice(0, EXT.rawChars), roles: (options.messages ?? []).map((m) => m.role),
+      })
+      const answer = model.judge.answers.shift() ?? EXT.defaultAnswer
+      if (typeof answer === 'object' && answer.hold) {
+        await new Promise((resolve) => { model.judge.releases.push(resolve); options.signal?.addEventListener?.('abort', resolve, { once: true }) })
+      }
+      for (const chunk of scripted(answer, textOf(content))) yield chunk
     }
   }
   let callSeq = 0
-  const human = (text) => createUserMessage({ content: [{ type: EXT.textBlock, text }], source: { kind: EXT.userKind } })
   return {
     fakeWatchOutput({ output }) { watchOutput = output; return true },
     fakeWatchCalls: () => watchCalls,
     failNextTurn({ sessionId, code }) { model.queue(sessionId, [{ fail: code }]); return true },
     // ---- the fake core
-    async coreStart({ sessionId }) {
-      const s = core()
-      s.manager = sessionId
-      await s.api.runSetups(await world.agentOf(sessionId))
-      return true
-    },
+    async coreStart({ sessionId }) { core().manager = sessionId; await core().api.runSetups(await world.agentOf(sessionId)); return true },
     coreTargets({ targets }) { core().targets = targets.map((t) => ({ ...t })); core().api.targetsChanged(); return true },
     coreSessions({ targetId, sessions }) { core().sessions[targetId] = sessions.map((x) => ({ ...x })); core().api.targetsChanged(); return true },
-    /**
-     * The listing changes without telling the targets' listeners: only a fresh read (sessions_list, ui.targets.list())
-     * sees it. A race stand-in: the board decides before the host's own observation arrives.
-     */
+    /** A listing only a fresh read sees (the targets' listeners are told later: coreTargetsNotify), a race stand-in. */
     coreSessionsQuiet({ targetId, sessions }) { core().sessions[targetId] = sessions.map((x) => ({ ...x })); return true },
-    /** Re-notifies the targets' listeners with the current listing (the observation arriving late). */
     coreTargetsNotify() { core().api.targetsChanged(); return true },
     /** `offered`: whether ui.asks exists at all (R6: the real core offers none). */
     coreCards({ cards, offered = false }) { core().cards = cards; core().asksOffered = offered; core().api.cardsChanged(); return true },
     coreRefuse({ value }) { core().refuse = value; return true },
-    /** session_stop / session_release answers for one session: `{session_stop?, session_release?}` of FAKE_CORE.opAnswer. */
+    /** One session's `{session_stop?, session_release?}` answers (FAKE_CORE.opAnswer); `hold` keeps the op in flight. */
     coreSessionOps({ sessionId, answers }) { core().sessionOps[sessionId] = { ...answers }; return true },
     coreSessionOpsReset() { core().sessionOps = {}; for (const release of core().heldOps.splice(0)) release(); return true },
-    /** session ops kept in flight by a `hold` answer, and their release (all of them). */
     coreSessionOpsHeld: () => core().heldOps.length,
     coreSessionOpsRelease() { for (const release of core().heldOps.splice(0)) release(); return true },
     /** Holds every sessions_list call in flight (a slow inventory read) while `value`; false lets the held ones go. */
-    coreListHold({ value }) {
-      const s = core()
-      s.listHold = value
-      if (!value) for (const release of s.heldLists.splice(0)) release()
-      return true
-    },
+    coreListHold({ value }) { core().listHold = value; if (!value) for (const release of core().heldLists.splice(0)) release(); return true },
     coreListHeld: () => core().heldLists.length,
+    /** Every sessions_list call of a connected target fails while `value` is a FAKE_CORE.listFail; false reads again. */
+    coreListFail({ value }) { core().listFail = value; return true },
     coreBudget({ turns }) { core().turnBudget = turns; return true },
     coreCurrentWork({ value }) { core().currentWork = value; return true },
-    /** Harness diagnostics: what the fake core holds (setups, the manager, whether its agent is live). */
-    coreDiag: () => { const s = core(); const agent = s.manager ? ctx.get('agents')?.get(s.manager) : undefined; return { manager: s.manager ?? null, setups: s.setups.map((x) => ({ pluginId: x.pluginId, fibers: x.fibers.size })), agentLive: Boolean(agent), agentId: agent?.id ?? null, api: Boolean(s.api), services: Boolean(ctx.get('fishballInstance')) } },
+    /** Holds every current-work check in flight while `value`; false lets the held ones answer. */
+    coreCurrentWorkHold({ value }) { core().currentWorkHold = value; if (!value) for (const release of core().heldChecks.splice(0)) release(); return true },
+    coreCurrentWorkHeld: () => core().heldChecks.length,
     coreNotices: ({ from = 0 } = {}) => core().notices.slice(from),
     coreNoticeCount: () => core().notices.length,
-    coreIntercepts: () => core().intercepts.map((r) => ({ pluginId: r.pluginId, types: r.types, priority: r.priority ?? 0, live: r.live })),
     coreBridgeCalls: ({ from = 0 } = {}) => core().bridgeCalls.slice(from),
     coreBridgeCount: () => core().bridgeCalls.length,
-    /** The session's system prompt sections as DSH assembles them for its agent (`[{name, text}]`). */
-    async promptSections({ sessionId }) {
-      const agent = await world.agentOf(sessionId)
-      const assembly = await ctx.get('systemPrompt').assemble({ scope: agent })
-      return assembly.sections.map((s) => ({ name: s.name, text: s.text }))
-    },
+    async promptSections({ sessionId }) { return (await ctx.get('systemPrompt').assemble({ scope: await world.agentOf(sessionId) })).sections.map((s) => ({ name: s.name, text: s.text })) },
     coreWaitingRows: ({ source }) => core().waitingProviders.get(source)?.list() ?? [],
     coreWaitingQuestions: ({ source }) => core().waitingProviders.get(source)?.questions?.list() ?? [],
-    // In the fake Core this operation stands in for admission of a free-text question reply.
+    // Stands in for core's admission of a free-text question reply.
     coreWaitingAnswer: ({ source, ...answer }) => core().waitingProviders.get(source)?.questions?.onAnswer(answer) ?? null,
-    /** Counts a waiting provider's (`kind` waiting) or page topic's (`kind` topic) onChange calls from now on. */
-    coreWatch({ kind, name }) {
+    /**
+     * Counts a waiting provider's (`kind` waiting) or page topic's (`kind` topic) onChange calls from now on; with
+     * `taskId` a topic also records that task of its frame at each call (coreWatchFrames). The board tells its listeners
+     * inside each commit, so a frame read there is exactly what that commit wrote (no later commit can interleave).
+     */
+    coreWatch({ kind, name, taskId }) {
       const s = core()
+      const entry = { count: 0, frames: [] }
+      ;(s.watches ??= new Map()).get(kind + ':' + name)?.dispose?.()
       const provider = (kind === FAKE_CORE.watch.waiting ? s.waitingProviders : s.topics).get(name)
-      const key = kind + ':' + name
-      s.watches ??= new Map()
-      s.watches.get(key)?.dispose?.()
-      const entry = { count: 0, dispose: null }
-      entry.dispose = provider?.onChange?.(() => { entry.count += 1 }) ?? null
-      s.watches.set(key, entry)
+      const record = () => entry.frames.push(JSON.parse(JSON.stringify(provider.frame(FAKE_CORE.frameUrl)?.board?.tasks?.find((t) => t.id === taskId) ?? null)))
+      entry.dispose = provider?.onChange?.(() => { entry.count += 1; if (taskId !== undefined) record() }) ?? null
+      s.watches.set(kind + ':' + name, entry)
       return typeof entry.dispose === 'function'
     },
     coreWatchCount: ({ kind, name }) => core().watches?.get(kind + ':' + name)?.count ?? 0,
-    coreTopics: () => [...core().topics.keys()],
+    coreWatchFrames: ({ kind, name }) => core().watches?.get(kind + ':' + name)?.frames ?? [],
     coreFrame: ({ topic }) => core().topics.get(topic)?.frame?.(FAKE_CORE.frameUrl) ?? null,
     /**
-     * One managed session's turn-finished (CORE InterceptedEvent): every observer sees it, then the live
-     * registration with the highest priority (earliest among equals) whose types include it and whose
-     * filter returns true gets it, else it is "delivered to Fishball". Answers the disposition.
+     * One turn-finished (CORE InterceptedEvent): as core's interception.js, each observer starts on its own macrotask
+     * (setImmediate; its failure swallowed) and the highest-priority live match (earliest among equals), else Fishball, gets
+     * the event without waiting for them. Convenience of the harness, not core's: the op settles only once the started
+     * observers have (a step judge's whole round), so a row awaiting it sees that round finished. The turn's own final
+     * message is turnFinal.message {text, truncated} (`message` overrides it, null omits it); `finalMessage` overrides the payload's (null omits it); `reason` overrides turnFinal.reason (default the
+     * outcome); `observe: false` offers it to the interceptors only (a re-offer after a restart).
      */
-    async coreTurnFinished({ target, sessionId, outcome, text, truncated = false, eventId, turnId, sequence }) {
+    async coreTurnFinished({ target, sessionId, outcome, text, truncated = false, eventId, turnId, sequence, message, finalMessage, reason, observe = true }) {
       const s = core()
       const event = {
         source: { targetId: target.targetId, endpointEpoch: target.endpointEpoch, serverName: target.name, name: target.name },
@@ -138,57 +163,45 @@ export const ops = ({ ctx, model, world }) => {
         sourceSessionId: sessionId, correlationId: null,
         payload: {
           sessionId, outcome,
-          ...(text === undefined ? {} : { finalMessage: { text, truncated } }),
+          ...optional('finalMessage', finalMessage, text === undefined ? undefined : { text, truncated }),
           ...(outcome === FAKE_CORE.outcome.stopped ? { stop: { kind: EXT.userKind, message: '' } } : {}),
           assignment: { id: FAKE_CORE.assignment, purpose: FAKE_CORE.workPurpose },
-          turnFinal: { version: 1, turnId, sequence, reason: outcome },
+          turnFinal: { version: 1, turnId, sequence, reason: reason ?? outcome, ...optional('message', message, text === undefined ? undefined : { text, truncated }) },
         },
         payloadDigest: FAKE_CORE.digest,
       }
-      for (const fn of [...s.observers]) { try { await fn(event) } catch { /* an observer's failure is its own */ } }
-      const candidates = s.intercepts.filter((r) => { if (!r.live || !r.types.includes(event.type)) return false; try { return r.filter ? r.filter(event) === true : true } catch { return false } })
-      candidates.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0) || a.order - b.order)
-      const winner = candidates[0]
-      if (!winner) { s.dispatched.push({ eventId, to: FAKE_CORE.fishball }); return { to: FAKE_CORE.fishball } }
-      let accepted = false
-      const ctl = { accept: async () => { accepted = true; return true }, commit: async (send) => send(), release: async () => false }
-      try { await winner.handler(event, ctl) } catch (error) { s.dispatched.push({ eventId, to: FAKE_CORE.fishball, error: String(error?.message) }); return { to: FAKE_CORE.fishball, threw: true } }
-      s.dispatched.push({ eventId, to: winner.pluginId, accepted })
-      return { to: winner.pluginId, accepted }
+      const observed = (observe ? [...s.observers] : []).map((fn) => new Promise((resolve) => setImmediate(() => {
+        if (!s.observers.has(fn)) return resolve()
+        Promise.resolve().then(() => fn(event)).catch(() => { /* an observer's failure is its own */ }).then(resolve)
+      })))
+      const offered = await offer(s, event)
+      await Promise.all(observed)
+      return offered
     },
-
-    // ---- the scripted updater
-    updaterAnswers({ answers }) { model.updater.answers.push(...answers); return true },
-    updaterCalls: ({ from = 0 } = {}) => model.updater.calls.slice(from),
-    updaterCallCount: () => model.updater.calls.length,
-    /** Requests kept in flight by a `hold` answer, and their release (all of them). */
-    updaterHeld: () => model.updater.releases.length,
-    updaterRelease() { for (const release of model.updater.releases.splice(0)) release(); return true },
-    /** Drops answers a previous case left unused, so no case answers with another's script. */
-    updaterReset() { model.updater.answers.length = 0; return true },
-
+    // ---- the scripted judge
+    judgeAnswers({ answers }) { model.judge.answers.push(...answers); return true },
+    judgeCalls: ({ from = 0 } = {}) => model.judge.calls.slice(from),
+    judgeCallCount: () => model.judge.calls.length,
+    judgeHeld: () => model.judge.releases.length,
+    /** Lets the held requests answer: the first `count` (oldest first), else all. */
+    judgeRelease({ count } = {}) { for (const release of model.judge.releases.splice(0, count ?? model.judge.releases.length)) release(); return true },
+    judgeReset() { model.judge.answers.length = 0; return true },
     // ---- tools in an agent's own scope
     async tool({ sessionId, name, args }) {
       const agent = await world.agentOf(sessionId)
       const definition = ctx.tools.get(name, agent)
       if (!definition) return { missing: true }
       const callId = EXT.callPrefix + ++callSeq
-      try {
-        return { value: await definition.execute(args, { callId, rootCallId: callId, name, arguments: args, agent, signal: new AbortController().signal }) }
-      } catch (error) { return { threw: world.errorInfo(error) } }
+      try { return { value: await definition.execute(args, { callId, rootCallId: callId, name, arguments: args, agent, signal: new AbortController().signal }) } } catch (error) { return { threw: world.errorInfo(error) } }
     },
-    /** NTW: a tool's description as registered in the agent's scope (null when not visible). */
     async toolDescription({ sessionId, name }) { const d = ctx.tools.get(name, await world.agentOf(sessionId)); return d ? String(d.description ?? '') : null },
     async visibleTools({ sessionId, names }) { const agent = await world.agentOf(sessionId); return Object.fromEntries(names.map((n) => [n, ctx.tools.get(n, agent) !== undefined])) },
-
     // ---- the manager session
-    async humanFollowup({ sessionId, text }) { (await world.agentOf(sessionId)).followup(human(text)); return true },
     async status({ sessionId }) { const a = await world.agentOf(sessionId); return { status: a.status, turn: a.inbox.nextTurn.length, step: a.inbox.nextStep.length } },
     /** The session's stored turn ends: the reason's kind and, for a nested reason (aborted), its own kind (`cause`). */
     async turnEnds({ sessionId }) { return (await world.logEvents(sessionId)).filter((e) => e.type === EXT.turnEnd).map((e) => ({ seq: e.seq, kind: e.data.reason?.kind ?? null, cause: e.data.reason?.reason?.kind ?? null })) },
     async userTexts({ sessionId }) { return (await world.logEvents(sessionId)).filter((e) => e.type === EXT.userMessage).map((e) => ({ kind: e.data.source?.kind ?? null, text: textOf(e.data.content) })) },
-    modelId: () => FAKE,
-    /** The board row's storage files as DSH's JSON storage units (<home>/storages/<domain>.json), raw text or null. */
+    /** The board's DSH JSON storage unit (<home>/storages/<domain>.json), raw text or null. */
     storageUnit: ({ domain }) => { const file = path.join(world.home, STORAGE.dir, domain + STORAGE.ext); return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null },
   }
 }

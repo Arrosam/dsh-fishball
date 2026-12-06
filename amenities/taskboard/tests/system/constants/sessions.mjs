@@ -4,15 +4,13 @@
  */
 /** C §2; WAIT (2026-11-30): 'waiting' (pendingInteraction true), never running at the same time. */
 export const SESSION_STATE = Object.freeze({ running: 'running', waiting: 'waiting', idle: 'idle', unknown: 'unknown' })
-/** C §2 Binding.endReason, Task.blockedReason. */
-export const END_REASON = Object.freeze({ detached: 'detached', released: 'released' })
 /**
  * WAIT: the user's decisions of 2026-11-30 (relayed by the lead, W1–W9): the refusal while a session
  * waits, the board view's wake states, and the activity line of a status change ('<from> → <to>').
  */
 export const WAITING = Object.freeze({
   code: 'SESSIONS_WAITING_FOR_OWNER',
-  wakeState: 'waiting-for-owner', expiredState: 'expired',
+  wakeState: 'waiting-for-owner',
   transition: (from, to) => from + ' → ' + to,
 })
 /** RUN: the summary's field names (K1 sessions_list, the connector's runningSubagents). */

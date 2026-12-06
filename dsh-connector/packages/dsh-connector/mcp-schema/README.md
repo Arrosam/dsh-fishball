@@ -120,7 +120,11 @@ A fully paired MCP caller can set one sidebar quick access URL for its own princ
 input is `{url: string | null}` (absolute HTTP(S) without URL userinfo, or null to clear); the
 success is `{ok: true}`. Invalid URLs do not change the offer. Offers are in memory and invisible
 while the principal is offline, disabled, or unpaired. The browser opens the offer in an isolated
-frame only when the DSH owner selects it. Do not include secrets in advertised URLs.
+frame only when the DSH owner selects it. The current hosted entry's offer (the first entry in
+settings order made by `dshConnectorTokens.createHosted`, enabled, paired and not marked for
+succession) is instead the address this DSH's Fishball sidebar entry frames as a trusted page, on
+every page name (docs/design/single-sidebar-url): the owner's Override URL first, then this URL,
+then the local default. Such a URL may carry the owner's own sign-in token; it is never logged.
 
 ### `pair` and `set_name` (R-ID-03/04, R-NAME-02/06)
 

@@ -1,7 +1,6 @@
 // Installation and tool exposure: the manifest and the rows the package's patch inserts, the entry's
 // binding to a compatible fishballInstance, the one consultant_ask tool and its prompt section on the
-// manager Agent, the advisor preset that hides every tool, and the browser rows (both Configure keys,
-// one Settings editor).
+// manager Agent and the advisor preset that hides every tool. The browser card is card-placement.test.mjs.
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -9,7 +8,6 @@ import { describe, test } from 'node:test'
 import { optionalDshUrl } from 'fishball-test-helpers/sdk-location'
 import './support/sdk.mjs'
 import { SECTION_ORDER, fakeAgentCtx, fakeExec, fakeLogger } from './support/fakes.mjs'
-import { clientModule } from './support/settings-page.mjs'
 
 const entry = await import('../index.js')
 const { mountTools } = await import('../src/host.js')
@@ -27,7 +25,6 @@ const ORDER = 4200
 const RETIRED_INJECTS = Object.freeze(['storage', 'storageDomain', 'connection'])
 const ANSWER = Object.freeze({ ok: true, advice: 'Prefer plan B.' })
 const QUESTION = 'Which migration is easier to roll back?'
-const CLIENT = Object.freeze({ row: 'plugins.row.config', editor: 'fishball.settings.editor', rowKeys: ['fishball-consultant#fishball-consultant', 'fishball-core#fishball-consultant'] })
 
 describe('package', () => {
   test('EP: exports include ./advisor, ., ./client and ./package.json; the only peer is schemastery', () => {
@@ -133,31 +130,12 @@ describe('manager tool', () => {
   })
 })
 
-describe('advisor and browser rows', () => {
+describe('advisor', () => {
   test('ST: the published advisor hides all inherited tools, exactly once', async () => {
     const advisor = await import('fishball-consultant/advisor')
     const restrictions = []
     assert.deepEqual([advisor.name, advisor.inject], [ADVISOR_ROW.id, ['tools']])
     await advisor.apply({ tools: { restrict(rule) { restrictions.push(rule); return () => {} } } })
     assert.deepEqual(restrictions, [{ allow: [] }])
-  })
-
-  test('ST: while the row is served the client registers both Configure keys and one Settings editor', () => {
-    const plugin = clientModule().factory(() => ({ createElement: () => null })).default
-    const served = []
-    const registered = []
-    const ctx = {
-      effect: (fn) => fn(),
-      locale: { register: () => () => {}, bind: () => () => '' },
-      configForms: { whileServed: (namespaces, register) => { served.push([...namespaces]); return register(new Set(namespaces)) } },
-      slots: { inject: (name, fn) => fn(), register: (spec) => { registered.push(spec); return () => {} } },
-    }
-    // Spread: arrays built inside the vm page have that realm's prototype.
-    assert.deepEqual([plugin.name, [...plugin.inject]], [NAME, ['slots', 'locale', 'configForms']])
-    plugin.apply(ctx)
-    assert.deepEqual(served, [[NAME]])
-    // One key per installation mode: the package alone, or through fishball-core (order not required).
-    assert.deepEqual(registered.filter((s) => s.name === CLIENT.row).map((s) => s.key).sort(), [...CLIENT.rowKeys].sort())
-    assert.deepEqual(registered.filter((s) => s.name === CLIENT.editor).map((s) => s.id), [NAME])
   })
 })

@@ -8,6 +8,7 @@ Shared by every entry file of [../](<../README.md>); no entry imports another.
 | [world.mjs](<world.mjs>) | `SessionLog` (host-shaped records in a real Session), `openLog` (one over a bare SessionStore, for the fold), `labFor` (fake clock, one home) and the row's world |
 | [scenario.mjs](<scenario.mjs>) | `HeartbeatScenarioHelper` (open, restart, expectFire, expectSilent, expectEnabled, expectInert); `CoolingScenarioHelper` adds the compaction seam and its observations; `QuietScenarioHelper`/`IncidentScenarioHelper` watch silence in late-tolerance steps (the latter adds fishball-taskboard's reaction to every compaction) |
 | [live-row.mjs](<live-row.mjs>) | the fixture row whose apply returns `runWithSettings`, on a real Loader |
+| [card.mjs](<card.mjs>) | the settings card's vocabulary (row, order, Configure keys, copy, fields, max timer, compact default) and `openCard` over fishball-test-helpers/addon-card |
 
 ## How it is observed
 

@@ -1,8 +1,4 @@
-/**
- * Procedures as Fishball's tools and the owner's route change them (docs/design/taskboard-procedure):
- * the library (taskboard_procedure, the owner's library writes) and a task's steps (taskboard_step),
- * whose ending steps stop, detach and release their sessions through the one close queue.
- */
+/** The procedure library (taskboard_procedure, the owner's route) and a task's steps (taskboard_step, through the one close). */
 import { END_REASON } from './constants/closes.js'
 import { ACTIVITY } from './constants/presentation.js'
 import { PROCEDURE } from './constants/procedures.js'
@@ -10,91 +6,74 @@ import { SCHEDULE } from './constants/scheduling.js'
 import { STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { invalid, isRecord, refusal, transitionError } from './input.js'
-import { revisedTask } from './revision.js'
-import { activeBindings } from './bindings.js'
-import { newId, openTaskIn, sessionsOut, taskIn } from './board-context.js'
-import { settleProcedure, withActivity, withTasks } from './tasks.js'
+import { newId, openTaskIn, sessionsOut } from './board-context.js'
+import { settleProcedure, unitSessions, withActivity, withChange } from './tasks.js'
 import { stepCloseNotice } from './close.js'
-import { normalizeReview, workersRefusal } from './reviews.js'
+import { normalizeBlock } from './blocks.js'
+import { REVIEW, normalizeReview, reviewOf, workersRefusal } from './reviews.js'
 import { projection, resolveProject } from './projects.js'
-import { availableTo, createProcedure, deleteProcedure, libraryEntry, procedureArgs, updateProcedure } from './procedure-library.js'
-import { isComplete, unstaffed } from './procedure-snapshot.js'
-import { stepArgs, stepped } from './procedure-transitions.js'
+import { advanced, availableTo, createProcedure, deleteProcedure, isComplete, libraryEntry, procedureArgs, stepArgs, stepped, updateProcedure } from './procedures.js'
 import { transitionRefusal } from './rules.js'
 
-/**
- * @param deps.board - the Store; deps.closes - the close service; deps.sessionsFor(doc)(taskId);
- *   deps.taskOut(taskId) - the task as the answers show it.
- */
 export function createProcedureService({ board, closes, sessionsFor, taskOut }) {
-  /**
-   * One step change on the task's copy (docs/design/taskboard-procedure §2.2–§2.4) as the writer
-   * applies it: the procedure, its activity line, a filed step or task review, and the procedure's
-   * hold (rule 0b) in the same commit. `closing`: the steps whose sessions the close ends.
-   */
+  /** One step change with its activity line, filed review and the procedure's hold in one commit; `closing`: the steps whose sessions end. */
   function stepCommit(doc, args, at) {
     const task = openTaskIn(doc, args.taskId, args.expectedVersion)
     // A task awaiting its final review has a complete procedure: the owner decides it first.
-    if (task.status === STATUS.awaitingReview) throw refusal(CODE.procedureComplete, 'taskId')
+    if (reviewOf(task)) throw refusal(CODE.procedureComplete, 'taskId')
     const sessions = sessionsFor(doc)(task.id)
     // A review step's done files its review once that step's own workers are verified idle.
     const stepReview = () => {
       if (args.review === undefined) throw refusal(CODE.reviewRequired, 'review')
       const busy = workersRefusal(sessions.filter((session) => session.stepId === args.stepId))
       if (busy) throw busy
-      return normalizeReview(args.review, at, newId)
+      return normalizeReview(args.review, at, newId, REVIEW.kind.step)
     }
-    const { procedure, closing, step } = stepped(task.procedure, { ...args, review: stepReview }, { at, newId })
-    const finishing = isComplete(procedure) && !isComplete(task.procedure)
+    // A step is blocked by the task's own rule for → blocked: its table, its session locks and its hooks.
+    const stepBlock = (unit) => {
+      const refused = transitionRefusal({ task: unit, to: STATUS.blocked, sessions: unitSessions(task, unit, sessions) })
+      if (refused) throw transitionError(refused)
+      return { status: STATUS.blocked, block: normalizeBlock(doc, task, args.block, at, newId) }
+    }
+    const { procedure, closing, step } = stepped(task.procedure, { ...args, review: stepReview, block: stepBlock }, { at, newId })
+    const finishing = isComplete(advanced(procedure)) && !isComplete(task.procedure)
     const taskReview = args.review !== undefined && !step?.review
     if (taskReview && !finishing) invalid('review')
     const index = doc.tasks.indexOf(task)
-    let next = withTasks(doc, doc.tasks.with(index, revisedTask(task, { procedure }, at)), { at })
+    let next = withChange(doc, task, { procedure }, at)
     next = settleProcedure(withActivity(next, task.id, ACTIVITY.step, PROCEDURE.activity(args.action, step), at), task.id, at)
     if (taskReview) {
       // The last stage done with the task's review in the same call: awaiting_review, under the status rules.
       const reviewed = next.tasks[index]
       const refused = transitionRefusal({ task: reviewed, to: STATUS.awaitingReview, sessions: sessionsFor(next)(task.id).filter((session) => !closing.includes(session.stepId)) })
       if (refused) throw transitionError(refused)
-      next = withTasks(next, next.tasks.with(index, revisedTask(reviewed, { status: STATUS.awaitingReview, review: normalizeReview(args.review, at, newId) }, at)), { at })
+      next = withChange(next, reviewed, { status: STATUS.awaitingReview, review: normalizeReview(args.review, at, newId) }, at)
     }
     return { doc: next, closing }
   }
 
-  /**
-   * Fishball's taskboard_step. Ending steps (done, skip, redo) stop, detach and release only their
-   * sessions through the one close sequence (a step selector); a review step's done keeps its
-   * session; revise ends none. Checked before any stop and applied again in the commit.
-   */
-  async function step(args) {
+  /** Fishball's taskboard_step (and the step judge's, with `ready` and its activity `line` in the step's commit): ending steps' sessions only go through the close; a review step's done keeps its session. */
+  async function step(args, ready, line = (doc) => doc) {
     stepArgs(args)
     let closing = []
     const done = await closes.closeApplying({
-      taskId: args.taskId, reason: PROCEDURE.reason, endReason: END_REASON.closed, noticePrefix: SCHEDULE.notice.close,
-      // The check's plan picks what is stopped (closePlan runs before the commit's own apply); the commit
-      // plans again on the same writer-ordered close queue, so both see the same steps unless another
-      // write moved the task (then it is overtaken).
+      taskId: args.taskId, reason: PROCEDURE.reason, endReason: END_REASON.closed, noticePrefix: SCHEDULE.notice.close, ready,
+      // The check's apply picks what is stopped; the commit plans again on the same queue (another write: overtaken).
       apply: (doc, at) => {
         const committed = stepCommit(doc, args, at)
         closing = committed.closing
-        return committed
+        return { ...committed, doc: line(committed.doc, at) }
       },
       select: (binding) => closing.includes(binding.stepId),
       notice: stepCloseNotice,
     })
-    const doc = board.read()
-    const task = taskIn(doc, args.taskId)
-    return {
-      ok: true, revision: done.revision, task: taskOut(task.id), sessions: sessionsOut(done.results),
-      unstaffed: task.procedure ? unstaffed(task.procedure, activeBindings(doc, task.id)) : [],
-    }
+    return { ok: true, revision: done.revision, task: taskOut(args.taskId), sessions: sessionsOut(done.results) }
   }
 
   const libraryWrite = (change) => board.writeEntry(change, (doc, id) => ({
     procedure: libraryEntry(doc, projection(doc), doc.procedures.find((item) => item.id === id)),
   }))
 
-  /** taskboard_procedure: list (a Project's available ones, or all), create, update, delete. */
   function procedure(args) {
     procedureArgs(args)
     switch (args.action) {
@@ -110,9 +89,15 @@ export function createProcedureService({ board, closes, sessionsFor, taskOut }) 
     }
   }
 
+  /** The step judge's verdict (updater.js) on the close queue, serialized with every close and owner action: a step change after `ready()` with its `line`, or a handoff `handoff(doc)` (none: stale). */
+  function judged({ ready, change, handoff, line }) {
+    if (change) return step(change, ready, line)
+    const stale = () => { throw refusal(CODE.stale) }
+    return closes.enqueue(() => board.change((doc) => ({ doc: handoff(doc) || stale() })))
+  }
+
   return Object.freeze({
-    step, procedure,
-    /** The owner's library writes: the tool's create, update and delete (the board already lists them). */
+    step: (args) => step(args), procedure, judged,
     ownerProcedure: (body) => (isRecord(body) && body.action === PROCEDURE.action.list ? invalid('action') : procedure(body)),
   })
 }

@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
-import { readdir, readFile } from 'node:fs/promises'
+import { readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { TempDirsHelper } from 'fishball-test-helpers/temp-dirs'
 import { normalizeConfig } from '../src/config-values.js'
 import { createShadow } from '../src/shadow.js'
-import { openShadowStore } from '../src/store.js'
+import { openShadowStore, stateFilename } from '../src/store.js'
 
 export const INSTANT = Object.freeze({ start: '2026-02-10T12:00:00.000Z' })
 export const ZONE = Object.freeze({ utc: 'Etc/UTC', newYork: 'America/New_York' })
+/** Time steps of the scripted clock (there is no polling interval: mail is read as it arrives). */
 export const INTERVAL = Object.freeze({ standard: 30_000, custom: 65_000 })
 export const SECOND_MS = 1_000
 export const MAIL = Object.freeze({
@@ -16,24 +17,26 @@ export const MAIL = Object.freeze({
   epoch: 101, replacementEpoch: 202,
   sender: 'fixture@example.test', body: 'SYNTHETIC_BODY_MUST_NOT_BE_RETAINED_2417',
 })
-export const VERDICT = Object.freeze({
-  routine: '{"verdict":"ignore","reason":"routine"}',
-  important: '{"verdict":"wake","reason":"important"}',
-  match: '{"verdict":"wake","reason":"rule_match"}',
-  both: '{"verdict":"wake","reason":"both"}',
-  ambiguous: '{"verdict":"uncertain","reason":"ambiguous"}',
-})
+export const VERDICT = Object.freeze({ routine: '{"verdict":"ignore","reason":"routine"}', important: '{"verdict":"wake","reason":"important"}',
+  match: '{"verdict":"wake","reason":"rule_match"}', both: '{"verdict":"wake","reason":"both"}', ambiguous: '{"verdict":"uncertain","reason":"ambiguous"}' })
 export const PRIMARY = Object.freeze({ provider: 'fixture-custom', model: 'shared-name' })
 export const OTHER_PROVIDER = Object.freeze({ ...PRIMARY, provider: 'fixture-stock' })
 export const OTHER_MODEL = Object.freeze({ ...PRIMARY, model: 'custom-second' })
-export const OWNER_DEFAULTS = Object.freeze({ digestTime: '09:00', quietHours: Object.freeze({ enabled: false, from: '22:00', to: '07:00' }) })
+export const OWNER_DEFAULTS = Object.freeze({ digestTime: '09:00' })
+/** modelTimeoutSeconds: whole seconds, default 120, allowed 5–25535 (the owner's override of the design's 600). */
+export const TIMEOUT = Object.freeze({ defaultSeconds: 120, minSeconds: 5, maxSeconds: 25_535 })
+/** The settings keys, exactly, of GET and POST (store v2). */
+export const SETTINGS_KEYS = Object.freeze(['revision', 'enabled', 'route', 'modelTimeoutSeconds', 'digestTime', 'timeZone', 'digestEnabled'])
 
-/** A schema-complete saved owner-settings record (what a successful owner Save persists). */
-export const ownerSettings = (changes) => ({ revision: 1, mode: 'shadow', route: null, excerptConsent: false, wakeConsent: false,
-  pollIntervalSeconds: INTERVAL.standard / SECOND_MS, digestTime: OWNER_DEFAULTS.digestTime, timeZone: ZONE.utc,
-  digestEnabled: true, quietHours: OWNER_DEFAULTS.quietHours, alwaysWakeSenders: [], ...changes })
+/** A saved v2 owner record, ON with the primary model, no modelTimeoutSeconds unless given; it still carries the retired
+ *  pollIntervalSeconds, as records saved before push do (such a record must not be refused). */
+export const ownerSettings = (changes) => ({ revision: 1, enabled: true, route: PRIMARY, pollIntervalSeconds: INTERVAL.standard / SECOND_MS,
+  digestTime: OWNER_DEFAULTS.digestTime, timeZone: ZONE.utc,
+  digestEnabled: true, ...changes })
 
 export const temps = new TempDirsHelper()
+/** The account store file of MAIL.binding in a state directory. */
+export const storeFile = (directory) => join(directory, stateFilename(MAIL.binding))
 
 export function gate() {
   const { promise: entered, resolve: enter } = Promise.withResolvers()
@@ -45,23 +48,38 @@ export function codedError(code, fields = {}) {
   return Object.assign(new Error('PRIVATE_SYNTHETIC_PROVIDER_DIAGNOSTIC'), { code, ...fields })
 }
 
-export async function world(t, { start = INSTANT.start, config: overrides, oldUids = [], wake } = {}) {
+export const HANDOFF = Object.freeze({ sendGapMs: 60_000, maxBytes: 8_192, keyPrefix: 'fishball-mail-triage:' })
+export const WAKE_REPLY = Object.freeze({ admitted: { status: 'queued', delivery: 'admitted' }, pending: { status: 'queued', delivery: 'pending' },
+  duplicateAdmitted: { status: 'duplicate', delivery: 'admitted' } })
+
+/**
+ * A mailbox watcher on a disk-backed store with scripted mailbox and model ports and a recording hand-off (`sent`, answered with
+ * `sink.reply`). `owner`: changes to the ON settings saved first (null: none, OFF); `stored`: a record written before opening.
+ * Push, as the transport delivers it: `add()` announces new mail (EXISTS → mailChanged()) unless the connection is down; `drop()`
+ * cuts it (mailChanged(), then every snapshot fails until `mailbox.down` is cleared); `mailbox.push` false is a server without IDLE.
+ */
+export async function world(t, { start = INSTANT.start, config: overrides, oldUids = [], owner = {}, stored } = {}) {
   const directory = temps.make('mail-triage-state-')
   let current
-  let config = { mode: 'shadow', timeZone: ZONE.utc, route: { provider: 'fake', model: 'fake' }, ...overrides }
+  let config = { ...overrides }
   let clock = Date.parse(start)
   const now = () => clock
   const calls = { snapshot: [], headers: [], body: [], available: [], classify: [] }
-  const mailbox = { uidValidity: MAIL.epoch, uidNext: 1, entries: new Map(), onSnapshot: null, onHeaders: null }
+  const mailbox = { uidValidity: MAIL.epoch, uidNext: 1, entries: new Map(), onSnapshot: null, onHeaders: null, push: true, down: false, disconnects: 0 }
   const classifier = { available: true, defaultReply: VERDICT.routine, answers: new Map(), onClassify: null }
+  const sent = []
+  const sink = { reply: WAKE_REPLY.admitted }
+  const wake = { async submit({ dedupeKey, text }) { sent.push({ at: now(), dedupeKey, text }); return sink.reply } }
   // Like IMAP UIDPLUS, a request for any epoch but the mailbox's current one is refused, never answered.
   const sameEpoch = (uidValidity) => { if (uidValidity !== mailbox.uidValidity) throw codedError('epoch-changed') }
   const mail = {
     async snapshot(signal) {
       calls.snapshot.push({ at: now(), signal })
       await mailbox.onSnapshot?.()
-      return { uidValidity: mailbox.uidValidity, uidNext: mailbox.uidNext }
+      if (mailbox.down) throw codedError('transient')
+      return { uidValidity: mailbox.uidValidity, uidNext: mailbox.uidNext, push: mailbox.push }
     },
+    disconnect() { mailbox.disconnects++ },
     async headers({ from, to, uidValidity, signal }) {
       calls.headers.push({ from, to, signal, epoch: uidValidity })
       sameEpoch(uidValidity)
@@ -76,10 +94,7 @@ export async function world(t, { start = INSTANT.start, config: overrides, oldUi
     },
   }
   const model = {
-    async available(signal) {
-      calls.available.push({ at: now(), signal })
-      return classifier.available
-    },
+    async available(signal) { calls.available.push({ at: now(), signal }); return classifier.available },
     async classify({ mail, rules, signal }) {
       calls.classify.push({ at: now(), mail: structuredClone(mail), rules: structuredClone(rules), signal })
       await classifier.onClassify?.({ mail, rules, signal })
@@ -92,6 +107,7 @@ export async function world(t, { start = INSTANT.start, config: overrides, oldUi
     mailbox.uidNext = Math.max(mailbox.uidNext, uid + 1)
     mailbox.entries.set(uid, { header: { uid, sender, subject, receivedAt }, body })
     if (answer !== undefined) classifier.answers.set(subject, answer)
+    if (!mailbox.down) current?.shadow.mailChanged?.()
     return subject
   }
   function replaceEpoch(uidValidity = MAIL.replacementEpoch) {
@@ -102,9 +118,7 @@ export async function world(t, { start = INSTANT.start, config: overrides, oldUi
   async function close() {
     const instance = current
     current = undefined
-    if (instance) {
-      try { await instance.shadow.close() } finally { await instance.store.close() }
-    }
+    if (instance) try { await instance.shadow.close() } finally { await instance.store.close() }
   }
   async function open(changes) {
     assert.equal(current, undefined, 'close before reopening')
@@ -114,28 +128,35 @@ export async function world(t, { start = INSTANT.start, config: overrides, oldUi
     try { current = { store, shadow: createShadow({ config: normalized, store, mail, model, now, wake }) } }
     catch (error) { await store.close(); throw error }
   }
-  t.after(async () => {
-    try { await close() } finally { temps.remove(directory) }
-  })
+  /** An owner Save as the runtime delivers it: the commit, then the watcher's settings notification. */
+  async function save(settings) {
+    await current.store.change((draft) => { draft.ownerSettings = settings })
+    await current.shadow.settingsChanged()
+  }
+  t.after(async () => { try { await close() } finally { temps.remove(directory) } })
+  if (stored !== undefined) await writeFile(storeFile(directory), JSON.stringify(stored))
   for (const uid of oldUids) add(uid)
   await open()
+  if (owner !== null) await save(ownerSettings(owner))
   return {
-    add, calls, classifier, mailbox, now, directory, close, replaceEpoch,
+    add, calls, classifier, mailbox, now, directory, close, replaceEpoch, save, sent, sink,
     get shadow() { return current.shadow },
     get store() { return current.store },
     rows: () => current.store.read((state) => state.rows),
     tick: () => current.shadow.tick(),
+    drop() { mailbox.down = true; current.shadow.mailChanged?.() },
+    /** Moves the clock without a tick (time spent inside a port call). */
+    elapse(ms) { clock += ms },
     async after(ms = INTERVAL.standard) { clock += ms; return current.shadow.tick() },
     async at(iso) {
-      const next = Date.parse(iso)
-      assert.ok(next >= clock, 'fixture clock only moves forward')
-      clock = next
+      assert.ok(Date.parse(iso) >= clock, 'fixture clock only moves forward')
+      clock = Date.parse(iso)
       return current.shadow.tick()
     },
-    /** An owner Save as the runtime delivers it: the commit, then the watcher's settings notification. */
-    async save(settings) {
-      await current.store.change((draft) => { draft.ownerSettings = settings })
-      await current.shadow.settingsChanged()
+    /** The owner saves `changes` over the saved settings (or the ON defaults) at the next revision. */
+    async set(changes) {
+      const saved = current.store.read((state) => state.ownerSettings)
+      await save({ ...(saved ?? ownerSettings()), ...changes, revision: (saved?.revision ?? 0) + 1 })
     },
     async reopen(changes) { await close(); await open(changes) },
     async storedFiles() {
@@ -145,38 +166,16 @@ export async function world(t, { start = INSTANT.start, config: overrides, oldUi
   }
 }
 
-export const LIVE = Object.freeze({ pollSeconds: 15, sendGapMs: 60_000, maxBytes: 8_192 })
-export const WAKE_REPLY = Object.freeze({
-  admitted: { status: 'queued', delivery: 'admitted' },
-  pending: { status: 'queued', delivery: 'pending' },
-  duplicateAdmitted: { status: 'duplicate', delivery: 'admitted' },
-})
-
-/** A world whose watcher hands wakes to a recording manager sink; `select` is an owner Save of route consent. */
-export async function liveWorld(t, { start, timeZone = ZONE.utc, digestTime, initialMode } = {}) {
-  let revision = 0
-  const sent = []
-  const sink = { reply: WAKE_REPLY.admitted }
-  const w = await world(t, {
-    start,
-    config: { timeZone, pollIntervalSeconds: LIVE.pollSeconds },
-    wake: { async submit({ dedupeKey, text }) {
-      sent.push({ at: w.now(), dedupeKey, text })
-      return sink.reply
-    } },
-  })
-  async function select(mode, wakeConsent, changes) {
-    await w.save(ownerSettings({ revision: ++revision, mode, route: PRIMARY, excerptConsent: true, wakeConsent,
-      pollIntervalSeconds: LIVE.pollSeconds, timeZone, ...(digestTime && { digestTime }), ...changes }))
-  }
-  if (initialMode) await select(initialMode, true)
+/** A world already attached to its mailbox: the first tick recorded the UID frontier. */
+export async function attachedWorld(t, options) {
+  const w = await world(t, options)
   await w.tick()
-  return { w, sent, sink, select }
+  return w
 }
 
-/** A wake carries these headers, never the body or the excluded ones, within the manager's byte cap. */
+/** A hand-off carries these headers, never the body or the excluded ones, within the manager's byte cap. */
 export function includesMail({ text }, yes, no = []) {
-  for (const subject of yes) assert.ok(text.includes(subject), 'expected wake header: ' + subject)
+  for (const subject of yes) assert.ok(text.includes(subject), 'expected hand-off header: ' + subject)
   for (const value of [MAIL.body, ...no]) assert.ok(!text.includes(value), 'must not send: ' + value)
-  assert.ok(Buffer.byteLength(text, 'utf8') <= LIVE.maxBytes)
+  assert.ok(Buffer.byteLength(text, 'utf8') <= HANDOFF.maxBytes)
 }

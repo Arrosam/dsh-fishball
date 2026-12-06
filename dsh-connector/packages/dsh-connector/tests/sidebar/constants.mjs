@@ -1,0 +1,51 @@
+/**
+ * The connector's sidebar requirements (settings redesign, IMPLEMENTATION.md "Connector"; single sidebar URL,
+ * PLAN.md / ARCHITECTURE.md §2 "Connector", approved 2026-12-07), not inferred from the implementation:
+ * - set_access_url({url: string|null}) is the one offer: any http(s) URL without user or password, query kept
+ *   unchanged, null withdraws; anything else is invalid-arguments. It is a volatile offer per pairing; a
+ *   revocation clears it. set_page_url and the Exposed URL are gone.
+ * - GET settings/state per entry: hosted, sidebar {show, url, source}, agentUrl (no exposedUrl);
+ *   quickAccessPublishedUrl equals agentUrl. Hosted: Override URL ▸ its offer, only while it is the current hosted
+ *   entry (eligible: made by createHosted, enabled, paired, not succeeded; the connected one, else the first in
+ *   settings order) ▸ local (url null); other agents: Override URL ▸ its offer ▸ none; show = sidebar !== false;
+ * - the token item's optional sidebar (absent = shown) is accepted and kept; changing it never revokes;
+ * - the UI snapshot: quickAccess rows exclude the hosted entry and entries saved with sidebar false; hosted
+ *   {show, url} of the current hosted entry, or null without one.
+ * Values below are fixture data (example / invalid hosts, PLAN.md C9's boundary values) or the requirement's words.
+ */
+import { K1, SURFACE } from 'dsh-connector-test-helpers/connector-world/constants'
+
+export { K1, SURFACE }
+
+export const SIDEBAR = Object.freeze({
+  scenario: 'sidebar',
+  instance: 'fbtest-sidebar-instance',
+  label: Object.freeze({ hosted: 'Fishball (hosted)', agent: 'Sidebar agent', other: 'Other agent' }),
+  /** The state route's entry fields the settings redesign adds, and the one single sidebar URL removed. */
+  stateFields: Object.freeze(['agentUrl', 'hosted', 'sidebar']),
+  removedFields: Object.freeze(['exposedUrl']),
+  sidebarFields: Object.freeze(['show', 'source', 'url']),
+  source: Object.freeze({ override: 'override', agent: 'agent', local: 'local', none: 'none' }),
+  quickAccessRoute: '/api/dsh-connector/settings/quick-access',
+  refusal: Object.freeze({ invalid: 'invalid-arguments' }),
+})
+
+/** Fixture URLs, already in their normalised (href) form so an echo compares exactly. */
+export const URLS = Object.freeze({
+  offer: 'https://fishball.example/?token=fbtest-token',
+  offerNewer: 'https://fishball-newer.example/board/',
+  override: 'https://override.example/fishball/',
+  agent: 'https://agent.example/task-board',
+})
+
+/** set_access_url's URL partitions for a hosted entry (PLAN.md C9: query kept, credentials refused). */
+export const ACCESS_URL = Object.freeze({
+  accepted: Object.freeze([
+    ['http with a port, a path and a query', 'http://lan:8080/x?y'],
+    ['https with a token query', 'https://h/?token=abc'],
+  ]),
+  refused: Object.freeze([
+    ['a user and a password', 'https://user:pw@h/'],
+    ['a user', 'https://user@h/'],
+  ]),
+})

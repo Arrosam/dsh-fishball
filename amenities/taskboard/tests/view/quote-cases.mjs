@@ -1,68 +1,148 @@
 /**
- * Quoting a card into the composer (TBQ-ST-02, ST-03, EP-09; tests/USE-CASES.md "View"; TIP): insertQuote's text and
- * summary, keyboard activation of the native quote button, the refusals' line and no tip. The tip itself is
- * quote-tip-cases.mjs; the cards are card-cases.mjs.
+ * Quoting a task (TBQ-ST-02, ST-03, TBQT-*; the lead, 2026-11-30 D; TIP, the owner, 2026-12-05): insertQuote's JSON
+ * {id, title} and Task summary; a success's "Quoted" tip above the pointer, or above the control's centre for a keyboard
+ * activation (detail 0), anchored in the board root's content coordinates (the point minus the root's origin plus its
+ * scroll offset), entering and leaving with the shared motion (MOTION) and gone after ~1.5 s; a refusal's line and no tip.
  */
 import assert from 'node:assert/strict'
+import { sleep } from 'fishball-test-helpers/wait'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { textOf } from 'fishball-test-helpers/react-shim'
-import { FIXTURE, Q, TIP } from './constants.mjs'
-import { board, quoteSpy, task } from './page.mjs'
-import { H, P, id, norm, onBoard, openCompleted, own, quoteOf, show, summary } from './board-readers.mjs'
+import { findAll } from 'fishball-test-helpers/react-shim'
+import { BOUND, FIXTURE, HOME, MOTION, Q, THEME, TIP } from './constants.mjs'
+import { inChromium, layoutRoot, quoteSpy, task, throwingQuoteSpy } from './page.mjs'
+import { P, POINTER, assertTip, assertTipLifetime, classOn, clickBubbling, composerQuote, id, norm, onBoard, openCompleted, parentsOf, quoteOf, reducedMotion, rowOf, show, soon, tipTexts, tips, tr } from './board-readers.mjs'
+
+/** Test data: a keyboard-activated control's box, the board root's origin and scroll offset. */
+const CONTROL = Object.freeze({ left: 60, top: 300, width: 100, height: 24 })
+const ROOT = Object.freeze({ left: 10, top: 20, scrollTop: 40 })
+const px = (v) => (typeof v === 'number' ? v : Number.parseFloat(String(v)))
+/** The quote the composer gets for task n: the JSON {id, title} and the Task summary. */
+const quoteOfTask = (n, title = FIXTURE.title(n), lang = 'en') => composerQuote(id(n), title, Q.copy.taskLabel[lang])
+const noOutcomeLine = (tab) => !tab.lines(Q.role.status).some((l) => norm(l).startsWith(norm(Q.copy.quoted(''))))
+/** One bubbling activation of node with the root laid out at ROOT: a pointer click at POINTER or a keyboard one on CONTROL. */
+async function activate(tab, node, how) {
+  if (!node) throw new Error('nothing to activate')
+  layoutRoot(tab, BOUND.tabPx, ROOT).scrollTop = ROOT.scrollTop
+  if (how === 'pointer') await clickBubbling(tab, node, POINTER)
+  else await clickBubbling(tab, node, { detail: 0, clientX: 0, clientY: 0 }, { ...CONTROL, x: CONTROL.left, y: CONTROL.top, right: CONTROL.left + CONTROL.width, bottom: CONTROL.top + CONTROL.height })
+}
+/** A plain spot of row: its first leaf element that is no button and sits in no button (a click on the card itself). */
+function plainSpot(tab, row) {
+  const parents = parentsOf(tab)
+  const inButton = (n) => { for (let at = n; at && at !== row; at = parents.get(at)) if (at.tag === 'button') return true; return false }
+  return findAll([row], (n) => n !== row && !(n.children ?? []).some((ch) => typeof ch !== 'string') && !inButton(n))[0]
+}
+/** MOTION: the tip read every TIP.pollMs until `at` + `goneMs`: whether it wore the exit class while drawn, and is gone at the end. */
+async function watchTipLeave(tab, at, goneMs) {
+  let exited = false
+  while (Date.now() < at + goneMs) {
+    await tab.settle()
+    if (tips(tab).length > 0 && classOn(tab, TIP.hook, undefined, MOTION.cls.exit)) exited = true
+    await sleep(TIP.pollMs)
+  }
+  await tab.settle()
+  return { exited, gone: tips(tab).length === 0 }
+}
+/** The tip's anchor (its style left / top) is the point in the root's content coordinates, within TIP.slackPx. */
+function assertAnchor(tip, x, [yLow, yHigh], why) {
+  const { left, top } = tip.props.style ?? {}
+  const [ax, ay, rx] = [px(left), px(top), x - ROOT.left]
+  const [lo, hi] = [yLow - ROOT.top + ROOT.scrollTop, yHigh - ROOT.top + ROOT.scrollTop]
+  assert.ok(Math.abs(ax - rx) <= TIP.slackPx && ay >= lo - TIP.slackPx && ay <= hi + TIP.slackPx, why + ': anchor ' + show({ left, top }) + ', expected left ' + rx + ', top ' + lo + (hi === lo ? '' : '…' + hi))
+}
+/** Page-side (plain source): the drawn tip's box, and its untransformed anchor box (transform off, read, restored). */
+const tipProbe = (sel) => {
+  const el = document.querySelector(sel)
+  if (!el) return null
+  const box = (r) => ({ left: r.left, right: r.right, top: r.top, bottom: r.bottom })
+  const drawn = box(el.getBoundingClientRect())
+  const saved = el.style.transform
+  el.style.transform = 'none'
+  const anchor = box(el.getBoundingClientRect())
+  el.style.transform = saved
+  return { drawn, anchor }
+}
 
 export function registerQuoteCases() {
-  // ================================================================ D: quoting
-  // Updated, TIP (the owner, 2026-12-05): a successful quote shows the brief "Quoted" tip instead of an outcome line
-  // (view/quote-tip-cases.mjs holds the tip's own rows).
-  caseTest('TBQ-ST-02', 'insert true', '(updated, TIP) pressing a quote calls insertQuote once with the JSON {id, title} and the Task summary; no outcome line ("Quoted task: <title>" is gone), the "Quoted" tip instead; no request, no navigation; again → a second call', async (c) => {
-    const tab = await onBoard(c, [P(1, 'blocked', { title: FIXTURE.hostileTitle }), P(2, 'todo')])
+  caseTest('TBQ-ST-02', 'insert true', '(updated, TIP) each press on a quote (a closed task in Completed too) calls insertQuote once with the JSON {id, title} and the Task summary, in click order; no outcome line, the "Quoted" tip; no request, no navigation', async (c) => {
+    const tab = await onBoard(c, [P(1, 'blocked', { title: FIXTURE.hostileTitle }), P(2, 'todo'), P(3, 'dropped')])
     const fetches = tab.fetches().length
-    const text = JSON.stringify({ id: id(1), title: FIXTURE.hostileTitle })
     await tab.press(quoteOf(tab, 1), 'quote 1')
-    assert.deepEqual(tab.quotes.calls, [{ text, summary: { label: Q.copy.taskLabel.en, title: FIXTURE.hostileTitle, detail: id(1), body: text } }])
+    assert.deepEqual(tab.quotes.calls, [quoteOfTask(1, FIXTURE.hostileTitle)])
     assert.deepEqual(JSON.parse(tab.quotes.calls[0].text), { id: id(1), title: FIXTURE.hostileTitle }, 'proper JSON')
-    assert.ok(!tab.lines(Q.role.status).some((l) => norm(l).startsWith(norm(Q.copy.quoted('')))), 'no outcome line: ' + show(tab.lines(Q.role.status)))
-    assert.deepEqual(tab.byAttr(TIP.hook).map((n) => norm(textOf(n))), [TIP.text.en], 'the tip')
-    assert.equal(tab.fetches().length, fetches, 'no request: ' + show(tab.fetches().slice(fetches).map((f) => f.method + ' ' + f.path)))
-    assert.ok(summary(tab) && quoteOf(tab, 1), 'still the same Project screen (DIR: a Project has Back and no gear)')
+    assert.ok(noOutcomeLine(tab), 'no outcome line: ' + show(tab.lines(Q.role.status)))
+    assert.deepEqual(tipTexts(tab), [TIP.text.en], 'the tip')
     await tab.press(quoteOf(tab, 1), 'quote 1 again')
     await tab.press(quoteOf(tab, 2), 'quote 2')
-    assert.deepEqual(tab.quotes.calls.map((x) => JSON.parse(x.text).id), [id(1), id(1), id(2)], 'one call per press, in click order')
-    assert.equal(tab.fetches().length, fetches, 'still no request')
-  })
-  caseTest('TBQ-ST-02', 'closed task', 'a closed task in Completed is quotable too', async (c) => {
-    const tab = await onBoard(c, [P(1, 'dropped')])
     await openCompleted(tab)
-    await tab.press(quoteOf(tab, 1), 'quote closed')
-    assert.deepEqual(tab.quotes.calls.map((x) => x.text), [JSON.stringify({ id: id(1), title: FIXTURE.title(1) })])
+    await tab.press(quoteOf(tab, 3), 'quote closed 3')
+    assert.deepEqual(tab.quotes.calls.map((x) => JSON.parse(x.text).id), [id(1), id(1), id(2), id(3)], 'one call per press, in click order')
+    assert.equal(tab.fetches().length, fetches, 'no request: ' + show(tab.fetches().slice(fetches).map((f) => f.method + ' ' + f.path)))
+    assert.ok(rowOf(tab, 2), 'still the same Project screen')
   })
-  caseTest('TBQ-ST-02', 'keyboard', 'Enter or Space on the quote button adds at most one quote each (the native button\'s own activation; no second handler)', async (c) => {
-    const tab = await onBoard(c, [P(1, 'todo')])
-    await tab.key(quoteOf(tab, 1), Q.key.enter)
-    assert.ok(tab.quotes.calls.length <= 1, 'Enter: ' + tab.quotes.calls.length)
-    const before = tab.quotes.calls.length
-    await tab.key(quoteOf(tab, 1), ' ')
-    assert.ok(tab.quotes.calls.length - before <= 1, 'Space')
-  })
-  caseTest('TBQ-EP-09', 'zh', 'with DSH in Chinese the summary label is 任务', async (c) => {
-    const tab = await onBoard(c, [P(1, 'todo')], { lang: 'zh' })
-    await tab.press(quoteOf(tab, 1), 'quote')
-    assert.equal(tab.quotes.calls[0]?.summary?.label, Q.copy.taskLabel.zh, show(tab.quotes.calls))
-  })
-  /** TIP: an insertQuote that throws (test data), a refusal like false. */
-  const throwingSpy = () => { const spy = quoteSpy(); spy.actions = Object.freeze({ insertQuote(text, summary) { spy.calls.push({ text, summary }); throw new Error('fbtest composer refused') } }); return spy }
-  for (const [label, quotes] of [['insert false', quoteSpy(false)], ['insert throws', throwingSpy()], ['no inputActions', null]]) {
+  for (const [label, quotes] of [['insert false', quoteSpy(false)], ['insert throws', throwingQuoteSpy()], ['no inputActions', null]]) {
     caseTest('TBQ-ST-03', label, '(updated, TIP) ' + label + ': "' + Q.copy.quoteRefused + '" (status or alert) and no "Quoted" tip; no request, the board unchanged', async (c) => {
       const tab = await onBoard(c, [P(1, 'todo'), P(2, 'blocked')], { quotes })
-      const rows = () => show(tab.byAttr(H.task).map((r) => [r.props[H.task], r.props[H.status]]))
+      const rows = () => show(tab.byAttr(Q.hook.task).map((r) => [r.props[Q.hook.task], r.props[Q.hook.status]]))
       const [before, fetches] = [rows(), tab.fetches().length]
       await tab.press(quoteOf(tab, 1), 'quote')
       if (quotes) assert.equal(quotes.calls.length, 1, 'insertQuote was asked once')
       const lines = [...tab.lines(Q.role.status), ...tab.lines(Q.role.alert)].map(norm)
-      assert.ok(lines.includes(norm(Q.copy.quoteRefused)), show(lines))
-      assert.ok(!lines.some((l) => l.startsWith('Quoted task')), 'no success line')
-      assert.deepEqual(tab.byAttr(TIP.hook), [], 'no tip for a refused quote')
-      assert.deepEqual([rows(), tab.fetches().length], [before, fetches])
+      assert.ok(lines.includes(norm(Q.copy.quoteRefused)) && noOutcomeLine(tab), show(lines))
+      assert.deepEqual([tips(tab), rows(), tab.fetches().length], [[], before, fetches], 'no tip, the board unchanged, no request')
+    })
+  }
+  caseTest('TBQT-BVA-01', 'timing', '(updated, MOTION: the exit added) a pointer click on a card\'s quote inserts the same quote once and shows one "Quoted" tip (role status), still there at ' + TIP.presentMs + ' ms and gone by ' + TIP.goneMs + ' ms; no outcome line at any time', async (c) => {
+    const tab = await onBoard(c, [P(1, 'blocked')])
+    const at = Date.now()
+    await activate(tab, quoteOf(tab, 1), 'pointer')
+    assert.deepEqual(tab.quotes.calls, [quoteOfTask(1)], 'the same quote as before')
+    assertTip(tab)
+    await assertTipLifetime(tab, at)
+    assert.ok(noOutcomeLine(tab), 'no outcome line')
+  })
+  // MOTION: the tip's enter and exit; with reduced motion (the page's matchMedia) it is just removed.
+  for (const reduced of [false, true]) {
+    const goneMs = reduced ? TIP.reducedGoneMs : TIP.goneMs
+    caseTest('TBQT-ST-0' + (reduced ? 2 : 1), reduced ? 'reduced motion' : 'motion', (reduced ? 'with reduced motion the tip is still there at ' + TIP.presentMs + ' ms, then just removed (never wearing ' + MOTION.cls.exit + ')' : 'the tip enters wearing ' + MOTION.cls.enter + ', is still there at ' + TIP.presentMs + ' ms, then wears ' + MOTION.cls.exit + ' while it leaves') + ', gone by ' + goneMs + ' ms', async (c) => {
+      const tab = await onBoard(c, [task(1)], reduced ? { media: reducedMotion } : {})
+      const at = Date.now()
+      await activate(tab, quoteOf(tab, 1), 'pointer')
+      if (!reduced) assert.ok(await soon(tab, () => classOn(tab, TIP.hook, undefined, MOTION.cls.enter)), 'the tip enters: ' + show(tips(tab).map((n) => n.props)))
+      await sleep(Math.max(0, at + TIP.presentMs - Date.now()))
+      await tab.settle()
+      assertTip(tab)
+      assert.deepEqual(await watchTipLeave(tab, at, goneMs), { exited: !reduced, gone: true }, reduced ? 'just removed' : 'it leaves with the exit animation, then is removed')
+    })
+  }
+  caseTest('TBQT-EP-01', 'activations', 'each activation inserts the quote once and shows the tip anchored at its point: a pointer click on the quote and a plain click on the card at the pointer, a keyboard activation at the control\'s centre (x) and top edge to centre (y), a Home row\'s title at the pointer; with DSH in Chinese the tip reads ' + TIP.text.zh + ' and the quote\'s label is ' + Q.copy.taskLabel.zh, async (c) => {
+    const review = { id: 'r_fbtest_tip', whatToReview: 'fbtest a', howToVerify: 'fbtest b', createdAt: 1 }
+    const pointer = [POINTER.clientX, [POINTER.clientY, POINTER.clientY]]
+    const ACTIVATIONS = [
+      ['the quote button', [task(1)], {}, (tab) => quoteOf(tab, 1), 'pointer', pointer],
+      ['a plain card click', [task(1)], {}, (tab) => plainSpot(tab, rowOf(tab, 1)), 'pointer', pointer],
+      ['a keyboard activation', [task(1)], {}, (tab) => quoteOf(tab, 1), 'keyboard', [CONTROL.left + CONTROL.width / 2, [CONTROL.top, CONTROL.top + CONTROL.height / 2]]],
+      ['a Home row title', [task(1, { status: 'awaiting_review', review })], { open: null }, (tab) => findAll(tab.byAttr(HOME.hook.row, id(1)), (n) => n.props?.[Q.hook.quote] !== undefined)[0], 'pointer', pointer],
+      ['zh', [task(1)], { lang: 'zh' }, (tab) => quoteOf(tab, 1), 'pointer', pointer],
+    ]
+    for (const [label, tasks, options, nodeOf, how, [x, y]] of ACTIVATIONS) {
+      const tab = await onBoard(c, tasks, options)
+      await activate(tab, nodeOf(tab), how)
+      assert.deepEqual(tab.quotes.calls, [quoteOfTask(1, FIXTURE.title(1), options.lang)], label)
+      assertAnchor(assertTip(tab, options.lang), x, y, label)
+    }
+  })
+  for (const width of BOUND.widths) {
+    tr('TBQT-BVA-02', width + ' px', 'rendered at ' + width + ' px: the drawn tip sits just above its anchor (its bottom within ' + TIP.abovePx + ' px above the anchor point, its box spanning the anchor\'s x)', async (c) => {
+      const tab = await onBoard(c, [task(1)])
+      await activate(tab, quoteOf(tab, 1), 'pointer')
+      const p = await inChromium(tab, { theme: THEME.light, width }, (page) => page.evaluate(tipProbe, '[' + TIP.hook + ']'))
+      assert.ok(p, 'the tip is drawn')
+      const [x, y] = [p.anchor.left, p.anchor.top]
+      const out = []
+      if (p.drawn.bottom > y + TIP.slackPx || p.drawn.bottom < y - TIP.abovePx) out.push('bottom ' + p.drawn.bottom + ' not within ' + TIP.abovePx + ' px above the anchor y ' + y)
+      if (x < p.drawn.left - TIP.slackPx || x > p.drawn.right + TIP.slackPx) out.push('anchor x ' + x + ' outside ' + p.drawn.left + '…' + p.drawn.right)
+      assert.deepEqual(out, [], show(p))
     })
   }
 }

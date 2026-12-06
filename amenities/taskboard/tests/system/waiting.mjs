@@ -1,8 +1,6 @@
 /**
- * Shared steps of the rows where an attached session waits on the owner (waiting.test.mjs, owner-waiting.test.mjs;
- * the user's decisions of 2026-11-30, W1–W9; C §2 Session state, §3.1 rule 0): a task at a given status with one
- * idle attached session, the session asking the owner (sessions_list pendingInteraction true) and the wait's end.
- * Test data and harness steps only; every expected value comes from ./constants.mjs (the requirements).
+ * Shared steps of the rows where an attached session waits on the owner (W1–W9, the user's decisions of 2026-11-30; C §2,
+ * §3.1 rule 0): a task at a status with one idle attached session, the session asking the owner and the wait's end.
  */
 import assert from 'node:assert/strict'
 import { BLOCKED_REASON, FIXTURE, SESSION_STATE, STATUS, TARGET, TOOL } from './constants.mjs'
@@ -38,22 +36,12 @@ export async function taskAt(tb, status, label = status) {
   return { id, s, bindingId }
 }
 /**
- * ST31: the only way a todo task gets a session is the attach, which starts it (rule 3): a todo task with a new
- * session listed with `summary` (fishball-test-helpers worker options), attached. Answers {id, s, bindingId, attached}.
- */
-export async function todoWith(tb, summary, label) {
-  const id = await tb.addOne(FIXTURE.title('todo ' + label))
-  const s = await worker(tb, summary)
-  const attached = await tb.attach(id, s, TARGET.a.targetId)
-  return { id, s, bindingId: attached.bindingId, attached }
-}
-/**
  * A task that started at open `status`, now blocked (waiting_for_owner) by its one attached session `s` that waits.
  * Updated, ST31: a todo task holds no binding (a reopened task has none, an attach starts the task), so "from todo" is
  * an attach of an already-waiting session to a todo task (rule 3 then rule 0). Answers {id, s, bindingId, before}
- * with the task as it was before the wait (todo: right after taskboard_add).
+ * with the task as it was before the wait (todo: right after taskboard_add). `summary`: the wait's other listed fields.
  */
-export async function waitingFrom(tb, status, label = status) {
+export async function waitingFrom(tb, status, label = status, summary = {}) {
   if (status === STATUS.todo) {
     const id = await tb.addOne(FIXTURE.title('wait ' + label))
     const before = await tb.task(id)
@@ -64,7 +52,7 @@ export async function waitingFrom(tb, status, label = status) {
   }
   const t = await taskAt(tb, status, label)
   const before = await tb.task(t.id)
-  await ask(tb, t.s)
+  await ask(tb, t.s, summary)
   await whenBlocked(tb, t.id, t.s)
   return { ...t, before }
 }

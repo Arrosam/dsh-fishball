@@ -23,6 +23,9 @@ export const RUNTIME = Object.freeze({
   // instance is its only user), where it was placed as a library.
   snapshot: Object.freeze({ lifecycle: 'native-child.js', childRow: 'child-row.js', entries: Object.freeze(['src/native-runtime/parent-watch.js', 'src/lib/provider-sync-host.js']) }),
   host: '127.0.0.1',
+  // The child web's automatic port (`--port 0`, the OS picks a free one): the launch's port when
+  // no fixed Fishball port is set or the set one is busy (EXPOSURE, index.js launch).
+  automaticPort: 0,
   socketName: 'control.sock',
   socketPathBytes: 100,
   privateDirectoryMode: 0o700,
@@ -503,6 +506,46 @@ export const CHILD_MODEL = Object.freeze({
 })
 
 /**
+ * The hosted Fishball's port and public URL (settings redesign, IMPLEMENTATION.md "Instance";
+ * Decision 2: its port may be published and bound; single sidebar URL: the URL is core's Quick access URL).
+ * - The Fishball port is the instance's own setting (the owner, 2026-12-06: a DSH-level setting,
+ *   not Fishball's): the row config field `childPortField` (host.js Config), read at each launch.
+ * - The URL is core's: core owns the published setting name (`fishball-core` row,
+ *   `quickAccessUrl`); this is the instance's own copy, as HOSTED is of core's HOSTED_IMPORT. The
+ *   child-side row reads it through DSH's `settings` and reports `{exposedUrl}` to the host on the
+ *   `child-exposure` channel, on which the child asks and the host answers (the reverse of the other
+ *   channels); the host keeps it in `file` under the runtime root for the next launch
+ *   (src/native-runtime/exposure.js).
+ * - `port`: the fixed port's bounds (the owner, 2026-12-06: 1–65535), the one source for the schema and
+ *   the launch read; a busy port launches on RUNTIME.automaticPort (Decision 1). A low port this user
+ *   may not bind is not refused here: the launch probe cannot listen on it, so it is treated as busy;
+ * - `url`: core's Quick access rule (restated, keep in step): http(s), no user or password; a
+ *   query (the owner's `?token=`) is allowed. A non-loopback host of a valid URL becomes
+ *   `--trusted-host`. Each value is checked on its own, and an invalid one reads as null (none);
+ * - `requestedPortField` / `trustedHostField`: the child-side row's config fields with the
+ *   launch's requested port and the authority it passed as `--trusted-host`;
+ * - `route`: the child's own authenticated routes (child-row.js), `launchVersion` their answer's.
+ */
+export const EXPOSURE = Object.freeze({
+  settingsNamespace: CHILD_MODEL.settingsNamespace,
+  urlPath: Object.freeze(['quickAccessUrl']),
+  childPortField: 'childPort',
+  channel: 'child-exposure',
+  op: Object.freeze({ report: 'report', restart: 'restart' }),
+  code: Object.freeze({ unavailable: 'EXPOSURE_CHANNEL_UNAVAILABLE' }),
+  file: 'exposure.json',
+  format: 1,
+  port: Object.freeze({ min: 1, max: 65535 }),
+  url: Object.freeze({ schemes: Object.freeze(['https:', 'http:']) }),
+  requestedPortField: 'requestedPort',
+  trustedHostField: 'trustedHost',
+  // DSH events after which core's setting may read differently (core follows the same two).
+  events: Object.freeze(['loader/volatile-update', 'settings/document-updated']),
+  route: Object.freeze({ launch: '/api/dsh-instance-child/launch', restart: '/api/dsh-instance-child/restart' }),
+  launchVersion: 1,
+})
+
+/**
  * First-run onboarding completion marker under `<home>/fishball/runtime`, so `uninstall.js`
  * removes it along with the runtime tree and a reinstall starts onboarding fresh.
  */
@@ -574,7 +617,7 @@ export const LOOPBACK = Object.freeze({
 const CHILD_ORIGIN = Object.freeze({ protocol: 'http:', root: '/', queryMark: '?', fragmentMark: '#' })
 /**
  * The child web's own origin (I-READY): `http://127.0.0.1:<port>` exactly, as the child's
- * `webServer.getOrigin()` answers it for the launch's `--host 127.0.0.1 --port 0` (with or without
+ * `webServer.getOrigin()` answers it for the launch's `--host 127.0.0.1 --port <port>` (with or without
  * its root slash). The locator rewrites only its hostname (locator.js), so anything else would
  * send a frame somewhere the child does not listen.
  * @returns {string} the origin, without a trailing slash

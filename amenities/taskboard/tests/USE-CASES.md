@@ -1,151 +1,199 @@
-# fishball-taskboard: derived cases (v3)
+# fishball-taskboard: cases by business area
 
-Sources: C §n (the contract), V3 (the approved design docs/design/taskboard-v3/README.md and the lead's contract of
-2026-12-04), PW (the owner's persistent-wake decision of 2026-12-05, R1–R5, and the lead's wording of the same day).
-Techniques: BVA boundary values, EP equivalence partitions, DT decision tables, ST state transitions, UC use cases.
-"Unchanged" files keep their pre-v3 rows (status table, waiting, close, Drop / Reopen / Approve, watches, wakes),
-updated only where v3 or PW changed the rule (no percent in wake entries; PW: standing conditions wake again after every
-completed stop, unlocked blocks wake on their own, an owner instruction repeats while its task stays todo).
+Sources: C §n (the contract), V3 (docs/design/taskboard-v3), TBP3 (docs/design/taskboard-procedure), HOME
+(docs/design/taskboard-home) and the owner's decisions (status table and waiting 2026-11-30, persistent wakes PW
+2026-12-05, directory and quote tip 2026-12-05, the UI wave 2026-12-06). Techniques: BVA, EP, DT, ST, UC. A table case runs every input of
+its partition in one case, each input labelled in its failure. Each rule has one owning layer: the full status matrix
+and wake texts are unit tables, the system rows keep the transport, the owner-visible effects and one row per refusal
+code, and the view keeps one case per control and flow.
 
-## PW: persistent wakes (2026-12-05)
-
-The system worlds share one board per file, so the 30 s gap (SCHEDULE.wakeGapMs) carries across rows: `tb.ownerTurn`
-first waits what remains of it since the last recorded wake (`tb.wakeGap`), and only rows that test the repeat itself
-cross it on purpose (`tb.wakesUntil`). The gap's boundaries are scheduler rows with an injected clock.
-
-| ids | file | technique | what |
+| area | file | ids | what |
 |---|---|---|---|
-| TBWP-BVA-01, DT-01 | wake-persist | BVA, DT | scheduler seam: a stop 29 999 ms after the last wake → no wake, the timer wakes at 30 000 ms; a stop at 30 000 ms wakes at once; at most one wake per stop; time alone is no stop; Fishball busy (running or paused) → none; each wake a new key |
-| TBWP-ST-01 | wake-persist | ST | R1 d → a: a fired watch's task keeps waking as unattended in_progress work; dropped → no more |
-| TBWP-ST-02 | wake-persist | ST | R1 b, R5 b: a resolved time hook wakes on its own with the blocked entry at two stops; done → no more |
-| TBW-ST-01 notice-run turns | wake-delivery | ST | the reported bug: an owner turn wakes an unattended in_progress, an unlocked blocked and a gated procedure task (merged TBPF-ST-11, ST-15); the board-started turn that only handled it ends inside the gap → a second wake at the gap, new key, all three entries; no third without a stop; the gate's step staffed and running → the next stop names the other two only |
-| TBW-ST-05 woken turns only | wake-delivery | ST | R1 with an attached idle session: one owner turn, then the woken turns alone chain the wakes: a new key each, ≥ WAKE_GAP_MS apart, the owner silent in between |
-| TBW-ST-06 new turn drops a held stop | wake-delivery | ST | R2 d: a completed owner turn inside the gap, then a turn ending in error inside it → no wake at the gap end; the next completed owner turn wakes once (contrast TBW-ST-01 notice-run turns) |
-| TBWP-BVA-02, TBWP-ST-03, TBWP-ST-04 | wake-persist | BVA, ST | R2 at the scheduler seam: a restart whose setup stop falls 29 999 ms after the last wake wakes nothing at once, the timer wakes at 30 000 ms (the gap holds across a restart); R2 c: a setup reading the stop that already woke wakes no more; R2 b: a setup holding no stop (error turn; the owner's Stop, paused) wakes nothing at 29 999 ms, 30 000 ms or a gap later, the paused one at the owner's next completed turn |
-| TBW-RS-01..05 | wake-restart | ST, DT | R2 (revised) through five real starts of one scenario home, keyed by the last stored turn/end: a turn the shutdown cut (aborted/disposed or interrupted; DSH stores interrupted here) → the idle manager is woken for the in_progress task with an idle attached session, no new turn end, new key, gap kept; then the owner's completed turn wakes again ≥ gap later (R1); the owner's Stop (aborted/user, pause kept) → none until the owner's own turn; a completed turn that already woke → none; an error turn → none. Each negative waits only until a held stop would be due (the gap since the last wake before the restart); the elapsed-time boundaries are TBWP-BVA-02, ST-03, ST-04 |
-| TBW-V3-02 | wake-delivery | ST | (updated) an unlocked dependency block wakes by the next stop with "- Task <id> "<title>" (blocked):" and the blocked text; wake.state due |
-| TB-OWNER-DELIVERY-01..03 | owner-action-delivery | ST, DT | Reopen delivered at once inside the gap, todo due; the next completed stop re-sends the instruction (new key); attached → the in_progress entry only (R5 c); a board turn ending in error is no stop, nothing after the gap, the next completed owner turn re-sends |
-| WK-DT-02, WK-EP-04, WK-EP-06 | wake | DT, EP | unlocked blocked × session mix eligible iff no running / waiting / unknown; the blocked entry text; WAKE_TEXT todo / in_progress / blocked verbatim; SCHEDULE.wakeGapMs 30 000 |
-| TBPICK-NUDGE-ST, TBPICK-BLOCK-ST, TBPICK-FEEDBACK-ST | acceptance-task-flow, acceptance-block-hooks | ST | (updated) after the merged wake the next stop wakes all standing conditions (Send back feedback, Reopen instruction, unlocked block); resolved time / feedback blocks wake with the blocked entry |
-| TBO-EP-32, TBO-NT-04 | board, owner-action-delivery | EP, ST | (updated) the guide's PW sentences, the old "woken once" gone; the paused Reopen delivered once at Resume |
-| poll-watch restart | poll-watch | ST | (updated) after a restart the fired arm is not replayed, but the later stop wakes the in_progress task again (new key) |
+| tools, attach, status | board, status-table, rules (unit) | TBS-*, TBT-*, RL-* | tool scope; attach and its verification refusals; host-derived in_progress (running, unknown, waiting locks); the full manual status table × session mixes |
+| inert | inert | TBS-EP-07 | without core every route is 503 and no tool exists |
+| close | close, close-recovery | TBC-*, R3-P1-1 | done / dropped stop, detach and release every session; per-binding outcomes; recovery after a crash mid-release |
+| owner Drop / Reopen / Approve | owner-drop, owner-reopen, owner-approve, owner-waiting | TBO-*, TBA-*, TBOW-* | versioned refusals, commits, the Reopen instruction bound, Approve's review id, Drop of a task waiting on the owner |
+| owner delivery | owner-action-delivery, send-back, review-findings, sidebar-notice | TB-OWNER-DELIVERY-*, TBO-ST, TBSB-*, TBR-ST, TB-SIDEBAR | Reopen held / delivered / re-sent; Send back decisions and refusals; idle-cycle findings; sidebar status notices |
+| waiting | waiting | TBW8-* | a session waiting on the owner forces blocked; wait ends |
+| wakes | wake (unit), wake-persist (scheduler seam), wake-eligibility, wake-delivery, wake-restart | WK-*, TBWP-*, TBW-*, TBW-RS-* | eligibility and entry texts; the 30 s gap boundaries (29 999 / 30 000 ms); Stop / Resume; delivery per completed stop; restart keyed by the last stored turn end |
+| watches and hooks | poll-watch, poll-watch-examples, acceptance-watching, acceptance-block-hooks | TBPICK-WATCH-ST, TBPICK-BLOCK-*, TBPICK-FEEDBACK-ST | poll definitions and polling; the shipped examples; structured-child watches; resolved blocks wake in place |
+| Projects | projects, project-delete | TBP-*, TBP-DEL-* | create, rename, move, names, removed keys; deletion preview, stale confirm, commit as Drop, owner route |
+| procedures | procedure-library, procedure-flow, procedure-history | TBPR-*, TBPF-* | library bounds and scopes (autoJudge too); step flow, gates, step reviews; redo notes, run counts, the rewind fix; PROCEDURE_STARTED after any binding |
+| step judge | step-judge, step-judge-rr2, view/procedure-judge-cases | TBJ-* | the Auto-update model judges a returning step with autoJudge (below); the note-append auto-update (TBU-*) is gone |
+| upgrade | fresh-install | TBV3-UP-* | first start keeps only Default and deletes old domains; an undeletable file keeps the board unavailable |
+| view | view (view/*-cases.mjs), acceptance-board-scroll, acceptance-review-actions | TBV-*, TBQ-*, TBQT-*, TBA-V-*, TBRI-*, TBPV-*, TBD-*, TBH-*, TBM-*, TBBAR-* | corner and settings; cards and quotes with the tip; owner controls by status; Projects, directory and Back; Home cockpit with capped zones; motion; the Project status bar; the scroll kept across closes; the waiting-row slot |
 
-Withdrawn with PW: TBW-V3-03 (a board-only stop did not re-wake edited work: there is no "unchanged" suppression now).
+## R3 regressions (the independent review, 2026-12-06)
 
-## V3 (new)
+| id | file | case |
+|---|---|---|
+| R3-P1-1 | close, close-recovery | a detach during a close's held stop keeps the session in the close's accounting; a crash during releases reconciles once and never replays a release |
+| R3-P1-2 | wake-persist | a rejected notify is retried by the clock alone, same key, reservation retired |
+| R3-P1-3 | board, owner-approve | a session left out of a full sessions_list page is unverified for attach, review filing and Approve |
+| R3-P1-4 | view/feed-cases | a remounted tab shows no board of an earlier mount (other manager, 503, late frame on the left subscription) |
+| R3-P2-stop | wake-delivery | a superseded delayed stop never wakes after a failed turn |
+| R3-P2-cause | wake-persist, owner-action-delivery | a reserved batch drops a held / closed task before its first handoff; a Reopen queued while busy whose task gets attached is never delivered |
+| R3-P2-claim | project-delete | a claimed Project's own procedure cannot be deleted while its deletion runs |
+| R3-P2-step-review | procedure-flow | a time hook on a step_review block is refused |
+| R3-P2-never-attached | procedure-history | a once-staffed task keeps PROCEDURE_STARTED past the binding history size |
+| R3-P2-filter | view/home-cases | the Blocked filter offers each sibling step review's Approve |
+| R3-P2-preview | view/project-cases | a delete preview answered after a move opens no dialog |
+| (R3-P2-updater) | — | removed with the note-append request (J §0); the request is TBJ-UC-01, the privacy note TBJ-V-01 |
+| R3-P3 | view/owner-action-cases | the Reopen line is bounded in code points (499 / 500 astral intact, 501 refused) |
 
-| ids | file | technique | what |
-|---|---|---|---|
-| TBP-EP-01 | projects | EP | Default Project first in the list (id `p_default`, root, path, 7 counts); an omitted project adds to it |
-| TBP-BVA-01 | projects | BVA | a 7-level chain (beyond the old depth 5): empty chain listed, preorder, exact-path add, direct vs subtree counts equal in tool and board view |
-| TBP-DT-01 | projects | DT | create: missing / path parent → PROJECT_NOT_FOUND; Home / sibling / Default-name / NFD-vs-NFC collision → PROJECT_NAME_TAKEN; same name in another branch and a case variant accepted; refusals write nothing |
-| TBP-BVA-02 | projects | BVA, EP | names: empty, blank, 201 cp, slash, `.`, `..`, ID spellings, non-strings refused (create and rename); 1 / 200 cp / 200 emoji / padded accepted |
-| TBP-ST-01, TBP-EP-02 | projects | ST, EP | rename changes only the name (descendant paths follow, task id / version kept, old path misses with near matches and creates nothing, same name no-op); rename and action refusals |
-| TBP-EP-03 | projects | EP | add by ID / path; null, "", number invalid; miss → near_matches of the longest exact prefix (Home when none); batch validated whole |
-| TBP-DT-02 | projects | DT | `parentId` / `subtasks` / `progress` (null, 0, []) refused on add (top and `tasks[i]`), update (before anything else) and read; no write, no notice |
-| TBP-ST-02, TBP-DT-03 | projects | ST, DT | moves from todo / running in_progress / watching / blocked / awaiting_review / done / dropped keep id, status, bindings, review, block, watch; no session call, no notice; counts move once; same destination no-op; move + another field, path or unknown id refused |
-| TBP-EP-04..07 | projects | EP | one live binding across Projects; read {project} (direct tasks, taskIds intersection, scope counts, unaffected memos / targets / hooks); board view and frame on an empty-folder create, no removed key anywhere; guide sentence and tool descriptions |
-| TBP-DEL-EP-01, DT-01, ST-01 | project-delete | EP, DT, ST | preview facts with no effect; five count-preserving member changes make the confirm stale with no stop, a fresh preview confirms exactly its tasks; the commit drops like Drop (stop then release, dropped unchanged, done → dropped), keeps tasks in Default, removes only the subtree, one receipt, replay same receipt, reopen from Default |
-| TBP-DEL-DT-02, EP-02, UC-01 | project-delete | DT, EP, UC | failed / stopped / released per binding; Default, unknown, extra key, foreign token refused; the owner route's preview / confirm / replay, tokens not interchangeable, 404 / 400, empty folder |
-| TBSB-DT-01, ST-01, BVA-01 | send-back | DT, ST, BVA | accept with no session (last detached) or a different idle set (one wake keyed `owner:<reviewId>` even after a spent stop, bindings kept, no session call, repeat refused with no second notice); refuse REVIEW_STATUS_CHANGED, REVIEW_REPLACED, REVIEW_SESSION_BUSY (running, waiting), REVIEW_UNAVAILABLE (then retry accepts); waiting row refreshed in place on detach / attach / state change; move and title edit do not refuse; feedback 0 / 501 cp refused, 1 / 500 accepted |
-| TBW-V3-01; TBW-UC-01 | wake-delivery | ST, EP | a move and a rename wake nothing; entries read `- Task <id> "<title>" (<status>):` with no percent (TBW-V3-02: PW above); TBW-UC-01 one notice also holds the former "same evaluation" row (two in_progress tasks share one notice) |
-| TBU-* | auto-update | EP, BVA, DT | request rows `{id, title, status, note}`; any `progress` row (0, 50, null) rejects the whole answer; noteAppend bounds; fencing; no wake |
-| TBV3-UP-ST-01, EP-01 | fresh-install | ST, EP | first start: only Default, old domain files deleted, taskboard_sessions and other domains untouched; restart keeps v3 edits; an undeletable old file keeps the board unavailable |
-| TBS-EP-07 | inert | EP | without core every route (project/delete and send-back included) is 503 and no tool exists |
-| TBPV-EP-01..04, BVA-01, BVA-02, ST-01..03 | view (view/project-cases.mjs) | EP, BVA, ST | (updated, HOME: tiles in Q4 order, sticky pulse instead of the Home summary; TBQ-BVA-01 / EP-02: no status bar anywhere, Q1) Home: root folders, no cards, hidden completed roots with Show / Hide completed (N), header unchanged; close last / reopen deep; Project: child folders, direct sections only, subtree summary, trash not on Default; breadcrumb depth 2 / 3 / 5 with the "…" list; delete dialog from the server preview, Cancel, one confirm, landing on the nearest surviving ancestor; no meter, average or percent |
+## UI wave (the owner's requirements of 2026-12-06, relayed by the lead)
 
-## DIR: the title bar and directory (new; the owner, 2026-12-05)
+Oracle values in view/constants.mjs `ZONE`, `DIR`, `TIP`, `MOTION`, `DISCLOSE` and `BAR`; the shared readers (tip, disclosure,
+reduced motion, motion probe) are in view/board-readers.mjs. The page's matchMedia stands for the owner's reduce-motion setting
+in the scripted rows, Chromium's emulated media in the rendered ones.
 
-| ids | file | technique | what |
-|---|---|---|---|
-| TBD-EP-01, EP-02 | view (view/directory-cases.mjs) | EP | Home: fish + "Task board" in the cockpit band, no directory, no Back, the gear; Default / root / nested Project: Back "Back" and the directory (Home fish crumb, ancestors, current h2 aria-current page) in the sticky header with the counts, no title, no gear, Procedures, Delete project except on Default |
-| TBD-ST-01 | view | ST | the "…" list (5 levels) opens the folded levels in order; Escape and a press outside close it (the fold's 3 / 4-level boundary: TBPV-BVA-02) |
-| TBD-ST-02, ST-03 | view | ST | Back climbs to the parent level each time, the current h2 takes focus; crumb jumps |
-| TBD-ST-04 | view | ST | Settings, the library (from Home / a Project), the editor ("procedures" crumb; Back → library) and a task's flow show Back + directory and return to where they were opened |
-| TBD-ST-05 | view | ST | forward moves open at the top; Back and crumb jumps restore the place's offset |
-| TBV-UC-01, ST-01, BVA-01, DT-01, EP-03; TBQ-EP-16 | view | — | (updated) the gear is on Home only; Settings' back is "Back" and starts the title bar before the directory (rendered) |
+| ids | file | case |
+|---|---|---|
+| TBH-BVA-02, BVA-03 | view/home-cases | ZONE: 1 / 2 / 3 / 4 rows in Needs you, Running, Blocked: at most 2 rows, the heading counts all; from 3 one inert, aria-hidden peek li (no row hook, last) and the expand button (aria-expanded false, the title); expanded: every row in the zone's order; rendered, the peek is 0.3–0.7 of a row's height |
+| (TBH-ST-02, DT-02) | view/home-cases | ZONE's expand and click rows, superseded by SHARE below (the heading is no longer a disclosure; a 1–2 row zone lists too) |
+| TBH-EP-01, DT-01, TBD-ST-04 | view/home-cases, directory-cases | (updated, ZONE) no Global procedures tile, Home's corner Procedures opens the library titled "Global procedures"; each capped zone read whole by expanding it, Approve in the expanded Needs you |
+| TBD-UC-01, ST-06, DT-03, EP-03 | view/directory-cases | PQ: the current h2's native button quotes the Project (JSON {id, title}, no label) with the Quoted tip and its lifetime; insertQuote false / throws → the alert line, no tip; only the current level quotes (crumbs, the "…" list and child screens never) |
+| TBM-EP-01..03, DT-01, DT-02 | view/motion-cases | MOTION: one style element with fb-tb-enter / exit / move / recolor / expand / collapse on the owner's tokens and a reduced-motion rule; Home's controls transition over 120 ms; nothing runs under reduced motion; the expand / collapse keyframes from / to height 0 and opacity 0 |
+| TBQT-BVA-01, ST-01, ST-02 | view/quote-cases | (updated, MOTION) the tip is there at 1.4 s and gone by 1.7 s, entering with fb-tb-enter and leaving with fb-tb-exit; reduced motion: just removed by 1.6 s |
+| TBM-ST-01..04 | view/project-cases, card-cases, directory-cases, home-cases | DISCLOSE: a status section (toggle or summary count), a done row's details and the "…" list (toggle, Escape, press outside) open wearing fb-tb-expand and close at once while kept wearing fb-tb-collapse, then settle closed; reduced motion closes at once; (updated, SHARE R8) Home listed by a numeral or a zone heading, then × or a second press, redraws its sections wearing fb-tb-enter |
+| TBPV-ST-02, TBD-ST-01, TBQ-BVA-04 | view | (updated, DISCLOSE) run or laid out with reduced motion, where a fold is immediate and boxes are measured at rest |
+| TBBAR-BVA-01, BVA-02, DT-01, DT-02, ST-01 | view/status-bar-cases | BAR: one group "Open tasks by status" between the scope line and the counts, a segment per non-zero open status in pulse order (data-count, the legend's name, no percentage), widths proportional; a status with direct tasks is a disclosure button toggling its section with the legend, a descendants-only one a span role img; segments resize over 160 ms ease-out, none reduced |
+| TBQ-BVA-01, TBH-EP-01 | view/card-cases, home-cases | (updated, BAR) a Project page is no longer asserted bar-free; Home keeps no bar (TBH-EP-01, TBQ-EP-02) |
 
-## TIP: the quote tip (new; the owner, 2026-12-05)
+Not covered (lab video evidence): frame-driven row motion (a card's move + recolor, entering, the leaving clone), a new
+segment growing in, the exact 100 ms exit in the scripted rows, the tip shown below the pointer near the board's top, and the
+peek's top crop beyond its height ratio — none has a layout in the scripted page or the static rendered snapshot.
 
-| ids | file | technique | what |
-|---|---|---|---|
-| TBQT-BVA-01 | view (view/quote-tip-cases.mjs) | BVA | the same quote; one "Quoted" tip (role status), present at 1.4 s, gone by 1.6 s; no outcome line |
-| TBQT-EP-01, EP-02 | view | EP | quote button, plain card click, keyboard activation, Home row title: one quote each, the tip anchored at the point (root coordinates) or the control's centre; zh 已引用 |
-| TBQT-BVA-02 | view | BVA | rendered 360 / 320 px: the drawn tip's bottom just above its anchor, spanning its x |
-| TBQ-ST-02, ST-03 | view | — | (updated) success: no "Quoted task" line, the tip; refusal (false, throws, no inputActions): the old line, no tip |
+## SHARE: the pulse numeral and the zone heading share one behaviour (the owner, 2026-12-06)
 
-## TBP3 procedures (new)
+Each control keeps its group (a numeral: that status's open tasks across Projects, in the `filter` section; a heading:
+its zone's rows); everything else is shared. Oracle values in view/constants.mjs `SHARE`; all rows in view/home-cases,
+table cases run every input of their partition (system/cases.mjs `inputs`), each input labelled in its failure.
 
-Sources: the approved design docs/design/taskboard-procedure/README.md (§n), the owner's answers Q1–Q11 and the lead's
-fixed names of 2026-12-05 (system/constants.mjs `PROCEDURE`). Library bounds are driven through the public tool, not a
-pure module.
+| id | technique | case |
+|---|---|---|
+| TBH-SHARE-BVA-01 | BVA 0–4 rows | R1 / R2 at rest: a 0-row zone is not shown; every shown zone's heading is one native button (expand-zone) reading its title, aria-pressed false, no aria-expanded, at 1 and 2 rows too; numerals aria-pressed false, aria-disabled true at 0 |
+| TBH-SHARE-BVA-02 | BVA 1–4 rows × zone | R2–R4: the heading lists its zone alone (pressed heading, every row in the zone's order, count, no peek, × at the heading's end, pulse kept); × or the heading again restores the zones as at rest |
+| TBH-SHARE-DT-01 | DT target × listed × 1–4 rows | R5: unlisted plain parts (background, peek row, its title) list the zone; a row's title / path / Approve act for themselves and never list; on a listed zone the background changes nothing and row controls still act |
+| TBH-SHARE-ST-01 | ST | R2 / R4: numeral or heading (1, 2, 4 rows) → same control / × / a listed status's own heading → zones; → another non-zero numeral lists it; a 0 numeral changes nothing at rest or listed; a row's Project → Home shows the zones |
+| TBH-SHARE-ST-02 | ST | R2 / R3: a listed status emptied by a frame shows the Empty line and count 0, its numeral pressed and not disabled; numeral, × or heading releases it |
+| TBH-SHARE-ST-03 | ST | R6 focus: a numeral keeps it; a zone heading's lands on its pressed heading, again on its heading in the zones; a listed status's heading moves it to its numeral; × moves it to Home's h2 |
+| TBH-SHARE-DT-02 | DT every open status | R10, the key table: with coinciding groups, in_progress / Running, blocked / Blocked and awaiting_review / Needs you list the same normalised outcome (sections, pressed heading, ×, row ids in order, Approve per row, no peek, fb-tb-enter, count, no tile or memo, pulse) by numeral and by heading; × and a second press restore identical zones; watching and to do by numeral alone |
+| TBH-SHARE-EP-01 | EP en / zh | R9: titles, the numerals' "<status> (<n>)" labels and the × "Back" / "返回" unchanged, listed by every numeral and heading |
+| TBH-SHARE-EP-02, DT-03, TBM-ST-04 | rendered / ST | R7: a pressed numeral's and zone heading's computed background differ from unpressed and are not transparent; R8: listed and released sections wear fb-tb-enter on both paths; reduced motion runs no animation |
 
-| ids | file | technique | what |
-|---|---|---|---|
-| TBPR-UC-01, UC-02 | procedure-library | UC, EP | create / list / update / delete through taskboard_procedure and POST procedure: pr_ id, version, trimmed name, revision raised, scope and tasks_using in list and board, stale, 400 / 404 / 409 |
-| TBPR-BVA-01, BVA-02 | procedure-library | BVA | one refused and one accepted table row: stages 0 / 1 / 20 / 21, steps 0 / 1 / 5 / 6, names 0 / 1 / 200 / 201 code points (200 emoji), instruction 0 / 2000 / 2001, review not boolean, each refusal writing nothing; seeded with 99 procedures the 100th is accepted, the 101st limit-reached, a temporary procedure not counted, delete then create accepted |
-| TBPR-DT-01, EP-01 | procedure-library | DT, EP | PROCEDURE_NAME_TAKEN per scope (padded, NFD/NFC, rename; case variant and other scope accepted); availability by ancestry (Q2), PROCEDURE_NOT_FOUND |
-| TBPR-EP-02, EP-03, ST-01, DT-02, UC-03 | procedure-library | EP, ST, DT | start with library / temporary / none; batch validated whole; copy on use through library update / delete; taskboard_update procedure only before any binding (PROCEDURE_STARTED); Project delete removes owned procedures, tasks keep snapshots |
-| TBPF-EP-01, ST-01, DT-01, ST-02 | procedure-flow | DT, ST | attach STEP_REQUIRED / STEP_NOT_OPEN / STEP_ALREADY_STAFFED; step done → stop, release, ended closed, gated in the answer; gate predicate (todo, staffed, detached); parallel stage gate (Q4) |
-| TBPF-ST-03, ST-04, DT-02 | procedure-flow | ST, DT | completion with review (awaiting_review) and without (in_progress, file-the-review wake, PROCEDURE_COMPLETE, no done by hand); PROCEDURE_INCOMPLETE, dropped allowed (Q5) |
-| TBPF-ST-05..07 | procedure-flow | ST, DT | step refusals (NO_PROCEDURE, STEP_NOT_FOUND, STEP_NOT_OPEN, stale); skip, redo rewind and revise with session cleanup |
-| TBPF-DT-03, ST-08..10, DT-04 | procedure-flow | DT, ST | step review: REVIEW_REQUIRED / BUSY / UNAVAILABLE; step_review with Waiting row; Approve advances; Send back → todo; running supersedes; an unstaffed sibling gates instead (Q8) |
-| TBPF-ST-12..14 | procedure-flow | ST | (updated, PW) the gate paused by Stop, quiet while an authored hook is pending (Q1); step_review never wakes (ST-08); Drop / Reopen keep the snapshot and reset the review step. The gate's wake per settled stop, its repeat after the board-started turn and its end once staffed (ex TBPF-ST-11, ST-15) are TBW-ST-01 notice-run turns |
+R6 runs with view/page.mjs `dom`: every drawn node gets a page element at each commit (kept by its render slot, removed
+when no longer drawn), the document answers activeElement, and a click first focuses the pressed button as Chromium does.
+The rendered Chromium rows are static snapshots without the client's script, so focus moves cannot run there. The listed status's heading is read hook-free (the section's one heading button), since R1
+names no hook for it. Whether listing a zone also presses its coinciding numeral is unspecified and not asserted.
 
-## HOME: the Task board Home cockpit (new; docs/design/taskboard-home/README.md, the owner's answers Q1–Q7)
+## Procedure steps as task-like units (the owner, m06828–m06870; procedure design §0)
 
-| ids | file | technique | what |
-|---|---|---|---|
-| TBH-EP-01 | view (view/home-cases.mjs) | EP | Home vs a Project page: no breadcrumb, sticky pulse numerals with counts, zones in order, memo and Global procedures tile, no card, no unassigned, no bar; the Project page keeps breadcrumb and counts, no pulse / zone / bar |
-| TBH-DT-01, UC-01 | view | DT, UC | Needs you = awaiting_review, step review, waiting for the owner, unresolved userFeedback; Running; Blocked = gate and pending hook; todo / watching in no zone; Approve / Approve step only on review rows (Q2), each posting its own review id; a row title quotes |
-| TBH-ST-01 | view | ST, BVA | pulse pressed → filter of every blocked task (Approve kept) → clear-filter; pressed twice releases; a zero numeral is 0 and aria-disabled |
-| TBH-BVA-01 | view | BVA | Q4 tile order (needs first over a busier tile, tie by name, empty last), needs badges with subtree counts, completed root hidden then data-fishball-completed |
+Each step is an internal task: its status (todo, in_progress, blocked, awaiting_review, done, skipped; later stages pending)
+follows the task rules with its own sessions, the task's status is derived (blocked > awaiting_review > todo > in_progress),
+each due step wakes Fishball as its own entry, and a stage advances in the same commit once every step is done or skipped.
+Oracle in system/constants/parallel.mjs and procedures.mjs (`status`, `reviewKind`, `decision`, `copy`),
+view/constants.mjs `PROCEDURE_COPY`. Superseded and deleted: the step gate (next_step), step_review, a hook on the gate,
+a review beside an unstaffed step and the parallel-stage gate rows (TBPF-ST-02, DT-04, ST-13, R3-P2-step-review). The owner's
+correction (2026-12-06): a todo step of a started task wakes under the ordinary persistent rule, with no wake limit and no
+host block (`unstaffed` is gone).
 
-## R3: the independent review's regressions (new; relayed by the lead, 2026-12-06)
+| id | file | case |
+|---|---|---|
+| TBPS-DT-01 | procedure-parallel | rows (a)–(h) at one settled stop: each task's derived status (A running + B todo → todo; A waiting + B todo → blocked; A in review + B todo → awaiting_review); one merged wake counting entries; each due step its own entry (its status, own idle sessions, the instruction for its status, no sibling line) |
+| TBPS-ST-01 | procedure-parallel | (a) A done, B todo: B wakes at each stop, again at the gap's end for a stop inside it; B attached idle wakes with the unattended instruction; B running ends it |
+| TBPS-ST-02 | procedure-parallel | (e) A idle, B todo wake as two entries; A running before the held stop's gap ends: that wake carries B only |
+| TBPS-ST-03 | procedure-parallel | (k) the owner's Stop holds every step's wake; after Resume one wake carries the three due steps |
+| TBPS-ST-04 | procedure-parallel | (i) done / skip in either order: the stage holds after the first (the other todo), advances (Z todo) only after both |
+| TBPS-BVA-01 | procedure-parallel-gap | scheduler seam: a stop 29 999 ms after B's todo wake waits for the timer at 30 000 ms; a stop at the gap wakes at once; one wake per stop; a 4th stop wakes B again (todo, never blocked); B attached idle → unattended instruction; running → none |
+| TBPS-DT-02 | procedure-steps | derived status: blocked + in_progress → blocked; blocked + awaiting_review → blocked; awaiting_review + todo / in_progress → awaiting_review; todo + in_progress / done → todo; in_progress + done → in_progress; done + skipped → the next stage todo in the same commit; the task's blockedReason is the blocked step's |
+| TBPS-DT-03 | procedure-steps | step block: from todo STATUS_TRANSITION_NOT_ALLOWED, nothing written; from in_progress the step and task blocked; its resolved time hook keeps it blocked and wakes it with the blocked instruction; only its session running returns step and task to in_progress |
+| TBPS-ST-06 | procedure-steps | a started task's todo step wakes at each of 4 consecutive settled stops >= 30 s apart (new key, its own entry) and stays todo, never blocked by the host; attach starts it; a never-attached procedure task is a passive todo |
+| TBPS-ST-07 | procedure-steps | decisions by review id: Approve of A's step review ends A only (B keeps its review, the stage holds); a repeated and a stale Approve are refused with no change; Approve of B advances; the last done with a review files kind final, whose Approve makes the task done |
+| TBPS-V-01 | view/procedure-card-cases | the card's "Stage n/N" and "Stage n/N · staffing" (todo only), each step row's status chip, a step review's "Review stage n/N: <step>", the final review's "Accept" |
+| TBPF-EP-01, ST-01, ST-03, DT-02, ST-05, ST-07, DT-03, ST-08, ST-09, ST-14 | procedure-flow | (updated, §0) attach starts a todo step; done is done at once with its workers (never awaiting_review) and the next stage todo; final review kind final; every manual status but dropped PROCEDURE_INCOMPLETE (allowed [dropped]); skip / redo to todo; a step review (kind step) makes the task awaiting_review and its Approve records decision approved; Send back returns the step and task to todo; Drop returns the current unfinished steps to todo |
+| TBW-ST-01, TBPR-EP-02, TBPR-DT-02, TBH-DT-01, R3-P2-filter | wake-delivery, procedure-library, view/home-cases | (updated, §0) a todo step's own entry; first stage todo; step wake views ignored in an unchanged-procedure check; a step review under Needs you and the Awaiting review filter |
+
+### Regressions of the hostile review (2026-12-06, relayed by the lead; TBPS-R-*)
+
+| id | file | case |
+|---|---|---|
+| TBPS-R-01 | fresh-install | P1-A: a staging board in fishball_task_scopes_v3_1 (old step state, next_step / step_review) is deleted on first start; the board starts empty in v3_2; a restart wipes nothing (TBV3-UP-ST-01's domain lists updated) |
+| TBPS-R-02 | procedure-regressions | P1-B: Approve / Send back of A's step review → the next notice is one wake carrying the decision and B's todo entry; B keeps waking |
+| TBPS-R-03 | procedure-regressions | Reopen of a dropped never-attached procedure task: the instruction is delivered and repeated after a stop; its steps never wake on their own |
+| TBPS-R-04 | procedure-regressions | re-attaching a step's session is a no-op (workers once); after Send back with B blocked, re-attaching A's session starts A |
+| TBPS-R-05 | procedure-regressions | {procedure, watching, watch} on a never-attached todo task: PROCEDURE_INCOMPLETE, nothing written |
+| TBPS-R-06 | procedure-regressions | a step block follows the task rule: a todo step is STATUS_TRANSITION_NOT_ALLOWED; over a pending question it replaces it (one current question, the old card gone); over a waiting session it is accepted and the step stays blocked / waiting_for_owner with the new block |
+| TBPS-R-07 | procedure-regressions | sessions_list throws / answers ok false: the attached session reads unknown, no wake, binding kept; a good read restores idle |
+| TBPS-R-08 | procedure-regressions | one sidebar line "<Status>: <title> · <step>" per step entering blocked / awaiting_review, none for the derived task change |
+| TBPS-R-09 | procedure-regressions | the heading counts tasks: two due steps of one task read "1 task needs you" (TBPS-DT-01, ST-02, ST-03 updated) |
+| TBPS-R-10 | view/review-wording-cases | Accept / 接受 for a final review (plain tasks too), Approve / 批准 with "Review stage n/N: <step>" for a step review: card, Home Needs you, waiting-row slot (AP.label updated) |
+| TBPS-R-11 | dsh-fishball/packages/core/ui/tests/step-review-waiting-row | core's collapsed waiting panel shows "Review stage n/N: <step>" from row.contributed.step |
+
+## Procedure auto-judge (the lead's requirements of 2026-12-07; J §n is their section)
+
+The owner's decision Q16 ("去掉，只做步骤判断"): a return no longer appends notes (TBU-UC-01, EP-02..04, DT-01, ST-01 and
+R3-P2-updater deleted with their constants and the `patch` helper). Oracle values in system/constants/judge.mjs `JUDGE`
+(test data `JUDGE_FIXTURE`) and view/constants.mjs `AUTO_JUDGE`; the scripted judge (system/ext.mjs `judge*`) records each
+call's tools, user blocks, output cap and reasoning effort, and answers fake-llm scripts with raw tail chunks, a finish
+override or a hold. Wake entries derive the step line's suffixes (run, auto-judge, redo note, step judge) from the step
+view (system/procedures.mjs `assertStepEntry`).
 
 | id | file | technique | case |
 |---|---|---|---|
-| R3-P1-4 | view/feed-cases | ST, EP | mount → frame → unmount → remount without frames: a read naming another manager (old and new manager's conversation), a 503 `board-unavailable`, a late frame on the left subscription; no old contents or control |
-| R3-P2-preview | view/project-cases | ST | A's delete preview answered after a move to B: no dialog or Delete on B, none on return to A; a fresh trash confirms A |
-| R3-P2-filter | view/home-cases | ST | two sibling step reviews under the Blocked filter: one Approve step each by name; approving the second leaves the first pending |
-| R3-P2-updater | auto-update, view/cases | EP | the request row's `step: {id, name}` of the bound step only (no sibling, no instruction), none when Off; the privacy note names the step (en, zh; the owner's copy) |
-| R3-P3 | view/owner-action-cases | BVA, EP | Reopen line with 499 / 500 / 501 astral symbols (the host's code-point bound) and a line break: intact round trip; never a cut short of 500 or a line break sent |
+| TBPR-BVA-03 | procedure-library | BVA, EP | autoJudge omitted / '' / blank → '', padded → trimmed, 1000 emoji / CJK kept; 1001, number, null, object → invalid-input `stages[1].steps[1].autoJudge`, nothing written |
+| TBPR-UC-04 | procedure-library | UC | update, owner route, inline add (`tasks[0].procedure.…`), inline update, revise accept and refuse it; a task copy keeps it through a library edit |
+| TBPF-BVA-02 | procedure-flow | BVA, EP | redo note 1000 / padded / '' (drops) / again / omitted (drops), run +1 each; 1001, number, null, object → field note; a note on done / skip / block / revise → field note; nothing written |
+| TBPF-ST-15 | procedure-flow | ST | run absent or 1 at first; redo +1; a rewound later step reopens with run +1 and without its old note; attach and block keep the run |
+| TBPF-ST-16 | procedure-flow | ST | the rewind fix: redo clears approved on the target and on steps reset to pending; Send back keeps the run; a fresh step review and Approve are needed again |
+| TBJ-UC-01 | step-judge | UC | the request: fixed system text, one user text block {task, step, targets, report} with < / ｜ escaped, targets = the step and every earlier-stage step in stage order, one step_transition schema |
+| TBJ-DT-01 | step-judge | DT a, b | model off, no / blank autoJudge, a plain task, a blocked step, a step in review, a complete procedure: no request, no judge line |
+| TBJ-DT-02 | step-judge | DT c, d | stopped / truncated / empty / blank / not current: no request, one skip line with its word |
+| TBJ-EP-01 | step-judge | EP, BVA | accepted: the call alone, beside text, beside reasoning; note 1 and 1000 code points → handoff {unsure, note} and one step-judge line |
+| TBJ-EP-02, EP-03 | step-judge | EP | invalid-output: reply shapes (text only, two calls, wrong name, bad JSON, max-tokens, finish stop, unknown chunk) and arguments (extra key, verdict, redoStepId rules, note bounds and type) |
+| TBJ-EP-04 | step-judge | EP | model-failed, rate-limited (RATE_LIMIT / 429), input-budget with no stream; a 20 KB report fits whole |
+| TBJ-BVA-01 | step-judge | BVA | input bytes exactly 32768 → sent; 32769 → no stream, input-budget |
+| TBJ-ST-01 | step-judge | ST | done applied: stopped then released, the next stage todo and woken, the judged step not named; the last step completes the procedure and Fishball is woken to file the review |
+| TBJ-DT-03 | step-judge | DT | done on an owner-review step → handoff (removed by a later status change); redo applied to an earlier step (run 2, note, sessions closed, wake suffixes) or to itself; redo beside a step review → handoff |
+| TBJ-DT-04 | step-judge | DT | fences at apply: the step skipped meanwhile / binding detached → stale, current work refused → not-current, an unrelated add → applied |
+| TBJ-BVA-02 | step-judge | BVA, ST | a request that never answers holds the wake through a settled stop, is handed off {unsure, timeout} by the ≈30 s deadline, then wakes with " · step judge: unsure \"timeout\"" |
+| TBJ-ST-02 | step-judge | UC | a judged return still records lastReport and a held notice; no note change, no patch |
+| TBJ-V-01 | view/cases | EP en / zh | the one-sentence privacy note; the old disclosure gone |
+| TBJ-V-02..04 | view/procedure-judge-cases | EP, ST | the editor's Auto-judge disclosure (after Instruction, open with text, field, labels, code-point counter), Save's round trip and typed text, a refusal's aria-invalid |
+| TBJ-V-05 | view/procedure-judge-cases | ST en / zh | the task flow's judge button: shown only with autoJudge, toggles its text and aria-expanded |
 
-## Kept, updated for v3
+Not covered: model-unavailable (no harness way to make the owner's route unavailable without the settings route refusing
+it), old stored steps without autoJudge (no seeding of a v3_2 board with old steps), and a restart while a judge runs.
 
-| file | ids | change |
-|---|---|---|
-| board | TBS-* | ten tools (TBP3: taskboard_procedure, taskboard_step); GET board adds `defaultProjectId`, `projects` and (TBP3) `procedures` |
-| fresh-install, inert, project-delete | TBV3-UP-*, TBS-EP-07, TBP-DEL-* | TBP3 Q10: domain `fishball_task_scopes_v3_1`, `fishball_task_scopes_v3` retired, no procedure on first start; the procedure route 503 without core; the delete preview's keys add `procedure_ids` and `procedures` |
-| owner-drop, owner-reopen, owner-approve, owner-waiting, close, status-table, waiting, review-findings, owner-action-delivery, sidebar-notice, poll-watch* , acceptance-binding-invariants, acceptance-watching | TBO-, TBA-, TBOW-, TBC-, TBT-, TBW8-, TBR-, … | subtask row, progress and the stored-board sweep of pre-ST31 boards removed; reopen wake checks the v3 entry head |
-| acceptance-task-flow | TBPICK-NUDGE-* | Send back's own rows moved to send-back; the passive Todo context names the Project (PW above) |
-| acceptance-block-hooks | TBPICK-BLOCK-*, FEEDBACK-ST | the legacy-file row removed (PW above) |
-| owner-approve, view/approve-cases | TBA-*, TBA-V-ST-03 | reviewId mandatory (missing / empty → 400 field reviewId); a task not awaiting review → REVIEW_STATUS_CHANGED {status}; wrong expectedVersion → stale; unreachable worker → REVIEW_UNAVAILABLE naming it; the board shows each refusal's own copy (REVIEW_STALE is gone) |
-| acceptance-owner-stale, acceptance-review-actions, acceptance-board-scroll | TBOWNER-*, TBPICK-REVIEW-UI, CLOSE-SCROLL | a newer review is REVIEW_REPLACED for Approve and Send back; Send back needs no expectedVersion |
-| rules, rules-waiting, wake | RL-, RW-, WK- | tasks carry `project_id`; hold rows removed; entries have the v3 head and no percent (PW: WK-DT-02 above) |
-| view (cases, card-cases, quote-cases, owner-action-cases, approve-cases) | TBV-, TBQ-, TBRI-, TBA-V- | cards drawn in the Default Project; average, percent, tree, shared-badge and imported rows removed |
+### Review findings of the step judge (the lead, 2026-12-07; failing-first rows, tagged R1–R6, P2a–P2c)
 
-Removed with v3: cutover, rollback-snapshot (and system/rollback-fixture.mjs), acceptance-root-sections (task tree),
-auto-update-strict (merged into auto-update).
-## Slimmed (the R3 test refactor, 2026-12-06)
+The fake core answers an aborted current-work check false, as core's interception does, and can hold that check
+(`coreCurrentWorkHold`); a turn-finished carries the turn's own `turnFinal.message` and can be re-offered to the
+interceptor alone (`observe: false`); a scripted redoStepId `{target: name}` becomes that target's request key.
 
-Files split by business area: owner.test.mjs became owner-drop (TBO-EP-01..04, BVA-01, DT-01..03, ST-01..04),
-owner-reopen (TBO-EP-11..14, BVA-11..14, DT-11, ST-11) and owner-action-delivery (TBO-ST-12, ST-13, NT-03, NT-04 beside
-TB-OWNER-DELIVERY-*); the withdrawn owner writes (TBO-EP-21) and the guide (TBO-EP-31, EP-32) moved to board.
-view/quote-cases.mjs became card-cases (cards and summary), quote-cases (composer insertion) and owner-action-cases (the
-inline Drop / Reopen controls, keyboard and focus), with their readers in board-readers. system/constants.mjs re-exports
-one module per business fixture (system/constants/). No case id was dropped; the rows below were merged or turned into
-tables (one case, each input labelled in its assertions) because they cover the same partition through the same path:
+| id | file | finding | case |
+|---|---|---|---|
+| TBJ-UC-01 (updated) | step-judge | R1, R3 | the user JSON is exactly {instruction, autoJudge, run, report, targets}, targets {id S1…, name}, no task / real step id / stage / review; the enum is the keys; report is turnFinal.message's text, not an older finalMessage |
+| TBJ-DT-02 (updated) | step-judge | R1 | turnFinal.reason max-tokens → not-completed; no message this turn → empty-report (an older finalMessage ignored); this turn's message truncated → truncated |
+| TBJ-EP-03 (updated) | step-judge | R3 | a real step id as redoStepId (earlier, sibling) and a key outside the targets are invalid-output |
+| TBJ-DT-03 (updated) | step-judge | R3, P2b | a redo by request key applies to the mapped real step; a redo handed off beside a step review keeps redoStepId (real) |
+| TBJ-ST-01 (updated) | step-judge | R2 | the single-stage completion by the model is gone (now TBJ-DT-05) |
+| TBJ-DT-05 | step-judge | R2, P2b | a last-stage step (single-stage too) and an owner-review step are never transitioned: done / redo → handoff with the real redo target, nothing applied; the wake line ends " · step judge: redo … (redo <id>)" |
+| TBJ-DT-06 | step-judge | R3 | the model turned off during the current-work check → no request; during the call → nothing applied, no handoff, skip "off" |
+| TBJ-DT-07 | step-judge | R4 | a done decided while the owner's Drop closes the task → dropped, the step not done, skip "stale"; a handoff keeps task.version (Drop with the earlier version succeeds) |
+| TBJ-BVA-02 (renamed) | step-judge | R5 | the deadline's handoff {unsure, timeout}, its one line and the wake survive the aborted signal |
+| TBJ-ST-03 | step-judge | R6 | a return re-offered to the interceptor alone holds the step at most 30 s and the held stop then wakes by itself; a recorded return re-offered holds nothing |
+| TBJ-ST-04 | step-judge | P2a | a due parallel sibling wakes while one step is judged; a first round ending late does not release the second round's hold |
+| TBPS-R-12 | fresh-install | P2c | a stored board without autoJudge / run reads '' and run 1 on opened steps; a rewound step that ran reopens with run 2 |
 
-| was | now | kept partitions / why the merge is safe |
-|---|---|---|
-| TBO-EP-01 / EP-11 (10 bodies each), TBO-BVA-01 / BVA-11 (5 versions each), TBA-EP-03 (12 bodies) | one table case per route (system/owner.mjs versionedWriteRefusals, BAD_BODIES + BAD_REVIEW_BODIES) | every body and version input kept; refusals write nothing, so the inputs share one task |
-| TBO-EP-03 (2), EP-04 (4), EP-13 (4), DT-01 idle / running and the four op failures, DT-02 (4 other statuses), BVA-12 (5), BVA-14 (4), BVA-13 (5), ST-12 ui.asks (2) | one table case each | every status, outcome, instruction bound (1 / 500 / 501 code points, 500 / 501 emoji, line breaks, absent / null / empty / blank) kept |
-| TBT-DT-01 (36 cells), TBT-EP-01 (6) | TBT-DT-01 transport cells (allowed, no-op, block / review replaced, one refusal per code), TBT-EP-01 every status | the full 6 × 6 × session-mix matrix stays in rules.test (RL-DT-01..03); the system keeps transport, no-op, replacement, atomic refusal, version and read / view parity |
-| TBT-DT-02 / DT-03 (closed × running / waiting, 4 each), TBT-DT-04 × running (3) | one table case each; DT-02's four cells share one manager stop | each closed status × session state kept |
-| TBW-UC-01 same evaluation | TBW-UC-01 one notice (two in_progress tasks) | two tasks at one stop share a notice |
-| TBW-ST-01 uncapped | TBW-ST-06, R3-P2-stop | each shows two distinct ordinary owner stops each waking an unattended task |
-| TBW-EP-02 running, TBW-EP-05 (4), TBW-EP-03 (4), TBW-ST-04 | TBW-EP-05 session × status table (one stop, then ST-04's second stop) | every running / runningSubagents input and every non-waking status; EP-02 unknown stays its own case (it fails target a) |
-| TBPF-ST-11, ST-15 | TBW-ST-01 notice-run turns (third cause) | the gate's entry at both stops, new keys, no third wake, no wake once staffed and running |
-| TBPR-BVA-01 (18 cases) | two table cases (refused, accepted) | every bound kept; no per-input retirement |
-| TBW-RS-03..05's whole-gap waits | waits until a held stop would be due | the 29 999 / 30 000 ms boundaries are TBWP-BVA-02, ST-03, ST-04 |
+### Review round 2 of the step judge (2026-12-07; failing-first rows from the reviewer's probes RR2-A…E, H)
+
+| id | file | finding | case |
+|---|---|---|---|
+| TBJ-RR2-01 | step-judge-rr2 | P1 | a redo to an approved owner-review step, or rewinding past one, → handoff {redo, real target}; the approval stands |
+| TBJ-RR2-02 | step-judge-rr2 | P2-2 | two parallel steps judged done at once → both done; a done while Fishball staffs the sibling → applied; a redo refused because a sibling entered review meanwhile → tried again, handed off; no skip line |
+| TBJ-RR2-03 | step-judge-rr2 | P2-3 | while the judge's post-call current-turn check is held, the owner's Drop answers at once; the late done → stale |
+| TBJ-RR2-04 | step-judge-rr2 | P3-4 | a handoff, then a skipped (truncated) round → the old handoff is gone |
+| TBJ-RR2-05 | step-judge-rr2 | P3-5 | a done in flight while Fishball redoes and re-staffs, or the model is turned off → no step-judge line, only skip stale / off |
+| TBJ-RR2-06 | step-judge-commit | TBJ-BVA-02 flake (R1) | every board state a change listener sees with the step's handoff (unsure invalid-output; done of an owner-review step; done of a last-stage step) carries its step-judge line (one commit) |
+| TBJ-RR2-07 | step-judge-commit | TBJ-BVA-02 flake (R2) | every board state a change listener sees with the verdict applied (done; redo of itself → todo) carries its step-judge line (one commit). Not covered: a failing handoff write (R3; it latches the board until a restart, no harness hook) |

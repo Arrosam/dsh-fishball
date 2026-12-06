@@ -3,42 +3,39 @@
  * one, while any wake condition holds; retry it under the same dedupe key.
  */
 import { NAMESPACE } from './constants/host.js'
+import { ID } from './constants/persistence.js'
 import { LOG } from './constants/presentation.js'
 import { SCHEDULE } from './constants/scheduling.js'
 import { CLOSED_STATUSES, STATUS } from './constants/statuses.js'
 import { HOOK, resolveBlocks } from './blocks.js'
 import { POLL, completePoll, nextPoll, reservePoll, resolveWatches, watchNoticeCurrent } from './watches.js'
-import { canRemind, isEligible, WAKE_TEXT, wakeEntry, wakeNotice } from './wake.js'
-import { forceHostStatuses, sessionsOf, withWakeActivity } from './tasks.js'
+import { canRemind, isDue, isEligible, WAKE_TEXT, wakeEntry, wakeNotice } from './wake.js'
+import { forceHostStatuses, runsProcedure, sessionsOf, unitOf, unitSessions, unitsOf, withWakeActivity } from './tasks.js'
 import { claimOf } from './projects.js'
 
 const noticeKey = (noticeId) => SCHEDULE.notifyKeyPrefix + noticeId
 const batchSeparator = '\n\n'
-/**
- * Whether a wake item or cause still stands for `task`: an Approve's notice while it is done, the
- * owner's Reopen or Send back instruction only while it is todo (as wake.js ownerStands; Fishball moving
- * it out of todo resolves it), anything else while it is open; a watch's only for its current arm.
- */
+/** Whether a wake item or cause still stands for `task`: an Approve's while done, an owner instruction while its unit (the task or a step) is todo, else while open; a watch's for its current arm. */
 const ownsWake = (item, task) => item.taskIds?.includes(task.id) && watchNoticeCurrent(item, task)
   && (item.closed ? task.status === STATUS.done
-    : item.instruction ? task.status === STATUS.todo : !CLOSED_STATUSES.includes(task.status))
+    : item.instruction ? unitOf(task, item.stepId)?.status === STATUS.todo : !CLOSED_STATUSES.includes(task.status))
 /** A cause with no task (a general notice) always stands; else while one of its tasks, not `held`, owns it. */
 const causeStands = (cause, byId, held = new Set()) => !cause.taskIds?.length
   || cause.taskIds.some((id) => !held.has(id) && byId.has(id) && ownsWake(cause, byId.get(id)))
 
 /**
  * One reason a reserved wake was composed, kept on the item so each is checked again before the first
- * handoff (flush): `entry` a task entry of the merged notice (`context`: a dependency change that
- * rides along only beside another cause), else a notice's own text.
+ * handoff: `entry` a task's or a procedure step's (`stepId`) entry of the merged notice (`context`: a dependency
+ * change that rides along only beside another cause), else a notice's own text.
  */
-const entryCause = (taskId, text, context = false) => ({ taskIds: [taskId], text, entry: true, ...(context ? { context } : {}) })
-const causeOf = ({ taskIds = [], text, closed, instruction, watchId }) => ({
-  taskIds, text, ...(closed ? { closed } : {}), ...(instruction ? { instruction } : {}), ...(watchId !== undefined ? { watchId } : {}),
+const entryCause = (taskId, text, { context, stepId } = {}) => ({ taskIds: [taskId], text, entry: true, ...(context ? { context } : {}), ...(stepId ? { stepId } : {}) })
+const causeOf = ({ taskIds = [], text, closed, instruction, watchId, stepId }) => ({
+  taskIds, text, ...(closed ? { closed } : {}), ...(instruction ? { instruction } : {}), ...(watchId !== undefined ? { watchId } : {}), ...(stepId ? { stepId } : {}),
 })
-/** The wake's text: its task entries merged under one heading first, then each other cause's own text in order. */
 function causeText(causes) {
-  const entries = causes.filter((cause) => cause.entry).map(({ text }) => text)
-  return [...(entries.length ? [wakeNotice(entries)] : []), ...causes.filter((cause) => !cause.entry).map(({ text }) => text)].filter(Boolean).join(batchSeparator)
+  const entries = causes.filter((cause) => cause.entry)
+  // The heading counts tasks; a task's due steps are entries of it.
+  return [...(entries.length ? [wakeNotice(entries.map(({ text }) => text), new Set(entries.map(({ taskIds }) => taskIds[0])).size)] : []), ...causes.filter((cause) => !cause.entry).map(({ text }) => text)].filter(Boolean).join(batchSeparator)
 }
 
 function dependencyChange(task, byId, prior) {
@@ -50,19 +47,16 @@ function dependencyChange(task, byId, prior) {
   return { id: block.id, status, pending: changed || (prior?.id === block.id && prior.pending === true) }
 }
 
-/** The wake state without its owner instruction: Fishball moved the task out of todo, which resolves it. */
 const withoutOwner = ({ owner: _resolved, ...rest }) => rest
-
 export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = new Set() }) {
   const blocks = resolveBlocks(forceHostStatuses(doc, stateOf, { at: now, held }).doc, { now, held })
   const watches = resolveWatches(blocks.doc, { now, held })
-  // A fired watch returns its task to in_progress; the procedure's hold (rule 0b) applies before any wake.
+  // A fired watch returns its task to in_progress, and a resolved step hook moves its task: settle both before any wake.
   let next = forceHostStatuses(watches.doc, stateOf, { at: now, held }).doc
   const byId = new Map(next.tasks.map((task) => [task.id, task]))
   const wakes = { ...next.wakes }
   const available = deliverable && !next.outbox.some((item) => item.cycle)
-  // Every condition keeps waking Fishball (the owner, 2026-12-05): each settled stop may carry one wake,
-  // whether or not its turn changed the board, but never sooner than the gap after the last wake.
+  // Each settled stop may carry one wake while any condition holds, never sooner than the gap (the owner, 2026-12-05).
   const gapEnd = (next.wokeAt ?? Number.NEGATIVE_INFINITY) + SCHEDULE.wakeGapMs
   const newStop = available && stopKey != null && next.stops !== stopKey
   const canReserve = newStop && now >= gapEnd
@@ -71,37 +65,49 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
   const actionable = pending.filter((item) => causeStands(item, byId, held))
   const entries = []
   const context = []
-  /** The owner's Reopen or Send back texts that still stand: their tasks are still todo. */
   const standing = []
   const members = new Set(actionable.flatMap((item) => item.taskIds ?? []))
+  // A notice covers its own unit (never a sibling step); an owner instruction between stops takes its task's due units along.
+  const covered = new Set(actionable.flatMap((item) => (item.taskIds ?? []).map((id) => item.stepId ?? id)))
+  const riding = new Set(actionable.filter((item) => item.instruction).flatMap((item) => item.taskIds ?? []))
   for (const task of next.tasks) {
     if (held.has(task.id)) continue
-    const prior = wakes[task.id] ?? {}
-    const dependency = dependencyChange(task, byId, prior.dependency)
-    if (dependency) wakes[task.id] = { ...prior, dependency }
-    if (prior.owner && task.status !== STATUS.todo) wakes[task.id] = withoutOwner(wakes[task.id])
-    if (!canReserve || members.has(task.id)) continue
     const sessions = sessionsOf(next, task.id, stateOf)
-    const consumed = { ...wakes[task.id], ...(dependency ? { dependency: { ...dependency, pending: false } } : {}) }
-    const free = canRemind(task, sessions)
-    const owner = free ? wakes[task.id]?.owner : undefined
-    if (isEligible({ task, sessions }) || owner) {
-      if (owner) standing.push(causeOf({ taskIds: [task.id], text: owner.text, instruction: true }))
-      else entries.push(entryCause(task.id, wakeEntry({ task, sessions })))
-      members.add(task.id)
-      wakes[task.id] = consumed
-    } else if (free && dependency?.pending) {
-      // A changed dependency that did not resolve the hook is context, never a wake of its own.
-      context.push({ task, consumed, entry: entryCause(task.id, wakeEntry({ task, sessions, instruction: WAKE_TEXT.dependencyChanged }), true) })
+    // Each unit is woken by the same rules (m06860); a running procedure's task itself carries only the owner's Reopen.
+    const ownerOnly = runsProcedure(task)
+    for (const unit of ownerOnly ? [...unitsOf(task), task] : unitsOf(task)) {
+      const step = unit === task ? null : unit
+      if (step && held.has(step.id)) continue
+      const own = unitSessions(task, unit, sessions)
+      const prior = wakes[unit.id] ?? {}
+      const dependency = dependencyChange(unit, byId, prior.dependency)
+      if (dependency) wakes[unit.id] = { ...prior, dependency }
+      if (prior.owner && unit.status !== STATUS.todo) wakes[unit.id] = withoutOwner(wakes[unit.id])
+      if (!(canReserve || riding.has(task.id)) || covered.has(unit.id)) continue
+      const consumed = { ...wakes[unit.id], ...(dependency ? { dependency: { ...dependency, pending: false } } : {}) }
+      const free = canRemind(unit, own)
+      const owner = free ? wakes[unit.id]?.owner : undefined
+      if ((step || !ownerOnly) && isEligible({ task, unit, sessions: own }) || owner) {
+        if (owner) standing.push(causeOf({ taskIds: [task.id], text: owner.text, instruction: true, stepId: step?.id }))
+        else entries.push(entryCause(task.id, wakeEntry({ task, sessions, step }), { stepId: step?.id }))
+        members.add(task.id)
+        wakes[unit.id] = consumed
+      } else if (free && dependency?.pending) {
+        // A changed dependency that did not resolve the hook is context, never a wake of its own.
+        context.push({ unitId: unit.id, consumed, entry: entryCause(task.id, wakeEntry({ task, sessions, step, instruction: WAKE_TEXT.dependencyChanged }), { context: true, stepId: step?.id }) })
+      }
     }
   }
   if (entries.length > 0 || standing.length > 0 || actionable.length > 0) {
-    for (const { task, consumed, entry } of context) {
+    for (const { unitId, consumed, entry } of context) {
       entries.push(entry)
-      members.add(task.id)
-      wakes[task.id] = consumed
+      members.add(entry.taskIds[0])
+      wakes[unitId] = consumed
     }
   }
+  // A step's wake record goes with the step: only current steps keep one (the map never grows with the stages).
+  const current = new Set(next.tasks.flatMap(unitsOf).map((unit) => unit.id))
+  for (const id of Object.keys(wakes)) if (id.startsWith(ID.step) && !current.has(id)) delete wakes[id]
   let outbox = next.outbox
   if (available && (canReserve || pending.length)) {
     // A fired watch's own text comes last, after the merged entries and the owner's notices.
@@ -117,9 +123,12 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
         next = withWakeActivity(next, taskId, noticeId, now)
         if (byId.has(taskId)) wakes[taskId] = { ...wakes[taskId], lastAt: now }
       }
-      // An owner instruction stands until Fishball moves its task out of todo: later stops repeat its text.
+      // Each woken step's own last wake, as the board shows it per step.
+      for (const { stepId } of entries) if (stepId) wakes[stepId] = { ...wakes[stepId], lastAt: now }
+      // An owner instruction stands until Fishball moves its unit out of todo: later stops repeat its text.
       for (const item of actionable) if (item.instruction) for (const id of item.taskIds) {
-        if (byId.get(id)?.status === STATUS.todo) wakes[id] = { ...wakes[id], owner: { text: item.text } }
+        const unit = byId.has(id) ? unitOf(byId.get(id), item.stepId) : undefined
+        if (unit?.status === STATUS.todo) wakes[unit.id] = { ...wakes[unit.id], owner: { text: item.text } }
       }
       outbox = [...outbox, { noticeId, taskIds: [...members], text, cycle: canReserve ? stopKey : noticeId, wake: true, causes }]
       // An owner instruction sent inside the gap spends a new stop too: a later stop must follow a turn.
@@ -131,16 +140,9 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
   return { doc: { ...next, wakes, outbox, heldStop: stopKey ?? null }, nextAt: deadlines.length ? Math.min(...deadlines) : undefined }
 }
 
-/**
- * @param deps.store - the board store; deps.stateOf(binding) - observed session state;
- * @param deps.deliverable(doc) - Fishball idle, not paused (doc.paused), no open card, core bound;
- * @param deps.notify(input) - core's manager.notify;
- * @param deps.now, deps.newId, deps.logger.
- */
 export function createScheduler({ store, stateOf, deliverable, notify, now, newId, logger, runPoll }) {
   let timer
   let tail = Promise.resolve()
-  /** taskId → how many owner actions hold it out of waking now (`hold`). */
   const holds = new Map()
   let disposed = false
   let runningPoll
@@ -181,10 +183,9 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
     arm(nextAt)
   }
 
-  /** The board's next deadline (a hook, a watch, the gap's end) and a failed notify's retry time. */
+  /** The board's next deadline (a hook, a watch, the gap's end), a failed notify's retry time and the failed flushes in a row. */
   let deadline
   let retryAt
-  /** Consecutive flushes with a failed notify: each doubles the retry delay (SCHEDULE.notifyRetry). */
   let failedFlushes = 0
   const arm = (nextAt) => { deadline = nextAt; rearm() }
   const rearm = () => {
@@ -194,13 +195,9 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
     const due = Math.min(deadline ?? Number.POSITIVE_INFINITY, retryAt > now() ? retryAt : Number.POSITIVE_INFINITY)
     if (disposed || !Number.isFinite(due)) return
     timer = setTimeout(() => { timer = undefined; void evaluate() }, Math.min(Math.max(due - now(), 0), SCHEDULE.maxTimerMs))
-    // As core's reminder timer: a pending wake never keeps a stopping process alive.
     timer.unref?.()
   }
-  /**
-   * A failed notify leaves its item reserved; nothing else may evaluate again soon (an unattended board
-   * has no binding to poll and Fishball stays idle), so the scheduler's own timer retries it.
-   */
+  /** A failed notify stays reserved and nothing else may evaluate soon (an unattended board), so this timer retries it. */
   const retryAfter = (failed) => {
     const { firstMs, maxMs, factor } = SCHEDULE.notifyRetry
     failedFlushes = failed ? failedFlushes + 1 : 0
@@ -214,23 +211,22 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
   } }))
 
   /**
-   * A reserved wake as it may be handed off now: before its first handoff, only the causes that still
-   * stand (a task closed, or an owner instruction resolved, since the reservation drops out), under the
-   * reserved key; frozen from then on. It waits while a task of a standing cause is held (hold()).
+   * A reserved wake as it may be handed off now: before its first handoff only the causes that still
+   * stand, under the reserved key; frozen from then on. It waits while a standing cause's task is held.
    */
   async function prepareWake(noticeId) {
     const { result } = await store.change((doc) => {
       const item = doc.outbox.find((entry) => entry.noticeId === noticeId)
       if (!item || !deliverable(doc)) return {}
       const byId = new Map(doc.tasks.map((task) => [task.id, task]))
-      // A task entry stands only while its task would still wake Fishball now; it no longer does once a
+      // An entry stands only while its task (or step) would still wake Fishball now; it no longer does once a
       // session started running or Fishball moved the task (e.g. to awaiting_review) since the reservation.
       const eligible = (cause) => !cause.entry || cause.context
-        || cause.taskIds.some((id) => byId.has(id) && isEligible({ task: byId.get(id), sessions: sessionsOf(doc, id, stateOf) }))
+        || cause.taskIds.some((id) => byId.has(id) && isDue({ task: byId.get(id), sessions: sessionsOf(doc, id, stateOf) }, cause.stepId ?? id))
       const standing = item.causes.filter((cause) => causeStands(cause, byId) && eligible(cause))
       const current = standing.some((cause) => !cause.context) ? standing : []
       const held = heldTasks(doc)
-      if (current.some((cause) => cause.taskIds.some((id) => held.has(id)))) return {}
+      if (current.some((cause) => held.has(cause.stepId) || cause.taskIds.some((id) => held.has(id)))) return {}
       // After the first possible handoff, never reuse a dedupe key with another payload.
       if (item.frozen) return { ready: item }
       const text = causeText(current)
@@ -243,10 +239,9 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
   }
 
   /**
-   * Send what the outbox holds; an accepted item leaves it. A wake waits until Fishball may be told
-   * (a held report, `wake: false`, is admitted by core at Fishball's next turn and may go now). One
-   * failed item does not hold back the others; it stays reserved and is retried under the same
-   * dedupe key, which core deduplicates, so the debit is kept and never charged twice.
+   * Send what the outbox holds; an accepted item leaves it. A wake waits until Fishball may be told (a
+   * held report, `wake: false`, may go now). A failed item stays reserved and is retried under the
+   * same dedupe key (core deduplicates), never holding back the others.
    */
   async function flush() {
     let failed = false
@@ -259,7 +254,6 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
         await notify({ pluginId: NAMESPACE, dedupeKey: noticeKey(item.noticeId), text: item.text, wake: item.wake })
       } catch (error) {
         logger.warn(LOG.notifyFailed, error?.code ?? error?.name)
-        // Kept reserved (no second debit); the view shows its tasks' delivery as unconfirmed.
         failed = true
         if (!item.unconfirmed) await store.change((doc) => ({ doc: { ...doc, outbox: doc.outbox.map((entry) => entry.noticeId === item.noticeId ? { ...entry, unconfirmed: true } : entry) } }))
         continue
@@ -270,11 +264,7 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
   }
 
   let currentCycle
-  /**
-   * Retain the last settled stop for later timers and owner writes while the coordinator is idle.
-   * `stopKey`: a new settled stop; null drops the retained one (a manager turn started); omitted
-   * re-evaluates against the retained one.
-   */
+  /** `stopKey`: a new settled stop; null drops the retained one (a manager turn started); omitted re-evaluates against it. */
   function evaluate(stopKey) {
     const run = tail.then(async () => {
       if (disposed || !store.canWrite()) return
@@ -302,21 +292,20 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
   return Object.freeze({
     evaluate,
     /**
-     * Keep `taskId` from waking Fishball, and from any host-forced status change, until the
-     * returned release is called (a close, close-service.js closeTask: its stops end a wait or a run, which
-     * would otherwise move the task or wake Fishball for the task being closed). A reserved wake of it
-     * is not sent meanwhile either.
+     * Keep a task (a close: also its host-forced statuses and reserved wake) or a step being judged (its own wake only)
+     * from waking Fishball until the returned release, which evaluates again.
      */
-    hold(taskId) {
-      holds.set(taskId, (holds.get(taskId) ?? 0) + 1)
+    hold(id) {
+      holds.set(id, (holds.get(id) ?? 0) + 1)
       cancelStalePoll(store.read())
       let released = false
       return () => {
         if (released) return
         released = true
-        const left = holds.get(taskId) - 1
-        if (left > 0) holds.set(taskId, left)
-        else holds.delete(taskId)
+        const left = holds.get(id) - 1
+        if (left > 0) holds.set(id, left)
+        else holds.delete(id)
+        void evaluate()
       }
     },
     flush: () => evaluate(),

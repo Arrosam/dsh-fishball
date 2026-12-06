@@ -1,58 +1,46 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { normalizeConfig } from '../src/config-values.js'
-import { includesMail, LIVE, liveWorld, SECOND_MS, VERDICT, WAKE_REPLY, world, ZONE } from './fixtures.mjs'
+import { attachedWorld, HANDOFF, includesMail, VERDICT, WAKE_REPLY, world, ZONE } from './fixtures.mjs'
 
 const NY = { timeZone: ZONE.newYork }
 const FIRST = 1
-const POLL_MS = LIVE.pollSeconds * SECOND_MS
 const at = (dateTime) => Date.parse(dateTime)
 const digests = (s) => s.batches.filter(({ kind }) => kind === 'digest')
 
-async function newDay(t, start, config, { addMail = true } = {}) {
-  const w = await world(t, { start, config: { ...NY, ...config } })
+/** An ON world in New York whose model is down, so new mail is held for the digest. */
+async function newDay(t, start, owner, { addMail = true } = {}) {
+  const w = await world(t, { start, owner: { ...NY, ...owner } })
   w.classifier.available = false
   assert.equal((await w.tick()).lastDigest, null, 'first enable does not replay a prior occurrence')
   if (addMail) w.add(FIRST)
   return w
 }
 
+/** The recorded occurrence; unless skipped, its one digest batch of held mail. */
 function occurrence(s, date, scheduled, { skipped = false } = {}) {
   assert.deepEqual(s.lastDigest, { date, at: at(scheduled), skipped })
-  if (!skipped) {
-    const batch = digests(s).find((b) => b.occurrence === date)
-    assert.ok(batch, 'one digest for local date ' + date)
-    assert.ok(batch.entries.length > 0)
-    assert.ok(batch.entries.every(({ held }) => held))
-    return batch
-  }
-  assert.ok(!digests(s).some((b) => b.occurrence === date), 'empty occurrence is not a batch')
+  const batch = digests(s).find((b) => b.occurrence === date)
+  assert.equal(Boolean(batch), !skipped, 'one digest for local date ' + date + ' unless the occurrence was empty')
+  if (batch) assert.ok(batch.entries.length > 0 && batch.entries.every(({ held }) => held))
+  return batch
 }
 
-test('shadow requires an explicit, valid owner timezone', () => {
-  assert.throws(() => normalizeConfig({ mode: 'shadow' }))
-  assert.throws(() => normalizeConfig({ mode: 'shadow', timeZone: 'Not/AZone' }))
-  assert.equal(normalizeConfig({ mode: 'shadow', ...NY }).digestTime, '09:00')
-})
-
-test('default digest is due at 09:00 owner time once; restart and newly held mail do not duplicate it', async (t) => {
+test('default digest is due at 09:00 owner time once and handed over; restart and newly held mail do not duplicate it', async (t) => {
   const w = await newDay(t, '2026-02-10T13:00:00.000Z')
   const scheduled = '2026-02-10T14:00:00.000Z' // 09:00 EST, not 09:00 UTC.
   assert.deepEqual((await w.at('2026-02-10T13:59:59.999Z')).batches, [])
-  const first = await w.at(scheduled)
-  const batch = occurrence(first, '2026-02-10', scheduled)
-  assert.equal(batch.at, at(scheduled))
-  assert.equal(batch.entries.length, 1)
+  const batch = occurrence(await w.at(scheduled), '2026-02-10', scheduled)
+  assert.deepEqual([batch.at, batch.entries.length, w.sent.length], [at(scheduled), 1, 1], 'the digest is handed to Fishball')
+  includesMail(w.sent[0], [batch.entries[0].subject])
   await w.reopen()
   w.add(FIRST + 1)
-  const later = await w.at('2026-02-10T15:00:00.000Z')
-  assert.deepEqual(digests(later), [batch])
+  assert.deepEqual(digests(await w.at('2026-02-10T15:00:00.000Z')), [batch])
   const tomorrow = '2026-02-11T14:00:00.000Z'
   const next = await w.at(tomorrow)
-  assert.equal(digests(next).length, 2)
   assert.notEqual(occurrence(next, '2026-02-11', tomorrow).id, batch.id)
   const ids = digests(next).flatMap((b) => b.entries.map((e) => e.email_id))
-  assert.equal(ids.length, new Set(ids).size, 'recorded items are not repeated in later digests')
+  assert.deepEqual([digests(next).length, new Set(w.sent.map(({ dedupeKey }) => dedupeKey)).size, new Set(ids).size], [2, 2, ids.length],
+    'one hand-off per local date; recorded items are not repeated in later digests')
 })
 
 test('configured owner digest skips an empty occurrence durably; late mail waits until the next local date', async (t) => {
@@ -70,9 +58,7 @@ test('configured owner digest skips an empty occurrence durably; late mail waits
 test('spring daylight transition skips nonexistent 02:30, not shifted to 03:00 or 03:30', async (t) => {
   const w = await newDay(t, '2026-03-08T06:00:00.000Z', { digestTime: '02:30' })
   const skipped = await w.at('2026-03-08T08:00:00.000Z')
-  assert.equal(skipped.lastDigest, null)
-  assert.deepEqual(digests(skipped), [])
-  assert.equal(skipped.counts.held, 1, 'skipping a date does not discard mail')
+  assert.deepEqual([skipped.lastDigest, digests(skipped), skipped.counts.held], [null, [], 1], 'skipping a date does not discard mail')
   const next = '2026-03-09T06:30:00.000Z'
   occurrence(await w.at(next), '2026-03-09', next)
 })
@@ -94,70 +80,46 @@ test('offline catch-up records only the latest missed occurrence, even before to
   await w.at('2026-02-10T13:30:00.000Z')
   await w.reopen()
   const resumedAt = '2026-02-14T13:00:00.000Z'
-  const latestMissed = '2026-02-13T14:00:00.000Z'
   const caughtUp = await w.at(resumedAt)
-  const batch = occurrence(caughtUp, '2026-02-13', latestMissed)
-  assert.deepEqual(digests(caughtUp), [batch])
-  assert.equal(batch.at, at(resumedAt))
+  const batch = occurrence(caughtUp, '2026-02-13', '2026-02-13T14:00:00.000Z')
+  assert.deepEqual([digests(caughtUp), batch.at], [[batch], at(resumedAt)])
   await w.reopen()
   assert.deepEqual(digests(await w.tick()), [batch])
 })
 
-// Live delivery of the daily digest is the held-only wake, scheduled on the separate Live plan clock.
-for (const [label, digestTime, before, due, later, nextBefore, nextDue] of [
-  ['default 09:00', undefined, '2026-02-10T13:59:59.999Z', '2026-02-10T14:00:00Z', '2026-02-10T15:00:00Z', '2026-02-11T13:59:59.999Z', '2026-02-11T14:00:00Z'],
-  ['configured 10:25', '10:25', '2026-02-10T15:24:59.999Z', '2026-02-10T15:25:00Z', '2026-02-10T16:00:00Z', '2026-02-11T15:24:59.999Z', '2026-02-11T15:25:00Z'],
-]) {
-  test(label + ' Live held-only wake occurs once per owner-local day, even across restarts', async (t) => {
-    const { w, sent } = await liveWorld(t, { start: '2026-02-10T13:00:00Z', timeZone: ZONE.newYork, digestTime, initialMode: 'live' })
-    const held = w.add(FIRST, { answer: VERDICT.ambiguous })
-    const routine = w.add(FIRST + 1)
-    await w.after(POLL_MS)
-    await w.at(before)
-    assert.deepEqual(sent, [], 'not due in the owner timezone yet')
-    await w.at(due)
-    assert.equal(sent.length, 1)
-    includesMail(sent[0], [held], [routine])
-    await w.reopen()
-    const another = w.add(FIRST + 2, { answer: VERDICT.ambiguous })
-    await w.at(later)
-    await w.at(nextBefore)
-    assert.equal(sent.length, 1, 'restart and newly held work cannot repeat the local daily wake')
-    await w.at(nextDue)
-    assert.equal(sent.length, 2)
-    assert.notEqual(sent[1].dedupeKey, sent[0].dedupeKey)
-    includesMail(sent[1], [another], [held, routine])
-  })
-}
-
 test('disabling the daily digest parks a sealed digest without blocking important wakes; re-enabling retries it', async (t) => {
   const clock = { start: '2026-02-10T08:00:00Z', firstDue: '2026-02-10T09:00:00Z', nextDue: '2026-02-11T09:00:00Z' }
-  const { w, sent, sink, select } = await liveWorld(t, { start: clock.start, initialMode: 'live' })
-  sink.reply = WAKE_REPLY.pending
+  const w = await attachedWorld(t, { start: clock.start })
+  const { sent } = w
+  w.sink.reply = WAKE_REPLY.pending
   const firstHeld = w.add(FIRST, { answer: VERDICT.ambiguous })
-  await w.after(LIVE.sendGapMs)
+  await w.after(HANDOFF.sendGapMs)
   await w.at(clock.firstDue)
   assert.equal(sent.length, 1, 'enabled digest submits held mail')
   const [original] = sent
   assert.ok(original.text.includes(firstHeld))
-
-  await select('live', true, { digestEnabled: false })
+  await w.set({ digestEnabled: false })
   w.add(FIRST + 1, { answer: VERDICT.ambiguous })
-  await w.after(LIVE.sendGapMs)
-  const disabled = await w.at(clock.nextDue)
-  assert.equal(disabled.batches.filter(({ kind }) => kind === 'digest').length, 1, 'disabled digest does not seal again')
-  assert.deepEqual(sent, [original], 'previously sealed digest remains parked')
-
-  sink.reply = WAKE_REPLY.admitted
+  await w.after(HANDOFF.sendGapMs)
+  assert.deepEqual([digests(await w.at(clock.nextDue)).length, sent], [1, [original]], 'disabled: no new seal; the sealed digest stays parked')
+  w.sink.reply = WAKE_REPLY.admitted
   const important = w.add(FIRST + 2, { answer: VERDICT.important })
-  await w.after(LIVE.sendGapMs)
-  await w.after(LIVE.sendGapMs)
+  await w.after(HANDOFF.sendGapMs)
+  await w.after(HANDOFF.sendGapMs)
   assert.equal(sent.length, 2, 'important mail still wakes without retrying the digest')
   includesMail(sent[1], [important])
   assert.notEqual(sent[1].dedupeKey, original.dedupeKey)
+  await w.set({ digestEnabled: true })
+  await w.after(HANDOFF.sendGapMs)
+  assert.deepEqual([sent.length, sent[2].dedupeKey, sent[2].text], [3, original.dedupeKey, original.text], 'reenabling retries the original sealed digest')
+})
 
-  await select('live', true, { digestEnabled: true })
-  await w.after(LIVE.sendGapMs)
-  assert.equal(sent.length, 3)
-  assert.deepEqual([sent[2].dedupeKey, sent[2].text], [original.dedupeKey, original.text], 'reenabling retries the original sealed digest')
+test('TS-11 ON with no saved time zone reads and classifies; the daily request budget counts UTC dates (23:59:59.999 / 00:00:00.000 UTC)', async (t) => {
+  const BUDGET = Object.freeze({ firstPass: 10, rest: 1 })
+  const w = await attachedWorld(t, { start: '2026-02-10T23:59:29.999Z', owner: { timeZone: null, digestEnabled: false } })
+  for (let uid = FIRST; uid <= BUDGET.firstPass + BUDGET.rest; uid++) w.add(uid)
+  await w.at('2026-02-10T23:59:59.999Z') // the announced mail is read; one pass classifies ten
+  assert.deepEqual(w.store.read().budget, { date: '2026-02-10', calls: BUDGET.firstPass })
+  await w.at('2026-02-11T00:00:00.000Z') // the eleventh is classified on the next UTC date
+  assert.deepEqual([w.store.read().budget, w.calls.classify.length], [{ date: '2026-02-11', calls: BUDGET.rest }, BUDGET.firstPass + BUDGET.rest])
 })

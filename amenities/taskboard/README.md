@@ -9,18 +9,21 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
 
 ## What it does
 
-- **One board** (domain `fishball_task_scopes_v3_1`): flat tasks, each in one Project (a nestable
+- **One board** (domain `fishball_task_scopes_v3_2`): flat tasks, each in one Project (a nestable
   folder; a fresh board has only **Default Project**), one status each (`todo`, `in_progress`,
   `blocked`, `awaiting_review`, `watching`, `done`, `dropped`), notes, memos.
 - **Manager-only tools**: `taskboard_read`, `taskboard_add`, `taskboard_update`, `taskboard_project`,
   `taskboard_memo`, `taskboard_attach`, `taskboard_detach`, `taskboard_write_watch_hook`,
   `taskboard_procedure`, `taskboard_step`.
 - **Procedures**: a library (global or per Project, inherited by subprojects) of ordered stages of
-  one or more parallel steps. A task copies one when it is added; each step gets its own newly attached
-  session. A finished step's session is stopped, detached and released, and the task is held `blocked`
-  (`next_step`, a wake condition until the next step has a session). A step may
-  end in the owner's review (`step_review`, decided in the waiting panel or on the card). The task
-  reaches `awaiting_review` only after its last stage; the owner approves it as done.
+  one or more parallel steps. A task copies one when it is added. Each step of the current stage is an
+  internal task (no child task on the board) with its own status, session, hooks and wakes; the task's
+  status follows them (blocked > awaiting_review > todo > in_progress) and cannot be set while the
+  procedure runs, except dropped. A finished step's session is stopped, detached and released; a step
+  without the owner's review is done at once, a review step waits as `awaiting_review` (Review stage
+  n/N, Approve or Send back). Once all steps are done or skipped the next stage's steps are created. A
+  todo step wakes Fishball like any task needing attention. After the last stage the
+  task files its final review, which the owner Accepts.
 - **Host-enforced statuses**: attaching a session to a `todo` task starts it; a running attached
   session forces and holds `in_progress`; an attached session waiting for the owner (a question,
   plan review or permission) holds the task `blocked` ("Waiting for you") until the wait ends, then
@@ -34,40 +37,40 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
 - **Blocks and watches**: A manual block requires one time, dependency, or user-feedback hook. A
   saved watch moves the task to Watching when armed, then to In progress when its condition fires.
 - **Returns**: an attached session's `turn-finished` is the board's (no competing core wake); with an
-  owner-picked model, a scoped auto-update appends notes, never a status.
+  owner-picked Auto-update model, a returning step with auto-judge instructions is judged by one forced
+  `step_transition` call (done, redo or a handoff to Fishball). Task statuses stay host rules.
 - **Task board tab** on the Fishball page. **Home** is a cockpit: a dark band with one numeral per
-  open status (no bars), then **Needs you** (with Approve), Running and Blocked rows across Projects,
-  root Project tiles and the global procedures. A **Project** shows its child Projects and its own tasks
-  in status sections under a sticky breadcrumb and summary counts. A card quotes its task into the
+  open status (no bars), then **Needs you** (with Approve), Running and Blocked rows across Projects
+  (two rows, the third peeking; a zone's heading lists it alone as a numeral lists its status, both shown pressed), root Project tiles; the band's Procedures button
+  opens the global procedures. A **Project** shows its child Projects and its own tasks in status sections
+  under a sticky breadcrumb (its name quotes the Project) and a summary with a stacked status bar and
+  counts. Screens, rows and sections move with shared CSS motions (off under reduced motion). A card quotes its task into the
   composer; a procedure task shows its current stage's steps and a link to its flow. **Procedures**
   lists and edits the library. The owner can Drop, Approve, Reopen and delete a Project (its
   tasks are dropped and kept in Default Project), and decide reviews and feedback in the chat waiting
   panel. **Compaction reminder**: memos after compaction.
-- **Alpha reset**: the first v3.1 start deletes the earlier board domains (v3 included) and imports nothing. The native
+- **Alpha reset**: the first v3.2 start deletes the earlier board domains (v3.1 included) and imports nothing. The native
   /goal is no longer taken over.
 
 ## Structure
 
 | path | what |
 |---|---|
-| `index.js` | the row: store, reset, routes; while core is bound: tools, guide, reminder, observers, scheduler, page topic |
+| `index.js` | the row: store, reset, routes; while core is bound: tools, prompt, panels, observers, scheduler, page topic |
 | `client.js` | the Task board tab (browser half): the entry, which loads its parts and starts the tab |
-| `client.resources.js`, `client.kit.js`, `client.style.js` | the browser constants and copy (en/zh); the shared kit (requests, write outcomes, primitives); the style sheet |
-| `client.feed.js`, `client.directory.js` | the board feed; the screen frame, directory and scrollport (places, scroll, focus) |
-| `client.home.js`, `client.cards.js`, `client.procedure.js`, `client.review.js`, `client.settings.js`, `client.board.js` | Home; a Project page's cards; procedures; review decisions and the chat review row; settings; the manager's board and the registrations |
-| `src/board.js`, `src/rules.js`, `src/tasks.js`, `src/bindings.js` | task/memo rules; the status rules; activity and host-forced statuses; the binding and session-identity reads |
-| `src/input.js`, `src/revision.js` | the input boundary (refusals, key checks, bounded text, action → keys dispatch); versioned records |
-| `src/projects.js` | Projects: names, paths, counts, the deletion scope and its fence |
-| `src/procedure-library.js`, `src/procedure-snapshot.js`, `src/procedure-transitions.js` | procedures: the library; a task's copy and its hold; the step actions |
+| `client.resources.js`, `client.kit.js`, `client.style.js` | the browser constants and copy (en/zh); the shared kit (requests, write outcomes, primitives, the board feed); the style sheet |
+| `client.directory.js`, `client.procedure.js` | the screen frame, directory and scrollport (places, scroll, focus); procedures |
+| `client.cards.js`, `client.board.js` | a Project page's cards and review decisions (with the chat review row); the manager's board, Home, settings and the registrations |
+| `src/board.js`, `src/rules.js`, `src/tasks.js` | task/memo rules; the status rules; bindings, activity and host-forced statuses |
+| `src/input.js` | the input boundary (refusals, key checks, bounded text, explicit instants, versioned records, action → keys dispatch) |
+| `src/projects.js`, `src/procedures.js` | Projects: names, paths, counts, the deletion scope and its fence; procedures: the library, a task's copy and its hold, the step actions |
 | `src/wake.js`, `src/scheduler.js` | reminder eligibility, wake text and delivery |
-| `src/blocks.js`, `src/watches.js`, `src/watch-author.js` | block resolution; reusable watch definitions and arms; subagent authoring |
-| `src/sessions.js`, `src/updater.js`, `src/model.js`, `src/updater-constants.js` | session states; returns and auto-update; the model port |
+| `src/blocks.js`, `src/watches.js`, `src/watch-runner.js` | block resolution; reusable watch definitions and arms; running watches and subagent authoring |
+| `src/sessions.js`, `src/updater.js`, `src/model.js`, `src/updater-constants.js` | session states; returns and the step judge; the model port |
 | `src/service.js`, `src/tools.js`, `src/routes.js`, `src/view.js` | shared task operations composing the services below; tools; owner routes; the board view |
-| `src/close-service.js`, `src/review-service.js`, `src/procedure-service.js`, `src/project-service.js` | the one close queue and its recovery; the owner's Drop, Approve, Send back and Reopen; steps and the procedure library; Projects and their deletion |
-| `src/board-context.js`, `src/session-control.js`, `src/serial.js` | the services' shared Store and helpers; the connector's session stop and release; the one-at-a-time queue |
-| `src/owner.js`, `src/reviews.js`, `src/close.js` | the owner's Drop, Approve and Reopen; review decisions; the shared close |
-| `src/store.js`, `src/reset.js` | the store; the one-time alpha reset |
-| `src/guide.js`, `src/reminder.js` | the prompt guide; the compaction reminder |
+| `src/close.js`, `src/owner.js`, `src/reviews.js` | the one close queue, its recovery and the connector's stop and release; the owner's Drop, Approve, Send back and Reopen; review payloads and the decision rule |
+| `src/procedure-service.js`, `src/project-service.js`, `src/board-context.js` | steps and the procedure library; Projects and their deletion; the services' shared Store and helpers |
+| `src/store.js`, `src/prompt.js`, `src/panels.js` | the store, its one-at-a-time queue and the one-time alpha reset; the prompt guide, live board context and compaction reminder; core's waiting panel and sidebar notices |
 | `src/constants/*.js`, `src/constants.js` | the values by business area (host names, statuses, transitions and refusal codes, persistence, closes, Projects, procedures, presentation, scheduling); `constants.js` re-exports them all |
 
 ## Testing

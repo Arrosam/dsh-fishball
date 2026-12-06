@@ -37,12 +37,16 @@ export const SYNC_TARGET = Object.freeze({
   file: path.join('src', 'child', 'provider-sync-target.js'),
   exports: Object.freeze(['createProviderSyncTarget', 'createProviderSyncTargetEndpoint', 'PROVIDER_SYNC_TARGET', 'ProviderSyncTargetError', 'createProviderSyncCodec', 'providerSyncIdentity']),
 })
-/** Hosted token (README, eb15acd): the entry key identifies the connector entry; the secret travels on the authenticated lifecycle wire, not in config. */
+/**
+ * Hosted token (README, eb15acd): the entry key identifies the connector entry; the secret travels on
+ * the authenticated lifecycle wire, not in config. The settings redesign added the launch's
+ * requestedPort and trustedHost (README "Fishball port and Exposed URL").
+ */
 export const CHILD_ROW = Object.freeze({
   file: 'child-row.js',
   export: './child-row',
   name: 'dsh-instance-child',
-  fields: Object.freeze(['targetUrl', 'hostedEntryKey']),
+  fields: Object.freeze(['targetUrl', 'hostedEntryKey', 'requestedPort', 'trustedHost']),
 })
 
 /** The settings page (QD1 = B) and its chunks, which a packed instance ships. */

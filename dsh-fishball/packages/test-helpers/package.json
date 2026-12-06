@@ -8,6 +8,7 @@
   "exports": {
     "./connector-contract/mcp-schema": "./connector-contract/mcp-schema/index.js",
     "./connector-contract/tools": "./connector-contract/tools/index.js",
+    "./addon-card": "./addon-card.mjs",
     "./bind": "./bind.mjs",
     "./browser": "./browser.mjs",
     "./browser-sandbox": "./browser-sandbox.mjs",

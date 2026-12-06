@@ -1,22 +1,22 @@
-import { hasBinding } from './config-values.js'
+import { SETTINGS, hasBinding, normalizeConfig, plainText } from './config-values.js'
 
-const QUIET = Object.freeze({ enabled: false, from: '22:00', to: '07:00' })
-export const EXTRA_FIELDS = Object.freeze(['digestEnabled', 'quietHours', 'alwaysWakeSenders'])
-const QUIET_FIELDS = Object.keys(QUIET)
+const ROUTE_KEYS = Object.freeze(['provider', 'model'])
+/** The owner settings record, exactly as the page saves it. */
+export const SETTING_KEYS = Object.freeze(['revision', 'enabled', 'route', 'modelTimeoutSeconds', 'digestTime', 'timeZone', 'digestEnabled'])
 export const recordWith = (value, keys) => value !== null && typeof value === 'object' && !Array.isArray(value) &&
   Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key))
 
+/** Saved ▸ plugin config ▸ default. A store migrated from v1 has no saved timeout. */
+export const modelTimeoutSeconds = (saved, config) => saved?.modelTimeoutSeconds ?? config?.modelTimeoutSeconds ?? SETTINGS.modelTimeoutSeconds
+
 export function settingsFields(saved, config) {
-  return {
-    digestEnabled: saved?.digestEnabled ?? (hasBinding(config) && Boolean((saved ?? config)?.timeZone)),
-    quietHours: QUIET,
-    alwaysWakeSenders: [],
-  }
+  return { digestEnabled: saved?.digestEnabled ?? (hasBinding(config) && Boolean((saved ?? config)?.timeZone)) }
 }
 
-export function validSettingsFields({ digestEnabled, quietHours, alwaysWakeSenders, timeZone }) {
-  // Do not accept a setting that the live wake admission path cannot enforce.
-  return typeof digestEnabled === 'boolean' && (!digestEnabled || !!timeZone) &&
-    recordWith(quietHours, QUIET_FIELDS) && QUIET_FIELDS.every(key => quietHours[key] === QUIET[key]) &&
-    Array.isArray(alwaysWakeSenders) && alwaysWakeSenders.length === 0
+/** One check of the owner settings, shared by the Save route and the store reader. Switching on needs a model; the digest needs a zone. */
+export function validSettingsFields({ enabled, route, modelTimeoutSeconds, digestTime, timeZone, digestEnabled }) {
+  if (typeof enabled !== 'boolean' || typeof digestEnabled !== 'boolean' || (digestEnabled && !timeZone) || (enabled && !route) ||
+      !(route === null || recordWith(route, ROUTE_KEYS) && ROUTE_KEYS.every(key => plainText(route[key])))) return false
+  try { normalizeConfig({ digestTime, modelTimeoutSeconds, timeZone: timeZone === null ? undefined : timeZone }); return true }
+  catch { return false }
 }

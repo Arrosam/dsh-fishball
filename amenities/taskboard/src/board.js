@@ -1,30 +1,21 @@
 /**
- * The board's task and memo rules (contract §2–§3): field bounds, Fishball's add / update / move /
- * memo (the board is read-only to the owner but for Drop, Approve, Reopen and Project deletion).
- * Tasks are independent: no parent, child or depth (docs/design/taskboard-v3); each lives in one
- * Project (projects.js). Each function takes the board document and returns the next one, or the
- * same object when nothing changes, so the store commits nothing for a no-op; the store adds the
- * revision. A refusal throws `{code, field?}`, or a transition refusal (rules.js) carried whole.
- * Pure: `at` (epoch ms), `newId(prefix)` and `sessionsOf(taskId)` (the observed state of the
- * task's active attached sessions) come from the caller.
+ * Fishball's task and memo writes (contract §2–§3): add, update, move, memo. Tasks are independent
+ * (no parent or child), each in one Project. Pure: each takes the document and returns the next one
+ * (the same object for a no-op) or throws a refusal; `at`, `newId` and `sessionsOf(taskId)` come from the caller.
  */
 import { ID, LIMITS } from './constants/persistence.js'
 import { PROJECT } from './constants/projects.js'
 import { CLOSED_STATUSES, STATUS, STATUSES, TASK_DEFAULTS } from './constants/statuses.js'
 import { CODE, TRANSITION_CODE, TRANSITION_HINT } from './constants/transitions.js'
-import { checkFields, invalid, refusal, taskText, transitionError } from './input.js'
-import { checkVersion, revisedTask } from './revision.js'
+import { checkFields, checkVersion, invalid, refusal, revisedTask, taskText, transitionError } from './input.js'
 import { normalizeBlock } from './blocks.js'
 import { transitionRefusal } from './rules.js'
 import { normalizeReview } from './reviews.js'
 import { armWatch } from './watches.js'
 import { projectById, projection, resolveProject } from './projects.js'
-import { snapshotOf } from './procedure-snapshot.js'
+import { snapshotOf } from './procedures.js'
 
-/**
- * Every accepted key. Anything else (the withdrawn `parentId`, `subtasks` and `progress` above all)
- * is refused by name before any value is read, so no normalization can drop it silently.
- */
+/** Every accepted key: anything else (a withdrawn `parentId` or `progress`) is refused by name before any value is read. */
 const FIELD = Object.freeze({
   addItem: Object.freeze(['title', 'note', 'status', 'procedure']),
   addArgs: Object.freeze(['project', 'tasks']),
@@ -47,7 +38,6 @@ const TASK_FIELD = Object.freeze({
 })
 
 const itemPath = (field, index) => field + '[' + index + ']'
-
 function checkCounts(tasks, memos) {
   if (tasks.length > LIMITS.tasks) throw refusal(CODE.limitReached, 'tasks')
   if (memos.length > LIMITS.memos) throw refusal(CODE.limitReached, 'memos')
@@ -63,14 +53,11 @@ function initialStatus(value, field, taskId) {
   })
 }
 
-/** The document with task `index` revised from `previous` to `task` (the same document when unchanged), and the task. */
 const withRevised = (doc, index, previous, task) => (task === previous ? { doc, task } : { doc: { ...doc, tasks: doc.tasks.with(index, task) }, task })
 
 /**
- * taskboard_add: `args.tasks` (1+ items) into one Project, appended in item order. `args.project`
- * is a Project ID or exact path; only its omission selects Default (never the owner's open folder).
- * Every item's keys are checked before any value, and any invalid item refuses the whole batch.
- * @returns {{doc, project: {id, project_path}, created: {id, title, project_id}[]}}
+ * taskboard_add: `args.tasks` into one Project (an ID or exact path; omitted: Default). Any invalid
+ * item refuses the whole batch. @returns {{doc, project: {id, project_path}, created: {id, title, project_id}[]}}
  */
 export function addTasks(doc, args, at, newId) {
   checkFields(args, FIELD.addArgs)
@@ -99,11 +86,7 @@ export function addTasks(doc, args, at, newId) {
   }
 }
 
-/**
- * A move: only `project_id` (an existing Project ID, never a path) with the ordinary edit version.
- * It keeps the task's status, bindings, review, hooks and notices, so it can never close, wake or
- * re-arm a task; the same destination is a no-op.
- */
+/** A move to an existing Project ID (never a path): it keeps everything else, so it can never close, wake or re-arm a task. */
 function moveTask(doc, args, at) {
   checkFields(args, FIELD.moveArgs)
   const index = taskIndex(doc, args)
@@ -121,10 +104,9 @@ function taskIndex(doc, args) {
 }
 
 /**
- * A procedure set, replaced or removed (null) before work starts: only on a todo task that never had a
- * binding (the design §3); afterwards PROCEDURE_STARTED, and taskboard_step revise changes what remains.
- * `everAttached` (tasks.js attach) is the durable fact; the binding history is bounded, so it only
- * still answers for a task attached before that fact was recorded.
+ * A procedure set, replaced or removed (null) only on a todo task that never had a binding, else
+ * PROCEDURE_STARTED. `everAttached` is the durable fact; the bounded binding history only still
+ * answers for a task attached before that fact was recorded.
  */
 function replacedProcedure(doc, task, value, newId) {
   const attached = task.everAttached || doc.bindings.some((binding) => binding.taskId === task.id)
@@ -132,7 +114,6 @@ function replacedProcedure(doc, task, value, newId) {
   return value === null ? undefined : snapshotOf(doc, task.project_id, value, newId, 'procedure')
 }
 
-/** taskboard_update: one task's title / note / status under the status rules, or a move. */
 export function updateTask(doc, args, at, sessionsOf, { newId } = {}) {
   checkFields(args, FIELD.updateArgs)
   if (Object.hasOwn(args, 'project_id')) return moveTask(doc, args, at)
@@ -144,7 +125,9 @@ export function updateTask(doc, args, at, sessionsOf, { newId } = {}) {
   checkVersion(previous, args.expectedVersion)
   if (Object.hasOwn(args, 'procedure')) changes.procedure = replacedProcedure(doc, previous, args.procedure, newId)
   if (changes.status !== undefined) {
-    const refused = transitionRefusal({ task: previous, to: changes.status, sessions: sessionsOf(previous.id) })
+    // A procedure set in the same call governs the status at once (its steps derive it): refused, never half applied.
+    const task = Object.hasOwn(changes, 'procedure') ? { ...previous, procedure: changes.procedure } : previous
+    const refused = transitionRefusal({ task, to: changes.status, sessions: sessionsOf(previous.id) })
     if (refused) throw transitionError(refused)
   }
   if (changes.status === STATUS.blocked) changes.block = normalizeBlock(doc, previous, args.block, at, newId)
@@ -157,10 +140,7 @@ export function updateTask(doc, args, at, sessionsOf, { newId } = {}) {
   return withRevised(doc, index, previous, task)
 }
 
-/** taskboard_read's request: only these keys, checked before the read. */
 export const readArgs = (args) => { checkFields(args, FIELD.readArgs); return args }
-
-/** taskboard_memo: add (no id), replace the text (id + text) or delete (id + delete: true). */
 export function changeMemo(doc, args, at, newId) {
   checkFields(args, FIELD.memoArgs)
   if (args.id === undefined) {
@@ -183,5 +163,4 @@ export function changeMemo(doc, args, at, newId) {
   return { doc: { ...doc, memos: doc.memos.with(index, memo) }, memo }
 }
 
-/** Unfinished = not done and not dropped (the guide's and the memo reminder's count). */
 export const unfinishedCount = (doc) => doc.tasks.filter((task) => !CLOSED_STATUSES.includes(task.status)).length

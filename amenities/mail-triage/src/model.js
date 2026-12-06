@@ -1,15 +1,16 @@
 import { Buffer } from 'node:buffer'
 import { abortRace } from './abort.js'
-import { LIMITS, boundedInteger, plainText, sameRoute } from './config-values.js'
+import { LIMITS, TIME, boundedInteger, plainText, sameRoute } from './config-values.js'
 import { readVerdict } from './plans.js'
+import { modelTimeoutSeconds } from './settings-fields.js'
 
 const LIMIT = Object.freeze({
   inputBytes: 2048, framingBytes: 64,
   outputTokens: 100, reasoningTokens: 1024, reasoningBytes: 16384,
-  chunks: 2048, timeoutMs: 15000, idChars: 256, destinationChars: 2048,
+  chunks: 2048, probeTimeoutMs: 15000, idChars: 256,
 })
 const CODE = Object.freeze({
-  unavailable: 'unavailable', unverified: 'route-unverified', privacy: 'privacy-denied', aborted: 'aborted',
+  unavailable: 'unavailable', aborted: 'aborted',
   timeout: 'timeout', rateLimited: 'rate-limited', budget: 'input-budget', failed: 'model-failed',
   input: 'invalid-input', output: 'invalid-output',
 })
@@ -63,9 +64,9 @@ function safeFailure(error, fallback) {
 }
 
 // Pass cancellation to the SDK and race it: awaiting a stalled stream's cleanup can exceed the deadline.
-async function bounded(caller, work) {
+async function bounded(caller, work, timeoutMs) {
   const deadline = new AbortController()
-  const timer = setTimeout(() => deadline.abort(), LIMIT.timeoutMs)
+  const timer = setTimeout(() => deadline.abort(), timeoutMs)
   const signal = caller ? AbortSignal.any([caller, deadline.signal]) : deadline.signal
   try {
     const result = await abortRace(signal, () => work(signal))
@@ -182,54 +183,28 @@ export async function prepareModelRoute(llm, route, signal, bytes = LIMIT.inputB
 /**
  * `probe(signal)` is the same metadata check as `available`, but rejects with the typed failure.
  * `classify({mail,rules,signal})` takes decoded plain text and returns validated, unmodified verdict text.
- * `routeTrust` is a trusted injection, never a persisted setting. It takes {provider, model, call, signal}
- * and attests the destination of that exact prepared handle with {provider, model, destination, local?},
- * or returns null. `local: true` requires verified on-device execution, not merely a loopback URL.
+ * Each call reads the owner's saved route and model timeout through `ownerSelection()`; any Save aborts a
+ * running call through the caller's signal.
  */
-export function createModel({ ctx, config, routeTrust, ownerSelection } = {}) {
-  function authorize(route, trust) {
-    if (!sameRoute(config?.route, route)) fail(CODE.unavailable)
-    if (trust.local !== true && (!sameRoute(config?.disclosure, route) ||
-        config.disclosure.destination !== trust.destination)) fail(CODE.privacy)
+export function createModel({ ctx, config, ownerSelection } = {}) {
+  function selection() {
+    const saved = ownerSelection?.()
+    const { provider, model } = saved?.route ?? {}
+    if (!plainText(provider, LIMIT.idChars) || !plainText(model, LIMIT.idChars)) fail(CODE.unavailable)
+    return { route: { provider, model }, timeoutMs: modelTimeoutSeconds(saved, config) * TIME.secondMs }
   }
 
-  async function prepare(bytes, signal) {
-    const saved = ownerSelection?.()
-    const stock = typeof ownerSelection === 'function'
-    const { provider, model } = (stock ? saved?.route : config?.route) ?? {}
-    if (!plainText(provider, LIMIT.idChars) || !plainText(model, LIMIT.idChars)) fail(CODE.unavailable)
-    const route = { provider, model }
-    // Consent binds the exact child DSH selection, not its physical endpoint: rc.3
-    // does not attest the endpoint (including same-profile edits and redirects).
-    function checkSelection() {
-      const current = ownerSelection()
-      if (current?.excerptConsent !== true || current.revision !== saved.revision || !sameRoute(current.route, route)) fail(CODE.privacy)
-    }
-    if (stock) checkSelection()
-    else if (typeof routeTrust !== 'function') fail(CODE.unverified)
+  async function prepare(route, bytes, signal) {
     const llm = typeof ctx?.get === 'function' ? ctx.get(SDK.llm) : ctx?.[SDK.llm]
     if (typeof llm?.listModels !== 'function' || typeof llm.prepareCall !== 'function') fail(CODE.unavailable)
-    const listed = await llm.listModels(provider)
+    const listed = await llm.listModels(route.provider)
     signal.throwIfAborted()
-    if (!Array.isArray(listed) || !listed.some(entry => entry?.id === model && supportsText(entry))) fail(CODE.unavailable)
-    const call = await prepareModelRoute(llm, route, signal, bytes)
-    const { maxTokens, reasoningEffort } = call.config
-    if (stock) {
-      checkSelection()
-      return { call, route, maxTokens, reasoningEffort, authorize: checkSelection }
-    }
-    let attestation
-    try { attestation = await routeTrust({ ...route, call, signal }) }
-    catch { fail(CODE.unverified) }
-    signal.throwIfAborted()
-    const trust = { destination: attestation?.destination, local: attestation?.local }
-    if (!sameRoute(attestation, route) || !plainText(trust.destination, LIMIT.destinationChars)) fail(CODE.unverified)
-    authorize(route, trust)
-    return { call, route, maxTokens, reasoningEffort, authorize: () => authorize(route, trust) }
+    if (!Array.isArray(listed) || !listed.some(entry => entry?.id === route.model && supportsText(entry))) fail(CODE.unavailable)
+    return prepareModelRoute(llm, route, signal, bytes)
   }
 
   async function probe(signal) {
-    try { await bounded(signal, active => prepare(baseInputBytes, active)); return true }
+    try { await bounded(signal, active => prepare(selection().route, baseInputBytes, active), LIMIT.probeTimeoutMs); return true }
     catch (error) { throw safeFailure(error, CODE.unavailable) }
   }
 
@@ -242,16 +217,14 @@ export function createModel({ ctx, config, routeTrust, ownerSelection } = {}) {
     async classify(input) {
       try {
         const { mail, rules, signal } = input ?? {}
+        const { route, timeoutMs } = selection()
         return await bounded(signal, async active => {
           const request = requestInput(mail, rules)
-          let prepared
-          try { prepared = await prepare(request.bytes, active) }
+          let call
+          try { call = await prepare(route, request.bytes, active) }
           catch (error) { throw safeFailure(error, CODE.unavailable) }
-          const { call, route, maxTokens, reasoningEffort, authorize } = prepared
           active.throwIfAborted()
-          authorize()
-          if (!sameRoute(call.config, route) || call.config.maxTokens !== maxTokens ||
-              call.config.reasoningEffort !== reasoningEffort) fail(CODE.unverified)
+          const { maxTokens, reasoningEffort } = call.config
           // Do not copy optional host fields into the request. These are the only controls this port proposes.
           const answer = await readText(call, Object.freeze({ ...route, maxTokens,
             ...reasoningEffort === undefined ? {} : { reasoningEffort },
@@ -260,11 +233,10 @@ export function createModel({ ctx, config, routeTrust, ownerSelection } = {}) {
               content: Object.freeze([Object.freeze({ type: SDK.text, text: request.text })]),
             })]),
           }))
-          authorize()
           const verdict = readVerdict(answer)
           if (!verdict || (request.incomplete && verdict.verdict === 'ignore')) fail(CODE.output)
           return answer
-        })
+        }, timeoutMs)
       } catch (error) { throw safeFailure(error, CODE.failed) }
     },
   })

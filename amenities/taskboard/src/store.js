@@ -1,41 +1,31 @@
 /**
- * Fishball's one board (contract §2): one global value of the storage domain `fishball_task_scopes_v3_1`,
- * so every change (a task with its binding, a wake with its debit) is one atomic write. Every change
- * runs through one queue, so it starts from what the previous one committed; a write whose result is
- * unknown stops all later writes until a restart re-reads.
- *
- * `revision` tracks board content (Projects, tasks, memos, bindings and watch hooks), not scheduler
- * bookkeeping: an empty new folder publishes too. It is a read/feed counter, not a precondition for an
- * owner task action. There is no reader of earlier boards: v3 is a destructive alpha cutover (reset.js).
+ * Fishball's one board (contract §2): one global value, each change one atomic write through one queue;
+ * a write whose result is unknown stops all later writes until a restart. `revision` counts CONTENT changes only.
  */
+import { rm, stat } from 'node:fs/promises'
+import path from 'node:path'
+import { HOST } from './constants/host.js'
 import { STORE } from './constants/persistence.js'
 import { PROJECT } from './constants/projects.js'
 import { CODE } from './constants/transitions.js'
 import { isRecord, refusal } from './input.js'
 import { latchDependencyChanges } from './blocks.js'
 import { assertForest, fenceDeletion } from './projects.js'
-import { serialQueue } from './serial.js'
 
 const CONTENT = Object.freeze(['projects', 'procedures', 'tasks', 'memos', 'bindings', 'watchHooks'])
 const LISTS = Object.freeze(['projects', 'procedures', 'tasks', 'memos', 'bindings', 'receipts', 'outbox', 'watchHooks', 'deletions'])
 const MAPS = Object.freeze(['wakes', 'activity'])
 const broken = () => { throw refusal(CODE.unavailable) }
 /** A schema object in zod's shape (defineDomain probes `safeParse(null)` on a global). */
-export const schemaOf = (parse) => ({ parse, safeParse: (value) => { try { return { success: true, data: parse(value) } } catch (error) { return { success: false, error } } } })
-
-/** A fresh board: only the Default Project, at Home. `reset` records the one-time retirement of earlier boards. */
+const schemaOf = (parse) => ({ parse, safeParse: (value) => { try { return { success: true, data: parse(value) } } catch (error) { return { success: false, error } } } })
 export const emptyDoc = () => ({
   revision: STORE.emptyRevision, projects: [{ id: PROJECT.defaultId, name: PROJECT.defaultName, parent_project_id: null }],
   procedures: [], tasks: [], memos: [], bindings: [], wakes: {}, activity: {}, watchHooks: [], receipts: [], outbox: [],
   stops: null, heldStop: null, paused: null, updater: { model: null }, timeZone: null, deletion: null, closing: null, deletions: [], reset: null,
 })
 
-/**
- * Structural checks (container types, each task's identity) and the Project forest's integrity, so
- * corrupt data is refused rather than repaired; field bounds stay with the writers, so a later,
- * smaller limit never makes a stored board unreadable.
- */
-export function assertDoc(value) {
+/** Structural checks only, so corrupt data is refused (never repaired) and a later, smaller field bound never makes a board unreadable. */
+function assertDoc(value) {
   if (!isRecord(value) || !Number.isSafeInteger(value.revision)) broken()
   if (!LISTS.every((name) => Array.isArray(value[name])) || !MAPS.every((name) => isRecord(value[name]))) broken()
   if (!value.tasks.every((task) => isRecord(task) && typeof task.id === 'string' && Number.isSafeInteger(task.version))) broken()
@@ -49,16 +39,25 @@ export function assertDoc(value) {
   return value
 }
 
-export const SPEC = Object.freeze({
+/**
+ * A queue that runs async work one at a time, each item after the previous one settled: a failure is
+ * the caller's, never the next item's (the store's writer, the close queue, Project deletions).
+ * @returns {(work: () => Promise<T>) => Promise<T>}
+ */
+export function serialQueue() {
+  let tail = Promise.resolve()
+  return (work) => {
+    const run = tail.then(work)
+    tail = run.catch(() => {})
+    return run
+  }
+}
+
+const SPEC = Object.freeze({
   name: STORE.domain, version: STORE.version, tables: {},
   global: { schema: schemaOf(assertDoc), initial: emptyDoc() },
 })
 
-/**
- * @param ctx - the row's context with `ctx.storage.domain`.
- * @param defineDomain - dsh-storage-domain's declaration helper.
- * @returns the store: `read()`, `change(fn)`, `onChange(fn)`, `canWrite()`, `close()`.
- */
 export async function openStore(ctx, { defineDomain }) {
   const domain = await ctx.storage.domain.open(defineDomain(SPEC))
   const listeners = new Set()
@@ -66,11 +65,9 @@ export async function openStore(ctx, { defineDomain }) {
   let writesUncertain = false
 
   /**
-   * Run `fn(doc)` in the queue; it returns `{doc?, ...result}`. An omitted or identical `doc` writes
-   * nothing. The revision rises by one when board content changed. Listeners hear `(after, before,
-   * { ownerApprovedTaskId })`. Two optional keys are commit provenance only, never saved:
-   * `ownerApprovedTaskId` (the owner's Approve) and `operationId` (the Project deletion this commit
-   * belongs to; every other writer is fenced off its claimed members, projects.js fenceDeletion).
+   * Run `fn(doc)` in the queue; it returns `{doc?, ...result}` (an omitted or identical `doc` writes
+   * nothing). Provenance, never saved: `ownerApprovedTaskId` (the owner's Approve, told to listeners)
+   * and `operationId` (the Project deletion this commit belongs to; projects.js fenceDeletion).
    */
   function change(fn) {
     return queue(async () => {
@@ -101,4 +98,22 @@ export async function openStore(ctx, { defineDomain }) {
     onChange: (fn) => { listeners.add(fn); return () => listeners.delete(fn) },
     close: () => domain.close(),
   })
+}
+
+/**
+ * The destructive alpha cutover (docs/design/taskboard-v3): the first start deletes earlier boards'
+ * domains (STORE.retired) by name and imports nothing, before anything can use the board. A failure
+ * leaves the board unavailable (fail closed); the reset stamp makes a restart no wipe.
+ */
+export async function resetRetiredBoards(ctx, store, now) {
+  if (store.read().reset !== null) return
+  const home = ctx.get(HOST.profileContext)?.home
+  if (typeof home !== 'string' || !path.isAbsolute(home)) throw refusal(CODE.unavailable)
+  // The JSON backend's root must exist (the v3 store just opened there); otherwise the units live
+  // elsewhere and nothing could be positively removed. `force` ignores only a missing file; a
+  // directory or any other failure stops the cutover, and the stamp is not written.
+  const root = path.join(home, STORE.directory)
+  if (!(await stat(root)).isDirectory()) throw refusal(CODE.unavailable)
+  for (const name of STORE.retired) await rm(path.join(root, name + STORE.extension), { force: true })
+  await store.change((doc) => ({ doc: { ...doc, reset: { at: now() } } }))
 }

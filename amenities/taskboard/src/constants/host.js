@@ -22,18 +22,12 @@ export const ROUTE = Object.freeze({
   board: '/api/fishball-taskboard/board',
   events: '/api/fishball-taskboard/events',
   settings: '/api/fishball-taskboard/settings',
-  /**
-   * The owner's only task writes (the user, 2026-11-30): Drop an open task, Approve one awaiting
-   * review (docs/proposals/taskboard-approve/), Reopen a closed one. Everything else (tasks, notes,
-   * statuses) is Fishball's, through its tools.
-   */
+  /** The owner's only task writes (the user, 2026-11-30); everything else is Fishball's, through its tools. */
   drop: '/api/fishball-taskboard/drop',
   approve: '/api/fishball-taskboard/approve',
   sendBack: '/api/fishball-taskboard/send-back',
   reopen: '/api/fishball-taskboard/reopen',
-  /** The owner's Project deletion: `{id}` previews, `{id, confirm_token}` commits (the manager tool's same service). */
   projectDelete: '/api/fishball-taskboard/project/delete',
-  /** The owner's procedure library: `{action: 'create' | 'update' | 'delete', ...}` (the manager tool's same service). */
   procedure: '/api/fishball-taskboard/procedure',
   models: '/api/fishball-taskboard/models',
   zoneParam: 'tz',
@@ -62,13 +56,12 @@ export const HOST = Object.freeze({
   running: 'running', idle: 'idle',
   /** A turn the owner stopped: `turn/end` reason aborted with the Stop button's cause. */
   aborted: 'aborted', humanCancel: 'user',
-  /** A turn the host itself cut: aborted by its disposal (a stop or restart), or closed as interrupted after a crash. */
+  /** A turn the host itself cut: aborted by its disposal, or interrupted after a crash. */
   hostCancel: 'disposed', interrupted: 'interrupted',
   /** The owner's own words in the manager session (dsh-llm MessageSourceMap.user). */
   humanSource: 'user',
-  /** The connector's turn-finished event, its tools, and its work-turn provenance (fishball-core contracts MCP). */
+  /** The connector's turn-finished event and tools (fishball-core contracts MCP). */
   turnFinished: 'turn-finished', sessionsList: 'sessions_list', listLimit: 100, listLimitArgument: 'limit',
-  /** The connector's tree stop and release (fishball-core contracts MCP.tools), which the owner's Drop calls through core's bridge. */
   sessionStop: 'session_stop', sessionRelease: 'session_release',
   outcomeCompleted: 'completed', targetConnected: 'connected',
   sessionIdPattern: /^[A-Za-z0-9_.:-]{1,256}$/,

@@ -1,7 +1,4 @@
-/**
- * The decision table's oracle for one manual status change, derived from C §3.1 (the status table, rules 0-2,
- * 4-6 and the precedence paragraph, as the user decided on 2026-11-30) only; never from the implementation.
- */
+/** The decision table's oracle for one manual status change, from C §3.1 (the user's decisions of 2026-11-30) only. */
 import assert from 'node:assert/strict'
 import { CLOSING, CODE, OPEN, SESSION_STATE, STATUS, TABLE, TASK_ID, sessionsOf, taskOf } from './constants.mjs'
 

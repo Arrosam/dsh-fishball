@@ -15,6 +15,7 @@ Each question has a recommended answer. The [design](README.md) follows the reco
 
 <a id="q4"></a>**Q4. Parallel stage: when does Blocked end?**
 *Recommend:* at the first session attached in the stage, as you described ("until a session is attached"). Steps still without a session stay listed on the card and in every wake. If the staffed steps finish while one is still unstaffed, the gate returns.
+*Superseded (the owner, m06828–m06870):* each step is an internal task with its own status, and the task's status is derived from its steps; see [§0](README.md#0-steps-as-task-like-units-the-owner-2026-12-06-m06828-m06860-m06865-m06870).
 
 <a id="q5"></a>**Q5. May Fishball mark a procedure task Done itself?**
 *Recommend:* no. A procedure task ends through Awaiting review and your Approve. Drop always stays available.
@@ -27,6 +28,7 @@ Each question has a recommended answer. The [design](README.md) follows the reco
 
 <a id="q8"></a>**Q8. How does a step's owner-review loop look?**
 *Recommend:* it reuses the Task review row in Waiting for you, labelled *Step review*, with the same Approve / Send back. The task is Blocked (`step_review`), not Awaiting review, which is reserved for the end (your rule). Approve finishes the step. Send back reopens it and returns the task to To do with your feedback, as a task Send back does.
+*Superseded (the owner, 2026-12-06):* a step in review is `awaiting_review` and so is its task (derived); see [§0](README.md#0-steps-as-task-like-units-the-owner-2026-12-06-m06828-m06860-m06865-m06870).
 
 <a id="q9"></a>**Q9. Limits.**
 *Recommend:* 1–20 stages, 1–5 parallel steps per stage, names up to 200 characters, step instruction up to 2,000, and at most 100 procedures per board.

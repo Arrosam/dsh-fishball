@@ -1,7 +1,8 @@
 /**
  * dsh-connector-ui, the shell part (U-SHELL, U-DRAW, U-WIRE):
- * 1. Agent quick access rows show only for connected agents with an effective URL.
- *    The separate hosted Fishball portal opens from a fixed sidebar row or the instance settings.
+ * 1. Agent quick access rows show only for connected agents with an effective URL, never for the
+ *    hosted agent. The separate hosted Fishball portal opens from a fixed sidebar row (hidden when
+ *    the connector's snapshot says `hosted.show: false`) or the instance settings.
  * 2. No settings card (R-UI-06, 1.33 Q-D2): the connector's limits are on the connector's own
  *    settings page, and Fishball's two settings entries are fishball-ui's, inside the framed page
  *    (1.34; the user, U-WIRE: the window adds none of its own).
@@ -54,7 +55,7 @@ window.__ModuleLoader__.load({
      * (dsh-client-ui-schedule's list error, 24px). `stateTone` maps the frame's state to DSH's Tag
      * tones (the ones its plugin page uses). DSH's Tag styles `danger`, not `error`, on
      * 0.2.1-rc.5 and 0.2.2-rc.1 (dsh-web-frontend's `[data-tone=danger]`), so failed states keep `danger`.
-     * The frame's address is only ever admit's one-time URL (CHILD_UI).
+     * The frame's address is admit's one-time URL or the hosted URL (CHILD_UI).
      */
     const EMBED_UI = Object.freeze({
       hostedPanelOrder: -11, panelOrder: -10, panelOrderStep: 0.01, pluginsPanelId: 'plugins', warningIconPx: 24, refreshIconPx: 14,
@@ -63,15 +64,17 @@ window.__ModuleLoader__.load({
        * Clipboard write only, for every origin the frame lands on: admit's one-time URL at the
        * child's own loopback origin (design §4.1) and the child's redirect to its clean page, where
        * native copy actions would otherwise be refused. The wildcard is safe because `src` is only
-       * ever the host half's admit URL or the owner's own `remotePageUrl`, and the grant is
+       * ever the host half's admit URL or the hosted entry's page URL, and the grant is
        * write-only: no clipboard-read or any other feature (Fishball's decision, 2026-11-10).
        */
       iframeAllow: 'clipboard-write *',
       /**
-       * The framed page is an admission launch that the child redirects after redeeming its
-       * ticket, so the frame sends no referrer onward.
+       * The framed page is an admission launch, or a hosted URL that may carry the owner's `?token=`,
+       * which the child or the edge redirects after redeeming, so the frame sends no referrer onward.
        */
       iframeReferrerPolicy: 'no-referrer',
+      /** Open in new window (Q7): a framed URL top-level, with first-party cookies (Safari; sites that refuse framing); no opener or referrer. */
+      openWindow: Object.freeze({ name: '_blank', features: 'noopener,noreferrer' }),
     })
     const QUICK_ACCESS = Object.freeze({ panelPrefix: 'connector-quick-access:', page: 'quick-access', sandbox: 'allow-scripts' })
     /**
@@ -119,9 +122,10 @@ window.__ModuleLoader__.load({
      * The V3 frame (U-SHELL; design §4.1, §4.2; R-UI-02, R-UI-03): the instance locator
      * `dshInstanceChild` as embed-UI's host half re-serves it. The host half's routes come from its
      * `services` answer (`routes`, page-relative; client.js reads it), so none is kept here.
-     * - On a page opened under a non-loopback name with the owner's `remotePageUrl` set (the host
-     *   half's `services` answer), the frame's `src` is that page instead (remoteFrameUrl): such a
-     *   browser cannot reach the child's loopback admission, and that page signs its visitor in.
+     * - With a hosted URL (the connector snapshot's `hosted.url`: Override URL ▸ the hosted agent's
+     *   Quick access URL), the frame's `src` is that page on every page name, loopback included
+     *   (frameUrl; owner m07312: a set public address is used even locally), and that page signs its
+     *   visitor in (for example with the owner's `?token=`, redeemed by the edge).
      * - Otherwise the frame's `src` is only ever `admit`'s one-time URL, asked for afresh for each frame
      *   document (first open, a language change, Refresh, or a not-ready state the 1 s status poll
      *   saw; a restart faster than the poll keeps the frame, which then reloads by Refresh); it is
@@ -138,8 +142,6 @@ window.__ModuleLoader__.load({
       hostnameRefused: 'hostname-refused',
       /** The host half's refusal without a usable locator (src/host/constants.js REFUSAL.unavailable). */
       instanceMissing: 'instance-missing',
-      /** The host half's loopback names (src/host/constants.js LOOPBACK.hostnames; not importable here). */
-      loopbackHostnames: Object.freeze(['127.0.0.1', 'localhost', '[::1]']),
       /** The view and language fragment fishball-page reads, as an admission's landing carries it. */
       fragment: Object.freeze({ view: 'view', lang: 'lang' }),
     })
@@ -301,7 +303,7 @@ window.__ModuleLoader__.load({
       ...DRAW_WORDING.en,
       hostedTitle: 'Fishball', quickAccessTitle: '{name} quick access',
       quickAccessUnsupported: 'This browser cannot open an isolated quick access frame.',
-      embedTitle: 'Fishball chat', embedRefresh: 'Refresh',
+      embedTitle: 'Fishball chat', embedRefresh: 'Refresh', embedOpenWindow: 'Open in new window',
       embedState: 'State', embedCode: 'Code',
       frameWaiting: 'Waiting for Fishball to load…',
       frameNotLoaded: "Fishball didn't load", frameWaitReason: "This frame hasn't confirmed that Fishball loaded.", frameOpenAgain: 'Open Fishball again',
@@ -316,7 +318,7 @@ window.__ModuleLoader__.load({
       ...DRAW_WORDING.zh,
       hostedTitle: 'Fishball', quickAccessTitle: '{name} 快速访问',
       quickAccessUnsupported: '此浏览器无法打开隔离的快速访问页面。',
-      embedTitle: 'Fishball 聊天', embedRefresh: '刷新',
+      embedTitle: 'Fishball 聊天', embedRefresh: '刷新', embedOpenWindow: '在新窗口打开',
       embedState: '状态', embedCode: '代码',
       'frameState.loading': '检查中', 'frameState.unknown': '状态未知',
       statusUnreadable: '无法检查 Fishball 的状态。',
@@ -633,9 +635,10 @@ window.__ModuleLoader__.load({
      * lengthening DSH's sidebar label.
      * Optional parts:
      * - `state` (and `code`): the state tag; the hint has none, as there is no child to describe;
-     * - `onRefresh`: Refresh, enabled by `canRefresh`.
+     * - `onRefresh`: Refresh, enabled by `canRefresh`;
+     * - `openUrl`: Open in new window for that URL (never a one-time admission, which is single-use).
      */
-    function FrameChrome({ t, title, page, state, code, canRefresh, onRefresh, statusWarning, body }) {
+    function FrameChrome({ t, title, page, state, code, canRefresh, onRefresh, openUrl, statusWarning, body }) {
       return h('section', { className: CLS.embed, 'aria-label': title, 'data-fishball-embed': true, 'data-fishball-embed-page': page },
         h('header', { className: CLS.embedBar, 'data-window-drag': true },
           h('span', { className: CLS.embedTitle },
@@ -643,7 +646,8 @@ window.__ModuleLoader__.load({
             h('span', { className: CLS.embedName }, title)),
           state === undefined ? null : h(FrameState, { state, code, t }),
           h('div', { className: CLS.embedActions },
-            onRefresh === undefined ? null : h(Button, { type: 'button', size: 'sm', variant: 'ghost', icon: h(IconRefreshOutlineRegular, { size: EMBED_UI.refreshIconPx }), disabled: !canRefresh, onClick: onRefresh }, t('embedRefresh')))),
+            onRefresh === undefined ? null : h(Button, { type: 'button', size: 'sm', variant: 'ghost', icon: h(IconRefreshOutlineRegular, { size: EMBED_UI.refreshIconPx }), disabled: !canRefresh, onClick: onRefresh }, t('embedRefresh')),
+            openUrl === undefined ? null : h(Button, { type: 'button', size: 'sm', variant: 'ghost', onClick: () => window.open(openUrl, EMBED_UI.openWindow.name, EMBED_UI.openWindow.features) }, t('embedOpenWindow')))),
         statusWarning ? h('p', { role: 'alert' }, t('statusUnreadable')) : null,
         body)
     }
@@ -672,17 +676,17 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * The frame's address on a page this browser opened under a non-loopback name, when the owner set
-     * the hosted page's own address (`remotePageUrl`, the host half's services answer). The page's
-     * own name decides, not the request's Host, which a reverse proxy may rewrite to a loopback
-     * authority. Undefined on a loopback page or without the setting: admission is then unchanged.
-     * An unparsable value is treated as unset rather than thrown during render (`new URL`, not
-     * URL.parse: a remote owner's browser may predate URL.parse, Safari < 18).
+     * The frame's address when the hosted entry has a URL (followHosted: Override URL ▸ the hosted
+     * agent's Quick access URL; null is the local default), on every page name: the view and
+     * language replace its fragment, which the browser keeps across the edge's token-free redirect.
+     * Undefined without a URL: admission is then unchanged. An unparsable value is treated as unset
+     * rather than thrown during render (`new URL`, not URL.parse: an owner's browser may predate
+     * URL.parse, Safari < 18).
      */
-    function remoteFrameUrl(remotePageUrl, view, lang) {
-      if (typeof remotePageUrl !== 'string' || CHILD_UI.loopbackHostnames.includes(window.location.hostname)) return undefined
+    function frameUrl(pageUrl, view, lang) {
+      if (typeof pageUrl !== 'string') return undefined
       let url
-      try { url = new URL(remotePageUrl) } catch { return undefined }
+      try { url = new URL(pageUrl) } catch { return undefined }
       url.hash = new URLSearchParams({ [CHILD_UI.fragment.view]: view, [CHILD_UI.fragment.lang]: lang }).toString()
       return url.href
     }
@@ -705,14 +709,13 @@ window.__ModuleLoader__.load({
 
     /**
      * The window over the instance locator (U-SHELL, U-DRAW; design §4.2; R-UI-02; Q-G3; decided
-     * #77): the child's state and code outside the frame, and the frame's address from admit, or
-     * the owner's `remotePageUrl` on a non-loopback page (remoteFrameUrl).
-     * A child that is not ready shows its state and the Retry link, no frame. A page opened under
-     * any name but a loopback one gets `hostname-refused` and shows R-UI-02's text instead of a
-     * frame. Only an admitted page's fixed document-ready marker can reveal that frame. With
-     * `remotePageUrl` on a non-loopback page, that page is framed under the same readiness rule.
+     * #77): the child's state and code outside the frame, and the frame's address from the hosted
+     * URL (frameUrl; `useHostedUrl` follows it live), else from admit. A child that is not ready
+     * shows its state and the Retry link, no frame. Without a URL, a page opened under any name but
+     * a loopback one gets `hostname-refused` and shows R-UI-02's text instead of a frame. Only the
+     * framed page's fixed document-ready marker can reveal that frame, whichever address it has.
      */
-    function makeChildView(ctx, t, route, remotePageUrl, useTitle) {
+    function makeChildView(ctx, t, route, useHostedUrl, useTitle) {
       const frameLang = frameLangStore(ctx.locale)
       function FishballChildFrame({ title }) {
         const page = FRAME_UI.page.chat
@@ -725,14 +728,14 @@ window.__ModuleLoader__.load({
         const state = check?.unreadable ? FRAME_UI.unknown : status?.status?.state ?? FRAME_UI.loading
         const code = check?.unreadable ? null : status?.status?.code
         const ready = status?.status?.state === CHILD_UI.readyState
-        const remoteUrl = remoteFrameUrl(remotePageUrl, page, lang)
-        // A remote page is never admitted: its address must not reach the admit route.
-        const admitted = useAdmission(route.admit, page, lang, ready && remoteUrl === undefined, generation)
-        const admission = remoteUrl === undefined ? admitted : ready ? { url: remoteUrl } : undefined
+        const hostedUrl = frameUrl(useHostedUrl(), page, lang)
+        // A hosted URL is never admitted: its address must not reach the admit route.
+        const admitted = useAdmission(route.admit, page, lang, ready && hostedUrl === undefined, generation)
+        const admission = hostedUrl === undefined ? admitted : ready ? { url: hostedUrl } : undefined
         // fishball-page reads its fragment once per document, and a fragment-only src change loads no
-        // new document, so a remote page gets a fresh frame per address (a language change). An
+        // new document, so a hosted URL gets a fresh frame per address (a language change). An
         // admission already gets a new one-time URL, and so a new document, for each.
-        const frameKey = remoteUrl === undefined ? generation : `${generation}${remoteUrl}`
+        const frameKey = hostedUrl === undefined ? generation : `${generation}${hostedUrl}`
         const refresh = () => {
           setStatusGeneration((value) => value + 1)
           // With a status warning, Refresh retries the probe without retiring the current chat.
@@ -757,6 +760,8 @@ window.__ModuleLoader__.load({
           t, title, page, state, code, statusWarning: check?.unreadable,
           canRefresh: !hostnameRefused && (check?.unreadable || (status !== undefined && (!ready || admission !== undefined))),
           onRefresh: refresh,
+          // Only a framed hosted URL opens in a new window: admit's URL is single-use (admission.url is hostedUrl once ready).
+          openUrl: hostedUrl === undefined ? undefined : admission?.url,
           body,
         })
       }
@@ -810,15 +815,18 @@ window.__ModuleLoader__.load({
               credentialless: '', sandbox: QUICK_ACCESS.sandbox, referrerPolicy: EMBED_UI.iframeReferrerPolicy,
               'data-connector-quick-access-frame': true,
             })
-        return h(FrameChrome, { t, title, page: QUICK_ACCESS.page, body })
+        return h(FrameChrome, { t, title, page: QUICK_ACCESS.page, openUrl: url, body })
       }
     }
 
     // DSH renders the button and single-line label; this slot supplies only its sized icon.
     const registerPanelRow = (ctx, id, { order, label, Icon }) => ctx.slots.register({ name: SLOT.panelList, id, order, locale: NS, label }, Icon)
 
-    /** Keep a selected main panel mounted across renames and URL replacements. */
-    function followQuickAccess(ctx, t, store, FirstMark) {
+    /**
+     * Keep a selected main panel mounted across renames and URL replacements. `firstMark()` is the
+     * first row's icon, read at each reconcile.
+     */
+    function followQuickAccess(ctx, t, store, firstMark) {
       const entries = new Map()
       const sameRow = (a, b) => a.order === b.order && a.label === b.label && a.Icon === b.Icon
       const registerRow = (id, row) => registerPanelRow(ctx, id, { ...row, label: () => row.label })
@@ -838,7 +846,7 @@ window.__ModuleLoader__.load({
             order: EMBED_UI.panelOrder + index * EMBED_UI.panelOrderStep,
             label,
             title: t('quickAccessTitle', { name: label }),
-            Icon: index === 0 ? FirstMark : PlainMark,
+            Icon: index === 0 ? firstMark() : PlainMark,
             url: agent.url,
           }]
         }))
@@ -867,6 +875,43 @@ window.__ModuleLoader__.load({
         unsubscribe()
         for (const [id, entry] of entries) remove(id, entry)
       }
+    }
+
+    /** The hosted entry until the connector states it (no frame yet, or no hosted entry): shown, the local default. */
+    const HOSTED_DEFAULT = Object.freeze({ show: true, url: null })
+
+    /**
+     * The hosted Fishball entry as the connector's snapshot states it, live (`hosted`: `{show, url}`,
+     * url the Override URL ▸ Quick access URL or null for the local default; null without a hosted
+     * entry). The last frame's value is kept while the stream has none (the empty state of a hidden
+     * tab or a reconnect has no `windows`), so a gap neither reloads the frame nor brings a hidden
+     * row back. @returns `{get, subscribe, dispose}`
+     */
+    function followHosted(store) {
+      const value = valueStore(HOSTED_DEFAULT)
+      const update = () => {
+        const snapshot = store.get()
+        if (!Array.isArray(snapshot?.windows)) return
+        const next = { show: snapshot.hosted?.show !== false, url: typeof snapshot.hosted?.url === 'string' ? snapshot.hosted.url : null }
+        const current = value.get()
+        if (next.show !== current.show || next.url !== current.url) value.set(Object.freeze(next))
+      }
+      const unsubscribe = store.subscribe(update)
+      update()
+      return Object.freeze({ get: value.get, subscribe: value.subscribe, dispose: unsubscribe })
+    }
+
+    /** Registers the hosted row while its entry is shown. The panel stays, so Open Fishball still works. */
+    function showHostedRow(hosted, register) {
+      let dispose
+      const update = () => {
+        const { show } = hosted.get()
+        if (show && dispose === undefined) dispose = register()
+        if (!show && dispose !== undefined) { dispose(); dispose = undefined }
+      }
+      const unsubscribe = hosted.subscribe(update)
+      update()
+      return () => { unsubscribe(); dispose?.() }
     }
 
     function mountStyles() {
@@ -915,17 +960,20 @@ window.__ModuleLoader__.load({
       const hostedTitle = () => t('hostedTitle')
       const AttentionMark = makeMark(PlainMark)
       ctx.effect(() => ctx.slots.inject(SLOT.main, () => {
+        // Subscribed before the quick access rows, so their reconcile of the same frame reads its `show`.
+        const hosted = available.page ? followHosted(store) : undefined
+        const useHostedUrl = () => React.useSyncExternalStore(hosted.subscribe, hosted.get).url
         const disposePortal = available.page ? ctx.slots.register(
-          { name: SLOT.main, key: PORTAL_SERVICE.panelId, locale: NS }, makeChildView(ctx, t, available.routes, available.remotePageUrl, hostedTitle)) : undefined
+          { name: SLOT.main, key: PORTAL_SERVICE.panelId, locale: NS }, makeChildView(ctx, t, available.routes, useHostedUrl, hostedTitle)) : undefined
         const disposeRows = ctx.slots.inject(SLOT.panelList, () => {
-          // The trusted launcher follows the hosted panel, not pairing or the agent's URL.
-          const disposeHostedRow = available.page ? registerPanelRow(ctx, PORTAL_SERVICE.panelId,
-            { order: EMBED_UI.hostedPanelOrder, label: hostedTitle, Icon: AttentionMark }) : undefined
-          // The connector's shared attention indicator belongs on one row, preferably Fishball.
-          const stopFollowing = followQuickAccess(ctx, t, store, available.page ? PlainMark : AttentionMark)
+          // The trusted launcher follows the hosted panel and its entry's `show`, not pairing.
+          const disposeHostedRow = available.page ? showHostedRow(hosted, () => registerPanelRow(ctx, PORTAL_SERVICE.panelId,
+            { order: EMBED_UI.hostedPanelOrder, label: hostedTitle, Icon: AttentionMark })) : undefined
+          // The connector's shared attention indicator belongs on one row, preferably a shown Fishball row.
+          const stopFollowing = followQuickAccess(ctx, t, store, () => (hosted?.get().show ? PlainMark : AttentionMark))
           return () => { stopFollowing(); disposeHostedRow?.() }
         })
-        return () => { disposeRows(); disposePortal?.() }
+        return () => { disposeRows(); disposePortal?.(); hosted?.dispose() }
       }), 'fishball: hosted portal and quick access')
     }
     return module.exports

@@ -1,30 +1,22 @@
 /**
- * Returns of attached sessions (contract §5 "Returns", §7; proposal "No competing return wake" and
- * "Auto-update: a narrow reader"):
- * - `intercept`: a turn-finished of a session attached to a task is the board's, so core does not
- *   wake Fishball for it; its report becomes the binding's `lastReport` and one held notice in the
- *   board's outbox (admitted at Fishball's next turn, never a wake). Unattached sessions keep core's handling.
- * - `observe`: the scoped auto-update. Only the tasks bound at the return, only todo/in_progress,
- *   only a completed, non-truncated, current work turn, only with an owner-picked model. Exactly one
- *   tool-less model request (model.js); its answer is data, never an action: the only accepted
- *   answer is a noteAppend for those tasks, and anything else (a status, a progress, an unknown or
- *   unbound task, another shape) rejects it whole. It is applied all or nothing: when, at the commit,
- *   the turn is no longer the current work turn or any patched task's binding or actionable status
- *   is gone, nothing is written (`stale`). The update itself sends no message and wakes no one.
- * Both then mark the session idle and ask the scheduler to evaluate.
+ * Returns of attached sessions (contract §5, §7):
+ * - `intercept`: an attached session's turn-finished is the board's (core does not wake Fishball for
+ *   it); its report becomes the binding's `lastReport` and one held notice (never a wake).
+ * - `observe`: the step judge (Q8/Q16): a completed, current turn of a step with auto-judge instructions gets one forced
+ *   `step_transition` call; done and redo go through the close queue, anything else is handed to Fishball's wake.
  */
 import { createHash } from 'node:crypto'
 import { HOST, NAMESPACE } from './constants/host.js'
 import { LIMITS } from './constants/persistence.js'
+import { PROCEDURE } from './constants/procedures.js'
 import { ACTIVITY, LOG, TEXT as BOARD_TEXT } from './constants/presentation.js'
 import { SCHEDULE } from './constants/scheduling.js'
-import { ACTIONABLE_STATUSES } from './constants/statuses.js'
-import { ANSWER, WHY } from './updater-constants.js'
+import { STATUS } from './constants/statuses.js'
+import { CODE } from './constants/transitions.js'
+import { JUDGE, UPDATE_LIMIT, WHY } from './updater-constants.js'
 import { codePoints, extraKey, isRecord } from './input.js'
-import { revisedTask } from './revision.js'
-import { activeBindings, isActive } from './bindings.js'
-import { withActivity } from './tasks.js'
-import { findStep } from './procedure-snapshot.js'
+import { activeBindings, isActive, runsProcedure, withActivity, withTask } from './tasks.js'
+import { currentSteps, redoesReview, runOf, withStep } from './procedures.js'
 
 const KEY = Object.freeze({ algorithm: 'sha256', encoding: 'hex' })
 const receiptOf = (event) => createHash(KEY.algorithm).update(JSON.stringify([event.source?.targetId, event.source?.endpointEpoch, event.eventId])).digest(KEY.encoding)
@@ -34,137 +26,157 @@ const TEXT = Object.freeze({
 })
 
 const taskIdsOf = (bindings) => [...new Set(bindings.map((binding) => binding.taskId))]
-/** The procedure step the returning session works on, so the notes can name it (never a step change). */
-function stepOf(task, bindings) {
-  const step = findStep(task.procedure, bindings.find((binding) => binding.taskId === task.id)?.stepId)
-  return step ? { step: { id: step.id, name: step.name } } : {}
-}
-
-/** The bindings of the event's session that were active at the return. */
 const boundAt = (doc, event) => activeBindings(doc).filter((binding) => binding.targetId === event.source?.targetId &&
   binding.endpointEpoch === event.source?.endpointEpoch && binding.sessionId === event.payload?.sessionId)
 
-/** The report of a turn-finished: `{outcome, text, truncated}`. */
 function reportOf(event) {
   const payload = event.payload ?? {}
   const text = typeof payload.finalMessage?.text === 'string' ? payload.finalMessage.text : typeof payload.stop?.message === 'string' ? payload.stop.message : ''
   return { outcome: payload.outcome, text, truncated: payload.finalMessage?.truncated === true }
 }
-
-/** The validated patch for `allowed` task ids, or throws (whole answer rejected). */
-export function parsePatch(text, allowed) {
-  const trimmed = typeof text === 'string' ? text.trim() : ''
-  let value
-  try { value = JSON.parse(trimmed) } catch { throw new Error(WHY.invalidOutput) }
-  if (!isRecord(value) || extraKey(value, ANSWER.keys) !== undefined || !Array.isArray(value.patch)) throw new Error(WHY.invalidOutput)
-  const seen = new Set()
-  return value.patch.map((row) => {
-    if (!isRecord(row) || extraKey(row, ANSWER.row) !== undefined || !allowed.has(row.taskId) || seen.has(row.taskId)) throw new Error(WHY.invalidOutput)
-    seen.add(row.taskId)
-    if (row.noteAppend !== undefined && !(typeof row.noteAppend === 'string' && row.noteAppend.trim() !== '' && codePoints(row.noteAppend) <= LIMITS.noteAppendChars)) throw new Error(WHY.invalidOutput)
-    return row
-  })
+/** The judge reads only this normally completed turn's own message (`turnFinal`); `finalMessage` may be an older turn's. */
+function turnReport(event) {
+  const { outcome, turnFinal } = event.payload ?? {}
+  const message = turnFinal?.message
+  if (outcome !== HOST.outcomeCompleted || turnFinal?.reason !== HOST.outcomeCompleted) return { why: WHY.notCompleted }
+  if (typeof message?.text !== 'string' || message.text.trim() === '') return { why: WHY.empty }
+  return message.truncated === false ? { text: message.text } : { why: WHY.truncated }
 }
 
-/** A task with one patch row's note appended within its bound. */
-function patched(task, row, at) {
-  if (row.noteAppend === undefined) return task
-  return revisedTask(task, { note: clip([task.note, row.noteAppend.trim()].filter(Boolean).join('\n'), LIMITS.noteChars.max) }, at)
+/** The legal redo targets (one redo per step ending, Q7), under per-request keys: the step itself and every earlier stage's step. */
+const targetsOf = (procedure, step) => procedure.stages.slice(0, procedure.stage + 1).flatMap(({ steps }, stage) =>
+  steps.filter((item) => stage < procedure.stage || item.id === step.id)).map((item, index) => ({ id: JUDGE.targetKey(index), name: item.name, stepId: item.id }))
+const unsure = (note) => ({ verdict: JUDGE.verdict.unsure, note })
+
+/** The one call's arguments when they pass the declared `tool`, re-checked here (the provider may not enforce it); else invalid-output. */
+function verdictOf(call, tool) {
+  let args
+  try { args = JSON.parse(call.arguments) } catch { return unsure(WHY.invalidOutput) }
+  const { verdict, redoStepId, note } = tool.parameters.properties
+  const valid = call.name === tool.name && isRecord(args) && extraKey(args, Object.keys(tool.parameters.properties)) === undefined
+    && verdict.enum.includes(args.verdict) && (args.verdict === JUDGE.verdict.redo ? redoStepId.enum.includes(args.redoStepId) : args.redoStepId === undefined)
+    && typeof args.note === 'string' && args.note.trim() !== '' && codePoints(args.note) <= note.maxLength
+  return valid ? { ...args, note: args.note.trim() } : unsure(WHY.invalidOutput)
 }
 
-/**
- * @param deps.store, deps.sessions, deps.scheduler, deps.model, deps.instance(), deps.now, deps.logger.
- */
-export function createReturns({ store, sessions, scheduler, model, instance, now, logger }) {
+/** The binding's step while the judge may act on it: a model set, live binding, current in_progress step with auto-judge instructions. */
+function judged(doc, binding) {
+  const task = doc.tasks.find((item) => item.id === binding.taskId)
+  const step = task && runsProcedure(task) ? currentSteps(task.procedure).find((item) => item.id === binding.stepId) : undefined
+  const live = doc.bindings.some((item) => item.bindingId === binding.bindingId && isActive(item))
+  return doc.updater.model !== null && live && step?.status === STATUS.inProgress && step.autoJudge ? { task, step } : undefined
+}
+const handedOff = (doc, { task, step }, handoff) => withTask(doc, task, { ...task, procedure: withStep(task.procedure, step.id, (item) => ({ ...item, handoff })) })
+/** Fishball's to decide (Q5, Q6, the owner's review): unsure, any verdict on an owner-review or last-stage step, a redo past or to an owner review. */
+const forFishball = ({ task, step }, verdict, redoStepId) => verdict === JUDGE.verdict.unsure || step.review || task.procedure.stage === task.procedure.stages.length - 1
+  || (verdict === JUDGE.verdict.redo && (currentSteps(task.procedure).some((item) => item.status === STATUS.awaitingReview) || redoesReview(task.procedure, redoStepId)))
+
+export function createReturns({ store, sessions, scheduler, model, judgeStep, instance, now, logger }) {
   const log = (doc, taskIds, kind, text, at) => taskIds.reduce((next, taskId) => withActivity(next, taskId, kind, text, at), doc)
+  const warn = (error, field = LOG.noField) => logger.warn(LOG.updateFailed, error?.code ?? error?.message, field)
+  const isCurrent = async (event, signal) => await instance()?.events?.isCurrentWorkTurn?.(event, { signal }) === true
+  const judgedAt = (doc, event) => boundAt(doc, event).filter((binding) => judged(doc, binding))
 
   /**
-   * Record the return on its bindings, with its held report notice in the outbox, in the same commit
-   * as the receipt: a restart that re-offers the event finds the receipt and the notice together
-   * (the scheduler's flush delivers it, `wake: false`). The return is an edge for every bound task.
-   * A duplicate (same receipt) records nothing.
+   * A judged step's own wake waits for its verdict, so a decided step saves Fishball's judgement turn. It can only wake
+   * once the board sees its session idle: the hold starts at that edge (sessions.js) and the round's `observe` claims
+   * it; unclaimed (no observer, e.g. a re-offer after a restart) it ends at the model deadline.
    */
+  const pending = new Map()
+  function holdAtEdge(binding) {
+    if (pending.has(binding.bindingId)) return
+    const release = scheduler.hold(binding.stepId)
+    const timer = setTimeout(() => claim(binding)(), UPDATE_LIMIT.timeoutMs)
+    timer.unref?.()
+    pending.set(binding.bindingId, () => { clearTimeout(timer); release() })
+  }
+  function claim(binding) {
+    const release = pending.get(binding.bindingId) ?? scheduler.hold(binding.stepId)
+    pending.delete(binding.bindingId)
+    return release
+  }
+
+  /** Record the return and its held report notice in the receipt's commit, so a re-offered event records nothing. */
   async function record(event) {
     const receipt = receiptOf(event)
     const report = reportOf(event)
-    const { result } = await store.change((doc) => {
+    await store.change((doc) => {
       const bindings = boundAt(doc, event)
-      if (bindings.length === 0 || doc.receipts.includes(receipt)) return { bindings: [] }
+      if (bindings.length === 0 || doc.receipts.includes(receipt)) return {}
       const at = now()
       const lastReport = { at, outcome: report.outcome, text: clip(report.text, LIMITS.reportChars), truncated: report.truncated || codePoints(report.text) > LIMITS.reportChars }
       const ids = new Set(bindings.map((binding) => binding.bindingId))
       const taskIds = taskIdsOf(bindings)
       const notice = { noticeId: SCHEDULE.notice.report + receipt, taskIds: [], text: TEXT.report(event.payload.sessionId, taskIds, report.outcome, lastReport.text), wake: false }
-      let next = {
+      const next = {
         ...doc, receipts: [...doc.receipts, receipt].slice(-LIMITS.receipts), outbox: [...doc.outbox, notice],
         bindings: doc.bindings.map((binding) => ids.has(binding.bindingId) ? { ...binding, lastReport } : binding),
       }
-      next = log(next, taskIds, ACTIVITY.return, lastReport.text, at)
-      return { doc: next, bindings }
+      return { doc: log(next, taskIds, ACTIVITY.return, lastReport.text, at) }
     })
-    return result.bindings
   }
 
-  /** The scoped auto-update for the tasks bound at this return; never a status. */
-  async function update(event, bindings) {
-    const doc = store.read()
-    const route = doc.updater.model
-    const taskIds = taskIdsOf(bindings)
-    const tasks = doc.tasks.filter((task) => taskIds.includes(task.id) && ACTIONABLE_STATUSES.includes(task.status))
-    const report = reportOf(event)
-    const why = route === null ? WHY.off : tasks.length === 0 ? WHY.noTasks : report.outcome !== HOST.outcomeCompleted ? WHY.notCompleted
-      : report.truncated ? WHY.truncated : report.text.trim() === '' ? WHY.empty : undefined
-    const skip = (reason) => reason === WHY.off ? undefined : store.change((current) => ({ doc: log(current, taskIds, ACTIVITY.skip, reason, now()) })).catch(() => {})
-    if (why) return skip(why)
-    const isCurrent = () => instance()?.events?.isCurrentWorkTurn?.(event)
+  /** Judge one binding's step under one deadline, the setting read again before the call; applied or handed off on the close queue. */
+  async function judge(event, binding) {
+    const start = judged(store.read(), binding)
+    if (!start) return
+    // A skipped round also drops the last round's handoff (its note would read as this round's) in its line's commit.
+    const skip = (why) => store.change((doc) => ({ doc: log(judged(doc, binding) ? handedOff(doc, judged(doc, binding)) : doc, [start.task.id], ACTIVITY.skip, why, now()) })).catch(warn)
+    const report = turnReport(event)
+    const deadline = AbortSignal.timeout(UPDATE_LIMIT.timeoutMs)
+    const route = report.why ? undefined : await isCurrent(event, deadline) ? store.read().updater.model : undefined
+    if (!route) return skip(report.why ?? (route === null ? WHY.off : WHY.notCurrent))
+    const targets = targetsOf(start.task.procedure, start.step)
+    const tool = JUDGE.schema(targets.map(({ id }) => id))
+    // Only what the judge needs (Q12): the instruction, the auto-judge instructions, the run, the report and the targets by name.
+    const data = { instruction: start.step.instruction, autoJudge: start.step.autoJudge, run: runOf(start.step), report: report.text, targets: targets.map(({ id, name }) => ({ id, name })) }
+    let verdict
     try {
-      if (!await isCurrent()) return skip(WHY.notCurrent)
-      const send = await model.prepare(route, { tasks: tasks.map((task) => ({ id: task.id, title: task.title, status: task.status, note: task.note, ...stepOf(task, bindings) })), report: report.text })
-      const rows = parsePatch(await send(), new Set(tasks.map((task) => task.id)))
-      if (rows.length === 0) return skip(WHY.noChange)
-      // The design checks the work turn before the request and again before the commit.
-      if (!await isCurrent()) return skip(WHY.notCurrent)
-      const { result } = await store.change((current) => {
-        const at = now()
-        // Applied only while the very bindings captured at the return are still active (a detach and
-        // re-attach during the call is a new binding) and every patched task is still actionable;
-        // otherwise the whole patch is discarded (never a partial update).
-        const captured = new Set(bindings.map((binding) => binding.bindingId))
-        const live = new Set(current.bindings.filter((binding) => captured.has(binding.bindingId) && isActive(binding)).map((binding) => binding.taskId))
-        const indexes = rows.map((row) => current.tasks.findIndex((task) => task.id === row.taskId))
-        if (indexes.some((index, at) => index < 0 || !live.has(rows[at].taskId) || !ACTIONABLE_STATUSES.includes(current.tasks[index].status))) return { stale: true }
-        let next = current
-        rows.forEach((row, position) => {
-          const index = indexes[position]
-          const task = patched(next.tasks[index], row, at)
-          if (task !== next.tasks[index]) next = withActivity({ ...next, tasks: next.tasks.with(index, task) }, task.id, ACTIVITY.update, WHY.applied, at)
-        })
-        return next === current ? {} : { doc: next }
-      })
-      if (result.stale) return skip(WHY.stale)
+      verdict = verdictOf(await model.call(route, { data, tools: [tool] }, deadline), tool)
     } catch (error) {
-      logger.warn(LOG.updateFailed, error?.code ?? error?.message, error?.field ?? LOG.noField)
-      return skip(Object.values(WHY).includes(error?.code ?? error?.message) ? (error.code ?? error.message) : WHY.modelFailed)
+      warn(error, error?.field)
+      verdict = unsure(Object.values(WHY).includes(error?.code) ? error.code : WHY.modelFailed)
     }
+    const redoStepId = targets.find(({ id }) => id === verdict.redoStepId)?.stepId
+    // The handoff stays on the step for its wake line until the step changes status; bookkeeping, no new task version.
+    const handoff = { verdict: verdict.verdict, note: verdict.note, ...(redoStepId ? { redoStepId } : {}), at: now() }
+    const change = { taskId: start.task.id, ...(redoStepId ? { action: PROCEDURE.stepAction.redo, stepId: redoStepId, note: verdict.note } : { action: PROCEDURE.stepAction.done, stepId: start.step.id }) }
+    // Each try checks the turn (a fresh deadline) before the close queue, as the host may wait, then in it this step's own state
+    // and route, never the task version a sibling moves too; a refused step still standing is tried once more, then handed
+    // off. The line is in the commit that applies or hands off: a reader never sees one without the other.
+    const line = (doc, at = now()) => log(doc, [start.task.id], ACTIVITY.update, JUDGE.activity(verdict.verdict, start.step.id, verdict.note), at)
+    for (const last of [false, false, true]) {
+      const at = judged(store.read(), binding)
+      if (!at || !await isCurrent(event, AbortSignal.timeout(UPDATE_LIMIT.timeoutMs))) break
+      const toFishball = last || forFishball(at, verdict.verdict, redoStepId)
+      const found = (doc) => [judged(doc, binding)].find((item) => item && (last || forFishball(item, verdict.verdict, redoStepId) === toFishball))
+      try {
+        return await judgeStep(toFishball ? { handoff: (doc) => found(doc) && line(handedOff(doc, found(doc), handoff)) } : { ready: () => found(store.read()), change, line })
+      } catch (error) {
+        if (error?.code !== CODE.stale) warn(error)
+      }
+    }
+    return skip(store.read().updater.model === null ? WHY.off : WHY.stale)
   }
 
   const filter = (event) => event?.type === HOST.turnFinished && boundAt(store.read(), event).length > 0
 
   return Object.freeze({
-    /** core's interception (contract events.d.ts): the board takes attached sessions' returns. */
     registration: Object.freeze({ pluginId: NAMESPACE, types: Object.freeze([HOST.turnFinished]), filter }),
+    /** A step session seen going idle (sessions.js): its return will be judged, so Fishball waits for it. */
+    awaitReturn: (targetId, endpointEpoch, sessionId) => judgedAt(store.read(), { source: { targetId, endpointEpoch }, payload: { sessionId } }).forEach(holdAtEdge),
     async intercept(event, ctl) {
       if (!await ctl.accept()) return
       await record(event)
       sessions.stopped(event.source.targetId, event.source.endpointEpoch, event.payload.sessionId)
       void scheduler.evaluate()
     },
-    /** The observer runs for every trusted return; only attached ones are updated. */
     async observe(event) {
-      const bindings = boundAt(store.read(), event)
-      if (bindings.length === 0) return
-      await update(event, bindings)
-      void scheduler.evaluate()
+      const bindings = judgedAt(store.read(), event)
+      const releases = bindings.map(claim)
+      try {
+        await Promise.all(bindings.map((binding) => judge(event, binding)))
+      } finally { for (const release of releases) release() }
     },
   })
 }

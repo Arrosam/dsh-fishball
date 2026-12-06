@@ -56,13 +56,13 @@ window.__ModuleLoader__.load({
       shellNeeds: NEEDS_CONNECTOR,
       /**
        * What the host half reports usable (src/host/constants.js ROUTE.services, page-relative; this
-       * classic script cannot import it): `{ok, connector, page, routes, ui, remotePageUrl}`. Read here,
+       * classic script cannot import it): `{ok, connector, page, routes, ui}`. Read here,
        * not in a part, so every part waits only on this one read and never on another chunk.
        * Unreadable is "nothing", so nothing registers.
        */
       servicesPath: 'api/dsh-connector-ui/services',
       read: Object.freeze({ method: 'GET', cache: 'no-store', credentials: 'same-origin' }),
-      none: Object.freeze({ connector: false, page: false, routes: Object.freeze({}), ui: Object.freeze({}), remotePageUrl: null }),
+      none: Object.freeze({ connector: false, page: false, routes: Object.freeze({}), ui: Object.freeze({}) }),
       unavailable: 'fishball embed-ui: part unavailable',
     })
 
@@ -123,4 +123,4 @@ window.__ModuleLoader__.load({
     return { name: EMBED.name, apply }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 5213ac4e6bc764fb */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): d0a7922599a2a965 */
