@@ -126,7 +126,6 @@ async function readCall(call, options, signal) {
           blocks.set(index, { kind, text: '', framed: true })
           break
         }
-        // A call's arguments are its text: raw JSON, parsed by the caller.
         const next = type === CHUNK.end ? (kind === CALL ? chunk.block.arguments : chunk.block.text) : type === CHUNK.toolDelta ? chunk.argumentsDelta : chunk.text
         if (typeof next !== 'string') throw new ModelError(WHY.invalidOutput)
         // DSH treats the finalized block as canonical, even if the adapter amended its deltas.
@@ -141,7 +140,6 @@ async function readCall(call, options, signal) {
     }
   }
   if (finish !== FINISH.tools || [...blocks.values()].some(block => block.framed && !block.closed)) throw new ModelError(WHY.invalidOutput)
-  // Exactly one call: the request cannot require one (no tool choice in DSH), so the reply is checked instead.
   const calls = [...blocks.values()].filter(block => block.kind === CALL)
   if (calls.length !== 1 || !calls[0].closed) throw new ModelError(WHY.invalidOutput, MODEL.check.calls)
   return { name: calls[0].name, arguments: calls[0].text }

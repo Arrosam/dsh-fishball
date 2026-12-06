@@ -77,7 +77,6 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
     const ownerOnly = runsProcedure(task)
     for (const unit of ownerOnly ? [...unitsOf(task), task] : unitsOf(task)) {
       const step = unit === task ? null : unit
-      // A step being judged (updater.js) waits for its verdict; its siblings wake as usual.
       if (step && held.has(step.id)) continue
       const own = unitSessions(task, unit, sessions)
       const prior = wakes[unit.id] ?? {}
@@ -293,9 +292,8 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
   return Object.freeze({
     evaluate,
     /**
-     * Keep `id` from waking Fishball until the returned release is called, which evaluates again. A task's id also
-     * holds its host-forced status changes and its reserved wake (a close: its stops would otherwise move or wake
-     * the task); a procedure step's id holds only that step's wake (a step being judged, updater.js).
+     * Keep a task (a close: also its host-forced statuses and reserved wake) or a step being judged (its own wake only)
+     * from waking Fishball until the returned release, which evaluates again.
      */
     hold(id) {
       holds.set(id, (holds.get(id) ?? 0) + 1)

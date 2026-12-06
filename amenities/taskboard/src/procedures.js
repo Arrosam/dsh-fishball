@@ -33,7 +33,7 @@ const STEP_ARGS = Object.freeze({
   [PROCEDURE.stepAction.revise]: Object.freeze(['taskId', 'action', 'stages', 'expectedVersion']),
   [PROCEDURE.stepAction.block]: Object.freeze(['taskId', 'stepId', 'action', 'expectedVersion', 'block']),
 })
-/** An optional text: omitted is '', anything but a string (null too) is refused. */
+/** Omitted is '', any non-string (null too) is refused. */
 const optionalText = (value, bounds, field) => taskText(value === undefined ? '' : value, bounds, field)
 const path = (field, index, key) => field + '[' + index + ']' + (key ? '.' + key : '')
 const inRange = (list, bounds) => Array.isArray(list) && list.length >= bounds.min && list.length <= bounds.max
@@ -157,10 +157,9 @@ export const withStep = (procedure, stepId, fn) => mapSteps(procedure, (step) =>
 export const changedStep = ({ block: _block, blockedReason: _reason, review_record: _record, endedAt: _ended, handoff: _handoff, ...step }, changes) => ({ ...step, ...changes })
 /** A rewound step forgets its last run's redo note and the owner's decision on it (a stale approval must not stand). */
 const rewound = ({ note: _note, decision: _decision, ...step }) => step
-/** How often a step was opened (Q3): stored, else none for a pending step and one for a step stored before runs were counted. */
+/** Times a step was opened (Q3): stored, else 0 while pending and 1 for one stored before runs were counted; reopening adds one. */
 export const runOf = (step) => step.run ?? (step.status === PENDING ? 0 : PROCEDURE.firstRun)
 const runField = (step) => (runOf(step) ? { run: runOf(step) } : {})
-/** A step opened again (stage opening or redo): one more run; a redo's `note` briefs its next session (Q2). */
 const reopened = (step, note) => changedStep(rewound(step), { status: STATUS.todo, run: runOf(step) + 1, ...(note ? { note } : {}) })
 const ended = (procedure, stepId, status, at, extra) => withStep(procedure, stepId, (step) => changedStep(step, { status, endedAt: at, ...extra }))
 
@@ -194,7 +193,6 @@ export const stepReviewOf = (task, reviewId) => (task ? stepReviews(task).find((
 export const procedureView = (procedure, bindings, wakeOf) => ({
   source: procedure.source, name: procedure.name, stage: procedure.stage, complete: isComplete(procedure),
   stages: procedure.stages.map(({ steps }, index) => ({
-    // A step stored before auto-judge instructions and runs reads with their defaults.
     steps: steps.map((step) => ({
       autoJudge: '', ...step, ...runField(step), sessions: bindings.filter((binding) => binding.stepId === step.id).map((binding) => binding.bindingId),
       ...(index === procedure.stage && !isEnded(step) ? { wake: wakeOf(step) } : {}),
