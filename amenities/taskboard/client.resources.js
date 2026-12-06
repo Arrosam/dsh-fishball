@@ -100,7 +100,7 @@ window.__ModuleLoader__.load({
         procedure: Object.freeze({
           action: Object.freeze({ create: 'create', update: 'update', delete: 'delete' }),
           stages: 20, steps: 5,
-          /** A step's auto-judge instructions (PROCEDURE.autoJudgeChars), counted as "n / max" under its field. */
+          /** A step's auto-judge instructions, restated from PROCEDURE.autoJudgeChars, counted as "n / max" under its field. */
           autoJudgeChars: 1000, countSeparator: ' / ',
           outline: Object.freeze({ parallel: ' ‖ ', next: ' → ' }),
         }),

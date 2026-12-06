@@ -9,8 +9,6 @@ export const STATUS = Object.freeze({
   dropped: 'dropped',
 })
 export const STATUSES = Object.freeze(Object.values(STATUS))
-/** The open work statuses the automatic report updater covers. */
-export const ACTIONABLE_STATUSES = Object.freeze([STATUS.todo, STATUS.inProgress])
 /** Closed: attached sessions never move them (the user, 2026-11-30); the owner's Reopen opens them again. */
 export const CLOSED_STATUSES = Object.freeze([STATUS.done, STATUS.dropped])
 

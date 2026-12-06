@@ -2,7 +2,7 @@
 import { PROCEDURE } from './constants/procedures.js'
 
 export const UPDATE_LIMIT = Object.freeze({
-  /** The judge's input cap in bytes (the owner, Q14: instruction, auto-judge text and a full report must fit). */
+  /** The judge's input cap (the owner, Q14: instruction, auto-judge text and a full report must fit): bytes locally, which over-count tokens, and reported tokens. */
   inputTokens: 32768, outputTokens: 1024, timeoutMs: 30000,
   /** The output cap of a model that cannot turn reasoning off (the user, 2026-11-29). */
   reasoningOutputTokens: 8192,
