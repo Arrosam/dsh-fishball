@@ -568,23 +568,39 @@ function registerOwn(t) {
       assert.deepEqual(await s.home.generations(), generations, 'the boundary was retried')
     })
   }
-  t('HT-V3-R5-PARITY-ST-01', 'archive changed after verification', "one character of an owner message in the staged archive's stored log changes right after archive-verified: no switch — rolled-back, chat.json still the source's, the source the manager, the changed archive kept, no participant moved", async (tc) => {
-    const s = t9Scope(tc)
-    const box = {}
-    const hook = async (arg, p) => {
-      if (box.archive || arg.point !== V3.point.journal + S.archiveVerified || arg.phase !== V3.point.after) return
-      box.archive = (await s.home.latest()).archives[0].sessionId
-      await changeArchivedOwnerText(p, box.archive)
-    }
-    const { p } = await seededRun(s, { hook })
-    assert.ok(box.archive, 'harness: the archive was not changed')
-    const j = await s.home.latest()
-    assert.equal(j.state, S.rolledBack, 'the generation is ' + show({ state: j.state, failure: j.failure }) + ', expected rolled-back')
-    assert.deepEqual(await s.home.pointer(), { sessionId: sourceOf(s) }, 'chat.json')
-    assert.equal(idOf(p.port.live() ?? await p.manager.activate()), sourceOf(s), 'the manager is not the source')
-    await assertStored(p, [sourceOf(s), box.archive])
-    assertUntouched([p])
-  })
+  /** [id, row, the journal write after which the output changes, the change (answers the changed session, if any)]. */
+  const TAMPER = [
+    ['HT-V3-R5-PARITY-ST-01', "an archive's owner text, after archive-verified", S.archiveVerified, async (p, j) => changeArchivedOwnerText(p, j.archives[0].sessionId)],
+    // round 5: the written outputs are re-checked at the switch, not only before they are written
+    ['HT-V3-R6-WRITTEN-ST-01', "an archive's owner text, after successor-staged", S.staged, async (p, j) => changeArchivedOwnerText(p, j.archives[0].sessionId)],
+    ['HT-V3-R6-WRITTEN-ST-01', "the successor's carried owner text, after successor-staged", S.staged, async (p, j) => changeArchivedOwnerText(p, j.successor.sessionId)],
+    ['HT-V3-R6-WRITTEN-ST-01', "the seqmap's first successorSeq, after successor-staged", S.staged, async (p, j, s) => {
+      const file = generationFile(s.home, REQ.manifestRef(j.generation).replace(/manifest\.json$/, 'seqmap.json'))
+      const map = JSON.parse(await fsp.readFile(file, 'utf8'))
+      map.seqs[0].successorSeq += 1
+      await editJson(file, map)
+    }],
+  ]
+  for (const [id, row, at, change] of TAMPER) {
+    t(id, row, row + ' changes by one character or number before the switch: no switch — rolled-back (history-verify-failed), chat.json still the source\'s, the source the manager, every output kept, no participant moved', async (tc) => {
+      const s = t9Scope(tc)
+      const box = {}
+      const hook = async (arg, p) => {
+        if (box.j || arg.point !== V3.point.journal + at || arg.phase !== V3.point.after) return
+        box.j = await s.home.latest()
+        await change(p, box.j, s)
+      }
+      const { p } = await seededRun(s, { hook })
+      assert.ok(box.j, 'harness: nothing was changed')
+      const j = await s.home.latest()
+      assert.equal(j.state, S.rolledBack, 'the generation is ' + show({ state: j.state, failure: j.failure }) + ', expected rolled-back')
+      assert.equal(j.failure?.code, V3.r5.verifyFailed, 'failure code')
+      assert.deepEqual(await s.home.pointer(), { sessionId: sourceOf(s) }, 'chat.json')
+      assert.equal(idOf(p.port.live() ?? await p.manager.activate()), sourceOf(s), 'the manager is not the source')
+      await assertStored(p, [sourceOf(s), ...idsOf(j)])
+      assertUntouched([p])
+    })
+  }
 
   // ---------------------------------------------------------------- verifyOwners decision table (unit)
   const ASKS = Object.freeze(['fbtest ht-v3-own first ask', 'fbtest ht-v3-own second ask', 'fbtest ht-v3-own third ask'])
@@ -600,6 +616,7 @@ function registerOwn(t) {
     archivedChanged: 'archived, one character changed', carriedChanged: 'carried, one character changed',
     carriedUnnamed: 'carried with equal text, not named by the SeqMap', archivedOtherRef: 'archived with equal text under another SourceRef',
     replyGap: 'archived, its reply in neither list',
+    both: 'archived and carried (one SourceRef twice)', carriedTwice: 'carried twice under its SourceRef', archivedExtra: 'archived, beside an archived entry no source occurrence has',
   })
   /** Where the accounted copies are reversed (source order broken). */
   const REVERSED = Object.freeze({ archive: 'archive', successor: 'successor' })
@@ -622,6 +639,11 @@ function registerOwn(t) {
     ['HT-V3-R5-PARITY-DT-03', 'two equal texts, the second a gap', SAME, [HOW.archived, HOW.none], false],
     ['HT-V3-R5-PARITY-DT-03', 'two equal texts archived in reverse order', SAME, [HOW.archived, HOW.archived], false, REVERSED.archive],
     ['HT-V3-R5-PARITY-DT-03', 'two equal texts carried in reverse order', SAME, [HOW.carried, HOW.carried], false, REVERSED.successor],
+    // round 5: multiplicity — nothing beside the source's occurrences, each copy once
+    ['HT-V3-R6-OWNERS-DT-01', 'one message both archived and carried', ASKS, [HOW.both, HOW.previous, HOW.carried], false],
+    ['HT-V3-R6-OWNERS-DT-01', 'one message carried twice', ASKS, [HOW.archived, HOW.previous, HOW.carriedTwice], false],
+    ['HT-V3-R6-OWNERS-DT-01', 'an extra archived message', ASKS, [HOW.archivedExtra, HOW.previous, HOW.carried], false],
+    ['HT-V3-R6-OWNERS-DT-01', 'two equal texts, one archived and both carried', SAME, [HOW.both, HOW.carried], false],
   ]
   /** The frozen source: one owner turn per text (its ask and the model's reply), then a turn whose user message is another principal's. */
   function sourceLog(asks) {
@@ -645,12 +667,14 @@ function registerOwn(t) {
         const archive = (value, source = ref(seq)) => archived.push({ user: { blocks: [text(value)], source }, assistant: [reply(replySeq)], time: frozen[seq].time })
         const carry = (value, named = true) => carried.push([{ value, named, source: ref(seq) }, { reply: true, named: true, source: ref(replySeq) }])
         if (how[i] === HOW.none) archived.push({ assistant: [reply(replySeq)], time: frozen[replySeq].time })
-        if (how[i] === HOW.archived) archive(asks[i])
+        if ([HOW.archived, HOW.both, HOW.archivedExtra].includes(how[i])) archive(asks[i])
+        if (how[i] === HOW.archivedExtra) archived.push({ user: { blocks: [text(asks[i])], source: ref(frozen.length) }, assistant: [], time: frozen[seq].time })
+        if ([HOW.both, HOW.carriedTwice].includes(how[i])) carry(asks[i])
         if (how[i] === HOW.replyGap) archived.push({ user: { blocks: [text(asks[i])], source: ref(seq) }, assistant: [], time: frozen[seq].time })
         if (how[i] === HOW.archivedChanged) archive(changed(asks[i]))
         if (how[i] === HOW.archivedOtherRef) archive(asks[i], ref(seq + 1))
         if (how[i] === HOW.previous) sources.push({ sessionId: FIX.session, fromSeq: seq, toSeq: replySeq })
-        if (how[i] === HOW.carried) carry(asks[i])
+        if ([HOW.carried, HOW.carriedTwice].includes(how[i])) carry(asks[i])
         if (how[i] === HOW.carriedChanged) carry(changed(asks[i]))
         if (how[i] === HOW.carriedUnnamed) carry(asks[i], false)
       })

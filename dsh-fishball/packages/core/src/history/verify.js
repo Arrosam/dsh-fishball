@@ -171,8 +171,8 @@ export function verifyContext(sourceFrozen, { id, events }, projections = [], op
  * I3 (§2.10): every owner-visible occurrence of the frozen source (each owner message and each assistant reply or send,
  * as projection.js reads the page's rules) is accounted for before the switch, by occurrence and in order: in this
  * plan's archive turns or carried by the successor (its own projection, through its SeqMap) with the same blocks, each
- * list in the source's order, or archived by an earlier generation (`previous.sources`). Anything else (e.g. shadowed by
- * the checkpoint of a compaction that then failed) is a gap: no switch.
+ * list in the source's order, or archived by an earlier generation (`previous.sources`); and the two lists hold nothing
+ * else. Anything else (e.g. shadowed by the checkpoint of a compaction that then failed, or a copy twice) is a gap.
  * @param {object[]} sourceFrozen the source log at the frozen head, from seq 0
  * @param {{origin: object, previous?: import('./types.js').Coverage, turns: import('./types.js').ArchiveTurn[]}} plan
  * @param {{id: string, events: object[], seqMap: import('./types.js').SeqMap}} successor the built successor
@@ -181,16 +181,15 @@ export function verifyContext(sourceFrozen, { id, events }, projections = [], op
 export function verifyOwners(sourceFrozen, { origin, previous = { sources: [] }, turns }, { id, events, seqMap }) {
   const key = ({ sources: [{ sessionId, seq }] }) => JSON.stringify([sessionId, seq])
   const earlier = coveredBy(previous)
-  const lists = [entriesOf(turns), entriesOf(project(events, { sessionId: id, seqMap }))].map((list) => new Map(list.map((entry, at) => [key(entry), { entry, at }])))
-  const last = lists.map(() => -1)
+  // Each list is consumed from its head in the source's order, so a copy serves one occurrence (multiplicity) in order.
+  const lists = [entriesOf(turns), entriesOf(project(events, { sessionId: id, seqMap }))].map((list) => ({ list, next: 0 }))
   const kept = (entry) => {
-    const index = lists.findIndex((list) => list.has(key(entry)))
-    if (index < 0) return entry.sources.every(earlier)
-    const { entry: copy, at } = lists[index].get(key(entry))
-    // Occurrence and order: each copy is used once, and later than the previous one of the same list.
-    if (at <= last[index] || !isDeepStrictEqual(copy.blocks, entry.blocks)) return false
-    last[index] = at
-    return true
+    const at = lists.find(({ list, next }) => next < list.length && key(list[next]) === key(entry))
+    if (at === undefined) return entry.sources.every(earlier)
+    at.next += 1
+    return isDeepStrictEqual(at.list[at.next - 1].blocks, entry.blocks)
   }
-  return entriesOf(project(sourceFrozen, origin)).every(kept) ? OK : failure(REASON.owners, HISTORY.logCode.ownerGap)
+  // Nothing else: a copy left over (an extra message, one SourceRef in both lists or twice, out of order) is a gap too.
+  const exact = entriesOf(project(sourceFrozen, origin)).every(kept) && lists.every(({ list, next }) => next === list.length)
+  return exact ? OK : failure(REASON.owners, HISTORY.logCode.ownerGap)
 }

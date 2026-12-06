@@ -196,31 +196,33 @@ export function createSteps(deps) {
       })
       required(await verifyContext(frozen, { id, events: built.events }, messageProjections, operational?.()))
       required(verifyOwners(frozen, { origin: plan.lineage.origin, previous: plan.lineage.previous, turns: plan.turns }, { id, ...built }))
-      // The stored archives, not only the plan, at the hand-off (a staged archive could have changed since its check).
-      for (const { sessionId, digest } of journal.archives) {
-        if (eventsDigest(await store.readCold(sessionId)) !== digest) throw new HistoryError(CODE.verifyFailed, VERIFY.reason.parity)
-      }
       // Record before create (§2.1), with what it will hold (review P1-7): the ownership checks compare it.
       const intent = { sessionId: id, stagedHead: built.events.at(-1).seq, digest: eventsDigest(built.events) }
       journal = await write(journal, STATE.fenced, { successor: intent })
       const { cwd, agentPreset } = plan.source
       await durably(FAULT.stage + id, () => store.stage({ id, cwd, createdAt, ...(agentPreset === undefined ? {} : { agentPreset }) }, built.events))
-      await durably(FAULT.seqMap, () => files.writeSeqMap(journal.generation, built.seqMap))
-      await durably(FAULT.manifest, () => files.writeManifest({
+      const seqMap = await durably(FAULT.seqMap, () => files.writeSeqMap(journal.generation, built.seqMap))
+      const manifest = await durably(FAULT.manifest, () => files.writeManifest({
         generation: journal.generation, previous: journal.sourceSessionId, current: id, frozenHead: frozen.at(-1).seq,
         archives: journal.archives.map(({ sessionId, digest }) => ({ sessionId, digest, messages: messagesOf(plan.turns) })),
         seqMap: HISTORY.files.seqMap, coverage: plan.coverageAfter, createdAt: now(),
       }))
+      // What was checked above, as written: publish compares the stored files with it right before the switch.
+      memoOf(journal.generation).written = { seqMap, manifest }
       return write(journal, STATE.successorStaged)
     },
 
     /**
      * The commit point. A card, notice or reminder admitted during the fenced span refuses the switch (review-2
-     * item 8): the blockers are re-checked with the compare-and-swap, at the rename.
+     * item 8), and so does any written output that is no longer what was verified: both are re-checked with the
+     * compare-and-swap, at the rename.
      */
     async publish(journal) {
       const source = journal.sourceSessionId
-      await switchPointer(memoOf(journal.generation).expected ?? await previousPointer(source), pointerOf(journal), () => admit(registry, source))
+      await switchPointer(memoOf(journal.generation).expected ?? await previousPointer(source), pointerOf(journal), async () => {
+        await admit(registry, source)
+        await unchanged(journal)
+      })
       return write(journal, STATE.published)
     },
 
@@ -231,6 +233,18 @@ export function createSteps(deps) {
       await move(journal, journal.sourceSessionId, journal.successor.sessionId)
       return write(journal, STATE.done)
     },
+  }
+
+  /**
+   * I3 on the written outputs (§2.10): every archive and the successor still hold exactly the events verified (their
+   * journaled digests: content, order and multiplicity), and the seqmap and manifest exactly what was written.
+   */
+  async function unchanged(journal) {
+    const { written } = memoOf(journal.generation)
+    const { generation } = journal
+    const logs = await Promise.all([...journal.archives, journal.successor].map(async ({ sessionId, digest }) => eventsDigest(await store.readCold(sessionId)) === digest))
+    const same = isDeepStrictEqual(await files.readSeqMap(generation), written?.seqMap) && isDeepStrictEqual(await files.readManifest(generation), written?.manifest)
+    if (!same || logs.includes(false)) throw new HistoryError(CODE.verifyFailed, VERIFY.reason.parity)
   }
 
   /** The stored log file of a session (undefined once the owner removed it by hand). */
