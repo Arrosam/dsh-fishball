@@ -50,12 +50,12 @@ in the scripted rows, Chromium's emulated media in the rendered ones.
 | ids | file | case |
 |---|---|---|
 | TBH-BVA-02, BVA-03 | view/home-cases | ZONE: 1 / 2 / 3 / 4 rows in Needs you, Running, Blocked: at most 2 rows, the heading counts all; from 3 one inert, aria-hidden peek li (no row hook, last) and the expand button (aria-expanded false, the title); expanded: every row in the zone's order; rendered, the peek is 0.3–0.7 of a row's height |
-| TBH-ST-02, DT-02 | view/home-cases | ZONE: expand → only that zone with ×, pulse kept → × / the heading again / a pulse numeral; clicks as a browser delivers them: the peek, its title, the zone background, the heading area expand; a row title quotes, Approve approves, a 2-row zone does nothing |
+| (TBH-ST-02, DT-02) | view/home-cases | ZONE's expand and click rows, superseded by SHARE below (the heading is no longer a disclosure; a 1–2 row zone lists too) |
 | TBH-EP-01, DT-01, TBD-ST-04 | view/home-cases, directory-cases | (updated, ZONE) no Global procedures tile, Home's corner Procedures opens the library titled "Global procedures"; each capped zone read whole by expanding it, Approve in the expanded Needs you |
 | TBD-UC-01, ST-06, DT-03, EP-03 | view/directory-cases | PQ: the current h2's native button quotes the Project (JSON {id, title}, no label) with the Quoted tip and its lifetime; insertQuote false / throws → the alert line, no tip; only the current level quotes (crumbs, the "…" list and child screens never) |
 | TBM-EP-01..03, DT-01, DT-02 | view/motion-cases | MOTION: one style element with fb-tb-enter / exit / move / recolor / expand / collapse on the owner's tokens and a reduced-motion rule; Home's controls transition over 120 ms; nothing runs under reduced motion; the expand / collapse keyframes from / to height 0 and opacity 0 |
 | TBQT-BVA-01, ST-01, ST-02 | view/quote-cases | (updated, MOTION) the tip is there at 1.4 s and gone by 1.7 s, entering with fb-tb-enter and leaving with fb-tb-exit; reduced motion: just removed by 1.6 s |
-| TBM-ST-01..04 | view/project-cases, card-cases, directory-cases, home-cases | DISCLOSE: a status section (toggle or summary count), a done row's details and the "…" list (toggle, Escape, press outside) open wearing fb-tb-expand and close at once while kept wearing fb-tb-collapse, then settle closed; reduced motion closes at once; Home's zone expand / × redraw the zones wearing fb-tb-enter |
+| TBM-ST-01..04 | view/project-cases, card-cases, directory-cases, home-cases | DISCLOSE: a status section (toggle or summary count), a done row's details and the "…" list (toggle, Escape, press outside) open wearing fb-tb-expand and close at once while kept wearing fb-tb-collapse, then settle closed; reduced motion closes at once; (updated, SHARE R8) Home listed by a numeral or a zone heading, then × or a second press, redraws its sections wearing fb-tb-enter |
 | TBPV-ST-02, TBD-ST-01, TBQ-BVA-04 | view | (updated, DISCLOSE) run or laid out with reduced motion, where a fold is immediate and boxes are measured at rest |
 | TBBAR-BVA-01, BVA-02, DT-01, DT-02, ST-01 | view/status-bar-cases | BAR: one group "Open tasks by status" between the scope line and the counts, a segment per non-zero open status in pulse order (data-count, the legend's name, no percentage), widths proportional; a status with direct tasks is a disclosure button toggling its section with the legend, a descendants-only one a span role img; segments resize over 160 ms ease-out, none reduced |
 | TBQ-BVA-01, TBH-EP-01 | view/card-cases, home-cases | (updated, BAR) a Project page is no longer asserted bar-free; Home keeps no bar (TBH-EP-01, TBQ-EP-02) |
@@ -63,3 +63,26 @@ in the scripted rows, Chromium's emulated media in the rendered ones.
 Not covered (lab video evidence): frame-driven row motion (a card's move + recolor, entering, the leaving clone), a new
 segment growing in, the exact 100 ms exit in the scripted rows, the tip shown below the pointer near the board's top, and the
 peek's top crop beyond its height ratio — none has a layout in the scripted page or the static rendered snapshot.
+
+## SHARE: the pulse numeral and the zone heading share one behaviour (the owner, 2026-12-06)
+
+Each control keeps its group (a numeral: that status's open tasks across Projects, in the `filter` section; a heading:
+its zone's rows); everything else is shared. Oracle values in view/constants.mjs `SHARE`; all rows in view/home-cases,
+table cases run every input of their partition (system/cases.mjs `inputs`), each input labelled in its failure.
+
+| id | technique | case |
+|---|---|---|
+| TBH-SHARE-BVA-01 | BVA 0–4 rows | R1 / R2 at rest: a 0-row zone is not shown; every shown zone's heading is one native button (expand-zone) reading its title, aria-pressed false, no aria-expanded, at 1 and 2 rows too; numerals aria-pressed false, aria-disabled true at 0 |
+| TBH-SHARE-BVA-02 | BVA 1–4 rows × zone | R2–R4: the heading lists its zone alone (pressed heading, every row in the zone's order, count, no peek, × at the heading's end, pulse kept); × or the heading again restores the zones as at rest |
+| TBH-SHARE-DT-01 | DT target × listed × 1–4 rows | R5: unlisted plain parts (background, peek row, its title) list the zone; a row's title / path / Approve act for themselves and never list; on a listed zone the background changes nothing and row controls still act |
+| TBH-SHARE-ST-01 | ST | R2 / R4: numeral or heading (1, 2, 4 rows) → same control / × / a listed status's own heading → zones; → another non-zero numeral lists it; a 0 numeral changes nothing at rest or listed; a row's Project → Home shows the zones |
+| TBH-SHARE-ST-02 | ST | R2 / R3: a listed status emptied by a frame shows the Empty line and count 0, its numeral pressed and not disabled; numeral, × or heading releases it |
+| TBH-SHARE-ST-03 | ST | R6 focus: a numeral keeps it; a zone heading's lands on its pressed heading, again on its heading in the zones; a listed status's heading moves it to its numeral; × moves it to Home's h2 |
+| TBH-SHARE-DT-02 | DT every open status | R10, the key table: with coinciding groups, in_progress / Running, blocked / Blocked and awaiting_review / Needs you list the same normalised outcome (sections, pressed heading, ×, row ids in order, Approve per row, no peek, fb-tb-enter, count, no tile or memo, pulse) by numeral and by heading; × and a second press restore identical zones; watching and to do by numeral alone |
+| TBH-SHARE-EP-01 | EP en / zh | R9: titles, the numerals' "<status> (<n>)" labels and the × "Back" / "返回" unchanged, listed by every numeral and heading |
+| TBH-SHARE-EP-02, DT-03, TBM-ST-04 | rendered / ST | R7: a pressed numeral's and zone heading's computed background differ from unpressed and are not transparent; R8: listed and released sections wear fb-tb-enter on both paths; reduced motion runs no animation |
+
+Harness limits: the scripted page has page elements only for ref'd nodes, so R6 models one focused element and a click's own
+focus; a control drawn without a ref that keeps its node is assumed to keep focus (Chromium does), a moved focus must be a
+`focus()` on a ref'd element. The listed status's heading is read hook-free (the section's one heading button), since R1
+names no hook for it. Whether listing a zone also presses its coinciding numeral is unspecified and not asserted.

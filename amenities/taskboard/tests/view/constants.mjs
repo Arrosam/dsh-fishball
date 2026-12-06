@@ -141,6 +141,29 @@ export const ZONE = Object.freeze({
   hook: Object.freeze({ peek: 'data-fishball-peek', hidden: 'aria-hidden', expanded: V3.hook.expanded, inert: 'inert', item: 'li' }),
   peekRatio: Object.freeze({ low: 0.3, high: 0.7 }),
 })
+// SHARE (the owner, 2026-12-06): Home's pulse numeral and a row zone's heading share one behaviour; each keeps its own
+// group (a status's open tasks across Projects, listed in the "filter" section; a zone's rows). Copy from the board's en / zh
+// resources, unchanged by the decision; `transparent`: the computed values of no background (test reading of R7).
+export const SHARE = Object.freeze({
+  hook: Object.freeze({ pressed: 'aria-pressed', expanded: ZONE.hook.expanded, disabled: 'aria-disabled', label: HOOK.ariaLabel }),
+  state: Object.freeze({ on: 'true', off: 'false' }),
+  css: Object.freeze({ rowPath: 'fb-tb-row-path' }),
+  langs: Object.freeze(['en', 'zh']),
+  title: Object.freeze({
+    en: Object.freeze({ ...Q.label, watching: 'Watching', ...ZONE.title }),
+    zh: Object.freeze({ in_progress: '进行中', blocked: '受阻', awaiting_review: '待复核', watching: '观察中', todo: '待办', needs: '需要你处理', running: '运行中' }),
+  }),
+  back: Object.freeze({ en: 'Back', zh: '返回' }),
+  countLabel: Object.freeze({ en: (title, n) => title + ' (' + n + ')', zh: (title, n) => title + '（' + n + '）' }),
+  empty: Object.freeze({ en: 'Nothing yet.', zh: '还没有内容。' }),
+  // R10: the status whose open tasks are exactly a zone's rows in the coinciding fixture; the others have no zone.
+  coincide: Object.freeze({ in_progress: 'running', blocked: 'blocked', awaiting_review: 'needs' }),
+  // Where Approve applies on a listed status's rows (Q2).
+  approves: 'awaiting_review',
+  // R2 / R5 boundaries: rows per zone around ZONE.rows (0: the zone is not shown).
+  rows: Object.freeze([0, ZONE.rows - 1, ZONE.rows, ZONE.rows + 1, ZONE.rows + 2]),
+  transparent: Object.freeze(['transparent', 'rgba(0, 0, 0, 0)']),
+})
 export const DIR = Object.freeze({
   procedure: 'data-fishball-procedure',
   crumb: Object.freeze({ home: 'home', procedures: 'procedures' }),
