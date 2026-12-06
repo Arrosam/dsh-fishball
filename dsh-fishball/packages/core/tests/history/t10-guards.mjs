@@ -365,7 +365,7 @@ export function registerT10GuardCases() {
     })
   }
 
-  t('HT-V2-PUB', 'publish errors after the forward switch', 'publish reports an error after a successful forward switch: the durable pointer decides (published), the live and recorded manager agree with the disk on the successor, and the generation finishes done', async (tc) => {
+  t('HT-V2-PUB', 'publish errors after the forward switch', 'publish reports an error after a successful forward switch: the durable pointer decides (published); the generation then finishes done on the successor, or flips back to the source (settle table) and a restart resumes the source; nothing deleted, the recorded manager agrees with the disk', async (tc) => {
     const s = scope(tc)
     const M = await t9Modules()
     const inj = { done: false }
@@ -376,12 +376,26 @@ export function registerT10GuardCases() {
       await port.files.writePointer(next, ...rest)
       throw await historyError(REQ.code.publishFailed)
     } })
-    const { p, journal } = await rotationRun(s, { options: { ...spiedRoutes(s, M, () => undefined), portWrap } })
+    const { p, journal, frozen } = await rotationRun(s, { options: { ...spiedRoutes(s, M, () => undefined), portWrap } })
     assert.ok(inj.done, 'harness: no publish error was injected')
     if (await bounded(p.coordinator.resume()) === HUNG) boundClose(p)
     await p.quiet()
-    await expectDone(s, p, { procs: [p], texts: ownerTexts(s.home.seeded.events), generation: journal.generation })
-    assert.deepEqual(plain(p.port.recorded()), await s.home.pointer(), 'the recorded pointer disagrees with the disk')
+    // The disk decides (I7, settle "successor-staged | successor"): the generation is journaled published. The port never
+    // adopted the switch, so finishing may fail; §2.10 then flips back (the successor is unwritten). Either end state is
+    // the table's, and in both nothing is deleted and the recorded pointer agrees with the disk.
+    assert.ok(p.faultLog.some((f) => f.point === V2.point.published && f.phase === V2.point.after), 'the generation was not journaled published')
+    const texts = ownerTexts(s.home.seeded.events)
+    if ((await s.home.latest()).state === V2.state.done) {
+      await expectDone(s, p, { procs: [p], texts, generation: journal.generation })
+      return assert.deepEqual(plain(p.port.recorded()), await s.home.pointer(), 'the recorded pointer disagrees with the disk')
+    }
+    // Flipped back: the port saw the disk name a session it never adopted and stays closed until a restart (fail
+    // closed); the restarted process resumes the source.
+    await p.close()
+    const next = await reopenHome(s)
+    await runIdle(s, next)
+    await expectFlipped(s, next, { procs: [p, next], texts, generation: journal.generation, frozen, pointer: { sessionId: sourceOf(s) } })
+    assert.deepEqual(plain(next.port.recorded()), await s.home.pointer(), 'the recorded pointer disagrees with the disk')
   })
 
   t('HT-V2-PUB', "the 'published' journal renamed, then errored", "the 'published' journal write renames, then reports EIO: a stop (I7), never a roll back of the publication; a restart decides from disk and the generation ends done on the successor", async (tc) => {
