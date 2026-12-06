@@ -66,7 +66,7 @@ row(world, 'TBS-UC-01', 'attach todo', 'a verified attach of an idle session to 
   assert.deepEqual([task.status, entry?.bindingId, entry?.targetId, entry?.endpointEpoch], [STATUS.inProgress, out.bindingId, TARGET.a.targetId, TARGET.a.endpointEpoch])
   for (const target of [TARGET.a.name, undefined]) assert.equal((await tb.attach(await add(tb, 'by ' + target), await worker(tb), target)).to, STATUS.inProgress)
 })
-row(world, 'TBS-UC-02', 'one binding', 'attaching an active pair again is a no-op (same bindingId, the task unchanged); another task\'s claim of the session is refused SESSION_ALREADY_BOUND (that task stays todo, no revision); detach closes the binding without rewinding the status (closed: true, then false); the session may then go to the other task with a new binding', async (tb) => {
+row(world, 'TBS-UC-02', 'one binding', 'attaching an active pair again is a no-op (same bindingId, the task unchanged); another task\'s claim of the session is refused SESSION_ALREADY_BOUND (that task stays todo, no revision); detach closes the binding without rewinding the status (closed: true, then false); the session may then go to the other task with a new binding; once no longer listed it is released (the binding closes, the status stays)', async (tb) => {
   const [a, b] = [await add(tb, 'first claim'), await add(tb, 'second claim')]
   const s = await worker(tb)
   const first = await tb.attach(a, s, TARGET.a.targetId)
@@ -82,6 +82,9 @@ row(world, 'TBS-UC-02', 'one binding', 'attaching an active pair again is a no-o
   assert.deepEqual([(await tb.task(a)).status, (await tb.task(a)).sessions], [STATUS.inProgress, []], 'detach never rewinds')
   assert.equal((await tb.ok(TOOL.detach, { taskId: a, bindingId: first.bindingId })).closed, false)
   assert.notEqual((await tb.attach(b, s, TARGET.a.targetId)).bindingId, first.bindingId, 'a new binding')
+  // A session the managed-sessions read no longer lists is released: its binding closes, the status stays.
+  await setWorker(tb, s, { gone: true })
+  assert.equal((await tb.taskWhen(b, (x) => sessionOf(x, s) === undefined, 'the binding is closed')).status, STATUS.inProgress)
 })
 /** [label, the targets to publish (none: unchanged), the session to attach, the target argument, the refusal]. */
 const REFUSED_ATTACH = Object.freeze([
@@ -177,13 +180,6 @@ row(world, 'TBS-ST-03', 'unknown lock', 'a disconnected target makes the session
   await assertLocked(tb, id, CODE.stateUnknown, [STATUS.blocked, STATUS.todo])
   assert.equal((await tb.ok(TOOL.detach, { taskId: id, bindingId })).closed, true)
   assert.equal((await tb.ok(TOOL.update, statusChange(id, STATUS.blocked))).task.status, STATUS.blocked)
-})
-row(world, 'TBS-ST-05', 'release', 'a session the managed-sessions read no longer lists is released: its binding closes, the status stays', async (tb) => {
-  const id = await add(tb, 'release')
-  const s = await worker(tb)
-  await tb.attach(id, s, TARGET.a.targetId)
-  await setWorker(tb, s, { gone: true })
-  assert.equal((await tb.taskWhen(id, (x) => sessionOf(x, s) === undefined, 'the binding is closed')).status, STATUS.inProgress)
 })
 row(world, 'TBS-ST-06', 'direct', '(updated, ST31) Fishball\'s in_progress → awaiting_review / blocked with an idle session applies at once (the revision rises, the task\'s version once); the read and the board agree on the review card', async (tb) => {
   await inputs([[STATUS.awaitingReview], [STATUS.blocked]], async (status) => {

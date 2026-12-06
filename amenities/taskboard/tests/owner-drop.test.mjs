@@ -142,3 +142,22 @@ row(world, 'TBO-ST-04', 'Fishball closes meanwhile', 'Fishball sets the task don
     assert.ok(named.some((n) => n.wake === false), 'a wake:false notice: ' + json(named.map((n) => [n.wake, n.text])))
   })
 })
+// R3 owner stale / version refusals (TBOWNER-STALE-ST): the Drop's version is checked at commit, after its worker stops.
+row(world, 'TBO-ST-05', 'edit during Drop', 'an edit that commits while the Drop\'s worker stop is held: of another task, the Drop succeeds without undoing it; of the target task, the Drop is 409 stale field expectedVersion, reports the worker it stopped and released, and leaves the task\'s status and the edit as they are', async (tb) => {
+  await inputs([['unrelated task edit', true], ['target task edit', false]], async (label, unrelated) => {
+    const t = await withSession(tb, 'drop while task is edited')
+    const editedId = unrelated ? await tb.addOne(FIXTURE.title('unrelated to held Drop')) : t.id
+    const [{ bindingId, targetId }] = (await tb.task(t.id)).sessions
+    const title = FIXTURE.title('latest title during Drop')
+    const { r } = await duringHeldDrop(tb, t, () => tb.ok(TOOL.update, { id: editedId, title }))
+    if (unrelated) dropAnswer(r, t.id)
+    else {
+      refusedRoute(r, ROUTE.status.conflict, CODE.stale)
+      assert.equal(r.json?.field, OWNER.field.expectedVersion, r.text)
+      assert.deepEqual(r.json?.sessions, [{ bindingId, sessionId: t.s, targetId, outcome: released }], 'the stale Drop reports the worker it stopped and released')
+    }
+    assert.equal((await tb.task(editedId)).title, title, 'the committed edit survives the Drop')
+    // Handling the worker can still stand; a stale Drop must not apply the obsolete status change.
+    assert.equal((await tb.task(t.id)).status, unrelated ? STATUS.dropped : STATUS.inProgress)
+  })
+})

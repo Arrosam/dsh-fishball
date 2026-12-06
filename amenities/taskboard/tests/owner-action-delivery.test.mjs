@@ -94,17 +94,21 @@ row(world, 'TB-OWNER-DELIVERY-03', 'failed coordinator turn', '(updated, PW R4) 
 
 // ================================================================= F, NTW: the reopen wake while paused or busy
 // F: the existing delivery rules hold the reopen wake until Fishball may be told, then it is issued once.
-row(world, 'TBO-ST-12', 'paused, then Resume', 'after an owner Stop the reopen wake is held (nothing naming the task wakes); Resume releases exactly one wake carrying the instruction', async (tb) => {
-  const id = await closedTask(tb, 'reopen paused', STATUS.done)
+// NTW (the user, 2026-12-02): a reopen wake held while paused is retired when its task closes first.
+row(world, 'TBO-ST-12', 'paused, then Resume', 'after an owner Stop the reopen wakes of two reopened tasks are held (nothing naming them wakes); one is dropped by the owner before Resume: Resume releases exactly one wake carrying the other\'s instruction, and neither Resume nor a later stop wakes anything for the dropped one', async (tb) => {
+  const [id, retired] = [await closedTask(tb, 'reopen paused', STATUS.done), await closedTask(tb, 'reopen retired', STATUS.done)]
   await tb.quiet()
   await tb.ownerStop()
   assert.ok((await tb.read()).paused, 'precondition: paused')
   const mark = await tb.noticeMark()
   const instruction = OWNER.instruction('paused')
-  assert.equal((await reopen(tb, await bodyOf(tb, id, { instruction }))).status, ROUTE.status.ok)
-  assert.deepEqual(await reopenWakes(tb, id, mark), [], 'no wake while paused')
+  for (const [task, extra] of [[id, { instruction }], [retired, {}]]) assert.equal((await reopen(tb, await reopenBodyOf(tb, task, extra))).status, ROUTE.status.ok)
+  for (const task of [id, retired]) assert.deepEqual(await reopenWakes(tb, task, mark), [], 'no wake while paused')
+  dropAnswer(await drop(tb, await bodyOf(tb, retired)), retired)
   assert.equal((await tb.post(ROUTE.settings, { resume: true })).status, ROUTE.status.ok)
   await assertOneReopenWake(tb, id, mark, instruction)
+  await tb.ownerTurn()
+  assert.deepEqual((await tb.wakesOf(retired, mark)).map((n) => n.text), [], 'the reopen wake was retired with the close')
 })
 // Re-baselined by R6 (the user, 2026-11-30): delivery no longer depends on fishballInstance.ui.asks. Fishball idle
 // and not owner-paused: the reopen wake is issued at once, whether core offers no ui.asks (as it now does) or an
@@ -118,23 +122,6 @@ row(world, 'TBO-ST-12', 'ui.asks', 'idle, not paused, with ui.asks listing an op
   assert.equal((await reopen(tb, await bodyOf(tb, id, { instruction }))).status, ROUTE.status.ok)
   await assertOneReopenWake(tb, id, mark, instruction)
 })
-// NTW (the user, 2026-12-02): a reopen wake held while paused is retired when its task closes first.
-row(world, 'TBO-NT-03', 'closed before delivery', 'NTW: reopened while Fishball is paused (owner Stop), then dropped by the owner before Resume: the reopen wake is retired unsent; Resume and a later stop wake nothing for the task', async (tb) => {
-  const id = await closedTask(tb, 'reopen retired', STATUS.done)
-  await tb.quiet()
-  await tb.ownerStop()
-  assert.ok((await tb.read()).paused, 'precondition: paused')
-  const mark = await tb.noticeMark()
-  assert.equal((await reopen(tb, await reopenBodyOf(tb, id))).status, ROUTE.status.ok)
-  await tb.quiet()
-  assert.deepEqual(await tb.wakesOf(id, mark), [], 'held while paused')
-  dropAnswer(await drop(tb, await bodyOf(tb, id)), id)
-  assert.equal((await tb.post(ROUTE.settings, { resume: true })).status, ROUTE.status.ok)
-  await tb.quiet()
-  await tb.ownerTurn()
-  assert.deepEqual((await tb.wakesOf(id, mark)).map((n) => n.text), [], 'the reopen wake was retired with the close')
-})
-
 // ================================================================= owner instructions merged into a settled stop (PW)
 // Black-box through the manager tools, the owner routes and the captured Core notices and model requests; Send back's
 // own decision table is send-back.test.mjs.

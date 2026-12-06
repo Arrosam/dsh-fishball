@@ -6,7 +6,7 @@
 // was read.
 import assert from 'node:assert/strict'
 import { until } from 'fishball-test-helpers/wait'
-import { CODE, FAKE_CORE, FIXTURE, PROJECT, ROUTE, SEND_BACK, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, codePoints } from './system/constants.mjs'
+import { APPROVE, CODE, FAKE_CORE, FIXTURE, ROUTE, SEND_BACK, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, codePoints } from './system/constants.mjs'
 import { connected, failed, json, sharedWorld } from './system/world.mjs'
 import { inputs, row, sessionOf, setWorker, sortedKeys, worker } from './system/cases.mjs'
 import { activityHas, openTask, refusedRoute, sessionOps } from './system/owner.mjs'
@@ -120,6 +120,8 @@ row(world, 'TBSB-DT-01', 'decision gone', 'the task left awaiting_review (Fishba
   assert.notEqual(now.review.id, f.reviewId, 'precondition: a new review id')
   assert.equal((await waitingRow(tb, f.id))?.id, now.review.id, 'the row is the new review')
   await assertRefused(tb, f, bodyOf(f), SEND_BACK.code.replaced)
+  // V3 (the lead, 2026-12-04): Approve checks the review id before its expectedVersion, so it refuses the old id alike.
+  refusedRoute(await tb.post(APPROVE.route, { taskId: f.id, reviewId: f.reviewId, expectedVersion: now.version }), ROUTE.status.conflict, SEND_BACK.code.replaced)
 })
 // The lead (2026-12-04): the refresh may let the host's own rule move the task (running → in_progress, waiting → blocked);
 // that move is the host's. Send back itself must name the worker and do nothing: no todo, no feedback, no owner wake.
@@ -157,26 +159,18 @@ row(world, 'TBSB-DT-01', 'unknown', 'the attached session\'s target is unreachab
   await tb.taskWhen(f.id, (t) => sessionOf(t, f.session.sessionId)?.state === SESSION_STATE.idle, 'the target is back')
   await assertAccepted(tb, f, body)
 })
-row(world, 'TBSB-ST-01', 'move and edit', 'a Project move and a title edit of the reviewed task keep the row id and do not make Send back refuse', async (tb) => {
+row(world, 'TBSB-ST-01', 'body, move and edit', 'feedback missing, empty, blank or 501 code points is 400 invalid-input field feedback and an unknown task 404 not-found, changing nothing; a Project move and a title edit of the reviewed task keep the row id and do not make Send back refuse', async (tb) => {
   const f = await filed(tb, 'moved')
+  const [before, mark] = [await tb.task(f.id), await tb.noticeMark()]
+  for (const feedback of [undefined, '', ' \t\n ', 'f'.repeat(SEND_BACK.feedbackMax + 1)]) {
+    refusedRoute(await sendBack(tb, { taskId: f.id, reviewId: f.reviewId, ...(feedback === undefined ? {} : { feedback }) }), ROUTE.status.badRequest, CODE.invalidInput, SEND_BACK.field)
+  }
+  refusedRoute(await sendBack(tb, { ...bodyOf(f), taskId: FIXTURE.oldId(997) }), ROUTE.status.notFound, CODE.notFound)
+  assert.deepEqual([await tb.task(f.id), await tb.noticeMark()], [before, mark], 'nothing changed')
   const p = await tb.createProject(FIXTURE.name('send back destination'))
   await tb.ok(TOOL.update, { id: f.id, project_id: p.id })
   await tb.ok(TOOL.update, { id: f.id, title: FIXTURE.title('send back retitled') })
   assert.equal((await waitingRow(tb, f.id))?.id, f.reviewId, 'the same row')
   await assertAccepted(tb, f, bodyOf(f))
   assert.equal((await tb.task(f.id)).project_id, p.id, 'the decision keeps the folder')
-})
-
-// ================================================================= the body (BVA, EP)
-row(world, 'TBSB-BVA-01', 'feedback and task', 'feedback missing, empty, blank or 501 code points is 400 invalid-input field feedback; an unknown task 404 not-found; nothing changes', async (tb) => {
-  const f = await filed(tb, 'bad bodies')
-  const before = await tb.task(f.id)
-  const mark = await tb.noticeMark()
-  for (const feedback of [undefined, '', ' \t\n ', 'f'.repeat(SEND_BACK.feedbackMax + 1)]) {
-    refusedRoute(await sendBack(tb, { taskId: f.id, reviewId: f.reviewId, ...(feedback === undefined ? {} : { feedback }) }), ROUTE.status.badRequest, CODE.invalidInput, SEND_BACK.field)
-  }
-  refusedRoute(await sendBack(tb, { ...bodyOf(f), taskId: FIXTURE.oldId(997) }), ROUTE.status.notFound, CODE.notFound)
-  assert.deepEqual(await tb.task(f.id), before)
-  assert.equal(await tb.noticeMark(), mark)
-  assert.equal((await tb.task(f.id)).project_id, PROJECT.defaultId)
 })
