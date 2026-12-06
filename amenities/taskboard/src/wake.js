@@ -117,4 +117,4 @@ export function wakeEntry({ task, sessions, step = null, instruction: override }
   ].join('\n')
 }
 
-export const wakeNotice = (entries) => [WAKE_TEXT.heading(entries.length), ...entries, WAKE_TEXT.closing].join('\n')
+export const wakeNotice = (entries, tasks = entries.length) => [WAKE_TEXT.heading(tasks), ...entries, WAKE_TEXT.closing].join('\n')

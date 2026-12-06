@@ -33,8 +33,9 @@ const causeOf = ({ taskIds = [], text, closed, instruction, watchId, stepId }) =
   taskIds, text, ...(closed ? { closed } : {}), ...(instruction ? { instruction } : {}), ...(watchId !== undefined ? { watchId } : {}), ...(stepId ? { stepId } : {}),
 })
 function causeText(causes) {
-  const entries = causes.filter((cause) => cause.entry).map(({ text }) => text)
-  return [...(entries.length ? [wakeNotice(entries)] : []), ...causes.filter((cause) => !cause.entry).map(({ text }) => text)].filter(Boolean).join(batchSeparator)
+  const entries = causes.filter((cause) => cause.entry)
+  // The heading counts tasks; a task's due steps are entries of it.
+  return [...(entries.length ? [wakeNotice(entries.map(({ text }) => text), new Set(entries.map(({ taskIds }) => taskIds[0])).size)] : []), ...causes.filter((cause) => !cause.entry).map(({ text }) => text)].filter(Boolean).join(batchSeparator)
 }
 
 function dependencyChange(task, byId, prior) {
