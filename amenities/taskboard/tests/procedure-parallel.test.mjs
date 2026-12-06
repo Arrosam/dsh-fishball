@@ -62,7 +62,7 @@ const STEP_TABLE = Object.freeze([
   ['(h) A awaiting review, B todo', REVIEW_SPEC, [PREP, ['A', 'review']], STATUS.awaitingReview, ['B']],
 ].map(([label, spec, ops, derived, due]) => Object.freeze({ label, spec, ops, derived, due })))
 
-row(world, 'TBPS-DT-01', 'one stop, per step', '§0 at one settled stop over ' + STEP_TABLE.length + ' procedure tasks (' + STEP_TABLE.map((r) => r.label).join('; ') + '): each task\'s derived status; ONE wake whose heading counts every entry; each due step its own entry (its status, its own sessions, the instruction for its status, no sibling step or session); no other step named', async (tb) => {
+row(world, 'TBPS-DT-01', 'one stop, per step', '§0 at one settled stop over ' + STEP_TABLE.length + ' procedure tasks (' + STEP_TABLE.map((r) => r.label).join('; ') + '): each task\'s derived status; ONE wake whose heading counts the tasks (R9); each due step its own entry (its status, its own sessions, the instruction for its status, no sibling step or session); no other step named', async (tb) => {
   const rows = []
   for (const r of STEP_TABLE) rows.push({ r, ...(await built(tb, r.label, r.spec, r.ops)) })
   const cases = rows.map((x) => [x.r.label, x])
@@ -76,7 +76,7 @@ row(world, 'TBPS-DT-01', 'one stop, per step', '§0 at one settled stop over ' +
   const wakes = await tb.wakes(mark)
   assert.equal(wakes.length, 1, 'one merged wake: ' + json(wakes.map((n) => n.text)))
   const [notice] = wakes
-  assertHeading(notice, rows.reduce((n, x) => n + x.r.due.length, 0))
+  assertHeading(notice, rows.filter((x) => x.r.due.length > 0).length)
   await inputs(cases, async (label, x) => {
     assert.equal(entriesOfTask(notice, x.id).length, x.r.due.length, 'one entry per due step: ' + notice.text)
     for (const name of x.r.due) assertStepEntry(notice, x.before, name, idleOf(x.staffed, name))
@@ -119,7 +119,7 @@ row(world, 'TBPS-ST-01', '(a) persists until running', '§0 with A done (release
   await tb.ownerTurn()
   assert.deepEqual((await tb.wakesOf(id, later)).map((n) => n.text), [], 'a running step no longer wakes')
 })
-row(world, 'TBPS-ST-02', '(e) handoff drops a step', '§0 with A idle (in_progress) and B todo: a stop wakes both (two entries, "2 tasks"); a stop inside the gap, then A\'s session runs before the gap ends: the gap\'s wake carries B\'s entry only ("1 task")', async (tb) => {
+row(world, 'TBPS-ST-02', '(e) handoff drops a step', '§0 with A idle (in_progress) and B todo: a stop wakes both (two entries of "1 task", R9); a stop inside the gap, then A\'s session runs before the gap ends: the gap\'s wake carries B\'s entry only', async (tb) => {
   const { id, staffed } = await built(tb, 'handoff', SPEC, [PREP, ['A', 'idle']])
   await settled(tb, { id, staffed })
   const t = await tb.task(id)
@@ -128,7 +128,7 @@ row(world, 'TBPS-ST-02', '(e) handoff drops a step', '§0 with A idle (in_progre
   await tb.ownerTurn()
   const [first] = await tb.wakesOf(id, mark)
   assert.ok(first, 'a wake for A and B')
-  assertHeading(first, 2)
+  assertHeading(first, 1)
   assertStepEntry(first, t, 'A', [staffed.A.s])
   assertStepEntry(first, t, 'B')
   await tb.turnNow()
@@ -159,7 +159,7 @@ row(world, 'TBPS-ST-03', '(k) owner Stop', '§0 in a three-way stage (A running,
   await tb.ownerTurn()
   const wakes = await tb.wakesOf(id, mark)
   assert.equal(wakes.length, 1, 'one wake after Resume: ' + json(wakes.map((n) => n.text)))
-  assertHeading(wakes[0], 3)
+  assertHeading(wakes[0], 1)
   assertStepEntry(wakes[0], t, 'A', [staffed.A.s])
   assertStepEntry(wakes[0], t, 'B')
   assertStepEntry(wakes[0], t, 'C', [staffed.C.s])

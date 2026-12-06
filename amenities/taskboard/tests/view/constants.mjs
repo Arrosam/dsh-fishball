@@ -77,7 +77,9 @@ export const GLYPH = Object.freeze({
 })
 export const AP = Object.freeze({
   action: 'approve', owners: 'fb-tb-owners', notice: 'fb-tb-notice', variant: 'outline', route: '/api/fishball-taskboard/approve',
-  label: Object.freeze({ en: 'Approve', zh: '批准' }),
+  // R10 (the hostile review, 2026-12-06): a final review (every plain task's too) reads Accept; a step review keeps Approve.
+  label: Object.freeze({ en: 'Accept', zh: '接受' }),
+  stepLabel: Object.freeze({ en: 'Approve', zh: '批准' }),
   aria: (title) => 'Approve ' + title,
   approved: Object.freeze({ en: (title) => 'Approved: ' + title + '.', zh: (title) => '已批准：' + title + '。' }),
   approvedUnstopped: Object.freeze({

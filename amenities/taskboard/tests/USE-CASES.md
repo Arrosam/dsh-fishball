@@ -113,3 +113,19 @@ host block (`unstaffed` is gone).
 | TBPS-V-01 | view/procedure-card-cases | the card's "Stage n/N" and "Stage n/N · staffing" (todo only), each step row's status chip, a step review's "Review stage n/N: <step>", the final review's "Accept" |
 | TBPF-EP-01, ST-01, ST-03, DT-02, ST-05, ST-07, DT-03, ST-08, ST-09, ST-14 | procedure-flow | (updated, §0) attach starts a todo step; done is done at once with its workers (never awaiting_review) and the next stage todo; final review kind final; every manual status but dropped PROCEDURE_INCOMPLETE (allowed [dropped]); skip / redo to todo; a step review (kind step) makes the task awaiting_review and its Approve records decision approved; Send back returns the step and task to todo; Drop returns the current unfinished steps to todo |
 | TBW-ST-01, TBPR-EP-02, TBPR-DT-02, TBH-DT-01, R3-P2-filter | wake-delivery, procedure-library, view/home-cases | (updated, §0) a todo step's own entry; first stage todo; step wake views ignored in an unchanged-procedure check; a step review under Needs you and the Awaiting review filter |
+
+### Regressions of the hostile review (2026-12-06, relayed by the lead; TBPS-R-*)
+
+| id | file | case |
+|---|---|---|
+| TBPS-R-01 | fresh-install | P1-A: a staging board in fishball_task_scopes_v3_1 (old step state, next_step / step_review) is deleted on first start; the board starts empty in v3_2; a restart wipes nothing (TBV3-UP-ST-01's domain lists updated) |
+| TBPS-R-02 | procedure-regressions | P1-B: Approve / Send back of A's step review → the next notice is one wake carrying the decision and B's todo entry; B keeps waking |
+| TBPS-R-03 | procedure-regressions | Reopen of a dropped never-attached procedure task: the instruction is delivered and repeated after a stop; its steps never wake on their own |
+| TBPS-R-04 | procedure-regressions | re-attaching a step's session is a no-op (workers once); after Send back with B blocked, re-attaching A's session starts A |
+| TBPS-R-05 | procedure-regressions | {procedure, watching, watch} on a never-attached todo task: PROCEDURE_INCOMPLETE, nothing written |
+| TBPS-R-06 | procedure-regressions | re-block over a pending userFeedback (step) or pending time hook (task): STATUS_TRANSITION_NOT_ALLOWED; a waiting session: SESSIONS_WAITING_FOR_OWNER; the question stays; a resolved block may be re-blocked |
+| TBPS-R-07 | procedure-regressions | sessions_list throws / answers ok false: the attached session reads unknown, no wake, binding kept; a good read restores idle |
+| TBPS-R-08 | procedure-regressions | one sidebar line "<Status>: <title> · <step>" per step entering blocked / awaiting_review, none for the derived task change |
+| TBPS-R-09 | procedure-regressions | the heading counts tasks: two due steps of one task read "1 task needs you" (TBPS-DT-01, ST-02, ST-03 updated) |
+| TBPS-R-10 | view/review-wording-cases | Accept / 接受 for a final review (plain tasks too), Approve / 批准 with "Review stage n/N: <step>" for a step review: card, Home Needs you, waiting-row slot (AP.label updated) |
+| TBPS-R-11 | dsh-fishball/packages/core/ui/tests/step-review-waiting-row | core's collapsed waiting panel shows "Review stage n/N: <step>" from row.contributed.step |

@@ -113,6 +113,8 @@ export function apply(ctx) {
         if (FAKE_CORE.sessionOps.includes(op)) return sessionOp(t, op, args)
         if (op !== FAKE_CORE.sessionsList) return { ok: false, code: FAKE_CORE.unknownTarget }
         if (state.listHold) await new Promise((resolve) => state.heldLists.push(resolve))
+        if (state.listFail === FAKE_CORE.listFail.throw) throw new Error(FAKE_CORE.listThrown)
+        if (state.listFail === FAKE_CORE.listFail.refuse) return { ok: false, code: FAKE_CORE.listRefused }
         return { ok: true, sessions: (state.sessions[t.targetId] ?? []).map((s) => ({ ...s })) }
       },
     })

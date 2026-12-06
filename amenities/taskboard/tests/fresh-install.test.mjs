@@ -1,6 +1,7 @@
-// V3 destructive alpha upgrade (docs/design/taskboard-v3/README.md "Destructive alpha cutover"; TBP3 Q10: the board is
-// fishball_task_scopes_v3_1): the old board-owned domain files are deleted, nothing imported, other domains left alone;
-// a restart keeps v3 edits; a delete that fails keeps the board unavailable. ST, EP. No implementation file was read.
+// V3 destructive alpha upgrade (docs/design/taskboard-v3/README.md "Destructive alpha cutover"; TBP3 Q10; procedure §0
+// P1-A: the board is fishball_task_scopes_v3_2): the old board-owned domain files are deleted, nothing imported, other
+// domains left alone; a restart keeps v3 edits; a delete that fails keeps the board unavailable. ST, EP. No
+// implementation file was read.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -40,7 +41,7 @@ const upgrade = scenario('tb-fresh-install', [
     f.again = await tb.board()
   },
 ])
-caseTest('TBV3-UP-ST-01', 'upgrade', '(updated, TBP3 Q10) the first start shows only the Default Project with no task, memo, procedure or session (nothing imported); the old board-owned domain files, fishball_task_scopes_v3 included, are deleted; taskboard_sessions and an unrelated domain are byte-identical; the v3.1 domain is written; a restart wipes nothing (the Project and task created after the upgrade, the same revision)', T, async () => {
+caseTest('TBV3-UP-ST-01', 'upgrade', '(updated, TBP3 Q10, §0 P1-A) the first start shows only the Default Project with no task, memo, procedure or session (nothing imported); the old board-owned domain files, fishball_task_scopes_v3 and v3_1 included, are deleted; taskboard_sessions and an unrelated domain are byte-identical; the v3.2 domain is written; a restart wipes nothing (the Project and task created after the upgrade, the same revision)', T, async () => {
   const f = await upgrade(); assert.ifError(f.error)
   assert.deepEqual(f.first.projects.map((p) => [p.id, p.name, p.parent_project_id, p.project_path]), [[PROJECT.defaultId, PROJECT.defaultName, null, PROJECT.defaultName]], json(f.first.projects))
   assert.deepEqual([f.first.tasks, f.first.memos, f.first.procedures, f.first.defaultProjectId], [[], [], [], PROJECT.defaultId])
@@ -50,6 +51,48 @@ caseTest('TBV3-UP-ST-01', 'upgrade', '(updated, TBP3 Q10) the first start shows 
   assert.ok(f.again.projects.some((p) => p.id === f.project.id && p.project_path === f.project.project_path), json(f.again.projects))
   assert.deepEqual(f.again.tasks.map((t) => [t.id, t.project_id]), [[f.task, f.project.id]])
   assert.equal(f.again.revision, f.edited.revision)
+})
+
+// TBPS-R-01 (P1-A, the owner: no backward compatibility in alpha): a staging board in fishball_task_scopes_v3_1 whose
+// procedure steps use the old `state` field ('open', 'review' with a pending review record) and blockedReason
+// next_step / step_review is deleted on first start like the v3 wipe, never read.
+/** Test data: the staging board's shape (a stored domain's {global: board}). */
+const STAGING = Object.freeze({
+  domain: 'fishball_task_scopes_v3_1',
+  body: () => JSON.stringify({ global: {
+    revision: 7, defaultProjectId: PROJECT.defaultId, projects: [{ id: PROJECT.defaultId, name: PROJECT.defaultName, parent_project_id: null }], memos: [], procedures: [], bindings: [], outbox: [],
+    tasks: [
+      { id: FIXTURE.oldId(11), project_id: PROJECT.defaultId, title: 'fbtest staging gate', status: 'blocked', blockedReason: 'next_step', version: 3,
+        procedure: { source: null, name: 'fbtest staging', stage: 1, complete: false, stages: [{ steps: [{ id: 'ps_fbtest_old_a', name: 'A', instruction: '', review: false, state: 'done' }] }, { steps: [{ id: 'ps_fbtest_old_b', name: 'B', instruction: '', review: false, state: 'open' }] }] } },
+      { id: FIXTURE.oldId(12), project_id: PROJECT.defaultId, title: 'fbtest staging review', status: 'blocked', blockedReason: 'step_review', version: 4,
+        procedure: { source: null, name: 'fbtest staging', stage: 0, complete: false, stages: [{ steps: [{ id: 'ps_fbtest_old_r', name: 'R', instruction: '', review: true, state: 'review', review_record: { id: 'r_fbtest_old', whatToReview: 'fbtest', howToVerify: 'fbtest' } }] }] } },
+    ],
+  } }),
+})
+const staging = scenario('tb-fresh-install-staging', [
+  async (boot, f) => {
+    fs.mkdirSync(path.join(f.home, DSH.storagesDir), { recursive: true })
+    fs.writeFileSync(fileOf(f.home, STAGING.domain), STAGING.body())
+    const tb = new Taskboard(await boot(worldOptions()))
+    await tb.startManager()
+    f.manager = tb.manager
+    f.first = await tb.board()
+    f.files = { old: read(f.home, STAGING.domain), current: read(f.home, STORE.domain) }
+    f.task = await tb.addOne(FIXTURE.title('after the wipe'))
+    f.edited = await tb.board()
+  },
+  async (boot, f) => {
+    const tb = new Taskboard(await boot(worldOptions({ env: { [FAKE_CORE.managerEnv]: f.manager } })))
+    await tb.startManager(f.manager)
+    f.again = await tb.board()
+  },
+])
+caseTest('TBPS-R-01', 'staging board wiped', 'P1-A: a staging board in ' + STAGING.domain + ' (old step state open / review, next_step / step_review) is deleted on first start: the board starts empty (Default Project only), nothing thrown, the tools and the board route work, ' + STORE.domain + ' is written; a restart wipes nothing', T, async () => {
+  const f = await staging(); assert.ifError(f.error)
+  assert.deepEqual([f.first.projects.map((p) => p.id), f.first.tasks, f.first.procedures], [[PROJECT.defaultId], [], []], json(f.first))
+  assert.deepEqual([f.files.old, Boolean(f.files.current)], [null, true], 'the staging domain is deleted, the new one written')
+  assert.deepEqual(f.edited.tasks.map((t) => t.id), [f.task])
+  assert.deepEqual([f.again.tasks.map((t) => t.id), f.again.revision], [[f.task], f.edited.revision], 'a restart wipes nothing')
 })
 
 const immutable = process.platform === 'darwin' && fs.existsSync(IMMUTABLE.tool)

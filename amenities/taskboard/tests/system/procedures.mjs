@@ -108,7 +108,7 @@ export function entriesOf(text) {
 export const entriesOfStep = (notice, stepId) => entriesOf(notice.text).filter((lines) => lines.some((l) => l.trim().startsWith(PARALLEL.stepPrefix(stepId))))
 export const entriesOfTask = (notice, id) => entriesOf(notice.text).filter(([head]) => head.startsWith(HEAD + id + ' '))
 export function assertHeading(notice, n) {
-  assert.ok(notice.text.startsWith(PARALLEL.heading(n)), 'the heading counts ' + n + ' entries: ' + notice.text)
+  assert.ok(notice.text.startsWith(PARALLEL.heading(n)), 'the heading counts ' + n + ' task(s): ' + notice.text)
 }
 /**
  * Step `name` of `task` (as read before the stop: the head's task status and the step's own status) has exactly one

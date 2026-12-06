@@ -64,6 +64,8 @@ export const ops = ({ ctx, model, world }) => {
     /** Holds every sessions_list call in flight (a slow inventory read) while `value`; false lets the held ones go. */
     coreListHold({ value }) { core().listHold = value; if (!value) for (const release of core().heldLists.splice(0)) release(); return true },
     coreListHeld: () => core().heldLists.length,
+    /** Every sessions_list call of a connected target fails while `value` is a FAKE_CORE.listFail; false reads again. */
+    coreListFail({ value }) { core().listFail = value; return true },
     coreBudget({ turns }) { core().turnBudget = turns; return true },
     coreCurrentWork({ value }) { core().currentWork = value; return true },
     coreNotices: ({ from = 0 } = {}) => core().notices.slice(from),

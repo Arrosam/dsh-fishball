@@ -14,6 +14,8 @@ export const FAKE_CORE = Object.freeze({
   sessionStop: 'session_stop', sessionRelease: 'session_release',
   sessionOps: Object.freeze(['session_stop', 'session_release']),
   opAnswer: Object.freeze({ ok: 'ok', refuse: 'refuse', throw: 'throw', hold: 'hold' }),
+  /** A failed inventory read of a connected target (test data, ext.mjs coreListFail): sessions_list throws or answers ok false. */
+  listFail: Object.freeze({ throw: 'throw', refuse: 'refuse' }), listThrown: 'fbtest sessions_list threw', listRefused: 'fbtest-list-refused',
   opRefused: 'fbtest-op-refused', opThrown: 'fbtest bridge threw on ',
   targetsVersion: 1, turnFinished: 'turn-finished', outcome: Object.freeze({ completed: 'completed', stopped: 'stopped' }),
   workPurpose: 'work', textBlock: 'text', topic: 'fishball-taskboard',

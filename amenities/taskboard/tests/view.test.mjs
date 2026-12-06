@@ -13,5 +13,6 @@ import { registerFeedCases } from './view/feed-cases.mjs'
 import { registerMotionCases } from './view/motion-cases.mjs'
 import { registerStatusBarCases } from './view/status-bar-cases.mjs'
 import { registerProcedureCardCases } from './view/procedure-card-cases.mjs'
+import { registerReviewWordingCases } from './view/review-wording-cases.mjs'
 
-for (const register of [registerCornerCases, registerCardCases, registerQuoteCases, registerOwnerActionCases, registerProjectCases, registerHomeCases, registerDirectoryCases, registerFeedCases, registerMotionCases, registerStatusBarCases, registerProcedureCardCases]) register()
+for (const register of [registerCornerCases, registerCardCases, registerQuoteCases, registerOwnerActionCases, registerProjectCases, registerHomeCases, registerDirectoryCases, registerFeedCases, registerMotionCases, registerStatusBarCases, registerProcedureCardCases, registerReviewWordingCases]) register()

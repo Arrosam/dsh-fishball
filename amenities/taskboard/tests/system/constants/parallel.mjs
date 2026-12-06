@@ -11,9 +11,16 @@ const INSTRUCTION = Object.freeze({
   in_progress: 'No session of this procedure step is running and the step is not finished. Prompt its session to continue, or end the step with taskboard_step (done, skip or redo).',
   blocked: 'Constraint lifted, step still blocked. Attach or prompt its session, or end the step with taskboard_step.',
 })
+/** R8: the owner's sidebar status notice of one step edge (the task status names of the board). */
+const SIDEBAR = Object.freeze({
+  op: 'embed-ui.notify',
+  label: Object.freeze({ blocked: 'Blocked', awaiting_review: 'Awaiting review' }),
+  line: (label, title, step) => label + ': ' + title + ' · ' + step,
+})
 export const PARALLEL = Object.freeze({
+  sidebar: SIDEBAR,
   instruction: INSTRUCTION,
-  /** The notice's heading counts entries ("2 tasks need you" for two due steps of one task). */
+  /** The notice's heading counts tasks, not entries (R9: one task with two due steps reads "1 task needs you"). */
   heading: (n) => 'Task board: ' + n + (n === 1 ? ' task needs you.' : ' tasks need you.'),
   /** An entry's session and step lines start with this (two-space indent); `stepPrefix` finds a step's line. */
   bullet: '· ',

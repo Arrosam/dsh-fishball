@@ -80,11 +80,12 @@ export const WITHDRAWN = Object.freeze({
 /**
  * V3 (the lead's contract, "Storage / upgrade"): the v3 domain, the old board-owned domains a fresh v3 board deletes
  * once, and the shared per-session domain it never opens. Updated, TBP3 (Q10, the owner: destructive cutover): the
- * board lives in fishball_task_scopes_v3_1 and the v3 domain joins the retired ones.
+ * v3 domain joins the retired ones. Updated, procedure §0 (P1-A, the owner: no backward compatibility in alpha): the
+ * board lives in fishball_task_scopes_v3_2 and staging's v3_1 (old step states) is retired too.
  */
 export const STORE = Object.freeze({
-  domain: 'fishball_task_scopes_v3_1',
-  oldDomains: Object.freeze(['fishball_task_scopes', 'fishball_task_scopes_v2', 'fishball_taskboard', 'fishball_task_scopes_v3']),
+  domain: 'fishball_task_scopes_v3_2',
+  oldDomains: Object.freeze(['fishball_task_scopes', 'fishball_task_scopes_v2', 'fishball_taskboard', 'fishball_task_scopes_v3', 'fishball_task_scopes_v3_1']),
   shared: 'taskboard_sessions',
 })
 export const PLUGIN_ID = 'fishball-taskboard'
