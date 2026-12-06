@@ -86,7 +86,7 @@ const V3 = Object.freeze({
   /** NB-TAMPER: a header byte of the stored log (outside every event, so the events' digest cannot see it) is changed. */
   tamper: Object.freeze({ marker: '"agentPreset":"', from: 'f', to: 'g' }),
   /** Round 5 (Astra's review of ddbb7c0e). */
-  r5: Object.freeze({ prose: 'prose', historySource: '/src/history/', callerFrame: 2, deferred: 'deferred', legacyState: 'backed-up', rotations: 2, participants: Object.freeze(['t9-first', 't9-second', 't9-third']), successorWrite: 'fbtest ht-v3-r5 the successor accepted this', directReply: 'plugin:fishball/direct-reply', planMode: 'plan/mode', verifyFailed: 'history-verify-failed', blocker: 'rebind-card-open', message: 'fbtest ht-v3-r5 an owner message after the deferred switch', stepMs: 400, notJson: '{"sessionId": ', noSession: '{"note":"not a pointer"}\n', changed: ' (edited)' }),
+  r5: Object.freeze({ registry: 'sessionProjections', prose: 'prose', historySource: '/src/history/', callerFrame: 2, deferred: 'deferred', legacyState: 'backed-up', rotations: 2, participants: Object.freeze(['t9-first', 't9-second', 't9-third']), successorWrite: 'fbtest ht-v3-r5 the successor accepted this', directReply: 'plugin:fishball/direct-reply', planMode: 'plan/mode', verifyFailed: 'history-verify-failed', blocker: 'rebind-card-open', message: 'fbtest ht-v3-r5 an owner message after the deferred switch', stepMs: 400, notJson: '{"sessionId": ', noSession: '{"note":"not a pointer"}\n', changed: ' (edited)' }),
   busyTurn: 'fbtest ht-v3-r4 a turn the successor manager is running',
   unrelatedTurn: 'fbtest ht-v3-agree unrelated second turn',
   /** "an unrelated stored session (12+ events)" */
@@ -1677,6 +1677,18 @@ function registerR5Fence(t) {
 }
 
 // ---------------------------------------------------------------- R5-STATE: a successor whose operational state differs is not published
+/** DSH's session projection registry with dsh-goal's and dsh-plan-mode's own units registered (a cordis context of its own). */
+async function operationalRegistry(tc) {
+  const { Context } = await importRuntime('cordis')
+  const ctx = new Context()
+  tc.after(() => ctx.fiber.dispose())
+  await ctx.plugin((await importRuntime('dsh-session-projection')).default).await()
+  const registry = ctx.get(V3.r5.registry)
+  registry.register((await importRuntime('dsh-goal')).goalProjectionDefinition)
+  registry.register((await importRuntime('dsh-plan-mode')).planProjectionDefinition)
+  return registry
+}
+
 function registerR5State(t) {
   /** [row, splitTurn hooks over a dsh-goal script (before: turn 2, compacted; edge: a whole turn before the cut; tail: carried), published]. */
   const ROWS = [
@@ -1686,10 +1698,11 @@ function registerR5State(t) {
     ['plan mode active, entered before the cut', () => ({ before: (b) => b.push(V3.r5.planMode, { active: true }) }), false],
   ]
   for (const [row, hooks, published] of ROWS) {
-    t('HT-V3-R5-STATE-DT-01', row, 'the B6 rig rotates a source log with ' + row + ': ' + (published ? 'the successor carries the same goal / plan state, done' : "the successor's goal / plan projection would differ from the source's → not published: rolled-back history-verify-failed, chat.json still the source's"), async (tc) => {
+    t('HT-V3-R5-STATE-DT-01', row, 'the B6 rig with DSH\'s projection registry (dsh-goal and dsh-plan-mode units) rotates a source log with ' + row + ': ' + (published ? 'the successor folds to the same goal / plan state, done' : "the successor's goal / plan state would differ from the source's → not published: rolled-back history-verify-failed, chat.json still the source's"), async (tc) => {
       const g = new GoalScript((await importRuntime('dsh-goal')).GOAL_CHANGE_VERSION)
       const { events } = splitTurn(hooks(g))
-      const rig = await Rig.create({ events, header: { ...LOG().header, id: FIX.session } })
+      const operational = await operationalRegistry(tc)
+      const rig = await Rig.create({ events, header: { ...LOG().header, id: FIX.session }, operational })
       tc.after(() => rig.dispose())
       const proc = await rig.start()
       tc.after(() => proc.rotation.close())
