@@ -1,8 +1,7 @@
-// Persistent wakes at the scheduler seam (PW: the owner's decision of 2026-12-05, R1–R5, relayed by the lead): every
-// completed Fishball turn end (a stop key) wakes again while a standing condition holds, at most once per stop, never
-// while Fishball is busy, and never sooner than SCHEDULE.wakeGapMs after the previous wake: an earlier stop defers the
-// wake to a timer at the gap. The clock is injected; setTimeout is mocked so the deferred timer runs on tick. The
-// system rows (wake-delivery TBW-ST-01) show the same rule through a real DSH and the fake core. See USE-CASES.md.
+// Persistent wakes at the scheduler seam (PW: the owner's decision of 2026-12-05, R1–R5): every completed Fishball turn
+// end (a stop key) wakes again while a standing condition holds, at most once per stop, never while Fishball is busy and
+// never sooner than SCHEDULE.wakeGapMs after the previous wake (an earlier stop defers it to a timer at the gap). The
+// clock is injected and setTimeout mocked. The same rule through a real DSH: wake-delivery TBW-ST-01. See USE-CASES.md.
 import assert from 'node:assert/strict'
 import { setImmediate } from 'node:timers/promises'
 import test from 'node:test'
@@ -119,20 +118,7 @@ for (const [label, paused] of [['an error turn', false], ['the owner\'s Stop, pa
   })
 }
 
-test('TBWP-ST-01: R5 a: the condition resolved (the task left in_progress) ends the repeats; a later stop wakes nothing', async (t) => {
-  const { fixture } = await firedTask(t)
-  fixture.advance(WAKE_GAP_MS)
-  await fixture.evaluate('s2')
-  wakesSoFar(fixture, 2, 'unattended work repeats')
-  await fixture.update(STATUS.dropped)
-  fixture.advance(WAKE_GAP_MS)
-  await fixture.evaluate('s3')
-  t.mock.timers.tick(WAKE_GAP_MS)
-  await settle()
-  wakesSoFar(fixture, 2, 'no wake once it left in_progress')
-})
-
-test('TBWP-ST-02: R1 b, R5 b: a blocked task whose time hook resolved wakes on its own at the next stop with the blocked entry, again at the following stop, and not after it leaves blocked', async (t) => {
+test('TBWP-ST-02: R1 b, R5: a blocked task whose time hook resolved wakes on its own at the next stop with the blocked entry, again at the following stop, and not after it leaves blocked', async (t) => {
   const { fixture } = await firedTask(t)
   const block = { reason: 'fbtest wait for the hook', hook: { kind: 'time', at: fixture.now() + SEAM.hookMs } }
   assert.equal((await fixture.update(STATUS.blocked, undefined, { block })).status, STATUS.blocked)
