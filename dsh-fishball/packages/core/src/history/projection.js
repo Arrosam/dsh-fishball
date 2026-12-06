@@ -107,8 +107,9 @@ function contentOf(event, rules) {
 
 /**
  * @param {object[]} covered coverage()'s `covered`, in seq order
- * @param {{sessionId: string, seqMap?: import('./types.js').SeqMap}} origin the log's identity (coverage.js sourceRefs)
- * @returns {import('./types.js').ArchiveTurn[]} source turns with content; steering splits a turn at each later owner message
+ * @param {{sessionId: string, seqMap?: object}} origin the log's identity (coverage.js sourceRefs)
+ * @returns {object[]} source turns with content (ArchiveTurns: `{user?: {blocks, source}, assistant: {blocks, sources, kind}[],
+ *   time}`, blocks `{type: 'text', text}` verbatim, kind HISTORY.proseKind); steering splits a turn at each later owner message
  */
 export function project(covered, origin) {
   const refOf = sourceRefs(origin)

@@ -38,7 +38,7 @@ export async function admit(registry, id) {
 }
 
 /**
- * @param {{lockFile: string, store: import('./types.js').SessionStore,
+ * @param {{lockFile: string, store: import('./session-store.js').SessionStore,
  *   registry: {blockers(id: string): Promise<string[]>}, lock?: typeof withFileLock, durable?: object}} deps
  *   `lockFile` is `<home>/fishball/history/rotation` (HISTORY.files.lock); `durable` creates its folder (I7)
  */

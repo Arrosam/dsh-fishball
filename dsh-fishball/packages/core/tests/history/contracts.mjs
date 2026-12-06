@@ -8,7 +8,6 @@
  * src/history/config.js     Config (the preset row's schemastery schema), HISTORY_CONFIG
  * src/history/schema.js     PointerSchema, SourceRefSchema, CoverageSchema, SeqMapSchema, ManifestSchema,
  *                           JournalSchema: calling one validates (throws on invalid) and returns the value
- * src/history/types.js      JSDoc typedefs only: no runtime export
  *
  * Techniques: EP (each vocabulary, valid vs invalid shapes), BVA (naturals at 0 / -1 / 1.5, empty
  * strings, version 0 / 1 / 2), DT (failure policy per phase, the fence's defer, Config per stored value), ST (the
@@ -236,11 +235,6 @@ export function registerContractCases() {
   caseTest('HT-CON-BVA-02', 'undefined', 'Config(undefined) does not throw', async () => {
     const { Config } = await moduleOf('config')
     assert.doesNotThrow(() => Config(undefined))
-  })
-
-  // ============================================================== types.js
-  caseTest('HT-CON-EP-13', 'types', 'types.js imports and has no runtime export', async () => {
-    assert.deepEqual(Object.keys(await moduleOf('types')), [])
   })
 
   // ============================================================== schema.js (EP, BVA)

@@ -26,7 +26,6 @@ const defaultId = (prefix) => (prefix === undefined ? newManagerSessionId() : pr
 /**
  * @param {object} deps  ARCHITECTURE.md §2.7: files, durable, store, manager, registry, fence, query,
  *   projections, enabled, newId, now, logger, faults (test only)
- * @returns {import('./types.js').RotationCoordinator}
  */
 export function createRotation(deps) {
   const { files, store, manager, enabled, logger, faults, fence } = deps

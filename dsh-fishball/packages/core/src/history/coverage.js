@@ -25,7 +25,7 @@ const NOTHING_COVERED = Object.freeze({ sources: Object.freeze([]) })
 
 /**
  * The SourceRef resolver of one log: `origin = {sessionId, seqMap?}`. An event the SeqMap lists was
- * carried from an earlier generation and keeps its original identity (types.js SeqMap); any other is
+ * carried from an earlier generation and keeps its original identity (schema.js SeqMapSchema); any other is
  * this log's own. Shared with projection.js so both name an event the same way.
  */
 export function sourceRefs({ sessionId, seqMap }) {
@@ -154,7 +154,7 @@ function withPairs(events, originals) {
   return events.filter((event) => originals.has(event.seq) || paired(event))
 }
 
-/** Inclusive ranges sorted by sessionId then fromSeq; overlapping or adjacent ones merged (types.js Coverage). */
+/** Inclusive ranges sorted by sessionId then fromSeq; overlapping or adjacent ones merged (schema.js CoverageSchema). */
 function mergeRanges(ranges) {
   const order = (a, b) => (a.sessionId === b.sessionId ? a.fromSeq - b.fromSeq : a.sessionId < b.sessionId ? -1 : 1)
   const merged = []
@@ -168,9 +168,9 @@ function mergeRanges(ranges) {
 
 /**
  * @param {object[]} events one log's events, contiguous from its first seq
- * @param {import('./types.js').Coverage} [previous] what earlier generations archived
- * @param {{sessionId: string, seqMap?: import('./types.js').SeqMap}} origin this log's identity
- * @returns {{covered: object[], boundary: import('./types.js').ArchivePlan['boundary'], after: import('./types.js').Coverage}|undefined}
+ * @param {object} [previous] (CoverageSchema) what earlier generations archived
+ * @param {{sessionId: string, seqMap?: object}} origin this log's identity (seqMap: SeqMapSchema)
+ * @returns {{covered: object[], boundary: {compactionId: string, endSeq: number, settledSeq: number}, after: object}|undefined}
  *   undefined when nothing new is eligible (§2.2 "B1 builders")
  */
 export function coverage(events, previous = NOTHING_COVERED, origin) {

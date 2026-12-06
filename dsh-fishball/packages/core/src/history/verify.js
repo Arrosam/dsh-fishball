@@ -115,10 +115,10 @@ function* archiveChecks(plan, { store, query, cwd }) {
 }
 
 /**
- * @param {import('./types.js').ArchivePlan} plan
- * @param {{store: import('./types.js').SessionStore, query: {searchSessions: Function}, cwd: string}} ports
+ * @param {object} plan  steps.js planOf's plan (turns, segments)
+ * @param {{store: import('./session-store.js').SessionStore, query: {searchSessions: Function}, cwd: string}} ports
  *   `query` is DSH's sessionQuery service, `cwd` the manager's header.cwd
- * @returns {Promise<import('./types.js').Verdict & {reason?: string}>}
+ * @returns {Promise<{ok: boolean, code?: string, reason?: string}>}
  */
 export const verifyArchive = (plan, ports) => firstFailure(archiveChecks(plan, ports))
 
@@ -142,7 +142,7 @@ const DRY_RUN = Object.freeze({ get: () => Object.freeze({ flush: async () => tr
  *   the successor's native unit states (HISTORY.successor.state: goal rounds, plan mode, todos, …; the folded state that
  *   drives behaviour, e.g. dsh-plan-mode's `entered`, not the client view) must equal the source's. Without the registry
  *   equivalence is unproven and the rotation is declined; a unit this DSH does not register drives nothing here.
- * @returns {Promise<import('./types.js').Verdict & {reason?: string}>}
+ * @returns {Promise<{ok: boolean, code?: string, reason?: string}>}
  */
 export function verifyContext(sourceFrozen, { id, events }, projections = [], operational) {
   // The id only names the detached replays; derivation never reads it.
@@ -174,9 +174,9 @@ export function verifyContext(sourceFrozen, { id, events }, projections = [], op
  * list in the source's order, or archived by an earlier generation (`previous.sources`); and the two lists hold nothing
  * else. Anything else (e.g. shadowed by the checkpoint of a compaction that then failed, or a copy twice) is a gap.
  * @param {object[]} sourceFrozen the source log at the frozen head, from seq 0
- * @param {{origin: object, previous?: import('./types.js').Coverage, turns: import('./types.js').ArchiveTurn[]}} plan
- * @param {{id: string, events: object[], seqMap: import('./types.js').SeqMap}} successor the built successor
- * @returns {import('./types.js').Verdict & {reason?: string}}
+ * @param {{origin: object, previous?: object, turns: object[]}} plan
+ * @param {{id: string, events: object[], seqMap: object}} successor the built successor
+ * @returns {{ok: boolean, code?: string, reason?: string}}
  */
 export function verifyOwners(sourceFrozen, { origin, previous = { sources: [] }, turns }, { id, events, seqMap }) {
   const key = ({ sources: [{ sessionId, seq }] }) => JSON.stringify([sessionId, seq])

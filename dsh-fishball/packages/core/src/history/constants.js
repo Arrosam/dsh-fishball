@@ -246,7 +246,7 @@ export const HISTORY = Object.freeze({
   /** Surface operations and the checkpoint's source kind (dsh-session surface, dsh-compaction-basic). */
   surface: Object.freeze({ append: 'append', replace: 'replace' }),
   checkpointSource: 'compact-checkpoint',
-  /** The kinds of assistant prose an archive turn carries (types.js ArchiveTurn). */
+  /** The kinds of assistant prose an archive turn carries (projection.js ArchiveTurn). */
   proseKind: Object.freeze({ prose: 'prose', directReply: 'direct-reply', sent: 'sent', legacySent: 'legacy-sent' }),
   /**
    * The successor's first turn holds only an empty system head (G0-2: stored V4 logs need the head

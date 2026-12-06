@@ -20,7 +20,7 @@ export const name = HISTORY.row.id
 // Cordis validates the row's config with this schema before apply (defaults and the loose switch).
 export { Config }
 
-/** @param {import('@deepseek-ai/cordis').Context} ctx @param {import('./types.js').HistoryTrimService} config */
+/** @param {import('@deepseek-ai/cordis').Context} ctx @param {{enabled: boolean}} config */
 export function apply(ctx, { enabled }) {
   ctx.isolate(HISTORY.row.service).provide(HISTORY.row.service, Object.freeze({ enabled }))
 }

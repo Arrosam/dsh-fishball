@@ -17,7 +17,6 @@ const { services } = HISTORY
  * @param {{get(name: string): any}} ctx  core's main row context
  * @param {{session: object, participants: readonly object[], logger?: object}} options
  *   `session` is session.js historyPort(); `participants` the RebindParticipants in HISTORY.rebind.participant order
- * @returns {import('./types.js').RotationCoordinator}
  */
 export function createHistory(ctx, { session, participants, logger }) {
   const registry = createRebindRegistry()

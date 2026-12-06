@@ -225,12 +225,12 @@ class SuccessorLog {
 
 /**
  * @param {object[]} frozen  the complete frozen manager log, seq contiguous from 0
- * @param {{sessionId: string, origin: import('./types.js').LogOrigin, policies: {sandbox: string, approval: string},
+ * @param {{sessionId: string, origin: {sessionId: string, seqMap?: object}, policies: {sandbox: string, approval: string},
  *   model?: {provider: string, model: string, reasoningEffort?: string}, projections?: object[], createdAt?: number}} options
  *   `createdAt` the successor header's createdAt, which its title shows (default: the cut event's time)
  *   `sessionId` the successor's id; `origin` the frozen log's identity (B1); `projections` DSH's message
  *   projection definitions (`ctx.sessions.messageProjections`), needed for plugin events such as image/offload
- * @returns {{events: object[], seqMap: import('./types.js').SeqMap}}
+ * @returns {{events: object[], seqMap: object}} seqMap: SeqMapSchema
  * @throws {HistoryError} logCode.invalidLog when DSH's surface fold rejects the log or it has no cutover of its own
  */
 export function successorEvents(frozen, { sessionId, origin, policies, model, projections = [], createdAt }) {
@@ -276,8 +276,8 @@ export function successorEvents(frozen, { sessionId, origin, policies, model, pr
  * The SeqMap with every source rewritten to the frozen log's own seq (carried events through the inverted
  * `origin.seqMap`). rebind.js successorSeqOf maps only entries that name the session being replaced, so B6
  * hands this one to RebindRegistry.rebind, while seqmap.json keeps original identity for coverage.
- * @param {import('./types.js').SeqMap} seqMap  successorEvents' map
- * @param {import('./types.js').LogOrigin} origin  the frozen log's identity
+ * @param {object} seqMap  successorEvents' map
+ * @param {{sessionId: string, seqMap?: object}} origin  the frozen log's identity
  */
 export function physicalSeqMap({ seqs, turns }, { sessionId, seqMap }) {
   const physical = new Map(seqMap?.seqs.map(({ successorSeq, source }) => [refKey(source), successorSeq]))

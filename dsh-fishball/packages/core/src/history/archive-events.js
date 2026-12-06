@@ -24,7 +24,7 @@ export const titleData = (title) => ({ title, messageSeqs: [], source: { kind: H
 const textBlocks = (blocks) => blocks.map(({ text }) => ({ type: DIRECT.text, text }))
 
 /**
- * @param {import('./types.js').ArchiveTurn[]} turns  one segment's turns, in order
+ * @param {object[]} turns  one segment's ArchiveTurns (projection.js project), in order
  * @param {{id: string, cwd: string, createdAt: number}} header  the archive session's header
  * @returns {object[]} V4 events contiguous from seq 0. No turn still gives the head turn (with the title),
  *   so the result is always a valid stored session.

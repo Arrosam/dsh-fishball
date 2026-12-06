@@ -33,7 +33,7 @@ export class RebindError extends Error {
  * carried event before it. When every carried event follows `seq`, the seq just before the first of
  * them, so a fence at `seq` keeps every later carried event after it and every earlier one before
  * it (the SeqMap is monotone on carried events, ARCHITECTURE.md §2.1).
- * @param {import('./types.js').SeqMap} seqMap
+ * @param {object} seqMap  SeqMapSchema
  * @throws {RebindError} `REBIND.error.unmapped` when the SeqMap carries no event of `from`
  */
 export function successorSeqOf(seqMap, from, seq) {
@@ -43,7 +43,10 @@ export function successorSeqOf(seqMap, from, seq) {
   return floor ? floor.successorSeq : carried[0].successorSeq - 1
 }
 
-/** @returns {{register(participant: import('./types.js').RebindParticipant): () => void, blockers(managerId: string): Promise<string[]>, rebind(change: object): Promise<void>}} */
+/**
+ * A participant is `{id, blockers(managerId) → codes (empty = may rotate now), rebind({from, to, createdAt, seqMap})}`, rebind idempotent.
+ * @returns {{register(participant: object): () => void, blockers(managerId: string): Promise<string[]>, rebind(change: object): Promise<void>}}
+ */
 export function createRebindRegistry() {
   const participants = new Map()
   return Object.freeze({

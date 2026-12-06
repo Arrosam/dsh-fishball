@@ -2,8 +2,7 @@
  * The shapes of history trim's own files (ARCHITECTURE.md §2.1; block B0): the extended manager
  * pointer `chat.json`, `history/<g>/journal.json`, `manifest.json` and `seqmap.json`. journal.js
  * (B4) parses every read through these and fails closed on a mismatch (§5.1 HT-JNL: a truncated or
- * corrupt journal never drives a step). Declarations only; the TypeScript-style shapes are in
- * types.js.
+ * corrupt journal never drives a step). Declarations only: these are the one statement of each shape.
  */
 import Schema from '@deepseek-ai/schemastery'
 import { HISTORY } from './constants.js'
