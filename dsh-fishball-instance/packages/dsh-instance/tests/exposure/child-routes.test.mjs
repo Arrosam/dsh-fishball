@@ -6,7 +6,7 @@
  *   --trusted-host (the child-side row's config), the port the child listens on, and busy when a port
  *   was requested and the actual one differs;
  * - POST api/dsh-instance-child/restart: the request `{op: 'restart', exposedUrl}` carries core's
- *   current Exposed URL, which the host keeps first; → {ok: true}, then the host runs the instance
+ *   current Quick access URL (never a stale exposure.url; PLAN.md I3), which the host keeps first; → {ok: true}, then the host runs the instance
  *   page's queued Restart; or {ok: false, code} with the page's refusals (busy, recovery-required),
  *   not-ready with no wire to the host, operation-failed when the host cannot answer.
  *
@@ -14,7 +14,7 @@
  * |---|---|---|---|
  * | XC-EP-01 | EP | the row applied | both routes on the Connection fetch registry, each with its one method |
  * | XC-DT-02 ×3 | DT | requested none / equal to the actual / other than the actual, with or without a trusted host | {version: 1, requestedPort, port, busy, trustedHost} |
- * | XC-ST-03 | ST (end to end) | the Exposed URL changed without a report, then the child asks the ready host to restart | {ok: true}; the new {exposedUrl} is kept before Fishball is stopped and started again, ready |
+ * | XC-ST-03 | ST (end to end) | the Quick access URL changed without a report, then the child asks the ready host to restart | {ok: true}; the new {exposedUrl} is kept before Fishball is stopped and started again, ready |
  * | XC-DT-04 ×2 | DT | the host refuses busy / recovery-required | the route answers that refusal; the request carried core's {exposedUrl} only |
  * | XC-DT-05 | DT | no wire to the host | not-ready |
  * | XC-DT-06 | DT | the wire is lost before the host answers | operation-failed |
@@ -31,8 +31,8 @@ const LAUNCHES = Object.freeze([
   ['requested and used', FIXTURE.childPort, URLS.plainAuthority, false],
   ['requested but busy', PORT.fixed, URLS.withPortAuthority, true],
 ])
-/** Core's settings at the restart (with a leftover port, never carried), and the value its request carries. */
-const CURRENT = Object.freeze({ core: Object.freeze({ port: PORT.fixed, url: URLS.plain }), kept: Object.freeze({ exposedUrl: URLS.plain }) })
+/** Core's settings at the restart (with a stale exposure.url, never carried), and the value its request carries. */
+const CURRENT = Object.freeze({ core: Object.freeze({ url: URLS.token, staleUrl: URLS.plain }), kept: Object.freeze({ exposedUrl: URLS.token }) })
 const restart = (child) => child.call(CHILD_ROUTE.post, CHILD_ROUTE.restart)
 /** A host end answering every report ok and each restart with `restartAnswer` (undefined: no answer). */
 const hostAnswering = (restartAnswer) => (request) => (request.op === CHANNEL.op.restart ? restartAnswer : CHANNEL.ok)
@@ -54,7 +54,7 @@ eachSdk((sdk) => {
     })
   }
 
-  caseTest(sdk, 'XC-ST-03', 'restart', "the Exposed URL changed with no report yet: the restart keeps it first, then Fishball is stopped and started again on it, ready", async (t) => {
+  caseTest(sdk, 'XC-ST-03', 'restart', "the Quick access URL changed with no report yet: the restart keeps it first, then Fishball is stopped and started again on it, ready", async (t) => {
     const child = await childWorld(t, sdk)
     const host = await hostWorld(t, sdk, { onExposureWire: (wire) => child.attach(wire.child) })
     await until(() => host.ctl.saved.length > 0)

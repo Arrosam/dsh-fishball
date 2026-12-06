@@ -36,11 +36,13 @@ export function homeOf(t) {
 }
 
 const noop = () => () => {}
-/** Core's row as describe lists it: `exposure` holds only the settings the case set (absent ones left out; a `port` is a leftover the row must not report). */
-const coreRow = ({ port, url } = {}) => ({ ns: CORE.ns, value: { exposure: { ...(port === undefined ? {} : { port }), ...(url === undefined ? {} : { url }) } } })
+/** A value at a settings path, as a nested object (none for undefined). */
+const at = (path, value) => (value === undefined ? {} : path.reduceRight((inner, key) => ({ [key]: inner }), value))
+/** Core's row as describe lists it: only the settings the case set (`staleUrl`: a stored exposure.url the row must not report). */
+const coreRow = ({ url, staleUrl } = {}) => ({ ns: CORE.ns, value: { ...at(CORE.urlPath, url), ...at(CORE.stalePath, staleUrl) } })
 
 /**
- * The child-side row on `sdk`. `core`: core's exposure settings `{url?, port?}`; `requestedPort` and
+ * The child-side row on `sdk`. `core`: core's settings `{url?, staleUrl?}` (quickAccessUrl, exposure.url); `requestedPort` and
  * `trustedHost`: the launch's (row config); `origin`: the child's own web origin.
  */
 export async function childWorld(t, sdk, { core = {}, requestedPort = null, trustedHost = null, origin = FIXTURE.childOrigin } = {}) {

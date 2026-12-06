@@ -1,5 +1,5 @@
 /**
- * A launch with the instance's Fishball port and the kept Exposed URL (README "Fishball port and
+ * A launch with the instance's Fishball port and the kept Quick access URL (README "Fishball port and
  * Exposed URL", "Hosted child permissions"; IMPLEMENTATION.md "Instance", Decisions 1 and 2), through
  * the real host row and native runtime up to the OS spawn boundary (host/launch-world.mjs; no process
  * starts).
@@ -11,7 +11,7 @@
  *   either way;
  * - the kept exposure.json `{format: 1, exposedUrl}`: a missing or unreadable one adds no trusted
  *   host, an invalid URL counts as unset, and a stray `port` in an older file is ignored;
- * - a non-loopback Exposed URL host → `--trusted-host <authority>`, which the child-side row's config
+ * - a non-loopback URL host → `--trusted-host <authority>` (host, with a non-default port; PLAN.md I2), which the child-side row's config
  *   also carries as trustedHost; loopback or none → no flag, trustedHost null;
  * - always: the child binds 127.0.0.1 only, the host's debugger flags are dropped, no TLS of its own,
  *   the overlay never patches the connection row;
@@ -23,8 +23,8 @@
  * | XL-DT-01 ×5 | EP + BVA (automatic) | childPort absent / 0 / 65536 / 8080.5 / '8080' | port 0, requestedPort null, launch not busy (configuredPort null when absent) |
  * | XL-DT-02 | DT | childPort p, free | --port p = webserver port; requestedPort p; launch {p, null, false, p} |
  * | XL-DT-03 ×3 | DT + BVA | childPort held by another listener: an OS-picked port / 1 (held, or refused by the OS) / 65535 | port 0; requestedPort p; launch {p, null, true, p} |
- * | XL-DT-04 ×5 | DT + EP over the URL host | kept https / https with port / three loopback URLs | --trusted-host fb.example.com / fb.example.com:8443 / none |
- * | XL-DT-06 ×4 | EP over the kept file | not JSON / format 2 / an older file with a free port and https / a URL carrying a user | automatic port; trusted host none / none / fb.example.com / none |
+ * | XL-DT-04 ×7 | DT + EP over the URL host | kept https / https with port / ?token= / http with port / three loopback URLs | --trusted-host fb.example.com / fb.example.com:8443 / fb.areel.org / h:8080 / none |
+ * | XL-DT-06 ×5 | EP over the kept file | not JSON / format 2 / an older file with a free port and https / a URL carrying a user / blank | automatic port; trusted host none / none / fb.example.com / none / none |
  * | XL-ST-07 | ST (live read) | childPort absent → free p → absent, a launch at each | automatic → p → automatic, with no re-apply |
  * | XL-EP-05 ×3 | EP | the fake runtime's ports; ready with childPort / switched off with childPort / ready without | port = the ready child's port / null; configuredPort = childPort / childPort / null |
  * | XL-ST-08 | ST | childPort saved while running | configuredPort follows at once; requestedPort stays the running launch's |
@@ -48,6 +48,8 @@ const INVALID_PORTS = Object.freeze([PORT.belowMin, PORT.aboveMax, PORT.fraction
 const TRUSTED = Object.freeze([
   [URLS.plain, URLS.plainAuthority],
   [URLS.withPort, URLS.withPortAuthority],
+  [URLS.token, URLS.tokenAuthority],
+  [URLS.httpPort, URLS.httpPortAuthority],
   ...URLS.loopback.map((url) => [url, undefined]),
 ])
 /** A bind the OS refuses: the port is in use, or a low port this user may not bind. */
@@ -173,7 +175,7 @@ eachSdk((sdk) => {
   }
 
   for (const [url, trustedHost] of TRUSTED) {
-    caseTest(sdk, 'XL-DT-04', url, `Exposed URL ${url} → ${trustedHost === undefined ? 'no --trusted-host' : '--trusted-host ' + trustedHost}`, async (t) => {
+    caseTest(sdk, 'XL-DT-04', url, `kept URL ${url} → ${trustedHost === undefined ? 'no --trusted-host' : '--trusted-host ' + trustedHost}`, async (t) => {
       assertLaunch(await launchWith(t, sdk, { file: kept(url) }), { ...automatic, trustedHost })
     })
   }
@@ -183,6 +185,7 @@ eachSdk((sdk) => {
     ['format 2', () => JSON.stringify({ format: KEPT.format + 1, exposedUrl: URLS.plain }), undefined],
     ['older file with a port', async () => kept(URLS.plain, { port: await freePort() }), URLS.plainAuthority],
     ['URL with a user', () => kept(URLS.refused.user), undefined],
+    ['blank URL', () => kept(''), undefined],
   ]) {
     caseTest(sdk, 'XL-DT-06', part, `kept exposure.json ${part}, no childPort → automatic port, ${trustedHost === undefined ? 'no --trusted-host' : '--trusted-host ' + trustedHost}`, async (t) => {
       assertLaunch(await launchWith(t, sdk, { file: await file() }), { ...automatic, trustedHost })
