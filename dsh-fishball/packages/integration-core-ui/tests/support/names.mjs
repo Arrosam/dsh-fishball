@@ -11,5 +11,11 @@ export const NAMES = Object.freeze({
   budget: Object.freeze({ readyMs: 60000, pollMs: 100 }),
 })
 
-/** Native model tools in the standard Fishball manager preset (excluding Fishball's own). */
-export const NATIVE_MANAGER_TOOLS = Object.freeze(['read', 'read_image', 'working_directory'])
+/**
+ * Native model tools in the standard Fishball manager preset (excluding Fishball's own). The five session-query
+ * tools come from core's `tool-session-query` preset row (history trim §8.2: archives are found through them).
+ */
+export const NATIVE_MANAGER_TOOLS = Object.freeze([
+  'read', 'read_image', 'working_directory',
+  'session_search', 'session_event_search', 'session_event_read', 'session_trace', 'session_event_trace',
+])
