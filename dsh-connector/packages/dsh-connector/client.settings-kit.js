@@ -48,7 +48,6 @@ window.__ModuleLoader__.load({
       protocol: Object.freeze({ https: 'https:', http: 'http:' }),
       id: /^[A-Za-z0-9_-]{1,64}$/,
       digits: /^\d+$/,
-      port: Object.freeze({ min: 1024, max: 65535 }),
       escape: 'Escape',
       /** DSH's remote faces, looked up on use (a page that did not inject them must still render). */
       service: Object.freeze({ session: 'remote.session', plugins: 'remote.pluginManager' }),
@@ -779,13 +778,6 @@ window.__ModuleLoader__.load({
       n1opt: (text) => (text === '' ? '' : RULES.n1(text)),
       /** A whole number in [min, max]; empty is allowed with `optional`. */
       range: (min, max, optional = false) => (text) => (optional && text === '') || (KIT.digits.test(text) && Number(text) >= min && Number(text) <= max) ? '' : { key: 'range', values: { min, max } },
-      /** Fishball port: empty (automatic) or 1024–65535, and none of `reserved` (ports this DSH already uses). */
-      port: (reserved = []) => (text) => {
-        if (text === '') return ''
-        const bounds = RULES.range(KIT.port.min, KIT.port.max)(text)
-        if (bounds) return bounds
-        return reserved.includes(Number(text)) ? { key: 'portReserved' } : ''
-      },
       id: (text) => (KIT.id.test(text) ? '' : { key: 'id' }),
       /** The Exposed URL (README §6): empty, or https (http on loopback), no user, no ? or #. */
       exposedUrl: (text) => (text === '' ? '' : urlCheck(text, { queryAllowed: false, httpLoopbackOnly: true })),

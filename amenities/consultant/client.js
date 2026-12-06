@@ -126,4 +126,4 @@ window.__ModuleLoader__.load({
     return { default: { name: ROW, apply } }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): ccae6ca188f7f1b7 */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 6bf2b2df46418d80 */

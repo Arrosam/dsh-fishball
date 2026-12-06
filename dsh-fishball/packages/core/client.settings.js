@@ -59,7 +59,6 @@ window.__ModuleLoader__.load({
         identityId: Object.freeze(['identity', 'id']),
         quickAccessUrl: Object.freeze(['quickAccessUrl']),
         exposedUrl: Object.freeze(['exposure', 'url']),
-        port: Object.freeze(['exposure', 'port']),
         highRisk: Object.freeze(['approvals', 'highRiskNeedsUser']),
         brand: Object.freeze(['brandStyle']),
         wake: Object.freeze(['wake']),
@@ -225,7 +224,6 @@ window.__ModuleLoader__.load({
     const op = (path, value) => (value === '' || value === undefined ? { op: PAGE.mutate.unset, path: [...path] } : { op: PAGE.mutate.set, path: [...path], value })
     /** The Exposed URL as saved: a trailing slash added (README §6). */
     const withSlash = (url) => (url === '' || url.endsWith(PAGE.trailingSlash) ? url : url + PAGE.trailingSlash)
-    const portOf = (value) => (Number.isSafeInteger(value) ? value : null)
 
     /** A target's token entry reference: the parent's import, or the target epoch's own. */
     const tokenRefOf = (target) => (target.targetId === SHARED.tokenRef.parentId ? SHARED.tokenRef.parent
@@ -613,21 +611,21 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * The Exposed URL and the Fishball port (hosted child only). One staged card: Save validates both, writes
-     * them together, and a port that differs from the one this start asked for marks Restart needed. The
-     * delivery tag and the Test result sit under the URL; the port's state and the tunnel target under the port.
+     * The Exposed URL (hosted child only), staged: the delivery tag and the Test result sit under it. Below it, read
+     * only, the port this Fishball listens on and, when the instance fixes one, the tunnel target. The port is the
+     * instance's own setting on the main DSH (dsh-instance `childPort`; the owner, 2026-12-06: managing the child
+     * is the instance's job), so this page has no input for it.
      */
-    function ExposureCard({ card, launch, parentPort, exposure, refreshExposure }) {
+    function ExposureCard({ card, launch, exposure, refreshExposure }) {
       const { kit } = card
       const savedUrl = text(at(card.value, SHARED.path.exposedUrl))
-      const savedPort = portOf(at(card.value, SHARED.path.port))
       const [test, setTest] = React.useState(null)
       const staged = kit.useStaged({
         id: 'fb.card.exposure',
-        values: { url: savedUrl, port: savedPort === null ? '' : String(savedPort) },
-        rules: { url: kit.rules.exposedUrl, port: kit.rules.port(parentPort === null ? [] : [parentPort]) },
+        values: { url: savedUrl },
+        rules: { url: kit.rules.exposedUrl },
         save: async (draft) => {
-          const ok = await card.write([op(SHARED.path.exposedUrl, withSlash(draft.url)), op(SHARED.path.port, draft.port === '' ? '' : Number(draft.port))])
+          const ok = await card.write([op(SHARED.path.exposedUrl, withSlash(draft.url))])
           if (ok) await refreshExposure()
           return ok || { url: card.t('saveFailed') }
         },
@@ -649,29 +647,25 @@ window.__ModuleLoader__.load({
             : h(kit.KitTag, { tone: 'plain' }, kit.copy.word('waiting'))
       const testTag = test === null ? null : test === kit.state.busy ? h(kit.StateLine, { tone: 'busy' }, kit.copy.word('testing'))
         : h(kit.KitTag, { tone: PAGE.testTone[test] ?? 'bad' }, kit.copy.test(test))
-      const portTag = savedPort === null ? h(kit.KitTag, { tone: 'plain' }, kit.copy.word('automatic'))
-        : launch?.busy === true ? h(kit.KitTag, { tone: 'warn' }, kit.copy.word('portBusy', { p: launch.requestedPort, q: launch.port }))
-          : launch ? h(kit.StateLine, { tone: 'ok' }, kit.copy.word('listening', { p: launch.port })) : null
-      const draftPort = staged.draft.port.trim()
-      const tunnel = PAGE.tunnel.prefix + draftPort + PAGE.tunnel.suffix
+      const fixed = Number.isSafeInteger(launch?.requestedPort) ? launch.requestedPort : null
+      const portTag = !launch ? null : fixed === null ? h(kit.KitTag, { tone: 'plain' }, kit.copy.word('automatic'))
+        : launch.busy === true ? h(kit.KitTag, { tone: 'warn' }, kit.copy.word('portBusy', { p: fixed, q: launch.port }))
+          : h(kit.StateLine, { tone: 'ok' }, kit.copy.word('listening', { p: launch.port }))
+      const tunnel = fixed === null ? null : PAGE.tunnel.prefix + fixed + PAGE.tunnel.suffix
       return h(kit.Card, { k: 'fb.card.exposure', state: card.state, dirty: staged.dirty, saved: staged.saved, footer: staged.footer, 'data-fishball-exposure': true },
         h(kit.StagedRow, { k: 'fb.exposedUrl', staged, field: 'url', inputProps: { placeholder: kit.copy.word('localDefault'), disabled: card.disabled, 'data-fishball-exposed-url': true } },
           h(kit.Button, { type: 'button', size: PAGE.button.size, variant: PAGE.button.outline, disabled: test === kit.state.busy || staged.draft.url.trim() === '', onClick: () => void runTest(), 'data-fishball-exposed-test': true }, kit.copy.word('test'))),
         h(kit.Row, { label: '' }, h(kit.Line, null, deliveryTag, testTag)),
-        h(kit.StagedRow, { k: 'fb.port', staged, field: 'port', input: kit.NumberInput, inputProps: { placeholder: kit.copy.word('automatic'), disabled: card.disabled, 'data-fishball-port': true } }),
-        portTag ? h(kit.Row, { label: '' }, h(kit.Line, null, portTag)) : null,
-        h(kit.Collapse, { open: draftPort !== '' && !staged.errorOf('port') },
-          h(kit.Row, { k: 'fb.tunnelTarget' }, h(kit.Line, null, h('span', { className: kit.css.mono + ' ' + kit.css.grow, 'data-fishball-tunnel': true }, tunnel), h(kit.CopyButton, { text: tunnel })))))
+        portTag ? h(kit.Row, { k: 'fb.port' }, h(kit.Line, { 'data-fishball-port': true }, portTag)) : null,
+        tunnel ? h(kit.Row, { k: 'fb.tunnelTarget' }, h(kit.Line, null, h('span', { className: kit.css.mono + ' ' + kit.css.grow, 'data-fishball-tunnel': true }, tunnel), h(kit.CopyButton, { text: tunnel }))) : null)
     }
+
 
     function ConnectionsSection({ card, hosted, launch, exposure, refreshExposure }) {
       const [targets, refresh, invalidate] = useRoute(SHARED.targets.list, isTargets)
-      const parentUrl = targets?.targets?.find((target) => target.kind === SHARED.targets.kind.parent)?.url
-      let parentPort = null
-      try { parentPort = parentUrl ? Number(new URL(parentUrl).port) || null : null } catch { parentPort = null }
       return h(React.Fragment, null,
         h(TargetsBlock, { card, targets, refresh, invalidate }),
-        hosted ? h(ExposureCard, { card, launch, parentPort, exposure, refreshExposure }) : null,
+        hosted ? h(ExposureCard, { card, launch, exposure, refreshExposure }) : null,
         h(TextCard, { card, k: 'fb.card.links', id: 'fb.card.links', fields: [
           { name: 'url', k: 'fb.quickAccessUrl', path: SHARED.path.quickAccessUrl, rule: card.kit.rules.webUrl, placeholder: card.kit.copy.word('notSet') }] }),
         h(TextCard, { card, k: 'fb.card.advanced', id: 'fb.card.advanced', fields: [
@@ -831,15 +825,13 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * What this start differs in from the saved settings (hosted only): the Fishball port, and the Exposed URL's
-     * trusted host (a launch that does not report it, an older instance, is not compared).
+     * What this start differs in from the saved settings (hosted only): the Exposed URL's trusted host, which the
+     * child reads only at start (a launch that does not report it, an older instance, is not compared). The port is
+     * the instance's setting, whose own page says when it needs a restart.
      */
     function restartReasons(value, launch) {
-      if (!launch) return false
-      const requested = Number.isSafeInteger(launch.requestedPort) ? launch.requestedPort : null
-      const portChanged = portOf(at(value, SHARED.path.port)) !== requested
-      const hostChanged = Object.hasOwn(launch, SHARED.hosted.trustedHost) && trustedHostOf(text(at(value, SHARED.path.exposedUrl))) !== (launch.trustedHost ?? null)
-      return portChanged || hostChanged
+      return Boolean(launch) && Object.hasOwn(launch, SHARED.hosted.trustedHost)
+        && trustedHostOf(text(at(value, SHARED.path.exposedUrl))) !== (launch.trustedHost ?? null)
     }
 
     function FishballSettings({ ctx, kit, t, renderSlot, addonSlot }) {

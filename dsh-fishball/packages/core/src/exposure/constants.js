@@ -1,15 +1,13 @@
 /**
  * Values of the Exposed URL feature (settings redesign, IMPLEMENTATION.md "Fishball side"): the hosted
- * Fishball's public page address, delivered to the parent DSH (`set_page_url`), and the fixed port the
- * instance launches it on. Core owns both settings; the instance reads them by these names.
+ * Fishball's public page address, delivered to the parent DSH (`set_page_url`). Core owns the setting; the
+ * instance reads it by these names. The port Fishball listens on is the instance's setting, not core's.
  */
 import { OFFER } from '../targets/constants.js'
 
 export const EXPOSURE = Object.freeze({
-  /** Core's settings: `exposure.url` ('' or absent = the local default) and `exposure.port` (absent = automatic). */
-  setting: Object.freeze({ group: 'exposure', url: 'url', port: 'port' }),
-  /** `exposure.port`'s bounds: an unprivileged TCP port. */
-  port: Object.freeze({ min: 1024, max: 65535 }),
+  /** Core's setting `exposure.url` ('' or absent = the local default). */
+  setting: Object.freeze({ group: 'exposure', url: 'url' }),
   /**
    * The URL rule (url.js): https, or http only on a loopback host; no user or password, no query or
    * fragment (`forbidden`, checked on the parsed href, where a literal `?` or `#` can only start

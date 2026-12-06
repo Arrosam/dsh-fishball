@@ -26,7 +26,8 @@
  * `silent`), the batching of events to Fishball, written by core's settings page. Read at each
  * event, so a save applies to the next event without a restart.
  *
- * Settings redesign: `exposure.url` and `exposure.port` (src/exposure/constants.js).
+ * Settings redesign: `exposure.url` (src/exposure/constants.js). The Fishball port is not core's: it is the
+ * instance's own setting (dsh-instance `childPort`, owner 2026-12-06), which core's page only shows.
  */
 import Schema from '@deepseek-ai/schemastery'
 import { SEAM_BRAND } from 'fishball-shared/ui-seam'
@@ -62,12 +63,9 @@ export const Config = Schema.object({
     classes: Schema.object(Object.fromEntries(Object.entries(WAKE.defaults.classes)
       .map(([type, word]) => [type, Schema.union(Object.values(WAKE.class)).default(word).loose()]))).volatile(),
   }),
-  // The hosted Fishball's Exposed URL and fixed port (src/exposure/). The URL is offered to the
-  // parent on change; the instance reads the port at the next launch. A port out of bounds or
-  // malformed reads as absent (automatic, `loose`), never a reason to stop core's startup.
+  // The hosted Fishball's Exposed URL (src/exposure/), offered to the parent on change.
   [EXPOSURE.setting.group]: Schema.object({
     [EXPOSURE.setting.url]: text(),
-    [EXPOSURE.setting.port]: Schema.natural().min(EXPOSURE.port.min).max(EXPOSURE.port.max).loose().volatile(),
   }),
 })
 
