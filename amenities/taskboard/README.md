@@ -16,12 +16,14 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   `taskboard_memo`, `taskboard_attach`, `taskboard_detach`, `taskboard_write_watch_hook`,
   `taskboard_procedure`, `taskboard_step`.
 - **Procedures**: a library (global or per Project, inherited by subprojects) of ordered stages of
-  one or more parallel steps. A task copies one when it is added; each step gets its own newly attached
-  session. A finished step's session is stopped, detached and released, and the task is held `blocked`
-  (`next_step`) until the next step has a session. Each parallel step wakes Fishball on its own, like a
-  task, while it has no session or only idle ones; the stage advances once all its steps are done or skipped. A step may
-  end in the owner's review (`step_review`, decided in the waiting panel or on the card). The task
-  reaches `awaiting_review` only after its last stage; the owner approves it as done.
+  one or more parallel steps. A task copies one when it is added. Each step of the current stage is an
+  internal task (no child task on the board) with its own status, session, hooks and wakes; the task's
+  status follows them (blocked > awaiting_review > todo > in_progress) and cannot be set while the
+  procedure runs, except dropped. A finished step's session is stopped, detached and released; a step
+  without the owner's review is done at once, a review step waits as `awaiting_review` (Review stage
+  n/N, Approve or Send back). Once all steps are done or skipped the next stage's steps are created. A
+  todo step wakes Fishball (3 times, then it is blocked as `unstaffed`). After the last stage the
+  task files its final review, which the owner Accepts.
 - **Host-enforced statuses**: attaching a session to a `todo` task starts it; a running attached
   session forces and holds `in_progress`; an attached session waiting for the owner (a question,
   plan review or permission) holds the task `blocked` ("Waiting for you") until the wait ends, then

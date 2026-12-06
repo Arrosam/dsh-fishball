@@ -166,7 +166,7 @@ export function closeBindings(doc, match, reason, at) {
 function hostChange(unit, sessions, wake) {
   if (forcedBlocked(unit, sessions)) return { status: STATUS.blocked, blockedReason: BLOCKED_REASON.waitingForOwner }
   if (waitEnded(unit, sessions) || forcedInProgress(unit, sessions)) return { status: STATUS.inProgress }
-  if (unit.status === STATUS.todo && (wake?.todoWakes ?? 0) >= SCHEDULE.stepTodoWakes) return { status: STATUS.blocked, blockedReason: BLOCKED_REASON.unstaffed }
+  if (unit.status === STATUS.todo && sessions.length === 0 && (wake?.todoWakes ?? 0) >= SCHEDULE.stepTodoWakes) return { status: STATUS.blocked, blockedReason: BLOCKED_REASON.unstaffed }
   return undefined
 }
 
