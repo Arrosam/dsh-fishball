@@ -157,6 +157,11 @@ export const withStep = (procedure, stepId, fn) => mapSteps(procedure, (step) =>
 export const changedStep = ({ block: _block, blockedReason: _reason, review_record: _record, endedAt: _ended, handoff: _handoff, ...step }, changes) => ({ ...step, ...changes })
 /** A rewound step forgets its last run's redo note and the owner's decision on it (a stale approval must not stand). */
 const rewound = ({ note: _note, decision: _decision, ...step }) => step
+/** Whether a redo of `stepId` reopens an owner-review step or rewinds a step the owner approved (only Fishball may, the owner 2026-12-07). */
+export function redoesReview(procedure, stepId) {
+  const { stage, step } = locate(procedure, stepId)
+  return step.review || procedure.stages.slice(stage + 1).some(({ steps }) => steps.some((item) => item.decision === PROCEDURE.decision.approved))
+}
 /** Times a step was opened (Q3): stored, else 0 while pending and 1 for one stored before runs were counted; reopening adds one. */
 export const runOf = (step) => step.run ?? (step.status === PENDING ? 0 : PROCEDURE.firstRun)
 const runField = (step) => (runOf(step) ? { run: runOf(step) } : {})

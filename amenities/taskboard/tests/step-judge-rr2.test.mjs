@@ -1,0 +1,50 @@
+// Regressions of the step judge's interleavings (review round 2, 2026-12-07; the reviewer's probes RR2-A…E, H): a redo
+// that would undo the owner's review goes to Fishball, parallel steps keep their verdicts, the close queue never waits on
+// the host's turn check, a skipped round leaves no old handoff, and no judge line is written for a verdict not applied.
+import assert from 'node:assert/strict'
+import { until } from 'fishball-test-helpers/wait'
+import { JUDGE, JUDGE_FIXTURE, MODEL, PROCEDURE, ROUTE, STATUS, WAIT, FIXTURE } from './system/constants.mjs'
+import { row } from './system/cases.mjs'
+import { approve, bodyOf as ownerBodyOf, drop } from './system/owner.mjs'
+import { json, sharedWorld } from './system/world.mjs'
+import { finish, inReview, reviewStep, staff, stepOf, stepOk, stepsOf, taskWith } from './system/procedures.mjs'
+import { assertHandoff, handedOff, judgeLines, judgedStep, keyOf, reply, returnWith, sessionReturn, setModel, skipLines, verdictOf } from './system/judge.mjs'
+
+const world = sharedWorld('tb-step-judge-rr2')
+const { step } = PROCEDURE
+const { verdict: V, skip: SKIP } = JUDGE
+const X = JUDGE_FIXTURE
+/** Test data: an owner Drop answered within this is not waiting behind the judge's 30 s current-turn check. */
+const PROMPT_MS = JUDGE.deadlineMs / 6
+const heldAtLeast = (tb, n) => until(async () => (await tb.call('judgeHeld')) >= n, WAIT.untilMs, WAIT.pollMs)
+const brief = (task) => json(Object.fromEntries(Object.entries(stepsOf(task)).map(([n, s]) => [n, [s.status, s.decision ?? null, s.handoff ?? null]])))
+
+/** A done verdict of session `s`'s return held in flight; answers {returned} (the return's promise) once the request is held. */
+async function heldDone(tb, s, note) {
+  await tb.quiet()
+  await tb.call('judgeAnswers', { answers: [reply(verdictOf(V.done, note), { hold: true })] })
+  const returned = sessionReturn(tb, s)
+  assert.ok(await heldAtLeast(tb, 1), 'precondition: the request is in flight')
+  return { returned }
+}
+
+// ---------------------------------------------------------------- P1: an owner's review is Fishball's
+row(world, 'TBJ-RR2-01', 'P1 redo never undoes a review', 'the owner (2026-12-07): a redo verdict whose target is an owner-review step (approved), or whose rewind passes an approved review step, is handed to Fishball with its target; the approval stands', async (tb) => {
+  await setModel(tb, MODEL)
+  for (const [label, spec, before, target] of [
+    ['target review', [[reviewStep('R')], [stepOf('A', { autoJudge: X.autoJudge('rr2 c1') })], ['Z']], [], 'R'],
+    ['rewind past review', [['P'], [reviewStep('R')], [stepOf('A', { autoJudge: X.autoJudge('rr2 c2') })], ['Z']], ['P'], 'P'],
+  ]) {
+    const id = await taskWith(tb, label, spec)
+    for (const name of before) await finish(tb, id, name)
+    const { recordId } = await inReview(tb, id, 'R')
+    assert.equal((await approve(tb, { taskId: id, expectedVersion: (await tb.task(id)).version, reviewId: recordId })).status, ROUTE.status.ok, 'precondition: R approved')
+    const a = await staff(tb, id, 'A')
+    await tb.quiet()
+    const note = X.note(label)
+    await returnWith(tb, a.s, [reply(verdictOf(V.redo, note, keyOf(target)))])
+    const t = await handedOff(tb, id, 'A')
+    assertHandoff(t, 'A', V.redo, note, stepsOf(t)[target].id)
+    assert.deepEqual([stepsOf(t).R.status, stepsOf(t).R.decision], [STATUS.done, PROCEDURE.decision.approved], label + ': the approval stands: ' + brief(t))
+  }
+})

@@ -16,7 +16,7 @@ import { CODE } from './constants/transitions.js'
 import { JUDGE, UPDATE_LIMIT, WHY } from './updater-constants.js'
 import { codePoints, extraKey, isRecord } from './input.js'
 import { activeBindings, isActive, runsProcedure, withActivity, withTask } from './tasks.js'
-import { currentSteps, runOf, withStep } from './procedures.js'
+import { currentSteps, redoesReview, runOf, withStep } from './procedures.js'
 
 const KEY = Object.freeze({ algorithm: 'sha256', encoding: 'hex' })
 const receiptOf = (event) => createHash(KEY.algorithm).update(JSON.stringify([event.source?.targetId, event.source?.endpointEpoch, event.eventId])).digest(KEY.encoding)
@@ -67,9 +67,12 @@ function judged(doc, binding) {
   return live && step?.status === STATUS.inProgress && step.autoJudge ? { task, step } : undefined
 }
 const handedOff = (doc, { task, step }, handoff) => withTask(doc, task, { ...task, procedure: withStep(task.procedure, step.id, (item) => ({ ...item, handoff })) })
-/** Fishball's to decide (Q5, Q6, the owner's review): unsure, any verdict on an owner-review or last-stage step, a redo past a pending owner review. */
-const forFishball = ({ task, step }, verdict) => verdict === JUDGE.verdict.unsure || step.review || task.procedure.stage === task.procedure.stages.length - 1
-  || (verdict === JUDGE.verdict.redo && currentSteps(task.procedure).some((item) => item.status === STATUS.awaitingReview))
+/**
+ * Fishball's to decide (Q5, Q6, the owner's review): unsure, any verdict on an owner-review or last-stage step, a redo past a
+ * pending owner review, to an owner-review step or rewinding an approved one.
+ */
+const forFishball = ({ task, step }, verdict, redoStepId) => verdict === JUDGE.verdict.unsure || step.review || task.procedure.stage === task.procedure.stages.length - 1
+  || (verdict === JUDGE.verdict.redo && (currentSteps(task.procedure).some((item) => item.status === STATUS.awaitingReview) || redoesReview(task.procedure, redoStepId)))
 
 export function createReturns({ store, sessions, scheduler, model, judgeStep, instance, now, logger }) {
   const log = (doc, taskIds, kind, text, at) => taskIds.reduce((next, taskId) => withActivity(next, taskId, kind, text, at), doc)
@@ -142,11 +145,11 @@ export function createReturns({ store, sessions, scheduler, model, judgeStep, in
     }
     await logLine(start.task.id, ACTIVITY.update, JUDGE.activity(verdict.verdict, start.step.id, verdict.note))
     if (store.read().updater.model === null) return skip(WHY.off)
-    const toFishball = forFishball(start, verdict.verdict)
-    const found = (doc) => [judged(doc, binding)].find((at) => at && forFishball(at, verdict.verdict) === toFishball)
+    const redoStepId = targets.find(({ id }) => id === verdict.redoStepId)?.stepId
+    const toFishball = forFishball(start, verdict.verdict, redoStepId)
+    const found = (doc) => [judged(doc, binding)].find((at) => at && forFishball(at, verdict.verdict, redoStepId) === toFishball)
     const ready = async () => store.read().updater.model !== null && found(store.read()) !== undefined
       && await isCurrent(event, AbortSignal.timeout(UPDATE_LIMIT.timeoutMs))
-    const redoStepId = targets.find(({ id }) => id === verdict.redoStepId)?.stepId
     // The handoff stays on the step for its wake line until the step changes status; bookkeeping, no new task version.
     const handoff = { verdict: verdict.verdict, note: verdict.note, ...(redoStepId ? { redoStepId } : {}), at: now() }
     try {
