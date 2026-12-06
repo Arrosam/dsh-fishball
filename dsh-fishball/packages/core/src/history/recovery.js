@@ -50,12 +50,22 @@ async function replanArchives({ store, writer }, journal) {
 }
 
 /** Recovery's action per (state, pointer) pair, and which session the pointer names. */
-const ACTION = Object.freeze({ keep: 'keep', replan: 'replan', rollBack: 'roll-back', publish: 'publish' })
+const ACTION = Object.freeze({ keep: 'keep', replan: 'replan', rollBack: 'roll-back', publish: 'publish', interrupted: 'interrupted' })
 const NAMES = Object.freeze({ source: 'source', successor: 'successor' })
 
 const failClosed = (journal, pointer, logger) => {
   logger?.warn(HISTORY.log.pointerUnknown, journal.generation, pointer?.sessionId ?? null)
   throw new HistoryError(CODE.pointerUnknown)
+}
+
+/**
+ * Deliberately not finished automatically (§2.6, §2.8): the successor may have accepted a write since the
+ * crash. One start-up warning says what happened, that both logs are kept, and how to reconcile by hand.
+ */
+const rollbackInterrupted = (journal, files, logger) => {
+  const { generation, state, sourceSessionId, successor } = journal
+  logger?.warn(HISTORY.log.rollbackInterrupted, generation, state, sourceSessionId, successor?.sessionId ?? null, files.paths(generation).journal)
+  throw new HistoryError(CODE.rollbackInterrupted)
 }
 
 /**
@@ -69,6 +79,9 @@ const RULES = Object.freeze({
     ...Object.fromEntries(GROUP.rollBack.map((state) => [state, ACTION.rollBack])),
     // The pointer rename was lost (impossible after a directory fsync): the successor never ran.
     [STATE.published]: ACTION.rollBack,
+    // Past published with the pointer back on the source: only a roll back after publication that
+    // stopped between its pointer write and its journal write leaves this (§2.8). Fail closed, by name.
+    ...Object.fromEntries(GROUP.forward.filter((state) => state !== STATE.published).map((state) => [state, ACTION.interrupted])),
   }),
   [NAMES.successor]: Object.freeze({
     // The rename was durable before its journal write: the commit point passed.
@@ -82,7 +95,8 @@ const RULES = Object.freeze({
  *   faults?: Function, logger?: object}} deps
  * @returns {Promise<import('./types.js').Journal|undefined>} the latest journal after recovery
  * @throws {HistoryError} history-corrupt for an unreadable journal, history-pointer-unknown when the
- *   pointer names neither session of an unfinished generation (the manager must not be activated)
+ *   pointer names neither session of an unfinished generation, history-rollback-interrupted when it names
+ *   the source past published (the manager must not be activated in either case)
  */
 export async function recover(deps) {
   const { files, logger } = deps
@@ -95,6 +109,7 @@ export async function recover(deps) {
     : pointer?.sessionId !== undefined && pointer.sessionId === journal.successor?.sessionId ? NAMES.successor : undefined
   const rule = names === undefined ? undefined : RULES[names][journal.state]
   if (rule === undefined) failClosed(journal, pointer, logger)
+  if (rule === ACTION.interrupted) rollbackInterrupted(journal, files, logger)
   if (rule === ACTION.keep) return journal
   logger?.info?.(HISTORY.log.recovered, journal.generation, journal.state, rule)
   if (rule === ACTION.replan) return replanArchives({ ...deps, writer }, journal)

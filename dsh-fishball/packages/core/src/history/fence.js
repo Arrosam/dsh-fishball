@@ -32,7 +32,8 @@ async function orDefer(reason, fn) {
  */
 export function createFence({ lockFile, store, registry, lock = withFileLock }) {
   /**
-   * Hold the fence over session `id` while `fn({events})` runs on its frozen log (seq 0 … H, H ≥ minHead).
+   * Hold the fence over session `id` while `fn({events, keep})` runs on its frozen log (seq 0 … H, H ≥ minHead).
+   * `keep()` hands the write lease to the caller (`{release()}`, idempotent); hold then drops the process lock only.
    * @throws {HistoryError} logCode.deferred (reason lock, the blocker codes, lease or head) before fn runs;
    *   otherwise fn's own outcome
    */
@@ -44,12 +45,15 @@ export function createFence({ lockFile, store, registry, lock = withFileLock }) 
         const blockers = await registry.blockers(id)
         if (blockers.length > 0) throw deferred(blockers.join(DEFER.blockersSeparator))
         const lease = await orDefer(DEFER.lease, () => store.lease(id))
+        // §2.8 layer 1: fn may keep the lease past the fence (the published source until cleanup).
+        let kept = false
+        const keep = () => { kept = true; return lease }
         try {
           const events = await store.readCold(id)
           if (!(events.at(-1)?.seq >= minHead)) throw deferred(DEFER.head)
-          return await fn({ events })
+          return await fn({ events, keep })
         } finally {
-          await lease.release()
+          if (!kept) await lease.release()
         }
       })
     } catch (error) {

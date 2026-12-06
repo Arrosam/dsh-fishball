@@ -136,17 +136,22 @@ export class SessionStore {
     if (cwd !== undefined) await (await this.#workspaces.create(cwd)).attachSession(id)
   }
 
-  /** Delete one stored session's folder under its write lease; nothing to do when it is already gone. */
-  async remove(id) {
+  /**
+   * Delete one stored session's folder under its write lease; nothing to do when it is already gone.
+   * `guard()` (T9 §2.8 layer 3) runs under that lease before anything is detached or deleted, so no write
+   * can land between its check and the delete; a rejection leaves the session untouched.
+   */
+  async remove(id, guard) {
     const snapshot = await this.stat(id)
     if (snapshot === undefined) return
     const { location } = snapshot
     const folder = location === undefined ? undefined : path.dirname(location.path)
     // A destructive delete: only the jsonl backend's per-session folder, which is named by the id.
     if (location?.kind !== HISTORY.removableLocation || path.basename(folder) !== id) throw storeError(logCode.removeRefused)
-    await this.#detach(snapshot)
     const held = await this.lease(id)
     try {
+      await guard?.()
+      await this.#detach(snapshot)
       await fs.rm(folder, { recursive: true, force: true })
     } finally {
       await held.release()

@@ -110,6 +110,16 @@ const LOG_CODE = Object.freeze({
   deferred: 'history-deferred',
   /** A step failed with an error that carries no history code (a host error, a participant's RebindError). */
   stepFailed: 'history-step-failed',
+  /**
+   * T9 §2.8 layer 3: the old log accepted a write after the frozen head (a stale tab, a delivery by the old
+   * id), so cleanup deletes nothing and the generation pauses with both logs kept.
+   */
+  lateWrite: 'history-late-write',
+  /**
+   * T9 §2.8: a roll back after publication was interrupted after it published the previous pointer (the
+   * journal is past published while the pointer names the source). Fail closed; reconciled by hand.
+   */
+  rollbackInterrupted: 'history-rollback-interrupted',
 })
 
 /** Background log lines (printf format); codes and ids only, never a message. */
@@ -119,6 +129,7 @@ const LOG = Object.freeze({
   failed: 'history trim generation %d failed at %s (%s)',
   paused: 'history trim paused at generation %d; both logs are kept (%s)',
   pointerUnknown: 'the manager pointer names neither generation %d session (%s); the manager is not activated',
+  rollbackInterrupted: 'history trim generation %d was rolling back after its switch when the process stopped (journal state %s): the pointer names the previous session %s again, the successor %s is kept. The manager is not started so that neither log is lost. To resume on the previous session, move the generation folder holding %s out of the history folder (keep it for diagnostics); see ARCHITECTURE.md §2.8',
   rowAbsent: 'history trim starts nothing: the manager\'s preset has no %s row (an owner patch replaced its plugins)',
   recovered: 'history trim generation %d recovered from %s (%s)',
   jobFailed: 'history trim job failed (%s)',

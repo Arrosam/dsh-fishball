@@ -38,6 +38,12 @@ const inverted = ({ seqs, turns }, successor) => ({
   turns: turns.map(({ sourceTurn, successorTurn }) => ({ sourceTurn: successorTurn, successorTurn: sourceTurn })),
 })
 
+/**
+ * Whether a log accepted a write after `head` (§2.6, §2.8): any event but the session/end-seed a resume of
+ * a staged log appends. Events are contiguous from seq 0, so seq is the index.
+ */
+const acceptedWrite = (events, head) => events.slice(head + 1).some(({ type }) => type !== EVENT.endSeed)
+
 /** The marker a fence callback returns when the plan no longer matches the frozen log. */
 const STALE = Symbol('stale-plan')
 
@@ -159,11 +165,15 @@ export function createSteps(deps) {
       await manager.live()?.whenIdle()
       const blockers = await registry.blockers(journal.sourceSessionId)
       if (blockers.length > 0) throw deferred(blockers.join(ROTATION.defer.blockersSeparator))
-      const outcome = await manager.quiesce(() => fence.hold(journal.sourceSessionId, journal.frozenHead, async ({ events }) => {
+      const outcome = await manager.quiesce(() => fence.hold(journal.sourceSessionId, journal.frozenHead, async ({ events, keep }) => {
         const fresh = coverage(events, plan.lineage.previous, plan.lineage.origin)
         if (fresh?.boundary.compactionId !== plan.boundary.compactionId) return STALE
         memoOf(journal.generation).frozen = events
-        return inside(await write(journal, STATE.fenced))
+        const ended = await inside(await write(journal, STATE.fenced))
+        // §2.8 layer 1: the published source stays leased until cleanup, so no stale tab or delivery by
+        // the old id can resume it and store a message that cleanup would delete.
+        if (ended.state === STATE.published) memoOf(journal.generation).lease = keep()
+        return ended
       }))
       return outcome === STALE ? replan(journal) : outcome
     },
@@ -226,16 +236,38 @@ export function createSteps(deps) {
 
     markComplete: (journal) => write(journal, STATE.complete),
 
-    /** The old log goes only after a verified cold read of the successor (§2.6). */
+    /**
+     * The old log goes only after a verified cold read of the successor (§2.6), and only while it holds no
+     * write after the frozen head, checked under remove's own lease (§2.8 layer 3).
+     */
     async cleanUp(journal) {
       const { sessionId, stagedHead, digest } = journal.successor
       const stored = await store.readCold(sessionId)
       if (eventsDigest(stored.slice(0, stagedHead + 1)) !== digest) throw new HistoryError(CODE.corrupt)
-      await durably(FAULT.remove + journal.sourceSessionId, () => store.remove(journal.sourceSessionId))
+      const { frozenHead } = await files.readManifest(journal.generation)
+      const unwritten = async () => {
+        if (acceptedWrite(await store.readCold(journal.sourceSessionId), frozenHead)) throw new HistoryError(CODE.lateWrite)
+      }
+      await release(journal.generation)
+      await durably(FAULT.remove + journal.sourceSessionId, () => store.remove(journal.sourceSessionId, unwritten))
       await durably(FAULT.backupRemoved, () => files.removeBackup(journal.generation))
       memo.delete(journal.generation)
       return write(journal, STATE.cleaned)
     },
+  }
+
+  /** Release the source lease a generation kept past its fence (§2.8 layer 1); idempotent. */
+  async function release(generation) {
+    const held = memo.get(generation)
+    if (held?.lease === undefined) return
+    const { lease } = held
+    held.lease = undefined
+    await lease.release()
+  }
+
+  /** Every kept lease (a job that ends without cleanup: a halt, a pause, a crash, close). */
+  async function releaseAll() {
+    for (const generation of memo.keys()) await release(generation)
   }
 
   /** §2.6 before publication: the owned objects go. */
@@ -251,13 +283,15 @@ export function createSteps(deps) {
    */
   async function undoPublished(journal, failure) {
     const { sourceSessionId: source, successor: { sessionId: successor, stagedHead } } = journal
+    // The source resumes below as the manager again: its kept lease goes first.
+    await release(journal.generation)
     const [previous, seqMap, { origin }, { header }] = await Promise.all([
       previousPointer(source), files.readSeqMap(journal.generation), lineageOf(source), store.stat(source),
     ])
     let written = true
     try {
       written = await manager.quiesce(() => fence.hold(successor, stagedHead, async ({ events }) => {
-        if (events.slice(stagedHead + 1).some(({ type }) => type !== EVENT.endSeed)) return true
+        if (acceptedWrite(events, stagedHead)) return true
         if (journal.state !== STATE.published) {
           const back = inverted(physicalSeqMap(seqMap, origin), successor)
           await durably(FAULT.rebind, () => registry.rebind({ from: successor, to: source, createdAt: header.createdAt, seqMap: back }))
@@ -276,5 +310,5 @@ export function createSteps(deps) {
     return write(journal, STATE.rolledBack, { failure })
   }
 
-  return Object.freeze({ actions, undo, undoPublished, nextCoverage })
+  return Object.freeze({ actions, undo, undoPublished, nextCoverage, releaseAll })
 }

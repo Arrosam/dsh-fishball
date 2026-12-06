@@ -26,12 +26,14 @@ const JOURNAL = Object.freeze({
   // chat.json holds a session id and two short fields; anything larger is not ours (session.js's
   // established limit, which older cores still apply when they read the extended pointer).
   pointerChars: 4096,
-  /** The failure edges each HISTORY.onFailure policy allows (§2.3, §2.6); defer and forward stay put. */
+  /** The failure edges each HISTORY.onFailure policy allows (§2.3, §2.6, §2.8); defer stays put. */
   failureEdges: Object.freeze({
     [ON_FAILURE.rollBack]: Object.freeze([STATE.rolledBack]),
     [ON_FAILURE.rollBackUnlessWritten]: Object.freeze([STATE.rolledBack, STATE.paused]),
     [ON_FAILURE.defer]: Object.freeze([]),
-    [ON_FAILURE.forward]: Object.freeze([]),
+    // T9 §2.8 layer 3: a late write to the old log pauses a complete generation (the coordinator takes
+    // this edge for history-late-write only; other cleanup failures stay complete and retry).
+    [ON_FAILURE.forward]: Object.freeze([STATE.paused]),
   }),
   /** Journal fields fixed for a generation's whole life. */
   identity: Object.freeze(['version', 'generation', 'sourceSessionId', 'trigger']),

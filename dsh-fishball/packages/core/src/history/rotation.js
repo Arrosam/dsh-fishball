@@ -52,6 +52,8 @@ export function createRotation(deps) {
       return { journal, halt: true }
     }
     logger?.warn(LOG.failed, journal.generation, journal.state, failure.code)
+    // §2.8 layer 3: a late write to the old log never goes away by retrying; both logs are kept.
+    if (policy === ON_FAILURE.forward && failure.code === CODE.lateWrite) return { journal: await paused(journal, failure) }
     if (policy === ON_FAILURE.forward) return { journal, halt: true }
     if (failure.code === CODE.searchDisabled && !searchOff) {
       searchOff = true
@@ -61,6 +63,12 @@ export function createRotation(deps) {
     const next = await steps.undoPublished(journal, failure)
     if (next.state === STATE.paused) logger?.warn(LOG.paused, journal.generation, failure.code)
     return { journal: next }
+  }
+
+  async function paused(journal, failure) {
+    const next = await writer.journal(journal, STATE.paused, { failure })
+    logger?.warn(LOG.paused, journal.generation, failure.code)
+    return next
   }
 
   /** Run the table from `journal` while `more(state)` holds; stops at a terminal state or a halt. */
@@ -129,7 +137,9 @@ export function createRotation(deps) {
       try {
         while (again && !closed) {
           again = false
-          await job()
+          // A lease kept past the fence lives only within its job (§2.8 layer 1): a job that stops
+          // before cleanup (a halt, a pause, a crash) gives it back.
+          try { await job() } finally { await steps.releaseAll() }
         }
       } catch (error) {
         if (error instanceof Crash) {

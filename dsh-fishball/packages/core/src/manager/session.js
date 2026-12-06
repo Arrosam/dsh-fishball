@@ -80,6 +80,8 @@ const MANAGER_SESSION = Object.freeze({
     recordNotJson: 'the manager session record is not JSON; it is ignored',
     recordNoSession: 'the manager session record names no session; it is ignored',
     recordRefused: 'the manager session record is damaged (%s); the manager is not activated',
+    /** A refusal of history trim's start-up recovery: its own line (history logs the details), never "damaged". */
+    recoveryRefused: 'history trim recovery keeps the manager unactivated (%s)',
     resumeFailed: 'Fishball session %s could not be resumed (%s)',
     recreated: 'Fishball session %s has no log; it is created again under the same id',
     storedElsewhere: 'Fishball session %s is stored under another folder (moved home); it stays outside the current folder\'s workspace',
@@ -240,6 +242,9 @@ export function createManagerSession(ctx, options) {
   let sessionId
   // The pointer as last read or written (history trim's port reads it; sessionId is its sessionId).
   let pointer
+  // The session id the current pointer replaced (history trim §2.8 layer 2): deliveries still keyed by
+  // it, such as a reminder before its rebind, resolve to the manager instead of resuming the old log.
+  let replacedId
   // The AgentHandle of each agent this module created or resumed: only its holder may dispose it,
   // which history trim's quiesce does (dsh-agent AgentHandle).
   const handles = new WeakMap()
@@ -739,7 +744,7 @@ export function createManagerSession(ctx, options) {
    */
   function resolveAgent(id, next) {
     if (typeof next !== 'function') throw usage(MANAGER_SESSION.message.next)
-    if (sessionId === undefined || id !== sessionId) return next()
+    if (sessionId === undefined || (id !== sessionId && id !== replacedId)) return next()
     return activate()
   }
 
@@ -781,7 +786,20 @@ export function createManagerSession(ctx, options) {
     const written = await historyFiles.writePointer(next)
     const read = await historyFiles.readPointer()
     if (!isDeepStrictEqual(read, written)) throw new HistoryError(HISTORY.logCode.publishFailed)
+    const before = sessionId
     adopt(read)
+    if (before !== read.sessionId) replacedId = before
+  }
+
+  /** At start: the session the current pointer's generation replaced (its manifest's `previous`), if readable. */
+  async function readReplaced() {
+    if (pointer?.generation === undefined) return
+    try {
+      const manifest = await historyFiles.readManifest(pointer.generation)
+      if (manifest?.current === pointer.sessionId) replacedId = manifest.previous
+    } catch {
+      // An unreadable manifest only loses this routing; recovery reports a damaged generation itself.
+    }
   }
 
   /**
@@ -793,9 +811,10 @@ export function createManagerSession(ctx, options) {
     try {
       await recover?.()
       await readRecord()
+      await readReplaced()
     } catch (error) {
       recordRefusal = error
-      logger?.warn(MANAGER_SESSION.log.recordRefused, String(error?.code ?? error?.name ?? error))
+      logger?.warn(MANAGER_SESSION.log.recoveryRefused, String(error?.code ?? error?.name ?? error))
     }
     if (closed || started) return
     // DSH releases queued work after this hook, so mount every Fishball contribution here, not
