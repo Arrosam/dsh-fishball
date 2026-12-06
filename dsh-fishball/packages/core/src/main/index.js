@@ -206,6 +206,9 @@ export async function apply(ctx, config) {
   ctx.effect(() => service.manager.registerSetup(MAIN.setupId.history, (agentCtx, live) => {
     agentCtx.on(HISTORY.event.sessionEvent, (subject, event) => { if (subject === live.session) history.observe(live, event) })
   }))
+  // §2.3: at safe activation the durable log is scanned for a boundary a crash or restart missed (app
+  // ready alone finds no live manager when the page or a notice activates it later).
+  ctx.effect(() => session.onChange((id) => { if (id !== undefined) history.notice() }))
 
   // Install the native resume hook as soon as its contributions are registered. Waiting for
   // target convergence first could allow a native resume to run without the mail guard.
