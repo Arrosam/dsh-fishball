@@ -92,7 +92,14 @@ table(CASE.coldReads, 'every cold open after trim reads its own log and no archi
   // Harness check: the recorder saw each cold open read the manager's own log.
   ['own log read', (f) => { const own = openBytes(f, (_, r) => [r.managerId]); assert.ok(own.every((b) => b > 0), show(own)) }],
   ['no archive bytes', (f) => assert.deepEqual(openBytes(f, archiveIds), f.after.map(() => 0))],
-  ['no replaced-log bytes', (f) => assert.deepEqual(openBytes(f, (x) => [x.fixture.id]), f.after.map(() => 0))],
+  // §2.10 I6: every job (the activation scan's included) sizes the kept source log, and DSH's persistence.stat reads its
+  // generation header to locate it. So a cold open may read what one stat reads, never the log's content.
+  ['replaced log: no content read (at most one DSH stat of it, far below its size)', (f) => {
+    const bound = f.facts.old.statReadBytes
+    assert.ok(bound < f.facts.backup.journal?.bytes, show({ bound, log: f.facts.backup.journal?.bytes }))
+    const read = openBytes(f, (x) => [x.fixture.id])
+    assert.ok(read.every((b) => b <= bound), show({ read, bound }))
+  }],
 ])
 
 // ---- DT: caller cwd × tool × mail notice in the manager's log (§8.1 step 5, §8.2: the tools are scoped by the

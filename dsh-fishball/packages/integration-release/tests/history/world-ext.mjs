@@ -81,6 +81,12 @@ export function ops({ ctx, model, world }) {
   const instance = () => ctx.get(D.instance)
   const managerId = () => instance()?.manager?.sessionId() ?? null
   const ensure = async () => { await instance().manager.ensureSession(); return managerId() }
+  /** Bytes one DSH persistence.stat of a session reads from its files (DSH reads the log's generation header). */
+  async function statReadBytes(id) {
+    const from = Date.now()
+    await ctx.sessionPersistence.stat(id)
+    return readsBetween(from, Date.now()).filter((r) => r.file.includes(id)).reduce((n, r) => n + r.bytes, 0)
+  }
   const listedIds = async () => (await ctx.sessionPersistence.list()).map((s) => s.header.id)
   const notes = () => readJson(at.notes)
   const writeNotes = (value) => { fs.mkdirSync(path.dirname(at.notes), { recursive: true }); fs.writeFileSync(at.notes, JSON.stringify(value)) }
@@ -253,6 +259,7 @@ export function ops({ ctx, model, world }) {
           queried: (await ctx.sessionQuery.filterSessions([{ kind: D.idFilter, values: [oldId] }])).length,
           folder: fs.existsSync(path.dirname(oldFile)),
           archived: ctx.workspaceRegistry.archivedSessionIds.includes(oldId),
+          statReadBytes: await statReadBytes(oldId),
           log: fileFacts(oldFile),
         },
         backup: { journal: backup, file: fileFacts(backupFile), named: backup !== null && path.resolve(dir, backup.path) === backupFile },
