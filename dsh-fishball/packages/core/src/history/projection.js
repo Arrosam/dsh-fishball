@@ -7,6 +7,7 @@
  */
 import { isReplacementSurfaceEvent, pluginRecordOf } from '@deepseek-ai/dsh-session'
 import { DIRECT, deliveredMessage, ownerMessage } from '../manager/direct-reply.js'
+import { QUESTION_CARD } from '../asks/constants.js'
 import { MESSAGE_TOOL } from '../manager/message-tools.js'
 import { HISTORY } from './constants.js'
 import { sourceRefs } from './coverage.js'
@@ -25,6 +26,31 @@ const textBlock = (text) => ({ type: DIRECT.text, text })
 /** Text blocks verbatim and in order; images, reasoning and tool-call blocks carry no archive text. */
 const textBlocks = (content) => (Array.isArray(content) ? content : [])
   .filter((block) => block?.type === DIRECT.text && typeof block.text === 'string').map(({ text }) => textBlock(text))
+
+const ENVELOPE = QUESTION_CARD.answerSummary.envelopeSeparator + QUESTION_CARD.answerPrefix
+const isCardAnswers = (value) => typeof value?.cardId === 'string' && Array.isArray(value.answers)
+const isEnvelope = (value) => isCardAnswers(value) || (Array.isArray(value?.cards) && value.cards.length > 0 && value.cards.every(isCardAnswers))
+
+/**
+ * A card answer's readable lines ("Answered: question → answer", asks/questions.js replyText) without
+ * its trailing machine envelope: the owner (2026-12-06) wants plain conversation text in archives.
+ * The page hides the same suffix (client.js answerEnvelopeRule), older builds' one-card body included;
+ * anything that does not parse as an envelope stays verbatim. Undefined when nothing readable is left.
+ */
+function withoutEnvelope(text) {
+  const start = text.lastIndexOf(ENVELOPE)
+  if (start < 0) return text
+  try {
+    if (!isEnvelope(JSON.parse(text.slice(start + ENVELOPE.length)))) return text
+  } catch { return text }
+  return start === 0 ? undefined : text.slice(0, start)
+}
+
+/** The owner's text blocks, each card answer reduced to its readable lines. */
+const ownerBlocks = (content) => textBlocks(content).flatMap(({ text }) => {
+  const readable = withoutEnvelope(text)
+  return readable === undefined ? [] : [textBlock(readable)]
+})
 
 /** A native call records JSON text; a nested dispatch records the already normalized object. */
 function legacyText(args) {
@@ -68,7 +94,7 @@ function replyRules(covered, sessionId) {
 function contentOf(event, rules) {
   const { type, data } = event
   if (isReplacementSurfaceEvent(event)) return undefined
-  if (type === EVENT.userMessage) return ownerMessage(data) ? { user: textBlocks(data.content) } : undefined
+  if (type === EVENT.userMessage) return ownerMessage(data) ? { user: ownerBlocks(data.content) } : undefined
   if (type === DIRECT.assistant) return { kind: rules.direct(event) ? KIND.directReply : KIND.prose, blocks: textBlocks(data.message?.content) }
   if (deliveredMessage(event, data?.turn)) return { kind: KIND.sent, blocks: [textBlock(data.meta[MESSAGE_TOOL.meta])] }
   const legacy = LEGACY.starts.includes(type) && rules.legacy(event) ? legacyText(data.arguments) : undefined
