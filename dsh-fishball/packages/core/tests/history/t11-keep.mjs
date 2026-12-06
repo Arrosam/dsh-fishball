@@ -1,0 +1,325 @@
+/**
+ * HT-V3: failing-first regressions for the review-3 blockers, black box from ARCHITECTURE.md §2.10 "Nothing is ever
+ * deleted (v3)" (invariants I1–I8, the state table, the settle table, the flip). One case group per item:
+ * PUB (I2 compare-and-swap publication), MOVED (I5 the disk pointer is the authority), OWN (I3 owner-message
+ * conservation), AGREE (I4 ownership before any reference moves), DUR (I7 durability is fsync), OCC (I8 occurrence
+ * identity), PAGE (I5: X1 after an ordinary roll back), LATE (I6 late writes to the old session).
+ *
+ * Every case states its exact end state: the journal's state and failure code, the durable chat.json, which sessions are
+ * stored (nothing is ever deleted) and what they hold, the participants' references and the owner messages stored.
+ *
+ * Rigs: t9-fixtures.mjs (a real in-process DSH: JSONL persistence, workspace, sqlite search, core's session.js and its
+ * historyPort(), history's SessionStore, journal, durable files, fence and createRotation) for every scenario with
+ * sessions; b4-durable.mjs's spy fs port for the pure file protocol (durable.swap, makeDirectory, journal.writePointer).
+ * Faults: the coordinator's test-only faults port ({point, phase}), spy fs ports injected into createDurableFiles, and
+ * decorators of the session port / journal store the coordinator gets (route-agnostic: a pointer write is observed on
+ * whichever of the two it takes).
+ *
+ * v3 public API assumed (the lead's contract): durable.js createDurableFiles(fs?, { root }?) with swap(file, value,
+ * expected, check?) and no remove; journal.js writePointer(pointer, expected, check?) and repairPointer(); session.js
+ * historyPort().publish(next, expected, check); verify.js verifyOwners; HISTORY states … → published → done.
+ */
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import fs from 'node:fs'
+import fsp from 'node:fs/promises'
+import path from 'node:path'
+import { caseTest } from 'fishball-test-helpers/cases'
+import { moduleOf } from './b2-fixtures.mjs'
+import { SPY, contentOf, rejectsHistory, spyFs, tempCase } from './b4-durable.mjs'
+import { hostError, plain } from './b6-fixtures.mjs'
+import { REQ, T9, idOf, t9Scope } from './t9-fixtures.mjs'
+
+const CASE = Object.freeze({ timeout: 240000 })
+
+/** §2.10 restated (never read from the implementation). */
+const V3 = Object.freeze({
+  state: Object.freeze({
+    archiveVerified: 'archive-verified', backedUp: 'backed-up', staged: 'successor-staged', published: 'published',
+    done: 'done', rolledBack: 'rolled-back', paused: 'paused',
+  }),
+  code: Object.freeze({
+    ...REQ.code, pointerMoved: 'history-pointer-moved', ownerGap: 'history-owner-gap', reopenFailed: 'history-reopen-failed',
+  }),
+  reason: Object.freeze({ pointerMoved: 'pointer-moved', owners: 'owners' }),
+  point: Object.freeze({ journal: 'journal:', pointer: 'pointer', rebind: 'rebind', backup: 'backup', before: 'before', after: 'after' }),
+  /** I2: history's temp and the aside copy of chat.json during a swap. */
+  tempSuffix: '.tmp',
+  prevSuffix: '.prev',
+  /** A test-side writer's own temp name beside chat.json (never history's). */
+  foreignSuffix: '.fbtest-foreign',
+  link: 'link',
+  competitor: REQ.successorPrefix + 'ht-v3-competitor',
+  unrelated: REQ.successorPrefix + 'ht-v3-unrelated',
+  /** The coordinator's newId in these cases tags the successor. */
+  successorTag: 'v3succ-',
+  services: Object.freeze({ workspaces: 'workspaceRegistry' }),
+  /** Harness: resume() rounds until the latest journal stops changing. */
+  idleRounds: 5,
+  /** Harness: a job, resume() or close() that has not settled after this long is hung (a failure, never a wait). */
+  hungMs: 30000,
+})
+const S = V3.state
+
+// ---------------------------------------------------------------- harness: bounded waits
+const HUNG = Symbol('hung')
+/** promise's outcome ({value} or {error}), or HUNG when it has not settled within V3.hungMs. */
+async function bounded(promise) {
+  let timer
+  const hung = new Promise((resolve) => { timer = setTimeout(() => resolve(HUNG), V3.hungMs) })
+  try { return await Promise.race([promise.then((value) => ({ value }), (error) => ({ error })), hung]) } finally { clearTimeout(timer) }
+}
+/** A process whose job hung: its close() (which waits for the job) is bounded too, so the teardown finishes. */
+function boundClose(p) {
+  const close = p.close.bind(p)
+  p.close = () => bounded(close())
+}
+/** resume() once, bounded, then quiet. */
+async function resumeOnce(p) {
+  const settled = await bounded(p.coordinator.resume())
+  if (settled === HUNG) boundClose(p)
+  await p.quiet()
+  return settled
+}
+
+// ---------------------------------------------------------------- harness: the T9 rig
+const show = (value) => JSON.stringify(value)
+const sourceOf = (s) => s.home.seeded.header.id
+const taggedId = (prefix) => (typeof prefix === 'string' ? prefix : REQ.successorPrefix + V3.successorTag) + randomUUID()
+/** The session ids a journal names (archives and successor). */
+const idsOf = (j) => [...(j?.archives ?? []).map((a) => a.sessionId), ...(j?.successor ? [j.successor.sessionId] : [])]
+const reopenHome = (s, options = {}) => s.open({ coordinator: 'rotation', newId: taggedId, ...options })
+
+/**
+ * A seeded rotation process (newId tags the successor). hook(arg, p) is awaited at every faults-port call; setup(p)
+ * runs before ready() (activation, then resume(): the job runs to its end). Answers {p, outcome, frozen}: frozen is the
+ * source's events under the fence (at backup/before).
+ */
+async function seededRun(s, { hook, setup, options = {} } = {}) {
+  const at = { frozen: undefined }
+  let p
+  const faults = async (arg) => {
+    if (arg.point === V3.point.backup && arg.phase === V3.point.before && !at.frozen) at.frozen = await p.events(sourceOf(s))
+    await hook?.(arg, p)
+  }
+  p = await s.open({ coordinator: 'rotation', seed: true, newId: taggedId, faults, ...options })
+  await setup?.(p)
+  const settled = await bounded(p.ready())
+  if (settled === HUNG) boundClose(p)
+  await p.quiet()
+  return { p, outcome: settled === HUNG ? HUNG : settled.error, frozen: at.frozen }
+}
+
+/** resume() until the latest journal stops changing (no activation: a fail-closed start must stay unactivated). */
+async function runIdle(s, p) {
+  let last
+  for (let i = 0; i < V3.idleRounds; i++) {
+    if (await resumeOnce(p) === HUNG) return
+    const j = await s.home.latest()
+    const key = show([j?.generation, j?.state])
+    if (key === last) return
+    last = key
+  }
+}
+
+/** Something other than Fishball replaces chat.json (atomically, under its own temp name); answers the bytes written. */
+function foreignPointer(home, pointer) {
+  const temp = home.pointerFile + V3.foreignSuffix
+  fs.writeFileSync(temp, JSON.stringify(pointer) + '\n')
+  fs.renameSync(temp, home.pointerFile)
+  return fs.readFileSync(home.pointerFile, 'utf8')
+}
+
+async function assertStored(p, ids, what = 'session') {
+  for (const id of ids) assert.ok(await p.exists(id), what + ' ' + id + ' was deleted (I1)')
+}
+/** The stored log file's bytes of a session. */
+const bytesOf = async (p, id) => fsp.readFile((await p.ctx.sessionPersistence.stat(id)).location.path)
+
+/** Every participant's accepted rebinds (a change whose rebind threw is not accepted), across processes. */
+const acceptedOf = (procs, i) => procs.flatMap((p) => p.participants[i].changes).filter((c) => !c.failed)
+function assertUntouched(procs) {
+  for (let i = 0; i < T9.participants.length; i++) assert.deepEqual(acceptedOf(procs, i), [], T9.participants[i] + ' was rebound')
+}
+/** The second participant's forward rebind fails once (a non-crash failure after publication). */
+function failForward(p) {
+  const participant = p.participants[1]
+  participant.fail = (change) => {
+    if (change.from !== p.home.seeded.header.id || p.failedOnce) return undefined
+    p.failedOnce = true
+    participant.changes.at(-1).failed = true
+    return hostError()
+  }
+}
+
+/**
+ * Wraps the pointer writers the coordinator may use (the session port's publish, the journal store's writePointer) so
+ * that, on the first write whose next pointer satisfies isTarget, inject() runs at the latest moment a caller lets a
+ * test reach: inside the caller's compare-and-swap check (after the temp is synced, right before the aside rename,
+ * §2.10 I2), or just before the write when no check is passed. Answers T9Process's portWrap and filesWrap.
+ */
+function atSwitch(isTarget, inject) {
+  const once = { done: false }
+  const fire = () => { if (!once.done) { once.done = true; inject() } }
+  const lateCheck = (arg) => (typeof arg === 'function' ? async (...x) => { const out = await arg(...x); fire(); return out } : arg)
+  const wrap = (write) => async (next, ...rest) => {
+    if (once.done || !isTarget(next)) return write(next, ...rest)
+    if (!rest.some((arg) => typeof arg === 'function')) fire()
+    return write(next, ...rest.map(lateCheck))
+  }
+  return {
+    fired: () => once.done,
+    portWrap: (port) => Object.freeze({ ...port, publish: wrap(port.publish) }),
+    filesWrap: (files) => Object.freeze({ ...files, writePointer: wrap(files.writePointer) }),
+  }
+}
+
+// ---------------------------------------------------------------- harness: the pure file protocol
+const POINTERS = Object.freeze({
+  old: Object.freeze({ sessionId: 'session-fishball-ht-v3-old' }),
+  next: Object.freeze({ sessionId: 'session-fishball-ht-v3-next', generation: 1, manifest: 'history/1/manifest.json' }),
+  theirs: Object.freeze({ sessionId: 'session-fishball-ht-v3-theirs' }),
+})
+const line = (value) => JSON.stringify(value) + '\n'
+const parsed = async (file) => { const text = await contentOf(file); return text === undefined ? undefined : JSON.parse(text) }
+/** durable files (root = the temp folder) over a spy port, for <root>/chat.json; fail(op, target, args, world) may act and inject. */
+async function swapWorld(root, fail) {
+  const file = path.join(root, T9.dirs.pointer)
+  const world = { file, prev: file + V3.prevSuffix, temp: file + V3.tempSuffix, root }
+  const spy = spyFs({ fail: (op, target, args) => fail?.(op, target, args, world) })
+  world.durable = (await moduleOf('durable')).createDurableFiles(spy.port, { root })
+  world.log = spy.log
+  world.journal = async () => (await moduleOf('journal')).createJournalStore({ directory: root, pointerFile: file, files: world.durable })
+  return world
+}
+/** chat.json renamed aside to chat.json.prev (I2). */
+const isAside = (op, args, file) => op === SPY.rename && String(args[0]) === file && String(args[1]) === file + V3.prevSuffix
+/** A rename or link whose target is file. */
+const isOnto = (op, args, file) => [SPY.rename, V3.link].includes(op) && String(args[1]) === file
+
+export function registerKeepCases() {
+  const t = (id, row, title, fn, options = CASE) => caseTest(id, row, title, options, fn)
+  registerPub(t)
+}
+
+// ============================================================== HT-V3-PUB: I2 publication is a compare-and-swap
+function registerPub(t) {
+  /** [row, flip (the post-publication flip back) or the forward switch]. */
+  const SWITCHES = [['forward switch', false], ['flip back to the source', true]]
+  for (const [row, flip] of SWITCHES) {
+    t('HT-V3-PUB-DT-01', row, 'a competing chat.json written at the moment of the ' + row + ' (after the CAS check, before the aside rename) is never overwritten: chat.json keeps its bytes, the generation is rolled-back (history-publish-failed) or stopped, never done; nothing deleted; a restart changes neither', async (tc) => {
+      const s = t9Scope(tc)
+      const box = {}
+      const isTarget = (next) => (flip ? next?.sessionId === sourceOf(s) : next?.sessionId !== undefined && next.sessionId !== sourceOf(s))
+      const sw = atSwitch(isTarget, () => { box.bytes = foreignPointer(s.home, { sessionId: V3.competitor }) })
+      const { p, frozen } = await seededRun(s, {
+        setup: async (proc) => {
+          await proc.createSession(V3.competitor)
+          box.competitor = await bytesOf(proc, V3.competitor)
+          if (flip) failForward(proc)
+        },
+        options: { portWrap: sw.portWrap, filesWrap: sw.filesWrap },
+      })
+      assert.ok(sw.fired(), 'harness: the ' + row + ' was not reached')
+      const j = await s.home.latest()
+      assert.equal(await s.home.pointerBytes(), box.bytes, 'the competing chat.json was overwritten')
+      const stopped = flip ? S.published : S.staged
+      assert.ok((j.state === S.rolledBack && j.failure?.code === V3.code.publishFailed) || j.state === stopped,
+        'the generation is ' + show({ state: j.state, failure: j.failure }) + ', expected rolled-back (history-publish-failed) or stopped at ' + stopped)
+      await assertStored(p, [sourceOf(s), V3.competitor, ...idsOf(j)])
+      assert.ok((await bytesOf(p, V3.competitor)).equals(box.competitor), 'the competitor session changed')
+      assert.ok(frozen?.length > 0, 'harness: no frozen source snapshot')
+      assert.deepEqual((await p.events(sourceOf(s))).slice(0, frozen.length), frozen, 'the source lost its frozen prefix')
+      assert.ok(await s.home.backupExists(j.generation), 'the backup was deleted')
+      if (!flip) assertUntouched([p])
+      const journalBytes = await fsp.readFile(await s.home.journalPath(j.generation), 'utf8')
+      await p.close()
+      const next = await reopenHome(s)
+      await runIdle(s, next)
+      assert.equal(await s.home.pointerBytes(), box.bytes, 'the restart moved the competing pointer')
+      if (j.state !== S.rolledBack) assert.equal(await fsp.readFile(await s.home.journalPath(j.generation), 'utf8'), journalBytes, 'the restart advanced the stopped generation')
+      await assertStored(next, [sourceOf(s), V3.competitor, ...idsOf(j)], 'after the restart')
+      assert.ok(await s.home.backupExists(j.generation), 'the restart deleted the backup')
+    })
+  }
+
+  t('HT-V3-PUB-ST-02', 'first record vs another writer', "the first manager's record expects no pointer (I2): a chat.json another writer wrote after start() read none is never overwritten; the activation opens the session the disk names (I5)", async (tc) => {
+    const s = t9Scope(tc)
+    const p = await s.open({ coordinator: 'rotation', newId: taggedId })
+    assert.equal(await s.home.pointerBytes(), undefined, 'harness: the home has a pointer')
+    await p.createSession(V3.competitor)
+    const before = await bytesOf(p, V3.competitor)
+    const bytes = foreignPointer(s.home, { sessionId: V3.competitor })
+    const activated = await bounded(p.manager.activate())
+    assert.equal(await s.home.pointerBytes(), bytes, "the first record overwrote another writer's chat.json")
+    assert.notEqual(activated, HUNG, 'the activation hung')
+    assert.equal(activated.error, undefined, 'the activation failed: ' + activated.error?.message)
+    assert.equal(idOf(activated.value), V3.competitor, 'the activation did not open the session the disk names')
+    await assertStored(p, [V3.competitor])
+    assert.ok((await bytesOf(p, V3.competitor)).subarray(0, before.length).equals(before), 'the session the disk names lost its log')
+  })
+
+  // ---------------------------------------------------------------- durable.swap over a spy fs port
+  const { old: OLD, next: NEXT, theirs: THEIRS } = POINTERS
+  /** [row, prior chat.json, expected, inject(op, args, world) → true once it acted]. */
+  const COMPETING = [
+    ['a competitor replaces chat.json right before the aside rename', OLD, OLD, (op, args, w) => isAside(op, args, w.file) && (fs.writeFileSync(w.file, line(THEIRS)), true)],
+    ['a competitor creates chat.json between the aside rename and the link (EEXIST)', OLD, OLD, (op, args, w) => op === V3.link && String(args[1]) === w.file && (fs.writeFileSync(w.file, line(THEIRS)), true)],
+    ['chat.json already holds another pointer than expected', THEIRS, OLD, () => false],
+    ['expected none (a first record) but chat.json exists', THEIRS, undefined, () => false],
+  ]
+  for (const [row, prior, expected, inject] of COMPETING) {
+    tempCase('HT-V3-PUB-DT-03', row, 'durable.swap: ' + row + ' → HistoryError history-publish-failed (reason pointer-moved); chat.json holds the other pointer, never ours', async (root) => {
+      const acted = { done: false }
+      const w = await swapWorld(root, (op, file, args, world) => { if (!acted.done && inject(op, args, world)) acted.done = true })
+      await fsp.writeFile(w.file, line(prior))
+      await rejectsHistory(w.durable.swap(w.file, NEXT, expected), V3.code.publishFailed, V3.reason.pointerMoved)
+      assert.deepEqual(await parsed(w.file), THEIRS, 'chat.json does not hold the competing pointer')
+      if (row.includes('EEXIST')) assert.deepEqual(await parsed(w.prev), OLD, 'the expected pointer is not kept aside (I1)')
+    })
+  }
+  tempCase('HT-V3-PUB-ST-04', 'swap order', 'durable.swap(chat.json, next, old): the temp fsynced, then check(), then chat.json renamed aside to chat.json.prev, then the temp hard-linked to chat.json, then the folder fsynced; chat.json holds next', async (root) => {
+    const w = await swapWorld(root)
+    await fsp.writeFile(w.file, line(OLD))
+    const checks = []
+    await w.durable.swap(w.file, NEXT, OLD, async () => { checks.push(w.log.length) })
+    assert.deepEqual(await parsed(w.file), NEXT, 'chat.json')
+    const synced = w.log.findIndex((e) => e.op === SPY.sync && e.file === w.temp)
+    const aside = w.log.findIndex((e) => isAside(e.op, e.args, w.file))
+    const linked = w.log.findIndex((e) => e.op === V3.link && String(e.args[0]) === w.temp && String(e.args[1]) === w.file)
+    const folder = w.log.findIndex((e, i) => i > linked && e.op === SPY.sync && e.file === root)
+    assert.equal(checks.length, 1, 'check() did not run once')
+    assert.ok(synced >= 0 && synced < checks[0], 'the temp is not fsynced before check()')
+    assert.ok(aside >= checks[0], 'chat.json is not renamed aside after check()')
+    assert.ok(linked > aside, 'the temp is not hard-linked to chat.json after the aside rename')
+    assert.equal(w.log.some((e) => e.op === SPY.rename && String(e.args[1]) === w.file), false, 'a rename (not a link) replaced chat.json')
+    assert.ok(folder > linked, 'the folder is not fsynced after the link')
+  })
+  tempCase('HT-V3-PUB-DT-05', 'check rejects', 'durable.swap: a rejecting check() → the same error, chat.json unchanged and never renamed aside', async (root) => {
+    const w = await swapWorld(root)
+    await fsp.writeFile(w.file, line(OLD))
+    const refusal = new Error('fbtest ht-v3 check refused')
+    await assert.rejects(w.durable.swap(w.file, NEXT, OLD, async () => { throw refusal }), (error) => error === refusal)
+    assert.deepEqual(await parsed(w.file), OLD)
+    assert.equal(w.log.some((e) => isAside(e.op, e.args, w.file)), false, 'chat.json was renamed aside')
+  })
+  tempCase('HT-V3-PUB-DT-05', 'first record, no file', 'durable.swap with expected none and no chat.json → linked into place; chat.json holds the value', async (root) => {
+    const w = await swapWorld(root)
+    await w.durable.swap(w.file, OLD, undefined)
+    assert.deepEqual(await parsed(w.file), OLD)
+  })
+  tempCase('HT-V3-PUB-DT-05', 'journal first record', 'journal.writePointer(pointer, undefined) over an existing chat.json → history-publish-failed (pointer-moved), chat.json unchanged', async (root) => {
+    const w = await swapWorld(root)
+    await fsp.writeFile(w.file, line(THEIRS))
+    await rejectsHistory((await w.journal()).writePointer(OLD, undefined), V3.code.publishFailed, V3.reason.pointerMoved)
+    assert.deepEqual(await parsed(w.file), THEIRS)
+  })
+  tempCase('HT-V3-PUB-DT-05', 'repair after a cut between aside and link', 'journal.repairPointer(): chat.json absent beside chat.json.prev → chat.json holds the .prev pointer again (linked back), readPointer answers it', async (root) => {
+    const w = await swapWorld(root)
+    await fsp.writeFile(w.prev, line(OLD))
+    const files = await w.journal()
+    await files.repairPointer()
+    assert.deepEqual(await parsed(w.file), OLD)
+    assert.deepEqual(plain(await files.readPointer()), OLD)
+  })
+}
