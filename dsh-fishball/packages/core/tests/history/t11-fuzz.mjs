@@ -223,6 +223,8 @@ const textsOf = (e) => (e.data?.content ?? []).filter((b) => b.type === REQ.text
 const ownerTexts = (events) => events.filter(isOwner).flatMap(textsOf)
 /** Authorship: text is a block of a genuine owner message (never an assistant message, a checkpoint, a notice or metadata). */
 const holds = (event, text) => isOwner(event) && textsOf(event).includes(text)
+/** How often each value occurs. */
+const countsOf = (values) => values.reduce((counts, value) => counts.set(value, (counts.get(value) ?? 0) + 1), new Map())
 /** The JSONL lines of a session file as events (the header and torn lines skipped). */
 const linesOf = (bytes) => String(bytes).split('\n').flatMap((line) => { try { return [JSON.parse(line)] } catch { return [] } })
 
@@ -636,7 +638,8 @@ class World {
   /**
    * Multiplicity and order: the main-line ledger (in acceptance order) is a subsequence of the owner messages of the
    * pointer's chain read in generation order: each lineage generation's archives, oldest first, then the pointed-to
-   * session (which carries the tail). Two equal owner messages must be two occurrences.
+   * session (which carries the tail). Two equal owner messages must be two occurrences, and a ledgered text occurs in the
+   * chain exactly as often as it was accepted on the main line (no extra copy).
    */
   async checkOrder(query, pointer, lineage) {
     const ids = [...lineage.toReversed().flatMap((m) => (m.archives ?? []).map((a) => a.sessionId)), pointer.sessionId]
@@ -648,6 +651,10 @@ class World {
       const k = sequence.indexOf(e.text, at)
       if (k < 0) return this.violate('order', 'main-line owner message ' + (i + 1) + '/' + main.length + ' (accepted by ' + this.roleOf(e.by) + ' ' + e.by + ') is not found after position ' + at + ' of the ' + sequence.length + ' owner messages of the chain read in generation order: ' + show(e.text.slice(0, 60)))
       at = k + 1
+    }
+    for (const [text, accepted] of countsOf(main.map((e) => e.text))) {
+      const copies = countsOf(sequence).get(text)
+      if (copies !== accepted) this.violate('order', 'a main-line owner message accepted ' + accepted + ' time(s) occurs ' + copies + ' time(s) in the chain: ' + show(text.slice(0, 60)))
     }
   }
   /** Every session any generation's journal names (source, archives, successor), read from history/<g>/journal.json. */
@@ -695,6 +702,8 @@ class World {
       const scope = new Set([id, ...chain, ...this.journalNamed()])
       const cwd = head.session.cwd
       await this.checkOrder(query, pointer, lineage)
+      // Per distinct text, as many stored occurrences in the chain as acceptances (two equal texts need two copies).
+      const accepted = countsOf(this.ledger.map((e) => e.text))
       for (const [text, acceptedBy] of new Map(this.ledger.map((e) => [e.text, e.by]))) {
         const hits = []
         let cursor
@@ -704,12 +713,11 @@ class World {
           cursor = result.nextCursor
           if (!cursor) break
         }
-        let found = false
-        for (const hit of hits.filter((h) => scope.has(h))) {
-          const read = await query.readSession(hit).catch(() => undefined)
-          if (read?.events.some((e) => holds(e, text))) { found = true; break }
+        let found = 0
+        for (const hit of new Set(hits.filter((h) => scope.has(h)))) {
+          found += (await query.readSession(hit).catch(() => undefined))?.events.filter((e) => holds(e, text)).length ?? 0
         }
-        if (!found) this.violate('ledger', 'accepted by ' + this.roleOf(acceptedBy) + ' ' + acceptedBy + ', not found in the pointer\'s chain (search hits ' + show(hits.map((h) => (scope.has(h) ? 'chain:' : 'outside:') + h)) + '): ' + show(text.slice(0, 60)))
+        if (found < accepted.get(text)) this.violate('ledger', found + ' of ' + accepted.get(text) + ' copies, accepted by ' + this.roleOf(acceptedBy) + ' ' + acceptedBy + ', not found in the pointer\'s chain (search hits ' + show(hits.map((h) => (scope.has(h) ? 'chain:' : 'outside:') + h)) + '): ' + show(text.slice(0, 60)))
       }
       for (const [unrelated, hash] of Object.entries(this.unrelated)) {
         const now = await this.folderHash(p, unrelated).catch(() => undefined)
@@ -775,6 +783,8 @@ async function probe(w, fn) {
   try { return await fn(p) } finally { await p.close() }
 }
 
+/** The first of the two equal owner messages in the pointed-to log replaced by a placeholder. */
+const dropRepeated = (w) => { let seen = 0; return editOwners(w, (text) => (text === FUZZ.text.repeated && seen++ === 0 ? FUZZ.text.placeholder : text)) }
 /** The negative controls: each mutation after a clean run must be reported by the oracle (semantic part included). */
 const NEGATIVE = Object.freeze([
   ['truncated pointed-to log', 'ledger', async (w) => {
@@ -788,8 +798,12 @@ const NEGATIVE = Object.freeze([
   }],
   ['owner event dropped, text left in metadata', 'ledger', (w) => editOwners(w, (text) => (text === w.successorOnly ? FUZZ.text.placeholder : text),
     (e) => (e.type === REQ.event.title ? { ...e, data: { ...e.data, title: w.successorOnly } } : e))],
-  ['one of two equal owner messages dropped', 'order', (w) => { let seen = 0; return editOwners(w, (text) => (text === FUZZ.text.repeated && seen++ === 0 ? FUZZ.text.placeholder : text)) }],
+  ['one of two equal owner messages dropped', 'order', dropRepeated],
   ['two owner messages swapped', 'order', (w) => { let seen = 0; return editOwners(w, (text) => (text === FUZZ.text.repeated && ++seen === FUZZ.boundaryTurns ? w.successorOnly : text === w.successorOnly ? FUZZ.text.repeated : text)) }],
+  // round 5: counter-examples to a subsequence-only order check and a text-deduped ledger
+  ['an extra copy of an owner message (its text block twice)', 'order', (w) => probe(w, (p) => rewriteLog(p, w.pointer().sessionId, (events) => events.map((e) => (holds(e, w.successorOnly)
+    ? { ...e, data: { ...e.data, content: [...e.data.content, { type: REQ.textBlock, text: w.successorOnly }] } } : e))))],
+  ['one of two equal owner messages dropped (search + read)', 'ledger', dropRepeated],
 ])
 
 export function registerV3FuzzCases() {
