@@ -21,7 +21,7 @@ import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { importBound } from 'fishball-test-helpers/bind'
 import { importDsh } from 'fishball-test-helpers/dsh'
-import { untilOrFail } from 'fishball-test-helpers/wait'
+import { settleFor, untilOrFail } from 'fishball-test-helpers/wait'
 import { DSH } from '../asks/constants.mjs'
 import { subject } from '../asks/world.mjs'
 import { CORE, REQ as RBD } from './b5-fixtures.mjs'
@@ -32,17 +32,17 @@ const CASE = Object.freeze({ timeout: 240000 })
 const CARD = Object.freeze({
   logger: 'fishball-history-t10-card', answer: 'fbtest ht-v2-card keep it',
   /** Harness waits only. */
-  waitMs: 60000, ok: Object.freeze({ ok: true }), done: Object.freeze(['done']),
+  waitMs: 60000, closeMs: 10000, ok: Object.freeze({ ok: true }), done: Object.freeze(['done']),
   published: Object.freeze(['published', 'done']),
 })
-const answerOf = () => [{ cardId: PROJECTED.cardId, answers: [{ id: PROJECTED.question.id, selected: [], custom: CARD.answer }] }]
+export const answerOf = () => [{ cardId: PROJECTED.cardId, answers: [{ id: PROJECTED.question.id, selected: [], custom: CARD.answer }] }]
 
 /**
  * Core's question cards on T9 process p, composed as main/index.js composes them, standing in for p's first
  * recording participant (its blockers and rebind become the cards' participant's; rebind changes are still
  * recorded). Answers {cards, waiting}.
  */
-async function managerCards(tc, p) {
+export async function managerCards(tc, p) {
   const { questions: mod } = await subject()
   const opened = await mod.openQuestionCards(p.ctx, await importDsh(DSH.storageDomain))
   const { createWaitingRows } = await importBound(path.join(CORE, 'src', 'asks', 'waiting.js'))
@@ -55,7 +55,9 @@ async function managerCards(tc, p) {
     waiting: () => waiting, managerSessionId: p.manager.sessionId,
   })
   const off = waiting.onChange(cards.providerChanged)
-  tc.after(async () => { off(); await cards.close?.(); await opened.close?.() })
+  // A card task a deadlocked case left behind never settles: teardown waits for the queue only so long.
+  const settledOr = (promise) => Promise.race([promise, settleFor(CARD.closeMs)])
+  tc.after(async () => { off(); await settledOr(cards.close?.()); await settledOr(opened.close?.()) })
   const stand = p.participants[0]
   stand.blockers = (id) => cards.participant.blockers(id)
   stand.rebind = async (change) => { stand.changes.push(plain(change)); await cards.participant.rebind(change) }
