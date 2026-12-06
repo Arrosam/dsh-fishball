@@ -25,6 +25,7 @@ import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
+import { untilOrFail } from 'fishball-test-helpers/wait'
 import { moduleOf } from './b2-fixtures.mjs'
 import { SPY, contentOf, rejectsHistory, spyFs, tempCase } from './b4-durable.mjs'
 import { hostError, plain } from './b6-fixtures.mjs'
@@ -56,6 +57,8 @@ const V3 = Object.freeze({
   services: Object.freeze({ workspaces: 'workspaceRegistry' }),
   /** Harness: resume() rounds until the latest journal stops changing. */
   idleRounds: 5,
+  /** Harness: how long history may take to settle after an activation notified it. */
+  settleMs: 20000,
   /** Harness: a job, resume() or close() that has not settled after this long is hung (a failure, never a wait). */
   hungMs: 30000,
 })
@@ -138,6 +141,12 @@ const bytesOf = async (p, id) => fsp.readFile((await p.ctx.sessionPersistence.st
 
 /** Every participant's accepted rebinds (a change whose rebind threw is not accepted), across processes. */
 const acceptedOf = (procs, i) => procs.flatMap((p) => p.participants[i].changes).filter((c) => !c.failed)
+/** The participants' current reference: the last accepted rebind's `to`, none → initial. */
+function assertReferences(procs, expected, initial) {
+  for (let i = 0; i < T9.participants.length; i++) {
+    assert.equal(acceptedOf(procs, i).at(-1)?.to ?? initial, expected, T9.participants[i] + ' names another session than ' + expected)
+  }
+}
 function assertUntouched(procs) {
   for (let i = 0; i < T9.participants.length; i++) assert.deepEqual(acceptedOf(procs, i), [], T9.participants[i] + ' was rebound')
 }
@@ -200,6 +209,7 @@ const isOnto = (op, args, file) => [SPY.rename, V3.link].includes(op) && String(
 export function registerKeepCases() {
   const t = (id, row, title, fn, options = CASE) => caseTest(id, row, title, options, fn)
   registerPub(t)
+  registerMoved(t)
 }
 
 // ============================================================== HT-V3-PUB: I2 publication is a compare-and-swap
@@ -322,4 +332,76 @@ function registerPub(t) {
     assert.deepEqual(await parsed(w.file), OLD)
     assert.deepEqual(plain(await files.readPointer()), OLD)
   })
+}
+
+// ============================================================== HT-V3-MOVED: I5 the disk pointer is the authority
+/** Waits (harness) until generation g is in one of states; answers its journal either way. */
+async function settled(s, g, states) {
+  await untilOrFail(async () => states.includes((await s.home.journalOf(g))?.state), V3.settleMs, 'generation ' + g + ' ' + states.join('|')).catch(() => {})
+  return s.home.journalOf(g)
+}
+/** I5 end state: rolled-back with one of codes, chat.json as moved, the live manager and every participant on the source, nothing deleted, no new rotation in this process. */
+async function expectFollowedSource(s, p, { g, codes, bytes, frozen }) {
+  const source = sourceOf(s)
+  const j = await s.home.journalOf(g)
+  assert.equal(j.state, S.rolledBack, 'the generation is ' + show({ state: j.state, failure: j.failure }) + ', expected rolled-back')
+  if (codes) assert.ok(codes.includes(j.failure?.code), 'failure ' + j.failure?.code + ' is not one of ' + codes.join(', '))
+  else assert.ok(Object.values(V3.code).includes(j.failure?.code), 'no history failure code: ' + show(j.failure))
+  assert.equal(await s.home.pointerBytes(), bytes, 'chat.json was rewritten')
+  assert.equal(idOf(p.port.live()), source, 'the live manager is not the session the disk names')
+  assert.equal(p.manager.sessionId(), source, 'X1 does not name the session the disk names')
+  assertReferences([p], source, source)
+  await assertStored(p, [source, ...idsOf(j)])
+  assert.ok(await s.home.backupExists(g), 'the backup was deleted')
+  assert.deepEqual((await p.events(source)).slice(0, frozen.length), frozen, 'the source lost its frozen prefix')
+  // no new rotation in this process, even at the next completed boundary
+  const generations = await s.home.generations()
+  await p.boundary(p.port.live() ?? await p.manager.activate())
+  await resumeOnce(p)
+  assert.deepEqual(await s.home.generations(), generations, 'a new rotation started after the pointer moved')
+}
+
+function registerMoved(t) {
+  /** [row, moment the pointer moves to the source, trigger that must reconcile]. */
+  const MOVES = [
+    ['after done, then the next activation', S.done, 'activation'],
+    ['after done, then the next job', S.done, 'job'],
+    ['after the forward rebind (before done), then the next activation', V3.point.rebind, 'activation'],
+    ["right after journal 'published' (the job then finishes)", S.published, 'job'],
+  ]
+  for (const [row, moment, trigger] of MOVES) {
+    t('HT-V3-MOVED-DT-01', row, 'chat.json moved back to the source by something else ' + row + ': the live manager, X1 and every participant follow the disk to the source, the generation is rolled-back (' + (moment === S.done ? 'history-pointer-moved' : 'the finishing step\'s failure, else history-pointer-moved') + '), nothing deleted, no new rotation in this process', async (tc) => {
+      const s = t9Scope(tc)
+      const box = {}
+      const move = (arg) => { box.g = arg?.generation; box.bytes = foreignPointer(s.home, { sessionId: sourceOf(s) }) }
+      const hook = async (arg) => {
+        if (box.bytes !== undefined || arg.phase !== V3.point.after) return
+        if (moment === V3.point.rebind && arg.point === V3.point.rebind) move()
+        if (moment === S.published && arg.point === V3.point.journal + S.published) move()
+      }
+      const { p, frozen } = await seededRun(s, { hook })
+      const j = await s.home.latest()
+      if (moment === S.done) {
+        assert.equal(j.state, S.done, 'harness: the rotation ended ' + show({ state: j.state, failure: j.failure }) + ', not done')
+        move()
+      }
+      assert.ok(box.bytes !== undefined, 'harness: the moment ' + moment + ' was not reached')
+      const g = j.generation
+      const successor = j.successor?.sessionId
+      if (trigger === 'activation') {
+        const a = await bounded(p.manager.activate())
+        assert.notEqual(a, HUNG, 'the activation hung')
+        assert.equal(idOf(a.value), sourceOf(s), 'the next activation did not open the session the disk names (' + (a.error?.message ?? idOf(a.value)) + ')')
+        await settled(s, g, [S.rolledBack, S.paused])
+      } else {
+        await resumeOnce(p)
+        assert.notEqual(idOf(p.port.live()), successor, 'after the job the live manager is still the successor')
+        assert.notEqual(p.manager.sessionId(), successor, 'after the job X1 still names the successor')
+        assert.equal(idOf((await bounded(p.manager.activate())).value), sourceOf(s), 'the next activation did not open the session the disk names')
+      }
+      // §2.10 settle: published + source → rolled-back with its failure, else history-pointer-moved; done + source → pointer-moved
+      const codes = moment === S.done ? [V3.code.pointerMoved] : undefined
+      await expectFollowedSource(s, p, { g, codes, bytes: box.bytes, frozen })
+    })
+  }
 }
