@@ -55,8 +55,8 @@
  *   archives, oldest first, then the pointed-to session): every occurrence counts, so two equal messages must be two;
  * - unrelated: both unrelated session folders are byte-identical to their state before the first rotation;
  * - kept (I1): at every faults-port call, after every process and at the end, every file that ever existed under
- *   <home>/sessions and every history backup still exists; a backup is byte-identical; a session file holds its
- *   earlier bytes as a prefix (appends only); a session.lock only has to exist.
+ *   <home>/sessions still exists and holds its earlier bytes as a prefix (appends only); a session.lock only has to
+ *   exist (the owner dropped the backup copy, so there is no history backup to keep).
  * Negative controls (HT-V3-FUZZ-NEG) must each be reported: the pointed-to log truncated, a required archive removed,
  * an owner event's text replaced while the text stays in metadata (the inbox record and the title), one of two equal
  * owner messages dropped, two owner messages swapped. HT-V3-FUZZ-CTL is
@@ -86,7 +86,7 @@ const REQ = Object.freeze({
   /** The settle table's documented stops (§2.10): a running journal may outlive the restarts only with one of these refusals. */
   stops: Object.freeze([T9REQ.code.pointerUnknown, T9REQ.code.corrupt]),
   /** The kept-file check's violation kinds (I1). */
-  byteKinds: Object.freeze(['deleted', 'changed', 'rewritten']),
+  byteKinds: Object.freeze(['deleted', 'rewritten']),
   /** The success-path journal states, in table order. */
   journalStates: Object.freeze(['pending', 'planned', 'archived', 'archive-verified', 'fenced', 'successor-staged', 'published', 'done']),
   /** The faults-port points of a fault-free run, in order (stage:<id> named by the staged object's role). */
@@ -97,7 +97,7 @@ const REQ = Object.freeze({
   phases: Object.freeze(['before', 'after']),
   stagePoint: /^stage:(.+)$/,
   /** §2.1 layout under <home>/fishball; §2.10 I2's aside copy and temp. */
-  files: Object.freeze({ history: 'history', journal: 'journal.json', manifest: 'manifest.json', backup: 'backup', prevSuffix: '.prev', sessions: 'sessions', lock: 'session.lock', temp: '.tmp' }),
+  files: Object.freeze({ history: 'history', journal: 'journal.json', manifest: 'manifest.json', prevSuffix: '.prev', sessions: 'sessions', lock: 'session.lock', temp: '.tmp' }),
   event: Object.freeze({ user: 'user/message', title: 'session/title' }),
   ownerKind: 'user', textBlock: 'text',
   /** The page hides a question card's JSON envelope; archives keep the readable lines only (§2.2 project). */
@@ -311,29 +311,26 @@ class World {
   // ------------------------------------------------------------- I1 kept-file snapshots
   async scan() {
     const out = new Map()
-    const walk = async (dir, keep) => {
+    const walk = async (dir) => {
       let entries = []
       try { entries = await fsp.readdir(dir, { withFileTypes: true }) } catch { return }
       for (const e of entries) {
         const file = path.join(dir, e.name)
-        if (e.isDirectory()) await walk(file, keep || e.name === REQ.files.backup)
-        else if (keep && !e.name.endsWith(REQ.files.temp)) out.set(path.relative(this.home.root, file), await fsp.readFile(file).catch(() => undefined))
+        if (e.isDirectory()) await walk(file)
+        else if (!e.name.endsWith(REQ.files.temp)) out.set(path.relative(this.home.root, file), await fsp.readFile(file).catch(() => undefined))
       }
     }
-    await walk(path.join(this.home.root, REQ.files.sessions), true)
-    await walk(path.join(this.home.directory, REQ.files.history), false)
+    await walk(path.join(this.home.root, REQ.files.sessions))
     return out
   }
-  /** Every file seen before is still there: backups identical, session files appended to only, lock files present. */
+  /** Every session file seen before is still there and appended to only; a lock file only has to exist. */
   async checkKept(when) {
     const now = await this.scan()
     for (const [rel, before] of this.seen) {
       const bytes = now.get(rel)
-      const isBackup = rel.split(path.sep).includes(REQ.files.backup) && !rel.startsWith(REQ.files.sessions + path.sep)
       if (bytes === undefined) this.violate('deleted', rel + ' (gone ' + when + ')')
       else if (path.basename(rel) === REQ.files.lock) continue
-      else if (isBackup && sha(bytes) !== before.hash) this.violate('changed', 'backup ' + rel + ' changed (' + when + ')')
-      else if (!isBackup && (bytes.length < before.size || sha(bytes.subarray(0, before.size)) !== before.hash)) this.violate('rewritten', rel + ' lost or rewrote earlier bytes (' + when + ')')
+      else if (bytes.length < before.size || sha(bytes.subarray(0, before.size)) !== before.hash) this.violate('rewritten', rel + ' lost or rewrote earlier bytes (' + when + ')')
     }
     for (const [rel, bytes] of now) if (bytes !== undefined) this.seen.set(rel, { size: bytes.length, hash: sha(bytes) })
   }
