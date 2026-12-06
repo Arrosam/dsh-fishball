@@ -89,7 +89,7 @@ function admits(stored, next) {
  * @param {{directory: string, pointerFile: string, files?: ReturnType<typeof createDurableFiles>, now?: () => number}} options
  *   `directory` is `<home>/fishball`, `pointerFile` its chat.json (both owned by session.js).
  */
-export function createJournalStore({ directory, pointerFile, files = createDurableFiles(), now = Date.now } = {}) {
+export function createJournalStore({ directory, pointerFile, files = createDurableFiles(undefined, { root: directory }), now = Date.now } = {}) {
   if (![directory, pointerFile].every((value) => typeof value === 'string' && path.isAbsolute(value))) throw new TypeError(JOURNAL.message.paths)
   const historyFolder = path.join(directory, HISTORY.files.directory)
 
@@ -181,6 +181,8 @@ export function createJournalStore({ directory, pointerFile, files = createDurab
   }
 
   return Object.freeze({
+    /** `<home>/fishball`: the topmost folder history makes durable (durable.js makeDirectory). */
+    directory,
     paths,
     /** The rotation's process lock (fence.js), beside the generation folders. */
     lockFile: path.join(historyFolder, HISTORY.files.lock),
