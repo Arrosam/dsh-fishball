@@ -61,10 +61,20 @@ export function createFence({ lockFile, store, registry, lock = withFileLock }) 
       throw entered ? error : deferred(DEFER.lock, error)
     }
   }
-  /** The process lock alone (startup recovery): one writer of the history files across processes. */
+  /**
+   * The process lock alone: one writer of the history files across processes. The coordinator holds it for a
+   * whole job and for recovery (review P1-6), so generation allocation, every journal write and recovery are
+   * serialized across processes; a hold() inside that span reuses it (the lock file is per pid, not
+   * re-entrant). One coordinator per process runs one job at a time, so a nested call is always that job's.
+   */
+  let depth = 0
   async function exclusive(fn) {
+    if (depth > 0) return fn()
     await mkdir(path.dirname(lockFile), { recursive: true, mode: DURABLE.directoryMode })
-    return lock(lockFile, fn)
+    return lock(lockFile, async () => {
+      depth += 1
+      try { return await fn() } finally { depth -= 1 }
+    })
   }
 
   return Object.freeze({ hold, exclusive })
