@@ -55,6 +55,8 @@ function classOf(journal, pointer) {
   if (owner === 'source' && (REQ.recovery.rollBack.includes(s) || s === 'published')) return 'rollBack'
   if (owner === 'successor' && s === 'successor-staged') return 'published'
   if (owner === 'successor' && REQ.recovery.forward.includes(s)) return 'forward'
+  // T9 §2.8: past published with the pointer back on the source = a post-publication rollback cut before its journal write.
+  if (owner === 'source' && REQ.recovery.forward.includes(s)) return 'rollbackInterrupted'
   return 'failClosed'
 }
 
@@ -149,9 +151,12 @@ const ROWS = [
   ['fenced, a pointer naming another session', cut('journal:fenced'), other, 'failClosed'],
   ['successor-staged, a pointer naming another session', cut('journal:successor-staged'), other, 'failClosed'],
   ['published, a pointer naming another session', cut('journal:published'), other, 'failClosed'],
-  ['complete, the source', cut('journal:complete'), (rig) => rig.writePointer({ sessionId: rig.source }), 'failClosed'],
+  // T9 §2.8: every state past published with the pointer on the source (published + source keeps its rollback row above).
+  ...['reopened', 'rebound', 'retired', 'complete'].map((s) => [s + ', the source', cut('journal:' + s), (rig) => rig.writePointer({ sessionId: rig.source }), 'rollbackInterrupted']),
   ['a corrupt journal', cut('journal:archived'), async (rig) => fsp.writeFile((await rig.files()).paths(1).journal, '{"version":1,"generation'), 'corrupt'],
 ]
+/** The fail-closed classes and their codes (nothing changes; §2.7 table, §2.8 interrupted rollback). */
+const FAIL_CLOSED = Object.freeze({ failClosed: REQ.code.pointerUnknown, corrupt: REQ.code.corrupt, rollbackInterrupted: REQ.code.rollbackInterrupted })
 const ENTRY = Object.freeze({
   coordinator: async (rig) => { const proc = await rig.boot(); return { proc, recover: () => proc.rotation.recover() } },
   'recovery.js': async (rig) => {
@@ -171,9 +176,9 @@ export function registerRecoveryCases() {
         await change?.(rig)
         const before = await stateOf(rig).catch(() => undefined)
         const { proc, recover } = await open(rig)
-        if (cls === 'failClosed' || cls === 'corrupt') {
+        if (FAIL_CLOSED[cls]) {
           const snapshot = { pointer: await fsp.readFile(rig.pointerFile, 'utf8').catch(() => undefined), ids: rig.store.ids(), journal: await fsp.readFile((await rig.files()).paths(1).journal, 'utf8').catch(() => undefined) }
-          await rejectsHistory(recover(), cls === 'corrupt' ? REQ.code.corrupt : REQ.code.pointerUnknown)
+          await rejectsHistory(recover(), FAIL_CLOSED[cls])
           assert.deepEqual({ pointer: await fsp.readFile(rig.pointerFile, 'utf8').catch(() => undefined), ids: rig.store.ids(), journal: await fsp.readFile((await rig.files()).paths(1).journal, 'utf8').catch(() => undefined) }, snapshot, 'fail closed changes nothing')
           return
         }

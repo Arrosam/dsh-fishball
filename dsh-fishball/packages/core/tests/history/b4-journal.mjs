@@ -25,7 +25,10 @@ const REQ = Object.freeze({
   terminal: Object.freeze(['cleaned', 'rolled-back', 'paused']),
   rolledBack: 'rolled-back',
   paused: 'paused',
-  /** Failure before published rolls back; published…retired rolls back unless written (or pauses); the fence defers; complete is forward-only. */
+  /**
+   * Failure before published rolls back; published…retired rolls back unless written (or pauses); the fence defers;
+   * complete is forward-only except cleanup's late-write guard, which pauses (T9 §2.8 layer 3: complete → paused).
+   */
   firstUnlessWritten: 'published',
   deferState: 'archive-verified',
   forwardState: 'complete',
@@ -47,7 +50,8 @@ const STEPPING = Object.freeze(REQ.success.filter((s) => !REQ.terminal.includes(
 const nextOf = (state) => REQ.success[REQ.success.indexOf(state) + 1]
 /** The failure edges of a stepping state (decision table by phase). */
 const failureEdges = (state) => {
-  if (state === REQ.deferState || state === REQ.forwardState) return []
+  if (state === REQ.deferState) return []
+  if (state === REQ.forwardState) return [REQ.paused]
   return REQ.success.indexOf(state) < REQ.success.indexOf(REQ.firstUnlessWritten) ? [REQ.rolledBack] : [REQ.rolledBack, REQ.paused]
 }
 /** The oracle: same state, next, failure edge or the recovery retry; nothing from a terminal or unknown state. */

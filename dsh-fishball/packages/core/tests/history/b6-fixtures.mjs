@@ -35,6 +35,8 @@ export const REQ = Object.freeze({
     deferred: 'history-deferred', stepFailed: 'history-step-failed', pointerUnknown: 'history-pointer-unknown', corrupt: 'history-corrupt',
     verifyFailed: 'history-verify-failed', searchDisabled: 'history-search-disabled', noSpace: 'history-no-space',
     publishFailed: 'history-publish-failed', idConflict: 'history-id-conflict', invalidLog: 'history-invalid-log',
+    /** T9 §2.8 */
+    lateWrite: 'history-late-write', rollbackInterrupted: 'history-rollback-interrupted',
   }),
   reason: Object.freeze({ lock: 'lock', lease: 'lease', head: 'head', busy: 'busy', notOwned: 'not-owned', separator: ',' }),
   /** <home>/fishball/history/rotation; withFileLock adds '.lock'. */

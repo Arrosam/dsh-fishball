@@ -91,7 +91,7 @@ export function gate() {
  * (`listModels`, `resolveModel` or a `prepareCall` that is not a conversation request) and that
  * call waits on it, so a case can make one model validation slow and leave the next one fast.
  */
-function fakeModel(LlmAdapter, state) {
+export function fakeModel(LlmAdapter, state) {
   const info = (id) => ({ provider: INPROC.provider, id, name: id, inputModalities: ['text'] })
   const takeHold = async () => {
     const hold = state.holdNext
