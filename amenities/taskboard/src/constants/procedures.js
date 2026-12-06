@@ -1,8 +1,4 @@
-/**
- * Procedures (docs/design/taskboard-procedure; the owner's limits, Q9): ordered stages of one or more
- * parallel steps. A task copies one at use; library records and task copies never share state.
- * Names follow the Project name grammar (projects.js projectName).
- */
+/** Procedures (docs/design/taskboard-procedure; the owner's limits, Q9); names follow the Project name grammar. */
 export const PROCEDURE = Object.freeze({
   stages: Object.freeze({ min: 1, max: 20 }),
   steps: Object.freeze({ min: 1, max: 5 }),

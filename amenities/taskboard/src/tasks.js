@@ -25,7 +25,7 @@ export const anyIn = (sessions, state) => sessions.some((session) => session.sta
 /** The host's zone when the owner's page has not told one yet (the proposal: the owner's local zone). */
 export const zoneOf = (doc) => doc.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
 
-/** The task's active attached sessions with their observed state, as the rules and the view take them. */
+/** The task's active attached sessions with their observed state (as the rules and the view take them). */
 export function sessionsOf(doc, taskId, stateOf) {
   return activeBindings(doc, taskId).map((binding) => ({
     bindingId: binding.bindingId, targetId: binding.targetId, endpointEpoch: binding.endpointEpoch, sessionId: binding.sessionId,
@@ -40,11 +40,7 @@ export function withActivity(doc, taskId, kind, text, at) {
   return { ...doc, activity: { ...doc.activity, [taskId]: list } }
 }
 
-/**
- * A wake's activity line. It replaces the newest line when that is a wake too (the owner,
- * 2026-12-05): a condition that keeps waking Fishball keeps one line, the latest, instead of pushing
- * the owner's and Fishball's own lines out of the bounded list.
- */
+/** A wake's activity line replaces a newest wake line (the owner, 2026-12-05): repeated wakes never push other lines out. */
 export function withWakeActivity(doc, taskId, noticeId, at) {
   const list = doc.activity[taskId] ?? []
   const kept = list[0]?.kind === ACTIVITY.wake ? { ...doc, activity: { ...doc.activity, [taskId]: list.slice(1) } } : doc
@@ -52,10 +48,9 @@ export function withWakeActivity(doc, taskId, noticeId, at) {
 }
 
 /**
- * Commit task changes with their bookkeeping: a status change is applied as it is (no change waits
- * for a confirmation), clears the task's earlier block reason (unless `blockedReason` names the one
- * this change sets, or the changed task carries a new reason of its own, as the host's waiting block
- * does) and is logged. `next` is the full new task list.
+ * Commit the full new task list `next` with its bookkeeping: a status change is logged and clears the
+ * task's earlier block reason (unless `blockedReason` names the one it sets, or the task carries a new
+ * reason of its own) and the payloads of the status it left.
  */
 export function withTasks(doc, next, { at, blockedReason }) {
   if (next === doc.tasks) return doc
@@ -65,7 +60,6 @@ export function withTasks(doc, next, { at, blockedReason }) {
     const old = before.get(task.id)
     if (old === undefined || old.status === task.status) return task
     result = withActivity(result, task.id, ACTIVITY.status, old.status + TEXT.arrow + task.status, at)
-    // Block metadata describes a single blocked state, not the task that used to be blocked.
     const { block, review, watch, blockedReason: previousReason, ...rest } = task
     if (old.review && task.status !== STATUS.awaitingReview) {
       result = withActivity(result, task.id, ACTIVITY.review, TEXT.reviewClosed(old.review.id), at)
@@ -100,10 +94,7 @@ function pruned(bindings) {
   return bindings.filter((binding) => !drop.has(binding))
 }
 
-/**
- * The procedure's hold applied in the same commit as a step or binding change (rule 0b): the gate
- * between steps, a step review, or its end. Unrelated tasks and statuses are left alone.
- */
+/** The procedure's hold (rule 0b) applied in the same commit as a step or binding change. */
 export function settleProcedure(doc, taskId, at) {
   const task = doc.tasks.find((item) => item.id === taskId)
   const change = task && procedureChange(task, activeBindings(doc, taskId))
@@ -111,18 +102,15 @@ export function settleProcedure(doc, taskId, at) {
 }
 
 /**
- * A verified attach (contract §3.1 rule 3): the binding, and a todo task moved to in_progress in the
- * same commit; a procedure task's binding names its open step (procedures.js claimStep) and lifts the
- * step gate in that commit too. This runs inside the writer: a competing claim sees the first
- * committed binding. An already-active pair answers the existing binding.
- * @returns {{doc, binding, from, to, unstaffed}}
+ * A verified attach (contract §3.1 rule 3), inside the writer: the binding, a todo task moved to
+ * in_progress and a procedure step claimed in the same commit. An already-active pair answers the
+ * existing binding. @returns {{doc, binding, from, to, unstaffed}}
  */
 export function attach(doc, { taskId, targetId, endpointEpoch, sessionId, title, stepId }, { at, newId, closing }) {
   const index = doc.tasks.findIndex((task) => task.id === taskId)
   const task = doc.tasks[index]
-  // A fresh attach on a task moved back to todo reaffirms an existing pair: no duplicate binding,
-  // one transition (proposal taskboard_attach). In any other status an active pair is a no-op.
-  // A verified worker key has at most one live binding on the whole board, across Projects.
+  // A worker key has at most one live binding on the board. A fresh attach on a task moved back to
+  // todo reaffirms an existing pair (one transition); in any other status it is a no-op.
   const matching = activeBindings(doc).find((binding) => sameSession(binding, { targetId, endpointEpoch, sessionId }))
   const existing = matching?.taskId === taskId ? matching : undefined
   if (existing && (closing || task.status !== STATUS.todo)) return { doc, binding: existing, from: task.status, to: task.status, unstaffed: unstaffed(task.procedure, activeBindings(doc, taskId)) }
@@ -132,9 +120,8 @@ export function attach(doc, { taskId, targetId, endpointEpoch, sessionId, title,
     stepId: claimStep(task.procedure, activeBindings(doc, taskId), stepId), attachedAt: at, endedAt: null, endReason: null,
   }
   const bindings = existing ? doc.bindings : pruned([...doc.bindings, binding])
-  // The ever-attached fact outlives the bounded binding history (pruned) that would otherwise be the
-  // only record of it, so a once-staffed task can never take a new procedure (board.js). Bookkeeping,
-  // not an edit: it raises no version (an attach to a non-todo task records the binding only).
+  // The ever-attached fact outlives the pruned binding history, so a once-staffed task never takes a
+  // new procedure (board.js). Bookkeeping, not an edit: it raises no version.
   const marked = task.everAttached ? task : { ...task, everAttached: true }
   const tasks = marked === task ? doc.tasks : doc.tasks.with(index, marked)
   let next = withActivity(bindings === doc.bindings && tasks === doc.tasks ? doc : { ...doc, bindings, tasks }, taskId, ACTIVITY.attach, sessionId, at)
@@ -152,10 +139,7 @@ export function closeBindings(doc, match, reason, at) {
   return next
 }
 
-/**
- * The status and reason the host forces from observed session state, then the procedure's own hold
- * (rule 0b) on the status that results: a wait is evaluated first and is never overridden.
- */
+/** The status the host forces from session state, then the procedure's hold on it; a wait is never overridden. */
 function hostChange(task, sessions) {
   if (forcedBlocked(task, sessions)) return { status: STATUS.blocked, blockedReason: BLOCKED_REASON.waitingForOwner }
   const base = waitEnded(task, sessions) || forcedInProgress(task, sessions) ? { status: STATUS.inProgress } : undefined
@@ -165,17 +149,12 @@ function hostChange(task, sessions) {
 }
 
 /**
- * The host-derived statuses (rules.js): a task with a waiting attached session becomes blocked with
- * reason waiting_for_owner (from any open status, an existing block included); a task blocked for waiting
- * whose sessions no longer wait (and none is unknown) returns to in_progress; otherwise a task with a
- * running attached session becomes in_progress (rule 1). Unknown states move nothing; done and
- * dropped tasks are never moved. A repeated
- * evaluation of the same states changes nothing more. `held` tasks (being closed) are not moved.
- * @returns {{doc, moved: string[]}}
+ * The host-derived statuses (rules.js) for every task but the `held` ones (being closed); a repeated
+ * evaluation of the same states changes nothing more. @returns {{doc, moved: string[]}}
  */
 export function forceHostStatuses(doc, stateOf, { at, held = new Set() }) {
   const moved = []
-  /** [taskId, reviewId] of each step review a working session superseded, logged as a task review's close is. */
+  /** [taskId, reviewId] of each step review a working session superseded. */
   const closedReviews = []
   const tasks = doc.tasks.map((original) => {
     if (held.has(original.id)) return original
@@ -188,8 +167,7 @@ export function forceHostStatuses(doc, stateOf, { at, held = new Set() }) {
     if (change === undefined && task === original) return original
     moved.push(task.id)
     if (change === undefined) return task
-    // Trusted session state supersedes an authored block, even for blocked → blocked (native wait).
-    // Removing its identity also fences stale feedback replies under the same writer.
+    // Trusted session state supersedes an authored block, even blocked → blocked; dropping it fences stale feedback replies.
     const { block: _superseded, ...next } = revisedTask(task, change, at)
     return next
   })

@@ -1,15 +1,7 @@
-/**
- * The return updater (contract §7; proposal "Auto-update: a narrow reader, not a second planner";
- * replacing the earlier auto-update of e7b74f07 and its since-deleted design): one tool-less
- * request, with a model the owner picked from Fishball's own DSH catalog, that may only append
- * evidenced notes to the tasks the returning session is attached to (notes, never estimates).
- */
+/** The return updater's values (contract §7): one tool-less request that may only append evidenced notes. */
 export const UPDATE_LIMIT = Object.freeze({
   inputTokens: 8192, outputTokens: 1024, timeoutMs: 30000,
-  /**
-   * The output cap of a model that cannot turn reasoning off: reasoning headroom plus the answer
-   * (the user's value for the withdrawn judge, 2026-11-29, which used this same port).
-   */
+  /** The output cap of a model that cannot turn reasoning off (the user, 2026-11-29). */
   reasoningOutputTokens: 8192,
   idChars: 256,
 })

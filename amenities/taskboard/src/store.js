@@ -1,12 +1,8 @@
 /**
- * Fishball's one board (contract §2): one global value of the storage domain `fishball_task_scopes_v3_1`,
- * so every change (a task with its binding, a wake with its debit) is one atomic write. Every change
- * runs through one queue, so it starts from what the previous one committed; a write whose result is
- * unknown stops all later writes until a restart re-reads.
- *
- * `revision` tracks board content (Projects, tasks, memos, bindings and watch hooks), not scheduler
- * bookkeeping: an empty new folder publishes too. It is a read/feed counter, not a precondition for an
- * owner task action. There is no reader of earlier boards: v3 is a destructive alpha cutover (resetRetiredBoards).
+ * Fishball's one board (contract §2): one global value of its storage domain, so every change is one
+ * atomic write, run through one queue from what the previous one committed; a write whose result is
+ * unknown stops all later writes until a restart re-reads. `revision` counts board content changes
+ * (CONTENT), not scheduler bookkeeping; it is a feed counter, not a precondition for an owner action.
  */
 import { rm, stat } from 'node:fs/promises'
 import path from 'node:path'
@@ -32,11 +28,7 @@ export const emptyDoc = () => ({
   stops: null, heldStop: null, paused: null, updater: { model: null }, timeZone: null, deletion: null, closing: null, deletions: [], reset: null,
 })
 
-/**
- * Structural checks (container types, each task's identity) and the Project forest's integrity, so
- * corrupt data is refused rather than repaired; field bounds stay with the writers, so a later,
- * smaller limit never makes a stored board unreadable.
- */
+/** Structural checks only, so corrupt data is refused (never repaired) and a later, smaller field bound never makes a board unreadable. */
 function assertDoc(value) {
   if (!isRecord(value) || !Number.isSafeInteger(value.revision)) broken()
   if (!LISTS.every((name) => Array.isArray(value[name])) || !MAPS.every((name) => isRecord(value[name]))) broken()
@@ -70,11 +62,7 @@ const SPEC = Object.freeze({
   global: { schema: schemaOf(assertDoc), initial: emptyDoc() },
 })
 
-/**
- * @param ctx - the row's context with `ctx.storage.domain`.
- * @param defineDomain - dsh-storage-domain's declaration helper.
- * @returns the store: `read()`, `change(fn)`, `onChange(fn)`, `canWrite()`, `close()`.
- */
+/** @returns the store: `read()`, `change(fn)`, `onChange(fn)`, `canWrite()`, `close()`. */
 export async function openStore(ctx, { defineDomain }) {
   const domain = await ctx.storage.domain.open(defineDomain(SPEC))
   const listeners = new Set()
@@ -82,11 +70,9 @@ export async function openStore(ctx, { defineDomain }) {
   let writesUncertain = false
 
   /**
-   * Run `fn(doc)` in the queue; it returns `{doc?, ...result}`. An omitted or identical `doc` writes
-   * nothing. The revision rises by one when board content changed. Listeners hear `(after, before,
-   * { ownerApprovedTaskId })`. Two optional keys are commit provenance only, never saved:
-   * `ownerApprovedTaskId` (the owner's Approve) and `operationId` (the Project deletion this commit
-   * belongs to; every other writer is fenced off its claimed members, projects.js fenceDeletion).
+   * Run `fn(doc)` in the queue; it returns `{doc?, ...result}` (an omitted or identical `doc` writes
+   * nothing). Provenance, never saved: `ownerApprovedTaskId` (the owner's Approve, told to listeners)
+   * and `operationId` (the Project deletion this commit belongs to; projects.js fenceDeletion).
    */
   function change(fn) {
     return queue(async () => {
@@ -120,10 +106,9 @@ export async function openStore(ctx, { defineDomain }) {
 }
 
 /**
- * The destructive alpha cutover (docs/design/taskboard-v3 "Destructive alpha cutover"): the first
- * start of a v3 board deletes the board-owned domains of earlier boards (STORE.retired) by name, never
- * by a wildcard, and imports nothing. It runs before any tool, observer or route can use the board. A
- * failure leaves the board unavailable (fail closed); the reset stamp makes a restart no wipe.
+ * The destructive alpha cutover (docs/design/taskboard-v3): the first start deletes earlier boards'
+ * domains (STORE.retired) by name and imports nothing, before anything can use the board. A failure
+ * leaves the board unavailable (fail closed); the reset stamp makes a restart no wipe.
  */
 export async function resetRetiredBoards(ctx, store, now) {
   if (store.read().reset !== null) return

@@ -1,5 +1,4 @@
-/** What the board stores: its domain, bounds and record ID prefixes. */
-/** Unicode code points after trimming. */
+/** What the board stores: its domain, bounds (text in code points after trimming) and record ID prefixes. */
 export const LIMITS = Object.freeze({
   titleChars: Object.freeze({ min: 1, max: 200 }),
   noteChars: Object.freeze({ min: 0, max: 2000 }),
@@ -33,10 +32,8 @@ export const ID = Object.freeze({
 })
 
 /**
- * The one v3 board: one global value of this domain (each change is one atomic write). Task Board v3
- * is a destructive alpha cutover (docs/design/taskboard-v3 "Destructive alpha cutover"): `retired`
- * names the board-owned domains of earlier boards that the one-time reset deletes (reset.js); they
- * are never read. The shared per-session `taskboard_sessions` table is not ours to open.
+ * The one board's domain. `retired`: earlier boards' domains the one-time reset deletes (store.js
+ * resetRetiredBoards), never read; the shared per-session `taskboard_sessions` table is not ours to open.
  */
 export const STORE = Object.freeze({
   domain: 'fishball_task_scopes_v3_1', version: 1, emptyRevision: 0,

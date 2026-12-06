@@ -1,10 +1,7 @@
 /**
- * The board's operations, shared by Fishball's tools (tools.js) and the owner's routes (routes.js),
- * so both enforce one set of rules (contract §3–§4). Each write runs under the store's writer with
- * the observed session states, then asks the scheduler to evaluate the affected edge. The task
- * operations live here; the closes, the owner's decisions, procedures and Projects are their own
- * services (close-service.js, review-service.js, procedure-service.js, project-service.js), each given
- * only the interfaces it needs: the board Store, the session Inventory, the SessionControl.
+ * The board's operations, shared by Fishball's tools and the owner's routes so both enforce one rule
+ * set (contract §3–§4). Task operations live here; closes, owner decisions, procedures and Projects
+ * are their own services, each given only the interfaces it needs.
  */
 import { CLOSE, END_REASON } from './constants/closes.js'
 import { HOST, ROUTE } from './constants/host.js'
@@ -23,10 +20,6 @@ import { createOwnerService } from './owner.js'
 import { createProcedureService } from './procedure-service.js'
 import { createProjectService } from './project-service.js'
 
-/**
- * @param deps.store, deps.sessions (sessions.js: the Inventory), deps.stateOf(binding) (the observed state),
- *   deps.scheduler, deps.instance() (the bound core), deps.model (model.js), deps.now.
- */
 export function createService({ store, sessions, stateOf, scheduler, instance, model, now }) {
   const board = boardStore({ store, scheduler, now })
   const timeZone = (doc = store.read()) => zoneOf(doc)
@@ -100,12 +93,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     })
   }
 
-  /**
-   * Fishball's taskboard_update. A change to done or dropped is a close (close-service.js
-   * closeApplying): its sessions are stopped, detached and released, even while they run or wait;
-   * the update is checked before any stop and applied again in the detach commit. Filing a review
-   * needs every current worker verified idle. Any other change, a move included, is one ordinary write.
-   */
+  /** Fishball's taskboard_update: a change to done or dropped is a close (closeApplying); filing a review needs every worker verified idle. */
   async function updateTaskTool(args) {
     const apply = (doc, at) => {
       const next = withTasks(doc, updateTask(doc, args, at, sessionsFor(doc), { newId }).doc.tasks, { at })
@@ -144,7 +132,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     return invalid(key)
   }
 
-  /** The owner's page tells its IANA zone; a valid new one is stored (it buckets the daily maximum). */
+  /** The owner's page tells its IANA zone; a valid new one is stored. */
   function setZone(zone) {
     if (!isTimeZone(zone) || zone === store.read().timeZone || !store.canWrite()) return
     void store.change((doc) => (doc.timeZone === zone ? {} : { doc: { ...doc, timeZone: zone } })).catch(() => {})

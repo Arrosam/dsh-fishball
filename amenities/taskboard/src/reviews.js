@@ -7,8 +7,7 @@
 import { extraKey, invalid, isRecord, refusal, taskText } from './input.js'
 import { SESSION_STATE, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
-import { activeBindings } from './tasks.js'
-import { stepReviewOf, stepReviews } from './procedures.js'
+import { stepReviewOf } from './procedures.js'
 
 export const REVIEW = Object.freeze({
   idPrefix: 'review:',
@@ -68,40 +67,4 @@ export function decisionRefusal(task, reviewId, sessions) {
   if (!step && task.status !== STATUS.awaitingReview) return refusal(CODE.reviewStatusChanged, undefined, undefined, { status: task.status })
   if (!step && task.review?.id !== reviewId) return refusal(CODE.reviewReplaced, 'reviewId')
   return workers
-}
-
-/**
- * The chat waiting panel's review rows, with each row's current roster. Rows are republished on any
- * board or session-state change that changes them (a detach of the last worker, an idle attach,
- * inventory reconciliation), keyed by the review ID so the panel keeps the owner's typed feedback.
- */
-export function reviewProvider({ store, onBoard, stateOf }) {
-  const list = () => {
-    const doc = store.read()
-    const row = (task, review, bindings, step) => ({
-      id: review.id, taskId: task.id, title: task.title, version: task.version, review, ...(step ? { step } : {}),
-      sessions: bindings.map((binding) => ({ bindingId: binding.bindingId, sessionId: binding.sessionId, title: binding.title, state: stateOf(binding) })),
-    })
-    return doc.tasks.flatMap((task) => {
-      const review = reviewOf(task)
-      const bindings = activeBindings(doc, task.id)
-      return [
-        ...(review ? [row(task, review, bindings)] : []),
-        ...stepReviews(task).map(({ id, name, review_record: { id: reviewId, whatToReview, howToVerify } }) => row(
-          task, { id: reviewId, whatToReview, howToVerify }, bindings.filter((binding) => binding.stepId === id), { id, name })),
-      ]
-    })
-  }
-  return {
-    list,
-    onChange: (fn) => {
-      let last = JSON.stringify(list())
-      return onBoard(() => {
-        const next = JSON.stringify(list())
-        if (next === last) return
-        last = next
-        fn()
-      })
-    },
-  }
 }

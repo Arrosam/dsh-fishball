@@ -14,11 +14,7 @@ import { claimOf } from './projects.js'
 
 const noticeKey = (noticeId) => SCHEDULE.notifyKeyPrefix + noticeId
 const batchSeparator = '\n\n'
-/**
- * Whether a wake item or cause still stands for `task`: an Approve's notice while it is done, the
- * owner's Reopen or Send back instruction only while it is todo (as wake.js ownerStands; Fishball moving
- * it out of todo resolves it), anything else while it is open; a watch's only for its current arm.
- */
+/** Whether a wake item or cause still stands for `task`: an Approve's while done, an owner instruction while todo, else while open; a watch's for its current arm. */
 const ownsWake = (item, task) => item.taskIds?.includes(task.id) && watchNoticeCurrent(item, task)
   && (item.closed ? task.status === STATUS.done
     : item.instruction ? task.status === STATUS.todo : !CLOSED_STATUSES.includes(task.status))
@@ -28,14 +24,14 @@ const causeStands = (cause, byId, held = new Set()) => !cause.taskIds?.length
 
 /**
  * One reason a reserved wake was composed, kept on the item so each is checked again before the first
- * handoff (flush): `entry` a task entry of the merged notice (`context`: a dependency change that
- * rides along only beside another cause), else a notice's own text.
+ * handoff: `entry` a task entry of the merged notice (`context`: a dependency change that rides along
+ * only beside another cause), else a notice's own text.
  */
 const entryCause = (taskId, text, context = false) => ({ taskIds: [taskId], text, entry: true, ...(context ? { context } : {}) })
 const causeOf = ({ taskIds = [], text, closed, instruction, watchId }) => ({
   taskIds, text, ...(closed ? { closed } : {}), ...(instruction ? { instruction } : {}), ...(watchId !== undefined ? { watchId } : {}),
 })
-/** The wake's text: its task entries merged under one heading first, then each other cause's own text in order. */
+/** Task entries merged under one heading first, then each other cause's own text in order. */
 function causeText(causes) {
   const entries = causes.filter((cause) => cause.entry).map(({ text }) => text)
   return [...(entries.length ? [wakeNotice(entries)] : []), ...causes.filter((cause) => !cause.entry).map(({ text }) => text)].filter(Boolean).join(batchSeparator)
@@ -61,8 +57,7 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
   const byId = new Map(next.tasks.map((task) => [task.id, task]))
   const wakes = { ...next.wakes }
   const available = deliverable && !next.outbox.some((item) => item.cycle)
-  // Every condition keeps waking Fishball (the owner, 2026-12-05): each settled stop may carry one wake,
-  // whether or not its turn changed the board, but never sooner than the gap after the last wake.
+  // Each settled stop may carry one wake while any condition holds, never sooner than the gap (the owner, 2026-12-05).
   const gapEnd = (next.wokeAt ?? Number.NEGATIVE_INFINITY) + SCHEDULE.wakeGapMs
   const newStop = available && stopKey != null && next.stops !== stopKey
   const canReserve = newStop && now >= gapEnd
@@ -71,7 +66,6 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
   const actionable = pending.filter((item) => causeStands(item, byId, held))
   const entries = []
   const context = []
-  /** The owner's Reopen or Send back texts that still stand: their tasks are still todo. */
   const standing = []
   const members = new Set(actionable.flatMap((item) => item.taskIds ?? []))
   for (const task of next.tasks) {
@@ -131,16 +125,10 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
   return { doc: { ...next, wakes, outbox, heldStop: stopKey ?? null }, nextAt: deadlines.length ? Math.min(...deadlines) : undefined }
 }
 
-/**
- * @param deps.store - the board store; deps.stateOf(binding) - observed session state;
- * @param deps.deliverable(doc) - Fishball idle, not paused (doc.paused), no open card, core bound;
- * @param deps.notify(input) - core's manager.notify;
- * @param deps.now, deps.newId, deps.logger.
- */
+/** @param deps.deliverable(doc) - Fishball idle and not paused, core bound; deps.notify(input) - core's manager.notify. */
 export function createScheduler({ store, stateOf, deliverable, notify, now, newId, logger, runPoll }) {
   let timer
   let tail = Promise.resolve()
-  /** taskId → how many owner actions hold it out of waking now (`hold`). */
   const holds = new Map()
   let disposed = false
   let runningPoll
@@ -181,10 +169,9 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
     arm(nextAt)
   }
 
-  /** The board's next deadline (a hook, a watch, the gap's end) and a failed notify's retry time. */
+  /** The board's next deadline (a hook, a watch, the gap's end), a failed notify's retry time and the failed flushes in a row. */
   let deadline
   let retryAt
-  /** Consecutive flushes with a failed notify: each doubles the retry delay (SCHEDULE.notifyRetry). */
   let failedFlushes = 0
   const arm = (nextAt) => { deadline = nextAt; rearm() }
   const rearm = () => {
@@ -194,13 +181,9 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
     const due = Math.min(deadline ?? Number.POSITIVE_INFINITY, retryAt > now() ? retryAt : Number.POSITIVE_INFINITY)
     if (disposed || !Number.isFinite(due)) return
     timer = setTimeout(() => { timer = undefined; void evaluate() }, Math.min(Math.max(due - now(), 0), SCHEDULE.maxTimerMs))
-    // As core's reminder timer: a pending wake never keeps a stopping process alive.
     timer.unref?.()
   }
-  /**
-   * A failed notify leaves its item reserved; nothing else may evaluate again soon (an unattended board
-   * has no binding to poll and Fishball stays idle), so the scheduler's own timer retries it.
-   */
+  /** A failed notify stays reserved and nothing else may evaluate soon (an unattended board), so this timer retries it. */
   const retryAfter = (failed) => {
     const { firstMs, maxMs, factor } = SCHEDULE.notifyRetry
     failedFlushes = failed ? failedFlushes + 1 : 0
@@ -214,9 +197,8 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
   } }))
 
   /**
-   * A reserved wake as it may be handed off now: before its first handoff, only the causes that still
-   * stand (a task closed, or an owner instruction resolved, since the reservation drops out), under the
-   * reserved key; frozen from then on. It waits while a task of a standing cause is held (hold()).
+   * A reserved wake as it may be handed off now: before its first handoff only the causes that still
+   * stand, under the reserved key; frozen from then on. It waits while a standing cause's task is held.
    */
   async function prepareWake(noticeId) {
     const { result } = await store.change((doc) => {
@@ -243,10 +225,9 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
   }
 
   /**
-   * Send what the outbox holds; an accepted item leaves it. A wake waits until Fishball may be told
-   * (a held report, `wake: false`, is admitted by core at Fishball's next turn and may go now). One
-   * failed item does not hold back the others; it stays reserved and is retried under the same
-   * dedupe key, which core deduplicates, so the debit is kept and never charged twice.
+   * Send what the outbox holds; an accepted item leaves it. A wake waits until Fishball may be told (a
+   * held report, `wake: false`, may go now). A failed item stays reserved and is retried under the
+   * same dedupe key (core deduplicates), never holding back the others.
    */
   async function flush() {
     let failed = false
@@ -259,7 +240,6 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
         await notify({ pluginId: NAMESPACE, dedupeKey: noticeKey(item.noticeId), text: item.text, wake: item.wake })
       } catch (error) {
         logger.warn(LOG.notifyFailed, error?.code ?? error?.name)
-        // Kept reserved (no second debit); the view shows its tasks' delivery as unconfirmed.
         failed = true
         if (!item.unconfirmed) await store.change((doc) => ({ doc: { ...doc, outbox: doc.outbox.map((entry) => entry.noticeId === item.noticeId ? { ...entry, unconfirmed: true } : entry) } }))
         continue
@@ -270,11 +250,7 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
   }
 
   let currentCycle
-  /**
-   * Retain the last settled stop for later timers and owner writes while the coordinator is idle.
-   * `stopKey`: a new settled stop; null drops the retained one (a manager turn started); omitted
-   * re-evaluates against the retained one.
-   */
+  /** `stopKey`: a new settled stop; null drops the retained one (a manager turn started); omitted re-evaluates against it. */
   function evaluate(stopKey) {
     const run = tail.then(async () => {
       if (disposed || !store.canWrite()) return
@@ -302,10 +278,8 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
   return Object.freeze({
     evaluate,
     /**
-     * Keep `taskId` from waking Fishball, and from any host-forced status change, until the
-     * returned release is called (a close, close-service.js closeTask: its stops end a wait or a run, which
-     * would otherwise move the task or wake Fishball for the task being closed). A reserved wake of it
-     * is not sent meanwhile either.
+     * Keep `taskId` from waking Fishball or any host-forced status change, and its reserved wake unsent,
+     * until the returned release is called (a close: its stops would otherwise move or wake the task).
      */
     hold(taskId) {
       holds.set(taskId, (holds.get(taskId) ?? 0) + 1)

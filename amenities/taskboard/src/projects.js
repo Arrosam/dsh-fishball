@@ -1,8 +1,7 @@
 /**
- * Projects (docs/design/taskboard-v3 "Stored facts and invariants"): nested board folders. Every task
- * lives in exactly one Project; a Project owns no status, worker, review or count of its own. One
- * projection per snapshot answers paths, direct and subtree counts for the tools, the owner's board
- * and the deletion preview alike, so they can never disagree. Pure: the caller passes ids and clocks.
+ * Projects (docs/design/taskboard-v3): nested board folders; every task lives in exactly one. One
+ * projection per snapshot answers paths and counts for the tools, the board and the deletion preview
+ * alike, so they never disagree. Pure: the caller passes ids and clocks.
  */
 import { createHash } from 'node:crypto'
 import { ID, LIMITS } from './constants/persistence.js'
@@ -16,11 +15,7 @@ const zero = () => Object.fromEntries(STATUSES.map((status) => [status, 0]))
 const add = (into, counts) => { for (const status of STATUSES) into[status] += counts[status] }
 const corrupt = () => { throw refusal(CODE.unavailable) }
 
-/**
- * The snapshot's forest, built once: children by parent (null = Home), direct tasks by Project,
- * preorder, paths and counts. Counts fold up the forest in reversed preorder (children before their
- * parent), so no recursion and no depth limit: O(Projects + tasks).
- */
+/** The snapshot's forest (null = Home), built once; counts fold up in reversed preorder, so no recursion or depth limit. */
 export function projection(doc) {
   const byId = new Map(doc.projects.map((project) => [project.id, project]))
   const children = new Map([[null, []]])
@@ -67,11 +62,7 @@ export function projection(doc) {
   })
 }
 
-/**
- * Structural integrity at open and at every write: the Default Project at Home, unique IDs, existing
- * parents, no cycle (an unreachable Project is in a cycle) and every task in a live Project. A
- * corrupt board is refused, never repaired into a plausible tree.
- */
+/** Structural integrity at every write: Default at Home, unique IDs, existing parents, no cycle (unreachable), every task in a live Project. */
 export function assertForest(doc) {
   if (!doc.projects.every((project) => isRecord(project) && typeof project.id === 'string' && typeof project.name === 'string'
     && (project.parent_project_id === null || typeof project.parent_project_id === 'string'))) corrupt()
@@ -99,11 +90,7 @@ export function projectById(doc, id, field) {
   return project
 }
 
-/**
- * A Project by ID or by exact path from Home (case-sensitive after NFC). A miss suggests the
- * children of the longest exactly matching prefix, and never creates anything (the caller must not
- * retry by creating the suggestion).
- */
+/** A Project by ID or exact path from Home (after NFC); a miss suggests the children of the longest matching prefix. */
 export function resolveProject(doc, value, field, view = projection(doc)) {
   if (typeof value !== 'string' || value === '') invalid(field)
   if (view.byId.has(value)) return view.byId.get(value)
@@ -125,7 +112,6 @@ const ARGS = Object.freeze({
   [PROJECT.action.list]: Object.freeze(['action']),
   [PROJECT.action.delete]: Object.freeze(['action', 'id', 'confirm_token']),
 })
-/** The tool's request checked against its action's keys (an unknown action names `action`). */
 export const projectArgs = (args) => actionArgs(args, ARGS)
 
 /** Create one folder under an existing Project or at Home; only create ever sets a parent. */
@@ -147,12 +133,7 @@ export function renameProject(doc, args) {
   return { doc: { ...doc, projects: doc.projects.with(doc.projects.indexOf(project), { ...project, name }) }, id: project.id }
 }
 
-/**
- * The deletion's exact scope by ID: the subtree's Projects, its tasks (with their versions), the
- * active bindings on them and the distinct sessions to stop and release. The confirm token binds the
- * caller, target, path and all of these, so a confirm against a changed scope is stale even when the
- * counts happen to match.
- */
+/** The deletion's exact scope; its confirm token binds the caller and every member, so a changed scope is stale even at equal counts. */
 export function deletionScope(doc, id, caller) {
   if (id === PROJECT.defaultId) throw refusal(CODE.defaultProject, 'id')
   projectById(doc, id, 'id')
@@ -182,9 +163,8 @@ export const claimOf = (doc) => doc.deletion && { projects: new Set(doc.deletion
 
 /**
  * The store's fence while a deletion is claimed: no write but the deletion's own may touch a claimed
- * folder (rename, a child), a claimed task (any edit), move a task in, or attach/detach a claimed
- * task's binding. Bookkeeping (activity, wakes, outbox, reports) stays free. Applied to the writer's
- * proposal before dependency latching, which only records resolution evidence.
+ * folder, procedure or task, move a task in, or attach/detach a claimed task's binding. Bookkeeping
+ * (activity, wakes, outbox, reports) stays free.
  */
 export function fenceDeletion(before, proposed, operationId) {
   const claim = claimOf(before)

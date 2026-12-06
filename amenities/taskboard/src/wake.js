@@ -25,11 +25,7 @@ export const WAKE_TEXT = Object.freeze({
   closing: `Call ${TOOL.read} for the whole board.`,
 })
 
-/**
- * The owner's Drop, Approve and Reopen as Fishball reads them (fixed host text; titles and the
- * owner's line are JSON-quoted data). A drop or an approval is a notice, never a wake: the owner
- * closed the task.
- */
+/** The owner's Drop, Approve and Reopen as Fishball reads them (titles and the owner's line are JSON-quoted data). */
 const OUTCOME_TEXT = Object.freeze({
   released: 'stopped and released to the user',
   stopped: 'stopped, but it could not be released (it is no longer attached; it is still yours to manage)',
@@ -60,21 +56,14 @@ export const OWNER_TEXT = Object.freeze({
   reopenInstruction: (text) => `  The owner's instruction (their words, quoted): ${JSON.stringify(text)}`,
   reopenNotice: (entry, instruction) => [OWNER_TEXT.reopenHeading, entry, OWNER_TEXT.reopenInstruction(instruction), WAKE_TEXT.closing].join('\n'),
   reopenActivity: (instruction) => 'reopened by the owner: ' + instruction,
-  /**
-   * A Project deletion, never a wake: its tasks are dropped and kept in Default Project (reopenable
-   * there). The owner's deletion is always told; Fishball's own only for a session it must check.
-   */
+  /** A Project deletion, never a wake: the owner's is always told; Fishball's own only for a session it must check. */
   deleteNotice: ({ project_path, task_ids, destination, sessions }) => [
     `Task board: project ${JSON.stringify(project_path)} was deleted. Its ${task_ids.length} task(s) are dropped and kept in ${JSON.stringify(destination.project_path)}: ${task_ids.join(TEXT.listSeparator) || 'none'}. Do not continue them.`,
     ...sessionLines(sessions.map((session) => ({ binding: session, outcome: session.outcome }))),
   ].join('\n'),
 })
 
-/**
- * A close by Fishball as Fishball reads it, only when there is something to
- * tell: a session that could not be stopped or released, or an update refused after the sessions
- * were handled (the task changed meanwhile). Never a wake.
- */
+/** A close by Fishball as Fishball reads it: a session not stopped or released, or a refused update whose sessions were handled. */
 const closeText = (heading) => ({ before, task, results, overtaken }) => [
   overtaken
     ? `Task board: your change to task ${before.id} ${JSON.stringify(before.title)} was refused (the task changed meanwhile; it is ${task.status}), but its sessions were already handled for the close:`
@@ -89,27 +78,16 @@ export const CLOSE_TEXT = Object.freeze({
 
 export const canRemind = (task, sessions) => !HOLDING_STATES.some((state) => anyIn(sessions, state))
 
-/**
- * A procedure's step gate (rule 0b) that may wake Fishball (the owner, Q1: it keeps waking Fishball
- * until a session is attached), quiet while an authored hook Fishball added to defer the step is
- * still pending.
- */
+/** A step gate wakes Fishball until a session is attached (the owner, Q1), quiet while an authored hook defers it. */
 export const isStepGate = (task) => task.status === STATUS.blocked && task.blockedReason === BLOCKED_REASON.nextStep && pendingHook(task) === undefined
 
 /** Unattended in_progress work, an unlocked block and an open step gate start a coordinator turn by their status; todo is passive. */
 export const isEligible = ({ task, sessions }) => (task.status === STATUS.inProgress || isUnlocked(task) || isStepGate(task)) && canRemind(task, sessions)
 
-/**
- * A lifted constraint of a still-blocked task (its hook resolved). It wakes Fishball by itself and
- * keeps waking it until Fishball moves the task on (the owner, 2026-12-05, replacing v3's "no
- * standalone Blocked wake").
- */
+/** A still-blocked task whose hook resolved wakes Fishball until it moves the task on (the owner, 2026-12-05). */
 export const isUnlocked = (task) => task.status === STATUS.blocked && task.block?.unlockedAt != null
 
-/**
- * Whether the owner's Reopen or Send back still stands for this todo task: its notice is still to be
- * sent, or was sent and is repeated after each of Fishball's turns (scheduler.js) until it leaves todo.
- */
+/** Whether the owner's Reopen or Send back still stands for this todo task (to be sent, or repeated until it leaves todo). */
 export const ownerStands = (doc, task) => task.status === STATUS.todo
   && (doc.wakes[task.id]?.owner !== undefined || doc.outbox.some((item) => item.instruction && item.taskIds?.includes(task.id)))
 

@@ -2,14 +2,7 @@
 import { STATUS } from './statuses.js'
 import { TEXT } from './presentation.js'
 
-/**
- * The manual status table (the user, 2026-11-30): where Fishball may move a task by hand; nothing
- * else is allowed. Any status may become dropped; any but todo may become done; only in_progress and
- * blocked may become awaiting_review; only in_progress may become blocked (todo leaves only to
- * dropped by hand; the host starts it or blocks it for a wait). in_progress is
- * never set by hand: the host enters it (attach to a todo task, a running attached session, a wait's
- * end; rules.js). The owner's Reopen of a done or dropped task to todo is the owner's own write (owner.js).
- */
+/** The manual status table (the user, 2026-11-30): where Fishball may move a task by hand; in_progress is the host's. */
 export const MANUAL_TARGETS = Object.freeze({
   [STATUS.todo]: Object.freeze([STATUS.watching, STATUS.dropped]),
   [STATUS.inProgress]: Object.freeze([STATUS.watching, STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped]),
@@ -54,12 +47,7 @@ export const CODE = Object.freeze({
   limitReached: 'limit-reached',
   unavailable: 'board-unavailable',
   stale: 'stale',
-  /**
-   * A review decision refused for its actual reason (docs/design/taskboard-v3 "Send back"): the task
-   * left awaiting_review (`status` names where it is now), a newer review replaced it, or an attached
-   * session runs or waits (`sessionId`, `state`). An unknown session state is a verification
-   * failure (`reviewUnavailable` naming the session), never a stale review.
-   */
+  /** A review decision refused for its actual reason; an unknown session state is a verification failure, never a stale review. */
   reviewStatusChanged: 'REVIEW_STATUS_CHANGED',
   reviewReplaced: 'REVIEW_REPLACED',
   reviewSessionBusy: 'REVIEW_SESSION_BUSY',
@@ -78,7 +66,6 @@ export const CODE = Object.freeze({
   sessionAlreadyBound: 'SESSION_ALREADY_BOUND',
   targetUnavailable: 'TARGET_UNAVAILABLE',
   targetAmbiguous: 'TARGET_AMBIGUOUS',
-  /** An attach to a done or dropped task: a closed task never has sessions (the user, 2026-11-30). */
   taskClosed: 'TASK_CLOSED',
   /** Procedures (docs/design/taskboard-procedure): the library, a task's steps and their attachments. */
   procedureNotFound: 'PROCEDURE_NOT_FOUND',

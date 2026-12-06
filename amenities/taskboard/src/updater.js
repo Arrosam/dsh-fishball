@@ -1,17 +1,10 @@
 /**
- * Returns of attached sessions (contract §5 "Returns", §7; proposal "No competing return wake" and
- * "Auto-update: a narrow reader"):
- * - `intercept`: a turn-finished of a session attached to a task is the board's, so core does not
- *   wake Fishball for it; its report becomes the binding's `lastReport` and one held notice in the
- *   board's outbox (admitted at Fishball's next turn, never a wake). Unattached sessions keep core's handling.
- * - `observe`: the scoped auto-update. Only the tasks bound at the return, only todo/in_progress,
- *   only a completed, non-truncated, current work turn, only with an owner-picked model. Exactly one
- *   tool-less model request (model.js); its answer is data, never an action: the only accepted
- *   answer is a noteAppend for those tasks, and anything else (a status, a progress, an unknown or
- *   unbound task, another shape) rejects it whole. It is applied all or nothing: when, at the commit,
- *   the turn is no longer the current work turn or any patched task's binding or actionable status
- *   is gone, nothing is written (`stale`). The update itself sends no message and wakes no one.
- * Both then mark the session idle and ask the scheduler to evaluate.
+ * Returns of attached sessions (contract §5, §7):
+ * - `intercept`: an attached session's turn-finished is the board's (core does not wake Fishball for
+ *   it); its report becomes the binding's `lastReport` and one held notice (never a wake).
+ * - `observe`: the scoped auto-update: for the todo/in_progress tasks bound at a completed,
+ *   non-truncated, current work turn, with the owner's model, one tool-less request whose only accepted
+ *   answer is a noteAppend per task (anything else rejects it whole), applied all or nothing (`stale`).
  */
 import { createHash } from 'node:crypto'
 import { HOST, NAMESPACE } from './constants/host.js'
@@ -70,18 +63,10 @@ function patched(task, row, at) {
   return revisedTask(task, { note: clip([task.note, row.noteAppend.trim()].filter(Boolean).join('\n'), LIMITS.noteChars.max) }, at)
 }
 
-/**
- * @param deps.store, deps.sessions, deps.scheduler, deps.model, deps.instance(), deps.now, deps.logger.
- */
 export function createReturns({ store, sessions, scheduler, model, instance, now, logger }) {
   const log = (doc, taskIds, kind, text, at) => taskIds.reduce((next, taskId) => withActivity(next, taskId, kind, text, at), doc)
 
-  /**
-   * Record the return on its bindings, with its held report notice in the outbox, in the same commit
-   * as the receipt: a restart that re-offers the event finds the receipt and the notice together
-   * (the scheduler's flush delivers it, `wake: false`). The return is an edge for every bound task.
-   * A duplicate (same receipt) records nothing.
-   */
+  /** Record the return and its held report notice in the receipt's commit, so a re-offered event records nothing. */
   async function record(event) {
     const receipt = receiptOf(event)
     const report = reportOf(event)
@@ -124,9 +109,7 @@ export function createReturns({ store, sessions, scheduler, model, instance, now
       if (!await isCurrent()) return skip(WHY.notCurrent)
       const { result } = await store.change((current) => {
         const at = now()
-        // Applied only while the very bindings captured at the return are still active (a detach and
-        // re-attach during the call is a new binding) and every patched task is still actionable;
-        // otherwise the whole patch is discarded (never a partial update).
+        // Only while the very bindings captured at the return are active and every patched task actionable.
         const captured = new Set(bindings.map((binding) => binding.bindingId))
         const live = new Set(current.bindings.filter((binding) => captured.has(binding.bindingId) && isActive(binding)).map((binding) => binding.taskId))
         const indexes = rows.map((row) => current.tasks.findIndex((task) => task.id === row.taskId))
