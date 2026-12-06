@@ -268,6 +268,7 @@ export function registerKeepCases() {
   registerNbRecord(t)
   registerNbLate(t)
   registerNbTamper(t)
+  registerNbApi()
 }
 
 // ============================================================== HT-V3-PUB: I2 publication is a compare-and-swap
@@ -1365,4 +1366,90 @@ function registerNbTamper(t) {
     assert.equal(await s.home.pointerBytes(), pointer, 'chat.json was rewritten')
     await assertStored(p, [source, ...idsOf(j)])
   })
+}
+
+// ---------------------------------------------------------------- NB-API: the contract without a backup
+const NB_API = Object.freeze({
+  /** The 10 states in success order, then the two non-success terminals. */
+  states: Object.freeze(['pending', 'planned', 'archived', 'archive-verified', 'fenced', 'successor-staged', 'published', 'done', 'rolled-back', 'paused']),
+  stepping: Object.freeze(['pending', 'planned', 'archived', 'archive-verified', 'fenced', 'successor-staged', 'published']),
+  fenced: Object.freeze({ action: 'stageSuccessor', next: 'successor-staged' }),
+  withdrawnAction: 'backUp',
+  livePoints: Object.freeze(['journal:', 'stage:', 'seqmap', 'manifest', 'pointer', 'rebind']),
+  recoveryFenced: Object.freeze(['fenced', 'successor-staged']),
+  withdrawnDurable: Object.freeze(['copyWithDigest', 'ensureSpace', 'freeBytes']),
+  digestText: 'fbtest ht-v3-nb digestOf 多语言 🐟 line',
+  journal: Object.freeze({ version: 1, generation: 1, state: 'fenced', sourceSessionId: 'src-1', trigger: Object.freeze({ compactionId: 'cmp-1', endSeq: 100 }), archives: Object.freeze([]), updatedAt: 1765000000000 }),
+  frozen: Object.freeze({ head: 120, digest: 'ab'.repeat(32) }),
+  sha: 'cd'.repeat(32),
+  legacyBackup: Object.freeze({ path: 'history/1/backup/session.v4.jsonl', bytes: 2048, sha256: 'ef'.repeat(32) }),
+})
+
+function registerNbApi() {
+  const t = (id, row, title, fn) => caseTest(id, row, title, {}, fn)
+  const history = async () => (await moduleOf('constants')).HISTORY
+  t('HT-V3-NB-API-EP-01', 'states', 'HISTORY.state holds exactly the 10 states (no backed-up)', async () => {
+    const values = Object.values((await history()).state)
+    assert.deepEqual([...values].sort(), [...NB_API.states].sort())
+    assert.equal(values.includes(V3.noBackup.withdrawnState), false)
+  })
+  t('HT-V3-NB-API-ST-02', 'transitions', 'HISTORY.transitions: one row per stepping state (pending … published), fenced → stageSuccessor → successor-staged, no backUp action, and next from pending walks the 8 success states to done', async () => {
+    const { transitions } = await history()
+    assert.deepEqual(Object.keys(transitions).sort(), [...NB_API.stepping].sort())
+    assert.deepEqual({ action: transitions.fenced?.action, next: transitions.fenced?.next }, NB_API.fenced)
+    assert.equal(Object.values(transitions).some((row) => row.action === NB_API.withdrawnAction), false, 'a backUp action remains')
+    const visited = [NB_API.states[0]]
+    while (transitions[visited.at(-1)] && visited.length <= NB_API.states.length) visited.push(transitions[visited.at(-1)].next)
+    assert.deepEqual(visited, NB_API.states.slice(0, NB_API.stepping.length + 1))
+  })
+  t('HT-V3-NB-API-EP-03', 'fault points, space, recovery', 'HISTORY.rotation.fault names no backup point (journal:, stage:, seqmap, manifest, pointer, rebind remain); HISTORY.rotation has no spaceCopies; HISTORY.recovery.fenced is [fenced, successor-staged]', async () => {
+    const h = await history()
+    const points = Object.values(h.rotation.fault)
+    assert.equal(points.includes(V3.noBackup.withdrawnPoint), false, 'a backup fault point remains')
+    for (const point of NB_API.livePoints) assert.ok(points.includes(point), 'fault point ' + point + ' is missing')
+    assert.equal(Object.hasOwn(h.rotation, 'spaceCopies'), false, 'spaceCopies remains')
+    assert.deepEqual([...h.recovery.fenced], [...NB_API.recoveryFenced])
+  })
+  t('HT-V3-NB-API-EP-04', 'durable exports', 'createDurableFiles() has no copyWithDigest, ensureSpace or freeBytes; it has digestOf', async () => {
+    const files = (await moduleOf('durable')).createDurableFiles()
+    for (const name of NB_API.withdrawnDurable) assert.equal(Object.hasOwn(files, name), false, name + ' remains')
+    assert.equal(typeof files.digestOf, 'function')
+  })
+  // digestOf(file, bytes?): the first bytes (BVA 0, 1, length - 1, length; omitted: the whole file)
+  const whole = Buffer.from(NB_API.digestText)
+  const LENGTHS = [['0 bytes', 0], ['1 byte', 1], ['length - 1', whole.length - 1], ['length', whole.length], ['omitted', undefined]]
+  for (const [row, length] of LENGTHS) {
+    tempCase('HT-V3-NB-API-BVA-05', row, 'digestOf(file, ' + row + ') answers {bytes, sha256} of the first ' + (length ?? 'all') + ' bytes', async (root) => {
+      const file = path.join(root, 'log.jsonl')
+      await fsp.writeFile(file, whole)
+      const expected = whole.subarray(0, length ?? whole.length)
+      const files = (await moduleOf('durable')).createDurableFiles()
+      const out = length === undefined ? await files.digestOf(file) : await files.digestOf(file, length)
+      assert.deepEqual(plain(out), { bytes: expected.length, sha256: sha256Of(expected) })
+    })
+  }
+  // JournalSchema: frozen with and without bytes and sha256; the legacy backup stays readable
+  const base = NB_API.journal
+  const withFrozen = (patch, extra = {}) => ({ ...base, frozen: { ...NB_API.frozen, ...patch }, ...extra })
+  const ROWS = [
+    ['frozen {head, digest} (older journal)', withFrozen({}), true],
+    ['frozen with bytes and sha256', withFrozen({ bytes: 2048, sha256: NB_API.sha }), true],
+    ['frozen bytes 0', withFrozen({ bytes: 0, sha256: NB_API.sha }), true],
+    ['legacy backup beside frozen {head, digest}', withFrozen({}, { backup: NB_API.legacyBackup }), true],
+    ['legacy backup beside frozen with bytes and sha256', withFrozen({ bytes: 2048, sha256: NB_API.sha }, { backup: NB_API.legacyBackup }), true],
+    ['frozen bytes -1', withFrozen({ bytes: -1, sha256: NB_API.sha }), false],
+    ['frozen bytes 1.5', withFrozen({ bytes: 1.5, sha256: NB_API.sha }), false],
+    ['frozen bytes as a string', withFrozen({ bytes: '2048', sha256: NB_API.sha }), false],
+    ['frozen sha256 empty', withFrozen({ bytes: 2048, sha256: '' }), false],
+    ['frozen sha256 a number', withFrozen({ bytes: 2048, sha256: 7 }), false],
+  ]
+  for (const [row, value, ok] of ROWS) {
+    t('HT-V3-NB-API-DT-06', row, 'JournalSchema ' + (ok ? 'accepts' : 'rejects') + ' a journal with ' + row, async () => {
+      const { JournalSchema } = await moduleOf('schema')
+      if (!ok) return assert.throws(() => JournalSchema(structuredClone(value)))
+      const out = plain(JournalSchema(structuredClone(value)))
+      assert.deepEqual(out.frozen, plain(value.frozen), 'frozen read back')
+      assert.deepEqual(out.backup, plain(value.backup), 'backup read back')
+    })
+  }
 }
