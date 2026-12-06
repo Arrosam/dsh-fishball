@@ -241,6 +241,7 @@ export function registerKeepCases() {
   registerR4FlipPause(t)
   registerR4SameTarget(t)
   registerR4Temp(t)
+  registerR4Repair(t)
 }
 
 // ============================================================== HT-V3-PUB: I2 publication is a compare-and-swap
@@ -1047,4 +1048,53 @@ function registerR4Temp(t) {
     assert.ok(inj.done, "harness: the temp's removal after the link was not reached")
     assert.deepEqual(await parsed(w.file), NEXT)
   })
+}
+
+// ---------------------------------------------------------------- R4-REPAIR: chat.json.prev is repaired only for a live generation
+/** A flip whose switch fails after its aside rename (EIO linking the previous pointer's temp): the generation pauses. */
+function failFlipLink(tc, s) {
+  patchFs(tc, 'link', (link) => async (from, to, ...rest) => {
+    const temp = s.home.pointerFile + V3.tempSuffix
+    if (String(to) === s.home.pointerFile && String(from) === temp && s.home.seeded && tempPointer(temp)?.sessionId === sourceOf(s) && tempPointer(temp)?.generation === undefined) throw errnoError(V3.errno.eio)
+    return link(from, to, ...rest)
+  })
+}
+const crashAfter = (point) => async (arg) => { if (arg.point === point && arg.phase === V3.point.after) throw new Error(V3.crash) }
+
+function registerR4Repair(t) {
+  /** [row, how the generation ends (setup of the seeded run), the state it ends in, repaired after a restart]. */
+  const ROWS = [
+    ['rolled-back (a completed flip)', (tc, s) => ({ setup: (p) => failForward(p) }), S.rolledBack, false],
+    ['paused (a flip whose switch failed)', (tc, s) => { failFlipLink(tc, s); return { setup: (p) => failForward(p) } }, S.paused, false],
+    ['done', () => ({}), S.done, true],
+    ['running (crash after journal published)', () => ({ hook: crashAfter(V3.point.journal + S.published) }), S.published, true],
+  ]
+  for (const [row, arrange, state, repaired] of ROWS) {
+    const outcome = repaired ? 'repairs it: chat.json holds the aside pointer again and the manager is its session' : 'does not resurrect it: no chat.json (the legacy path: the next activation creates a new manager), chat.json.prev kept'
+    t('HT-V3-R4-REPAIR-DT-01', row, 'a generation ' + row + ', then chat.json absent beside chat.json.prev (removed by hand / a crash between aside and link): start-up recovery ' + outcome, async (tc) => {
+      const s = t9Scope(tc)
+      const { p } = await seededRun(s, arrange(tc, s))
+      const j = await s.home.latest()
+      assert.equal(j.state, state, 'harness: the generation ended ' + show({ state: j.state, failure: j.failure }) + ', not ' + state)
+      await p.close()
+      const prev = s.home.pointerFile + V3.prevSuffix
+      // repaired rows: a crash between the aside rename and the link (chat.json moved aside); the others: removed by hand
+      if (repaired) await fsp.rename(s.home.pointerFile, prev)
+      else await fsp.rm(s.home.pointerFile)
+      const aside = await fsp.readFile(prev, 'utf8')
+      const next = await reopenHome(s)
+      await resumeOnce(next)
+      assert.equal(await fsp.readFile(prev, 'utf8'), aside, 'chat.json.prev changed or was deleted')
+      if (repaired) {
+        assert.equal(await s.home.pointerBytes(), aside, 'chat.json was not repaired from chat.json.prev')
+        assert.equal(idOf((await bounded(next.manager.activate())).value), JSON.parse(aside).sessionId, 'the manager is not the repaired pointer\'s session')
+        return
+      }
+      assert.equal(await s.home.pointerBytes(), undefined, 'start-up recovery resurrected chat.json.prev (' + aside.trim() + ')')
+      await bounded(next.manager.activate())
+      const created = (await s.home.pointer())?.sessionId
+      assert.ok(created !== undefined && ![sourceOf(s), ...idsOf(j)].includes(created), 'the legacy path did not create a new manager: ' + created)
+      await assertStored(next, [sourceOf(s), ...idsOf(j)])
+    })
+  }
 }
