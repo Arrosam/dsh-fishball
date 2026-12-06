@@ -78,6 +78,8 @@ window.__ModuleLoader__.load({
       const markedBy = (root, hook, value) => visibleNodes(root, hook).find((node) => attr(node, hook) === value)
       /** The rows the scrollport tracks: task cards, Home rows and section toggles (the last only as anchors). */
       const TRACKED = Object.freeze([HOOK.task, HOOK.homeRow, HOOK.sectionToggle])
+      // A redrawn control with the same identity (a quote, a Home group's list control) takes a lost focus back.
+      const IDENTITIES = Object.freeze([HOOK.quote, HOOK.group])
       const markOf = (node) => {
         const hook = TRACKED.find((name) => node.hasAttribute(name))
         return { hook, value: attr(node, hook) }
@@ -188,9 +190,8 @@ window.__ModuleLoader__.load({
           if (!active && movedWriteFocus && focused === root.ownerDocument.body) {
             this.focusFallback(root, movedWriteFocus.status)
           } else if (active && (!root.contains(active) || active.getClientRects().length === 0) && (focused === root.ownerDocument.body || focused === active)) {
-            const quote = attr(active, HOOK.quote)
-            const sameControl = quote ? markedBy(root, HOOK.quote, quote) : undefined
-            this.focusFallback(root, status, sameControl)
+            const identity = IDENTITIES.find((hook) => active.hasAttribute(hook))
+            this.focusFallback(root, status, identity && markedBy(root, identity, attr(active, identity)))
           }
           if (snapshot.animate) this.animateChanges(root, snapshot, live)
         }

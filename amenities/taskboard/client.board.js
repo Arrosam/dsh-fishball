@@ -8,7 +8,7 @@ window.__ModuleLoader__.load({
   factory() {
     function part({
       React, h, ui, BOARD, en, zh, S, HOOK, css, list, request, useLanguage, useWrite, isOpen, openOf, isCompleted,
-      openStatusesOf, statusText, classes, joinText, countLabel, projectTarget, button, iconButton, native, disclosure, Notice, Empty,
+      openStatusesOf, statusText, classes, joinText, countLabel, projectTarget, button, iconButton, native, Notice, Empty,
       Section, Fish, SessionList, runningOf, liveState, countText, tallyText, Glyph, FolderIcon, Root, createFeed,
       useFeed, Corner, Screen, BoardPane, usePlaces, FlowIcon, TaskFlow, ProcedureLibrary, draftOf,
       ProcedureEditorScreen, needsOf, taskDecision, makeReviewRow, useQuote, Summary, StatusSections, FolderRows,
@@ -17,19 +17,19 @@ window.__ModuleLoader__.load({
       const { IconChecklistOutlineRegular, IconCloseOutlineRegular, IconSettingsOutlineRegular, IconTrashOutlineRegular } = ui
 
       /**
-       * The cockpit's numerals: one per open status; pressing one lists that status across Projects. A zero stays focusable
-       * (aria-disabled); a pressed one always releases. Home's filter (`view.filter`) is `{ status }` from a numeral or
-       * `{ zone }` from an expanded zone, never both.
+       * Home lists one group alone (`view.filter`): a status across Projects (`{ status }`) or a row zone (`{ zone }`). A numeral
+       * and a zone's heading are the one control that lists it (the owner, 2026-12-06): pressed while listed, pressed again (or
+       * the ×) releasing; an empty one stays focusable (aria-disabled). Its group hook lets the focus follow a redraw.
        */
-      const Pulse = ({ view, view: { t }, counts }) => h('div', { className: S.pulse, role: 'group', 'aria-label': t('openByStatus') }, BOARD.open.map((status) => {
-        const n = counts?.[status] ?? 0
-        const pressed = view.filter?.status === status
-        return native({
-          key: status, className: S.pulseTile, [HOOK.status]: status, [HOOK.pulse]: status,
-          'aria-pressed': pressed, 'aria-disabled': n === 0 && !pressed, 'aria-label': countText(t, status, n),
-          onClick: () => { if (n > 0 || pressed) view.setFilter(pressed ? undefined : { status }) },
-        }, h('strong', null, n), h('span', null, statusText(t, status)))
-      }))
+      const isListed = (view, group) => view.filter?.status === group.status && view.filter?.zone === group.zone
+      const toggleListed = (view, group) => view.setFilter(isListed(view, group) ? undefined : group)
+      const listControl = (view, group, count, props, ...children) => native({
+        ...props, [HOOK.group]: JSON.stringify(group), 'aria-pressed': isListed(view, group), 'aria-disabled': count === 0 && !isListed(view, group),
+        onClick: () => { if (count > 0 || isListed(view, group)) toggleListed(view, group) },
+      }, ...children)
+      /** The cockpit's numerals: one per open status. */
+      const Pulse = ({ view, view: { t }, counts }) => h('div', { className: S.pulse, role: 'group', 'aria-label': t('openByStatus') }, BOARD.open.map((status) => [status, counts?.[status] ?? 0]).map(([status, n]) => listControl(view, { status }, n,
+        { key: status, className: S.pulseTile, [HOOK.status]: status, [HOOK.pulse]: status, 'aria-label': countText(t, status, n) }, h('strong', null, n), h('span', null, statusText(t, status)))))
 
       /** `inert` as DSH's React 18.3 passes it: a string (`true` is dropped with a warning); revisit on React 19. */
       const INERT = Object.freeze({ inert: '' })
@@ -59,24 +59,21 @@ window.__ModuleLoader__.load({
        */
       const Zone = ({ zone, title, heading = title, count, tools, attrs, children }) => h('section', { className: classes(S.zone, S.enter), [HOOK.zone]: zone, 'aria-label': title, ...attrs },
         h('div', { className: S.zoneHead }, h('h3', null, heading), count === undefined ? null : h('span', { className: S.zoneCount }, count), tools), children)
-      /** The × that releases Home's filter (a numeral's status or an expanded zone). */
-      const clearFilter = (view) => iconButton(view.t('back'), IconCloseOutlineRegular, () => view.setFilter(undefined), { [HOOK.action]: BOARD.action.clearFilter })
       /** Home rows drawn from their specs (`{ key, task, state, action }`); `peek` crops the last. */
       const homeList = (view, rows, peek) => h('ul', { className: S.homeList }, rows.map((row) => h(HomeRow, { ...row, view })), peek ? h(HomeRow, { ...peek, view, peek: true }) : null)
       /**
-       * A row zone (Needs you, Running, Blocked): its first BOARD.zoneRows rows and the next one peeking. A zone with more
-       * rows expands into Home's filter of its own (all its rows and the filter's ×) from its heading button, its peek or
-       * any plain part of it; the rows' own controls act for themselves. A status filter is `expanded` too.
+       * A row group (Needs you, Running, Blocked, or a listed `status`) headed by its list control. Unlisted: BOARD.zoneRows rows,
+       * the next peeking, and any plain part (the peek too) lists it; rows' controls act for themselves. Listed: all rows and the ×.
        */
-      function RowsZone({ view, zone, title, rows, expandable = true, expanded = false }) {
-        const more = expandable && rows.length > BOARD.zoneRows
-        const toggle = () => view.setFilter(expanded ? undefined : { zone })
-        const heading = expandable && (more || expanded)
-          ? disclosure({ open: expanded, className: S.zoneToggle, [HOOK.action]: BOARD.action.expandZone, onClick: toggle }, title)
-          : title
-        const expandOnClick = more && !expanded ? { onClick: (event) => { if (!event.target.closest(BOARD.interactive)) toggle() } } : undefined
-        return h(Zone, { zone, title, heading, count: rows.length, tools: expanded ? clearFilter(view) : undefined, attrs: expandOnClick },
-          expanded ? (rows.length > 0 ? homeList(view, rows) : h(Empty, { t: view.t })) : homeList(view, rows.slice(0, BOARD.zoneRows), more ? rows[BOARD.zoneRows] : null))
+      function RowsZone({ view, zone, status, title, rows }) {
+        const group = status ? { status } : { zone }
+        const listed = isListed(view, group)
+        const more = !listed && rows.length > BOARD.zoneRows
+        const heading = listControl(view, group, rows.length, { className: S.zoneToggle, [HOOK.action]: BOARD.action.expandZone }, title)
+        const listOnClick = listed ? undefined : { onClick: (event) => { if (!event.target.closest(BOARD.interactive)) toggleListed(view, group) } }
+        const clear = listed ? iconButton(view.t('back'), IconCloseOutlineRegular, () => toggleListed(view, group), { [HOOK.action]: BOARD.action.clearFilter }) : undefined
+        return h(Zone, { zone, title, heading, count: rows.length, tools: clear, attrs: listOnClick },
+          listed && rows.length === 0 ? h(Empty, { t: view.t }) : homeList(view, listed ? rows : rows.slice(0, BOARD.zoneRows), more ? rows[BOARD.zoneRows] : null))
       }
 
       /** "Show completed (N)" / "Hide completed (N)": the Project tiles whose whole subtree is closed. */
@@ -101,8 +98,8 @@ window.__ModuleLoader__.load({
       }
 
       /**
-       * Home's body: a pressed numeral's tasks (with the owner's Approve where it applies); an expanded zone alone with all its
-       * rows; else the zones (Needs you, Running, Blocked; an empty one left out), the root Projects' tiles, unassigned sessions
+       * Home's body: a listed group alone (a numeral's tasks with the owner's Approve where it applies, or a zone's rows); else
+       * the zones (Needs you, Running, Blocked; an empty one left out), the root Projects' tiles, unassigned sessions
        * and memos. The global procedures open from the cockpit's corner.
        */
       function Home({ view, view: { t }, board }) {
@@ -113,18 +110,16 @@ window.__ModuleLoader__.load({
         // Every decision a task waits on, each Approve named by its own review: sibling step reviews of one
         // stage can wait at once, and a filtered row must not hide any of them.
         const actionsOf = (task) => needs.get(task).filter((item) => item.action).map((item) => h(React.Fragment, { key: item.key }, item.action))
-        const { status, zone } = view.filter ?? {}
-        if (status) {
-          const rows = open.filter((task) => task.status === status).map((task) => row(task, live(task), actionsOf(task)))
-          return h(RowsZone, { view, zone: BOARD.zone.filter, title: statusText(t, status), rows, expandable: false, expanded: true })
-        }
         const zones = [
           { zone: BOARD.zone.needs, title: t('needsYou'), rows: [...needs].flatMap(([task, items]) => items.map((item) => row(task, item.state, item.action, task.id + item.key))) },
           { zone: BOARD.zone.running, title: t('runningZone'), rows: open.filter((task) => runningOf(task) > 0).map((task) => row(task, live(task))) },
           { zone: BOARD.zone.blocked, title: statusText(t, BOARD.blocked), rows: open.filter((task) => task.status === BOARD.blocked && needs.get(task).length === 0).map((task) => row(task, live(task))) },
         ]
-        const expanded = zones.find((item) => item.zone === zone)
-        if (expanded) return h(RowsZone, { view, ...expanded, expanded: true })
+        const { status, zone } = view.filter ?? {}
+        const listed = status
+          ? { zone: BOARD.zone.filter, status, title: statusText(t, status), rows: open.filter((task) => task.status === status).map((task) => row(task, live(task), actionsOf(task))) }
+          : zones.find((item) => item.zone === zone)
+        if (listed) return h(RowsZone, { view, ...listed })
         // A Project's tile counts what needs the owner anywhere in its subtree.
         const needy = new Map()
         for (const [task, items] of needs) for (const level of view.forest.path(task.project_id)) needy.set(level.id, (needy.get(level.id) ?? 0) + items.length)
@@ -220,8 +215,7 @@ window.__ModuleLoader__.load({
         const id = React.useId()
         const [sections, setSections] = React.useState(() => new Map())
         const [showCompleted, setShowCompleted] = React.useState(false)
-        // Home's filter: a pressed pulse numeral's `{ status }` (that open status across every Project) or an
-        // expanded zone's `{ zone }` (all its rows); none: the zones.
+        // Home's listed group (`{ status }` or `{ zone }`, see listControl); none: the zones.
         const [homeFilter, setHomeFilter] = React.useState(undefined)
         // The procedure screens: the library's location, the editor's draft and the task whose flow is open.
         const [procedureScope, setProcedureScope] = React.useState(BOARD.home)

@@ -188,7 +188,7 @@ window.__ModuleLoader__.load({
           editor: 'data-fishball-procedure-editor', flow: 'data-fishball-procedure-flow', field: 'data-fishball-field',
           current: 'data-current', parallel: 'data-parallel',
           quoteTip: 'data-fishball-quote-tip', zone: 'data-fishball-zone', homeRow: 'data-fishball-home-row', pulse: 'data-fishball-pulse', completed: 'data-fishball-completed', needs: 'data-fishball-needs',
-          peek: 'data-fishball-peek',
+          peek: 'data-fishball-peek', group: 'data-fishball-group',
           bar: 'data-fishball-status-bar', segment: 'data-fishball-segment', segmentCount: 'data-count',
         }),
         /** The board's root wears its mode: the board is read-only, so always `view`. */
