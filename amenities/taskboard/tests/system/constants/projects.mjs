@@ -1,12 +1,7 @@
 /**
- * V3 Projects (docs/design/taskboard-v3/README.md, the lead's contract of 2026-12-04): the Default Project, the
- * project tool and delete route, the removed task-tree keys and the guide's Project sentence.
- */
-// ================================================================= V3: Projects (docs/design/taskboard-v3/README.md)
-/**
- * V3 (the lead's contract, "Data model" and "Manager tools"): the reserved Default Project, the actions of
- * taskboard_project, its refusal codes and fields, the path separator, the name bound (code points after trimming), the
- * old-depth boundary (the removed task tree stopped at five levels) and the delete preview / receipt keys.
+ * V3 Projects (docs/design/taskboard-v3/README.md, the lead's contract of 2026-12-04): the reserved Default Project, the
+ * taskboard_project actions, codes and fields, the path separator, the name bound (code points after trimming), the old
+ * depth boundary and the delete preview / receipt keys.
  */
 export const PROJECT = Object.freeze({
   defaultId: 'p_default', defaultName: 'Default Project', idPrefix: 'p_', separator: '/', nameMax: 200,
@@ -23,7 +18,6 @@ export const PROJECT = Object.freeze({
   /** Updated, TBP3 §2.6: the preview also names the procedures owned by the subtree (procedure_ids, procedures count). */
   previewKeys: Object.freeze(['confirm_token', 'destination', 'id', 'procedure_ids', 'procedures', 'project_ids', 'project_path', 'projects', 'sessions', 'task_ids', 'tasks']),
   deletedKeys: Object.freeze(['destination', 'id', 'operation_id', 'project_path', 'removed_project_ids', 'sessions', 'task_ids']),
-  outcomes: Object.freeze(['released', 'stopped', 'failed', 'detached', 'unknown']),
   route: '/api/fishball-taskboard/project/delete',
   /** Test data: a Project-ID spelling of the uuid kind, and a well-formed id no board holds. */
   uuidId: 'p_00000000-0000-4000-8000-000000000001',

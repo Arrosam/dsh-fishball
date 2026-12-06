@@ -1,14 +1,7 @@
 /**
- * TBP3 procedures (docs/design/taskboard-procedure/README.md, the owner's answers Q1–Q11, the lead's names of
- * 2026-12-05).
- */
-/**
- * TBP3: the approved design docs/design/taskboard-procedure/README.md (§n) with the owner's answers to
- * OPEN-QUESTIONS.md (Q1–Q11, binding) and the lead's fixed names of 2026-12-05 (tools, owner route, codes, ID prefixes,
- * blockedReason values, the TaskView / board view members, wake.state next-step, the delete answer):
- * - the two tools' actions, the owner route, the step states and the library bounds (Q9);
- * - the refusal codes and fields; the delete answer's keys;
- * - the fixed wake instructions and the per-step wake line (§2.6, verbatim).
+ * TBP3 procedures: the approved design docs/design/taskboard-procedure/README.md (§n), the owner's answers Q1–Q11 and the
+ * lead's fixed names of 2026-12-05: the tools' actions, the owner route, the step states, the Q9 bounds, the refusal
+ * codes and fields, the view and delete-answer keys, and the fixed wake texts (§2.6, verbatim).
  */
 export const PROCEDURE = Object.freeze({
   idPrefix: 'pr_', stepPrefix: 'ps_',
@@ -29,7 +22,6 @@ export const PROCEDURE = Object.freeze({
   /** §1 per-task snapshot / the lead: TaskView.procedure's members and a step view's (review_record only in review). */
   viewKeys: Object.freeze(['complete', 'name', 'source', 'stage', 'stages']),
   stepKeys: Object.freeze(['id', 'instruction', 'name', 'review', 'sessions', 'state']),
-  sourceKeys: Object.freeze(['id', 'name', 'project_id', 'version']),
   /** The lead: delete answers {deleted: id, tasks_using: n}; list entries carry scope and tasks_using. */
   deleted: 'deleted', tasksUsing: 'tasks_using', scope: 'scope',
   wakeState: 'next-step',

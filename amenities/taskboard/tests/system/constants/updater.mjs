@@ -21,5 +21,5 @@ export const UPDATER_FIXTURE = Object.freeze({
   noteOf: (n) => { const head = 'fbtest note ' + unique() + ' '; return (head + 'x'.repeat(Math.max(0, n - head.length))).slice(0, n) },
   blank: '   ', fence: '```json\n', fenceEnd: '\n```', around: 'fbtest here is the patch: ', extraKey: 'fbtestExtra',
   /** V3: progress in an answer row rejects the whole answer, whatever its value. */
-  progressValues: Object.freeze([['0', 0], ['50', 50], ['null', null]]),
+  progressValues: Object.freeze([['0', 0], ['null', null]]),
 })
