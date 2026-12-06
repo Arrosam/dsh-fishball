@@ -7,12 +7,15 @@ import { CATALOG, DENIED, ENDPOINT, fakeLlm, fakeOwnerConnection, hostedRow, OWN
 import { fakeDeadlines, observe } from './support/deadlines.mjs'
 
 const CASE = { timeout: 5_000 }
-const POLL = Object.freeze({ defaultSeconds: 30, minSeconds: 15, maxSeconds: 600, edited: 45 })
 const HTTP = Object.freeze({ ok: 200, invalid: 400, conflict: 409 })
 const CODE = Object.freeze({ invalid: 'invalid-settings', route: 'route-unavailable', conflict: 'revision-conflict' })
 const CONFIGURED_TIMEOUT = 300
 const SAVED_TIMEOUT = 45
 const DIGEST_UPDATED = '08:15'
+/** Another field's edit, for rows about the switch and the model. */
+const EDIT = Object.freeze({ digestTime: DIGEST_UPDATED })
+/** PUSH: the retired polling interval (any value). Every SAVED record still carries it; GET and a Save leave it out. */
+const RETIRED_POLL = Object.freeze({ pollIntervalSeconds: 30 })
 const STATUS_VIEW = '?view=status'
 const SETTINGS_DEADLINE_MS = 30_000
 const SUBMITTED_PASSWORD = 'SYNTHETIC_SUBMITTED_PASSWORD'
@@ -78,7 +81,7 @@ const REFUSED = [
   ['TS-03', 'with the retired alwaysWakeSenders', { alwaysWakeSenders: [] }],
   ...['true', 1, null].map((enabled) => ['TS-03', 'enabled ' + JSON.stringify(enabled), { enabled }]),
   ...[TIMEOUT.minSeconds - 1, TIMEOUT.maxSeconds + 1, 5.5, '120', -1, null].map((seconds) => ['TT-05', 'timeout ' + JSON.stringify(seconds), { modelTimeoutSeconds: seconds }]),
-  ...[POLL.minSeconds - 1, POLL.maxSeconds + 1].map((seconds) => ['BVA', 'poll ' + seconds, { pollIntervalSeconds: seconds }]),
+  ['PUSH', 'with the retired pollIntervalSeconds', RETIRED_POLL],
   ['TS-12', 'the digest on with no time zone', { digestEnabled: true, timeZone: null }],
 ].map(([id, label, changes]) => [id, label, SAVED.on, changes, null, HTTP.invalid, CODE.invalid])
 
@@ -86,23 +89,22 @@ const REFUSED = [
 // enabling), TT-04 / TS-11 / BVA accepted values, and REFUSED.
 // [id, label, saved before (undefined: nothing), changes over the served settings, model made unavailable, HTTP status, code, must not probe]
 for (const [id, label, saved, changes, unavailable, status, code, noProbe] of [
-  ['TS-02', 'OFF, no model', undefined, { pollIntervalSeconds: POLL.edited }, null, HTTP.ok, null, true],
+  ['TS-02', 'OFF, no model', undefined, EDIT, null, HTTP.ok, null, true],
   ['TS-02', 'OFF, a new model, available', undefined, { route: PRIMARY }, null, HTTP.ok, null, true],
   ['TS-02', 'OFF, a new model, unavailable', undefined, { route: PRIMARY }, PRIMARY, HTTP.ok, null, true],
-  ['TS-02', 'OFF → OFF, the saved model now unavailable', SAVED.off, { pollIntervalSeconds: POLL.edited }, PRIMARY, HTTP.ok, null, true],
+  ['TS-02', 'OFF → OFF, the saved model now unavailable', SAVED.off, EDIT, PRIMARY, HTTP.ok, null, true],
   ['TS-02', 'ON → OFF, the saved model now unavailable', SAVED.on, { enabled: false }, PRIMARY, HTTP.ok, null, true],
   ['TS-02', 'ON → OFF with a new model, unavailable', SAVED.on, { enabled: false, route: OTHER_MODEL }, OTHER_MODEL, HTTP.ok, null, true],
   ['TS-02', 'ON with no model', undefined, { enabled: true }, null, HTTP.invalid, CODE.invalid],
-  ['TS-02', 'ON → ON, the same model now unavailable', SAVED.on, { pollIntervalSeconds: POLL.edited }, PRIMARY, HTTP.ok, null, true],
+  ['TS-02', 'ON → ON, the same model now unavailable', SAVED.on, EDIT, PRIMARY, HTTP.ok, null, true],
   ['TS-02', 'OFF → ON, the saved model, available', SAVED.off, { enabled: true }, null, HTTP.ok],
   ['TS-02', 'OFF → ON, the saved model, unavailable', SAVED.off, { enabled: true }, PRIMARY, HTTP.conflict, CODE.route],
   ['TS-02', 'OFF → ON with a new model, available', undefined, { enabled: true, route: PRIMARY }, null, HTTP.ok],
   ['TS-02', 'OFF → ON with a new model, unavailable', undefined, { enabled: true, route: PRIMARY }, PRIMARY, HTTP.conflict, CODE.route],
   ['TS-02', 'ON, a new model, available', SAVED.on, { route: OTHER_MODEL }, null, HTTP.ok],
   ['TS-02', 'ON, a new model, unavailable', SAVED.on, { route: OTHER_MODEL }, OTHER_MODEL, HTTP.conflict, CODE.route],
-  ['TS-02', 'a stale revision', SAVED.on, { revision: 0, pollIntervalSeconds: POLL.edited }, null, HTTP.conflict, CODE.conflict],
+  ['TS-02', 'a stale revision', SAVED.on, { ...EDIT, revision: 0 }, null, HTTP.conflict, CODE.conflict],
   ...[TIMEOUT.minSeconds, TIMEOUT.maxSeconds].map((seconds) => ['TT-04', 'timeout ' + seconds, SAVED.on, { modelTimeoutSeconds: seconds }, null, HTTP.ok]),
-  ...[POLL.minSeconds, POLL.maxSeconds].map((seconds) => ['BVA', 'poll ' + seconds, SAVED.on, { pollIntervalSeconds: seconds }, null, HTTP.ok]),
   ['TS-11', 'ON with no time zone and the digest off', SAVED.on, { timeZone: null, digestEnabled: false }, null, HTTP.ok],
   ...REFUSED,
 ]) {
@@ -186,12 +188,12 @@ test('TS-01 GET with nothing saved: exactly the v2 keys, OFF, no model, timeout 
   const initial = await read()
   assert.deepEqual(Object.keys(initial).sort(), ['catalog', 'ok', 'routeAvailable', 'settings', 'status'])
   assert.deepEqual(initial.settings, { revision: 0, enabled: false, route: null, modelTimeoutSeconds: TIMEOUT.defaultSeconds,
-    pollIntervalSeconds: POLL.defaultSeconds, digestTime: OWNER_DEFAULTS.digestTime, timeZone: null, digestEnabled: false })
+    digestTime: OWNER_DEFAULTS.digestTime, timeZone: null, digestEnabled: false })
   assert.deepEqual(initial.catalog.providers.map(({ id, models }) => [id, models.map((model) => model.id)]),
     Object.entries(CATALOG).map(([id, { models }]) => [id, models]))
   assert.ok(initial.catalog.providers.every(({ models }) => models.every((model) => !Object.hasOwn(model, 'disclosure'))), 'no disclosure')
   assert.equal(initial.status.configured, false)
-  const changes = { pollIntervalSeconds: POLL.maxSeconds, digestEnabled: true, digestTime: DIGEST_UPDATED, timeZone: ZONE.newYork, enabled: true, route: PRIMARY }
+  const changes = { digestEnabled: true, digestTime: DIGEST_UPDATED, timeZone: ZONE.newYork, enabled: true, route: PRIMARY }
   const { status, body } = await row.http.request({ ...initial.settings, ...changes })
   assert.equal(status, HTTP.ok, JSON.stringify(body))
   assert.partialDeepStrictEqual(body.settings, changes)

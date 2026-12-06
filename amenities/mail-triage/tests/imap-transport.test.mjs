@@ -5,9 +5,11 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createServer } from 'node:tls'
+import { setImmediate } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { createImap } from '../src/imap.js'
 import { temps } from './fixtures.mjs'
+import { fakeDeadlines } from './support/deadlines.mjs'
 
 const execFile = promisify(execFileCallback)
 const WIRE = Object.freeze({
@@ -41,11 +43,13 @@ function fixtureCertificate() {
   })
 }
 
-// This fixture observes the actual TLS wire rather than trusting an adapter's "read-only" option.
+// This fixture observes the actual TLS wire rather than trusting an adapter's "read-only" option. `state.idle` offers IDLE;
+// `arrive()` adds a message (announced at once to an IDLE session, else in the next NOOP reply); `drop()` cuts every connection.
 async function loopback(t) {
   const sockets = new Set()
   const commands = []
-  const state = { seen: false, uidValidity: WIRE.uidValidity, throttle: false }
+  const state = { seen: false, uidValidity: WIRE.uidValidity, throttle: false, idle: true, exists: 1, connections: 0, changes: 0 }
+  const idling = new Map()
   let server
   let mail
   t.after(async () => {
@@ -55,30 +59,34 @@ async function loopback(t) {
     }
   })
   const { key, cert } = await fixtureCertificate()
+  const capabilities = () => 'IMAP4rev1' + (state.idle ? ' IDLE' : '')
   server = createServer({ key, cert }, (socket) => {
     let input = ''
     const send = (...lines) => socket.write(lines.join(CRLF) + CRLF)
-    send('* OK [CAPABILITY IMAP4rev1] Synthetic Inbox')
+    send('* OK [CAPABILITY ' + capabilities() + '] Synthetic Inbox')
     socket.setEncoding('utf8')
     socket.on('data', (data) => {
       input += data
       for (let end; (end = input.indexOf(CRLF)) >= 0;) {
         const line = input.slice(0, end)
         input = input.slice(end + CRLF.length)
+        if (line === 'DONE' && idling.has(socket)) { commands.push(line); send(idling.get(socket) + ' OK IDLE terminated'); idling.delete(socket); continue }
         const [, tag, command] = /^(\S+) (.*)$/.exec(line) ?? []
         if (!command) continue
         const verb = command.split(' ')[0].toUpperCase()
         const ok = (text = 'completed') => send(tag + ' OK ' + text)
         // Do not retain fixture credentials, even in test failure output.
         commands.push(verb === 'LOGIN' || verb === 'AUTHENTICATE' ? verb : command)
-        if (verb === 'CAPABILITY') { send('* CAPABILITY IMAP4rev1'); ok() }
-        else if (verb === 'LOGIN' || verb === 'NOOP') ok()
+        if (verb === 'CAPABILITY') { send('* CAPABILITY ' + capabilities()); ok() }
+        else if (verb === 'LOGIN') ok()
+        else if (verb === 'NOOP') { send('* ' + state.exists + ' EXISTS'); ok() }
+        else if (verb === 'IDLE' && state.idle) { idling.set(socket, tag); send('+ idling') }
         else if (verb === 'LIST' || verb === 'LSUB') { send('* ' + verb + ' (\\HasNoChildren) "/" "INBOX"'); ok() }
         else if (verb === 'LOGOUT') { send('* BYE fixture logout', tag + ' OK logout'); socket.end() }
         else if (verb === 'EXAMINE' || verb === 'SELECT') {
           if (state.throttle) send(tag + ' NO [LIMIT] Too many simultaneous connections')
           else {
-            send('* FLAGS (\\Seen)', '* 1 EXISTS', '* 0 RECENT', '* OK [UIDVALIDITY ' + state.uidValidity + '] epoch', '* OK [UIDNEXT ' + (WIRE.uid + 1) + '] next')
+            send('* FLAGS (\\Seen)', '* ' + state.exists + ' EXISTS', '* 0 RECENT', '* OK [UIDVALIDITY ' + state.uidValidity + '] epoch', '* OK [UIDNEXT ' + (WIRE.uid + state.exists) + '] next')
             ok(verb === 'EXAMINE' ? '[READ-ONLY] examine' : '[READ-WRITE] select')
           }
         } else if (/^UID FETCH\b/i.test(command)) {
@@ -103,19 +111,26 @@ async function loopback(t) {
     })
   })
   server.on('connection', (socket) => {
+    state.connections++
     sockets.add(socket)
     socket.on('error', () => {})
-    socket.once('close', () => sockets.delete(socket))
+    socket.once('close', () => { sockets.delete(socket); idling.delete(socket) })
   })
   server.listen(0, WIRE.host)
   await once(server, 'listening')
   const refs = []
   return {
-    state, commands, refs,
+    state, commands, refs, sockets,
+    count: (verb) => commands.filter((line) => line.split(' ')[0].toUpperCase() === verb).length,
+    arrive() {
+      state.exists++
+      for (const socket of idling.keys()) socket.write('* ' + state.exists + ' EXISTS' + CRLF)
+    },
+    drop() { for (const socket of sockets) socket.destroy() },
     open({ trustFixture = true } = {}) {
       const config = { host: WIRE.host, port: server.address().port, user: WIRE.user, mailbox: 'INBOX', credentialRef: WIRE.credentialRef }
       const resolvePassword = (ref) => { refs.push(ref); return WIRE.password }
-      mail = createImap({ config, resolvePassword, ...(trustFixture ? { fixture: { ca: cert } } : {}) })
+      mail = createImap({ config, resolvePassword, onChange: () => { state.changes++ }, ...(trustFixture ? { fixture: { ca: cert } } : {}) })
       return mail
     },
   }
@@ -158,4 +173,54 @@ test('wire: Gmail connection-limit reply becomes a typed throttle', { timeout: W
   fixture.state.throttle = true
   const mail = fixture.open()
   await assert.rejects(mail.snapshot(AbortSignal.timeout(WIRE.timeoutMs)), { code: 'rate-limited' })
+})
+
+// Push (the owner: check mail as it arrives, never on a timer). imapflow's auto-IDLE starts after 15 s of quiet; IDLE is
+// re-issued at maxIdleTime (25 min); without IDLE its fallback sends a NOOP every 2 min.
+const PUSH = Object.freeze({ autoIdleMs: 15_000, maxIdleMs: 1_500_000, noopMs: 120_000, edgeMs: 1, quietMs: 300, waitMs: 2_000 })
+
+/** Wait (real time, at most `ms`) until `predicate()` holds; fake timers do not stop setImmediate. */
+async function waitFor(predicate, ms = PUSH.waitMs) {
+  for (const end = Date.now() + ms; !predicate() && Date.now() < end;) await setImmediate()
+  return Boolean(predicate())
+}
+
+test('PUSH wire: an IDLE server — snapshot reports push; the session idles; EXISTS calls onChange; IDLE is re-issued at 25 min (BVA ±1 ms); a drop calls onChange; disconnect() closes and the next snapshot reconnects', { timeout: WIRE.timeoutMs }, async (t) => {
+  const fixture = await loopback(t)
+  const mail = fixture.open()
+  const snapshot = () => mail.snapshot(AbortSignal.timeout(WIRE.timeoutMs))
+  assert.equal((await snapshot()).push, true)
+  const clock = fakeDeadlines(t)
+  await clock.advance(PUSH.autoIdleMs)
+  assert.ok(await waitFor(() => fixture.count('IDLE') === 1), 'the connection stays open in IDLE: ' + fixture.commands)
+  fixture.arrive()
+  assert.ok(await waitFor(() => fixture.state.changes === 1), 'the announced mail calls onChange at once, with no timer advance')
+  await clock.advance(PUSH.maxIdleMs - PUSH.edgeMs)
+  assert.equal(await waitFor(() => fixture.count('DONE') > 0, PUSH.quietMs), false, 'IDLE is not broken before 25 min')
+  await clock.advance(PUSH.edgeMs)
+  assert.ok(await waitFor(() => fixture.count('DONE') === 1 && fixture.count('IDLE') === 2), 'IDLE is re-issued at 25 min: ' + fixture.commands)
+  fixture.drop()
+  assert.ok(await waitFor(() => fixture.state.changes === 2), 'a drop calls onChange')
+  fixture.arrive()
+  assert.deepEqual([(await snapshot()).uidNext, fixture.state.connections], [WIRE.uid + 3, 2], 'the next snapshot reconnects and sees mail that arrived while down')
+  await mail.disconnect()
+  assert.ok(await waitFor(() => fixture.sockets.size === 0), 'disconnect() closes the connection')
+  await snapshot()
+  assert.equal(fixture.state.connections, 3, 'the transport is not disposed: the next snapshot reconnects')
+})
+
+test('PUSH wire: a server without IDLE — snapshot reports push false; the NOOP check every 2 min delivers new mail to onChange', { timeout: WIRE.timeoutMs }, async (t) => {
+  const fixture = await loopback(t)
+  fixture.state.idle = false
+  const mail = fixture.open()
+  assert.equal((await mail.snapshot(AbortSignal.timeout(WIRE.timeoutMs))).push, false)
+  const clock = fakeDeadlines(t)
+  await clock.advance(PUSH.autoIdleMs)
+  assert.ok(await waitFor(() => fixture.count('NOOP') >= 1), 'the fallback check starts: ' + fixture.commands)
+  const noops = fixture.count('NOOP')
+  fixture.arrive()
+  await clock.advance(PUSH.noopMs - PUSH.edgeMs)
+  assert.equal(await waitFor(() => fixture.count('NOOP') > noops, PUSH.quietMs), false, 'no check before 2 min')
+  await clock.advance(PUSH.edgeMs)
+  assert.ok(await waitFor(() => fixture.count('NOOP') > noops && fixture.state.changes > 0), 'the 2-min NOOP finds the new mail and calls onChange')
 })

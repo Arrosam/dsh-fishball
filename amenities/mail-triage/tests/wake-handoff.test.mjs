@@ -5,7 +5,7 @@ import { attachedWorld, HANDOFF, includesMail, INTERVAL, MAIL, VERDICT, WAKE_REP
 
 const FIRST_UID = 1
 const EDGE_MS = 1
-const POLL_MS = INTERVAL.standard
+const STEP_MS = INTERVAL.standard
 const DEBOUNCE_MS = 15_000
 const SEND_GAP_MS = HANDOFF.sendGapMs
 const MAX_BATCH = 10
@@ -26,9 +26,9 @@ async function seedBatches(w, count, delivery) {
   return batches
 }
 const sealedWith = (state, subject) => state.batches.find(({ entries }) => entries.some((entry) => entry.subject === subject))
-/** The next poll, then the debounce of what it found. */
+/** A tick after the announced arrival, then the debounce of what it found. */
 async function debounced(w) {
-  await w.after(POLL_MS)
+  await w.after(STEP_MS)
   await w.after(DEBOUNCE_MS)
 }
 
@@ -65,13 +65,13 @@ for (const [label, count, delivery, reply, outcome] of [
   })
 }
 
-test('TS-05 OFF → ON → OFF → ON: OFF does no mailbox, model or hand-off work and refuses admission at once; ON again hands the same sealed batch over under the same key', async (t) => {
+test('TS-05 PUSH OFF → ON → OFF → ON: OFF closes the IMAP connection, does no mailbox, model or hand-off work and refuses admission at once; ON again reconnects, catches up and hands the same sealed batch over under the same key', async (t) => {
   const w = await world(t, { owner: null })
   w.sink.reply = MANAGER.pending
   const admits = (dedupeKey) => w.shadow.allowWake({ dedupeKey, phase: ADMISSION })
   const work = () => Object.values(w.calls).map((calls) => calls.length)
   const idle = work()
-  await w.after(POLL_MS)
+  await w.after(STEP_MS)
   assert.deepEqual(work(), idle, 'a fresh store is OFF')
   await w.set({})
   await w.tick()
@@ -83,6 +83,8 @@ test('TS-05 OFF → ON → OFF → ON: OFF does no mailbox, model or hand-off wo
   assert.deepEqual([admits(original.dedupeKey), admits(HANDOFF.keyPrefix + randomUUID())], [true, false], 'ON admits only the head batch')
   await w.set({ enabled: false })
   assert.equal(admits(original.dedupeKey), false, 'switching OFF refuses admission at once')
+  await w.tick()
+  assert.ok(w.mailbox.disconnects > 0, 'switching OFF closes the IMAP connection')
   const off = work()
   const whileOff = w.add(FIRST_UID + 1, { answer: VERDICT.important })
   await w.reopen()
@@ -95,6 +97,7 @@ test('TS-05 OFF → ON → OFF → ON: OFF does no mailbox, model or hand-off wo
   await w.after(SEND_GAP_MS)
   assert.deepEqual([w.sent.length, w.sent[1].dedupeKey, w.sent[1].text], [2, original.dedupeKey, original.text])
   includesMail(w.sent[1], [important], [whileOff])
+  assert.ok(w.rows().some(({ subject }) => subject === whileOff), 'ON again reconnects and catches up the mail that arrived while OFF')
   await w.reopen()
   await w.after(SEND_GAP_MS)
   assert.equal(w.sent.filter(({ dedupeKey }) => dedupeKey === original.dedupeKey).length, 2, 'a durably admitted batch is not retried after restart')
@@ -103,14 +106,14 @@ test('TS-05 OFF → ON → OFF → ON: OFF does no mailbox, model or hand-off wo
 test('a full important batch reserves room for the oldest held header and leaves overflow out', async (t) => {
   const w = await attachedWorld(t)
   const oldest = w.add(FIRST_UID, { subject: 'First held fixture', answer: VERDICT.ambiguous })
-  await w.after(POLL_MS)
+  await w.after(STEP_MS)
   // Queue age, rather than a potentially out-of-order message timestamp, determines priority.
-  const younger = w.add(FIRST_UID + 1, { subject: 'Second held fixture', receivedAt: w.now() - 2 * POLL_MS, answer: VERDICT.ambiguous })
-  await w.after(POLL_MS)
+  const younger = w.add(FIRST_UID + 1, { subject: 'Second held fixture', receivedAt: w.now() - 2 * STEP_MS, answer: VERDICT.ambiguous })
+  await w.after(STEP_MS)
   const important = Array.from({ length: MAX_BATCH }, (_, offset) => w.add(FIRST_UID + 2 + offset, {
     subject: 'Important fixture [' + offset + ']', answer: VERDICT.important,
   }))
-  await w.after(POLL_MS)
+  await w.after(STEP_MS)
   assert.equal(w.sent.length, 1, 'capacity seals the batch without waiting for debounce')
   includesMail(w.sent[0], [oldest], [younger])
   const left = w.shadow.status().counts

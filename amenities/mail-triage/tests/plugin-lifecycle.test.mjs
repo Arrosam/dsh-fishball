@@ -19,26 +19,32 @@ const WATCH_MS = 500
 const IMPORTANT_REASON = 'Clearly important'
 const CONFIG = Object.freeze({ host: MAIL.binding.host, user: MAIL.sender, credentialRef: 'FIXTURE_CREDENTIAL', timeZone: ZONE.utc })
 const { timeZone: _unused, ...CONFIG_WITHOUT_ZONE } = CONFIG
-const LEGACY_KEYS = Object.freeze({ mode: 'live', route: PRIMARY, disclosure: { ...PRIMARY, destination: 'https://triage.example.test' } })
+const LEGACY_KEYS = Object.freeze({ mode: 'live', route: PRIMARY, disclosure: { ...PRIMARY, destination: 'https://triage.example.test' }, pollIntervalSeconds: 5 })
 
-/** A bound row whose mailbox (one important mail at FIRST, below `uidNext`) counts calls; timers fire only via nextTimer(). */
+/**
+ * A bound row whose mailbox (one important mail at FIRST, below `uidNext`) counts calls and announces new mail through the
+ * transport's onChange (`announce()`); timers fire only via nextTimer().
+ */
 async function scriptedRow(t, { config = CONFIG, manager, saved } = {}) {
-  const mailbox = { uidNext: FIRST, calls: 0, closed: false }
+  const mailbox = { uidNext: FIRST, calls: 0, closed: false, onChange: null }
   const timers = new Map()
   let time = Date.parse(INSTANT.start)
-  let added = Promise.withResolvers()
   const counted = (call) => async (input) => { mailbox.calls++; return call(input) }
   const row = hostedRow(t, { config, manager, ports: {
     now: () => time,
-    setTimeout(callback, delay) { const handle = { unref() {} }; timers.set(handle, { callback, delay }); added.resolve(); return handle },
+    setTimeout(callback, delay) { const handle = { unref() {} }; timers.set(handle, { callback, delay }); return handle },
     clearTimeout(handle) { timers.delete(handle) },
-    createImap: () => ({
-      snapshot: counted(async () => ({ uidNext: mailbox.uidNext, uidValidity: MAIL.epoch })),
-      headers: counted(async ({ from, to }) => from <= FIRST && FIRST <= to && FIRST < mailbox.uidNext
-        ? [{ uid: FIRST, sender: MAIL.sender, subject: SUBJECT, receivedAt: time }] : []),
-      body: counted(async () => ({ text: MAIL.body, truncated: false })),
-      async close() { mailbox.closed = true },
-    }),
+    createImap({ onChange }) {
+      mailbox.onChange = onChange
+      return {
+        snapshot: counted(async () => ({ uidNext: mailbox.uidNext, uidValidity: MAIL.epoch, push: true })),
+        disconnect() {},
+        headers: counted(async ({ from, to }) => from <= FIRST && FIRST <= to && FIRST < mailbox.uidNext
+          ? [{ uid: FIRST, sender: MAIL.sender, subject: SUBJECT, receivedAt: time }] : []),
+        body: counted(async () => ({ text: MAIL.body, truncated: false })),
+        async close() { mailbox.closed = true },
+      }
+    },
   } })
   if (saved) {
     // The row's account store: <profile home>/<plugin id>, keyed by the bound account (MAIL.binding).
@@ -50,17 +56,16 @@ async function scriptedRow(t, { config = CONFIG, manager, saved } = {}) {
     modelCalls: () => row.sdk.calls.prepares.length + row.sdk.calls.streams.length,
     /** Whether the mailbox is touched within WATCH_MS. */
     touched: async () => Boolean(await until(() => mailbox.calls > 0, WATCH_MS)),
-    /** Resolves when the loop next schedules its timer. */
-    scheduled() { added = Promise.withResolvers(); return added.promise },
+    /** The transport's EXISTS: new mail announced. */
+    announce: () => mailbox.onChange?.(),
     /** Fire the loop's one timer at its due time and wait until it is scheduled again. */
     async nextTimer() {
       assert.equal(timers.size, 1, 'plugin has one scheduled loop')
       const [[handle, { callback, delay }]] = timers
       timers.delete(handle)
       time += delay
-      const next = r.scheduled()
       await callback()
-      await next
+      await until(() => timers.size > 0, WATCH_MS)
     },
   }
   return r
@@ -71,7 +76,7 @@ for (const [id, label, config, seconds] of [
   ['TS-06 TT-01 TT-03', 'a bound row without modelTimeoutSeconds', CONFIG, TIMEOUT.defaultSeconds],
   ['TT-01 TT-03', 'modelTimeoutSeconds ' + TIMEOUT.minSeconds, { ...CONFIG, modelTimeoutSeconds: TIMEOUT.minSeconds }, TIMEOUT.minSeconds],
   ['TT-01', 'modelTimeoutSeconds ' + TIMEOUT.maxSeconds, { ...CONFIG, modelTimeoutSeconds: TIMEOUT.maxSeconds }, TIMEOUT.maxSeconds],
-  ['TS-10', 'the legacy keys mode live, route and disclosure', { ...CONFIG, ...LEGACY_KEYS }, TIMEOUT.defaultSeconds],
+  ['TS-10 PUSH', 'the legacy keys mode live, route, disclosure and pollIntervalSeconds', { ...CONFIG, ...LEGACY_KEYS }, TIMEOUT.defaultSeconds],
   ['TS-10', 'a bound row without a time zone', CONFIG_WITHOUT_ZONE, TIMEOUT.defaultSeconds],
 ]) {
   test(id + ' row config with ' + label + ' loads; nothing saved: OFF, timeout ' + seconds + ', mailbox and model untouched', CASE, async (t) => {
@@ -100,7 +105,7 @@ for (const [id, label, manager, starts] of [
   ['TS-15', 'a manager without registerMailWakePolicy', { registerMailWakePolicy: undefined }, false],
   ['TS-15 control', 'a complete manager', {}, true],
 ]) {
-  test(id + ' saved ON with ' + label + (starts ? ' polls the mailbox' : ': "' + LOG.startFailed + '" and the mailbox is never touched'), CASE, async (t) => {
+  test(id + ' saved ON with ' + label + (starts ? ' reads the mailbox' : ': "' + LOG.startFailed + '" and the mailbox is never touched'), CASE, async (t) => {
     const { row, touched } = await scriptedRow(t, { manager, saved: ownerSettings() })
     await row.apply()
     await row.readyAll()
@@ -108,7 +113,7 @@ for (const [id, label, manager, starts] of [
   })
 }
 
-test('TS-04 switched ON with a model and no consent field, important mail reaches the manager once through its policy: sender, subject and reason, never the body', CASE, async (t) => {
+test('TS-04 PUSH switched ON with a model and no consent field, mail announced by the transport is read at once (no timer fired) and reaches the manager once through its policy: sender, subject and reason, never the body', CASE, async (t) => {
   const notices = []
   let policy
   const r = await scriptedRow(t, { manager: {
@@ -123,11 +128,12 @@ test('TS-04 switched ON with a model and no consent field, important mail reache
   await r.row.start()
   assert.deepEqual([await r.touched(), r.modelCalls()], [false, 0], 'OFF until the owner switches it on')
   const { body: { settings: defaults } } = await http.request()
-  const scheduled = r.scheduled()
   const { body } = await http.request({ ...defaults, enabled: true, route: PRIMARY })
   assert.equal(body.ok, true, JSON.stringify(body))
-  await scheduled
+  assert.ok(await until(() => r.mailbox.calls > 0, WATCH_MS), 'switched ON, the row connects at once')
   r.mailbox.uidNext = FIRST + 1
+  r.announce()
+  assert.ok(await until(() => sdk.calls.streams.length > 0, WATCH_MS), 'the announced mail is read and classified with no timer fired')
   for (let step = 0; step < MAX_STEPS && !notices.length; step++) await r.nextTimer()
   assert.equal(notices.length, 1)
   const [{ dedupeKey, pluginId, text, wake, allowed }] = notices
@@ -138,7 +144,7 @@ test('TS-04 switched ON with a model and no consent field, important mail reache
   assert.deepEqual(sdk.calls.streams.map(({ provider, model }) => ({ provider, model })), [PRIMARY])
   assert.deepEqual(r.row.logs, [], 'no lifecycle errors')
   await r.row.stop()
-  assert.deepEqual([r.mailbox.closed, r.timers.size, policy, http.route], [true, 0, undefined, undefined], 'unload closes the mailbox, cancels polling, drops the policy and the settings route')
+  assert.deepEqual([r.mailbox.closed, r.timers.size, policy, http.route], [true, 0, undefined, undefined], 'unload closes the mailbox, cancels the loop, drops the policy and the settings route')
 })
 
 /** A bound row with idle timers logging into one ordered `events`; `openGate` holds the store open, `setupThrows` fails startup. */
@@ -205,7 +211,7 @@ test('stop closes the watcher at once but keeps the store lease until the route 
   await r.watcherClosed
   await settle()
   assert.deepEqual([r.events.includes('watcher closed'), r.events.some((event) => event.endsWith(' withdrawn')), r.events.includes('lease closing')], [true, true, false],
-    'polling stops and registrations are withdrawn at once; the lease is held while a withdrawal is pending: ' + r.events)
+    'the watcher stops and registrations are withdrawn at once; the lease is held while a withdrawal is pending: ' + r.events)
   await assert.rejects(r.reopen(), { code: 'store-busy' })
   settleWithdrawal()
   await stopping

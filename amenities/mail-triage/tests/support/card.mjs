@@ -1,5 +1,5 @@
 // The mail triage settings card (triage-timeout PLAN.md S10, ARCHITECTURE.md §8): client.js runs unread in fishball-test-helpers/
-// addon-card; its revision-checked owner route (POST = exactly the eight settings keys) is scripted here on its public contract.
+// addon-card; its revision-checked owner route (POST = exactly the seven settings keys) is scripted here on its public contract.
 import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { ADDON_PAGE, addonWorld, loadAddonPage } from 'fishball-test-helpers/addon-card'
@@ -15,20 +15,21 @@ export const CARD = Object.freeze({
   configureKeys: Object.freeze([ADDON_PAGE.rowKey(ROW, ROW)]),
   title: 'Mail triage',
   purpose: 'Experimental, separate package: watches your inbox and wakes Fishball for important mail.',
-  /** The row labels in their order, per language (kit l.fb.mail.*). */
+  /** The row labels in their order, per language (kit l.fb.mail.*); PUSH: the retired "Check every" row; the no-IDLE watch word. */
   label: Object.freeze({
-    en: Object.freeze({ enabled: 'Enabled', model: 'Triage model', timeout: 'Model timeout', mailbox: 'Mailbox', poll: 'Check every', digest: 'Digest time', zone: 'Time zone' }),
-    zh: Object.freeze({ enabled: '启用', model: '分拣模型', timeout: '模型超时', mailbox: '邮箱', poll: '检查间隔', digest: '摘要时间', zone: '时区' }),
+    en: Object.freeze({ enabled: 'Enabled', model: 'Triage model', timeout: 'Model timeout', mailbox: 'Mailbox', digest: 'Digest time', zone: 'Time zone' }),
+    zh: Object.freeze({ enabled: '启用', model: '分拣模型', timeout: '模型超时', mailbox: '邮箱', digest: '摘要时间', zone: '时区' }),
   }),
+  retired: Object.freeze({ en: 'Check every', zh: '检查间隔' }),
+  noIdle: Object.freeze({ en: 'Connected · no push (IDLE), checked every few minutes', zh: '已连接 · 不支持推送（IDLE），每隔几分钟检查' }),
   /** Rows the design gives no (i) tip. */
   untipped: Object.freeze(['enabled', 'model', 'timeout', 'zone']),
   /** The head and Monitoring states: their words and kit tones (DSH StateDot states). */
   state: Object.freeze({ off: Object.freeze({ text: 'Off', dot: 'idle' }), running: Object.freeze({ text: 'Running', dot: 'done' }), holding: Object.freeze({ text: 'Holding', dot: 'warning' }) }),
   monitoring: 'Monitoring', modelNotSet: 'Model not set', modelRequired: 'Model required', modelUnavailable: 'Model unavailable',
   advanced: Object.freeze(['Advanced', 'Quiet hours', 'Always-wake senders']),
-  /** The timeout and poll units, placeholders and ranges (the kit's v.range phrase is "{min}–{max}"). */
+  /** The timeout unit, placeholder and range (the kit's v.range phrase is "{min}–{max}"). */
   timeout: Object.freeze({ unit: 's', placeholder: '120', min: 5, max: 25_535 }),
-  poll: Object.freeze({ min: 15, max: 600 }),
   range: (min, max) => min + '–' + max,
 })
 
@@ -45,11 +46,8 @@ const MODELS = Object.freeze([Object.freeze({ id: 'm-one', name: 'Fbtest One' })
 export const CATALOG = Object.freeze({ status: 'ready', providers: Object.freeze([Object.freeze({ ...PROVIDER, models: MODELS })]) })
 export const MODEL = Object.freeze(MODELS.map((m) => Object.freeze({ route: Object.freeze({ provider: PROVIDER.id, model: m.id }), label: PROVIDER.name + ' / ' + m.name })))
 
-/** The saved owner settings the route serves (test data in the route's shape: exactly the eight keys). */
-export const SAVED = Object.freeze({
-  revision: 3, enabled: false, route: null, modelTimeoutSeconds: 120, pollIntervalSeconds: 30,
-  digestTime: '09:00', timeZone: 'Pacific/Auckland', digestEnabled: false,
-})
+/** The saved owner settings the route serves (test data in the route's shape: exactly the seven keys). */
+export const SAVED = Object.freeze({ revision: 3, enabled: false, route: null, modelTimeoutSeconds: 120, digestTime: '09:00', timeZone: 'Pacific/Auckland', digestEnabled: false })
 /** Saved OFF, and ON, with the first model. */
 export const WITH_MODEL = Object.freeze({ ...SAVED, route: MODEL[0].route })
 export const ON = Object.freeze({ ...WITH_MODEL, enabled: true })

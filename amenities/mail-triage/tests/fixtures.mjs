@@ -8,6 +8,7 @@ import { openShadowStore, stateFilename } from '../src/store.js'
 
 export const INSTANT = Object.freeze({ start: '2026-02-10T12:00:00.000Z' })
 export const ZONE = Object.freeze({ utc: 'Etc/UTC', newYork: 'America/New_York' })
+/** Time steps of the scripted clock (there is no polling interval: mail is read as it arrives). */
 export const INTERVAL = Object.freeze({ standard: 30_000, custom: 65_000 })
 export const SECOND_MS = 1_000
 export const MAIL = Object.freeze({
@@ -25,11 +26,14 @@ export const OWNER_DEFAULTS = Object.freeze({ digestTime: '09:00' })
 /** modelTimeoutSeconds: whole seconds, default 120, allowed 5–25535 (the owner's override of the design's 600). */
 export const TIMEOUT = Object.freeze({ defaultSeconds: 120, minSeconds: 5, maxSeconds: 25_535 })
 /** The settings keys, exactly, of GET and POST (store v2). */
-export const SETTINGS_KEYS = Object.freeze(['revision', 'enabled', 'route', 'modelTimeoutSeconds', 'pollIntervalSeconds', 'digestTime', 'timeZone', 'digestEnabled'])
+export const SETTINGS_KEYS = Object.freeze(['revision', 'enabled', 'route', 'modelTimeoutSeconds', 'digestTime', 'timeZone', 'digestEnabled'])
 
-/** A saved v2 owner-settings record, ON with the primary model; no modelTimeoutSeconds unless given (resolves to row config ▸ 120). */
-export const ownerSettings = (changes) => ({ revision: 1, enabled: true, route: PRIMARY,
-  pollIntervalSeconds: INTERVAL.standard / SECOND_MS, digestTime: OWNER_DEFAULTS.digestTime, timeZone: ZONE.utc,
+/**
+ * A saved v2 owner-settings record, ON with the primary model; no modelTimeoutSeconds unless given (resolves to row config ▸ 120).
+ * It still carries the retired pollIntervalSeconds, as records saved before push do: such a record must not be refused.
+ */
+export const ownerSettings = (changes) => ({ revision: 1, enabled: true, route: PRIMARY, pollIntervalSeconds: INTERVAL.standard / SECOND_MS,
+  digestTime: OWNER_DEFAULTS.digestTime, timeZone: ZONE.utc,
   digestEnabled: true, ...changes })
 
 export const temps = new TempDirsHelper()
@@ -53,6 +57,8 @@ export const WAKE_REPLY = Object.freeze({ admitted: { status: 'queued', delivery
 /**
  * A mailbox watcher on a disk-backed store with scripted mailbox and model ports and a recording hand-off (`sent`, answered with
  * `sink.reply`). `owner`: changes to the ON settings saved first (null: none, OFF); `stored`: a record written before opening.
+ * Push, as the transport delivers it: `add()` announces new mail (EXISTS → mailChanged()) unless the connection is down; `drop()`
+ * cuts it (mailChanged(), then every snapshot fails until `mailbox.down` is cleared); `mailbox.push` false is a server without IDLE.
  */
 export async function world(t, { start = INSTANT.start, config: overrides, oldUids = [], owner = {}, stored } = {}) {
   const directory = temps.make('mail-triage-state-')
@@ -61,7 +67,7 @@ export async function world(t, { start = INSTANT.start, config: overrides, oldUi
   let clock = Date.parse(start)
   const now = () => clock
   const calls = { snapshot: [], headers: [], body: [], available: [], classify: [] }
-  const mailbox = { uidValidity: MAIL.epoch, uidNext: 1, entries: new Map(), onSnapshot: null, onHeaders: null }
+  const mailbox = { uidValidity: MAIL.epoch, uidNext: 1, entries: new Map(), onSnapshot: null, onHeaders: null, push: true, down: false, disconnects: 0 }
   const classifier = { available: true, defaultReply: VERDICT.routine, answers: new Map(), onClassify: null }
   const sent = []
   const sink = { reply: WAKE_REPLY.admitted }
@@ -72,8 +78,10 @@ export async function world(t, { start = INSTANT.start, config: overrides, oldUi
     async snapshot(signal) {
       calls.snapshot.push({ at: now(), signal })
       await mailbox.onSnapshot?.()
-      return { uidValidity: mailbox.uidValidity, uidNext: mailbox.uidNext }
+      if (mailbox.down) throw codedError('transient')
+      return { uidValidity: mailbox.uidValidity, uidNext: mailbox.uidNext, push: mailbox.push }
     },
+    disconnect() { mailbox.disconnects++ },
     async headers({ from, to, uidValidity, signal }) {
       calls.headers.push({ from, to, signal, epoch: uidValidity })
       sameEpoch(uidValidity)
@@ -101,6 +109,7 @@ export async function world(t, { start = INSTANT.start, config: overrides, oldUi
     mailbox.uidNext = Math.max(mailbox.uidNext, uid + 1)
     mailbox.entries.set(uid, { header: { uid, sender, subject, receivedAt }, body })
     if (answer !== undefined) classifier.answers.set(subject, answer)
+    if (!mailbox.down) current?.shadow.mailChanged?.()
     return subject
   }
   function replaceEpoch(uidValidity = MAIL.replacementEpoch) {
@@ -137,6 +146,7 @@ export async function world(t, { start = INSTANT.start, config: overrides, oldUi
     get store() { return current.store },
     rows: () => current.store.read((state) => state.rows),
     tick: () => current.shadow.tick(),
+    drop() { mailbox.down = true; current.shadow.mailChanged?.() },
     /** Moves the clock without a tick (time spent inside a port call). */
     elapse(ms) { clock += ms },
     async after(ms = INTERVAL.standard) { clock += ms; return current.shadow.tick() },

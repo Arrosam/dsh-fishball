@@ -1,6 +1,6 @@
 // The mail triage card after the "one switch" change (PLAN.md S10, ARCHITECTURE.md §8, the owner's answers). Techniques: EP
 // (languages, head states), ST (prefill → Save; dirty → discard), DT (client checks and route refusals; saves → POST body),
-// BVA (timeout 4/5/25535/25536, poll 14/15/600/601, digest 23:59/24:00/12:60).
+// BVA (timeout 4/5/25535/25536, digest 23:59/24:00/12:60). PUSH: no "Check every" row; the no-IDLE watch word.
 import assert from 'node:assert/strict'
 import { CARD, MODEL, ON, ROUTE, SAVED, WITH_MODEL, cardCase, openCard, show } from './support/card.mjs'
 
@@ -22,6 +22,9 @@ for (const lang of ['en', 'zh']) {
     assert.deepEqual(c.tips().filter((label) => CARD.untipped.some((name) => labels[name] === label)), [])
     const timeout = c.field('timeout')
     assert.deepEqual([timeout.props.value, timeout.props.placeholder, c.unitOf(timeout)], [String(ON.modelTimeoutSeconds), CARD.timeout.placeholder, CARD.timeout.unit])
+    assert.ok(!c.view.shownText(c.card()).includes(CARD.retired[lang]), 'PUSH: no "' + CARD.retired[lang] + '" row')
+    const page = await openCard(t, { saved: ON, lang, status: { watch: 'no-idle' }, configure: CARD.configureKeys[0] })
+    assert.ok(page.view.tree().some((root) => page.view.shownText(root).includes(CARD.noIdle[lang])), 'PUSH: the Inbox watch fact says ' + CARD.noIdle[lang])
   })
 }
 
@@ -50,10 +53,9 @@ for (const [part, saved, status, routeAvailable, expected] of [
 for (const [id, part, saved, edits, refusal, phrase] of [
   ['TS-17', 'switch on with model —', SAVED, [enable(true)], null, CARD.modelRequired],
   ...[CARD.timeout.min - 1, CARD.timeout.max + 1, '5.5'].map((text) => ['TT-18', 'timeout ' + text, ON, [type('timeout', String(text))], null, CARD.range(CARD.timeout.min, CARD.timeout.max)]),
-  ...[CARD.poll.min - 1, CARD.poll.max + 1, '1.5'].map((text) => ['MT-CARD-DT-01', 'poll ' + text, SAVED, [type('poll', String(text))], null]),
   ...['24:00', '12:60', ''].map((text) => ['MT-CARD-DT-01', 'digest ' + (text || 'empty'), SAVED, [type('digest', text)], null]),
   ['MT-CARD-DT-03', ROUTE.code.route, SAVED, [enable(true), pickModel], ROUTE.code.route, CARD.modelUnavailable],
-  ...[ROUTE.code.invalid, ROUTE.code.conflict].map((code) => ['MT-CARD-DT-03', code, SAVED, [type('poll', '45')], code]),
+  ...[ROUTE.code.invalid, ROUTE.code.conflict].map((code) => ['MT-CARD-DT-03', code, SAVED, [type('digest', '08:15')], code]),
 ]) {
   cardCase(id, part, part + ' then Save → ' + (refusal ? 'the route refuses ' + refusal : 'nothing sent') + '; ' + (phrase ? '"' + phrase + '"' : 'one phrase') + ' in the card, no ✓ Saved, the draft kept', async (t) => {
     const c = await openCard(t, { saved })
@@ -74,10 +76,9 @@ for (const [id, part, saved, edits, changes] of [
   ['TS-19', 'switch on with a model', SAVED, [enable(true), pickModel], { enabled: true, route: MODEL[0].route }],
   ['TS-19', 'switch off', ON, [enable(false)], { enabled: false }],
   ...[300, CARD.timeout.min, CARD.timeout.max].map((seconds) => ['TT-19', 'timeout ' + seconds, ON, [type('timeout', String(seconds))], { modelTimeoutSeconds: seconds }]),
-  ...[CARD.poll.min, CARD.poll.max].map((seconds) => ['MT-CARD-DT-02', 'poll ' + seconds, SAVED, [type('poll', String(seconds))], { pollIntervalSeconds: seconds }]),
   ['MT-CARD-DT-02', 'digest 23:59 in UTC', SAVED, [type('digest', '23:59'), async (c) => c.view.choose(c.field('zone'), 'UTC')], { digestTime: '23:59', timeZone: 'UTC' }],
 ]) {
-  cardCase(id, part, part + ' then Save → one POST of exactly the eight keys with the saved revision and ' + show(changes) + '; clean, ✓ Saved', async (t) => {
+  cardCase(id, part, part + ' then Save → one POST of exactly the seven keys with the saved revision and ' + show(changes) + '; clean, ✓ Saved', async (t) => {
     const c = await openCard(t, { saved })
     for (const edit of edits) await edit(c)
     await c.view.save(c.card())
@@ -93,16 +94,16 @@ cardCase('MT-CARD-ST-03', 'zone prefill', 'no saved time zone: the field shows t
   const c = await openCard(t, { saved })
   assert.equal(c.field('zone').props.value, browserZone)
   assert.deepEqual([Object.values(c.page.dirty()).some(Boolean), Boolean(c.view.saveButton(c.card()))], [false, false], 'the prefill alone is not an edit')
-  await type('poll', '45')(c)
+  await type('digest', '08:15')(c)
   await c.view.save(c.card())
-  assert.deepEqual(c.server.posts, [{ ...saved, pollIntervalSeconds: 45, timeZone: browserZone }])
+  assert.deepEqual(c.server.posts, [{ ...saved, digestTime: '08:15', timeZone: browserZone }])
 })
 
-for (const [id, name, key, saved] of [['MT-CARD-ST-02', 'poll', 'pollIntervalSeconds', SAVED], ['TT-19', 'timeout', 'modelTimeoutSeconds', ON]]) {
+for (const [id, name, key, saved, text] of [['MT-CARD-ST-02', 'digest', 'digestTime', SAVED, '08:15'], ['TT-19', 'timeout', 'modelTimeoutSeconds', ON, '45']]) {
   cardCase(id, 'dirty → discard (' + name + ')', 'an edit reports dirty to the registry (nothing sent); the card\'s Discard and the registry\'s discard each restore the saved value and report clean', async (t) => {
     const c = await openCard(t, { saved })
     for (const discard of [() => c.view.press(c.view.discardButton(c.card())), async () => { c.page.discardOf(Object.keys(c.page.dirty())[0])(); await c.page.settled() }]) {
-      await type(name, '45')(c)
+      await type(name, text)(c)
       const ids = Object.keys(c.page.dirty())
       assert.deepEqual([ids.length, c.page.dirty()[ids[0]], Boolean(c.view.saveButton(c.card()))], [1, true, true], 'one reporting card, dirty')
       await discard()

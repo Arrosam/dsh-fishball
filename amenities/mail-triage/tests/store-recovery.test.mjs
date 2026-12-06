@@ -66,13 +66,14 @@ const HOUR_MS = 3_600_000
 /** An instant `hours` before the fixture start (the world's clock). */
 const ago = (hours) => Date.parse(INSTANT.start) - hours * HOUR_MS
 const EXPIRED_COUNT = 3
-const V1_SETTINGS = Object.freeze({ revision: 4, pollIntervalSeconds: 45, digestTime: '09:00', timeZone: ZONE.utc, digestEnabled: true })
+/** The v1 owner fields v2 keeps; v1 also had pollIntervalSeconds, which migration drops (PUSH: no polling interval). */
+const V1_SETTINGS = Object.freeze({ revision: 4, digestTime: '09:00', timeZone: ZONE.utc, digestEnabled: true })
 const v1Health = (changes) => ({ watch: 'ready', model: 'idle', failures: 0, nextPollAt: null, nextModelAt: null, lastScanAt: null,
   lastClassificationAt: null, epochChanged: false, ...changes })
 const v1State = (changes) => ({ version: VERSION.previous, cursor: null, rows: [], batches: [], lastDigest: null, digestSchedule: null,
   ownerSettings: null, livePlan: null, rules: { instruction: '', revision: 0 }, lastRuleConfirmation: null, health: v1Health(),
   lastImportantAt: null, budget: { date: null, calls: 0 }, ...changes })
-const v1Settings = (changes) => ({ ...V1_SETTINGS, mode: 'shadow', route: PRIMARY, excerptConsent: true, wakeConsent: true,
+const v1Settings = (changes) => ({ ...V1_SETTINGS, pollIntervalSeconds: 45, mode: 'shadow', route: PRIMARY, excerptConsent: true, wakeConsent: true,
   quietHours: { enabled: false, from: '22:00', to: '07:00' }, alwaysWakeSenders: [], ...changes })
 const LIVE_V1 = v1Settings({ mode: 'live' })
 
@@ -90,7 +91,7 @@ for (const [label, saved, enabled] of [
     const w = await world(t, { owner: null, stored: v1State({ ownerSettings: saved }) })
     assert.deepEqual(w.store.read().ownerSettings, enabled === null ? null : { ...V1_SETTINGS, enabled, route: saved.route })
     await w.tick()
-    assert.equal(w.calls.snapshot.length, enabled ? 1 : 0, 'only an enabled owner polls')
+    assert.equal(w.calls.snapshot.length, enabled ? 1 : 0, 'only an enabled owner connects')
   })
 }
 

@@ -282,7 +282,7 @@ test('TT-12 the watcher sets no 30 s deadline of its own: a 45 s classification 
 // [id, label, the action during the call, the watcher must be reopened after it]
 for (const [id, label, act, reopens] of [
   ['TS-14', 'a Save that changes the model', (w) => w.set({ route: OTHER_MODEL }), false],
-  ['TT-14', 'a Save of the check interval', (w) => w.set({ pollIntervalSeconds: INTERVAL.custom / SECOND_MS }), false],
+  ['TT-14', 'a Save of the digest time', (w) => w.set({ digestTime: '08:15' }), false],
   ['TT-14', 'a Save of the model timeout', (w) => w.set({ modelTimeoutSeconds: MODEL_TIME.configSeconds }), false],
   ['TT-14', 'shutdown', (w) => w.close(), true],
 ]) {

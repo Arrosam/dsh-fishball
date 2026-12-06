@@ -114,12 +114,12 @@ test('disabling the daily digest parks a sealed digest without blocking importan
   assert.deepEqual([sent.length, sent[2].dedupeKey, sent[2].text], [3, original.dedupeKey, original.text], 'reenabling retries the original sealed digest')
 })
 
-test('TS-11 ON with no saved time zone polls and classifies; the daily request budget counts UTC dates (23:59:59.999 / 00:00:00.000 UTC)', async (t) => {
+test('TS-11 ON with no saved time zone reads and classifies; the daily request budget counts UTC dates (23:59:59.999 / 00:00:00.000 UTC)', async (t) => {
   const BUDGET = Object.freeze({ firstPass: 10, rest: 1 })
   const w = await attachedWorld(t, { start: '2026-02-10T23:59:29.999Z', owner: { timeZone: null, digestEnabled: false } })
   for (let uid = FIRST; uid <= BUDGET.firstPass + BUDGET.rest; uid++) w.add(uid)
-  await w.at('2026-02-10T23:59:59.999Z') // the poll falls due; one pass classifies ten
+  await w.at('2026-02-10T23:59:59.999Z') // the announced mail is read; one pass classifies ten
   assert.deepEqual(w.store.read().budget, { date: '2026-02-10', calls: BUDGET.firstPass })
-  await w.at('2026-02-11T00:00:00.000Z') // no poll due; the eleventh is classified on the next UTC date
+  await w.at('2026-02-11T00:00:00.000Z') // the eleventh is classified on the next UTC date
   assert.deepEqual([w.store.read().budget, w.calls.classify.length], [{ date: '2026-02-11', calls: BUDGET.rest }, BUDGET.firstPass + BUDGET.rest])
 })
