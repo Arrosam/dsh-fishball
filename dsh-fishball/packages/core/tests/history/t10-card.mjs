@@ -1,6 +1,6 @@
 /**
- * HT-V2-CARD: ARCHITECTURE.md §2.10 I3 (re-review of 8ca8ea3e item 8, review P1-8). "Forward also re-checks the
- * rebind blockers immediately before the rename, so a card admitted during the fenced span refuses the switch";
+ * HT-V2-CARD: ARCHITECTURE.md §2.10 (v3 table: "publish: swap (I2) with the rebind blockers re-checked before the
+ * aside rename"; re-review of 8ca8ea3e item 8, review P1-8): a card admitted during the fenced span refuses the switch;
  * §4 (cards stay intact): no question is lost across a rotation.
  *
  * World: the T9 rig (t9-fixtures.mjs: a real in-process DSH, core's manager session and history port, the real
@@ -12,8 +12,8 @@
  *
  * - DT-01 (inserted in the fenced span, before the rename): while the question is unsettled the disk pointer does
  *   not switch, the source stays the manager, no participant is rebound; once the owner answers it (the amenity
- *   gets the answer once), a later job rotates: a generation ends cleaned with the pointer on its successor.
- * - DT-02 (inserted after publication): the rotation still ends cleaned, and the question is answerable on the
+ *   gets the answer once), a later job rotates: a generation ends done with the pointer on its successor.
+ * - DT-02 (inserted after publication): the rotation still ends done, and the question is answerable on the
  *   successor: listed for it, the answer accepted, the amenity gets it once and the successor's log holds it.
  */
 import assert from 'node:assert/strict'
@@ -32,8 +32,8 @@ const CASE = Object.freeze({ timeout: 240000 })
 const CARD = Object.freeze({
   logger: 'fishball-history-t10-card', answer: 'fbtest ht-v2-card keep it',
   /** Harness waits only. */
-  waitMs: 60000, ok: Object.freeze({ ok: true }), cleaned: Object.freeze(['cleaned']),
-  published: Object.freeze(['published', 'reopened', 'rebound', 'retired', 'complete', 'cleaned']),
+  waitMs: 60000, ok: Object.freeze({ ok: true }), done: Object.freeze(['done']),
+  published: Object.freeze(['published', 'done']),
 })
 const answerOf = () => [{ cardId: PROJECTED.cardId, answers: [{ id: PROJECTED.question.id, selected: [], custom: CARD.answer }] }]
 
@@ -92,17 +92,16 @@ async function answerIt(p, cards, amenity) {
 
 export function registerCardCases() {
   // ============================================================== DT-01: admitted in the fenced span, before the rename
-  /** [row, point, phase]: after the fence's blockers() read; the last one is the last point before the rename. */
+  /** [row, point, phase]: after the fence's blockers() read; the last one is the last point before the switch. */
   const FENCED = [
     ['at the backup', 'backup', 'before'],
     ['at the seqmap write', 'seqmap', 'before'],
     ['just before the pointer write', 'pointer', 'before'],
   ]
   for (const [row, point, phase] of FENCED) {
-    caseTest('HT-V2-CARD-DT-01', row, 'an amenity question projected to the quiesced manager ' + row + ' (after both blockers() reads): the pointer does not switch while it is unsettled; once answered, a later job rotates', CASE, async (tc) => {
+    caseTest('HT-V2-CARD-DT-01', row, 'an amenity question projected to the quiesced manager ' + row + ' (after both blockers() reads): the pointer does not switch while it is unsettled; once answered, a later job rotates to done', CASE, async (tc) => {
       const { s, p, cards, amenity, source } = await rotateWithQuestionAt(tc, point, phase)
-      // The recorded manager is the durable pointer's session (the id the fence asks blockers() about, review P1-8):
-      // after a quiesce the manager reopens unattached, so the page's managerSessionId() reads absent (X1) until its next open.
+      // The recorded manager is the durable pointer's session (the id the fence asks blockers() about, review P1-8).
       const recorded = (await s.home.pointer()).sessionId
       assert.ok((await cards.participant.blockers(recorded)).includes(RBD.blocker.questionWaiting), 'harness: the question is not pending for the recorded manager')
       const unsettled = await s.home.latest()
@@ -116,20 +115,20 @@ export function registerCardCases() {
       assert.deepEqual(await cards.participant.blockers(source), [], 'harness: the answered question still blocks')
       // A later job: the next real boundary (a compaction and a settled turn; §2.3 trigger).
       await p.boundary(p.port.live() ?? await p.manager.activate())
-      const done = await s.home.until(CARD.cleaned, CASE.timeout / 2)
-      assert.equal((await s.home.pointer()).sessionId, done.successor.sessionId, 'the cleaned generation\'s successor is not the manager')
+      const done = await s.home.until(CARD.done, CASE.timeout / 2)
+      assert.equal((await s.home.pointer()).sessionId, done.successor.sessionId, 'the done generation\'s successor is not the manager')
     })
   }
 
   // ============================================================== DT-02: admitted after publication
   const PUBLISHED = [
-    ['right after the pointer rename (manager still quiesced)', 'pointer', 'after'],
+    ['right after the pointer switch (manager still quiesced)', 'pointer', 'after'],
     ['before the participants are rebound (successor reopened)', 'rebind', 'before'],
   ]
   for (const [row, point, phase] of PUBLISHED) {
-    caseTest('HT-V2-CARD-DT-02', row, 'an amenity question projected ' + row + ': the rotation ends cleaned and the question is answerable on the successor (listed for it, answered once, in the successor\'s log)', CASE, async (tc) => {
+    caseTest('HT-V2-CARD-DT-02', row, 'an amenity question projected ' + row + ': the rotation ends done and the question is answerable on the successor (listed for it, answered once, in the successor\'s log)', CASE, async (tc) => {
       const { s, p, cards, amenity } = await rotateWithQuestionAt(tc, point, phase)
-      const done = await s.home.until(CARD.cleaned, CARD.waitMs)
+      const done = await s.home.until(CARD.done, CARD.waitMs)
       const successor = done.successor.sessionId
       assert.equal((await s.home.pointer()).sessionId, successor, 'harness: the pointer is not on the successor')
       assert.equal(idOf(p.port.live() ?? await p.manager.activate()), successor, 'harness: the successor is not the manager')
