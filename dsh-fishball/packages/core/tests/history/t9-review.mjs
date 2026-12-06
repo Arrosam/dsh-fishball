@@ -254,7 +254,8 @@ export function registerT9ReviewCases() {
     await fsp.rm(path.dirname(await locationOf(p, archive)), { recursive: true, force: true })
     p.participants[0].codes = []
     p.coordinator.notice({ sessionId: s.home.seeded.header.id, ...deferred.trigger })
-    await s.home.until(ALL).catch(() => {})
+    // A fixed implementation may stay 'complete' (copies kept), so this wait is bounded and its timeout is not a failure.
+    await s.home.until(ALL, SECOND.startMs).catch(() => {})
     await p.quiet()
     const j = await s.home.latest()
     if (j.state === 'cleaned') {

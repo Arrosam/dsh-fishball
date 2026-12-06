@@ -16,7 +16,7 @@ import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { settleFor } from 'fishball-test-helpers/wait'
 import { rejectsHistory, nth, hostError } from './b6-fixtures.mjs'
-import { REQ, T9, barrier, crashAt, cutRun, gate, holdLease, idOf, t9Scope } from './t9-fixtures.mjs'
+import { REQ, T9, barrier, crashAt, cutRun, gate, holdLease, idOf, t9Modules, t9Scope } from './t9-fixtures.mjs'
 
 const CASE = Object.freeze({ timeout: 240000 })
 const VALUE = Object.freeze({ fnResult: 'fbtest-ht-t9-quiesce-value', fnError: 'fbtest-ht-t9-quiesce-error', unrelated: 'session-fbtest-ht-t9-unrelated', next: 'fbtest-ht-t9-next' })
@@ -309,27 +309,27 @@ function registerInterrupted(t) {
   const CUTS = [['before the undo\'s pointer write', 'before', 'successor'], ['after the undo\'s pointer write', 'after', 'source']]
 
   for (const [row, phase, names] of CUTS) {
-    t('HT-T9-RB-DT-01', row, 'undo cut ' + row + ' (pointer on the ' + names + '): recover() rejects history-rollback-interrupted; one start-up warning names generation, state, both ids and the journal; the manager stays unactivated, nothing changes; never a damaged record', async (tc) => {
+    t('HT-T9-RB-DT-01', row, 'undo cut ' + row + ' (pointer on the ' + names + '), intent journaled: a bare recovery.js recover() refuses (history-rollback-interrupted) and changes nothing; the app\'s start replays the undo: rolled-back, one resumable manager on the source, never a damaged record', async (tc) => {
       const s = scope(tc)
       const { source, journal } = await interrupted(s, phase)
       assert.ok(REQ.recovery.forward.includes(journal.state), 'harness: journal ' + journal.state)
-      assert.ok(journal.failure, 'the undo did not journal its failure first (§2.8)')
+      assert.ok(journal.failure, 'the undo did not journal its intent (failure) first (§2.8)')
       const pointed = names === 'source' ? source : journal.successor.sessionId
       assert.equal((await s.home.pointer()).sessionId, pointed, 'harness: the pointer does not name the ' + names)
       const journalFile = await s.home.journalPath(journal.generation)
       const bytes = { pointer: await s.home.pointerBytes(), journal: await fsp.readFile(journalFile, 'utf8') }
-      const p = await s.open({ coordinator: 'rotation' })
-      const listed = (await p.listed()).sort()
-      await rejectsHistory(p.coordinator.recover(), REQ.code.rollbackInterrupted)
-      const warnings = p.logs.filter((l) => l.type === REQ.levels.warn && [String(journal.generation), journal.state, source, journal.successor.sessionId].every((x) => l.text.includes(x)))
-      assert.ok(warnings.length >= 1, 'no warning naming generation, state, both ids')
-      assert.ok(warnings.some((l) => l.text.includes(journalFile)), 'the warning does not name the journal file')
-      assert.ok(p.logText(REQ.startRefusal).some((l) => l.text.includes(REQ.code.rollbackInterrupted)), 'session.start() did not log the recovery refusal with its code')
-      assert.equal(p.logs.filter((l) => l.text.toLowerCase().includes(REQ.damaged)).length, 0, 'logged as a damaged record')
-      await assert.rejects(p.manager.activate(), 'the manager was activated')
-      assert.deepEqual((await p.listed()).sort(), listed, 'a session was created or removed')
+      // §2.8: no replay is available to a bare recovery.js recover(), so it fails closed.
+      const bare = await s.open({ coordinator: 'none', recover: false })
+      const M = await t9Modules()
+      await rejectsHistory(M.recovery.recover({ files: await s.home.files(), store: bare.store, durable: M.durable.createDurableFiles() }), REQ.code.rollbackInterrupted)
       assert.equal(await s.home.pointerBytes(), bytes.pointer)
       assert.equal(await fsp.readFile(journalFile, 'utf8'), bytes.journal)
+      await bare.close()
+      const p = await s.open({ coordinator: 'rotation' })
+      assert.equal((await s.home.latest()).state, REQ.rolledBack, 'the start did not replay the undo')
+      assert.deepEqual(await s.home.pointer(), { sessionId: source })
+      assert.equal(idOf(await p.manager.activate()), source, 'no resumable manager on the source')
+      assert.equal(p.logs.filter((l) => l.text.toLowerCase().includes(REQ.damaged)).length, 0, 'logged as a damaged record')
     })
   }
 

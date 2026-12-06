@@ -87,7 +87,7 @@ let bound
 /** The history modules and core's session.js, bound once. */
 export async function t9Modules() {
   bound ??= (async () => {
-    const names = ['rotation', 'index', 'fence', 'journal', 'durable', 'rebind', 'errors', 'session-store', 'constants']
+    const names = ['rotation', 'index', 'recovery', 'fence', 'journal', 'durable', 'rebind', 'errors', 'session-store', 'constants']
     const mods = Object.fromEntries(await Promise.all(names.map(async (n) => [n, await moduleOf(n)])))
     mods.session = await importBound(INPROC.modules.session)
     return mods
