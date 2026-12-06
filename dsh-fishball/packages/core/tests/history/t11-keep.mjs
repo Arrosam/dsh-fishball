@@ -659,7 +659,8 @@ function registerDur(t) {
     const s = t9Scope(tc)
     const inj = { committed: false, done: false }
     const fail = (op, file, args) => {
-      if (isOnto(op, args, s.home.pointerFile)) inj.committed = true
+      // only the switch's own link of its temp (start-up recovery's repair links chat.json.prev, and fails on a fresh home)
+      if (isOnto(op, args, s.home.pointerFile) && String(args[0]) === s.home.pointerFile + V3.tempSuffix) inj.committed = true
       if (inj.committed && !inj.done && op === SPY.sync && file === s.home.directory) { inj.done = true; return fsError(V3.eio) }
       return undefined
     }
