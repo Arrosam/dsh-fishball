@@ -77,12 +77,15 @@ export function registerProbeCases() {
     })
   }
   for (const [part, tail] of TAILS) {
-    caseTest('EXPOSE-TEST-EP-02', part, 'a URL with ' + part + ' (' + show(FIXTURE.pagePath + tail) + ') is accepted → reachable; every request the site gets has no query, the page is asked at ' + FIXTURE.pagePath + ' alone', T, async () => {
+    caseTest('EXPOSE-TEST-EP-02', part, 'a URL with ' + part + ' (' + show(FIXTURE.pagePath + tail) + ') is accepted → reachable; the page is asked at ' + FIXTURE.pagePath + ' with no query; no request carries the URL\'s query or fragment', T, async () => {
       const { w, site } = await siteWith({ pagePath: FIXTURE.pagePath })
       const got = await testExposure(w, { url: new URL(FIXTURE.pagePath, site.url).href + tail })
       assert.deepEqual(answered(got), okResult(RESULT.reachable), got.text)
-      assert.ok(site.requests.some((r) => r.path === FIXTURE.pagePath), show(site.requests.map((r) => r.path)))
-      assert.deepEqual(site.requests.filter((r) => r.path.includes('?')).map((r) => r.path), [], 'a query was sent')
+      const paths = site.requests.map((r) => r.path)
+      const pages = paths.filter((p) => new URL(p, site.url).pathname === FIXTURE.pagePath)
+      assert.ok(pages.length > 0 && pages.every((p) => p === FIXTURE.pagePath), 'the page asked with a query: ' + show(paths))
+      // The client-script marker has DSH's own query (plugins/??…&rev=); only the Test URL's parts must never appear.
+      assert.deepEqual(paths.filter((p) => [FIXTURE.query.slice(1), FIXTURE.fragment.slice(1)].some((part) => p.includes(part))), [], "the URL's query or fragment was sent")
     })
   }
   caseTest('EXPOSE-TEST-EP-02', 'http on a public host', 'an http URL off loopback is accepted: ' + FIXTURE.unresolvable + ' (never resolves) → 200 unreachable', T, async () => {
