@@ -35,13 +35,9 @@ const STATE = Object.freeze({
 })
 
 /**
- * What a failure in a state leads to (§2.3, §2.6). `rollBack`: nothing outside the owned set has
- * changed yet (before publication), so the owned objects are undone and the generation ends
- * rolled-back. `rollBackUnlessWritten`: after publication, the pointer goes back only while the
- * successor has accepted no write under the fence, otherwise the generation pauses with both logs
- * kept. `forward`: from `complete` on, recovery only finishes forward. `defer`: the fence's
- * preconditions (idle agent, no blockers, process lock, write lease, unchanged head) failed; nothing is
- * undone and the generation waits in its state for the next attempt (§2.3 "defers, never cancels").
+ * Each state's failure class (§2.3, §2.6): the journal's legal failure edges (journal.js). What a failure
+ * actually leads to is decided in one place, recovery.js settle (§2.10): `rollBack` before publication,
+ * `rollBackUnlessWritten` after it, `forward` from `complete`, `defer` at the fence (nothing is undone).
  */
 const ON_FAILURE = Object.freeze({ rollBack: 'roll-back', rollBackUnlessWritten: 'roll-back-unless-written', forward: 'forward', defer: 'defer' })
 
@@ -66,12 +62,8 @@ const TRANSITIONS = Object.freeze({
 })
 
 /**
- * Startup recovery per journal state (§2.5), before any manager activation and whether trim is
- * enabled or not. `none`: nothing to do. `reuseArchives`: the pointer still names the old session;
- * verified archives are kept for reuse under the same plan digest, unverified staged ones removed.
- * `rollBack`: the old pointer stands; the staged successor goes, the old log is checked against the
- * backup, the old session resumes. `forward`: the pointer names the successor; finish every later
- * step idempotently. A pointer naming neither id fails closed (`LOG_CODE.pointerUnknown`).
+ * The state groups of recovery.js settle's table (§2.5, §2.10): `reuseArchives` before the fence (verified
+ * archives are reused), `rollBack` the fenced span, `forward` from publication; `none` and `hold` are terminal.
  */
 const RECOVERY = Object.freeze({
   none: Object.freeze([STATE.cleaned, STATE.rolledBack]),
@@ -110,17 +102,11 @@ const LOG_CODE = Object.freeze({
   deferred: 'history-deferred',
   /** A step failed with an error that carries no history code (a host error, a participant's RebindError). */
   stepFailed: 'history-step-failed',
-  /**
-   * T9 §2.8 layer 3: the old log accepted a write after the frozen head (a stale tab, a delivery by the old
-   * id), so cleanup deletes nothing and the generation pauses with both logs kept.
-   */
+  /** A session accepted a write after its frozen head (§2.8 layer 3, §2.10 I1): nothing is deleted, the generation pauses. */
   lateWrite: 'history-late-write',
-  /**
-   * T9 §2.8: a roll back after publication was interrupted after it published the previous pointer (the
-   * journal is past published while the pointer names the source). Fail closed; reconciled by hand.
-   */
+  /** A generation past publication with the pointer on the source and no roll back intent, or an intent without its flip (§2.10). */
   rollbackInterrupted: 'history-rollback-interrupted',
-  /** A session a removal found is not the one the journal says this generation staged: it is kept (review P1-7). */
+  /** A session that does not hold its journaled frozen content (§2.10 I1): it is kept and the generation pauses. */
   notOwned: 'history-not-owned',
 })
 

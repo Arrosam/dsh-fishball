@@ -1,12 +1,13 @@
 /**
  * The RotationCoordinator (ARCHITECTURE.md §2.2, §2.3, §2.7, §2.8; blocks B6, T9): one job at a time runs the
- * step table HISTORY.transitions from the latest generation's state, applying each state's failure policy.
- * A normal rotation, a deferred retry and a resumed generation run the same loop.
+ * step table HISTORY.transitions from the latest generation's state; every failure goes to recovery.js `settle`
+ * (§2.10), the one reconcile restart uses too. A normal rotation, a deferred retry and a resumed generation run
+ * the same loop.
  *
- * Every job holds the process lock from start to end and first runs recovery's table against the pointer on
- * disk (review P1-2, P1-6), so a continuation never relies on a cached pointer and another process can never
- * recover a generation this one is still advancing. When the pointer, the journal or a refusal leaves the
- * state uncertain, the coordinator stops for the rest of the process with every copy kept (`stop`).
+ * Every job holds the process lock from start to end and first settles against the pointer on disk (review P1-2,
+ * P1-6), so a continuation never relies on a cached pointer and another process can never recover a generation
+ * this one is still advancing. When settle refuses, the coordinator stops for the rest of the process with every
+ * copy kept (`stop`).
  *
  * The fenced span (fenced → backed-up → successor-staged → published) runs inside the fence action, so
  * the old log stays leased and the manager quiesced until the pointer is published.
@@ -16,10 +17,10 @@ import { newManagerSessionId } from '../manager/session.js'
 import { HISTORY } from './constants.js'
 import { settles } from './coverage.js'
 import { createSteps } from './steps.js'
-import { pointerSide, recover as recoverFiles, SIDE } from './recovery.js'
+import { settle } from './recovery.js'
 import { Crash, createWriter } from './writer.js'
 
-const { state: STATE, transitions: TRANSITIONS, onFailure: ON_FAILURE, logCode: CODE, log: LOG, event: EVENT } = HISTORY
+const { state: STATE, transitions: TRANSITIONS, logCode: CODE, log: LOG, event: EVENT } = HISTORY
 
 /** States whose actions run under the fence (§2.3: between the lease and the pointer's publication). */
 const FENCED_SPAN = Object.freeze([STATE.fenced, STATE.backedUp, STATE.successorStaged])
@@ -35,7 +36,7 @@ const defaultId = (prefix) => (prefix === undefined ? newManagerSessionId() : pr
  * @returns {import('./types.js').RotationCoordinator}
  */
 export function createRotation(deps) {
-  const { files, store, durable, manager, enabled, logger, faults, fence } = deps
+  const { files, store, manager, enabled, logger, faults, fence } = deps
   const writer = createWriter({ files, faults })
   const steps = createSteps({ ...deps, newId: deps.newId ?? defaultId, now: deps.now ?? Date.now, projections: deps.projections ?? (() => []), writer })
   let armed
@@ -51,59 +52,40 @@ export function createRotation(deps) {
     closed = true
   }
 
-  /** Recovery's table over the files and the disk pointer; `quiesce` for a post-publication roll back it replays. */
-  const recoverWith = (quiesce) => recoverFiles({ files, store, durable, faults, logger, replay: (journal) => steps.undoPublished(journal, journal.failure, quiesce) })
+  /**
+   * §2.10's one reconcile on the durable `journal`, with the deps of the reverse body: `quiesce` for its flip (start-up
+   * recovery quiesces nothing). `run` false only journals a roll back intent (the failure handler).
+   */
+  const settleWith = (journal, failure, run, quiesce) => settle({ files, store, writer, logger, flip: (reversed) => steps.flip(reversed, quiesce) }, journal, failure, run)
+  const quiesceManager = (fn) => manager.quiesce(fn)
 
   /**
-   * Apply the failure policy of the journal's state; `halt` stops the loop in place (defer, forward, stop).
-   * It works on the journal as it is on disk (review P2-9: an action may have journaled more before failing),
-   * and undoes nothing before publication unless the disk pointer still names the source (review P1-1: a
-   * rename that happened is a publication, whatever failed after it).
+   * The failure handler: the action's failure goes to settle with the journal as it is on disk (I4, review P2-9),
+   * which journals the decision (a roll back intent, a pause, the switch's own `published`) and the job halts; a
+   * roll back runs from the job's own settle, never inside the quiesce it failed in.
    */
   async function fail(stale, error) {
     if (error instanceof Crash) throw error
-    const journal = await files.readJournal(stale.generation)
-    const failure = { code: codeOf(error), at: journal.state }
-    const policy = TRANSITIONS[journal.state]?.onFailure
-    if (policy === ON_FAILURE.defer) {
-      logger?.info?.(LOG.deferred, journal.sourceSessionId, error?.reason ?? failure.code)
-      return { journal, halt: true }
-    }
-    logger?.warn(LOG.failed, journal.generation, journal.state, failure.code)
-    if (policy === ON_FAILURE.forward) {
-      // §2.8 layer 3: a late write to the old log never goes away by retrying; both logs are kept.
-      return failure.code === CODE.lateWrite ? { journal: reportPaused(await writer.journal(journal, STATE.paused, { failure })) } : { journal, halt: true }
-    }
-    if (failure.code === CODE.searchDisabled && !searchOff) {
+    const code = codeOf(error)
+    if (code === CODE.deferred) logger?.info?.(LOG.deferred, stale.sourceSessionId, error?.reason ?? code)
+    else logger?.warn(LOG.failed, stale.generation, stale.state, code)
+    if (code === CODE.searchDisabled && !searchOff) {
       searchOff = true
-      logger?.warn(LOG.searchDisabled, failure.code)
+      logger?.warn(LOG.searchDisabled, code)
     }
-    if (policy === ON_FAILURE.rollBack) {
-      if (await pointerSide(files, journal) === SIDE.source) return { journal: await steps.undo(journal, failure) }
-      stop(failure.code)
-      return { journal, halt: true }
-    }
-    return { journal: reportPaused(await steps.undoPublished(journal, failure)) }
+    const journal = await files.readJournal(stale.generation)
+    return settleWith(journal, { code, at: journal.state }, false)
   }
 
-  /** The one LOG.paused line of a generation that ended paused. */
-  function reportPaused(journal) {
-    if (journal.state === STATE.paused) logger?.warn(LOG.paused, journal.generation, journal.failure?.code)
-    return journal
-  }
-
-  /** Run the table from `journal` while `more(state)` holds; stops at a terminal state, a halt or close(). */
+  /** Run the table from `journal` while `more(state)` holds; stops at a terminal state, a failure, a roll back intent or close(). */
   async function drive(journal, more = () => true) {
-    while (!closed && isRunning(journal) && more(journal.state)) {
+    while (!closed && isRunning(journal) && !journal.reverse && more(journal.state)) {
       const { action } = TRANSITIONS[journal.state]
-      let next
       try {
-        next = { journal: await steps.actions[action](journal, (fenced) => drive(fenced, (state) => FENCED_SPAN.includes(state))) }
+        journal = await steps.actions[action](journal, (fenced) => drive(fenced, (state) => FENCED_SPAN.includes(state)))
       } catch (error) {
-        next = await fail(journal, error)
+        return fail(journal, error)
       }
-      journal = next.journal
-      if (next.halt) break
     }
     return journal
   }
@@ -136,13 +118,16 @@ export function createRotation(deps) {
     return drive(journal)
   }
 
-  /** One job under the process lock: recovery's table first (in-process the manager may be live), then the table or a new generation. */
+  /**
+   * One job under the process lock: settle first (in-process the manager may be live), then the table or a new
+   * generation; a roll back the failure handler journaled then runs through the same settle a restart would run (I5).
+   */
   const job = () => fence.exclusive(async () => {
     if (closed || searchOff) return
-    const latest = await recoverWith((fn) => manager.quiesce(fn))
+    let latest = await settleWith(await files.latestJournal(), undefined, true, quiesceManager)
     if (latest?.state === STATE.paused) return
-    if (isRunning(latest)) return drive(latest)
-    return startNew(latest)
+    latest = isRunning(latest) ? await drive(latest) : await startNew(latest)
+    if (latest?.reverse && isRunning(latest)) await settleWith(latest, undefined, true, quiesceManager)
   })
 
   /** Run jobs one at a time; requests while one runs collapse into one rerun. A crash or an escaped failure stops the coordinator. */
@@ -193,7 +178,7 @@ export function createRotation(deps) {
      * §2.5 under the process lock, before any manager exists (a replayed roll back quiesces nothing). A refusal
      * fails closed and also stops this coordinator, so neither app ready nor a notice can advance it (review P1-2).
      */
-    recover: () => fence.exclusive(() => recoverWith((fn) => fn({}))).catch((error) => {
+    recover: () => fence.exclusive(async () => settleWith(await files.latestJournal(), undefined, true, (fn) => fn({}))).catch((error) => {
       stop(codeOf(error instanceof Crash ? error.error : error))
       throw error instanceof Crash ? error.error : error
     }),

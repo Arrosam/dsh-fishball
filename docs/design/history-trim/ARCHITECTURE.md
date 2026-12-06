@@ -429,6 +429,14 @@ The re-review reproduced data loss because pointer and deletion decisions were t
 
 In process the failure handler only journals the decision and halts; the reverse body runs from the job's own `settle` outside any quiesce, so an undo never waits on the quiesce it runs in.
 
+**Consequences for the earlier contracts.**
+- `paused` is a legal failure edge from every state before publication too (`journal.js`), because a guard refusal can happen there (a changed or unreadable staged archive, a source that no longer holds its frozen content). A flipped byte in a staged archive therefore ends `paused` with the archive kept (I1), not `rolled-back`.
+- `complete` with a guard refusal (the successor or an archive changed, the manifest missing or disagreeing, the pointer moved) ends `paused`; only other cleanup failures (a refused lease, a host error) stay `complete` and retry.
+- A paused generation keeps the failure it was rolling back for, when there is one; otherwise the refusal's code.
+- Within the reverse body: a refused fence over the successor (lock, lease, blockers, busy manager) is a deferral: the intent stays and the next job (or start) retries it. Any other failure of the flip (a participant refusing the move back, a written successor, a source that no longer holds its frozen prefix) ends `paused` with both logs kept.
+- Once the pointer names the source, the reverse needs no flip, so a bare `recovery.js recover()` finishes it (guarded removals, `rolled-back`); it refuses with `history-rollback-interrupted` only when the intent still needs the flip (pointer on the successor). A roll back intent without `failure` (a crash or a deferral before publication) ends `rolled-back` without `failure`, so the same boundary is retried at once.
+- The source is verified by its frozen prefix digest, not the backup's byte sha256; a journal with a backup but no `frozen` cannot be verified and pauses.
+
 **Expected end states (the oracle of the replay matrix and the fuzz test).** A crash is cut after (or before) each durable write; then a fresh process runs `recover()` and `resume()` until idle.
 - *Forward, cut before the pointer rename:* `recover()` leaves pending/archive-verified as they are, re-plans planned/archived, and rolls fenced…published back: latest generation `rolled-back` without `failure`, pointer = the previous pointer, source byte-identical, its successor, archives and backup absent. `resume()` then rotates the same boundary in a new generation to `cleaned`.
 - *Forward, cut after the rename:* the same generation ends `cleaned`: pointer = its successor (generation g), source and backup absent, successor and archives readable and holding their frozen content.

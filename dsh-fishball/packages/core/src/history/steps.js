@@ -1,8 +1,7 @@
 /**
- * The rotation's actions (ARCHITECTURE.md §2.3, §2.4, §2.7; block B6): one function per action name of
- * HISTORY.transitions, each doing its step's writes and returning the journal in the next state, plus
- * the two undo paths of §2.6. rotation.js runs them in table order and owns the failure policy, so a
- * resumed generation runs exactly this code too.
+ * The rotation's actions (ARCHITECTURE.md §2.3, §2.4, §2.7, §2.10): one function per action name of HISTORY.transitions,
+ * each doing its step's writes and returning the journal in the next state, the one pointer switch and the flip of
+ * a roll back. rotation.js runs them in table order; recovery.js settle decides every failure.
  *
  * Identity across generations: a manager log produced by generation p is described by p's manifest
  * (its coverage) and seqmap (its SeqMap); lineageOf finds them. Generation 0 has neither.
@@ -18,7 +17,7 @@ import { eventsDigest } from './session-store.js'
 import { HISTORY } from './constants.js'
 import { HistoryError } from './errors.js'
 import { deferred } from './fence.js'
-import { acceptedWrite, pointerSide, removeOwned, rollBack, SIDE, sourceIntact } from './recovery.js'
+import { acceptedWrite, BACKUP, frozenOf, guardedRemove, replan as unstage, verify } from './recovery.js'
 import { Crash } from './writer.js'
 import { selectionIn } from '../manager/session.js'
 
@@ -39,6 +38,9 @@ const inverted = ({ seqs, turns }, successor) => ({
   turns: turns.map(({ sourceTurn, successorTurn }) => ({ sourceTurn: successorTurn, successorTurn: sourceTurn })),
 })
 
+/** Whether two pointers are the same (every chat.json field; an absent one never matches). */
+const samePointer = (a, b) => a?.sessionId !== undefined && Object.values(HISTORY.pointer).every((key) => a[key] === b?.[key])
+
 /** The marker a fence callback returns when the plan no longer matches the frozen log. */
 const STALE = Symbol('stale-plan')
 
@@ -48,8 +50,6 @@ const STALE = Symbol('stale-plan')
 export function createSteps(deps) {
   const { files, durable, store, manager, registry, fence, query, projections, newId, now, writer, logger } = deps
   const { durably, journal: write } = writer
-  /** recovery.js's ownership-checked removals and roll back run with these. */
-  const owner = { files, store, durable, writer, logger }
   /** Per generation: the plan (rebuilt from the log when absent) and, under the fence, the frozen log. */
   const memo = new Map()
   const memoOf = (generation) => memo.get(generation) ?? memo.set(generation, {}).get(generation)
@@ -118,9 +118,26 @@ export function createSteps(deps) {
     const plan = await freshPlan(journal)
     // A compaction still in progress: the verified archives stay valid until it ends.
     if (plan === undefined) throw deferred(ROTATION.stale)
-    const cleared = await write(journal, STATE.planned, { archives: journal.archives.map(({ sessionId, digest }) => ({ sessionId, intent: true, digest })) })
-    for (const archive of cleared.archives) await removeOwned(owner, archive)
-    return adopt(cleared, plan)
+    return adopt(await unstage(deps, journal, true), plan)
+  }
+
+  /** The pointer this generation publishes. */
+  const pointerOf = ({ successor, generation }) => ({ sessionId: successor.sessionId, generation, manifest: files.manifestRef(generation) })
+
+  /**
+   * I3: the one pointer publication, forward and back. `check` compares the pointer on disk with `from` right before
+   * the rename (and runs `ready`); after any error the pointer on disk, not the error, says whether it switched.
+   */
+  async function switchPointer(from, to, ready) {
+    const check = async () => {
+      if (!samePointer(await files.readPointer(), from)) throw new HistoryError(CODE.publishFailed, ROTATION.moved)
+      await ready?.()
+    }
+    try {
+      await durably(FAULT.pointer, () => manager.publish(to, check))
+    } catch (error) {
+      if (error instanceof Crash || !samePointer(await files.readPointer().catch(() => undefined), to)) throw error
+    }
   }
 
   /** The pointer that named the source before this generation published (none of history's fields for generation 0). */
@@ -163,7 +180,7 @@ export function createSteps(deps) {
         const fresh = coverage(events, plan.lineage.previous, plan.lineage.origin)
         if (fresh?.boundary.compactionId !== plan.boundary.compactionId) return STALE
         memoOf(journal.generation).frozen = events
-        const ended = await inside(await write(journal, STATE.fenced))
+        const ended = await inside(await write(journal, STATE.fenced, { frozen: { head: events.at(-1).seq, digest: eventsDigest(events) } }))
         // §2.8 layer 1: the published source stays leased until cleanup, so no stale tab or delivery by
         // the old id can resume it and store a message that cleanup would delete.
         if (ended.state === STATE.published) memoOf(journal.generation).lease = keep()
@@ -207,13 +224,15 @@ export function createSteps(deps) {
       return write(journal, STATE.successorStaged)
     },
 
-    /** The commit point. The pointer on disk, not the manager's cached one, must still name the source (review P1-1). */
+    /**
+     * The commit point. A card, notice or reminder admitted during the fenced span refuses the switch (review-2
+     * item 8): the blockers are re-checked with the compare-and-swap, at the rename.
+     */
     async publish(journal) {
-      const next = { sessionId: journal.successor.sessionId, generation: journal.generation, manifest: files.manifestRef(journal.generation) }
-      // Checked right before the rename (inside the write), so another writer's pointer is never overwritten.
-      await durably(FAULT.pointer, async () => {
-        if (await pointerSide(files, journal) !== SIDE.source) throw new HistoryError(CODE.publishFailed, ROTATION.moved)
-        await manager.publish(next)
+      const source = journal.sourceSessionId
+      await switchPointer(await previousPointer(source), pointerOf(journal), async () => {
+        const blockers = await registry.blockers(source)
+        if (blockers.length > 0) throw deferred(blockers.join(ROTATION.defer.blockersSeparator))
       })
       return write(journal, STATE.published)
     },
@@ -239,34 +258,17 @@ export function createSteps(deps) {
     markComplete: (journal) => write(journal, STATE.complete),
 
     /**
-     * The old log goes only after a verified cold read of the successor (§2.6), and only while it holds no
-     * write after the frozen head, checked under remove's own lease (§2.8 layer 3).
+     * The source goes only through the guard (§2.10 I2), under the lease kept since the fence (§2.8 layer 1), so no
+     * resume of the old id fits between the check and the delete; then the backup, guarded the same way.
      */
     async cleanUp(journal) {
-      const { sessionId, stagedHead, digest } = journal.successor
-      // The last full copy goes only while the stored successor and every archive are the journaled ones,
-      // read from persistence, not a live session's memory (review P1-3); archives may have changed during a deferral.
-      const stored = await store.readCold(sessionId)
-      if (eventsDigest(stored.slice(0, stagedHead + 1)) !== digest) throw new HistoryError(CODE.corrupt)
-      for (const archive of journal.archives) {
-        const archived = await store.readCold(archive.sessionId).catch(() => undefined)
-        if (archived === undefined || eventsDigest(archived) !== archive.digest) throw new HistoryError(CODE.corrupt)
-      }
-      // The manifest's frozenHead is H, the head the successor was built from; the journal's is the plan's
-      // H0 <= H, and the writes between them are carried, not late.
-      const frozenHead = (await files.readManifest(journal.generation))?.frozenHead
-      if (!Number.isSafeInteger(frozenHead)) throw new HistoryError(CODE.corrupt)
-      const unwritten = async () => {
-        if (acceptedWrite(await store.readCold(journal.sourceSessionId), frozenHead)) throw new HistoryError(CODE.lateWrite)
-      }
-      // The kept lease goes into remove itself, so no resume of the old id fits between the guard and the delete.
       const kept = take(journal.generation)
       try {
-        await durably(FAULT.remove + journal.sourceSessionId, () => store.remove(journal.sourceSessionId, unwritten, kept))
+        await guardedRemove(deps, journal, frozenOf(journal).source, { forward: true, held: kept })
       } finally {
         await kept?.release()
       }
-      await durably(FAULT.backupRemoved, () => files.removeBackup(journal.generation))
+      await guardedRemove(deps, journal, BACKUP, { forward: true })
       memo.delete(journal.generation)
       return write(journal, STATE.cleaned)
     },
@@ -293,54 +295,33 @@ export function createSteps(deps) {
     }
   }
 
-  /** §2.6 before publication: the owned objects go. */
-  function undo(journal, failure) {
-    memo.delete(journal.generation)
-    return rollBack(owner, journal, failure)
-  }
-
   /**
-   * §2.6 after publication, also replayed by recovery (review P1-5). The roll back intent (the journal's
-   * `failure`) is durable before any compensation, so a restart on either side of the pointer write finishes
-   * the same idempotent, rotation-owned reversals. Under the fence over the successor: back to the source only
-   * while the successor has accepted no write and the source still has the backup's bytes; then the
-   * references move back, the source is restored, its lease goes, the previous pointer is published and the
-   * generation's objects go (rollBack). Otherwise, and on any non-crash failure, the generation pauses with both
-   * logs kept, so nothing drives it forward over references that may already have moved back.
-   * @param {Function} [quiesce] the manager port's quiesce; recovery's replay passes one that quiesces nothing
+   * I5's pointer half of a roll back after publication (recovery.js settle runs the intent and the guarded removals).
+   * Under the fence over the successor, only while it accepted no write and the source still holds its frozen prefix:
+   * the participants move back and the source is restored as far as the forward steps got, the source's kept lease
+   * goes (it resumes as the manager) and the previous pointer is published through the one switch.
+   * @param {Function} quiesce the manager port's quiesce; start-up recovery passes one that quiesces nothing
+   * @throws {HistoryError} history-late-write or history-not-owned (settle pauses), history-deferred (retried)
    */
-  async function undoPublished(journal, failure, quiesce = (fn) => manager.quiesce(fn)) {
-    const { sourceSessionId: source, successor: { sessionId: successor, stagedHead } } = journal
-    if (journal.failure === undefined) journal = await write(journal, journal.state, { failure })
+  async function flip(journal, quiesce) {
+    const { sourceSessionId: source, successor: { sessionId: successor, stagedHead }, state } = journal
     try {
-      const intact = await sourceIntact(owner, journal)
-      const [previous, seqMap, { origin }, { header }] = await Promise.all([
-        previousPointer(source), files.readSeqMap(journal.generation), lineageOf(source), store.stat(source),
-      ])
-      const back = await quiesce(() => fence.hold(successor, stagedHead, async ({ events }) => {
-        if (acceptedWrite(events, stagedHead) || !intact) return false
-        if (journal.state !== STATE.published) {
-          const moved = inverted(physicalSeqMap(seqMap, origin), successor)
-          await durably(FAULT.rebind, () => registry.rebind({ from: successor, to: source, createdAt: header.createdAt, seqMap: moved }))
+      await quiesce(() => fence.hold(successor, stagedHead, async ({ events }) => {
+        if (acceptedWrite(events, stagedHead)) throw new HistoryError(CODE.lateWrite)
+        await verify(store, frozenOf(journal).source, true)
+        const [previous, seqMap, { origin }, { header }] = await Promise.all([previousPointer(source), files.readSeqMap(journal.generation), lineageOf(source), store.stat(source)])
+        if (state !== STATE.published) {
+          await durably(FAULT.rebind, () => registry.rebind({ from: successor, to: source, createdAt: header.createdAt, seqMap: inverted(physicalSeqMap(seqMap, origin), successor) }))
         }
-        if ([STATE.rebound, STATE.retired].includes(journal.state)) await durably(FAULT.retire, () => store.restore(source))
-        // The source resumes as the manager once this pointer is published: its kept lease goes now.
+        if ([STATE.rebound, STATE.retired].includes(state)) await durably(FAULT.retire, () => store.restore(source))
         await release(journal.generation)
-        await durably(FAULT.pointer, () => manager.publish(previous))
-        return true
+        await switchPointer(pointerOf(journal), previous)
       }))
-      if (!back) return await write(journal, STATE.paused, { failure: journal.failure })
-      memo.delete(journal.generation)
-      // The source's bytes were checked before the pointer moved back; it may change once it resumes.
-      return await rollBack(owner, journal, journal.failure, intact)
-    } catch (error) {
-      if (error instanceof Crash) throw error
-      if (error?.code !== CODE.deferred) logger?.warn(LOG.failed, journal.generation, journal.state, error?.code ?? CODE.stepFailed)
-      return write(journal, STATE.paused, { failure: journal.failure })
     } finally {
       await release(journal.generation)
+      memo.delete(journal.generation)
     }
   }
 
-  return Object.freeze({ actions, undo, undoPublished, nextCoverage, releaseAll })
+  return Object.freeze({ actions, flip, nextCoverage, releaseAll })
 }

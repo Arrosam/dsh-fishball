@@ -1,20 +1,19 @@
 /**
- * Startup recovery (ARCHITECTURE.md §2.5, §2.7 recovery table, §2.8; block B6, T9). session.start() awaits it
- * before reading the manager record, whether trim is enabled or not, so no manager is activated over a
- * half-finished rotation; every job of the coordinator runs it first too, so a continuation is always
- * checked against the pointer on disk, never a cached one. It only touches files and stored sessions,
- * except the post-publication roll back it replays through the coordinator's `replay`.
+ * Startup recovery and the one reconcile (ARCHITECTURE.md §2.5, §2.10; blocks B6, T9). session.start() awaits
+ * recover() before reading the manager record, whether trim is enabled or not, so no manager is activated over a
+ * half-finished rotation. Every job of the coordinator and its failure handler call the same `settle`, so a
+ * decision about the pointer or a deletion is taken in one place, always on the durable pointer and journal.
  *
- * Principle (T9 review): when the pointer, the journal or an object's ownership is uncertain, every copy
- * is kept and recovery stops. Nothing is deleted on an id alone: a session goes only when its stored log
- * is the one the journal says this generation staged (its journaled digest), under the lease of the delete.
+ * Principle (§2.10): when the pointer, the journal, the manifest or an object's content is uncertain, every copy
+ * is kept. Nothing is deleted on an id alone: `guardedRemove` is the only destructive step of history trim.
  */
+import { isDeepStrictEqual } from 'node:util'
 import { HISTORY } from './constants.js'
 import { HistoryError } from './errors.js'
-import { createWriter } from './writer.js'
+import { Crash, createWriter, sameJournal } from './writer.js'
 import { eventsDigest } from './session-store.js'
 
-const { state: STATE, recovery: GROUP, logCode: CODE, rotation: { fault: FAULT }, event: EVENT } = HISTORY
+const { state: STATE, recovery: GROUP, logCode: CODE, rotation: { fault: FAULT }, event: EVENT, log: LOG } = HISTORY
 
 /**
  * Whether a log accepted a write after `head` (§2.6, §2.8): any event but the session/end-seed a resume of
@@ -30,122 +29,155 @@ export async function pointerSide(files, journal) {
   return pointer?.sessionId !== undefined && pointer.sessionId === journal.successor?.sessionId ? SIDE.successor : undefined
 }
 
-/**
- * Remove one rotation-owned session (§2.6, review P1-7). Ours: the journal says this generation staged it
- * (`staged`: SessionStore.stage refuses an id that holds another log, so a staged id is one we created), or
- * its stored log is the journaled one (`digest` of the stored prefix up to `stagedHead`, the whole log
- * without it). A successor also must have accepted no write after its staged head. Checked under the
- * delete's own lease; anything else is kept and logged. `held`: a lease of that session the caller holds.
- */
-export async function removeOwned({ store, writer, logger }, { sessionId, digest, stagedHead, staged }, held) {
-  const owned = async () => {
-    const stored = await store.readCold(sessionId).catch(() => undefined)
-    const prefix = stagedHead === undefined ? stored : stored?.slice(0, stagedHead + 1)
-    const ours = staged === true || (digest !== undefined && prefix !== undefined && eventsDigest(prefix) === digest)
-    if (!ours || (stagedHead !== undefined && stored !== undefined && acceptedWrite(stored, stagedHead))) throw new HistoryError(CODE.notOwned)
-  }
-  try {
-    await writer.durably(FAULT.remove + sessionId, () => store.remove(sessionId, owned, held))
-  } catch (error) {
-    if (error?.code !== CODE.notOwned) throw error
-    logger?.warn(HISTORY.log.kept, sessionId, CODE.notOwned)
-  }
-}
+/** The codes of a guard's refusal: the generation pauses with every remaining copy kept (I2). */
+const REFUSALS = Object.freeze([CODE.pointerUnknown, CODE.corrupt, CODE.notOwned, CODE.lateWrite])
 
-/** Whether the source's stored log still has the journaled backup's digest (no backup: nothing to compare). */
-export async function sourceIntact({ store, durable }, journal) {
-  if (journal.backup === undefined) return true
-  const location = (await store.stat(journal.sourceSessionId))?.location
-  return location !== undefined && (await durable.digestOf(location.path)).sha256 === journal.backup.sha256
-}
+/** The backup as a guardedRemove target (a file, not a session). */
+export const BACKUP = Symbol('backup')
 
-/**
- * Remove every object the generation owns and end it rolled-back (§2.6): the staged successor and
- * archives (removeOwned), and the backup only when the old log still has its digest (else it is kept and the
- * failure is history-corrupt). `intact`: that digest verdict when the caller took it before the source could
- * change (a post-publication roll back). Participants, cards and reminders are never touched here.
- * Every removal is idempotent, so a crash here is recovered by running it again.
- */
-export async function rollBack(deps, journal, failure, intact) {
-  const { files, writer } = deps
-  for (const owned of [journal.successor, ...journal.archives]) if (owned !== undefined) await removeOwned(deps, owned)
-  let code = failure?.code
-  // A backup copied before its journal write (a crash in between) is unnamed but lies in this
-  // generation's own folder: the source it copies is intact under the fence, so it goes.
-  if (journal.backup === undefined || (intact ?? await sourceIntact(deps, journal))) {
-    await writer.durably(FAULT.backupRemoved, () => files.removeBackup(journal.generation))
-  } else code = CODE.corrupt
-  return writer.journal(journal, STATE.rolledBack, code === undefined ? {} : { failure: { code, at: failure?.at ?? journal.state } })
-}
-
-/** The journal of a retry from planned (§2.5): archives that were not verified are removed (if owned) and lose their flags. */
-async function replanArchives(deps, journal) {
-  const archives = []
-  for (const archive of journal.archives) {
-    if (!archive.verified) await removeOwned(deps, archive)
-    archives.push(archive.verified ? archive : { sessionId: archive.sessionId, intent: true, ...(archive.digest === undefined ? {} : { digest: archive.digest }) })
-  }
-  return deps.writer.journal(journal, STATE.planned, { archives })
-}
-
-/** Recovery's action per (state, pointer side). */
-const ACTION = Object.freeze({ keep: 'keep', replan: 'replan', rollBack: 'roll-back', publish: 'publish', interrupted: 'interrupted', replay: 'replay' })
-
-const failClosed = (journal, pointerId, logger) => {
-  logger?.warn(HISTORY.log.pointerUnknown, journal.generation, pointerId ?? null)
-  throw new HistoryError(CODE.pointerUnknown)
-}
-
-/** A state recovery cannot settle on its own: both sessions are kept and the manager is not started. */
-const rollbackInterrupted = (journal, pointerId, files, logger) => {
-  const { generation, state, sourceSessionId, successor } = journal
-  logger?.warn(HISTORY.log.rollbackInterrupted, generation, state, pointerId ?? null, sourceSessionId, successor?.sessionId ?? null, files.paths(generation).journal)
-  throw new HistoryError(CODE.rollbackInterrupted)
-}
-
-/** What recovery does per (pointer side, state). A missing entry fails closed (§2.5 "any other pairing"). */
-const RULES = Object.freeze({
-  [SIDE.source]: Object.freeze({
-    [STATE.pending]: ACTION.keep, [STATE.archiveVerified]: ACTION.keep,
-    [STATE.planned]: ACTION.replan, [STATE.archived]: ACTION.replan,
-    ...Object.fromEntries(GROUP.rollBack.map((state) => [state, ACTION.rollBack])),
-    // The pointer rename was lost (impossible after a directory fsync): the successor never ran.
-    [STATE.published]: ACTION.rollBack,
-    // Past published with the pointer on the source but no roll back intent: nothing writes this (§2.8).
-    ...Object.fromEntries(GROUP.forward.filter((state) => state !== STATE.published).map((state) => [state, ACTION.interrupted])),
-  }),
-  [SIDE.successor]: Object.freeze({
-    // The rename was durable before its journal write: the commit point passed.
-    [STATE.successorStaged]: ACTION.publish,
-    ...Object.fromEntries(GROUP.forward.map((state) => [state, ACTION.keep])),
-  }),
+/** The frozen content of each session a generation may delete (§2.10 Terms): `{sessionId, digest, head}`, head absent = the whole log. */
+export const frozenOf = (journal) => ({
+  source: { sessionId: journal.sourceSessionId, ...journal.frozen },
+  successor: journal.successor && { sessionId: journal.successor.sessionId, digest: journal.successor.digest, head: journal.successor.stagedHead },
+  archives: journal.archives.map(({ sessionId, digest }) => ({ sessionId, digest })),
 })
 
 /**
- * @param {{files: object, store: import('./types.js').SessionStore, durable: object, faults?: Function, logger?: object,
- *   replay?: (journal: object) => Promise<object>}} deps  `replay` finishes a post-publication roll back whose
- *   intent (the journal's `failure` past published) is durable, on either side of its pointer write (§2.8)
- * @returns {Promise<import('./types.js').Journal|undefined>} the latest journal after recovery
- * @throws {HistoryError} history-corrupt for an unreadable journal, history-pointer-unknown when the
- *   pointer names neither session of an unfinished generation, history-rollback-interrupted for a state it
- *   cannot settle (the manager must not be activated in any of these)
+ * Reject unless the stored session holds its frozen content (I1): readable, the prefix's digest is the journaled one
+ * and, unless `later` allows it, no write accepted after head (history-late-write).
  */
-export async function recover(deps) {
-  const { files, logger } = deps
-  const writer = createWriter(deps)
-  const journal = await files.latestJournal()
-  // No generation, or a terminal one (cleaned, rolled-back, paused: reconciliation is never automatic).
-  if (journal === undefined || !Object.hasOwn(HISTORY.transitions, journal.state)) return journal
-  const side = await pointerSide(files, journal)
-  const pointerId = (await files.readPointer().catch(() => undefined))?.sessionId
-  const intent = journal.failure !== undefined && GROUP.forward.includes(journal.state)
-  const rule = side === undefined ? undefined : intent ? ACTION.replay : RULES[side][journal.state]
-  if (rule === undefined) failClosed(journal, pointerId, logger)
-  if (rule === ACTION.interrupted || (rule === ACTION.replay && deps.replay === undefined)) rollbackInterrupted(journal, pointerId, files, logger)
-  if (rule === ACTION.keep) return journal
-  logger?.info?.(HISTORY.log.recovered, journal.generation, journal.state, rule)
-  if (rule === ACTION.replay) return deps.replay(journal)
-  if (rule === ACTION.replan) return replanArchives({ ...deps, writer }, journal)
-  if (rule === ACTION.publish) return writer.journal(journal, STATE.published)
-  return rollBack({ ...deps, writer }, journal)
+export async function verify(store, { sessionId, digest, head }, later = false) {
+  const events = await store.readCold(sessionId).catch(() => undefined)
+  if (events === undefined || digest === undefined || eventsDigest(head === undefined ? events : events.slice(0, head + 1)) !== digest) throw new HistoryError(CODE.notOwned)
+  if (!later && head !== undefined && acceptedWrite(events, head)) throw new HistoryError(CODE.lateWrite)
 }
+
+/** The manifest describes this journal's generation: its sessions, frozen head and archives (review-2 item 3). */
+const agrees = (manifest, journal) => manifest.generation === journal.generation && manifest.previous === journal.sourceSessionId
+  && manifest.current === journal.successor?.sessionId && manifest.frozenHead === journal.frozen?.head
+  && isDeepStrictEqual(manifest.archives.map(({ sessionId, digest }) => [sessionId, digest]), journal.archives.map(({ sessionId, digest }) => [sessionId, digest]))
+
+/**
+ * I2: the only destructive step. Removes `target` (a frozenOf session, or BACKUP) only while, re-read under the
+ * delete's own write lease (the process lock for the backup): the durable journal is `journal`, the manifest (required
+ * forward) agrees with it, the pointer names the keeper (forward: the successor of this generation; else the source)
+ * and not the target, the target holds its frozen content and the keeper's copies hold theirs. An absent session is
+ * already removed. `held`: the target's lease the caller holds (the forward source's kept lease).
+ * @throws {HistoryError} one of REFUSALS; nothing is removed
+ */
+export async function guardedRemove({ files, store, writer }, journal, target, { forward = false, held } = {}) {
+  const frozen = frozenOf(journal)
+  const keeper = forward ? frozen.successor?.sessionId : journal.sourceSessionId
+  const check = async () => {
+    const [pointer, durable, manifest] = await Promise.all([
+      files.readPointer().catch(() => undefined), files.readJournal(journal.generation).catch(() => undefined), files.readManifest(journal.generation).catch(() => null),
+    ])
+    if (!sameJournal(durable, journal) || manifest === null || (manifest === undefined ? forward : !agrees(manifest, journal))) throw new HistoryError(CODE.corrupt)
+    if (pointer?.sessionId !== keeper || pointer.sessionId === target.sessionId || (forward && pointer.generation !== journal.generation)) throw new HistoryError(CODE.pointerUnknown)
+    if (target !== BACKUP) await verify(store, target)
+    // The keeper's copies: forward the successor and every archive; back the source's frozen prefix (it may resume).
+    if (forward) for (const kept of [frozen.successor, ...frozen.archives]) await verify(store, kept)
+    else if (journal.frozen !== undefined || journal.backup !== undefined) await verify(store, frozen.source, true)
+  }
+  if (target !== BACKUP) return writer.durably(FAULT.remove + target.sessionId, () => store.remove(target.sessionId, check, held))
+  await check()
+  await writer.durably(FAULT.backupRemoved, () => files.removeBackup(journal.generation))
+}
+
+/** Journal `planned` with the `all` or unverified archives unflagged, then remove those (§2.5 re-plan, §2.7 stale plan). */
+export async function replan(deps, journal, all = false) {
+  const stale = journal.archives.filter((archive) => all || !archive.verified)
+  const planned = await deps.writer.journal(journal, STATE.planned, {
+    archives: journal.archives.map((archive) => (stale.includes(archive) ? { sessionId: archive.sessionId, intent: true, digest: archive.digest } : archive)),
+  })
+  for (const { sessionId, digest } of stale) await guardedRemove(deps, planned, { sessionId, digest })
+  return planned
+}
+
+/** Recovery's actions (§2.10 settle table). */
+const ACTION = Object.freeze({ keep: 'keep', replan: 'replan', reverse: 'reverse', publish: 'publish', pause: 'pause', unknown: 'unknown', interrupted: 'interrupted' })
+
+/** §2.10's settle table: what (intent, pointer side, state, failure) leads to. */
+function decide(journal, side, failure) {
+  const { state } = journal
+  if (side === undefined) return ACTION.unknown
+  if (journal.reverse) return ACTION.reverse
+  const early = GROUP.reuseArchives.includes(state)
+  if (side === SIDE.source) {
+    if (!early) return state === STATE.published || GROUP.rollBack.includes(state) ? ACTION.reverse : ACTION.interrupted
+    if (failure === undefined) return [STATE.planned, STATE.archived].includes(state) ? ACTION.replan : ACTION.keep
+    return failure.code === CODE.deferred || state === STATE.archiveVerified ? ACTION.keep : ACTION.reverse
+  }
+  if (state === STATE.successorStaged) return ACTION.publish
+  if (!GROUP.forward.includes(state)) return ACTION.unknown
+  if (failure === undefined) return ACTION.keep
+  if (state !== STATE.complete) return ACTION.reverse
+  return REFUSALS.includes(failure.code) ? ACTION.pause : ACTION.keep
+}
+
+/** End the generation paused with every remaining copy kept; a journaled failure stays the reason. */
+async function pause({ writer, logger }, journal, code) {
+  logger?.warn(LOG.paused, journal.generation, code)
+  const known = Object.values(CODE).includes(code) ? code : CODE.stepFailed
+  return writer.journal(journal, STATE.paused, { failure: journal.failure ?? { code: known, at: journal.state } })
+}
+
+/** A state recovery cannot settle on its own: both sessions are kept and the manager is not started. */
+async function refuse({ files, logger }, journal, code) {
+  const pointerId = (await files.readPointer().catch(() => undefined))?.sessionId ?? null
+  if (code === CODE.pointerUnknown) logger?.warn(LOG.pointerUnknown, journal.generation, pointerId)
+  else logger?.warn(LOG.rollbackInterrupted, journal.generation, journal.state, pointerId, journal.sourceSessionId, journal.successor?.sessionId ?? null, files.paths(journal.generation).journal)
+  throw new HistoryError(code)
+}
+
+/**
+ * I5's reverse body, the same in process and after any restart: the intent first, then (when `run`) back to the
+ * source if the pointer still names the successor (`deps.flip`), then every owned object through the guard, each
+ * skipped when already absent, then rolled-back. A deferred flip leaves the intent for the next job.
+ */
+async function reverse(deps, journal, failure, run) {
+  if (!journal.reverse) journal = await deps.writer.journal(journal, journal.state, { reverse: true, ...(failure === undefined || failure.code === CODE.deferred ? {} : { failure }) })
+  if (!run) return journal
+  if (await pointerSide(deps.files, journal) === SIDE.successor) {
+    if (deps.flip === undefined) await refuse(deps, journal, CODE.rollbackInterrupted)
+    try {
+      await deps.flip(journal)
+    } catch (error) {
+      // A refused fence is retried by the next job; any other failure of the flip keeps both logs (paused).
+      if (error instanceof Crash) throw error
+      return error?.code === CODE.deferred ? journal : pause(deps, journal, error?.code)
+    }
+  }
+  const { successor, archives } = frozenOf(journal)
+  for (const owned of [successor, ...archives, BACKUP]) if (owned !== undefined) await guardedRemove(deps, journal, owned)
+  return deps.writer.journal(journal, STATE.rolledBack)
+}
+
+/**
+ * The one reconcile (§2.10): recovery at start-up, the start of every job and the failure handler. `journal` is the
+ * durable one; `failure` the handler's; `run` false only journals a roll back intent (the job's own settle runs it,
+ * outside any quiesce). A guard's refusal pauses.
+ * @param {{files: object, store: object, writer?: object, faults?: Function, logger?: object, flip?: (journal: object) => Promise<void>}} deps
+ * @throws {HistoryError} history-pointer-unknown or history-rollback-interrupted (no manager may be activated)
+ */
+export async function settle(deps, journal, failure, run = true) {
+  if (journal === undefined || !Object.hasOwn(HISTORY.transitions, journal.state)) return journal
+  deps = { ...deps, writer: deps.writer ?? createWriter(deps) }
+  const side = await pointerSide(deps.files, journal)
+  const action = decide(journal, side, failure)
+  if (action === ACTION.keep) return journal
+  if (action === ACTION.unknown || action === ACTION.interrupted) await refuse(deps, journal, action === ACTION.unknown ? CODE.pointerUnknown : CODE.rollbackInterrupted)
+  if (failure === undefined) deps.logger?.info?.(LOG.recovered, journal.generation, journal.state, action)
+  try {
+    if (action === ACTION.replan) return await replan(deps, journal)
+    if (action === ACTION.publish) return await deps.writer.journal(journal, STATE.published)
+    if (action === ACTION.pause) return await pause(deps, journal, failure.code)
+    return await reverse(deps, journal, failure, run)
+  } catch (error) {
+    if (!REFUSALS.includes(error?.code)) throw error
+    return pause(deps, await deps.files.readJournal(journal.generation), error.code)
+  }
+}
+
+/** §2.5: settle the latest generation (deps as settle's); resolves with its journal after recovery. */
+export const recover = async (deps) => settle(deps, await deps.files.latestJournal())
