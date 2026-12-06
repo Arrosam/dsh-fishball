@@ -4,7 +4,11 @@
 import { registerContractCases } from './history/contracts.mjs'
 import { registerDurableCases } from './history/b4-durable.mjs'
 import { registerJournalCases } from './history/b4-journal.mjs'
+import { registerArchiveEventCases } from './history/b2-archive-events.mjs'
+import { registerStoreCases } from './history/b2-store.mjs'
 
 registerContractCases()
 registerDurableCases()
 registerJournalCases()
+registerArchiveEventCases()
+registerStoreCases()

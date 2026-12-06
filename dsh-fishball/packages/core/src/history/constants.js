@@ -98,6 +98,8 @@ const LOG_CODE = Object.freeze({
   unknownEvent: 'history-unknown-event',
   /** A built log fails DSH's stored-V4 validation before it is written (G0-2). */
   invalidLog: 'history-invalid-log',
+  /** SessionStore.remove refused a stored location that is not one session's own jsonl folder. */
+  removeRefused: 'history-remove-refused',
   /** Cold parity, model-context equivalence or the discovery probe failed. */
   verifyFailed: 'history-verify-failed',
   /** The pointer could not be published or re-read as intended. */
@@ -141,6 +143,32 @@ export const HISTORY = Object.freeze({
   journalVersion: 1,
   /** Archive session ids: the manager's prefix family, so an archive is recognisable beside the manager. */
   archiveIdPrefix: 'session-fishball-history-',
+  /** One archive session's own vocabulary (archive-events.js, block B2). */
+  archive: Object.freeze({
+    /** PLACEHOLDER: the owner approves the archive title's wording later (Q6); no model-written microcopy. */
+    title: 'Fishball history archive',
+    /**
+     * The source of every archived assistant message. Like DSH's chat importer (IMPORTED_MODEL_SOURCE), the
+     * archive names itself instead of a model: the prose is copied history, not a response of this session.
+     */
+    modelSource: Object.freeze({ kind: 'model', provider: 'fishball-history-archive', model: 'fishball-history-archive' }),
+    role: Object.freeze({ system: 'system', user: 'user', assistant: 'assistant' }),
+    /**
+     * Message ids are `<archive id><separator><seq>`: deterministic, so building the same plan twice yields
+     * the same log and digest (SessionStore.stage accepts a re-stage only with an equal digest).
+     */
+    messageIdSeparator: '#',
+  }),
+  /** The fixed fields of every header SessionStore.stage writes: a stored-V4 root session (unseeded, not delegated). */
+  storedHeader: Object.freeze({ isSeeded: false, delegationDepth: 0 }),
+  /** A staged log's content digest (SessionStore.stage idempotence, journal and manifest digests). */
+  digest: Object.freeze({ algorithm: 'sha256', encoding: 'hex' }),
+  /** DSH error names SessionStore maps to log codes (dsh-session-persistence errors.ts). */
+  hostError: Object.freeze({ exists: 'SessionAlreadyExistsError' }),
+  /** The persistence access of SessionStore.lease: single-writer ownership (dsh-session-persistence `open`). */
+  leaseAccess: 'write',
+  /** The persistence location kind whose folder SessionStore.remove may delete (dsh-session-persistence-jsonl). */
+  removableLocation: 'jsonl',
   /**
    * DSH vocabulary the history modules read (dsh-session, dsh-compaction-basic; checked on 0.2.2-rc.3).
    * Step, assistant, attempt and text-block names are direct-reply.js's DIRECT, which B1 exports; Q4's

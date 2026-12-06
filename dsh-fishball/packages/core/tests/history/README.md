@@ -11,6 +11,10 @@ registered once on the current DSH. Each block adds one module here and one regi
 | [contracts.mjs](<contracts.mjs>) | contracts (logic-free) | `constants.js` HISTORY, `config.js` Config and HISTORY_CONFIG, `schema.js`'s six schemas, `types.js` | HT-CON-* | 185 |
 | [b4-durable.mjs](<b4-durable.mjs>) | B4 durable files | `durable.js`: DURABLE, HistoryError, createDurableFiles over a spy fs port (atomic fsynced JSON, reads, digests, copy, free space, remove) | HT-DUR-* | 42 |
 | [b4-journal.mjs](<b4-journal.mjs>) | B4 journal, pointer | `journal.js`: legalTransition, generationOf, createJournalStore (pointer, journal, manifest, seqmap, generation folders, backup) | HT-JNL-* | 115 |
+| [b2-archive-events.mjs](<b2-archive-events.mjs>) | B2 | `archive-events.js` archiveEvents: the importer-shaped log, judged by DSH's `Session.create` and stored-V4 check; HISTORY.archive | HT-AEV-* | 35 |
+| [b2-store.mjs](<b2-store.mjs>) | B2 | `session-store.js` eventsDigest, HistoryStoreError, SessionStore stage / readCold / lease / stat / retire / remove over DSH's real persistence, query and workspace; HISTORY's store values | HT-STO-* | 41 |
+
+[b2-fixtures.mjs](<b2-fixtures.mjs>) (no cases) holds B2's shared turns, `REQ` and DSH verdict helper.
 
 ## How it is observed
 
@@ -69,6 +73,37 @@ rename onto the copy target (the re-read).
 | DT-05 (4 rows), ST-04 (4 rows) | DT/ST | pointer, journal, manifest and seqmap go once through files.writeJson at their path, and are durable through the fs port (fsync order) |
 | BVA-03 (2 rows), EP-07, DT-06 (6 rows) | BVA/DT | generations (none; 10, 2, 1 ascending; abc, 1a, -1, 1.5 ignored); latestJournal (highest with a journal, corrupt throws); nextGeneration per folders × pointer |
 | EP-08…11 | EP | manifest and seqmap round-trip, invalid write and corrupt read → history-corrupt; removeBackup keeps the journal, absent is fine |
+
+## Case index (HT-AEV)
+
+| ids | technique | covers |
+|---|---|---|
+| EP-01 | EP | HISTORY.archive: title, model source, roles, message id separator |
+| BVA-01, BVA-02 (8 rows each) | BVA/EP | 0, 1 and 64 turns; owner-only, reply-only, three replies, several blocks, mixed: the log equals the requirement-derived importer shape (head turn and system node 0, dense turns and steps, appends, `<id><sep><seq>` ids, title) and DSH accepts it |
+| EP-02 (7 rows) | EP | empty, whitespace, padded, CRLF, Markdown, multilingual, emoji text byte-equal as `{type, text}` only |
+| EP-03 | EP | sources and reply kinds are not written |
+| BVA-03 (6 rows) | BVA/DT | turn times equal, rising, falling, dip then rise, first at createdAt; zero turns at createdAt |
+| EP-04 | EP | deterministic and pure (deep-frozen input) |
+| BVA-04 (3 rows) | BVA | segment split before the first, middle and last turn: each archive valid alone, numbered from 1, replies in order |
+
+## Case index (HT-STO)
+
+Each case boots its own in-process host on a throwaway home (DSH's `dsh-session`, `dsh-storage`(-json, -domain),
+`dsh-session-persistence-jsonl`, `dsh-workspace`, `dsh-session-query`).
+
+| ids | technique | covers |
+|---|---|---|
+| EP-01 | EP | HISTORY storedHeader, digest, leaseAccess, removableLocation, store log codes |
+| BVA-01, EP-02 (8 rows) | BVA/EP | eventsDigest: hex sha256 of `[]` and a log; equal for a copy and reversed key order, different for one character, space, time, event fewer / more, swap |
+| ST-01 (3 rows) | ST/BVA | stage of 0, 1, 64 turns: stored V4 header, readCold equal, listed, attached |
+| DT-01 (2 rows) | DT | caller version / isSeeded / delegationDepth overridden; agentPreset kept |
+| DT-02 (5 rows) | DT | seq gap, seqs from 1, unknown type, turns from 2, head before turn 1 → history-invalid-log, nothing stored |
+| ST-02 (3 rows) | ST | re-stage: same, after detach (re-attaches), overridden fixed fields → resolves, log unchanged |
+| DT-03 (6 rows), DT-04 (2 rows) | DT | existing id with other events, createdAt, cwd, agentPreset, or an unreadable log → history-id-conflict, stored log unchanged |
+| ST-03 | ST | lease free → held (second refused) → released → held; release twice |
+| ST-04 | ST | retire twice: archived, detached; other session untouched |
+| ST-05, BVA-02, ST-06 | ST/BVA | remove twice; never-staged id; under a held lease (refused, then removes after release) |
+| DT-05 (4 rows) | DT | remove by stat().location: not jsonl, folder named otherwise, log in the parent folder → history-remove-refused; own folder → deleted |
 
 ## Run
 
