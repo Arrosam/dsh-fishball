@@ -72,8 +72,9 @@ export async function guardedRemove({ files, store, writer }, journal, target, {
     if (forward) for (const kept of [frozen.successor, ...frozen.archives]) await verify(store, kept)
     else if (journal.frozen !== undefined || journal.backup !== undefined) await verify(store, frozen.source, true)
   }
-  if (target !== BACKUP) return writer.durably(FAULT.remove + target.sessionId, () => store.remove(target.sessionId, check, held))
+  // Checked before the lease too, so a refusal is not hidden behind a lease the session's new owner holds.
   await check()
+  if (target !== BACKUP) return writer.durably(FAULT.remove + target.sessionId, () => store.remove(target.sessionId, check, held))
   await writer.durably(FAULT.backupRemoved, () => files.removeBackup(journal.generation))
 }
 
@@ -91,10 +92,11 @@ export async function replan(deps, journal, all = false) {
 const ACTION = Object.freeze({ keep: 'keep', replan: 'replan', reverse: 'reverse', publish: 'publish', pause: 'pause', unknown: 'unknown', interrupted: 'interrupted' })
 
 /** §2.10's settle table: what (intent, pointer side, state, failure) leads to. */
-function decide(journal, side, failure) {
-  const { state } = journal
+function decide({ state, reverse }, side, failure) {
   if (side === undefined) return ACTION.unknown
-  if (journal.reverse) return ACTION.reverse
+  if (reverse) return ACTION.reverse
+  // A cleanup the guard refused keeps every copy, whichever side the pointer was moved to (I2).
+  if (state === STATE.complete && REFUSALS.includes(failure?.code)) return ACTION.pause
   const early = GROUP.reuseArchives.includes(state)
   if (side === SIDE.source) {
     if (!early) return state === STATE.published || GROUP.rollBack.includes(state) ? ACTION.reverse : ACTION.interrupted
@@ -104,8 +106,7 @@ function decide(journal, side, failure) {
   if (state === STATE.successorStaged) return ACTION.publish
   if (!GROUP.forward.includes(state)) return ACTION.unknown
   if (failure === undefined) return ACTION.keep
-  if (state !== STATE.complete) return ACTION.reverse
-  return REFUSALS.includes(failure.code) ? ACTION.pause : ACTION.keep
+  return state === STATE.complete ? ACTION.keep : ACTION.reverse
 }
 
 /** End the generation paused with every remaining copy kept; a journaled failure stays the reason. */
