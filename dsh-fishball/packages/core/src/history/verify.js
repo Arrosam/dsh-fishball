@@ -12,17 +12,17 @@
  *   direct-reply reconstruction accepts the successor before it is ever resumed.
  */
 import { isDeepStrictEqual } from 'node:util'
-import { isAppendSurfaceEvent, Session } from '@deepseek-ai/dsh-session'
-import { installDirectReplies, ownerMessage } from '../manager/direct-reply.js'
+import { Session } from '@deepseek-ai/dsh-session'
+import { installDirectReplies } from '../manager/direct-reply.js'
 import { archiveEvents } from './archive-events.js'
-import { coveredBy, sourceRefs } from './coverage.js'
-import { ownerBlocks, textBlocks } from './projection.js'
+import { coveredBy } from './coverage.js'
+import { project } from './projection.js'
 import { HISTORY } from './constants.js'
 import { eventsDigest } from './session-store.js'
 
 export const VERIFY = Object.freeze({
   /** Verdict.reason: the check that failed (diagnostics only). */
-  reason: Object.freeze({ segments: 'segments', identity: 'identity', parity: 'parity', probe: 'probe', context: 'context', replies: 'replies', owners: 'owners' }),
+  reason: Object.freeze({ segments: 'segments', identity: 'identity', parity: 'parity', probe: 'probe', context: 'context', replies: 'replies', state: 'state', owners: 'owners' }),
   /**
    * A word-like token as FTS5's unicode61 tokenizer (dsh-session-query-sqlite) splits text: letters,
    * digits and marks. The term is sent as one quoted phrase, so a mark FTS treats as a separator still
@@ -161,29 +161,29 @@ export function verifyContext(sourceFrozen, { id, events }, projections = []) {
 }
 
 /**
- * I3 (§2.10): every owner-message occurrence of the frozen source is accounted for before the switch: in this plan's
- * archive turns with the same readable blocks, carried by the successor (its SeqMap names it) with the same text
- * blocks, or archived by an earlier generation (`previous.sources`). An occurrence with nothing readable (a bare card
- * envelope) has nothing to keep. Anything else, e.g. an owner message shadowed by the checkpoint of a compaction that
- * then failed, is a gap: no switch.
+ * I3 (§2.10): every owner-visible occurrence of the frozen source (each owner message and each assistant reply or send,
+ * as projection.js reads the page's rules) is accounted for before the switch, by occurrence and in order: in this
+ * plan's archive turns or carried by the successor (its own projection, through its SeqMap) with the same blocks, each
+ * list in the source's order, or archived by an earlier generation (`previous.sources`). Anything else (e.g. shadowed by
+ * the checkpoint of a compaction that then failed) is a gap: no switch.
  * @param {object[]} sourceFrozen the source log at the frozen head, from seq 0
  * @param {{origin: object, previous?: import('./types.js').Coverage, turns: import('./types.js').ArchiveTurn[]}} plan
- * @param {{events: object[], seqMap: import('./types.js').SeqMap}} successor the built successor
+ * @param {{id: string, events: object[], seqMap: import('./types.js').SeqMap}} successor the built successor
  * @returns {import('./types.js').Verdict & {reason?: string}}
  */
-export function verifyOwners(sourceFrozen, { origin, previous = { sources: [] }, turns }, { events, seqMap }) {
-  const key = ({ sessionId, seq }) => JSON.stringify([sessionId, seq])
-  const refOf = sourceRefs(origin)
+export function verifyOwners(sourceFrozen, { origin, previous = { sources: [] }, turns }, { id, events, seqMap }) {
+  const key = ({ sources: [{ sessionId, seq }] }) => JSON.stringify([sessionId, seq])
   const earlier = coveredBy(previous)
-  const archived = new Map(turns.filter(({ user }) => user !== undefined).map(({ user }) => [key(user.source), user.blocks]))
-  const carried = new Map(seqMap.seqs.map(({ successorSeq, source }) => [key(source), events[successorSeq]]))
-  const kept = (event) => {
-    const ref = refOf(event.seq)
-    if (archived.has(key(ref))) return isDeepStrictEqual(archived.get(key(ref)), ownerBlocks(event.data.content))
-    const copy = carried.get(key(ref))
-    if (copy !== undefined) return isDeepStrictEqual(textBlocks(copy.data?.content), textBlocks(event.data.content))
-    return earlier(ref) || ownerBlocks(event.data.content).length === 0
+  const lists = [entriesOf(turns), entriesOf(project(events, { sessionId: id, seqMap }))].map((list) => new Map(list.map((entry, at) => [key(entry), { entry, at }])))
+  const last = lists.map(() => -1)
+  const kept = (entry) => {
+    const index = lists.findIndex((list) => list.has(key(entry)))
+    if (index < 0) return entry.sources.every(earlier)
+    const { entry: copy, at } = lists[index].get(key(entry))
+    // Occurrence and order: each copy is used once, and later than the previous one of the same list.
+    if (at <= last[index] || !isDeepStrictEqual(copy.blocks, entry.blocks)) return false
+    last[index] = at
+    return true
   }
-  const owners = sourceFrozen.filter((event) => event.type === HISTORY.event.userMessage && isAppendSurfaceEvent(event) && ownerMessage(event.data))
-  return owners.every(kept) ? OK : failure(REASON.owners, HISTORY.logCode.ownerGap)
+  return entriesOf(project(sourceFrozen, origin)).every(kept) ? OK : failure(REASON.owners, HISTORY.logCode.ownerGap)
 }

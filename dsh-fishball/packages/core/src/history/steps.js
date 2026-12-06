@@ -13,7 +13,7 @@ import { coverage } from './coverage.js'
 import { project } from './projection.js'
 import { archiveEvents } from './archive-events.js'
 import { physicalSeqMap, successorEvents } from './successor-events.js'
-import { verifyArchive, verifyContext, verifyOwners } from './verify.js'
+import { VERIFY, verifyArchive, verifyContext, verifyOwners } from './verify.js'
 import { eventsDigest } from './session-store.js'
 import { HISTORY } from './constants.js'
 import { codeOf, HistoryError } from './errors.js'
@@ -46,7 +46,7 @@ const STALE = Symbol('stale-plan')
  * @param {object} deps  createRotation's deps (ARCHITECTURE.md §2.7) and its `writer` (writer.js)
  */
 export function createSteps(deps) {
-  const { files, durable, store, manager, registry, fence, query, projections, newId, now, writer, logger } = deps
+  const { files, durable, store, manager, registry, fence, query, projections, operational, newId, now, writer, logger } = deps
   const { durably, journal: write } = writer
   /** Per generation: the plan (rebuilt from the log when absent) and, under the fence, the frozen log. */
   const memo = new Map()
@@ -193,8 +193,12 @@ export function createSteps(deps) {
       const built = successorEvents(frozen, {
         sessionId: id, origin: plan.lineage.origin, policies: manager.policy, model: selectionIn(frozen), projections: messageProjections, createdAt,
       })
-      required(await verifyContext(frozen, { id, events: built.events }, messageProjections))
-      required(verifyOwners(frozen, { origin: plan.lineage.origin, previous: plan.lineage.previous, turns: plan.turns }, built))
+      required(await verifyContext(frozen, { id, events: built.events }, messageProjections, operational?.()))
+      required(verifyOwners(frozen, { origin: plan.lineage.origin, previous: plan.lineage.previous, turns: plan.turns }, { id, ...built }))
+      // The stored archives, not only the plan, at the hand-off (a staged archive could have changed since its check).
+      for (const { sessionId, digest } of journal.archives) {
+        if (eventsDigest(await store.readCold(sessionId)) !== digest) throw new HistoryError(CODE.verifyFailed, VERIFY.reason.parity)
+      }
       // Record before create (§2.1), with what it will hold (review P1-7): the ownership checks compare it.
       const intent = { sessionId: id, stagedHead: built.events.at(-1).seq, digest: eventsDigest(built.events) }
       journal = await write(journal, STATE.fenced, { successor: intent })

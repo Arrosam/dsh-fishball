@@ -24,7 +24,7 @@ const LEGACY = Object.freeze({ starts: Object.freeze([EVENT.toolCall, 'tool/ptc-
 const nonblank = (text) => typeof text === 'string' && text.trim() !== ''
 const textBlock = (text) => ({ type: DIRECT.text, text })
 /** Text blocks verbatim and in order; images, reasoning and tool-call blocks carry no archive text. */
-export const textBlocks = (content) => (Array.isArray(content) ? content : [])
+const textBlocks = (content) => (Array.isArray(content) ? content : [])
   .filter((block) => block?.type === DIRECT.text && typeof block.text === 'string').map(({ text }) => textBlock(text))
 
 const ENVELOPE = QUESTION_CARD.answerSummary.envelopeSeparator + QUESTION_CARD.answerPrefix
@@ -47,7 +47,7 @@ function withoutEnvelope(text) {
 }
 
 /** The owner's text blocks, each card answer reduced to its readable lines. */
-export const ownerBlocks = (content) => textBlocks(content).flatMap(({ text }) => {
+const ownerBlocks = (content) => textBlocks(content).flatMap(({ text }) => {
   const readable = withoutEnvelope(text)
   return readable === undefined ? [] : [textBlock(readable)]
 })
