@@ -1,13 +1,11 @@
-// V3 Project deletion (docs/design/taskboard-v3/README.md "Project deletion is a close operation"; the lead's contract
-// of 2026-12-04): a preview with no effects, a confirm bound to the previewed scope (stale on any member change, even
-// with the same counts, and with no stop), the commit that drops every subtree task like the owner's Drop and keeps
-// it in Default, per-binding outcomes, the replayed receipt and the owner route. Techniques: DT (mutations × confirm;
-// stop / release outcomes; refusals), ST (preview → stale → fresh preview → commit → replay → reopen), EP (tool and
-// route tokens, bodies). No implementation file was read.
+// V3 Project deletion (docs/design/taskboard-v3/README.md "Project deletion is a close operation"; the lead's contract of
+// 2026-12-04): a preview with no effects, a confirm bound to the previewed scope, the commit that drops every subtree
+// task like the owner's Drop into Default, per-binding outcomes, the replayed receipt and the owner route. DT, ST, EP.
+// No implementation file was read.
 import assert from 'node:assert/strict'
 import { sleep, until } from 'fishball-test-helpers/wait'
 import { CODE, DEFAULT_DESTINATION, FAKE_CORE, FIXTURE, OWNER, PROCEDURE, PROJECT, ROUTE, STATUS, TARGET, TOOL, WAIT } from './system/constants.mjs'
-import { refusedWith, row, setWorker, sortedKeys, worker } from './system/cases.mjs'
+import { inputs, refusedWith, row, setWorker, sortedKeys, worker } from './system/cases.mjs'
 import { assertStopThenRelease, closedTask, openTask, refusedRoute, reopen, reopenBodyOf, sessionOps } from './system/owner.mjs'
 import { json, sharedWorld } from './system/world.mjs'
 import { bodyOf as procedureBody, createProcedure, idsOf, listed, procedureTask, procedureTool, staff } from './system/procedures.mjs'
@@ -84,8 +82,8 @@ const STALE = Object.freeze([
     await tb.attach(f.t.working, await worker(tb), TARGET.a.targetId)
   }],
 ])
-for (const [label, mutate] of STALE) {
-  row(world, 'TBP-DEL-DT-01', label, 'preview, then ' + label + ' (counts unchanged), then confirm: stale (field confirm_token) with no stop; a fresh preview confirms exactly its own tasks', async (tb) => {
+row(world, 'TBP-DEL-DT-01', 'stale', 'preview, then ' + STALE.map(([l]) => l).join(' / ') + ' (counts unchanged), then confirm: stale (field confirm_token) with no stop; a fresh preview confirms exactly its own tasks', async (tb) => {
+  await inputs(STALE, async (label, mutate) => {
     const f = await scope(tb, 'stale')
     const { preview } = await tb.ok(TOOL.project, { action: action.delete, id: f.r.id })
     await mutate(tb, f)
@@ -99,7 +97,7 @@ for (const [label, mutate] of STALE) {
     const { deleted } = await tb.ok(TOOL.project, { action: action.delete, id: f.r.id, confirm_token: fresh.confirm_token })
     assert.deepEqual(sorted(deleted.task_ids), sorted(fresh.task_ids), 'exactly the freshly confirmed tasks')
   })
-}
+})
 
 row(world, 'TBP-DEL-ST-01', 'commit and replay', 'confirm drops every subtree task like Drop (stop then release each session, already dropped unchanged, done → dropped), keeps them in Default, removes only R, C and G and answers one receipt; a replayed token answers the same receipt and does nothing more; a dropped task reopens from Default', async (tb) => {
   const f = await scope(tb, 'commit')

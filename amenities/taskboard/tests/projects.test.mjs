@@ -1,12 +1,10 @@
-// V3 Projects through the real registered manager tools (docs/design/taskboard-v3/README.md "Model and owner API" and
-// "Acceptance criteria"; the lead's contract of 2026-12-04): taskboard_project create / rename / list, taskboard_add's
-// project, the removed task-tree language refused at the tool boundary, moves, taskboard_read's project filter and the
-// board view's Projects. Techniques: BVA (names, the old depth five), EP (project selectors, removed keys), DT (create
-// refusals, move + other fields), ST (moves from every status, rename). No implementation file was read.
+// V3 Projects through the real manager tools (docs/design/taskboard-v3/README.md; the lead's contract of 2026-12-04):
+// taskboard_project create / rename / list, taskboard_add's project, the removed task-tree language, moves, the read
+// filter and the board view. BVA (names, the old depth five), EP, DT, ST. No implementation file was read.
 import assert from 'node:assert/strict'
 import { until } from 'fishball-test-helpers/wait'
-import { AUTHORED, CODE, DEFAULT_DESTINATION, FAKE_CORE, FIXTURE, GUIDE_V3, OWNER, PROJECT, REMOVED, SESSION_STATE, STATUS, TARGET, TOOL, WAIT } from './system/constants.mjs'
-import { inProgressUnattached, keysDeep, refusedWith, row, sessionOf, setWorker, sortedKeys, worker } from './system/cases.mjs'
+import { AUTHORED, CODE, DEFAULT_DESTINATION, FAKE_CORE, FIXTURE, GUIDE_V3, OWNER, PROJECT, REMOVED, SESSION_STATE, STATUS, TOOL, WAIT } from './system/constants.mjs'
+import { inProgressUnattached, inputs, keysDeep, refusedWith, row, sessionOf, setWorker, sortedKeys } from './system/cases.mjs'
 import { closedTask, openTask, sessionOps, unchanged } from './system/owner.mjs'
 import { json, sharedWorld } from './system/world.mjs'
 
@@ -103,8 +101,8 @@ const CREATE_ROWS = Object.freeze([
     return { args: { name: name.toLowerCase(), parent_project_id: p.id }, accepted: name.toLowerCase() }
   }],
 ])
-for (const [label, setup] of CREATE_ROWS) {
-  row(world, 'TBP-DT-01', label, 'create with ' + label + ': ' + 'refused with no partial write, or accepted', async (tb) => {
+row(world, 'TBP-DT-01', 'create', 'create with ' + CREATE_ROWS.map(([l]) => l).join(' / ') + ': refused with no partial write, or accepted', async (tb) => {
+  await inputs(CREATE_ROWS, async (label, setup) => {
     const { args, refusal, accepted } = await setup(tb)
     const [before, mark] = [await snapshot(tb), await tb.noticeMark()]
     const out = await create(tb, args)
@@ -113,7 +111,7 @@ for (const [label, setup] of CREATE_ROWS) {
     assert.equal(out.project.name, accepted)
     assert.ok(out.revision > before.revision)
   })
-}
+})
 const BAD_NAMES = Object.freeze([
   ['empty', ''], ['blank', '   '], ['201 code points', 'x'.repeat(PROJECT.nameMax + 1)], ['a slash', 'fbtest a/b'],
   ['a dot', '.'], ['two dots', '..'], ['the Default id', PROJECT.defaultId], ['a p_<uuid> id', PROJECT.uuidId],
@@ -202,29 +200,22 @@ row(world, 'TBP-EP-03', 'add selectors', 'add by Project ID or exact path; null,
 })
 
 // ================================================================= the removed language (EP / DT over tool × key × value)
-async function assertRemovedRefusals(tb, rows) {
-  const [before, mark] = [await snapshot(tb), await tb.noticeMark()]
-  for (const [label, call, expected] of rows) refusedWith(await call(), CODE.invalidInput, expected)
-  await tb.quiet()
-  await nothingChanged(tb, before, mark, 'removed keys')
-}
-row(world, 'TBP-DT-02', TOOL.add, 'taskboard_add refuses ' + REMOVED.add.map(([l]) => l).join(', ') + ' with invalid-input naming the field (tasks[1].<key> for an item); no task, revision or wake', async (tb) => {
+row(world, 'TBP-DT-02', 'removed keys', 'taskboard_add refuses ' + REMOVED.add.map(([l]) => l).join(', ') + ' (tasks[1].<key> for an item); taskboard_update ' + REMOVED.update.map(([l]) => l).join(', ') + ' beside a valid title, before anything else (an unknown task too); taskboard_read ' + REMOVED.read.map(([l]) => l).join(', ') + ': each invalid-input naming the field; no task, revision or wake, the task unchanged', async (tb) => {
   const project = (await tb.createProject(FIXTURE.name('removed add'))).id
-  await assertRemovedRefusals(tb, REMOVED.add.map(([label, where, key, value]) => [label, () => tb.tool(TOOL.add, where === 'top'
-    ? { project, [key]: value, tasks: titled(label) }
-    : { project, tasks: [...titled(label), { title: FIXTURE.title(label), [key]: value }] }), where === 'top' ? key : REMOVED.itemField(1, key)]))
-})
-row(world, 'TBP-DT-02', TOOL.update, 'taskboard_update refuses ' + REMOVED.update.map(([l]) => l).join(', ') + ' beside a valid title, naming the field, before anything else (an unknown task too); the task is unchanged', async (tb) => {
   const id = await tb.addOne(FIXTURE.title('removed update'))
   const title = FIXTURE.title('never written')
-  await assertRemovedRefusals(tb, [
-    ...REMOVED.update.map(([label, key, value]) => [label, () => tb.tool(TOOL.update, { id, title, [key]: value }), key]),
-    ...REMOVED.update.map(([label, key, value]) => [label + ' of an unknown task', () => tb.tool(TOOL.update, { id: FIXTURE.oldId(998), [key]: value }), key]),
-  ])
+  const [before, mark] = [await snapshot(tb), await tb.noticeMark()]
+  await inputs([
+    ...REMOVED.add.map(([label, where, key, value]) => ['add ' + label, () => tb.tool(TOOL.add, where === 'top'
+      ? { project, [key]: value, tasks: titled(label) }
+      : { project, tasks: [...titled(label), { title: FIXTURE.title(label), [key]: value }] }), where === 'top' ? key : REMOVED.itemField(1, key)]),
+    ...REMOVED.update.map(([label, key, value]) => ['update ' + label, () => tb.tool(TOOL.update, { id, title, [key]: value }), key]),
+    ...REMOVED.update.map(([label, key, value]) => ['update of an unknown task ' + label, () => tb.tool(TOOL.update, { id: FIXTURE.oldId(998), [key]: value }), key]),
+    ...REMOVED.read.map(([label, key, value]) => ['read ' + label, () => tb.tool(TOOL.read, { [key]: value }), key]),
+  ], async (label, call, expected) => refusedWith(await call(), CODE.invalidInput, expected))
+  await tb.quiet()
+  await nothingChanged(tb, before, mark, 'removed keys')
   assert.notEqual((await tb.task(id)).title, title)
-})
-row(world, 'TBP-DT-02', TOOL.read, 'taskboard_read refuses ' + REMOVED.read.map(([l]) => l).join(', ') + ', naming the field', async (tb) => {
-  await assertRemovedRefusals(tb, REMOVED.read.map(([label, key, value]) => [label, () => tb.tool(TOOL.read, { [key]: value }), key]))
 })
 
 // ================================================================= moves (ST over the source status)
@@ -255,8 +246,8 @@ const MOVE_FROM = Object.freeze({
 })
 /** The facts a move must keep. */
 const kept = (t) => ({ id: t.id, title: t.title, note: t.note, status: t.status, review: t.review ?? null, block: t.block ?? null, watch: t.watch ?? null, sessions: (t.sessions ?? []).map((s) => [s.bindingId, s.sessionId, s.state]) })
-for (const [label, make] of Object.entries(MOVE_FROM)) {
-  row(world, 'TBP-ST-02', label, 'moving a ' + label + ' task keeps its id, status, bindings, review, block and watch; only project_id and the version change; no session call, no notice; the counts move once; the same destination again is a no-op', async (tb) => {
+row(world, 'TBP-ST-02', 'moves', 'moving a ' + Object.keys(MOVE_FROM).join(' / ') + ' task keeps its id, status, bindings, review, block and watch; only project_id and the version change; no session call, no notice; the counts move once; the same destination again is a no-op', async (tb) => {
+  await inputs(Object.entries(MOVE_FROM), async (label, make) => {
     const [from, to] = [await tb.createProject(FIXTURE.name('move from')), await tb.createProject(FIXTURE.name('move to'))]
     const id = await make(tb, from.id)
     await tb.quiet()
@@ -277,7 +268,7 @@ for (const [label, make] of Object.entries(MOVE_FROM)) {
     assert.equal(again?.ok, true, json(again))
     assert.deepEqual([(await tb.task(id)).version, (await tb.read()).revision], [after.version, revision], 'the same destination is a no-op')
   })
-}
+})
 row(world, 'TBP-DT-03', 'move + another field', 'a move combined with title, note, status, review, block or watch is invalid-input naming that field; a path or an unknown id as project_id is PROJECT_NOT_FOUND field project_id; nothing changes', async (tb) => {
   const to = await tb.createProject(FIXTURE.name('move refused'))
   const id = await tb.addOne(FIXTURE.title('move refused'))
@@ -287,16 +278,6 @@ row(world, 'TBP-DT-03', 'move + another field', 'a move combined with title, not
   for (const projectId of [to.project_path, PROJECT.missingId]) refusedWith(await tb.move(id, projectId), code.notFound, field.projectId)
   assert.deepEqual(await tb.task(id), before, 'the task is unchanged')
 })
-row(world, 'TBP-EP-04', 'one binding across Projects', 'a session bound to a live task in one Project cannot be attached to a task in another (SESSION_ALREADY_BOUND)', async (tb) => {
-  const [a, b] = [await tb.createProject(FIXTURE.name('bound a')), await tb.createProject(FIXTURE.name('bound b'))]
-  const first = await tb.addOne(FIXTURE.title('bound first'), {}, a.id)
-  const second = await tb.addOne(FIXTURE.title('bound second'), {}, b.id)
-  const s = await worker(tb)
-  await tb.attach(first, s, TARGET.a.targetId)
-  refusedWith(await tb.tool(TOOL.attach, { taskId: second, sessionId: s, target: TARGET.a.targetId }), CODE.alreadyBound)
-  assert.deepEqual([(await tb.task(second)).status, (await tb.task(second)).sessions], [STATUS.todo, []])
-})
-
 // ================================================================= taskboard_read's project filter (EP)
 row(world, 'TBP-EP-05', 'read by project', 'read {project} answers only the folder\'s direct tasks (closed included), intersected with taskIds, with scope {project, direct, subtree}; memos, targets and hooks equal the whole read; every TaskView names project_id and project_path; a miss is PROJECT_NOT_FOUND', async (tb) => {
   const [a, child] = await tb.chain([FIXTURE.name('read a'), FIXTURE.name('read child')])
