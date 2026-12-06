@@ -68,25 +68,29 @@ function validCutover(data, sessionId) {
     && Number.isSafeInteger(data.afterSeq) && Number.isSafeInteger(data.lastLegacyTurn) && data.lastLegacyTurn >= 0
 }
 
-/** The log-wide facts the per-event rules need: the cutover, the direct-reply records and the retracted calls. */
+/**
+ * The log-wide facts the per-event rules need: the cutover, the direct-reply records and the retracted calls. A
+ * retraction answers one call occurrence, the nearest earlier start with its id (§2.10 I8): a later turn may reuse the id.
+ */
 function replyRules(covered, sessionId) {
   let cutover
   const markers = new Map()
+  const starts = new Map()
   const retracted = new Set()
   for (const event of covered) {
     const record = pluginRecordOf(event)
     if (record?.type === DIRECT.cutover && cutover === undefined && validCutover(record.data, sessionId)) cutover = record.data
     else if (record?.type === DIRECT.reply) markers.set(record.data?.assistantSeq, record.data?.turn)
+    else if (LEGACY.starts.includes(event.type)) starts.set(event.data.subCallId ?? event.data.callId, event.seq)
     else if (event.type === EVENT.toolResult && event.data.message?.isError === true && event.data.error?.code === LEGACY.retracted) {
-      retracted.add(event.data.message.toolCallId)
+      retracted.add(starts.get(event.data.message.toolCallId))
     }
   }
   return {
     /** A selected reply: its record names this message and turn, after the cutover in a direct turn. */
     direct: ({ seq, data }) => cutover !== undefined && markers.has(seq) && markers.get(seq) === data.turn
       && data.turn > cutover.lastLegacyTurn && seq > cutover.afterSeq,
-    legacy: ({ seq, data }) => cutover !== undefined && seq <= cutover.afterSeq && data.name === MESSAGE_TOOL.send
-      && !retracted.has(data.subCallId ?? data.callId),
+    legacy: ({ seq, data }) => cutover !== undefined && seq <= cutover.afterSeq && data.name === MESSAGE_TOOL.send && !retracted.has(seq),
   }
 }
 
