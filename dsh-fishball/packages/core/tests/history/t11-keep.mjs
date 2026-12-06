@@ -86,7 +86,7 @@ const V3 = Object.freeze({
   /** NB-TAMPER: a header byte of the stored log (outside every event, so the events' digest cannot see it) is changed. */
   tamper: Object.freeze({ marker: '"agentPreset":"', from: 'f', to: 'g' }),
   /** Round 5 (Astra's review of ddbb7c0e). */
-  r5: Object.freeze({ historySource: '/src/history/', callerFrame: 2, deferred: 'deferred', legacyState: 'backed-up', rotations: 2, participants: Object.freeze(['t9-first', 't9-second', 't9-third']), successorWrite: 'fbtest ht-v3-r5 the successor accepted this', directReply: 'plugin:fishball/direct-reply', planMode: 'plan/mode', verifyFailed: 'history-verify-failed', blocker: 'rebind-card-open', message: 'fbtest ht-v3-r5 an owner message after the deferred switch', stepMs: 400, notJson: '{"sessionId": ', noSession: '{"note":"not a pointer"}\n', changed: ' (edited)' }),
+  r5: Object.freeze({ prose: 'prose', historySource: '/src/history/', callerFrame: 2, deferred: 'deferred', legacyState: 'backed-up', rotations: 2, participants: Object.freeze(['t9-first', 't9-second', 't9-third']), successorWrite: 'fbtest ht-v3-r5 the successor accepted this', directReply: 'plugin:fishball/direct-reply', planMode: 'plan/mode', verifyFailed: 'history-verify-failed', blocker: 'rebind-card-open', message: 'fbtest ht-v3-r5 an owner message after the deferred switch', stepMs: 400, notJson: '{"sessionId": ', noSession: '{"note":"not a pointer"}\n', changed: ' (edited)' }),
   busyTurn: 'fbtest ht-v3-r4 a turn the successor manager is running',
   unrelatedTurn: 'fbtest ht-v3-agree unrelated second turn',
   /** "an unrelated stored session (12+ events)" */
@@ -596,6 +596,7 @@ function registerOwn(t) {
     archived: 'archived', previous: 'previous', carried: 'carried', none: 'none',
     archivedChanged: 'archived, one character changed', carriedChanged: 'carried, one character changed',
     carriedUnnamed: 'carried with equal text, not named by the SeqMap', archivedOtherRef: 'archived with equal text under another SourceRef',
+    replyGap: 'archived, its reply in neither list',
   })
   /** Where the accounted copies are reversed (source order broken). */
   const REVERSED = Object.freeze({ archive: 'archive', successor: 'successor' })
@@ -611,6 +612,7 @@ function registerOwn(t) {
     ['HT-V3-OWN-DT-02', 'carried text changed by one character', ASKS, [HOW.archived, HOW.previous, HOW.carriedChanged], false],
     ['HT-V3-OWN-DT-02', 'carried but not named by the SeqMap', ASKS, [HOW.archived, HOW.previous, HOW.carriedUnnamed], false],
     ['HT-V3-OWN-DT-02', 'archived under another SourceRef', ASKS, [HOW.archivedOtherRef, HOW.previous, HOW.carried], false],
+    ['HT-V3-OWN-DT-02', 'an owner-visible reply a gap', ASKS, [HOW.replyGap, HOW.previous, HOW.carried], false],
     ['HT-V3-R5-PARITY-DT-03', 'two equal texts, both archived in order', SAME, [HOW.archived, HOW.archived], true],
     ['HT-V3-R5-PARITY-DT-03', 'two equal texts, both carried in order', SAME, [HOW.carried, HOW.carried], true],
     ['HT-V3-R5-PARITY-DT-03', 'two equal texts, the first a gap', SAME, [HOW.none, HOW.archived], false],
@@ -618,28 +620,33 @@ function registerOwn(t) {
     ['HT-V3-R5-PARITY-DT-03', 'two equal texts archived in reverse order', SAME, [HOW.archived, HOW.archived], false, REVERSED.archive],
     ['HT-V3-R5-PARITY-DT-03', 'two equal texts carried in reverse order', SAME, [HOW.carried, HOW.carried], false, REVERSED.successor],
   ]
-  /** The frozen source: one owner turn per text, then a turn whose user message is another principal's. */
+  /** The frozen source: one owner turn per text (its ask and the model's reply), then a turn whose user message is another principal's. */
   function sourceLog(asks) {
     const b = new Log()
-    const owners = asks.map((ask) => b.exchange(ask, ANSWER).user)
-    b.turnStart(); b.stepStart(); b.user(OTHER, FIX.source.principal); b.say(ANSWER); b.stepEnd(); b.turnEnd()
-    return { b, owners }
+    const owners = asks.map((ask) => b.exchange(ask, ANSWER))
+    b.turnStart(); b.stepStart(); b.user(OTHER, FIX.source.principal)
+    const last = b.say(ANSWER)
+    b.stepEnd(); b.turnEnd()
+    return { b, owners, last }
   }
   for (const [id, row, asks, how, ok, reversed] of ROWS2) {
-    caseTest(id, row, 'verifyOwners: ' + how.join(' / ') + (reversed ? ' (' + reversed + ' order reversed)' : '') + ' → ' + (ok ? '{ ok: true }' : "{ ok: false, code: 'history-owner-gap', reason: 'owners' }"), {}, async () => {
-      const { b, owners } = sourceLog(asks)
+    caseTest(id, row, 'verifyOwners: ' + how.join(' / ') + (reversed ? ' (' + reversed + ' order reversed)' : '') + ', every reply accounted with its turn → ' + (ok ? '{ ok: true }' : "{ ok: false, code: 'history-owner-gap', reason: 'owners' }"), {}, async () => {
+      const { b, owners, last } = sourceLog(asks)
       const frozen = await b.valid()
       const ref = (seq) => ({ sessionId: FIX.session, seq })
+      const reply = (seq) => ({ blocks: [text(ANSWER)], sources: [ref(seq)], kind: V3.r5.prose })
       const archived = []
       const carried = []
       const sources = []
-      owners.forEach((seq, i) => {
-        const archive = (value, source = ref(seq)) => archived.push({ user: { blocks: [text(value)], source }, assistant: [], time: frozen[seq].time })
-        const carry = (value, named = true) => carried.push({ value, named, source: ref(seq) })
+      owners.forEach(({ user: seq, reply: replySeq }, i) => {
+        const archive = (value, source = ref(seq)) => archived.push({ user: { blocks: [text(value)], source }, assistant: [reply(replySeq)], time: frozen[seq].time })
+        const carry = (value, named = true) => carried.push([{ value, named, source: ref(seq) }, { reply: true, named: true, source: ref(replySeq) }])
+        if (how[i] === HOW.none) archived.push({ assistant: [reply(replySeq)], time: frozen[replySeq].time })
         if (how[i] === HOW.archived) archive(asks[i])
+        if (how[i] === HOW.replyGap) archived.push({ user: { blocks: [text(asks[i])], source: ref(seq) }, assistant: [], time: frozen[seq].time })
         if (how[i] === HOW.archivedChanged) archive(changed(asks[i]))
         if (how[i] === HOW.archivedOtherRef) archive(asks[i], ref(seq + 1))
-        if (how[i] === HOW.previous) sources.push({ sessionId: FIX.session, fromSeq: seq, toSeq: seq })
+        if (how[i] === HOW.previous) sources.push({ sessionId: FIX.session, fromSeq: seq, toSeq: replySeq })
         if (how[i] === HOW.carried) carry(asks[i])
         if (how[i] === HOW.carriedChanged) carry(changed(asks[i]))
         if (how[i] === HOW.carriedUnnamed) carry(asks[i], false)
@@ -648,11 +655,12 @@ function registerOwn(t) {
       const successor = new Log()
       const seqs = []
       successor.turnStart(); successor.stepStart(); successor.head()
-      for (const { value, named, source } of (reversed === REVERSED.successor ? carried.reverse() : carried)) {
-        const at = successor.user(value)
+      const items = (reversed === REVERSED.successor ? carried.reverse() : carried).flat()
+      for (const { value, reply: isReply, named, source } of [...items, { reply: true, named: true, source: ref(last) }]) {
+        const at = isReply ? successor.say(ANSWER) : successor.user(value)
         if (named) seqs.push({ successorSeq: at, source })
       }
-      successor.say(ANSWER); successor.stepEnd(); successor.turnEnd()
+      successor.stepEnd(); successor.turnEnd()
       const events = await successor.valid()
       const previous = sources.length > 0 ? { sources } : undefined
       const verdict = await (await moduleOf('verify')).verifyOwners(frozen, { origin: { sessionId: FIX.session }, previous, turns }, { events, seqMap: { seqs, turns: [] } })
