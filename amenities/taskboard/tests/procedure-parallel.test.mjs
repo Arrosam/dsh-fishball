@@ -1,67 +1,35 @@
-// Parallel procedure steps (the owner, m06828; the lead's contract PS of 2026-12-06, oracle in system/constants/parallel.mjs):
-// each open step of the current stage wakes Fishball on its own entry and is managed on its own; the stage advances only
-// when every step is done or skipped. System rows on the real tools and the fake core; the 29 999 / 30 000 ms gap
-// boundary is procedure-parallel-gap (scheduler seam). The lead (2026-12-06, later): the owner is changing how a procedure
-// task's status follows its steps, so these rows assert no task status, blocked reason or wake view until that contract
-// is confirmed; only the per-step wakes (a)–(f), the stage advance (i) and the owner's Stop (k).
+// Parallel procedure steps (the owner, m06828; docs/design/taskboard-procedure §0, oracle in system/constants/parallel.mjs):
+// each due step of the current stage wakes Fishball on its own entry (an instruction by its status) and is managed on its
+// own; the stage advances only when every step is done or skipped. System rows on the real tools and the fake core; the
+// 29 999 / 30 000 ms gap boundary is procedure-parallel-gap (scheduler seam); the derived status table, step blocks and the
+// todo-step wake bound are procedure-steps.
 import assert from 'node:assert/strict'
-import { PARALLEL, PROCEDURE, ROUTE, SESSION_STATE, TARGET, WAKE_ENTRY, WAKE_GAP_MS } from './system/constants.mjs'
+import { PROCEDURE, ROUTE, SESSION_STATE, STATUS, WAKE_GAP_MS } from './system/constants.mjs'
 import { inputs, row, setWorker } from './system/cases.mjs'
-import { finish, staff, stepIdOf, stepOk, stepsOf, taskWith } from './system/procedures.mjs'
-import { stateIs } from './system/waiting.mjs'
+import { assertHeading, assertNotNamed, assertStepEntry, entriesOfTask, finish, inReview, reviewStep, staff, stepOk, stepsOf, taskWith } from './system/procedures.mjs'
+import { ask, stateIs } from './system/waiting.mjs'
 import { json, sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-procedure-parallel')
-const { state, step } = PROCEDURE
-/** Test data: [Prep] → [A ‖ B] → [Z] (the parallel stage is stage index 1) and a three-way stage. */
+const { status, step } = PROCEDURE
+/** Test data: [Prep] → [A ‖ B] → [Z] (the parallel stage is stage index 1), its review variant and a three-way stage. */
 const SPEC = [['Prep'], ['A', 'B'], ['Z']]
+const REVIEW_SPEC = [['Prep'], [reviewStep('A'), 'B'], ['Z']]
 const THREE_SPEC = [['Prep'], ['A', 'B', 'C'], ['Z']]
 const STAGE = 1
 const PREP = ['Prep', 'done']
-
-// ---------------------------------------------------------------- reading a notice (PS §2)
-/** V3 "Wakes": how every entry's head (WAKE_ENTRY.head) starts. */
-const HEAD = '- Task '
-/** The notice's entries: each the lines from one head up to the next head. */
-function entriesOf(text) {
-  const out = []
-  for (const line of String(text).split('\n')) {
-    if (line.startsWith(HEAD)) out.push([line])
-    else out.at(-1)?.push(line)
-  }
-  return out
-}
-const entriesOfStep = (notice, stepId) => entriesOf(notice.text).filter((lines) => lines.some((l) => l.trim().startsWith(PARALLEL.stepPrefix(stepId))))
-const entriesOfTask = (notice, id) => entriesOf(notice.text).filter(([head]) => head.startsWith(HEAD + id + ' '))
-function assertHeading(notice, n) {
-  assert.ok(notice.text.startsWith(PARALLEL.heading(n)), 'the heading counts ' + n + ' entries: ' + notice.text)
-}
-/**
- * PS §2: step `name` of `task` (as read before the stop) has exactly one entry: the head, its own idle sessions
- * `sessionIds` (on target a), its step line and its instruction; no other step or session line (no sibling).
- */
-function assertStepEntry(notice, task, name, sessionIds = []) {
-  const stepId = stepIdOf(task, name)
-  const found = entriesOfStep(notice, stepId)
-  assert.equal(found.length, 1, 'one entry for step ' + name + ': ' + notice.text)
-  const expected = PARALLEL.entry({ head: WAKE_ENTRY.head(task.id, task.title, task.status), stepId, name, sessions: sessionIds.map((s) => [s, TARGET.a.targetId]) })
-  const [lines] = found
-  // PS §2 fixes the bullets' two-space indent; the instruction line is compared without its indent.
-  const got = lines.slice(0, expected.length).map((l, i) => (i === expected.length - 1 ? l.trim() : l))
-  assert.deepEqual(got, expected, 'the entry of step ' + name + ': ' + notice.text)
-  assert.deepEqual(lines.slice(expected.length).filter((l) => l.trim().startsWith(PARALLEL.bullet)), [], 'no sibling step or session line in the entry of ' + name)
-}
-const assertNotNamed = (notice, task, name) => assert.deepEqual(entriesOfStep(notice, stepIdOf(task, name)), [], 'step ' + name + ' is not named: ' + notice.text)
 
 // ---------------------------------------------------------------- steps and their sessions
 /** What a row does to one step; the session ops leave that step's own session in that state. */
 const OPS = Object.freeze({
   idle: (tb, id, n) => staff(tb, id, n),
   running: (tb, id, n) => staff(tb, id, n, { running: true }),
+  waiting: async (tb, id, n) => { const r = await staff(tb, id, n); await ask(tb, r.s); return r },
+  review: (tb, id, n) => inReview(tb, id, n),
   done: (tb, id, n) => finish(tb, id, n),
   skip: (tb, id, n) => stepOk(tb, id, n, step.skip),
 })
-const SESSION_OPS = Object.freeze([SESSION_STATE.idle, SESSION_STATE.running])
+const SESSION_OPS = Object.freeze([SESSION_STATE.idle, SESSION_STATE.running, SESSION_STATE.waiting])
 /** Runs `ops` ([name, op]) on a new task of `spec`; answers {id, staffed: {name: {op, s}}}. */
 async function built(tb, label, spec, ops) {
   const id = await taskWith(tb, label, spec)
@@ -78,22 +46,30 @@ async function settled(tb, { id, staffed }) {
 }
 const idleOf = (staffed, name) => (staffed[name]?.op === SESSION_STATE.idle ? [staffed[name].s] : [])
 
-// ---------------------------------------------------------------- PS §1, §2: one stop, rows (a)–(f)
-/** [label, spec, ops, due steps]: the lead's rows (a)–(f); a sibling's running session or finished step never silences one. */
+// ---------------------------------------------------------------- §0 wakes per unit: one stop, rows (a)–(h)
+/**
+ * [label, spec, ops, the task's derived status, due steps]: the lead's rows (a)–(h); a sibling's running or waiting
+ * session, its review or its finished step never silences a todo or unattended in_progress step.
+ */
 const STEP_TABLE = Object.freeze([
-  ['(a) A done, B unstaffed', SPEC, [PREP, ['A', 'done']], ['B']],
-  ['(b) A done, B idle', SPEC, [PREP, ['B', 'idle'], ['A', 'done']], ['B']],
-  ['(c) A running, B unstaffed', SPEC, [PREP, ['A', 'running']], ['B']],
-  ['(d) A running, B idle', SPEC, [PREP, ['A', 'running'], ['B', 'idle']], ['B']],
-  ['(e) A idle, B unstaffed', SPEC, [PREP, ['A', 'idle']], ['A', 'B']],
-  ['(f) A running, B running', SPEC, [PREP, ['A', 'running'], ['B', 'running']], []],
-].map(([label, spec, ops, due]) => Object.freeze({ label, spec, ops, due })))
+  ['(a) A done, B todo', SPEC, [PREP, ['A', 'done']], STATUS.todo, ['B']],
+  ['(b) A done, B idle', SPEC, [PREP, ['B', 'idle'], ['A', 'done']], STATUS.inProgress, ['B']],
+  ['(c) A running, B todo', SPEC, [PREP, ['A', 'running']], STATUS.todo, ['B']],
+  ['(d) A running, B idle', SPEC, [PREP, ['A', 'running'], ['B', 'idle']], STATUS.inProgress, ['B']],
+  ['(e) A idle, B todo', SPEC, [PREP, ['A', 'idle']], STATUS.todo, ['A', 'B']],
+  ['(f) A running, B running', SPEC, [PREP, ['A', 'running'], ['B', 'running']], STATUS.inProgress, []],
+  ['(g) A waiting, B todo', SPEC, [PREP, ['A', 'waiting']], STATUS.blocked, ['B']],
+  ['(h) A awaiting review, B todo', REVIEW_SPEC, [PREP, ['A', 'review']], STATUS.awaitingReview, ['B']],
+].map(([label, spec, ops, derived, due]) => Object.freeze({ label, spec, ops, derived, due })))
 
-row(world, 'TBPS-DT-01', 'one stop, per step', 'PS §1, §2 at one settled stop over ' + STEP_TABLE.length + ' procedure tasks (' + STEP_TABLE.map((r) => r.label).join('; ') + '): ONE wake whose heading counts every entry; each due step its own entry (its own sessions, its own instruction, no sibling step or session); no other step named', async (tb) => {
+row(world, 'TBPS-DT-01', 'one stop, per step', '§0 at one settled stop over ' + STEP_TABLE.length + ' procedure tasks (' + STEP_TABLE.map((r) => r.label).join('; ') + '): each task\'s derived status; ONE wake whose heading counts every entry; each due step its own entry (its status, its own sessions, the instruction for its status, no sibling step or session); no other step named', async (tb) => {
   const rows = []
   for (const r of STEP_TABLE) rows.push({ r, ...(await built(tb, r.label, r.spec, r.ops)) })
   const cases = rows.map((x) => [x.r.label, x])
-  await inputs(cases, async (label, x) => { await settled(tb, x); x.before = await tb.task(x.id) })
+  await inputs(cases, async (label, x) => {
+    await settled(tb, x)
+    x.before = await tb.taskWhen(x.id, (t) => t.status === x.r.derived, 'the derived status ' + x.r.derived)
+  })
   await tb.quiet()
   const mark = await tb.noticeMark()
   await tb.ownerTurn()
@@ -108,8 +84,8 @@ row(world, 'TBPS-DT-01', 'one stop, per step', 'PS §1, §2 at one settled stop 
   })
 })
 
-// ---------------------------------------------------------------- PS §3: persistence, handoff, the owner's Stop
-row(world, 'TBPS-ST-01', '(a) persists until running', 'PS §3 with A done (released by taskboard_step) and B unstaffed: a stop wakes B (one entry, no-session instruction); a stop inside the gap wakes B again at the gap\'s end (a new key, >= ' + WAKE_GAP_MS + ' ms later, the same entry); B attached idle: the next stop wakes B with its session and the idle instruction; B running: the next stop wakes nothing', async (tb) => {
+// ---------------------------------------------------------------- persistence, handoff, the owner's Stop
+row(world, 'TBPS-ST-01', '(a) persists until running', '§0 with A done (released by taskboard_step) and B todo: a stop wakes B (one entry, the todo instruction); a stop inside the gap wakes B again at the gap\'s end (a new key, >= ' + WAKE_GAP_MS + ' ms later, the same entry); B attached idle (in_progress): the next stop wakes B with its session and the unattended instruction; B running: the next stop wakes nothing', async (tb) => {
   const { id } = await built(tb, 'persist', SPEC, [PREP, ['A', 'done']])
   const gate = await tb.task(id)
   await tb.quiet()
@@ -143,7 +119,7 @@ row(world, 'TBPS-ST-01', '(a) persists until running', 'PS §3 with A done (rele
   await tb.ownerTurn()
   assert.deepEqual((await tb.wakesOf(id, later)).map((n) => n.text), [], 'a running step no longer wakes')
 })
-row(world, 'TBPS-ST-02', '(e) handoff drops a step', 'PS §3 with A idle and B unstaffed: a stop wakes both (two entries, "2 tasks"); a stop inside the gap, then A\'s session runs before the gap ends: the gap\'s wake carries B\'s entry only ("1 task")', async (tb) => {
+row(world, 'TBPS-ST-02', '(e) handoff drops a step', '§0 with A idle (in_progress) and B todo: a stop wakes both (two entries, "2 tasks"); a stop inside the gap, then A\'s session runs before the gap ends: the gap\'s wake carries B\'s entry only ("1 task")', async (tb) => {
   const { id, staffed } = await built(tb, 'handoff', SPEC, [PREP, ['A', 'idle']])
   await settled(tb, { id, staffed })
   const t = await tb.task(id)
@@ -165,7 +141,7 @@ row(world, 'TBPS-ST-02', '(e) handoff drops a step', 'PS §3 with A idle and B u
   assertStepEntry(wakes[1], await tb.task(id), 'B')
   assertNotNamed(wakes[1], t, 'A')
 })
-row(world, 'TBPS-ST-03', '(k) owner Stop', 'PS §3 in a three-way stage (A running, B unstaffed, C idle): the owner\'s Stop pauses the board; A\'s session going idle meanwhile wakes nothing; Resume: the next stop wakes all three in one notice (three entries)', async (tb) => {
+row(world, 'TBPS-ST-03', '(k) owner Stop', '§0 in a three-way stage (A running, B todo, C idle): the owner\'s Stop pauses the board; A\'s session going idle meanwhile wakes nothing; Resume: the next stop wakes all three in one notice (three entries)', async (tb) => {
   const { id, staffed } = await built(tb, 'paused', THREE_SPEC, [PREP, ['A', 'running'], ['C', 'idle']])
   await settled(tb, { id, staffed })
   await tb.quiet()
@@ -189,7 +165,7 @@ row(world, 'TBPS-ST-03', '(k) owner Stop', 'PS §3 in a three-way stage (A runni
   assertStepEntry(wakes[0], t, 'C', [staffed.C.s])
 })
 
-// ---------------------------------------------------------------- PS §5: the stage advances only when all are finished
+// ---------------------------------------------------------------- §0: the stage advances only when all are finished
 /** [label, [step, act, stage after]] — act done / skip; Z stays pending until the stage advances. */
 const ADVANCE = Object.freeze([
   ['done, then done', [['A', 'done', STAGE], ['B', 'done', STAGE + 1]]],
@@ -197,15 +173,15 @@ const ADVANCE = Object.freeze([
   ['skip, then done', [['B', 'skip', STAGE], ['A', 'done', STAGE + 1]]],
   ['skip, then skip', [['A', 'skip', STAGE], ['B', 'skip', STAGE + 1]]],
 ])
-row(world, 'TBPS-ST-04', '(i) stage advance', 'PS §5 on [Prep] → [A ‖ B] → [Z]: ' + ADVANCE.map(([l]) => l).join('; ') + ': after the first finished step the stage holds (the other step open, Z pending); it advances (Z open) only when both are done or skipped', async (tb) => {
+row(world, 'TBPS-ST-04', '(i) stage advance', '§0 on [Prep] → [A ‖ B] → [Z]: ' + ADVANCE.map(([l]) => l).join('; ') + ': after the first finished step the stage holds (the other step todo, Z pending); it advances (Z todo) in the same commit only when both are done or skipped', async (tb) => {
   await inputs(ADVANCE, async (label, acts) => {
     const { id } = await built(tb, label, SPEC, [PREP])
     for (const [name, act, stage] of acts) {
       await OPS[act](tb, id, name)
       const t = await tb.task(id)
       const other = name === 'A' ? 'B' : 'A'
-      const expected = stage === STAGE ? { [name]: act === 'done' ? state.done : state.skipped, [other]: state.open, Z: state.pending } : { Z: state.open }
-      assert.deepEqual([t.procedure.stage, Object.fromEntries(Object.keys(expected).map((n) => [n, stepsOf(t)[n].state]))], [stage, expected], name + ' ' + act + ': ' + json(t.procedure))
+      const expected = stage === STAGE ? { [name]: act === 'done' ? status.done : status.skipped, [other]: status.todo, Z: status.pending } : { Z: status.todo }
+      assert.deepEqual([t.procedure.stage, Object.fromEntries(Object.keys(expected).map((n) => [n, stepsOf(t)[n].status]))], [stage, expected], name + ' ' + act + ': ' + json(t.procedure))
     }
   })
 })

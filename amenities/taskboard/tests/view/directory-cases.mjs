@@ -27,7 +27,7 @@ const LIBRARY = Object.freeze({ id: 'pr_fbtest_dir', project_id: null, name: 'fb
 const FLOW_TASK = 2
 const TASKS = () => [
   task(1, { project: R }),
-  task(FLOW_TASK, { project: C, status: 'in_progress', procedure: { source: null, name: 'fbtest flow', stage: 0, complete: false, stages: [{ steps: [{ id: 'ps_fbtest_dir', name: 'fbtest step', instruction: '', review: false, state: 'open', sessions: [] }] }] } }),
+  task(FLOW_TASK, { project: C, status: 'in_progress', procedure: { source: null, name: 'fbtest flow', stage: 0, complete: false, stages: [{ steps: [{ id: 'ps_fbtest_dir', name: 'fbtest step', instruction: '', review: false, status: 'in_progress', sessions: [] }] }] } }),
   task(3, { project: G }), task(4, { project: K }), task(5),
 ]
 const frame = () => ({ ...board(TASKS(), PROJECTS), procedures: [LIBRARY] })

@@ -3,17 +3,18 @@
 import assert from 'node:assert/strict'
 import { PLUGIN_ID, SESSION_STATE, STATUS, TURN_END, WAKE_ENTRY, WAKE_GAP_MS, WAKE_TEXT } from './system/constants.mjs'
 import { assertWakes, inProgressUnattached, row, sessionOf, unlockedBlocked } from './system/cases.mjs'
-import { assertGateEntry, gatedTask, staff } from './system/procedures.mjs'
+import { assertStepEntry, staff, startedTask } from './system/procedures.mjs'
 import { json, sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-wake')
 
-// PW R1–R3 (the owner's bug report of 2026-12-05): the turn that only handled a board wake is a stop too; TBP3 Q1: a
-// step gate wakes until its step's session runs.
-row(world, 'TBW-ST-01', 'notice-run turns', 'an unattended in_progress task, an unlocked blocked task and a gated procedure task: the owner turn wakes Fishball with one notice naming all three (each with its entry); the board-started turn that only handled that wake ends inside the gap, so the board wakes again at the gap with a new key and the same three entries; no third wake without another stop; once the gate\'s next step has a running session, the next stop names the other two only', async (tb) => {
+// PW R1–R3 (the owner's bug report of 2026-12-05): the turn that only handled a board wake is a stop too; TBP3 §0: a
+// started procedure task's todo step wakes as its own entry until its session runs (within its todo-wake bound).
+row(world, 'TBW-ST-01', 'notice-run turns', '(updated, §0) an unattended in_progress task, an unlocked blocked task and a started procedure task whose next step is todo: the owner turn wakes Fishball with one notice naming all three (each with its entry, the step\'s own); the board-started turn that only handled that wake ends inside the gap, so the board wakes again at the gap with a new key and the same three entries; no third wake without another stop; once the todo step has a running session, the next stop names the other two only', async (tb) => {
   const prog = await inProgressUnattached(tb, 'chain')
   const blocked = await unlockedBlocked(tb, 'chain blocked')
-  const gate = await gatedTask(tb, 'chain gate')
+  const gate = { id: await startedTask(tb, 'chain step', [['A'], ['B']]) }
+  gate.task = await tb.task(gate.id)
   await tb.quiet()
   const mark = await tb.noticeMark()
   const ends = (await tb.call('turnEnds', { sessionId: tb.manager })).length
@@ -28,7 +29,7 @@ row(world, 'TBW-ST-01', 'notice-run turns', 'an unattended in_progress task, an 
   for (const n of wakes) {
     assert.ok(n.pluginId === PLUGIN_ID && n.text.includes(WAKE_ENTRY.head(prog, prior.title, STATUS.inProgress)) && n.text.includes(WAKE_TEXT.inProgress + WAKE_TEXT.noAttachment), n.text)
     assert.ok(n.text.includes(WAKE_ENTRY.head(blocked, title, STATUS.blocked)) && n.text.includes(WAKE_TEXT.blocked), n.text)
-    assertGateEntry(n, gate.id, gate.task)
+    assertStepEntry(n, gate.task, 'B')
   }
   assert.deepEqual(await tb.wakesOf(gate.id, mark), wakes, 'the gate wakes with the same notices, no third')
   const { s } = await staff(tb, gate.id, 'B', { running: true })

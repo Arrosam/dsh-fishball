@@ -32,18 +32,19 @@ const REVIEW = Object.freeze({ whatToReview: 'fbtest check the cut', howToVerify
 const [TASK_REVIEW_ID, STEP_REVIEW_ID] = ['r_fbtest_task1', 'r_fbtest_step2']
 const flow = (steps) => ({
   source: null, name: 'fbtest flow', stage: 0, complete: false,
-  stages: [{ steps: steps.map(({ reviewId, ...s }) => ({ ...s, instruction: '', review: Boolean(reviewId), sessions: [], ...(s.state === 'review' ? { review_record: { id: reviewId, ...REVIEW } } : {}) })) }],
+  stages: [{ steps: steps.map(({ reviewId, ...s }) => ({ ...s, instruction: '', review: Boolean(reviewId), sessions: [], ...(s.status === 'awaiting_review' ? { review_record: { id: reviewId, kind: 'step', ...REVIEW } } : {}) })) }],
 })
 const STEP = Object.freeze({ id: 'ps_fbtest_step', name: 'fbtest step' })
 function homeTasks({ watching = true } = {}) {
   const busy = [12, 13, 14, 15, 16].map((n) => task(n, { project: P.busy }))
   return [
     task(1, { status: 'awaiting_review', review: { id: TASK_REVIEW_ID, ...REVIEW } }),
-    task(2, { project: P.beta, status: 'blocked', blockedReason: 'step_review', procedure: flow([{ ...STEP, state: 'review', reviewId: STEP_REVIEW_ID }]) }),
+    // §0 (the owner, 2026-12-06): a step in review makes its task awaiting_review (derived); a stalled step blocks it (unstaffed).
+    task(2, { project: P.beta, status: 'awaiting_review', procedure: flow([{ ...STEP, status: 'awaiting_review', reviewId: STEP_REVIEW_ID }]) }),
     task(3, { project: P.gamma, status: 'blocked', blockedReason: 'waiting_for_owner', wake: { state: 'waiting-for-owner', reason: 'waiting-for-owner' }, sessions: [session(FIXTURE.sessionId(3), { state: 'waiting' })] }),
     task(4, { project: P.gamma, status: 'blocked', block: { id: 'k_fbtest4', reason: 'fbtest ask the owner', hook: { kind: 'userFeedback', question: { question: 'fbtest which source?' } }, createdAt: 1 } }),
     task(5, { project: P.alpha, status: 'in_progress', sessions: [session(FIXTURE.sessionId(5), { state: 'running' })] }),
-    task(6, { status: 'blocked', blockedReason: 'next_step', procedure: flow([{ ...STEP, state: 'open' }]), wake: { state: 'next-step', reason: 'next-step' } }),
+    task(6, { status: 'blocked', blockedReason: 'unstaffed', procedure: flow([{ ...STEP, status: 'blocked', blockedReason: 'unstaffed' }]) }),
     task(7, { project: P.gamma, status: 'blocked', block: { id: 'k_fbtest7', reason: 'fbtest wait for the deadline', hook: { kind: 'time', at: '2099-01-01T00:00:00Z' }, createdAt: 1 } }),
     task(8, { project: P.alpha }),
     ...(watching ? [task(9, { status: 'watching' })] : []),
@@ -60,7 +61,7 @@ const SIBLINGS = Object.freeze([
   Object.freeze({ id: 'ps_fbtest_r3_first', name: 'fbtest R3 first check', reviewId: 'r_fbtest_r3_first' }),
   Object.freeze({ id: 'ps_fbtest_r3_second', name: 'fbtest R3 second check', reviewId: 'r_fbtest_r3_second' }),
 ])
-const siblingsTask = (states) => task(20, { project: P.beta, status: 'blocked', blockedReason: 'step_review', procedure: flow(SIBLINGS.map((s, i) => ({ ...s, state: states[i] }))) })
+const siblingsTask = (statuses) => task(20, { project: P.beta, status: 'awaiting_review', procedure: flow(SIBLINGS.map((s, i) => ({ ...s, status: statuses[i] }))) })
 /** Home on one frame of `tasks` (default the zones fixture) with the PROJECTS tiles and one memo; `options` boardTab's (lang, media). */
 async function home(c, tasks = homeTasks(), options = {}) {
   const tab = await boardTab(c, { open: null, ...options })
@@ -311,7 +312,7 @@ export function registerHomeCases() {
     assert.ok(tab.byAttr(H.count).length >= 1, 'and its summary counts')
     assert.deepEqual([tab.byAttr(H.pulse).length, tab.byAttr(H.zone).length], [0, 0], 'no pulse and no zone on a Project page')
   })
-  caseTest('TBH-DT-01', 'zones', '(updated, ZONE: each zone read whole, expanded when capped) Needs you holds exactly the awaiting_review task, the step in review, the session waiting for the owner and the unresolved userFeedback block; Running the task with a running session; Blocked the step gate and the pending time hook; todo and watching tasks are in no zone; Approve only on the awaiting_review row and Approve step only on the step-review row (Q2), each posting its task and review id (in the expanded Needs you); a row\'s title quotes its task', async (c) => {
+  caseTest('TBH-DT-01', 'zones', '(updated, ZONE: each zone read whole, expanded when capped) Needs you holds exactly the awaiting_review task, the step in review, the session waiting for the owner and the unresolved userFeedback block; Running the task with a running session; Blocked the stalled (unstaffed) step and the pending time hook; todo and watching tasks are in no zone; Approve only on the awaiting_review row and Approve step only on the step-review row (Q2), each posting its task and review id (in the expanded Needs you); a row\'s title quotes its task', async (c) => {
     const tab = await home(c)
     const approves = (rid) => { const row = tab.byAttr(H.row, rid)[0]; return [rid, [actionsIn(row, AP.action).length, actionsIn(row, HOME.action.approveStep).length]] }
     const seen = {}
@@ -349,20 +350,21 @@ export function registerHomeCases() {
     await tab.deliver({ ...board(homeTasks({ watching: false }), PROJECTS), revision: 2 })
     assert.deepEqual([pulseCount(tab, 'watching'), String(pulseOf(tab, 'watching')?.props[H.disabled])], [0, 'true'], 'a zero numeral')
   })
-  caseTest('R3-P2-filter', 'sibling step reviews', 'with two sibling steps in review, the Blocked filter offers Approve step for each step by its name; approving the second posts only its review id; the next frame keeps the first one\'s Approve pending in the filter', async (c) => {
+  caseTest('R3-P2-filter', 'sibling step reviews', '(updated, §0: the task awaiting_review) with two sibling steps in review, the Awaiting review filter offers Approve step for each step by its name; approving the second posts only its review id; the next frame keeps the first one\'s Approve pending in the filter', async (c) => {
     const tab = await boardTab(c, { open: null })
-    await tab.deliver(board([siblingsTask(['review', 'review'])], PROJECTS))
+    await tab.deliver(board([siblingsTask(['awaiting_review', 'awaiting_review'])], PROJECTS))
     const stepApproves = () => actionsIn(zoneOf(tab, HOME.zone.filter), HOME.action.approveStep)
     const labels = () => stepApproves().map((n) => n.props['aria-label']).sort()
     const calls = []
-    tab.answer(AP.route, (call) => { calls.push(call.json()); return { status: 200, json: { ok: true, revision: 2, task: siblingsTask(['review', 'done']), sessions: [] } } })
-    await tab.press(pulseOf(tab, 'blocked'), 'Blocked numeral')
-    assert.deepEqual(labels(), SIBLINGS.map((s) => AP.aria(s.name)).sort(), 'one Approve step per sibling review, by name')
+    tab.answer(AP.route, (call) => { calls.push(call.json()); return { status: 200, json: { ok: true, revision: 2, task: siblingsTask(['awaiting_review', 'done']), sessions: [] } } })
+    await tab.press(pulseOf(tab, 'awaiting_review'), 'Awaiting review numeral')
+    assert.equal(stepApproves().length, SIBLINGS.length, 'one Approve step per sibling review')
+    for (const s of SIBLINGS) assert.ok(labels().some((l) => String(l).includes(s.name)), 'an Approve step names ' + s.name + ': ' + show(labels()))
     const [first, second] = SIBLINGS
-    await tab.press(stepApproves().find((n) => n.props['aria-label'] === AP.aria(second.name)), 'Approve ' + second.name)
+    await tab.press(stepApproves().find((n) => String(n.props['aria-label']).includes(second.name)), 'Approve ' + second.name)
     assert.deepEqual(calls.map((b) => [b?.taskId, b?.reviewId]), [[id(20), second.reviewId]], 'only the second step\'s decision: ' + show(calls))
-    await tab.deliver({ ...board([siblingsTask(['review', 'done'])], PROJECTS), revision: 2 })
-    assert.deepEqual(labels(), [AP.aria(first.name)], 'the first step\'s review is still pending')
+    await tab.deliver({ ...board([siblingsTask(['awaiting_review', 'done'])], PROJECTS), revision: 2 })
+    assert.ok(labels().length === 1 && String(labels()[0]).includes(first.name), 'the first step\'s review is still pending: ' + show(labels()))
   })
   caseTest('TBH-BVA-01', 'tiles', 'Q4: the root tiles order the ones needing the owner first (by open count, a tie by name) before a busier tile with no needs, then the empty one; each needing tile has its needs badge with the subtree count; the completed root is hidden until "Show completed (1)" (then "Hide completed (1)", aria-pressed) draws it with data-fishball-completed, the sticky header unchanged', async (c) => {
     const tab = await home(c)

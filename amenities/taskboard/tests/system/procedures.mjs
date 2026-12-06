@@ -3,7 +3,7 @@
  * tools, a task's step views by name, staffing a step with a new session and the checks the rows reuse.
  */
 import assert from 'node:assert/strict'
-import { AUTHORED, BLOCKED_REASON, FIXTURE, PROCEDURE, SEND_BACK, STATUS, TARGET, TOOL, WAKE_ENTRY } from './constants.mjs'
+import { AUTHORED, FIXTURE, PARALLEL, PROCEDURE, SEND_BACK, TARGET, TOOL, WAKE_ENTRY } from './constants.mjs'
 import { worker } from './cases.mjs'
 import { json } from './world.mjs'
 
@@ -40,16 +40,15 @@ export const procedureTask = (tb, label, procedure, project) => tb.addOne(FIXTUR
 /** The task's step views by name (a row's step names are unique). */
 export const stepsOf = (task) => Object.fromEntries((task?.procedure?.stages ?? []).flatMap((s) => s.steps).map((s) => [s.name, s]))
 export const stepIdOf = (task, name) => stepsOf(task)[name]?.id
-/** Asserts the named steps' states (the others are not checked). */
-export function assertStates(task, expected, why = 'step states') {
+/** §0: a procedure view without its steps' wake views (host-derived and time-dependent: lastAt moves at any stop). */
+export const withoutWakes = (procedure) => procedure && { ...procedure, stages: procedure.stages.map((s) => ({ ...s, steps: s.steps.map(({ wake: _wake, ...step }) => step) })) }
+/** §0: asserts the named steps' statuses (the others are not checked). */
+export function assertStatuses(task, expected, why = 'step statuses') {
   const views = stepsOf(task)
-  assert.deepEqual(Object.fromEntries(Object.keys(expected).map((n) => [n, views[n]?.state])), expected, why + ': ' + json(task?.procedure))
+  assert.deepEqual(Object.fromEntries(Object.keys(expected).map((n) => [n, views[n]?.status])), expected, why + ': ' + json(task?.procedure))
 }
 /** A todo task with an inline procedure of `spec` (see stagesOf); answers its id. */
 export const taskWith = (tb, label, spec) => procedureTask(tb, label, bodyOf(label, spec))
-/** §2.3: the step gate; §2.2: a step waiting on the owner. */
-export const gated = (t) => t?.status === STATUS.blocked && t.blockedReason === BLOCKED_REASON.nextStep
-export const inStepReview = (t) => t?.status === STATUS.blocked && t.blockedReason === BLOCKED_REASON.stepReview
 
 // ---------------------------------------------------------------- steps and their sessions
 /** A new session on target a (`summary` as worker), attached to step `name`; answers {s, bindingId, out}. */
@@ -84,20 +83,50 @@ export async function inReview(tb, id, name) {
   return { ...staffed, task, recordId }
 }
 
-/** A gated task: [A] done, the single-step stage [B] open with no session. Answers {id, task}. */
-export async function gatedTask(tb, label) {
-  const id = await taskWith(tb, label, [['A'], ['B']])
-  await finish(tb, id, 'A')
-  const task = await tb.task(id)
-  assert.ok(gated(task), 'precondition: gated: ' + json(task))
-  return { id, task }
+/**
+ * §0: a started procedure task: the first stage's one step (its first name) staffed and done, so the task has been
+ * attached and the second stage's steps are todo. `spec` as stagesOf; answers its id.
+ */
+export async function startedTask(tb, label, spec) {
+  const id = await taskWith(tb, label, spec)
+  await finish(tb, id, spec[0][0])
+  return id
 }
-/** §2.6: a gate wake's entry: the head (blocked), the next-step text and the open step B's "no session" line. */
-export function assertGateEntry(notice, id, task) {
-  for (const part of [WAKE_ENTRY.head(id, task.title, STATUS.blocked), PROCEDURE.wakeText.nextStep, PROCEDURE.noSessionLine(stepIdOf(task, 'B'), 'B', PROCEDURE.state.open)]) {
-    assert.ok(notice.text.includes(part), 'the wake carries ' + json(part) + ': ' + notice.text)
+
+// ---------------------------------------------------------------- a wake notice's entries (§0 wakes per unit)
+/** V3 "Wakes": how every entry's head (WAKE_ENTRY.head) starts. */
+const HEAD = '- Task '
+/** The notice's entries: each the lines from one head up to the next head. */
+export function entriesOf(text) {
+  const out = []
+  for (const line of String(text).split('\n')) {
+    if (line.startsWith(HEAD)) out.push([line])
+    else out.at(-1)?.push(line)
   }
+  return out
 }
+export const entriesOfStep = (notice, stepId) => entriesOf(notice.text).filter((lines) => lines.some((l) => l.trim().startsWith(PARALLEL.stepPrefix(stepId))))
+export const entriesOfTask = (notice, id) => entriesOf(notice.text).filter(([head]) => head.startsWith(HEAD + id + ' '))
+export function assertHeading(notice, n) {
+  assert.ok(notice.text.startsWith(PARALLEL.heading(n)), 'the heading counts ' + n + ' entries: ' + notice.text)
+}
+/**
+ * Step `name` of `task` (as read before the stop: the head's task status and the step's own status) has exactly one
+ * entry: the head, its own idle sessions `sessionIds` (on target a), its step line and the instruction for its status;
+ * no other step or session line (no sibling).
+ */
+export function assertStepEntry(notice, task, name, sessionIds = []) {
+  const { id: stepId, status } = stepsOf(task)[name]
+  const found = entriesOfStep(notice, stepId)
+  assert.equal(found.length, 1, 'one entry for step ' + name + ': ' + notice.text)
+  const expected = PARALLEL.entry({ head: WAKE_ENTRY.head(task.id, task.title, task.status), stepId, name, status, sessions: sessionIds.map((s) => [s, TARGET.a.targetId]) })
+  const [lines] = found
+  // The bullets' two-space indent is fixed; the instruction line is compared without its indent.
+  const got = lines.slice(0, expected.length).map((l, i) => (i === expected.length - 1 ? l.trim() : l))
+  assert.deepEqual(got, expected, 'the entry of step ' + name + ': ' + notice.text)
+  assert.deepEqual(lines.slice(expected.length).filter((l) => l.trim().startsWith(PARALLEL.bullet)), [], 'no sibling step or session line in the entry of ' + name)
+}
+export const assertNotNamed = (notice, task, name) => assert.deepEqual(entriesOfStep(notice, stepIdOf(task, name)), [], 'step ' + name + ' is not named: ' + notice.text)
 
 // ---------------------------------------------------------------- the waiting panel, wakes
 /** Q8: the task's row in the Waiting-for-you provider (the task review row reused), or undefined. */

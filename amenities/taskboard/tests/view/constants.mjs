@@ -220,3 +220,13 @@ export const BAR = Object.freeze({
   transition: Object.freeze({ ms: 160, easing: 'ease-out', property: /^(all|width|inline-size|flex|flex-grow|flex-basis|min-width|max-width)$/ }),
   perTaskTolerance: 0.1,
 })
+// Procedure §0 (the owner, 2026-12-06; the lead's copy): a step review's label, the final review's Approve, the card's
+// procedure line (a todo procedure task adds "staffing") and each step row [data-fishball-step=<id>] with its status chip.
+export const PROCEDURE_COPY = Object.freeze({
+  reviewStage: (n, of, step) => 'Review stage ' + n + '/' + of + ': ' + step,
+  accept: 'Accept',
+  stage: (n, of) => 'Stage ' + n + '/' + of,
+  staffingSuffix: ' · staffing',
+  staffing: (n, of) => 'Stage ' + n + '/' + of + ' · staffing',
+  stepHook: 'data-fishball-step',
+})

@@ -87,17 +87,27 @@ when no longer drawn), the document answers activeElement, and a click first foc
 The rendered Chromium rows are static snapshots without the client's script, so focus moves cannot run there. The listed status's heading is read hook-free (the section's one heading button), since R1
 names no hook for it. Whether listing a zone also presses its coinciding numeral is unspecified and not asserted.
 ## Parallel steps (the owner, m06828)
+## Procedure steps as task-like units (the owner, m06828–m06870; procedure design §0)
 
-Each open step of a parallel stage wakes Fishball like its own task; the stage advances only when every step is done or
-skipped. Oracle in system/constants/parallel.mjs (the lead's contract PS of 2026-12-06). The owner is changing how a procedure
-task's status follows its steps, so until that contract is confirmed these rows assert no task status, blocked reason, step
-wake view (PS §6) or card wake line (PS §7); those rows, (g) a waiting sibling and (h) a sibling in owner review, are left out.
+Each step is an internal task: its status (todo, in_progress, blocked, awaiting_review, done, skipped; later stages pending)
+follows the task rules with its own sessions, the task's status is derived (blocked > awaiting_review > todo > in_progress),
+each due step wakes Fishball as its own entry, and a stage advances in the same commit once every step is done or skipped.
+Oracle in system/constants/parallel.mjs and procedures.mjs (`status`, `reviewKind`, `decision`, `stepTodoWakes`, `copy`),
+view/constants.mjs `PROCEDURE_COPY`. Superseded and deleted: the step gate (next_step), step_review, a hook on the gate,
+a review beside an unstaffed step and the parallel-stage gate rows (TBPF-ST-02, DT-04, ST-13, R3-P2-step-review).
 
 | id | file | case |
 |---|---|---|
-| TBPS-DT-01 | procedure-parallel | rows (a)–(f) at one settled stop: one merged wake, the heading counting entries, each due step its own entry (own idle sessions, its no-session or idle instruction, no sibling line), no running or finished step named |
-| TBPS-ST-01 | procedure-parallel | (a) A done (released), B unstaffed: B wakes at each stop, again at the gap's end for a stop inside it (new key, >= 30 s); B attached idle wakes with the idle instruction; B running ends it |
-| TBPS-ST-02 | procedure-parallel | (e) A idle, B unstaffed wake as two entries; A running before the held stop's gap ends: that wake carries B only |
+| TBPS-DT-01 | procedure-parallel | rows (a)–(h) at one settled stop: each task's derived status (A running + B todo → todo; A waiting + B todo → blocked; A in review + B todo → awaiting_review); one merged wake counting entries; each due step its own entry (its status, own idle sessions, the instruction for its status, no sibling line) |
+| TBPS-ST-01 | procedure-parallel | (a) A done, B todo: B wakes at each stop, again at the gap's end for a stop inside it; B attached idle wakes with the unattended instruction; B running ends it |
+| TBPS-ST-02 | procedure-parallel | (e) A idle, B todo wake as two entries; A running before the held stop's gap ends: that wake carries B only |
 | TBPS-ST-03 | procedure-parallel | (k) the owner's Stop holds every step's wake; after Resume one wake carries the three due steps |
-| TBPS-ST-04 | procedure-parallel | (i) done / skip in either order: the stage holds after the first, advances (Z open) only after both |
-| TBPS-BVA-01 | procedure-parallel-gap | scheduler seam, (a): a stop 29 999 ms after B's wake waits for the timer at 30 000 ms; a stop at the gap wakes at once; one wake per stop; B idle → idle instruction; B running → none |
+| TBPS-ST-04 | procedure-parallel | (i) done / skip in either order: the stage holds after the first (the other todo), advances (Z todo) only after both |
+| TBPS-BVA-01 | procedure-parallel-gap | scheduler seam: a stop 29 999 ms after B's todo wake waits for the timer at 30 000 ms; a stop at the gap wakes at once; one wake per stop; the 4th stop after 3 todo wakes is quiet with B blocked unstaffed; B attached idle → unattended instruction; running → none |
+| TBPS-DT-02 | procedure-steps | derived status: blocked + in_progress → blocked; blocked + awaiting_review → blocked; awaiting_review + todo / in_progress → awaiting_review; todo + in_progress / done → todo; in_progress + done → in_progress; done + skipped → the next stage todo in the same commit; the task's blockedReason is the blocked step's |
+| TBPS-DT-03 | procedure-steps | step block: from todo STATUS_TRANSITION_NOT_ALLOWED, nothing written; from in_progress the step and task blocked; its resolved time hook keeps it blocked and wakes it with the blocked instruction |
+| TBPS-ST-06 | procedure-steps | a started task's todo step wakes at 3 settled stops >= 30 s apart, then the 4th is quiet and step and task read blocked / unstaffed; attach lifts it; a never-attached procedure task is a passive todo |
+| TBPS-ST-07 | procedure-steps | decisions by review id: Approve of A's step review ends A only (B keeps its review, the stage holds); a repeated and a stale Approve are refused with no change; Approve of B advances; the last done with a review files kind final, whose Approve makes the task done |
+| TBPS-V-01 | view/procedure-card-cases | the card's "Stage n/N" and "Stage n/N · staffing" (todo only), each step row's status chip, a step review's "Review stage n/N: <step>", the final review's "Accept" |
+| TBPF-EP-01, ST-01, ST-03, DT-02, ST-05, ST-07, DT-03, ST-08, ST-09, ST-14 | procedure-flow | (updated, §0) attach starts a todo step; done is done at once with its workers (never awaiting_review) and the next stage todo; final review kind final; every manual status but dropped PROCEDURE_INCOMPLETE (allowed [dropped]); skip / redo to todo; a step review (kind step) makes the task awaiting_review and its Approve records decision approved; Send back returns the step and task to todo; Drop returns the current unfinished steps to todo |
+| TBW-ST-01, TBPR-EP-02, TBPR-DT-02, TBH-DT-01, R3-P2-filter | wake-delivery, procedure-library, view/home-cases | (updated, §0) a todo step's own entry; first stage todo; step wake views ignored in an unchanged-procedure check; a step review under Needs you and the Awaiting review filter with its "Review stage" label |

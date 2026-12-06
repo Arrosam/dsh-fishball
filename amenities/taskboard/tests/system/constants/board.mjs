@@ -33,8 +33,8 @@ export const CODE = Object.freeze({
   /** ST31 (the user, 2026-11-30; C §3.1): taskboard_attach to a done or dropped task. */
   taskClosed: 'TASK_CLOSED', alreadyBound: 'SESSION_ALREADY_BOUND',
 })
-/** TBP3 §1: two more host values, the step gate (next_step) and a step awaiting the owner (step_review). */
-export const BLOCKED_REASON = Object.freeze({ routineExpired: 'routine_expired', waitingForOwner: 'waiting_for_owner', nextStep: 'next_step', stepReview: 'step_review' })
+/** TBP3 §0 (the owner, 2026-12-06): one more host value, a todo step left unstaffed after its wakes (next_step and step_review are gone). */
+export const BLOCKED_REASON = Object.freeze({ routineExpired: 'routine_expired', waitingForOwner: 'waiting_for_owner', unstaffed: 'unstaffed' })
 /**
  * The user's status table of 2026-11-30 (C §3.1): Fishball's manual targets per status when no lock applies, the
  * open statuses (which carry the session locks and the host's moves) and the closed ones (never moved by sessions).
