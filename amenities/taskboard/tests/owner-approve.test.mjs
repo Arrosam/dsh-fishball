@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { APPROVE, CLOSED_STATUSES, FAKE_CORE, FIXTURE, INVENTORY, OWNER, REVIEW_DECISION, ROUTE, SESSION_STATE, STATUS, TARGET, TOOL } from './system/constants.mjs'
 import { inputs, listPage, row, setWorker, statusChange, worker } from './system/cases.mjs'
-import { BAD_BODIES, BAD_REVIEW_BODIES, activityHas, approve, approveBodyOf, assertStopThenRelease, closeRouteAnswer, closedTask, openTask, refusedRoute, reviewTask, sessionOps, unchanged, versionedWriteRefusals } from './system/owner.mjs'
+import { BAD_BODIES, BAD_REVIEW_BODIES, activityHas, approve, approveBodyOf, assertStopThenRelease, closeRouteAnswer, closedTask, openTask, refusedRoute, reopen, reopenBodyOf, reviewTask, sessionOps, unchanged, versionedWriteRefusals } from './system/owner.mjs'
 import { ask, stateIs, taskAt, whenBlocked } from './system/waiting.mjs'
 import { failed, isWake, json, sharedWorld } from './system/world.mjs'
 
@@ -88,6 +88,19 @@ versionedWriteRefusals(world, {
 })
 
 // Running or waiting forces the task out of awaiting_review at once; the status check comes before any session is touched.
+// TBOWNER-STALE-DT: only the target task's own version decides; an edit of another task never makes a rendered action stale.
+row(world, 'TBOWNER-STALE-DT', 'unrelated task edit', 'an Approve or Reopen body read before an edit of another task commits is still accepted, and the other edit survives', async (tb) => {
+  const cases = [['approve', approve, approveBodyOf, await awaiting(tb, 'approve beside an edit')], ['reopen', reopen, reopenBodyOf, await closedTask(tb, 'reopen beside an edit', STATUS.done)]]
+  await inputs(cases, async (label, call, bodyFor, id) => {
+    const body = await bodyFor(tb, id)
+    const otherId = await tb.addOne(FIXTURE.title('unrelated to ' + label))
+    const title = FIXTURE.title('edited beside ' + label)
+    await tb.ok(TOOL.update, { id: otherId, title })
+    const r = await call(tb, body)
+    assert.equal(r.status, ROUTE.status.ok, r.text)
+    assert.equal((await tb.task(otherId)).title, title, 'the unrelated edit survives')
+  })
+})
 row(world, 'TBA-DT-01', 'busy worker', '(updated, V3) an awaiting_review task whose attached session runs (the host moved it to in_progress) or waits (blocked): Approve of the displayed review is 409 REVIEW_STATUS_CHANGED {that status} or REVIEW_SESSION_BUSY naming the session; nothing changes, no session_stop / release, no notice', async (tb) => {
   await inputs([
     ['running', (t) => setWorker(tb, t.s, { running: true, pendingInteraction: false }).then(() => tb.taskWhen(t.id, (x) => x.status === STATUS.inProgress && stateIs(t.s, SESSION_STATE.running)(x), 'precondition: running forces in_progress')), STATUS.inProgress],

@@ -92,6 +92,14 @@ export function registerOwnerActionCases() {
     assert.ok(completedCount(tab) >= 1 && rowOf(tab, 1)?.props[H.status] !== 'blocked', 'the card moved into Completed')
     assert.ok(statusHas(tab, Q.copy.dropped), 'outcome line: ' + show([tab.lines(Q.role.status), alerts(tab)]))
   })
+  caseTest('TBA-V-ST-04', 'Drop beside Approve', 'on an awaiting_review card Drop → Confirm POSTs one drop {taskId, expectedVersion}; no approve request, no quote', async (c) => {
+    const t1 = P(1, 'awaiting_review', { version: 6 })
+    const tab = await onBoard(c, [t1])
+    const drops = route(tab, Q.route.drop, closed(t1, 'dropped'))
+    const approves = route(tab, AP.route, closed(t1, 'done'))
+    await perform(tab, Q.action.drop)
+    assert.deepEqual([drops.map((x) => x.json()), approves.length, tab.quotes.calls.length], [[{ taskId: id(1), expectedVersion: 6 }], 0, 0])
+  })
   caseTest('TBQ-DT-03', 'drop while waiting', 'a blocked card with wake.state ' + W.state + ' and sessions [waiting, running]: "' + W.text + '" and "' + Q.copy.running(1) + '"; Drop → Confirm POSTs {taskId, expectedVersion} once; the released answer shows "' + Q.copy.dropped + '", no error line', async (c) => {
     const t1 = P(1, 'blocked', { version: 5, sessions: [W.session, 'running'].map((state, i) => session(FIXTURE.sessionId(i + 1), { state })), wake: waitingWake })
     const tab = await onBoard(c, [t1])
@@ -190,6 +198,7 @@ export function registerOwnerActionCases() {
     await tab.deliver(board([{ ...t1, status: 'done', version: 8 }, P(2, 'in_progress')]))
     await openCompleted(tab)
     assert.deepEqual([rowOf(tab, 1)?.props[H.status], control(tab, 1, AP.action).length], ['done', 0], 'done, no Approve')
+    assert.deepEqual(tab.buttons().map((b) => norm(textOf(b))).filter((t) => AP.forbidden.test(t)), [], 'no Approve all or Undo after an approval')
   })
   for (const [label, outcomes, lang] of [['failed among all four outcomes', [O.failed, O.released, O.stopped, O.detached, O.failed], 'en'], ['one failed, zh', [O.failed], 'zh'], ['none failed, zh', [O.released, O.stopped, O.detached], 'zh']]) {
     caseTest('TBA-V-ST-05', label, '(' + lang + ') Approve reads "' + AP.label[lang] + '"; an approve answer whose sessions have outcomes ' + show(outcomes) + ': ' + (outcomes.includes(O.failed) ? 'the alert line "' + AP.approvedUnstopped[lang]('<title>', ['<ids>']) + '" with the failed sessions\' S-<6> ids only, in order, never "' + Q.copy.dropped + '"' : 'the plain success line, no alert'), async (c) => {
