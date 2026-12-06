@@ -126,7 +126,8 @@ export function createDurableFiles(fs = nodeFs) {
   async function copyWithDigest(from, to) {
     await commit(to, async (temp) => {
       await fs.copyFile(from, temp)
-      await synced(temp, DURABLE.flag.update, () => undefined)
+      // copyFile carries the source's mode; the backup holds the whole conversation, so owner-only.
+      await synced(temp, DURABLE.flag.update, (handle) => handle.chmod(DURABLE.fileMode))
     })
     const [source, copy] = await Promise.all([digestOf(from), digestOf(to)])
     if (source.bytes !== copy.bytes || source.sha256 !== copy.sha256) {
