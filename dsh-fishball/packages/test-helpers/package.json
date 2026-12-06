@@ -30,6 +30,7 @@
     "./runtime": "./runtime.mjs",
     "./scripted-page": "./scripted-page.mjs",
     "./sdk-location": "./sdk-location.mjs",
+    "./session-fixture": "./session-fixture.mjs",
     "./settings": "./settings.mjs",
     "./sse-wire": "./sse-wire.mjs",
     "./temp-dirs": "./temp-dirs.mjs",
