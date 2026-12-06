@@ -11,7 +11,8 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { historyError, hostError } from './b6-fixtures.mjs'
-import { REQ, barrier, cutRun, idOf, t9Scope } from './t9-fixtures.mjs'
+import { settleFor } from 'fishball-test-helpers/wait'
+import { REQ, T9, barrier, cutRun, idOf, spawnChild, t9Scope } from './t9-fixtures.mjs'
 
 const CASE = Object.freeze({ timeout: 240000 })
 /** A one-letter change inside a stored text block (the JSON line stays valid). */
@@ -40,6 +41,8 @@ async function storedSomewhere(p, text) {
   for (const id of await p.listed()) if (JSON.stringify(await p.events(id).catch(() => [])).includes(text)) return true
   return false
 }
+/** HT-REV-06: how long process B may take to start before it counts as waiting for A (harness bound). */
+const SECOND = Object.freeze({ startMs: 15000, archivePoint: 'stage:' + REQ.successorPrefix + 'history-' })
 const WRITE = Object.freeze({ forward: 'fbtest ht-rev-04 stale write during reopen', reverse: 'fbtest ht-rev-04 stale write before the undo deletes' })
 const ALL = Object.freeze(['cleaned', 'rolled-back', 'paused'])
 
@@ -282,5 +285,24 @@ export function registerT9ReviewCases() {
     await probe.close()
     const p = await restart(s)
     await unchanged(p, source, before, 'the source (the pointer target)')
+  })
+
+  // ============================================================== P1-6: one process-lock owner for a generation's writers
+  t('HT-REV-06', 'process B starts while A is between its archive stage and the journal update', 'A (a child process) is suspended right after staging its archive; B starts on the same home: B neither removes A\'s archive nor rewrites A\'s journal while A holds the generation', async (tc) => {
+    const s = scope(tc)
+    await (await s.open({ coordinator: 'none', seed: true })).close()
+    const a = spawnChild({ mode: T9.child.mode.rotate, root: s.home.root, point: SECOND.archivePoint, prefix: true, phase: 'after' })
+    tc.after(() => a.kill())
+    await a.next(T9.child.message.reached)
+    const journal = await s.home.latest()
+    const archive = journal.archives[0]?.sessionId
+    assert.ok(archive, 'harness: A journaled no archive intent')
+    const journalBytes = await fsp.readFile(await s.home.journalPath(journal.generation), 'utf8')
+    // B: a whole start (recover inside session.start) and app-ready; it may also wait for A's lock.
+    const b = (async () => { const p = await s.open({ coordinator: 'rotation' }); await p.manager.activate().catch(() => {}); await p.coordinator.resume().catch(() => {}) })()
+    await Promise.race([b.catch(() => {}), settleFor(SECOND.startMs)])
+    const probe = await s.open({ coordinator: 'none', recover: false })
+    assert.ok(await probe.exists(archive), 'B removed the archive A had just staged')
+    assert.equal(await fsp.readFile(await s.home.journalPath(journal.generation), 'utf8'), journalBytes, 'B rewrote A\'s journal')
   })
 }
