@@ -32,6 +32,11 @@ import { FIX, Log, text } from './b1-log.mjs'
 import { moduleOf } from './b2-fixtures.mjs'
 import { SPY, contentOf, fsError, rejectsHistory, spyFs, tempCase } from './b4-durable.mjs'
 import { hostError, plain } from './b6-fixtures.mjs'
+import { CORE } from './b5-fixtures.mjs'
+import { projectQuestions } from './b5-questions.mjs'
+import { answerOf, managerCards } from './t10-card.mjs'
+import { importBound } from 'fishball-test-helpers/bind'
+import { settleFor } from 'fishball-test-helpers/wait'
 import { REQ, T9, idOf, t9Scope } from './t9-fixtures.mjs'
 
 const CASE = Object.freeze({ timeout: 240000 })
@@ -64,6 +69,14 @@ const V3 = Object.freeze({
   generationFolder: Object.freeze(['history', '7']),
   /** Injected fs errors (fs/promises patched process-wide for one case). */
   errno: Object.freeze({ eio: 'EIO', eperm: 'EPERM' }),
+  /** A due one-shot reminder in core's store (manager/reminders.js: <home>/fishball/reminders.json, version 1). */
+  reminder: Object.freeze({
+    store: Object.freeze(['fishball', 'reminders.json']), version: 1, status: 'active', kind: 'at',
+    id: 'fbtest-ht-v3-r4-reminder', title: 'fbtest ht-v3-r4 reminder', prompt: 'fbtestHtV3R4ReminderDuringTheFlip', overdueMs: 1000,
+  }),
+  ok: Object.freeze({ ok: true }),
+  /** Harness: a microtask-free pause so a queued card task reaches its activation wait. */
+  queueMs: 100,
   busyTurn: 'fbtest ht-v3-r4 a turn the successor manager is running',
   unrelatedTurn: 'fbtest ht-v3-agree unrelated second turn',
   /** "an unrelated stored session (12+ events)" */
@@ -243,6 +256,7 @@ export function registerKeepCases() {
   registerR4Temp(t)
   registerR4Repair(t)
   registerR4OldPointer(t)
+  registerR4Deadlock(t)
 }
 
 // ============================================================== HT-V3-PUB: I2 publication is a compare-and-swap
@@ -1122,5 +1136,95 @@ function registerR4OldPointer(t) {
     assertReferences([first.p, p], next.successor.sessionId, sourceOf(s))
     await assertStored(p, [sourceOf(s), ...idsOf(j), ...idsOf(next)])
     for (const g of [j.generation, next.generation]) assert.ok(await s.home.backupExists(g), 'generation ' + g + "'s backup was deleted")
+  })
+}
+
+// ---------------------------------------------------------------- R4-DEADLOCK: participants' own queues vs the manager's quiesce
+/** user/message events of a log whose text holds value. */
+const messagesWith = (events, value) => events.filter((e) => e.type === T9.event.user && JSON.stringify(e.data?.content ?? []).includes(value)).length
+/** core's reminders store holding one one-shot reminder for sessionId, already due. */
+async function dueReminder(home, sessionId) {
+  const R = V3.reminder
+  const now = Date.now()
+  const stamp = new Date(now).toISOString()
+  const record = { id: R.id, kind: R.kind, title: R.title, prompt: R.prompt, scheduledAt: new Date(now - R.overdueMs).toISOString() }
+  const file = path.join(home.root, ...R.store)
+  await fsp.mkdir(path.dirname(file), { recursive: true })
+  await fsp.writeFile(file, JSON.stringify({ version: R.version, tasks: [{ sessionId, status: R.status, createdAt: stamp, updatedAt: stamp, record }] }) + '\n')
+  return file
+}
+
+function registerR4Deadlock(t) {
+  t('HT-V3-R4-DEADLOCK-ST-01', 'a reminder due during the flip', "core's reminders as the first participant; a participant's forward rebind fails (successor unwritten); while the flip holds the manager's quiesce a one-shot reminder is due: its delivery holds the reminders' lock and resolves the manager, while the flip rebinds the reminders → no deadlock: the job ends rolled-back with chat.json the source's, and the reminder fires exactly once, on the source", async (tc) => {
+    const s = t9Scope(tc)
+    const { createReminders } = await importBound(path.join(CORE, 'src', 'manager', 'reminders.js'))
+    const box = { rebinds: 0 }
+    tc.after(() => box.reminders?.close())
+    // the flip's rebind back (the second 'rebind' point): the forward rebind moved the reminder to the successor
+    const hook = async (arg, p) => {
+      if (arg.point !== V3.point.rebind || arg.phase !== V3.point.before || ++box.rebinds !== 2) return
+      box.store = await dueReminder(s.home, (await s.home.latest()).successor.sessionId)
+      const entered = Promise.withResolvers()
+      box.reminders = createReminders(p.ctx, { resolveAgent: (id, next) => { entered.resolve(); return p.manager.resolveAgent(id, next) } })
+      await bounded(entered.promise)
+    }
+    const { p, outcome } = await seededRun(s, {
+      hook,
+      setup: (proc) => {
+        failForward(proc)
+        const stand = proc.participants[0]
+        stand.blockers = async (id) => (await box.reminders?.participant.blockers(id)) ?? []
+        stand.rebind = async (change) => { stand.changes.push(plain(change)); await box.reminders?.participant.rebind(change) }
+      },
+    })
+    assert.ok(box.reminders, "harness: the flip's rebind was not reached")
+    assert.notEqual(outcome, HUNG, 'the job hung: the reminder delivery and the flip wait on each other')
+    const source = sourceOf(s)
+    const j = await s.home.latest()
+    assert.equal(j.state, S.rolledBack, 'the generation is ' + show({ state: j.state, failure: j.failure }) + ', expected rolled-back')
+    assert.deepEqual(await s.home.pointer(), { sessionId: source }, 'chat.json')
+    await untilOrFail(async () => messagesWith(await p.events(source), V3.reminder.prompt) > 0, V3.settleMs, 'the reminder on the source').catch(() => {})
+    await p.quiet()
+    assert.equal(messagesWith(await p.events(source), V3.reminder.prompt), 1, 'the reminder did not fire exactly once on the source')
+    assert.equal(messagesWith(await p.events(j.successor.sessionId), V3.reminder.prompt), 0, 'the reminder fired on the rolled-back successor')
+    await assertStored(p, [source, ...idsOf(j)])
+  })
+
+  t('HT-V3-R4-DEADLOCK-ST-02', 'a card answer as the quiesce starts', "core's question cards as the first participant; the moment the rotation's quiesce stands the manager down (inside its runMaintenance, X1 still naming it) an amenity question is projected and the owner answers it: the card task resolves the manager (waiting on the quiesce) while holding the cards' queue, and the switch re-checks the cards' blockers → no deadlock: the rotation defers (chat.json stays the source's, no participant moved), the answer is accepted and reaches the amenity once, and a later job rotates to done", async (tc) => {
+    const s = t9Scope(tc)
+    const box = {}
+    // armed right before the fence action; fires inside the quiesce's stand-down of the manager
+    const hook = async (arg, p) => {
+      if (box.armed || arg.point !== V3.point.journal + S.archiveVerified || arg.phase !== V3.point.after) return
+      box.armed = true
+      const live = p.port.live()
+      const runMaintenance = live.runMaintenance.bind(live)
+      live.runMaintenance = async (...args) => {
+        if (!box.answer) {
+          box.amenity = projectQuestions(box.waiting)
+          box.answer = box.cards.answer(answerOf())
+          await settleFor(V3.queueMs)
+        }
+        return runMaintenance(...args)
+      }
+    }
+    tc.after(() => box.amenity?.off())
+    const { p, outcome } = await seededRun(s, { hook, setup: async (proc) => Object.assign(box, await managerCards(tc, proc)) })
+    assert.ok(box.answer, "harness: the quiesce's stand-down was not reached")
+    assert.notEqual(outcome, HUNG, "the job hung: the card answer and the switch's blockers re-check wait on each other")
+    const source = sourceOf(s)
+    assert.deepEqual(await s.home.pointer(), { sessionId: source }, 'the pointer switched while a projected question was being answered')
+    assert.deepEqual(p.participants[1].changes, [], 'a participant was rebound')
+    const answered = await bounded(box.answer)
+    assert.notEqual(answered, HUNG, 'the answer never settled')
+    assert.deepEqual(plain(answered.value), V3.ok, 'the answer was refused')
+    await untilOrFail(() => box.amenity.answers.length > 0, V3.settleMs, "the amenity's answer").catch(() => {})
+    assert.equal(box.amenity.answers.length, 1, 'the amenity did not get the answer exactly once')
+    await (p.port.live() ?? await p.manager.activate()).whenIdle()
+    await resumeOnce(p)
+    await resumeOnce(p)
+    const done = await s.home.latest()
+    assert.equal(done.state, S.done, 'no later rotation finished: ' + show({ state: done.state, failure: done.failure }))
+    assert.equal((await s.home.pointer()).sessionId, done.successor.sessionId, 'chat.json is not the done successor')
   })
 }
