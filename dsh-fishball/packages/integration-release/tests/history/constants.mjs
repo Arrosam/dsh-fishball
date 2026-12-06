@@ -2,7 +2,7 @@
  * History trim T9 end to end (docs/design/history-trim ARCHITECTURE.md §5.4, §8.1 step 5): the fixed
  * names, file layout and budgets of the e2e area. Data only: the world child (./world-ext.mjs) imports
  * it too, before DSH starts. Every product name restates the architecture (never read from core's
- * source): the pointer, journal, manifest and backup layout of §2.1/§2.7, the manager's cwd, the row ids
+ * source): the pointer, journal and manifest layout of §2.1/§2.7 (and the backup/ folder no build since §2.10's no-copy decision makes), the manager's cwd, the row ids
  * of §1.3/§8.2, the journal states of §2.10 (v3: nothing is ever deleted) and the session-query tool names of §8.2.
  */
 export const E2E = Object.freeze({
@@ -36,10 +36,10 @@ export const E2E = Object.freeze({
     notes: 'fbtest-e2e', probes: 'probes.json',
   }),
   /**
-   * §2.10 success order (v3, add and switch only: no 'reopened', 'rebound', 'retired', 'complete' or 'cleaned'
-   * any more) and the two terminal non-success states.
+   * §2.10 success order (v3, add and switch only: no 'backed-up' (no copy of the old log is made), 'reopened',
+   * 'rebound', 'retired', 'complete' or 'cleaned' any more) and the two terminal non-success states.
    */
-  states: Object.freeze(['pending', 'planned', 'archived', 'archive-verified', 'fenced', 'backed-up', 'successor-staged',
+  states: Object.freeze(['pending', 'planned', 'archived', 'archive-verified', 'fenced', 'successor-staged',
     'published', 'done']),
   failed: Object.freeze(['rolled-back', 'paused']),
   /**
@@ -48,7 +48,7 @@ export const E2E = Object.freeze({
    */
   fence: Object.freeze({ from: 'fenced', to: 'done' }),
   done: 'done',
-  /** The backup's digest (§2.1 Journal.backup: bytes and sha256 of the source log at the fence). */
+  /** The fence's file measure (§2.10 Journal.frozen.bytes/sha256: the source log file's byte length and sha256). */
   digest: Object.freeze({ algorithm: 'sha256', encoding: 'hex' }),
   generationDir: /^\d+$/,
   /** §8.2 tools, the scripted call ids and the manager's reply in a measured turn. */

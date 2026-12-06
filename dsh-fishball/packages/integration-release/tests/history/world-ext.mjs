@@ -4,8 +4,9 @@
  * rotation through the journal files and reads the facts the e2e cases judge. Every read goes through a
  * public surface: DSH's services (sessionPersistence, workspaceRegistry, sessionQuery, agents), core's
  * published 'fishballInstance' (K3 manager.sessionId / ensureSession) and the files ARCHITECTURE.md
- * documents (<home>/fishball/chat.json, history/<g>/journal.json and manifest.json, backup/).
- * v3 (§2.10): nothing is ever deleted, so the facts include what is kept: the old log, its backup, the listing.
+ * documents (<home>/fishball/chat.json, history/<g>/journal.json and manifest.json).
+ * v3 (§2.10): nothing is ever deleted and no copy of the old log is made, so the facts include what is kept (the
+ * old log against the journal's frozen measure, the listing) and that no backup/ folder appears.
  *
  * The read recorder: node:fs/promises open/readFile and fs.readFileSync are wrapped before DSH opens any
  * session log, so every byte read from a file is recorded with its time; a cold open's reads are those
@@ -56,7 +57,7 @@ const dirSize = (target) => {
   const stat = fs.statSync(target)
   return stat.isDirectory() ? fs.readdirSync(target).reduce((n, name) => n + dirSize(path.join(target, name)), 0) : stat.size
 }
-/** A file's presence, byte length and digest (§2.1 Journal.backup's measure); the old log and its backup. */
+/** A file's presence, byte length and digest (§2.10 Journal.frozen's bytes/sha256 measure): the kept old log. */
 const fileFacts = (file) => {
   if (!fs.existsSync(file)) return { exists: false }
   const bytes = fs.readFileSync(file)
@@ -87,6 +88,10 @@ export function ops({ ctx, model, world }) {
     await ctx.sessionPersistence.stat(id)
     return readsBetween(from, Date.now()).filter((r) => r.file.includes(id)).reduce((n, r) => n + r.bytes, 0)
   }
+  /** A stored session's log file size (0 when DSH has none). */
+  const logSize = async (id) => dirSize((await ctx.sessionPersistence.stat(id))?.location.path ?? '')
+  /** Total log bytes of the given sessions (the store's disk use, measured before and after the rotation). */
+  const logBytes = async (ids) => (await Promise.all(ids.map(logSize))).reduce((n, b) => n + b, 0)
   const listedIds = async () => (await ctx.sessionPersistence.list()).map((s) => s.header.id)
   const notes = () => readJson(at.notes)
   const writeNotes = (value) => { fs.mkdirSync(path.dirname(at.notes), { recursive: true }); fs.writeFileSync(at.notes, JSON.stringify(value)) }
@@ -183,10 +188,11 @@ export function ops({ ctx, model, world }) {
     /**
      * The rotation, observed: the owner opens the manager (activation), then the journal is polled until a
      * terminal state. Answers the first time each state was seen, the time the manager read absent (X1)
-     * after its activation, and the largest backup folder seen.
+     * after its activation, and the largest backup folder seen (§2.10: none is made, so 0).
      */
     async trimRun() {
       const listedBefore = await listedIds()
+      const storeBefore = { logs: await logBytes(listedBefore), managerLog: await logSize(readJson(at.pointer).sessionId) }
       const start = Date.now()
       const activation = ensure()
       let active = false
@@ -209,7 +215,7 @@ export function ops({ ctx, model, world }) {
       }
       await activation
       return {
-        start, listedBefore, seen, absentMs, backupMax, scanStarted: trigger === undefined, trigger: trigger ? await trigger : null,
+        start, listedBefore, storeBefore, seen, absentMs, backupMax, scanStarted: trigger === undefined, trigger: trigger ? await trigger : null,
         generation: latest?.generation ?? null, journal: latest?.journal ?? null, managerId: managerId(),
         logs: world.logs.filter((l) => /histor/i.test(l.text + ' ' + l.name)).map((l) => ({ type: l.type, name: l.name, text: l.text })),
       }
@@ -217,7 +223,8 @@ export function ops({ ctx, model, world }) {
 
     /**
      * After the rotation: pointer, manifest, the successor and archives through DSH's stored-format check,
-     * sizes, every trace of the old id (kept, §2.10), its backup against the journal, and the probe the search cases use (an archived block the
+     * sizes, every trace of the old id (kept, §2.10), its log against the journal's frozen measure, the generation's files
+     * (no backup), and the probe the search cases use (an archived block the
      * successor does not carry; kept in the notes, never answered).
      */
     async facts({ oldId, oldFile }) {
@@ -232,7 +239,6 @@ export function ops({ ctx, model, world }) {
           stored[id] = { ok: true, header: log.header, events: log.events.length }
         } catch (error) { stored[id] = { ok: false, error: world.errorInfo(error) } }
       }
-      const statSize = async (id) => dirSize((await ctx.sessionPersistence.stat(id))?.location.path ?? '')
       const listed = await listedIds()
       const successor = await readStored(manifest.current)
       const successorText = successor.events.flatMap(textBlocks).join('\n')
@@ -245,14 +251,12 @@ export function ops({ ctx, model, world }) {
         }
       }
       writeNotes({ ...notes(), selected })
-      const backup = latest.journal.backup ?? null
-      // §2.10 "What is kept": <home>/fishball/history/<g>/backup/<log file>.
-      const backupFile = path.join(generationDir(latest.generation), F.backup, path.basename(oldFile))
+      const files = (dirPath) => fs.readdirSync(dirPath, { recursive: true }).map(String)
       return {
         generation: latest.generation, state: latest.journal.state, failure: latest.journal.failure ?? null, pointer: readJson(at.pointer),
         manifest: { previous: manifest.previous, current: manifest.current, frozenHead: manifest.frozenHead, archives: manifest.archives.map(({ sessionId, messages }) => ({ sessionId, messages })) },
         stored, cwd: at.cwd,
-        sizes: { active: await statSize(manifest.current), archives: await Promise.all(archives.map(statSize)), backupNow: dirSize(path.join(generationDir(latest.generation), F.backup)) },
+        sizes: { active: await logSize(manifest.current), archives: await Promise.all(archives.map(logSize)), logs: await logBytes(listed) },
         old: {
           stat: (await ctx.sessionPersistence.stat(oldId)) !== undefined, listed: listed.includes(oldId),
           member: ctx.workspaceRegistry.list().some((w) => w.sessionIds.includes(oldId)),
@@ -262,7 +266,9 @@ export function ops({ ctx, model, world }) {
           statReadBytes: await statReadBytes(oldId),
           log: fileFacts(oldFile),
         },
-        backup: { journal: backup, file: fileFacts(backupFile), named: backup !== null && path.resolve(dir, backup.path) === backupFile },
+        // §2.10: the fence journals the old log file's measure in frozen; no copy, no 'backup' field, no backup/ folder.
+        journal: { frozen: latest.journal.frozen ?? null, hasBackup: 'backup' in latest.journal },
+        generationFiles: files(generationDir(latest.generation)), logName: path.basename(oldFile),
         listed,
         archivesListed: archives.every((id) => listed.includes(id)),
         probe: selected ? { found: true, parity: selected.parity } : { found: false },
