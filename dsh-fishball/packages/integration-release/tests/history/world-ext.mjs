@@ -56,7 +56,7 @@ const dirSize = (target) => {
   const stat = fs.statSync(target)
   return stat.isDirectory() ? fs.readdirSync(target).reduce((n, name) => n + dirSize(path.join(target, name)), 0) : stat.size
 }
-/** A file's presence, byte length and digest (§2.1 Journal.backup's measure); the old log and its backup. */
+/** A file's presence, byte length and digest (journal.frozen's measure); the old log, and a backup folder if one was written. */
 const fileFacts = (file) => {
   if (!fs.existsSync(file)) return { exists: false }
   const bytes = fs.readFileSync(file)
@@ -246,7 +246,7 @@ export function ops({ ctx, model, world }) {
       }
       writeNotes({ ...notes(), selected })
       const backup = latest.journal.backup ?? null
-      // §2.10 "What is kept": <home>/fishball/history/<g>/backup/<log file>.
+      // Where older cores kept the copy (<home>/fishball/history/<g>/backup/<log file>): no rotation writes it any more.
       const backupFile = path.join(generationDir(latest.generation), F.backup, path.basename(oldFile))
       return {
         generation: latest.generation, state: latest.journal.state, failure: latest.journal.failure ?? null, pointer: readJson(at.pointer),
@@ -263,6 +263,7 @@ export function ops({ ctx, model, world }) {
           log: fileFacts(oldFile),
         },
         backup: { journal: backup, file: fileFacts(backupFile), named: backup !== null && path.resolve(dir, backup.path) === backupFile },
+        frozen: { bytes: latest.journal.frozen?.bytes, sha256: latest.journal.frozen?.sha256 },
         listed,
         archivesListed: archives.every((id) => listed.includes(id)),
         probe: selected ? { found: true, parity: selected.parity } : { found: false },

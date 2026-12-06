@@ -39,7 +39,7 @@ export const E2E = Object.freeze({
    * §2.10 success order (v3, add and switch only: no 'reopened', 'rebound', 'retired', 'complete' or 'cleaned'
    * any more) and the two terminal non-success states.
    */
-  states: Object.freeze(['pending', 'planned', 'archived', 'archive-verified', 'fenced', 'backed-up', 'successor-staged',
+  states: Object.freeze(['pending', 'planned', 'archived', 'archive-verified', 'fenced', 'successor-staged',
     'published', 'done']),
   failed: Object.freeze(['rolled-back', 'paused']),
   /**
@@ -48,7 +48,10 @@ export const E2E = Object.freeze({
    */
   fence: Object.freeze({ from: 'fenced', to: 'done' }),
   done: 'done',
-  /** The backup's digest (§2.1 Journal.backup: bytes and sha256 of the source log at the fence). */
+  /**
+   * The source log file's measure at the fence (journal.frozen.bytes / sha256; owner decision after review 4: no backup
+   * copy any more, history/<g>/backup is never written; older journals' backup is only read).
+   */
   digest: Object.freeze({ algorithm: 'sha256', encoding: 'hex' }),
   generationDir: /^\d+$/,
   /** §8.2 tools, the scripted call ids and the manager's reply in a measured turn. */

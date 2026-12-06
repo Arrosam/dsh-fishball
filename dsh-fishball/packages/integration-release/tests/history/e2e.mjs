@@ -2,8 +2,8 @@
  * History trim T9 end to end on a real-sized fixture (ARCHITECTURE.md §5.4, §8.1 step 5, §2.10 v3),
  * black box: one throwaway DSH home with the T1 generator's manager log installed as the Fishball
  * manager's log, cold starts before and after one real rotation, DSH's stored-format check on the
- * successor and the archives, everything the rotation keeps (§2.10: nothing is ever deleted: the old log, its
- * backup, the archives and the successor), and the manager's session-query tools on the archive.
+ * successor and the archives, everything the rotation keeps (§2.10: nothing is ever deleted: the old log (no backup
+ * copy since the owner's decision after review 4), the archives and the successor), and the manager's session-query tools on the archive.
  *
  * Release only (integration-release). Light by default (the unit fixture, N = 1); FBTEST_HEAVY=1 runs the
  * manager-28mb fixture with N = 3 and judges the §5.4 acceptance "reproducibly faster usable chat".
@@ -64,21 +64,21 @@ table(CASE.stored, 'the successor and every archive pass DSH\'s stored-V4 check,
 ])
 
 // ---- EP: what the rotation keeps (§2.10 "What is kept", I1, I2: add and switch only, nothing is ever deleted)
-/** The journaled backup measure ({exists, bytes, sha256}) a kept file must match. */
-const journaled = (f) => ({ exists: true, bytes: f.facts.backup.journal?.bytes, sha256: f.facts.backup.journal?.sha256 })
-table(CASE.kept, 'the old id is kept: stored, listed, queried, still a workspace member, not archived, its log byte-identical to the journaled backup, which is kept too; archives and successor listed; nothing deleted', () => [
+/** The measure journaled at the fence (journal.frozen: the old log file's bytes and sha256) a kept old log must match. */
+const journaled = (f) => ({ exists: true, bytes: f.facts.frozen?.bytes, sha256: f.facts.frozen?.sha256 })
+table(CASE.kept, 'the old id is kept: stored, listed, queried, still a workspace member, not archived, its log byte-identical to the file measure journaled at the fence (no backup copy); archives and successor listed; nothing deleted', () => [
   ['persistence.stat', (f) => assert.equal(f.facts.old.stat, true)],
   ['persistence.list', (f) => assert.equal(f.facts.old.listed, true)],
   ['sessionQuery by id', (f) => assert.equal(f.facts.old.queried, 1)],
   ['workspace membership', (f) => assert.equal(f.facts.old.member, true)],
   ['no retire: the old session is not archived', (f) => assert.equal(f.facts.old.archived, false)],
   ['log folder', (f) => assert.equal(f.facts.old.folder, true)],
-  ['the journal records the backup (bytes, sha256)', (f) => assert.ok(f.facts.backup.journal?.bytes > 0 && typeof f.facts.backup.journal.sha256 === 'string', show(f.facts.backup.journal))],
-  ['old log byte-identical to the backup journaled at the fence', (f) => assert.deepEqual(f.facts.old.log, journaled(f))],
+  ['the journal records the old log file at the fence (frozen.bytes, frozen.sha256)', (f) => assert.ok(f.facts.frozen?.bytes > 0 && typeof f.facts.frozen.sha256 === 'string', show(f.facts.frozen))],
+  ['old log byte-identical to the measure journaled at the fence', (f) => assert.deepEqual(f.facts.old.log, journaled(f))],
   ['old log unchanged after the later cold processes', (f) => assert.deepEqual(f.search.oldLog, journaled(f))],
-  ['backup kept at history/<g>/backup/<log file>, named by the journal, with the journaled bytes and sha256', (f) => {
-    assert.equal(f.facts.backup.named, true, show(f.facts.backup.journal?.path))
-    assert.deepEqual(f.facts.backup.file, journaled(f))
+  ['no backup: the journal names none and history/<g>/backup/<log file> does not exist', (f) => {
+    assert.equal(f.facts.backup.journal, null, show(f.facts.backup.journal))
+    assert.deepEqual(f.facts.backup.file, { exists: false })
   }],
   ['archives and successor listed', (f) => assert.deepEqual([f.facts.archivesListed, f.facts.listed.includes(f.facts.manifest.current)], [true, true])],
   ['nothing deleted: every session listed before the rotation is listed after it and after the later cold processes', (f) => {
@@ -96,7 +96,7 @@ table(CASE.coldReads, 'every cold open after trim reads its own log and no archi
   // generation header to locate it. So a cold open may read what one stat reads, never the log's content.
   ['replaced log: no content read (at most one DSH stat of it, far below its size)', (f) => {
     const bound = f.facts.old.statReadBytes
-    assert.ok(bound < f.facts.backup.journal?.bytes, show({ bound, log: f.facts.backup.journal?.bytes }))
+    assert.ok(bound < f.facts.frozen?.bytes, show({ bound, log: f.facts.frozen?.bytes }))
     const read = openBytes(f, (x) => [x.fixture.id])
     assert.ok(read.every((b) => b <= bound), show({ read, bound }))
   }],
@@ -123,13 +123,13 @@ table(CASE.search, 'the manager\'s session-query tools find and read the archive
   }]),
 ])
 
-// ---- EP: disk parts (§5.4 measures active, archive and backup separately; §2.10: nothing shrinks automatically)
-table(CASE.disk, 'disk: the active log shrinks, archives exist, the backup and the replaced log stay after done', () => [
+// ---- EP: disk parts (§5.4 measures active, archive and backup separately; §2.10: nothing shrinks automatically; no backup copy)
+table(CASE.disk, 'disk: the active log shrinks, archives exist, no backup is written, the replaced log stays after done', () => [
   ['active after < active before', (f) => { const d = diskMetrics(f); assert.ok(d.activeAfter < d.activeBefore, show(d)) }],
   ['archives > 0 bytes', (f) => assert.ok(diskMetrics(f).archives > 0)],
-  ['backup seen during the rotation', (f) => assert.ok(f.trim.backupMax > 0)],
-  ['backup kept after done: the journaled bytes', (f) => assert.equal(diskMetrics(f).backupNow, f.facts.backup.journal?.bytes)],
-  ['replaced log kept: the journaled bytes', (f) => assert.equal(diskMetrics(f).replacedKept, f.facts.backup.journal?.bytes)],
+  ['no backup folder seen during the rotation', (f) => assert.equal(f.trim.backupMax, 0)],
+  ['no backup after done', (f) => assert.equal(diskMetrics(f).backupNow, 0)],
+  ['replaced log kept: the journaled bytes', (f) => assert.equal(diskMetrics(f).replacedKept, f.facts.frozen?.bytes)],
 ])
 
 // ---- UC: cold starts before and after, with the numbers
