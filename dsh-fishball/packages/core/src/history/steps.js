@@ -8,14 +8,12 @@
  * (its coverage) and seqmap (its SeqMap); lineageOf finds them. Generation 0 has neither.
  */
 import { isDeepStrictEqual } from 'node:util'
-import { stat } from 'node:fs/promises'
 import { coverage } from './coverage.js'
 import { project } from './projection.js'
 import { archiveEvents } from './archive-events.js'
 import { physicalSeqMap, successorEvents } from './successor-events.js'
 import { VERIFY, verifyArchive, verifyContext, verifyOwners } from './verify.js'
 import { eventsDigest } from './session-store.js'
-import { DURABLE } from './durable.js'
 import { HISTORY } from './constants.js'
 import { codeOf, HistoryError } from './errors.js'
 import { admit, deferred } from './fence.js'
@@ -356,22 +354,21 @@ export function createSteps(deps) {
   }
 
   /**
-   * §2.10 I6: a write the old source accepted after the switch. A source log file longer than recorded at the fence is
-   * read; an accepted write after its frozen head flips the pointer back (the successor unwritten) or pauses. A source
-   * the owner removed by hand is not an error.
+   * §2.10 I6: a write the old source accepted after the switch. DSH's stat of the source (its artifact size) larger than
+   * recorded at the fence, or a size it cannot give, is read; an accepted write after its frozen head flips the pointer
+   * back (the successor unwritten) or pauses. A source the owner removed by hand (no stat) is not an error; any error of
+   * the whole query is unknown, never "no growth": the job waits (no new rotation).
    */
   async function late(journal, quiesce) {
-    const log = await logOf(journal.sourceSessionId)
-    let size
+    const { sourceSessionId: source, frozen } = journal
+    let written
     try {
-      size = log === undefined ? undefined : (await stat(log)).size
+      const stored = await store.stat(source)
+      written = stored !== undefined && !(stored.sizeBytes <= recorded(journal)?.bytes) && acceptedWrite(await store.readCold(source), frozen.head)
     } catch (error) {
-      // Only a removed source means nothing to check; any other read error is unknown: the job waits (no new rotation).
-      if (error?.code !== DURABLE.errno.missing) throw deferred(error?.code, error)
-      return journal
+      throw deferred(error?.code, error)
     }
-    if (!(size > recorded(journal)?.bytes) || !acceptedWrite(await store.readCold(journal.sourceSessionId), journal.frozen.head)) return journal
-    return flip(journal, { code: CODE.lateWrite, at: journal.state }, quiesce)
+    return written ? flip(journal, { code: CODE.lateWrite, at: journal.state }, quiesce) : journal
   }
 
   return Object.freeze({ actions, flip, back, late, nextCoverage, releaseAll })

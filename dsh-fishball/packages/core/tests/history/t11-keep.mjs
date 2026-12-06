@@ -88,7 +88,7 @@ const V3 = Object.freeze({
   /** Round 6 (Astra's review of 524e6cb8). */
   r6: Object.freeze({ busy: 'busy' }),
   /** Round 5 (Astra's review of ddbb7c0e). */
-  r5: Object.freeze({ prose: 'prose', historySource: '/src/history/', callerFrame: 2, deferred: 'deferred', legacyState: 'backed-up', rotations: 2, participants: Object.freeze(['t9-first', 't9-second', 't9-third']), successorWrite: 'fbtest ht-v3-r5 the successor accepted this', directReply: 'plugin:fishball/direct-reply', planMode: 'plan/mode', verifyFailed: 'history-verify-failed', blocker: 'rebind-card-open', message: 'fbtest ht-v3-r5 an owner message after the deferred switch', stepMs: 400, notJson: '{"sessionId": ', noSession: '{"note":"not a pointer"}\n', changed: ' (edited)', damaged: '{"sessionId":"session-fishball-ht-v3-damaged","generation":-1}\n' }),
+  r5: Object.freeze({ prose: 'prose', deferred: 'deferred', legacyState: 'backed-up', rotations: 2, participants: Object.freeze(['t9-first', 't9-second', 't9-third']), successorWrite: 'fbtest ht-v3-r5 the successor accepted this', directReply: 'plugin:fishball/direct-reply', planMode: 'plan/mode', verifyFailed: 'history-verify-failed', blocker: 'rebind-card-open', message: 'fbtest ht-v3-r5 an owner message after the deferred switch', stepMs: 400, notJson: '{"sessionId": ', noSession: '{"note":"not a pointer"}\n', changed: ' (edited)', damaged: '{"sessionId":"session-fishball-ht-v3-damaged","generation":-1}\n' }),
   busyTurn: 'fbtest ht-v3-r4 a turn the successor manager is running',
   unrelatedTurn: 'fbtest ht-v3-agree unrelated second turn',
   /** "an unrelated stored session (12+ events)" */
@@ -1825,7 +1825,7 @@ function registerR5Restart(t) {
 
 // ---------------------------------------------------------------- R5-LATE-IO: a failed size check is not "no growth"
 function registerR5LateIo(t) {
-  /** [row, the source log's stat as history sees it: an I/O error (EIO) or gone (removed by hand)]. */
+  /** [row, DSH's stat of the source as history queries it: an I/O error (EIO) or gone (removed by hand)]. */
   const ROWS = [['EIO on the size check', V3.eio], ['ENOENT: the source removed by hand (control)', undefined]]
   for (const [row, errno] of ROWS) {
     t('HT-V3-R5-LATE-IO-DT-01', row, 'after done the old session accepts a late owner message and the successor reaches a new completed boundary; the late-write size check of the source log gets ' + row + ': ' + (errno ? 'not taken for "no growth": the check defers (logged), the done generation stays and no new rotation starts; once the stat works again the late write is found (the successor written: paused, history-late-write)' : 'nothing to check: the next rotation runs to done'), async (tc) => {
@@ -1836,14 +1836,11 @@ function registerR5LateIo(t) {
       const source = sourceOf(s)
       const log = (await p.ctx.sessionPersistence.stat(source)).location.path
       await lateWrite(p, source, LATE.source)
-      let restore
-      if (errno) {
-        restore = patchFs(tc, 'stat', (stat) => async (target, ...rest) => {
-          // only history's own stat of the log (its direct caller), not DSH persistence's
-          if (String(target) === log && (new Error().stack.split('\n')[V3.r5.callerFrame] ?? '').includes(V3.r5.historySource)) throw errnoError(errno)
-          return stat(target, ...rest)
-        })
-      } else await fsp.rm(path.dirname(log), { recursive: true, force: true })
+      // the whole host query fails: DSH's stat of the source (round 5: it was outside the retry)
+      const broken = { now: Boolean(errno) }
+      const stat = p.store.stat.bind(p.store)
+      p.store.stat = async (id, ...rest) => { if (broken.now && id === source) throw errnoError(errno); return stat(id, ...rest) }
+      if (!errno) await fsp.rm(path.dirname(log), { recursive: true, force: true })
       const generations = await s.home.generations()
       await p.boundary(p.port.live() ?? (await bounded(p.manager.activate())).value)
       await resumeOnce(p)
@@ -1855,7 +1852,7 @@ function registerR5LateIo(t) {
       assert.equal((await s.home.journalOf(j.generation)).state, S.done, 'the done generation changed while its check could not run')
       assert.deepEqual(await s.home.generations(), generations, 'a new rotation started while the late-write check could not run (' + show(p.logs.filter((l) => /history trim/.test(l.text)).map((l) => l.text)) + ')')
       assert.ok(p.logs.some((l) => l.text.includes(V3.r5.deferred)), 'the deferred check was not logged')
-      restore()
+      broken.now = false
       await resumeOnce(p)
       const last = await s.home.journalOf(j.generation)
       assert.equal(last.state, S.paused, 'the late write was not found once the stat worked: ' + show({ state: last.state, failure: last.failure }))
