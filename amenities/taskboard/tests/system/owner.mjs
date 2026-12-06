@@ -1,7 +1,7 @@
 /**
- * Shared steps and oracle checks of the owner's Drop / Reopen rows (owner-drop.test.mjs, owner-reopen.test.mjs, owner-action-delivery.test.mjs; the lead's
- * requirements of 2026-11-30, E and F). Test data and harness steps only; every expected value comes
- * from ./constants.mjs (the requirements), never from the implementation.
+ * Shared steps and oracle checks of the owner's decisions and the closes they cause (Drop, Reopen, Approve; the lead's
+ * requirements of 2026-11-30, E, F and AP). Test data and harness steps only; every expected value comes from
+ * ./constants.mjs (the requirements), never from the implementation.
  */
 import assert from 'node:assert/strict'
 import { APPROVE, CODE, FAKE_CORE, FIXTURE, OWNER, ROUTE, STATUS, TARGET, TOOL, WAKE_ENTRY, WAKE_TEXT } from './constants.mjs'
@@ -169,36 +169,30 @@ export const BAD_REVIEW_BODIES = Object.freeze([
   ['reviewId empty', (b) => ({ ...b, reviewId: '' }), OWNER.field.reviewId],
 ])
 /** BVA around the task's version: a safe integer that differs is stale (0, -1, v - 1, v + 1, MAX_SAFE_INTEGER). */
-export const STALE_VERSIONS = Object.freeze([
+const STALE_VERSIONS = Object.freeze([
   ['version - 1', (v) => v - 1], ['version + 1', (v) => v + 1], ['0', () => 0], ['-1', () => -1], ['MAX_SAFE_INTEGER', () => Number.MAX_SAFE_INTEGER],
 ])
 /**
- * E 1, F: the refusals Drop and Reopen share, one case per table: every BAD_BODIES body 400 invalid-input, every
- * STALE_VERSIONS version 409 stale, an unknown task 404 not-found; none changes the board. `ids` {bodies, stale,
- * unknown}; `subject(tb)` makes a task the route would otherwise accept; `body(tb, id)` its valid body.
+ * E 1, F, AP: the refusals every owner write by task version shares, one case: each of `bodies` 400 invalid-input, each
+ * STALE_VERSIONS version 409 stale, an unknown task 404 not-found; none changes the board. `subject(tb)` makes a task the
+ * route would otherwise accept; `body(tb, id)` its valid body.
  */
-export function versionedWriteRefusals(world, { route, call, ids, subject, body }) {
-  row(world, ids.bodies, 'malformed bodies', 'POST ' + route + ' with each malformed body (' + BAD_BODIES.map(([label]) => label).join('; ') + ') is 400 invalid-input, naming its field when the answer names one; nothing changes', async (tb) => {
+export function versionedWriteRefusals(world, { id, route, call, subject, body, bodies = BAD_BODIES }) {
+  row(world, id, 'refusals', 'POST ' + route + ' with each malformed body (' + bodies.map(([label]) => label).join('; ') + ') is 400 invalid-input, naming its field when the answer names one; with expectedVersion ' + STALE_VERSIONS.map(([label]) => label).join(', ') + ' (each a safe integer ≠ the version) 409 stale; of an unknown task id 404 not-found; nothing changes', async (tb) => {
     const id = await subject(tb)
-    await inputs(BAD_BODIES, async (label, make, field) => {
+    await inputs(bodies, async (label, make, field) => {
       const before = await tb.read()
       refusedRoute(await call(tb, make(await body(tb, id))), ROUTE.status.badRequest, CODE.invalidInput, field)
       await unchanged(tb, before, id)
     })
-  })
-  row(world, ids.stale, 'stale versions', 'POST ' + route + ' with expectedVersion ' + STALE_VERSIONS.map(([label]) => label).join(', ') + ' (each a safe integer ≠ the version) is 409 stale; nothing changes', async (tb) => {
-    const id = await subject(tb)
     await inputs(STALE_VERSIONS, async (label, at) => {
       const before = await tb.read()
       const valid = await body(tb, id)
       refusedRoute(await call(tb, { ...valid, expectedVersion: at(valid.expectedVersion) }), ROUTE.status.conflict, CODE.stale)
       await unchanged(tb, before, id)
     })
-  })
-  row(world, ids.unknown, 'unknown task', 'POST ' + route + ' of an unknown task id is 404 not-found', async (tb) => {
-    const valid = await body(tb, await subject(tb))
     const before = await tb.read()
-    refusedRoute(await call(tb, { ...valid, taskId: FIXTURE.oldId(999), expectedVersion: 1 }), ROUTE.status.notFound, CODE.notFound)
+    refusedRoute(await call(tb, { ...(await body(tb, id)), taskId: FIXTURE.oldId(999), expectedVersion: 1 }), ROUTE.status.notFound, CODE.notFound)
     await unchanged(tb, before)
   })
 }
@@ -207,7 +201,7 @@ export function versionedWriteRefusals(world, { route, call, ids, subject, body 
 /** F: the reopen wake notices naming the task since `mark` (after quiet). */
 export async function reopenWakes(tb, id, mark) { await tb.quiet(); return tb.wakesOf(id, mark) }
 /** F: the entry of the todo wake for `task` inside `text`, and the owner's instruction on a line of its own. */
-export function assertReopenWake(text, task, instruction) {
+function assertReopenWake(text, task, instruction) {
   text = String(text)
   assert.ok(text.includes(task.id), 'the wake names the task id: ' + text)
   assert.ok(text.includes(JSON.stringify(task.title)), 'the title JSON-quoted: ' + text)

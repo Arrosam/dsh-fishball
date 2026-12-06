@@ -6,9 +6,9 @@
 // still approves) is close.test.mjs; here its owner line and notice. One booted DSH with the fake core; see
 // USE-CASES.md "The owner's Approve" (TBA-*).
 import assert from 'node:assert/strict'
-import { APPROVE, CLOSED_STATUSES, CODE, FAKE_CORE, FIXTURE, INVENTORY, OWNER, REVIEW_DECISION, ROUTE, SESSION_STATE, STATUS, TARGET, TOOL } from './system/constants.mjs'
+import { APPROVE, CLOSED_STATUSES, FAKE_CORE, FIXTURE, INVENTORY, OWNER, REVIEW_DECISION, ROUTE, SESSION_STATE, STATUS, TARGET, TOOL } from './system/constants.mjs'
 import { inputs, listPage, row, setWorker, statusChange, worker } from './system/cases.mjs'
-import { BAD_BODIES, BAD_REVIEW_BODIES, activityHas, approve, approveBodyOf, assertStopThenRelease, closeRouteAnswer, closedTask, openTask, refusedRoute, reviewTask, sessionOps, unchanged } from './system/owner.mjs'
+import { BAD_BODIES, BAD_REVIEW_BODIES, activityHas, approve, approveBodyOf, assertStopThenRelease, closeRouteAnswer, closedTask, openTask, refusedRoute, reviewTask, sessionOps, unchanged, versionedWriteRefusals } from './system/owner.mjs'
 import { ask, stateIs, taskAt, whenBlocked } from './system/waiting.mjs'
 import { failed, isWake, json, sharedWorld } from './system/world.mjs'
 
@@ -90,29 +90,10 @@ row(world, 'TBA-UC-01', 'approve once', 'POST approve of an awaiting_review task
   await assertDecisionNotice(tb, id, title, mark)
 })
 
-// ================================================================= AP: bad requests (EP, BVA)
-const APPROVE_BAD_BODIES = Object.freeze([...BAD_BODIES, ...BAD_REVIEW_BODIES])
-row(world, 'TBA-EP-03', 'malformed bodies', 'POST approve with each malformed body (' + APPROVE_BAD_BODIES.map(([label]) => label).join('; ') + ') is 400 invalid-input, naming its field when the answer names one; an unknown task id is 404 not-found field taskId; nothing changes, no notice', async (tb) => {
-  const id = await awaiting(tb, 'approve bad')
-  await inputs(APPROVE_BAD_BODIES, async (label, make, field) => {
-    const [before, mark] = [await tb.read(), await tb.noticeMark()]
-    refusedRoute(await approve(tb, make(await approveBodyOf(tb, id))), ROUTE.status.badRequest, CODE.invalidInput, field)
-    await assertNothing(tb, before, id, mark)
-  })
-  const before = await tb.read()
-  const r = await approve(tb, { taskId: FIXTURE.oldId(998), expectedVersion: 1, reviewId: APPROVE.noReview })
-  refusedRoute(r, ROUTE.status.notFound, CODE.notFound)
-  assert.equal(r.json?.field, OWNER.field.taskId, 'field: ' + r.text)
-  await unchanged(tb, before)
-})
-row(world, 'TBA-BVA-01', 'stale', '(updated, V3) POST approve with expectedVersion version − 1 or version + 1 is 409 stale field expectedVersion; nothing changes, no notice (the version itself approves: TBA-UC-01)', async (tb) => {
-  const id = await awaiting(tb, 'approve stale')
-  await inputs([['version - 1', -1], ['version + 1', 1]], async (label, delta) => {
-    const [before, mark] = [await tb.read(), await tb.noticeMark()]
-    const r = await approve(tb, await approveBodyOf(tb, id, { expectedVersion: before.tasks.find((t) => t.id === id).version + delta }))
-    refusedRoute(r, ROUTE.status.conflict, CODE.stale, OWNER.field.expectedVersion)
-    await assertNothing(tb, before, id, mark)
-  })
+// ================================================================= AP: bad requests (EP, BVA; V3: the review id is mandatory)
+versionedWriteRefusals(world, {
+  id: 'TBA-EP-03', route: 'approve', call: approve, bodies: [...BAD_BODIES, ...BAD_REVIEW_BODIES],
+  subject: (tb) => awaiting(tb, 'approve bad'), body: (tb, id) => approveBodyOf(tb, id),
 })
 
 // ================================================================= AP: attached sessions (DT over the session state)
