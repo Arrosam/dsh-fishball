@@ -20,7 +20,7 @@
  * historyPort().publish(next, expected, check); verify.js verifyOwners; HISTORY states … → published → done.
  */
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import { createRequire, syncBuiltinESMExports } from 'node:module'
@@ -44,7 +44,7 @@ const CASE = Object.freeze({ timeout: 240000 })
 /** §2.10 restated (never read from the implementation). */
 const V3 = Object.freeze({
   state: Object.freeze({
-    archiveVerified: 'archive-verified', backedUp: 'backed-up', staged: 'successor-staged', published: 'published',
+    archiveVerified: 'archive-verified', fenced: 'fenced', backedUp: 'backed-up', staged: 'successor-staged', published: 'published',
     done: 'done', rolledBack: 'rolled-back', paused: 'paused',
   }),
   code: Object.freeze({
@@ -77,6 +77,8 @@ const V3 = Object.freeze({
   ok: Object.freeze({ ok: true }),
   /** Harness: a microtask-free pause so a queued card task reaches its activation wait. */
   queueMs: 100,
+  /** The owner's decision after review 4: no backup copy; the source log file's length and digest are journaled in frozen. */
+  noBackup: Object.freeze({ field: 'backup', folder: 'backup', withdrawnState: 'backed-up', withdrawnPoint: 'backup', digest: 'sha256', encoding: 'hex' }),
   busyTurn: 'fbtest ht-v3-r4 a turn the successor manager is running',
   unrelatedTurn: 'fbtest ht-v3-agree unrelated second turn',
   /** "an unrelated stored session (12+ events)" */
@@ -127,14 +129,17 @@ const reopenHome = (s, options = {}) => s.open({ coordinator: 'rotation', newId:
 
 /**
  * A seeded rotation process (newId tags the successor). hook(arg, p) is awaited at every faults-port call; setup(p)
- * runs before ready() (activation, then resume(): the job runs to its end). Answers {p, outcome, frozen}: frozen is the
- * source's events under the fence (at backup/before).
+ * runs before ready() (activation, then resume(): the job runs to its end). Answers {p, outcome, frozen, frozenFile}: the
+ * source's events and its stored log file's bytes under the fence (right after the 'fenced' journal write).
  */
 async function seededRun(s, { hook, setup, options = {} } = {}) {
-  const at = { frozen: undefined }
+  const at = { frozen: undefined, frozenFile: undefined }
   let p
   const faults = async (arg) => {
-    if (arg.point === V3.point.backup && arg.phase === V3.point.before && !at.frozen) at.frozen = await p.events(sourceOf(s))
+    if (arg.point === V3.point.journal + S.fenced && arg.phase === V3.point.after && !at.frozen) {
+      at.frozen = await p.events(sourceOf(s))
+      at.frozenFile = await bytesOf(p, sourceOf(s))
+    }
     await hook?.(arg, p)
   }
   p = await s.open({ coordinator: 'rotation', seed: true, newId: taggedId, faults, ...options })
@@ -142,7 +147,7 @@ async function seededRun(s, { hook, setup, options = {} } = {}) {
   const settled = await bounded(p.ready())
   if (settled === HUNG) boundClose(p)
   await p.quiet()
-  return { p, outcome: settled === HUNG ? HUNG : settled.error, frozen: at.frozen }
+  return { p, outcome: settled === HUNG ? HUNG : settled.error, frozen: at.frozen, frozenFile: at.frozenFile }
 }
 
 /** resume() until the latest journal stops changing (no activation: a fail-closed start must stay unactivated). */
@@ -257,6 +262,7 @@ export function registerKeepCases() {
   registerR4Repair(t)
   registerR4OldPointer(t)
   registerR4Deadlock(t)
+  registerNbNoCopy(t)
 }
 
 // ============================================================== HT-V3-PUB: I2 publication is a compare-and-swap
@@ -1227,5 +1233,40 @@ function registerR4Deadlock(t) {
     const done = await s.home.latest()
     assert.equal(done.state, S.done, 'no later rotation finished: ' + show({ state: done.state, failure: done.failure }))
     assert.equal((await s.home.pointer()).sessionId, done.successor.sessionId, 'chat.json is not the done successor')
+  })
+}
+
+// ============================================================== HT-V3-NB: no backup copy; the source file's length and digest are journaled
+const sha256Of = (bytes) => createHash(V3.noBackup.digest).update(bytes).digest(V3.noBackup.encoding)
+/** Every file under folder (recursively) with its path relative to folder; every folder name on the way. */
+async function walk(folder) {
+  const out = { files: [], names: [] }
+  for (const entry of await fsp.readdir(folder, { withFileTypes: true, recursive: true })) {
+    const full = path.join(entry.parentPath ?? entry.path, entry.name)
+    out.names.push(path.relative(folder, full))
+    if (entry.isFile()) out.files.push(full)
+  }
+  return out
+}
+/** The journal states written and the fault points passed during a process's jobs (its faults-port log). */
+const statesOf = (p) => [...new Set(p.faultLog.filter((f) => String(f.point).startsWith(V3.point.journal)).map((f) => String(f.point).slice(V3.point.journal.length)))]
+
+function registerNbNoCopy(t) {
+  t('HT-V3-NB-NOCOPY-ST-01', 'a full rotation', 'owner decision (no backup): a full rotation to done writes no backup — no folder or file named backup under <home>/fishball/history, no file there with the source log\'s bytes, no backup field in the journal; it never writes the backed-up state nor passes a backup fault point', async (tc) => {
+    const s = t9Scope(tc)
+    const { p, frozenFile } = await seededRun(s)
+    const j = await s.home.latest()
+    assert.equal(j.state, S.done, 'harness: the rotation ended ' + show({ state: j.state, failure: j.failure }))
+    assert.ok(frozenFile?.length > 0, 'harness: no source file at the fence')
+    assert.equal(Object.hasOwn(j, V3.noBackup.field), false, 'the journal has a backup field: ' + show(j.backup))
+    const history = path.join(s.home.directory, T9.dirs.history)
+    const { files, names } = await walk(history)
+    assert.deepEqual(names.filter((name) => name.split(path.sep).includes(V3.noBackup.folder)), [], 'a backup folder or file was written')
+    const copies = []
+    for (const file of files) if (sha256Of(await fsp.readFile(file)) === sha256Of(frozenFile)) copies.push(path.relative(history, file))
+    assert.deepEqual(copies, [], 'a copy of the source log was written under history/')
+    assert.equal(statesOf(p).includes(V3.noBackup.withdrawnState), false, 'the journal passed ' + V3.noBackup.withdrawnState + ': ' + statesOf(p).join(' → '))
+    assert.equal(p.faultLog.some((f) => f.point === V3.noBackup.withdrawnPoint), false, 'a backup fault point was passed')
+    await assertStored(p, [sourceOf(s), ...idsOf(j)])
   })
 }
