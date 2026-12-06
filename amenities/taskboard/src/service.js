@@ -22,13 +22,12 @@ import { createProjectService } from './project-service.js'
 
 export function createService({ store, sessions, stateOf, scheduler, instance, model, now }) {
   const board = boardStore({ store, scheduler, now })
-  const timeZone = (doc = store.read()) => zoneOf(doc)
   const sessionsFor = (doc) => (taskId) => sessionsOf(doc, taskId, stateOf)
 
   function view({ taskIds, project } = {}) {
     const doc = store.read()
     return boardView(doc, {
-      stateOf, now: now(), timeZone: timeZone(doc), targets: sessions.targets(), listed: sessions.listed(),
+      stateOf, now: now(), timeZone: zoneOf(doc), targets: sessions.targets(), listed: sessions.listed(),
       managerSessionId: instance()?.manager?.sessionId?.(), taskIds, project,
     })
   }
@@ -39,7 +38,6 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   const procedures = createProcedureService({ board, closes, sessionsFor, taskOut })
   const projects = createProjectService({ board, closes, scheduler })
 
-  /** taskboard_read: the whole board, or one Project's direct tasks with its scope counts. */
   function read(args) {
     readArgs(args)
     const { taskIds, project } = args
@@ -47,7 +45,6 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     return view({ taskIds, project: project === undefined ? undefined : resolveProject(store.read(), project, 'project') })
   }
 
-  /** Where `target` points: a target id or name, or the one connected target when omitted. */
   function resolveTarget(target) {
     const connected = sessions.targets().filter((item) => item.state === HOST.targetConnected)
     if (target === undefined) {
@@ -116,15 +113,13 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     return { ok: true, revision: done.revision, task: taskOut(args.id), sessions: sessionsOut(done.results) }
   }
 
-  /** The owner's settings: exactly one of updaterModel, resume. */
   async function settings(body) {
     const keys = isRecord(body) ? Object.keys(body) : []
     if (keys.length !== 1) invalid()
     const [key] = keys
     const value = body[key]
     if (key === ROUTE.settingKeys.updaterModel) {
-      if (value !== null && !(isRecord(value) && Object.keys(value).length === 2 && typeof value.provider === 'string' && typeof value.model === 'string')) invalid(key)
-      // Only a model this DSH can call now may be picked; none picked turns auto-update off.
+      // Only a model this DSH can call now (model.js modelRoute) may be picked; none picked turns auto-update off.
       if (value !== null && !await model.has(value)) invalid(key)
       return board.write((doc) => ({ doc: { ...doc, updater: { model: value } } }))
     }
@@ -132,14 +127,13 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     return invalid(key)
   }
 
-  /** The owner's page tells its IANA zone; a valid new one is stored. */
   function setZone(zone) {
     if (!isTimeZone(zone) || zone === store.read().timeZone || !store.canWrite()) return
     void store.change((doc) => (doc.timeZone === zone ? {} : { doc: { ...doc, timeZone: zone } })).catch(() => {})
   }
 
   return Object.freeze({
-    stateOf, timeZone, view, read, setZone,
+    view, read, setZone,
     add: (args) => board.write((doc, at) => addTasks(doc, args, at, newId)),
     update: updateTaskTool,
     memo: (args) => board.write((doc, at) => changeMemo(doc, args, at, newId)),

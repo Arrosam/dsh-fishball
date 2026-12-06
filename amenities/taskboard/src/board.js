@@ -38,7 +38,6 @@ const TASK_FIELD = Object.freeze({
 })
 
 const itemPath = (field, index) => field + '[' + index + ']'
-
 function checkCounts(tasks, memos) {
   if (tasks.length > LIMITS.tasks) throw refusal(CODE.limitReached, 'tasks')
   if (memos.length > LIMITS.memos) throw refusal(CODE.limitReached, 'memos')
@@ -54,7 +53,6 @@ function initialStatus(value, field, taskId) {
   })
 }
 
-/** The document with task `index` revised from `previous` to `task` (the same document when unchanged), and the task. */
 const withRevised = (doc, index, previous, task) => (task === previous ? { doc, task } : { doc: { ...doc, tasks: doc.tasks.with(index, task) }, task })
 
 /**
@@ -116,7 +114,6 @@ function replacedProcedure(doc, task, value, newId) {
   return value === null ? undefined : snapshotOf(doc, task.project_id, value, newId, 'procedure')
 }
 
-/** taskboard_update: one task's title / note / status under the status rules, or a move. */
 export function updateTask(doc, args, at, sessionsOf, { newId } = {}) {
   checkFields(args, FIELD.updateArgs)
   if (Object.hasOwn(args, 'project_id')) return moveTask(doc, args, at)
@@ -141,10 +138,7 @@ export function updateTask(doc, args, at, sessionsOf, { newId } = {}) {
   return withRevised(doc, index, previous, task)
 }
 
-/** taskboard_read's request: only these keys, checked before the read. */
 export const readArgs = (args) => { checkFields(args, FIELD.readArgs); return args }
-
-/** taskboard_memo: add (no id), replace the text (id + text) or delete (id + delete: true). */
 export function changeMemo(doc, args, at, newId) {
   checkFields(args, FIELD.memoArgs)
   if (args.id === undefined) {
@@ -167,5 +161,4 @@ export function changeMemo(doc, args, at, newId) {
   return { doc: { ...doc, memos: doc.memos.with(index, memo) }, memo }
 }
 
-/** Unfinished = not done and not dropped (the guide's and the memo reminder's count). */
 export const unfinishedCount = (doc) => doc.tasks.filter((task) => !CLOSED_STATUSES.includes(task.status)).length

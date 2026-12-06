@@ -6,10 +6,7 @@ import { anyIn } from './tasks.js'
 import { pendingHook } from './blocks.js'
 import { currentSteps, isComplete } from './procedures.js'
 
-/** Unknown or waiting session state is not proof of a stopped worker. */
 const HOLDING_STATES = Object.freeze([SESSION_STATE.running, SESSION_STATE.waiting, SESSION_STATE.unknown])
-
-/** The instruction each entry ends with, chosen from the task's status at issue (never composed by a model). */
 export const WAKE_TEXT = Object.freeze({
   [STATUS.todo]: `Attach a managed session to this task (${TOOL.attach}) to start it; the host moves it to in_progress on attach, and you cannot set in_progress yourself. Until it leaves todo, the owner's instruction wakes you again after each of your turns. You may also mark it dropped.`,
   [STATUS.blocked]: 'Constraint lifted, task still blocked. Review the condition and move the task forward.',
@@ -35,7 +32,6 @@ const OUTCOME_TEXT = Object.freeze({
 })
 const sessionLine = ({ binding, outcome }) => `session ${binding.sessionId} on ${binding.targetId}: ${OUTCOME_TEXT[outcome]}`
 const sessionLines = (results) => results.map((result) => '  · ' + sessionLine(result))
-/** The owner's line in the task's activity: what the owner did, then what was done to each session. */
 const ownerActivity = (action) => (results) => [action, ...results.map(sessionLine)].join('; ')
 /** Fishball changed the task while the owner's close stopped its sessions: those stops stand, the status stays. */
 const ownerOvertaken = (noun) => (task, results) => [
@@ -91,14 +87,12 @@ export const isUnlocked = (task) => task.status === STATUS.blocked && task.block
 export const ownerStands = (doc, task) => task.status === STATUS.todo
   && (doc.wakes[task.id]?.owner !== undefined || doc.outbox.some((item) => item.instruction && item.taskIds?.includes(task.id)))
 
-/** The fixed instruction for the task's status, or for where its procedure stands. */
 function instructionOf(task, sessions) {
   if (isStepGate(task)) return WAKE_TEXT.nextStep
   if (task.status === STATUS.inProgress && task.procedure && isComplete(task.procedure)) return WAKE_TEXT.procedureComplete
   return WAKE_TEXT[task.status] + (task.status === STATUS.inProgress && sessions.length === 0 ? WAKE_TEXT.unattached : '')
 }
 
-/** One notice entry: the task as quoted data, one line per current procedure step, and the fixed instruction. */
 export function wakeEntry({ task, sessions, instruction: override }) {
   const steps = task.procedure ? currentSteps(task.procedure) : []
   return [
@@ -109,5 +103,4 @@ export function wakeEntry({ task, sessions, instruction: override }) {
   ].join('\n')
 }
 
-/** The whole wake notice: one entry per task. */
 export const wakeNotice = (entries) => [WAKE_TEXT.heading(entries.length), ...entries, WAKE_TEXT.closing].join('\n')

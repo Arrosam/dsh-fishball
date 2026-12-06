@@ -1,8 +1,6 @@
 /**
- * Fishball's one board (contract §2): one global value of its storage domain, so every change is one
- * atomic write, run through one queue from what the previous one committed; a write whose result is
- * unknown stops all later writes until a restart re-reads. `revision` counts board content changes
- * (CONTENT), not scheduler bookkeeping; it is a feed counter, not a precondition for an owner action.
+ * Fishball's one board (contract §2): one global value, each change one atomic write through one queue;
+ * a write whose result is unknown stops all later writes until a restart. `revision` counts CONTENT changes only.
  */
 import { rm, stat } from 'node:fs/promises'
 import path from 'node:path'
@@ -20,8 +18,6 @@ const MAPS = Object.freeze(['wakes', 'activity'])
 const broken = () => { throw refusal(CODE.unavailable) }
 /** A schema object in zod's shape (defineDomain probes `safeParse(null)` on a global). */
 const schemaOf = (parse) => ({ parse, safeParse: (value) => { try { return { success: true, data: parse(value) } } catch (error) { return { success: false, error } } } })
-
-/** A fresh board: only the Default Project, at Home. `reset` records the one-time retirement of earlier boards. */
 export const emptyDoc = () => ({
   revision: STORE.emptyRevision, projects: [{ id: PROJECT.defaultId, name: PROJECT.defaultName, parent_project_id: null }],
   procedures: [], tasks: [], memos: [], bindings: [], wakes: {}, activity: {}, watchHooks: [], receipts: [], outbox: [],
@@ -62,7 +58,6 @@ const SPEC = Object.freeze({
   global: { schema: schemaOf(assertDoc), initial: emptyDoc() },
 })
 
-/** @returns the store: `read()`, `change(fn)`, `onChange(fn)`, `canWrite()`, `close()`. */
 export async function openStore(ctx, { defineDomain }) {
   const domain = await ctx.storage.domain.open(defineDomain(SPEC))
   const listeners = new Set()

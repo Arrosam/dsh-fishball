@@ -1,15 +1,14 @@
 /**
- * The updater's model port: one tool-less, session-less request (UPDATE_SYSTEM and one JSON user
- * message) through DSH's LLM service on the owner's route; no agent loop, no retry, never another
- * model. A reply ending in tool calls or at max-tokens, or with any chunk other than text or reasoning,
- * is refused (`invalid-output`); only the visible text is returned. Also lists the pickable models.
+ * The updater's model port: one tool-less, session-less request on the owner's route (no agent loop, no
+ * retry, never another model). A reply ending in tool calls or at max-tokens, or with any chunk but
+ * text or reasoning, is refused; only the visible text is returned. Also lists the pickable models.
  */
 import { Buffer } from 'node:buffer'
 import { HOST } from './constants/host.js'
 import { UPDATE_LIMIT, UPDATE_SYSTEM as SYSTEM, MODEL, WHY } from './updater-constants.js'
 
 const identifier = (value) => typeof value === 'string' && value.length > 0 && value.length <= UPDATE_LIMIT.idChars
-export const modelRoute = (value) => value !== null && typeof value === 'object' && !Array.isArray(value) &&
+const modelRoute = (value) => value !== null && typeof value === 'object' && !Array.isArray(value) &&
   Object.keys(value).length === 2 && identifier(value.provider) && identifier(value.model)
 
 /** Buffering bounds even without a usage report: the answer's own cap, and the reasoning's headroom. */
@@ -171,7 +170,6 @@ export function createModelPort(ctx) {
   }
 
   return {
-    available,
     has: (model) => prepareRoute(model, MIN_INPUT, AbortSignal.timeout(UPDATE_LIMIT.timeoutMs)).then(() => true, () => false),
     async models() {
       if (!available()) return []
@@ -192,7 +190,6 @@ export function createModelPort(ctx) {
       }))
       return groups.flat().filter(Boolean)
     },
-    /** Prepare one call for `input`; resolves a single-use send() that returns the reply text. */
     async prepare(model, input, signal) {
       const deadline = AbortSignal.timeout(UPDATE_LIMIT.timeoutMs)
       const bounded = signal ? AbortSignal.any([signal, deadline]) : deadline

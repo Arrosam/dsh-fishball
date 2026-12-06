@@ -1,9 +1,7 @@
 /**
- * Procedures (docs/design/taskboard-procedure, approved 2026-12-04): the library of reusable ordered
- * stages, each of one step or several parallel ones, and a task's own copy of one, walked one stage at
- * a time, each step with its own newly attached session. Library records and task copies never share
- * state. Pure: the caller passes the board, ids and clocks; the procedure service runs the stops and
- * releases of ended steps' sessions through the shared close (close.js).
+ * Procedures (docs/design/taskboard-procedure): the library of reusable ordered stages of parallel
+ * steps, and a task's own copy, walked one stage at a time with a new session per step. Library
+ * records and copies never share state. Pure: the caller passes the board, ids and clocks.
  */
 import { ID, LIMITS } from './constants/persistence.js'
 import { PROCEDURE } from './constants/procedures.js'
@@ -13,24 +11,19 @@ import { actionArgs, checkFields, checkVersion, invalid, refusal, revisedTask, t
 import { projectById, projectName } from './projects.js'
 
 const STATE = PROCEDURE.state
-/** The step states that end a step (its stage may then advance). */
 const ENDED = Object.freeze([STATE.done, STATE.skipped])
-/** Session states that supersede a step review: the step's own worker works (or waits) again. */
 const REWORKING = Object.freeze([SESSION_STATE.running, SESSION_STATE.waiting])
 const FIELD = Object.freeze({
   stage: Object.freeze(['steps']),
   step: Object.freeze(['name', 'instruction', 'review']),
-  /** A temporary procedure given inline to one task. */
   inline: Object.freeze(['name', 'stages']),
 })
-/** taskboard_procedure's (and the owner route's) keys per action. */
 const LIBRARY_ARGS = Object.freeze({
   [PROCEDURE.action.list]: Object.freeze(['action', 'project']),
   [PROCEDURE.action.create]: Object.freeze(['action', 'name', 'project_id', 'stages']),
   [PROCEDURE.action.update]: Object.freeze(['action', 'id', 'expectedVersion', 'name', 'stages']),
   [PROCEDURE.action.delete]: Object.freeze(['action', 'id']),
 })
-/** taskboard_step's keys per action. */
 const STEP_ARGS = Object.freeze({
   [PROCEDURE.stepAction.done]: Object.freeze(['taskId', 'stepId', 'action', 'expectedVersion', 'review']),
   [PROCEDURE.stepAction.skip]: Object.freeze(['taskId', 'stepId', 'action', 'expectedVersion']),
@@ -39,7 +32,6 @@ const STEP_ARGS = Object.freeze({
 })
 const path = (field, index, key) => field + '[' + index + ']' + (key ? '.' + key : '')
 const inRange = (list, bounds) => Array.isArray(list) && list.length >= bounds.min && list.length <= bounds.max
-
 function normalizeStep(step, field) {
   checkFields(step, FIELD.step, field)
   if (step.review !== undefined && typeof step.review !== 'boolean') invalid(field + '.review')
@@ -50,7 +42,6 @@ function normalizeStep(step, field) {
   }
 }
 
-/** Stages as the library stores them: `bounds` stages (default 1–20) of 1–5 checked steps each. */
 function normalizeStages(value, field, bounds = PROCEDURE.stages) {
   if (!inRange(value, bounds)) invalid(field)
   return value.map((stage, index) => {
@@ -60,10 +51,7 @@ function normalizeStages(value, field, bounds = PROCEDURE.stages) {
   })
 }
 
-// ── The library ──
-
 export const procedureArgs = (args) => actionArgs(args, LIBRARY_ARGS)
-
 const indexOf = (doc, id) => {
   if (typeof id !== 'string') invalid('id')
   const index = doc.procedures.findIndex((item) => item.id === id)
@@ -87,7 +75,6 @@ export function createProcedure(doc, args, at, newId) {
   return { doc: { ...doc, procedures: [...doc.procedures, procedure] }, id: procedure.id }
 }
 
-/** A new name and/or whole stages under the version Fishball or the owner read; the scope never changes. */
 export function updateProcedure(doc, args, at) {
   const index = indexOf(doc, args.id)
   const previous = doc.procedures[index]
@@ -103,8 +90,6 @@ export function updateProcedure(doc, args, at) {
 }
 
 const tasksUsing = (doc, id) => doc.tasks.filter((task) => task.procedure?.source?.id === id).length
-
-/** Tasks keep their copies, so a deletion changes no task and needs no preview. */
 export function deleteProcedure(doc, args) {
   const index = indexOf(doc, args.id)
   return { doc: { ...doc, procedures: doc.procedures.toSpliced(index, 1) }, deleted: args.id, tasks_using: tasksUsing(doc, args.id) }
@@ -119,21 +104,14 @@ export function availableTo(doc, projectId) {
   return scopes.flatMap((scope) => doc.procedures.filter((item) => item.project_id === scope))
 }
 
-/** A library record as the tools and the UI list it: its scope's path, and how many tasks copied it. */
 export const libraryEntry = (doc, projects, procedure) => ({
   ...procedure, scope: procedure.project_id === null ? null : { project_id: procedure.project_id, project_path: projects.path(procedure.project_id) },
   tasks_using: tasksUsing(doc, procedure.id),
 })
 
-// ── A task's copy ──
-
-/** Steps as a copy holds them, each with a new ID, all in `state`. */
 const runs = (stages, state, newId) => stages.map(({ steps }) => ({ steps: steps.map((step) => ({ id: newId(ID.step), ...step, state })) }))
 
-/**
- * A task's own copy of a library procedure (by ID, available to its Project) or of an inline
- * temporary one (`{name, stages}`, source null). The first stage's steps are open, the others pending.
- */
+/** A task's copy of an available library procedure (by ID) or an inline `{name, stages}`; its first stage open. */
 export function snapshotOf(doc, projectId, value, newId, field) {
   let base
   if (typeof value === 'string') {
@@ -151,11 +129,7 @@ export function snapshotOf(doc, projectId, value, newId, field) {
 export const isComplete = (procedure) => procedure.stage >= procedure.stages.length
 export const currentSteps = (procedure) => procedure.stages[procedure.stage]?.steps ?? []
 const isIncomplete = (procedure) => procedure !== undefined && !isComplete(procedure)
-
-/** A step of the copy by id, or undefined. */
 export const findStep = (procedure, stepId) => procedure?.stages.flatMap(({ steps }) => steps).find((step) => step.id === stepId)
-
-/** The located step, else STEP_NOT_FOUND. */
 function locate(procedure, stepId) {
   if (typeof stepId !== 'string') invalid('stepId')
   for (const [stage, { steps }] of procedure.stages.entries()) {
@@ -164,7 +138,6 @@ function locate(procedure, stepId) {
   }
   throw refusal(CODE.stepNotFound, 'stepId')
 }
-/** A step of the current stage in one of `states`, or STEP_NOT_OPEN. */
 function currentStep(procedure, stepId, states) {
   const found = locate(procedure, stepId)
   if (found.stage !== procedure.stage || !states.includes(found.step.state)) throw refusal(CODE.stepNotOpen, 'stepId')
@@ -173,23 +146,15 @@ function currentStep(procedure, stepId, states) {
 const mapSteps = (procedure, fn) => ({ ...procedure, stages: procedure.stages.map((stage, index) => ({ steps: stage.steps.map((step) => fn(step, index)) })) })
 const withoutRecord = ({ review_record: _record, endedAt: _ended, ...step }) => step
 const reopened = (step) => ({ ...withoutRecord(step), state: STATE.open })
-/** The copy with step `stepId` (its review record and end cleared) in `state`, plus `extra`. */
 const withStepState = (procedure, stepId, state, extra) => mapSteps(procedure, (step) => (step.id === stepId ? { ...withoutRecord(step), state, ...extra } : step))
-
-/** A completed current stage opens the next stage's steps in the same change. */
 function advanced(procedure) {
   if (isComplete(procedure) || !currentSteps(procedure).every((step) => ENDED.includes(step.state))) return procedure
   const stage = procedure.stage + 1
   return { ...mapSteps(procedure, (step, index) => (index === stage ? { ...step, state: STATE.open } : step)), stage }
 }
-/** A step ended (done or skipped) at `at`; its stage may advance. */
 const ended = (procedure, stepId, state, at) => advanced(withStepState(procedure, stepId, state, { endedAt: at }))
 
-/**
- * The step a new binding works on (the design §2.5 "Attach"): while the procedure is incomplete, an
- * open step of the current stage with no live binding yet (one session per step); none on a task
- * without one or with a complete one (rework after Send back).
- */
+/** The step a new binding works on: an unstaffed open step of an incomplete procedure; none otherwise (rework after Send back). */
 export function claimStep(procedure, bindings, stepId) {
   const given = stepId !== undefined && stepId !== null
   if (!isIncomplete(procedure)) {
@@ -202,16 +167,11 @@ export function claimStep(procedure, bindings, stepId) {
   return stepId
 }
 
-/** The open steps of the current stage that no live binding works on. */
 export const unstaffed = (procedure, bindings) => (isIncomplete(procedure)
   ? currentSteps(procedure).filter((step) => step.state === STATE.open && !bindings.some((binding) => binding.stepId === step.id)).map((step) => step.id)
   : [])
 
-/**
- * The block the procedure itself holds (contract rule 0b), or undefined: `next_step` while the
- * current stage has an open step and no live binding on any open step (the owner, Q4: the first
- * attach in a stage lifts it); `step_review` while no step is open and one waits on the owner.
- */
+/** The procedure's own block (rule 0b): `next_step` until the stage's first attach (the owner, Q4), `step_review` while only reviews remain. */
 function procedureHold(procedure, bindings) {
   if (!isIncomplete(procedure)) return undefined
   const steps = currentSteps(procedure)
@@ -220,11 +180,7 @@ function procedureHold(procedure, bindings) {
   return steps.some((step) => step.state === STATE.review) ? BLOCKED_REASON.stepReview : undefined
 }
 
-/**
- * The status move the procedure forces on a task whose (otherwise decided) status is `status`:
- * in_progress becomes blocked with the hold; a procedure block follows its hold (another reason, or
- * in_progress once it lifts). Todo, watching, an authored block and the closed statuses are left alone.
- */
+/** The move the procedure forces on a task whose decided status is `status`: in_progress and procedure blocks follow the hold. */
 export function procedureChange(task, bindings, status = task.status) {
   const hold = procedureHold(task.procedure, bindings)
   if (status === STATUS.inProgress) return hold && { status: STATUS.blocked, blockedReason: hold }
@@ -241,17 +197,11 @@ export function supersededReviews(procedure, sessions) {
   return changed ? mapSteps(procedure, (step) => (step.state === STATE.review && busy.has(step.id) ? reopened(step) : step)) : procedure
 }
 
-/** A closing task never keeps a stale step review (the design, §2.5 "Owner Drop / close"). */
 export const withoutStepReviews = (procedure) => mapSteps(procedure, (step) => (step.state === STATE.review ? reopened(step) : step))
-
-/** The current step whose review is `reviewId`, or undefined. */
 export const stepReviewOf = (task, reviewId) => (isIncomplete(task?.procedure)
   ? currentSteps(task.procedure).find((step) => step.state === STATE.review && step.review_record?.id === reviewId)
   : undefined)
-/** Every step review a task waits on. */
 export const stepReviews = (task) => (isIncomplete(task.procedure) ? currentSteps(task.procedure).filter((step) => step.state === STATE.review && step.review_record) : [])
-
-/** The read tool's and the UI's copy: each step names its live bindings. */
 export const procedureView = (procedure, bindings) => ({
   source: procedure.source, name: procedure.name, stage: procedure.stage, complete: isComplete(procedure),
   stages: procedure.stages.map(({ steps }) => ({
@@ -259,19 +209,13 @@ export const procedureView = (procedure, bindings) => ({
   })),
 })
 
-// ── Step actions (§2.2–§2.4): Fishball's taskboard_step and the owner's step review decisions ──
-
 export function stepArgs(args) {
   actionArgs(args, STEP_ARGS)
   if (typeof args.taskId !== 'string') invalid('taskId')
   return args
 }
 
-/**
- * The procedure after one step change, and the steps whose sessions end with it (`closing`).
- * Refusals: NO_PROCEDURE, STEP_NOT_FOUND, STEP_NOT_OPEN, PROCEDURE_COMPLETE.
- * @param change - {action, stepId?, stages?, review(): the step's review record, asked for only by a review step's done}
- */
+/** The procedure after one taskboard_step change, and the steps whose sessions end (`closing`); `change.review()` files a review step's record. */
 export function stepped(procedure, change, { at, newId }) {
   if (!procedure) throw refusal(CODE.noProcedure, 'taskId')
   const { action, stepId } = change
@@ -307,12 +251,10 @@ export function stepped(procedure, change, { at, newId }) {
   }
 }
 
-/** The owner's Approve of a step review: the step ends (STEP_NOT_OPEN when not in review). */
 export function approvedStep(procedure, stepId, at) {
   currentStep(procedure, stepId, [STATE.review])
   return ended(procedure, stepId, STATE.done, at)
 }
-/** A step review sent back: the step is open again. */
 export const sentBackStep = (procedure, stepId) => {
   currentStep(procedure, stepId, [STATE.review])
   return withStepState(procedure, stepId, STATE.open)

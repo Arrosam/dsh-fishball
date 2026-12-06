@@ -32,7 +32,6 @@ export const savedWatches = (doc) => doc.watchHooks ?? []
 export const armedWatch = (task) => task.status === STATUS.watching && task.watch?.state === WATCH_STATE.armed ? task.watch : undefined
 /** Fences notices superseded by another arm or an intervening status change. */
 export const watchNoticeCurrent = (item, task) => !item.watchId || (task.status === STATUS.inProgress && task.watch?.id === item.watchId)
-
 export const validPollScript = (script) => typeof script === 'string' && script.trim() !== ''
   && !script.includes('\0') && Buffer.byteLength(script) <= POLL.maxScriptBytes
 const validPollInterval = (ms) => Number.isSafeInteger(ms) && ms >= POLL.minIntervalMs && ms <= POLL.maxIntervalMs

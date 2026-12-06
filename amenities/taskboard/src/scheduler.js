@@ -31,7 +31,6 @@ const entryCause = (taskId, text, context = false) => ({ taskIds: [taskId], text
 const causeOf = ({ taskIds = [], text, closed, instruction, watchId }) => ({
   taskIds, text, ...(closed ? { closed } : {}), ...(instruction ? { instruction } : {}), ...(watchId !== undefined ? { watchId } : {}),
 })
-/** Task entries merged under one heading first, then each other cause's own text in order. */
 function causeText(causes) {
   const entries = causes.filter((cause) => cause.entry).map(({ text }) => text)
   return [...(entries.length ? [wakeNotice(entries)] : []), ...causes.filter((cause) => !cause.entry).map(({ text }) => text)].filter(Boolean).join(batchSeparator)
@@ -46,9 +45,7 @@ function dependencyChange(task, byId, prior) {
   return { id: block.id, status, pending: changed || (prior?.id === block.id && prior.pending === true) }
 }
 
-/** The wake state without its owner instruction: Fishball moved the task out of todo, which resolves it. */
 const withoutOwner = ({ owner: _resolved, ...rest }) => rest
-
 export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = new Set() }) {
   const blocks = resolveBlocks(forceHostStatuses(doc, stateOf, { at: now, held }).doc, { now, held })
   const watches = resolveWatches(blocks.doc, { now, held })
@@ -125,7 +122,6 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
   return { doc: { ...next, wakes, outbox, heldStop: stopKey ?? null }, nextAt: deadlines.length ? Math.min(...deadlines) : undefined }
 }
 
-/** @param deps.deliverable(doc) - Fishball idle and not paused, core bound; deps.notify(input) - core's manager.notify. */
 export function createScheduler({ store, stateOf, deliverable, notify, now, newId, logger, runPoll }) {
   let timer
   let tail = Promise.resolve()

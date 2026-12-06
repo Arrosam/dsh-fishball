@@ -44,7 +44,6 @@ function watchStatusNotices({ store, instance, logger, reviewsInPanel = false })
 
 const FEEDBACK_SOURCE = NAMESPACE + ':feedback'
 const FEEDBACK = Object.freeze({ received: 'User feedback received' })
-
 const requestOf = (task) => {
   const hook = pendingHook(task)
   return hook?.kind === HOOK.feedback && !hook.native ? hook.requestId : undefined

@@ -1,8 +1,7 @@
 /**
- * The owner's task decisions (the user, 2026-11-30; docs/design/taskboard-v3 "Send back"): Drop an
- * open task, Approve one awaiting review (or a step review), Send back a review, Reopen a done or
- * dropped one. Nothing else on the board is the owner's to write. Drop and Approve run through the
- * shared close (close.js); a review decision is verified against freshly refreshed workers.
+ * The owner's only task writes (the user, 2026-11-30): Drop, Approve (a task or step review), Send back
+ * and Reopen. Drop and Approve run through the shared close; a review decision is verified against
+ * freshly refreshed workers.
  */
 import { APPROVE, END_REASON, OWNER } from './constants/closes.js'
 import { ACTIVITY, TEXT } from './constants/presentation.js'
@@ -19,8 +18,6 @@ import { REVIEW, decisionRefusal } from './reviews.js'
 import { approvedStep, sentBackStep, stepReviewOf } from './procedures.js'
 
 const ALLOWED = Object.freeze({ drop: Object.freeze([STATUS.dropped]), approve: Object.freeze([STATUS.done]), reopen: Object.freeze([STATUS.todo]) })
-
-/** `{taskId, expectedVersion, ...}`; Send back decides by its review ID and needs no version (`versioned` false). */
 function ownerArgs(body, versioned = true) {
   if (!isRecord(body)) invalid()
   if (typeof body.taskId !== 'string') invalid('taskId')
@@ -40,17 +37,11 @@ function instructionOf(value) {
   return text
 }
 
-/** A status the owner's action cannot leave from, as the tools' transition refusal with the owner's own hint. */
 const notAllowed = (task, to, hint, code = TRANSITION_CODE.notAllowed) => transitionError({
   ok: false, code, taskId: task.id, from: task.status, to: to[0], allowed: [], hint,
 })
 
-/**
- * The parts in which the owner's closes differ: the connector's reason and the attachments' end
- * reason; `from(task)`, whether the task may be closed so (checked before any stop and again in the
- * commit: a task Fishball changed meanwhile keeps its status, `overtaken`); `to`, `hint`: its refusal;
- * the owner's activity line and Fishball's one notice (never a wake).
- */
+/** The parts in which the owner's closes differ; `from(task)` is checked before any stop and again in the commit. */
 const OWNER_CLOSE_KIND = Object.freeze({
   drop: Object.freeze({
     reason: OWNER.reason, endReason: END_REASON.dropped, from: (task) => !isClosed(task), to: ALLOWED.drop, hint: OWNER.hint.closed,
@@ -68,31 +59,22 @@ const OWNER_CLOSE_KIND = Object.freeze({
   }),
 })
 
-/**
- * One owner close of a task at the version the owner saw. Variants override only what they select
- * (`target`), what they apply (`apply`, `selector`) and Fishball's notice of a settled close
- * (`settledNotice`); the version checks, the refusal, the activity line and the overtaken notice are this base's.
- */
+/** One owner close at the version the owner saw; variants override only `target`, `apply`, `selector` and `settledNotice`. */
 class VersionedClose {
   constructor(parts) { this.parts = parts }
-  get reason() { return this.parts.reason }
-  get endReason() { return this.parts.endReason }
   /** Only the owner's task Approve marks its commit, so the sidebar does not announce it back (store.js). */
   get ownerApproval() { return false }
-  /** The refusal of a task this close does not apply to, carrying `sessions` when they were already handled. */
   refusal(task, sessions) {
     const error = notAllowed(task, this.parts.to, this.parts.hint)
     return sessions === undefined ? error : transitionError({ ...error.transition, sessions })
   }
   check(doc, args) { return taskAt(doc, args.taskId, args.expectedVersion) }
-  /** Apply the close only if it still applies (`target`) to the same version after stopping the sessions. */
   change(doc, task, args, at) {
     const target = this.target(task, args)
     if (!target) return undefined
     checkVersion(task, args.expectedVersion)
     return this.apply(doc, task, target, at)
   }
-  /** Every binding of the task (a task close). */
   selector() { return undefined }
   record(doc, taskId, { results, overtaken, at }) {
     return overtaken ? doc : withActivity(doc, taskId, ACTIVITY.owner, this.parts.activity(results), at)
@@ -141,16 +123,8 @@ const OWNER_CLOSE = Object.freeze({
   drop: new Drop(OWNER_CLOSE_KIND.drop), approve: new TaskApproval(OWNER_CLOSE_KIND.approve), approveStep: new StepApproval(OWNER_CLOSE_KIND.approveStep),
 })
 
-/**
- * @param deps.board - the Store; deps.inventory - `refresh(targetId, endpointEpoch)` (sessions.js);
- *   deps.closes - the close service; deps.sessionsFor(doc)(taskId); deps.stateOf; deps.taskOut(taskId).
- */
 export function createOwnerService({ board, inventory, closes, sessionsFor, stateOf, taskOut }) {
-  /**
-   * Refresh the currently attached workers of the decided task, then check the decision against the
-   * live set: a set that changed meanwhile is refreshed again, never compared with an earlier one; a
-   * failed refresh matters only for a binding that is still live (its session is then unknown).
-   */
+  /** Refresh the decided task's live workers until the set is stable, then check the decision (a failed refresh: unknown). */
   async function verifyDecision(args) {
     const refreshed = new Map()
     const epochsOf = (doc) => new Map(activeBindings(doc, args.taskId).map((binding) => [TEXT.epochKey(binding.targetId, binding.endpointEpoch), binding]))
@@ -180,7 +154,7 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
   async function ownerClose(close, args, decision) {
     let refused
     const done = await closes.closeTask({
-      taskId: args.taskId, reason: close.reason, endReason: close.endReason, noticePrefix: SCHEDULE.notice.owner,
+      taskId: args.taskId, reason: close.parts.reason, endReason: close.parts.endReason, noticePrefix: SCHEDULE.notice.owner,
       ownerApproval: close.ownerApproval, select: close.selector(board.read(), args),
       check: async (doc) => {
         if (!decision) return close.check(doc, args)
@@ -227,11 +201,7 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
     return ownerClose(OWNER_CLOSE.approve, args, { action: REVIEW.approved, detail: REVIEW.approvedDetail, feedback, closed: true })
   }
 
-  /**
-   * Send back: the filed review ID is the decision token (no task version). Accepted with no worker
-   * or only idle ones: Todo, the review closed, the feedback recorded and one owner instruction
-   * reserved under the review ID, in one commit; idle workers stay attached and none is started.
-   */
+  /** Send back by review ID (no version): todo, review closed and one owner instruction in one commit; idle workers stay attached. */
   async function sendBack(body) {
     const args = ownerArgs(body, false)
     reviewIdOf(args)
@@ -253,11 +223,7 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
     return { ...result, task: taskOut(args.taskId) }
   }
 
-  /**
-   * Reopen to passive Todo (a closed task has no sessions, so none is started); the owner's
-   * instruction is delivered as an owner instruction (scheduler.js: not held for a new stop), then
-   * repeated after each of Fishball's turns while the task stays todo.
-   */
+  /** Reopen to passive todo; the owner's instruction wakes Fishball, repeated after each turn while the task stays todo. */
   async function reopen(body) {
     const args = ownerArgs(body)
     const instruction = instructionOf(args.instruction)

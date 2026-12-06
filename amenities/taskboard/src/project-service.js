@@ -1,8 +1,4 @@
-/**
- * Projects as Fishball's taskboard_project and the owner's deletion route change them
- * (docs/design/taskboard-v3): create, rename, list, and a deletion that is a close operation (each
- * task closed on the one close queue, as an ordinary Drop is).
- */
+/** Fishball's taskboard_project and the owner's deletion route: create, rename, list, and a deletion that closes each task as a Drop does. */
 import { END_REASON, SESSION_OUTCOME } from './constants/closes.js'
 import { ID, LIMITS } from './constants/persistence.js'
 import { ACTIVITY } from './constants/presentation.js'
@@ -18,7 +14,6 @@ import { OWNER_TEXT } from './wake.js'
 import { createProject, deletionScope, projectArgs, projection, renameProject } from './projects.js'
 import { serialQueue } from './store.js'
 
-/** The owner route's Project deletion body: the manager tool's delete without its `action`. */
 const OWNER_DELETE_ARGS = Object.freeze(['id', 'confirm_token'])
 
 /** One claimed task's close outcomes, with an interrupted close's ended bindings as `unknown`, on the claim. */
@@ -57,7 +52,6 @@ function finalizeDeletion(doc, at) {
   }
 }
 
-/** @param deps.board - the Store; deps.closes - the close service; deps.scheduler - its `hold(taskId)`. */
 export function createProjectService({ board, closes, scheduler }) {
   // Deletions run one at a time (their own queue; each claim is taken on the close queue).
   const deletions = serialQueue()
@@ -67,7 +61,6 @@ export function createProjectService({ board, closes, scheduler }) {
     return { project }
   })
 
-  /** The manager's taskboard_project: create, rename, list, delete (preview, then confirm). */
   function project(args) {
     projectArgs(args)
     switch (args.action) {
@@ -81,11 +74,7 @@ export function createProjectService({ board, closes, scheduler }) {
     }
   }
 
-  /**
-   * A Project deletion (docs/design/taskboard-v3 "Project deletion is a close operation"): without a
-   * token, the preview, with no effects; with the preview's token, the cascade. Deletions run one at a
-   * time; a replayed token answers the finished deletion's receipt and does nothing more.
-   */
+  /** Without a token the preview (no effects); with its token the cascade; a replayed token answers the finished receipt. */
   function deleteProject(args, caller) {
     if (!isRecord(args)) invalid()
     if (args.confirm_token === undefined) {
@@ -117,10 +106,9 @@ export function createProjectService({ board, closes, scheduler }) {
   }
 
   /**
-   * Close every claimed task through the shared close as an ordinary Drop does, then, in one commit,
-   * keep them in Default Project and remove the claimed Projects. Each task's outcomes are recorded
-   * with its close, so after a restart the remaining tasks are closed and an interrupted one reports
-   * its ended bindings as `unknown` rather than repeating a remote effect it cannot verify.
+   * Close every claimed task through the shared close, then finalize in one commit. Each task's outcomes
+   * are recorded with its close, so a restart closes the rest and reports an interrupted one's ended
+   * bindings as `unknown` rather than repeating a remote effect.
    */
   async function finishDeletion() {
     const claim = board.read().deletion
@@ -148,7 +136,6 @@ export function createProjectService({ board, closes, scheduler }) {
 
   return Object.freeze({
     project,
-    /** The owner's deletion route: `{id}` previews, `{id, confirm_token}` commits. */
     deleteProject: (body) => { checkFields(body, OWNER_DELETE_ARGS); return deleteProject(body, PROJECT.caller.owner) },
     /** A deletion interrupted by a restart continues before anything else may touch its members. */
     recoverDeletion: () => (board.read().deletion ? deletions(finishDeletion) : Promise.resolve()),

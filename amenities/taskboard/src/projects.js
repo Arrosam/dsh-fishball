@@ -40,7 +40,6 @@ export function projection(doc) {
   for (const project of order.toReversed()) if (project.parent_project_id !== null) add(subtree.get(project.parent_project_id), subtree.get(project.id))
   const home = zero()
   for (const project of children.get(null)) add(home, subtree.get(project.id))
-  /** This Project and every descendant, preorder. */
   const descendants = (id) => {
     const ids = []
     for (const stack = [id]; stack.length > 0;) {
@@ -57,7 +56,6 @@ export function projection(doc) {
   return Object.freeze({
     byId, children: (id) => children.get(id) ?? [], path: (id) => paths.get(id), descendants, home,
     order, entry, entries: () => order.map(entry),
-    /** The Project and its path as results name it. */
     ref: (id) => ({ id, project_path: paths.get(id) }),
   })
 }
@@ -81,8 +79,6 @@ export function projectName(value, field) {
 }
 
 const notFound = (field, details) => refusal(CODE.projectNotFound, field, undefined, details)
-
-/** An existing Project by ID, or PROJECT_NOT_FOUND at `field` (IDs only: a path is not an ID). */
 export function projectById(doc, id, field) {
   if (typeof id !== 'string') invalid(field)
   const project = doc.projects.find((item) => item.id === id)
@@ -113,8 +109,6 @@ const ARGS = Object.freeze({
   [PROJECT.action.delete]: Object.freeze(['action', 'id', 'confirm_token']),
 })
 export const projectArgs = (args) => actionArgs(args, ARGS)
-
-/** Create one folder under an existing Project or at Home; only create ever sets a parent. */
 export function createProject(doc, args, newId) {
   const name = projectName(args.name, 'name')
   const parent = args.parent_project_id ?? null
@@ -124,7 +118,6 @@ export function createProject(doc, args, newId) {
   return { doc: { ...doc, projects: [...doc.projects, project] }, id: project.id }
 }
 
-/** Rename changes only that Project's name; its descendants' paths follow at once (no alias kept). */
 export function renameProject(doc, args) {
   const project = projectById(doc, args.id, 'id')
   const name = projectName(args.name, 'name')
@@ -158,7 +151,6 @@ export function deletionScope(doc, id, caller) {
   }
 }
 
-/** A deletion's claimed members, or undefined when no deletion is in flight. */
 export const claimOf = (doc) => doc.deletion && { projects: new Set(doc.deletion.project_ids), tasks: new Set(doc.deletion.task_ids) }
 
 /**

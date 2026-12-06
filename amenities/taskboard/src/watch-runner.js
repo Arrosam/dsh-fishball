@@ -20,7 +20,6 @@ const RUN = Object.freeze({
 })
 
 const quote = (value) => "'" + value.replaceAll("'", "'\"'\"'") + "'"
-
 function commandFor(armId, script, policy) {
   const lines = ['umask 077', 'unset ' + RUN.stateVariable]
   if (policy.mode === RUN.workspaceWrite) {
@@ -61,7 +60,6 @@ const policyKey = (policy) => policy && JSON.stringify([
 const occupiedProviders = new WeakSet()
 const unavailableProviders = new WeakSet()
 const serviceIdentity = (service, symbols) => service?.[symbols.original] ?? service
-
 async function readForeground(subprocess, identity, confinement, cwd, env, signal, policy, classify) {
   occupiedProviders.add(identity)
   try {

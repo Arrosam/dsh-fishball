@@ -1,9 +1,7 @@
 /**
- * What the manager's system prompt carries. The task board guide (contract §3; the user, 2026-11-22
- * and 2026-11-29): when to use the tools and what the host decides, so Fishball plans big goals,
- * attaches its sessions and drives tasks forward; the tool descriptions say how. The live board
- * context (passive, never a turn). The compaction reminder (contract §1): Fishball's memos once after
- * a successful compaction, so its own notes survive the context cut.
+ * The manager's prompt: the task board guide (contract §3: when to use the tools and what the host
+ * decides; the tool descriptions say how), the live board context (passive, never a turn) and the
+ * compaction reminder (contract §1: Fishball's memos once after a successful compaction).
  */
 import { GUIDE, HOST, NAMESPACE, TOOL } from './constants/host.js'
 import { LOG, MEMO_CONTEXT } from './constants/presentation.js'
@@ -51,7 +49,6 @@ function renderMemos(board, compactionSeq) {
 }
 
 const completed = (event) => event.type === HOST.compactionEnd && event.data?.error === undefined
-
 function pendingCompaction(session) {
   // If setup is recreated between compaction and the next request, recover the trigger
   // from the journal. A settled model attempt is the durable evidence of a dispatch.

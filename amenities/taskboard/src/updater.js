@@ -2,9 +2,8 @@
  * Returns of attached sessions (contract §5, §7):
  * - `intercept`: an attached session's turn-finished is the board's (core does not wake Fishball for
  *   it); its report becomes the binding's `lastReport` and one held notice (never a wake).
- * - `observe`: the scoped auto-update: for the todo/in_progress tasks bound at a completed,
- *   non-truncated, current work turn, with the owner's model, one tool-less request whose only accepted
- *   answer is a noteAppend per task (anything else rejects it whole), applied all or nothing (`stale`).
+ * - `observe`: the scoped auto-update for the actionable tasks bound at a completed, current work turn:
+ *   one request whose only accepted answer is a noteAppend per task, applied all or nothing.
  */
 import { createHash } from 'node:crypto'
 import { HOST, NAMESPACE } from './constants/host.js'
@@ -25,25 +24,21 @@ const TEXT = Object.freeze({
 })
 
 const taskIdsOf = (bindings) => [...new Set(bindings.map((binding) => binding.taskId))]
-/** The procedure step the returning session works on, so the notes can name it (never a step change). */
 function stepOf(task, bindings) {
   const step = findStep(task.procedure, bindings.find((binding) => binding.taskId === task.id)?.stepId)
   return step ? { step: { id: step.id, name: step.name } } : {}
 }
 
-/** The bindings of the event's session that were active at the return. */
 const boundAt = (doc, event) => activeBindings(doc).filter((binding) => binding.targetId === event.source?.targetId &&
   binding.endpointEpoch === event.source?.endpointEpoch && binding.sessionId === event.payload?.sessionId)
 
-/** The report of a turn-finished: `{outcome, text, truncated}`. */
 function reportOf(event) {
   const payload = event.payload ?? {}
   const text = typeof payload.finalMessage?.text === 'string' ? payload.finalMessage.text : typeof payload.stop?.message === 'string' ? payload.stop.message : ''
   return { outcome: payload.outcome, text, truncated: payload.finalMessage?.truncated === true }
 }
 
-/** The validated patch for `allowed` task ids, or throws (whole answer rejected). */
-export function parsePatch(text, allowed) {
+function parsePatch(text, allowed) {
   const trimmed = typeof text === 'string' ? text.trim() : ''
   let value
   try { value = JSON.parse(trimmed) } catch { throw new Error(WHY.invalidOutput) }
@@ -57,7 +52,6 @@ export function parsePatch(text, allowed) {
   })
 }
 
-/** A task with one patch row's note appended within its bound. */
 function patched(task, row, at) {
   if (row.noteAppend === undefined) return task
   return revisedTask(task, { note: clip([task.note, row.noteAppend.trim()].filter(Boolean).join('\n'), LIMITS.noteChars.max) }, at)
@@ -88,7 +82,6 @@ export function createReturns({ store, sessions, scheduler, model, instance, now
     return result.bindings
   }
 
-  /** The scoped auto-update for the tasks bound at this return; never a status. */
   async function update(event, bindings) {
     const doc = store.read()
     const route = doc.updater.model
@@ -132,7 +125,6 @@ export function createReturns({ store, sessions, scheduler, model, instance, now
   const filter = (event) => event?.type === HOST.turnFinished && boundAt(store.read(), event).length > 0
 
   return Object.freeze({
-    /** core's interception (contract events.d.ts): the board takes attached sessions' returns. */
     registration: Object.freeze({ pluginId: NAMESPACE, types: Object.freeze([HOST.turnFinished]), filter }),
     async intercept(event, ctl) {
       if (!await ctl.accept()) return
@@ -140,7 +132,6 @@ export function createReturns({ store, sessions, scheduler, model, instance, now
       sessions.stopped(event.source.targetId, event.source.endpointEpoch, event.payload.sessionId)
       void scheduler.evaluate()
     },
-    /** The observer runs for every trusted return; only attached ones are updated. */
     async observe(event) {
       const bindings = boundAt(store.read(), event)
       if (bindings.length === 0) return

@@ -102,26 +102,20 @@ export async function apply(ctx) {
     bound = service
     disposers.push(() => { if (bound === service) bound = undefined })
 
-    const epochs = () => {
-      const seen = new Map()
-      for (const item of activeBindings(store.read())) seen.set(TEXT.epochKey(item.targetId, item.endpointEpoch), item)
-      return [...seen.values()]
-    }
-    /** Every connected target's current epoch: an on-demand read also lists the unassigned sessions. */
-    const connectedEpochs = () => sessions.targets().filter((target) => target.state === HOST.targetConnected)
     /**
-     * Re-read every connected target. A binding closes as retired only on proof (its target is connected
-     * on another endpoint epoch); a missing target or a failed list proves nothing: its bindings stay, unknown.
+     * Re-read every connected target (so unassigned sessions are listed too). A binding closes as retired
+     * only on proof (its target is connected on another epoch); a missing target or a failed list proves
+     * nothing: its bindings stay, unknown.
      */
     async function refresh() {
       if (disposed) return
       const targets = sessions.targets()
       const retired = (item) => targets.some((each) => each.targetId === item.targetId && each.endpointEpoch !== item.endpointEpoch && each.state === HOST.targetConnected)
       await closeUnclaimed(store, retired, END_REASON.retired, now())
-      await sessions.refreshAll(connectedEpochs())
+      await sessions.refreshAll(sessions.targets().filter((target) => target.state === HOST.targetConnected))
     }
     // Polled only while something is attached: unattached sessions need no timer of their own.
-    const poll = setInterval(() => { if (epochs().length > 0) void refresh() }, SCHEDULE.pollMs)
+    const poll = setInterval(() => { if (activeBindings(store.read()).length > 0) void refresh() }, SCHEDULE.pollMs)
     poll.unref?.()
     disposers.push(() => clearInterval(poll))
     // At startup and on target changes: refresh, then finish a Project deletion a restart interrupted.

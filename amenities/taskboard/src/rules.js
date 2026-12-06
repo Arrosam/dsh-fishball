@@ -17,16 +17,13 @@ import { currentSteps, isComplete } from './procedures.js'
 const inState = (sessions, state) => sessions.filter((session) => session.state === state)
 const isOpen = (task) => !CLOSED_STATUSES.includes(task.status)
 export const blockedForWaiting = (task) => task.status === STATUS.blocked && task.blockedReason === BLOCKED_REASON.waitingForOwner
-
 export const forcedBlocked = (task, sessions) => isOpen(task) && !blockedForWaiting(task) && anyIn(sessions, SESSION_STATE.waiting)
-
 export const waitEnded = (task, sessions) => blockedForWaiting(task)
   && !anyIn(sessions, SESSION_STATE.waiting) && !anyIn(sessions, SESSION_STATE.unknown)
 
 export const forcedInProgress = (task, sessions) => isOpen(task) && task.status !== STATUS.inProgress
   && anyIn(sessions, SESSION_STATE.running) && !anyIn(sessions, SESSION_STATE.waiting)
 
-/** The lock of each host-forcing session state, strongest first (waiting beats running). */
 const FORCING_LOCKS = Object.freeze([
   Object.freeze({ state: SESSION_STATE.waiting, code: TRANSITION_CODE.waitingForOwner }),
   Object.freeze({ state: SESSION_STATE.running, code: TRANSITION_CODE.stillRunning }),
@@ -52,7 +49,6 @@ export function lockView(task, sessions) {
 const procedureRefuses = (task, to) => task.procedure !== undefined
   && (to === STATUS.done || (to === STATUS.awaitingReview && !isComplete(task.procedure)))
 
-/** The statuses a manual change may pick now; a session lock leaves only the closing targets. */
 export function allowedTargets(task, sessions) {
   const targets = MANUAL_TARGETS[task.status]
   return targets.filter((status) => !procedureRefuses(task, status) && (CLOSED_STATUSES.includes(status) || !lockOf(task, sessions, status)))
@@ -66,7 +62,6 @@ function lockedOf(task, to, sessions) {
   return lockOf(task, sessions, to) ?? { code: TRANSITION_CODE.notAllowed }
 }
 
-/** The refusal of a manual status change `{ok: false, code, taskId, from, to, allowed, hint, sessions?, steps?}`, or undefined. */
 export function transitionRefusal({ task, to, sessions }) {
   const rearming = to === STATUS.watching && task.status === STATUS.watching
   // blocked → blocked adds an authored hook (deferring a next_step gate). On a step_review hold it would

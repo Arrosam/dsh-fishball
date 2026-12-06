@@ -1,9 +1,7 @@
 /**
- * The board document's bookkeeping beside the task rules (contract §2–§3.1, §6): attachments
- * (bindings) and the managed session identity they name, per-task activity, the host-forced statuses
- * (blocked while a session waits, in_progress while one runs). Pure: every function takes the document
- * and returns the next one (the same object when nothing changed); the caller passes the clock, ids
- * and the observed session states (`stateOf(binding)`).
+ * The board document's bookkeeping (contract §2–§3.1, §6): attachments (bindings), per-task activity
+ * and the host-forced statuses. Pure: each takes the document and returns the next one (the same object
+ * when nothing changed); the caller passes the clock, ids and observed session states (`stateOf`).
  */
 import { ID, LIMITS } from './constants/persistence.js'
 import { ACTIVITY, TEXT } from './constants/presentation.js'
@@ -16,16 +14,11 @@ import { claimStep, procedureChange, stepReviews, supersededReviews, unstaffed, 
 
 export const isActive = (binding) => binding.endedAt === null
 export const activeBindings = (doc, taskId) => doc.bindings.filter((binding) => isActive(binding) && (taskId === undefined || binding.taskId === taskId))
-/** The one identity of a managed session: (targetId, endpointEpoch, remote root sessionId). */
 export const sessionKey = ({ targetId, endpointEpoch, sessionId }) => JSON.stringify([targetId, endpointEpoch, sessionId])
-const sameSession = (a, b) => sessionKey(a) === sessionKey(b)
-/** Whether any of `sessions` is in `state`. */
 export const anyIn = (sessions, state) => sessions.some((session) => session.state === state)
 
 /** The host's zone when the owner's page has not told one yet (the proposal: the owner's local zone). */
 export const zoneOf = (doc) => doc.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
-
-/** The task's active attached sessions with their observed state (as the rules and the view take them). */
 export function sessionsOf(doc, taskId, stateOf) {
   return activeBindings(doc, taskId).map((binding) => ({
     bindingId: binding.bindingId, targetId: binding.targetId, endpointEpoch: binding.endpointEpoch, sessionId: binding.sessionId,
@@ -34,7 +27,6 @@ export function sessionsOf(doc, taskId, stateOf) {
   }))
 }
 
-/** One activity line for a task, newest first, bounded (LIMITS.activity). Not board content: no revision. */
 export function withActivity(doc, taskId, kind, text, at) {
   const list = [{ at, kind, text }, ...(doc.activity[taskId] ?? [])].slice(0, LIMITS.activity)
   return { ...doc, activity: { ...doc.activity, [taskId]: list } }
@@ -77,16 +69,12 @@ export function withTasks(doc, next, { at, blockedReason }) {
   return recordWatchEvents({ ...result, tasks }, before, at)
 }
 
-/** The document with `task` (the object from `doc.tasks`) replaced by `next`. */
 export const withTask = (doc, task, next) => ({ ...doc, tasks: doc.tasks.with(doc.tasks.indexOf(task), next) })
-/** The document with `notice` reserved in its outbox. */
 export const withNotice = (doc, notice) => ({ ...doc, outbox: [...doc.outbox, notice] })
 
 /** A task change (`{status?, blockedReason?, ...}`) applied and logged like any other; `task` must be the object from `doc.tasks`. */
 export const withChange = (doc, task, change, at) => withTasks(doc, withTask(doc, task, revisedTask(task, change, at)).tasks, { at, blockedReason: change.blockedReason })
 export const withStatus = (doc, task, status, at) => withChange(doc, task, { status }, at)
-
-/** Keep the closed-binding history bounded (oldest closed first out); active ones are never dropped. */
 function pruned(bindings) {
   const closed = bindings.filter((binding) => !isActive(binding))
   if (closed.length <= LIMITS.closedBindings) return bindings
@@ -111,7 +99,7 @@ export function attach(doc, { taskId, targetId, endpointEpoch, sessionId, title,
   const task = doc.tasks[index]
   // A worker key has at most one live binding on the board. A fresh attach on a task moved back to
   // todo reaffirms an existing pair (one transition); in any other status it is a no-op.
-  const matching = activeBindings(doc).find((binding) => sameSession(binding, { targetId, endpointEpoch, sessionId }))
+  const matching = activeBindings(doc).find((binding) => sessionKey(binding) === sessionKey({ targetId, endpointEpoch, sessionId }))
   const existing = matching?.taskId === taskId ? matching : undefined
   if (existing && (closing || task.status !== STATUS.todo)) return { doc, binding: existing, from: task.status, to: task.status, unstaffed: unstaffed(task.procedure, activeBindings(doc, taskId)) }
   if ((matching && !existing) || closing) throw refusal(CODE.sessionAlreadyBound, 'sessionId')
@@ -130,7 +118,6 @@ export function attach(doc, { taskId, targetId, endpointEpoch, sessionId, title,
   return { doc: next, binding, from: task.status, to: next.tasks[index].status, unstaffed: unstaffed(next.tasks[index].procedure, activeBindings(next, taskId)) }
 }
 
-/** Close the active bindings `match` selects, with `reason`; closing never touches a status. */
 export function closeBindings(doc, match, reason, at) {
   const closing = doc.bindings.filter((binding) => isActive(binding) && match(binding))
   if (closing.length === 0) return doc
@@ -154,7 +141,6 @@ function hostChange(task, sessions) {
  */
 export function forceHostStatuses(doc, stateOf, { at, held = new Set() }) {
   const moved = []
-  /** [taskId, reviewId] of each step review a working session superseded. */
   const closedReviews = []
   const tasks = doc.tasks.map((original) => {
     if (held.has(original.id)) return original

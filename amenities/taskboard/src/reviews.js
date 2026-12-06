@@ -1,8 +1,7 @@
 /**
- * The current review of a task awaiting it (its structured payload on the task) and the owner's
- * decision rule. The owner decides a particular review, not the roster of workers that filed it
- * (docs/design/taskboard-v3 "Send back"): the review ID is the decision token, and only the task
- * leaving awaiting_review, a newer review, or a current worker running or waiting refuses it.
+ * A task's review payload and the owner's decision rule (docs/design/taskboard-v3 "Send back"): the
+ * review ID is the decision token; only the task leaving awaiting_review, a newer review, or a current
+ * worker running or waiting refuses it.
  */
 import { extraKey, invalid, isRecord, refusal, taskText } from './input.js'
 import { SESSION_STATE, STATUS } from './constants/statuses.js'
@@ -34,7 +33,6 @@ export function normalizeReview(value, at, newId) {
   return { id: newId(REVIEW.idPrefix), createdAt: at, ...text }
 }
 
-/** The public copy of the task's pending review, or undefined when it awaits none. */
 export function reviewOf(task) {
   if (task?.status !== STATUS.awaitingReview || !task.review) return undefined
   const { id, whatToReview, howToVerify } = task.review
@@ -42,11 +40,7 @@ export function reviewOf(task) {
 }
 
 const sessionOf = ({ sessionId, targetId }) => ({ sessionId, targetId })
-/**
- * Why the current workers keep a review from being filed or decided, or undefined when none runs or
- * waits and every state is known. A running or waiting worker is a definite refusal and wins over
- * an unknown one, which is a verification failure naming the unreachable session.
- */
+/** Why the workers keep a review from being filed or decided: a running or waiting one wins over an unknown one (a verification failure). */
 export function workersRefusal(sessions) {
   const busy = sessions.find(({ state }) => state === SESSION_STATE.running || state === SESSION_STATE.waiting)
   if (busy) return refusal(CODE.reviewSessionBusy, undefined, undefined, { ...sessionOf(busy), state: busy.state })
@@ -54,11 +48,7 @@ export function workersRefusal(sessions) {
   return unknown && refusal(CODE.reviewUnavailable, undefined, undefined, sessionOf(unknown))
 }
 
-/**
- * Why a decision on `reviewId` cannot apply to the task now (its actual reason), or undefined. A
- * running or waiting worker is named first: the host's own rule then moves the task out of review,
- * so that worker, not the status it forced, is the reason the owner needs.
- */
+/** Why a decision on `reviewId` cannot apply now; a busy worker is named before the status it forced. */
 export function decisionRefusal(task, reviewId, sessions) {
   // A step review is decided against that step's own workers; its siblings may keep working.
   const step = stepReviewOf(task, reviewId)

@@ -1,9 +1,4 @@
-/**
- * Fishball's board tools (contract §3), registered only in the manager's scope through core's
- * `manager.registerSetup`, so no other session has them. A refusal is the returned value; the tools
- * never throw. Every write goes through the shared service (service.js), so the tools, the owner's
- * routes and the scheduler enforce one rule set. Tasks are flat and live in Projects (folders).
- */
+/** Fishball's board tools (contract §3), only in the manager's scope; a refusal is the returned value, never a throw. */
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { TOOL } from './constants/host.js'
 import { LIMITS } from './constants/persistence.js'
@@ -69,11 +64,7 @@ const FIELD = (description) => ({ type: 'json', description })
 const JSON_OUTPUT = Object.freeze({ type: 'json' })
 const render = (_args, value) => [{ type: 'text', text: JSON.stringify(value) }]
 
-/**
- * A value as the model meant it. Some models send every value JSON-encoded as a string (the lab
- * model agnes-2.5-flash, 2026-11-29: `tasks: "[…]"`, `expectedVersion: "3"`). A string is decoded only
- * when it encodes a value of the kind the field takes; text fields stay text.
- */
+/** Some models JSON-encode every value (2026-11-29): a string is decoded only into the kind its field takes. */
 const isBoolean = (value) => typeof value === 'boolean'
 const DECODES = Object.freeze({
   tasks: Array.isArray, taskIds: Array.isArray, block: isRecord, review: isRecord, watch: isRecord, stages: Array.isArray,
@@ -93,10 +84,6 @@ function decodedArgs(args) {
   return out
 }
 
-/**
- * @param service - the shared board operations (service.js).
- * @param isManager - `(exec) => boolean`: the caller is the live manager agent this setup was made for.
- */
 export function createTools({ service, isManager, notManager, writeWatchHook }) {
   const guarded = (work) => async (args, exec) => {
     if (!isManager(exec)) return notManager
