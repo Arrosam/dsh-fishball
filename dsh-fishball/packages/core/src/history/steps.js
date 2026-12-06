@@ -10,10 +10,11 @@
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { isDeepStrictEqual } from 'node:util'
+import { isDeepStrictEqual } from 'node:util'
 import { stat } from 'node:fs/promises'
 import { coverage } from './coverage.js'
 import { project } from './projection.js'
-import { archiveEvents } from './archive-events.js'
+import { verifyArchive, verifyContext, verifyOwners } from './verify.js'
 import { verifyArchive, verifyContext, verifyOwners } from './verify.js'
 import { verifyArchive, verifyContext, verifyOwners } from './verify.js'
 import { eventsDigest } from './session-store.js'
@@ -39,9 +40,6 @@ const messagesOf = (turns) => turns.reduce((count, { user, assistant }) => count
 const inverted = ({ seqs, turns }, successor) => ({
   seqs: seqs.map(({ successorSeq, source }) => ({ successorSeq: source.seq, source: { sessionId: successor, seq: successorSeq } })),
   turns: turns.map(({ sourceTurn, successorTurn }) => ({ sourceTurn: successorTurn, successorTurn: sourceTurn })),
-})
- */
-export function createSteps(deps) {
   const { files, durable, store, manager, registry, fence, query, projections, newId, now, writer, logger } = deps
   const { durably, journal: write } = writer
   /** Per generation: the plan (rebuilt from the log when absent) and, under the fence, the frozen log. */
@@ -115,18 +113,14 @@ export function createSteps(deps) {
    * A failed switch has put `from` back; one whose restore failed too is uncertain and halts the coordinator.
    * §2.10 I2: the one pointer switch, forward and back, a compare-and-swap from `from` (`ready` runs right before it).
    * A failed switch has put `from` back; one whose restore failed too is uncertain and halts the coordinator.
-  /** The pointer that named the source before this generation published (none of history's fields for generation 0). */
-      await durably(FAULT.pointer, () => manager.publish(to, from, ready))
+   * §2.10 I2: the one pointer switch, forward and back, a compare-and-swap from `from` (`ready` runs right before it).
+   * A failed switch has put `from` back; one whose restore failed too is uncertain and halts the coordinator.
   const actions = {
       await durably(FAULT.pointer, () => manager.publish(to, from, ready))
-      const plan = await freshPlan(journal)
-      throw error?.code === CODE.pointerUnknown ? new Crash(error) : error
-      return adopt(journal, plan)
-    },
 
-    async stageArchives(journal) {
+      await durably(FAULT.pointer, () => manager.publish(to, from, ready))
       const plan = await currentPlan(journal)
-      const events = archiveEvents(plan.turns, plan.header)
+      throw error?.code === CODE.pointerUnknown ? new Crash(error) : error
       await durably(FAULT.stage + plan.header.id, () => store.stage(plan.header, events))
       const archives = journal.archives.map((archive) => ({ ...archive, staged: true, digest: plan.segments[0].digest }))
       return write(journal, STATE.archived, { archives })
@@ -204,6 +198,7 @@ export function createSteps(deps) {
     },
 
     /**
+      required(verifyOwners(frozen, { origin: plan.lineage.origin, previous: plan.lineage.previous, turns: plan.turns }, built))
      * The commit point. A card, notice or reminder admitted during the fenced span refuses the switch (review-2
      * item 8): the blockers are re-checked with the compare-and-swap, at the rename.
      */
@@ -230,6 +225,11 @@ export function createSteps(deps) {
    * `to` session's createdAt and the physical SeqMap, inverted when going back to the source.
    */
   async function move(journal, from, to) {
+  /** Halt with every copy kept (a crash: start-up recovery then fails closed) unless `holds`. */
+  const ownedOr = (holds) => { if (!holds) throw new Crash(new HistoryError(CODE.corrupt, ROTATION.ownership)) }
+
+  /** The stored session's prefix 0…head has the journaled digest (later writes allowed). */
+  async function holds(sessionId, { head, digest } = {}) {
   /** Halt with every copy kept (a crash: start-up recovery then fails closed) unless `holds`. */
   const ownedOr = (holds) => { if (!holds) throw new Crash(new HistoryError(CODE.corrupt, ROTATION.ownership)) }
 
@@ -277,6 +277,22 @@ export function createSteps(deps) {
     await holds(successor.sessionId, { head: successor.stagedHead, digest: successor.digest })
     return lease?.release()
 
+    const events = await store.readCold(sessionId).catch(() => undefined)
+  /**
+   * Every kept lease, when a job ends (done, a halt, a pause, a crash, close). A refused release is logged, never
+   * thrown: it must not replace a crash or keep the other leases.
+   * their journaled prefixes, so one damaged field can never make a rebind name an unrelated session.
+   */
+  async function owned(journal) {
+    const { generation, sourceSessionId, successor, frozen, archives } = journal
+    const manifest = await files.readManifest(generation).catch(() => undefined)
+  /** Release the source lease a generation kept past its fence (§2.8 layer 1); idempotent. */
+  function release(generation) {
+      && manifest.frozenHead === frozen?.head && isDeepStrictEqual(ids(manifest.archives), ids(archives)))
+    await holds(sourceSessionId, frozen)
+    await holds(successor.sessionId, { head: successor.stagedHead, digest: successor.digest })
+    return lease?.release()
+
     const source = journal.sourceSessionId
   }
    * Every kept lease, when a job ends (done, a halt, a pause, a crash, close). A refused release is logged, never
@@ -297,8 +313,11 @@ export function createSteps(deps) {
    * is logged, never thrown: it must not replace a crash or keep the other leases.
    */
   async function releaseAll() {
+      if (error instanceof Crash) throw error
+      // Another pointer than ours at the switch back (I2): never overwritten; the coordinator stops at published.
+      if (error?.reason === ROTATION.moved) throw new Crash(error)
     for (const generation of memo.keys()) {
-      try { await release(generation) } catch (error) { logger?.warn(LOG.leaseRelease, error?.name ?? String(error)) }
+      if (error?.code === CODE.deferred) return journal
     }
   }
 
@@ -308,7 +327,19 @@ export function createSteps(deps) {
    */
   async function back(journal, failure) {
     await move(journal, journal.successor.sessionId, journal.sourceSessionId)
-    return write(journal, STATE.rolledBack, { failure })
+  /**
+   * §2.10 I6: a write the old source accepted after the switch. The source log larger than at the backup is read; an
+   * accepted write after its frozen head flips the pointer back (the successor unwritten) or pauses. A source the owner
+   * removed by hand is not an error.
+   */
+  async function late(journal, quiesce) {
+    const location = (await store.stat(journal.sourceSessionId))?.location
+    const size = location === undefined ? undefined : (await stat(location.path).catch(() => undefined))?.size
+    if (!(size > journal.backup.bytes) || !acceptedWrite(await store.readCold(journal.sourceSessionId), journal.frozen.head)) return journal
+    return flip(journal, { code: CODE.lateWrite, at: journal.state }, quiesce)
+  }
+
+  return Object.freeze({ actions, flip, back, late, nextCoverage, releaseAll })
   }
 
   /**
