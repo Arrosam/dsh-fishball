@@ -26,7 +26,7 @@ uses (dsh-test-support's react-shim has only Children.toArray).
 | [staged.mjs](<staged.mjs>) | (3) identity, wake, events, links, advanced: dirty dots, Discard / Save, validation, one mutate, leaving a dirty tab | SET4-STG-ST-01/02, DT-01, BVA-01 | 18 |
 | [targets.mjs](<targets.mjs>) | (4) list, Add DSH, parent card, folding remote card, token writes, confirmations, Connect / Retry / Cancel | SET4-TGT-* | 17 |
 | [connect-races.mjs](<connect-races.mjs>) | R-FIX-FUI F5 / F6 on a target card's Connect (unchanged behaviour, kept) | CONNECT-ST-01…04, CONNECT-DT-01 | 10 |
-| [hosted.mjs](<hosted.mjs>) | (5) Exposed URL card (the URL only, no port input), Test, delivery tag, read-only Fishball port row and tunnel target from the launch answer, Restart needed (saved URL host vs launch.trustedHost) | SET4-HOST-* | 26 |
+| [hosted.mjs](<hosted.mjs>) | (5) Exposed URL card (the URL field, Test, delivery tag only; no port row, tunnel target or busy-port bar whatever the launch answer), Restart needed (saved URL host vs launch.trustedHost) | SET4-HOST-* | 25 |
 | [addons.mjs](<addons.mjs>) | (6) Add-ons slot and props, the task board card; (7) Plugins list and switches | SET4-ADD-*, SET4-PLG-* | 6 |
 | [config.mjs](<config.mjs>) | core's Config (high-risk, wake) and the brand status snapshot (unchanged, kept) | HIGHRISK-CFG, WAKE-SET-CFG, BRAND-STATUS | 15 |
 | ../native-fishball-settings.test.mjs | the two hosts: Settings → Fishball, add-on slot per host, one namespace, Plugin details | SET4-HOSTS-* | 6 |

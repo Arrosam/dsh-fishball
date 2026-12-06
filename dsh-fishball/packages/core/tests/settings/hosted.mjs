@@ -3,16 +3,15 @@
  * on Connections ([data-fishball-exposed-url], Test [data-fishball-exposed-test] with its four results, the
  * delivery tag Sent to {name} / Waiting / Local default from GET api/fishball/exposure). The card stages the
  * Exposed URL only (rule A: https, http only on loopback, no user or password, no ? or #, a trailing slash added,
- * empty = the local default; Save writes one mutate of exposure.url alone). The Fishball port is not a Fishball
- * setting (owner, 2026-12-06): there is no port input. Read-only below the URL, from GET
- * api/dsh-instance-child/launch {requestedPort, port, busy, trustedHost}: the port row ([data-fishball-port]:
- * Automatic / Listening on {port} / '{requestedPort} in use · on {port}'; no launch answer, no row) and the tunnel
- * target http://127.0.0.1:<requestedPort>/ ([data-fishball-tunnel], only with a requestedPort). The Restart needed
+ * empty = the local default; Save writes one mutate of exposure.url alone). Fishball's settings neither show nor
+ * know the child port (owner, 2026-12-06: Fishball is a complete DSH the instance manages): no port row
+ * ([data-fishball-port]), no tunnel target ([data-fishball-tunnel]), no busy-port bar ([data-fishball-port-busy]),
+ * whatever GET api/dsh-instance-child/launch {requestedPort, port, busy, trustedHost} answers. The Restart needed
  * bar ([data-settings-restart], its button POSTs api/dsh-instance-child/restart) shows while the saved Exposed
  * URL's non-loopback host (null for none or loopback) differs from launch.trustedHost; a stored exposure.port
  * plays no part. Not hosted: none of these.
  *
- * Techniques: DT (host → card; stored URL × delivery → tag; launch → port row and tunnel; saved URL host ×
+ * Techniques: DT (host → card; stored URL × delivery → tag; launch → no port elements; saved URL host ×
  * trustedHost → bar; Test answer → result), BVA / EP (URL partitions on Save).
  */
 import assert from 'node:assert/strict'
@@ -41,10 +40,9 @@ async function hostedPage(t, { hosted = true, core = {}, read, start } = {}) {
 
 export function registerHostedCases() {
   for (const [part, hosted] of [['hosted child', true], ['not hosted', false]]) {
-    caseTest('SET4-HOST-DT-01', part, part + ': the Exposed URL card, its URL field and the Fishball port row are ' + (hosted ? 'present' : 'absent') + '; the card has no other input (no port input)', async (t) => {
+    caseTest('SET4-HOST-DT-01', part, part + ': the Exposed URL card and its URL field are ' + (hosted ? 'present' : 'absent') + '; the card has no other input', async (t) => {
       const h = await hostedPage(t, { hosted, start: launch(FIXTURE.port) })
-      assert.deepEqual([Boolean(h.card()), Boolean(h.input(MARK.exposedUrl)), Boolean(h.shownBy(MARK.port))], [hosted, hosted, hosted])
-      assert.equal(h.input(MARK.port), undefined, 'a port input')
+      assert.deepEqual([Boolean(h.card()), Boolean(h.input(MARK.exposedUrl))], [hosted, hosted])
       if (hosted) assert.deepEqual(h.page.within(h.card(), (n) => n.tag === 'input'), [h.input(MARK.exposedUrl)])
     })
   }
@@ -103,21 +101,17 @@ export function registerHostedCases() {
     })
   }
 
-  // The read-only port row and tunnel target, from the launch answer only.
-  for (const [part, start, tag, tunnel] of [
-    ['automatic', launch(null), WORD.automatic, null],
-    ['listening', launch(FIXTURE.port), WORD.listening(FIXTURE.port), WORD.tunnel(FIXTURE.port)],
-    ['busy', launch(FIXTURE.port, { port: FIXTURE.busyPort, busy: true }), WORD.portBusy(FIXTURE.port, FIXTURE.busyPort), WORD.tunnel(FIXTURE.port)],
-    ['no launch answer', undefined, null, null],
+  // Whatever the launch answer, Connections draws no port element (rendered at all, shown or hidden).
+  for (const [part, start] of [
+    ['automatic', launch(null)],
+    ['fixed', launch(FIXTURE.port)],
+    ['busy', launch(FIXTURE.port, { port: FIXTURE.busyPort, busy: true })],
   ]) {
-    caseTest('SET4-HOST-DT-04', part, 'launch ' + show(start) + ' → the port row ' + (tag === null ? 'absent' : show(tag)) + ', the tunnel target ' + (tunnel === null ? 'absent' : show(tunnel)), async (t) => {
+    caseTest('SET4-HOST-DT-04', part, 'launch ' + show(start) + ' → no port row, tunnel target or busy-port bar', async (t) => {
       const h = await hostedPage(t, { core: stored(undefined, FIXTURE.otherPort), start })
-      const row = h.shownBy(MARK.port)
-      if (tag === null) assert.equal(row, undefined, 'a port row')
-      else assert.ok(row && h.page.text([row]).includes(tag), row && h.page.text([row]))
-      const target = h.shownBy(MARK.tunnel)
-      if (tunnel === null) assert.equal(target, undefined, 'a tunnel target')
-      else assert.equal(target && h.page.text([target]), tunnel)
+      await h.page.until(() => h.page.world.fetches.some((f) => f.path === new URL(ROUTE.launch, FIXTURE.base).pathname))
+      assert.ok(h.card(), 'the Exposed URL card')
+      assert.deepEqual([MARK.port, MARK.tunnel, MARK.portBusy].filter((mark) => h.page.byAttr(mark).length > 0), [])
     })
   }
 

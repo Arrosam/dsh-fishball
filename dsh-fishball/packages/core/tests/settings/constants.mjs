@@ -3,7 +3,7 @@
  * branch design/fb-exposed-url, docs/design/settings-redesign/{README.md,copy.js}; contracts in
  * docs/design/settings-redesign/IMPLEMENTATION.md). Sources, and only these: the design's copy (English), the
  * requirements relayed by the lead (2026-12-06: the five tabs, the save rule, the staged cards and their rules,
- * the targets, the hosted Exposed URL card and Fishball port, the add-on slots, the plugins list), the public
+ * the targets, the hosted Exposed URL card without the child port, the add-on slots, the plugins list), the public
  * data attributes the page carries, core's published contracts (contracts/constants.js, fishball-shared
  * ui-seam SEAM_TARGETS) and DSH's public client contracts. No value comes from client.settings.js.
  */
@@ -64,8 +64,10 @@ export const MARK = Object.freeze({
   wakeClass: 'data-fishball-wake-class',
   exposedUrl: 'data-fishball-exposed-url',
   exposedTest: 'data-fishball-exposed-test',
+  /** The child-port elements the page must never draw (owner, 2026-12-06). */
   port: 'data-fishball-port',
   tunnel: 'data-fishball-tunnel',
+  portBusy: 'data-fishball-port-busy',
   addon: 'data-fishball-addon',
   plugin: 'data-fishball-plugin',
   targets: 'data-fishball-targets',
@@ -114,10 +116,7 @@ export const WORD = Object.freeze({
   saved: '✓ Saved', save: 'Save', discard: 'Discard', discardQ: 'Discard changes?',
   restartNeeded: 'Restart needed', restartFishball: 'Restart Fishball',
   builtIn: 'Built in', noTargets: 'No DSH targets', localDefault: 'Local default', waiting: 'Waiting',
-  sentTo: (name) => 'Sent to ' + name, automatic: 'Automatic', listening: (port) => 'Listening on ' + port,
-  portBusy: (requested, actual) => requested + ' in use · on ' + actual,
-  /** The tunnel target shown under the port row (the requested port on loopback). */
-  tunnel: (port) => 'http://127.0.0.1:' + port + '/',
+  sentTo: (name) => 'Sent to ' + name,
   /** The Test's results (requirement C) as the page names them. */
   test: Object.freeze({ reachable: 'Reachable', unreachable: 'Not reachable', 'not-fishball': 'Not Fishball', 'blocks-framing': 'Blocks framing' }),
   /** Field labels the staged rows are found by (copy.js label). */
