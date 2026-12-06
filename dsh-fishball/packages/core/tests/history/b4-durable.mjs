@@ -454,10 +454,11 @@ export function registerDurableCases() {
     await assert.rejects(files.swap(file, P.mine, P.stored, () => { throw refused }), (error) => error === refused)
     assert.deepEqual(JSON.parse(await contentOf(file)), P.stored)
   })
-  swapCase('HT-DUR-DT-03', 'link fails', 'swap whose link fails after the aside rename: rejects and the expected pointer is restored in the file', P.stored, async ({ file, files }) => {
+  // Only the temp's link fails; the restore of the aside copy (however it is made) is not faulted.
+  swapCase('HT-DUR-DT-03', 'link fails', 'swap whose link of the temp fails after the aside rename: rejects and the expected pointer is restored in the file', P.stored, async ({ file, files }) => {
     await assert.rejects(files.swap(file, P.mine, P.stored))
     assert.deepEqual(JSON.parse(await contentOf(file)), P.stored)
-  }, (file) => ({ fail: failOn([SPY.link], (target) => target === file, fsError(SPY.errno.EIO)) }))
+  }, (file) => ({ fail: (op, target, args) => (op === SPY.link && target === file && String(args[0]).endsWith(REQ.tempSuffix) ? fsError(SPY.errno.EIO) : undefined) }))
 }
 
 /** swap's durable order for file in a spy log (§2.10 I2): the temp is fsynced before the aside rename (when a pointer

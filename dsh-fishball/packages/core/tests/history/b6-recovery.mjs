@@ -3,8 +3,9 @@
  * resume()) and the test-only faults port (block B6; ARCHITECTURE.md §2.5, §2.7 "Faults", §5.3, superseded by
  * §2.10 v3: the settle table, nothing is ever deleted). Black box over the rig of b6-fixtures.mjs.
  *
- * - HT-REC-DT-01: every row of §2.10's settle table without a failure, through both entry points (rows that go
- *   back after publication need the coordinator's flip / rebind back, so only through the coordinator). Each state
+ * - HT-REC-DT-01: every row of §2.10's settle table without a failure, through both entry points (rows that may go
+ *   back after publication, done + successor's late-write check included, need the coordinator's flip / rebind back,
+ *   so only through the coordinator). Each state
  *   is reached by a real run cut at the fault point after that state's journal write (or a completed / failed
  *   run), then the pointer is changed where the row says so.
  * - HT-CRASH-<point>-<phase>: for every durable write of a successful rotation (§2.10's fault points), every
@@ -133,7 +134,8 @@ const ROWS = [
   // [row, reach, change, class, coordinator only]
   ['none, pointer names the source', async () => {}, undefined, 'nothing'],
   ['none, no pointer (fresh profile)', async () => {}, (rig) => rig.removePointer(), 'nothing'],
-  ['done, successor', full(), undefined, 'nothing'],
+  // done + successor runs the I6 late-write check, which may flip back: the coordinator's (a bare recover has no flip).
+  ['done, successor', full(), undefined, 'nothing', true],
   ['done, a pointer naming another session (the owner\'s pointer is followed)', full(), other, 'nothing'],
   ['done, the pointer moved back to the source', full(), toSource, 'movedBack', true],
   ['rolled-back (with failure), source', full((rig) => { rig.store.fail.stage = nth(1, hostError()) }), undefined, 'nothing'],
