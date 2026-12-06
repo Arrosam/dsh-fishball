@@ -104,6 +104,7 @@ function tailOf(frozen, fold, turns) {
   // DSH lets a tool/result replacement rewrite exactly one tool/result's content (surface.ts).
   const placeOf = (seq) => (frozen[seq].type === EVENT.toolResult && shadowed.has(seq) ? placeOf(shadowed.get(seq)[0]) : seq)
   const headless = frozen[fold.nodes[0]]?.type === EVENT.systemMessage ? fold.nodes.slice(1) : fold.nodes
+  const startOf = (seq) => (turns.at[seq] === null ? seq : turns.starts.get(turns.at[seq]))
   const kept = new Map()
   const detached = new Map()
   let pending = []
@@ -115,15 +116,14 @@ function tailOf(frozen, fold, turns) {
       continue
     }
     kept.set(place, seq)
-    const turn = turns.at[place]
     // Before the turn's start, unless that turn is already under way (a compaction inside a turn).
-    if (pending.length > 0) detached.set(turn === null || turn === lastTurn ? place : turns.starts.get(turn), pending)
+    if (pending.length > 0) detached.set(turns.at[place] === lastTurn ? place : startOf(place), pending)
     pending = []
-    lastTurn = turn
+    lastTurn = turns.at[place]
   }
   detached.set(frozen.length, pending)
   const first = Math.min(...kept.keys())
-  const start = first === Infinity || turns.at[first] === null ? first : turns.starts.get(turns.at[first])
+  const start = first === Infinity ? first : startOf(first)
   // Outside-turn events after the last dropped turn belong to the tail (the next turn's queued input).
   const dropped = turns.ends.findLast((seq) => seq < start)
   const cut = dropped === undefined ? Math.min(start, turns.starts.values().next().value ?? start) : dropped + 1
