@@ -97,6 +97,8 @@ const LOG_CODE = Object.freeze({
   ownerGap: 'history-owner-gap',
   /** An owner message of the frozen source is neither archived nor carried by the successor (§2.10 I3): no switch. */
   ownerGap: 'history-owner-gap',
+  /** An owner message of the frozen source is neither archived nor carried by the successor (§2.10 I3): no switch. */
+  ownerGap: 'history-owner-gap',
   /** The pointer was moved by something else than this rotation (§2.10 I5): everything follows the disk, no new rotation here. */
   pointerMoved: 'history-pointer-moved',
 })
@@ -122,6 +124,8 @@ const LOG = Object.freeze({
 const ROTATION = Object.freeze({
   /** HistoryError.reason of a deferral (code LOG_CODE.deferred). */
   defer: Object.freeze({ busy: 'busy', notOwned: 'not-owned', lock: 'lock', lease: 'lease', head: 'head', blockersSeparator: ',' }),
+  /** HistoryError.reason of a manifest or session that disagrees with its journal before a rebind (code LOG_CODE.corrupt, §2.10 I4). */
+  ownership: 'ownership',
   /** HistoryError.reason of a plan that no longer matches the log (code LOG_CODE.verifyFailed). */
   stale: 'stale-plan',
   /** HistoryError.reason of a publish whose pointer no longer names the source (code LOG_CODE.publishFailed). */
@@ -196,6 +200,8 @@ export const HISTORY = Object.freeze({
     journal: 'journal.json',
     manifest: 'manifest.json',
     seqMap: 'seqmap.json',
+    /** The pointer a switch replaced (durable.js swap, §2.10 I2): kept, and linked back after a crash in the switch. */
+    asideSuffix: '.prev',
     backup: 'backup',
     /** The process lock (fence.js): dsh-atomic-write's withFileLock appends its own '.lock'. */
     /** The pointer a switch replaced (durable.js swap, §2.10 I2): kept, and linked back after a crash in the switch. */

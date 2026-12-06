@@ -8,6 +8,7 @@
  * (its coverage) and seqmap (its SeqMap); lineageOf finds them. Generation 0 has neither.
  */
 import path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { stat } from 'node:fs/promises'
 import { coverage } from './coverage.js'
 import { project } from './projection.js'
@@ -38,9 +39,6 @@ const inverted = ({ seqs, turns }, successor) => ({
   seqs: seqs.map(({ successorSeq, source }) => ({ successorSeq: source.seq, source: { sessionId: successor, seq: successorSeq } })),
   turns: turns.map(({ sourceTurn, successorTurn }) => ({ sourceTurn: successorTurn, successorTurn: sourceTurn })),
 })
-
-/** The marker a fence callback returns when the plan no longer matches the frozen log. */
-const STALE = Symbol('stale-plan')
 
 /**
  * @param {object} deps  createRotation's deps (ARCHITECTURE.md §2.7) and its `writer` (writer.js)
@@ -115,18 +113,14 @@ export function createSteps(deps) {
    * §2.10 I2: the one pointer switch, forward and back, a compare-and-swap from `from` (`ready` runs right before it).
    * A failed switch has put `from` back; one whose restore failed too is uncertain and halts the coordinator.
    */
-  async function switchPointer(from, to, ready) {
-    try {
+   * §2.10 I2: the one pointer switch, forward and back, a compare-and-swap from `from` (`ready` runs right before it).
+   * A failed switch has put `from` back; one whose restore failed too is uncertain and halts the coordinator.
       await durably(FAULT.pointer, () => manager.publish(to, from, ready))
     } catch (error) {
-      throw error?.code === CODE.pointerUnknown ? new Crash(error) : error
-    }
-  }
-
   /** The pointer that named the source before this generation published (none of history's fields for generation 0). */
-  async function previousPointer(sessionId) {
+      await durably(FAULT.pointer, () => manager.publish(to, from, ready))
     const { generation } = await lineageOf(sessionId)
-    return generation === undefined ? { sessionId } : { sessionId, generation, manifest: files.manifestRef(generation) }
+      throw error?.code === CODE.pointerUnknown ? new Crash(error) : error
   }
 
   const actions = {
@@ -204,6 +198,7 @@ export function createSteps(deps) {
       journal = await write(journal, STATE.backedUp, { successor: intent })
       const { cwd, agentPreset } = plan.source
       await durably(FAULT.stage + id, () => store.stage({ id, cwd, createdAt, ...(agentPreset === undefined ? {} : { agentPreset }) }, built.events))
+      required(verifyOwners(frozen, { origin: plan.lineage.origin, previous: plan.lineage.previous, turns: plan.turns }, built))
       await durably(FAULT.seqMap, () => files.writeSeqMap(journal.generation, built.seqMap))
       await durably(FAULT.manifest, () => files.writeManifest({
         generation: journal.generation, previous: journal.sourceSessionId, current: id, frozenHead: frozen.at(-1).seq,
@@ -240,11 +235,35 @@ export function createSteps(deps) {
    * `to` session's createdAt and the physical SeqMap, inverted when going back to the source.
    */
   async function move(journal, from, to) {
+  /** Halt with every copy kept (a crash: start-up recovery then fails closed) unless `holds`. */
+  const ownedOr = (holds) => { if (!holds) throw new Crash(new HistoryError(CODE.corrupt, ROTATION.ownership)) }
+
+  /** The stored session's prefix 0…head has the journaled digest (later writes allowed). */
+  async function holds(sessionId, { head, digest } = {}) {
+    const events = await store.readCold(sessionId).catch(() => undefined)
+    ownedOr(events !== undefined && digest !== undefined && eventsDigest(events.slice(0, head + 1)) === digest)
+  }
+
+  /**
+   * §2.10 I4: before any reference moves, the manifest agrees with the journal field by field and both sessions hold
+   * their journaled prefixes, so one damaged field can never make a rebind name an unrelated session.
+   */
+  async function owned(journal) {
+    const { generation, sourceSessionId, successor, frozen, archives } = journal
+    const manifest = await files.readManifest(generation).catch(() => undefined)
+    const ids = (list) => list.map(({ sessionId, digest }) => [sessionId, digest])
+    ownedOr(manifest?.generation === generation && manifest.previous === sourceSessionId && manifest.current === successor?.sessionId
+      && manifest.frozenHead === frozen?.head && isDeepStrictEqual(ids(manifest.archives), ids(archives)))
+    await holds(sourceSessionId, frozen)
+    await holds(successor.sessionId, { head: successor.stagedHead, digest: successor.digest })
+  }
+
     const source = journal.sourceSessionId
     const [{ header }, seqMap, { origin }] = await Promise.all([store.stat(to), files.readSeqMap(journal.generation), lineageOf(source)])
     const physical = physicalSeqMap(seqMap, origin)
     await durably(FAULT.rebind, () => registry.rebind({ from, to, createdAt: header.createdAt, seqMap: to === source ? inverted(physical, from) : physical }))
   }
+    await owned(journal)
 
   /** The source lease a generation kept past its fence (§2.8 layer 1), now the caller's to release. */
   function take(generation) {
@@ -297,6 +316,9 @@ export function createSteps(deps) {
     } catch (error) {
       // A refused fence is retried by the next job (meanwhile finish is retried forward, equally safe).
       if (error instanceof Crash || error?.code === CODE.deferred) throw error
+      if (error instanceof Crash) throw error
+      // Another pointer than ours at the switch back (I2): never overwritten; the coordinator stops at published.
+      if (error?.reason === ROTATION.moved) throw new Crash(error)
       logger?.warn(LOG.paused, journal.generation, error?.code ?? CODE.stepFailed)
       return write(journal, STATE.paused, { failure: failure ?? { code: codeOf(error), at: journal.state } })
     } finally {
