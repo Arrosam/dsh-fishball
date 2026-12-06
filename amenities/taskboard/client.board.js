@@ -316,11 +316,11 @@ window.__ModuleLoader__.load({
           id: BOARD.name, kind: BOARD.kind, keepMounted: true, title: () => t('title'),
           guide: [{ id: BOARD.guide.id, order: BOARD.guide.order, title: () => t('title'), description: () => t('guideDescription'), icon: IconChecklistOutlineRegular }],
         }), BOARD.name + ': tab type')
-        // Each slot entry: its registration and the component it draws.
-        const slot = (name, registration, component, label) => ctx.effect(() => ctx.slots.inject(name, () => ctx.slots.register({ name, locale: BOARD.locale, ...registration }, component)), BOARD.name + ': ' + label)
-        slot(BOARD.tabSlot, { key: BOARD.name }, makeTab(ctx, feed, t), 'tab body')
-        slot(BOARD.header.slot, { id: BOARD.header.id, order: BOARD.header.order }, makeHeaderEntry(ctx, feed, t), 'header entry')
-        slot(BOARD.waitingSlot, { id: BOARD.name }, makeReviewRow(ctx, t), 'chat review row')
+        // Each slot entry: its registration and the maker of the component it draws (made at each injection).
+        const slot = (name, registration, make, label) => ctx.effect(() => ctx.slots.inject(name, () => ctx.slots.register({ name, locale: BOARD.locale, ...registration }, make())), BOARD.name + ': ' + label)
+        slot(BOARD.tabSlot, { key: BOARD.name }, () => makeTab(ctx, feed, t), 'tab body')
+        slot(BOARD.header.slot, { id: BOARD.header.id, order: BOARD.header.order }, () => makeHeaderEntry(ctx, feed, t), 'header entry')
+        slot(BOARD.waitingSlot, { id: BOARD.name }, () => makeReviewRow(ctx, t), 'chat review row')
       }
       return { apply }
     }
