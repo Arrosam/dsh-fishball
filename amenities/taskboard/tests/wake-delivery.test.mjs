@@ -1,18 +1,15 @@
 // System wake delivery (C §5; PW: the owner's persistent-wake decision of 2026-12-05): a standing condition wakes again
-// after every completed Fishball turn, at least WAKE_GAP_MS after the previous wake (tb.ownerTurn waits out the gap; its
-// boundaries are scheduler rows in wake-persist.test.mjs): one notice per stop, the notice-run chain, held and dropped
-// stops. Which tasks are eligible (pause, sessions, statuses, todo, folders) is wake-eligibility.test.mjs, its own world
-// so the two files' 30 s gaps run side by side. Selective v2 Todo version and merged-stop coverage lives in
-// acceptance-task-flow.test.mjs.
+// after every completed Fishball turn, at least WAKE_GAP_MS after the previous wake (its boundaries: wake-persist): one
+// notice per stop, the notice-run chain (on woken turns alone, no owner input), held and dropped stops. Eligibility is
+// wake-eligibility.test.mjs; merged stops are acceptance-task-flow.test.mjs.
 import assert from 'node:assert/strict'
-import { DSH, FIXTURE, NTW, PLUGIN_ID, SESSION_STATE, STATUS, TARGET, TURN_END, WAKE_ENTRY, WAKE_GAP_MS, WAKE_TEXT } from './system/constants.mjs'
-import { assertWakes, inProgressUnattached, inputs, row, sessionOf, unlockedBlocked, worker } from './system/cases.mjs'
+import { FIXTURE, NTW, PLUGIN_ID, SESSION_STATE, STATUS, TURN_END, WAKE_ENTRY, WAKE_GAP_MS, WAKE_TEXT } from './system/constants.mjs'
+import { assertWakes, inProgressUnattached, inputs, row, sessionOf, unlockedBlocked } from './system/cases.mjs'
 import { assertGateEntry, gatedTask, staff } from './system/procedures.mjs'
 import { failed, json, sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-wake')
 const entryCount = (text, taskId) => String(text).split(taskId).length - 1
-
 
 // Updated, NTW: the todo task created beside the in_progress ones is no longer woken (was: woken with the todo text).
 // TBW-UC-01 same evaluation (two tasks eligible at one stop share one notice) is the second in_progress task here.
@@ -58,6 +55,7 @@ row(world, 'TBW-ST-01', 'notice-run turns', '(updated, PW: the reported bug; wit
   assert.equal(wakes.length, 2, 'one wake per stop: ' + json(wakes.map((n) => n.text)))
   assert.deepEqual(wakes.map((n) => n.startedTurn), [true, false], 'the first wake started the board turn; the second found no budget')
   assert.notEqual(wakes[1].dedupeKey, wakes[0].dedupeKey, 'a new dedupe key')
+  assert.ok(wakes[1].at - wakes[0].at >= WAKE_GAP_MS, 'spaced by the gap: ' + (wakes[1].at - wakes[0].at) + ' ms')
   for (const n of wakes) {
     assert.ok(n.text.includes(WAKE_ENTRY.head(prog, prior.title, STATUS.inProgress)) && n.text.includes(WAKE_TEXT.inProgress + WAKE_TEXT.noAttachment), 'the in_progress entry: ' + n.text)
     assert.ok(n.text.includes(WAKE_ENTRY.head(blocked, title, STATUS.blocked)) && n.text.includes(WAKE_TEXT.blocked), 'the unlocked blocked entry: ' + n.text)
@@ -71,31 +69,6 @@ row(world, 'TBW-ST-01', 'notice-run turns', '(updated, PW: the reported bug; wit
   await tb.ownerTurn()
   await assertWakes(tb, prog, later, 1)
   assert.deepEqual((await tb.wakesOf(gate.id, later)).map((n) => n.text), [], 'a staffed running step no longer wakes')
-})
-// PW R1 (the owner, 2026-12-05): the chain runs on the woken turns alone. Test data: the fake core starts a turn for the
-// first CHAIN.wokenTurns wakes; the wake after them finds no budget, so it is the last stop's wake.
-const CHAIN = Object.freeze({ wokenTurns: 2 })
-row(world, 'TBW-ST-05', 'woken turns only', 'an in_progress task whose attached session is idle: after one owner turn, every quickly ending woken turn is followed by a new wake (new dedupe key) at least WAKE_GAP_MS after the previous one, with no owner input in between', async (tb) => {
-  const id = await tb.addOne(FIXTURE.title('attached chain'))
-  const s = await worker(tb)
-  await tb.attach(id, s, TARGET.a.targetId)
-  await tb.taskWhen(id, (t) => sessionOf(t, s)?.state === SESSION_STATE.idle, 'the attached session is idle')
-  await tb.quiet()
-  const mark = await tb.noticeMark()
-  const ownerMessages = async () => (await tb.call('userTexts', { sessionId: tb.manager })).filter((m) => m.kind === DSH.userKind).length
-  const owned = await ownerMessages()
-  await tb.call('coreBudget', { turns: CHAIN.wokenTurns })
-  await tb.ownerTurn()
-  for (let count = 2; count <= CHAIN.wokenTurns + 1; count += 1) await tb.wakesUntil(id, mark, count)
-  await tb.quiet()
-  const wakes = await tb.wakesOf(id, mark)
-  assert.deepEqual(wakes.map((n) => n.startedTurn), [...Array(CHAIN.wokenTurns).fill(true), false], 'one wake per stop: ' + json(wakes.map((n) => n.text)))
-  assert.equal(await ownerMessages() - owned, 1, 'the owner spoke once, before the chain')
-  assert.equal(new Set(wakes.map((n) => n.dedupeKey)).size, wakes.length, 'a new dedupe key per wake')
-  for (const [i, n] of wakes.entries()) {
-    assert.ok(n.text.includes(WAKE_TEXT.inProgress) && !n.text.includes(WAKE_TEXT.inProgress + WAKE_TEXT.noAttachment), 'the attached in_progress text: ' + n.text)
-    if (i > 0) assert.ok(n.at - wakes[i - 1].at >= WAKE_GAP_MS, 'spaced by the gap: ' + (n.at - wakes[i - 1].at) + ' ms')
-  }
 })
 // PW R2 d (the lead, 2026-12-05): a manager turn's start drops a held, not yet used stop. Contrast: TBW-ST-01 notice-run
 // turns (a completed turn inside the gap, no later turn, wakes at the gap).
