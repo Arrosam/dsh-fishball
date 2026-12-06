@@ -61,9 +61,55 @@ export function throwingQuoteSpy() {
   spy.actions = Object.freeze({ insertQuote(text, summary) { spy.calls.push({ text, summary }); throw new Error('fbtest composer refused') } })
   return spy
 }
+/**
+ * SHARE R6 (focus): with `dom`, every drawn host node gets a page element at each commit, before effects run (its render
+ * slot keeps it as React keeps a DOM node; one no longer drawn is removed, losing focus), in drawn order under the body,
+ * so a page's DOM queries and focus moves act on the drawn tab. The document's activeElement is the one focused, connected
+ * element, else the body; getClientRects is empty for an element outside the document or under [hidden], as in a browser.
+ */
+function pageDom(w) {
+  const byNode = new WeakMap()
+  const mirrored = new Set()
+  let active = null
+  const connected = (el) => { for (let at = el; at; at = at.parentElement) if (at === w.dom.html) return !el.removed; return false }
+  const hiddenUp = (el) => { for (let at = el; at; at = at.parentElement) if (at.hasAttribute(HOOK.hidden)) return true; return false }
+  Object.assign(w.dom.Element.prototype, {
+    focus() { if (active) active.focused = false; active = this; this.focused = true },
+    blur() { this.focused = false; if (active === this) active = null },
+    getClientRects() { return connected(this) && !hiddenUp(this) ? [this.getBoundingClientRect()] : [] },
+  })
+  function place(nodes, parent, slotOf, seen) {
+    const kids = []
+    for (const node of nodes) {
+      const path = typeof node === 'string' ? undefined : slotOf(node)
+      if (path === undefined) continue
+      w.dom.hostRef(path, node.tag, { ...node.props, ref: undefined })
+      const el = w.dom.elementAt(path, node.tag)
+      if (el.parentElement !== parent || el.removed) parent.append(el)
+      byNode.set(node, el)
+      seen.add(el)
+      mirrored.add(el)
+      kids.push(el)
+      place(node.children ?? [], el, slotOf, seen)
+    }
+    parent.children = [...kids, ...parent.children.filter((c) => !mirrored.has(c))]
+  }
+  return {
+    commit(tree, slotOf) {
+      const seen = new Set()
+      place(tree, w.dom.body, slotOf, seen)
+      for (const el of mirrored) if (!seen.has(el) && !el.removed) { el.blur(); el.remove() }
+    },
+    document(doc) { Object.defineProperty(doc, 'activeElement', { configurable: true, get: () => (active && connected(active) ? active : doc.body) }) },
+    elementOf: (node) => byNode.get(node) ?? null,
+  }
+}
 // MOTION: `media` is what the page's matchMedia answers ((query) => boolean; the reduced-motion rows), when given.
-export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteSpy(), lang = 'en', open = V3.defaultId, media } = {}) {
-  const w = createWorld({ lang, hostRefs: true, clients: [{ id: TASKBOARD.moduleId, file: exportPath(TASKBOARD.package, TASKBOARD.clientExport) }] })
+// SHARE R6: `dom` gives every drawn node a page element (pageDom) for the focus rows.
+export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteSpy(), lang = 'en', open = V3.defaultId, media, dom = false } = {}) {
+  let mirror = null
+  const w = createWorld({ lang, hostRefs: true, clients: [{ id: TASKBOARD.moduleId, file: exportPath(TASKBOARD.package, TASKBOARD.clientExport) }], ...(dom ? { shimOptions: { commit: (tree, slotOf) => mirror.commit(tree, slotOf) } } : {}) })
+  if (dom) mirror = pageDom(w)
   if (media) w.media = media
   // Ref'd host elements get page DOM elements; the scripted page has no layout engine, so their DOMRect is zero.
   Object.defineProperty(w.dom.Element.prototype, 'ownerDocument', { get: () => w.document })
@@ -71,6 +117,7 @@ export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteS
   // The sandbox document's addEventListener is a no-op: record listeners so a case can fire document events.
   const documentListeners = new Map()
   w.onDocument = (doc) => {
+    mirror?.document(doc)
     doc.addEventListener = (type, fn) => { documentListeners.set(type, [...(documentListeners.get(type) ?? []), fn]) }
     doc.removeEventListener = (type, fn) => { documentListeners.set(type, (documentListeners.get(type) ?? []).filter((f) => f !== fn)) }
   }
@@ -160,6 +207,9 @@ export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteS
       await page.settled()
     },
     answer(path, fn) { answers.set(path, fn) },
+    /** With `dom` (pageDom): the page element of a drawn node, and the document's active element. */
+    elementOf: (node) => mirror?.elementOf(node) ?? null,
+    activeElement: () => w.document.activeElement,
     fetches: () => w.fetches,
     lines: (role) => findAll(tree(), (n) => n.props?.role === role && textOf(n).trim() !== '').map((n) => textOf(n).trim()),
   }

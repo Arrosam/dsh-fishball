@@ -10,7 +10,7 @@ export const RIGHT_SIDEBAR = Object.freeze({ controller: 'sidebarRight', tabs: '
 export const HOOK = Object.freeze({
   root: 'data-fishball-taskboard', action: 'data-fishball-action', settingsAction: 'settings', backAction: 'back',
   settingsScreen: 'data-fishball-settings', summary: 'data-fishball-taskboard-summary', updaterModel: 'data-fishball-updater-model',
-  review: 'data-fishball-review', ariaLabel: 'aria-label', tooltipRole: 'tooltip', svg: 'svg', button: 'button', heading: 'h2',
+  review: 'data-fishball-review', ariaLabel: 'aria-label', tooltipRole: 'tooltip', svg: 'svg', button: 'button', heading: 'h2', hidden: 'hidden',
 })
 export const COPY = Object.freeze({
   settings: 'Task board settings', back: 'Back', judge: 'Turn-end judge', resume: 'Resume', imported: 'Enable imported tasks',

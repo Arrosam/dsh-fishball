@@ -82,7 +82,7 @@ table cases run every input of their partition (system/cases.mjs `inputs`), each
 | TBH-SHARE-EP-01 | EP en / zh | R9: titles, the numerals' "<status> (<n>)" labels and the × "Back" / "返回" unchanged, listed by every numeral and heading |
 | TBH-SHARE-EP-02, DT-03, TBM-ST-04 | rendered / ST | R7: a pressed numeral's and zone heading's computed background differ from unpressed and are not transparent; R8: listed and released sections wear fb-tb-enter on both paths; reduced motion runs no animation |
 
-Harness limits: the scripted page has page elements only for ref'd nodes, so R6 models one focused element and a click's own
-focus; a control drawn without a ref that keeps its node is assumed to keep focus (Chromium does), a moved focus must be a
-`focus()` on a ref'd element. The listed status's heading is read hook-free (the section's one heading button), since R1
+R6 runs with view/page.mjs `dom`: every drawn node gets a page element at each commit (kept by its render slot, removed
+when no longer drawn), the document answers activeElement, and a click first focuses the pressed button as Chromium does.
+The rendered Chromium rows are static snapshots without the client's script, so focus moves cannot run there. The listed status's heading is read hook-free (the section's one heading button), since R1
 names no hook for it. Whether listing a zone also presses its coinciding numeral is unspecified and not asserted.

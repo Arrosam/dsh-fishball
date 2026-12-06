@@ -278,30 +278,12 @@ async function listAndRelease(tab, group, all, rest, whileListed = () => {}) {
   return shape
 }
 
-// R6 harness: a document focuses one element at a time and a click focuses the pressed button (Chromium); the scripted page
-// has page elements only for ref'd nodes, so a control drawn without a ref is unseen (its own click focus is assumed kept).
-function trackFocus(tab) {
-  const hosted = () => tab.world.dom.hosted()
-  tab.world.dom.Element.prototype.focus = function focus() { for (const e of hosted()) e.focused = false; this.focused = true }
-  for (const e of hosted()) e.focused = false
-}
-const focusedNow = (tab) => tab.world.dom.hosted().filter((e) => e.focused && !e.removed)
-/** The page element of tree node `node`: its object ref's, else the one ref'd element of its tag carrying its data- and aria- hooks. */
-function elementOf(tab, node) {
-  const ref = node?.props?.ref
-  if (ref && typeof ref === 'object') return ref.current ?? null
-  const hooks = Object.entries(node?.props ?? {}).filter(([k, v]) => /^(data|aria)-/.test(k) && v !== undefined && v !== null && v !== false)
-  const same = tab.world.dom.hosted().filter((e) => !e.removed && e.localName === node?.tag && hooks.every(([k, v]) => e.getAttribute(k) === (v === true ? '' : String(v))))
-  return same.length === 1 ? same[0] : null
-}
-const describe = (e) => e.localName + show(Object.fromEntries(e.attributes))
-/** Focus is on `node`'s element; `stays` (the pressed control itself): or, `node` having no page element, nothing took focus. */
-function assertFocus(tab, node, stays, what) {
-  const focused = focusedNow(tab)
-  const own = elementOf(tab, node)
-  const ok = own ? focused.length === 1 && focused[0] === own : stays && focused.length === 0
-  const expected = node ? node.tag + show(Object.fromEntries(Object.entries(node.props ?? {}).filter(([k]) => /^(data|aria)-/.test(k)))) : 'nothing'
-  assert.ok(node && ok, what + ': focused ' + show(focused.map(describe)) + ', expected ' + expected + (own ? '' : ' (no page element)'))
+// R6: on Home with a page element per drawn node (page.mjs `dom`), a click first focuses the pressed button as Chromium does.
+const describe = (e) => (e ? e.localName + show(Object.fromEntries(e.attributes)) : 'nothing')
+/** The document's active element is `node`'s page element. */
+function assertFocus(tab, node, what) {
+  const [active, own] = [tab.activeElement(), tab.elementOf(node)]
+  assert.ok(own && active === own, what + ': focused ' + describe(active) + ', expected ' + describe(own))
 }
 /** Page-side (plain source): the computed background colour of the first element matching the selector. */
 const backgroundProbe = (sel) => { const el = document.querySelector(sel); return el ? getComputedStyle(el).backgroundColor : null }
@@ -544,26 +526,25 @@ export function registerHomeCases() {
   })
   const homeHeading = (tab) => findAll(tab.byAttr(H.sticky), (n) => n.tag === HOOK.heading)[0]
   const clearOf = (tab) => tab.action(HOME.action.clearFilter)[0]
-  /** R6 inputs: [label, setup steps, the pressed control, where focus lands, a stay (the pressed control itself), its aria-pressed then]. */
+  /** R6 inputs: [label, setup steps, the pressed control, where focus lands, its aria-pressed then]. */
   const FOCUS = Object.freeze([
-    ['a numeral', [], (tab) => pulseOf(tab, G.blocked.key), (tab) => pulseOf(tab, G.blocked.key), true, S.state.on],
-    ['a zone heading', [], (tab) => headingIn(tab, G.needs.key), (tab) => headingIn(tab, G.needs.key), true, S.state.on],
-    ['that zone heading again', [press(G.needs)], (tab) => headingIn(tab, G.needs.key), (tab) => headingIn(tab, G.needs.key), true, S.state.off],
-    ['a listed status\'s heading', [press(G.blocked)], (tab) => headsOf(tab.byAttr(H.zone)[0])[0], (tab) => pulseOf(tab, G.blocked.key), false, S.state.off],
-    ['× of a listed status', [press(G.blocked)], clearOf, homeHeading, false, undefined],
-    ['× of a listed zone', [press(G.needs)], clearOf, homeHeading, false, undefined],
+    ['a numeral', [], (tab) => pulseOf(tab, G.blocked.key), (tab) => pulseOf(tab, G.blocked.key), S.state.on],
+    ['a zone heading', [], (tab) => headingIn(tab, G.needs.key), (tab) => headingIn(tab, G.needs.key), S.state.on],
+    ['that zone heading again', [press(G.needs)], (tab) => headingIn(tab, G.needs.key), (tab) => headingIn(tab, G.needs.key), S.state.off],
+    ['a listed status\'s heading', [press(G.blocked)], (tab) => headsOf(tab.byAttr(H.zone)[0])[0], (tab) => pulseOf(tab, G.blocked.key), S.state.off],
+    ['× of a listed status', [press(G.blocked)], clearOf, homeHeading, undefined],
+    ['× of a listed zone', [press(G.needs)], clearOf, homeHeading, undefined],
   ])
-  caseTest('TBH-SHARE-ST-03', 'focus', 'R6 (a click focusing the pressed button first, as Chromium does): a numeral keeps focus; a zone heading\'s focus is on that zone\'s pressed heading, and pressed again on its heading in the zones; a listed status\'s heading moves focus to its numeral; × moves focus to Home\'s screen heading (h2) on both paths', async (c) => {
-    await inputs(FOCUS, async (label, setup, control, lands, stays, pressed) => {
-      const tab = await home(c)
+  caseTest('TBH-SHARE-ST-03', 'focus', 'R6 with a page element per drawn node (document.activeElement; a click focusing the pressed button first, as Chromium does): a numeral keeps focus; a zone heading\'s focus is on that zone\'s pressed heading, and pressed again on its heading in the zones; a listed status\'s heading moves focus to its numeral; × moves focus to Home\'s screen heading (h2) on both paths', async (c) => {
+    await inputs(FOCUS, async (label, setup, control, lands, pressed) => {
+      const tab = await home(c, homeTasks(), { dom: true })
       for (const act of setup) await act(tab)
-      trackFocus(tab)
       const node = control(tab)
-      assert.ok(node, label + ': the control')
-      elementOf(tab, node)?.focus()
+      assert.ok(tab.elementOf(node), label + ': the control\'s page element')
+      tab.elementOf(node).focus()
       await tab.press(node, label)
       assert.equal(pressedOf(lands(tab)), pressed, label + ': where focus lands, aria-pressed')
-      assertFocus(tab, lands(tab), stays, label)
+      assertFocus(tab, lands(tab), label)
     })
   })
   caseTest('TBH-SHARE-DT-02', 'numeral vs heading', 'R10 with coinciding groups (every in_progress task runs a session and nothing else does; no blocked task needs the owner; Needs you is the awaiting_review tasks, ' + COINCIDE.rows + ' each over Projects), for every open status: its numeral lists it (R3, Approve on every awaiting_review row); in_progress / Running, blocked / Blocked and awaiting_review / Needs you list the same outcome by numeral and by heading (sections, pressed heading, ×, row ids in order, Approve per row, no peek, ' + MOTION.cls.enter + ', count, no tile or memo, the pulse), title and zone name aside; × and a second press return the same zones as at rest on both paths; watching and to do (no zone) by their numeral alone', async (c) => {
