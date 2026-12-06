@@ -485,30 +485,31 @@ task statuses stay host rules (§3.1, §5). The earlier note-append request on e
 
 On a trusted `turn-finished` (`events.observeTurnFinished`), for each binding active at that moment:
 - **Trigger**, all of: `updater.model` is set; the binding names a step of the current stage that is
-  `in_progress` and has non-empty `autoJudge`; the outcome is `completed` with non-empty, untruncated final
-  text; `events.isCurrentWorkTurn` confirms it. With no model or no such step nothing happens; otherwise a
-  failed condition is one `skip` activity line (`not-completed`, `truncated`, `empty-report`, `not-current`).
-- **Hold**: from then (or from a session read that already saw the step's session go idle, which can come before
-  its turn-finished) until the verdict is applied, the task is held (`scheduler.hold`, per binding, in memory, at
-  most the model's 30 s deadline), so Fishball is not woken for it meanwhile. A restart drops the hold: Fishball judges.
-- **Request**: one `llm.prepareCall` and one stream, no agent loop, session or retry. The fixed judge rules as
-  the system text; one user message, the JSON `{task:{id, title}, step:{id, name, instruction, autoJudge, run,
-  review}, targets:[{id, name, stage}], report}` (`targets`: the step itself and every step of an earlier
-  stage, the legal redo targets; `<`/`｜` escaped). Exactly one declared tool, `step_transition`
-  `{verdict: done|redo|unsure, redoStepId? (enum: the targets), note (1–1000)}`, `additionalProperties: false`.
-  Over 32768 bytes (system + data + tools, Q14) → `input-budget`, never trimmed. Reasoning off where offered and
-  `maxTokens` 1024, else 8192 as reasoning headroom.
+  `in_progress` and has non-empty `autoJudge`; the outcome is `completed`, `turnFinal.reason` is `completed` and
+  `turnFinal.message` (this turn's own final text; `finalMessage` is never a fallback) is non-empty and untruncated;
+  `events.isCurrentWorkTurn` confirms it. With no model or no such step nothing happens; otherwise a failed
+  condition is one `skip` activity line (`not-completed`, `truncated`, `empty-report`, `not-current`, `off`).
+- **Hold**: the step's own wake (`scheduler.hold` of the step id; its siblings still wake) waits from the board seeing
+  its session go idle (a session read or the return's stop) or from `observe`, until that round's verdict is applied;
+  an unclaimed hold (no observer, e.g. a re-offer after a restart) ends at the 30 s deadline. Each release evaluates.
+- **Request**: one `llm.prepareCall` and one stream, no agent loop, session or retry; the setting is read again
+  right before. The fixed judge rules as the system text; one user message, only the JSON
+  `{instruction, autoJudge, run, report, targets:[{id, name}]}` (`targets`: the step itself and every step of an
+  earlier stage under per-request keys `S1`, `S2`, …; no task, real step id, stage or review flag; `<`/`｜`
+  escaped). Exactly one declared tool, `step_transition` `{verdict: done|redo|unsure, redoStepId? (enum: the keys),
+  note (1–1000)}`, `additionalProperties: false`. Over 32768 bytes (system + data + tools, Q14) → `input-budget`,
+  never trimmed. Reasoning off where offered and `maxTokens` 1024, else 8192 as reasoning headroom.
 - **Forced single call** (Q15; DSH's request has no tool choice): the reply must finish `tool-calls` with exactly
-  one `step_transition` call whose arguments re-check host-side (only those keys; `redoStepId` exactly for redo
-  and one of the targets; a non-blank note of at most 1000 code points). Text blocks are ignored. Anything else is
-  `invalid-output`; it and every failure (`model-unavailable`, `timeout`, `rate-limited`, `model-failed`,
-  `input-budget`) count as `unsure` with that word as the note.
-- **Apply**, after `isCurrentWorkTurn` again and a re-read (step still current and `in_progress`, binding still
-  active, else `stale`): `done` of a step without owner review and `redo` (with the note) go through
-  `taskboard_step` at the task's read version (a refusal is `stale`). Handed to Fishball instead: `unsure`,
-  `done` of an owner-review step (Fishball files the review, Q6), and `redo` while a current-stage step awaits
-  the owner's review (Q5). A handoff stores `step.handoff = {verdict, note, at}` (dropped when the step changes
-  status) and Fishball's wake line for the step shows it. Every judged outcome is one activity line
+  one `step_transition` call whose arguments re-check host-side against the declared tool. Text blocks are ignored.
+  Anything else is `invalid-output`; it and every failure (`model-unavailable`, `timeout`, `rate-limited`,
+  `model-failed`, `input-budget`) count as `unsure` with that word as the note.
+- **Apply**, on the board's close queue (serialized with every close and owner action): the setting, the turn (a fresh
+  deadline) and the step (current, `in_progress`, binding active) are checked there before any side effect, else
+  `stale`. `done` and `redo` (the key mapped back to the real step, with the note) go through `taskboard_step` at the
+  task's read version. Never applied but handed to Fishball (the review, 2026-12-07): `unsure`, any verdict on an
+  owner-review step or a step of the last stage, and `redo` while a current-stage step awaits the owner's review (Q5).
+  A handoff stores `step.handoff = {verdict, note, at, redoStepId?}` as bookkeeping (no new task version; dropped when
+  the step changes status); the step's wake line shows it. Every judged outcome is one activity line
   `step-judge <verdict> <stepId> "<note>"`.
 
 ## 8. Cutover
