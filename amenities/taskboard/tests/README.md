@@ -20,7 +20,7 @@ node dsh-fishball/scripts/test.mjs fishball-taskboard --file=projects
   real registered manager tools in the manager's own scope and the real owner routes. The fake core records notices
   (wake flag, dedupe key), bridge calls (`sessions_list`, `session_stop`, `session_release`) and the waiting-panel and
   page-topic providers; [system/ext.mjs](<system/ext.mjs>) adds world ops: counting a provider's `onChange`
-  (`coreWatch`) and changing the session listing without notifying the host (`coreSessionsQuiet`, a decision-time race).
+  (`coreWatch`; with `taskId` it records that task of the page topic's frame inside each board commit, `coreWatchFrames`) and changing the session listing without notifying the host (`coreSessionsQuiet`, a decision-time race).
   Shared steps: [system/world.mjs](<system/world.mjs>) (tools, Projects, moves, the stored board and ended bindings,
   wake / held notices, a held manager turn), [system/cases.mjs](<system/cases.mjs>) (`inputs`: a table inside one case,
   each input labelled in its failure),

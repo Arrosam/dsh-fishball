@@ -195,3 +195,5 @@ interceptor alone (`observe: false`); a scripted redoStepId `{target: name}` bec
 | TBJ-RR2-03 | step-judge-rr2 | P2-3 | while the judge's post-call current-turn check is held, the owner's Drop answers at once; the late done → stale |
 | TBJ-RR2-04 | step-judge-rr2 | P3-4 | a handoff, then a skipped (truncated) round → the old handoff is gone |
 | TBJ-RR2-05 | step-judge-rr2 | P3-5 | a done in flight while Fishball redoes and re-staffs, or the model is turned off → no step-judge line, only skip stale / off |
+| TBJ-RR2-06 | step-judge-commit | TBJ-BVA-02 flake (R1) | every board state a change listener sees with the step's handoff (unsure invalid-output; done of an owner-review step; done of a last-stage step) carries its step-judge line (one commit) |
+| TBJ-RR2-07 | step-judge-commit | TBJ-BVA-02 flake (R2) | every board state a change listener sees with the verdict applied (done; redo of itself → todo) carries its step-judge line (one commit). Not covered: a failing handoff write (R3; it latches the board until a restart, no harness hook) |

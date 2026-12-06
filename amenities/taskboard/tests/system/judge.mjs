@@ -94,3 +94,21 @@ export function assertHandoff(task, name, verdict, note, redoStepId) {
   assert.deepEqual([step?.status, step?.handoff?.verdict, step?.handoff?.note, typeof step?.handoff?.at, step?.handoff?.redoStepId], [PROCEDURE.status.inProgress, verdict, note, 'number', redoStepId], 'the handoff of ' + name + ': ' + json(step))
   assert.deepEqual(judgeLines(task), [JUDGE.line(verdict, step.id, note)], 'one step-judge line')
 }
+
+// ---------------------------------------------------------------- every commit (ext.mjs coreWatch frames)
+const PAGE_TOPIC = Object.freeze({ kind: FAKE_CORE.watch.topic, name: FAKE_CORE.topic })
+/** From now on, records task `id` as the page topic's change listener sees it: once inside every board commit. */
+export async function watchCommits(tb, id) {
+  assert.ok(await tb.call('coreWatch', { ...PAGE_TOPIC, taskId: id }), 'precondition: the page topic offers onChange')
+}
+/**
+ * J §5, one commit: every recorded state of the watched task in which `shows(task)` holds (a handoff, an applied
+ * verdict) also carries the step-judge `line`; at least one recorded state shows it.
+ */
+export async function assertLinedCommits(tb, shows, line) {
+  const seen = (await tb.call('coreWatchFrames', PAGE_TOPIC)).filter((t) => t !== null && shows(t))
+  assert.ok(seen.length > 0, 'precondition: a commit shows the judged step')
+  const bare = seen.filter((t) => !judgeLines(t).includes(line))
+  const brief = (t) => [Object.values(stepsOf(t)).map((s) => [s.name, s.status, s.handoff ?? null]), judgeLines(t)]
+  assert.equal(bare.length, 0, bare.length + ' of ' + seen.length + ' states a change listener saw show the judged step without its line ' + JSON.stringify(line) + ': ' + json(bare.map(brief)))
+}

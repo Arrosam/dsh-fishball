@@ -41,6 +41,20 @@ function scripted(answer, user) {
   return reason ? chunks.map((c) => (c.type === EXT.finish ? { ...c, reason } : c)) : chunks
 }
 
+/** The event to the highest-priority live interceptor (earliest among equals), else Fishball; answers where it went. */
+async function offer(s, event) {
+  const { eventId } = event
+  const candidates = s.intercepts.filter((r) => { if (!r.live || !r.types.includes(event.type)) return false; try { return r.filter ? r.filter(event) === true : true } catch { return false } })
+  candidates.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0) || a.order - b.order)
+  const winner = candidates[0]
+  if (!winner) { s.dispatched.push({ eventId, to: FAKE_CORE.fishball }); return { to: FAKE_CORE.fishball } }
+  let accepted = false
+  const ctl = { accept: async () => { accepted = true; return true }, commit: async (send) => send(), release: async () => false }
+  try { await winner.handler(event, ctl) } catch (error) { s.dispatched.push({ eventId, to: FAKE_CORE.fishball, error: String(error?.message) }); return { to: FAKE_CORE.fishball, threw: true } }
+  s.dispatched.push({ eventId, to: winner.pluginId, accepted })
+  return { to: winner.pluginId, accepted }
+}
+
 export const ops = ({ ctx, model, world }) => {
   model.judge ??= { answers: [], calls: [], releases: [] }
   let watchOutput
@@ -115,21 +129,30 @@ export const ops = ({ ctx, model, world }) => {
     coreWaitingQuestions: ({ source }) => core().waitingProviders.get(source)?.questions?.list() ?? [],
     // Stands in for core's admission of a free-text question reply.
     coreWaitingAnswer: ({ source, ...answer }) => core().waitingProviders.get(source)?.questions?.onAnswer(answer) ?? null,
-    /** Counts a waiting provider's (`kind` waiting) or page topic's (`kind` topic) onChange calls from now on. */
-    coreWatch({ kind, name }) {
+    /**
+     * Counts a waiting provider's (`kind` waiting) or page topic's (`kind` topic) onChange calls from now on; with
+     * `taskId` a topic also records that task of its frame at each call (coreWatchFrames). The board tells its listeners
+     * inside each commit, so a frame read there is exactly what that commit wrote (no later commit can interleave).
+     */
+    coreWatch({ kind, name, taskId }) {
       const s = core()
-      const entry = { count: 0 }
+      const entry = { count: 0, frames: [] }
       ;(s.watches ??= new Map()).get(kind + ':' + name)?.dispose?.()
-      entry.dispose = (kind === FAKE_CORE.watch.waiting ? s.waitingProviders : s.topics).get(name)?.onChange?.(() => { entry.count += 1 }) ?? null
+      const provider = (kind === FAKE_CORE.watch.waiting ? s.waitingProviders : s.topics).get(name)
+      const record = () => entry.frames.push(JSON.parse(JSON.stringify(provider.frame(FAKE_CORE.frameUrl)?.board?.tasks?.find((t) => t.id === taskId) ?? null)))
+      entry.dispose = provider?.onChange?.(() => { entry.count += 1; if (taskId !== undefined) record() }) ?? null
       s.watches.set(kind + ':' + name, entry)
       return typeof entry.dispose === 'function'
     },
     coreWatchCount: ({ kind, name }) => core().watches?.get(kind + ':' + name)?.count ?? 0,
+    coreWatchFrames: ({ kind, name }) => core().watches?.get(kind + ':' + name)?.frames ?? [],
     coreFrame: ({ topic }) => core().topics.get(topic)?.frame?.(FAKE_CORE.frameUrl) ?? null,
     /**
-     * One turn-finished (CORE InterceptedEvent): observers, then the highest-priority live match (earliest among equals),
-     * else Fishball. The turn's own final message is turnFinal.message {text, truncated} (`message` overrides it, null
-     * omits it); `finalMessage` overrides the payload's (null omits it); `reason` overrides turnFinal.reason (default the
+     * One turn-finished (CORE InterceptedEvent): as core's interception.js, each observer starts on its own macrotask
+     * (setImmediate; its failure swallowed) and the highest-priority live match (earliest among equals), else Fishball, gets
+     * the event without waiting for them. Convenience of the harness, not core's: the op settles only once the started
+     * observers have (a step judge's whole round), so a row awaiting it sees that round finished. The turn's own final
+     * message is turnFinal.message {text, truncated} (`message` overrides it, null omits it); `finalMessage` overrides the payload's (null omits it); `reason` overrides turnFinal.reason (default the
      * outcome); `observe: false` offers it to the interceptors only (a re-offer after a restart).
      */
     async coreTurnFinished({ target, sessionId, outcome, text, truncated = false, eventId, turnId, sequence, message, finalMessage, reason, observe = true }) {
@@ -147,16 +170,13 @@ export const ops = ({ ctx, model, world }) => {
         },
         payloadDigest: FAKE_CORE.digest,
       }
-      if (observe) for (const fn of [...s.observers]) { try { await fn(event) } catch { /* an observer's failure is its own */ } }
-      const candidates = s.intercepts.filter((r) => { if (!r.live || !r.types.includes(event.type)) return false; try { return r.filter ? r.filter(event) === true : true } catch { return false } })
-      candidates.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0) || a.order - b.order)
-      const winner = candidates[0]
-      if (!winner) { s.dispatched.push({ eventId, to: FAKE_CORE.fishball }); return { to: FAKE_CORE.fishball } }
-      let accepted = false
-      const ctl = { accept: async () => { accepted = true; return true }, commit: async (send) => send(), release: async () => false }
-      try { await winner.handler(event, ctl) } catch (error) { s.dispatched.push({ eventId, to: FAKE_CORE.fishball, error: String(error?.message) }); return { to: FAKE_CORE.fishball, threw: true } }
-      s.dispatched.push({ eventId, to: winner.pluginId, accepted })
-      return { to: winner.pluginId, accepted }
+      const observed = (observe ? [...s.observers] : []).map((fn) => new Promise((resolve) => setImmediate(() => {
+        if (!s.observers.has(fn)) return resolve()
+        Promise.resolve().then(() => fn(event)).catch(() => { /* an observer's failure is its own */ }).then(resolve)
+      })))
+      const offered = await offer(s, event)
+      await Promise.all(observed)
+      return offered
     },
     // ---- the scripted judge
     judgeAnswers({ answers }) { model.judge.answers.push(...answers); return true },

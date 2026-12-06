@@ -73,7 +73,7 @@ const forFishball = ({ task, step }, verdict, redoStepId) => verdict === JUDGE.v
 
 export function createReturns({ store, sessions, scheduler, model, judgeStep, instance, now, logger }) {
   const log = (doc, taskIds, kind, text, at) => taskIds.reduce((next, taskId) => withActivity(next, taskId, kind, text, at), doc)
-  const logLine = (taskId, kind, text, before = (doc) => doc) => store.change((doc) => ({ doc: log(before(doc), [taskId], kind, text, now()) })).catch(() => {})
+  const warn = (error, field = LOG.noField) => logger.warn(LOG.updateFailed, error?.code ?? error?.message, field)
   const isCurrent = async (event, signal) => await instance()?.events?.isCurrentWorkTurn?.(event, { signal }) === true
   const judgedAt = (doc, event) => boundAt(doc, event).filter((binding) => judged(doc, binding))
 
@@ -120,8 +120,8 @@ export function createReturns({ store, sessions, scheduler, model, judgeStep, in
   async function judge(event, binding) {
     const start = judged(store.read(), binding)
     if (!start) return
-    // A skipped round also drops the last round's handoff: its note would read as this round's.
-    const skip = (why) => logLine(start.task.id, ACTIVITY.skip, why, (doc) => (judged(doc, binding) ? handedOff(doc, judged(doc, binding)) : doc))
+    // A skipped round also drops the last round's handoff (its note would read as this round's) in its line's commit.
+    const skip = (why) => store.change((doc) => ({ doc: log(judged(doc, binding) ? handedOff(doc, judged(doc, binding)) : doc, [start.task.id], ACTIVITY.skip, why, now()) })).catch(warn)
     const report = turnReport(event)
     const deadline = AbortSignal.timeout(UPDATE_LIMIT.timeoutMs)
     const route = report.why ? undefined : await isCurrent(event, deadline) ? store.read().updater.model : undefined
@@ -134,7 +134,7 @@ export function createReturns({ store, sessions, scheduler, model, judgeStep, in
     try {
       verdict = verdictOf(await model.call(route, { data, tools: [tool] }, deadline), tool)
     } catch (error) {
-      logger.warn(LOG.updateFailed, error?.code ?? error?.message, error?.field ?? LOG.noField)
+      warn(error, error?.field)
       verdict = unsure(Object.values(WHY).includes(error?.code) ? error.code : WHY.modelFailed)
     }
     const redoStepId = targets.find(({ id }) => id === verdict.redoStepId)?.stepId
@@ -143,17 +143,17 @@ export function createReturns({ store, sessions, scheduler, model, judgeStep, in
     const change = { taskId: start.task.id, ...(redoStepId ? { action: PROCEDURE.stepAction.redo, stepId: redoStepId, note: verdict.note } : { action: PROCEDURE.stepAction.done, stepId: start.step.id }) }
     // Each try checks the turn (a fresh deadline) before the close queue, as the host may wait, then in it this step's own state
     // and route, never the task version a sibling moves too; a refused step still standing is tried once more, then handed
-    // off. The line is written only once applied or handed off.
+    // off. The line is in the commit that applies or hands off: a reader never sees one without the other.
+    const line = (doc, at = now()) => log(doc, [start.task.id], ACTIVITY.update, JUDGE.activity(verdict.verdict, start.step.id, verdict.note), at)
     for (const last of [false, false, true]) {
       const at = judged(store.read(), binding)
       if (!at || !await isCurrent(event, AbortSignal.timeout(UPDATE_LIMIT.timeoutMs))) break
       const toFishball = last || forFishball(at, verdict.verdict, redoStepId)
       const found = (doc) => [judged(doc, binding)].find((item) => item && (last || forFishball(item, verdict.verdict, redoStepId) === toFishball))
       try {
-        await judgeStep(toFishball ? { handoff: (doc) => found(doc) && handedOff(doc, found(doc), handoff) } : { ready: () => found(store.read()), change })
-        return logLine(start.task.id, ACTIVITY.update, JUDGE.activity(verdict.verdict, start.step.id, verdict.note))
+        return await judgeStep(toFishball ? { handoff: (doc) => found(doc) && line(handedOff(doc, found(doc), handoff)) } : { ready: () => found(store.read()), change, line })
       } catch (error) {
-        if (error?.code !== CODE.stale) logger.warn(LOG.updateFailed, error?.code ?? error?.message, LOG.noField)
+        if (error?.code !== CODE.stale) warn(error)
       }
     }
     return skip(store.read().updater.model === null ? WHY.off : WHY.stale)

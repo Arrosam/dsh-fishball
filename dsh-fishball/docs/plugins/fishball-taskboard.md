@@ -514,7 +514,8 @@ On a trusted `turn-finished` (`events.observeTurnFinished`), for each binding ac
   approved (the owner, 2026-12-07: owner-review steps are always Fishball's). A handoff stores
   `step.handoff = {verdict, note, at, redoStepId?}` as bookkeeping (no new task version; dropped when the step changes
   status or a later round of it is skipped); the step's wake line shows it, a redo with its target. Every judged outcome
-  is one activity line `step-judge <verdict> <stepId> "<note>"`, written once applied or handed off.
+  is one activity line `step-judge <verdict> <stepId> "<note>"`, written in the same commit as the step change or the handoff
+  (a reader never sees either without it).
 - **After a restart** a return core delivers again is **not judged**: core calls the observer only for a new ledger
   entry (core `events/interception.js`), and the redelivered event is already in its ledger. Its step's hold (from the
   board seeing the session idle) ends at the 30 s deadline and Fishball is woken **without** a step-judge note; it judges

@@ -52,8 +52,8 @@ export function createProcedureService({ board, closes, sessionsFor, taskOut }) 
     return { doc: next, closing }
   }
 
-  /** Fishball's taskboard_step (and the step judge's, with `ready`): ending steps' sessions only go through the close; a review step's done keeps its session. */
-  async function step(args, ready) {
+  /** Fishball's taskboard_step (and the step judge's, with `ready` and its activity `line` in the step's commit): ending steps' sessions only go through the close; a review step's done keeps its session. */
+  async function step(args, ready, line = (doc) => doc) {
     stepArgs(args)
     let closing = []
     const done = await closes.closeApplying({
@@ -62,7 +62,7 @@ export function createProcedureService({ board, closes, sessionsFor, taskOut }) 
       apply: (doc, at) => {
         const committed = stepCommit(doc, args, at)
         closing = committed.closing
-        return committed
+        return { ...committed, doc: line(committed.doc, at) }
       },
       select: (binding) => closing.includes(binding.stepId),
       notice: stepCloseNotice,
@@ -89,9 +89,9 @@ export function createProcedureService({ board, closes, sessionsFor, taskOut }) 
     }
   }
 
-  /** The step judge's verdict (updater.js) on the close queue, serialized with every close and owner action: a step change after `ready()`, or a handoff `handoff(doc)` (none: stale). */
-  function judged({ ready, change, handoff }) {
-    if (change) return step(change, ready)
+  /** The step judge's verdict (updater.js) on the close queue, serialized with every close and owner action: a step change after `ready()` with its `line`, or a handoff `handoff(doc)` (none: stale). */
+  function judged({ ready, change, handoff, line }) {
+    if (change) return step(change, ready, line)
     const stale = () => { throw refusal(CODE.stale) }
     return closes.enqueue(() => board.change((doc) => ({ doc: handoff(doc) || stale() })))
   }
