@@ -35,7 +35,7 @@ const OTHER = FIXTURE.otherSession
 const { cardOpen, cardOutbox, questionWaiting } = REQ.blocker
 const AMENITY = 'fbtest-rbd-amenity'
 /** One amenity question projected to the manager (contracts/index.d.ts WaitingRowProvider.questions). */
-const PROJECTED = Object.freeze({ cardId: 'fbtest-rbd-projected', askedAt: 1765000000000, question: Object.freeze({ id: 'fbtest-rbd-pq', question: 'FBTEST Keep the draft?' }) })
+export const PROJECTED = Object.freeze({ cardId: 'fbtest-rbd-projected', askedAt: 1765000000000, question: Object.freeze({ id: 'fbtest-rbd-pq', question: 'FBTEST Keep the draft?' }) })
 
 /** Fishball's own questions: a plain one, and one approving a request (one approve option). */
 const PLAIN = Object.freeze({ id: 'fbtest-rbd-q', question: 'FBTEST Which branch?' })
@@ -72,7 +72,7 @@ let parts
  * The cards over a real table; `owned` is the set of sessions the manager owns (FROM and OTHER at first: OTHER
  * stands for a session whose cards are not the rotated manager's); `handOver()` moves ownership FROM → TO.
  */
-async function cardWorld(t) {
+export async function cardWorld(t) {
   const dirs = new TempDirsHelper()
   const root = dirs.make(FIXTURE.tempPrefix)
   // One live agent per owned session (a card is answered through its own session's agent).
@@ -213,7 +213,8 @@ export function registerRebindQuestionCases() {
   const WAITING = [
     ['pending, shown for the manager', (w) => { w.project() }, FROM, [questionWaiting]],
     ['pending, asked for another owned session', (w) => { w.project() }, OTHER, []],
-    ['pending, no manager shown (managerSessionId undefined)', (w) => { w.project(); w.setManager(undefined) }, FROM, []],
+    // Review P1-8: the fence asks with the recorded manager id while X1 is absent; page visibility does not hide it.
+    ['pending, no manager shown (managerSessionId undefined)', (w) => { w.project(); w.setManager(undefined) }, FROM, [questionWaiting]],
     ['pending, the shown manager not owned', (w) => { w.project(); w.handOver() }, FROM, []],
     ['the provider lists no question', (w) => { w.project([]) }, FROM, []],
     ['the provider has no questions member', (w) => { w.project(null) }, FROM, []],

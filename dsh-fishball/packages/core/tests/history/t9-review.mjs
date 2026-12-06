@@ -11,6 +11,8 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { historyError, hostError } from './b6-fixtures.mjs'
+import { REQ as RBD } from './b5-fixtures.mjs'
+import { cardWorld } from './b5-questions.mjs'
 import { settleFor } from 'fishball-test-helpers/wait'
 import { REQ, T9, barrier, cutRun, idOf, spawnChild, t9Scope } from './t9-fixtures.mjs'
 
@@ -305,4 +307,26 @@ export function registerT9ReviewCases() {
     assert.ok(await probe.exists(archive), 'B removed the archive A had just staged')
     assert.equal(await fsp.readFile(await s.home.journalPath(journal.generation), 'utf8'), journalBytes, 'B rewrote A\'s journal')
   })
+
+  // ============================================================== P1-8: the fenced card check keeps its manager id
+  /**
+   * [row, arrange(w)]: the questions participant (b5-questions' card world: a real card table, the waiting rows)
+   * asked by the fence with the recorded manager id while X1 is absent (quiesce disposed the manager, so the page's
+   * managerSessionId() is undefined). A provider question pending for that manager must block.
+   */
+  const FENCED = [
+    ['pending before the pre-check', async (w) => { w.project(); w.setManager(undefined) }],
+    ['arriving after the pre-check', async (w) => {
+      assert.deepEqual(await w.blockers(), [], 'harness: the pre-check found a blocker')
+      w.setManager(undefined)
+      w.project()
+    }],
+  ]
+  for (const [row, arrange] of FENCED) {
+    t('HT-REV-08', row, 'a projected provider question ' + row + ', X1 absent: blockers(recorded manager id) holds ' + RBD.blocker.questionWaiting + ' (no publication until it is settled)', async (tc) => {
+      const w = await cardWorld(tc)
+      await arrange(w)
+      assert.ok((await w.blockers()).includes(RBD.blocker.questionWaiting), 'the fenced check does not see the pending question')
+    })
+  }
 }
