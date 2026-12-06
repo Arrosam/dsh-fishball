@@ -136,6 +136,32 @@ async function resumedWorld(t) {
   return s
 }
 
+/**
+ * HT-V2-MAILWAKE: a rotation's successor of the manager, as far as reopen: the source's stored log copied under a new
+ * id (its carried history, so the owner's Stop turn too; a full copy, so the SeqMap is the identity; the source's
+ * id inside records replaced by the successor's), published
+ * through core's history port and reopened. Answers the successor's id, createdAt and SeqMap.
+ */
+async function reopenOnCopy(s, sourceId) {
+  const persistence = s.w.ctx.sessionPersistence
+  await s.w.ctx.sessions.flush(s.w.ctx.agents.get(sourceId).session)
+  const reader = await persistence.open(sourceId, ROTATED.read)
+  let header, events
+  try { header = reader.header; events = (await reader.read()).events } finally { await reader.close() }
+  const successor = { id: ROTATED.prefix + randomUUID(), createdAt: header.createdAt + 1 }
+  const writer = await persistence.create({ ...header, ...successor })
+  // Records naming the session (direct replies' cutover) name the successor, as a successor's own do (§2.4).
+  try { await writer.append(JSON.parse(JSON.stringify(events).replaceAll(sourceId, successor.id))); await writer.flush() } finally { await writer.close() }
+  const port = s.session.historyPort()
+  await port.quiesce(() => port.publish({ sessionId: successor.id, generation: ROTATED.generation, manifest: ROTATED.manifest }))
+  assert.equal((await port.reopen())?.id, successor.id, 'harness: the reopened manager is not the successor')
+  await sleep(INPROC.wait.quietMs)
+  const seqMap = { seqs: events.map((e) => ({ successorSeq: e.seq, source: { sessionId: sourceId, seq: e.seq } })), turns: [] }
+  return { ...successor, seqMap }
+}
+/** The successor of reopenOnCopy: core's successor prefix, generation 1 and its manifest path (§2.1). */
+const ROTATED = Object.freeze({ prefix: 'session-fishball-fbtest-rbd-', generation: 1, manifest: 'history/1/manifest.json', read: 'read' })
+
 export function registerRebindManagerCases() {
   t('HT-RBD-EP-30', 'shape', 'createManagerService(...).participants is [notices, mail-wake], each {id, blockers, rebind}', async (t) => {
     const s = await serviceWorld(t)
@@ -314,4 +340,31 @@ export function registerRebindManagerCases() {
     await again.mailWake.rebind({ from: ID.to, to: ID.other, createdAt: CREATED_AT + 1, seqMap })
     assert.deepEqual({ ...stopOf(s.root), kind: undefined }, { kind: undefined, sessionId: ID.other, createdAt: CREATED_AT + 1, seq: 2, locked: false })
   })
+
+  // ============================================================== HT-V2-MAILWAKE: a restart between reopen and rebind (review-2 item 5)
+  /**
+   * DT [row, restart]: the owner's last decision is "resumed" (an unlocked Stop of the source). A rotation publishes a
+   * successor whose carried history holds the owner's Stop turn and reopens it (core's history port: quiesce,
+   * publish, the slot reopens the pointer's session); then rebind (source → successor) runs in the same process, or
+   * only after a restart (recovery forward). Either way the Stop afterwards equals the owner's last decision:
+   * unlocked, on the successor, and no rebind-mail-stop-locked blocker (§2.10 Always / §2.8: a restart never changes
+   * what the owner decided).
+   */
+  for (const [row, restart] of [['rebind in the same process', false], ['a restart between reopen and rebind', true]]) {
+    t('HT-V2-MAILWAKE-DT-01', row, 'an owner-resumed Stop, a successor carrying the Stop turn reopened, then ' + row + ': the Stop stays unlocked (moved to the successor), no ' + B.mailStopLocked, async (t) => {
+      const s = await resumedWorld(t)
+      const source = { id: s.agent.id, stop: stopOf(s.root) }
+      const successor = await reopenOnCopy(s, source.id)
+      let after = s
+      if (restart) {
+        await s.close()
+        after = await serviceWorld(t, { root: s.root })
+        assert.equal((await after.activate()).id, successor.id, 'harness: the restart does not resume the successor')
+      }
+      await after.mailWake.rebind({ from: source.id, to: successor.id, createdAt: successor.createdAt, seqMap: successor.seqMap })
+      const stop = stopOf(s.root)
+      assert.deepEqual([stop?.sessionId, stop?.locked], [successor.id, false], 'the Stop the owner resumed is not the successor\'s unlocked Stop: ' + JSON.stringify(stop))
+      assert.deepEqual(await after.mailWake.blockers(successor.id), [], 'the resumed Stop blocks as locked')
+    })
+  }
 }
