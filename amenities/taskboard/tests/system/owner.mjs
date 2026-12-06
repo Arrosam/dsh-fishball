@@ -15,21 +15,14 @@ export async function bodyOf(tb, id, extra = {}) { return { taskId: id, expected
 
 /** B (the user, 2026-11-30): a Reopen body of the task's current version with a required, valid instruction. */
 export const reopenBodyOf = (tb, id, extra = {}) => bodyOf(tb, id, { instruction: OWNER.instruction('reopen'), ...extra })
-/**
- * A task back to todo: done by hand if open, then the owner's Reopen (the only way to todo after the 2026-11-30
- * table). Updated, ST31: closing detaches every session, so the reopened task has no binding (C §3.1 Reopen).
- * Answers the reopen answer.
- */
+/** A task back to todo: done by hand if open, then the owner's Reopen (ST31: with no binding). Answers its answer. */
 export async function backToTodo(tb, id) {
   if (![STATUS.done, STATUS.dropped].includes((await tb.task(id)).status)) await tb.ok(TOOL.update, { id, status: STATUS.done })
   const r = await reopen(tb, await reopenBodyOf(tb, id))
   assert.equal(r.status, ROUTE.status.ok, 'precondition: the owner reopens the task: ' + r.text)
   return r
 }
-/**
- * ST31 (C §3.1, the user 2026-11-30): Fishball's close answer {ok, revision, task, sessions:[{bindingId, sessionId,
- * targetId, outcome}]}; answers the sessions by id.
- */
+/** ST31 (C §3.1): a close answer {ok, revision, task, sessions:[{bindingId, sessionId, targetId, outcome}]}; answers the sessions by id. */
 export function closeAnswer(out, id, status) {
   assert.equal(out?.ok, true, 'the close is allowed: ' + json(out))
   assert.equal(typeof out.revision, 'number', 'revision: ' + json(out))
@@ -53,22 +46,14 @@ export async function unchanged(tb, before, id) {
   }
 }
 
-/**
- * A task taken to a closed status without sessions by legal manual moves: todo → dropped (→ done) (C §3.1 rules 5, 6;
- * updated for the user's table of 2026-11-30, later revision: todo leaves by hand only to dropped). V3: added to
- * `project` (an ID or exact path; omitted: Default).
- */
+/** A closed task without sessions by legal manual moves: todo → dropped (→ done); V3: in `project` (omitted: Default). */
 export async function closedTask(tb, label, status, { project } = {}) {
   const id = await tb.addOne(FIXTURE.title(label), {}, project)
   await tb.ok(TOOL.update, { id, status: STATUS.dropped })
   if (status !== STATUS.dropped) await tb.ok(TOOL.update, statusChange(id, status))
   return id
 }
-/**
- * An open task of `status`: todo needs no session; the others get an idle attached session (attach → in_progress),
- * then blocked / awaiting_review by hand from in_progress (no manual todo → blocked since the 2026-11-30 table).
- * V3: `project` as closedTask.
- */
+/** An open task of `status`: todo has no session; the others an idle attached one (then blocked / awaiting_review by hand). */
 export async function openTask(tb, label, status, { title = FIXTURE.title(label), project } = {}) {
   const id = await tb.addOne(title, {}, project)
   if (status === STATUS.todo) return id
@@ -76,11 +61,7 @@ export async function openTask(tb, label, status, { title = FIXTURE.title(label)
   if (status !== STATUS.inProgress) await tb.ok(TOOL.update, statusChange(id, status))
   return id
 }
-/**
- * A (the user's table, 2026-11-30): an awaiting_review task without a session, by legal moves only: add → attach an
- * idle session (in_progress) → awaiting_review by hand → detach that binding (losing the last attachment never rewinds
- * a status, C §3.1 rule 6). `title` as openTask. Answers its id.
- */
+/** An awaiting_review task without a session: attach, awaiting_review by hand, detach (never rewinds, C §3.1 rule 6). */
 export async function reviewTask(tb, label, options) {
   const id = await openTask(tb, label, STATUS.inProgress, options)
   for (const { bindingId } of (await tb.task(id)).sessions) await tb.ok(TOOL.detach, { taskId: id, bindingId })
@@ -90,9 +71,8 @@ export async function reviewTask(tb, label, options) {
   return id
 }
 /**
- * C §3.1 (E 2, confirmed by the user, 2026-11-30): the fake core's stop / release failures of one session as
- * [label, coreSessionOps answers, the close's outcome, the bridge calls made]: session_stop not ok → failed (release
- * not attempted); stop ok but session_release not ok → stopped.
+ * C §3.1 (E 2, the user, 2026-11-30): [label, coreSessionOps answers, outcome, bridge calls made] per failing core
+ * answer: session_stop not ok → failed (release not attempted); stop ok but session_release not ok → stopped.
  */
 export const OP_FAILURES = Object.freeze([
   ['stop refused', { [FAKE_CORE.sessionStop]: FAKE_CORE.opAnswer.refuse }, OWNER.outcome.failed, [FAKE_CORE.sessionStop]],
@@ -126,10 +106,7 @@ export async function assertDropNotice(tb, { id, title }, mark, sessionIds) {
   assert.ok(String(named[0].text).includes(title), 'the notice names the title: ' + named[0].text)
   for (const s of sessionIds) assert.ok(String(named[0].text).includes(s), 'the notice names session ' + s + ': ' + named[0].text)
 }
-/**
- * E 3, C §3.1 Approve: an owner close route's 200 answer {ok, revision, task of `status`, sessions:[{bindingId,
- * sessionId, targetId, outcome}]} (Drop's and Approve's are the same shape); answers the sessions by id.
- */
+/** E 3, C §3.1 Approve: an owner close route's 200 answer (closeAnswer's shape); answers the sessions by id. */
 export function closeRouteAnswer(r, id, status) {
   assert.equal(r.status, ROUTE.status.ok, 'close route: ' + r.text)
   return closeAnswer(r.json, id, status)
@@ -138,8 +115,6 @@ export function closeRouteAnswer(r, id, status) {
 export const dropAnswer = (r, id) => closeRouteAnswer(r, id, STATUS.dropped)
 /** Whether the task's activity has an entry of kind `kind` (or any kind) whose text includes `text`. */
 export const activityHas = (task, text, kind) => (task?.activity ?? []).some((a) => (kind === undefined || a.kind === kind) && String(a.text ?? '').includes(text))
-// ================================================================= AP: the owner's Approve (owner-approve.test.mjs)
-/** AP: the owner's Approve. */
 export const approve = (tb, body) => tb.post(APPROVE.route, body)
 /** V3: reviewId is mandatory; a task without a review gets the test-data id (its status refuses it). */
 export async function approveBodyOf(tb, id, extra = {}) {
@@ -147,9 +122,8 @@ export async function approveBodyOf(tb, id, extra = {}) {
   return { taskId: id, expectedVersion: version, reviewId: review?.id ?? APPROVE.noReview, ...extra }
 }
 /**
- * Q E 1, F, AP: the request bodies every owner write by task version (Drop, Reopen, Approve) refuses 400 invalid-input —
- * not a record, taskId missing or not a string, expectedVersion not a safe integer — as [label, make(valid body), the
- * field named when the answer names one]. A rebuilt body keeps only the members its row names (reviewId: Approve's).
+ * Q E 1, F, AP: [label, make(valid body), field] per body every owner write by task version refuses 400 invalid-input;
+ * a rebuilt body keeps only the members its row names (reviewId: Approve's).
  */
 export const BAD_BODIES = Object.freeze([
   ['body null', () => null, undefined],
@@ -197,12 +171,13 @@ export function versionedWriteRefusals(world, { id, route, call, subject, body, 
   })
 }
 
-// ================================================================= F: the reopen wake (owner-reopen, owner-action-delivery)
 /** F: the reopen wake notices naming the task since `mark` (after quiet). */
 export async function reopenWakes(tb, id, mark) { await tb.quiet(); return tb.wakesOf(id, mark) }
-/** F: the entry of the todo wake for `task` inside `text`, and the owner's instruction on a line of its own. */
-function assertReopenWake(text, task, instruction) {
-  text = String(text)
+/** F: exactly one reopen wake naming `id` since `mark`: the todo entry and (when given) the instruction on its own line. */
+export async function assertOneReopenWake(tb, id, mark, instruction) {
+  const wakes = await reopenWakes(tb, id, mark)
+  assert.equal(wakes.length, 1, 'one reopen wake: ' + json(wakes.map((n) => n.text)))
+  const [text, task] = [String(wakes[0].text), await tb.task(id)]
   assert.ok(text.includes(task.id), 'the wake names the task id: ' + text)
   assert.ok(text.includes(JSON.stringify(task.title)), 'the title JSON-quoted: ' + text)
   assert.ok(text.includes(WAKE_ENTRY.head(task.id, task.title, STATUS.todo)), 'the entry head (V3: no percent): ' + text)
@@ -216,10 +191,4 @@ function assertReopenWake(text, task, instruction) {
   const lines = text.split('\n').filter((l) => l.includes(quoted))
   assert.ok(lines.length >= 1, 'the owner\'s instruction JSON-quoted: ' + text)
   assert.ok(lines.some((l) => !l.includes(task.id) && !l.includes(WAKE_TEXT.todo)), 'the instruction on its own line: ' + text)
-}
-/** F: exactly one reopen wake naming `id` since `mark`, with the todo entry and (when given) the instruction. */
-export async function assertOneReopenWake(tb, id, mark, instruction) {
-  const wakes = await reopenWakes(tb, id, mark)
-  assert.equal(wakes.length, 1, 'one reopen wake: ' + json(wakes.map((n) => n.text)))
-  assertReopenWake(wakes[0].text, await tb.task(id), instruction)
 }

@@ -1,8 +1,4 @@
-/**
- * Shared helpers of the system rows: one case = one fresh set of tasks on the shared world, retired
- * afterwards (harness only), and the oracle checks every row reuses. Each expected value comes from
- * ./constants.mjs (the requirements), never from the implementation.
- */
+/** Shared steps and oracle checks of the system rows; each expected value comes from ./constants.mjs (the requirements). */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { AUTHORED, CODE, FIXTURE, STATUS, SUMMARY, TARGET, TOOL, WAIT } from './constants.mjs'
@@ -16,10 +12,7 @@ export function row(world, id, part, title, fn) {
   })
 }
 
-/**
- * A table inside one case: runs `fn(...input)` for each input in order; each input's first member is its label, and a
- * failure's message starts with it, so the failing input is named although the inputs share one case.
- */
+/** A table inside one case: runs `fn(...input)` per input in order; a failure's message starts with the input's label. */
 export async function inputs(table, fn) {
   for (const input of table) {
     try { await fn(...input) } catch (error) { error.message = input[0] + ': ' + error.message; throw error }
@@ -46,16 +39,12 @@ export function refused(out, code, { taskId, from, to } = {}) {
   }
 }
 
-/**
- * One sessions_list summary: `running`, and `runningSubagents` only when given (undefined = a
- * connector without the field, as every row before RUN).
- */
+/** One sessions_list summary: `running`; runningSubagents and pendingInteraction only when given (else an older connector). */
 function summaryOf(base, running, runningSubagents, pendingInteraction) {
   const { [SUMMARY.subagents]: _dropped, [SUMMARY.pending]: _pending, ...rest } = base
   return {
     ...rest, [SUMMARY.running]: running,
     ...(runningSubagents === undefined ? {} : { [SUMMARY.subagents]: runningSubagents }),
-    // WAIT (2026-11-30): pendingInteraction only when given (undefined = a connector without the field).
     ...(pendingInteraction === undefined ? {} : { [SUMMARY.pending]: pendingInteraction }),
   }
 }
@@ -67,10 +56,7 @@ export async function worker(tb, { sessionId = FIXTURE.remoteSession(), running 
   await tb.sessions(target, listed)
   return sessionId
 }
-/**
- * Sets one listed session's running flag, runningSubagents and pendingInteraction (undefined: no field), or removes it
- * (`gone`). `quiet`: only a fresh read sees the change (ext.mjs coreSessionsQuiet), the host's observation comes later.
- */
+/** Sets one listed session's flags, or unlists it (`gone`); `quiet`: only a fresh read sees it (the host's observation later). */
 export async function setWorker(tb, sessionId, { running, runningSubagents, pendingInteraction, gone = false, target = TARGET.a, quiet = false } = {}) {
   const listed = (tb.listed.get(target.targetId) ?? []).filter((s) => !(gone && s.sessionId === sessionId)).map((s) => (s.sessionId === sessionId ? summaryOf(s, running, runningSubagents, pendingInteraction) : s))
   tb.listed.set(target.targetId, listed)
@@ -78,9 +64,8 @@ export async function setWorker(tb, sessionId, { running, runningSubagents, pend
   else await tb.sessions(target, listed)
 }
 /**
- * Lists exactly `count` managed sessions on `target`: the already listed `keep` ids first, then new idle sessions (test
- * data); every other session is left out. Answers {ids, restore}: the listed ids, and a step that lists what was listed
- * before (call it in a finally, so a full page never leaks into the file's later rows).
+ * Lists exactly `count` managed sessions on `target` (the listed `keep` ids, then new idle ones). Answers {ids, restore};
+ * call restore in a finally, so a full page never leaks into later rows.
  */
 export async function listPage(tb, count, keep = [], target = TARGET.a) {
   const before = (tb.listed ??= new Map()).get(target.targetId) ?? []
@@ -92,20 +77,14 @@ export async function listPage(tb, count, keep = [], target = TARGET.a) {
   const restore = async () => { tb.listed.set(target.targetId, before); await tb.sessions(target, before) }
   return { ids: listed.map((s) => s.sessionId), restore }
 }
-/**
- * NTW: an in_progress task with no attachment (the only kind that wakes with no session): add, attach an idle session
- * (attach starts it, C §3.1 rule 3), detach it (status kept, rule 7). Answers its id.
- */
+/** NTW: an in_progress task with no attachment (attach an idle session, then detach it). Answers its id. */
 export async function inProgressUnattached(tb, label) {
   const id = await tb.addOne(FIXTURE.title(label))
   const { bindingId } = await tb.attach(id, await worker(tb), TARGET.a.targetId)
   await tb.ok(TOOL.detach, { taskId: id, bindingId })
   return id
 }
-/**
- * PW R1 b: a blocked task whose dependency hook resolved (its prerequisite, unattended in_progress work, set done): the
- * status stays blocked with block.unlockedAt set. Answers its id.
- */
+/** PW R1 b: a blocked task whose dependency hook resolved (blocked, block.unlockedAt set). Answers its id. */
 export async function unlockedBlocked(tb, label) {
   const prerequisite = await inProgressUnattached(tb, label + ' prerequisite')
   const id = await inProgressUnattached(tb, label)

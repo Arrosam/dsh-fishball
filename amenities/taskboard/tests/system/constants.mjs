@@ -8,14 +8,9 @@
  * - CORE: fishball-core's published contracts (contracts/index.d.ts, events.d.ts, targets.d.ts, ui.d.ts)
  *   and the members the lead listed for the fake core (2026-11-29);
  * - DSH: the installed DSH's vocabulary (event types, the user cancel reason);
- * - RUN: the user's running rule of 2026-11-29 (R1, R4; C §2 "Session state"): a `sessions_list` summary
- *   carries `running` (the root turn runs) and `runningSubagents` (its direct subagents running now);
- *   the session is running when running is true or runningSubagents is an integer > 0 (DSH's sidebar
- *   spinner); a missing field reads 0, a negative or non-integer one does not count;
- * Test data and harness timing are marked as such. No implementation file was read.
- *
- * One module per business fixture under ./constants/; this index re-exports them so a row imports its values from one
- * place.
+ * - RUN: the user's running rule of 2026-11-29 (C §2 "Session state"): a session runs when `running` is true or
+ *   `runningSubagents` is an integer > 0 (DSH's sidebar spinner).
+ * Test data and harness timing are marked as such. One module per business fixture under ./constants/, re-exported here.
  */
 export * from './constants/board.mjs'
 export * from './constants/sessions.mjs'
