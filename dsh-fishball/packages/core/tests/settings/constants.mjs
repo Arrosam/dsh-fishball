@@ -62,6 +62,7 @@ export const MARK = Object.freeze({
   highRisk: 'data-fishball-high-risk',
   wakeSetting: 'data-fishball-wake-setting',
   wakeClass: 'data-fishball-wake-class',
+  /** The removed Exposed URL field (never drawn) and the Test on the Quick access URL row. */
   exposedUrl: 'data-fishball-exposed-url',
   exposedTest: 'data-fishball-exposed-test',
   /** The child-port elements the page must never draw (owner, 2026-12-06). */
@@ -107,7 +108,7 @@ export const TAB = Object.freeze(Object.fromEntries(TABS.map((tab) => [tab.id, t
 
 /** The design's card copy keys (data-settings-card) of the cards these rows open. */
 export const CARD = Object.freeze({
-  model: 'fb.card.model', logo: 'fb.card.logo', identity: 'fb.card.identity', exposure: 'fb.card.exposure', links: 'fb.card.links',
+  model: 'fb.card.model', logo: 'fb.card.logo', identity: 'fb.card.identity', /** removed */ exposure: 'fb.card.exposure', links: 'fb.card.links',
   advanced: 'fb.card.advanced', approvals: 'fb.card.approvals', wake: 'fb.card.wake', events: 'fb.card.events', plugins: 'fb.card.plugins',
 })
 
@@ -115,14 +116,13 @@ export const CARD = Object.freeze({
 export const WORD = Object.freeze({
   saved: '✓ Saved', save: 'Save', discard: 'Discard', discardQ: 'Discard changes?',
   restartNeeded: 'Restart needed', restartFishball: 'Restart Fishball',
-  builtIn: 'Built in', noTargets: 'No DSH targets', localDefault: 'Local default', waiting: 'Waiting',
-  sentTo: (name) => 'Sent to ' + name,
+  builtIn: 'Built in', noTargets: 'No DSH targets',
   /** The Test's results (requirement C) as the page names them. */
   test: Object.freeze({ reachable: 'Reachable', unreachable: 'Not reachable', 'not-fishball': 'Not Fishball', 'blocks-framing': 'Blocks framing' }),
   /** Field labels the staged rows are found by (copy.js label). */
   label: Object.freeze({
     name: 'Name', id: 'Fishball id', quickAccessUrl: 'Quick access URL', clientMetadataUrl: 'Client metadata URL',
-    quietWindow: 'Quiet window', largestBatch: 'Largest batch', exposedUrl: 'Exposed URL',
+    quietWindow: 'Quiet window', largestBatch: 'Largest batch',
   }),
   /** The design's validation phrases (one short phrase under the field). */
   invalid: Object.freeze({ id: 'A–Z a–z 0–9 _ -', n0: '≥ 0', n1: '≥ 1', notUrl: 'Not a URL', noUser: 'No user or password', noQuery: 'No ? or # part', useHttps: 'Use https' }),
@@ -141,7 +141,8 @@ export const PATH = Object.freeze({
   wakeWindow: Object.freeze(['wake', 'quietWindowSeconds']),
   wakeBatch: Object.freeze(['wake', 'maxBatch']),
   wakeClass: (type) => Object.freeze(['wake', 'classes', type]),
-  exposedUrl: Object.freeze(['exposure', 'url']),
+  /** The removed Exposed URL: a stale stored value nothing reads. */
+  staleExposedUrl: Object.freeze(['exposure', 'url']),
 })
 
 /** The 13 event types of the events card (WAKE-BATCH: K1's types plus the watchdog's drift) and their default class. */
@@ -160,6 +161,7 @@ export const WAKE_DEFAULT = Object.freeze({ quietWindowSeconds: 10, maxBatch: 20
 const relative = (p) => p.replace(/^\//, '')
 export const ROUTE = Object.freeze({
   targets: Object.freeze(Object.fromEntries(['list', 'connect', 'cancel', 'retry', 'add', 'remove', 'url'].map((k) => [k, relative(SEAM_TARGETS.route[k])]))),
+  /** Removed: the page never asks it. */
   exposure: 'api/fishball/exposure',
   exposureTest: 'api/fishball/exposure/test',
   launch: 'api/dsh-instance-child/launch',
@@ -197,10 +199,14 @@ export const FIXTURE = Object.freeze({
   insecureMcpUrl: 'http://remote.test/api/agent/mcp',
   approvalUrl: 'https://dsh.test/api/agent/oauth/authorize?state=fbtest',
   parentName: 'Main-DSH',
-  exposedUrl: 'https://fb.example/',
-  exposedHost: 'fb.example',
-  otherExposedUrl: 'https://tunnel.example/fishball/',
-  loopbackExposedUrl: 'http://127.0.0.1:47650/',
+  /** Quick access URLs: the owner's token form, one with a port, another host, a loopback one, one with credentials. */
+  quickAccessUrl: 'https://fb.example/?token=fbtest-owner-token',
+  quickAccessHost: 'fb.example',
+  portUrl: 'http://fb.example:8080/',
+  portHost: 'fb.example:8080',
+  otherUrl: 'https://tunnel.example/fishball/',
+  loopbackUrl: 'http://127.0.0.1:47650/',
+  credentialsUrl: 'https://user:secret@fb.example/',
   port: 47650,
   otherPort: 47651,
   busyPort: 53122,

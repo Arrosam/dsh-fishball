@@ -1,9 +1,9 @@
 /**
  * The exposure area's worlds: a booted Fishball DSH with core (the wire area's multiWorld: ../wire/world.mjs,
- * standalone or a hosted stand-in child whose parent is a fake target DSH), and a fake site for the Exposed URL
- * Test: a local HTTP server whose page answer the case scripts, and which forwards every other request (the
- * client script a Fishball page loads) to the booted DSH, as a tunnel in front of it would, or answers it 404
- * (a site that is not this Fishball). Every request the site gets is recorded with its headers.
+ * standalone or a hosted stand-in child whose parent is a fake target DSH), and a fake site for the Test: a local
+ * HTTP server whose page answer the case scripts, and which forwards every other request (the client script a
+ * Fishball page loads) to the booted DSH, as a tunnel in front of it would, or answers it itself (a site that is
+ * not this Fishball). Every request the site gets is recorded with its path, query included, and headers.
  */
 import http from 'node:http'
 import { after } from 'node:test'
@@ -14,34 +14,31 @@ import { FIXTURE, HTTP, ROUTE, SETTING } from './constants.mjs'
 const sites = []
 after(async () => { for (const site of sites.splice(0)) await site.stop() })
 
-/** The core row's initial settings with an Exposed URL stored (or none). */
-export const coreConfig = (url) => ({ ...NATIVE_MANAGER, ...(url === undefined ? {} : { [SETTING.url[0]]: { [SETTING.url[1]]: url } }) })
+/** A value at a settings path, as a nested object. */
+const at = (path, value) => path.reduceRight((inner, key) => ({ [key]: inner }), value)
 /**
- * A world factory with an Exposed URL stored before the first start: open({child, handoff, expect}) boots it
- * standalone, or as a hosted stand-in child of child.targetUrl (../wire/world.mjs).
+ * A world factory with core's settings stored before the first start: `stored` is a list of [path, value];
+ * open({child, handoff, expect}) boots it standalone, or as a hosted stand-in child of child.targetUrl.
  */
-export const exposureWorld = (url) => multiWorld({ coreConfig: coreConfig(url) })
+export const exposureWorld = (stored = []) => multiWorld({ coreConfig: Object.assign({}, NATIVE_MANAGER, ...stored.map(([path, value]) => at(path, value))) })
 
-/** Writes one of core's settings (a set, or an unset for undefined) through DSH's settings mutate. */
-export async function setSetting(w, at, value) {
-  const op = value === undefined ? { op: 'unset', path: [...at] } : { op: 'set', path: [...at], value }
-  const saved = await w.h.call('mutate', { ns: SETTING.namespace, ops: [op] })
+/** Writes one of core's settings through DSH's settings mutate. */
+export async function setSetting(w, path, value) {
+  const saved = await w.h.call('mutate', { ns: SETTING.namespace, ops: [{ op: 'set', path: [...path], value }] })
   if (saved?.ok !== true) throw new Error('mutate refused: ' + JSON.stringify(saved))
 }
-/** GET api/fishball/exposure. */
-export const readExposure = (w) => w.h.request(ROUTE.read)
 /** POST api/fishball/exposure/test {url} (body as given). */
 export const testExposure = (w, body) => w.h.request(ROUTE.test, { method: ROUTE.post, body })
 
 /**
- * A fake site on 127.0.0.1 (an http loopback URL the rule accepts). script: {page: {status, headers} | 'hang'},
- * marker: 'forward' (to the DSH at origin) | a status. Answers {url, requests, script, stop}.
+ * A fake site on 127.0.0.1. script: {page: {status, headers} | 'hang', pagePath, marker: 'forward' (to the DSH
+ * at origin) | a status}. Answers {url, requests, script, stop}.
  */
 export async function fakeSite(origin) {
-  const site = { requests: [], script: { page: { status: HTTP.ok, headers: {} }, marker: 'forward' }, hanging: [] }
+  const site = { requests: [], script: { page: { status: HTTP.ok, headers: {} }, pagePath: '/', marker: 'forward' }, hanging: [] }
   const server = http.createServer(async (req, res) => {
     site.requests.push({ method: req.method, path: req.url, headers: { ...req.headers } })
-    if (req.url === '/') {
+    if (new URL(req.url, site.url).pathname === site.script.pagePath) {
       const page = site.script.page
       if (page === 'hang') { site.hanging.push(res); return }
       res.writeHead(page.status, page.headers)

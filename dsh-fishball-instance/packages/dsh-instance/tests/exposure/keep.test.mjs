@@ -1,16 +1,16 @@
 /**
  * The host keeps every report for the next launch (README "Fishball port and Exposed URL"): a
  * `{op: 'report', exposedUrl}` on the `child-exposure` channel is always answered `{ok: true}` and
- * kept as `{exposedUrl}`; an invalid URL counts as unset (null). Exposed URL: core's rule (https, or
- * http only on localhost / 127.0.0.1 / [::1]; no user or password; no ? or #). The Fishball port is
+ * kept as `{exposedUrl}`; an invalid URL counts as unset (null). The URL is core's Quick access URL: any
+ * http(s) URL without a user or password, a query allowed (PLAN.md I2). The Fishball port is
  * the instance's own setting (childPort), so a stray `port` an older child reports is ignored. The
  * runtime keeps it privately in <home>/fishball/runtime/exposure.json `{format: 1, exposedUrl}`.
  *
  * | Case | Technique | Input | Expected |
  * |---|---|---|---|
- * | XK-DT-01 ×4 | EP (URL valid) | https / https with port and path / loopback http / null | {ok: true}; kept as sent |
+ * | XK-DT-01 ×6 | EP (URL valid) | https / https with port and path / ?token= query / http off loopback / loopback http / null | {ok: true}; kept as sent |
  * | XK-DT-02 ×2 | EP (stray port) | a valid port 47123 / an invalid port 65536 beside an https URL | {ok: true}; kept {exposedUrl} only |
- * | XK-DT-03 ×8 | EP (URL invalid) | ftp / http off loopback / relative / user / user:password / ? / # / not text | {ok: true}; kept {exposedUrl: null} |
+ * | XK-DT-03 ×5 | EP (URL invalid) | ftp / relative / user / user:password / not text | {ok: true}; kept {exposedUrl: null} |
  * | XK-ST-05 | ST | a valid report, then a newer one | the newer one is kept last |
  * | XK-EP-06 | EP (persistence) | the runtime keeps two exposures in turn | exposure.json is private and holds the latest {format: 1, exposedUrl} |
  */
@@ -27,7 +27,7 @@ import { ask, homeOf, hostWorld } from './world.mjs'
 const exposure = (exposedUrl) => ({ exposedUrl })
 /** [case id, part, reported, kept]. */
 const REPORTS = Object.freeze([
-  ...[URLS.plain, URLS.withPort, URLS.loopback[0], null].map((url) => ['XK-DT-01', 'URL ' + url, exposure(url), exposure(url)]),
+  ...[URLS.plain, URLS.withPort, URLS.token, URLS.httpPort, URLS.loopback[0], null].map((url) => ['XK-DT-01', 'URL ' + url, exposure(url), exposure(url)]),
   ...[PORT.fixed, PORT.aboveMax]
     .map((port) => ['XK-DT-02', 'stray port ' + port, { port, ...exposure(URLS.plain) }, exposure(URLS.plain)]),
   ...Object.entries(URLS.refused).map(([kind, url]) => ['XK-DT-03', 'URL ' + kind, exposure(url), exposure(null)]),

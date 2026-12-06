@@ -1,15 +1,18 @@
 /**
- * Vocabulary of the exposure area: the hosted Fishball's own port and Exposed URL (README "Fishball
- * port and Exposed URL"; docs/design/settings-redesign/IMPLEMENTATION.md "Instance" and its Fishball
- * side, which names core's settings). Product values come from those requirements; fixture values are
- * recognisable test data.
+ * Vocabulary of the exposure area: the hosted Fishball's own port and its Quick access URL, which sets the
+ * launch's --trusted-host (README "Fishball port and Exposed URL"; single-sidebar-url PLAN.md I1-I3 and
+ * ARCHITECTURE.md "Instance"). The channel's wire field and exposure.json keep the name exposedUrl. Product
+ * values come from those requirements; fixture values are recognisable test data.
  */
 import { NO_PORT } from '../support/constants.mjs'
 
 export { NO_PORT }
 
-/** Core's published setting the child-side row reads (row fishball-core, exposure.url; a leftover exposure.port is not read). */
-export const CORE = Object.freeze({ ns: 'fishball-core', describeOptions: Object.freeze({ redactSecrets: true }) })
+/**
+ * Core's published setting the child-side row reads (row fishball-core, quickAccessUrl); exposure.url is the
+ * removed Exposed URL, a stale value the row must not read (nor a leftover exposure.port).
+ */
+export const CORE = Object.freeze({ ns: 'fishball-core', urlPath: Object.freeze(['quickAccessUrl']), stalePath: Object.freeze(['exposure', 'url']), describeOptions: Object.freeze({ redactSecrets: true }) })
 /** DSH's events after which a settings document may read differently (describe's update, a volatile change). */
 export const SETTINGS_EVENTS = Object.freeze({ document: 'settings/document-updated', volatile: 'loader/volatile-update' })
 
@@ -55,27 +58,31 @@ export const YAML = Object.freeze({ package: 'yaml', entry: 'dist/index.js' })
 export const PORT = Object.freeze({ min: 1, max: 65535, belowMin: 0, aboveMax: 65536, fraction: 8080.5, asText: '8080', zero: 0, negative: -1, fixed: 47123, other: 52011 })
 
 /**
- * Exposed URLs under core's rule (README): https, or http only on localhost / 127.0.0.1 / [::1]; no
- * user or password; no `?` or `#`. Accepted ones are written as kept (normalized); a refused one
- * counts as unset. A loopback host adds no trusted host.
+ * Quick access URLs under the host's rule: any http(s) URL without a user or password, a query allowed (the
+ * owner's ?token= form); kept as sent. A refused one counts as unset. The trusted authority is the host, with a
+ * non-default port, unless loopback.
  */
 export const URLS = Object.freeze({
   plain: 'https://fb.example.com/',
   withPort: 'https://fb.example.com:8443/fishball/',
+  token: 'https://fb.areel.org/?token=a',
+  httpPort: 'http://h:8080/',
   plainAuthority: 'fb.example.com',
   withPortAuthority: 'fb.example.com:8443',
+  tokenAuthority: 'fb.areel.org',
+  httpPortAuthority: 'h:8080',
   loopback: Object.freeze(['http://localhost:8080/', 'http://127.0.0.1:9000/', 'http://[::1]:9000/']),
   refused: Object.freeze({
     scheme: 'ftp://fb.example.com/',
-    'plain http off loopback': 'http://fb.example.com:8080/',
     relative: 'fb.example.com/fishball',
     user: 'https://owner@fb.example.com/',
     password: 'https://owner:pw@fb.example.com/',
-    query: 'https://fb.example.com/?view=chat',
-    fragment: 'https://fb.example.com/#chat',
     'not text': 42,
   }),
 })
+
+/** Harness bound: a report that never comes fails instead of hanging (until() has no budget). */
+export const HARNESS = Object.freeze({ reportMs: 10000 })
 
 /** The worlds' fixture: the child's own web origin port, a ticket-free child ctx, and the host's ids. */
 export const FIXTURE = Object.freeze({

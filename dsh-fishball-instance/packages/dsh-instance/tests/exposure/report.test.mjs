@@ -1,14 +1,12 @@
 /**
- * The child reports Fishball's Exposed URL (README "Fishball port and Exposed URL"; IMPLEMENTATION.md
- * "Instance"): the child-side row reads core's setting `fishball-core` `exposure.url` through
- * `settings.describe()` and its update events, and sends `{op: 'report', exposedUrl}` on the
- * `child-exposure` channel of every new wire and at every change. '' or an absent setting is null
- * (the local default). The Fishball port is the instance's own setting, so a leftover
- * `exposure.port` in core's row is never reported.
+ * The child reports Fishball's Quick access URL (PLAN.md I1; the wire field keeps the name exposedUrl): the
+ * child-side row reads core's setting `fishball-core` `quickAccessUrl` through `settings.describe()` and its
+ * update events, and sends `{op: 'report', exposedUrl}` on the `child-exposure` channel of every new wire and
+ * at every change. '' or an absent setting is null. A stored `exposure.url` (the removed Exposed URL) is ignored.
  *
  * | Case | Technique | Input | Expected |
  * |---|---|---|---|
- * | XR-EP-01 ×3 | EP over core's settings | url set / none / url '' beside a leftover port | one report {exposedUrl} on the new wire, absent and '' as null, no port |
+ * | XR-EP-01 ×5 | EP over core's settings | token URL / none / '' / only a stale exposure.url / a URL beside a stale one | one report {exposedUrl} on the new wire: the quickAccessUrl, else null |
  * | XR-ST-02 | ST over wires | wire 1, lost, wire 2 | each new wire gets its own report of the current value |
  * | XR-ST-03 ×2 | ST × EP over the event | change, then the document or volatile update event | a second report with the new value on the same wire |
  * | XR-ST-04 | ST | changes before any wire | nothing to send; the first wire's report carries the latest value |
@@ -16,20 +14,23 @@
 import assert from 'node:assert/strict'
 import { caseTest, eachSdk } from '@dsh-instance/test-helpers/cases'
 import { until } from '@dsh-instance/test-helpers/wait'
-import { CHANNEL, PORT, SETTINGS_EVENTS, URLS } from './constants.mjs'
+import { CHANNEL, HARNESS, SETTINGS_EVENTS, URLS } from './constants.mjs'
 import { childWorld } from './world.mjs'
 
 const report = (exposedUrl) => ({ op: CHANNEL.op.report, exposedUrl })
-/** Wait for `count` requests on one wire, then compare them all. */
+/** Wait (bounded: a report that never comes fails) for `count` requests on one wire, then compare them all. */
 async function expectAsked(asked, expected) {
-  await until(() => asked.length >= expected.length)
+  const deadline = Date.now() + HARNESS.reportMs
+  await until(() => asked.length >= expected.length || Date.now() > deadline)
   assert.deepEqual(asked, expected)
 }
 
 const SETTINGS = Object.freeze([
-  ['url set', { url: URLS.withPort }, report(URLS.withPort)],
+  ['token URL', { url: URLS.token }, report(URLS.token)],
   ['none', {}, report(null)],
-  ["url '', a leftover port", { port: PORT.min, url: '' }, report(null)],
+  ["url ''", { url: '' }, report(null)],
+  ['only a stale exposure.url', { staleUrl: URLS.plain }, report(null)],
+  ['a URL beside a stale exposure.url', { url: URLS.withPort, staleUrl: URLS.plain }, report(URLS.withPort)],
 ])
 
 eachSdk((sdk) => {
