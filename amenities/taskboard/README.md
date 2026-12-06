@@ -9,7 +9,7 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
 
 ## What it does
 
-- **One board** (domain `fishball_task_scopes_v3_1`): flat tasks, each in one Project (a nestable
+- **One board** (domain `fishball_task_scopes_v3_2`): flat tasks, each in one Project (a nestable
   folder; a fresh board has only **Default Project**), one status each (`todo`, `in_progress`,
   `blocked`, `awaiting_review`, `watching`, `done`, `dropped`), notes, memos.
 - **Manager-only tools**: `taskboard_read`, `taskboard_add`, `taskboard_update`, `taskboard_project`,
@@ -48,7 +48,7 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   lists and edits the library. The owner can Drop, Approve, Reopen and delete a Project (its
   tasks are dropped and kept in Default Project), and decide reviews and feedback in the chat waiting
   panel. **Compaction reminder**: memos after compaction.
-- **Alpha reset**: the first v3.1 start deletes the earlier board domains (v3 included) and imports nothing. The native
+- **Alpha reset**: the first v3.2 start deletes the earlier board domains (v3.1 included) and imports nothing. The native
   /goal is no longer taken over.
 
 ## Structure

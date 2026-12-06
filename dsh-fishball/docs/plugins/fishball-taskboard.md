@@ -518,6 +518,9 @@ stays unavailable (503 `board-unavailable`, no tools) until a restart succeeds. 
 `fishball_task_scopes_v3.json` joined the deleted files, so the first v3.1 start wipes the v3 board once
 the same way (no migration).
 
+**v3.2 (steps as task-like units, the owner, 2026-12-06):** the board moved to `fishball_task_scopes_v3_2`; the
+v3.1 board joined the deleted files (no compatibility in alpha, no migration): the first v3.2 start wipes it once.
+
 **Known leftovers (by the owner's decision, 2026-12-04):** the shared `taskboard_sessions` table keeps
 its old Fishball manager row; v3 never reads or writes it, and it is not ours to erase. The v2
 rollback's `*.rollback-*.bak` copies beside the old store files are the owner's own backups and stay.

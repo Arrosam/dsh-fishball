@@ -36,9 +36,9 @@ export const ID = Object.freeze({
  * resetRetiredBoards), never read; the shared per-session `taskboard_sessions` table is not ours to open.
  */
 export const STORE = Object.freeze({
-  domain: 'fishball_task_scopes_v3_1', version: 1, emptyRevision: 0,
-  // v3.1 adds procedures with no reader of the v3 board (the owner, 2026-12-04: wipe v3 once).
-  retired: Object.freeze(['fishball_task_scopes', 'fishball_task_scopes_v2', 'fishball_taskboard', 'fishball_task_scopes_v3']),
+  domain: 'fishball_task_scopes_v3_2', version: 1, emptyRevision: 0,
+  // v3.2's steps are task-like units with no reader of the v3.1 board (the owner: no compatibility in alpha, wipe once).
+  retired: Object.freeze(['fishball_task_scopes', 'fishball_task_scopes_v2', 'fishball_taskboard', 'fishball_task_scopes_v3', 'fishball_task_scopes_v3_1']),
   /** dsh-storage-json keeps a single-layout unit at `<profile home>/storages/<name>.json`. */
   directory: 'storages', extension: '.json',
 })
