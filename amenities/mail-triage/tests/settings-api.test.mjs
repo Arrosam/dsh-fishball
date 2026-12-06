@@ -82,15 +82,16 @@ const REFUSED = [
   ['TS-12', 'the digest on with no time zone', { digestEnabled: true, timeZone: null }],
 ].map(([id, label, changes]) => [id, label, SAVED.on, changes, null, HTTP.invalid, CODE.invalid])
 
-// TS-02 decision table (enabled × model × new model or OFF→ON × available), TT-04 / TS-11 / BVA accepted values, and REFUSED.
+// TS-02 decision table (enabled × model × new model or OFF→ON × available; owner: saving OFF never probes, a model is checked on
+// enabling), TT-04 / TS-11 / BVA accepted values, and REFUSED.
 // [id, label, saved before (undefined: nothing), changes over the served settings, model made unavailable, HTTP status, code, must not probe]
 for (const [id, label, saved, changes, unavailable, status, code, noProbe] of [
   ['TS-02', 'OFF, no model', undefined, { pollIntervalSeconds: POLL.edited }, null, HTTP.ok, null, true],
-  ['TS-02', 'OFF, a new model, available', undefined, { route: PRIMARY }, null, HTTP.ok],
-  ['TS-02', 'OFF, a new model, unavailable', undefined, { route: PRIMARY }, PRIMARY, HTTP.conflict, CODE.route],
-  ['TS-02', 'OFF → OFF, the saved model now unavailable', SAVED.off, { pollIntervalSeconds: POLL.edited }, PRIMARY, HTTP.ok],
+  ['TS-02', 'OFF, a new model, available', undefined, { route: PRIMARY }, null, HTTP.ok, null, true],
+  ['TS-02', 'OFF, a new model, unavailable', undefined, { route: PRIMARY }, PRIMARY, HTTP.ok, null, true],
+  ['TS-02', 'OFF → OFF, the saved model now unavailable', SAVED.off, { pollIntervalSeconds: POLL.edited }, PRIMARY, HTTP.ok, null, true],
   ['TS-02', 'ON → OFF, the saved model now unavailable', SAVED.on, { enabled: false }, PRIMARY, HTTP.ok, null, true],
-  ['TS-02', 'ON → OFF with a new model, unavailable', SAVED.on, { enabled: false, route: OTHER_MODEL }, OTHER_MODEL, HTTP.conflict, CODE.route],
+  ['TS-02', 'ON → OFF with a new model, unavailable', SAVED.on, { enabled: false, route: OTHER_MODEL }, OTHER_MODEL, HTTP.ok, null, true],
   ['TS-02', 'ON with no model', undefined, { enabled: true }, null, HTTP.invalid, CODE.invalid],
   ['TS-02', 'ON → ON, the same model now unavailable', SAVED.on, { pollIntervalSeconds: POLL.edited }, PRIMARY, HTTP.ok, null, true],
   ['TS-02', 'OFF → ON, the saved model, available', SAVED.off, { enabled: true }, null, HTTP.ok],

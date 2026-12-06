@@ -167,8 +167,8 @@ export function mountSettings(ctx, { config, store, onChange, resumeWake, now = 
     const save = await parseSave(request)
     if (!save) return refusal(FETCH.invalid, CODE.invalid)
     if (current.revision !== save.revision) return refusal(FETCH.conflict, CODE.conflict)
-    // A stale route never blocks switching off; only a new model or switching on must reach a pickable route.
-    if (save.route && (!sameRoute(save.route, current.route) || save.enabled && !current.enabled) &&
+    // Saving Off never probes and is never blocked; the route is checked when it is switched on (or changed while on).
+    if (save.enabled && (!sameRoute(save.route, current.route) || !current.enabled) &&
         !await routeIsAvailable(llm(), save.route, signal)) return refusal(FETCH.conflict, CODE.route)
     const settings = await store.change(draft => {
       signal.throwIfAborted()
