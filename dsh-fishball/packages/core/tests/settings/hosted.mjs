@@ -1,7 +1,7 @@
 /**
  * Requirement (5) after the single sidebar URL (PLAN.md F3), on Connections: no Exposed URL card (removed with
  * GET api/fishball/exposure, which the page never asks); the Test ([data-fishball-exposed-test]) sits on the Quick
- * access URL row of the Sidebar links card, posts {url} of that field (a ?token= query kept) to the test route
+ * access URL row of the Sidebar links card on every profile (hosted or not, owner Q2), posts {url} of that field (a ?token= query kept) to the test route
  * and shows one of four results; a URL the rule refuses posts nothing. Fishball's settings neither show nor know
  * the child port: no port row, tunnel target or busy-port bar, whatever GET api/dsh-instance-child/launch
  * {requestedPort, port, busy, trustedHost} answers. The Restart needed bar ([data-settings-restart], its button
@@ -36,11 +36,11 @@ async function hostedPage(t, { hosted = true, core = {}, start } = {}) {
 
 export function registerHostedCases() {
   for (const [part, hosted] of [['hosted child', true], ['not hosted', false]]) {
-    caseTest('SET4-HOST-DT-01', part, part + ': no Exposed URL card or field, GET api/fishball/exposure never asked' + (hosted ? '; the Sidebar links card has the Test' : ''), async (t) => {
+    caseTest('SET4-HOST-DT-01', part, part + ': no Exposed URL card or field, GET api/fishball/exposure never asked; the Sidebar links card has the Test (every profile)', async (t) => {
       const h = await hostedPage(t, { hosted, core: quickAccess(FIXTURE.quickAccessUrl), start: launch(FIXTURE.port) })
       assert.deepEqual([h.page.cards(CARD.exposure).length, h.page.byAttr(MARK.exposedUrl).length], [0, 0])
       assert.deepEqual(h.page.world.fetches.filter((f) => f.path === new URL(ROUTE.exposure, FIXTURE.base).pathname), [])
-      if (hosted) assert.ok(h.test(), 'no Test in the Sidebar links card')
+      assert.ok(h.test(), 'no Test in the Sidebar links card')
     })
   }
 
