@@ -3,8 +3,10 @@
  * events" item 2, §2.7 "Decisions recorded with B6", §7 Q11): everything but the context carries over. Turn 1
  * re-seeds, after the header and context copies and in log order, every goal/change before the cut and the last
  * todo/write, working-directory/change and permission/preset before it (HISTORY.successor.reseed); such events from
- * the cut on travel with the tail. The successor's only title is the fixed {title 'Fishball', messageSeqs [],
- * source user} right after turn 1's turn/end; source titles are never carried or derived.
+ * the cut on travel with the tail. The successor's only title is {title historyTitle(createdAt), messageSeqs [],
+ * source user} right after turn 1's turn/end (Q6 refined: 'Fishball：' + its creation as ISO 8601 UTC to the second,
+ * the same clock read as its stored header's createdAt; without options.createdAt the cut event's time); source
+ * titles are never carried or derived.
  *
  * Black box: successor-events.js is imported bound to the current DSH. Source logs are b3-fixtures.mjs's split
  * turn (the cut is turn 3's start) with state events placed by hooks; the expected layout comes from the same
@@ -14,16 +16,19 @@
  *
  * Techniques: DT (state kinds × multiplicity × position: before the cut, at the cut between turns, in the tail's
  * first turn, later in the tail; goal chains create/edit/pause, clear, complete then a second goal; goal rounds in
- * the tail; source titles), BVA (the last event before the cut vs the event at the cut), EP (DSH oracles per row).
+ * the tail; source titles), BVA (the last event before the cut vs the event at the cut; createdAt .000 / .999 ms or
+ * absent), EP (DSH oracles per row), ST (one rotation over the B6 rig: stored header createdAt = title time).
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { importRuntime } from 'fishball-test-helpers/runtime'
 import { FIX, plain } from './b1-log.mjs'
+import { historyTitleOf } from './b2-fixtures.mjs'
 import {
   REQ, baseOptions, directReplies, dshSession, expectedSuccessor, modelContext, once, pick, reseedSeqs, splitTurn, storable,
-  successorModule, tailOracle,
+  successorModule, tailOracle, titleData,
 } from './b3-fixtures.mjs'
+import { REQ as B6REQ, Rig } from './b6-fixtures.mjs'
 
 const E = REQ.event
 const dshGoal = () => importRuntime('dsh-goal')
@@ -45,7 +50,17 @@ const STATE = Object.freeze({
   ]),
   dirs: Object.freeze(['/work/fishball-b3/drafts', '/work/fishball-b3/slides', '/work/fishball-b3/final']),
   presets: Object.freeze(['default', 'auto-review', 'full-access']),
+  /** The successor's creation (options.createdAt) and its title as a literal (Q6: milliseconds dropped). */
+  createdAt: Date.parse('2026-12-06T03:52:07.999Z'),
+  title: 'Fishball\uFF1A2026-12-06T03:52:07Z',
 })
+/** BVA rows for options.createdAt: [row, createdAt or undefined, the expected title literal or undefined = the cut event's time]. */
+const CREATED = Object.freeze([
+  ['first ms of a second', Date.parse('2026-12-06T03:52:00.000Z'), 'Fishball\uFF1A2026-12-06T03:52:00Z'],
+  ['last ms of a second', Date.parse('2026-12-06T03:52:00.999Z'), 'Fishball\uFF1A2026-12-06T03:52:00Z'],
+  ['last ms of a day', Date.parse('2026-12-05T23:59:59.999Z'), 'Fishball\uFF1A2026-12-05T23:59:59Z'],
+  ['absent: the cut event\'s time', undefined, undefined],
+])
 const [T0, T1, T2] = STATE.todos
 const [D0, D1, D2] = STATE.dirs
 const [P0, P1, P2] = STATE.presets
@@ -120,7 +135,7 @@ const OPEN_LAYOUT = Object.freeze(['last before the cut, more at the cut between
 const built = once(async (name) => {
   const g = new GoalScript((await dshGoal()).GOAL_CHANGE_VERSION)
   const s = splitTurn(ROWS[name](g))
-  const options = baseOptions()
+  const options = baseOptions({ createdAt: STATE.createdAt })
   const oracle = await tailOracle(s.events)
   const expected = s.rows === undefined ? undefined : await expectedSuccessor(s.events, s.rows, options)
   const actual = await (await successorModule()).successorEvents(structuredClone(s.events), options)
@@ -156,12 +171,13 @@ export function registerSuccessorStateCases() {
       const lastCopy = head.findLast((e) => e.type === E.header || e.type === E.context)
       for (const e of seeded) assert.ok(lastCopy === undefined || e.seq > lastCopy.seq, 're-seeded ' + e.type + ' at ' + e.seq + ' before the copies')
     })
-    t('HT-SST-DT-02', name, name + ': the only session/title is {title Fishball, messageSeqs [], source user} right after turn 1\'s turn/end; no title request is carried', async () => {
+    t('HT-SST-DT-02', name, name + ': the only session/title is {title \'' + STATE.title + '\' (options.createdAt), messageSeqs [], source user} right after turn 1\'s turn/end; no title request is carried', async () => {
       const { actual } = await built(name)
       const titles = actual.events.filter((e) => e.type === E.title)
       assert.equal(titles.length, 1, 'session/title events')
       assert.equal(titles[0].seq, headEnd(actual.events) + 1)
-      assert.deepEqual(plain(titles[0].data), plain(REQ.successorTitle))
+      assert.deepEqual(plain(titles[0].data), plain(titleData(STATE.createdAt)))
+      assert.equal(titles[0].data.title, STATE.title)
       assert.equal(actual.events.some((e) => e.type === E.titleRequest), false, 'a session/title-llm-request was carried')
     })
     t('HT-SST-DT-03', name, name + ': state events from the cut on travel with the tail: the SeqMap lists exactly the carried tail, and every state event after turn 1 is one of its copies', async () => {
@@ -200,4 +216,36 @@ export function registerSuccessorStateCases() {
       assert.deepEqual(await stateOf(actual.events), await stateOf(s.events))
     })
   }
+
+  for (const [row, createdAt, literal] of CREATED) {
+    t('HT-SST-BVA-01', row, 'createdAt ' + row + ' → the title ' + (literal ?? 'of the cut event\'s time'), async () => {
+      const s = splitTurn()
+      const { cut } = await tailOracle(s.events)
+      const { events } = await (await successorModule()).successorEvents(s.events, baseOptions(createdAt === undefined ? {} : { createdAt }))
+      const [title, ...more] = events.filter((e) => e.type === E.title)
+      assert.equal(more.length, 0, 'more than one session/title')
+      assert.equal(title.data.title, literal ?? historyTitleOf(s.events[cut].time))
+    })
+  }
+
+  // One real rotation over the B6 rig (fake ports, real coordinator): steps.js reads now() once for the header and the title.
+  t('HT-SST-ST-02', 'rotation', 'after one rotation each stored history session has one session/title = historyTitle of its stored header.createdAt (successor: its creation; archive: its first turn)', async () => {
+    const rig = await Rig.create()
+    let proc
+    try {
+      proc = await rig.start()
+      const terminal = [B6REQ.success.at(-1), B6REQ.rolledBack, B6REQ.paused]
+      await rig.until(terminal)
+      const journal = await rig.latest()
+      assert.equal(journal.state, B6REQ.success.at(-1), 'harness: the rotation did not clean up')
+      for (const id of [journal.successor.sessionId, journal.archives[0].sessionId]) {
+        const { header, events } = rig.store.archives.get(id)
+        const titles = events.filter((e) => e.type === E.title).map((e) => e.data.title)
+        assert.deepEqual(titles, [historyTitleOf(header.createdAt)], id)
+      }
+    } finally {
+      await proc?.rotation.close()
+      rig.dispose()
+    }
+  })
 }

@@ -34,10 +34,11 @@ export const REQ = Object.freeze({
   userSource: Object.freeze({ kind: 'user' }),
   titleSource: Object.freeze({ kind: 'user' }),
   /**
-   * Owner decision Q6: the archive title is the fixed text 'Fishball：' (fullwidth colon U+FF1A) followed by
-   * the archive's first turn's date as YYYY-MM-DD in UTC (zero turns: header.createdAt), never model-written.
+   * Owner decision Q6 (refined): every history session's title is the fixed text 'Fishball：' (fullwidth colon
+   * U+FF1A) followed by its start as ISO 8601 UTC to the second, YYYY-MM-DDTHH:MM:SSZ; an archive starts at its
+   * first turn's time (zero turns: header.createdAt). Never model-written.
    */
-  archiveTitle: Object.freeze({ prefix: 'Fishball\uFF1A', dateChars: 10 }),
+  historyTitle: Object.freeze({ prefix: 'Fishball\uFF1A', isoChars: 19, utc: 'Z' }),
   role: Object.freeze({ system: 'system', user: 'user', assistant: 'assistant' }),
   textBlock: 'text',
   modelKind: 'model',
@@ -58,8 +59,8 @@ export const SOURCE_MARKER = 'src-leak-marker-qx7'
 export const MANY_TURNS = 64
 const KINDS = Object.freeze(['prose', 'direct-reply', 'sent', 'legacy-sent'])
 
-/** The Q6 title for a time (ms): the UTC calendar date of an ISO-8601 string, which is time-zone independent. */
-export const archiveTitleOf = (time) => REQ.archiveTitle.prefix + new Date(time).toISOString().slice(0, REQ.archiveTitle.dateChars)
+/** The Q6 title for a time (ms): an ISO 8601 UTC string cut to the second (time-zone independent; milliseconds dropped). */
+export const historyTitleOf = (time) => REQ.historyTitle.prefix + new Date(time).toISOString().slice(0, REQ.historyTitle.isoChars) + REQ.historyTitle.utc
 /** The time an archive's title is dated by: its first turn's, else the header's createdAt (Q6). */
 export const titleTimeOf = (turns, header) => turns[0]?.time ?? header.createdAt
 

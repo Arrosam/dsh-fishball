@@ -18,7 +18,7 @@ import { generate } from 'fishball-test-helpers/session-fixture'
 import { plain } from './b1-log.mjs'
 import {
   REQ, SCENARIOS, UNORDERED, baseOptions, directReplies, dshSession, errorsModule, expectedSuccessor, inboxAfter, modelContext,
-  imageOffloadProjection, once, pick, rebindModule, reseedSeqs, scenario, splitTurn, storable, successorModule, tailOracle,
+  imageOffloadProjection, once, pick, rebindModule, reseedSeqs, scenario, titleData, splitTurn, storable, successorModule, tailOracle,
 } from './b3-fixtures.mjs'
 
 const E = REQ.event
@@ -248,7 +248,7 @@ export function registerSuccessorCases() {
         .map((m) => ({ turn: turnOf.get(m.turn), assistantSeq: toSuccessor.get(m.assistantSeq) }))
       assert.deepEqual(actual.events.filter((e) => e.type === E.marker).map((e) => plain(e.data)), expected)
     })
-    t('HT-SUC-UC-03', name, name + ': head (policies, empty system head, header and context in force at the cut, Q11 re-seeded state, fixed title, model) and a monotone SeqMap of exactly the carried tail', async () => {
+    t('HT-SUC-UC-03', name, name + ': head (policies, empty system head, header and context in force at the cut, Q11 re-seeded state, title of the cut event\'s time (no createdAt), model) and a monotone SeqMap of exactly the carried tail', async () => {
       const { f, options, oracle, actual } = await generated(name)
       const { events, seqMap } = actual
       const head = { turn: REQ.headTurn, step: REQ.headStep }
@@ -259,7 +259,7 @@ export function registerSuccessorCases() {
         { type: E.turnStart, data: { turn: REQ.headTurn } }, { type: E.stepStart, data: head },
         { type: E.system, data: { ...head, message: { id: options.sessionId + REQ.messageIdSeparator + REQ.systemSeq, role: REQ.systemRole, content: [], source: REQ.systemSource } } },
         { type: E.stepEnd, data: head }, ...copies, { type: E.turnEnd, data: { turn: REQ.headTurn, reason: REQ.completed } },
-        { type: E.title, data: REQ.successorTitle }, { type: E.selection, data: options.model },
+        { type: E.title, data: titleData(f.events[oracle.cut].time) }, { type: E.selection, data: options.model },
       ]
       assert.deepEqual(events.slice(0, expectedHead.length).map(pick), plain(expectedHead))
       assert.deepEqual(seqMap.seqs.map((e) => e.source), oracle.carried.map((seq) => ({ sessionId: f.header.id, seq })))

@@ -26,8 +26,8 @@ registered once on the current DSH. Each block adds one module here and one regi
 | [t9-faults.mjs](<t9-faults.mjs>) | T9 faults | disk full (free-space report, ENOSPC on the backup) and a corrupt staged archive / journal on the T9 rig | HT-ENOSPC-*, HT-CORRUPT-* | 4 |
 | [t9-review.mjs](<t9-review.mjs>) | T9 review regressions | one case group per finding of the independent review (P1-1 … P3-12) on the T9 rig: an uncertain pointer, journal or ownership preserves both copies and stops; each written failing first (pre-fix 655bfe06) | HT-REV-* | 33 |
 | [b8-row.mjs](<b8-row.mjs>) | B8 row | `row.js` loaded by DSH's cordis in a wrapper mount: exports, Config identity, config → frozen `{enabled}` service, scope (DSH `leakedServices`, root realm), two mounts, dispose. Not testable at row level: "a non-manager agent is ignored" (no manager logic in the row; the coordinator filters) | HT-ROW-* | 15 |
-| [q6-archive-title.mjs](<q6-archive-title.mjs>) | owner Q6 (archive title) | `archive-events.js` archiveTitle and HISTORY.archive.title: 'Fishball：' + the first turn's UTC date (zero turns: createdAt), time-zone independent, one session/title right after turn 1 | HT-ATT-* | 24 |
-| [q11-successor-state.mjs](<q11-successor-state.mjs>) (data: [b3-fixtures.mjs](<b3-fixtures.mjs>)) | owner Q11 (successor state and title) | `successor-events.js`: turn 1 re-seeds every goal/change and the last todo/write, working-directory/change and permission/preset before the cut; the tail carries later ones; the fixed title 'Fishball'; DSH oracles and dsh-goal's foldGoal parity | HT-SST-* | 116 |
+| [q6-archive-title.mjs](<q6-archive-title.mjs>) | owner Q6 (history title) | `archive-events.js` historyTitle and HISTORY.title: 'Fishball：' + the start as ISO 8601 UTC to the second (archive: first turn, zero turns: createdAt), time-zone independent, one session/title right after turn 1 | HT-ATT-* | 28 |
+| [q11-successor-state.mjs](<q11-successor-state.mjs>) (data: [b3-fixtures.mjs](<b3-fixtures.mjs>)) | owner Q11 (successor state and title) | `successor-events.js`: turn 1 re-seeds every goal/change and the last todo/write, working-directory/change and permission/preset before the cut; the tail carries later ones; the title historyTitle(createdAt); DSH oracles and dsh-goal's foldGoal parity; one B6-rig rotation (title = stored header createdAt) | HT-SST-* | 121 |
 | [b8-patch.mjs](<b8-patch.mjs>) | B8 patch + exports | core's patch through `DshPatchHelper`: `session-query-sqlite` restates DSH's shipped keys with `openAt: first-search`; `preset-fishball` rows `tool-session-query` (disabled per started bundles) and `history-trim` (once, after `compaction`, config `{}`); `package.json` exports and peer | HT-PAT-* | 20 |
 
 [b2-fixtures.mjs](<b2-fixtures.mjs>) (no cases) holds B2's shared turns, `REQ` and DSH verdict helper.
@@ -53,7 +53,7 @@ DSH surface rules kept) whose every log is first accepted by DSH's own `Session.
 | DT-01 (12 rows) | DT | each state's failure edge: defer for archive-verified (the fence), roll-back for the other states before published, roll-back-unless-written for published…retired, forward for complete |
 | ST-03…05 | ST | walk from pending visits the success order once and stops at cleaned; next/onFailure in their domains; distinct actions |
 | EP-04, EP-05, ST-06 (15 rows) | EP/ST | recovery groups, partition of all 15 states, each state's recovery class |
-| EP-06…11, BVA-01 | EP/BVA | row, pointer field names, files, logCode (distinct `history-*`, three required codes), event.compactionEnd (DIRECT's names absent, no HISTORY.block), successor (with the Q11 title 'Fishball' and reseed kinds), checkpointSource, firstGeneration 0, journalVersion 1 |
+| EP-06…11, BVA-01 | EP/BVA | row, pointer field names, files, logCode (distinct `history-*`, three required codes), event.compactionEnd (DIRECT's names absent, no HISTORY.block), successor (with the Q11 reseed kinds; no title: HISTORY.title is HT-ATT's), checkpointSource, firstGeneration 0, journalVersion 1 |
 | EP-12, DT-02 (10 rows), BVA-02 | EP/DT/BVA | HISTORY_CONFIG; Config for absent / true / false / malformed (no, 0, null, 'false', 1, object) values; Config(undefined) |
 | EP-13, EP-14 | EP | types.js has no runtime export; schema.js exports six callables |
 | EP-15, BVA-03 | EP/BVA | PointerSchema: old `{sessionId}` pointer; generation 0 / -1 / 1.5; empty sessionId or manifest |
@@ -97,8 +97,8 @@ rename onto the copy target (the re-read).
 
 | ids | technique | covers |
 |---|---|---|
-| EP-01 | EP | HISTORY.archive: title {prefix 'Fishball：', dateChars 10} (Q6), model source, roles, message id separator |
-| BVA-01, BVA-02 (8 rows each) | BVA/EP | 0, 1 and 64 turns; owner-only, reply-only, three replies, several blocks, mixed: the log equals the requirement-derived importer shape (head turn and system node 0, dense turns and steps, appends, `<id><sep><seq>` ids, the Q6 title of the first turn's UTC date) and DSH accepts it |
+| EP-01 | EP | HISTORY.title {prefix 'Fishball：', isoChars 19, utc 'Z'} (Q6; no HISTORY.archive.title); HISTORY.archive: model source, roles, message id separator |
+| BVA-01, BVA-02 (8 rows each) | BVA/EP | 0, 1 and 64 turns; owner-only, reply-only, three replies, several blocks, mixed: the log equals the requirement-derived importer shape (head turn and system node 0, dense turns and steps, appends, `<id><sep><seq>` ids, the Q6 title of the first turn's time to the second) and DSH accepts it |
 | EP-02 (7 rows) | EP | empty, whitespace, padded, CRLF, Markdown, multilingual, emoji text byte-equal as `{type, text}` only |
 | EP-03 | EP | sources and reply kinds are not written |
 | BVA-03 (6 rows) | BVA/DT | turn times equal, rising, falling, dip then rise, first at createdAt; zero turns at createdAt |
@@ -175,20 +175,20 @@ direct-reply eligibility; second rotation.
 | EP-05 (2 rows) | EP | deep-frozen input unchanged, same output twice |
 | ST-06 | ST | second rotation: carried-twice events keep the original SourceRef, new ones name the frozen log |
 | BVA-01…03 | BVA | physicalSeqMap on rotations 1 and 2 (physical seqs, turns, input unchanged); successorSeqOf over it maps every carried seq, first and last included; empty SeqMap |
-| UC-01…03 (4 rows each) | UC | T1 generator (unit profile; compaction every turn, never, every 5): storable, model context, one cutover after carried legacy turns, markers = carried unsplit source markers, head copies of the header and context in force at the cut, then the Q11 re-seed (the generator's permission/preset), the fixed title after turn 1, SeqMap = the carried tail, monotone, same type and time |
+| UC-01…03 (4 rows each) | UC | T1 generator (unit profile; compaction every turn, never, every 5): storable, model context, one cutover after carried legacy turns, markers = carried unsplit source markers, head copies of the header and context in force at the cut, then the Q11 re-seed (the generator's permission/preset), the title of the cut event's time after turn 1 (no createdAt), SeqMap = the carried tail, monotone, same type and time |
 
 Q11 layout (owner, 2026-12-06): every scenario's head is the policies, turn 1 (system head, header and context copies,
-then the re-seeded state of `reseedSeqs`), the fixed title `{title: 'Fishball', messageSeqs: [], source: {kind: 'user'}}`, then the
-model; source titles stay not carried.
+then the re-seeded state of `reseedSeqs`), the title `titleData(createdAt ?? the cut event's time)` =
+`{title: 'Fishball：<ISO 8601 UTC to the second>', messageSeqs: [], source: {kind: 'user'}}`, then the model; source titles stay not carried.
 
 ## Case index (HT-ATT)
 
 | ids | technique | covers |
 |---|---|---|
-| EP-01 | EP | `archiveTitle` exported; HISTORY.archive.title = {prefix 'Fishball：' (U+FF1A), dateChars 10} |
-| BVA-01 (12 rows) | BVA | archiveTitle at the epoch and 1 ms before, 23:59:59.999Z / 00:00:00.000Z of a day, a year, a leap day and a non-leap century's Feb 28, noon, 9999-12-31: literal 'Fishball：YYYY-MM-DD' |
-| EP-02 (5 rows) | EP | process TZ UTC, Pacific/Auckland, Pacific/Kiritimati, Pacific/Pago_Pago, America/St_Johns (set and restored synchronously): every BVA instant gives its UTC date; archiveEvents gives the same log as under UTC (a re-plan keeps its digest) |
-| DT-01 (6 rows) | DT | zero turns (createdAt), first turn on the day after createdAt, first turn before midnight and the next after, falling turn times, across a year, a later segment: one session/title right after turn 1's turn/end with the first turn's date; DSH accepts the log |
+| EP-01 | EP | `historyTitle` exported; HISTORY.title = {prefix 'Fishball：' (U+FF1A), isoChars 19, utc 'Z'} |
+| BVA-01 (16 rows) | BVA | historyTitle at the epoch and 1 ms before, the owner's example, .000 / .001 / .999 of a second, the last ms of a minute, 23:59:59.999Z / 00:00:00.000Z of a day, a year, a leap day and a non-leap century's Feb 28, 9999-12-31: literal 'Fishball：YYYY-MM-DDTHH:MM:SSZ' (milliseconds dropped) |
+| EP-02 (5 rows) | EP | process TZ UTC, Pacific/Auckland, Pacific/Kiritimati, Pacific/Pago_Pago, America/St_Johns (set and restored synchronously): every BVA instant gives its UTC stamp; archiveEvents gives the same log as under UTC (a re-plan keeps its digest) |
+| DT-01 (6 rows) | DT | zero turns (createdAt), first turn 1 ms after createdAt, turns across midnight, falling turn times, across a year, a later segment: one session/title right after turn 1's turn/end with the first turn's time; DSH accepts the log |
 
 ## Case index (HT-SST)
 
@@ -204,10 +204,12 @@ goal rounds in the tail only; source titles before and after the cut.
 |---|---|---|
 | EP-01 (13 rows) | EP | fixture check: DSH accepts the source, dsh-goal folds it, the requirement-derived successor is storable |
 | DT-01 (13 rows) | DT/BVA | turn 1 holds, after the header and context copies, exactly `reseedSeqs(source, cut)` (type and data, log order) |
-| DT-02 (13 rows) | DT | exactly one session/title, right after turn 1's turn/end, the fixed data; no title request carried |
+| DT-02 (13 rows) | DT | exactly one session/title, right after turn 1's turn/end, data titleData(options.createdAt) (literal 'Fishball：2026-12-06T03:52:07Z' for .999 ms); no title request carried |
 | DT-03 (13 rows) | DT/BVA | the SeqMap lists exactly the carried tail (re-seeds are not listed); every state event after turn 1 is a listed copy equal to its source |
 | ST-01 (12 rows) | ST | exact events = the contract layout (expectedSuccessor over headRows with the re-seed) |
 | EP-02…05 (13 rows each) | EP | stored-V4 check and Session.create; deriveMessages parity; installDirectReplies(existingOnly) accepts and adds nothing; foldGoal, todos, working directory and preset equal the source's |
+| BVA-01 (4 rows) | BVA | options.createdAt .000, .999 of a second, last ms of a day → literal titles; absent → the cut event's time |
+| ST-02 | ST | one rotation over the B6 rig ([b6-fixtures.mjs](<b6-fixtures.mjs>), used read-only): the cleaned successor's and archive's only titles are historyTitle of their stored header.createdAt |
 
 ## Case index (HT-RBD)
 

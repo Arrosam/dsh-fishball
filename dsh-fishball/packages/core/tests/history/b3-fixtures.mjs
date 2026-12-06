@@ -19,6 +19,7 @@ import { importBound } from 'fishball-test-helpers/bind'
 import { importRuntime } from 'fishball-test-helpers/runtime'
 import { assertStorable } from 'fishball-test-helpers/session-fixture'
 import { FIX, Log, plain, span, text } from './b1-log.mjs'
+import { historyTitleOf } from './b2-fixtures.mjs'
 
 /** fishball-core's folder (tests/history/ is two levels below it). */
 const CORE = path.join(import.meta.dirname, '..', '..')
@@ -78,11 +79,17 @@ export const REQ = Object.freeze({
   createdAt: FIX.t0,
   /**
    * Owner decision Q11: turn 1 re-seeds the state from before the cut (every event of an 'all' kind, the last
-   * of each 'latest' kind, in log order) after the header and context copies; the fixed title follows turn 1.
+   * of each 'latest' kind, in log order) after the header and context copies; the title follows turn 1.
    */
   reseed: Object.freeze({ all: Object.freeze([EVENT.goal]), latest: Object.freeze([EVENT.todo, EVENT.workingDirectory, EVENT.permission]) }),
-  successorTitle: Object.freeze({ title: 'Fishball', messageSeqs: Object.freeze([]), source: Object.freeze({ kind: 'user' }) }),
+  titleSource: Object.freeze({ kind: 'user' }),
 })
+
+/**
+ * The successor's session/title data (Q6/Q11): 'Fishball：' + its creation time (options.createdAt, the clock read of
+ * its header) as ISO 8601 UTC to the second; without createdAt, the time of the event at the cut.
+ */
+export const titleData = (time) => ({ title: historyTitleOf(time), messageSeqs: [], source: { ...REQ.titleSource } })
 
 /** The Q11 re-seed of a log: source seqs before cut of every 'all' kind and the last of each 'latest' kind, in log order. */
 export function reseedSeqs(events, cut) {
@@ -263,7 +270,7 @@ export const row = Object.freeze({
   inbox: (target, inserted) => ({ kind: 'inbox', target, inserted }),
 })
 
-/** Policies, head turn 1 (empty system head, header and context copies, Q11 re-seeded state), the fixed title, model, inbox seeds. */
+/** Policies, head turn 1 (empty system head, header and context copies, Q11 re-seeded state), the title, model, inbox seeds. */
 export function headRows({ headers = [], context, reseed = [], inbox = [] } = {}) {
   return [
     { kind: 'sandbox' }, { kind: 'approval' }, { kind: 'turnStart' }, { kind: 'stepStart' }, { kind: 'system' }, { kind: 'stepEnd' },
@@ -292,7 +299,7 @@ export const refOf = (origin) => (seq) => origin.seqMap?.seqs.find((entry) => en
  * event at the cut, copies at their own time with turns renumbered from 2 and seq references
  * remapped (unmapped sourceEventSeqs dropped), surface copies as projected appends.
  */
-export async function expectedSuccessor(frozen, rows, { sessionId, origin, policies, model, projections }) {
+export async function expectedSuccessor(frozen, rows, { sessionId, origin, policies, model, projections, createdAt }) {
   const { foldSurface } = await dshSession()
   const projected = foldSurface(frozen, projections ?? []).projectedMessages
   const live = model === undefined ? rows.filter((r) => r.kind !== 'model') : rows
@@ -338,7 +345,7 @@ export async function expectedSuccessor(frozen, rows, { sessionId, origin, polic
       case 'system': return synthetic(E.system, { ...head, message: { id: sessionId + REQ.messageIdSeparator + seq, role: REQ.systemRole, content: [], source: { ...REQ.systemSource } } }, { surfaceOp: REQ.append })
       case 'stepEnd': return synthetic(E.stepEnd, { ...head })
       case 'turnEnd': return synthetic(E.turnEnd, { turn: REQ.headTurn, reason: { ...REQ.completed } })
-      case 'title': return synthetic(E.title, structuredClone(REQ.successorTitle))
+      case 'title': return synthetic(E.title, titleData(createdAt ?? time))
       case 'model': return synthetic(E.selection, { ...model })
       case 'inbox': return synthetic(E.splice, { target: r.target, start: REQ.inboxStart, inserted: structuredClone(r.inserted) })
       case 'cutover': return synthetic(E.cutover, { version: REQ.cutoverVersion, sessionId, afterSeq: seq, lastLegacyTurn: lastTurn }, { ignorable: true })
