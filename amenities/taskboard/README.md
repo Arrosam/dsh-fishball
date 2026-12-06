@@ -50,24 +50,21 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
 
 | path | what |
 |---|---|
-| `index.js` | the row: store, reset, routes; while core is bound: tools, guide, reminder, observers, scheduler, page topic |
+| `index.js` | the row: store, reset, routes; while core is bound: tools, prompt, panels, observers, scheduler, page topic |
 | `client.js` | the Task board tab (browser half): the entry, which loads its parts and starts the tab |
-| `client.resources.js`, `client.kit.js`, `client.style.js` | the browser constants and copy (en/zh); the shared kit (requests, write outcomes, primitives); the style sheet |
-| `client.feed.js`, `client.directory.js` | the board feed; the screen frame, directory and scrollport (places, scroll, focus) |
-| `client.home.js`, `client.cards.js`, `client.procedure.js`, `client.review.js`, `client.settings.js`, `client.board.js` | Home; a Project page's cards; procedures; review decisions and the chat review row; settings; the manager's board and the registrations |
-| `src/board.js`, `src/rules.js`, `src/tasks.js`, `src/bindings.js` | task/memo rules; the status rules; activity and host-forced statuses; the binding and session-identity reads |
-| `src/input.js`, `src/revision.js` | the input boundary (refusals, key checks, bounded text, action → keys dispatch); versioned records |
-| `src/projects.js` | Projects: names, paths, counts, the deletion scope and its fence |
-| `src/procedure-library.js`, `src/procedure-snapshot.js`, `src/procedure-transitions.js` | procedures: the library; a task's copy and its hold; the step actions |
+| `client.resources.js`, `client.kit.js`, `client.style.js` | the browser constants and copy (en/zh); the shared kit (requests, write outcomes, primitives, the board feed); the style sheet |
+| `client.directory.js`, `client.procedure.js` | the screen frame, directory and scrollport (places, scroll, focus); procedures |
+| `client.cards.js`, `client.board.js` | a Project page's cards and review decisions (with the chat review row); the manager's board, Home, settings and the registrations |
+| `src/board.js`, `src/rules.js`, `src/tasks.js` | task/memo rules; the status rules; bindings, activity and host-forced statuses |
+| `src/input.js` | the input boundary (refusals, key checks, bounded text, explicit instants, versioned records, action → keys dispatch) |
+| `src/projects.js`, `src/procedures.js` | Projects: names, paths, counts, the deletion scope and its fence; procedures: the library, a task's copy and its hold, the step actions |
 | `src/wake.js`, `src/scheduler.js` | reminder eligibility, wake text and delivery |
-| `src/blocks.js`, `src/watches.js`, `src/watch-author.js` | block resolution; reusable watch definitions and arms; subagent authoring |
+| `src/blocks.js`, `src/watches.js`, `src/watch-runner.js` | block resolution; reusable watch definitions and arms; running watches and subagent authoring |
 | `src/sessions.js`, `src/updater.js`, `src/model.js`, `src/updater-constants.js` | session states; returns and auto-update; the model port |
 | `src/service.js`, `src/tools.js`, `src/routes.js`, `src/view.js` | shared task operations composing the services below; tools; owner routes; the board view |
-| `src/close-service.js`, `src/review-service.js`, `src/procedure-service.js`, `src/project-service.js` | the one close queue and its recovery; the owner's Drop, Approve, Send back and Reopen; steps and the procedure library; Projects and their deletion |
-| `src/board-context.js`, `src/session-control.js`, `src/serial.js` | the services' shared Store and helpers; the connector's session stop and release; the one-at-a-time queue |
-| `src/owner.js`, `src/reviews.js`, `src/close.js` | the owner's Drop, Approve and Reopen; review decisions; the shared close |
-| `src/store.js`, `src/reset.js` | the store; the one-time alpha reset |
-| `src/guide.js`, `src/reminder.js` | the prompt guide; the compaction reminder |
+| `src/close.js`, `src/owner.js`, `src/reviews.js` | the one close queue, its recovery and the connector's stop and release; the owner's Drop, Approve, Send back and Reopen; review payloads and the decision rule |
+| `src/procedure-service.js`, `src/project-service.js`, `src/board-context.js` | steps and the procedure library; Projects and their deletion; the services' shared Store and helpers |
+| `src/store.js`, `src/prompt.js`, `src/panels.js` | the store, its one-at-a-time queue and the one-time alpha reset; the prompt guide, live board context and compaction reminder; core's waiting panel and sidebar notices |
 | `src/constants/*.js`, `src/constants.js` | the values by business area (host names, statuses, transitions and refusal codes, persistence, closes, Projects, procedures, presentation, scheduling); `constants.js` re-exports them all |
 
 ## Testing
