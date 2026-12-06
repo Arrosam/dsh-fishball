@@ -1119,7 +1119,7 @@ function registerR4SameTarget(t) {
 }
 
 // ---------------------------------------------------------------- R4-TEMP: the temp's removal fails after a successful switch
-/** Whether two paths name the same file (inode), both existing. */
+/** Whether two paths name the same file (inode, hard links of one file), both existing. */
 function sameFile(a, b) {
   try { const [x, y] = [fs.statSync(a), fs.statSync(b)]; return x.ino === y.ino && x.dev === y.dev } catch { return false }
 }
@@ -1743,10 +1743,6 @@ function registerR5Partial(t) {
 }
 
 // ---------------------------------------------------------------- R5-RESTART: a cut inside a switch, an earlier build's journal
-/** Whether two paths are hard links of one file (same inode). */
-function aliases(a, b) {
-  try { const [x, y] = [fs.statSync(a), fs.statSync(b)]; return x.ino === y.ino && x.dev === y.dev } catch { return false }
-}
 
 function registerR5Restart(t) {
   t('HT-V3-R5-RESTART-ST-01', 'a cut between the aside rename and the link', "a crash right before the forward switch, its aside rename done (chat.json moved to chat.json.prev), then a restart: the repaired chat.json is not a hard link of chat.json.prev (no alias), and the next two rotations still switch (no EEXIST, no no-op rename): each ends done with chat.json its successor's pointer", async (tc) => {
@@ -1759,7 +1755,7 @@ function registerR5Restart(t) {
     await fsp.rename(s.home.pointerFile, prev)
     const p = await reopenHome(s)
     assert.deepEqual(await s.home.pointer(), { sessionId: sourceOf(s) }, 'chat.json was not repaired')
-    assert.equal(aliases(s.home.pointerFile, prev), false, 'the repaired chat.json is a hard link of chat.json.prev')
+    assert.equal(sameFile(s.home.pointerFile, prev), false, 'the repaired chat.json is a hard link of chat.json.prev')
     let live = (await bounded(p.manager.activate())).value
     for (let round = 0; round < V3.r5.rotations; round++) {
       const before = (await s.home.latest()).generation
