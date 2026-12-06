@@ -95,8 +95,35 @@ export function createSteps(deps) {
     return held.plan
   }
 
-  /** A plan over the log as it is now, under a new archive id; undefined when nothing new is eligible. */
-  const freshPlan = async (journal) => planOf(journal, await store.readCold(journal.sourceSessionId), newId(HISTORY.archiveIdPrefix))
+  /**
+   * The successor of `log` (from seq 0) under `id`, checked (§2.6, I3): its model context and native operational state
+   * equal the source's and every owner-visible occurrence is accounted for; a failed check is the step's failure.
+   */
+  async function checkedSuccessor(log, plan, id, createdAt) {
+    const messageProjections = projections()
+    const built = successorEvents(log, {
+      sessionId: id, origin: plan.lineage.origin, policies: manager.policy, model: selectionIn(log), projections: messageProjections, createdAt,
+    })
+    required(await verifyContext(log, { id, events: built.events }, messageProjections, operational?.()))
+    required(verifyOwners(log, { origin: plan.lineage.origin, previous: plan.lineage.previous, turns: plan.turns }, { id, ...built }))
+    return built
+  }
+
+  /**
+   * A plan over the log as it is now, under a new archive id; undefined when nothing new is eligible. The successor it
+   * implies is built and checked in memory first (review P2-B), so a rotation that would be declined writes no archive:
+   * no disk and no duplicate search hits per compaction. The manager must be idle (a turn still open defers): a log
+   * that ends inside a turn is never a valid successor. The fence checks again on the frozen log.
+   */
+  async function freshPlan(journal) {
+    await manager.live()?.whenIdle()
+    const events = await store.readCold(journal.sourceSessionId)
+    const plan = await planOf(journal, events, newId(HISTORY.archiveIdPrefix))
+    if (plan === undefined) return plan
+    if (events.findLast(({ type }) => type === EVENT.turnStart || type === EVENT.turnEnd)?.type === EVENT.turnStart) throw deferred(ROTATION.defer.busy)
+    await checkedSuccessor(events, plan, HISTORY.successor.draftId, plan.header.createdAt)
+    return plan
+  }
 
   /** Journal `plan` (its archive ids before any is staged) and keep it for the later steps. */
   async function adopt(journal, plan) {
@@ -167,14 +194,9 @@ export function createSteps(deps) {
       const plan = await currentPlan(journal)
       const { frozen } = memoOf(journal.generation)
       const id = journal.successor?.sessionId ?? newId()
-      const messageProjections = projections()
       // One clock read: the header's createdAt and the title's start (owner Q11) are the same instant.
       const createdAt = now()
-      const built = successorEvents(frozen, {
-        sessionId: id, origin: plan.lineage.origin, policies: manager.policy, model: selectionIn(frozen), projections: messageProjections, createdAt,
-      })
-      required(await verifyContext(frozen, { id, events: built.events }, messageProjections, operational?.()))
-      required(verifyOwners(frozen, { origin: plan.lineage.origin, previous: plan.lineage.previous, turns: plan.turns }, { id, ...built }))
+      const built = await checkedSuccessor(frozen, plan, id, createdAt)
       // Record before create (§2.1), with what it will hold (review P1-7): the ownership checks compare it.
       const intent = { sessionId: id, stagedHead: built.events.at(-1).seq, digest: eventsDigest(built.events) }
       journal = await write(journal, STATE.fenced, { successor: intent })

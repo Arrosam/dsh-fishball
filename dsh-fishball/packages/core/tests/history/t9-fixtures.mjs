@@ -3,7 +3,8 @@
  * shared by t9-integration.mjs (HT-PORT, HT-INT, HT-T9), t9-kill.mjs (HT-KILL, also loaded by its child process)
  * and t9-faults.mjs (HT-ENOSPC, HT-CORRUPT). Registration-free and free of node:test, so a child can import it.
  *
- * Real parts, nothing faked on the host side: the current DSH's cordis, session, projection, agent, system prompt,
+ * Real parts, nothing faked on the host side: the current DSH's cordis, session, projection (with dsh-goal's and
+ * dsh-plan-mode's real projection units, R7), agent, system prompt,
  * tools, llm, storage (json, domain), sandbox and approval policies, native tool executor, default model, JSONL
  * persistence, checkpoint policy, workspace, sqlite session query (content search on: openAt first-search), token
  * meter and basic compaction (auto off; the rig compacts with DSH's own compactNow), and agent loop; core's
@@ -52,6 +53,8 @@ export const T9 = Object.freeze({
   loggerName: 'fishball-history-t9',
   participants: Object.freeze(['t9-first', 't9-second']),
   services: Object.freeze({ agents: 'agents', profileContext: 'profileContext', compaction: 'compaction', query: 'sessionQuery', workspaces: 'workspaceRegistry', projections: 'sessionProjections' }),
+  /** DSH's real operational-state units the hand-off compares (R7): [package, export], registered on sessionProjections. */
+  units: Object.freeze([['dsh-goal', 'goalProjectionDefinition'], ['dsh-plan-mode', 'planProjectionDefinition']]),
   event: Object.freeze({ sessionEvent: 'session/event', compactionEnd: 'compaction/end', user: 'user/message', assistant: 'assistant/message' }),
   userSource: Object.freeze({ kind: 'user' }), role: 'user', textBlock: 'text',
   /** Harness waits only (never an oracle). */
@@ -187,6 +190,16 @@ export class T9Home {
   }
 }
 
+/** fixture ({header, events}) with log-only events appended: entries [type, data | (time) → data], each 1 ms after the last. */
+export function withTail(fixture, entries) {
+  const events = [...fixture.events]
+  for (const [type, data] of entries) {
+    const time = events.at(-1).time + 1
+    events.push({ type, seq: events.length, time, data: typeof data === 'function' ? data(time) : data })
+  }
+  return { ...fixture, events }
+}
+
 /** A recording note sink for b6-fixtures' Participant. */
 const SINK = Object.freeze({ note() {} })
 
@@ -221,6 +234,8 @@ export class T9Process {
       const mod = await importDsh(name)
       await ctx.plugin(row ? mod : mod.default, config(home.root)).await()
     }
+    const projections = ctx.get(T9.services.projections)
+    for (const [name, unit] of T9.units) projections.register((await importDsh(name))[unit])
     ctx.llm.registerAdapter([INPROC.provider], fakeModel((await importDsh(INPROC.llm)).LlmAdapter, this.state))
     await ctx.plugin((await importDsh(INPROC.agentLoop)).default, { agents: [], maxParallelToolCalls: 1 }).await()
     ctx.provide(T9.services.profileContext, { home: home.root })

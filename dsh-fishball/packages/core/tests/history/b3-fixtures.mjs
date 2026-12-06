@@ -36,6 +36,7 @@ const EVENT = Object.freeze({
   titleRequest: 'session/title-llm-request', endSeed: 'session/end-seed', delivery: 'session-log-deepseek/delivery-accepted',
   offload: 'image/offload', prune: 'compaction/prune', note: 'plugin:fishball-b3-test/note',
   goal: 'goal/change', todo: 'todo/write', workingDirectory: 'working-directory/change', permission: 'permission/preset',
+  planMode: 'plan/mode',
 })
 
 /** The B3 contract as the block's requirements state it (never read from the implementation). */
@@ -75,10 +76,11 @@ export const REQ = Object.freeze({
   cwd: '/work/fishball-b3',
   createdAt: FIX.t0,
   /**
-   * Owner decision Q11: turn 1 re-seeds the state from before the cut (every event of an 'all' kind, the last
-   * of each 'latest' kind, in log order) after the header and context copies; the title follows turn 1.
+   * Owner decision Q11, R7: turn 1 re-seeds the state from before the cut (every event of an 'all' kind, the last
+   * of each 'latest' kind); its copies (request header, context, re-seeded state) are in source seq order, so a fold
+   * that reads their order (dsh-plan-mode's activeAtLastHeader) sees the source's; the title follows turn 1.
    */
-  reseed: Object.freeze({ all: Object.freeze([EVENT.goal]), latest: Object.freeze([EVENT.todo, EVENT.workingDirectory, EVENT.permission]) }),
+  reseed: Object.freeze({ all: Object.freeze([EVENT.goal, EVENT.planMode]), latest: Object.freeze([EVENT.todo, EVENT.workingDirectory, EVENT.permission]) }),
   titleSource: Object.freeze({ kind: 'user' }),
 })
 
@@ -253,6 +255,7 @@ export class SourceLog extends Log {
   todo(todos) { return this.push(E.todo, { todos: structuredClone(todos) }) }
   workingDirectory(cwd) { return this.push(E.workingDirectory, { cwd }) }
   permission(preset) { return this.push(E.permission, { preset }) }
+  planMode(active) { return this.push(E.planMode, { active }) }
   failTurn() {
     this.stepEnd()
     return this.push(E.turnEnd, { turn: this.turn, reason: DATA.failure })
@@ -274,11 +277,12 @@ export const row = Object.freeze({
   inbox: (target, inserted) => ({ kind: 'inbox', target, inserted }),
 })
 
-/** Policies, head turn 1 (empty system head, header and context copies, Q11 re-seeded state), the title, model, inbox seeds. */
+/** Policies, head turn 1 (empty system head; header and context copies and Q11 re-seeded state, in source seq order: R7), the title, model, inbox seeds. */
 export function headRows({ headers = [], context, reseed = [], inbox = [] } = {}) {
+  const moved = [...headers, ...(context === undefined ? [] : [context]), ...reseed].sort((a, b) => a - b)
   return [
     { kind: 'sandbox' }, { kind: 'approval' }, { kind: 'turnStart' }, { kind: 'stepStart' }, { kind: 'system' }, { kind: 'stepEnd' },
-    ...headers.map(row.moved), ...(context === undefined ? [] : [row.moved(context)]), ...reseed.map(row.moved), { kind: 'turnEnd' },
+    ...moved.map(row.moved), { kind: 'turnEnd' },
     { kind: 'title' }, { kind: 'model' }, ...inbox,
   ]
 }
@@ -388,13 +392,14 @@ function opening(b, { cutover = {}, header = [toolDef(DATA.tool.alpha)] } = {}) 
 
 /**
  * Compaction after turn 3 splits it (its owner message shadowed, its reply kept); turn 4 follows. cutover: patch, or false for none.
- * Q11 hooks, each called with the builder: before (inside turn 2, before the cut), edge (between turns 2 and 3: the event at
+ * Q11 hooks, each called with the builder: early (inside turn 2, before its request header change), before (inside turn 2, before the cut), edge (between turns 2 and 3: the event at
  * the cut; where the contract puts such a log-only tail event relative to the checkpoint is open, so no exact rows), atCut
  * (inside turn 3, the tail's first turn) and tail (after turn 4).
  */
-export function splitTurn({ cutover, before, edge, atCut, tail } = {}) {
+export function splitTurn({ cutover, early, before, edge, atCut, tail } = {}) {
   const b = new SourceLog()
   const { t1, c1 } = opening(b, { cutover })
+  early?.(b)
   const h2 = b.header([toolDef(DATA.tool.alpha)], DATA.headerReason.change)
   before?.(b)
   b.close(R[1])

@@ -55,10 +55,11 @@ const REQ = Object.freeze({
   withdrawnEvents: Object.freeze(['stepStart', 'stepEnd', 'assistantMessage', 'settledAttempt']),
   withdrawnBlock: 'block',
   /** Q11: the state re-seeded from before the cut (every goal change; the last of each other kind); the title is HISTORY.title's (Q6, HT-AEV / HT-ATT). */
-  successor: Object.freeze({ headTurn: 1, headStep: 1, systemSource: 'system-prompt' }),
+  /** draftId (R7): the id the plan step's in-memory successor is built under; never stored. */
+  successor: Object.freeze({ headTurn: 1, headStep: 1, systemSource: 'system-prompt', draftId: 'session-fishball-successor-draft' }),
   /** The native operational state compared at the hand-off (DSH session projection keys, round 4). */
   operationalState: Object.freeze(['goal', 'plan', 'permissions', 'todos', 'inbox', 'worktree']),
-  reseed: Object.freeze({ all: Object.freeze(['goal/change']), latest: Object.freeze(['permission/preset', 'todo/write', 'working-directory/change']) }),
+  reseed: Object.freeze({ all: Object.freeze(['goal/change', 'plan/mode']), latest: Object.freeze(['permission/preset', 'todo/write', 'working-directory/change']) }),
   checkpointSource: 'compact-checkpoint',
   config: Object.freeze({ enabled: 'enabled', defaultEnabled: true }),
   schemas: Object.freeze(['PointerSchema', 'SourceRefSchema', 'CoverageSchema', 'SeqMapSchema', 'ManifestSchema', 'JournalSchema']),
@@ -205,13 +206,13 @@ export function registerContractCases() {
     for (const key of REQ.withdrawnEvents) assert.equal(Object.hasOwn(h.event, key), false, 'HISTORY.event.' + key)
     assert.equal(Object.hasOwn(h, REQ.withdrawnBlock), false, 'HISTORY.' + REQ.withdrawnBlock)
   })
-  caseTest('HT-CON-EP-11', 'successor', 'HISTORY.successor is {headTurn 1, headStep 1, systemSource system-prompt, reseed {all: goal/change, latest: permission/preset, todo/write, working-directory/change}, state [goal, plan, permissions, todos, inbox, worktree]} and checkpointSource compact-checkpoint', async () => {
+  caseTest('HT-CON-EP-11', 'successor', 'HISTORY.successor is {headTurn 1, headStep 1, systemSource system-prompt, draftId session-fishball-successor-draft (R7), reseed {all: goal/change, plan/mode (R7), latest: permission/preset, todo/write, working-directory/change}, state [goal, plan, permissions, todos, inbox, worktree]} and checkpointSource compact-checkpoint', async () => {
     const h = await history()
     const { reseed, state, ...rest } = h.successor
     assert.deepEqual([...state], [...REQ.operationalState])
     assert.deepEqual(rest, { ...REQ.successor })
     // The order of the latest kinds is not part of the contract (re-seeded events keep log order).
-    assert.deepEqual({ all: [...reseed.all], latest: [...reseed.latest].sort() }, { all: [...REQ.reseed.all], latest: [...REQ.reseed.latest] })
+    assert.deepEqual({ all: [...reseed.all].sort(), latest: [...reseed.latest].sort() }, { all: [...REQ.reseed.all].sort(), latest: [...REQ.reseed.latest] })
     assert.equal(h.checkpointSource, REQ.checkpointSource)
   })
 

@@ -135,11 +135,11 @@ function tailOf(frozen, fold, turns) {
 
 /**
  * The session state before the cut that turn 1 re-seeds (owner, Q11: everything but the context carries
- * over): every event of HEAD.reseed.all and the last of each HEAD.reseed.latest type, in log order.
+ * over): every event of HEAD.reseed.all and the last of each HEAD.reseed.latest type.
  */
 function reseededBefore(before) {
   const latest = HEAD.reseed.latest.map((type) => before.findLast((event) => event.type === type)).filter((event) => event !== undefined)
-  return [...before.filter(({ type }) => HEAD.reseed.all.includes(type)), ...latest].sort((a, b) => a.seq - b.seq)
+  return [...before.filter(({ type }) => HEAD.reseed.all.includes(type)), ...latest]
 }
 
 /** State in force at the cut that the head re-seeds: header copies, the route context, session state, the pending inbox. */
@@ -153,7 +153,10 @@ function stateAt(frozen, cut, kept) {
     if (type === SUCCESSOR.inbox) inbox[data.target] = (inbox[data.target] ?? []).toSpliced(data.start, data.removedCount ?? 0, ...data.inserted)
   }
   return {
-    copies: [...headers.map((seq) => frozen[seq]), ...before.filter(({ type }) => type === SUCCESSOR.context).slice(-1), ...reseededBefore(before)],
+    // In log order: a fold that reads one kind beside another (plan mode's activeAtLastHeader at each request/header)
+    // replays the source's sequence (review P2-B).
+    copies: [...headers.map((seq) => frozen[seq]), ...before.filter(({ type }) => type === SUCCESSOR.context).slice(-1), ...reseededBefore(before)]
+      .sort((a, b) => a.seq - b.seq),
     inbox: Object.entries(inbox).filter(([, messages]) => messages.length > 0),
   }
 }

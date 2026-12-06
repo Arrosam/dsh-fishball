@@ -38,7 +38,8 @@ import { answerOf, managerCards } from './t10-card.mjs'
 import { GoalScript } from './q11-successor-state.mjs'
 import { splitTurn } from './b3-fixtures.mjs'
 import { importRuntime } from 'fishball-test-helpers/runtime'
-import { REQ, T9, idOf, t9Scope } from './t9-fixtures.mjs'
+import { REQ, T9, idOf, t9Scope, withTail } from './t9-fixtures.mjs'
+import { importDsh } from 'fishball-test-helpers/dsh'
 
 const CASE = Object.freeze({ timeout: 240000 })
 
@@ -76,7 +77,7 @@ const V3 = Object.freeze({
   /** The source log file's length and digest journaled in frozen. */
   sha: Object.freeze({ digest: 'sha256', encoding: 'hex' }),
   /** Round 5 (Astra's review of ddbb7c0e). */
-  r5: Object.freeze({ prose: 'prose', participants: Object.freeze(['t9-first', 't9-second', 't9-third']), successorWrite: 'fbtest ht-v3-r5 the successor accepted this', directReply: 'plugin:fishball/direct-reply', planMode: 'plan/mode', verifyFailed: 'history-verify-failed', blocker: 'rebind-card-open', message: 'fbtest ht-v3-r5 an owner message after the deferred switch', stepMs: 400, notJson: '{"sessionId": ', noSession: '{"note":"not a pointer"}\n', changed: ' (edited)', damaged: '{"sessionId":"session-fishball-ht-v3-damaged","generation":-1}\n' }),
+  r5: Object.freeze({ prose: 'prose', participants: Object.freeze(['t9-first', 't9-second', 't9-third']), successorWrite: 'fbtest ht-v3-r5 the successor accepted this', directReply: 'plugin:fishball/direct-reply', verifyFailed: 'history-verify-failed', blocker: 'rebind-card-open', message: 'fbtest ht-v3-r5 an owner message after the deferred switch', stepMs: 400, notJson: '{"sessionId": ', noSession: '{"note":"not a pointer"}\n', changed: ' (edited)', damaged: '{"sessionId":"session-fishball-ht-v3-damaged","generation":-1}\n' }),
   unrelatedTurn: 'fbtest ht-v3-agree unrelated second turn',
   /** "an unrelated stored session (12+ events)" */
   unrelatedEvents: 12,
@@ -94,6 +95,12 @@ const V3 = Object.freeze({
   hungMs: 30000,
 })
 const S = V3.state
+/** R7 (review P2-B): plan mode and goal rounds across a rotation, the plan step's own check. */
+const R7 = Object.freeze({
+  planMode: 'plan/mode', goalChange: 'goal/change', create: 'create', turnStart: 'turn/start', turnEnd: 'turn/end', planned: 'planned', stage: 'stage',
+  goal: Object.freeze({ id: 'goal-ht-v3-r7', revision: 1, objective: 'fbtest ht-v3-r7 ship the report', phase: 'active', maxGoalRounds: 5 }),
+  goalSource: 'goal', round: 'fbtest ht-v3-r7 the first goal round', compactions: 2,
+})
 
 // ---------------------------------------------------------------- harness: bounded waits
 const HUNG = Symbol('hung')
@@ -176,6 +183,21 @@ function assertEnded(j, state, code, what = 'the generation') {
 }
 const holdsText = (events, value) => events.some((e) => e.type === T9.event.user && (e.data?.content ?? []).some((b) => b.type === T9.textBlock && b.text.includes(value)))
 const bytesOf = async (p, id) => fsp.readFile((await p.ctx.sessionPersistence.stat(id)).location.path)
+/** The home's seeded fixture with log-only events appended to its tail: [type, data | (time) → data]. */
+function tailed(s, entries) {
+  const base = s.home.fixture.bind(s.home)
+  s.home.fixture = (...args) => withTail(base(...args), entries)
+}
+/** The live manager runs one goal round: an owner turn whose user/message has source {kind goal, goalId, revision 1, round 1}. */
+async function goalRound(p, agent) {
+  const llm = await importDsh(INPROC.llm)
+  const from = p.state.requests.length
+  agent.followup(llm.freezeMessage({ id: 'fbtest-ht-v3-r7-' + randomUUID(), role: T9.role, content: [{ type: T9.textBlock, text: R7.round }],
+    source: { kind: R7.goalSource, goalId: R7.goal.id, revision: R7.goal.revision, round: 1 } }))
+  await untilOrFail(() => p.state.requests.length > from, V3.settleMs, 'the goal round\'s model request')
+  await agent.whenIdle()
+  await p.ctx.sessions.flush(agent.session)
+}
 
 /** Every participant's accepted rebinds (a change whose rebind threw is not accepted), across processes. */
 const acceptedOf = (procs, i) => procs.flatMap((p) => p.participants[i].changes).filter((c) => !c.failed)
@@ -472,7 +494,13 @@ function registerOwn(t) {
       const j = await s.home.latest()
       assertEnded(j, S.rolledBack)
       assert.ok(codes.includes(j.failure?.code), 'failure ' + show(j.failure))
-      if (shadowed === SHADOWED.owner) assert.equal(j.failure.at, S.fenced, 'failure.at')
+      // R7: the plan step checks the owners before anything is staged; after archive verification the fence re-checks
+      if (when === before) {
+        const staged = []
+        for (const a of j.archives) if (await p.exists(a.sessionId)) staged.push(a.sessionId)
+        assertDeclinedAtPlan(j, j.failure?.code, staged, p.faultLog.some((f) => f.point === V3.point.journal + R7.planned))
+      }
+      else if (shadowed === SHADOWED.owner) assert.equal(j.failure.at, S.fenced, 'failure.at')
       assert.deepEqual(await s.home.pointer(), { sessionId: source }, 'chat.json')
       assert.ok((await p.events(source)).some((e) => textsOf(e).includes(box.text)), 'the shadowed text is not in the pointed-to session')
       assert.equal(idOf(p.port.live() ?? await p.manager.activate()), source, 'the manager is not the source')
@@ -1156,20 +1184,31 @@ function registerR5Fence(t) {
   })
 }
 
-// ---------------------------------------------------------------- R5-STATE: a successor whose operational state differs is not published
+// ---------------------------------------------------------------- R5-STATE (R7): the successor's operational state, checked at the plan step
+/** One goal/change create as dsh-goal's strict fold reads it (event time = createdAt = updatedAt). */
+const goalCreate = (version, time) => ({ kind: R7.goalChange, version, operation: R7.create, goal: { ...R7.goal }, roundsStarted: 0, createdAt: time, updatedAt: time })
+/** The plan step declined: rolled-back with code, no 'planned' journal write and no archive staged (rig: the B6 FakeSessions; p: a T9 process). */
+function assertDeclinedAtPlan(j, code, staged, planned) {
+  assertEnded(j, S.rolledBack, code)
+  assert.equal(planned, false, "the generation journaled 'planned' before its check")
+  assert.deepEqual(staged, [], 'an archive was staged before the check')
+}
+/** dsh-plan-mode's plan projection folded over events. */
+const planOf = async (events) => { const { planProjectionDefinition: plan } = await importRuntime('dsh-plan-mode'); return plain(events.reduce(plan.apply, plan.init())) }
+
 function registerR5State(t) {
   /** [row, splitTurn hooks over a dsh-goal script (before: turn 2, compacted; edge: a whole turn before the cut; tail: carried), published, registry]. */
   const ROWS = [
     ['a goal created before the cut, its rounds in the tail (control)', (g) => ({ before: (b) => g.create(b), tail: (b) => { g.round(b) } }), true],
-    ['plan mode entered in the tail (control)', () => ({ tail: (b) => b.push(V3.r5.planMode, { active: true }) }), true],
+    ['plan mode entered in the tail (control)', () => ({ tail: (b) => b.planMode(true) }), true],
+    // R7 (review P2-B): plan/mode is re-seeded like goal/change, so a manager that once entered plan mode rotates
+    ['plan mode active, entered before the cut', () => ({ before: (b) => b.planMode(true) }), true],
+    ['plan mode entered and left before the cut', () => ({ before: (b) => { b.planMode(true); b.planMode(false) } }), true],
     ['an admitted goal round compacted away (roundsStarted 1 in the source)', (g) => ({ before: (b) => g.create(b), edge: (b) => { g.round(b) } }), false],
-    ['plan mode active, entered before the cut', () => ({ before: (b) => b.push(V3.r5.planMode, { active: true }) }), false],
-    // round 5: the native state (dsh-plan-mode's `entered` drives its exit tool), not the client view; no registry proves nothing
-    ['plan mode entered and left before the cut', () => ({ before: (b) => { b.push(V3.r5.planMode, { active: true }); b.push(V3.r5.planMode, { active: false }) } }), false],
     ['no session projection registry (equivalence unprovable)', () => ({}), false, false],
   ]
   for (const [row, hooks, published, registry = true] of ROWS) {
-    t('HT-V3-R5-STATE-DT-01', row, 'the B6 rig with DSH\'s projection registry (dsh-goal and dsh-plan-mode units) rotates a source log with ' + row + ': ' + (published ? 'the successor folds to the same goal / plan state, done' : "the successor's goal / plan state would differ from the source's → not published: rolled-back history-verify-failed, chat.json still the source's"), async (tc) => {
+    t('HT-V3-R5-STATE-DT-01', row, 'the B6 rig with DSH\'s projection registry (dsh-goal and dsh-plan-mode units) rotates a source log with ' + row + ': ' + (published ? 'the successor folds to the same goal / plan state, done' : "the successor's goal / plan state would differ from the source's → declined at the plan step (R7): rolled-back history-verify-failed, no 'planned' journal, no archive staged, chat.json still the source's"), async (tc) => {
       const g = new GoalScript((await importRuntime('dsh-goal')).GOAL_CHANGE_VERSION)
       const { events } = splitTurn(hooks(g))
       // the Rig's default registers dsh-goal's and dsh-plan-mode's units (b6-fixtures operationalRegistry)
@@ -1179,10 +1218,68 @@ function registerR5State(t) {
       await rig.until([S.done, S.rolledBack])
       const j = await rig.latest()
       if (published) return assert.equal(j.state, S.done, 'the control did not rotate: ' + show({ state: j.state, failure: j.failure }))
-      assertEnded(j, S.rolledBack, V3.r5.verifyFailed)
+      assertDeclinedAtPlan(j, V3.r5.verifyFailed, rig.store.calls.filter(([op]) => op === R7.stage), rig.journalWrites.some((w) => w.state === R7.planned))
       assert.deepEqual(await rig.pointer(), { sessionId: FIX.session }, 'chat.json left the source')
     }, CASE)
   }
+
+  t('HT-V3-R5-STATE-ST-02', 'a turn still open at the plan step', "R7, B6 rig: the manager's log ends in an open turn (a turn/start after the last turn/end) → the plan step defers (history-deferred logged): no 'planned' journal, nothing staged; once the turn ends the next notice rotates to done", async (tc) => {
+    const base = LOG().events
+    const start = base.findLast((e) => e.type === R7.turnStart)
+    const end = base.findLast((e) => e.type === R7.turnEnd)
+    const turn = start.data.turn + 1
+    const rig = await rigOf({ events: [...base, { ...start, seq: base.length, time: base.at(-1).time + 1, data: { ...start.data, turn } }] })
+    const proc = await rig.start()
+    tc.after(() => proc.rotation.close())
+    await rig.quiet()
+    const deferred = (await moduleOf('constants')).HISTORY.log.deferred
+    assert.ok(proc.log.entries.some((e) => e.args.includes(deferred)), 'no deferral was logged')
+    assert.equal(rig.journalWrites.some((w) => w.state === R7.planned), false, "'planned' was journaled over an open turn")
+    assert.deepEqual(rig.store.calls.filter(([op]) => op === R7.stage), [], 'something was staged over an open turn')
+    await rig.store.append(rig.source, [{ ...end, time: rig.now(), data: { ...end.data, turn } }])
+    proc.rotation.notice(LOG().trigger)
+    await rig.until([S.done, S.rolledBack])
+    assertEnded(await rig.latest(), S.done, undefined, 'once the turn ended')
+  }, CASE)
+
+  /** [row, plan/mode values appended to the seeded log's tail (carried by generation 1, compacted by generation 2)]. */
+  const PLAN = [['entered and left', [true, false]], ['still in plan mode', [true]]]
+  for (const [row, modes] of PLAN) {
+    t('HT-V3-R5-STATE-ST-03', row, 'R7, T9 rig with DSH\'s real goal and plan projection units: plan mode ' + row + ' in a manager log that a second rotation compacts (the plan/mode events then lie before its cut) → the second rotation ends done and the successor\'s plan projection (active, wanted, running, activeAtLastHeader, entered) equals the source\'s', async (tc) => {
+      const s = t9Scope(tc)
+      tailed(s, modes.map((active) => [R7.planMode, { active }]))
+      const { p } = await seededRun(s)
+      const first = assertEnded(await s.home.latest(), S.done, undefined, 'harness: the first rotation')
+      await p.boundary(p.port.live() ?? (await bounded(p.manager.activate())).value)
+      const j = await s.home.untilAfter(first.generation, [S.done, S.rolledBack], V3.settleMs * 3).catch(() => s.home.latest())
+      assertEnded(j, S.done, undefined, 'the second rotation')
+      const source = (await p.events(j.sourceSessionId)).slice(0, j.frozen.head + 1)
+      const successor = (await p.events(j.successor.sessionId)).slice(0, j.successor.stagedHead + 1)
+      assert.deepEqual(await planOf(successor), await planOf(source), 'the plan projection differs')
+    })
+  }
+
+  t('HT-V3-R5-STATE-ST-04', 'a goal round compacted away', "R7, T9 rig with DSH's real goal unit: a goal created in the manager's log, its first round's user/message (source kind goal) compacted away → declined at the plan step: rolled-back history-verify-failed, no 'planned' journal, no session staged (no archive, no successor, no extra search hit); a second compaction with the same condition again stages nothing (no growth per compaction)", async (tc) => {
+    const s = t9Scope(tc)
+    const { GOAL_CHANGE_VERSION } = await importRuntime('dsh-goal')
+    tailed(s, [[R7.goalChange, (time) => goalCreate(GOAL_CHANGE_VERSION, time)]])
+    const { p } = await seededRun(s)
+    const first = assertEnded(await s.home.latest(), S.done, undefined, 'harness: the first rotation')
+    const live = p.port.live() ?? (await bounded(p.manager.activate())).value
+    await goalRound(p, live)
+    let after = first.generation
+    for (let round = 1; round <= R7.compactions; round++) {
+      const stored = (await p.listed()).sort()
+      const faults = p.faultLog.length
+      await p.boundary(p.port.live() ?? (await bounded(p.manager.activate())).value)
+      const j = await s.home.untilAfter(after, [S.done, S.rolledBack], V3.settleMs * 3).catch(() => s.home.latest())
+      assert.ok(j.generation > after, 'compaction ' + round + ': no generation started')
+      after = j.generation
+      const added = (await p.listed()).filter((id) => !stored.includes(id))
+      assertDeclinedAtPlan(j, V3.r5.verifyFailed, added, p.faultLog.slice(faults).some((f) => f.point === V3.point.journal + R7.planned))
+      assert.deepEqual((await searchIds(p, p.home.cwd, R7.round)).filter((id) => !stored.includes(id)), [], 'compaction ' + round + ': a new session holds the goal round')
+    }
+  })
 }
 
 // ---------------------------------------------------------------- R5-PARTIAL: a partial forward rebind finishes forward

@@ -31,7 +31,10 @@
  *   the target is live) to the source, the successor or an archive at a (point, phase);
  * - step-failure: reopen or the second participant's rebind fails once (post-publication: the generation stays
  *   published and a later job finishes forward, R1);
- * - late-write: an owner's message to the old source after the generation is done (only logged, R2).
+ * - late-write: an owner's message to the old source after the generation is done (only logged, R2);
+ * - retrieval-crash: a crash inside the plan step's cold read of the manager's log (no journal yet, or the latest
+ *   terminal or pending), before any archive is written (R7).
+ * Every FUZZ.planModeEvery-th seed's manager log enters plan mode in its tail (a second boundary compacts it: R7).
  * Half the seeds also drive a second real boundary (owner turns, DSH's compactNow, a settled turn) once the first
  * generation settled, so later faults get a rotation from a successor (generation 2, lineage of two).
  * fs-level faults are injected by intercepting node:fs/promises (rename, open + FileHandle.sync), routed to
@@ -85,7 +88,7 @@ import { caseTest } from 'fishball-test-helpers/cases'
 import { importDsh } from 'fishball-test-helpers/dsh'
 import { settleFor } from 'fishball-test-helpers/wait'
 import { INPROC } from '../manager/inproc.mjs'
-import { REQ as T9REQ, T9, T9Home, T9Process, idOf } from './t9-fixtures.mjs'
+import { REQ as T9REQ, T9, T9Home, T9Process, idOf, withTail } from './t9-fixtures.mjs'
 
 const require = createRequire(import.meta.url)
 
@@ -141,6 +144,8 @@ const FUZZ = Object.freeze({
   /** pointer-moved: what chat.json becomes, and when (the first is reached by a fault-free run) */
   movedTo: Object.freeze(['deleted', 'foreign']),
   movedWhen: Object.freeze(['settled', 'running']),
+  /** every n-th seed's manager log enters plan mode (a log-only plan/mode {active: true} at its tail) */
+  planModeEvery: 5, planMode: 'plan/mode',
   errno: 'EIO',
   /** harness timing only (never an oracle) */
   wait: Object.freeze({ boundMs: 60000, pollMs: 150, stablePolls: 2, stableMs: 3000, jobStartMs: 5000, deliverMs: 8000, idleMs: 15000, searchPages: 50 }),
@@ -179,6 +184,7 @@ const FAULT = Object.freeze({
   owner: (rng) => ({ kind: 'owner-message', target: pick(rng, FUZZ.ownerTargets), ...at(rng) }),
   step: (rng) => ({ kind: 'step-failure', step: pick(rng, FUZZ.steps) }),
   late: () => ({ kind: 'late-write' }),
+  retrieval: () => ({ kind: 'retrieval-crash' }),
   moved: (rng) => ({ kind: 'pointer-moved', to: pick(rng, FUZZ.movedTo), when: pick(rng, FUZZ.movedWhen) }),
 })
 const pointIndex = (f) => REQ.points.indexOf(f.point) * REQ.phases.length + REQ.phases.indexOf(f.phase)
@@ -194,10 +200,12 @@ const REACHED = Object.freeze({
   'owner-message': (f) => (f.target === REQ.role.source ? pointIndex(f) < pointIndex({ point: 'journal:fenced', phase: 'before' }) : fromStaged(f.target)(f)),
   'step-failure': () => true,
   'late-write': () => true,
+  'retrieval-crash': () => true,
   'pointer-moved': (f) => f.when === FUZZ.movedWhen[0],
 })
 /** The seed's plan: fixture, second boundary, faults (the first one reached by a fault-free run). */
 export function planOf(seed) {
+  const planMode = seed % FUZZ.planModeEvery === 0
   const rng = prng(seed)
   const kinds = Object.values(FAULT)
   const fixtureSeed = pick(rng, FUZZ.fixtureSeeds)
@@ -206,7 +214,7 @@ export function planOf(seed) {
   let first = draw()
   while (!REACHED[first.kind](first)) first = draw()
   const faults = [first, ...Array.from({ length: upTo(rng, FUZZ.maxFaults) - 1 }, draw)]
-  return { fixtureSeed, second, faults }
+  return { fixtureSeed, second, faults, planMode }
 }
 
 // ================================================================= small helpers
@@ -291,7 +299,7 @@ class World {
   constructor(seed, plan) {
     Object.assign(this, { seed, ...plan, ledger: [], seen: new Map(), violations: [], reported: new Set(), messages: 0, swaps: 0, processes: 0, lastEventful: 0, log: [], managersAllowed: new Set() })
   }
-  get rendered() { return 'seed ' + this.seed + ' fixture ' + this.fixtureSeed + (this.second ? ' +second boundary' : '') + ' faults ' + show(this.faults) }
+  get rendered() { return 'seed ' + this.seed + ' fixture ' + this.fixtureSeed + (this.second ? ' +second boundary' : '') + (this.planMode ? ' +plan mode' : '') + ' faults ' + show(this.faults) }
   owns(file) {
     const f = String(file)
     return [this.home.root, this.realRoot].some((root) => f.startsWith(root + path.sep))
@@ -451,6 +459,16 @@ class World {
     const w = this
     return new Proxy(store, {
       get(target, key) {
+        if (key === 'readCold') {
+          return async (id, ...rest) => {
+            // the plan step's read of the manager's log: no generation yet, or the latest terminal or still pending
+            const j = w.latest()
+            const planning = id === w.pointer()?.sessionId && (!j || REQ.terminal.includes(j.state) || j.state === REQ.journalStates[0])
+            const f = planning && w.pending('retrieval-crash')
+            if (f) { w.fire(f, 'crash inside the plan step\'s read of ' + id); w.crashed = w.processes; throw new Error(FUZZ.crash) }
+            return target.readCold(id, ...rest)
+          }
+        }
         if (key === 'lease') {
           return async (id, ...rest) => {
             const j = w.latest()
@@ -507,7 +525,7 @@ class World {
     this.home = T9Home.create()
     this.realRoot = fs.realpathSync(this.home.root)
     const base = this.home.fixture.bind(this.home)
-    this.home.fixture = () => base(this.fixtureSeed)
+    this.home.fixture = () => (this.planMode ? withTail(base(this.fixtureSeed), [[FUZZ.planMode, { active: true }]]) : base(this.fixtureSeed))
     INTERCEPT.worlds.add(this)
     const p = await T9Process.open(this.home, { coordinator: 'none', seed: true })
     try {

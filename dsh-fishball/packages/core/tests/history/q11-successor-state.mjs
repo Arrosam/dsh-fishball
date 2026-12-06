@@ -1,8 +1,9 @@
 /**
  * HT-SST: the successor's session state and title under owner decision Q11 (ARCHITECTURE.md §2.4 "Successor
- * events" item 2, §2.7 "Decisions recorded with B6", §7 Q11): everything but the context carries over. Turn 1
- * re-seeds, after the header and context copies and in log order, every goal/change before the cut and the last
- * todo/write, working-directory/change and permission/preset before it (HISTORY.successor.reseed); such events from
+ * events" item 2, §2.7 "Decisions recorded with B6", §7 Q11, R7): everything but the context carries over. Turn 1
+ * re-seeds every goal/change and plan/mode before the cut and the last todo/write, working-directory/change and
+ * permission/preset before it (HISTORY.successor.reseed), its copies (request header, context, re-seeded state) all in
+ * source seq order, so dsh-plan-mode's fold (activeAtLastHeader reads that order) equals the source's; such events from
  * the cut on travel with the tail. The successor's only title is {title historyTitle(createdAt), messageSeqs [],
  * source user} right after turn 1's turn/end (Q6 refined: 'Fishball：' + its creation as ISO 8601 UTC to the second,
  * the same clock read as its stored header's createdAt; without options.createdAt the cut event's time); source
@@ -12,8 +13,8 @@
  * turn (the cut is turn 3's start) with state events placed by hooks; the expected layout comes from the same
  * requirement-derived rows as HT-SUC (headRows with reseedSeqs). DSH judges every successor: the stored-V4 check,
  * Session.create, deriveMessages parity, core's installDirectReplies(existingOnly) and dsh-goal's own strict
- * foldGoal (no goal round is compacted in these logs, so the fold must equal the source's; a source whose admitted
- * round was compacted away, or whose plan mode was entered before the cut, folds differently and must not be published:
+ * foldGoal and dsh-plan-mode's planProjectionDefinition (no goal round is compacted in these logs, so both folds must
+ * equal the source's; a source whose admitted round was compacted away folds differently and must not be published:
  * HT-V3-R5-STATE in t11-keep.mjs, which reuses GoalScript).
  *
  * Techniques: DT (state kinds × multiplicity × position: before the cut, at the cut between turns, in the tail's
@@ -34,8 +35,10 @@ import { REQ as B6REQ, Rig } from './b6-fixtures.mjs'
 
 const E = REQ.event
 const dshGoal = () => importRuntime('dsh-goal')
-/** Every event kind Q11 re-seeds. */
+const dshPlan = () => importRuntime('dsh-plan-mode')
+/** Every event kind Q11 re-seeds, and every kind turn 1 copies (R7: all in source seq order). */
 const STATE_KINDS = Object.freeze([...REQ.reseed.all, ...REQ.reseed.latest])
+const COPY_KINDS = Object.freeze([E.header, E.context, ...STATE_KINDS])
 
 /** Fixture vocabulary of the state events (shapes: dsh-goal fold.ts, dsh-tool-todo, dsh-working-directory, dsh-permission-presets). */
 const STATE = Object.freeze({
@@ -129,6 +132,10 @@ const ROWS = Object.freeze({
   'last before the cut, more at the cut between turns': () => ({ before: (b) => { b.todo(T0); b.workingDirectory(D0) }, edge: (b) => { b.todo(T2); b.workingDirectory(D2); b.permission(P2) } }),
   'goal rounds in the tail only': (g) => ({ before: (b) => g.create(b), tail: (b) => { g.round(b); g.round(b); g.pause(b) } }),
   'source titles before and after the cut': () => ({ before: (b) => { b.title(); b.titleRequest(lastUser(b)) }, atCut: (b) => b.title() }),
+  // R7 (review P2-B): dsh-plan-mode's plan/mode, re-seeded like goal/change; activeAtLastHeader reads the copies' order
+  'plan mode entered and left before the cut': () => ({ before: (b) => { b.planMode(true); b.planMode(false) } }),
+  'plan mode still active before the cut': (g) => ({ before: (b) => { g.create(b); b.planMode(true) } }),
+  'plan mode entered before the request header change': () => ({ early: (b) => b.planMode(true), before: (b) => b.todo(T0) }),
 })
 
 /** Rows with an event at the cut between turns: its place relative to the relocated checkpoint is open, so no exact layout. */
@@ -147,11 +154,15 @@ const built = once(async (name) => {
 /** Seq of turn 1's turn/end (turn 1 is the head turn). */
 const headEnd = (events) => events.find((e) => e.type === E.turnEnd && e.data.turn === REQ.headTurn).seq
 
-/** The session state DSH folds from a log: dsh-goal's strict goal fold and the last-wins todos, directory and preset. */
+/** The session state DSH folds from a log: dsh-goal's strict goal fold, dsh-plan-mode's plan projection, and the last-wins todos, directory and preset. */
 async function stateOf(events) {
   const { foldGoal } = await dshGoal()
+  const { planProjectionDefinition: plan } = await dshPlan()
   const last = (type) => plain(events.findLast((e) => e.type === type)?.data)
-  return { goal: plain(foldGoal(events)), todos: last(E.todo), workingDirectory: last(E.workingDirectory), permission: last(E.permission) }
+  return {
+    goal: plain(foldGoal(events)), plan: plain(events.reduce(plan.apply, plan.init())),
+    todos: last(E.todo), workingDirectory: last(E.workingDirectory), permission: last(E.permission),
+  }
 }
 
 export function registerSuccessorStateCases() {
@@ -163,13 +174,14 @@ export function registerSuccessorStateCases() {
       await stateOf(s.events)
       if (expected !== undefined) await storable(expected.events, options.sessionId)
     })
-    caseTest('HT-SST-DT-01', name, name + ': turn 1 re-seeds, after the header and context copies, every goal/change and the last todo/write, working-directory/change and permission/preset before the cut, in log order', async () => {
+    caseTest('HT-SST-DT-01', name, name + ': turn 1 re-seeds every goal/change and plan/mode and the last todo/write, working-directory/change and permission/preset before the cut; its copies (request header, context, re-seeded state) are in source seq order (R7)', async () => {
       const { s, oracle, actual } = await built(name)
       const head = actual.events.slice(0, headEnd(actual.events) + 1)
       const seeded = head.filter((e) => STATE_KINDS.includes(e.type))
-      assert.deepEqual(seeded.map(pick), reseedSeqs(s.events, oracle.cut).map((seq) => pick(s.events[seq])))
-      const lastCopy = head.findLast((e) => e.type === E.header || e.type === E.context)
-      for (const e of seeded) assert.ok(lastCopy === undefined || e.seq > lastCopy.seq, 're-seeded ' + e.type + ' at ' + e.seq + ' before the copies')
+      assert.deepEqual(seeded.map(pick), reseedSeqs(s.events, oracle.cut).map((seq) => pick(s.events[seq])), 're-seeded state')
+      // rows (when the layout is exact) name every copy's source seq, already sorted
+      const moved = s.rows?.filter((r) => r.kind === 'moved').map((r) => r.seq)
+      if (moved) assert.deepEqual(head.filter((e) => COPY_KINDS.includes(e.type)).map(pick), moved.map((seq) => pick(s.events[seq])), 'turn 1 copies not in source seq order')
     })
     caseTest('HT-SST-DT-02', name, name + ': the only session/title is {title \'' + STATE.title + '\' (options.createdAt), messageSeqs [], source user} right after turn 1\'s turn/end; no title request is carried', async () => {
       const { actual } = await built(name)
@@ -211,7 +223,7 @@ export function registerSuccessorStateCases() {
       assert.equal(verdict.error, undefined, verdict.error)
       assert.deepEqual(verdict.appended, [])
     })
-    caseTest('HT-SST-EP-05', name, name + ': the successor folds to the source\'s state: dsh-goal foldGoal, todos, working directory, permission preset', async () => {
+    caseTest('HT-SST-EP-05', name, name + ': the successor folds to the source\'s state: dsh-goal foldGoal, dsh-plan-mode\'s plan projection (R7), todos, working directory, permission preset', async () => {
       const { s, actual } = await built(name)
       assert.deepEqual(await stateOf(actual.events), await stateOf(s.events))
     })

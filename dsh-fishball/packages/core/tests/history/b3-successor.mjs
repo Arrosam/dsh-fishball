@@ -243,12 +243,13 @@ export function registerSuccessorCases() {
         .map((m) => ({ turn: turnOf.get(m.turn), assistantSeq: toSuccessor.get(m.assistantSeq) }))
       assert.deepEqual(actual.events.filter((e) => e.type === E.marker).map((e) => plain(e.data)), expected)
     })
-    caseTest('HT-SUC-UC-03', name, name + ': head (policies, empty system head, header and context in force at the cut, Q11 re-seeded state, title of the cut event\'s time (no createdAt), model) and a monotone SeqMap of exactly the carried tail', async () => {
+    caseTest('HT-SUC-UC-03', name, name + ': head (policies, empty system head, header and context in force at the cut and Q11 re-seeded state in source seq order (R7), title of the cut event\'s time (no createdAt), model) and a monotone SeqMap of exactly the carried tail', async () => {
       const { f, options, oracle, actual } = await generated(name)
       const { events, seqMap } = actual
       const head = { turn: REQ.headTurn, step: REQ.headStep }
       const latest = (type) => f.events.filter((e) => e.type === type && e.seq < oracle.cut).at(-1)
-      const copies = [latest(E.header), latest(E.context), ...reseedSeqs(f.events, oracle.cut).map((seq) => f.events[seq])].filter(Boolean).map(pick)
+      const copies = [latest(E.header), latest(E.context), ...reseedSeqs(f.events, oracle.cut).map((seq) => f.events[seq])].filter(Boolean)
+        .sort((a, b) => a.seq - b.seq).map(pick)
       const expectedHead = [
         { type: E.sandbox, data: { mode: options.policies.sandbox } }, { type: E.approval, data: { policy: options.policies.approval } },
         { type: E.turnStart, data: { turn: REQ.headTurn } }, { type: E.stepStart, data: head },

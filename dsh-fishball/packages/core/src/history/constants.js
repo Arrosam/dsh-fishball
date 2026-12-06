@@ -256,17 +256,20 @@ export const HISTORY = Object.freeze({
     headTurn: 1, headStep: 1, systemSource: 'system-prompt',
     /**
      * Session state re-seeded in turn 1 from before the cut (owner, Q11, 2026-12-06: everything but the context
-     * carries over). `all`: every event of the type, in order (DSH's goal fold replays each change strictly);
+     * carries over). `all`: every event of the type, in order (DSH's goal fold replays each change strictly; plan
+     * mode's `entered` stays true once any plan/mode was active, so its last event alone is not the state, review P2-B);
      * `latest`: the last one is the whole state (todo list, working directory). Events of these types from the
      * cut on travel with the tail.
      */
     // permission/preset too: without it DSH's permission plugin pins one on the successor's first resume.
-    reseed: Object.freeze({ all: Object.freeze(['goal/change']), latest: Object.freeze(['todo/write', 'working-directory/change', 'permission/preset']) }),
+    reseed: Object.freeze({ all: Object.freeze(['goal/change', 'plan/mode']), latest: Object.freeze(['todo/write', 'working-directory/change', 'permission/preset']) }),
     /**
      * DSH session projection units that drive the agent (verify.js state check): the successor's must equal the source's,
      * else the rotation is declined. Statistics, outlines, usage and the title differ by design and are not compared.
      */
     state: Object.freeze(['goal', 'plan', 'permissions', 'todos', 'inbox', 'worktree']),
+    /** The id the plan step's in-memory successor is built and checked under (steps.js freshPlan); never stored. */
+    draftId: 'session-fishball-successor-draft',
   }),
   logCode: LOG_CODE,
   log: LOG,
