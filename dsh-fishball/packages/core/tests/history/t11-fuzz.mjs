@@ -50,12 +50,16 @@
  *   JSONL file) is found by sessionQuery.searchSessions (cwd = the manager's) in a session of the archive chain, and
  *   readSession of that session holds it as a block of a genuine owner message (user/message, source kind user, no
  *   principal; card envelope dropped), never only in an assistant message, a checkpoint, a notice or metadata;
+ * - order: the main-line ledger (messages accepted while chat.json named their session; the fixture's, in log order) is a
+ *   subsequence of the owner messages of the pointer's chain read in generation order (each lineage generation's
+ *   archives, oldest first, then the pointed-to session): every occurrence counts, so two equal messages must be two;
  * - unrelated: both unrelated session folders are byte-identical to their state before the first rotation;
  * - kept (I1): at every faults-port call, after every process and at the end, every file that ever existed under
  *   <home>/sessions and every history backup still exists; a backup is byte-identical; a session file holds its
  *   earlier bytes as a prefix (appends only); a session.lock only has to exist.
  * Negative controls (HT-V3-FUZZ-NEG) must each be reported: the pointed-to log truncated, a required archive removed,
- * an owner event's text replaced while the text stays in metadata (the inbox record and the title). HT-V3-FUZZ-CTL is
+ * an owner event's text replaced while the text stays in metadata (the inbox record and the title), one of two equal
+ * owner messages dropped, two owner messages swapped. HT-V3-FUZZ-CTL is
  * the positive control (a fault-free run per fixture: done, no violation).
  */
 import assert from 'node:assert/strict'
@@ -128,7 +132,7 @@ const FUZZ = Object.freeze({
   wait: Object.freeze({ boundMs: 60000, pollMs: 150, stablePolls: 2, stableMs: 3000, jobStartMs: 5000, deliverMs: 8000, idleMs: 15000, searchPages: 50 }),
   caseTimeoutMs: 400000,
   tag: Object.freeze({ archive: 't11a-', successor: 'session-fishball-t11s-', unrelated: 'session-fishball-t11-unrelated-', other: 'other-cwd', messageId: 'fbtest-ht-t11-u' }),
-  text: Object.freeze({ owner: 'fbtest ht-t11 owner message', unrelated: 'fbtest ht-t11 unrelated turn', placeholder: 'fbtest ht-t11 placeholder' }),
+  text: Object.freeze({ owner: 'fbtest ht-t11 owner message', repeated: 'fbtest ht-t11 approve', unrelated: 'fbtest ht-t11 unrelated turn', placeholder: 'fbtest ht-t11 placeholder' }),
   crash: 'injected crash (HT-V3-FUZZ faults port)',
   hostError: 'injected host error (HT-V3-FUZZ)',
   hung: 'hung',
@@ -213,8 +217,8 @@ const readable = (text) => text.split(REQ.cardSuffix)[0]
 const isOwner = (e) => e?.type === REQ.event.user && e.data?.source?.kind === REQ.ownerKind && !e.data?.principal
 /** An event's readable, non-blank text blocks, in order. */
 const textsOf = (e) => (e.data?.content ?? []).filter((b) => b.type === REQ.textBlock).map((b) => readable(b.text)).filter((t) => t.trim() !== '')
-/** Genuine owner text blocks of a log, envelope dropped. */
-const ownerTexts = (events) => [...new Set(events.filter(isOwner).flatMap(textsOf))]
+/** Genuine owner text blocks of a log in log order (every occurrence), envelope dropped. */
+const ownerTexts = (events) => events.filter(isOwner).flatMap(textsOf)
 /** Authorship: text is a block of a genuine owner message (never an assistant message, a checkpoint, a notice or metadata). */
 const holds = (event, text) => isOwner(event) && textsOf(event).includes(text)
 /** The JSONL lines of a session file as events (the header and torn lines skipped). */
@@ -268,7 +272,7 @@ function count(world) {
 // ================================================================= one seed's world
 class World {
   constructor(seed, plan) {
-    Object.assign(this, { seed, ...plan, ledger: new Map(), seen: new Map(), violations: [], reported: new Set(), messages: 0, swaps: 0, processes: 0, lastEventful: 0, log: [] })
+    Object.assign(this, { seed, ...plan, ledger: [], seen: new Map(), violations: [], reported: new Set(), messages: 0, swaps: 0, processes: 0, lastEventful: 0, log: [] })
   }
   get rendered() { return 'seed ' + this.seed + ' fixture ' + this.fixtureSeed + (this.second ? ' +second boundary' : '') + ' faults ' + show(this.faults) }
   owns(file) {
@@ -338,16 +342,22 @@ class World {
   }
 
   // ------------------------------------------------------------- owner messages (the ledger)
-  async persisted(p, id, text) {
+  /** How often text is a genuine owner block in id's JSONL file as persisted now. */
+  async stored(p, id, text) {
     const stat = await p.ctx.sessionPersistence.stat(id).catch(() => undefined)
     const bytes = stat && await fsp.readFile(stat.location.path).catch(() => undefined)
-    return bytes !== undefined && linesOf(bytes).some((e) => holds(e, text))
+    return bytes === undefined ? 0 : ownerTexts(linesOf(bytes)).filter((t) => t === text).length
   }
   nextText() { return FUZZ.text.owner + ' s' + this.seed + 'n' + (++this.messages) + ' ' + randomUUID().slice(0, 8) }
-  /** An owner's message to id through DSH (the live manager's own turn, else a resume as a stale tab); ledgered once persisted. */
-  async deliver(p, id) {
+  /**
+   * An owner's message to id through DSH (the live manager's own turn, else a resume as a stale tab); ledgered once
+   * persisted, as main-line when chat.json named id at that moment (the ledger's order and multiplicity are checked
+   * for main-line messages, §2.10 expected end states).
+   */
+  async deliver(p, id, text = this.nextText()) {
     if (!id) return { refused: 'no session' }
-    const text = this.nextText()
+    const main = this.pointer()?.sessionId === id
+    const before = await this.stored(p, id, text)
     const live = p.port.live()
     let handle
     if (!(live && idOf(live) === id)) {
@@ -360,11 +370,11 @@ class World {
     try {
       const llm = await importDsh(INPROC.llm)
       agent.followup(llm.freezeMessage({ id: FUZZ.tag.messageId + randomUUID(), role: T9.role, content: [{ type: T9.textBlock, text }], source: T9.userSource }))
-      const stored = await pollUntil(async () => { await p.ctx.sessions.flush(agent.session).catch(() => {}); return this.persisted(p, id, text) }, FUZZ.wait.deliverMs)
+      const stored = await pollUntil(async () => { await p.ctx.sessions.flush(agent.session).catch(() => {}); return (await this.stored(p, id, text)) > before }, FUZZ.wait.deliverMs)
       await bounded(agent.whenIdle(), FUZZ.wait.idleMs)
       await p.ctx.sessions.flush(agent.session).catch(() => {})
       if (!stored) return { refused: 'not stored' }
-      this.ledger.set(text, id)
+      this.ledger.push({ text, by: id, main })
       return { accepted: text }
     } finally {
       await handle?.dispose().catch(() => {})
@@ -495,8 +505,8 @@ class World {
     try {
       this.source = this.home.seeded.header.id
       for (const text of ownerTexts(this.home.seeded.events)) {
-        if (!await this.persisted(p, this.source, text)) throw new Error('harness: a fixture owner message is not stored: ' + text.slice(0, 40))
-        this.ledger.set(text, this.source)
+        if (await this.stored(p, this.source, text) < 1) throw new Error('harness: a fixture owner message is not stored: ' + text.slice(0, 40))
+        this.ledger.push({ text, by: this.source, main: true })
       }
       const other = path.join(this.home.root, FUZZ.tag.other)
       await fsp.mkdir(other, { recursive: true })
@@ -556,7 +566,8 @@ class World {
   async boundary(p) {
     const agent = p.port.live()
     if (!agent) return
-    for (let i = 0; i < FUZZ.boundaryTurns; i++) await this.deliver(p, idOf(agent))
+    // the same text twice: multiplicity (two equal owner messages are two occurrences)
+    for (let i = 0; i < FUZZ.boundaryTurns; i++) await this.deliver(p, idOf(agent), FUZZ.text.repeated)
     const compacted = await bounded(p.compact(agent))
     if (compacted === HUNG || compacted.error || !compacted.value) { this.log.push('p' + this.processes + ': compactNow compacted nothing'); return }
     const generation = this.latest()?.generation ?? -1
@@ -609,22 +620,36 @@ class World {
   }
 
   // ------------------------------------------------------------- the oracle (§2.10 "Expected end states")
-  /** The pointer's archive chain: each generation's archives and previous session, along the manifest lineage. */
+  /** The pointer's manifest lineage, newest first: each manifest, then the one whose current is its previous. */
   lineage(pointer) {
-    const chain = new Set()
+    const lineage = []
     const manifests = this.generations().map((g) => readJson(path.join(this.home.directory, REQ.files.history, String(g), REQ.files.manifest))).filter(Boolean)
     let m = pointer.manifest ? readJson(path.join(this.home.directory, pointer.manifest)) : undefined
     if (pointer.manifest && !m) this.violate('chain', 'the pointer\'s manifest ' + pointer.manifest + ' is unreadable')
     if (m && m.current !== pointer.sessionId) this.violate('chain', 'the pointer\'s manifest names current ' + m.current + ', not ' + pointer.sessionId)
-    while (m && !chain.has(m.previous)) {
-      for (const a of m.archives ?? []) chain.add(a.sessionId)
-      if (!m.previous) break
-      chain.add(m.previous)
+    while (m && !lineage.includes(m)) {
+      lineage.push(m)
       const previous = m.previous
-      m = manifests.find((x) => x.current === previous)
+      m = previous && manifests.find((x) => x.current === previous)
     }
-    chain.delete(pointer.sessionId)
-    return chain
+    return lineage
+  }
+  /**
+   * Multiplicity and order: the main-line ledger (in acceptance order) is a subsequence of the owner messages of the
+   * pointer's chain read in generation order: each lineage generation's archives, oldest first, then the pointed-to
+   * session (which carries the tail). Two equal owner messages must be two occurrences.
+   */
+  async checkOrder(query, pointer, lineage) {
+    const ids = [...lineage.toReversed().flatMap((m) => (m.archives ?? []).map((a) => a.sessionId)), pointer.sessionId]
+    const sequence = []
+    for (const id of ids) sequence.push(...ownerTexts((await query.readSession(id).catch(() => undefined))?.events ?? []))
+    const main = this.ledger.filter((e) => e.main)
+    let at = 0
+    for (const [i, e] of main.entries()) {
+      const k = sequence.indexOf(e.text, at)
+      if (k < 0) return this.violate('order', 'main-line owner message ' + (i + 1) + '/' + main.length + ' (accepted by ' + this.roleOf(e.by) + ' ' + e.by + ') is not found after position ' + at + ' of the ' + sequence.length + ' owner messages of the chain read in generation order: ' + show(e.text.slice(0, 60)))
+      at = k + 1
+    }
   }
   /** Every session any generation's journal names (source, archives, successor), read from history/<g>/journal.json. */
   journalNamed() {
@@ -659,7 +684,8 @@ class World {
       if (live.length !== 1 || live[0] !== id) this.violate('manager', 'live sessions ' + show(live) + ', expected exactly the pointer\'s ' + id)
       const head = await query.readSession(id).catch((error) => ({ error }))
       if (head.error) { this.violate('load', 'the pointed-to session ' + id + ' does not load: ' + head.error.message); return }
-      const chain = this.lineage(pointer)
+      const lineage = this.lineage(pointer)
+      const chain = new Set(lineage.flatMap((m) => [m.previous, ...(m.archives ?? []).map((a) => a.sessionId)]).filter((x) => x && x !== id))
       for (const member of chain) {
         const read = await query.readSession(member).catch((error) => ({ error }))
         if (read.error) this.violate('chain', 'the chain\'s ' + this.roleOf(member) + ' ' + member + ' does not load: ' + read.error.message)
@@ -669,7 +695,8 @@ class World {
       // ones included); the lineage above stays the set that must load (a removed lineage archive is a violation).
       const scope = new Set([id, ...chain, ...this.journalNamed()])
       const cwd = head.session.cwd
-      for (const [text, acceptedBy] of this.ledger) {
+      await this.checkOrder(query, pointer, lineage)
+      for (const [text, acceptedBy] of new Map(this.ledger.map((e) => [e.text, e.by]))) {
         const hits = []
         let cursor
         for (let page = 0; page < FUZZ.wait.searchPages; page++) {
@@ -712,7 +739,7 @@ async function runSeed(seed, plan = planOf(seed)) {
 /** The rendered failure of a world. */
 const report = (w) => w.rendered + '\n  run: ' + w.log.join(' | ') + '\n  faults: ' + w.faults.map((f) => f.kind + ' → ' + (f.fired ?? 'not fired') + (f.effect ? ' [effective]' : '')).join('; ') + '\n  violations:\n    ' + w.violations.map((v) => v.kind + ': ' + v.detail).join('\n    ')
 
-/** A fault-free run that reaches done, then one owner message to the successor manager (it lives there only). */
+/** A fault-free run that reaches done, then owner messages to the successor manager (they live there only): two equal, one unique. */
 async function cleanWorld(seed, fixtureSeed) {
   const w = new World(seed, { fixtureSeed, second: false, faults: [] })
   await w.setup()
@@ -722,6 +749,7 @@ async function cleanWorld(seed, fixtureSeed) {
   const { holder, options } = w.options()
   holder.p = await T9Process.open(w.home, options)
   await holder.p.ready()
+  for (let i = 0; i < FUZZ.boundaryTurns; i++) assert.ok((await w.deliver(holder.p, j.successor.sessionId, FUZZ.text.repeated)).accepted, 'harness: the successor manager refused an owner message')
   const r = await w.deliver(holder.p, j.successor.sessionId)
   assert.ok(r.accepted, 'harness: the successor manager refused an owner message (' + r.refused + ')')
   w.successorOnly = r.accepted
@@ -734,6 +762,13 @@ async function rewriteLog(p, id, fn) {
   const file = (await p.ctx.sessionPersistence.stat(id)).location.path
   const [header, ...events] = linesOf(await fsp.readFile(file))
   await fsp.writeFile(file, [header, ...fn(events)].map((e) => JSON.stringify(e)).join('\n') + '\n')
+}
+/** Rewrites the pointed-to log's owner text blocks through edit(text) and every other event through other(event). */
+function editOwners(w, edit, other = (e) => e) {
+  const id = w.pointer().sessionId
+  return probe(w, (p) => rewriteLog(p, id, (events) => events.map((e) => (isOwner(e)
+    ? { ...e, data: { ...e.data, content: e.data.content.map((b) => (b.type === REQ.textBlock ? { ...b, text: edit(readable(b.text)) } : b)) } }
+    : other(e)))))
 }
 /** A probe process that only reads (no coordinator, no recovery). */
 async function probe(w, fn) {
@@ -752,15 +787,10 @@ const NEGATIVE = Object.freeze([
     const archive = manifest.archives[0].sessionId
     await probe(w, async (p) => fsp.rm(path.dirname((await p.ctx.sessionPersistence.stat(archive)).location.path), { recursive: true }))
   }],
-  ['owner event dropped, text left in metadata', 'ledger', async (w) => {
-    const id = w.pointer().sessionId
-    const text = w.successorOnly
-    await probe(w, (p) => rewriteLog(p, id, (events) => events.map((e) => {
-      if (holds(e, text)) return { ...e, data: { ...e.data, content: e.data.content.map((b) => (b.type === REQ.textBlock && readable(b.text) === text ? { ...b, text: FUZZ.text.placeholder } : b)) } }
-      if (e.type === REQ.event.title) return { ...e, data: { ...e.data, title: text } }
-      return e
-    })))
-  }],
+  ['owner event dropped, text left in metadata', 'ledger', (w) => editOwners(w, (text) => (text === w.successorOnly ? FUZZ.text.placeholder : text),
+    (e) => (e.type === REQ.event.title ? { ...e, data: { ...e.data, title: w.successorOnly } } : e))],
+  ['one of two equal owner messages dropped', 'order', (w) => { let seen = 0; return editOwners(w, (text) => (text === FUZZ.text.repeated && seen++ === 0 ? FUZZ.text.placeholder : text)) }],
+  ['two owner messages swapped', 'order', (w) => { let seen = 0; return editOwners(w, (text) => (text === FUZZ.text.repeated && ++seen === FUZZ.boundaryTurns ? w.successorOnly : text === w.successorOnly ? FUZZ.text.repeated : text)) }],
 ])
 
 export function registerV3FuzzCases() {
