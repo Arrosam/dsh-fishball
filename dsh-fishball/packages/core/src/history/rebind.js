@@ -48,7 +48,8 @@ export const REBIND = Object.freeze({
 })
 
 const id = () => Schema.string().min(1).required()
-const ChangeSchema = Schema.object({ from: id(), to: id(), createdAt: Schema.natural().required(), seqMap: SeqMapSchema.required() })
+// DSH's session header requires createdAt to be a non-negative safe integer (dsh-session index.ts).
+const ChangeSchema = Schema.object({ from: id(), to: id(), createdAt: Schema.natural().max(Number.MAX_SAFE_INTEGER).required(), seqMap: SeqMapSchema.required() })
 
 export class RebindError extends Error {
   constructor(code) {
