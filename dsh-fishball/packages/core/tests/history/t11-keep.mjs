@@ -82,7 +82,7 @@ const V3 = Object.freeze({
   /** NB-TAMPER: a header byte of the stored log (outside every event, so the events' digest cannot see it) is changed. */
   tamper: Object.freeze({ marker: '"agentPreset":"', from: 'f', to: 'g' }),
   /** Round 5 (Astra's review of ddbb7c0e). */
-  r5: Object.freeze({ stepMs: 400, notJson: '{"sessionId": ', noSession: '{"note":"not a pointer"}\n', changed: ' (edited)' }),
+  r5: Object.freeze({ blocker: 'rebind-card-open', message: 'fbtest ht-v3-r5 an owner message after the deferred switch', stepMs: 400, notJson: '{"sessionId": ', noSession: '{"note":"not a pointer"}\n', changed: ' (edited)' }),
   busyTurn: 'fbtest ht-v3-r4 a turn the successor manager is running',
   unrelatedTurn: 'fbtest ht-v3-agree unrelated second turn',
   /** "an unrelated stored session (12+ events)" */
@@ -272,6 +272,7 @@ export function registerKeepCases() {
   registerNbTamper(t)
   registerNbApi()
   registerR5Cas(t)
+  registerR5Fence(t)
 }
 
 // ============================================================== HT-V3-PUB: I2 publication is a compare-and-swap
@@ -1560,4 +1561,36 @@ function registerR5Cas(t) {
       assert.equal(await contentOf(file), before, 'the record replaced ' + row)
     })
   }
+}
+
+// ---------------------------------------------------------------- R5-FENCE: a deferred switch leaves the fenced span and the job
+function registerR5Fence(t) {
+  t('HT-V3-R5-FENCE-ST-01', 'a blocker appears after successor-staged', "a participant's blocker appears right after the successor-staged journal write (once), so the switch's blockers re-check under the fence defers: the job ends there (no second switch attempt outside the fence, the manager live again on the source); an owner message the source accepts before the next attempt ends in the pointed-to session (the next successor once a generation is done)", async (tc) => {
+    const s = t9Scope(tc)
+    const gate = { armed: false, used: false, written: false }
+    const writeMessage = async (p, live) => { gate.written = true; await p.turn(live, V3.r5.message); await p.ctx.sessions.flush(live.session) }
+    const hook = async (arg, p) => {
+      if (arg.point === V3.point.journal + S.staged && arg.phase === V3.point.after) gate.armed = true
+      // a switch attempted while the manager is live again (outside the fence): the owner writes to the source first
+      if (arg.point === V3.point.pointer && arg.phase === V3.point.before && gate.used && !gate.written && p.port.live()) await writeMessage(p, p.port.live())
+    }
+    const setup = (p) => { p.participants[1].blockers = async () => (gate.armed && !gate.used ? ((gate.used = true), [V3.r5.blocker]) : []) }
+    const { p, outcome } = await seededRun(s, { hook, setup })
+    assert.ok(gate.used, "harness: the switch's blockers re-check was not reached")
+    assert.notEqual(outcome, HUNG, 'the job hung after the deferral')
+    const source = sourceOf(s)
+    if (!gate.written) {
+      assert.deepEqual(await s.home.pointer(), { sessionId: source }, 'the pointer switched while a blocker deferred the switch')
+      const live = p.port.live() ?? (await bounded(p.manager.activate())).value
+      assert.equal(idOf(live), source, 'harness: the source is not the manager after the deferral')
+      await writeMessage(p, live)
+    }
+    await resumeOnce(p)
+    await resumeOnce(p)
+    const last = await s.home.latest()
+    const pointer = await s.home.pointer()
+    if (last.state === S.done) assert.equal(pointer.sessionId, last.successor.sessionId, 'harness: chat.json is not the done successor')
+    else assert.equal(pointer.sessionId, source, 'the pointer left the source without a done generation')
+    assert.ok(holdsText(await p.events(pointer.sessionId), V3.r5.message), 'the owner message is not in the pointed-to session (journal ' + show({ generation: last.generation, state: last.state }) + ')')
+  })
 }
