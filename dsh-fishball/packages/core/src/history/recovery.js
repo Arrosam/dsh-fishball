@@ -88,8 +88,7 @@ export async function replan(deps, journal, all = false) {
   return planned
 }
 
-/** Recovery's actions (§2.10 settle table). */
-const ACTION = Object.freeze({ keep: 'keep', replan: 'replan', reverse: 'reverse', publish: 'publish', pause: 'pause', unknown: 'unknown', interrupted: 'interrupted' })
+const ACTION = Object.freeze({ keep: 'keep', replan: 'replan', reverse: 'reverse', publish: 'publish', pause: 'pause', unknown: 'unknown', interrupted: 'interrupted' }) // settle's (§2.10)
 
 /** §2.10's settle table: what (intent, pointer side, state, failure) leads to. */
 function decide({ state, reverse }, side, failure) {
@@ -109,11 +108,12 @@ function decide({ state, reverse }, side, failure) {
   return state === STATE.complete ? ACTION.keep : ACTION.reverse
 }
 
-/** End the generation paused with every remaining copy kept; a journaled failure stays the reason. */
-async function pause({ writer, logger }, journal, code) {
+/** End the generation paused, every remaining copy kept (a journaled failure stays the reason); a source the pointer was
+ * moved back to after publication names the manager now, so its retire is undone (nothing else moves). */
+async function pause({ files, store, writer, logger }, journal, code) {
   logger?.warn(LOG.paused, journal.generation, code)
-  const known = Object.values(CODE).includes(code) ? code : CODE.stepFailed
-  return writer.journal(journal, STATE.paused, { failure: journal.failure ?? { code: known, at: journal.state } })
+  if (GROUP.forward.includes(journal.state) && await pointerSide(files, journal) === SIDE.source) await writer.durably(FAULT.retire, () => store.restore(journal.sourceSessionId))
+  return writer.journal(journal, STATE.paused, { failure: journal.failure ?? { code: Object.values(CODE).includes(code) ? code : CODE.stepFailed, at: journal.state } })
 }
 
 /** A state recovery cannot settle on its own: both sessions are kept and the manager is not started. */
