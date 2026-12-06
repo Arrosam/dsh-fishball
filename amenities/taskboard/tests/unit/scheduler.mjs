@@ -1,8 +1,6 @@
 /**
- * The scheduler seam (src/scheduler.js createScheduler) over an in-memory store, with an injected clock: the lead's
- * seam of the poll-watch rows (createScheduler({store, stateOf, deliverable, notify, now, newId, logger, runPoll}),
- * evaluate(stopKey?): a key names one settled Fishball turn end whose reason is "completed"; no key re-evaluates
- * against the last one). Shared by poll-watch.test.mjs and wake-persist.test.mjs. Test data and harness only.
+ * The scheduler seam (src/scheduler.js createScheduler) over an in-memory store with an injected clock; evaluate(stopKey?)
+ * names one settled Fishball turn end (no key re-evaluates against the last one). Shared by poll-watch and wake-persist.
  */
 import { setImmediate } from 'node:timers/promises'
 import { addTasks, updateTask } from '../../src/board.js'

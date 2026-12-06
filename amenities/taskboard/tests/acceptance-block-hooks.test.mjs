@@ -1,9 +1,8 @@
-// Block hooks through the manager tools and the public Core waiting-provider seam. An unlocked block resolves in place;
-// PW R1 b (the owner, 2026-12-05): it then wakes Fishball on its own, by the next completed stop at the latest, with the
-// blocked entry (wake-delivery.test.mjs TBW-V3-02, TBW-ST-01).
+// Block hooks through the manager tools and the public Core waiting-provider seam: an unlocked block resolves in place.
+// PW R1 b: its wake with the blocked entry is wake-eligibility TBW-V3-02, wake-delivery TBW-ST-01 and wake-persist ST-02.
 import assert from 'node:assert/strict'
 import { inProgressUnattached, row } from './system/cases.mjs'
-import { FIXTURE, STATUS, TOOL, WAKE_TEXT } from './system/constants.mjs'
+import { FIXTURE, STATUS, TOOL } from './system/constants.mjs'
 import { sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-pick-hooks')
@@ -23,12 +22,6 @@ const questions = (tb) => tb.call('coreWaitingQuestions', DATA.question)
 const reply = Object.freeze({ selected: ['Current'], custom: DATA.answer })
 const answer = (tb, card, response = reply) => tb.call('coreWaitingAnswer', { ...DATA.question, cardId: card.cardId, questionId: card.question.id, ...response })
 const unlocked = (task) => task.status === STATUS.blocked && task.block?.unlockedAt
-/** PW R1 b: after the next completed stop, the newest wake naming the unlocked task carries the blocked entry. */
-async function assertUnlockedWake(tb, id, mark) {
-  await tb.ownerTurn()
-  const last = (await tb.wakesOf(id, mark)).at(-1)
-  assert.ok(String(last?.text).includes(WAKE_TEXT.blocked), 'the unlocked block wakes with its own entry: ' + last?.text)
-}
 
 row(world, 'TBPICK-BLOCK-DT', 'nonblank × exactly one hook', 'bad reason, missing/unknown/multiple hook or malformed fields are atomic refusals; each single hook kind accepts', async (tb) => {
   const id = await inProgressUnattached(tb, 'block validation')
@@ -61,7 +54,7 @@ row(world, 'TBPICK-BLOCK-DT', 'nonblank × exactly one hook', 'bad reason, missi
   }
 })
 
-row(world, 'TBPICK-BLOCK-ST', 'timer', '(updated, PW R1 b) a future time hook unlocks in place at its deadline (not before) and the unlocked block then wakes Fishball with the blocked entry by the next stop', async (tb) => {
+row(world, 'TBPICK-BLOCK-ST', 'timer', 'a future time hook unlocks in place at its deadline (not before)', async (tb) => {
   const id = await inProgressUnattached(tb, 'time hook')
   await tb.quiet()
   await tb.wakeGap() // the owner turn below must not wait past the deadline
@@ -70,17 +63,14 @@ row(world, 'TBPICK-BLOCK-ST', 'timer', '(updated, PW R1 b) a future time hook un
   assert.equal(accepted?.ok, true, JSON.stringify(accepted))
   const before = await tb.task(id)
   assert.equal(before.status, STATUS.blocked, 'the deadline is not treated as already satisfied')
-  const mark = await tb.noticeMark()
   await tb.ownerTurn() // supply an unspent cycle before the future deadline
   const after = await tb.taskWhen(id, unlocked, 'deadline unlocks without changing status')
   assert.ok(after.block.unlockedAt >= at, 'no premature unlock')
   assert.deepEqual([after.block.id, after.block.reason, after.block.resolution.kind], [before.block.id, DATA.reason, K.time])
   assert.ok(after.version > before.version)
-  await tb.quiet()
-  await assertUnlockedWake(tb, id, mark)
 })
 
-row(world, 'TBPICK-FEEDBACK-ST', 'replace → answer → replay', '(updated, PW R1 b) creates one question per current block; only the matching admitted reply unlocks (a stale one wakes nothing); a replay changes nothing; the unlocked block then wakes with the blocked entry by the next stop', async (tb) => {
+row(world, 'TBPICK-FEEDBACK-ST', 'replace → answer → replay', 'creates one question per current block; only the matching admitted reply unlocks (a stale one wakes nothing); a replay changes nothing', async (tb) => {
   const id = await inProgressUnattached(tb, 'feedback block')
   const make = async (reason) => {
     const blocked = await change(tb, id, reason, feedback)
@@ -113,5 +103,4 @@ row(world, 'TBPICK-FEEDBACK-ST', 'replace → answer → replay', '(updated, PW 
   await tb.quiet()
   assert.deepEqual(await tb.wakesOf(id, replay), [], 'answer replay does not trigger another immediate wake')
   assert.deepEqual((await tb.task(id)).block.resolution, after.block.resolution, 'replayed reply cannot overwrite the answer')
-  await assertUnlockedWake(tb, id, mark)
 })
