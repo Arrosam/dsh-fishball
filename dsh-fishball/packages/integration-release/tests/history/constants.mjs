@@ -61,7 +61,7 @@ export const E2E = Object.freeze({
     installMs: 40 * 60_000, coldMs: 15 * 60_000, trimMs: 45 * 60_000,
     /** No journal at all this long after the manager's activation: the rotation never started (reported, not waited on). */
     startMs: 3 * 60_000, searchMs: 15 * 60_000, factsMs: 15 * 60_000,
-    pollMs: 20, testMs: 3 * 60 * 60_000,
+    pollMs: 20, errorChars: 400, testMs: 3 * 60 * 60_000,
   }),
   units: Object.freeze({ mb: 1e6 }),
 })
@@ -69,5 +69,5 @@ export const E2E = Object.freeze({
 /** Case ids, one per technique table. */
 export const CASE = Object.freeze({
   state: 'HT-E2E-ST-01', stored: 'HT-E2E-EP-01', retired: 'HT-E2E-EP-02', coldReads: 'HT-E2E-EP-03',
-  search: 'HT-E2E-DT-01', cold: 'HT-E2E-UC-01', faster: 'HT-E2E-UC-02', disk: 'HT-E2E-BVA-01',
+  search: 'HT-E2E-DT-01', cold: 'HT-E2E-UC-01', faster: 'HT-E2E-UC-02', disk: 'HT-E2E-EP-04',
 })

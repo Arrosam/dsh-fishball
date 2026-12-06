@@ -108,7 +108,8 @@ export function ops({ ctx, model, world }) {
   async function toolResults(sessionId, callIds) {
     const events = await world.logEvents(sessionId)
     const results = events.filter((e) => e.type === D.toolResult && callIds.includes(e.data?.message?.toolCallId))
-    return Object.fromEntries(results.map((e) => [e.data.message.toolCallId, { isError: e.data.message.isError === true, text: JSON.stringify(e.data.message.content ?? []) + JSON.stringify(e.data.error ?? null) }]))
+    return Object.fromEntries(results.map((e) => [e.data.message.toolCallId, { isError: e.data.message.isError === true, // A failed call's code, else the head of its error text (a host diagnostic, never a probe block).
+      code: e.data.error?.code ?? e.data.error?.name ?? (e.data.message.isError === true ? JSON.stringify(e.data.message.content ?? []).slice(0, E2E.budget.errorChars) : null), text: JSON.stringify(e.data.message.content ?? []) + JSON.stringify(e.data.error ?? null) }]))
   }
   /** Whether a tool result carries a block verbatim (as written, or JSON-escaped inside a rendered event). */
   const carries = (text, block) => text.includes(block) || text.includes(JSON.stringify(block).slice(1, -1)) || text.includes(JSON.stringify(JSON.stringify(block)).slice(1, -1))
@@ -263,7 +264,7 @@ export function ops({ ctx, model, world }) {
       const other = (await world.ops.create({})).sessionId
       await scriptedTurn(other, [[search, { query: token }, ids.otherSearch], [read, { session_id: archiveId, seq }, ids.otherRead]])
       const foreign = await toolResults(other, [ids.otherSearch, ids.otherRead])
-      const judge = (result) => result && { isError: result.isError, archive: result.text.includes(archiveId), old: result.text.includes(oldId), token: result.text.includes(token), verbatim: carries(result.text, block) }
+      const judge = (result) => result && { isError: result.isError, code: result.code, archive: result.text.includes(archiveId), old: result.text.includes(oldId), token: result.text.includes(token), verbatim: carries(result.text, block) }
       return {
         firstSearchMs, direct: { archive: hits.includes(archiveId), old: hits.includes(oldId) },
         manager: { offered: offered(manager), search: judge(own[ids.search]), read: judge(own[ids.read]) },

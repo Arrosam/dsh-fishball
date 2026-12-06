@@ -95,7 +95,7 @@ table(CASE.search, 'the manager\'s session-query tools find and read the archive
   ...SEARCH_ROWS.map(([name, caller, tool, check]) => [name, (f) => {
     assert.ok(f.search[caller].offered.includes(E2E.tool[tool]), caller + ' was not offered ' + E2E.tool[tool] + ': ' + show(f.search[caller].offered))
     assert.ok(f.search[caller][tool], 'no tool result')
-    check(f.search[caller][tool])
+    try { check(f.search[caller][tool]) } catch (error) { throw new Error(error.message + ' (tool error code ' + show(f.search[caller][tool].code) + ')') }
   }]),
 ])
 
