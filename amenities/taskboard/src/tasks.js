@@ -128,11 +128,11 @@ export function settleProcedure(doc, taskId, at) {
 export function attach(doc, { taskId, targetId, endpointEpoch, sessionId, title, stepId }, { at, newId, closing }) {
   const index = doc.tasks.findIndex((task) => task.id === taskId)
   const task = doc.tasks[index]
-  // A worker key has at most one live binding on the board. A fresh attach on a task moved back to
-  // todo reaffirms an existing pair (one transition); in any other status it is a no-op.
+  // A worker key has at most one live binding on the board. A fresh attach on a unit (the task, or the step the
+  // binding names) moved back to todo reaffirms an existing pair (one transition); in any other status it is a no-op.
   const matching = activeBindings(doc).find((binding) => sessionKey(binding) === sessionKey({ targetId, endpointEpoch, sessionId }))
   const existing = matching?.taskId === taskId ? matching : undefined
-  if (existing && (closing || task.status !== STATUS.todo)) return { doc, binding: existing, from: task.status, to: task.status, unstaffed: unstaffed(task.procedure, activeBindings(doc, taskId)) }
+  if (existing && (closing || unitOf(task, existing.stepId ?? undefined)?.status !== STATUS.todo)) return { doc, binding: existing, from: task.status, to: task.status, unstaffed: unstaffed(task.procedure, activeBindings(doc, taskId)) }
   if ((matching && !existing) || closing) throw refusal(CODE.sessionAlreadyBound, 'sessionId')
   const binding = existing ?? {
     bindingId: newId(ID.binding), taskId, targetId, endpointEpoch, sessionId, title,
@@ -150,7 +150,8 @@ export function attach(doc, { taskId, targetId, endpointEpoch, sessionId, title,
     if (started(current)) next = withStatus(next, current, STATUS.inProgress, at)
   } else {
     // A step starts like a task (rule 3) and keeps the sessions that worked on it in its history.
-    const step = { ...(started(unit) ? changedStep(unit, { status: STATUS.inProgress }) : unit), workers: [...(unit.workers ?? []), sessionId] }
+    const workers = unit.workers?.includes(sessionId) ? unit.workers : [...(unit.workers ?? []), sessionId]
+    const step = { ...(started(unit) ? changedStep(unit, { status: STATUS.inProgress }) : unit), workers }
     next = withTask(next, current, revisedTask(current, { procedure: withStep(current.procedure, unit.id, () => step) }, at))
   }
   next = settleProcedure(next, taskId, at)
