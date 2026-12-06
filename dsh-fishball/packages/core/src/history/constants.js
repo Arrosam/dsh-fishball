@@ -120,6 +120,8 @@ const LOG_CODE = Object.freeze({
    * journal is past published while the pointer names the source). Fail closed; reconciled by hand.
    */
   rollbackInterrupted: 'history-rollback-interrupted',
+  /** A session a removal found is not the one the journal says this generation staged: it is kept (review P1-7). */
+  notOwned: 'history-not-owned',
 })
 
 /** Background log lines (printf format); codes and ids only, never a message. */
@@ -134,6 +136,8 @@ const LOG = Object.freeze({
   recovered: 'history trim generation %d recovered from %s (%s)',
   jobFailed: 'history trim job failed (%s)',
   leaseRelease: 'history trim could not release the old session\'s write lease (%s)',
+  kept: 'history trim kept session %s (%s)',
+  stopped: 'history trim stopped in this process (%s); every copy is kept, the next start decides',
 })
 
 /**
@@ -256,6 +260,8 @@ export const HISTORY = Object.freeze({
   hostError: Object.freeze({ exists: 'SessionAlreadyExistsError' }),
   /** The persistence access of SessionStore.lease: single-writer ownership (dsh-session-persistence `open`). */
   leaseAccess: 'write',
+  /** The persistence access of SessionStore.readCold: a reader beside any writer (dsh-session-persistence `open`). */
+  readAccess: 'read',
   /** The persistence location kind whose folder SessionStore.remove may delete (dsh-session-persistence-jsonl). */
   removableLocation: 'jsonl',
   /**
