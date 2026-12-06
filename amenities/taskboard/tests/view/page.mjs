@@ -1,12 +1,8 @@
 /**
- * The Task board tab drawn from fishball-taskboard's published ./client, at two observation levels over the same tab:
- * - scripted (structure and interaction): the client alone in fishball-test-helpers/scripted-page, with the right
- *   sidebar's services recorded and a stand-in for fishball-ui's page stream (DESIGN §34: subscribe(topic, {frame,
- *   health})), on which the board arrives as C §4's frame {managerSessionId, board}; presses call the drawn handlers;
- * - rendered (layout and colour): the drawn tree written out by fishball-test-helpers/browser documentOf (DSH's page and
- *   theme sheets, then the tab's), laid out in the shared headless Chromium in a wrapper of a fixed width. DSH's icons
- *   are written at DSH's own default size, as the real components render them (Chromium would lay a bare svg out at
- *   300×150). Limitation: DSH's Button is a plain <button> stand-in, so its module CSS is not on the page.
+ * The Task board tab drawn from fishball-taskboard's published ./client: scripted (structure and interaction) in
+ * fishball-test-helpers/scripted-page with the right sidebar's services and a page-stream stand-in (DESIGN §34; C §4
+ * frame {managerSessionId, board}); rendered (layout and colour) in the shared headless Chromium via documentOf, DSH's
+ * icons at DSH's default size. Limitation: DSH's Button is a plain <button> stand-in without its module CSS.
  */
 import fs from 'node:fs'
 import path from 'node:path'

@@ -1,11 +1,8 @@
 /**
- * The owner's card controls (TBQ-EP-11, ST-04..05, DT-03, BVA-04; TBA-V-*; TBRI-*; R3-P3): Approve on awaiting_review
- * cards beside Drop, Drop on open cards, Reopen on closed rows (the lead's requirements of 2026-11-30 E/F; C §4 Approve;
- * docs/proposals/taskboard-approve/; the Reopen glyph, docs/proposals/reopen-icon/), their inline confirmations
- * (open → Escape / Cancel → confirm; Enter; a required instruction), the requests and the answers' lines. Rendered:
- * Approve left of Drop, the mirrored 16 px Reopen glyph, a confirmation's Cancel in its opener's box.
- * Test readings: "immediately left of Drop within the same container" = adjacent children of one span.fb-tb-owners,
- * Approve first; "mirrored" = the product of the horizontal scales from the glyph up to its button is negative.
+ * The owner's card controls (TBQ-EP-11..13, ST-04..05, DT-03, BVA-04; TBA-V-*; TBRI-*; R3-P3; the lead, 2026-11-30 E/F;
+ * C §4; docs/proposals/taskboard-approve/ and reopen-icon/): which control on which card, the inline confirmations, the
+ * requests and the answers' lines; rendered, Approve left of Drop, the mirrored Reopen glyph, Cancel in its opener's box.
+ * Test reading: "immediately left of Drop within the same container" = adjacent children of one span.fb-tb-owners.
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'

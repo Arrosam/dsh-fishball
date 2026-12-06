@@ -1,11 +1,7 @@
 /**
- * The title bar and the directory (TBD-*; DIR, the owner's decision of 2026-12-05): Home's title bar is the fish and
- * "Task board" in the cockpit band, with no breadcrumb; every child screen (a Project at any depth, the procedure
- * library, the editor, a task's procedure flow, Settings) has Back and the directory nav, the current level being the
- * screen's h2 (aria-current page, focused after a move). Back goes to the parent level or the place a screen was opened
- * from and restores that place's scroll offset; forward moves open at the top; a crumb jump counts as going back.
- * Techniques: EP (Default / root / nested; the child screens), ST (Back to the parent; the ancestors list open → Escape /
- * outside press; scroll offsets). The fold's boundary (3 / 4 levels) is project-cases TBPV-BVA-02.
+ * The title bar and directory (TBD-*; DIR, the owner, 2026-12-05): Back and the directory nav on every child screen,
+ * the current level its h2 (aria-current page, focused after a move); Back to the parent level or the place a screen was
+ * opened from, restoring that place's scroll offset; forward moves open at the top. The fold's boundary is TBPV-BVA-02.
  */
 import assert from 'node:assert/strict'
 import { until } from 'fishball-test-helpers/wait'

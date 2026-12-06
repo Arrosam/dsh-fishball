@@ -1,9 +1,7 @@
 /**
- * The Home cockpit (TBH-*; docs/design/taskboard-home/ with the owner's Q1–Q7 and the lead's hooks of 2026-12-05): no
- * breadcrumb, the pulse numerals in the sticky header, the zones Needs you / Running / Blocked of task rows (never
- * cards), Project tiles ordered needs first, then open count, then name, and no status bar or progress measure anywhere.
- * Techniques: EP (cockpit vs Project page; each task's zone), DT (needs-you conditions × zone; Approve per row kind, Q2),
- * ST (pulse pressed → filter → cleared / released), BVA (tile order ties; a zero numeral). The fixture is test data.
+ * The Home cockpit (TBH-*; docs/design/taskboard-home/, the owner's Q1–Q7 and the lead's hooks of 2026-12-05): the
+ * pulse numerals, the zones of task rows (never cards) with Approve per row kind (Q2), the pulse filter, the tile order
+ * (Q4) and no status bar or progress measure. The fixture is test data.
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
@@ -112,7 +110,7 @@ export function registerHomeCases() {
     assert.deepEqual([tab.byAttr(H.pulse).length, tab.byAttr(H.zone).length], [0, 0], 'no pulse and no zone on a Project page')
     assertNoProgress(tab, 'a Project page')
   })
-  caseTest('TBH-DT-01', 'zones', 'Needs you holds exactly the awaiting_review task, the step in review, the session waiting for the owner and the unresolved userFeedback block; Running the task with a running session; Blocked the step gate and the pending time hook; todo and watching tasks are in no zone; Approve only on the awaiting_review row and Approve step only on the step-review row (Q2); a row\'s title quotes its task', async (c) => {
+  caseTest('TBH-DT-01', 'zones', 'Needs you holds exactly the awaiting_review task, the step in review, the session waiting for the owner and the unresolved userFeedback block; Running the task with a running session; Blocked the step gate and the pending time hook; todo and watching tasks are in no zone; Approve only on the awaiting_review row and Approve step only on the step-review row (Q2), each posting its task and review id; a row\'s title quotes its task', async (c) => {
     const tab = await home(c)
     assert.deepEqual(sorted(rowsIn(tab, HOME.zone.needs)), sorted(NEEDS), 'Needs you')
     assert.deepEqual(rowsIn(tab, HOME.zone.running), RUNNING, 'Running')
@@ -120,20 +118,17 @@ export function registerHomeCases() {
     for (const n of ELSEWHERE) assert.equal(rowOf(tab, n), undefined, id(n) + ' is in no zone')
     const approves = (n) => [actionsIn(rowOf(tab, n), AP.action).length, actionsIn(rowOf(tab, n), HOME.action.approveStep).length]
     assert.deepEqual([1, 2, 3, 4, 5, 6, 7].map(approves), [[1, 0], [0, 1], [0, 0], [0, 0], [0, 0], [0, 0], [0, 0]], 'Approve per row')
-    const quote = findAll([rowOf(tab, 3)], (n) => n.props?.['data-fishball-quote'] !== undefined)[0]
-    await tab.press(quote, 'the title of row 3')
-    assert.equal(tab.quotes.calls.length, 1, 'one quote: ' + show(tab.quotes.calls))
-    assert.ok(tab.quotes.calls[0].text.includes(id(3)), 'the quote names the task: ' + tab.quotes.calls[0].text)
-  })
-  caseTest('TBH-UC-01', 'approve on Home', 'Approve on the awaiting_review row posts one approve with its task and review id; Approve step on the step-review row posts one approve with the step\'s review id', async (c) => {
-    const tab = await home(c)
     const calls = []
     tab.answer(AP.route, (call) => { calls.push(call.json()); return { status: 200, json: { ok: true, revision: 2, task: { ...homeTasks()[0], status: 'done', version: 2 }, sessions: [] } } })
     await tab.press(actionsIn(rowOf(tab, 1), AP.action)[0], 'Approve')
     await tab.press(actionsIn(rowOf(tab, 2), HOME.action.approveStep)[0], 'Approve step')
     assert.deepEqual(calls.map((b) => [b?.taskId, b?.reviewId]), [[id(1), TASK_REVIEW_ID], [id(2), STEP_REVIEW_ID]], show(calls))
+    const quote = findAll([rowOf(tab, 3)], (n) => n.props?.['data-fishball-quote'] !== undefined)[0]
+    await tab.press(quote, 'the title of row 3')
+    assert.equal(tab.quotes.calls.length, 1, 'one quote: ' + show(tab.quotes.calls))
+    assert.ok(tab.quotes.calls[0].text.includes(id(3)), 'the quote names the task: ' + tab.quotes.calls[0].text)
   })
-  caseTest('TBH-ST-01', 'pulse filter', 'pressing the Blocked numeral (aria-pressed true) lists every blocked task across Projects in the filter zone, Approve step kept on the step-review row; clear-filter returns to the zones; pressing the numeral twice releases it; a status with no task shows 0 and is aria-disabled', async (c) => {
+  caseTest('TBH-ST-01', 'pulse filter', 'pressing the Blocked numeral (aria-pressed true) lists every blocked task across Projects in the filter zone; clear-filter returns to the zones; pressing the numeral twice releases it; a status with no task shows 0 and is aria-disabled', async (c) => {
     const tab = await home(c)
     const blocked = () => pulseOf(tab, 'blocked')
     assert.ok(!truthy(blocked().props[H.pressed]), 'not pressed at rest')
@@ -141,7 +136,6 @@ export function registerHomeCases() {
     assert.ok(truthy(blocked().props[H.pressed]), 'pressed')
     const expected = homeTasks().filter((t) => t.status === 'blocked').map((t) => t.id)
     assert.deepEqual(sorted(rowsIn(tab, HOME.zone.filter)), sorted(expected), 'every blocked task, needs-you ones included')
-    assert.equal(actionsIn(rowOf(tab, 2), HOME.action.approveStep).length, 1, 'Approve step on the filtered row')
     await tab.press(tab.action(HOME.action.clearFilter)[0], 'clear filter')
     assert.equal(zoneOf(tab, HOME.zone.filter), undefined, 'the filter is gone')
     assert.ok(zoneOf(tab, HOME.zone.needs) && !truthy(blocked().props[H.pressed]), 'the zones are back, the numeral released')
@@ -151,8 +145,8 @@ export function registerHomeCases() {
     await tab.deliver({ ...board(homeTasks({ watching: false }), PROJECTS), revision: 2 })
     assert.deepEqual([pulseCount(tab, 'watching'), String(pulseOf(tab, 'watching')?.props[H.disabled])], [0, 'true'], 'a zero numeral')
   })
-  // R3-P2 (the independent review, relayed by the lead 2026-12-06): parallel decisions are each the owner's; a filtered
-  // Home lists every step review's Approve by its step name, as Needs you does. ST: filter → approve the second → frame.
+  // R3-P2 (the independent review, 2026-12-06): parallel decisions are each the owner's; the filter lists every step
+  // review's Approve by its step name, as Needs you does.
   caseTest('R3-P2-filter', 'sibling step reviews', 'with two sibling steps in review, the Blocked filter offers Approve step for each step by its name; approving the second posts only its review id; the next frame keeps the first one\'s Approve pending in the filter', async (c) => {
     const tab = await boardTab(c, { open: null })
     await tab.deliver(board([siblingsTask(['review', 'review'])], PROJECTS))

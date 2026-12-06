@@ -1,10 +1,6 @@
 /**
- * V3 Projects (TBPV-*; docs/design/taskboard-v3/ "Board behaviour", the approved mockup, the lead's contract "UI"): Home
- * hides completed roots behind Show completed (N) without changing its header counts; a Project shows its child folders
- * and only its direct tasks by status with a subtree summary; a path of more than 3 levels folds behind "…"; the trash
- * opens a dialog of the server's preview and Delete confirms with its token. Techniques: BVA (path depth 2 / 3,
- * completed roots 0 / 1), ST (close last → hidden → reopen → shown; trash → cancel → trash → delete → nearest ancestor).
- * The fixture mirrors the mockup's (test data).
+ * V3 Projects (TBPV-*; docs/design/taskboard-v3/, the lead's contract "UI"): completed roots behind Show completed; a
+ * Project's child folders, direct tasks by status and subtree summary; the folded path; the delete dialog and its token.
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
@@ -68,12 +64,7 @@ async function inProject(c, p) {
 }
 
 export function registerProjectCases() {
-  caseTest('TBPV-BVA-01', 'no completed root', 'with no completed root there is no Show completed toggle', async (c) => {
-    const tab = await home(c, { 13: { status: 'todo' } })
-    assert.equal(toggle(tab), undefined)
-    assert.ok(folders(tab).includes(P.spring.id))
-  })
-  caseTest('TBPV-ST-01', 'close last → reopen', '(updated, HOME: the header is the pulse) closing Studio notes\' last open task hides it (Show completed (2)) and the To do numeral drops by one; reopening a task two levels below Spring handoff shows that root again without the toggle and the numerals count it', async (c) => {
+  caseTest('TBPV-ST-01', 'close last → reopen', '(updated, HOME: the header is the pulse) closing Studio notes\' last open task hides it (Show completed (2)) and the To do numeral drops by one; reopening a task two levels below Spring handoff shows that root again without the toggle and the numerals count it; with no completed root left there is no toggle', async (c) => {
     const tab = await home(c)
     await tab.deliver(frame({ 12: { status: 'done' } }, 2))
     assert.deepEqual(pulseCounts(tab), openCounts(tasks({ 12: { status: 'done' } })), 'the numerals after the close')
@@ -83,6 +74,8 @@ export function registerProjectCases() {
     assert.ok(folders(tab).includes(P.spring.id), 'the reopened task\'s root reappears')
     assert.equal(norm(textOf(toggle(tab))), C.toggle(false, 1))
     assert.deepEqual(pulseCounts(tab), openCounts(tasks({ 12: { status: 'done' }, 13: { status: 'todo' } })), 'the numerals after the reopen')
+    await tab.deliver(frame({ 13: { status: 'todo' } }, 4))
+    assert.deepEqual([toggle(tab), folders(tab).includes(P.studio.id)], [undefined, true], 'no completed root, no toggle')
   })
 
   // ================================================================ a Project (EP)
@@ -136,9 +129,7 @@ export function registerProjectCases() {
     })
   }
 
-  // ================================================================ delete (ST, DT over the receipt's outcomes)
-  // The lead (2026-12-04): the answer's line is "Project deleted: <name>." and, when a session's outcome is failed or
-  // unknown, names those sessions by short id (answer order) as only detached, Fishball told.
+  // ================================================================ delete (ST, DT over the receipt's outcomes; the lead, 2026-12-04)
   const DELETE_ROWS = [
     ['a root', P.release, null, []],
     ['a nested folder, one failed and one unknown session', P.desktop, P.distribution, ['failed', 'released', 'unknown', 'stopped']],
@@ -184,9 +175,8 @@ export function registerProjectCases() {
     })
   }
 
-  // R3-P2 (the independent review, relayed by the lead 2026-12-06): a preview belongs to the folder that asked for it.
-  // A's preview answered after the owner moved to B opens no dialog on B (whose Delete would confirm A), and is not
-  // kept for a later return to A; a fresh trash on A still previews and confirms A. ST: trash A → B → A's answer → A.
+  // R3-P2 (the independent review, 2026-12-06): a preview belongs to the folder that asked for it; answered after a move
+  // it opens no dialog (whose Delete would confirm the other folder) and is not kept for a return.
   caseTest('R3-P2-preview', 'answered after a move', 'trash on Studio notes, then Field research opened before the preview answers: the late answer opens no delete dialog and no Delete there; back on Studio notes no dialog either; a fresh trash previews Studio notes again and Delete confirms Studio notes\' token', async (c) => {
     const [a, b] = [P.studio, P.empty]
     const tab = await inProject(c, a)
@@ -211,5 +201,4 @@ export function registerProjectCases() {
     await tab.press(tab.action(V3.action.confirmDelete)[0], 'Delete project')
     assert.deepEqual(calls, [{ id: a.id }, { id: a.id }, { id: a.id, confirm_token: previewOf(a).confirm_token }], 'only ' + a.name + ' is previewed and confirmed')
   })
-
 }

@@ -1,10 +1,7 @@
 /**
- * Oracle values and harness names of the Task board tab's view rows. Sources: U1–U7 (the user, 2026-11-29: the
- * settings gear, quiet until hovered); C §4 (docs/plugins/fishball-taskboard.md: the tab on the manager's conversation,
- * Settings, the page-stream topic and frame {managerSessionId, board}, the owner routes; C §3 TaskView); the lead's
- * requirements of 2026-11-30 (Q: the read-only board, quotes, Drop / Reopen; AP: Approve); V3 Projects (2026-12-04);
- * HOME, DIR and TIP (the owner, 2026-12-05); R3 (the independent review, 2026-12-06). Test data and harness values are
- * marked. No implementation file was read.
+ * Oracle values and harness names of the view rows, from U1–U7 (the user, 2026-11-29), C §3/§4
+ * (docs/plugins/fishball-taskboard.md), the lead's requirements of 2026-11-30, V3 (2026-12-04), HOME / DIR / TIP (the
+ * owner, 2026-12-05) and R3 (2026-12-06). Test data and harness values are marked; no implementation file was read.
  */
 import { SEAM_PAGE_STREAM } from 'fishball-shared/ui-seam'
 
@@ -113,19 +110,12 @@ export const Q = Object.freeze({
   route: Object.freeze({ drop: '/api/fishball-taskboard/drop', reopen: '/api/fishball-taskboard/reopen', board: '/api/fishball-taskboard/board', post: 'POST' }),
   key: Object.freeze({ enter: 'Enter', escape: 'Escape' }),
 })
-/**
- * The Reopen glyph (the user, 2026-11-30, docs/proposals/reopen-icon/ "B · Reverse loop"): DSH's Refresh glyph mirrored
- * at 16 px in an aria-hidden wrapper, not the retired Unarchive tray; Drop keeps Archive, Cancel keeps Close. The names
- * are DSH's Icon* exports as the stand-ins write them (fishball-test-helpers/dsh-primitives STAND_IN.primitive).
- */
+/** The glyphs (docs/proposals/reopen-icon/ "B · Reverse loop"): DSH's Icon* exports as the stand-ins write them. */
 export const GLYPH = Object.freeze({
   prefix: 'Icon', reopen: 'IconRefreshOutlineRegular', retired: 'IconUnarchiveOutlineRegular', drop: 'IconArchiveOutlineRegular',
   cancel: 'IconCloseOutlineRegular', px: 16,
 })
-/**
- * AP: the owner's Approve (C §4; docs/proposals/taskboard-approve/ board.html; the lead, 2026-11-30): markup, DSH's
- * Button variant, the route and the copy, verbatim.
- */
+/** AP: the owner's Approve (C §4; docs/proposals/taskboard-approve/ board.html; the lead, 2026-11-30), verbatim. */
 export const AP = Object.freeze({
   action: 'approve', owners: 'fb-tb-owners', notice: 'fb-tb-notice', variant: 'outline', route: '/api/fishball-taskboard/approve',
   label: Object.freeze({ en: 'Approve', zh: '批准' }),
@@ -151,10 +141,7 @@ export const REVIEW_COPY = Object.freeze({
   waiting: (id) => 'Not done: session ' + id + ' is waiting for you.',
   unavailable: (id) => 'Not done: session ' + id + ' could not be reached. Try again once it is available.',
 })
-/**
- * V3 Projects (docs/design/taskboard-v3/, the lead's contract "UI", 2026-12-04): the Default Project, the folder rows,
- * breadcrumb, status sections and delete dialog, the copy the mockup draws.
- */
+/** V3 Projects (docs/design/taskboard-v3/, the lead's contract "UI", 2026-12-04): hooks and the mockup's copy. */
 export const V3 = Object.freeze({
   defaultId: 'p_default', defaultName: 'Default Project', separator: '/', home: 'home',
   hook: Object.freeze({
@@ -181,10 +168,7 @@ export const V3 = Object.freeze({
   closed: Object.freeze(['done', 'dropped']),
   route: '/api/fishball-taskboard/project/delete',
 })
-/**
- * HOME: the cockpit (docs/design/taskboard-home/, the owner's Q1–Q7 and the lead's hooks of 2026-12-05): the sticky pulse
- * (one numeral per open status, aria-pressed filter), the zones in priority order, task rows, Project tiles.
- */
+/** HOME: the cockpit (docs/design/taskboard-home/, the owner's Q1–Q7 and the lead's hooks of 2026-12-05). */
 export const HOME = Object.freeze({
   hook: Object.freeze({
     sticky: 'data-fishball-sticky', pulse: 'data-fishball-pulse', zone: 'data-fishball-zone', row: 'data-fishball-home-row',
@@ -196,11 +180,7 @@ export const HOME = Object.freeze({
   action: Object.freeze({ clearFilter: 'clear-filter', approveStep: 'approve-step', proceduresTile: 'procedures-tile' }),
   pulse: Object.freeze(['in_progress', 'blocked', 'awaiting_review', 'watching', 'todo']),
 })
-/**
- * DIR: the title bar and directory (the owner, 2026-12-05): Back and the directory nav on every child screen (Home as the
- * fish crumb, the current level the h2 with aria-current page); more than 3 levels fold behind "ancestors"; Project
- * corner tools; Back restores the place's scroll offset, a forward move opens at the top.
- */
+/** DIR: the title bar and directory (the owner, 2026-12-05). */
 export const DIR = Object.freeze({
   procedure: 'data-fishball-procedure',
   crumb: Object.freeze({ home: 'home', procedures: 'procedures' }),
@@ -211,20 +191,15 @@ export const DIR = Object.freeze({
   /** Outside presses a list may listen for (test reading of "a press outside"). */
   outsidePress: Object.freeze(['pointerdown', 'mousedown']),
 })
-/**
- * TIP (the owner, 2026-12-05): a successful quote's "Quoted" tip (role status) just above the pointer or the activated
- * control's centre, present at ~1.4 s and gone by ~1.6 s.
- */
+/** TIP (the owner, 2026-12-05): a successful quote's tip, present at ~1.4 s and gone by ~1.6 s. */
 export const TIP = Object.freeze({
   hook: 'data-fishball-quote-tip', role: 'status', text: Object.freeze({ en: 'Quoted', zh: '已引用' }), presentMs: 1400, goneMs: 1600,
   /** Test reading of "just above": the tip's bottom within this many px above the point (rendered). */
   abovePx: 48, slackPx: 2,
 })
 /**
- * R3 (the independent review, 2026-12-06): P1-4 a remounted tab draws only its own subscription's or read's board
- * (nextManager test data); P3 Reopen's instruction is 1–500 code points (C §3.1; an astral symbol is two UTF-16 units)
- * and the browser's input rules (harness model: maxlength counts UTF-16 units, type=text drops line breaks); P2 updater:
- * the privacy note names the bound procedure step, verbatim.
+ * R3 (the independent review, 2026-12-06): P1-4 nextManager (test data); P3 Reopen's 1–500 code points (C §3.1; an
+ * astral symbol is two UTF-16 units) and the browser's input rules (harness model); P2 updater's privacy note, verbatim.
  */
 export const R3 = Object.freeze({
   nextManager: 'session-fbtest-r3-next-manager',

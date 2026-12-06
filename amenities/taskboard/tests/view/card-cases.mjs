@@ -1,7 +1,6 @@
 /**
- * The board's cards and summary in a Project (TBQ-*; the lead's requirements of 2026-11-30 A–C, C §4 card; HOME Q1):
- * the summary counts without a bar, the clean board, the read-only board, the row's quote button, running and wake lines,
- * and no board outside the manager's conversation. Quoting is quote-cases; the owner's controls owner-action-cases.
+ * The cards and summary in a Project (TBQ-*; the lead's requirements of 2026-11-30 A–C, C §4 card, HOME Q1): counts
+ * without a bar, the clean board, the read-only board, the quote button, running and wake lines, other conversations.
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'

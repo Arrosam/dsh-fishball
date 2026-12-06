@@ -1,10 +1,8 @@
 /**
- * Quoting a task into the composer (TBQ-ST-02, ST-03; TBQT-*; the lead's requirements of 2026-11-30 D; TIP, the owner's
- * decision of 2026-12-05): insertQuote gets the JSON {id, title} and the Task summary; a success shows only a brief
- * "Quoted" tip (role status) just above the pointer, or above the activated control's centre for a keyboard activation
- * (detail 0), gone after about 1.5 s; a refusal keeps its line and shows no tip. The tip's anchor is the point in the
- * board root's content coordinates (the point minus the root's origin, plus its scroll offset; the lead, 2026-12-05).
- * Techniques: EP (activations, refusals, en / zh), BVA (present at 1.4 s, gone by 1.6 s; rendered: just above its anchor).
+ * Quoting a task (TBQ-ST-02, ST-03, TBQT-*; the lead, 2026-11-30 D; TIP, the owner, 2026-12-05): insertQuote's JSON
+ * {id, title} and Task summary; a success's "Quoted" tip above the pointer, or above the control's centre for a keyboard
+ * activation (detail 0), anchored in the board root's content coordinates (the point minus the root's origin plus its
+ * scroll offset) and gone after ~1.5 s; a refusal's line and no tip.
  */
 import assert from 'node:assert/strict'
 import { sleep } from 'fishball-test-helpers/wait'

@@ -1,8 +1,6 @@
 /**
- * The header corner and Settings (TBV-*; the user's U1–U7 of 2026-11-29, C §4; DIR: the gear is on Home only): Home's
- * icon-only gear opens Settings (the auto-update model picker, Resume while paused, the privacy note, no review or judge
- * control), whose one icon-only Back returns Home. Rendered: the corner (BVA 360 / 320 px) and the gear's look at rest
- * vs hovered or focused (DT theme × pseudo state).
+ * The header corner and Settings (TBV-*; the user's U1–U7 of 2026-11-29, C §4, DIR): Home's title bar and icon-only gear,
+ * Settings' content and its one icon-only Back; rendered, the corner (360 / 320 px) and the gear's hover / focus look.
  */
 import assert from 'node:assert/strict'
 import { after } from 'node:test'

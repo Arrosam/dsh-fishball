@@ -1,8 +1,4 @@
-/**
- * Readers shared by the view rows: a rendered row's skip without Chromium, the tab on one page-stream frame, a card's
- * own nodes and actions, the closed sections, Home's pulse / zones / tiles, the directory's crumbs, a bubbling click and
- * a browser-like input. Harness only; every expected value is in ./constants.mjs.
- */
+/** Readers shared by the view rows (harness only; every expected value is in ./constants.mjs). */
 import path from 'node:path'
 import { BROWSER, chromeBinary } from 'fishball-test-helpers/browser'
 import { caseTest } from 'fishball-test-helpers/cases'
