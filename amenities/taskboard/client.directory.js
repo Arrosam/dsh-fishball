@@ -68,8 +68,7 @@ window.__ModuleLoader__.load({
         return h('nav', { className: S.crumbs, 'aria-label': t('projectPath'), [HOOK.breadcrumb]: true, onKeyDown },
           parts, trail.length > 0 ? separator(BOARD.crumbKey.current) : null,
           h('h2', { className: classes(S.heading, S.current), tabIndex: -1, 'aria-current': 'page', title, ref: headingRef }, quote
-            // The name in the accent's text colour with the quote mark boxed beside it (the owner, 2026-12-06:
-            // it should draw the eye and read as "click to quote").
+            // The name in the accent's text colour, the quote mark boxed beside it (the owner, 2026-12-06: draw the eye, read as "click to quote").
             ? native({ className: S.currentQuote, title: t('quoteTask', { title }), [HOOK.quote]: quote.id, onClick: quote.onClick },
               h('span', { className: S.title }, title), h(QuoteGlyph, { className: classes(S.quoteMark, S.quoteBox) }))
             : title))
@@ -135,9 +134,8 @@ window.__ModuleLoader__.load({
           const changed = new Set()
           for (const [id, state] of next) if (state !== before.get(id)) changed.add(id)
           for (const id of before.keys()) if (!next.has(id)) changed.add(id)
-          // Any new board frame may move, add or remove rows: each one animates (unless the owner asked for
-          // reduced motion). Rows are measured as drawn, mid-motion included, so a frame arriving while
-          // rows still move carries them on from where they are (animateChanges).
+          // Any new board frame may move, add or remove rows, so each animates (unless reduced motion); rows are measured
+          // as drawn, mid-motion included, so a frame arriving mid-motion carries them on from where they are.
           const animate = previous.board !== this.props.board && motionOf(root)
           if (!motionOf(root)) this.stopMotion()
           const rect = root.getBoundingClientRect()
@@ -202,11 +200,9 @@ window.__ModuleLoader__.load({
           target?.focus({ preventScroll: true })
         }
         /**
-         * The frame's motions, all CSS (BOARD.motion, client.style.js), each on the whole row (a condensed
-         * row draws its own box): a row or section heading seen before and after slides from where it was
-         * seen and a row whose status changed recolours from the colour it showed; a row that came into view
-         * enters; one that left the view fades out as an inert copy. One this frame did not move or restatus
-         * keeps any motion it is still playing (frames come in bursts).
+         * The frame's CSS motions on whole rows: a row or heading seen before and after slides from where it was, a restatused
+         * row recolours from its old tone, a row coming into view enters, one leaving fades out as an inert copy; a row this
+         * frame did not move or restatus keeps any motion still playing (frames come in bursts).
          */
         animateChanges(root, { rows, rect, port }, live) {
           // Only what was in view carries its place (and a row its exit copy and colour): getSnapshotBeforeUpdate.
@@ -232,10 +228,8 @@ window.__ModuleLoader__.load({
         }
 
         /**
-         * Plays shared motion classes on a node: sets their custom properties, adds the classes and tracks the
-         * CSS animations they start; when those end or are stopped the classes and properties go. Its `stop`
-         * cleans up at once, so a following motion on the node starts afresh (the measuring in between
-         * flushes the style). Answers the motion's end as a promise.
+         * Plays shared motion classes on a node (with their custom properties) and tracks the CSS animations they start; on
+         * their end or `stop` the classes and properties go at once, so a next motion starts afresh. Answers the end as a promise.
          */
         playMotion(node, names, properties = {}) {
           this.animations.get(node)?.stop()

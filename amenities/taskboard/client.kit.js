@@ -104,17 +104,13 @@ window.__ModuleLoader__.load({
 
       /** A task's one status chip: awaiting review is a status of its own, so there is no second tag. */
       const Chip = ({ t, status }) => h('span', { className: S.chip, [HOOK.chip]: status }, statusText(t, status))
-      /**
-       * The quote mark: what activating its control does (a card's title at its top right, the directory's
-       * current Project boxed beside its name). `className` styles its place.
-       */
+      /** The quote mark: what activating its control does (a card's title, the directory's current Project); `className` styles its place. */
       const QuoteGlyph = ({ className = S.quoteMark }) => h('span', { className, 'aria-hidden': true },
         h('svg', { width: BOARD.smallIcon, height: BOARD.smallIcon, viewBox: BOARD.quoteGlyph.viewBox, fill: 'none' },
           h('path', { d: BOARD.quoteGlyph.path, stroke: 'currentColor', strokeWidth: BOARD.quoteGlyph.stroke, strokeLinejoin: 'round' })))
       /**
-       * Whether something that opens and closes is drawn: `'opening'` once opened after its first draw,
-       * `'open'` as first drawn open, `'closing'` for the exit token's time after it closed (none under reduced
-       * motion), then `'closed'`. Its parts stay mounted while it closes, so the close can be seen.
+       * Whether something that opens and closes is drawn: `opening` once opened after its first draw, `open` as first drawn
+       * open, `closing` for the exit token's time after it closed (none under reduced motion, so the close is seen), then `closed`.
        */
       function usePresence(open) {
         const [phase, setPhase] = React.useState(open ? PRESENCE.open : PRESENCE.closed)
@@ -130,10 +126,7 @@ window.__ModuleLoader__.load({
       }
       /** The shared motion class of a presence phase: it grows open or shrinks shut (client.style.js). */
       const presenceClass = (phase) => (phase === PRESENCE.opening ? S.expand : phase === PRESENCE.closing ? S.collapse : undefined)
-      /**
-       * A region that opens and closes with the shared height-and-fade motion (a status section's list, a
-       * closed task's details). `attrs` are its own (id, class, hooks); closed, it is hidden and empty.
-       */
+      /** A region opening and closing with the shared height-and-fade motion (a section's list, a task's details); closed, hidden and empty. */
       function Collapse({ open, attrs = {}, children }) {
         const phase = usePresence(open)
         const shown = phase !== PRESENCE.closed

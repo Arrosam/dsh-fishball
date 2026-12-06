@@ -150,11 +150,9 @@ window.__ModuleLoader__.load({
        * current level) and the brief "Quoted" `tip`; DSH's answer is authoritative, a refusal says so and touches nothing.
        */
       function useQuote({ t, write, inputActions, rootRef }) {
-        // Where the tip shows (`{x, y}`) for BOARD.quoteTip.ms, then `leaving` while its exit motion plays
-        // (none under reduced motion, so it simply goes).
+        // Where the tip shows (`{x, y}`) for BOARD.quoteTip.ms, then `leaving` while its exit plays (none under reduced motion).
         const [at, setAt] = React.useState(undefined)
-        // A tip that would rise above the board (a quote from the directory bar at its top) shows below
-        // the pointer instead, so it is never clipped out of sight.
+        // A tip that would rise above the board (a quote from the directory bar at its top) shows below the pointer instead.
         React.useLayoutEffect(() => {
           const root = rootRef.current
           const tip = root?.querySelector(marked(HOOK.quoteTip))

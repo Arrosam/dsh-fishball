@@ -31,10 +31,7 @@ window.__ModuleLoader__.load({
         }, h('strong', null, n), h('span', null, statusText(t, status)))
       }))
 
-      /**
-       * The inert attribute as DSH's React (18.3) passes it: an unknown attribute goes through as a string,
-       * while `true` would be dropped with a warning. Revisit when DSH moves to React 19 (boolean `inert`).
-       */
+      /** `inert` as DSH's React 18.3 passes it: a string (`true` is dropped with a warning); revisit on React 19. */
       const INERT = Object.freeze({ inert: '' })
       /**
        * A task on Home: two lines, never a card. Its title quotes it, its path opens its Project; only the owner's action
@@ -57,9 +54,8 @@ window.__ModuleLoader__.load({
       }
 
       /**
-       * One of Home's zones: its heading (with its count) and `tools` beside it, then its content; `attrs` are its own hooks,
-       * `heading` replaces the title's text inside the heading (an expandable zone's button). A zone enters as it appears
-       * (Home, a filter, a new zone); Home's screen itself does not, so they never double up.
+       * One of Home's zones: its heading (`heading`, else the title; with its count) and `tools`, then its content; `attrs` are
+       * its hooks. A zone enters as it appears; Home's screen itself does not, so they never double up.
        */
       const Zone = ({ zone, title, heading = title, count, tools, attrs, children }) => h('section', { className: classes(S.zone, S.enter), [HOOK.zone]: zone, 'aria-label': title, ...attrs },
         h('div', { className: S.zoneHead }, h('h3', null, heading), count === undefined ? null : h('span', { className: S.zoneCount }, count), tools), children)
