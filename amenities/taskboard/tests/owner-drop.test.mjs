@@ -1,7 +1,4 @@
-// System rows of the owner's Drop (the lead's requirements of 2026-11-30, E; the user confirmed E's shared-session and
-// could-not-stop rules the same day): refusals, the commit over the open statuses, per-binding outcomes and concurrency.
-// The shared close per core answer and its isolation are close.test.mjs; a dropped task never waking is
-// owner-waiting.test.mjs. See USE-CASES.md (TBO-*).
+// System rows of the owner's Drop (E): refusals, the commit over the open statuses, per-binding outcomes and concurrency.
 import assert from 'node:assert/strict'
 import { sleep, until } from 'fishball-test-helpers/wait'
 import { CLOSED_STATUSES, CODE, FAKE_CORE, FIXTURE, OPEN_STATUSES, OWNER, ROUTE, SESSION_STATE, STATUS, TARGET, TOOL, WAIT } from './system/constants.mjs'
@@ -12,7 +9,6 @@ import { json, sharedWorld } from './system/world.mjs'
 const world = sharedWorld('tb-owner-drop')
 const { released, stopped, detached, failed: couldNotStop } = OWNER.outcome
 
-// ================================================================= E: Drop — refusals (EP, BVA)
 versionedWriteRefusals(world, {
   id: 'TBO-EP-01', route: 'drop', call: drop,
   subject: (tb) => openTask(tb, 'drop refused', STATUS.blocked), body: bodyOf,
@@ -28,7 +24,6 @@ row(world, 'TBO-EP-03', 'closed', 'POST drop of a done and of a dropped task is 
   })
 })
 
-// ================================================================= E: Drop — the commit (EP over open statuses)
 row(world, 'TBO-EP-04', 'open statuses', 'POST drop of a ' + OPEN_STATUSES.join(' / ') + ' task: 200, the task dropped at version + 1, activity "<status> → dropped" and an owner line, no active attachment', async (tb) => {
   await inputs(OPEN_STATUSES.map((status) => [status]), async (status) => {
     const id = await openTask(tb, 'drop ' + status, status)
@@ -44,8 +39,6 @@ row(world, 'TBO-EP-04', 'open statuses', 'POST drop of a ' + OPEN_STATUSES.join(
   })
 })
 
-// ================================================================= E: Drop — per-binding outcomes (DT; the stop then release of a
-// released worker is close.test.mjs TBC-DT-03)
 /** An in_progress task with one attached session `s` (running or idle). */
 async function withSession(tb, label, { running = false } = {}) {
   const id = await tb.addOne(FIXTURE.title(label))
@@ -67,7 +60,6 @@ row(world, 'TBO-DT-03', 'three bindings', 'one task with three sessions — succ
   await assertDropNotice(tb, t, mark, [t.s, refusing, unreleased])
 })
 
-// ================================================================= E: Drop — concurrency (the lead's review, 2026-11-30)
 row(world, 'TBO-ST-02', 'serialized drops', 'two concurrent drops of the same version clean up the worker exactly once', async (tb) => {
   const a = await withSession(tb, 'drop race a')
   const from = await tb.call('coreBridgeCount')
@@ -78,13 +70,10 @@ row(world, 'TBO-ST-02', 'serialized drops', 'two concurrent drops of the same ve
   assertStopThenRelease(await sessionOps(tb, from, a.s), a.s)
   assert.equal((await tb.task(a.id)).status, STATUS.dropped)
 })
-// The lead's review (d) and (e), 2026-11-30: a change of the task while the drop's stops run. The host may queue that
-// change behind the drop (its one write queue), so the case starts it without waiting, lets the held stop go after a
-// harness pause, and accepts either serialization, each checked for its own facts.
 /**
- * Starts a drop of `t` with its session_stop held in flight (fake core `hold`), then `change()`; lets the stop go after
- * a harness pause. Answers {r: the drop's answer, changed: the change's answer, early: whether it answered while held};
- * a step that never answers fails the row with the bridge calls made (diagnostics) instead of hanging it.
+ * Starts a drop of `t` with its session_stop held, then `change()` (the host may queue it behind the drop, so rows
+ * accept either serialization); lets the stop go after a pause. Answers {r, changed, early}; a step that never answers
+ * fails with the bridge calls made instead of hanging.
  */
 async function duringHeldDrop(tb, t, change) {
   const t0 = Date.now()

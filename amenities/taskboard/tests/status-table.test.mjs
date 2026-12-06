@@ -1,8 +1,6 @@
-// System rows of the user's status decisions of 2026-11-30 (C §3.1 table, rules 0-6): Fishball's manual moves through
-// the transport (the full matrix is rules.test.mjs) and the allowed list of the board view; closed tasks never moved by
-// running or waiting sessions and still movable by hand between done and dropped; the host's moves of the open statuses
-// by a running session (never a nudge while it runs) and the wait's end. One booted DSH with the fake core; see
-// USE-CASES.md (TBT-*). Oracle values from system/constants.mjs only.
+// System rows of the status table (C §3.1, the user's decisions of 2026-11-30; the full matrix is rules.test.mjs):
+// manual moves through the transport, the view's allowed list, closed tasks never moved by sessions, the host's moves
+// by a running session and the wait's end.
 import assert from 'node:assert/strict'
 import { CLOSED_STATUSES, CODE, OPEN_STATUSES, SESSION_STATE, STATUS, TABLE, TOOL, WAITING } from './system/constants.mjs'
 import { inputs, statusChange, refused, row, setWorker } from './system/cases.mjs'
@@ -21,11 +19,7 @@ function codeOf(from, to) {
 /** The task's status, version and activity length: what a host move would change. */
 const footprint = (t) => [t.status, t.version, t.activity?.length]
 
-// ================================================================= A: the manual table with idle sessions (DT)
-// Through the registered tool these cells keep what only the transport shows: an allowed move (version + 1), a
-// same-status no-op, a block and a review replaced in place, one atomic refusal per code (allowed = the table row; a title
-// sent along is not applied either), and the START_VIA_ATTACH hint pointing to taskboard_attach (the user's table of
-// 2026-11-30, later revision: todo leaves by hand only to dropped, without ruling out Watching).
+// What only the transport shows: an allowed move, a no-op, a block / review replaced in place, one atomic refusal per code.
 const MANUAL_CELLS = Object.freeze([
   [STATUS.inProgress, STATUS.blocked], [STATUS.blocked, STATUS.awaitingReview], [STATUS.dropped, STATUS.done],
   [STATUS.inProgress, STATUS.inProgress], [STATUS.blocked, STATUS.blocked], [STATUS.awaitingReview, STATUS.awaitingReview],
@@ -69,10 +63,7 @@ row(world, 'TBT-EP-01', 'every status', 'the board view and taskboard_read list 
   })
 })
 
-// ================================================================= C: closed tasks are never moved by sessions (DT)
-// Updated, ST31: a closed task has no session (its close stopped, detached and released it), so this row republishes
-// the former session's listing as running / waiting (as a connector would if it were managed again). One manager stop
-// serves every cell (each task is its own input).
+// ST31: a closed task has no session, so the row relists its former session running / waiting; one stop serves every cell.
 const CLOSED_CELLS = Object.freeze(CLOSED_STATUSES.flatMap((status) => [SESSION_STATE.running, SESSION_STATE.waiting].map((state) => [status + ' × ' + state, status, state])))
 row(world, 'TBT-DT-02', 'closed × session', '(updated, ST31) a done / dropped task has no session after its close; its former session listed running / waiting again moves nothing (same status, version and activity after the host evaluated and after a manager stop) and locks nothing: the view lists allowed [the other closed status], and that move by hand is allowed (sessions [], version + 1) and stays', async (tb) => {
   const cells = []
@@ -104,9 +95,7 @@ row(world, 'TBT-DT-02', 'closed × session', '(updated, ST31) a done / dropped t
   })
 })
 
-// ================================================================= C: the host's moves of the open statuses (DT)
-// Waiting × every open status → blocked waiting_for_owner is TBW8-DT-01; running here (a todo task holds no binding, so
-// its running case is the attach: board.test.mjs TBS-DT-02).
+// Waiting × open status is waiting.test TBW8-DT-01; todo × running is the attach (board TBS-DT-02).
 row(world, 'TBT-DT-04', 'open × running', 'C rule 1: an attached session that runs makes an in_progress (no change), blocked or awaiting_review task in_progress (version up, "<status> → in_progress"); a manager stop meanwhile nudges none of them (running work is no nudge candidate); stopped, each stays in_progress (no rewind)', async (tb) => {
   const tasks = []
   await inputs(OPEN_STATUSES.filter((s) => s !== STATUS.todo).map((status) => [status]), async (status) => {
@@ -134,7 +123,6 @@ row(world, 'TBT-DT-04', 'open × running', 'C rule 1: an attached session that r
   await tb.quiet()
   await inputs(tasks, async (status, id) => assert.equal((await tb.task(id)).status, STATUS.inProgress, 'stopping never rewinds the status'))
 })
-// ================================================================= C: the wait's end returns every open origin to in_progress (ST)
 row(world, 'TBT-ST-01', 'wait end', '(updated, ST31: from todo an already-waiting session attached to the todo task) C: a todo or awaiting_review task blocked by its waiting session returns to in_progress when the wait ends (nothing running), blockedReason gone', async (tb) => {
   await inputs([[STATUS.todo], [STATUS.awaitingReview]], async (status) => {
     const { id, s } = await waitingFrom(tb, status, 'wait end ' + status)

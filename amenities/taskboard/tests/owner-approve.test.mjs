@@ -1,10 +1,6 @@
-// System rows of the owner's Approve (AP: C §3.1 "Approve", §4 Approve and its routes row; the approved design
-// docs/proposals/taskboard-approve/ on taskboard-approve-design @5227ccf1; the lead's requirements of 2026-11-30; V3:
-// the review id is mandatory): only an awaiting_review task is approved; one commit sets done (version + 1) with an owner
-// line, the task leaves the open count, Fishball gets exactly one information-only decision; every refusal changes
-// nothing and tells nobody. The shared close (each session stopped, detached and released; a failed stop or release
-// still approves) is close.test.mjs; here its owner line and notice. One booted DSH with the fake core; see
-// USE-CASES.md "The owner's Approve" (TBA-*).
+// System rows of the owner's Approve (AP: C §3.1 "Approve", §4; V3: the review id is mandatory): only an awaiting_review
+// task is approved, done once with an owner line and one information-only decision; every refusal changes nothing and
+// tells nobody. The shared close is close.test.mjs; here its owner line and notice.
 import assert from 'node:assert/strict'
 import { APPROVE, CLOSED_STATUSES, FAKE_CORE, FIXTURE, INVENTORY, OWNER, REVIEW_DECISION, ROUTE, SESSION_STATE, STATUS, TARGET, TOOL } from './system/constants.mjs'
 import { inputs, listPage, row, setWorker, statusChange, worker } from './system/cases.mjs'
@@ -13,32 +9,29 @@ import { ask, stateIs, taskAt, whenBlocked } from './system/waiting.mjs'
 import { failed, isWake, json, sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-owner-approve')
-/** C §2 statuses other than awaiting_review: each refused (EP). */
 const NOT_AWAITING = Object.freeze([STATUS.todo, STATUS.inProgress, STATUS.blocked, STATUS.done, STATUS.dropped])
 const { released, stopped, failed: couldNotStop } = OWNER.outcome
 
-/** An awaiting_review task without a session (reviewTask; `options` as reviewTask), the manager quiet; answers its id. */
+/** An awaiting_review task without a session, the manager quiet. */
 async function awaiting(tb, label, options) {
   const id = await reviewTask(tb, label, options)
   await tb.quiet()
   return id
 }
-/** The notices naming `id` since `mark`, after the manager settled. */
 async function namingAfterQuiet(tb, id, mark) { await tb.quiet(); return tb.noticesOf(id, mark) }
-/** AP: a refusal changes nothing — the same revision and task — and no notice names the task. */
+/** AP: a refusal changes nothing and tells Fishball nothing. */
 async function assertNothing(tb, before, id, mark) {
   await unchanged(tb, before, id)
   assert.deepEqual((await namingAfterQuiet(tb, id, mark)).map((n) => n.text), [], 'a refusal tells Fishball nothing')
 }
-/** V3 (the lead, 2026-12-04): a task no longer awaiting review refuses the decision with its current status. */
+/** V3: a task no longer awaiting review refuses the decision with its current status. */
 function statusChanged(r, status) {
   refusedRoute(r, ROUTE.status.conflict, REVIEW_DECISION.statusChanged)
   assert.equal(r.json?.status, status, 'the current status: ' + r.text)
 }
 /**
- * AP, C §3.1 Approve: approves `id` at its current version: a 200 {ok, revision, task, sessions} whose task is the
- * board's TaskView, done at a higher version with no session left, the status line and the owner line "approved by the
- * owner" then "; " and each session's line (OWNER.sessionLine). Answers {answer, outcomes, before, mark, from}.
+ * Approves `id` at its version: 200 with the board's TaskView, done at a higher version with no session, the status line
+ * and the owner line naming each session's outcome. Answers {answer, outcomes, before, mark, from}.
  */
 async function approveNow(tb, id) {
   await tb.quiet()
@@ -67,7 +60,6 @@ async function assertDecisionNotice(tb, id, title, mark) {
   assert.equal(named.filter(isWake).length, 1, 'no duplicate or recurring wake once Done')
 }
 
-// ================================================================= AP: the source status and the commit (EP, UC, ST)
 row(world, 'TBA-EP-01', 'not awaiting review', '(updated, V3) POST approve of a ' + NOT_AWAITING.join(' / ') + ' task is 409 REVIEW_STATUS_CHANGED {status}; no revision, the task unchanged, no notice', async (tb) => {
   await inputs(NOT_AWAITING.map((status) => [status]), async (status) => {
     const id = await (CLOSED_STATUSES.includes(status) ? closedTask(tb, 'approve ' + status, status) : openTask(tb, 'approve ' + status, status))
@@ -90,16 +82,12 @@ row(world, 'TBA-UC-01', 'approve once', 'POST approve of an awaiting_review task
   await assertDecisionNotice(tb, id, title, mark)
 })
 
-// ================================================================= AP: bad requests (EP, BVA; V3: the review id is mandatory)
 versionedWriteRefusals(world, {
   id: 'TBA-EP-03', route: 'approve', call: approve, bodies: [...BAD_BODIES, ...BAD_REVIEW_BODIES],
   subject: (tb) => awaiting(tb, 'approve bad'), body: (tb, id) => approveBodyOf(tb, id),
 })
 
-// ================================================================= AP: attached sessions (DT over the session state)
-// Running forces in_progress (rule 1) and waiting forces blocked (rule 0) at once, so the task is no longer awaiting_review:
-// the status check comes before any session is touched (C §3.1 Approve; the lead, 2026-11-30). V3 (the lead, 2026-12-04):
-// the displayed review id is sent; the refusal names the forced status (REVIEW_STATUS_CHANGED) or the busy worker.
+// Running or waiting forces the task out of awaiting_review at once; the status check comes before any session is touched.
 row(world, 'TBA-DT-01', 'busy worker', '(updated, V3) an awaiting_review task whose attached session runs (the host moved it to in_progress) or waits (blocked): Approve of the displayed review is 409 REVIEW_STATUS_CHANGED {that status} or REVIEW_SESSION_BUSY naming the session; nothing changes, no session_stop / release, no notice', async (tb) => {
   await inputs([
     ['running', (t) => setWorker(tb, t.s, { running: true, pendingInteraction: false }).then(() => tb.taskWhen(t.id, (x) => x.status === STATUS.inProgress && stateIs(t.s, SESSION_STATE.running)(x), 'precondition: running forces in_progress')), STATUS.inProgress],
@@ -118,13 +106,11 @@ row(world, 'TBA-DT-01', 'busy worker', '(updated, V3) an awaiting_review task wh
     assert.deepEqual(await sessionOps(tb, ops), [], 'no session_stop / session_release')
   })
 })
-// R3-P1-3 (the review of 2026-12-06; C §2 "Session state"): a worker left out of a full sessions_list page is not
-// verified by its earlier idle read, so Approve refuses it like an unreachable one and touches nothing.
+// R3-P1-3: a worker left out of a full page is not verified by its earlier idle read.
 row(world, 'R3-P1-3:', 'approve, unverified worker', 'an awaiting_review task whose idle worker is left out of a full page (100 listed, after a fresh read), or whose target is unreachable: Approve is 409 REVIEW_UNAVAILABLE naming the worker; the review stays pending, nothing changes and no session_stop / release', async (tb) => {
   await inputs([
     ['100 listed (a full page)', async () => {
       const page = await listPage(tb, INVENTORY.pageLimit)
-      // A verified attach of a session on that page: a fresh read has seen it.
       await tb.attach(await tb.addOne(FIXTURE.title('approve full page fresh read')), page.ids[0], TARGET.a.targetId)
       return page.restore
     }],
