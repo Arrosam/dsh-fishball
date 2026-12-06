@@ -8,7 +8,7 @@ import { NO_PORT } from '../support/constants.mjs'
 
 export { NO_PORT }
 
-/** Core's published settings the child-side row reads (row fishball-core, exposure.port / exposure.url). */
+/** Core's published setting the child-side row reads (row fishball-core, exposure.url; a leftover exposure.port is not read). */
 export const CORE = Object.freeze({ ns: 'fishball-core', describeOptions: Object.freeze({ redactSecrets: true }) })
 /** DSH's events after which a settings document may read differently (describe's update, a volatile change). */
 export const SETTINGS_EVENTS = Object.freeze({ document: 'settings/document-updated', volatile: 'loader/volatile-update' })
@@ -30,7 +30,7 @@ export const CHILD_ROUTE = Object.freeze({
   refusal: Object.freeze({ busy: 'busy', recovery: 'recovery-required', notReady: 'not-ready', failed: 'operation-failed' }),
 })
 
-/** <home>/fishball/runtime/exposure.json, private, {format: 1, port, exposedUrl}. */
+/** <home>/fishball/runtime/exposure.json, private, {format: 1, exposedUrl} (a stray `port` in an older file is ignored). */
 export const KEPT = Object.freeze({ dirs: Object.freeze(['fishball', 'runtime']), file: 'exposure.json', format: 1, mode: 0o600, dirMode: 0o700 })
 
 /** The child-side row and its config field with the launch's requested port. */
@@ -51,7 +51,7 @@ export const OVERLAY_ROW = Object.freeze({ webserver: 'webserver', child: 'dsh-i
 /** The SDK's YAML parser, for the launch overlay a start writes (a --patch file). */
 export const YAML = Object.freeze({ package: 'yaml', entry: 'dist/index.js' })
 
-/** The Fishball port's bounds (BVA) and test ports. */
+/** The Fishball port's bounds (BVA; the instance's row config childPort) and test ports. */
 export const PORT = Object.freeze({ min: 1024, max: 65535, belowMin: 1023, aboveMax: 65536, fraction: 8080.5, asText: '8080', zero: 0, negative: -1, fixed: 47123, other: 52011 })
 
 /**

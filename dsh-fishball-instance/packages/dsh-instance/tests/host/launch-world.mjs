@@ -62,8 +62,11 @@ export function startOnReady(fireReady, service) {
   return service.start()
 }
 
-/** @param options.onSpawn - sees each spawn's arguments (command, args, options) at the OS boundary, before it is refused. */
-export async function nativeLaunchWorld(t, sdk, home, { onSpawn = () => {} } = {}) {
+/**
+ * @param options.onSpawn - sees each spawn's arguments (command, args, options) at the OS boundary, before it is refused.
+ * @param options.config - more of the row's config fields, as live `{get}` references (the loader's volatile fields).
+ */
+export async function nativeLaunchWorld(t, sdk, home, { onSpawn = () => {}, config = {} } = {}) {
   // The swap hook must be installed after the SDK hook so both tags propagate through host imports.
   await importInstance(sdk, MODULE.constants)
   const scope = scopeOf(t)
@@ -95,7 +98,7 @@ export async function nativeLaunchWorld(t, sdk, home, { onSpawn = () => {} } = {
   }
   const dispose = async () => { for (const fn of effects.splice(0).reverse()) await fn() }
   scope.defer(dispose)
-  await host.apply(ctx, { [ROW.enabled]: { get: () => true } })
+  await host.apply(ctx, { [ROW.enabled]: { get: () => true }, ...config })
   const routes = statusRoutes((method, route) => callRoute(registry.routes, method, route, { origin: ROUTE_ORIGIN }))
   return {
     ...routes, dispose, spawns, logs,

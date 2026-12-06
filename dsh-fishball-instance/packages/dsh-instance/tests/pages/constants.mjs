@@ -79,16 +79,35 @@ export const HEADINGS = Object.freeze({ en: Object.freeze(['Fishball', 'Model fo
 export const WORDS = Object.freeze({ open: Object.freeze({ en: 'Open Fishball', zh: '打开 Fishball' }), retry: Object.freeze({ en: 'Retry', zh: '重试' }), targetLabel: Object.freeze({ en: 'Remote target', zh: '远程目标' }) })
 
 /**
- * The status card's read-only Fishball port row (README "Fishball port and Exposed URL"; the design's
- * copy): its label and words, and the status's `launch` {requestedPort, port, busy} that drive it.
+ * The status card's Fishball port row (README "Fishball port and Exposed URL"; the design's copy): its
+ * label and words, and the status's `launch` {requestedPort, port, busy, configuredPort} that drive
+ * it; "Restart needed" beside Restart while running and configuredPort differs from requestedPort.
  */
 export const PORT_ROW = Object.freeze({
   label: 'Fishball port',
   automatic: 'Automatic',
   listening: (p) => `Listening on ${p}`,
   busy: (p, q) => `${p} in use · on ${q}`,
+  restartNeeded: 'Restart needed',
   requested: 8443,
   actual: 52011,
+  other: 9000,
+})
+
+/**
+ * The staged Launch form (README "Settings page"): Enabled and the Fishball port (row config
+ * `childPort`, 1024–65535, empty = unset), written by one Save as DSH ConfigForm ops.
+ */
+export const PORT_FORM = Object.freeze({
+  field: 'childPort',
+  enabled: 'enabled',
+  label: 'Fishball port',
+  placeholder: 'Automatic',
+  invalid: '1024–65535',
+  min: 1024,
+  max: 65535,
+  set: (path, value) => ({ op: 'set', path: [path], value }),
+  unset: (path) => ({ op: 'unset', path: [path] }),
 })
 
 /** Stored-only Reconnect acknowledges storage without promising successful pairing. */

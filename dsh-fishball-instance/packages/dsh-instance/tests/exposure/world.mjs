@@ -36,11 +36,11 @@ export function homeOf(t) {
 }
 
 const noop = () => () => {}
-/** Core's row as describe lists it: `exposure` holds only the settings the case set (absent ones left out). */
+/** Core's row as describe lists it: `exposure` holds only the settings the case set (absent ones left out; a `port` is a leftover the row must not report). */
 const coreRow = ({ port, url } = {}) => ({ ns: CORE.ns, value: { exposure: { ...(port === undefined ? {} : { port }), ...(url === undefined ? {} : { url }) } } })
 
 /**
- * The child-side row on `sdk`. `core`: core's exposure settings `{port?, url?}`; `requestedPort` and
+ * The child-side row on `sdk`. `core`: core's exposure settings `{url?, port?}`; `requestedPort` and
  * `trustedHost`: the launch's (row config); `origin`: the child's own web origin.
  */
 export async function childWorld(t, sdk, { core = {}, requestedPort = null, trustedHost = null, origin = FIXTURE.childOrigin } = {}) {
@@ -115,12 +115,13 @@ export function ask(transport, payload) {
 
 /**
  * The host row on `sdk`, enabled, applied and ready. `ports`: what its runtime's launchPorts()
- * answers; `onExposureWire`: each ready start's `child-exposure` wire.
+ * answers; `onExposureWire`: each ready start's `child-exposure` wire; `childPort`: the row's saved
+ * Fishball port (undefined: unset).
  */
-export async function hostWorld(t, sdk, { ports, onExposureWire } = {}) {
+export async function hostWorld(t, sdk, { ports, onExposureWire, childPort } = {}) {
   const row = await hostRowWorld(scopeOf(t), sdk, {
     home: homeOf(t), ports, onExposureWire,
-    fields: { [ROW_CONFIG.enabled]: true }, volatileUpdate: ROW_CONFIG.volatileUpdate,
+    fields: { [ROW_CONFIG.enabled]: true, [ROW_CONFIG.childPort]: childPort }, volatileUpdate: ROW_CONFIG.volatileUpdate,
     tokens: fakeTokens({ fixture: FIXTURE.tokens }), credentials: fakeChildCredentials(),
     hostId: FIXTURE.hostId, childOrigin: FIXTURE.childOrigin, webOrigin: FIXTURE.webOrigin, launchToken: FIXTURE.launchToken, generation: FIXTURE.generation,
   })

@@ -12,7 +12,7 @@
  * | HOST-EP-01 row 4 not served | EP | the Host serves no dsh-instance namespace | no settings entry |
  * | HOST-EP-01 row 4 summary | EP over the view | view summary | the one-liner, no form |
  * | HOST-EP-01 row 4 no token | EP | every action pressed | no password field; no request or text names a token or the credential reference |
- * | UIPD-INST-SECTIONS ×2 | EP over the language | en / zh | headings Fishball / Model for Fishball / Launch; no remote target editor; Open then Reconnect under Fishball; Open has an icon |
+ * | UIPD-INST-SECTIONS ×2 | EP over the language | en / zh | headings Fishball / Model for Fishball / Launch; no remote target editor; the one text field (the Fishball port) under Launch; Open then Reconnect under Fishball; Open has an icon |
  * | UIPD-INST-RETRY ×7 | EP over the state | the seven states | Retry only for failed, primary, one POST retry; the status tag holds a StateDot |
  * | UIPD-INST-SYNC ×4 | state transition + decision | Check, then tick/untick | listed ticked Checkboxes named in <strong>; Add posts exactly the ticked ids; none ticked → Add disabled |
  */
@@ -160,8 +160,10 @@ eachSdk((sdk) => {
       assert.deepEqual(findAll(tree(), (n) => n.tag === 'h3').map(wordsOf), [...HEADINGS[lang]])
       assert.deepEqual(byHook(tree, HOOK.target), [], 'a remote target editor')
       assert.deepEqual(findAll(tree(), (n) => n.props['aria-label'] === WORDS.targetLabel[lang] || n.props.label === WORDS.targetLabel[lang]), [], 'a remote target field under another hook')
-      assert.deepEqual(findAll(tree(), (n) => n.tag === 'input' && n.props.type === 'text'), [], 'an editable text field (the only launch field is the enabled switch)')
       const order = findAll(tree(), () => true)
+      const texts = findAll(tree(), (n) => n.tag === 'input' && n.props.type === 'text')
+      assert.equal(texts.length, 1, 'text fields other than the Fishball port')
+      assert.ok(order.indexOf(findAll(tree(), (n) => n.tag === 'h3').at(-1)) < order.indexOf(texts[0]), 'the Fishball port is not under Launch')
       const [heading] = findAll(tree(), (n) => n.tag === 'h3')
       const [open] = byHook(tree, HOOK.open)
       const [reconnect] = byHook(tree, HOOK.reconnect)

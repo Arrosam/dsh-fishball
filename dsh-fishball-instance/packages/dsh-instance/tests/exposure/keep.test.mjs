@@ -1,19 +1,18 @@
 /**
  * The host keeps every report for the next launch (README "Fishball port and Exposed URL"): a
- * `{op: 'report', port, exposedUrl}` on the `child-exposure` channel is always answered `{ok: true}`
- * and kept with each value checked on its own; an invalid one counts as unset (null). Port: an
- * integer 1024–65535. Exposed URL: core's rule (https, or http only on localhost / 127.0.0.1 /
- * [::1]; no user or password; no ? or #). The runtime keeps it privately in
- * <home>/fishball/runtime/exposure.json `{format: 1, port, exposedUrl}`.
+ * `{op: 'report', exposedUrl}` on the `child-exposure` channel is always answered `{ok: true}` and
+ * kept as `{exposedUrl}`; an invalid URL counts as unset (null). Exposed URL: core's rule (https, or
+ * http only on localhost / 127.0.0.1 / [::1]; no user or password; no ? or #). The Fishball port is
+ * the instance's own setting (childPort), so a stray `port` an older child reports is ignored. The
+ * runtime keeps it privately in <home>/fishball/runtime/exposure.json `{format: 1, exposedUrl}`.
  *
  * | Case | Technique | Input | Expected |
  * |---|---|---|---|
- * | XK-DT-01 ×5 | DT + BVA (both valid) | port 1024 / 65535 / null × URL https / https with port / loopback http / null | {ok: true}; kept as sent |
- * | XK-DT-02 ×4 | DT + BVA (port invalid) | 1023 / 65536 / 8080.5 / '8080', with a valid URL | {ok: true}; port null, URL kept |
- * | XK-DT-03 ×8 | DT + EP (URL invalid) | ftp / http off loopback / relative / user / user:password / ? / # / not text, with a valid port | {ok: true}; port kept, URL null |
- * | XK-DT-04 | DT | both invalid | {ok: true}; both null |
+ * | XK-DT-01 ×4 | EP (URL valid) | https / https with port and path / loopback http / null | {ok: true}; kept as sent |
+ * | XK-DT-02 ×2 | EP (stray port) | a valid port 47123 / an invalid port 65536 beside an https URL | {ok: true}; kept {exposedUrl} only |
+ * | XK-DT-03 ×8 | EP (URL invalid) | ftp / http off loopback / relative / user / user:password / ? / # / not text | {ok: true}; kept {exposedUrl: null} |
  * | XK-ST-05 | ST | a valid report, then a newer one | the newer one is kept last |
- * | XK-EP-06 | EP (persistence) | the runtime keeps two exposures in turn | exposure.json is private and holds the latest {format: 1, port, exposedUrl} |
+ * | XK-EP-06 | EP (persistence) | the runtime keeps two exposures in turn | exposure.json is private and holds the latest {format: 1, exposedUrl} |
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -25,21 +24,13 @@ import { importInstance } from '../support/instance.mjs'
 import { CHANNEL, KEPT, PORT, URLS } from './constants.mjs'
 import { ask, homeOf, hostWorld } from './world.mjs'
 
-const exposure = (port, exposedUrl) => ({ port, exposedUrl })
+const exposure = (exposedUrl) => ({ exposedUrl })
 /** [case id, part, reported, kept]. */
 const REPORTS = Object.freeze([
-  ...[
-    ['min port, https', exposure(PORT.min, URLS.plain)],
-    ['max port, no URL', exposure(PORT.max, null)],
-    ['no port, loopback http', exposure(null, URLS.loopback[0])],
-    ['no port, no URL', exposure(null, null)],
-    ['port, https with port and path', exposure(PORT.fixed, URLS.withPort)],
-  ].map(([part, value]) => ['XK-DT-01', part, value, value]),
-  ...[PORT.belowMin, PORT.aboveMax, PORT.fraction, PORT.asText]
-    .map((port) => ['XK-DT-02', 'port ' + JSON.stringify(port), exposure(port, URLS.plain), exposure(null, URLS.plain)]),
-  ...Object.entries(URLS.refused)
-    .map(([kind, url]) => ['XK-DT-03', 'URL ' + kind, exposure(PORT.fixed, url), exposure(PORT.fixed, null)]),
-  ['XK-DT-04', 'both invalid', exposure(PORT.aboveMax, URLS.refused.user), exposure(null, null)],
+  ...[URLS.plain, URLS.withPort, URLS.loopback[0], null].map((url) => ['XK-DT-01', 'URL ' + url, exposure(url), exposure(url)]),
+  ...[PORT.fixed, PORT.aboveMax]
+    .map((port) => ['XK-DT-02', 'stray port ' + port, { port, ...exposure(URLS.plain) }, exposure(URLS.plain)]),
+  ...Object.entries(URLS.refused).map(([kind, url]) => ['XK-DT-03', 'URL ' + kind, exposure(url), exposure(null)]),
 ])
 /** One report on the ready host's newest wire, played from the child's end. */
 const reportOn = (host, value) => ask(host.wire().child, { op: CHANNEL.op.report, ...value })
@@ -55,12 +46,12 @@ eachSdk((sdk) => {
 
   caseTest(sdk, 'XK-ST-05', 'newer report', 'a newer report is kept after the earlier one', async (t) => {
     const host = await hostWorld(t, sdk)
-    const values = [exposure(PORT.min, URLS.plain), exposure(null, null)]
+    const values = [exposure(URLS.plain), exposure(null)]
     for (const value of values) assert.deepEqual(await reportOn(host, value), CHANNEL.ok)
     assert.deepEqual(host.ctl.saved, values)
   })
 
-  caseTest(sdk, 'XK-EP-06', 'exposure.json', 'the runtime keeps the latest exposure privately in <home>/fishball/runtime/exposure.json {format: 1, port, exposedUrl}', async (t) => {
+  caseTest(sdk, 'XK-EP-06', 'exposure.json', 'the runtime keeps the latest exposure privately in <home>/fishball/runtime/exposure.json {format: 1, exposedUrl}', async (t) => {
     const home = homeOf(t)
     // A report only comes from a running child, so its runtime root exists (laid out as a start does).
     const { prepareLayout } = await importInstance(sdk, MODULE.files)
@@ -68,7 +59,7 @@ eachSdk((sdk) => {
     const { createNativeRuntime } = await importInstance(sdk, MODULE.runtime)
     const runtime = createNativeRuntime({ mainHome: home })
     const file = path.join(home, ...KEPT.dirs, KEPT.file)
-    for (const value of [exposure(PORT.fixed, URLS.withPort), exposure(PORT.max, null)]) {
+    for (const value of [exposure(URLS.withPort), exposure(null)]) {
       await runtime.saveExposure(value)
       assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { format: KEPT.format, ...value })
       assert.equal(modeOf(file), KEPT.mode)

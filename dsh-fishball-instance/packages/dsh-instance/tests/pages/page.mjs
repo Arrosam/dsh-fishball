@@ -73,8 +73,9 @@ export function pageClock(settleAll) {
  * @param options.mainBundles - BundleInfo[] that DSH's own listBundles answers; omit for no service.
  * @param options.pluginNavigation - optional recording navigation service.
  * @param options.served - whether the Host serves the instance's settings namespace (default true).
+ * @param options.config - the row's stored config beside `enabled: true` (the form's live value).
  */
-export async function openInstancePage(t, { sdk, lang = 'en', respond, mainBundles, pluginNavigation, served = true }) {
+export async function openInstancePage(t, { sdk, lang = 'en', respond, mainBundles, pluginNavigation, served = true, config = {} }) {
   const requests = []
   const errors = []
   const loads = new Set()
@@ -122,7 +123,11 @@ export async function openInstancePage(t, { sdk, lang = 'en', respond, mainBundl
     notify(options.name)
     return () => { dispose(); notify(options.name) }
   }
-  const form = configForm({ enabled: true })
+  const form = configForm({ enabled: true, ...config })
+  // Every write the form's Save makes: DSH's ConfigForm `mutate(ops, expectedRevision)`.
+  const writes = []
+  const mutate = form.mutate
+  form.mutate = (ops, revision) => { writes.push(ops); return mutate(ops, revision) }
   const directory = {
     status: 'ready', view: { namespaces: served ? [{ ns: PAGE_UI.id }] : [], writable: true, hasDocument: true }, error: null,
   }
@@ -165,7 +170,7 @@ export async function openInstancePage(t, { sdk, lang = 'en', respond, mainBundl
     for (const p of plugins.reverse()) await p.fiber.dispose?.()?.catch?.(() => {})
   })
   const api = {
-    shim, React, requests, errors, services, clock, document: page.document,
+    shim, React, requests, errors, services, clock, document: page.document, writes,
     settle: settleAll,
     async emitRemote(name) {
       for (const listener of [...(remoteListeners.get(name) ?? [])]) listener()

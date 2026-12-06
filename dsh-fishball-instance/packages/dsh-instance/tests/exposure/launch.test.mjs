@@ -1,27 +1,32 @@
 /**
- * A launch with the kept Fishball port and Exposed URL (README "Fishball port and Exposed URL",
- * "Hosted child permissions"; IMPLEMENTATION.md "Instance", Decisions 1 and 2), through the real host
- * row and native runtime up to the OS spawn boundary (host/launch-world.mjs; no process starts).
- * - a kept port is probed on 127.0.0.1: free → the launch's `--port` and the overlay's webserver
- *   row both name it; busy → the automatic port 0, recorded as busy; the child-side row's config
- *   carries the requested port either way;
- * - a missing or unreadable exposure.json is an automatic port and no extra trusted host; in a
- *   readable one each value is read on its own, an invalid one as unset;
+ * A launch with the instance's Fishball port and the kept Exposed URL (README "Fishball port and
+ * Exposed URL", "Hosted child permissions"; IMPLEMENTATION.md "Instance", Decisions 1 and 2), through
+ * the real host row and native runtime up to the OS spawn boundary (host/launch-world.mjs; no process
+ * starts).
+ * - the port is the row's config `childPort` (a whole number 1024–65535, absent = automatic,
+ *   volatile), read live at each launch; an invalid one is automatic. A set port is probed on
+ *   127.0.0.1: free → the launch's `--port` and the overlay's webserver row both name it; busy → the
+ *   automatic port 0, recorded as busy; the child-side row's config carries the requested port
+ *   either way;
+ * - the kept exposure.json `{format: 1, exposedUrl}`: a missing or unreadable one adds no trusted
+ *   host, an invalid URL counts as unset, and a stray `port` in an older file is ignored;
  * - a non-loopback Exposed URL host → `--trusted-host <authority>`, which the child-side row's config
  *   also carries as trustedHost; loopback or none → no flag, trustedHost null;
  * - always: the child binds 127.0.0.1 only, the host's debugger flags are dropped, no TLS of its own,
  *   the overlay never patches the connection row;
- * - GET /api/dsh-instance/status carries launch {requestedPort, port, busy} (port null without a
- *   ready child, the ready child's port with one).
+ * - GET /api/dsh-instance/status carries launch {requestedPort, port, busy, configuredPort} (port null
+ *   without a ready child, the ready child's port with one; configuredPort the saved childPort or null).
  *
- * | Case | Technique | Kept file | Expected launch |
+ * | Case | Technique | Input | Expected launch |
  * |---|---|---|---|
- * | XL-DT-01 ×3 | DT (automatic) | missing / not JSON / format 2 | port 0, requestedPort null, no --trusted-host, launch not busy |
- * | XL-DT-02 | DT + ST | free port p | --port p = webserver port; requestedPort p; launch {p, null, false} |
- * | XL-DT-03 | DT + ST | port p held by another listener | port 0; requestedPort p; launch {p, null, true} |
- * | XL-DT-04 ×5 | DT + EP over the URL host | https / https with port / three loopback URLs | --trusted-host fb.example.com / fb.example.com:8443 / none |
- * | XL-DT-06 ×2 | DT (each value on its own) | port 1023 with https / free port with a URL carrying a user | automatic port with --trusted-host / the port with no flag |
- * | XL-EP-05 ×2 | EP | the fake runtime's ports, the child ready / switched off | status launch port = the ready child's port / null |
+ * | XL-DT-01 ×5 | EP + BVA (automatic) | childPort absent / 1023 / 65536 / 8080.5 / '8080' | port 0, requestedPort null, launch not busy (configuredPort null when absent) |
+ * | XL-DT-02 | DT | childPort p, free | --port p = webserver port; requestedPort p; launch {p, null, false, p} |
+ * | XL-DT-03 ×3 | DT + BVA | childPort held by another listener: an OS-picked port / 1024 / 65535 | port 0; requestedPort p; launch {p, null, true, p} |
+ * | XL-DT-04 ×5 | DT + EP over the URL host | kept https / https with port / three loopback URLs | --trusted-host fb.example.com / fb.example.com:8443 / none |
+ * | XL-DT-06 ×4 | EP over the kept file | not JSON / format 2 / an older file with a free port and https / a URL carrying a user | automatic port; trusted host none / none / fb.example.com / none |
+ * | XL-ST-07 | ST (live read) | childPort absent → free p → absent, a launch at each | automatic → p → automatic, with no re-apply |
+ * | XL-EP-05 ×3 | EP | the fake runtime's ports; ready with childPort / switched off with childPort / ready without | port = the ready child's port / null; configuredPort = childPort / childPort / null |
+ * | XL-ST-08 | ST | childPort saved while running | configuredPort follows at once; requestedPort stays the running launch's |
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -37,120 +42,179 @@ import { ROW_CONFIG } from '../support/constants.mjs'
 import { CHILD_ROUTE, FIXTURE, KEPT, LAUNCH_ARGS, NO_PORT, OVERLAY_ROW, PORT, URLS, YAML } from './constants.mjs'
 import { homeOf, hostWorld, scopeOf } from './world.mjs'
 
-const kept = (port, exposedUrl, format = KEPT.format) => JSON.stringify({ format, port, exposedUrl })
-/** Each automatic row: [part, exposure.json text or undefined (missing)]. */
-const AUTOMATIC = Object.freeze([
-  ['missing', undefined],
-  ['not JSON', FIXTURE.invalidJson],
-  ['format 2', kept(PORT.fixed, URLS.plain, KEPT.format + 1)],
-])
+const kept = (exposedUrl, extra = {}) => JSON.stringify({ format: KEPT.format, exposedUrl, ...extra })
+const INVALID_PORTS = Object.freeze([PORT.belowMin, PORT.aboveMax, PORT.fraction, PORT.asText])
 const TRUSTED = Object.freeze([
   [URLS.plain, URLS.plainAuthority],
   [URLS.withPort, URLS.withPortAuthority],
   ...URLS.loopback.map((url) => [url, undefined]),
 ])
+const ADDRESS_IN_USE = 'EADDRINUSE'
 
+const listen = (port) => {
+  const server = net.createServer().listen(port, LAUNCH_ARGS.loopback)
+  return Promise.race([once(server, 'listening').then(() => server), once(server, 'error').then(([error]) => { throw error })])
+}
 /** A loopback port nothing listens on: the OS picks one, then it is released. */
 async function freePort() {
-  const server = net.createServer().listen(0, LAUNCH_ARGS.loopback)
-  await once(server, 'listening')
+  const server = await listen(PORT.zero)
   const { port } = server.address()
   await new Promise((resolve) => server.close(resolve))
   return port
 }
-/** A loopback port another listener holds until the case ends. */
-async function heldPort(t) {
-  const server = net.createServer().listen(0, LAUNCH_ARGS.loopback)
-  await once(server, 'listening')
-  scopeOf(t).defer(() => new Promise((resolve) => server.close(resolve)))
-  return server.address().port
+/** `port` (default: one the OS picks) held by another listener until the case ends; one already in use is busy as it is. */
+async function heldPort(t, port = PORT.zero) {
+  try {
+    const server = await listen(port)
+    scopeOf(t).defer(() => new Promise((resolve) => server.close(resolve)))
+    return server.address().port
+  } catch (error) {
+    if (error.code !== ADDRESS_IN_USE) throw error
+    return port
+  }
 }
 
 /**
- * The launch on a canonical home with `file` as the kept exposure.json (undefined: none) and the
- * host running with debugger flags: answers the spawn's arguments, its overlay (read at spawn) and
- * the status after the start. A report is kept only once a start laid the runtime out, so a kept
- * file is written after a first start and read by the Retry's launch.
+ * The launch world on a canonical home, the host running with debugger flags and `childPort` as the
+ * row's live config field: each step answers the spawn's arguments, its overlay (read at spawn) and
+ * the status after it.
  */
-async function launchWith(t, sdk, file) {
+async function launchWorld(t, sdk, childPort) {
   const home = homeOf(t)
   useFishballRepo(scopeOf(t), fakeFishball(path.dirname(home)).repo)
   const planted = LAUNCH_ARGS.debuggerPlants.filter((flag) => !process.execArgv.includes(flag))
   process.execArgv.push(...planted)
   scopeOf(t).defer(() => { for (const flag of planted) process.execArgv.splice(process.execArgv.indexOf(flag), 1) })
   const { parse } = await importSdk(sdk, YAML.package, YAML.entry)
+  let port = childPort
   let launch
   const world = await nativeLaunchWorld(t, sdk, home, {
     onSpawn: (command, args) => { launch = { args, overlay: parse(fs.readFileSync(args[args.indexOf(LAUNCH_ARGS.patch) + 1], 'utf8')) } },
+    config: { [ROW_CONFIG.childPort]: { get: () => port } },
   })
-  let status = await world.start()
-  if (file !== undefined) {
-    fs.writeFileSync(path.join(home, ...KEPT.dirs, KEPT.file), file, { mode: KEPT.mode })
+  const capture = async (step) => {
     launch = undefined
-    status = await world.retry()
+    const status = await step()
+    assert.ok(launch, 'the start reached the spawn boundary: ' + JSON.stringify(status))
+    return { ...launch, status }
   }
-  assert.ok(launch, 'the start reached the spawn boundary: ' + JSON.stringify(status))
-  return { ...launch, status }
+  return {
+    start: () => capture(() => world.start()),
+    retry: () => capture(() => world.retry()),
+    /** The owner saves another childPort (a volatile field: no re-apply). */
+    setChildPort: (next) => { port = next },
+    keep: (text) => fs.writeFileSync(path.join(home, ...KEPT.dirs, KEPT.file), text, { mode: KEPT.mode }),
+  }
+}
+/**
+ * One launch with `childPort` and `file` as the kept exposure.json (undefined: none). A report is
+ * kept only once a start laid the runtime out, so a kept file is written after a first start and
+ * read by the Retry's launch.
+ */
+async function launchWith(t, sdk, { childPort, file } = {}) {
+  const world = await launchWorld(t, sdk, childPort)
+  const first = await world.start()
+  if (file === undefined) return first
+  world.keep(file)
+  return world.retry()
 }
 const flagValue = (args, flag) => { const at = args.indexOf(flag); return at < 0 ? undefined : args[at + 1] }
 
-/** The launch's port and trusted host, and its invariants (README "Hosted child permissions"). */
-function assertLaunch({ args, overlay, status }, { port, requestedPort, busy, trustedHost }) {
+/**
+ * The launch's port and trusted host, and its invariants (README "Hosted child permissions").
+ * `configuredPort` is compared only when the expectation names it.
+ */
+function assertLaunch({ args, overlay, status }, expected) {
+  const { port, requestedPort, busy, trustedHost } = expected
   const webserver = overlay.find((op) => op?.id === OVERLAY_ROW.webserver)
   const child = insertedOf(overlay).find((row) => row.id === OVERLAY_ROW.child)
+  const { configuredPort, ...launch } = status.launch
   assert.deepEqual({
     port: flagValue(args, LAUNCH_ARGS.port), overlayPort: webserver?.config?.port, requestedPort: child?.config?.requestedPort,
-    trustedHost: flagValue(args, LAUNCH_ARGS.trustedHost), childTrustedHost: child?.config?.trustedHost, launch: status.launch,
-  }, { port: String(port), overlayPort: port, requestedPort, trustedHost, childTrustedHost: trustedHost ?? null, launch: { requestedPort, port: null, busy } })
+    trustedHost: flagValue(args, LAUNCH_ARGS.trustedHost), childTrustedHost: child?.config?.trustedHost,
+    launch: Object.hasOwn(expected, 'configuredPort') ? { ...launch, configuredPort } : launch,
+  }, {
+    port: String(port), overlayPort: port, requestedPort, trustedHost, childTrustedHost: trustedHost ?? null,
+    launch: { requestedPort, port: NO_PORT.port, busy, ...(Object.hasOwn(expected, 'configuredPort') ? { configuredPort: expected.configuredPort } : {}) },
+  })
   assert.equal(flagValue(args, LAUNCH_ARGS.host), LAUNCH_ARGS.loopback, 'the child binds 127.0.0.1 only')
   assert.equal(webserver.config.host, LAUNCH_ARGS.loopback)
   assert.equal(webserver.config.tls ?? null, null, 'no TLS of its own')
   assert.deepEqual(args.filter((arg) => LAUNCH_ARGS.debugger.test(arg) || LAUNCH_ARGS.tls.test(arg)), [], 'debugger or TLS flags')
   assert.deepEqual(overlay.filter((op) => op?.id === OVERLAY_ROW.connection), [], 'the overlay patches the connection row')
 }
-const automatic = Object.freeze({ port: LAUNCH_ARGS.automatic, requestedPort: null, busy: false, trustedHost: undefined })
+const automatic = Object.freeze({ port: LAUNCH_ARGS.automatic, requestedPort: null, busy: false, trustedHost: undefined, configuredPort: null })
+/** Automatic, without a claim on configuredPort (an invalid saved value). */
+const { configuredPort: _unchecked, ...automaticAnyConfigured } = automatic
+const fixed = (port, busy) => ({ ...automatic, port: busy ? LAUNCH_ARGS.automatic : port, requestedPort: port, busy, configuredPort: port })
 
 eachSdk((sdk) => {
-  for (const [part, file] of AUTOMATIC) {
-    caseTest(sdk, 'XL-DT-01', part, `exposure.json ${part} → automatic port 0, no requested port, no --trusted-host`, async (t) => {
-      assertLaunch(await launchWith(t, sdk, file), automatic)
+  caseTest(sdk, 'XL-DT-01', 'childPort absent', 'no childPort → automatic port 0, no requested port, configuredPort null', async (t) => {
+    assertLaunch(await launchWith(t, sdk), automatic)
+  })
+  for (const childPort of INVALID_PORTS) {
+    caseTest(sdk, 'XL-DT-01', 'childPort ' + JSON.stringify(childPort), `childPort ${JSON.stringify(childPort)} is invalid → automatic port 0, no requested port`, async (t) => {
+      assertLaunch(await launchWith(t, sdk, { childPort }), automaticAnyConfigured)
     })
   }
 
-  caseTest(sdk, 'XL-DT-02', 'free port', 'a kept free port: --port and the webserver row name it, the child row carries it, launch not busy', async (t) => {
+  caseTest(sdk, 'XL-DT-02', 'free port', 'a free childPort: --port and the webserver row name it, the child row carries it, launch not busy', async (t) => {
     const port = await freePort()
-    assertLaunch(await launchWith(t, sdk, kept(port, null)), { ...automatic, port, requestedPort: port })
+    assertLaunch(await launchWith(t, sdk, { childPort: port }), fixed(port, false))
   })
 
-  caseTest(sdk, 'XL-DT-03', 'busy port', 'a kept port another listener holds: automatic port 0, the child row still carries it, launch busy', async (t) => {
-    const port = await heldPort(t)
-    assertLaunch(await launchWith(t, sdk, kept(port, null)), { ...automatic, requestedPort: port, busy: true })
-  })
+  for (const [part, wanted] of [['OS-picked', PORT.zero], ['min 1024', PORT.min], ['max 65535', PORT.max]]) {
+    caseTest(sdk, 'XL-DT-03', part, 'a childPort another listener holds: automatic port 0, the child row still carries it, launch busy', async (t) => {
+      const port = await heldPort(t, wanted)
+      assertLaunch(await launchWith(t, sdk, { childPort: port }), fixed(port, true))
+    })
+  }
 
   for (const [url, trustedHost] of TRUSTED) {
     caseTest(sdk, 'XL-DT-04', url, `Exposed URL ${url} → ${trustedHost === undefined ? 'no --trusted-host' : '--trusted-host ' + trustedHost}`, async (t) => {
-      assertLaunch(await launchWith(t, sdk, kept(null, url)), { ...automatic, trustedHost })
+      assertLaunch(await launchWith(t, sdk, { file: kept(url) }), { ...automatic, trustedHost })
     })
   }
 
-  caseTest(sdk, 'XL-DT-06', 'port invalid', 'kept port 1023 with an https URL: the port counts as unset (automatic), the URL host is still trusted', async (t) => {
-    assertLaunch(await launchWith(t, sdk, kept(PORT.belowMin, URLS.plain)), { ...automatic, trustedHost: URLS.plainAuthority })
-  })
-  caseTest(sdk, 'XL-DT-06', 'URL invalid', 'kept free port with a URL carrying a user: the port is used, the URL counts as unset (no --trusted-host)', async (t) => {
+  for (const [part, file, trustedHost] of [
+    ['not JSON', () => FIXTURE.invalidJson, undefined],
+    ['format 2', () => JSON.stringify({ format: KEPT.format + 1, exposedUrl: URLS.plain }), undefined],
+    ['older file with a port', async () => kept(URLS.plain, { port: await freePort() }), URLS.plainAuthority],
+    ['URL with a user', () => kept(URLS.refused.user), undefined],
+  ]) {
+    caseTest(sdk, 'XL-DT-06', part, `kept exposure.json ${part}, no childPort → automatic port, ${trustedHost === undefined ? 'no --trusted-host' : '--trusted-host ' + trustedHost}`, async (t) => {
+      assertLaunch(await launchWith(t, sdk, { file: await file() }), { ...automatic, trustedHost })
+    })
+  }
+
+  caseTest(sdk, 'XL-ST-07', 'live read', 'childPort is read at each launch: absent → a free port → absent gives automatic → that port → automatic, with no re-apply', async (t) => {
+    const world = await launchWorld(t, sdk)
+    assertLaunch(await world.start(), automatic)
     const port = await freePort()
-    assertLaunch(await launchWith(t, sdk, kept(port, URLS.refused.user)), { ...automatic, port, requestedPort: port })
+    world.setChildPort(port)
+    assertLaunch(await world.retry(), fixed(port, false))
+    world.setChildPort(undefined)
+    assertLaunch(await world.retry(), automatic)
   })
 
-  for (const [part, ready] of [['ready', true], ['switched off', false]]) {
-    caseTest(sdk, 'XL-EP-05', part, `status launch: the runtime's requested port and busy, port = ${ready ? "the ready child's port" : 'null'}`, async (t) => {
+  for (const [part, ready, childPort] of [['ready, childPort', true, PORT.other], ['switched off, childPort', false, PORT.other], ['ready, no childPort', true, undefined]]) {
+    caseTest(sdk, 'XL-EP-05', part, `status launch: the runtime's requested port and busy, port = ${ready ? "the ready child's port" : 'null'}, configuredPort = ${childPort ?? null}`, async (t) => {
       const ports = { requestedPort: PORT.fixed, busy: true }
-      const host = await hostWorld(t, sdk, { ports })
+      const host = await hostWorld(t, sdk, { ports, childPort })
       if (!ready) {
         host.setField(ROW_CONFIG.enabled, false)
         await until(() => host.state() === FIXTURE.disabled)
       }
       const { launch } = (await host.call(CHILD_ROUTE.get, FIXTURE.statusRoute)).json
-      assert.deepEqual(launch, { ...ports, port: ready ? FIXTURE.childPort : NO_PORT.port })
+      assert.deepEqual(launch, { ...ports, port: ready ? FIXTURE.childPort : NO_PORT.port, configuredPort: childPort ?? null })
     })
   }
+
+  caseTest(sdk, 'XL-ST-08', 'saved while running', 'a childPort saved while Fishball runs shows as configuredPort at once; requestedPort stays the running launch\'s', async (t) => {
+    const host = await hostWorld(t, sdk)
+    const launchNow = async () => (await host.call(CHILD_ROUTE.get, FIXTURE.statusRoute)).json.launch
+    assert.deepEqual(await launchNow(), { ...NO_PORT, port: FIXTURE.childPort, configuredPort: null })
+    host.setField(ROW_CONFIG.childPort, PORT.fixed)
+    assert.deepEqual(await launchNow(), { ...NO_PORT, port: FIXTURE.childPort, configuredPort: PORT.fixed })
+  })
 })
