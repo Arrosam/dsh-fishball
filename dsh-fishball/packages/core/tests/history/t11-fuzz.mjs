@@ -35,6 +35,8 @@
  *
  * Oracle (after the last process: restarts until settled, at most FUZZ.restarts after the last eventful one; then a
  * fresh process over the same home: recovery, activation, resume, trim disabled):
+ * - settled: after the last restart the latest generation is done, rolled-back or paused, or start-up refuses with a
+ *   documented stop (history-pointer-unknown, history-corrupt);
  * - pointer / manager / load: chat.json names the seeded manager or a session some generation's journal names as its
  *   source or successor (a fresh manager would hold none of the history); exactly one live session, the manager, and it is that one;
  *   it loads (sessionQuery.readSession);
@@ -68,7 +70,7 @@ import { caseTest } from 'fishball-test-helpers/cases'
 import { importDsh } from 'fishball-test-helpers/dsh'
 import { settleFor } from 'fishball-test-helpers/wait'
 import { INPROC } from '../manager/inproc.mjs'
-import { T9, T9Home, T9Process, idOf } from './t9-fixtures.mjs'
+import { REQ as T9REQ, T9, T9Home, T9Process, idOf } from './t9-fixtures.mjs'
 
 const require = createRequire(import.meta.url)
 
@@ -76,6 +78,8 @@ const require = createRequire(import.meta.url)
 const REQ = Object.freeze({
   state: Object.freeze({ done: 'done', rolledBack: 'rolled-back', paused: 'paused' }),
   terminal: Object.freeze(['done', 'rolled-back', 'paused']),
+  /** The settle table's documented stops (§2.10): a running journal may outlive the restarts only with one of these refusals. */
+  stops: Object.freeze([T9REQ.code.pointerUnknown, T9REQ.code.corrupt]),
   /** The success-path journal states, in table order. */
   journalStates: Object.freeze(['pending', 'planned', 'archived', 'archive-verified', 'fenced', 'successor-staged', 'published', 'done']),
   /** The faults-port points of a fault-free run, in order (stage:<id> named by the staged object's role). */
@@ -628,8 +632,13 @@ class World {
   async oracle({ semanticOnly = false } = {}) {
     this.active = false
     if (this.hung) return
+    const last = this.latest()
     const p = await T9Process.open(this.home, { coordinator: 'rotation', enabled: () => false })
     try {
+      // Settlement: after the last restart the latest generation is terminal, or start-up refuses with a documented stop
+      // (session.start's refusal line names its code, §2.8).
+      const refusal = p.logText(T9REQ.startRefusal).map((l) => l.text).join(' ')
+      if (last && !REQ.terminal.includes(last.state) && !REQ.stops.some((code) => refusal.includes(code))) this.violate('settled', 'generation ' + last.generation + ' is still ' + last.state + ' after the last restart' + (refusal ? ' (' + refusal + ')' : ''))
       const activated = await bounded(p.manager.activate())
       await bounded(p.coordinator.resume())
       await p.quiet(FUZZ.wait.pollMs)
