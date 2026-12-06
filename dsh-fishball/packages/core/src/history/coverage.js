@@ -100,8 +100,8 @@ export function callRoots(events) {
   }))
 }
 
-/** previous.sources per session, for the identity dedupe (and verify.js's owner conservation). */
-export function coveredBy({ sources }) {
+/** previous.sources per session, for the identity dedupe. */
+function coveredBy({ sources }) {
   const bySession = Map.groupBy(sources, ({ sessionId }) => sessionId)
   return ({ sessionId, seq }) => bySession.get(sessionId)?.some(({ fromSeq, toSeq }) => fromSeq <= seq && seq <= toSeq) ?? false
 }

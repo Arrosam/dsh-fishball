@@ -89,7 +89,7 @@ function admits(stored, next) {
  * @param {{directory: string, pointerFile: string, files?: ReturnType<typeof createDurableFiles>, now?: () => number}} options
  *   `directory` is `<home>/fishball`, `pointerFile` its chat.json (both owned by session.js).
  */
-export function createJournalStore({ directory, pointerFile, files = createDurableFiles(undefined, { root: directory }), now = Date.now } = {}) {
+export function createJournalStore({ directory, pointerFile, files = createDurableFiles(), now = Date.now } = {}) {
   if (![directory, pointerFile].every((value) => typeof value === 'string' && path.isAbsolute(value))) throw new TypeError(JOURNAL.message.paths)
   const historyFolder = path.join(directory, HISTORY.files.directory)
 
@@ -153,45 +153,24 @@ export function createJournalStore({ directory, pointerFile, files = createDurab
     return Math.max(published, ...await generations()) + 1
   }
 
-  /** A pointer chat.json may hold: valid, and within the limit older cores (which read only `sessionId`) apply. */
-  function pointerOf(pointer) {
+  /**
+   * chat.json: an older core reads only its `sessionId`, so the extended pointer stays within its limit.
+   * `check` is the caller's compare-and-swap, run right before the rename (durable.js commit, I3).
+   */
+  async function writePointer(pointer, check) {
     const valid = validated(PointerSchema, pointer, CODE.publishFailed)
     if (serialize(valid).length > JOURNAL.pointerChars) throw new HistoryError(CODE.publishFailed, DURABLE.read.tooLarge)
-    return valid
-  }
-
-  /**
-   * The rotation's switch (§2.10 I2): chat.json becomes `pointer` only while it holds `expected` (durable.js swap);
-   * `check` runs right before the switch.
-   */
-  async function writePointer(pointer, expected, check) {
-    const valid = pointerOf(pointer)
-    await files.swap(pointerFile, valid, expected, check)
-    return valid
-  }
-
-  /**
-   * The first manager's record (session.js): written only while no valid pointer exists, inside the manager's
-   * activation slot, so it never races a rotation (which needs a pointer); a damaged file it replaces was never ours.
-   */
-  async function recordPointer(pointer) {
-    const valid = pointerOf(pointer)
-    await files.writeJson(pointerFile, valid)
+    await files.writeJson(pointerFile, valid, check)
     return valid
   }
 
   return Object.freeze({
-    /** `<home>/fishball`: the topmost folder history makes durable (durable.js makeDirectory). */
-    directory,
     paths,
     /** The rotation's process lock (fence.js), beside the generation folders. */
     lockFile: path.join(historyFolder, HISTORY.files.lock),
     manifestRef: (generation) => path.posix.join(HISTORY.files.directory, String(generation), HISTORY.files.manifest),
     readPointer: () => read(pointerFile, PointerSchema, { maxChars: JOURNAL.pointerChars }, pointerReason),
     writePointer,
-    recordPointer,
-    /** A crash inside a switch left no chat.json: its aside copy goes back (start-up recovery, before any read). */
-    repairPointer: () => files.repair(pointerFile),
     readJournal,
     writeJournal,
     generations,

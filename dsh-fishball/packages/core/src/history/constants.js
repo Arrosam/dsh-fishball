@@ -93,8 +93,6 @@ const LOG_CODE = Object.freeze({
   stepFailed: 'history-step-failed',
   /** A session accepted a write after its frozen head (§2.10 I6): the flip back, or a pause when the successor was written. */
   lateWrite: 'history-late-write',
-  /** An owner message of the frozen source is neither archived nor carried by the successor (§2.10 I3): no switch. */
-  ownerGap: 'history-owner-gap',
   /** The pointer was moved by something else than this rotation (§2.10 I5): everything follows the disk, no new rotation here. */
   pointerMoved: 'history-pointer-moved',
 })
@@ -124,8 +122,6 @@ const ROTATION = Object.freeze({
   stale: 'stale-plan',
   /** HistoryError.reason of a publish whose pointer no longer names the source (code LOG_CODE.publishFailed). */
   moved: 'pointer-moved',
-  /** HistoryError.reason of a manifest or session that disagrees with its journal before a rebind (code LOG_CODE.corrupt, §2.10 I4). */
-  ownership: 'ownership',
   /**
    * Free space the backup step requires, in copies of the old log: the backup and the successor, which
    * carries only the source's tail (§2.4 "enough free space for backup + successor").
@@ -200,8 +196,6 @@ export const HISTORY = Object.freeze({
     /** The process lock (fence.js): dsh-atomic-write's withFileLock appends its own '.lock'. */
     lock: 'rotation',
     tempSuffix: '.tmp',
-    /** The pointer a switch replaced (durable.js swap, §2.10 I2): kept, and linked back after a crash in the switch. */
-    asideSuffix: '.prev',
     encoding: 'utf8',
   }),
   /** `chat.json` fields: `sessionId` is the one older cores read; the other two are added by history trim. */

@@ -24,7 +24,7 @@ export function createHistory(ctx, { session, participants, logger }) {
   for (const participant of participants) registry.register(participant)
   const store = new SessionStore(ctx)
   const files = session.files
-  const durable = createDurableFiles(undefined, { root: files.directory })
+  const durable = createDurableFiles()
   return createRotation({
     files,
     durable,

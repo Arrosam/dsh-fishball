@@ -81,8 +81,6 @@ const MANAGER_SESSION = Object.freeze({
     recordRefused: 'the manager session record is damaged (%s); the manager is not activated',
     /** A refusal of history trim's start-up recovery: its own line (history logs the details), never "damaged". */
     recoveryRefused: 'history trim recovery keeps the manager unactivated (%s)',
-    /** chat.json was moved by something else to a session the manager neither recorded nor replaced (history trim §2.10 I5). */
-    pointerStrayed: 'the manager pointer was moved to session %s by something else; the manager stays unactivated until a restart',
     resumeFailed: 'Fishball session %s could not be resumed (%s)',
     recreated: 'Fishball session %s has no log; it is created again under the same id',
     storedElsewhere: 'Fishball session %s is stored under another folder (moved home); it stays outside the current folder\'s workspace',
@@ -246,10 +244,6 @@ export function createManagerSession(ctx, options) {
   // The session id the current pointer replaced (history trim §2.8 layer 2): deliveries still keyed by
   // it, such as a reminder before its rebind, resolve to the manager instead of resuming the old log.
   let replacedId
-  // A pointer moved to a session neither recorded nor replaced (history trim §2.10 I5): no activation until a restart.
-  let strayed = false
-  // History's listeners for a pointer this module followed back to the replaced session (followDisk).
-  const movedListeners = new Set()
   // The AgentHandle of each agent this module created or resumed: only its holder may dispose it,
   // which history trim's quiesce does (dsh-agent AgentHandle).
   const handles = new WeakMap()
@@ -379,7 +373,7 @@ export function createManagerSession(ctx, options) {
    * the two must not make the next start create a second Session.
    */
   async function record(id) {
-    adopt(await historyFiles.recordPointer({ sessionId: id }))
+    adopt(await historyFiles.writePointer({ sessionId: id }))
   }
 
   function adopt(next) {
@@ -663,49 +657,14 @@ export function createManagerSession(ctx, options) {
     return live
   }
 
-  /**
-   * One preparation owner: concurrent activations share it. Each first follows the pointer on disk (history trim
-   * §2.10 I5), so no activation is admitted to a manager the disk no longer names.
-   */
+  /** One preparation owner: concurrent activations share it. */
   function prepare() {
-    activation ??= (async () => {
-      await followDisk()
-      return liveAgent() ?? open()
-    })().finally(() => { activation = undefined })
-    return activation
-  }
-
-  /**
-   * A pointer on disk that differs from the one this module last adopted was moved by something else (history trim
-   * §2.10 I5): the stale manager is stood down (refused while it is busy, so the page retries). Back to the session
-   * the current pointer replaced, the manager follows it and history is told, so it moves the references too; to any
-   * other session, nothing is activated until a restart decides (fail closed: a foreign session is never resumed as
-   * the manager mid-flight). An unreadable or absent pointer is not followed (readRecord's rules apply at start).
-   */
-  async function followDisk() {
-    if (strayed) sessionFailed()
-    const disk = await historyFiles.readPointer().catch(() => undefined)
-    if (disk === undefined || disk.sessionId === sessionId) return
     const live = liveAgent()
-    if (live !== undefined) await standDown(live).catch(() => sessionFailed())
-    if (sessionId !== undefined && disk.sessionId !== replacedId) {
-      strayed = true
-      logger?.warn(MANAGER_SESSION.log.pointerStrayed, disk.sessionId)
-      sessionFailed()
+    if (live !== undefined) return Promise.resolve(live)
+    if (activation === undefined) {
+      activation = open().finally(() => { activation = undefined })
     }
-    adoptPublished(disk)
-    emitIsolated(movedListeners, disk.sessionId)
-  }
-
-  /** Dispose an idle manager this module owns; a busy or foreign-owned one defers before anything changes. */
-  async function standDown(live) {
-    const handle = handles.get(live)
-    if (handle === undefined) throw deferred(HISTORY.rotation.defer.notOwned)
-    // runMaintenance refuses an agent with active work; the coordinator awaited whenIdle() before its quiesce.
-    try { await live.runMaintenance(async () => {}) } catch (error) { throw deferred(HISTORY.rotation.defer.busy, error) }
-    agent = undefined
-    announce()
-    return handle.dispose()
+    return activation
   }
 
   /**
@@ -798,20 +757,25 @@ export function createManagerSession(ctx, options) {
     while (activation !== undefined) await activation.catch(() => {})
     if (closed) unavailable()
     const live = liveAgent()
+    const handle = live === undefined ? undefined : handles.get(live)
+    if (live !== undefined && handle === undefined) throw deferred(HISTORY.rotation.defer.notOwned)
+    // runMaintenance refuses an agent with active work; the coordinator awaited whenIdle() before this.
+    try { await live?.runMaintenance(async () => {}) } catch (error) { throw deferred(HISTORY.rotation.defer.busy, error) }
     const outcome = Promise.withResolvers()
     activation = (async () => {
       try {
-        if (live !== undefined) await standDown(live)
+        if (live !== undefined) {
+          agent = undefined
+          announce()
+          await handle.dispose()
+        }
         outcome.resolve(await fn({ id: sessionId }))
       } catch (error) {
         outcome.reject(error)
       }
-      // I5: the pointer on disk, not this cache, names the session that reopens. It is attached at once, so X1 names
-      // the manager again right after a quiesce (a roll back included) without waiting for the page's next activation.
-      await followDisk()
-      const reopened = await open()
-      await tryAttach(reopened)
-      return reopened
+      // I4: the pointer on disk, not this cache, names the session that reopens (a publish may have renamed and then failed).
+      await historyFiles.readPointer().then((read) => read && adoptPublished(read), () => {})
+      return open()
     })().finally(() => { activation = undefined })
     // Waiters on prepare() observe a failed reopen; nothing else awaits it.
     activation.catch(() => {})
@@ -819,11 +783,11 @@ export function createManagerSession(ctx, options) {
   }
 
   /**
-   * Publish history's pointer (the commit point, §2.10 I2): a compare-and-swap from `expected`, `check` right before
-   * it, then the recorded one. After an error the pointer on disk decides (quiesce re-adopts it).
+   * Publish history's pointer (the commit point, I3): fsynced, `check` (the rotation's compare-and-swap) right
+   * before the rename, then the recorded one. The rotation reconciles an error from the pointer on disk.
    */
-  async function publish(next, expected, check) {
-    adoptPublished(await historyFiles.writePointer(next, expected, check))
+  async function publish(next, check) {
+    adoptPublished(await historyFiles.writePointer(next, check))
   }
 
   /** Record `next` as the pointer; the id it replaces still resolves to the manager (§2.8 layer 2). */
@@ -900,7 +864,6 @@ export function createManagerSession(ctx, options) {
     /** History trim's narrow port (ARCHITECTURE.md §2.2, §2.7); only createHistory uses it. */
     historyPort: () => Object.freeze({
       live: liveAgent, quiesce, publish, reopen: activate, recorded: () => pointer, files: historyFiles, policy: MANAGER_SESSION.policy,
-      onMoved: (fn) => subscribe(movedListeners, fn),
     }),
   })
 }

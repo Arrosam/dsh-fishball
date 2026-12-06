@@ -8,13 +8,12 @@
  * (its coverage) and seqmap (its SeqMap); lineageOf finds them. Generation 0 has neither.
  */
 import path from 'node:path'
-import { isDeepStrictEqual } from 'node:util'
 import { stat } from 'node:fs/promises'
 import { coverage } from './coverage.js'
 import { project } from './projection.js'
 import { archiveEvents } from './archive-events.js'
 import { physicalSeqMap, successorEvents } from './successor-events.js'
-import { verifyArchive, verifyContext, verifyOwners } from './verify.js'
+import { verifyArchive, verifyContext } from './verify.js'
 import { eventsDigest } from './session-store.js'
 import { HISTORY } from './constants.js'
 import { codeOf, HistoryError } from './errors.js'
@@ -39,6 +38,9 @@ const inverted = ({ seqs, turns }, successor) => ({
   seqs: seqs.map(({ successorSeq, source }) => ({ successorSeq: source.seq, source: { sessionId: successor, seq: successorSeq } })),
   turns: turns.map(({ sourceTurn, successorTurn }) => ({ sourceTurn: successorTurn, successorTurn: sourceTurn })),
 })
+
+/** Whether two pointers are the same (every chat.json field; an absent one never matches). */
+const samePointer = (a, b) => a?.sessionId !== undefined && Object.values(HISTORY.pointer).every((key) => a[key] === b?.[key])
 
 /** The marker a fence callback returns when the plan no longer matches the frozen log. */
 const STALE = Symbol('stale-plan')
@@ -113,14 +115,18 @@ export function createSteps(deps) {
   const pointerOf = ({ successor, generation }) => ({ sessionId: successor.sessionId, generation, manifest: files.manifestRef(generation) })
 
   /**
-   * §2.10 I2: the one pointer switch, forward and back, a compare-and-swap from `from` (`ready` runs right before it).
-   * A failed switch has put `from` back; one whose restore failed too is uncertain and halts the coordinator.
+   * I3: the one pointer publication, forward and back. `check` compares the pointer on disk with `from` right before
+   * the rename (and runs `ready`); after any error the pointer on disk, not the error, says whether it switched.
    */
   async function switchPointer(from, to, ready) {
+    const check = async () => {
+      if (!samePointer(await files.readPointer(), from)) throw new HistoryError(CODE.publishFailed, ROTATION.moved)
+      await ready?.()
+    }
     try {
-      await durably(FAULT.pointer, () => manager.publish(to, from, ready))
+      await durably(FAULT.pointer, () => manager.publish(to, check))
     } catch (error) {
-      throw error?.code === CODE.pointerUnknown ? new Crash(error) : error
+      if (error instanceof Crash || !samePointer(await files.readPointer().catch(() => undefined), to)) throw error
     }
   }
 
@@ -198,7 +204,6 @@ export function createSteps(deps) {
         sessionId: id, origin: plan.lineage.origin, policies: manager.policy, model: selectionIn(frozen), projections: messageProjections, createdAt,
       })
       required(await verifyContext(frozen, { id, events: built.events }, messageProjections))
-      required(verifyOwners(frozen, { origin: plan.lineage.origin, previous: plan.lineage.previous, turns: plan.turns }, built))
       // Record before create (§2.1), with what it will hold (review P1-7): the ownership checks compare it.
       const intent = { sessionId: id, stagedHead: built.events.at(-1).seq, digest: eventsDigest(built.events) }
       journal = await write(journal, STATE.backedUp, { successor: intent })
@@ -235,52 +240,31 @@ export function createSteps(deps) {
     },
   }
 
-  /** Halt with every copy kept (a crash: start-up recovery then fails closed) unless `holds`. */
-  const ownedOr = (holds) => { if (!holds) throw new Crash(new HistoryError(CODE.corrupt, ROTATION.ownership)) }
-
-  /** The stored session's prefix 0…head has the journaled digest (later writes allowed). */
-  async function holds(sessionId, { head, digest } = {}) {
-    const events = await store.readCold(sessionId).catch(() => undefined)
-    ownedOr(events !== undefined && digest !== undefined && eventsDigest(events.slice(0, head + 1)) === digest)
-  }
-
-  /**
-   * §2.10 I4: before any reference moves, the manifest agrees with the journal field by field and both sessions hold
-   * their journaled prefixes, so one damaged field can never make a rebind name an unrelated session.
-   */
-  async function owned(journal) {
-    const { generation, sourceSessionId, successor, frozen, archives } = journal
-    const manifest = await files.readManifest(generation).catch(() => undefined)
-    const ids = (list) => list.map(({ sessionId, digest }) => [sessionId, digest])
-    ownedOr(manifest?.generation === generation && manifest.previous === sourceSessionId && manifest.current === successor?.sessionId
-      && manifest.frozenHead === frozen?.head && isDeepStrictEqual(ids(manifest.archives), ids(archives)))
-    await holds(sourceSessionId, frozen)
-    await holds(successor.sessionId, { head: successor.stagedHead, digest: successor.digest })
-  }
-
   /**
    * Rebind the participants from `from` to `to` (the generation's source and successor, either way round): the
    * `to` session's createdAt and the physical SeqMap, inverted when going back to the source.
    */
   async function move(journal, from, to) {
-    await owned(journal)
     const source = journal.sourceSessionId
     const [{ header }, seqMap, { origin }] = await Promise.all([store.stat(to), files.readSeqMap(journal.generation), lineageOf(source)])
     const physical = physicalSeqMap(seqMap, origin)
     await durably(FAULT.rebind, () => registry.rebind({ from, to, createdAt: header.createdAt, seqMap: to === source ? inverted(physical, from) : physical }))
   }
 
-  /** Release the source lease a generation kept past its fence (§2.8 layer 1); idempotent. */
-  function release(generation) {
+  /** The source lease a generation kept past its fence (§2.8 layer 1), now the caller's to release. */
+  function take(generation) {
     const held = memo.get(generation)
     const lease = held?.lease
     if (held !== undefined) held.lease = undefined
-    return lease?.release()
+    return lease
   }
 
+  /** Release a generation's kept lease; idempotent. */
+  const release = (generation) => take(generation)?.release()
+
   /**
-   * Every kept lease, when a job ends (done, a halt, a pause, a crash, close). A refused release is logged, never
-   * thrown: it must not replace a crash or keep the other leases.
+   * Every kept lease (a job that ends without cleanup: a halt, a pause, a crash, close). A refused release
+   * is logged, never thrown: it must not replace a crash or keep the other leases.
    */
   async function releaseAll() {
     for (const generation of memo.keys()) {
@@ -313,11 +297,8 @@ export function createSteps(deps) {
         await switchPointer(pointerOf(journal), await previousPointer(source))
       }))
     } catch (error) {
-      if (error instanceof Crash) throw error
-      // Another pointer than ours at the switch back (I2): never overwritten; the coordinator stops at published.
-      if (error?.reason === ROTATION.moved) throw new Crash(error)
       // A refused fence is retried by the next job (meanwhile finish is retried forward, equally safe).
-      if (error?.code === CODE.deferred) return journal
+      if (error instanceof Crash || error?.code === CODE.deferred) throw error
       logger?.warn(LOG.paused, journal.generation, error?.code ?? CODE.stepFailed)
       return write(journal, STATE.paused, { failure: failure ?? { code: codeOf(error), at: journal.state } })
     } finally {
@@ -327,17 +308,5 @@ export function createSteps(deps) {
     return write(journal, STATE.rolledBack, { failure })
   }
 
-  /**
-   * §2.10 I6: a write the old source accepted after the switch. The source log larger than at the backup is read; an
-   * accepted write after its frozen head flips the pointer back (the successor unwritten) or pauses. A source the owner
-   * removed by hand is not an error.
-   */
-  async function late(journal, quiesce) {
-    const location = (await store.stat(journal.sourceSessionId))?.location
-    const size = location === undefined ? undefined : (await stat(location.path).catch(() => undefined))?.size
-    if (!(size > journal.backup.bytes) || !acceptedWrite(await store.readCold(journal.sourceSessionId), journal.frozen.head)) return journal
-    return flip(journal, { code: CODE.lateWrite, at: journal.state }, quiesce)
-  }
-
-  return Object.freeze({ actions, flip, back, late, nextCoverage, releaseAll })
+  return Object.freeze({ actions, flip, back, nextCoverage, releaseAll })
 }
