@@ -2,7 +2,7 @@
  * fishball-mail-triage's browser half: one staged settings card (docs/design/settings-redesign), drawn in
  * Fishball's settings Add-ons tab (core's add-on slots) and on this row's Plugins Configure page, both backed by
  * one revision-checked owner settings transaction (src/settings.js). The Configure page keeps what the design's
- * card does not show below it: the status details, quiet hours and always-wake senders, and the review.
+ * card does not show below it: the status details and the review.
  *
  * The card uses the settings kit (client.settings-kit.js, a generated copy of fishball-core's; never edit it here),
  * loaded as a chunk and started as a sub-plugin, as core's own page does.
@@ -63,7 +63,7 @@ window.__ModuleLoader__.load({
     const HEALTH = Object.freeze({ ready: 'connected', idle: 'notConnected', auth: 'auth', tls: 'tls', 'rate-limited': 'cooldown',
       'epoch-changed': 'epochChanged', 'storage-pressure': 'storagePressure' })
     const en = {
-      status: 'Status', monitoring: 'Monitoring', model: 'Triage model', digest: 'Daily digest', advanced: 'Advanced', review: 'Review',
+      status: 'Status', monitoring: 'Monitoring', model: 'Triage model', digest: 'Daily digest', review: 'Review',
       mode: 'Mode', off: 'Off', holding: 'Holding', watch: 'Inbox watch', notConfigured: 'Not configured',
       notConnected: 'Not connected', connected: 'Connected', auth: 'Authentication failed', tls: 'TLS failed', cooldown: 'Cooldown',
       epochChanged: 'Mailbox identity changed', storagePressure: 'Storage pressure', lastScan: 'Last scan', lastClassification: 'Last classification',
@@ -71,7 +71,7 @@ window.__ModuleLoader__.load({
       unconfirmed: 'Unconfirmed', poll: 'Check every (seconds)', account: 'Account', mailbox: 'Mailbox', inbox: 'Inbox', route: 'Provider / model',
       unset: 'Not set', ready: 'Ready', unavailable: 'Unavailable', routeUnavailable: 'Model unavailable', savedUnavailable: 'saved, unavailable',
       catalogEmpty: 'No models', catalogError: 'Catalog unavailable', catalogPartial: 'Catalog incomplete', loading: 'Loading…',
-      time: 'Time', zone: 'Time zone', quiet: 'Quiet hours', from: 'From', to: 'To', senders: 'Always-wake senders',
+      time: 'Time',
       open: 'Open review', close: 'Close review',
       noBatches: 'No batches', batch: 'Batch', delivery: 'Delivery', entries: 'Entries', important: 'Important', sealed: 'Sealed', accepted: 'Accepted',
       admitted: 'Admitted', unresolved: 'Unconfirmed', dismissed: 'Dismissed', expired: 'Expired', saved: 'Saved', unsaved: 'Unsaved changes',
@@ -79,7 +79,7 @@ window.__ModuleLoader__.load({
       invalid: 'Invalid settings', conflict: 'Settings changed', modelRequired: 'Model required', retry: 'Retry',
     }
     const zh = {
-      status: '状态', monitoring: '监控', model: '分拣模型', digest: '每日摘要', advanced: '高级', review: '审阅',
+      status: '状态', monitoring: '监控', model: '分拣模型', digest: '每日摘要', review: '审阅',
       mode: '模式', off: '关闭', holding: '暂存中', watch: '收件箱监控', notConfigured: '未配置',
       notConnected: '未连接', connected: '已连接', auth: '认证失败', tls: 'TLS 失败', cooldown: '冷却中', epochChanged: '邮箱标识已更改',
       storagePressure: '存储空间不足', lastScan: '最近扫描', lastClassification: '最近分拣', nextProbe: '下次探测', nextCheck: '下次检查',
@@ -87,7 +87,7 @@ window.__ModuleLoader__.load({
       account: '帐户', mailbox: '邮箱', inbox: '收件箱', route: '提供商 / 模型', unset: '未设置', ready: '就绪', unavailable: '不可用',
       routeUnavailable: '模型不可用', savedUnavailable: '已保存，不可用', catalogEmpty: '无模型', catalogError: '模型目录不可用',
       catalogPartial: '模型目录不完整', loading: '加载中…',
-      time: '时间', zone: '时区', quiet: '免打扰时段', from: '开始', to: '结束', senders: '始终唤醒的发件人',
+      time: '时间',
       open: '打开审阅', close: '关闭审阅', noBatches: '无批次',
       batch: '批次', delivery: '投递', entries: '条目数', important: '重要邮件', sealed: '已封存', accepted: '已接受', admitted: '已接纳',
       unresolved: '未确认', dismissed: '已忽略', expired: '已过期', saved: '已保存', unsaved: '未保存的更改',
@@ -277,15 +277,6 @@ window.__ModuleLoader__.load({
           h('b', null, value), h('span', null, t(key))))))
     }
 
-    /** Quiet hours and always-wake senders: shown as the owner route serves them (they cannot be changed yet). */
-    function AdvancedCard({ kit, t, settings }) {
-      const quiet = settings.quietHours
-      return h(kit.Card, { title: t('advanced'), purpose: null },
-        h(kit.Row, { label: t('quiet') }, h(kit.Switch, { label: t('quiet'), checked: quiet.enabled, disabled: true })),
-        [['from', quiet.from], ['to', quiet.to], ['zone', fallback(settings.timeZone)], ['senders', t('unavailable')]]
-          .map(([key, value]) => h(kit.Row, { key, label: t(key) }, h('span', { className: kit.css.muted }, value))))
-    }
-
     function ReviewCard({ kit, t, data, refresh }) {
       const [open, setOpen] = React.useState(false)
       const batches = data.status.review
@@ -306,7 +297,6 @@ window.__ModuleLoader__.load({
       return h('div', { className: kit.css.page, 'data-mail-triage-page': true },
         h(MailCard, { kit, t, mail }),
         data ? h(StatusCard, { kit, t, data }) : null,
-        data ? h(AdvancedCard, { kit, t, settings: data.settings }) : null,
         data ? h(ReviewCard, { kit, t, data, refresh: mail.refresh }) : null)
     }
 
