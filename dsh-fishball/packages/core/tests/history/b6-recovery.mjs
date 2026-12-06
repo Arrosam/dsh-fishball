@@ -53,13 +53,12 @@ function classOf(journal, pointer) {
   if (journal === undefined) return 'nothing'
   const owner = pointer === undefined ? 'none' : pointer.sessionId === journal.sourceSessionId ? 'source' : pointer.sessionId === journal.successor?.sessionId ? 'successor' : 'other'
   const s = journal.state
-  if (s === REQ.done) return owner === 'source' ? 'movedBack' : 'nothing'
+  // done / published + source (I5, the pointer moved back) is HT-V3-MOVED-DT-01 (t11-keep.mjs); a crash never leaves it.
   if (REQ.recovery.terminal.includes(s)) return 'nothing'
   if (owner === 'source' && REQ.recovery.keep.includes(s)) return 'keep'
   if (owner === 'source' && REQ.recovery.fenced.includes(s)) return 'rollBack'
   if (owner === 'successor' && s === 'successor-staged') return 'published'
   if (owner === 'successor' && s === 'published') return 'forward'
-  if (owner === 'source' && s === 'published') return 'movedBack'
   return 'failClosed'
 }
 
@@ -69,7 +68,7 @@ async function stateOf(rig) {
 }
 
 /** The per-class assertions right after recovery (§2.10 settle table); nothing is ever deleted in any class. */
-async function assertRecovered(rig, cls, before, { participants = true } = {}) {
+async function assertRecovered(rig, cls, before) {
   const now = await stateOf(rig)
   const j = now.journal
   const stored = (id) => rig.store.has(id)
@@ -93,13 +92,6 @@ async function assertRecovered(rig, cls, before, { participants = true } = {}) {
     case 'forward':
       assert.ok(stateIndex(j.state) >= stateIndex(before.journal.state), 'journal went back to ' + j.state)
       assert.ok(stored(j.successor.sessionId))
-      break
-    case 'movedBack':
-      // published / done + source (I5): rebind back, rolled-back with history-pointer-moved; the pointer stays the owner's.
-      assert.equal(j.state, REQ.rolledBack)
-      assert.equal(j.failure?.code, REQ.code.pointerMoved)
-      assert.deepEqual(now.pointer, before.pointer)
-      if (participants) for (const p of rig.participants) if (p.changes.length > 0) assert.equal(p.changes.at(-1).to, rig.source, p.id + ' not rebound back')
       break
     default:
       assert.fail('unexpected class ' + cls)
@@ -129,7 +121,6 @@ async function assertFinal(rig, proc, crashed, generation, original) {
 const cut = (point, phase = 'after', occurrence = 1) => async (rig) => { const r = await rig.crashRun(point, phase, { occurrence, normalize: (await recording()).normalize }); await r.proc.rotation.close() }
 const full = (setup) => async (rig) => { const proc = await rig.start({}, setup); await rig.until(SETTLED); await rig.quiet(); await proc.rotation.close() }
 const other = (rig) => rig.writePointer({ sessionId: B6.other })
-const toSource = (rig) => rig.writePointer({ sessionId: rig.source })
 const toSuccessor = async (rig) => rig.writePointer({ sessionId: (await rig.latest()).successor.sessionId })
 const ROWS = [
   // [row, reach, change, class, coordinator only]
@@ -138,7 +129,6 @@ const ROWS = [
   // done + successor runs the I6 late-write check, which may flip back: the coordinator's (a bare recover has no flip).
   ['done, successor', full(), undefined, 'nothing', true],
   ['done, a pointer naming another session (the owner\'s pointer is followed)', full(), other, 'nothing'],
-  ['done, the pointer moved back to the source', full(), toSource, 'movedBack', true],
   ['rolled-back (with failure), source', full((rig) => { rig.store.fail.stage = nth(1, hostError()) }), undefined, 'nothing'],
   ['paused, successor', full((rig, proc) => {
     rig.participants[1].fail = nth(1, hostError())
@@ -152,7 +142,6 @@ const ROWS = [
   ['successor-staged, source', cut('journal:successor-staged'), undefined, 'rollBack'],
   ['successor-staged, successor (the swap was durable)', cut('pointer'), undefined, 'published'],
   ['published, successor', cut('journal:published'), undefined, 'forward'],
-  ['published, source (the pointer was moved back)', cut('journal:published'), toSource, 'movedBack', true],
   ['pending, a pointer naming another session', cut('journal:pending'), other, 'failClosed'],
   ['archive-verified, no pointer', cut('journal:archive-verified'), (rig) => rig.removePointer(), 'failClosed'],
   ['fenced, a pointer naming another session', cut('journal:fenced'), other, 'failClosed'],
@@ -190,7 +179,7 @@ export function registerRecoveryCases() {
           return
         }
         await recover()
-        await assertRecovered(rig, cls, before, { participants: entry === 'coordinator' })
+        await assertRecovered(rig, cls, before)
         if (proc && (cls === 'forward' || cls === 'published')) {
           await proc.manager.load()
           await proc.rotation.resume()
