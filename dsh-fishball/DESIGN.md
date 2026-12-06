@@ -547,8 +547,8 @@ The owner's decisions (2026-12-07; design branch `design/procedure-loops-arch`):
 Fishball's rule; the one new step field is **Auto-judge instructions** (`autoJudge`, 0–1000). When the
 Auto-update model is set, it judges a returning step that has them with exactly one `step_transition`
 tool call (done, redo to a named earlier step, or unsure); anything else is unsure and Fishball is woken as
-before, the task held meanwhile (≤ 30 s). Owner-review steps and redo past a pending owner review stay
-Fishball's. Task statuses stay host rules, and the old note-append on every return is removed. Redo
+before, its step's wake held meanwhile (≤ 30 s). Owner-review steps and the last stage's steps always go to
+Fishball (the owner, 2026-12-07, superseding Q13), as does a redo past a pending owner review. Task statuses stay host rules, and the old note-append on every return is removed. Redo
 takes a note; steps count their runs; a rewind drops the stale owner decision. See
 [the Task Board contract §7](<docs/plugins/fishball-taskboard.md#7-auto-update-model-the-step-judge>).
 
