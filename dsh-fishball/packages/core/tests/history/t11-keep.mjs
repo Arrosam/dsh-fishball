@@ -79,6 +79,8 @@ const V3 = Object.freeze({
   queueMs: 100,
   /** The owner's decision after review 4: no backup copy; the source log file's length and digest are journaled in frozen. */
   noBackup: Object.freeze({ field: 'backup', folder: 'backup', withdrawnState: 'backed-up', withdrawnPoint: 'backup', digest: 'sha256', encoding: 'hex' }),
+  /** NB-TAMPER: a header byte of the stored log (outside every event, so the events' digest cannot see it) is changed. */
+  tamper: Object.freeze({ marker: '"agentPreset":"', from: 'f', to: 'g' }),
   busyTurn: 'fbtest ht-v3-r4 a turn the successor manager is running',
   unrelatedTurn: 'fbtest ht-v3-agree unrelated second turn',
   /** "an unrelated stored session (12+ events)" */
@@ -265,6 +267,7 @@ export function registerKeepCases() {
   registerNbNoCopy(t)
   registerNbRecord(t)
   registerNbLate(t)
+  registerNbTamper(t)
 }
 
 // ============================================================== HT-V3-PUB: I2 publication is a compare-and-swap
@@ -1335,4 +1338,31 @@ function registerNbLate(t) {
       if (legacy) assert.ok((await fsp.readFile(kept.path).catch(() => Buffer.alloc(0))).equals(kept.bytes), 'the kept backup file changed or was deleted')
     })
   }
+}
+
+function registerNbTamper(t) {
+  t('HT-V3-NB-TAMPER-ST-01', 'a header byte inside the recorded prefix', "after done one byte of the source's stored log file inside its recorded prefix is changed (a header byte: the events and their digest stay the same), then chat.json is moved back to the source: before any participant moves the ownership check compares the file prefix with frozen.bytes/sha256 → halt with history-corrupt: the journal stays done (bytes unchanged), no participant is rebound, chat.json as moved, every session kept", async (tc) => {
+    const s = t9Scope(tc)
+    const { p } = await seededRun(s)
+    const j = await s.home.latest()
+    assert.equal(j.state, S.done, 'harness: the rotation ended ' + show({ state: j.state, failure: j.failure }))
+    const source = sourceOf(s)
+    const file = (await p.ctx.sessionPersistence.stat(source)).location.path
+    const bytes = await fsp.readFile(file)
+    const at = bytes.indexOf(V3.tamper.marker) + V3.tamper.marker.length
+    assert.ok(at > V3.tamper.marker.length - 1 && String.fromCharCode(bytes[at]) === V3.tamper.from, 'harness: no header byte to change')
+    const events = await p.events(source)
+    bytes[at] = V3.tamper.to.charCodeAt(0)
+    await fsp.writeFile(file, bytes)
+    assert.deepEqual(await p.events(source), events, 'harness: the change is visible in the events')
+    const before = p.participants.map((x) => x.changes.length)
+    const journalBytes = await fsp.readFile(path.join(s.home.directory, journalRef(j.generation)), 'utf8')
+    const pointer = foreignPointer(s.home, { sessionId: source })
+    await resumeOnce(p)
+    assert.deepEqual(p.participants.map((x) => x.changes.length), before, 'a participant was asked to rebind after the source changed')
+    assert.equal(await fsp.readFile(path.join(s.home.directory, journalRef(j.generation)), 'utf8'), journalBytes, 'the journal was rewritten')
+    assert.ok(p.logs.some((l) => l.text.includes(V3.code.corrupt)), 'no history-corrupt halt was logged')
+    assert.equal(await s.home.pointerBytes(), pointer, 'chat.json was rewritten')
+    await assertStored(p, [source, ...idsOf(j)])
+  })
 }
