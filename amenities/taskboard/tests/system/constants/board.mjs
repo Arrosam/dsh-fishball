@@ -54,13 +54,6 @@ export const TABLE = Object.freeze({
 export const HINT = Object.freeze({ startViaAttach: 'From todo you may only set dropped.' })
 export const OPEN_STATUSES = Object.freeze(['todo', 'in_progress', 'blocked', 'awaiting_review'])
 export const CLOSED_STATUSES = Object.freeze(['done', 'dropped'])
-/** C §6 (the user, 2026-11-30): the expiry notice's line for a status change, and for a status kept. */
-const EXPIRED_SUFFIX = ' (routine expired; it no longer wakes you)'
-export const EXPIRY = Object.freeze({
-  suffix: EXPIRED_SUFFIX,
-  changed: (from, to) => from + ' → ' + to + EXPIRED_SUFFIX,
-  stays: (status) => 'stays ' + status + EXPIRED_SUFFIX,
-})
 /** C §4 routes and HTTP answers (C §3.1 P: transition refusals and stale are 409). */
 export const ROUTE = Object.freeze({
   board: '/api/fishball-taskboard/board', routine: '/api/fishball-taskboard/routine',
@@ -76,10 +69,6 @@ export const ROUTE = Object.freeze({
 export const BOARD_EXTRA_KEYS = Object.freeze(['updater', 'defaultProjectId', 'projects', 'home', 'procedures'])
 export const POST_TASK_KEYS = Object.freeze(['id', 'title', 'note', 'status'])
 export const POST_MEMO_KEYS = Object.freeze(['id', 'text'])
-/** C §3 TaskView.wake.reason while a routine holds a task (065e4eaf contract change 7). */
-export const WAKE_REASON = Object.freeze({ dailyLimit: 'daily-limit', minInterval: 'min-interval' })
-/** C §4: request fields named in refusals. */
-export const FIELD = Object.freeze({ expectedVersion: 'expectedVersion', to: 'to' })
 /** Test data for routines in the system rows. */
 export const ROUTINE = Object.freeze({ oneADay: 1, largeDaily: 1000, hourSeconds: 3600 })
 /**

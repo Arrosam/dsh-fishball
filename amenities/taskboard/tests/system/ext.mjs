@@ -13,13 +13,11 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { FAKE, FakeAdapter, chunksFor } from 'fishball-test-helpers/fake-llm'
-import { importRuntime } from 'fishball-test-helpers/runtime'
+import { FakeAdapter, chunksFor } from 'fishball-test-helpers/fake-llm'
 import { FAKE_CORE } from './constants.mjs'
 
-const { createUserMessage } = await importRuntime('dsh-llm')
 const EXT = Object.freeze({
-  dshPurposes: Object.freeze(['compaction', 'session-title']), emptyPatch: '{"patch":[]}', userRole: 'user', textBlock: 'text',
+  dshPurposes: Object.freeze(['compaction', 'session-title']), emptyPatch: '{"patch":[]}', userRole: 'user',
   callPrefix: 'fbtest-tb-call-', rawChars: 20000, userKind: 'user', turnEnd: 'turn/end', userMessage: 'user/message',
 })
 const STORAGE = Object.freeze({ dir: 'storages', ext: '.json' })
@@ -53,7 +51,6 @@ export const ops = ({ ctx, model, world }) => {
     }
   }
   let callSeq = 0
-  const human = (text) => createUserMessage({ content: [{ type: EXT.textBlock, text }], source: { kind: EXT.userKind } })
   return {
     fakeWatchOutput({ output }) { watchOutput = output; return true },
     fakeWatchCalls: () => watchCalls,
@@ -93,11 +90,8 @@ export const ops = ({ ctx, model, world }) => {
     coreListHeld: () => core().heldLists.length,
     coreBudget({ turns }) { core().turnBudget = turns; return true },
     coreCurrentWork({ value }) { core().currentWork = value; return true },
-    /** Harness diagnostics: what the fake core holds (setups, the manager, whether its agent is live). */
-    coreDiag: () => { const s = core(); const agent = s.manager ? ctx.get('agents')?.get(s.manager) : undefined; return { manager: s.manager ?? null, setups: s.setups.map((x) => ({ pluginId: x.pluginId, fibers: x.fibers.size })), agentLive: Boolean(agent), agentId: agent?.id ?? null, api: Boolean(s.api), services: Boolean(ctx.get('fishballInstance')) } },
     coreNotices: ({ from = 0 } = {}) => core().notices.slice(from),
     coreNoticeCount: () => core().notices.length,
-    coreIntercepts: () => core().intercepts.map((r) => ({ pluginId: r.pluginId, types: r.types, priority: r.priority ?? 0, live: r.live })),
     coreBridgeCalls: ({ from = 0 } = {}) => core().bridgeCalls.slice(from),
     coreBridgeCount: () => core().bridgeCalls.length,
     /** The session's system prompt sections as DSH assembles them for its agent (`[{name, text}]`). */
@@ -123,7 +117,6 @@ export const ops = ({ ctx, model, world }) => {
       return typeof entry.dispose === 'function'
     },
     coreWatchCount: ({ kind, name }) => core().watches?.get(kind + ':' + name)?.count ?? 0,
-    coreTopics: () => [...core().topics.keys()],
     coreFrame: ({ topic }) => core().topics.get(topic)?.frame?.(FAKE_CORE.frameUrl) ?? null,
     /**
      * One managed session's turn-finished (CORE InterceptedEvent): every observer sees it, then the live
@@ -182,12 +175,10 @@ export const ops = ({ ctx, model, world }) => {
     async visibleTools({ sessionId, names }) { const agent = await world.agentOf(sessionId); return Object.fromEntries(names.map((n) => [n, ctx.tools.get(n, agent) !== undefined])) },
 
     // ---- the manager session
-    async humanFollowup({ sessionId, text }) { (await world.agentOf(sessionId)).followup(human(text)); return true },
     async status({ sessionId }) { const a = await world.agentOf(sessionId); return { status: a.status, turn: a.inbox.nextTurn.length, step: a.inbox.nextStep.length } },
     /** The session's stored turn ends: the reason's kind and, for a nested reason (aborted), its own kind (`cause`). */
     async turnEnds({ sessionId }) { return (await world.logEvents(sessionId)).filter((e) => e.type === EXT.turnEnd).map((e) => ({ seq: e.seq, kind: e.data.reason?.kind ?? null, cause: e.data.reason?.reason?.kind ?? null })) },
     async userTexts({ sessionId }) { return (await world.logEvents(sessionId)).filter((e) => e.type === EXT.userMessage).map((e) => ({ kind: e.data.source?.kind ?? null, text: textOf(e.data.content) })) },
-    modelId: () => FAKE,
     /** The board row's storage files as DSH's JSON storage units (<home>/storages/<domain>.json), raw text or null. */
     storageUnit: ({ domain }) => { const file = path.join(world.home, STORAGE.dir, domain + STORAGE.ext); return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null },
   }
