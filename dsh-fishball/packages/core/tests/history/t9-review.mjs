@@ -146,6 +146,31 @@ async function restart(s) {
   return p
 }
 
+/** HT-REV-09 (P2-9) [row, options]: one failure that rolls the first generation back. Shared with HT-STRESS. */
+export const LEAKS = Object.freeze([
+  ['seqmap.json persistence fails', { filesWrap: (files) => Object.freeze({ ...files, writeSeqMap: once(async () => { throw hostError() }, (...a) => files.writeSeqMap(...a)) }) }],
+  ['retirement fails', { storeWrap: (store) => new Proxy(store, { get: (target, key) => (key === 'retire' ? once(async () => { throw hostError() }, (...a) => target.retire(...a)) : typeof target[key] === 'function' ? target[key].bind(target) : target[key]) }) }],
+])
+/**
+ * HT-REV-09's scenario on scope s (t9Scope), shared with HT-STRESS (t9-flush.mjs): a seeded rotation with one
+ * LEAKS failure rolls back without leftovers; after a reboot the next real boundary rotates and cleans.
+ */
+export async function leakRun(s, options) {
+  const first = await s.open({ coordinator: 'rotation', seed: true, ...options })
+  const failed = await settle(s, first)
+  assert.ok(['rolled-back', 'paused'].includes(failed.state), 'harness: the generation did not fail (' + failed.state + ')')
+  assert.equal(await s.home.backupExists(failed.generation), false, 'the failed generation kept its backup')
+  for (const a of failed.archives) assert.equal(await first.exists(a.sessionId), false, 'the failed generation kept archive ' + a.sessionId)
+  await first.close()
+  const p = await restart(s)
+  // A boundary that failed is not retried (§2.7); the next one is: a real compaction and a settled turn.
+  await p.boundary(p.port.live() ?? await p.manager.activate())
+  // The next rotation is a later generation; the latest journal is the failed one until its job writes.
+  assert.equal((await s.home.untilAfter(failed.generation, ALL)).state, 'cleaned', 'no later rotation finished')
+  assert.deepEqual((await p.listed()).sort(), await s.home.expectedSessions(), 'orphan or duplicate sessions')
+  for (const g of await s.home.generations()) assert.equal(await s.home.backupExists(g), false, 'obsolete backup in generation ' + g)
+}
+
 export function registerT9ReviewCases() {
   const t = (id, row, title, fn) => caseTest(id, row, title, CASE, fn)
 
@@ -406,27 +431,8 @@ export function registerT9ReviewCases() {
   }
 
   // ============================================================== P2-9: a rollback leaves no searchable leftovers
-  /** [row, options]: one failure that rolls the first generation back. */
-  const LEAKS = [
-    ['seqmap.json persistence fails', { filesWrap: (files) => Object.freeze({ ...files, writeSeqMap: once(async () => { throw hostError() }, (...a) => files.writeSeqMap(...a)) }) }],
-    ['retirement fails', { storeWrap: (store) => new Proxy(store, { get: (target, key) => (key === 'retire' ? once(async () => { throw hostError() }, (...a) => target.retire(...a)) : typeof target[key] === 'function' ? target[key].bind(target) : target[key]) }) }],
-  ]
   for (const [row, options] of LEAKS) {
-    t('HT-REV-09', row, row + ' → rolled back; after a reboot and a new rotation: no orphan successor or archive, no obsolete backup, each archived prose stored once', async (tc) => {
-      const s = scope(tc)
-      const first = await s.open({ coordinator: 'rotation', seed: true, ...options })
-      const failed = await settle(s, first)
-      assert.ok(['rolled-back', 'paused'].includes(failed.state), 'harness: the generation did not fail (' + failed.state + ')')
-      assert.equal(await s.home.backupExists(failed.generation), false, 'the failed generation kept its backup')
-      for (const a of failed.archives) assert.equal(await first.exists(a.sessionId), false, 'the failed generation kept archive ' + a.sessionId)
-      await first.close()
-      const p = await restart(s)
-      // A boundary that failed is not retried (§2.7); the next one is: a real compaction and a settled turn.
-      await p.boundary(p.port.live() ?? await p.manager.activate())
-      assert.equal((await s.home.until(ALL)).state, 'cleaned', 'no later rotation finished')
-      assert.deepEqual((await p.listed()).sort(), await s.home.expectedSessions(), 'orphan or duplicate sessions')
-      for (const g of await s.home.generations()) assert.equal(await s.home.backupExists(g), false, 'obsolete backup in generation ' + g)
-    })
+    t('HT-REV-09', row, row + ' → rolled back; after a reboot and a new rotation: no orphan successor or archive, no obsolete backup, each archived prose stored once', async (tc) => leakRun(scope(tc), options))
   }
 
   // ============================================================== P2-10: a split tool turn keeps one visible send

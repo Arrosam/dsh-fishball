@@ -65,6 +65,50 @@ async function assertRolledBack(s, p, source, before, failure) {
   return j
 }
 
+/**
+ * HT-CORRUPT-ST-01's scenario on scope s (t9Scope), shared with HT-STRESS (t9-flush.mjs): a seeded rotation whose
+ * staged archive gets one changed byte → rolled back (history-verify-failed at archived), the same boundary not
+ * retried; the next real boundary (compactNow and a settled turn) restages and cleans.
+ */
+export async function corruptArchiveRun(s) {
+  let changed
+  const hold = barrier('journal:archived', 'after', {
+    onReach: async () => {
+      const id = (await s.home.latest()).archives[0].sessionId
+      const file = (await p.ctx.sessionPersistence.stat(id)).location.path
+      const text = await fsp.readFile(file, 'utf8')
+      const at = text.lastIndexOf(CORRUPT.textKey) + CORRUPT.textKey.length
+      const i = text.slice(at).search(CORRUPT.letters) + at
+      const swapped = text[i] === CORRUPT.swapFrom ? CORRUPT.swapTo : CORRUPT.swapFrom
+      await fsp.writeFile(file, text.slice(0, i) + swapped + text.slice(i + 1))
+      changed = id
+    },
+  })
+  const p = await s.open({ coordinator: 'rotation', seed: true, faults: hold.faults })
+  const source = s.home.seeded.header.id
+  const ready = p.ready()
+  await hold.reached
+  hold.open()
+  await ready
+  assert.ok(changed, 'harness: the archive was not changed')
+  const j = await s.home.until(ALL)
+  assert.equal(j.state, REQ.rolledBack)
+  assert.deepEqual(j.failure, { code: REQ.code.verifyFailed, at: 'archived' })
+  assert.equal(await p.exists(changed), false, 'the corrupt archive was kept')
+  assert.deepEqual(await s.home.pointer(), { sessionId: source })
+  const generations = await s.home.generations()
+  await p.coordinator.resume()
+  await p.quiet()
+  assert.deepEqual(await s.home.generations(), generations, 'the failed boundary was retried')
+  await p.boundary(p.port.live() ?? await p.manager.activate())
+  // The next rotation is a later generation; the latest journal is the rolled-back one until its job writes.
+  const next = await s.home.untilAfter(j.generation, ALL)
+  assert.equal(next.state, 'cleaned', 'the restaged generation ended ' + next.state + ' ' + JSON.stringify(next.failure ?? null))
+  assert.ok(next.generation > j.generation)
+  assert.notEqual(next.archives[0].sessionId, changed, 'not restaged')
+  assert.ok(next.archives.every((a) => a.verified), 'an unverified archive')
+}
+
 export function registerT9FaultCases() {
   const t = (id, row, title, fn) => caseTest(id, row, title, CASE, fn)
 
@@ -89,44 +133,7 @@ export function registerT9FaultCases() {
   }
 
   // ============================================================== HT-CORRUPT (ST, EP)
-  t('HT-CORRUPT-ST-01', 'flipped byte in a staged archive', 'one changed byte in the staged archive\'s stored frame fails verification: rolled back (history-verify-failed at archived), the same boundary is not retried, the next boundary restages and cleans', async (tc) => {
-    const s = scope(tc)
-    let changed
-    const hold = barrier('journal:archived', 'after', {
-      onReach: async () => {
-        const id = (await s.home.latest()).archives[0].sessionId
-        const file = (await p.ctx.sessionPersistence.stat(id)).location.path
-        const text = await fsp.readFile(file, 'utf8')
-        const at = text.lastIndexOf(CORRUPT.textKey) + CORRUPT.textKey.length
-        const i = text.slice(at).search(CORRUPT.letters) + at
-        const swapped = text[i] === CORRUPT.swapFrom ? CORRUPT.swapTo : CORRUPT.swapFrom
-        await fsp.writeFile(file, text.slice(0, i) + swapped + text.slice(i + 1))
-        changed = id
-      },
-    })
-    const p = await s.open({ coordinator: 'rotation', seed: true, faults: hold.faults })
-    const source = s.home.seeded.header.id
-    const ready = p.ready()
-    await hold.reached
-    hold.open()
-    await ready
-    assert.ok(changed, 'harness: the archive was not changed')
-    const j = await s.home.until(ALL)
-    assert.equal(j.state, REQ.rolledBack)
-    assert.deepEqual(j.failure, { code: REQ.code.verifyFailed, at: 'archived' })
-    assert.equal(await p.exists(changed), false, 'the corrupt archive was kept')
-    assert.deepEqual(await s.home.pointer(), { sessionId: source })
-    const generations = await s.home.generations()
-    await p.coordinator.resume()
-    await p.quiet()
-    assert.deepEqual(await s.home.generations(), generations, 'the failed boundary was retried')
-    await p.boundary(p.port.live() ?? await p.manager.activate())
-    const next = await s.home.until(ALL)
-    assert.equal(next.state, 'cleaned', 'the restaged generation ended ' + next.state + ' ' + JSON.stringify(next.failure ?? null))
-    assert.ok(next.generation > j.generation)
-    assert.notEqual(next.archives[0].sessionId, changed, 'not restaged')
-    assert.ok(next.archives.every((a) => a.verified), 'an unverified archive')
-  })
+  t('HT-CORRUPT-ST-01', 'flipped byte in a staged archive', 'one changed byte in the staged archive\'s stored frame fails verification: rolled back (history-verify-failed at archived), the same boundary is not retried, the next boundary restages and cleans', async (tc) => corruptArchiveRun(scope(tc)))
 
   t('HT-CORRUPT-EP-01', 'corrupt journal', 'a truncated journal fails closed at start: recover() rejects history-corrupt, session.start logs the refusal with its code, no manager is activated, the pointer is unchanged', async (tc) => {
     const s = scope(tc)

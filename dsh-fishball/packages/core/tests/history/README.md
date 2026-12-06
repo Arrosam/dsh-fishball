@@ -25,6 +25,7 @@ registered once on the current DSH. Each block adds one module here and one regi
 | [t9-kill.mjs](<t9-kill.mjs>) | T9 real kill | a child process SIGKILLed at a faults barrier (pointer before / after its rename, the fence's lock + lease, the kept old lease), then a fresh process recovers | HT-KILL-* | 4 |
 | [t9-faults.mjs](<t9-faults.mjs>) | T9 faults | disk full (free-space report, ENOSPC on the backup) and a corrupt staged archive / journal on the T9 rig | HT-ENOSPC-*, HT-CORRUPT-* | 4 |
 | [t9-review.mjs](<t9-review.mjs>) | T9 review regressions | one case group per finding of the independent review (P1-1 … P3-12) on the T9 rig: an uncertain pointer, journal or ownership preserves both copies and stops; each written failing first (pre-fix 655bfe06) | HT-REV-* | 33 |
+| [t9-flush.mjs](<t9-flush.mjs>) | T9 flake (§2.9 "Flush before a persistence read") | the live trigger's settled attempt not yet written by DSH when the job reads the manager's log (DSH's batching deadline and the manager's sessions.flush held, except the reader's own flush): a generation starts and is cleaned; SessionStore.readCold of a live session with a buffered tail; a 30-run stress loop of the scenarios that flaked. Failing first on 8b5fd76f | HT-FLUSH-*, HT-STRESS-* | 7 |
 | [t9-mailguard.mjs](<t9-mailguard.mjs>) (child: [t9-mailguard-world.mjs](<t9-mailguard-world.mjs>)) | T9 owner decision (§2.9, mail guard) | the five session-query tools called by the manager of a booted DSH with core (../support/core-world.mjs, scripted model, tools offered directly): denied by core's mail guard, with no sessionQuery method executed, exactly while the manager's log holds a mail notice; across rotations (notice archived / carried in the tail) | HT-MAILGUARD-* | 25 |
 | [b8-row.mjs](<b8-row.mjs>) | B8 row | `row.js` loaded by DSH's cordis in a wrapper mount: exports, Config identity, config → frozen `{enabled}` service, scope (DSH `leakedServices`, root realm), two mounts, dispose. Not testable at row level: "a non-manager agent is ignored" (no manager logic in the row; the coordinator filters) | HT-ROW-* | 15 |
 | [q6-archive-title.mjs](<q6-archive-title.mjs>) | owner Q6 (history title) | `archive-events.js` historyTitle and HISTORY.title: 'Fishball：' + the start as ISO 8601 UTC to the second (archive: first turn, zero turns: createdAt), time-zone independent, one session/title right after turn 1 | HT-ATT-* | 28 |
@@ -278,7 +279,7 @@ counted through `enabled(live)`. Waits are harness timing only (journal state, t
 
 `session.js historyPort()` and `createHistory` wiring are covered by T9 below.
 
-## Case index (T9: HT-PORT, HT-T9, HT-INT, HT-KILL, HT-ENOSPC, HT-CORRUPT)
+## Case index (T9: HT-PORT, HT-T9, HT-INT, HT-KILL, HT-ENOSPC, HT-CORRUPT, HT-REV, HT-FLUSH, HT-STRESS)
 
 The T9 rig ([t9-fixtures.mjs](<t9-fixtures.mjs>)) is one temp home and in-process DSH processes over it: the current
 DSH's session, agent loop, JSONL persistence, workspace, sqlite search (openAt first-search), token meter and basic
@@ -316,6 +317,15 @@ seen through the manager's `session/event` hook. [t9-child.mjs](<t9-child.mjs>) 
 | HT-REV-10 | EP | P2-10: a turn split after a program step whose nested dispatches are a delivered send and a private read (b3 SourceLog): the archive holds the send once; the successor carries no dispatch of the compacted root call, no copy of the send, no private payload |
 | HT-REV-11 (2 rows) | ST | P2-11: through b4's spy fs port, a fresh generation's first journal and a fresh backup folder's copy: every folder the mkdir created has its parent opened and fsynced before the file's committing rename |
 | HT-REV-12 (6 rows) | DT | P3-12: assistant/message, assistant/attempt (settle) and tool/result, user/message, turn/end, step/start (near misses) right after a completed compaction/end: the live trigger (observe → notice, b6 rig) and the restart scan (coverage) agree, and match §2.2. Passes on 655bfe06 too (a divergence guard for the shared predicate) |
+
+| ids | technique | covers (HT-FLUSH, HT-STRESS: the T9 flake, §2.9) |
+|---|---|---|
+| HT-FLUSH-ST-01 (2 rows) | ST | the first rotation of a new manager, and the next rotation of a successor manager: DSH's live-write batching deadline (dsh-session-persistence-jsonl, a setTimeout from that package) is held and, from the trigger turn's model request until the coordinator's first read of the manager's log settles, every sessions.flush of the manager waits (core's direct-reply flush included) except the one the read itself calls → a generation starts (bounded harness wait) and reaches cleaned, its source the manager |
+| HT-FLUSH-EP-01 (2 rows) | EP | SessionStore.readCold of a live (non-manager) session whose tail is still buffered → every event 0 … seq-1, and the stored log now equals it; of a stored session no longer live → its stored log |
+| HT-STRESS-ST-01 (3 rows) | ST | HT-CORRUPT-ST-01's scenario and both HT-REV-09 rows (shared functions corruptArchiveRun / leakRun), 30 fresh homes each, run back to back without sleep or retry; every run is executed and the case fails with the count of failed runs |
+
+HT-CORRUPT-ST-01 and HT-REV-09 wait for the next rotation with `T9Home.untilAfter(generation, states)`: right after the
+triggering turn the latest journal can still be the earlier, terminal one, so a plain `until` could judge it.
 
 Not covered in T9: HT-INT-02 (live arrivals during the fence) beyond HT-PORT-ST-01's waiting activation; HT-INT-06
 (cross-cwd session_event_read); ENOSPC on the successor's seqmap/manifest (written through the port's own journal

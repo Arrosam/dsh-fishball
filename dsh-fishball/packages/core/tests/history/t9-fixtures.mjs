@@ -161,6 +161,16 @@ export class T9Home {
     await untilOrFail(async () => states.includes((await this.latest())?.state), timeoutMs, 'journal ' + states.join('|'))
     return this.latest()
   }
+  /**
+   * Waits (harness) until a generation later than `generation` is in one of states. A wait for "the next
+   * rotation" must name the generation it follows: right after a triggering turn the latest journal can still be
+   * the earlier (terminal) one, because the job the trigger queued has not written its first journal yet.
+   */
+  async untilAfter(generation, states, timeoutMs = T9.wait.stateMs) {
+    const later = async () => { const j = await this.latest(); return j?.generation > generation && states.includes(j.state) }
+    await untilOrFail(later, timeoutMs, 'a generation after ' + generation + ' in ' + states.join('|'))
+    return this.latest()
+  }
   /** The sessions a finished history may store: every cleaned generation's archives and the pointer's session. */
   async expectedSessions() {
     const ids = []
@@ -279,11 +289,16 @@ export class T9Process {
     await this.turn(agent, T9.ownerText + T9.afterCompaction)
     return result
   }
-  /** A session other than the manager, made by DSH's agents in the manager's cwd (a resumable stored log). */
-  async createSession(sessionId) {
+  /** A live session other than the manager, made by DSH's agents in the manager's cwd, after one owner turn; answers its handle. */
+  async openSession(sessionId) {
     const handle = await this.ctx.get(T9.services.agents).create({ sessionId, agentOptions: { provider: INPROC.provider, model: INPROC.models.dshDefault }, meta: { cwd: this.home.cwd } })
     // One turn, so DSH has a durable log to keep (a created session with no turn is not stored).
     await this.turn(handle.agent, T9.ownerText + sessionId)
+    return handle
+  }
+  /** A session other than the manager, made by DSH's agents in the manager's cwd (a resumable stored log). */
+  async createSession(sessionId) {
+    const handle = await this.openSession(sessionId)
     await this.ctx.sessions.flush(handle.agent.session)
     await handle.dispose()
     return sessionId
