@@ -29,7 +29,7 @@ import { untilOrFail } from 'fishball-test-helpers/wait'
 import { INPROC } from '../manager/inproc.mjs'
 import { FIX, Log, text } from './b1-log.mjs'
 import { moduleOf } from './b2-fixtures.mjs'
-import { SPY, contentOf, rejectsHistory, spyFs, tempCase } from './b4-durable.mjs'
+import { SPY, contentOf, fsError, rejectsHistory, spyFs, tempCase } from './b4-durable.mjs'
 import { hostError, plain } from './b6-fixtures.mjs'
 import { REQ, T9, idOf, t9Scope } from './t9-fixtures.mjs'
 
@@ -58,6 +58,9 @@ const V3 = Object.freeze({
   successorTag: 'v3succ-',
   services: Object.freeze({ workspaces: 'workspaceRegistry' }),
   crash: 'injected crash (HT-V3 faults port)',
+  eio: 'EIO',
+  journalFile: 'journal.json',
+  generationFolder: Object.freeze(['history', '7']),
   unrelatedTurn: 'fbtest ht-v3-agree unrelated second turn',
   /** "an unrelated stored session (12+ events)" */
   unrelatedEvents: 12,
@@ -224,6 +227,7 @@ export function registerKeepCases() {
   registerMoved(t)
   registerOwn(t)
   registerAgree(t)
+  registerDur(t)
 }
 
 // ============================================================== HT-V3-PUB: I2 publication is a compare-and-swap
@@ -601,4 +605,113 @@ function registerAgree(t) {
       assert.ok(p.logs.some((l) => l.text.includes(V3.code.corrupt)), 'no history-corrupt refusal or stop was logged')
     })
   }
+}
+
+// ============================================================== HT-V3-DUR: I7 durability is fsync, not read-back
+/**
+ * Every route a coordinator write can take through a spy fs port sharing fail(op, file, args): its durable files, its
+ * journal store, and the session port's publish (routed through that journal store's writePointer).
+ */
+async function spiedRoutes(s, fail) {
+  const M = { durable: await moduleOf('durable'), journal: await moduleOf('journal') }
+  const files = M.journal.createJournalStore({ directory: s.home.directory, pointerFile: s.home.pointerFile, files: M.durable.createDurableFiles(spyFs({ fail }).port, { root: s.home.directory }) })
+  return {
+    durablePort: { fail },
+    filesWrap: () => files,
+    portWrap: (port) => Object.freeze({ ...port, publish: (next, ...rest) => files.writePointer(next, ...rest) }),
+  }
+}
+
+function registerDur(t) {
+  t('HT-V3-DUR-ST-01', 'EIO on the folder fsync after the switch', "the pointer's parent-folder fsync fails (EIO) after the forward switch put the successor's chat.json in place: the switch is aborted, chat.json holds the old pointer again (its bytes), the generation is rolled-back (history-publish-failed), the source is the live manager, nothing deleted, no participant moved", async (tc) => {
+    const s = t9Scope(tc)
+    const inj = { committed: false, done: false }
+    const fail = (op, file, args) => {
+      if (isOnto(op, args, s.home.pointerFile)) inj.committed = true
+      if (inj.committed && !inj.done && op === SPY.sync && file === s.home.directory) { inj.done = true; return fsError(V3.eio) }
+      return undefined
+    }
+    const box = {}
+    const { p } = await seededRun(s, { setup: async () => { box.bytes = await s.home.pointerBytes() }, options: await spiedRoutes(s, fail) })
+    assert.ok(inj.done, 'harness: no folder fsync after the switch was failed')
+    const j = await s.home.latest()
+    assert.equal(j.state, S.rolledBack, 'the generation is ' + show({ state: j.state, failure: j.failure }) + ', expected rolled-back')
+    assert.equal(j.failure?.code, V3.code.publishFailed, 'failure code')
+    assert.equal(await s.home.pointerBytes(), box.bytes, 'chat.json does not hold the old pointer')
+    assert.equal(idOf(p.port.live() ?? await p.manager.activate()), sourceOf(s), 'the live manager is not the source')
+    await assertStored(p, [sourceOf(s), ...idsOf(j)])
+    assert.ok(await s.home.backupExists(j.generation), 'the backup was deleted')
+    assertUntouched([p])
+  })
+
+  t('HT-V3-DUR-ST-02', "the 'published' journal renamed, then EIO", "the 'published' journal write renames, then reports EIO: the coordinator stops (no read-back reconciliation): the journal on disk stays published, chat.json names the successor, no participant moves and another resume() writes nothing; a restart finishes the generation done with every participant on the successor, nothing deleted", async (tc) => {
+    const s = t9Scope(tc)
+    const inj = { done: false }
+    const fail = (op, file, args) => {
+      if (inj.done || op !== SPY.rename || path.basename(String(args[1])) !== V3.journalFile) return undefined
+      let next
+      try { next = JSON.parse(fs.readFileSync(String(args[0]), 'utf8')) } catch { return undefined }
+      if (next.state !== S.published) return undefined
+      inj.done = true
+      fs.renameSync(String(args[0]), String(args[1]))
+      return fsError(V3.eio)
+    }
+    const { p } = await seededRun(s, { options: await spiedRoutes(s, fail) })
+    assert.ok(inj.done, "harness: the 'published' journal write was not reached")
+    const j = await s.home.latest()
+    assert.equal(j.state, S.published, 'the stopped generation moved on to ' + show({ state: j.state, failure: j.failure }))
+    assert.deepEqual(await s.home.pointer(), { sessionId: j.successor.sessionId, generation: j.generation, manifest: REQ.manifestRef(j.generation) }, 'chat.json')
+    assertUntouched([p])
+    const journalBytes = await fsp.readFile(await s.home.journalPath(j.generation), 'utf8')
+    await resumeOnce(p)
+    assert.equal(await fsp.readFile(await s.home.journalPath(j.generation), 'utf8'), journalBytes, 'the stopped coordinator wrote the journal again')
+    assertUntouched([p])
+    await p.close()
+    const next = await reopenHome(s)
+    await bounded(next.manager.activate())
+    await runIdle(s, next)
+    const last = await s.home.latest()
+    assert.equal(last.generation, j.generation, 'another generation ran')
+    assert.equal(last.state, S.done, 'the restart did not finish: ' + show({ state: last.state, failure: last.failure }))
+    assertReferences([p, next], j.successor.sessionId, sourceOf(s))
+    await assertStored(next, [sourceOf(s), ...idsOf(j)])
+    assert.ok(await s.home.backupExists(j.generation), 'the backup was deleted')
+  })
+
+  // ---------------------------------------------------------------- the file protocol over a spy fs port
+  const { old: OLD, next: NEXT } = POINTERS
+  /** [row, extra fault on the restore (chat.json.prev renamed back), expected code]. */
+  const AFTER_LINK = [['the restore succeeds', false, undefined], ['the restore fails too', true, V3.code.pointerUnknown]]
+  for (const [row, restoreFails, code] of AFTER_LINK) {
+    tempCase('HT-V3-DUR-DT-03', row, 'durable.swap: EIO on the folder fsync after the link, ' + row + ' → rejects' + (code ? ' with HistoryError ' + code + ' (the state is uncertain)' : ' and chat.json holds the expected pointer again'), async (root) => {
+      const inj = { linked: false, synced: false }
+      const w = await swapWorld(root, (op, file, args, world) => {
+        if (isOnto(op, args, world.file)) inj.linked = true
+        if (inj.linked && !inj.synced && op === SPY.sync && file === world.root) { inj.synced = true; return fsError(V3.eio) }
+        if (restoreFails && inj.synced && op === SPY.rename && String(args[0]) === world.prev) return fsError(V3.eio)
+        return undefined
+      })
+      await fsp.writeFile(w.file, line(OLD))
+      if (code) await rejectsHistory(w.durable.swap(w.file, NEXT, OLD), code)
+      else {
+        await assert.rejects(w.durable.swap(w.file, NEXT, OLD))
+        assert.deepEqual(await parsed(w.file), OLD, 'chat.json was not restored')
+      }
+      assert.ok(inj.synced, 'harness: the folder fsync after the link was not reached')
+    })
+  }
+  tempCase('HT-V3-DUR-ST-04', 'makeDirectory retried', 'makeDirectory(<root>/history/7): the first call fails on a parent fsync (EIO); the retry, with every folder now existing, opens and fsyncs <root>/history and <root> again (I7: a retry never skips a directory because it exists)', async (root) => {
+    const inj = { done: false }
+    const w = await swapWorld(root, (op) => { if (!inj.done && op === SPY.sync) { inj.done = true; return fsError(V3.eio) } return undefined })
+    const dir = path.join(root, ...V3.generationFolder)
+    await assert.rejects(w.durable.makeDirectory(dir))
+    assert.ok(inj.done, 'harness: no parent fsync was failed')
+    const from = w.log.length
+    await w.durable.makeDirectory(dir)
+    const retry = w.log.slice(from)
+    for (const parent of [path.dirname(dir), root]) {
+      const opened = retry.findIndex((e) => e.op === SPY.open && e.file === parent)
+      assert.ok(opened >= 0 && retry.some((e, i) => i > opened && e.op === SPY.sync && e.file === parent), 'the retry did not fsync ' + parent)
+    }
+  })
 }
