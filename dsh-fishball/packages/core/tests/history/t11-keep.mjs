@@ -85,6 +85,8 @@ const V3 = Object.freeze({
   noBackup: Object.freeze({ field: 'backup', folder: 'backup', withdrawnState: 'backed-up', withdrawnPoint: 'backup', digest: 'sha256', encoding: 'hex' }),
   /** NB-TAMPER: a header byte of the stored log (outside every event, so the events' digest cannot see it) is changed. */
   tamper: Object.freeze({ marker: '"agentPreset":"', from: 'f', to: 'g' }),
+  /** Round 6 (Astra's review of 524e6cb8). */
+  r6: Object.freeze({ busy: 'busy' }),
   /** Round 5 (Astra's review of ddbb7c0e). */
   r5: Object.freeze({ prose: 'prose', historySource: '/src/history/', callerFrame: 2, deferred: 'deferred', legacyState: 'backed-up', rotations: 2, participants: Object.freeze(['t9-first', 't9-second', 't9-third']), successorWrite: 'fbtest ht-v3-r5 the successor accepted this', directReply: 'plugin:fishball/direct-reply', planMode: 'plan/mode', verifyFailed: 'history-verify-failed', blocker: 'rebind-card-open', message: 'fbtest ht-v3-r5 an owner message after the deferred switch', stepMs: 400, notJson: '{"sessionId": ', noSession: '{"note":"not a pointer"}\n', changed: ' (edited)', damaged: '{"sessionId":"session-fishball-ht-v3-damaged","generation":-1}\n' }),
   busyTurn: 'fbtest ht-v3-r4 a turn the successor manager is running',
@@ -288,6 +290,7 @@ export function registerKeepCases() {
   registerR5Restart(t)
   registerR5LateIo(t)
   registerR6Window()
+  registerR6Wait(t)
 }
 
 // ============================================================== HT-V3-PUB: I2 publication is a compare-and-swap
@@ -1905,5 +1908,29 @@ function registerR6Window() {
     await w.restarted.swap(w.file, NEXT, OLD)
     await w.restarted.swap(w.file, THEIRS, NEXT)
     assert.deepEqual(await parsed(w.file), plain(THEIRS), 'chat.json after the two switches')
+  })
+}
+
+// ---------------------------------------------------------------- R6-WAIT: a deferred switch back keeps the job waiting
+function registerR6Wait(t) {
+  t('HT-V3-R6-WAIT-ST-01', 'late write, the switch back deferred', "B6 rig: after done the old source accepts a late owner message while the manager is busy (the flip's quiesce defers): the job waits — the done generation stays the latest and no new generation is even considered (enabled() not asked), so the late write stays watched; once idle the next job switches back: rolled-back (history-late-write)", async (tc) => {
+    const rig = await Rig.create()
+    tc.after(() => rig.dispose())
+    const proc = await rig.start()
+    tc.after(() => proc.rotation.close())
+    await rig.until([S.done, S.rolledBack, S.paused])
+    const j = await rig.latest()
+    assert.equal(j.state, S.done, 'harness: the rotation ended ' + show({ state: j.state, failure: j.failure }))
+    await rig.store.append(rig.source, [LOG().events.find((e) => e.type === T9.event.user)])
+    proc.manager.refuse = V3.r6.busy
+    const asked = proc.enabledCalls.length
+    await proc.rotation.resume()
+    const waiting = await rig.latest()
+    assert.deepEqual([waiting.generation, waiting.state], [j.generation, S.done], 'the latest generation after the deferred switch back')
+    assert.equal(proc.enabledCalls.length, asked, 'a new generation was considered while the late write waits')
+    proc.manager.refuse = undefined
+    await proc.rotation.resume()
+    const last = await rig.latest()
+    assert.deepEqual([last.generation, last.state, last.failure?.code], [j.generation, S.rolledBack, V3.code.lateWrite], 'once idle')
   })
 }
