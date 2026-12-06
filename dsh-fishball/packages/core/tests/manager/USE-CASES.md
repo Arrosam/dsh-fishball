@@ -35,7 +35,7 @@ One scenario per SDK, two boots of one home under the repo's TEST_HOMES (os.tmpd
 | MGR-SET-ST-02 | ST across restart | POST then GET in B | the same id |
 | MGR-SET-EP-01 | EP | `agentPresets.presetForSession` (0.2.2-rc.1 only) | effective preset `fishball` (recorded, else the default) |
 | MGR-SET-EP-01b | EP | `agentPresets.defaultId` | `fishball` |
-| MGR-SET-EP-02 | EP | manager request tools minus core's own | exactly read, read_image, working_directory, ask_user_question (the user, 2026-11-18: "用DSH自带的提问工具") |
+| MGR-SET-EP-02 | EP | manager request tools minus core's own | exactly read, read_image, working_directory, ask_user_question (the user, 2026-11-18: "用DSH自带的提问工具"), and DSH's five session search tools (history trim Q2, the owner 2026-12-06) |
 | MGR-SET-EP-03 | EP | manager system prompt | has session_message, approval_answer; none of message_session, answer_approval, list_plugins, watch_session |
 | WD-PERSONA-EP-01 / 01b | EP | core's contract `WATCHDOG`, `MCP.tools.sessionStart` | frozen; tools exactly `{sessionStart: watchdog_session_start, brief: watchdog_brief}`; `session_start` |
 | WD-PERSONA-EP-02 | EP | `PERSONA_ROLE` | one sentence names watchdog_session_start, then session_start after "instead of", conditional on a DSH offering Watchdog |

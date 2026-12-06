@@ -51,7 +51,7 @@ export const CORE_OWN = Object.freeze({
   entries: Object.freeze([
     'schedule', 'open-in-app', 'terminal-controller', 'dsh-instance',
     'preset-standard', 'preset-ptc', 'preset-cordis', 'preset-minimal',
-    'sandbox-policy', 'approval', 'permission', 'agent-preset-registry',
+    'sandbox-policy', 'approval', 'permission', 'agent-preset-registry', 'session-query-sqlite',
     'ui-subagent', 'ui-schedule', 'ui-permission', 'ui-agent-preset', 'entry-customization', 'ui-open-in-app', 'ui-sidebar-terminal', 'ui-sidebar-files', 'ui-model-selection',
     'ui-settings-general',
   ]),
