@@ -46,9 +46,9 @@ window.__ModuleLoader__.load({
       failed: 'failed',
       stateTone: Object.freeze({ ready: 'info', failed: 'danger' }),
       neutralTone: 'neutral',
-      /** The Fishball port row's cases (PortRow, its `port.<case>` words) and each one's Tag tone; busy is the warning. */
-      portCase: Object.freeze({ listening: 'listening', busy: 'busy', automatic: 'automatic' }),
-      portTone: Object.freeze({ listening: 'info', busy: 'warning', automatic: 'neutral' }),
+      /** The Fishball port row's cases (PortRow, its `port.<case>` words) and each one's Tag tone. */
+      portCase: Object.freeze({ listening: 'listening', automatic: 'automatic' }),
+      portTone: Object.freeze({ listening: 'info', automatic: 'neutral' }),
       /**
        * The running state in which a saved Fishball port that differs from the launch's asks for a
        * restart (the port applies at the next start), and that tag's tone.
@@ -66,7 +66,7 @@ window.__ModuleLoader__.load({
       pendingDotPx: 12,
     })
     /** Classes the main card's model block reuses too (`statusRow`, `hint`), so their rules live once, here. */
-    const CLS = Object.freeze({ status: 'fb-instance-status', statusRow: 'fb-instance-status-row', statusHead: 'fb-instance-status-head', statusTitle: 'fb-instance-status-title', hint: 'fb-instance-hint', code: 'fb-instance-code', card: 'fb-instance-card' })
+    const CLS = Object.freeze({ status: 'fb-instance-status', statusRow: 'fb-instance-status-row', statusHead: 'fb-instance-status-head', statusTitle: 'fb-instance-status-title', hint: 'fb-instance-hint', code: 'fb-instance-code', card: 'fb-instance-card', warn: 'fb-instance-warn' })
     /**
      * Layout tokens shared with the main card's own rules. The sheet id is the V2 card's: each page
      * mounts one sheet under it (the main card mounts these rules plus its own). The look uses DSH's
@@ -82,6 +82,7 @@ window.__ModuleLoader__.load({
       stackGap: '6px',
       rowPadding: '12px 16px',
       hintSize: '12px',
+      warnPadding: '6px 10px',
       lineHeight: '1.5',
     })
     const css = [
@@ -93,6 +94,8 @@ window.__ModuleLoader__.load({
       `.${CLS.card}>*+*{border-top:.5px solid var(--dsw-alias-border-l2)}`,
       `.${CLS.statusHead}{display:flex;align-items:center;justify-content:space-between;gap:${STYLE.blockGap}}`,
       `.${CLS.statusTitle}{font:var(--dsw-font-s-strong-14);color:var(--dsw-alias-label-primary)}`,
+      // A warning notice (the busy Fishball port): DSH's warn state tokens, as its own warning notices.
+      `.${CLS.warn}{margin:0;padding:${STYLE.warnPadding};border-radius:var(--dsw-radius-md);background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-label);font:var(--dsw-font-xs-13);line-height:${STYLE.lineHeight}}`,
       `.${CLS.statusRow}{display:flex;align-items:center;flex-wrap:wrap;gap:${STYLE.stackGap};color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);line-height:${STYLE.lineHeight}}`,
     ].join('')
 
@@ -234,9 +237,10 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * The Fishball port, read-only (status `launch`, src/host/routes.js): "Automatic" without a
-     * requested port; with one, the port the ready child listens on, or the busy warning with the
-     * requested and the actual port. Nothing while a requested port's child is not running.
+     * The Fishball port, read-only (status `launch`, src/host/routes.js): the port in effect, so
+     * "Automatic" without a requested port and "Listening on <port>" for the port the ready child
+     * listens on (the automatic one when the requested port was busy). Nothing while a requested
+     * port's child is not running. A busy requested port is PortBusy's warning, beside it.
      */
     /**
      * Whether the instance's saved Fishball port (`launch.configuredPort`) differs from the one the
@@ -249,12 +253,22 @@ window.__ModuleLoader__.load({
     function PortRow({ t, launch }) {
       if (launch === null || typeof launch !== 'object') return null
       const CASE = STATUS_UI.portCase
-      const kind = launch.requestedPort === null ? CASE.automatic : launch.port === null ? null : launch.busy ? CASE.busy : CASE.listening
+      const kind = launch.requestedPort === null ? CASE.automatic : launch.port === null ? null : CASE.listening
       if (kind === null) return null
-      const text = t('port.' + kind, { p: kind === CASE.busy ? launch.requestedPort : launch.port, q: launch.port })
+      const text = t('port.' + kind, { p: launch.port })
       return h('div', { className: CLS.statusRow, 'data-fishball-instance-port': kind },
         h('span', null, t('port')),
         h(Tag, { tone: STATUS_UI.portTone[kind] }, text))
+    }
+
+    /**
+     * The busy-port warning (Decision 1; it moved here from Fishball's page: the port is only the
+     * instance's): the requested port was taken at launch, so the ready child runs on another one.
+     */
+    function PortBusy({ t, launch }) {
+      if (launch?.busy !== true || !Number.isSafeInteger(launch.port)) return null
+      return h('p', { className: CLS.warn, role: 'alert', 'data-fishball-instance-port-busy': true },
+        t('port.busy', { p: launch.requestedPort, q: launch.port }))
     }
 
     /**
@@ -295,6 +309,7 @@ window.__ModuleLoader__.load({
             portRestartNeeded(status) ? h(Tag, { tone: STATUS_UI.restartTone }, h('span', { 'data-fishball-instance-restart-needed': true }, t('port.restartNeeded'))) : null,
             h(RestartAction, { t, status, setStatus }))),
         h(PortRow, { t, launch: status?.launch }),
+        h(PortBusy, { t, launch: status?.launch }),
         reason ? h('p', { className: CLS.hint }, reason) : null,
         // A failed start's specific cause (host.js, already sanitized and bounded by the route).
         typeof status?.detail === 'string' && status.detail ? h('p', { className: CLS.hint, 'data-fishball-instance-detail': true }, status.detail) : null,

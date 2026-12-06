@@ -32,13 +32,14 @@ parent is connected and the URL changes or the link reconnects. Delivery state, 
 `GET api/fishball/exposure`: `sent` (with the parent's name) / `waiting` / `refused` / `none` (no URL or no parent).
 Test: `POST api/fishball/exposure/test {url}` → `reachable | unreachable | not-fishball | blocks-framing`.
 
-The Exposed URL card and the read-only Fishball port row show only in a hosted child (the main DSH's Fishball entry
-and the fixed port exist only there).
+The Exposed URL card shows only in a hosted child (the main DSH's Fishball entry exists only there). Fishball's own
+settings do not show the port: it is the instance's (the owner, 2026-12-06).
 
 ## Instance (dsh-instance, main profile + child-side row)
 
-- Fishball port: the instance row's config key `childPort` (Schema natural 1024–65535, volatile, absent = automatic),
-  edited on the instance's settings page beside **Enabled**. The host reads it live at each launch (as `enabled`).
+- Fishball port: the instance row's config key `childPort` (Schema natural 1–65535, volatile, absent = automatic),
+  edited on the instance's settings page beside **Enabled**, with the design's tip as its hint. A low port this user
+  may not bind is treated as busy by the launch probe. The host reads it live at each launch (as `enabled`).
 - The child-side row reads core's `exposure.url` (published setting name, like core reads
   `dsh-instance-child.targetUrl`) and sends `{exposedUrl}` to the host over the authenticated lifecycle wire; the host
   keeps it privately for the next launch (a stray `port` from an older child or file is ignored).
@@ -51,7 +52,8 @@ and the fixed port exist only there).
   (the inspector stays off), no own TLS, plugin operations still run from the main DSH.
 - Child routes (authenticated, page-relative): `GET api/dsh-instance-child/launch` → `{version, requestedPort, port,
   busy, trustedHost}`; `POST api/dsh-instance-child/restart` carries `{exposedUrl}` and asks the host to restart Fishball.
-- The instance page's status line shows the port state (Automatic / Listening on / busy warning) and **Restart needed**
+- The instance page's status line shows the port in effect (Automatic / Listening on), a warning notice when the saved
+  port was busy at launch, and **Restart needed**
   beside **Restart** while the saved `childPort` differs from the running start's (`GET /api/dsh-instance/status`
   `launch.configuredPort` vs `launch.requestedPort`).
 

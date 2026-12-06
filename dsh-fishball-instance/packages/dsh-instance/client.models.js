@@ -48,7 +48,7 @@ window.__ModuleLoader__.load({
      */
     const FIELD = Object.freeze({ enabled: 'enabled', childPort: 'childPort' })
     const LAUNCH_FIELDS = Object.freeze([FIELD.enabled, FIELD.childPort])
-    const PORT = Object.freeze({ min: 1024, max: 65535 })
+    const PORT = Object.freeze({ min: 1, max: 65535 })
     /**
      * The page's own actions (src/host/routes.js INSTANCE_ROUTE, page-relative): Reconnect answers
      * `{ok}` or `{ok: false, code}`; Open answers `{ok: true, url}`, opened in a new tab with no
@@ -143,7 +143,9 @@ window.__ModuleLoader__.load({
       summary: 'Fishball\'s private instance: how DSH starts it.',
       'field.enabled': 'Enabled',
       // The design's range phrase for the Fishball port (mockup.js check('port')).
-      'port.range': '1024–65535',
+      'port.range': '1–65535',
+      // The design's approved tip for the Fishball port (copy.js fb.port, before the port moved here).
+      portHint: 'A fixed local port for Fishball\'s DSH, so a tunnel can point straight at it. Empty: automatic. Restart Fishball to apply; if the port is busy, Fishball starts on an automatic port and warns with the port it used. Sign-in stays required on this port.',
       launch: 'Launch',
       actions: 'Fishball',
       reconnect: 'Reconnect',
@@ -214,7 +216,8 @@ window.__ModuleLoader__.load({
       title: '实例',
       summary: 'Fishball 的私有实例：DSH 如何启动它。',
       'field.enabled': '启用',
-      'port.range': '1024–65535',
+      'port.range': '1–65535',
+      portHint: 'Fishball 所在 DSH 的固定本地端口，方便隧道直接指向它。留空：自动分配。重启 Fishball 后生效；如果启动时端口被占用，Fishball 会改用自动端口，并提示实际使用的端口。此端口仍需登录。',
       launch: '启动',
       actions: 'Fishball',
       reconnect: '重新连接',
@@ -519,7 +522,8 @@ window.__ModuleLoader__.load({
               id: portId, label: t('port'), text: state.fields[FIELD.childPort].text, numeric: true, placeholder: t('port.automatic'),
               invalid: state.fields[FIELD.childPort].invalid, invalidLabel: t('port.range'),
               disabled: !state.writable || state.saving, onEdit: (text) => actions.edit(FIELD.childPort, text),
-            }))))
+            }),
+            compact ? null : h('p', { className: CLS.hint }, t('portHint')))))
     }
 
     /** Both placements share one editor and one status poll per mounted editor. */

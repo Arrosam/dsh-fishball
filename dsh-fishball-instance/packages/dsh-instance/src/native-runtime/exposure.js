@@ -60,7 +60,10 @@ export async function readExposure(root) {
 /** Keeps a normalized exposure for the next launch (private file, atomic replace). */
 export const writeExposure = (root, exposure) => writePrivate(exposureFile(root), { format: EXPOSURE.format, exposedUrl: exposure.exposedUrl })
 
-/** Whether the loopback port is free: one listen, then close. Any listen failure counts as busy. */
+/**
+ * Whether the loopback port is free: one listen, then close. Any listen failure counts as busy, so a
+ * privileged port this user may not bind (EACCES) falls back to an automatic port with the busy warning.
+ */
 export function portFree(port) {
   return new Promise((resolve) => {
     const probe = net.createServer()

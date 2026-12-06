@@ -137,12 +137,13 @@ Fishball tab is `client.fishball.js`, below):
   when the connector UI provides it; otherwise it opens the child in a new tab. Use `127.0.0.1`,
   `localhost` or the configured HTTPS URL below;
 - `enabled` (saving it off stops the child at once, on starts it; private data is kept) and
-  **Fishball port** (`childPort`, 1024–65535, empty = automatic; saved with the same Save, applied at
-  the next start: below);
+  **Fishball port** (`childPort`, 1–65535, empty = automatic; saved with the same Save, applied at
+  the next start: below), with its hint under it;
 - **Model for Fishball**: model sync;
-- the Fishball port's state in the status line (below): "Automatic", "Listening on <port>", or the
-  warning "<port> in use · on <actual port>", and **Restart needed** beside **Restart** while the
-  saved port differs from the running start's. `GET /api/dsh-instance/status` carries it as
+- the Fishball port's state in the status line (below): the port in effect ("Automatic" or
+  "Listening on <port>"), a warning notice "<port> in use · on <actual port>" when the saved port was
+  busy at launch, and **Restart needed** beside **Restart** while the saved port differs from the
+  running start's. `GET /api/dsh-instance/status` carries it as
   `launch: {requestedPort, port, busy, configuredPort}`.
 
 ## Fishball port and Exposed URL
@@ -150,13 +151,14 @@ Fishball tab is `client.fishball.js`, below):
 Fishball's own port may be published and bound (settings redesign, Decision 2).
 
 - **Fishball port** is this DSH's setting (the owner, 2026-12-06): the instance row's config key
-  `childPort` (1024–65535, absent = automatic), set in the instance's settings page beside
+  `childPort` (1–65535, absent = automatic), set in the instance's settings page beside
   **Enabled** (Plugins → Fishball instance, or Settings → Fishball). It applies at the next Fishball
   start: the instance reads it at each launch, checks that `127.0.0.1:<port>` is free and starts
-  Fishball on it; if the port is busy, Fishball starts on an automatic port and the instance page
-  and Fishball show the warning with the port it used (Decision 1, an assumption the owner may
-  revise). While the saved port differs from the running start's, the status line shows
-  **Restart needed** beside **Restart**. Fishball only shows the port, read-only.
+  Fishball on it; if the port is busy, or is a low port this user may not bind, Fishball starts on
+  an automatic port and the instance page shows the warning with the port it used (Decision 1, an
+  assumption the owner may revise). While the saved port differs from the running start's, the
+  status line shows **Restart needed** beside **Restart**. Fishball's own settings do not show the
+  port: Fishball is a complete DSH the instance manages.
 - **Exposed URL** is Fishball's setting (`exposure.url` in core's row). The child-side row reads it
   through DSH's settings and reports it to this DSH over the authenticated lifecycle wire (channel
   `child-exposure`); this DSH keeps it in `<home>/fishball/runtime/exposure.json` and, at the next

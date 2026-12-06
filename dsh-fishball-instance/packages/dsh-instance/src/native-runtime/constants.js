@@ -516,8 +516,9 @@ export const CHILD_MODEL = Object.freeze({
  *   `child-exposure` channel, on which the child asks and the host answers (the reverse of the other
  *   channels); the host keeps it in `file` under the runtime root for the next launch
  *   (src/native-runtime/exposure.js).
- * - `port`: the fixed port's bounds, the one source for the schema and the launch read; a busy port
- *   launches on RUNTIME.automaticPort (Decision 1);
+ * - `port`: the fixed port's bounds (the owner, 2026-12-06: 1–65535), the one source for the schema and
+ *   the launch read; a busy port launches on RUNTIME.automaticPort (Decision 1). A low port this user
+ *   may not bind is not refused here: the launch probe cannot listen on it, so it is treated as busy;
  * - `url`: core's Exposed URL rule (owned by core src/exposure/url.js; restated, keep in step):
  *   https, or http only on a loopback host; no user or password; no `?` or `#` anywhere in the
  *   text. A non-loopback host of a valid URL becomes `--trusted-host`. Each value is checked on its
@@ -535,7 +536,7 @@ export const EXPOSURE = Object.freeze({
   code: Object.freeze({ unavailable: 'EXPOSURE_CHANNEL_UNAVAILABLE' }),
   file: 'exposure.json',
   format: 1,
-  port: Object.freeze({ min: 1024, max: 65535 }),
+  port: Object.freeze({ min: 1, max: 65535 }),
   url: Object.freeze({
     secure: 'https:',
     plain: 'http:',
