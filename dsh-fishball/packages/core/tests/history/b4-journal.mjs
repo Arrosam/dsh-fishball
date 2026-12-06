@@ -24,18 +24,17 @@ const REQ = Object.freeze({
   /** The success path in order (§2.10 "States"). */
   success: Object.freeze(['pending', 'planned', 'archived', 'archive-verified', 'fenced', 'successor-staged',
     'published', 'done']),
-  /** No transition entry; nothing leaves rolled-back or paused, not even a same-state update. */
-  terminal: Object.freeze(['done', 'rolled-back', 'paused']),
+  /** No transition entry; nothing leaves done or rolled-back, not even a same-state update (R1: forward only after publication). */
+  terminal: Object.freeze(['done', 'rolled-back']),
   rolledBack: 'rolled-back',
-  paused: 'paused',
-  /** done alone keeps two edges: to rolled-back (I5 pointer moved back, I6 flip back) and to paused (I6). */
-  done: 'done',
+  /** published only goes forward (R1): no roll back after publication. */
+  published: 'published',
   /** §2.5: pending … archive-verified retry from planned. */
   reuseArchives: Object.freeze(['pending', 'planned', 'archived', 'archive-verified']),
   retryState: 'planned',
   firstState: 'pending',
-  /** Not states: backed-up never shipped (R4: no legacy journals). */
-  unknownStates: Object.freeze(['idle', 'backed-up', '']),
+  /** Not states: backed-up never shipped (R4), paused is gone (R1). */
+  unknownStates: Object.freeze(['idle', 'backed-up', 'paused', '']),
   firstGeneration: 0,
   pointerMaxChars: 4096,
   /** A pointer with a usable sessionId but an invalid generation or manifest fails closed with this reason (owner 2026-12-06). */
@@ -47,15 +46,11 @@ const REQ = Object.freeze({
 const ALL_STATES = Object.freeze([...REQ.success, ...REQ.terminal.filter((s) => !REQ.success.includes(s))])
 const STEPPING = Object.freeze(REQ.success.filter((s) => !REQ.terminal.includes(s)))
 const nextOf = (state) => REQ.success[REQ.success.indexOf(state) + 1]
-/** Every state pending … published may end rolled-back or paused (the fence's archive-verified too). */
-const FAILURE_EDGES = Object.freeze([REQ.rolledBack, REQ.paused])
-/** The oracle: a stepping state → itself, next, a failure edge or the recovery retry; done → a failure edge only; nothing
- * from rolled-back, paused or an unknown state. */
+/** The oracle: a stepping state → itself, next, rolled-back (only before published) or the recovery retry; nothing from
+ * done, rolled-back or an unknown state. */
 const legal = (from, to) => {
-  if (!ALL_STATES.includes(to)) return false
-  if (from === REQ.done) return FAILURE_EDGES.includes(to)
-  return STEPPING.includes(from) &&
-    (from === to || to === nextOf(from) || FAILURE_EDGES.includes(to) || (REQ.reuseArchives.includes(from) && to === REQ.retryState))
+  if (!ALL_STATES.includes(to) || !STEPPING.includes(from)) return false
+  return from === to || to === nextOf(from) || (from !== REQ.published && to === REQ.rolledBack) || (REQ.reuseArchives.includes(from) && to === REQ.retryState)
 }
 
 // Fixtures (shaped by §2.1).

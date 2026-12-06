@@ -1,8 +1,8 @@
 /**
  * The rotation's actions (ARCHITECTURE.md §2.3, §2.4, §2.7, §2.10): one function per action name of HISTORY.transitions,
- * each doing its step's writes and returning the journal in the next state, the one pointer switch and the flip back.
+ * each doing its step's writes and returning the journal in the next state, and the late-write check after `done`.
  * rotation.js runs them in table order; recovery.js settle decides every failure. Add and switch only (§2.10 I1, I2):
- * no action removes, retires or rewrites anything that existed before it.
+ * no action removes, retires or rewrites anything that existed before it, and nothing switches back.
  *
  * Identity across generations: a manager log produced by generation p is described by p's manifest
  * (its coverage) and seqmap (its SeqMap); lineageOf finds them. Generation 0 has neither.
@@ -15,13 +15,12 @@ import { physicalSeqMap, successorEvents } from './successor-events.js'
 import { VERIFY, verifyArchive, verifyContext, verifyOwners } from './verify.js'
 import { eventsDigest } from './session-store.js'
 import { HISTORY } from './constants.js'
-import { codeOf, HistoryError } from './errors.js'
+import { HistoryError } from './errors.js'
 import { admit, deferred } from './fence.js'
-import { acceptedWrite } from './recovery.js'
 import { Crash } from './writer.js'
 import { selectionIn } from '../manager/session.js'
 
-const { state: STATE, logCode: CODE, rotation: ROTATION, log: LOG } = HISTORY
+const { state: STATE, logCode: CODE, rotation: ROTATION, log: LOG, event: EVENT } = HISTORY
 const { fault: FAULT } = ROTATION
 
 /** A Verdict that is not ok becomes the step's failure. */
@@ -32,11 +31,11 @@ function required(verdict) {
 /** Owner messages and assistant entries of the turns: an archive's message count (manifest). */
 const messagesOf = (turns) => turns.reduce((count, { user, assistant }) => count + (user === undefined ? 0 : 1) + assistant.length, 0)
 
-/** The SeqMap that moves references back from the successor to the source (a post-publication rollback). */
-const inverted = ({ seqs, turns }, successor) => ({
-  seqs: seqs.map(({ successorSeq, source }) => ({ successorSeq: source.seq, source: { sessionId: successor, seq: successorSeq } })),
-  turns: turns.map(({ sourceTurn, successorTurn }) => ({ sourceTurn: successorTurn, successorTurn: sourceTurn })),
-})
+/**
+ * Whether a log accepted a write after `head` (§2.10 I6): any event but the session/end-seed a resume of
+ * a staged log appends. Events are contiguous from seq 0, so seq is the index.
+ */
+const acceptedWrite = (events, head) => events.slice(head + 1).some(({ type }) => type !== EVENT.endSeed)
 
 /** The marker a fence callback returns when the plan no longer matches the frozen log. */
 const STALE = Symbol('stale-plan')
@@ -109,24 +108,6 @@ export function createSteps(deps) {
 
   /** The pointer this generation publishes. */
   const pointerOf = ({ successor, generation }) => ({ sessionId: successor.sessionId, generation, manifest: files.manifestRef(generation) })
-
-  /**
-   * §2.10 I2: the one pointer switch, forward and back, a compare-and-swap from `from` (`ready` runs right before it).
-   * A failed switch has put `from` back; one whose restore failed too is uncertain and halts the coordinator.
-   */
-  async function switchPointer(from, to, ready) {
-    try {
-      await durably(FAULT.pointer, () => manager.publish(to, from, ready))
-    } catch (error) {
-      throw error?.code === CODE.pointerUnknown ? new Crash(error) : error
-    }
-  }
-
-  /** The pointer that named the source before this generation published (none of history's fields for generation 0). */
-  async function previousPointer(sessionId) {
-    const { generation } = await lineageOf(sessionId)
-    return generation === undefined ? { sessionId } : { sessionId, generation, manifest: files.manifestRef(generation) }
-  }
 
   const actions = {
     async plan(journal) {
@@ -211,16 +192,20 @@ export function createSteps(deps) {
     },
 
     /**
-     * The commit point. A card, notice or reminder admitted during the fenced span refuses the switch (review-2
-     * item 8), and so does any written output that is no longer what was verified: both are re-checked with the
-     * compare-and-swap, at the rename.
+     * The commit point (§2.10 I2), a compare-and-swap from the pointer the fence read. A card, notice or reminder admitted
+     * during the fenced span refuses the switch (review-2 item 8), and so does any written output that is no longer what
+     * was verified: both are re-checked right before the rename. An uncertain switch halts the coordinator.
      */
     async publish(journal) {
-      const source = journal.sourceSessionId
-      await switchPointer(memoOf(journal.generation).expected ?? await previousPointer(source), pointerOf(journal), async () => {
-        await admit(registry, source)
+      const ready = async () => {
+        await admit(registry, journal.sourceSessionId)
         await unchanged(journal)
-      })
+      }
+      try {
+        await durably(FAULT.pointer, () => manager.publish(pointerOf(journal), memoOf(journal.generation).expected, ready))
+      } catch (error) {
+        throw error?.code === CODE.pointerUnknown ? new Crash(error) : error
+      }
       return write(journal, STATE.published)
     },
 
@@ -228,7 +213,7 @@ export function createSteps(deps) {
     async finish(journal) {
       const live = await manager.reopen()
       if (live?.id !== journal.successor.sessionId) throw new HistoryError(CODE.reopenFailed)
-      await move(journal, journal.sourceSessionId, journal.successor.sessionId)
+      await rebind(journal)
       return write(journal, STATE.done)
     },
   }
@@ -264,86 +249,39 @@ export function createSteps(deps) {
     ownedOr(staged !== undefined && eventsDigest(staged.slice(0, successor.stagedHead + 1)) === successor.digest)
   }
 
-  /** Rebind the participants from `from` to `to` (either way round): `to`'s createdAt, the SeqMap inverted going back. */
-  async function move(journal, from, to) {
+  /** Move every participant's references from the source to the successor (I4 first): its createdAt, the physical SeqMap. */
+  async function rebind(journal) {
     await owned(journal)
-    const source = journal.sourceSessionId
-    const [{ header }, seqMap, { origin }] = await Promise.all([store.stat(to), files.readSeqMap(journal.generation), lineageOf(source)])
-    const physical = physicalSeqMap(seqMap, origin)
-    await durably(FAULT.rebind, () => registry.rebind({ from, to, createdAt: header.createdAt, seqMap: to === source ? inverted(physical, from) : physical }))
+    const { sourceSessionId: from, successor: { sessionId: to }, generation } = journal
+    const [{ header }, seqMap, { origin }] = await Promise.all([store.stat(to), files.readSeqMap(generation), lineageOf(from)])
+    await durably(FAULT.rebind, () => registry.rebind({ from, to, createdAt: header.createdAt, seqMap: physicalSeqMap(seqMap, origin) }))
   }
 
-  /** Release the source lease a generation kept past its fence (§2.8 layer 1); idempotent. */
-  function release(generation) {
-    const held = memo.get(generation)
-    const lease = held?.lease
-    if (held !== undefined) held.lease = undefined
-    return lease?.release()
-  }
-
-  /** Every kept lease, when a job ends; a refused release is logged, never thrown (it must not replace a crash). */
+  /**
+   * Every source lease a generation kept past its fence (§2.8 layer 1), when a job ends; a refused release is logged,
+   * never thrown (it must not replace a crash).
+   */
   async function releaseAll() {
-    for (const generation of memo.keys()) {
-      try { await release(generation) } catch (error) { logger?.warn(LOG.leaseRelease, error?.name ?? String(error)) }
+    for (const { lease } of memo.values()) {
+      try { await lease?.release() } catch (error) { logger?.warn(LOG.leaseRelease, error?.name ?? String(error)) }
     }
     // A job's decoded source and plan are not kept past it (a later job rebuilds the plan from disk).
     memo.clear()
   }
 
-  /** The pointer names the source after publication (the flip's switch, or moved by something else): references follow. */
-  async function back(journal, failure) {
-    await move(journal, journal.successor.sessionId, journal.sourceSessionId)
-    return write(journal, STATE.rolledBack, { failure })
-  }
+  /** Per generation, the source log size last read for a late write: a grown log is read once per new size. */
+  const lateRead = new Map()
 
   /**
-   * The flip back (§2.10): under the fence over the successor, only while it accepted no write after its staged head and
-   * the generation owns both sessions (I4), the source's lease goes and the previous pointer is switched in; then, outside
-   * the quiesce (a participant's queue may wait on an activation it holds), the references follow (`back`).
-   * @param {Function} quiesce the manager port's quiesce; start-up recovery passes one that quiesces nothing
+   * §2.10 I6 (owner Q12): a write the old source accepted after the switch stays in it (kept and searchable) and is only
+   * logged; nothing is re-delivered, rolled back or waited for. A source DSH cannot stat or read (removed by hand) is no finding.
    */
-  async function flip(journal, failure, quiesce) {
-    const { sourceSessionId: source, successor: { sessionId: successor, stagedHead } } = journal
-    try {
-      await quiesce(() => fence.hold(successor, stagedHead, async ({ events }) => {
-        if (acceptedWrite(events, stagedHead)) throw new HistoryError(CODE.lateWrite)
-        await owned(journal)
-        await release(journal.generation)
-        await switchPointer(pointerOf(journal), await previousPointer(source))
-      }))
-    } catch (error) {
-      if (error instanceof Crash) throw error
-      // Another pointer than ours at the switch back (I2): never overwritten; the coordinator stops at published.
-      if (error?.reason === ROTATION.moved) throw new Crash(error)
-      // Published, the pointer still on the successor: never paused with the references split; the next job's finish
-      // rebinds forward by the disk pointer until every participant follows it.
-      if (journal.state === STATE.published) return journal
-      // Done (a late write): a refused fence makes the job wait (settle's WAIT), so no new generation hides the write.
-      if (error?.code === CODE.deferred) throw error
-      logger?.warn(LOG.paused, journal.generation, error?.code ?? CODE.stepFailed)
-      return write(journal, STATE.paused, { failure: failure ?? { code: codeOf(error), at: journal.state } })
-    } finally {
-      await release(journal.generation)
-      memo.delete(journal.generation)
-    }
-    return back(journal, failure)
+  async function late({ generation, sourceSessionId: source, frozen }) {
+    const size = (await store.stat(source).catch(() => undefined))?.sizeBytes
+    if (!(size > frozen?.bytes) || lateRead.get(generation) === size) return
+    lateRead.set(generation, size)
+    if (acceptedWrite(await store.readCold(source).catch(() => []), frozen.head)) logger?.warn(LOG.lateWrite, generation, source)
   }
 
-  /**
-   * §2.10 I6: a write the old source accepted after the switch flips back or pauses. A source larger by DSH's stat than at
-   * the fence (or of unknown size) is read; removed by hand (no stat) is no write; any query error waits, never "no growth".
-   */
-  async function late(journal, quiesce) {
-    const { sourceSessionId: source, frozen } = journal
-    let written
-    try {
-      const stored = await store.stat(source)
-      written = stored !== undefined && !(stored.sizeBytes <= frozen.bytes) && acceptedWrite(await store.readCold(source), frozen.head)
-    } catch (error) {
-      throw deferred(error?.code, error)
-    }
-    return written ? flip(journal, { code: CODE.lateWrite, at: journal.state }, quiesce) : journal
-  }
-
-  return Object.freeze({ actions, flip, back, late, nextCoverage, releaseAll })
+  return Object.freeze({ actions, late, nextCoverage, releaseAll })
 }

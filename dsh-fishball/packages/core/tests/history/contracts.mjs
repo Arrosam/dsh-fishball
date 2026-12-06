@@ -25,21 +25,19 @@ const REQ = Object.freeze({
   success: Object.freeze(['pending', 'planned', 'archived', 'archive-verified', 'fenced', 'successor-staged',
     'published', 'done']),
   /** States with no transition entry (done keeps two failure edges in journal.js, HT-JNL-ST-01, but no table row). */
-  terminal: Object.freeze(['done', 'rolled-back', 'paused']),
-  /** Not journal states: backed-up never shipped (R4: no legacy journals), idle never was one. */
-  notStates: Object.freeze(['backed-up', 'idle']),
+  terminal: Object.freeze(['done', 'rolled-back']),
+  /** Not journal states: backed-up never shipped (R4: no legacy journals), paused is gone (R1), idle never was one. */
+  notStates: Object.freeze(['backed-up', 'paused', 'idle']),
   /** No failure policy per state (settle alone decides) and no legacy states (R4). */
   withdrawnPolicy: 'onFailure',
   withdrawnLegacy: 'legacyStates',
   /** The fenced span's one step (no backup step since the owner's decision after review 4). */
   fencedAction: 'stageSuccessor',
-  /** Failure policy by phase (decision table, §2.10 table): before published roll back; published flips back
-   * unless the successor was written; the fence step (archive-verified → fenced) defers, never cancels. */
   /** recovery.js settle's state groups (lead's v3 contract): published is in none (its rows depend on the pointer). */
   recovery: Object.freeze({
     reuseArchives: Object.freeze(['pending', 'planned', 'archived', 'archive-verified']),
     fenced: Object.freeze(['fenced', 'successor-staged']),
-    terminal: Object.freeze(['done', 'rolled-back', 'paused']),
+    terminal: Object.freeze(['done', 'rolled-back']),
   }),
   row: Object.freeze({ id: 'history-trim', name: 'fishball-core/history-trim', service: 'fishballHistoryTrim' }),
   firstGeneration: 0,
@@ -47,10 +45,10 @@ const REQ = Object.freeze({
   pointer: Object.freeze({ sessionId: 'sessionId', generation: 'generation', manifest: 'manifest' }),
   files: Object.freeze({ directory: 'history', journal: 'journal.json', manifest: 'manifest.json', seqMap: 'seqmap.json' }),
   logPrefix: 'history-',
-  logCodes: Object.freeze(['history-search-disabled', 'history-id-conflict', 'history-pointer-unknown', 'history-owner-gap', 'history-pointer-moved']),
-  /** logCode keys of v2's delete guards, withdrawn with them (§2.10 I1). */
-  withdrawnLogKeys: Object.freeze(['removeRefused', 'notOwned', 'rollbackInterrupted']),
-  logKeys: Object.freeze({ ownerGap: 'history-owner-gap', pointerMoved: 'history-pointer-moved' }),
+  logCodes: Object.freeze(['history-search-disabled', 'history-id-conflict', 'history-pointer-unknown', 'history-owner-gap']),
+  /** logCode keys withdrawn: v2's delete guards (§2.10 I1); a moved pointer and a late write are no failures (R2, R3). */
+  withdrawnLogKeys: Object.freeze(['removeRefused', 'notOwned', 'rollbackInterrupted', 'pointerMoved', 'lateWrite']),
+  logKeys: Object.freeze({ ownerGap: 'history-owner-gap', pointerUnknown: 'history-pointer-unknown' }),
   compactionEnd: 'compaction/end',
   /** Names that moved to direct-reply.js's DIRECT (a later block): no longer in HISTORY.event, and no HISTORY.block. */
   withdrawnEvents: Object.freeze(['stepStart', 'stepEnd', 'assistantMessage', 'settledAttempt']),
@@ -139,7 +137,7 @@ export function registerContractCases() {
       assert.equal(entry.next, next)
     })
   }
-  caseTest('HT-CON-ST-04', 'domain', 'HISTORY.state is exactly the 10 states (no backed-up), the table has one row per stepping state, every next is a state, and fenced runs stageSuccessor (no backUp step)', async () => {
+  caseTest('HT-CON-ST-04', 'domain', 'HISTORY.state is exactly the 9 states (no backed-up, no paused), the table has one row per stepping state, every next is a state, and fenced runs stageSuccessor (no backUp step)', async () => {
     const h = await history()
     const states = Object.values(h.state)
     assert.deepEqual([...states].sort(), [...ALL_STATES].sort())
@@ -186,7 +184,7 @@ export function registerContractCases() {
       assert.equal((await history()).files?.[key], value)
     })
   }
-  caseTest('HT-CON-EP-09', 'logCode', 'HISTORY.logCode values are distinct history-* strings including search-disabled, id-conflict, pointer-unknown, owner-gap and pointer-moved; ownerGap / pointerMoved keyed so; no removeRefused, notOwned, rollbackInterrupted', async () => {
+  caseTest('HT-CON-EP-09', 'logCode', 'HISTORY.logCode values are distinct history-* strings including search-disabled, id-conflict, pointer-unknown and owner-gap; ownerGap / pointerUnknown keyed so; no removeRefused, notOwned, rollbackInterrupted, pointerMoved, lateWrite', async () => {
     const { logCode } = await history()
     const codes = Object.values(logCode)
     assert.ok(codes.length > 0)

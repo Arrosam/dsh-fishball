@@ -35,13 +35,12 @@ export const REQ = Object.freeze({
     'published', 'done']),
   done: 'done',
   rolledBack: 'rolled-back',
-  paused: 'paused',
   code: Object.freeze({
     deferred: 'history-deferred', stepFailed: 'history-step-failed', pointerUnknown: 'history-pointer-unknown', corrupt: 'history-corrupt',
     verifyFailed: 'history-verify-failed', searchDisabled: 'history-search-disabled', noSpace: 'history-no-space',
     publishFailed: 'history-publish-failed', idConflict: 'history-id-conflict', invalidLog: 'history-invalid-log',
-    /** T9 §2.8, §2.10 I3, I5 */
-    lateWrite: 'history-late-write', ownerGap: 'history-owner-gap', pointerMoved: 'history-pointer-moved',
+    /** T9 §2.8, §2.10 I3 */
+    ownerGap: 'history-owner-gap',
   }),
   reason: Object.freeze({ lock: 'lock', lease: 'lease', head: 'head', busy: 'busy', notOwned: 'not-owned', separator: ',' }),
   /** <home>/fishball/history/rotation; withFileLock adds '.lock'. */
@@ -53,7 +52,7 @@ export const REQ = Object.freeze({
   hostSearchDisabled: 'SESSION_QUERY_SEARCH_DISABLED',
   /** §2.10 settle table state groups. */
   recovery: Object.freeze({
-    terminal: Object.freeze(['done', 'rolled-back', 'paused']),
+    terminal: Object.freeze(['done', 'rolled-back']),
     keep: Object.freeze(['pending', 'planned', 'archived', 'archive-verified']),
     fenced: Object.freeze(['fenced', 'successor-staged']),
   }),

@@ -3,9 +3,8 @@
  * resume()) and the test-only faults port (block B6; ARCHITECTURE.md §2.5, §2.7 "Faults", §5.3, superseded by
  * §2.10 v3: the settle table, nothing is ever deleted). Black box over the rig of b6-fixtures.mjs.
  *
- * - HT-REC-DT-01: every row of §2.10's settle table without a failure, through both entry points (rows that may go
- *   back after publication, done + successor's late-write check included, need the coordinator's flip / rebind back,
- *   so only through the coordinator). Each state
+ * - HT-REC-DT-01: every row of §2.10's settle table without a failure, through both entry points; a done generation
+ *   never follows the pointer (R3), a published one whose pointer names the source fails closed. Each state
  *   is reached by a real run cut at the fault point after that state's journal write (or a completed / failed
  *   run), then the pointer is changed where the row says so.
  * - HT-CRASH-<point>-<phase>: for every durable write of a successful rotation (§2.10's fault points), every
@@ -20,7 +19,7 @@ import fsp from 'node:fs/promises'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { B6, LOG, REQ, assertNothingDeleted, hostError, modules, nth, rejectsHistory, rigOf, stateIndex } from './b6-fixtures.mjs'
 
-const SETTLED = Object.freeze([REQ.done, REQ.rolledBack, REQ.paused])
+const SETTLED = Object.freeze([REQ.done, REQ.rolledBack])
 const CONTINUE_MS = 20000
 
 /** The durable writes of §2.10's fault points, in step order; ids are placeholders resolved per run. */
@@ -48,7 +47,7 @@ function classOf(journal, pointer) {
   if (journal === undefined) return 'nothing'
   const owner = pointer === undefined ? 'none' : pointer.sessionId === journal.sourceSessionId ? 'source' : pointer.sessionId === journal.successor?.sessionId ? 'successor' : 'other'
   const s = journal.state
-  // done / published + source (I5, the pointer moved back) is HT-V3-MOVED-DT-01 (t11-keep.mjs); a crash never leaves it.
+  // done + any pointer is left alone (R3); published + source fails closed (R3). A crash never leaves the latter.
   if (REQ.recovery.terminal.includes(s)) return 'nothing'
   if (owner === 'source' && REQ.recovery.keep.includes(s)) return 'keep'
   if (owner === 'source' && REQ.recovery.fenced.includes(s)) return 'rollBack'
@@ -116,21 +115,15 @@ const full = (setup) => async (rig) => { const proc = await rig.start({}, setup)
 const other = (rig) => rig.writePointer({ sessionId: B6.other })
 const toSuccessor = async (rig) => rig.writePointer({ sessionId: (await rig.latest()).successor.sessionId })
 const ROWS = [
-  // [row, reach, change, class, coordinator only]
+  // [row, reach, change, class]
   ['none, pointer names the source', async () => {}, undefined, 'nothing'],
   ['none, no pointer (fresh profile)', async () => {}, (rig) => rig.removePointer(), 'nothing'],
-  // done + successor runs the I6 late-write check, which may flip back: the coordinator's (a bare recover has no flip).
-  ['done, successor', full(), undefined, 'nothing', true],
-  ['done, a pointer naming another session (the owner\'s pointer is followed)', full(), other, 'nothing'],
+  ['done, successor', full(), undefined, 'nothing'],
+  // R3: a done generation never follows or rewrites the pointer, whatever it names (or when it is deleted by hand).
+  ['done, a pointer naming another session', full(), other, 'nothing'],
+  ['done, the source (moved back by hand)', full(), (rig) => rig.writePointer({ sessionId: rig.source }), 'nothing'],
+  ['done, no pointer (deleted by hand)', full(), (rig) => rig.removePointer(), 'nothing'],
   ['rolled-back (with failure), source', full((rig) => { rig.store.fail.stage = nth(1, hostError()) }), undefined, 'nothing'],
-  // paused by I6: after done the successor accepts a write and the old source a late one; the next job pauses
-  ['paused, successor', async (rig) => {
-    await full()(rig)
-    const owner = LOG().events.find((e) => e.type === REQ.event.user)
-    for (const id of [(await rig.latest()).successor.sessionId, rig.source]) await rig.store.append(id, [owner])
-    await full()(rig)
-    assert.equal((await rig.latest()).state, REQ.paused, 'harness: the late write did not pause the generation')
-  }, undefined, 'nothing'],
   ['pending, source', cut('journal:pending'), undefined, 'keep'],
   ['planned (archive staged, its flag not yet journaled), source', cut('stage:<archive>'), undefined, 'keep'],
   ['archived, source', cut('journal:archived'), undefined, 'keep'],
@@ -145,6 +138,7 @@ const ROWS = [
   ['fenced (successor id journaled), the successor', cut('stage:<successor>', 'before'), toSuccessor, 'failClosed'],
   ['successor-staged, a pointer naming another session', cut('journal:successor-staged'), other, 'failClosed'],
   ['published, a pointer naming another session', cut('journal:published'), other, 'failClosed'],
+  ['published, the source (moved back by hand)', cut('journal:published'), (rig) => rig.writePointer({ sessionId: rig.source }), 'failClosed'],
   ['a corrupt journal', cut('journal:archived'), async (rig) => fsp.writeFile((await rig.files()).paths(1).journal, '{"version":1,"generation'), 'corrupt'],
 ]
 /** The fail-closed classes and their codes (nothing changes; §2.10 "running | neither"). */
@@ -160,9 +154,8 @@ const ENTRY = Object.freeze({
 export function registerRecoveryCases() {
   const t = (id, row, title, fn) => caseTest(id, row, title, { timeout: 180000 }, fn)
 
-  for (const [row, reach, change, cls, coordinatorOnly] of ROWS) {
+  for (const [row, reach, change, cls] of ROWS) {
     for (const [entry, open] of Object.entries(ENTRY)) {
-      if (coordinatorOnly && entry !== 'coordinator') continue
       t('HT-REC-DT-01', row + ' [' + entry + ']', 'recovery of ' + row + ' through ' + entry + ' → ' + cls + ', nothing deleted', async () => {
         const rig = await rigOf()
         await reach(rig)
@@ -207,7 +200,7 @@ export function registerRecoveryCases() {
           const j = crashed.journal
           if (j) {
             assert.equal(j.failure, undefined, at + 'a failure policy ran')
-            assert.ok(![REQ.rolledBack, REQ.paused].includes(j.state), at + 'journal ' + j.state)
+            assert.notEqual(j.state, REQ.rolledBack, at + 'journal ' + j.state)
             if (stateIndex(j.state) < stateIndex('published')) assert.deepEqual(rig.participants.flatMap((p) => p.changes), [], at + 'participants moved before published')
           }
           assert.ok(rig.store.has(rig.source), at + 'old log gone')
@@ -227,7 +220,7 @@ export function registerRecoveryCases() {
           await assertRecovered(rig, cls, crashed)
           await proc.manager.load()
           await proc.rotation.resume()
-          await rig.until([REQ.done, REQ.paused], at + 'done after resume', CONTINUE_MS)
+          await rig.until([REQ.done], at + 'done after resume', CONTINUE_MS)
           proc.rotation.notice(LOG().trigger)
           await rig.quiet()
           // A cut before the switch from fenced on rolls back without failure and the boundary retries at once as g + 1.

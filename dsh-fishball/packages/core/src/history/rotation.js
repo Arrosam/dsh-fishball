@@ -2,8 +2,9 @@
  * The RotationCoordinator (ARCHITECTURE.md §2.7, §2.10): one job at a time, under the process lock, first settles the
  * latest generation against the pointer on disk (recovery.js `settle`, the reconcile restart uses too), then runs the
  * step table HISTORY.transitions. The fenced span runs inside the fence action, so the old log stays leased and the
- * manager quiesced until the pointer is published; `finish` then reopens the successor and moves the references. When
- * settle refuses, the coordinator stops for the rest of the process with every copy kept. Nothing is ever deleted.
+ * manager quiesced until the pointer is published; `finish` then reopens the successor and moves the references, and
+ * is retried by later jobs until it succeeds (forward only). When settle refuses, the coordinator stops for the rest of
+ * the process with every copy kept. Nothing is ever deleted.
  */
 import { randomUUID } from 'node:crypto'
 import { newManagerSessionId } from '../manager/session.js'
@@ -11,7 +12,7 @@ import { HISTORY } from './constants.js'
 import { settles } from './coverage.js'
 import { createSteps } from './steps.js'
 import { settle } from './recovery.js'
-import { codeOf, HistoryError } from './errors.js'
+import { codeOf } from './errors.js'
 import { Crash, createWriter } from './writer.js'
 
 const { state: STATE, transitions: TRANSITIONS, logCode: CODE, log: LOG, event: EVENT } = HISTORY
@@ -19,7 +20,6 @@ const { state: STATE, transitions: TRANSITIONS, logCode: CODE, log: LOG, event: 
 /** States whose actions run under the fence (§2.3: between the lease and the pointer's publication). */
 const FENCED_SPAN = HISTORY.recovery.fenced
 
-const WAIT = Symbol('wait')
 const isRunning = (journal) => journal !== undefined && Object.hasOwn(TRANSITIONS, journal.state)
 const defaultId = (prefix) => (prefix === undefined ? newManagerSessionId() : prefix + randomUUID())
 
@@ -45,29 +45,10 @@ export function createRotation(deps) {
     closed = true
   }
 
-  /** §2.10's one reconcile on the durable `journal`; `quiesce` is the flip's (start-up recovery quiesces nothing). */
-  const settleWith = (journal, failure, quiesce) => settle({
-    files, writer, logger,
-    flip: (current, why) => steps.flip(current, why, quiesce),
-    // The pointer names the source after publication: an empty quiesce lets a live manager follow the disk (a busy one
-    // defers), then the references follow outside it, and no new rotation starts in this process (§2.10 I5).
-    back: async (current, why) => {
-      await manager.live()?.whenIdle()
-      await quiesce(async () => {})
-      const settled = await steps.back(current, why)
-      stop(CODE.pointerMoved)
-      return settled
-    },
-    late: (current) => steps.late(current, quiesce),
-  }, journal, failure)
-  const quiesceManager = (fn) => manager.quiesce(fn)
-  /** The quiesce of a failure inside the fenced span: already held, so whatever needs it again waits for the next job. */
-  const inQuiesce = () => { throw new HistoryError(CODE.deferred, HISTORY.rotation.defer.busy) }
+  /** §2.10's one reconcile on the durable `journal`. */
+  const settleWith = (journal, failure) => settle({ files, writer, logger, late: steps.late }, journal, failure)
 
-  /**
-   * The failure handler: a deferral journals nothing; any other failure goes to settle with the journal on disk. In the
-   * fenced span the quiesce is already held, so a flip there defers (our own pointer on disk then continues to `finish`).
-   */
+  /** The failure handler: a deferral journals nothing; any other failure goes to settle with the journal on disk. */
   async function fail(stale, error) {
     if (error instanceof Crash) throw error
     const code = codeOf(error)
@@ -81,7 +62,7 @@ export function createRotation(deps) {
       logger?.warn(LOG.searchDisabled, code)
     }
     const journal = await files.readJournal(stale.generation)
-    const settled = await settleWith(journal, { code, at: journal.state }, FENCED_SPAN.includes(stale.state) ? inQuiesce : quiesceManager)
+    const settled = await settleWith(journal, { code, at: journal.state })
     // A compare-and-swap that found another pointer than ours (§2.10 I2, I5): nothing more starts in this process.
     if (error?.reason === HISTORY.rotation.moved && settled?.state !== STATE.published) stop(code)
     return settled
@@ -132,18 +113,13 @@ export function createRotation(deps) {
     return drive(journal)
   }
 
-  /** The latest generation settled, or WAIT when settling had to wait (a busy manager, an unreadable log): nothing more now. */
-  const settleLatest = async (quiesce) => settleWith(await files.latestJournal(), undefined, quiesce).catch((error) => {
-    if (error?.code !== CODE.deferred) throw error
-    logger?.info?.(LOG.deferred, HISTORY.row.id, error.reason)
-    return WAIT
-  })
+  const settleLatest = async () => settleWith(await files.latestJournal())
 
   /** One job under the process lock: settle first (in-process the manager may be live), then the table or a new generation. */
   const job = () => fence.exclusive(async () => {
     if (closed || searchOff) return
-    const latest = await settleLatest(quiesceManager)
-    if (closed || latest === WAIT || latest?.state === STATE.paused) return
+    const latest = await settleLatest()
+    if (closed) return
     await (isRunning(latest) ? drive(latest) : startNew(latest))
   })
 
@@ -187,17 +163,14 @@ export function createRotation(deps) {
     }
   }
 
-  // The manager followed chat.json back to the source by itself (§2.10 I5): a job moves the references after it.
-  manager.onMoved?.(() => notice())
-
   return Object.freeze({
     observe,
     notice,
     /**
-     * §2.5 under the process lock, before any manager exists (a replayed roll back quiesces nothing). A refusal
-     * fails closed and also stops this coordinator, so neither app ready nor a notice can advance it (review P1-2).
+     * §2.5 under the process lock, before any manager exists. A refusal fails closed and also stops this coordinator,
+     * so neither app ready nor a notice can advance it (review P1-2).
      */
-    recover: () => fence.exclusive(() => settleLatest((fn) => fn({}))).catch((error) => {
+    recover: () => fence.exclusive(settleLatest).catch((error) => {
       stop(codeOf(error instanceof Crash ? error.error : error))
       throw error instanceof Crash ? error.error : error
     }),

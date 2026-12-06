@@ -1,7 +1,8 @@
 /**
  * HT-V3-FUZZ (t11): a seeded fault-injection property test of history trim v3's expected end states
- * (docs/design/history-trim/ARCHITECTURE.md §2.10 "Expected end states", invariants I1–I7, the settle table and the
- * flip). Black box: the oracle is independent of the implementation and reads only the disk, DSH's persistence and
+ * (docs/design/history-trim/ARCHITECTURE.md §2.10 "Expected end states", invariants I1–I7, the settle table; narrowed
+ * by the owner, round 6: R1 forward only after publication, R2 a late write is only logged, R3 a done generation never
+ * follows the pointer). Black box: the oracle is independent of the implementation and reads only the disk, DSH's persistence and
  * DSH's session query (the backing query of the manager's search tools).
  *
  * Rig: the T9 rig (t9-fixtures.mjs): a real in-process DSH per "process" over one profile home (JSONL persistence,
@@ -19,11 +20,12 @@
  * - competing-pointer: another writer's chat.json at the n-th switch, right before the aside rename (the CAS) or
  *   in the gap between the aside rename and the link (EEXIST); its value names the same manager session
  *   ("equivalent": generation 0 spelled out) or the switch's own target ("target") (I2);
- * - lease-refused: the write lease of the source (fence) or the successor (flip) refused once;
+ * - lease-refused: the write lease of the source (fence) refused once;
  * - owner-message: an owner's message (DSH: resume and followup, as a stale tab; the live manager's own turn when
  *   the target is live) to the source, the successor or an archive at a (point, phase);
- * - step-failure: reopen or the second participant's rebind fails once (post-publication, §2.10 "the flip");
- * - late-write: an owner's message to the old source after the generation is done (I6).
+ * - step-failure: reopen or the second participant's rebind fails once (post-publication: the generation stays
+ *   published and a later job finishes forward, R1);
+ * - late-write: an owner's message to the old source after the generation is done (only logged, R2).
  * Half the seeds also drive a second real boundary (owner turns, DSH's compactNow, a settled turn) once the first
  * generation settled, so later faults get a rotation from a successor (generation 2, lineage of two).
  * fs-level faults are injected by intercepting node:fs/promises (rename, link, open + FileHandle.sync), routed to
@@ -35,7 +37,7 @@
  *
  * Oracle (after the last process: restarts until settled, at most FUZZ.restarts after the last eventful one; then a
  * fresh process over the same home: recovery, activation, resume, trim disabled):
- * - settled: after the last restart the latest generation is done, rolled-back or paused, or start-up refuses with a
+ * - settled: after the last restart the latest generation is done or rolled-back, or start-up refuses with a
  *   documented stop (history-pointer-unknown, history-corrupt);
  * - pointer / manager / load: chat.json names the seeded manager or a session some generation's journal names as its
  *   source or successor (a fresh manager would hold none of the history); exactly one live session, the manager, and it is that one;
@@ -43,7 +45,7 @@
  * - chain: every session the pointer's manifest lineage names (each generation's archives and its previous session,
  *   following manifest.previous to the manifest whose current it is) loads. The archive chain the ledger is read in is
  *   {pointer} ∪ that lineage ∪ every session any generation's journal names (source, archives, successor; rolled-back
- *   and paused generations included: spec decision of 2026-12-06, nothing is deleted and all of them are in the
+ *   generations included: spec decision of 2026-12-06, nothing is deleted and all of them are in the
  *   manager's cwd, read by the search tools);
  * - ledger: every owner message occurrence a session durably accepted (the fixture's genuine owner text blocks, and
  *   each unique message the test wrote, recorded only after its user/message line was read back from the session's
@@ -81,8 +83,8 @@ const require = createRequire(import.meta.url)
 
 /** §2.10 restated (never read from the implementation). */
 const REQ = Object.freeze({
-  state: Object.freeze({ done: 'done', rolledBack: 'rolled-back', paused: 'paused' }),
-  terminal: Object.freeze(['done', 'rolled-back', 'paused']),
+  state: Object.freeze({ done: 'done', rolledBack: 'rolled-back' }),
+  terminal: Object.freeze(['done', 'rolled-back']),
   /** The settle table's documented stops (§2.10): a running journal may outlive the restarts only with one of these refusals. */
   stops: Object.freeze([T9REQ.code.pointerUnknown, T9REQ.code.corrupt]),
   /** The kept-file check's violation kinds (I1). */
@@ -93,7 +95,7 @@ const REQ = Object.freeze({
   points: Object.freeze(['journal:pending', 'journal:planned', 'stage:archive', 'journal:archived', 'journal:archive-verified', 'journal:fenced',
     'stage:successor', 'seqmap', 'manifest', 'journal:successor-staged', 'pointer', 'journal:published', 'rebind', 'journal:done']),
   /** Points only a failure path reaches. */
-  failurePoints: Object.freeze(['journal:rolled-back', 'journal:paused']),
+  failurePoints: Object.freeze(['journal:rolled-back']),
   phases: Object.freeze(['before', 'after']),
   stagePoint: /^stage:(.+)$/,
   /** §2.1 layout under <home>/fishball; §2.10 I2's aside copy and temp. */
@@ -115,18 +117,18 @@ const FUZZ = Object.freeze({
   restarts: 3, maxProcesses: 9,
   fixtureSeeds: Object.freeze([1, 2, 3, 4]),
   secondBoundaryOdds: 0.5,
-  /** a crash point on the success path, else on a failure path (rolled-back, paused journal writes) */
+  /** a crash point on the success path, else on the failure path (the rolled-back journal write) */
   successPathOdds: 0.85,
   boundaryTurns: 2,
   /** negative control: the share of the pointed-to log's events a truncation keeps */
   truncateKeep: 0.5,
-  /** pointer switches a fault may target (the first is the first publication; the second needs a flip or a second rotation) */
+  /** pointer switches a fault may target (the first is the first publication; the second needs a second rotation) */
   switches: Object.freeze([1, 1, 2]),
   pointerModes: Object.freeze(['aside-refused', 'aside-renamed-then-errored', 'link-refused', 'dir-fsync-errored']),
   journalModes: Object.freeze(['refused', 'renamed-then-errored']),
   competitorWindows: Object.freeze(['before-aside', 'gap']),
   competitorValues: Object.freeze(['equivalent', 'target']),
-  leaseTargets: Object.freeze(['source', 'source', 'successor']),
+  leaseTargets: Object.freeze(['source']),
   ownerTargets: Object.freeze(['source', 'successor', 'archive']),
   steps: Object.freeze(['reopen', 'rebind']),
   errno: 'EIO',
@@ -177,7 +179,7 @@ const REACHED = Object.freeze({
   'journal-error': () => true,
   'competing-pointer': (f) => f.n === 1,
   'lease-refused': (f) => f.target === REQ.role.source,
-  // the source is the live manager until the fence leases it; an archive and the successor once staged (never leased before the flip)
+  // the source is the live manager until the fence leases it; an archive and the successor once staged
   'owner-message': (f) => (f.target === REQ.role.source ? pointIndex(f) < pointIndex({ point: 'journal:fenced', phase: 'before' }) : fromStaged(f.target)(f)),
   'step-failure': () => true,
   'late-write': () => true,
@@ -705,7 +707,7 @@ class World {
         if (read.error) this.violate('chain', 'the chain\'s ' + this.roleOf(member) + ' ' + member + ' does not load: ' + read.error.message)
       }
       // Spec decision (lead, 2026-12-06): every object any generation created lives in the manager's cwd and is read by
-      // the search tools, so the archive chain is every session any generation's journal names (rolled-back and paused
+      // the search tools, so the archive chain is every session any generation's journal names (rolled-back
       // ones included); the lineage above stays the set that must load (a removed lineage archive is a violation).
       const scope = new Set([id, ...chain, ...this.journalNamed()])
       const cwd = head.session.cwd

@@ -234,7 +234,7 @@ export function registerSuccessorStateCases() {
     let proc
     try {
       proc = await rig.start()
-      const terminal = [B6REQ.success.at(-1), B6REQ.rolledBack, B6REQ.paused]
+      const terminal = [B6REQ.success.at(-1), B6REQ.rolledBack]
       await rig.until(terminal)
       const journal = await rig.latest()
       assert.equal(journal.state, B6REQ.success.at(-1), 'harness: the rotation did not finish')

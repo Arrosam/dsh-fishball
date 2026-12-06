@@ -19,19 +19,9 @@ import { moduleOf } from './b2-fixtures.mjs'
 import { SPY as FS, spyFs } from './b4-durable.mjs'
 import { TempDirsHelper } from 'fishball-test-helpers/temp-dirs'
 import { settleFor } from 'fishball-test-helpers/wait'
-import { REQ, T9, barrier, cutRun, idOf, spawnChild, t9Scope } from './t9-fixtures.mjs'
+import { REQ, T9, cutRun, idOf, spawnChild, t9Scope } from './t9-fixtures.mjs'
 
 const CASE = Object.freeze({ timeout: 240000 })
-/** A one-letter change inside a stored text block (the JSON line stays valid). */
-const DAMAGE = Object.freeze({ textKey: '"text":"', letter: /[a-z]/, from: 'a', to: 'b' })
-/** Changes one letter of the first text block in a stored session file. */
-async function damageText(file) {
-  const text = await fsp.readFile(file, 'utf8')
-  const at = text.indexOf(DAMAGE.textKey) + DAMAGE.textKey.length
-  const i = text.slice(at).search(DAMAGE.letter) + at
-  await fsp.writeFile(file, text.slice(0, i) + (text[i] === DAMAGE.from ? DAMAGE.to : DAMAGE.from) + text.slice(i + 1))
-}
-const locationOf = async (p, id) => (await p.ctx.sessionPersistence.stat(id)).location.path
 /** HT-REV-06: how long process B may take to start before it counts as waiting for A (harness bound). */
 const SECOND = Object.freeze({ startMs: 15000, archivePoint: 'stage:' + REQ.successorPrefix + 'history-' })
 /** HT-REV-10's split turn: the delivered nested send and the private sibling result of the compacted program call. */
@@ -175,9 +165,11 @@ export function registerT9ReviewCases() {
   /** [row, cut point, pointer change, the recovery code]: pairings recovery refuses (§2.5, §2.8). */
   const REFUSED = [
     ['published, a pointer naming another session', 'journal:published', () => ({ sessionId: REQ.successorPrefix + 'ht-rev-02-other' }), REQ.code.pointerUnknown],
+    // R3: a published generation whose pointer was moved back to the source is refused too (never rolled back).
+    ['published, the pointer moved back to the source', 'journal:published', (source) => ({ sessionId: source }), REQ.code.pointerUnknown],
   ]
   for (const [row, point, pointerOf, code] of REFUSED) {
-    t('HT-REV-02', row, row + ': recovery refuses (' + code + '); app-ready resume() and a later notice advance nothing: pointer, journal and both sessions unchanged', async (tc) => {
+    t('HT-REV-02', row, row + ': recovery refuses (' + code + '); the manager is not activated; app-ready resume() and a later notice advance nothing: pointer, journal and both sessions unchanged', async (tc) => {
       const s = scope(tc)
       const { source, journal } = await cutRun(s, point, 'after')
       await ownPointer(s, pointerOf(source))
@@ -186,7 +178,7 @@ export function registerT9ReviewCases() {
       const p = await s.open({ coordinator: 'rotation' })
       const refusal = await p.coordinator.recover().then(() => undefined, (e) => e)
       assert.equal(refusal?.code, code, 'harness: recovery did not refuse')
-      await p.manager.activate().catch(() => {})
+      assert.ok(await p.manager.activate().then(() => false, () => true), 'the manager was activated')
       await p.coordinator.resume().catch(() => {})
       p.coordinator.notice({ sessionId: source, ...journal.trigger })
       await p.quiet()
@@ -196,49 +188,6 @@ export function registerT9ReviewCases() {
       assert.ok(await p.exists(journal.successor.sessionId), 'the successor was deleted')
     })
   }
-
-  // ============================================================== P1-5: the flip back after publication can be finished
-  /** The forward rebind of the second participant fails once (no successor write): the flip back (§2.10) runs. */
-  const failForward = (p) => { p.participants[1].fail = (change) => (change.from === p.home.seeded.header.id && !p.failedOnce ? (p.failedOnce = true, hostError()) : undefined) }
-  /**
-   * [row, point, phase, occurrence]: every durable write of the flip. The forward run passed 'rebind' before (its
-   * rebind then failed, so no 'rebind' after) and the pointer before and after once.
-   */
-  const REVERSE = [
-    ['the inverse rebind, before', 'rebind', 'before', 2], ['the inverse rebind, after', 'rebind', 'after', 1],
-    ['the previous pointer, before its switch', 'pointer', 'before', 2], ['the previous pointer, after its switch', 'pointer', 'after', 2],
-    ['the rolled-back journal, before', 'journal:rolled-back', 'before', 1],
-  ]
-  for (const [row, point, phase, occurrence] of REVERSE) {
-    t('HT-REV-05', row, 'a crash at ' + row + ' of the flip back, then a restart: one resumable manager on a stored session, and every reference names it', async (tc) => {
-      const s = scope(tc)
-      const { proc } = await cutRun(s, point, phase, { occurrence, setup: failForward })
-      const p = await restart(s)
-      const pointer = await s.home.pointer()
-      assert.ok(await p.exists(pointer.sessionId), 'the pointer names no stored session')
-      assert.equal(idOf(await p.manager.activate().catch(() => undefined)), pointer.sessionId, 'no resumable manager after the restart')
-      for (const [i, participant] of p.participants.entries()) {
-        const last = [...proc.participants[i].changes, ...participant.changes].at(-1)
-        assert.equal(last?.to ?? s.home.seeded.header.id, pointer.sessionId, participant.id + ' names another session than the manager')
-      }
-    })
-  }
-  t('HT-REV-05', 'corrupt old bytes', 'a post-publication failure while the old log no longer matches its recorded frozen content keeps the good successor as the manager', async (tc) => {
-    const s = scope(tc)
-    let p
-    const hold = barrier('rebind', 'before', { onReach: async () => damageText(await locationOf(p, s.home.seeded.header.id)) })
-    p = await s.open({ coordinator: 'rotation', seed: true, faults: hold.faults })
-    failForward(p)
-    const ready = p.ready()
-    await hold.reached
-    hold.open()
-    await ready.catch(() => {})
-    await p.quiet()
-    const j = await s.home.latest()
-    assert.equal((await s.home.pointer()).sessionId, j.successor.sessionId, 'switched back to a corrupt source')
-    assert.ok(await p.exists(j.successor.sessionId), 'the good successor was deleted')
-    assert.equal(idOf(p.port.live() ?? await p.manager.activate()), j.successor.sessionId)
-  })
 
   // ============================================================== P1-7: an intent id is not proof of ownership
   /** The events of id before, then: id still stored with every one of them unchanged. */

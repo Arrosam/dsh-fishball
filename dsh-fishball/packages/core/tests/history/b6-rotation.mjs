@@ -1,15 +1,15 @@
 /**
  * HT-ROT: rotation.js createRotation(deps) → { observe, notice, recover, resume, close } (block B6;
  * ARCHITECTURE.md §2.3, §2.4, §2.6, §2.7 "Coordinator", "Failure policy", superseded by §2.10 v3: add and switch
- * only, nothing is ever deleted, the flip back after publication). Black box over the rig of
+ * only, nothing is ever deleted, forward only after publication). Black box over the rig of
  * b6-fixtures.mjs: real journal store, durable files, rebind registry and fence on a temp home; fake
  * SessionStore, session port, participants and session query; the T1 unit manager log.
  *
  * Techniques: ST (trigger: observe sequences → jobs; the full happy path pending → … → done with every
- * write it makes; a stale plan under the fence), EP/DT (job gating: enabled true / false / undefined, paused,
+ * write it makes; a stale plan under the fence), EP/DT (job gating: enabled true / false / undefined,
  * no coverage, closed, search disabled, a started generation continues), DT (failure policy per state:
- * rolled-back with nothing removed before publication, defer, after publication the flip back while the
- * successor is unwritten; a written successor stays published and finishes forward, HT-V3-R5-PARTIAL).
+ * rolled-back with nothing removed before publication, defer; after publication the generation stays published
+ * and the next job finishes forward, never a rebind back: R1).
  * Jobs are counted through enabled(live): a job that may start a new generation over a log with coverage
  * consults it exactly once (§2.7 "A job").
  */
@@ -69,18 +69,17 @@ const HAPPY = once(async () => {
 })
 
 /** The settled states a job ends in. */
-const SETTLED = Object.freeze([REQ.done, REQ.rolledBack, REQ.paused])
+const SETTLED = Object.freeze([REQ.done, REQ.rolledBack])
 /** SessionStore's operations (§2.10 I1, I2: the source is never retired, nothing removed). */
 const STORE_OPS = Object.freeze(['lease', 'readCold', 'release', 'stage', 'stat'])
 
 // ================================================================= failure policy rows (DT)
 /** expected.failure: the journal's failure is not asserted. */
 const ANY = Symbol('any failure')
-const SUCC = (rig) => (id) => id !== rig.source && id !== B6.unrelated
 /**
  * [row, setup(rig, proc), expected]. expected: state, failure ({code, at} | {at} any code | undefined | 'any': not
- * asserted), pointer ('source' | 'successor'), successor / archives stored, changes ('none' | 'back' |
- * 'kept'), retry ('none': the same boundary is not retried | 'done': after undo(rig, proc), the next notice finishes the
+ * asserted), pointer ('source' | 'successor'), successor / archives stored, changes ('none': no participant touched;
+ * never a rebind back to the source, R1), retry ('none': the same boundary is not retried | 'done': after undo(rig, proc), the next notice finishes the
  * same generation), quiet (the job stops without settling: wait for the fakes only). Whatever the row, nothing is deleted
  * (§2.10 I1): every session stays stored, the source byte-identical.
  */
@@ -103,19 +102,13 @@ const FAILURES = [
     { state: REQ.rolledBack, failure: { code: REQ.code.stepFailed, at: 'fenced' }, pointer: 'source', successor: false, archives: true, changes: 'none', retry: 'none' }],
   ['successor-staged: publishing rejects', (rig, proc) => { proc.manager.fail.publish = nth(1, hostError()) },
     { state: REQ.rolledBack, failure: { code: REQ.code.stepFailed, at: 'successor-staged' }, pointer: 'source', successor: true, archives: true, changes: 'none', retry: 'none' }],
-  // After publication (§2.10 "published | finish"): the flip back while the successor is unwritten. A written successor
-  // stays published and the next jobs finish forward (round 4): HT-V3-R5-PARTIAL-ST-01 on the real rig.
-  ['published: reopen rejects, the successor accepted no write (flip back)', (rig, proc) => { proc.manager.fail.reopen = nth(1, hostError()) },
-    { state: REQ.rolledBack, failure: { code: REQ.code.stepFailed, at: 'published' }, pointer: 'source', successor: true, archives: true, changes: 'back', retry: 'none' }],
-  ['published: reopen answers another session (flip back)', (rig, proc) => { proc.manager.hooks.reopenAs = B6.unrelated },
-    { state: REQ.rolledBack, failure: { at: 'published' }, pointer: 'source', successor: true, archives: true, changes: 'back', retry: 'none' }],
-  ['published: a participant rejects, no write (flip back)', (rig) => { rig.participants[1].fail = nth(1, hostError()) },
-    { state: REQ.rolledBack, failure: { code: REQ.code.stepFailed, at: 'published' }, pointer: 'source', successor: true, archives: true, changes: 'back', retry: 'none' }],
-  // §2.10 "The flip": a refused fence over the successor is a deferral; meanwhile finish is retried forward.
-  ['published: reopen rejects and the flip\'s fence is refused (deferred, then finished forward)', (rig, proc) => {
-    proc.manager.fail.reopen = nth(1, hostError())
-    rig.store.fail.lease = (id) => (SUCC(rig)(id) ? hostError() : undefined)
-  }, { state: 'published', failure: ANY, pointer: 'successor', successor: true, archives: true, changes: 'none', quiet: true, retry: 'done', undo: (rig) => { delete rig.store.fail.lease } }],
+  // After publication (R1): finish fails → the generation stays published, the pointer on the successor; the next job finishes forward.
+  ['published: reopen rejects', (rig, proc) => { proc.manager.fail.reopen = nth(1, hostError()) },
+    { state: 'published', failure: ANY, pointer: 'successor', successor: true, archives: true, quiet: true, retry: 'done' }],
+  ['published: reopen answers another session', (rig, proc) => { proc.manager.hooks.reopenAs = B6.unrelated },
+    { state: 'published', failure: ANY, pointer: 'successor', successor: true, archives: true, quiet: true, retry: 'done', undo: (rig, proc) => { delete proc.manager.hooks.reopenAs } }],
+  ['published: a participant rejects', (rig) => { rig.participants[1].fail = nth(1, hostError()) },
+    { state: 'published', failure: ANY, pointer: 'successor', successor: true, archives: true, quiet: true, retry: 'done' }],
 ]
 
 export function registerRotationCases() {
@@ -175,14 +168,6 @@ export function registerRotationCases() {
     ['enabled false', { enabled: () => false }, () => {}, { generations: [], rowAbsent: 0 }],
     ['enabled undefined, resume and two boundaries', { enabled: () => undefined }, () => {}, { generations: [], rowAbsent: 1, jobs: 3, twice: true }],
     ['no coverage (no compaction in the log)', {}, () => {}, { generations: [], log: NO_COMPACTION }],
-    ['the latest generation is paused', {}, async (rig) => {
-      const files = await rig.files()
-      const { durable } = await modules()
-      await durable.createDurableFiles().writeJson(files.paths(1).journal, {
-        version: 1, generation: 1, state: REQ.paused, sourceSessionId: rig.source, trigger: { compactionId: 'cmp-earlier', endSeq: 1 }, archives: [],
-        failure: { code: REQ.code.stepFailed, at: 'published' }, updatedAt: 1,
-      })
-    }, { generations: [1], jobs: 0, unchanged: true }],
     ['the coordinator is closed', {}, async (rig, proc) => { await proc.rotation.close() }, { generations: [], jobs: 0 }],
   ]) {
     caseTest('HT-ROT-DT-01', row, 'job gating: ' + row + ' → generations ' + JSON.stringify(expected.generations), async () => {
@@ -194,7 +179,6 @@ export function registerRotationCases() {
       const trigger = log ? { sessionId: log.header.id, compactionId: 'cmp-none', endSeq: 1 } : LOG().trigger
       for (let i = 0; i < (expected.twice ? 2 : 1); i++) { proc.rotation.notice(trigger); await rig.quiet() }
       assert.deepEqual(await rig.generations(), expected.generations)
-      if (expected.unchanged) assert.deepEqual(await rig.latest(), journal)
       if (expected.jobs !== undefined) assert.equal(proc.enabledCalls.length, expected.jobs, 'jobs')
       if (expected.rowAbsent !== undefined) assert.equal(proc.log.count((await formats()).rowAbsent), expected.rowAbsent, 'rowAbsent logs')
       assert.equal(rig.store.calls.filter(([op]) => op === 'stage').length, 0, 'nothing staged')
@@ -358,14 +342,7 @@ export function registerRotationCases() {
       assert.deepEqual([...new Set(rig.store.calls.map(([op]) => op))].filter((op) => !STORE_OPS.includes(op)), [], 'store operations beyond stage / readCold / lease / stat')
       const changes = rig.participants.flatMap((p) => p.changes)
       if (expected.changes === 'none') assert.deepEqual(changes, [], 'participants touched')
-      if (expected.changes === 'back') {
-        for (const p of rig.participants) {
-          const last = p.changes.at(-1)
-          if (last === undefined) continue // a participant after the failing one was never moved
-          assert.deepEqual([last.from, last.to, last.createdAt], [succ, rig.source, rig.sourceHeader.createdAt], p.id + ' rebound back')
-        }
-        assert.equal(proc.manager.live()?.id, rig.source)
-      }
+      assert.deepEqual(changes.filter((c) => c.to === rig.source), [], 'a participant was rebound back to the source (R1)')
       if (expected.deferred) assert.ok(proc.log.entries.some((e) => e.args.includes(proc.formats.deferred) && e.args.some((a) => String(a).includes(expected.deferred))), 'deferral logged (LOG.deferred) with its reason')
       if (expected.searchDisabled) assert.equal(proc.log.count((await formats()).searchDisabled), 1, 'search-disabled logged')
       // What the next notice of the same boundary does.
@@ -379,6 +356,7 @@ export function registerRotationCases() {
         assert.deepEqual(await rig.generations(), generations, 'the same generation finished')
         assert.deepEqual(done.archives.map((a) => a.sessionId), journal.archives.map((a) => a.sessionId), 'archives reused')
         assert.equal(rig.store.has(rig.source), true, 'the source log is gone')
+        assert.deepEqual(rig.participants.flatMap((p) => p.changes).filter((c) => c.to === rig.source), [], 'a participant was rebound back to the source (R1)')
         await assertNothingDeleted(rig, kept)
       } else {
         await rig.quiet()

@@ -25,9 +25,8 @@ const STATE = Object.freeze({
   published: 'published',
   /** Terminal: the successor is the manager; the old log and the archives are kept for ever (§2.10 I1). */
   done: 'done',
-  // Terminal non-success states.
+  /** Terminal: a failure before publication (after it a generation only goes forward). */
   rolledBack: 'rolled-back',
-  paused: 'paused',
 })
 
 /**
@@ -47,13 +46,13 @@ const TRANSITIONS = Object.freeze({
 /**
  * The state groups of recovery.js settle's table (§2.10): `reuseArchives` before the fence (the table continues
  * after a crash; a staged archive is re-staged idempotently), `fenced` the span that runs under the fence and that a
- * crash rolls back (its frozen read is gone); `terminal` states settle nothing
- * (`done` alone is still watched, I5/I6).
+ * crash rolls back (its frozen read is gone); `terminal` states settle nothing (after `done` only a late write to the
+ * old source is looked for and logged, I6).
  */
 const RECOVERY = Object.freeze({
   reuseArchives: Object.freeze([STATE.pending, STATE.planned, STATE.archived, STATE.archiveVerified]),
   fenced: Object.freeze([STATE.fenced, STATE.successorStaged]),
-  terminal: Object.freeze([STATE.done, STATE.rolledBack, STATE.paused]),
+  terminal: Object.freeze([STATE.done, STATE.rolledBack]),
 })
 
 /** Log and failure codes (journal `failure.code`, diagnostics). Never message content. */
@@ -82,12 +81,8 @@ const LOG_CODE = Object.freeze({
   deferred: 'history-deferred',
   /** A step failed with an error that carries no history code (a host error, a participant's RebindError). */
   stepFailed: 'history-step-failed',
-  /** A session accepted a write after its frozen head (§2.10 I6): the flip back, or a pause when the successor was written. */
-  lateWrite: 'history-late-write',
   /** An owner message of the frozen source is neither archived nor carried by the successor (§2.10 I3): no switch. */
   ownerGap: 'history-owner-gap',
-  /** The pointer was moved by something else than this rotation (§2.10 I5): everything follows the disk, no new rotation here. */
-  pointerMoved: 'history-pointer-moved',
 })
 
 /** Background log lines (printf format); codes and ids only, never a message. */
@@ -95,7 +90,8 @@ const LOG = Object.freeze({
   searchDisabled: 'history trim is idle: DSH content search is off (%s)',
   deferred: 'history trim deferred for %s: %s',
   failed: 'history trim generation %d failed at %s (%s)',
-  paused: 'history trim paused at generation %d; both logs are kept (%s)',
+  /** §2.10 I6 (owner Q12): the write stays in the old session, kept and searchable; nothing is re-delivered. */
+  lateWrite: 'history trim generation %d: the replaced session %s accepted a write after the switch; it stays there',
   pointerUnknown: 'the manager pointer names neither generation %d session (%s); the manager is not activated',
   rowAbsent: 'history trim starts nothing: the manager\'s preset has no %s row (an owner patch replaced its plugins)',
   recovered: 'history trim generation %d recovered from %s (%s)',
@@ -271,8 +267,7 @@ export const HISTORY = Object.freeze({
      * `latest`: the last one is the whole state (todo list, working directory). Events of these types from the
      * cut on travel with the tail.
      */
-    // permission/preset too: without it DSH's permission plugin pins one on the successor's first resume,
-    // which would count as an accepted write and turn every roll back after publication into a pause.
+    // permission/preset too: without it DSH's permission plugin pins one on the successor's first resume.
     reseed: Object.freeze({ all: Object.freeze(['goal/change']), latest: Object.freeze(['todo/write', 'working-directory/change', 'permission/preset']) }),
     /**
      * DSH session projection units that drive the agent (verify.js state check): the successor's must equal the source's,

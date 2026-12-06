@@ -32,13 +32,12 @@ import { spyFs } from './b4-durable.mjs'
 /** The requirements T9 adds (§2.8), restated; never read from the implementation. */
 export const REQ = Object.freeze({
   ...B6REQ,
-  code: Object.freeze({ ...B6REQ.code, lateWrite: 'history-late-write' }),
   /** §2.8 layer 3: the only event that is not a write. */
   notAWrite: 'session/end-seed',
   /** §2.8: session.start()'s line for any recovery refusal; never the damaged-record line. */
   startRefusal: 'history trim recovery keeps the manager unactivated',
   damaged: 'damaged',
-  terminal: Object.freeze(['done', 'rolled-back', 'paused']),
+  terminal: Object.freeze(['done', 'rolled-back']),
   successorPrefix: 'session-fishball-',
   ownedError: 'SessionAlreadyOwnedError',
   levels: Object.freeze({ warn: 'warn', error: 'error' }),

@@ -1,7 +1,7 @@
 /**
  * T9 integration (ARCHITECTURE.md §2.7 session port and wiring, §2.8, §5.2, superseded by §2.10 v3: nothing is ever
- * deleted, the source stays a workspace member, I6 late writes after done flip back): HT-PORT, HT-INT, HT-T9-L1/L2/L3
- * and HT-T9-RB over the T9 rig (t9-fixtures.mjs): a real in-process DSH, core's real manager session and its
+ * deleted, the source stays a workspace member; forward only after publication): HT-PORT, HT-INT, HT-T9-L1/L2/L3
+ * over the T9 rig (t9-fixtures.mjs): a real in-process DSH, core's real manager session and its
  * historyPort(), the real SessionStore, journal, fence and coordinator; the model answers at once. Rotations are
  * triggered as in production: a seeded manager log (§8.1) scanned at resume(), or DSH's own compactNow followed
  * by a settled turn, observed through the manager's session/event hook.
@@ -46,7 +46,6 @@ export function registerT9IntegrationCases() {
   registerLayer1(t)
   registerLayer2(t)
   registerLayer3(t)
-  registerInterrupted(t)
   registerIntegration(t)
 }
 
@@ -171,18 +170,18 @@ function registerLayer1(t) {
     })
   }
   /**
-   * [row, run(s) → p, check(p, source)]: a job that ends without reaching done releases the old lease. After the
-   * flip back the source is the live manager again (its own agent holds it, which needs the coordinator's lease gone);
+   * [row, run(s) → p, check(p, source)]: a job that ends without reaching done releases the old lease. After close()
+   * the source is the live manager again (its own agent holds it, which needs the coordinator's lease gone);
    * otherwise nothing should hold it.
    */
   const sourceResumes = (what) => async (p, source) => assert.equal(idOf(p.port.live() ?? await p.manager.activate()), source, what + ': the source did not resume as the manager')
   const RELEASES = [
-    ['the flip back after publication (a participant rejects, no write)', async (s) => {
+    ['a finish failure after publication (a participant rejects once; R1: it stays published)', async (s) => {
       const { p, ready } = await seeded(s, {}, (proc) => { proc.participants[1].fail = nth(1, hostError()) })
       await ready
-      assert.equal((await s.home.latest()).state, REQ.rolledBack)
+      assert.equal((await s.home.latest()).state, REQ.success.at(-2), 'harness: the generation is not published')
       return p
-    }, sourceResumes('flip')],
+    }, (p, source) => leaseFree(p, source, 'finish failure')],
     ['a crash at rebind', async (s) => {
       const crash = crashAt('rebind', 'before')
       const p = await s.open({ coordinator: 'rotation', seed: true, faults: crash.faults })
@@ -250,7 +249,7 @@ function registerLayer2(t) {
 }
 
 // ================================================================= §2.8 layer 3 / §2.10 I6: not a late write
-// An accepted owner message in the old log after done is HT-V3-LATE-DT-01 / HT-V3-NB-LATE-DT-01 (t11-keep.mjs).
+// An accepted owner message in the old log after done is HT-V3-LATE-DT-01 (t11-keep.mjs).
 function registerLayer3(t) {
   t('HT-T9-L3-DT-01', 'a resume that leaves only session/end-seed', 'a resume of the old id of a done generation that leaves only session/end-seed after frozenHead is not a write: stays done on the successor, the old log kept', async (tc) => {
     const s = scope(tc)
@@ -270,22 +269,6 @@ function registerLayer3(t) {
   })
 }
 
-// ================================================================= §2.10 I5: the pointer moved back after publication
-function registerInterrupted(t) {
-  t('HT-T9-RB-DT-03', 'published + source', 'published with the pointer on the source (moved back) rolls back (history-pointer-moved) at the next start: the manager resumes the source, nothing deleted', async (tc) => {
-    const s = scope(tc)
-    const { source, journal } = await cut(s, 'journal:published', 'after')
-    // Written as the owner would, outside history's own compare-and-swap.
-    await fsp.writeFile(s.home.pointerFile, JSON.stringify({ sessionId: source }) + '\n')
-    const p = await s.open({ coordinator: 'rotation' })
-    const j = await s.home.latest()
-    assert.equal(j.state, REQ.rolledBack)
-    assert.equal(j.failure?.code, REQ.code.pointerMoved)
-    assert.equal(idOf(await p.manager.activate()), source)
-    assert.ok(await p.exists(journal.successor.sessionId), 'the successor was deleted')
-    for (const a of journal.archives) assert.ok(await p.exists(a.sessionId), 'archive ' + a.sessionId + ' was deleted')
-  })
-}
 
 // ================================================================= HT-INT (§5.2, core in-process)
 function registerIntegration(t) {

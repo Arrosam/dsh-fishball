@@ -20,8 +20,6 @@ const JOURNAL = Object.freeze({
   // chat.json holds a session id and two short fields; anything larger is not ours (session.js's
   // established limit, which older cores still apply when they read the extended pointer).
   pointerChars: 4096,
-  /** The failure edges of every running state and of `done` (§2.10 I5, I6); settle (recovery.js) decides which. */
-  ends: Object.freeze([STATE.rolledBack, STATE.paused]),
   /** Journal fields fixed for a generation's whole life. */
   identity: Object.freeze(['version', 'generation', 'sourceSessionId', 'trigger']),
   /** HistoryError.reason of a write the state machine refuses. */
@@ -35,18 +33,16 @@ const JOURNAL = Object.freeze({
 })
 
 /**
- * Whether the journal may go from `from` to `to`: the same state (flag updates, the fence's defer,
- * complete's forward-only retry), the table's next state, the failure policy's edges, or recovery's
- * retry from planned with reused archives (§2.5, HISTORY.recovery.reuseArchives). Terminal states
- * (no table row) admit nothing.
+ * Whether the journal may go from `from` to `to`: the same state (flag updates, the fence's defer), the table's next
+ * state, recovery's retry from planned with reused archives (§2.5, HISTORY.recovery.reuseArchives), or a rollback
+ * before publication (after it a generation only goes forward). Terminal states (no table row) admit nothing.
  */
 export function legalTransition(from, to) {
-  if (from === STATE.done) return JOURNAL.ends.includes(to)
   const row = Object.hasOwn(HISTORY.transitions, from) ? HISTORY.transitions[from] : undefined
   if (row === undefined) return false
   if (to === from || to === row.next) return true
   if (to === STATE.planned && HISTORY.recovery.reuseArchives.includes(from)) return true
-  return JOURNAL.ends.includes(to)
+  return to === STATE.rolledBack && from !== STATE.published
 }
 
 /** A pointer without `generation` is generation 0: what older cores wrote (never rotated). */

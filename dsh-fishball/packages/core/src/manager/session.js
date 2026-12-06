@@ -252,8 +252,6 @@ export function createManagerSession(ctx, options) {
   let strayed = false
   // The pointer history's last switch wrote (publish): one on disk that equals it is followed, even after an error.
   let attempted
-  // History's listeners for a pointer this module followed back to the replaced session (followDisk).
-  const movedListeners = new Set()
   // The AgentHandle of each agent this module created or resumed: only its holder may dispose it,
   // which history trim's quiesce does (dsh-agent AgentHandle).
   const handles = new WeakMap()
@@ -685,9 +683,9 @@ export function createManagerSession(ctx, options) {
   /**
    * A pointer on disk that differs from the one this module last adopted was moved by something else (history trim
    * §2.10 I5): the stale manager is stood down (refused while it is busy, so the page retries). Back to the session
-   * the current pointer replaced, the manager follows it and history is told, so it moves the references too; to any
-   * other session, nothing is activated until a restart decides (fail closed: a foreign session is never resumed as
-   * the manager mid-flight). An unreadable or absent pointer is not followed (readRecord's rules apply at start).
+   * the current pointer replaced, the manager follows it (history moves nothing back: references to either id resolve to
+   * the manager); to any other session, nothing is activated until a restart decides (fail closed: a foreign session is
+   * never resumed as the manager mid-flight). An unreadable or absent pointer is not followed (readRecord's rules apply at start).
    */
   async function followDisk() {
     if (strayed) sessionFailed()
@@ -703,7 +701,6 @@ export function createManagerSession(ctx, options) {
       sessionFailed()
     }
     adoptPublished(disk)
-    emitIsolated(movedListeners, disk.sessionId)
   }
 
   /** Dispose an idle manager this module owns; a busy or foreign-owned one defers before anything changes. */
@@ -816,7 +813,7 @@ export function createManagerSession(ctx, options) {
         outcome.reject(error)
       }
       // I5: the pointer on disk, not this cache, names the session that reopens. It is attached at once, so X1 names
-      // the manager again right after a quiesce (a roll back included) without waiting for the page's next activation.
+      // the manager again right after a quiesce (a declined rotation included) without waiting for the page's next activation.
       await followDisk()
       const reopened = await open()
       await tryAttach(reopened)
@@ -911,7 +908,6 @@ export function createManagerSession(ctx, options) {
     /** History trim's narrow port (ARCHITECTURE.md §2.2, §2.7); only createHistory uses it. */
     historyPort: () => Object.freeze({
       live: liveAgent, quiesce, publish, reopen: activate, recorded: () => pointer, files: historyFiles, policy: MANAGER_SESSION.policy,
-      onMoved: (fn) => subscribe(movedListeners, fn),
     }),
   })
 }
