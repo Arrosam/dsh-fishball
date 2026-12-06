@@ -239,6 +239,7 @@ export function registerKeepCases() {
   registerLate(t)
   registerR4Back(t)
   registerR4FlipPause(t)
+  registerR4SameTarget(t)
 }
 
 // ============================================================== HT-V3-PUB: I2 publication is a compare-and-swap
@@ -965,5 +966,37 @@ function registerR4FlipPause(t) {
     assert.equal(acceptedOf([p], 0).at(-1)?.to, successor, T9.participants[0] + ' (moved forward) is not on the successor')
     assert.equal(idOf(p.port.live() ?? (await bounded(p.manager.activate())).value), successor, 'the manager is not the successor')
     await assertStored(p, [sourceOf(s), ...idsOf(j)])
+  })
+}
+
+// ---------------------------------------------------------------- R4-SAMETARGET: a competitor writes the flip's own target
+function registerR4SameTarget(t) {
+  t('HT-V3-R4-SAMETARGET-ST-01', "the flip's target written right before its aside rename", "a participant's forward rebind fails (successor unwritten); right before the flip's aside rename something else writes chat.json with exactly the flip's target (the previous pointer, byte-equal): that is the switch done — rolled-back, chat.json the source's, every participant and the manager (X1) on the source; a restart activates the source (no refusal), nothing deleted", async (tc) => {
+    const s = t9Scope(tc)
+    const box = {}
+    patchFs(tc, 'rename', (rename) => async (from, to, ...rest) => {
+      const target = s.home.seeded && tempPointer(s.home.pointerFile + V3.tempSuffix)
+      if (box.bytes === undefined && String(from) === s.home.pointerFile && String(to) === s.home.pointerFile + V3.prevSuffix
+        && target?.sessionId === sourceOf(s) && target.generation === undefined) box.bytes = foreignPointer(s.home, target)
+      return rename(from, to, ...rest)
+    })
+    const { p } = await seededRun(s, { setup: (proc) => failForward(proc) })
+    assert.ok(box.bytes !== undefined, "harness: the flip's aside rename was not reached")
+    const source = sourceOf(s)
+    const j = await s.home.latest()
+    assert.equal(j.state, S.rolledBack, 'the generation is ' + show({ state: j.state, failure: j.failure }) + ', expected rolled-back')
+    assert.ok([V3.code.stepFailed, V3.code.pointerMoved].includes(j.failure?.code), 'failure ' + show(j.failure))
+    assert.deepEqual(await s.home.pointer(), { sessionId: source }, 'chat.json')
+    assertReferences([p], source, source)
+    assert.equal(idOf(p.port.live() ?? (await bounded(p.manager.activate())).value), source, 'the manager is not the source')
+    assert.equal(p.manager.sessionId(), source, 'X1 does not name the source')
+    await p.close()
+    const next = await reopenHome(s)
+    const activated = await bounded(next.manager.activate())
+    assert.equal(activated.error, undefined, 'after a restart the manager is not activated: ' + activated.error?.message)
+    assert.equal(idOf(activated.value), source, 'after a restart the manager is not the source')
+    assert.equal(next.logText(REQ.startRefusal).length, 0, 'the restart refused recovery')
+    assert.equal((await s.home.journalOf(j.generation)).state, S.rolledBack, 'the restart changed the generation')
+    await assertStored(next, [source, ...idsOf(j)])
   })
 }
