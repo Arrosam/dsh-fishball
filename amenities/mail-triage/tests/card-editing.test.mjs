@@ -140,3 +140,9 @@ for (const [id, name, key, saved] of [['MT-CARD-ST-02', 'poll', 'pollIntervalSec
     assert.deepEqual(c.server.posts, [])
   })
 }
+cardCase('MT-CARD-EP-03', 'no Advanced', 'the Configure page no longer shows the read-only Advanced card (quiet hours, always-wake senders)', async (t) => {
+  const c = await openCard(t, { saved: ON, configure: CARD.configureKeys[0] })
+  const text = c.view.tree().map((root) => c.view.shownText(root)).join('\n')
+  assert.ok(text.includes(CARD.monitoring), 'the Status card is shown')
+  assert.deepEqual(CARD.advanced.filter((word) => text.includes(word)), [])
+})

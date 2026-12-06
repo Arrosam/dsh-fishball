@@ -110,6 +110,9 @@ const REFUSED = Object.freeze([
   ['TS-03', 'without enabled', without('enabled')],
   ['TS-03', 'without modelTimeoutSeconds', without('modelTimeoutSeconds')],
   ['TS-03', 'with an unknown key', { unknownSetting: true }],
+  // The never-enforced placeholders are gone from GET and POST (owner answer Q7).
+  ['TS-03', 'with the retired quietHours', { quietHours: { enabled: false, from: '22:00', to: '07:00' } }],
+  ['TS-03', 'with the retired alwaysWakeSenders', { alwaysWakeSenders: [] }],
   ...['true', 1, null].map((enabled) => ['TS-03', 'enabled ' + JSON.stringify(enabled), { enabled }]),
   ...[TIMEOUT.minSeconds - 1, TIMEOUT.maxSeconds + 1, 5.5, '120', -1, null].map((seconds) => ['TT-05', 'timeout ' + JSON.stringify(seconds), { modelTimeoutSeconds: seconds }]),
   ['TS-12', 'the digest on with no time zone', { digestEnabled: true, timeZone: null }],
