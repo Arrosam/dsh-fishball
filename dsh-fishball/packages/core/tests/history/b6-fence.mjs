@@ -13,10 +13,22 @@ import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
+import { settleFor } from 'fishball-test-helpers/wait'
 import { REQ, Rig, hostError, modules, plain, rejectsHistory } from './b6-fixtures.mjs'
 import { SPY, spyFs } from './b4-durable.mjs'
 
-const FEN = Object.freeze({ mkdir: 'mkdir', blocker: 'rebind-card-open', other: 'rebind-notice-held', timeout: 'atomic-write: timed out waiting for the writer lock (HT-B6 stand-in)', result: 'fn-result' })
+const FEN = Object.freeze({ mkdir: 'mkdir', blocker: 'rebind-card-open', other: 'rebind-notice-held', timeout: 'atomic-write: timed out waiting for the writer lock (HT-B6 stand-in)', result: 'fn-result', nested: 'nested', waitMs: 100, polls: 20 })
+
+/** A one-holder-at-a-time stand-in for withFileLock(file, op) (not re-entrant): callers queue in order; log records each take and release. */
+function mutexLock() {
+  const lock = { log: [], tail: Promise.resolve() }
+  lock.run = (file, op) => {
+    const run = lock.tail.then(async () => { lock.log.push('lock'); try { return await op() } finally { lock.log.push('unlock') } })
+    lock.tail = run.catch(() => {})
+    return run
+  }
+  return lock
+}
 
 /** A recording stand-in for withFileLock(file, op): refuse = cannot be taken. */
 function recordingLock({ refuse = false } = {}) {
@@ -31,7 +43,7 @@ function recordingLock({ refuse = false } = {}) {
 }
 
 /** One fence over a fresh rig: {rig, lock, fence, lockFile, H, calls(op)}. */
-async function fenceRig({ refuse, realLock = false } = {}) {
+async function fenceRig({ refuse, realLock = false, lock: given } = {}) {
   const M = await modules()
   const rig = await Rig.create()
   const registry = M.rebind.createRebindRegistry()
@@ -39,7 +51,7 @@ async function fenceRig({ refuse, realLock = false } = {}) {
   const lockFile = path.join(rig.directory, REQ.lock.folder, REQ.lock.file)
   await fsp.mkdir(path.dirname(lockFile), { recursive: true })
   const lock = recordingLock({ refuse })
-  const fence = M.fence.createFence({ lockFile, store: rig.store, registry, ...(realLock ? {} : { lock: lock.run }) })
+  const fence = M.fence.createFence({ lockFile, store: rig.store, registry, ...(realLock ? {} : { lock: (given ?? lock).run }) })
   const H = rig.store.archives.get(rig.source).events.at(-1).seq
   const calls = (op) => rig.store.calls.filter(([o, id]) => o === op && id === rig.source).length
   return { rig, lock, fence, lockFile, H, calls }
@@ -123,6 +135,30 @@ export function registerFenceCases() {
     assert.equal(await f.fence.hold(f.rig.source, f.H, async () => FEN.result), FEN.result)
     assert.deepEqual([f.calls('lease'), f.calls('release')], [3, 3])
     assertNothingHeld(f)
+  }))
+
+  // ============================================================== exclusive: re-entrant within its own async chain only (R6)
+  const mutex = mutexLock()
+  caseTest('HT-FEN-ST-04', 'exclusive: nested vs a separate chain', 'R6: an exclusive() nested inside fn runs at once under the held lock (not taken again), while an unrelated exclusive() started from another async chain during fn waits for the first lock to be released: the two never overlap', withRig({ lock: mutex }, async (f) => {
+    const events = []
+    const gate = Promise.withResolvers()
+    const first = f.fence.exclusive(async () => {
+      events.push('first:start')
+      events.push(await f.fence.exclusive(async () => FEN.nested))
+      await gate.promise
+      events.push('first:end')
+    })
+    for (let i = 0; i < FEN.polls && !events.includes(FEN.nested); i++) await settleFor(FEN.waitMs / FEN.polls)
+    const nestedAtOnce = events.includes(FEN.nested)
+    const second = f.fence.exclusive(async () => { events.push('second') })
+    await settleFor(FEN.waitMs)
+    const overlapped = events.includes('second')
+    gate.resolve()
+    await Promise.all([first, second])
+    assert.ok(nestedAtOnce, 'the nested exclusive() did not run at once inside fn: ' + events.join(' → '))
+    assert.equal(overlapped, false, 'an unrelated exclusive() ran while the first held the lock: ' + events.join(' → '))
+    assert.deepEqual(events, ['first:start', FEN.nested, 'first:end', 'second'])
+    assert.deepEqual(mutex.log, ['lock', 'unlock', 'lock', 'unlock'], 'the lock was not taken once per separate chain')
   }))
 
   // ============================================================== the default lock (dsh-atomic-write withFileLock)
