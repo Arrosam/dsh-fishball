@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { historyError, hostError } from './b6-fixtures.mjs'
+import { LOG, Rig, historyError, hostError } from './b6-fixtures.mjs'
 import { REQ as RBD } from './b5-fixtures.mjs'
 import { cardWorld } from './b5-questions.mjs'
 import { FIX, text } from './b1-log.mjs'
@@ -111,6 +111,14 @@ function assertChainDurable(log, file, within) {
     }
   }
 }
+/**
+ * HT-REV-12: the event right after a completed compaction/end, and whether it settles the boundary (§2.2 B1, §2.7
+ * trigger, Q4: the first assistant/message or assistant/attempt). Near misses: other events of the same turn.
+ */
+const SETTLES = Object.freeze([
+  ['assistant/message', true], ['assistant/attempt', true],
+  ['tool/result', false], ['user/message', false], ['turn/end', false], ['step/start', false],
+])
 const WRITE = Object.freeze({ forward: 'fbtest ht-rev-04 stale write during reopen', reverse: 'fbtest ht-rev-04 stale write before the undo deletes' })
 const ALL = Object.freeze(['cleaned', 'rolled-back', 'paused'])
 
@@ -460,6 +468,32 @@ export function registerT9ReviewCases() {
         const file = await write(store, files, root)
         assertChainDurable(spy.log, file, directory)
       })
+    })
+  }
+
+  // ============================================================== P3-12: one eligibility rule for live triggers and restart scans
+  for (const [type, settles] of SETTLES) {
+    t('HT-REV-12', type, type + ' right after a completed compaction/end: the live trigger (observe → notice) and the restart scan (coverage) agree that it ' + (settles ? 'settles' : 'does not settle') + ' the boundary', async (tc) => {
+      const { events, header } = LOG()
+      const end = events.findLast((e) => e.type === REQ.event.compactionEnd && !e.data?.error)
+      const next = { type, seq: end.seq + 1, time: end.time + 1, data: {} }
+      // restart scan: the log as stored up to the end, then the one event
+      const scanned = (await moduleOf('coverage')).coverage([...events.slice(0, end.seq + 1), next], undefined, { sessionId: header.id }) !== undefined
+      // live trigger: the manager's session/event hook sees the end, then the event; a notice starts a job (enabled is asked)
+      const rig = await Rig.create()
+      tc.after(() => rig.dispose())
+      const proc = await rig.boot()
+      tc.after(() => proc.rotation.close())
+      // The app's start without app-ready's resume() (which would scan the log itself): recovery, then the live manager.
+      await proc.rotation.recover()
+      await proc.manager.load()
+      const live = { id: rig.source }
+      proc.rotation.observe(live, end)
+      proc.rotation.observe(live, next)
+      await rig.quiet()
+      const triggered = proc.enabledCalls.length > 0
+      assert.equal(triggered, scanned, 'live trigger ' + triggered + ' vs restart scan ' + scanned)
+      assert.equal(scanned, settles, 'not the §2.2 rule')
     })
   }
 }
