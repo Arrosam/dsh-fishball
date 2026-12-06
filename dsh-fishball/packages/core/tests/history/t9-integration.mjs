@@ -16,7 +16,7 @@ import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { settleFor } from 'fishball-test-helpers/wait'
 import { rejectsHistory, nth, hostError } from './b6-fixtures.mjs'
-import { REQ, T9, T9Home, T9Process, barrier, crashAt, gate, holdLease, idOf } from './t9-fixtures.mjs'
+import { REQ, T9, barrier, crashAt, cutRun, gate, holdLease, idOf, t9Scope } from './t9-fixtures.mjs'
 
 const CASE = Object.freeze({ timeout: 240000 })
 const VALUE = Object.freeze({ fnResult: 'fbtest-ht-t9-quiesce-value', fnError: 'fbtest-ht-t9-quiesce-error', unrelated: 'session-fbtest-ht-t9-unrelated', next: 'fbtest-ht-t9-next' })
@@ -24,28 +24,14 @@ const VALUE = Object.freeze({ fnResult: 'fbtest-ht-t9-quiesce-value', fnError: '
 const TEXT = Object.freeze({ late: 'fbtest ht-t9 a stale tab message', write: 'fbtest ht-t9 successor write', reply: 'fbtest ht-t9 next reply' })
 const ALL = Object.freeze(['cleaned', 'rolled-back', 'paused'])
 
-/** One case's home and processes; one teardown closes every process, then removes the home. */
-function scope(t) {
-  const home = T9Home.create()
-  const procs = []
-  t.after(async () => { for (const p of procs.reverse()) await p.close().catch(() => {}); home.dispose() })
-  return { home, open: async (options) => { const p = await T9Process.open(home, options); procs.push(p); return p } }
-}
+const scope = t9Scope
 /** A seeded rotation process brought to the app's ready point; setup(p) runs before (the job runs inside ready()). */
 async function seeded(s, options = {}, setup) {
   const p = await s.open({ coordinator: 'rotation', seed: true, ...options })
   await setup?.(p)
   return { p, ready: p.ready() }
 }
-/** A seeded process whose job crashes at (point, phase); answers the source id, the journal and the closed process. */
-async function cut(s, point, phase, { occurrence = 1, setup } = {}) {
-  const crash = crashAt(point, phase, occurrence)
-  const p = await s.open({ coordinator: 'rotation', seed: true, faults: crash.faults })
-  await setup?.(p)
-  await assert.rejects(p.ready(), (e) => e === crash.error, 'harness: the job did not crash at ' + point + ' ' + phase)
-  await p.close()
-  return { source: s.home.seeded.header.id, journal: await s.home.latest() }
-}
+const cut = cutRun
 /** Whether an error (or one of its causes) is DSH's SessionAlreadyOwnedError. */
 const owned = (error) => { for (let e = error; e; e = e.cause) if (e.name === REQ.ownedError || e.constructor?.name === REQ.ownedError) return true; return false }
 const refusesResume = (p, id, what) => assert.rejects(p.resumeElsewhere(id).then((h) => h.dispose()), (e) => owned(e) || assert.fail(what + ': not SessionAlreadyOwnedError: ' + (e?.name + ' ' + e?.message)), what)

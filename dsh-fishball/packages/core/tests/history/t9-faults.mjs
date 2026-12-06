@@ -15,7 +15,7 @@ import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { SPY, failOn, fsError } from './b4-durable.mjs'
 import { rejectsHistory } from './b6-fixtures.mjs'
-import { REQ, T9, T9Home, T9Process, barrier, idOf } from './t9-fixtures.mjs'
+import { REQ, barrier, idOf, t9Scope } from './t9-fixtures.mjs'
 
 const CASE = Object.freeze({ timeout: 240000 })
 const ALL = Object.freeze(['cleaned', 'rolled-back', 'paused'])
@@ -24,12 +24,7 @@ const DISK = Object.freeze({ bsize: 4096, noBlocks: 0, backupSegment: path.sep +
 const WRITE_OPS = Object.freeze([...SPY.writes, SPY.rename, SPY.open])
 const CORRUPT = Object.freeze({ textKey: '"text":"', letters: /[a-z]/, swapFrom: 'a', swapTo: 'b', other: 'q', journalStub: '{"version":1,"generation' })
 
-function scope(t) {
-  const home = T9Home.create()
-  const procs = []
-  t.after(async () => { for (const p of procs.reverse()) await p.close().catch(() => {}); home.dispose() })
-  return { home, open: async (options) => { const p = await T9Process.open(home, options); procs.push(p); return p } }
-}
+const scope = t9Scope
 /** fail for spyFs that injects ENOSPC on writes whose target matches, counting the injections. */
 function enospcOn(match) {
   const state = { injected: 0 }

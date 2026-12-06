@@ -326,6 +326,27 @@ export async function holdLease(root, sessionId) {
   return { stop: () => (stopped ??= (async () => { c.send(T9.child.message.release); await c.next(T9.child.message.released).catch(() => {}); await c.exited })()) }
 }
 
+/** One case's home and processes (node:test `t`); one teardown closes every process, then removes the home. */
+export function t9Scope(t) {
+  const home = T9Home.create()
+  const procs = []
+  t.after(async () => { for (const p of procs.reverse()) await p.close().catch(() => {}); home.dispose() })
+  return { home, open: async (options) => { const p = await T9Process.open(home, options); procs.push(p); return p } }
+}
+/**
+ * A seeded rotation process whose job crashes (§2.7 faults) at (point, phase); answers the source id and the
+ * latest journal once the process is closed. setup(p) runs before ready().
+ */
+export async function cutRun(s, point, phase, { occurrence = 1, setup } = {}) {
+  const crash = crashAt(point, phase, occurrence)
+  const p = await s.open({ coordinator: 'rotation', seed: true, faults: crash.faults })
+  await setup?.(p)
+  const outcome = await p.ready().then(() => undefined, (e) => e)
+  if (outcome !== crash.error) throw new Error('harness: the job did not crash at ' + point + ' ' + phase + ' (' + (outcome?.message ?? 'no crash') + ')')
+  await p.close()
+  return { source: s.home.seeded.header.id, journal: await s.home.latest() }
+}
+
 /** idOf(agent or handle): the session id of what resolveAgent / activate / resume answered. */
 export const idOf = (x) => x?.id ?? x?.agent?.id ?? x?.session?.id
 

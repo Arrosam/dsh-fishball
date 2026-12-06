@@ -9,18 +9,12 @@ import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { historyError, hostError } from './b6-fixtures.mjs'
-import { REQ, T9Home, T9Process, crashAt, idOf } from './t9-fixtures.mjs'
+import { REQ, cutRun, idOf, t9Scope } from './t9-fixtures.mjs'
 
 const CASE = Object.freeze({ timeout: 240000 })
 const ALL = Object.freeze(['cleaned', 'rolled-back', 'paused'])
 
-/** One case's home and processes; one teardown closes every process, then removes the home. */
-function scope(t) {
-  const home = T9Home.create()
-  const procs = []
-  t.after(async () => { for (const p of procs.reverse()) await p.close().catch(() => {}); home.dispose() })
-  return { home, open: async (options) => { const p = await T9Process.open(home, options); procs.push(p); return p } }
-}
+const scope = t9Scope
 /** Runs fn once: the first call's outcome, later calls pass through to fallback. */
 const once = (fn, fallback) => { let done = false; return (...args) => (done ? fallback(...args) : (done = true, fn(...args))) }
 /** Settles a job: ready() (the job runs inside resume()), its outcome swallowed; answers the latest journal. */
@@ -90,4 +84,33 @@ export function registerT9ReviewCases() {
     assert.ok(await p.exists(j.successor.sessionId), 'the successor was deleted')
     assert.ok(await p.exists(other.sessionId), 'the pointed-to session was deleted')
   })
+
+  // ============================================================== P1-2: app-ready keeps a fail-closed recovery closed
+  /** [row, cut point, pointer change, the recovery code]: pairings recovery refuses (§2.5, §2.8). */
+  const REFUSED = [
+    ['complete, the pointer on the source', 'journal:complete', (src) => ({ sessionId: src }), REQ.code.rollbackInterrupted],
+    ['retired, a pointer naming another session', 'journal:retired', () => ({ sessionId: REQ.successorPrefix + 'ht-rev-02-other' }), REQ.code.pointerUnknown],
+  ]
+  for (const [row, point, pointerOf, code] of REFUSED) {
+    t('HT-REV-02', row, row + ': recovery refuses (' + code + '); app-ready resume() and a later notice advance nothing: pointer, journal, both sessions and the backup unchanged', async (tc) => {
+      const s = scope(tc)
+      const { source, journal } = await cutRun(s, point, 'after')
+      await (await s.home.files()).writePointer(pointerOf(source))
+      const journalFile = await s.home.journalPath(journal.generation)
+      const before = { pointer: await s.home.pointerBytes(), journal: await fsp.readFile(journalFile, 'utf8'), backup: await s.home.backupExists(journal.generation) }
+      assert.ok(before.backup, 'harness: no backup at ' + journal.state)
+      const p = await s.open({ coordinator: 'rotation' })
+      const refusal = await p.coordinator.recover().then(() => undefined, (e) => e)
+      assert.equal(refusal?.code, code, 'harness: recovery did not refuse')
+      await p.manager.activate().catch(() => {})
+      await p.coordinator.resume().catch(() => {})
+      p.coordinator.notice({ sessionId: source, ...journal.trigger })
+      await p.quiet()
+      assert.equal(await s.home.pointerBytes(), before.pointer, 'the pointer changed')
+      assert.equal(await fsp.readFile(journalFile, 'utf8'), before.journal, 'the journal advanced')
+      assert.ok(await p.exists(source), 'the source was deleted')
+      assert.ok(await p.exists(journal.successor.sessionId), 'the successor was deleted')
+      assert.ok(await s.home.backupExists(journal.generation), 'the backup was deleted')
+    })
+  }
 }

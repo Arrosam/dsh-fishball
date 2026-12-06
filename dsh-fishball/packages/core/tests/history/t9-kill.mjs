@@ -14,7 +14,7 @@
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { REQ, T9, T9Home, T9Process, idOf, spawnChild } from './t9-fixtures.mjs'
+import { REQ, T9, idOf, spawnChild, t9Scope } from './t9-fixtures.mjs'
 import { between } from './b6-fixtures.mjs'
 
 const CASE = Object.freeze({ timeout: 300000 })
@@ -28,13 +28,7 @@ const CUTS = Object.freeze([
   ['rebind', 'before', 'the old lease kept after publication (§2.8 layer 1)', 'successor'],
 ])
 
-/** One case's home; processes are closed and the home removed in one teardown. */
-function scope(t) {
-  const home = T9Home.create()
-  const procs = []
-  t.after(async () => { for (const p of procs.reverse()) await p.close().catch(() => {}); home.dispose() })
-  return { home, open: async (options) => { const p = await T9Process.open(home, options); procs.push(p); return p } }
-}
+const scope = t9Scope
 /** Lease id and give it back at once: nothing else holds it. */
 const leasable = async (p, id, what) => (await p.store.lease(id).catch((e) => assert.fail(what + ' is stuck after the kill (' + e?.name + ')'))).release()
 
