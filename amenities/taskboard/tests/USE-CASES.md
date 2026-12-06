@@ -86,7 +86,7 @@ R6 runs with view/page.mjs `dom`: every drawn node gets a page element at each c
 when no longer drawn), the document answers activeElement, and a click first focuses the pressed button as Chromium does.
 The rendered Chromium rows are static snapshots without the client's script, so focus moves cannot run there. The listed status's heading is read hook-free (the section's one heading button), since R1
 names no hook for it. Whether listing a zone also presses its coinciding numeral is unspecified and not asserted.
-## Parallel steps (the owner, m06828)
+
 ## Procedure steps as task-like units (the owner, m06828–m06870; procedure design §0)
 
 Each step is an internal task: its status (todo, in_progress, blocked, awaiting_review, done, skipped; later stages pending)
