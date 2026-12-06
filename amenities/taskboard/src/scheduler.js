@@ -8,16 +8,16 @@ import { SCHEDULE } from './constants/scheduling.js'
 import { CLOSED_STATUSES, STATUS } from './constants/statuses.js'
 import { HOOK, resolveBlocks } from './blocks.js'
 import { POLL, completePoll, nextPoll, reservePoll, resolveWatches, watchNoticeCurrent } from './watches.js'
-import { canRemind, dueSubjects, isDue, WAKE_TEXT, wakeEntry, wakeNotice } from './wake.js'
-import { forceHostStatuses, sessionsOf, withWakeActivity } from './tasks.js'
+import { canRemind, isDue, isEligible, WAKE_TEXT, wakeEntry, wakeNotice } from './wake.js'
+import { forceHostStatuses, sessionsOf, unitOf, unitSessions, unitsOf, withWakeActivity } from './tasks.js'
 import { claimOf } from './projects.js'
 
 const noticeKey = (noticeId) => SCHEDULE.notifyKeyPrefix + noticeId
 const batchSeparator = '\n\n'
-/** Whether a wake item or cause still stands for `task`: an Approve's while done, an owner instruction while todo, else while open; a watch's for its current arm. */
+/** Whether a wake item or cause still stands for `task`: an Approve's while done, an owner instruction while its unit (the task or a step) is todo, else while open; a watch's for its current arm. */
 const ownsWake = (item, task) => item.taskIds?.includes(task.id) && watchNoticeCurrent(item, task)
   && (item.closed ? task.status === STATUS.done
-    : item.instruction ? task.status === STATUS.todo : !CLOSED_STATUSES.includes(task.status))
+    : item.instruction ? unitOf(task, item.stepId)?.status === STATUS.todo : !CLOSED_STATUSES.includes(task.status))
 /** A cause with no task (a general notice) always stands; else while one of its tasks, not `held`, owns it. */
 const causeStands = (cause, byId, held = new Set()) => !cause.taskIds?.length
   || cause.taskIds.some((id) => !held.has(id) && byId.has(id) && ownsWake(cause, byId.get(id)))
@@ -28,8 +28,8 @@ const causeStands = (cause, byId, held = new Set()) => !cause.taskIds?.length
  * change that rides along only beside another cause), else a notice's own text.
  */
 const entryCause = (taskId, text, { context, stepId } = {}) => ({ taskIds: [taskId], text, entry: true, ...(context ? { context } : {}), ...(stepId ? { stepId } : {}) })
-const causeOf = ({ taskIds = [], text, closed, instruction, watchId }) => ({
-  taskIds, text, ...(closed ? { closed } : {}), ...(instruction ? { instruction } : {}), ...(watchId !== undefined ? { watchId } : {}),
+const causeOf = ({ taskIds = [], text, closed, instruction, watchId, stepId }) => ({
+  taskIds, text, ...(closed ? { closed } : {}), ...(instruction ? { instruction } : {}), ...(watchId !== undefined ? { watchId } : {}), ...(stepId ? { stepId } : {}),
 })
 function causeText(causes) {
   const entries = causes.filter((cause) => cause.entry).map(({ text }) => text)
@@ -45,11 +45,11 @@ function dependencyChange(task, byId, prior) {
   return { id: block.id, status, pending: changed || (prior?.id === block.id && prior.pending === true) }
 }
 
-const withoutOwner = ({ owner: _resolved, ...rest }) => rest
+const without = (record, key) => { const { [key]: _resolved, ...rest } = record; return rest }
 export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = new Set() }) {
   const blocks = resolveBlocks(forceHostStatuses(doc, stateOf, { at: now, held }).doc, { now, held })
   const watches = resolveWatches(blocks.doc, { now, held })
-  // A fired watch returns its task to in_progress; the procedure's hold (rule 0b) applies before any wake.
+  // A fired watch returns its task to in_progress, and a resolved step hook moves its task: settle both before any wake.
   let next = forceHostStatuses(watches.doc, stateOf, { at: now, held }).doc
   const byId = new Map(next.tasks.map((task) => [task.id, task]))
   const wakes = { ...next.wakes }
@@ -67,32 +67,38 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
   const members = new Set(actionable.flatMap((item) => item.taskIds ?? []))
   for (const task of next.tasks) {
     if (held.has(task.id)) continue
-    const prior = wakes[task.id] ?? {}
-    const dependency = dependencyChange(task, byId, prior.dependency)
-    if (dependency) wakes[task.id] = { ...prior, dependency }
-    if (prior.owner && task.status !== STATUS.todo) wakes[task.id] = withoutOwner(wakes[task.id])
-    if (!canReserve || members.has(task.id)) continue
+    const busy = !canReserve || members.has(task.id)
     const sessions = sessionsOf(next, task.id, stateOf)
-    const consumed = { ...wakes[task.id], ...(dependency ? { dependency: { ...dependency, pending: false } } : {}) }
-    const free = canRemind(task, sessions)
-    const owner = free ? wakes[task.id]?.owner : undefined
-    const due = dueSubjects({ task, sessions })
-    if (due.length > 0 || owner) {
-      if (owner) standing.push(causeOf({ taskIds: [task.id], text: owner.text, instruction: true }))
-      // One entry per due parallel step, all in this one notice (the owner, m06828).
-      else for (const step of due) entries.push(entryCause(task.id, wakeEntry({ task, sessions, step }), { stepId: step?.id }))
-      members.add(task.id)
-      wakes[task.id] = consumed
-    } else if (free && dependency?.pending) {
-      // A changed dependency that did not resolve the hook is context, never a wake of its own.
-      context.push({ task, consumed, entry: entryCause(task.id, wakeEntry({ task, sessions, instruction: WAKE_TEXT.dependencyChanged }), { context: true }) })
+    // Each unit (the task, or each step of its running procedure, the owner m06860) is woken by the same rules.
+    for (const unit of unitsOf(task)) {
+      const step = unit === task ? null : unit
+      const own = unitSessions(task, unit, sessions)
+      const prior = wakes[unit.id] ?? {}
+      const dependency = dependencyChange(unit, byId, prior.dependency)
+      if (dependency) wakes[unit.id] = { ...prior, dependency }
+      if (prior.owner && unit.status !== STATUS.todo) wakes[unit.id] = without(wakes[unit.id], 'owner')
+      // A step that leaves todo starts a new count of its todo wakes when it returns (the edge).
+      if (prior.todoWakes && unit.status !== STATUS.todo) wakes[unit.id] = without(wakes[unit.id], 'todoWakes')
+      if (busy) continue
+      const consumed = { ...wakes[unit.id], ...(dependency ? { dependency: { ...dependency, pending: false } } : {}) }
+      const free = canRemind(unit, own)
+      const owner = free ? wakes[unit.id]?.owner : undefined
+      if (isEligible({ task, unit, sessions: own }) || owner) {
+        if (owner) standing.push(causeOf({ taskIds: [task.id], text: owner.text, instruction: true, stepId: step?.id }))
+        else entries.push(entryCause(task.id, wakeEntry({ task, sessions, step }), { stepId: step?.id }))
+        members.add(task.id)
+        wakes[unit.id] = step?.status === STATUS.todo && !owner ? { ...consumed, todoWakes: (consumed.todoWakes ?? 0) + 1 } : consumed
+      } else if (free && dependency?.pending) {
+        // A changed dependency that did not resolve the hook is context, never a wake of its own.
+        context.push({ unitId: unit.id, consumed, entry: entryCause(task.id, wakeEntry({ task, sessions, step, instruction: WAKE_TEXT.dependencyChanged }), { context: true, stepId: step?.id }) })
+      }
     }
   }
   if (entries.length > 0 || standing.length > 0 || actionable.length > 0) {
-    for (const { task, consumed, entry } of context) {
+    for (const { unitId, consumed, entry } of context) {
       entries.push(entry)
-      members.add(task.id)
-      wakes[task.id] = consumed
+      members.add(entry.taskIds[0])
+      wakes[unitId] = consumed
     }
   }
   let outbox = next.outbox
@@ -110,11 +116,11 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
         next = withWakeActivity(next, taskId, noticeId, now)
         if (byId.has(taskId)) wakes[taskId] = { ...wakes[taskId], lastAt: now }
       }
-      // Each woken step's own last wake (bounded by its procedure's steps), as the board shows it per step.
-      for (const { taskIds: [id], stepId } of entries) if (stepId) wakes[id] = { ...wakes[id], steps: { ...wakes[id].steps, [stepId]: now } }
-      // An owner instruction stands until Fishball moves its task out of todo: later stops repeat its text.
+      // Each woken step's own last wake, as the board shows it per step.
+      for (const { stepId } of entries) if (stepId) wakes[stepId] = { ...wakes[stepId], lastAt: now }
+      // An owner instruction stands until Fishball moves its unit out of todo: later stops repeat its text.
       for (const item of actionable) if (item.instruction) for (const id of item.taskIds) {
-        if (byId.get(id)?.status === STATUS.todo) wakes[id] = { ...wakes[id], owner: { text: item.text } }
+        if (byId.has(id) && unitOf(byId.get(id), item.stepId)?.status === STATUS.todo) wakes[item.stepId ?? id] = { ...wakes[item.stepId ?? id], owner: { text: item.text } }
       }
       outbox = [...outbox, { noticeId, taskIds: [...members], text, cycle: canReserve ? stopKey : noticeId, wake: true, causes }]
       // An owner instruction sent inside the gap spends a new stop too: a later stop must follow a turn.
@@ -208,7 +214,7 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
       // An entry stands only while its task (or step) would still wake Fishball now; it no longer does once a
       // session started running or Fishball moved the task (e.g. to awaiting_review) since the reservation.
       const eligible = (cause) => !cause.entry || cause.context
-        || cause.taskIds.some((id) => byId.has(id) && isDue({ task: byId.get(id), sessions: sessionsOf(doc, id, stateOf) }, cause.stepId))
+        || cause.taskIds.some((id) => byId.has(id) && isDue({ task: byId.get(id), sessions: sessionsOf(doc, id, stateOf) }, cause.stepId ?? id))
       const standing = item.causes.filter((cause) => causeStands(cause, byId) && eligible(cause))
       const current = standing.some((cause) => !cause.context) ? standing : []
       const held = heldTasks(doc)

@@ -7,11 +7,12 @@ import { STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { invalid, isRecord, refusal, transitionError } from './input.js'
 import { newId, openTaskIn, sessionsOut, taskIn } from './board-context.js'
-import { activeBindings, settleProcedure, withActivity, withChange } from './tasks.js'
+import { activeBindings, settleProcedure, unitSessions, withActivity, withChange } from './tasks.js'
 import { stepCloseNotice } from './close.js'
-import { normalizeReview, workersRefusal } from './reviews.js'
+import { normalizeBlock } from './blocks.js'
+import { REVIEW, normalizeReview, reviewOf, workersRefusal } from './reviews.js'
 import { projection, resolveProject } from './projects.js'
-import { availableTo, createProcedure, deleteProcedure, isComplete, libraryEntry, procedureArgs, stepArgs, stepped, unstaffed, updateProcedure } from './procedures.js'
+import { advanced, availableTo, createProcedure, deleteProcedure, isComplete, libraryEntry, procedureArgs, stepArgs, stepped, unstaffed, updateProcedure } from './procedures.js'
 import { transitionRefusal } from './rules.js'
 
 export function createProcedureService({ board, closes, sessionsFor, taskOut }) {
@@ -19,17 +20,23 @@ export function createProcedureService({ board, closes, sessionsFor, taskOut }) 
   function stepCommit(doc, args, at) {
     const task = openTaskIn(doc, args.taskId, args.expectedVersion)
     // A task awaiting its final review has a complete procedure: the owner decides it first.
-    if (task.status === STATUS.awaitingReview) throw refusal(CODE.procedureComplete, 'taskId')
+    if (reviewOf(task)) throw refusal(CODE.procedureComplete, 'taskId')
     const sessions = sessionsFor(doc)(task.id)
     // A review step's done files its review once that step's own workers are verified idle.
     const stepReview = () => {
       if (args.review === undefined) throw refusal(CODE.reviewRequired, 'review')
       const busy = workersRefusal(sessions.filter((session) => session.stepId === args.stepId))
       if (busy) throw busy
-      return normalizeReview(args.review, at, newId)
+      return normalizeReview(args.review, at, newId, REVIEW.kind.step)
     }
-    const { procedure, closing, step } = stepped(task.procedure, { ...args, review: stepReview }, { at, newId })
-    const finishing = isComplete(procedure) && !isComplete(task.procedure)
+    // A step is blocked by the task's own rule for → blocked: its table, its session locks and its hooks.
+    const stepBlock = (unit) => {
+      const refused = transitionRefusal({ task: unit, to: STATUS.blocked, sessions: unitSessions(task, unit, sessions) })
+      if (refused) throw transitionError(refused)
+      return { status: STATUS.blocked, block: normalizeBlock(doc, task, args.block, at, newId) }
+    }
+    const { procedure, closing, step } = stepped(task.procedure, { ...args, review: stepReview, block: stepBlock }, { at, newId })
+    const finishing = isComplete(advanced(procedure)) && !isComplete(task.procedure)
     const taskReview = args.review !== undefined && !step?.review
     if (taskReview && !finishing) invalid('review')
     const index = doc.tasks.indexOf(task)

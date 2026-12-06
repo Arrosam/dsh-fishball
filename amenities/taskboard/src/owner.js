@@ -141,11 +141,11 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
   }
 
   /** Reserve the decision's stable coordinator message in the same commit as the status (`wake`: a flag, or a rule on the decided task). */
-  function recordDecision(doc, { taskId, reviewId }, { action, detail, feedback, closed, instruction, wake = true }, at) {
+  function recordDecision(doc, { taskId, reviewId }, { action, detail, feedback, closed, instruction, stepId, wake = true }, at) {
     const task = taskIn(doc, taskId)
     const next = withActivity(doc, taskId, ACTIVITY.review, feedback === undefined ? action : action + ': ' + feedback, at)
     return withNotice(next, {
-      noticeId: SCHEDULE.notice.owner + reviewId, taskIds: [taskId],
+      noticeId: SCHEDULE.notice.owner + reviewId, taskIds: [taskId], ...(stepId ? { stepId } : {}),
       text: REVIEW.notice(task, action, detail, feedback), wake: typeof wake === 'function' ? wake(task) : wake, owner: true, ...(closed ? { closed: true } : {}), ...(instruction ? { instruction: true } : {}),
     })
   }
@@ -211,12 +211,13 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
       const task = taskIn(doc, args.taskId)
       const refused = decisionRefusal(task, args.reviewId, sessionsFor(doc)(task.id))
       if (refused) throw refused
-      // A step review sent back reopens that step; the task returns to todo as a task Send back does.
+      // A step review sent back returns that step to todo, as a task Send back does the task; the task's status follows.
       const step = stepReviewOf(task, args.reviewId)
-      const reopened = step ? revisedTask(task, { procedure: sentBackStep(task.procedure, step.id) }, at) : task
-      const next = withStatus(withTask(doc, task, reopened), reopened, STATUS.todo, at)
+      const next = step
+        ? settleProcedure(withTask(doc, task, revisedTask(task, { procedure: sentBackStep(task.procedure, step.id) }, at)), task.id, at)
+        : withStatus(doc, task, STATUS.todo, at)
       const decision = step
-        ? { action: REVIEW.step.sentBack, detail: REVIEW.step.sentBackDetail(step) }
+        ? { action: REVIEW.step.sentBack, detail: REVIEW.step.sentBackDetail(step), stepId: step.id }
         : { action: REVIEW.sentBack, detail: REVIEW.sentBackDetail }
       return { doc: recordDecision(next, args, { ...decision, feedback, instruction: true }, at) }
     })

@@ -24,10 +24,8 @@ window.__ModuleLoader__.load({
       })
       /** Each session state's colour, for its badge: running is the accent, unknown a warning. */
       const SESSION_TONE = Object.freeze({ running: accentVar, waiting: warnVar, idle: secondaryVar, unknown: warnVar })
-      /** Each procedure step state's colour, for its badge and its card row's edge. */
-      const STEP_TONE = Object.freeze({
-        pending: cssVar(BOARD.token.tertiary), open: accentVar, review: reviewVar, done: successVar, skipped: cssVar(BOARD.token.tertiary),
-      })
+      /** Each procedure step status's colour, for its badge and its card row's edge: a task status's, or its own pending and skipped. */
+      const STEP_TONE = Object.freeze({ ...TONE, pending: cssVar(BOARD.token.tertiary), skipped: cssVar(BOARD.token.tertiary) })
 
       /** Each value's tone for the elements wearing it under `hooks`. A chip carries its own tone, so it reads right outside a task's row too. */
       const toneRules = (hooks, table) => Object.entries(table).map(([value, tone]) => hooks.map((hook) => `.${S.root} [${hook}="${value}"]`).join(',') + `{${BOARD.cssVar.tone}:${tone}}`)

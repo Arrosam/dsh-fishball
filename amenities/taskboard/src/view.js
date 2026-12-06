@@ -6,41 +6,41 @@ import { unfinishedCount } from './board.js'
 import { reviewOf } from './reviews.js'
 import { armedWatch, publicWatch, savedWatches } from './watches.js'
 import { allowedTargets, lockView } from './rules.js'
-import { dueSubjects, isUnstaffed, ownerStands } from './wake.js'
+import { dueUnits, isUnstaffed, ownerStands } from './wake.js'
 import { libraryEntry, procedureView } from './procedures.js'
 import { HOOK, pendingHook } from './blocks.js'
-import { activeBindings, anyIn, sessionKey, sessionsOf } from './tasks.js'
+import { activeBindings, anyIn, sessionKey, sessionsOf, unitSessions } from './tasks.js'
 import { projection } from './projects.js'
 
 const WAKE_STATE = Object.freeze({
   due: 'due', waiting: 'waiting', running: 'running', unknown: 'unknown', notActionable: 'not-actionable', paused: 'paused',
   /** An attached session waits on the owner: the task is blocked and never wakes (the card's "Waiting for you"). */
   waitingForOwner: 'waiting-for-owner',
-  /** A procedure's step gate that wakes Fishball until a session is attached (the card's "Needs a session"). */
+  /** A due procedure step with no session (the card's "Needs a session"). */
   nextStep: 'next-step',
 })
-/** A task's wake, or an open current `step`'s, read like its own task's (the owner, m06828): by its own sessions and last wake. */
+/** A task's wake, or a `step`'s of its running procedure, read like its own task's (the owner, m06860): by its own sessions and last wake. */
 function wakeOf(doc, task, sessions, step) {
-  const wake = doc.wakes[task.id]
-  const lastAt = step ? wake?.steps?.[step.id] : wake?.lastAt ?? wake?.issued?.at(-1)
-  const own = step ? sessions.filter((session) => session.stepId === step.id) : sessions
+  const unit = step ?? task
+  const wake = doc.wakes[unit.id]
+  const lastAt = wake?.lastAt ?? wake?.issued?.at(-1)
+  const own = step ? unitSessions(task, step, sessions) : sessions
   const unconfirmed = doc.outbox.some((item) => item.unconfirmed && item.taskIds?.includes(task.id))
   const at = (state, nextAt) => ({
     state, reason: state, ...(nextAt === undefined ? {} : { nextAt }), ...(lastAt === undefined ? {} : { lastAt }),
     ...(unconfirmed ? { delivery: DELIVERY.unconfirmed } : {}),
   })
-  // The owner's Reopen or Send back is the task's, never a step's.
-  const ownerWaits = !step && ownerStands(doc, task)
+  const ownerWaits = ownerStands(doc, task, unit)
+  const due = dueUnits({ task, sessions }).filter((item) => !step || item === step)
   if (anyIn(own, SESSION_STATE.waiting)) return at(WAKE_STATE.waitingForOwner)
-  if (task.status === STATUS.todo && !ownerWaits) return at(WAKE_STATE.notActionable)
+  if (unit.status === STATUS.todo && !ownerWaits && due.length === 0) return at(WAKE_STATE.notActionable)
   if (anyIn(own, SESSION_STATE.running)) return at(WAKE_STATE.running)
   if (anyIn(own, SESSION_STATE.unknown)) return at(WAKE_STATE.unknown)
   if (doc.paused) return at(WAKE_STATE.paused)
-  const due = dueSubjects({ task, sessions }).filter((item) => !step || item === step)
-  if (ownerWaits || due.length > 0) return at(due.some((item) => isUnstaffed(item, sessions)) ? WAKE_STATE.nextStep : WAKE_STATE.due)
+  if (ownerWaits || due.length > 0) return at(due.some((item) => isUnstaffed(task, item, sessions)) ? WAKE_STATE.nextStep : WAKE_STATE.due)
   const watch = armedWatch(task)
   if (watch) return at(WAKE_STATE.waiting, watch.dueAt)
-  const hook = pendingHook(task)
+  const hook = pendingHook(unit)
   return hook ? at(WAKE_STATE.waiting, hook.kind === HOOK.time ? hook.at : undefined) : at(WAKE_STATE.notActionable)
 }
 function taskView(doc, task, { stateOf, projects = projection(doc) }) {

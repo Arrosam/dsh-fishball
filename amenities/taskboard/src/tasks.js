@@ -5,17 +5,34 @@
  */
 import { ID, LIMITS } from './constants/persistence.js'
 import { ACTIVITY, TEXT } from './constants/presentation.js'
-import { BLOCKED_REASON, CLOSED_STATUSES, STATUS } from './constants/statuses.js'
+import { SCHEDULE } from './constants/scheduling.js'
+import { BLOCKED_REASON, CLOSED_STATUSES, DERIVED_ORDER, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { forcedBlocked, forcedInProgress, waitEnded } from './rules.js'
 import { refusal, revisedTask } from './input.js'
 import { recordWatchEvents, WATCH_STATE } from './watches.js'
-import { claimStep, procedureChange, stepReviews, supersededReviews, unstaffed, withoutStepReviews } from './procedures.js'
+import { advanced, changedStep, claimStep, currentSteps, isComplete, isEnded, resetSteps, stepReviews, unstaffed, withStep } from './procedures.js'
 
 export const isActive = (binding) => binding.endedAt === null
 export const activeBindings = (doc, taskId) => doc.bindings.filter((binding) => isActive(binding) && (taskId === undefined || binding.taskId === taskId))
 export const sessionKey = ({ targetId, endpointEpoch, sessionId }) => JSON.stringify([targetId, endpointEpoch, sessionId])
 export const anyIn = (sessions, state) => sessions.some((session) => session.state === state)
+
+/** A task whose status follows its procedure's steps (the owner, m06870): an open task with an incomplete procedure. */
+export const runsProcedure = (task) => task.procedure !== undefined && !isComplete(task.procedure) && !CLOSED_STATUSES.includes(task.status)
+/**
+ * The task-like units the host's status rules, hooks and wakes act on, one code path for both (the owner,
+ * m06860: a step is handled exactly like a task): a running procedure's unfinished current steps, else the task.
+ */
+export const unitsOf = (task) => (runsProcedure(task) ? currentSteps(task.procedure).filter((step) => !isEnded(step)) : [task])
+export const unitOf = (task, unitId) => (unitId === undefined || unitId === task.id ? task : unitsOf(task).find((step) => step.id === unitId))
+/** A unit's own sessions: a step's, else every session of its task. */
+export const unitSessions = (task, unit, sessions) => (unit === task ? sessions : sessions.filter((session) => session.stepId === unit.id))
+/** `task` with `changes` applied to its `unit` (itself, or one of its steps); `moved`: a status change, which leaves the step's payloads (procedures.js changedStep). */
+export const revisedUnit = (task, unit, changes, at, moved = false) => (unit === task ? revisedTask(task, changes, at)
+  : revisedTask(task, { procedure: withStep(task.procedure, unit.id, (step) => (moved ? changedStep(step, changes) : { ...step, ...changes })) }, at))
+/** Attaching starts a todo unit, and a step the host blocked as unstaffed. */
+const started = (unit) => unit.status === STATUS.todo || unit.blockedReason === BLOCKED_REASON.unstaffed
 
 /** The host's zone when the owner's page has not told one yet (the proposal: the owner's local zone). */
 export const zoneOf = (doc) => doc.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -59,7 +76,7 @@ export function withTasks(doc, next, { at, blockedReason }) {
     const reason = blockedReason ?? (previousReason !== old.blockedReason ? previousReason : undefined)
     return {
       ...rest,
-      ...(rest.procedure && CLOSED_STATUSES.includes(task.status) ? { procedure: withoutStepReviews(rest.procedure) } : {}),
+      ...(rest.procedure && CLOSED_STATUSES.includes(task.status) ? { procedure: resetSteps(rest.procedure) } : {}),
       ...(task.status === STATUS.blocked && block ? { block } : {}),
       ...(task.status === STATUS.awaitingReview && review ? { review } : {}),
       ...(watch && (task.status === STATUS.watching || (task.status === STATUS.inProgress && watch.state === WATCH_STATE.fired)) ? { watch } : {}),
@@ -82,10 +99,25 @@ function pruned(bindings) {
   return bindings.filter((binding) => !drop.has(binding))
 }
 
-/** The procedure's hold (rule 0b) applied in the same commit as a step or binding change. */
+/**
+ * What a procedure task's steps make of it (the owner, m06870): the next stage opened once all current steps
+ * ended (also repairing a board stored in between), its status the highest of its current steps' while the
+ * procedure runs, and in_progress once it completes, to file the final review.
+ */
+function procedureChange(task) {
+  if (!task.procedure || CLOSED_STATUSES.includes(task.status)) return undefined
+  const procedure = advanced(task.procedure)
+  const moved = procedure === task.procedure ? {} : { procedure }
+  if (isComplete(procedure)) return moved.procedure && { ...moved, status: STATUS.inProgress }
+  const steps = currentSteps(procedure)
+  const status = DERIVED_ORDER.find((item) => steps.some((step) => step.status === item))
+  const blockedReason = steps.find((step) => step.status === STATUS.blocked)?.blockedReason
+  return moved.procedure || status !== task.status || blockedReason !== task.blockedReason ? { ...moved, status, blockedReason } : undefined
+}
+/** The procedure's effect applied in the same commit as a step or binding change. */
 export function settleProcedure(doc, taskId, at) {
   const task = doc.tasks.find((item) => item.id === taskId)
-  const change = task && procedureChange(task, activeBindings(doc, taskId))
+  const change = task && procedureChange(task)
   return change ? withChange(doc, task, change, at) : doc
 }
 
@@ -113,7 +145,11 @@ export function attach(doc, { taskId, targetId, endpointEpoch, sessionId, title,
   const marked = task.everAttached ? task : { ...task, everAttached: true }
   const tasks = marked === task ? doc.tasks : doc.tasks.with(index, marked)
   let next = withActivity(bindings === doc.bindings && tasks === doc.tasks ? doc : { ...doc, bindings, tasks }, taskId, ACTIVITY.attach, sessionId, at)
-  if (task.status === STATUS.todo) next = withStatus(next, marked, STATUS.inProgress, at)
+  const current = next.tasks[index]
+  const unit = unitOf(current, binding.stepId ?? undefined)
+  // The step keeps the sessions that worked on it in its history.
+  if (unit !== current) next = withTask(next, current, revisedUnit(current, unit, { ...(started(unit) ? changedStep(unit, { status: STATUS.inProgress }) : unit), workers: [...(unit.workers ?? []), sessionId] }, at, true))
+  else if (started(current)) next = withStatus(next, current, STATUS.inProgress, at)
   next = settleProcedure(next, taskId, at)
   return { doc: next, binding, from: task.status, to: next.tasks[index].status, unstaffed: unstaffed(next.tasks[index].procedure, activeBindings(next, taskId)) }
 }
@@ -126,18 +162,17 @@ export function closeBindings(doc, match, reason, at) {
   return next
 }
 
-/** The status the host forces from session state, then the procedure's hold on it; a wait is never overridden. */
-function hostChange(task, sessions) {
-  if (forcedBlocked(task, sessions)) return { status: STATUS.blocked, blockedReason: BLOCKED_REASON.waitingForOwner }
-  const base = waitEnded(task, sessions) || forcedInProgress(task, sessions) ? { status: STATUS.inProgress } : undefined
-  const held = procedureChange(task, sessions, base?.status)
-  const change = held ?? base
-  return change && (change.status !== task.status || change.blockedReason !== task.blockedReason) ? change : undefined
+/** The status the host forces on a unit from its own sessions; a todo step still unstaffed after its wakes is blocked so the stall shows. */
+function hostChange(unit, sessions, wake) {
+  if (forcedBlocked(unit, sessions)) return { status: STATUS.blocked, blockedReason: BLOCKED_REASON.waitingForOwner }
+  if (waitEnded(unit, sessions) || forcedInProgress(unit, sessions)) return { status: STATUS.inProgress }
+  if (unit.status === STATUS.todo && (wake?.todoWakes ?? 0) >= SCHEDULE.stepTodoWakes) return { status: STATUS.blocked, blockedReason: BLOCKED_REASON.unstaffed }
+  return undefined
 }
 
 /**
- * The host-derived statuses (rules.js) for every task but the `held` ones (being closed); a repeated
- * evaluation of the same states changes nothing more. @returns {{doc, moved: string[]}}
+ * The host-derived statuses (rules.js) for every unit of every task but the `held` ones (being closed), then each
+ * procedure's effect; a repeated evaluation of the same states changes nothing more. @returns {{doc, moved: string[]}}
  */
 export function forceHostStatuses(doc, stateOf, { at, held = new Set() }) {
   const moved = []
@@ -145,17 +180,20 @@ export function forceHostStatuses(doc, stateOf, { at, held = new Set() }) {
   const tasks = doc.tasks.map((original) => {
     if (held.has(original.id)) return original
     const sessions = sessionsOf(doc, original.id, stateOf)
-    const procedure = original.procedure && supersededReviews(original.procedure, sessions)
-    const task = procedure === original.procedure ? original : revisedTask(original, { procedure }, at)
+    let task = original
+    for (const unit of unitsOf(original)) {
+      const change = hostChange(unit, unitSessions(original, unit, sessions), doc.wakes[unit.id])
+      // Trusted session state supersedes an authored block, even blocked → blocked; dropping it fences stale feedback replies.
+      if (change) task = unit === original ? (({ block: _superseded, ...next }) => next)(revisedTask(task, change, at)) : revisedUnit(task, unitOf(task, unit.id), change, at, true)
+    }
+    const settled = procedureChange(task)
+    if (settled) task = revisedTask(task, settled, at)
+    if (task === original) return original
+    // A step review a running session superseded (it left awaiting_review) is closed, as a task's is.
     const kept = new Set(stepReviews(task).map((step) => step.id))
     for (const step of stepReviews(original)) if (!kept.has(step.id)) closedReviews.push([original.id, step.review_record.id])
-    const change = hostChange(task, sessions)
-    if (change === undefined && task === original) return original
     moved.push(task.id)
-    if (change === undefined) return task
-    // Trusted session state supersedes an authored block, even blocked → blocked; dropping it fences stale feedback replies.
-    const { block: _superseded, ...next } = revisedTask(task, change, at)
-    return next
+    return task
   })
   if (moved.length === 0) return { doc, moved }
   const next = withTasks(doc, tasks, { at })

@@ -26,7 +26,7 @@ export const TRANSITION_CODE = Object.freeze({
   stateUnknown: 'SESSION_STATE_UNKNOWN',
   notAllowed: 'STATUS_TRANSITION_NOT_ALLOWED',
   initialTodo: 'INITIAL_STATUS_MUST_BE_TODO',
-  /** A procedure task reaches awaiting_review only after its last stage, and is never set done by hand. */
+  /** A running procedure's task status follows its steps; a complete one is never set done by hand. */
   procedureIncomplete: 'PROCEDURE_INCOMPLETE',
 })
 /** The recovery line each transition refusal carries. */
@@ -38,7 +38,7 @@ export const TRANSITION_HINT = Object.freeze({
   [TRANSITION_CODE.stateUnknown]: 'An attached session\'s state is unknown (its DSH is not connected). Wait until it is known, or detach it, then change the status. Marking it done or dropped is allowed now: its sessions are detached (one that cannot be reached is named in the result).',
   [TRANSITION_CODE.notAllowed]: 'Pick one of the allowed statuses. The table: ' + MANUAL_TABLE_TEXT + '. For rework on an awaiting_review task, prompt its attached session: once it runs, the task is in_progress again.',
   [TRANSITION_CODE.initialTodo]: 'New tasks start as todo; attach a session to start one.',
-  [TRANSITION_CODE.procedureIncomplete]: 'This task follows a procedure. Finish its open steps with taskboard_step (done or skip); the last one may carry the review that moves it to awaiting_review. A procedure task is never set done by hand: the owner approves its review. You can always set dropped.',
+  [TRANSITION_CODE.procedureIncomplete]: 'This task follows a procedure: its status follows its current steps until the last stage ends. Change a step instead with taskboard_attach (stepId) or taskboard_step (done, skip, redo, block); the last done may carry the review that moves it to awaiting_review. A procedure task is never set done by hand: the owner approves its review. You can always set dropped.',
 })
 
 export const CODE = Object.freeze({

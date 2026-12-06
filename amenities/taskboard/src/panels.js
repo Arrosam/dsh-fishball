@@ -7,7 +7,7 @@ import { NAMESPACE } from './constants/host.js'
 import { ACTIVITY, LOG } from './constants/presentation.js'
 import { STATUS } from './constants/statuses.js'
 import { HOOK, pendingHook, unlockBlock } from './blocks.js'
-import { activeBindings, withActivity } from './tasks.js'
+import { activeBindings, unitsOf, withActivity } from './tasks.js'
 import { reviewOf } from './reviews.js'
 import { stepReviews } from './procedures.js'
 
@@ -44,16 +44,15 @@ function watchStatusNotices({ store, instance, logger, reviewsInPanel = false })
 
 const FEEDBACK_SOURCE = NAMESPACE + ':feedback'
 const FEEDBACK = Object.freeze({ received: 'User feedback received' })
-const requestOf = (task) => {
-  const hook = pendingHook(task)
+const requestOf = (unit) => {
+  const hook = pendingHook(unit)
   return hook?.kind === HOOK.feedback && !hook.native ? hook.requestId : undefined
 }
+/** Each pending owner question of a task or of a step of its running procedure (a step is blocked like a task). */
+const questionsOf = ({ tasks }) => tasks.flatMap((task) => unitsOf(task).flatMap((unit) => (requestOf(unit) ? [{ task, unit, cardId: requestOf(unit) }] : [])))
 
-const questionOf = (task, id) => ({ id, header: task.title, question: task.block.reason, ...task.block.hook.question })
-const cardsOf = ({ tasks }) => tasks.flatMap((task) => {
-  const cardId = requestOf(task)
-  return cardId ? [{ cardId, askedAt: task.block.createdAt ?? task.updatedAt, question: questionOf(task, cardId) }] : []
-})
+const questionOf = ({ task, unit }, id) => ({ id, header: task.title, question: unit.block.reason, ...unit.block.hook.question })
+const cardsOf = (doc) => questionsOf(doc).map((found) => ({ cardId: found.cardId, askedAt: found.unit.block.createdAt ?? found.task.updatedAt, question: questionOf(found, found.cardId) }))
 
 function feedbackProvider(store, now) {
   return {
@@ -67,13 +66,13 @@ function feedbackProvider(store, now) {
         if (cardId !== questionId || typeof cardId !== 'string' || !Array.isArray(selected) || (!selected.length && !custom?.trim())) return
         await store.change((doc) => {
           // A closed, replaced or already resolved block is not a current question; replay is a no-op.
-          const task = doc.tasks.find((item) => requestOf(item) === cardId)
-          if (!task) return {}
+          const found = questionsOf(doc).find((item) => item.cardId === cardId)
+          if (!found) return {}
           const at = now()
           const answer = { selected: [...selected], ...(custom === undefined ? {} : { custom }) }
           // Core calls only after durable admission, so this resolution never queues a second wake.
-          const next = unlockBlock(doc, task, at, { answer })
-          return { doc: withActivity(next, task.id, ACTIVITY.owner, FEEDBACK.received, at) }
+          const next = unlockBlock(doc, found.task.id, found.unit.id, at, { answer })
+          return { doc: withActivity(next, found.task.id, ACTIVITY.owner, FEEDBACK.received, at) }
         })
       },
     },
@@ -96,9 +95,11 @@ function reviewProvider({ store, onBoard, stateOf }) {
       const review = reviewOf(task)
       const bindings = activeBindings(doc, task.id)
       return [
-        ...(review ? [row(task, review, bindings)] : []),
-        ...stepReviews(task).map(({ id, name, review_record: { id: reviewId, whatToReview, howToVerify } }) => row(
-          task, { id: reviewId, whatToReview, howToVerify }, bindings.filter((binding) => binding.stepId === id), { id, name })),
+        ...(review ? [{ ...row(task, review, bindings), ...(task.procedure ? { final: true } : {}) }] : []),
+        // A step review names its stage (n of N) for the owner's "Review stage n/N: <step>" (2026-12-06).
+        ...stepReviews(task).map(({ id, name, review_record: { id: reviewId, kind, whatToReview, howToVerify } }) => row(
+          task, { id: reviewId, kind, whatToReview, howToVerify }, bindings.filter((binding) => binding.stepId === id),
+          { id, name, stage: task.procedure.stage + 1, stages: task.procedure.stages.length })),
       ]
     })
   }

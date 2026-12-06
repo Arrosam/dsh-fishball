@@ -10,6 +10,8 @@ import { stepReviewOf } from './procedures.js'
 
 export const REVIEW = Object.freeze({
   idPrefix: 'review:',
+  /** What a review decides (the owner, 2026-12-06): one procedure step, or the task's final result. */
+  kind: Object.freeze({ step: 'step', final: 'final' }),
   fields: Object.freeze(['whatToReview', 'howToVerify']),
   text: Object.freeze({ min: 1, max: 2000 }), feedback: Object.freeze({ min: 1, max: 500 }),
   approved: 'Review approved', sentBack: 'Review sent back',
@@ -23,20 +25,20 @@ export const REVIEW = Object.freeze({
   step: Object.freeze({
     approved: 'Step review approved', sentBack: 'Step review sent back',
     approvedDetail: (step) => `Step ${step.id} ${JSON.stringify(step.name)} is done. This is information only.`,
-    sentBackDetail: (step) => `Step ${step.id} ${JSON.stringify(step.name)} is open again and the task is todo. Address the owner’s reason or question. No worker was started.`,
+    sentBackDetail: (step) => `Step ${step.id} ${JSON.stringify(step.name)} is todo again. Address the owner’s reason or question. No worker was started.`,
   }),
 })
 
-export function normalizeReview(value, at, newId) {
+export function normalizeReview(value, at, newId, kind = REVIEW.kind.final) {
   if (!isRecord(value) || extraKey(value, REVIEW.fields)) invalid('review')
   const text = Object.fromEntries(REVIEW.fields.map((field) => [field, taskText(value[field], REVIEW.text, 'review.' + field)]))
-  return { id: newId(REVIEW.idPrefix), createdAt: at, ...text }
+  return { id: newId(REVIEW.idPrefix), kind, createdAt: at, ...text }
 }
 
 export function reviewOf(task) {
   if (task?.status !== STATUS.awaitingReview || !task.review) return undefined
-  const { id, whatToReview, howToVerify } = task.review
-  return { id, whatToReview, howToVerify }
+  const { id, kind, whatToReview, howToVerify } = task.review
+  return { id, kind, whatToReview, howToVerify }
 }
 
 const sessionOf = ({ sessionId, targetId }) => ({ sessionId, targetId })

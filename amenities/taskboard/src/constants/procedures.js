@@ -6,8 +6,11 @@ export const PROCEDURE = Object.freeze({
   instructionChars: Object.freeze({ min: 0, max: 2000 }),
   perBoard: 100,
   action: Object.freeze({ list: 'list', create: 'create', update: 'update', delete: 'delete' }),
-  stepAction: Object.freeze({ done: 'done', skip: 'skip', redo: 'redo', revise: 'revise' }),
-  state: Object.freeze({ pending: 'pending', open: 'open', review: 'review', done: 'done', skipped: 'skipped' }),
+  stepAction: Object.freeze({ done: 'done', skip: 'skip', redo: 'redo', revise: 'revise', block: 'block' }),
+  /** A step's own statuses beyond the task's (the owner, m06860: a step is an internal task): not created yet, and skipped. */
+  status: Object.freeze({ pending: 'pending', skipped: 'skipped' }),
+  /** The owner's last decision on a step's review, kept in its history. */
+  decision: Object.freeze({ approved: 'approved', sentBack: 'sent_back' }),
   /** Why the connector is told a step's session is stopped and given back. */
   reason: 'The procedure step this session worked on ended.',
   activity: (action, step) => (step ? action + ' ' + step.id + ' ' + JSON.stringify(step.name) : action),

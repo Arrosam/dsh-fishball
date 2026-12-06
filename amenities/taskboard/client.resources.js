@@ -52,6 +52,7 @@ window.__ModuleLoader__.load({
         /** The open statuses in the counts' order (approved design, 2026-11-30): what runs, is stuck, waits on the owner, is next. */
         open: Object.freeze(['in_progress', 'blocked', 'awaiting_review', 'watching', 'todo']),
         closed: Object.freeze(['done', 'dropped']),
+        todo: 'todo',
         blocked: 'blocked',
         awaitingReview: 'awaiting_review',
         /** A block whose hook asks the owner a question (the host's HOOK.feedback): Home lists it under Needs you. */
@@ -97,7 +98,8 @@ window.__ModuleLoader__.load({
         zoneRows: 2, peekShare: '0.5fr',
         /** Procedures, restated from the host: step states, the library's actions and bounds (the editor disables what the host refuses), the outline's joiners. */
         procedure: Object.freeze({
-          step: Object.freeze({ pending: 'pending', open: 'open', review: 'review', done: 'done', skipped: 'skipped' }),
+          /** A step's own statuses beyond the task's (a step is an internal task, 2026-12-06); the rest show the task status names. */
+          step: Object.freeze({ pending: 'pending', skipped: 'skipped' }),
           action: Object.freeze({ create: 'create', update: 'update', delete: 'delete' }),
           stages: 20, steps: 5,
           outline: Object.freeze({ parallel: ' ‖ ', next: ' → ' }),
@@ -252,7 +254,7 @@ window.__ModuleLoader__.load({
         foreign: 'The task board belongs to Fishball.', unavailable: 'The task board is unavailable: Fishball is not running here.',
         memos: 'Memos', empty: 'Nothing yet.', statusSection: '{status} ({n})', showDetails: 'Show details',
         home: 'Home', projects: 'Projects', projectScope: 'Project + subprojects',
-        needsYou: 'Needs you', runningZone: 'Running', question: 'Question', stepReviewOf: 'Step review: {step}', projectPath: 'Project path', earlierProjects: 'Earlier projects',
+        needsYou: 'Needs you', runningZone: 'Running', question: 'Question', stepReviewOf: 'Review stage {stage}/{stages}: {step}', stageOf: 'Stage {stage}/{stages}', staffing: '{stage} · staffing', accept: 'Accept', acceptTask: 'Accept {title}', projectPath: 'Project path', earlierProjects: 'Earlier projects',
         tally1: '1 task · {open} unfinished', tallyN: '{n} tasks · {open} unfinished',
         showCompleted: 'Show completed ({n})', hideCompleted: 'Hide completed ({n})',
         deleteProject: 'Delete project', deleteTitle: 'Delete {path}?', projectsToDelete: 'Projects to delete', tasksToDrop: 'Tasks to drop',
@@ -293,7 +295,7 @@ window.__ModuleLoader__.load({
         save: 'Save', back: 'Back', deleteProcedure: 'Delete procedure', deleteNamed: 'Delete {name}?', tasksUsing: 'Tasks using it', proceduresToDelete: 'Procedures to delete',
         procedure: 'Procedure', noSession: 'No session', stages1: '1 stage', stagesN: '{n} stages',
         procedureSaved: 'Saved: {title}.', procedureDeleted: 'Deleted: {title}.',
-        'step.pending': 'Pending', 'step.open': 'Open', 'step.review': 'Owner review', 'step.done': 'Done', 'step.skipped': 'Skipped',
+        'step.pending': 'Pending', 'step.skipped': 'Skipped',
         'wake.next-step': 'Needs a session',
         // Settings.
         updaterModel: 'Auto-update model', updaterOff: 'Off (no automatic updates)',
@@ -307,7 +309,7 @@ window.__ModuleLoader__.load({
         foreign: '任务板属于 Fishball。', unavailable: '任务板不可用：此处没有运行 Fishball。',
         memos: '备忘', empty: '还没有内容。', statusSection: '{status}（{n}）', showDetails: '显示详情',
         home: '首页', projects: '项目', projectScope: '项目及子项目',
-        needsYou: '需要你处理', runningZone: '运行中', question: '问题', stepReviewOf: '步骤复核：{step}', projectPath: '项目路径', earlierProjects: '上层项目',
+        needsYou: '需要你处理', runningZone: '运行中', question: '问题', stepReviewOf: '复核第 {stage}/{stages} 阶段：{step}', stageOf: '第 {stage}/{stages} 阶段', staffing: '{stage} · 待配置会话', accept: '接受', acceptTask: '接受 {title}', projectPath: '项目路径', earlierProjects: '上层项目',
         tally1: '1 项任务 · {open} 项未完成', tallyN: '{n} 项任务 · {open} 项未完成',
         showCompleted: '显示已完成（{n}）', hideCompleted: '隐藏已完成（{n}）',
         deleteProject: '删除项目', deleteTitle: '删除 {path}？', projectsToDelete: '要删除的项目', tasksToDrop: '要放弃的任务',
@@ -344,7 +346,7 @@ window.__ModuleLoader__.load({
         save: '保存', back: '返回', deleteProcedure: '删除流程', deleteNamed: '删除 {name}？', tasksUsing: '使用它的任务', proceduresToDelete: '要删除的流程',
         procedure: '流程', noSession: '无会话', stages1: '1 个阶段', stagesN: '{n} 个阶段',
         procedureSaved: '已保存：{title}。', procedureDeleted: '已删除：{title}。',
-        'step.pending': '待开始', 'step.open': '进行中', 'step.review': '待你复核', 'step.done': '已完成', 'step.skipped': '已跳过',
+        'step.pending': '待开始', 'step.skipped': '已跳过',
         'wake.next-step': '需要会话',
         updaterModel: '自动更新模型', updaterOff: '关闭（不自动更新）',
         updaterPrivacy: '开启后，每当关联到任务的会话返回，它的最终回报以及所关联任务的标题、备注和状态，以及每个任务绑定的流程步骤（编号和名称）会发送给此模型。它只追加备注，从不更改状态。关闭时不发出任何请求，Fishball 仍会被唤醒。',

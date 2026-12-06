@@ -7,12 +7,13 @@ window.__ModuleLoader__.load({
   chunk: 'client.procedure.js',
   factory() {
     function part({
-      React, h, ui, BOARD, S, HOOK, list, vocabText, plural, classes, joinText, button, iconButton, Chip, Empty,
+      React, h, ui, BOARD, S, HOOK, list, vocabText, statusText, plural, classes, joinText, button, iconButton, Chip, Empty,
       SessionList, Glyph, glyphIcon, DeleteDialog, FolderSection, FolderRow, Screen,
     }) {
       const { IconCloseOutlineRegular, IconPlusOutlineRegular, IconTrashOutlineRegular } = ui
+      /** A step's status: the task status names (a step is an internal task), or its own pending and skipped. */
       const StepBadge = ({ t, state }) => h('span', { className: S.stepBadge, [HOOK.stepState]: state },
-        state === BOARD.procedure.step.done ? h(Glyph, { glyph: BOARD.tickGlyph, size: BOARD.glyphPx.step }) : null, vocabText(t, BOARD.vocab.step, state))
+        state === BOARD.done ? h(Glyph, { glyph: BOARD.tickGlyph, size: BOARD.glyphPx.step }) : null, vocabText(t, BOARD.vocab.step, state, statusText(t, state)))
       /** A step that ends in the owner's review: the loop mark of the approved mock. */
       const LoopMark = ({ t }) => h('span', { className: S.loop, role: 'img', title: t('ownerReview'), 'aria-label': t('ownerReview') }, h(Glyph, { glyph: BOARD.loopGlyph, size: BOARD.glyphPx.loop }))
       /** A procedure's head line: `before`, the flow glyph and its name, `after` (a card's way to its flow). */
@@ -20,7 +21,11 @@ window.__ModuleLoader__.load({
         before, h(Glyph, { glyph: BOARD.flowGlyph, size: BOARD.smallIcon }), h('span', { className: S.grow }, procedure.name), after)
 
       const sessionsOfStep = (task, step) => list(task.sessions).filter((session) => list(step.sessions).includes(session.bindingId))
-      const isStepReview = (step) => step.state === BOARD.procedure.step.review && step.review_record
+      const isStepReview = (step) => step.status === BOARD.awaitingReview && step.review_record
+      /** Where a running procedure stands, "Stage n/N" (the owner, 2026-12-06), and "· staffing" while its task is todo, apart from a passive todo. */
+      const stageNumbers = (procedure) => ({ stage: procedure.stage + 1, stages: procedure.stages.length })
+      const stageLabel = (t, task) => (task.procedure.complete ? null
+        : task.status === BOARD.todo ? t('staffing', { stage: t('stageOf', stageNumbers(task.procedure)) }) : t('stageOf', stageNumbers(task.procedure)))
       const FlowIcon = glyphIcon(BOARD.flowGlyph)
       const UpIcon = glyphIcon(BOARD.upGlyph)
       const DownIcon = glyphIcon(BOARD.downGlyph)
@@ -53,9 +58,9 @@ window.__ModuleLoader__.load({
       /** A task's own procedure, read-only: done steps ticked, the current stage outlined, pending muted, skipped struck through. */
       function TaskFlow({ t, task, frame }) {
         const { procedure } = task
-        const stepOf = (step) => h('div', { key: step.id, className: S.stepNode, [HOOK.step]: step.id, [HOOK.stepState]: step.state },
+        const stepOf = (step) => h('div', { key: step.id, className: S.stepNode, [HOOK.step]: step.id, [HOOK.stepState]: step.status },
           h('div', { className: S.stepTop }, h('strong', null, step.name), step.review ? h(LoopMark, { t }) : null),
-          h(StepBadge, { t, state: step.state }),
+          h(StepBadge, { t, state: step.status }),
           h(SessionList, { t, sessions: sessionsOfStep(task, step), title: step.name }))
         return h(Screen, { ...frame, title: task.title, extra: { [HOOK.procedure]: task.id } },
           h(ProcHead, { procedure, before: h(Chip, { t, status: task.status }) }),
@@ -169,7 +174,7 @@ window.__ModuleLoader__.load({
             hook: { [HOOK.deleteDialog]: draft.id },
           }) : null)
       }
-      return { StepBadge, LoopMark, ProcHead, sessionsOfStep, isStepReview, FlowIcon, currentStepsOf, stepReviewsOf, TaskFlow, ProcedureLibrary, draftOf, ProcedureEditorScreen }
+      return { StepBadge, LoopMark, ProcHead, sessionsOfStep, isStepReview, stageNumbers, stageLabel, FlowIcon, currentStepsOf, stepReviewsOf, TaskFlow, ProcedureLibrary, draftOf, ProcedureEditorScreen }
     }
     return { part }
   },

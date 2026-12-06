@@ -11,8 +11,7 @@
  */
 import { BLOCKED_REASON, CLOSED_STATUSES, SESSION_STATE, STATUS } from './constants/statuses.js'
 import { MANUAL_TARGETS, TRANSITION_CODE, TRANSITION_HINT } from './constants/transitions.js'
-import { anyIn } from './tasks.js'
-import { currentSteps, isComplete } from './procedures.js'
+import { anyIn, runsProcedure, unitsOf } from './tasks.js'
 
 const inState = (sessions, state) => sessions.filter((session) => session.state === state)
 const isOpen = (task) => !CLOSED_STATUSES.includes(task.status)
@@ -45,9 +44,8 @@ export function lockView(task, sessions) {
   return lock && { code: lock.code, hint: TRANSITION_HINT[lock.code] }
 }
 
-/** A procedure task is never set done by hand, and awaiting_review only after its last stage (the owner, Q5). */
-const procedureRefuses = (task, to) => task.procedure !== undefined
-  && (to === STATUS.done || (to === STATUS.awaitingReview && !isComplete(task.procedure)))
+/** A running procedure's status follows its steps (the owner, m06870): only dropped is Fishball's; a procedure task is never set done by hand (Q5). */
+const procedureRefuses = (task, to) => task.procedure !== undefined && (runsProcedure(task) ? to !== STATUS.dropped : to === STATUS.done)
 
 export function allowedTargets(task, sessions) {
   const targets = MANUAL_TARGETS[task.status]
@@ -55,19 +53,15 @@ export function allowedTargets(task, sessions) {
 }
 
 function lockedOf(task, to, sessions) {
+  if (runsProcedure(task)) return { code: TRANSITION_CODE.procedureIncomplete, steps: unitsOf(task).map(({ id, status }) => ({ id, status })) }
   if (to === STATUS.inProgress) return { code: task.status === STATUS.todo ? TRANSITION_CODE.startViaAttach : TRANSITION_CODE.inProgressViaRunning }
-  if (procedureRefuses(task, to) && MANUAL_TARGETS[task.status].includes(to) && !isComplete(task.procedure)) {
-    return { code: TRANSITION_CODE.procedureIncomplete, steps: currentSteps(task.procedure).map(({ id, state }) => ({ id, state })) }
-  }
   return lockOf(task, sessions, to) ?? { code: TRANSITION_CODE.notAllowed }
 }
 
 export function transitionRefusal({ task, to, sessions }) {
   const rearming = to === STATUS.watching && task.status === STATUS.watching
-  // blocked → blocked adds an authored hook (deferring a next_step gate). On a step_review hold it would
-  // unlock into a wake that repeats while the owner has still to decide, so it is refused.
-  const hookOnReview = to === STATUS.blocked && task.blockedReason === BLOCKED_REASON.stepReview
-  if (to === task.status && !rearming && !hookOnReview) return undefined
+  // A running procedure's own status is never set, not even to the one it has (E: refused, not ignored).
+  if (to === task.status && !rearming && !runsProcedure(task)) return undefined
   const allowed = allowedTargets(task, sessions)
   if (allowed.includes(to) || (rearming && !lockOf(task, sessions, to))) return undefined
   const { code, sessions: holding, steps } = lockedOf(task, to, sessions)

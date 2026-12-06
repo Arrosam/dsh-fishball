@@ -11,20 +11,21 @@ window.__ModuleLoader__.load({
       React, h, ui, BOARD, S, HOOK, statuses, list, request, outcomeOf, useLanguage, useWrite, isOpen, openStatusesOf,
       vocabText, statusText, plural, reducedMotion, classes, projectTarget, button, iconButton, native, chevron, disclosure, Chip, Notice,
       codePoints, overChars, sendable, SessionList, wakeText, runningOf, countText, tallyText, DeleteDialog, marked,
-      FolderSection, FolderRow, StepBadge, LoopMark, ProcHead, sessionsOfStep, isStepReview, currentStepsOf, stepReviewsOf, QuoteGlyph, Collapse,
+      FolderSection, FolderRow, StepBadge, LoopMark, ProcHead, sessionsOfStep, isStepReview, stageNumbers, stageLabel, currentStepsOf, stepReviewsOf, QuoteGlyph, Collapse,
     }) {
       const {
         IconArchiveOutlineRegular, IconCheckCircleFillRegular, IconCloseCircleFillRegular, IconCloseOutlineRegular, IconRefreshOutlineRegular,
       } = ui
       /** The owner's review decisions on a task, the one source of every Approve: `key` tells sibling decisions apart, `title` names the button, `action` is its hook. */
       const REVIEW_DECISION = Object.freeze({
-        task: (view, task) => Object.freeze({ key: task.status, title: task.title, action: BOARD.action.approve, approve: () => view.act(BOARD.owner.approve, task, { reviewId: task.review?.id }) }),
+        // A procedure's final review is Accepted; a step's is Approved (the owner, 2026-12-06).
+        task: (view, task) => Object.freeze({ key: task.status, title: task.title, action: BOARD.action.approve, final: Boolean(task.procedure), approve: () => view.act(BOARD.owner.approve, task, { reviewId: task.review?.id }) }),
         // One step's review: the same route as the task's own, by the step's review ID; its line names the step.
         step: (view, task, step) => Object.freeze({ key: step.id, title: step.name, action: BOARD.action.approveStep, approve: () => view.act(BOARD.owner.approveStep, task, { reviewId: step.review_record.id }, step.name) }),
       })
       /** Approve (docs/proposals/taskboard-approve/): one click, outside the title's quote button so the card's click guard never quotes on it. */
-      const Approve = ({ view, decision }) => button(view.t('approve'), decision.approve, {
-        variant: BOARD.variant.outline, className: S.approve, 'aria-label': view.t('approveTask', { title: decision.title }),
+      const Approve = ({ view, decision }) => button(view.t(decision.final ? 'accept' : 'approve'), decision.approve, {
+        variant: BOARD.variant.outline, className: S.approve, 'aria-label': view.t(decision.final ? 'acceptTask' : 'approveTask', { title: decision.title }),
         disabled: view.busy, [HOOK.action]: decision.action,
       })
 
@@ -35,8 +36,9 @@ window.__ModuleLoader__.load({
         const { t } = view
         const decided = (state, decision) => ({ key: decision.key, state, action: h(Approve, { view, decision }) })
         return [
-          ...(task.status === BOARD.awaitingReview ? [decided(statusText(t, task.status), REVIEW_DECISION.task(view, task))] : []),
-          ...stepReviewsOf(task).map((step) => decided(t('stepReviewOf', { step: step.name }), REVIEW_DECISION.step(view, task, step))),
+          // A running procedure's awaiting_review is a step's: only a task with its own review has the task's decision.
+          ...(task.status === BOARD.awaitingReview && task.review ? [decided(statusText(t, task.status), REVIEW_DECISION.task(view, task))] : []),
+          ...stepReviewsOf(task).map((step) => decided(t('stepReviewOf', { ...stageNumbers(task.procedure), step: step.name }), REVIEW_DECISION.step(view, task, step))),
           ...(task.wake?.state === BOARD.wakeState.waitingForOwner ? [{ key: task.wake.state, state: vocabText(t, BOARD.vocab.wake, task.wake.state) }] : []),
           ...(isAsking(task) ? [{ key: BOARD.feedbackHook, state: t('question') }] : []),
         ]
@@ -73,6 +75,7 @@ window.__ModuleLoader__.load({
           const cancel = () => { setEditing(false); setFeedback(''); write.clear() }
           const canSend = sendable(feedback, BOARD.feedbackChars)
           return h('div', { className: S.reviewBody, 'data-fishball-task-review': review.id },
+            row.step ? h('p', { className: S.reviewFact }, h('strong', null, t('stepReviewOf', row.step.stage ? { stage: row.step.stage, stages: row.step.stages, step: row.step.name } : { step: row.step.name }))) : null,
             fact('whatToReview', review.whatToReview),
             fact('howToVerify', review.howToVerify),
             // The current roster, refreshed in place on attach, detach and state changes (same row, same draft).
@@ -89,7 +92,7 @@ window.__ModuleLoader__.load({
               }),
             ] : [
               button(t('sendBack'), () => { setEditing(true); write.clear() }, { key: BOARD.action.sendBack, [HOOK.action]: BOARD.action.sendBack, disabled: blocked }),
-              button(t('approve'), () => void submit(BOARD.owner.approve), { key: BOARD.action.approve, [HOOK.action]: BOARD.action.approve, variant: BOARD.variant.primary, disabled: blocked }),
+              button(t(row.final ? 'accept' : 'approve'), () => void submit(BOARD.owner.approve), { key: BOARD.action.approve, [HOOK.action]: BOARD.action.approve, variant: BOARD.variant.primary, disabled: blocked }),
             ]),
             !write.outcome?.done && write.outcome?.error && h(Notice, { text: write.outcome.text, error: true }))
         }
@@ -231,7 +234,7 @@ window.__ModuleLoader__.load({
       }
 
       /** The owner's controls of an open card: Approve immediately left of Drop on a task awaiting review; else Drop alone. */
-      const OwnerActions = ({ task, kind, view }) => (task.status === BOARD.awaitingReview
+      const OwnerActions = ({ task, kind, view }) => (task.status === BOARD.awaitingReview && task.review
         ? h('span', { className: S.owners }, h(Approve, { view, decision: REVIEW_DECISION.task(view, task) }), h(OwnerSlot, { task, kind, view }))
         : h(OwnerSlot, { task, kind, view }))
 
@@ -245,18 +248,19 @@ window.__ModuleLoader__.load({
         ? h(SessionList, { t, sessions, title: step.name })
         : h('ul', { className: S.sessions }, h('li', { className: classes(S.session, S.noSession) }, t('noSession'))))
 
-      /** A procedure task's card: the procedure with the way to its flow, then its current stage's steps (state, sessions, Approve); no counter or bar. */
+      /** A procedure task's card: the procedure, its stage and the way to its flow, then its current stage's steps (status, wake, sessions, Approve); no bar. */
       function CardProcedure({ task, view, view: { t } }) {
         const steps = currentStepsOf(task)
         return h('div', { className: S.cardProc, [HOOK.procedure]: task.id },
           h(ProcHead, {
             procedure: task.procedure,
-            after: native({ className: S.link, [HOOK.action]: BOARD.action.taskProcedure, onClick: () => view.openFlow(task.id) }, t('procedure')),
+            after: h(React.Fragment, null, stageLabel(t, task),
+              native({ className: S.link, [HOOK.action]: BOARD.action.taskProcedure, onClick: () => view.openFlow(task.id) }, t('procedure'))),
           }),
-          steps.length > 0 ? h('ul', { className: S.cardSteps }, steps.map((step) => h('li', { key: step.id, className: S.cardStep, [HOOK.step]: step.id, [HOOK.stepState]: step.state },
+          steps.length > 0 ? h('ul', { className: S.cardSteps }, steps.map((step) => h('li', { key: step.id, className: S.cardStep, [HOOK.step]: step.id, [HOOK.stepState]: step.status },
             h('div', { className: S.cardStepHead },
-              h('span', { className: S.stepName }, step.name), step.review ? h(LoopMark, { t }) : null, h(StepBadge, { t, state: step.state }),
-              // Each parallel step wakes Fishball on its own (the owner, m06828): its own wake line.
+              h('span', { className: S.stepName }, step.name), step.review ? h(LoopMark, { t }) : null, h(StepBadge, { t, state: step.status }),
+              // Each step is woken like a task (the owner, m06860): its own wake line.
               step.wake ? h(WakeLine, { t, wake: step.wake, clock: view.clock }) : null,
               isStepReview(step) ? h(Approve, { view, decision: REVIEW_DECISION.step(view, task, step) }) : null),
             h(StepSessions, { t, sessions: sessionsOfStep(task, step), step })))) : null)
