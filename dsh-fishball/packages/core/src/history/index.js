@@ -24,13 +24,14 @@ export function createHistory(ctx, { session, participants, logger }) {
   for (const participant of participants) registry.register(participant)
   const store = new SessionStore(ctx)
   const files = session.files
+  const durable = createDurableFiles()
   return createRotation({
     files,
-    durable: createDurableFiles(),
+    durable,
     store,
     manager: session,
     registry,
-    fence: createFence({ lockFile: files.lockFile, store, registry }),
+    fence: createFence({ lockFile: files.lockFile, store, registry, durable }),
     query: Object.freeze({ searchSessions: (request) => ctx.get(services.sessionQuery).searchSessions(request) }),
     projections: () => ctx.get(services.sessions)?.messageProjections ?? [],
     // The row's service for the manager: undefined when its preset has no history-trim row.

@@ -16,7 +16,6 @@
  */
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { isDeepStrictEqual } from 'node:util'
 import { mkdir, realpath } from 'node:fs/promises'
 import { installModelSelection } from '@deepseek-ai/dsh-agent'
 import { setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
@@ -774,6 +773,8 @@ export function createManagerSession(ctx, options) {
       } catch (error) {
         outcome.reject(error)
       }
+      // I4: the pointer on disk, not this cache, names the session that reopens (a publish may have renamed and then failed).
+      await historyFiles.readPointer().then((read) => read && adoptPublished(read), () => {})
       return open()
     })().finally(() => { activation = undefined })
     // Waiters on prepare() observe a failed reopen; nothing else awaits it.
@@ -781,14 +782,19 @@ export function createManagerSession(ctx, options) {
     return outcome.promise
   }
 
-  /** Publish history's pointer (the commit point): fsynced, re-read, then the recorded one. */
-  async function publish(next) {
-    const written = await historyFiles.writePointer(next)
-    const read = await historyFiles.readPointer()
-    if (!isDeepStrictEqual(read, written)) throw new HistoryError(HISTORY.logCode.publishFailed)
+  /**
+   * Publish history's pointer (the commit point, I3): fsynced, `check` (the rotation's compare-and-swap) right
+   * before the rename, then the recorded one. The rotation reconciles an error from the pointer on disk.
+   */
+  async function publish(next, check) {
+    adoptPublished(await historyFiles.writePointer(next, check))
+  }
+
+  /** Record `next` as the pointer; the id it replaces still resolves to the manager (§2.8 layer 2). */
+  function adoptPublished(next) {
     const before = sessionId
-    adopt(read)
-    if (before !== read.sessionId) replacedId = before
+    adopt(next)
+    if (before !== next.sessionId) replacedId = before
   }
 
   /** At start: the session the current pointer's generation replaced (its manifest's `previous`), if readable. */
