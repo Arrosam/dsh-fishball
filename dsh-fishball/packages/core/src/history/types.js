@@ -83,19 +83,7 @@
  * }} SessionStore
  */
 
-/**
- * The pure builders (B1–B3).
- * - coverage.js `coverage(events, previous, origin)`: the superseded originals since `previous` with
- *   their log-only pairs, the boundary and the Coverage after them, or undefined when nothing new is
- *   eligible. `origin` names the log: a SeqMap-carried event keeps its original SourceRef.
- * - projection.js `project(covered, origin)`: ArchiveTurn[] by the reply rules exported from direct-reply.js.
- * - archive-events.js `archiveEvents(turns, header)`: one archive session's importer-shaped events
- *   (node 0 an empty system head inside turn 1, unshadowed appends only).
- * - successor-events.js `successorEvents(frozen, {sessionId, policies, model})`: the seed and its
- *   SeqMap: the non-surface prelude, turn 1 with an empty system head, the checkpoint as an ordinary
- *   append, then whole carried turns renumbered from 2 (G0-2).
- * @typedef {{sessionId: SessionId, seqMap?: SeqMap}} LogOrigin  the log's id; seqMap only for a successor log
- */
+/** @typedef {{sessionId: SessionId, seqMap?: SeqMap}} LogOrigin  a log's id (coverage.js sourceRefs); seqMap only for a successor log */
 
 /**
  * verify.js (B7). The discovery probe follows the manager's `session_search` request (owner decision

@@ -31,31 +31,27 @@ const STATE = Object.freeze({
 })
 
 /**
- * Each state's failure class (§2.10): the journal's legal failure edges (journal.js). What a failure actually
- * leads to is decided in one place, recovery.js settle: `rollBack` before publication (nothing is undone),
- * `rollBackUnlessWritten` after it (the flip back), `defer` at the fence (nothing is journaled).
- */
-const ON_FAILURE = Object.freeze({ rollBack: 'roll-back', rollBackUnlessWritten: 'roll-back-unless-written', defer: 'defer' })
-
-/**
- * The step table rotation.js runs (§2.3): each non-terminal state's action, the state it leads to
- * and its failure policy. Action names are the coordinator's step names; recovery runs the same
- * table, so a resumed generation executes the same code as a normal one.
+ * The step table rotation.js runs (§2.3): each running state's action and the state it leads to; recovery.js settle
+ * decides every failure. Recovery runs the same table, so a resumed generation executes the same code as a normal one.
  */
 const TRANSITIONS = Object.freeze({
-  [STATE.pending]: Object.freeze({ action: 'plan', next: STATE.planned, onFailure: ON_FAILURE.rollBack }),
-  [STATE.planned]: Object.freeze({ action: 'stageArchives', next: STATE.archived, onFailure: ON_FAILURE.rollBack }),
-  [STATE.archived]: Object.freeze({ action: 'verifyArchives', next: STATE.archiveVerified, onFailure: ON_FAILURE.rollBack }),
-  [STATE.archiveVerified]: Object.freeze({ action: 'fence', next: STATE.fenced, onFailure: ON_FAILURE.defer }),
-  [STATE.fenced]: Object.freeze({ action: 'stageSuccessor', next: STATE.successorStaged, onFailure: ON_FAILURE.rollBack }),
-  [STATE.successorStaged]: Object.freeze({ action: 'publish', next: STATE.published, onFailure: ON_FAILURE.rollBack }),
-  [STATE.published]: Object.freeze({ action: 'finish', next: STATE.done, onFailure: ON_FAILURE.rollBackUnlessWritten }),
+  [STATE.pending]: Object.freeze({ action: 'plan', next: STATE.planned }),
+  [STATE.planned]: Object.freeze({ action: 'stageArchives', next: STATE.archived }),
+  [STATE.archived]: Object.freeze({ action: 'verifyArchives', next: STATE.archiveVerified }),
+  [STATE.archiveVerified]: Object.freeze({ action: 'fence', next: STATE.fenced }),
+  [STATE.fenced]: Object.freeze({ action: 'stageSuccessor', next: STATE.successorStaged }),
+  [STATE.successorStaged]: Object.freeze({ action: 'publish', next: STATE.published }),
+  [STATE.published]: Object.freeze({ action: 'finish', next: STATE.done }),
 })
+
+/** A state only an earlier build wrote (its backup step): read so that its journal never blocks start-up (§2.10). */
+const LEGACY = Object.freeze(['backed-up'])
 
 /**
  * The state groups of recovery.js settle's table (§2.10): `reuseArchives` before the fence (the table continues
- * after a crash; a staged archive is re-staged idempotently), `fenced` the span a crash rolls back (its frozen
- * read is gone); `terminal` states settle nothing (`done` alone is still watched, I5/I6).
+ * after a crash; a staged archive is re-staged idempotently), `fenced` the span that runs under the fence and that a
+ * crash rolls back (its frozen read is gone), as an earlier build's `backed-up`; `terminal` states settle nothing
+ * (`done` alone is still watched, I5/I6).
  */
 const RECOVERY = Object.freeze({
   reuseArchives: Object.freeze([STATE.pending, STATE.planned, STATE.archived, STATE.archiveVerified]),
@@ -182,7 +178,7 @@ export const HISTORY = Object.freeze({
   /** The agent-scope lookup the coordinator reads the row through (as heartbeat reads its compaction engine). */
   services: Object.freeze({ agentPresets: 'agentPresets', sessionPersistence: 'sessionPersistence', sessionQuery: 'sessionQuery', workspaceRegistry: 'workspaceRegistry', projectionCache: 'sessionProjectionCache', sessions: 'sessions', sessionProjections: 'sessionProjections' }),
   state: STATE,
-  onFailure: ON_FAILURE,
+  legacyStates: LEGACY,
   transitions: TRANSITIONS,
   recovery: RECOVERY,
   /** Generation of a pointer without `generation` (never rotated), as older cores wrote it. */
@@ -283,11 +279,6 @@ export const HISTORY = Object.freeze({
      */
     state: Object.freeze(['goal', 'plan', 'permissions', 'todos', 'inbox', 'worktree']),
   }),
-  /**
-   * The sidebar's search filters (dsh-api-session-controller list.ts), the fallback for the discovery
-   * probe if the controller route cannot be called server-side (G0-4 showed it can).
-   */
-  searchFilters: Object.freeze({ types: Object.freeze(['user/message', 'assistant/message']), surface: 'current' }),
   logCode: LOG_CODE,
   log: LOG,
   rebind: REBIND,

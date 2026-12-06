@@ -1,17 +1,9 @@
 /**
- * The RotationCoordinator (ARCHITECTURE.md §2.2, §2.3, §2.7, §2.8; blocks B6, T9): one job at a time runs the
- * step table HISTORY.transitions from the latest generation's state; every failure goes to recovery.js `settle`
- * (§2.10), the one reconcile restart uses too. A normal rotation, a deferred retry and a resumed generation run
- * the same loop.
- *
- * Every job holds the process lock from start to end and first settles against the pointer on disk (review P1-2,
- * P1-6), so a continuation never relies on a cached pointer and another process can never recover a generation
- * this one is still advancing. When settle refuses, the coordinator stops for the rest of the process with every
- * copy kept (`stop`).
- *
- * The fenced span (fenced → successor-staged → published) runs inside the fence action, so
- * the old log stays leased and the manager quiesced until the pointer is published; `finish` then reopens the
- * successor and moves the references (state `done`). Nothing is ever deleted (§2.10 I1).
+ * The RotationCoordinator (ARCHITECTURE.md §2.7, §2.10): one job at a time, under the process lock, first settles the
+ * latest generation against the pointer on disk (recovery.js `settle`, the reconcile restart uses too), then runs the
+ * step table HISTORY.transitions. The fenced span runs inside the fence action, so the old log stays leased and the
+ * manager quiesced until the pointer is published; `finish` then reopens the successor and moves the references. When
+ * settle refuses, the coordinator stops for the rest of the process with every copy kept. Nothing is ever deleted.
  */
 import { randomUUID } from 'node:crypto'
 import { newManagerSessionId } from '../manager/session.js'
@@ -25,7 +17,7 @@ import { Crash, createWriter } from './writer.js'
 const { state: STATE, transitions: TRANSITIONS, logCode: CODE, log: LOG, event: EVENT } = HISTORY
 
 /** States whose actions run under the fence (§2.3: between the lease and the pointer's publication). */
-const FENCED_SPAN = Object.freeze([STATE.fenced, STATE.successorStaged])
+const FENCED_SPAN = HISTORY.recovery.fenced
 
 const isRunning = (journal) => journal !== undefined && Object.hasOwn(TRANSITIONS, journal.state)
 const defaultId = (prefix) => (prefix === undefined ? newManagerSessionId() : prefix + randomUUID())

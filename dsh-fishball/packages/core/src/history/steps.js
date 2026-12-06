@@ -241,12 +241,6 @@ export function createSteps(deps) {
   /** Halt with every copy kept (a crash: start-up recovery then fails closed) unless `holds`. */
   const ownedOr = (holds) => { if (!holds) throw new Crash(new HistoryError(CODE.corrupt, ROTATION.ownership)) }
 
-  /** The stored session's prefix 0…head has the journaled digest (later writes allowed). */
-  async function holds(sessionId, { head, digest } = {}) {
-    const events = await store.readCold(sessionId).catch(() => undefined)
-    ownedOr(events !== undefined && digest !== undefined && eventsDigest(events.slice(0, head + 1)) === digest)
-  }
-
   /**
    * §2.10 I4: before any reference moves, the manifest agrees with the journal field by field and both sessions hold
    * their journaled prefixes, so one damaged field can never make a rebind name an unrelated session.
@@ -262,7 +256,9 @@ export function createSteps(deps) {
     const log = await logOf(sourceSessionId)
     const prefix = log === undefined || bytes === undefined ? undefined : await durable.digestOf(log, bytes).catch(() => undefined)
     ownedOr(prefix?.bytes === bytes && prefix.sha256 === sha256)
-    await holds(successor.sessionId, { head: successor.stagedHead, digest: successor.digest })
+    // The successor: its events 0…stagedHead still have the staged digest (later writes allowed).
+    const staged = await store.readCold(successor.sessionId).catch(() => undefined)
+    ownedOr(staged !== undefined && eventsDigest(staged.slice(0, successor.stagedHead + 1)) === successor.digest)
   }
 
   /**
