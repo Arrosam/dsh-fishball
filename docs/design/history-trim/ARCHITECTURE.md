@@ -144,7 +144,7 @@ All IDs are written to the journal **before** the object they name is created, a
 ```ts
 // session-store.js: the only module that touches DSH persistence and workspace for history
 interface SessionStore {
-  stage(header: { id; cwd; createdAt }, events: SessionEvent[], o?: { title?: string }): Promise<void>
+  stage(header: { id; cwd; createdAt; agentPreset? }, events: SessionEvent[]): Promise<void>   // the archive title is an event of archiveEvents
       // Session.create(id, events, header) validation, then persistence.create/append/flush/close
       // and workspace.attachSession. Idempotent: an existing complete session with the same digest
       // is accepted; any other existing one fails with 'history-id-conflict'.
@@ -153,17 +153,19 @@ interface SessionStore {
   stat(id): Promise<SessionPersistenceSnapshot | undefined>
   retire(id): Promise<void>                                     // detachSession + archiveSession; idempotent
   remove(id): Promise<void>                                     // Q3: removes stat().location's directory under a lease
+  restore(id): Promise<void>                                    // B6: undo retire (unarchiveSession, then attach to its cwd's workspace); idempotent
 }
 
 // pure builders
 coverage(events, previous: Coverage, origin): { covered: SessionEvent[]; boundary; after: Coverage } | undefined   // undefined = nothing new
 project(covered, origin): ArchiveTurn[]                        // reply rules imported from direct-reply.js
 archiveEvents(turns, header): SessionEvent[]                    // importer shape, node 0 empty system/message
-successorEvents(frozen, { sessionId, policies, model }): { events: SessionEvent[]; seqMap: SeqMap }
+successorEvents(frozen, { sessionId, origin, policies: { sandbox, approval }, model?, projections? }): { events: SessionEvent[]; seqMap: SeqMap }
+physicalSeqMap(seqMap, origin): SeqMap                          // refs rewritten to the frozen log's own seqs; what rebind gets
 
-// verify.js
-verifyArchive(plan, store, query): Promise<Verdict>             // cold read parity + discovery probe
-verifyContext(sourceFrozen, successorEvents): Verdict           // deriveMessages() equality (§2.4)
+// verify.js (B7 contract below)
+verifyArchive(plan, { store, query, cwd }): Promise<Verdict>                      // cold read parity + discovery probe
+verifyContext(sourceFrozen, { id, events }, projections?): Promise<Verdict>      // deriveMessages() equality (§2.4)
 
 // rebind.js
 interface RebindParticipant {
@@ -172,10 +174,12 @@ interface RebindParticipant {
   rebind(change: { from: SessionId; to: SessionId; createdAt: number; seqMap: SeqMap }): Promise<void> // idempotent
 }
 
-// rotation.js
+// rotation.js (B6 contract, §2.7)
 interface RotationCoordinator {
+  observe(live: Agent, event: SessionEvent): void               // the manager's session/event hook; queues only
   notice(trigger: { sessionId; compactionId; endSeq }): void    // queue only; never awaits the writer
-  recover(): Promise<void>                                      // called by session.start() before activation
+  recover(): Promise<void>                                      // called by session.start() before activation (§2.5)
+  resume(): Promise<void>                                       // at app ready: continue the latest started generation
   close(): Promise<void>
 }
 ```
@@ -200,10 +204,12 @@ The manager session gives the coordinator a narrow port and nothing more:
 
 ```ts
 { live(): Agent | undefined;
-  quiesce(fn: (frozen: { id; head }) => Promise<T>): Promise<T>;   // idle, disposed, prepare() held
+  quiesce(fn: (frozen: { id }) => Promise<T>): Promise<T>;   // idle, disposed, prepare() held; the fence reads the head
   publish(next: Pointer): Promise<void>;
   reopen(): Promise<Agent>;
-  recorded(): Pointer }
+  recorded(): Pointer | undefined;
+  files: JournalStore;                                       // journal.js over <home>/fishball (one pointer writer)
+  policy: { sandbox; approval } }                            // the manager's fixed policies (session.js)
 ```
 
 `quiesce` shares the single-flight `activation` slot with `prepare()`. Activation and rotation can therefore never interleave, and a page POST during cutover waits on that same promise.
@@ -299,6 +305,53 @@ The whole step table is data: `HISTORY.transitions` in `constants.js` maps each 
 - **Before publication** nothing outside the owned set has changed. Participants rebind only after `reopened`. Rollback therefore never touches board, card, reminder or delivery state.
 - **After publication**, if the successor has accepted no write (its head still equals `stagedHead` under the fence), the pointer is restored to the old ID and the old session is unarchived if we archived it. Otherwise the state is `paused`: both generations are kept, trim is paused (journal flag) and `failure` is logged. Rollback then needs reconciliation, which is never automatic.
 - Disk-full, a bad checksum or an unknown required event (one that is not in `KNOWN_SESSION_EVENT_TYPES` and not ignorable) stop the step and leave source and backup intact. The only verified copy is never deleted: `remove(old)` requires `complete` **and** a verified cold read of the successor.
+
+### 2.7 B6 contract (fence, coordinator, recovery, session port, wiring)
+
+Modules: `fence.js` (process lock + blockers + write lease), `steps.js` (one function per action of `HISTORY.transitions`, plus the undo of §2.6), `rotation.js` (queue, step loop, failure policy), `recovery.js` (§2.5 at startup), `index.js` (`createHistory`, the only import of `main/index.js`). Every failure the coordinator records is a `HistoryError` whose `code` is one of `HISTORY.logCode`; an error without such a code (a host error, a participant's `RebindError`) is recorded as `history-step-failed`. B6 adds two codes: `deferred: 'history-deferred'` (fence preconditions; never written to the journal) and `stepFailed: 'history-step-failed'`.
+
+**`createFence({ lockFile, store, registry, lock })` → `{ hold(id, minHead, fn) }`.** `lock` defaults to `dsh-atomic-write`'s `withFileLock`; `lockFile` is `<home>/fishball/history/rotation` (`HISTORY.files.lock`). `hold` runs, in order, and **every** refusal rejects with `HistoryError('history-deferred', reason)` before `fn` runs and leaves nothing held:
+1. `lock(lockFile, op)`: a lock that cannot be taken → reason `lock`;
+2. `registry.blockers(id)` non-empty → reason = the codes joined with `,`;
+3. `store.lease(id)` refused → reason `lease`;
+4. `store.readCold(id)`: a log whose last seq is below `minHead` → reason `head`.
+Then `fn({ events })` runs with the frozen log (seq 0 … H). The lease is released and the lock dropped when `fn` settles, whatever its outcome; `hold` resolves or rejects with `fn`'s outcome.
+
+**Session port (`session.js historyPort()`).** `quiesce(fn)` waits for an activation in flight, then holds the activation slot: if a manager is live it must be idle **now** (`runMaintenance` admits it) and owned by this module (it holds the `AgentHandle`), else `HistoryError('history-deferred', 'busy' | 'not-owned')` and nothing changes; an idle owned manager is disposed and X1 reads absent. Then `fn({ id })` runs (`id` = the recorded pointer's session). When `fn` settles the slot opens the session the pointer names (create never: a quiesced pointer always names a stored log), so page and notice activations waiting on `prepare()` get the reopened manager; `quiesce` itself settles with `fn`'s outcome. `publish(next)` writes `chat.json` through `files.writePointer`, re-reads it and rejects with `history-publish-failed` unless the re-read equals `next`; it then becomes the recorded pointer. `reopen()` is the background activation. The coordinator waits for the manager's `whenIdle()` **before** `quiesce`, so the slot is never held while a turn runs; the fence never waits on an approval or a card.
+
+**Coordinator: `createRotation(deps)`.** `deps`: `files` (journal store), `durable` (`createDurableFiles`), `store` (SessionStore), `manager` (the port), `registry` (RebindRegistry), `fence`, `query` (`sessionQuery`), `projections()` (`sessions.messageProjections`), `enabled(live)` → `true | false | undefined` (the row's service; `undefined` = no row), `newId()` (session ids; default `session-fishball-` + UUID for the successor, `HISTORY.archiveIdPrefix` + UUID for archives), `now()`, `logger`, `faults` (test only).
+- **Trigger.** `observe(live, event)`: a `compaction/end` without `data.error` arms `{ sessionId: live.id, compactionId, endSeq: event.seq }`; the next `assistant/message` or `assistant/attempt` of the same session calls `notice(armed)` and disarms (Q4: switch after the first model request following the compaction). A failed end arms nothing. `notice` only queues: one job runs at a time, notices during a job collapse into one rerun.
+- **A job.** No job starts while the latest generation is `paused`, the coordinator is closed, or search was found disabled in this process. If the latest generation is started and not terminal, the job continues it. Otherwise a **new** generation starts only when `enabled(live)` is `true` (`false`: silent; `undefined`: logged once, the owner's patch dropped the row) and `coverage(log, previous, origin)` of the manager's cold log is not `undefined`; its journal is first written `pending` with `archives: []`. `previous` and `origin` come from the manifest and seqmap of the generation whose `manifest.current` is the manager (none: generation 0, no SeqMap).
+- **Plan** (`pending → planned`): the cold log up to its last seq H0 = `frozenHead`; one archive segment per generation, `turnRange [0, turns.length)`, archive header `{ id, cwd: manager header.cwd, createdAt: first turn's time, else the boundary end's time }`; `plannedDigest` = `eventsDigest([boundary, turns])`. Archive ids are journaled (`intent`) before anything is staged. A plan rebuilt later from the same log at `frozenHead` must have the same `plannedDigest`, else `history-verify-failed`.
+- **Steps** follow §2.4 in table order. `stageArchives` marks each archive `staged` with its digest; `verifyArchives` runs `verifyArchive` and marks `verified`. `fence` (`archive-verified → fenced`) runs `fenced → backed-up → successor-staged → published` inside `manager.quiesce` and `fence.hold(source, frozenHead)`. Under the fence, when the frozen log (H ≥ H0) yields a different boundary than the plan (a later completed compaction, or one in progress), the plan is **stale**: the fence is released, the staged archives are removed, and the generation goes back to `planned` with a new plan at H (the retry edge). `backUp` checks free space for twice the old log's bytes (backup + a successor never larger than the source), copies `stat(old).location.path` to `history/<g>/backup/<file name>` with `copyWithDigest` and journals `backup`. `stageSuccessor` journals the successor id first, builds `successorEvents(frozen at H, { sessionId, origin, policies: manager.policy, model: the last model/selection or request-header selection of the frozen log, projections })`, rejects unless `verifyContext` is ok, stages it with header `{ id, cwd, createdAt: now(), agentPreset: the old header's }`, writes `seqmap.json` and `manifest.json` (`previous`, `current`, `frozenHead` = H, `archives` with `messages` = owner messages + assistant entries, `seqMap: 'seqmap.json'`, `coverage` = the plan's `coverageAfter`) and journals `stagedHead` and `digest`. `publish` requires the recorded pointer to still name the source, then `manager.publish({ sessionId: successor, generation: g, manifest: 'history/<g>/manifest.json' })`. After the fence: `reopen` (`manager.reopen()` must return the successor), `rebind` (`registry.rebind({ from, to, createdAt: the successor's stored header.createdAt, seqMap: physicalSeqMap(seqMap, origin) })`), `retire` (`store.retire(old)`), `markComplete`, `cleanUp` (only when the successor's cold read up to `stagedHead` has the journaled digest: `store.remove(old)` and the backup folder, then `cleaned`).
+- **Failure policy** (`HISTORY.transitions[state].onFailure`; the journal's `failure` = `{ code, at: state }`):
+  - `defer`: nothing is written; logged (`LOG.deferred` with the reason); the next notice retries.
+  - `roll-back`: the owned objects go (staged successor, every archive of the generation, the backup only when the old log's sha256 equals it, else it is kept and `failure.code` is `history-corrupt`), then `rolled-back`. A `history-search-disabled` verdict also stops new rotations in this process (`LOG.searchDisabled`, once).
+  - `roll-back-unless-written`: under `quiesce` and `fence.hold(successor, stagedHead)`: if every successor event after `stagedHead` is `session/end-seed` (no accepted write), participants are rebound back (`from` successor, `to` source, the source's `createdAt`, the inverted physical SeqMap), the source is `restore`d, the previous pointer (its generation and manifest, none for generation 0) is published, the successor removed, and the journal ends `rolled-back`; otherwise `paused` (`LOG.paused`), both logs kept. A refused fence also pauses.
+  - `forward`: `complete` stays `complete`; the next job retries cleanup.
+- **Faults (test only).** `faults(point)` is awaited before and after each durable write: `journal:<state>` (each journal write, named by the state written), `stage:<id>`, `backup`, `seqmap`, `manifest`, `pointer`, `rebind`, `retire`, `remove:<id>`, `backup-removed`; the point is passed as `{ point, phase: 'before' | 'after' }`. An error thrown by `faults` is a **crash**: it propagates out of the job unchanged, no failure policy runs, and the coordinator closes. Production passes none.
+
+**Recovery: `recover()`** (also `recovery.js recover({ files, store, durable })`), before any activation, enabled or not, under the same process lock. It reads the latest journal (a corrupt one fails closed: `history-corrupt`) and the pointer, then by §2.5:
+
+| Latest journal | Pointer names | Result |
+| --- | --- | --- |
+| none, `cleaned`, `rolled-back`, `paused` | anything | nothing |
+| `pending`, `archive-verified` | source | nothing (the next job continues) |
+| `planned`, `archived` | source | every archive not `verified` is removed and loses `staged`; journal `planned` |
+| `fenced`, `backed-up` | source | roll back as above (staged successor, archives, backup rule); `rolled-back` without `failure` unless the backup mismatched |
+| `successor-staged` | source | same roll back |
+| `successor-staged` | successor | the rename was durable: journal `published`, then forward |
+| `published` | source | the rename was lost: roll back (successor removed), `rolled-back` |
+| `published` … `complete` | successor | forward: `resume()` finishes `reopened → … → cleaned`, each step idempotent |
+| any other pairing, or no pointer | — | fail closed: `HistoryError('history-pointer-unknown')`; session.js activates no manager |
+
+**Wiring (`main/index.js`).** `createHistory(ctx, { session: session.historyPort(), participants, logger })` after the reminders; participants in `HISTORY.rebind.participant` order: `service.participants` (notices, mail-wake), `reminders.participant`, `questions.participant`. `session.start({ recover: history.recover })` awaits recovery before reading the record; a recovery refusal keeps the manager unactivated like a damaged pointer. The manager-only X2 setup `fishball-core-history` hooks `session/event` to `observe`. At app ready `history.resume()` runs; the row's disposer closes the coordinator (a running job finishes its current step; nothing new starts).
+
+**Decisions recorded with B6.**
+- The successor carries only what §2.4 names (policies, the model selection, request header and context copies, the pending inbox, the tail). Goal, todo, working-directory and title events before the cut are not re-seeded (§2.4 lists none of them); events of those kinds inside the tail are carried as they are. The successor's header keeps the source's cwd. Whether DSH's global goal, todo or `working_directory` state must survive a rotation is open (§7 Q11).
+- A turn the compaction split loses its direct-reply bubble in the successor until a later rotation archives it (B3 hand-off): its owner message was compacted away, so the reply reducer no longer selects it. Accepted; the archive keeps the text.
+- `verifyArchive` failures other than `history-search-disabled` (a search error included) are verification failures: the generation rolls back.
+- The integration-core-ui `NATIVE_MANAGER_TOOLS` list (the five session-query tools, a T9 item from B8) is T9's, not B6's.
 
 ## 3. Reuse (SOLID and DRY)
 
@@ -468,6 +521,8 @@ Integration fix: `session-store.js` throws `errors.js`'s `HistoryError` (exporte
 8. **Q8: Turn numbering in the successor** (G0-2). **Keep the original turn numbers if DSH accepts a first turn greater than 1; otherwise renumber from 1 and map `lastLegacyTurn` and markers through the SeqMap.**
 9. **Q9: Deleting the logical conversation.** Core has no such flow today. **Out of scope until one exists; `createHistory` exposes `removeAll()` (archives, journal, backup), to be called by that future flow.**
 10. **Q10: Reading the frozen log.** `snapshotEvents` is deprecated for new calls. **Plan reads use the live snapshot that core already reads; the frozen read under the fence uses `sessionQuery.readSession` (cold).**
+
+11. **Q11 (B6): state outside §2.4 at the cut.** DSH's global `working_directory`, todo and goal tools write session events the successor does not re-seed when they precede the cut, and the successor has no `session/title`. **Owner to decide:** accept (B6 as built), or re-seed the latest of each kind in turn 1.
 
 **Host gates in G0** (each one is a stop condition from the plan):
 - G0-1: staging a cold session and resuming it as a live agent;
