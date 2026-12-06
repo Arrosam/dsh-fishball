@@ -27,6 +27,7 @@ import { registerT9FlushCases } from './history/t9-flush.mjs'
 import { registerMailGuardCases } from './history/t9-mailguard.mjs'
 import { registerArchiveTitleCases } from './history/q6-archive-title.mjs'
 import { registerSuccessorStateCases } from './history/q11-successor-state.mjs'
+import { registerOccurrenceCases } from './history/t10-occ.mjs'
 
 registerContractCases()
 registerDurableCases()
@@ -54,3 +55,4 @@ registerT9FlushCases()
 registerMailGuardCases()
 registerArchiveTitleCases()
 registerSuccessorStateCases()
+registerOccurrenceCases()
