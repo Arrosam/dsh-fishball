@@ -106,8 +106,12 @@ export function createRotation(deps) {
     return settled
   }
 
-  /** Run the table from `journal` while `more(state)` holds; stops at a terminal state, a failure or close(). */
-  async function drive(journal, more = () => true) {
+  /**
+   * Run the table from `journal` while `more(state)` holds; stops at a terminal state, a failure or close(). The fenced
+   * span runs only inside the fence action: left there (a deferral at the switch), the job ends, and the next one rolls
+   * the generation back and fences, freezes and checks again, never publishing without the fence.
+   */
+  async function drive(journal, more = (state) => !FENCED_SPAN.includes(state)) {
     while (!closed && isRunning(journal) && more(journal.state)) {
       const { action } = TRANSITIONS[journal.state]
       try {
