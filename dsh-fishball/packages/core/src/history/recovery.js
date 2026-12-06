@@ -26,7 +26,10 @@ export async function rollBack({ files, store, durable, writer }, journal, failu
   const owned = [journal.successor?.sessionId, ...journal.archives.map(({ sessionId }) => sessionId)].filter((id) => id !== undefined)
   for (const id of owned) await writer.durably(FAULT.remove + id, () => store.remove(id))
   let code = failure?.code
-  if (journal.backup !== undefined) {
+  // A backup copied before its journal write (a crash in between) is unnamed but lies in this
+  // generation's own folder: the source it copies is intact under the fence, so it goes.
+  if (journal.backup === undefined) await writer.durably(FAULT.backupRemoved, () => files.removeBackup(journal.generation))
+  else {
     const { location } = await store.stat(journal.sourceSessionId)
     if ((await durable.digestOf(location.path)).sha256 === journal.backup.sha256) {
       await writer.durably(FAULT.backupRemoved, () => files.removeBackup(journal.generation))
