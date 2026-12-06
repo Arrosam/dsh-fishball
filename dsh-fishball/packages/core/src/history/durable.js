@@ -80,17 +80,13 @@ export function createDurableFiles(fs = nodeFs, { root } = {}) {
     }
   }
 
-  /**
-   * The commit protocol of every write: `fill` leaves a synced temp, which then replaces `file`. `check`, a
-   * caller's compare-and-swap (I3), runs on the synced temp immediately before the rename: as late as POSIX allows.
-   */
-  async function commit(file, fill, check) {
+  /** The commit protocol of every write but the pointer's switch: `fill` leaves a synced temp, which then replaces `file`. */
+  async function commit(file, fill) {
     const directory = path.dirname(file)
     const temp = file + HISTORY.files.tempSuffix
     await makeDirectory(directory)
     try {
       await fill(temp)
-      await check?.()
       await fs.rename(temp, file)
     } catch (error) {
       await fs.rm(temp, { force: true })
@@ -100,7 +96,7 @@ export function createDurableFiles(fs = nodeFs, { root } = {}) {
   }
 
   const fillJson = (value) => (temp) => synced(temp, DURABLE.flag.write, (handle) => handle.writeFile(serialize(value)))
-  const writeJson = (file, value, check) => commit(file, fillJson(value), check)
+  const writeJson = (file, value) => commit(file, fillJson(value))
 
   /** The pointer's compare-and-swap failure (§2.10 I2): the pointer on disk is not the one expected, or a competitor wrote one. */
   const moved = (cause) => new HistoryError(HISTORY.logCode.publishFailed, HISTORY.rotation.moved, cause)
@@ -125,19 +121,22 @@ export function createDurableFiles(fs = nodeFs, { root } = {}) {
     try {
       await fillJson(value)(temp)
       await check?.()
-      // No pointer expected: the link alone is the compare-and-swap.
-      if (expected !== undefined) await takeAside(file, aside, expected)
-      await place(file, temp, value, expected === undefined ? undefined : aside)
+      // No pointer expected: the link alone is the compare-and-swap. A pointer that already holds `value` (someone wrote
+      // the same switch) is the switch done: it is taken aside and put back.
+      if (expected !== undefined && !await takeAside(file, aside, expected, value)) return
+      await place(file, temp, value, expected, expected === undefined ? undefined : aside)
     } finally {
-      await fs.rm(temp, { force: true })
+      // Best effort: the switch is decided by now, and a temp that cannot be dropped is overwritten next time.
+      await fs.rm(temp, { force: true }).catch(() => {})
     }
   }
 
   /**
-   * Move exactly the current pointer aside; put it back unless it is `expected`. A rename that reports an error may still
-   * have moved it, so the pointer is put back then too (I2: nothing reads an absent pointer).
+   * Move exactly the current pointer aside; true when it is `expected` (the switch goes on). Otherwise it is put back:
+   * false when it already holds `value`, else moved. A rename that reports an error may still have moved it, so the
+   * pointer is put back then too (I2: nothing reads an absent pointer).
    */
-  async function takeAside(file, aside, expected) {
+  async function takeAside(file, aside, expected, value) {
     try {
       await fs.rename(file, aside)
     } catch (error) {
@@ -145,20 +144,22 @@ export function createDurableFiles(fs = nodeFs, { root } = {}) {
       await restore(file, () => linkBack(aside, file), error)
     }
     const current = await readJson(aside).catch(() => undefined)
-    if (isDeepStrictEqual(current, expected)) return
-    await restore(file, () => linkBack(aside, file), moved())
+    if (isDeepStrictEqual(current, expected)) return true
+    const done = isDeepStrictEqual(current, value)
+    await restore(file, () => linkBack(aside, file), done ? undefined : moved())
+    return false
   }
 
   /**
    * The switch proper: link the temp in and make it durable, or put the aside pointer back (I2). Without one (no
    * pointer was expected) an undurable link cannot be undone without unlinking it, so it is uncertain.
    */
-  async function place(file, temp, value, aside) {
+  async function place(file, temp, value, expected, aside) {
     try {
       await fs.link(temp, file)
     } catch (error) {
-      if (error?.code === DURABLE.errno.exists) throw moved(error)
-      await restore(file, aside && (() => linkBack(aside, file)), error)
+      if (error?.code !== DURABLE.errno.exists) await restore(file, aside && (() => linkBack(aside, file)), error)
+      else await raced(file, value, expected, error)
     }
     try {
       await syncDirectory(path.dirname(file))
@@ -168,15 +169,27 @@ export function createDurableFiles(fs = nodeFs, { root } = {}) {
     }
   }
 
+  /**
+   * Another writer created `file` between the aside rename and the link; it stays. Holding this very switch, the switch is
+   * done (made durable by the caller); holding the expected pointer, nothing switched (a plain failure: the pointer is
+   * as before); anything else is a competitor (moved).
+   */
+  async function raced(file, value, expected, error) {
+    const current = await readJson(file).catch(() => undefined)
+    if (isDeepStrictEqual(current, value)) return
+    throw isDeepStrictEqual(current, expected) ? new HistoryError(HISTORY.logCode.publishFailed, undefined, error) : moved(error)
+  }
+
   /** Put the expected pointer back after a failed switch; a restore that fails too (or none) leaves the pointer uncertain. */
   async function restore(file, putBack, cause) {
     try {
-      if (putBack === undefined) throw cause
+      if (putBack === undefined) throw cause ?? new Error()
       await putBack()
       await syncDirectory(path.dirname(file))
     } catch (failed) {
       throw new HistoryError(HISTORY.logCode.pointerUnknown, undefined, failed)
     }
+    if (cause === undefined) return
     throw cause instanceof HistoryError ? cause : new HistoryError(HISTORY.logCode.publishFailed, undefined, cause)
   }
 

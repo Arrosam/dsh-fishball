@@ -248,6 +248,8 @@ export function createManagerSession(ctx, options) {
   let replacedId
   // A pointer moved to a session neither recorded nor replaced (history trim §2.10 I5): no activation until a restart.
   let strayed = false
+  // The pointer history's last switch wrote (publish): one on disk that equals it is followed, even after an error.
+  let attempted
   // History's listeners for a pointer this module followed back to the replaced session (followDisk).
   const movedListeners = new Set()
   // The AgentHandle of each agent this module created or resumed: only its holder may dispose it,
@@ -690,7 +692,7 @@ export function createManagerSession(ctx, options) {
     if (disk === undefined || disk.sessionId === sessionId) return
     const live = liveAgent()
     if (live !== undefined) await standDown(live).catch(() => sessionFailed())
-    if (sessionId !== undefined && disk.sessionId !== replacedId) {
+    if (sessionId !== undefined && disk.sessionId !== replacedId && disk.sessionId !== attempted?.sessionId) {
       strayed = true
       logger?.warn(MANAGER_SESSION.log.pointerStrayed, disk.sessionId)
       sessionFailed()
@@ -822,9 +824,11 @@ export function createManagerSession(ctx, options) {
 
   /**
    * Publish history's pointer (the commit point, §2.10 I2): a compare-and-swap from `expected`, `check` right before
-   * it, then the recorded one. After an error the pointer on disk decides (quiesce re-adopts it).
+   * it, then the recorded one. After an error the pointer on disk decides: the quiesce's end follows it when it is the
+   * one attempted (a switch that took effect yet reported an error), or restored.
    */
   async function publish(next, expected, check) {
+    attempted = next
     adoptPublished(await historyFiles.writePointer(next, expected, check))
   }
 
