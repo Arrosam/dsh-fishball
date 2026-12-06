@@ -1,6 +1,7 @@
 /** Core owns the gated handoff and its reconciliation, not mail eligibility or pacing. */
 import { appendPluginRecord } from '@deepseek-ai/dsh-session'
 import { HOST } from '../events/constants.js'
+import { REBIND, successorSeqOf } from '../history/rebind.js'
 import { isPluginNoticeFrom } from './notice-source.js'
 
 export const MAIL_WAKE = Object.freeze({
@@ -139,11 +140,14 @@ export function createMailWake({ ctx, flush, persistStop, mayRun, hasMailGuard, 
     if (state?.live === live) return saveStop()
     const session = live.session
     const current = { live, loading: true, createdAt: session.header?.createdAt ?? null,
-      inbox: { [TARGET.turn]: [], [TARGET.step]: [] }, evidence: new Map(), claims: new Set(), unarmed: new Set(), awaitingFlush: new Set() }
+      inbox: { [TARGET.turn]: [], [TARGET.step]: [] }, evidence: new Map(), claims: new Set(), unarmed: new Set(), awaitingFlush: new Set(), inherited: stop }
     for (const event of session.snapshotEvents()) {
       observe(current, event)
       nextStop(current, event)
     }
+    // The stop before and after replaying this log: history trim's rebind (participant) tells a stop
+    // re-derived from a successor's carried history from one a live event set.
+    current.scanned = stop
     current.historicClaims = new Set(current.claims)
     current.claims.clear() // A new turn ending cannot settle an old, ambiguous claim.
     current.loading = false
@@ -276,7 +280,29 @@ export function createMailWake({ ctx, flush, persistStop, mayRun, hasMailGuard, 
     try { return await task } finally { releaseSignal?.() }
   }
 
-  return Object.freeze({ hydrateStop, prepare, register, allows, outcome, handoff, resumeAfterStop, refresh, close() {
+  /**
+   * History trim's participant (ARCHITECTURE.md §4): a locked Stop or a hand-off that is in flight or
+   * awaits its flush blocks the rotation; an unlocked Stop moves to the successor, its fence seq mapped
+   * through the SeqMap so carried history stays behind it.
+   */
+  const participant = Object.freeze({
+    id: REBIND.participant.mailWake,
+    async blockers() {
+      const { blocker: BLOCKER } = REBIND
+      return [...(stop?.locked ? [BLOCKER.mailStopLocked] : []), ...(state?.attempt || state?.awaitingFlush.size ? [BLOCKER.mailHandoff] : [])]
+    },
+    async rebind({ from, to, createdAt, seqMap }) {
+      // Reopening replays the successor's carried history against the old session's Stop, which no
+      // seq fences there, so a carried user Stop re-locks it. Move the Stop that held before that
+      // replay, unless a live event of the successor has replaced it since.
+      const base = state?.live.id === to && stop === state.scanned ? state.inherited : stop
+      if (base?.sessionId !== from || base.locked) return
+      stop = { ...base, sessionId: to, createdAt, seq: successorSeqOf(seqMap, from, base.seq) }
+      await saveStop()
+    },
+  })
+
+  return Object.freeze({ hydrateStop, prepare, register, allows, outcome, handoff, resumeAfterStop, refresh, participant, close() {
     revoke(state)
     for (const dispose of off) dispose()
   } })
