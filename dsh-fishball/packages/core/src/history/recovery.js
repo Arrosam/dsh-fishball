@@ -38,12 +38,17 @@ async function refuse({ files, logger }, journal) {
  * @throws {HistoryError} history-pointer-unknown (no manager may be activated)
  */
 export async function settle(deps, journal, failure) {
-  if (journal === undefined || GROUP.terminal.includes(journal.state)) return journal
+  if (journal === undefined || (GROUP.terminal.includes(journal.state) && journal.state !== STATE.done)) return journal
   const writer = deps.writer ?? createWriter(deps)
   // A crash inside a pointer switch (§2.10 I2) left no chat.json beside its aside copy: put it back before any read.
   await deps.files.repairPointer()
   const side = await pointerSide(deps.files, journal)
   const { state } = journal
+  // A finished generation is still watched (§2.10 I5); a pointer naming neither of its sessions is the owner's.
+  if (state === STATE.done) {
+    if (side === SIDE.source) return deps.back(journal, { code: CODE.pointerMoved, at: state })
+    return journal
+  }
   if (side === undefined) return refuse(deps, journal)
   if (side === SIDE.source) {
     // Before the fence a crash only interrupted the table, which continues; any other end before publication rolls back.
