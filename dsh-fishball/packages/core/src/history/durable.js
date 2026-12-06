@@ -1,7 +1,7 @@
 /**
  * Crash-durable files for history trim (ARCHITECTURE.md §1.2, §2.4; block B4). DSH's
  * `writeFileAtomic` renames atomically but leaves fsync out ("crash durability is out of scope"), so
- * history's commit points (journal, pointer, backup) need this small layer: write a temp sibling,
+ * history's commit points (journal, manifest, pointer) need this small layer: write a temp sibling,
  * fsync it, rename it over the target, fsync the directory. A crash then leaves either the old or the
  * new complete file, and a renamed file survives power loss. Every filesystem call goes through one
  * injected port (node:fs/promises by default) so tests can observe the fsync order and inject faults.
@@ -217,13 +217,18 @@ export function createDurableFiles(fs = nodeFs, { root } = {}) {
     try { return JSON.parse(raw) } catch (cause) { throw new HistoryError(HISTORY.logCode.corrupt, DURABLE.read.notJson, cause) }
   }
 
-  /** Byte length and sha256 of a streamed read (a manager log is tens of MB; it is never held in memory). */
-  async function digestOf(file) {
+  /**
+   * Byte length and sha256 of a streamed read of `file`, or of its first `length` bytes (a manager log is tens of MB; it is
+   * never held in memory). The rotation journals a source log's at the fence (§2.10 I4, I6).
+   */
+  async function digestOf(file, length) {
     const handle = await fs.open(file, DURABLE.flag.read)
     try {
       const hash = createHash(DURABLE.digest)
       let bytes = 0
-      for await (const chunk of handle.createReadStream({ autoClose: false })) {
+      // A stream's `end` is inclusive, so an empty prefix reads nothing at all.
+      const chunks = length === 0 ? [] : handle.createReadStream({ autoClose: false, ...(length === undefined ? {} : { end: length - 1 }) })
+      for await (const chunk of chunks) {
         hash.update(chunk)
         bytes += chunk.length
       }
@@ -233,35 +238,10 @@ export function createDurableFiles(fs = nodeFs, { root } = {}) {
     }
   }
 
-  /**
-   * The backup step (§2.4 backed-up): a durable copy whose re-read digest must equal the source's.
-   * The source is the fenced old log, so it cannot change between the two reads.
-   */
-  async function copyWithDigest(from, to) {
-    await commit(to, async (temp) => {
-      await fs.copyFile(from, temp)
-      // copyFile carries the source's mode; the backup holds the whole conversation, so owner-only.
-      await synced(temp, DURABLE.flag.update, (handle) => handle.chmod(DURABLE.fileMode))
-    })
-    const [source, copy] = await Promise.all([digestOf(from), digestOf(to)])
-    // A mismatched copy is kept (§2.10 I1: nothing is deleted); it is never journaled, so nothing relies on it.
-    if (source.bytes !== copy.bytes || source.sha256 !== copy.sha256) throw new HistoryError(HISTORY.logCode.corrupt)
-    return source
-  }
-
-  async function freeBytes(directory) {
-    const { bavail, bsize } = await fs.statfs(directory)
-    return bavail * bsize
-  }
-
-  async function ensureSpace(directory, bytes) {
-    if (await freeBytes(directory) < bytes) throw new HistoryError(HISTORY.logCode.noSpace)
-  }
-
   /** Entry names of a folder; an absent folder has none. */
   async function list(directory) {
     try { return await fs.readdir(directory) } catch (error) { ignoreMissing(error); return [] }
   }
 
-  return Object.freeze({ writeJson, readJson, swap, repair, makeDirectory, syncDirectory, digestOf, copyWithDigest, freeBytes, ensureSpace, list })
+  return Object.freeze({ writeJson, readJson, swap, repair, makeDirectory, syncDirectory, digestOf, list })
 }

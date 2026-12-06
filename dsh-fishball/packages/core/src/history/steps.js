@@ -7,7 +7,6 @@
  * Identity across generations: a manager log produced by generation p is described by p's manifest
  * (its coverage) and seqmap (its SeqMap); lineageOf finds them. Generation 0 has neither.
  */
-import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { stat } from 'node:fs/promises'
 import { coverage } from './coverage.js'
@@ -168,7 +167,10 @@ export function createSteps(deps) {
         const current = await files.readPointer()
         if (current?.sessionId !== journal.sourceSessionId) throw new HistoryError(CODE.publishFailed, ROTATION.moved)
         Object.assign(memoOf(journal.generation), { frozen: events, expected: current })
-        const ended = await inside(await write(journal, STATE.fenced, { frozen: { head: events.at(-1).seq, digest: eventsDigest(events) } }))
+        // No copy of the source is made (owner, §2.10): it is never written again, so its file's length and hash under
+        // the lease are enough to recognise it later (I4) and to notice a late write (I6).
+        const { bytes, sha256 } = await durable.digestOf(await logOf(journal.sourceSessionId))
+        const ended = await inside(await write(journal, STATE.fenced, { frozen: { head: events.at(-1).seq, digest: eventsDigest(events), bytes, sha256 } }))
         // §2.8 layer 1: the published source stays leased until the job ends, so no stale tab or delivery by
         // the old id can resume it while the successor is reopened and the references move.
         if (ended.state === STATE.published) memoOf(journal.generation).lease = keep()
@@ -179,15 +181,6 @@ export function createSteps(deps) {
       const replanned = await freshPlan(journal)
       if (replanned === undefined) throw deferred(ROTATION.stale)
       return adopt(journal, replanned)
-    },
-
-    async backUp(journal) {
-      const { location } = await store.stat(journal.sourceSessionId)
-      const { size } = await stat(location.path)
-      await durable.ensureSpace(files.paths(journal.generation).folder, size * ROTATION.spaceCopies)
-      const target = files.backupPath(journal.generation, path.basename(location.path))
-      const { bytes, sha256 } = await durably(FAULT.backup, () => durable.copyWithDigest(location.path, target))
-      return write(journal, STATE.backedUp, { backup: { path: target, bytes, sha256 } })
     },
 
     async stageSuccessor(journal) {
@@ -204,7 +197,7 @@ export function createSteps(deps) {
       required(verifyOwners(frozen, { origin: plan.lineage.origin, previous: plan.lineage.previous, turns: plan.turns }, built))
       // Record before create (§2.1), with what it will hold (review P1-7): the ownership checks compare it.
       const intent = { sessionId: id, stagedHead: built.events.at(-1).seq, digest: eventsDigest(built.events) }
-      journal = await write(journal, STATE.backedUp, { successor: intent })
+      journal = await write(journal, STATE.fenced, { successor: intent })
       const { cwd, agentPreset } = plan.source
       await durably(FAULT.stage + id, () => store.stage({ id, cwd, createdAt, ...(agentPreset === undefined ? {} : { agentPreset }) }, built.events))
       await durably(FAULT.seqMap, () => files.writeSeqMap(journal.generation, built.seqMap))
@@ -234,6 +227,12 @@ export function createSteps(deps) {
       return write(journal, STATE.done)
     },
   }
+
+  /** The stored log file of a session (undefined once the owner removed it by hand). */
+  const logOf = async (sessionId) => (await store.stat(sessionId))?.location?.path
+
+  /** What the fence recorded of the source's log file: `frozen`, or the backup of a journal an earlier build wrote. */
+  const recorded = ({ frozen, backup }) => (frozen?.sha256 === undefined ? backup : frozen)
 
   /** Halt with every copy kept (a crash: start-up recovery then fails closed) unless `holds`. */
   const ownedOr = (holds) => { if (!holds) throw new Crash(new HistoryError(CODE.corrupt, ROTATION.ownership)) }
@@ -330,14 +329,14 @@ export function createSteps(deps) {
   }
 
   /**
-   * §2.10 I6: a write the old source accepted after the switch. The source log larger than at the backup is read; an
-   * accepted write after its frozen head flips the pointer back (the successor unwritten) or pauses. A source the owner
-   * removed by hand is not an error.
+   * §2.10 I6: a write the old source accepted after the switch. A source log file longer than recorded at the fence is
+   * read; an accepted write after its frozen head flips the pointer back (the successor unwritten) or pauses. A source
+   * the owner removed by hand is not an error.
    */
   async function late(journal, quiesce) {
-    const location = (await store.stat(journal.sourceSessionId))?.location
-    const size = location === undefined ? undefined : (await stat(location.path).catch(() => undefined))?.size
-    if (!(size > journal.backup.bytes) || !acceptedWrite(await store.readCold(journal.sourceSessionId), journal.frozen.head)) return journal
+    const log = await logOf(journal.sourceSessionId)
+    const size = log === undefined ? undefined : (await stat(log).catch(() => undefined))?.size
+    if (!(size > recorded(journal)?.bytes) || !acceptedWrite(await store.readCold(journal.sourceSessionId), journal.frozen.head)) return journal
     return flip(journal, { code: CODE.lateWrite, at: journal.state }, quiesce)
   }
 

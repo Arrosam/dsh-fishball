@@ -1,8 +1,8 @@
 /**
  * History trim's own files under `<home>/fishball/` (ARCHITECTURE.md §1.2, §2.1, §2.3, §2.5; block
  * B4): the manager pointer `chat.json` and, per generation, `history/<g>/` with journal.json,
- * manifest.json, seqmap.json and the backup folder. The only module that knows these files' layout
- * and format; every write is durable.js's fsynced atomic write and every read is validated by
+ * manifest.json and seqmap.json (a backup folder an earlier build left is never touched). The only module that knows
+ * these files' layout and format; every write is durable.js's fsynced atomic write and every read is validated by
  * schema.js and fails closed (§5.1 HT-JNL): a truncated or corrupt journal never drives a step.
  *
  * The journal also guards its state machine: a write may only follow an edge of HISTORY.transitions
@@ -88,8 +88,8 @@ export function createJournalStore({ directory, pointerFile, files = createDurab
 
   function paths(generation) {
     const folder = path.join(historyFolder, String(generation))
-    const { journal, manifest, seqMap, backup } = HISTORY.files
-    return { folder, journal: path.join(folder, journal), manifest: path.join(folder, manifest), seqMap: path.join(folder, seqMap), backup: path.join(folder, backup) }
+    const { journal, manifest, seqMap } = HISTORY.files
+    return { folder, journal: path.join(folder, journal), manifest: path.join(folder, manifest), seqMap: path.join(folder, seqMap) }
   }
 
   /** One read rule for every history file: absent is undefined, anything else must match its schema. */
@@ -194,6 +194,5 @@ export function createJournalStore({ directory, pointerFile, files = createDurab
     writeManifest: (manifest) => write(paths(manifest?.generation).manifest, ManifestSchema, manifest),
     readSeqMap: (generation) => read(paths(generation).seqMap, SeqMapSchema),
     writeSeqMap: (generation, seqMap) => write(paths(generation).seqMap, SeqMapSchema, seqMap),
-    backupPath: (generation, name) => path.join(paths(generation).backup, name),
   })
 }

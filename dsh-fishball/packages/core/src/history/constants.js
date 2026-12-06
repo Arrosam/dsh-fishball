@@ -4,7 +4,7 @@
  * holds no bare value. Data only: no function of this module decides anything.
  *
  * Owner decisions (2026-12-06) this file encodes: content search is on (Q1, core's patch); nothing is
- * ever deleted: the old log and its backup are kept for ever and users clean up by hand (v3, §2.10,
+ * ever deleted: the old log (and any backup an earlier build made) is kept for ever and users clean up by hand (v3, §2.10,
  * superseding Q3); the switch waits for the first settled model attempt after the compaction (Q4); trim
  * is on by default in the fishball preset (`config.js`).
  *
@@ -21,10 +21,9 @@ const STATE = Object.freeze({
   archived: 'archived',
   archiveVerified: 'archive-verified',
   fenced: 'fenced',
-  backedUp: 'backed-up',
   successorStaged: 'successor-staged',
   published: 'published',
-  /** Terminal: the successor is the manager; the old log, its backup and the archives are kept for ever (§2.10 I1). */
+  /** Terminal: the successor is the manager; the old log and the archives are kept for ever (§2.10 I1). */
   done: 'done',
   // Terminal non-success states.
   rolledBack: 'rolled-back',
@@ -48,8 +47,7 @@ const TRANSITIONS = Object.freeze({
   [STATE.planned]: Object.freeze({ action: 'stageArchives', next: STATE.archived, onFailure: ON_FAILURE.rollBack }),
   [STATE.archived]: Object.freeze({ action: 'verifyArchives', next: STATE.archiveVerified, onFailure: ON_FAILURE.rollBack }),
   [STATE.archiveVerified]: Object.freeze({ action: 'fence', next: STATE.fenced, onFailure: ON_FAILURE.defer }),
-  [STATE.fenced]: Object.freeze({ action: 'backUp', next: STATE.backedUp, onFailure: ON_FAILURE.rollBack }),
-  [STATE.backedUp]: Object.freeze({ action: 'stageSuccessor', next: STATE.successorStaged, onFailure: ON_FAILURE.rollBack }),
+  [STATE.fenced]: Object.freeze({ action: 'stageSuccessor', next: STATE.successorStaged, onFailure: ON_FAILURE.rollBack }),
   [STATE.successorStaged]: Object.freeze({ action: 'publish', next: STATE.published, onFailure: ON_FAILURE.rollBack }),
   [STATE.published]: Object.freeze({ action: 'finish', next: STATE.done, onFailure: ON_FAILURE.rollBackUnlessWritten }),
 })
@@ -61,7 +59,7 @@ const TRANSITIONS = Object.freeze({
  */
 const RECOVERY = Object.freeze({
   reuseArchives: Object.freeze([STATE.pending, STATE.planned, STATE.archived, STATE.archiveVerified]),
-  fenced: Object.freeze([STATE.fenced, STATE.backedUp, STATE.successorStaged]),
+  fenced: Object.freeze([STATE.fenced, STATE.successorStaged]),
   terminal: Object.freeze([STATE.done, STATE.rolledBack, STATE.paused]),
 })
 
@@ -73,9 +71,9 @@ const LOG_CODE = Object.freeze({
   idConflict: 'history-id-conflict',
   /** The pointer names neither the journal's source nor its successor: fail closed, no activation. */
   pointerUnknown: 'history-pointer-unknown',
-  /** Not enough free space for the backup and the successor, or ENOSPC on a write. */
+  /** ENOSPC on a write. */
   noSpace: 'history-no-space',
-  /** A read-back or backup digest differs (bad checksum, flipped byte). */
+  /** A stored file or log differs from its journaled digest (bad checksum, flipped byte). */
   corrupt: 'history-corrupt',
   /** The frozen log holds a required event type this DSH does not know. */
   unknownEvent: 'history-unknown-event',
@@ -130,14 +128,9 @@ const ROTATION = Object.freeze({
   moved: 'pointer-moved',
   /** HistoryError.reason of a manifest or session that disagrees with its journal before a rebind (code LOG_CODE.corrupt, §2.10 I4). */
   ownership: 'ownership',
-  /**
-   * Free space the backup step requires, in copies of the old log: the backup and the successor, which
-   * carries only the source's tail (§2.4 "enough free space for backup + successor").
-   */
-  spaceCopies: 2,
   /** Fault points (test-only port): awaited with {point, phase} around each durable write. */
   fault: Object.freeze({
-    journal: 'journal:', stage: 'stage:', backup: 'backup', seqMap: 'seqmap', manifest: 'manifest', pointer: 'pointer', rebind: 'rebind',
+    journal: 'journal:', stage: 'stage:', seqMap: 'seqmap', manifest: 'manifest', pointer: 'pointer', rebind: 'rebind',
     before: 'before', after: 'after',
   }),
 })
@@ -200,7 +193,6 @@ export const HISTORY = Object.freeze({
     journal: 'journal.json',
     manifest: 'manifest.json',
     seqMap: 'seqmap.json',
-    backup: 'backup',
     /** The process lock (fence.js): dsh-atomic-write's withFileLock appends its own '.lock'. */
     lock: 'rotation',
     tempSuffix: '.tmp',

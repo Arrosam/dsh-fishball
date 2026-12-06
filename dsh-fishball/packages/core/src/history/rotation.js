@@ -9,7 +9,7 @@
  * this one is still advancing. When settle refuses, the coordinator stops for the rest of the process with every
  * copy kept (`stop`).
  *
- * The fenced span (fenced → backed-up → successor-staged → published) runs inside the fence action, so
+ * The fenced span (fenced → successor-staged → published) runs inside the fence action, so
  * the old log stays leased and the manager quiesced until the pointer is published; `finish` then reopens the
  * successor and moves the references (state `done`). Nothing is ever deleted (§2.10 I1).
  */
@@ -25,7 +25,7 @@ import { Crash, createWriter } from './writer.js'
 const { state: STATE, transitions: TRANSITIONS, logCode: CODE, log: LOG, event: EVENT } = HISTORY
 
 /** States whose actions run under the fence (§2.3: between the lease and the pointer's publication). */
-const FENCED_SPAN = Object.freeze([STATE.fenced, STATE.backedUp, STATE.successorStaged])
+const FENCED_SPAN = Object.freeze([STATE.fenced, STATE.successorStaged])
 
 const isRunning = (journal) => journal !== undefined && Object.hasOwn(TRANSITIONS, journal.state)
 const defaultId = (prefix) => (prefix === undefined ? newManagerSessionId() : prefix + randomUUID())
