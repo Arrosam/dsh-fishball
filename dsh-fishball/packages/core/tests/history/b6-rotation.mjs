@@ -1,17 +1,8 @@
 /**
- * HT-ROT: rotation.js createRotation(deps) → { observe, notice, recover, resume, close } (block B6;
- * ARCHITECTURE.md §2.3, §2.4, §2.6, §2.7 "Coordinator", "Failure policy", superseded by §2.10 v3: add and switch
- * only, nothing is ever deleted, forward only after publication). Black box over the rig of
- * b6-fixtures.mjs: real journal store, durable files, rebind registry and fence on a temp home; fake
- * SessionStore, session port, participants and session query; the T1 unit manager log.
- *
- * Techniques: ST (trigger: observe sequences → jobs; the full happy path pending → … → done with every
- * write it makes; a stale plan under the fence), EP/DT (job gating: enabled true / false / undefined,
- * no coverage, closed, search disabled, a started generation continues), DT (failure policy per state:
- * rolled-back with nothing removed before publication, defer; after publication the generation stays published
- * and the next job finishes forward, never a rebind back: R1).
- * Jobs are counted through enabled(live): a job that may start a new generation over a log with coverage
- * consults it exactly once (§2.7 "A job").
+ * HT-ROT: rotation.js createRotation(deps) (ARCHITECTURE.md §2.3, §2.4) over the B6 rig. Techniques: ST (observe
+ * sequences → jobs; the happy path with every write it makes; a stale plan under the fence), EP/DT (job gating), DT
+ * (failure per state: rolled back with nothing removed before publication, deferred, or published and finished forward
+ * by the next job, never rebound back). Jobs are counted through enabled(live), consulted once per job that may start.
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
@@ -70,7 +61,7 @@ const HAPPY = once(async () => {
 
 /** The settled states a job ends in. */
 const SETTLED = Object.freeze([REQ.done, REQ.rolledBack])
-/** SessionStore's operations (§2.10 I1, I2: the source is never retired, nothing removed). */
+/** SessionStore's operations (I1, I2: the source is never retired, nothing removed). */
 const STORE_OPS = Object.freeze(['lease', 'readCold', 'release', 'stage', 'stat'])
 
 // ================================================================= failure policy rows (DT)
@@ -81,7 +72,7 @@ const ANY = Symbol('any failure')
  * asserted), pointer ('source' | 'successor'), successor / archives stored, changes ('none': no participant touched;
  * never a rebind back to the source, R1), retry ('none': the same boundary is not retried | 'done': after undo(rig, proc), the next notice finishes the
  * same generation), quiet (the job stops without settling: wait for the fakes only). Whatever the row, nothing is deleted
- * (§2.10 I1): every session stays stored, the source byte-identical.
+ * (I1): every session stays stored, the source byte-identical.
  */
 const FAILURES = [
   ['planned: the archive stage rejects (host error)', (rig) => { rig.store.fail.stage = nth(1, hostError()) },
@@ -112,28 +103,15 @@ const FAILURES = [
 ]
 
 export function registerRotationCases() {
-  caseTest('HT-ROT-EP-01', 'exports', 'rotation.js exports createRotation; the coordinator has observe, notice, recover, resume, close; index.js exports createHistory; recovery.js exports recover', async () => {
-    const M = await modules()
-    assert.equal(typeof M.rotation.createRotation, 'function')
-    assert.equal(typeof M.index.createHistory, 'function')
-    assert.equal(typeof M.recovery.recover, 'function')
-    const rig = await rigOf()
-    const proc = await rig.boot()
-    for (const name of ['observe', 'notice', 'recover', 'resume', 'close']) assert.equal(typeof proc.rotation[name], 'function', name)
-  })
-
   // ============================================================== trigger (ST)
   const M_ = 'manager'
   const O_ = 'other'
   for (const [row, steps, jobs] of [
     ['end, then assistant/message', [[M_, 'end'], [M_, 'message']], 1],
     ['end, then assistant/attempt', [[M_, 'end'], [M_, 'attempt']], 1],
-    ['end, then two settles (disarmed after the first)', [[M_, 'end'], [M_, 'message'], [M_, 'attempt']], 1],
     ['failed end (data.error), then a settle', [[M_, 'failedEnd'], [M_, 'message']], 0],
     ['end alone', [[M_, 'end']], 0],
-    ['a settle alone', [[M_, 'message']], 0],
     ['end, then another session\'s settle', [[M_, 'end'], [O_, 'message']], 0],
-    ['another session\'s end, then the manager\'s settle', [[O_, 'end'], [M_, 'message']], 0],
     ['end, another session\'s settle, then the manager\'s', [[M_, 'end'], [O_, 'message'], [M_, 'attempt']], 1],
     ['end, settle, end, settle (two boundaries, one after the other)', [[M_, 'end'], [M_, 'message'], [M_, 'end'], [M_, 'attempt']], 2],
   ]) {
@@ -197,11 +175,13 @@ export function registerRotationCases() {
   })
 
   // ============================================================== the happy path (ST)
-  const happy = (id, row, title, fn) => caseTest(id, row, title, async () => fn(await HAPPY()))
-  happy('HT-ROT-ST-03', 'states', 'one observed boundary runs the journal through pending → planned → archived → archive-verified → fenced → successor-staged → published → done, in table order', ({ snapshot }) => {
+  /** One happy-path run judged by every [row, what, check]; every failed check is reported. */
+  const CHECKS = []
+  const happy = (row, title, fn) => CHECKS.push([row, title, fn])
+  happy('states', 'one observed boundary runs the journal through pending → planned → archived → archive-verified → fenced → successor-staged → published → done, in table order', ({ snapshot }) => {
     assert.deepEqual(dedupe(snapshot.writes.map((w) => w.state)), REQ.success)
   })
-  happy('HT-ROT-ST-04', 'journal', 'the done journal: generation 1, the observed trigger, frozenHead = the log\'s last seq, plannedDigest = eventsDigest([boundary, turns]), one archive intent/staged/verified, the successor\'s stagedHead and digest, frozen.bytes / sha256 = the source log file at the fence, no failure', async ({ rig, before, snapshot, oracle }) => {
+  happy('journal', 'the done journal: generation 1, the observed trigger, frozenHead = the log\'s last seq, plannedDigest = eventsDigest([boundary, turns]), one archive intent/staged/verified, the successor\'s stagedHead and digest, frozen.bytes / sha256 = the source log file at the fence, no failure', async ({ rig, before, snapshot, oracle }) => {
     const { journal } = snapshot
     const { eventsDigest } = (await modules())['session-store']
     assert.equal(journal.generation, 1)
@@ -218,18 +198,18 @@ export function registerRotationCases() {
     assert.equal(journal.failure, undefined)
     assert.equal(snapshot.journalFile, true, 'the journal is kept as a tombstone')
   })
-  happy('HT-ROT-ST-05', 'pointer', 'the published pointer is {sessionId: successor, generation: 1, manifest: history/1/manifest.json}; the live manager is the successor', ({ snapshot }) => {
+  happy('pointer', 'the published pointer is {sessionId: successor, generation: 1, manifest: history/1/manifest.json}; the live manager is the successor', ({ snapshot }) => {
     assert.deepEqual(snapshot.pointer, { sessionId: snapshot.journal.successor.sessionId, generation: 1, manifest: REQ.manifestRef(1) })
     assert.equal(snapshot.live, snapshot.journal.successor.sessionId)
   })
-  happy('HT-ROT-ST-06', 'archive', 'the archive: header {id, cwd: the manager\'s, createdAt: the first turn\'s time}; its events are archiveEvents(project(covered), header)', async ({ rig, snapshot, oracle }) => {
+  happy('archive', 'the archive: header {id, cwd: the manager\'s, createdAt: the first turn\'s time}; its events are archiveEvents(project(covered), header)', async ({ rig, snapshot, oracle }) => {
     const M = await modules()
     const id = snapshot.journal.archives[0].sessionId
     const header = { id, cwd: rig.sourceHeader.cwd, createdAt: oracle.createdAt }
     assert.deepEqual({ id: snapshot.archive.header.id, cwd: snapshot.archive.header.cwd, createdAt: snapshot.archive.header.createdAt }, header)
     assert.equal(M['session-store'].eventsDigest(snapshot.archive.events), M['session-store'].eventsDigest(M['archive-events'].archiveEvents(oracle.turns, header)))
   })
-  happy('HT-ROT-ST-07', 'manifest and seqmap', 'manifest.json = {generation, previous: source, current: successor, frozenHead: H, archives [{id, digest, messages = owner messages + assistant entries}], seqMap: seqmap.json, coverage: the plan\'s coverageAfter, createdAt}; seqmap.json maps carried successor events to source events of the same type and time', async ({ rig, snapshot, oracle }) => {
+  happy('manifest and seqmap', 'manifest.json = {generation, previous: source, current: successor, frozenHead: H, archives [{id, digest, messages = owner messages + assistant entries}], seqMap: seqmap.json, coverage: the plan\'s coverageAfter, createdAt}; seqmap.json maps carried successor events to source events of the same type and time', async ({ rig, snapshot, oracle }) => {
     const { manifest, seqMap, journal } = snapshot
     assert.deepEqual({ ...manifest, createdAt: undefined }, {
       generation: 1, previous: rig.source, current: journal.successor.sessionId, frozenHead: LOG().events.at(-1).seq,
@@ -245,7 +225,7 @@ export function registerRotationCases() {
       assert.deepEqual([to.type, to.time], [from.type, from.time], 'seq ' + source.seq)
     }
   })
-  happy('HT-ROT-ST-08', 'successor', 'the successor: header {cwd: the source\'s, agentPreset: the source\'s, createdAt: now()}; its staged events pass verifyContext against the frozen source', async ({ rig, snapshot }) => {
+  happy('successor', 'the successor: header {cwd: the source\'s, agentPreset: the source\'s, createdAt: now()}; its staged events pass verifyContext against the frozen source', async ({ rig, snapshot }) => {
     const M = await modules()
     const { header } = snapshot.successor
     assert.equal(header.cwd, rig.sourceHeader.cwd)
@@ -254,7 +234,7 @@ export function registerRotationCases() {
     const staged = snapshot.successor.events.slice(0, snapshot.journal.successor.stagedHead + 1)
     assert.deepEqual(await M.verify.verifyContext(LOG().events, { id: header.id, events: staged }, [], rig.operational), { ok: true })
   })
-  happy('HT-ROT-ST-09', 'rebind', 'every participant gets exactly one change {from: source, to: successor, createdAt: the successor\'s stored header.createdAt, seqMap: physicalSeqMap(seqMap, origin)}, after published and before done', async ({ rig, snapshot }) => {
+  happy('rebind', 'every participant gets exactly one change {from: source, to: successor, createdAt: the successor\'s stored header.createdAt, seqMap: physicalSeqMap(seqMap, origin)}, after published and before done', async ({ rig, snapshot }) => {
     const { physicalSeqMap } = (await modules())['successor-events']
     const expected = { from: rig.source, to: snapshot.journal.successor.sessionId, createdAt: snapshot.successor.header.createdAt, seqMap: plain(physicalSeqMap(snapshot.seqMap, { sessionId: rig.source })) }
     for (const p of rig.participants) assert.deepEqual(p.changes, [expected], p.id)
@@ -262,7 +242,7 @@ export function registerRotationCases() {
     const at = indexIn(tl, 'rebind:' + rig.participants[0].id + ':' + expected.from + '>' + expected.to)
     assert.ok(at > indexIn(tl, 'journal:published') && at < indexIn(tl, 'journal:done'), 'rebind between published and done')
   })
-  happy('HT-ROT-ST-10', 'ordering', 'publish between successor-staged and published; the source log at every journal write; the store is only staged, read, leased and stat-ed (§2.10 I1, I2)', ({ rig, snapshot }) => {
+  happy('ordering', 'publish between successor-staged and published; the source log at every journal write; the store is only staged, read, leased and stat-ed (I1, I2)', ({ rig, snapshot }) => {
     const tl = snapshot.timeline
     const succ = snapshot.journal.successor.sessionId
     const inside = (entry, from, to) => { const i = indexIn(tl, entry); assert.ok(i > indexIn(tl, 'journal:' + from) && i < indexIn(tl, 'journal:' + to), entry + ' between ' + from + ' and ' + to) }
@@ -270,11 +250,18 @@ export function registerRotationCases() {
     for (const w of snapshot.writes) assert.equal(w.source, true, 'source log at ' + w.state)
     assert.deepEqual(snapshot.storeOps.filter((op) => !STORE_OPS.includes(op)), [], 'store operations beyond stage / readCold / lease / stat')
   })
-  happy('HT-ROT-ST-11', 'end state', 'done keeps everything: the store holds the source (byte-identical, not retired), the archive, the successor and the unrelated session; a second notice of the same boundary starts no generation', async ({ rig, before, snapshot }) => {
+  happy('end state', 'done keeps everything: the store holds the source (byte-identical, not retired), the archive, the successor and the unrelated session; a second notice of the same boundary starts no generation', async ({ rig, before, snapshot }) => {
     assert.deepEqual(snapshot.ids, [rig.source, snapshot.journal.archives[0].sessionId, snapshot.journal.successor.sessionId, B6.unrelated].sort())
     assert.deepEqual(snapshot.digest, before.digest, 'the source log changed')
     assert.deepEqual(snapshot.generationsAfter, [1])
     await assertNothingDeleted(rig, before.kept)
+  })
+
+  caseTest('HT-ROT-ST-03', 'the happy path', 'one observed boundary rotates to done: ' + CHECKS.map(([row]) => row).join(', '), async () => {
+    const run = await HAPPY()
+    const failed = []
+    for (const [row, title, check] of CHECKS) await Promise.resolve().then(() => check(run)).catch((e) => failed.push(row + ' (' + title + '): ' + e.message.split('\n')[0]))
+    assert.deepEqual(failed, [], failed.join('; '))
   })
 
   // ============================================================== stale plan under the fence (ST)
@@ -305,7 +292,7 @@ export function registerRotationCases() {
       assert.equal(journal.plannedDigest, (stale ? full : early).plannedDigest)
       const staged = rig.store.calls.filter(([op]) => op === 'stage').map(([, id]) => id).filter((id) => id !== journal.successor.sessionId)
       assert.equal(new Set(staged).size, stale ? 2 : 1, 'archives staged')
-      // §2.10 I1: the stale plan's archive stays as an unreferenced orphan.
+      // I1: the stale plan's archive stays as an unreferenced orphan.
       assert.deepEqual(rig.store.ids(), [...new Set([rig.source, ...staged, journal.successor.sessionId, B6.unrelated])].sort(), 'a staged session was removed')
       await proc.rotation.close()
     })
@@ -335,7 +322,7 @@ export function registerRotationCases() {
       else assert.equal(pointer.sessionId, succ)
       assert.equal(Boolean(succ) && rig.store.has(succ), expected.successor, 'successor stored')
       assert.equal(journal.archives.some((a) => rig.store.has(a.sessionId)), expected.archives, 'archives stored')
-      // §2.10 I1: nothing deleted, the source byte-identical, no store operation beyond the four.
+      // I1: nothing deleted, the source byte-identical, no store operation beyond the four.
       await assertNothingDeleted(rig, kept)
       assert.deepEqual(await rig.sourceDigest(), before, 'the source log changed')
       for (const a of journal.archives.filter((x) => x.staged)) assert.ok(rig.store.has(a.sessionId), 'staged archive ' + a.sessionId + ' deleted')

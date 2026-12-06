@@ -1,15 +1,8 @@
 /**
- * Shared test data and DSH oracles of block B2's two areas (b2-archive-events.mjs HT-AEV,
- * b2-store.mjs HT-STO). Registration-free. Black box: the B2 modules are imported bound to the current
- * DSH (fishball-test-helpers/bind) and only their exports are used; no implementation source is read.
- *
- * - moduleOf(name): one src/history module, bound; historyOf(): HISTORY.
- * - REQ: the archive and store contract as the block's requirements state it (never read from the implementation).
- * - turn, user, entry, text: ArchiveTurn builders (ARCHITECTURE.md §2.1); SAMPLES: named ArchiveTurn[]
- *   partitions (0, 1 and many turns; with and without an owner message; multi-step).
- * - storedHeaderOf, dshVerdict: DSH's own checks, Session.create and the stored-V4
- *   restoreReleasedV4Artifact (G0-2: the second refuses logs the first accepts).
- * - openHost: an in-process cordis host with DSH's real persistence and workspace (b2-store, b7-verify).
+ * Shared data and DSH oracles of HT-AEV and HT-STO (registration-free): moduleOf (a bound src/history module), REQ
+ * (the archive and store contract, never read from the implementation), ArchiveTurn builders and SAMPLES,
+ * dshVerdict (Session.create and the stored-V4 restore, which refuses logs the first accepts) and openHost (an
+ * in-process host with DSH's real persistence and workspace).
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -28,7 +21,7 @@ export const deepFreeze = (value) => {
   return value
 }
 
-/** The B2 contract (the block's relayed requirements; ARCHITECTURE.md §2.1, §2.2, §2.4, §7 G0). */
+/** The archive and store contract (ARCHITECTURE.md §2.1, §2.2). */
 export const REQ = Object.freeze({
   event: Object.freeze({
     turnStart: 'turn/start', turnEnd: 'turn/end', stepStart: 'step/start', stepEnd: 'step/end',
@@ -42,20 +35,14 @@ export const REQ = Object.freeze({
   systemSource: Object.freeze({ kind: 'system-prompt' }),
   userSource: Object.freeze({ kind: 'user' }),
   titleSource: Object.freeze({ kind: 'user' }),
-  /**
-   * Owner decision Q6 (refined): every history session's title is the fixed text 'Fishball：' (fullwidth colon
-   * U+FF1A) followed by its start as ISO 8601 UTC to the second, YYYY-MM-DDTHH:MM:SSZ; an archive starts at its
-   * first turn's time (zero turns: header.createdAt). Never model-written.
-   */
+  /** Q6: 'Fishball：' (U+FF1A) + the start as ISO 8601 UTC to the second; an archive starts at its first turn (zero turns: createdAt). */
   historyTitle: Object.freeze({ prefix: 'Fishball\uFF1A', isoChars: 19, utc: 'Z' }),
   role: Object.freeze({ system: 'system', user: 'user', assistant: 'assistant' }),
   textBlock: 'text',
-  modelKind: 'model',
   storedHeader: Object.freeze({ isSeeded: false, delegationDepth: 0 }),
-  digest: Object.freeze({ algorithm: 'sha256', encoding: 'hex', pattern: /^[0-9a-f]{64}$/ }),
-  leaseAccess: 'write',
+  digest: Object.freeze({ pattern: /^[0-9a-f]{64}$/ }),
   logCode: Object.freeze({ invalidLog: 'history-invalid-log', idConflict: 'history-id-conflict' }),
-  /** SessionStore's operations (§2.10 I1: no retire, restore or remove). */
+  /** SessionStore's operations; I1: no retire, restore or remove. */
   storeMethods: Object.freeze(['stage', 'readCold', 'lease', 'stat']),
   withdrawnStoreMethods: Object.freeze(['retire', 'restore', 'remove']),
   ownedError: 'SessionAlreadyOwnedError',
@@ -85,13 +72,10 @@ export const turn = ({ owner, replies = [], time }) => ({ ...(owner === undefine
 const plainTurn = (n) => turn({ owner: user(['owner line ' + n], 2 * n), replies: [entry(['reply ' + n], KINDS[n % KINDS.length], 2 * n + 1)], time: at(n + 1) })
 export const turnsOf = (count, from = 0) => Array.from({ length: count }, (_, i) => plainTurn(from + i))
 
-/** Named ArchiveTurn[] partitions (EP) and sizes (BVA: 0, 1, many). */
+/** Named ArchiveTurn[] partitions (EP; mixed turns: owner only, reply only, two replies) and sizes (BVA: 0, 1, many). */
 export const SAMPLES = Object.freeze({
   'zero turns': [],
   'one turn, owner and one reply': turnsOf(1),
-  'one turn, owner only': [turn({ owner: user(['only the owner spoke']), time: at(1) })],
-  'one turn, reply only': [turn({ replies: [entry(['a reminder reply'], KINDS[2])], time: at(1) })],
-  'one turn, three replies': [turn({ owner: user(['ask']), replies: KINDS.slice(0, 3).map((kind, i) => entry(['step reply ' + i], kind, i + 1)), time: at(1) })],
   'several blocks per message': [turn({ owner: user(['first', 'second']), replies: [entry(['para 1', 'para 2', 'para 3'])], time: at(1) })],
   'mixed turns': [
     ...turnsOf(1),

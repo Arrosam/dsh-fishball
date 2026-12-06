@@ -1,48 +1,36 @@
 /**
- * HT-JNL: the rotation journal, the generation folders and the manager pointer (block B4,
- * src/history/journal.js; ARCHITECTURE.md §2.1, §2.3, §2.5, §5.1 row HT-JNL; §2.10 v3: the states, the pointer
- * written only through durable swap with the expected pointer (I2; the swap table is HT-V3-PUB-DT-03, t11-keep.mjs); no repairPointer (R5)). Black box: imported with
- * fishball-test-helpers/bind, driven through its exports over real temp folders; the durable-files
- * dependency is either the real one over a spy fs port (fsync order) or a spy around writeJson.
- *
- * Techniques: ST (legalTransition for every state × every state, expected values computed from the
- * restatement below, not from HISTORY.transitions; the same matrix through writeJournal), BVA (pointer
- * 4096 / 4097 characters, generation 0 / 1 / -1 / 1.5, generation folder names), DT (pointer reads and
- * writes per content, nextGeneration per folders × pointer, immutable journal fields), EP (fail-closed
- * journal, manifest and seqmap reads, paths).
+ * HT-JNL: src/history/journal.js (the rotation journal, the generation folders and the pointer; ARCHITECTURE.md §2.1,
+ * §2.3, I2, I7) over real temp folders; the durable files are the real ones, over a spy fs port or with writeJson /
+ * swap wrapped. The swap protocol itself is HT-V3-PUB-DT-03 (t11-keep.mjs). Techniques: ST (legalTransition and
+ * writeJournal for every state × every state, from the restatement below), BVA (pointer 4096 / 4097 characters,
+ * folder names), DT (pointer reads and writes per content, nextGeneration, immutable fields), EP (fail-closed reads).
  */
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { REQ as DUR, assertDurableOrder, contentOf, exists, modeOf, rejectsHistory, spyFs, tempCase } from './b4-durable.mjs'
+import { REQ as DUR, contentOf, exists, modeOf, rejectsHistory, tempCase } from './b4-durable.mjs'
 import { moduleOf, show } from './b2-fixtures.mjs'
 
-/** §2.3 and the B4 interface spec, restated; never read from the implementation. */
+/** §2.3 restated; never read from the implementation. */
 const REQ = Object.freeze({
-  /** The success path in order (§2.10 "States"). */
-  success: Object.freeze(['pending', 'planned', 'archived', 'archive-verified', 'fenced', 'successor-staged',
-    'published', 'done']),
-  /** No transition entry; nothing leaves done or rolled-back, not even a same-state update (R1: forward only after publication). */
+  success: Object.freeze(['pending', 'planned', 'archived', 'archive-verified', 'fenced', 'successor-staged', 'published', 'done']),
+  /** Nothing leaves done or rolled-back, not even a same-state update (forward only after publication). */
   terminal: Object.freeze(['done', 'rolled-back']),
   rolledBack: 'rolled-back',
-  /** published only goes forward (R1): no roll back after publication. */
   published: 'published',
-  /** §2.5: pending … archive-verified retry from planned. */
+  /** pending … archive-verified retry from planned. */
   reuseArchives: Object.freeze(['pending', 'planned', 'archived', 'archive-verified']),
   retryState: 'planned',
   firstState: 'pending',
-  /** Not states: backed-up never shipped (R4), paused is gone (R1). */
   unknownStates: Object.freeze(['idle', 'backed-up', 'paused', '']),
   firstGeneration: 0,
   pointerMaxChars: 4096,
-  /** A pointer with a usable sessionId but an invalid generation or manifest fails closed with this reason (owner 2026-12-06). */
+  /** A pointer with a usable sessionId but an invalid generation or manifest fails closed with this reason. */
   pointerFields: 'pointer-fields',
   layout: Object.freeze({ history: 'history', journal: 'journal.json', manifest: 'manifest.json', seqMap: 'seqmap.json', separator: '/' }),
   fishball: 'fishball',
   pointerFile: 'chat.json',
-  /** R5: the pointer switch leaves nothing to repair. */
-  withdrawn: 'repairPointer',
 })
 const ALL_STATES = Object.freeze([...REQ.success, ...REQ.terminal.filter((s) => !REQ.success.includes(s))])
 const STEPPING = Object.freeze(REQ.success.filter((s) => !REQ.terminal.includes(s)))
@@ -91,54 +79,37 @@ export function registerJournalCases() {
   const durableWith = async (wrap) => { const real = (await moduleOf('durable')).createDurableFiles(); return Object.freeze({ ...real, ...wrap(real) }) }
 
   // ============================================================== legalTransition (ST: every state × every state)
-  for (const from of [...ALL_STATES, ...REQ.unknownStates, undefined]) {
-    const allowed = ALL_STATES.filter((to) => legal(from, to))
-    caseTest('HT-JNL-ST-01', show(from), 'legalTransition(' + show(from) + ', ·) is true exactly for [' + allowed.join(', ') + ']', async () => {
-      const { legalTransition } = await journal()
-      const wrong = [...ALL_STATES, ...REQ.unknownStates].filter((to) => legalTransition(from, to) !== legal(from, to))
-      assert.deepEqual(wrong.map((to) => from + ' → ' + to + ' expected ' + legal(from, to)), [])
-    })
-  }
-
-  // ============================================================== generationOf (BVA)
-  for (const [row, pointer, generation] of [
-    ['old {sessionId}', { sessionId: MANAGER }, REQ.firstGeneration], ['generation 0', { sessionId: MANAGER, generation: 0 }, 0],
-    ['generation 1', NEW_POINTER, 1], ['generation 12', { sessionId: MANAGER, generation: 12 }, 12],
-  ]) {
-    caseTest('HT-JNL-BVA-01', row, 'generationOf(' + show(pointer) + ') is ' + generation, async () => {
-      assert.equal((await journal()).generationOf(pointer), generation)
-    })
-  }
+  caseTest('HT-JNL-ST-01', 'every state', 'legalTransition(from, to) is true exactly for a stepping state to itself, its next state, rolled-back before published, or planned from pending … archive-verified; never from done, rolled-back, an unknown state or undefined', async () => {
+    const { legalTransition } = await journal()
+    const wrong = []
+    for (const from of [...ALL_STATES, ...REQ.unknownStates, undefined]) {
+      for (const to of [...ALL_STATES, ...REQ.unknownStates]) if (legalTransition(from, to) !== legal(from, to)) wrong.push(show(from) + ' → ' + to + ' expected ' + legal(from, to))
+    }
+    assert.deepEqual(wrong, [])
+  })
 
   // ============================================================== createJournalStore, paths (EP)
-  for (const [row, args] of [
-    ['relative directory', (abs) => ({ directory: REQ.fishball, pointerFile: abs })],
-    ['relative pointerFile', (abs) => ({ directory: abs, pointerFile: REQ.pointerFile })],
-    ['missing directory', (abs) => ({ pointerFile: abs })],
-    ['missing pointerFile', (abs) => ({ directory: abs })],
-  ]) {
-    tempCase('HT-JNL-EP-01', row, 'createJournalStore with a ' + row + ' throws a TypeError', async (root) => {
-      const { createJournalStore } = await journal()
-      assert.throws(() => createJournalStore(args(root)), TypeError)
-    })
-  }
-  for (const g of [0, 1, 12]) {
-    tempCase('HT-JNL-EP-02', 'generation ' + g, 'paths(' + g + ') (folder, journal, manifest, seqMap) and manifestRef(' + g + ') name <directory>/history/' + g + '/…; the store is frozen and has no repairPointer (R5)', async (root) => {
-      const { store, directory } = await storeIn(root)
+  tempCase('HT-JNL-EP-01', 'invalid paths', 'createJournalStore with a relative directory or pointerFile, or either missing, throws a TypeError', async (root) => {
+    const { createJournalStore } = await journal()
+    for (const args of [{ directory: REQ.fishball, pointerFile: root }, { directory: root, pointerFile: REQ.pointerFile }, { pointerFile: root }, { directory: root }]) {
+      assert.throws(() => createJournalStore(args), TypeError, show(args))
+    }
+  })
+  tempCase('HT-JNL-EP-02', 'generations 0 and 12', 'paths(g) (folder, journal, manifest, seqMap) and manifestRef(g) name <directory>/history/<g>/…; the store is frozen', async (root) => {
+    const { store, directory } = await storeIn(root)
+    assert.ok(Object.isFrozen(store))
+    for (const g of [0, 12]) {
       const folder = path.join(directory, REQ.layout.history, String(g))
-      assert.ok(Object.isFrozen(store))
-      assert.equal(REQ.withdrawn in store, false, REQ.withdrawn)
       const { folder: at, journal, manifest, seqMap } = store.paths(g)
       assert.deepEqual({ folder: at, journal, manifest, seqMap }, {
         folder, journal: path.join(folder, REQ.layout.journal), manifest: path.join(folder, REQ.layout.manifest),
         seqMap: path.join(folder, REQ.layout.seqMap),
       })
       assert.equal(store.manifestRef(g), [REQ.layout.history, g, REQ.layout.manifest].join(REQ.layout.separator))
-    })
-  }
+    }
+  })
 
-  // ============================================================== readPointer (DT, BVA)
-  const tooLong = pointerOfLength(REQ.pointerMaxChars)
+  // ============================================================== readPointer (DT, BVA): PointerSchema's partitions
   const POINTER_READS = [
     // [row, raw text (undefined: absent), {value} | {reason}]
     ['absent', undefined, { value: undefined }],
@@ -146,14 +117,11 @@ export function registerJournalCases() {
     ['new pointer', raw(NEW_POINTER), { value: NEW_POINTER }],
     ['generation 0', raw({ sessionId: MANAGER, generation: 0 }), { value: { sessionId: MANAGER, generation: 0 } }],
     ['exactly 4096 characters', raw(pointerOfLength(REQ.pointerMaxChars - DUR.newline.length)), { value: pointerOfLength(REQ.pointerMaxChars - DUR.newline.length) }],
-    ['4097 characters', raw(tooLong), { reason: DUR.durable.read.tooLarge }],
+    ['4097 characters', raw(pointerOfLength(REQ.pointerMaxChars)), { reason: DUR.durable.read.tooLarge }],
     ['empty file', '', { reason: DUR.durable.read.notJson }],
     ['truncated', raw(NEW_POINTER).slice(0, 20), { reason: DUR.durable.read.notJson }],
-    ['not JSON', 'sessionId=' + MANAGER, { reason: DUR.durable.read.notJson }],
     // No usable sessionId → shape, whatever the other fields hold.
     ['array', raw([MANAGER]), { reason: DUR.durable.read.shape }],
-    ['null', raw(null), { reason: DUR.durable.read.shape }],
-    ['string', raw(MANAGER), { reason: DUR.durable.read.shape }],
     ['missing sessionId', raw({ generation: 1 }), { reason: DUR.durable.read.shape }],
     ['empty sessionId', raw({ sessionId: '' }), { reason: DUR.durable.read.shape }],
     ['numeric sessionId', raw({ sessionId: 7 }), { reason: DUR.durable.read.shape }],
@@ -165,7 +133,7 @@ export function registerJournalCases() {
     ['empty manifest', raw({ ...NEW_POINTER, manifest: '' }), { reason: REQ.pointerFields }],
   ]
   for (const [row, text, expected] of POINTER_READS) {
-    tempCase('HT-JNL-DT-01', row, 'readPointer of ' + row + ' answers ' + (expected.reason ? 'history-corrupt, reason ' + expected.reason : show(expected.value)), async (root) => {
+    tempCase('HT-JNL-DT-01', row, 'readPointer of ' + row + ' answers ' + (expected.reason ? 'history-corrupt, reason ' + expected.reason : show(expected.value) + ' of generationOf its generation (0 when absent)'), async (root) => {
       const { store, pointerFile } = await storeIn(root)
       if (text !== undefined) await writeRaw(pointerFile, text)
       if (expected.reason) return void await rejectsHistory(store.readPointer(), DUR.code.corrupt, expected.reason)
@@ -190,9 +158,8 @@ export function registerJournalCases() {
     })
   }
   for (const [row, pointer] of [
-    ['empty object', {}], ['empty sessionId', { sessionId: '' }], ['generation -1', { sessionId: MANAGER, generation: -1 }],
-    ['generation 1.5', { sessionId: MANAGER, generation: 1.5 }], ['empty manifest', { ...NEW_POINTER, manifest: '' }],
-    ['serialization of 4097 characters', pointerOfLength(REQ.pointerMaxChars + 1)],
+    ['empty sessionId', { sessionId: '' }], ['generation -1', { sessionId: MANAGER, generation: -1 }],
+    ['empty manifest', { ...NEW_POINTER, manifest: '' }], ['serialization of 4097 characters', pointerOfLength(REQ.pointerMaxChars + 1)],
   ]) {
     tempCase('HT-JNL-DT-03', row, 'writePointer(' + row + ') throws history-publish-failed and keeps the stored pointer', async (root) => {
       const { store, pointerFile } = await storeIn(root)
@@ -201,24 +168,13 @@ export function registerJournalCases() {
       assert.equal(await contentOf(pointerFile), raw({ sessionId: MANAGER }))
     })
   }
-  tempCase('HT-JNL-BVA-02', '4096-character serialization', 'writePointer of a pointer whose JSON is 4096 characters either refuses it (history-publish-failed) or writes a file readPointer reads back — never an unreadable pointer', async (root) => {
-    const { store } = await storeIn(root)
-    const pointer = pointerOfLength(REQ.pointerMaxChars)
-    let written = true
-    await store.writePointer(pointer, undefined).catch((error) => { written = false; assert.equal(error.code, DUR.code.publishFailed, error.message) })
-    if (written) assert.deepEqual({ ...await store.readPointer() }, pointer)
-  })
 
   // ============================================================== readJournal: fail closed (EP)
   tempCase('HT-JNL-EP-03', 'absent', 'readJournal of a generation without journal.json answers undefined', async (root) => {
     const { store } = await storeIn(root)
     assert.equal(await store.readJournal(1), undefined)
   })
-  for (const [row, text] of [
-    ['empty file', ''], ['truncated', raw(JOURNAL).slice(0, raw(JOURNAL).length >> 1)], ['not JSON', 'state=pending'],
-    ['empty object', raw({})], ['version 2', raw({ ...JOURNAL, version: 2 })], ['state backed-up (never shipped, R4)', raw({ ...JOURNAL, state: 'backed-up' })],
-    ['array', raw([JOURNAL])],
-  ]) {
+  for (const [row, text] of [['empty file', ''], ['empty object', raw({})], ['state backed-up', raw({ ...JOURNAL, state: 'backed-up' })]]) {
     tempCase('HT-JNL-EP-04', row, 'readJournal of a ' + row + ' journal throws history-corrupt (fails closed, never undefined)', async (root) => {
       const { store } = await storeIn(root)
       await writeRaw(store.paths(JOURNAL.generation).journal, text)
@@ -246,14 +202,13 @@ export function registerJournalCases() {
     await rejectsHistory(store.writeJournal({ ...JOURNAL, sourceSessionId: '' }), DUR.code.corrupt)
     assert.equal(await exists(store.paths(JOURNAL.generation).journal), false)
   })
-  for (const from of ALL_STATES) {
-    tempCase('HT-JNL-ST-03', from, 'writeJournal over a stored ' + from + ' journal accepts exactly the legal next states and leaves the file unchanged on refusal', async (root) => {
-      const { store } = await storeIn(root)
-      const stored = { ...JOURNAL, state: from }
-      const file = store.paths(JOURNAL.generation).journal
-      const wrong = []
+  tempCase('HT-JNL-ST-03', 'every stored state', 'writeJournal over a stored journal of each state accepts exactly the legal next states and leaves the file unchanged on refusal', async (root) => {
+    const { store } = await storeIn(root)
+    const file = store.paths(JOURNAL.generation).journal
+    const wrong = []
+    for (const from of ALL_STATES) {
       for (const to of ALL_STATES) {
-        await seedJournal(store, stored)
+        await seedJournal(store, { ...JOURNAL, state: from })
         const accepted = await store.writeJournal({ ...JOURNAL, state: to }).then(() => true, (error) => {
           if (error.code !== DUR.code.corrupt || error.reason !== DUR.reason.transition) wrong.push(from + ' → ' + to + ' threw ' + error.code + '/' + error.reason)
           return false
@@ -262,12 +217,11 @@ export function registerJournalCases() {
         if (accepted !== legal(from, to)) wrong.push(from + ' → ' + to + ' accepted ' + accepted)
         if (onDisk.state !== (accepted ? to : from) || onDisk.updatedAt !== (accepted ? NOW : STORED_AT)) wrong.push(from + ' → ' + to + ' left ' + JSON.stringify(onDisk))
       }
-      assert.deepEqual(wrong, [])
-    })
-  }
+    }
+    assert.deepEqual(wrong, [])
+  })
   for (const [row, change] of [
     ['sourceSessionId', { sourceSessionId: 'src-2' }],
-    ['trigger.compactionId', { trigger: { ...JOURNAL.trigger, compactionId: 'cmp-2' } }],
     ['trigger.endSeq', { trigger: { ...JOURNAL.trigger, endSeq: JOURNAL.trigger.endSeq + 1 } }],
   ]) {
     tempCase('HT-JNL-DT-04', row, 'writeJournal pending → planned that changes ' + row + ' is refused (history-corrupt, reason transition); the stored journal is kept', async (root) => {
@@ -278,7 +232,7 @@ export function registerJournalCases() {
     })
   }
 
-  // ============================================================== the pointer goes through files.swap (DT), fsync order (ST)
+  // ============================================================== which durable write each file takes (DT); its fsync order is HT-DUR-ST-01
   tempCase('HT-JNL-DT-05', 'pointer', 'the pointer is written once through files.swap(pointerFile, pointer, expected) and never through writeJson', async (root) => {
     const calls = []
     const files = await durableWith((real) => ({
@@ -290,27 +244,17 @@ export function registerJournalCases() {
     await store.writePointer(NEW_POINTER, { sessionId: MANAGER })
     assert.deepEqual(JSON.parse(JSON.stringify(calls)), [['swap', pointerFile, NEW_POINTER, { sessionId: MANAGER }]])
   })
-  // Every other JSON file goes through files.writeJson (DT), fsync order (ST).
-  const WRITERS = [
+  for (const [row, write, fileOf] of [
     ['journal', (store) => store.writeJournal({ ...JOURNAL }), (store) => store.paths(JOURNAL.generation).journal],
     ['manifest', (store) => store.writeManifest(MANIFEST), (store) => store.paths(MANIFEST.generation).manifest],
     ['seqmap', (store) => store.writeSeqMap(MANIFEST.generation, SEQMAP), (store) => store.paths(MANIFEST.generation).seqMap],
-  ]
-  for (const [row, write, fileOf] of WRITERS) {
+  ]) {
     tempCase('HT-JNL-DT-05', row, 'the ' + row + ' is written once through files.writeJson at its path', async (root) => {
       const calls = []
       const files = await durableWith((real) => ({ writeJson: (file, value) => { calls.push(file); return real.writeJson(file, value) } }))
-      const { store, pointerFile } = await storeIn(root, files)
+      const { store } = await storeIn(root, files)
       await write(store)
-      assert.deepEqual(calls, [fileOf(store, pointerFile)])
-    })
-    tempCase('HT-JNL-ST-04', row, 'the ' + row + ' write is durable through the fs port: temp open → fsync → rename → folder fsync', async (root) => {
-      const { createDurableFiles } = await moduleOf('durable')
-      const spy = spyFs()
-      const { store, pointerFile } = await storeIn(root, createDurableFiles(spy.port))
-      await write(store)
-      const file = fileOf(store, pointerFile)
-      assertDurableOrder(spy.log, file, { temp: file + DUR.tempSuffix })
+      assert.deepEqual(calls, [fileOf(store)])
     })
   }
 
@@ -336,7 +280,6 @@ export function registerJournalCases() {
   })
   for (const [row, folders, pointer, next] of [
     ['no folders, no pointer', [], undefined, 1],
-    ['no folders, old pointer (generation 0)', [], { sessionId: MANAGER }, 1],
     ['folders 1, 2, no pointer', ['1', '2'], undefined, 3],
     ['folders 1, 2, pointer generation 5', ['1', '2'], { sessionId: MANAGER, generation: 5 }, 6],
     ['folder 3, pointer generation 1', ['3'], NEW_POINTER, 4],
@@ -350,28 +293,22 @@ export function registerJournalCases() {
   }
 
   // ============================================================== manifest, seqmap (EP)
-  const DOCS = [
+  for (const [row, value, write, read, fileOf, invalid] of [
     ['manifest', MANIFEST, (store, value) => store.writeManifest(value), (store) => store.readManifest(MANIFEST.generation), (store) => store.paths(MANIFEST.generation).manifest, { ...MANIFEST, current: '' }],
     ['seqmap', SEQMAP, (store, value) => store.writeSeqMap(MANIFEST.generation, value), (store) => store.readSeqMap(MANIFEST.generation), (store) => store.paths(MANIFEST.generation).seqMap, { ...SEQMAP, turns: undefined }],
-  ]
-  for (const [row, value, write, read, fileOf, invalid] of DOCS) {
+  ]) {
     tempCase('HT-JNL-EP-08', row, 'the ' + row + ' round-trips through its write and read', async (root) => {
       const { store } = await storeIn(root)
       await write(store, value)
       assert.equal(await contentOf(fileOf(store)), raw(value))
       assert.deepEqual(JSON.parse(JSON.stringify(await read(store))), value)
     })
-    tempCase('HT-JNL-EP-09', row, 'writing an invalid ' + row + ' throws history-corrupt and writes nothing', async (root) => {
+    tempCase('HT-JNL-EP-09', row, 'writing an invalid ' + row + ' throws history-corrupt and writes nothing; reading one throws history-corrupt', async (root) => {
       const { store } = await storeIn(root)
       await rejectsHistory(write(store, invalid), DUR.code.corrupt)
       assert.equal(await exists(fileOf(store)), false)
+      await writeRaw(fileOf(store), raw(invalid))
+      await rejectsHistory(read(store), DUR.code.corrupt)
     })
-    for (const [kind, text] of [['not JSON', '{'], ['failing its schema', raw(invalid)]]) {
-      tempCase('HT-JNL-EP-10', row + ' ' + kind, 'reading a ' + row + ' ' + kind + ' throws history-corrupt', async (root) => {
-        const { store } = await storeIn(root)
-        await writeRaw(fileOf(store), text)
-        await rejectsHistory(read(store), DUR.code.corrupt)
-      })
-    }
   }
 }

@@ -1,32 +1,19 @@
 /**
- * HT-KILL (ARCHITECTURE.md §5.3, real-kill variant; §2.5 recovery, §2.8 layer 1; §2.10 v3 settle table, nothing
- * deleted): a real child process
- * (t9-child.mjs: the T9 rig with core's manager session, SessionStore, journal, durable files, fence and
- * coordinator over a temp home) is held at a faults-port barrier and killed with SIGKILL there, so no finally,
- * release or close runs. A fresh process then starts as the app does: recover() inside session.start(),
- * activation, resume() (repeated while the latest generation is a crash rollback, which retries at once).
- *
- * Cut points (ST): the pointer publication before and after its rename; the fence while it holds the process lock
- * and the old session's write lease (right after the fenced journal write); after publication while the old lease is kept (§2.8).
- * Oracle per row: exactly one writable manager (the pointer's session, live and leased by it alone), the pointer
- * names a stored session at every moment, nothing deleted and nothing unaccounted for (the stored sessions are
- * exactly every generation's stored source, archives and successor), and neither the
- * lock nor a lease is stuck after the kill.
+ * HT-KILL (ARCHITECTURE.md §5.3 real-kill variant, §2.4 settle): a real child process (t9-child.mjs, the T9 rig) is
+ * held at the faults-port barrier right after the pointer rename and killed with SIGKILL, so no finally, release or
+ * close runs. A fresh process then starts as the app does (recover() in session.start(), activation, resume()).
+ * Oracle: the published generation is carried forward to done, exactly one writable manager (the pointer's session),
+ * nothing deleted or unaccounted for, no lease stuck. Every other cut point is a crash fault of HT-V3-FUZZ.
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { REQ, T9, idOf, spawnChild, t9Scope } from './t9-fixtures.mjs'
 
 const CASE = Object.freeze({ timeout: 300000 })
-/** A crash rollback retries at once; one more resume() per possible rollback is enough (harness bound). */
+/** One more resume() per possible crash rollback is enough (harness bound). */
 const MAX_RESUMES = 3
 /** [point, phase, what the kill interrupts, the generation the pointer names right after the kill]. */
-const CUTS = Object.freeze([
-  ['pointer', 'before', 'the pointer publication before its rename', 'source'],
-  ['pointer', 'after', 'the pointer publication after its rename', 'successor'],
-  ['journal:fenced', 'after', 'the fence holding the process lock and the old lease', 'source'],
-  ['rebind', 'before', 'the old lease kept after publication (§2.8 layer 1)', 'successor'],
-])
+const CUTS = Object.freeze([['pointer', 'after', 'the pointer publication after its rename', 'successor']])
 
 const scope = t9Scope
 /** Lease id and give it back at once: nothing else holds it. */

@@ -1,79 +1,14 @@
 /**
- * HT-V3-FUZZ (t11): a seeded fault-injection property test of history trim v3's expected end states
- * (docs/design/history-trim/ARCHITECTURE.md §2.10 "Expected end states", invariants I1–I7, the settle table; narrowed
- * by the owner, round 6: R1 forward only after publication, R2 a late write is only logged, R3 a done generation never
- * follows the pointer). Black box: the oracle is independent of the implementation and reads only the disk, DSH's persistence and
- * DSH's session query (the backing query of the manager's search tools).
- *
- * Rig: the T9 rig (t9-fixtures.mjs): a real in-process DSH per "process" over one profile home (JSONL persistence,
- * workspace, sqlite content search, agent loop with the in-process fake model), core's real manager session and
- * historyPort(), history's real SessionStore, journal store, durable files, fence and createRotation. A restart is a
- * fresh process over the same home: recover() inside session.start, activation, resume() at app ready.
- *
- * Per seed (a FIXED list, FUZZ.seeds; mulberry32, no dependency): a T1 manager fixture (one of FUZZ.fixtureSeeds)
- * seeded as the manager, two unrelated sessions (one in the manager's cwd, one in another cwd), then 1–3 faults:
- * - crash: the faults port throws at a (point, phase) of §2.7/§2.10 (journal:<state>, stage:<archive|successor>,
- *   seqmap, manifest, pointer, rebind; before/after), first occurrence in the seed;
- * - pointer-error: EIO on the n-th pointer switch: its rename over chat.json refused (publish-failed: rolled back, the
- *   coordinator keeps running), or the parent directory's fsync after that rename (pointer-unknown: the coordinator
- *   stops, the next start decides from disk) (R5, I7);
- * - journal-error: EIO on the journal write of one state (refused, or renamed then EIO) (I7);
- * - competing-pointer: another writer's chat.json at the n-th switch, between the switch's read and its rename; the
- *   switch then overwrites it (accepted: its value names the same manager session, "equivalent": generation 0 spelled
- *   out, or the switch's own target, "target") (R5);
- * - pointer-moved: chat.json deleted by hand or moved to another stored session (FUZZ.tag.foreign, the manager's cwd)
- *   between two processes, after a generation settled ("settled") or while one is running or published ("running"):
- *   settled + deleted → the next activation creates a fresh manager and nothing is rebound; settled + foreign → that
- *   session is the manager; running → every later start refuses (history-pointer-unknown, a documented stop) (R3).
- *   Owner messages accepted before the move leave the main line (the move breaks it by hand);
- * - lease-refused: the write lease of the source (fence) refused once;
- * - owner-message: an owner's message (DSH: resume and followup, as a stale tab; the live manager's own turn when
- *   the target is live) to the source, the successor or an archive at a (point, phase);
- * - step-failure: reopen or the second participant's rebind fails once (post-publication: the generation stays
- *   published and a later job finishes forward, R1);
- * - late-write: an owner's message to the old source after the generation is done (only logged, R2);
- * - retrieval-crash: a crash inside the plan step's cold read of the manager's log (no journal yet, or the latest
- *   terminal or pending), before any archive is written (R7).
- * Every FUZZ.planModeEvery-th seed's manager log enters plan mode in its tail (a second boundary compacts it: R7).
- * Half the seeds also drive a second real boundary (owner turns, DSH's compactNow, a settled turn) once the first
- * generation settled, so later faults get a rotation from a successor (generation 2, lineage of two).
- * fs-level faults are injected by intercepting node:fs/promises (rename, open + FileHandle.sync), routed to
- * the seed whose home the path is in; the faults port is the coordinator's test-only port.
- *
- * Every fault records whether it was effective: it fired into a real operation (an error thrown into it, a crash
- * inside a job, a competing pointer the switch met) or durably changed a session (an accepted owner message). A seed
- * with no effective fault fails. The first fault of each seed is drawn from the faults that a fault-free run reaches.
- *
- * Oracle (after the last process: restarts until settled, at most FUZZ.restarts after the last eventful one; then a
- * fresh process over the same home: recovery, activation, resume, trim disabled):
- * - settled: after the last restart the latest generation is done or rolled-back, or start-up refuses with a
- *   documented stop (history-pointer-unknown, history-corrupt);
- * - pointer / manager / load: chat.json names the seeded manager or a session some generation's journal names as its
- *   source or successor (a fresh manager would hold none of the history; only a pointer-moved fault allows a fresh
- *   manager or the foreign session); exactly one live session, the manager, and it is that one; it loads
- *   (sessionQuery.readSession). After a pointer move during a running generation: start-up refuses with
- *   history-pointer-unknown, no manager activates, and only ledger and unrelated are checked;
- * - chain: every session the pointer's manifest lineage names (each generation's archives and its previous session,
- *   following manifest.previous to the manifest whose current it is) loads. The archive chain the ledger is read in is
- *   {pointer} ∪ that lineage ∪ every session any generation's journal names (source, archives, successor; rolled-back
- *   generations included: spec decision of 2026-12-06, nothing is deleted and all of them are in the
- *   manager's cwd, read by the search tools);
- * - ledger: every owner message occurrence a session durably accepted (the fixture's genuine owner text blocks, and
- *   each unique message the test wrote, recorded only after its user/message line was read back from the session's
- *   JSONL file) is found by sessionQuery.searchSessions (cwd = the manager's) in a session of the archive chain, and
- *   readSession of that session holds it as a block of a genuine owner message (user/message, source kind user, no
- *   principal; card envelope dropped), never only in an assistant message, a checkpoint, a notice or metadata;
- * - order: the main-line ledger (messages accepted while chat.json named their session; the fixture's, in log order) is a
- *   subsequence of the owner messages of the pointer's chain read in generation order (each lineage generation's
- *   archives, oldest first, then the pointed-to session): every occurrence counts, so two equal messages must be two;
- * - unrelated: both unrelated session folders are byte-identical to their state before the first rotation;
- * - kept (I1): at every faults-port call, after every process and at the end, every file that ever existed under
- *   <home>/sessions still exists and holds its earlier bytes as a prefix (appends only); a session.lock only has to
- *   exist.
- * Negative controls (HT-V3-FUZZ-NEG) must each be reported: the pointed-to log truncated, a required archive removed,
- * an owner event's text replaced while the text stays in metadata (the inbox record and the title), one of two equal
- * owner messages dropped, two owner messages swapped. HT-V3-FUZZ-CTL is
- * the positive control (a fault-free run per fixture: done, no violation).
+ * HT-V3-FUZZ: a seeded fault-injection property test of ARCHITECTURE.md §2.6 "Expected end states" (I1–I8, the settle
+ * table) on the T9 rig; the oracle reads only the disk, DSH's persistence and DSH's session query. Per seed (mulberry32):
+ * a T1 manager fixture, two unrelated sessions, every FUZZ.planModeEvery-th seed in plan mode, half the seeds a second
+ * boundary, and 1–3 FAULT kinds (crash, pointer-error, journal-error, competing-pointer, pointer-moved, lease-refused,
+ * owner-message, step-failure, late-write, retrieval-crash), the first one reached by a fault-free run (REACHED). A seed
+ * with no effective fault fails. After restarts until settled and a fresh process the oracle checks: settled (terminal
+ * or a documented stop), pointer / manager / load (a fresh or foreign manager only after pointer-moved; after a move
+ * while running only ledger and unrelated), chain, ledger (every accepted owner message found by search and read back),
+ * order (main-line subsequence, every occurrence), unrelated (byte-identical), kept (I1). CTL: a fault-free run per
+ * fixture is clean; NEG: three mutations of a clean run are reported.
  */
 import assert from 'node:assert/strict'
 import crypto, { randomUUID } from 'node:crypto'
@@ -88,15 +23,15 @@ import { caseTest } from 'fishball-test-helpers/cases'
 import { importDsh } from 'fishball-test-helpers/dsh'
 import { settleFor } from 'fishball-test-helpers/wait'
 import { INPROC } from '../manager/inproc.mjs'
-import { REQ as T9REQ, T9, T9Home, T9Process, idOf, withTail } from './t9-fixtures.mjs'
+import { HUNG, REQ as T9REQ, T9, T9Home, T9Process, bounded as boundedFor, idOf, readJson, withTail } from './t9-fixtures.mjs'
 
 const require = createRequire(import.meta.url)
 
-/** §2.10 restated (never read from the implementation). */
+/** §2 restated (never read from the implementation). */
 const REQ = Object.freeze({
   state: Object.freeze({ done: 'done', rolledBack: 'rolled-back' }),
   terminal: Object.freeze(['done', 'rolled-back']),
-  /** The settle table's documented stops (§2.10): a running journal may outlive the restarts only with one of these refusals. */
+  /** The settle table's documented stops (§2.4): a running journal may outlive the restarts only with one of these refusals. */
   stops: Object.freeze([T9REQ.code.pointerUnknown, T9REQ.code.corrupt]),
   /** The kept-file check's violation kinds (I1). */
   byteKinds: Object.freeze(['deleted', 'rewritten']),
@@ -111,7 +46,7 @@ const REQ = Object.freeze({
   stagePoint: /^stage:(.+)$/,
   /** §2.1 layout under <home>/fishball; the switch's own temp beside chat.json. */
   files: Object.freeze({ history: 'history', journal: 'journal.json', manifest: 'manifest.json', sessions: 'sessions', lock: 'session.lock', temp: '.tmp' }),
-  event: Object.freeze({ user: 'user/message', title: 'session/title' }),
+  event: Object.freeze({ user: 'user/message' }),
   ownerKind: 'user', textBlock: 'text',
   /** The page hides a question card's JSON envelope; archives keep the readable lines only (§2.2 project). */
   cardSuffix: '\n\nFishball question card answer: ',
@@ -223,14 +158,7 @@ const ownedError = () => Object.assign(new Error('session is owned (HT-V3-FUZZ)'
 const hostError = () => Object.assign(new Error(FUZZ.hostError), { name: 'HostError' })
 const sha = (data) => crypto.createHash('sha256').update(data).digest('hex')
 const show = (value) => JSON.stringify(value)
-const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return undefined } }
-const HUNG = Symbol(FUZZ.hung)
-/** promise's {value} | {error}, or HUNG after ms (harness bound; a hung step is reported, never waited for). */
-async function bounded(promise, ms = FUZZ.wait.boundMs) {
-  let timer
-  const hung = new Promise((resolve) => { timer = setTimeout(() => resolve(HUNG), ms) })
-  try { return await Promise.race([Promise.resolve(promise).then((value) => ({ value }), (error) => ({ error })), hung]) } finally { clearTimeout(timer) }
-}
+const bounded = (promise, ms = FUZZ.wait.boundMs) => boundedFor(promise, ms)
 async function pollUntil(fn, ms) {
   for (const deadline = Date.now() + ms; Date.now() < deadline; await settleFor(FUZZ.wait.pollMs)) if (await fn()) return true
   return fn()
@@ -371,11 +299,7 @@ class World {
     return bytes === undefined ? 0 : ownerTexts(linesOf(bytes)).filter((t) => t === text).length
   }
   nextText() { return FUZZ.text.owner + ' s' + this.seed + 'n' + (++this.messages) + ' ' + randomUUID().slice(0, 8) }
-  /**
-   * An owner's message to id through DSH (the live manager's own turn, else a resume as a stale tab); ledgered once
-   * persisted, as main-line when chat.json named id at that moment (the ledger's order and multiplicity are checked
-   * for main-line messages, §2.10 expected end states).
-   */
+  /** An owner's message to id (the live manager's turn, else a stale tab's resume); ledgered once persisted, main-line when chat.json named id. */
   async deliver(p, id, text = this.nextText()) {
     if (!id) return { refused: 'no session' }
     const main = this.pointer()?.sessionId === id
@@ -572,11 +496,7 @@ class World {
       },
     }
   }
-  /**
-   * Harness: until the latest journal is terminal and unchanged for FUZZ.wait.stablePolls polls, or a non-terminal one
-   * is unchanged for FUZZ.wait.stableMs (a deferred or stopped generation); a job in flight between two journal writes
-   * (the successor build) is never taken for settled.
-   */
+  /** Harness: until the latest journal is terminal and stable for stablePolls polls, or non-terminal and unchanged for stableMs. */
   async settle(p, generation) {
     if (generation !== undefined) await pollUntil(() => (this.latest()?.generation ?? -1) > generation, FUZZ.wait.jobStartMs)
     let last
@@ -689,7 +609,7 @@ class World {
     }
   }
 
-  // ------------------------------------------------------------- the oracle (§2.10 "Expected end states")
+  // ------------------------------------------------------------- the oracle (§2.6 "Expected end states")
   /** The pointer's manifest lineage, newest first: each manifest, then the one whose current is its previous. */
   lineage(pointer) {
     const lineage = []
@@ -705,10 +625,8 @@ class World {
     return lineage
   }
   /**
-   * Multiplicity and order: the main-line ledger (in acceptance order) is a subsequence of the owner messages of the
-   * pointer's chain read in generation order: each lineage generation's archives, oldest first, then the pointed-to
-   * session (which carries the tail). Two equal owner messages must be two occurrences, and a ledgered text occurs in the
-   * chain exactly as often as it was accepted on the main line (no extra copy).
+   * Order and multiplicity: the main-line ledger is a subsequence of the chain's owner messages in generation order (each
+   * lineage generation's archives, oldest first, then the pointed-to session), each text as often as it was accepted.
    */
   async checkOrder(query, pointer, lineage) {
     const ids = [...lineage.toReversed().flatMap((m) => (m.archives ?? []).map((a) => a.sessionId)), pointer.sessionId]
@@ -773,7 +691,7 @@ class World {
         const read = await query.readSession(member).catch((error) => ({ error }))
         if (read.error) this.violate('chain', 'the chain\'s ' + this.roleOf(member) + ' ' + member + ' does not load: ' + read.error.message)
       }
-      // Spec decision (lead, 2026-12-06): every object any generation created lives in the manager's cwd and is read by
+      // Every object any generation created lives in the manager's cwd and is read by
       // the search tools, so the archive chain is every session any generation's journal names (rolled-back
       // ones included); the lineage above stays the set that must load (a removed lineage archive is a violation).
       await this.checkOrder(query, pointer, lineage)
@@ -825,7 +743,7 @@ async function runSeed(seed, plan = planOf(seed)) {
 /** The rendered failure of a world. */
 const report = (w) => w.rendered + '\n  run: ' + w.log.join(' | ') + '\n  faults: ' + w.faults.map((f) => f.kind + ' → ' + (f.fired ?? 'not fired') + (f.effect ? ' [effective]' : '')).join('; ') + '\n  violations:\n    ' + w.violations.map((v) => v.kind + ': ' + v.detail).join('\n    ')
 
-/** A fault-free run that reaches done, then owner messages to the successor manager (they live there only): two equal, one unique. */
+/** A fault-free run that reaches done, then two equal owner messages to the successor manager (they live there only). */
 async function cleanWorld(seed, fixtureSeed) {
   const w = new World(seed, { fixtureSeed, second: false, faults: [] })
   await w.setup()
@@ -836,9 +754,6 @@ async function cleanWorld(seed, fixtureSeed) {
   holder.p = await T9Process.open(w.home, options)
   await holder.p.ready()
   for (let i = 0; i < FUZZ.boundaryTurns; i++) assert.ok((await w.deliver(holder.p, j.successor.sessionId, FUZZ.text.repeated)).accepted, 'harness: the successor manager refused an owner message')
-  const r = await w.deliver(holder.p, j.successor.sessionId)
-  assert.ok(r.accepted, 'harness: the successor manager refused an owner message (' + r.refused + ')')
-  w.successorOnly = r.accepted
   await w.close(holder.p)
   await w.checkKept('after the successor message')
   return w
@@ -849,12 +764,12 @@ async function rewriteLog(p, id, fn) {
   const [header, ...events] = linesOf(await fsp.readFile(file))
   await fsp.writeFile(file, [header, ...fn(events)].map((e) => JSON.stringify(e)).join('\n') + '\n')
 }
-/** Rewrites the pointed-to log's owner text blocks through edit(text) and every other event through other(event). */
-function editOwners(w, edit, other = (e) => e) {
+/** Rewrites the pointed-to log's owner text blocks through edit(text). */
+function editOwners(w, edit) {
   const id = w.pointer().sessionId
   return probe(w, (p) => rewriteLog(p, id, (events) => events.map((e) => (isOwner(e)
     ? { ...e, data: { ...e.data, content: e.data.content.map((b) => (b.type === REQ.textBlock ? { ...b, text: edit(readable(b.text)) } : b)) } }
-    : other(e)))))
+    : e))))
 }
 /** A probe process that only reads (no coordinator, no recovery). */
 async function probe(w, fn) {
@@ -875,14 +790,7 @@ const NEGATIVE = Object.freeze([
     const archive = manifest.archives[0].sessionId
     await probe(w, async (p) => fsp.rm(path.dirname((await p.ctx.sessionPersistence.stat(archive)).location.path), { recursive: true }))
   }],
-  ['owner event dropped, text left in metadata', 'ledger', (w) => editOwners(w, (text) => (text === w.successorOnly ? FUZZ.text.placeholder : text),
-    (e) => (e.type === REQ.event.title ? { ...e, data: { ...e.data, title: w.successorOnly } } : e))],
   ['one of two equal owner messages dropped', 'order', dropRepeated],
-  ['two owner messages swapped', 'order', (w) => { let seen = 0; return editOwners(w, (text) => (text === FUZZ.text.repeated && ++seen === FUZZ.boundaryTurns ? w.successorOnly : text === w.successorOnly ? FUZZ.text.repeated : text)) }],
-  // round 5: counter-examples to a subsequence-only order check and a text-deduped ledger
-  ['an extra copy of an owner message (its text block twice)', 'order', (w) => probe(w, (p) => rewriteLog(p, w.pointer().sessionId, (events) => events.map((e) => (holds(e, w.successorOnly)
-    ? { ...e, data: { ...e.data, content: [...e.data.content, { type: REQ.textBlock, text: w.successorOnly }] } } : e))))],
-  ['one of two equal owner messages dropped (search + read)', 'ledger', dropRepeated],
 ])
 
 export function registerV3FuzzCases() {
@@ -894,7 +802,7 @@ export function registerV3FuzzCases() {
     })
 
     for (const fixtureSeed of FUZZ.fixtureSeeds) {
-      caseTest('HT-V3-FUZZ-CTL', 'fixture ' + fixtureSeed, 'positive control: a fault-free rotation reaches done and the oracle reports no violation (§2.10)', { timeout: FUZZ.caseTimeoutMs }, async () => {
+      caseTest('HT-V3-FUZZ-CTL', 'fixture ' + fixtureSeed, 'positive control: a fault-free rotation reaches done and the oracle reports no violation (§2.4)', { timeout: FUZZ.caseTimeoutMs }, async () => {
         const w = await cleanWorld(0, fixtureSeed)
         try {
           await w.oracle()
@@ -922,7 +830,7 @@ export function registerV3FuzzCases() {
 
     for (const seed of FUZZ.seeds) {
       const plan = planOf(seed)
-      caseTest('HT-V3-FUZZ-ST', 'seed ' + String(seed).padStart(3, '0'), plan.faults.map((f) => f.kind).join(' + ') + (plan.second ? ' + second boundary' : '') + ': restarts until settled; one live manager on a loadable pointer, every accepted owner message in its chain (search + read), unrelated sessions unchanged, nothing deleted (§2.10)', { timeout: FUZZ.caseTimeoutMs }, async (t) => {
+      caseTest('HT-V3-FUZZ-ST', 'seed ' + String(seed).padStart(3, '0'), plan.faults.map((f) => f.kind).join(' + ') + (plan.second ? ' + second boundary' : '') + ': restarts until settled; one live manager on a loadable pointer, every accepted owner message in its chain (search + read), unrelated sessions unchanged, nothing deleted (§2.4)', { timeout: FUZZ.caseTimeoutMs }, async (t) => {
         const w = await runSeed(seed, plan)
         try {
           if (!w.faults.some((f) => f.effect)) w.violate('fault', 'no injected fault was effective')

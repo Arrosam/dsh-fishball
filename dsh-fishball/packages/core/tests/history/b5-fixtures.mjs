@@ -1,6 +1,5 @@
 /**
- * Shared data of the B5 rebind areas (HT-RBD; docs/design/history-trim/ARCHITECTURE.md §2.2 RebindParticipant,
- * §4, §5.1): the contract as the block's interface spec states it (never read from the implementation), the
+ * Shared data of the HT-RBD areas (ARCHITECTURE.md §4): the rebind contract (never read from the implementation), the
  * change a rotation hands every participant, and the file observations the idempotence rows use.
  */
 import assert from 'node:assert/strict'
@@ -9,12 +8,9 @@ import { CORE, moduleOf } from './b2-fixtures.mjs'
 
 export { CORE }
 export const rebindModule = () => moduleOf('rebind')
-/** constants.js: HISTORY.rebind is the same object rebind.js exports as REBIND (the owner, 2026-12-06). */
-export const constantsModule = () => moduleOf('constants')
 
 /** The contract as the requirements state it. */
 export const REQ = Object.freeze({
-  participant: Object.freeze({ notices: 'notices', mailWake: 'mail-wake', reminders: 'reminders', questions: 'questions' }),
   blocker: Object.freeze({
     noticePending: 'rebind-notice-pending', noticeHeld: 'rebind-notice-held', mailUnresolved: 'rebind-mail-unresolved',
     mailStopLocked: 'rebind-mail-stop-locked', mailHandoff: 'rebind-mail-handoff', reminderInFlight: 'rebind-reminder-in-flight',
@@ -65,5 +61,3 @@ export function holdOnce() {
   let held = false
   return { reached: reached.promise, release: () => gate.resolve(), hold: async () => { if (held) return; held = true; reached.resolve(); await gate.promise } }
 }
-/** Distinct codes, in their first-seen order. */
-export const distinct = (codes) => [...new Set(codes)]

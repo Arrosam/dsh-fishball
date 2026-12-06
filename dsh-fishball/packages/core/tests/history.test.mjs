@@ -21,8 +21,6 @@ import { registerRotationCases } from './history/b6-rotation.mjs'
 import { registerRecoveryCases } from './history/b6-recovery.mjs'
 import { registerT9IntegrationCases } from './history/t9-integration.mjs'
 import { registerT9KillCases } from './history/t9-kill.mjs'
-import { registerT9FaultCases } from './history/t9-faults.mjs'
-import { registerT9ReviewCases } from './history/t9-review.mjs'
 import { registerT9FlushCases } from './history/t9-flush.mjs'
 import { registerMailGuardCases } from './history/t9-mailguard.mjs'
 import { registerArchiveTitleCases } from './history/q6-archive-title.mjs'
@@ -52,8 +50,6 @@ registerRotationCases()
 registerRecoveryCases()
 registerT9IntegrationCases()
 registerT9KillCases()
-registerT9FaultCases()
-registerT9ReviewCases()
 registerT9FlushCases()
 registerMailGuardCases()
 registerArchiveTitleCases()

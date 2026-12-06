@@ -1,15 +1,8 @@
 /**
- * HT-V2-OCC: ARCHITECTURE.md §2.10 I6, re-review of 8ca8ea3e item 10. "A nested tool dispatch travels with its
- * root by occurrence (the root call's own event), never by a log-wide tool-call id." DSH lets a model reuse a
- * tool-call id in a later turn, so two program steps can share one id: one whose root call the compaction covered
- * (archived) and one in a retained turn (carried). Oracle, from the requirements only:
- * - the archive (coverage → projection) holds the compacted send once and never the retained send;
- * - the successor (successorEvents) carries exactly the retained root's own dispatches (by their source seqs in
- *   the SeqMap), and no copy of the compacted send;
- * - the successor is storable (DSH's stored-V4 check) and verifyContext accepts it.
- * Built with b3's SourceLog (b1's builder, DSH surface rules kept, accepted by DSH's Session.create); the shared id
- * is made by restarting the builder's call counter. Techniques: EP (the earlier root call ends a split turn / sits
- * in a wholly compacted turn).
+ * HT-V2-OCC (ARCHITECTURE.md §2.5 I8): a nested tool dispatch travels with its root by occurrence, never by a log-wide
+ * tool-call id. Two program steps share one call id (the builder's call counter restarted): one compacted (in a split or
+ * a wholly compacted turn), one retained. The archive holds the compacted send once and never the retained one; the
+ * successor carries exactly the retained root's dispatches, no copy of the compacted send, is storable and verifies.
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'

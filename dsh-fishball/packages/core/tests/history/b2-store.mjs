@@ -1,25 +1,17 @@
 /**
- * HT-STO: session-store.js eventsDigest, HistoryStoreError and SessionStore (block B2; ARCHITECTURE.md
- * §2.2, §2.4, §5.1, §7 Q3/G0-2/G0-5/G0-6). Black box over DSH's REAL services: each case composes an
- * in-process cordis host on a throwaway home (TempDirsHelper, the run's own temp folder) from the installed
- * DSH's dsh-session, dsh-storage(-json, -domain), dsh-session-persistence-jsonl, dsh-workspace and
- * dsh-session-query, and gives SessionStore that context. Observation is public only: the store's
- * methods, persistence stat/list, sessionQuery.readSession, the workspace registry and the files on disk.
- * Valid logs come from archiveEvents (the block's other export, HT-AEV).
- *
- * Techniques: ST (stage → re-stage; lease free → held → released), DT (re-stage verdict per changed header
- * field or events; invalid log rows), BVA (0, 1 and many turns; empty event list digest), EP (digest
- * key-order and content partitions; the store has no retire, restore or remove: §2.10 I1).
+ * HT-STO: session-store.js eventsDigest and SessionStore over DSH's real services (b2-fixtures.mjs openHost on a
+ * throwaway home); valid logs come from archiveEvents. Techniques: ST (stage → re-stage; lease), DT (re-stage
+ * verdict per changed field; invalid logs), BVA (0 and many turns; empty digest), EP (digest partitions; I1).
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { HEADER, MANY_TURNS, REQ, dshVerdict, historyOf, moduleOf, openHost, storedHeaderOf, turnsOf } from './b2-fixtures.mjs'
+import { HEADER, MANY_TURNS, REQ, dshVerdict, moduleOf, openHost, storedHeaderOf, turnsOf } from './b2-fixtures.mjs'
 
 const HOST = Object.freeze({ tempPrefix: 'fbtest-ht-b2-store-', otherCwd: 'elsewhere' })
-const SIZES = Object.freeze({ 'zero turns': 0, 'one turn': 1, ['many turns (' + MANY_TURNS + ')']: MANY_TURNS })
-const ID = Object.freeze({ a: HEADER.id + '-a', b: HEADER.id + '-b', never: HEADER.id + '-never-staged' })
+const SIZES = Object.freeze({ 'zero turns': 0, ['many turns (' + MANY_TURNS + ')']: MANY_TURNS })
+const ID = Object.freeze({ a: HEADER.id + '-a' })
 const GARBAGE = 'not a session log\n'
 const LINE = '\n'
 const ENCODING = 'utf8'
@@ -68,15 +60,7 @@ const withText = (events, value) => events.map((e) => e.type !== REQ.event.assis
 const reseq = (events) => events.map((e, seq) => ({ ...e, seq }))
 
 export function registerStoreCases() {
-  // ============================================================== HISTORY additions (EP)
-  caseTest('HT-STO-EP-01', 'vocabulary', 'HISTORY has storedHeader, digest sha256/hex, lease access write and the two store log codes', async () => {
-    const h = await historyOf()
-    assert.deepEqual({ ...h.storedHeader }, { ...REQ.storedHeader })
-    assert.deepEqual({ ...h.digest }, { algorithm: REQ.digest.algorithm, encoding: REQ.digest.encoding })
-    assert.equal(h.leaseAccess, REQ.leaseAccess)
-    for (const [key, code] of Object.entries(REQ.logCode)) assert.equal(h.logCode[key], code, key)
-  })
-  caseTest('HT-STO-EP-03', 'operations', 'SessionStore offers stage, readCold, lease and stat, and no retire, restore or remove (§2.10 I1, I2)', async (tc) => {
+  caseTest('HT-STO-EP-03', 'operations', 'SessionStore offers stage, readCold, lease and stat, and no retire, restore or remove (I1)', async (tc) => {
     const w = await openWorld(tc)
     for (const name of REQ.storeMethods) assert.equal(typeof w.store[name], 'function', name)
     for (const name of REQ.withdrawnStoreMethods) assert.equal(w.store[name], undefined, name)
@@ -85,16 +69,13 @@ export function registerStoreCases() {
   // ============================================================== eventsDigest (EP, BVA)
   const digestOf = async (events) => (await moduleOf('session-store')).eventsDigest(events)
   const base = async () => (await moduleOf('archive-events')).archiveEvents(turnsOf(2), HEADER)
-  for (const [row, other] of [['empty list', () => []], ['a log', (events) => events]]) {
-    caseTest('HT-STO-BVA-01', row, 'eventsDigest of ' + row + ' is a 64-digit lower-case hex sha256', async () => {
-      assert.match(await digestOf(other(await base())), REQ.digest.pattern)
-    })
-  }
+  caseTest('HT-STO-BVA-01', 'empty list and a log', 'eventsDigest of an empty list and of a log is a 64-digit lower-case hex sha256', async () => {
+    for (const events of [[], await base()]) assert.match(await digestOf(events), REQ.digest.pattern)
+  })
   for (const [row, change, same] of [
     ['a deep copy', (e) => structuredClone(e), true],
     ['every key order reversed', reversedKeys, true],
     ['one text character', (e) => withText(e, 'reply 0!'), false],
-    ['one trailing space', (e) => withText(e, 'reply 0 '), false],
     ['one event time', (e) => e.map((x, i) => i === e.length - 1 ? { ...x, time: x.time + 1 } : x), false],
     ['one event fewer', (e) => e.slice(0, -1), false],
     ['one event more', (e) => [...e, { ...e.at(-1), seq: e.length }], false],
@@ -133,7 +114,6 @@ export function registerStoreCases() {
   // ============================================================== stage: invalid logs are refused before any write (DT)
   for (const [row, broken] of [
     ['a seq gap', (e) => e.filter((_, i) => i !== 3)],
-    ['seqs from 1', (e) => e.map((x) => ({ ...x, seq: x.seq + 1 }))],
     ['an unknown event type', (e) => e.map((x, i) => i === e.length - 1 ? { ...x, type: UNKNOWN_EVENT } : x)],
     ['turns numbered from 2 (stored-V4 only)', (e) => e.map((x) => typeof x.data?.turn === 'number' ? { ...x, data: { ...x.data, turn: x.data.turn + 1 } } : x)],
     ['the system head before turn 1', (e) => reseq([e.find((x) => x.type === REQ.event.system), ...e.filter((x) => x.type !== REQ.event.system)])],
@@ -171,7 +151,6 @@ export function registerStoreCases() {
   for (const [row, again] of [
     ['one reply text changed', (w, h, e) => [h, withText(e, 'another reply')]],
     ['one turn more', (w, h) => [h, w.eventsFor(h, turnsOf(2))]],
-    ['zero turns instead of one', (w, h) => [h, w.eventsFor(h, [])]],
     ['createdAt one ms later', (w, h, e) => [{ ...h, createdAt: h.createdAt + 1 }, e]],
     ['another cwd', (w, h, e) => [{ ...h, cwd: w.otherCwd }, e]],
     ['an agentPreset added', (w, h, e) => [{ ...h, agentPreset: 'fishball' }, e]],

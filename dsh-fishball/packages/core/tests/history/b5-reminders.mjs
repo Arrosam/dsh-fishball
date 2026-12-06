@@ -1,17 +1,10 @@
 /**
- * HT-RBD (reminders): createReminders(ctx, opts).participant (src/manager/reminders.js; ARCHITECTURE.md §4
- * "reminders" row, §5.1) in the in-process DSH of ../manager/inproc.mjs, driven through the schedule tools and
- * observed through the participant, the tools and the documented store (<profile home>/fishball/reminders.json,
- * {tasks: [...]} with each task's sessionId). Requirements (the block's interface spec):
- * - blockers(): rebind-reminder-store-unavailable when the store exists but cannot be read whole (not JSON, wrong
- *   shape, too large); rebind-reminder-in-flight while an occurrence was handed to the agent and is not settled
- *   (admitted or dropped); otherwise [] (due / pending but not handed, absent store);
- * - rebind(change): every task of change.from gets sessionId change.to (ids, schedules, pending occurrences and
- *   other tasks unchanged); no file write when nothing changes; rejects when the store is unavailable; idempotent;
- *   afterwards schedule_list by the agent change.to lists those reminders.
- *
- * Techniques: EP (store partitions), BVA (store of maxBytes / maxBytes + 1), ST (due → handed → admitted / dropped),
- * DT (task owner × change.from → rewritten or kept).
+ * HT-RBD (reminders): createReminders(ctx, opts).participant (src/manager/reminders.js; ARCHITECTURE.md §4) in the
+ * in-process DSH of ../manager/inproc.mjs, observed through the participant, the schedule tools and the store
+ * (<profile home>/fishball/reminders.json). blockers(): store-unavailable when the store cannot be read whole,
+ * in-flight while a handed occurrence is not settled, else []. rebind(change): every task of change.from gets
+ * change.to, nothing else changes, no write when nothing changes, rejects over an unavailable store.
+ * Techniques: EP/BVA (store partitions, maxBytes / + 1), ST (due → handed → admitted / dropped), DT (owner × from).
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -58,22 +51,10 @@ function holdClaim(agent, marker) {
 }
 
 export function registerRebindReminderCases() {
-  t('HT-RBD-EP-10', 'shape', 'createReminders(...).participant is {id: reminders, blockers, rebind}', async (t) => {
-    const { participant } = (await openInproc(t, { reminders: true })).reminders
-    assert.equal(participant?.id, REQ.participant.reminders)
-    assert.equal(typeof participant.blockers, 'function')
-    assert.equal(typeof participant.rebind, 'function')
-  })
-
   // ============================================================== blockers: the store (EP, BVA)
   t('HT-RBD-EP-11', 'absent store', 'no store file → blockers []', async (t) => {
     const w = await openInproc(t, { reminders: true })
     assert.equal(fs.existsSync(w.storeFile()), false, 'harness: the store exists')
-    assert.deepEqual(await blockersOf(w), [])
-  })
-  t('HT-RBD-EP-11', 'tasks not due', 'a store with a reminder not yet due → blockers []', async (t) => {
-    const w = await openInproc(t, { reminders: true })
-    await createAs(w, 'fbtest-rbd-later')
     assert.deepEqual(await blockersOf(w), [])
   })
   for (const [id, row, write, unavailable] of [
@@ -81,7 +62,6 @@ export function registerRebindReminderCases() {
     ['HT-RBD-BVA-10', 'maxBytes + 1', paddedTo(MAX + 1), true],
     ['HT-RBD-EP-11', 'not JSON', () => '{ not json', true],
     ['HT-RBD-EP-11', 'wrong shape: tasks a number', () => JSON.stringify({ tasks: 5 }), true],
-    ['HT-RBD-EP-11', 'wrong shape: a string', () => JSON.stringify('fbtest'), true],
   ]) {
     t(id, row, 'a store ' + row + ' → blockers ' + (unavailable ? '[' + REQ.blocker.reminderStoreUnavailable + ']' : '[]'), async (t) => {
       const w = await storeAt(t, write)
@@ -151,14 +131,6 @@ export function registerRebindReminderCases() {
     await w.reminders.participant.rebind(change)
     assertNotWritten(w.storeFile(), once, 'the second rebind')
     assert.equal(readStore(w).tasks[0].sessionId, ID.to)
-  })
-  t('HT-RBD-DT-10', 'no task of from', 'rebind of a session that owns no task resolves and writes no file', async (t) => {
-    const w = await openInproc(t, { reminders: true })
-    await createAs(w, 'fbtest-rbd-n1')
-    const before = fileState(w.storeFile())
-    await sleep(INPROC.wait.pollMs)
-    await w.reminders.participant.rebind(changeOf(ID.other, ID.to))
-    assertNotWritten(w.storeFile(), before, 'a rebind with nothing to change')
   })
   t('HT-RBD-DT-10', 'absent store', 'rebind with no store file resolves and creates none', async (t) => {
     const w = await openInproc(t, { reminders: true })

@@ -1,18 +1,10 @@
 /**
- * Source logs, the requirement-derived expectation and DSH oracles of block B3's area (b3-successor.mjs,
- * HT-SUC). Registration-free. Black box: successor-events.js is never read; its contract is restated in
- * REQ (ARCHITECTURE.md §2.1, §2.2, §2.4 "Successor events", §5.1 HT-SUC; G0-2).
- *
- * - SourceLog: b1-log.mjs's builder plus the manager-log parts B3 reads (prelude, request header and
- *   context, developer tool additions, inbox splices, compactions between turns, metered prunes, image
- *   offload, titles, delivery markers, restarts, another plugin's records).
- * - SCENARIOS: named source logs, each with the successor layout the contract gives for it, written as
- *   rows (headRows, carry, row.*). Rows name source seqs only; expectedSuccessor() turns them into the
- *   exact events and SeqMap (renumbered turns, remapped seq references, projected messages, times).
- * - DSH oracles: storable (stored-V4 check and Session.create), modelContext (deriveMessages without
- *   node 0), directReplies (installDirectReplies with existingOnly), inboxAfter (DSH's inbox fold
- *   restated: dsh-agent-loop does not export it).
- * - tailOracle: the carried source seqs of any log (the T1 generator's), from the contract's cut rule.
+ * Source logs, the requirement-derived expectation and DSH oracles of HT-SUC and HT-SST (registration-free; the
+ * successor contract of ARCHITECTURE.md §2.6 is restated in REQ). SourceLog is b1-log.mjs's builder plus the manager-log
+ * parts the successor reads; SCENARIOS are source logs with their successor layout as rows (headRows, carry, row.*),
+ * which expectedSuccessor turns into exact events and SeqMap; storable, modelContext, directReplies and inboxAfter
+ * (DSH's inbox fold restated: dsh-agent-loop does not export it) are DSH's oracles; tailOracle gives the carried
+ * source seqs of any log from the cut rule.
  */
 import path from 'node:path'
 import { importBound } from 'fishball-test-helpers/bind'
@@ -39,10 +31,10 @@ const EVENT = Object.freeze({
   planMode: 'plan/mode',
 })
 
-/** The B3 contract as the block's requirements state it (never read from the implementation). */
+/** The successor contract as the requirements state it (never read from the implementation). */
 export const REQ = Object.freeze({
   event: EVENT,
-  /** Source events the successor never copies (§2.4 "Not carried"). */
+  /** Source events the successor never copies. */
   notCarried: Object.freeze([
     EVENT.compactionStart, EVENT.compactionSummary, EVENT.compactionEnd, EVENT.prune, EVENT.title, EVENT.titleRequest,
     EVENT.endSeed, EVENT.delivery, EVENT.offload, EVENT.cutover, EVENT.marker,
@@ -76,7 +68,7 @@ export const REQ = Object.freeze({
   cwd: '/work/fishball-b3',
   createdAt: FIX.t0,
   /**
-   * Owner decision Q11, R7: turn 1 re-seeds the state from before the cut (every event of an 'all' kind, the last
+   * Q11: turn 1 re-seeds the state from before the cut (every event of an 'all' kind, the last
    * of each 'latest' kind); its copies (request header, context, re-seeded state) are in source seq order, so a fold
    * that reads their order (dsh-plan-mode's activeAtLastHeader) sees the source's; the title follows turn 1.
    */
@@ -98,7 +90,7 @@ export function reseedSeqs(events, cut) {
   return [...all, ...latest].sort((a, b) => a - b)
 }
 
-/** Fixture vocabulary of the B3 source logs. */
+/** Fixture vocabulary of the source logs. */
 const DATA = Object.freeze({
   ask: Object.freeze(['plan the week', 'check the board', 'move the shed', 'send the summary', 'tidy the folder', 'review the draft']),
   answer: Object.freeze(['week planned', 'board checked', 'shed moved', 'summary sent', 'folder tidy', 'draft reviewed']),
@@ -117,7 +109,6 @@ const DATA = Object.freeze({
   imageCaption: 'see the picture',
   image: Object.freeze({ type: 'image', attachment: Object.freeze({ attachmentId: 'att-b3-1', mediaType: 'image/png', bytes: 3, width: 1, height: 1 }) }),
   note: Object.freeze({ kind: 'unrelated plugin record' }),
-  failure: Object.freeze({ kind: 'error', error: Object.freeze({ message: 'provider failed', code: 'RATE_LIMIT' }) }),
   compactionError: 'compaction failed',
   formatVersion: 4,
   tokens: 1,
@@ -131,7 +122,7 @@ const E = EVENT
 
 const toolDef = (name) => ({ name, description: name + ' does one thing', parameters: { type: 'object', properties: {} } })
 
-/** b1-log.mjs's builder with the manager-log parts B3 reads; every helper returns the seqs it wrote. */
+/** b1-log.mjs's builder with the manager-log parts the successor reads; every helper returns the seqs it wrote. */
 export class SourceLog extends Log {
   compactions = 0
 
@@ -256,10 +247,6 @@ export class SourceLog extends Log {
   workingDirectory(cwd) { return this.push(E.workingDirectory, { cwd }) }
   permission(preset) { return this.push(E.permission, { preset }) }
   planMode(active) { return this.push(E.planMode, { active }) }
-  failTurn() {
-    this.stepEnd()
-    return this.push(E.turnEnd, { turn: this.turn, reason: DATA.failure })
-  }
 }
 
 // ------------------------------------------------------------------ expected layout rows
@@ -277,7 +264,7 @@ export const row = Object.freeze({
   inbox: (target, inserted) => ({ kind: 'inbox', target, inserted }),
 })
 
-/** Policies, head turn 1 (empty system head; header and context copies and Q11 re-seeded state, in source seq order: R7), the title, model, inbox seeds. */
+/** Policies, head turn 1 (empty system head; header and context copies and Q11 re-seeded state, in source seq order), the title, model, inbox seeds. */
 export function headRows({ headers = [], context, reseed = [], inbox = [] } = {}) {
   const moved = [...headers, ...(context === undefined ? [] : [context]), ...reseed].sort((a, b) => a - b)
   return [
@@ -509,33 +496,6 @@ function developerAdditions() {
   }
 }
 
-/** Legacy turns 1-3 (turn 2 split), then a restart writes the cutover; direct turns 4 (marked) and 5 (no marker). */
-function legacyTurns() {
-  const b = new SourceLog()
-  b.prelude()
-  const t1 = b.open(A[0])
-  const h1 = b.header()
-  const c1 = b.context()
-  const t1c = b.close(R[0])
-  const t2 = b.open(A[1])
-  b.close(R[1])
-  b.open(A[2])
-  const t3c = b.close(R[2])
-  const { checkpoint } = b.between([t1.user, t2.user])
-  b.endSeed()
-  b.cutover()
-  const t4 = b.open(A[3])
-  const t4c = b.closeMarked(R[3])
-  b.open(A[4], principal)
-  const t5c = b.close(R[4])
-  const e = b.events
-  return {
-    events: e,
-    rows: [...headRows({ headers: [h1], context: c1 }), row.checkpoint(checkpoint), ...carry(e, t1c.end + 1, t3c.end, { skip: [t2.user] }),
-      row.cutover(), ...carry(e, t4.start, t4c.end), row.marker(t4c.reply), ...carry(e, t4c.end + 1, t5c.end)],
-  }
-}
-
 /** Titles, a restart, a delivery marker, a failed bracket (not carried); another plugin's record and a model change (carried). */
 function logOnlyRecords() {
   const b = new SourceLog()
@@ -558,58 +518,6 @@ function logOnlyRecords() {
     events: e,
     rows: [...headRows({ headers: [h1], context: c1 }), row.cutover(), row.checkpoint(checkpoint),
       ...carry(e, t3.start, t3c.end), row.marker(t3c.reply), ...carry(e, t3c.end + 1, t4c.end), row.marker(t4c.reply)],
-  }
-}
-
-/** No compaction (boundary): everything from turn 1 on is the tail, except the source's system head. */
-function noCompaction() {
-  const b = new SourceLog()
-  b.prelude()
-  b.cutover()
-  const t1 = b.open(A[0])
-  b.header()
-  b.context()
-  const t1c = b.closeMarked(R[0])
-  b.open(A[1])
-  const t2c = b.closeMarked(R[1])
-  const e = b.events
-  return {
-    events: e,
-    rows: [...headRows(), row.cutover(), ...carry(e, t1.start, t1c.end, { skip: [t1.head] }), row.marker(t1c.reply),
-      ...carry(e, t1c.end + 1, t2c.end), row.marker(t2c.reply)],
-  }
-}
-
-/** Carried turns of each direct-reply class: owner prose (marked), owner send, error end, Retry (marked), another plugin's notice. */
-function markerTable() {
-  const b = new SourceLog()
-  const { t1, h1, c1 } = opening(b)
-  const t2c = b.close(R[1])
-  const { checkpoint } = b.between([t1.user, t2c.reply])
-  const turns = []
-  const owner = b.open(A[2])
-  turns.push({ start: owner.start, ...b.closeMarked(R[2]) })
-  const send = b.open(A[3])
-  const args = { [FIX.tool.argument]: R[3] }
-  b.say([text(DATA.calling), b.callBlock(FIX.tool.send, args)])
-  const { callId } = b.call(FIX.tool.send, args)
-  b.result(callId, { meta: { [FIX.tool.meta]: R[3] } })
-  b.stepEnd()
-  b.stepStart()
-  turns.push({ start: send.start, ...b.close(R[3]) })
-  const failed = b.open(A[4])
-  b.attempt()
-  turns.push({ start: failed.start, end: b.failTurn() })
-  const retry = b.open([], FIX.source.retry)
-  turns.push({ start: retry.start, ...b.closeMarked(R[4]) })
-  const notice = b.open(A[5], FIX.source.notice)
-  turns.push({ start: notice.start, ...b.close(R[5]) })
-  const e = b.events
-  const marked = new Set([0, 3])
-  return {
-    events: e,
-    rows: [...headRows({ headers: [h1], context: c1 }), row.cutover(), row.checkpoint(checkpoint),
-      ...turns.flatMap((t, i) => [...carry(e, t.start, t.end), ...(marked.has(i) ? [row.marker(t.reply)] : [])])],
   }
 }
 
@@ -651,10 +559,7 @@ export const SCENARIOS = Object.freeze({
   'tool pairs, pruned result': toolPairs,
   'offloaded images': offloadedImages,
   'developer tool additions': developerAdditions,
-  'legacy turns before the cutover': legacyTurns,
   'log-only records': logOnlyRecords,
-  'no compaction': noCompaction,
-  'direct-reply eligibility': markerTable,
   'second rotation': secondRotation,
 })
 

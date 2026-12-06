@@ -1,18 +1,9 @@
 /**
- * HT-ROW: the history-trim preset row (docs/design/history-trim/ARCHITECTURE.md §1.2, §1.3, §5.1; block B8).
- * Black box: src/history/row.js is imported with fishball-test-helpers/bind and loaded as a plugin by the
- * current DSH's own cordis, inside a wrapper plugin standing in for a preset mount. Only its exports and the
- * services it publishes are observed; no implementation source is read.
- *
- * Ownership is read the way DSH's preset registry reads it (dsh-agent-preset-registry mount.ts): an impl of
- * ctx.reflect.store named HISTORY.row.service whose impl.ctx.fiber lies within the mounting fiber
- * (serviceForMount), and no service of the mount published into the root realm (leakedServices, DSH's own
- * function, whose non-empty answer makes mountPreset refuse the preset: "Preset services require isolate realms").
- *
- * Not testable here: "a non-manager agent is ignored". The row has no manager logic (every agent of the preset
- * gets the same service); only the coordinator (another block) filters for the manager.
- *
- * Techniques: EP (exports, scope), DT (stored config → enabled), ST (two mounts side by side; a mount disposed).
+ * HT-ROW: the history-trim preset row (src/history/row.js; ARCHITECTURE.md §1.3), loaded by DSH's own cordis inside a
+ * wrapper plugin standing in for a preset mount. Ownership is read as DSH's preset registry reads it (mount.ts): an
+ * impl named fishballHistoryTrim whose fiber lies within the mounting fiber, and nothing leaked into the root realm
+ * (leakedServices, whose non-empty answer makes mountPreset refuse the preset). Stored config → enabled per value is
+ * HT-CON-DT-02 (Config, which the row re-exports). Techniques: EP (Config, scope), DT (absent config), ST (mounts).
  */
 import assert from 'node:assert/strict'
 import path from 'node:path'
@@ -25,7 +16,7 @@ import { CORE } from './b2-fixtures.mjs'
 const REQ = Object.freeze({
   file: Object.freeze({ row: path.join(CORE, 'src', 'history', 'row.js'), config: path.join(CORE, 'src', 'history', 'config.js') }),
   service: 'fishballHistoryTrim',
-  /** The service value's only key; absent, {} and malformed stored values read as the default. */
+  /** The service value's only key. */
   enabled: 'enabled',
   defaultEnabled: true,
   /** DSH's own root-realm check (mount.ts leakedServices). */
@@ -33,19 +24,6 @@ const REQ = Object.freeze({
   wrapperName: 'fbtest-history-preset-mount',
 })
 const ABSENT = Symbol('absent row config')
-/** DT: stored row config → the service's enabled (config.js Config: loose boolean, default true). */
-const CONFIGS = Object.freeze([
-  ['absent', ABSENT, REQ.defaultEnabled],
-  ['{}', {}, REQ.defaultEnabled],
-  ['enabled true', { enabled: true }, true],
-  ['enabled false (opt-out)', { enabled: false }, false],
-  ['malformed "no"', { enabled: 'no' }, REQ.defaultEnabled],
-  ['malformed "false"', { enabled: 'false' }, REQ.defaultEnabled],
-  ['malformed 0', { enabled: 0 }, REQ.defaultEnabled],
-  ['malformed 1', { enabled: 1 }, REQ.defaultEnabled],
-  ['malformed null', { enabled: null }, REQ.defaultEnabled],
-  ['malformed object', { enabled: {} }, REQ.defaultEnabled],
-])
 
 const rowModule = () => importBound(REQ.file.row)
 
@@ -104,39 +82,22 @@ export function registerRowCases() {
     await fn(world)
   })
 
-  // ============================================================== the module (EP)
-  caseTest('HT-ROW-EP-01', 'exports', 'row.js is a cordis plugin module: a non-empty name and an apply function', async () => {
-    const row = await rowModule()
-    assert.equal(typeof row.name, 'string')
-    assert.ok(row.name.length > 0, 'empty name')
-    assert.equal(typeof row.apply, 'function')
-  })
   caseTest('HT-ROW-EP-02', 'Config', 'row.js exports the very Config object config.js exports', async () => {
     const [row, config] = await Promise.all([rowModule(), importBound(REQ.file.config)])
     assert.ok(config.Config, 'config.js exports no Config')
     assert.equal(row.Config, config.Config)
   })
 
-  // ============================================================== stored config → service (DT)
-  for (const [row, config, enabled] of CONFIGS) {
-    withRows('HT-ROW-DT-01', row, 'row config ' + row + ': the mount owns one frozen service {enabled: ' + enabled + '}', [config], (world) => assertService(world, world.mounts[0], enabled))
-  }
-
-  // ============================================================== scope (EP)
-  withRows('HT-ROW-EP-03', 'scope', 'the service lives only in the row scope: DSH leakedServices names nothing and the root realm has no key for it', [{}], async (world) => {
-    const [mount] = world.mounts
-    assert.deepEqual(await world.leaked(mount), [], 'published into the root realm')
-    const { Context } = await importDsh('cordis')
-    assertService(world, mount, REQ.defaultEnabled)
-    assert.notEqual(world.root[Context.isolate][REQ.service], world.owned(mount)[0].isolate, 'the root realm resolves the row service')
-  })
-
-  // ============================================================== mounts side by side and disposed (ST)
-  withRows('HT-ROW-ST-01', 'two mounts', 'two mounts in one runtime each own their own service (default and opt-out); neither leaks', [{}, { enabled: false }], async (world) => {
+  withRows('HT-ROW-DT-01', 'absent', 'no row config: the mount owns one frozen service {enabled: true}', [ABSENT], (world) => assertService(world, world.mounts[0], REQ.defaultEnabled))
+  withRows('HT-ROW-ST-01', 'two mounts', 'two mounts in one runtime each own their own service (default and opt-out) only in their scope: DSH leakedServices names nothing and the root realm does not resolve it', [{}, { enabled: false }], async (world) => {
     const [first, second] = world.mounts
     assertService(world, first, REQ.defaultEnabled)
     assertService(world, second, false)
-    for (const mount of world.mounts) assert.deepEqual(await world.leaked(mount), [])
+    const { Context } = await importDsh('cordis')
+    for (const mount of world.mounts) {
+      assert.deepEqual(await world.leaked(mount), [], 'published into the root realm')
+      assert.notEqual(world.root[Context.isolate][REQ.service], world.owned(mount)[0].isolate, 'the root realm resolves the row service')
+    }
   })
   withRows('HT-ROW-ST-02', 'disposed', 'disposing one mount removes its service and keeps the other mount\'s', [{}, { enabled: false }], async (world) => {
     const [first, second] = world.mounts

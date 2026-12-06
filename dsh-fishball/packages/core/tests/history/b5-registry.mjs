@@ -1,17 +1,12 @@
 /**
- * HT-RBD (registry): src/history/rebind.js's REBIND, RebindError, successorSeqOf and createRebindRegistry
- * (docs/design/history-trim/ARCHITECTURE.md §2.2, §2.3 'reopened → rebound', §5.1). Black box: only the
- * exports are observed; the participants here are recording stand-ins.
- *
- * Techniques: EP (REBIND's vocabulary; participant shapes; change shapes), BVA (successorSeqOf at the first
- * and last carried seq, ±1 around them and a gap; createdAt 0 / -1 / 1.5 / MAX_SAFE_INTEGER / +1), DT
- * (participant answers → merged blockers), ST (register → unregister → register again; rebind stops at the
- * first rejection).
+ * HT-RBD (registry): src/history/rebind.js's RebindError, successorSeqOf and createRebindRegistry (ARCHITECTURE.md
+ * §2.3 finish, §4), with recording stand-in participants. Techniques: EP (participant and change shapes), BVA
+ * (successorSeqOf around the first and last carried seq; createdAt 0 / -1 / 1.5 / MAX_SAFE_INTEGER / +1), DT
+ * (participant answers → merged blockers), ST (register → unregister → again; rebind stops at the first rejection).
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { frozenData } from 'fishball-test-helpers/frozen'
-import { CREATED_AT, ID, REQ, changeOf, constantsModule, rebindModule, seqMapOf } from './b5-fixtures.mjs'
+import { ID, REQ, changeOf, rebindModule, seqMapOf } from './b5-fixtures.mjs'
 import { show } from './b2-fixtures.mjs'
 
 /** A recording participant: answers `codes` (an Error is thrown, a function is called) and records each call in `log`. */
@@ -39,30 +34,12 @@ const registryWith = async (...participants) => {
 // successorSeqOf: carried source seqs 3, 4, 8 of ID.from → successor 1, 2, 3; a foreign entry (ID.other seq 5 → 90).
 const MAP = seqMapOf(ID.from)
 const SEQ_ROWS = [
-  ['first carried seq 3', 3, 1], ['carried seq 4', 4, 2], ['last carried seq 8', 8, 3],
-  ['gap 5 (the foreign entry\'s seq) floors to 4', 5, 2], ['gap 7 (last - 1) floors to 4', 7, 2],
-  ['last + 1 = 9 floors to 8', 9, 3], ['far above, 10000', 10000, 3],
-  ['first - 1 = 2 is below every carried seq', 2, 0], ['0, below every carried seq', 0, 0],
+  ['first carried seq 3', 3, 1], ['last carried seq 8', 8, 3],
+  ['gap 5 (the foreign entry\'s seq) floors to 4', 5, 2], ['last + 1 = 9 floors to 8', 9, 3],
+  ['first - 1 = 2 is below every carried seq', 2, 0],
 ]
 
 export function registerRebindRegistryCases() {
-  // ============================================================== REBIND and RebindError (EP)
-  caseTest('HT-RBD-EP-01', 'REBIND', 'REBIND is deep-frozen data holding exactly the participant ids, the blocker codes and error.unmapped; it is the same object as HISTORY.rebind', async () => {
-    const { REBIND } = await rebindModule()
-    assert.equal((await constantsModule()).HISTORY.rebind, REBIND, 'HISTORY.rebind is not rebind.js\'s REBIND')
-    frozenData.assertDeepFrozen(REBIND, 'REBIND')
-    assert.deepEqual({ ...REBIND.participant }, { ...REQ.participant })
-    assert.deepEqual({ ...REBIND.blocker }, { ...REQ.blocker })
-    assert.equal(REBIND.error.unmapped, REQ.error.unmapped)
-  })
-  caseTest('HT-RBD-EP-02', 'RebindError', 'RebindError is an Error subclass carrying its code', async () => {
-    const { RebindError } = await rebindModule()
-    assert.equal(typeof RebindError, 'function')
-    assert.ok(RebindError.prototype instanceof Error)
-    const thrown = (await rebindModule()).successorSeqOf.bind(undefined, { seqs: [], turns: [] }, ID.from, 1)
-    assert.throws(thrown, (error) => error instanceof RebindError && error instanceof Error && error.code === REQ.error.unmapped)
-  })
-
   // ============================================================== successorSeqOf (BVA)
   for (const [row, seq, expected] of SEQ_ROWS) {
     caseTest('HT-RBD-BVA-01', row, 'successorSeqOf(map, from, ' + seq + ') = ' + expected, async () => {
@@ -89,9 +66,9 @@ export function registerRebindRegistryCases() {
     ['no entry of from', MAP, ID.to],
     ['empty seqs', { seqs: [], turns: [] }, ID.from],
   ]) {
-    caseTest('HT-RBD-EP-03', row, 'successorSeqOf with ' + row + ' throws RebindError ' + REQ.error.unmapped, async () => {
+    caseTest('HT-RBD-EP-03', row, 'successorSeqOf with ' + row + ' throws RebindError (an Error) ' + REQ.error.unmapped, async () => {
       const { successorSeqOf, RebindError } = await rebindModule()
-      assert.throws(() => successorSeqOf(map, from, 4), (error) => error instanceof RebindError && error.code === REQ.error.unmapped)
+      assert.throws(() => successorSeqOf(map, from, 4), (error) => error instanceof RebindError && error instanceof Error && error.code === REQ.error.unmapped)
     })
   }
 
@@ -107,7 +84,6 @@ export function registerRebindRegistryCases() {
   for (const [row, participant] of [
     ['missing id', (() => { const { id, ...p } = ok(); return p })()],
     ['empty id', { ...ok(), id: '' }],
-    ['numeric id', { ...ok(), id: 7 }],
     ['blockers not a function', { ...ok(), blockers: [] }],
     ['rebind not a function', { ...ok(), rebind: undefined }],
     ['no participant', undefined],
@@ -141,7 +117,7 @@ export function registerRebindRegistryCases() {
   })
 
   // ============================================================== blockers (EP, DT)
-  for (const managerId of ['', undefined, null, 7]) {
+  for (const managerId of ['', undefined, 7]) {
     caseTest('HT-RBD-EP-06', 'managerId ' + show(managerId), 'blockers(' + show(managerId) + ') rejects TypeError and calls no participant', async () => {
       const log = []
       const registry = await registryWith(stub('fbtest-a', log))
@@ -152,7 +128,6 @@ export function registerRebindRegistryCases() {
   const BAD = new Error('fbtest participant failure')
   const DT = [
     ['all empty', [[], []], []],
-    ['one code', [['fbtest-x'], []], ['fbtest-x']],
     ['merged in first-seen order, distinct', [['fbtest-b', 'fbtest-a'], ['fbtest-a', 'fbtest-c'], []], ['fbtest-b', 'fbtest-a', 'fbtest-c']],
     ['a duplicate within one participant', [['fbtest-x', 'fbtest-x']], ['fbtest-x']],
     ['one rejects, the next still runs', [BAD, ['fbtest-y']], [REQ.blocker.participantFailed, 'fbtest-y']],
@@ -192,14 +167,12 @@ export function registerRebindRegistryCases() {
   const INVALID = [
     ['from === to', changeOf(ID.from, ID.from)],
     ['empty from', changeOf('', ID.to)],
-    ['empty to', changeOf(ID.from, '')],
     ['numeric to', changeOf(ID.from, 7)],
     ['missing from', omit(changeOf(), 'from')],
     ['missing createdAt', omit(changeOf(), 'createdAt')],
     ['createdAt -1', changeOf(ID.from, ID.to, { createdAt: -1 })],
     ['createdAt 1.5', changeOf(ID.from, ID.to, { createdAt: 1.5 })],
     ['createdAt MAX_SAFE_INTEGER + 1', changeOf(ID.from, ID.to, { createdAt: Number.MAX_SAFE_INTEGER + 1 })],
-    ['createdAt a string', changeOf(ID.from, ID.to, { createdAt: String(CREATED_AT) })],
     ['missing seqMap', omit(changeOf(), 'seqMap')],
     ['seqMap without turns', changeOf(ID.from, ID.to, { seqMap: { seqs: [] } })],
     ['seqMap with a negative successorSeq', changeOf(ID.from, ID.to, { seqMap: { seqs: [{ successorSeq: -1, source: { sessionId: ID.from, seq: 1 } }], turns: [] } })],

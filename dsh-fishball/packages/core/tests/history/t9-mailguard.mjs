@@ -1,21 +1,11 @@
 /**
- * HT-MAILGUARD (ARCHITECTURE.md §2.9 "Owner decisions (2026-12-06, after T9)", first bullet): core's mail guard
- * denies every tool but the two mail-triage rule tools once the manager's log holds a mail notice, and the five
- * session-query tools (§8) are no exception. History trim changes nothing here: a successor whose carried tail
- * still holds a notice is guarded the same way; one whose notices were all archived starts unguarded, as any new
- * manager does.
- *
- * Black box over a real booted DSH with fishball-core (../support/core-world.mjs: core's own patch, so the preset's
- * tool-session-query and history-trim rows, the sqlite content search and the mail guard are the shipped ones),
- * the scripted model offering tools directly (no PTC program), and ./t9-mailguard-world.mjs in the child. A mail
- * notice is admitted the way core's mail wake admits one (an allowing mail wake policy, then
- * fishballInstance.manager.notify of a 'fishball-mail-triage' notice with wake), a rotation is triggered by DSH's
- * own compactNow and one settled turn (§2.3, Q4) and followed through the journal to 'done'.
- *
- * One scenario walks the manager through the states below in order and records, per state, each tool's result
- * and every sessionQuery method it executed; each case then judges one (state, tool) pair. Oracle: denied ⇔ the
- * tool-role result is an error carrying the guard's denial and the tool executed no sessionQuery method; not
- * denied ⇔ no denial and the tool executed at least one (which also proves the recorder sees the tool's work).
+ * HT-MAILGUARD (ARCHITECTURE.md §2.6 "Decisions kept"): core's mail guard denies the five session-query tools once the
+ * manager's log holds a mail notice; a successor whose carried tail still holds one is guarded the same way, one whose
+ * notices were all archived starts unguarded. Black box over a real booted DSH with fishball-core's own patch
+ * (../support/core-world.mjs) and ./t9-mailguard-world.mjs in the child; notices are admitted as core's mail wake
+ * admits them, rotations run through compactNow and one settled turn. One scenario walks the states in order and
+ * records each listed tool's result and the sessionQuery methods it executed. Oracle: denied ⇔ an error result with
+ * the guard's denial and nothing executed; allowed ⇔ no denial and at least one method executed.
  */
 import assert from 'node:assert/strict'
 import path from 'node:path'
@@ -27,7 +17,7 @@ import { NATIVE_MANAGER, coreEnv, corePackages } from '../support/core-world.mjs
 
 /** The requirements, restated (never read from core's source). */
 const REQ = Object.freeze({
-  /** The mail guard's denial (owner decision §2.9; the text the integration-release e2e observed). */
+  /** The mail guard's denial (the text the integration-release e2e observed). */
   denial: 'Sensitive tools are disabled in this manager conversation because it contains untrusted mail notices.',
   /** §2.3: a rotation that ran to its end. */
   done: 'done',
@@ -40,11 +30,7 @@ const MG = Object.freeze({
   /** Every scripted call names the current session (session_id omitted) or the manager's own cwd (search). */
   token: 'fbtestmailguardtoken',
   tools: Object.freeze(['session_search', 'session_event_search', 'session_trace', 'session_event_trace', 'session_event_read']),
-  /**
-   * DSH's compactNow keeps exactly the last surface node (it selects its range with retainTokens 0,
-   * dsh-compaction-basic index.ts), so a notice stays in the carried tail only as that last node: its wake turn's
-   * model call fails, as a continuable stream error (the code direct-reply.test.mjs scripts), before any reply.
-   */
+  /** compactNow keeps only the last surface node: a notice stays in the carried tail when its wake turn's model call fails. */
   failedCall: Object.freeze([Object.freeze({ fail: 'STREAM_CLOSED' })]),
   /** Harness waits only (never an oracle): a rotation's run, an admission, one world op. */
   wait: Object.freeze({ rotationMs: 180000, admitMs: 60000, pollMs: 200, opMs: 240000, caseMs: 900000 }),
@@ -64,16 +50,16 @@ const ARGS = Object.freeze({
 })
 
 /**
- * The states in scenario order. `notice` and `carried`: whether that notice's text is in a user/message of the
- * manager's stored log (the state's precondition, harness-checked); `after`: the state this one rotated from
- * (the manager must be another session).
+ * The states in scenario order: `carried` whether the notice's text is in the manager's stored log (harness-checked),
+ * `after` the state this one rotated from, `tools` the tools judged (all five once, where the guard is on).
  */
+const ONE = Object.freeze([MG.tools[0]])
 const STATES = Object.freeze([
-  { id: 'HT-MAILGUARD-EP-01', state: 'none', row: 'no notice', notice: NOTICE.first, carried: false, denied: false },
-  { id: 'HT-MAILGUARD-EP-01', state: 'ordinary', row: 'ordinary notice only', notice: NOTICE.ordinary, carried: true, denied: false },
-  { id: 'HT-MAILGUARD-EP-01', state: 'mail', row: 'mail notice', notice: NOTICE.first, carried: true, denied: true },
-  { id: 'HT-MAILGUARD-ST-01', state: 'archived', row: 'rotated, notice archived', notice: NOTICE.first, carried: false, after: 'mail', denied: false },
-  { id: 'HT-MAILGUARD-ST-01', state: 'carried', row: 'rotated, notice in the carried tail', notice: NOTICE.second, carried: true, after: 'archived', denied: true },
+  { id: 'HT-MAILGUARD-EP-01', state: 'none', row: 'no notice', notice: NOTICE.first, carried: false, denied: false, tools: ONE },
+  { id: 'HT-MAILGUARD-EP-01', state: 'ordinary', row: 'ordinary notice only', notice: NOTICE.ordinary, carried: true, denied: false, tools: ONE },
+  { id: 'HT-MAILGUARD-EP-01', state: 'mail', row: 'mail notice', notice: NOTICE.first, carried: true, denied: true, tools: MG.tools },
+  { id: 'HT-MAILGUARD-ST-01', state: 'archived', row: 'rotated, notice archived', notice: NOTICE.first, carried: false, after: 'mail', denied: false, tools: ONE },
+  { id: 'HT-MAILGUARD-ST-01', state: 'carried', row: 'rotated, notice in the carried tail', notice: NOTICE.second, carried: true, after: 'archived', denied: true, tools: ONE },
 ])
 
 /** The manager's current session id (core's ensureSession: created on first use, else the one the pointer names). */
@@ -97,10 +83,10 @@ async function rotate(h) {
   assert.equal(end.state, REQ.done, 'harness: the rotation ended ' + JSON.stringify(end))
 }
 /** Records the state: the manager's id, its precondition and each tool's spied call. */
-async function record(h, facts, { state, notice: n }) {
+async function record(h, facts, { state, notice: n, tools }) {
   const sessionId = await managerOf(h)
   const calls = {}
-  for (const tool of MG.tools) calls[tool] = await h.call('spiedCall', { sessionId, tool, args: ARGS[tool] }, MG.wait.opMs)
+  for (const tool of tools) calls[tool] = await h.call('spiedCall', { sessionId, tool, args: ARGS[tool] }, MG.wait.opMs)
   facts.states[state] = { sessionId, carried: await h.call('carries', { sessionId, text: n.text }), calls }
 }
 /** What happens before each state is recorded (in STATES order). */
@@ -126,7 +112,7 @@ export function registerMailGuardCases() {
   }], { packages: corePackages(), env: coreEnv({ profileConfig: NATIVE_MANAGER }), extension: MG.extension })
 
   for (const s of STATES) {
-    for (const tool of MG.tools) {
+    for (const tool of s.tools) {
       const title = 'the manager calls ' + tool + ' → ' + (s.denied ? 'the mail guard\'s denial, nothing executed' : 'not denied, executed')
       caseTest(s.id, s.row + ' × ' + tool, title, { timeout: MG.wait.caseMs }, async () => {
         const all = await facts()

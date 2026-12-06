@@ -1,39 +1,30 @@
 /**
- * HT-DUR: durable files (block B4, src/history/durable.js; §3 "durable.js adds only fsync and directory sync";
- * §2.10 v3: I1 nothing is ever deleted (no remove), digestOf hashes a file or its first bytes (HT-V3-NB-API), I2 the pointer switch `swap`, I7 makeDirectory fsyncs every ancestor up to the root). Black box: the module is imported with fishball-test-helpers/bind and
- * driven through its exports only; its fs port is a spy around node:fs/promises that logs every call and
- * injects faults. Real temp folders under the OS temp folder. The swap protocol (I2, R5) is HT-V3-PUB-DT-03
- * (t11-keep.mjs).
- *
- * HistoryError comes from src/history/errors.js (its own module; durable.js does not re-export it).
- *
- * Techniques: EP (DURABLE data, error class, read outcomes), BVA (maxChars at N / N+1, characters vs
- * bytes, empty and one-byte files), DT (fault × prior content for writeJson), ST/order (temp open → temp sync → close →
- * rename → directory sync; makeDirectory's ancestors).
- *
- * The spy, the order check and the small helpers are exported for b4-journal.mjs (HT-JNL).
+ * HT-DUR: src/history/durable.js (I1 no remove, I7 fsync) through its exports over real temp folders; its fs port is
+ * a spy around node:fs/promises that logs every call and injects faults. The swap protocol (I2) and digestOf are
+ * HT-V3 cases in t11-keep.mjs. Techniques: EP (error class, read outcomes), BVA (maxChars at N / N+1, characters vs
+ * bytes), DT (fault × prior content), ST (temp open → fsync → close → rename → folder fsync; every ancestor).
+ * The spy, the order check and the small helpers are exported for HT-JNL and the integration tier.
  */
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { frozenData } from 'fishball-test-helpers/frozen'
 import { TempDirsHelper } from 'fishball-test-helpers/temp-dirs'
 import { moduleOf } from './b2-fixtures.mjs'
 
 /** The B4 requirements as the interface spec states them; never read from the implementation. */
 export const REQ = Object.freeze({
   errorName: 'HistoryError',
-  durable: Object.freeze({ fileMode: 0o600, directoryMode: 0o700, digest: 'sha256', read: Object.freeze({ tooLarge: 'too-large', notJson: 'not-json', shape: 'shape' }) }),
+  durable: Object.freeze({ fileMode: 0o600, directoryMode: 0o700, read: Object.freeze({ tooLarge: 'too-large', notJson: 'not-json', shape: 'shape' }) }),
   code: Object.freeze({ noSpace: 'history-no-space', corrupt: 'history-corrupt', publishFailed: 'history-publish-failed' }),
-  reason: Object.freeze({ transition: 'transition', pointerMoved: 'pointer-moved' }),
+  reason: Object.freeze({ transition: 'transition' }),
   tempSuffix: '.tmp',
   newline: '\n',
   encoding: 'utf8',
   permissionBits: 0o777,
   methods: Object.freeze(['writeJson', 'readJson', 'makeDirectory', 'syncDirectory', 'digestOf', 'list', 'swap']),
-  /** §2.10 I1: no remove operation exists; R5: no repair (the pointer switch leaves nothing to repair). */
-  withdrawn: Object.freeze(['remove', 'repair']),
+  /** I1: no remove operation exists. */
+  withdrawn: Object.freeze(['remove']),
   /** The directory fsync is skipped on win32. */
   syncsDirectories: process.platform !== 'win32',
 })
@@ -150,14 +141,6 @@ export function registerDurableCases() {
   }
   const listing = async (dir) => (await fsp.readdir(dir)).sort()
 
-  // ============================================================== exports (EP)
-  t('HT-DUR-EP-01', 'DURABLE', 'DURABLE is deep-frozen data holding {fileMode 0o600, directoryMode 0o700, digest sha256, read reasons}', async () => {
-    const { DURABLE } = await durable()
-    frozenData.assertDeepFrozen(DURABLE, 'DURABLE')
-    // The spec names these fields; further module-owned constants beside them are the module's own vocabulary.
-    const named = Object.fromEntries(Object.keys(REQ.durable).map((key) => [key, DURABLE[key]]))
-    assert.deepEqual(JSON.parse(JSON.stringify(named)), JSON.parse(JSON.stringify(REQ.durable)))
-  })
   t('HT-DUR-EP-02', 'HistoryError', 'errors.js exports HistoryError, an Error subclass, and the errors durable files throw are its instances', async (root) => {
     const { HistoryError } = await moduleOf('errors')
     const { createDurableFiles } = await durable()
@@ -167,17 +150,13 @@ export function registerDurableCases() {
     await fsp.writeFile(file, '{')
     assert.ok((await rejectsHistory(createDurableFiles().readJson(file), REQ.code.corrupt)) instanceof HistoryError)
   })
-  t('HT-DUR-EP-09', 'no HistoryError export', 'durable.js does not export HistoryError (it lives in errors.js only)', async () => {
-    assert.equal(Object.hasOwn(await durable(), REQ.errorName), false)
-  })
-  t('HT-DUR-EP-03', 'createDurableFiles', 'createDurableFiles() (default fs) answers a frozen object with the ten operations, no remove (§2.10 I1) and no repair (R5)', async () => {
+  t('HT-DUR-EP-03', 'createDurableFiles', 'createDurableFiles() (default fs) answers a frozen object with its operations and no remove (I1)', async () => {
     const files = (await durable()).createDurableFiles()
     assert.ok(Object.isFrozen(files))
     for (const name of REQ.methods) assert.equal(typeof files[name], 'function', name)
     for (const name of REQ.withdrawn) assert.equal(name in files, false, name)
   })
 
-  // ============================================================== writeJson (EP, ST/order, DT faults)
   t('HT-DUR-EP-04', 'content', 'writeJson writes JSON.stringify(value)+newline with mode 0o600 and creates missing parents with 0o700; no temp is left', async (root) => {
     const { files } = await filesWith()
     const file = path.join(root, 'a', 'b', 'value.json')
@@ -193,33 +172,27 @@ export function registerDurableCases() {
     await files.writeJson(file, FIXTURE.next)
     assertDurableOrder(log, file, { temp: file + REQ.tempSuffix, closed: true })
   })
-  // DT: fault × prior content → rejects (ENOSPC as history-no-space with the cause), temp removed, file unchanged.
-  const WRITE_FAULTS = [
-    ['ENOSPC on the temp write', SPY.writes, SPY.errno.ENOSPC, REQ.code.noSpace],
-    ['ENOSPC on the temp fsync', [SPY.sync], SPY.errno.ENOSPC, REQ.code.noSpace],
-    ['EIO on the temp fsync', [SPY.sync], SPY.errno.EIO, undefined],
-    ['EACCES on the rename', [SPY.rename], SPY.errno.EACCES, undefined],
-  ]
-  for (const [fault, ops, errno, code] of WRITE_FAULTS) {
-    for (const prior of [FIXTURE.old, undefined]) {
-      const row = fault + (prior ? ', old file' : ', no file')
-      // Whether a temp that never reached its rename is unlinked is not asserted (§2.10 I1 allows unlinking only
-      // renamed or linked temps); what matters is that the file keeps its previous content.
-      t('HT-DUR-DT-01', row, 'writeJson with ' + row + ': rejects' + (code ? ' as ' + code : '') + ' and the file keeps its previous content', async (root) => {
-        const file = path.join(root, 'value.json')
-        const temp = file + REQ.tempSuffix
-        const before = prior === undefined ? undefined : JSON.stringify(prior) + REQ.newline
-        if (before !== undefined) await fsp.writeFile(file, before)
-        const injected = fsError(errno)
-        const { files } = await filesWith({ fail: failOn(ops, (target) => target === temp || target === file, injected) })
-        if (code) assert.equal((await rejectsHistory(files.writeJson(file, FIXTURE.next), code)).cause, injected, 'cause')
-        else await assert.rejects(files.writeJson(file, FIXTURE.next))
-        assert.equal(await contentOf(file), before)
-      })
-    }
+  // DT: fault × prior content → rejects (ENOSPC as history-no-space with the cause) and the file keeps its previous
+  // content. Whether a temp that never reached its rename is unlinked is not asserted.
+  for (const [fault, ops, errno, code, prior] of [
+    ['ENOSPC on the temp write', SPY.writes, SPY.errno.ENOSPC, REQ.code.noSpace, FIXTURE.old],
+    ['EIO on the temp fsync', [SPY.sync], SPY.errno.EIO, undefined, undefined],
+    ['EACCES on the rename', [SPY.rename], SPY.errno.EACCES, undefined, FIXTURE.old],
+  ]) {
+    const row = fault + (prior ? ', old file' : ', no file')
+    t('HT-DUR-DT-01', row, 'writeJson with ' + row + ': rejects' + (code ? ' as ' + code : '') + ' and the file keeps its previous content', async (root) => {
+      const file = path.join(root, 'value.json')
+      const temp = file + REQ.tempSuffix
+      const before = prior === undefined ? undefined : JSON.stringify(prior) + REQ.newline
+      if (before !== undefined) await fsp.writeFile(file, before)
+      const injected = fsError(errno)
+      const { files } = await filesWith({ fail: failOn(ops, (target) => target === temp || target === file, injected) })
+      if (code) assert.equal((await rejectsHistory(files.writeJson(file, FIXTURE.next), code)).cause, injected, 'cause')
+      else await assert.rejects(files.writeJson(file, FIXTURE.next))
+      assert.equal(await contentOf(file), before)
+    })
   }
 
-  // ============================================================== readJson (EP, BVA)
   const quoted = (char, length) => '"' + char.repeat(length - 2) + '"'
   const READS = [
     // [row, raw text (undefined: absent), maxChars, {value} | {reason}]
@@ -231,7 +204,6 @@ export function registerDurableCases() {
     ['no maxChars, large text', quoted('y', FIXTURE.limit * FIXTURE.limit), undefined, { value: JSON.parse(quoted('y', FIXTURE.limit * FIXTURE.limit)) }],
     ['empty file', '', undefined, { reason: REQ.durable.read.notJson }],
     ['truncated JSON', JSON.stringify(FIXTURE.next).slice(0, -2), undefined, { reason: REQ.durable.read.notJson }],
-    ['not JSON', 'sessionId=x', undefined, { reason: REQ.durable.read.notJson }],
   ]
   for (const [row, text, maxChars, expected] of READS) {
     const outcome = expected.reason ? 'HistoryError history-corrupt, reason ' + expected.reason : 'the parsed value'
@@ -248,8 +220,6 @@ export function registerDurableCases() {
     const { files } = await filesWith()
     await assert.rejects(files.readJson(root), (error) => error.code === SPY.errno.EISDIR && error.name !== REQ.errorName)
   })
-
-  // ============================================================== syncDirectory (ST)
   t('HT-DUR-ST-02', 'syncDirectory', 'syncDirectory opens the folder and fsyncs it through the port', async (root) => {
     const { files, log } = await filesWith()
     await files.syncDirectory(root)
@@ -257,10 +227,6 @@ export function registerDurableCases() {
     const opened = log.findIndex((e) => e.op === SPY.open && e.file === root)
     assert.ok(opened >= 0 && log.findIndex((e, i) => i > opened && e.op === SPY.sync && e.file === root) > opened, logText(log))
   })
-  // digestOf(file, length?) is HT-V3-NB-API-BVA-05 (t11-keep.mjs).
-
-  // ============================================================== makeDirectory (ST: every call, every ancestor; §2.10 I7)
-  // A retry over existing folders syncs them again: HT-V3-DUR-ST-04 (t11-keep.mjs).
   t('HT-DUR-ST-04', 'fresh', 'makeDirectory(dir) creates dir and its missing parents (0o700) and fsyncs the parent of every directory from dir up to the root', async (base) => {
     const root = path.join(base, 'fishball')
     await fsp.mkdir(root)

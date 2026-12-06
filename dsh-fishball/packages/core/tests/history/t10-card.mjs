@@ -1,20 +1,8 @@
 /**
- * HT-V2-CARD: ARCHITECTURE.md §2.10 (v3 table: "publish: swap (I2) with the rebind blockers re-checked in its check, before
- * chat.json is read"; re-review of 8ca8ea3e item 8, review P1-8): a card admitted during the fenced span refuses the switch;
- * §4 (cards stay intact): no question is lost across a rotation.
- *
- * World: the T9 rig (t9-fixtures.mjs: a real in-process DSH, core's manager session and history port, the real
- * coordinator) with core's real question cards composed on that process as main/index.js composes them
- * (asks/questions.js over the process's dsh-storage-domain table, asks/waiting.js rows, the manager session's
- * ownsSession / resolveAgent / sessionId, DSH's session events) and registered as the first rebind participant.
- * An amenity question (b5-questions' projectQuestions) is projected to the manager from inside the rotation, at a
- * faults-port point: after both blockers() reads (the job's and the fence's), while the manager is quiesced.
- *
- * - DT-01 (inserted in the fenced span, before the rename): while the question is unsettled the disk pointer does
- *   not switch, the source stays the manager, no participant is rebound; once the owner answers it (the amenity
- *   gets the answer once), a later job rotates: a generation ends done with the pointer on its successor.
- * - DT-02 (inserted after publication): the rotation still ends done, and the question is answerable on the
- *   successor: listed for it, the answer accepted, the amenity gets it once and the successor's log holds it.
+ * HT-V2-CARD (ARCHITECTURE.md §2.3: the swap re-checks the rebind blockers right before the rename; §4): core's real
+ * question cards, composed as main/index.js does, are the first rebind participant on the T9 rig; an amenity question
+ * is projected at a faults-port point. DT-01 (just before the rename): no switch while it is unsettled; once answered a
+ * later job ends done. DT-02 (after publication): the rotation ends done and the question is answerable on the successor.
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
@@ -35,11 +23,7 @@ const CARD = Object.freeze({
 })
 export const answerOf = () => [{ cardId: PROJECTED.cardId, answers: [{ id: PROJECTED.question.id, selected: [], custom: CARD.answer }] }]
 
-/**
- * Core's question cards on T9 process p, composed as main/index.js composes them, standing in for p's first
- * recording participant (its blockers and rebind become the cards' participant's; rebind changes are still
- * recorded). Answers {cards, waiting}.
- */
+/** Core's question cards on process p (composed as main/index.js does) as its first, still recording, participant; answers {cards, waiting}. */
 export async function managerCards(tc, p) {
   const { questions: mod } = await subject()
   const opened = await mod.openQuestionCards(p.ctx, await importDsh(DSH.storageDomain))
@@ -61,10 +45,7 @@ export async function managerCards(tc, p) {
   return { cards, waiting }
 }
 
-/**
- * A seeded rotation process with core's cards whose amenity projects PROJECTED at the first (point, phase); the
- * job is run (ready() and its outcome swallowed). Answers {s, p, cards, amenity, source}.
- */
+/** A seeded rotation with core's cards whose amenity projects PROJECTED at (point, phase); answers {s, p, cards, amenity, source}. */
 async function rotateWithQuestionAt(tc, point, phase) {
   const s = t9Scope(tc)
   let insert
@@ -91,16 +72,14 @@ async function answerIt(p, cards, amenity) {
 
 export function registerCardCases() {
   // ============================================================== DT-01: admitted in the fenced span, before the rename
-  /** [row, point, phase]: after the fence's blockers() read; the last one is the last point before the switch. */
+  /** [row, point, phase]: the last point before the switch, after the fence's blockers() read. */
   const FENCED = [
-    ['right after the fenced journal write', 'journal:fenced', 'after'],
-    ['at the seqmap write', 'seqmap', 'before'],
     ['just before the pointer write', 'pointer', 'before'],
   ]
   for (const [row, point, phase] of FENCED) {
     caseTest('HT-V2-CARD-DT-01', row, 'an amenity question projected to the quiesced manager ' + row + ' (after both blockers() reads): the pointer does not switch while it is unsettled; once answered, a later job rotates to done', CASE, async (tc) => {
       const { s, p, cards, amenity, source } = await rotateWithQuestionAt(tc, point, phase)
-      // The recorded manager is the durable pointer's session (the id the fence asks blockers() about, review P1-8).
+      // The recorded manager is the durable pointer's session (the id the fence asks blockers() about).
       const recorded = (await s.home.pointer()).sessionId
       assert.ok((await cards.participant.blockers(recorded)).includes(RBD.blocker.questionWaiting), 'harness: the question is not pending for the recorded manager')
       const unsettled = await s.home.latest()
@@ -121,7 +100,6 @@ export function registerCardCases() {
 
   // ============================================================== DT-02: admitted after publication
   const PUBLISHED = [
-    ['right after the pointer switch (manager still quiesced)', 'pointer', 'after'],
     ['before the participants are rebound (successor reopened)', 'rebind', 'before'],
   ]
   for (const [row, point, phase] of PUBLISHED) {

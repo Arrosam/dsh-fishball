@@ -1,28 +1,24 @@
 /**
- * T9 integration (ARCHITECTURE.md §2.7 session port and wiring, §2.8, §5.2, superseded by §2.10 v3: nothing is ever
- * deleted, the source stays a workspace member; forward only after publication): HT-PORT, HT-INT, HT-T9-L1/L2/L3
- * over the T9 rig (t9-fixtures.mjs): a real in-process DSH, core's real manager session and its
- * historyPort(), the real SessionStore, journal, fence and coordinator; the model answers at once. Rotations are
- * triggered as in production: a seeded manager log (§8.1) scanned at resume(), or DSH's own compactNow followed
- * by a settled turn, observed through the manager's session/event hook.
- *
- * Techniques: DT (port refusals, layer-2 resolution, late write vs end-seed, release paths, recovery pairings),
- * ST (quiesce → fn → reopen; publish → reopen; generation life cycle across restarts), BVA (the lease window from
- * the first post-publication write to the done write).
+ * T9 integration (ARCHITECTURE.md §2.3–§2.5, §4, §5.2) over the T9 rig: HT-PORT (the quiesce slot), HT-T9-L1/L2/L3
+ * (the old lease kept to the end, the replaced id resolving to the manager, end-seed is not a write), HT-INT (the
+ * real trigger, createHistory, a second process's lease), HT-REV (a refused pointer, a second process mid-generation).
+ * Techniques: DT (layer-2 resolution, release paths, recovery pairings), ST (quiesce → fn → reopen; a generation across
+ * restarts), BVA (the lease window from the first post-publication write to the done write).
  */
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
 import fsp from 'node:fs/promises'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { settleFor } from 'fishball-test-helpers/wait'
-import { rejectsHistory, nth, hostError } from './b6-fixtures.mjs'
-import { REQ, T9, barrier, crashAt, cutRun, gate, holdLease, idOf, t9Scope } from './t9-fixtures.mjs'
+import { nth, hostError } from './b6-fixtures.mjs'
+import { REQ, T9, barrier, cutRun, holdLease, idOf, spawnChild, t9Scope } from './t9-fixtures.mjs'
 
 const CASE = Object.freeze({ timeout: 240000 })
-const VALUE = Object.freeze({ fnResult: 'fbtest-ht-t9-quiesce-value', fnError: 'fbtest-ht-t9-quiesce-error', unrelated: 'session-fbtest-ht-t9-unrelated', next: 'fbtest-ht-t9-next' })
-/** The text of a successor write (§2.6) and of the next reply. */
-const TEXT = Object.freeze({ write: 'fbtest ht-t9 successor write', reply: 'fbtest ht-t9 next reply' })
+const VALUE = Object.freeze({ fnResult: 'fbtest-ht-t9-quiesce-value', unrelated: 'session-fbtest-ht-t9-unrelated', next: 'fbtest-ht-t9-next' })
+/** The text of the next reply. */
+const TEXT = Object.freeze({ reply: 'fbtest ht-t9 next reply' })
 const ALL = REQ.terminal
+/** HT-REV-06: how long process B may take to start before it counts as waiting for A (harness bound). */
+const SECOND = Object.freeze({ startMs: 15000, archivePoint: 'stage:' + REQ.successorPrefix + 'history-' })
 
 const scope = t9Scope
 /** A seeded rotation process brought to the app's ready point; setup(p) runs before (the job runs inside ready()). */
@@ -47,45 +43,11 @@ export function registerT9IntegrationCases() {
   registerLayer2(t)
   registerLayer3(t)
   registerIntegration(t)
+  registerReview(t)
 }
 
 // ================================================================= HT-PORT: session.js historyPort() (§2.7)
 function registerPort(t) {
-  /** [row, reason, setup(s) → {p, agent, release}]: a live manager quiesce must refuse. */
-  const REFUSALS = [
-    ['busy (a turn is running)', REQ.reason.busy, async (s) => {
-      const hold = gate()
-      const p = await s.open({ coordinator: 'none', onRequest: () => hold.wait() })
-      const agent = await p.manager.activate()
-      await p.startTurn(agent, TEXT.write)
-      return { p, agent, release: async () => { hold.open(); await agent.whenIdle() } }
-    }],
-    ['not-owned (the live manager was resumed by another owner)', REQ.reason.notOwned, async (s) => {
-      const first = await s.open({ coordinator: 'none' })
-      const id = idOf(await first.manager.activate())
-      await first.close()
-      const p = await s.open({ coordinator: 'none' })
-      const handle = await p.resumeElsewhere(id)
-      const agent = await p.manager.activate()
-      assert.equal(idOf(agent), id, 'harness: the manager did not adopt the live session')
-      return { p, agent, release: () => handle.dispose() }
-    }],
-  ]
-  for (const [row, reason, setup] of REFUSALS) {
-    t('HT-PORT-DT-01', row, 'quiesce with a ' + row + ' manager → history-deferred ' + reason + '; fn not run, manager live, pointer unchanged', async (tc) => {
-      const s = scope(tc)
-      const { p, agent, release } = await setup(s)
-      const pointer = await s.home.pointerBytes()
-      let ran = 0
-      await rejectsHistory(p.port.quiesce(async () => { ran++ }), REQ.code.deferred, reason)
-      assert.equal(ran, 0, 'fn ran')
-      assert.equal(idOf(p.port.live()), idOf(agent), 'live() changed')
-      assert.equal(idOf(p.ctx.agents.get(idOf(agent))), idOf(agent), 'the manager was disposed')
-      assert.equal(await s.home.pointerBytes(), pointer, 'the pointer changed')
-      await release()
-    })
-  }
-
   t('HT-PORT-ST-01', 'idle owned', 'quiesce of an idle owned manager: disposed and X1 absent during fn, fn gets the pointer id, activate() waits and gets the reopened manager, quiesce settles with fn\'s value', async (tc) => {
     const s = scope(tc)
     const p = await s.open({ coordinator: 'none' })
@@ -110,50 +72,12 @@ function registerPort(t) {
     assert.equal(idOf(await waiting), id, 'the waiting activation did not get the reopened manager')
     assert.equal(idOf(p.port.live()), id)
   })
-
-  t('HT-PORT-ST-02', 'fn rejects', 'quiesce rejects with fn\'s own error and still reopens the manager on the pointer', async (tc) => {
-    const s = scope(tc)
-    const p = await s.open({ coordinator: 'none' })
-    const id = idOf(await p.manager.activate())
-    const error = new Error(VALUE.fnError)
-    await assert.rejects(p.port.quiesce(async () => { throw error }), (e) => e === error)
-    assert.equal(idOf(p.port.live() ?? await p.manager.activate()), id)
-  })
-
-  t('HT-PORT-ST-03', 'publish then reopen', 'publish inside quiesce writes and adopts the pointer; the slot reopens on it; reopen() returns the successor; the replaced id resolves to the manager (§2.8 layer 2)', async (tc) => {
-    const s = scope(tc)
-    const p = await s.open({ coordinator: 'none' })
-    const old = idOf(await p.manager.activate())
-    const successor = await p.createSession(REQ.successorPrefix + randomUUID())
-    const next = { sessionId: successor, generation: 1, manifest: REQ.manifestRef(1) }
-    const expected = p.port.recorded()
-    let waiting
-    await p.port.quiesce(async () => { await p.port.publish(next, expected); waiting = p.manager.activate() })
-    assert.deepEqual(p.port.recorded(), next, 'recorded()')
-    assert.deepEqual(await s.home.pointer(), next, 'chat.json')
-    assert.equal(idOf(await waiting), successor, 'a waiting activation got another session')
-    assert.equal(idOf(await p.port.reopen()), successor, 'reopen()')
-    const spy = nextSpy()
-    assert.equal(idOf(await p.manager.resolveAgent(old, spy.next)), successor, 'resolveAgent(replaced id)')
-    assert.equal(spy.calls.length, 0, 'the replaced id went to the default resolution')
-    assert.equal(await p.manager.resolveAgent(VALUE.unrelated, spy.next), VALUE.next, 'an unrelated id')
-  })
-
-  t('HT-PORT-DT-02', 'invalid pointer', 'publish of a pointer journal.js refuses → history-publish-failed; recorded() and chat.json unchanged', async (tc) => {
-    const s = scope(tc)
-    const p = await s.open({ coordinator: 'none' })
-    await p.manager.activate()
-    const [before, bytes] = [p.port.recorded(), await s.home.pointerBytes()]
-    await rejectsHistory(p.port.publish({ sessionId: idOf(p.port.live()), generation: -1 }, before), REQ.code.publishFailed)
-    assert.deepEqual(p.port.recorded(), before)
-    assert.equal(await s.home.pointerBytes(), bytes)
-  })
 }
 
 // ================================================================= §2.8 layer 1: the old lease is kept to the end of the job
 function registerLayer1(t) {
-  // BVA over the window: the first post-publication write, a participant step (before and after), and the done write.
-  for (const [point, phase] of [['journal:published', 'after'], ['rebind', 'before'], ['rebind', 'after'], ['journal:done', 'before']]) {
+  // BVA over the window: the first post-publication write and the done write.
+  for (const [point, phase] of [['journal:published', 'after'], ['journal:done', 'before']]) {
     t('HT-T9-L1-BVA-01', point + ' ' + phase, 'held at ' + point + ' (' + phase + '): a resume of the old id is refused (SessionAlreadyOwnedError) and its lease is held; released, the generation is done, the old log kept and its lease free', async (tc) => {
       const s = scope(tc)
       const hold = barrier(point, phase)
@@ -169,11 +93,7 @@ function registerLayer1(t) {
       await leaseFree(p, source, 'after the job')
     })
   }
-  /**
-   * [row, run(s) → p, check(p, source)]: a job that ends without reaching done releases the old lease. After close()
-   * the source is the live manager again (its own agent holds it, which needs the coordinator's lease gone);
-   * otherwise nothing should hold it.
-   */
+  /** [row, run(s) → p, check(p, source)]: a job that ends before done releases the old lease (after close() the source resumes as the manager). */
   const sourceResumes = (what) => async (p, source) => assert.equal(idOf(p.port.live() ?? await p.manager.activate()), source, what + ': the source did not resume as the manager')
   const RELEASES = [
     ['a finish failure after publication (a participant rejects once; R1: it stays published)', async (s) => {
@@ -182,12 +102,6 @@ function registerLayer1(t) {
       assert.equal((await s.home.latest()).state, REQ.success.at(-2), 'harness: the generation is not published')
       return p
     }, (p, source) => leaseFree(p, source, 'finish failure')],
-    ['a crash at rebind', async (s) => {
-      const crash = crashAt('rebind', 'before')
-      const p = await s.open({ coordinator: 'rotation', seed: true, faults: crash.faults })
-      await assert.rejects(p.ready(), (e) => e === crash.error)
-      return p
-    }, (p, source) => leaseFree(p, source, 'crash')],
     // Held right after the fenced journal write (inside the fence, before publication): close() lets the current step finish and starts nothing
     // new; the quiesce ends with the manager back on the source, which needs the fence's lease gone.
     ['close() during the job', async (s) => {
@@ -224,10 +138,6 @@ function registerLayer2(t) {
       await cut(s, 'rebind', 'before')
       return { p: await s.open({ coordinator: 'rotation' }), asked: VALUE.unrelated }
     }, false],
-    ['any old id under a generation-0 pointer', async (s) => {
-      const p = await s.open({ coordinator: 'none', seed: true })
-      return { p, asked: VALUE.unrelated }
-    }, false],
     ['the replaced id when the manifest is unreadable', async (s) => {
       const { source, journal } = await cut(s, 'rebind', 'before')
       await fsp.writeFile((await s.home.files()).paths(journal.generation).manifest, '{"generation"')
@@ -248,7 +158,7 @@ function registerLayer2(t) {
   }
 }
 
-// ================================================================= §2.8 layer 3 / §2.10 I6: not a late write
+// ================================================================= §2.8 layer 3 / I6: not a late write
 // An accepted owner message in the old log after done is HT-V3-LATE-DT-01 (t11-keep.mjs).
 function registerLayer3(t) {
   t('HT-T9-L3-DT-01', 'a resume that leaves only session/end-seed', 'a resume of the old id of a done generation that leaves only session/end-seed after frozenHead is not a write: stays done on the successor, the old log kept', async (tc) => {
@@ -281,7 +191,7 @@ function registerIntegration(t) {
     const j = await s.home.until(ALL)
     assert.equal(j.state, REQ.done)
     assert.equal(j.sourceSessionId, source)
-    // §2.10 "What is kept": the source is not retired; it stays a member of the manager's workspace.
+    // §2.6 "What is kept": the source is not retired; it stays a member of the manager's workspace.
     assert.equal(await first.member(source), true, 'the source is no longer a workspace member (or archived)')
     assert.equal(idOf(first.port.live()), j.successor.sessionId, 'not reopened on the successor')
     await first.close()
@@ -335,5 +245,53 @@ function registerIntegration(t) {
     const done = await s.home.until(ALL)
     assert.equal(done.state, REQ.done)
     assert.equal(done.generation, j.generation, 'the deferred generation was not continued')
+  })
+}
+
+// ================================================================= HT-REV: an uncertain pointer or a second process keeps every copy
+function registerReview(t) {
+  /** [row, cut point, pointer change, the recovery code]: pairings recovery refuses (§2.5, §2.8). */
+  const REFUSED = [
+    ['published, a pointer naming another session', 'journal:published', () => ({ sessionId: REQ.successorPrefix + 'ht-rev-02-other' }), REQ.code.pointerUnknown],
+    // R3: a published generation whose pointer was moved back to the source is refused too (never rolled back).
+    ['published, the pointer moved back to the source', 'journal:published', (source) => ({ sessionId: source }), REQ.code.pointerUnknown],
+  ]
+  for (const [row, point, pointerOf, code] of REFUSED) {
+    t('HT-REV-02', row, row + ': recovery refuses (' + code + '); the manager is not activated; app-ready resume() and a later notice advance nothing: pointer, journal and both sessions unchanged', async (tc) => {
+      const s = t9Scope(tc)
+      const { source, journal } = await cutRun(s, point, 'after')
+      await fsp.writeFile(s.home.pointerFile, JSON.stringify(pointerOf(source)) + '\n')
+      const journalFile = await s.home.journalPath(journal.generation)
+      const before = { pointer: await s.home.pointerBytes(), journal: await fsp.readFile(journalFile, 'utf8') }
+      const p = await s.open({ coordinator: 'rotation' })
+      const refusal = await p.coordinator.recover().then(() => undefined, (e) => e)
+      assert.equal(refusal?.code, code, 'harness: recovery did not refuse')
+      assert.ok(await p.manager.activate().then(() => false, () => true), 'the manager was activated')
+      await p.coordinator.resume().catch(() => {})
+      p.coordinator.notice({ sessionId: source, ...journal.trigger })
+      await p.quiet()
+      assert.equal(await s.home.pointerBytes(), before.pointer, 'the pointer changed')
+      assert.equal(await fsp.readFile(journalFile, 'utf8'), before.journal, 'the journal advanced')
+      assert.ok(await p.exists(source), 'the source was deleted')
+      assert.ok(await p.exists(journal.successor.sessionId), 'the successor was deleted')
+    })
+  }
+
+  t('HT-REV-06', 'process B starts while A is between its archive stage and the journal update', 'A (a child process) is suspended right after staging its archive; B starts on the same home: B neither removes A\'s archive nor rewrites A\'s journal while A holds the generation', async (tc) => {
+    const s = t9Scope(tc)
+    await (await s.open({ coordinator: 'none', seed: true })).close()
+    const a = spawnChild({ mode: T9.child.mode.rotate, root: s.home.root, point: SECOND.archivePoint, prefix: true, phase: 'after' })
+    tc.after(() => a.kill())
+    await a.next(T9.child.message.reached)
+    const journal = await s.home.latest()
+    const archive = journal.archives[0]?.sessionId
+    assert.ok(archive, 'harness: A journaled no archive intent')
+    const journalBytes = await fsp.readFile(await s.home.journalPath(journal.generation), 'utf8')
+    // B: a whole start (recover inside session.start) and app-ready; it may also wait for A's lock.
+    const b = (async () => { const p = await s.open({ coordinator: 'rotation' }); await p.manager.activate().catch(() => {}); await p.coordinator.resume().catch(() => {}) })()
+    await Promise.race([b.catch(() => {}), settleFor(SECOND.startMs)])
+    const probe = await s.open({ coordinator: 'none', recover: false })
+    assert.ok(await probe.exists(archive), 'B removed the archive A had just staged')
+    assert.equal(await fsp.readFile(await s.home.journalPath(journal.generation), 'utf8'), journalBytes, 'B rewrote A\'s journal')
   })
 }

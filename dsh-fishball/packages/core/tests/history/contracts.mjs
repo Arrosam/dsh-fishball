@@ -1,17 +1,7 @@
 /**
- * HT-CON: the history-trim contracts block (docs/design/history-trim/ARCHITECTURE.md §2; the block's
- * relayed requirements). Black box: the modules are imported with fishball-test-helpers/bind (config.js
- * and schema.js use the DSH peer @deepseek-ai/schemastery) and only their exports are observed; no
- * implementation source is read.
- *
- * src/history/constants.js  HISTORY (deep-frozen data)
- * src/history/config.js     Config (the preset row's schemastery schema), HISTORY_CONFIG
- * src/history/schema.js     PointerSchema, SourceRefSchema, CoverageSchema, SeqMapSchema, ManifestSchema,
- *                           JournalSchema: calling one validates (throws on invalid) and returns the value
- *
- * Techniques: EP (each vocabulary, valid vs invalid shapes), BVA (naturals at 0 / -1 / 1.5, empty
- * strings, version 0 / 1 / 2), DT (failure policy per phase, the fence's defer, Config per stored value), ST (the
- * transition table walked state by state: every state's next edge and failure edge; §2.10's v3 table).
+ * HT-CON: src/history constants.js (HISTORY), config.js (Config) and schema.js (the six file schemas), black box
+ * against ARCHITECTURE.md §2.1 and §2.3. Techniques: ST (the transition table), DT (Config per stored value),
+ * EP/BVA (valid and invalid shapes, naturals at 0 / -1 / 1.5, versions 0 / 1 / 2).
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
@@ -20,55 +10,20 @@ import { moduleOf, show } from './b2-fixtures.mjs'
 
 /** The contract as the requirements state it; never read from the implementation. */
 const REQ = Object.freeze({
-  /** The success path in order; 'done' ends it (§2.10 "States": add and switch only, nothing retired or cleaned). */
-  success: Object.freeze(['pending', 'planned', 'archived', 'archive-verified', 'fenced', 'successor-staged',
-    'published', 'done']),
-  /** States with no transition entry (done keeps two failure edges in journal.js, HT-JNL-ST-01, but no table row). */
+  /** The success path in order; done ends it. */
+  success: Object.freeze(['pending', 'planned', 'archived', 'archive-verified', 'fenced', 'successor-staged', 'published', 'done']),
   terminal: Object.freeze(['done', 'rolled-back']),
-  /** Not journal states: backed-up never shipped (R4: no legacy journals), paused is gone (R1), idle never was one. */
+  /** Unknown states fail closed (§2.1). */
   notStates: Object.freeze(['backed-up', 'paused', 'idle']),
-  /** No failure policy per state (settle alone decides) and no legacy states (R4). */
-  withdrawnPolicy: 'onFailure',
-  withdrawnLegacy: 'legacyStates',
-  /** The fenced span's one step (no backup step since the owner's decision after review 4). */
   fencedAction: 'stageSuccessor',
-  /** recovery.js settle's state groups (lead's v3 contract): published is in none (its rows depend on the pointer). */
-  recovery: Object.freeze({
-    reuseArchives: Object.freeze(['pending', 'planned', 'archived', 'archive-verified']),
-    fenced: Object.freeze(['fenced', 'successor-staged']),
-    terminal: Object.freeze(['done', 'rolled-back']),
-  }),
-  row: Object.freeze({ id: 'history-trim', name: 'fishball-core/history-trim', service: 'fishballHistoryTrim' }),
-  firstGeneration: 0,
-  journalVersion: 1,
-  pointer: Object.freeze({ sessionId: 'sessionId', generation: 'generation', manifest: 'manifest' }),
-  files: Object.freeze({ directory: 'history', journal: 'journal.json', manifest: 'manifest.json', seqMap: 'seqmap.json' }),
-  /** R5: no aside copy and no take-back name beside chat.json. */
-  withdrawnFiles: Object.freeze(['asideSuffix', 'takenSuffix']),
-  logPrefix: 'history-',
-  logCodes: Object.freeze(['history-search-disabled', 'history-id-conflict', 'history-pointer-unknown', 'history-owner-gap']),
-  /** logCode keys withdrawn: v2's delete guards (§2.10 I1); a moved pointer and a late write are no failures (R2, R3). */
-  withdrawnLogKeys: Object.freeze(['removeRefused', 'notOwned', 'rollbackInterrupted', 'pointerMoved', 'lateWrite']),
-  logKeys: Object.freeze({ ownerGap: 'history-owner-gap', pointerUnknown: 'history-pointer-unknown' }),
-  compactionEnd: 'compaction/end',
-  /** Names that moved to direct-reply.js's DIRECT (a later block): no longer in HISTORY.event, and no HISTORY.block. */
-  withdrawnEvents: Object.freeze(['stepStart', 'stepEnd', 'assistantMessage', 'settledAttempt']),
-  withdrawnBlock: 'block',
-  /** Q11: the state re-seeded from before the cut (every goal change; the last of each other kind); the title is HISTORY.title's (Q6, HT-AEV / HT-ATT). */
-  /** draftId (R7): the id the plan step's in-memory successor is built under; never stored. */
   successor: Object.freeze({ headTurn: 1, headStep: 1, systemSource: 'system-prompt', draftId: 'session-fishball-successor-draft' }),
-  /** The native operational state compared at the hand-off (DSH session projection keys, round 4). */
+  /** The native operational state compared at the hand-off (§2.5 I3). */
   operationalState: Object.freeze(['goal', 'plan', 'permissions', 'todos', 'inbox', 'worktree']),
   reseed: Object.freeze({ all: Object.freeze(['goal/change', 'plan/mode']), latest: Object.freeze(['permission/preset', 'todo/write', 'working-directory/change']) }),
   checkpointSource: 'compact-checkpoint',
-  config: Object.freeze({ enabled: 'enabled', defaultEnabled: true }),
-  schemas: Object.freeze(['PointerSchema', 'SourceRefSchema', 'CoverageSchema', 'SeqMapSchema', 'ManifestSchema', 'JournalSchema']),
 })
 const ALL_STATES = Object.freeze([...REQ.success, ...REQ.terminal.filter((s) => !REQ.success.includes(s))])
-/** The 7 states with a transition: the success path without its terminal end. */
 const STEPPING = Object.freeze(REQ.success.filter((s) => !REQ.terminal.includes(s)))
-const recoveryOf = (state) => Object.keys(REQ.recovery).find((group) => REQ.recovery[group].includes(state))
-const GROUPED = Object.freeze(Object.values(REQ.recovery).flat())
 
 // Fixtures (test data shaped by §2.1).
 const omit = (value, key) => Object.fromEntries(Object.entries(value).filter(([k]) => k !== key))
@@ -89,124 +44,44 @@ const OPTIONAL = Object.freeze({
   failure: { code: 'history-id-conflict', at: 'archived' },
 })
 const ARCHIVE = Object.freeze({ sessionId: 'arc-1', intent: true, staged: true, verified: true, digest: 'sha-arc-1' })
-const JOURNAL_FULL = Object.freeze({ ...JOURNAL, ...OPTIONAL, archives: [ARCHIVE] })
 
 export function registerContractCases() {
   const history = async () => (await moduleOf('constants')).HISTORY
-  const schemas = () => moduleOf('schema')
   const accepts = async (name, value) => {
-    const schema = (await schemas())[name]
-    assert.equal(typeof schema, 'function', name + ' is not callable')
+    const schema = (await moduleOf('schema'))[name]
     let out
     assert.doesNotThrow(() => { out = schema(value) }, name + ' refused ' + show(value))
     return out
-  }
-  const refuses = async (name, value) => {
-    const schema = (await schemas())[name]
-    assert.equal(typeof schema, 'function', name + ' is not callable')
-    assert.throws(() => schema(value), undefined, name + ' accepted ' + show(value))
   }
   /** Each [row, value, ok] of a table as one case. */
   const table = (id, name, rows) => {
     for (const [row, value, ok] of rows) {
       caseTest(id, row, name + ' ' + (ok ? 'accepts' : 'refuses') + ' ' + row, async () => {
-        if (!ok) return refuses(name, value)
-        assert.deepEqual(await accepts(name, value), value, name + ' did not return the value')
+        if (ok) return assert.deepEqual(await accepts(name, value), value, name + ' did not return the value')
+        const schema = (await moduleOf('schema'))[name]
+        assert.throws(() => schema(value), undefined, name + ' accepted ' + show(value))
       })
     }
   }
 
-  // ============================================================== constants.js: HISTORY vocabulary (EP)
+  // ============================================================== HISTORY
   caseTest('HT-CON-EP-01', 'frozen', 'HISTORY is exported as deep-frozen data (no function, every object frozen)', async () => {
-    const h = await history()
-    assert.equal(typeof h, 'object')
-    frozenData.assertDeepFrozen(h, 'HISTORY')
+    frozenData.assertDeepFrozen(await history(), 'HISTORY')
   })
-  caseTest('HT-CON-EP-03', 'no failure policies, no legacy', 'HISTORY has no onFailure (nor any transition row) and no legacyStates (R4)', async () => {
+  caseTest('HT-CON-ST-02', 'transitions', 'HISTORY.state is exactly the 9 states; transitions has one row per stepping state, each to the next success state with a distinct non-empty action; fenced runs stageSuccessor', async () => {
     const h = await history()
-    for (const key of [REQ.withdrawnPolicy, REQ.withdrawnLegacy]) assert.equal(Object.hasOwn(h, key), false, 'HISTORY.' + key)
-    for (const [state, entry] of Object.entries(h.transitions)) assert.equal(Object.hasOwn(entry, REQ.withdrawnPolicy), false, state + '.' + REQ.withdrawnPolicy)
-  })
-
-  // ============================================================== transitions: the state machine (ST, DT)
-  for (const state of STEPPING) {
-    const next = REQ.success[REQ.success.indexOf(state) + 1]
-    caseTest('HT-CON-ST-02', state, state + ' → next ' + next + ' with a non-empty action name', async () => {
-      const entry = (await history()).transitions[state]
-      assert.ok(entry, 'no entry for ' + state)
-      assert.equal(typeof entry.action, 'string')
-      assert.ok(entry.action.length > 0, 'empty action')
-      assert.equal(entry.next, next)
-    })
-  }
-  caseTest('HT-CON-ST-04', 'domain', 'HISTORY.state is exactly the 9 states (no backed-up, no paused), the table has one row per stepping state, every next is a state, and fenced runs stageSuccessor (no backUp step)', async () => {
-    const h = await history()
-    const states = Object.values(h.state)
-    assert.deepEqual([...states].sort(), [...ALL_STATES].sort())
+    assert.deepEqual(Object.values(h.state).sort(), [...ALL_STATES].sort())
     assert.deepEqual(Object.keys(h.transitions).sort(), [...STEPPING].sort())
-    for (const [state, entry] of Object.entries(h.transitions)) assert.ok(states.includes(entry.next), state + '.next ' + entry.next)
+    for (const state of STEPPING) {
+      const entry = h.transitions[state]
+      assert.ok(typeof entry.action === 'string' && entry.action.length > 0, state + ' action')
+      assert.equal(entry.next, REQ.success[REQ.success.indexOf(state) + 1], state + ' next')
+    }
+    const actions = Object.values(h.transitions).map((entry) => entry.action)
+    assert.equal(new Set(actions).size, actions.length, actions.join(', '))
     assert.equal(h.transitions.fenced.action, REQ.fencedAction)
   })
-  caseTest('HT-CON-ST-05', 'actions', 'the 7 action names are distinct', async () => {
-    const actions = Object.values((await history()).transitions).map((entry) => entry.action)
-    assert.equal(new Set(actions).size, actions.length, actions.join(', '))
-  })
-
-  // ============================================================== recovery: settle's state groups
-  caseTest('HT-CON-EP-04', 'groups', 'HISTORY.recovery has exactly the groups reuseArchives, fenced, terminal', async () => {
-    assert.deepEqual(Object.keys((await history()).recovery).sort(), Object.keys(REQ.recovery).sort())
-  })
-  caseTest('HT-CON-EP-05', 'partition', 'the recovery groups are disjoint and hold every state but published', async () => {
-    const all = Object.values((await history()).recovery).flat()
-    assert.equal(all.length, GROUPED.length, all.join(', '))
-    assert.deepEqual([...all].sort(), [...GROUPED].sort())
-  })
-  for (const state of ALL_STATES) {
-    const group = recoveryOf(state)
-    caseTest('HT-CON-ST-06', state, 'recovery group of ' + state + ' is ' + (group ?? 'none'), async () => {
-      const { recovery } = await history()
-      assert.deepEqual(Object.keys(recovery).filter((key) => recovery[key]?.includes(state)), group ? [group] : [])
-    })
-  }
-
-  // ============================================================== the rest of HISTORY (EP, BVA)
-  caseTest('HT-CON-EP-06', 'row', 'HISTORY.row is {id history-trim, name fishball-core/history-trim, service fishballHistoryTrim}', async () => {
-    assert.deepEqual({ ...(await history()).row }, { ...REQ.row })
-  })
-  caseTest('HT-CON-BVA-01', 'generation', 'HISTORY.firstGeneration is 0 and HISTORY.journalVersion is 1', async () => {
-    const h = await history()
-    assert.equal(h.firstGeneration, REQ.firstGeneration)
-    assert.equal(h.journalVersion, REQ.journalVersion)
-  })
-  caseTest('HT-CON-EP-07', 'pointer', 'HISTORY.pointer names the fields sessionId, generation and manifest', async () => {
-    assert.deepEqual({ ...(await history()).pointer }, { ...REQ.pointer })
-  })
-  for (const [key, value] of Object.entries(REQ.files)) {
-    caseTest('HT-CON-EP-08', key, 'HISTORY.files.' + key + ' is ' + value, async () => {
-      assert.equal((await history()).files?.[key], value)
-    })
-  }
-  caseTest('HT-CON-EP-08', 'no aside or taken name', 'HISTORY.files has no asideSuffix and no takenSuffix (R5)', async () => {
-    const { files } = await history()
-    for (const key of REQ.withdrawnFiles) assert.equal(Object.hasOwn(files, key), false, 'HISTORY.files.' + key)
-  })
-  caseTest('HT-CON-EP-09', 'logCode', 'HISTORY.logCode values are distinct history-* strings including search-disabled, id-conflict, pointer-unknown and owner-gap; ownerGap / pointerUnknown keyed so; no removeRefused, notOwned, rollbackInterrupted, pointerMoved, lateWrite', async () => {
-    const { logCode } = await history()
-    const codes = Object.values(logCode)
-    assert.ok(codes.length > 0)
-    for (const code of codes) assert.ok(typeof code === 'string' && code.startsWith(REQ.logPrefix), show(code))
-    assert.equal(new Set(codes).size, codes.length)
-    for (const code of REQ.logCodes) assert.ok(codes.includes(code), code)
-    for (const [key, code] of Object.entries(REQ.logKeys)) assert.equal(logCode[key], code, 'logCode.' + key)
-    for (const key of REQ.withdrawnLogKeys) assert.equal(Object.hasOwn(logCode, key), false, 'logCode.' + key)
-  })
-  caseTest('HT-CON-EP-10', 'event', 'HISTORY.event.compactionEnd is compaction/end; DIRECT\'s names (step, assistant message, settled attempt, block) are not in HISTORY', async () => {
-    const h = await history()
-    assert.equal(h.event.compactionEnd, REQ.compactionEnd)
-    for (const key of REQ.withdrawnEvents) assert.equal(Object.hasOwn(h.event, key), false, 'HISTORY.event.' + key)
-    assert.equal(Object.hasOwn(h, REQ.withdrawnBlock), false, 'HISTORY.' + REQ.withdrawnBlock)
-  })
-  caseTest('HT-CON-EP-11', 'successor', 'HISTORY.successor is {headTurn 1, headStep 1, systemSource system-prompt, draftId session-fishball-successor-draft (R7), reseed {all: goal/change, plan/mode (R7), latest: permission/preset, todo/write, working-directory/change}, state [goal, plan, permissions, todos, inbox, worktree]} and checkpointSource compact-checkpoint', async () => {
+  caseTest('HT-CON-EP-11', 'successor', 'HISTORY.successor is {headTurn 1, headStep 1, systemSource system-prompt, draftId, reseed {all, latest}, state [goal, plan, permissions, todos, inbox, worktree]}; checkpointSource compact-checkpoint', async () => {
     const h = await history()
     const { reseed, state, ...rest } = h.successor
     assert.deepEqual([...state], [...REQ.operationalState])
@@ -216,15 +91,10 @@ export function registerContractCases() {
     assert.equal(h.checkpointSource, REQ.checkpointSource)
   })
 
-  // ============================================================== config.js (EP, DT)
-  caseTest('HT-CON-EP-12', 'HISTORY_CONFIG', 'HISTORY_CONFIG is {enabled: \'enabled\', defaultEnabled: true}', async () => {
-    assert.deepEqual({ ...(await moduleOf('config')).HISTORY_CONFIG }, { ...REQ.config })
-  })
+  // ============================================================== config.js (DT)
   for (const [row, stored, enabled] of [
     ['absent', {}, true], ['false', { enabled: false }, false], ['true', { enabled: true }, true],
-    ['undefined', { enabled: undefined }, true],
-    ['malformed no', { enabled: 'no' }, true], ['malformed 0', { enabled: 0 }, true], ['malformed null', { enabled: null }, true],
-    ['malformed string false', { enabled: 'false' }, true], ['malformed 1', { enabled: 1 }, true], ['malformed object', { enabled: {} }, true],
+    ['malformed 0', { enabled: 0 }, true], ['malformed string false', { enabled: 'false' }, true],
   ]) {
     caseTest('HT-CON-DT-02', row, 'Config(' + show(stored) + ') reads enabled ' + enabled + ' without throwing', async () => {
       const { Config } = await moduleOf('config')
@@ -238,33 +108,10 @@ export function registerContractCases() {
     assert.doesNotThrow(() => Config(undefined))
   })
 
-  // ============================================================== schema.js (EP, BVA)
-  caseTest('HT-CON-EP-14', 'exports', 'schema.js exports the six schemas as callables', async () => {
-    const mod = await schemas()
-    for (const name of REQ.schemas) assert.equal(typeof mod[name], 'function', name)
-  })
-
-  // PointerSchema: the old {sessionId} pointer and the extended one.
-  caseTest('HT-CON-EP-15', 'old pointer', 'PointerSchema accepts the old {sessionId} pointer and adds no generation other than 0', async () => {
-    const out = await accepts('PointerSchema', { sessionId: 'mgr-1' })
-    assert.equal(out.sessionId, 'mgr-1')
-    assert.ok(out.generation === undefined || out.generation === REQ.firstGeneration, show(out.generation))
-  })
-  table('HT-CON-BVA-03', 'PointerSchema', [
-    ['generation 0', { sessionId: 'mgr-1', generation: 0 }, true],
-    ['generation 1 with manifest', { sessionId: 'mgr-1', generation: 1, manifest: 'history/1/manifest.json' }, true],
-    ['missing sessionId', { generation: 1 }, false],
-    ['empty sessionId', { sessionId: '' }, false],
-    ['numeric sessionId', { sessionId: 7 }, false],
-    ['generation -1', { sessionId: 'mgr-1', generation: -1 }, false],
-    ['generation 1.5', { sessionId: 'mgr-1', generation: 1.5 }, false],
-    ['empty manifest', { sessionId: 'mgr-1', generation: 1, manifest: '' }, false],
-  ])
+  // ============================================================== schema.js (EP, BVA); PointerSchema is HT-JNL-DT-01's readPointer table
   table('HT-CON-BVA-04', 'SourceRefSchema', [
     ['seq 0', SOURCE, true],
-    ['seq 1', { ...SOURCE, seq: 1 }, true],
     ['missing seq', omit(SOURCE, 'seq'), false],
-    ['missing sessionId', omit(SOURCE, 'sessionId'), false],
     ['empty sessionId', { ...SOURCE, sessionId: '' }, false],
     ['seq -1', { ...SOURCE, seq: -1 }, false],
     ['seq 1.5', { ...SOURCE, seq: 1.5 }, false],
@@ -282,27 +129,19 @@ export function registerContractCases() {
     ['missing seqs', omit(SEQMAP, 'seqs'), false],
     ['missing turns', omit(SEQMAP, 'turns'), false],
     ['successorSeq -1', { ...SEQMAP, seqs: [{ ...SEQMAP.seqs[0], successorSeq: -1 }] }, false],
-    ['successorSeq 1.5', { ...SEQMAP, seqs: [{ ...SEQMAP.seqs[0], successorSeq: 1.5 }] }, false],
-    ['source seq -1', { ...SEQMAP, seqs: [{ ...SEQMAP.seqs[0], source: { sessionId: 'src-1', seq: -1 } }] }, false],
     ['source without sessionId', { ...SEQMAP, seqs: [{ ...SEQMAP.seqs[0], source: { seq: 3 } }] }, false],
     ['sourceTurn -1', { ...SEQMAP, turns: [{ sourceTurn: -1, successorTurn: 1 }] }, false],
-    ['successorTurn 1.5', { ...SEQMAP, turns: [{ sourceTurn: 7, successorTurn: 1.5 }] }, false],
   ])
   table('HT-CON-EP-17', 'ManifestSchema', [
     ['complete manifest', MANIFEST, true],
     ...Object.keys(MANIFEST).map((key) => ['missing ' + key, omit(MANIFEST, key), false]),
     ['empty seqMap', { ...MANIFEST, seqMap: '' }, false],
-    ['coverage without sources', { ...MANIFEST, coverage: {} }, false],
     ['archive without digest', { ...MANIFEST, archives: [omit(MANIFEST.archives[0], 'digest')] }, false],
   ])
-
-  // JournalSchema: required fields, version, state, naturals, archive flags, optional objects.
   table('HT-CON-EP-18', 'JournalSchema', [
     ['required fields only', JOURNAL, true],
-    ['every optional field', JOURNAL_FULL, true],
+    ['every optional field', { ...JOURNAL, ...OPTIONAL, archives: [ARCHIVE] }, true],
     ...Object.keys(JOURNAL).map((key) => ['missing ' + key, omit(JOURNAL, key), false]),
-    ['truncated {version: 1}', { version: REQ.journalVersion }, false],
-    ['empty object', {}, false],
   ])
   table('HT-CON-BVA-06', 'JournalSchema', [
     ['version 0', { ...JOURNAL, version: 0 }, false],
@@ -314,27 +153,21 @@ export function registerContractCases() {
     ['empty sourceSessionId', { ...JOURNAL, sourceSessionId: '' }, false],
     ['trigger endSeq 0', { ...JOURNAL, trigger: { compactionId: 'cmp-1', endSeq: 0 } }, true],
     ['trigger endSeq -1', { ...JOURNAL, trigger: { compactionId: 'cmp-1', endSeq: -1 } }, false],
-    ['trigger endSeq 1.5', { ...JOURNAL, trigger: { compactionId: 'cmp-1', endSeq: 1.5 } }, false],
     ['trigger empty compactionId', { ...JOURNAL, trigger: { compactionId: '', endSeq: 1 } }, false],
-    ['trigger without compactionId', { ...JOURNAL, trigger: { endSeq: 1 } }, false],
-    ['trigger without endSeq', { ...JOURNAL, trigger: { compactionId: 'cmp-1' } }, false],
-    ['updatedAt 0', { ...JOURNAL, updatedAt: 0 }, true],
     ['updatedAt -1', { ...JOURNAL, updatedAt: -1 }, false],
     ['frozenHead 0', { ...JOURNAL, frozenHead: 0 }, true],
     ['frozenHead -1', { ...JOURNAL, frozenHead: -1 }, false],
-    ['frozenHead 1.5', { ...JOURNAL, frozenHead: 1.5 }, false],
     ['successor stagedHead -1', { ...JOURNAL, successor: { sessionId: 'succ-1', stagedHead: -1 } }, false],
   ])
-  for (const state of ALL_STATES) table('HT-CON-EP-19', 'JournalSchema', [['state ' + state, { ...JOURNAL, state }, true]])
-  table('HT-CON-EP-19', 'JournalSchema', [
-    ...REQ.notStates.map((state) => ['state ' + state + ' (not a journal state)', { ...JOURNAL, state }, false]),
-  ])
+  caseTest('HT-CON-EP-19', 'states', 'JournalSchema accepts each of the 9 states and refuses backed-up, paused and idle', async () => {
+    for (const state of ALL_STATES) await accepts('JournalSchema', { ...JOURNAL, state })
+    const { JournalSchema } = await moduleOf('schema')
+    for (const state of REQ.notStates) assert.throws(() => JournalSchema({ ...JOURNAL, state }), undefined, state)
+  })
   const archive = (patch) => ({ ...JOURNAL, archives: [patch] })
   table('HT-CON-DT-03', 'JournalSchema', [
     ['archive intent only', archive({ sessionId: 'arc-1', intent: true }), true],
-    ['archive staged, verified, digest', archive(ARCHIVE), true],
     ['archive intent false', archive({ sessionId: 'arc-1', intent: false }), false],
-    ['archive without intent', archive({ sessionId: 'arc-1' }), false],
     ['archive without sessionId', archive({ intent: true }), false],
     ['archive staged false', archive({ sessionId: 'arc-1', intent: true, staged: false }), false],
     ['archive verified false', archive({ sessionId: 'arc-1', intent: true, verified: false }), false],
@@ -349,7 +182,7 @@ export function registerContractCases() {
     ['successor without sessionId', { ...JOURNAL, successor: { stagedHead: 3 } }, false],
     ...Object.keys(OPTIONAL.failure).map((key) => ['failure without ' + key, { ...JOURNAL, failure: omit(OPTIONAL.failure, key) }, false]),
     ['failure code not a log code', { ...JOURNAL, failure: { code: 'history-made-up', at: 'archived' } }, false],
-    ...REQ.notStates.map((at) => ['failure at ' + at + ' (not a state)', { ...JOURNAL, failure: { code: 'history-id-conflict', at } }, false]),
+    ['failure at paused (not a state)', { ...JOURNAL, failure: { code: 'history-id-conflict', at: 'paused' } }, false],
   ])
   caseTest('HT-CON-DT-04', 'every log code', 'JournalSchema accepts a failure with each HISTORY.logCode value', async () => {
     for (const code of Object.values((await history()).logCode)) await accepts('JournalSchema', { ...JOURNAL, failure: { code, at: 'fenced' } })

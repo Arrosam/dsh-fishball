@@ -1,21 +1,11 @@
 /**
- * Shared data, fakes and the rig of block B6's areas (b6-fence.mjs HT-FEN, b6-rotation.mjs HT-ROT,
- * b6-recovery.mjs HT-REC / HT-CRASH; ARCHITECTURE.md §2.3, §2.5, §2.6, §2.7, superseded by §2.10 v3 where they
- * disagree: add and switch only, nothing is ever deleted). Registration-free. Black box:
- * fence.js, rotation.js, recovery.js and index.js are imported bound to the current DSH and only their
- * exports are used; every expectation is the contract's, never read from the implementation.
- *
- * Real parts: journal.js createJournalStore and durable.js createDurableFiles on a temp folder, rebind.js
- * createRebindRegistry, fence.js createFence with dsh-atomic-write's default lock, the B1/B2/B3/B7 builders.
- * Fakes (ports the contract defines): FakeSessions (SessionStore in memory, one real file per session so the
- * fence can digest its bytes; stage / readCold / lease / stat only: no retire, restore or remove, §2.10 I1), FakeManager
- * (the session port of §2.7 / §2.10: publish(next, expected, check) through the journal store's swap; the live
- * manager follows the disk pointer when a quiesce ends, I5), Participant (a recording RebindParticipant),
- * B7's FakeQuery (sessionQuery.searchSessions), a recording logger. The manager log is the T1 generator's
- * unit profile (several completed compactions, so coverage is non-empty).
- *
- * A Rig is one profile home that survives "process restarts"; rig.boot() makes one process: a fresh
- * journal store, registry, fence, manager port and coordinator over the same files and sessions.
+ * Shared data, fakes and the rig of the B6 areas (b6-fence, b6-rotation, b6-recovery; ARCHITECTURE.md §2.3–§2.5).
+ * Registration-free; history's modules are imported bound to the current DSH and only their exports are used.
+ * Real: journal.js, durable.js, rebind.js, fence.js and the B1/B2/B3/B7 builders on a temp folder. Fakes: FakeSessions
+ * (SessionStore in memory, one real file per session; stage / readCold / lease / stat only, I1), FakeManager (the
+ * session port: publish through the journal store's swap; the live manager follows the disk pointer when a quiesce
+ * ends, I5), Participant (a recording RebindParticipant), B7's FakeQuery. The manager log is the T1 unit profile.
+ * A Rig is one profile home that survives restarts; rig.boot() makes one process over the same files and sessions.
  */
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
@@ -29,7 +19,7 @@ import { dshVerdict, moduleOf } from './b2-fixtures.mjs'
 import { FakeQuery } from './b7-fixtures.mjs'
 export { rejectsHistory } from './b4-durable.mjs'
 
-/** §2.3, §2.5, §2.7 and §2.10 restated (never read from the implementation). */
+/** §2.3, §2.5, §2.7 and §2 restated (never read from the implementation). */
 export const REQ = Object.freeze({
   success: Object.freeze(['pending', 'planned', 'archived', 'archive-verified', 'fenced', 'successor-staged',
     'published', 'done']),
@@ -39,7 +29,7 @@ export const REQ = Object.freeze({
     deferred: 'history-deferred', stepFailed: 'history-step-failed', pointerUnknown: 'history-pointer-unknown', corrupt: 'history-corrupt',
     verifyFailed: 'history-verify-failed', searchDisabled: 'history-search-disabled', noSpace: 'history-no-space',
     publishFailed: 'history-publish-failed', idConflict: 'history-id-conflict', invalidLog: 'history-invalid-log',
-    /** T9 §2.8, §2.10 I3 */
+    /** I3 */
     ownerGap: 'history-owner-gap',
   }),
   reason: Object.freeze({ lock: 'lock', lease: 'lease', head: 'head', busy: 'busy', notOwned: 'not-owned', separator: ',' }),
@@ -50,7 +40,7 @@ export const REQ = Object.freeze({
   manifestRef: (g) => 'history/' + g + '/manifest.json',
   seqMapFile: 'seqmap.json',
   hostSearchDisabled: 'SESSION_QUERY_SEARCH_DISABLED',
-  /** §2.10 settle table state groups. */
+  /** §2.4 settle table state groups. */
   recovery: Object.freeze({
     terminal: Object.freeze(['done', 'rolled-back']),
     keep: Object.freeze(['pending', 'planned', 'archived', 'archive-verified']),
@@ -211,7 +201,7 @@ export class FakeManager {
   }
   live() { return this.agent }
   recorded() { return this.pointer }
-  /** When a quiesce ends the live manager follows the disk pointer (§2.10 I5), whoever moved it. */
+  /** When a quiesce ends the live manager follows the disk pointer (I5), whoever moved it. */
   async quiesce(fn) {
     this.rig.note('manager:quiesce')
     if (this.refuse) throw await historyError(REQ.code.deferred, this.refuse)
@@ -222,10 +212,7 @@ export class FakeManager {
       this.agent = await this.activate(this.pointer.sessionId)
     }
   }
-  /**
-   * ManagerPort publish(next, expected, check): the switch is the journal store's compare-and-swap from expected
-   * (§2.10 I2); check runs before chat.json is read (R5). A write that reports an error is not read back (I7).
-   */
+  /** publish(next, expected, check): the journal store's compare-and-swap (I2); an error is not read back (I7). */
   async publish(next, expected, check) {
     this.rig.note('manager:publish:' + next.sessionId)
     const error = this.fail.publish?.(next)
@@ -266,10 +253,7 @@ const temps = new TempDirsHelper()
 /** The journal store's synchronous members (path arithmetic), passed through unwrapped. */
 const SYNC_FILES = Object.freeze(['paths', 'manifestRef'])
 
-/**
- * DSH's session projection registry (a cordis context of its own) with dsh-goal's and dsh-plan-mode's units registered:
- * what the coordinator compares the successor's native state with at the hand-off (§2.10 I3). Answers {registry, dispose}.
- */
+/** DSH's session projection registry with dsh-goal's and dsh-plan-mode's units (the hand-off's state check, I3); answers {registry, dispose}. */
 export async function operationalRegistry() {
   const { Context } = await importRuntime('cordis')
   const ctx = new Context()
@@ -324,11 +308,7 @@ export class Rig {
   async pointer() { return plain(await (await this.files()).readPointer()) }
   async generations() { return (await this.files()).generations() }
   async exists(file) { return fsp.access(file).then(() => true, () => false) }
-  /**
-   * What §2.10 I1 keeps for ever: every stored session's log bytes. Compare a later snapshot with
-   * assertNothingDeleted(rig, earlier): every earlier session still stored with a log that starts with its earlier
-   * bytes (later appends allowed).
-   */
+  /** Every stored session's log bytes (I1), for assertNothingDeleted(rig, earlier). */
   async kept() {
     const sessions = {}
     for (const id of this.store.ids()) sessions[id] = await fsp.readFile(this.store.fileOf(id), 'utf8').catch(() => undefined)
@@ -373,7 +353,7 @@ export class Rig {
     proc.rotation = M.rotation.createRotation({
       files, durable: durableFiles, store: this.store, manager, registry, fence, query: proc.query,
       projections: () => [],
-      // DSH's session projection registry for the hand-off's operational-state check (§2.10 I3)
+      // DSH's session projection registry for the hand-off's operational-state check (I3)
       operational: () => this.operational,
       enabled: (live) => { enabledCalls.push(live?.id); this.note('enabled'); return enabled(live, proc) },
       newId: (...args) => this.newId(...args), now: () => this.now(), logger: log.logger,
@@ -382,11 +362,7 @@ export class Rig {
     return proc
   }
 
-  /**
-   * The app's order (§2.7 wiring): recover, read the record and activate, resume at app ready. resume() may
-   * itself run a job (§2.3: at safe activation the durable log is scanned for the latest boundary), so a
-   * case's injections go in setup(rig, proc), which runs after activation and before resume().
-   */
+  /** The app's order: recover, activate, resume (which may itself run a job, so setup(rig, proc) runs before it). */
   async start(options, setup) {
     const proc = await this.boot(options)
     await proc.rotation.recover()
@@ -396,10 +372,7 @@ export class Rig {
     return proc
   }
 
-  /**
-   * A crash run (§2.7 "Faults"): a process whose faults port throws at the occurrence-th (point, phase); the
-   * job is the one resume() runs. Answers {proc, crash, outcome}: outcome is what resume() settled with.
-   */
+  /** A process whose faults port throws at the occurrence-th (point, phase) of resume()'s job; answers {proc, crash, outcome}. */
   async crashRun(point, phase, { occurrence = 1, normalize = (p) => p, setup, ...options } = {}) {
     const crash = crashAt(this, normalize, point, phase, occurrence)
     const proc = await this.boot({ ...options, faults: crash.faults })
@@ -442,10 +415,7 @@ export function crashAt(rig, normalize, point, phase, occurrence = 1) {
   return crash
 }
 
-/**
- * §2.10 I1 "nothing is ever deleted": every session of an earlier rig.kept() snapshot is still stored and its log
- * still starts with its earlier bytes (appends allowed).
- */
+/** I1: every session of an earlier rig.kept() snapshot is still stored and starts with its earlier bytes. */
 export async function assertNothingDeleted(rig, earlier, label = '') {
   const now = await rig.kept()
   for (const [id, bytes] of Object.entries(earlier.sessions)) {

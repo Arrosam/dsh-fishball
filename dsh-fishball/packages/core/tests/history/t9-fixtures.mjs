@@ -1,18 +1,10 @@
 /**
- * The T9 rig (ARCHITECTURE.md §2.7, §2.8, §5.2, §5.3): one profile home and in-process DSH processes over it,
- * shared by t9-integration.mjs (HT-PORT, HT-INT, HT-T9), t9-kill.mjs (HT-KILL, also loaded by its child process)
- * and t9-faults.mjs (HT-ENOSPC, HT-CORRUPT). Registration-free and free of node:test, so a child can import it.
- *
- * Real parts, nothing faked on the host side: the current DSH's cordis, session, projection (with dsh-goal's and
- * dsh-plan-mode's real projection units, R7), agent, system prompt,
- * tools, llm, storage (json, domain), sandbox and approval policies, native tool executor, default model, JSONL
- * persistence, checkpoint policy, workspace, sqlite session query (content search on: openAt first-search), token
- * meter and basic compaction (auto off; the rig compacts with DSH's own compactNow), and agent loop; core's
- * session.js manager session and its historyPort(); history's SessionStore, journal store, durable files, rebind
- * registry, fence and coordinator (createRotation with every §2.7 dependency) or createHistory (index.js).
- * The only stand-ins: the model adapter (tests/manager/inproc.mjs fakeModel: answers text at once), recording
- * RebindParticipants (b6-fixtures.mjs), enabled(live) for createRotation, and the test-only faults port.
- * Black box: modules are imported bound to the current DSH; only exports and documented signatures are used.
+ * The T9 rig (ARCHITECTURE.md §5.2, §5.3): one profile home and in-process DSH processes over it, shared by the t9-*,
+ * t10-* and t11-* areas (also loaded by t9-child.mjs). Registration-free and free of node:test, so a child can import it.
+ * Real: the current DSH (session, projections with dsh-goal's and dsh-plan-mode's units, agent loop, JSONL persistence,
+ * workspace, sqlite search, compaction with compactNow), core's manager session and historyPort(), history's modules.
+ * Stand-ins: the model (inproc.mjs fakeModel), recording RebindParticipants (b6-fixtures.mjs), enabled(live) and the
+ * test-only faults port.
  */
 import { fork } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -58,7 +50,7 @@ export const T9 = Object.freeze({
   event: Object.freeze({ sessionEvent: 'session/event', compactionEnd: 'compaction/end', user: 'user/message', assistant: 'assistant/message' }),
   userSource: Object.freeze({ kind: 'user' }), role: 'user', textBlock: 'text',
   /** Harness waits only (never an oracle). */
-  wait: Object.freeze({ stateMs: 120000, pollMs: 50, quietMs: 400, turnMs: 30000 }),
+  wait: Object.freeze({ stateMs: 120000, pollMs: 50, quietMs: 400, turnMs: 30000, hungMs: 30000 }),
   fixtureSeed: 1,
   turnsBeforeCompaction: 3, ownerText: 'fbtest ht-t9 owner line ', afterCompaction: 'after the compaction',
   commandId: 'fbtest-ht-t9-compact',
@@ -97,16 +89,23 @@ export async function t9Modules() {
   return bound
 }
 
+export const HUNG = Symbol('hung')
+/** promise's outcome ({value} or {error}), or HUNG when it has not settled within ms (a hang is reported, never waited for). */
+export async function bounded(promise, ms = T9.wait.hungMs) {
+  let timer
+  const hung = new Promise((resolve) => { timer = setTimeout(() => resolve(HUNG), ms) })
+  try { return await Promise.race([Promise.resolve(promise).then((value) => ({ value }), (error) => ({ error })), hung]) } finally { clearTimeout(timer) }
+}
+/** A JSON file's value, or undefined when it is absent or not JSON. */
+export const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return undefined } }
+
 /** A held promise: `wait()` resolves once `open()` is called. */
 export function gate() {
   const opened = Promise.withResolvers()
   return { wait: () => opened.promise, open: () => opened.resolve(), promise: opened.promise }
 }
 
-/**
- * A faults port that holds the occurrence-th (point, phase) until released; `reached` resolves when it is
- * held. `match(point)` may be a string or a predicate (points carry session ids).
- */
+/** A faults port holding the occurrence-th (point, phase) until open(); `reached` resolves when held; match: a point or a predicate. */
 export function barrier(match, phase, { occurrence = 1, onReach } = {}) {
   const reached = Promise.withResolvers()
   const hold = gate()
@@ -162,20 +161,13 @@ export class T9Home {
     await untilOrFail(async () => states.includes((await this.latest())?.state), timeoutMs, 'journal ' + states.join('|'))
     return this.latest()
   }
-  /**
-   * Waits (harness) until a generation later than `generation` is in one of states. A wait for "the next
-   * rotation" must name the generation it follows: right after a triggering turn the latest journal can still be
-   * the earlier (terminal) one, because the job the trigger queued has not written its first journal yet.
-   */
+  /** Waits until a generation later than `generation` is in one of states (right after a trigger the latest journal is still the earlier one). */
   async untilAfter(generation, states, timeoutMs = T9.wait.stateMs) {
     const later = async () => { const j = await this.latest(); return j?.generation > generation && states.includes(j.state) }
     await untilOrFail(later, timeoutMs, 'a generation after ' + generation + ' in ' + states.join('|'))
     return this.latest()
   }
-  /**
-   * The sessions a finished history keeps (§2.10 "What is kept"): every generation's source, archives and successor
-   * that were stored (a failed generation's orphans too), and the pointer's session; nothing is ever deleted.
-   */
+  /** The sessions a history keeps (§2.6): every generation's stored source, archives and successor, and the pointer's session. */
   async keptSessions(exists) {
     const ids = new Set([(await this.pointer()).sessionId])
     for (const g of await this.generations()) {
@@ -277,7 +269,7 @@ export class T9Process {
   async seed() {
     const f = this.home.fixture()
     await this.store.stage(f.header, f.events)
-    // A fresh home: no pointer is expected (§2.10 I2, the first record expects none).
+    // A fresh home: no pointer is expected (I2, the first record expects none).
     await (await this.home.files()).writePointer({ sessionId: f.header.id }, undefined)
     this.home.seeded = f
   }
@@ -327,7 +319,7 @@ export class T9Process {
   async events(id) { return this.store.readCold(id) }
   async exists(id) { return (await this.ctx.sessionPersistence.stat(id)) !== undefined }
   async listed() { return (await this.ctx.sessionPersistence.list()).map((item) => item.header?.id ?? item.id) }
-  /** Whether id is a member of the manager cwd's workspace and not archived there (§2.10: the source is never retired). */
+  /** Whether id is a member of the manager cwd's workspace and not archived there (I1: the source is never retired). */
   async member(id) {
     const registry = this.ctx.get(T9.services.workspaces)
     const members = (await registry.resolveByPath(this.home.cwd))?.sessionIds ?? []
@@ -346,10 +338,7 @@ export class T9Process {
   }
 }
 
-/**
- * A child process (t9-child.mjs) running the rig over `spec.root`; `next(type)` resolves with the next message of
- * that type (rejects on a 'failed' message or an exit first), `kill()` is a real SIGKILL (no clean-up runs).
- */
+/** A child process (t9-child.mjs) over `spec.root`: next(type) resolves with its next message of that type, kill() is a real SIGKILL. */
 export function spawnChild(spec) {
   const child = fork(T9.child.entry, { env: { ...process.env, [T9.child.env]: JSON.stringify(spec) }, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] })
   let output = ''
@@ -386,11 +375,7 @@ export function t9Scope(t) {
   t.after(async () => { for (const p of procs.reverse()) await p.close().catch(() => {}); home.dispose() })
   return { home, open: async (options) => { const p = await T9Process.open(home, options); procs.push(p); return p } }
 }
-/**
- * A seeded rotation process whose job crashes (§2.7 faults) at (point, phase); answers the source id and the
- * latest journal once the process is closed (and the closed process: its recording participants). setup(p) runs
- * before ready().
- */
+/** A seeded rotation whose job crashes at (point, phase); answers {source, journal, proc} once closed. setup(p) runs before ready(). */
 export async function cutRun(s, point, phase, { occurrence = 1, setup } = {}) {
   const crash = crashAt(point, phase, occurrence)
   const p = await s.open({ coordinator: 'rotation', seed: true, faults: crash.faults })

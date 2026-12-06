@@ -1,10 +1,6 @@
 /**
- * The T9 child process (spawned by t9-fixtures.mjs spawnChild; never registered as tests). It runs the T9 rig over
- * the parent's home, as a second DSH process would:
- * - mode lease: an in-process DSH whose SessionStore holds the write lease of `sessionId` (DSH's flock on the
- *   session) until the parent sends release (HT-INT-05);
- * - mode rotate: a manager process whose coordinator holds at the (point, phase) barrier of the faults port and
- *   reports it, so the parent can SIGKILL it exactly there (HT-KILL, §5.3 real-kill variant).
+ * The T9 child process (t9-fixtures.mjs spawnChild): mode lease holds the write lease of `sessionId` until released
+ * (HT-INT-05); mode rotate holds the coordinator at a faults-port barrier and reports it, for SIGKILL (HT-KILL).
  */
 import { T9, T9Home, T9Process, barrier, pointOf } from './t9-fixtures.mjs'
 

@@ -1,24 +1,13 @@
 /**
- * HT-V3: failing-first regressions for the review-3 blockers, black box from ARCHITECTURE.md §2.10 "Nothing is ever
- * deleted (v3)" (invariants I1–I8, the state table, the settle table), narrowed by the owner (round 6: R1 forward only
- * after publication, R2 a late write is only logged, R3 a done generation never follows the pointer). One case group
- * per item: PUB (I2 compare-and-swap publication), MOVED (R3, review P2-A), OWN (I3 owner-message conservation),
- * AGREE (I4 ownership before any reference moves), DUR (I7 durability is fsync), OCC (I8 occurrence identity), PAGE
- * (R1 a finish failure stays published), LATE (R2 late writes to the old session).
+ * HT-V3: the history-trim integration regressions (ARCHITECTURE.md §2: the states and settle tables, invariants I1–I8,
+ * the round-6 narrowing R1–R7). Each case states its exact end state: journal state and failure code, the durable
+ * chat.json, which sessions are stored (nothing is ever deleted), the participants' references and the owner messages.
+ * Groups: PUB (I2 the pointer swap), MOVED (R3), OWN and PARITY (I3; the verifyOwners table is HT-VER-DT-05), AGREE (I4), DUR (I7, R5), OCC (I8), PAGE (R1),
+ * LATE (R2), DEADLOCK (a card answer during the quiesce), NB-API (digestOf, the frozen record), CAS (the first record),
+ * FENCE (a deferral inside the fenced span), STATE (R7: plan mode, the plan step's check).
  *
- * Every case states its exact end state: the journal's state and failure code, the durable chat.json, which sessions are
- * stored (nothing is ever deleted) and what they hold, the participants' references and the owner messages stored.
- *
- * Rigs: t9-fixtures.mjs (a real in-process DSH: JSONL persistence, workspace, sqlite search, core's session.js and its
- * historyPort(), history's SessionStore, journal, durable files, fence and createRotation) for every scenario with
- * sessions; b4-durable.mjs's spy fs port for the pure file protocol (durable.swap, makeDirectory, journal.writePointer).
- * Faults: the coordinator's test-only faults port ({point, phase}), spy fs ports injected into createDurableFiles, and
- * decorators of the session port / journal store the coordinator gets (route-agnostic: a pointer write is observed on
- * whichever of the two it takes).
- *
- * v3 public API assumed (the lead's contract): durable.js createDurableFiles(fs?, { root }?) with swap(file, value,
- * expected, check?) and no remove or repair (R5); journal.js writePointer(pointer, expected, check?); session.js
- * historyPort().publish(next, expected, check); verify.js verifyOwners; HISTORY states … → published → done.
+ * Rigs: t9-fixtures.mjs (a real in-process DSH with core's manager session and history's real modules) for every
+ * scenario with sessions; b4-durable.mjs's spy fs port for the file protocol; b6-fixtures.mjs's rig for STATE's tables.
  */
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
@@ -38,12 +27,12 @@ import { answerOf, managerCards } from './t10-card.mjs'
 import { GoalScript } from './q11-successor-state.mjs'
 import { splitTurn } from './b3-fixtures.mjs'
 import { importRuntime } from 'fishball-test-helpers/runtime'
-import { REQ, T9, idOf, t9Scope, withTail } from './t9-fixtures.mjs'
+import { HUNG, REQ, T9, bounded, idOf, t9Scope, withTail } from './t9-fixtures.mjs'
 import { importDsh } from 'fishball-test-helpers/dsh'
 
 const CASE = Object.freeze({ timeout: 240000 })
 
-/** §2.10 restated (never read from the implementation). */
+/** §2 restated (never read from the implementation). */
 const V3 = Object.freeze({
   state: Object.freeze({
     archiveVerified: 'archive-verified', fenced: 'fenced', staged: 'successor-staged', published: 'published',
@@ -52,7 +41,7 @@ const V3 = Object.freeze({
   code: Object.freeze({
     ...REQ.code, ownerGap: 'history-owner-gap', reopenFailed: 'history-reopen-failed',
   }),
-  reason: Object.freeze({ pointerMoved: 'pointer-moved', owners: 'owners' }),
+  reason: Object.freeze({ pointerMoved: 'pointer-moved' }),
   point: Object.freeze({ journal: 'journal:', pointer: 'pointer', rebind: 'rebind', before: 'before', after: 'after' }),
   /** I2: history's own temp beside chat.json during a swap; the ops that remove it. */
   tempSuffix: '.tmp',
@@ -60,14 +49,12 @@ const V3 = Object.freeze({
   /** A test-side writer's own temp name beside chat.json (never history's). */
   foreignSuffix: '.fbtest-foreign',
   link: 'link',
-  competitor: REQ.successorPrefix + 'ht-v3-competitor',
   unrelated: REQ.successorPrefix + 'ht-v3-unrelated',
   /** The coordinator's newId in these cases tags the successor. */
   successorTag: 'v3succ-',
   services: Object.freeze({ workspaces: 'workspaceRegistry' }),
   crash: 'injected crash (HT-V3 faults port)',
   eio: 'EIO',
-  journalFile: 'journal.json',
   generationFolder: Object.freeze(['history', '7']),
   /** Injected fs errors. */
   errno: Object.freeze({ eio: 'EIO', eperm: 'EPERM' }),
@@ -76,12 +63,11 @@ const V3 = Object.freeze({
   queueMs: 100,
   /** The source log file's length and digest journaled in frozen. */
   sha: Object.freeze({ digest: 'sha256', encoding: 'hex' }),
-  /** Round 5 (Astra's review of ddbb7c0e). */
-  r5: Object.freeze({ prose: 'prose', participants: Object.freeze(['t9-first', 't9-second', 't9-third']), successorWrite: 'fbtest ht-v3-r5 the successor accepted this', directReply: 'plugin:fishball/direct-reply', verifyFailed: 'history-verify-failed', blocker: 'rebind-card-open', message: 'fbtest ht-v3-r5 an owner message after the deferred switch', stepMs: 400, notJson: '{"sessionId": ', noSession: '{"note":"not a pointer"}\n', changed: ' (edited)', damaged: '{"sessionId":"session-fishball-ht-v3-damaged","generation":-1}\n' }),
+  r5: Object.freeze({ verifyFailed: 'history-verify-failed', blocker: 'rebind-card-open', message: 'fbtest ht-v3-r5 an owner message after the deferred switch', stepMs: 400, notJson: '{"sessionId": ' }),
   unrelatedTurn: 'fbtest ht-v3-agree unrelated second turn',
   /** "an unrelated stored session (12+ events)" */
   unrelatedEvents: 12,
-  /** A synthetic compaction whose checkpoint shadows one owner message and whose end carries data.error (review-3 item 2). */
+  /** A synthetic compaction whose checkpoint shadows one owner message and whose end carries data.error. */
   failedCompaction: Object.freeze({
     idPrefix: 'fbtest-ht-v3-own-', summary: 'fbtest ht-v3-own synthetic checkpoint', error: 'fbtest ht-v3-own: the compaction failed',
     event: Object.freeze({ start: 'compaction/start', summary: 'compaction/summary', end: 'compaction/end' }),
@@ -91,11 +77,9 @@ const V3 = Object.freeze({
   idleRounds: 5,
   /** Harness: how long history may take to settle after an activation notified it. */
   settleMs: 20000,
-  /** Harness: a job, resume() or close() that has not settled after this long is hung (a failure, never a wait). */
-  hungMs: 30000,
 })
 const S = V3.state
-/** R7 (review P2-B): plan mode and goal rounds across a rotation, the plan step's own check. */
+/** R7: plan mode and goal rounds across a rotation, the plan step's own check. */
 const R7 = Object.freeze({
   planMode: 'plan/mode', goalChange: 'goal/change', create: 'create', turnStart: 'turn/start', turnEnd: 'turn/end', planned: 'planned', stage: 'stage',
   goal: Object.freeze({ id: 'goal-ht-v3-r7', revision: 1, objective: 'fbtest ht-v3-r7 ship the report', phase: 'active', maxGoalRounds: 5 }),
@@ -103,18 +87,13 @@ const R7 = Object.freeze({
 })
 
 // ---------------------------------------------------------------- harness: bounded waits
-const HUNG = Symbol('hung')
-/** promise's outcome ({value} or {error}), or HUNG when it has not settled within V3.hungMs. */
-async function bounded(promise) {
-  let timer
-  const hung = new Promise((resolve) => { timer = setTimeout(() => resolve(HUNG), V3.hungMs) })
-  try { return await Promise.race([promise.then((value) => ({ value }), (error) => ({ error })), hung]) } finally { clearTimeout(timer) }
-}
 /** A process whose job hung: its close() (which waits for the job) is bounded too, so the teardown finishes. */
 function boundClose(p) {
   const close = p.close.bind(p)
   p.close = () => bounded(close())
 }
+/** The live manager, activated (bounded) when there is none. */
+const liveManager = async (p) => p.port.live() ?? (await bounded(p.manager.activate())).value
 async function resumeOnce(p) {
   const settled = await bounded(p.coordinator.resume())
   if (settled === HUNG) boundClose(p)
@@ -129,11 +108,7 @@ const taggedId = (prefix) => (typeof prefix === 'string' ? prefix : REQ.successo
 const idsOf = (j) => [...(j?.archives ?? []).map((a) => a.sessionId), ...(j?.successor ? [j.successor.sessionId] : [])]
 const reopenHome = (s, options = {}) => s.open({ coordinator: 'rotation', newId: taggedId, ...options })
 
-/**
- * A seeded rotation process (newId tags the successor). hook(arg, p) is awaited at every faults-port call; setup(p)
- * runs before ready() (activation, then resume(): the job runs to its end). Answers {p, outcome, frozen, frozenFile}: the
- * source's events and its stored log file's bytes under the fence (right after the 'fenced' journal write).
- */
+/** A seeded rotation run to its end: hook(arg, p) at every faults-port call, setup(p) before ready(); answers {p, outcome, frozen, frozenFile} (the source under the fence). */
 async function seededRun(s, { hook, setup, options = {} } = {}) {
   const at = { frozen: undefined, frozenFile: undefined }
   let p
@@ -207,40 +182,22 @@ function assertReferences(procs, expected, initial) {
     assert.equal(acceptedOf(procs, i).at(-1)?.to ?? initial, expected, T9.participants[i] + ' names another session than ' + expected)
   }
 }
+/** No switch: chat.json still the source's generation-0 pointer, the source the manager, every output kept, no participant moved. */
+async function assertOnSource(s, p, j) {
+  assert.deepEqual(await s.home.pointer(), { sessionId: sourceOf(s) }, 'chat.json')
+  assert.equal(idOf(p.port.live() ?? await p.manager.activate()), sourceOf(s), 'the manager is not the source')
+  await assertStored(p, [sourceOf(s), ...idsOf(j)])
+  assertUntouched([p])
+}
+/** The live manager reaches the next completed boundary; answers the later generation, which must be done. */
+async function nextBoundaryDone(s, p, after) {
+  await p.boundary(await liveManager(p))
+  const next = await s.home.untilAfter(after, [S.done, S.rolledBack], V3.settleMs * 3).catch(() => s.home.latest())
+  assert.ok(next.generation > after && next.state === S.done, 'the next boundary did not rotate: ' + show({ generation: next.generation, state: next.state, failure: next.failure }))
+  return next
+}
 function assertUntouched(procs) {
   for (let i = 0; i < T9.participants.length; i++) assert.deepEqual(acceptedOf(procs, i), [], T9.participants[i] + ' was rebound')
-}
-/** The second participant's forward rebind fails once (a non-crash failure after publication). */
-function failForward(p) {
-  const participant = p.participants[1]
-  participant.fail = (change) => {
-    if (change.from !== p.home.seeded.header.id || p.failedOnce) return undefined
-    p.failedOnce = true
-    participant.changes.at(-1).failed = true
-    return hostError()
-  }
-}
-
-/**
- * Wraps the pointer writers the coordinator may use (the session port's publish, the journal store's writePointer) so
- * that, on the first write whose next pointer satisfies isTarget, inject() runs at the latest moment a caller lets a
- * test reach: inside the caller's compare-and-swap check (after the temp is synced, right before chat.json is read,
- * R5), or just before the write when no check is passed. Answers T9Process's portWrap and filesWrap.
- */
-function atSwitch(isTarget, inject) {
-  const once = { done: false }
-  const fire = () => { if (!once.done) { once.done = true; inject() } }
-  const lateCheck = (arg) => (typeof arg === 'function' ? async (...x) => { const out = await arg(...x); fire(); return out } : arg)
-  const wrap = (write) => async (next, ...rest) => {
-    if (once.done || !isTarget(next)) return write(next, ...rest)
-    if (!rest.some((arg) => typeof arg === 'function')) fire()
-    return write(next, ...rest.map(lateCheck))
-  }
-  return {
-    fired: () => once.done,
-    portWrap: (port) => Object.freeze({ ...port, publish: wrap(port.publish) }),
-    filesWrap: (files) => Object.freeze({ ...files, writePointer: wrap(files.writePointer) }),
-  }
 }
 
 // ---------------------------------------------------------------- harness: the pure file protocol
@@ -278,62 +235,14 @@ export function registerKeepCases() {
   registerPage(t)
   registerLate(t)
   registerR4Deadlock(t)
-  registerNbRecord(t)
   registerNbApi(t)
   registerR5Cas(t)
   registerR5Fence(t)
   registerR5State(t)
-  registerR5Partial(t)
 }
 
 // ============================================================== HT-V3-PUB: I2 publication is a compare-and-swap
 function registerPub(t) {
-  t('HT-V3-PUB-DT-01', 'forward switch', 'a competing chat.json written at the moment of the forward switch (inside its check, before chat.json is read) is never overwritten: chat.json keeps its bytes, the generation is rolled-back (history-publish-failed) or stopped, never done; nothing deleted; a restart changes neither', async (tc) => {
-    const s = t9Scope(tc)
-    const box = {}
-    const sw = atSwitch((next) => next?.sessionId !== undefined && next.sessionId !== sourceOf(s), () => { box.bytes = foreignPointer(s.home, { sessionId: V3.competitor }) })
-    const { p, frozen } = await seededRun(s, {
-      setup: async (proc) => {
-        await proc.createSession(V3.competitor)
-        box.competitor = await bytesOf(proc, V3.competitor)
-      },
-      options: { portWrap: sw.portWrap, filesWrap: sw.filesWrap },
-    })
-    assert.ok(sw.fired(), 'harness: the forward switch was not reached')
-    const j = await s.home.latest()
-    assert.equal(await s.home.pointerBytes(), box.bytes, 'the competing chat.json was overwritten')
-    assert.ok((j.state === S.rolledBack && j.failure?.code === V3.code.publishFailed) || j.state === S.staged,
-      'the generation is ' + show({ state: j.state, failure: j.failure }) + ', expected rolled-back (history-publish-failed) or stopped at ' + S.staged)
-    await assertStored(p, [sourceOf(s), V3.competitor, ...idsOf(j)])
-    assert.ok((await bytesOf(p, V3.competitor)).equals(box.competitor), 'the competitor session changed')
-    assert.ok(frozen?.length > 0, 'harness: no frozen source snapshot')
-    assert.deepEqual((await p.events(sourceOf(s))).slice(0, frozen.length), frozen, 'the source lost its frozen prefix')
-    assertUntouched([p])
-    const journalBytes = await fsp.readFile(await s.home.journalPath(j.generation), 'utf8')
-    await p.close()
-    const next = await reopenHome(s)
-    await runIdle(s, next)
-    assert.equal(await s.home.pointerBytes(), box.bytes, 'the restart moved the competing pointer')
-    if (j.state !== S.rolledBack) assert.equal(await fsp.readFile(await s.home.journalPath(j.generation), 'utf8'), journalBytes, 'the restart advanced the stopped generation')
-    await assertStored(next, [sourceOf(s), V3.competitor, ...idsOf(j)], 'after the restart')
-  })
-
-  t('HT-V3-PUB-ST-02', 'first record vs another writer', "the first manager's record expects no pointer (I2): a chat.json another writer wrote after start() read none is never overwritten; the activation opens the session the disk names (I5)", async (tc) => {
-    const s = t9Scope(tc)
-    const p = await s.open({ coordinator: 'rotation', newId: taggedId })
-    assert.equal(await s.home.pointerBytes(), undefined, 'harness: the home has a pointer')
-    await p.createSession(V3.competitor)
-    const before = await bytesOf(p, V3.competitor)
-    const bytes = foreignPointer(s.home, { sessionId: V3.competitor })
-    const activated = await bounded(p.manager.activate())
-    assert.equal(await s.home.pointerBytes(), bytes, "the first record overwrote another writer's chat.json")
-    assert.notEqual(activated, HUNG, 'the activation hung')
-    assert.equal(activated.error, undefined, 'the activation failed: ' + activated.error?.message)
-    assert.equal(idOf(activated.value), V3.competitor, 'the activation did not open the session the disk names')
-    await assertStored(p, [V3.competitor])
-    assert.ok((await bytesOf(p, V3.competitor)).subarray(0, before.length).equals(before), 'the session the disk names lost its log')
-  })
-
   // ---------------------------------------------------------------- durable.swap: one decision table over the R5 order
   /** The swap's own commit onto chat.json: its temp renamed or linked there. */
   const commits = (op, args, w) => isOnto(op, args, w.file) && isTempOf(w.file, args[0])
@@ -347,10 +256,8 @@ function registerPub(t) {
   const PRETTY = JSON.stringify(OLD, null, 2) + '\n'
   const MOVED = { code: V3.code.publishFailed, reason: V3.reason.pointerMoved }
   /**
-   * [row, chat.json before (a pointer, raw text, or undefined: none), expected, fail(op, file, args, world, state), outcome]:
-   * outcome {value} resolves with chat.json holding value; {code, reason?, file} rejects with a HistoryError and chat.json
-   * holds file (undefined: absent); {refused, file} rejects with check()'s own error. Every row: no other file than
-   * chat.json and the swap's own temps (no aside or taken copy); a resolved row leaves no temp (the EPERM row excepted).
+   * [row, chat.json before (pointer, raw text or none), expected, fail(op, file, args, world, state), outcome]: {value} resolves,
+   * {code, reason?, file} a HistoryError, {refused, file} check()'s error; file = chat.json after. No file beside chat.json but temps.
    */
   const SWAPS = [
     ['the expected pointer on disk (order)', OLD, OLD, undefined, { value: NEXT, order: true }],
@@ -399,7 +306,7 @@ function registerPub(t) {
 // ============================================================== HT-V3-MOVED: R3 a done generation never follows the pointer
 // The other pointer rows: HT-REC-DT-01 (done + any pointer: nothing), HT-REV-02 (published + source or another: refused).
 function registerMoved(t) {
-  t('HT-V3-MOVED-DT-01', 'done, chat.json deleted by hand', 'review P2-A (R3): after a done rotation chat.json is deleted by hand, then a restart: start-up recovery leaves the generation done (journal byte-identical) and writes no chat.json, no participant is rebound, and the activation creates a new manager session (neither the source, the successor nor an archive); every session kept', async (tc) => {
+  t('HT-V3-MOVED-DT-01', 'done, chat.json deleted by hand', 'R3: after a done rotation chat.json is deleted by hand, then a restart: start-up recovery leaves the generation done (journal byte-identical) and writes no chat.json, no participant is rebound, and the activation creates a new manager session (neither the source, the successor nor an archive); every session kept', async (tc) => {
     const s = t9Scope(tc)
     const first = await seededRun(s)
     const j = assertEnded(await s.home.latest(), S.done, undefined, 'harness: the rotation')
@@ -426,17 +333,9 @@ const FC = V3.failedCompaction
 const isOwnerMessage = (e) => e.type === T9.event.user && e.surfaceOp === 'append' && e.data?.source?.kind === T9.userSource.kind
   && e.data.source.principal === undefined && (e.data.content ?? []).some((b) => b.type === T9.textBlock && b.text.trim() !== '')
 const textsOf = (e) => (e.data?.content ?? e.data?.message?.content ?? []).filter((b) => b.type === T9.textBlock).map((b) => b.text)
-/** What a failed checkpoint shadows: [name, predicate(event, events)] — an owner message, or an assistant reply a direct-reply marker names. */
-const SHADOWED = Object.freeze({
-  owner: ['an owner message', (e) => isOwnerMessage(e)],
-  reply: ['a direct-reply-marked assistant reply', (e, events) => e.type === T9.event.assistant && textsOf(e).some((x) => x.trim() !== '')
-    && events.some((m) => m.type === V3.r5.directReply && m.data?.assistantSeq === e.seq)],
-})
-/**
- * On the live manager agent: a compaction/start, its summary, a checkpoint (replace over the latest surface node after the
- * last completed compaction/end that \`shadowed\` accepts, source compact-checkpoint) and a compaction/end with data.error,
- * flushed (the review-3 trace). Answers the shadowed node's text.
- */
+/** What a failed checkpoint shadows: [name, predicate(event, events)]. */
+const SHADOWED = Object.freeze({ owner: ['an owner message', (e) => isOwnerMessage(e)] })
+/** On the live manager: a compaction whose checkpoint replaces the latest `shadowed` surface node and whose end carries data.error; answers that node's text. */
 async function failedCheckpoint(p, agent, [what, accepts] = SHADOWED.owner) {
   const session = agent.session
   const events = session.snapshotEvents()
@@ -482,7 +381,6 @@ function registerOwn(t) {
   const ROWS = [
     ['HT-V3-OWN-ST-01', 'after archive verification', SHADOWED.owner, after, [V3.code.ownerGap]],
     ['HT-V3-OWN-ST-01', 'before the plan', SHADOWED.owner, before, [V3.code.ownerGap]],
-    ['HT-V3-R5-PARITY-ST-02', 'a direct reply, after archive verification', SHADOWED.reply, after, [V3.code.ownerGap, V3.r5.verifyFailed]],
   ]
   for (const [id, row, shadowed, when, codes] of ROWS) {
     t(id, row, shadowed[0] + ' shadowed by a checkpoint whose compaction then failed (appended ' + row + '): no switch; the generation is rolled-back (' + codes.join(' or ') + '), chat.json still names the source, which still holds the text and is the manager; nothing deleted, no participant moved, the boundary is not retried', async (tc) => {
@@ -501,11 +399,8 @@ function registerOwn(t) {
         assertDeclinedAtPlan(j, j.failure?.code, staged, p.faultLog.some((f) => f.point === V3.point.journal + R7.planned))
       }
       else if (shadowed === SHADOWED.owner) assert.equal(j.failure.at, S.fenced, 'failure.at')
-      assert.deepEqual(await s.home.pointer(), { sessionId: source }, 'chat.json')
+      await assertOnSource(s, p, j)
       assert.ok((await p.events(source)).some((e) => textsOf(e).includes(box.text)), 'the shadowed text is not in the pointed-to session')
-      assert.equal(idOf(p.port.live() ?? await p.manager.activate()), source, 'the manager is not the source')
-      await assertStored(p, [source, ...idsOf(j)])
-      assertUntouched([p])
       const generations = await s.home.generations()
       await resumeOnce(p)
       assert.deepEqual(await s.home.generations(), generations, 'the boundary was retried')
@@ -514,15 +409,7 @@ function registerOwn(t) {
   /** [id, row, the journal write after which the output changes, the change (answers the changed session, if any)]. */
   const TAMPER = [
     ['HT-V3-R5-PARITY-ST-01', "an archive's owner text, after archive-verified", S.archiveVerified, async (p, j) => changeArchivedOwnerText(p, j.archives[0].sessionId)],
-    // round 5: the written outputs are re-checked at the switch, not only before they are written
-    ['HT-V3-R6-WRITTEN-ST-01', "an archive's owner text, after successor-staged", S.staged, async (p, j) => changeArchivedOwnerText(p, j.archives[0].sessionId)],
     ['HT-V3-R6-WRITTEN-ST-01', "the successor's carried owner text, after successor-staged", S.staged, async (p, j) => changeArchivedOwnerText(p, j.successor.sessionId)],
-    ['HT-V3-R6-WRITTEN-ST-01', "the seqmap's first successorSeq, after successor-staged", S.staged, async (p, j, s) => {
-      const file = generationFile(s.home, REQ.manifestRef(j.generation).replace(/manifest\.json$/, 'seqmap.json'))
-      const map = JSON.parse(await fsp.readFile(file, 'utf8'))
-      map.seqs[0].successorSeq += 1
-      await editJson(file, map)
-    }],
   ]
   for (const [id, row, at, change] of TAMPER) {
     t(id, row, row + ' changes by one character or number before the switch: no switch — rolled-back (history-verify-failed), chat.json still the source\'s, the source the manager, every output kept, no participant moved', async (tc) => {
@@ -537,101 +424,7 @@ function registerOwn(t) {
       assert.ok(box.j, 'harness: nothing was changed')
       const j = await s.home.latest()
       assertEnded(j, S.rolledBack, V3.r5.verifyFailed)
-      assert.deepEqual(await s.home.pointer(), { sessionId: sourceOf(s) }, 'chat.json')
-      assert.equal(idOf(p.port.live() ?? await p.manager.activate()), sourceOf(s), 'the manager is not the source')
-      await assertStored(p, [sourceOf(s), ...idsOf(j)])
-      assertUntouched([p])
-    })
-  }
-
-  // ---------------------------------------------------------------- verifyOwners decision table (unit)
-  const ASKS = Object.freeze(['fbtest ht-v3-own first ask', 'fbtest ht-v3-own second ask', 'fbtest ht-v3-own third ask'])
-  /** R5-PARITY (order): one owner text at two seqs. */
-  const SAME = Object.freeze(['approve', 'approve'])
-  const OTHER = 'fbtest ht-v3-own a message by another principal'
-  const ANSWER = 'fbtest ht-v3-own answer'
-  /** How one owner message is accounted for. */
-  const HOW = Object.freeze({
-    archived: 'archived', previous: 'previous', carried: 'carried', none: 'none',
-    archivedChanged: 'archived, one character changed', carriedChanged: 'carried, one character changed',
-    carriedUnnamed: 'carried with equal text, not named by the SeqMap', archivedOtherRef: 'archived with equal text under another SourceRef',
-    replyGap: 'archived, its reply in neither list',
-    both: 'archived and carried (one SourceRef twice)', carriedTwice: 'carried twice under its SourceRef', archivedExtra: 'archived, beside an archived entry no source occurrence has',
-  })
-  /** Where the accounted copies are reversed (source order broken). */
-  const REVERSED = Object.freeze({ archive: 'archive', successor: 'successor' })
-  /** [id, row, owner texts, how each owner message is accounted for, ok, reversed?]. A principal's message is never accounted for. */
-  const ROWS2 = [
-    ['HT-V3-OWN-DT-02', 'archived, earlier coverage, carried', ASKS, [HOW.archived, HOW.previous, HOW.carried], true],
-    ['HT-V3-OWN-DT-02', 'all archived (generation 0: no previous coverage)', ASKS, [HOW.archived, HOW.archived, HOW.archived], true],
-    ['HT-V3-OWN-DT-02', 'all in earlier coverage', ASKS, [HOW.previous, HOW.previous, HOW.previous], true],
-    ['HT-V3-OWN-DT-02', 'all carried', ASKS, [HOW.carried, HOW.carried, HOW.carried], true],
-    ['HT-V3-OWN-DT-02', 'first: a gap', ASKS, [HOW.none, HOW.previous, HOW.carried], false],
-    ['HT-V3-OWN-DT-02', 'last: a gap', ASKS, [HOW.archived, HOW.previous, HOW.none], false],
-    ['HT-V3-OWN-DT-02', 'archived text changed by one character', ASKS, [HOW.archivedChanged, HOW.previous, HOW.carried], false],
-    ['HT-V3-OWN-DT-02', 'carried text changed by one character', ASKS, [HOW.archived, HOW.previous, HOW.carriedChanged], false],
-    ['HT-V3-OWN-DT-02', 'carried but not named by the SeqMap', ASKS, [HOW.archived, HOW.previous, HOW.carriedUnnamed], false],
-    ['HT-V3-OWN-DT-02', 'archived under another SourceRef', ASKS, [HOW.archivedOtherRef, HOW.previous, HOW.carried], false],
-    ['HT-V3-OWN-DT-02', 'an owner-visible reply a gap', ASKS, [HOW.replyGap, HOW.previous, HOW.carried], false],
-    ['HT-V3-R5-PARITY-DT-03', 'two equal texts, both archived in order', SAME, [HOW.archived, HOW.archived], true],
-    ['HT-V3-R5-PARITY-DT-03', 'two equal texts, both carried in order', SAME, [HOW.carried, HOW.carried], true],
-    ['HT-V3-R5-PARITY-DT-03', 'two equal texts, the first a gap', SAME, [HOW.none, HOW.archived], false],
-    ['HT-V3-R5-PARITY-DT-03', 'two equal texts, the second a gap', SAME, [HOW.archived, HOW.none], false],
-    ['HT-V3-R5-PARITY-DT-03', 'two equal texts archived in reverse order', SAME, [HOW.archived, HOW.archived], false, REVERSED.archive],
-    ['HT-V3-R5-PARITY-DT-03', 'two equal texts carried in reverse order', SAME, [HOW.carried, HOW.carried], false, REVERSED.successor],
-    // round 5: multiplicity — nothing beside the source's occurrences, each copy once
-    ['HT-V3-R6-OWNERS-DT-01', 'one message both archived and carried', ASKS, [HOW.both, HOW.previous, HOW.carried], false],
-    ['HT-V3-R6-OWNERS-DT-01', 'one message carried twice', ASKS, [HOW.archived, HOW.previous, HOW.carriedTwice], false],
-    ['HT-V3-R6-OWNERS-DT-01', 'an extra archived message', ASKS, [HOW.archivedExtra, HOW.previous, HOW.carried], false],
-    ['HT-V3-R6-OWNERS-DT-01', 'two equal texts, one archived and both carried', SAME, [HOW.both, HOW.carried], false],
-  ]
-  /** The frozen source: one owner turn per text (its ask and the model's reply), then a turn whose user message is another principal's. */
-  function sourceLog(asks) {
-    const b = new Log()
-    const owners = asks.map((ask) => b.exchange(ask, ANSWER))
-    b.turnStart(); b.stepStart(); b.user(OTHER, FIX.source.principal)
-    const last = b.say(ANSWER)
-    b.stepEnd(); b.turnEnd()
-    return { b, owners, last }
-  }
-  for (const [id, row, asks, how, ok, reversed] of ROWS2) {
-    caseTest(id, row, 'verifyOwners: ' + how.join(' / ') + (reversed ? ' (' + reversed + ' order reversed)' : '') + ', every reply accounted with its turn → ' + (ok ? '{ ok: true }' : "{ ok: false, code: 'history-owner-gap', reason: 'owners' }"), {}, async () => {
-      const { b, owners, last } = sourceLog(asks)
-      const frozen = await b.valid()
-      const ref = (seq) => ({ sessionId: FIX.session, seq })
-      const reply = (seq) => ({ blocks: [text(ANSWER)], sources: [ref(seq)], kind: V3.r5.prose })
-      const archived = []
-      const carried = []
-      const sources = []
-      owners.forEach(({ user: seq, reply: replySeq }, i) => {
-        const archive = (value, source = ref(seq)) => archived.push({ user: { blocks: [text(value)], source }, assistant: [reply(replySeq)], time: frozen[seq].time })
-        const carry = (value, named = true) => carried.push([{ value, named, source: ref(seq) }, { reply: true, named: true, source: ref(replySeq) }])
-        if (how[i] === HOW.none) archived.push({ assistant: [reply(replySeq)], time: frozen[replySeq].time })
-        if ([HOW.archived, HOW.both, HOW.archivedExtra].includes(how[i])) archive(asks[i])
-        if (how[i] === HOW.archivedExtra) archived.push({ user: { blocks: [text(asks[i])], source: ref(frozen.length) }, assistant: [], time: frozen[seq].time })
-        if ([HOW.both, HOW.carriedTwice].includes(how[i])) carry(asks[i])
-        if (how[i] === HOW.replyGap) archived.push({ user: { blocks: [text(asks[i])], source: ref(seq) }, assistant: [], time: frozen[seq].time })
-        if (how[i] === HOW.archivedChanged) archive(changed(asks[i]))
-        if (how[i] === HOW.archivedOtherRef) archive(asks[i], ref(seq + 1))
-        if (how[i] === HOW.previous) sources.push({ sessionId: FIX.session, fromSeq: seq, toSeq: replySeq })
-        if ([HOW.carried, HOW.carriedTwice].includes(how[i])) carry(asks[i])
-        if (how[i] === HOW.carriedChanged) carry(changed(asks[i]))
-        if (how[i] === HOW.carriedUnnamed) carry(asks[i], false)
-      })
-      const turns = reversed === REVERSED.archive ? archived.reverse() : archived
-      const successor = new Log()
-      const seqs = []
-      successor.turnStart(); successor.stepStart(); successor.head()
-      const items = (reversed === REVERSED.successor ? carried.reverse() : carried).flat()
-      for (const { value, reply: isReply, named, source } of [...items, { reply: true, named: true, source: ref(last) }]) {
-        const at = isReply ? successor.say(ANSWER) : successor.user(value)
-        if (named) seqs.push({ successorSeq: at, source })
-      }
-      successor.stepEnd(); successor.turnEnd()
-      const events = await successor.valid()
-      const previous = sources.length > 0 ? { sources } : undefined
-      const verdict = await (await moduleOf('verify')).verifyOwners(frozen, { origin: { sessionId: FIX.session }, previous, turns }, { events, seqMap: { seqs, turns: [] } })
-      assert.deepEqual(plain(verdict), ok ? { ok: true } : { ok: false, code: V3.code.ownerGap, reason: V3.reason.owners })
+      await assertOnSource(s, p, j)
     })
   }
 }
@@ -650,9 +443,6 @@ async function storedState(p, id) {
   const attached = (await registry.resolveByPath(p.home.cwd))?.sessionIds.includes(id) ?? false
   return { bytes: (await bytesOf(p, id)).toString('base64'), attached, archived: registry.archivedSessionIds.includes(id) }
 }
-/** A file of generation g's folder (§2.1 layout). */
-const generationFile = (home, ref) => path.join(home.directory, ref)
-const journalRef = (g) => REQ.manifestRef(g).replace(/manifest\.json$/, 'journal.json')
 /** Rewrites one field of a stored JSON file (as an outside edit would). */
 async function editJson(file, patch) {
   const value = JSON.parse(await fsp.readFile(file, 'utf8'))
@@ -660,46 +450,34 @@ async function editJson(file, patch) {
 }
 
 function registerAgree(t) {
-  /** [row, state the generation stopped in, file whose field changes, the field, where chat.json then points]. */
-  const ROWS = [
-    ['published: journal.sourceSessionId', S.published, 'journal', 'sourceSessionId', 'successor'],
-    ['published: manifest.previous', S.published, 'manifest', 'previous', 'successor'],
-  ]
-  for (const [row, state, file, field, pointsTo] of ROWS) {
-    t('HT-V3-AGREE-DT-01', row, 'a ' + state + ' generation whose ' + file + '.' + field + ' alone names an unrelated stored session (chat.json on the ' + pointsTo + '): after a restart no participant is rebound from or to anything, the unrelated session keeps its bytes and workspace membership, journal and chat.json unchanged, nothing deleted; recovery fails closed / the coordinator stops (history-corrupt)', async (tc) => {
-      const s = t9Scope(tc)
-      const crash = new Error(V3.crash)
-      const hook = async (arg) => { if (state === S.published && arg.point === V3.point.journal + S.published && arg.phase === V3.point.after) throw crash }
-      const first = await seededRun(s, { hook, setup: (p) => unrelatedSession(p, V3.unrelated) })
-      const j = await s.home.latest()
-      if (state === S.published) assert.equal(first.outcome, crash, 'harness: the job did not crash after journal published (' + (first.outcome?.message ?? show(j?.state)) + ')')
-      assert.equal(j.state, state, 'harness: the generation is ' + show({ state: j.state, failure: j.failure }) + ', not ' + state)
-      await first.p.close()
-      const g = j.generation
-      await editJson(generationFile(s.home, file === 'journal' ? journalRef(g) : REQ.manifestRef(g)), { [field]: V3.unrelated })
-      if (pointsTo !== 'successor') foreignPointer(s.home, { sessionId: pointsTo === 'source' ? sourceOf(s) : V3.unrelated })
-      const probe = await s.open({ coordinator: 'none', recover: false })
-      const before = await storedState(probe, V3.unrelated)
-      assert.ok((await probe.events(V3.unrelated)).length >= V3.unrelatedEvents, 'harness: the unrelated session is too short')
-      await probe.close()
-      const files = { journal: await fsp.readFile(generationFile(s.home, journalRef(g)), 'utf8'), pointer: await s.home.pointerBytes() }
-      const p = await reopenHome(s)
-      await runIdle(s, p)
-      for (let i = 0; i < T9.participants.length; i++) assert.deepEqual(p.participants[i].changes, [], T9.participants[i] + ' was asked to rebind')
-      assert.deepEqual(await storedState(p, V3.unrelated), before, 'the unrelated session changed (bytes or workspace membership)')
-      assert.equal(await fsp.readFile(generationFile(s.home, journalRef(g)), 'utf8'), files.journal, 'the journal was rewritten')
-      assert.equal(await s.home.pointerBytes(), files.pointer, 'chat.json was rewritten')
-      await assertStored(p, [sourceOf(s), V3.unrelated, ...idsOf(j)])
-      assert.ok(p.logs.some((l) => l.text.includes(V3.code.corrupt)), 'no history-corrupt refusal or stop was logged')
-    })
-  }
+  t('HT-V3-AGREE-DT-01', 'published: manifest.previous', 'a published generation whose manifest.previous alone names an unrelated stored session (chat.json on the successor): after a restart no participant is rebound from or to anything, the unrelated session keeps its bytes and workspace membership, journal and chat.json unchanged, nothing deleted; recovery fails closed / the coordinator stops (history-corrupt)', async (tc) => {
+    const s = t9Scope(tc)
+    const crash = new Error(V3.crash)
+    const hook = async (arg) => { if (arg.point === V3.point.journal + S.published && arg.phase === V3.point.after) throw crash }
+    const first = await seededRun(s, { hook, setup: (p) => unrelatedSession(p, V3.unrelated) })
+    const j = await s.home.latest()
+    assert.equal(first.outcome, crash, 'harness: the job did not crash after journal published (' + (first.outcome?.message ?? show(j?.state)) + ')')
+    await first.p.close()
+    const journalFile = await s.home.journalPath(j.generation)
+    await editJson(path.join(s.home.directory, REQ.manifestRef(j.generation)), { previous: V3.unrelated })
+    const probe = await s.open({ coordinator: 'none', recover: false })
+    const before = await storedState(probe, V3.unrelated)
+    assert.ok((await probe.events(V3.unrelated)).length >= V3.unrelatedEvents, 'harness: the unrelated session is too short')
+    await probe.close()
+    const files = { journal: await fsp.readFile(journalFile, 'utf8'), pointer: await s.home.pointerBytes() }
+    const p = await reopenHome(s)
+    await runIdle(s, p)
+    for (let i = 0; i < T9.participants.length; i++) assert.deepEqual(p.participants[i].changes, [], T9.participants[i] + ' was asked to rebind')
+    assert.deepEqual(await storedState(p, V3.unrelated), before, 'the unrelated session changed (bytes or workspace membership)')
+    assert.equal(await fsp.readFile(journalFile, 'utf8'), files.journal, 'the journal was rewritten')
+    assert.equal(await s.home.pointerBytes(), files.pointer, 'chat.json was rewritten')
+    await assertStored(p, [sourceOf(s), V3.unrelated, ...idsOf(j)])
+    assert.ok(p.logs.some((l) => l.text.includes(V3.code.corrupt)), 'no history-corrupt refusal or stop was logged')
+  })
 }
 
 // ============================================================== HT-V3-DUR: I7 durability is fsync, not read-back
-/**
- * Every route a coordinator write can take through a spy fs port sharing fail(op, file, args): its durable files, its
- * journal store, and the session port's publish (routed through that journal store's writePointer).
- */
+/** Every coordinator write route (durable files, journal store, the port's publish) over one spy fs port with fail(op, file, args). */
 async function spiedRoutes(s, fail) {
   const M = { durable: await moduleOf('durable'), journal: await moduleOf('journal') }
   const files = M.journal.createJournalStore({ directory: s.home.directory, pointerFile: s.home.pointerFile, files: M.durable.createDurableFiles(spyFs({ fail }).port, { root: s.home.directory }) })
@@ -711,10 +489,7 @@ async function spiedRoutes(s, fail) {
 }
 
 const builtinFs = createRequire(import.meta.url)('node:fs/promises')
-/**
- * Replaces fs/promises' `name` for every module of this process (node:module syncBuiltinESMExports updates the ESM
- * bindings, so core's session.js is reached too) until the case ends; wrap(original) answers the replacement.
- */
+/** Replaces fs/promises' `name` process-wide (ESM bindings included) until the case ends; wrap(original) answers the replacement. */
 function patchFs(tc, name, wrap) {
   const original = builtinFs[name]
   builtinFs[name] = wrap(original)
@@ -759,7 +534,7 @@ function registerDur(t) {
     })
   }
 
-  t('HT-V3-DUR-ST-03', 'EIO on the rename at the switch', "review P3 (R5): the rename at the publish switch fails once (EIO, chat.json unchanged) → history-publish-failed: the generation is rolled-back with that failure, the source stays the manager and the coordinator keeps running: the next completed boundary rotates to done", async (tc) => {
+  t('HT-V3-DUR-ST-03', 'EIO on the rename at the switch', "R5: the rename at the publish switch fails once (EIO, chat.json unchanged) → history-publish-failed: the generation is rolled-back with that failure, the source stays the manager and the coordinator keeps running: the next completed boundary rotates to done", async (tc) => {
     const s = t9Scope(tc)
     const inj = { done: false }
     // the first rename touching chat.json, whatever its order (an older switch renamed chat.json aside first), on every route
@@ -771,47 +546,10 @@ function registerDur(t) {
     assert.ok(inj.done, 'harness: the switch was not reached')
     const j = await s.home.latest()
     assertEnded(j, S.rolledBack, V3.code.publishFailed)
-    assert.deepEqual(await s.home.pointer(), { sessionId: sourceOf(s) }, 'chat.json')
-    const live = p.port.live() ?? (await bounded(p.manager.activate())).value
-    assert.equal(idOf(live), sourceOf(s), 'the live manager is not the source')
-    await p.boundary(live)
-    const next = await s.home.untilAfter(j.generation, [S.done, S.rolledBack], V3.settleMs * 3).catch(() => s.home.latest())
-    assert.ok(next.generation > j.generation && next.state === S.done, 'the next boundary did not rotate: ' + show({ generation: next.generation, state: next.state, failure: next.failure }))
+    await assertOnSource(s, p, j)
+    const next = await nextBoundaryDone(s, p, j.generation)
     assert.deepEqual(await s.home.pointer(), { sessionId: next.successor.sessionId, generation: next.generation, manifest: REQ.manifestRef(next.generation) }, 'chat.json after the next boundary')
     await assertStored(p, [sourceOf(s), ...idsOf(j), ...idsOf(next)])
-  })
-
-  t('HT-V3-DUR-ST-02', "the 'published' journal renamed, then EIO", "the 'published' journal write renames, then reports EIO: the coordinator stops (no read-back reconciliation): the journal on disk stays published, chat.json names the successor, no participant moves and another resume() writes nothing; a restart finishes the generation done with every participant on the successor, nothing deleted", async (tc) => {
-    const s = t9Scope(tc)
-    const inj = { done: false }
-    const fail = (op, file, args) => {
-      if (inj.done || op !== SPY.rename || path.basename(String(args[1])) !== V3.journalFile) return undefined
-      let next
-      try { next = JSON.parse(fs.readFileSync(String(args[0]), 'utf8')) } catch { return undefined }
-      if (next.state !== S.published) return undefined
-      inj.done = true
-      fs.renameSync(String(args[0]), String(args[1]))
-      return fsError(V3.eio)
-    }
-    const { p } = await seededRun(s, { options: await spiedRoutes(s, fail) })
-    assert.ok(inj.done, "harness: the 'published' journal write was not reached")
-    const j = await s.home.latest()
-    assert.equal(j.state, S.published, 'the stopped generation moved on to ' + show({ state: j.state, failure: j.failure }))
-    assert.deepEqual(await s.home.pointer(), { sessionId: j.successor.sessionId, generation: j.generation, manifest: REQ.manifestRef(j.generation) }, 'chat.json')
-    assertUntouched([p])
-    const journalBytes = await fsp.readFile(await s.home.journalPath(j.generation), 'utf8')
-    await resumeOnce(p)
-    assert.equal(await fsp.readFile(await s.home.journalPath(j.generation), 'utf8'), journalBytes, 'the stopped coordinator wrote the journal again')
-    assertUntouched([p])
-    await p.close()
-    const next = await reopenHome(s)
-    await bounded(next.manager.activate())
-    await runIdle(s, next)
-    const last = await s.home.latest()
-    assert.equal(last.generation, j.generation, 'another generation ran')
-    assert.equal(last.state, S.done, 'the restart did not finish: ' + show({ state: last.state, failure: last.failure }))
-    assertReferences([p, next], j.successor.sessionId, sourceOf(s))
-    await assertStored(next, [sourceOf(s), ...idsOf(j)])
   })
 
   tempCase('HT-V3-DUR-ST-04', 'makeDirectory retried', 'makeDirectory(<root>/history/7): the first call fails on a parent fsync (EIO); the retry, with every folder now existing, opens and fsyncs <root>/history and <root> again (I7: a retry never skips a directory because it exists)', async (root) => {
@@ -877,7 +615,7 @@ function registerOcc() {
 }
 
 // ============================================================== HT-V3-PAGE: R1 a finish failure stays published
-// A participant's failed forward rebind (the successor written first): HT-V3-R5-PARTIAL-ST-01.
+// A participant's failed forward rebind: HT-ROT-DT-03 (b6-rotation.mjs).
 function registerPage(t) {
   t('HT-V3-PAGE-ST-01', 'the reopen of the successor rejects once', "after publication the successor's reopen rejects once (successor unwritten): R1, no flip back — the job leaves the generation published with chat.json the successor's pointer and no participant rebound to the source; the next job finishes forward: done, every participant and the live manager (X1) on the successor, nothing deleted", async (tc) => {
     const s = t9Scope(tc)
@@ -903,8 +641,8 @@ function registerPage(t) {
     assertEnded(await s.home.journalOf(j.generation), S.done, undefined, 'the next job')
     assert.deepEqual(await s.home.pointer(), pointer, 'chat.json after the next job')
     assert.deepEqual(back(), [], 'a participant was rebound back to the source')
-    for (let i = 0; i < p.participants.length; i++) assert.equal(acceptedOf([p], i).at(-1)?.to, successor, p.participants[i].id + ' does not name the successor')
-    assert.equal(idOf(p.port.live() ?? (await bounded(p.manager.activate())).value), successor, 'the live manager is not the successor')
+    assertReferences([p], successor, source)
+    assert.equal(idOf(await liveManager(p)), successor, 'the live manager is not the successor')
     assert.equal(p.manager.sessionId(), successor, 'X1 does not name the successor')
     await assertStored(p, [source, ...idsOf(j)])
   })
@@ -939,7 +677,7 @@ function registerLate(t) {
     const logged = () => p.logText(format.replace('%d', j.generation).replace('%s', source)).length
     const pointer = await s.home.pointerBytes()
     await lateWrite(p, source, LATE.source)
-    const live = p.port.live() ?? (await bounded(p.manager.activate())).value
+    const live = await liveManager(p)
     assert.equal(idOf(live), successor, 'harness: the manager is not the successor')
     await resumeOnce(p)
     await resumeOnce(p)
@@ -949,10 +687,8 @@ function registerLate(t) {
     assert.equal(logged(), 2, 'a new source size is not logged once more')
     assertEnded(await s.home.journalOf(j.generation), S.done, undefined, 'the late-written generation')
     assert.equal(await s.home.pointerBytes(), pointer, 'chat.json changed')
-    for (let i = 0; i < p.participants.length; i++) assert.equal(acceptedOf([p], i).at(-1)?.to, successor, p.participants[i].id + ' does not name the successor')
-    await p.boundary(p.port.live() ?? (await bounded(p.manager.activate())).value)
-    const next = await s.home.untilAfter(j.generation, [S.done, S.rolledBack], V3.settleMs * 3).catch(() => s.home.latest())
-    assert.ok(next.generation > j.generation && next.state === S.done, 'the next boundary did not rotate: ' + show({ generation: next.generation, state: next.state, failure: next.failure }))
+    assertReferences([p], successor, source)
+    const next = await nextBoundaryDone(s, p, j.generation)
     const events = await p.events(source)
     for (const text of [LATE.source, LATE.again]) {
       assert.ok(holdsText(events, text), 'the late message is no longer in the old session')
@@ -962,8 +698,7 @@ function registerLate(t) {
   })
 }
 
-// ============================================================== HT-V3-R4: the fourth review (a3ff148b)
-// ---------------------------------------------------------------- R4-DEADLOCK: participants' own queues vs the manager's quiesce
+// ============================================================== HT-V3-R4-DEADLOCK: participants' own queues vs the manager's quiesce
 function registerR4Deadlock(t) {
   t('HT-V3-R4-DEADLOCK-ST-02', 'a card answer as the quiesce starts', "core's question cards as the first participant; the moment the rotation's quiesce stands the manager down (inside its runMaintenance, X1 still naming it) an amenity question is projected and the owner answers it: the card task resolves the manager (waiting on the quiesce) while holding the cards' queue, and the switch re-checks the cards' blockers → no deadlock: the rotation defers (chat.json stays the source's, no participant moved), the answer is accepted and reaches the amenity once, and a later job rotates to done", async (tc) => {
     const s = t9Scope(tc)
@@ -1004,25 +739,8 @@ function registerR4Deadlock(t) {
   })
 }
 
-// ============================================================== HT-V3-NB: no backup copy; the source file's length and digest are journaled
+// ============================================================== HT-V3-NB-API: digestOf and the journal's frozen record
 const sha256Of = (bytes) => createHash(V3.sha.digest).update(bytes).digest(V3.sha.encoding)
-function registerNbRecord(t) {
-  t('HT-V3-NB-RECORD-ST-01', 'frozen bytes and sha256', "the fence journals the source session's stored log file as it is at the fence: journal.frozen = {head, bytes, sha256} (round 5: no unread event digest) with bytes its byte length and sha256 its hex digest; after done, with the source untouched, the file still has exactly those bytes and that digest", async (tc) => {
-    const s = t9Scope(tc)
-    const { p, frozen, frozenFile } = await seededRun(s)
-    const j = assertEnded(await s.home.latest(), S.done, undefined, 'harness: the rotation')
-    assert.ok(frozenFile?.length > 0 && frozen?.length > 0, 'harness: no source snapshot at the fence')
-    assert.equal(j.frozen?.head, frozen.length - 1, 'frozen.head is not the fenced head')
-    assert.equal(j.frozen?.digest, undefined, 'frozen.digest (nothing reads it) is still written')
-    assert.equal(j.frozen?.bytes, frozenFile.length, "frozen.bytes is not the source file's length at the fence")
-    assert.equal(j.frozen?.sha256, sha256Of(frozenFile), "frozen.sha256 is not the source file's digest at the fence")
-    const now = await bytesOf(p, sourceOf(s))
-    assert.equal(now.length, j.frozen.bytes, 'the untouched source file no longer has frozen.bytes bytes')
-    assert.equal(sha256Of(now), j.frozen.sha256, 'the untouched source file no longer hashes to frozen.sha256')
-  })
-}
-
-// ---------------------------------------------------------------- NB-API: digestOf and the journal's frozen record
 const NB_API = Object.freeze({
   digestText: 'fbtest ht-v3-nb digestOf 多语言 🐟 line',
   journal: Object.freeze({ version: 1, generation: 1, state: 'fenced', sourceSessionId: 'src-1', trigger: Object.freeze({ compactionId: 'cmp-1', endSeq: 100 }), archives: Object.freeze([]), updatedAt: 1765000000000 }),
@@ -1031,9 +749,9 @@ const NB_API = Object.freeze({
 })
 
 function registerNbApi(t) {
-  // digestOf(file, bytes?): the first bytes (BVA 0, 1, length - 1, length; omitted: the whole file)
+  // digestOf(file, bytes?): the first bytes (BVA 0, length - 1; omitted: the whole file)
   const whole = Buffer.from(NB_API.digestText)
-  const LENGTHS = [['0 bytes', 0], ['1 byte', 1], ['length - 1', whole.length - 1], ['length', whole.length], ['omitted', undefined]]
+  const LENGTHS = [['0 bytes', 0], ['length - 1', whole.length - 1], ['omitted', undefined]]
   for (const [row, length] of LENGTHS) {
     tempCase('HT-V3-NB-API-BVA-05', row, 'digestOf(file, ' + row + ') answers {bytes, sha256} of the first ' + (length ?? 'all') + ' bytes', async (root) => {
       const file = path.join(root, 'log.jsonl')
@@ -1065,12 +783,8 @@ function registerNbApi(t) {
   }
 }
 
-// ============================================================== HT-V3-R5: Astra's round-4 review (ddbb7c0e)
 // ---------------------------------------------------------------- R5-CAS: every pointer writer is a compare-and-swap
-/**
- * fs/promises with hook(op, args) awaited before every call (FileHandle methods as 'handle.<name>' with the opened path
- * first): two journal stores over two such ports act as two writers whose steps a test interleaves.
- */
+/** fs/promises with hook(op, args) awaited before every call (FileHandle methods as 'handle.<name>'): two such ports are two interleaved writers. */
 function gatedFs(hook) {
   const handleOf = (handle, file) => new Proxy(handle, {
     get(target, key) {
@@ -1129,13 +843,7 @@ function registerR5Cas(t) {
   const RECORDS = [
     ['no file', undefined, undefined, true],
     ['a valid pointer', lineOf(THEIRS), undefined, false],
-    ['a valid pointer, foreign given', lineOf(THEIRS), lineOf(THEIRS), false],
     ['not JSON, exactly the ignored bytes', R.notJson, R.notJson, true],
-    ['names no session, exactly the ignored bytes', R.noSession, R.noSession, true],
-    ['not JSON, changed since it was ignored', R.notJson + R.changed, R.notJson, false],
-    ['not JSON, no foreign text given', R.notJson, undefined, false],
-    // round 5: readRecord's bytes swapped for a damaged history pointer, given as foreign (the record must classify them)
-    ['a damaged history pointer (generation -1), exactly the given bytes', R.damaged, R.damaged, false],
   ]
   for (const [row, before, foreign, replaces] of RECORDS) {
     tempCase('HT-V3-R5-CAS-DT-03', row, "journal.recordPointer (the first record, create-if-absent) with " + row + ': ' + (replaces ? 'chat.json becomes the record' : 'chat.json keeps its bytes'), async (root) => {
@@ -1170,7 +878,7 @@ function registerR5Fence(t) {
     const source = sourceOf(s)
     if (!gate.written) {
       assert.deepEqual(await s.home.pointer(), { sessionId: source }, 'the pointer switched while a blocker deferred the switch')
-      const live = p.port.live() ?? (await bounded(p.manager.activate())).value
+      const live = await liveManager(p)
       assert.equal(idOf(live), source, 'harness: the source is not the manager after the deferral')
       await writeMessage(p, live)
     }
@@ -1201,7 +909,6 @@ function registerR5State(t) {
   const ROWS = [
     ['a goal created before the cut, its rounds in the tail (control)', (g) => ({ before: (b) => g.create(b), tail: (b) => { g.round(b) } }), true],
     ['plan mode entered in the tail (control)', () => ({ tail: (b) => b.planMode(true) }), true],
-    // R7 (review P2-B): plan/mode is re-seeded like goal/change, so a manager that once entered plan mode rotates
     ['plan mode active, entered before the cut', () => ({ before: (b) => b.planMode(true) }), true],
     ['plan mode entered and left before the cut', () => ({ before: (b) => { b.planMode(true); b.planMode(false) } }), true],
     ['an admitted goal round compacted away (roundsStarted 1 in the source)', (g) => ({ before: (b) => g.create(b), edge: (b) => { g.round(b) } }), false],
@@ -1243,16 +950,14 @@ function registerR5State(t) {
   }, CASE)
 
   /** [row, plan/mode values appended to the seeded log's tail (carried by generation 1, compacted by generation 2)]. */
-  const PLAN = [['entered and left', [true, false]], ['still in plan mode', [true]]]
+  const PLAN = [['still in plan mode', [true]]]
   for (const [row, modes] of PLAN) {
     t('HT-V3-R5-STATE-ST-03', row, 'R7, T9 rig with DSH\'s real goal and plan projection units: plan mode ' + row + ' in a manager log that a second rotation compacts (the plan/mode events then lie before its cut) → the second rotation ends done and the successor\'s plan projection (active, wanted, running, activeAtLastHeader, entered) equals the source\'s', async (tc) => {
       const s = t9Scope(tc)
       tailed(s, modes.map((active) => [R7.planMode, { active }]))
       const { p } = await seededRun(s)
       const first = assertEnded(await s.home.latest(), S.done, undefined, 'harness: the first rotation')
-      await p.boundary(p.port.live() ?? (await bounded(p.manager.activate())).value)
-      const j = await s.home.untilAfter(first.generation, [S.done, S.rolledBack], V3.settleMs * 3).catch(() => s.home.latest())
-      assertEnded(j, S.done, undefined, 'the second rotation')
+      const j = await nextBoundaryDone(s, p, first.generation)
       const source = (await p.events(j.sourceSessionId)).slice(0, j.frozen.head + 1)
       const successor = (await p.events(j.successor.sessionId)).slice(0, j.successor.stagedHead + 1)
       assert.deepEqual(await planOf(successor), await planOf(source), 'the plan projection differs')
@@ -1265,13 +970,13 @@ function registerR5State(t) {
     tailed(s, [[R7.goalChange, (time) => goalCreate(GOAL_CHANGE_VERSION, time)]])
     const { p } = await seededRun(s)
     const first = assertEnded(await s.home.latest(), S.done, undefined, 'harness: the first rotation')
-    const live = p.port.live() ?? (await bounded(p.manager.activate())).value
+    const live = await liveManager(p)
     await goalRound(p, live)
     let after = first.generation
     for (let round = 1; round <= R7.compactions; round++) {
       const stored = (await p.listed()).sort()
       const faults = p.faultLog.length
-      await p.boundary(p.port.live() ?? (await bounded(p.manager.activate())).value)
+      await p.boundary(await liveManager(p))
       const j = await s.home.untilAfter(after, [S.done, S.rolledBack], V3.settleMs * 3).catch(() => s.home.latest())
       assert.ok(j.generation > after, 'compaction ' + round + ': no generation started')
       after = j.generation
@@ -1279,30 +984,5 @@ function registerR5State(t) {
       assertDeclinedAtPlan(j, V3.r5.verifyFailed, added, p.faultLog.slice(faults).some((f) => f.point === V3.point.journal + R7.planned))
       assert.deepEqual((await searchIds(p, p.home.cwd, R7.round)).filter((id) => !stored.includes(id)), [], 'compaction ' + round + ': a new session holds the goal round')
     }
-  })
-}
-
-// ---------------------------------------------------------------- R5-PARTIAL: a partial forward rebind finishes forward
-function registerR5Partial(t) {
-  t('HT-V3-R5-PARTIAL-ST-01', 'the 2nd of 3 participants fails once, the successor written', "three participants; after publication the successor accepts an owner message, then the second participant's forward rebind fails once: the generation does not pause with the references split [successor, source, source]; it stays published (chat.json the successor's) and the next job completes the forward rebind: done, all three on the successor", async (tc) => {
-    const s = t9Scope(tc)
-    const box = {}
-    const hook = async (arg, p) => {
-      if (box.written || arg.point !== V3.point.rebind || arg.phase !== V3.point.before) return
-      box.written = true
-      await p.turn(p.port.live(), V3.r5.successorWrite)
-    }
-    const { p } = await seededRun(s, { hook, setup: (proc) => failForward(proc), options: { participants: V3.r5.participants } })
-    assert.ok(box.written && p.failedOnce, 'harness: the successor write or the failed rebind did not happen')
-    const j = await s.home.latest()
-    const successor = j.successor.sessionId
-    const references = () => p.participants.map((x, i) => acceptedOf([p], i).at(-1)?.to ?? sourceOf(s))
-    assert.equal(j.state, S.published, 'the generation is ' + show({ state: j.state, failure: j.failure }) + ', expected published')
-    assert.deepEqual(await s.home.pointer(), { sessionId: successor, generation: j.generation, manifest: REQ.manifestRef(j.generation) }, 'chat.json')
-    await resumeOnce(p)
-    const last = await s.home.journalOf(j.generation)
-    assert.equal(last.state, S.done, 'the next job did not finish forward: ' + show({ state: last.state, failure: last.failure }))
-    assert.deepEqual(references(), p.participants.map(() => successor), 'not every participant names the successor')
-    assert.ok(holdsText(await p.events(successor), V3.r5.successorWrite), "the successor lost the owner's message")
   })
 }

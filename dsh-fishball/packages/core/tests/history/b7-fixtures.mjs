@@ -1,23 +1,16 @@
 /**
- * Shared data, fakes and logs of block B7's area (b7-verify.mjs, HT-VER; ARCHITECTURE.md §2.4 "B7 contract").
- * Registration-free. Black box: verify.js is imported bound to the current DSH and only its exports are used;
- * the expected verdicts are the contract's, never read from the implementation.
- *
- * - REQ, OK, failed(reason, code): the contract's verdicts.
- * - turnsOf, planOf, storedOf, restaged: ArchivePlans whose turns carry distinct SourceRefs, and the
- *   archives a correct stage would have stored (built with B2's archiveEvents and eventsDigest).
- * - FakeStore, FakeQuery: the two ports as plain objects. FakeQuery is a tiny search engine over the
- *   stored archives' text (a hit = an archive in a requested cwd holding the query as a whole token,
- *   case-insensitive), with decoy hits ranked first, paging by nextCursor and an injectable error.
- * - managerLog, OFFLOAD: verifyContext's logs, built with B1's Log (b1-log.mjs) and accepted by
- *   DSH's Session.create (with OFFLOAD.projection when they hold an offload record).
+ * Shared data, fakes and logs of HT-VER (registration-free): the contract's verdicts (REQ, OK, failed); ArchivePlans
+ * whose turns carry distinct SourceRefs and the archives a correct stage stores (archiveEvents, eventsDigest);
+ * FakeStore and FakeQuery, a tiny search engine over the stored archives' text (a hit = an archive in a requested cwd
+ * holding the query as a whole token, case-insensitive) with decoys ranked first, paging and an injectable error;
+ * managerLog and OFFLOAD, verifyContext's logs built with b1-log.mjs's Log.
  */
 import { FIX, Log } from './b1-log.mjs'
 import { moduleOf } from './b2-fixtures.mjs'
 
 export const verifyOf = () => moduleOf('verify')
 
-/** The B7 contract's vocabulary (ARCHITECTURE.md §2.4). */
+/** The verify contract's vocabulary (ARCHITECTURE.md §2.6). */
 export const REQ = Object.freeze({
   code: Object.freeze({ verifyFailed: 'history-verify-failed', searchDisabled: 'history-search-disabled' }),
   reason: Object.freeze({ segments: 'segments', identity: 'identity', parity: 'parity', probe: 'probe', context: 'context', replies: 'replies' }),
@@ -68,7 +61,7 @@ export function turnsOf(rows) {
 }
 
 const builders = async () => ({ ...(await moduleOf('archive-events')), ...(await moduleOf('session-store')) })
-/** The archive events of turns under header (B2's archiveEvents). */
+/** The archive events of turns under header (archiveEvents). */
 export const eventsOf = async (turns, header) => (await builders()).archiveEvents(turns, header)
 
 /** An ArchivePlan of turns cut at ranges (turnRange [from, to) each), with each archive's correct digest for cwd. */

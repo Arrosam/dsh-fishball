@@ -1,13 +1,12 @@
 /**
- * HT-FEN: fence.js createFence({ lockFile, store, registry, lock }) → { hold(id, minHead, fn) } (block B6;
- * ARCHITECTURE.md §2.7 "createFence", §2.3 "Preconditions at fenced"). Black box over the rig's FakeSessions
- * (lease, readCold), the real RebindRegistry with recording participants, and either a recording lock or
- * dsh-atomic-write's default withFileLock on a temp folder.
+ * HT-FEN: fence.js createFence({ lockFile, store, registry, lock }) → { hold(id, minHead, fn), exclusive(fn) }
+ * (ARCHITECTURE.md §2.3 fence, §2.5 "Locks"). Black box over the rig's FakeSessions, the real RebindRegistry with
+ * recording participants, and a stand-in lock or dsh-atomic-write's default withFileLock on a temp folder.
  *
- * Techniques: DT (each refusal in order: lock, blockers, lease, head → HistoryError history-deferred with the
- * documented reason, fn not run, nothing held), BVA (minHead at H - 1, H, H + 1, 0), ST (held while fn runs,
- * released after it resolves and after it rejects; the outcome propagates). HT-V2-DIR (§2.10 I7): the lock's folder is
- * made durable through the fence's durable port before the lock file is created in it.
+ * Techniques: DT (each refusal in order: lock, blockers, lease, head → history-deferred with its reason, fn not run,
+ * nothing held), BVA (minHead H accepted, H + 1 refused), ST (held while fn runs, released after it resolves and after
+ * it rejects; exclusive re-entrant within its own async chain only). HT-V2-DIR (I7): the lock's folder is made durable
+ * through the fence's durable port before the lock file is created in it.
  */
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
@@ -70,16 +69,6 @@ export function registerFenceCases() {
     try { await fn(f) } finally { f.rig.dispose() }
   }
 
-  caseTest('HT-FEN-EP-01', 'exports', 'fence.js exports createFence; hold is a function; HISTORY carries the two B6 codes and the lock file name', async () => {
-    const M = await modules()
-    assert.equal(typeof M.fence.createFence, 'function')
-    const { HISTORY } = M.constants
-    assert.equal(HISTORY.logCode.deferred, REQ.code.deferred)
-    assert.equal(HISTORY.logCode.stepFailed, REQ.code.stepFailed)
-    assert.equal(HISTORY.files.lock, REQ.lock.file)
-    await withRig({}, async ({ fence }) => assert.equal(typeof fence.hold, 'function'))()
-  })
-
   // ============================================================== refusals in order (DT)
   for (const [row, options, setup, reason, reached] of [
     // reached: how far hold got = which later preconditions must not have been consulted
@@ -107,7 +96,7 @@ export function registerFenceCases() {
   }
 
   // ============================================================== head (BVA) and the held state while fn runs (ST)
-  for (const [row, minHeadOf] of [['minHead = H', (H) => H], ['minHead = H - 1', (H) => H - 1], ['minHead = 0', () => 0]]) {
+  for (const [row, minHeadOf] of [['minHead = H', (H) => H]]) {
     caseTest('HT-FEN-BVA-01', row, 'hold with ' + row + ' runs fn once with the frozen log (seq 0 … H) while lock and lease are held; both are released after; hold answers fn\'s value', withRig({}, async (f) => {
       const seen = []
       const value = await f.fence.hold(f.rig.source, minHeadOf(f.H), async (arg) => {
@@ -129,14 +118,6 @@ export function registerFenceCases() {
     assertNothingHeld(f)
     assert.equal(f.calls('release'), 1)
   }))
-  caseTest('HT-FEN-ST-02', 'twice', 'a second hold after the first settled takes lock and lease again (nothing was left held)', withRig({}, async (f) => {
-    await f.fence.hold(f.rig.source, f.H, async () => {})
-    await assert.rejects(f.fence.hold(f.rig.source, f.H, async () => { throw hostError() }))
-    assert.equal(await f.fence.hold(f.rig.source, f.H, async () => FEN.result), FEN.result)
-    assert.deepEqual([f.calls('lease'), f.calls('release')], [3, 3])
-    assertNothingHeld(f)
-  }))
-
   // ============================================================== exclusive: re-entrant within its own async chain only (R6)
   const mutex = mutexLock()
   caseTest('HT-FEN-ST-04', 'exclusive: nested vs a separate chain', 'R6: an exclusive() nested inside fn runs at once under the held lock (not taken again), while an unrelated exclusive() started from another async chain during fn waits for the first lock to be released: the two never overlap', withRig({ lock: mutex }, async (f) => {

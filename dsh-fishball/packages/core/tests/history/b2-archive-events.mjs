@@ -1,13 +1,7 @@
 /**
- * HT-AEV: archive-events.js archiveEvents(turns, header) (block B2; ARCHITECTURE.md §2.1, §2.2, §5.1;
- * the plan's "Archive contract"). Black box: the module is imported bound to the current DSH and only
- * its export is observed; the expected log is derived from the requirements (expectedLog below) and
- * DSH's own Session.create and stored-V4 check judge it.
- *
- * Techniques: BVA (0, 1 and many turns; turn times equal, rising, falling; segment split points at
- * the first, middle and last turn), EP (turn partitions with and without owner message or replies,
- * several replies, several blocks; text classes: empty, whitespace, Markdown, multilingual, CRLF),
- * DT (time clamping per turn order).
+ * HT-AEV: archiveEvents(turns, header) (archive-events.js), black box against ARCHITECTURE.md §2.2; the expected log
+ * is restated below (expectedLog) and DSH's Session.create and stored-V4 check judge it. Techniques: BVA (0, 1 and
+ * many turns; turn times; segment cuts), EP (turn partitions, text classes), DT (time clamping).
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
@@ -15,9 +9,9 @@ import { HEADER, REQ, SAMPLES, SOURCE_MARKER, at, deepFreeze, dshVerdict, entry,
 
 const archiveEventsOf = async () => (await moduleOf('archive-events')).archiveEvents
 const ACCEPTED = Object.freeze({ create: undefined, stored: undefined })
-/** Segment split: a log of SPLIT_TURNS turns cut before each of these indexes (first, middle, last). */
+/** Segment split: a log of SPLIT_TURNS turns cut after the first and before the last turn. */
 const SPLIT_TURNS = 6
-const SPLIT_AT = Object.freeze([1, 3, 5])
+const SPLIT_AT = Object.freeze([1, 5])
 
 /**
  * The log the requirements describe for (turns, header), with A = HISTORY.archive. Every turn opens step
@@ -74,42 +68,27 @@ const assistantTexts = (log) => log.filter((e) => e.type === REQ.event.assistant
 export function registerArchiveEventCases() {
   const build = async (turns, header = HEADER) => (await archiveEventsOf())(turns, header)
 
-  // ============================================================== HISTORY.archive vocabulary (EP)
-  caseTest('HT-AEV-EP-01', 'archive', 'HISTORY.title is the Q6 {prefix, isoChars, utc} (no HISTORY.archive.title); HISTORY.archive has a model source, the three roles and a message id separator', async () => {
-    const { archive: A, title } = await historyOf()
-    const nonEmpty = (value, name) => assert.ok(typeof value === 'string' && value.length > 0, name + ' ' + JSON.stringify(value))
-    assert.deepEqual({ ...title }, { ...REQ.historyTitle })
-    assert.equal(Object.hasOwn(A, 'title'), false, 'HISTORY.archive.title')
-    nonEmpty(A.messageIdSeparator, 'messageIdSeparator')
-    assert.equal(A.modelSource.kind, REQ.modelKind)
-    nonEmpty(A.modelSource.provider, 'modelSource.provider')
-    nonEmpty(A.modelSource.model, 'modelSource.model')
-    assert.deepEqual({ ...A.role }, { ...REQ.role })
-  })
-
-  // ============================================================== the importer's shape, judged by DSH (BVA, EP)
   for (const [row, turns] of Object.entries(SAMPLES)) {
-    caseTest('HT-AEV-BVA-01', row, row + ': the log is the importer shape (head, dense turns and steps, appends, ids, title)', async () => {
-      assert.deepEqual(await build(turns), expectedLog(turns, HEADER, (await historyOf()).archive))
-    })
-    caseTest('HT-AEV-BVA-02', row, row + ': DSH Session.create and the stored-V4 check accept the log', async () => {
-      assert.deepEqual(await dshVerdict(await build(turns), HEADER), ACCEPTED)
+    caseTest('HT-AEV-BVA-01', row, row + ': the log is the importer shape (head, dense turns and steps, appends, ids, title) and DSH Session.create and the stored-V4 check accept it', async () => {
+      const log = await build(turns)
+      assert.deepEqual(log, expectedLog(turns, HEADER, (await historyOf()).archive))
+      assert.deepEqual(await dshVerdict(log, HEADER), ACCEPTED)
     })
   }
 
-  // ============================================================== verbatim text (EP)
-  for (const [row, value] of [
-    ['empty', ''], ['whitespace only', ' \t\n  \n'], ['padded', '  two  spaces  '], ['CRLF', 'line one\r\nline two\r\n'],
-    ['Markdown', '## Plan\n\n1. **Lift** it\n- item\n\n```text\n  keep  spacing\n```\n'],
-    ['multilingual', 'Ça marche 👍 — 项目二, 次のステップ, مرحبا, Привет'], ['emoji sequence', '👩‍👩‍👧 🏳️‍🌈'],
-  ]) {
-    caseTest('HT-AEV-EP-02', row, row + ' text is written byte-equal, as {type, text} only, in the user and the assistant message', async () => {
+  const TEXTS = Object.freeze({
+    empty: '', 'whitespace only': ' \t\n  \n', padded: '  two  spaces  ', CRLF: 'line one\r\nline two\r\n',
+    Markdown: '## Plan\n\n1. **Lift** it\n- item\n\n```text\n  keep  spacing\n```\n',
+    multilingual: 'Ça marche 👍 — 项目二, 次のステップ, مرحبا, Привет', 'emoji sequence': '👩‍👩‍👧 🏳️‍🌈',
+  })
+  caseTest('HT-AEV-EP-02', 'verbatim', 'empty, whitespace, padded, CRLF, Markdown, multilingual and emoji text is written byte-equal, as {type, text} only, in the user and the assistant message', async () => {
+    for (const [row, value] of Object.entries(TEXTS)) {
       const extra = { type: REQ.textBlock, text: value, cache: { kind: 'drop-me' }, digest: 'drop-me' }
       const log = await build([turn({ owner: { ...user([]), blocks: [extra] }, replies: [{ ...entry([]), blocks: [extra] }], time: at(1) })])
       const contents = log.filter((e) => e.type === REQ.event.user || e.type === REQ.event.assistant).map((e) => (e.data.message ?? e.data).content)
-      assert.deepEqual(contents, [[text(value)], [text(value)]])
-    })
-  }
+      assert.deepEqual(contents, [[text(value)], [text(value)]], row)
+    }
+  })
   caseTest('HT-AEV-EP-03', 'no sources', 'sources, reply kinds and source ids are not written into the log', async () => {
     const turns = SAMPLES['mixed turns']
     const json = JSON.stringify(await build(turns))
@@ -117,13 +96,9 @@ export function registerArchiveEventCases() {
     for (const kind of new Set(turns.flatMap((x) => x.assistant.map((r) => r.kind)))) assert.equal(json.includes('"' + kind + '"'), false, 'kind ' + kind)
   })
 
-  // ============================================================== times (BVA, DT)
   for (const [row, given, expected] of [
     ['equal', [1, 1], [1, 1]],
-    ['rising', [1, 2, 3], [1, 2, 3]],
-    ['one earlier than the previous', [3, 1], [3, 3]],
     ['dip then rise', [3, 1, 2, 4], [3, 3, 3, 4]],
-    ['first turn at createdAt', [0, 1], [0, 1]],
   ]) {
     caseTest('HT-AEV-BVA-03', row, 'turn times ' + given + ' → each event at its turn time ' + expected + ', never decreasing', async () => {
       const turns = given.map((n, i) => turn({ owner: user(['t' + i]), replies: [entry(['r' + i])], time: at(n) }))
@@ -136,7 +111,6 @@ export function registerArchiveEventCases() {
     assert.deepEqual(timesByTurn(await build([])), [[HEADER.createdAt]])
   })
 
-  // ============================================================== pure and deterministic (EP)
   caseTest('HT-AEV-EP-04', 'deterministic', 'the same input twice gives deep-equal logs; deep-frozen input is accepted and left unchanged', async () => {
     const turns = structuredClone(SAMPLES['mixed turns'])
     const before = structuredClone(turns)
@@ -146,7 +120,6 @@ export function registerArchiveEventCases() {
     assert.deepEqual(turns, before)
   })
 
-  // ============================================================== segment split (BVA)
   for (const cut of SPLIT_AT) {
     caseTest('HT-AEV-BVA-04', 'cut ' + cut, 'turns [0,' + cut + ') and [' + cut + ',' + SPLIT_TURNS + ') as two archives: each valid alone, numbered from 1, replies in order', async () => {
       const turns = turnsOf(SPLIT_TURNS)

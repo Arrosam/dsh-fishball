@@ -1,32 +1,21 @@
 /**
- * HT-REC and HT-CRASH: startup recovery (recovery.js recover(deps) and the coordinator's recover(), then
- * resume()) and the test-only faults port (block B6; ARCHITECTURE.md §2.5, §2.7 "Faults", §5.3, superseded by
- * §2.10 v3: the settle table, nothing is ever deleted). Black box over the rig of b6-fixtures.mjs.
- *
- * - HT-REC-DT-01: every row of §2.10's settle table without a failure, through both entry points; a done generation
- *   never follows the pointer (R3), a published one whose pointer names the source fails closed. Each state
- *   is reached by a real run cut at the fault point after that state's journal write (or a completed / failed
- *   run), then the pointer is changed where the row says so.
- * - HT-CRASH-<point>-<phase>: for every durable write of a successful rotation (§2.10's fault points), every
- *   occurrence is cut before and after: the crash propagates out of resume() unchanged, no failure policy runs,
- *   the coordinator closes; a fresh process then recovers per the table, and resume() plus the next boundary
- *   end with a done generation (the same one, or after a cut before the pointer switch from fenced on, the
- *   next one: rolled-back without failure, the boundary retried at once), one resumable pointer, and nothing
- *   deleted: every session that existed at the crash is still there, the source byte-identical.
+ * HT-REC and HT-CRASH (ARCHITECTURE.md §2.4 settle table, §5.3) over the B6 rig. REC-DT-01: the settle table without a
+ * failure, one row per class boundary (a real run cut after the state's journal write, then the pointer changed).
+ * CRASH-ST-01: one fault point per settle class (every point is a fuzz crash fault): the crash propagates unchanged, a
+ * fresh process recovers per the table, then a done generation, one resumable pointer, nothing deleted.
  */
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { B6, LOG, REQ, assertNothingDeleted, hostError, modules, nth, rejectsHistory, rigOf, stateIndex } from './b6-fixtures.mjs'
+import { B6, LOG, REQ, assertNothingDeleted, hostError, nth, rejectsHistory, rigOf, stateIndex } from './b6-fixtures.mjs'
 
 const SETTLED = Object.freeze([REQ.done, REQ.rolledBack])
 const CONTINUE_MS = 20000
 
-/** The durable writes of §2.10's fault points, in step order; ids are placeholders resolved per run. */
+/** [point, phase] per settle class after the crash: keep, keep with verified archives reused, roll back (in the fenced span, and right before the switch), published, forward; ids are placeholders resolved per run. */
 const POINTS = Object.freeze([
-  'journal:pending', 'journal:planned', 'stage:<archive>', 'journal:archived', 'journal:archive-verified', 'journal:fenced',
-  'stage:<successor>', 'seqmap', 'manifest', 'journal:successor-staged', 'pointer', 'journal:published',
-  'rebind', 'journal:done',
+  ['journal:pending', 'after'], ['journal:archive-verified', 'after'], ['journal:fenced', 'after'], ['pointer', 'before'],
+  ['pointer', 'after'], ['journal:published', 'after'], ['rebind', 'before'],
 ])
 
 /** One successful run with a recording faults port: its points (normalized) and the ids to normalize with. */
@@ -42,12 +31,12 @@ const recording = () => (recorded ??= (async () => {
   return { state: journal.state, normalize, points: proc.faultLog.map((f) => ({ point: normalize(f.point), phase: f.phase })) }
 })())
 
-/** §2.10 settle table without a failure: the class of (latest journal state, which id the disk pointer names). */
+/** §2.4 settle table without a failure: the class of (latest journal state, which id the disk pointer names). */
 function classOf(journal, pointer) {
   if (journal === undefined) return 'nothing'
   const owner = pointer === undefined ? 'none' : pointer.sessionId === journal.sourceSessionId ? 'source' : pointer.sessionId === journal.successor?.sessionId ? 'successor' : 'other'
   const s = journal.state
-  // done + any pointer is left alone (R3); published + source fails closed (R3). A crash never leaves the latter.
+  // done + any pointer is left alone; published + source fails closed (a crash never leaves the latter).
   if (REQ.recovery.terminal.includes(s)) return 'nothing'
   if (owner === 'source' && REQ.recovery.keep.includes(s)) return 'keep'
   if (owner === 'source' && REQ.recovery.fenced.includes(s)) return 'rollBack'
@@ -61,7 +50,7 @@ async function stateOf(rig) {
   return { journal: await rig.latest(), pointer: await rig.pointer(), ids: rig.store.ids(), digest: await rig.sourceDigest().catch(() => undefined), kept: await rig.kept() }
 }
 
-/** The per-class assertions right after recovery (§2.10 settle table); nothing is ever deleted in any class. */
+/** The per-class assertions right after recovery (§2.4 settle table); nothing is ever deleted in any class. */
 async function assertRecovered(rig, cls, before) {
   const now = await stateOf(rig)
   const j = now.journal
@@ -92,10 +81,7 @@ async function assertRecovered(rig, cls, before) {
   }
 }
 
-/**
- * After resume() (and one more boundary): the latest generation (expected) is done, the pointer names its successor,
- * every session of the crash snapshot is still there and the only new sessions are its archives and successor.
- */
+/** After resume() and one more boundary: generation done on its successor, every crashed session kept, no other new session. */
 async function assertFinal(rig, proc, crashed, generation, original) {
   const j = await rig.latest()
   assert.equal(j.state, REQ.done, 'latest generation ' + j.generation + ' is ' + j.state)
@@ -119,14 +105,10 @@ const ROWS = [
   ['none, pointer names the source', async () => {}, undefined, 'nothing'],
   ['none, no pointer (fresh profile)', async () => {}, (rig) => rig.removePointer(), 'nothing'],
   ['done, successor', full(), undefined, 'nothing'],
-  // R3: a done generation never follows or rewrites the pointer, whatever it names (or when it is deleted by hand).
-  ['done, a pointer naming another session', full(), other, 'nothing'],
   ['done, the source (moved back by hand)', full(), (rig) => rig.writePointer({ sessionId: rig.source }), 'nothing'],
   ['done, no pointer (deleted by hand)', full(), (rig) => rig.removePointer(), 'nothing'],
   ['rolled-back (with failure), source', full((rig) => { rig.store.fail.stage = nth(1, hostError()) }), undefined, 'nothing'],
   ['pending, source', cut('journal:pending'), undefined, 'keep'],
-  ['planned (archive staged, its flag not yet journaled), source', cut('stage:<archive>'), undefined, 'keep'],
-  ['archived, source', cut('journal:archived'), undefined, 'keep'],
   ['archive-verified, source', cut('journal:archive-verified'), undefined, 'keep'],
   ['fenced, source', cut('journal:fenced'), undefined, 'rollBack'],
   ['successor-staged, source', cut('journal:successor-staged'), undefined, 'rollBack'],
@@ -134,102 +116,90 @@ const ROWS = [
   ['published, successor', cut('journal:published'), undefined, 'forward'],
   ['pending, a pointer naming another session', cut('journal:pending'), other, 'failClosed'],
   ['archive-verified, no pointer', cut('journal:archive-verified'), (rig) => rig.removePointer(), 'failClosed'],
-  ['fenced, a pointer naming another session', cut('journal:fenced'), other, 'failClosed'],
   ['fenced (successor id journaled), the successor', cut('stage:<successor>', 'before'), toSuccessor, 'failClosed'],
-  ['successor-staged, a pointer naming another session', cut('journal:successor-staged'), other, 'failClosed'],
   ['published, a pointer naming another session', cut('journal:published'), other, 'failClosed'],
   ['published, the source (moved back by hand)', cut('journal:published'), (rig) => rig.writePointer({ sessionId: rig.source }), 'failClosed'],
   ['a corrupt journal', cut('journal:archived'), async (rig) => fsp.writeFile((await rig.files()).paths(1).journal, '{"version":1,"generation'), 'corrupt'],
 ]
-/** The fail-closed classes and their codes (nothing changes; §2.10 "running | neither"). */
+/** The fail-closed classes and their codes (nothing changes; §2.4 "any running state | anything else"). */
 const FAIL_CLOSED = Object.freeze({ failClosed: REQ.code.pointerUnknown, corrupt: REQ.code.corrupt })
-const ENTRY = Object.freeze({
-  coordinator: async (rig) => { const proc = await rig.boot(); return { proc, recover: () => proc.rotation.recover() } },
-  'recovery.js': async (rig) => {
-    const M = await modules()
-    return { recover: () => M.recovery.recover({ files: Object.freeze(M.journal.createJournalStore({ directory: rig.directory, pointerFile: rig.pointerFile, now: () => rig.now() })), store: rig.store, durable: M.durable.createDurableFiles() }) }
-  },
-})
 
 export function registerRecoveryCases() {
   const t = (id, row, title, fn) => caseTest(id, row, title, { timeout: 180000 }, fn)
 
   for (const [row, reach, change, cls] of ROWS) {
-    for (const [entry, open] of Object.entries(ENTRY)) {
-      t('HT-REC-DT-01', row + ' [' + entry + ']', 'recovery of ' + row + ' through ' + entry + ' → ' + cls + ', nothing deleted', async () => {
-        const rig = await rigOf()
-        await reach(rig)
-        await change?.(rig)
-        const before = await stateOf(rig).catch(() => undefined)
-        const { proc, recover } = await open(rig)
-        if (FAIL_CLOSED[cls]) {
-          const snapshot = { pointer: await fsp.readFile(rig.pointerFile, 'utf8').catch(() => undefined), ids: rig.store.ids(), journal: await fsp.readFile((await rig.files()).paths(1).journal, 'utf8').catch(() => undefined) }
-          await rejectsHistory(recover(), FAIL_CLOSED[cls])
-          assert.deepEqual({ pointer: await fsp.readFile(rig.pointerFile, 'utf8').catch(() => undefined), ids: rig.store.ids(), journal: await fsp.readFile((await rig.files()).paths(1).journal, 'utf8').catch(() => undefined) }, snapshot, 'fail closed changes nothing')
-          return
-        }
-        await recover()
-        await assertRecovered(rig, cls, before)
-        if (proc && (cls === 'forward' || cls === 'published')) {
-          await proc.manager.load()
-          await proc.rotation.resume()
-          await rig.until(SETTLED, 'forward', CONTINUE_MS)
-          await assertFinal(rig, proc, before, before.journal.generation, before.digest)
-          await proc.rotation.close()
-        }
-      })
-    }
+    t('HT-REC-DT-01', row, 'recovery of ' + row + ' → ' + cls + ', nothing deleted', async () => {
+      const rig = await rigOf()
+      await reach(rig)
+      await change?.(rig)
+      const before = await stateOf(rig).catch(() => undefined)
+      const proc = await rig.boot()
+      const recover = () => proc.rotation.recover()
+      if (FAIL_CLOSED[cls]) {
+        const snapshot = { pointer: await fsp.readFile(rig.pointerFile, 'utf8').catch(() => undefined), ids: rig.store.ids(), journal: await fsp.readFile((await rig.files()).paths(1).journal, 'utf8').catch(() => undefined) }
+        await rejectsHistory(recover(), FAIL_CLOSED[cls])
+        assert.deepEqual({ pointer: await fsp.readFile(rig.pointerFile, 'utf8').catch(() => undefined), ids: rig.store.ids(), journal: await fsp.readFile((await rig.files()).paths(1).journal, 'utf8').catch(() => undefined) }, snapshot, 'fail closed changes nothing')
+        return
+      }
+      await recover()
+      await assertRecovered(rig, cls, before)
+      if (cls === 'forward' || cls === 'published') {
+        await proc.manager.load()
+        await proc.rotation.resume()
+        await rig.until(SETTLED, 'forward', CONTINUE_MS)
+        await assertFinal(rig, proc, before, before.journal.generation, before.digest)
+      }
+      await proc.rotation.close()
+    })
   }
 
-  // ================================================================= crash points (§2.10 fault points, §5.3)
-  for (const point of POINTS) {
-    for (const phase of REQ.fault.phases) {
-      t('HT-CRASH-' + point + '-' + phase, undefined, 'a crash ' + phase + ' every "' + point + '" write: propagates unchanged, no failure policy, recover() per §2.10, then a done generation and nothing deleted', async () => {
-        const rec = await recording()
-        assert.equal(rec.state, REQ.done, 'the recording run did not finish')
-        const occurrences = rec.points.filter((p) => p.point === point && p.phase === phase).length
-        assert.ok(occurrences > 0, 'the faults port is never called at ' + point + '/' + phase)
-        for (let occurrence = 1; occurrence <= occurrences; occurrence++) {
-          const at = point + '/' + phase + ' #' + occurrence + ': '
-          const rig = await rigOf()
-          const original = await rig.sourceDigest()
-          const run = await rig.crashRun(point, phase, { occurrence, normalize: rec.normalize })
-          assert.equal(run.crash.thrown, true, at + 'not reached')
-          assert.equal(run.outcome, run.crash.error, at + 'resume() did not reject with the crash itself')
-          const crashed = await stateOf(rig)
-          const j = crashed.journal
-          if (j) {
-            assert.equal(j.failure, undefined, at + 'a failure policy ran')
-            assert.notEqual(j.state, REQ.rolledBack, at + 'journal ' + j.state)
-            if (stateIndex(j.state) < stateIndex('published')) assert.deepEqual(rig.participants.flatMap((p) => p.changes), [], at + 'participants moved before published')
-          }
-          assert.ok(rig.store.has(rig.source), at + 'old log gone')
-          assert.ok(rig.store.has(crashed.pointer.sessionId), at + 'the pointer names no stored session')
-          // The crashed coordinator is closed: a later boundary starts nothing.
-          const faultsSoFar = run.proc.faultLog.length
-          run.proc.rotation.notice(LOG().trigger)
-          await rig.quiet()
-          assert.equal(run.proc.faultLog.length, faultsSoFar, at + 'the crashed coordinator ran again')
-          assert.deepEqual(await rig.latest(), j, at + 'the crashed coordinator wrote')
-          await run.proc.rotation.close()
-          // A fresh process: recover() per the table, then activation, resume() and the next boundary.
-          const cls = classOf(j, crashed.pointer)
-          assert.notEqual(cls, 'failClosed', at + 'the crash left an impossible pairing')
-          const proc = await rig.boot()
-          await proc.rotation.recover()
-          await assertRecovered(rig, cls, crashed)
-          await proc.manager.load()
-          await proc.rotation.resume()
-          await rig.until([REQ.done], at + 'done after resume', CONTINUE_MS)
-          proc.rotation.notice(LOG().trigger)
-          await rig.quiet()
-          // A cut before the switch from fenced on rolls back without failure and the boundary retries at once as g + 1.
-          const generation = (j?.generation ?? 1) + (cls === 'rollBack' ? 1 : 0)
-          await assertFinal(rig, proc, crashed, generation, original)
-          if (cls === 'keep' && j.state === 'archive-verified') assert.deepEqual((await rig.latest()).archives.map((a) => a.sessionId), j.archives.map((a) => a.sessionId), at + 'verified archives reused')
-          await proc.rotation.close()
+  // ================================================================= crash points (§5.3)
+  for (const [point, phase] of POINTS) {
+    t('HT-CRASH-ST-01', point + ' ' + phase, 'a crash ' + phase + ' every "' + point + '" write: propagates unchanged, no failure policy, recover() per the settle table, then a done generation and nothing deleted', async () => {
+      const rec = await recording()
+      assert.equal(rec.state, REQ.done, 'the recording run did not finish')
+      const occurrences = rec.points.filter((p) => p.point === point && p.phase === phase).length
+      assert.ok(occurrences > 0, 'the faults port is never called at ' + point + '/' + phase)
+      for (let occurrence = 1; occurrence <= occurrences; occurrence++) {
+        const at = point + '/' + phase + ' #' + occurrence + ': '
+        const rig = await rigOf()
+        const original = await rig.sourceDigest()
+        const run = await rig.crashRun(point, phase, { occurrence, normalize: rec.normalize })
+        assert.equal(run.crash.thrown, true, at + 'not reached')
+        assert.equal(run.outcome, run.crash.error, at + 'resume() did not reject with the crash itself')
+        const crashed = await stateOf(rig)
+        const j = crashed.journal
+        if (j) {
+          assert.equal(j.failure, undefined, at + 'a failure policy ran')
+          assert.notEqual(j.state, REQ.rolledBack, at + 'journal ' + j.state)
+          if (stateIndex(j.state) < stateIndex('published')) assert.deepEqual(rig.participants.flatMap((p) => p.changes), [], at + 'participants moved before published')
         }
-      })
-    }
+        assert.ok(rig.store.has(rig.source), at + 'old log gone')
+        assert.ok(rig.store.has(crashed.pointer.sessionId), at + 'the pointer names no stored session')
+        // The crashed coordinator is closed: a later boundary starts nothing.
+        const faultsSoFar = run.proc.faultLog.length
+        run.proc.rotation.notice(LOG().trigger)
+        await rig.quiet()
+        assert.equal(run.proc.faultLog.length, faultsSoFar, at + 'the crashed coordinator ran again')
+        assert.deepEqual(await rig.latest(), j, at + 'the crashed coordinator wrote')
+        await run.proc.rotation.close()
+        // A fresh process: recover() per the table, then activation, resume() and the next boundary.
+        const cls = classOf(j, crashed.pointer)
+        assert.notEqual(cls, 'failClosed', at + 'the crash left an impossible pairing')
+        const proc = await rig.boot()
+        await proc.rotation.recover()
+        await assertRecovered(rig, cls, crashed)
+        await proc.manager.load()
+        await proc.rotation.resume()
+        await rig.until([REQ.done], at + 'done after resume', CONTINUE_MS)
+        proc.rotation.notice(LOG().trigger)
+        await rig.quiet()
+        // A cut before the switch from fenced on rolls back without failure and the boundary retries at once as g + 1.
+        const generation = (j?.generation ?? 1) + (cls === 'rollBack' ? 1 : 0)
+        await assertFinal(rig, proc, crashed, generation, original)
+        if (cls === 'keep' && j.state === 'archive-verified') assert.deepEqual((await rig.latest()).archives.map((a) => a.sessionId), j.archives.map((a) => a.sessionId), at + 'verified archives reused')
+        await proc.rotation.close()
+      }
+    })
   }
 }

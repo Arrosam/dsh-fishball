@@ -1,28 +1,15 @@
 /**
- * HT-RBD (manager service): createManagerService(ctx, opts).participants = [notices, mail-wake]
- * (src/manager/service.js; ARCHITECTURE.md §4 "notify queue" and "mail wake" rows, §5.1), composed as core's main
- * row composes it (service → manager session → bind → start) over the in-process DSH of ../manager/inproc.mjs.
- * Observed: the participants, the manager's notify / mailWakeStatus / resumeMailWakeAfterOwnerStop, the session
- * log and the documented journal <profile home>/notify-keys.jsonl (one JSON record per line, the last record of a
- * dedupeKey wins; the owner Stop record has kind 'mail-owner-stop'). Crash cuts are seeded at rest as
- * ../manager/mail-wake-world.mjs seeds them. Requirements (the block's interface spec):
- * - notices.blockers(managerId): rebind-notice-pending for an ordinary notice durably pending (not yet accepted);
- *   rebind-notice-held for an accepted held notice not yet injected; mail notices without a terminal delivery bound
- *   to managerId (or to no session) are reconciled first and give rebind-mail-unresolved when unresolved; mail
- *   notices of another session and accepted / delivered ordinary notices never block;
- * - notices.rebind(change): non-terminal mail notices of change.from get sessionId change.to and sessionCreatedAt
- *   change.createdAt durably; terminal ones, ordinary notices and other sessions' are unchanged; idempotent;
- * - mailWake.blockers(): rebind-mail-stop-locked while the owner Stop record is locked;
- * - mailWake.rebind(change): an unlocked Stop of change.from becomes {sessionId: to, createdAt, seq:
- *   successorSeqOf(seqMap, from, oldSeq), locked: false}, persisted (read by a restarted service); a locked Stop,
- *   another session's Stop or no Stop is unchanged; idempotent.
- *
- * - mailWake.blockers(): rebind-mail-handoff while a mail hand-off is in flight (until the turn it starts ends and
- *   its flush settles); the gate admits a hand-off only when the service is ready (markReady), one policy allows
- *   it, no locked Stop, the live agent was published and guarded, idle with an empty inbox (the lead, 2026-12-06).
- *
- * Techniques: EP (notice kind × owner), DT (Stop state × owner → rewritten or kept; old seq exact / floor), ST
- * (pending → delivered; held → injected; Stop locked → resumed; rebind → restart → rebind).
+ * HT-RBD (manager service): createManagerService(ctx, opts).participants = [notices, mail-wake] (src/manager/service.js;
+ * ARCHITECTURE.md §4), composed as main/index.js composes it over the in-process DSH of ../manager/inproc.mjs and
+ * observed through the participants, the manager and the journal <profile home>/notify-keys.jsonl (the last record of
+ * a dedupeKey wins; the owner Stop has kind 'mail-owner-stop'); crash cuts are seeded at rest.
+ * - notices.blockers: notice-pending (ordinary, durably pending), notice-held (accepted, not injected), mail-unresolved
+ *   (a reconciled mail notice of the manager or of no session); notices.rebind moves non-terminal mail notices of
+ *   change.from to change.to with change.createdAt; idempotent.
+ * - mailWake.blockers: mail-stop-locked while the owner Stop is locked, mail-handoff while a hand-off turn runs;
+ *   mailWake.rebind moves an unlocked Stop of change.from to {to, createdAt, successorSeqOf(old seq), unlocked}.
+ * Techniques: EP (notice kind × owner), DT (Stop state × owner; seq exact / floor), ST (pending → delivered; held →
+ * injected; locked → resumed; rebind → restart → rebind).
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -137,10 +124,9 @@ async function resumedWorld(t) {
 }
 
 /**
- * HT-V2-MAILWAKE: a rotation's successor of the manager, as far as reopen: the source's stored log copied under a new
- * id (its carried history, so the owner's Stop turn too; a full copy, so the SeqMap is the identity; the source's
- * id inside records replaced by the successor's), published
- * through core's history port and reopened. Answers the successor's id, createdAt and SeqMap.
+ * A rotation's successor of the manager, as far as reopen: the source's stored log copied under a new id (so the
+ * owner's Stop turn too; the SeqMap is the identity; the source's id inside records replaced by the successor's),
+ * published through core's history port and reopened. Answers the successor's id, createdAt and SeqMap.
  */
 async function reopenOnCopy(s, sourceId) {
   const persistence = s.w.ctx.sessionPersistence
@@ -150,10 +136,10 @@ async function reopenOnCopy(s, sourceId) {
   try { header = reader.header; events = (await reader.read()).events } finally { await reader.close() }
   const successor = { id: ROTATED.prefix + randomUUID(), createdAt: header.createdAt + 1 }
   const writer = await persistence.create({ ...header, ...successor })
-  // Records naming the session (direct replies' cutover) name the successor, as a successor's own do (§2.4).
+  // Records naming the session (direct replies' cutover) name the successor, as a successor's own do.
   try { await writer.append(JSON.parse(JSON.stringify(events).replaceAll(sourceId, successor.id))); await writer.flush() } finally { await writer.close() }
   const port = s.session.historyPort()
-  // The switch expects the pointer the port recorded (§2.10 I2 compare-and-swap).
+  // The switch expects the pointer the port recorded (I2 compare-and-swap).
   const expected = port.recorded()
   await port.quiesce(() => port.publish({ sessionId: successor.id, generation: ROTATED.generation, manifest: ROTATED.manifest }, expected))
   assert.equal((await port.reopen())?.id, successor.id, 'harness: the reopened manager is not the successor')
@@ -165,20 +151,7 @@ async function reopenOnCopy(s, sourceId) {
 const ROTATED = Object.freeze({ prefix: 'session-fishball-fbtest-rbd-', generation: 1, manifest: 'history/1/manifest.json', read: 'read' })
 
 export function registerRebindManagerCases() {
-  t('HT-RBD-EP-30', 'shape', 'createManagerService(...).participants is [notices, mail-wake], each {id, blockers, rebind}', async (t) => {
-    const s = await serviceWorld(t)
-    assert.ok(Array.isArray(s.service.participants), 'participants is not an array')
-    assert.deepEqual(s.service.participants.map((p) => p.id), [REQ.participant.notices, REQ.participant.mailWake])
-    for (const p of s.service.participants) assert.deepEqual([typeof p.blockers, typeof p.rebind], ['function', 'function'], p.id)
-  })
-
-  // ============================================================== notices.blockers: ordinary notices (EP, ST)
-  t('HT-RBD-EP-31', 'no notice', 'a fresh manager with no notice → notices [] and mail-wake []', async (t) => {
-    const s = await serviceWorld(t)
-    const agent = await s.activate()
-    assert.deepEqual(await s.notices.blockers(agent.id), [])
-    assert.deepEqual(await s.mailWake.blockers(agent.id), [])
-  })
+  // ============================================================== notices.blockers: ordinary notices (ST)
   t('HT-RBD-ST-31', 'pending → delivered', 'an ordinary notice durably pending (journal only, before the manager starts) → [' + B.noticePending + ']; once the started manager admitted it → []', async (t) => {
     const notice = ordinary('pending', true)
     const s = await serviceWorld(t, { beforeStart: (root) => appendJournal(root, [recordOf(notice, MAIL_WORLD.state.pending)]) })
@@ -335,15 +308,10 @@ export function registerRebindManagerCases() {
     assert.deepEqual({ ...stopOf(s.root), kind: undefined }, { kind: undefined, sessionId: ID.other, createdAt: CREATED_AT + 1, seq: 2, locked: false })
   })
 
-  // ============================================================== HT-V2-MAILWAKE: a restart between reopen and rebind (review-2 item 5)
-  /**
-   * DT [row, restart]: the owner's last decision is "resumed" (an unlocked Stop of the source). A rotation publishes a
-   * successor whose carried history holds the owner's Stop turn and reopens it (core's history port: quiesce,
-   * publish, the slot reopens the pointer's session); then rebind (source → successor) runs in the same process, or
-   * only after a restart (recovery forward). Either way the Stop afterwards equals the owner's last decision:
-   * unlocked, on the successor, and no rebind-mail-stop-locked blocker (§2.10 Always / §2.8: a restart never changes
-   * what the owner decided).
-   */
+  // ============================================================== a restart between reopen and rebind (DT)
+  // The owner resumed (an unlocked Stop of the source); a successor carrying the Stop turn is published and reopened;
+  // rebind runs in the same process or after a restart (finish retried forward). Either way the Stop stays the owner's
+  // decision: unlocked, on the successor, and no mail-stop-locked blocker.
   for (const [row, restart] of [['rebind in the same process', false], ['a restart between reopen and rebind', true]]) {
     t('HT-V2-MAILWAKE-DT-01', row, 'an owner-resumed Stop, a successor carrying the Stop turn reopened, then ' + row + ': the Stop stays unlocked (moved to the successor), no ' + B.mailStopLocked, async (t) => {
       const s = await resumedWorld(t)

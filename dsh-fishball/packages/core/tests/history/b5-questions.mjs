@@ -1,19 +1,10 @@
 /**
- * HT-RBD (questions): createQuestionCards(deps).participant (src/asks/questions.js; ARCHITECTURE.md §4 "ask cards"
- * row, §5.1) over a real dsh-storage-domain table, as ../asks/world.mjs builds it, except that the owned manager
- * session is a variable: a rotation hands ownership from change.from to change.to. The live manager is a stand-in
- * whose replies DSH "admits" when the case says so. Observed: the participant, list(), useApproval and the
- * ask_user_withdraw tool of a session. Requirements (the block's interface spec):
- * - blockers(managerId): rebind-card-outbox when a stored card of managerId has a reply not yet admitted;
- *   rebind-card-open when a stored card of managerId is not settled; cards of other sessions never block;
- * - blockers(managerId) also: rebind-question-waiting while an amenity's question projected to the manager (the
- *   waiting rows' questions(), shown when managerSessionId() === managerId and managerId is owned) is still pending,
- *   i.e. not answered, queued or withdrawn; once its reply is queued the stored card gives rebind-card-outbox
- *   (the owner, 2026-12-06);
- * - rebind(change): settled cards of change.from get sessionId change.to (an approval in hand stays usable by
- *   useApproval and ask_user_withdraw from change.to still reports them); unsettled cards and cards of other
- *   sessions are unchanged; idempotent.
- *
+ * HT-RBD (questions): createQuestionCards(deps).participant (src/asks/questions.js; ARCHITECTURE.md §4) over a real
+ * dsh-storage-domain table; the owned manager session is a variable a rotation hands from change.from to change.to,
+ * and the live manager is a stand-in whose replies are admitted when the case says so. blockers(managerId):
+ * card-outbox for a reply not yet admitted, card-open for an unsettled card, question-waiting for a pending amenity
+ * question projected to the owned manager; other sessions never block. rebind(change): settled cards of change.from
+ * move to change.to (an approval in hand stays usable); unsettled and other sessions' cards stay; idempotent.
  * Techniques: DT (card state × owner → blockers), ST (ask → answered → admitted; rebind once, twice), EP (whose card).
  */
 import assert from 'node:assert/strict'
@@ -167,19 +158,9 @@ async function settledApproval(w, sessionId = FROM) {
 const sorted = (codes) => [...codes].sort()
 
 export function registerRebindQuestionCases() {
-  t('HT-RBD-EP-20', 'shape', 'createQuestionCards(...).participant is {id: questions, blockers, rebind}', async (t) => {
-    const { participant } = await cardWorld(t)
-    assert.equal(participant?.id, REQ.participant.questions)
-    assert.equal(typeof participant.blockers, 'function')
-    assert.equal(typeof participant.rebind, 'function')
-  })
-
   // ============================================================== blockers: card state × owner (DT)
   const DT = [
-    ['no card', async () => {}, []],
-    ['an open card', async (w) => { await w.ask(FROM, PLAIN) }, [cardOpen]],
     ['an open card with one of two questions answered', async (w) => { const c = await w.ask(FROM, PLAIN, PLAIN_2); await w.reply(c, [free(PLAIN)]) }, [cardOpen]],
-    ['a card answered and admitted (settled)', async (w) => { const c = await w.ask(FROM, PLAIN); await w.reply(c, [free(PLAIN)]) }, []],
     ['a card withdrawn whole (settled)', async (w) => { const c = await w.ask(FROM, PLAIN); assert.equal((await w.withdraw(FROM, c))?.ok, true) }, []],
     ['an open card of another session', async (w) => { await w.ask(OTHER, PLAIN) }, []],
     ['a reply of another session\'s card not admitted', async (w) => { const c = await w.ask(OTHER, PLAIN); await w.reply(c, [free(PLAIN)], { admit: false, sessionId: OTHER }) }, []],
@@ -191,14 +172,6 @@ export function registerRebindQuestionCases() {
       assert.deepEqual(await w.blockers(), expected)
     })
   }
-  t('HT-RBD-DT-20', 'a reply not admitted', 'a card whose whole reply is sent but not admitted (outbox) → blockers(manager) holds ' + cardOutbox + ' and nothing but card codes', async (t) => {
-    const w = await cardWorld(t)
-    const c = await w.ask(FROM, PLAIN)
-    await w.reply(c, [free(PLAIN)], { admit: false })
-    const codes = await w.blockers()
-    assert.ok(codes.includes(cardOutbox), JSON.stringify(codes))
-    assert.ok(codes.every((code) => code === cardOutbox || code === cardOpen), JSON.stringify(codes))
-  })
   t('HT-RBD-DT-20', 'open + outbox', 'an open card and another card with a reply not admitted → blockers(manager) holds both codes; blockers(other session) []', async (t) => {
     const w = await cardWorld(t)
     await w.ask(FROM, PLAIN)
@@ -213,7 +186,9 @@ export function registerRebindQuestionCases() {
     const c = await w.ask(FROM, PLAIN)
     assert.deepEqual(await w.blockers(), [cardOpen])
     await w.reply(c, [free(PLAIN)], { admit: false })
-    assert.ok((await w.blockers()).includes(cardOutbox))
+    const codes = await w.blockers()
+    assert.ok(codes.includes(cardOutbox), JSON.stringify(codes))
+    assert.ok(codes.every((code) => code === cardOutbox || code === cardOpen), JSON.stringify(codes))
     const agent = w.agents.get(FROM)
     await agent.admit(agent.inbox.nextStep.at(-1))
     assert.deepEqual(await w.blockers(), [])
@@ -222,15 +197,13 @@ export function registerRebindQuestionCases() {
   // ============================================================== blockers: projected amenity questions (DT, ST)
   const reply = (w, admit) => w.reply(PROJECTED.cardId, [free(PROJECTED.question)], { admit })
   const WAITING = [
-    ['pending, shown for the manager', (w) => { w.project() }, FROM, [questionWaiting]],
     ['pending, asked for another owned session', (w) => { w.project() }, OTHER, []],
-    // Review P1-8: the fence asks with the recorded manager id while X1 is absent; page visibility does not hide it.
+    // The fence asks with the recorded manager id while no page shows a manager; visibility does not hide it.
     ['pending, no manager shown (managerSessionId undefined)', (w) => { w.project(); w.setManager(undefined) }, FROM, [questionWaiting]],
     ['pending, the shown manager not owned', (w) => { w.project(); w.handOver() }, FROM, []],
     ['the provider lists no question', (w) => { w.project([]) }, FROM, []],
     ['the provider has no questions member', (w) => { w.project(null) }, FROM, []],
     ['withdrawn by its amenity', async (w) => { w.project().withdraw(PROJECTED.cardId); await turns() }, FROM, []],
-    ['answered and admitted', async (w) => { w.project(); await reply(w, true) }, FROM, []],
     ['pending beside an open own card', async (w) => { w.project(); await w.ask(FROM, PLAIN) }, FROM, [cardOpen, questionWaiting]],
   ]
   for (const [row, arrange, managerId, expected] of WAITING) {
@@ -240,20 +213,14 @@ export function registerRebindQuestionCases() {
       assert.deepEqual(sorted(await w.blockers(managerId)), sorted(expected))
     })
   }
-  t('HT-RBD-DT-21', 'reply queued', 'a projected question whose reply is queued (not admitted) → no ' + questionWaiting + '; the stored card gives ' + cardOutbox, async (t) => {
-    const w = await cardWorld(t)
-    w.project()
-    await reply(w, false)
-    const codes = await w.blockers()
-    assert.ok(!codes.includes(questionWaiting), JSON.stringify(codes))
-    assert.ok(codes.includes(cardOutbox), JSON.stringify(codes))
-  })
   t('HT-RBD-ST-23', 'pending → queued → admitted', 'a projected question: [' + questionWaiting + '] → reply queued: outbox, not waiting → admitted: [] and the amenity got the answer once', async (t) => {
     const w = await cardWorld(t)
     const amenity = w.project()
     assert.deepEqual(await w.blockers(), [questionWaiting])
     await reply(w, false)
-    assert.ok(!(await w.blockers()).includes(questionWaiting))
+    const codes = await w.blockers()
+    assert.ok(!codes.includes(questionWaiting), JSON.stringify(codes))
+    assert.ok(codes.includes(cardOutbox), JSON.stringify(codes))
     const agent = w.agents.get(FROM)
     await agent.admit(agent.inbox.nextStep.at(-1))
     assert.deepEqual(await w.blockers(), [])

@@ -1,14 +1,7 @@
 /**
- * HT-MAILGUARD's world, child side (fishball-test-helpers dsh-world `extension`, loaded inside the booted DSH):
- * ../manager/mail-wake-world.mjs's ops (core's world ops and the mail wake policy) plus four, each through a
- * public surface only:
- * - spiedCall: DSH's base callTool (the scripted model calls one tool in a manager turn), with every call of a
- *   method of DSH's `sessionQuery` service recorded meanwhile: what the session-query tool executed;
- * - compactManager: DSH's own compactNow on the idle manager (the preset's compaction service, as heartbeat
- *   reads it);
- * - latestJournal: the highest <home>/fishball/history/<g>/journal.json (ARCHITECTURE.md §2.1, §2.7);
- * - carries: whether a user/message of a session's stored log holds a text.
- * Parent side: ./t9-mailguard.mjs.
+ * HT-MAILGUARD's child side (a dsh-world extension): ../manager/mail-wake-world.mjs's ops plus spiedCall (one tool call
+ * in a manager turn, recording every sessionQuery method it executes), compactManager (DSH's compactNow), latestJournal
+ * and carries (whether a stored user/message holds a text). Parent side: ./t9-mailguard.mjs.
  */
 import fs from 'node:fs'
 import path from 'node:path'

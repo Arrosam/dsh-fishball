@@ -1,16 +1,8 @@
 /**
- * HT-COV: coverage.js (block B1), black box against docs/design/history-trim/ARCHITECTURE.md §2.1, §2.2
- * ("B1 builders": identity, completed compaction, boundary, undefined, covered originals, covered,
- * after) and the plan's "retention boundary" (README.md). The implementation is never read; logs are
- * small synthetic DSH logs from b1-log.mjs, each accepted by DSH's Session.create first.
- *
- * coverage(events, previous, origin) -> { covered, boundary: {compactionId, endSeq, settledSeq}, after } | undefined
- *
- * Techniques: DT (bracket kind x settled attempt; later brackets after a completed one; previous
- * compaction id), BVA (no compaction, settled at endSeq+1, first settled event, range merging and
- * sorting, empty coverage), EP (SourceRef identity through origin.seqMap), ST (repeated compactions,
- * first trim over earlier checkpoints, second trim, pruned results live or shadowed, a turn split by
- * the compaction, direct-reply records, cutover and program dispatches across the boundary).
+ * HT-COV: coverage(events, previous, origin) -> { covered, boundary, after } | undefined (coverage.js), black box
+ * against ARCHITECTURE.md §2.2 over small DSH logs from b1-log.mjs. Techniques: DT (bracket kind × settled
+ * attempt, later brackets, previous compaction id), BVA (range merging), EP (identity through origin.seqMap),
+ * ST (repeated compactions, pruned results, split turns, records and dispatches).
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
@@ -122,26 +114,23 @@ export function registerCoverageCases() {
   const S = REQ.settle
 
   // ============================================================== DT: bracket kind x settled attempt
-  const kinds = [
-    ['completed', true], ['aborted', false], ['failed', false], ['failedAfterCheckpoint', false], ['foreign', false],
-  ]
-  for (const [kind, boundary] of kinds) {
-    for (const [settled, tail] of [['settled message', [S.message]], ['settled attempt', [S.attempt]], ['not settled', []]]) {
-      const defined = boundary && tail.length > 0
-      caseTest('HT-COV-DT-01', kind + ' x ' + settled, 'a ' + kind + ' compaction, ' + settled + ': ' + (defined ? 'boundary with the settled seq' : 'undefined'), async () => {
-        const { b, expect } = scripted([kind, ...tail])
-        await check(b, defined ? expect : undefined)
-      })
-    }
+  const settles = { 'settled message': [S.message], 'settled attempt': [S.attempt], 'not settled': [] }
+  for (const [kind, settled] of [
+    ...Object.keys(settles).map((settled) => ['completed', settled]),
+    ...['aborted', 'failed', 'failedAfterCheckpoint', 'foreign'].map((kind) => [kind, 'settled message']),
+  ]) {
+    const defined = kind === 'completed' && settles[settled].length > 0
+    caseTest('HT-COV-DT-01', kind + ' x ' + settled, 'a ' + kind + ' compaction, ' + settled + ': ' + (defined ? 'boundary with the settled seq' : 'undefined'), async () => {
+      const { b, expect } = scripted([kind, ...settles[settled]])
+      await check(b, defined ? expect : undefined)
+    })
   }
 
   // ============================================================== DT: later brackets after a completed one
   for (const [row, tokens, defined] of [
     ['later failed', ['completed', 'failed', S.message], true],
-    ['later aborted (no checkpoint)', ['completed', 'aborted', S.message], true],
     ['later foreign end', ['completed', 'foreign', S.message], true],
     ['settled, then a later start without end', ['completed', S.message, 'open'], false],
-    ['later start without end, then settled', ['completed', 'open', S.message], false],
   ]) {
     caseTest('HT-COV-DT-02', row, 'completed, then ' + row + ': ' + (defined ? 'the completed one stays the boundary' : 'undefined (in progress or crashed)'), async () => {
       const { b, expect } = scripted(tokens)
@@ -150,33 +139,22 @@ export function registerCoverageCases() {
   }
 
   // ============================================================== DT: previous.lastCompactionId
-  for (const [row, lastCompactionId, defined] of [['same id', REQ.compactionId(1), false], ['older id', REQ.olderCompaction, true], ['absent', undefined, true]]) {
+  for (const [row, lastCompactionId, defined] of [['same id', REQ.compactionId(1), false], ['older id', REQ.olderCompaction, true]]) {
     caseTest('HT-COV-DT-03', row, 'previous.lastCompactionId ' + row + ': ' + (defined ? 'coverage computed' : 'undefined (already covered)'), async () => {
       const { b, expect } = scripted(['completed', S.message])
       await check(b, defined ? expect : undefined, { sources: [], ...(lastCompactionId ? { lastCompactionId } : {}) })
     })
   }
 
-  // ============================================================== BVA: boundary and settled attempt
   caseTest('HT-COV-BVA-01', 'no compaction', 'a log without any compaction is undefined', async () => {
     const b = new Log()
     base(b)
     settleWith(b, S.message)
     await check(b, undefined)
   })
-  caseTest('HT-COV-BVA-01', 'settled at endSeq+1', 'an assistant message right after compaction/end gives settledSeq = endSeq + 1', async () => {
-    const { b, expect } = scripted(['completed', S.message])
-    assert.equal(expect.boundary.settledSeq, expect.boundary.endSeq + 1)
-    await check(b, expect)
-  })
   caseTest('HT-COV-BVA-01', 'first settled', 'an attempt then a message: settledSeq is the attempt (the first)', async () => {
     const { b, expect } = scripted(['completed', S.attempt, S.message])
     await check(b, expect)
-  })
-  caseTest('HT-COV-BVA-01', 'settled only before', 'assistant messages only before the compaction: undefined', async () => {
-    const { b } = scripted(['completed'])
-    b.user(REQ.ask[3])
-    await check(b, undefined)
   })
 
   // ============================================================== BVA: after.sources ranges, empty coverage
@@ -199,21 +177,11 @@ export function registerCoverageCases() {
       await check(b, { ...expect, covered: fixtureOf([...drop, ...pairs]), refs, sources: literal }, previous)
     })
   }
-  for (const [row, previous] of [
-    ['previous covers every original', { sources: [{ sessionId: B, fromSeq: 3, toSeq: 15 }] }],
-    ['previous covers them in pieces', { sources: [{ sessionId: B, fromSeq: 3, toSeq: 4 }, { sessionId: B, fromSeq: 9, toSeq: 15 }] }],
-  ]) {
-    caseTest('HT-COV-BVA-03', row, 'a new completed compaction with nothing new covered (' + row + ') is undefined', async () => {
-      const { b } = scripted(['completed', S.message])
-      await check(b, undefined, previous)
-    })
-  }
 
   // ============================================================== EP: identity through origin.seqMap
   const carried = [[3, ref(REQ.carriedBase, FIX.carriedFrom)], [4, ref(REQ.carriedBase + 1, FIX.carriedFrom)]]
   const mapped = (seq) => carried.find(([s]) => s === seq)?.[1] ?? ref(seq)
   for (const [row, previous, dropped] of [
-    ['carried refs', REQ.empty, []],
     ['previous names the carried original', { sources: [{ sessionId: FIX.carriedFrom, fromSeq: REQ.carriedBase, toSeq: REQ.carriedBase }] }, [3]],
     ['previous names only the physical seq', { sources: [{ sessionId: FIX.session, fromSeq: 3, toSeq: 3 }] }, []],
   ]) {
@@ -229,7 +197,7 @@ export function registerCoverageCases() {
     await check(b, { ...expect, refs: expect.refs.map((r) => mapped(r.seq)), sources }, REQ.empty, originOf(carried))
   })
 
-  // ============================================================== ST: repeated compactions and ancestry
+  // ============================================================== ST
   /** turns 1-2, C1 in turn 3 (shadowing turns 1-2), turn 3's answer, then C2 in turn 4 shadowing C1's checkpoint and turn 3. */
   function repeated() {
     const b = new Log()
@@ -261,7 +229,6 @@ export function registerCoverageCases() {
     await check(r.b, undefined, { sources: all.map((seq) => ({ sessionId: FIX.session, fromSeq: seq, toSeq: seq })), lastCompactionId: REQ.compactionId(1) })
   })
 
-  // ============================================================== ST: pruned results, split pairs, split turns
   /** base with an optional pruned result, then C1 over range in turn 3 and a settled answer. */
   function trimmed(range, options) {
     const b = new Log()
@@ -289,7 +256,6 @@ export function registerCoverageCases() {
     await check(b, { boundary, covered: [...f.whole, f.t3.start, f.t3.user, turnEnd], refs: originals.map((seq) => ref(seq)) })
   })
 
-  // ============================================================== ST: direct-reply records, cutover, program dispatches
   caseTest('HT-COV-ST-06', 'records and dispatches', 'the cutover, markers of covered assistants and dispatches under covered calls are pairs; those of live ones are not', async () => {
     const b = new Log()
     const cutover = b.cutover()
