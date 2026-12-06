@@ -86,7 +86,7 @@ const V3 = Object.freeze({
   /** NB-TAMPER: a header byte of the stored log (outside every event, so the events' digest cannot see it) is changed. */
   tamper: Object.freeze({ marker: '"agentPreset":"', from: 'f', to: 'g' }),
   /** Round 5 (Astra's review of ddbb7c0e). */
-  r5: Object.freeze({ participants: Object.freeze(['t9-first', 't9-second', 't9-third']), successorWrite: 'fbtest ht-v3-r5 the successor accepted this', directReply: 'plugin:fishball/direct-reply', planMode: 'plan/mode', verifyFailed: 'history-verify-failed', blocker: 'rebind-card-open', message: 'fbtest ht-v3-r5 an owner message after the deferred switch', stepMs: 400, notJson: '{"sessionId": ', noSession: '{"note":"not a pointer"}\n', changed: ' (edited)' }),
+  r5: Object.freeze({ legacyState: 'backed-up', rotations: 2, participants: Object.freeze(['t9-first', 't9-second', 't9-third']), successorWrite: 'fbtest ht-v3-r5 the successor accepted this', directReply: 'plugin:fishball/direct-reply', planMode: 'plan/mode', verifyFailed: 'history-verify-failed', blocker: 'rebind-card-open', message: 'fbtest ht-v3-r5 an owner message after the deferred switch', stepMs: 400, notJson: '{"sessionId": ', noSession: '{"note":"not a pointer"}\n', changed: ' (edited)' }),
   busyTurn: 'fbtest ht-v3-r4 a turn the successor manager is running',
   unrelatedTurn: 'fbtest ht-v3-agree unrelated second turn',
   /** "an unrelated stored session (12+ events)" */
@@ -279,6 +279,7 @@ export function registerKeepCases() {
   registerR5Fence(t)
   registerR5State(t)
   registerR5Partial(t)
+  registerR5Restart(t)
 }
 
 // ============================================================== HT-V3-PUB: I2 publication is a compare-and-swap
@@ -1156,7 +1157,7 @@ function registerR4Repair(t) {
     ['rolled-back (a completed flip)', (tc, s) => ({ setup: (p) => failForward(p) }), S.rolledBack, false],
     ['paused (a flip whose switch failed)', (tc, s) => { failFlipLink(tc, s); return { setup: (p) => failForward(p) } }, S.paused, false],
     ['done', () => ({}), S.done, true],
-    ['running (crash after journal published)', () => ({ hook: crashAfter(V3.point.journal + S.published) }), S.published, true],
+    // a running generation's repair: HT-V3-R5-RESTART-ST-01 (a cut between the aside rename and the link, two more switches)
   ]
   for (const [row, arrange, state, repaired] of ROWS) {
     const outcome = repaired ? 'repairs it: chat.json holds the aside pointer again and the manager is its session' : 'does not resurrect it: no chat.json (the legacy path: the next activation creates a new manager), chat.json.prev kept'
@@ -1710,4 +1711,69 @@ function registerR5Partial(t) {
     assert.deepEqual(references(), p.participants.map(() => successor), 'not every participant names the successor')
     assert.ok(holdsText(await p.events(successor), V3.r5.successorWrite), "the successor lost the owner's message")
   })
+}
+
+// ---------------------------------------------------------------- R5-RESTART: a cut inside a switch, an earlier build's journal
+/** Whether two paths are hard links of one file (same inode). */
+function aliases(a, b) {
+  try { const [x, y] = [fs.statSync(a), fs.statSync(b)]; return x.ino === y.ino && x.dev === y.dev } catch { return false }
+}
+
+function registerR5Restart(t) {
+  t('HT-V3-R5-RESTART-ST-01', 'a cut between the aside rename and the link', "a crash right before the forward switch, its aside rename done (chat.json moved to chat.json.prev), then a restart: the repaired chat.json is not a hard link of chat.json.prev (no alias), and the next two rotations still switch (no EEXIST, no no-op rename): each ends done with chat.json its successor's pointer", async (tc) => {
+    const s = t9Scope(tc)
+    const first = await seededRun(s, { hook: async (arg) => { if (arg.point === V3.point.pointer && arg.phase === V3.point.before) throw new Error(V3.crash) } })
+    const cut = await s.home.latest()
+    assert.equal(cut.state, S.staged, 'harness: the cut generation is ' + cut.state)
+    await first.p.close()
+    const prev = s.home.pointerFile + V3.prevSuffix
+    await fsp.rename(s.home.pointerFile, prev)
+    const p = await reopenHome(s)
+    assert.deepEqual(await s.home.pointer(), { sessionId: sourceOf(s) }, 'chat.json was not repaired')
+    assert.equal(aliases(s.home.pointerFile, prev), false, 'the repaired chat.json is a hard link of chat.json.prev')
+    let live = (await bounded(p.manager.activate())).value
+    for (let round = 0; round < V3.r5.rotations; round++) {
+      const before = (await s.home.latest()).generation
+      if (round > 0) await p.boundary(live)
+      await resumeOnce(p)
+      await s.home.untilAfter(round > 0 ? before : cut.generation, [S.done, S.rolledBack, S.paused], V3.settleMs * 3).catch(() => {})
+      const j = await s.home.latest()
+      assert.equal(j.state, S.done, 'rotation ' + (round + 1) + ' after the repair did not switch: ' + show({ generation: j.generation, state: j.state, failure: j.failure }))
+      assert.deepEqual(await s.home.pointer(), { sessionId: j.successor.sessionId, generation: j.generation, manifest: REQ.manifestRef(j.generation) }, 'chat.json after rotation ' + (round + 1))
+      live = p.port.live() ?? (await bounded(p.manager.activate())).value
+    }
+  })
+
+  /** [row, the earlier build's journal: running (backed-up, pointer on the source) or terminal (rolled-back at backed-up)]. */
+  const LEGACY = [['running backed-up, the pointer on the source', S.rolledBack], ['a terminal journal failed at backed-up', undefined]]
+  for (const [row, settlesTo] of LEGACY) {
+    t('HT-V3-R5-RESTART-DT-02', row, "an earlier build's journal (" + row + ', with its backup folder) does not make start-up refuse the manager: ' + (settlesTo ? 'rolled-back without failure' : 'left as it is') + ', the backup folder byte-identical, the manager activates', async (tc) => {
+      const s = t9Scope(tc)
+      const first = await seededRun(s, { hook: crashAfter(V3.point.journal + S.fenced) })
+      const fenced = await s.home.latest()
+      assert.equal(fenced.state, S.fenced, 'harness: the cut generation is ' + fenced.state)
+      const log = (await first.p.ctx.sessionPersistence.stat(sourceOf(s))).location.path
+      await first.p.close()
+      const bytes = await fsp.readFile(log)
+      const copy = path.join(s.home.directory, T9.dirs.history, String(fenced.generation), V3.noBackup.folder, path.basename(log))
+      await fsp.mkdir(path.dirname(copy), { recursive: true })
+      await fsp.writeFile(copy, bytes)
+      const frozen = { head: fenced.frozen.head, digest: fenced.frozen.digest }
+      const legacy = { ...fenced, frozen, backup: { path: copy, bytes: bytes.length, sha256: sha256Of(bytes) },
+        ...(settlesTo ? { state: V3.r5.legacyState } : { state: S.rolledBack, failure: { code: V3.code.stepFailed, at: V3.r5.legacyState } }) }
+      const file = path.join(s.home.directory, journalRef(fenced.generation))
+      await fsp.writeFile(file, JSON.stringify(legacy) + '\n')
+      const written = await fsp.readFile(file, 'utf8')
+      const p = await reopenHome(s)
+      assert.equal(p.logText(REQ.startRefusal).length, 0, 'start-up refused the manager: ' + p.logText(REQ.startRefusal).map((l) => l.text).join('; '))
+      const activated = await bounded(p.manager.activate())
+      assert.equal(activated.error, undefined, 'the manager was not activated: ' + activated.error?.message)
+      const j = await s.home.journalOf(fenced.generation)
+      if (settlesTo) {
+        assert.equal(j.state, settlesTo, 'the running legacy journal settled to ' + j.state)
+        assert.equal(j.failure, undefined, 'a crash rollback recorded a failure')
+      } else assert.equal(await fsp.readFile(file, 'utf8'), written, 'the terminal legacy journal was rewritten')
+      assert.ok((await fsp.readFile(copy)).equals(bytes), 'the backup file changed or was deleted')
+    })
+  }
 }
