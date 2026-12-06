@@ -10,7 +10,7 @@ import { CLOSED_STATUSES, STATUS } from './constants/statuses.js'
 import { HOOK, resolveBlocks } from './blocks.js'
 import { POLL, completePoll, nextPoll, reservePoll, resolveWatches, watchNoticeCurrent } from './watches.js'
 import { canRemind, isDue, isEligible, WAKE_TEXT, wakeEntry, wakeNotice } from './wake.js'
-import { forceHostStatuses, sessionsOf, unitOf, unitSessions, unitsOf, withWakeActivity } from './tasks.js'
+import { forceHostStatuses, runsProcedure, sessionsOf, unitOf, unitSessions, unitsOf, withWakeActivity } from './tasks.js'
 import { claimOf } from './projects.js'
 
 const noticeKey = (noticeId) => SCHEDULE.notifyKeyPrefix + noticeId
@@ -74,7 +74,10 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
     if (held.has(task.id)) continue
     const sessions = sessionsOf(next, task.id, stateOf)
     // Each unit (the task, or each step of its running procedure, the owner m06860) is woken by the same rules.
-    for (const unit of unitsOf(task)) {
+    // A running procedure's task itself carries only the owner's Reopen, repeated while it is todo; its todo steps
+    // still wait for the first session.
+    const ownerOnly = runsProcedure(task)
+    for (const unit of ownerOnly ? [...unitsOf(task), task] : unitsOf(task)) {
       const step = unit === task ? null : unit
       const own = unitSessions(task, unit, sessions)
       const prior = wakes[unit.id] ?? {}
@@ -85,7 +88,7 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
       const consumed = { ...wakes[unit.id], ...(dependency ? { dependency: { ...dependency, pending: false } } : {}) }
       const free = canRemind(unit, own)
       const owner = free ? wakes[unit.id]?.owner : undefined
-      if (isEligible({ task, unit, sessions: own }) || owner) {
+      if ((step || !ownerOnly) && isEligible({ task, unit, sessions: own }) || owner) {
         if (owner) standing.push(causeOf({ taskIds: [task.id], text: owner.text, instruction: true, stepId: step?.id }))
         else entries.push(entryCause(task.id, wakeEntry({ task, sessions, step }), { stepId: step?.id }))
         members.add(task.id)
@@ -125,8 +128,7 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
       for (const { stepId } of entries) if (stepId) wakes[stepId] = { ...wakes[stepId], lastAt: now }
       // An owner instruction stands until Fishball moves its unit out of todo: later stops repeat its text.
       for (const item of actionable) if (item.instruction) for (const id of item.taskIds) {
-        // Only a unit stands (a running procedure's Reopen is told once; its todo steps wake by themselves).
-        const unit = byId.has(id) ? unitsOf(byId.get(id)).find((each) => each.id === (item.stepId ?? id)) : undefined
+        const unit = byId.has(id) ? unitOf(byId.get(id), item.stepId) : undefined
         if (unit?.status === STATUS.todo) wakes[unit.id] = { ...wakes[unit.id], owner: { text: item.text } }
       }
       outbox = [...outbox, { noticeId, taskIds: [...members], text, cycle: canReserve ? stopKey : noticeId, wake: true, causes }]
