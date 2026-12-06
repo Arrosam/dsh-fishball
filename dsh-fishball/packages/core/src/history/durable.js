@@ -62,11 +62,24 @@ export function createDurableFiles(fs = nodeFs) {
     try { await handle.sync() } finally { await handle.close() }
   }
 
+  /**
+   * Create `directory` and any missing parent, each made durable in its own parent (review P2-11): a new
+   * generation folder must survive power loss before the journal that names it.
+   */
+  async function makeDirectory(directory) {
+    const first = await fs.mkdir(directory, { recursive: true, mode: DURABLE.directoryMode })
+    if (first === undefined) return
+    for (let created = directory; ; created = path.dirname(created)) {
+      await syncDirectory(path.dirname(created))
+      if (created === first || path.dirname(created) === created) return
+    }
+  }
+
   /** The commit protocol of every write: `fill` leaves a synced temp, which then replaces `file`. */
   async function commit(file, fill) {
     const directory = path.dirname(file)
     const temp = file + HISTORY.files.tempSuffix
-    await fs.mkdir(directory, { recursive: true, mode: DURABLE.directoryMode })
+    await makeDirectory(directory)
     try {
       await fill(temp)
       await fs.rename(temp, file)
