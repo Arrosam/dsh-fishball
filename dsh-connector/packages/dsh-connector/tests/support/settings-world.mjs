@@ -67,7 +67,7 @@ export function stateEntry(item, pair = {}) {
     key: item.key, label: item.label, enabled: item.enabled, paired, id: pair.id ?? null, name: pair.name ?? null, lastSeenAt: null,
     connected: pair.connected ?? false, hosted,
     sidebar: { show: item.sidebar !== false, url: pair.url ?? null, source: pair.source ?? (hosted ? WORLD.source.local : WORLD.source.none) },
-    exposedUrl: pair.exposedUrl ?? null, agentUrl: pair.agentUrl ?? null, quickAccessOverride: pair.override ?? null,
+    agentUrl: pair.agentUrl ?? null, quickAccessOverride: pair.override ?? null,
   }
 }
 
@@ -77,7 +77,7 @@ export function stateEntry(item, pair = {}) {
  * @param options.lang - the page language.
  * @param options.connector - the connector row's settings value (`tokens`, `approval`, limits…); null: not served.
  * @param options.members - `{[rowId]: value}` of the served member rows (dsh-connector-adapter, -watchdog).
- * @param options.pairs - `{[entryKey]: {id, name, connected, hosted, url, source, exposedUrl, agentUrl, override}}`.
+ * @param options.pairs - `{[entryKey]: {id, name, connected, hosted, url, source, agentUrl, override}}`.
  * @param options.bundles - what remote.pluginManager.listBundles answers.
  */
 export async function settingsWorld(t, { sdk, lang = WORLD.lang, connector = {}, members = {}, pairs = {}, overrides = [], bundles = [], readme = null, catalog = WORLD.catalog } = {}) {

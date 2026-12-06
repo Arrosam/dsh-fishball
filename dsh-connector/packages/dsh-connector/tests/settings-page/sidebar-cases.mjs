@@ -1,10 +1,10 @@
 /**
  * Sidebar (README.md "Sidebar"). Techniques: EP (paired agents only, in token order), a decision table of each
- * row's URL · source word (override, exposed, agent, local default, not set), BVA of the order buttons (first,
+ * row's URL · source word (override, agent (the hosted entry's offer too), local default, not set), BVA of the order buttons (first,
  * middle, last) and a state transition of a move (one list write), a decision table of Show in sidebar (on → off
  * writes sidebar false; off → on removes it), the offline row (dimmed, switch still saves), and the Edit drawer's
  * state transitions (display name → the token label; Override URL → the quick-access route; invalid and refused
- * URLs; the hosted agent's Exposed URL and "Override wins").
+ * URLs; the hosted agent's offered Quick access URL under "From Fishball" and "Override wins"; never "Exposed URL").
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'dsh-connector-test-helpers/cases'
@@ -13,12 +13,12 @@ import { listWrites, withTokens } from './fixtures.mjs'
 import { openPlugin } from './page.mjs'
 
 const S = WORLD.source
-const URL_OF = Object.freeze({ exposed: 'https://fishball.example/', agent: 'https://agent.example/board', override: 'https://override.example/' })
+const URL_OF = Object.freeze({ offered: 'https://fishball.example/?token=fbtest-token', agent: 'https://agent.example/board', override: 'https://override.example/' })
 const item = (key, label, extra = {}) => ({ label, enabled: true, key, ...extra })
 /** Five tokens: four paired (one hosted, one offline) and an unused one between them. */
 const LIST = Object.freeze([item('fbtest-host', 'Fishball'), item('fbtest-nav', 'Navigator'), item('fbtest-spare', 'Spare'), item('fbtest-laptop', 'Laptop'), item('fbtest-board', 'Board')])
 const PAIRS = Object.freeze({
-  'fbtest-host': { id: 'host', connected: true, hosted: true, url: URL_OF.exposed, source: S.exposed, exposedUrl: URL_OF.exposed },
+  'fbtest-host': { id: 'host', connected: true, hosted: true, url: URL_OF.offered, source: S.agent, agentUrl: URL_OF.offered },
   'fbtest-nav': { id: 'nav', connected: true, url: URL_OF.agent, source: S.agent, agentUrl: URL_OF.agent },
   'fbtest-laptop': { id: 'laptop', connected: false },
   'fbtest-board': { id: 'board', connected: true, url: URL_OF.override, source: S.override, override: URL_OF.override, agentUrl: URL_OF.agent },
@@ -47,15 +47,16 @@ export function registerSidebarCases(sdk) {
 
   for (const [source, pair, url] of [
     [S.override, PAIRS['fbtest-board'], URL_OF.override],
-    [S.exposed, PAIRS['fbtest-host'], URL_OF.exposed],
+    [S.agent, PAIRS['fbtest-host'], URL_OF.offered],
     [S.agent, PAIRS['fbtest-nav'], URL_OF.agent],
     [S.local, { id: 'host', connected: true, hosted: true }, null],
     [S.none, { id: 'laptop', connected: true }, null],
   ]) {
-    caseTest(sdk, 'SET-SB-DT-01', 'source ' + source, `source ${source} → the row reads "${url ?? WORD.noUrl}${WORD.separator}${WORD.source[source]}"`, async (t) => {
+    caseTest(sdk, 'SET-SB-DT-01', 'source ' + source + (pair.hosted ? ' hosted' : ''), `source ${source}${pair.hosted ? ' (hosted)' : ''} → the row reads "${url ?? WORD.noUrl}${WORD.separator}${WORD.source[source]}", never "${WORD.removedSource}"`, async (t) => {
       const key = 'fbtest-nav'
       const { v } = await open(t, sdk, { list: [item(key, 'Navigator')], pairs: { [key]: pair } })
-      assert.ok(v.text(row(v, key)).includes((url ?? WORD.noUrl) + WORD.separator + WORD.source[source]), v.text(row(v, key)))
+      const text = v.text(row(v, key))
+      assert.ok(text.includes((url ?? WORD.noUrl) + WORD.separator + WORD.source[source]) && !text.includes(WORD.removedSource), text)
     })
   }
 
@@ -153,13 +154,13 @@ export function registerSidebarCases(sdk) {
   })
 
   for (const [label, pair, wins] of [['no override', PAIRS['fbtest-host'], false], ['override set', { ...PAIRS['fbtest-host'], override: URL_OF.override, url: URL_OF.override, source: S.override }, true]]) {
-    caseTest(sdk, 'SET-SB-EP-03', 'hosted ' + label, `the hosted agent is tagged Hosted; its drawer shows "${WORD.exposedFrom}" with the Exposed URL${wins ? ' and "' + WORD.overrideWins + '"' : ', no "' + WORD.overrideWins + '"'}`, async (t) => {
+    caseTest(sdk, 'SET-SB-EP-03', 'hosted ' + label, `the hosted agent is tagged Hosted; its drawer shows "${WORD.hostedFrom}" with its offered URL${wins ? ' and "' + WORD.overrideWins + '"' : ', no "' + WORD.overrideWins + '"'}`, async (t) => {
       const key = 'fbtest-host'
       const { v } = await open(t, sdk, { list: [item(key, 'Fishball')], pairs: { [key]: pair } })
       assert.ok(v.text(row(v, key)).includes(WORD.hosted))
       const drawer = await openDrawer(v, key)
       const text = v.find((n) => v.shown(n) && n.tag === 'span', drawer()).map((n) => v.text(n))
-      assert.ok(text.includes(WORD.exposedFrom) && text.includes(URL_OF.exposed), JSON.stringify(text))
+      assert.ok(text.includes(WORD.hostedFrom) && text.includes(URL_OF.offered), JSON.stringify(text))
       assert.equal(text.includes(WORD.overrideWins), wins)
     })
   }
