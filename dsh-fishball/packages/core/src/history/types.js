@@ -168,7 +168,7 @@
  * @typedef {{
  *   live(): object|undefined,
  *   quiesce(fn: (frozen: {id: SessionId}) => Promise<any>): Promise<any>,
- *   publish(next: Pointer, check?: () => Promise<void>): Promise<void>,
+ *   publish(next: Pointer, expected: Pointer, check?: () => Promise<void>): Promise<void>,
  *   reopen(): Promise<object>,
  *   recorded(): Pointer|undefined,
  *   files: object,

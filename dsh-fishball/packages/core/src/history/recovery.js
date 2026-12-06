@@ -40,6 +40,8 @@ async function refuse({ files, logger }, journal) {
 export async function settle(deps, journal, failure) {
   if (journal === undefined || GROUP.terminal.includes(journal.state)) return journal
   const writer = deps.writer ?? createWriter(deps)
+  // A crash inside a pointer switch (§2.10 I2) left no chat.json beside its aside copy: put it back before any read.
+  await deps.files.repairPointer()
   const side = await pointerSide(deps.files, journal)
   const { state } = journal
   if (side === undefined) return refuse(deps, journal)

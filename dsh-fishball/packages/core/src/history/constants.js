@@ -95,6 +95,8 @@ const LOG_CODE = Object.freeze({
   lateWrite: 'history-late-write',
   /** An owner message of the frozen source is neither archived nor carried by the successor (§2.10 I3): no switch. */
   ownerGap: 'history-owner-gap',
+  /** An owner message of the frozen source is neither archived nor carried by the successor (§2.10 I3): no switch. */
+  ownerGap: 'history-owner-gap',
   /** The pointer was moved by something else than this rotation (§2.10 I5): everything follows the disk, no new rotation here. */
   pointerMoved: 'history-pointer-moved',
 })
@@ -196,6 +198,8 @@ export const HISTORY = Object.freeze({
     seqMap: 'seqmap.json',
     backup: 'backup',
     /** The process lock (fence.js): dsh-atomic-write's withFileLock appends its own '.lock'. */
+    /** The pointer a switch replaced (durable.js swap, §2.10 I2): kept, and linked back after a crash in the switch. */
+    asideSuffix: '.prev',
     lock: 'rotation',
     tempSuffix: '.tmp',
     encoding: 'utf8',
