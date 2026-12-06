@@ -16,6 +16,8 @@ import { cardWorld } from './b5-questions.mjs'
 import { FIX, text } from './b1-log.mjs'
 import { SourceLog, baseOptions, successorModule } from './b3-fixtures.mjs'
 import { moduleOf } from './b2-fixtures.mjs'
+import { SPY as FS, spyFs } from './b4-durable.mjs'
+import { TempDirsHelper } from 'fishball-test-helpers/temp-dirs'
 import { settleFor } from 'fishball-test-helpers/wait'
 import { REQ, T9, barrier, cutRun, idOf, spawnChild, t9Scope } from './t9-fixtures.mjs'
 
@@ -83,6 +85,31 @@ function splitSendLog() {
   b.open(SPLIT.asks[2])
   b.marker(b.close(SPLIT.replies[2]).reply)
   return { events: b.events, callId }
+}
+/** HT-REV-11: a fresh generation's journal and backup (§2.1 shapes; generation 1 in an empty history folder). */
+const FRESH = Object.freeze({
+  prefix: 'fbtest-ht-rev-11-', fishball: 'fishball', pointer: 'chat.json', mkdir: 'mkdir', sourceFile: 'source.jsonl', sourceText: 'fbtest ht-rev-11 old log\n',
+  journal: Object.freeze({ version: 1, generation: 1, state: 'pending', sourceSessionId: 'fbtest-rev-11-src', trigger: Object.freeze({ compactionId: 'fbtest-rev-11-cmp', endSeq: 1 }), archives: [], updatedAt: 1 }),
+})
+const freshTemps = new TempDirsHelper()
+/**
+ * Every folder the port's mkdir calls created under `within` (a recursive mkdir creates the whole chain) has its
+ * parent opened and fsynced after that mkdir and before the rename that commits `file` (§2.2 durable.js: a directory
+ * entry is durable only once its parent is synced).
+ */
+function assertChainDurable(log, file, within) {
+  const rename = log.findIndex((e) => e.op === FS.rename && String(e.args[1]) === file)
+  assert.ok(rename >= 0, 'harness: no rename onto ' + file)
+  const made = log.map((e, i) => [e, i]).filter(([e, i]) => i < rename && e.op === FRESH.mkdir && e.file.startsWith(within))
+  assert.ok(made.length > 0, 'harness: no folder was created for ' + file)
+  for (const [e, at] of made) {
+    for (let folder = e.file; folder !== within && folder.startsWith(within); folder = path.dirname(folder)) {
+      const parent = path.dirname(folder)
+      const opened = log.findIndex((x, i) => i > at && i < rename && x.op === FS.open && x.file === parent)
+      const synced = log.findIndex((x, i) => i > opened && i < rename && x.op === FS.sync && x.file === parent)
+      assert.ok(opened > at && synced > opened, 'the new folder ' + folder + ' is not made durable (no fsync of ' + parent + ') before ' + path.basename(file) + ' is committed')
+    }
+  }
 }
 const WRITE = Object.freeze({ forward: 'fbtest ht-rev-04 stale write during reopen', reverse: 'fbtest ht-rev-04 stale write before the undo deletes' })
 const ALL = Object.freeze(['cleaned', 'rolled-back', 'paused'])
@@ -408,4 +435,31 @@ export function registerT9ReviewCases() {
     assert.equal(shown.length, 0, 'the archived send is still in the successor')
     assert.equal(JSON.stringify(successor).includes(SPLIT.private), false, 'the private sibling payload is in the successor')
   })
+
+  // ============================================================== P2-11: a new generation folder is itself durable
+  /** [row, write(store, files, root) → the committed file]: the first file of a fresh folder chain. */
+  const CHAINS = [
+    ['a fresh generation\'s first journal', async (store) => { await store.writeJournal(structuredClone(FRESH.journal)); return store.paths(FRESH.journal.generation).journal }],
+    ['a fresh backup folder\'s copy', async (store, files, root) => {
+      const source = path.join(root, FRESH.sourceFile)
+      await fsp.writeFile(source, FRESH.sourceText)
+      const target = store.backupPath(FRESH.journal.generation, FRESH.sourceFile)
+      await files.copyWithDigest(source, target)
+      return target
+    }],
+  ]
+  for (const [row, write] of CHAINS) {
+    t('HT-REV-11', row, row + ': every folder created on the way is made durable (its parent fsynced) before the file is committed', async () => {
+      await freshTemps.within(FRESH.prefix, async (root) => {
+        const M = await moduleOf('journal')
+        const spy = spyFs()
+        const files = (await moduleOf('durable')).createDurableFiles(spy.port)
+        const directory = path.join(root, FRESH.fishball)
+        await fsp.mkdir(directory)
+        const store = M.createJournalStore({ directory, pointerFile: path.join(directory, FRESH.pointer), now: () => FRESH.journal.updatedAt, files })
+        const file = await write(store, files, root)
+        assertChainDurable(spy.log, file, directory)
+      })
+    })
+  }
 }
