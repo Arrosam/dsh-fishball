@@ -5,11 +5,13 @@
  * public surface: DSH's services (sessionPersistence, workspaceRegistry, sessionQuery, agents), core's
  * published 'fishballInstance' (K3 manager.sessionId / ensureSession) and the files ARCHITECTURE.md
  * documents (<home>/fishball/chat.json, history/<g>/journal.json and manifest.json, backup/).
+ * v3 (§2.10): nothing is ever deleted, so the facts include what is kept: the old log, its backup, the listing.
  *
  * The read recorder: node:fs/promises open/readFile and fs.readFileSync are wrapped before DSH opens any
  * session log, so every byte read from a file is recorded with its time; a cold open's reads are those
  * between the start and the end of the manager's activation. Writes are not touched.
  */
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import { syncBuiltinESMExports } from 'node:module'
@@ -54,6 +56,12 @@ const dirSize = (target) => {
   const stat = fs.statSync(target)
   return stat.isDirectory() ? fs.readdirSync(target).reduce((n, name) => n + dirSize(path.join(target, name)), 0) : stat.size
 }
+/** A file's presence, byte length and digest (§2.1 Journal.backup's measure); the old log and its backup. */
+const fileFacts = (file) => {
+  if (!fs.existsSync(file)) return { exists: false }
+  const bytes = fs.readFileSync(file)
+  return { exists: true, bytes: bytes.length, sha256: createHash(E2E.digest.algorithm).update(bytes).digest(E2E.digest.encoding) }
+}
 const countOf = (buffer, needle) => { let n = 0; for (let at = buffer.indexOf(needle); at >= 0; at = buffer.indexOf(needle, at + 1)) n += 1; return n }
 const lineBytes = (value) => Buffer.byteLength(JSON.stringify(value)) + 1
 const textBlocks = (event) => ((event.type === D.user ? event.data : event.data?.message)?.content ?? []).filter((b) => b?.type === D.text).map((b) => b.text)
@@ -73,6 +81,13 @@ export function ops({ ctx, model, world }) {
   const instance = () => ctx.get(D.instance)
   const managerId = () => instance()?.manager?.sessionId() ?? null
   const ensure = async () => { await instance().manager.ensureSession(); return managerId() }
+  /** Bytes one DSH persistence.stat of a session reads from its files (DSH reads the log's generation header). */
+  async function statReadBytes(id) {
+    const from = Date.now()
+    await ctx.sessionPersistence.stat(id)
+    return readsBetween(from, Date.now()).filter((r) => r.file.includes(id)).reduce((n, r) => n + r.bytes, 0)
+  }
+  const listedIds = async () => (await ctx.sessionPersistence.list()).map((s) => s.header.id)
   const notes = () => readJson(at.notes)
   const writeNotes = (value) => { fs.mkdirSync(path.dirname(at.notes), { recursive: true }); fs.writeFileSync(at.notes, JSON.stringify(value)) }
 
@@ -171,6 +186,7 @@ export function ops({ ctx, model, world }) {
      * after its activation, and the largest backup folder seen.
      */
     async trimRun() {
+      const listedBefore = await listedIds()
       const start = Date.now()
       const activation = ensure()
       let active = false
@@ -193,7 +209,7 @@ export function ops({ ctx, model, world }) {
       }
       await activation
       return {
-        start, seen, absentMs, backupMax, scanStarted: trigger === undefined, trigger: trigger ? await trigger : null,
+        start, listedBefore, seen, absentMs, backupMax, scanStarted: trigger === undefined, trigger: trigger ? await trigger : null,
         generation: latest?.generation ?? null, journal: latest?.journal ?? null, managerId: managerId(),
         logs: world.logs.filter((l) => /histor/i.test(l.text + ' ' + l.name)).map((l) => ({ type: l.type, name: l.name, text: l.text })),
       }
@@ -201,7 +217,7 @@ export function ops({ ctx, model, world }) {
 
     /**
      * After the rotation: pointer, manifest, the successor and archives through DSH's stored-format check,
-     * sizes, every trace of the old id, and the probe the search cases use (an archived block the
+     * sizes, every trace of the old id (kept, §2.10), its backup against the journal, and the probe the search cases use (an archived block the
      * successor does not carry; kept in the notes, never answered).
      */
     async facts({ oldId, oldFile }) {
@@ -217,7 +233,7 @@ export function ops({ ctx, model, world }) {
         } catch (error) { stored[id] = { ok: false, error: world.errorInfo(error) } }
       }
       const statSize = async (id) => dirSize((await ctx.sessionPersistence.stat(id))?.location.path ?? '')
-      const listed = (await ctx.sessionPersistence.list()).map((s) => s.header.id)
+      const listed = await listedIds()
       const successor = await readStored(manifest.current)
       const successorText = successor.events.flatMap(textBlocks).join('\n')
       let selected
@@ -229,6 +245,9 @@ export function ops({ ctx, model, world }) {
         }
       }
       writeNotes({ ...notes(), selected })
+      const backup = latest.journal.backup ?? null
+      // §2.10 "What is kept": <home>/fishball/history/<g>/backup/<log file>.
+      const backupFile = path.join(generationDir(latest.generation), F.backup, path.basename(oldFile))
       return {
         generation: latest.generation, state: latest.journal.state, failure: latest.journal.failure ?? null, pointer: readJson(at.pointer),
         manifest: { previous: manifest.previous, current: manifest.current, frozenHead: manifest.frozenHead, archives: manifest.archives.map(({ sessionId, messages }) => ({ sessionId, messages })) },
@@ -239,7 +258,12 @@ export function ops({ ctx, model, world }) {
           member: ctx.workspaceRegistry.list().some((w) => w.sessionIds.includes(oldId)),
           queried: (await ctx.sessionQuery.filterSessions([{ kind: D.idFilter, values: [oldId] }])).length,
           folder: fs.existsSync(path.dirname(oldFile)),
+          archived: ctx.workspaceRegistry.archivedSessionIds.includes(oldId),
+          statReadBytes: await statReadBytes(oldId),
+          log: fileFacts(oldFile),
         },
+        backup: { journal: backup, file: fileFacts(backupFile), named: backup !== null && path.resolve(dir, backup.path) === backupFile },
+        listed,
         archivesListed: archives.every((id) => listed.includes(id)),
         probe: selected ? { found: true, parity: selected.parity } : { found: false },
       }
@@ -250,7 +274,7 @@ export function ops({ ctx, model, world }) {
      * latency, the manager's session_search and session_event_read called by the scripted model, the
      * same calls from a session in another cwd, and the old id in every answer.
      */
-    async searchCheck({ oldId }) {
+    async searchCheck({ oldId, oldFile }) {
       const { token, archiveId, seq, block } = notes().selected
       const t0 = Date.now()
       const page = await ctx.sessionQuery.searchSessions({ query: token, sessionFilters: [{ kind: D.cwdFilter, values: [at.cwd] }] })
@@ -269,6 +293,8 @@ export function ops({ ctx, model, world }) {
       const foreign = await toolResults(other, [ids.otherSearch, ids.otherRead])
       const judge = (result) => result && { isError: result.isError, code: result.code, archive: result.text.includes(archiveId), old: result.text.includes(oldId), token: result.text.includes(token), verbatim: carries(result.text, block), denied: result.text.includes(E2E.mailGuard.denial) }
       return {
+        // The old log after every later cold process (§2.10: kept for ever, never written by history).
+        oldLog: fileFacts(oldFile), listed: await listedIds(),
         firstSearchMs, direct: { archive: hits.includes(archiveId), old: hits.includes(oldId) },
         manager: { mailNotice, offered: offered(manager), search: judge(own[ids.search]), read: judge(own[ids.read]) },
         other: { offered: offered(other), search: judge(foreign[ids.otherSearch]), read: judge(foreign[ids.otherRead]) },

@@ -1,8 +1,9 @@
 /**
- * History trim T9 end to end on a real-sized fixture (ARCHITECTURE.md §5.4, §8.1 step 5, §2.7, §2.8),
+ * History trim T9 end to end on a real-sized fixture (ARCHITECTURE.md §5.4, §8.1 step 5, §2.10 v3),
  * black box: one throwaway DSH home with the T1 generator's manager log installed as the Fishball
  * manager's log, cold starts before and after one real rotation, DSH's stored-format check on the
- * successor and the archives, and the manager's session-query tools on the archive.
+ * successor and the archives, everything the rotation keeps (§2.10: nothing is ever deleted: the old log, its
+ * backup, the archives and the successor), and the manager's session-query tools on the archive.
  *
  * Release only (integration-release). Light by default (the unit fixture, N = 1); FBTEST_HEAVY=1 runs the
  * manager-28mb fixture with N = 3 and judges the §5.4 acceptance "reproducibly faster usable chat".
@@ -37,11 +38,11 @@ const archiveIds = (f) => f.facts.manifest.archives.map((a) => a.sessionId)
 /** Bytes each after-trim cold open read from the logs of idsOf(f, run). */
 const openBytes = (f, idsOf) => f.after.map((r) => sessionsIn(r.openReads, idsOf(f, r)))
 
-// ---- ST: the journal's success path (§2.3) and the pointer it publishes (§2.1)
-table(CASE.state, 'the rotation runs pending → … → cleaned in the success order; before runs (opted out) start none; the pointer names the successor', () => [
+// ---- ST: the journal's success path (§2.10) and the pointer it publishes (§2.1)
+table(CASE.state, 'the rotation runs pending → … → done in the success order; before runs (opted out) start none; the pointer names the successor', () => [
   ['the restart boundary scan starts the rotation (§2.3, §8.1 step 2: no new compaction needed)', (f) => assert.equal(f.trim.scanStarted, true, 'no generation within ' + E2E.budget.startMs + ' ms of the activation; the rotation ran only after a live compaction ' + show(f.trim.trigger))],
   ['before runs start no generation', (f) => assert.deepEqual(f.before.map((r) => r.history), f.before.map(() => null))],
-  ['the latest journal ends cleaned without failure', (f) => assert.deepEqual([f.trim.journal?.state, f.trim.journal?.failure ?? null], [E2E.done, null], show(f.trim.logs))],
+  ['the latest journal ends done without failure', (f) => assert.deepEqual([f.trim.journal?.state, f.trim.journal?.failure ?? null], [E2E.done, null], show(f.trim.logs))],
   ['states seen in success order', (f) => {
     const seen = Object.entries(f.trim.seen).sort(([, a], [, b]) => a - b).map(([s]) => s)
     assert.deepEqual(seen.filter((s) => !E2E.states.includes(s)), [], 'non-success states seen')
@@ -62,24 +63,43 @@ table(CASE.stored, 'the successor and every archive pass DSH\'s stored-V4 check,
   ['cold resume after trim names the successor', (f) => assert.deepEqual(f.after.map((r) => r.managerId), f.after.map(() => f.facts.manifest.current))],
 ])
 
-// ---- EP: the old id after cleanup (§2.4 'cleaned', §2.8)
-table(CASE.retired, 'the old id is gone: not stored, not listed, not queried, no workspace member, folder and backup removed, named by no search', () => [
-  ['persistence.stat', (f) => assert.equal(f.facts.old.stat, false)],
-  ['persistence.list', (f) => assert.equal(f.facts.old.listed, false)],
-  ['sessionQuery by id', (f) => assert.equal(f.facts.old.queried, 0)],
-  ['workspace membership', (f) => assert.equal(f.facts.old.member, false)],
-  ['log folder', (f) => assert.equal(f.facts.old.folder, false)],
-  ['backup after cleaned', (f) => assert.equal(f.facts.sizes.backupNow, 0)],
-  ['archives listed', (f) => assert.equal(f.facts.archivesListed, true)],
-  ['search hits', (f) => assert.deepEqual([f.search.direct.old, f.search.manager.search?.old], [false, false])],
+// ---- EP: what the rotation keeps (§2.10 "What is kept", I1, I2: add and switch only, nothing is ever deleted)
+/** The journaled backup measure ({exists, bytes, sha256}) a kept file must match. */
+const journaled = (f) => ({ exists: true, bytes: f.facts.backup.journal?.bytes, sha256: f.facts.backup.journal?.sha256 })
+table(CASE.kept, 'the old id is kept: stored, listed, queried, still a workspace member, not archived, its log byte-identical to the journaled backup, which is kept too; archives and successor listed; nothing deleted', () => [
+  ['persistence.stat', (f) => assert.equal(f.facts.old.stat, true)],
+  ['persistence.list', (f) => assert.equal(f.facts.old.listed, true)],
+  ['sessionQuery by id', (f) => assert.equal(f.facts.old.queried, 1)],
+  ['workspace membership', (f) => assert.equal(f.facts.old.member, true)],
+  ['no retire: the old session is not archived', (f) => assert.equal(f.facts.old.archived, false)],
+  ['log folder', (f) => assert.equal(f.facts.old.folder, true)],
+  ['the journal records the backup (bytes, sha256)', (f) => assert.ok(f.facts.backup.journal?.bytes > 0 && typeof f.facts.backup.journal.sha256 === 'string', show(f.facts.backup.journal))],
+  ['old log byte-identical to the backup journaled at the fence', (f) => assert.deepEqual(f.facts.old.log, journaled(f))],
+  ['old log unchanged after the later cold processes', (f) => assert.deepEqual(f.search.oldLog, journaled(f))],
+  ['backup kept at history/<g>/backup/<log file>, named by the journal, with the journaled bytes and sha256', (f) => {
+    assert.equal(f.facts.backup.named, true, show(f.facts.backup.journal?.path))
+    assert.deepEqual(f.facts.backup.file, journaled(f))
+  }],
+  ['archives and successor listed', (f) => assert.deepEqual([f.facts.archivesListed, f.facts.listed.includes(f.facts.manifest.current)], [true, true])],
+  ['nothing deleted: every session listed before the rotation is listed after it and after the later cold processes', (f) => {
+    for (const listed of [f.facts.listed, f.search.listed]) assert.deepEqual(f.trim.listedBefore.filter((id) => !listed.includes(id)), [])
+  }],
+  ['DSH\'s own search in the manager\'s cwd still reads the kept old session', (f) => assert.equal(f.search.direct.old, true)],
 ])
 
-// ---- EP: what a cold open reads (§5.4 acceptance: no reads of retired logs or archives on a normal cold open)
-table(CASE.coldReads, 'every cold open after trim reads its own log and no archive or retired log', () => [
+// ---- EP: what a cold open reads (§5.4 acceptance: no reads of replaced logs or archives on a normal cold open)
+table(CASE.coldReads, 'every cold open after trim reads its own log and no archive or replaced (kept) log', () => [
   // Harness check: the recorder saw each cold open read the manager's own log.
   ['own log read', (f) => { const own = openBytes(f, (_, r) => [r.managerId]); assert.ok(own.every((b) => b > 0), show(own)) }],
   ['no archive bytes', (f) => assert.deepEqual(openBytes(f, archiveIds), f.after.map(() => 0))],
-  ['no retired-log bytes', (f) => assert.deepEqual(openBytes(f, (x) => [x.fixture.id]), f.after.map(() => 0))],
+  // §2.10 I6: every job (the activation scan's included) sizes the kept source log, and DSH's persistence.stat reads its
+  // generation header to locate it. So a cold open may read what one stat reads, never the log's content.
+  ['replaced log: no content read (at most one DSH stat of it, far below its size)', (f) => {
+    const bound = f.facts.old.statReadBytes
+    assert.ok(bound < f.facts.backup.journal?.bytes, show({ bound, log: f.facts.backup.journal?.bytes }))
+    const read = openBytes(f, (x) => [x.fixture.id])
+    assert.ok(read.every((b) => b <= bound), show({ read, bound }))
+  }],
 ])
 
 // ---- DT: caller cwd × tool × mail notice in the manager's log (§8.1 step 5, §8.2: the tools are scoped by the
@@ -103,11 +123,13 @@ table(CASE.search, 'the manager\'s session-query tools find and read the archive
   }]),
 ])
 
-// ---- EP: disk parts (§5.4 measures active, archive and backup separately)
-table(CASE.disk, 'disk: the active log shrinks, archives exist, the backup held a copy of the old log during the rotation and is gone after', () => [
+// ---- EP: disk parts (§5.4 measures active, archive and backup separately; §2.10: nothing shrinks automatically)
+table(CASE.disk, 'disk: the active log shrinks, archives exist, the backup and the replaced log stay after done', () => [
   ['active after < active before', (f) => { const d = diskMetrics(f); assert.ok(d.activeAfter < d.activeBefore, show(d)) }],
   ['archives > 0 bytes', (f) => assert.ok(diskMetrics(f).archives > 0)],
   ['backup seen during the rotation', (f) => assert.ok(f.trim.backupMax > 0)],
+  ['backup kept after done: the journaled bytes', (f) => assert.equal(diskMetrics(f).backupNow, f.facts.backup.journal?.bytes)],
+  ['replaced log kept: the journaled bytes', (f) => assert.equal(diskMetrics(f).replacedKept, f.facts.backup.journal?.bytes)],
 ])
 
 // ---- UC: cold starts before and after, with the numbers

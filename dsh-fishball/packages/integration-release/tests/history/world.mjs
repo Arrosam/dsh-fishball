@@ -4,8 +4,8 @@
  *
  * 1. setup: a DSH world without core writes the T1 fixture as the manager's log (./world-ext.mjs);
  * 2. before: N cold starts with core, the history-trim row opted out (§1.3) so nothing rotates;
- * 3. trim: core with its stock preset; the manager is opened, the rotation runs to 'cleaned', facts;
- * 4. after: N cold starts with core (trim on; the cleaned generation leaves nothing to do);
+ * 3. trim: core with its stock preset; the manager is opened, the rotation runs to 'done', facts;
+ * 4. after: N cold starts with core (trim on; the done generation leaves nothing to do, §2.10: everything is kept);
  * 5. search: a cold process; DSH's first content search and the manager's session-query tools.
  *
  * Every boot is its own process (a cold start). The home is a throwaway test home, never a profile.
@@ -67,6 +67,6 @@ export const e2eFacts = scenario(E2E.homeLabel, [
   async (boot, f) => { f.after = await coldStarts(boot, [CORE_ROW]) },
   async (boot, f) => {
     const h = await boot({ packages: PACKAGES, overlay: [CORE_ROW] })
-    f.search = await h.call('searchCheck', { oldId: f.fixture.id }, E2E.budget.searchMs)
+    f.search = await h.call('searchCheck', { oldId: f.fixture.id, oldFile: f.fixture.location.path }, E2E.budget.searchMs)
   },
 ], { extension: EXTENSION })

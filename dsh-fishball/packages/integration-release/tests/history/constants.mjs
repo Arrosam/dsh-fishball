@@ -3,7 +3,7 @@
  * names, file layout and budgets of the e2e area. Data only: the world child (./world-ext.mjs) imports
  * it too, before DSH starts. Every product name restates the architecture (never read from core's
  * source): the pointer, journal, manifest and backup layout of §2.1/§2.7, the manager's cwd, the row ids
- * of §1.3/§8.2, the journal states of §2.3 and the session-query tool names of §8.2.
+ * of §1.3/§8.2, the journal states of §2.10 (v3: nothing is ever deleted) and the session-query tool names of §8.2.
  */
 export const E2E = Object.freeze({
   /** The heavy run (the manager-28mb fixture through DSH, many minutes), gated as the T1 generator gates it. */
@@ -35,13 +35,21 @@ export const E2E = Object.freeze({
     /** The harness's own notes inside the throwaway home (probe texts never leave it). */
     notes: 'fbtest-e2e', probes: 'probes.json',
   }),
-  /** §2.3 success order and the two terminal non-success states. */
+  /**
+   * §2.10 success order (v3, add and switch only: no 'reopened', 'rebound', 'retired', 'complete' or 'cleaned'
+   * any more) and the two terminal non-success states.
+   */
   states: Object.freeze(['pending', 'planned', 'archived', 'archive-verified', 'fenced', 'backed-up', 'successor-staged',
-    'published', 'reopened', 'rebound', 'retired', 'complete', 'cleaned']),
+    'published', 'done']),
   failed: Object.freeze(['rolled-back', 'paused']),
-  /** The trim pause (§2.3): from 'fenced' until the successor is reopened. */
-  fence: Object.freeze({ from: 'fenced', to: 'reopened' }),
-  done: 'cleaned',
+  /**
+   * The trim pause: from 'fenced' until the successor is reopened. §2.10 reopens it inside published → done, so
+   * 'done' is the first journal state after the reopen (an upper bound of the pause).
+   */
+  fence: Object.freeze({ from: 'fenced', to: 'done' }),
+  done: 'done',
+  /** The backup's digest (§2.1 Journal.backup: bytes and sha256 of the source log at the fence). */
+  digest: Object.freeze({ algorithm: 'sha256', encoding: 'hex' }),
   generationDir: /^\d+$/,
   /** §8.2 tools, the scripted call ids and the manager's reply in a measured turn. */
   tool: Object.freeze({ search: 'session_search', read: 'session_event_read' }),
@@ -76,6 +84,6 @@ export const E2E = Object.freeze({
 
 /** Case ids, one per technique table. */
 export const CASE = Object.freeze({
-  state: 'HT-E2E-ST-01', stored: 'HT-E2E-EP-01', retired: 'HT-E2E-EP-02', coldReads: 'HT-E2E-EP-03',
+  state: 'HT-E2E-ST-01', stored: 'HT-E2E-EP-01', kept: 'HT-E2E-EP-02', coldReads: 'HT-E2E-EP-03',
   search: 'HT-E2E-DT-01', cold: 'HT-E2E-UC-01', faster: 'HT-E2E-UC-02', disk: 'HT-E2E-EP-04',
 })
