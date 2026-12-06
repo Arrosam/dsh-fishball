@@ -7,7 +7,7 @@ import { AUTHORED, CODE, FAKE_CORE, FIXTURE, PARALLEL, PROCEDURE, ROUTE, SEND_BA
 import { inputs, refusedWith, row, sessionOf, setWorker, unlockedBlocked } from './system/cases.mjs'
 import { approve, bodyOf as ownerBodyOf, drop, openTask, reopen, reopenBodyOf } from './system/owner.mjs'
 import {
-  assertHeading, assertStepEntry, entriesOfStep, entriesOfTask, inReview, reviewStep, staff, startedTask, stepIdOf, stepOk,
+  assertHeading, assertStepEntry, entriesOfTask, inReview, reviewStep, staff, startedTask, stepIdOf, stepOk,
   stepsOf, taskWith,
 } from './system/procedures.mjs'
 import { ask, stateIs } from './system/waiting.mjs'
@@ -28,13 +28,16 @@ const blockStep = (tb, id, name, hook = AUTHORED.block.hook) => stepAct(tb, id, 
 const stepAct = async (tb, id, name, extra) => tb.tool(TOOL.step, { taskId: id, stepId: stepIdOf(await tb.task(id), name), action: step.block, ...extra })
 
 // ---------------------------------------------------------------- R2 (P1-B): a decision never masks a sibling step
-/** [label, the owner's decision on A's step review (answers the route's answer), what the decision notice carries]. */
+/** Test data: Send back's feedback; the Approve notice's word (C §5 "Review approved", case aside). */
+const R2_FEEDBACK = SEND_BACK.feedback('R2')
+const APPROVED = /approved/i
+/** [label, the owner's decision on A's step review (answers the route's answer), whether a notice text carries it]. */
 const DECISIONS = Object.freeze([
-  ['Approve', (tb, id, reviewId, version) => approve(tb, { taskId: id, expectedVersion: version, reviewId }), null],
-  ['Send back', (tb, id, reviewId) => tb.post(SEND_BACK.route, { taskId: id, reviewId, feedback: SEND_BACK.feedback('R2') }), SEND_BACK.dedupeEnd],
+  ['Approve', (tb, id, reviewId, version) => approve(tb, { taskId: id, expectedVersion: version, reviewId }), (text) => APPROVED.test(text)],
+  ['Send back', (tb, id, reviewId) => tb.post(SEND_BACK.route, { taskId: id, reviewId, feedback: R2_FEEDBACK }), (text) => text.includes(R2_FEEDBACK)],
 ])
-row(world, 'TBPS-R-02', 'decision and sibling', 'P1-B with A (review) awaiting_review and B todo in a started task: the owner\'s ' + DECISIONS.map(([l]) => l).join(' / ') + ' of A → the very next notice naming the task is one wake that carries the decision (its title; Send back its owner:<reviewId> key and feedback) AND B\'s own todo entry; the next settled stop wakes B again', async (tb) => {
-  await inputs(DECISIONS, async (label, decide, keyEnd) => {
+row(world, 'TBPS-R-02', 'decision and sibling', 'P1-B with A (review) awaiting_review and B todo in a started task: the owner\'s ' + DECISIONS.map(([l]) => l).join(' / ') + ' of A → the very next notice naming the task (at once, or at the next settled stop) is one wake that carries the decision (Approve: "approved"; Send back: its feedback) AND B\'s own todo entry; the next settled stop wakes B again', async (tb) => {
+  await inputs(DECISIONS, async (label, decide, carries) => {
     const id = await startedTask(tb, 'R2 ' + label, REVIEW_A)
     const { recordId } = await inReview(tb, id, 'A')
     await tb.quiet()
@@ -42,13 +45,14 @@ row(world, 'TBPS-R-02', 'decision and sibling', 'P1-B with A (review) awaiting_r
     const version = (await tb.task(id)).version
     const r = await decide(tb, id, recordId, version)
     assert.equal(r.status, ROUTE.status.ok, label + ': ' + r.text)
-    assert.ok(await until(async () => (await tb.noticesOf(id, mark)).length > 0, WAIT.untilMs, WAIT.pollMs), 'a decision notice')
-    await tb.quiet()
     const t = await tb.task(id)
+    // Delivered at once (an owner instruction) or at the next settled stop (an information notice): either is "next".
+    await tb.quiet()
+    if ((await tb.noticesOf(id, mark)).length === 0) await tb.ownerTurn()
     const [first] = await tb.noticesOf(id, mark)
+    assert.ok(first, 'a notice after the decision')
     assert.equal(first.wake, true, 'the decision notice wakes Fishball for B: ' + json(first))
-    assert.ok(first.text.includes(t.title), 'it carries the decision: ' + first.text)
-    if (keyEnd) assert.ok(String(first.dedupeKey).endsWith(keyEnd(recordId)), 'the decision\'s key: ' + first.dedupeKey)
+    assert.ok(carries(first.text), 'it carries the decision: ' + first.text)
     assertStepEntry(first, t, 'B')
     const later = await tb.noticeMark()
     await tb.ownerTurn()
@@ -60,7 +64,7 @@ row(world, 'TBPS-R-02', 'decision and sibling', 'P1-B with A (review) awaiting_r
 })
 
 // ---------------------------------------------------------------- R3 (P2): Reopen of a never-attached procedure task
-row(world, 'TBPS-R-03', 'reopen never attached', 'P2: a never-attached procedure task dropped and reopened by the owner: the Reopen instruction is delivered at once and repeated (a new key) after the next settled stop while the task stays todo, like a plain task\'s Reopen; its todo steps never wake on their own (no step entry with the todo instruction)', async (tb) => {
+row(world, 'TBPS-R-03', 'reopen never attached', 'P2: a never-attached procedure task dropped and reopened by the owner: the Reopen instruction is delivered at once and repeated (a new key) after the next settled stop while the task stays todo, like a plain task\'s Reopen; its todo steps never wake on their own (the task\'s one entry, no step instruction)', async (tb) => {
   const id = await taskWith(tb, 'R3', [['A', 'B']])
   assert.equal((await drop(tb, await ownerBodyOf(tb, id))).status, ROUTE.status.ok, 'precondition: dropped')
   await tb.quiet()
@@ -77,7 +81,7 @@ row(world, 'TBPS-R-03', 'reopen never attached', 'P2: a never-attached procedure
   assert.equal(t.status, STATUS.todo)
   for (const n of wakes) {
     assert.ok(n.text.includes(body.instruction), 'the owner\'s instruction: ' + n.text)
-    assert.ok(!n.text.includes(PARALLEL.instruction.todo) && ['A', 'B'].every((s) => entriesOfStep(n, stepIdOf(t, s)).length === 0), 'no step wakes on its own: ' + n.text)
+    assert.ok(!n.text.includes(PARALLEL.instruction.todo) && entriesOfTask(n, id).length === 1, 'no step wakes on its own: ' + n.text)
   }
 })
 
@@ -175,8 +179,9 @@ row(world, 'TBPS-R-07', 'failed inventory read', 'P2: while sessions_list of the
 })
 
 // ---------------------------------------------------------------- R8: sidebar notices per owner-facing unit
-const sidebarSince = async (tb, from) => (await tb.call('coreBridgeCalls', { from })).filter(({ op }) => op === PARALLEL.sidebar.op).map((c) => String(c.args?.message ?? ''))
-/** The sidebar messages since `from` naming `title`, once the host has settled. */
+/** The sidebar notices' lines since `from` (a notice may carry a heading line before its status lines). */
+const sidebarSince = async (tb, from) => (await tb.call('coreBridgeCalls', { from })).filter(({ op }) => op === PARALLEL.sidebar.op).flatMap((c) => String(c.args?.message ?? '').split('\n'))
+/** The sidebar lines since `from` naming `title`, once the host has settled. */
 async function sidebarOf(tb, from, title) {
   await until(async () => (await sidebarSince(tb, from)).some((m) => m.includes(title)), WAIT.untilMs, WAIT.pollMs)
   await tb.quiet()

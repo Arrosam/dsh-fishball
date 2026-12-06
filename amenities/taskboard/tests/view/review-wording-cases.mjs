@@ -29,7 +29,9 @@ const LABEL = PROCEDURE_COPY.reviewStage(1, 1, STEP.name)
 function assertWording(lang, finalNode, stepNode, where) {
   assert.deepEqual(approvesIn(finalNode).map(labelOf), [AP.label[lang]], where + ': the final review reads ' + AP.label[lang])
   assert.deepEqual(approvesIn(stepNode).map(labelOf), [AP.stepLabel[lang]], where + ': the step review reads ' + AP.stepLabel[lang])
-  if (lang === 'en') assert.ok(norm(textOf(stepNode)).includes(LABEL), where + ': "' + LABEL + '": ' + norm(textOf(stepNode)))
+  // The stage label may be the row's text or its Approve's accessible name (as TBPS-V-01 reads it).
+  const named = [norm(textOf(stepNode)), ...findAll([stepNode], (n) => n.props?.[HOOK.ariaLabel] !== undefined).map((n) => String(n.props[HOOK.ariaLabel]))]
+  if (lang === 'en') assert.ok(named.some((s) => s.includes(LABEL)), where + ': "' + LABEL + '": ' + show(named))
 }
 
 export function registerReviewWordingCases() {

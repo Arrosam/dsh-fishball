@@ -80,7 +80,8 @@ export const AP = Object.freeze({
   // R10 (the hostile review, 2026-12-06): a final review (every plain task's too) reads Accept; a step review keeps Approve.
   label: Object.freeze({ en: 'Accept', zh: '接受' }),
   stepLabel: Object.freeze({ en: 'Approve', zh: '批准' }),
-  aria: (title) => 'Approve ' + title,
+  // R10: a final review's control is named by its Accept label.
+  aria: (title) => 'Accept ' + title,
   approved: Object.freeze({ en: (title) => 'Approved: ' + title + '.', zh: (title) => '已批准：' + title + '。' }),
   approvedUnstopped: Object.freeze({
     en: (title, ids) => 'Approved: ' + title + '. These sessions could not be stopped and were only detached: ' + ids.join(', ') + '. Fishball has been told.',
