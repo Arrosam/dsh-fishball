@@ -497,15 +497,7 @@ export const REMOTE = Object.freeze({
   ]),
 })
 
-/**
- * "Open in new window" (PLAN.md Q7, U8; the lead's contract 2026-12-07): a ghost button in the window header of the
- * hosted row framing a URL and of every quick access row with a URL; a click calls window.open(url, target, features)
- * once. The quick access frame keeps its sandbox (unchanged, A1).
- */
+/** Open in new window (PLAN.md Q7, U8; the lead's contract): its label, window.open's target and features; A1's sandbox. */
 export const OPEN_WINDOW = Object.freeze({
-  id: 'OPEN-WINDOW',
-  label: Object.freeze({ en: 'Open in new window', zh: '在新窗口打开' }),
-  target: '_blank',
-  features: 'noopener,noreferrer',
-  quickAccessSandbox: 'allow-scripts',
+  id: 'OPEN-WINDOW', label: Object.freeze({ en: 'Open in new window', zh: '在新窗口打开' }), target: '_blank', features: 'noopener,noreferrer', quickAccessSandbox: 'allow-scripts',
 })
