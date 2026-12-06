@@ -1,0 +1,469 @@
+# History trim: architecture
+
+Status: architecture for review (2026-12-06). Builds on the owner-approved [plan](<README.md>); nothing here is implemented. Host facts are from DSH 0.2.2-rc.3 sources (paths are relative to that version's `node_modules/@deepseek-ai/`). Statements marked **gate** must be proved in the architecture spike (G0) before the dependent block is merged.
+
+## 0. Summary of decisions
+
+| Topic | Decision |
+| --- | --- |
+| Package | Inside **fishball-core** (`src/history/`), no new package. Its trigger is a plugin row inside the `fishball` agent preset, so the feature is preset-only and on by default. |
+| Archive sessions | Written cold, exactly as DSH's chat importer writes sessions: `Session.create` validation, then `sessionPersistence.create → append → flush → close`, then `workspace.attachSession` (`dsh-deepseek-chat-import/src/importer.ts:546-575`). |
+| Successor | Staged cold with the **same** writer (header `isSeeded: false`), never as a live agent; resumed as the manager only after the pointer is published. No fork: `buildForkSeed` always copies the full prefix (`dsh-session/src/fork.ts:21-30`). |
+| Fence | Two layers: Fishball's process lock (`withFileLock` from the `dsh-atomic-write` peer) and DSH's cross-process session write lease (`flock` on `session.lock`, `dsh-session-persistence-jsonl/src/lease.ts`), taken with `sessionPersistence.open(id, 'write')` after the live manager is disposed. |
+| Pointer | `<home>/fishball/chat.json` keeps `sessionId` (older cores still read it) and gains `generation` and `manifest`. Published with an fsynced temp file, a same-directory rename and a directory fsync. |
+| Retirement | Supported APIs first: `workspace.detachSession` and `workspaceRegistry.archiveSession` (its `ArchivedSessionGate` blocks model steps). DSH has **no** delete API, so removing the old log goes through one adapter (`session-store.js#remove`) after cutover is complete. This is open question Q3. |
+| Search | Enable DSH's content search in core's patch (`session-query-sqlite`, `openAt: first-search`), which is DSH's documented override (`dsh-base/cordis.patch.yml:149-161`). Add `dsh-tool-session-query` to the Fishball preset. See §8. |
+| Shared code | No new `fishball-shared` module: every new runtime module has one user (core). The reply rules are **exported** from `manager/direct-reply.js`, not copied. Tests get one new Fishball-side helper (`fishball-test-helpers/session-fixture`). The connector side and `dsh-test-support` are untouched. |
+
+## 1. Module and file layout
+
+### 1.1 Why fishball-core and not a new package
+
+1. Recovery must run **before** any manager activation, even with trim disabled ([plan](<README.md>), "UI and lifecycle"). Only [session.js](<../../../dsh-fishball/packages/core/src/manager/session.js>) owns activation, and it already owns `chat.json`.
+2. Every physical-ID reference to rebind belongs to core: reminders, the notify queue, mail wake, ask cards and direct-reply markers.
+3. The packaging rules say that no amenity imports core and core imports no amenity ([package layout](<../../../dsh-fishball/docs/package-layout.md>), [packaging-bundle](<../packaging-bundle/README.md>)). A separate `fishball-history-trim` package would need a wide new `fishballInstance` seam (fence, pointer, rebind, recovery), version coupling, a fourth bundled member row and a recovery path that still lives in core. **Rejected.**
+4. R-ARCH-08 (strict): a module with a single user lives in that user, so nothing goes to `fishball-shared`.
+
+### 1.2 Files
+
+New, all owned by fishball-core:
+
+```
+dsh-fishball/packages/core/
+  src/history/
+    constants.js        HISTORY: states, file names, event types, log codes, limits (no bare values elsewhere)
+    types.js            JSDoc typedefs of §2 (no runtime code besides frozen enums from constants)
+    config.js           schemastery schema of the preset row's config + defaults
+    row.js              preset plugin row: provides the scoped 'fishballHistoryTrim' service (config + enabled)
+    coverage.js         pure: superseded originals since the last covered seq (checkpoint ancestry, pairs)
+    projection.js       pure: covered events -> ArchiveTurn[] (owner text, assistant prose, sent replies)
+    archive-events.js   pure: ArchiveTurn[] -> V4 events for one archive session (importer-shaped)
+    successor-events.js pure: frozen log -> successor seed events + SeqMap
+    session-store.js    host adapter: stage(header, events), readCold(id), stat, retire(id), remove(id)
+    durable.js          fsynced atomic JSON write, directory fsync, copy-with-digest, free-space check
+    journal.js          generation folders, journal/manifest/pointer read+write (uses durable.js)
+    verify.js           cold parity, model-context equivalence, native discovery probe
+    fence.js            process lock + idle preconditions + write lease; release on every exit path
+    rebind.js           RebindRegistry: blockers() and rebind(oldId, newId) across participants
+    rotation.js         RotationCoordinator: the state machine of §2.3 (one job at a time)
+    recovery.js         startup recovery per journal state (§2.5)
+    index.js            createHistory(ctx, deps): wires the above; the only import main/index.js uses
+  tests/history.test.mjs + tests/history/      (§5)
+```
+
+Changed (surgical):
+
+| File | Change |
+| --- | --- |
+| `core/cordis.patch.yml` | adds the `history-trim` row to `preset-fishball.config.plugins`, the `tool-session-query` preset row (§8) and the `session-query-sqlite` profile row (§8, Q1) |
+| `core/package.json` | exports `./history-trim` → `./src/history/row.js` (a path row inside the package would be a second client source; same rule as `./main`) |
+| `src/manager/session.js` | reads and writes the extended pointer through `history/journal.js`; `start()` awaits `history.recover()` before `readRecord`; new internal `swap(generation)` (dispose, then reopen on the published id) serialized with `prepare()`; exposes `quiesce()` / `resumeAfter()` to the coordinator only |
+| `src/manager/direct-reply.js` | **exports** `turnReducer`, `ownerMessage`, `deliveredMessage`, `hasReply` and `DIRECT` (no behaviour change) for projection.js and successor-events.js |
+| `src/manager/service.js` | rebind participant: pending/held notices block; `sessionId`/`sessionCreatedAt` of non-terminal entries are rewritten |
+| `src/manager/reminders.js` | rebind participant: `task.sessionId` rewritten under its own store writer; a delivery in flight blocks |
+| `src/manager/mail-wake.js` | blocker while a stop record is locked or a handoff awaits flush; participant rewrites the unlocked stop record (`sessionId`, `createdAt`, `seq` mapped through the SeqMap) |
+| `src/asks/questions.js` | blocker while any card of the manager is unsettled or has an outbox |
+| `src/main/index.js` | creates `createHistory` after the session and service, registers the participants, starts the coordinator after `events.recover()` |
+| `dsh-fishball/DESIGN.md` | one section linking this file (done with B6, as AGENTS.md asks) |
+
+Untouched: fishball-ui (no new UI; the page already follows X1 `onChange`), heartbeat, taskboard, consultant (§4), the connector side, `fishball-shared`, the root bundle and `SMART-PROMPT.md`.
+
+### 1.3 Preset row (preset-only, on by default)
+
+```yaml
+# inside preset-fishball.config.plugins, after the compaction group
+- id: history-trim
+  name: 'fishball-core/history-trim'
+  config: {}            # defaults in src/history/config.js; { enabled: false } opts out
+```
+
+The row provides `fishballHistoryTrim` in the agent's preset scope. The coordinator reads it with `agentPresets.serviceFor(live, 'fishballHistoryTrim')`, the same way heartbeat reads its compaction engine ([compactor.js](<../../../amenities/heartbeat/src/compactor.js#L47-L48>)). If the service is absent (another preset, an older profile or the row disabled), no **new** rotation starts. Recovery of a started one still runs. Agents that are not the manager also get the row, because `fishball` is the default preset, but the coordinator only asks for the manager.
+
+## 2. Interfaces, data types and the rotation state machine
+
+### 2.1 Data types (`types.js`)
+
+```ts
+type SessionId = string
+type Seq = number
+interface SourceRef { sessionId: SessionId; seq: Seq }          // original identity, stable across generations
+
+interface Pointer {                                              // <home>/fishball/chat.json
+  sessionId: SessionId                                           // physical id; the only field older cores read
+  generation?: number                                            // absent = generation 0 (never rotated)
+  manifest?: string                                              // 'history/<generation>/manifest.json'
+}
+
+interface Coverage {                                             // what earlier generations already archived
+  sources: SourceRef[] /* compacted to ranges */; lastCompactionId?: string
+}
+
+interface ArchiveBlock { type: 'text'; text: string }            // verbatim, never trimmed or joined
+interface ArchiveTurn {
+  user?: { blocks: ArchiveBlock[]; source: SourceRef }           // genuine owner messages only
+  assistant: { blocks: ArchiveBlock[]; sources: SourceRef[]; kind: 'prose' | 'direct-reply' | 'sent' | 'legacy-sent' }[]
+  time: number                                                   // the original event time
+}
+
+interface ArchivePlan {
+  generation: number; sourceSessionId: SessionId; frozenHead: Seq
+  boundary: { compactionId: string; endSeq: Seq; settledSeq: Seq }    // Q4
+  turns: ArchiveTurn[]; segments: { sessionId: SessionId; turnRange: [number, number]; digest: string }[]
+  coverageAfter: Coverage
+}
+
+interface SeqMap { successorSeq: Seq; source: SourceRef }[]      // carried events (journal file, not prose)
+
+interface Manifest {                                             // history/<generation>/manifest.json
+  generation: number; previous: SessionId; current: SessionId
+  frozenHead: Seq; archives: { sessionId: SessionId; digest: string; messages: number }[]
+  seqMap: string /* file name */; coverage: Coverage; createdAt: number
+}
+
+type RotationState =
+  | 'pending' | 'planned' | 'archived' | 'archive-verified' | 'fenced' | 'backed-up'
+  | 'successor-staged' | 'published' | 'reopened' | 'rebound' | 'retired' | 'complete' | 'cleaned'
+  | 'rolled-back' | 'paused'                                     // terminal non-success states
+
+interface Journal {                                              // history/<generation>/journal.json
+  version: 1; generation: number; state: RotationState; sourceSessionId: SessionId
+  trigger: { compactionId: string; endSeq: Seq }
+  frozenHead?: Seq; plannedDigest?: string
+  archives: { sessionId: SessionId; intent: true; staged?: true; verified?: true; digest?: string }[]
+  successor?: { sessionId: SessionId; stagedHead?: Seq; digest?: string }
+  backup?: { path: string; bytes: number; sha256: string }
+  failure?: { code: string; at: RotationState }                  // never message content
+  updatedAt: number
+}
+```
+
+All IDs are written to the journal **before** the object they name is created, as session.js already does for the manager ("record before create", [session.js](<../../../dsh-fishball/packages/core/src/manager/session.js#L343-L353>)). A crash then leaves a named orphan that recovery can find, never an unnamed one.
+
+### 2.2 Interfaces
+
+```ts
+// session-store.js: the only module that touches DSH persistence and workspace for history
+interface SessionStore {
+  stage(header: { id; cwd; createdAt }, events: SessionEvent[], o?: { title?: string }): Promise<void>
+      // Session.create(id, events, header) validation, then persistence.create/append/flush/close
+      // and workspace.attachSession. Idempotent: an existing complete session with the same digest
+      // is accepted; any other existing one fails with 'history-id-conflict'.
+  readCold(id): Promise<SessionEvent[]>                         // sessionQuery.readSession (no live agent)
+  lease(id): Promise<{ release(): Promise<void> }>              // persistence.open(id,'write'), then close
+  stat(id): Promise<SessionPersistenceSnapshot | undefined>
+  retire(id): Promise<void>                                     // detachSession + archiveSession; idempotent
+  remove(id): Promise<void>                                     // Q3: removes stat().location's directory under a lease
+}
+
+// pure builders
+coverage(events, previous: Coverage): { covered: SessionEvent[]; boundary } | undefined   // undefined = nothing new
+project(covered, rules = DIRECT_RULES): ArchiveTurn[]
+archiveEvents(turns, header): SessionEvent[]                    // importer shape, node 0 empty system/message
+successorEvents(frozen, { sessionId, policies, model }): { events: SessionEvent[]; seqMap: SeqMap }
+
+// verify.js
+verifyArchive(plan, store, query): Promise<Verdict>             // cold read parity + discovery probe
+verifyContext(sourceFrozen, successorEvents): Verdict           // deriveMessages() equality (§2.4)
+
+// rebind.js
+interface RebindParticipant {
+  id: string
+  blockers(managerId: SessionId): Promise<string[]>             // codes; empty = may rotate now
+  rebind(change: { from: SessionId; to: SessionId; createdAt: number; seqMap: SeqMap }): Promise<void> // idempotent
+}
+
+// rotation.js
+interface RotationCoordinator {
+  notice(trigger: { sessionId; compactionId; endSeq }): void    // queue only; never awaits the writer
+  recover(): Promise<void>                                      // called by session.start() before activation
+  close(): Promise<void>
+}
+```
+
+The manager session gives the coordinator a narrow port and nothing more:
+
+```ts
+{ live(): Agent | undefined;
+  quiesce(fn: (frozen: { id; head }) => Promise<T>): Promise<T>;   // idle, disposed, prepare() held
+  publish(next: Pointer): Promise<void>;
+  reopen(): Promise<Agent>;
+  recorded(): Pointer }
+```
+
+`quiesce` shares the single-flight `activation` slot with `prepare()`. Activation and rotation can therefore never interleave, and a page POST during cutover waits on that same promise.
+
+### 2.3 State machine
+
+```
+            notice / recovered boundary (manager, completed compaction/end, new coverage)
+ idle ──────────────────────────────────────────────▶ pending
+ pending ──plan (live, read at frozen head H0)─────▶ planned          [no fence: archives are new IDs]
+ planned ──stage archive segments──────────────────▶ archived
+ archived ──cold parity + discovery probe──────────▶ archive-verified
+ archive-verified ──quiesce: idle, blockers=[],
+        process lock, dispose, lease(old)───────────▶ fenced          [head H ≥ H0; H > H0 → re-plan tail only]
+ fenced ──space check, copy log, sha256 re-read────▶ backed-up
+ backed-up ──successorEvents(H), stage, verifyContext▶ successor-staged
+ successor-staged ──journal fsync, pointer publish─▶ published        ◀── COMMIT POINT
+ published ──release lease(old), reopen successor,
+        compose, reply reconstruction check────────▶ reopened
+ reopened ──RebindRegistry.rebind(old→new)─────────▶ rebound
+ rebound ──retire(old)─────────────────────────────▶ retired
+ retired ──journal 'complete' (fsync)──────────────▶ complete         [recover forward only from here]
+ complete ──remove(old), delete backup─────────────▶ cleaned ──▶ idle (journal kept as a small tombstone)
+
+ failure before 'published'         ──▶ rolled-back (§2.6) ──▶ idle; retried on the next boundary
+ failure after 'published', successor
+   accepted no write (head = stagedHead) ──▶ rollback to old pointer under fence
+ failure after successor accepted a write ──▶ paused (both generations kept, trim stops, diagnostics)
+```
+
+The whole step table is data: `HISTORY.transitions` in `constants.js` maps each state to its action, its next state and whether a failure there allows rollback. `rotation.js` runs the table in a loop, so recovery and normal runs execute the same code.
+
+**Trigger** (`row.js` → coordinator): `agentCtx.on('session/event')` for the manager's live session only. A `compaction/end` with no `error` and a compactionId not yet covered by `Coverage` queues a job keyed `sourceId + endSeq`, using the same "completed" rule as [taskboard's reminder](<../../../amenities/taskboard/src/reminder.js#L30-L38>). The job becomes **eligible** only once a model attempt has settled after that end (Q4). At safe activation, recovery also scans the durable log for the latest completed boundary, which covers notifications missed by a crash or restart. Aborted, failed, foreign and already-covered boundaries do nothing.
+
+**Preconditions at `fenced`** (all re-checked under the fence; any failure **defers**, never cancels):
+- the agent is idle (`runMaintenance`), no turn is open and there are no unresolved tool calls or approvals;
+- `RebindRegistry.blockers()` is empty;
+- the process lock is held, `persistence.open(old,'write')` succeeded (no other process or stale tab holds it) and `stat(old).revision` matches the frozen head.
+
+### 2.4 What each step writes
+
+| Step | Writes (all rotation-owned) | Verifies |
+| --- | --- | --- |
+| plan | `journal.json` (intent IDs) | coverage is non-empty and the boundary is completed and settled |
+| archived | archive session(s) through `SessionStore.stage` | `Session.create` validation |
+| archive-verified | journal flags | cold read: ordered identities, counts and verbatim blocks equal the plan; discovery probe (below) |
+| backed-up | `history/<g>/backup/<file>` | byte length and sha256 of a re-read; enough free space for backup + successor (archives already exist) |
+| successor-staged | the successor session, `seqmap.json` | `verifyContext`: `deriveMessages()` of the staged successor equals the source's at H (system node 0 and request headers excluded); `installDirectReplies(..., {existingOnly:true})` accepts it in a dry run |
+| published | `chat.json` | re-read equals the intent; the old pointer was still current under the fence |
+| reopened | the live manager | the agent resumes on the successor; persona, preset, policies and model equal the source's |
+| rebound | participants' own files | each participant's re-read |
+| retired | workspace registry (archive flag), membership | `agents.resume(old)` is refused (archived gate), and old is not in the manager pointer |
+| cleaned | removes the old log directory and the backup | `persistence.list()` and sessionQuery no longer name old |
+
+**Discovery probe.** The probe term is the rarest word-like token in the segment's prose; it is computed and never stored as prose. The probe calls the same session-controller `search` route the sidebar uses, on the server side (types `user/message`/`assistant/message`, surface `current`, `list.ts:202-240`). It requires a hit that names the archive ID, then calls `readSession(archiveId)` and compares the prose. Calling the route, rather than re-filtering `sessionQuery` ourselves, keeps the sidebar's rules in one place. **Gate G0-4:** confirm that the route can be called server-side. If it cannot, the fallback is `sessionQuery.searchSessions` with the filter values taken from the controller's exported constants. A whitespace-only segment verifies the projection only, as the plan says. Content search disabled (Q1 declined, or an owner overlay switching it off) means no switch: the coordinator logs `history-search-disabled` once and stays idle.
+
+**Successor events** (from the host facts):
+1. an empty `system/message` as node 0;
+2. the policy events (`setSandboxMode`, `setApprovalPolicy` called on the staging `Session`, i.e. DSH's own functions, as session.js `configure` does) and the latest model selection or request header, so that `recordedSelection` still works;
+3. the checkpoint `user/message` with identical framed content and `source {kind:'compact-checkpoint', …}`, appended with `surfaceOp: 'append'`;
+4. every current tail node in order as its **projected** message (pruner and image offload applied), with tool calls paired with their results, re-cited `tool/call`s and remapped `headerSeq`. Turn and step brackets are closed (gate G0-2: turn numbering);
+5. a fresh `plugin:fishball/direct-reply-cutover` for the new id, with `afterSeq` equal to its own seq and `lastLegacyTurn` mapped, plus remapped `direct-reply` markers for tail turns. This uses the exported `DIRECT` constants, so the marker shapes have a single source.
+
+### 2.5 Crash recovery (`recovery.js`)
+
+`session.start()` awaits `history.recover()` before `readRecord()`. It always runs, whether trim is enabled or not.
+
+| Journal state found | Pointer names | Action |
+| --- | --- | --- |
+| none / `cleaned` / `rolled-back` | any | nothing |
+| `pending` … `archive-verified` | old | keep verified archives for reuse (same plan digest), discard unverified staged archives (`remove`), retry from `planned` at the next boundary |
+| `fenced` … `successor-staged` | old | **roll back**: remove the staged successor, keep backup until the old log's sha256 equals it, release, resume old |
+| `published` (or later) | new | recover **forward**: `reopened → rebound → retired → complete → cleaned`; every step is idempotent |
+| `published` | old (rename lost) | impossible after a directory fsync; treated as `successor-staged` (rollback) |
+| `complete` | new | finish cleanup only |
+| any | neither id | fail closed: `history-pointer-unknown`; manager not activated; diagnostics only |
+
+### 2.6 Rollback is limited to rotation-owned changes
+
+- **Owned** objects are those the journal names: staged archive and successor sessions, the backup, `seqmap.json`, the pointer (only while it still holds our value) and the archive flag set by `retire`.
+- **Before publication** nothing outside the owned set has changed. Participants rebind only after `reopened`. Rollback therefore never touches board, card, reminder or delivery state.
+- **After publication**, if the successor has accepted no write (its head still equals `stagedHead` under the fence), the pointer is restored to the old ID and the old session is unarchived if we archived it. Otherwise the state is `paused`: both generations are kept, trim is paused (journal flag) and `failure` is logged. Rollback then needs reconciliation, which is never automatic.
+- Disk-full, a bad checksum or an unknown required event (one that is not in `KNOWN_SESSION_EVENT_TYPES` and not ignorable) stop the step and leave source and backup intact. The only verified copy is never deleted: `remove(old)` requires `complete` **and** a verified cold read of the successor.
+
+## 3. Reuse (SOLID and DRY)
+
+| Need | Reused | Not duplicated |
+| --- | --- | --- |
+| Reply rules (owner text, direct replies, sends, legacy sends, retracted ones) | `direct-reply.js` exports and `message-tools.js` `MESSAGE_TOOL` | projection.js imports them; the page client's Definition stays browser-side (a flat chunk cannot import modules). A shared fixture set checks parity (§5.3) instead of a second implementation |
+| Session validation and writing | DSH `Session.create`, `sessionPersistence`, `workspace.attachSession` (the importer's pattern) | one `SessionStore.stage` serves both archives and the successor |
+| Projected and derived messages | DSH `foldSurface` / `deriveEventMessage` / `deriveMessages` | no Fishball surface logic |
+| Plugin records | DSH `appendPluginRecord` / `pluginRecordOf` (already used by direct-reply.js) | — |
+| Policies | `setSandboxMode`, `setApprovalPolicy` (as session.js `configure`) | — |
+| Atomic and locked files | `dsh-atomic-write` `withFileLock` (peer already); `durable.js` adds only fsync and directory sync, which `writeFileAtomic` leaves out | session.js `record()` switches to `durable.js`, so there is one pointer writer |
+| Idle and maintenance | `agent.runMaintenance` / `whenIdle` (as the heartbeat compactor and handover.js) | — |
+| Agent-scope service lookup | `agentPresets.serviceFor` (as heartbeat) | — |
+| Constants | `HISTORY` in `constants.js`; config in `config.js` | no bare strings or numbers in behaviour code |
+
+SOLID mapping:
+- Each module has one reason to change (builders are pure, `SessionStore` is the only host adapter, `journal.js` is the only file format).
+- Participants are open for extension: a new reference type adds a `RebindParticipant`, and the coordinator does not change.
+- Builders depend on event arrays, never on live agents.
+- The coordinator depends on ports (`SessionStore`, `Journal`, the manager port, `RebindRegistry`), so tests swap them.
+- The step table removes the long if/else chains that recovery would otherwise duplicate.
+
+**Test-side boundaries:**
+- `fishball-test-helpers` gains `./session-fixture` (a deterministic V4 log generator, §5.4). It is used by core's tests and the integration packages only.
+- It is Fishball-side because no connector or instance package needs it. Connector-side packages keep depending only on their own helpers and `dsh-test-support`; nothing new on that side depends on `fishball-test-helpers`. The runner's independence check enforces this.
+
+## 4. Manager handoff: tasks, reminders and cards stay intact
+
+| Holder of a physical ID | Today | Handling |
+| --- | --- | --- |
+| `chat.json` | `{sessionId}` | published pointer (§2.3) |
+| reminders (`task.sessionId`, `resolveAgent`) | [reminders.js](<../../../dsh-fishball/packages/core/src/manager/reminders.js#L321-L330>) | participant rewrites `sessionId` in its store under its own writer; an occurrence in flight is a blocker. Schedules are never recreated, so an overdue reminder fires once, on the successor |
+| notify queue (`notify-keys.jsonl`) | entries carry `sessionId`, `sessionCreatedAt` | pending or held entries are blockers; accepted entries keep their dedupe key, and dedupe is by key, so no duplicate notice is possible |
+| mail wake | `stop {sessionId, createdAt, seq, locked}`; entries for another session are `unresolved` | a locked stop or an awaiting flush blocks; an unlocked stop is remapped through the SeqMap |
+| ask cards | `record.sessionId`, `ownsSession`, `live.id === record.sessionId` | any unsettled card or outbox blocks: cards are never orphaned or redirected |
+| direct-reply cutover and markers | in the log, bound to `live.id` | written fresh in the successor (§2.4 item 5) |
+| task board (tasks, memos, procedures, watches) | not keyed by the manager's ID | unchanged; the board stays authoritative. The memo reminder's "pending after compaction" state is preserved by Q4 (cutover only after it was consumed) |
+| heartbeat | focus store; dedupe `sessionId:turnEndSeq` | unchanged; its setup re-runs on the successor through `registerSetup` |
+| X2 setups (bridge, reminders' tools, questions, pending requests, Skills, members) | composed per agent | `reopen()` composes the successor exactly as a resume does |
+| page and open clients | X1 `sessionId()` and `onChange` | during cutover X1 reads absent, as for a failed attach, and the page waits or retries; after `reopen`, `announce()` sends the new ID once. A stale tab posting to the old ID fails on the lease, then on the archived gate, then because the session is gone |
+| managed sessions on targets | keyed by target sessions, not the manager | unchanged; a running task continues on its own session |
+
+**Ordering:** participants run only after `reopened`. Until then, every holder still names a resumable old session, so a crash leaves a consistent system.
+
+## 5. Test plan
+
+The tests are written by a separate test subagent from this document and the plan, in parallel with each block, as AGENTS.md requires. Case IDs use the prefix `HT-`.
+
+- One core entry file, `tests/history.test.mjs`, registers the areas below. Each area is one module under `tests/history/` with its own README row.
+- Shared fixtures live in `tests/history/fixtures.mjs`, which uses `fishball-test-helpers/session-fixture`. No area builds logs by hand.
+
+### 5.1 Unit tests (with each block)
+
+| Area (file) | Block | Techniques and key cases |
+| --- | --- | --- |
+| `coverage.mjs` HT-COV | B1 | decision table: completed, aborted, error, foreign or already-covered compaction × settled attempt yes/no; repeated compactions; first trim covering earlier compactions; replacement ancestry; pairs split across the boundary; empty coverage → undefined |
+| `projection.mjs` HT-PRJ | B1 | equivalence partitions per source kind (owner, retry, checkpoint, inbox echo, injected notice, mail, reminder); direct and nested `message_user`, legacy, retracted and failed sends; identical text twice is kept twice (identity dedupe); whitespace, Markdown and multilingual blocks byte-equal; image-only → no text; text beside an image survives |
+| `archive-events.mjs` HT-AEV | B2 | output passes DSH `Session.create`; node 0; contiguous seq; unshadowed appends; boundary values: 0, 1 and max turns per segment; segment split |
+| `successor.mjs` HT-SUC | B3 | `deriveMessages` equality for tails with tool pairs, pruned and offloaded results, developer tool additions with `headerSeq`; policies and model carried; cutover and markers accepted by `installDirectReplies(existingOnly)`; SeqMap is a bijection on carried events |
+| `store.mjs` HT-STO | B2 | stage is idempotent, an id conflict is refused, retire is idempotent, `remove` requires a lease; runs over an in-process host with DSH's real persistence (temp home) |
+| `journal.mjs` HT-JNL | B4 | state-transition coverage of the table (every state → its next state and its failure edge); fsync order (spy port); a truncated or corrupt journal fails closed; an old `{sessionId}`-only pointer is read as generation 0, and older cores can read the new pointer |
+| `rebind.mjs` HT-RBD | B5 | per participant: blocker partitions; rebind is idempotent (run twice); the SeqMap boundary (first and last carried seq) |
+| `verify.mjs` HT-VER | B7 | one-block mismatch, reorder and missing segment are each detected; whitespace-only segment; search disabled → no switch |
+| `row.mjs` HT-ROW | B8 | config defaults and opt-out; the service is visible only in the preset scope; a non-manager agent is ignored |
+| `patch.mjs` HT-PAT | B8 | with `DshPatchHelper`: the preset row exists, and the session-query row restates every shipped key except `openAt`; when the experimental session-search bundle is present the tool row is off (§8) |
+
+### 5.2 Integration tests
+
+- **Core**, in a real booted DSH (`dsh-world`) with the fake LLM:
+  - **HT-INT-01:** compaction, then a settled turn, then rotation, then restart. The manager resumes on the successor, and the next reply and reminder behave as before.
+  - **HT-INT-02:** live arrivals during the fence (notice, page POST, reminder due) are deferred or queued, and none is lost or duplicated.
+  - **HT-INT-03:** an open card blocks; answering it lets rotation run at the next boundary.
+  - **HT-INT-04:** another preset, or `enabled: false`, performs no rotation, but an interrupted generation still recovers.
+  - **HT-INT-05:** a second process holding the old lease makes rotation defer.
+  - **HT-INT-06:** cross-cwd `session_event_read` of an archive is refused.
+  - **HT-INT-07:** a duplicate or failed `compaction/end` creates no job.
+- **Members**, in `integration-release` (release-only, because it needs core with the real heartbeat and taskboard):
+  - **HT-MEM-01:** heartbeat's compaction triggers rotation.
+  - **HT-MEM-02:** the memo reminder fires exactly once across a rotation.
+  - **HT-MEM-03:** board tasks, routines and an overdue routine are unchanged and fire once.
+- **Page parity**, in `integration-page-stream`:
+  - **HT-PAGE-01:** for the shared reply fixtures, the page Definition's visible replies equal the archive's assistant blocks.
+  - **HT-PAGE-02:** after cutover the open page follows X1 to the successor without a duplicate welcome.
+
+### 5.3 Crash-point tests
+
+`rotation.js` takes an injected `faults` port (test-only constructor option, never configuration). Production uses a no-op.
+
+- **HT-CRASH-<state>-{before,after}:** for every durable write in §2.4 (journal intent, each archive stage, backup, successor stage, pointer rename, directory fsync, each participant, retire, complete, each removal), the test throws before and after the write and reruns `recover()`.
+- **Assertions:** exactly one writable manager, the pointer names a resumable session, no lost or duplicated acknowledged notices, reminders or cards, no duplicate archives (same plan digest reused), and the backup survives until `complete`.
+- **Real-kill variant (HT-KILL):** the same cut points in a `dsh-world` child, using `process.kill` at a fault-port barrier, for pointer publication and the lease.
+- **Disk-full (HT-ENOSPC):** a free-space port reports insufficient space; an `ENOSPC` on the backup or successor write leaves the source untouched.
+- **Corrupt archive (HT-CORRUPT):** a flipped byte in a staged archive frame fails verification and the segment is restaged.
+
+### 5.4 One e2e plan on a large, real-sized fixture
+
+- **Fixture:** `session-fixture.generate({seed, profile: 'manager-28mb'})` produces a synthetic log with the measured mix:
+  - ≈46.5 k rows, ≈18.5 k Zstd frames, ≈82.8 MB decoded and ≈28.7 MB compressed;
+  - stream records ≈20.8 MB raw, ≈1.66 MB assistant text, ≈61.9 kB of nested reply text and ≈57 kB of images/files;
+  - several completed compactions and multilingual prose with planted unique probe phrases.
+- **Privacy:** it is generated, never copied from a real profile (the repository is public).
+- **Where it runs:** a release-only `integration-release` case, and the isolated lab check of §8.1.
+- **Measures:**
+  - cold-process start before and after (N runs): decoded frames and bytes, manager-ready time and time to first usable chat, as median and range;
+  - first-search latency;
+  - trim pause (fence duration);
+  - active, archive and backup disk usage, each separately.
+- **Acceptance** follows the plan: unchanged live behaviour, full transcript parity, no reads of retired logs or archives on a normal cold open, and reproducibly faster usable chat.
+
+## 6. Work breakdown
+
+| Block | Owner-sized unit (days) | Files owned exclusively | Depends on |
+| --- | --- | --- | --- |
+| **G0** spike: host gates G0-1…G0-6 (§7) in an isolated profile | 1.5–2 | `dsh-fishball/spikes/history-trim/*` | — |
+| **B0** contracts: constants, types, config schema, journal schema, port stubs | 0.5 | `src/history/{constants,types,config}.js` | — (with G0) |
+| **B1** coverage + projection; reply-rule exports | 1.5 | `coverage.js`, `projection.js`, export lines in `direct-reply.js` | B0 |
+| **B2** archive events + SessionStore | 1.5 | `archive-events.js`, `session-store.js` | B0, G0-1/G0-5 |
+| **B3** successor events | 1.5–2 | `successor-events.js` | B0, B1 exports, G0-2 |
+| **B4** durable files, journal, pointer | 1 | `durable.js`, `journal.js`, the `record`/`readRecord` part of `session.js` | B0 |
+| **B5** rebind participants and blockers | 1.5 | `rebind.js`, `service.js`, `reminders.js`, `mail-wake.js`, `asks/questions.js` (participant code only) | B0 |
+| **B6** fence, coordinator, recovery, session port, wiring | 2 | `fence.js`, `rotation.js`, `recovery.js`, `index.js`, the remaining `session.js` edits, `main/index.js`, `DESIGN.md` | B1–B5, B7 |
+| **B7** verify | 1 | `verify.js` | B2, G0-4 |
+| **B8** preset row + patch + exports | 0.5 | `row.js`, `cordis.patch.yml`, `package.json` | B0, Q1/Q2 |
+| **T1** fixture generator | 1 | `test-helpers/session-fixture.mjs` + README row | — |
+| **T2…T8** unit areas (one test agent per block, in parallel) | with each block | `tests/history/<area>.mjs` | its block's spec |
+| **T9** integration, crash and e2e; lab check | 2–3 | `tests/history/{integration,crash}.mjs`, `integration-*/tests/history-*` | B6, T1 |
+| **R** independent review + fixes + commit per block | 1 | — | each block |
+
+**Order:**
+1. G0 ∥ B0 ∥ T1.
+2. B1, B2, B4, B5 and B8 in parallel; then B3 (needs B1's exports) and B7 (needs B2).
+3. B6.
+4. T9, then review.
+
+**Merge conflicts:**
+- `session.js` is split by function: B4 owns `record`/`readRecord`; B6 owns everything else and lands after B4.
+- `direct-reply.js` changes in B1 only.
+- `main/index.js` and `cordis.patch.yml` each have one owner.
+
+**Estimate:** about 13–16 owner-days of work. With 4–5 parallel owners, wall time stays within the plan's 8–13 engineering days.
+
+## 7. Open questions (recommended answer in bold)
+
+1. **Q1: Turn on DSH content search for the profile.** The sidebar cannot find archive text with `openAt: never`. **Yes: core's patch row `session-query-sqlite {path: ':memory:', openAt: first-search}`, restating every shipped key.** No durable index, so Fishball owns none; the owner's profile patch can still override it. This goes beyond "preset-only", so it needs owner approval.
+2. **Q2: Give the manager the agent search tools.** **Yes**, as a preset row (§8). Reads are scoped by `header.cwd`, so the manager sees only its own archives.
+3. **Q3: Deleting the old log** (DSH has no delete API). **Retire with the supported `detachSession` + `archiveSession`, then remove the session directory through `SessionStore.remove` under the write lease, after `complete`. Report the missing host contract upstream.** If G0-5 shows that `list()` or the query index misbehaves, keep retired logs archived instead (no disk saving) until DSH ships removal.
+4. **Q4: Timing against taskboard's memo reminder.** **Cut over only after the first settled model attempt following the compaction.** The memo is consumed by then, so taskboard needs no change and stays independent of core.
+5. **Q5: Archive flag on archive sessions.** **Set it only if G0-3 proves archived sessions remain in sidebar search and openable;** otherwise leave them unflagged. They are never pointed to, so they never become the manager. Typing into one makes it an ordinary session, which is DSH's normal behaviour.
+6. **Q6: Archive title.** **A `session/title` from `HISTORY.title` with the ISO date range of the segment** (the importer writes titles the same way); no new UI.
+7. **Q7: Size threshold for rotation.** **None:** every completed compaction with new coverage rotates, as the plan says. A threshold would be invented behaviour.
+8. **Q8: Turn numbering in the successor** (G0-2). **Keep the original turn numbers if DSH accepts a first turn greater than 1; otherwise renumber from 1 and map `lastLegacyTurn` and markers through the SeqMap.**
+9. **Q9: Deleting the logical conversation.** Core has no such flow today. **Out of scope until one exists; `createHistory` exposes `removeAll()` (archives, journal, backup), to be called by that future flow.**
+10. **Q10: Reading the frozen log.** `snapshotEvents` is deprecated for new calls. **Plan reads use the live snapshot that core already reads; the frozen read under the fence uses `sessionQuery.readSession` (cold).**
+
+**Host gates in G0** (each one is a stop condition from the plan):
+- G0-1: staging a cold session and resuming it as a live agent;
+- G0-2: the successor's derived context and turn numbering;
+- G0-3: sidebar search and open for archived and unarchived archive sessions;
+- G0-4: calling the search route server-side;
+- G0-5: removing a directory, then `list()` and the SQLite reconcile;
+- G0-6: the lease keeps out a second process and a stale tab.
+
+## 8. Cold-archive check and the session_search question
+
+### 8.1 "Find and open a cold archive in an isolated profile"
+
+Uses the [local test environments skill](<../../../.agents/skills/local-test-envs/SKILL.md>) and BrowserSkill only, never the real DSH.
+
+1. Refresh a dev slot with this branch's core. Stop it and place the §5.4 fixture as the manager's log, with a matching `chat.json`. The fixture already ends with a completed compaction and a settled attempt.
+2. Start the slot. Recovery and the boundary scan queue a rotation. Wait for the journal state `complete`, then `cleaned`.
+3. **Stop the process** (cold) and start it again. Check in the logs that no archive or retired log was read during the manager's cold open.
+4. In the user's Chrome through BrowserSkill (sign-in through `<admission-link>`): search the sidebar for a planted probe phrase. The hit must name the archive ID (not the manager). Open it: the reader shows the exact prose, including Markdown, multilingual text and a sent reply. No composer action is taken, and the archive starts no turn.
+5. Agent path, in an automated test with the fake LLM: in the manager's cwd, `session_search` returns the archive and `session_event_read` returns the verbatim block. From a session in another cwd, the read is refused.
+6. Negative checks: the old ID is gone from search and `list()`, no second manager exists, and the reminders and board are unchanged. Evidence (screenshots and log excerpts with no message content) goes to the slot's evidence folder.
+
+### 8.2 Should the Fishball preset enable DSH's session search, and how?
+
+**Yes, in two parts, both owned by core's patch:**
+
+1. **Search backend (profile row, Q1).** DSH documents this override (`dsh-base/cordis.patch.yml:149-161`):
+   ```yaml
+   - id: session-query-sqlite
+     config: { path: ':memory:', openAt: first-search }
+   ```
+   A patch's `config` replaces the whole config, so HT-PAT checks that the row restates every key DSH ships.
+2. **Agent tools (preset row, Q2).** Inside `preset-fishball.config.plugins`:
+   ```yaml
+   - id: tool-session-query
+     name: '@deepseek-ai/dsh-tool-session-query'
+     disabled: <true when the profile's bundles include dsh-experimental-session-search>
+   ```
+   - The `disabled` expression uses the same `profileContext` test as the `*with-ui` rows. It avoids registering `session_search` twice when the user also enables DSH's experimental bundle, which inserts a global, isolated copy (`optional-session-search`).
+   - The tool is scoped by cwd (`workspace-access.ts:81-97`), and its prompt section comes from DSH.
+   - **Not** recommended: installing or depending on `dsh-experimental-session-search`. It is experimental, `listedByDefault: false`, and a bundle that core cannot make active (only direct dependencies become bundles).
+
+**Gate:** whether a preset-scoped `dsh-tool-session-query` resolves the profile's `sessionQuery` and whether its names collide (G0-4). If preset scoping fails, the fallback is the experimental bundle's own pattern (a global isolated group) in core's patch. That would expose the tools to every agent in Fishball's DSH, so the owner must decide.
