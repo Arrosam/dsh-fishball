@@ -22,10 +22,10 @@ export function registerCardCases() {
     ['a single open task', [P(1, 'todo'), P(2, 'dropped')], { todo: 1 }],
   ]
   for (const [label, tasks, counts] of SEGMENT_ROWS) {
-    // Updated, HOME Q1 (the owner, 2026-12-05): the stacked status bar is removed everywhere; the summary keeps the counts.
-    caseTest('TBQ-BVA-01', label, '(updated, HOME Q1) the Project summary draws no status bar and no segment; its counts show each nonzero open count with its label, in the fixed order', async (c) => {
+    // Updated, BAR (change B, 2026-12-06): the Project summary's stacked bar is back (its rows: status-bar-cases.mjs
+    // TBBAR-*); this row keeps the counts. (HOME Q1 had removed the bar everywhere; Home still has none, TBQ-EP-02.)
+    caseTest('TBQ-BVA-01', label, '(updated, BAR) the Project summary\'s counts show each nonzero open count with its label, in the fixed order', async (c) => {
       const tab = await onBoard(c, tasks)
-      assert.deepEqual([tab.byAttr(H.statusBar).length, segments(tab).length], [0, 0], 'no status bar, no segment')
       const expected = Q.open.filter((s) => (counts[s] ?? 0) > 0)
       const legends = Q.open.map((s) => legendOf(tab, s)).filter(Boolean)
       for (const s of expected) {

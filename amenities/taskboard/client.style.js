@@ -33,7 +33,7 @@ window.__ModuleLoader__.load({
       })
 
       // A chip carries its own tone, so it reads right outside a task's row too (the procedure screens).
-      const tones = statuses.map((status) => [HOOK.status, HOOK.count, HOOK.chip].map((hook) => `.${S.root} [${hook}="${status}"]`).join(',') + `{${BOARD.cssVar.tone}:${TONE[status]}}`)
+      const tones = statuses.map((status) => [HOOK.status, HOOK.count, HOOK.segment, HOOK.chip].map((hook) => `.${S.root} [${hook}="${status}"]`).join(',') + `{${BOARD.cssVar.tone}:${TONE[status]}}`)
       const sessionTones = Object.entries(SESSION_TONE).map(([state, tone]) => `.${S.root} [${HOOK.sessionState}="${state}"]{${BOARD.cssVar.tone}:${tone}}`)
       const stepTones = Object.entries(STEP_TONE).map(([state, tone]) => `.${S.root} [${HOOK.stepState}="${state}"]{${BOARD.cssVar.tone}:${tone}}`)
       const condensedOf = (status) => `.${S.condensed}[${HOOK.status}="${status}"]`
@@ -82,7 +82,7 @@ window.__ModuleLoader__.load({
         ...sessionTones,
         ...stepTones,
         // Only the tab's own native controls: DSH's Buttons keep their own focus style.
-        `${[S.toggle, S.link, S.groupToggle, S.select, S.quote, S.input, S.count, S.pulseTile, S.zoneToggle, S.rowTitle, S.rowPath, S.currentQuote, S.tile, S.crumb, S.ancestor, S.folder, S.reveal].map((name) => `.${name}:focus-visible`).join(',')},.${S.root} summary:focus-visible{${focusRing}}`,
+        `${[S.toggle, S.link, S.groupToggle, S.select, S.quote, S.input, S.segment, S.count, S.pulseTile, S.zoneToggle, S.rowTitle, S.rowPath, S.currentQuote, S.tile, S.crumb, S.ancestor, S.folder, S.reveal].map((name) => `.${name}:focus-visible`).join(',')},.${S.root} summary:focus-visible{${focusRing}}`,
         `.${S.screen}{display:flex;flex-direction:column;gap:12px;min-width:0;overflow-wrap:anywhere}`,
         `.${S.screen} :is(h3,p){margin:0}`,
         `.${S.heading}{margin:0;font:var(--dsw-font-s-strong-14);flex:1;min-width:0}`,
@@ -102,7 +102,14 @@ window.__ModuleLoader__.load({
         `.${S.count}{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer}`,
         `.${S.count}::before{content:"";width:6px;height:6px;border-radius:50%;background:${toneVar}}`,
         `.${S.count} strong{font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-primary)}`,
-        `.${S.summary} span.${S.count}{cursor:default}`,
+        // The v3 stacked bar of the Project's open tasks (restored, the owner, 2026-12-06): each segment's share is
+        // its count; a count change resizes it over the move token and a new segment grows in from nothing.
+        `.${S.stack}{display:flex;height:8px;border-radius:var(--dsw-radius-xs);overflow:hidden;background:var(--dsw-alias-border-l2)}`,
+        `.${S.segment}{display:block;flex:1 1 0;min-width:0;height:100%;padding:0;border:0;background:${toneVar};cursor:pointer;transition:flex-grow ${BOARD.motion.move.ms}ms ${BOARD.motion.move.easing}}`,
+        `@starting-style{.${S.segment}{flex-grow:0}}`,
+        `.${S.segment}:focus-visible{outline-offset:-2px}`,
+        `.${S.segment}+.${S.segment}{box-shadow:inset 1px 0 0 ${layer}}`,
+        `.${S.summary} :is(span.${S.count},span.${S.segment}){cursor:default}`,
         `.${S.scope},.${S.sectionBar}{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}`,
         `.${S.scope} strong,.${S.sectionBar} h3{font:var(--dsw-font-xs-strong-13)}`,
         `:is(.${S.scope} small,.${S.tally},.${S.reveal}){font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary)}`,

@@ -49,7 +49,8 @@ function tasks(overrides = {}) {
 }
 const frame = (overrides, revision = 1) => ({ ...board(tasks(overrides), PROJECTS), revision })
 const OPEN = new Set(['in_progress', 'blocked', 'awaiting_review', 'watching', 'todo'])
-const tally = (list) => C.tally(list.length, list.filter((t) => OPEN.has(t.status)).length)
+/** The tally line of a list of tasks: all and unfinished (V3 copy). */
+export const tally = (list) => C.tally(list.length, list.filter((t) => OPEN.has(t.status)).length)
 /** The fixture tasks within Project `p`'s subtree. */
 const scopeOf = (list, p) => list.filter((t) => t.project_path === pathOf(p) || t.project_path.startsWith(pathOf(p) + V3.separator))
 

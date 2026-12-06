@@ -266,24 +266,26 @@ window.__ModuleLoader__.load({
       })
 
       /**
-       * A Project's sticky summary (this Project with its descendants): its label and total, then its open
-       * counts per status, with no bar (the owner removed every bar). A count controls a status section
-       * only when this Project has direct tasks in that status; a descendants-only count is plain data.
+       * A Project's sticky summary (this Project with its descendants): its label and total, then one stacked
+       * bar of its open tasks per status (the owner, 2026-12-06: Project pages keep the v3 bar; Home has none)
+       * and the counts legend. A segment's share is its count (flex-grow: no percentage). A segment or count
+       * controls a status section only when this Project has direct tasks in that status; a descendants-only
+       * one is plain data.
        */
       function Summary({ view, counts, direct }) {
         const { t } = view
         const shown = openStatusesOf(counts)
-        const count = (status) => {
+        const piece = (status, props, ...children) => {
           const label = countText(t, status, counts[status])
-          const props = { key: status, className: S.count, [HOOK.count]: status }
-          const body = [h('strong', { key: status }, counts[status]), statusText(t, status)]
           return direct.some((task) => task.status === status)
-            ? disclosure({ ...sectionControls(view, status), label, ...props }, ...body)
-            : h('span', { title: label, 'aria-label': label, role: 'img', ...props }, ...body)
+            ? disclosure({ ...sectionControls(view, status), key: status, label, ...props }, ...children)
+            : h('span', { key: status, title: label, 'aria-label': label, role: 'img', ...props }, ...children)
         }
         return h('div', { className: S.summary, [HOOK.summary]: true },
           h('div', { className: S.scope }, h('strong', null, t('projectScope')), h('small', null, tallyText(t, counts))),
-          shown.length > 0 ? h('div', { className: S.counts }, shown.map(count)) : null)
+          shown.length > 0 ? h('div', { className: S.stack, role: 'group', 'aria-label': t('openByStatus'), [HOOK.bar]: true },
+            shown.map((status) => piece(status, { className: S.segment, [HOOK.segment]: status, [HOOK.segmentCount]: counts[status], style: { flexGrow: counts[status] } }))) : null,
+          shown.length > 0 ? h('div', { className: S.counts }, shown.map((status) => piece(status, { className: S.count, [HOOK.count]: status }, h('strong', null, counts[status]), statusText(t, status)))) : null)
       }
 
       /** The direct tasks' sections in status order; each heading counts direct tasks only. */

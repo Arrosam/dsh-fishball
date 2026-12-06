@@ -170,7 +170,7 @@ window.__ModuleLoader__.load({
           const visible = rows.filter((row) => inPort(row.rect, port))
           const focused = root.ownerDocument.activeElement
           const active = root.contains(focused) ? focused : null
-          const status = sectionOf(active) ?? attr(active, HOOK.count)
+          const status = sectionOf(active) ?? attr(active, HOOK.segment) ?? attr(active, HOOK.count)
           if (animate) for (const row of visible) {
             row.seen = true
             if (!isRow(row)) continue

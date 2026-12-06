@@ -84,7 +84,7 @@ const sectionOf = (tab, n) => tab.byAttr(V3.hook.section).find((s) => findAll([s
  * ({kind, name, ms, easing}; none and zero-length ones left out) and its running animations; the same entries for each
  * control selector; the document's running animation count.
  */
-const motionProbe = (arg) => {
+export const motionProbe = (arg) => {
   const root = document.querySelector('[data-fishball-taskboard]')
   const ms = (v) => (v.trim().endsWith('ms') ? parseFloat(v) : parseFloat(v) * 1000)
   const list = (v) => String(v).split(',').map((s) => s.trim())

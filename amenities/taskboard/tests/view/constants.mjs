@@ -422,3 +422,25 @@ export const R3 = Object.freeze({
    */
   stepDisclosure: Object.freeze({ en: 'and the procedure step (id and name) each task is bound to', zh: '以及每个任务绑定的流程步骤（编号和名称）' }),
 })
+/**
+ * BAR: the stacked status bar inside Project pages (the owner's requirements of 2026-12-06, relayed by the lead, change B;
+ * supersedes HOME Q1 for Project pages, Home keeps none): in the Project summary between the scope line and the counts,
+ * div[data-fishball-status-bar] role group "Open tasks by status", one segment per open status with a non-zero subtree count
+ * in `order` (data-fishball-segment, data-count), widths proportional to the counts, no percentage. A segment is a native
+ * disclosure button (aria-expanded, aria-controls) named like the count legend when the Project has direct tasks in that
+ * status, else a span role img with the same name. Segments resize over the move token (160 ms ease-out); none under
+ * reduced motion.
+ */
+export const BAR = Object.freeze({
+  hook: Object.freeze({ bar: 'data-fishball-status-bar', segment: 'data-fishball-segment', count: 'data-count', legend: 'data-fishball-count', expanded: 'aria-expanded', controls: 'aria-controls', label: 'aria-label', role: 'role' }),
+  role: Object.freeze({ bar: 'group', still: 'img' }),
+  label: 'Open tasks by status',
+  order: Object.freeze(['in_progress', 'blocked', 'awaiting_review', 'watching', 'todo']),
+  statusLabel: Object.freeze({ in_progress: 'In progress', blocked: 'Blocked', awaiting_review: 'Awaiting review', watching: 'Watching', todo: 'To do' }),
+  /** The count legend's name of a status, which a segment shares. */
+  name: (status, n) => BAR.statusLabel[status] + ' (' + n + ')',
+  percent: /\d\s*%/,
+  transition: Object.freeze({ ms: 160, easing: 'ease-out', property: /^(all|width|inline-size|flex|flex-grow|flex-basis|min-width|max-width)$/ }),
+  /** Test reading of "proportional": each segment's rendered px per counted task within this fraction of the bar's mean. */
+  perTaskTolerance: 0.1,
+})

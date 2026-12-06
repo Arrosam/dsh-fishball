@@ -164,6 +164,21 @@ Not covered: opening a Project while a zone is expanded (no Project entry point 
 | R3-P2-updater | auto-update, view/cases | EP | the request row's `step: {id, name}` of the bound step only (no sibling, no instruction), none when Off; the privacy note names the step (en, zh; the owner's copy) |
 | R3-P3 | view/owner-action-cases | BVA, EP | Reopen line with 499 / 500 / 501 astral symbols (the host's code-point bound) and a line break: intact round trip; never a cut short of 500 or a line break sent |
 
+## BAR: the stacked status bar inside Project pages (new; the owner's requirements of 2026-12-06, relayed by the lead, change B)
+
+Supersedes HOME Q1 for Project pages (Home keeps its pulse and no bar). Oracle values in view/constants.mjs `BAR`.
+
+| ids | file | technique | what |
+|---|---|---|---|
+| TBBAR-BVA-01 | view (view/status-bar-cases.mjs) | BVA | Bar bench's summary with 5 / 1 / 1 / 0 open statuses (counts 2 and 1): one bar role group "Open tasks by status" between the scope line and the counts, one segment per non-zero open status in the order in_progress, blocked, awaiting_review, watching, todo with data-count, named like the legend ("Blocked (3)"), never done / dropped; none (or an empty bar) and the tally when nothing is open; no percentage |
+| TBBAR-DT-01 | view | EP, DT | subtree counts (1 direct + 2 child blocked = 3, child-only to do 1); a status with direct tasks is a native button with aria-expanded and the legend's aria-controls, a descendants-only one a span role img with the same name, no aria-expanded, no handler |
+| TBBAR-ST-01 | view | ST | (reduced motion) the blocked segment closes and reopens the Blocked section as its legend does: section toggle, legend and segment aria-expanded together, the direct card gone / back |
+| TBBAR-BVA-02 | view | BVA | rendered 360 px, 2/1/1/1/1 and 1 / 2: px per counted task within 10 % of the mean across segments |
+| TBBAR-DT-02 | view | DT | rendered: a segment transitions a size property over 160 ms ease-out; none under emulated reduced motion |
+| TBQ-BVA-01, TBH-EP-01 | view (card-cases, home-cases) | — | (updated) no longer assert "no bar" on a Project page; Home's "no status bar" stays (TBH-EP-01, TBQ-EP-02) |
+
+Not covered: a newly appearing segment growing in (B4) — frame-driven, like the row motion above it needs lab video evidence.
+
 ## Kept, updated for v3
 
 | file | ids | change |

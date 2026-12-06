@@ -213,7 +213,7 @@ function assertExpanded(tab, zone, all, collapsed) {
 }
 
 export function registerHomeCases() {
-  caseTest('TBH-EP-01', 'cockpit vs Project page', '(updated, ZONE) Home: no breadcrumb, the sticky header holds the five pulse numerals with their counts, the zones in order (needs, running, blocked, projects, memos) with the memo, no Global procedures tile (the corner Procedures button instead), no task card, no unassigned section, no status bar; a Project page (a tile pressed): the breadcrumb and the summary counts, no pulse, no zone, no status bar', async (c) => {
+  caseTest('TBH-EP-01', 'cockpit vs Project page', '(updated, ZONE) Home: no breadcrumb, the sticky header holds the five pulse numerals with their counts, the zones in order (needs, running, blocked, projects, memos) with the memo, no Global procedures tile (the corner Procedures button instead), no task card, no unassigned section, no status bar; a Project page (a tile pressed): the breadcrumb and the summary counts, no pulse, no zone (updated, BAR: its status bar is TBBAR-*)', async (c) => {
     const tab = await home(c)
     assert.deepEqual(tab.byAttr(V3.hook.breadcrumb), [], 'Home has no breadcrumb')
     const sticky = tab.byAttr(H.sticky)[0]
@@ -233,7 +233,6 @@ export function registerHomeCases() {
     assert.ok(tab.byAttr(V3.hook.breadcrumb).length >= 1, 'the Project page keeps its breadcrumb')
     assert.ok(tab.byAttr(H.count).length >= 1, 'and its summary counts')
     assert.deepEqual([tab.byAttr(H.pulse).length, tab.byAttr(H.zone).length], [0, 0], 'no pulse and no zone on a Project page')
-    assertNoBar(tab, 'a Project page')
   })
   caseTest('TBH-DT-01', 'zones', '(updated, ZONE: each zone read whole, expanded when capped) Needs you holds exactly the awaiting_review task, the step in review, the session waiting for the owner and the unresolved userFeedback block; Running the task with a running session; Blocked the step gate and the pending time hook; todo and watching tasks are in no zone; Approve only on the awaiting_review row and Approve step only on the step-review row (Q2); a row\'s title quotes its task', async (c) => {
     const tab = await home(c)
