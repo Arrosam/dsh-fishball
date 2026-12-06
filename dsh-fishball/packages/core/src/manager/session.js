@@ -806,9 +806,12 @@ export function createManagerSession(ctx, options) {
       } catch (error) {
         outcome.reject(error)
       }
-      // I5: the pointer on disk, not this cache, names the session that reopens.
+      // I5: the pointer on disk, not this cache, names the session that reopens. It is attached at once, so X1 names
+      // the manager again right after a quiesce (a roll back included) without waiting for the page's next activation.
       await followDisk()
-      return open()
+      const reopened = await open()
+      await tryAttach(reopened)
+      return reopened
     })().finally(() => { activation = undefined })
     // Waiters on prepare() observe a failed reopen; nothing else awaits it.
     activation.catch(() => {})
