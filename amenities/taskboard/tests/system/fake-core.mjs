@@ -1,17 +1,9 @@
 /**
- * A stand-in for fishball-core's `fishballInstance` (apiVersion 2), loaded as a DSH row of the booted world (overlay
- * insert), with exactly the members the lead listed (2026-11-29), shaped by core's published contracts:
- * - manager.registerSetup(pluginId, fn): fn runs as a fiber of the manager agent's own context, once per agent object;
- * - manager.notify(input): recorded; a seen dedupeKey answers duplicate; wake: true answers queued and, while the case's
- *   turn budget lasts, starts one real manager turn; wake: false answers held;
- * - events: recorded; ext.mjs coreTurnFinished dispatches one event (observers, then the highest-priority matching
- *   registration, else "delivered to Fishball");
- * - bridge: sessions_list from the case's table (held in flight while the case holds the listing); session_stop /
- *   session_release recorded and answered per session from the case's table (ok, refuse, throw, or hold until
- *   released); an accepted stop makes the session idle, an accepted release unlists it, as the connector does;
- * - ui.targets, ui.managerSessionId(), page and waiting registries; no ui.asks (as the real core since 2026-11-30)
- *   unless a case offers one.
- * Its state is one global object ext.mjs reads and sets.
+ * A stand-in for fishball-core's `fishballInstance` (apiVersion 2), loaded as a DSH row of the booted world, with the
+ * members the lead listed (2026-11-29) shaped by core's published contracts. notify records every notice and, for a
+ * wake while the case's turn budget lasts, starts one real manager turn; the bridge answers sessions_list and
+ * session_stop / session_release from the case's tables (ok, refuse, throw or hold), an accepted stop making the session
+ * idle and an accepted release unlisting it, as the connector does. Its state is one global object ext.mjs reads and sets.
  */
 import { importRuntime } from 'fishball-test-helpers/runtime'
 import { FAKE_CORE, SUMMARY } from './constants.mjs'
@@ -40,13 +32,9 @@ export async function runSetups(agent) {
   }
 }
 
-/**
- * CORE contracts/targets.d.ts `runningSessions`: the managed sessions in progress, "`running` or
- * `runningSubagents` > 0, as DSH's sidebar spinner" (RUN in constants.mjs). Restated here from the
- * contract, not imported from fishball-shared, so the fake does not share the subject's rule.
- */
+/** CORE targets.d.ts `runningSessions` (RUN), restated from the contract so the fake does not share the subject's rule. */
 const inProgress = (s) => s[SUMMARY.running] === true || (Number.isInteger(s[SUMMARY.subagents]) && s[SUMMARY.subagents] > 0)
-/** W-B (2026-11-30): waiting sessions (pendingInteraction true) are listed too, state 'waiting', which beats running. */
+/** W-B: waiting sessions (pendingInteraction true) are listed too, state 'waiting', which beats running. */
 const waiting = (s) => s[SUMMARY.pending] === true
 const listedState = (s) => (waiting(s) ? SUMMARY.state.waiting : SUMMARY.state.running)
 function targetView(t) {
@@ -73,6 +61,9 @@ async function sessionOp(t, op, args) {
   return { ok: true }
 }
 
+/** A provider registry (waiting, page): register answers its own unregister. */
+const registry = (map) => Object.freeze({ register(key, provider) { map.set(key, provider); return () => { if (map.get(key) === provider) map.delete(key) } } })
+
 export function apply(ctx) {
   // ext.mjs reaches these through the shared state (the row and the extension may be two module instances).
   state.api = { runSetups, targetsChanged, cardsChanged, agents: () => ctx.get('agents') }
@@ -84,11 +75,7 @@ export function apply(ctx) {
       state.setups.push(setup)
       const live = state.manager ? ctx.get('agents')?.get(state.manager) : undefined
       if (live) void runSetups(live)
-      return () => {
-        state.setups = state.setups.filter((s) => s !== setup)
-        for (const fiber of setup.fibers) fiber.dispose()
-        setup.fibers.clear()
-      }
+      return () => { state.setups = state.setups.filter((s) => s !== setup); for (const fiber of setup.fibers) fiber.dispose(); setup.fibers.clear() }
     },
     async notify(input) {
       const copy = JSON.parse(JSON.stringify(input))
@@ -100,10 +87,8 @@ export function apply(ctx) {
       const agent = state.manager ? ctx.get('agents')?.get(state.manager) : undefined
       const started = Boolean(copy.wake && agent && state.turnBudget > 0)
       state.notices.push({ ...copy, at: Date.now(), receipt, startedTurn: started })
-      if (started) {
-        state.turnBudget -= 1
-        await agent.followup(createUserMessage({ content: [{ type: FAKE_CORE.textBlock, text: copy.text }], source: { ...FAKE_CORE.noticeSource, pluginId: copy.pluginId } }))
-      }
+      if (started) state.turnBudget -= 1
+      if (started) await agent.followup(createUserMessage({ content: [{ type: FAKE_CORE.textBlock, text: copy.text }], source: { ...FAKE_CORE.noticeSource, pluginId: copy.pluginId } }))
       return { status: receipt }
     },
   })
@@ -136,20 +121,12 @@ export function apply(ctx) {
   ctx.provide(FAKE_CORE.service, Object.freeze({
     apiVersion: FAKE_CORE.apiVersion,
     manager, events, bridge,
-    waiting: Object.freeze({
-      register(source, provider) {
-        state.waitingProviders.set(source, provider)
-        return () => { if (state.waitingProviders.get(source) === provider) state.waitingProviders.delete(source) }
-      },
-    }),
-    page: Object.freeze({
-      register(topic, provider) { state.topics.set(topic, provider); return () => { if (state.topics.get(topic) === provider) state.topics.delete(topic) } },
-    }),
+    waiting: registry(state.waitingProviders),
+    page: registry(state.topics),
     ui: Object.freeze({
       managerSessionId: () => state.manager,
       targets: Object.freeze({ list: targetsSnapshot, onChange(fn) { state.targetListeners.add(fn); return () => state.targetListeners.delete(fn) } }),
-      // R6 (the user, 2026-11-30): the real core has no ui.asks any more. A case may still offer one (an older core
-      // with an open card, `coreCards`) to show that delivery does not depend on it.
+      // R6: the real core has no ui.asks; a case may offer one (an older core) to show delivery does not depend on it.
       get asks() { return state.asksOffered ? asksFace : undefined },
     }),
   }))

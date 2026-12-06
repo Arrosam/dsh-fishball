@@ -1,12 +1,7 @@
 /**
- * The booted DSH world's extension for the fishball-taskboard system rows (fishball-test-helpers/dsh-world): world ops
- * run inside the DSH child, reading only public state (the tool registry in an agent's scope, the session log, the
- * scripted model and the fake core's records).
- *
- * The scripted updater: an auto-update request (C §7: "one tool-less request") is one with no session id or no tool
- * that is not DSH's own compaction or title call. Each is recorded and answered with the next scripted answer (default
- * `{"patch":[]}`): a string is the visible text; `{script, hold}` is a fake-llm script, with `hold` kept in flight until
- * `updaterRelease`.
+ * World ops of the system rows, run inside the DSH child on public state and the fake core's records. The scripted
+ * updater: an auto-update request (C §7: "one tool-less request", not DSH's compaction or title call) is recorded and
+ * answered with the next scripted answer (default an empty patch): text, or `{script, hold}` held until updaterRelease.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -34,8 +29,7 @@ export const ops = ({ ctx, model, world }) => {
         watchCalls.push({ sessionId: options.sessionId, name: outputTool.name })
         const args = watchOutput
         watchOutput = undefined
-        yield* chunksFor([{ tool: outputTool.name, args }])
-        return
+        return yield* chunksFor([{ tool: outputTool.name, args }])
       }
       const dsh = EXT.dshPurposes.includes(options.purpose)
       const noSession = options.sessionId === undefined || options.sessionId === null
@@ -53,37 +47,22 @@ export const ops = ({ ctx, model, world }) => {
     fakeWatchCalls: () => watchCalls,
     failNextTurn({ sessionId, code }) { model.queue(sessionId, [{ fail: code }]); return true },
     // ---- the fake core
-    async coreStart({ sessionId }) {
-      const s = core()
-      s.manager = sessionId
-      await s.api.runSetups(await world.agentOf(sessionId))
-      return true
-    },
+    async coreStart({ sessionId }) { core().manager = sessionId; await core().api.runSetups(await world.agentOf(sessionId)); return true },
     coreTargets({ targets }) { core().targets = targets.map((t) => ({ ...t })); core().api.targetsChanged(); return true },
     coreSessions({ targetId, sessions }) { core().sessions[targetId] = sessions.map((x) => ({ ...x })); core().api.targetsChanged(); return true },
-    /**
-     * The listing changes without telling the targets' listeners: only a fresh read (sessions_list, ui.targets.list())
-     * sees it. A race stand-in: the board decides before the host's own observation arrives.
-     */
+    /** A listing only a fresh read sees (the targets' listeners are told later: coreTargetsNotify), a race stand-in. */
     coreSessionsQuiet({ targetId, sessions }) { core().sessions[targetId] = sessions.map((x) => ({ ...x })); return true },
-    /** Re-notifies the targets' listeners with the current listing (the observation arriving late). */
     coreTargetsNotify() { core().api.targetsChanged(); return true },
     /** `offered`: whether ui.asks exists at all (R6: the real core offers none). */
     coreCards({ cards, offered = false }) { core().cards = cards; core().asksOffered = offered; core().api.cardsChanged(); return true },
     coreRefuse({ value }) { core().refuse = value; return true },
-    /** session_stop / session_release answers for one session: `{session_stop?, session_release?}` of FAKE_CORE.opAnswer. */
+    /** One session's `{session_stop?, session_release?}` answers (FAKE_CORE.opAnswer); `hold` keeps the op in flight. */
     coreSessionOps({ sessionId, answers }) { core().sessionOps[sessionId] = { ...answers }; return true },
     coreSessionOpsReset() { core().sessionOps = {}; for (const release of core().heldOps.splice(0)) release(); return true },
-    /** session ops kept in flight by a `hold` answer, and their release (all of them). */
     coreSessionOpsHeld: () => core().heldOps.length,
     coreSessionOpsRelease() { for (const release of core().heldOps.splice(0)) release(); return true },
     /** Holds every sessions_list call in flight (a slow inventory read) while `value`; false lets the held ones go. */
-    coreListHold({ value }) {
-      const s = core()
-      s.listHold = value
-      if (!value) for (const release of s.heldLists.splice(0)) release()
-      return true
-    },
+    coreListHold({ value }) { core().listHold = value; if (!value) for (const release of core().heldLists.splice(0)) release(); return true },
     coreListHeld: () => core().heldLists.length,
     coreBudget({ turns }) { core().turnBudget = turns; return true },
     coreCurrentWork({ value }) { core().currentWork = value; return true },
@@ -91,35 +70,23 @@ export const ops = ({ ctx, model, world }) => {
     coreNoticeCount: () => core().notices.length,
     coreBridgeCalls: ({ from = 0 } = {}) => core().bridgeCalls.slice(from),
     coreBridgeCount: () => core().bridgeCalls.length,
-    /** The session's system prompt sections as DSH assembles them for its agent (`[{name, text}]`). */
-    async promptSections({ sessionId }) {
-      const agent = await world.agentOf(sessionId)
-      const assembly = await ctx.get('systemPrompt').assemble({ scope: agent })
-      return assembly.sections.map((s) => ({ name: s.name, text: s.text }))
-    },
+    async promptSections({ sessionId }) { return (await ctx.get('systemPrompt').assemble({ scope: await world.agentOf(sessionId) })).sections.map((s) => ({ name: s.name, text: s.text })) },
     coreWaitingRows: ({ source }) => core().waitingProviders.get(source)?.list() ?? [],
     coreWaitingQuestions: ({ source }) => core().waitingProviders.get(source)?.questions?.list() ?? [],
-    // In the fake Core this operation stands in for admission of a free-text question reply.
+    // Stands in for core's admission of a free-text question reply.
     coreWaitingAnswer: ({ source, ...answer }) => core().waitingProviders.get(source)?.questions?.onAnswer(answer) ?? null,
     /** Counts a waiting provider's (`kind` waiting) or page topic's (`kind` topic) onChange calls from now on. */
     coreWatch({ kind, name }) {
       const s = core()
-      const provider = (kind === FAKE_CORE.watch.waiting ? s.waitingProviders : s.topics).get(name)
-      const key = kind + ':' + name
-      s.watches ??= new Map()
-      s.watches.get(key)?.dispose?.()
-      const entry = { count: 0, dispose: null }
-      entry.dispose = provider?.onChange?.(() => { entry.count += 1 }) ?? null
-      s.watches.set(key, entry)
+      const entry = { count: 0 }
+      ;(s.watches ??= new Map()).get(kind + ':' + name)?.dispose?.()
+      entry.dispose = (kind === FAKE_CORE.watch.waiting ? s.waitingProviders : s.topics).get(name)?.onChange?.(() => { entry.count += 1 }) ?? null
+      s.watches.set(kind + ':' + name, entry)
       return typeof entry.dispose === 'function'
     },
     coreWatchCount: ({ kind, name }) => core().watches?.get(kind + ':' + name)?.count ?? 0,
     coreFrame: ({ topic }) => core().topics.get(topic)?.frame?.(FAKE_CORE.frameUrl) ?? null,
-    /**
-     * One managed session's turn-finished (CORE InterceptedEvent): every observer sees it, then the live
-     * registration with the highest priority (earliest among equals) whose types include it and whose
-     * filter returns true gets it, else it is "delivered to Fishball". Answers the disposition.
-     */
+    /** One turn-finished (CORE InterceptedEvent): observers, then the highest-priority live match (earliest among equals), else Fishball. */
     async coreTurnFinished({ target, sessionId, outcome, text, truncated = false, eventId, turnId, sequence }) {
       const s = core()
       const event = {
@@ -146,37 +113,29 @@ export const ops = ({ ctx, model, world }) => {
       s.dispatched.push({ eventId, to: winner.pluginId, accepted })
       return { to: winner.pluginId, accepted }
     },
-
     // ---- the scripted updater
     updaterAnswers({ answers }) { model.updater.answers.push(...answers); return true },
     updaterCalls: ({ from = 0 } = {}) => model.updater.calls.slice(from),
     updaterCallCount: () => model.updater.calls.length,
-    /** Requests kept in flight by a `hold` answer, and their release (all of them). */
     updaterHeld: () => model.updater.releases.length,
     updaterRelease() { for (const release of model.updater.releases.splice(0)) release(); return true },
-    /** Drops answers a previous case left unused, so no case answers with another's script. */
     updaterReset() { model.updater.answers.length = 0; return true },
-
     // ---- tools in an agent's own scope
     async tool({ sessionId, name, args }) {
       const agent = await world.agentOf(sessionId)
       const definition = ctx.tools.get(name, agent)
       if (!definition) return { missing: true }
       const callId = EXT.callPrefix + ++callSeq
-      try {
-        return { value: await definition.execute(args, { callId, rootCallId: callId, name, arguments: args, agent, signal: new AbortController().signal }) }
-      } catch (error) { return { threw: world.errorInfo(error) } }
+      try { return { value: await definition.execute(args, { callId, rootCallId: callId, name, arguments: args, agent, signal: new AbortController().signal }) } } catch (error) { return { threw: world.errorInfo(error) } }
     },
-    /** NTW: a tool's description as registered in the agent's scope (null when not visible). */
     async toolDescription({ sessionId, name }) { const d = ctx.tools.get(name, await world.agentOf(sessionId)); return d ? String(d.description ?? '') : null },
     async visibleTools({ sessionId, names }) { const agent = await world.agentOf(sessionId); return Object.fromEntries(names.map((n) => [n, ctx.tools.get(n, agent) !== undefined])) },
-
     // ---- the manager session
     async status({ sessionId }) { const a = await world.agentOf(sessionId); return { status: a.status, turn: a.inbox.nextTurn.length, step: a.inbox.nextStep.length } },
     /** The session's stored turn ends: the reason's kind and, for a nested reason (aborted), its own kind (`cause`). */
     async turnEnds({ sessionId }) { return (await world.logEvents(sessionId)).filter((e) => e.type === EXT.turnEnd).map((e) => ({ seq: e.seq, kind: e.data.reason?.kind ?? null, cause: e.data.reason?.reason?.kind ?? null })) },
     async userTexts({ sessionId }) { return (await world.logEvents(sessionId)).filter((e) => e.type === EXT.userMessage).map((e) => ({ kind: e.data.source?.kind ?? null, text: textOf(e.data.content) })) },
-    /** The board row's storage files as DSH's JSON storage units (<home>/storages/<domain>.json), raw text or null. */
+    /** The board's DSH JSON storage unit (<home>/storages/<domain>.json), raw text or null. */
     storageUnit: ({ domain }) => { const file = path.join(world.home, STORAGE.dir, domain + STORAGE.ext); return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null },
   }
 }
