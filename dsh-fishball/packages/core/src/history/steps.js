@@ -169,7 +169,7 @@ export function createSteps(deps) {
         // No copy of the source is made (owner, §2.10): it is never written again, so its file's length and hash under
         // the lease are enough to recognise it later (I4) and to notice a late write (I6).
         const { bytes, sha256 } = await durable.digestOf(await logOf(journal.sourceSessionId))
-        const ended = await inside(await write(journal, STATE.fenced, { frozen: { head: events.at(-1).seq, digest: eventsDigest(events), bytes, sha256 } }))
+        const ended = await inside(await write(journal, STATE.fenced, { frozen: { head: events.at(-1).seq, bytes, sha256 } }))
         // §2.8 layer 1: the published source stays leased until the job ends, so no stale tab or delivery by
         // the old id can resume it while the successor is reopened and the references move.
         if (ended.state === STATE.published) memoOf(journal.generation).lease = keep()

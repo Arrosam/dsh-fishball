@@ -1384,14 +1384,14 @@ function registerNbNoCopy(t) {
 }
 
 function registerNbRecord(t) {
-  t('HT-V3-NB-RECORD-ST-01', 'frozen bytes and sha256', "the fence journals the source session's stored log file as it is at the fence: journal.frozen = {head, digest, bytes, sha256} with bytes its byte length and sha256 its hex digest; after done, with the source untouched, the file still has exactly those bytes and that digest", async (tc) => {
+  t('HT-V3-NB-RECORD-ST-01', 'frozen bytes and sha256', "the fence journals the source session's stored log file as it is at the fence: journal.frozen = {head, bytes, sha256} (round 5: no unread event digest) with bytes its byte length and sha256 its hex digest; after done, with the source untouched, the file still has exactly those bytes and that digest", async (tc) => {
     const s = t9Scope(tc)
     const { p, frozen, frozenFile } = await seededRun(s)
     const j = await s.home.latest()
     assert.equal(j.state, S.done, 'harness: the rotation ended ' + show({ state: j.state, failure: j.failure }))
     assert.ok(frozenFile?.length > 0 && frozen?.length > 0, 'harness: no source snapshot at the fence')
     assert.equal(j.frozen?.head, frozen.length - 1, 'frozen.head is not the fenced head')
-    assert.equal(typeof j.frozen?.digest, 'string', 'frozen.digest')
+    assert.equal(j.frozen?.digest, undefined, 'frozen.digest (nothing reads it) is still written')
     assert.equal(j.frozen?.bytes, frozenFile.length, "frozen.bytes is not the source file's length at the fence")
     assert.equal(j.frozen?.sha256, sha256Of(frozenFile), "frozen.sha256 is not the source file's digest at the fence")
     const now = await bytesOf(p, sourceOf(s))
@@ -1540,6 +1540,7 @@ function registerNbApi() {
   const ROWS = [
     ['frozen {head, digest} (older journal)', withFrozen({}), true],
     ['frozen with bytes and sha256', withFrozen({ bytes: 2048, sha256: NB_API.sha }), true],
+    ['frozen {head, bytes, sha256}, no digest (round 5)', { ...base, frozen: { head: NB_API.frozen.head, bytes: 2048, sha256: NB_API.sha } }, true],
     ['frozen bytes 0', withFrozen({ bytes: 0, sha256: NB_API.sha }), true],
     ['legacy backup beside frozen {head, digest}', withFrozen({}, { backup: NB_API.legacyBackup }), true],
     ['legacy backup beside frozen with bytes and sha256', withFrozen({ bytes: 2048, sha256: NB_API.sha }, { backup: NB_API.legacyBackup }), true],
@@ -1803,7 +1804,7 @@ function registerR5Restart(t) {
       const copy = path.join(s.home.directory, T9.dirs.history, String(fenced.generation), V3.noBackup.folder, path.basename(log))
       await fsp.mkdir(path.dirname(copy), { recursive: true })
       await fsp.writeFile(copy, bytes)
-      const frozen = { head: fenced.frozen.head, digest: fenced.frozen.digest }
+      const frozen = { head: fenced.frozen.head, digest: NB_API.frozen.digest }
       const legacy = { ...fenced, frozen, backup: { path: copy, bytes: bytes.length, sha256: sha256Of(bytes) },
         ...(settlesTo ? { state: V3.r5.legacyState } : { state: S.rolledBack, failure: { code: V3.code.stepFailed, at: V3.r5.legacyState } }) }
       const file = path.join(s.home.directory, journalRef(fenced.generation))

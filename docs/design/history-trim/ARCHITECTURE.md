@@ -418,7 +418,7 @@ The fixed temp file name stays. Every rotation write now runs under the process 
 | `pending` | plan | `planned` | `rolled-back` |
 | `planned` | stage archives | `archived` | `rolled-back` |
 | `archived` | verify archives (parity + probe) | `archive-verified` | `rolled-back` |
-| `archive-verified` | fence: quiesce, process lock, blockers, source lease, frozen read; journal `frozen` (head, event digest, the log file's bytes and sha256) | `fenced` | defer (nothing journaled) |
+| `archive-verified` | fence: quiesce, process lock, blockers, source lease, frozen read; journal `frozen` (head, the log file's bytes and sha256; an earlier build's event digest is still read, never written) | `fenced` | defer (nothing journaled) |
 | `fenced` | successor: build, `verifyContext`, `verifyOwners` (I3), journal its id/head/digest, stage, seqmap, manifest | `successor-staged` | `rolled-back` |
 | `successor-staged` | publish: `swap` (I2) with the rebind blockers re-checked before the aside rename | `published` | `rolled-back` (old pointer kept or restored) |
 | `published` | finish: reopen the successor (attached, so the page shows it), check ownership (I4), rebind | `done` | flip back; if the successor was written or the switch fails, stay `published` (the next job rebinds forward) |

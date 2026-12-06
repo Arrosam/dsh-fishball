@@ -58,9 +58,9 @@ export const JournalSchema = Schema.object({
   trigger: Schema.object({ compactionId: id().required(), endSeq: seq().required() }).required(),
   frozenHead: seq(),
   plannedDigest: id(),
-  // The source at the fence (§2.10): its events 0…head (digest) and its stored log file (bytes, sha256), the prefix the
-  // ownership check (I4) and the late-write check (I6) compare; journals of earlier builds carry a `backup` instead.
-  frozen: optional(Schema.object({ head: seq().required(), digest: id().required(), bytes: Schema.natural(), sha256: id() })),
+  // The source at the fence (§2.10): its head and its stored log file (bytes, sha256), the prefix the ownership check (I4)
+  // and the late-write check (I6) compare. Earlier builds also wrote an events digest (never read) or a `backup` instead.
+  frozen: optional(Schema.object({ head: seq().required(), digest: id(), bytes: Schema.natural(), sha256: id() })),
   // Every id is recorded with `intent` before the object it names is created (§2.1 "record before create").
   archives: Schema.array(Schema.object({
     sessionId: id().required(), intent: Schema.const(true).required(), staged: Schema.const(true), verified: Schema.const(true), digest: id(),
