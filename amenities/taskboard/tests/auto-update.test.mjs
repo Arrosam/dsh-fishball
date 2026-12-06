@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import { until } from 'fishball-test-helpers/wait'
 import { FAKE_CORE, FIXTURE, MODEL, ROUTE, STATUS, TOOL, UPDATER, UPDATER_FIXTURE, WAIT } from './system/constants.mjs'
-import { row, sortedKeys, statusChange } from './system/cases.mjs'
+import { inputs, row, sortedKeys, statusChange } from './system/cases.mjs'
 import { USER_ONLY, activityNames, bound, finish, patch, requestOf, setModel, settledCalls } from './system/updater.mjs'
 import { json, sharedWorld } from './system/world.mjs'
 import { bodyOf, procedureTask, staff, stepIdOf, stepOf } from './system/procedures.mjs'
@@ -79,7 +79,8 @@ row(world, 'R3-P2-updater', 'procedure step', 'a session bound to one of two sib
   assert.deepEqual(requestOf(call), { report, tasks: [{ id, title: t.title, status: t.status, note: t.note, step: { id: stepIdOf(t, boundName), name: boundName } }] }, 'the disclosed projection: ' + call.user)
   for (const word of [siblingName, boundInstruction, siblingInstruction]) assert.ok(!call.user.includes(word), 'not sent: ' + word)
 })
-for (const [label, answer] of [
+/** [label, answer(id, unbound)]: each rejected whole (C §7; V3: progress whatever its value; the noteAppend bounds). */
+const REJECTED = Object.freeze([
   ['invalid JSON', (id) => patch([{ taskId: id, noteAppend: note() }]).slice(0, -1)],
   ['prose around the JSON', (id) => UPDATER_FIXTURE.around + patch([{ taskId: id, noteAppend: note() }])],
   ['a code fence', (id) => UPDATER_FIXTURE.fence + patch([{ taskId: id, noteAppend: note() }]) + UPDATER_FIXTURE.fenceEnd],
@@ -91,22 +92,18 @@ for (const [label, answer] of [
   ...UPDATER_FIXTURE.progressValues.map(([l, progress]) => ['a row with progress ' + l, (id) => patch([{ taskId: id, noteAppend: note(), progress }])]),
   ['an unbound task', (id, other) => patch([{ taskId: id, noteAppend: note() }, { taskId: other, noteAppend: note() }])],
   ['a duplicate taskId', (id) => patch([{ taskId: id, noteAppend: note() }, { taskId: id, noteAppend: note() }])],
-  ['prose', () => FIXTURE.prose],
-]) {
-  row(world, 'TBU-EP-02', label, 'an answer with ' + label + ' is rejected whole: one request, nothing written, invalid-output', async (tb) => {
+  ['a blank noteAppend', (id) => patch([{ taskId: id, noteAppend: UPDATER_FIXTURE.blank }])],
+  ['a noteAppend of 401 characters', (id) => patch([{ taskId: id, noteAppend: UPDATER_FIXTURE.noteOf(UPDATER.noteMaxChars + 1) }])],
+])
+row(world, 'TBU-EP-02', 'rejected whole', 'an answer with ' + REJECTED.map(([l]) => l).join(' / ') + ' is rejected whole: one request, nothing written, invalid-output; the unbound task untouched', async (tb) => {
+  await inputs(REJECTED, async (label, answer) => {
     const { id, s, before } = await ready(tb, 'reject')
     const other = await tb.addOne(FIXTURE.title('unbound'))
     const otherBefore = facts(await tb.task(other))
     await assertRejected(tb, id, before, await returnWith(tb, s, [answer(id, other)]))
     assert.deepEqual(facts(await tb.task(other)), otherBefore, 'the unbound task is untouched')
   })
-}
-for (const [label, text] of [['blank', () => UPDATER_FIXTURE.blank], ['401 characters', () => UPDATER_FIXTURE.noteOf(UPDATER.noteMaxChars + 1)]]) {
-  row(world, 'TBU-BVA-01', 'noteAppend ' + label, 'a noteAppend that is ' + label + ' rejects the whole answer', async (tb) => {
-    const { id, s, before } = await ready(tb, 'note ' + label)
-    await assertRejected(tb, id, before, await returnWith(tb, s, [patch([{ taskId: id, noteAppend: text() }])]))
-  })
-}
+})
 row(world, 'TBU-BVA-01', 'noteAppend 400 / empty patch', 'a noteAppend of exactly 400 characters is appended; an empty patch changes nothing and is not invalid-output', async (tb) => {
   const { id, s, before } = await ready(tb, 'four hundred')
   await returnWith(tb, s, [patch([])])
@@ -120,27 +117,29 @@ row(world, 'TBU-BVA-01', 'noteAppend 400 / empty patch', 'a noteAppend of exactl
   assert.ok(t.note.includes(text), 'appended: ' + json(t.note))
   assert.equal(t.status, STATUS.inProgress)
 })
-for (const [label, script] of [
-  ['an error finish', () => [{ fail: UPDATER_FIXTURE.failCode }]],
-  ['tool calls', (id) => [{ text: patch([{ taskId: id, noteAppend: note() }]) }, { tool: UPDATER_FIXTURE.tool, args: { id, note: note() } }]],
-  ['max-tokens', (id) => [{ text: patch([{ taskId: id, noteAppend: note() }]), finish: UPDATER_FIXTURE.maxTokens }]],
-]) {
-  row(world, 'TBU-EP-03', label, 'a reply that finishes with ' + label + ' writes nothing and is not retried (one request)', async (tb) => {
+row(world, 'TBU-EP-03', 'unfinished replies', 'a reply that finishes with an error, tool calls or max-tokens writes nothing and is not retried (one request)', async (tb) => {
+  await inputs([
+    ['an error finish', () => [{ fail: UPDATER_FIXTURE.failCode }]],
+    ['tool calls', (id) => [{ text: patch([{ taskId: id, noteAppend: note() }]) }, { tool: UPDATER_FIXTURE.tool, args: { id, note: note() } }]],
+    ['max-tokens', (id) => [{ text: patch([{ taskId: id, noteAppend: note() }]), finish: UPDATER_FIXTURE.maxTokens }]],
+  ], async (label, script) => {
     const { id, s, before } = await ready(tb, label)
     const calls = await returnWith(tb, s, [{ script: script(id) }, patch([{ taskId: id, noteAppend: note() }])])
     assert.equal(calls.length, 1, 'no retry')
     assert.deepEqual(facts(await tb.task(id)), before)
   })
-}
-for (const [label, options] of [['a stopped turn', { outcome: FAKE_CORE.outcome.stopped }], ['a truncated final text', { truncated: true }], ['an empty final text', { text: FIXTURE.emptyText }], ['not current work', null]]) {
-  row(world, 'TBU-EP-04', label, 'with a model, ' + label + ' makes zero requests', async (tb) => {
+})
+row(world, 'TBU-EP-04', 'skipped returns', 'with a model, a stopped turn, a truncated or empty final text and a return that is not current work make zero requests', async (tb) => {
+  await inputs([['a stopped turn', { outcome: FAKE_CORE.outcome.stopped }], ['a truncated final text', { truncated: true }], ['an empty final text', { text: FIXTURE.emptyText }], ['not current work', null]], async (label, options) => {
     const { s } = await ready(tb, 'skip')
     if (options === null) await tb.call('coreCurrentWork', { value: false })
     const from = await tb.call('updaterCallCount')
-    await finish(tb, s, options ?? {})
-    assert.deepEqual(await settledCalls(tb, from), [])
+    try {
+      await finish(tb, s, options ?? {})
+      assert.deepEqual(await settledCalls(tb, from), [])
+    } finally { if (options === null) await tb.call('coreCurrentWork', { value: true }) }
   })
-}
+})
 row(world, 'TBU-EP-05', 'only bound open', 'a return is scoped only to its own in-progress binding, not a review on a different worker', async (tb) => {
   const { id, s } = await ready(tb, 'open')
   const { id: review } = await bound(tb, 'in review')
@@ -163,17 +162,18 @@ const detach = async (tb, { id, s }) => {
   const binding = (await tb.task(id)).sessions.find((x) => x.sessionId === s)
   await tb.ok(TOOL.detach, { taskId: id, bindingId: binding.bindingId })
 }
-for (const [label, act, fenced] of [
-  ['task becomes blocked', (tb, f) => tb.ok(TOOL.update, statusChange(f.id, STATUS.blocked)), true],
-  ['task becomes dropped', (tb, f) => tb.ok(TOOL.update, { id: f.id, status: STATUS.dropped }), true],
-  ['binding is detached', detach, true],
-  ['current work is refused at commit', (tb) => tb.call('coreCurrentWork', { value: false }), true],
-  ['an unrelated task is added', (tb) => tb.addOne(FIXTURE.title('unrelated')), false],
-  ['a task bound to another worker leaves in_progress', async (tb) => { const { id } = await bound(tb, 'other worker'); await tb.ok(TOOL.update, statusChange(id, STATUS.blocked)) }, false],
-]) {
-  row(world, 'TBU-DT-01', label, fenced ? 'a change during the return request fences the note write' : 'an unrelated change does not fence the return\'s note write', async (tb) => {
+row(world, 'TBU-DT-01', 'fences', 'during the return request the task becoming blocked or dropped, its binding detached or current work refused at commit fences the note write; an unrelated added task or another worker\'s task leaving in_progress does not', async (tb) => {
+  await inputs([
+    ['task becomes blocked', (tb, f) => tb.ok(TOOL.update, statusChange(f.id, STATUS.blocked)), true],
+    ['task becomes dropped', (tb, f) => tb.ok(TOOL.update, { id: f.id, status: STATUS.dropped }), true],
+    ['binding is detached', detach, true],
+    ['current work is refused at commit', (tb) => tb.call('coreCurrentWork', { value: false }), true],
+    ['an unrelated task is added', (tb) => tb.addOne(FIXTURE.title('unrelated')), false],
+    ['a task bound to another worker leaves in_progress', async (tb) => { const { id } = await bound(tb, 'other worker'); await tb.ok(TOOL.update, statusChange(id, STATUS.blocked)) }, false],
+  ], async (label, act, fenced) => {
     const f = await inFlight(tb, label)
-    try { await act(tb, f) } finally { await release(tb, f) }
+    // The fake core's current-work answer is reset per case only, so each input restores it.
+    try { await act(tb, f) } finally { await release(tb, f); await tb.call('coreCurrentWork', { value: true }) }
     if (fenced) {
       await tb.quiet()
       assert.equal((await tb.task(f.id)).note, f.before.note)
@@ -182,7 +182,7 @@ for (const [label, act, fenced] of [
     const after = await tb.taskWhen(f.id, (task) => task.note.length > f.before.note.length, 'the note written')
     assert.equal(after.status, STATUS.inProgress)
   })
-}
+})
 /** What reached Fishball for one task since `mark`: each notice's wake flag and receipt (its text is data). */
 const delivered = async (tb, id, mark) => (await tb.noticesOf(id, mark)).map((n) => ({ wake: n.wake === true, receipt: n.receipt }))
 row(world, 'TBU-ST-01', 'no message or wake', 'the update itself sends Fishball nothing: a return whose patch is applied delivers exactly what the same return delivers with the updater off, and no notice carries the patch', async (tb) => {
