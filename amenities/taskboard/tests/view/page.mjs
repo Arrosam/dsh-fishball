@@ -218,10 +218,11 @@ export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteS
     quotes,
     /** Lets pending answers and renders run (an answer released by the case). */
     settle: () => page.settled(),
-    /** Fires a document event (type, props) to the page's document listeners, then lets renders run. */
+    /** Fires an event (type, props) to the page's document listeners, then its window's, then lets renders run. */
     async dispatchDocument(type, props = {}) {
       const event = { type, ...props, preventDefault() {}, stopPropagation() {} }
       for (const fn of [...(documentListeners.get(type) ?? [])]) (typeof fn === 'function' ? fn : fn.handleEvent.bind(fn))(event)
+      w.dispatchWindow(type, props)
       await page.settled()
     },
     answer(path, fn) { answers.set(path, fn) },

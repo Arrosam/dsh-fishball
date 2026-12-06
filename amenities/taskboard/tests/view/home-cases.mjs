@@ -38,11 +38,12 @@ const PROJECTS = [DEFAULT_PROJECT, P.alpha, P.beta, P.gamma, P.busy, P.zeta, P.a
 const REVIEW = Object.freeze({ whatToReview: 'fbtest check the cut', howToVerify: 'fbtest compare the totals', createdAt: 1 })
 const TASK_REVIEW_ID = 'r_fbtest_task1'
 const STEP_REVIEW_ID = 'r_fbtest_step2'
-/** A one-step procedure snapshot whose step is in `state` (review: with its record). */
-const procedureIn = (state) => ({
+/** A one-stage procedure snapshot of `steps` ({id, name, state, reviewId?}); a step in review carries its record. */
+const flow = (steps) => ({
   source: null, name: 'fbtest flow', stage: 0, complete: false,
-  stages: [{ steps: [{ id: 'ps_fbtest_' + state, name: 'fbtest step', instruction: '', review: state === 'review', state, sessions: [], ...(state === 'review' ? { review_record: { id: STEP_REVIEW_ID, ...REVIEW } } : {}) }] }],
+  stages: [{ steps: steps.map(({ reviewId, ...s }) => ({ ...s, instruction: '', review: Boolean(reviewId), sessions: [], ...(s.state === 'review' ? { review_record: { id: reviewId, ...REVIEW } } : {}) })) }],
 })
+const STEP = Object.freeze({ id: 'ps_fbtest_step', name: 'fbtest step' })
 /**
  * Needs you: 1 awaiting_review (task review), 2 a step in review (step_review), 3 a session waiting for the owner,
  * 4 an unresolved userFeedback block. Running: 5. Blocked zone: 6 the step gate, 7 a pending time hook. In no zone:
@@ -52,11 +53,11 @@ function homeTasks({ watching = true } = {}) {
   const busy = [12, 13, 14, 15, 16].map((n) => task(n, { project: P.busy }))
   return [
     task(1, { status: 'awaiting_review', review: { id: TASK_REVIEW_ID, ...REVIEW } }),
-    task(2, { project: P.beta, status: 'blocked', blockedReason: 'step_review', procedure: procedureIn('review') }),
+    task(2, { project: P.beta, status: 'blocked', blockedReason: 'step_review', procedure: flow([{ ...STEP, state: 'review', reviewId: STEP_REVIEW_ID }]) }),
     task(3, { project: P.gamma, status: 'blocked', blockedReason: 'waiting_for_owner', wake: { state: 'waiting-for-owner', reason: 'waiting-for-owner' }, sessions: [session(FIXTURE.sessionId(3), { state: 'waiting' })] }),
     task(4, { project: P.gamma, status: 'blocked', block: { id: 'k_fbtest4', reason: 'fbtest ask the owner', hook: { kind: 'userFeedback', question: { question: 'fbtest which source?' } }, createdAt: 1 } }),
     task(5, { project: P.alpha, status: 'in_progress', sessions: [session(FIXTURE.sessionId(5), { state: 'running' })] }),
-    task(6, { status: 'blocked', blockedReason: 'next_step', procedure: procedureIn('open'), wake: { state: 'next-step', reason: 'next-step' } }),
+    task(6, { status: 'blocked', blockedReason: 'next_step', procedure: flow([{ ...STEP, state: 'open' }]), wake: { state: 'next-step', reason: 'next-step' } }),
     task(7, { project: P.gamma, status: 'blocked', block: { id: 'k_fbtest7', reason: 'fbtest wait for the deadline', hook: { kind: 'time', at: '2099-01-01T00:00:00Z' }, createdAt: 1 } }),
     task(8, { project: P.alpha }),
     ...(watching ? [task(9, { status: 'watching' })] : []),
@@ -81,13 +82,7 @@ const SIBLINGS = Object.freeze([
   Object.freeze({ id: 'ps_fbtest_r3_first', name: 'fbtest R3 first check', reviewId: 'r_fbtest_r3_first' }),
   Object.freeze({ id: 'ps_fbtest_r3_second', name: 'fbtest R3 second check', reviewId: 'r_fbtest_r3_second' }),
 ])
-const siblingsTask = (states) => task(20, {
-  project: P.beta, status: 'blocked', blockedReason: 'step_review',
-  procedure: {
-    source: null, name: 'fbtest R3 flow', stage: 0, complete: false,
-    stages: [{ steps: SIBLINGS.map((s, i) => ({ id: s.id, name: s.name, instruction: '', review: true, state: states[i], sessions: [], ...(states[i] === 'review' ? { review_record: { id: s.reviewId, ...REVIEW } } : {}) })) }],
-  },
-})
+const siblingsTask = (states) => task(20, { project: P.beta, status: 'blocked', blockedReason: 'step_review', procedure: flow(SIBLINGS.map((s, i) => ({ ...s, state: states[i] }))) })
 async function home(c, options = {}) {
   const tab = await boardTab(c, { open: null, ...options })
   await tab.deliver({ ...board(homeTasks(), PROJECTS), memos: [{ id: 'm_fbtest', text: 'fbtest memo', createdAt: 1, updatedAt: 1 }] })
@@ -173,7 +168,7 @@ export function registerHomeCases() {
     await tab.deliver({ ...board([siblingsTask(['review', 'done'])], PROJECTS), revision: 2 })
     assert.deepEqual(labels(), [AP.aria(first.name)], 'the first step\'s review is still pending')
   })
-  caseTest('TBH-BVA-01', 'tiles', 'Q4: the root tiles order the ones needing the owner first (by open count, a tie by name) before a busier tile with no needs, then the empty one; each needing tile has its needs badge with the subtree count; the completed root is hidden until Show completed, then drawn with data-fishball-completed', async (c) => {
+  caseTest('TBH-BVA-01', 'tiles', 'Q4: the root tiles order the ones needing the owner first (by open count, a tie by name) before a busier tile with no needs, then the empty one; each needing tile has its needs badge with the subtree count; the completed root is hidden until "Show completed (1)" (then "Hide completed (1)", aria-pressed) draws it with data-fishball-completed, the sticky header unchanged', async (c) => {
     const tab = await home(c)
     assert.deepEqual(tileIds(tab), TILE_ORDER, 'the tile order')
     for (const pid of TILE_ORDER) {
@@ -181,9 +176,15 @@ export function registerHomeCases() {
       const want = NEEDS_BADGE[pid]
       assert.deepEqual(badge ? [String(badge.props[H.needs]), textOf(badge).trim()] : null, want ? [String(want), String(want)] : null, 'the needs badge of ' + pid)
     }
-    assert.ok(!tileIds(tab).includes(P.archive.id), 'the completed root is hidden')
-    await tab.press(tab.action(V3.action.toggleCompleted)[0], 'Show completed')
+    const toggle = () => tab.action(V3.action.toggleCompleted)[0]
+    const shown = () => [tileIds(tab).includes(P.archive.id), norm(textOf(toggle())), String(toggle().props[V3.hook.pressed]), textOf(tab.byAttr(H.sticky)[0])]
+    const [, , , header] = shown()
+    assert.deepEqual(shown(), [false, V3.copy.toggle(false, 1), 'false', header], 'the completed root is hidden')
+    await tab.press(toggle(), 'Show completed')
+    assert.deepEqual(shown(), [true, V3.copy.toggle(true, 1), 'true', header], 'revealed, the header unchanged')
     const archive = tile(tab, P.archive.id)
-    assert.ok(archive && archive.props[H.completed] !== undefined && archive.props[H.completed] !== false, 'the completed tile: ' + show(archive?.props))
+    assert.ok(archive.props[H.completed] !== undefined && archive.props[H.completed] !== false, 'the completed tile: ' + show(archive?.props))
+    await tab.press(toggle(), 'Hide completed')
+    assert.deepEqual(shown(), [false, V3.copy.toggle(false, 1), 'false', header], 'hidden again')
   })
 }

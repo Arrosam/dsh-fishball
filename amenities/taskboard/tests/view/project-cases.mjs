@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { findAll, textOf } from 'fishball-test-helpers/react-shim'
 import { deferred } from 'fishball-test-helpers/wait'
-import { HARNESS, HOME, HOOK, Q, V3 } from './constants.mjs'
+import { HARNESS, HOOK, Q, V3 } from './constants.mjs'
 import { DEFAULT_PROJECT, board, boardTab, pathOf, project, session, task } from './page.mjs'
 import { completedCount, crumbs, current, norm, openCompleted, openCounts, pulseCounts, truthy } from './board-readers.mjs'
 
@@ -51,8 +51,6 @@ const scopeOf = (list, p) => list.filter((t) => t.project_path === pathOf(p) || 
 // ------------------------------------------------------------------------------- readers
 const folders = (tab) => tab.byAttr(H.project).map((n) => n.props[H.project])
 const summaryText = (tab) => norm(textOf(tab.byAttr(HOOK.summary)[0] ?? { children: [] }))
-/** HOME: the cockpit's sticky header (the pulse numerals), which replaced Home's summary. */
-const stickyText = (tab) => norm(textOf(tab.byAttr(HOME.hook.sticky)[0] ?? { children: [] }))
 const toggle = (tab) => tab.action(V3.action.toggleCompleted)[0]
 const cards = (tab) => tab.byAttr(Q.hook.task).map((n) => n.props[Q.hook.task])
 /** The server's delete preview of Project `target` (test data: 6 Projects, 10 tasks, 3 sessions, to Default). */
@@ -70,20 +68,6 @@ async function inProject(c, p) {
 }
 
 export function registerProjectCases() {
-  caseTest('TBPV-BVA-01', 'one completed root', '(updated, HOME: the header is the sticky pulse) a root whose whole subtree is done / dropped is hidden; "Show completed (1)" reveals it and becomes "Hide completed (1)"; the header text never changes', async (c) => {
-    const tab = await home(c)
-    const header = stickyText(tab)
-    assert.ok(header !== '', 'precondition: the sticky header is drawn')
-    assert.ok(!folders(tab).includes(P.spring.id), 'Spring handoff is hidden')
-    assert.deepEqual([norm(textOf(toggle(tab))), String(toggle(tab).props[H.pressed])], [C.toggle(false, 1), 'false'])
-    await tab.press(toggle(tab), 'Show completed')
-    assert.ok(folders(tab).includes(P.spring.id), 'revealed')
-    assert.deepEqual([norm(textOf(toggle(tab))), String(toggle(tab).props[H.pressed])], [C.toggle(true, 1), 'true'])
-    assert.equal(stickyText(tab), header, 'the header counts are unchanged')
-    await tab.press(toggle(tab), 'Hide completed')
-    assert.equal(stickyText(tab), header)
-    assert.ok(!folders(tab).includes(P.spring.id))
-  })
   caseTest('TBPV-BVA-01', 'no completed root', 'with no completed root there is no Show completed toggle', async (c) => {
     const tab = await home(c, { 13: { status: 'todo' } })
     assert.equal(toggle(tab), undefined)

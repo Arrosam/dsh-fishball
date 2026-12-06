@@ -10,7 +10,7 @@ import { stopBrowser } from 'fishball-test-helpers/browser'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { contains, textOf } from 'fishball-test-helpers/react-shim'
 import { parseColour } from 'fishball-test-helpers/wcag'
-import { BOUND, COPY, HARNESS, HOME, HOOK, PSEUDO, R3, THEME, V3 } from './constants.mjs'
+import { BOUND, COPY, DIR, HARNESS, HOME, HOOK, PSEUDO, R3, THEME, V3 } from './constants.mjs'
 import { board, boardTab, cornerProbe, inChromium, task } from './page.mjs'
 import { evidence, show, tr } from './board-readers.mjs'
 
@@ -46,9 +46,12 @@ const names = (nodes) => nodes.map((b) => textOf(b).trim() || String(b.props[HOO
 export function registerCornerCases() {
   after(stopBrowser)
 
-  caseTest('TBV-UC-01', 'gear', 'Home has one icon-only gear [data-fishball-action=settings] in its cockpit band (aria-label and tooltip "' + COPY.settings + '", svg, no visible text) and no text button ' + show(COPY.forbiddenButtons), async (c) => {
+  caseTest('TBV-UC-01', 'gear', '(DIR) Home\'s title bar is the fish and "' + DIR.copy.title + '" in the cockpit band, with no directory, Back or Delete project; one icon-only gear [data-fishball-action=settings] there (aria-label and tooltip "' + COPY.settings + '", svg, no visible text); no text button ' + show(COPY.forbiddenButtons), async (c) => {
     const tab = await onHome(c)
-    assert.ok(gear(tab)[0] && contains(tab.byAttr(HOME.hook.sticky)[0], gear(tab)[0]), 'the gear sits in Home\'s cockpit band')
+    const band = tab.byAttr(HOME.hook.sticky)[0]
+    assert.ok(tab.walk().some(({ node }) => node.tag === HOOK.svg && contains(band, node)) && textOf(band).includes(DIR.copy.title), 'the fish and the title: ' + textOf(band).slice(0, 120))
+    assert.deepEqual([tab.byAttr(V3.hook.breadcrumb).length, back(tab).length, tab.action(DIR.action.deleteProject).length], [0, 0, 0], 'no directory, Back or Delete project on Home')
+    assert.ok(gear(tab)[0] && contains(band, gear(tab)[0]), 'the gear sits in Home\'s cockpit band')
     await assertIconOnly(tab, gear(tab), COPY.settings, 'the settings gear')
     assert.deepEqual(names(tab.buttons()).filter((n) => COPY.forbiddenButtons.includes(n)), [], 'forbidden text buttons')
   })

@@ -78,15 +78,7 @@ function assertChildBar(tab, name, why) {
 }
 
 export function registerDirectoryCases() {
-  // ================================================================ title bars (EP)
-  caseTest('TBD-EP-01', 'Home', 'Home\'s title bar is the fish and "Task board" in the cockpit band: no breadcrumb, no Back, no Delete project, the Settings gear there', async (c) => {
-    const tab = await at(c, null)
-    const band = sticky(tab)
-    assert.ok(band, 'the cockpit band')
-    assert.ok(findAll([band], (n) => n.tag === 'svg').length > 0 && norm(textOf(band)).includes(DIR.copy.title), 'the fish and the title: ' + norm(textOf(band)).slice(0, 120))
-    assert.deepEqual([nav(tab).length, back(tab).length, tab.action(A.deleteProject).length], [0, 0, 0], 'no directory, Back or Delete project on Home')
-    assert.ok(tab.action(A.settings).some((g) => contains(band, g)), 'the gear in the band')
-  })
+  // ================================================================ title bars (EP; Home's is cases.mjs TBV-UC-01)
   for (const [label, p, ancestors, deletable] of [['Default Project', DEFAULT_PROJECT, [], false], ['a root', R, [], true], ['a nested Project', C, [R], true]]) {
     caseTest('TBD-EP-02', label, label + ': Back and the directory (Home fish' + (ancestors.length ? ', ' + ancestors.map((x) => x.name).join(', ') : '') + ', then the h2 "' + p.name + '") in the sticky header with the summary counts; no "Task board" title, no Settings gear; Procedures' + (deletable ? ' and Delete project' : ', no Delete project') + '; no breadcrumb outside the header', async (c) => {
       const tab = await at(c, p.id)
@@ -132,7 +124,6 @@ export function registerDirectoryCases() {
     await tab.press(tab.action(A.settings)[0], 'gear')
     assertChildBar(tab, undefined, 'Settings')
     await pressBack(tab)
-    assert.deepEqual([nav(tab).length, Boolean(sticky(tab))], [0, true], 'Settings → Home')
     await tab.press(tab.action(A.proceduresTile)[0], 'Global procedures')
     assertChildBar(tab, undefined, 'the library from Home')
     const row = () => tab.byAttr(H.procedure, LIBRARY.id)[0]
@@ -186,14 +177,9 @@ export function registerDirectoryCases() {
 /** Escape pressed with focus on the node: React's bubbling handlers, then the document's and window's listeners. */
 async function escape(tab, node) {
   await tab.keyBubbling(node, DIR.key.escape)
-  if (String(node.props?.[H.expanded]) !== 'false') await deliver(tab, 'keydown', { key: DIR.key.escape, code: DIR.key.escape, target: tab.world.dom.body })
+  if (String(node.props?.[H.expanded]) !== 'false') await tab.dispatchDocument('keydown', { key: DIR.key.escape, code: DIR.key.escape, target: tab.world.dom.body })
 }
 /** A press outside the list: pointerdown and mousedown on the page body, to the document's and window's listeners. */
 async function outsidePress(tab) {
-  for (const type of DIR.outsidePress) await deliver(tab, type, { button: 0, target: tab.world.dom.body })
-}
-async function deliver(tab, type, props) {
-  await tab.dispatchDocument(type, props)
-  tab.world.dispatchWindow(type, props)
-  await tab.settle()
+  for (const type of DIR.outsidePress) await tab.dispatchDocument(type, { button: 0, target: tab.world.dom.body })
 }
