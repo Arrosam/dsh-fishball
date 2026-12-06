@@ -263,6 +263,7 @@ export function registerKeepCases() {
   registerR4OldPointer(t)
   registerR4Deadlock(t)
   registerNbNoCopy(t)
+  registerNbRecord(t)
 }
 
 // ============================================================== HT-V3-PUB: I2 publication is a compare-and-swap
@@ -1268,5 +1269,22 @@ function registerNbNoCopy(t) {
     assert.equal(statesOf(p).includes(V3.noBackup.withdrawnState), false, 'the journal passed ' + V3.noBackup.withdrawnState + ': ' + statesOf(p).join(' → '))
     assert.equal(p.faultLog.some((f) => f.point === V3.noBackup.withdrawnPoint), false, 'a backup fault point was passed')
     await assertStored(p, [sourceOf(s), ...idsOf(j)])
+  })
+}
+
+function registerNbRecord(t) {
+  t('HT-V3-NB-RECORD-ST-01', 'frozen bytes and sha256', "the fence journals the source session's stored log file as it is at the fence: journal.frozen = {head, digest, bytes, sha256} with bytes its byte length and sha256 its hex digest; after done, with the source untouched, the file still has exactly those bytes and that digest", async (tc) => {
+    const s = t9Scope(tc)
+    const { p, frozen, frozenFile } = await seededRun(s)
+    const j = await s.home.latest()
+    assert.equal(j.state, S.done, 'harness: the rotation ended ' + show({ state: j.state, failure: j.failure }))
+    assert.ok(frozenFile?.length > 0 && frozen?.length > 0, 'harness: no source snapshot at the fence')
+    assert.equal(j.frozen?.head, frozen.length - 1, 'frozen.head is not the fenced head')
+    assert.equal(typeof j.frozen?.digest, 'string', 'frozen.digest')
+    assert.equal(j.frozen?.bytes, frozenFile.length, "frozen.bytes is not the source file's length at the fence")
+    assert.equal(j.frozen?.sha256, sha256Of(frozenFile), "frozen.sha256 is not the source file's digest at the fence")
+    const now = await bytesOf(p, sourceOf(s))
+    assert.equal(now.length, j.frozen.bytes, 'the untouched source file no longer has frozen.bytes bytes')
+    assert.equal(sha256Of(now), j.frozen.sha256, 'the untouched source file no longer hashes to frozen.sha256')
   })
 }
