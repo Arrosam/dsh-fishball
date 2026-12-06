@@ -23,6 +23,23 @@ async function damageText(file) {
   await fsp.writeFile(file, text.slice(0, i) + (text[i] === DAMAGE.from ? DAMAGE.to : DAMAGE.from) + text.slice(i + 1))
 }
 const locationOf = async (p, id) => (await p.ctx.sessionPersistence.stat(id)).location.path
+/**
+ * A second writer (a stale tab's POST: DSH resumes the session and stores the owner's message); answers whether
+ * the message was accepted. A refused resume (the session is leased) accepts nothing.
+ */
+async function staleWrite(p, id, text) {
+  const handle = await p.resumeElsewhere(id).catch(() => undefined)
+  if (!handle) return false
+  await p.turn(handle.agent, text).catch(() => {})
+  await handle.dispose()
+  return true
+}
+/** Whether text is stored in any session the persistence lists (a cold read of each). */
+async function storedSomewhere(p, text) {
+  for (const id of await p.listed()) if (JSON.stringify(await p.events(id).catch(() => [])).includes(text)) return true
+  return false
+}
+const WRITE = Object.freeze({ forward: 'fbtest ht-rev-04 stale write during reopen', reverse: 'fbtest ht-rev-04 stale write before the undo deletes' })
 const ALL = Object.freeze(['cleaned', 'rolled-back', 'paused'])
 
 const scope = t9Scope
@@ -167,4 +184,28 @@ export function registerT9ReviewCases() {
     assert.ok(await p.exists(s.home.seeded.header.id), 'the source was deleted')
     if (j.backup) assert.ok(await s.home.backupExists(j.generation), 'the backup was deleted')
   })
+
+  // ============================================================== P1-4: no write between verification and deletion
+  /** [row, barrier (point, phase), the session written, setup(p)]: a second writer at that moment. */
+  const WRITERS = [
+    ['the old log during reopen (forward)', (point) => point === 'rebind', 'before', (j) => j.sourceSessionId, WRITE.forward, () => {}],
+    ['the successor just before the undo deletes it (reverse)', (point) => point.startsWith('remove:' + REQ.successorPrefix) && !point.includes('history'), 'before', (j) => j.successor.sessionId, WRITE.reverse,
+      (p) => { p.participants[1].fail = (change) => (change.to !== p.home.seeded?.header.id ? hostError() : undefined) }],
+  ]
+  for (const [row, match, phase, target, text, setup] of WRITERS) {
+    t('HT-REV-04', row, 'a second writer appends a unique owner message to ' + row + ': if it was accepted, its durable copy survives the job', async (tc) => {
+      const s = scope(tc)
+      let p
+      let accepted
+      const hold = barrier(match, phase, { onReach: async () => { accepted = await staleWrite(p, target(await s.home.latest()), text) } })
+      p = await s.open({ coordinator: 'rotation', seed: true, faults: hold.faults })
+      await setup(p)
+      const ready = p.ready()
+      await hold.reached
+      hold.open()
+      await ready.catch(() => {})
+      await p.quiet()
+      if (accepted) assert.ok(await storedSomewhere(p, text), 'the accepted message was deleted (state ' + (await s.home.latest()).state + ')')
+    })
+  }
 }
