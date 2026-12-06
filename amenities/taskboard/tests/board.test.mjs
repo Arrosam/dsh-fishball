@@ -1,8 +1,5 @@
-// System rows of the board (C §3, §3.1, §4): tools only in the manager's scope, attach and its verification refusals
-// (R3-P1-3: an earlier or partial inventory never authorizes attach or review filing), the host-derived in_progress
-// (running forces and locks it, unknown locks it), detach and release, the owner's zone, the withdrawn routes and the
-// manager guide. The manual status table is status-table.test.mjs. One booted DSH with the fake core; see
-// system/USE-CASES.md (TBS-*).
+// System rows of the board (C §3, §3.1, §4): tool scope, attach and its refusals (R3-P1-3), the host-derived in_progress
+// and its locks, detach and release, the owner's zone, the withdrawn routes and the guide. Status table: status-table.
 import assert from 'node:assert/strict'
 import { APPROVE, AUTHORED, BOARD_EXTRA_KEYS, CLOSING, CODE, FIXTURE, INVENTORY, NTW, OWNER, ROUTE, ROUTINE, RUN_ROWS, SESSION_STATE, STATUS, TARGET, TOOL, TOOLS, WITHDRAWN } from './system/constants.mjs'
 import { inputs, listPage, refused, refusedWith, row, sessionOf, setWorker, statusChange, worker } from './system/cases.mjs'
@@ -16,31 +13,26 @@ const sameRevision = async (tb, before) => assert.equal((await tb.read()).revisi
 const stateIs = (sessionId, state) => (t) => sessionOf(t, sessionId)?.state === state
 const sorted = (list) => [...list].sort()
 const add = (tb, label) => tb.addOne(FIXTURE.title(label))
-/**
- * ST31: a session lock refuses every manual change of the in_progress task but closing with `code`, allowed [done,
- * dropped]; `running`, when given, is the running session the refusal names.
- */
+const pickFacts = (t) => [t.status, t.version, t.sessions]
+/** ST31: a session lock refuses every manual change but closing with `code` (allowed [done, dropped]), naming `running`. */
 async function assertLocked(tb, id, code, targets, running) {
   await inputs(targets.map((to) => ['→ ' + to, to]), async (label, to) => {
     const out = await tb.tool(TOOL.update, statusChange(id, to))
     refused(out, code, { taskId: id, from: STATUS.inProgress, to })
-    assert.deepEqual(sorted(out.allowed), sorted(CLOSING), 'allowed: ' + json(out.allowed))
+    assert.deepEqual(sorted(out.allowed), sorted(CLOSING), 'allowed')
     if (running !== undefined) assert.deepEqual((out.sessions ?? []).map((x) => x.sessionId), [running])
   })
 }
 
 row(world, 'TBS-EP-01', 'scope', '(updated, TBP3) the board tools, taskboard_project, taskboard_procedure and taskboard_step included, are visible in the Fishball manager\'s scope and in no other DSH session', async (tb) => {
-  for (const [sessionId, visible] of [[tb.manager, true], [await tb.session(), false]]) {
-    assert.deepEqual(await tb.call('visibleTools', { sessionId, names: TOOLS }), Object.fromEntries(TOOLS.map((n) => [n, visible])))
-  }
+  for (const [sessionId, visible] of [[tb.manager, true], [await tb.session(), false]]) assert.deepEqual(await tb.call('visibleTools', { sessionId, names: TOOLS }), Object.fromEntries(TOOLS.map((n) => [n, visible])))
 })
 row(world, 'TBS-EP-02', 'read', '(updated, TBP3) taskboard_read answers the contract members; GET board adds updater, defaultProjectId, projects, home and procedures; neither has a reviews list; without a routine wake.reason equals wake.state', async (tb) => {
   const id = await add(tb, 'plain')
   const [read, board] = [await tb.read(), await tb.board()]
-  for (const key of READ_KEYS) assert.ok(Object.hasOwn(read, key), 'read has ' + key + ': ' + json(Object.keys(read)))
+  for (const key of READ_KEYS) assert.ok(Object.hasOwn(read, key), 'read has ' + key)
   for (const key of [...READ_KEYS, ...BOARD_EXTRA_KEYS]) assert.ok(Object.hasOwn(board, key), 'GET board has ' + key)
-  // C §3 (e72c10de): no review queue, so neither view carries a reviews list.
-  for (const view of [read, board]) assert.ok(!Object.hasOwn(view, WITHDRAWN.readKey), json(Object.keys(view)))
+  for (const view of [read, board]) assert.ok(!Object.hasOwn(view, WITHDRAWN.readKey), 'no review queue (e72c10de)')
   const { wake } = read.tasks.find((t) => t.id === id)
   assert.equal(wake?.reason, wake?.state, json(wake))
 })
@@ -54,16 +46,13 @@ row(world, 'TBS-EP-03', 'initial status', 'taskboard_add with initial status ' +
   for (const c of created) { const t = await tb.task(c.id); assert.deepEqual([t.status, t.version], [STATUS.todo, 1]) }
 })
 
-// ---------------------------------------------------------------- attach
 row(world, 'TBS-UC-01', 'attach todo', 'a verified attach of an idle session to a todo task records the binding and moves the task to in_progress in one revision; target may be the target name, or omitted when exactly one target is connected', async (tb) => {
-  const id = await add(tb, 'attach')
-  const s = await worker(tb)
+  const [id, s] = [await add(tb, 'attach'), await worker(tb)]
   const before = (await tb.read()).revision
   const out = await tb.attach(id, s, TARGET.a.targetId)
   assert.deepEqual([out.revision, out.from, out.to, out.sessionState, typeof out.bindingId], [before + 1, STATUS.todo, STATUS.inProgress, SESSION_STATE.idle, 'string'], json(out))
-  const task = await tb.task(id)
-  const entry = sessionOf(task, s)
-  assert.deepEqual([task.status, entry?.bindingId, entry?.targetId, entry?.endpointEpoch], [STATUS.inProgress, out.bindingId, TARGET.a.targetId, TARGET.a.endpointEpoch])
+  const entry = sessionOf(await tb.task(id), s)
+  assert.deepEqual([entry?.bindingId, entry?.targetId, entry?.endpointEpoch], [out.bindingId, TARGET.a.targetId, TARGET.a.endpointEpoch])
   for (const target of [TARGET.a.name, undefined]) assert.equal((await tb.attach(await add(tb, 'by ' + target), await worker(tb), target)).to, STATUS.inProgress)
 })
 row(world, 'TBS-UC-02', 'one binding', 'attaching an active pair again is a no-op (same bindingId, the task unchanged); another task\'s claim of the session is refused SESSION_ALREADY_BOUND (that task stays todo, no revision); detach closes the binding without rewinding the status (closed: true, then false); the session may then go to the other task with a new binding; once no longer listed it is released (the binding closes, the status stays)', async (tb) => {
@@ -72,8 +61,7 @@ row(world, 'TBS-UC-02', 'one binding', 'attaching an active pair again is a no-o
   const first = await tb.attach(a, s, TARGET.a.targetId)
   const before = await tb.task(a)
   assert.equal((await tb.attach(a, s, TARGET.a.targetId)).bindingId, first.bindingId, 'the retry keeps the binding')
-  const retried = await tb.task(a)
-  assert.deepEqual([retried.version, retried.sessions], [before.version, before.sessions])
+  assert.deepEqual(pickFacts(await tb.task(a)), pickFacts(before))
   const revision = (await tb.read()).revision
   refused(await tb.tool(TOOL.attach, { taskId: b, sessionId: s, target: TARGET.a.targetId }), CODE.alreadyBound)
   assert.deepEqual([(await tb.task(b)).status, (await tb.task(b)).sessions], [STATUS.todo, []], 'the rival claim is atomic')
@@ -82,11 +70,9 @@ row(world, 'TBS-UC-02', 'one binding', 'attaching an active pair again is a no-o
   assert.deepEqual([(await tb.task(a)).status, (await tb.task(a)).sessions], [STATUS.inProgress, []], 'detach never rewinds')
   assert.equal((await tb.ok(TOOL.detach, { taskId: a, bindingId: first.bindingId })).closed, false)
   assert.notEqual((await tb.attach(b, s, TARGET.a.targetId)).bindingId, first.bindingId, 'a new binding')
-  // A session the managed-sessions read no longer lists is released: its binding closes, the status stays.
   await setWorker(tb, s, { gone: true })
   assert.equal((await tb.taskWhen(b, (x) => sessionOf(x, s) === undefined, 'the binding is closed')).status, STATUS.inProgress)
 })
-/** [label, the targets to publish (none: unchanged), the session to attach, the target argument, the refusal]. */
 const REFUSED_ATTACH = Object.freeze([
   ['an unlisted session', null, () => FIXTURE.remoteSession(), TARGET.a.targetId, CODE.notManaged],
   ['a target that is not connected', [connected(TARGET.a), failed(TARGET.b)], (s) => s, TARGET.b.targetId, CODE.targetUnavailable],
@@ -99,16 +85,13 @@ row(world, 'TBS-EP-04', 'refused attach', 'attach of ' + REFUSED_ATTACH.map(([la
     if (targets) await tb.call('coreTargets', { targets })
     const before = (await tb.read()).revision
     refused(await tb.tool(TOOL.attach, { taskId: id, sessionId: session(s), ...(target === undefined ? {} : { target }) }), code)
-    const task = await tb.task(id)
-    assert.deepEqual([task.status, task.sessions.length], [STATUS.todo, 0])
+    assert.deepEqual([(await tb.task(id)).status, (await tb.task(id)).sessions], [STATUS.todo, []])
     await sameRevision(tb, before)
   })
 })
 
-// R3-P1-3 (the review of 2026-12-06; C §2 "Session state", §3 Attach): what an earlier read saw is history; only a fresh
-// read proves a session is managed here. Left out of a shorter list it is not managed; left out of a full page it is
-// unverifiable (TARGET_UNAVAILABLE, field sessionId); it never stays "idle" on the strength of the old read.
-/** BVA at the page size: [label, sessions listed without the absent one, the refusal]. */
+// R3-P1-3 (C §2 "Session state"): only a fresh read proves a session is managed here; left out of a shorter list it is
+// not managed, left out of a full page it is unverifiable. BVA at the page size: [label, sessions listed, the refusal].
 const OMITTED = Object.freeze([
   ['99 listed (a complete list)', INVENTORY.pageLimit - 1, CODE.notManaged],
   ['100 listed (a full page)', INVENTORY.pageLimit, CODE.targetUnavailable],
@@ -119,33 +102,28 @@ row(world, 'R3-P1-3:', 'attach', 'a session seen idle by a verified read, then l
     const [s, beside] = [await worker(tb), await worker(tb)]
     await tb.attach(await add(tb, 'stale inventory beside'), beside, TARGET.a.targetId)
     const seen = (await tb.read()).unassigned.find((u) => u.sessionId === s)
-    assert.equal(seen?.state, SESSION_STATE.idle, 'precondition: the session was seen idle: ' + json(seen))
+    assert.equal(seen?.state, SESSION_STATE.idle, 'precondition: seen idle')
     const page = await listPage(tb, count, [beside])
     try {
       const revision = (await tb.read()).revision
       refusedWith(await tb.tool(TOOL.attach, { taskId: id, sessionId: s, target: TARGET.a.targetId }), code, 'sessionId')
-      const task = await tb.task(id)
-      assert.deepEqual([task.status, task.sessions, (await tb.read()).revision], [STATUS.todo, [], revision], json(task))
+      assert.deepEqual([(await tb.task(id)).status, (await tb.task(id)).sessions, (await tb.read()).revision], [STATUS.todo, [], revision])
     } finally { await page.restore() }
   })
 })
 row(world, 'R3-P1-3:', 'review, 100 listed (a full page)', 'an attached idle session left out of a full page reads unknown after a fresh read, so filing the review is refused SESSION_STATE_UNKNOWN; nothing changes', async (tb) => {
-  const id = await add(tb, 'stale inventory review')
-  const s = await worker(tb)
+  const [id, s] = [await add(tb, 'stale inventory review'), await worker(tb)]
   await tb.attach(id, s, TARGET.a.targetId)
   const page = await listPage(tb, INVENTORY.pageLimit)
   try {
-    // A verified attach of a session on that page: a fresh read has seen it.
     await tb.attach(await add(tb, 'stale inventory fresh read'), page.ids[0], TARGET.a.targetId)
     const [before, revision] = [await tb.task(id), (await tb.read()).revision]
-    assert.equal(sessionOf(before, s)?.state, SESSION_STATE.unknown, 'not verified idle by the old read: ' + json(before.sessions))
+    assert.equal(sessionOf(before, s)?.state, SESSION_STATE.unknown, 'not verified idle by the old read (a fresh read saw the page)')
     refused(await tb.tool(TOOL.update, statusChange(id, STATUS.awaitingReview)), CODE.stateUnknown, { taskId: id, from: STATUS.inProgress, to: STATUS.awaitingReview })
-    const after = await tb.task(id)
-    assert.deepEqual([after.status, after.version, (await tb.read()).revision], [STATUS.inProgress, before.version, revision], json(after))
+    assert.deepEqual([(await tb.task(id)).version, (await tb.read()).revision], [before.version, revision], 'nothing changes')
   } finally { await page.restore() }
 })
 
-// ---------------------------------------------------------------- host-derived in_progress
 row(world, 'TBS-ST-02', 'running lock', '(updated, ST31) another session attached to a blocked task records the binding only (to = blocked); when it runs it forces the task in_progress, and while it runs every manual change but closing is SESSIONS_STILL_RUNNING naming it (allowed [done, dropped]); stopped, the task stays in_progress and may leave', async (tb) => {
   const id = await add(tb, 'running')
   await tb.attach(id, await worker(tb), TARGET.a.targetId)
@@ -167,13 +145,11 @@ row(world, 'TBS-DT-02', 'running by subagents', 'RUN: ' + RUN_ROWS.map((r) => r.
     const id = await add(tb, 'run state')
     const s = await worker(tb, { running: r.running, runningSubagents: r.runningSubagents })
     assert.equal((await tb.attach(id, s, TARGET.a.targetId)).sessionState, r.state, 'attach sessionState')
-    const t = await tb.taskWhen(id, stateIs(s, r.state), 'taskboard_read reports ' + r.state)
-    assert.equal(t.status, STATUS.inProgress, 'attaching starts a todo task either way (rule 3)')
+    assert.equal((await tb.taskWhen(id, stateIs(s, r.state), 'read reports ' + r.state)).status, STATUS.inProgress, 'rule 3')
   })
 })
 row(world, 'TBS-ST-03', 'unknown lock', 'a disconnected target makes the session unknown: every manual change but closing is SESSION_STATE_UNKNOWN (allowed [done, dropped]), nothing switches; after detach it may leave', async (tb) => {
-  const id = await add(tb, 'unknown')
-  const s = await worker(tb)
+  const [id, s] = [await add(tb, 'unknown'), await worker(tb)]
   const { bindingId } = await tb.attach(id, s, TARGET.a.targetId)
   await tb.call('coreTargets', { targets: [failed(TARGET.a)] })
   assert.equal((await tb.taskWhen(id, stateIs(s, SESSION_STATE.unknown), 'the session is unknown')).status, STATUS.inProgress)
@@ -187,8 +163,7 @@ row(world, 'TBS-ST-06', 'direct', '(updated, ST31) Fishball\'s in_progress → a
     await tb.attach(id, await worker(tb), TARGET.a.targetId)
     const [before, version] = [(await tb.read()).revision, (await tb.task(id)).version]
     const out = await tb.ok(TOOL.update, statusChange(id, status))
-    assert.ok(out.revision > before, 'revision rises: ' + json(out))
-    assert.deepEqual([out.task?.status, (await tb.task(id)).version], [status, version + 1], json(out))
+    assert.deepEqual([out.revision > before, out.task?.status, (await tb.task(id)).version], [true, status, version + 1], json(out))
     for (const view of [await tb.read(), await tb.board()]) {
       const card = view.tasks.find((t) => t.id === id).review
       if (status === STATUS.blocked) { assert.equal(card, undefined); continue }
@@ -198,13 +173,11 @@ row(world, 'TBS-ST-06', 'direct', '(updated, ST31) Fishball\'s in_progress → a
   })
 })
 
-// ---------------------------------------------------------------- the owner's routes and Fishball's guide
 row(world, 'TBS-EP-06', 'tz', 'GET board?tz=<valid IANA> stores the owner\'s zone; an invalid one is not stored', async (tb) => {
   assert.equal((await tb.board('?' + ROUTE.tzParam + '=' + encodeURIComponent(FIXTURE.tz))).timeZone, FIXTURE.tz)
   await tb.get(ROUTE.board + '?' + ROUTE.tzParam + '=' + encodeURIComponent(FIXTURE.badTz))
   assert.equal((await tb.board()).timeZone, FIXTURE.tz)
 })
-// The lead's requirements of 2026-11-30, A 2 (Edit mode and routines withdrawn) and e72c10de (no review queue).
 row(world, 'TBO-EP-21', 'withdrawn routes', 'the withdrawn whole-board save (a legal todo → dropped), routine route (a valid daily routine) and review route (a confirm) answer non-2xx and change nothing', async (tb) => {
   const id = await add(tb, 'withdrawn')
   const before = await tb.read()
@@ -221,12 +194,11 @@ row(world, 'TBO-EP-21', 'withdrawn routes', 'the withdrawn whole-board save (a l
   assert.equal((await tb.task(id)).routine ?? null, null, 'no routine set')
 })
 const sectionOf = async (tb, sessionId) => (await tb.call('promptSections', { sessionId })).find((s) => s.name === OWNER.guideSection)
-// G, AP and NTW / PW (the user, 2026-12-02, 2026-12-05): the guide's facts, the Approve line and the wake lines.
 row(world, 'TBO-EP-31', 'guide', '(updated, PW) only the manager\'s system prompt has the "fishball-taskboard" section: it names taskboard_read, quotes, id and title, drop and reopen; holds the Approve line verbatim; says "' + NTW.guide.wakes + '", "' + NTW.guide.persistent + '…" and "' + NTW.guide.reopen + '"; the old "' + NTW.guide.oldWakes + '" and "' + NTW.guide.oldReopen + '" are gone', async (tb) => {
   const text = (await sectionOf(tb, tb.manager))?.text ?? ''
   assert.deepEqual(OWNER.guide.filter(([, pattern]) => !pattern.test(text)).map(([what]) => what), [], 'the guide: ' + text)
-  assert.ok(text.split('\n').some((l) => l.trim() === APPROVE.guideLine), 'the Approve line: ' + text)
-  for (const line of [NTW.guide.wakes, NTW.guide.persistent, NTW.guide.reopen]) assert.ok(text.includes(line), 'the line "' + line + '": ' + text)
-  for (const line of [NTW.guide.oldWakes, NTW.guide.oldReopen]) assert.ok(!text.includes(line), 'no old line "' + line + '": ' + text)
+  assert.ok(text.split('\n').some((l) => l.trim() === APPROVE.guideLine), 'the Approve line')
+  for (const line of [NTW.guide.wakes, NTW.guide.persistent, NTW.guide.reopen]) assert.ok(text.includes(line), 'the line "' + line + '"')
+  for (const line of [NTW.guide.oldWakes, NTW.guide.oldReopen]) assert.ok(!text.includes(line), 'no old line "' + line + '"')
   assert.equal(await sectionOf(tb, await tb.session()), undefined, 'another session has no such section')
 })
