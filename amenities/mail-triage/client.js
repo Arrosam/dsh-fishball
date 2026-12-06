@@ -25,7 +25,7 @@ window.__ModuleLoader__.load({
       /** The design's unit symbol for seconds. */
       secondsUnit: 's',
       /** Browser copy of src/config-values.js SETTINGS defaults, shown as placeholders. */
-      defaults: Object.freeze({ pollIntervalSeconds: 30, modelTimeoutSeconds: 120 }),
+      defaults: Object.freeze({ modelTimeoutSeconds: 120 }),
       /** The staged card's slot for a refusal that belongs to no single field (conflict, invalid, unavailable). */
       form: 'form',
       /** A staged switch or checkbox as text (the kit stages texts): on, or empty. */
@@ -35,8 +35,7 @@ window.__ModuleLoader__.load({
     const SETTINGS_PATH = 'api/fishball/mail-triage/settings'
     // Periodic refreshes skip model discovery; the catalog is read on open, retry and conflict reload.
     const STATUS_VIEW = '?view=status'
-    /** Browser copies of src/config-values.js ranges (the owner route checks them again). */
-    const POLL = Object.freeze({ min: 15, max: 600 })
+    /** Browser copy of src/config-values.js's range (the owner route checks it again). */
     const MODEL_TIMEOUT = Object.freeze({ min: 5, max: 25_535 })
     const TIME = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/
     const HOUR_MS = 3_600_000
@@ -61,14 +60,14 @@ window.__ModuleLoader__.load({
     /** The route's catalog status as the kit's model rows read it; notes for a catalog that was read but is short. */
     const CATALOG = Object.freeze({ status: Object.freeze({ error: 'failed' }), ready: 'ready', note: Object.freeze({ empty: 'catalogEmpty', partial: 'catalogPartial' }) })
     const HEALTH = Object.freeze({ ready: 'connected', idle: 'notConnected', auth: 'auth', tls: 'tls', 'rate-limited': 'cooldown',
-      'epoch-changed': 'epochChanged', 'storage-pressure': 'storagePressure' })
+      'epoch-changed': 'epochChanged', 'storage-pressure': 'storagePressure', 'no-idle': 'noIdle' })
     const en = {
       status: 'Status', monitoring: 'Monitoring', model: 'Triage model', digest: 'Daily digest', review: 'Review',
       mode: 'Mode', off: 'Off', holding: 'Holding', watch: 'Inbox watch', notConfigured: 'Not configured',
       notConnected: 'Not connected', connected: 'Connected', auth: 'Authentication failed', tls: 'TLS failed', cooldown: 'Cooldown',
       epochChanged: 'Mailbox identity changed', storagePressure: 'Storage pressure', lastScan: 'Last scan', lastClassification: 'Last classification',
       nextProbe: 'Next probe', nextCheck: 'Next check', held: 'Held', oldest: 'Oldest held', overdue: 'Overdue', manual: 'Manual review',
-      unconfirmed: 'Unconfirmed', poll: 'Check every (seconds)', account: 'Account', mailbox: 'Mailbox', inbox: 'Inbox', route: 'Provider / model',
+      unconfirmed: 'Unconfirmed', noIdle: 'Connected · no push (IDLE), checked every few minutes', account: 'Account', mailbox: 'Mailbox', inbox: 'Inbox', route: 'Provider / model',
       unset: 'Not set', ready: 'Ready', unavailable: 'Unavailable', routeUnavailable: 'Model unavailable', savedUnavailable: 'saved, unavailable',
       catalogEmpty: 'No models', catalogError: 'Catalog unavailable', catalogPartial: 'Catalog incomplete', loading: 'Loading…',
       time: 'Time',
@@ -83,7 +82,7 @@ window.__ModuleLoader__.load({
       mode: '模式', off: '关闭', holding: '暂存中', watch: '收件箱监控', notConfigured: '未配置',
       notConnected: '未连接', connected: '已连接', auth: '认证失败', tls: 'TLS 失败', cooldown: '冷却中', epochChanged: '邮箱标识已更改',
       storagePressure: '存储空间不足', lastScan: '最近扫描', lastClassification: '最近分拣', nextProbe: '下次探测', nextCheck: '下次检查',
-      held: '暂存', oldest: '最久暂存', overdue: '逾期', manual: '人工审阅', unconfirmed: '未确认', poll: '检查间隔（秒）',
+      held: '暂存', oldest: '最久暂存', overdue: '逾期', manual: '人工审阅', unconfirmed: '未确认', noIdle: '已连接 · 不支持推送（IDLE），每隔几分钟检查',
       account: '帐户', mailbox: '邮箱', inbox: '收件箱', route: '提供商 / 模型', unset: '未设置', ready: '就绪', unavailable: '不可用',
       routeUnavailable: '模型不可用', savedUnavailable: '已保存，不可用', catalogEmpty: '无模型', catalogError: '模型目录不可用',
       catalogPartial: '模型目录不完整', loading: '加载中…',
@@ -109,7 +108,7 @@ window.__ModuleLoader__.load({
     /** The saved settings as the card's staged texts (the kit stages texts; booleans and the route are encoded). */
     const textsOf = settings => ({
       enabled: flag(settings?.enabled), route: routeKey(settings?.route),
-      modelTimeoutSeconds: settings ? String(settings.modelTimeoutSeconds) : EMPTY, pollIntervalSeconds: settings ? String(settings.pollIntervalSeconds) : EMPTY,
+      modelTimeoutSeconds: settings ? String(settings.modelTimeoutSeconds) : EMPTY,
       digestTime: settings?.digestTime ?? EMPTY, digestEnabled: flag(settings?.digestEnabled),
       timeZone: settings ? settings.timeZone ?? BROWSER_ZONE : EMPTY,
     })
@@ -188,7 +187,7 @@ window.__ModuleLoader__.load({
       const conflict = React.useRef(false)
       const staged = kit.useStaged({
         id: MAIL.card, values: textsOf(settings),
-        rules: { pollIntervalSeconds: kit.rules.range(POLL.min, POLL.max), modelTimeoutSeconds: kit.rules.range(MODEL_TIMEOUT.min, MODEL_TIMEOUT.max) },
+        rules: { modelTimeoutSeconds: kit.rules.range(MODEL_TIMEOUT.min, MODEL_TIMEOUT.max) },
         // A discard after a conflict reads the other owner's settings, as the Discard of the earlier page did.
         onDiscard: () => { if (conflict.current) mail.retry(); conflict.current = false },
         save: draft => save(draft),
@@ -211,7 +210,7 @@ window.__ModuleLoader__.load({
         try {
           const { settings: next } = await exchange({ method: 'POST', headers: JSON_HEADER, body: JSON.stringify({
             ...settings, enabled: texts.enabled === MAIL.flag.on, route: routeOf(texts.route),
-            modelTimeoutSeconds: Number(texts.modelTimeoutSeconds), pollIntervalSeconds: Number(texts.pollIntervalSeconds), digestTime: texts.digestTime,
+            modelTimeoutSeconds: Number(texts.modelTimeoutSeconds), digestTime: texts.digestTime,
             digestEnabled: texts.digestEnabled === MAIL.flag.on, timeZone: texts.timeZone || null,
           }) })
           mail.commit(next, routeChanged)
@@ -240,8 +239,6 @@ window.__ModuleLoader__.load({
           inputProps: { unit: MAIL.secondsUnit, placeholder: String(MAIL.defaults.modelTimeoutSeconds), disabled } }),
         h(kit.Row, { key: 'mailbox', k: 'fb.mail.mailbox' },
           h('span', { className: kit.css.muted }, (data.status.account ?? t('unset')) + FACT_SEP + t('inbox'))),
-        h(kit.StagedRow, { key: 'poll', k: 'fb.mail.poll', staged, field: 'pollIntervalSeconds', input: kit.NumberInput,
-          inputProps: { unit: MAIL.secondsUnit, placeholder: String(MAIL.defaults.pollIntervalSeconds), disabled } }),
         // The digest's own switch: the design's card has none, but the owner route saves it with the time.
         h(kit.StagedRow, { key: 'digest', k: 'fb.mail.digestTime', staged, field: 'digestTime', inputProps: { type: 'time', disabled } },
           h(kit.Switch, { label: t('digest'), checked: draft.digestEnabled === MAIL.flag.on, disabled, onChange: on => staged.edit('digestEnabled', flag(on)) })),
@@ -353,4 +350,4 @@ window.__ModuleLoader__.load({
     return { default: { name: ROW, apply } }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 835c67a45b28e2e9 */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): b2ac0c3646a3d749 */
