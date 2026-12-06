@@ -39,7 +39,7 @@ export function createFence({ lockFile, store, registry, lock = withFileLock, du
         const blockers = await registry.blockers(id)
         if (blockers.length > 0) throw deferred(blockers.join(DEFER.blockersSeparator))
         const lease = await store.lease(id).catch((error) => { throw deferred(DEFER.lease, error) })
-        // §2.8 layer 1: fn may keep the lease past the fence (the published source until cleanup).
+        // §2.8 layer 1: fn may keep the lease past the fence (the published source until its job ends).
         let kept = false
         const keep = () => { kept = true; return lease }
         try {

@@ -151,8 +151,7 @@ export function createRotation(deps) {
       try {
         while (again && !closed) {
           again = false
-          // A lease kept past the fence lives only within its job (§2.8 layer 1): a job that stops
-          // before cleanup (a halt, a pause, a crash) gives it back.
+          // A lease kept past the fence lives only within its job (§2.8 layer 1): every job end gives it back.
           try { await job() } finally { await steps.releaseAll() }
         }
       } catch (error) {

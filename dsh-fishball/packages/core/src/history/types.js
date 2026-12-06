@@ -25,12 +25,6 @@
  */
 
 /**
- * `<home>/fishball/chat.json`. `sessionId` is the physical id and the only field older cores read.
- * @typedef {{sessionId: SessionId, generation?: number, manifest?: string}} Pointer
- * `generation` absent = HISTORY.firstGeneration (never rotated); `manifest` is `history/<g>/manifest.json`.
- */
-
-/**
  * What earlier generations already archived.
  * @typedef {{sources: {sessionId: SessionId, fromSeq: Seq, toSeq: Seq}[], lastCompactionId?: string}} Coverage
  */
@@ -67,34 +61,8 @@
  */
 
 /**
- * `history/<g>/manifest.json`.
- * @typedef {{
- *   generation: number, previous: SessionId, current: SessionId, frozenHead: Seq,
- *   archives: {sessionId: SessionId, digest: string, messages: number}[],
- *   seqMap: string, coverage: Coverage, createdAt: number,
- * }} Manifest  `seqMap` is the seqmap file's name
- */
-
-/**
- * One of HISTORY.state's values; `done` is the terminal success state, `rolled-back` and `paused` the others.
- * @typedef {'pending'|'planned'|'archived'|'archive-verified'|'fenced'|'backed-up'|'successor-staged'
- *   |'published'|'done'|'rolled-back'|'paused'} RotationState
- */
-
-/**
- * `history/<g>/journal.json`. Every id is written here before the object it names exists.
- * `failure.code` is one of HISTORY.logCode, never message content.
- * @typedef {{
- *   version: 1, generation: number, state: RotationState, sourceSessionId: SessionId,
- *   trigger: {compactionId: string, endSeq: Seq},
- *   frozenHead?: Seq, plannedDigest?: string,
- *   archives: {sessionId: SessionId, intent: true, staged?: true, verified?: true, digest?: string}[],
- *   successor?: {sessionId: SessionId, stagedHead?: Seq, digest?: string},
- *   backup?: {path: string, bytes: number, sha256: string},
- *   frozen?: {head: Seq, digest: string},
- *   failure?: {code: string, at: RotationState},
- *   updatedAt: number,
- * }} Journal  `frozen`: the source at the fence (ARCHITECTURE.md §2.10)
+ * The files' shapes (chat.json Pointer, manifest.json, journal.json and its RotationState) are schema.js's
+ * PointerSchema, ManifestSchema and JournalSchema, the one authority every read and write is validated by.
  */
 
 /**
@@ -162,9 +130,9 @@
  * @typedef {{
  *   live(): object|undefined,
  *   quiesce(fn: (frozen: {id: SessionId}) => Promise<any>): Promise<any>,
- *   publish(next: Pointer, expected: Pointer, check?: () => Promise<void>): Promise<void>,
+ *   publish(next: object, expected: object, check?: () => Promise<void>): Promise<void>,
  *   reopen(): Promise<object>,
- *   recorded(): Pointer|undefined,
+ *   recorded(): object|undefined,
  *   files: object,
  *   policy: {sandbox: string, approval: string},
  * }} ManagerPort  `files` is journal.js's store over `<home>/fishball`; the fence reads the frozen head

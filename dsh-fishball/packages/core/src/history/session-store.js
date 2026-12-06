@@ -98,7 +98,7 @@ export class SessionStore {
 
   /**
    * The stored log, read from persistence only (review P1-3): DSH's session query prefers a live session's
-   * memory, which can differ from the durable copy a deletion relies on. A live session is flushed first.
+   * memory, which can differ from the durable copy the ownership checks rely on. A live session is flushed first.
    */
   async readCold(id) {
     // A live session's buffered events reach storage first (DSH's "consumers that flush themselves before
