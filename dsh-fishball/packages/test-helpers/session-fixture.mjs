@@ -89,7 +89,7 @@ const SESSION = Object.freeze({
 const RNG = Object.freeze({ increment: 0x6D2B79F5, shiftA: 15, shiftB: 7, shiftC: 14, orA: 1, orB: 61, range: 2 ** 32, hexDigits: 16, uuidHex: [8, 4, 4, 4, 12], uuidVersion: '4', callHex: 24, responseHex: 32, attachmentHex: 64 })
 
 /** Timeline: fixed start, ms between events, between turns, between stream pieces. */
-const CLOCK = Object.freeze({ startMs: 1790000000000, eventMs: [1, 40], turnGapMs: [30000, 3600000], pieceMs: [0, 60] })
+const CLOCK = Object.freeze({ startMs: 1790000000000, eventMs: [1, 40], turnGapMs: [30000, 3600000], pieceMs: [0, 25] })
 
 /**
  * The vocabulary every text comes from: neutral words in six languages, Markdown shapes and emoji.
@@ -108,7 +108,8 @@ const MARKDOWN = Object.freeze({
   heading: '## ', bullet: '- ', numbered: '. ', bold: '**', code: '`', fence: '```', fenceLang: 'text', indent: '  ', gap: '  ',
   emoji: Object.freeze(['👍', '✅', '🙂', '📎']),
   /** chance per paragraph of each shape */
-  odds: Object.freeze({ heading: 0.15, list: 0.2, fence: 0.08, bold: 0.2, gap: 0.1, emoji: 0.05 }),
+  odds: Object.freeze({ heading: 0.15, list: 0.2, fence: 0.08, bold: 0.2, gap: 0.1, emoji: 0.05, repeat: 0.5 }),
+  memory: 64,
   sentenceWords: [4, 14], paragraphSentences: [1, 4], listItems: [2, 4],
 })
 const PROBE = Object.freeze({ syllables: Object.freeze(['zeph', 'quok', 'marm', 'lant', 'quil', 'vort', 'tama', 'glyph', 'xylo', 'jinx']), parts: 2, digits: 4 })
@@ -153,12 +154,12 @@ const PROFILES = Object.freeze({
     openers: Object.freeze({ owner: 1 }), replies: Object.freeze({ prose: 1 }),
   }),
   'manager-28mb': Object.freeze({
-    turns: 2300, compactEvery: 190, restartEvery: 25, openCards: 0, probes: 40,
+    turns: 2390, compactEvery: 190, restartEvery: 25, openCards: 0, probes: 40,
     timeContextOdds: 0.3, headerChangeOdds: 0.04, extraToolStepOdds: 0.5,
-    system: [48000, 52000], headerTools: 45, toolDescription: [400, 900], owner: [60, 900], reasoning: [600, 4200], prose: [120, 1200],
-    sendText: [120, 420], toolResult: [400, 9000], dispatches: [1, 4], dispatchResult: [200, 2400], notice: [400, 1800], summary: [3000, 6000], piece: [4, 30],
-    openers: Object.freeze({ owner: 12, ownerImage: 0.4, ownerFile: 0.2, event: 6, reminder: 1.5, mail: 1, pending: 0.5, notice: 2, relay: 0.5 }),
-    replies: Object.freeze({ prose: 3, tools: 8, send: 1, nested: 1.2, failedSend: 0.1, card: 0.3, error: 0.3 }),
+    system: [48000, 52000], headerTools: 45, toolDescription: [400, 900], owner: [60, 900], reasoning: [200, 1500], prose: [65, 590],
+    sendText: [120, 420], toolResult: [400, 12500], dispatches: [1, 4], dispatchResult: [200, 2400], notice: [400, 1800], summary: [3000, 6000], piece: [4, 30],
+    openers: Object.freeze({ owner: 12, ownerImage: 2.7, ownerFile: 1.3, event: 6, reminder: 1.5, mail: 1, pending: 0.5, notice: 2, relay: 0.5 }),
+    replies: Object.freeze({ prose: 3, tools: 8, send: 1, nested: 0.95, failedSend: 0.1, card: 0.3, error: 0.3 }),
   }),
 })
 
@@ -192,8 +193,15 @@ class Rng {
 
 /** Multilingual Markdown prose of a requested length, never trimmed (so no character is split). */
 class Prose {
-  constructor(rng) { this.rng = rng }
+  constructor(rng) { Object.assign(this, { rng, recent: [] }) }
+  /** A model repeats itself: some sentences come back from a short memory of recent ones. */
   sentence() {
+    if (this.recent.length === MARKDOWN.memory && this.rng.chance(MARKDOWN.odds.repeat)) return this.rng.pick(this.recent)
+    const sentence = this.fresh()
+    this.recent = [...this.recent.slice(1 - MARKDOWN.memory), sentence]
+    return sentence
+  }
+  fresh() {
     const lang = this.rng.weighted(LANGS.weights)
     const words = Array.from({ length: this.rng.int(MARKDOWN.sentenceWords) }, () => this.rng.pick(WORDS[lang]))
     if (LANGS.joined.includes(lang)) return words.join('') + LANGS.cjkEnd
@@ -259,6 +267,8 @@ const SCALE = Object.freeze({
   image: Object.freeze({ mediaType: 'image/png', bytes: [20000, 900000], side: [320, 2048], name: 'diagram-', extension: '.png' }),
   file: Object.freeze({ bytes: [200, 400000], name: 'notes-', extension: '.txt' }),
   status: Object.freeze(['running', 'idle', 'done', 'queued', 'waiting']),
+  /** share of tool-output lines that are id/status lines (ids are what keeps real logs from compressing further) */
+  idLineOdds: 0.3,
   eventType: 'turn-finished', eventTarget: 'parent', eventKey: 'event:',
   options: [2, 3],
 })
@@ -384,10 +394,7 @@ class ManagerLog {
     this.log.add(EVENT.stepStart, { turn: this.state.turn, step: this.state.step })
   }
 
-  stepEnd() {
-    this.log.add(EVENT.stepEnd, { turn: this.state.turn, step: this.state.step })
-    this.log.flush()
-  }
+  stepEnd() { this.log.add(EVENT.stepEnd, { turn: this.state.turn, step: this.state.step }) }
 
   /** core direct-reply.js: an eligible completed turn after the cutover, with no send and a prose final step, gets a marker. */
   endTurn() {
@@ -525,6 +532,7 @@ class ManagerLog {
     const message = { role: ROLE.tool, source: { kind: SOURCE.tool, callId }, toolCallId: callId, content: [textBlock(result.text)], isError: result.isError === true, id: rng.uuid() }
     const resultSeq = log.append(EVENT.toolResult, { turn: state.turn, step: state.step, message, ...(result.error ? { error: { ...result.error } } : {}), ...(result.meta ? { meta: result.meta } : {}) }, [callSeq])
     this.stepEnd()
+    log.flush()
     return resultSeq
   }
 
@@ -558,7 +566,6 @@ class ManagerLog {
     const args = send ? { [TOOL.argument]: text } : { folder: rng.uuid(), title: this.prose.sentence() }
     const name = send ? TOOL.send : call.name
     log.add(EVENT.dispatchStart, { ...ids, name, arguments: args })
-    log.flush()
     const failed = call.send === false
     const settled = send ? (failed ? { isError: true, text: TOOL.failed.code } : { isError: false, text: rendered(TOOL.shown), meta: { [TOOL.meta]: text } }) : { isError: false, text: this.machineText(settings.dispatchResult) }
     const seq = log.add(EVENT.dispatch, { ...ids, name, arguments: args, isError: settled.isError, content: [textBlock(settled.text)], ...(settled.meta ? { meta: settled.meta } : {}) })
@@ -581,7 +588,7 @@ class ManagerLog {
   machineText(range) {
     const target = this.rng.int(range)
     const lines = []
-    while (lines.join('\n').length < target) lines.push(this.rng.chance(0.5) ? this.rng.uuid() + ' ' + this.rng.pick(SCALE.status) : this.prose.sentence())
+    while (lines.join('\n').length < target) lines.push(this.rng.chance(SCALE.idLineOdds) ? this.rng.uuid() + ' ' + this.rng.pick(SCALE.status) : this.prose.sentence())
     return lines.join('\n')
   }
 
