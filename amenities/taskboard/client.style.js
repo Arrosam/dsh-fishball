@@ -275,9 +275,11 @@ window.__ModuleLoader__.load({
         `.${S.rowMeta}{display:flex;align-items:center;gap:6px;min-width:0;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}`,
         `.${S.rowMeta}>*+*::before{content:"·";margin-inline-end:6px;color:var(--dsw-alias-label-tertiary)}`,
         `.${S.rowPath}{display:inline-flex;align-items:center;gap:4px;flex:0 1 auto;min-width:0;font:inherit;color:inherit}`,
-        // A zone's next row peeks: the grid's fractional row shows that share of the row's own height, faded out.
-        `.${S.peek}{display:grid;grid-template-rows:${BOARD.peekShare}}`,
-        `.${S.peek}>.${S.homeRow}{min-height:0;overflow:hidden;mask-image:linear-gradient(#000,transparent)}`,
+        // A zone's next row peeks as a top crop of a full row: the grid's fractional row is that share of the
+        // row's own height and clips it, while the crop box (allowed to shrink) leaves the row at its full
+        // height, so its padding, text and controls sit exactly as in a full row (the owner, 2026-12-06).
+        `.${S.peek}{display:grid;grid-template-rows:${BOARD.peekShare};overflow:hidden;mask-image:linear-gradient(#000,transparent)}`,
+        `.${S.peekCrop}{min-height:0}`,
         `.${S.zone}:has(>.${S.zoneHead} .${S.zoneToggle}[aria-expanded="false"]){cursor:pointer}`,
         `.${S.zoneToggle}{display:inline-flex;align-items:center;gap:4px;padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer}`,
         `.${S.rowState}{flex:none;max-width:${BOARD.rowStateShare};overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--dsw-alias-label-primary)}`,

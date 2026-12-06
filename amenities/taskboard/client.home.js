@@ -56,7 +56,7 @@ window.__ModuleLoader__.load({
               state ? h('span', { className: S.rowState }, state) : null)),
           action ?? null)
         return peek
-          ? h('li', { className: S.peek, [HOOK.peek]: task.id, 'aria-hidden': true, ...INERT }, face('div'))
+          ? h('li', { className: S.peek, [HOOK.peek]: task.id, 'aria-hidden': true, ...INERT }, h('div', { className: S.peekCrop }, face('div')))
           : face('li', { [HOOK.homeRow]: task.id })
       }
 
