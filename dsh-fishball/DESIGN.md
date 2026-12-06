@@ -625,7 +625,21 @@ Fishball at the owner's own public address.
 | Kit | `fishball-core/client.settings-kit.js` is the one source (tabs, cards, rows, (i) tooltips, staged save, motion tokens, the design's copy); `scripts/client-stamps.mjs` copies it into the connector, heartbeat, consultant, mail triage and the root bundle. |
 | Copy | Only the design's `copy.js`/`mockup.js` words or already shipped strings. "Refused" and the four Test results have no Chinese yet. |
 | Fishball page | Tabs General, Connections, Approvals & wake, Add-ons (a slot the add-ons register into), Plugins; the Fishball section shows only core's editor. |
-| Exposed URL | `exposure.url` (https, http only on loopback, no user, `?` or `#`); sent to the parent only with `set_page_url`; the connector accepts it only from the current hosted entry; Override URL ▸ Exposed URL ▸ local default; `remotePageUrl` removed. |
+| Exposed URL | Superseded by §38: merged into the Quick access URL. `remotePageUrl` removed. |
 | Fishball port | A DSH-level setting the instance owns (owner, 2026-12-06): dsh-instance's `childPort` (1–65535, empty = automatic), set on the instance's settings page; read at each launch, probed, with a fallback to an automatic port and a warning on that page (Decision 1, an assumption). Fishball's own settings do not show it: Fishball is a complete DSH that the instance manages. |
-| Hosted permissions | Only a fixed loopback port and the Exposed URL host on the /api fence; sign-in, debugger-flag removal and plugin operations from the main DSH are unchanged ([instance README](<../dsh-fishball-instance/packages/dsh-instance/README.md>)). |
+| Hosted permissions | Only a fixed loopback port and the Quick access URL host on the /api fence; sign-in, debugger-flag removal and plugin operations from the main DSH are unchanged ([instance README](<../dsh-fishball-instance/packages/dsh-instance/README.md>)). |
 | Connector | Tabs Access tokens, Sidebar (show, display name, Override URL, order), Watchdog, Tool overrides, Advanced, About, on the Plugins page and as a "Fishball connector" Settings section. |
+
+## 38. Single sidebar URL (2026-12-07)
+
+**Why.** The main DSH ignored the address of the Fishball it hosts, and two address settings confused the owner
+(m07312). Design: [docs/design/single-sidebar-url](<../docs/design/single-sidebar-url/PLAN.md>).
+
+| Point | Decision |
+|---|---|
+| One setting | core's `quickAccessUrl`, sent with `set_access_url` to every target, the parent included. Exposed URL, `set_page_url` and `GET api/fishball/exposure` are removed; a stored `exposure.url` is inert (no migration). |
+| Hosted row | Override URL ▸ the current hosted entry's offer ▸ local admission; with a URL the trusted frame opens it on every page name, loopback included. |
+| Sign-in | The owner may put the fixed public token in the URL (`https://<host>/?token=…`); the edge redeems it into a partitioned cookie and redirects to `/`. The owner accepts that every connected DSH receives the URL (Q0). |
+| Test | On the Quick access URL row, every profile; the probe never sends the query or fragment. |
+| Open in new window | On a framed hosted URL and on quick access rows (Safari, sites that refuse framing). |
+| Trusted host | dsh-instance passes the Quick access URL's non-loopback host as `--trusted-host` (Restart needed after a change). |

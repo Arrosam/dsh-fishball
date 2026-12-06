@@ -211,7 +211,7 @@ Hand over / Take back, "Managed by", the managed row mark and their rows (UDRAW-
 ## Hosted page URL and sidebar row (hosted-page-cases.mjs)
 
 The settings redesign (IMPLEMENTATION.md "Connector"): the connector's UI snapshot states the hosted Fishball entry as
-`hosted: {show, url}` (url = Override URL ▸ Exposed URL, null for the local default; null without a hosted entry), which
+`hosted: {show, url}` (url = Override URL ▸ Quick access URL, null for the local default; null without a hosted entry), which
 the shell follows live; embed-UI's YAML-only `remotePageUrl` is removed. The host world's quick access service states
 the entry (`options.hosted`, `publishHosted`). Ids `HOSTED-PAGE-*`, `HOSTED-SHOW-*`.
 

@@ -21,33 +21,29 @@ already shipped strings; the shared kit (below) carries that copy.
 
 ## Fishball side (fishball-core, child profile)
 
-Settings (core row `fishball-core`, volatile):
-- `exposure.url`: the Exposed URL. '' or absent = local default. Valid: https, or http only on localhost /
-  127.0.0.1 / [::1]; no user/password; no query or fragment; normalised with a trailing `/`.
+Settings (core row `fishball-core`, volatile). The Exposed URL (`exposure.url`, `set_page_url`, its card, delivery
+state and `GET api/fishball/exposure`) was merged into the Quick access URL by [single sidebar URL](<../single-sidebar-url/PLAN.md>):
 - The Fishball port is **not** a Fishball setting (owner, 2026-12-06): it is dsh-instance's `childPort` (below). In a
   hosted child Fishball shows it read-only from `GET api/dsh-instance-child/launch`.
 
-Delivery: core sends `set_page_url({url: string|null})` to its **parent target only** (hosted child) whenever the
-parent is connected and the URL changes or the link reconnects. Delivery state, read by the page through
-`GET api/fishball/exposure`: `sent` (with the parent's name) / `waiting` / `refused` / `none` (no URL or no parent).
-Test: `POST api/fishball/exposure/test {url}` → `reachable | unreachable | not-fishball | blocks-framing`.
-
-The Exposed URL card shows only in a hosted child (the main DSH's Fishball entry exists only there). Fishball's own
-settings do not show the port: it is the instance's (the owner, 2026-12-06).
+Delivery: `quickAccessUrl` goes with `set_access_url` to every target, the parent included.
+Test (on the Quick access URL row): `POST api/fishball/exposure/test {url}` → `reachable | unreachable | not-fishball |
+blocks-framing`, probing the URL without its query and fragment. Fishball's own settings do not show the port: it is
+the instance's (the owner, 2026-12-06).
 
 ## Instance (dsh-instance, main profile + child-side row)
 
 - Fishball port: the instance row's config key `childPort` (Schema natural 1–65535, volatile, absent = automatic),
   edited on the instance's settings page beside **Enabled**, with the design's tip as its hint. A low port this user
   may not bind is treated as busy by the launch probe. The host reads it live at each launch (as `enabled`).
-- The child-side row reads core's `exposure.url` (published setting name, like core reads
+- The child-side row reads core's `quickAccessUrl` (published setting name, like core reads
   `dsh-instance-child.targetUrl`) and sends `{exposedUrl}` to the host over the authenticated lifecycle wire; the host
   keeps it privately for the next launch (a stray `port` from an older child or file is ignored).
 - Launch: with a port, the host checks `127.0.0.1:<port>` is free and launches with it; if busy, it launches on an
-  automatic port and records the conflict (Decision 1, an assumption the owner may revise). The Exposed URL's host
+  automatic port and records the conflict (Decision 1, an assumption the owner may revise). The URL's host
   (non-loopback) is passed as `--trusted-host`.
 - Hosted child permissions beyond today (Decision 2, the minimal set): (1) bind a fixed loopback port, (2) accept the
-  Exposed URL's host on the /api trust fence. Unchanged: the child binds 127.0.0.1 only (the tunnel connects to it),
+  Quick access URL's host on the /api trust fence. Unchanged: the child binds 127.0.0.1 only (the tunnel connects to it),
   DSH's token sign-in is required on every page (no unauthenticated page is added), debugger flags are still dropped
   (the inspector stays off), no own TLS, plugin operations still run from the main DSH.
 - Child routes (authenticated, page-relative): `GET api/dsh-instance-child/launch` → `{version, requestedPort, port,
@@ -59,9 +55,7 @@ settings do not show the port: it is the instance's (the owner, 2026-12-06).
 
 ## Connector (dsh-agent-connector)
 
-- MCP tool `set_page_url({url: string|null})`: accepted only from the hosted agent's current pairing; a volatile offer
-  like `set_access_url`. Refusals: `forbidden`, `invalid-arguments`.
-- Sidebar entry URL: hosted agent = Override URL ▸ Exposed URL ▸ local default; other agents = Override URL ▸ the
+- Sidebar entry URL: hosted agent = Override URL ▸ its `set_access_url` offer (current hosted entry only) ▸ local default; other agents = Override URL ▸ the
   agent's quick access URL ▸ not set. The hosted agent has one sidebar row (no second quick access row).
   `remotePageUrl` (YAML-only) is removed.
 - Show in sidebar: token entry field `sidebar` (absent = shown); affects the sidebar only, not Hand over menus.
