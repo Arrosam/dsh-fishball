@@ -503,14 +503,22 @@ On a trusted `turn-finished` (`events.observeTurnFinished`), for each binding ac
   one `step_transition` call whose arguments re-check host-side against the declared tool. Text blocks are ignored.
   Anything else is `invalid-output`; it and every failure (`model-unavailable`, `timeout`, `rate-limited`,
   `model-failed`, `input-budget`) count as `unsure` with that word as the note.
-- **Apply**, on the board's close queue (serialized with every close and owner action): the setting, the turn (a fresh
-  deadline) and the step (current, `in_progress`, binding active) are checked there before any side effect, else
-  `stale`. `done` and `redo` (the key mapped back to the real step, with the note) go through `taskboard_step` at the
-  task's read version. Never applied but handed to Fishball (the review, 2026-12-07): `unsure`, any verdict on an
-  owner-review step or a step of the last stage, and `redo` while a current-stage step awaits the owner's review (Q5).
-  A handoff stores `step.handoff = {verdict, note, at, redoStepId?}` as bookkeeping (no new task version; dropped when
-  the step changes status); the step's wake line shows it. Every judged outcome is one activity line
-  `step-judge <verdict> <stepId> "<note>"`.
+- **Apply**: the turn is checked again (a fresh deadline) before the board's close queue, so nothing in the queue waits
+  on the host; on the queue (serialized with every close and owner action) the setting and the step's own state
+  (current, `in_progress`, binding active, the same route) are checked synchronously before any side effect, else
+  `stale`. The task's version is not checked (a sibling's change moves it); a refused verdict whose step still stands is
+  tried once more, its route read again, then handed to Fishball. `done` and `redo` (the key mapped back to the real
+  step, with the note) go through `taskboard_step`. Never applied but handed to Fishball (the review, 2026-12-07):
+  `unsure`, any verdict on an owner-review step or a step of the last stage, `redo` while a current-stage step awaits
+  the owner's review (Q5), and `redo` whose target is an owner-review step or whose rewind passes a step the owner
+  approved (the owner, 2026-12-07: owner-review steps are always Fishball's). A handoff stores
+  `step.handoff = {verdict, note, at, redoStepId?}` as bookkeeping (no new task version; dropped when the step changes
+  status or a later round of it is skipped); the step's wake line shows it, a redo with its target. Every judged outcome
+  is one activity line `step-judge <verdict> <stepId> "<note>"`, written once applied or handed off.
+- **After a restart** a return core delivers again is **not judged**: core calls the observer only for a new ledger
+  entry (core `events/interception.js`), and the redelivered event is already in its ledger. Its step's hold (from the
+  board seeing the session idle) ends at the 30 s deadline and Fishball is woken **without** a step-judge note; it judges
+  the report itself.
 
 ## 8. Cutover
 
