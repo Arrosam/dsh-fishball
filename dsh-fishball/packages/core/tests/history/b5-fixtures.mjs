@@ -5,14 +5,12 @@
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import path from 'node:path'
-import { importBound } from 'fishball-test-helpers/bind'
+import { CORE, moduleOf } from './b2-fixtures.mjs'
 
-/** fishball-core's folder (tests/history/ is two levels below it). */
-export const CORE = path.join(import.meta.dirname, '..', '..')
-export const rebindModule = () => importBound(path.join(CORE, 'src', 'history', 'rebind.js'))
+export { CORE }
+export const rebindModule = () => moduleOf('rebind')
 /** constants.js: HISTORY.rebind is the same object rebind.js exports as REBIND (the owner, 2026-12-06). */
-export const constantsModule = () => importBound(path.join(CORE, 'src', 'history', 'constants.js'))
+export const constantsModule = () => moduleOf('constants')
 
 /** The contract as the requirements state it. */
 export const REQ = Object.freeze({
@@ -59,6 +57,13 @@ export function assertNotWritten(file, before, what) {
   assert.ok(after !== null, what + ': the file was removed')
   assert.ok(after.bytes.equals(before.bytes), what + ': the file content changed')
   assert.deepEqual([after.mtimeMs, after.ino], [before.mtimeMs, before.ino], what + ': the file was rewritten')
+}
+/** A one-shot hold: the first hold() resolves reached and waits until release(); later ones pass. */
+export function holdOnce() {
+  const reached = Promise.withResolvers()
+  const gate = Promise.withResolvers()
+  let held = false
+  return { reached: reached.promise, release: () => gate.resolve(), hold: async () => { if (held) return; held = true; reached.resolve(); await gate.promise } }
 }
 /** Distinct codes, in their first-seen order. */
 export const distinct = (codes) => [...new Set(codes)]

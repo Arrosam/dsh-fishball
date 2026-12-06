@@ -15,14 +15,9 @@
  * transition table walked state by state: every state's next edge and failure edge; §2.10's v3 table).
  */
 import assert from 'node:assert/strict'
-import path from 'node:path'
-import { importBound } from 'fishball-test-helpers/bind'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { frozenData } from 'fishball-test-helpers/frozen'
-
-/** fishball-core's folder (tests/history/ is two levels below it). */
-const CORE = path.join(import.meta.dirname, '..', '..')
-const moduleOf = (name) => importBound(path.join(CORE, 'src', 'history', name + '.js'))
+import { moduleOf, show } from './b2-fixtures.mjs'
 
 /** The contract as the requirements state it; never read from the implementation. */
 const REQ = Object.freeze({
@@ -78,7 +73,6 @@ const GROUPED = Object.freeze(Object.values(REQ.recovery).flat())
 
 // Fixtures (test data shaped by §2.1).
 const omit = (value, key) => Object.fromEntries(Object.entries(value).filter(([k]) => k !== key))
-const show = (value) => value === undefined ? 'undefined' : JSON.stringify(value)
 const SOURCE = Object.freeze({ sessionId: 'src-1', seq: 0 })
 const COVERAGE = Object.freeze({ sources: [{ sessionId: 'src-1', fromSeq: 0, toSeq: 40 }], lastCompactionId: 'cmp-1' })
 const SEQMAP = Object.freeze({ seqs: [{ successorSeq: 0, source: { sessionId: 'src-1', seq: 41 } }], turns: [{ sourceTurn: 7, successorTurn: 1 }] })
@@ -101,7 +95,6 @@ const ARCHIVE = Object.freeze({ sessionId: 'arc-1', intent: true, staged: true, 
 const JOURNAL_FULL = Object.freeze({ ...JOURNAL, ...OPTIONAL, archives: [ARCHIVE] })
 
 export function registerContractCases() {
-  const t = (id, row, title, fn) => caseTest(id, row, title, fn)
   const history = async () => (await moduleOf('constants')).HISTORY
   const schemas = () => moduleOf('schema')
   const accepts = async (name, value) => {
@@ -119,7 +112,7 @@ export function registerContractCases() {
   /** Each [row, value, ok] of a table as one case. */
   const table = (id, name, rows) => {
     for (const [row, value, ok] of rows) {
-      t(id, row, name + ' ' + (ok ? 'accepts' : 'refuses') + ' ' + row, async () => {
+      caseTest(id, row, name + ' ' + (ok ? 'accepts' : 'refuses') + ' ' + row, async () => {
         if (!ok) return refuses(name, value)
         assert.deepEqual(await accepts(name, value), value, name + ' did not return the value')
       })
@@ -127,12 +120,12 @@ export function registerContractCases() {
   }
 
   // ============================================================== constants.js: HISTORY vocabulary (EP)
-  t('HT-CON-EP-01', 'frozen', 'HISTORY is exported as deep-frozen data (no function, every object frozen)', async () => {
+  caseTest('HT-CON-EP-01', 'frozen', 'HISTORY is exported as deep-frozen data (no function, every object frozen)', async () => {
     const h = await history()
     assert.equal(typeof h, 'object')
     frozenData.assertDeepFrozen(h, 'HISTORY')
   })
-  t('HT-CON-EP-03', 'no failure policies', 'HISTORY has no onFailure and no transition row carries one; HISTORY.legacyStates is [backed-up], in no transition', async () => {
+  caseTest('HT-CON-EP-03', 'no failure policies', 'HISTORY has no onFailure and no transition row carries one; HISTORY.legacyStates is [backed-up], in no transition', async () => {
     const h = await history()
     assert.equal(Object.hasOwn(h, REQ.withdrawnPolicy), false, 'HISTORY.' + REQ.withdrawnPolicy)
     for (const [state, entry] of Object.entries(h.transitions)) assert.equal(Object.hasOwn(entry, REQ.withdrawnPolicy), false, state + '.' + REQ.withdrawnPolicy)
@@ -143,7 +136,7 @@ export function registerContractCases() {
   // ============================================================== transitions: the state machine (ST, DT)
   for (const state of STEPPING) {
     const next = REQ.success[REQ.success.indexOf(state) + 1]
-    t('HT-CON-ST-02', state, state + ' → next ' + next + ' with a non-empty action name', async () => {
+    caseTest('HT-CON-ST-02', state, state + ' → next ' + next + ' with a non-empty action name', async () => {
       const entry = (await history()).transitions[state]
       assert.ok(entry, 'no entry for ' + state)
       assert.equal(typeof entry.action, 'string')
@@ -151,7 +144,7 @@ export function registerContractCases() {
       assert.equal(entry.next, next)
     })
   }
-  t('HT-CON-ST-04', 'domain', 'HISTORY.state is exactly the 10 states (no backed-up), the table has one row per stepping state, every next is a state, and fenced runs stageSuccessor (no backUp step)', async () => {
+  caseTest('HT-CON-ST-04', 'domain', 'HISTORY.state is exactly the 10 states (no backed-up), the table has one row per stepping state, every next is a state, and fenced runs stageSuccessor (no backUp step)', async () => {
     const h = await history()
     const states = Object.values(h.state)
     assert.deepEqual([...states].sort(), [...ALL_STATES].sort())
@@ -159,46 +152,46 @@ export function registerContractCases() {
     for (const [state, entry] of Object.entries(h.transitions)) assert.ok(states.includes(entry.next), state + '.next ' + entry.next)
     assert.equal(h.transitions.fenced.action, REQ.fencedAction)
   })
-  t('HT-CON-ST-05', 'actions', 'the 7 action names are distinct', async () => {
+  caseTest('HT-CON-ST-05', 'actions', 'the 7 action names are distinct', async () => {
     const actions = Object.values((await history()).transitions).map((entry) => entry.action)
     assert.equal(new Set(actions).size, actions.length, actions.join(', '))
   })
 
   // ============================================================== recovery: settle's state groups
-  t('HT-CON-EP-04', 'groups', 'HISTORY.recovery has exactly the groups reuseArchives, fenced, terminal', async () => {
+  caseTest('HT-CON-EP-04', 'groups', 'HISTORY.recovery has exactly the groups reuseArchives, fenced, terminal', async () => {
     assert.deepEqual(Object.keys((await history()).recovery).sort(), Object.keys(REQ.recovery).sort())
   })
-  t('HT-CON-EP-05', 'partition', 'the recovery groups are disjoint and hold every state but published', async () => {
+  caseTest('HT-CON-EP-05', 'partition', 'the recovery groups are disjoint and hold every state but published', async () => {
     const all = Object.values((await history()).recovery).flat()
     assert.equal(all.length, GROUPED.length, all.join(', '))
     assert.deepEqual([...all].sort(), [...GROUPED].sort())
   })
   for (const state of ALL_STATES) {
     const group = recoveryOf(state)
-    t('HT-CON-ST-06', state, 'recovery group of ' + state + ' is ' + (group ?? 'none'), async () => {
+    caseTest('HT-CON-ST-06', state, 'recovery group of ' + state + ' is ' + (group ?? 'none'), async () => {
       const { recovery } = await history()
       assert.deepEqual(Object.keys(recovery).filter((key) => recovery[key]?.includes(state)), group ? [group] : [])
     })
   }
 
   // ============================================================== the rest of HISTORY (EP, BVA)
-  t('HT-CON-EP-06', 'row', 'HISTORY.row is {id history-trim, name fishball-core/history-trim, service fishballHistoryTrim}', async () => {
+  caseTest('HT-CON-EP-06', 'row', 'HISTORY.row is {id history-trim, name fishball-core/history-trim, service fishballHistoryTrim}', async () => {
     assert.deepEqual({ ...(await history()).row }, { ...REQ.row })
   })
-  t('HT-CON-BVA-01', 'generation', 'HISTORY.firstGeneration is 0 and HISTORY.journalVersion is 1', async () => {
+  caseTest('HT-CON-BVA-01', 'generation', 'HISTORY.firstGeneration is 0 and HISTORY.journalVersion is 1', async () => {
     const h = await history()
     assert.equal(h.firstGeneration, REQ.firstGeneration)
     assert.equal(h.journalVersion, REQ.journalVersion)
   })
-  t('HT-CON-EP-07', 'pointer', 'HISTORY.pointer names the fields sessionId, generation and manifest', async () => {
+  caseTest('HT-CON-EP-07', 'pointer', 'HISTORY.pointer names the fields sessionId, generation and manifest', async () => {
     assert.deepEqual({ ...(await history()).pointer }, { ...REQ.pointer })
   })
   for (const [key, value] of Object.entries(REQ.files)) {
-    t('HT-CON-EP-08', key, 'HISTORY.files.' + key + ' is ' + value, async () => {
+    caseTest('HT-CON-EP-08', key, 'HISTORY.files.' + key + ' is ' + value, async () => {
       assert.equal((await history()).files?.[key], value)
     })
   }
-  t('HT-CON-EP-09', 'logCode', 'HISTORY.logCode values are distinct history-* strings including search-disabled, id-conflict, pointer-unknown, owner-gap and pointer-moved; ownerGap / pointerMoved keyed so; no removeRefused, notOwned, rollbackInterrupted', async () => {
+  caseTest('HT-CON-EP-09', 'logCode', 'HISTORY.logCode values are distinct history-* strings including search-disabled, id-conflict, pointer-unknown, owner-gap and pointer-moved; ownerGap / pointerMoved keyed so; no removeRefused, notOwned, rollbackInterrupted', async () => {
     const { logCode } = await history()
     const codes = Object.values(logCode)
     assert.ok(codes.length > 0)
@@ -208,13 +201,13 @@ export function registerContractCases() {
     for (const [key, code] of Object.entries(REQ.logKeys)) assert.equal(logCode[key], code, 'logCode.' + key)
     for (const key of REQ.withdrawnLogKeys) assert.equal(Object.hasOwn(logCode, key), false, 'logCode.' + key)
   })
-  t('HT-CON-EP-10', 'event', 'HISTORY.event.compactionEnd is compaction/end; DIRECT\'s names (step, assistant message, settled attempt, block) are not in HISTORY', async () => {
+  caseTest('HT-CON-EP-10', 'event', 'HISTORY.event.compactionEnd is compaction/end; DIRECT\'s names (step, assistant message, settled attempt, block) are not in HISTORY', async () => {
     const h = await history()
     assert.equal(h.event.compactionEnd, REQ.compactionEnd)
     for (const key of REQ.withdrawnEvents) assert.equal(Object.hasOwn(h.event, key), false, 'HISTORY.event.' + key)
     assert.equal(Object.hasOwn(h, REQ.withdrawnBlock), false, 'HISTORY.' + REQ.withdrawnBlock)
   })
-  t('HT-CON-EP-11', 'successor', 'HISTORY.successor is {headTurn 1, headStep 1, systemSource system-prompt, reseed {all: goal/change, latest: permission/preset, todo/write, working-directory/change}, state [goal, plan, permissions, todos, inbox, worktree]} and checkpointSource compact-checkpoint', async () => {
+  caseTest('HT-CON-EP-11', 'successor', 'HISTORY.successor is {headTurn 1, headStep 1, systemSource system-prompt, reseed {all: goal/change, latest: permission/preset, todo/write, working-directory/change}, state [goal, plan, permissions, todos, inbox, worktree]} and checkpointSource compact-checkpoint', async () => {
     const h = await history()
     const { reseed, state, ...rest } = h.successor
     assert.deepEqual([...state], [...REQ.operationalState])
@@ -225,7 +218,7 @@ export function registerContractCases() {
   })
 
   // ============================================================== config.js (EP, DT)
-  t('HT-CON-EP-12', 'HISTORY_CONFIG', 'HISTORY_CONFIG is {enabled: \'enabled\', defaultEnabled: true}', async () => {
+  caseTest('HT-CON-EP-12', 'HISTORY_CONFIG', 'HISTORY_CONFIG is {enabled: \'enabled\', defaultEnabled: true}', async () => {
     assert.deepEqual({ ...(await moduleOf('config')).HISTORY_CONFIG }, { ...REQ.config })
   })
   for (const [row, stored, enabled] of [
@@ -234,31 +227,31 @@ export function registerContractCases() {
     ['malformed no', { enabled: 'no' }, true], ['malformed 0', { enabled: 0 }, true], ['malformed null', { enabled: null }, true],
     ['malformed string false', { enabled: 'false' }, true], ['malformed 1', { enabled: 1 }, true], ['malformed object', { enabled: {} }, true],
   ]) {
-    t('HT-CON-DT-02', row, 'Config(' + show(stored) + ') reads enabled ' + enabled + ' without throwing', async () => {
+    caseTest('HT-CON-DT-02', row, 'Config(' + show(stored) + ') reads enabled ' + enabled + ' without throwing', async () => {
       const { Config } = await moduleOf('config')
       let out
       assert.doesNotThrow(() => { out = Config(stored) })
       assert.deepEqual({ ...out }, { enabled })
     })
   }
-  t('HT-CON-BVA-02', 'undefined', 'Config(undefined) does not throw', async () => {
+  caseTest('HT-CON-BVA-02', 'undefined', 'Config(undefined) does not throw', async () => {
     const { Config } = await moduleOf('config')
     assert.doesNotThrow(() => Config(undefined))
   })
 
   // ============================================================== types.js
-  t('HT-CON-EP-13', 'types', 'types.js imports and has no runtime export', async () => {
+  caseTest('HT-CON-EP-13', 'types', 'types.js imports and has no runtime export', async () => {
     assert.deepEqual(Object.keys(await moduleOf('types')), [])
   })
 
   // ============================================================== schema.js (EP, BVA)
-  t('HT-CON-EP-14', 'exports', 'schema.js exports the six schemas as callables', async () => {
+  caseTest('HT-CON-EP-14', 'exports', 'schema.js exports the six schemas as callables', async () => {
     const mod = await schemas()
     for (const name of REQ.schemas) assert.equal(typeof mod[name], 'function', name)
   })
 
   // PointerSchema: the old {sessionId} pointer and the extended one.
-  t('HT-CON-EP-15', 'old pointer', 'PointerSchema accepts the old {sessionId} pointer and adds no generation other than 0', async () => {
+  caseTest('HT-CON-EP-15', 'old pointer', 'PointerSchema accepts the old {sessionId} pointer and adds no generation other than 0', async () => {
     const out = await accepts('PointerSchema', { sessionId: 'mgr-1' })
     assert.equal(out.sessionId, 'mgr-1')
     assert.ok(out.generation === undefined || out.generation === REQ.firstGeneration, show(out.generation))
@@ -355,7 +348,7 @@ export function registerContractCases() {
     ['archive verified false', archive({ sessionId: 'arc-1', intent: true, verified: false }), false],
     ['archive empty digest', archive({ sessionId: 'arc-1', intent: true, digest: '' }), false],
   ])
-  t('HT-CON-EP-20', 'absent optionals', 'JournalSchema leaves absent optional fields absent', async () => {
+  caseTest('HT-CON-EP-20', 'absent optionals', 'JournalSchema leaves absent optional fields absent', async () => {
     const out = await accepts('JournalSchema', { ...JOURNAL })
     for (const key of Object.keys(OPTIONAL)) assert.equal(out[key], undefined, key)
   })
@@ -367,7 +360,7 @@ export function registerContractCases() {
     ['failure code not a log code', { ...JOURNAL, failure: { code: 'history-made-up', at: 'archived' } }, false],
     ['failure at withdrawn state cleaned', { ...JOURNAL, failure: { code: 'history-id-conflict', at: 'cleaned' } }, false],
   ])
-  t('HT-CON-DT-04', 'every log code', 'JournalSchema accepts a failure with each HISTORY.logCode value', async () => {
+  caseTest('HT-CON-DT-04', 'every log code', 'JournalSchema accepts a failure with each HISTORY.logCode value', async () => {
     for (const code of Object.values((await history()).logCode)) await accepts('JournalSchema', { ...JOURNAL, failure: { code, at: 'fenced' } })
   })
 }

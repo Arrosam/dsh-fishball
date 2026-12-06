@@ -14,9 +14,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { DshPatchHelper } from 'fishball-test-helpers/dsh-patch'
-
-/** fishball-core's folder (tests/history/ is two levels below it). */
-const CORE = path.join(import.meta.dirname, '..', '..')
+import { CORE } from './b2-fixtures.mjs'
 
 /** The patch and manifest as the requirements state them; never read from the implementation. */
 const REQ = Object.freeze({
@@ -76,53 +74,51 @@ const TOOL_DISABLED = Object.freeze([
 ])
 
 export function registerPatchCases() {
-  const t = (id, row, title, fn) => caseTest(id, row, title, fn)
-
   // ============================================================== session-query-sqlite (EP, DT)
-  t('HT-PAT-EP-01', 'search row', 'core\'s patch overrides ' + REQ.search.id + ' once, as a top-level (non-insert) row', async () => {
+  caseTest('HT-PAT-EP-01', 'search row', 'core\'s patch overrides ' + REQ.search.id + ' once, as a top-level (non-insert) row', async () => {
     const layer = await coreLayer()
     assert.equal(layer.filter((op) => op?.id === REQ.search.id).length, 1)
     assert.deepEqual(patches.insertedRows(layer).filter((row) => row?.id === REQ.search.id), [], 'inserted, not overridden')
   })
-  t('HT-PAT-DT-01', 'search config', 'the override restates every key DSH ships with the same value, except openAt first-search, and adds none', async () => {
+  caseTest('HT-PAT-DT-01', 'search config', 'the override restates every key DSH ships with the same value, except openAt first-search, and adds none', async () => {
     const own = (await coreLayer()).find((op) => op?.id === REQ.search.id)?.config
     assert.deepEqual(own, await expectedSearchConfig())
   })
-  t('HT-PAT-DT-01', 'composed', 'DSH composes ' + REQ.search.id + ' with the shipped config and openAt first-search', async () => {
+  caseTest('HT-PAT-DT-01', 'composed', 'DSH composes ' + REQ.search.id + ' with the shipped config and openAt first-search', async () => {
     assert.deepEqual(only(await patches.compose(await coreLayer()), REQ.search.id).config, await expectedSearchConfig())
   })
 
   // ============================================================== the preset rows (EP)
-  t('HT-PAT-EP-02', 'tool row', REQ.tool.id + ' is a row of ' + REQ.preset + ' plugins, once, named ' + REQ.tool.name, async () => {
+  caseTest('HT-PAT-EP-02', 'tool row', REQ.tool.id + ' is a row of ' + REQ.preset + ' plugins, once, named ' + REQ.tool.name, async () => {
     const plugins = await presetPlugins()
     assert.equal(only(plugins, REQ.tool.id).name, REQ.tool.name)
     assert.ok(plugins.some((row) => row?.id === REQ.tool.id), 'not directly in the plugins list')
   })
-  t('HT-PAT-EP-03', 'history row', REQ.history.id + ' is a row of ' + REQ.preset + ' plugins, once, named ' + REQ.history.name + ' with config {}', async () => {
+  caseTest('HT-PAT-EP-03', 'history row', REQ.history.id + ' is a row of ' + REQ.preset + ' plugins, once, named ' + REQ.history.name + ' with config {}', async () => {
     const plugins = await presetPlugins()
     const row = only(plugins, REQ.history.id)
     assert.ok(plugins.includes(row), 'not directly in the plugins list')
     assert.equal(row.name, REQ.history.name)
     assert.deepEqual(row.config, REQ.history.config)
   })
-  t('HT-PAT-EP-04', 'order', REQ.history.id + ' comes after the ' + REQ.after + ' group row', async () => {
+  caseTest('HT-PAT-EP-04', 'order', REQ.history.id + ' comes after the ' + REQ.after + ' group row', async () => {
     const ids = (await presetPlugins()).map((row) => row?.id)
     assert.ok(ids.includes(REQ.after), 'no ' + REQ.after + ' row')
     assert.ok(ids.indexOf(REQ.history.id) > ids.indexOf(REQ.after), 'order: ' + ids.join(', '))
   })
-  t('HT-PAT-EP-05', 'kept rows', 'the preset keeps ' + REQ.kept.join(', '), async () => {
+  caseTest('HT-PAT-EP-05', 'kept rows', 'the preset keeps ' + REQ.kept.join(', '), async () => {
     const ids = (await presetPlugins()).map((row) => row?.id)
     for (const id of REQ.kept) assert.ok(ids.includes(id), id + ' missing: ' + ids.join(', '))
   })
   for (const [row, bundles] of [['no profileContext', null], ['experimental bundle started', [...OTHER_BUNDLES, REQ.tool.offWith]]]) {
-    t('HT-PAT-EP-06', row, REQ.history.id + ' is not disabled (' + row + ')', async () => {
+    caseTest('HT-PAT-EP-06', row, REQ.history.id + ' is not disabled (' + row + ')', async () => {
       assert.ok(!(await patches.resolve(only(await presetPlugins(), REQ.history.id).disabled, contextWith(bundles))))
     })
   }
 
   // ============================================================== the tool row's disabled (DT, BVA)
   for (const [row, bundles, disabled] of TOOL_DISABLED) {
-    t('HT-PAT-DT-02', row, REQ.tool.id + ' disabled resolves ' + disabled + ' (' + row + ')', async () => {
+    caseTest('HT-PAT-DT-02', row, REQ.tool.id + ' disabled resolves ' + disabled + ' (' + row + ')', async () => {
       const value = only(await presetPlugins(), REQ.tool.id).disabled
       const context = Array.isArray(bundles) ? contextWith(bundles) : bundles
       assert.equal(await patches.resolve(value, context), disabled)
@@ -130,16 +126,16 @@ export function registerPatchCases() {
   }
 
   // ============================================================== package.json (EP)
-  t('HT-PAT-EP-07', 'export', 'package.json exports ' + REQ.exports.historyTrim.join(' -> ') + ' and the file exists', () => {
+  caseTest('HT-PAT-EP-07', 'export', 'package.json exports ' + REQ.exports.historyTrim.join(' -> ') + ' and the file exists', () => {
     const [subpath, target] = REQ.exports.historyTrim
     assert.equal(manifest().exports?.[subpath], target)
     assert.ok(fs.existsSync(path.join(CORE, target)), target + ' does not exist')
   })
-  t('HT-PAT-EP-08', 'main export', 'package.json keeps ' + REQ.exports.main.join(' -> '), () => {
+  caseTest('HT-PAT-EP-08', 'main export', 'package.json keeps ' + REQ.exports.main.join(' -> '), () => {
     const [subpath, target] = REQ.exports.main
     assert.equal(manifest().exports?.[subpath], target)
   })
-  t('HT-PAT-EP-09', 'peer', 'package.json peers ' + REQ.peer.join(' ') + ' (a host package)', () => {
+  caseTest('HT-PAT-EP-09', 'peer', 'package.json peers ' + REQ.peer.join(' ') + ' (a host package)', () => {
     const [name, range] = REQ.peer
     assert.equal(manifest().peerDependencies?.[name], range)
   })

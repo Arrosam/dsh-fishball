@@ -17,14 +17,10 @@
  *   (owner decision after review 4).
  */
 import assert from 'node:assert/strict'
-import { after } from 'node:test'
 import fsp from 'node:fs/promises'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { B6, LOG, REQ, Rig, assertNothingDeleted, hostError, modules, nth, rejectsHistory, stateIndex } from './b6-fixtures.mjs'
+import { B6, LOG, REQ, assertNothingDeleted, hostError, modules, nth, rejectsHistory, rigOf, stateIndex } from './b6-fixtures.mjs'
 
-const rigs = []
-after(() => { for (const rig of rigs) rig.dispose() })
-const rigOf = async (options) => { const rig = await Rig.create(options); rigs.push(rig); return rig }
 const SETTLED = Object.freeze([REQ.done, REQ.rolledBack, REQ.paused])
 const CONTINUE_MS = 20000
 

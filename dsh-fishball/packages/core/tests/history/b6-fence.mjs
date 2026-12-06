@@ -53,13 +53,12 @@ function assertNothingHeld({ rig, lock, calls }) {
 }
 
 export function registerFenceCases() {
-  const t = (id, row, title, fn) => caseTest(id, row, title, fn)
   const withRig = (options, fn) => async () => {
     const f = await fenceRig(options)
     try { await fn(f) } finally { f.rig.dispose() }
   }
 
-  t('HT-FEN-EP-01', 'exports', 'fence.js exports createFence; hold is a function; HISTORY carries the two B6 codes and the lock file name', async () => {
+  caseTest('HT-FEN-EP-01', 'exports', 'fence.js exports createFence; hold is a function; HISTORY carries the two B6 codes and the lock file name', async () => {
     const M = await modules()
     assert.equal(typeof M.fence.createFence, 'function')
     const { HISTORY } = M.constants
@@ -80,7 +79,7 @@ export function registerFenceCases() {
     ['the lease rejects (host error)', {}, ({ rig }) => { rig.store.fail.lease = () => hostError(); rig.leaseRefused = true }, () => REQ.reason.lease, { blockers: true, lease: true, read: false }],
     ['the log is below minHead (H + 1)', {}, (f) => { f.minHead = f.H + 1 }, () => REQ.reason.head, { blockers: true, lease: true, read: true }],
   ]) {
-    t('HT-FEN-DT-01', row, 'hold refuses when ' + row + ': history-deferred with its reason, fn not run, later checks not run, nothing held', withRig(options, async (f) => {
+    caseTest('HT-FEN-DT-01', row, 'hold refuses when ' + row + ': history-deferred with its reason, fn not run, later checks not run, nothing held', withRig(options, async (f) => {
       f.minHead = f.H
       setup(f)
       let ran = false
@@ -97,7 +96,7 @@ export function registerFenceCases() {
 
   // ============================================================== head (BVA) and the held state while fn runs (ST)
   for (const [row, minHeadOf] of [['minHead = H', (H) => H], ['minHead = H - 1', (H) => H - 1], ['minHead = 0', () => 0]]) {
-    t('HT-FEN-BVA-01', row, 'hold with ' + row + ' runs fn once with the frozen log (seq 0 … H) while lock and lease are held; both are released after; hold answers fn\'s value', withRig({}, async (f) => {
+    caseTest('HT-FEN-BVA-01', row, 'hold with ' + row + ' runs fn once with the frozen log (seq 0 … H) while lock and lease are held; both are released after; hold answers fn\'s value', withRig({}, async (f) => {
       const seen = []
       const value = await f.fence.hold(f.rig.source, minHeadOf(f.H), async (arg) => {
         seen.push({ events: plain(arg.events), lock: f.lock.held, lease: f.rig.store.held.has(f.rig.source) })
@@ -112,13 +111,13 @@ export function registerFenceCases() {
       assertNothingHeld(f)
     }))
   }
-  t('HT-FEN-ST-01', 'fn rejects', 'when fn rejects, hold rejects with the very same error and still releases the lease and the lock', withRig({}, async (f) => {
+  caseTest('HT-FEN-ST-01', 'fn rejects', 'when fn rejects, hold rejects with the very same error and still releases the lease and the lock', withRig({}, async (f) => {
     const error = hostError()
     await assert.rejects(f.fence.hold(f.rig.source, f.H, async () => { throw error }), (caught) => caught === error)
     assertNothingHeld(f)
     assert.equal(f.calls('release'), 1)
   }))
-  t('HT-FEN-ST-02', 'twice', 'a second hold after the first settled takes lock and lease again (nothing was left held)', withRig({}, async (f) => {
+  caseTest('HT-FEN-ST-02', 'twice', 'a second hold after the first settled takes lock and lease again (nothing was left held)', withRig({}, async (f) => {
     await f.fence.hold(f.rig.source, f.H, async () => {})
     await assert.rejects(f.fence.hold(f.rig.source, f.H, async () => { throw hostError() }))
     assert.equal(await f.fence.hold(f.rig.source, f.H, async () => FEN.result), FEN.result)
@@ -127,14 +126,14 @@ export function registerFenceCases() {
   }))
 
   // ============================================================== the default lock (dsh-atomic-write withFileLock)
-  t('HT-FEN-ST-03', 'default lock', 'without a lock option the fence takes withFileLock(<lockFile>): <lockFile>.lock exists while fn runs and is gone after', withRig({ realLock: true }, async (f) => {
+  caseTest('HT-FEN-ST-03', 'default lock', 'without a lock option the fence takes withFileLock(<lockFile>): <lockFile>.lock exists while fn runs and is gone after', withRig({ realLock: true }, async (f) => {
     const lockPath = f.lockFile + REQ.lock.suffix
     let during
     await f.fence.hold(f.rig.source, f.H, async () => { during = await f.rig.exists(lockPath) })
     assert.equal(during, true)
     assert.equal(await f.rig.exists(lockPath), false)
   }))
-  t('HT-FEN-DT-02', 'default lock held by a live process', 'a lock file held by a live process (this one) → history-deferred (lock) after withFileLock gives up; fn not run; the other holder\'s lock file is kept', withRig({ realLock: true }, async (f) => {
+  caseTest('HT-FEN-DT-02', 'default lock held by a live process', 'a lock file held by a live process (this one) → history-deferred (lock) after withFileLock gives up; fn not run; the other holder\'s lock file is kept', withRig({ realLock: true }, async (f) => {
     const lockPath = f.lockFile + REQ.lock.suffix
     await fsp.writeFile(lockPath, process.pid + '\n')
     let ran = false
@@ -145,7 +144,7 @@ export function registerFenceCases() {
   }))
 
   // ============================================================== HT-V2-DIR: I7 the process-lock folder is durable
-  t('HT-V2-DIR', 'the process-lock folder', 'the fence on a home without fishball/history creates that folder through the durable port and fsyncs its parent before the lock file is created in it (I7)', async () => {
+  caseTest('HT-V2-DIR', 'the process-lock folder', 'the fence on a home without fishball/history creates that folder through the durable port and fsyncs its parent before the lock file is created in it (I7)', async () => {
     const M = await modules()
     const rig = await Rig.create()
     try {

@@ -86,6 +86,8 @@ class AdmittingManager extends FakeManager {
 }
 
 let parts
+/** Core's waiting rows (asks/waiting.js) with no row watcher, as the cards' provider registry. */
+export const waitingRows = async () => (await importBound(path.join(CORE, 'src', 'asks', 'waiting.js'))).createWaitingRows({ watchRows: () => () => {} })
 /**
  * The cards over a real table; `owned` is the set of sessions the manager owns (FROM and OTHER at first: OTHER
  * stands for a session whose cards are not the rotated manager's); `handOver()` moves ownership FROM → TO.
@@ -98,8 +100,7 @@ export async function cardWorld(t) {
   const owned = new Set([FROM, OTHER])
   // The manager the page shows (main/index.js passes session.sessionId): FROM until a case changes it.
   let managerId = FROM
-  const { createWaitingRows } = await importBound(path.join(CORE, 'src', 'asks', 'waiting.js'))
-  const waiting = createWaitingRows({ watchRows: () => () => {} })
+  const waiting = await waitingRows()
   const p = await (parts ??= dshParts([DSH.cordis, DSH.storage, DSH.storageDomain, DSH.storageJson]))
   const { questions: mod } = await subject()
   const ctx = new p[DSH.cordis].Context()

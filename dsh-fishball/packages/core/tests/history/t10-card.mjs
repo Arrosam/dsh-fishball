@@ -17,15 +17,13 @@
  *   successor: listed for it, the answer accepted, the amenity gets it once and the successor's log holds it.
  */
 import assert from 'node:assert/strict'
-import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { importBound } from 'fishball-test-helpers/bind'
 import { importDsh } from 'fishball-test-helpers/dsh'
 import { settleFor, untilOrFail } from 'fishball-test-helpers/wait'
 import { DSH } from '../asks/constants.mjs'
 import { subject } from '../asks/world.mjs'
-import { CORE, REQ as RBD } from './b5-fixtures.mjs'
-import { PROJECTED, projectQuestions } from './b5-questions.mjs'
+import { REQ as RBD } from './b5-fixtures.mjs'
+import { PROJECTED, projectQuestions, waitingRows } from './b5-questions.mjs'
 import { T9, idOf, plain, t9Scope } from './t9-fixtures.mjs'
 
 const CASE = Object.freeze({ timeout: 240000 })
@@ -45,8 +43,7 @@ export const answerOf = () => [{ cardId: PROJECTED.cardId, answers: [{ id: PROJE
 export async function managerCards(tc, p) {
   const { questions: mod } = await subject()
   const opened = await mod.openQuestionCards(p.ctx, await importDsh(DSH.storageDomain))
-  const { createWaitingRows } = await importBound(path.join(CORE, 'src', 'asks', 'waiting.js'))
-  const waiting = createWaitingRows({ watchRows: () => () => {} })
+  const waiting = await waitingRows()
   const cards = mod.createQuestionCards({
     table: opened.table, ownsSession: p.manager.ownsSession,
     resolveAgent: (id) => p.manager.resolveAgent(id, () => undefined),

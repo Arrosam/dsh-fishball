@@ -33,7 +33,7 @@ import { sleep } from 'fishball-test-helpers/wait'
 import { INPROC, coreModule, eventually, openInproc } from '../manager/inproc.mjs'
 import { MAIL_WORLD } from '../manager/mail-wake-fixture.mjs'
 import { busyOn, userTurn } from '../manager/reminder-fixture.mjs'
-import { CORE, CREATED_AT, ID, REQ, changeOf, fileState, assertNotWritten } from './b5-fixtures.mjs'
+import { CORE, CREATED_AT, ID, REQ, changeOf, fileState, assertNotWritten, holdOnce } from './b5-fixtures.mjs'
 
 const T = { timeout: 120000 }
 const t = (id, row, title, fn) => caseTest(id, row, title, T, fn)
@@ -267,25 +267,17 @@ export function registerRebindManagerCases() {
   // ============================================================== mail-wake: the owner Stop (ST, DT)
   t('HT-RBD-ST-35', 'hand-off in flight → settled', 'a mail notice queued under an allowing policy: while the turn it started is held at the model call → mail-wake holds ' + B.mailHandoff + '; once the turn ended and the log is flushed → []', async (t) => {
     const notice = mail('handoff')
-    const reached = Promise.withResolvers()
-    const gate = Promise.withResolvers()
-    let held = false
+    const handoff = holdOnce()
     const s = await serviceWorld(t, {
-      onRequest: async (options) => {
-        if (held || !JSON.stringify(options.messages ?? []).includes(notice.text)) return undefined
-        held = true
-        reached.resolve()
-        await gate.promise
-        return undefined
-      },
+      onRequest: async (options) => { if (JSON.stringify(options.messages ?? []).includes(notice.text)) await handoff.hold() },
     })
-    s.w.defer(() => gate.resolve())
+    s.w.defer(() => handoff.release())
     const agent = await s.activate()
     s.manager.registerMailWakePolicy(() => true)
     assert.deepEqual(await s.manager.notify(notice), { status: 'queued', delivery: 'pending' }, 'harness: the mail hand-off was not queued')
-    await reached.promise
+    await handoff.reached
     assert.ok((await s.mailWake.blockers(agent.id)).includes(B.mailHandoff), 'no ' + B.mailHandoff + ' while the hand-off turn runs')
-    gate.resolve()
+    handoff.release()
     await agent.whenIdle()
     await s.w.ctx.sessions.flush(agent.session)
     assert.equal(await s.manager.mailWakeStatus(notice.dedupeKey), 'admitted', 'harness: the mail notice was not admitted')

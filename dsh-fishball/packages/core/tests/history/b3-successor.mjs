@@ -16,6 +16,7 @@ import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { generate } from 'fishball-test-helpers/session-fixture'
 import { plain } from './b1-log.mjs'
+import { deepFreeze } from './b2-fixtures.mjs'
 import {
   REQ, SCENARIOS, UNORDERED, baseOptions, directReplies, dshSession, errorsModule, expectedSuccessor, inboxAfter, modelContext,
   imageOffloadProjection, once, pick, rebindModule, reseedSeqs, scenario, titleData, splitTurn, storable, successorModule, tailOracle,
@@ -44,10 +45,6 @@ const generated = once(async (name) => {
   return { f, options, oracle: await tailOracle(f.events), actual: await successorEvents(structuredClone(f.events), options) }
 })
 
-const deepFreeze = (value) => {
-  if (value && typeof value === 'object' && !Object.isFrozen(value)) { Object.values(value).forEach(deepFreeze); Object.freeze(value) }
-  return value
-}
 const physicalOf = (seqMap, rows, sessionId) => ({
   seqs: rows.filter((r) => r.kind === 'copy').map((r, i) => ({ successorSeq: seqMap.seqs[i].successorSeq, source: { sessionId, seq: r.seq } })),
   turns: plain(seqMap.turns),
@@ -65,9 +62,7 @@ async function assertInvalidLog(promise) {
 }
 
 export function registerSuccessorCases() {
-  const t = (id, row, title, fn) => caseTest(id, row, title, fn)
-
-  t('HT-SUC-EP-01', 'exports', 'successor-events.js exports successorEvents and physicalSeqMap', async () => {
+  caseTest('HT-SUC-EP-01', 'exports', 'successor-events.js exports successorEvents and physicalSeqMap', async () => {
     const mod = await successorModule()
     assert.equal(typeof mod.successorEvents, 'function')
     assert.equal(typeof mod.physicalSeqMap, 'function')
@@ -75,7 +70,7 @@ export function registerSuccessorCases() {
 
   // ============================================================== scenarios (ST, EP)
   for (const name of Object.keys(SCENARIOS)) {
-    t('HT-SUC-EP-02', name, name + ': fixture check: the source is a valid DSH log and its requirement-derived successor passes every DSH oracle', async () => {
+    caseTest('HT-SUC-EP-02', name, name + ': fixture check: the source is a valid DSH log and its requirement-derived successor passes every DSH oracle', async () => {
       const s = await scenario(name)
       const expected = s.rows === undefined ? undefined : await expectedSuccessor(s.events, s.rows, s.options)
       const { Session } = await dshSession()
@@ -87,24 +82,24 @@ export function registerSuccessorCases() {
       assert.deepEqual((await directReplies(s.options.sessionId, expected.events)).appended, [])
     })
     if (!UNORDERED.includes(name)) {
-      t('HT-SUC-ST-01', name, name + ': the events equal the contract layout (head, model, inbox seed, cutover, checkpoint, renumbered tail, markers, times)', async () => {
+      caseTest('HT-SUC-ST-01', name, name + ': the events equal the contract layout (head, model, inbox seed, cutover, checkpoint, renumbered tail, markers, times)', async () => {
         const { expected, actual } = await built(name)
         assert.deepEqual(plain(actual.events), plain(expected.events))
       })
-      t('HT-SUC-ST-02', name, name + ': the SeqMap lists every carried copy (SourceRef through origin) and the dense turn renumbering', async () => {
+      caseTest('HT-SUC-ST-02', name, name + ': the SeqMap lists every carried copy (SourceRef through origin) and the dense turn renumbering', async () => {
         const { expected, actual } = await built(name)
         assert.deepEqual(plain(actual.seqMap), plain(expected.seqMap))
       })
     }
-    t('HT-SUC-ST-03', name, name + ': DSH\'s stored-V4 check and Session.create accept the successor under an unseeded header', async () => {
+    caseTest('HT-SUC-ST-03', name, name + ': DSH\'s stored-V4 check and Session.create accept the successor under an unseeded header', async () => {
       const { s, actual } = await built(name)
       await storable(actual.events, s.options.sessionId)
     })
-    t('HT-SUC-ST-04', name, name + ': deriveMessages() of the successor equals the source\'s (node 0 excluded on both sides)', async () => {
+    caseTest('HT-SUC-ST-04', name, name + ': deriveMessages() of the successor equals the source\'s (node 0 excluded on both sides)', async () => {
       const { s, actual } = await built(name)
       assert.deepEqual(await modelContext(s.options.sessionId, actual.events), await modelContext(s.options.origin.sessionId, s.events, s.options.projections))
     })
-    t('HT-SUC-ST-05', name, name + ': installDirectReplies(existingOnly) accepts it, adds no marker, and reads the one fresh cutover', async () => {
+    caseTest('HT-SUC-ST-05', name, name + ': installDirectReplies(existingOnly) accepts it, adds no marker, and reads the one fresh cutover', async () => {
       const { s, actual } = await built(name)
       const verdict = await directReplies(s.options.sessionId, actual.events)
       assert.equal(verdict.error, undefined, verdict.error)
@@ -114,13 +109,13 @@ export function registerSuccessorCases() {
       assert.deepEqual(verdict.cutover, plain(cutovers[0].data))
       assert.equal(cutovers[0].data.sessionId, s.options.sessionId)
     })
-    t('HT-SUC-EP-03', name, name + ': the inbox the successor folds to equals the source\'s (valid splices, seeds then claims)', async () => {
+    caseTest('HT-SUC-EP-03', name, name + ': the inbox the successor folds to equals the source\'s (valid splices, seeds then claims)', async () => {
       const { s, actual } = await built(name)
       assert.deepEqual(inboxAfter(actual.events), inboxAfter(s.events))
     })
   }
 
-  t('HT-SUC-DT-01', 'two inbox targets', 'messages pending in both targets at the cut are seeded once each as {target, start: 0, inserted}, before the tail', async () => {
+  caseTest('HT-SUC-DT-01', 'two inbox targets', 'messages pending in both targets at the cut are seeded once each as {target, start: 0, inserted}, before the tail', async () => {
     const { s, actual } = await built('two inbox targets pending')
     const { cut } = await tailOracle(s.events)
     const pending = inboxAfter(s.events.slice(0, cut))
@@ -137,7 +132,7 @@ export function registerSuccessorCases() {
   // ============================================================== options: policies (DT) and model (EP)
   for (const sandbox of REQ.sandbox) {
     for (const approval of REQ.approval) {
-      t('HT-SUC-DT-02', sandbox + ' / ' + approval, 'policies {' + sandbox + ', ' + approval + '} are the first two events; DSH accepts the log', async () => {
+      caseTest('HT-SUC-DT-02', sandbox + ' / ' + approval, 'policies {' + sandbox + ', ' + approval + '} are the first two events; DSH accepts the log', async () => {
         const s = splitTurn()
         const options = baseOptions({ policies: { sandbox, approval } })
         const { events } = await successorEvents(s.events, options)
@@ -147,7 +142,7 @@ export function registerSuccessorCases() {
     }
   }
   for (const [row, model] of [['provider and model', REQ.model], ['with reasoningEffort', REQ.modelWithEffort], ['absent', undefined]]) {
-    t('HT-SUC-EP-04', row, 'model ' + row + ': model/selection right after the head turn with data = model, or no model/selection at all', async () => {
+    caseTest('HT-SUC-EP-04', row, 'model ' + row + ': model/selection right after the head turn with data = model, or no model/selection at all', async () => {
       const s = splitTurn()
       const options = baseOptions({ model })
       const { events } = await successorEvents(s.events, options)
@@ -168,7 +163,7 @@ export function registerSuccessorCases() {
     ['image/offload with its projection (control)', () => SCENARIOS['offloaded images'](), async () => baseOptions({ projections: [await imageOffloadProjection()] }), false],
     ['image/offload without its projection', () => SCENARIOS['offloaded images'](), () => baseOptions(), true],
   ]) {
-    t('HT-SUC-DT-03', row, row + ' → ' + (invalid ? 'HistoryError history-invalid-log' : 'a successor'), async () => {
+    caseTest('HT-SUC-DT-03', row, row + ' → ' + (invalid ? 'HistoryError history-invalid-log' : 'a successor'), async () => {
       const result = successorEvents((await source()).events, await options())
       if (invalid) await assertInvalidLog(result)
       else assert.ok(Array.isArray((await result).events))
@@ -177,7 +172,7 @@ export function registerSuccessorCases() {
 
   // ============================================================== pure and deterministic (EP)
   for (const name of ['offloaded images', 'second rotation']) {
-    t('HT-SUC-EP-05', name, name + ': deep-frozen input is accepted and unchanged; the same input twice gives deep-equal output', async () => {
+    caseTest('HT-SUC-EP-05', name, name + ': deep-frozen input is accepted and unchanged; the same input twice gives deep-equal output', async () => {
       const s = await scenario(name)
       const before = structuredClone(s.events)
       const frozen = deepFreeze(structuredClone(s.events))
@@ -190,7 +185,7 @@ export function registerSuccessorCases() {
   }
 
   // ============================================================== second rotation and physicalSeqMap (ST, BVA)
-  t('HT-SUC-ST-06', 'second rotation', 'events the first rotation carried keep their original SourceRef; events new in the frozen log name it', async () => {
+  caseTest('HT-SUC-ST-06', 'second rotation', 'events the first rotation carried keep their original SourceRef; events new in the frozen log name it', async () => {
     const { s, actual } = await built('second rotation')
     const listed = new Map(s.options.origin.seqMap.seqs.map((e) => [e.successorSeq, e.source]))
     const physical = s.rows.filter((r) => r.kind === 'copy').map((r) => r.seq)
@@ -202,7 +197,7 @@ export function registerSuccessorCases() {
     'second rotation': async () => ({ ...(await built('second rotation')) }),
   }
   for (const [row, get] of Object.entries(rotations)) {
-    t('HT-SUC-BVA-01', row, row + ': physicalSeqMap names each carried event by origin.sessionId and its physical seq in the frozen log; turns unchanged; input unchanged', async () => {
+    caseTest('HT-SUC-BVA-01', row, row + ': physicalSeqMap names each carried event by origin.sessionId and its physical seq in the frozen log; turns unchanged; input unchanged', async () => {
       const { s, expected } = await get()
       const { physicalSeqMap } = await successorModule()
       const input = deepFreeze(structuredClone(expected.seqMap))
@@ -210,7 +205,7 @@ export function registerSuccessorCases() {
       assert.deepEqual(plain(physicalSeqMap(input, origin)), physicalOf(expected.seqMap, s.rows, s.options.origin.sessionId))
       assert.deepEqual(plain(input), plain(expected.seqMap))
     })
-    t('HT-SUC-BVA-02', row, row + ': successorSeqOf(physicalSeqMap(map, origin), origin.sessionId, s) maps every carried seq (first and last included) to its successor seq', async () => {
+    caseTest('HT-SUC-BVA-02', row, row + ': successorSeqOf(physicalSeqMap(map, origin), origin.sessionId, s) maps every carried seq (first and last included) to its successor seq', async () => {
       const { s, expected } = await get()
       const { physicalSeqMap } = await successorModule()
       const { successorSeqOf } = await rebindModule()
@@ -220,19 +215,19 @@ export function registerSuccessorCases() {
       assert.deepEqual(got, expected.seqMap.seqs.map((e) => e.successorSeq))
     })
   }
-  t('HT-SUC-BVA-03', 'empty SeqMap', 'physicalSeqMap of an empty SeqMap is empty', async () => {
+  caseTest('HT-SUC-BVA-03', 'empty SeqMap', 'physicalSeqMap of an empty SeqMap is empty', async () => {
     const { physicalSeqMap } = await successorModule()
     assert.deepEqual(plain(physicalSeqMap({ seqs: [], turns: [] }, { sessionId: REQ.successorId, seqMap: { seqs: [], turns: [] } })), { seqs: [], turns: [] })
   })
 
   // ============================================================== T1 generator logs (UC)
   for (const name of Object.keys(T1)) {
-    t('HT-SUC-UC-01', name, name + ': stored-V4 check and Session.create accept the successor; its model context equals the source\'s', async () => {
+    caseTest('HT-SUC-UC-01', name, name + ': stored-V4 check and Session.create accept the successor; its model context equals the source\'s', async () => {
       const { f, options, actual } = await generated(name)
       await storable(actual.events, options.sessionId)
       assert.deepEqual(await modelContext(options.sessionId, actual.events), await modelContext(f.header.id, f.events))
     })
-    t('HT-SUC-UC-02', name, name + ': one fresh cutover after the carried legacy turns; markers = the source\'s carried, unsplit ones; installDirectReplies accepts and adds none', async () => {
+    caseTest('HT-SUC-UC-02', name, name + ': one fresh cutover after the carried legacy turns; markers = the source\'s carried, unsplit ones; installDirectReplies accepts and adds none', async () => {
       const { f, actual } = await generated(name)
       const verdict = await directReplies(REQ.successorId, actual.events)
       assert.equal(verdict.error, undefined, verdict.error)
@@ -248,7 +243,7 @@ export function registerSuccessorCases() {
         .map((m) => ({ turn: turnOf.get(m.turn), assistantSeq: toSuccessor.get(m.assistantSeq) }))
       assert.deepEqual(actual.events.filter((e) => e.type === E.marker).map((e) => plain(e.data)), expected)
     })
-    t('HT-SUC-UC-03', name, name + ': head (policies, empty system head, header and context in force at the cut, Q11 re-seeded state, title of the cut event\'s time (no createdAt), model) and a monotone SeqMap of exactly the carried tail', async () => {
+    caseTest('HT-SUC-UC-03', name, name + ': head (policies, empty system head, header and context in force at the cut, Q11 re-seeded state, title of the cut event\'s time (no createdAt), model) and a monotone SeqMap of exactly the carried tail', async () => {
       const { f, options, oracle, actual } = await generated(name)
       const { events, seqMap } = actual
       const head = { turn: REQ.headTurn, step: REQ.headStep }

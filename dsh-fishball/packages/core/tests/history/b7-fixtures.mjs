@@ -31,10 +31,6 @@ export const OK = Object.freeze({ ok: true })
 export const failed = (reason, code = REQ.code.verifyFailed) => ({ ok: false, code, reason })
 /** JSON view: undefined members dropped, so an absent and an undefined optional compare equal. */
 export const plain = (value) => JSON.parse(JSON.stringify(value))
-export const deepFreeze = (value) => {
-  if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) Object.values(Object.freeze(value)).forEach(deepFreeze)
-  return value
-}
 
 // ================================================================= plans and stored archives
 export const PLAN = Object.freeze({

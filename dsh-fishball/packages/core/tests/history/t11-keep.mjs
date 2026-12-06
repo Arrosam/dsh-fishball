@@ -26,21 +26,19 @@ import fsp from 'node:fs/promises'
 import { createRequire, syncBuiltinESMExports } from 'node:module'
 import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { untilOrFail } from 'fishball-test-helpers/wait'
+import { settleFor, untilOrFail } from 'fishball-test-helpers/wait'
 import { INPROC } from '../manager/inproc.mjs'
 import { FIX, Log, text } from './b1-log.mjs'
-import { moduleOf } from './b2-fixtures.mjs'
+import { moduleOf, show } from './b2-fixtures.mjs'
 import { SPY, contentOf, fsError, rejectsHistory, spyFs, tempCase } from './b4-durable.mjs'
-import { hostError, plain } from './b6-fixtures.mjs'
-import { CORE } from './b5-fixtures.mjs'
+import { LOG, hostError, lineOf, plain, rigOf } from './b6-fixtures.mjs'
+import { CORE, holdOnce } from './b5-fixtures.mjs'
 import { projectQuestions } from './b5-questions.mjs'
 import { answerOf, managerCards } from './t10-card.mjs'
 import { GoalScript } from './q11-successor-state.mjs'
 import { splitTurn } from './b3-fixtures.mjs'
-import { LOG, Rig } from './b6-fixtures.mjs'
 import { importRuntime } from 'fishball-test-helpers/runtime'
 import { importBound } from 'fishball-test-helpers/bind'
-import { settleFor } from 'fishball-test-helpers/wait'
 import { REQ, T9, idOf, t9Scope } from './t9-fixtures.mjs'
 
 const CASE = Object.freeze({ timeout: 240000 })
@@ -121,7 +119,6 @@ function boundClose(p) {
   const close = p.close.bind(p)
   p.close = () => bounded(close())
 }
-/** resume() once, bounded, then quiet. */
 async function resumeOnce(p) {
   const settled = await bounded(p.coordinator.resume())
   if (settled === HUNG) boundClose(p)
@@ -130,7 +127,6 @@ async function resumeOnce(p) {
 }
 
 // ---------------------------------------------------------------- harness: the T9 rig
-const show = (value) => JSON.stringify(value)
 const sourceOf = (s) => s.home.seeded.header.id
 const taggedId = (prefix) => (typeof prefix === 'string' ? prefix : REQ.successorPrefix + V3.successorTag) + randomUUID()
 /** The session ids a journal names (archives and successor). */
@@ -183,9 +179,13 @@ function foreignPointer(home, pointer) {
 async function assertStored(p, ids, what = 'session') {
   for (const id of ids) assert.ok(await p.exists(id), what + ' ' + id + ' was deleted (I1)')
 }
-/** Whether a log holds a user/message whose text blocks include text. */
+/** Asserts journal j is in state (with failure code, when given); answers j. */
+function assertEnded(j, state, code, what = 'the generation') {
+  assert.equal(j?.state, state, what + ' is ' + show({ state: j?.state, failure: j?.failure }) + ', expected ' + state)
+  if (code !== undefined) assert.equal(j.failure?.code, code, 'failure code')
+  return j
+}
 const holdsText = (events, value) => events.some((e) => e.type === T9.event.user && (e.data?.content ?? []).some((b) => b.type === T9.textBlock && b.text.includes(value)))
-/** The stored log file's bytes of a session. */
 const bytesOf = async (p, id) => fsp.readFile((await p.ctx.sessionPersistence.stat(id)).location.path)
 
 /** Every participant's accepted rebinds (a change whose rebind threw is not accepted), across processes. */
@@ -238,27 +238,27 @@ const POINTERS = Object.freeze({
   next: Object.freeze({ sessionId: 'session-fishball-ht-v3-next', generation: 1, manifest: 'history/1/manifest.json' }),
   theirs: Object.freeze({ sessionId: 'session-fishball-ht-v3-theirs' }),
 })
-const line = (value) => JSON.stringify(value) + '\n'
+const { old: OLD, next: NEXT, theirs: THEIRS } = POINTERS
 const parsed = async (file) => { const text = await contentOf(file); return text === undefined ? undefined : JSON.parse(text) }
 /** A write's own temp beside file (<file>.<unique>.tmp; round 4: every write fills its own), never chat.json, its aside copy or a lock. */
 const isTempOf = (file, name) => path.dirname(String(name)) === path.dirname(file) && path.basename(String(name)).startsWith(path.basename(file) + '.') && String(name).endsWith(V3.tempSuffix)
 /** The temps beside file whose pointer satisfies accepts (the switches being made now). */
 const pendingTemps = (file, accepts) => fs.readdirSync(path.dirname(file)).map((name) => path.join(path.dirname(file), name)).filter((name) => isTempOf(file, name) && accepts(tempPointer(name) ?? {}))
-/** durable files (root = the temp folder) over a spy port, for <root>/chat.json; fail(op, target, args, world) may act and inject. */
-async function swapWorld(root, fail) {
+/** durable files (root = the temp folder) over a spy port, for <root>/chat.json (holding prior, when given); fail(op, target, args, world) may act and inject. */
+async function swapWorld(root, fail, prior) {
   const file = path.join(root, T9.dirs.pointer)
   const world = { file, prev: file + V3.prevSuffix, root }
   const spy = spyFs({ fail: (op, target, args) => fail?.(op, target, args, world) })
   world.durable = (await moduleOf('durable')).createDurableFiles(spy.port, { root })
   world.log = spy.log
   world.journal = async () => (await moduleOf('journal')).createJournalStore({ directory: root, pointerFile: file, files: world.durable })
+  if (prior !== undefined) await fsp.writeFile(file, lineOf(prior))
   return world
 }
 /** Another writer installs POINTERS.theirs as file (atomically, under its own temp name). */
-const installTheirs = (file) => { fs.writeFileSync(file + V3.foreignSuffix, line(POINTERS.theirs)); fs.renameSync(file + V3.foreignSuffix, file) }
+const installTheirs = (file) => { fs.writeFileSync(file + V3.foreignSuffix, lineOf(POINTERS.theirs)); fs.renameSync(file + V3.foreignSuffix, file) }
 /** chat.json renamed aside to chat.json.prev (I2). */
 const isAside = (op, args, file) => op === SPY.rename && String(args[0]) === file && String(args[1]) === file + V3.prevSuffix
-/** A rename or link whose target is file. */
 const isOnto = (op, args, file) => [SPY.rename, V3.link].includes(op) && String(args[1]) === file
 
 export function registerKeepCases() {
@@ -282,7 +282,7 @@ export function registerKeepCases() {
   registerNbRecord(t)
   registerNbLate(t)
   registerNbTamper(t)
-  registerNbApi()
+  registerNbApi(t)
   registerR5Cas(t)
   registerR5Fence(t)
   registerR5State(t)
@@ -349,27 +349,24 @@ function registerPub(t) {
   })
 
   // ---------------------------------------------------------------- durable.swap over a spy fs port
-  const { old: OLD, next: NEXT, theirs: THEIRS } = POINTERS
   /** [row, prior chat.json, expected, inject(op, args, world) → true once it acted]. */
   const COMPETING = [
-    ['a competitor replaces chat.json right before the aside rename', OLD, OLD, (op, args, w) => isAside(op, args, w.file) && (fs.writeFileSync(w.file, line(THEIRS)), true)],
-    ['a competitor creates chat.json between the aside rename and the link (EEXIST)', OLD, OLD, (op, args, w) => op === V3.link && String(args[1]) === w.file && (fs.writeFileSync(w.file, line(THEIRS)), true)],
+    ['a competitor replaces chat.json right before the aside rename', OLD, OLD, (op, args, w) => isAside(op, args, w.file) && (fs.writeFileSync(w.file, lineOf(THEIRS)), true)],
+    ['a competitor creates chat.json between the aside rename and the link (EEXIST)', OLD, OLD, (op, args, w) => op === V3.link && String(args[1]) === w.file && (fs.writeFileSync(w.file, lineOf(THEIRS)), true)],
     ['chat.json already holds another pointer than expected', THEIRS, OLD, () => false],
     ['expected none (a first record) but chat.json exists', THEIRS, undefined, () => false],
   ]
   for (const [row, prior, expected, inject] of COMPETING) {
     tempCase('HT-V3-PUB-DT-03', row, 'durable.swap: ' + row + ' → HistoryError history-publish-failed (reason pointer-moved); chat.json holds the other pointer, never ours', async (root) => {
       const acted = { done: false }
-      const w = await swapWorld(root, (op, file, args, world) => { if (!acted.done && inject(op, args, world)) acted.done = true })
-      await fsp.writeFile(w.file, line(prior))
+      const w = await swapWorld(root, (op, file, args, world) => { if (!acted.done && inject(op, args, world)) acted.done = true }, prior)
       await rejectsHistory(w.durable.swap(w.file, NEXT, expected), V3.code.publishFailed, V3.reason.pointerMoved)
       assert.deepEqual(await parsed(w.file), THEIRS, 'chat.json does not hold the competing pointer')
       if (row.includes('EEXIST')) assert.deepEqual(await parsed(w.prev), OLD, 'the expected pointer is not kept aside (I1)')
     })
   }
   tempCase('HT-V3-PUB-ST-04', 'swap order', 'durable.swap(chat.json, next, old): the temp fsynced, then check(), then chat.json renamed aside to chat.json.prev, then the temp hard-linked to chat.json, then the folder fsynced; chat.json holds next', async (root) => {
-    const w = await swapWorld(root)
-    await fsp.writeFile(w.file, line(OLD))
+    const w = await swapWorld(root, undefined, OLD)
     const checks = []
     await w.durable.swap(w.file, NEXT, OLD, async () => { checks.push(w.log.length) })
     assert.deepEqual(await parsed(w.file), NEXT, 'chat.json')
@@ -385,8 +382,7 @@ function registerPub(t) {
     assert.ok(folder > linked, 'the folder is not fsynced after the link')
   })
   tempCase('HT-V3-PUB-DT-05', 'check rejects', 'durable.swap: a rejecting check() → the same error, chat.json unchanged and never renamed aside', async (root) => {
-    const w = await swapWorld(root)
-    await fsp.writeFile(w.file, line(OLD))
+    const w = await swapWorld(root, undefined, OLD)
     const refusal = new Error('fbtest ht-v3 check refused')
     await assert.rejects(w.durable.swap(w.file, NEXT, OLD, async () => { throw refusal }), (error) => error === refusal)
     assert.deepEqual(await parsed(w.file), OLD)
@@ -398,14 +394,13 @@ function registerPub(t) {
     assert.deepEqual(await parsed(w.file), OLD)
   })
   tempCase('HT-V3-PUB-DT-05', 'journal first record', 'journal.writePointer(pointer, undefined) over an existing chat.json → history-publish-failed (pointer-moved), chat.json unchanged', async (root) => {
-    const w = await swapWorld(root)
-    await fsp.writeFile(w.file, line(THEIRS))
+    const w = await swapWorld(root, undefined, THEIRS)
     await rejectsHistory((await w.journal()).writePointer(OLD, undefined), V3.code.publishFailed, V3.reason.pointerMoved)
     assert.deepEqual(await parsed(w.file), THEIRS)
   })
   tempCase('HT-V3-PUB-DT-05', 'repair after a cut between aside and link', 'journal.repairPointer(): chat.json absent beside chat.json.prev → chat.json holds the .prev pointer again (linked back), readPointer answers it', async (root) => {
     const w = await swapWorld(root)
-    await fsp.writeFile(w.prev, line(OLD))
+    await fsp.writeFile(w.prev, lineOf(OLD))
     const files = await w.journal()
     await files.repairPointer()
     assert.deepEqual(await parsed(w.file), OLD)
@@ -423,7 +418,7 @@ async function settled(s, g, states) {
 async function expectFollowedSource(s, p, { g, codes, bytes, frozen }) {
   const source = sourceOf(s)
   const j = await s.home.journalOf(g)
-  assert.equal(j.state, S.rolledBack, 'the generation is ' + show({ state: j.state, failure: j.failure }) + ', expected rolled-back')
+  assertEnded(j, S.rolledBack)
   if (codes) assert.ok(codes.includes(j.failure?.code), 'failure ' + j.failure?.code + ' is not one of ' + codes.join(', '))
   else assert.ok(Object.values(V3.code).includes(j.failure?.code), 'no history failure code: ' + show(j.failure))
   assert.equal(await s.home.pointerBytes(), bytes, 'chat.json was rewritten')
@@ -492,7 +487,6 @@ const FC = V3.failedCompaction
 /** A genuine owner message (source kind user, no principal, non-empty text) appended to the surface. */
 const isOwnerMessage = (e) => e.type === T9.event.user && e.surfaceOp === 'append' && e.data?.source?.kind === T9.userSource.kind
   && e.data.source.principal === undefined && (e.data.content ?? []).some((b) => b.type === T9.textBlock && b.text.trim() !== '')
-/** The text blocks of a user/message or assistant/message event. */
 const textsOf = (e) => (e.data?.content ?? e.data?.message?.content ?? []).filter((b) => b.type === T9.textBlock).map((b) => b.text)
 /** What a failed checkpoint shadows: [name, predicate(event, events)] — an owner message, or an assistant reply a direct-reply marker names. */
 const SHADOWED = Object.freeze({
@@ -524,6 +518,8 @@ async function failedCheckpoint(p, agent, [what, accepts] = SHADOWED.owner) {
   await p.ctx.sessions.flush(session)
   return textsOf(target)[0]
 }
+/** One character changed (the last). */
+const changed = (value) => value.slice(0, -1) + (value.at(-1) === 'x' ? 'y' : 'x')
 /** One character of the first owner message's text in a stored archive log changed (its JSON line rewritten in place). */
 async function changeArchivedOwnerText(p, id) {
   const file = (await p.ctx.sessionPersistence.stat(id)).location.path
@@ -532,7 +528,7 @@ async function changeArchivedOwnerText(p, id) {
   assert.ok(at >= 0, 'harness: no owner message in the archive ' + id)
   const event = JSON.parse(lines[at])
   const block = event.data.content.find((b) => b.type === T9.textBlock)
-  block.text = block.text.slice(0, -1) + (block.text.at(-1) === 'x' ? 'y' : 'x')
+  block.text = changed(block.text)
   lines[at] = JSON.stringify(event)
   await fsp.writeFile(file, lines.join('\n'))
 }
@@ -558,7 +554,7 @@ function registerOwn(t) {
       assert.ok(box.text, 'harness: the failed checkpoint was not appended')
       const source = sourceOf(s)
       const j = await s.home.latest()
-      assert.equal(j.state, S.rolledBack, 'the generation is ' + show({ state: j.state, failure: j.failure }) + ', expected rolled-back')
+      assertEnded(j, S.rolledBack)
       assert.ok(codes.includes(j.failure?.code), 'failure ' + show(j.failure))
       if (shadowed === SHADOWED.owner) assert.equal(j.failure.at, S.fenced, 'failure.at')
       assert.deepEqual(await s.home.pointer(), { sessionId: source }, 'chat.json')
@@ -596,8 +592,7 @@ function registerOwn(t) {
       const { p } = await seededRun(s, { hook })
       assert.ok(box.j, 'harness: nothing was changed')
       const j = await s.home.latest()
-      assert.equal(j.state, S.rolledBack, 'the generation is ' + show({ state: j.state, failure: j.failure }) + ', expected rolled-back')
-      assert.equal(j.failure?.code, V3.r5.verifyFailed, 'failure code')
+      assertEnded(j, S.rolledBack, V3.r5.verifyFailed)
       assert.deepEqual(await s.home.pointer(), { sessionId: sourceOf(s) }, 'chat.json')
       assert.equal(idOf(p.port.live() ?? await p.manager.activate()), sourceOf(s), 'the manager is not the source')
       await assertStored(p, [sourceOf(s), ...idsOf(j)])
@@ -611,8 +606,6 @@ function registerOwn(t) {
   const SAME = Object.freeze(['approve', 'approve'])
   const OTHER = 'fbtest ht-v3-own a message by another principal'
   const ANSWER = 'fbtest ht-v3-own answer'
-  /** One character changed (the last). */
-  const changed = (value) => value.slice(0, -1) + (value.at(-1) === 'x' ? 'y' : 'x')
   /** How one owner message is accounted for. */
   const HOW = Object.freeze({
     archived: 'archived', previous: 'previous', carried: 'carried', none: 'none',
@@ -789,8 +782,7 @@ function registerDur(t) {
     const { p } = await seededRun(s, { setup: async () => { box.bytes = await s.home.pointerBytes() }, options: await spiedRoutes(s, fail) })
     assert.ok(inj.done, 'harness: no folder fsync after the switch was failed')
     const j = await s.home.latest()
-    assert.equal(j.state, S.rolledBack, 'the generation is ' + show({ state: j.state, failure: j.failure }) + ', expected rolled-back')
-    assert.equal(j.failure?.code, V3.code.publishFailed, 'failure code')
+    assertEnded(j, S.rolledBack, V3.code.publishFailed)
     assert.equal(await s.home.pointerBytes(), box.bytes, 'chat.json does not hold the old pointer')
     assert.equal(idOf(p.port.live() ?? await p.manager.activate()), sourceOf(s), 'the live manager is not the source')
     await assertStored(p, [sourceOf(s), ...idsOf(j)])
@@ -831,7 +823,6 @@ function registerDur(t) {
   })
 
   // ---------------------------------------------------------------- the file protocol over a spy fs port
-  const { old: OLD, next: NEXT } = POINTERS
   /** [row, extra fault on the restore (chat.json.prev renamed back), expected code]. */
   const AFTER_LINK = [['the restore succeeds', false, undefined], ['the restore fails too', true, V3.code.pointerUnknown]]
   for (const [row, restoreFails, code] of AFTER_LINK) {
@@ -842,8 +833,7 @@ function registerDur(t) {
         if (inj.linked && !inj.synced && op === SPY.sync && file === world.root) { inj.synced = true; return fsError(V3.eio) }
         if (restoreFails && inj.synced && op === V3.link && String(args[0]) === world.prev) return fsError(V3.eio)
         return undefined
-      })
-      await fsp.writeFile(w.file, line(OLD))
+      }, OLD)
       if (code) await rejectsHistory(w.durable.swap(w.file, NEXT, OLD), code)
       else {
         await assert.rejects(w.durable.swap(w.file, NEXT, OLD))
@@ -938,8 +928,7 @@ function registerPage(t) {
       if (!row.includes('rebind')) assert.ok(box.reopenFailed, 'harness: the reopen was not failed')
       else assert.ok(p.failedOnce, 'harness: the rebind was not failed')
       const j = await s.home.latest()
-      assert.equal(j.state, S.rolledBack, 'the generation is ' + show({ state: j.state, failure: j.failure }) + ', expected rolled-back')
-      assert.equal(j.failure?.code, V3.code.stepFailed, 'failure code')
+      assertEnded(j, S.rolledBack, V3.code.stepFailed)
       assert.deepEqual(await s.home.pointer(), { sessionId: source }, 'chat.json')
       assert.equal(p.manager.sessionId(), source, 'X1 does not name the source manager right after the job')
       assert.equal(idOf(p.port.live()), source, 'the live manager is not the source')
@@ -976,8 +965,7 @@ function registerLate(t) {
       const s = t9Scope(tc)
       const first = await seededRun(s)
       const source = sourceOf(s)
-      const j = await s.home.latest()
-      assert.equal(j.state, S.done, 'harness: the rotation ended ' + show({ state: j.state, failure: j.failure }) + ', not done')
+      const j = assertEnded(await s.home.latest(), S.done, undefined, 'harness: the rotation')
       const successor = j.successor.sessionId
       if (written) {
         const live = first.p.port.live() ?? await first.p.manager.activate()
@@ -999,8 +987,7 @@ function registerLate(t) {
       await resumeOnce(p)
       const last = await s.home.journalOf(j.generation)
       const procs = trigger === 'job' ? [p] : [first.p, p]
-      assert.equal(last.state, written ? S.paused : S.rolledBack, 'the generation is ' + show({ state: last.state, failure: last.failure }))
-      assert.equal(last.failure?.code, V3.code.lateWrite, 'failure code')
+      assertEnded(last, written ? S.paused : S.rolledBack, V3.code.lateWrite)
       const keeper = written ? successor : source
       assert.deepEqual(await s.home.pointer(), written ? { sessionId: successor, generation: j.generation, manifest: REQ.manifestRef(j.generation) } : { sessionId: source }, 'chat.json')
       assert.equal(idOf(p.port.live() ?? await p.manager.activate()), keeper, 'the manager is not the session chat.json names')
@@ -1016,24 +1003,17 @@ function registerLate(t) {
 // ---------------------------------------------------------------- R4-BACK: a pointer moved back while the manager is busy
 /** Holds the next model request of process p (a turn stays running) until the returned release() is called. */
 function holdNextRequest(p) {
-  const held = Promise.withResolvers()
-  const reached = Promise.withResolvers()
+  const hold = holdOnce()
   const before = p.state.onRequest
-  p.state.onRequest = async (options) => {
-    p.state.onRequest = before
-    reached.resolve()
-    await held.promise
-    return before?.(options)
-  }
-  return { reached: reached.promise, release: () => held.resolve() }
+  p.state.onRequest = async (options) => { p.state.onRequest = before; await hold.hold(); return before?.(options) }
+  return hold
 }
 
 function registerR4Back(t) {
   t('HT-V3-R4-BACK-ST-01', 'moved back while a turn runs', 'after done, chat.json is moved back to the source by something else while the successor manager runs a turn (the quiesce defers): the job does not stop the coordinator; after the turn ends the next job moves every participant back: rolled-back (history-pointer-moved), chat.json as moved, the source the manager, nothing deleted', async (tc) => {
     const s = t9Scope(tc)
     const { p, frozen } = await seededRun(s)
-    const j = await s.home.latest()
-    assert.equal(j.state, S.done, 'harness: the rotation ended ' + show({ state: j.state, failure: j.failure }) + ', not done')
+    const j = assertEnded(await s.home.latest(), S.done, undefined, 'harness: the rotation')
     const source = sourceOf(s)
     const live = p.port.live() ?? await p.manager.activate()
     assert.equal(idOf(live), j.successor.sessionId, 'harness: the manager is not the successor')
@@ -1048,8 +1028,7 @@ function registerR4Back(t) {
     await live.whenIdle()
     await resumeOnce(p)
     const last = await s.home.journalOf(j.generation)
-    assert.equal(last.state, S.rolledBack, 'after the turn the next job did not move the references back: ' + show({ state: last.state, failure: last.failure }))
-    assert.equal(last.failure?.code, V3.code.pointerMoved, 'failure code')
+    assertEnded(last, S.rolledBack, V3.code.pointerMoved)
     assert.equal(await s.home.pointerBytes(), bytes, 'chat.json was rewritten')
     assertReferences([p], source, source)
     assert.equal(idOf((await bounded(p.manager.activate())).value), source, 'the manager is not the session chat.json names')
@@ -1073,7 +1052,6 @@ function patchFs(tc, name, wrap) {
   tc.after(restore)
   return restore
 }
-const errnoError = (code) => Object.assign(new Error(code + ': injected by HT-V3-R4'), { code })
 /** The pointer a temp beside chat.json holds (the switch being made), or undefined. */
 function tempPointer(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return undefined }
@@ -1086,7 +1064,7 @@ function failFlipLink(tc, s) {
     const target = isTempOf(s.home.pointerFile, from) && tempPointer(String(from))
     if (!inj.done && String(to) === s.home.pointerFile && s.home.seeded && target?.sessionId === sourceOf(s) && target.generation === undefined) {
       inj.done = true
-      throw errnoError(V3.errno.eio)
+      throw fsError(V3.errno.eio)
     }
     return link(from, to, ...rest)
   })
@@ -1129,7 +1107,7 @@ function registerR4SameTarget(t) {
     assert.ok(box.bytes !== undefined, "harness: the flip's aside rename was not reached")
     const source = sourceOf(s)
     const j = await s.home.latest()
-    assert.equal(j.state, S.rolledBack, 'the generation is ' + show({ state: j.state, failure: j.failure }) + ', expected rolled-back')
+    assertEnded(j, S.rolledBack)
     assert.ok([V3.code.stepFailed, V3.code.pointerMoved].includes(j.failure?.code), 'failure ' + show(j.failure))
     assert.deepEqual(await s.home.pointer(), { sessionId: source }, 'chat.json')
     assertReferences([p], source, source)
@@ -1159,7 +1137,7 @@ function registerR4Temp(t) {
     patchFs(tc, 'rm', (rm) => async (target, ...rest) => {
       if (!inj.done && isTempOf(s.home.pointerFile, target) && s.home.seeded && sameFile(String(target), s.home.pointerFile) && tempPointer(String(target))?.generation !== undefined) {
         inj.done = true
-        throw errnoError(V3.errno.eperm)
+        throw fsError(V3.errno.eperm)
       }
       return rm(target, ...rest)
     })
@@ -1177,15 +1155,13 @@ function registerR4Temp(t) {
     await assertStored(p, [sourceOf(s), ...idsOf(j)])
   })
 
-  const { old: OLD, next: NEXT } = POINTERS
   tempCase('HT-V3-R4-TEMP-DT-02', 'EPERM on the temp after the link', "durable.swap: the temp's removal after a successful link and folder fsync fails (EPERM) → the switch is done: swap resolves and chat.json holds the new pointer", async (root) => {
     const inj = { linked: false, done: false }
     const w = await swapWorld(root, (op, file, args, world) => {
       if (isOnto(op, args, world.file)) inj.linked = true
-      if (inj.linked && !inj.done && op === 'rm' && isTempOf(world.file, file)) { inj.done = true; return errnoError(V3.errno.eperm) }
+      if (inj.linked && !inj.done && op === 'rm' && isTempOf(world.file, file)) { inj.done = true; return fsError(V3.errno.eperm) }
       return undefined
-    })
-    await fsp.writeFile(w.file, line(OLD))
+    }, OLD)
     await w.durable.swap(w.file, NEXT, OLD)
     assert.ok(inj.done, "harness: the temp's removal after the link was not reached")
     assert.deepEqual(await parsed(w.file), NEXT)
@@ -1239,8 +1215,7 @@ function registerR4OldPointer(t) {
   t('HT-V3-R4-OLDPTR-ST-01', 'plain {sessionId} after a rotation', "after a done rotation chat.json is rewritten as a plain {sessionId: <current manager>} (an older core drops generation and manifest): the next completed boundary still rotates — a new generation ends done and publishes its pointer (no pointer-moved stop); the earlier generation stays done; every session and backup is kept", async (tc) => {
     const s = t9Scope(tc)
     const first = await seededRun(s)
-    const j = await s.home.latest()
-    assert.equal(j.state, S.done, 'harness: the rotation ended ' + show({ state: j.state, failure: j.failure }) + ', not done')
+    const j = assertEnded(await s.home.latest(), S.done, undefined, 'harness: the rotation')
     await first.p.close()
     foreignPointer(s.home, { sessionId: j.successor.sessionId })
     const p = await reopenHome(s)
@@ -1300,7 +1275,7 @@ function registerR4Deadlock(t) {
     assert.notEqual(outcome, HUNG, 'the job hung: the reminder delivery and the flip wait on each other')
     const source = sourceOf(s)
     const j = await s.home.latest()
-    assert.equal(j.state, S.rolledBack, 'the generation is ' + show({ state: j.state, failure: j.failure }) + ', expected rolled-back')
+    assertEnded(j, S.rolledBack)
     assert.deepEqual(await s.home.pointer(), { sessionId: source }, 'chat.json')
     await untilOrFail(async () => messagesWith(await p.events(source), V3.reminder.prompt) > 0, V3.settleMs, 'the reminder on the source').catch(() => {})
     await p.quiet()
@@ -1367,8 +1342,7 @@ function registerNbNoCopy(t) {
   t('HT-V3-NB-NOCOPY-ST-01', 'a full rotation', 'owner decision (no backup): a full rotation to done writes no backup — no folder or file named backup under <home>/fishball/history, no file there with the source log\'s bytes, no backup field in the journal; it never writes the backed-up state nor passes a backup fault point', async (tc) => {
     const s = t9Scope(tc)
     const { p, frozenFile } = await seededRun(s)
-    const j = await s.home.latest()
-    assert.equal(j.state, S.done, 'harness: the rotation ended ' + show({ state: j.state, failure: j.failure }))
+    const j = assertEnded(await s.home.latest(), S.done, undefined, 'harness: the rotation')
     assert.ok(frozenFile?.length > 0, 'harness: no source file at the fence')
     assert.equal(Object.hasOwn(j, V3.noBackup.field), false, 'the journal has a backup field: ' + show(j.backup))
     const history = path.join(s.home.directory, T9.dirs.history)
@@ -1387,8 +1361,7 @@ function registerNbRecord(t) {
   t('HT-V3-NB-RECORD-ST-01', 'frozen bytes and sha256', "the fence journals the source session's stored log file as it is at the fence: journal.frozen = {head, bytes, sha256} (round 5: no unread event digest) with bytes its byte length and sha256 its hex digest; after done, with the source untouched, the file still has exactly those bytes and that digest", async (tc) => {
     const s = t9Scope(tc)
     const { p, frozen, frozenFile } = await seededRun(s)
-    const j = await s.home.latest()
-    assert.equal(j.state, S.done, 'harness: the rotation ended ' + show({ state: j.state, failure: j.failure }))
+    const j = assertEnded(await s.home.latest(), S.done, undefined, 'harness: the rotation')
     assert.ok(frozenFile?.length > 0 && frozen?.length > 0, 'harness: no source snapshot at the fence')
     assert.equal(j.frozen?.head, frozen.length - 1, 'frozen.head is not the fenced head')
     assert.equal(j.frozen?.digest, undefined, 'frozen.digest (nothing reads it) is still written')
@@ -1408,8 +1381,7 @@ function registerNbLate(t) {
       const s = t9Scope(tc)
       const first = await seededRun(s)
       const source = sourceOf(s)
-      let j = await s.home.latest()
-      assert.equal(j.state, S.done, 'harness: the rotation ended ' + show({ state: j.state, failure: j.failure }))
+      let j = assertEnded(await s.home.latest(), S.done, undefined, 'harness: the rotation')
       let p = first.p
       const kept = {}
       if (legacy) {
@@ -1436,8 +1408,7 @@ function registerNbLate(t) {
       await bounded(p.manager.activate())
       await resumeOnce(p)
       const last = await s.home.journalOf(j.generation)
-      assert.equal(last.state, S.rolledBack, 'the generation is ' + show({ state: last.state, failure: last.failure }))
-      assert.equal(last.failure?.code, V3.code.lateWrite, 'failure code')
+      assertEnded(last, S.rolledBack, V3.code.lateWrite)
       assert.deepEqual(await s.home.pointer(), { sessionId: source }, 'chat.json')
       assert.equal(idOf(p.port.live() ?? (await bounded(p.manager.activate())).value), source, 'the manager is not the source')
       assert.ok(holdsText(await p.events(source), LATE.source), 'the late message is no longer in the old session')
@@ -1451,8 +1422,7 @@ function registerNbTamper(t) {
   t('HT-V3-NB-TAMPER-ST-01', 'a header byte inside the recorded prefix', "after done one byte of the source's stored log file inside its recorded prefix is changed (a header byte: the events and their digest stay the same), then chat.json is moved back to the source: before any participant moves the ownership check compares the file prefix with frozen.bytes/sha256 → halt with history-corrupt: the journal stays done (bytes unchanged), no participant is rebound, chat.json as moved, every session kept", async (tc) => {
     const s = t9Scope(tc)
     const { p } = await seededRun(s)
-    const j = await s.home.latest()
-    assert.equal(j.state, S.done, 'harness: the rotation ended ' + show({ state: j.state, failure: j.failure }))
+    const j = assertEnded(await s.home.latest(), S.done, undefined, 'harness: the rotation')
     const source = sourceOf(s)
     const file = (await p.ctx.sessionPersistence.stat(source)).location.path
     const bytes = await fsp.readFile(file)
@@ -1486,8 +1456,7 @@ const NB_API = Object.freeze({
   legacyBackup: Object.freeze({ path: 'history/1/backup/session.v4.jsonl', bytes: 2048, sha256: 'ef'.repeat(32) }),
 })
 
-function registerNbApi() {
-  const t = (id, row, title, fn) => caseTest(id, row, title, {}, fn)
+function registerNbApi(t) {
   const history = async () => (await moduleOf('constants')).HISTORY
   // The state set, the table's rows and the fenced action: HT-CON-ST-02 / -ST-04 (contracts.mjs).
   t('HT-V3-NB-API-EP-03', 'fault points, space, recovery', 'HISTORY.rotation.fault names no backup point (journal:, stage:, seqmap, manifest, pointer, rebind remain); HISTORY.rotation has no spaceCopies; HISTORY.recovery.fenced is [fenced, successor-staged]', async () => {
@@ -1575,11 +1544,10 @@ function step() {
 }
 
 function registerR5Cas(t) {
-  const { old: OLD, next: NEXT, theirs: THEIRS } = POINTERS
   const R = V3.r5
   tempCase('HT-V3-R5-CAS-ST-01', 'first record racing a swap', "a first manager's record (one process) and a rotation's swap old → next (another) interleaved step by step (the record fills its temp after the swap filled its own, the swap's aside rename waits for that, the record's commit waits for the swap): the swap never reports success while chat.json holds the record's value, and the record never replaces the valid pointer that existed", async (root) => {
     const file = path.join(root, T9.dirs.pointer)
-    await fsp.writeFile(file, line(OLD))
+    await fsp.writeFile(file, lineOf(OLD))
     const [swapFilled, recordFilled, swapEnded] = [step(), step(), step()]
     const recordPort = gatedFs(async (op, args) => {
       if (op === SPY.open && isTempOf(file, String(args[0])) && /w/.test(String(args[1]))) await swapFilled.reached()
@@ -1619,8 +1587,7 @@ function registerR5Cas(t) {
         }
         if (inj.failed && !inj.installed && when === 'restore' && isOnto(op, args, world.file)) install(world.file)
         return undefined
-      })
-      await fsp.writeFile(w.file, line(OLD))
+      }, OLD)
       const outcome = w.durable.swap(w.file, NEXT, OLD)
       await outcome.catch(() => {})
       assert.ok(inj.installed, 'harness: the competitor was not installed')
@@ -1632,8 +1599,8 @@ function registerR5Cas(t) {
   /** [row, chat.json before (undefined: none; a string: raw bytes), foreign (the raw text readRecord ignored), the record replaces it]. */
   const RECORDS = [
     ['no file', undefined, undefined, true],
-    ['a valid pointer', line(THEIRS), undefined, false],
-    ['a valid pointer, foreign given', line(THEIRS), line(THEIRS), false],
+    ['a valid pointer', lineOf(THEIRS), undefined, false],
+    ['a valid pointer, foreign given', lineOf(THEIRS), lineOf(THEIRS), false],
     ['not JSON, exactly the ignored bytes', R.notJson, R.notJson, true],
     ['names no session, exactly the ignored bytes', R.noSession, R.noSession, true],
     ['not JSON, changed since it was ignored', R.notJson + R.changed, R.notJson, false],
@@ -1705,15 +1672,13 @@ function registerR5State(t) {
       const g = new GoalScript((await importRuntime('dsh-goal')).GOAL_CHANGE_VERSION)
       const { events } = splitTurn(hooks(g))
       // the Rig's default registers dsh-goal's and dsh-plan-mode's units (b6-fixtures operationalRegistry)
-      const rig = await Rig.create({ events, header: { ...LOG().header, id: FIX.session }, ...(registry ? {} : { operational: null }) })
-      tc.after(() => rig.dispose())
+      const rig = await rigOf({ events, header: { ...LOG().header, id: FIX.session }, ...(registry ? {} : { operational: null }) })
       const proc = await rig.start()
       tc.after(() => proc.rotation.close())
       await rig.until([S.done, S.rolledBack, S.paused])
       const j = await rig.latest()
       if (published) return assert.equal(j.state, S.done, 'the control did not rotate: ' + show({ state: j.state, failure: j.failure }))
-      assert.equal(j.state, S.rolledBack, 'the generation is ' + show({ state: j.state, failure: j.failure }) + ', expected rolled-back')
-      assert.equal(j.failure?.code, V3.r5.verifyFailed, 'failure code')
+      assertEnded(j, S.rolledBack, V3.r5.verifyFailed)
       assert.deepEqual(await rig.pointer(), { sessionId: FIX.session }, 'chat.json left the source')
     }, CASE)
   }
@@ -1814,15 +1779,14 @@ function registerR5LateIo(t) {
     t('HT-V3-R5-LATE-IO-DT-01', row, 'after done the old session accepts a late owner message and the successor reaches a new completed boundary; the late-write size check of the source log gets ' + row + ': ' + (errno ? 'not taken for "no growth": the check defers (logged), the done generation stays and no new rotation starts; once the stat works again the late write is found (the successor written: paused, history-late-write)' : 'nothing to check: the next rotation runs to done'), async (tc) => {
       const s = t9Scope(tc)
       const { p } = await seededRun(s)
-      const j = await s.home.latest()
-      assert.equal(j.state, S.done, 'harness: the rotation ended ' + show({ state: j.state, failure: j.failure }))
+      const j = assertEnded(await s.home.latest(), S.done, undefined, 'harness: the rotation')
       const source = sourceOf(s)
       const log = (await p.ctx.sessionPersistence.stat(source)).location.path
       await lateWrite(p, source, LATE.source)
       // the whole host query fails: DSH's stat of the source (round 5: it was outside the retry)
       const broken = { now: Boolean(errno) }
       const stat = p.store.stat.bind(p.store)
-      p.store.stat = async (id, ...rest) => { if (broken.now && id === source) throw errnoError(errno); return stat(id, ...rest) }
+      p.store.stat = async (id, ...rest) => { if (broken.now && id === source) throw fsError(errno); return stat(id, ...rest) }
       if (!errno) await fsp.rm(path.dirname(log), { recursive: true, force: true })
       const generations = await s.home.generations()
       await p.boundary(p.port.live() ?? (await bounded(p.manager.activate())).value)
@@ -1838,8 +1802,7 @@ function registerR5LateIo(t) {
       broken.now = false
       await resumeOnce(p)
       const last = await s.home.journalOf(j.generation)
-      assert.equal(last.state, S.paused, 'the late write was not found once the stat worked: ' + show({ state: last.state, failure: last.failure }))
-      assert.equal(last.failure?.code, V3.code.lateWrite, 'failure code')
+      assertEnded(last, S.paused, V3.code.lateWrite)
     })
   }
 }
@@ -1851,7 +1814,6 @@ function registerR5LateIo(t) {
  * after which the process dies (every later op fails). Answers the world after the swap settled, with a restarted port.
  */
 async function crashedSwap(root, diesAfter, onSync = () => {}) {
-  const { old: OLD, next: NEXT } = POINTERS
   const inj = { linked: false, failed: false, dying: false, crashed: false }
   const w = await swapWorld(root, (op, target, args, world) => {
     inj.crashed ||= inj.dying
@@ -1864,8 +1826,7 @@ async function crashedSwap(root, diesAfter, onSync = () => {}) {
     }
     inj.dying = inj.failed && diesAfter(op, args, world)
     return undefined
-  })
-  await fsp.writeFile(w.file, line(OLD))
+  }, OLD)
   await w.durable.swap(w.file, NEXT, OLD).catch(() => {})
   assert.ok(inj.crashed, 'harness: the crash point was not reached')
   w.restarted = (await moduleOf('durable')).createDurableFiles(undefined, { root })
@@ -1873,12 +1834,11 @@ async function crashedSwap(root, diesAfter, onSync = () => {}) {
 }
 
 function registerR6Window() {
-  const { old: OLD, next: NEXT, theirs: THEIRS } = POINTERS
   tempCase('HT-V3-R6-WINDOW-DT-01', 'theirs installed, crash after the take-back moved it', "durable.swap old → next: another writer installs theirs, the folder fsync fails (EIO) and the process dies right after the take-back moved chat.json off its name: a restart's repair puts theirs back as chat.json (never old from chat.json.prev alone), under no other name", async (root) => {
     const w = await crashedSwap(root, (op, args, world) => op === SPY.rename && String(args[0]) === world.file, (world) => installTheirs(world.file))
     await w.restarted.repair(w.file)
     assert.deepEqual(await parsed(w.file), plain(THEIRS), 'chat.json after the repair')
-    const names = fs.readdirSync(root).filter((name) => path.join(root, name) !== w.file && fs.readFileSync(path.join(root, name), 'utf8') === line(THEIRS))
+    const names = fs.readdirSync(root).filter((name) => path.join(root, name) !== w.file && fs.readFileSync(path.join(root, name), 'utf8') === lineOf(THEIRS))
     assert.deepEqual(names, [], 'theirs is also kept under ' + names)
   })
   tempCase('HT-V3-R6-WINDOW-DT-02', 'crash after the put-back link', "durable.swap old → next: the folder fsync fails (EIO), the take-back links chat.json.prev back and the process dies before dropping that name (two names, one file): after a restart's repair no alias is left and the next two switches (old → next, next → theirs) succeed", async (root) => {
@@ -1894,13 +1854,11 @@ function registerR6Window() {
 // ---------------------------------------------------------------- R6-WAIT: a deferred switch back keeps the job waiting
 function registerR6Wait(t) {
   t('HT-V3-R6-WAIT-ST-01', 'late write, the switch back deferred', "B6 rig: after done the old source accepts a late owner message while the manager is busy (the flip's quiesce defers): the job waits — the done generation stays the latest and no new generation is even considered (enabled() not asked), so the late write stays watched; once idle the next job switches back: rolled-back (history-late-write)", async (tc) => {
-    const rig = await Rig.create()
-    tc.after(() => rig.dispose())
+    const rig = await rigOf()
     const proc = await rig.start()
     tc.after(() => proc.rotation.close())
     await rig.until([S.done, S.rolledBack, S.paused])
-    const j = await rig.latest()
-    assert.equal(j.state, S.done, 'harness: the rotation ended ' + show({ state: j.state, failure: j.failure }))
+    const j = assertEnded(await rig.latest(), S.done, undefined, 'harness: the rotation')
     await rig.store.append(rig.source, [LOG().events.find((e) => e.type === T9.event.user)])
     proc.manager.refuse = V3.r6.busy
     const asked = proc.enabledCalls.length

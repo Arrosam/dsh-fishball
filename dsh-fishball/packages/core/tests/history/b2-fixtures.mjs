@@ -9,15 +9,24 @@
  *   partitions (0, 1 and many turns; with and without an owner message; multi-step).
  * - storedHeaderOf, dshVerdict: DSH's own checks, Session.create and the stored-V4
  *   restoreReleasedV4Artifact (G0-2: the second refuses logs the first accepts).
+ * - openHost: an in-process cordis host with DSH's real persistence and workspace (b2-store, b7-verify).
  */
+import fs from 'node:fs'
 import path from 'node:path'
 import { importBound } from 'fishball-test-helpers/bind'
 import { importRuntime } from 'fishball-test-helpers/runtime'
+import { TempDirsHelper } from 'fishball-test-helpers/temp-dirs'
 
 /** fishball-core's folder (tests/history/ is two levels below it). */
-const CORE = path.join(import.meta.dirname, '..', '..')
+export const CORE = path.join(import.meta.dirname, '..', '..')
 export const moduleOf = (name) => importBound(path.join(CORE, 'src', 'history', name + '.js'))
 export const historyOf = async () => (await moduleOf('constants')).HISTORY
+/** A value in an assertion message (undefined spelled out). */
+export const show = (value) => value === undefined ? 'undefined' : JSON.stringify(value)
+export const deepFreeze = (value) => {
+  if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) Object.values(Object.freeze(value)).forEach(deepFreeze)
+  return value
+}
 
 /** The B2 contract (the block's relayed requirements; ARCHITECTURE.md §2.1, §2.2, §2.4, §7 G0). */
 export const REQ = Object.freeze({
@@ -114,4 +123,32 @@ export async function dshVerdict(events, header) {
     create: attempt(() => Session.create(header.id, structuredClone(events), structuredClone(stored), 0)),
     stored: attempt(() => restoreReleasedV4Artifact({ header: structuredClone(stored), inheritedEventCount: 0, events: structuredClone(events) }, KNOWN_SESSION_EVENT_TYPES)),
   }
+}
+
+/** The host's home layout and DSH plugins in load order: [package, loaded as a module row (apply export) or its default class, config(home)]. */
+const HOST = Object.freeze({
+  dirs: Object.freeze({ storage: 'storage', sessions: 'sessions', cwd: 'work' }),
+  plugins: Object.freeze([
+    ['dsh-session', false, () => ({})],
+    ['dsh-storage', false, () => ({})],
+    ['dsh-storage-json', true, (home) => ({ root: path.join(home, HOST.dirs.storage) })],
+    ['dsh-storage-domain', true, () => ({ backend: 'json' })],
+    ['dsh-session-persistence-jsonl', true, (home) => ({ root: path.join(home, HOST.dirs.sessions), compression: 'none' })],
+    ['dsh-workspace', false, () => ({})],
+  ]),
+})
+/** One host over a fresh home (temp prefix) whose session-query row is [package, config], closed and removed after the case. */
+export async function openHost(t, prefix, [query, config] = ['dsh-session-query', {}]) {
+  const dirs = new TempDirsHelper()
+  const home = dirs.make(prefix)
+  const cwd = path.join(home, HOST.dirs.cwd)
+  fs.mkdirSync(cwd)
+  const { Context } = await importRuntime('cordis')
+  const ctx = new Context()
+  t.after(async () => { await ctx.fiber.dispose(); dirs.removeAll() })
+  for (const [name, row, configOf] of [...HOST.plugins, [query, false, () => config]]) {
+    const mod = await importRuntime(name)
+    await ctx.plugin(row ? mod : mod.default, configOf(home)).await()
+  }
+  return { ctx, home, cwd, store: new (await moduleOf('session-store')).SessionStore(ctx) }
 }

@@ -16,7 +16,8 @@ import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { REQ as DUR, assertDurableOrder, contentOf, exists, historyModule, modeOf, rejectsHistory, spyFs, tempCase } from './b4-durable.mjs'
+import { REQ as DUR, assertDurableOrder, contentOf, exists, modeOf, rejectsHistory, spyFs, tempCase } from './b4-durable.mjs'
+import { moduleOf, show } from './b2-fixtures.mjs'
 
 /** §2.3 and the B4 interface spec, restated; never read from the implementation. */
 const REQ = Object.freeze({
@@ -29,7 +30,6 @@ const REQ = Object.freeze({
   paused: 'paused',
   /** done alone keeps two edges: to rolled-back (I5 pointer moved back, I6 flip back) and to paused (I6). */
   done: 'done',
-  /** Every state pending … published may end rolled-back or paused (the fence's archive-verified too). */
   /** §2.5: pending … archive-verified retry from planned. */
   reuseArchives: Object.freeze(['pending', 'planned', 'archived', 'archive-verified']),
   retryState: 'planned',
@@ -47,6 +47,7 @@ const REQ = Object.freeze({
 const ALL_STATES = Object.freeze([...REQ.success, ...REQ.terminal.filter((s) => !REQ.success.includes(s))])
 const STEPPING = Object.freeze(REQ.success.filter((s) => !REQ.terminal.includes(s)))
 const nextOf = (state) => REQ.success[REQ.success.indexOf(state) + 1]
+/** Every state pending … published may end rolled-back or paused (the fence's archive-verified too). */
 const FAILURE_EDGES = Object.freeze([REQ.rolledBack, REQ.paused])
 /** The oracle: a stepping state → itself, next, a failure edge or the recovery retry; done → a failure edge only; nothing
  * from rolled-back, paused or an unknown state. */
@@ -71,13 +72,12 @@ const MANIFEST = Object.freeze({
 const SEQMAP = Object.freeze({ seqs: [{ successorSeq: 0, source: { sessionId: 'src-1', seq: 41 } }], turns: [{ sourceTurn: 7, successorTurn: 1 }] })
 const MANAGER = 'session-fishball-manager-1'
 const NEW_POINTER = Object.freeze({ sessionId: 'succ-1', generation: 1, manifest: 'history/1/manifest.json' })
-const show = (value) => value === undefined ? 'undefined' : JSON.stringify(value)
 const raw = (value) => JSON.stringify(value) + DUR.newline
 /** A pointer whose JSON.stringify is exactly length characters. */
 const pointerOfLength = (length) => ({ sessionId: 'x'.repeat(length - JSON.stringify({ sessionId: '' }).length) })
 
 export function registerJournalCases() {
-  const journal = () => historyModule('journal')
+  const journal = () => moduleOf('journal')
   /** A store over <root>/fishball with now() = NOW; files: the real durable files unless given. */
   const storeIn = async (root, files) => {
     const { createJournalStore } = await journal()
@@ -91,6 +91,8 @@ export function registerJournalCases() {
     await fsp.writeFile(file, text)
   }
   const seedJournal = (store, journalValue) => writeRaw(store.paths(journalValue.generation).journal, raw(journalValue))
+  /** The real durable files with the members wrap(real) answers replaced. */
+  const durableWith = async (wrap) => { const real = (await moduleOf('durable')).createDurableFiles(); return Object.freeze({ ...real, ...wrap(real) }) }
 
   // ============================================================== legalTransition (ST: every state × every state)
   for (const from of [...ALL_STATES, ...REQ.unknownStates, undefined]) {
@@ -282,14 +284,11 @@ export function registerJournalCases() {
 
   // ============================================================== the pointer goes through files.swap (DT), fsync order (ST)
   tempCase('HT-JNL-DT-05', 'pointer', 'the pointer is written once through files.swap(pointerFile, pointer, expected) and never through writeJson', async (root) => {
-    const { createDurableFiles } = await historyModule('durable')
-    const real = createDurableFiles()
     const calls = []
-    const files = Object.freeze({
-      ...real,
+    const files = await durableWith((real) => ({
       writeJson: (file, value) => { calls.push(['writeJson', file]); return real.writeJson(file, value) },
       swap: (file, value, expected, check) => { calls.push(['swap', file, value, expected]); return real.swap(file, value, expected, check) },
-    })
+    }))
     const { store, pointerFile } = await storeIn(root, files)
     await writeRaw(pointerFile, raw({ sessionId: MANAGER }))
     await store.writePointer(NEW_POINTER, { sessionId: MANAGER })
@@ -303,16 +302,14 @@ export function registerJournalCases() {
   ]
   for (const [row, write, fileOf] of WRITERS) {
     tempCase('HT-JNL-DT-05', row, 'the ' + row + ' is written once through files.writeJson at its path', async (root) => {
-      const { createDurableFiles } = await historyModule('durable')
-      const real = createDurableFiles()
       const calls = []
-      const files = Object.freeze({ ...real, writeJson: (file, value) => { calls.push(file); return real.writeJson(file, value) } })
+      const files = await durableWith((real) => ({ writeJson: (file, value) => { calls.push(file); return real.writeJson(file, value) } }))
       const { store, pointerFile } = await storeIn(root, files)
       await write(store)
       assert.deepEqual(calls, [fileOf(store, pointerFile)])
     })
     tempCase('HT-JNL-ST-04', row, 'the ' + row + ' write is durable through the fs port: temp open → fsync → rename → folder fsync', async (root) => {
-      const { createDurableFiles } = await historyModule('durable')
+      const { createDurableFiles } = await moduleOf('durable')
       const spy = spyFs()
       const { store, pointerFile } = await storeIn(root, createDurableFiles(spy.port))
       await write(store)

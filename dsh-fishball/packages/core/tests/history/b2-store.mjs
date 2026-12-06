@@ -15,24 +15,9 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { importRuntime } from 'fishball-test-helpers/runtime'
-import { TempDirsHelper } from 'fishball-test-helpers/temp-dirs'
-import { HEADER, MANY_TURNS, REQ, dshVerdict, historyOf, moduleOf, storedHeaderOf, turnsOf } from './b2-fixtures.mjs'
+import { HEADER, MANY_TURNS, REQ, dshVerdict, historyOf, moduleOf, openHost, storedHeaderOf, turnsOf } from './b2-fixtures.mjs'
 
-const DIRS = Object.freeze({ storage: 'storage', sessions: 'sessions', cwd: 'work', otherCwd: 'elsewhere' })
-const HOST = Object.freeze({
-  tempPrefix: 'fbtest-ht-b2-store-',
-  /** DSH plugins in load order: [package, loaded as a module row (apply export) or its default class, config(home)]. */
-  plugins: Object.freeze([
-    ['dsh-session', false, () => ({})],
-    ['dsh-storage', false, () => ({})],
-    ['dsh-storage-json', true, (home) => ({ root: path.join(home, DIRS.storage) })],
-    ['dsh-storage-domain', true, () => ({ backend: 'json' })],
-    ['dsh-session-persistence-jsonl', true, (home) => ({ root: path.join(home, DIRS.sessions), compression: 'none' })],
-    ['dsh-workspace', false, () => ({})],
-    ['dsh-session-query', false, () => ({})],
-  ]),
-})
+const HOST = Object.freeze({ tempPrefix: 'fbtest-ht-b2-store-', otherCwd: 'elsewhere' })
 const SIZES = Object.freeze({ 'zero turns': 0, 'one turn': 1, ['many turns (' + MANY_TURNS + ')']: MANY_TURNS })
 const ID = Object.freeze({ a: HEADER.id + '-a', b: HEADER.id + '-b', never: HEADER.id + '-never-staged' })
 const GARBAGE = 'not a session log\n'
@@ -42,25 +27,16 @@ const UNKNOWN_EVENT = 'fishball/not-a-dsh-event'
 
 /** One host over a fresh home, closed and removed after the case. */
 async function openWorld(t) {
-  const dirs = new TempDirsHelper()
-  const home = dirs.make(HOST.tempPrefix)
-  const cwd = path.join(home, DIRS.cwd)
-  const otherCwd = path.join(home, DIRS.otherCwd)
-  for (const dir of [cwd, otherCwd]) fs.mkdirSync(dir)
-  const { Context } = await importRuntime('cordis')
-  const ctx = new Context()
-  t.after(async () => { await ctx.fiber.dispose(); dirs.removeAll() })
-  for (const [name, row, config] of HOST.plugins) {
-    const mod = await importRuntime(name)
-    await ctx.plugin(row ? mod : mod.default, config(home)).await()
-  }
+  const { ctx, home, cwd, store } = await openHost(t, HOST.tempPrefix)
+  const otherCwd = path.join(home, HOST.otherCwd)
+  fs.mkdirSync(otherCwd)
   const S = await moduleOf('session-store')
   const { archiveEvents } = await moduleOf('archive-events')
   const persistence = ctx.get(REQ.services.persistence)
   const registry = ctx.get(REQ.services.workspaces)
   const world = {
     ctx, S, cwd, otherCwd, persistence, registry,
-    store: new S.SessionStore(ctx),
+    store,
     header: (id, patch = {}) => ({ ...HEADER, id, cwd, ...patch }),
     eventsFor: (header, turns = turnsOf(1)) => archiveEvents(turns, header),
     /** Stage the default one-turn log under id; answers {header, events}. */
@@ -92,17 +68,15 @@ const withText = (events, value) => events.map((e) => e.type !== REQ.event.assis
 const reseq = (events) => events.map((e, seq) => ({ ...e, seq }))
 
 export function registerStoreCases() {
-  const t = (id, row, title, fn) => caseTest(id, row, title, fn)
-
   // ============================================================== HISTORY additions (EP)
-  t('HT-STO-EP-01', 'vocabulary', 'HISTORY has storedHeader, digest sha256/hex, lease access write and the two store log codes', async () => {
+  caseTest('HT-STO-EP-01', 'vocabulary', 'HISTORY has storedHeader, digest sha256/hex, lease access write and the two store log codes', async () => {
     const h = await historyOf()
     assert.deepEqual({ ...h.storedHeader }, { ...REQ.storedHeader })
     assert.deepEqual({ ...h.digest }, { algorithm: REQ.digest.algorithm, encoding: REQ.digest.encoding })
     assert.equal(h.leaseAccess, REQ.leaseAccess)
     for (const [key, code] of Object.entries(REQ.logCode)) assert.equal(h.logCode[key], code, key)
   })
-  t('HT-STO-EP-03', 'operations', 'SessionStore offers stage, readCold, lease and stat, and no retire, restore or remove (§2.10 I1, I2)', async (tc) => {
+  caseTest('HT-STO-EP-03', 'operations', 'SessionStore offers stage, readCold, lease and stat, and no retire, restore or remove (§2.10 I1, I2)', async (tc) => {
     const w = await openWorld(tc)
     for (const name of REQ.storeMethods) assert.equal(typeof w.store[name], 'function', name)
     for (const name of REQ.withdrawnStoreMethods) assert.equal(w.store[name], undefined, name)
@@ -112,7 +86,7 @@ export function registerStoreCases() {
   const digestOf = async (events) => (await moduleOf('session-store')).eventsDigest(events)
   const base = async () => (await moduleOf('archive-events')).archiveEvents(turnsOf(2), HEADER)
   for (const [row, other] of [['empty list', () => []], ['a log', (events) => events]]) {
-    t('HT-STO-BVA-01', row, 'eventsDigest of ' + row + ' is a 64-digit lower-case hex sha256', async () => {
+    caseTest('HT-STO-BVA-01', row, 'eventsDigest of ' + row + ' is a 64-digit lower-case hex sha256', async () => {
       assert.match(await digestOf(other(await base())), REQ.digest.pattern)
     })
   }
@@ -126,7 +100,7 @@ export function registerStoreCases() {
     ['one event more', (e) => [...e, { ...e.at(-1), seq: e.length }], false],
     ['two events swapped', (e) => [e[1], e[0], ...e.slice(2)], false],
   ]) {
-    t('HT-STO-EP-02', row, 'eventsDigest with ' + row + ' is ' + (same ? 'equal' : 'different'), async () => {
+    caseTest('HT-STO-EP-02', row, 'eventsDigest with ' + row + ' is ' + (same ? 'equal' : 'different'), async () => {
       const events = await base()
       const [a, b] = [await digestOf(events), await digestOf(change(events))]
       assert.equal(a === b, same, a + ' vs ' + b)
@@ -135,7 +109,7 @@ export function registerStoreCases() {
 
   // ============================================================== stage: fresh (BVA), header completion (DT)
   for (const [row, count] of Object.entries(SIZES)) {
-    t('HT-STO-ST-01', row, row + ': stage writes the stored V4 header, readCold returns the events, listed and attached to the cwd workspace', async (tc) => {
+    caseTest('HT-STO-ST-01', row, row + ': stage writes the stored V4 header, readCold returns the events, listed and attached to the cwd workspace', async (tc) => {
       const w = await openWorld(tc)
       const { header, events } = await w.staged(ID.a, turnsOf(count))
       assert.deepEqual((await w.store.stat(ID.a))?.header, await storedHeaderOf(header))
@@ -148,7 +122,7 @@ export function registerStoreCases() {
     ['caller version, isSeeded and delegationDepth', { version: 3, isSeeded: true, delegationDepth: 2 }, {}],
     ['agentPreset', { agentPreset: 'fishball' }, { agentPreset: 'fishball' }],
   ]) {
-    t('HT-STO-DT-01', row, 'stage with ' + row + ': version and storedHeader always win, other fields are kept', async (tc) => {
+    caseTest('HT-STO-DT-01', row, 'stage with ' + row + ': version and storedHeader always win, other fields are kept', async (tc) => {
       const w = await openWorld(tc)
       const header = w.header(ID.a)
       await w.store.stage({ ...header, ...patch }, w.eventsFor(header))
@@ -164,7 +138,7 @@ export function registerStoreCases() {
     ['turns numbered from 2 (stored-V4 only)', (e) => e.map((x) => typeof x.data?.turn === 'number' ? { ...x, data: { ...x.data, turn: x.data.turn + 1 } } : x)],
     ['the system head before turn 1', (e) => reseq([e.find((x) => x.type === REQ.event.system), ...e.filter((x) => x.type !== REQ.event.system)])],
   ]) {
-    t('HT-STO-DT-02', row, 'stage of a log with ' + row + ' rejects history-invalid-log and stores nothing', async (tc) => {
+    caseTest('HT-STO-DT-02', row, 'stage of a log with ' + row + ' rejects history-invalid-log and stores nothing', async (tc) => {
       const w = await openWorld(tc)
       const header = w.header(ID.a)
       const events = broken(w.eventsFor(header))
@@ -183,7 +157,7 @@ export function registerStoreCases() {
     ['detached in between (attaches again)', async (w) => (await w.registry.resolveByPath(w.cwd)).detachSession(ID.a), {}],
     ['caller fixed fields that storedHeader overrides', async () => {}, { version: 3, isSeeded: true, delegationDepth: 2 }],
   ]) {
-    t('HT-STO-ST-02', row, 'stage twice, ' + row + ': resolves, the log is unchanged and the session attached', async (tc) => {
+    caseTest('HT-STO-ST-02', row, 'stage twice, ' + row + ': resolves, the log is unchanged and the session attached', async (tc) => {
       const w = await openWorld(tc)
       const { header, events } = await w.staged(ID.a)
       const size = (await w.store.stat(ID.a)).sizeBytes
@@ -202,7 +176,7 @@ export function registerStoreCases() {
     ['another cwd', (w, h, e) => [{ ...h, cwd: w.otherCwd }, e]],
     ['an agentPreset added', (w, h, e) => [{ ...h, agentPreset: 'fishball' }, e]],
   ]) {
-    t('HT-STO-DT-03', row, 'stage of an existing id with ' + row + ' rejects history-id-conflict; the stored log is unchanged', async (tc) => {
+    caseTest('HT-STO-DT-03', row, 'stage of an existing id with ' + row + ' rejects history-id-conflict; the stored log is unchanged', async (tc) => {
       const w = await openWorld(tc)
       const { header, events } = await w.staged(ID.a)
       const before = await w.store.stat(ID.a)
@@ -215,7 +189,7 @@ export function registerStoreCases() {
     ['no readable header', () => GARBAGE],
     ['header kept, events corrupt', (bytes) => bytes.split(LINE)[0] + LINE + GARBAGE],
   ]) {
-    t('HT-STO-DT-04', row, 'stage over an existing log with ' + row + ' rejects history-id-conflict and leaves its bytes as they are', async (tc) => {
+    caseTest('HT-STO-DT-04', row, 'stage over an existing log with ' + row + ' rejects history-id-conflict and leaves its bytes as they are', async (tc) => {
       const w = await openWorld(tc)
       const { header, events } = await w.staged(ID.a)
       const file = (await w.store.stat(ID.a)).location.path
@@ -227,7 +201,7 @@ export function registerStoreCases() {
   }
 
   // ============================================================== lease (ST)
-  t('HT-STO-ST-03', 'lease', 'lease: free → held (a second lease rejects SessionAlreadyOwnedError) → released → held again; release twice is harmless', async (tc) => {
+  caseTest('HT-STO-ST-03', 'lease', 'lease: free → held (a second lease rejects SessionAlreadyOwnedError) → released → held again; release twice is harmless', async (tc) => {
     const w = await openWorld(tc)
     await w.staged(ID.a)
     const first = await w.store.lease(ID.a)

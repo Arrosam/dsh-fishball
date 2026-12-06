@@ -20,7 +20,7 @@ import { caseTest } from 'fishball-test-helpers/cases'
 import { sleep } from 'fishball-test-helpers/wait'
 import { INPROC, eventually, openInproc } from '../manager/inproc.mjs'
 import { RFIX, T, accepted, admittedOnce, busyWorld, listOf, oneShot, storeText } from '../manager/reminder-fixture.mjs'
-import { ID, REQ, assertNotWritten, changeOf, fileState } from './b5-fixtures.mjs'
+import { ID, REQ, assertNotWritten, changeOf, fileState, holdOnce } from './b5-fixtures.mjs'
 
 const t = (id, row, title, fn) => caseTest(id, row, title, T, fn)
 const MAX = INPROC.store.maxBytes
@@ -49,18 +49,12 @@ const paddedTo = (bytes) => (text) => {
 
 /** Holds the turn that claims `marker` at DSH's pre-step (handed, before admission) until `release()`. */
 function holdClaim(agent, marker) {
-  const reached = Promise.withResolvers()
-  const gate = Promise.withResolvers()
-  let held = false
+  const claim = holdOnce()
   agent.ctx.on(INPROC.preStep, async (input, next) => {
-    if (!held && JSON.stringify(input.messages ?? []).includes(marker)) {
-      held = true
-      reached.resolve()
-      await gate.promise
-    }
+    if (JSON.stringify(input.messages ?? []).includes(marker)) await claim.hold()
     return next()
   })
-  return { reached: reached.promise, release: () => gate.resolve() }
+  return claim
 }
 
 export function registerRebindReminderCases() {

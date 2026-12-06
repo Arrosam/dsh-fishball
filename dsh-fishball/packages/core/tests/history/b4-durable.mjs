@@ -17,14 +17,10 @@
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import { importBound } from 'fishball-test-helpers/bind'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { frozenData } from 'fishball-test-helpers/frozen'
 import { TempDirsHelper } from 'fishball-test-helpers/temp-dirs'
-
-/** fishball-core's folder (tests/history/ is two levels below it). */
-const CORE = path.join(import.meta.dirname, '..', '..')
-export const historyModule = (name) => importBound(path.join(CORE, 'src', 'history', name + '.js'))
+import { moduleOf } from './b2-fixtures.mjs'
 
 /** The B4 requirements as the interface spec states them; never read from the implementation. */
 export const REQ = Object.freeze({
@@ -148,7 +144,7 @@ export const tempCase = (id, row, title, fn) => caseTest(id, row, title, () => t
 
 export function registerDurableCases() {
   const t = tempCase
-  const durable = () => historyModule('durable')
+  const durable = () => moduleOf('durable')
   const filesWith = async (options) => {
     const spy = spyFs(options)
     return { ...spy, files: (await durable()).createDurableFiles(spy.port) }
@@ -164,7 +160,7 @@ export function registerDurableCases() {
     assert.deepEqual(JSON.parse(JSON.stringify(named)), JSON.parse(JSON.stringify(REQ.durable)))
   })
   t('HT-DUR-EP-02', 'HistoryError', 'errors.js exports HistoryError, an Error subclass, and the errors durable files throw are its instances', async (root) => {
-    const { HistoryError } = await historyModule('errors')
+    const { HistoryError } = await moduleOf('errors')
     const { createDurableFiles } = await durable()
     assert.equal(typeof HistoryError, 'function')
     assert.ok(HistoryError.prototype instanceof Error)

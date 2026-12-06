@@ -12,16 +12,12 @@
  * multilingual text, search errors), ST (check order across segments).
  */
 import assert from 'node:assert/strict'
-import fs from 'node:fs'
-import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { importRuntime } from 'fishball-test-helpers/runtime'
 import { generate } from 'fishball-test-helpers/session-fixture'
-import { TempDirsHelper } from 'fishball-test-helpers/temp-dirs'
-import { moduleOf } from './b2-fixtures.mjs'
-import { sharedRegistry } from './b6-fixtures.mjs'
+import { deepFreeze, moduleOf, openHost } from './b2-fixtures.mjs'
+import { searchDisabledError as disabledError, sharedRegistry } from './b6-fixtures.mjs'
 import {
-  CONTEXT, FakeQuery, FakeStore, OFFLOAD, OK, PLAN, REQ, archiveId, cursorOf, deepFreeze, eventsOf, failed, managerLog,
+  CONTEXT, FakeQuery, FakeStore, OFFLOAD, OK, PLAN, REQ, archiveId, cursorOf, eventsOf, failed, managerLog,
   planOf, restaged, storedOf, text, turnsOf, verifyOf, withGap,
 } from './b7-fixtures.mjs'
 
@@ -54,15 +50,9 @@ async function runArchive({ rows = BASE, ranges = HALVES, planPatch, tamper, que
   return { verdict, plan, store, search, log }
 }
 const cwdFilter = (cwd = PLAN.cwd) => [{ kind: REQ.cwdFilter, values: [cwd] }]
-const disabledError = async () => {
-  const { SessionQueryError } = await importRuntime('dsh-session-query')
-  return new SessionQueryError('content search is off', REQ.hostSearchDisabled)
-}
 
 export function registerVerifyCases() {
-  const t = (id, row, title, fn) => caseTest(id, row, title, fn)
-
-  t('HT-VER-EP-01', 'exports', 'verify.js exports verifyArchive and verifyContext; HISTORY carries both verdict codes', async () => {
+  caseTest('HT-VER-EP-01', 'exports', 'verify.js exports verifyArchive and verifyContext; HISTORY carries both verdict codes', async () => {
     const verify = await verifyOf()
     assert.equal(typeof verify.verifyArchive, 'function')
     assert.equal(typeof verify.verifyContext, 'function')
@@ -92,11 +82,11 @@ export function registerVerifyCases() {
     ['a start of -1', BASE, [[-1, 2], [2, 4]], failed(R.segments)],
     ['zero turns, a range of one', [], [[0, 1]], failed(R.segments)],
   ]) {
-    t('HT-VER-DT-01', row, 'tiling with ' + row + ' → ' + (expected.ok ? 'ok' : expected.reason), async () => {
+    caseTest('HT-VER-DT-01', row, 'tiling with ' + row + ' → ' + (expected.ok ? 'ok' : expected.reason), async () => {
       assert.deepEqual((await runArchive({ rows, ranges })).verdict, expected)
     })
   }
-  t('HT-VER-EP-02', 'malformed plan', 'a segment without turnRange is a segments verdict, never a throw', async () => {
+  caseTest('HT-VER-EP-02', 'malformed plan', 'a segment without turnRange is a segments verdict, never a throw', async () => {
     const { verdict } = await runArchive({ planPatch: (plan) => { delete plan.segments[1].turnRange } })
     assert.deepEqual(verdict, failed(R.segments))
   })
@@ -111,11 +101,11 @@ export function registerVerifyCases() {
     ['the same seq of another session', (p) => { p.turns[3].user.source = { sessionId: PLAN.otherSource, seq: p.turns[0].user.source.seq } }, OK],
     ['an entry with two distinct refs', (p) => { p.turns[0].assistant[0].sources.push({ sessionId: PLAN.otherSource, seq: 0 }) }, OK],
   ]) {
-    t('HT-VER-DT-02', row, 'SourceRefs with ' + row + ' → ' + (expected.ok ? 'ok' : expected.reason), async () => {
+    caseTest('HT-VER-DT-02', row, 'SourceRefs with ' + row + ' → ' + (expected.ok ? 'ok' : expected.reason), async () => {
       assert.deepEqual((await runArchive({ planPatch: patch })).verdict, expected)
     })
   }
-  t('HT-VER-EP-03', 'equal text', 'equal text under two identities is fine', async () => {
+  caseTest('HT-VER-EP-03', 'equal text', 'equal text under two identities is fine', async () => {
     const same = ['Same words again', 'Same reply again']
     assert.deepEqual((await runArchive({ rows: [same, same, same, same] })).verdict, OK)
   })
@@ -142,11 +132,11 @@ export function registerVerifyCases() {
     ['segment.digest not the log\'s', { planPatch: (p) => { p.segments[1].digest = ZERO_DIGEST } }],
     ['segment.digest of the other segment', { planPatch: (p) => { p.segments[1].digest = p.segments[0].digest } }],
   ]) {
-    t('HT-VER-EP-04', row, 'archive 1 with ' + row + ' → parity', async () => {
+    caseTest('HT-VER-EP-04', row, 'archive 1 with ' + row + ' → parity', async () => {
       assert.deepEqual((await runArchive(options)).verdict, failed(R.parity))
     })
   }
-  t('HT-VER-EP-05', 'cwd argument', 'every archive stored in the plan cwd but verified for another cwd → parity', async () => {
+  caseTest('HT-VER-EP-05', 'cwd argument', 'every archive stored in the plan cwd but verified for another cwd → parity', async () => {
     assert.deepEqual((await runArchive({ cwd: PLAN.otherCwd })).verdict, failed(R.parity))
   })
 
@@ -169,14 +159,14 @@ export function registerVerifyCases() {
     ['a one-letter text', [[undefined, 'a']], 'a'],
     ['a token beside emoji and whitespace', [['👍 ✅', '  \n zephyr \t']], 'zephyr'],
   ]) {
-    t('HT-VER-EP-07', row, 'probe term with ' + row + ' is ' + JSON.stringify(term), async () => {
+    caseTest('HT-VER-EP-07', row, 'probe term with ' + row + ' is ' + JSON.stringify(term), async () => {
       const { verdict, search } = await runArchive({ rows, ranges: WHOLE(rows) })
       assert.equal(search.requests.length, 1)
       assert.equal(search.requests[0].query.toLowerCase(), term.toLowerCase())
       assert.deepEqual(verdict, OK)
     })
   }
-  t('HT-VER-EP-08', 'per segment', 'each segment probes its own rarest token and only its own text', async () => {
+  caseTest('HT-VER-EP-08', 'per segment', 'each segment probes its own rarest token and only its own text', async () => {
     const rows = [[undefined, 'plum plum mango'], [undefined, 'mango mango kiwi kiwi lime']]
     const { verdict, search } = await runArchive({ rows, ranges: [[0, 1], [1, 2]] })
     assert.deepEqual(search.requests.map((r) => r.query.toLowerCase()), ['mango', 'lime'])
@@ -190,13 +180,13 @@ export function registerVerifyCases() {
     ['punctuation only', [['...', '?! — ;']]],
     ['emoji only', [['👍 ✅', '🙂📎']]],
   ]) {
-    t('HT-VER-BVA-01', row, 'a segment with ' + row + ' verifies by parity only: ok, no search call', async () => {
+    caseTest('HT-VER-BVA-01', row, 'a segment with ' + row + ' verifies by parity only: ok, no search call', async () => {
       const { verdict, search } = await runArchive({ rows, ranges: WHOLE(rows), query: { error: await disabledError() } })
       assert.deepEqual(verdict, OK)
       assert.equal(search.requests.length, 0)
     })
   }
-  t('HT-VER-BVA-02', 'whitespace parity', 'a whitespace-only segment still fails parity on one changed block', async () => {
+  caseTest('HT-VER-BVA-02', 'whitespace parity', 'a whitespace-only segment still fails parity on one changed block', async () => {
     const rows = [['   ', '\n\t ']]
     const { verdict, search } = await runArchive({ rows, ranges: WHOLE(rows), tamper: restaged(0, (ts) => { ts[0].user.blocks[0].text += ' ' }) })
     assert.deepEqual(verdict, failed(R.parity))
@@ -211,7 +201,7 @@ export function registerVerifyCases() {
     ['decoys only, the last page without cursor', { decoys: 3, pageSize: 2, unindexed: [archiveId(0)] }, failed(R.probe), 2],
     ['no hit at all', { unindexed: [archiveId(0)] }, failed(R.probe), 1],
   ]) {
-    t('HT-VER-BVA-03', row, 'probe with ' + row + ' → ' + (expected.ok ? 'ok' : 'probe') + ' after ' + pages + ' request(s) of the session_search shape', async () => {
+    caseTest('HT-VER-BVA-03', row, 'probe with ' + row + ' → ' + (expected.ok ? 'ok' : 'probe') + ' after ' + pages + ' request(s) of the session_search shape', async () => {
       const rows = BASE.slice(0, 1)
       const { verdict, search } = await runArchive({ rows, ranges: WHOLE(rows), query })
       assert.deepEqual(verdict, expected)
@@ -224,7 +214,7 @@ export function registerVerifyCases() {
       })
     })
   }
-  t('HT-VER-EP-09', 'archive elsewhere', 'an archive the index files under another cwd is no hit for the manager cwd → probe', async () => {
+  caseTest('HT-VER-EP-09', 'archive elsewhere', 'an archive the index files under another cwd is no hit for the manager cwd → probe', async () => {
     const rows = BASE.slice(0, 1)
     const { verdict } = await runArchive({ rows, ranges: WHOLE(rows), query: { filedUnder: { [archiveId(0)]: PLAN.otherCwd } } })
     assert.deepEqual(verdict, failed(R.probe))
@@ -232,7 +222,7 @@ export function registerVerifyCases() {
 
   // ============================================================== search disabled (EP)
   for (const [row, errorAt] of [['on the first request', 1], ['on the second page', 2]]) {
-    t('HT-VER-EP-10', row, 'SESSION_QUERY_SEARCH_DISABLED ' + row + ' → history-search-disabled, reason probe', async () => {
+    caseTest('HT-VER-EP-10', row, 'SESSION_QUERY_SEARCH_DISABLED ' + row + ' → history-search-disabled, reason probe', async () => {
       const rows = BASE.slice(0, 1)
       const query = { error: await disabledError(), errorAt, decoys: 1, pageSize: 1 }
       assert.deepEqual((await runArchive({ rows, ranges: WHOLE(rows), query })).verdict, failed(R.probe, REQ.code.searchDisabled))
@@ -254,12 +244,12 @@ export function registerVerifyCases() {
     ['search disabled and parity of archive 1 broken', { tamper: parity1, query: DISABLED }, failed(R.probe, REQ.code.searchDisabled)],
     ['parity of archive 0 broken and search disabled', { tamper: parity0, query: DISABLED }, failed(R.parity)],
   ]) {
-    t('HT-VER-DT-03', row, row + ' → ' + expected.reason + ' (' + expected.code + ')', async () => {
+    caseTest('HT-VER-DT-03', row, row + ' → ' + expected.reason + ' (' + expected.code + ')', async () => {
       const query = options.query === DISABLED ? { error: await disabledError() } : options.query
       assert.deepEqual((await runArchive({ ...options, query })).verdict, expected)
     })
   }
-  t('HT-VER-ST-01', 'order', 'per segment, in order: archive 0 parity, then its probe, then archive 1 parity, then its probe', async () => {
+  caseTest('HT-VER-ST-01', 'order', 'per segment, in order: archive 0 parity, then its probe, then archive 1 parity, then its probe', async () => {
     const { verdict, log } = await runArchive()
     assert.deepEqual(verdict, OK)
     const phases = log.map(([op, id]) => (op === 'search' ? op : id))
@@ -273,8 +263,8 @@ export function registerVerifyCases() {
     ['one block changed in archive 1', 'startup', true, failed(R.parity)],
     ['content search off (openAt never)', 'never', false, failed(R.probe, REQ.code.searchDisabled)],
   ]) {
-    t('HT-VER-EP-11', row, 'real host, T1 fixture turns in two archives, ' + row + ' → ' + (expected.ok ? 'ok' : expected.code), async (tc) => {
-      const w = await openHost(tc, openAt)
+    caseTest('HT-VER-EP-11', row, 'real host, T1 fixture turns in two archives, ' + row + ' → ' + (expected.ok ? 'ok' : expected.code), async (tc) => {
+      const w = await openSearchHost(tc, openAt)
       const fixture = generate({ cwd: w.cwd })
       const origin = { sessionId: fixture.header.id }
       const { coverage } = await moduleOf('coverage')
@@ -323,7 +313,7 @@ export function registerVerifyCases() {
     ['an open last turn in both', { openTail: true }, { openTail: true }, undefined, failed(R.replies)],
     ['a changed reply and no cutover', {}, { exchanges: changed(1, 1, '!'), cutover: null }, undefined, failed(R.context)],
   ]) {
-    t('HT-VER-DT-04', row, 'verifyContext with ' + row + ' → ' + (expected.ok ? 'ok' : expected.reason), async () => {
+    caseTest('HT-VER-DT-04', row, 'verifyContext with ' + row + ' → ' + (expected.ok ? 'ok' : expected.reason), async () => {
       const { verifyContext } = await verifyOf()
       const args = [managerLog(CONTEXT.source, source), { id: SUCC, events: managerLog(SUCC, successor) }, projections, await sharedRegistry()]
       assert.deepEqual(await verifyContext(...args), expected)
@@ -334,12 +324,12 @@ export function registerVerifyCases() {
     ['a seq gap in the source', withGap(managerLog(CONTEXT.source), 3), managerLog(SUCC)],
     ['a successor starting at seq 1', managerLog(CONTEXT.source), managerLog(SUCC).slice(1)],
   ]) {
-    t('HT-VER-EP-12', row, 'verifyContext when Session.create refuses ' + row + ' → context, never a throw', async () => {
+    caseTest('HT-VER-EP-12', row, 'verifyContext when Session.create refuses ' + row + ' → context, never a throw', async () => {
       const { verifyContext } = await verifyOf()
       assert.deepEqual(await verifyContext(source, { id: SUCC, events: successor }), failed(R.context))
     })
   }
-  t('HT-VER-EP-13', 'dry run', 'verifyContext is a dry run: a Promise, deep-frozen inputs accepted, a missing marker not written into them', async () => {
+  caseTest('HT-VER-EP-13', 'dry run', 'verifyContext is a dry run: a Promise, deep-frozen inputs accepted, a missing marker not written into them', async () => {
     const { verifyContext } = await verifyOf()
     const source = deepFreeze(managerLog(CONTEXT.source))
     const successor = deepFreeze({ id: SUCC, events: managerLog(SUCC) })
@@ -355,31 +345,9 @@ export function registerVerifyCases() {
 const SERVICES = Object.freeze({ query: 'sessionQuery' })
 const HOST = Object.freeze({
   tempPrefix: 'fbtest-ht-b7-verify-',
-  dirs: Object.freeze({ storage: 'storage', sessions: 'sessions', cwd: 'work' }),
+  query: 'dsh-session-query-sqlite',
   memory: ':memory:',
   /** A one-hit page, so a probe that meets another archive first has to follow nextCursor. */
   pageSize: 1,
 })
-async function openHost(t, openAt) {
-  const dirs = new TempDirsHelper()
-  const home = dirs.make(HOST.tempPrefix)
-  const cwd = path.join(home, HOST.dirs.cwd)
-  fs.mkdirSync(cwd)
-  const { Context } = await importRuntime('cordis')
-  const ctx = new Context()
-  t.after(async () => { await ctx.fiber.dispose(); dirs.removeAll() })
-  for (const [name, row, config] of [
-    ['dsh-session', false, {}],
-    ['dsh-storage', false, {}],
-    ['dsh-storage-json', true, { root: path.join(home, HOST.dirs.storage) }],
-    ['dsh-storage-domain', true, { backend: 'json' }],
-    ['dsh-session-persistence-jsonl', true, { root: path.join(home, HOST.dirs.sessions), compression: 'none' }],
-    ['dsh-workspace', false, {}],
-    ['dsh-session-query-sqlite', false, { path: HOST.memory, openAt, defaultLimit: HOST.pageSize }],
-  ]) {
-    const mod = await importRuntime(name)
-    await ctx.plugin(row ? mod : mod.default, config).await()
-  }
-  const { SessionStore } = await moduleOf('session-store')
-  return { ctx, cwd, store: new SessionStore(ctx) }
-}
+const openSearchHost = (t, openAt) => openHost(t, HOST.tempPrefix, [HOST.query, { path: HOST.memory, openAt, defaultLimit: HOST.pageSize }])

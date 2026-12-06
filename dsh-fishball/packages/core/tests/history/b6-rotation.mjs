@@ -14,16 +14,11 @@
  * consults it exactly once (§2.7 "A job").
  */
 import assert from 'node:assert/strict'
-import { after } from 'node:test'
 import { caseTest } from 'fishball-test-helpers/cases'
 import {
-  B6, LOG, NO_COMPACTION, REQ, Rig, assertNothingDeleted, hostError, historyError, modules, nth, planOracle, plain, searchDisabledError, stateIndex,
+  B6, LOG, NO_COMPACTION, REQ, assertNothingDeleted, hostError, historyError, modules, nth, once, planOracle, plain, rigOf, searchDisabledError, stateIndex,
 } from './b6-fixtures.mjs'
 
-const rigs = []
-after(() => { for (const rig of rigs) rig.dispose() })
-const rigOf = async (options) => { const rig = await Rig.create(options); rigs.push(rig); return rig }
-const once = (build) => { let value; return () => (value ??= build()) }
 const dedupe = (states) => states.filter((s, i) => s !== states[i - 1])
 const indexIn = (timeline, entry, from = 0) => timeline.indexOf(entry, from)
 const formats = async () => (await modules()).constants.HISTORY.log
@@ -124,9 +119,7 @@ const FAILURES = [
 ]
 
 export function registerRotationCases() {
-  const t = (id, row, title, fn) => caseTest(id, row, title, fn)
-
-  t('HT-ROT-EP-01', 'exports', 'rotation.js exports createRotation; the coordinator has observe, notice, recover, resume, close; index.js exports createHistory; recovery.js exports recover', async () => {
+  caseTest('HT-ROT-EP-01', 'exports', 'rotation.js exports createRotation; the coordinator has observe, notice, recover, resume, close; index.js exports createHistory; recovery.js exports recover', async () => {
     const M = await modules()
     assert.equal(typeof M.rotation.createRotation, 'function')
     assert.equal(typeof M.index.createHistory, 'function')
@@ -151,7 +144,7 @@ export function registerRotationCases() {
     ['end, another session\'s settle, then the manager\'s', [[M_, 'end'], [O_, 'message'], [M_, 'attempt']], 1],
     ['end, settle, end, settle (two boundaries, one after the other)', [[M_, 'end'], [M_, 'message'], [M_, 'end'], [M_, 'attempt']], 2],
   ]) {
-    t('HT-ROT-ST-01', row, 'observe: ' + row + ' → ' + jobs + ' job(s)', async () => {
+    caseTest('HT-ROT-ST-01', row, 'observe: ' + row + ' → ' + jobs + ' job(s)', async () => {
       const rig = await rigOf()
       const proc = await rig.start({ enabled: () => false })
       await rig.quiet()
@@ -165,7 +158,7 @@ export function registerRotationCases() {
       await proc.rotation.close()
     })
   }
-  t('HT-ROT-ST-02', 'notices during a job', 'three notices arriving while a job runs collapse into exactly one rerun (two jobs in all)', async () => {
+  caseTest('HT-ROT-ST-02', 'notices during a job', 'three notices arriving while a job runs collapse into exactly one rerun (two jobs in all)', async () => {
     const rig = await rigOf()
     let first
     const proc = await rig.start({ enabled: (live, p) => { if (p.enabledCalls.length === first) for (let i = 0; i < 3; i++) p.rotation.notice(LOG().trigger); return false } })
@@ -192,7 +185,7 @@ export function registerRotationCases() {
     }, { generations: [1], jobs: 0, unchanged: true }],
     ['the coordinator is closed', {}, async (rig, proc) => { await proc.rotation.close() }, { generations: [], jobs: 0 }],
   ]) {
-    t('HT-ROT-DT-01', row, 'job gating: ' + row + ' → generations ' + JSON.stringify(expected.generations), async () => {
+    caseTest('HT-ROT-DT-01', row, 'job gating: ' + row + ' → generations ' + JSON.stringify(expected.generations), async () => {
       const log = expected.log?.()
       const rig = await rigOf(log ? { events: log.events, header: log.header } : {})
       const proc = await rig.start(options, setup)
@@ -207,7 +200,7 @@ export function registerRotationCases() {
       assert.equal(rig.store.calls.filter(([op]) => op === 'stage').length, 0, 'nothing staged')
     })
   }
-  t('HT-ROT-DT-02', 'started generation, enabled false', 'a started, non-terminal generation is continued by the next job even when enabled(live) is false', async () => {
+  caseTest('HT-ROT-DT-02', 'started generation, enabled false', 'a started, non-terminal generation is continued by the next job even when enabled(live) is false', async () => {
     const rig = await rigOf()
     const { crash, proc: first } = await rig.crashRun('journal:archive-verified', 'after')
     assert.equal(crash.thrown, true, 'the crash point was reached')
@@ -220,7 +213,7 @@ export function registerRotationCases() {
   })
 
   // ============================================================== the happy path (ST)
-  const happy = (id, row, title, fn) => t(id, row, title, async () => fn(await HAPPY()))
+  const happy = (id, row, title, fn) => caseTest(id, row, title, async () => fn(await HAPPY()))
   happy('HT-ROT-ST-03', 'states', 'one observed boundary runs the journal through pending → planned → archived → archive-verified → fenced → successor-staged → published → done, in table order', ({ snapshot }) => {
     assert.deepEqual(dedupe(snapshot.writes.map((w) => w.state)), REQ.success)
   })
@@ -310,7 +303,7 @@ export function registerRotationCases() {
     ['a later completed compaction arrived (stale)', () => LOG().beforeLastCompaction, () => LOG().bounds.at(-2), true],
     ['only later turns arrived (same boundary)', () => LOG().afterLastBoundary, () => LOG().bounds.at(-1), false],
   ]) {
-    t('HT-ROT-ST-12', row, 'the log grew before the fence: ' + row + (stale ? ' → back to planned with a new plan at H (the stale plan\'s archive kept, unreferenced), then done' : ' → no re-plan, the successor and manifest are built at H'), async () => {
+    caseTest('HT-ROT-ST-12', row, 'the log grew before the fence: ' + row + (stale ? ' → back to planned with a new plan at H (the stale plan\'s archive kept, unreferenced), then done' : ' → no re-plan, the successor and manifest are built at H'), async () => {
       const rig = await rigOf({ events: prefix() })
       const rest = LOG().events.slice(prefix().length)
       let grown = false
@@ -342,7 +335,7 @@ export function registerRotationCases() {
   // ============================================================== failure policy (DT)
   for (const [row, setup, maybeOptions, maybeExpected] of FAILURES) {
     const [options, expected] = maybeExpected === undefined ? [{}, maybeOptions] : [maybeOptions, maybeExpected]
-    t('HT-ROT-DT-03', row, 'failure at ' + row + ' → ' + expected.state + (expected.failure?.code ? ' (' + expected.failure.code + ')' : '') + '; nothing is deleted', async () => {
+    caseTest('HT-ROT-DT-03', row, 'failure at ' + row + ' → ' + expected.state + (expected.failure?.code ? ' (' + expected.failure.code + ')' : '') + '; nothing is deleted', async () => {
       const rig = await rigOf()
       const before = await rig.sourceDigest()
       const kept = await rig.kept()
