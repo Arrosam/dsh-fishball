@@ -76,7 +76,10 @@ function probeTerm(turns) {
   const counts = new Map()
   for (const { blocks } of entriesOf(turns)) {
     for (const { text } of blocks) {
-      for (const [token] of text.matchAll(VERIFY.token)) counts.set(token.toLowerCase(), (counts.get(token.toLowerCase()) ?? 0) + 1)
+      for (const [token] of text.matchAll(VERIFY.token)) {
+        const key = token.toLowerCase()
+        counts.set(key, (counts.get(key) ?? 0) + 1)
+      }
     }
   }
   let best
@@ -102,22 +105,24 @@ async function discoverable(sessionId, turns, query, cwd) {
   return false
 }
 
+/** The archive checks in contract order; lazy, so segments are only sliced once they tile. */
+function* archiveChecks(plan, { store, query, cwd }) {
+  yield [REASON.segments, () => tiles(plan)]
+  yield [REASON.identity, () => uniqueSources(plan.turns)]
+  for (const segment of plan.segments) {
+    const turns = plan.turns.slice(...segment.turnRange)
+    yield [REASON.parity, () => parity(segment, turns, store, cwd)]
+    yield [REASON.probe, () => discoverable(segment.sessionId, turns, query, cwd)]
+  }
+}
+
 /**
  * @param {import('./types.js').ArchivePlan} plan
  * @param {{store: import('./types.js').SessionStore, query: {searchSessions: Function}, cwd: string}} ports
  *   `query` is DSH's sessionQuery service, `cwd` the manager's header.cwd
  * @returns {Promise<import('./types.js').Verdict & {reason?: string}>}
  */
-export function verifyArchive(plan, { store, query, cwd }) {
-  return firstFailure([
-    [REASON.segments, () => tiles(plan)],
-    [REASON.identity, () => uniqueSources(plan.turns)],
-    ...plan.segments.flatMap((segment) => {
-      const turns = plan.turns.slice(...segment.turnRange)
-      return [[REASON.parity, () => parity(segment, turns, store, cwd)], [REASON.probe, () => discoverable(segment.sessionId, turns, query, cwd)]]
-    }),
-  ])
-}
+export const verifyArchive = (plan, ports) => firstFailure(archiveChecks(plan, ports))
 
 /** The model-facing history: derived messages without the system head; message ids may be fresh in a successor. */
 const modelContext = (session) => {
