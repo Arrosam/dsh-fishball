@@ -16,6 +16,11 @@ import { HISTORY } from './constants.js'
 const { event: EVENT } = HISTORY
 /** Q4: a settled model attempt after the end proves taskboard's memo reminder was dispatched. */
 const SETTLED = Object.freeze([DIRECT.assistant, DIRECT.attempt])
+/**
+ * Whether `event` settles a completed compaction (Q4): the one rule of the restart scan below and the live
+ * trigger (rotation.js observe), so they cannot diverge (review P3-12).
+ */
+export const settles = (event) => SETTLED.includes(event?.type)
 const NOTHING_COVERED = Object.freeze({ sources: Object.freeze([]) })
 
 /**
@@ -157,7 +162,7 @@ function mergeRanges(ranges) {
 export function coverage(events, previous = NOTHING_COVERED, origin) {
   const latest = latestCompaction(events)
   if (latest === undefined || latest.compactionId === previous.lastCompactionId) return undefined
-  const settled = events.find((event) => event.seq > latest.endSeq && SETTLED.includes(event.type))
+  const settled = events.find((event) => event.seq > latest.endSeq && settles(event))
   if (settled === undefined) return undefined
   const base = events[0].seq
   const refOf = sourceRefs(origin)
