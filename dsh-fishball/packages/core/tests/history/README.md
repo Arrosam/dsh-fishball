@@ -16,6 +16,8 @@ registered once on the current DSH. Each block adds one module here and one regi
 | [b1-coverage.mjs](<b1-coverage.mjs>) | B1 | `coverage.js` coverage(events, previous, origin): completed boundary, settled attempt (Q4), covered originals through checkpoint ancestry, log-only pairs, `after` ranges, identity through the SeqMap | HT-COV-* | 45 |
 | [b1-projection.mjs](<b1-projection.mjs>) | B1 | `projection.js` project(covered, origin): owner text, prose, direct replies, sent / legacy sends, verbatim blocks, turn splitting; `direct-reply.js` exports (smoke) | HT-PRJ-* | 66 |
 | [b5-registry.mjs](<b5-registry.mjs>), [b5-reminders.mjs](<b5-reminders.mjs>), [b5-questions.mjs](<b5-questions.mjs>), [b5-manager.mjs](<b5-manager.mjs>) (data: [b5-fixtures.mjs](<b5-fixtures.mjs>)) | B5 rebind participants and blockers | `rebind.js` REBIND, RebindError, successorSeqOf, createRebindRegistry; the participants of `reminders.js`, `asks/questions.js` and `service.js` (notices, mail-wake) | HT-RBD-* | 116 (55 + 17 + 26 + 18) |
+| [b8-row.mjs](<b8-row.mjs>) | B8 row | `row.js` loaded by DSH's cordis in a wrapper mount: exports, Config identity, config → frozen `{enabled}` service, scope (DSH `leakedServices`, root realm), two mounts, dispose. Not testable at row level: "a non-manager agent is ignored" (no manager logic in the row; the coordinator filters) | HT-ROW-* | 15 |
+| [b8-patch.mjs](<b8-patch.mjs>) | B8 patch + exports | core's patch through `DshPatchHelper`: `session-query-sqlite` restates DSH's shipped keys with `openAt: first-search`; `preset-fishball` rows `tool-session-query` (disabled per started bundles) and `history-trim` (once, after `compaction`, config `{}`); `package.json` exports and peer | HT-PAT-* | 20 |
 
 [b2-fixtures.mjs](<b2-fixtures.mjs>) (no cases) holds B2's shared turns, `REQ` and DSH verdict helper.
 
@@ -162,6 +164,19 @@ bytes, mtime and inode unchanged.
 The service world calls `service.markReady()` after `start()` (main/index.js does at DSH's app ready); without it
 every mail hand-off is held. Not covered: an admitted mail notice awaiting its flush as a separate state (the
 hand-off row holds the turn, then flushes).
+
+## Case index (HT-ROW, HT-PAT)
+
+| ids | technique | covers |
+|---|---|---|
+| HT-ROW-EP-01, EP-02 | EP | `name` non-empty, `apply`; `Config` is config.js's very object |
+| HT-ROW-DT-01 (10 rows) | DT | row config absent / `{}` / true / false / malformed (`'no'`, `'false'`, 0, 1, null, object) → one frozen `{enabled}` owned by the mount |
+| HT-ROW-EP-03 | EP | DSH `leakedServices` names nothing; the root realm's key is not the service's |
+| HT-ROW-ST-01, ST-02 | ST | two mounts each own their own service; disposing one removes only its service |
+| HT-PAT-EP-01, DT-01 (2 rows) | EP/DT | `session-query-sqlite` is one top-level override; its config and the composed one equal DSH's shipped config with `openAt: first-search` |
+| HT-PAT-EP-02…06 | EP | tool and history rows once in the preset plugins, names, config `{}`, after `compaction`, kept rows, history row never disabled |
+| HT-PAT-DT-02 (8 rows) | DT/BVA | tool row `disabled` per profileContext: none, no startedBundles, empty, others, experimental (alone, among others), near-miss names |
+| HT-PAT-EP-07…09 | EP | `./history-trim` export and file, `./main` unchanged, peer `@deepseek-ai/dsh-session-format-v3-to-v4` `*` |
 
 ## Run
 

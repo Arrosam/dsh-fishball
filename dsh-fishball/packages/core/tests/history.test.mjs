@@ -12,6 +12,8 @@ import { registerRebindManagerCases } from './history/b5-manager.mjs'
 import { registerRebindQuestionCases } from './history/b5-questions.mjs'
 import { registerRebindRegistryCases } from './history/b5-registry.mjs'
 import { registerRebindReminderCases } from './history/b5-reminders.mjs'
+import { registerPatchCases } from './history/b8-patch.mjs'
+import { registerRowCases } from './history/b8-row.mjs'
 
 registerContractCases()
 registerDurableCases()
@@ -24,3 +26,5 @@ registerRebindRegistryCases()
 registerRebindReminderCases()
 registerRebindQuestionCases()
 registerRebindManagerCases()
+registerRowCases()
+registerPatchCases()

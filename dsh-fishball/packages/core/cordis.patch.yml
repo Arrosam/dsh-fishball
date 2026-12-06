@@ -54,6 +54,16 @@
 - id: agent-preset-registry
   config:
     default: &fishball fishball
+# DSH's content search, on for the whole profile (history trim Q1, the owner 2026-12-06): the manager
+# finds its archived history with the preset's search tools below, the only way archives are found
+# (the Fishball page keeps hiding DSH's session list). DSH's documented override of its opt-in
+# (dsh-base `session-query-sqlite`, restated by dsh-web-app): every shipped key restated, `openAt`
+# from `never` to `first-search` (no SQLite until the first search), the index stays in memory so
+# Fishball owns no durable file. The owner's profile patch still applies after this one.
+- id: session-query-sqlite
+  config:
+    path: ':memory:'
+    openAt: first-search
 
 # fishball-ui's rows, kept here since R-FIX-FUI (the user, 2026-11-18): a patch row always writes its
 # value, so a row in fishball-ui's own patch could not "change nothing" without core (Q-G2 = A).
@@ -135,6 +145,20 @@
               - id: compaction-basic
                 name: '@deepseek-ai/dsh-compaction-basic'
                 config: { auto: false }
+          # DSH's agent search tools (session_search, session_event_read, …; history trim Q2), so the
+          # manager can search and read its archive sessions. They read the profile's `sessionQuery`
+          # (content search on above) and only sessions of the caller's cwd. Off when the profile
+          # started with DSH's experimental session-search bundle, which registers the same tools for
+          # every agent. Started bundles only: a preset scope's tools shadow global ones
+          # (dsh-tools), so a bundle switched on later without a restart is shadowed for this preset's agents, no error.
+          - id: tool-session-query
+            name: '@deepseek-ai/dsh-tool-session-query'
+            disabled: !!js "ctx.get('profileContext')?.startedBundles?.includes('@deepseek-ai/dsh-experimental-session-search') === true"
+          # History trim's switch (src/history/row.js; defaults in src/history/config.js, `{ enabled:
+          # false }` opts out). The row isolates its own service, so it needs no group here.
+          - id: history-trim
+            name: 'fishball-core/history-trim'
+            config: {}
     # Core's one-time bundle self-reorder (src/guards/).
     - id: fishball-core-guards
       name: ./src/guards/row.js

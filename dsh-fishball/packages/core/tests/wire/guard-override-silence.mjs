@@ -11,9 +11,10 @@ const PRESET = Object.freeze({ row: 'preset-fishball', id: 'fishball', fileTools
 const NOTICE = Object.freeze({ source: 'fishball-notice', guard: /guards are overridden|tools available beyond its defaults/i })
 const OBSERVE_MS = 1000
 const TEST = Object.freeze({ timeout: C.budget.boot + C.budget.call * 4 })
+// The home patch replaces the preset's whole plugin list with tool-fs alone, so only the file tools remain.
 const CASES = Object.freeze([
-  { label: 'one extra tool', readImage: true, write: true, offered: [...C.baseTools, 'write'] },
-  { label: 'one missing tool', readImage: false, write: false, offered: C.baseTools.filter((name) => name !== 'read_image') },
+  { label: 'one extra tool', readImage: true, write: true, offered: [...C.fileTools, 'write'] },
+  { label: 'one missing tool', readImage: false, write: false, offered: C.fileTools.filter((name) => name !== 'read_image') },
 ])
 
 /** GUARD-SILENT (one boot per override) and GUARD-UPGRADE (registered by the entry). */

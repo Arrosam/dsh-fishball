@@ -17,13 +17,14 @@
   },
   "type": "module",
   "//": "A DSH bundle of the Fishball plugin set (R-FB-01, design §1.2, §9.1). cordis.patch.yml carries the guard rows (since R-FIX-FUI also fishball-ui's UI guard rows and the hosted Preview Notice row, applied only while fishball-ui is in the profile), core's fishball preset, its guard row src/guards/row.js (F-GUARDS), its main row src/main/ (F-WIRE: link, Connect, interception, ask cards, status, the bridge façade and the one manager session) and the manager-session route; ./client is core's own settings page, with the chunk client.settings.js. Since F-UI (requirements 1.38 Q-N2, R-FB-14) the Fishball page, the Recommended tab, the strip and pairing views, the ask cards and the two settings entries are the separate fishball-ui plugin's; core runs normally without it and shows no hint of it (Q-G1). It never depends on dsh-instance or any DSH-side package (R-ARCH-10) or on fishball-ui.",
-  "//exports": "./main is core's main row and ./session-route the Fishball page's manager-session route row, each a package subpath (a path row inside this folder would be a second client source of the package; I-PLACE). ./contracts is K3's runtime constants (with K3a's own copy of the connector's MCP surface, MCP and LINK), for plugins that import them dynamically. There is no ./mcp-schema: F-OWN-SCHEMA removed the vendored copy of the connector's schema (design §1.0b row 1).",
+  "//exports": "./main is core's main row, ./session-route the Fishball page's manager-session route row and ./history-trim the history-trim preset row inside the fishball preset (src/history/row.js), each a package subpath (a path row inside this folder would be a second client source of the package; I-PLACE). ./contracts is K3's runtime constants (with K3a's own copy of the connector's MCP surface, MCP and LINK), for plugins that import them dynamically. There is no ./mcp-schema: F-OWN-SCHEMA removed the vendored copy of the connector's schema (design §1.0b row 1).",
   "exports": {
     "./client": "./client.js",
     "./link": "./src/link/index.js",
     "./contracts": "./contracts/constants.js",
     "./main": "./src/main/index.js",
     "./session-route": "./src/session/route.js",
+    "./history-trim": "./src/history/row.js",
     "./package.json": "./package.json"
   },
   "//files": "contracts/constants.js is K3's one data-only runtime module (K3 amendment 2026-11-14); src/ imports it, so it ships, while the contract's .d.ts files are types only and do not. Core keeps no copy of the connector's files and generates nothing from it (F-OWN-SCHEMA, design §1.0b row 1): its link reads K3a's MCP and LINK in contracts/constants.js, checked against the connector by contract tests.",
@@ -65,7 +66,7 @@
     "fishball-shared",
     "fishball-taskboard"
   ],
-  "//peerDependencies": "Host packages are resolved from the running DSH installation, as for any plugin; '*' because engines.dsh is the real compatibility gate. dsh-atomic-write (the plugin manager's profile-manifest lock) and dsh-app-boot are used by the one-time bundle reorder; dsh-storage-domain and schemastery by the main row (its tables and its settings schema); the others by the manager session, its persona, reminders and private Skills. No DSH-side package is a peer (R-ARCH-10; the dsh-connector peer went with the V2 child path, REMOVE-V2 / F-WIRE).",
+  "//peerDependencies": "Host packages are resolved from the running DSH installation, as for any plugin; '*' because engines.dsh is the real compatibility gate. dsh-atomic-write (the plugin manager's profile-manifest lock) and dsh-app-boot are used by the one-time bundle reorder; dsh-storage-domain and schemastery by the main row (its tables and its settings schema); dsh-session-format-v3-to-v4 by history trim's session store (DSH's own stored-V4 checks before a log is written); the others by the manager session, its persona, reminders and private Skills. No DSH-side package is a peer (R-ARCH-10; the dsh-connector peer went with the V2 child path, REMOVE-V2 / F-WIRE).",
   "peerDependencies": {
     "@deepseek-ai/dsh-agent": "*",
     "@deepseek-ai/dsh-app-boot": "*",
@@ -73,6 +74,7 @@
     "@deepseek-ai/dsh-llm": "*",
     "@deepseek-ai/dsh-sandbox-policy": "*",
     "@deepseek-ai/dsh-session": "*",
+    "@deepseek-ai/dsh-session-format-v3-to-v4": "*",
     "@deepseek-ai/dsh-skill": "*",
     "@deepseek-ai/dsh-skill-filesystem": "*",
     "@deepseek-ai/dsh-storage-domain": "*",

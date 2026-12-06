@@ -60,7 +60,8 @@ export const HTTP = Object.freeze({ get: 'GET', post: 'POST', ok: 200 })
 
 /** The manager's model-visible tools (R-FB-02 base set; interface "Manager scope tools"). */
 export const TOOLS = Object.freeze({
-  base: Object.freeze(['read', 'read_image', 'working_directory']),
+  // DSH's session search tools: the manager searches its archived history (history trim Q2, the owner 2026-12-06).
+  base: Object.freeze(['read', 'read_image', 'working_directory', 'session_event_read', 'session_event_search', 'session_event_trace', 'session_search', 'session_trace']),
   reminders: Object.freeze(['schedule_create', 'schedule_list', 'schedule_update', 'schedule_delete']),
   ask: 'ask_user',
   /** The manager's own withdraw beside ask_user (the user, 2026-11-28), registered with it. */

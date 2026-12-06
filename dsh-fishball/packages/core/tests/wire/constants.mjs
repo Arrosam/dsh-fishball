@@ -7,6 +7,11 @@
 import path from 'node:path'
 import { FAKE } from 'fishball-test-helpers/fake-llm'
 
+/** DSH's file tools and working_directory: what the manager keeps when an owner patch replaces the preset's plugins. */
+const FILE_TOOLS = Object.freeze(['read', 'read_image', 'working_directory'])
+/** DSH's session search tools in the fishball preset: the manager searches its archived history (history trim Q2, the owner 2026-12-06). */
+const SEARCH_TOOLS = Object.freeze(['session_event_read', 'session_event_search', 'session_event_trace', 'session_search', 'session_trace'])
+
 export const C = Object.freeze({
   core: 'fishball-core', ui: 'fishball-ui', shared: 'fishball-shared',
   /** core's own folder and its static-scan roots inside it (fishball-shared is scanned by its own tests). */
@@ -21,7 +26,8 @@ export const C = Object.freeze({
   // The bare ask_user, ask_user_withdraw and message_user belong to the manager; target asks remain qualified.
   coreTools: ['schedule_create', 'schedule_list', 'schedule_update', 'schedule_delete', 'ask_user', 'ask_user_withdraw', 'message_user'],
   privateSkill: /^private_skill_/,
-  baseTools: ['read', 'read_image', 'working_directory'],
+  fileTools: FILE_TOOLS,
+  baseTools: [...FILE_TOOLS, ...SEARCH_TOOLS],
   /**
    * SHELVE-BOARD: fishball-board is shelved, not in 1.0.0-alpha.1. The user, 2026-11-18:
    * "fishball-board先从这次release中移除，我要改的地方太多了。先封存，留到下一批再说。所以不要预留在子实例的Fishball内。"
