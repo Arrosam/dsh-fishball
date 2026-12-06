@@ -52,7 +52,7 @@ export const T9 = Object.freeze({
   memory: ':memory:', openAt: 'first-search',
   loggerName: 'fishball-history-t9',
   participants: Object.freeze(['t9-first', 't9-second']),
-  services: Object.freeze({ agents: 'agents', profileContext: 'profileContext', compaction: 'compaction', query: 'sessionQuery', workspaces: 'workspaceRegistry' }),
+  services: Object.freeze({ agents: 'agents', profileContext: 'profileContext', compaction: 'compaction', query: 'sessionQuery', workspaces: 'workspaceRegistry', projections: 'sessionProjections' }),
   event: Object.freeze({ sessionEvent: 'session/event', compactionEnd: 'compaction/end', user: 'user/message', assistant: 'assistant/message' }),
   userSource: Object.freeze({ kind: 'user' }), role: 'user', textBlock: 'text',
   /** Harness waits only (never an oracle). */
@@ -252,6 +252,7 @@ export class T9Process {
         fence: M.fence.createFence({ lockFile: home.lockFile, store: this.store, registry }),
         query: ctx.get(T9.services.query),
         projections: () => ctx.sessions.messageProjections,
+        operational: () => ctx.get(T9.services.projections),
         enabled: (live) => (options.enabled ?? (() => true))(live),
         newId: options.newId ?? ((prefix) => (typeof prefix === 'string' ? prefix : REQ.successorPrefix) + randomUUID()),
         now: () => Date.now(), logger,

@@ -276,7 +276,7 @@ export function registerRotationCases() {
     assert.equal(header.agentPreset, rig.sourceHeader.agentPreset)
     assert.ok(header.createdAt >= B6.clockStart, 'createdAt comes from now()')
     const staged = snapshot.successor.events.slice(0, snapshot.journal.successor.stagedHead + 1)
-    assert.deepEqual(await M.verify.verifyContext(LOG().events, { id: header.id, events: staged }, []), { ok: true })
+    assert.deepEqual(await M.verify.verifyContext(LOG().events, { id: header.id, events: staged }, [], rig.operational), { ok: true })
   })
   happy('HT-ROT-ST-09', 'rebind', 'every participant gets exactly one change {from: source, to: successor, createdAt: the successor\'s stored header.createdAt, seqMap: physicalSeqMap(seqMap, origin)}, after published and before done', async ({ rig, snapshot }) => {
     const { physicalSeqMap } = (await modules())['successor-events']

@@ -142,15 +142,19 @@ const DRY_RUN = Object.freeze({ get: () => Object.freeze({ flush: async () => tr
  * @param {object[]} sourceFrozen the source log at the frozen head, from seq 0
  * @param {{id: string, events: object[]}} successor the staged successor
  * @param {readonly object[]} [projections] the host's message projections (sessions.messageProjections)
- * @param {{snapshot(session: object, keys: string[]): {values: object}}} [operational] DSH's session projection registry: the
- *   successor's native operational state (HISTORY.successor.state: goal rounds, plan mode, todos, …) must equal the
- *   source's; a state the successor cannot reproduce (an admitted goal round compacted away) declines the rotation
+ * @param {{checkpoint(session: object): Record<string, {val: unknown}>}} [operational] DSH's session projection registry:
+ *   the successor's native unit states (HISTORY.successor.state: goal rounds, plan mode, todos, …; the folded state that
+ *   drives behaviour, e.g. dsh-plan-mode's `entered`, not the client view) must equal the source's. Without the registry
+ *   equivalence is unproven and the rotation is declined; a unit this DSH does not register drives nothing here.
  * @returns {Promise<import('./types.js').Verdict & {reason?: string}>}
  */
 export function verifyContext(sourceFrozen, { id, events }, projections = [], operational) {
   // The id only names the detached replays; derivation never reads it.
   const replay = (log) => Session.create(id, log, undefined, undefined, projections)
-  const state = (session) => operational?.snapshot(session, HISTORY.successor.state).values
+  const state = (session) => {
+    const rows = operational.checkpoint(session)
+    return HISTORY.successor.state.map((key) => rows[key]?.val)
+  }
   let source
   let successor
   return firstFailure([
@@ -159,7 +163,7 @@ export function verifyContext(sourceFrozen, { id, events }, projections = [], op
       successor = replay(events)
       return isDeepStrictEqual(modelContext(source), modelContext(successor))
     }],
-    [REASON.state, () => isDeepStrictEqual(state(source), state(successor))],
+    [REASON.state, () => operational != null && isDeepStrictEqual(state(source), state(successor))],
     [REASON.replies, async () => {
       await installDirectReplies(DRY_RUN, { id, session: successor }, undefined, { existingOnly: true })
       return true

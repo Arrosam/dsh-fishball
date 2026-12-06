@@ -15,6 +15,7 @@ import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { FIX, text } from './b1-log.mjs'
 import { moduleOf } from './b2-fixtures.mjs'
+import { sharedRegistry } from './b6-fixtures.mjs'
 import { SourceLog, baseOptions, storable, successorModule } from './b3-fixtures.mjs'
 
 const OCC = Object.freeze({
@@ -106,7 +107,7 @@ export function registerOccurrenceCases() {
         ['the successor carries exactly the retained root\'s dispatches (source seqs; the compacted root\'s are ' + JSON.stringify(archived.dispatches) + ')', () => assert.deepEqual(carried, retained.dispatches, 'carried ' + JSON.stringify(carried) + ', expected ' + JSON.stringify(retained.dispatches))],
         ['the successor holds no copy of the compacted send', () => assert.deepEqual(successor.events.filter((e) => JSON.stringify(e.data ?? {}).includes(OCC.archived)).map((e) => e.type + '←' + sourceOf.get(e.seq)?.seq), [])],
         ['the successor is storable', () => storable(successor.events, options.sessionId)],
-        ['verifyContext accepts the successor', async () => assert.deepEqual(await (await moduleOf('verify')).verifyContext(events, { id: options.sessionId, events: successor.events }), { ok: true })],
+        ['verifyContext accepts the successor', async () => assert.deepEqual(await (await moduleOf('verify')).verifyContext(events, { id: options.sessionId, events: successor.events }, undefined, await sharedRegistry()), { ok: true })],
       ])
     })
   }

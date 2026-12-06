@@ -268,12 +268,32 @@ const SYNC_FILES = Object.freeze(['paths', 'manifestRef', 'backupPath'])
 /** history/<g>/backup: where older cores kept the source's copy (only ever read now). */
 const LEGACY_BACKUP = Object.freeze({ folder: 'history', backup: 'backup' })
 
+/**
+ * DSH's session projection registry (a cordis context of its own) with dsh-goal's and dsh-plan-mode's units registered:
+ * what the coordinator compares the successor's native state with at the hand-off (§2.10 I3). Answers {registry, dispose}.
+ */
+export async function operationalRegistry() {
+  const { Context } = await importRuntime('cordis')
+  const ctx = new Context()
+  await ctx.plugin((await importRuntime('dsh-session-projection')).default).await()
+  const registry = ctx.get(HISTORY_SERVICES.sessionProjections)
+  registry.register((await importRuntime('dsh-goal')).goalProjectionDefinition)
+  registry.register((await importRuntime('dsh-plan-mode')).planProjectionDefinition)
+  return { registry, dispose: () => ctx.fiber.dispose() }
+}
+const HISTORY_SERVICES = Object.freeze({ sessionProjections: 'sessionProjections' })
+let shared
+/** One registry for the unit cases that call verifyContext directly (kept for the test process: it holds only the units). */
+export const sharedRegistry = async () => (shared ??= operationalRegistry()).then(({ registry }) => registry)
+
 /** One profile home; boot() starts one process over it. */
 export class Rig {
-  /** operational: DSH's session projection registry the coordinator compares state with at the hand-off (absent: none). */
+  /** operational: DSH's session projection registry the coordinator compares state with at the hand-off (default: operationalRegistry(); null: none). */
   static async create({ events = LOG().events, header = LOG().header, pointer = true, operational } = {}) {
     const rig = new Rig()
-    rig.operational = operational
+    const own = operational === undefined ? await operationalRegistry() : undefined
+    rig.operational = own?.registry ?? operational
+    rig.disposeRegistry = own?.dispose
     rig.root = temps.make(RIG.prefix)
     rig.directory = path.join(rig.root, RIG.fishball)
     rig.pointerFile = path.join(rig.directory, RIG.pointer)
@@ -290,7 +310,7 @@ export class Rig {
   note(entry) { this.activity++; this.timeline.push(entry) }
   now() { return (this.clock += RIG.clockStep) }
   newId(prefix) { this.ids++; return (typeof prefix === 'string' ? prefix : RIG.idPrefix) + this.ids }
-  dispose() { temps.remove(this.root) }
+  dispose() { temps.remove(this.root); this.disposeRegistry?.() }
   async writePointer(pointer) {
     await fsp.mkdir(this.directory, { recursive: true })
     await fsp.writeFile(this.pointerFile, lineOf(pointer))
@@ -359,7 +379,7 @@ export class Rig {
     proc.rotation = M.rotation.createRotation({
       files, durable: durableFiles, store: this.store, manager, registry, fence, query: proc.query,
       projections: () => [],
-      // DSH's session projection registry for the hand-off's operational-state check (§2.10 round 4); none by default
+      // DSH's session projection registry for the hand-off's operational-state check (§2.10 I3)
       operational: () => this.operational,
       enabled: (live) => { enabledCalls.push(live?.id); this.note('enabled'); return enabled(live, proc) },
       newId: (...args) => this.newId(...args), now: () => this.now(), logger: log.logger,
