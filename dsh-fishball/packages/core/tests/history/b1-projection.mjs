@@ -53,6 +53,16 @@ const REQ = Object.freeze({
   nextTurn: 1,
   otherSession: 'sess-other',
   futureVersion: 2,
+  /** Question-card answers (§2.2 project bullet; asks/questions.js replyText shape). */
+  card: Object.freeze({
+    separator: '\n\n',
+    prefix: 'Fishball question card answer: ',
+    readable: 'Answered: 部署到哪里? → staging, 🐟\nSkipped: Notify the team?',
+    answers: Object.freeze([Object.freeze({ id: 'q1', selected: Object.freeze(['staging']), custom: '🐟' }), Object.freeze({ id: 'q2', selected: Object.freeze([]) })]),
+    cardIds: Object.freeze(['card-1', 'card-2']),
+    badJson: '{"cards": [ {"cardId": "card-1"',
+    notEnvelope: Object.freeze({ note: 'not an envelope' }),
+  }),
 })
 const K = REQ.kind
 const sendArgs = (message) => ({ [FIX.tool.argument]: message })
@@ -347,6 +357,39 @@ export function registerProjectionCases() {
     const origin = originOf([[x.user, ref(REQ.carriedBase, FIX.carriedFrom)], [x.steps[0], ref(REQ.carriedBase + 1, FIX.carriedFrom)]])
     await check(b, from, [archived(b, [x.user, [REQ.ask]], [entry(K.prose, x.steps[0], [REQ.answer], origin), entry(K.prose, x.steps[1], [REQ.working], origin)], x.user, origin)], origin)
   })
+
+  t('HT-PRJ-ST-03', 'two events outside a turn', 'each content event outside an open turn opens its own ArchiveTurn', async () => {
+    const { b } = fresh()
+    const x = turn(b, owner(), answer())
+    await check(b, x.user, [archived(b, [x.user, [REQ.ask]], []), archived(b, null, [entry(K.prose, x.steps[0], [REQ.answer])], x.steps[0])])
+  })
+
+  // ============================================================== EP/BVA: question-card answers
+  const C = REQ.card
+  const envelope = (value) => C.separator + C.prefix + (typeof value === 'string' ? value : JSON.stringify(value))
+  const multi = { cards: C.cardIds.map((cardId) => ({ cardId, answers: C.answers })) }
+  const single = { cardId: C.cardIds[0], answers: C.answers }
+  /** [row, user content blocks, source, kept user texts (null = no user)] */
+  const cards = [
+    ['multi-card envelope', [C.readable + envelope(multi)], FIX.source.owner, [C.readable]],
+    ['older one-card envelope', [C.readable + envelope(single)], FIX.source.owner, [C.readable]],
+    ['suffix with bad JSON', [C.readable + envelope(C.badJson)], FIX.source.owner, [C.readable + envelope(C.badJson)]],
+    ['suffix JSON that is not an envelope', [C.readable + envelope(C.notEnvelope)], FIX.source.owner, [C.readable + envelope(C.notEnvelope)]],
+    ['prefix without the blank-line separator', [C.readable + '\n' + C.prefix + JSON.stringify(multi)], FIX.source.owner, [C.readable + '\n' + C.prefix + JSON.stringify(multi)]],
+    ['envelope-only block beside readable text', [C.readable, envelope(multi)], FIX.source.owner, [C.readable]],
+    ['envelope-only message', [envelope(multi)], FIX.source.owner, null],
+    ['only the last envelope counts (both valid)', [C.readable + envelope(single) + envelope(multi)], FIX.source.owner, [C.readable + envelope(single)]],
+    ['only the last envelope counts (last invalid)', [C.readable + envelope(multi) + envelope(C.badJson)], FIX.source.owner, [C.readable + envelope(multi) + envelope(C.badJson)]],
+    ['non-owner message with an envelope', [C.readable + envelope(multi)], FIX.source.connector, null],
+  ]
+  for (const [row, texts, source, kept] of cards) {
+    t('HT-PRJ-EP-05', row, 'card answer, ' + row + ': user keeps ' + (kept ? JSON.stringify(kept) : 'nothing'), async () => {
+      const { b, from } = fresh()
+      const x = turn(b, { content: texts.map(text), source }, answer())
+      const reply = [entry(K.prose, x.steps[0], [REQ.answer])]
+      await check(b, from, [kept ? archived(b, [x.user, kept], reply) : archived(b, null, reply, x.steps[0])])
+    })
+  }
 
   // ============================================================== EP: direct-reply.js exports (smoke)
   t('HT-PRJ-EP-03', 'exports', 'direct-reply.js exports DIRECT (object) and ownerMessage, hasReply, deliveredMessage, turnReducer (functions)', async () => {
