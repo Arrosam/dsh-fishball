@@ -14,7 +14,8 @@ import { stepReviews } from './procedures.js'
 const STATUS_NOTICE = Object.freeze({
   label: Object.freeze({ [STATUS.blocked]: 'Blocked', [STATUS.awaitingReview]: 'Awaiting review', [STATUS.done]: 'Done' }),
   heading: (count) => count === 1 ? 'Fishball task board:' : `Fishball task board (${count} changed):`,
-  line: (task) => `${STATUS_NOTICE.label[task.status]}: ${task.title}`,
+  line: ({ status, title }) => `${STATUS_NOTICE.label[status]}: ${title}`,
+  stepTitle: (task, step) => `${task.title} · ${step.name}`,
   separator: '\n',
 })
 
@@ -28,8 +29,10 @@ function watchStatusNotices({ store, instance, logger, reviewsInPanel = false })
   })
   return store.onChange((after, before, { ownerApprovedTaskId } = {}) => {
     if (after.tasks === before.tasks) return
-    const prior = new Map(before.tasks.map((task) => [task.id, task.status]))
-    const changed = after.tasks.filter(({ id, status }) => (
+    // What the owner follows: each task, or each step of a running procedure instead of its derived status.
+    const units = (doc) => doc.tasks.flatMap((task) => unitsOf(task).map((unit) => (unit === task ? task : { id: unit.id, status: unit.status, title: STATUS_NOTICE.stepTitle(task, unit) })))
+    const prior = new Map(units(before).map((unit) => [unit.id, unit.status]))
+    const changed = units(after).filter(({ id, status }) => (
       Object.hasOwn(STATUS_NOTICE.label, status) && prior.has(id) && prior.get(id) !== status
       && !(reviewsInPanel && status === STATUS.awaitingReview)
       && !(id === ownerApprovedTaskId && prior.get(id) === STATUS.awaitingReview && status === STATUS.done)
@@ -95,7 +98,7 @@ function reviewProvider({ store, onBoard, stateOf }) {
       const review = reviewOf(task)
       const bindings = activeBindings(doc, task.id)
       return [
-        ...(review ? [{ ...row(task, review, bindings), ...(task.procedure ? { final: true } : {}) }] : []),
+        ...(review ? [row(task, review, bindings)] : []),
         // A step review names its stage (n of N) for the owner's "Review stage n/N: <step>" (2026-12-06).
         ...stepReviews(task).map(({ id, name, review_record: { id: reviewId, kind, whatToReview, howToVerify } }) => row(
           task, { id: reviewId, kind, whatToReview, howToVerify }, bindings.filter((binding) => binding.stepId === id),
