@@ -368,8 +368,9 @@ Reopen, Send back and deleting a Project. The approved mockup is the
   - **Unassigned sessions**, shown only when there are any.
   - **Memos**.
 
-  Needs you, Running and Blocked show two rows with the third peeking; a longer zone expands into Home's
-  list of that zone (the owner, 2026-12-06). The global procedures open from the band's Procedures button.
+  Needs you, Running and Blocked show two rows with the third peeking. A zone's heading (or any plain part
+  of the zone) lists that zone alone as a numeral lists its status: one control, pressed while its group is
+  listed, released by a second press or × (the owner, 2026-12-06). The global procedures open from the band's Procedures button.
   On Home a task is a two-line row, never a card: its title quotes it, and its Project path opens that
   Project. With no open task, Home shows the smiling fish and "Well done, board clean".
 - **A Project page** keeps a sticky unit: the breadcrumb (Home, with the Fishball mark, / … /

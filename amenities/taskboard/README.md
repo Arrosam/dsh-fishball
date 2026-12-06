@@ -37,7 +37,7 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   owner-picked model, a scoped auto-update appends notes, never a status.
 - **Task board tab** on the Fishball page. **Home** is a cockpit: a dark band with one numeral per
   open status (no bars), then **Needs you** (with Approve), Running and Blocked rows across Projects
-  (two rows, the third peeking; a longer zone expands), root Project tiles; the band's Procedures button
+  (two rows, the third peeking; a zone's heading lists it alone as a numeral lists its status, both shown pressed), root Project tiles; the band's Procedures button
   opens the global procedures. A **Project** shows its child Projects and its own tasks in status sections
   under a sticky breadcrumb (its name quotes the Project) and a summary with a stacked status bar and
   counts. Screens, rows and sections move with shared CSS motions (off under reduced motion). A card quotes its task into the
