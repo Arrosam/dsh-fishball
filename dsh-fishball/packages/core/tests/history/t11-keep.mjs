@@ -230,6 +230,7 @@ export function registerKeepCases() {
   registerDur(t)
   registerOcc()
   registerPage(t)
+  registerLate(t)
 }
 
 // ============================================================== HT-V3-PUB: I2 publication is a compare-and-swap
@@ -794,6 +795,70 @@ function registerPage(t) {
       assert.equal(p.manager.sessionId(), source, 'X1 does not name the source manager right after the job')
       assert.equal(idOf(p.port.live()), source, 'the live manager is not the source')
       assertReferences([p], source, source)
+      await assertStored(p, [source, ...idsOf(j)])
+      assert.ok(await s.home.backupExists(j.generation), 'the backup was deleted')
+    })
+  }
+}
+
+// ============================================================== HT-V3-LATE: I6 late writes to the old session after the switch
+const LATE = Object.freeze({
+  source: 'fbtest ht-v3-late an owner message sent to the old session after the switch',
+  successor: 'fbtest ht-v3-late an owner message the successor accepted',
+})
+/** A second writer (a stale tab's POST: DSH resumes the old id) stores an owner message in session id, flushed. */
+async function lateWrite(p, id, text) {
+  const handle = await p.resumeElsewhere(id)
+  await p.turn(handle.agent, text)
+  await p.ctx.sessions.flush(handle.agent.session)
+  await handle.dispose()
+}
+
+function registerLate(t) {
+  /** [row, the successor accepted an owner message first, detected by: 'job' (the next job in the process) | 'restart']. */
+  const ROWS = [
+    ['successor unwritten, the next job', false, 'job'],
+    ['successor unwritten, a restart', false, 'restart'],
+    ['successor written, the next job', true, 'job'],
+    ['successor written, a restart', true, 'restart'],
+  ]
+  for (const [row, written, trigger] of ROWS) {
+    const outcome = written ? 'paused (history-late-write): chat.json stays on the successor, which stays the manager; both sessions kept with their messages' : 'switched back: rolled-back (history-late-write), chat.json {sessionId: source}, the source (holding the late message) is the manager and every participant names it'
+    t('HT-V3-LATE-DT-01', row, 'after done, an owner message is appended to the old session by a second writer (' + row + '): detected (source larger than backup.bytes, an accepted write after frozen.head) → ' + outcome + '; nothing deleted', async (tc) => {
+      const s = t9Scope(tc)
+      const first = await seededRun(s)
+      const source = sourceOf(s)
+      const j = await s.home.latest()
+      assert.equal(j.state, S.done, 'harness: the rotation ended ' + show({ state: j.state, failure: j.failure }) + ', not done')
+      const successor = j.successor.sessionId
+      if (written) {
+        const live = first.p.port.live() ?? await first.p.manager.activate()
+        assert.equal(idOf(live), successor, 'harness: the manager is not the successor')
+        await first.p.turn(live, LATE.successor)
+        await first.p.ctx.sessions.flush(live.session)
+      }
+      let p = first.p
+      if (trigger === 'job') await lateWrite(p, source, LATE.source)
+      else {
+        await p.close()
+        const probe = await s.open({ coordinator: 'none', recover: false })
+        await lateWrite(probe, source, LATE.source)
+        await probe.close()
+        p = await reopenHome(s)
+      }
+      assert.ok(holdsText((await p.events(source)).slice((j.frozen?.head ?? j.frozenHead) + 1), LATE.source), 'harness: the late message is not stored in the old session')
+      await bounded(p.manager.activate())
+      await resumeOnce(p)
+      const last = await s.home.journalOf(j.generation)
+      const procs = trigger === 'job' ? [p] : [first.p, p]
+      assert.equal(last.state, written ? S.paused : S.rolledBack, 'the generation is ' + show({ state: last.state, failure: last.failure }))
+      assert.equal(last.failure?.code, V3.code.lateWrite, 'failure code')
+      const keeper = written ? successor : source
+      assert.deepEqual(await s.home.pointer(), written ? { sessionId: successor, generation: j.generation, manifest: REQ.manifestRef(j.generation) } : { sessionId: source }, 'chat.json')
+      assert.equal(idOf(p.port.live() ?? await p.manager.activate()), keeper, 'the manager is not the session chat.json names')
+      assertReferences(procs, keeper, source)
+      assert.ok(holdsText(await p.events(source), LATE.source), 'the late message is no longer in the old session')
+      if (written) assert.ok(holdsText(await p.events(successor), LATE.successor), "the successor lost its owner's message")
       await assertStored(p, [source, ...idsOf(j)])
       assert.ok(await s.home.backupExists(j.generation), 'the backup was deleted')
     })
