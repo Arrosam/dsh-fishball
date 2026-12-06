@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
-import { normalizeConfig } from '../src/config-values.js'
-import { codedError, gate, INTERVAL, MAIL, ownerSettings, SECOND_MS, VERDICT, world } from './fixtures.mjs'
+import { codedError, gate, INTERVAL, MAIL, SECOND_MS, VERDICT, world } from './fixtures.mjs'
 
 const UID = Object.freeze({ old: 12, fresh: 15, newest: 18 })
 const BOUNDARY = 1
@@ -13,17 +12,6 @@ const SERVER_COOLDOWN = 20 * 60_000
 const cursor = (uid, uidValidity = MAIL.epoch) => ({ uidValidity, uid })
 const bodyUids = (w) => w.calls.body.map(({ uid }) => uid)
 const watchHealth = ({ watch, failures, nextPollAt }) => ({ watch, failures, nextPollAt })
-
-test('default mode is Shadow; explicit Off never touches mailbox or model', async (t) => {
-  assert.equal(normalizeConfig({}).mode, 'shadow')
-  const w = await world(t, { config: { mode: 'off' }, oldUids: [UID.old] })
-  await w.tick()
-  const s = await w.after()
-  assert.equal(s.mode, 'off')
-  assert.equal(s.cursor, null)
-  assert.deepEqual(s.batches, [])
-  for (const calls of Object.values(w.calls)) assert.deepEqual(calls, [])
-})
 
 test('first attach records UIDNEXT − 1 without scanning old mail', async (t) => {
   const w = await world(t, { oldUids: [UID.old] })
@@ -39,12 +27,12 @@ test('first attach records UIDNEXT − 1 without scanning old mail', async (t) =
   assert.equal(next.counts.routine, 1)
 })
 
-for (const [name, interval, config] of [
+for (const [name, interval, owner] of [
   ['default 30 seconds', INTERVAL.standard, {}],
-  ['configured 65 seconds', INTERVAL.custom, { pollIntervalSeconds: INTERVAL.custom / SECOND_MS }],
+  ['saved 65 seconds', INTERVAL.custom, { pollIntervalSeconds: INTERVAL.custom / SECOND_MS }],
 ]) {
   test(`poll cadence: ${name}; due boundary inclusive and no burst after a gap`, async (t) => {
-    const w = await world(t, { config })
+    const w = await world(t, { owner })
     await w.tick()
     await w.after(interval - BOUNDARY)
     assert.equal(w.calls.snapshot.length, 1)
@@ -207,7 +195,8 @@ test('Gmail throttle honors the longer retry hint, persists across reopen and in
   assert.ok(Number.isFinite(deadline) && deadline >= w.now() + SERVER_COOLDOWN)
   w.mailbox.onSnapshot = null
   w.add(UID.fresh)
-  await w.reopen({ pollIntervalSeconds: INTERVAL.custom / SECOND_MS })
+  await w.set({ pollIntervalSeconds: INTERVAL.custom / SECOND_MS })
+  await w.reopen()
   await w.tick()
   await w.after(deadline - w.now() - BOUNDARY)
   assert.equal(w.calls.snapshot.length, 2, 'reopening must not bypass Gmail backoff')
@@ -218,7 +207,7 @@ test('Gmail throttle honors the longer retry hint, persists across reopen and in
 })
 
 for (const [label, changes] of [
-  ['Off', { mode: 'off' }],
+  ['OFF', { enabled: false }],
   ['a poll interval change', { pollIntervalSeconds: INTERVAL.custom / SECOND_MS }],
 ]) {
   test(`owner saving ${label} during a pending snapshot neither advances the cursor nor records a watch failure`, { timeout: 5_000 }, async (t) => {
@@ -231,10 +220,10 @@ for (const [label, changes] of [
     const poll = w.after()
     try {
       await slow.entered
-      await w.save(ownerSettings(changes))
+      await w.set(changes)
     } finally { slow.release() }
     await poll
-    if (changes.mode === 'off') assert.deepEqual(w.calls.headers, [], 'Off stops fetching even when saved mid-poll')
+    if (changes.enabled === false) assert.deepEqual(w.calls.headers, [], 'OFF stops fetching even when saved mid-poll')
     const after = w.store.read()
     assert.deepEqual(after.cursor, before.cursor, 'an invalidated poll commits no frontier')
     assert.deepEqual(watchHealth(after.health), watchHealth(before.health), 'an invalidated poll is not a provider failure')

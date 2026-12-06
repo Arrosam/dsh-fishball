@@ -3,9 +3,11 @@ import { execFile as execFileCallback } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { test } from 'node:test'
+import { normalizeConfig } from '../src/config-values.js'
 import { createModel } from '../src/model.js'
-import { codedError, INTERVAL, MAIL, OTHER_MODEL, OTHER_PROVIDER, PRIMARY, VERDICT, world } from './fixtures.mjs'
+import { codedError, INTERVAL, MAIL, OTHER_MODEL, OTHER_PROVIDER, ownerSettings, PRIMARY, SECOND_MS, TIMEOUT, VERDICT, world } from './fixtures.mjs'
 import { fakeLlm } from './host.mjs'
+import { fakeDeadlines, observe, reached } from './support/deadlines.mjs'
 
 const execFile = promisify(execFileCallback)
 const STATUS_CLI = fileURLToPath(new URL('../status.js', import.meta.url))
@@ -158,34 +160,48 @@ test('durable state, operator lookup and would-wake payload hold only capped san
   }
 })
 
-// Owner-selected route port: the saved route and its excerpt consent are re-read for every call.
-const SUBJECT = 'Synthetic excerpt consent fixture'
+// The owner-selected route port: the saved route (and model timeout) are read for every call; no consent exists.
+const SUBJECT = 'Synthetic triage port fixture'
 const SECRET_TAIL = 'SYNTHETIC_OUTSIDE_EXCERPT'
 const INPUT_BYTES = 2_048
 const LARGE_BODY = MAIL.body + '🐟<"'.repeat(INPUT_BYTES) + SECRET_TAIL
+const RETRY = 1_234
+const MODEL_TIME = Object.freeze({ probeMs: 15_000, edgeMs: 1, savedSeconds: 45, configSeconds: 300, shortSeconds: 30, longerSeconds: 60 })
+const PRIVACY_CODES = Object.freeze(['privacy-denied', 'route-unverified'])
 const routeOf = ({ provider, model }) => ({ provider, model })
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+/** A call that ends only when its signal aborts, as an SDK stream does on cancellation. */
+const untilAborted = (signal) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
 
-function ownerRoute(excerptConsent = true) {
-  const sdk = fakeLlm()
-  let selection = { route: PRIMARY, revision: 1, excerptConsent }
-  // Stock DSH handles carry no physical destination attestation. Explicit route consent is sufficient.
-  const model = createModel({ ctx: sdk.ctx, ownerSelection: () => selection })
+/** The port over a fake DSH llm service. `saved`: changes to the ON owner settings; `config`: the row config. */
+function ownerRoute({ saved = {}, config = {}, finish } = {}) {
+  const sdk = fakeLlm({ finish })
+  let selection = ownerSettings(saved)
+  const model = createModel({ ctx: sdk.ctx, config: normalizeConfig(config), ownerSelection: () => selection })
   const signal = new AbortController().signal
   return {
     ...sdk,
-    change(change) { selection = { ...selection, ...change, revision: selection.revision + 1 } },
+    /** An owner Save as the port sees it: the next ownerSelection() snapshot. */
+    change(changes) { selection = { ...selection, ...changes, revision: selection.revision + 1 } },
     available: () => model.available(signal),
+    probe: () => model.probe(signal),
     classify: (body = MAIL.body) => model.classify({ mail: { sender: MAIL.sender, subject: SUBJECT, body }, rules: { instruction: '' }, signal }),
   }
 }
 
-test('unchecked route never receives mail; owner consent sends one bounded excerpt to the exact unverified DSH route', async () => {
-  const s = ownerRoute(false)
-  assert.equal(await s.available(), false)
-  await assert.rejects(s.classify())
-  assert.deepEqual(s.calls.streams, [])
-  s.change({ excerptConsent: true })
-  assert.equal(await s.available(), true, 'an unverified destination does not gate an expressly consented route')
+/** Scripts every stream to answer after `answerMs` of fake time, or to stall until cancelled; `entered()` awaits the next stream. */
+function streams(s, answerMs) {
+  let entry = Promise.withResolvers()
+  s.controls.onStream = (options) => {
+    entry.resolve()
+    return answerMs === undefined ? untilAborted(options.signal) : delay(answerMs)
+  }
+  return { async entered() { await entry.promise; entry = Promise.withResolvers() } }
+}
+
+test('TS-04 the saved route receives one bounded excerpt with no consent field anywhere', async () => {
+  const s = ownerRoute()
+  assert.equal(await s.available(), true)
   assert.deepEqual(s.calls.streams, [], 'a metadata probe contains no excerpts')
   assert.equal(await s.classify(LARGE_BODY), VERDICT.important)
   assert.deepEqual(s.calls.streams.map(routeOf), [PRIMARY])
@@ -196,23 +212,6 @@ test('unchecked route never receives mail; owner consent sends one bounded excer
   assert.ok(Buffer.byteLength(wireText, 'utf8') <= INPUT_BYTES, 'budget counts UTF-8 and escaped characters')
   assert.ok(!wireText.includes('�'), 'clipping does not split a Unicode code point')
 })
-
-for (const [label, change, consented] of [
-  ['revoking consent', { excerptConsent: false }, PRIMARY],
-  ['changing the selected model', { route: OTHER_MODEL, excerptConsent: false }, OTHER_MODEL],
-  ['changing the selected provider', { route: OTHER_PROVIDER, excerptConsent: false }, OTHER_PROVIDER],
-]) {
-  test(label + ' during preparation sends nothing; only a fresh consent sends, on the selected route', async () => {
-    const s = ownerRoute()
-    s.controls.onPrepare = () => s.change(change)
-    await assert.rejects(s.classify())
-    assert.deepEqual(s.calls.streams, [])
-    s.controls.onPrepare = null
-    s.change({ excerptConsent: true })
-    assert.equal(await s.classify(), VERDICT.important)
-    assert.deepEqual(s.calls.streams.map(routeOf), [consented])
-  })
-}
 
 for (const [label, breakRoute] of [
   ['no longer advertised', (s) => s.controls.unavailable.add(PRIMARY.provider + '/' + PRIMARY.model)],
@@ -229,62 +228,153 @@ for (const [label, breakRoute] of [
   })
 }
 
-// Config-pinned route port: an external destination needs the owner's acknowledgement or a local attestation.
-const ROUTE = { provider: 'fixture-provider', model: 'fixture-model' }
-const DESTINATION = 'https://triage.example.test'
-const ACK = { ...ROUTE, destination: DESTINATION }
-const INPUT = { mail: { sender: MAIL.sender, subject: 'Synthetic classification', body: MAIL.body }, rules: { instruction: 'Foil routine fixture mail.' } }
-const RETRY = 1_234
-
-function pinnedRoute({ route = ROUTE, disclosure, trust = () => ACK, finish, advertised = true } = {}) {
-  const sdk = fakeLlm({ catalog: { [ROUTE.provider]: { name: 'Fixture pinned provider', models: [advertised ? ROUTE.model : 'different-model'] } }, finish })
-  const attested = []
-  const routeTrust = (request) => { attested.push(request); return trust(request) }
-  const model = createModel({ ctx: sdk.ctx, config: { route, disclosure }, routeTrust })
-  const signal = new AbortController().signal
-  return { ...sdk.calls, attested, available: () => model.available(signal), classify: () => model.classify({ ...INPUT, signal }) }
-}
-
-for (const [name, options, code] of [
-  ['no route attestation', { disclosure: ACK, trust: () => null }, 'route-unverified'],
-  ['unacknowledged route', {}, 'privacy-denied'],
-  ['changed destination', { disclosure: ACK, trust: () => ({ ...ACK, destination: 'https://different.example.test' }) }, 'privacy-denied'],
-  ['saved model missing from catalog', { disclosure: ACK, advertised: false }, 'unavailable'],
-]) {
-  test('one-shot classifier blocks ' + name + ' without streaming or fallback', async () => {
-    const stub = pinnedRoute(options)
-    assert.equal(await stub.available(), false)
-    await assert.rejects(stub.classify(), { code })
-    assert.deepEqual(stub.streams, [])
-    assert.ok(stub.modelLists.every((provider) => provider === ROUTE.provider))
-  })
-}
-
-for (const [name, options] of [
-  ['acknowledged external', { disclosure: ACK }],
-  ['attested local', { trust: () => ({ ...ACK, local: true }) }],
-]) {
-  test('one-shot classifier streams once on the exact ' + name + ' prepared handle', async () => {
-    const stub = pinnedRoute(options)
-    assert.equal(await stub.available(), true)
-    assert.deepEqual(stub.streams, [], 'availability does not send mail')
-    assert.equal(await stub.classify(), VERDICT.important)
-    assert.equal(stub.streams.length, 1)
-    const [[call], [packet]] = [stub.dispatched, stub.streams]
-    assert.ok(stub.attested.some((request) => request.call === call && request.provider === ROUTE.provider && request.model === ROUTE.model))
-    assert.ok(JSON.stringify(packet).includes(MAIL.body), 'only the attested synthetic route sees the body')
-  })
-}
-
-test('one-shot classifier returns a typed throttle, not a partial valid verdict or diagnostic', async () => {
+test('the port returns a typed throttle, not a partial valid verdict or diagnostic', async () => {
   const privateMessage = 'SYNTHETIC_PRIVATE_PROVIDER_MESSAGE'
-  const finish = { kind: 'error', failure: { status: 429, code: 'HTTP_429', providerRetryAfterMs: RETRY, message: privateMessage } }
-  const stub = pinnedRoute({ disclosure: ACK, finish })
-  await assert.rejects(stub.classify(), (error) => {
+  const s = ownerRoute({ finish: { kind: 'error', failure: { status: 429, code: 'HTTP_429', providerRetryAfterMs: RETRY, message: privateMessage } } })
+  await assert.rejects(s.classify(), (error) => {
     assert.equal(error.code, 'rate-limited')
     assert.equal(error.retryAfterMs, RETRY)
     assert.ok(!error.message.includes(privateMessage))
     return true
   })
-  assert.equal(stub.streams.length, 1, 'no retry inside a classification attempt')
+  assert.equal(s.calls.streams.length, 1, 'no retry inside a classification attempt')
+})
+
+// TT-06 / TT-09 / TT-10: one classification (prepare + stream) is bounded by saved ▸ row config ▸ 120 s (BVA: limit − 1 ms / limit).
+// [id, saved modelTimeoutSeconds (undefined: absent), row config modelTimeoutSeconds, effective seconds]
+for (const [id, saved, configured, seconds] of [
+  ['TT-06 TT-09', undefined, undefined, TIMEOUT.defaultSeconds],
+  ['TT-06', undefined, MODEL_TIME.configSeconds, MODEL_TIME.configSeconds],
+  ['TT-06', MODEL_TIME.savedSeconds, undefined, MODEL_TIME.savedSeconds],
+  ['TT-06', MODEL_TIME.savedSeconds, MODEL_TIME.configSeconds, MODEL_TIME.savedSeconds],
+  ['TT-10', MODEL_TIME.shortSeconds, undefined, MODEL_TIME.shortSeconds],
+]) {
+  const limitMs = seconds * SECOND_MS
+  const options = { saved: saved === undefined ? {} : { modelTimeoutSeconds: saved }, config: configured === undefined ? {} : { modelTimeoutSeconds: configured } }
+  test(id + ' model limit with saved ' + (saved ?? 'absent') + ', row config ' + (configured ?? 'absent') + ' is ' + seconds +
+    ' s: an answer at limit − 1 ms is returned; a stream still running at the limit is a typed timeout and the SDK call is cancelled', async (t) => {
+    const clock = fakeDeadlines(t)
+    const s = ownerRoute(options)
+    const answered = streams(s, limitMs - MODEL_TIME.edgeMs)
+    const call = observe(s.classify())
+    await reached(answered.entered(), call)
+    await clock.advance(limitMs - MODEL_TIME.edgeMs)
+    assert.deepEqual([call.status, call.value], ['fulfilled', VERDICT.important])
+    const stalled = streams(s)
+    const late = observe(s.classify())
+    await reached(stalled.entered(), late)
+    await clock.advance(limitMs - MODEL_TIME.edgeMs)
+    assert.equal(late.status, 'pending')
+    await clock.advance(MODEL_TIME.edgeMs)
+    assert.deepEqual([late.status, late.value?.code], ['rejected', 'timeout'])
+    assert.equal(s.calls.streams.at(-1).signal.aborted, true)
+  })
+}
+
+test('TT-14 the port reads the limit for every call: after a Save from 30 s to 60 s the next call times out at 60 s', async (t) => {
+  const clock = fakeDeadlines(t)
+  const s = ownerRoute({ saved: { modelTimeoutSeconds: MODEL_TIME.shortSeconds } })
+  const stream = streams(s)
+  const first = observe(s.classify())
+  await reached(stream.entered(), first)
+  await clock.advance(MODEL_TIME.shortSeconds * SECOND_MS)
+  assert.equal(first.value?.code, 'timeout')
+  s.change({ modelTimeoutSeconds: MODEL_TIME.longerSeconds })
+  const second = observe(s.classify())
+  await reached(stream.entered(), second)
+  await clock.advance(MODEL_TIME.longerSeconds * SECOND_MS - MODEL_TIME.edgeMs)
+  assert.equal(second.status, 'pending')
+  await clock.advance(MODEL_TIME.edgeMs)
+  assert.equal(second.value?.code, 'timeout')
+})
+
+test('TT-11 the metadata probe keeps its own 15 s limit, regardless of a 5 s model timeout', async (t) => {
+  const clock = fakeDeadlines(t)
+  const s = ownerRoute({ saved: { modelTimeoutSeconds: TIMEOUT.minSeconds } })
+  const entered = Promise.withResolvers()
+  const stall = () => { entered.resolve(); return new Promise(() => {}) }
+  Object.assign(s.controls, { onList: stall, onPrepare: stall })
+  const probe = observe(s.probe())
+  await reached(entered.promise, probe)
+  await clock.advance(MODEL_TIME.probeMs - MODEL_TIME.edgeMs)
+  assert.equal(probe.status, 'pending')
+  await clock.advance(MODEL_TIME.edgeMs)
+  assert.deepEqual([probe.status, probe.value?.code], ['rejected', 'timeout'])
+  assert.deepEqual(s.calls.streams, [])
+})
+
+// The watcher's side of the model timeout and of cancellation.
+const SLOW_CLASSIFY_MS = 45_000
+const SLOW_CALL_MS = 20_000
+const MODEL_RETRY_MS = 60_000
+
+test('TT-12 the watcher sets no 30 s deadline of its own: a 45 s classification (limit 120 s) is classified, not held invalid-output', { timeout: 5_000 }, async (t) => {
+  const w = await world(t)
+  await w.tick()
+  const clock = fakeDeadlines(t)
+  const entered = Promise.withResolvers()
+  w.classifier.onClassify = ({ signal }) => { entered.resolve(); return Promise.race([delay(SLOW_CLASSIFY_MS), untilAborted(signal)]) }
+  w.add(FIRST)
+  const pass = observe(w.after())
+  await reached(entered.promise, pass)
+  await clock.advance(SLOW_CLASSIFY_MS)
+  await pass.done
+  assert.equal(pass.status, 'fulfilled', String(pass.value))
+  assert.deepEqual(w.rows().map(({ state, reason }) => [state, reason]), [['routine', 'routine']])
+})
+
+test('TT-13 a classification past its limit is held model-unavailable for a retry after 60 s; the rest of the pass waits for the probe', async (t) => {
+  const w = await world(t)
+  await w.tick()
+  w.classifier.defaultReply = codedError('timeout')
+  w.add(FIRST)
+  w.add(FIRST + 1)
+  const s = await w.after()
+  const retryAt = w.now() + MODEL_RETRY_MS
+  assert.equal(w.calls.classify.length, 1)
+  assert.deepEqual(w.rows().map((row) => [row.state, row.reason, row.retryAt]), [['held', 'model-unavailable', retryAt], ['held', 'model-unavailable', retryAt]])
+  assert.deepEqual([s.health.model, s.health.nextModelAt], ['model-unavailable', retryAt])
+})
+
+// TS-14 / TT-14: a Save (any field) or shutdown cancels a running call at once; no verdict, no invalid-output, no privacy code.
+// [id, label, the action during the call, the watcher must be reopened after it]
+for (const [id, label, act, reopens] of [
+  ['TS-14', 'a Save that changes the model', (w) => w.set({ route: OTHER_MODEL }), false],
+  ['TT-14', 'a Save of the check interval', (w) => w.set({ pollIntervalSeconds: INTERVAL.custom / SECOND_MS }), false],
+  ['TT-14', 'a Save of the model timeout', (w) => w.set({ modelTimeoutSeconds: MODEL_TIME.configSeconds }), false],
+  ['TT-14', 'shutdown', (w) => w.close(), true],
+]) {
+  test(id + ' ' + label + ' during a model call cancels it at once, with no verdict; the next pass classifies the mail', { timeout: 5_000 }, async (t) => {
+    const w = await world(t)
+    await w.tick()
+    const entered = Promise.withResolvers()
+    w.classifier.onClassify = ({ signal }) => { entered.resolve(signal); return untilAborted(signal) }
+    w.add(FIRST)
+    const pass = observe(w.after())
+    await reached(entered.promise, pass)
+    assert.equal(pass.status, 'pending', 'the call is running: ' + String(pass.value))
+    const signal = await entered.promise
+    await act(w)
+    assert.equal(signal.aborted, true, 'cancelled at once')
+    await pass.done
+    // A pass cut short by shutdown may end either way; a Save only ends this unit of work.
+    if (!reopens) assert.equal(pass.status, 'fulfilled', String(pass.value))
+    w.classifier.onClassify = null
+    if (reopens) await w.reopen()
+    assert.deepEqual(w.rows().map(({ state, reason }) => [state, reason]), [['pending', null]], 'no verdict and no invalid-output')
+    assert.ok(!PRIVACY_CODES.includes(w.store.read().health.model))
+    await w.after()
+    assert.deepEqual(w.rows().map(({ state }) => state), ['routine'])
+  })
+}
+
+test('TT-16 a batch that falls due during a slow pass is handed over between two model calls', async (t) => {
+  const w = await world(t)
+  await w.tick()
+  const handedBeforeCall = []
+  w.classifier.onClassify = () => { handedBeforeCall.push(w.sent.length); w.elapse(SLOW_CALL_MS) }
+  w.add(FIRST, { answer: VERDICT.important })
+  for (let uid = FIRST + 1; uid <= FIRST + 3; uid++) w.add(uid)
+  await w.after()
+  assert.deepEqual(handedBeforeCall, [0, 0, 1, 1], 'the important batch went out after the second call, before the third')
 })

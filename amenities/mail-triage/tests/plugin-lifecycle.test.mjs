@@ -1,19 +1,26 @@
 import assert from 'node:assert/strict'
+import { join } from 'node:path'
 import { test } from 'node:test'
-import { settle } from 'fishball-test-helpers/wait'
+import { settle, until } from 'fishball-test-helpers/wait'
 import { createShadow } from '../src/shadow.js'
 import { openShadowStore } from '../src/store.js'
-import { gate, INSTANT, MAIL, PRIMARY, ZONE } from './fixtures.mjs'
-import { DENIED, hostedRow } from './host.mjs'
+import { gate, INSTANT, MAIL, ownerSettings, PRIMARY, TIMEOUT, ZONE } from './fixtures.mjs'
+import { hostedRow } from './host.mjs'
 
+const CASE = { timeout: 5_000 }
 const FIRST = 1
 const SECOND = FIRST + 1
-const OLD_FRONTIER = 0
 const MAX_STEPS = 10
-const SHADOW_SUBJECT = 'Fixture important Shadow mail'
-const LIVE_SUBJECT = 'Fixture important Live mail'
+const SUBJECT = 'Fixture important mail'
 const PLUGIN_ID = 'fishball-mail-triage'
+const LOG = Object.freeze({ startFailed: 'Mail triage could not start.' })
+/** How long a case watches for mailbox work that must not happen (or waits for work that must). */
+const WATCH_MS = 500
+/** Today's fixed reason text of an important hand-off entry. */
+const IMPORTANT_REASON = 'Clearly important'
 const CONFIG = Object.freeze({ host: MAIL.binding.host, user: MAIL.sender, credentialRef: 'FIXTURE_CREDENTIAL', timeZone: ZONE.utc })
+const CONFIG_WITHOUT_ZONE = Object.freeze(Object.fromEntries(Object.entries(CONFIG).filter(([key]) => key !== 'timeZone')))
+const LEGACY_KEYS = Object.freeze({ mode: 'live', route: PRIMARY, disclosure: { ...PRIMARY, destination: 'https://triage.example.test' } })
 const quietImap = () => ({
   async snapshot() { return { uidNext: FIRST, uidValidity: MAIL.epoch } },
   async headers() { return [] },
@@ -21,13 +28,79 @@ const quietImap = () => ({
   async close() {},
 })
 
-test('hosted settings authorize the exact model and only fresh Live mail reaches the manager through its policy', { timeout: 5_000 }, async (t) => {
+/** A bound row whose mailbox counts every IMAP call and whose timers never fire; `saved` is in its store before it starts. */
+async function countedRow(t, { config = CONFIG, manager, saved } = {}) {
+  const mailbox = { calls: 0 }
+  const counted = (call) => async (...args) => { mailbox.calls++; return call(...args) }
+  const imap = quietImap()
+  const row = hostedRow(t, { config, manager, ports: {
+    setTimeout: () => ({ unref() {} }),
+    clearTimeout() {},
+    createImap: () => ({ ...imap, snapshot: counted(imap.snapshot), headers: counted(imap.headers), body: counted(imap.body) }),
+  } })
+  if (saved) {
+    // The row's account store: <profile home>/<plugin id>, keyed by the bound account (MAIL.binding).
+    const store = await openShadowStore(join(row.home, PLUGIN_ID), MAIL.binding)
+    try { await store.change((draft) => { draft.ownerSettings = saved }) } finally { await store.close() }
+  }
+  return {
+    row, mailbox,
+    modelCalls: () => row.sdk.calls.prepares.length + row.sdk.calls.streams.length,
+    /** Whether the mailbox is touched within WATCH_MS. */
+    touched: async () => Boolean(await until(() => mailbox.calls > 0, WATCH_MS)),
+  }
+}
+
+// TS-06 / TT-01 / TS-10: these row configs load; with nothing saved the row is OFF and GET shows the effective timeout.
+for (const [id, label, config, seconds] of [
+  ['TS-06 TT-01', 'a bound row without modelTimeoutSeconds', CONFIG, TIMEOUT.defaultSeconds],
+  ['TT-01', 'modelTimeoutSeconds ' + TIMEOUT.minSeconds, { ...CONFIG, modelTimeoutSeconds: TIMEOUT.minSeconds }, TIMEOUT.minSeconds],
+  ['TT-01', 'modelTimeoutSeconds ' + TIMEOUT.maxSeconds, { ...CONFIG, modelTimeoutSeconds: TIMEOUT.maxSeconds }, TIMEOUT.maxSeconds],
+  ['TS-10', 'the legacy keys mode live, route and disclosure', { ...CONFIG, ...LEGACY_KEYS }, TIMEOUT.defaultSeconds],
+  ['TS-10', 'a bound row without a time zone', CONFIG_WITHOUT_ZONE, TIMEOUT.defaultSeconds],
+]) {
+  test(id + ' row config with ' + label + ' loads; nothing saved: OFF, timeout ' + seconds + ', mailbox and model untouched', CASE, async (t) => {
+    const { row, modelCalls, touched } = await countedRow(t, { config })
+    await row.start()
+    const { body } = await row.http.request()
+    assert.deepEqual([body.settings.enabled, body.settings.modelTimeoutSeconds], [false, seconds])
+    assert.deepEqual([await touched(), modelCalls()], [false, 0])
+    assert.deepEqual(row.logs, [])
+  })
+}
+
+// TT-02 / TS-10: these row configs are refused at load.
+for (const [id, label, changes, field] of [
+  ...[TIMEOUT.minSeconds - 1, TIMEOUT.maxSeconds + 1, 5.5, '120', -1, null].map((seconds) =>
+    ['TT-02', 'modelTimeoutSeconds ' + JSON.stringify(seconds), { modelTimeoutSeconds: seconds }, 'modelTimeoutSeconds']),
+  ['TS-10', 'an invalid time zone', { timeZone: 'Not/AZone' }, 'timeZone'],
+]) {
+  test(id + ' row config with ' + label + ' is refused at load (invalid-config, field ' + field + ')', async (t) => {
+    const row = hostedRow(t, { config: { ...CONFIG, ...changes } })
+    await assert.rejects(async () => row.apply(), { code: 'invalid-config', field })
+  })
+}
+
+// TS-15: saved ON, a bound row needs the core's hand-off API; without it the row does not start.
+for (const [id, label, manager, starts] of [
+  ['TS-15', 'a manager without notify', { notify: undefined }, false],
+  ['TS-15', 'a manager without registerMailWakePolicy', { registerMailWakePolicy: undefined }, false],
+  ['TS-15 control', 'a complete manager', {}, true],
+]) {
+  test(id + ' saved ON with ' + label + (starts ? ' polls the mailbox' : ': "' + LOG.startFailed + '" and the mailbox is never touched'), CASE, async (t) => {
+    const { row, touched } = await countedRow(t, { manager, saved: ownerSettings() })
+    await row.apply()
+    await row.readyAll()
+    assert.equal(await touched(), starts)
+    assert.equal(row.logs.some(([text]) => text === LOG.startFailed), !starts)
+  })
+}
+
+test('TS-04 switched ON with a model and no consent field, important mail reaches the manager once through its policy: sender, subject and reason, never the body', CASE, async (t) => {
   const notices = []
   const polls = []
   const timers = new Map()
   let timerAdded = Promise.withResolvers()
-  let latest
-  let attached = false
   let time = Date.parse(INSTANT.start)
   let uidNext = FIRST
   let closed = false
@@ -54,18 +127,12 @@ test('hosted settings authorize the exact model and only fresh Live mail reaches
       createImap: () => ({
         async snapshot() { polls.push(time); return { uidNext, uidValidity: MAIL.epoch } },
         async headers({ from, to }) {
-          return [[FIRST, SHADOW_SUBJECT], [SECOND, LIVE_SUBJECT]]
-            .filter(([uid]) => from <= uid && uid <= to && uid < uidNext)
+          return [[FIRST, SUBJECT]].filter(([uid]) => from <= uid && uid <= to && uid < uidNext)
             .map(([uid, subject]) => ({ uid, sender: MAIL.sender, subject, receivedAt: time }))
         },
         async body() { return { text: MAIL.body, truncated: false } },
         async close() { closed = true },
       }),
-      createShadow(input) {
-        attached = true
-        const shadow = createShadow(input)
-        return { ...shadow, async tick() { latest = await shadow.tick(); return latest } }
-      },
     },
   })
   const { http, sdk } = row
@@ -79,46 +146,23 @@ test('hosted settings authorize the exact model and only fresh Live mail reaches
     await callback()
     await timerAdded.promise
   }
-  await row.apply()
-  assert.equal(attached, false)
-  assert.deepEqual(polls, [])
-  assert.ok(row.ready.size > 0, 'plugin listens for child readiness')
-  await row.readyAll()
-  await timerAdded.promise
-  if (!latest) await nextTimer()
-  assert.deepEqual(latest.cursor, { uidValidity: MAIL.epoch, uid: OLD_FRONTIER })
+  await row.start()
+  assert.equal(await until(() => polls.length > 0, WATCH_MS), false, 'OFF until the owner switches it on')
+  assert.deepEqual(sdk.calls.prepares, [])
   const { body: { settings: defaults } } = await http.request()
-  assert.equal(defaults.mode, 'shadow')
-  assert.equal(defaults.route, null)
-  const selection = { ...defaults, route: PRIMARY, excerptConsent: true }
-  assert.equal((await http.request(selection, { browser: {} })).status, DENIED)
-  assert.deepEqual((await http.request()).body.settings, defaults)
-  async function save(payload) {
-    timerAdded = Promise.withResolvers()
-    const { body } = await http.request(payload)
-    assert.equal(body.ok, true, JSON.stringify(body))
-    await timerAdded.promise
-    return body.settings
-  }
-  const shadow = await save(selection)
-  assert.equal((await http.request({ ...shadow, mode: 'live' })).body.ok, false)
+  timerAdded = Promise.withResolvers()
+  const { body } = await http.request({ ...defaults, enabled: true, route: PRIMARY })
+  assert.equal(body.ok, true, JSON.stringify(body))
+  await timerAdded.promise
   uidNext = SECOND
-  for (let step = 0; step < MAX_STEPS && !latest.batches.length; step++) await nextTimer()
-  assert.deepEqual(latest.batches.map(({ kind, entries }) => [kind, entries.map((e) => e.subject)]), [['important', [SHADOW_SUBJECT]]])
-  assert.deepEqual(notices, [], 'even important Shadow mail only creates a local would-wake')
-  assert.equal(sdk.calls.streams.length, 1)
-  await save({ ...shadow, mode: 'live', wakeConsent: true })
-  uidNext = SECOND + 1
   for (let step = 0; step < MAX_STEPS && !notices.length; step++) await nextTimer()
   assert.equal(notices.length, 1)
   const [{ dedupeKey, pluginId, text, wake, allowed }] = notices
-  assert.equal(pluginId, PLUGIN_ID)
-  assert.equal(wake, true)
-  assert.equal(allowed, true, 'manager policy approves the actual durable outbox key at handoff')
+  assert.deepEqual([pluginId, wake, allowed], [PLUGIN_ID, true, true], 'manager policy approves the actual durable outbox key at handoff')
   assert.ok(dedupeKey.startsWith(PLUGIN_ID + ':'))
-  assert.ok(text.includes(LIVE_SUBJECT))
-  assert.ok(!text.includes(SHADOW_SUBJECT) && !text.includes(MAIL.body))
-  assert.deepEqual(sdk.calls.streams.map(({ provider, model }) => ({ provider, model })), [PRIMARY, PRIMARY])
+  for (const shown of [SUBJECT, MAIL.sender, IMPORTANT_REASON]) assert.ok(text.includes(shown), shown)
+  assert.ok(!text.includes(MAIL.body))
+  assert.deepEqual(sdk.calls.streams.map(({ provider, model }) => ({ provider, model })), [PRIMARY])
   assert.deepEqual(row.logs, [], 'no lifecycle errors')
   await row.stop()
   assert.ok(closed, 'unload closes the mailbox port')

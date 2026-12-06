@@ -51,10 +51,14 @@ export function fakeOwnerConnection({ log = [] } = {}) {
   }
 }
 
-/** DSH's llm service with a scripted catalog; every stream answers important, then finishes with `finish`. */
+/**
+ * DSH's llm service with a scripted catalog; every stream answers important, then finishes with `finish`.
+ * Hooks: `onList(provider)` and `onPrepare(config)` run (and are awaited) before the listing and the preparation
+ * answer; `onStream(options)` before the answer streams (a slow or stalled model).
+ */
 export function fakeLlm({ catalog = CATALOG, finish = { kind: 'stop' } } = {}) {
   const calls = { providerLists: 0, modelLists: [], prepares: [], dispatched: [], streams: [] }
-  const controls = { onPrepare: null, unavailable: new Set() }
+  const controls = { onList: null, onPrepare: null, onStream: null, unavailable: new Set() }
   const llm = {
     async listProviders() {
       calls.providerLists++
@@ -62,6 +66,7 @@ export function fakeLlm({ catalog = CATALOG, finish = { kind: 'stop' } } = {}) {
     },
     async listModels(provider) {
       calls.modelLists.push(provider)
+      await controls.onList?.(provider)
       return (catalog[provider]?.models ?? []).filter((id) => !controls.unavailable.has(provider + '/' + id))
         .map((id) => ({ id, name: 'Fixture ' + id, inputModalities: ['text'] }))
     },
@@ -75,6 +80,7 @@ export function fakeLlm({ catalog = CATALOG, finish = { kind: 'stop' } } = {}) {
         async *stream(options) {
           calls.dispatched.push(handle)
           calls.streams.push(options)
+          await controls.onStream?.(options)
           yield { type: 'block-start', index: 0, blockType: 'text' }
           yield { type: 'text-delta', index: 0, text: VERDICT.important }
           yield { type: 'block-end', index: 0, block: { type: 'text', text: VERDICT.important } }
