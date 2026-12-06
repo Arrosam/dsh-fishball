@@ -308,9 +308,9 @@ async function probeRead(s, ids) {
   return out
 }
 /**
- * A §2.10 I2 guard refusal: the generation paused with one of codes (default: the guard codes). Where the generation
- * already journaled a failure (a reverse intent), §2.10 does not say whether the refusal replaces it, so callers
- * also admit that failure's code.
+ * A §2.10 I2 guard refusal: the generation paused with one of codes (default: the guard codes). §2.10 "Consequences
+ * for the earlier contracts": a paused generation keeps the failure it was rolling back for, when there is one;
+ * otherwise the refusal's code.
  */
 function assertPaused(j, codes = V2.guardCodes) {
   assert.equal(j?.state, V2.state.paused, 'the generation is not paused: ' + show(j && { state: j.state, failure: j.failure }))
@@ -445,7 +445,8 @@ export function registerT10GuardCases() {
       const { p } = await rotationRun(s, { reverse, hook })
       assert.ok(inj.moved, 'harness: the moment was not reached')
       const j = await s.home.latest()
-      assertPaused(j, reverse ? [REQ.code.pointerUnknown, REQ.code.stepFailed] : [REQ.code.pointerUnknown])
+      // the reverse rows were rolling back for the induced rebind failure: the pause keeps it
+      assertPaused(j, [reverse ? REQ.code.stepFailed : REQ.code.pointerUnknown])
       assert.deepEqual(await s.home.pointer(), inj.moved, 'the moved pointer was rewritten')
       await assertStored(p, [sourceOf(s), ...idsOf(j)])
       assert.ok(await s.home.backupExists(j.generation), 'the backup was deleted')
@@ -496,7 +497,8 @@ export function registerT10GuardCases() {
     }
     const { p } = await rotationRun(s, { hook })
     assert.ok(inj.accepted, 'harness: the follow-up was not accepted by the staged archive')
-    assertPaused(await s.home.latest(), [...V2.guardCodes, REQ.code.verifyFailed])
+    // rolling back for the failed verification (the changed archive), then its removal refused: the pause keeps that failure
+    assertPaused(await s.home.latest(), [REQ.code.verifyFailed])
     assert.ok(await p.exists(inj.archive), 'the archive holding a native owner message was deleted')
     assert.ok(JSON.stringify(await p.events(inj.archive)).includes(V2.text.native), 'the archive lost the follow-up')
     await assertOwnerTextsStored(p, [...ownerTexts(s.home.seeded.events), V2.text.native])
