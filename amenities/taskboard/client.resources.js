@@ -96,10 +96,8 @@ window.__ModuleLoader__.load({
          * share of its height, and the zone expands into Home's filter of its own (the owner, 2026-12-06).
          */
         zoneRows: 2, peekShare: '0.5fr',
-        /** Procedures, restated from the host: step states, the library's actions and bounds (the editor disables what the host refuses), the outline's joiners. */
+        /** Procedures, restated from the host: the library's actions and bounds (the editor disables what the host refuses), the outline's joiners. */
         procedure: Object.freeze({
-          /** A step's own statuses beyond the task's (a step is an internal task, 2026-12-06); the rest show the task status names. */
-          step: Object.freeze({ pending: 'pending', skipped: 'skipped' }),
           action: Object.freeze({ create: 'create', update: 'update', delete: 'delete' }),
           stages: 20, steps: 5,
           outline: Object.freeze({ parallel: ' ‖ ', next: ' → ' }),
