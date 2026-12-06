@@ -78,8 +78,12 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
   const publish = () => emitIsolated(listeners)
   const records = () => [...table.entries()].map(([, record]) => record)
   // The provider owns the live question; Core stores only its ordinary reply/outbox state.
-  const projected = () => {
-    const sessionId = managerSessionId?.()
+  /**
+   * An amenity's waiting questions as cards of `sessionId` (by default the manager the page shows). History
+   * trim's blockers pass the recorded manager id instead (review P1-8): the page's id is absent while the
+   * manager is quiesced, exactly when the fenced re-check runs.
+   */
+  const projected = (sessionId = managerSessionId?.()) => {
     if (!sessionId || !ownsSession(sessionId)) return []
     return (waiting?.()?.questions() ?? []).map(({ cardId, question, askedAt, source }) => ({
       cardId, sessionId, questions: [question], askedAt, source,
@@ -443,8 +447,10 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
         if (record.outbox?.length) codes.add(REBIND.blocker.cardOutbox)
         if (!record.settled) codes.add(REBIND.blocker.cardOpen)
       }
-      const live = projected()
-      if (live.some(({ cardId, sessionId }) => sessionId === managerId && pendingOf(recordOf(cardId, live)).length > 0)) codes.add(REBIND.blocker.questionWaiting)
+      // The page's manager when one is shown, else (quiesced) the id asked about: the amenity's questions are the manager's.
+      const shown = managerSessionId?.()
+      const live = shown === undefined || shown === managerId ? projected(managerId) : []
+      if (live.some(({ cardId }) => pendingOf(recordOf(cardId, live)).length > 0)) codes.add(REBIND.blocker.questionWaiting)
       return [...codes]
     }),
     rebind: ({ from, to }) => strictly(async () => {
