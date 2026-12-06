@@ -2,5 +2,9 @@
 // current DSH (fishball-test-helpers/dsh DSH_VERSION). One module per block under history/; a later block
 // adds its register call here. See history/README.md.
 import { registerContractCases } from './history/contracts.mjs'
+import { registerDurableCases } from './history/b4-durable.mjs'
+import { registerJournalCases } from './history/b4-journal.mjs'
 
 registerContractCases()
+registerDurableCases()
+registerJournalCases()

@@ -9,6 +9,8 @@ registered once on the current DSH. Each block adds one module here and one regi
 | module | block | what it covers | case ids | cases |
 |---|---|---|---|---|
 | [contracts.mjs](<contracts.mjs>) | contracts (logic-free) | `constants.js` HISTORY, `config.js` Config and HISTORY_CONFIG, `schema.js`'s six schemas, `types.js` | HT-CON-* | 185 |
+| [b4-durable.mjs](<b4-durable.mjs>) | B4 durable files | `durable.js`: DURABLE, HistoryError, createDurableFiles over a spy fs port (atomic fsynced JSON, reads, digests, copy, free space, remove) | HT-DUR-* | 41 |
+| [b4-journal.mjs](<b4-journal.mjs>) | B4 journal, pointer | `journal.js`: legalTransition, generationOf, createJournalStore (pointer, journal, manifest, seqmap, generation folders, backup) | HT-JNL-* | 112 |
 
 ## How it is observed
 
@@ -34,6 +36,39 @@ registered once on the current DSH. Each block adds one module here and one regi
 | EP-15, BVA-03 | EP/BVA | PointerSchema: old `{sessionId}` pointer; generation 0 / -1 / 1.5; empty sessionId or manifest |
 | BVA-04, EP-16, BVA-05, EP-17 | BVA/EP | SourceRefSchema, CoverageSchema, SeqMapSchema (naturals at 0 / -1 / 1.5), ManifestSchema (each required field missing) |
 | EP-18, BVA-06, EP-19, DT-03, EP-20, DT-04 | EP/BVA/DT | JournalSchema: required fields, truncated journal, version 0/1/2/'1', naturals, all 15 states and unknown ones, archive flags (intent/staged/verified exactly true, digest non-empty), absent optionals stay absent, present optional objects missing a field, failure code ∈ logCode and failure.at a state |
+
+## Case index (HT-DUR)
+
+The fs port is a spy around `node:fs/promises` (exported with the order check for HT-JNL): it logs each call
+(FileHandle methods as `handle.<name>`), injects errors and can flip the first byte of a read made after the
+rename onto the copy target (the re-read).
+
+| ids | technique | covers |
+|---|---|---|
+| EP-01…03 | EP | DURABLE deep-frozen with the spec's fields; HistoryError an Error subclass thrown by the module; createDurableFiles() frozen with eight operations |
+| EP-04, ST-01 | EP/ST | writeJson: JSON+newline, 0o600, parents 0o700, no temp left; order temp open → fsync → close → rename → folder open + fsync |
+| DT-01 (8 rows) | DT | {ENOSPC on write, ENOSPC on fsync, EIO on fsync, EACCES on rename} × {old file, no file}: ENOSPC is history-no-space with the cause, temp removed, file unchanged |
+| BVA-01 (9 rows), EP-05 | BVA/EP | readJson: absent → undefined; length maxChars / maxChars+1 (too-large); maxChars characters of 2-byte text; no limit; empty, truncated, non-JSON (not-json); EISDIR rethrown unchanged |
+| ST-02, BVA-02 (3 rows) | ST/BVA | syncDirectory opens and fsyncs; digestOf for empty, one-byte and multi-byte files equals node:crypto sha256 |
+| EP-06, ST-03, DT-02 (4 rows) | EP/ST/DT | copyWithDigest: copy and digest, durable order; flipped byte in the target or the source re-read → history-corrupt and no target; ENOSPC → history-no-space; missing source → ENOENT, no target |
+| EP-07, BVA-03 (4 rows) | EP/BVA | freeBytes = bavail × bsize; ensureSpace at 0, F-1, F (equal is enough), F+1 (history-no-space) |
+| EP-08 (3 rows) | EP | remove of a folder, a file, an absent path; parent fsynced |
+
+## Case index (HT-JNL)
+
+| ids | technique | covers |
+|---|---|---|
+| ST-01 (19 rows) | ST | legalTransition for every state × every state (plus unknown from/to states), oracle restated from §2.3/§2.5: same state, next, failure edges by phase, the retry to planned from pending…archive-verified; nothing leaves cleaned, rolled-back, paused |
+| BVA-01 (4 rows) | BVA | generationOf: absent → 0, 0, 1, 12 |
+| EP-01 (4 rows), EP-02 (3 rows) | EP | createJournalStore TypeError for relative or missing paths; paths, manifestRef, backupPath for generations 0, 1, 12; frozen store |
+| DT-01 (17 rows) | DT/BVA | readPointer: absent; old `{sessionId}` (no generation, generationOf 0); new; 4096 vs 4097 characters; not-json; shape (array, null, string, missing/empty sessionId, generation -1 / 1.5, empty manifest) |
+| DT-02 (3 rows), DT-03 (6 rows), BVA-02 | DT/BVA | writePointer: JSON+newline, 0o600/0o700, older cores read `sessionId`, 4096-character file; invalid or over-long pointers → history-publish-failed, stored pointer kept; a 4096-character JSON is refused or still readable |
+| EP-03, EP-04 (7 rows) | EP | readJournal: absent → undefined; empty, truncated, non-JSON, `{}`, version 2, unknown state, array → history-corrupt (fail closed) |
+| EP-05, ST-02, EP-06 | EP/ST | writeJournal: first pending write with updatedAt = now(); a first write in any other state refused (reason transition); schema failure refused; nothing written |
+| ST-03 (15 rows), DT-04 (3 rows) | ST/DT | writeJournal over each stored state × each next state matches the oracle, file unchanged on refusal; changing sourceSessionId or trigger is refused |
+| DT-05 (4 rows), ST-04 (4 rows) | DT/ST | pointer, journal, manifest and seqmap go once through files.writeJson at their path, and are durable through the fs port (fsync order) |
+| BVA-03 (2 rows), EP-07, DT-06 (6 rows) | BVA/DT | generations (none; 10, 2, 1 ascending; abc, 1a, -1, 1.5 ignored); latestJournal (highest with a journal, corrupt throws); nextGeneration per folders × pointer |
+| EP-08…11 | EP | manifest and seqmap round-trip, invalid write and corrupt read → history-corrupt; removeBackup keeps the journal, absent is fine |
 
 ## Run
 
