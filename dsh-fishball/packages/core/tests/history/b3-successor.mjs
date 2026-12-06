@@ -18,19 +18,11 @@ import { generate } from 'fishball-test-helpers/session-fixture'
 import { plain } from './b1-log.mjs'
 import {
   REQ, SCENARIOS, UNORDERED, baseOptions, directReplies, dshSession, errorsModule, expectedSuccessor, inboxAfter, modelContext,
-  imageOffloadProjection, rebindModule, scenario, splitTurn, storable, successorModule, tailOracle,
+  imageOffloadProjection, once, pick, rebindModule, reseedSeqs, scenario, splitTurn, storable, successorModule, tailOracle,
 } from './b3-fixtures.mjs'
 
 const E = REQ.event
 const successorEvents = async (frozen, options) => (await successorModule()).successorEvents(frozen, options)
-
-const once = (build) => {
-  const cache = new Map()
-  return (key) => {
-    if (!cache.has(key)) cache.set(key, build(key))
-    return cache.get(key)
-  }
-}
 
 /** Scenario, its requirement-derived expectation and the module's output (a rejection fails each case of the row). */
 const built = once(async (name) => {
@@ -56,7 +48,6 @@ const deepFreeze = (value) => {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) { Object.values(value).forEach(deepFreeze); Object.freeze(value) }
   return value
 }
-const pick = ({ type, data }) => ({ type, data: plain(data) })
 const physicalOf = (seqMap, rows, sessionId) => ({
   seqs: rows.filter((r) => r.kind === 'copy').map((r, i) => ({ successorSeq: seqMap.seqs[i].successorSeq, source: { sessionId, seq: r.seq } })),
   turns: plain(seqMap.turns),
@@ -257,18 +248,18 @@ export function registerSuccessorCases() {
         .map((m) => ({ turn: turnOf.get(m.turn), assistantSeq: toSuccessor.get(m.assistantSeq) }))
       assert.deepEqual(actual.events.filter((e) => e.type === E.marker).map((e) => plain(e.data)), expected)
     })
-    t('HT-SUC-UC-03', name, name + ': head (policies, empty system head, header and context in force at the cut, model) and a monotone SeqMap of exactly the carried tail', async () => {
+    t('HT-SUC-UC-03', name, name + ': head (policies, empty system head, header and context in force at the cut, Q11 re-seeded state, fixed title, model) and a monotone SeqMap of exactly the carried tail', async () => {
       const { f, options, oracle, actual } = await generated(name)
       const { events, seqMap } = actual
       const head = { turn: REQ.headTurn, step: REQ.headStep }
       const latest = (type) => f.events.filter((e) => e.type === type && e.seq < oracle.cut).at(-1)
-      const copies = [latest(E.header), latest(E.context)].filter(Boolean).map(pick)
+      const copies = [latest(E.header), latest(E.context), ...reseedSeqs(f.events, oracle.cut).map((seq) => f.events[seq])].filter(Boolean).map(pick)
       const expectedHead = [
         { type: E.sandbox, data: { mode: options.policies.sandbox } }, { type: E.approval, data: { policy: options.policies.approval } },
         { type: E.turnStart, data: { turn: REQ.headTurn } }, { type: E.stepStart, data: head },
         { type: E.system, data: { ...head, message: { id: options.sessionId + REQ.messageIdSeparator + REQ.systemSeq, role: REQ.systemRole, content: [], source: REQ.systemSource } } },
         { type: E.stepEnd, data: head }, ...copies, { type: E.turnEnd, data: { turn: REQ.headTurn, reason: REQ.completed } },
-        { type: E.selection, data: options.model },
+        { type: E.title, data: REQ.successorTitle }, { type: E.selection, data: options.model },
       ]
       assert.deepEqual(events.slice(0, expectedHead.length).map(pick), plain(expectedHead))
       assert.deepEqual(seqMap.seqs.map((e) => e.source), oracle.carried.map((seq) => ({ sessionId: f.header.id, seq })))

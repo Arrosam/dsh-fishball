@@ -37,6 +37,7 @@ const EVENT = Object.freeze({
   header: 'request/header', context: 'request/context', developer: 'developer/message', title: 'session/title',
   titleRequest: 'session/title-llm-request', endSeed: 'session/end-seed', delivery: 'session-log-deepseek/delivery-accepted',
   offload: 'image/offload', prune: 'compaction/prune', note: 'plugin:fishball-b3-test/note',
+  goal: 'goal/change', todo: 'todo/write', workingDirectory: 'working-directory/change', permission: 'permission/preset',
 })
 
 /** The B3 contract as the block's requirements state it (never read from the implementation). */
@@ -75,7 +76,21 @@ export const REQ = Object.freeze({
   storedHeader: Object.freeze({ version: 4, isSeeded: false, delegationDepth: 0 }),
   cwd: '/work/fishball-b3',
   createdAt: FIX.t0,
+  /**
+   * Owner decision Q11: turn 1 re-seeds the state from before the cut (every event of an 'all' kind, the last
+   * of each 'latest' kind, in log order) after the header and context copies; the fixed title follows turn 1.
+   */
+  reseed: Object.freeze({ all: Object.freeze([EVENT.goal]), latest: Object.freeze([EVENT.todo, EVENT.workingDirectory, EVENT.permission]) }),
+  successorTitle: Object.freeze({ title: 'Fishball', messageSeqs: Object.freeze([]), source: Object.freeze({ kind: 'user' }) }),
 })
+
+/** The Q11 re-seed of a log: source seqs before cut of every 'all' kind and the last of each 'latest' kind, in log order. */
+export function reseedSeqs(events, cut) {
+  const before = events.slice(0, cut)
+  const all = before.filter((e) => REQ.reseed.all.includes(e.type)).map((e) => e.seq)
+  const latest = REQ.reseed.latest.map((type) => before.findLast((e) => e.type === type)?.seq).filter((seq) => seq !== undefined)
+  return [...all, ...latest].sort((a, b) => a - b)
+}
 
 /** Fixture vocabulary of the B3 source logs. */
 const DATA = Object.freeze({
@@ -222,6 +237,11 @@ export class SourceLog extends Log {
   endSeed() { return this.push(E.endSeed, {}) }
   note() { return this.record(E.note, { ...DATA.note }) }
   selection(model) { return this.push(E.selection, { ...model }) }
+  /** Session state events (Q11): a goal change (DSH dsh-goal's change record), a todo list, a working directory, a permission preset. */
+  goal(change) { return this.push(E.goal, structuredClone(change)) }
+  todo(todos) { return this.push(E.todo, { todos: structuredClone(todos) }) }
+  workingDirectory(cwd) { return this.push(E.workingDirectory, { cwd }) }
+  permission(preset) { return this.push(E.permission, { preset }) }
   failTurn() {
     this.stepEnd()
     return this.push(E.turnEnd, { turn: this.turn, reason: DATA.failure })
@@ -243,11 +263,12 @@ export const row = Object.freeze({
   inbox: (target, inserted) => ({ kind: 'inbox', target, inserted }),
 })
 
-/** Policies, head turn 1 (empty system head, header and context copies), model, inbox seeds. */
-export function headRows({ headers = [], context, inbox = [] } = {}) {
+/** Policies, head turn 1 (empty system head, header and context copies, Q11 re-seeded state), the fixed title, model, inbox seeds. */
+export function headRows({ headers = [], context, reseed = [], inbox = [] } = {}) {
   return [
     { kind: 'sandbox' }, { kind: 'approval' }, { kind: 'turnStart' }, { kind: 'stepStart' }, { kind: 'system' }, { kind: 'stepEnd' },
-    ...headers.map(row.moved), ...(context === undefined ? [] : [row.moved(context)]), { kind: 'turnEnd' }, { kind: 'model' }, ...inbox,
+    ...headers.map(row.moved), ...(context === undefined ? [] : [row.moved(context)]), ...reseed.map(row.moved), { kind: 'turnEnd' },
+    { kind: 'title' }, { kind: 'model' }, ...inbox,
   ]
 }
 
@@ -317,6 +338,7 @@ export async function expectedSuccessor(frozen, rows, { sessionId, origin, polic
       case 'system': return synthetic(E.system, { ...head, message: { id: sessionId + REQ.messageIdSeparator + seq, role: REQ.systemRole, content: [], source: { ...REQ.systemSource } } }, { surfaceOp: REQ.append })
       case 'stepEnd': return synthetic(E.stepEnd, { ...head })
       case 'turnEnd': return synthetic(E.turnEnd, { turn: REQ.headTurn, reason: { ...REQ.completed } })
+      case 'title': return synthetic(E.title, structuredClone(REQ.successorTitle))
       case 'model': return synthetic(E.selection, { ...model })
       case 'inbox': return synthetic(E.splice, { target: r.target, start: REQ.inboxStart, inserted: structuredClone(r.inserted) })
       case 'cutover': return synthetic(E.cutover, { version: REQ.cutoverVersion, sessionId, afterSeq: seq, lastLegacyTurn: lastTurn }, { ignorable: true })
@@ -354,24 +376,33 @@ function opening(b, { cutover = {}, header = [toolDef(DATA.tool.alpha)] } = {}) 
   return { t1, h1, c1, t1c, t2 }
 }
 
-/** Compaction after turn 3 splits it (its owner message shadowed, its reply kept); turn 4 follows. cutover: patch, or false for none. */
-export function splitTurn({ cutover } = {}) {
+/**
+ * Compaction after turn 3 splits it (its owner message shadowed, its reply kept); turn 4 follows. cutover: patch, or false for none.
+ * Q11 hooks, each called with the builder: before (inside turn 2, before the cut), edge (between turns 2 and 3: the event at
+ * the cut; where the contract puts such a log-only tail event relative to the checkpoint is open, so no exact rows), atCut
+ * (inside turn 3, the tail's first turn) and tail (after turn 4).
+ */
+export function splitTurn({ cutover, before, edge, atCut, tail } = {}) {
   const b = new SourceLog()
   const { t1, c1 } = opening(b, { cutover })
   const h2 = b.header([toolDef(DATA.tool.alpha)], DATA.headerReason.change)
+  before?.(b)
   b.close(R[1])
+  edge?.(b)
   const t3 = b.open(A[2])
+  atCut?.(b)
   const t3c = b.close(R[2])
   b.marker(t3c.reply)
   const { checkpoint } = b.between([t1.user, t3.user])
-  const t4 = b.open(A[3])
+  b.open(A[3])
   const t4c = b.close(R[3])
   b.marker(t4c.reply)
+  tail?.(b)
   const e = b.events
   return {
     events: e,
-    rows: [...headRows({ headers: [h2], context: c1 }), row.cutover(), row.checkpoint(checkpoint),
-      ...carry(e, t3.start, t3c.end, { skip: [t3.user] }), ...carry(e, t3c.end + 1, t4c.end), row.marker(t4c.reply)],
+    rows: edge ? undefined : [...headRows({ headers: [h2], context: c1, reseed: reseedSeqs(e, t3.start) }), row.cutover(), row.checkpoint(checkpoint),
+      ...carry(e, t3.start, t3c.end, { skip: [t3.user] }), ...carry(e, t3c.end + 1, t4c.end), row.marker(t4c.reply), ...carry(e, t4c.end + 1, e.length - 1)],
   }
 }
 
@@ -640,6 +671,19 @@ export async function scenario(name) {
   const options = built.options ?? baseOptions(built.needsProjection ? { projections: [await imageOffloadProjection()] } : {})
   return { ...built, options }
 }
+
+// ------------------------------------------------------------------ test helpers shared by the successor areas
+
+/** Memoize an async build by key (one build per scenario, shared by its cases; a rejection fails each case of the row). */
+export const once = (build) => {
+  const cache = new Map()
+  return (key) => {
+    if (!cache.has(key)) cache.set(key, build(key))
+    return cache.get(key)
+  }
+}
+/** An event's type and JSON data (seq, time and envelope flags dropped). */
+export const pick = ({ type, data }) => ({ type, data: plain(data) })
 
 // ------------------------------------------------------------------ DSH oracles
 

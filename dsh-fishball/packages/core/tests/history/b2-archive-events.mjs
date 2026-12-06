@@ -11,7 +11,7 @@
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { HEADER, REQ, SAMPLES, SOURCE_MARKER, at, dshVerdict, entry, historyOf, moduleOf, text, turn, turnsOf, user } from './b2-fixtures.mjs'
+import { HEADER, REQ, SAMPLES, SOURCE_MARKER, archiveTitleOf, at, dshVerdict, entry, historyOf, moduleOf, text, titleTimeOf, turn, turnsOf, user } from './b2-fixtures.mjs'
 
 const archiveEventsOf = async () => (await moduleOf('archive-events')).archiveEvents
 const ACCEPTED = Object.freeze({ create: undefined, stored: undefined })
@@ -22,7 +22,8 @@ const SPLIT_AT = Object.freeze([1, 3, 5])
 /**
  * The log the requirements describe for (turns, header), with A = HISTORY.archive. Every turn opens step
  * 1; turn 1 starts with the empty system head; the owner message comes next; each further reply closes
- * the step and opens the next one; the title follows turn 1's end. Times: a turn's own, never below
+ * the step and opens the next one; the title (Q6: 'Fishball：' + the first turn's UTC date, zero turns:
+ * createdAt's) follows turn 1's end. Times: a turn's own, never below
  * the previous turn's; zero turns write only the head turn and the title, at createdAt.
  */
 function expectedLog(turns, header, A) {
@@ -54,7 +55,7 @@ function expectedLog(turns, header, A) {
     })
     add(E.stepEnd, { turn: n, step })
     add(E.turnEnd, { turn: n, reason: REQ.completed })
-    if (n === REQ.headTurn) add(E.title, { title: A.title, messageSeqs: [], source: REQ.titleSource })
+    if (n === REQ.headTurn) add(E.title, { title: archiveTitleOf(titleTimeOf(turns, header)), messageSeqs: [], source: REQ.titleSource })
   })
   return log
 }
@@ -79,10 +80,10 @@ export function registerArchiveEventCases() {
   const build = async (turns, header = HEADER) => (await archiveEventsOf())(turns, header)
 
   // ============================================================== HISTORY.archive vocabulary (EP)
-  t('HT-AEV-EP-01', 'archive', 'HISTORY.archive has a placeholder title, a model source, the three roles and a message id separator', async () => {
+  t('HT-AEV-EP-01', 'archive', 'HISTORY.archive has the Q6 title {prefix, dateChars}, a model source, the three roles and a message id separator', async () => {
     const { archive: A } = await historyOf()
     const nonEmpty = (value, name) => assert.ok(typeof value === 'string' && value.length > 0, name + ' ' + JSON.stringify(value))
-    nonEmpty(A.title, 'title')
+    assert.deepEqual({ ...A.title }, { ...REQ.archiveTitle })
     nonEmpty(A.messageIdSeparator, 'messageIdSeparator')
     assert.equal(A.modelSource.kind, REQ.modelKind)
     nonEmpty(A.modelSource.provider, 'modelSource.provider')

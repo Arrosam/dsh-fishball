@@ -33,6 +33,11 @@ export const REQ = Object.freeze({
   systemSource: Object.freeze({ kind: 'system-prompt' }),
   userSource: Object.freeze({ kind: 'user' }),
   titleSource: Object.freeze({ kind: 'user' }),
+  /**
+   * Owner decision Q6: the archive title is the fixed text 'Fishball：' (fullwidth colon U+FF1A) followed by
+   * the archive's first turn's date as YYYY-MM-DD in UTC (zero turns: header.createdAt), never model-written.
+   */
+  archiveTitle: Object.freeze({ prefix: 'Fishball\uFF1A', dateChars: 10 }),
   role: Object.freeze({ system: 'system', user: 'user', assistant: 'assistant' }),
   textBlock: 'text',
   modelKind: 'model',
@@ -52,6 +57,11 @@ export const at = (n) => TIME.created + TIME.step * n
 export const SOURCE_MARKER = 'src-leak-marker-qx7'
 export const MANY_TURNS = 64
 const KINDS = Object.freeze(['prose', 'direct-reply', 'sent', 'legacy-sent'])
+
+/** The Q6 title for a time (ms): the UTC calendar date of an ISO-8601 string, which is time-zone independent. */
+export const archiveTitleOf = (time) => REQ.archiveTitle.prefix + new Date(time).toISOString().slice(0, REQ.archiveTitle.dateChars)
+/** The time an archive's title is dated by: its first turn's, else the header's createdAt (Q6). */
+export const titleTimeOf = (turns, header) => turns[0]?.time ?? header.createdAt
 
 export const text = (value) => ({ type: REQ.textBlock, text: value })
 export const user = (texts, seq = 0) => ({ blocks: texts.map(text), source: { sessionId: SOURCE_MARKER, seq } })
