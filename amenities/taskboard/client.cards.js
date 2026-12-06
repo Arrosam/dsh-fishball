@@ -29,6 +29,8 @@ window.__ModuleLoader__.load({
         disabled: view.busy, [HOOK.action]: decision.action,
       })
 
+      /** The task's own review waits: a running procedure's awaiting_review is a step's (derived, 2026-12-06), decided on that step. */
+      const awaitsOwnReview = (task) => task.status === BOARD.awaitingReview && currentStepsOf(task).length === 0
       /** A block that asks the owner a question still unanswered (its userFeedback hook not resolved). */
       const isAsking = (task) => task.status === BOARD.blocked && task.block?.hook?.kind === BOARD.feedbackHook && task.block.unlockedAt == null
       /** What only the owner can move on a task (Home's Needs you), one entry per decision or wait. */
@@ -36,8 +38,7 @@ window.__ModuleLoader__.load({
         const { t } = view
         const decided = (state, decision) => ({ key: decision.key, state, action: h(Approve, { view, decision }) })
         return [
-          // A running procedure's awaiting_review is a step's: only a task with its own review has the task's decision.
-          ...(task.status === BOARD.awaitingReview && task.review ? [decided(statusText(t, task.status), REVIEW_DECISION.task(view, task))] : []),
+          ...(awaitsOwnReview(task) ? [decided(statusText(t, task.status), REVIEW_DECISION.task(view, task))] : []),
           ...stepReviewsOf(task).map((step) => decided(t('stepReviewOf', { ...stageNumbers(task.procedure), step: step.name }), REVIEW_DECISION.step(view, task, step))),
           ...(task.wake?.state === BOARD.wakeState.waitingForOwner ? [{ key: task.wake.state, state: vocabText(t, BOARD.vocab.wake, task.wake.state) }] : []),
           ...(isAsking(task) ? [{ key: BOARD.feedbackHook, state: t('question') }] : []),
@@ -234,7 +235,7 @@ window.__ModuleLoader__.load({
       }
 
       /** The owner's controls of an open card: Approve immediately left of Drop on a task awaiting review; else Drop alone. */
-      const OwnerActions = ({ task, kind, view }) => (task.status === BOARD.awaitingReview && task.review
+      const OwnerActions = ({ task, kind, view }) => (awaitsOwnReview(task)
         ? h('span', { className: S.owners }, h(Approve, { view, decision: REVIEW_DECISION.task(view, task) }), h(OwnerSlot, { task, kind, view }))
         : h(OwnerSlot, { task, kind, view }))
 

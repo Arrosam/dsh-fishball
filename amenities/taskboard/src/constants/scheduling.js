@@ -18,8 +18,6 @@ export const SCHEDULE = Object.freeze({
   pollMs: 15000,
   /** The least time between two board wakes, the only brake on conditions that wake after every turn (the owner, 2026-12-05). */
   wakeGapMs: 30_000,
-  /** How many wakes a todo procedure step gets before the host blocks it as unstaffed (the owner, 2026-12-06). */
-  stepTodoWakes: 3,
   /**
    * A failed notify's retry delay (the owner, 2026-12-06): doubles per failing flush up to `maxMs`, with
    * no attempt limit (one would silence an unattended board), and resets after a flush with no failure.

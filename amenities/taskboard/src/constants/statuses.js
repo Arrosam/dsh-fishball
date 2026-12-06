@@ -19,10 +19,7 @@ export const SESSION_STATE = Object.freeze({ running: 'running', waiting: 'waiti
 
 export const TASK_DEFAULTS = Object.freeze({ note: '', status: STATUS.todo })
 
-/**
- * Why the host blocked a task or step; `waitingForOwner` is set over any earlier block (the user, 2026-11-30: keep
- * it simple); `unstaffed`: a procedure step still without a session after its wakes (an attach lifts it).
- */
-export const BLOCKED_REASON = Object.freeze({ waitingForOwner: 'waiting_for_owner', unstaffed: 'unstaffed' })
+/** Why the host blocked a task or step; `waitingForOwner` is set over any earlier block (the user, 2026-11-30: keep it simple). */
+export const BLOCKED_REASON = Object.freeze({ waitingForOwner: 'waiting_for_owner' })
 /** A running procedure's task status: the highest of its current steps' (the owner, m06870). */
 export const DERIVED_ORDER = Object.freeze([STATUS.blocked, STATUS.awaitingReview, STATUS.todo, STATUS.inProgress])

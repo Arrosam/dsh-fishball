@@ -45,7 +45,7 @@ function dependencyChange(task, byId, prior) {
   return { id: block.id, status, pending: changed || (prior?.id === block.id && prior.pending === true) }
 }
 
-const without = (record, key) => { const { [key]: _resolved, ...rest } = record; return rest }
+const withoutOwner = ({ owner: _resolved, ...rest }) => rest
 export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = new Set() }) {
   const blocks = resolveBlocks(forceHostStatuses(doc, stateOf, { at: now, held }).doc, { now, held })
   const watches = resolveWatches(blocks.doc, { now, held })
@@ -76,9 +76,7 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
       const prior = wakes[unit.id] ?? {}
       const dependency = dependencyChange(unit, byId, prior.dependency)
       if (dependency) wakes[unit.id] = { ...prior, dependency }
-      if (prior.owner && unit.status !== STATUS.todo) wakes[unit.id] = without(wakes[unit.id], 'owner')
-      // A step that leaves todo starts a new count of its todo wakes when it returns (the edge).
-      if (prior.todoWakes && unit.status !== STATUS.todo) wakes[unit.id] = without(wakes[unit.id], 'todoWakes')
+      if (prior.owner && unit.status !== STATUS.todo) wakes[unit.id] = withoutOwner(wakes[unit.id])
       if (busy) continue
       const consumed = { ...wakes[unit.id], ...(dependency ? { dependency: { ...dependency, pending: false } } : {}) }
       const free = canRemind(unit, own)
@@ -87,7 +85,7 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
         if (owner) standing.push(causeOf({ taskIds: [task.id], text: owner.text, instruction: true, stepId: step?.id }))
         else entries.push(entryCause(task.id, wakeEntry({ task, sessions, step }), { stepId: step?.id }))
         members.add(task.id)
-        wakes[unit.id] = step?.status === STATUS.todo && !owner ? { ...consumed, todoWakes: (consumed.todoWakes ?? 0) + 1 } : consumed
+        wakes[unit.id] = consumed
       } else if (free && dependency?.pending) {
         // A changed dependency that did not resolve the hook is context, never a wake of its own.
         context.push({ unitId: unit.id, consumed, entry: entryCause(task.id, wakeEntry({ task, sessions, step, instruction: WAKE_TEXT.dependencyChanged }), { context: true, stepId: step?.id }) })

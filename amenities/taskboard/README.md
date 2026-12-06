@@ -22,7 +22,7 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   procedure runs, except dropped. A finished step's session is stopped, detached and released; a step
   without the owner's review is done at once, a review step waits as `awaiting_review` (Review stage
   n/N, Approve or Send back). Once all steps are done or skipped the next stage's steps are created. A
-  todo step wakes Fishball (3 times, then it is blocked as `unstaffed`). After the last stage the
+  todo step wakes Fishball like any task needing attention. After the last stage the
   task files its final review, which the owner Accepts.
 - **Host-enforced statuses**: attaching a session to a `todo` task starts it; a running attached
   session forces and holds `in_progress`; an attached session waiting for the owner (a question,

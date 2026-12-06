@@ -5,7 +5,6 @@
  */
 import { ID, LIMITS } from './constants/persistence.js'
 import { ACTIVITY, TEXT } from './constants/presentation.js'
-import { SCHEDULE } from './constants/scheduling.js'
 import { BLOCKED_REASON, CLOSED_STATUSES, DERIVED_ORDER, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { forcedBlocked, forcedInProgress, waitEnded } from './rules.js'
@@ -31,8 +30,8 @@ export const unitSessions = (task, unit, sessions) => (unit === task ? sessions 
 /** `task` with `changes` applied to its `unit` (itself, or one of its steps); `moved`: a status change, which leaves the step's payloads (procedures.js changedStep). */
 export const revisedUnit = (task, unit, changes, at, moved = false) => (unit === task ? revisedTask(task, changes, at)
   : revisedTask(task, { procedure: withStep(task.procedure, unit.id, (step) => (moved ? changedStep(step, changes) : { ...step, ...changes })) }, at))
-/** Attaching starts a todo unit, and a step the host blocked as unstaffed. */
-const started = (unit) => unit.status === STATUS.todo || unit.blockedReason === BLOCKED_REASON.unstaffed
+/** Attaching starts a todo unit (rule 3), a task or a step alike. */
+const started = (unit) => unit.status === STATUS.todo
 
 /** The host's zone when the owner's page has not told one yet (the proposal: the owner's local zone). */
 export const zoneOf = (doc) => doc.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -162,12 +161,10 @@ export function closeBindings(doc, match, reason, at) {
   return next
 }
 
-/** The status the host forces on a unit from its own sessions; a todo step still unstaffed after its wakes is blocked so the stall shows. */
-function hostChange(unit, sessions, wake) {
+/** The status the host forces on a unit (a task or a step) from its own sessions; a wait is never overridden. */
+function hostChange(unit, sessions) {
   if (forcedBlocked(unit, sessions)) return { status: STATUS.blocked, blockedReason: BLOCKED_REASON.waitingForOwner }
-  if (waitEnded(unit, sessions) || forcedInProgress(unit, sessions)) return { status: STATUS.inProgress }
-  if (unit.status === STATUS.todo && sessions.length === 0 && (wake?.todoWakes ?? 0) >= SCHEDULE.stepTodoWakes) return { status: STATUS.blocked, blockedReason: BLOCKED_REASON.unstaffed }
-  return undefined
+  return waitEnded(unit, sessions) || forcedInProgress(unit, sessions) ? { status: STATUS.inProgress } : undefined
 }
 
 /**
@@ -182,7 +179,7 @@ export function forceHostStatuses(doc, stateOf, { at, held = new Set() }) {
     const sessions = sessionsOf(doc, original.id, stateOf)
     let task = original
     for (const unit of unitsOf(original)) {
-      const change = hostChange(unit, unitSessions(original, unit, sessions), doc.wakes[unit.id])
+      const change = hostChange(unit, unitSessions(original, unit, sessions))
       // Trusted session state supersedes an authored block, even blocked → blocked; dropping it fences stale feedback replies.
       if (change) task = unit === original ? (({ block: _superseded, ...next }) => next)(revisedTask(task, change, at)) : revisedUnit(task, unitOf(task, unit.id), change, at, true)
     }

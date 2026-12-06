@@ -85,9 +85,9 @@ export const isUnlocked = (task) => task.status === STATUS.blocked && task.block
 export const isUnstaffed = (task, unit, sessions) => unit !== task && unitSessions(task, unit, sessions).length === 0
 
 /**
- * Whether a unit (a task, or a step of its running procedure) wakes Fishball, by its own sessions: unattended
- * in_progress work and an unlocked block. A user's todo is passive; a step's todo wakes (the owner, 2026-12-06)
- * once its task has started, at most SCHEDULE.stepTodoWakes times (tasks.js then blocks it as unstaffed).
+ * Whether a unit (a task, or a step of its running procedure) wakes Fishball, by its own sessions and the same
+ * persistent rule: unattended in_progress work and an unlocked block. A user's todo is passive; a step's todo wakes
+ * (the owner, 2026-12-06: the host created it for Fishball to staff) once its task has started.
  */
 export const isEligible = ({ task, unit = task, sessions }) => (unit.status === STATUS.inProgress || isUnlocked(unit)
   || (unit !== task && unit.status === STATUS.todo && task.everAttached === true)) && canRemind(unit, sessions)
