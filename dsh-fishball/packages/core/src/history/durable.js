@@ -14,6 +14,7 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 import * as nodeFs from 'node:fs/promises'
 import { HISTORY } from './constants.js'
+import { HistoryError } from './errors.js'
 
 export const DURABLE = Object.freeze({
   // History files name sessions; like chat.json they are the profile owner's only.
@@ -28,18 +29,7 @@ export const DURABLE = Object.freeze({
   errno: Object.freeze({ missing: 'ENOENT', noSpace: 'ENOSPC' }),
   // Windows cannot open a directory to fsync it; NTFS journals the rename's metadata itself.
   noDirectorySync: 'win32',
-  errorName: 'HistoryError',
 })
-
-/** A history failure; `code` is one of HISTORY.logCode (journal `failure.code`), never message content. */
-export class HistoryError extends Error {
-  constructor(code, reason, cause) {
-    super(reason === undefined ? code : code + ' (' + reason + ')', cause === undefined ? undefined : { cause })
-    this.name = DURABLE.errorName
-    this.code = code
-    if (reason !== undefined) this.reason = reason
-  }
-}
 
 /** JSON as every history file stores it: one line, newline-terminated (chat.json's established form). */
 export const serialize = (value) => JSON.stringify(value) + DURABLE.newline

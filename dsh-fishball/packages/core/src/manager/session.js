@@ -27,7 +27,8 @@ import { installManagerPtc, MANAGER_PTC } from './ptc.js'
 import { installManagerMailGuard } from './mail-guard.js'
 import { emitIsolated, subscribe } from '../link/listeners.js'
 import { createJournalStore } from '../history/journal.js'
-import { DURABLE, HistoryError } from '../history/durable.js'
+import { DURABLE } from '../history/durable.js'
+import { HistoryError } from '../history/errors.js'
 
 const MANAGER_SESSION = Object.freeze({
   /** The one sandbox and approval policy Fishball's session is hard-wired to (8.4, D8). */

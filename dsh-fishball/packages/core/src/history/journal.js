@@ -17,7 +17,8 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { HISTORY } from './constants.js'
 import { JournalSchema, ManifestSchema, PointerSchema, SeqMapSchema } from './schema.js'
-import { createDurableFiles, DURABLE, HistoryError, serialize } from './durable.js'
+import { createDurableFiles, DURABLE, serialize } from './durable.js'
+import { HistoryError } from './errors.js'
 
 const { state: STATE, onFailure: ON_FAILURE, logCode: CODE } = HISTORY
 
