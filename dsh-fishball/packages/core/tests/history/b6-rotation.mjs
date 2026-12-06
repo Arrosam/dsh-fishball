@@ -8,8 +8,8 @@
  * Techniques: ST (trigger: observe sequences → jobs; the full happy path pending → … → done with every
  * write it makes; a stale plan under the fence), EP/DT (job gating: enabled true / false / undefined, paused,
  * no coverage, closed, search disabled, a started generation continues), DT (failure policy per state:
- * rolled-back with nothing removed before publication, defer, after publication the flip back unless the
- * successor was written, else paused).
+ * rolled-back with nothing removed before publication, defer, after publication the flip back while the
+ * successor is unwritten; a written successor stays published and finishes forward, HT-V3-R5-PARTIAL).
  * Jobs are counted through enabled(live): a job that may start a new generation over a log with coverage
  * consults it exactly once (§2.7 "A job").
  */
@@ -108,17 +108,14 @@ const FAILURES = [
     { state: REQ.rolledBack, failure: { code: REQ.code.stepFailed, at: 'fenced' }, pointer: 'source', successor: false, archives: true, changes: 'none', retry: 'none' }],
   ['successor-staged: publishing rejects', (rig, proc) => { proc.manager.fail.publish = nth(1, hostError()) },
     { state: REQ.rolledBack, failure: { code: REQ.code.stepFailed, at: 'successor-staged' }, pointer: 'source', successor: true, archives: true, changes: 'none', retry: 'none' }],
-  // After publication (§2.10 "published | finish"): the flip back unless the successor was written, else paused.
+  // After publication (§2.10 "published | finish"): the flip back while the successor is unwritten. A written successor
+  // stays published and the next jobs finish forward (round 4): HT-V3-R5-PARTIAL-ST-01 on the real rig.
   ['published: reopen rejects, the successor accepted no write (flip back)', (rig, proc) => { proc.manager.fail.reopen = nth(1, hostError()) },
     { state: REQ.rolledBack, failure: { code: REQ.code.stepFailed, at: 'published' }, pointer: 'source', successor: true, archives: true, changes: 'back', retry: 'none' }],
   ['published: reopen answers another session (flip back)', (rig, proc) => { proc.manager.hooks.reopenAs = B6.unrelated },
     { state: REQ.rolledBack, failure: { at: 'published' }, pointer: 'source', successor: true, archives: true, changes: 'back', retry: 'none' }],
   ['published: a participant rejects, no write (flip back)', (rig) => { rig.participants[1].fail = nth(1, hostError()) },
     { state: REQ.rolledBack, failure: { code: REQ.code.stepFailed, at: 'published' }, pointer: 'source', successor: true, archives: true, changes: 'back', retry: 'none' }],
-  ['published: a participant rejects after the successor accepted a write (paused)', (rig, proc) => {
-    rig.participants[1].fail = nth(1, hostError())
-    proc.manager.hooks.reopen = async () => { const id = proc.manager.pointer.sessionId; await rig.store.append(id, [LOG().events.find((e) => e.type === REQ.event.user)]) }
-  }, { state: REQ.paused, failure: { code: REQ.code.stepFailed, at: 'published' }, pointer: 'successor', successor: true, archives: true, changes: 'kept', retry: 'none', paused: true }],
   // §2.10 "The flip": a refused fence over the successor is a deferral; meanwhile finish is retried forward.
   ['published: reopen rejects and the flip\'s fence is refused (deferred, then finished forward)', (rig, proc) => {
     proc.manager.fail.reopen = nth(1, hostError())
@@ -383,7 +380,6 @@ export function registerRotationCases() {
         assert.equal(proc.manager.live()?.id, rig.source)
       }
       if (expected.deferred) assert.ok(proc.log.entries.some((e) => e.args.includes(proc.formats.deferred) && e.args.some((a) => String(a).includes(expected.deferred))), 'deferral logged (LOG.deferred) with its reason')
-      if (expected.paused) assert.equal(proc.log.count((await formats()).paused), 1, 'paused logged')
       if (expected.searchDisabled) assert.equal(proc.log.count((await formats()).searchDisabled), 1, 'search-disabled logged')
       // What the next notice of the same boundary does.
       expected.undo?.(rig, proc)
