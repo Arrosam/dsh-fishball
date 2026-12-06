@@ -40,9 +40,11 @@ export function diskMetrics(f) {
   return {
     activeBefore: sideSummary(f.before).diskBytes.max,
     activeAfter: f.facts.sizes.active, archives: f.facts.sizes.archives.reduce((n, b) => n + b, 0), archiveCount: f.facts.sizes.archives.length,
-    backupMax: f.trim.backupMax, backupNow: f.facts.sizes.backupNow,
-    // §2.10: the replaced log is kept for ever (nothing shrinks automatically).
+    backupMax: f.trim.backupMax,
+    // §2.10: the replaced log is kept for ever (nothing shrinks automatically) and no copy of it is made.
     replacedKept: f.facts.old.log.bytes ?? 0,
+    /** Growth of every stored log across the rotation, less the replaced log's own appends before its fence. */
+    added: f.facts.sizes.logs - f.trim.storeBefore.logs - ((f.facts.old.log.bytes ?? 0) - f.trim.storeBefore.managerLog),
   }
 }
 
@@ -83,8 +85,8 @@ export function renderReport({ mode, dshVersion, f, date }) {
     '## Disk', '',
     row(['file', 'bytes']), row(['---', '---']),
     row(['active log before trim (largest of the before runs)', mb(disk.activeBefore)]), row(['active log after trim', mb(disk.activeAfter)]),
-    row(['archives (' + disk.archiveCount + ')', mb(disk.archives)]), row(['backup (largest seen during the rotation)', mb(disk.backupMax)]),
-    row(['backup after ' + E2E.done + ' (kept)', mb(disk.backupNow)]), row(['replaced log after ' + E2E.done + ' (kept)', mb(disk.replacedKept)]),
-    row(['added by the rotation (successor + archives + backup)', mb(disk.activeAfter + disk.archives + disk.backupNow)]), '',
+    row(['archives (' + disk.archiveCount + ')', mb(disk.archives)]), row(['backup folder (largest seen during the rotation; none is made)', mb(disk.backupMax)]),
+    row(['replaced log after ' + E2E.done + ' (kept)', mb(disk.replacedKept)]),
+    row(['added to the stored logs by the rotation (successor + archives)', mb(disk.added)]), '',
   ].join('\n')
 }
