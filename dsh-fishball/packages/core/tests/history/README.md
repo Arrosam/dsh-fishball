@@ -13,8 +13,13 @@ registered once on the current DSH. Each block adds one module here and one regi
 | [b4-journal.mjs](<b4-journal.mjs>) | B4 journal, pointer | `journal.js`: legalTransition, generationOf, createJournalStore (pointer, journal, manifest, seqmap, generation folders, backup) | HT-JNL-* | 115 |
 | [b2-archive-events.mjs](<b2-archive-events.mjs>) | B2 | `archive-events.js` archiveEvents: the importer-shaped log, judged by DSH's `Session.create` and stored-V4 check; HISTORY.archive | HT-AEV-* | 35 |
 | [b2-store.mjs](<b2-store.mjs>) | B2 | `session-store.js` eventsDigest, HistoryStoreError, SessionStore stage / readCold / lease / stat / retire / remove over DSH's real persistence, query and workspace; HISTORY's store values | HT-STO-* | 41 |
+| [b1-coverage.mjs](<b1-coverage.mjs>) | B1 | `coverage.js` coverage(events, previous, origin): completed boundary, settled attempt (Q4), covered originals through checkpoint ancestry, log-only pairs, `after` ranges, identity through the SeqMap | HT-COV-* | 45 |
+| [b1-projection.mjs](<b1-projection.mjs>) | B1 | `projection.js` project(covered, origin): owner text, prose, direct replies, sent / legacy sends, verbatim blocks, turn splitting; `direct-reply.js` exports (smoke) | HT-PRJ-* | 66 |
 
 [b2-fixtures.mjs](<b2-fixtures.mjs>) (no cases) holds B2's shared turns, `REQ` and DSH verdict helper.
+
+Both B1 modules build their logs with [b1-log.mjs](<b1-log.mjs>), a tiny builder (contiguous seq, increasing time,
+DSH surface rules kept) whose every log is first accepted by DSH's own `Session.create`.
 
 ## How it is observed
 
@@ -104,6 +109,33 @@ Each case boots its own in-process host on a throwaway home (DSH's `dsh-session`
 | ST-04 | ST | retire twice: archived, detached; other session untouched |
 | ST-05, BVA-02, ST-06 | ST/BVA | remove twice; never-staged id; under a held lease (refused, then removes after release) |
 | DT-05 (4 rows) | DT | remove by stat().location: not jsonl, folder named otherwise, log in the parent folder → history-remove-refused; own folder → deleted |
+
+## Case index (HT-COV)
+
+| ids | technique | covers |
+|---|---|---|
+| DT-01 (15 rows) | DT | bracket kind (completed, aborted, failed, failed after its checkpoint, foreign end) × settled message / settled attempt / not settled |
+| DT-02 (5 rows) | DT | a completed compaction followed by a failed, aborted or foreign bracket stays the boundary; a later start without end (before or after the settled attempt) gives undefined |
+| DT-03 (3 rows) | DT | previous.lastCompactionId equal (undefined), older or absent |
+| BVA-01 | BVA | no compaction; settledSeq = endSeq + 1; the first settled event (attempt before message); answers only before the compaction |
+| BVA-02 (5 rows), BVA-03 (2 rows) | BVA | literal after.sources: merging adjacent and overlapping ranges, a one-seq gap, another session sorting first, dropped refs and their pairs; previous covering every original → undefined |
+| EP-01 (4 rows) | EP | SourceRefs through origin.seqMap: carried refs, dedupe by original ref (not by physical seq), sorting |
+| ST-01…03 | ST | first trim after two compactions covers the originals behind the earlier checkpoint; second trim covers only new originals; nothing new → undefined |
+| ST-04 (2 rows) | ST | pruned tool/result: replacement live → original not covered (its call is); replacement shadowed → original covered, never the copy |
+| ST-05 | ST | turn split: owner message and turn brackets covered, the live step not |
+| ST-06 | ST | cutover record, markers of covered assistants, dispatches under covered calls are pairs; markers and dispatches of live ones are not |
+
+## Case index (HT-PRJ)
+
+| ids | technique | covers |
+|---|---|---|
+| EP-01 (9 rows) | EP | user-message sources: owner → user; another principal, retry (empty), checkpoint, connector event, notice, mail, reminder → nothing; a head-only turn → no ArchiveTurn |
+| EP-02 (13 rows) | EP | native send, nested program send, direct reply, legacy call, legacy program start, retracted legacy call, legacy call without cutover, post-cutover call without metadata, failed native / program send, blank text, replacement copy of a send, ordinary tool result |
+| DT-01 (10 rows) | DT/BVA | direct-reply conditions: marker present and of the same turn, cutover present / same session / version 1, turn vs lastLegacyTurn (=, +1), seq vs afterSeq (=, +1) |
+| BVA-01…04 | BVA | byte-equal whitespace / Markdown / multilingual / emoji blocks; image-only (alone, with answer); text beside an image; reasoning and tool-call blocks dropped; identical turns and identical sends kept twice |
+| ST-01…05 | ST | steering after assistant entries and two owner messages in a row; entries in seq order; turn brackets; each content event outside a turn opens its own ArchiveTurn; a split turn; SourceRefs through origin.seqMap |
+| EP-05 (10 rows) | EP/BVA | question-card answers: multi-card and older one-card envelopes stripped (readable lines kept); bad JSON, non-envelope JSON and a prefix without the blank line kept verbatim; envelope-only block dropped (alone → no user); only the last envelope occurrence counts (valid / invalid); a non-owner message with an envelope contributes nothing |
+| EP-03, EP-04 (8 rows) | EP | direct-reply.js exports; ownerMessage(message) for owner, empty owner and every non-owner source |
 
 ## Run
 

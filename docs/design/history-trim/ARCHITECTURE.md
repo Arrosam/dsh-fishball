@@ -156,8 +156,8 @@ interface SessionStore {
 }
 
 // pure builders
-coverage(events, previous: Coverage): { covered: SessionEvent[]; boundary } | undefined   // undefined = nothing new
-project(covered, rules = DIRECT_RULES): ArchiveTurn[]
+coverage(events, previous: Coverage, origin): { covered: SessionEvent[]; boundary; after: Coverage } | undefined   // undefined = nothing new
+project(covered, origin): ArchiveTurn[]                        // reply rules imported from direct-reply.js
 archiveEvents(turns, header): SessionEvent[]                    // importer shape, node 0 empty system/message
 successorEvents(frozen, { sessionId, policies, model }): { events: SessionEvent[]; seqMap: SeqMap }
 
@@ -179,6 +179,22 @@ interface RotationCoordinator {
   close(): Promise<void>
 }
 ```
+
+**B1 builders (`coverage.js`, `projection.js`).** Both are pure over one log's events (contiguous `seq`, as read).
+
+- **Identity.** `origin = { sessionId, seqMap? }` names the log: an event the SeqMap lists keeps its original `SourceRef` (`seqMap.seqs[].source`), any other event is `{ sessionId, seq }`. Generation 0 has no SeqMap.
+- **Completed compaction:** `compaction/start`, then its checkpoint (a `user/message` with a `replace` surfaceOp and `source { kind: 'compact-checkpoint', compactionId }`), then a `compaction/end` with the same `compactionId` and no `data.error`. Failed ends, aborted brackets (no checkpoint) and foreign ends (no start and checkpoint in this log) are never boundaries, and a later failed compaction does not hide an earlier completed one.
+- **`boundary`** = the latest completed compaction `{ compactionId, endSeq, settledSeq }`; `settledSeq` is the first `assistant/message` or `assistant/attempt` after `endSeq` (Q4).
+- **`coverage` returns `undefined`** when there is no completed compaction, no settled attempt after it yet, a later `compaction/start` still lacks its `compaction/end` (in progress or crashed), its `compactionId` equals `previous.lastCompactionId`, or no new original is covered.
+- **Covered originals:** every append-surface event reached from a checkpoint still on the surface at `endSeq` (a crashed close's checkpoint included; a failed end never has one) through the replacement chain. A replacement (an earlier checkpoint, a pruned `tool/result`) shadowed by a checkpoint contributes the originals it replaced; this covers every earlier compaction on a first trim. Nodes still on the surface, and originals whose replacement is still on the surface, are not covered. Originals whose `SourceRef` lies in `previous.sources` are dropped (identity dedupe).
+- **`covered`** = those originals plus their log-only pairs, in seq order: `turn/start`/`turn/end` of each turn holding one (a `user/message` belongs to the turn opened before it); every log-only event carrying the turn and step of a covered `assistant/message` (`tool/call`, `assistant/attempt`, step brackets); `tool/ptc-dispatch-start`/`tool/ptc-dispatch` whose `rootCallId` is a covered call's `callId`; `plugin:fishball/direct-reply` records whose `assistantSeq` is covered; the `plugin:fishball/direct-reply-cutover` record.
+- **`after`** = `{ sources, lastCompactionId: boundary.compactionId }`, where `sources` is `previous.sources` plus the covered originals' refs as inclusive ranges, sorted by `sessionId` then `fromSeq`, overlapping or adjacent ranges merged.
+- **`project`** walks `covered` in order. `turn/start` opens an ArchiveTurn and `turn/end` closes it; each content event outside an open turn opens its own. Only a genuine owner message (`ownerMessage`: source kind `user`, no `principal`, non-empty content) becomes `user`. A second owner message, or one after assistant entries, opens a new ArchiveTurn (steering). Checkpoints, retries, connector events, notices, mail and reminder inputs contribute nothing. A question-card answer (an owner message) keeps only its readable lines ("Answered: <question> → <answer>" / "Skipped: <question>"): a trailing `\n\nFishball question card answer: ` + JSON envelope (`{cards: [{cardId, answers}]}` or an older one-card `{cardId, answers}`) is dropped, as the page hides it; a suffix that does not parse as an envelope stays verbatim, and a block left empty is dropped.
+- **Blocks:** an event's `{ type: 'text', text }` blocks in order, verbatim. Images, reasoning and tool-call blocks are dropped. An event with no text block contributes nothing, and an ArchiveTurn with no content is not emitted. `time` is the first contributing event's time; each entry's `sources` is the ref of the event its text came from.
+- **Assistant entries, in seq order (the page's reply rules, `client.js` `messageDefinition`):**
+  - `direct-reply`: an `assistant/message` named by a covered direct-reply record (same `assistantSeq` and `turn`) under a valid cutover (version 1, `sessionId = origin.sessionId`), with `turn > lastLegacyTurn` and `seq > afterSeq`. Any other `assistant/message` is `prose`.
+  - `sent`: `deliveredMessage`, i.e. an append `tool/result` that is not `isError`, or a `tool/ptc-dispatch` of `message_user` with `isError: false`, whose `meta.fishballMessage` is a nonblank string (that text, verbatim).
+  - `legacy-sent`: a `tool/call` (JSON-string arguments) or `tool/ptc-dispatch-start` (object arguments) of `message_user`, with `seq <= cutover.afterSeq` and a nonblank `arguments.message`. It is dropped only when a covered `tool/result` for its `callId` is `isError` with `error.code 'UNKNOWN_TOOL'` (retracted); other failures stay, as on the page. Without a cutover there are no legacy sends.
 
 The manager session gives the coordinator a narrow port and nothing more:
 

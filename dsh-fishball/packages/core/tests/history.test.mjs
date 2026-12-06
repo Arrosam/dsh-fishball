@@ -6,9 +6,13 @@ import { registerDurableCases } from './history/b4-durable.mjs'
 import { registerJournalCases } from './history/b4-journal.mjs'
 import { registerArchiveEventCases } from './history/b2-archive-events.mjs'
 import { registerStoreCases } from './history/b2-store.mjs'
+import { registerCoverageCases } from './history/b1-coverage.mjs'
+import { registerProjectionCases } from './history/b1-projection.mjs'
 
 registerContractCases()
 registerDurableCases()
 registerJournalCases()
 registerArchiveEventCases()
 registerStoreCases()
+registerCoverageCases()
+registerProjectionCases()
