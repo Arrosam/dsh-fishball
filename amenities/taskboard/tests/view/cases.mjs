@@ -99,28 +99,22 @@ export function registerCornerCases() {
   }
 
   // ------------------------------------------------------------------ rendered: U3 the gear's corner; DIR Back starts the title bar
+  /** The broken clauses of `rules` ([holds, what] pairs). */
+  const broken = (rules) => rules.filter(([holds]) => !holds).map(([, what]) => what)
   /** U3: the gear's right edge at the content's, its top at the header row, not below the heading, with a size. */
-  function cornerViolations(p) {
-    const out = []
-    if (!near(p.control.right, p.root.right, BOUND.cornerPx)) out.push('gear right ' + p.control.right + ', content right ' + p.root.right)
-    if (!p.header) out.push('the gear has no header row')
-    else if (!near(p.control.top, p.header.top, BOUND.cornerPx)) out.push('gear top ' + p.control.top + ', header row top ' + p.header.top)
-    if (p.heading && p.control.top > p.heading.bottom) out.push('gear top ' + p.control.top + ' below the heading ' + p.heading.bottom)
-    if (!(p.control.width > 0 && p.control.height > 0)) out.push('the gear has no size: ' + show(p.control))
-    return out
-  }
+  const cornerViolations = ({ control: g, root, header, heading }) => broken([
+    [near(g.right, root.right, BOUND.cornerPx), 'gear right ' + g.right + ', content right ' + root.right],
+    [header && near(g.top, header.top, BOUND.cornerPx), 'gear top ' + g.top + ', header row ' + show(header)],
+    [!heading || g.top <= heading.bottom, 'gear top ' + g.top + ' below the heading ' + show(heading)],
+    [g.width > 0 && g.height > 0, 'the gear has no size'],
+  ])
   /** DIR (the owner, 2026-12-05): Back's left edge at the content's, the directory nav after it on the same row. */
-  function startViolations(p, nav) {
-    const out = []
-    if (!near(p.control.left, p.root.left, BOUND.cornerPx)) out.push('back left ' + p.control.left + ', content left ' + p.root.left)
-    if (!nav) out.push('back: no directory nav')
-    else {
-      if (nav.left < p.control.right - BOUND.samePx) out.push('the nav starts at ' + nav.left + ', before Back\'s right edge ' + p.control.right)
-      if (nav.top > p.control.bottom || nav.bottom < p.control.top) out.push('the nav ' + show(nav) + ' is not on Back\'s row ' + show(p.control))
-    }
-    if (!(p.control.width > 0 && p.control.height > 0)) out.push('back has no size: ' + show(p.control))
-    return out
-  }
+  const startViolations = ({ control: b, root, nav }) => broken([
+    [near(b.left, root.left, BOUND.cornerPx), 'back left ' + b.left + ', content left ' + root.left],
+    [nav && nav.left >= b.right - BOUND.samePx, 'the nav ' + show(nav) + ' does not start after Back\'s right edge ' + b.right],
+    [nav && nav.top <= b.bottom && nav.bottom >= b.top, 'the nav ' + show(nav) + ' is not on Back\'s row'],
+    [b.width > 0 && b.height > 0, 'back has no size'],
+  ])
   for (const width of BOUND.widths) {
     tr('TBV-BVA-01', width + ' px', 'at a ' + width + ' px tab Home\'s gear is in the header\'s top-right corner (±' + BOUND.cornerPx + ' px); Settings\' Back starts its title bar with the directory nav after it on the same row', async (c) => {
       const tab = await onHome(c)
@@ -134,7 +128,7 @@ export function registerCornerCases() {
       await openSettings(tab)
       const b = await probe(HOOK.backAction, shoot(HARNESS.evidence.settings))
       assert.ok(!g.missing && !b.missing, 'not drawn: ' + show([g, b]))
-      assert.deepEqual([...cornerViolations(g), ...startViolations(b, b.nav)], [], 'gear ' + show(g.control) + ' back ' + show(b.control) + ' nav ' + show(b.nav))
+      assert.deepEqual([...cornerViolations(g), ...startViolations(b)], [], 'gear ' + show(g.control) + ' back ' + show(b.control) + ' nav ' + show(b.nav))
     })
   }
   // ------------------------------------------------------------------ rendered: U7 quiet until hovered

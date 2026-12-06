@@ -43,40 +43,33 @@ async function perform(tab, action) {
   await tab.press(control(tab, 1, Q.action.confirmReopen)[0], 'confirm reopen')
 }
 
-/** Row n's owner controls: each one native button outside the quote, with its name, glyph and (Approve) DSH variant. */
-async function assertControls(tab, n, title, expected, lang = 'en') {
+/** Each owner control's English accessible name and glyph (Approve: its visible label, no glyph). */
+const NAMED = Object.freeze({ [AP.action]: [(n) => AP.aria(FIXTURE.title(n)), null], [Q.action.drop]: [() => Q.copy.dropLabel, GLYPH.drop], [Q.action.reopen]: [() => Q.copy.reopenLabel, GLYPH.reopen] })
+/** The nearest ancestor of `node` matching `test`, below `stop`. */
+const ancestor = (tab, node, test, stop) => { const parents = parentsOf(tab); for (let at = parents.get(node); at && at !== stop; at = parents.get(at)) if (test(at)) return at; return undefined }
+/**
+ * Row n's owner controls are `expected`: each one native button outside the quote with its name (en) and glyph, Reopen's
+ * glyph in an aria-hidden wrapper; Approve (DSH variant outline, its visible label) immediately left of Drop in one span.
+ */
+async function assertControls(tab, n, expected, lang = 'en') {
   const why = 'task ' + n + ' (' + rowOf(tab, n)?.props[H.status] + ')'
   assert.deepEqual(ACTIONS.filter((a) => control(tab, n, a).length > 0), expected, why + ': its owner controls')
   for (const action of expected) {
     const [b, more] = control(tab, n, action)
+    const [name, glyph] = NAMED[action]
     assert.ok(b.tag === HOOK.button && !more && !contains(quoteOf(tab, n), b), why + ': one ' + action + ' button outside the quote button')
+    if (lang === 'en') assert.ok(labelled(b, name(n)), why + ': ' + action + ' named ' + show(b.props[HOOK.ariaLabel]))
+    if (glyph) assert.deepEqual(glyphNames(b), [glyph], why + ': the ' + action + ' glyph')
   }
-  if (expected.includes(Q.action.drop)) {
-    const [b] = control(tab, n, Q.action.drop)
-    if (lang === 'en') assert.ok(labelled(b, Q.copy.dropLabel), why + ': "' + Q.copy.dropLabel + '"')
-    assert.deepEqual(glyphNames(b), [GLYPH.drop], why + ': the Drop glyph')
-  }
-  if (expected.includes(AP.action)) {
-    const [b] = control(tab, n, AP.action)
-    assert.equal(norm(textOf(b)), AP.label[lang], why + ': Approve\'s visible label')
-    if (lang === 'en') assert.equal(b.props[HOOK.ariaLabel], AP.aria(title), why + ': Approve\'s aria-label')
-    assert.equal(b.props[STAND_IN.variant], AP.variant, why + ': DSH Button variant')
-    const parents = parentsOf(tab)
-    let owners = parents.get(b)
-    while (owners && !hasClass(owners, AP.owners)) owners = parents.get(owners)
-    const kids = (owners?.children ?? []).filter((x) => typeof x !== 'string')
-    const branch = (x) => kids.findIndex((k) => k === x || contains(k, x))
-    assert.ok(owners?.tag === 'span' && branch(control(tab, n, Q.action.drop)[0]) === branch(b) + 1, why + ': Approve immediately left of Drop in one span.' + AP.owners)
-  }
-  if (expected.includes(Q.action.reopen)) {
-    const [b] = control(tab, n, Q.action.reopen)
-    assert.equal(b.props[HOOK.ariaLabel], Q.copy.reopenLabel, why + ': Reopen\'s accessible name')
-    assert.deepEqual(glyphNames(b), [GLYPH.reopen], why + ': the Reopen glyph')
-    const parents = parentsOf(tab)
-    let hidden = false
-    for (let at = parents.get(glyphsIn([b])[0]); at && at !== b; at = parents.get(at)) hidden ||= truthy(at.props['aria-hidden'])
-    assert.ok(hidden, why + ': the glyph sits inside an aria-hidden wrapper within the button')
-  }
+  const [reopen] = control(tab, n, Q.action.reopen)
+  if (reopen) assert.ok(ancestor(tab, glyphsIn([reopen])[0], (at) => truthy(at.props['aria-hidden']), reopen), why + ': the Reopen glyph in an aria-hidden wrapper')
+  const [approve] = control(tab, n, AP.action)
+  if (!approve) return
+  assert.deepEqual([norm(textOf(approve)), approve.props[STAND_IN.variant]], [AP.label[lang], AP.variant], why + ': Approve\'s label and DSH Button variant')
+  const owners = ancestor(tab, approve, (at) => hasClass(at, AP.owners))
+  const kids = (owners?.children ?? []).filter((x) => typeof x !== 'string')
+  const branch = (x) => kids.findIndex((k) => k === x || contains(k, x))
+  assert.ok(owners?.tag === 'span' && branch(control(tab, n, Q.action.drop)[0]) === branch(approve) + 1, why + ': Approve immediately left of Drop in one span.' + AP.owners)
 }
 /** Board-wide: no Unarchive glyph, and every Refresh glyph sits in a reopen button. */
 function assertBoardGlyphs(tab) {
@@ -97,7 +90,7 @@ export function registerOwnerActionCases() {
     ]
     const tab = await onBoard(c, ROWS.map(([n, status, more]) => P(n, status, more)))
     await openCompleted(tab)
-    for (const [n, , , expected] of ROWS) await assertControls(tab, n, FIXTURE.title(n), expected)
+    for (const [n, , , expected] of ROWS) await assertControls(tab, n, expected)
     assertBoardGlyphs(tab)
     await tab.hover(control(tab, 7, Q.action.reopen)[0])
     const tips = tab.all().filter((x) => x.props.role === HOOK.tooltipRole).map((x) => norm(textOf(x)))
@@ -236,25 +229,18 @@ export function registerOwnerActionCases() {
     await openCompleted(tab)
     assert.deepEqual([rowOf(tab, 1)?.props[H.status], control(tab, 1, AP.action).length], ['done', 0], 'done, no Approve')
   })
-  caseTest('TBA-V-EP-03', 'zh', 'with DSH in Chinese the button reads "' + AP.label.zh + '" and the success line "' + AP.approved.zh('<title>') + '"', async (c) => {
-    const t1 = P(1, 'awaiting_review')
-    const tab = await onBoard(c, [t1], { lang: 'zh' })
-    await assertControls(tab, 1, FIXTURE.title(1), [AP.action, Q.action.drop], 'zh')
-    route(tab, AP.route, closed(t1, 'done'))
-    await perform(tab, AP.action)
-    assert.deepEqual(notices(tab), [AP.approved.zh(FIXTURE.title(1))])
-  })
   // C §4 Approve (the lead, 2026-11-30): when the answer lists a session with outcome failed, the line (role alert) says
   // so, naming only the failed sessions by short id in answer order, never with Drop's wording; otherwise the plain line.
   const UNSTOPPED = [
     ['failed among all four outcomes', [O.failed, O.released, O.stopped, O.detached, O.failed], 'en'],
     ['one failed, zh', [O.failed], 'zh'],
-    ['none failed', [O.released, O.stopped, O.detached], 'en'],
+    ['none failed, zh', [O.released, O.stopped, O.detached], 'zh'],
   ]
   for (const [label, outcomes, lang] of UNSTOPPED) {
-    caseTest('TBA-V-ST-05', label, 'an approve answer whose sessions have outcomes ' + show(outcomes) + ': ' + (outcomes.includes(O.failed) ? 'the alert line "' + AP.approvedUnstopped[lang]('<title>', ['<ids>']) + '" with the failed sessions\' S-<6> ids only, in order, never "' + Q.copy.dropped + '"' : 'the plain success line, no alert'), async (c) => {
+    caseTest('TBA-V-ST-05', label, '(' + lang + ') Approve reads "' + AP.label[lang] + '"; an approve answer whose sessions have outcomes ' + show(outcomes) + ': ' + (outcomes.includes(O.failed) ? 'the alert line "' + AP.approvedUnstopped[lang]('<title>', ['<ids>']) + '" with the failed sessions\' S-<6> ids only, in order, never "' + Q.copy.dropped + '"' : 'the plain success line, no alert'), async (c) => {
       const t1 = P(1, 'awaiting_review', { sessions: withSessions(outcomes) })
       const tab = await onBoard(c, [t1], { lang })
+      await assertControls(tab, 1, [AP.action, Q.action.drop], lang)
       route(tab, AP.route, closed(t1, 'done', outcomes))
       await perform(tab, AP.action)
       const ids = t1.sessions.filter((_, i) => outcomes[i] === O.failed).map((s) => Q.copy.shortId(s.sessionId))

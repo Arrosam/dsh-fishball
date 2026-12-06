@@ -109,7 +109,7 @@ export function registerQuoteCases() {
     assert.deepEqual(tipTexts(tab), [], 'gone by ' + TIP.goneMs + ' ms')
     assert.ok(noOutcomeLine(tab), 'no outcome line')
   })
-  caseTest('TBQT-EP-01', 'activations', 'each activation inserts the quote once and shows the tip anchored at its point: a pointer click on the quote and a plain click on the card at the pointer, a keyboard activation at the control\'s centre (x) and top edge to centre (y), a Home row\'s title at the pointer', async (c) => {
+  caseTest('TBQT-EP-01', 'activations', 'each activation inserts the quote once and shows the tip anchored at its point: a pointer click on the quote and a plain click on the card at the pointer, a keyboard activation at the control\'s centre (x) and top edge to centre (y), a Home row\'s title at the pointer; with DSH in Chinese the tip reads ' + TIP.text.zh + ' and the quote\'s label is ' + Q.copy.taskLabel.zh, async (c) => {
     const review = { id: 'r_fbtest_tip', whatToReview: 'fbtest a', howToVerify: 'fbtest b', createdAt: 1 }
     const pointer = [POINTER.clientX, [POINTER.clientY, POINTER.clientY]]
     const ACTIVATIONS = [
@@ -117,19 +117,14 @@ export function registerQuoteCases() {
       ['a plain card click', [task(1)], {}, (tab) => plainSpot(tab, rowOf(tab, 1)), 'pointer', pointer],
       ['a keyboard activation', [task(1)], {}, (tab) => quoteOf(tab, 1), 'keyboard', [CONTROL.left + CONTROL.width / 2, [CONTROL.top, CONTROL.top + CONTROL.height / 2]]],
       ['a Home row title', [task(1, { status: 'awaiting_review', review })], { open: null }, (tab) => findAll(tab.byAttr(HOME.hook.row, id(1)), (n) => n.props?.[Q.hook.quote] !== undefined)[0], 'pointer', pointer],
+      ['zh', [task(1)], { lang: 'zh' }, (tab) => quoteOf(tab, 1), 'pointer', pointer],
     ]
     for (const [label, tasks, options, nodeOf, how, [x, y]] of ACTIVATIONS) {
       const tab = await onBoard(c, tasks, options)
       await activate(tab, nodeOf(tab), how)
-      assert.deepEqual(tab.quotes.calls, [quoteOfTask(1)], label)
-      assertAnchor(assertTip(tab), x, y, label)
+      assert.deepEqual(tab.quotes.calls, [quoteOfTask(1, FIXTURE.title(1), options.lang)], label)
+      assertAnchor(assertTip(tab, options.lang), x, y, label)
     }
-  })
-  caseTest('TBQT-EP-02', 'zh', 'with DSH in Chinese the tip reads ' + TIP.text.zh + ' and the quote\'s label is ' + Q.copy.taskLabel.zh, async (c) => {
-    const tab = await onBoard(c, [task(1)], { lang: 'zh' })
-    await activate(tab, quoteOf(tab, 1), 'pointer')
-    assert.deepEqual(tab.quotes.calls, [quoteOfTask(1, FIXTURE.title(1), 'zh')])
-    assertTip(tab, 'zh')
   })
   for (const width of BOUND.widths) {
     tr('TBQT-BVA-02', width + ' px', 'rendered at ' + width + ' px: the drawn tip sits just above its anchor (its bottom within ' + TIP.abovePx + ' px above the anchor point, its box spanning the anchor\'s x)', async (c) => {
