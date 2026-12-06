@@ -232,14 +232,16 @@ export const HISTORY = Object.freeze({
   journalVersion: 1,
   /** Archive session ids: the manager's prefix family, so an archive is recognisable beside the manager. */
   archiveIdPrefix: 'session-fishball-history-',
+  /**
+   * Every history session's title (owner, Q6/Q11, 2026-12-06): the prefix (with a fullwidth colon) and the
+   * session's start as an ISO 8601 UTC timestamp to the second, `YYYY-MM-DDTHH:MM:SSZ` (archive-events.js
+   * historyTitle). An archive starts at its first archived turn, the successor at its creation, so consecutive
+   * titles delimit each segment (the next title's time is the previous segment's end). A clock read, never
+   * model-written; UTC keeps a re-planned archive byte-equal whatever the host's time zone.
+   */
+  title: Object.freeze({ prefix: 'Fishball：', isoChars: 19, utc: 'Z' }),
   /** One archive session's own vocabulary (archive-events.js, block B2). */
   archive: Object.freeze({
-    /**
-     * The archive's fixed title (owner, Q6, 2026-12-06): the prefix (with a fullwidth colon) and the archive's
-     * start date as YYYY-MM-DD in UTC (archive-events.js archiveTitle). Never model-written. UTC keeps a re-planned
-     * archive byte-equal whatever the host's time zone (SessionStore.stage accepts a re-stage only with an equal digest).
-     */
-    title: Object.freeze({ prefix: 'Fishball：', dateChars: 10 }),
     /**
      * The source of every archived assistant message. Like DSH's chat importer (IMPORTED_MODEL_SOURCE), the
      * archive names itself instead of a model: the prose is copied history, not a response of this session.
@@ -295,8 +297,6 @@ export const HISTORY = Object.freeze({
    */
   successor: Object.freeze({
     headTurn: 1, headStep: 1, systemSource: 'system-prompt',
-    /** The successor's fixed title (owner, Q11, 2026-12-06): the source's titles are neither carried nor derived. */
-    title: 'Fishball',
     /**
      * Session state re-seeded in turn 1 from before the cut (owner, Q11, 2026-12-06: everything but the context
      * carries over). `all`: every event of the type, in order (DSH's goal fold replays each change strictly);

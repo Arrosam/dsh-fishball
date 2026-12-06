@@ -628,7 +628,7 @@ the old session's retirement are verified.
 | Where | fishball-core `src/history/`; switch row `history-trim` in the fishball preset (on by default, `{enabled: false}` opts out); recovery always runs before the manager activates |
 | When | after the first settled model attempt following a completed compaction (Q4); deferred while the manager is busy or a card, notice, mail hand-off or reminder is pending |
 | Safety | journaled state machine with its commit point at the pointer rename, fsynced files, process lock + DSH write lease, rollback of rotation-owned objects only, fail closed on an unknown pointer |
-| Decided | archive title `Fishball：<start date>` (Q6); the successor carries everything but the context and is titled "Fishball" (Q11) |
+| Decided | every history session is titled `Fishball：<start, ISO UTC>` (archives: first turn; successor: creation), so consecutive titles delimit segments (Q6); the successor carries everything but the context (Q11) |
 | Open | a message that reached the old session after the switch is kept there, not re-delivered (Q12) |
 
 Plan: [history-trim README](<../docs/design/history-trim/README.md>); architecture and block contracts:

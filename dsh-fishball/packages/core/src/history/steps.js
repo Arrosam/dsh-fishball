@@ -186,8 +186,10 @@ export function createSteps(deps) {
       const { frozen } = memoOf(journal.generation)
       const id = journal.successor?.sessionId ?? newId()
       const messageProjections = projections()
+      // One clock read: the header's createdAt and the title's start (owner Q11) are the same instant.
+      const createdAt = now()
       const built = successorEvents(frozen, {
-        sessionId: id, origin: plan.lineage.origin, policies: manager.policy, model: selectionIn(frozen), projections: messageProjections,
+        sessionId: id, origin: plan.lineage.origin, policies: manager.policy, model: selectionIn(frozen), projections: messageProjections, createdAt,
       })
       required(await verifyContext(frozen, { id, events: built.events }, messageProjections))
       // Record before create (§2.1), with what it will hold (review P1-7): a roll back removes this id only
@@ -195,7 +197,7 @@ export function createSteps(deps) {
       const intent = { sessionId: id, stagedHead: built.events.at(-1).seq, digest: eventsDigest(built.events) }
       journal = await write(journal, STATE.backedUp, { successor: intent })
       const { cwd, agentPreset } = plan.source
-      await durably(FAULT.stage + id, () => store.stage({ id, cwd, createdAt: now(), ...(agentPreset === undefined ? {} : { agentPreset }) }, built.events))
+      await durably(FAULT.stage + id, () => store.stage({ id, cwd, createdAt, ...(agentPreset === undefined ? {} : { agentPreset }) }, built.events))
       await durably(FAULT.seqMap, () => files.writeSeqMap(journal.generation, built.seqMap))
       await durably(FAULT.manifest, () => files.writeManifest({
         generation: journal.generation, previous: journal.sourceSessionId, current: id, frozenHead: frozen.at(-1).seq,

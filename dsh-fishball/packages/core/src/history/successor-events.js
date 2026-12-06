@@ -8,7 +8,7 @@
  * 2. turn 1: an empty system head (node 0), then copies of the request header (and route context) in force
  *    at the cut, so recorded selection, retries' provider and developer `headerSeq` still resolve, and the
  *    session state from before the cut (HISTORY.successor.reseed: goal changes, the todo list, the working
- *    directory; owner Q11: only the context is slimmed); after turn 1 the fixed title (HISTORY.successor.title);
+ *    directory; owner Q11: only the context is slimmed); after turn 1 its title, historyTitle of its creation time;
  * 3. the model selection, after those copies, so it stays the newest choice (session.js recordedSelection);
  * 4. the inbox still pending at the cut, as one splice per target: DSH refuses to resume a log whose
  *    splices do not fold (dsh-agent-loop inbox.ts), and a claim in the tail may take a message queued
@@ -36,7 +36,7 @@ import { DIRECT, turnReducer } from '../manager/direct-reply.js'
 import { HISTORY } from './constants.js'
 import { sourceRefs } from './coverage.js'
 import { HistoryError } from './errors.js'
-import { titleData } from './archive-events.js'
+import { historyTitle, titleData } from './archive-events.js'
 
 const { event: EVENT, successor: HEAD, archive: ARCHIVE } = HISTORY
 
@@ -205,8 +205,8 @@ class SuccessorLog {
     this.add(DIRECT.stepEnd, { turn, step })
     for (const event of copies) this.copy(event, { listed: false })
     this.add(EVENT.turnEnd, { turn, reason: { kind: DIRECT.completed } })
-    // The fixed title (owner, Q11): the source's titles are dropped, never derived.
-    this.add(EVENT.sessionTitle, titleData(HEAD.title))
+    // Its own start as the title (owner, Q11): the source's titles are dropped, never derived.
+    this.add(EVENT.sessionTitle, titleData(historyTitle(this.createdAt)))
   }
 
   /** The fresh cutover at its own seq, after the turns that stay legacy (installDirectReplies' checks). */
@@ -226,18 +226,21 @@ class SuccessorLog {
 /**
  * @param {object[]} frozen  the complete frozen manager log, seq contiguous from 0
  * @param {{sessionId: string, origin: import('./types.js').LogOrigin, policies: {sandbox: string, approval: string},
- *   model?: {provider: string, model: string, reasoningEffort?: string}, projections?: object[]}} options
+ *   model?: {provider: string, model: string, reasoningEffort?: string}, projections?: object[], createdAt?: number}} options
+ *   `createdAt` the successor header's createdAt, which its title shows (default: the cut event's time)
  *   `sessionId` the successor's id; `origin` the frozen log's identity (B1); `projections` DSH's message
  *   projection definitions (`ctx.sessions.messageProjections`), needed for plugin events such as image/offload
  * @returns {{events: object[], seqMap: import('./types.js').SeqMap}}
  * @throws {HistoryError} logCode.invalidLog when DSH's surface fold rejects the log or it has no cutover of its own
  */
-export function successorEvents(frozen, { sessionId, origin, policies, model, projections = [] }) {
+export function successorEvents(frozen, { sessionId, origin, policies, model, projections = [], createdAt }) {
   const fold = foldOf(frozen, projections)
   const source = cutoverOf(frozen, origin.sessionId)
   const { kept, detached, cut } = tailOf(frozen, fold, turnsOf(frozen))
   const state = stateAt(frozen, cut, kept)
   const log = new SuccessorLog(sessionId, sourceRefs(origin), (frozen[cut] ?? frozen.at(-1)).time)
+  // The title's start: the successor's creation (its header's createdAt), else the cut's own time.
+  log.createdAt = createdAt ?? log.time
   // DSH's own writers; each appends its one event to the session it is given.
   const writer = { append: (type, data) => log.add(type, data) }
   setSandboxMode(writer, policies.sandbox)
