@@ -61,6 +61,7 @@ const V3 = Object.freeze({
   eio: 'EIO',
   journalFile: 'journal.json',
   generationFolder: Object.freeze(['history', '7']),
+  busyTurn: 'fbtest ht-v3-r4 a turn the successor manager is running',
   unrelatedTurn: 'fbtest ht-v3-agree unrelated second turn',
   /** "an unrelated stored session (12+ events)" */
   unrelatedEvents: 12,
@@ -233,6 +234,7 @@ export function registerKeepCases() {
   registerOcc()
   registerPage(t)
   registerLate(t)
+  registerR4Back(t)
 }
 
 // ============================================================== HT-V3-PUB: I2 publication is a compare-and-swap
@@ -868,4 +870,50 @@ function registerLate(t) {
       assert.ok(await s.home.backupExists(j.generation), 'the backup was deleted')
     })
   }
+}
+
+// ============================================================== HT-V3-R4: the fourth review (a3ff148b)
+// ---------------------------------------------------------------- R4-BACK: a pointer moved back while the manager is busy
+/** Holds the next model request of process p (a turn stays running) until the returned release() is called. */
+function holdNextRequest(p) {
+  const held = Promise.withResolvers()
+  const reached = Promise.withResolvers()
+  const before = p.state.onRequest
+  p.state.onRequest = async (options) => {
+    p.state.onRequest = before
+    reached.resolve()
+    await held.promise
+    return before?.(options)
+  }
+  return { reached: reached.promise, release: () => held.resolve() }
+}
+
+function registerR4Back(t) {
+  t('HT-V3-R4-BACK-ST-01', 'moved back while a turn runs', 'after done, chat.json is moved back to the source by something else while the successor manager runs a turn (the quiesce defers): the job does not stop the coordinator; after the turn ends the next job moves every participant back: rolled-back (history-pointer-moved), chat.json as moved, the source the manager, nothing deleted', async (tc) => {
+    const s = t9Scope(tc)
+    const { p, frozen } = await seededRun(s)
+    const j = await s.home.latest()
+    assert.equal(j.state, S.done, 'harness: the rotation ended ' + show({ state: j.state, failure: j.failure }) + ', not done')
+    const source = sourceOf(s)
+    const live = p.port.live() ?? await p.manager.activate()
+    assert.equal(idOf(live), j.successor.sessionId, 'harness: the manager is not the successor')
+    const hold = holdNextRequest(p)
+    await p.startTurn(live, V3.busyTurn)
+    await hold.reached
+    const bytes = foreignPointer(s.home, { sessionId: source })
+    // a job while the manager is busy: the move back must wait, not stop history for the process
+    await resumeOnce(p)
+    assert.equal((await s.home.journalOf(j.generation)).state, S.done, 'harness: the busy job already settled the generation')
+    hold.release()
+    await live.whenIdle()
+    await resumeOnce(p)
+    const last = await s.home.journalOf(j.generation)
+    assert.equal(last.state, S.rolledBack, 'after the turn the next job did not move the references back: ' + show({ state: last.state, failure: last.failure }))
+    assert.equal(last.failure?.code, V3.code.pointerMoved, 'failure code')
+    assert.equal(await s.home.pointerBytes(), bytes, 'chat.json was rewritten')
+    assertReferences([p], source, source)
+    assert.equal(idOf((await bounded(p.manager.activate())).value), source, 'the manager is not the session chat.json names')
+    await assertStored(p, [source, ...idsOf(j)])
+    assert.deepEqual((await p.events(source)).slice(0, frozen.length), frozen, 'the source lost its frozen prefix')
+  })
 }
