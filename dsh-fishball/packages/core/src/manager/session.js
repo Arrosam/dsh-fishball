@@ -684,6 +684,8 @@ export function createManagerSession(ctx, options) {
    */
   async function followDisk() {
     if (strayed) sessionFailed()
+    // A refused record or recovery keeps the manager unactivated (fail closed): nothing on disk is followed then.
+    if (recordRefusal !== undefined) return
     const disk = await historyFiles.readPointer().catch(() => undefined)
     if (disk === undefined || disk.sessionId === sessionId) return
     const live = liveAgent()
