@@ -208,4 +208,49 @@ export function registerT9ReviewCases() {
       if (accepted) assert.ok(await storedSomewhere(p, text), 'the accepted message was deleted (state ' + (await s.home.latest()).state + ')')
     })
   }
+
+  // ============================================================== P1-5: a post-publication rollback can be finished
+  /** The forward rebind of the second participant fails once (no successor write): the post-publication undo runs. */
+  const failForward = (p) => { p.participants[1].fail = (change) => (change.from === p.home.seeded.header.id && !p.failedOnce ? (p.failedOnce = true, hostError()) : undefined) }
+  const isSuccessorRemoval = (point) => point.startsWith('remove:' + REQ.successorPrefix) && !point.includes('history')
+  /**
+   * [row, point, phase, occurrence]: every reverse write of the undo. The forward run passed 'rebind' before (its
+   * rebind then failed, so no 'rebind' after) and the pointer before and after once.
+   */
+  const REVERSE = [
+    ['the inverse rebind, before', 'rebind', 'before', 2], ['the inverse rebind, after', 'rebind', 'after', 1],
+    ['the previous pointer, before its rename', 'pointer', 'before', 2], ['the previous pointer, after its rename', 'pointer', 'after', 2],
+    ['the successor removal, before', isSuccessorRemoval, 'before', 1], ['the successor removal, after', isSuccessorRemoval, 'after', 1],
+    ['the rolled-back journal, before', 'journal:rolled-back', 'before', 1],
+  ]
+  for (const [row, point, phase, occurrence] of REVERSE) {
+    t('HT-REV-05', row, 'a crash at ' + row + ' of the post-publication undo, then a restart: one resumable manager on a stored session, and every reference names it', async (tc) => {
+      const s = scope(tc)
+      const { proc } = await cutRun(s, point, phase, { occurrence, setup: failForward })
+      const p = await restart(s)
+      const pointer = await s.home.pointer()
+      assert.ok(await p.exists(pointer.sessionId), 'the pointer names no stored session')
+      assert.equal(idOf(await p.manager.activate().catch(() => undefined)), pointer.sessionId, 'no resumable manager after the restart')
+      for (const [i, participant] of p.participants.entries()) {
+        const last = [...proc.participants[i].changes, ...participant.changes].at(-1)
+        assert.equal(last?.to ?? s.home.seeded.header.id, pointer.sessionId, participant.id + ' names another session than the manager')
+      }
+    })
+  }
+  t('HT-REV-05', 'corrupt old bytes', 'a post-publication failure while the old log no longer matches its backup keeps the good successor as the manager', async (tc) => {
+    const s = scope(tc)
+    let p
+    const hold = barrier('rebind', 'before', { onReach: async () => damageText(await locationOf(p, s.home.seeded.header.id)) })
+    p = await s.open({ coordinator: 'rotation', seed: true, faults: hold.faults })
+    failForward(p)
+    const ready = p.ready()
+    await hold.reached
+    hold.open()
+    await ready.catch(() => {})
+    await p.quiet()
+    const j = await s.home.latest()
+    assert.equal((await s.home.pointer()).sessionId, j.successor.sessionId, 'switched back to a corrupt source')
+    assert.ok(await p.exists(j.successor.sessionId), 'the good successor was deleted')
+    assert.equal(idOf(p.port.live() ?? await p.manager.activate()), j.successor.sessionId)
+  })
 }
