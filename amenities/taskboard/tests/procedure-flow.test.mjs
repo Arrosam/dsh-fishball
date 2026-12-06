@@ -1,13 +1,9 @@
 // TBP3 procedure flow (docs/design/taskboard-procedure/README.md §2, §2.6, §5; the owner's answers Q1, Q3–Q8, Q11; the
-// lead's fixed names of 2026-12-05): a procedure task moves one step at a time, each step on its own new session.
-// Attach codes; a finished step's session stopped then released with the task gated (blocked / next_step) in the same
-// commit; attaching lifts the gate; a parallel stage's gate (Q4); the owner-review loop of a step through the
-// Waiting-for-you row, Approve and Send back (Q8), superseded by a running session; completion with and without a
-// review payload (Q3); PROCEDURE_INCOMPLETE and no done by hand (Q5); skip, redo / rewind and revise with session
-// cleanup (Q6, Q7); the gate's wakes once per settled stop, quiet after a notice-only stop, paused by the owner's Stop,
-// deferred by an authored hook (Q1); Drop / Reopen keep the snapshot and reset a step review. Techniques: ST (step
-// states × actions, stage advance), DT (the gate predicate; step refusals), EP (review vs non-review steps). No
-// implementation file was read.
+// lead's names of 2026-12-05): one step at a time, each on its own new session; attach codes; a finished step's session
+// stopped then released with the task gated (blocked / next_step) in the same commit; parallel stages (Q4); the step
+// owner-review loop (Q8); completion (Q3, Q5); skip, redo and revise (Q6, Q7); an authored hook on the gate (Q1); Drop /
+// Reopen keep the snapshot. The gate's wakes: wake-delivery TBW-ST-01; the owner's Stop: wake-eligibility TBW-ST-02.
+// Techniques: ST, DT, EP. No implementation file was read.
 import assert from 'node:assert/strict'
 import { until } from 'fishball-test-helpers/wait'
 import { AUTHORED, CLOSE_END, FIXTURE, OWNER, PROCEDURE, ROUTE, SEND_BACK, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, WAKE_GAP_MS } from './system/constants.mjs'
@@ -277,25 +273,7 @@ row(world, 'TBPF-DT-04', 'review beside an unstaffed step', 'a review filed in a
   assertStates(t, { R: state.review, P: state.open })
 })
 
-// ================================================================= the gate's wakes (Q1)
-// PW (the owner's persistent-wake decision of 2026-12-05, relayed by the lead): the gate is eligible like unattended
-// in_progress and wakes after every completed Fishball turn, at least WAKE_GAP_MS after the previous wake (tb.ownerTurn
-// waits out the gap). Updated: the old "a board-started turn does not repeat it" assertion is withdrawn (TBPF-ST-15).
-// TBPF-ST-11 (a gated task wakes once per settled stop with its entry; a staffed running step no longer wakes) and
-// TBPF-ST-15 (the gate repeats after the board-started turn) are the gate cause of wake-delivery's TBW-ST-01
-// notice-run turns, which waits out the same 30 s gaps once for all three causes.
-row(world, 'TBPF-ST-12', 'owner stop', 'the owner\'s Stop pauses gate wakes: the stopped turn\'s stop wakes nothing for the gated task; the owner\'s next message wakes it once', async (tb) => {
-  const { id } = await gatedTask(tb, 'gate paused')
-  await tb.quiet()
-  const mark = await tb.noticeMark()
-  await tb.ownerStop()
-  await tb.quiet()
-  assert.ok((await tb.read()).paused, 'paused')
-  assert.deepEqual((await tb.wakesOf(id, mark)).map((n) => n.text), [], 'no wake while paused')
-  const next = await tb.noticeMark()
-  await tb.ownerTurn()
-  assert.equal((await tb.wakesOf(id, next)).length, 1)
-})
+// ================================================================= an authored hook on the gate (Q1)
 row(world, 'TBPF-ST-13', 'authored hook', 'an authored time hook added on the gate (blocked → blocked) keeps blockedReason next_step and keeps the gate quiet at a stop while pending; once the hook resolves the next stop wakes it', async (tb) => {
   const { id } = await gatedTask(tb, 'gate hook')
   const out = await tb.tool(TOOL.update, { id, status: STATUS.blocked, block: { reason: AUTHORED.block.reason, hook: { kind: AUTHORED.block.hook.kind, at: Date.now() + HOOK_MS } } })
@@ -313,34 +291,20 @@ row(world, 'TBPF-ST-13', 'authored hook', 'an authored time hook added on the ga
   assert.equal((await tb.wakesOf(id, next)).length, 1, 'the resolved gate wakes again')
 })
 
-// R3 P2 (the review of 2026-12-06): an authored hook may defer only the step gate (TBPF-ST-13 shows it defer, then
-// wake). A step in review waits on its owner, so a time hook there is refused and installs nothing; installed, it
-// would unlock and wake Fishball again and again while the owner decides. DT over the blockedReason.
-const timedBlock = (at) => ({ reason: AUTHORED.block.reason, hook: { kind: AUTHORED.block.hook.kind, at } })
-for (const [reason, prepare, accepted] of [
-  ['next_step', async (tb) => (await gatedTask(tb, 'hook on gate')).id, true],
-  ['step_review', async (tb) => {
-    const id = await taskWith(tb, 'hook on step review', [[reviewStep('R')], ['B']])
-    await inReview(tb, id, 'R')
-    return id
-  }, false],
-]) {
-  row(world, 'R3-P2-step-review:', reason, 'a time hook added (blocked → blocked) on a task blocked ' + reason + (accepted ? ' is accepted and keeps the gate' : ' is refused: the task, its block and the revision stay as they were'), async (tb) => {
-    const id = await prepare(tb)
-    await tb.quiet()
-    const [before, revision] = [await tb.task(id), (await tb.read()).revision]
-    const out = await tb.tool(TOOL.update, { id, status: STATUS.blocked, block: timedBlock(Date.now() + HOOK_MS) })
-    const after = await tb.task(id)
-    if (accepted) {
-      assert.equal(out?.ok, true, json(out))
-      assert.ok(gated(after) && after.block?.hook?.kind === AUTHORED.block.hook.kind, json(after))
-      return
-    }
-    assert.equal(out?.ok, false, 'no hook on a step review: ' + json(out))
-    assert.ok(inStepReview(after), json(after))
-    assert.deepEqual([after.version, after.block ?? null, (await tb.read()).revision], [before.version, before.block ?? null, revision], json(after))
-  })
-}
+// R3 P2 (the review of 2026-12-06): an authored hook may defer only the step gate (TBPF-ST-13). A step in review waits on
+// its owner, so a time hook there is refused and installs nothing; installed, it would unlock and wake Fishball again
+// and again while the owner decides.
+row(world, 'R3-P2-step-review:', 'step_review', 'a time hook added (blocked → blocked) on a task blocked step_review is refused: the task, its block and the revision stay as they were', async (tb) => {
+  const id = await taskWith(tb, 'hook on step review', [[reviewStep('R')], ['B']])
+  await inReview(tb, id, 'R')
+  await tb.quiet()
+  const [before, revision] = [await tb.task(id), (await tb.read()).revision]
+  const out = await tb.tool(TOOL.update, { id, status: STATUS.blocked, block: { reason: AUTHORED.block.reason, hook: { kind: AUTHORED.block.hook.kind, at: Date.now() + HOOK_MS } } })
+  assert.equal(out?.ok, false, 'no hook on a step review: ' + json(out))
+  const after = await tb.task(id)
+  assert.ok(inStepReview(after), json(after))
+  assert.deepEqual([after.version, after.block ?? null, (await tb.read()).revision], [before.version, before.block ?? null, revision], json(after))
+})
 
 // ================================================================= Drop and Reopen (§2.5)
 row(world, 'TBPF-ST-14', 'drop and reopen', 'the owner\'s Drop of a task with a step in review: dropped, the snapshot kept (same steps and stage) with the review step back to open and no record; Reopen: todo with the same step states; attaching the open step starts it', async (tb) => {

@@ -1,8 +1,4 @@
-/**
- * Shared steps of the auto-update rows (C §7): a managed session's return, the owner's model choice, a
- * scripted patch answer, one bound in_progress task, and the updater requests made since a mark. Test
- * data and harness steps only; every oracle stays in the rows (./constants.mjs values).
- */
+/** Shared steps of the auto-update rows (C §7): a session's return, the model choice, a patch answer, a bound task. */
 import { FAKE_CORE, FIXTURE, ROUTE, TARGET, UPDATER } from './constants.mjs'
 import { worker } from './cases.mjs'
 

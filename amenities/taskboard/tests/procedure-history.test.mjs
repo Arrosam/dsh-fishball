@@ -1,9 +1,7 @@
-// R3 P2 (the review of 2026-12-06; TBP3 §1: taskboard_update sets a task's procedure only "before the task ever had a
-// binding", else PROCEDURE_STARTED): having been attached is a fact of the task, not of the board's bounded history of
-// closed bindings (BINDING_HISTORY), so neither Drop / Reopen nor that history's pruning lets a once-staffed task
-// replace or erase its procedure snapshot. This file has its own world so the staffed task's binding is the board's
-// first, hence the oldest one pruned. Techniques: BVA (200 and 201 closed bindings), ST (staffed → dropped → reopened
-// todo → history full → pruned), EP (once staffed vs never attached). No implementation file was read.
+// R3 P2 (the review of 2026-12-06; TBP3 §1: taskboard_update sets a procedure only "before the task ever had a binding",
+// else PROCEDURE_STARTED): having been attached is a fact of the task, not of the board's bounded history of closed
+// bindings, so neither Drop / Reopen nor the history's pruning lets a once-staffed task replace its procedure. Its own
+// world, so the staffed binding is the board's first, the oldest one pruned. BVA (200 / 201 closed), ST, EP.
 import assert from 'node:assert/strict'
 import { BINDING_HISTORY, FIXTURE, PROCEDURE, ROUTE, STATUS, TARGET, TOOL } from './system/constants.mjs'
 import { refusedWith, row, worker } from './system/cases.mjs'
