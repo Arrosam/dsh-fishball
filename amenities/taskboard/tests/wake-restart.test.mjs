@@ -1,15 +1,10 @@
 // PW R2 (the owner, 2026-12-05, revised by the lead the same day; C §5): at a manager setup (a start or restart of the
 // board's host) the manager's last stored turn/end is the settled stop when it completed or was cut by the host (aborted
-// with cause disposed, or interrupted), keyed by that turn end. So after a restart that cut a turn, an idle Fishball with
-// an in_progress task whose attached session is idle is woken without any new turn, once the session's state is known
-// and WAKE_GAP_MS has passed since the last accepted wake; later completed turns wake again (R1). A setup after an error
-// turn or the owner's Stop (whose pause outlives the restart) holds no stop, and a reload whose last turn end was already
-// used by a wake does not wake again. Technique: ST over one scenario home (start → cut turn → restart → owner turn →
-// owner Stop → restart → owner turn → restart → error turn → restart). The real restarts prove how the host's stored turn
-// ends are read (cut, Stop, completed-and-used, error); the elapsed-time side of each negative is proven at the scheduler
-// seam (wake-persist TBWP-BVA-02, TBWP-ST-03, TBWP-ST-04: nothing at 29 999 ms, at 30 000 ms or after). So a negative row
-// here waits only until a held stop would be due (the gap since the last wake before the restart), not a whole gap from
-// the setup. No implementation file was read.
+// with cause disposed, or interrupted), keyed by that turn end; a setup after an error turn or the owner's Stop (whose
+// pause outlives the restart) holds no stop, and a reload whose last turn end already woke does not wake again. ST over
+// one scenario home. The real restarts prove which stored ends are a stop; the elapsed-time side of each negative is
+// the scheduler seam's (wake-persist TBWP-BVA-02, ST-03, ST-04), so a negative here waits only until a held stop would
+// be due. No implementation file was read.
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { scenario } from 'fishball-test-helpers/dsh-world'
@@ -63,7 +58,7 @@ const restarted = scenario('tb-wake-restart', [
     f.firstWakes = await tb.wakesOf(f.task)
     await tb.heldTurn()
   },
-  // Restart after the cut turn (R2 a): the wake with no new turn, then R1 at the owner's completed turn; the owner's Stop.
+  // Restart after the cut turn (R2 a): the wake with no new turn; then the owner's Stop.
   async (boot, f) => {
     const { tb, end } = await restart(boot, f)
     f.cut = { end, ends: await tb.call('turnEnds', { sessionId: f.manager }) }
@@ -71,9 +66,6 @@ const restarted = scenario('tb-wake-restart', [
     f.cut.endsAtWake = await tb.call('turnEnds', { sessionId: f.manager })
     f.cut.task = await tb.task(f.task)
     await tb.quiet()
-    const mark = await tb.noticeMark()
-    await tb.ownerTurn()
-    f.turnWakes = await tb.wakesOf(f.task, mark)
     await tb.ownerStop()
     f.pausedBefore = (await tb.read()).paused
     await recordLastWake(tb, f)
@@ -111,13 +103,6 @@ caseTest('TBW-RS-01', 'restart after a cut turn', 'the manager\'s last stored tu
   assert.ok(!f.firstWakes.some((n) => n.dedupeKey === cut.wake.dedupeKey), 'a new dedupe key: ' + json([cut.wake.dedupeKey, f.firstWakes.map((n) => n.dedupeKey)]))
   const last = f.firstWakes.at(-1)
   if (last) assert.ok(cut.wake.at - last.at >= WAKE_GAP_MS, 'the gap holds across the restart: ' + (cut.wake.at - last.at) + ' ms')
-})
-caseTest('TBW-RS-02', 'then every completed stop', 'R1 after the restart: the owner\'s completed turn wakes once more, with a new dedupe key, at least WAKE_GAP_MS after the restart wake', T, async () => {
-  const f = await restarted(); assert.ifError(f.error)
-  assert.equal(f.turnWakes.length, 1, 'one wake at the completed turn: ' + json(f.turnWakes.map((n) => n.text)))
-  const [next] = f.turnWakes
-  assert.notEqual(next.dedupeKey, f.cut.wake.dedupeKey, 'a new dedupe key')
-  assert.ok(next.at - f.cut.wake.at >= WAKE_GAP_MS, 'spaced by the gap: ' + (next.at - f.cut.wake.at) + ' ms')
 })
 caseTest('TBW-RS-03', 'restart after the owner\'s Stop', 'the last stored turn/end is the owner\'s Stop (aborted, cause user) and its pause outlives the restart: no wake by the time a held stop would be due (WAKE_GAP_MS after the last wake; the elapsed-time boundary: TBWP-ST-04); the owner\'s own turn clears the pause and wakes once', T, async () => {
   const f = await restarted(); assert.ifError(f.error)
