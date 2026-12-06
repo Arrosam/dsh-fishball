@@ -1,7 +1,4 @@
-/**
- * The Task board's one style sheet (`css`), built from the resources' class names, hooks and tokens.
- * A package-local chunk of fishball-taskboard's client; client.js composes its `part`.
- */
+/** The Task board's one style sheet (`css`), built from the resources' class names, hooks and tokens. A part of client.js. */
 window.__ModuleLoader__.load({
   id: 'fishball-taskboard',
   chunk: 'client.style.js',
@@ -31,25 +28,22 @@ window.__ModuleLoader__.load({
         pending: cssVar(BOARD.token.tertiary), open: accentVar, review: reviewVar, done: successVar, skipped: cssVar(BOARD.token.tertiary),
       })
 
-      // A chip carries its own tone, so it reads right outside a task's row too (the procedure screens).
-      const tones = statuses.map((status) => [HOOK.status, HOOK.count, HOOK.chip].map((hook) => `.${S.root} [${hook}="${status}"]`).join(',') + `{${BOARD.cssVar.tone}:${TONE[status]}}`)
-      const sessionTones = Object.entries(SESSION_TONE).map(([state, tone]) => `.${S.root} [${HOOK.sessionState}="${state}"]{${BOARD.cssVar.tone}:${tone}}`)
-      const stepTones = Object.entries(STEP_TONE).map(([state, tone]) => `.${S.root} [${HOOK.stepState}="${state}"]{${BOARD.cssVar.tone}:${tone}}`)
+      /** Each value's tone for the elements wearing it under `hooks`. A chip carries its own tone, so it reads right outside a task's row too. */
+      const toneRules = (hooks, table) => Object.entries(table).map(([value, tone]) => hooks.map((hook) => `.${S.root} [${hook}="${value}"]`).join(',') + `{${BOARD.cssVar.tone}:${tone}}`)
       const condensedOf = (status) => `.${S.condensed}[${HOOK.status}="${status}"]`
       const focusRing = 'outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px'
       const css = [
         `.${S.root}{${BOARD.cssVar.accent}:${BOARD.accent.fishball};position:relative;display:flex;flex-direction:column;gap:12px;padding:${BOARD.panePx}px;height:100%;box-sizing:border-box;overflow:auto;overflow-x:hidden;overflow-anchor:none;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-primary)}`,
         `[${BOARD.accent.brandAttribute}="${BOARD.accent.deepseek}"] .${S.root}{${BOARD.cssVar.accent}:${cssVar(BOARD.accent.business)}}`,
-        ...tones,
-        ...sessionTones,
-        ...stepTones,
+        ...toneRules([HOOK.status, HOOK.count, HOOK.chip], Object.fromEntries(statuses.map((status) => [status, TONE[status]]))),
+        ...toneRules([HOOK.sessionState], SESSION_TONE),
+        ...toneRules([HOOK.stepState], STEP_TONE),
         // Only the tab's own native controls: DSH's Buttons keep their own focus style.
         `${[S.toggle, S.link, S.groupToggle, S.select, S.quote, S.input, S.count, S.pulseTile, S.rowTitle, S.rowPath, S.tile, S.crumb, S.ancestor, S.folder, S.reveal].map((name) => `.${name}:focus-visible`).join(',')},.${S.root} summary:focus-visible{${focusRing}}`,
         `.${S.screen}{display:flex;flex-direction:column;gap:12px;min-width:0;overflow-wrap:anywhere}`,
         `.${S.screen} :is(h3,p){margin:0}`,
         `.${S.heading}{margin:0;font:var(--dsw-font-s-strong-14);flex:1;min-width:0}`,
-        // A screen's header: the heading and the corner control, which never wraps and sits at the top
-        // right, so a screen switch never moves it.
+        // A screen's header: the corner control never wraps and sits at the top right, so a screen switch never moves it.
         `.${S.top}{display:flex;align-items:center;gap:8px;min-width:0}`,
         `.${S.corner}{flex:none;align-self:flex-start;display:inline-flex}`,
         `.${S.srOnly}{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}`,
@@ -62,7 +56,7 @@ window.__ModuleLoader__.load({
         `.${S.summary}{display:flex;flex-direction:column;gap:6px;padding:8px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:${mix(accentVar, BOARD.mix.summary, layer)}}`,
         `.${S.counts}{display:flex;flex-wrap:wrap;gap:2px 10px;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}`,
         `.${S.count}{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer}`,
-        `.${S.count}::before{content:"";width:6px;height:6px;border-radius:50%;background:${toneVar}}`,
+        `:is(.${S.count},.${S.chip})::before{content:"";width:6px;height:6px;border-radius:50%;background:${toneVar}}`,
         `.${S.count} strong{font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-primary)}`,
         `.${S.summary} span.${S.count}{cursor:default}`,
         `.${S.scope},.${S.sectionBar}{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}`,
@@ -72,18 +66,14 @@ window.__ModuleLoader__.load({
         `.${S.fish}{flex:none;width:${BOARD.fishPx}px;height:${BOARD.fishPx}px}`,
         `.${S.list}{display:flex;flex-direction:column;gap:6px;margin:0;padding:0;list-style:none;min-width:0}`,
         `.${S.list}>li{display:flex;flex-direction:column;gap:6px;min-width:0}`,
-        // One opaque sticky unit inside the board's own scrollport: breadcrumb and summary, growing as
-        // its text wraps (no second sticky offset). It spans the pane's padding so cards pass under it.
         // The "Quoted" tip: a small label just above where the quote was asked for; it never takes a click.
         `.${S.quoteTip}{position:absolute;z-index:5;transform:translate(-50%,calc(-100% - ${BOARD.quoteTip.gapPx}px));padding:3px 8px;border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-label-primary);color:${layer};font:var(--dsw-font-xxs-strong-12);white-space:nowrap;pointer-events:none}`,
-        // A screen's title bar and its band stay at the top as one opaque unit, set off from the content by
-        // one line: a child screen's (Back, directory, tools) and Home's cockpit (which takes the pane's own
-        // background below: the owner, 2026-12-06, wants no tint of its own there).
+        // A screen's title bar and band: one opaque sticky unit spanning the pane's padding, set off by one line (Home's
+        // cockpit takes the pane's own background below: the owner, 2026-12-06, wants no tint of its own there).
         `:is(.${S.sticky},.${S.cockpit}){position:sticky;top:calc(-1*${BOARD.panePx}px);z-index:2;display:grid;gap:8px;margin:calc(-1*${BOARD.panePx}px) calc(-1*${BOARD.panePx}px) 0;padding:${BOARD.panePx}px ${BOARD.panePx}px 10px;background:${layer};border-bottom:1px solid var(--dsw-alias-border-l2)}`,
         `.${S.crumbs}{flex:1;display:flex;align-items:center;gap:2px;min-width:0;font:var(--dsw-font-xs-strong-13)}`,
         `:is(.${S.crumb},.${S.current}){min-width:0;padding:2px 4px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;border-radius:var(--dsw-radius-xs)}`,
-        // In a narrow bar an ancestor gives way first: the current level (the heading) keeps the rest.
-        // Only the directory's own levels: the "…" toggle and its list size to their content.
+        // In a narrow bar an ancestor gives way first (the "…" toggle and its list size to their content).
         `.${S.crumbs}>.${S.crumb}{flex:0 ${BOARD.crumbGive} auto;min-width:${BOARD.crumbMinEm}em;max-width:${BOARD.crumbShare}}`,
         `.${S.crumbs} .${S.current}{flex:1 1 auto;min-width:${BOARD.currentShare};font:var(--dsw-font-s-strong-14)}`,
         `:is(.${S.crumb},.${S.ancestor},.${S.folder},.${S.reveal}){border:0;background:none;font:inherit;color:inherit;cursor:pointer}`,
@@ -126,11 +116,9 @@ window.__ModuleLoader__.load({
         `.${S.quoteMark}{flex:none;display:inline-flex;color:var(--dsw-alias-label-tertiary)}`,
         `:is(.${S.card},.${S.line}):hover .${S.quoteMark},.${S.quote}:focus-visible .${S.quoteMark}{color:${accentVar}}`,
         `.${S.chip}{flex-shrink:0;display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px;border-radius:var(--dsw-radius-xl);background:${mix(toneVar, BOARD.mix.chip)};font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary);white-space:nowrap}`,
-        `.${S.chip}::before{content:"";width:6px;height:6px;border-radius:50%;background:${toneVar}}`,
         `.${S.meta}{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}`,
         `.${S.slot}{margin-inline-start:auto;flex:none;display:inline-flex}`,
-        // An awaiting-review card's Approve sits immediately left of Drop (the approved design); the pair
-        // takes the trailing place, so Drop keeps its usual slot.
+        // An awaiting-review card's Approve sits immediately left of Drop, the pair in the trailing place (approved design).
         `.${S.owners}{margin-inline-start:auto;flex:none;display:inline-flex;align-items:center;gap:4px}`,
         `.${S.owners}>.${S.slot}{margin-inline-start:0}`,
         `.${S.root} .${S.approve}{flex:none;height:${BOARD.slotPx}px;padding:0 10px;border-color:${mix(reviewVar, BOARD.mix.reviewBorder)};background:${layer};color:${mix(reviewVar, BOARD.mix.approveText, 'var(--dsw-alias-label-primary)')};font:var(--dsw-font-xxs-strong-12)}`,
