@@ -116,15 +116,17 @@ export const WORD = Object.freeze({
   builtIn: 'Built in', noTargets: 'No DSH targets', localDefault: 'Local default', waiting: 'Waiting',
   sentTo: (name) => 'Sent to ' + name, automatic: 'Automatic', listening: (port) => 'Listening on ' + port,
   portBusy: (requested, actual) => requested + ' in use · on ' + actual,
+  /** The tunnel target shown under the port row (the requested port on loopback). */
+  tunnel: (port) => 'http://127.0.0.1:' + port + '/',
   /** The Test's results (requirement C) as the page names them. */
   test: Object.freeze({ reachable: 'Reachable', unreachable: 'Not reachable', 'not-fishball': 'Not Fishball', 'blocks-framing': 'Blocks framing' }),
   /** Field labels the staged rows are found by (copy.js label). */
   label: Object.freeze({
     name: 'Name', id: 'Fishball id', quickAccessUrl: 'Quick access URL', clientMetadataUrl: 'Client metadata URL',
-    quietWindow: 'Quiet window', largestBatch: 'Largest batch', exposedUrl: 'Exposed URL', port: 'Fishball port',
+    quietWindow: 'Quiet window', largestBatch: 'Largest batch', exposedUrl: 'Exposed URL',
   }),
   /** The design's validation phrases (one short phrase under the field). */
-  invalid: Object.freeze({ id: 'A–Z a–z 0–9 _ -', n0: '≥ 0', n1: '≥ 1', notUrl: 'Not a URL', noUser: 'No user or password', noQuery: 'No ? or # part', useHttps: 'Use https', port: '1024–65535' }),
+  invalid: Object.freeze({ id: 'A–Z a–z 0–9 _ -', n0: '≥ 0', n1: '≥ 1', notUrl: 'Not a URL', noUser: 'No user or password', noQuery: 'No ? or # part', useHttps: 'Use https' }),
   brand: Object.freeze({ fishball: 'Fishball', deepseek: 'DeepSeek' }),
 })
 
@@ -141,7 +143,6 @@ export const PATH = Object.freeze({
   wakeBatch: Object.freeze(['wake', 'maxBatch']),
   wakeClass: (type) => Object.freeze(['wake', 'classes', type]),
   exposedUrl: Object.freeze(['exposure', 'url']),
-  port: Object.freeze(['exposure', 'port']),
 })
 
 /** The 13 event types of the events card (WAKE-BATCH: K1's types plus the watchdog's drift) and their default class. */
@@ -198,6 +199,9 @@ export const FIXTURE = Object.freeze({
   approvalUrl: 'https://dsh.test/api/agent/oauth/authorize?state=fbtest',
   parentName: 'Main-DSH',
   exposedUrl: 'https://fb.example/',
+  exposedHost: 'fb.example',
+  otherExposedUrl: 'https://tunnel.example/fishball/',
+  loopbackExposedUrl: 'http://127.0.0.1:47650/',
   port: 47650,
   otherPort: 47651,
   busyPort: 53122,

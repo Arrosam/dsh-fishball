@@ -1,24 +1,23 @@
 /**
- * Requirement A: the settings exposure.url and exposure.port (core's row fishball-core, volatile) and the Exposed
+ * Requirement A: the setting exposure.url (core's row fishball-core, volatile; exposure.port is not part of the
+ * schema any more, owner 2026-12-06: a stored one is ignored) and the Exposed
  * URL rule, core's exported pure function (src/exposure/url.js: checkExposedUrl(value) answers {ok: true, url}
  * with url null for blank, or {ok: false, code: 'invalid-url'}; exposedUrlOf(value) is the URL in force, null
  * for blank or refused). Accepted: https; http only on localhost / 127.0.0.1 / [::1]. Refused: a user or a
- * password, any ? or #, other schemes, non-URLs. The value is trimmed and gets a trailing slash. The port is a
- * whole number 1024–65535; absent, malformed or out of range reads as automatic (absent).
+ * password, any ? or #, other schemes, non-URLs. The value is trimmed and gets a trailing slash.
  *
- * Techniques: EP (scheme × host classes, credentials, query / fragment, non-URLs, blank), BVA (the port's bounds
- * 1023 / 1024 / 65535 / 65536; '?' and '#' alone; whitespace only), DT (exposedUrlOf: accepted / refused / blank).
+ * Techniques: EP (scheme × host classes, credentials, query / fragment, non-URLs, blank; a stored exposure.port
+ * valid or not), BVA ('?' and '#' alone; whitespace only), DT (exposedUrlOf: accepted / refused / blank).
  */
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import { importBound } from 'fishball-test-helpers/bind'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { checkExposedUrl, exposedUrlOf } from '../../src/exposure/url.js'
-import { ROUTE, SETTING } from './constants.mjs'
+import { FIXTURE, ROUTE, SETTING } from './constants.mjs'
 
 const CONFIG = path.join(import.meta.dirname, '..', '..', 'src', 'main', 'config.js')
 const show = (v) => JSON.stringify(v)
-const nested = (at, value) => at.reduceRight((inner, key) => ({ [key]: inner }), value)
 
 const ACCEPTED = Object.freeze([
   ['https host', 'https://fb.example', 'https://fb.example/'],
@@ -74,31 +73,20 @@ export function registerRuleCases() {
   }
 
   const config = () => importBound(CONFIG)
-  caseTest('EXPOSE-CFG-01', 'volatile', 'core\'s Config has exposure.url and exposure.port, both volatile (a save applies without restarting core)', async () => {
+  caseTest('EXPOSE-CFG-01', 'volatile', 'core\'s Config has exposure.url, volatile (a save applies without restarting core), and no exposure.port', async () => {
     const group = (await config()).Config.dict?.[SETTING.url[0]]
     assert.ok(group, 'no exposure group')
-    for (const field of [SETTING.url[1], SETTING.port[1]]) {
-      const node = group.dict?.[field]
-      assert.ok(node, 'no exposure.' + field)
-      assert.ok(node.meta?.volatile === true || group.meta?.volatile === true, 'exposure.' + field + ' is not volatile')
-    }
+    const node = group.dict?.[SETTING.url[1]]
+    assert.ok(node, 'no exposure.url')
+    assert.ok(node.meta?.volatile === true || group.meta?.volatile === true, 'exposure.url is not volatile')
+    assert.equal(group.dict?.[SETTING.legacyPort[1]], undefined, 'exposure.port is still in the schema')
   })
-  for (const [part, stored, expected] of [
-    ['absent', undefined, undefined],
-    ['1023', 1023, undefined],
-    ['1024', 1024, 1024],
-    ['65535', 65535, 65535],
-    ['65536', 65536, undefined],
-    ['a fraction', 47650.5, undefined],
-    ['a string', '47650', undefined],
-    ['negative', -1, undefined],
-  ]) {
-    caseTest('EXPOSE-CFG-02', part, 'stored exposure.port ' + show(stored) + ' reads ' + (expected === undefined ? 'as automatic (absent)' : expected) + '; core still parses its config', async () => {
+  for (const [part, port] of [['a port that was valid', 47650], ['a malformed port', '47650']]) {
+    caseTest('EXPOSE-CFG-02', part, 'a stored exposure.port ' + show(port) + ' is ignored: core still parses its config (not refused) and the URL reads as stored', async () => {
       const mod = await config()
-      let read
-      try { read = mod.valueAt(mod.Config(stored === undefined ? {} : nested(SETTING.port, stored)), [...SETTING.port]) } catch (error) { assert.fail('Config refused the stored port: ' + error.message) }
-      if (expected === undefined) assert.equal(read ?? undefined, undefined)
-      else assert.strictEqual(read, expected)
+      let parsed
+      try { parsed = mod.Config({ [SETTING.url[0]]: { [SETTING.url[1]]: FIXTURE.urlNormalised, [SETTING.legacyPort[1]]: port } }) } catch (error) { assert.fail('Config refused the stored port: ' + error.message) }
+      assert.equal(mod.valueAt(parsed, [...SETTING.url]), FIXTURE.urlNormalised)
     })
   }
 }

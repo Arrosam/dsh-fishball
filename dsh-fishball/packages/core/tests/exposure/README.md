@@ -1,4 +1,4 @@
-# fishball-core tests: exposure (the hosted Fishball's Exposed URL and Fishball port)
+# fishball-core tests: exposure (the hosted Fishball's Exposed URL)
 
 Entry file: [exposure.test.mjs](<../exposure.test.mjs>), registered once on the current DSH. Requirements: the
 approved design (docs/design/settings-redesign/README.md §6 on branch design/fb-exposed-url),
@@ -6,7 +6,7 @@ docs/design/settings-redesign/IMPLEMENTATION.md "Fishball side", and the lead's 
 
 | file | requirement | ids | cases |
 |---|---|---|---|
-| [rules.mjs](<rules.mjs>) | A: checkExposedUrl / exposedUrlOf (src/exposure/url.js, pure), exposure.url / exposure.port in core's Config | EXPOSE-URL-EP-01…03, EXPOSE-CFG-01/02 | 39 |
+| [rules.mjs](<rules.mjs>) | A: checkExposedUrl / exposedUrlOf (src/exposure/url.js, pure), exposure.url in core's Config (no exposure.port; a stored one is ignored) | EXPOSE-URL-EP-01…03, EXPOSE-CFG-01/02 | 33 |
 | [probe.mjs](<probe.mjs>) | C: POST api/fishball/exposure/test against a local fake site; B's no-parent row | EXPOSE-TEST-DT-01, ST-01, EP-01, EXPOSE-DLV-DT-01 no parent | 30 |
 | [delivery.mjs](<delivery.mjs>) | B: set_page_url to the parent only, set_access_url to every target, GET api/fishball/exposure states | EXPOSE-DLV-ST-01, DT-01 | 3 |
 

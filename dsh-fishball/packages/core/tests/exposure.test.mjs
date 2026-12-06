@@ -1,4 +1,4 @@
-// fishball-core's exposure area (settings redesign: the hosted Fishball's Exposed URL and Fishball port),
+// fishball-core's exposure area (settings redesign: the hosted Fishball's Exposed URL),
 // registered once on the current DSH. See exposure/README.md.
 import { registerRuleCases } from './exposure/rules.mjs'
 import { registerDeliveryCases } from './exposure/delivery.mjs'

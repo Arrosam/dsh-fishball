@@ -32,7 +32,7 @@ async function addonsPage(t, { hosted = false, bundles = [], tab = TAB.addons } 
   const world = settingsWorld({ hosted })
   world.manager.bundles = bundles
   world.manager.plugins = [{ entryId: FIXTURE.entry, enabled: true, patchId: FIXTURE.entry }]
-  world.launch = { requestedPort: null, port: FIXTURE.busyPort, busy: false }
+  world.launch = { requestedPort: null, port: FIXTURE.busyPort, busy: false, trustedHost: null }
   const seen = { [ADDON.pluginSlot]: [], [ADDON.settingsSlot]: [] }
   for (const slot of Object.keys(seen)) {
     world.services.slots.register({ name: slot, id: FIXTURE.addon }, (props) => { seen[slot].push(props); return world.React.createElement('div', { [OCCUPANT]: slot }) })

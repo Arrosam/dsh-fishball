@@ -1,5 +1,6 @@
 /**
- * Vocabulary of the exposure area (README.md here): the hosted Fishball's Exposed URL and Fishball port
+ * Vocabulary of the exposure area (README.md here): the hosted Fishball's Exposed URL (the Fishball port
+ * is not a Fishball setting any more, owner 2026-12-06)
  * (settings redesign, docs/design/settings-redesign/IMPLEMENTATION.md "Fishball side"; the approved design
  * README §6). Restated from the requirements, never read from src/exposure/: the settings, the URL rule, the
  * delivery states, the routes and their answers, the Test's results and the headers it judges.
@@ -10,11 +11,9 @@ import { MCP } from '../../contracts/constants.js'
 export const SETTING = Object.freeze({
   namespace: 'fishball-core',
   url: Object.freeze(['exposure', 'url']),
-  port: Object.freeze(['exposure', 'port']),
+  /** No longer a setting (owner, 2026-12-06): a stored value left from before, which core ignores. */
+  legacyPort: Object.freeze(['exposure', 'port']),
   quickAccess: Object.freeze(['quickAccessUrl']),
-  /** The Fishball port's bounds (an unprivileged TCP port). */
-  portMin: 1024,
-  portMax: 65535,
 })
 
 /** The connector tools the delivery uses: set_page_url to the parent only; set_access_url to every target. */

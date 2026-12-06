@@ -1,16 +1,19 @@
 /**
  * Requirement (5), a hosted child only (the instance's dsh-instance-child namespace served): the Exposed URL card
  * on Connections ([data-fishball-exposed-url], Test [data-fishball-exposed-test] with its four results, the
- * delivery tag Sent to {name} / Waiting / Local default from GET api/fishball/exposure), the Fishball port
- * ([data-fishball-port]: Automatic / Listening on {p} / '{p} in use · on {q}' from GET
- * api/dsh-instance-child/launch {requestedPort, port, busy}), the tunnel target http://127.0.0.1:<port>/
- * ([data-fishball-tunnel]), and the Restart needed bar ([data-settings-restart]) while the saved port differs
- * from launch.requestedPort, whose button POSTs api/dsh-instance-child/restart. Not hosted: none of these.
- * The Exposed URL follows rule A (https, http only on loopback, no user or password, no ? or #, a trailing slash
- * added, empty = the local default) and the port 1024–65535 (empty = automatic); both are staged in one card.
+ * delivery tag Sent to {name} / Waiting / Local default from GET api/fishball/exposure). The card stages the
+ * Exposed URL only (rule A: https, http only on loopback, no user or password, no ? or #, a trailing slash added,
+ * empty = the local default; Save writes one mutate of exposure.url alone). The Fishball port is not a Fishball
+ * setting (owner, 2026-12-06): there is no port input. Read-only below the URL, from GET
+ * api/dsh-instance-child/launch {requestedPort, port, busy, trustedHost}: the port row ([data-fishball-port]:
+ * Automatic / Listening on {port} / '{requestedPort} in use · on {port}'; no launch answer, no row) and the tunnel
+ * target http://127.0.0.1:<requestedPort>/ ([data-fishball-tunnel], only with a requestedPort). The Restart needed
+ * bar ([data-settings-restart], its button POSTs api/dsh-instance-child/restart) shows while the saved Exposed
+ * URL's non-loopback host (null for none or loopback) differs from launch.trustedHost; a stored exposure.port
+ * plays no part. Not hosted: none of these.
  *
- * Techniques: DT (host → cards; stored URL × delivery → tag; saved port × launch → port tag and bar; Test
- * answer → result), BVA / EP (URL and port partitions on Save), ST (port typed → tunnel target).
+ * Techniques: DT (host → card; stored URL × delivery → tag; launch → port row and tunnel; saved URL host ×
+ * trustedHost → bar; Test answer → result), BVA / EP (URL partitions on Save).
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
@@ -18,7 +21,8 @@ import { CARD, CORE, FIXTURE, MARK, PATH, ROUTE, TAB, WORD } from './constants.m
 import { loadSettings, set, settingsWorld, show, unset } from './page.mjs'
 
 const exposure = (url, state, target = null) => ({ version: 1, url, delivery: { state, target } })
-const launch = (requestedPort, port = requestedPort, busy = false) => ({ requestedPort, port, busy })
+const launch = (requestedPort, { port = requestedPort ?? FIXTURE.busyPort, busy = false, trustedHost = null } = {}) => ({ requestedPort, port, busy, trustedHost })
+/** Core's stored exposure group; port is a stored exposure.port left from before (no longer a setting). */
 const stored = (url, port) => ({ exposure: { ...(url === undefined ? {} : { url }), ...(port === undefined ? {} : { port }) } })
 
 /** A Connections page of a hosted child (or not) with the routes' answers set before the page reads them. */
@@ -30,15 +34,18 @@ async function hostedPage(t, { hosted = true, core = {}, read, start } = {}) {
   await page.selectTab(TAB.connections)
   const card = () => page.cards(CARD.exposure)[0]
   const input = (mark) => page.byAttr(mark).find((n) => n.tag === 'input')
-  const bar = () => page.byAttr(MARK.restart).find((n) => page.shown(n))
-  return { page, card, input, bar, text: () => page.text([card()]) }
+  const shownBy = (mark) => page.byAttr(mark).find((n) => page.shown(n))
+  const bar = () => shownBy(MARK.restart)
+  return { page, card, input, shownBy, bar, text: () => page.text([card()]) }
 }
 
 export function registerHostedCases() {
   for (const [part, hosted] of [['hosted child', true], ['not hosted', false]]) {
-    caseTest('SET4-HOST-DT-01', part, part + ': the Exposed URL card, its URL field, the Fishball port and the restart bar are ' + (hosted ? 'present' : 'absent'), async (t) => {
-      const h = await hostedPage(t, { hosted, core: stored(undefined, FIXTURE.port), start: launch(FIXTURE.otherPort) })
-      assert.deepEqual([Boolean(h.card()), Boolean(h.input(MARK.exposedUrl)), Boolean(h.input(MARK.port)), Boolean(h.bar())], [hosted, hosted, hosted, hosted])
+    caseTest('SET4-HOST-DT-01', part, part + ': the Exposed URL card, its URL field and the Fishball port row are ' + (hosted ? 'present' : 'absent') + '; the card has no other input (no port input)', async (t) => {
+      const h = await hostedPage(t, { hosted, start: launch(FIXTURE.port) })
+      assert.deepEqual([Boolean(h.card()), Boolean(h.input(MARK.exposedUrl)), Boolean(h.shownBy(MARK.port))], [hosted, hosted, hosted])
+      assert.equal(h.input(MARK.port), undefined, 'a port input')
+      if (hosted) assert.deepEqual(h.page.within(h.card(), (n) => n.tag === 'input'), [h.input(MARK.exposedUrl)])
     })
   }
 
@@ -72,30 +79,23 @@ export function registerHostedCases() {
     assert.deepEqual(h.page.phrases(h.card()), [WORD.invalid.useHttps])
   })
 
-  // Save: the URL rule's page side (rule A's partitions are exposure/rules.mjs) and the port bounds; both fields
-  // in one mutate, an empty field unset.
-  for (const [part, mark, value, expected] of [
-    ['URL https, slash added', MARK.exposedUrl, 'https://fb.example', set(PATH.exposedUrl, 'https://fb.example/')],
-    ['URL empty (local default)', MARK.exposedUrl, '', unset(PATH.exposedUrl)],
-    ['URL http on a public host', MARK.exposedUrl, 'http://fb.example/', WORD.invalid.useHttps],
-    ['URL with a query', MARK.exposedUrl, 'https://fb.example/?a=1', WORD.invalid.noQuery],
-    ['port 1023', MARK.port, '1023', WORD.invalid.port],
-    ['port 1024', MARK.port, '1024', set(PATH.port, 1024)],
-    ['port 65535', MARK.port, '65535', set(PATH.port, 65535)],
-    ['port 65536', MARK.port, '65536', WORD.invalid.port],
-    ['port not a number', MARK.port, 'abc', WORD.invalid.port],
-    ['port empty (automatic)', MARK.port, '', unset(PATH.port)],
+  // Save: the URL rule's page side (rule A's partitions are exposure/rules.mjs); one mutate of exposure.url alone,
+  // even with a stored exposure.port left from before.
+  for (const [part, value, expected] of [
+    ['URL https, slash added', 'https://fb.example', set(PATH.exposedUrl, 'https://fb.example/')],
+    ['URL empty (local default)', '', unset(PATH.exposedUrl)],
+    ['URL http on a public host', 'http://fb.example/', WORD.invalid.useHttps],
+    ['URL with a query', 'https://fb.example/?a=1', WORD.invalid.noQuery],
   ]) {
     const valid = typeof expected === 'object'
-    caseTest('SET4-HOST-BVA-01', part, show(value) + ' then Save → ' + (valid ? 'one mutate holding ' + show(expected) : 'the phrase ' + show(expected) + ', nothing written'), async (t) => {
-      const h = await hostedPage(t, { core: stored(FIXTURE.exposedUrl, FIXTURE.otherPort) })
-      await h.page.type(h.input(mark), value)
+    caseTest('SET4-HOST-BVA-01', part, show(value) + ' then Save → ' + (valid ? 'one mutate holding only ' + show(expected) : 'the phrase ' + show(expected) + ', nothing written'), async (t) => {
+      const h = await hostedPage(t, { core: stored(FIXTURE.otherExposedUrl, FIXTURE.port) })
+      await h.page.type(h.input(MARK.exposedUrl), value)
       await h.page.press(h.page.control(h.card(), MARK.save))
       if (valid) {
         assert.equal(h.page.writes().length, 1, show(h.page.writes()))
         assert.equal(h.page.writes()[0].ns, CORE.namespace)
-        assert.deepEqual(h.page.writes()[0].ops.filter((op) => op.path.join('.') === expected.path.join('.')), [expected])
-        assert.equal(h.page.writes()[0].ops.length, 2, 'not both fields in the one mutate')
+        assert.deepEqual(h.page.writes()[0].ops, [expected])
       } else {
         assert.deepEqual(h.page.writes(), [])
         assert.deepEqual(h.page.phrases(h.card()), [expected])
@@ -103,33 +103,37 @@ export function registerHostedCases() {
     })
   }
 
-  for (const [part, port, start, tag] of [
-    ['automatic', undefined, launch(null, 53000), WORD.automatic],
-    ['listening', FIXTURE.port, launch(FIXTURE.port), WORD.listening(FIXTURE.port)],
-    ['busy', FIXTURE.port, launch(FIXTURE.port, FIXTURE.busyPort, true), WORD.portBusy(FIXTURE.port, FIXTURE.busyPort)],
+  // The read-only port row and tunnel target, from the launch answer only.
+  for (const [part, start, tag, tunnel] of [
+    ['automatic', launch(null), WORD.automatic, null],
+    ['listening', launch(FIXTURE.port), WORD.listening(FIXTURE.port), WORD.tunnel(FIXTURE.port)],
+    ['busy', launch(FIXTURE.port, { port: FIXTURE.busyPort, busy: true }), WORD.portBusy(FIXTURE.port, FIXTURE.busyPort), WORD.tunnel(FIXTURE.port)],
+    ['no launch answer', undefined, null, null],
   ]) {
-    caseTest('SET4-HOST-DT-04', part, 'saved port ' + show(port) + ', launch ' + show(start) + ' → the port shows ' + show(tag), async (t) => {
-      const h = await hostedPage(t, { core: stored(undefined, port), start })
-      assert.ok(h.text().includes(tag), h.text())
+    caseTest('SET4-HOST-DT-04', part, 'launch ' + show(start) + ' → the port row ' + (tag === null ? 'absent' : show(tag)) + ', the tunnel target ' + (tunnel === null ? 'absent' : show(tunnel)), async (t) => {
+      const h = await hostedPage(t, { core: stored(undefined, FIXTURE.otherPort), start })
+      const row = h.shownBy(MARK.port)
+      if (tag === null) assert.equal(row, undefined, 'a port row')
+      else assert.ok(row && h.page.text([row]).includes(tag), row && h.page.text([row]))
+      const target = h.shownBy(MARK.tunnel)
+      if (tunnel === null) assert.equal(target, undefined, 'a tunnel target')
+      else assert.equal(target && h.page.text([target]), tunnel)
     })
   }
-  caseTest('SET4-HOST-ST-01', 'tunnel target', 'typing port 47650 shows the tunnel target http://127.0.0.1:47650/', async (t) => {
-    const h = await hostedPage(t)
-    await h.page.type(h.input(MARK.port), String(FIXTURE.port))
-    const tunnel = h.page.byAttr(MARK.tunnel)[0]
-    assert.ok(h.page.shown(tunnel), 'no tunnel target shown')
-    assert.equal(h.page.text([tunnel]), 'http://127.0.0.1:' + FIXTURE.port + '/')
-  })
 
-  for (const [part, port, requested, shown] of [
-    ['same port', FIXTURE.port, FIXTURE.port, false],
-    ['another port', FIXTURE.otherPort, FIXTURE.port, true],
-    ['automatic both', undefined, null, false],
-    ['automatic saved, fixed requested', undefined, FIXTURE.port, true],
-    ['fixed saved, automatic requested', FIXTURE.port, null, true],
+  // The bar: the saved Exposed URL's non-loopback host (null for none or loopback) against launch.trustedHost.
+  for (const [part, core, trustedHost, shown] of [
+    ['no URL, none trusted', stored(undefined), null, false],
+    ['same host', stored(FIXTURE.exposedUrl), FIXTURE.exposedHost, false],
+    ['loopback URL, none trusted', stored(FIXTURE.loopbackExposedUrl), null, false],
+    ['stored port differs from requestedPort', stored(undefined, FIXTURE.otherPort), null, false],
+    ['URL saved, none trusted', stored(FIXTURE.exposedUrl), null, true],
+    ['another host', stored(FIXTURE.otherExposedUrl), FIXTURE.exposedHost, true],
+    ['no URL, a host trusted', stored(undefined), FIXTURE.exposedHost, true],
+    ['loopback URL, a host trusted', stored(FIXTURE.loopbackExposedUrl), FIXTURE.exposedHost, true],
   ]) {
-    caseTest('SET4-HOST-DT-05', part, 'saved port ' + show(port) + ', launch.requestedPort ' + show(requested) + ' → Restart needed bar ' + (shown ? 'shown, its Restart Fishball POSTs the restart route once' : 'hidden'), async (t) => {
-      const h = await hostedPage(t, { core: stored(undefined, port), start: launch(requested, requested ?? FIXTURE.busyPort) })
+    caseTest('SET4-HOST-DT-05', part, 'stored ' + show(core.exposure) + ', launch.trustedHost ' + show(trustedHost) + ' → Restart needed bar ' + (shown ? 'shown, its Restart Fishball POSTs the restart route once' : 'hidden'), async (t) => {
+      const h = await hostedPage(t, { core, start: launch(FIXTURE.port, { trustedHost }) })
       assert.equal(Boolean(h.bar()), shown)
       if (!shown) return
       assert.ok(h.page.text([h.bar()]).includes(WORD.restartNeeded))
