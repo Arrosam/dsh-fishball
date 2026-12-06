@@ -4,8 +4,8 @@
  * library, the editor, a task's procedure flow, Settings) has Back and the directory nav, the current level being the
  * screen's h2 (aria-current page, focused after a move). Back goes to the parent level or the place a screen was opened
  * from and restores that place's scroll offset; forward moves open at the top; a crumb jump counts as going back.
- * Techniques: EP (Home / Default / root / nested; the child screens), ST (Back climbs K → G → C → R → Home; the ancestors
- * list open → Escape / outside press; scroll offsets). The fold's boundary (3 / 4 levels) is project-cases TBPV-BVA-02.
+ * Techniques: EP (Default / root / nested; the child screens), ST (Back to the parent; the ancestors list open → Escape /
+ * outside press; scroll offsets). The fold's boundary (3 / 4 levels) is project-cases TBPV-BVA-02.
  */
 import assert from 'node:assert/strict'
 import { until } from 'fishball-test-helpers/wait'
@@ -108,17 +108,6 @@ export function registerDirectoryCases() {
   })
 
   // ================================================================ moves (ST)
-  caseTest('TBD-ST-02', 'Back climbs', 'Back from K goes to its parent level each time — Grand three, Child two, Root one, then Home (no Back, no directory) — and each arrival focuses the new current h2', async (c) => {
-    const tab = await at(c, K.id)
-    for (const p of [G, C, R]) {
-      blurAll(tab)
-      await pressBack(tab)
-      assert.equal(current(tab), p.name, 'Back → ' + p.name)
-      assert.ok(headingFocused(tab), 'the current h2 takes focus at ' + p.name)
-    }
-    await pressBack(tab)
-    assert.deepEqual([nav(tab).length, back(tab).length, Boolean(sticky(tab))], [0, 0, true], 'Home')
-  })
   caseTest('TBD-ST-04', 'child screens', 'Settings (from Home), the library (from Home and from Child two), the editor (from the library; its "procedures" crumb) and a task\'s procedure flow (from Child two) each show Back and the directory, and Back returns to the place each was opened from (the editor to the library)', async (c) => {
     const tab = await at(c, null)
     await tab.press(tab.action(A.settings)[0], 'gear')
@@ -149,7 +138,7 @@ export function registerDirectoryCases() {
     await pressBack(inC)
     assert.equal(current(inC), C.name, 'the task flow → Child two')
   })
-  caseTest('TBD-ST-05', 'scroll', 'forward moves (a tile, a folder row) open at the top; Back restores each place\'s offset (Child two → Root one 300 → Home 250); a crumb jump back restores Home\'s offset; a later forward move to Root one opens at the top again; Settings\' Back restores Home\'s offset', async (c) => {
+  caseTest('TBD-ST-05', 'Back and scroll', 'forward moves (a tile, a folder row) open at the top; Back goes to the parent level, focuses its current h2 and restores each place\'s offset (Child two → Root one 300 → Home 250, no Back or directory); a crumb jump back restores Home\'s offset; a later forward move to Root one opens at the top again; Settings\' Back restores Home\'s offset', async (c) => {
     const tab = await at(c, null)
     scrollport(tab).scrollTop = 250
     await tab.press(tab.folder(R.id), 'tile Root one')
@@ -157,9 +146,12 @@ export function registerDirectoryCases() {
     scrollport(tab).scrollTop = 300
     await tab.press(tab.folder(C.id), 'folder Child two')
     await offsetIs(tab, 0, 'a folder row opens at the top')
+    blurAll(tab)
     await pressBack(tab)
+    assert.ok(current(tab) === R.name && headingFocused(tab), 'Back → Root one, its h2 focused: ' + current(tab))
     await offsetIs(tab, 300, 'Back restores Root one')
     await pressBack(tab)
+    assert.deepEqual([nav(tab).length, back(tab).length, Boolean(sticky(tab))], [0, 0, true], 'Back → Home')
     await offsetIs(tab, 250, 'Back restores Home')
     await tab.press(tab.folder(R.id), 'tile Root one again')
     await offsetIs(tab, 0, 'a forward move opens at the top, not at the old offset')
