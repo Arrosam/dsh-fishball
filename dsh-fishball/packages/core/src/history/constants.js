@@ -198,6 +198,8 @@ export const HISTORY = Object.freeze({
     /** The process lock (fence.js): dsh-atomic-write's withFileLock appends its own '.lock'. */
     lock: 'rotation',
     tempSuffix: '.tmp',
+    /** The pointer a switch replaced (durable.js swap, §2.10 I2): kept, and linked back after a crash in the switch. */
+    asideSuffix: '.prev',
     encoding: 'utf8',
   }),
   /** `chat.json` fields: `sessionId` is the one older cores read; the other two are added by history trim. */

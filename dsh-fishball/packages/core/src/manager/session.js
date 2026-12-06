@@ -373,7 +373,7 @@ export function createManagerSession(ctx, options) {
    * the two must not make the next start create a second Session.
    */
   async function record(id) {
-    adopt(await historyFiles.writePointer({ sessionId: id }))
+    adopt(await historyFiles.recordPointer({ sessionId: id }))
   }
 
   function adopt(next) {
@@ -783,11 +783,11 @@ export function createManagerSession(ctx, options) {
   }
 
   /**
-   * Publish history's pointer (the commit point, I3): fsynced, `check` (the rotation's compare-and-swap) right
-   * before the rename, then the recorded one. The rotation reconciles an error from the pointer on disk.
+   * Publish history's pointer (the commit point, §2.10 I2): a compare-and-swap from `expected`, `check` right before
+   * it, then the recorded one. After an error the pointer on disk decides (quiesce re-adopts it).
    */
-  async function publish(next, check) {
-    adoptPublished(await historyFiles.writePointer(next, check))
+  async function publish(next, expected, check) {
+    adoptPublished(await historyFiles.writePointer(next, expected, check))
   }
 
   /** Record `next` as the pointer; the id it replaces still resolves to the manager (§2.8 layer 2). */

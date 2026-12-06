@@ -39,9 +39,6 @@ const inverted = ({ seqs, turns }, successor) => ({
   turns: turns.map(({ sourceTurn, successorTurn }) => ({ sourceTurn: successorTurn, successorTurn: sourceTurn })),
 })
 
-/** Whether two pointers are the same (every chat.json field; an absent one never matches). */
-const samePointer = (a, b) => a?.sessionId !== undefined && Object.values(HISTORY.pointer).every((key) => a[key] === b?.[key])
-
 /** The marker a fence callback returns when the plan no longer matches the frozen log. */
 const STALE = Symbol('stale-plan')
 
@@ -115,18 +112,14 @@ export function createSteps(deps) {
   const pointerOf = ({ successor, generation }) => ({ sessionId: successor.sessionId, generation, manifest: files.manifestRef(generation) })
 
   /**
-   * I3: the one pointer publication, forward and back. `check` compares the pointer on disk with `from` right before
-   * the rename (and runs `ready`); after any error the pointer on disk, not the error, says whether it switched.
+   * §2.10 I2: the one pointer switch, forward and back, a compare-and-swap from `from` (`ready` runs right before it).
+   * A failed switch has put `from` back; one whose restore failed too is uncertain and halts the coordinator.
    */
   async function switchPointer(from, to, ready) {
-    const check = async () => {
-      if (!samePointer(await files.readPointer(), from)) throw new HistoryError(CODE.publishFailed, ROTATION.moved)
-      await ready?.()
-    }
     try {
-      await durably(FAULT.pointer, () => manager.publish(to, check))
+      await durably(FAULT.pointer, () => manager.publish(to, from, ready))
     } catch (error) {
-      if (error instanceof Crash || !samePointer(await files.readPointer().catch(() => undefined), to)) throw error
+      throw error?.code === CODE.pointerUnknown ? new Crash(error) : error
     }
   }
 
@@ -298,6 +291,9 @@ export function createSteps(deps) {
         await switchPointer(pointerOf(journal), await previousPointer(source))
       }))
     } catch (error) {
+      if (error instanceof Crash) throw error
+      // Another pointer than ours at the switch back (I2): never overwritten; the coordinator stops at published.
+      if (error?.reason === ROTATION.moved) throw new Crash(error)
       // A refused fence is retried by the next job (meanwhile finish is retried forward, equally safe).
       if (error instanceof Crash || error?.code === CODE.deferred) throw error
       logger?.warn(LOG.paused, journal.generation, error?.code ?? CODE.stepFailed)
