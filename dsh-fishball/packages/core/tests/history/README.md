@@ -14,21 +14,21 @@ registered once on the current DSH. Each block adds one module here and one regi
 
 - **Level:** unit, black box. The modules are imported with `fishball-test-helpers/bind` (`importBound`), so
   `@deepseek-ai/schemastery` is the current DSH's; only exports are read, never the implementation source.
-- **Oracle:** the requirements as restated in `contracts.mjs` (`REQ`). The settled-attempt rule is the literal of
-  fishball-taskboard's `HOST.settledAttempt`: that file is not a public export of fishball-taskboard, so the
-  runner's independence check does not allow importing it.
+- **Oracle:** the requirements as restated in `contracts.mjs` (`REQ`). The step, assistant-message and
+  settled-attempt event names and the block names belong to `direct-reply.js`'s `DIRECT` (a later block), so
+  HISTORY carries only `event.compactionEnd`; EP-10 checks that the moved names are absent.
 
 ## Case index (HT-CON)
 
 | ids | technique | covers |
 |---|---|---|
-| EP-01…03 | EP | HISTORY deep-frozen data; the 15 states; the 3 onFailure values |
+| EP-01…03 | EP | HISTORY deep-frozen data; the 15 states; the 4 onFailure values |
 | ST-01 | ST | transition keys are the 12 success-path non-terminal states; one row per terminal (cleaned, rolled-back, paused) without an entry |
 | ST-02 (12 rows) | ST | each state's next edge and non-empty action |
-| DT-01 (12 rows) | DT | each state's failure edge: roll-back before published, roll-back-unless-written for published…retired, forward for complete |
+| DT-01 (12 rows) | DT | each state's failure edge: defer for archive-verified (the fence), roll-back for the other states before published, roll-back-unless-written for published…retired, forward for complete |
 | ST-03…05 | ST | walk from pending visits the success order once and stops at cleaned; next/onFailure in their domains; distinct actions |
 | EP-04, EP-05, ST-06 (15 rows) | EP/ST | recovery groups, partition of all 15 states, each state's recovery class |
-| EP-06…11, BVA-01 | EP/BVA | row, pointer field names, files, logCode (distinct `history-*`, three required codes), event, successor, checkpointSource, firstGeneration 0, journalVersion 1 |
+| EP-06…11, BVA-01 | EP/BVA | row, pointer field names, files, logCode (distinct `history-*`, three required codes), event.compactionEnd (DIRECT's names absent, no HISTORY.block), successor, checkpointSource, firstGeneration 0, journalVersion 1 |
 | EP-12, DT-02 (10 rows), BVA-02 | EP/DT/BVA | HISTORY_CONFIG; Config for absent / true / false / malformed (no, 0, null, 'false', 1, object) values; Config(undefined) |
 | EP-13, EP-14 | EP | types.js has no runtime export; schema.js exports six callables |
 | EP-15, BVA-03 | EP/BVA | PointerSchema: old `{sessionId}` pointer; generation 0 / -1 / 1.5; empty sessionId or manifest |

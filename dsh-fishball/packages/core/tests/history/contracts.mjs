@@ -11,7 +11,7 @@
  * src/history/types.js      JSDoc typedefs only: no runtime export
  *
  * Techniques: EP (each vocabulary, valid vs invalid shapes), BVA (naturals at 0 / -1 / 1.5, empty
- * strings, version 0 / 1 / 2), DT (failure policy per phase, Config per stored value), ST (the
+ * strings, version 0 / 1 / 2), DT (failure policy per phase, the fence's defer, Config per stored value), ST (the
  * transition table walked state by state: every state's next edge, failure edge and recovery class).
  */
 import assert from 'node:assert/strict'
@@ -31,10 +31,12 @@ const REQ = Object.freeze({
     'published', 'reopened', 'rebound', 'retired', 'complete', 'cleaned']),
   /** States with no transition entry. */
   terminal: Object.freeze(['cleaned', 'rolled-back', 'paused']),
-  onFailure: Object.freeze({ rollBack: 'roll-back', unlessWritten: 'roll-back-unless-written', forward: 'forward' }),
-  /** Failure policy by phase (decision table): before published / published…retired / complete. */
+  onFailure: Object.freeze({ rollBack: 'roll-back', unlessWritten: 'roll-back-unless-written', forward: 'forward', defer: 'defer' }),
+  /** Failure policy by phase (decision table): before published / published…retired / complete; the fence
+   * step (archive-verified → fenced) defers, never cancels (§2.3, the lead's change 2026-12-06). */
   firstUnlessWritten: 'published',
   forwardState: 'complete',
+  deferState: 'archive-verified',
   recovery: Object.freeze({
     none: Object.freeze(['cleaned', 'rolled-back']),
     reuseArchives: Object.freeze(['pending', 'planned', 'archived', 'archive-verified']),
@@ -49,10 +51,10 @@ const REQ = Object.freeze({
   files: Object.freeze({ directory: 'history', journal: 'journal.json', manifest: 'manifest.json', seqMap: 'seqmap.json', backup: 'backup' }),
   logPrefix: 'history-',
   logCodes: Object.freeze(['history-search-disabled', 'history-id-conflict', 'history-pointer-unknown']),
-  /** The taskboard reminder's settled-attempt rule (amenities/taskboard/src/constants/host.js HOST.settledAttempt),
-   * restated: the runner's independence check forbids reaching that file (not a public export of fishball-taskboard). */
-  settledAttempt: Object.freeze(['assistant/message', 'assistant/attempt']),
   compactionEnd: 'compaction/end',
+  /** Names that moved to direct-reply.js's DIRECT (a later block): no longer in HISTORY.event, and no HISTORY.block. */
+  withdrawnEvents: Object.freeze(['stepStart', 'stepEnd', 'assistantMessage', 'settledAttempt']),
+  withdrawnBlock: 'block',
   successor: Object.freeze({ headTurn: 1, headStep: 1, systemSource: 'system-prompt' }),
   checkpointSource: 'compact-checkpoint',
   config: Object.freeze({ enabled: 'enabled', defaultEnabled: true }),
@@ -65,6 +67,7 @@ const STEPPING = Object.freeze(REQ.success.filter((s) => !REQ.terminal.includes(
 const failureOf = (state) => {
   const at = REQ.success.indexOf(state)
   if (state === REQ.forwardState) return REQ.onFailure.forward
+  if (state === REQ.deferState) return REQ.onFailure.defer
   return at < REQ.success.indexOf(REQ.firstUnlessWritten) ? REQ.onFailure.rollBack : REQ.onFailure.unlessWritten
 }
 const recoveryOf = (state) => Object.keys(REQ.recovery).find((group) => REQ.recovery[group].includes(state))
@@ -128,7 +131,7 @@ export function registerContractCases() {
     assert.equal(values.length, ALL_STATES.length)
     assert.deepEqual([...values].sort(), [...ALL_STATES].sort())
   })
-  t('HT-CON-EP-03', 'onFailure', 'HISTORY.onFailure holds exactly roll-back, roll-back-unless-written and forward', async () => {
+  t('HT-CON-EP-03', 'onFailure', 'HISTORY.onFailure holds exactly roll-back, roll-back-unless-written, forward and defer', async () => {
     assert.deepEqual(Object.values((await history()).onFailure).sort(), Object.values(REQ.onFailure).sort())
   })
 
@@ -214,10 +217,11 @@ export function registerContractCases() {
     assert.equal(new Set(codes).size, codes.length)
     for (const code of REQ.logCodes) assert.ok(codes.includes(code), code)
   })
-  t('HT-CON-EP-10', 'event', 'HISTORY.event.settledAttempt equals taskboard\'s rule and compactionEnd is compaction/end', async () => {
-    const { event } = await history()
-    assert.deepEqual([...event.settledAttempt], [...REQ.settledAttempt])
-    assert.equal(event.compactionEnd, REQ.compactionEnd)
+  t('HT-CON-EP-10', 'event', 'HISTORY.event.compactionEnd is compaction/end; DIRECT\'s names (step, assistant message, settled attempt, block) are not in HISTORY', async () => {
+    const h = await history()
+    assert.equal(h.event.compactionEnd, REQ.compactionEnd)
+    for (const key of REQ.withdrawnEvents) assert.equal(Object.hasOwn(h.event, key), false, 'HISTORY.event.' + key)
+    assert.equal(Object.hasOwn(h, REQ.withdrawnBlock), false, 'HISTORY.' + REQ.withdrawnBlock)
   })
   t('HT-CON-EP-11', 'successor', 'HISTORY.successor is {headTurn 1, headStep 1, systemSource system-prompt} and checkpointSource compact-checkpoint', async () => {
     const h = await history()

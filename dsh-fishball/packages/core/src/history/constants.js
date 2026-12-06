@@ -39,9 +39,11 @@ const STATE = Object.freeze({
  * changed yet (before publication), so the owned objects are undone and the generation ends
  * rolled-back. `rollBackUnlessWritten`: after publication, the pointer goes back only while the
  * successor has accepted no write under the fence, otherwise the generation pauses with both logs
- * kept. `forward`: from `complete` on, recovery only finishes forward.
+ * kept. `forward`: from `complete` on, recovery only finishes forward. `defer`: the fence's
+ * preconditions (idle agent, no blockers, process lock, write lease, unchanged head) failed; nothing is
+ * undone and the generation waits in its state for the next attempt (§2.3 "defers, never cancels").
  */
-const ON_FAILURE = Object.freeze({ rollBack: 'roll-back', rollBackUnlessWritten: 'roll-back-unless-written', forward: 'forward' })
+const ON_FAILURE = Object.freeze({ rollBack: 'roll-back', rollBackUnlessWritten: 'roll-back-unless-written', forward: 'forward', defer: 'defer' })
 
 /**
  * The step table rotation.js runs (§2.3): each non-terminal state's action, the state it leads to
@@ -52,7 +54,7 @@ const TRANSITIONS = Object.freeze({
   [STATE.pending]: Object.freeze({ action: 'plan', next: STATE.planned, onFailure: ON_FAILURE.rollBack }),
   [STATE.planned]: Object.freeze({ action: 'stageArchives', next: STATE.archived, onFailure: ON_FAILURE.rollBack }),
   [STATE.archived]: Object.freeze({ action: 'verifyArchives', next: STATE.archiveVerified, onFailure: ON_FAILURE.rollBack }),
-  [STATE.archiveVerified]: Object.freeze({ action: 'fence', next: STATE.fenced, onFailure: ON_FAILURE.rollBack }),
+  [STATE.archiveVerified]: Object.freeze({ action: 'fence', next: STATE.fenced, onFailure: ON_FAILURE.defer }),
   [STATE.fenced]: Object.freeze({ action: 'backUp', next: STATE.backedUp, onFailure: ON_FAILURE.rollBack }),
   [STATE.backedUp]: Object.freeze({ action: 'stageSuccessor', next: STATE.successorStaged, onFailure: ON_FAILURE.rollBack }),
   [STATE.successorStaged]: Object.freeze({ action: 'publish', next: STATE.published, onFailure: ON_FAILURE.rollBack }),
@@ -139,15 +141,16 @@ export const HISTORY = Object.freeze({
   journalVersion: 1,
   /** Archive session ids: the manager's prefix family, so an archive is recognisable beside the manager. */
   archiveIdPrefix: 'session-fishball-history-',
-  /** DSH vocabulary the history modules read (dsh-session, dsh-compaction-basic; checked on 0.2.2-rc.3). */
+  /**
+   * DSH vocabulary the history modules read (dsh-session, dsh-compaction-basic; checked on 0.2.2-rc.3).
+   * Step, assistant, attempt and text-block names are direct-reply.js's DIRECT, which B1 exports; Q4's
+   * settled attempt is DIRECT.assistant or DIRECT.attempt (taskboard's memo reminder uses the same pair).
+   */
   event: Object.freeze({
     sessionEvent: HOST.sessionEvent,
     turnStart: HOST.turnStart,
     turnEnd: HOST.turnEnd,
-    stepStart: 'step/start',
-    stepEnd: 'step/end',
     userMessage: HOST.userMessage,
-    assistantMessage: 'assistant/message',
     systemMessage: 'system/message',
     toolCall: 'tool/call',
     toolResult: 'tool/result',
@@ -157,19 +160,10 @@ export const HISTORY = Object.freeze({
     sessionTitle: 'session/title',
     /** Appended by DSH when a staged log is resumed (G0-1); not a write the successor accepted. */
     endSeed: 'session/end-seed',
-    /**
-     * Q4: a completed compaction is eligible once one of these settles after it. The same rule as
-     * fishball-taskboard's memo reminder (amenities/taskboard/src/constants/host.js
-     * `settledAttempt`), restated because core imports no amenity; the two must stay equal, since
-     * Q4 relies on the memo having been consumed by then.
-     */
-    settledAttempt: Object.freeze(['assistant/message', 'assistant/attempt']),
   }),
   /** Surface operations and the checkpoint's source kind (dsh-session surface, dsh-compaction-basic). */
   surface: Object.freeze({ append: 'append', replace: 'replace' }),
   checkpointSource: 'compact-checkpoint',
-  /** Archive message blocks: ordered text blocks only (README "Archive contract"). */
-  block: Object.freeze({ text: 'text' }),
   /** The kinds of assistant prose an archive turn carries (types.js ArchiveTurn). */
   proseKind: Object.freeze({ prose: 'prose', directReply: 'direct-reply', sent: 'sent', legacySent: 'legacy-sent' }),
   /**
