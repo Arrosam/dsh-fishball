@@ -199,6 +199,7 @@ const SINK = Object.freeze({ note() {} })
  * - seed: stage the T1 manager fixture and point chat.json at it before the manager starts (a fresh home);
  * - enabled(live) (rotation only, default true), faults (rotation only), durablePort (spyFs options for
  *   durable.js's fs port), storeWrap(store) (a SessionStore decorator), onRequest (the model's request hook);
+ * - participants: the recording participants' ids (default T9.participants);
  * - recover: pass the coordinator's recover() to session.start() (default true, as main/index.js does);
  * - newId(prefix?) (rotation only): the coordinator's id source (default prefix + UUID);
  * - filesWrap(files), portWrap(port) (rotation only): decorators of the journal store and the session port the
@@ -236,7 +237,7 @@ export class T9Process {
       model: () => undefined,
     })
     this.port = this.manager.historyPort()
-    this.participants = T9.participants.map((id) => new Participant(id, SINK))
+    this.participants = (options.participants ?? T9.participants).map((id) => new Participant(id, SINK))
     const logger = ctx.logger(T9.loggerName)
     if (options.coordinator === 'history') {
       this.coordinator = M.index.createHistory(ctx, { session: this.port, participants: this.participants, logger })

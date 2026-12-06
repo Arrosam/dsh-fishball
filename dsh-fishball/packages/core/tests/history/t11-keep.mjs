@@ -35,6 +35,10 @@ import { hostError, plain } from './b6-fixtures.mjs'
 import { CORE } from './b5-fixtures.mjs'
 import { projectQuestions } from './b5-questions.mjs'
 import { answerOf, managerCards } from './t10-card.mjs'
+import { GoalScript } from './q11-successor-state.mjs'
+import { splitTurn } from './b3-fixtures.mjs'
+import { LOG, Rig } from './b6-fixtures.mjs'
+import { importRuntime } from 'fishball-test-helpers/runtime'
 import { importBound } from 'fishball-test-helpers/bind'
 import { settleFor } from 'fishball-test-helpers/wait'
 import { REQ, T9, idOf, t9Scope } from './t9-fixtures.mjs'
@@ -81,6 +85,8 @@ const V3 = Object.freeze({
   noBackup: Object.freeze({ field: 'backup', folder: 'backup', withdrawnState: 'backed-up', withdrawnPoint: 'backup', digest: 'sha256', encoding: 'hex' }),
   /** NB-TAMPER: a header byte of the stored log (outside every event, so the events' digest cannot see it) is changed. */
   tamper: Object.freeze({ marker: '"agentPreset":"', from: 'f', to: 'g' }),
+  /** Round 5 (Astra's review of ddbb7c0e). */
+  r5: Object.freeze({ historySource: '/src/history/', callerFrame: 2, deferred: 'deferred', legacyState: 'backed-up', rotations: 2, participants: Object.freeze(['t9-first', 't9-second', 't9-third']), successorWrite: 'fbtest ht-v3-r5 the successor accepted this', directReply: 'plugin:fishball/direct-reply', planMode: 'plan/mode', verifyFailed: 'history-verify-failed', blocker: 'rebind-card-open', message: 'fbtest ht-v3-r5 an owner message after the deferred switch', stepMs: 400, notJson: '{"sessionId": ', noSession: '{"note":"not a pointer"}\n', changed: ' (edited)' }),
   busyTurn: 'fbtest ht-v3-r4 a turn the successor manager is running',
   unrelatedTurn: 'fbtest ht-v3-agree unrelated second turn',
   /** "an unrelated stored session (12+ events)" */
@@ -269,6 +275,12 @@ export function registerKeepCases() {
   registerNbLate(t)
   registerNbTamper(t)
   registerNbApi()
+  registerR5Cas(t)
+  registerR5Fence(t)
+  registerR5State(t)
+  registerR5Partial(t)
+  registerR5Restart(t)
+  registerR5LateIo(t)
 }
 
 // ============================================================== HT-V3-PUB: I2 publication is a compare-and-swap
@@ -465,57 +477,82 @@ function registerMoved(t) {
   }
 }
 
-// ============================================================== HT-V3-OWN: I3 owner-message conservation
+// ============================================================== HT-V3-OWN: I3 owner-message conservation (and HT-V3-R5-PARITY)
 const FC = V3.failedCompaction
 /** A genuine owner message (source kind user, no principal, non-empty text) appended to the surface. */
 const isOwnerMessage = (e) => e.type === T9.event.user && e.surfaceOp === 'append' && e.data?.source?.kind === T9.userSource.kind
   && e.data.source.principal === undefined && (e.data.content ?? []).some((b) => b.type === T9.textBlock && b.text.trim() !== '')
+/** The text blocks of a user/message or assistant/message event. */
+const textsOf = (e) => (e.data?.content ?? e.data?.message?.content ?? []).filter((b) => b.type === T9.textBlock).map((b) => b.text)
+/** What a failed checkpoint shadows: [name, predicate(event, events)] — an owner message, or an assistant reply a direct-reply marker names. */
+const SHADOWED = Object.freeze({
+  owner: ['an owner message', (e) => isOwnerMessage(e)],
+  reply: ['a direct-reply-marked assistant reply', (e, events) => e.type === T9.event.assistant && textsOf(e).some((x) => x.trim() !== '')
+    && events.some((m) => m.type === V3.r5.directReply && m.data?.assistantSeq === e.seq)],
+})
 /**
- * On the live manager agent: a compaction/start, its summary, a checkpoint (replace over the latest owner message on the
- * surface after the last completed compaction/end, source compact-checkpoint) and a compaction/end with data.error, flushed
- * (the review-3 trace). Answers the shadowed owner message's text.
+ * On the live manager agent: a compaction/start, its summary, a checkpoint (replace over the latest surface node after the
+ * last completed compaction/end that \`shadowed\` accepts, source compact-checkpoint) and a compaction/end with data.error,
+ * flushed (the review-3 trace). Answers the shadowed node's text.
  */
-async function failedCheckpoint(p, agent) {
+async function failedCheckpoint(p, agent, [what, accepts] = SHADOWED.owner) {
   const session = agent.session
   const events = session.snapshotEvents()
   const lastEnd = events.findLast((e) => e.type === FC.event.end && e.data?.error === undefined)
-  const owner = [...session.surface.nodes].reverse().map((seq) => events[seq]).find((e) => isOwnerMessage(e) && e.seq > lastEnd.seq)
-  assert.ok(owner, 'harness: no owner message on the surface after the last completed compaction')
+  const target = [...session.surface.nodes].reverse().map((seq) => events[seq]).find((e) => e.seq > lastEnd.seq && accepts(e, events))
+  assert.ok(target, 'harness: no ' + what + ' on the surface after the last completed compaction')
   const compactionId = FC.idPrefix + randomUUID()
   const blocks = [{ type: T9.textBlock, text: FC.summary }]
   const start = session.append(FC.event.start, { compactionId, turn: null })
   const summary = session.append(FC.event.summary, {
-    compactionId, summary: blocks, shadowedRange: { start: owner.seq, end: owner.seq }, shadowedSeqs: [owner.seq], shadowedTokenCount: FC.tokens,
+    compactionId, summary: blocks, shadowedRange: { start: target.seq, end: target.seq }, shadowedSeqs: [target.seq], shadowedTokenCount: FC.tokens,
     provider: INPROC.provider, model: INPROC.models.dshDefault,
   })
   session.append(T9.event.user, { id: randomUUID(), role: T9.role, content: blocks, source: { kind: FC.checkpoint, compactionId } },
-    { surfaceOp: { op: FC.replace, startSeq: owner.seq, endSeq: owner.seq }, sourceEventSeqs: [start.seq, summary.seq, owner.seq] })
+    { surfaceOp: { op: FC.replace, startSeq: target.seq, endSeq: target.seq }, sourceEventSeqs: [start.seq, summary.seq, target.seq] })
   session.append(FC.event.end, { compactionId, turn: null, error: FC.error })
   await p.ctx.sessions.flush(session)
-  return owner.data.content.find((b) => b.type === T9.textBlock).text
+  return textsOf(target)[0]
+}
+/** One character of the first owner message's text in a stored archive log changed (its JSON line rewritten in place). */
+async function changeArchivedOwnerText(p, id) {
+  const file = (await p.ctx.sessionPersistence.stat(id)).location.path
+  const lines = (await fsp.readFile(file, 'utf8')).split('\n')
+  const at = lines.findIndex((l) => l.includes('"' + T9.event.user + '"') && l.includes('"role":"' + T9.role + '"') && l.includes('"' + T9.textBlock + '"'))
+  assert.ok(at >= 0, 'harness: no owner message in the archive ' + id)
+  const event = JSON.parse(lines[at])
+  const block = event.data.content.find((b) => b.type === T9.textBlock)
+  block.text = block.text.slice(0, -1) + (block.text.at(-1) === 'x' ? 'y' : 'x')
+  lines[at] = JSON.stringify(event)
+  await fsp.writeFile(file, lines.join('\n'))
 }
 
 function registerOwn(t) {
-  /** [row, when the failed checkpoint is appended]. */
-  const WHEN = [
-    ['after archive verification', (box) => ({ hook: async (arg, p) => {
-      if (box.text !== undefined || arg.point !== V3.point.journal + S.archiveVerified || arg.phase !== V3.point.after) return
-      box.text = await failedCheckpoint(p, p.port.live() ?? await p.manager.activate())
-    } })],
-    ['before the plan', (box) => ({ setup: async (p) => { box.text = await failedCheckpoint(p, await p.manager.activate()) } })],
+  /** When the failed checkpoint is appended: after archive verification (a faults-port hook) or before the plan (setup). */
+  const after = (box, shadowed) => ({ hook: async (arg, p) => {
+    if (box.text !== undefined || arg.point !== V3.point.journal + S.archiveVerified || arg.phase !== V3.point.after) return
+    box.text = await failedCheckpoint(p, p.port.live() ?? await p.manager.activate(), shadowed)
+  } })
+  const before = (box, shadowed) => ({ setup: async (p) => { box.text = await failedCheckpoint(p, await p.manager.activate(), shadowed) } })
+  /** [id, row, what is shadowed, when, the failure codes allowed (at fenced for the owner rows)]. */
+  const ROWS = [
+    ['HT-V3-OWN-ST-01', 'after archive verification', SHADOWED.owner, after, [V3.code.ownerGap]],
+    ['HT-V3-OWN-ST-01', 'before the plan', SHADOWED.owner, before, [V3.code.ownerGap]],
+    ['HT-V3-R5-PARITY-ST-02', 'a direct reply, after archive verification', SHADOWED.reply, after, [V3.code.ownerGap, V3.r5.verifyFailed]],
   ]
-  for (const [row, when] of WHEN) {
-    t('HT-V3-OWN-ST-01', row, 'an owner message shadowed by a checkpoint whose compaction then failed (appended ' + row + '): no switch; the generation is rolled-back with history-owner-gap at fenced (the successor step, no backup step any more), chat.json still names the source, which still holds the owner text and is the manager; nothing deleted, no participant moved, the boundary is not retried', async (tc) => {
+  for (const [id, row, shadowed, when, codes] of ROWS) {
+    t(id, row, shadowed[0] + ' shadowed by a checkpoint whose compaction then failed (appended ' + row + '): no switch; the generation is rolled-back (' + codes.join(' or ') + '), chat.json still names the source, which still holds the text and is the manager; nothing deleted, no participant moved, the boundary is not retried', async (tc) => {
       const s = t9Scope(tc)
       const box = {}
-      const { p } = await seededRun(s, when(box))
+      const { p } = await seededRun(s, when(box, shadowed))
       assert.ok(box.text, 'harness: the failed checkpoint was not appended')
       const source = sourceOf(s)
       const j = await s.home.latest()
       assert.equal(j.state, S.rolledBack, 'the generation is ' + show({ state: j.state, failure: j.failure }) + ', expected rolled-back')
-      assert.deepEqual(j.failure, { code: V3.code.ownerGap, at: S.fenced }, 'failure')
+      assert.ok(codes.includes(j.failure?.code), 'failure ' + show(j.failure))
+      if (shadowed === SHADOWED.owner) assert.equal(j.failure.at, S.fenced, 'failure.at')
       assert.deepEqual(await s.home.pointer(), { sessionId: source }, 'chat.json')
-      assert.ok(holdsText(await p.events(source), box.text), 'the owner text is not in the pointed-to session')
+      assert.ok((await p.events(source)).some((e) => textsOf(e).includes(box.text)), 'the shadowed text is not in the pointed-to session')
       assert.equal(idOf(p.port.live() ?? await p.manager.activate()), source, 'the manager is not the source')
       await assertStored(p, [source, ...idsOf(j)])
       assertUntouched([p])
@@ -524,9 +561,28 @@ function registerOwn(t) {
       assert.deepEqual(await s.home.generations(), generations, 'the boundary was retried')
     })
   }
+  t('HT-V3-R5-PARITY-ST-01', 'archive changed after verification', "one character of an owner message in the staged archive's stored log changes right after archive-verified: no switch — rolled-back, chat.json still the source's, the source the manager, the changed archive kept, no participant moved", async (tc) => {
+    const s = t9Scope(tc)
+    const box = {}
+    const hook = async (arg, p) => {
+      if (box.archive || arg.point !== V3.point.journal + S.archiveVerified || arg.phase !== V3.point.after) return
+      box.archive = (await s.home.latest()).archives[0].sessionId
+      await changeArchivedOwnerText(p, box.archive)
+    }
+    const { p } = await seededRun(s, { hook })
+    assert.ok(box.archive, 'harness: the archive was not changed')
+    const j = await s.home.latest()
+    assert.equal(j.state, S.rolledBack, 'the generation is ' + show({ state: j.state, failure: j.failure }) + ', expected rolled-back')
+    assert.deepEqual(await s.home.pointer(), { sessionId: sourceOf(s) }, 'chat.json')
+    assert.equal(idOf(p.port.live() ?? await p.manager.activate()), sourceOf(s), 'the manager is not the source')
+    await assertStored(p, [sourceOf(s), box.archive])
+    assertUntouched([p])
+  })
 
   // ---------------------------------------------------------------- verifyOwners decision table (unit)
   const ASKS = Object.freeze(['fbtest ht-v3-own first ask', 'fbtest ht-v3-own second ask', 'fbtest ht-v3-own third ask'])
+  /** R5-PARITY (order): one owner text at two seqs. */
+  const SAME = Object.freeze(['approve', 'approve'])
   const OTHER = 'fbtest ht-v3-own a message by another principal'
   const ANSWER = 'fbtest ht-v3-own answer'
   /** One character changed (the last). */
@@ -537,47 +593,61 @@ function registerOwn(t) {
     archivedChanged: 'archived, one character changed', carriedChanged: 'carried, one character changed',
     carriedUnnamed: 'carried with equal text, not named by the SeqMap', archivedOtherRef: 'archived with equal text under another SourceRef',
   })
-  /** [row, how each of the three owner messages is accounted for, ok]. A principal's message is never accounted for. */
-  const ROWS = [
-    ['archived, earlier coverage, carried', [HOW.archived, HOW.previous, HOW.carried], true],
-    ['all archived (generation 0: no previous coverage)', [HOW.archived, HOW.archived, HOW.archived], true],
-    ['all in earlier coverage', [HOW.previous, HOW.previous, HOW.previous], true],
-    ['all carried', [HOW.carried, HOW.carried, HOW.carried], true],
-    ['first: a gap', [HOW.none, HOW.previous, HOW.carried], false],
-    ['last: a gap', [HOW.archived, HOW.previous, HOW.none], false],
-    ['archived text changed by one character', [HOW.archivedChanged, HOW.previous, HOW.carried], false],
-    ['carried text changed by one character', [HOW.archived, HOW.previous, HOW.carriedChanged], false],
-    ['carried but not named by the SeqMap', [HOW.archived, HOW.previous, HOW.carriedUnnamed], false],
-    ['archived under another SourceRef', [HOW.archivedOtherRef, HOW.previous, HOW.carried], false],
+  /** Where the accounted copies are reversed (source order broken). */
+  const REVERSED = Object.freeze({ archive: 'archive', successor: 'successor' })
+  /** [id, row, owner texts, how each owner message is accounted for, ok, reversed?]. A principal's message is never accounted for. */
+  const ROWS2 = [
+    ['HT-V3-OWN-DT-02', 'archived, earlier coverage, carried', ASKS, [HOW.archived, HOW.previous, HOW.carried], true],
+    ['HT-V3-OWN-DT-02', 'all archived (generation 0: no previous coverage)', ASKS, [HOW.archived, HOW.archived, HOW.archived], true],
+    ['HT-V3-OWN-DT-02', 'all in earlier coverage', ASKS, [HOW.previous, HOW.previous, HOW.previous], true],
+    ['HT-V3-OWN-DT-02', 'all carried', ASKS, [HOW.carried, HOW.carried, HOW.carried], true],
+    ['HT-V3-OWN-DT-02', 'first: a gap', ASKS, [HOW.none, HOW.previous, HOW.carried], false],
+    ['HT-V3-OWN-DT-02', 'last: a gap', ASKS, [HOW.archived, HOW.previous, HOW.none], false],
+    ['HT-V3-OWN-DT-02', 'archived text changed by one character', ASKS, [HOW.archivedChanged, HOW.previous, HOW.carried], false],
+    ['HT-V3-OWN-DT-02', 'carried text changed by one character', ASKS, [HOW.archived, HOW.previous, HOW.carriedChanged], false],
+    ['HT-V3-OWN-DT-02', 'carried but not named by the SeqMap', ASKS, [HOW.archived, HOW.previous, HOW.carriedUnnamed], false],
+    ['HT-V3-OWN-DT-02', 'archived under another SourceRef', ASKS, [HOW.archivedOtherRef, HOW.previous, HOW.carried], false],
+    ['HT-V3-R5-PARITY-DT-03', 'two equal texts, both archived in order', SAME, [HOW.archived, HOW.archived], true],
+    ['HT-V3-R5-PARITY-DT-03', 'two equal texts, both carried in order', SAME, [HOW.carried, HOW.carried], true],
+    ['HT-V3-R5-PARITY-DT-03', 'two equal texts, the first a gap', SAME, [HOW.none, HOW.archived], false],
+    ['HT-V3-R5-PARITY-DT-03', 'two equal texts, the second a gap', SAME, [HOW.archived, HOW.none], false],
+    ['HT-V3-R5-PARITY-DT-03', 'two equal texts archived in reverse order', SAME, [HOW.archived, HOW.archived], false, REVERSED.archive],
+    ['HT-V3-R5-PARITY-DT-03', 'two equal texts carried in reverse order', SAME, [HOW.carried, HOW.carried], false, REVERSED.successor],
   ]
-  /** The frozen source: three owner turns, then a turn whose user message is another principal's. */
-  function sourceLog() {
+  /** The frozen source: one owner turn per text, then a turn whose user message is another principal's. */
+  function sourceLog(asks) {
     const b = new Log()
-    const owners = ASKS.map((ask) => b.exchange(ask, ANSWER).user)
+    const owners = asks.map((ask) => b.exchange(ask, ANSWER).user)
     b.turnStart(); b.stepStart(); b.user(OTHER, FIX.source.principal); b.say(ANSWER); b.stepEnd(); b.turnEnd()
     return { b, owners }
   }
-  for (const [row, how, ok] of ROWS) {
-    caseTest('HT-V3-OWN-DT-02', row, 'verifyOwners: ' + how.join(' / ') + ' → ' + (ok ? '{ ok: true }' : "{ ok: false, code: 'history-owner-gap', reason: 'owners' }"), {}, async () => {
-      const { b, owners } = sourceLog()
+  for (const [id, row, asks, how, ok, reversed] of ROWS2) {
+    caseTest(id, row, 'verifyOwners: ' + how.join(' / ') + (reversed ? ' (' + reversed + ' order reversed)' : '') + ' → ' + (ok ? '{ ok: true }' : "{ ok: false, code: 'history-owner-gap', reason: 'owners' }"), {}, async () => {
+      const { b, owners } = sourceLog(asks)
       const frozen = await b.valid()
       const ref = (seq) => ({ sessionId: FIX.session, seq })
-      const turns = []
+      const archived = []
+      const carried = []
       const sources = []
+      owners.forEach((seq, i) => {
+        const archive = (value, source = ref(seq)) => archived.push({ user: { blocks: [text(value)], source }, assistant: [], time: frozen[seq].time })
+        const carry = (value, named = true) => carried.push({ value, named, source: ref(seq) })
+        if (how[i] === HOW.archived) archive(asks[i])
+        if (how[i] === HOW.archivedChanged) archive(changed(asks[i]))
+        if (how[i] === HOW.archivedOtherRef) archive(asks[i], ref(seq + 1))
+        if (how[i] === HOW.previous) sources.push({ sessionId: FIX.session, fromSeq: seq, toSeq: seq })
+        if (how[i] === HOW.carried) carry(asks[i])
+        if (how[i] === HOW.carriedChanged) carry(changed(asks[i]))
+        if (how[i] === HOW.carriedUnnamed) carry(asks[i], false)
+      })
+      const turns = reversed === REVERSED.archive ? archived.reverse() : archived
       const successor = new Log()
       const seqs = []
       successor.turnStart(); successor.stepStart(); successor.head()
-      owners.forEach((seq, i) => {
-        const archive = (value, source = ref(seq)) => turns.push({ user: { blocks: [text(value)], source }, assistant: [], time: frozen[seq].time })
-        const carry = (value, named = true) => { const at = successor.user(value); if (named) seqs.push({ successorSeq: at, source: ref(seq) }) }
-        if (how[i] === HOW.archived) archive(ASKS[i])
-        if (how[i] === HOW.archivedChanged) archive(changed(ASKS[i]))
-        if (how[i] === HOW.archivedOtherRef) archive(ASKS[i], ref(seq + 1))
-        if (how[i] === HOW.previous) sources.push({ sessionId: FIX.session, fromSeq: seq, toSeq: seq })
-        if (how[i] === HOW.carried) carry(ASKS[i])
-        if (how[i] === HOW.carriedChanged) carry(changed(ASKS[i]))
-        if (how[i] === HOW.carriedUnnamed) carry(ASKS[i], false)
-      })
+      for (const { value, named, source } of (reversed === REVERSED.successor ? carried.reverse() : carried)) {
+        const at = successor.user(value)
+        if (named) seqs.push({ successorSeq: at, source })
+      }
       successor.say(ANSWER); successor.stepEnd(); successor.turnEnd()
       const events = await successor.valid()
       const previous = sources.length > 0 ? { sources } : undefined
@@ -957,7 +1027,9 @@ function patchFs(tc, name, wrap) {
   const original = builtinFs[name]
   builtinFs[name] = wrap(original)
   syncBuiltinESMExports()
-  tc.after(() => { builtinFs[name] = original; syncBuiltinESMExports() })
+  const restore = () => { if (builtinFs[name] === original) return; builtinFs[name] = original; syncBuiltinESMExports() }
+  tc.after(restore)
+  return restore
 }
 const errnoError = (code) => Object.assign(new Error(code + ': injected by HT-V3-R4'), { code })
 /** The pointer a temp beside chat.json holds (the switch being made), or undefined. */
@@ -1088,7 +1160,7 @@ function registerR4Repair(t) {
     ['rolled-back (a completed flip)', (tc, s) => ({ setup: (p) => failForward(p) }), S.rolledBack, false],
     ['paused (a flip whose switch failed)', (tc, s) => { failFlipLink(tc, s); return { setup: (p) => failForward(p) } }, S.paused, false],
     ['done', () => ({}), S.done, true],
-    ['running (crash after journal published)', () => ({ hook: crashAfter(V3.point.journal + S.published) }), S.published, true],
+    // a running generation's repair: HT-V3-R5-RESTART-ST-01 (a cut between the aside rename and the link, two more switches)
   ]
   for (const [row, arrange, state, repaired] of ROWS) {
     const outcome = repaired ? 'repairs it: chat.json holds the aside pointer again and the manager is its session' : 'does not resurrect it: no chat.json (the legacy path: the next activation creates a new manager), chat.json.prev kept'
@@ -1442,6 +1514,310 @@ function registerNbApi() {
       const out = plain(JournalSchema(structuredClone(value)))
       assert.deepEqual(out.frozen, plain(value.frozen), 'frozen read back')
       assert.deepEqual(out.backup, plain(value.backup), 'backup read back')
+    })
+  }
+}
+
+// ============================================================== HT-V3-R5: Astra's round-4 review (ddbb7c0e)
+// ---------------------------------------------------------------- R5-CAS: every pointer writer is a compare-and-swap
+/**
+ * fs/promises with hook(op, args) awaited before every call (FileHandle methods as 'handle.<name>' with the opened path
+ * first): two journal stores over two such ports act as two writers whose steps a test interleaves.
+ */
+function gatedFs(hook) {
+  const handleOf = (handle, file) => new Proxy(handle, {
+    get(target, key) {
+      const value = Reflect.get(target, key, target)
+      if (typeof value !== 'function') return value
+      if (typeof key !== 'string' || key === SPY.createReadStream) return value.bind(target)
+      return async (...args) => { await hook(SPY.handle + key, [file, ...args]); return value.apply(target, args) }
+    },
+  })
+  const port = {}
+  for (const [name, fn] of Object.entries(fsp)) {
+    port[name] = typeof fn !== 'function' ? fn : async (...args) => {
+      await hook(name, args)
+      const out = await fn(...args)
+      return name === SPY.open ? handleOf(out, String(args[0])) : out
+    }
+  }
+  return Object.freeze(port)
+}
+/** A promise and its resolver: a step of one writer another waits for (never longer than V3.r5.stepMs). */
+function step() {
+  const done = Promise.withResolvers()
+  return { fire: () => done.resolve(), reached: () => Promise.race([done.promise, settleFor(V3.r5.stepMs)]) }
+}
+
+function registerR5Cas(t) {
+  const { old: OLD, next: NEXT, theirs: THEIRS } = POINTERS
+  const R = V3.r5
+  /** A file beside chat.json that a writer fills (a temp, whatever its name): not chat.json itself nor its aside copy. */
+  const isTempOf = (file, name) => name !== file && name !== file + V3.prevSuffix && path.dirname(name) === path.dirname(file) && path.basename(name).startsWith(path.basename(file))
+  tempCase('HT-V3-R5-CAS-ST-01', 'first record racing a swap', "a first manager's record (one process) and a rotation's swap old → next (another) interleaved step by step (the record fills its temp after the swap filled its own, the swap's aside rename waits for that, the record's commit waits for the swap): the swap never reports success while chat.json holds the record's value, and the record never replaces the valid pointer that existed", async (root) => {
+    const file = path.join(root, T9.dirs.pointer)
+    await fsp.writeFile(file, line(OLD))
+    const [swapFilled, recordFilled, swapEnded] = [step(), step(), step()]
+    const recordPort = gatedFs(async (op, args) => {
+      if (op === SPY.open && isTempOf(file, String(args[0])) && /w/.test(String(args[1]))) await swapFilled.reached()
+      if ([SPY.rename, V3.link].includes(op) && String(args[1]) === file) await swapEnded.reached()
+    })
+    const swapPort = gatedFs(async (op, args) => {
+      if (op === SPY.close && isTempOf(file, String(args[0]))) swapFilled.fire()
+      if (op === SPY.rename && String(args[0]) === file) await recordFilled.reached()
+    })
+    // the record's port also reports when its temp is filled (closed)
+    const recordGated = Object.freeze(Object.fromEntries(Object.entries(recordPort).map(([name, fn]) => [name, typeof fn !== 'function' ? fn : async (...args) => {
+      const out = await fn(...args)
+      return name === SPY.open && isTempOf(file, String(args[0])) ? new Proxy(out, { get: (target, key) => (key === 'close' ? async () => { await target.close(); recordFilled.fire() } : Reflect.get(target, key, target)) }) : out
+    }])))
+    const store = async (port) => (await moduleOf('journal')).createJournalStore({ directory: root, pointerFile: file, files: (await moduleOf('durable')).createDurableFiles(port, { root }) })
+    const [recorder, switcher] = await Promise.all([store(recordGated), store(swapPort)])
+    const swap = switcher.writePointer(NEXT, OLD).finally(() => swapEnded.fire())
+    const record = recorder.recordPointer(THEIRS)
+    const [swapped] = await Promise.allSettled([swap, record])
+    const now = await parsed(file)
+    assert.notDeepEqual(now, plain(THEIRS), "the record replaced the pointer that existed (chat.json holds the record's value; the swap " + swapped.status + ')')
+    if (swapped.status === 'fulfilled') assert.deepEqual(now, plain(NEXT), 'the swap reported success while chat.json holds ' + show(now))
+  })
+
+  /** [row, when the competitor installs its pointer: at the failed folder fsync / at the restore's own write onto chat.json]. */
+  const RESTORES = [['before the restore', 'sync'], ['during the restore', 'restore']]
+  for (const [row, when] of RESTORES) {
+    tempCase('HT-V3-R5-CAS-DT-02', row, 'durable.swap old → next: the folder fsync after the link fails (EIO) and another writer installs its pointer ' + row + ': the restore never overwrites it (chat.json keeps theirs) and the swap rejects with HistoryError history-pointer-unknown (the coordinator stops)', async (root) => {
+      const inj = { linked: false, failed: false, installed: false }
+      const install = (target) => { inj.installed = true; fs.writeFileSync(target + V3.foreignSuffix, line(THEIRS)); fs.renameSync(target + V3.foreignSuffix, target) }
+      const w = await swapWorld(root, (op, target, args, world) => {
+        if (!inj.failed && isOnto(op, args, world.file) && isTempOf(world.file, String(args[0]))) inj.linked = true
+        if (inj.linked && !inj.failed && op === SPY.sync && target === world.root) {
+          inj.failed = true
+          if (when === 'sync') install(world.file)
+          return fsError(V3.eio)
+        }
+        if (inj.failed && !inj.installed && when === 'restore' && isOnto(op, args, world.file)) install(world.file)
+        return undefined
+      })
+      await fsp.writeFile(w.file, line(OLD))
+      const outcome = w.durable.swap(w.file, NEXT, OLD)
+      await outcome.catch(() => {})
+      assert.ok(inj.installed, 'harness: the competitor was not installed')
+      assert.deepEqual(await parsed(w.file), plain(THEIRS), "the restore overwrote the other writer's pointer")
+      await rejectsHistory(outcome, V3.code.pointerUnknown)
+    })
+  }
+
+  /** [row, chat.json before (undefined: none; a string: raw bytes), foreign (the raw text readRecord ignored), the record replaces it]. */
+  const RECORDS = [
+    ['no file', undefined, undefined, true],
+    ['a valid pointer', line(THEIRS), undefined, false],
+    ['a valid pointer, foreign given', line(THEIRS), line(THEIRS), false],
+    ['not JSON, exactly the ignored bytes', R.notJson, R.notJson, true],
+    ['names no session, exactly the ignored bytes', R.noSession, R.noSession, true],
+    ['not JSON, changed since it was ignored', R.notJson + R.changed, R.notJson, false],
+    ['not JSON, no foreign text given', R.notJson, undefined, false],
+  ]
+  for (const [row, before, foreign, replaces] of RECORDS) {
+    tempCase('HT-V3-R5-CAS-DT-03', row, "journal.recordPointer (the first record, create-if-absent) with " + row + ': ' + (replaces ? 'chat.json becomes the record' : 'chat.json keeps its bytes'), async (root) => {
+      const file = path.join(root, T9.dirs.pointer)
+      if (before !== undefined) await fsp.writeFile(file, before)
+      const store = (await moduleOf('journal')).createJournalStore({ directory: root, pointerFile: file })
+      const outcome = await (foreign === undefined ? store.recordPointer(OLD) : store.recordPointer(OLD, foreign)).then(() => undefined, (error) => error)
+      if (replaces) {
+        assert.equal(outcome, undefined, 'the record was refused: ' + outcome?.message)
+        return assert.deepEqual(await parsed(file), plain(OLD))
+      }
+      assert.equal(await contentOf(file), before, 'the record replaced ' + row)
+    })
+  }
+}
+
+// ---------------------------------------------------------------- R5-FENCE: a deferred switch leaves the fenced span and the job
+function registerR5Fence(t) {
+  t('HT-V3-R5-FENCE-ST-01', 'a blocker appears after successor-staged', "a participant's blocker appears right after the successor-staged journal write (once), so the switch's blockers re-check under the fence defers: the job ends there (no second switch attempt outside the fence, the manager live again on the source); an owner message the source accepts before the next attempt ends in the pointed-to session (the next successor once a generation is done)", async (tc) => {
+    const s = t9Scope(tc)
+    const gate = { armed: false, used: false, written: false }
+    const writeMessage = async (p, live) => { gate.written = true; await p.turn(live, V3.r5.message); await p.ctx.sessions.flush(live.session) }
+    const hook = async (arg, p) => {
+      if (arg.point === V3.point.journal + S.staged && arg.phase === V3.point.after) gate.armed = true
+      // a switch attempted while the manager is live again (outside the fence): the owner writes to the source first
+      if (arg.point === V3.point.pointer && arg.phase === V3.point.before && gate.used && !gate.written && p.port.live()) await writeMessage(p, p.port.live())
+    }
+    const setup = (p) => { p.participants[1].blockers = async () => (gate.armed && !gate.used ? ((gate.used = true), [V3.r5.blocker]) : []) }
+    const { p, outcome } = await seededRun(s, { hook, setup })
+    assert.ok(gate.used, "harness: the switch's blockers re-check was not reached")
+    assert.notEqual(outcome, HUNG, 'the job hung after the deferral')
+    const source = sourceOf(s)
+    if (!gate.written) {
+      assert.deepEqual(await s.home.pointer(), { sessionId: source }, 'the pointer switched while a blocker deferred the switch')
+      const live = p.port.live() ?? (await bounded(p.manager.activate())).value
+      assert.equal(idOf(live), source, 'harness: the source is not the manager after the deferral')
+      await writeMessage(p, live)
+    }
+    await resumeOnce(p)
+    await resumeOnce(p)
+    const last = await s.home.latest()
+    const pointer = await s.home.pointer()
+    if (last.state === S.done) assert.equal(pointer.sessionId, last.successor.sessionId, 'harness: chat.json is not the done successor')
+    else assert.equal(pointer.sessionId, source, 'the pointer left the source without a done generation')
+    assert.ok(holdsText(await p.events(pointer.sessionId), V3.r5.message), 'the owner message is not in the pointed-to session (journal ' + show({ generation: last.generation, state: last.state }) + ')')
+  })
+}
+
+// ---------------------------------------------------------------- R5-STATE: a successor whose operational state differs is not published
+function registerR5State(t) {
+  /** [row, splitTurn hooks over a dsh-goal script (before: turn 2, compacted; edge: a whole turn before the cut; tail: carried), published]. */
+  const ROWS = [
+    ['a goal created before the cut, its rounds in the tail (control)', (g) => ({ before: (b) => g.create(b), tail: (b) => { g.round(b) } }), true],
+    ['plan mode entered in the tail (control)', () => ({ tail: (b) => b.push(V3.r5.planMode, { active: true }) }), true],
+    ['an admitted goal round compacted away (roundsStarted 1 in the source)', (g) => ({ before: (b) => g.create(b), edge: (b) => { g.round(b) } }), false],
+    ['plan mode active, entered before the cut', () => ({ before: (b) => b.push(V3.r5.planMode, { active: true }) }), false],
+  ]
+  for (const [row, hooks, published] of ROWS) {
+    t('HT-V3-R5-STATE-DT-01', row, 'the B6 rig rotates a source log with ' + row + ': ' + (published ? 'the successor carries the same goal / plan state, done' : "the successor's goal / plan projection would differ from the source's → not published: rolled-back history-verify-failed, chat.json still the source's"), async (tc) => {
+      const g = new GoalScript((await importRuntime('dsh-goal')).GOAL_CHANGE_VERSION)
+      const { events } = splitTurn(hooks(g))
+      const rig = await Rig.create({ events, header: { ...LOG().header, id: FIX.session } })
+      tc.after(() => rig.dispose())
+      const proc = await rig.start()
+      tc.after(() => proc.rotation.close())
+      await rig.until([S.done, S.rolledBack, S.paused])
+      const j = await rig.latest()
+      if (published) return assert.equal(j.state, S.done, 'the control did not rotate: ' + show({ state: j.state, failure: j.failure }))
+      assert.equal(j.state, S.rolledBack, 'the generation is ' + show({ state: j.state, failure: j.failure }) + ', expected rolled-back')
+      assert.equal(j.failure?.code, V3.r5.verifyFailed, 'failure code')
+      assert.deepEqual(await rig.pointer(), { sessionId: FIX.session }, 'chat.json left the source')
+    }, CASE)
+  }
+}
+
+// ---------------------------------------------------------------- R5-PARTIAL: a partial forward rebind finishes forward
+function registerR5Partial(t) {
+  t('HT-V3-R5-PARTIAL-ST-01', 'the 2nd of 3 participants fails once, the successor written', "three participants; after publication the successor accepts an owner message, then the second participant's forward rebind fails once: the generation does not pause with the references split [successor, source, source]; it stays published (chat.json the successor's) and the next job completes the forward rebind: done, all three on the successor", async (tc) => {
+    const s = t9Scope(tc)
+    const box = {}
+    const hook = async (arg, p) => {
+      if (box.written || arg.point !== V3.point.rebind || arg.phase !== V3.point.before) return
+      box.written = true
+      await p.turn(p.port.live(), V3.r5.successorWrite)
+    }
+    const { p } = await seededRun(s, { hook, setup: (proc) => failForward(proc), options: { participants: V3.r5.participants } })
+    assert.ok(box.written && p.failedOnce, 'harness: the successor write or the failed rebind did not happen')
+    const j = await s.home.latest()
+    const successor = j.successor.sessionId
+    const references = () => p.participants.map((x, i) => acceptedOf([p], i).at(-1)?.to ?? sourceOf(s))
+    assert.notEqual(j.state, S.paused, 'paused with the references ' + show(references()))
+    assert.equal(j.state, S.published, 'the generation is ' + show({ state: j.state, failure: j.failure }) + ', expected published')
+    assert.deepEqual(await s.home.pointer(), { sessionId: successor, generation: j.generation, manifest: REQ.manifestRef(j.generation) }, 'chat.json')
+    await resumeOnce(p)
+    const last = await s.home.journalOf(j.generation)
+    assert.equal(last.state, S.done, 'the next job did not finish forward: ' + show({ state: last.state, failure: last.failure }))
+    assert.deepEqual(references(), p.participants.map(() => successor), 'not every participant names the successor')
+    assert.ok(holdsText(await p.events(successor), V3.r5.successorWrite), "the successor lost the owner's message")
+  })
+}
+
+// ---------------------------------------------------------------- R5-RESTART: a cut inside a switch, an earlier build's journal
+/** Whether two paths are hard links of one file (same inode). */
+function aliases(a, b) {
+  try { const [x, y] = [fs.statSync(a), fs.statSync(b)]; return x.ino === y.ino && x.dev === y.dev } catch { return false }
+}
+
+function registerR5Restart(t) {
+  t('HT-V3-R5-RESTART-ST-01', 'a cut between the aside rename and the link', "a crash right before the forward switch, its aside rename done (chat.json moved to chat.json.prev), then a restart: the repaired chat.json is not a hard link of chat.json.prev (no alias), and the next two rotations still switch (no EEXIST, no no-op rename): each ends done with chat.json its successor's pointer", async (tc) => {
+    const s = t9Scope(tc)
+    const first = await seededRun(s, { hook: async (arg) => { if (arg.point === V3.point.pointer && arg.phase === V3.point.before) throw new Error(V3.crash) } })
+    const cut = await s.home.latest()
+    assert.equal(cut.state, S.staged, 'harness: the cut generation is ' + cut.state)
+    await first.p.close()
+    const prev = s.home.pointerFile + V3.prevSuffix
+    await fsp.rename(s.home.pointerFile, prev)
+    const p = await reopenHome(s)
+    assert.deepEqual(await s.home.pointer(), { sessionId: sourceOf(s) }, 'chat.json was not repaired')
+    assert.equal(aliases(s.home.pointerFile, prev), false, 'the repaired chat.json is a hard link of chat.json.prev')
+    let live = (await bounded(p.manager.activate())).value
+    for (let round = 0; round < V3.r5.rotations; round++) {
+      const before = (await s.home.latest()).generation
+      if (round > 0) await p.boundary(live)
+      await resumeOnce(p)
+      await s.home.untilAfter(round > 0 ? before : cut.generation, [S.done, S.rolledBack, S.paused], V3.settleMs * 3).catch(() => {})
+      const j = await s.home.latest()
+      assert.equal(j.state, S.done, 'rotation ' + (round + 1) + ' after the repair did not switch: ' + show({ generation: j.generation, state: j.state, failure: j.failure }))
+      assert.deepEqual(await s.home.pointer(), { sessionId: j.successor.sessionId, generation: j.generation, manifest: REQ.manifestRef(j.generation) }, 'chat.json after rotation ' + (round + 1))
+      live = p.port.live() ?? (await bounded(p.manager.activate())).value
+    }
+  })
+
+  /** [row, the earlier build's journal: running (backed-up, pointer on the source) or terminal (rolled-back at backed-up)]. */
+  const LEGACY = [['running backed-up, the pointer on the source', S.rolledBack], ['a terminal journal failed at backed-up', undefined]]
+  for (const [row, settlesTo] of LEGACY) {
+    t('HT-V3-R5-RESTART-DT-02', row, "an earlier build's journal (" + row + ', with its backup folder) does not make start-up refuse the manager: ' + (settlesTo ? 'rolled-back without failure' : 'left as it is') + ', the backup folder byte-identical, the manager activates', async (tc) => {
+      const s = t9Scope(tc)
+      const first = await seededRun(s, { hook: crashAfter(V3.point.journal + S.fenced) })
+      const fenced = await s.home.latest()
+      assert.equal(fenced.state, S.fenced, 'harness: the cut generation is ' + fenced.state)
+      const log = (await first.p.ctx.sessionPersistence.stat(sourceOf(s))).location.path
+      await first.p.close()
+      const bytes = await fsp.readFile(log)
+      const copy = path.join(s.home.directory, T9.dirs.history, String(fenced.generation), V3.noBackup.folder, path.basename(log))
+      await fsp.mkdir(path.dirname(copy), { recursive: true })
+      await fsp.writeFile(copy, bytes)
+      const frozen = { head: fenced.frozen.head, digest: fenced.frozen.digest }
+      const legacy = { ...fenced, frozen, backup: { path: copy, bytes: bytes.length, sha256: sha256Of(bytes) },
+        ...(settlesTo ? { state: V3.r5.legacyState } : { state: S.rolledBack, failure: { code: V3.code.stepFailed, at: V3.r5.legacyState } }) }
+      const file = path.join(s.home.directory, journalRef(fenced.generation))
+      await fsp.writeFile(file, JSON.stringify(legacy) + '\n')
+      const written = await fsp.readFile(file, 'utf8')
+      const p = await reopenHome(s)
+      assert.equal(p.logText(REQ.startRefusal).length, 0, 'start-up refused the manager: ' + p.logText(REQ.startRefusal).map((l) => l.text).join('; '))
+      const activated = await bounded(p.manager.activate())
+      assert.equal(activated.error, undefined, 'the manager was not activated: ' + activated.error?.message)
+      const j = await s.home.journalOf(fenced.generation)
+      if (settlesTo) {
+        assert.equal(j.state, settlesTo, 'the running legacy journal settled to ' + j.state)
+        assert.equal(j.failure, undefined, 'a crash rollback recorded a failure')
+      } else assert.equal(await fsp.readFile(file, 'utf8'), written, 'the terminal legacy journal was rewritten')
+      assert.ok((await fsp.readFile(copy)).equals(bytes), 'the backup file changed or was deleted')
+    })
+  }
+}
+
+// ---------------------------------------------------------------- R5-LATE-IO: a failed size check is not "no growth"
+function registerR5LateIo(t) {
+  /** [row, the source log's stat as history sees it: an I/O error (EIO) or gone (removed by hand)]. */
+  const ROWS = [['EIO on the size check', V3.eio], ['ENOENT: the source removed by hand (control)', undefined]]
+  for (const [row, errno] of ROWS) {
+    t('HT-V3-R5-LATE-IO-DT-01', row, 'after done the old session accepts a late owner message and the successor reaches a new completed boundary; the late-write size check of the source log gets ' + row + ': ' + (errno ? 'not taken for "no growth": the check defers (logged), the done generation stays and no new rotation starts; once the stat works again the late write is found (the successor written: paused, history-late-write)' : 'nothing to check: the next rotation runs to done'), async (tc) => {
+      const s = t9Scope(tc)
+      const { p } = await seededRun(s)
+      const j = await s.home.latest()
+      assert.equal(j.state, S.done, 'harness: the rotation ended ' + show({ state: j.state, failure: j.failure }))
+      const source = sourceOf(s)
+      const log = (await p.ctx.sessionPersistence.stat(source)).location.path
+      await lateWrite(p, source, LATE.source)
+      let restore
+      if (errno) {
+        restore = patchFs(tc, 'stat', (stat) => async (target, ...rest) => {
+          // only history's own stat of the log (its direct caller), not DSH persistence's
+          if (String(target) === log && (new Error().stack.split('\n')[V3.r5.callerFrame] ?? '').includes(V3.r5.historySource)) throw errnoError(errno)
+          return stat(target, ...rest)
+        })
+      } else await fsp.rm(path.dirname(log), { recursive: true, force: true })
+      const generations = await s.home.generations()
+      await p.boundary(p.port.live() ?? (await bounded(p.manager.activate())).value)
+      await resumeOnce(p)
+      if (!errno) {
+        const next = await s.home.untilAfter(j.generation, [S.done, S.rolledBack, S.paused], V3.settleMs * 3).catch(() => s.home.latest())
+        assert.equal((await s.home.journalOf(j.generation)).state, S.done, 'the done generation changed')
+        return assert.equal(next.state, S.done, 'the next rotation did not run to done: ' + show({ generation: next.generation, state: next.state, failure: next.failure }))
+      }
+      assert.equal((await s.home.journalOf(j.generation)).state, S.done, 'the done generation changed while its check could not run')
+      assert.deepEqual(await s.home.generations(), generations, 'a new rotation started while the late-write check could not run (' + show(p.logs.filter((l) => /history trim/.test(l.text)).map((l) => l.text)) + ')')
+      assert.ok(p.logs.some((l) => l.text.includes(V3.r5.deferred)), 'the deferred check was not logged')
+      restore()
+      await resumeOnce(p)
+      const last = await s.home.journalOf(j.generation)
+      assert.equal(last.state, S.paused, 'the late write was not found once the stat worked: ' + show({ state: last.state, failure: last.failure }))
+      assert.equal(last.failure?.code, V3.code.lateWrite, 'failure code')
     })
   }
 }

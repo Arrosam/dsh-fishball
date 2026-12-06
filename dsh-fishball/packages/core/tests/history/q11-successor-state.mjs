@@ -12,7 +12,9 @@
  * turn (the cut is turn 3's start) with state events placed by hooks; the expected layout comes from the same
  * requirement-derived rows as HT-SUC (headRows with reseedSeqs). DSH judges every successor: the stored-V4 check,
  * Session.create, deriveMessages parity, core's installDirectReplies(existingOnly) and dsh-goal's own strict
- * foldGoal (no goal round is compacted in these logs, so the fold must equal the source's).
+ * foldGoal (no goal round is compacted in these logs, so the fold must equal the source's; a source whose admitted
+ * round was compacted away, or whose plan mode was entered before the cut, folds differently and must not be published:
+ * HT-V3-R5-STATE in t11-keep.mjs, which reuses GoalScript).
  *
  * Techniques: DT (state kinds × multiplicity × position: before the cut, at the cut between turns, in the tail's
  * first turn, later in the tail; goal chains create/edit/pause, clear, complete then a second goal; goal rounds in
@@ -73,7 +75,7 @@ const lastUser = (b) => b.events.findLast((e) => e.type === E.user).seq
  * Writes dsh-goal changes DSH's strict fold accepts: one revision up per change, counters and createdAt kept,
  * each change dated by its own event time (updatedAt never decreases). The change record's kind is the event type.
  */
-class GoalScript {
+export class GoalScript {
   goal
   rounds = 0
   createdAt
