@@ -37,6 +37,24 @@ const AMENITY = 'fbtest-rbd-amenity'
 /** One amenity question projected to the manager (contracts/index.d.ts WaitingRowProvider.questions). */
 export const PROJECTED = Object.freeze({ cardId: 'fbtest-rbd-projected', askedAt: 1765000000000, question: Object.freeze({ id: 'fbtest-rbd-pq', question: 'FBTEST Keep the draft?' }) })
 
+/**
+ * An amenity projecting `cards` onto waiting rows (a provider without questions when null), registered on `waiting`
+ * (asks/waiting.js) as main/index.js's amenities do. onAnswer drops the answered card and records the answer;
+ * `withdraw(cardId)` drops a card as the amenity would; `off()` unregisters it.
+ */
+export function projectQuestions(waiting, cards = [PROJECTED]) {
+  let list = cards === null ? [] : [...cards]
+  const listeners = new Set()
+  const changed = () => { for (const fn of [...listeners]) fn() }
+  const answers = []
+  const questionsOf = cards === null ? undefined : {
+    list: () => list,
+    async onAnswer(answer) { answers.push(answer); list = list.filter((c) => c.cardId !== answer.cardId); changed() },
+  }
+  const off = waiting.register(AMENITY, { list: () => [], onChange: (fn) => { listeners.add(fn); return () => listeners.delete(fn) }, ...(questionsOf ? { questions: questionsOf } : {}) })
+  return { answers, off, withdraw(cardId) { list = list.filter((c) => c.cardId !== cardId); changed() } }
+}
+
 /** Fishball's own questions: a plain one, and one approving a request (one approve option). */
 const PLAIN = Object.freeze({ id: 'fbtest-rbd-q', question: 'FBTEST Which branch?' })
 const PLAIN_2 = Object.freeze({ id: 'fbtest-rbd-q2', question: 'FBTEST Which checks?' })
@@ -111,17 +129,9 @@ export async function cardWorld(t) {
      * records the answer. `withdraw(cardId)` drops a card as the amenity would.
      */
     project(cards = [PROJECTED]) {
-      let list = cards === null ? [] : [...cards]
-      const listeners = new Set()
-      const changed = () => { for (const fn of [...listeners]) fn() }
-      const answers = []
-      const questionsOf = cards === null ? undefined : {
-        list: () => list,
-        async onAnswer(answer) { answers.push(answer); list = list.filter((c) => c.cardId !== answer.cardId); changed() },
-      }
-      const off = waiting.register(AMENITY, { list: () => [], onChange: (fn) => { listeners.add(fn); return () => listeners.delete(fn) }, ...(questionsOf ? { questions: questionsOf } : {}) })
-      closers.push(off)
-      return { answers, withdraw(cardId) { list = list.filter((c) => c.cardId !== cardId); changed() } }
+      const amenity = projectQuestions(waiting, cards)
+      closers.push(amenity.off)
+      return amenity
     },
     async ask(sessionId, ...qs) {
       const result = await questions.toolFor(sessionId).execute({ questions: structuredClone(qs) })
