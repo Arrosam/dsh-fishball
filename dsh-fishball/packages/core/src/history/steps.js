@@ -13,7 +13,7 @@ import { coverage } from './coverage.js'
 import { project } from './projection.js'
 import { archiveEvents } from './archive-events.js'
 import { physicalSeqMap, successorEvents } from './successor-events.js'
-import { verifyArchive, verifyContext } from './verify.js'
+import { verifyArchive, verifyContext, verifyOwners } from './verify.js'
 import { eventsDigest } from './session-store.js'
 import { HISTORY } from './constants.js'
 import { codeOf, HistoryError } from './errors.js'
@@ -204,6 +204,7 @@ export function createSteps(deps) {
         sessionId: id, origin: plan.lineage.origin, policies: manager.policy, model: selectionIn(frozen), projections: messageProjections, createdAt,
       })
       required(await verifyContext(frozen, { id, events: built.events }, messageProjections))
+      required(verifyOwners(frozen, { origin: plan.lineage.origin, previous: plan.lineage.previous, turns: plan.turns }, built))
       // Record before create (§2.1), with what it will hold (review P1-7): the ownership checks compare it.
       const intent = { sessionId: id, stagedHead: built.events.at(-1).seq, digest: eventsDigest(built.events) }
       journal = await write(journal, STATE.backedUp, { successor: intent })

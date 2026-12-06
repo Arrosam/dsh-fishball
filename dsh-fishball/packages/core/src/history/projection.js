@@ -24,7 +24,7 @@ const LEGACY = Object.freeze({ starts: Object.freeze([EVENT.toolCall, 'tool/ptc-
 const nonblank = (text) => typeof text === 'string' && text.trim() !== ''
 const textBlock = (text) => ({ type: DIRECT.text, text })
 /** Text blocks verbatim and in order; images, reasoning and tool-call blocks carry no archive text. */
-const textBlocks = (content) => (Array.isArray(content) ? content : [])
+export const textBlocks = (content) => (Array.isArray(content) ? content : [])
   .filter((block) => block?.type === DIRECT.text && typeof block.text === 'string').map(({ text }) => textBlock(text))
 
 const ENVELOPE = QUESTION_CARD.answerSummary.envelopeSeparator + QUESTION_CARD.answerPrefix
@@ -47,7 +47,7 @@ function withoutEnvelope(text) {
 }
 
 /** The owner's text blocks, each card answer reduced to its readable lines. */
-const ownerBlocks = (content) => textBlocks(content).flatMap(({ text }) => {
+export const ownerBlocks = (content) => textBlocks(content).flatMap(({ text }) => {
   const readable = withoutEnvelope(text)
   return readable === undefined ? [] : [textBlock(readable)]
 })
@@ -72,21 +72,25 @@ function validCutover(data, sessionId) {
  * The log-wide facts the per-event rules need: the cutover, the direct-reply records and the retracted calls. A
  * retraction answers one call occurrence, the nearest earlier start with its id (§2.10 I8): a later turn may reuse the id.
  */
+ * The log-wide facts the per-event rules need: the cutover, the direct-reply records and the retracted calls. A
+ * retraction answers one call occurrence, the nearest earlier start with its id (§2.10 I8): a later turn may reuse the id.
+ */
+  const starts = new Map()
 function replyRules(covered, sessionId) {
   let cutover
   const markers = new Map()
   const starts = new Map()
   const retracted = new Set()
+    else if (LEGACY.starts.includes(event.type)) starts.set(event.data.subCallId ?? event.data.callId, event.seq)
   for (const event of covered) {
-    const record = pluginRecordOf(event)
+      retracted.add(starts.get(event.data.message.toolCallId))
     if (record?.type === DIRECT.cutover && cutover === undefined && validCutover(record.data, sessionId)) cutover = record.data
     else if (record?.type === DIRECT.reply) markers.set(record.data?.assistantSeq, record.data?.turn)
     else if (LEGACY.starts.includes(event.type)) starts.set(event.data.subCallId ?? event.data.callId, event.seq)
     else if (event.type === EVENT.toolResult && event.data.message?.isError === true && event.data.error?.code === LEGACY.retracted) {
       retracted.add(starts.get(event.data.message.toolCallId))
     }
-  }
-  return {
+    legacy: ({ seq, data }) => cutover !== undefined && seq <= cutover.afterSeq && data.name === MESSAGE_TOOL.send && !retracted.has(seq),
     /** A selected reply: its record names this message and turn, after the cutover in a direct turn. */
     direct: ({ seq, data }) => cutover !== undefined && markers.has(seq) && markers.get(seq) === data.turn
       && data.turn > cutover.lastLegacyTurn && seq > cutover.afterSeq,
