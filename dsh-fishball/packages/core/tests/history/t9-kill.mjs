@@ -7,10 +7,10 @@
  * activation, resume() (repeated while the latest generation is a crash rollback, which retries at once).
  *
  * Cut points (ST): the pointer publication before and after its rename; the fence while it holds the process lock
- * and the old session's write lease (before the backup); after publication while the old lease is kept (§2.8).
+ * and the old session's write lease (right after the fenced journal write); after publication while the old lease is kept (§2.8).
  * Oracle per row: exactly one writable manager (the pointer's session, live and leased by it alone), the pointer
  * names a stored session at every moment, nothing deleted and nothing unaccounted for (the stored sessions are
- * exactly every generation's stored source, archives and successor), every backup made is kept, and neither the
+ * exactly every generation's stored source, archives and successor), no backup is written, and neither the
  * lock nor a lease is stuck after the kill.
  */
 import assert from 'node:assert/strict'
@@ -24,7 +24,7 @@ const MAX_RESUMES = 3
 const CUTS = Object.freeze([
   ['pointer', 'before', 'the pointer publication before its rename', 'source'],
   ['pointer', 'after', 'the pointer publication after its rename', 'successor'],
-  ['backup', 'before', 'the fence holding the process lock and the old lease', 'source'],
+  ['journal:fenced', 'after', 'the fence holding the process lock and the old lease', 'source'],
   ['rebind', 'before', 'the old lease kept after publication (§2.8 layer 1)', 'successor'],
 ])
 
@@ -35,7 +35,7 @@ const leasable = async (p, id, what) => (await p.store.lease(id).catch((e) => as
 
 export function registerT9KillCases() {
   for (const [point, phase, what, names] of CUTS) {
-    caseTest('HT-KILL-ST-01', point + ' ' + phase, 'SIGKILL at ' + what + ', then a fresh process: one writable manager on a done generation, the pointer resumable, nothing deleted, every backup kept, lock and lease not stuck', CASE, async (t) => {
+    caseTest('HT-KILL-ST-01', point + ' ' + phase, 'SIGKILL at ' + what + ', then a fresh process: one writable manager on a done generation, the pointer resumable, nothing deleted, no backup, lock and lease not stuck', CASE, async (t) => {
       const s = scope(t)
       const seed = await s.open({ coordinator: 'none', seed: true })
       await seed.close()
@@ -49,7 +49,7 @@ export function registerT9KillCases() {
       const killed = await s.home.latest()
       const pointer = await s.home.pointer()
       assert.equal(pointer.sessionId, names === 'source' ? source : killed.successor?.sessionId, 'the pointer after the kill')
-      if (killed.backup) assert.ok(await s.home.backupExists(killed.generation), 'no backup at ' + killed.state)
+      assert.equal(await s.home.backupExists(killed.generation), false, 'a backup was written by ' + killed.state)
 
       // Before any recovery: the pointer's session is stored, and no lease died with the child.
       const probe = await s.open({ coordinator: 'none', recover: false })
@@ -71,7 +71,7 @@ export function registerT9KillCases() {
       await assert.rejects(p.store.lease(now.sessionId), 'a second writer could lease the manager')
       assert.deepEqual((await p.listed()).sort(), await s.home.keptSessions((id) => p.exists(id)), 'a session outside every generation, or the pointer\'s missing')
       assert.ok(await p.exists(source), 'the source was deleted')
-      for (const g of await s.home.generations()) if ((await s.home.journalOf(g))?.backup) assert.equal(await s.home.backupExists(g), true, 'the backup of generation ' + g + ' was deleted')
+      for (const g of await s.home.generations()) assert.equal(await s.home.backupExists(g), false, 'generation ' + g + ' wrote a backup')
       assert.ok(at.arg, 'harness: no barrier argument')
     })
   }

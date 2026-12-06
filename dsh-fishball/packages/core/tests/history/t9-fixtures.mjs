@@ -46,7 +46,7 @@ export const REQ = Object.freeze({
 
 export const T9 = Object.freeze({
   tempPrefix: 'fbtest-ht-t9-',
-  dirs: Object.freeze({ storage: 'storage', sessions: 'sessions', fishball: 'fishball', pointer: 'chat.json', history: 'history', parked: 'parked-generations' }),
+  dirs: Object.freeze({ storage: 'storage', sessions: 'sessions', fishball: 'fishball', pointer: 'chat.json', history: 'history', backup: 'backup', parked: 'parked-generations' }),
   /** The manager's cwd as core's session.js makes it (<home>/fishball/assistant; observed on a created manager). */
   managerCwd: Object.freeze(['fishball', 'assistant']),
   memory: ':memory:', openAt: 'first-search',
@@ -154,7 +154,8 @@ export class T9Home {
   async pointerBytes() { return fsp.readFile(this.pointerFile, 'utf8').catch(() => undefined) }
   async generations() { return (await this.files()).generations() }
   async journalOf(g) { return plain(await (await this.files()).readJournal(g)) }
-  async backupExists(g) { return fsp.access((await this.files()).paths(g).backup).then(() => true, () => false) }
+  /** A backup folder of generation g (legacy: rotations no longer write one; owner decision after review 4). */
+  async backupExists(g) { return fsp.access(path.join(this.directory, T9.dirs.history, String(g), T9.dirs.backup)).then(() => true, () => false) }
   async journalPath(g) { return (await this.files()).paths(g).journal }
   /** Waits (harness) until the latest journal is in one of states. */
   async until(states, timeoutMs = T9.wait.stateMs) {

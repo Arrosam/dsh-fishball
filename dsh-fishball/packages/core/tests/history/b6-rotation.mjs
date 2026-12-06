@@ -84,48 +84,46 @@ const ANY = Symbol('any failure')
 const SUCC = (rig) => (id) => id !== rig.source && id !== B6.unrelated
 /**
  * [row, setup(rig, proc), expected]. expected: state, failure ({code, at} | {at} any code | undefined | 'any': not
- * asserted), pointer ('source' | 'successor'), successor / archives stored, backup present, changes ('none' | 'back' |
+ * asserted), pointer ('source' | 'successor'), successor / archives stored, changes ('none' | 'back' |
  * 'kept'), retry ('none': the same boundary is not retried | 'done': after undo(rig, proc), the next notice finishes the
  * same generation), quiet (the job stops without settling: wait for the fakes only). Whatever the row, nothing is deleted
- * (§2.10 I1): every session stays stored, the source byte-identical, a backup once made stays.
+ * (§2.10 I1): every session stays stored, the source byte-identical; no backup is ever written (owner decision after review 4).
  */
 const FAILURES = [
   ['planned: the archive stage rejects (host error)', (rig) => { rig.store.fail.stage = nth(1, hostError()) },
-    { state: REQ.rolledBack, failure: { code: REQ.code.stepFailed, at: 'planned' }, pointer: 'source', successor: false, archives: false, backup: false, changes: 'none', retry: 'none' }],
+    { state: REQ.rolledBack, failure: { code: REQ.code.stepFailed, at: 'planned' }, pointer: 'source', successor: false, archives: false, changes: 'none', retry: 'none' }],
   ['planned: the archive stage rejects history-id-conflict', async (rig) => { rig.store.fail.stage = nth(1, await historyError(REQ.code.idConflict)) },
-    { state: REQ.rolledBack, failure: { code: REQ.code.idConflict, at: 'planned' }, pointer: 'source', successor: false, archives: false, backup: false, changes: 'none', retry: 'none' }],
+    { state: REQ.rolledBack, failure: { code: REQ.code.idConflict, at: 'planned' }, pointer: 'source', successor: false, archives: false, changes: 'none', retry: 'none' }],
   ['archived: the discovery probe finds no archive', () => {}, { query: { unindexed: { includes: () => true } } },
-    { state: REQ.rolledBack, failure: { code: REQ.code.verifyFailed, at: 'archived' }, pointer: 'source', successor: false, archives: true, backup: false, changes: 'none', retry: 'none' }],
+    { state: REQ.rolledBack, failure: { code: REQ.code.verifyFailed, at: 'archived' }, pointer: 'source', successor: false, archives: true, changes: 'none', retry: 'none' }],
   ['archived: content search is disabled', () => {}, { query: 'disabled' },
-    { state: REQ.rolledBack, failure: { code: REQ.code.searchDisabled, at: 'archived' }, pointer: 'source', successor: false, archives: true, backup: false, changes: 'none', retry: 'none', searchDisabled: true }],
+    { state: REQ.rolledBack, failure: { code: REQ.code.searchDisabled, at: 'archived' }, pointer: 'source', successor: false, archives: true, changes: 'none', retry: 'none', searchDisabled: true }],
   ['archive-verified: a participant blocks (defer)', (rig) => { rig.participants[1].codes = ['rebind-card-open'] },
-    { state: 'archive-verified', failure: undefined, pointer: 'source', successor: false, archives: true, backup: false, changes: 'none', deferred: 'rebind-card-open', quiet: true, retry: 'done', undo: (rig) => { rig.participants[1].codes = [] } }],
+    { state: 'archive-verified', failure: undefined, pointer: 'source', successor: false, archives: true, changes: 'none', deferred: 'rebind-card-open', quiet: true, retry: 'done', undo: (rig) => { rig.participants[1].codes = [] } }],
   ['archive-verified: the manager is busy (defer)', (rig, proc) => { proc.manager.refuse = REQ.reason.busy },
-    { state: 'archive-verified', failure: undefined, pointer: 'source', successor: false, archives: true, backup: false, changes: 'none', deferred: REQ.reason.busy, quiet: true, retry: 'done', undo: (rig, proc) => { proc.manager.refuse = undefined } }],
+    { state: 'archive-verified', failure: undefined, pointer: 'source', successor: false, archives: true, changes: 'none', deferred: REQ.reason.busy, quiet: true, retry: 'done', undo: (rig, proc) => { proc.manager.refuse = undefined } }],
   ['archive-verified: the source lease is refused (defer)', (rig) => { rig.store.fail.lease = (id) => (id === rig.source ? hostError() : undefined) },
-    { state: 'archive-verified', failure: undefined, pointer: 'source', successor: false, archives: true, backup: false, changes: 'none', deferred: REQ.reason.lease, quiet: true, retry: 'done', undo: (rig) => { delete rig.store.fail.lease } }],
-  ['fenced: not enough free space', () => {}, { durable: (real) => ({ ...real, ensureSpace: async () => { throw await historyError(REQ.code.noSpace) }, freeBytes: async () => 0 }) },
-    { state: REQ.rolledBack, failure: { code: REQ.code.noSpace, at: 'fenced' }, pointer: 'source', successor: false, archives: true, backup: false, changes: 'none', retry: 'none' }],
-  ['backed-up: the successor stage rejects', (rig) => { rig.store.fail.stage = nth(2, hostError()) },
-    { state: REQ.rolledBack, failure: { code: REQ.code.stepFailed, at: 'backed-up' }, pointer: 'source', successor: false, archives: true, backup: true, changes: 'none', retry: 'none' }],
+    { state: 'archive-verified', failure: undefined, pointer: 'source', successor: false, archives: true, changes: 'none', deferred: REQ.reason.lease, quiet: true, retry: 'done', undo: (rig) => { delete rig.store.fail.lease } }],
+  ['fenced: the successor stage rejects', (rig) => { rig.store.fail.stage = nth(2, hostError()) },
+    { state: REQ.rolledBack, failure: { code: REQ.code.stepFailed, at: 'fenced' }, pointer: 'source', successor: false, archives: true, changes: 'none', retry: 'none' }],
   ['successor-staged: publishing rejects', (rig, proc) => { proc.manager.fail.publish = nth(1, hostError()) },
-    { state: REQ.rolledBack, failure: { code: REQ.code.stepFailed, at: 'successor-staged' }, pointer: 'source', successor: true, archives: true, backup: true, changes: 'none', retry: 'none' }],
+    { state: REQ.rolledBack, failure: { code: REQ.code.stepFailed, at: 'successor-staged' }, pointer: 'source', successor: true, archives: true, changes: 'none', retry: 'none' }],
   // After publication (§2.10 "published | finish"): the flip back unless the successor was written, else paused.
   ['published: reopen rejects, the successor accepted no write (flip back)', (rig, proc) => { proc.manager.fail.reopen = nth(1, hostError()) },
-    { state: REQ.rolledBack, failure: { code: REQ.code.stepFailed, at: 'published' }, pointer: 'source', successor: true, archives: true, backup: true, changes: 'back', retry: 'none' }],
+    { state: REQ.rolledBack, failure: { code: REQ.code.stepFailed, at: 'published' }, pointer: 'source', successor: true, archives: true, changes: 'back', retry: 'none' }],
   ['published: reopen answers another session (flip back)', (rig, proc) => { proc.manager.hooks.reopenAs = B6.unrelated },
-    { state: REQ.rolledBack, failure: { at: 'published' }, pointer: 'source', successor: true, archives: true, backup: true, changes: 'back', retry: 'none' }],
+    { state: REQ.rolledBack, failure: { at: 'published' }, pointer: 'source', successor: true, archives: true, changes: 'back', retry: 'none' }],
   ['published: a participant rejects, no write (flip back)', (rig) => { rig.participants[1].fail = nth(1, hostError()) },
-    { state: REQ.rolledBack, failure: { code: REQ.code.stepFailed, at: 'published' }, pointer: 'source', successor: true, archives: true, backup: true, changes: 'back', retry: 'none' }],
+    { state: REQ.rolledBack, failure: { code: REQ.code.stepFailed, at: 'published' }, pointer: 'source', successor: true, archives: true, changes: 'back', retry: 'none' }],
   ['published: a participant rejects after the successor accepted a write (paused)', (rig, proc) => {
     rig.participants[1].fail = nth(1, hostError())
     proc.manager.hooks.reopen = async () => { const id = proc.manager.pointer.sessionId; await rig.store.append(id, [LOG().events.find((e) => e.type === REQ.event.user)]) }
-  }, { state: REQ.paused, failure: { code: REQ.code.stepFailed, at: 'published' }, pointer: 'successor', successor: true, archives: true, backup: true, changes: 'kept', retry: 'none', paused: true }],
+  }, { state: REQ.paused, failure: { code: REQ.code.stepFailed, at: 'published' }, pointer: 'successor', successor: true, archives: true, changes: 'kept', retry: 'none', paused: true }],
   // §2.10 "The flip": a refused fence over the successor is a deferral; meanwhile finish is retried forward.
   ['published: reopen rejects and the flip\'s fence is refused (deferred, then finished forward)', (rig, proc) => {
     proc.manager.fail.reopen = nth(1, hostError())
     rig.store.fail.lease = (id) => (SUCC(rig)(id) ? hostError() : undefined)
-  }, { state: 'published', failure: ANY, pointer: 'successor', successor: true, archives: true, backup: true, changes: 'none', quiet: true, retry: 'done', undo: (rig) => { delete rig.store.fail.lease } }],
+  }, { state: 'published', failure: ANY, pointer: 'successor', successor: true, archives: true, changes: 'none', quiet: true, retry: 'done', undo: (rig) => { delete rig.store.fail.lease } }],
 ]
 
 export function registerRotationCases() {
@@ -226,10 +224,10 @@ export function registerRotationCases() {
 
   // ============================================================== the happy path (ST)
   const happy = (id, row, title, fn) => t(id, row, title, async () => fn(await HAPPY()))
-  happy('HT-ROT-ST-03', 'states', 'one observed boundary runs the journal through pending → planned → archived → archive-verified → fenced → backed-up → successor-staged → published → done, in table order', ({ snapshot }) => {
+  happy('HT-ROT-ST-03', 'states', 'one observed boundary runs the journal through pending → planned → archived → archive-verified → fenced → successor-staged → published → done, in table order', ({ snapshot }) => {
     assert.deepEqual(dedupe(snapshot.writes.map((w) => w.state)), REQ.success)
   })
-  happy('HT-ROT-ST-04', 'journal', 'the done journal: generation 1, the observed trigger, frozenHead = the log\'s last seq, plannedDigest = eventsDigest([boundary, turns]), one archive intent/staged/verified, the successor\'s stagedHead and digest, the backup, no failure', async ({ rig, before, snapshot, oracle }) => {
+  happy('HT-ROT-ST-04', 'journal', 'the done journal: generation 1, the observed trigger, frozenHead = the log\'s last seq, plannedDigest = eventsDigest([boundary, turns]), one archive intent/staged/verified, the successor\'s stagedHead and digest, frozen.bytes / sha256 = the source log file at the fence, no backup, no failure', async ({ rig, before, snapshot, oracle }) => {
     const { journal } = snapshot
     const { eventsDigest } = (await modules())['session-store']
     assert.equal(journal.generation, 1)
@@ -242,7 +240,8 @@ export function registerRotationCases() {
     assert.equal(journal.archives[0].digest, eventsDigest(snapshot.archive.events))
     const staged = snapshot.successor.events.slice(0, journal.successor.stagedHead + 1)
     assert.equal(journal.successor.digest, eventsDigest(staged))
-    assert.deepEqual({ bytes: journal.backup.bytes, sha256: journal.backup.sha256 }, before.digest)
+    assert.deepEqual({ bytes: journal.frozen?.bytes, sha256: journal.frozen?.sha256 }, before.digest, 'frozen bytes / sha256')
+    assert.equal(journal.backup, undefined, 'a backup is journaled')
     assert.equal(journal.failure, undefined)
     assert.equal(snapshot.journalFile, true, 'the journal is kept as a tombstone')
   })
@@ -290,21 +289,21 @@ export function registerRotationCases() {
     const at = indexIn(tl, 'rebind:' + rig.participants[0].id + ':' + expected.from + '>' + expected.to)
     assert.ok(at > indexIn(tl, 'journal:published') && at < indexIn(tl, 'journal:done'), 'rebind between published and done')
   })
-  happy('HT-ROT-ST-10', 'ordering', 'publish between successor-staged and published; the backup folder exists at every journal write from backed-up on (done included) and the source log at every write; the store is only staged, read, leased and stat-ed (§2.10 I1, I2)', ({ rig, snapshot }) => {
+  happy('HT-ROT-ST-10', 'ordering', 'publish between successor-staged and published; no backup folder at any journal write and the source log at every write; the store is only staged, read, leased and stat-ed (§2.10 I1, I2)', ({ rig, snapshot }) => {
     const tl = snapshot.timeline
     const succ = snapshot.journal.successor.sessionId
     const inside = (entry, from, to) => { const i = indexIn(tl, entry); assert.ok(i > indexIn(tl, 'journal:' + from) && i < indexIn(tl, 'journal:' + to), entry + ' between ' + from + ' and ' + to) }
     inside('manager:publish:' + succ, 'successor-staged', 'published')
     for (const w of snapshot.writes) {
-      assert.equal(w.backup, stateIndex(w.state) >= stateIndex('backed-up'), 'backup folder at ' + w.state)
+      assert.equal(w.backup, false, 'a backup folder at ' + w.state)
       assert.equal(w.source, true, 'source log at ' + w.state)
     }
     assert.deepEqual(snapshot.storeOps.filter((op) => !STORE_OPS.includes(op)), [], 'store operations beyond stage / readCold / lease / stat')
   })
-  happy('HT-ROT-ST-11', 'end state', 'done keeps everything: the store holds the source (byte-identical, not retired), the archive, the successor and the unrelated session; the backup folder is kept; a second notice of the same boundary starts no generation', async ({ rig, before, snapshot }) => {
+  happy('HT-ROT-ST-11', 'end state', 'done keeps everything: the store holds the source (byte-identical, not retired), the archive, the successor and the unrelated session; no backup folder; a second notice of the same boundary starts no generation', async ({ rig, before, snapshot }) => {
     assert.deepEqual(snapshot.ids, [rig.source, snapshot.journal.archives[0].sessionId, snapshot.journal.successor.sessionId, B6.unrelated].sort())
     assert.deepEqual(snapshot.digest, before.digest, 'the source log changed')
-    assert.equal(snapshot.backup, true, 'the backup folder is gone')
+    assert.equal(snapshot.backup, false, 'a backup folder was written')
     assert.deepEqual(snapshot.generationsAfter, [1])
     await assertNothingDeleted(rig, before.kept)
   })
@@ -367,7 +366,7 @@ export function registerRotationCases() {
       else assert.equal(pointer.sessionId, succ)
       assert.equal(Boolean(succ) && rig.store.has(succ), expected.successor, 'successor stored')
       assert.equal(journal.archives.some((a) => rig.store.has(a.sessionId)), expected.archives, 'archives stored')
-      assert.equal(await rig.backupExists(journal.generation), expected.backup, 'backup present')
+      assert.equal(await rig.backupExists(journal.generation), false, 'a backup was written')
       // §2.10 I1: nothing deleted, the source byte-identical, no store operation beyond the four.
       await assertNothingDeleted(rig, kept)
       assert.deepEqual(await rig.sourceDigest(), before, 'the source log changed')
@@ -397,7 +396,7 @@ export function registerRotationCases() {
         assert.deepEqual(await rig.generations(), generations, 'the same generation finished')
         assert.deepEqual(done.archives.map((a) => a.sessionId), journal.archives.map((a) => a.sessionId), 'archives reused')
         assert.equal(rig.store.has(rig.source), true, 'the source log is gone')
-        assert.equal(await rig.backupExists(done.generation), true, 'the backup is gone')
+        assert.equal(await rig.backupExists(done.generation), false, 'a backup was written')
         await assertNothingDeleted(rig, kept)
       } else {
         await rig.quiet()

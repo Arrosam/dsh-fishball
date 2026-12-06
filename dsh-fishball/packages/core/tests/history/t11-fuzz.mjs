@@ -12,7 +12,7 @@
  * Per seed (a FIXED list, FUZZ.seeds; mulberry32, no dependency): a T1 manager fixture (one of FUZZ.fixtureSeeds)
  * seeded as the manager, two unrelated sessions (one in the manager's cwd, one in another cwd), then 1–3 faults:
  * - crash: the faults port throws at a (point, phase) of §2.7/§2.10 (journal:<state>, stage:<archive|successor>,
- *   backup, seqmap, manifest, pointer, rebind; before/after), first occurrence in the seed;
+ *   seqmap, manifest, pointer, rebind; before/after; no backup point since the owner dropped the copy), first occurrence in the seed;
  * - pointer-error: EIO on the n-th pointer switch: the aside rename refused, the aside rename done then EIO, the
  *   hard link refused, or the parent directory's fsync after the link (§2.10 I2, I7);
  * - journal-error: EIO on the journal write of one state (refused, or renamed then EIO) (I7);
@@ -77,10 +77,10 @@ const REQ = Object.freeze({
   state: Object.freeze({ done: 'done', rolledBack: 'rolled-back', paused: 'paused' }),
   terminal: Object.freeze(['done', 'rolled-back', 'paused']),
   /** The success-path journal states, in table order. */
-  journalStates: Object.freeze(['pending', 'planned', 'archived', 'archive-verified', 'fenced', 'backed-up', 'successor-staged', 'published', 'done']),
+  journalStates: Object.freeze(['pending', 'planned', 'archived', 'archive-verified', 'fenced', 'successor-staged', 'published', 'done']),
   /** The faults-port points of a fault-free run, in order (stage:<id> named by the staged object's role). */
-  points: Object.freeze(['journal:pending', 'journal:planned', 'stage:archive', 'journal:archived', 'journal:archive-verified', 'journal:fenced', 'backup',
-    'journal:backed-up', 'stage:successor', 'seqmap', 'manifest', 'journal:successor-staged', 'pointer', 'journal:published', 'rebind', 'journal:done']),
+  points: Object.freeze(['journal:pending', 'journal:planned', 'stage:archive', 'journal:archived', 'journal:archive-verified', 'journal:fenced',
+    'stage:successor', 'seqmap', 'manifest', 'journal:successor-staged', 'pointer', 'journal:published', 'rebind', 'journal:done']),
   /** Points only a failure path reaches. */
   failurePoints: Object.freeze(['journal:rolled-back', 'journal:paused']),
   phases: Object.freeze(['before', 'after']),
@@ -525,7 +525,7 @@ class World {
   /**
    * Harness: until the latest journal is terminal and unchanged for FUZZ.wait.stablePolls polls, or a non-terminal one
    * is unchanged for FUZZ.wait.stableMs (a deferred or stopped generation); a job in flight between two journal writes
-   * (backup, successor build) is never taken for settled.
+   * (the successor build) is never taken for settled.
    */
   async settle(p, generation) {
     if (generation !== undefined) await pollUntil(() => (this.latest()?.generation ?? -1) > generation, FUZZ.wait.jobStartMs)

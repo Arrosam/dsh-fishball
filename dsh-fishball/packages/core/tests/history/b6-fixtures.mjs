@@ -8,7 +8,7 @@
  * Real parts: journal.js createJournalStore and durable.js createDurableFiles on a temp folder, rebind.js
  * createRebindRegistry, fence.js createFence with dsh-atomic-write's default lock, the B1/B2/B3/B7 builders.
  * Fakes (ports the contract defines): FakeSessions (SessionStore in memory, one real file per session so the
- * backup copies bytes; stage / readCold / lease / stat only: no retire, restore or remove, §2.10 I1), FakeManager
+ * fence can digest its bytes; stage / readCold / lease / stat only: no retire, restore or remove, §2.10 I1), FakeManager
  * (the session port of §2.7 / §2.10: publish(next, expected, check) through the journal store's swap; the live
  * manager follows the disk pointer when a quiesce ends, I5), Participant (a recording RebindParticipant),
  * B7's FakeQuery (sessionQuery.searchSessions), a recording logger. The manager log is the T1 generator's
@@ -29,7 +29,7 @@ import { FakeQuery } from './b7-fixtures.mjs'
 
 /** §2.3, §2.5, §2.7 and §2.10 restated (never read from the implementation). */
 export const REQ = Object.freeze({
-  success: Object.freeze(['pending', 'planned', 'archived', 'archive-verified', 'fenced', 'backed-up', 'successor-staged',
+  success: Object.freeze(['pending', 'planned', 'archived', 'archive-verified', 'fenced', 'successor-staged',
     'published', 'done']),
   done: 'done',
   rolledBack: 'rolled-back',
@@ -53,7 +53,7 @@ export const REQ = Object.freeze({
   recovery: Object.freeze({
     terminal: Object.freeze(['done', 'rolled-back', 'paused']),
     keep: Object.freeze(['pending', 'planned', 'archived', 'archive-verified']),
-    fenced: Object.freeze(['fenced', 'backed-up', 'successor-staged']),
+    fenced: Object.freeze(['fenced', 'successor-staged']),
   }),
 })
 export const stateIndex = (state) => REQ.success.indexOf(state)
@@ -272,7 +272,10 @@ export function recordingLogger(rig) {
 
 const temps = new TempDirsHelper()
 /** The journal store's synchronous members (path arithmetic), passed through unwrapped. */
+// backupPath: an older journal store's (synchronous) member; passed through unwrapped while a store still has it.
 const SYNC_FILES = Object.freeze(['paths', 'manifestRef', 'backupPath'])
+/** history/<g>/backup: where older cores kept the source's copy (only ever read now). */
+const LEGACY_BACKUP = Object.freeze({ folder: 'history', backup: 'backup' })
 
 /** One profile home; boot() starts one process over it. */
 export class Rig {
@@ -310,7 +313,8 @@ export class Rig {
   async pointer() { return plain(await (await this.files()).readPointer()) }
   async generations() { return (await this.files()).generations() }
   async exists(file) { return fsp.access(file).then(() => true, () => false) }
-  async backupExists(g) { return this.exists((await this.files()).paths(g).backup) }
+  /** A backup folder of generation g (legacy: rotations no longer write one; owner decision after review 4). */
+  async backupExists(g) { return this.exists(path.join(this.directory, LEGACY_BACKUP.folder, String(g), LEGACY_BACKUP.backup)) }
   /**
    * What §2.10 I1 keeps for ever: every stored session's log bytes and every generation's backup folder. Compare a
    * later snapshot with keptSince(earlier): every earlier session still stored with a log that starts with its
