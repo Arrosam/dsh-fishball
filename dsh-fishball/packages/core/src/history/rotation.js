@@ -19,7 +19,7 @@ import { HISTORY } from './constants.js'
 import { settles } from './coverage.js'
 import { createSteps } from './steps.js'
 import { settle } from './recovery.js'
-import { codeOf } from './errors.js'
+import { codeOf, HistoryError } from './errors.js'
 import { Crash, createWriter } from './writer.js'
 
 const { state: STATE, transitions: TRANSITIONS, logCode: CODE, log: LOG, event: EVENT } = HISTORY
@@ -70,11 +70,14 @@ export function createRotation(deps) {
     late: (current) => steps.late(current, quiesce),
   }, journal, failure)
   const quiesceManager = (fn) => manager.quiesce(fn)
+  /** The quiesce of a failure inside the fenced span: already held, so whatever needs it again waits for the next job. */
+  const inQuiesce = () => { throw new HistoryError(CODE.deferred, HISTORY.rotation.defer.busy) }
 
   /**
    * The failure handler: a deferral journals nothing (the next notice retries); any other failure goes to settle with
-   * the journal as it is on disk. A failure after publication happens in `finish`, outside any quiesce, so its flip
-   * never waits on the quiesce it failed in.
+   * the journal as it is on disk. A failure in the fenced span runs inside the manager's quiesce, so a flip there would
+   * wait on itself: it defers instead (a switch that failed yet left our own pointer on disk then simply continues to
+   * `finish`). A failure after publication happens in `finish`, outside any quiesce.
    */
   async function fail(stale, error) {
     if (error instanceof Crash) throw error
@@ -89,9 +92,9 @@ export function createRotation(deps) {
       logger?.warn(LOG.searchDisabled, code)
     }
     const journal = await files.readJournal(stale.generation)
-    const settled = await settleWith(journal, { code, at: journal.state }, quiesceManager)
-    // A compare-and-swap that found another pointer (§2.10 I2, I5): nothing more starts in this process.
-    if (error?.reason === HISTORY.rotation.moved) stop(code)
+    const settled = await settleWith(journal, { code, at: journal.state }, FENCED_SPAN.includes(stale.state) ? inQuiesce : quiesceManager)
+    // A compare-and-swap that found another pointer than ours (§2.10 I2, I5): nothing more starts in this process.
+    if (error?.reason === HISTORY.rotation.moved && settled?.state !== STATE.published) stop(code)
     return settled
   }
 
