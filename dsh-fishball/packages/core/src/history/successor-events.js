@@ -34,7 +34,7 @@ import { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
 import { setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 import { DIRECT, turnReducer } from '../manager/direct-reply.js'
 import { HISTORY } from './constants.js'
-import { sourceRefs } from './coverage.js'
+import { callRoots, sourceRefs } from './coverage.js'
 import { HistoryError } from './errors.js'
 import { historyTitle, titleData } from './archive-events.js'
 
@@ -249,12 +249,13 @@ export function successorEvents(frozen, { sessionId, origin, policies, model, pr
   if (model !== undefined) log.add(SUCCESSOR.model, model)
   for (const [target, inserted] of state.inbox) log.add(SUCCESSOR.inbox, { target, start: 0, inserted })
 
-  const calls = new Set([...kept.values()].filter((seq) => frozen[seq].type === EVENT.toolResult).map((seq) => frozen[seq].data.message.toolCallId))
+  const roots = callRoots(frozen)
   // A tool call, and a nested program dispatch under it (rootCallId), travels only with its carried result
-  // (review P2-10): a compacted root's nested message_user send is archived, never shown twice.
+  // (review P2-10), matched by occurrence (I6): a compacted root's nested message_user send is archived, never shown twice.
+  const calls = new Set([...kept.keys()].filter((place) => frozen[place].type === EVENT.toolResult).map((place) => roots.get(place)))
   const carried = (event) => !SUCCESSOR.dropped.includes(event.type) && !isSurfaceEvent(event)
-    && (event.type !== EVENT.toolCall || calls.has(event.data.callId))
-    && (event.data?.rootCallId === undefined || calls.has(event.data.rootCallId))
+    && (event.type !== EVENT.toolCall || calls.has(event.seq))
+    && (event.data?.rootCallId === undefined || calls.has(roots.get(event.seq)))
   /** A current node as an append of its projected message, at `place`'s position and under its identity. */
   const node = (seq, place = seq) => {
     const live = frozen[seq]

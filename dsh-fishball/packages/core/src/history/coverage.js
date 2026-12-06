@@ -87,6 +87,19 @@ function superseded(events, endSeq, eventAt) {
   return originals
 }
 
+/**
+ * I6: a call is its occurrence, never its id (a later turn may reuse it). seq of an event naming a call (rootCallId,
+ * a tool/result's toolCallId) → seq of the nearest preceding tool/call with that id; successor-events.js pairs alike.
+ */
+export function callRoots(events) {
+  const latest = new Map()
+  return new Map(events.flatMap((event) => {
+    if (event.type === EVENT.toolCall) latest.set(event.data.callId, event.seq)
+    const id = event.data?.rootCallId ?? (event.type === EVENT.toolResult ? event.data.message.toolCallId : undefined)
+    return id === undefined ? [] : [[event.seq, latest.get(id)]]
+  }))
+}
+
 /** previous.sources per session, for the identity dedupe. */
 function coveredBy({ sources }) {
   const bySession = Map.groupBy(sources, ({ sessionId }) => sessionId)
@@ -125,6 +138,7 @@ function withPairs(events, originals) {
     if (event.type === EVENT.turnEnd) open = undefined
   }
   const calls = new Set()
+  const roots = callRoots(events)
   const paired = (event) => {
     const { data } = event
     if (event.type === EVENT.turnStart || event.type === EVENT.turnEnd) return turns.has(data.turn)
@@ -132,9 +146,9 @@ function withPairs(events, originals) {
     if (record?.type === DIRECT.cutover) return true
     if (record?.type === DIRECT.reply) return assistants.has(record.data?.assistantSeq)
     if (isSurfaceEvent(event)) return false
-    if (data?.rootCallId !== undefined) return calls.has(data.rootCallId)
+    if (data?.rootCallId !== undefined) return calls.has(roots.get(event.seq))
     if (!steps.has(data)) return false
-    if (event.type === EVENT.toolCall) calls.add(data.callId)
+    if (event.type === EVENT.toolCall) calls.add(event.seq)
     return true
   }
   return events.filter((event) => originals.has(event.seq) || paired(event))
