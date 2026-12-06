@@ -53,6 +53,16 @@ window.__ModuleLoader__.load({
         `@property ${BOARD.cssVar.tone}{syntax:'<color>';inherits:true;initial-value:transparent}`,
         `@keyframes ${S.enter}{from{opacity:0;translate:0 ${M.entryPx}px}}`,
         `@keyframes ${S.exit}{to{opacity:0}}`,
+        // Opening and closing regions grow from and shrink to no height (keywords interpolate: the board's
+        // root allows it), clipped only while they move so a glow or focus ring is never cut afterwards.
+        `.${S.root}{interpolate-size:allow-keywords}`,
+        `@keyframes ${S.expand}{from{height:0;padding-block:0;opacity:0;overflow:hidden}to{overflow:hidden}}`,
+        `@keyframes ${S.collapse}{from{overflow:hidden}to{height:0;padding-block:0;opacity:0;overflow:hidden}}`,
+        `.${S.expand}{animation:${S.expand} ${M.enter.ms}ms ${M.enter.easing}}`,
+        `.${S.collapse}{animation:${S.collapse} ${M.exit.ms}ms ${M.exit.easing} forwards}`,
+        // A native disclosure (a procedure step's instruction) opens and closes the same way.
+        `.${S.root} details::details-content{block-size:0;opacity:0;overflow:clip;transition:block-size ${M.exit.ms}ms ${M.exit.easing},opacity ${M.exit.ms}ms ${M.exit.easing},content-visibility ${M.exit.ms}ms ${M.exit.easing} allow-discrete}`,
+        `.${S.root} details[open]::details-content{block-size:auto;opacity:1;transition-duration:${M.enter.ms}ms;transition-timing-function:${M.enter.easing}}`,
         `@keyframes ${S.move}{from{transform:translateY(var(${M.fromY}))}}`,
         `@keyframes ${S.recolor}{from{${BOARD.cssVar.tone}:var(${M.fromTone})}}`,
         `.${S.enter}{animation:${S.enter} ${M.enter.ms}ms ${M.enter.easing} backwards}`,
@@ -121,8 +131,9 @@ window.__ModuleLoader__.load({
         `.${S.crumbs} .${S.homeCrumb}{flex:none;display:inline-grid;place-items:center;color:${accentVar}}`,
         `.${S.current}:focus{outline:none}`,
         `.${S.more}{position:relative;flex:none}`,
-        // The list's own display would beat the hidden attribute: a folded path showed it open.
-        `.${S.ancestors}[hidden]{display:none}`,
+        // A part's own display would beat the hidden attribute (a folded path showed its list open; a closed
+        // region kept its flex box): hidden always hides inside the board.
+        `.${S.root} [hidden]{display:none}`,
         `.${S.ancestors}{position:absolute;top:100%;left:0;z-index:3;display:grid;min-width:145px;max-height:45vh;overflow:auto;margin:0;padding:4px;list-style:none;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:${layer};box-shadow:0 4px 16px rgba(0,0,0,.14)}`,
         `.${S.ancestor}{display:flex;width:100%;padding:6px 8px;text-align:start;border-radius:var(--dsw-radius-xs)}`,
         `:is(.${S.crumb},.${S.ancestor},.${S.folder},.${S.reveal}):hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}`,

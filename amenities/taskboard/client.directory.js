@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
   id: 'fishball-taskboard',
   chunk: 'client.directory.js',
   factory() {
-    function part({ React, h, ui, BOARD, S, HOOK, classes, reducedMotion, iconButton, QuoteGlyph, Notice, Fish, marked, attr, Root }) {
+    function part({ React, h, ui, BOARD, S, HOOK, classes, reducedMotion, iconButton, QuoteGlyph, PRESENCE, usePresence, presenceClass, Notice, Fish, marked, attr, Root }) {
       const { IconChevronLeftOutlineRegular } = ui
       /**
        * The screen header's corner control, icon-only and quiet until hovered: the board's settings gear,
@@ -58,6 +58,8 @@ window.__ModuleLoader__.load({
         const [open, setOpen] = React.useState(false)
         const menu = React.useRef(null)
         const menuId = React.useId()
+        // The "…" list opens and closes with the shared height-and-fade motion.
+        const menuPhase = usePresence(open)
         React.useEffect(() => {
           if (!open) return undefined
           // A press outside the "…" list closes it, as Escape does.
@@ -80,7 +82,7 @@ window.__ModuleLoader__.load({
               type: BOARD.button.type, className: S.crumb, 'aria-label': t('earlierProjects'), title: t('earlierProjects'),
               'aria-expanded': open, 'aria-controls': menuId, [HOOK.action]: BOARD.action.ancestors, onClick: () => setOpen(!open),
             }, BOARD.ellipsis),
-            h('ul', { className: classes(S.ancestors, S.enter), id: menuId, hidden: !open }, folded.map((level) => h('li', { key: level.key }, jump(level, S.ancestor)))))] : null,
+            h('ul', { className: classes(S.ancestors, presenceClass(menuPhase)), id: menuId, hidden: menuPhase === PRESENCE.closed }, folded.map((level) => h('li', { key: level.key }, jump(level, S.ancestor)))))] : null,
         ])
         const onKeyDown = (event) => {
           if (event.key !== BOARD.key.escape || !open) return

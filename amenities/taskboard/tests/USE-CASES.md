@@ -95,6 +95,26 @@ Withdrawn with PW: TBW-V3-03 (a board-only stop did not re-wake edited work: the
 
 Not covered here, verified by lab video evidence (the lead's decision of 2026-12-06): frame-driven row motion — a card's move + recolor on a status change, a card entering, the leaving card's inert clone and its removal. The board measures them from real layout and Animation.finished on page elements; the scripted page has no layout and draws only ref'd elements, and the rendered rows are a static snapshot with no client script, so no frame-driven layout harness exists.
 
+## DISCLOSE: collapse / expand motion (new; the owner's requirements of 2026-12-06, relayed by the lead, change A)
+
+Shared readers: view/motion-cases.mjs `assertOpens` / `assertCloses` (a disclosure's control, region, shown and settled closed
+state); oracle values in view/constants.mjs `MOTION` (expand / collapse tokens) and `DISCLOSE`. The page's matchMedia
+stands for the owner's reduce-motion setting in the scripted rows, Chromium's emulated media in the rendered ones.
+
+| ids | file | technique | what |
+|---|---|---|---|
+| TBM-ST-01 | view (view/project-cases.mjs) | ST, DT | open sections drawn with no motion class; To do closed and reopened by its section toggle / its summary count (DT control × motion): aria-expanded false at once, the cards kept wearing fb-tb-collapse, then the region div#<aria-controls> hidden, empty and still present; reopened wearing fb-tb-expand; reduced motion: the cards gone at once, never fb-tb-collapse |
+| TBM-ST-02 | view (view/card-cases.mjs) | ST, DT | a done row's details toggle: [data-fishball-task-details] opens wearing fb-tb-expand; closed, it is kept wearing fb-tb-collapse, then removed; reduced motion: removed at once |
+| TBM-ST-03 | view (view/directory-cases.mjs) | ST, DT | the "…" list opens wearing fb-tb-expand; closed by the toggle, Escape or a press outside it stays visible wearing fb-tb-collapse, then is hidden; reduced motion (one closer: the rule does not depend on it): hidden at once |
+| TBM-ST-04 | view (view/home-cases.mjs) | ST | Home's zone expand draws the one zone wearing fb-tb-enter; × draws the zones back, each wearing fb-tb-enter |
+| TBM-EP-03 | view (view/motion-cases.mjs) | EP | rendered: the Done region's fb-tb-expand paused at its start is ≤ 1 px high, opacity ≤ 0.05 (drawn at its end); its fb-tb-collapse near its end is flat again (drawn at its start) |
+| TBM-EP-01, EP-02, DT-01 | view | EP, DT | (updated) expand / collapse are shared classes: animation fb-tb-expand 160 ms ease-out and fb-tb-collapse 100 ms ease-in, running; none under reduced motion |
+| TBPV-ST-02, TBD-ST-01 | view | ST | (updated) run with reduced motion, where a section folds and the "…" list closes at once (with motion the content stays for the exit: TBM-ST-01, ST-03) |
+| TBQ-BVA-04 | view (view/owner-action-cases.mjs) | BVA | (updated) laid out with reduced motion: the just-opened Done section's fb-tb-expand starts at height 0, so the boxes are measured at rest |
+
+Not covered: the exact 100 ms exit length in the scripted rows (they only see the content kept right after the close and gone
+within the harness's settle time; the token itself is TBM-EP-02's).
+
 ## TBP3 procedures (new)
 
 Sources: the approved design docs/design/taskboard-procedure/README.md (§n), the owner's answers Q1–Q11 and the lead's

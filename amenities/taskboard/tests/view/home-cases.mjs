@@ -10,10 +10,11 @@
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { contains, findAll, textOf } from 'fishball-test-helpers/react-shim'
-import { AP, BOUND, FIXTURE, HOME, THEME, V3, ZONE } from './constants.mjs'
+import { AP, BOUND, FIXTURE, HOME, MOTION, THEME, V3, ZONE } from './constants.mjs'
 import { DEFAULT_PROJECT, board, boardTab, inChromium, project, session, task } from './page.mjs'
 import { clickBubbling } from './approve-cases.mjs'
 import { tr } from './board-readers.mjs'
+import { hasClass, soon } from './motion-cases.mjs'
 
 const H = HOME.hook
 const id = FIXTURE.id
@@ -340,6 +341,15 @@ export function registerHomeCases() {
     assert.deepEqual([zonesDrawn(tab), sorted(rowsIn(tab, HOME.zone.filter))], [[HOME.zone.filter], sorted(blocked)], 'the Blocked status filter')
     await clearFilter(tab)
     collapsed()
+  })
+  // DISCLOSE A4 (change A): Home's zone expand and × re-draw the zones, each zone section wearing fb-tb-enter.
+  caseTest('TBM-ST-04', 'zone expand and ×', 'Needs you (' + (ZONE.rows + 1) + ' rows) expanded: the one zone drawn wears ' + MOTION.cls.enter + '; × draws the normal zones back, each wearing ' + MOTION.cls.enter, async (c) => {
+    const tab = await home(c, zoneTasks({ needs: ZONE.rows + 1 }))
+    const still = () => zonesDrawn(tab).filter((z) => !hasClass(zoneOf(tab, z), MOTION.cls.enter))
+    await tab.press(expandOf(tab, HOME.zone.needs), 'expand Needs you')
+    assert.ok(await soon(tab, () => zonesDrawn(tab).length === 1 && still().length === 0), 'the expanded zone enters: ' + show({ zones: zonesDrawn(tab), still: still() }))
+    await clearFilter(tab)
+    assert.ok(await soon(tab, () => zonesDrawn(tab).length > 1 && still().length === 0), 'the zones drawn back enter: ' + show({ zones: zonesDrawn(tab), still: still() }))
   })
   /** DT inputs: what is clicked in Home with Needs you 3 rows, Running 2, Blocked 1; `expands`: Needs you expands. */
   const CLICKS = Object.freeze([

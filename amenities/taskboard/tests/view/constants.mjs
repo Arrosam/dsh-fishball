@@ -369,10 +369,13 @@ export const TIP = Object.freeze({
  */
 export const MOTION = Object.freeze({
   styleId: 'fishball-taskboard-style',
-  cls: Object.freeze({ enter: 'fb-tb-enter', exit: 'fb-tb-exit', move: 'fb-tb-move', recolor: 'fb-tb-recolor' }),
+  /** DISCLOSE (the owner's requirements of 2026-12-06, relayed by the lead, change A): expand and collapse join the shared classes. */
+  cls: Object.freeze({ enter: 'fb-tb-enter', exit: 'fb-tb-exit', move: 'fb-tb-move', recolor: 'fb-tb-recolor', expand: 'fb-tb-expand', collapse: 'fb-tb-collapse' }),
   token: Object.freeze({
     enter: Object.freeze({ ms: 160, easing: 'ease-out' }), exit: Object.freeze({ ms: 100, easing: 'ease-in' }),
     move: Object.freeze({ ms: 160, easing: 'ease-out' }), recolor: Object.freeze({ ms: 120 }),
+    /** DISCLOSE: the named animations of the disclosures: expand with the enter token, collapse with the exit token. */
+    expand: Object.freeze({ ms: 160, easing: 'ease-out', animation: 'fb-tb-expand' }), collapse: Object.freeze({ ms: 100, easing: 'ease-in', animation: 'fb-tb-collapse' }),
   }),
   controlMs: 120,
   /** Home's own controls whose colour / state changes transition (test reading: a pulse numeral and a row title). */
@@ -380,6 +383,23 @@ export const MOTION = Object.freeze({
   reduce: Object.freeze({ pattern: /prefers-reduced-motion\s*:\s*reduce/, feature: Object.freeze({ name: 'prefers-reduced-motion', value: 'reduce' }) }),
   /** Harness only: how long the scripted page may take to add a transient class (the longest token plus slack). */
   settleMs: 400,
+})
+/**
+ * DISCLOSE: collapse / expand motion (the owner's requirements of 2026-12-06, relayed by the lead, change A). A Project's
+ * status section (toggle or summary count button; its list region div#<aria-controls>), a condensed task's details
+ * ([data-fishball-task-details]) and the directory's "…" list (ul#<aria-controls>) open wearing fb-tb-expand (grow from
+ * height 0, opacity 0) — sections drawn open on first draw wear no motion class — and close with aria-expanded false at once
+ * while the region keeps its content wearing fb-tb-collapse (shrink to height 0, opacity 0) for the exit; then the section
+ * region is hidden and empty (still present: aria-controls names it), the details region removed, the list hidden. Under
+ * reduced motion they close at once. Home's zone expand / × redraw the zones wearing fb-tb-enter.
+ */
+export const DISCLOSE = Object.freeze({
+  hook: Object.freeze({ details: 'data-fishball-task-details', controls: 'aria-controls', expanded: 'aria-expanded', hidden: 'hidden', id: 'id', count: 'data-fishball-count' }),
+  /**
+   * Test reading of "from / to height 0 and opacity 0" on the rendered region: its box height (px) and opacity within these
+   * at the animation's start (expand) and at `endFraction` of its duration (collapse; harness: the last frame before it ends).
+   */
+  keyframe: Object.freeze({ px: 1, opacity: 0.05, endFraction: 0.999 }),
 })
 /**
  * R3: the independent review's regressions (relayed by the lead, 2026-12-06), from C §4 and the owner's requirements:

@@ -12,11 +12,12 @@ import assert from 'node:assert/strict'
 import { until } from 'fishball-test-helpers/wait'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { contains, findAll, textOf } from 'fishball-test-helpers/react-shim'
-import { DIR, FIXTURE, HOME, Q, TIP } from './constants.mjs'
+import { DIR, DISCLOSE, FIXTURE, HOME, MOTION, Q, TIP } from './constants.mjs'
 import { DEFAULT_PROJECT, board, boardTab, layoutRoot, project, quoteSpy, task, throwingQuoteSpy } from './page.mjs'
 import { crumbs, current } from './project-cases.mjs'
 import { clickBubbling } from './approve-cases.mjs'
 import { assertTip, assertTipLifetime } from './quote-tip-cases.mjs'
+import { assertCloses, assertOpens, reducedMotion } from './motion-cases.mjs'
 
 const H = DIR.hook
 const A = DIR.action
@@ -40,8 +41,9 @@ const TASKS = () => [
   task(3, { project: G }), task(4, { project: K }), task(5),
 ]
 const frame = () => ({ ...board(TASKS(), PROJECTS), procedures: [LIBRARY] })
-async function at(c, open, quotes = quoteSpy()) {
-  const tab = await boardTab(c, { open, quotes })
+/** The tab at `open`; `media` the page's matchMedia (motion-cases reducedMotion), when given. */
+async function at(c, open, quotes = quoteSpy(), media = undefined) {
+  const tab = await boardTab(c, { open, quotes, media })
   await tab.deliver(frame())
   return tab
 }
@@ -124,8 +126,9 @@ export function registerDirectoryCases() {
   }
 
   // ================================================================ the fold's list (ST; the fold's boundary 3 / 4 levels is TBPV-BVA-02)
-  caseTest('TBD-ST-01', 'ancestors list', 'at 5 levels the "…" control opens the list of the folded levels in order (aria-expanded true); Escape closes it; opened again, a press outside closes it', async (c) => {
-    const tab = await at(c, K.id)
+  // Updated, DISCLOSE: run with reduced motion, where the list closes at once (with motion it stays for the exit: TBM-ST-03).
+  caseTest('TBD-ST-01', 'ancestors list', '(updated, DISCLOSE: reduced motion) at 5 levels the "…" control opens the list of the folded levels in order (aria-expanded true); Escape closes it; opened again, a press outside closes it', async (c) => {
+    const tab = await at(c, K.id, quoteSpy(), reducedMotion)
     const more = () => tab.action(A.ancestors)[0]
     const folded = () => crumbs(tab).filter((id) => [R.id, C.id].includes(id))
     assert.deepEqual([String(more().props[H.expanded]), folded()], ['false', []], 'closed at rest')
@@ -137,6 +140,28 @@ export function registerDirectoryCases() {
     await outsidePress(tab)
     assert.deepEqual([String(more().props[H.expanded]), folded()], ['false', []], 'a press outside closes it')
   })
+
+  // DISCLOSE (change A): the list's motion per way of closing it (DT closer × motion; the reduced-motion rule does not depend
+  // on the closer, so one closer stands for it).
+  const CLOSERS = Object.freeze({
+    toggle: (tab) => tab.press(tab.action(A.ancestors)[0], '…'),
+    Escape: (tab) => escape(tab, tab.action(A.ancestors)[0]),
+    'press outside': (tab) => outsidePress(tab),
+  })
+  for (const [closer, reduced] of [['toggle', false], ['Escape', false], ['press outside', false], ['press outside', true]]) {
+    caseTest('TBM-ST-03', closer + (reduced ? ', reduced motion' : ''), 'at 5 levels the "…" list opens ' + (reduced ? '' : 'wearing ' + MOTION.cls.expand + ' ') + 'and closes by ' + closer + ': aria-expanded false at once, ' + (reduced ? 'hidden at once' : 'still visible wearing ' + MOTION.cls.collapse + ', then hidden'), async (c) => {
+      const tab = await at(c, K.id, quoteSpy(), reduced ? reducedMotion : undefined)
+      const listId = () => tab.action(A.ancestors)[0]?.props[DISCLOSE.hook.controls]
+      const list = () => tab.byAttr(DISCLOSE.hook.id, listId())[0]
+      const hidden = () => truthy(list()?.props[DISCLOSE.hook.hidden]) || list()?.props[DISCLOSE.hook.hidden] === ''
+      const d = {
+        what: 'the "…" list', control: () => tab.action(A.ancestors)[0], region: () => [DISCLOSE.hook.id, listId()],
+        shown: () => Boolean(list()) && !hidden(), closed: () => Boolean(list()) && hidden(),
+      }
+      await assertOpens(tab, d, () => tab.press(d.control(), '…'), reduced)
+      await assertCloses(tab, d, () => CLOSERS[closer](tab), reduced)
+    })
+  }
 
   // ================================================================ moves (ST)
   caseTest('TBD-ST-02', 'Back climbs', 'Back from K goes to its parent level each time — Grand three, Child two, Root one, then Home (no Back, no directory) — and each arrival focuses the new current h2', async (c) => {

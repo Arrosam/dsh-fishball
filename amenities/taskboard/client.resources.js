@@ -289,7 +289,7 @@ window.__ModuleLoader__.load({
           tiles: 'fb-tb-tiles', tile: 'fb-tb-tile', tileHead: 'fb-tb-tile-head', tileCounts: 'fb-tb-tile-counts', tileSub: 'fb-tb-tile-sub', needBadge: 'fb-tb-need-badge',
           zoneToggle: 'fb-tb-zone-toggle', peek: 'fb-tb-peek', peekCrop: 'fb-tb-peek-crop', quoteBox: 'fb-tb-quote-box', currentQuote: 'fb-tb-current-quote', tipBelow: 'fb-tb-tip-below',
           // The shared motions: each class names its own @keyframes.
-          enter: 'fb-tb-enter', exit: 'fb-tb-exit', move: 'fb-tb-move', recolor: 'fb-tb-recolor',
+          enter: 'fb-tb-enter', exit: 'fb-tb-exit', move: 'fb-tb-move', recolor: 'fb-tb-recolor', expand: 'fb-tb-expand', collapse: 'fb-tb-collapse',
           stageTools: 'fb-tb-stage-tools', connector: 'fb-tb-connector', endNode: 'fb-tb-end-node', field: 'fb-tb-field', area: 'fb-tb-area', check: 'fb-tb-check', invalid: 'fb-tb-invalid', grid: 'fb-tb-grid',
         }),
       })

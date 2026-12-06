@@ -12,7 +12,7 @@ window.__ModuleLoader__.load({
       reducedMotion, classes, projectTarget, button, iconButton, chevron, disclosure, Chip, codePoints, overChars, sendable,
       SessionList, wakeText, runningText, runningOf, countText, tallyText, Glyph, DeleteDialog, marked,
       FolderSection, FolderRow, StepBadge, LoopMark, sessionsOfStep, isStepReview, currentStepsOf,
-      REVIEW_DECISION, Approve, QuoteGlyph,
+      REVIEW_DECISION, Approve, QuoteGlyph, Collapse,
     }) {
       const {
         IconArchiveOutlineRegular, IconCheckCircleFillRegular, IconCloseCircleFillRegular,
@@ -258,7 +258,7 @@ window.__ModuleLoader__.load({
             hasDetails ? disclosure({ className: S.toggle, open, label: t('showDetails'), onClick: () => view.flip(BOARD.flip.details + task.id) }, chevron()) : null,
             h(OwnerSlot, { task, kind: BOARD.owner.reopen, view })),
           isPending(view, task, BOARD.owner.reopen) ? h('div', { className: S.details }, h(ReopenConfirm, { task, view })) : null,
-          hasDetails && open ? h('div', { className: classes(S.details, S.enter), [HOOK.details]: true }, ...taskFacts(task, view, sessions)) : null)
+          hasDetails ? h(Collapse, { open, attrs: { className: S.details, [HOOK.details]: true } }, ...taskFacts(task, view, sessions)) : null)
       }
 
       const sectionControls = (view, status) => ({
@@ -293,9 +293,8 @@ window.__ModuleLoader__.load({
           const controls = sectionControls(view, status)
           return h('section', { key: status, className: S.group, [HOOK.section]: status, 'aria-label': label },
             h('h3', null, disclosure({ ...controls, className: S.groupToggle, [HOOK.sectionToggle]: status }, chevron(), label)),
-            h('div', { id: view.sectionId(status), hidden: !controls.open }, controls.open
-              ? h('ul', { className: S.list }, rows.map((task) => h(TaskNode, { key: task.id, task, view })))
-              : null))
+            h(Collapse, { open: controls.open, attrs: { id: view.sectionId(status) } },
+              h('ul', { className: S.list }, rows.map((task) => h(TaskNode, { key: task.id, task, view })))))
         })
       }
 

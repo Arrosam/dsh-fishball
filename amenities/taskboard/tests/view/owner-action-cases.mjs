@@ -311,12 +311,14 @@ export function registerOwnerActionCases() {
       ['drop', [P(1, 'blocked')], Q.action.drop, Q.action.drop, false],
       ['reopen', [P(1, 'done')], Q.action.reopen, Q.action.reopen, true],
     ]) {
-      tr('TBQ-BVA-04', label + ' ' + width + ' px', 'at a ' + width + ' px tab the cancel button of the inline ' + label + ' confirmation has the ' + label + ' button\'s box (±' + BOUND.samePx + ' px)', async (c) => {
+      // Updated, DISCLOSE: laid out with reduced motion, so a just-opened Done section (fb-tb-expand, from height 0) is
+      // measured at rest, not mid-animation.
+      tr('TBQ-BVA-04', label + ' ' + width + ' px', '(updated, DISCLOSE: measured at rest, reduced motion) at a ' + width + ' px tab the cancel button of the inline ' + label + ' confirmation has the ' + label + ' button\'s box (±' + BOUND.samePx + ' px)', async (c) => {
         const tab = await onBoard(c, tasks)
         if (needsGroup) await openCompleted(tab)
-        const at = await inChromium(tab, { theme: THEME.light, width }, (page) => page.evaluate(boxProbe, sel(before)))
+        const at = await inChromium(tab, { theme: THEME.light, width, reducedMotion: true }, (page) => page.evaluate(boxProbe, sel(before)))
         await tab.press(actionIn(rowOf(tab, 1), opener)[0], label)
-        const cancel = await inChromium(tab, { theme: THEME.light, width }, (page) => page.evaluate(boxProbe, sel(Q.action.cancel)))
+        const cancel = await inChromium(tab, { theme: THEME.light, width, reducedMotion: true }, (page) => page.evaluate(boxProbe, sel(Q.action.cancel)))
         assert.ok(at && cancel, 'drawn: ' + show([at, cancel]))
         assert.deepEqual(sameBox(cancel, at), [], label + ' ' + show(at) + ' cancel ' + show(cancel))
       })

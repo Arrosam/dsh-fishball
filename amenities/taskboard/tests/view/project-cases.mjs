@@ -11,10 +11,11 @@
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { findAll, textOf } from 'fishball-test-helpers/react-shim'
-import { HARNESS, HOME, HOOK, Q, V3 } from './constants.mjs'
+import { DISCLOSE, HARNESS, HOME, HOOK, MOTION, Q, V3 } from './constants.mjs'
 import { DEFAULT_PROJECT, board, boardTab, pathOf, project, session, task } from './page.mjs'
 import { pulseCounts, tileIds } from './home-cases.mjs'
 import { deferred } from 'fishball-test-helpers/wait'
+import { assertCloses, assertOpens, classOn, reducedMotion } from './motion-cases.mjs'
 
 const H = V3.hook
 const C = V3.copy
@@ -76,8 +77,9 @@ async function home(c, overrides) {
   await tab.deliver(frame(overrides))
   return tab
 }
-async function inProject(c, p) {
-  const tab = await boardTab(c, { open: p.id })
+/** The tab on Project `p`; `media` the page's matchMedia (motion-cases reducedMotion), when given. */
+async function inProject(c, p, media) {
+  const tab = await boardTab(c, { open: p.id, media })
   await tab.deliver(frame())
   return tab
 }
@@ -152,8 +154,9 @@ export function registerProjectCases() {
     await tab.press(tab.byAttr(H.crumb, V3.home)[0], 'Home')
     assert.deepEqual(tab.action(V3.action.deleteProject), [])
   })
-  caseTest('TBPV-ST-02', 'sections', 'open sections start expanded and closed ones collapsed; a section toggle folds and unfolds its cards', async (c) => {
-    const tab = await inProject(c, P.release)
+  // Updated, DISCLOSE: run with reduced motion, where a fold is immediate (with motion the cards stay for the exit: TBM-ST-01).
+  caseTest('TBPV-ST-02', 'sections', '(updated, DISCLOSE: reduced motion) open sections start expanded and closed ones collapsed; a section toggle folds and unfolds its cards', async (c) => {
+    const tab = await inProject(c, P.release, reducedMotion)
     for (const s of V3.order.filter((x) => RELEASE_DIRECT.includes(x))) {
       assert.equal(truthy(tab.byAttr(H.sectionToggle, s)[0]?.props[H.expanded]), !V3.closed.includes(s), s + ' disclosure')
     }
@@ -163,6 +166,36 @@ export function registerProjectCases() {
     await tab.press(tab.byAttr(H.sectionToggle, 'todo')[0], 'To do again')
     assert.ok(cards(tab).includes(tasks()[6].id), 'unfolded')
   })
+
+  // ================================================================ DISCLOSE: a section's motion (ST; DT control × reduced motion)
+  /** Release kit's To do section (direct task 7) as a disclosure opened and closed by `attr` (its toggle or its summary count). */
+  const sectionDisclosure = (tab, attr) => {
+    const status = 'todo'
+    const card = tasks()[6].id
+    const regionId = () => tab.byAttr(H.sectionToggle, status)[0]?.props[DISCLOSE.hook.controls]
+    const region = () => tab.byAttr(DISCLOSE.hook.id, regionId())[0]
+    const hidden = (n) => truthy(n.props[DISCLOSE.hook.hidden]) || n.props[DISCLOSE.hook.hidden] === ''
+    return {
+      what: status + ' by [' + attr + ']', control: () => tab.byAttr(attr, status)[0], region: () => [DISCLOSE.hook.id, regionId()],
+      shown: () => cards(tab).includes(card),
+      // The region stays (aria-controls names it), hidden and empty.
+      closed: () => Boolean(region()) && hidden(region()) && tab.byAttr(Q.hook.task, undefined, [region()]).length === 0,
+    }
+  }
+  for (const [label, attr] of [['section toggle', H.sectionToggle], ['summary count', DISCLOSE.hook.count]]) {
+    for (const reduced of [false, true]) {
+      caseTest('TBM-ST-01', label + (reduced ? ', reduced motion' : ''), 'Release kit\'s open sections are drawn with no motion class; its ' + label + ' closes To do (aria-expanded false at once; ' + (reduced ? 'the cards gone at once, never ' + MOTION.cls.collapse : 'the cards kept wearing ' + MOTION.cls.collapse + ', then the region hidden and empty but present') + ') and opens it again (' + (reduced ? 'shown' : 'wearing ' + MOTION.cls.expand) + ')', async (c) => {
+        const tab = await inProject(c, P.release, reduced ? reducedMotion : undefined)
+        const d = sectionDisclosure(tab, attr)
+        await tab.settle()
+        const open = V3.order.filter((s) => RELEASE_DIRECT.includes(s) && !V3.closed.includes(s))
+        const moving = open.filter((s) => [MOTION.cls.expand, MOTION.cls.collapse].some((cls) => classOn(tab, DISCLOSE.hook.id, tab.byAttr(H.sectionToggle, s)[0]?.props[DISCLOSE.hook.controls], cls)))
+        assert.deepEqual(moving, [], 'sections drawn open on first draw wear no motion class')
+        await assertCloses(tab, d, () => tab.press(d.control(), d.what), reduced)
+        await assertOpens(tab, d, () => tab.press(d.control(), d.what), reduced)
+      })
+    }
+  }
 
   // ================================================================ the breadcrumb (BVA over the depth)
   for (const [label, p, omitted] of [['depth 2', P.distribution, []], ['depth 3', P.desktop, [P.release]], ['depth 5', P.signing, [P.release, P.distribution, P.desktop]]]) {

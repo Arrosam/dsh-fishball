@@ -6,9 +6,10 @@
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { findAll, textOf } from 'fishball-test-helpers/react-shim'
-import { FIXTURE, HOOK, Q } from './constants.mjs'
+import { DISCLOSE, FIXTURE, HOOK, MOTION, Q } from './constants.mjs'
 import { board, session, task } from './page.mjs'
 import { CLOSED_SECTIONS, H, MOCK, P, completedCount, id, legendOf, norm, onBoard, openCompleted, own, ownBy, ownText, rowOf, sectionToggle, segments, show, summary } from './board-readers.mjs'
+import { assertCloses, assertOpens, reducedMotion } from './motion-cases.mjs'
 
 export function registerCardCases() {
   // ================================================================ B: the summary header
@@ -132,6 +133,24 @@ export function registerCardCases() {
     assert.equal(completedCount(tab), 3, 'three closed tasks across Done and Dropped')
     for (const status of CLOSED_SECTIONS) assert.equal(String(sectionToggle(tab, status)?.props[H.expanded]), 'false', status + ' starts collapsed')
   })
+  // DISCLOSE (change A): a condensed (closed) task's details disclosure. Test data: a done task with a note to disclose.
+  for (const reduced of [false, true]) {
+    caseTest('TBM-ST-02', reduced ? 'details, reduced motion' : 'details', 'a done row\'s details toggle opens [' + DISCLOSE.hook.details + '] (' + (reduced ? 'shown' : 'wearing ' + MOTION.cls.expand) + ') and closes it: aria-expanded false at once, ' + (reduced ? 'the region removed at once' : 'the region kept wearing ' + MOTION.cls.collapse + ', then removed'), async (c) => {
+      const tab = await onBoard(c, [P(1, 'done', { note: 'fbtest details note' })], reduced ? { media: reducedMotion } : {})
+      await openCompleted(tab)
+      const details = () => ownBy(rowOf(tab, 1), DISCLOSE.hook.details)
+      const d = {
+        what: 'the done row\'s details',
+        control: () => own(rowOf(tab, 1)).find((n) => n.tag === HOOK.button && n.props[DISCLOSE.hook.expanded] !== undefined),
+        region: () => [DISCLOSE.hook.details, undefined],
+        shown: () => details().length > 0,
+        closed: () => details().length === 0,
+      }
+      assert.ok(d.control() && !d.shown(), 'precondition: a details toggle, closed')
+      await assertOpens(tab, d, () => tab.press(d.control(), 'details toggle'), reduced)
+      await assertCloses(tab, d, () => tab.press(d.control(), 'details toggle'), reduced)
+    })
+  }
   caseTest('TBQ-EP-10', 'other session', 'in a session other than the manager\'s the tab shows no board (no task row, no quote button)', async (c) => {
     const tab = await onBoard(c, [P(1, 'todo')], { sessionId: FIXTURE.otherSession })
     assert.deepEqual([tab.byAttr(H.task).length, tab.byAttr(H.quote).length], [0, 0])

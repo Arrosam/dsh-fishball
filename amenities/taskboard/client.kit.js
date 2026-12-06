@@ -98,6 +98,7 @@ window.__ModuleLoader__.load({
       const statusText = (t, status) => vocabText(t, BOARD.vocab.status, status)
       // A DSH session id may begin with its kind ("session-…"): drop that word so the short id tells sessions apart.
       const shortIdOf = (sessionId) => BOARD.shortId.prefix + String(sessionId).replace(BOARD.shortId.kind, '').slice(0, BOARD.shortId.length)
+      const PRESENCE = Object.freeze({ open: 'open', opening: 'opening', closing: 'closing', closed: 'closed' })
       /** Whether the owner asked for reduced motion (then no part of the board animates). */
       const reducedMotion = () => globalThis.matchMedia?.(BOARD.motion.query).matches === true
       /** Class names joined, the empty ones left out. */
@@ -124,6 +125,36 @@ window.__ModuleLoader__.load({
       const QuoteGlyph = ({ className = S.quoteMark }) => h('span', { className, 'aria-hidden': true },
         h('svg', { width: BOARD.smallIcon, height: BOARD.smallIcon, viewBox: BOARD.quoteGlyph.viewBox, fill: 'none' },
           h('path', { d: BOARD.quoteGlyph.path, stroke: 'currentColor', strokeWidth: BOARD.quoteGlyph.stroke, strokeLinejoin: 'round' })))
+      /**
+       * Whether something that opens and closes is drawn: `'opening'` once opened after its first draw,
+       * `'open'` as first drawn open, `'closing'` for the exit token's time after it closed (none under reduced
+       * motion), then `'closed'`. Its parts stay mounted while it closes, so the close can be seen.
+       */
+      function usePresence(open) {
+        const [phase, setPhase] = React.useState(open ? PRESENCE.open : PRESENCE.closed)
+        // Derived from `open` during render (React's adjusting-state pattern), so no frame shows the old phase.
+        if (open && (phase === PRESENCE.closed || phase === PRESENCE.closing)) setPhase(PRESENCE.opening)
+        if (!open && (phase === PRESENCE.open || phase === PRESENCE.opening)) setPhase(reducedMotion() ? PRESENCE.closed : PRESENCE.closing)
+        React.useEffect(() => {
+          if (phase !== PRESENCE.closing) return undefined
+          const timer = setTimeout(() => setPhase(PRESENCE.closed), BOARD.motion.exit.ms)
+          return () => clearTimeout(timer)
+        }, [phase])
+        return phase
+      }
+      /** The shared motion class of a presence phase: it grows open or shrinks shut (client.style.js). */
+      const presenceClass = (phase) => (phase === PRESENCE.opening ? S.expand : phase === PRESENCE.closing ? S.collapse : undefined)
+      /**
+       * A region that opens and closes with the shared height-and-fade motion (a status section's list, a
+       * closed task's details). `attrs` are its own (id, class, hooks); closed, it is hidden and empty.
+       */
+      function Collapse({ open, attrs = {}, children }) {
+        const phase = usePresence(open)
+        const shown = phase !== PRESENCE.closed
+        // A region a control names (`attrs.id`, its aria-controls) stays as an empty hidden element when closed.
+        if (!shown && attrs.id === undefined) return null
+        return h('div', { ...attrs, className: classes(attrs.className, presenceClass(phase)), hidden: !shown }, shown ? children : null)
+      }
       /** A line for the user: an error is an alert, anything else a polite status. */
       const Notice = ({ text, error = false, extra }) => h('p', { className: classes(error ? S.error : S.notice, S.enter), role: error ? 'alert' : 'status', ...extra }, text)
       const Empty = ({ t }) => h('p', { className: S.empty, [HOOK.empty]: true }, t('empty'))
@@ -216,7 +247,7 @@ window.__ModuleLoader__.load({
       return {
         statuses, url, list, request, useLanguage, outcomeOf, useWrite, isOpen, openOf, isCompleted,
         openStatusesOf, vocabText, statusText, reducedMotion, classes, joinText, countLabel, projectTarget, button,
-        iconButton, chevron, disclosure, Chip, QuoteGlyph, Notice, Empty, Section, Fish, codePoints, overChars, sendable,
+        iconButton, chevron, disclosure, Chip, QuoteGlyph, PRESENCE, usePresence, presenceClass, Collapse, Notice, Empty, Section, Fish, codePoints, overChars, sendable,
         SessionList, wakeText, runningText, runningOf, countText, tallyText, Glyph, glyphIcon, DeleteDialog,
         marked, attr, Root,
         FolderIcon, FolderSection, FolderRow,
