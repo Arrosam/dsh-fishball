@@ -20,24 +20,17 @@ import { JournalSchema, ManifestSchema, PointerSchema, SeqMapSchema } from './sc
 import { createDurableFiles, DURABLE, serialize } from './durable.js'
 import { HistoryError } from './errors.js'
 
-const { state: STATE, onFailure: ON_FAILURE, logCode: CODE } = HISTORY
+const { state: STATE, logCode: CODE } = HISTORY
 
 const JOURNAL = Object.freeze({
   // chat.json holds a session id and two short fields; anything larger is not ours (session.js's
   // established limit, which older cores still apply when they read the extended pointer).
   pointerChars: 4096,
-  /** The failure edges each HISTORY.onFailure policy allows (§2.10); defer stays put. */
-  failureEdges: Object.freeze({
-    [ON_FAILURE.rollBack]: Object.freeze([STATE.rolledBack, STATE.paused]),
-    [ON_FAILURE.rollBackUnlessWritten]: Object.freeze([STATE.rolledBack, STATE.paused]),
-    // A deferral journals nothing; a failure that is not one (a stale plan's rebuild) still ends the generation.
-    [ON_FAILURE.defer]: Object.freeze([STATE.rolledBack, STATE.paused]),
-  }),
   /**
-   * `done` is terminal for the table but still watched (§2.10 I5, I6): a pointer moved back to the source or a late
-   * write to it ends the generation rolled-back (the flip) or paused.
+   * The failure edges of every running state, and the two that still leave `done` (§2.10 I5, I6: a pointer moved back
+   * to the source, a late write). What a failure leads to is settle's decision (recovery.js); a deferral journals nothing.
    */
-  doneEdges: Object.freeze([STATE.rolledBack, STATE.paused]),
+  ends: Object.freeze([STATE.rolledBack, STATE.paused]),
   /** Journal fields fixed for a generation's whole life. */
   identity: Object.freeze(['version', 'generation', 'sourceSessionId', 'trigger']),
   /** HistoryError.reason of a write the state machine refuses. */
@@ -57,12 +50,12 @@ const JOURNAL = Object.freeze({
  * (no table row) admit nothing.
  */
 export function legalTransition(from, to) {
-  if (from === STATE.done) return JOURNAL.doneEdges.includes(to)
+  if (from === STATE.done) return JOURNAL.ends.includes(to)
   const row = Object.hasOwn(HISTORY.transitions, from) ? HISTORY.transitions[from] : undefined
   if (row === undefined) return false
   if (to === from || to === row.next) return true
   if (to === STATE.planned && HISTORY.recovery.reuseArchives.includes(from)) return true
-  return JOURNAL.failureEdges[row.onFailure].includes(to)
+  return JOURNAL.ends.includes(to)
 }
 
 /** A pointer without `generation` is generation 0: what older cores wrote (never rotated). */
