@@ -51,7 +51,7 @@ const JOURNAL = Object.freeze({
  * (no table row) admit nothing.
  */
 export function legalTransition(from, to) {
-  if (from === STATE.done) return JOURNAL.ends.includes(to)
+  if (from === STATE.done || HISTORY.legacyStates.includes(from)) return JOURNAL.ends.includes(to)
   const row = Object.hasOwn(HISTORY.transitions, from) ? HISTORY.transitions[from] : undefined
   if (row === undefined) return false
   if (to === from || to === row.next) return true

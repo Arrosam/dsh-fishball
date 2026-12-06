@@ -10,7 +10,7 @@ import { HISTORY } from './constants.js'
 
 const id = () => Schema.string().min(1)
 const seq = () => Schema.natural()
-const states = Schema.union(Object.values(HISTORY.state))
+const states = Schema.union([...Object.values(HISTORY.state), ...HISTORY.legacyStates])
 /**
  * An optional object with required fields. schemastery resolves an absent plain object to `{}` and
  * then demands its required fields; a one-member union leaves an absent value absent.
