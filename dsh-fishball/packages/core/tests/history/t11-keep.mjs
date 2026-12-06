@@ -229,6 +229,7 @@ export function registerKeepCases() {
   registerAgree(t)
   registerDur(t)
   registerOcc()
+  registerPage(t)
 }
 
 // ============================================================== HT-V3-PUB: I2 publication is a compare-and-swap
@@ -759,6 +760,42 @@ function registerOcc() {
       const turns = (await moduleOf('projection')).project((await b.valid()).slice(from), { sessionId: FIX.session })
       const sends = turns.flatMap((turn) => turn.assistant).filter((entry) => entry.kind === OCC.legacySent)
       assert.deepEqual(plain(sends), kept.map((i) => ({ blocks: [text(OCC.sends[i])], sources: [{ sessionId: FIX.session, seq: calls[i].seq }], kind: OCC.legacySent })))
+    })
+  }
+}
+
+// ============================================================== HT-V3-PAGE: X1 names the manager again right after an ordinary roll back
+function registerPage(t) {
+  /** [row, arrange(p, box) → options for s.open: a non-crash failure after publication, the successor unwritten]. */
+  const FAILURES = [
+    ["a participant's forward rebind rejects", () => ({})],
+    ['the reopen of the successor rejects', (box) => ({ portWrap: (port) => Object.freeze({ ...port, reopen: async (...args) => {
+      if (box.reopenFailed) return port.reopen(...args)
+      box.reopenFailed = true
+      throw hostError()
+    } }) })],
+  ]
+  for (const [row, arrange] of FAILURES) {
+    t('HT-V3-PAGE-ST-01', row, row + ' after publication (successor unwritten): the flip ends the job rolled-back (history-step-failed) with chat.json on the source, and X1 (session.sessionId()) names the source right after the job, without another activateAttached; every participant on the source, nothing deleted', async (tc) => {
+      const s = t9Scope(tc)
+      const box = {}
+      const p = await s.open({ coordinator: 'rotation', seed: true, newId: taggedId, ...arrange(box) })
+      if (row.includes('rebind')) failForward(p)
+      const source = sourceOf(s)
+      await p.manager.activate()
+      assert.equal(p.manager.sessionId(), source, 'harness: X1 does not name the source before the job')
+      if (await resumeOnce(p) === HUNG) assert.fail('the job hung')
+      if (!row.includes('rebind')) assert.ok(box.reopenFailed, 'harness: the reopen was not failed')
+      else assert.ok(p.failedOnce, 'harness: the rebind was not failed')
+      const j = await s.home.latest()
+      assert.equal(j.state, S.rolledBack, 'the generation is ' + show({ state: j.state, failure: j.failure }) + ', expected rolled-back')
+      assert.equal(j.failure?.code, V3.code.stepFailed, 'failure code')
+      assert.deepEqual(await s.home.pointer(), { sessionId: source }, 'chat.json')
+      assert.equal(p.manager.sessionId(), source, 'X1 does not name the source manager right after the job')
+      assert.equal(idOf(p.port.live()), source, 'the live manager is not the source')
+      assertReferences([p], source, source)
+      await assertStored(p, [source, ...idsOf(j)])
+      assert.ok(await s.home.backupExists(j.generation), 'the backup was deleted')
     })
   }
 }
