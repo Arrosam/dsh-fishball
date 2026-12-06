@@ -85,7 +85,7 @@ export function applyWith(ctx, value, overrides) {
       if (stopped || disposed) return
       ports.clearTimeout(timeout)
       // The watcher combines active deadlines; a paused watcher may still report its last
-      // poll deadline for status, which must not schedule a tick.
+      // reconnect deadline for status, which must not schedule a tick.
       const dueAt = status.nextTickAt
       if (!Number.isFinite(dueAt)) return
       timeout = ports.setTimeout(() => { void tick() }, Math.min(TIMER.maxMs, Math.max(TIMER.minMs, dueAt - now())))
@@ -147,7 +147,7 @@ export function applyWith(ctx, value, overrides) {
       lifetime.register(manager.registerSetup(name, (agentCtx, live) => {
         if (!stopped) mountRules(agentCtx, live, activeManager, rules)
       }))
-      // No manager activation is needed to poll. This promise is owned by shadow.close().
+      // No manager activation is needed to read the Inbox. This promise is owned by shadow.close().
       void tick()
     }
 
@@ -166,7 +166,7 @@ export function applyWith(ctx, value, overrides) {
       stopped = true
       cancelReady?.()
       ports.clearTimeout(timeout)
-      // Stop polling now, as before the lifetime existed; release() reports a failed close.
+      // Stop reading the Inbox now, as before the lifetime existed; release() reports a failed close.
       Promise.resolve(shadow?.close()).catch(() => {})
       // Withdraw now; a store still opening is released when its open settles, so a new
       // compatible instance (which waits on this promise) can reacquire the account lease.

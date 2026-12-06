@@ -9,7 +9,7 @@ const CODE = Object.freeze({ ready: 'ready', noIdle: 'no-idle', rate: 'rate-limi
   model: 'model-unavailable', invalid: 'invalid-output', missing: 'body-unavailable', budget: 'budget-exhausted' })
 const WATCH_CODES = new Set([CODE.rate, CODE.epoch, CODE.auth, CODE.tls, CODE.busy])
 const CONNECTED = new Set([CODE.ready, CODE.noIdle])
-// Credential and certificate failures stop polling until the owner acts; a rate limit only defers it.
+// Credential and certificate failures stop reading the Inbox until the owner acts; a rate limit only defers it.
 const PAUSE_CODES = new Set([CODE.auth, CODE.tls])
 const BACKOFF_CODES = new Set([CODE.rate, ...PAUSE_CODES])
 const PROBE_CODES = new Set([CODE.rate, CODE.model, 'unavailable', 'timeout', 'model-failed'])
@@ -45,7 +45,8 @@ export function createShadow({ store, mail, model, wake, now = Date.now, jitter 
   // and at nextPollAt, the reconnect retry after a failure (provider cooldowns outlive restart).
   let nextPollAt = store.read(({ health }) => CONNECTED.has(health.watch) ? null : health.nextPollAt)
   let inboxChanged = nextPollAt === null
-  const watchDue = () => !authenticationPaused && (inboxChanged || (nextPollAt !== null && nextPollAt <= now()))
+  // A pending reconnect backoff wins over an announcement, so a server that drops every pass is not retried at once.
+  const watchDue = () => !authenticationPaused && (nextPollAt !== null ? nextPollAt <= now() : inboxChanged)
   const patch = fn => store.change(state => { lifetime.throwIfAborted(); return fn(state) })
   const delivery = createDelivery({ store, wake, patch, now, signal: controller.signal, on })
   // Shutdown and store failures end the tick; a newer settings generation only ends this unit of work.
@@ -55,7 +56,7 @@ export function createShadow({ store, mail, model, wake, now = Date.now, jitter 
   }
 
   async function watch() {
-    // An owner Save (Off included) ends this poll: it must not read headers, move the cursor or count a failure.
+    // An owner Save (Off included) ends this read: it must not read headers, move the cursor or count a failure.
     const active = generation.signal
     const signal = operation(active)
     // Cleared before reading, so mail announced during this pass is read by the next one.
@@ -96,7 +97,7 @@ export function createShadow({ store, mail, model, wake, now = Date.now, jitter 
       const health = store.read(state => state.health)
       const code = WATCH_CODES.has(cause?.code) ? cause.code : 'unavailable'
       const failures = Math.min(health.failures + 1, Math.ceil(Math.log2(TIME.reconnectMaxMs / TIME.reconnectMs)) + 1)
-      const delay = Math.round(Math.min(TIME.reconnectMaxMs, TIME.reconnectMs * (2 ** failures) * (1 + Math.max(0, Math.min(1, jitter())) / 4)))
+      const delay = Math.round(Math.min(TIME.reconnectMaxMs, TIME.reconnectMs * (2 ** (failures - 1)) * (1 + Math.max(0, Math.min(1, jitter())) / 4)))
       authenticationPaused = PAUSE_CODES.has(code)
       nextPollAt = authenticationPaused ? null : at + Math.min(Math.max(delay, hint(cause)), Number.MAX_SAFE_INTEGER - at)
       await patch(state => Object.assign(state.health, { watch: code, failures, nextPollAt }))
@@ -200,7 +201,12 @@ export function createShadow({ store, mail, model, wake, now = Date.now, jitter 
     const counts = Object.fromEntries(Object.values(STATE).map(kind => [kind, 0]))
     for (const row of state.rows) counts[row.state] += 1
     const at = now()
-    const timer = enabled && !controller.signal.aborted ? [authenticationPaused ? null : inboxChanged ? at : nextPollAt,
+    // Left-over work keeps its own time now that no poll tick picks it up: unread pending rows (while the Inbox
+    // can be read) and the earliest held retry.
+    const classifiable = !BACKOFF_CODES.has(health.watch)
+    const retries = state.rows.filter(row => row.state === STATE.held && row.retryAt !== null).map(row => row.retryAt)
+    const timer = enabled && !controller.signal.aborted ? [authenticationPaused ? null : nextPollAt ?? (inboxChanged ? at : null),
+      classifiable && counts.pending ? at : null, classifiable && retries.length ? Math.min(...retries) : null,
       nextDigestAt(state, state.ownerSettings, at), canSeal(state) ? importantDueAt(state) : null,
       headOf(state) ? dispatchAt(state) ?? at : null].filter(n => n !== null) : []
     return { enabled, cursor, health, counts, batches, lastDigest: state.lastDigest,
@@ -216,7 +222,8 @@ export function createShadow({ store, mail, model, wake, now = Date.now, jitter 
     delivery.revoke()
     generation.abort()
     generation = new AbortController()
-    // Off holds no connection; on again reconnects and catches up from the stored cursor.
+    // Off holds no connection; on again reconnects and catches up from the stored cursor (any Save while on also
+    // reads the Inbox once, which is harmless).
     if (running()) mailChanged()
     else mail.disconnect?.()
   }
