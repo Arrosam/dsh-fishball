@@ -48,7 +48,8 @@
  * - ledger: every owner message occurrence a session durably accepted (the fixture's genuine owner text blocks, and
  *   each unique message the test wrote, recorded only after its user/message line was read back from the session's
  *   JSONL file) is found by sessionQuery.searchSessions (cwd = the manager's) in a session of the archive chain, and
- *   readSession of that session holds a user/message (not a checkpoint) with that text block (card envelope dropped);
+ *   readSession of that session holds it as a block of a genuine owner message (user/message, source kind user, no
+ *   principal; card envelope dropped), never only in an assistant message, a checkpoint, a notice or metadata;
  * - unrelated: both unrelated session folders are byte-identical to their state before the first rotation;
  * - kept (I1): at every faults-port call, after every process and at the end, every file that ever existed under
  *   <home>/sessions and every history backup still exists; a backup is byte-identical; a session file holds its
@@ -92,7 +93,7 @@ const REQ = Object.freeze({
   /** §2.1 layout under <home>/fishball; §2.10 I2's aside copy and temp. */
   files: Object.freeze({ history: 'history', journal: 'journal.json', manifest: 'manifest.json', backup: 'backup', prevSuffix: '.prev', sessions: 'sessions', lock: 'session.lock', temp: '.tmp' }),
   event: Object.freeze({ user: 'user/message', title: 'session/title' }),
-  ownerKind: 'user', checkpointKind: 'compact-checkpoint', textBlock: 'text',
+  ownerKind: 'user', textBlock: 'text',
   /** The page hides a question card's JSON envelope; archives keep the readable lines only (§2.2 project). */
   cardSuffix: '\n\nFishball question card answer: ',
   role: Object.freeze({ source: 'source', successor: 'successor', archive: 'archive' }),
@@ -208,12 +209,14 @@ async function pollUntil(fn, ms) {
 }
 /** An owner message's readable text: the page hides a card answer's envelope. */
 const readable = (text) => text.split(REQ.cardSuffix)[0]
-/** Genuine owner text blocks of a log (§2.2: user/message, source kind user, no principal), envelope dropped. */
-const ownerTexts = (events) => [...new Set(events.filter((e) => e.type === REQ.event.user && e.data?.source?.kind === REQ.ownerKind && !e.data?.principal)
-  .flatMap((e) => (e.data.content ?? []).filter((b) => b.type === REQ.textBlock).map((b) => readable(b.text)).filter((t) => t.trim() !== '')))]
-/** An owner event holding text: a user/message (not a checkpoint) with that text block. */
-const holds = (event, text) => event?.type === REQ.event.user && event.data?.source?.kind !== REQ.checkpointKind
-  && (event.data?.content ?? []).some((b) => b.type === REQ.textBlock && readable(b.text) === text)
+/** A genuine owner message (§2.2 ownerMessage): a user/message whose source kind is the owner's, without a principal. */
+const isOwner = (e) => e?.type === REQ.event.user && e.data?.source?.kind === REQ.ownerKind && !e.data?.principal
+/** An event's readable, non-blank text blocks, in order. */
+const textsOf = (e) => (e.data?.content ?? []).filter((b) => b.type === REQ.textBlock).map((b) => readable(b.text)).filter((t) => t.trim() !== '')
+/** Genuine owner text blocks of a log, envelope dropped. */
+const ownerTexts = (events) => [...new Set(events.filter(isOwner).flatMap(textsOf))]
+/** Authorship: text is a block of a genuine owner message (never an assistant message, a checkpoint, a notice or metadata). */
+const holds = (event, text) => isOwner(event) && textsOf(event).includes(text)
 /** The JSONL lines of a session file as events (the header and torn lines skipped). */
 const linesOf = (bytes) => String(bytes).split('\n').flatMap((line) => { try { return [JSON.parse(line)] } catch { return [] } })
 
