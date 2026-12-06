@@ -155,8 +155,8 @@ export function createJournalStore({ directory, pointerFile, files = createDurab
 
   /** A pointer chat.json may hold: valid, and within the limit older cores (which read only `sessionId`) apply. */
   function pointerOf(pointer) {
-  }
-
+    const valid = validated(PointerSchema, pointer, CODE.publishFailed)
+    if (serialize(valid).length > JOURNAL.pointerChars) throw new HistoryError(CODE.publishFailed, DURABLE.read.tooLarge)
     return valid
   }
 
@@ -171,27 +171,6 @@ export function createJournalStore({ directory, pointerFile, files = createDurab
   }
 
   /**
-   * The first manager's record (session.js): written only while no valid pointer exists, inside the manager's
-   * activation slot, so it never races a rotation (which needs a pointer); a damaged file it replaces was never ours.
-   */
-  async function recordPointer(pointer) {
-    const valid = pointerOf(pointer)
-    await files.writeJson(pointerFile, valid)
-   * The rotation's switch (§2.10 I2): chat.json becomes `pointer` only while it holds `expected` (durable.js swap);
-   * `check` runs right before the switch.
-   */
-  async function writePointer(pointer, expected, check) {
-    /** `<home>/fishball`: the topmost folder history makes durable (durable.js makeDirectory). */
-    directory,
-    const valid = pointerOf(pointer)
-    await files.swap(pointerFile, valid, expected, check)
-    return valid
-  }
-
-  /**
-    recordPointer,
-    /** A crash inside a switch left no chat.json: its aside copy goes back (start-up recovery, before any read). */
-    repairPointer: () => files.repair(pointerFile),
    * The first manager's record (session.js): written only while no valid pointer exists, inside the manager's
    * activation slot, so it never races a rotation (which needs a pointer); a damaged file it replaces was never ours.
    */
@@ -202,6 +181,8 @@ export function createJournalStore({ directory, pointerFile, files = createDurab
   }
 
   return Object.freeze({
+    /** `<home>/fishball`: the topmost folder history makes durable (durable.js makeDirectory). */
+    directory,
     paths,
     /** The rotation's process lock (fence.js), beside the generation folders. */
     lockFile: path.join(historyFolder, HISTORY.files.lock),

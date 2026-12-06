@@ -83,8 +83,6 @@ const MANAGER_SESSION = Object.freeze({
     recoveryRefused: 'history trim recovery keeps the manager unactivated (%s)',
     /** chat.json was moved by something else to a session the manager neither recorded nor replaced (history trim §2.10 I5). */
     pointerStrayed: 'the manager pointer was moved to session %s by something else; the manager stays unactivated until a restart',
-    /** chat.json was moved by something else to a session the manager neither recorded nor replaced (history trim §2.10 I5). */
-    pointerStrayed: 'the manager pointer was moved to session %s by something else; the manager stays unactivated until a restart',
     resumeFailed: 'Fishball session %s could not be resumed (%s)',
     recreated: 'Fishball session %s has no log; it is created again under the same id',
     storedElsewhere: 'Fishball session %s is stored under another folder (moved home); it stays outside the current folder\'s workspace',
@@ -246,10 +244,6 @@ export function createManagerSession(ctx, options) {
   // The pointer as last read or written (history trim's port reads it; sessionId is its sessionId).
   let pointer
   // The session id the current pointer replaced (history trim §2.8 layer 2): deliveries still keyed by
-  // A pointer moved to a session neither recorded nor replaced (history trim §2.10 I5): no activation until a restart.
-  let strayed = false
-  // History's listeners for a pointer this module followed back to the replaced session (followDisk).
-  const movedListeners = new Set()
   // it, such as a reminder before its rebind, resolve to the manager instead of resuming the old log.
   let replacedId
   // A pointer moved to a session neither recorded nor replaced (history trim §2.10 I5): no activation until a restart.
@@ -379,7 +373,7 @@ export function createManagerSession(ctx, options) {
   function agentOptions(selection) {
     return selection === undefined ? {} : { ...selection }
   }
-    adopt(await historyFiles.recordPointer({ sessionId: id }))
+
   /**
    * Write the record before the Session exists, as the legacy lifecycle does: a crash between
    * the two must not make the next start create a second Session.
@@ -663,49 +657,14 @@ export function createManagerSession(ctx, options) {
     syncModel(live, read.selection)
     agent = live
     announce()
+    // The factory has now published the fully configured scope. Recovery may drive
+    // the agent, so it must never run inside the composition-only setup callback.
+    await published(live)
+    return live
+  }
+
   /**
    * One preparation owner: concurrent activations share it. Each first follows the pointer on disk (history trim
-   * §2.10 I5), so no activation is admitted to a manager the disk no longer names.
-   */
-    // the agent, so it must never run inside the composition-only setup callback.
-    activation ??= (async () => {
-      await followDisk()
-      return liveAgent() ?? open()
-    })().finally(() => { activation = undefined })
-    return activation
-  }
-
-  /**
-   * A pointer on disk that differs from the one this module last adopted was moved by something else (history trim
-   * §2.10 I5): the stale manager is stood down (refused while it is busy, so the page retries). Back to the session
-   * the current pointer replaced, the manager follows it and history is told, so it moves the references too; to any
-   * other session, nothing is activated until a restart decides (fail closed: a foreign session is never resumed as
-   * the manager mid-flight). An unreadable or absent pointer is not followed (readRecord's rules apply at start).
-   */
-  async function followDisk() {
-    if (strayed) sessionFailed()
-    const disk = await historyFiles.readPointer().catch(() => undefined)
-    if (disk === undefined || disk.sessionId === sessionId) return
-    await published(live)
-    if (live !== undefined) await standDown(live).catch(() => sessionFailed())
-    if (sessionId !== undefined && disk.sessionId !== replacedId) {
-      strayed = true
-      logger?.warn(MANAGER_SESSION.log.pointerStrayed, disk.sessionId)
-      sessionFailed()
-  /**
-    adoptPublished(disk)
-    emitIsolated(movedListeners, disk.sessionId)
-  }
-
-  /** Dispose an idle manager this module owns; a busy or foreign-owned one defers before anything changes. */
-  async function standDown(live) {
-    const handle = handles.get(live)
-    if (handle === undefined) throw deferred(HISTORY.rotation.defer.notOwned)
-    // runMaintenance refuses an agent with active work; the coordinator awaited whenIdle() before its quiesce.
-    try { await live.runMaintenance(async () => {}) } catch (error) { throw deferred(HISTORY.rotation.defer.busy, error) }
-    agent = undefined
-    announce()
-    return handle.dispose()
    * §2.10 I5), so no activation is admitted to a manager the disk no longer names.
    */
   function prepare() {
@@ -798,20 +757,25 @@ export function createManagerSession(ctx, options) {
    */
   async function applyModel() {
     if (liveAgent() === undefined) {
+      // No live manager to apply to. An open in flight read the setting before this change: a
+      // newer read makes it apply the newest setting (`open`). Without one nothing is read.
+      if (activation !== undefined) await latestSelection()
+      return
     }
     const { selection } = await latestSelection()
     // The agent may have closed or been replaced while the catalog was read.
-        if (live !== undefined) await standDown(live)
+    const live = liveAgent()
+    if (live !== undefined) syncModel(live, selection)
+  }
+
+  /**
    * The live manager's model as it runs now, or `undefined` with no live manager (it activates
    * nothing). The bridge façade's image gate reads it per call (the model can change between turns).
    */
   function currentModel() {
-      // I5: the pointer on disk, not this cache, names the session that reopens. It is attached at once, so X1 names
-      // the manager again right after a quiesce (a roll back included) without waiting for the page's next activation.
-      await followDisk()
-      const reopened = await open()
-      await tryAttach(reopened)
-      return reopened
+    const live = liveAgent()
+    if (live === undefined) return undefined
+    try { return selectionOf(modelPortOf(live).current()) } catch { return undefined }
   }
 
   /**
@@ -819,11 +783,11 @@ export function createManagerSession(ctx, options) {
    * delegated to next(); Fishball's own is returned live or resumed here.
    */
   function resolveAgent(id, next) {
-   * Publish history's pointer (the commit point, §2.10 I2): a compare-and-swap from `expected`, `check` right before
-   * it, then the recorded one. After an error the pointer on disk decides (quiesce re-adopts it).
+    if (typeof next !== 'function') throw usage(MANAGER_SESSION.message.next)
+    if (sessionId === undefined || (id !== sessionId && id !== replacedId)) return next()
     return activate()
-  async function publish(next, expected, check) {
-    adoptPublished(await historyFiles.writePointer(next, expected, check))
+  }
+
   /**
    * History trim's quiesce (ARCHITECTURE.md §2.7 session port): hold the activation slot, dispose an
    * idle manager this module owns, run `fn`, then let the slot open the session the pointer names
@@ -842,9 +806,12 @@ export function createManagerSession(ctx, options) {
       } catch (error) {
         outcome.reject(error)
       }
-      // I5: the pointer on disk, not this cache, names the session that reopens.
+      // I5: the pointer on disk, not this cache, names the session that reopens. It is attached at once, so X1 names
+      // the manager again right after a quiesce (a roll back included) without waiting for the page's next activation.
       await followDisk()
-      return open()
+      const reopened = await open()
+      await tryAttach(reopened)
+      return reopened
     })().finally(() => { activation = undefined })
     // Waiters on prepare() observe a failed reopen; nothing else awaits it.
     activation.catch(() => {})
@@ -900,7 +867,6 @@ export function createManagerSession(ctx, options) {
     stopWatchingAgents = ctx.on?.(MANAGER_SESSION.agentCreated, async ({ agent: live }) => {
       if (closed || live.id !== sessionId) return
       // Reconcile restored mail before DSH can admit queued work, including native opens.
-      onMoved: (fn) => subscribe(movedListeners, fn),
       await prepareMailWake?.(live)
       if (compositions.has(live)) return
       await composeOwn(live.ctx, live)

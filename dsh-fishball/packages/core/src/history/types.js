@@ -127,18 +127,12 @@
  *   SeqMap: the non-surface prelude, turn 1 with an empty system head, the checkpoint as an ordinary
  *   append, then whole carried turns renumbered from 2 (G0-2).
  * @typedef {{sessionId: SessionId, seqMap?: SeqMap}} LogOrigin  the log's id; seqMap only for a successor log
- * @typedef {(events: object[], previous: Coverage, origin: LogOrigin) => ({covered: object[], boundary: ArchivePlan['boundary'], after: Coverage}|undefined)} CoverageFn
- * @typedef {(covered: object[], origin: LogOrigin) => ArchiveTurn[]} ProjectFn
- * @typedef {(turns: ArchiveTurn[], header: {id: SessionId, cwd: string, createdAt: number}) => object[]} ArchiveEventsFn
- * @typedef {(frozen: object[], options: {sessionId: SessionId, origin: LogOrigin, policies: {sandbox: string, approval: string}, model?: object, projections?: object[]}) => {events: object[], seqMap: SeqMap}} SuccessorEventsFn
  */
 
 /**
  * verify.js (B7). The discovery probe follows the manager's `session_search` request (owner decision
  * after G0-3), then the archive is compared cold.
  * @typedef {{ok: true}|{ok: false, code: string, reason: string}} Verdict `code` is one of HISTORY.logCode
- * @typedef {(plan: ArchivePlan, ports: {store: SessionStore, query: object, cwd: string}) => Promise<Verdict>} VerifyArchiveFn
- * @typedef {(sourceFrozen: object[], successor: {id: SessionId, events: object[]}, projections?: object[]) => Promise<Verdict>} VerifyContextFn
  */
 
 /**
