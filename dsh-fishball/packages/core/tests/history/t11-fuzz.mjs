@@ -433,8 +433,16 @@ class World {
     const error = this.pending('pointer-error', (f) => f.n === n && f.mode === 'dir-fsync-errored')
     if (error) { this.fire(error, 'directory fsync after the link: EIO'); throw ioError() }
   }
+  /** The pointer the switch under way installs: its own temp beside chat.json (<file>.<unique>.tmp; the newest one). */
+  switchTemp() {
+    const folder = path.dirname(this.pointerFile)
+    const temps = fs.readdirSync(folder).filter((n) => n.startsWith(path.basename(this.pointerFile) + '.') && n.endsWith(REQ.files.temp)).map((n) => path.join(folder, n))
+    const newest = temps.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0]
+    return newest && readJson(newest)
+  }
   /** A competitor's pointer: the switch's own target, or the expected manager session with generation 0 spelled out. */
-  competitorValue(f, current, temp = readJson(this.pointerFile + REQ.files.temp)) {
+  competitorValue(f, current, temp = this.switchTemp()) {
+    if (f.value === 'target' && !temp) this.violate('harness', 'competing-pointer "target": the switch\'s own temp was not found')
     if (f.value === 'target' && temp) return temp
     return current?.generation === undefined ? { ...current, generation: 0 } : { ...current }
   }
