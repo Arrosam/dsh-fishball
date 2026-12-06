@@ -86,7 +86,7 @@ const V3 = Object.freeze({
   /** NB-TAMPER: a header byte of the stored log (outside every event, so the events' digest cannot see it) is changed. */
   tamper: Object.freeze({ marker: '"agentPreset":"', from: 'f', to: 'g' }),
   /** Round 5 (Astra's review of ddbb7c0e). */
-  r5: Object.freeze({ directReply: 'plugin:fishball/direct-reply', planMode: 'plan/mode', verifyFailed: 'history-verify-failed', blocker: 'rebind-card-open', message: 'fbtest ht-v3-r5 an owner message after the deferred switch', stepMs: 400, notJson: '{"sessionId": ', noSession: '{"note":"not a pointer"}\n', changed: ' (edited)' }),
+  r5: Object.freeze({ participants: Object.freeze(['t9-first', 't9-second', 't9-third']), successorWrite: 'fbtest ht-v3-r5 the successor accepted this', directReply: 'plugin:fishball/direct-reply', planMode: 'plan/mode', verifyFailed: 'history-verify-failed', blocker: 'rebind-card-open', message: 'fbtest ht-v3-r5 an owner message after the deferred switch', stepMs: 400, notJson: '{"sessionId": ', noSession: '{"note":"not a pointer"}\n', changed: ' (edited)' }),
   busyTurn: 'fbtest ht-v3-r4 a turn the successor manager is running',
   unrelatedTurn: 'fbtest ht-v3-agree unrelated second turn',
   /** "an unrelated stored session (12+ events)" */
@@ -278,6 +278,7 @@ export function registerKeepCases() {
   registerR5Cas(t)
   registerR5Fence(t)
   registerR5State(t)
+  registerR5Partial(t)
 }
 
 // ============================================================== HT-V3-PUB: I2 publication is a compare-and-swap
@@ -1683,4 +1684,30 @@ function registerR5State(t) {
       assert.deepEqual(await rig.pointer(), { sessionId: FIX.session }, 'chat.json left the source')
     }, CASE)
   }
+}
+
+// ---------------------------------------------------------------- R5-PARTIAL: a partial forward rebind finishes forward
+function registerR5Partial(t) {
+  t('HT-V3-R5-PARTIAL-ST-01', 'the 2nd of 3 participants fails once, the successor written', "three participants; after publication the successor accepts an owner message, then the second participant's forward rebind fails once: the generation does not pause with the references split [successor, source, source]; it stays published (chat.json the successor's) and the next job completes the forward rebind: done, all three on the successor", async (tc) => {
+    const s = t9Scope(tc)
+    const box = {}
+    const hook = async (arg, p) => {
+      if (box.written || arg.point !== V3.point.rebind || arg.phase !== V3.point.before) return
+      box.written = true
+      await p.turn(p.port.live(), V3.r5.successorWrite)
+    }
+    const { p } = await seededRun(s, { hook, setup: (proc) => failForward(proc), options: { participants: V3.r5.participants } })
+    assert.ok(box.written && p.failedOnce, 'harness: the successor write or the failed rebind did not happen')
+    const j = await s.home.latest()
+    const successor = j.successor.sessionId
+    const references = () => p.participants.map((x, i) => acceptedOf([p], i).at(-1)?.to ?? sourceOf(s))
+    assert.notEqual(j.state, S.paused, 'paused with the references ' + show(references()))
+    assert.equal(j.state, S.published, 'the generation is ' + show({ state: j.state, failure: j.failure }) + ', expected published')
+    assert.deepEqual(await s.home.pointer(), { sessionId: successor, generation: j.generation, manifest: REQ.manifestRef(j.generation) }, 'chat.json')
+    await resumeOnce(p)
+    const last = await s.home.journalOf(j.generation)
+    assert.equal(last.state, S.done, 'the next job did not finish forward: ' + show({ state: last.state, failure: last.failure }))
+    assert.deepEqual(references(), p.participants.map(() => successor), 'not every participant names the successor')
+    assert.ok(holdsText(await p.events(successor), V3.r5.successorWrite), "the successor lost the owner's message")
+  })
 }
