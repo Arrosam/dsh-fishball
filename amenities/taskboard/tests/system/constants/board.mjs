@@ -59,7 +59,7 @@ export const ROUTE = Object.freeze({
   board: '/api/fishball-taskboard/board', routine: '/api/fishball-taskboard/routine',
   /** Q (the lead's requirements of 2026-11-30, E/F): the owner's Drop and Reopen. */
   drop: '/api/fishball-taskboard/drop', reopen: '/api/fishball-taskboard/reopen',
-  settings: '/api/fishball-taskboard/settings', models: '/api/fishball-taskboard/models', events: '/api/fishball-taskboard/events',
+  settings: '/api/fishball-taskboard/settings', models: '/api/fishball-taskboard/models',
   tzParam: 'tz', post: 'POST',
   status: Object.freeze({ ok: 200, badRequest: 400, notFound: 404, conflict: 409, unavailable: 503 }),
   /** 2xx: a route that answered success. */
@@ -67,17 +67,15 @@ export const ROUTE = Object.freeze({
 })
 /** C §4, V3: the board view's members beyond taskboard_read's; TBP3: the procedure library. */
 export const BOARD_EXTRA_KEYS = Object.freeze(['updater', 'defaultProjectId', 'projects', 'home', 'procedures'])
-export const POST_TASK_KEYS = Object.freeze(['id', 'title', 'note', 'status'])
-export const POST_MEMO_KEYS = Object.freeze(['id', 'text'])
 /** Test data for routines in the system rows. */
-export const ROUTINE = Object.freeze({ oneADay: 1, largeDaily: 1000, hourSeconds: 3600 })
+export const ROUTINE = Object.freeze({ oneADay: 1 })
 /**
  * C §2, §3, §4 (e72c10de; the user, 2026-11-29: no review queue): the withdrawn review route and its old body
  * words (C §4 before e72c10de), and the view members that no longer exist.
  */
 export const WITHDRAWN = Object.freeze({
   reviewRoute: '/api/fishball-taskboard/review', decision: 'confirm', reviewId: 'r_fbtest-withdrawn',
-  readKey: 'reviews', taskKey: 'review',
+  readKey: 'reviews',
 })
 /**
  * V3 (the lead's contract, "Storage / upgrade"): the v3 domain, the old board-owned domains a fresh v3 board deletes

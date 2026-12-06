@@ -1,27 +1,16 @@
 /**
- * A stand-in for fishball-core's `fishballInstance` (apiVersion 2), loaded as a DSH row of the booted
- * world (overlay insert; its name is this file). It provides exactly the members the lead listed
- * (2026-11-29), shaped by core's published contracts:
- * - manager.sessionId(), manager.registerSetup(pluginId, fn): fn runs as a fiber of the manager agent's
- *   own context (agent.ctx) with the live agent, once per agent object, when the manager agent is created
- *   (agent/created) or when the world names it (ext.mjs coreStart);
- * - manager.notify(input): recorded; a seen dedupeKey answers duplicate; wake: true answers queued and,
- *   while the case's turn budget lasts, starts one real manager turn (agent.followup of a
- *   fishball-notice message); wake: false answers held;
- * - events.observeTurnFinished / isCurrentWorkTurn / intercept: recorded; ext.mjs coreTurnFinished
- *   dispatches one event (observers, then the highest-priority matching registration, else "delivered
- *   to Fishball");
- * - bridge(pluginId, operations, {targetId, endpointEpoch}): sessions_list from the case's table; a
- *   removed target or another epoch answers unknown-target, a target not connected disconnected;
- *   session_stop / session_release {sessionId, reason} (the owner's Drop, C §4) are recorded with their
- *   args and answer from the case's table per session and operation (`sessionOps`, ext.mjs
- *   coreSessionOps): ok (the default) → {ok: true}, refuse → {ok: false, code}, throw → a thrown error,
- *   hold → kept in flight until coreSessionOpsRelease, then ok. While the case holds the listing (ext.mjs coreListHold),
- *   every sessions_list call is kept in flight until it lets go, then answered from the table as it is then;
- *   An accepted stop makes the listed session idle; an accepted release removes it from the listing
- *   (it is no longer managed), as the connector's own operations do;
- * - ui.targets.list()/onChange, ui.managerSessionId(), page.register; no ui.asks, as the real core since the
- *   user's 2026-11-30 decision, unless a case offers one (coreCards with `offered: true`).
+ * A stand-in for fishball-core's `fishballInstance` (apiVersion 2), loaded as a DSH row of the booted world (overlay
+ * insert), with exactly the members the lead listed (2026-11-29), shaped by core's published contracts:
+ * - manager.registerSetup(pluginId, fn): fn runs as a fiber of the manager agent's own context, once per agent object;
+ * - manager.notify(input): recorded; a seen dedupeKey answers duplicate; wake: true answers queued and, while the case's
+ *   turn budget lasts, starts one real manager turn; wake: false answers held;
+ * - events: recorded; ext.mjs coreTurnFinished dispatches one event (observers, then the highest-priority matching
+ *   registration, else "delivered to Fishball");
+ * - bridge: sessions_list from the case's table (held in flight while the case holds the listing); session_stop /
+ *   session_release recorded and answered per session from the case's table (ok, refuse, throw, or hold until
+ *   released); an accepted stop makes the session idle, an accepted release unlists it, as the connector does;
+ * - ui.targets, ui.managerSessionId(), page and waiting registries; no ui.asks (as the real core since 2026-11-30)
+ *   unless a case offers one.
  * Its state is one global object ext.mjs reads and sets.
  */
 import { importRuntime } from 'fishball-test-helpers/runtime'
@@ -65,7 +54,7 @@ function targetView(t) {
   const running = (state.sessions[t.targetId] ?? []).filter((s) => waiting(s) || inProgress(s)).map((s) => ({ sessionId: s.sessionId, title: s.title, state: listedState(s) }))
   return { targetId: t.targetId, endpointEpoch: t.endpointEpoch, serverName: t.name, name: t.name, kind: 'remote', state: t.state, runningSessions: connected ? running : null }
 }
-export const targetsSnapshot = () => ({ version: FAKE_CORE.targetsVersion, targets: state.targets.map(targetView) })
+const targetsSnapshot = () => ({ version: FAKE_CORE.targetsVersion, targets: state.targets.map(targetView) })
 export function targetsChanged() { const snap = targetsSnapshot(); for (const fn of [...state.targetListeners]) fn(snap) }
 export function cardsChanged() { for (const fn of [...state.cardListeners]) fn(state.cards) }
 

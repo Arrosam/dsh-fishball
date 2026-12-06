@@ -1,17 +1,14 @@
 /**
- * The booted DSH worlds of the fishball-taskboard system rows: a real standalone DSH web profile
- * (fishball-test-helpers/dsh-world) with this package installed as DSH installs it, the scripted model
- * as DSH's default model, the world ops of ./ext.mjs and, unless `core: false`, the fake Fishball core
- * of ./fake-core.mjs. One world per test file (`sharedWorld`); its manager is one real DSH session the
- * fake core names, so the board's tools run in that agent's own scope.
- * Waits are harness timing only; an oracle never depends on them.
+ * The booted DSH worlds of the system rows: a real standalone DSH profile with this package installed, the scripted
+ * model, the world ops of ./ext.mjs and, unless `core: false`, the fake core of ./fake-core.mjs. One world per test file;
+ * its manager is one real DSH session, so the board's tools run in that agent's own scope. Waits are harness timing only.
  */
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import { after } from 'node:test'
 import { bootWorld, newHome, removeHome } from 'fishball-test-helpers/dsh-world'
 import { sleep, until } from 'fishball-test-helpers/wait'
-import { FAKE_CORE, POST_MEMO_KEYS, POST_TASK_KEYS, PROJECT, ROUTE, STATUS, STORE, SUBJECT, TARGET, TOOL, TURN_END, WAIT, WAKE_GAP_MS } from './constants.mjs'
+import { FAKE_CORE, PROJECT, ROUTE, STATUS, STORE, SUBJECT, TARGET, TOOL, TURN_END, WAIT, WAKE_GAP_MS } from './constants.mjs'
 
 const EXTENSION = path.join(import.meta.dirname, 'ext.mjs')
 const FAKE_CORE_FILE = path.join(import.meta.dirname, 'fake-core.mjs')
@@ -140,19 +137,15 @@ export class Taskboard {
   }
 
   // ---- manager turns and notices
-  /**
-   * One owner turn on the manager (the scripted model answers plain text), then quiet. It first waits out the wake
-   * gap (wakeGap), so the stop's wake, or its absence, shows at once rather than at a deferred timer.
-   */
+  /** One owner turn on the manager, then quiet; it first waits out the wake gap, so the stop's wake shows at once. */
   async ownerTurn() { await this.wakeGap(); await this.turnNow() }
   /** One owner turn with no wait for the wake gap (a stop that may fall inside it), then quiet. */
   async turnNow() { await this.w.call('turn', { sessionId: this.manager }); await this.quiet() }
   /** One owner turn, with no wait for the wake gap, whose model request fails (turn/end error: no stop), then quiet. */
   async failedTurn() { await this.call('failNextTurn', { sessionId: this.manager, code: TURN_END.failure }); await this.turnNow() }
   /**
-   * PW R3: waits what remains of WAKE_GAP_MS since the newest wake notice the fake core recorded (none: no wait), or
-   * since `last` (ms) when given (a restarted world's fake core has no record of the wakes before it). The gap runs from
-   * core's acceptance, a little after the record (the fake first starts the board turn): WAIT.gapMarginMs.
+   * PW R3: waits what remains of WAKE_GAP_MS (+ WAIT.gapMarginMs: the gap runs from core's acceptance, a little after the
+   * record) since the newest recorded wake, or since `last` (ms; a restarted world has no record of earlier wakes).
    */
   async wakeGap(last) {
     last ??= await this.lastWakeAt()
@@ -214,19 +207,10 @@ export class Taskboard {
     assert.equal(r.status, ROUTE.status.ok, 'GET board: ' + r.text)
     return r.json
   }
-  /** The owner's whole-board save of edit(current board as a POST body). */
-  async save(edit = (b) => b) {
-    const before = await this.board()
-    const body = edit({ baseRevision: before.revision, tasks: before.tasks.map((t) => pick(t, POST_TASK_KEYS)), memos: before.memos.map((m) => pick(m, POST_MEMO_KEYS)) })
-    return { before, response: await this.post(ROUTE.board, body) }
-  }
 
   /**
-   * After a case: closes what it left open so later evaluations see only their own tasks, resumes a pause, and
-   * restores the fake core. Harness only. Open tasks are dropped first (a close detaches every session, C §3.1), and
-   * only then are targets reconnected and the pause lifted: detaching first, or reconnecting a failed target first,
-   * would leave a moment of eligible work (unattended in_progress, a session turning idle) that wakes Fishball, and that
-   * wake's 30 s gap would then delay the next case's owner turn (tb.ownerTurn waits it out).
+   * After a case: drops what it left open, then reconnects targets and lifts a pause (harness only). In that order:
+   * otherwise a moment of eligible work would wake Fishball, and that wake's gap would delay the next case's owner turn.
    */
   async retire() {
     await this.release()

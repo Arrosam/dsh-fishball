@@ -10,7 +10,7 @@ export const SESSION_STATE = Object.freeze({ running: 'running', waiting: 'waiti
  */
 export const WAITING = Object.freeze({
   code: 'SESSIONS_WAITING_FOR_OWNER',
-  wakeState: 'waiting-for-owner', expiredState: 'expired',
+  wakeState: 'waiting-for-owner',
   transition: (from, to) => from + ' → ' + to,
 })
 /** RUN: the summary's field names (K1 sessions_list, the connector's runningSubagents). */

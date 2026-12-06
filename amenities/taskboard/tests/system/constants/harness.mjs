@@ -16,7 +16,7 @@ export const FAKE_CORE = Object.freeze({
   opAnswer: Object.freeze({ ok: 'ok', refuse: 'refuse', throw: 'throw', hold: 'hold' }),
   opRefused: 'fbtest-op-refused', opThrown: 'fbtest bridge threw on ',
   targetsVersion: 1, turnFinished: 'turn-finished', outcome: Object.freeze({ completed: 'completed', stopped: 'stopped' }),
-  workPurpose: 'work', askOpen: 'open', textBlock: 'text', topic: 'fishball-taskboard',
+  workPurpose: 'work', textBlock: 'text', topic: 'fishball-taskboard',
   /** ext.mjs coreWatch: which provider's onChange calls are counted. */
   watch: Object.freeze({ waiting: 'waiting', topic: 'topic' }),
   targetState: Object.freeze({ connected: 'connected', failed: 'failed' }),
@@ -44,11 +44,8 @@ export const FIXTURE = Object.freeze({
   reportText: (label) => 'fbtest report ' + label + ' ' + unique(),
   noteAppend: 'fbtest updater note',
   emptyText: '', prose: 'fbtest not json',
-  humanText: 'fbtest owner message',
   eventId: () => 'evt-fbtest-' + unique(),
   turnId: () => 'turn-fbtest-' + unique(),
-  assignmentId: 'asg-fbtest',
-  routineSeconds: 1,
   /** CORE ask-card.d.ts: an open managed question card of the manager. */
   questionCard: (sessionId) => ({ kind: 'question', cardId: 'fbtest-card-' + unique(), handle: 'fbtest-handle-' + unique(), sessionId, questions: [], askedAt: Date.now(), state: 'open' }),
   tz: 'Pacific/Auckland', badTz: 'Not/AZone',

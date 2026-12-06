@@ -1,15 +1,12 @@
 /**
- * The booted DSH world's extension for the fishball-taskboard system rows
- * (fishball-test-helpers/dsh-world): more world ops, run inside the DSH child. Everything they read is
- * public: DSH's tool registry in an agent's own scope, the session log, the scripted model's requests
- * and the fake Fishball core's records (fake-core.mjs, through its global state).
+ * The booted DSH world's extension for the fishball-taskboard system rows (fishball-test-helpers/dsh-world): world ops
+ * run inside the DSH child, reading only public state (the tool registry in an agent's scope, the session log, the
+ * scripted model and the fake core's records).
  *
- * The scripted updater. An auto-update request (C §7: "one tool-less request") is told apart from a
- * conversation request as the request that has no session id or offers no tool (every manager turn
- * offers the board's tools) and is not DSH's own compaction or title call. Each such request is recorded
- * and answered with the next scripted answer (default `{"patch":[]}`): a string is the visible text; an
- * object `{script, hold}` is a fake-llm script (so a case can end the reply in tool calls, at max-tokens or
- * with an error) and, with `hold`, is recorded and then kept in flight until `updaterRelease`.
+ * The scripted updater: an auto-update request (C §7: "one tool-less request") is one with no session id or no tool
+ * that is not DSH's own compaction or title call. Each is recorded and answered with the next scripted answer (default
+ * `{"patch":[]}`): a string is the visible text; `{script, hold}` is a fake-llm script, with `hold` kept in flight until
+ * `updaterRelease`.
  */
 import fs from 'node:fs'
 import path from 'node:path'
