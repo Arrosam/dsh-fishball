@@ -12,7 +12,10 @@ const LIMITS = Object.freeze({
   bodyTextBytes: 4 * 1024,
   responseBytes: 128 * 1024,
   operationMs: 20_000,
+  // Servers end IDLE after ~29 min (RFC 2177); imapflow re-issues it after this long.
+  idleRestartMs: 25 * 60_000,
 })
+const PUSH = Object.freeze({ capability: 'IDLE', arrival: 'exists', drop: 'close' })
 const ERROR_MESSAGES = Object.freeze({
   auth: 'IMAP authentication is unavailable',
   tls: 'IMAP server certificate verification failed',
@@ -98,8 +101,12 @@ function header(row) {
   }
 }
 
-/** Read-only Inbox transport. The optional fixture CA is only accepted for a loopback server. */
-export function createImap({ config, resolvePassword, fixture }) {
+/**
+ * Read-only Inbox transport. The optional fixture CA is only accepted for a loopback server. The connection stays
+ * open in IDLE (imapflow's auto-IDLE, or its NOOP fallback when the server lacks IDLE); `onChange` is called when the
+ * server announces new mail and when an established connection drops, so the watcher reads the Inbox only then.
+ */
+export function createImap({ config, resolvePassword, fixture, onChange }) {
   const { host = SETTINGS.host, port = SETTINGS.port, user, mailbox = INBOX, credentialRef } = config
   if (mailbox !== INBOX || (fixture && !LOOPBACK.has(host))) throw new ImapReadError('unavailable')
   const disposal = new AbortController()
@@ -127,12 +134,14 @@ export function createImap({ config, resolvePassword, fixture }) {
     const client = new ImapFlow({
       host, port, secure: true, auth: { user, pass: password },
       tls: { rejectUnauthorized: true, ...(fixture?.ca ? { ca: fixture.ca } : {}) },
-      logger: false, disableAutoIdle: true, disableAutoEnable: true, disableCompression: true,
+      logger: false, maxIdleTime: LIMITS.idleRestartMs, disableAutoEnable: true, disableCompression: true,
       maxLiteralSize: LIMITS.bodyWireBytes, maxLineSize: LIMITS.responseBytes, maxResponseSize: LIMITS.responseBytes,
     })
     const session = { client }
     current = session
     client.on('error', error => { session.error = safeError(error) })
+    client.on(PUSH.arrival, () => onChange?.())
+    client.on(PUSH.drop, () => { if (session.established && current === session) onChange?.() })
     // ImapFlow 2.9.1 only updates mailbox.uidValidity from EXAMINE. Its response-code
     // dispatcher lets us also catch unsolicited UIDVALIDITY during a read, before any data escapes.
     client.sectionHandlers.UIDVALIDITY = fields => {
@@ -145,6 +154,7 @@ export function createImap({ config, resolvePassword, fixture }) {
     client.sectionHandlers.UIDNOTSTICKY = () => { session.unstableUids = true }
     client.sectionHandlers['READ-WRITE'] = () => { session.readWrite = true }
     await client.connect()
+    session.established = true
     return session
   }
 
@@ -209,8 +219,8 @@ export function createImap({ config, resolvePassword, fixture }) {
   return {
     snapshot(signal) {
       return run(signal, async active => {
-        const { uidValidity, uidNext } = await examine(active)
-        return { uidValidity, uidNext }
+        const { session, uidValidity, uidNext } = await examine(active)
+        return { uidValidity, uidNext, push: session.client.capabilities.has(PUSH.capability) }
       })
     },
     headers({ from, to, uidValidity, signal }) {
@@ -247,6 +257,8 @@ export function createImap({ config, resolvePassword, fixture }) {
         return body
       })
     },
+    /** Switched off: no connection until the next read. */
+    disconnect,
     close() {
       disposal.abort(new ImapReadError('unavailable'))
       disconnect()

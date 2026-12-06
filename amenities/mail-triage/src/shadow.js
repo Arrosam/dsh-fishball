@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { localDate } from 'fishball-shared/wall-clock'
-import { LIMITS, SETTINGS, TIME, boundedInteger, codedError as error, isDue as due } from './config-values.js'
+import { LIMITS, SETTINGS, TIME, boundedInteger, codedError as error } from './config-values.js'
 import { createDelivery, dispatchAt, headOf } from './delivery.js'
 import { ownerView } from './store.js'
 import { STATE, bodyOf, canSeal, importantDueAt, localDay, nextDigestAt, plan, readVerdict, senderOf, subjectOf } from './plans.js'
 
-const CODE = Object.freeze({ rate: 'rate-limited', epoch: 'epoch-changed', auth: 'auth', tls: 'tls', busy: 'storage-pressure',
+const CODE = Object.freeze({ ready: 'ready', noIdle: 'no-idle', rate: 'rate-limited', epoch: 'epoch-changed', auth: 'auth', tls: 'tls', busy: 'storage-pressure',
   model: 'model-unavailable', invalid: 'invalid-output', missing: 'body-unavailable', budget: 'budget-exhausted' })
 const WATCH_CODES = new Set([CODE.rate, CODE.epoch, CODE.auth, CODE.tls, CODE.busy])
+const CONNECTED = new Set([CODE.ready, CODE.noIdle])
 // Credential and certificate failures stop polling until the owner acts; a rate limit only defers it.
 const PAUSE_CODES = new Set([CODE.auth, CODE.tls])
 const BACKOFF_CODES = new Set([CODE.rate, ...PAUSE_CODES])
@@ -31,20 +32,20 @@ const uidRows = (rows, from, to) => {
 const on = state => state.ownerSettings?.enabled === true
 
 /** UID discovery, classification, reservation and handoff are independently durable steps. */
-export function createShadow({ config, store, mail, model, wake, now = Date.now, jitter = Math.random }) {
+export function createShadow({ store, mail, model, wake, now = Date.now, jitter = Math.random }) {
   const controller = new AbortController()
   const lifetime = store.signal ? AbortSignal.any([controller.signal, store.signal]) : controller.signal
   let generation = new AbortController()
-  const settingsOf = state => state.ownerSettings ?? config
-  const runtime = () => settingsOf(store.read(ownerView))
   const running = () => on(store.read(ownerView))
   // Mailbox and probe calls keep a fixed deadline; classification is bounded by the owner's model timeout in the model port.
   const cancellable = signal => AbortSignal.any([lifetime, signal])
   const operation = signal => AbortSignal.any([cancellable(signal), AbortSignal.timeout(TIME.operationMs)])
   let run, closing, authenticationPaused = false
-  let interval = runtime().pollIntervalSeconds
-  // Healthy cadence is recalculated on attachment; provider cooldowns outlive restart and interval edits.
-  let nextPollAt = store.read(({ health }) => health.watch === 'ready' ? null : health.nextPollAt)
+  // No polling: the Inbox is read on attachment, when the server announces mail or a connection drops (mailChanged),
+  // and at nextPollAt, the reconnect retry after a failure (provider cooldowns outlive restart).
+  let nextPollAt = store.read(({ health }) => CONNECTED.has(health.watch) ? null : health.nextPollAt)
+  let inboxChanged = nextPollAt === null
+  const watchDue = () => !authenticationPaused && (inboxChanged || (nextPollAt !== null && nextPollAt <= now()))
   const patch = fn => store.change(state => { lifetime.throwIfAborted(); return fn(state) })
   const delivery = createDelivery({ store, wake, patch, now, signal: controller.signal, on })
   // Shutdown and store failures end the tick; a newer settings generation only ends this unit of work.
@@ -57,8 +58,10 @@ export function createShadow({ config, store, mail, model, wake, now = Date.now,
     // An owner Save (Off included) ends this poll: it must not read headers, move the cursor or count a failure.
     const active = generation.signal
     const signal = operation(active)
+    // Cleared before reading, so mail announced during this pass is read by the next one.
+    inboxChanged = false
     try {
-      const { uidValidity, uidNext } = await mail.snapshot(signal)
+      const { uidValidity, uidNext, push } = await mail.snapshot(signal)
       active.throwIfAborted()
       if (!boundedInteger(uidValidity, 1, LIMITS.uid) || !boundedInteger(uidNext, 1, LIMITS.uid + 1)) throw error('invalid-snapshot')
       const snapshot = store.read(({ cursor, resetWindow }) => ({ cursor, resetWindow }))
@@ -72,7 +75,6 @@ export function createShadow({ config, store, mail, model, wake, now = Date.now,
       const at = now()
       await patch(state => {
         if (!on(state) || active.aborted) return
-        const pollMs = settingsOf(state).pollIntervalSeconds * TIME.secondMs
         const existing = new Set(state.rows.filter(row => row.uidValidity === uidValidity).map(row => row.uid))
         const fresh = fetched.filter(row => !existing.has(row.uid) && (!resetWindow || row.uid > resetWindow || !Number.isFinite(row.receivedAt) || row.receivedAt >= at - TIME.resetOverlapMs))
         if (state.rows.length + fresh.length > LIMITS.rows) throw error(CODE.busy)
@@ -81,17 +83,20 @@ export function createShadow({ config, store, mail, model, wake, now = Date.now,
           state: STATE.pending, reason: null, discoveredAt: at })
         state.cursor = { uidValidity, uid: to }
         state.resetWindow = resetWindow > to ? resetWindow : null
-        Object.assign(state.health, { watch: 'ready', failures: 0, nextPollAt: at + pollMs, lastScanAt: at, epochChanged: state.health.epochChanged || reset })
+        // Without IDLE the transport falls back to a slow NOOP check; the status says so.
+        Object.assign(state.health, { watch: push === false ? CODE.noIdle : CODE.ready, failures: 0, nextPollAt: null, lastScanAt: at,
+          epochChanged: state.health.epochChanged || reset })
       })
-      nextPollAt = store.read(state => state.health.nextPollAt)
+      nextPollAt = null
+      // More than one page of new UIDs: read the next page at once instead of waiting for another arrival.
+      if (to < ceiling) inboxChanged = true
     } catch (cause) {
       if (superseded(cause, active)) return
       const at = now()
       const health = store.read(state => state.health)
-      const pollMs = runtime().pollIntervalSeconds * TIME.secondMs
       const code = WATCH_CODES.has(cause?.code) ? cause.code : 'unavailable'
-      const failures = Math.min(health.failures + 1, Math.ceil(Math.log2(TIME.pollBackoffMaxMs / pollMs)) + 1)
-      const delay = Math.round(Math.min(TIME.pollBackoffMaxMs, pollMs * (2 ** failures) * (1 + Math.max(0, Math.min(1, jitter())) / 4)))
+      const failures = Math.min(health.failures + 1, Math.ceil(Math.log2(TIME.reconnectMaxMs / TIME.reconnectMs)) + 1)
+      const delay = Math.round(Math.min(TIME.reconnectMaxMs, TIME.reconnectMs * (2 ** failures) * (1 + Math.max(0, Math.min(1, jitter())) / 4)))
       authenticationPaused = PAUSE_CODES.has(code)
       nextPollAt = authenticationPaused ? null : at + Math.min(Math.max(delay, hint(cause)), Number.MAX_SAFE_INTEGER - at)
       await patch(state => Object.assign(state.health, { watch: code, failures, nextPollAt }))
@@ -195,7 +200,7 @@ export function createShadow({ config, store, mail, model, wake, now = Date.now,
     const counts = Object.fromEntries(Object.values(STATE).map(kind => [kind, 0]))
     for (const row of state.rows) counts[row.state] += 1
     const at = now()
-    const timer = enabled && !controller.signal.aborted ? [authenticationPaused ? null : nextPollAt ?? at,
+    const timer = enabled && !controller.signal.aborted ? [authenticationPaused ? null : inboxChanged ? at : nextPollAt,
       nextDigestAt(state, state.ownerSettings, at), canSeal(state) ? importantDueAt(state) : null,
       headOf(state) ? dispatchAt(state) ?? at : null].filter(n => n !== null) : []
     return { enabled, cursor, health, counts, batches, lastDigest: state.lastDigest,
@@ -204,22 +209,23 @@ export function createShadow({ config, store, mail, model, wake, now = Date.now,
 
   const planDue = () => patch(state => { if (on(state)) plan(state, state.ownerSettings, now()) })
 
+  /** The server announced mail or the connection dropped; a reconnect backoff in progress keeps its own retry time. */
+  function mailChanged() { if (nextPollAt === null) inboxChanged = true }
+
   function settingsChanged() {
     delivery.revoke()
     generation.abort()
     generation = new AbortController()
-    const settings = runtime()
-    if (settings.pollIntervalSeconds !== interval && store.read(state => state.health.watch) === 'ready') {
-      nextPollAt = now() + settings.pollIntervalSeconds * TIME.secondMs
-    }
-    interval = settings.pollIntervalSeconds
+    // Off holds no connection; on again reconnects and catches up from the stored cursor.
+    if (running()) mailChanged()
+    else mail.disconnect?.()
   }
 
   async function step() {
     if (!running() || controller.signal.aborted) return status()
     await planDue()
     await delivery.dispatch()
-    if (running() && due(nextPollAt, now()) && !authenticationPaused) await watch()
+    if (running() && watchDue()) await watch()
     if (running() && !BACKOFF_CODES.has(store.read(state => state.health.watch))) await classify()
     await planDue()
     await delivery.dispatch()
@@ -228,7 +234,7 @@ export function createShadow({ config, store, mail, model, wake, now = Date.now,
 
   return Object.freeze({
     tick() { return run ??= step().finally(() => { run = undefined }) },
-    status, settingsChanged, allowWake: delivery.allow,
+    status, settingsChanged, mailChanged, allowWake: delivery.allow,
     close() {
       controller.abort()
       return closing ??= (async () => { try { await run } catch { /* stopped generation */ } await mail.close?.() })()

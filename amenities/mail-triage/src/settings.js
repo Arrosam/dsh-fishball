@@ -34,7 +34,6 @@ export function readOwnerSettings(config, state) {
   const saved = state?.ownerSettings
   const base = saved ?? {
     revision: INITIAL_REVISION, enabled: false, route: null,
-    pollIntervalSeconds: config?.pollIntervalSeconds ?? SETTINGS.pollIntervalSeconds,
     digestTime: config?.digestTime ?? SETTINGS.digestTime, timeZone: config?.timeZone ?? null,
   }
   return { ...Object.fromEntries(SETTING_KEYS.map(key => [key, base[key]])), modelTimeoutSeconds: modelTimeoutSeconds(saved, config),

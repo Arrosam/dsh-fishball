@@ -59,14 +59,13 @@ export function apply(ctx, value) {
 // Code-only seams for isolated hosts; config cannot substitute any of these dependencies.
 export function applyWith(ctx, value, overrides) {
   const config = normalizeConfig(value)
-  const { host, port, user, mailbox, credentialRef, pollIntervalSeconds } = config
+  const { host, port, user, mailbox, credentialRef } = config
   const bound = hasBinding(config)
   const identity = bound ? { host, port, user, mailbox } : 'unbound-settings'
 
   const logger = ctx.logger(name)
   const ports = { ...PORTS, ...overrides }
   const { now } = ports
-  const retryMs = pollIntervalSeconds * TIME.secondMs
   let retiring = Promise.resolve()
   let stopCurrent
   let disposed = false
@@ -101,7 +100,7 @@ export function applyWith(ctx, value, overrides) {
       } catch {
         if (stopped) return
         logger.warn(LOG.tickFailed)
-        schedule({ nextTickAt: now() + retryMs })
+        schedule({ nextTickAt: now() + TIME.tickRetryMs })
       }
     }
 
@@ -124,7 +123,9 @@ export function applyWith(ctx, value, overrides) {
       // The watcher closes its mailbox; until it exists the mailbox is closed directly.
       let mail
       lifetime.own({ close: () => (shadow ?? mail)?.close() })
-      mail = ports.createImap({ config, resolvePassword: async () => (await ctx.get(HOST.credentials)?.resolve(credentialRef))?.value })
+      // Mail is read as the server announces it (or the connection drops), never on an interval.
+      const mailChanged = () => { if (stopped || !shadow) return; shadow.mailChanged(); ports.clearTimeout(timeout); void tick() }
+      mail = ports.createImap({ config, resolvePassword: async () => (await ctx.get(HOST.credentials)?.resolve(credentialRef))?.value, onChange: mailChanged })
       const model = ports.createModel({ ctx, config, ownerSelection: () => stopped ? null : store.read(state => state.ownerSettings) })
       const wake = { submit: ({ dedupeKey, text }) => manager.notify({ pluginId: name, dedupeKey, text, wake: true }), status: manager.mailWakeStatus }
       shadow = ports.createShadow({ config, store, mail, model, now, wake })

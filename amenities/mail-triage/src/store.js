@@ -96,7 +96,7 @@ function migrate(value) {
     lastDigest: livePlan?.lastDigest ?? null, digestSchedule: livePlan?.digestSchedule ?? null, expired: livePlan?.expired ?? null,
     ownerSettings: saved == null ? null : {
       revision: saved.revision, enabled: saved.mode === V1.live && saved.route !== null && saved.excerptConsent && saved.wakeConsent,
-      route: saved.route, pollIntervalSeconds: saved.pollIntervalSeconds, digestTime: saved.digestTime, timeZone: saved.timeZone,
+      route: saved.route, digestTime: saved.digestTime, timeZone: saved.timeZone,
       ...(saved.digestEnabled === undefined ? {} : { digestEnabled: saved.digestEnabled }),
     },
     rows: rows?.filter(row => row?.live === true || !V1.unsettled.includes(row?.state)).map(({ live, ...row }) => row),
