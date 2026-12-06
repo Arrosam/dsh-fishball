@@ -13,7 +13,8 @@
  *   the coordinator closes; a fresh process then recovers per the table, and resume() plus the next boundary
  *   end with a done generation (the same one, or after a cut before the pointer switch from fenced on, the
  *   next one: rolled-back without failure, the boundary retried at once), one resumable pointer, and nothing
- *   deleted: every session and backup that existed at the crash is still there, the source byte-identical.
+ *   deleted: every session that existed at the crash is still there, the source byte-identical; no backup is written
+ *   (owner decision after review 4).
  */
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
@@ -29,8 +30,8 @@ const CONTINUE_MS = 20000
 
 /** The durable writes of §2.10's fault points, in step order; ids are placeholders resolved per run. */
 const POINTS = Object.freeze([
-  'journal:pending', 'journal:planned', 'stage:<archive>', 'journal:archived', 'journal:archive-verified', 'journal:fenced', 'backup',
-  'journal:backed-up', 'stage:<successor>', 'seqmap', 'manifest', 'journal:successor-staged', 'pointer', 'journal:published',
+  'journal:pending', 'journal:planned', 'stage:<archive>', 'journal:archived', 'journal:archive-verified', 'journal:fenced',
+  'stage:<successor>', 'seqmap', 'manifest', 'journal:successor-staged', 'pointer', 'journal:published',
   'rebind', 'journal:done',
 ])
 
@@ -107,7 +108,7 @@ async function assertRecovered(rig, cls, before, { participants = true } = {}) {
 
 /**
  * After resume() (and one more boundary): the latest generation (expected) is done, the pointer names its successor,
- * every session and backup of the crash snapshot is still there and the only new sessions are its archives and successor.
+ * every session of the crash snapshot is still there and the only new sessions are its archives and successor; no backup.
  */
 async function assertFinal(rig, proc, crashed, generation, original) {
   const j = await rig.latest()
@@ -117,10 +118,10 @@ async function assertFinal(rig, proc, crashed, generation, original) {
   await assertNothingDeleted(rig, crashed.kept)
   assert.deepEqual(rig.store.ids(), [...new Set([...crashed.ids, ...j.archives.map((a) => a.sessionId), j.successor.sessionId])].sort(), 'a session deleted or an extra one created')
   assert.deepEqual(await rig.sourceDigest(), original, 'the source log changed')
-  assert.equal(await rig.backupExists(j.generation), true, 'the done generation has no backup')
+  assert.equal(await rig.backupExists(j.generation), false, 'the done generation wrote a backup')
   for (const p of rig.participants) assert.equal(p.changes.at(-1)?.to, j.successor.sessionId, p.id + ' names the manager')
   assert.equal(proc.manager.live()?.id, j.successor.sessionId)
-  for (const w of rig.journalWrites) if (stateIndex(w.state) >= stateIndex('backed-up')) assert.equal(w.backup, true, 'no backup at a ' + w.state + ' write')
+  for (const w of rig.journalWrites) assert.equal(w.backup, false, 'a backup at a ' + w.state + ' write')
 }
 
 // ================================================================= recovery table rows (DT)
@@ -148,7 +149,6 @@ const ROWS = [
   ['archived, source', cut('journal:archived'), undefined, 'keep'],
   ['archive-verified, source', cut('journal:archive-verified'), undefined, 'keep'],
   ['fenced, source', cut('journal:fenced'), undefined, 'rollBack'],
-  ['backed-up, source', cut('journal:backed-up'), undefined, 'rollBack'],
   ['successor-staged, source', cut('journal:successor-staged'), undefined, 'rollBack'],
   ['successor-staged, successor (the swap was durable)', cut('pointer'), undefined, 'published'],
   ['published, successor', cut('journal:published'), undefined, 'forward'],
@@ -156,7 +156,7 @@ const ROWS = [
   ['pending, a pointer naming another session', cut('journal:pending'), other, 'failClosed'],
   ['archive-verified, no pointer', cut('journal:archive-verified'), (rig) => rig.removePointer(), 'failClosed'],
   ['fenced, a pointer naming another session', cut('journal:fenced'), other, 'failClosed'],
-  ['backed-up (successor id journaled), the successor', cut('stage:<successor>', 'before'), toSuccessor, 'failClosed'],
+  ['fenced (successor id journaled), the successor', cut('stage:<successor>', 'before'), toSuccessor, 'failClosed'],
   ['successor-staged, a pointer naming another session', cut('journal:successor-staged'), other, 'failClosed'],
   ['published, a pointer naming another session', cut('journal:published'), other, 'failClosed'],
   ['a corrupt journal', cut('journal:archived'), async (rig) => fsp.writeFile((await rig.files()).paths(1).journal, '{"version":1,"generation'), 'corrupt'],
@@ -222,7 +222,7 @@ export function registerRecoveryCases() {
           if (j) {
             assert.equal(j.failure, undefined, at + 'a failure policy ran')
             assert.ok(![REQ.rolledBack, REQ.paused].includes(j.state), at + 'journal ' + j.state)
-            if (j.backup) assert.equal(await rig.backupExists(j.generation), true, at + 'backup gone')
+            assert.equal(j.backup, undefined, at + 'a backup is journaled')
             if (stateIndex(j.state) < stateIndex('published')) assert.deepEqual(rig.participants.flatMap((p) => p.changes), [], at + 'participants moved before published')
           }
           assert.ok(rig.store.has(rig.source), at + 'old log gone')

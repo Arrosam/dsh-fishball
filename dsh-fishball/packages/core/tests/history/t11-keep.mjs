@@ -44,14 +44,14 @@ const CASE = Object.freeze({ timeout: 240000 })
 /** §2.10 restated (never read from the implementation). */
 const V3 = Object.freeze({
   state: Object.freeze({
-    archiveVerified: 'archive-verified', fenced: 'fenced', backedUp: 'backed-up', staged: 'successor-staged', published: 'published',
+    archiveVerified: 'archive-verified', fenced: 'fenced', staged: 'successor-staged', published: 'published',
     done: 'done', rolledBack: 'rolled-back', paused: 'paused',
   }),
   code: Object.freeze({
     ...REQ.code, pointerMoved: 'history-pointer-moved', ownerGap: 'history-owner-gap', reopenFailed: 'history-reopen-failed',
   }),
   reason: Object.freeze({ pointerMoved: 'pointer-moved', owners: 'owners' }),
-  point: Object.freeze({ journal: 'journal:', pointer: 'pointer', rebind: 'rebind', backup: 'backup', before: 'before', after: 'after' }),
+  point: Object.freeze({ journal: 'journal:', pointer: 'pointer', rebind: 'rebind', before: 'before', after: 'after' }),
   /** I2: history's temp and the aside copy of chat.json during a swap. */
   tempSuffix: '.tmp',
   prevSuffix: '.prev',
@@ -299,7 +299,6 @@ function registerPub(t) {
       assert.ok((await bytesOf(p, V3.competitor)).equals(box.competitor), 'the competitor session changed')
       assert.ok(frozen?.length > 0, 'harness: no frozen source snapshot')
       assert.deepEqual((await p.events(sourceOf(s))).slice(0, frozen.length), frozen, 'the source lost its frozen prefix')
-      assert.ok(await s.home.backupExists(j.generation), 'the backup was deleted')
       if (!flip) assertUntouched([p])
       const journalBytes = await fsp.readFile(await s.home.journalPath(j.generation), 'utf8')
       await p.close()
@@ -308,7 +307,6 @@ function registerPub(t) {
       assert.equal(await s.home.pointerBytes(), box.bytes, 'the restart moved the competing pointer')
       if (j.state !== S.rolledBack) assert.equal(await fsp.readFile(await s.home.journalPath(j.generation), 'utf8'), journalBytes, 'the restart advanced the stopped generation')
       await assertStored(next, [sourceOf(s), V3.competitor, ...idsOf(j)], 'after the restart')
-      assert.ok(await s.home.backupExists(j.generation), 'the restart deleted the backup')
     })
   }
 
@@ -411,7 +409,6 @@ async function expectFollowedSource(s, p, { g, codes, bytes, frozen }) {
   assert.equal(p.manager.sessionId(), source, 'X1 does not name the session the disk names')
   assertReferences([p], source, source)
   await assertStored(p, [source, ...idsOf(j)])
-  assert.ok(await s.home.backupExists(g), 'the backup was deleted')
   assert.deepEqual((await p.events(source)).slice(0, frozen.length), frozen, 'the source lost its frozen prefix')
   // no new rotation in this process, even at the next completed boundary
   const generations = await s.home.generations()
@@ -508,7 +505,7 @@ function registerOwn(t) {
     ['before the plan', (box) => ({ setup: async (p) => { box.text = await failedCheckpoint(p, await p.manager.activate()) } })],
   ]
   for (const [row, when] of WHEN) {
-    t('HT-V3-OWN-ST-01', row, 'an owner message shadowed by a checkpoint whose compaction then failed (appended ' + row + '): no switch; the generation is rolled-back with history-owner-gap at backed-up, chat.json still names the source, which still holds the owner text and is the manager; nothing deleted, no participant moved, the boundary is not retried', async (tc) => {
+    t('HT-V3-OWN-ST-01', row, 'an owner message shadowed by a checkpoint whose compaction then failed (appended ' + row + '): no switch; the generation is rolled-back with history-owner-gap at fenced (the successor step, no backup step any more), chat.json still names the source, which still holds the owner text and is the manager; nothing deleted, no participant moved, the boundary is not retried', async (tc) => {
       const s = t9Scope(tc)
       const box = {}
       const { p } = await seededRun(s, when(box))
@@ -516,7 +513,7 @@ function registerOwn(t) {
       const source = sourceOf(s)
       const j = await s.home.latest()
       assert.equal(j.state, S.rolledBack, 'the generation is ' + show({ state: j.state, failure: j.failure }) + ', expected rolled-back')
-      assert.deepEqual(j.failure, { code: V3.code.ownerGap, at: S.backedUp }, 'failure')
+      assert.deepEqual(j.failure, { code: V3.code.ownerGap, at: S.fenced }, 'failure')
       assert.deepEqual(await s.home.pointer(), { sessionId: source }, 'chat.json')
       assert.ok(holdsText(await p.events(source), box.text), 'the owner text is not in the pointed-to session')
       assert.equal(idOf(p.port.live() ?? await p.manager.activate()), source, 'the manager is not the source')
@@ -685,7 +682,6 @@ function registerDur(t) {
     assert.equal(await s.home.pointerBytes(), box.bytes, 'chat.json does not hold the old pointer')
     assert.equal(idOf(p.port.live() ?? await p.manager.activate()), sourceOf(s), 'the live manager is not the source')
     await assertStored(p, [sourceOf(s), ...idsOf(j)])
-    assert.ok(await s.home.backupExists(j.generation), 'the backup was deleted')
     assertUntouched([p])
   })
 
@@ -720,7 +716,6 @@ function registerDur(t) {
     assert.equal(last.state, S.done, 'the restart did not finish: ' + show({ state: last.state, failure: last.failure }))
     assertReferences([p, next], j.successor.sessionId, sourceOf(s))
     await assertStored(next, [sourceOf(s), ...idsOf(j)])
-    assert.ok(await s.home.backupExists(j.generation), 'the backup was deleted')
   })
 
   // ---------------------------------------------------------------- the file protocol over a spy fs port
@@ -838,7 +833,6 @@ function registerPage(t) {
       assert.equal(idOf(p.port.live()), source, 'the live manager is not the source')
       assertReferences([p], source, source)
       await assertStored(p, [source, ...idsOf(j)])
-      assert.ok(await s.home.backupExists(j.generation), 'the backup was deleted')
     })
   }
 }
@@ -866,7 +860,7 @@ function registerLate(t) {
   ]
   for (const [row, written, trigger] of ROWS) {
     const outcome = written ? 'paused (history-late-write): chat.json stays on the successor, which stays the manager; both sessions kept with their messages' : 'switched back: rolled-back (history-late-write), chat.json {sessionId: source}, the source (holding the late message) is the manager and every participant names it'
-    t('HT-V3-LATE-DT-01', row, 'after done, an owner message is appended to the old session by a second writer (' + row + '): detected (source larger than backup.bytes, an accepted write after frozen.head) → ' + outcome + '; nothing deleted', async (tc) => {
+    t('HT-V3-LATE-DT-01', row, 'after done, an owner message is appended to the old session by a second writer (' + row + '): detected (source larger than frozen.bytes, an accepted write after frozen.head) → ' + outcome + '; nothing deleted', async (tc) => {
       const s = t9Scope(tc)
       const first = await seededRun(s)
       const source = sourceOf(s)
@@ -902,7 +896,6 @@ function registerLate(t) {
       assert.ok(holdsText(await p.events(source), LATE.source), 'the late message is no longer in the old session')
       if (written) assert.ok(holdsText(await p.events(successor), LATE.successor), "the successor lost its owner's message")
       await assertStored(p, [source, ...idsOf(j)])
-      assert.ok(await s.home.backupExists(j.generation), 'the backup was deleted')
     })
   }
 }
@@ -1148,7 +1141,6 @@ function registerR4OldPointer(t) {
     assert.equal((await s.home.journalOf(j.generation)).state, S.done, 'the earlier generation changed')
     assertReferences([first.p, p], next.successor.sessionId, sourceOf(s))
     await assertStored(p, [sourceOf(s), ...idsOf(j), ...idsOf(next)])
-    for (const g of [j.generation, next.generation]) assert.ok(await s.home.backupExists(g), 'generation ' + g + "'s backup was deleted")
   })
 }
 

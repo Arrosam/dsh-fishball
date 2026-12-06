@@ -96,7 +96,7 @@ export function registerCardCases() {
   // ============================================================== DT-01: admitted in the fenced span, before the rename
   /** [row, point, phase]: after the fence's blockers() read; the last one is the last point before the switch. */
   const FENCED = [
-    ['at the backup', 'backup', 'before'],
+    ['right after the fenced journal write', 'journal:fenced', 'after'],
     ['at the seqmap write', 'seqmap', 'before'],
     ['just before the pointer write', 'pointer', 'before'],
   ]

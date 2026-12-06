@@ -27,12 +27,12 @@ const moduleOf = (name) => importBound(path.join(CORE, 'src', 'history', name + 
 /** The contract as the requirements state it; never read from the implementation. */
 const REQ = Object.freeze({
   /** The success path in order; 'done' ends it (§2.10 "States": add and switch only, nothing retired or cleaned). */
-  success: Object.freeze(['pending', 'planned', 'archived', 'archive-verified', 'fenced', 'backed-up', 'successor-staged',
+  success: Object.freeze(['pending', 'planned', 'archived', 'archive-verified', 'fenced', 'successor-staged',
     'published', 'done']),
   /** States with no transition entry (done keeps two failure edges in journal.js, HT-JNL-ST-01, but no table row). */
   terminal: Object.freeze(['done', 'rolled-back', 'paused']),
-  /** v2's states that v3 withdrew (§2.10 supersedes reopened … cleaned). */
-  withdrawnStates: Object.freeze(['reopened', 'rebound', 'retired', 'complete', 'cleaned']),
+  /** v2's states that v3 withdrew (§2.10 supersedes reopened … cleaned), and backed-up (owner decision after review 4: no backup). */
+  withdrawnStates: Object.freeze(['reopened', 'rebound', 'retired', 'complete', 'cleaned', 'backed-up']),
   onFailure: Object.freeze({ rollBack: 'roll-back', unlessWritten: 'roll-back-unless-written', defer: 'defer' }),
   /** Failure policy by phase (decision table, §2.10 table): before published roll back; published flips back
    * unless the successor was written; the fence step (archive-verified → fenced) defers, never cancels. */
@@ -41,14 +41,14 @@ const REQ = Object.freeze({
   /** recovery.js settle's state groups (lead's v3 contract): published is in none (its rows depend on the pointer). */
   recovery: Object.freeze({
     reuseArchives: Object.freeze(['pending', 'planned', 'archived', 'archive-verified']),
-    fenced: Object.freeze(['fenced', 'backed-up', 'successor-staged']),
+    fenced: Object.freeze(['fenced', 'successor-staged']),
     terminal: Object.freeze(['done', 'rolled-back', 'paused']),
   }),
   row: Object.freeze({ id: 'history-trim', name: 'fishball-core/history-trim', service: 'fishballHistoryTrim' }),
   firstGeneration: 0,
   journalVersion: 1,
   pointer: Object.freeze({ sessionId: 'sessionId', generation: 'generation', manifest: 'manifest' }),
-  files: Object.freeze({ directory: 'history', journal: 'journal.json', manifest: 'manifest.json', seqMap: 'seqmap.json', backup: 'backup' }),
+  files: Object.freeze({ directory: 'history', journal: 'journal.json', manifest: 'manifest.json', seqMap: 'seqmap.json' }),
   logPrefix: 'history-',
   logCodes: Object.freeze(['history-search-disabled', 'history-id-conflict', 'history-pointer-unknown', 'history-owner-gap', 'history-pointer-moved']),
   /** logCode keys of v2's delete guards, withdrawn with them (§2.10 I1). */
@@ -66,7 +66,7 @@ const REQ = Object.freeze({
   schemas: Object.freeze(['PointerSchema', 'SourceRefSchema', 'CoverageSchema', 'SeqMapSchema', 'ManifestSchema', 'JournalSchema']),
 })
 const ALL_STATES = Object.freeze([...REQ.success, ...REQ.terminal.filter((s) => !REQ.success.includes(s))])
-/** The 8 states with a transition: the success path without its terminal end. */
+/** The 7 states with a transition: the success path without its terminal end. */
 const STEPPING = Object.freeze(REQ.success.filter((s) => !REQ.terminal.includes(s)))
 /** Expected failure edge per stepping state (DT: phase → policy). */
 const failureOf = (state) => {
@@ -93,6 +93,8 @@ const JOURNAL = Object.freeze({
 const OPTIONAL = Object.freeze({
   frozenHead: 120, plannedDigest: 'sha-plan',
   successor: { sessionId: 'succ-1', stagedHead: 30, digest: 'sha-succ' },
+  frozen: { head: 120, digest: 'sha-frozen', bytes: 2048, sha256: 'cd'.repeat(32) },
+  /** Legacy (an older core's journal): read, never written. */
   backup: { path: 'history/1/backup/log.jsonl', bytes: 2048, sha256: 'ab'.repeat(32) },
   failure: { code: 'history-id-conflict', at: 'archived' },
 })
@@ -131,7 +133,7 @@ export function registerContractCases() {
     assert.equal(typeof h, 'object')
     frozenData.assertDeepFrozen(h, 'HISTORY')
   })
-  t('HT-CON-EP-02', 'states', 'HISTORY.state holds exactly the 11 rotation states, each once (none of reopened, rebound, retired, complete, cleaned)', async () => {
+  t('HT-CON-EP-02', 'states', 'HISTORY.state holds exactly the 10 rotation states, each once (none of reopened, rebound, retired, complete, cleaned, backed-up)', async () => {
     const values = Object.values((await history()).state)
     assert.equal(values.length, ALL_STATES.length)
     assert.deepEqual([...values].sort(), [...ALL_STATES].sort())
@@ -142,7 +144,7 @@ export function registerContractCases() {
   })
 
   // ============================================================== transitions: the state machine (ST, DT)
-  t('HT-CON-ST-01', 'keys', 'HISTORY.transitions has one entry per success-path non-terminal state (8: pending … published) and none other', async () => {
+  t('HT-CON-ST-01', 'keys', 'HISTORY.transitions has one entry per success-path non-terminal state (7: pending … published) and none other', async () => {
     assert.deepEqual(Object.keys((await history()).transitions).sort(), [...STEPPING].sort())
   })
   for (const state of REQ.terminal) {
@@ -178,7 +180,7 @@ export function registerContractCases() {
       assert.ok(policies.includes(entry.onFailure), state + '.onFailure ' + entry.onFailure)
     }
   })
-  t('HT-CON-ST-05', 'actions', 'the 8 action names are distinct', async () => {
+  t('HT-CON-ST-05', 'actions', 'the 7 action names are distinct', async () => {
     const actions = Object.values((await history()).transitions).map((entry) => entry.action)
     assert.equal(new Set(actions).size, actions.length, actions.join(', '))
   })
