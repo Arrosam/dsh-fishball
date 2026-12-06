@@ -2,7 +2,7 @@
  * HT-JNL: the rotation journal, the generation folders and the manager pointer (block B4,
  * src/history/journal.js; ARCHITECTURE.md §2.1, §2.3, §2.5, §5.1 row HT-JNL; §2.10 v3: the states, the pointer
  * written only through durable swap with the expected pointer (I2; the CAS and repairPointer rows are HT-V3-PUB-DT-03
- * and -DT-05, t11-keep.mjs), no removeBackup (I1)). Black box: imported with
+ * and -DT-05, t11-keep.mjs)). Black box: imported with
  * fishball-test-helpers/bind, driven through its exports over real temp folders; the durable-files
  * dependency is either the real one over a spy fs port (fsync order) or a spy around writeJson.
  *
@@ -34,8 +34,8 @@ const REQ = Object.freeze({
   reuseArchives: Object.freeze(['pending', 'planned', 'archived', 'archive-verified']),
   retryState: 'planned',
   firstState: 'pending',
-  /** v2's withdrawn states are unknown now. */
-  unknownStates: Object.freeze(['idle', 'cleaned', 'complete', 'retired', 'rebound', 'reopened', '']),
+  /** Not states: backed-up never shipped (R4: no legacy journals). */
+  unknownStates: Object.freeze(['idle', 'backed-up', '']),
   firstGeneration: 0,
   pointerMaxChars: 4096,
   /** A pointer with a usable sessionId but an invalid generation or manifest fails closed with this reason (owner 2026-12-06). */
@@ -131,7 +131,6 @@ export function registerJournalCases() {
       const { store, directory } = await storeIn(root)
       const folder = path.join(directory, REQ.layout.history, String(g))
       assert.ok(Object.isFrozen(store))
-      // No backup is written any more (owner decision after review 4), so a backup path is not part of the contract.
       const { folder: at, journal, manifest, seqMap } = store.paths(g)
       assert.deepEqual({ folder: at, journal, manifest, seqMap }, {
         folder, journal: path.join(folder, REQ.layout.journal), manifest: path.join(folder, REQ.layout.manifest),
@@ -220,7 +219,7 @@ export function registerJournalCases() {
   })
   for (const [row, text] of [
     ['empty file', ''], ['truncated', raw(JOURNAL).slice(0, raw(JOURNAL).length >> 1)], ['not JSON', 'state=pending'],
-    ['empty object', raw({})], ['version 2', raw({ ...JOURNAL, version: 2 })], ['withdrawn state cleaned', raw({ ...JOURNAL, state: 'cleaned' })],
+    ['empty object', raw({})], ['version 2', raw({ ...JOURNAL, version: 2 })], ['state backed-up (never shipped, R4)', raw({ ...JOURNAL, state: 'backed-up' })],
     ['array', raw([JOURNAL])],
   ]) {
     tempCase('HT-JNL-EP-04', row, 'readJournal of a ' + row + ' journal throws history-corrupt (fails closed, never undefined)', async (root) => {
@@ -378,8 +377,4 @@ export function registerJournalCases() {
       })
     }
   }
-  tempCase('HT-JNL-EP-11', 'no removeBackup', 'the store has no removeBackup (§2.10 I1: backups are kept for ever)', async (root) => {
-    const { store } = await storeIn(root)
-    assert.equal('removeBackup' in store, false)
-  })
 }

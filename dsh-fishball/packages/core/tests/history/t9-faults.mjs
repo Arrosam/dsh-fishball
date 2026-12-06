@@ -1,8 +1,7 @@
 /**
  * HT-CORRUPT (ARCHITECTURE.md §5.3, §2.6, §2.7) on the T9 rig (t9-fixtures.mjs): the seeded manager rotates in a
  * real in-process DSH; a staged archive's stored file gets one changed byte between its stage and its verification
- * (faults-port barrier); a journal is truncated between two processes. HT-ENOSPC (a short free space, ENOSPC on the
- * backup copy) was dropped with the backup (owner decision after review 4: no backup copy, no space check).
+ * (faults-port barrier); a journal is truncated between two processes.
  *
  * Techniques: ST (corrupt archive → rolled-back → same
  * boundary not retried → the next boundary rotates to done), EP (a corrupt journal fails closed at start).

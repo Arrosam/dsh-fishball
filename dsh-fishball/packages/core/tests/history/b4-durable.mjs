@@ -1,7 +1,6 @@
 /**
  * HT-DUR: durable files (block B4, src/history/durable.js; §3 "durable.js adds only fsync and directory sync";
- * §2.10 v3: I1 nothing is ever deleted (no remove), owner decision after review 4: no backup copy (no copyWithDigest,
- * ensureSpace or freeBytes; digestOf hashes a file or its first bytes, HT-V3-NB-API), I2 the pointer switch `swap`, I7 makeDirectory fsyncs every ancestor up to the root). Black box: the module is imported with fishball-test-helpers/bind and
+ * §2.10 v3: I1 nothing is ever deleted (no remove), digestOf hashes a file or its first bytes (HT-V3-NB-API), I2 the pointer switch `swap`, I7 makeDirectory fsyncs every ancestor up to the root). Black box: the module is imported with fishball-test-helpers/bind and
  * driven through its exports only; its fs port is a spy around node:fs/promises that logs every call and
  * injects faults. Real temp folders under the OS temp folder. The swap protocol (I2) is HT-V3-PUB-DT-03…05 and
  * HT-V3-DUR-DT-03 (t11-keep.mjs).

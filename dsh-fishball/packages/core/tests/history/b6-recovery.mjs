@@ -13,8 +13,7 @@
  *   the coordinator closes; a fresh process then recovers per the table, and resume() plus the next boundary
  *   end with a done generation (the same one, or after a cut before the pointer switch from fenced on, the
  *   next one: rolled-back without failure, the boundary retried at once), one resumable pointer, and nothing
- *   deleted: every session that existed at the crash is still there, the source byte-identical; no backup is written
- *   (owner decision after review 4).
+ *   deleted: every session that existed at the crash is still there, the source byte-identical.
  */
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
@@ -96,7 +95,7 @@ async function assertRecovered(rig, cls, before) {
 
 /**
  * After resume() (and one more boundary): the latest generation (expected) is done, the pointer names its successor,
- * every session of the crash snapshot is still there and the only new sessions are its archives and successor; no backup.
+ * every session of the crash snapshot is still there and the only new sessions are its archives and successor.
  */
 async function assertFinal(rig, proc, crashed, generation, original) {
   const j = await rig.latest()
@@ -106,10 +105,8 @@ async function assertFinal(rig, proc, crashed, generation, original) {
   await assertNothingDeleted(rig, crashed.kept)
   assert.deepEqual(rig.store.ids(), [...new Set([...crashed.ids, ...j.archives.map((a) => a.sessionId), j.successor.sessionId])].sort(), 'a session deleted or an extra one created')
   assert.deepEqual(await rig.sourceDigest(), original, 'the source log changed')
-  assert.equal(await rig.backupExists(j.generation), false, 'the done generation wrote a backup')
   for (const p of rig.participants) assert.equal(p.changes.at(-1)?.to, j.successor.sessionId, p.id + ' names the manager')
   assert.equal(proc.manager.live()?.id, j.successor.sessionId)
-  for (const w of rig.journalWrites) assert.equal(w.backup, false, 'a backup at a ' + w.state + ' write')
 }
 
 // ================================================================= recovery table rows (DT)
@@ -211,7 +208,6 @@ export function registerRecoveryCases() {
           if (j) {
             assert.equal(j.failure, undefined, at + 'a failure policy ran')
             assert.ok(![REQ.rolledBack, REQ.paused].includes(j.state), at + 'journal ' + j.state)
-            assert.equal(j.backup, undefined, at + 'a backup is journaled')
             if (stateIndex(j.state) < stateIndex('published')) assert.deepEqual(rig.participants.flatMap((p) => p.changes), [], at + 'participants moved before published')
           }
           assert.ok(rig.store.has(rig.source), at + 'old log gone')

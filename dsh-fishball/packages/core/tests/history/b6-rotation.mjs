@@ -52,7 +52,7 @@ const HAPPY = once(async () => {
   const g = journal.generation
   const snapshot = {
     journal, g, pointer: await rig.pointer(), manifest: plain(await files.readManifest(g)), seqMap: plain(await files.readSeqMap(g)),
-    ids: rig.store.ids(), live: proc.manager.live()?.id, backup: await rig.backupExists(g), journalFile: await rig.exists(files.paths(g).journal),
+    ids: rig.store.ids(), live: proc.manager.live()?.id, journalFile: await rig.exists(files.paths(g).journal),
     timeline: [...rig.timeline], writes: [...rig.journalWrites],
   }
   const successor = journal.successor?.sessionId
@@ -82,7 +82,7 @@ const SUCC = (rig) => (id) => id !== rig.source && id !== B6.unrelated
  * asserted), pointer ('source' | 'successor'), successor / archives stored, changes ('none' | 'back' |
  * 'kept'), retry ('none': the same boundary is not retried | 'done': after undo(rig, proc), the next notice finishes the
  * same generation), quiet (the job stops without settling: wait for the fakes only). Whatever the row, nothing is deleted
- * (§2.10 I1): every session stays stored, the source byte-identical; no backup is ever written (owner decision after review 4).
+ * (§2.10 I1): every session stays stored, the source byte-identical.
  */
 const FAILURES = [
   ['planned: the archive stage rejects (host error)', (rig) => { rig.store.fail.stage = nth(1, hostError()) },
@@ -217,7 +217,7 @@ export function registerRotationCases() {
   happy('HT-ROT-ST-03', 'states', 'one observed boundary runs the journal through pending → planned → archived → archive-verified → fenced → successor-staged → published → done, in table order', ({ snapshot }) => {
     assert.deepEqual(dedupe(snapshot.writes.map((w) => w.state)), REQ.success)
   })
-  happy('HT-ROT-ST-04', 'journal', 'the done journal: generation 1, the observed trigger, frozenHead = the log\'s last seq, plannedDigest = eventsDigest([boundary, turns]), one archive intent/staged/verified, the successor\'s stagedHead and digest, frozen.bytes / sha256 = the source log file at the fence, no backup, no failure', async ({ rig, before, snapshot, oracle }) => {
+  happy('HT-ROT-ST-04', 'journal', 'the done journal: generation 1, the observed trigger, frozenHead = the log\'s last seq, plannedDigest = eventsDigest([boundary, turns]), one archive intent/staged/verified, the successor\'s stagedHead and digest, frozen.bytes / sha256 = the source log file at the fence, no failure', async ({ rig, before, snapshot, oracle }) => {
     const { journal } = snapshot
     const { eventsDigest } = (await modules())['session-store']
     assert.equal(journal.generation, 1)
@@ -231,7 +231,6 @@ export function registerRotationCases() {
     const staged = snapshot.successor.events.slice(0, journal.successor.stagedHead + 1)
     assert.equal(journal.successor.digest, eventsDigest(staged))
     assert.deepEqual({ bytes: journal.frozen?.bytes, sha256: journal.frozen?.sha256 }, before.digest, 'frozen bytes / sha256')
-    assert.equal(journal.backup, undefined, 'a backup is journaled')
     assert.equal(journal.failure, undefined)
     assert.equal(snapshot.journalFile, true, 'the journal is kept as a tombstone')
   })
@@ -279,21 +278,17 @@ export function registerRotationCases() {
     const at = indexIn(tl, 'rebind:' + rig.participants[0].id + ':' + expected.from + '>' + expected.to)
     assert.ok(at > indexIn(tl, 'journal:published') && at < indexIn(tl, 'journal:done'), 'rebind between published and done')
   })
-  happy('HT-ROT-ST-10', 'ordering', 'publish between successor-staged and published; no backup folder at any journal write and the source log at every write; the store is only staged, read, leased and stat-ed (§2.10 I1, I2)', ({ rig, snapshot }) => {
+  happy('HT-ROT-ST-10', 'ordering', 'publish between successor-staged and published; the source log at every journal write; the store is only staged, read, leased and stat-ed (§2.10 I1, I2)', ({ rig, snapshot }) => {
     const tl = snapshot.timeline
     const succ = snapshot.journal.successor.sessionId
     const inside = (entry, from, to) => { const i = indexIn(tl, entry); assert.ok(i > indexIn(tl, 'journal:' + from) && i < indexIn(tl, 'journal:' + to), entry + ' between ' + from + ' and ' + to) }
     inside('manager:publish:' + succ, 'successor-staged', 'published')
-    for (const w of snapshot.writes) {
-      assert.equal(w.backup, false, 'a backup folder at ' + w.state)
-      assert.equal(w.source, true, 'source log at ' + w.state)
-    }
+    for (const w of snapshot.writes) assert.equal(w.source, true, 'source log at ' + w.state)
     assert.deepEqual(snapshot.storeOps.filter((op) => !STORE_OPS.includes(op)), [], 'store operations beyond stage / readCold / lease / stat')
   })
-  happy('HT-ROT-ST-11', 'end state', 'done keeps everything: the store holds the source (byte-identical, not retired), the archive, the successor and the unrelated session; no backup folder; a second notice of the same boundary starts no generation', async ({ rig, before, snapshot }) => {
+  happy('HT-ROT-ST-11', 'end state', 'done keeps everything: the store holds the source (byte-identical, not retired), the archive, the successor and the unrelated session; a second notice of the same boundary starts no generation', async ({ rig, before, snapshot }) => {
     assert.deepEqual(snapshot.ids, [rig.source, snapshot.journal.archives[0].sessionId, snapshot.journal.successor.sessionId, B6.unrelated].sort())
     assert.deepEqual(snapshot.digest, before.digest, 'the source log changed')
-    assert.equal(snapshot.backup, false, 'a backup folder was written')
     assert.deepEqual(snapshot.generationsAfter, [1])
     await assertNothingDeleted(rig, before.kept)
   })
@@ -356,7 +351,6 @@ export function registerRotationCases() {
       else assert.equal(pointer.sessionId, succ)
       assert.equal(Boolean(succ) && rig.store.has(succ), expected.successor, 'successor stored')
       assert.equal(journal.archives.some((a) => rig.store.has(a.sessionId)), expected.archives, 'archives stored')
-      assert.equal(await rig.backupExists(journal.generation), false, 'a backup was written')
       // §2.10 I1: nothing deleted, the source byte-identical, no store operation beyond the four.
       await assertNothingDeleted(rig, kept)
       assert.deepEqual(await rig.sourceDigest(), before, 'the source log changed')
@@ -385,7 +379,6 @@ export function registerRotationCases() {
         assert.deepEqual(await rig.generations(), generations, 'the same generation finished')
         assert.deepEqual(done.archives.map((a) => a.sessionId), journal.archives.map((a) => a.sessionId), 'archives reused')
         assert.equal(rig.store.has(rig.source), true, 'the source log is gone')
-        assert.equal(await rig.backupExists(done.generation), false, 'a backup was written')
         await assertNothingDeleted(rig, kept)
       } else {
         await rig.quiet()

@@ -4,7 +4,7 @@
  * holds no bare value. Data only: no function of this module decides anything.
  *
  * Owner decisions (2026-12-06) this file encodes: content search is on (Q1, core's patch); nothing is
- * ever deleted: the old log (and any backup an earlier build made) is kept for ever and users clean up by hand (v3, §2.10,
+ * ever deleted: the old log is kept for ever and users clean up by hand (v3, §2.10,
  * superseding Q3); the switch waits for the first settled model attempt after the compaction (Q4); trim
  * is on by default in the fishball preset (`config.js`).
  *
@@ -44,13 +44,10 @@ const TRANSITIONS = Object.freeze({
   [STATE.published]: Object.freeze({ action: 'finish', next: STATE.done }),
 })
 
-/** A state only an earlier build wrote (its backup step): read so that its journal never blocks start-up (§2.10). */
-const LEGACY = Object.freeze(['backed-up'])
-
 /**
  * The state groups of recovery.js settle's table (§2.10): `reuseArchives` before the fence (the table continues
  * after a crash; a staged archive is re-staged idempotently), `fenced` the span that runs under the fence and that a
- * crash rolls back (its frozen read is gone), as an earlier build's `backed-up`; `terminal` states settle nothing
+ * crash rolls back (its frozen read is gone); `terminal` states settle nothing
  * (`done` alone is still watched, I5/I6).
  */
 const RECOVERY = Object.freeze({
@@ -178,7 +175,6 @@ export const HISTORY = Object.freeze({
   /** The agent-scope lookup the coordinator reads the row through (as heartbeat reads its compaction engine). */
   services: Object.freeze({ agentPresets: 'agentPresets', sessionPersistence: 'sessionPersistence', sessionQuery: 'sessionQuery', workspaceRegistry: 'workspaceRegistry', projectionCache: 'sessionProjectionCache', sessions: 'sessions', sessionProjections: 'sessionProjections' }),
   state: STATE,
-  legacyStates: LEGACY,
   transitions: TRANSITIONS,
   recovery: RECOVERY,
   /** Generation of a pointer without `generation` (never rotated), as older cores wrote it. */

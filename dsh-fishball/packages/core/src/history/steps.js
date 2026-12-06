@@ -244,9 +244,6 @@ export function createSteps(deps) {
   /** The stored log file of a session (undefined once the owner removed it by hand). */
   const logOf = async (sessionId) => (await store.stat(sessionId))?.location?.path
 
-  /** What the fence recorded of the source's log file: `frozen`, or the backup of a journal an earlier build wrote. */
-  const recorded = ({ frozen, backup }) => (frozen?.sha256 === undefined ? backup : frozen)
-
   /** Halt with every copy kept (a crash: start-up recovery then fails closed) unless `holds`. */
   const ownedOr = (holds) => { if (!holds) throw new Crash(new HistoryError(CODE.corrupt, ROTATION.ownership)) }
 
@@ -258,7 +255,7 @@ export function createSteps(deps) {
     ownedOr(manifest?.generation === generation && manifest.previous === sourceSessionId && manifest.current === successor?.sessionId
       && manifest.frozenHead === frozen?.head && isDeepStrictEqual(ids(manifest.archives), ids(archives)))
     // The source: the first recorded bytes of its log file still hash as at the fence (later appends allowed).
-    const { bytes, sha256 } = recorded(journal) ?? {}
+    const { bytes, sha256 } = frozen ?? {}
     const log = await logOf(sourceSessionId)
     const prefix = log === undefined || bytes === undefined ? undefined : await durable.digestOf(log, bytes).catch(() => undefined)
     ownedOr(prefix?.bytes === bytes && prefix.sha256 === sha256)
@@ -341,7 +338,7 @@ export function createSteps(deps) {
     let written
     try {
       const stored = await store.stat(source)
-      written = stored !== undefined && !(stored.sizeBytes <= recorded(journal)?.bytes) && acceptedWrite(await store.readCold(source), frozen.head)
+      written = stored !== undefined && !(stored.sizeBytes <= frozen.bytes) && acceptedWrite(await store.readCold(source), frozen.head)
     } catch (error) {
       throw deferred(error?.code, error)
     }

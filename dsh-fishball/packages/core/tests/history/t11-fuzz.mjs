@@ -12,7 +12,7 @@
  * Per seed (a FIXED list, FUZZ.seeds; mulberry32, no dependency): a T1 manager fixture (one of FUZZ.fixtureSeeds)
  * seeded as the manager, two unrelated sessions (one in the manager's cwd, one in another cwd), then 1–3 faults:
  * - crash: the faults port throws at a (point, phase) of §2.7/§2.10 (journal:<state>, stage:<archive|successor>,
- *   seqmap, manifest, pointer, rebind; before/after; no backup point since the owner dropped the copy), first occurrence in the seed;
+ *   seqmap, manifest, pointer, rebind; before/after), first occurrence in the seed;
  * - pointer-error: EIO on the n-th pointer switch: the aside rename refused, the aside rename done then EIO, the
  *   hard link refused, or the parent directory's fsync after the link (§2.10 I2, I7);
  * - journal-error: EIO on the journal write of one state (refused, or renamed then EIO) (I7);
@@ -56,7 +56,7 @@
  * - unrelated: both unrelated session folders are byte-identical to their state before the first rotation;
  * - kept (I1): at every faults-port call, after every process and at the end, every file that ever existed under
  *   <home>/sessions still exists and holds its earlier bytes as a prefix (appends only); a session.lock only has to
- *   exist (the owner dropped the backup copy, so there is no history backup to keep).
+ *   exist.
  * Negative controls (HT-V3-FUZZ-NEG) must each be reported: the pointed-to log truncated, a required archive removed,
  * an owner event's text replaced while the text stays in metadata (the inbox record and the title), one of two equal
  * owner messages dropped, two owner messages swapped. HT-V3-FUZZ-CTL is

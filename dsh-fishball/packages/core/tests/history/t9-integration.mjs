@@ -284,13 +284,12 @@ function registerInterrupted(t) {
     assert.equal(idOf(await p.manager.activate()), source)
     assert.ok(await p.exists(journal.successor.sessionId), 'the successor was deleted')
     for (const a of journal.archives) assert.ok(await p.exists(a.sessionId), 'archive ' + a.sessionId + ' was deleted')
-    assert.equal(await s.home.backupExists(journal.generation), false, 'a backup was written')
   })
 }
 
 // ================================================================= HT-INT (§5.2, core in-process)
 function registerIntegration(t) {
-  t('HT-INT-01', 'compaction → settled turn → rotation → restart', 'DSH compactNow then a settled turn rotates through the session/event hook to done; the source stays stored and a workspace member, no backup written; after a restart the manager resumes on the successor and answers the next turn there', async (tc) => {
+  t('HT-INT-01', 'compaction → settled turn → rotation → restart', 'DSH compactNow then a settled turn rotates through the session/event hook to done; the source stays stored and a workspace member; after a restart the manager resumes on the successor and answers the next turn there', async (tc) => {
     const s = scope(tc)
     const first = await s.open({ coordinator: 'rotation' })
     const agent = await first.ready()
@@ -309,7 +308,6 @@ function registerIntegration(t) {
     await second.turn(manager, TEXT.reply)
     assert.ok((await second.events(j.successor.sessionId)).some((e) => e.type === T9.event.assistant && e.seq > j.successor.stagedHead), 'no reply in the successor')
     assert.equal(await second.exists(source), true, 'the old log was deleted')
-    assert.equal(await s.home.backupExists(j.generation), false, 'a backup was written')
   })
 
   // A blocker's deferral and the next boundary (HT-INT-03): HT-ROT-DT-03 'archive-verified: a participant blocks'; enabled

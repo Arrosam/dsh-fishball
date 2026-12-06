@@ -132,7 +132,7 @@ export const LEAKS = Object.freeze([
 /**
  * HT-REV-09's scenario on scope s (t9Scope), shared with HT-STRESS (t9-flush.mjs): a seeded rotation with one
  * LEAKS failure rolls back, its objects kept unreferenced (§2.10 I1); after a reboot the next real boundary rotates
- * to done; every session stored belongs to a generation or is the pointer's; no backup is written.
+ * to done; every session stored belongs to a generation or is the pointer's.
  */
 export async function leakRun(s, options) {
   const first = await s.open({ coordinator: 'rotation', seed: true, ...options })
@@ -146,7 +146,6 @@ export async function leakRun(s, options) {
   // The next rotation is a later generation; the latest journal is the failed one until its job writes.
   assert.equal((await s.home.untilAfter(failed.generation, ALL)).state, REQ.done, 'no later rotation finished')
   assert.deepEqual((await p.listed()).sort(), await s.home.keptSessions((id) => p.exists(id)), 'a session outside every generation')
-  for (const g of await s.home.generations()) assert.equal(await s.home.backupExists(g), false, 'generation ' + g + ' wrote a backup')
 }
 
 export function registerT9ReviewCases() {

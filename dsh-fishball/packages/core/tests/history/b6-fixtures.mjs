@@ -266,8 +266,6 @@ export function recordingLogger(rig) {
 const temps = new TempDirsHelper()
 /** The journal store's synchronous members (path arithmetic), passed through unwrapped. */
 const SYNC_FILES = Object.freeze(['paths', 'manifestRef'])
-/** history/<g>/backup: where older cores kept the source's copy (only ever read now). */
-const LEGACY_BACKUP = Object.freeze({ folder: 'history', backup: 'backup' })
 
 /**
  * DSH's session projection registry (a cordis context of its own) with dsh-goal's and dsh-plan-mode's units registered:
@@ -327,19 +325,15 @@ export class Rig {
   async pointer() { return plain(await (await this.files()).readPointer()) }
   async generations() { return (await this.files()).generations() }
   async exists(file) { return fsp.access(file).then(() => true, () => false) }
-  /** A backup folder of generation g (legacy: rotations no longer write one; owner decision after review 4). */
-  async backupExists(g) { return this.exists(path.join(this.directory, LEGACY_BACKUP.folder, String(g), LEGACY_BACKUP.backup)) }
   /**
-   * What §2.10 I1 keeps for ever: every stored session's log bytes and every generation's backup folder. Compare a
-   * later snapshot with keptSince(earlier): every earlier session still stored with a log that starts with its
-   * earlier bytes (later appends allowed), every earlier backup still present.
+   * What §2.10 I1 keeps for ever: every stored session's log bytes. Compare a later snapshot with
+   * assertNothingDeleted(rig, earlier): every earlier session still stored with a log that starts with its earlier
+   * bytes (later appends allowed).
    */
   async kept() {
     const sessions = {}
     for (const id of this.store.ids()) sessions[id] = await fsp.readFile(this.store.fileOf(id), 'utf8').catch(() => undefined)
-    const backups = []
-    for (const g of await this.generations()) if (await this.backupExists(g)) backups.push(g)
-    return { sessions, backups }
+    return { sessions }
   }
   async sourceDigest() { return (await modules()).durable.createDurableFiles().digestOf(this.store.fileOf(this.source)) }
 
@@ -351,7 +345,7 @@ export class Rig {
     const M = await modules()
     const real = await this.files()
     const rig = this
-    // Every journal-store call is activity; journal writes are recorded with the backup and source state at that moment.
+    // Every journal-store call is activity; journal writes are recorded with the source state at that moment.
     const files = Object.freeze(Object.fromEntries(Object.entries(real).map(([key, fn]) => [key, SYNC_FILES.includes(key) ? fn : async (...args) => {
       rig.note('files:' + key)
       if (key === 'writeJournal') {
@@ -359,7 +353,7 @@ export class Rig {
         if (error) throw error
         const written = await fn(...args)
         rig.note('journal:' + args[0].state)
-        rig.journalWrites.push({ state: args[0].state, backup: await rig.backupExists(args[0].generation), source: rig.store.has(rig.source) })
+        rig.journalWrites.push({ state: args[0].state, source: rig.store.has(rig.source) })
         return written
       }
       return fn(...args)
@@ -451,7 +445,7 @@ export function crashAt(rig, normalize, point, phase, occurrence = 1) {
 
 /**
  * §2.10 I1 "nothing is ever deleted": every session of an earlier rig.kept() snapshot is still stored and its log
- * still starts with its earlier bytes (appends allowed); every earlier backup folder is still there.
+ * still starts with its earlier bytes (appends allowed).
  */
 export async function assertNothingDeleted(rig, earlier, label = '') {
   const now = await rig.kept()
@@ -459,7 +453,6 @@ export async function assertNothingDeleted(rig, earlier, label = '') {
     assert.ok(rig.store.has(id), label + 'session ' + id + ' deleted')
     if (bytes !== undefined) assert.ok(now.sessions[id]?.startsWith(bytes), label + 'session ' + id + ' rewritten or truncated')
   }
-  for (const g of earlier.backups) assert.ok(now.backups.includes(g), label + 'backup of generation ' + g + ' deleted')
 }
 
 /** The content-search-disabled error of DSH's session query. */

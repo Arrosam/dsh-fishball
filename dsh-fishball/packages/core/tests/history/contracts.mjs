@@ -26,12 +26,11 @@ const REQ = Object.freeze({
     'published', 'done']),
   /** States with no transition entry (done keeps two failure edges in journal.js, HT-JNL-ST-01, but no table row). */
   terminal: Object.freeze(['done', 'rolled-back', 'paused']),
-  /** v2's states that v3 withdrew (§2.10 supersedes reopened … cleaned). */
-  withdrawnStates: Object.freeze(['reopened', 'rebound', 'retired', 'complete', 'cleaned']),
-  /** An earlier build's state a journal may still hold: readable (HISTORY.legacyStates), never in the table (§2.10 round 4). */
-  legacyStates: Object.freeze(['backed-up']),
-  /** No failure policy per state any more: settle alone decides (round 4). */
+  /** Not journal states: backed-up never shipped (R4: no legacy journals), idle never was one. */
+  notStates: Object.freeze(['backed-up', 'idle']),
+  /** No failure policy per state (settle alone decides) and no legacy states (R4). */
   withdrawnPolicy: 'onFailure',
+  withdrawnLegacy: 'legacyStates',
   /** The fenced span's one step (no backup step since the owner's decision after review 4). */
   fencedAction: 'stageSuccessor',
   /** Failure policy by phase (decision table, §2.10 table): before published roll back; published flips back
@@ -86,9 +85,7 @@ const JOURNAL = Object.freeze({
 const OPTIONAL = Object.freeze({
   frozenHead: 120, plannedDigest: 'sha-plan',
   successor: { sessionId: 'succ-1', stagedHead: 30, digest: 'sha-succ' },
-  frozen: { head: 120, digest: 'sha-frozen', bytes: 2048, sha256: 'cd'.repeat(32) },
-  /** Legacy (an older core's journal): read, never written. */
-  backup: { path: 'history/1/backup/log.jsonl', bytes: 2048, sha256: 'ab'.repeat(32) },
+  frozen: { head: 120, bytes: 2048, sha256: 'cd'.repeat(32) },
   failure: { code: 'history-id-conflict', at: 'archived' },
 })
 const ARCHIVE = Object.freeze({ sessionId: 'arc-1', intent: true, staged: true, verified: true, digest: 'sha-arc-1' })
@@ -125,12 +122,10 @@ export function registerContractCases() {
     assert.equal(typeof h, 'object')
     frozenData.assertDeepFrozen(h, 'HISTORY')
   })
-  caseTest('HT-CON-EP-03', 'no failure policies', 'HISTORY has no onFailure and no transition row carries one; HISTORY.legacyStates is [backed-up], in no transition', async () => {
+  caseTest('HT-CON-EP-03', 'no failure policies, no legacy', 'HISTORY has no onFailure (nor any transition row) and no legacyStates (R4)', async () => {
     const h = await history()
-    assert.equal(Object.hasOwn(h, REQ.withdrawnPolicy), false, 'HISTORY.' + REQ.withdrawnPolicy)
+    for (const key of [REQ.withdrawnPolicy, REQ.withdrawnLegacy]) assert.equal(Object.hasOwn(h, key), false, 'HISTORY.' + key)
     for (const [state, entry] of Object.entries(h.transitions)) assert.equal(Object.hasOwn(entry, REQ.withdrawnPolicy), false, state + '.' + REQ.withdrawnPolicy)
-    assert.deepEqual([...h.legacyStates], [...REQ.legacyStates])
-    for (const legacy of REQ.legacyStates) assert.ok(!Object.hasOwn(h.transitions, legacy) && !Object.values(h.transitions).some((entry) => entry.next === legacy), legacy + ' in the table')
   })
 
   // ============================================================== transitions: the state machine (ST, DT)
@@ -333,9 +328,7 @@ export function registerContractCases() {
   ])
   for (const state of ALL_STATES) table('HT-CON-EP-19', 'JournalSchema', [['state ' + state, { ...JOURNAL, state }, true]])
   table('HT-CON-EP-19', 'JournalSchema', [
-    ...REQ.withdrawnStates.map((state) => ['withdrawn state ' + state, { ...JOURNAL, state }, false]),
-    ...REQ.legacyStates.map((state) => ['legacy state ' + state + ' (an earlier build\'s journal)', { ...JOURNAL, state }, true]),
-    ['state idle (not a journal state)', { ...JOURNAL, state: 'idle' }, false],
+    ...REQ.notStates.map((state) => ['state ' + state + ' (not a journal state)', { ...JOURNAL, state }, false]),
   ])
   const archive = (patch) => ({ ...JOURNAL, archives: [patch] })
   table('HT-CON-DT-03', 'JournalSchema', [
@@ -355,10 +348,9 @@ export function registerContractCases() {
   table('HT-CON-DT-04', 'JournalSchema', [
     ['successor id only', { ...JOURNAL, successor: { sessionId: 'succ-1' } }, true],
     ['successor without sessionId', { ...JOURNAL, successor: { stagedHead: 3 } }, false],
-    ...Object.keys(OPTIONAL.backup).map((key) => ['backup without ' + key, { ...JOURNAL, backup: omit(OPTIONAL.backup, key) }, false]),
     ...Object.keys(OPTIONAL.failure).map((key) => ['failure without ' + key, { ...JOURNAL, failure: omit(OPTIONAL.failure, key) }, false]),
     ['failure code not a log code', { ...JOURNAL, failure: { code: 'history-made-up', at: 'archived' } }, false],
-    ['failure at withdrawn state cleaned', { ...JOURNAL, failure: { code: 'history-id-conflict', at: 'cleaned' } }, false],
+    ...REQ.notStates.map((at) => ['failure at ' + at + ' (not a state)', { ...JOURNAL, failure: { code: 'history-id-conflict', at } }, false]),
   ])
   caseTest('HT-CON-DT-04', 'every log code', 'JournalSchema accepts a failure with each HISTORY.logCode value', async () => {
     for (const code of Object.values((await history()).logCode)) await accepts('JournalSchema', { ...JOURNAL, failure: { code, at: 'fenced' } })

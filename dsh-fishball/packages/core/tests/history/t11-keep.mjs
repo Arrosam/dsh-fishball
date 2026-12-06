@@ -79,14 +79,14 @@ const V3 = Object.freeze({
   ok: Object.freeze({ ok: true }),
   /** Harness: a microtask-free pause so a queued card task reaches its activation wait. */
   queueMs: 100,
-  /** The owner's decision after review 4: no backup copy; the source log file's length and digest are journaled in frozen. */
-  noBackup: Object.freeze({ field: 'backup', folder: 'backup', withdrawnState: 'backed-up', withdrawnPoint: 'backup', digest: 'sha256', encoding: 'hex' }),
+  /** The source log file's length and digest journaled in frozen. */
+  sha: Object.freeze({ digest: 'sha256', encoding: 'hex' }),
   /** NB-TAMPER: a header byte of the stored log (outside every event, so the events' digest cannot see it) is changed. */
   tamper: Object.freeze({ marker: '"agentPreset":"', from: 'f', to: 'g' }),
   /** Round 6 (Astra's review of 524e6cb8). */
   r6: Object.freeze({ busy: 'busy' }),
   /** Round 5 (Astra's review of ddbb7c0e). */
-  r5: Object.freeze({ prose: 'prose', deferred: 'deferred', legacyState: 'backed-up', rotations: 2, participants: Object.freeze(['t9-first', 't9-second', 't9-third']), successorWrite: 'fbtest ht-v3-r5 the successor accepted this', directReply: 'plugin:fishball/direct-reply', planMode: 'plan/mode', verifyFailed: 'history-verify-failed', blocker: 'rebind-card-open', message: 'fbtest ht-v3-r5 an owner message after the deferred switch', stepMs: 400, notJson: '{"sessionId": ', noSession: '{"note":"not a pointer"}\n', changed: ' (edited)', damaged: '{"sessionId":"session-fishball-ht-v3-damaged","generation":-1}\n' }),
+  r5: Object.freeze({ prose: 'prose', deferred: 'deferred', rotations: 2, participants: Object.freeze(['t9-first', 't9-second', 't9-third']), successorWrite: 'fbtest ht-v3-r5 the successor accepted this', directReply: 'plugin:fishball/direct-reply', planMode: 'plan/mode', verifyFailed: 'history-verify-failed', blocker: 'rebind-card-open', message: 'fbtest ht-v3-r5 an owner message after the deferred switch', stepMs: 400, notJson: '{"sessionId": ', noSession: '{"note":"not a pointer"}\n', changed: ' (edited)', damaged: '{"sessionId":"session-fishball-ht-v3-damaged","generation":-1}\n' }),
   busyTurn: 'fbtest ht-v3-r4 a turn the successor manager is running',
   unrelatedTurn: 'fbtest ht-v3-agree unrelated second turn',
   /** "an unrelated stored session (12+ events)" */
@@ -278,7 +278,6 @@ export function registerKeepCases() {
   registerR4Repair(t)
   registerR4OldPointer(t)
   registerR4Deadlock(t)
-  registerNbNoCopy(t)
   registerNbRecord(t)
   registerNbLate(t)
   registerNbTamper(t)
@@ -1169,8 +1168,6 @@ function registerR4Temp(t) {
 }
 
 // ---------------------------------------------------------------- R4-REPAIR: chat.json.prev is repaired only for a live generation
-const crashAfter = (point) => async (arg) => { if (arg.point === point && arg.phase === V3.point.after) throw new Error(V3.crash) }
-
 function registerR4Repair(t) {
   /** [row, how the generation ends (setup of the seeded run), the state it ends in, repaired after a restart]. */
   const ROWS = [
@@ -1324,39 +1321,7 @@ function registerR4Deadlock(t) {
 }
 
 // ============================================================== HT-V3-NB: no backup copy; the source file's length and digest are journaled
-const sha256Of = (bytes) => createHash(V3.noBackup.digest).update(bytes).digest(V3.noBackup.encoding)
-/** Every file under folder (recursively) with its path relative to folder; every folder name on the way. */
-async function walk(folder) {
-  const out = { files: [], names: [] }
-  for (const entry of await fsp.readdir(folder, { withFileTypes: true, recursive: true })) {
-    const full = path.join(entry.parentPath ?? entry.path, entry.name)
-    out.names.push(path.relative(folder, full))
-    if (entry.isFile()) out.files.push(full)
-  }
-  return out
-}
-/** The journal states written and the fault points passed during a process's jobs (its faults-port log). */
-const statesOf = (p) => [...new Set(p.faultLog.filter((f) => String(f.point).startsWith(V3.point.journal)).map((f) => String(f.point).slice(V3.point.journal.length)))]
-
-function registerNbNoCopy(t) {
-  t('HT-V3-NB-NOCOPY-ST-01', 'a full rotation', 'owner decision (no backup): a full rotation to done writes no backup — no folder or file named backup under <home>/fishball/history, no file there with the source log\'s bytes, no backup field in the journal; it never writes the backed-up state nor passes a backup fault point', async (tc) => {
-    const s = t9Scope(tc)
-    const { p, frozenFile } = await seededRun(s)
-    const j = assertEnded(await s.home.latest(), S.done, undefined, 'harness: the rotation')
-    assert.ok(frozenFile?.length > 0, 'harness: no source file at the fence')
-    assert.equal(Object.hasOwn(j, V3.noBackup.field), false, 'the journal has a backup field: ' + show(j.backup))
-    const history = path.join(s.home.directory, T9.dirs.history)
-    const { files, names } = await walk(history)
-    assert.deepEqual(names.filter((name) => name.split(path.sep).includes(V3.noBackup.folder)), [], 'a backup folder or file was written')
-    const copies = []
-    for (const file of files) if (sha256Of(await fsp.readFile(file)) === sha256Of(frozenFile)) copies.push(path.relative(history, file))
-    assert.deepEqual(copies, [], 'a copy of the source log was written under history/')
-    assert.equal(statesOf(p).includes(V3.noBackup.withdrawnState), false, 'the journal passed ' + V3.noBackup.withdrawnState + ': ' + statesOf(p).join(' → '))
-    assert.equal(p.faultLog.some((f) => f.point === V3.noBackup.withdrawnPoint), false, 'a backup fault point was passed')
-    await assertStored(p, [sourceOf(s), ...idsOf(j)])
-  })
-}
-
+const sha256Of = (bytes) => createHash(V3.sha.digest).update(bytes).digest(V3.sha.encoding)
 function registerNbRecord(t) {
   t('HT-V3-NB-RECORD-ST-01', 'frozen bytes and sha256', "the fence journals the source session's stored log file as it is at the fence: journal.frozen = {head, bytes, sha256} (round 5: no unread event digest) with bytes its byte length and sha256 its hex digest; after done, with the source untouched, the file still has exactly those bytes and that digest", async (tc) => {
     const s = t9Scope(tc)
@@ -1374,48 +1339,22 @@ function registerNbRecord(t) {
 }
 
 function registerNbLate(t) {
-  /** [row, legacy: the done journal is rewritten as an older core left it (backup {path, bytes, sha256} + its kept file; frozen without bytes/sha256)]. */
-  const ROWS = [['a new journal (frozen.bytes)', false], ['a legacy journal with a kept backup file (backup.bytes)', true]]
-  for (const [row, legacy] of ROWS) {
-    t('HT-V3-NB-LATE-DT-01', row, 'after done, a second writer stores an owner message in the old session; with ' + row + ' I6 compares the source log size with ' + (legacy ? 'backup.bytes' : 'frozen.bytes') + ' → switched back (successor unwritten): rolled-back (history-late-write), chat.json {sessionId: source}, the late message in the source' + (legacy ? '; the kept backup file stays present and byte-identical' : '; the journal carries no backup'), async (tc) => {
-      const s = t9Scope(tc)
-      const first = await seededRun(s)
-      const source = sourceOf(s)
-      let j = assertEnded(await s.home.latest(), S.done, undefined, 'harness: the rotation')
-      let p = first.p
-      const kept = {}
-      if (legacy) {
-        const file = (await p.ctx.sessionPersistence.stat(source)).location.path
-        await p.close()
-        const copy = path.join(s.home.directory, T9.dirs.history, String(j.generation), V3.noBackup.folder, path.basename(file))
-        await fsp.mkdir(path.dirname(copy), { recursive: true })
-        kept.bytes = await fsp.readFile(file)
-        await fsp.writeFile(copy, kept.bytes)
-        kept.path = copy
-        const { bytes, sha256, ...frozen } = j.frozen
-        j = { ...j, frozen, backup: { path: copy, bytes: kept.bytes.length, sha256: sha256Of(kept.bytes) } }
-        await fsp.writeFile(path.join(s.home.directory, journalRef(j.generation)), JSON.stringify(j) + '\n')
-        const probe = await s.open({ coordinator: 'none', recover: false })
-        await lateWrite(probe, source, LATE.source)
-        await probe.close()
-        p = await reopenHome(s)
-      } else {
-        assert.equal(Object.hasOwn(j, V3.noBackup.field), false, 'the new journal carries a backup: ' + show(j.backup))
-        assert.equal(typeof j.frozen?.bytes, 'number', 'the new journal carries no frozen.bytes')
-        await lateWrite(p, source, LATE.source)
-      }
-      assert.ok(holdsText((await p.events(source)).slice(j.frozen.head + 1), LATE.source), 'harness: the late message is not stored in the old session')
-      await bounded(p.manager.activate())
-      await resumeOnce(p)
-      const last = await s.home.journalOf(j.generation)
-      assertEnded(last, S.rolledBack, V3.code.lateWrite)
-      assert.deepEqual(await s.home.pointer(), { sessionId: source }, 'chat.json')
-      assert.equal(idOf(p.port.live() ?? (await bounded(p.manager.activate())).value), source, 'the manager is not the source')
-      assert.ok(holdsText(await p.events(source), LATE.source), 'the late message is no longer in the old session')
-      await assertStored(p, [source, ...idsOf(j)])
-      if (legacy) assert.ok((await fsp.readFile(kept.path).catch(() => Buffer.alloc(0))).equals(kept.bytes), 'the kept backup file changed or was deleted')
-    })
-  }
+  t('HT-V3-NB-LATE-DT-01', 'frozen.bytes', 'after done, a second writer stores an owner message in the old session; I6 compares the source log size with frozen.bytes → switched back (successor unwritten): rolled-back (history-late-write), chat.json {sessionId: source}, the late message in the source', async (tc) => {
+    const s = t9Scope(tc)
+    const { p } = await seededRun(s)
+    const source = sourceOf(s)
+    const j = assertEnded(await s.home.latest(), S.done, undefined, 'harness: the rotation')
+    assert.equal(typeof j.frozen?.bytes, 'number', 'the journal carries no frozen.bytes')
+    await lateWrite(p, source, LATE.source)
+    assert.ok(holdsText((await p.events(source)).slice(j.frozen.head + 1), LATE.source), 'harness: the late message is not stored in the old session')
+    await bounded(p.manager.activate())
+    await resumeOnce(p)
+    assertEnded(await s.home.journalOf(j.generation), S.rolledBack, V3.code.lateWrite)
+    assert.deepEqual(await s.home.pointer(), { sessionId: source }, 'chat.json')
+    assert.equal(idOf(p.port.live() ?? (await bounded(p.manager.activate())).value), source, 'the manager is not the source')
+    assert.ok(holdsText(await p.events(source), LATE.source), 'the late message is no longer in the old session')
+    await assertStored(p, [source, ...idsOf(j)])
+  })
 }
 
 function registerNbTamper(t) {
@@ -1444,34 +1383,15 @@ function registerNbTamper(t) {
   })
 }
 
-// ---------------------------------------------------------------- NB-API: the contract without a backup
+// ---------------------------------------------------------------- NB-API: digestOf and the journal's frozen record
 const NB_API = Object.freeze({
-  livePoints: Object.freeze(['journal:', 'stage:', 'seqmap', 'manifest', 'pointer', 'rebind']),
-  recoveryFenced: Object.freeze(['fenced', 'successor-staged']),
-  withdrawnDurable: Object.freeze(['copyWithDigest', 'ensureSpace', 'freeBytes']),
   digestText: 'fbtest ht-v3-nb digestOf 多语言 🐟 line',
   journal: Object.freeze({ version: 1, generation: 1, state: 'fenced', sourceSessionId: 'src-1', trigger: Object.freeze({ compactionId: 'cmp-1', endSeq: 100 }), archives: Object.freeze([]), updatedAt: 1765000000000 }),
-  frozen: Object.freeze({ head: 120, digest: 'ab'.repeat(32) }),
+  frozen: Object.freeze({ head: 120 }),
   sha: 'cd'.repeat(32),
-  legacyBackup: Object.freeze({ path: 'history/1/backup/session.v4.jsonl', bytes: 2048, sha256: 'ef'.repeat(32) }),
 })
 
 function registerNbApi(t) {
-  const history = async () => (await moduleOf('constants')).HISTORY
-  // The state set, the table's rows and the fenced action: HT-CON-ST-02 / -ST-04 (contracts.mjs).
-  t('HT-V3-NB-API-EP-03', 'fault points, space, recovery', 'HISTORY.rotation.fault names no backup point (journal:, stage:, seqmap, manifest, pointer, rebind remain); HISTORY.rotation has no spaceCopies; HISTORY.recovery.fenced is [fenced, successor-staged]', async () => {
-    const h = await history()
-    const points = Object.values(h.rotation.fault)
-    assert.equal(points.includes(V3.noBackup.withdrawnPoint), false, 'a backup fault point remains')
-    for (const point of NB_API.livePoints) assert.ok(points.includes(point), 'fault point ' + point + ' is missing')
-    assert.equal(Object.hasOwn(h.rotation, 'spaceCopies'), false, 'spaceCopies remains')
-    assert.deepEqual([...h.recovery.fenced], [...NB_API.recoveryFenced])
-  })
-  t('HT-V3-NB-API-EP-04', 'durable exports', 'createDurableFiles() has no copyWithDigest, ensureSpace or freeBytes; it has digestOf', async () => {
-    const files = (await moduleOf('durable')).createDurableFiles()
-    for (const name of NB_API.withdrawnDurable) assert.equal(Object.hasOwn(files, name), false, name + ' remains')
-    assert.equal(typeof files.digestOf, 'function')
-  })
   // digestOf(file, bytes?): the first bytes (BVA 0, 1, length - 1, length; omitted: the whole file)
   const whole = Buffer.from(NB_API.digestText)
   const LENGTHS = [['0 bytes', 0], ['1 byte', 1], ['length - 1', whole.length - 1], ['length', whole.length], ['omitted', undefined]]
@@ -1485,16 +1405,12 @@ function registerNbApi(t) {
       assert.deepEqual(plain(out), { bytes: expected.length, sha256: sha256Of(expected) })
     })
   }
-  // JournalSchema: frozen with and without bytes and sha256; the legacy backup stays readable
-  const base = NB_API.journal
-  const withFrozen = (patch, extra = {}) => ({ ...base, frozen: { ...NB_API.frozen, ...patch }, ...extra })
+  // JournalSchema: frozen with and without bytes and sha256
+  const withFrozen = (patch) => ({ ...NB_API.journal, frozen: { ...NB_API.frozen, ...patch } })
   const ROWS = [
-    ['frozen {head, digest} (older journal)', withFrozen({}), true],
-    ['frozen with bytes and sha256', withFrozen({ bytes: 2048, sha256: NB_API.sha }), true],
-    ['frozen {head, bytes, sha256}, no digest (round 5)', { ...base, frozen: { head: NB_API.frozen.head, bytes: 2048, sha256: NB_API.sha } }, true],
+    ['frozen {head}', withFrozen({}), true],
+    ['frozen {head, bytes, sha256}', withFrozen({ bytes: 2048, sha256: NB_API.sha }), true],
     ['frozen bytes 0', withFrozen({ bytes: 0, sha256: NB_API.sha }), true],
-    ['legacy backup beside frozen {head, digest}', withFrozen({}, { backup: NB_API.legacyBackup }), true],
-    ['legacy backup beside frozen with bytes and sha256', withFrozen({ bytes: 2048, sha256: NB_API.sha }, { backup: NB_API.legacyBackup }), true],
     ['frozen bytes -1', withFrozen({ bytes: -1, sha256: NB_API.sha }), false],
     ['frozen bytes 1.5', withFrozen({ bytes: 1.5, sha256: NB_API.sha }), false],
     ['frozen bytes as a string', withFrozen({ bytes: '2048', sha256: NB_API.sha }), false],
@@ -1505,9 +1421,7 @@ function registerNbApi(t) {
     t('HT-V3-NB-API-DT-06', row, 'JournalSchema ' + (ok ? 'accepts' : 'rejects') + ' a journal with ' + row, async () => {
       const { JournalSchema } = await moduleOf('schema')
       if (!ok) return assert.throws(() => JournalSchema(structuredClone(value)))
-      const out = plain(JournalSchema(structuredClone(value)))
-      assert.deepEqual(out.frozen, plain(value.frozen), 'frozen read back')
-      assert.deepEqual(out.backup, plain(value.backup), 'backup read back')
+      assert.deepEqual(plain(JournalSchema(structuredClone(value))).frozen, plain(value.frozen), 'frozen read back')
     })
   }
 }
@@ -1710,7 +1624,7 @@ function registerR5Partial(t) {
   })
 }
 
-// ---------------------------------------------------------------- R5-RESTART: a cut inside a switch, an earlier build's journal
+// ---------------------------------------------------------------- R5-RESTART: a cut inside a switch
 
 function registerR5Restart(t) {
   t('HT-V3-R5-RESTART-ST-01', 'a cut between the aside rename and the link', "a crash right before the forward switch, its aside rename done (chat.json moved to chat.json.prev), then a restart: the repaired chat.json is not a hard link of chat.json.prev (no alias), and the next two rotations still switch (no EEXIST, no no-op rename): each ends done with chat.json its successor's pointer", async (tc) => {
@@ -1736,39 +1650,6 @@ function registerR5Restart(t) {
       live = p.port.live() ?? (await bounded(p.manager.activate())).value
     }
   })
-
-  /** [row, the earlier build's journal: running (backed-up, pointer on the source) or terminal (rolled-back at backed-up)]. */
-  const LEGACY = [['running backed-up, the pointer on the source', S.rolledBack], ['a terminal journal failed at backed-up', undefined]]
-  for (const [row, settlesTo] of LEGACY) {
-    t('HT-V3-R5-RESTART-DT-02', row, "an earlier build's journal (" + row + ', with its backup folder) does not make start-up refuse the manager: ' + (settlesTo ? 'rolled-back without failure' : 'left as it is') + ', the backup folder byte-identical, the manager activates', async (tc) => {
-      const s = t9Scope(tc)
-      const first = await seededRun(s, { hook: crashAfter(V3.point.journal + S.fenced) })
-      const fenced = await s.home.latest()
-      assert.equal(fenced.state, S.fenced, 'harness: the cut generation is ' + fenced.state)
-      const log = (await first.p.ctx.sessionPersistence.stat(sourceOf(s))).location.path
-      await first.p.close()
-      const bytes = await fsp.readFile(log)
-      const copy = path.join(s.home.directory, T9.dirs.history, String(fenced.generation), V3.noBackup.folder, path.basename(log))
-      await fsp.mkdir(path.dirname(copy), { recursive: true })
-      await fsp.writeFile(copy, bytes)
-      const frozen = { head: fenced.frozen.head, digest: NB_API.frozen.digest }
-      const legacy = { ...fenced, frozen, backup: { path: copy, bytes: bytes.length, sha256: sha256Of(bytes) },
-        ...(settlesTo ? { state: V3.r5.legacyState } : { state: S.rolledBack, failure: { code: V3.code.stepFailed, at: V3.r5.legacyState } }) }
-      const file = path.join(s.home.directory, journalRef(fenced.generation))
-      await fsp.writeFile(file, JSON.stringify(legacy) + '\n')
-      const written = await fsp.readFile(file, 'utf8')
-      const p = await reopenHome(s)
-      assert.equal(p.logText(REQ.startRefusal).length, 0, 'start-up refused the manager: ' + p.logText(REQ.startRefusal).map((l) => l.text).join('; '))
-      const activated = await bounded(p.manager.activate())
-      assert.equal(activated.error, undefined, 'the manager was not activated: ' + activated.error?.message)
-      const j = await s.home.journalOf(fenced.generation)
-      if (settlesTo) {
-        assert.equal(j.state, settlesTo, 'the running legacy journal settled to ' + j.state)
-        assert.equal(j.failure, undefined, 'a crash rollback recorded a failure')
-      } else assert.equal(await fsp.readFile(file, 'utf8'), written, 'the terminal legacy journal was rewritten')
-      assert.ok((await fsp.readFile(copy)).equals(bytes), 'the backup file changed or was deleted')
-    })
-  }
 }
 
 // ---------------------------------------------------------------- R5-LATE-IO: a failed size check is not "no growth"

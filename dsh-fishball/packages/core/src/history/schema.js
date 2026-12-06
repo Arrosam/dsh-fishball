@@ -10,7 +10,7 @@ import { HISTORY } from './constants.js'
 
 const id = () => Schema.string().min(1)
 const seq = () => Schema.natural()
-const states = Schema.union([...Object.values(HISTORY.state), ...HISTORY.legacyStates])
+const states = Schema.union(Object.values(HISTORY.state))
 /**
  * An optional object with required fields. schemastery resolves an absent plain object to `{}` and
  * then demands its required fields; a one-member union leaves an absent value absent.
@@ -59,15 +59,13 @@ export const JournalSchema = Schema.object({
   frozenHead: seq(),
   plannedDigest: id(),
   // The source at the fence (§2.10): its head and its stored log file (bytes, sha256), the prefix the ownership check (I4)
-  // and the late-write check (I6) compare. Earlier builds also wrote an events digest (never read) or a `backup` instead.
-  frozen: optional(Schema.object({ head: seq().required(), digest: id(), bytes: Schema.natural(), sha256: id() })),
+  // and the late-write check (I6) compare.
+  frozen: optional(Schema.object({ head: seq().required(), bytes: Schema.natural(), sha256: id() })),
   // Every id is recorded with `intent` before the object it names is created (§2.1 "record before create").
   archives: Schema.array(Schema.object({
     sessionId: id().required(), intent: Schema.const(true).required(), staged: Schema.const(true), verified: Schema.const(true), digest: id(),
   })).required(),
   successor: optional(Schema.object({ sessionId: id().required(), stagedHead: seq(), digest: id() })),
-  // Written by earlier builds only (a byte copy of the source log at the fence, kept as is): read, never written.
-  backup: optional(Schema.object({ path: id().required(), bytes: Schema.natural().required(), sha256: id().required() })),
   failure: optional(Schema.object({ code: Schema.union(Object.values(HISTORY.logCode)).required(), at: states.required() })),
   updatedAt: Schema.natural().required(),
 })
