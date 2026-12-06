@@ -9,9 +9,11 @@
  * - Replies: final prose, native and nested (run_code) message_user sends, a failed nested send, legacy
  *   sends and a retracted (UNKNOWN_TOOL) send before the direct-reply cutover, tool-only steps, a
  *   filed question card (ask_user) and a failed model call.
- * - Compactions shadow every node from the first after the system head (or the previous checkpoint)
- *   through the opening message of the latest turn, keeping that turn's reply, as DSH's basic
- *   compaction did in the G0 spike (dsh-fishball/spikes/history-trim/README.md).
+ * - Compactions run between turns (turn: null), as the manager's only compactions do: the fishball
+ *   preset's compactor has auto off and heartbeat compacts explicitly (history-trim plan README). Each
+ *   shadows every node from the first after the system head (or the previous checkpoint) through the
+ *   opening message of the latest turn, keeping that turn's reply, as DSH's basic compaction did in the
+ *   G0 spike (dsh-fishball/spikes/history-trim/README.md).
  * - Restarts append session/end-seed; the first after the legacy turns writes the direct-reply cutover,
  *   and every later eligible completed turn without a send gets its direct-reply marker.
  * - In-log pending markers: cards filed at the tail stay unanswered (profile `openCards`). Pending
@@ -36,10 +38,12 @@ const EVENT = Object.freeze({
   cutover: 'plugin:fishball/direct-reply-cutover', reply: 'plugin:fishball/direct-reply',
 })
 
-/** Message sources; the Fishball ones restate core (file named per entry). */
+/** Message sources: DSH's kinds, and Fishball's restating core (the core file is named per entry). */
 const SOURCE = Object.freeze({
   owner: 'user', retry: 'retry', model: 'model', tool: 'tool', system: 'system-prompt', checkpoint: 'compact-checkpoint',
   runtime: 'runtime-context', time: 'time-context', skills: 'skill-catalog', snapshot: 'snapshot', catalog: 'catalog', fallbackTitle: 'fallback',
+  /** the list field of a snapshot context (sections) and of the skill catalog (entries) */
+  sections: 'sections', entries: 'entries',
   /** contracts/constants.js MESSAGE.sourceKind */
   event: 'fishball-event',
   /** src/manager/notice-source.js PLUGIN_NOTICE_SOURCE */
@@ -58,8 +62,12 @@ const TOOL = Object.freeze({
   /** src/manager/message-tools.js MESSAGE_TOOL */
   send: 'message_user', argument: 'message', meta: 'fishballMessage',
   program: 'run_code', subCall: ':ptc:', callPrefix: 'call_',
+  /** a nested call's line in the program text, and the suffix of extra header schema names */
+  programCall: Object.freeze({ prefix: 'await tools.', suffix: '({})' }), schemaSuffix: '_',
+  /** markers.sends kinds */
+  sendKind: Object.freeze({ native: 'native', nested: 'nested', legacy: 'legacy' }),
   /** src/asks/constants.js ASK_TOOL.fileCard, QUESTION_CARD.idPrefix, answerPrefix, answerSummary */
-  card: 'ask_user', cardPrefix: 'question-', answerPrefix: 'Fishball question card answer: ', answered: 'Answered: ', arrow: ' → ', envelope: '\n\n', questionId: 'q1',
+  card: 'ask_user', cardPrefix: 'question-', answerPrefix: 'Fishball question card answer: ', answered: 'Answered: ', arrow: ' → ', envelope: '\n\n', questionId: 'q1', choiceSeparator: ', ',
   shown: Object.freeze({ shown: true }),
   /** the page's retracted legacy send (core ui/fishball-page/client.js MESSAGE.unknownTool) */
   unknown: Object.freeze({ name: 'UnknownToolError', code: 'UNKNOWN_TOOL' }),
@@ -74,11 +82,15 @@ const SESSION = Object.freeze({
   /** An absolute default; pass the manager's real cwd for a profile. */
   cwd: '/fishball-fixture/assistant',
   policy: Object.freeze({ sandbox: 'read-only', approval: 'ask', permission: 'read-only' }),
-  spliceTarget: 'next-turn', timeZone: 'UTC',
+  /** the inbox splice that queues a turn's input and the one that claims it */
+  splice: Object.freeze({ target: 'next-turn', start: 0, claimed: 1 }), timeZone: 'UTC',
+  /** turn 1, step 1 holds the system head */
+  firstTurn: 1, firstStep: 1,
   contextWindow: 128000, maxTokens: 4096,
   headerReason: Object.freeze({ initial: 'initial', resume: 'resume', change: 'change', series: 'series' }),
   turnEnd: Object.freeze({ completed: 'completed', error: 'error' }),
-  failure: Object.freeze({ message: 'Synthetic provider rate limit for the fixture.', code: 'RATE_LIMIT', mode: 'normal', maxRetries: 5 }),
+  /** a failed call: an error attempt, the policy's one retry, a second error attempt, then the turn ends in error */
+  failure: Object.freeze({ message: 'Synthetic provider rate limit for the fixture.', code: 'RATE_LIMIT', mode: 'normal', retry: 1, maxRetries: 1 }),
   finish: Object.freeze({ stop: 'stop', tools: 'tool-calls', error: 'error' }),
   cutoverVersion: 1,
   runtimeSections: Object.freeze(['working-directory:current', 'workspace:root']),
@@ -86,7 +98,7 @@ const SESSION = Object.freeze({
 })
 
 /** Seeded generator constants (mulberry32) and id shapes. */
-const RNG = Object.freeze({ increment: 0x6D2B79F5, shiftA: 15, shiftB: 7, shiftC: 14, orA: 1, orB: 61, range: 2 ** 32, hexDigits: 16, uuidHex: [8, 4, 4, 4, 12], uuidVersion: '4', callHex: 24, attachmentHex: 64 })
+const RNG = Object.freeze({ increment: 0x6D2B79F5, shiftA: 15, shiftB: 7, shiftC: 14, orA: 1, orB: 61, range: 2 ** 32, hexDigits: 16, uuidHex: [8, 4, 4, 4, 12], uuidVersion: '4', uuidVariants: Object.freeze(['8', '9', 'a', 'b']), seedMax: 2 ** 32 - 1, callHex: 24, attachmentHex: 64 })
 
 /** Timeline: fixed start, ms between events, between turns, between stream pieces. */
 const CLOCK = Object.freeze({ startMs: 1790000000000, eventMs: [1, 40], turnGapMs: [30000, 3600000], pieceMs: [0, 25] })
@@ -108,53 +120,62 @@ const MARKDOWN = Object.freeze({
   heading: '## ', bullet: '- ', numbered: '. ', bold: '**', fence: '```', fenceLang: 'text', indent: '  ', gap: '  ',
   emoji: Object.freeze(['👍', '✅', '🙂', '📎']),
   /** chance per paragraph of each shape */
-  odds: Object.freeze({ heading: 0.15, list: 0.2, fence: 0.08, bold: 0.2, gap: 0.1, emoji: 0.05, repeat: 0.5 }),
+  odds: Object.freeze({ heading: 0.15, list: 0.2, numbered: 0.2, fence: 0.08, bold: 0.2, gap: 0.1, emoji: 0.05, repeat: 0.5 }),
   memory: 64,
   sentenceWords: [4, 14], paragraphSentences: [1, 4], listItems: [2, 4],
 })
-const PROBE = Object.freeze({ syllables: Object.freeze(['zeph', 'quok', 'marm', 'lant', 'quil', 'vort', 'tama', 'glyph', 'xylo', 'jinx']), parts: 2, digits: 4 })
+/** Probe tokens: syllables plus digits; one per slice of the turns, at the slice's centre. */
+const PROBE = Object.freeze({ syllables: Object.freeze(['zeph', 'quok', 'marm', 'lant', 'quil', 'vort', 'tama', 'glyph', 'xylo', 'jinx']), parts: 2, digits: 4, decimal: 10, sliceCentre: 0.5 })
 
 /**
  * Turn openers: [kind, reply-eligible under core's direct-reply rules (direct-reply.js eligible())].
- * Replies are the recipes in ManagerLog#reply; the coverage uses legacy-send and retracted only before the cutover.
+ * Replies are the recipes in ManagerLog#reply; LEGACY_REPLY ones occur only in the coverage's legacy era.
  */
 const OPENER = Object.freeze({
   owner: true, ownerImage: true, imageOnly: true, ownerFile: true, retry: true, cardAnswer: true,
   event: true, reminder: true, mail: true, pending: true, notice: false, relay: false,
 })
+/** Opener kind names. */
+const KIND = Object.freeze(Object.fromEntries(Object.keys(OPENER).map((kind) => [kind, kind])))
+/** Openers the body picks itself (a pending card's answer, a Retry after a failure), never by weight. */
+const DRIVEN = Object.freeze([KIND.cardAnswer, KIND.retry])
 const REPLY = Object.freeze({ prose: 'prose', tools: 'tools', send: 'send', nested: 'nested', failedSend: 'failed-send', card: 'card', error: 'error', legacySend: 'legacy-send', retracted: 'retracted' })
+
+/** Reply keys (of REPLY) that only the legacy era writes: never a body weight. */
+const LEGACY_REPLY = Object.freeze(['legacySend', 'retracted'])
 
 /**
  * Every opener and reply once, in an order that makes each case possible: legacy turns, then the
  * cutover restart, then the direct era (a card before its answer, a failed call before the Retry).
  */
 const COVERAGE = Object.freeze({
-  legacy: Object.freeze([['owner', REPLY.prose], ['owner', REPLY.legacySend], ['owner', REPLY.retracted], ['event', REPLY.tools]]),
+  legacy: Object.freeze([[KIND.owner, REPLY.prose], [KIND.owner, REPLY.legacySend], [KIND.owner, REPLY.retracted], [KIND.event, REPLY.tools]]),
   direct: Object.freeze([
-    ['owner', REPLY.prose], ['owner', REPLY.send], ['owner', REPLY.nested], ['owner', REPLY.failedSend], ['ownerImage', REPLY.prose],
-    ['imageOnly', REPLY.prose], ['ownerFile', REPLY.tools], ['notice', REPLY.prose], ['reminder', REPLY.prose], ['mail', REPLY.nested],
-    ['pending', REPLY.prose], ['event', REPLY.tools], ['owner', REPLY.card], ['cardAnswer', REPLY.prose], ['owner', REPLY.error],
-    ['retry', REPLY.prose], ['relay', REPLY.prose],
+    [KIND.owner, REPLY.prose], [KIND.owner, REPLY.send], [KIND.owner, REPLY.nested], [KIND.owner, REPLY.failedSend], [KIND.ownerImage, REPLY.prose],
+    [KIND.imageOnly, REPLY.prose], [KIND.ownerFile, REPLY.tools], [KIND.notice, REPLY.prose], [KIND.reminder, REPLY.prose], [KIND.mail, REPLY.nested],
+    [KIND.pending, REPLY.prose], [KIND.event, REPLY.tools], [KIND.owner, REPLY.card], [KIND.cardAnswer, REPLY.prose], [KIND.owner, REPLY.error],
+    [KIND.retry, REPLY.prose], [KIND.relay, REPLY.prose],
   ]),
 })
 
 /**
- * Sizes are characters, [min, max]. `unit`: the coverage turns once, small texts, several compactions.
+ * Sizes are characters, [min, max]; odds are chances in [0, 1]; opener and reply weights are relative.
+ * `unit`: every coverage turn once plus the open card, small texts, several compactions.
  * `manager-28mb`: the measured manager log's mix (plan README "Why rotate?"): about 46.5 k rows,
  * 18.5 k frames, 82.8 MB decoded, 28.7 MB compressed, 20.8 MB of stream records, 1.66 MB of assistant
  * text, 62 kB of nested sends and 57 kB of image and file references.
  */
 const PROFILES = Object.freeze({
   unit: Object.freeze({
-    turns: COVERAGE.legacy.length + COVERAGE.direct.length, compactEvery: 6, restartEvery: 8, openCards: 1, probes: 6,
-    timeContextOdds: 0.2, headerChangeOdds: 0.05, extraToolStepOdds: 0.3,
+    turns: COVERAGE.legacy.length + COVERAGE.direct.length + 1, compactEvery: 6, restartEvery: 8, openCards: 1, probes: 6,
+    timeContextOdds: 0.2, headerChangeOdds: 0.05, extraToolStepOdds: 0.3, besideProseOdds: 0.3,
     system: [600, 600], headerTools: 4, toolDescription: [60, 120], owner: [40, 200], reasoning: [60, 200], prose: [40, 240],
     sendText: [40, 160], toolResult: [80, 300], dispatches: [1, 2], dispatchResult: [40, 160], notice: [60, 200], summary: [120, 240], piece: [6, 24],
     openers: Object.freeze({ owner: 1 }), replies: Object.freeze({ prose: 1 }),
   }),
   'manager-28mb': Object.freeze({
     turns: 2390, compactEvery: 190, restartEvery: 25, openCards: 0, probes: 40,
-    timeContextOdds: 0.3, headerChangeOdds: 0.04, extraToolStepOdds: 0.5,
+    timeContextOdds: 0.3, headerChangeOdds: 0.04, extraToolStepOdds: 0.5, besideProseOdds: 0.5,
     system: [48000, 52000], headerTools: 45, toolDescription: [400, 900], owner: [60, 900], reasoning: [200, 1500], prose: [65, 590],
     sendText: [120, 420], toolResult: [400, 12500], dispatches: [1, 4], dispatchResult: [200, 2400], notice: [400, 1800], summary: [3000, 6000], piece: [4, 30],
     openers: Object.freeze({ owner: 12, ownerImage: 2.7, ownerFile: 1.3, event: 6, reminder: 1.5, mail: 1, pending: 0.5, notice: 2, relay: 0.5 }),
@@ -166,7 +187,7 @@ export const SESSION_FIXTURE = Object.freeze({ event: EVENT, source: SOURCE, too
 
 /** mulberry32: a small, seedable, platform-independent generator. */
 class Rng {
-  constructor(seed) { this.state = seed >>> 0 }
+  constructor(seed) { this.state = seed }
   next() {
     this.state = (this.state + RNG.increment) >>> 0
     let t = this.state
@@ -186,13 +207,13 @@ class Rng {
   hex(length) { return Array.from({ length }, () => Math.floor(this.next() * RNG.hexDigits).toString(RNG.hexDigits)).join('') }
   uuid() {
     const [a, b, c, d, e] = RNG.uuidHex.map((n) => this.hex(n))
-    return [a, b, RNG.uuidVersion + c.slice(1), d, e].join('-')
+    return [a, b, RNG.uuidVersion + c.slice(1), this.pick(RNG.uuidVariants) + d.slice(1), e].join('-')
   }
 }
 
 /** Multilingual Markdown prose of a requested length, never trimmed (so no character is split). */
 class Prose {
-  constructor(rng) { Object.assign(this, { rng, recent: [] }) }
+  constructor(rng) { Object.assign(this, { rng, recent: [], probes: new Set() }) }
   /** A model repeats itself: some sentences come back from a short memory of recent ones. */
   sentence() {
     if (this.recent.length === MARKDOWN.memory && this.rng.chance(MARKDOWN.odds.repeat)) return this.rng.pick(this.recent)
@@ -212,7 +233,7 @@ class Prose {
     const r = this.rng
     if (r.chance(odds.heading)) return MARKDOWN.heading + this.sentence()
     if (r.chance(odds.fence)) return [MARKDOWN.fence + MARKDOWN.fenceLang, MARKDOWN.indent + this.sentence(), MARKDOWN.indent + MARKDOWN.indent + this.sentence(), MARKDOWN.fence].join('\n')
-    if (r.chance(odds.list)) return Array.from({ length: r.int(MARKDOWN.listItems) }, (_, i) => (r.chance(odds.bold) ? (i + 1) + MARKDOWN.numbered : MARKDOWN.bullet) + this.sentence()).join('\n')
+    if (r.chance(odds.list)) return Array.from({ length: r.int(MARKDOWN.listItems) }, (_, i) => (r.chance(odds.numbered) ? (i + 1) + MARKDOWN.numbered : MARKDOWN.bullet) + this.sentence()).join('\n')
     const text = Array.from({ length: r.int(MARKDOWN.paragraphSentences) }, () => this.sentence()).join(' ')
     const bold = r.chance(odds.bold) ? MARKDOWN.bold + this.sentence() + MARKDOWN.bold + ' ' : ''
     return bold + text + (r.chance(odds.emoji) ? ' ' + r.pick(MARKDOWN.emoji) : '')
@@ -223,7 +244,14 @@ class Prose {
     while (parts.join('\n\n').length < target) parts.push(this.paragraph())
     return parts.join('\n\n')
   }
-  probe() { return Array.from({ length: PROBE.parts }, () => this.rng.pick(PROBE.syllables)).join('') + this.rng.hex(PROBE.digits).replace(/[a-f]/g, (c) => String(c.charCodeAt(0) % 10)) }
+  /** A token no word contains and no earlier probe used. */
+  probe() {
+    let token
+    do token = Array.from({ length: PROBE.parts }, () => this.rng.pick(PROBE.syllables)).join('') + Array.from({ length: PROBE.digits }, () => Math.floor(this.rng.next() * PROBE.decimal)).join('')
+    while (this.probes.has(token))
+    this.probes.add(token)
+    return token
+  }
 }
 
 /** The event list, its append batches (one DSH frame each), the model-visible surface and the clock. */
@@ -259,6 +287,9 @@ class LogBuilder {
 const textBlock = (text) => ({ type: 'text', text })
 const rendered = (value) => JSON.stringify(value, null, TOOL.jsonIndent)
 const sum = (list) => list.reduce((total, n) => total + n, 0)
+const tokens = (chars) => Math.ceil(chars / SCALE.charsPerToken)
+/** message_user's settled result: its rendered value, and (when the build records it) the sent text as meta. */
+const shown = (text, meta) => ({ text: rendered(TOOL.shown), ...(meta ? { meta: { [TOOL.meta]: text } } : {}) })
 
 /** Token counts and media references: plausible magnitudes only. */
 const SCALE = Object.freeze({
@@ -276,13 +307,13 @@ const CHUNK = Object.freeze({ record: 'chunk', start: 'block-start', end: 'block
 const BLOCK = Object.freeze({ text: 'text', reasoning: 'reasoning', call: 'tool-call', image: 'image', file: 'file' })
 const ROLE = Object.freeze({ user: 'user', assistant: 'assistant', system: 'system', tool: 'tool' })
 /** Openers whose owner text may carry a probe token (the others are injected inputs). */
-const OWNER_TEXT = Object.freeze(['owner', 'ownerImage', 'ownerFile'])
+const OWNER_TEXT = Object.freeze([KIND.owner, KIND.ownerImage, KIND.ownerFile])
 
 /** Drives LogBuilder through the turns, compactions and restarts of one manager session. */
 class ManagerLog {
   constructor(settings) {
     const rng = new Rng(settings.seed)
-    Object.assign(this, { settings, rng, prose: new Prose(rng), log: new LogBuilder(rng), turn: 0, state: undefined, cutover: undefined, openCard: undefined, probe: undefined, needs: { header: SESSION.headerReason.initial, runtime: true } })
+    Object.assign(this, { settings, rng, prose: new Prose(rng), log: new LogBuilder(rng), turn: 0, state: undefined, openCard: undefined, probe: undefined, needs: { header: SESSION.headerReason.initial, runtime: true } })
     this.header = { version: SESSION.formatVersion, id: SESSION.idPrefix + rng.uuid(), createdAt: CLOCK.startMs, cwd: settings.cwd, isSeeded: false, delegationDepth: SESSION.delegationDepth, agentPreset: SESSION.agentPreset }
     this.markers = { cutover: undefined, directReplies: [], sends: [], retracted: [], failedSends: [], compactions: [], restarts: [], openers: [], cards: [], media: [], probes: [] }
     this.tools = this.toolSchemas()
@@ -290,13 +321,13 @@ class ManagerLog {
 
   build() {
     const { turns, openCards, compactEvery, restartEvery, probes } = this.settings
-    const probeTurns = new Set(Array.from({ length: probes }, (_, i) => 1 + Math.floor(((i + 0.5) * turns) / probes)))
+    const probeTurns = new Set(Array.from({ length: probes }, (_, i) => 1 + Math.floor(((i + PROBE.sliceCentre) * turns) / probes)))
     this.prelude()
     const coverage = [...COVERAGE.legacy, ...COVERAGE.direct]
     const body = turns - openCards
     let previous
     for (let index = 0; index < turns; index += 1) {
-      const [opener, reply] = index >= body ? ['owner', REPLY.card] : index < coverage.length ? coverage[index] : this.randomTurn(previous, index === body - 1)
+      const [opener, reply] = index >= body ? [KIND.owner, REPLY.card] : index < coverage.length ? coverage[index] : this.randomTurn(previous, index === body - 1)
       if (probeTurns.has(index + 1)) this.probe ??= this.prose.probe()
       this.runTurn(opener, reply)
       previous = reply
@@ -313,7 +344,7 @@ class ManagerLog {
   /** A body turn: a pending card is answered first, a failed call is retried, a card is never filed last. */
   randomTurn(previous, last) {
     const { openers, replies } = this.settings
-    const opener = this.openCard ? 'cardAnswer' : previous === REPLY.error ? 'retry' : this.rng.weighted(openers)
+    const opener = this.openCard ? KIND.cardAnswer : previous === REPLY.error ? KIND.retry : this.rng.weighted(openers)
     const reply = REPLY[this.rng.weighted(replies)]
     return [opener, reply === REPLY.card && last ? REPLY.prose : reply]
   }
@@ -340,25 +371,32 @@ class ManagerLog {
     const { log, rng } = this
     log.tick(CLOCK.turnGapMs)
     const message = this.openerMessage(kind)
-    log.add(EVENT.splice, { target: SESSION.spliceTarget, start: 0, inserted: [message] })
+    // Planted before the splice: the inbox copy echoes the owner text, probe included, as a real log does.
+    const planted = this.probe && OWNER_TEXT.includes(kind) && message.content[0]?.type === BLOCK.text ? this.plant(message.content[0]) : undefined
+    const { splice } = SESSION
+    log.add(EVENT.splice, { target: splice.target, start: splice.start, inserted: [message] })
     log.flush()
     this.turn += 1
     const startSeq = log.add(EVENT.turnStart, { turn: this.turn })
-    log.add(EVENT.splice, { target: SESSION.spliceTarget, start: 0, removedCount: 1, inserted: [] })
+    log.add(EVENT.splice, { target: splice.target, start: splice.start, removedCount: splice.claimed, inserted: [] })
     this.state = { turn: this.turn, step: 0, startSeq, eligible: OPENER[kind], sent: false, reply: undefined }
     this.stepStart()
     this.state.opening = true
-    if (this.turn === 1) log.append(EVENT.system, { turn: 1, step: 1, message: { role: ROLE.system, content: [textBlock(this.prose.text(this.settings.system))], source: { kind: SOURCE.system }, id: rng.uuid() } })
+    const first = this.turn === SESSION.firstTurn
+    if (first) log.append(EVENT.system, { turn: SESSION.firstTurn, step: SESSION.firstStep, message: { role: ROLE.system, content: [textBlock(this.prose.text(this.settings.system))], source: { kind: SOURCE.system }, id: rng.uuid() } })
     const seq = log.append(EVENT.user, message)
     this.state.openerSeq = seq
     this.markers.openers.push({ turn: this.turn, seq, kind })
-    this.noteOpener(kind, message, seq)
-    if (this.turn === 1) this.context(SOURCE.skills, SOURCE.catalog, this.tools.slice(0, TOOL.connector.length).map(({ name, description }) => ({ name, description })), 'entries')
-    if (this.needs.runtime) this.context(SOURCE.runtime, SOURCE.snapshot, SESSION.runtimeSections.map((name) => ({ name, text: this.prose.sentence() })), 'sections')
-    if (rng.chance(this.settings.timeContextOdds)) this.context(SOURCE.time, SOURCE.snapshot, [{ name: SOURCE.time, text: this.prose.sentence() }], 'sections')
+    if (planted) this.markers.probes.push({ token: planted, seq, role: ROLE.user })
+    for (const block of message.content) if (block.type === BLOCK.image || block.type === BLOCK.file) this.markers.media.push({ seq, kind: block.type })
+    if (kind === KIND.cardAnswer) this.markers.cards.at(-1).answerSeq = seq
+    // The skill catalog's entries reuse the tool vocabulary for their names: only the shape matters here.
+    if (first) this.context(SOURCE.skills, SOURCE.catalog, this.tools.slice(0, TOOL.connector.length).map(({ name, description }) => ({ name, description })), SOURCE.entries)
+    if (this.needs.runtime) this.context(SOURCE.runtime, SOURCE.snapshot, SESSION.runtimeSections.map((name) => ({ name, text: this.prose.sentence() })), SOURCE.sections)
+    if (rng.chance(this.settings.timeContextOdds)) this.context(SOURCE.time, SOURCE.snapshot, [{ name: SOURCE.time, text: this.prose.sentence() }], SOURCE.sections)
     this.needs.runtime = false
     this.requestHeader()
-    if (this.turn === 1) log.add(EVENT.title, { title: this.prose.sentence(), messageSeqs: [seq], source: { kind: SOURCE.fallbackTitle } })
+    if (first) log.add(EVENT.title, { title: this.prose.sentence(), messageSeqs: [seq], source: { kind: SOURCE.fallbackTitle } })
     log.flush()
   }
 
@@ -381,7 +419,7 @@ class ManagerLog {
 
   toolSchemas() {
     const names = [TOOL.program, TOOL.send, TOOL.card, ...TOOL.connector]
-    while (names.length < this.settings.headerTools) names.push(TOOL.connector[names.length % TOOL.connector.length] + '_' + names.length)
+    while (names.length < this.settings.headerTools) names.push(TOOL.connector[names.length % TOOL.connector.length] + TOOL.schemaSuffix + names.length)
     return names.slice(0, this.settings.headerTools).map((name) => ({ name, description: this.prose.text(this.settings.toolDescription), parameters: { type: 'object', properties: { [TOOL.argument]: { type: 'string', description: this.prose.sentence() } }, required: [TOOL.argument] } }))
   }
 
@@ -399,24 +437,27 @@ class ManagerLog {
   endTurn() {
     const { log, state } = this
     log.add(EVENT.turnEnd, { turn: state.turn, reason: { kind: SESSION.turnEnd.completed } })
-    if (this.cutover !== undefined && state.eligible && !state.sent && state.reply !== undefined) {
+    if (this.markers.cutover !== undefined && state.eligible && !state.sent && state.reply !== undefined) {
       const seq = log.record(EVENT.reply, { turn: state.turn, assistantSeq: state.reply })
       this.markers.directReplies.push({ seq, turn: state.turn, assistantSeq: state.reply })
     }
     log.flush()
   }
 
-  /** A failed model call: one provider retry, then an attempt that settled with an error. */
+  /** A failed model call (SESSION.failure): error attempt, its one policy retry, a second error attempt. */
   failTurn() {
     const { log, rng, state } = this
     const { provider, model } = this.settings.model
-    const failure = { message: SESSION.failure.message, code: SESSION.failure.code }
-    this.stepStart()
-    const retryId = rng.uuid()
-    log.add(EVENT.retry, { retryId, turn: state.turn, step: state.step, provider, mode: SESSION.failure.mode, policyKey: [provider, model, SESSION.failure.mode].join(':'), retry: 1, maxRetries: SESSION.failure.maxRetries, delayMs: rng.int(SCALE.retryDelayMs), failure })
-    log.add(EVENT.retryStarted, { retryId, turn: state.turn, step: state.step, retry: 1 })
+    const { message, code, mode, retry, maxRetries } = SESSION.failure
+    const failure = { message, code }
     const zero = { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
-    log.add(EVENT.attempt, { turn: state.turn, step: state.step, stream: [this.chunk({ type: CHUNK.usage, usage: zero }), this.chunk({ type: CHUNK.finish, reason: { kind: SESSION.finish.error, failure } })] })
+    const attempt = () => log.add(EVENT.attempt, { turn: state.turn, step: state.step, stream: [this.chunk({ type: CHUNK.usage, usage: zero }), this.chunk({ type: CHUNK.finish, reason: { kind: SESSION.finish.error, failure } })] })
+    this.stepStart()
+    attempt()
+    const retryId = rng.uuid()
+    log.add(EVENT.retry, { retryId, turn: state.turn, step: state.step, provider, mode, policyKey: [provider, model, mode].join(':'), retry, maxRetries, delayMs: rng.int(SCALE.retryDelayMs), failure })
+    log.add(EVENT.retryStarted, { retryId, turn: state.turn, step: state.step, retry })
+    attempt()
     this.stepEnd()
     log.add(EVENT.turnEnd, { turn: state.turn, reason: { kind: SESSION.turnEnd.error, error: failure } })
     log.flush()
@@ -429,39 +470,34 @@ class ManagerLog {
     const owner = () => ({ kind: SOURCE.owner, rpcId: rng.uuid(), clientTimeZone: SESSION.timeZone })
     const notice = (pluginId, extra = {}) => ({ ...SOURCE.notice, pluginId, ...extra })
     const text = () => [textBlock(prose.text(settings.owner))]
+    const injected = () => [textBlock(prose.text(settings.notice))]
     const message = (content, source, id = rng.uuid()) => ({ id, role: ROLE.user, content, source })
     switch (kind) {
-      case 'owner': return message(text(), owner())
-      case 'ownerImage': return message([...text(), this.media(BLOCK.image)], owner())
-      case 'imageOnly': return message([this.media(BLOCK.image)], owner())
-      case 'ownerFile': return message([...text(), this.media(BLOCK.file)], owner())
-      case 'retry': return message([], { kind: SOURCE.retry, rpcId: rng.uuid() })
-      case 'cardAnswer': return message([textBlock(this.cardAnswer())], { kind: SOURCE.owner })
-      case 'event': return message([textBlock(prose.text(settings.notice))], { kind: SOURCE.event, events: [{ key: SCALE.eventKey + rng.uuid(), eventId: rng.uuid(), type: SCALE.eventType, targetId: SCALE.eventTarget }] })
-      case 'reminder': {
+      case KIND.owner: return message(text(), owner())
+      case KIND.ownerImage: return message([...text(), this.media(BLOCK.image)], owner())
+      case KIND.imageOnly: return message([this.media(BLOCK.image)], owner())
+      case KIND.ownerFile: return message([...text(), this.media(BLOCK.file)], owner())
+      case KIND.retry: return message([], { kind: SOURCE.retry, rpcId: rng.uuid() })
+      case KIND.cardAnswer: return message([textBlock(this.cardAnswer())], { kind: SOURCE.owner })
+      case KIND.event: return message(injected(), { kind: SOURCE.event, events: [{ key: SCALE.eventKey + rng.uuid(), eventId: rng.uuid(), type: SCALE.eventType, targetId: SCALE.eventTarget }] })
+      case KIND.reminder: {
         const id = SOURCE.reminder.idPrefix + rng.uuid()
-        return message([textBlock(prose.text(settings.notice))], { kind: SOURCE.reminder.kind, [SOURCE.reminder.field]: id }, id)
+        return message(injected(), { kind: SOURCE.reminder.kind, [SOURCE.reminder.field]: id }, id)
       }
-      case 'mail': return message([textBlock(prose.text(settings.notice))], notice(SOURCE.mailPlugin))
-      case 'pending': return message([textBlock(prose.text(settings.notice))], notice(SOURCE.pendingPlugin, { [SOURCE.pendingFlag]: true }))
-      case 'notice': return message([textBlock(prose.text(settings.notice))], notice(SOURCE.otherPlugin))
-      case 'relay': return message([textBlock(prose.text(settings.notice))], { ...SOURCE.relay })
+      case KIND.mail: return message(injected(), notice(SOURCE.mailPlugin))
+      case KIND.pending: return message(injected(), notice(SOURCE.pendingPlugin, { [SOURCE.pendingFlag]: true }))
+      case KIND.notice: return message(injected(), notice(SOURCE.otherPlugin))
+      case KIND.relay: return message(injected(), { ...SOURCE.relay })
       default: throw new RangeError('unknown opener kind: ' + kind)
     }
   }
 
-  /** Probe tokens go into owner text (else the turn's final prose); media and card answers are recorded. */
-  noteOpener(kind, message, seq) {
-    for (const block of message.content) if (block.type === BLOCK.image || block.type === BLOCK.file) this.markers.media.push({ seq, kind: block.type })
-    if (kind === 'cardAnswer') this.markers.cards.at(-1).answerSeq = seq
-    const first = message.content[0]
-    if (this.probe && OWNER_TEXT.includes(kind) && first?.type === BLOCK.text) this.plant(first, seq, ROLE.user)
-  }
-
-  plant(block, seq, role) {
-    block.text += ' ' + this.probe
-    this.markers.probes.push({ token: this.probe, seq, role })
+  /** Append the pending probe token to a text block (owner text, else the turn's final prose); returns it. */
+  plant(block) {
+    const token = this.probe
+    block.text += ' ' + token
     this.probe = undefined
+    return token
   }
 
   media(type) {
@@ -480,7 +516,7 @@ class ManagerLog {
     this.openCard = undefined
     const selected = [options[0].label]
     const envelope = { cards: [{ cardId, answers: [{ id: TOOL.questionId, selected }] }] }
-    return TOOL.answered + question + TOOL.arrow + selected.join(', ') + TOOL.envelope + TOOL.answerPrefix + JSON.stringify(envelope)
+    return TOOL.answered + question + TOOL.arrow + selected.join(TOOL.choiceSeparator) + TOOL.envelope + TOOL.answerPrefix + JSON.stringify(envelope)
   }
 
   // ---- replies
@@ -507,7 +543,9 @@ class ManagerLog {
   finalStep() {
     this.stepStart()
     const prose = textBlock(this.prose.text(this.settings.prose))
-    const seq = this.assistant([this.reasoning(), prose], (seq) => this.probe && this.plant(prose, seq, ROLE.assistant))
+    const token = this.probe && this.plant(prose)
+    const seq = this.assistant([this.reasoning(), prose])
+    if (token) this.markers.probes.push({ token, seq, role: ROLE.assistant })
     this.state.reply = seq
     this.stepEnd()
   }
@@ -523,7 +561,7 @@ class ManagerLog {
     this.stepStart()
     const callId = TOOL.callPrefix + rng.hex(RNG.callHex)
     const argumentsText = JSON.stringify(args)
-    const beside = rng.chance(this.settings.extraToolStepOdds) ? [textBlock(this.prose.text(this.settings.prose))] : []
+    const beside = rng.chance(this.settings.besideProseOdds) ? [textBlock(this.prose.text(this.settings.prose))] : []
     this.assistant([this.reasoning(), ...beside, { type: BLOCK.call, id: callId, name, arguments: argumentsText }])
     const callSeq = log.add(EVENT.toolCall, { turn: state.turn, step: state.step, callId, name, arguments: argumentsText })
     log.flush()
@@ -538,11 +576,9 @@ class ManagerLog {
   /** A native message_user call: a settled send (meta), a legacy send (no meta) or a retracted one. */
   sendStep({ meta, error }) {
     const text = this.prose.text(this.settings.sendText)
-    const seq = this.toolStep(TOOL.send, { [TOOL.argument]: text }, () => (error
-      ? { text: error.code, isError: true, error }
-      : { text: rendered(TOOL.shown), ...(meta ? { meta: { [TOOL.meta]: text } } : {}) }))
+    const seq = this.toolStep(TOOL.send, { [TOOL.argument]: text }, () => (error ? { text: error.code, isError: true, error } : shown(text, meta)))
     if (error) this.markers.retracted.push(seq)
-    else this.markers.sends.push({ seq, turn: this.state.turn, kind: meta ? 'native' : 'legacy', text })
+    else this.markers.sends.push({ seq, turn: this.state.turn, kind: meta ? TOOL.sendKind.native : TOOL.sendKind.legacy, text })
     this.state.sent ||= meta === true
   }
 
@@ -550,7 +586,7 @@ class ManagerLog {
   programStep(sends) {
     const { rng, settings } = this
     const calls = [...Array.from({ length: rng.int(settings.dispatches) }, () => ({ name: rng.pick(TOOL.connector) })), ...sends]
-    const code = calls.map(({ name }) => 'await tools.' + (name ?? TOOL.send) + '({})').join('\n')
+    const code = calls.map(({ name }) => TOOL.programCall.prefix + (name ?? TOOL.send) + TOOL.programCall.suffix).join('\n')
     this.toolStep(TOOL.program, { code, description: this.prose.sentence() }, (callId) => {
       calls.forEach((call, i) => this.dispatch(callId, i + 1, call))
       return { text: this.machineText(settings.toolResult) }
@@ -566,11 +602,11 @@ class ManagerLog {
     const name = send ? TOOL.send : call.name
     log.add(EVENT.dispatchStart, { ...ids, name, arguments: args })
     const failed = call.send === false
-    const settled = send ? (failed ? { isError: true, text: TOOL.failed.code } : { isError: false, text: rendered(TOOL.shown), meta: { [TOOL.meta]: text } }) : { isError: false, text: this.machineText(settings.dispatchResult) }
+    const settled = failed ? { isError: true, text: TOOL.failed.code } : { isError: false, ...(send ? shown(text, true) : { text: this.machineText(settings.dispatchResult) }) }
     const seq = log.add(EVENT.dispatch, { ...ids, name, arguments: args, isError: settled.isError, content: [textBlock(settled.text)], ...(settled.meta ? { meta: settled.meta } : {}) })
     log.flush()
     if (failed) this.markers.failedSends.push(seq)
-    else if (send) { this.markers.sends.push({ seq, turn: state.turn, kind: 'nested', text }); state.sent = true }
+    else if (send) { this.markers.sends.push({ seq, turn: state.turn, kind: TOOL.sendKind.nested, text }); state.sent = true }
   }
 
   cardStep() {
@@ -593,12 +629,10 @@ class ManagerLog {
 
   // ---- assistant messages and their streams
 
-  /** Append one assistant message with its stream; `before(seq)` may still edit a block (probe). */
-  assistant(blocks, before) {
+  /** Append one assistant message with its stream. */
+  assistant(blocks) {
     const { log, state, rng, settings } = this
-    before?.(log.events.length)
-    const text = sum(blocks.map((b) => (b.text ?? b.arguments).length))
-    const output = Math.ceil(text / SCALE.charsPerToken)
+    const output = tokens(sum(blocks.map((b) => (b.text ?? b.arguments).length)))
     const input = rng.int(SCALE.inputTokens)
     const usage = { inputTokens: input, outputTokens: output, totalTokens: input + output }
     const finish = blocks.some((b) => b.type === BLOCK.call) ? SESSION.finish.tools : SESSION.finish.stop
@@ -652,9 +686,9 @@ class ManagerLog {
     const [start, end] = [log.surface[1], state.openerSeq]
     const shadowedSeqs = log.span(start, end)
     const summary = [textBlock(this.prose.text(settings.summary))]
-    const shadowedChars = sum(shadowedSeqs.map((seq) => JSON.stringify(log.events[seq].data).length))
+    const shadowedTokenCount = tokens(sum(shadowedSeqs.map((seq) => JSON.stringify(log.events[seq].data).length)))
     const { provider, model } = settings.model
-    const summarySeq = log.add(EVENT.compactionSummary, { compactionId, summary, rawOutput: summary, llmStreamCall: true, shadowedRange: { start, end }, shadowedSeqs, shadowedTokenCount: Math.ceil(shadowedChars / SCALE.charsPerToken), provider, model, maxTokens: SESSION.maxTokens, usage: { inputTokens: Math.ceil(shadowedChars / SCALE.charsPerToken), outputTokens: Math.ceil(summary[0].text.length / SCALE.charsPerToken) } })
+    const summarySeq = log.add(EVENT.compactionSummary, { compactionId, summary, rawOutput: summary, llmStreamCall: true, shadowedRange: { start, end }, shadowedSeqs, shadowedTokenCount, provider, model, maxTokens: SESSION.maxTokens, usage: { inputTokens: shadowedTokenCount, outputTokens: tokens(summary[0].text.length) } })
     const content = [textBlock(SESSION.checkpoint.preamble), ...summary, textBlock(SESSION.checkpoint.close)]
     const checkpointSeq = log.replace(start, end, EVENT.user, { id: rng.uuid(), role: ROLE.user, content, source: { kind: SOURCE.checkpoint, compactionId } }, [startSeq, summarySeq])
     const endSeq = log.add(EVENT.compactionEnd, { compactionId, turn: null })
@@ -670,7 +704,7 @@ class ManagerLog {
     this.markers.restarts.push(log.add(EVENT.endSeed, {}))
     if (cutover) {
       const seq = log.events.length
-      this.cutover = log.record(EVENT.cutover, { version: SESSION.cutoverVersion, sessionId: this.header.id, afterSeq: seq, lastLegacyTurn: this.turn })
+      log.record(EVENT.cutover, { version: SESSION.cutoverVersion, sessionId: this.header.id, afterSeq: seq, lastLegacyTurn: this.turn })
       this.markers.cutover = seq
     }
     Object.assign(this.needs, { header: SESSION.headerReason.resume, runtime: true })
@@ -678,7 +712,10 @@ class ManagerLog {
   }
 }
 
-/** Byte totals of the stored log (one header line, one line per event) and of the parts the plan measured. */
+/**
+ * Byte totals of the stored log (one header line, one line per event) and of the parts the plan
+ * measured. The header line is taken as {type: 'session', ...header}, DSH's current header shape.
+ */
 function measure(header, events, batches) {
   const bytes = (value) => Buffer.byteLength(JSON.stringify(value))
   const totals = { rows: events.length + 1, events: events.length, frames: batches.length + 1, decodedBytes: bytes({ type: 'session', ...header }) + 1, streamBytes: 0, assistantTextBytes: 0, nestedReplyBytes: 0, mediaBytes: 0 }
@@ -694,27 +731,56 @@ function measure(header, events, batches) {
   return totals
 }
 
-const INTEGER_SETTINGS = Object.freeze(['turns', 'compactEvery', 'restartEvery', 'openCards', 'probes', 'headerTools'])
+/**
+ * Lower bounds of the integer settings: every fixture holds the whole coverage (so the cutover and every
+ * case exist) before its open cards; the header names at least the tools the log calls.
+ */
+const MINIMUM = Object.freeze({
+  turns: (s) => COVERAGE.legacy.length + COVERAGE.direct.length + s.openCards,
+  compactEvery: () => 1, restartEvery: () => 1, openCards: () => 0, probes: () => 0,
+  headerTools: () => [TOOL.program, TOOL.send, TOOL.card].length,
+})
+/** Range floors: a streamed piece holds at least one character (else the split never advances). */
+const RANGE_FLOOR = Object.freeze({ piece: 1, default: 0 })
+const isRange = (value, floor) => Array.isArray(value) && value.length === 2 && value.every((n) => Number.isSafeInteger(n) && n >= floor) && value[0] <= value[1]
+const isOdds = (value) => typeof value === 'number' && value >= 0 && value <= 1
+const isWeights = (value, allowed) => value !== null && typeof value === 'object' && Object.keys(value).length > 0
+  && Object.entries(value).every(([key, w]) => allowed.includes(key) && typeof w === 'number' && w > 0)
+
+/** Check one merged settings object against the shape of its profile; throws RangeError naming the setting. */
+function checkSettings(settings, base) {
+  const fail = (key, rule) => { throw new RangeError('session-fixture ' + key + ' must be ' + rule) }
+  for (const [key, minimum] of Object.entries(MINIMUM)) if (!Number.isSafeInteger(settings[key]) || settings[key] < minimum(settings)) fail(key, 'an integer >= ' + minimum(settings))
+  if (settings.probes > settings.turns) fail('probes', '<= turns')
+  for (const key of Object.keys(base)) {
+    const floor = RANGE_FLOOR[key] ?? RANGE_FLOOR.default
+    if (Array.isArray(base[key]) && !isRange(settings[key], floor)) fail(key, 'a [min, max] range of integers >= ' + floor)
+    if (key.endsWith('Odds') && !isOdds(settings[key])) fail(key, 'a chance in [0, 1]')
+  }
+  if (!isWeights(settings.openers, Object.keys(KIND).filter((kind) => !DRIVEN.includes(kind)))) fail('openers', 'positive weights of opener kinds other than ' + DRIVEN.join(', '))
+  if (!isWeights(settings.replies, Object.keys(REPLY).filter((reply) => !LEGACY_REPLY.includes(reply)))) fail('replies', 'positive weights of reply kinds other than ' + LEGACY_REPLY.join(', '))
+}
 
 /**
  * Generate one fixture. Same options, same bytes.
  * @param {{seed?: number, profile?: 'unit' | 'manager-28mb', cwd?: string, model?: {provider: string, model: string}} & Partial<typeof PROFILES.unit>} [options]
- *   `seed` (safe integer, default 1); `profile` (default 'unit'); `cwd` (absolute, the header's
+ *   `seed` (integer 0 … 2^32 − 1, default 1); `profile` (default 'unit'); `cwd` (absolute, the header's
  *   cwd); `model` (default fake-llm's FAKE); any profile setting overrides the profile's value.
+ *   Bad input throws: TypeError for an unknown option, seed or cwd; RangeError for a profile or setting.
  * @returns {{header, events, batches: number[], surface: number[], markers, stats}} `batches` are the
  *   event counts of each append (one DSH frame each, after the header's); `surface` the model-visible node
  *   seqs at the end. Treat the result as read-only.
  */
 export function generate(options = {}) {
   const { seed = 1, profile = 'unit', cwd = SESSION.cwd, model = FAKE, ...overrides } = options
+  if (!Object.hasOwn(PROFILES, profile)) throw new RangeError('unknown session-fixture profile: ' + profile)
   const base = PROFILES[profile]
-  if (base === undefined) throw new RangeError('unknown session-fixture profile: ' + profile)
   for (const key of Object.keys(overrides)) if (!Object.hasOwn(base, key)) throw new TypeError('unknown session-fixture option: ' + key)
-  if (!Number.isSafeInteger(seed)) throw new TypeError('session-fixture seed must be a safe integer')
+  // The generator's state is 32 bits: a wider seed would alias a smaller one.
+  if (!Number.isSafeInteger(seed) || seed < 0 || seed > RNG.seedMax) throw new TypeError('session-fixture seed must be an integer from 0 to ' + RNG.seedMax)
   if (typeof cwd !== 'string' || !cwd.startsWith('/')) throw new TypeError('session-fixture cwd must be an absolute path')
   const settings = { ...base, ...overrides, seed, cwd, model: { provider: model.provider, model: model.model } }
-  for (const key of INTEGER_SETTINGS) if (!Number.isSafeInteger(settings[key]) || settings[key] < 0) throw new RangeError('session-fixture ' + key + ' must be a non-negative integer')
-  if (settings.turns < 1 || settings.compactEvery < 1 || settings.restartEvery < 1 || settings.openCards > settings.turns || settings.probes > settings.turns) throw new RangeError('session-fixture needs turns >= 1, compactEvery and restartEvery >= 1, and openCards and probes <= turns')
+  checkSettings(settings, base)
   return new ManagerLog(settings).build()
 }
 
@@ -742,5 +808,7 @@ export async function writeFixture(persistence, { header, events, batches }) {
   } finally {
     await handle.close()
   }
-  return { location: (await persistence.stat(header.id)).location }
+  const stored = await persistence.stat(header.id)
+  if (stored === undefined) throw new Error('session-fixture: the persistence does not list ' + header.id + ' after writing it')
+  return { location: stored.location }
 }
