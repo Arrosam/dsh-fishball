@@ -130,10 +130,14 @@ const ROWS = [
   ['done, successor', full(), undefined, 'nothing', true],
   ['done, a pointer naming another session (the owner\'s pointer is followed)', full(), other, 'nothing'],
   ['rolled-back (with failure), source', full((rig) => { rig.store.fail.stage = nth(1, hostError()) }), undefined, 'nothing'],
-  ['paused, successor', full((rig, proc) => {
-    rig.participants[1].fail = nth(1, hostError())
-    proc.manager.hooks.reopen = async () => rig.store.append(proc.manager.pointer.sessionId, [LOG().events.find((e) => e.type === REQ.event.user)])
-  }), undefined, 'nothing'],
+  // paused by I6: after done the successor accepts a write and the old source a late one; the next job pauses
+  ['paused, successor', async (rig) => {
+    await full()(rig)
+    const owner = LOG().events.find((e) => e.type === REQ.event.user)
+    for (const id of [(await rig.latest()).successor.sessionId, rig.source]) await rig.store.append(id, [owner])
+    await full()(rig)
+    assert.equal((await rig.latest()).state, REQ.paused, 'harness: the late write did not pause the generation')
+  }, undefined, 'nothing'],
   ['pending, source', cut('journal:pending'), undefined, 'keep'],
   ['planned (archive staged, its flag not yet journaled), source', cut('stage:<archive>'), undefined, 'keep'],
   ['archived, source', cut('journal:archived'), undefined, 'keep'],

@@ -211,21 +211,6 @@ function registerLayer1(t) {
       await check(p, s.home.seeded.header.id)
     })
   }
-  t('HT-T9-L1-DT-01', 'paused (the successor accepted a write)', 'a participant rejects after the successor accepted a write → paused, both logs kept, the old lease released', async (tc) => {
-    const s = scope(tc)
-    const hold = barrier('rebind', 'before')
-    const { p, ready } = await seeded(s, { faults: hold.faults })
-    await hold.reached
-    p.participants[1].fail = nth(1, hostError())
-    await p.turn(await p.manager.activate(), TEXT.write)
-    hold.open()
-    await ready
-    const j = await s.home.until(ALL)
-    assert.equal(j.state, REQ.paused)
-    const source = s.home.seeded.header.id
-    assert.ok(await p.exists(source) && await p.exists(j.successor.sessionId), 'both logs kept')
-    await leaseFree(p, source, 'paused')
-  })
 }
 
 // ================================================================= §2.8 layer 2: the replaced id resolves to the manager
