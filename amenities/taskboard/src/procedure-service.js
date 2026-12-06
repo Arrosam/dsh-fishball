@@ -9,15 +9,13 @@ import { PROCEDURE } from './constants/procedures.js'
 import { SCHEDULE } from './constants/scheduling.js'
 import { STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
-import { invalid, isRecord, refusal, revisedTask, transitionError } from './input.js'
+import { invalid, isRecord, refusal, transitionError } from './input.js'
 import { newId, openTaskIn, sessionsOut, taskIn } from './board-context.js'
-import { activeBindings, settleProcedure, withActivity, withTasks } from './tasks.js'
+import { activeBindings, settleProcedure, withActivity, withChange } from './tasks.js'
 import { stepCloseNotice } from './close.js'
 import { normalizeReview, workersRefusal } from './reviews.js'
 import { projection, resolveProject } from './projects.js'
-import { availableTo, createProcedure, deleteProcedure, libraryEntry, procedureArgs, updateProcedure } from './procedure-library.js'
-import { isComplete, unstaffed } from './procedure-snapshot.js'
-import { stepArgs, stepped } from './procedure-transitions.js'
+import { availableTo, createProcedure, deleteProcedure, isComplete, libraryEntry, procedureArgs, stepArgs, stepped, unstaffed, updateProcedure } from './procedures.js'
 import { transitionRefusal } from './rules.js'
 
 /**
@@ -47,14 +45,14 @@ export function createProcedureService({ board, closes, sessionsFor, taskOut }) 
     const taskReview = args.review !== undefined && !step?.review
     if (taskReview && !finishing) invalid('review')
     const index = doc.tasks.indexOf(task)
-    let next = withTasks(doc, doc.tasks.with(index, revisedTask(task, { procedure }, at)), { at })
+    let next = withChange(doc, task, { procedure }, at)
     next = settleProcedure(withActivity(next, task.id, ACTIVITY.step, PROCEDURE.activity(args.action, step), at), task.id, at)
     if (taskReview) {
       // The last stage done with the task's review in the same call: awaiting_review, under the status rules.
       const reviewed = next.tasks[index]
       const refused = transitionRefusal({ task: reviewed, to: STATUS.awaitingReview, sessions: sessionsFor(next)(task.id).filter((session) => !closing.includes(session.stepId)) })
       if (refused) throw transitionError(refused)
-      next = withTasks(next, next.tasks.with(index, revisedTask(reviewed, { status: STATUS.awaitingReview, review: normalizeReview(args.review, at, newId) }, at)), { at })
+      next = withChange(next, reviewed, { status: STATUS.awaitingReview, review: normalizeReview(args.review, at, newId) }, at)
     }
     return { doc: next, closing }
   }

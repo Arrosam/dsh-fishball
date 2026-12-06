@@ -22,7 +22,7 @@ import { ACTIONABLE_STATUSES } from './constants/statuses.js'
 import { ANSWER, WHY } from './updater-constants.js'
 import { codePoints, extraKey, isRecord, revisedTask } from './input.js'
 import { activeBindings, isActive, withActivity } from './tasks.js'
-import { findStep } from './procedure-snapshot.js'
+import { findStep } from './procedures.js'
 
 const KEY = Object.freeze({ algorithm: 'sha256', encoding: 'hex' })
 const receiptOf = (event) => createHash(KEY.algorithm).update(JSON.stringify([event.source?.targetId, event.source?.endpointEpoch, event.eventId])).digest(KEY.encoding)

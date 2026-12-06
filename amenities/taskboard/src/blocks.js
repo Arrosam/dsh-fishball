@@ -2,6 +2,7 @@
 import { STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { explicitInstant, extraKey, invalid, isRecord, refusal, revisedTask, taskText } from './input.js'
+import { withTask } from './tasks.js'
 
 export const HOOK = Object.freeze({ time: 'time', dependency: 'dependency', feedback: 'userFeedback' })
 const BLOCK = Object.freeze({
@@ -74,7 +75,7 @@ export function unlockBlock(doc, task, at, details = {}) {
   const hook = pendingHook(task)
   if (!hook) return doc
   const block = { ...task.block, unlockedAt: at, resolution: { kind: hook.kind, at, ...details } }
-  return { ...doc, tasks: doc.tasks.with(doc.tasks.indexOf(task), revisedTask(task, { block }, at)) }
+  return withTask(doc, task, revisedTask(task, { block }, at))
 }
 
 /** Preserve a dependency transition even if another writer changes its status before the scheduler runs. */

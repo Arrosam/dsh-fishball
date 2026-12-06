@@ -19,7 +19,7 @@ import { closeNotice, createCloseService } from './close.js'
 import { boardView } from './view.js'
 import { workersRefusal } from './reviews.js'
 import { resolveProject } from './projects.js'
-import { createReviewService } from './review-service.js'
+import { createOwnerService } from './owner.js'
 import { createProcedureService } from './procedure-service.js'
 import { createProjectService } from './project-service.js'
 
@@ -42,7 +42,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   const taskOut = (taskId) => view({ taskIds: [taskId] }).tasks[0]
 
   const closes = createCloseService({ board, instance, scheduler })
-  const reviews = createReviewService({ board, inventory: sessions, closes, sessionsFor, stateOf, taskOut })
+  const reviews = createOwnerService({ board, inventory: sessions, closes, sessionsFor, stateOf, taskOut })
   const procedures = createProcedureService({ board, closes, sessionsFor, taskOut })
   const projects = createProjectService({ board, closes, scheduler })
 

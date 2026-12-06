@@ -12,7 +12,7 @@ import { CODE } from './constants/transitions.js'
 import { forcedBlocked, forcedInProgress, waitEnded } from './rules.js'
 import { refusal, revisedTask } from './input.js'
 import { recordWatchEvents, WATCH_STATE } from './watches.js'
-import { claimStep, procedureChange, stepReviews, supersededReviews, unstaffed, withoutStepReviews } from './procedure-snapshot.js'
+import { claimStep, procedureChange, stepReviews, supersededReviews, unstaffed, withoutStepReviews } from './procedures.js'
 
 export const isActive = (binding) => binding.endedAt === null
 export const activeBindings = (doc, taskId) => doc.bindings.filter((binding) => isActive(binding) && (taskId === undefined || binding.taskId === taskId))
@@ -83,11 +83,14 @@ export function withTasks(doc, next, { at, blockedReason }) {
   return recordWatchEvents({ ...result, tasks }, before, at)
 }
 
-/** Apply a status change and log it; `task` must be the object from `doc.tasks`. */
-export function withStatus(doc, task, status, at, blockedReason) {
-  const changed = revisedTask(task, { status }, at)
-  return withTasks(doc, doc.tasks.with(doc.tasks.indexOf(task), changed), { at, blockedReason })
-}
+/** The document with `task` (the object from `doc.tasks`) replaced by `next`. */
+export const withTask = (doc, task, next) => ({ ...doc, tasks: doc.tasks.with(doc.tasks.indexOf(task), next) })
+/** The document with `notice` reserved in its outbox. */
+export const withNotice = (doc, notice) => ({ ...doc, outbox: [...doc.outbox, notice] })
+
+/** A task change (`{status?, blockedReason?, ...}`) applied and logged like any other; `task` must be the object from `doc.tasks`. */
+export const withChange = (doc, task, change, at) => withTasks(doc, withTask(doc, task, revisedTask(task, change, at)).tasks, { at, blockedReason: change.blockedReason })
+export const withStatus = (doc, task, status, at) => withChange(doc, task, { status }, at)
 
 /** Keep the closed-binding history bounded (oldest closed first out); active ones are never dropped. */
 function pruned(bindings) {
@@ -97,11 +100,6 @@ function pruned(bindings) {
   return bindings.filter((binding) => !drop.has(binding))
 }
 
-/** A status change the host decided (`{status, blockedReason?}`), applied and logged like any other. */
-function withHostChange(doc, task, change, at) {
-  return withTasks(doc, doc.tasks.with(doc.tasks.indexOf(task), revisedTask(task, change, at)), { at, blockedReason: change.blockedReason })
-}
-
 /**
  * The procedure's hold applied in the same commit as a step or binding change (rule 0b): the gate
  * between steps, a step review, or its end. Unrelated tasks and statuses are left alone.
@@ -109,7 +107,7 @@ function withHostChange(doc, task, change, at) {
 export function settleProcedure(doc, taskId, at) {
   const task = doc.tasks.find((item) => item.id === taskId)
   const change = task && procedureChange(task, activeBindings(doc, taskId))
-  return change ? withHostChange(doc, task, change, at) : doc
+  return change ? withChange(doc, task, change, at) : doc
 }
 
 /**

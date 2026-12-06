@@ -11,7 +11,7 @@ import { SCHEDULE } from './constants/scheduling.js'
 import { CLOSED_STATUSES } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { refusal } from './input.js'
-import { activeBindings, closeBindings, sessionKey, settleProcedure } from './tasks.js'
+import { activeBindings, closeBindings, sessionKey, settleProcedure, withNotice } from './tasks.js'
 import { newId } from './board-context.js'
 import { claimOf } from './projects.js'
 import { serialQueue } from './store.js'
@@ -75,7 +75,7 @@ function closeCommit(doc, { taskId, endReason, at, change, select = ALL, planned
 function closeRecord(doc, { taskId, before, results, overtaken, at, record, notice, noticeId }) {
   const next = { ...record(doc, { results, overtaken, at }), closing: null }
   const text = before && notice({ before, task: next.tasks.find((item) => item.id === taskId), results, overtaken })
-  return text ? { ...next, outbox: [...next.outbox, { noticeId, taskIds: [], text, wake: false }] } : next
+  return text ? withNotice(next, { noticeId, taskIds: [], text, wake: false }) : next
 }
 
 /**

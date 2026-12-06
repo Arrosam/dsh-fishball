@@ -3,7 +3,7 @@ import { LIMITS } from './constants/persistence.js'
 import { STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { explicitInstant, extraKey, invalid, isRecord, refusal, revisedTask, taskText } from './input.js'
-import { withTasks } from './tasks.js'
+import { withNotice, withTask, withTasks } from './tasks.js'
 
 export const WATCH_KIND = Object.freeze({ timer: 'timer', time: 'time', taskDone: 'taskDone', poll: 'poll' })
 export const POLL = Object.freeze({ minIntervalMs: 60_000, maxIntervalMs: 86_400_000, maxScriptBytes: 16_384, attemptPrefix: 'wp_' })
@@ -120,7 +120,7 @@ function fire(task, watch, now, evidence) {
   return { notice, task: revisedTask(task, { status: STATUS.inProgress, watch: { ...watch, state: WATCH_STATE.fired, firedAt: now } }, now) }
 }
 
-const setPoll = (doc, task, watch) => ({ ...doc, tasks: doc.tasks.with(doc.tasks.indexOf(task), { ...task, watch }) })
+const setPoll = (doc, task, watch) => withTask(doc, task, { ...task, watch })
 
 /** Reserve cadence before dispatch so a crash or cancelled attempt cannot replay immediately. */
 export function reservePoll(doc, { armId, held, now, attemptId }) {
@@ -135,11 +135,9 @@ export function completePoll(doc, { armId, attemptId, held, now, matched }) {
   const current = nextPoll(doc, held, armId)
   if (!current || current.watch.attemptId !== attemptId) return doc
   const { task, watch: { attemptId: _attemptId, ...watch }, hook } = current
-  const index = doc.tasks.indexOf(task)
   if (!matched) return setPoll(doc, task, { ...watch, dueAt: now + hook.intervalMs })
   const fired = fire(task, watch, now, WATCH.pollEvidence)
-  const changed = withTasks(doc, doc.tasks.with(index, fired.task), { at: now })
-  return { ...changed, outbox: [...doc.outbox, fired.notice] }
+  return withNotice(withTasks(doc, withTask(doc, task, fired.task).tasks, { at: now }), fired.notice)
 }
 
 /** Built-in watches share the scheduler's writer and deadline; they need no execution. */

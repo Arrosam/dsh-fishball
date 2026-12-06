@@ -19,13 +19,16 @@ export const taskIn = (doc, taskId) => {
   return task
 }
 
-/**
- * The open task `taskId` names at the version the caller read (`expectedVersion`, when given): a closed
- * task takes no session and no step change (close.js); reopening it is the owner's (TASK_CLOSED).
- */
-export const openTaskIn = (doc, taskId, expectedVersion) => {
+/** The task `taskId` names at the version the caller read (`expectedVersion`, when given). */
+export const taskAt = (doc, taskId, expectedVersion) => {
   const task = taskIn(doc, taskId)
   checkVersion(task, expectedVersion)
+  return task
+}
+
+/** The open task at the caller's version: a closed task takes no session and no step change; reopening it is the owner's (TASK_CLOSED). */
+export const openTaskIn = (doc, taskId, expectedVersion) => {
+  const task = taskAt(doc, taskId, expectedVersion)
   if (isClosed(task)) throw refusal(CODE.taskClosed, 'taskId')
   return task
 }

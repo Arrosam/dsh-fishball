@@ -8,7 +8,7 @@ import { extraKey, invalid, isRecord, refusal, taskText } from './input.js'
 import { SESSION_STATE, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { activeBindings } from './tasks.js'
-import { stepReviewOf, stepReviews } from './procedure-snapshot.js'
+import { stepReviewOf, stepReviews } from './procedures.js'
 
 export const REVIEW = Object.freeze({
   idPrefix: 'review:',
