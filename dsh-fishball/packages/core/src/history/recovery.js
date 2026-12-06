@@ -1,11 +1,8 @@
 /**
- * Startup recovery and the one reconcile (ARCHITECTURE.md §2.5, §2.10; blocks B6, T9). session.start() awaits
- * recover() before reading the manager record, whether trim is enabled or not, so no manager is activated over a
- * half-finished rotation. Every job of the coordinator and its failure handler call the same `settle`, so a
- * decision about the pointer or a deletion is taken in one place, always on the durable pointer and journal.
- *
- * Principle (§2.10): when the pointer, the journal, the manifest or an object's content is uncertain, every copy
- * is kept. Nothing is deleted on an id alone: `guardedRemove` is the only destructive step of history trim.
+ * Startup recovery and the one reconcile (ARCHITECTURE.md §2.5, §2.10). session.start() awaits recover() before reading
+ * the manager record, enabled or not; every job and its failure handler call the same `settle`, always on the durable
+ * pointer and journal. When the pointer, journal, manifest or an object's content is uncertain every copy is kept:
+ * `guardedRemove` is history trim's only destructive step.
  */
 import { isDeepStrictEqual } from 'node:util'
 import { HISTORY } from './constants.js'
@@ -22,8 +19,8 @@ const { state: STATE, recovery: GROUP, logCode: CODE, rotation: { fault: FAULT }
 export const acceptedWrite = (events, head) => events.slice(head + 1).some(({ type }) => type !== EVENT.endSeed)
 
 /** Which session of the journal the pointer names: 'source', 'successor', or undefined (neither, unreadable). */
-export const SIDE = Object.freeze({ source: 'source', successor: 'successor' })
-export async function pointerSide(files, journal) {
+const SIDE = Object.freeze({ source: 'source', successor: 'successor' })
+async function pointerSide(files, journal) {
   const pointer = await files.readPointer().catch(() => undefined)
   if (pointer?.sessionId === journal.sourceSessionId) return SIDE.source
   return pointer?.sessionId !== undefined && pointer.sessionId === journal.successor?.sessionId ? SIDE.successor : undefined
@@ -42,10 +39,7 @@ export const frozenOf = (journal) => ({
   archives: journal.archives.map(({ sessionId, digest }) => ({ sessionId, digest })),
 })
 
-/**
- * Reject unless the stored session holds its frozen content (I1): readable, the prefix's digest is the journaled one
- * and, unless `later` allows it, no write accepted after head (history-late-write).
- */
+/** Reject unless the session holds its frozen content (I1): readable, the journaled prefix digest, no later write unless `later`. */
 export async function verify(store, { sessionId, digest, head }, later = false) {
   const events = await store.readCold(sessionId).catch(() => undefined)
   if (events === undefined || digest === undefined || eventsDigest(head === undefined ? events : events.slice(0, head + 1)) !== digest) throw new HistoryError(CODE.notOwned)
@@ -58,11 +52,10 @@ const agrees = (manifest, journal) => manifest.generation === journal.generation
   && isDeepStrictEqual(manifest.archives.map(({ sessionId, digest }) => [sessionId, digest]), journal.archives.map(({ sessionId, digest }) => [sessionId, digest]))
 
 /**
- * I2: the only destructive step. Removes `target` (a frozenOf session, or BACKUP) only while, re-read under the
- * delete's own write lease (the process lock for the backup): the durable journal is `journal`, the manifest (required
- * forward) agrees with it, the pointer names the keeper (forward: the successor of this generation; else the source)
- * and not the target, the target holds its frozen content and the keeper's copies hold theirs. An absent session is
- * already removed. `held`: the target's lease the caller holds (the forward source's kept lease).
+ * I2: the only destructive step. Removes `target` (a frozenOf session, or BACKUP) only while, re-read under the delete's
+ * own lease (the process lock for the backup), the durable journal is `journal`, the manifest (required forward) agrees,
+ * the pointer names the keeper (forward: this generation's successor; else the source) and not the target, and the target
+ * and the keeper's copies hold their frozen content. An absent session is already removed. `held`: the caller's lease.
  * @throws {HistoryError} one of REFUSALS; nothing is removed
  */
 export async function guardedRemove({ files, store, writer }, journal, target, { forward = false, held } = {}) {
@@ -131,9 +124,8 @@ async function refuse({ files, logger }, journal, code) {
 }
 
 /**
- * I5's reverse body, the same in process and after any restart: the intent first, then (when `run`) back to the
- * source if the pointer still names the successor (`deps.flip`), then every owned object through the guard, each
- * skipped when already absent, then rolled-back. A deferred flip leaves the intent for the next job.
+ * I5's reverse body, the same in process and after any restart: the intent, then (when `run`) the flip if the pointer
+ * still names the successor, every owned object through the guard (absent ones skipped), then rolled-back.
  */
 async function reverse(deps, journal, failure, run) {
   if (!journal.reverse) journal = await deps.writer.journal(journal, journal.state, { reverse: true, ...(failure === undefined || failure.code === CODE.deferred ? {} : { failure }) })
@@ -154,9 +146,8 @@ async function reverse(deps, journal, failure, run) {
 }
 
 /**
- * The one reconcile (§2.10): recovery at start-up, the start of every job and the failure handler. `journal` is the
- * durable one; `failure` the handler's; `run` false only journals a roll back intent (the job's own settle runs it,
- * outside any quiesce). A guard's refusal pauses.
+ * The one reconcile (§2.10) of start-up recovery, every job and the failure handler, on the durable `journal`. `run`
+ * false only journals a roll back intent (the job's own settle runs it, outside any quiesce). A guard's refusal pauses.
  * @param {{files: object, store: object, writer?: object, faults?: Function, logger?: object, flip?: (journal: object) => Promise<void>}} deps
  * @throws {HistoryError} history-pointer-unknown or history-rollback-interrupted (no manager may be activated)
  */

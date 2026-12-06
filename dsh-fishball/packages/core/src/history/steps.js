@@ -17,7 +17,7 @@ import { eventsDigest } from './session-store.js'
 import { HISTORY } from './constants.js'
 import { HistoryError } from './errors.js'
 import { deferred } from './fence.js'
-import { acceptedWrite, BACKUP, frozenOf, guardedRemove, replan as unstage, verify } from './recovery.js'
+import { BACKUP, frozenOf, guardedRemove, replan as unstage, verify } from './recovery.js'
 import { Crash } from './writer.js'
 import { selectionIn } from '../manager/session.js'
 
@@ -110,17 +110,6 @@ export function createSteps(deps) {
     return write(journal, STATE.planned, { frozenHead: plan.frozenHead, plannedDigest: plan.digest, archives: plan.segments.map(({ sessionId, digest }) => ({ sessionId, intent: true, digest })) })
   }
 
-  /**
-   * A stale plan's replacement (§2.7): the old archives are first journaled unverified, so a crash while
-   * they are removed is recovered by recovery's own replan, then the new plan is adopted.
-   */
-  async function replan(journal) {
-    const plan = await freshPlan(journal)
-    // A compaction still in progress: the verified archives stay valid until it ends.
-    if (plan === undefined) throw deferred(ROTATION.stale)
-    return adopt(await unstage(deps, journal, true), plan)
-  }
-
   /** The pointer this generation publishes. */
   const pointerOf = ({ successor, generation }) => ({ sessionId: successor.sessionId, generation, manifest: files.manifestRef(generation) })
 
@@ -186,7 +175,12 @@ export function createSteps(deps) {
         if (ended.state === STATE.published) memoOf(journal.generation).lease = keep()
         return ended
       }))
-      return outcome === STALE ? replan(journal) : outcome
+      if (outcome !== STALE) return outcome
+      // A stale plan's replacement (§2.7), unless a compaction is still in progress (the archives stay valid until it
+      // ends): the old archives are journaled unverified and removed (a crash in between is recovery's re-plan).
+      const replanned = await freshPlan(journal)
+      if (replanned === undefined) throw deferred(ROTATION.stale)
+      return adopt(await unstage(deps, journal, true), replanned)
     },
 
     async backUp(journal) {
@@ -306,9 +300,10 @@ export function createSteps(deps) {
   async function flip(journal, quiesce) {
     const { sourceSessionId: source, successor: { sessionId: successor, stagedHead }, state } = journal
     try {
-      await quiesce(() => fence.hold(successor, stagedHead, async ({ events }) => {
-        if (acceptedWrite(events, stagedHead)) throw new HistoryError(CODE.lateWrite)
-        await verify(store, frozenOf(journal).source, true)
+      await quiesce(() => fence.hold(successor, stagedHead, async () => {
+        const frozen = frozenOf(journal)
+        await verify(store, frozen.successor)
+        await verify(store, frozen.source, true)
         const [previous, seqMap, { origin }, { header }] = await Promise.all([previousPointer(source), files.readSeqMap(journal.generation), lineageOf(source), store.stat(source)])
         if (state !== STATE.published) {
           await durably(FAULT.rebind, () => registry.rebind({ from: successor, to: source, createdAt: header.createdAt, seqMap: inverted(physicalSeqMap(seqMap, origin), successor) }))

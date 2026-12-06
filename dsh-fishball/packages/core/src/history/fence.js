@@ -19,11 +19,6 @@ const { defer: DEFER } = HISTORY.rotation
 
 export const deferred = (reason, cause) => new HistoryError(HISTORY.logCode.deferred, reason, cause)
 
-/** Run `fn`; any rejection becomes a deferral with `reason`. */
-async function orDefer(reason, fn) {
-  try { return await fn() } catch (error) { throw deferred(reason, error) }
-}
-
 /**
  * @param {{lockFile: string, store: import('./types.js').SessionStore,
  *   registry: {blockers(id: string): Promise<string[]>}, lock?: typeof withFileLock, durable?: object}} deps
@@ -43,7 +38,7 @@ export function createFence({ lockFile, store, registry, lock = withFileLock, du
         entered = true
         const blockers = await registry.blockers(id)
         if (blockers.length > 0) throw deferred(blockers.join(DEFER.blockersSeparator))
-        const lease = await orDefer(DEFER.lease, () => store.lease(id))
+        const lease = await store.lease(id).catch((error) => { throw deferred(DEFER.lease, error) })
         // §2.8 layer 1: fn may keep the lease past the fence (the published source until cleanup).
         let kept = false
         const keep = () => { kept = true; return lease }

@@ -105,17 +105,8 @@
  */
 
 /**
- * session-store.js (B2): the only module that touches DSH persistence and workspace for history.
- * - `stage`: DSH's stored-V4 validation (G0-2) and `Session.create`, then
- *   `persistence.create → append → flush → close`, the projection cache's cold snapshot and
- *   `workspace.attachSession` (the chat importer's writer). Idempotent: an existing complete session
- *   with the same digest is accepted; any other existing one fails with HISTORY.logCode.idConflict.
- * - `readCold`: `sessionQuery.readSession` (no live agent).
- * - `lease`: `persistence.open(id, 'write')`; refused with SessionAlreadyOwnedError while another
- *   writer, a resume or another process holds it (G0-6).
- * - `retire`: `detachSession` + `archiveSession`; idempotent.
- * - `remove`: Q3 (owner: delete directly): removes `stat().location`'s folder under the lease, only
- *   after `complete`; `list()`, `stat()` and content search then no longer name it (G0-5).
+ * session-store.js (B2): the only module that touches DSH persistence and workspace for history (see its
+ * methods' contracts there); `remove` runs `guard` under the lease it deletes with (recovery.js guardedRemove).
  * @typedef {{
  *   stage(header: {id: SessionId, cwd: string, createdAt: number}, events: object[]): Promise<void>,
  *   readCold(id: SessionId): Promise<object[]>,

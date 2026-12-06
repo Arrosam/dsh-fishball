@@ -42,15 +42,13 @@ export function createWriter({ files, faults }) {
    * Write `journal` in `state` with `patch` applied; journal.js refuses an edge HISTORY.transitions lacks. A write
    * that reports an error may still have renamed (I4): the durable journal decides, never the error.
    */
-  const journal = (current, state, patch = {}) => durably(FAULT.journal + state, async () => {
+  const journal = (current, state, patch = {}) => durably(FAULT.journal + state, () => {
     const next = { ...current, ...patch, state }
-    try {
-      return await files.writeJournal(next)
-    } catch (error) {
+    return files.writeJournal(next).catch(async (error) => {
       const stored = await files.readJournal(current.generation).catch(() => undefined)
       if (sameJournal(stored, next)) return stored
       throw error
-    }
+    })
   })
 
   return Object.freeze({ durably, journal })
