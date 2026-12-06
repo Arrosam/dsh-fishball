@@ -505,7 +505,8 @@ The tests are written by a separate test subagent from this document and the pla
 | `feat/history-trim-t1` | `df8e8ee5` | merged |
 | `feat/history-trim-b3` | `83bf3495` | merged |
 | `feat/history-trim-b7` | `2dc0e941` | merged (907 history cases green after both) |
-| B6, T9 | — | not started on this branch |
+| `feat/history-trim-b6` | `a87c1816` | merged (1070 history cases green; DESIGN.md sections the B6 edit dropped restored) |
+| T9 | — | on `feat/history-trim-t9` |
 
 Integration fix: `session-store.js` throws `errors.js`'s `HistoryError` (exported as B2's `HistoryStoreError` too) and `durable.js` reads its digest from `HISTORY.digest`, so history has one error type and one digest constant.
 
