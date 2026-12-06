@@ -329,4 +329,28 @@ export function registerT9ReviewCases() {
       assert.ok((await w.blockers()).includes(RBD.blocker.questionWaiting), 'the fenced check does not see the pending question')
     })
   }
+
+  // ============================================================== P2-9: a rollback leaves no searchable leftovers
+  /** [row, options]: one failure that rolls the first generation back. */
+  const LEAKS = [
+    ['seqmap.json persistence fails', { filesWrap: (files) => Object.freeze({ ...files, writeSeqMap: once(async () => { throw hostError() }, (...a) => files.writeSeqMap(...a)) }) }],
+    ['retirement fails', { storeWrap: (store) => new Proxy(store, { get: (target, key) => (key === 'retire' ? once(async () => { throw hostError() }, (...a) => target.retire(...a)) : typeof target[key] === 'function' ? target[key].bind(target) : target[key]) }) }],
+  ]
+  for (const [row, options] of LEAKS) {
+    t('HT-REV-09', row, row + ' → rolled back; after a reboot and a new rotation: no orphan successor or archive, no obsolete backup, each archived prose stored once', async (tc) => {
+      const s = scope(tc)
+      const first = await s.open({ coordinator: 'rotation', seed: true, ...options })
+      const failed = await settle(s, first)
+      assert.ok(['rolled-back', 'paused'].includes(failed.state), 'harness: the generation did not fail (' + failed.state + ')')
+      assert.equal(await s.home.backupExists(failed.generation), false, 'the failed generation kept its backup')
+      for (const a of failed.archives) assert.equal(await first.exists(a.sessionId), false, 'the failed generation kept archive ' + a.sessionId)
+      await first.close()
+      const p = await restart(s)
+      // A boundary that failed is not retried (§2.7); the next one is: a real compaction and a settled turn.
+      await p.boundary(p.port.live() ?? await p.manager.activate())
+      assert.equal((await s.home.until(ALL)).state, 'cleaned', 'no later rotation finished')
+      assert.deepEqual((await p.listed()).sort(), await s.home.expectedSessions(), 'orphan or duplicate sessions')
+      for (const g of await s.home.generations()) assert.equal(await s.home.backupExists(g), false, 'obsolete backup in generation ' + g)
+    })
+  }
 }

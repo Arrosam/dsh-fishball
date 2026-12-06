@@ -161,6 +161,16 @@ export class T9Home {
     await untilOrFail(async () => states.includes((await this.latest())?.state), timeoutMs, 'journal ' + states.join('|'))
     return this.latest()
   }
+  /** The sessions a finished history may store: every cleaned generation's archives and the pointer's session. */
+  async expectedSessions() {
+    const ids = []
+    for (const g of await this.generations()) {
+      const j = await this.journalOf(g)
+      if (j?.state === 'cleaned') ids.push(...j.archives.map((a) => a.sessionId))
+    }
+    ids.push((await this.pointer()).sessionId)
+    return ids.sort()
+  }
   /** The T1 manager fixture for this home's manager cwd, on the rig's model. */
   fixture(seed = T9.fixtureSeed) {
     return generate({ profile: 'unit', seed, cwd: this.cwd, model: { provider: INPROC.provider, model: INPROC.models.dshDefault } })

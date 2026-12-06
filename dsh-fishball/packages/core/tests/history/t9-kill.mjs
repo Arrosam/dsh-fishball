@@ -32,16 +32,6 @@ const scope = t9Scope
 /** Lease id and give it back at once: nothing else holds it. */
 const leasable = async (p, id, what) => (await p.store.lease(id).catch((e) => assert.fail(what + ' is stuck after the kill (' + e?.name + ')'))).release()
 
-/** The sessions a finished history may store: every cleaned generation's archives and the last successor. */
-async function expectedSessions(home) {
-  const ids = []
-  for (const g of await home.generations()) {
-    const j = await home.journalOf(g)
-    if (j?.state === 'cleaned') ids.push(...j.archives.map((a) => a.sessionId))
-  }
-  ids.push((await home.pointer()).sessionId)
-  return ids.sort()
-}
 
 export function registerT9KillCases() {
   for (const [point, phase, what, names] of CUTS) {
@@ -79,7 +69,7 @@ export function registerT9KillCases() {
       assert.deepEqual(p.ctx.agents.list().map((a) => idOf(a)), [now.sessionId], 'not exactly one live manager')
       assert.equal(idOf(p.port.live()), now.sessionId)
       await assert.rejects(p.store.lease(now.sessionId), 'a second writer could lease the manager')
-      assert.deepEqual((await p.listed()).sort(), await expectedSessions(s.home), 'orphan, duplicate or missing sessions')
+      assert.deepEqual((await p.listed()).sort(), await s.home.expectedSessions(), 'orphan, duplicate or missing sessions')
       for (const g of await s.home.generations()) assert.equal(await s.home.backupExists(g), false, 'backup left in generation ' + g)
       assert.ok(at.arg, 'harness: no barrier argument')
     })
