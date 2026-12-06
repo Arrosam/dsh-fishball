@@ -71,26 +71,20 @@ export function board(tasks, projects = []) {
 
 const has = (n, name, value) => n.props?.[name] !== undefined && n.props[name] !== false && (value === undefined || String(n.props[name]) === String(value))
 
+/** DSH's useTabInfo owner prop for the tab (dsh-client-ui-sidebar-right). */
 function tabInfo(React) {
-  const id = FIXTURE.tabId
+  const [id, content] = [FIXTURE.tabId, FIXTURE.tabId + '-content']
   const info = {
-    sidebar: { expanded: true, fullscreen: false },
-    panel: { id: id + '-pane', isFloating: false },
+    sidebar: { expanded: true, fullscreen: false }, panel: { id: id + '-pane', isFloating: false },
     tab: {
-      id, kind: TASKBOARD.moduleId, contentId: id + '-content', visible: true,
-      navigation: { address: id + '-content', params: undefined, revision: 0 },
-      signal: new AbortController().signal,
-      actions: { bindCommands: () => () => {}, openResource() {}, openTab() {}, close() {} },
+      id, kind: TASKBOARD.moduleId, contentId: content, visible: true, navigation: { address: content, params: undefined, revision: 0 },
+      signal: new AbortController().signal, actions: { bindCommands: () => () => {}, openResource() {}, openTab() {}, close() {} },
     },
   }
   return () => React.useSyncExternalStore(() => () => {}, () => info)
 }
 
-/**
- * A recording stand-in for DSH's session-scoped `inputActions` (dsh-client-ui-conversation
- * contract/input.ts InputActions): `insertQuote(text, summary?)` is recorded and answers `answer`
- * (true: the composer accepted it). Only the member the tab may use is real.
- */
+/** A recording stand-in for DSH's inputActions (InputActions.insertQuote(text, summary?) answers `answer`). */
 export function quoteSpy(answer = true) {
   const spy = { calls: [], answer }
   spy.actions = Object.freeze({ insertQuote(text, summary) { spy.calls.push(summary === undefined ? { text } : { text, summary: structuredClone(summary) }); return spy.answer } })
@@ -98,30 +92,23 @@ export function quoteSpy(answer = true) {
 }
 
 /**
- * The tab mounted on a scripted page with the page-stream stand-in, in the manager's session (or
- * `sessionId`), with DSH's `inputActions` owner prop (`quotes`: a quoteSpy, or null for none) and the
- * UI language `lang` (`hostRefs`: ref'd host elements get page DOM elements). `tab.answer(path, fn)` answers the tab's requests to `path` (recorded in
- * `tab.fetches()`); unanswered routes are 404. V3: Home shows no task card, so after the first frame the tab opens the
- * Project `open` (default the Default Project; null stays at Home) by pressing its folder rows from Home.
+ * The tab mounted on a scripted page in the manager's session (or `sessionId`) with DSH's inputActions (`quotes`: a
+ * quoteSpy, or null) and UI language `lang`. `tab.answer(path, fn)` answers the tab's requests (recorded in
+ * `tab.fetches()`; others are 404). Home shows no task card, so after the first frame the tab opens Project `open`
+ * (default the Default Project; null stays at Home) through its folder rows.
  */
-export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteSpy(), lang = 'en', hostRefs = true, open = V3.defaultId } = {}) {
-  // hostRefs: a ref'd host element (the heading the Approve row watches) gets a page DOM element with focus().
-  const w = createWorld({ lang, hostRefs, clients: [{ id: TASKBOARD.moduleId, file: exportPath(TASKBOARD.package, TASKBOARD.clientExport) }] })
-  if (hostRefs) {
-    const element = w.dom.Element.prototype
-    Object.defineProperty(element, 'ownerDocument', { get: () => w.document })
-    // The scripted page has no layout engine; a zero-sized DOMRect still exercises lifecycle without fake layout.
-    element.getBoundingClientRect ??= () => ({ x: 0, y: 0, top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 })
-  }
-  // The sandbox document's addEventListener is a no-op; record its listeners so a case can fire a document event (DIR:
-  // a press outside the ancestors list, Escape) as a browser delivers it to the page's document listeners.
+export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteSpy(), lang = 'en', open = V3.defaultId } = {}) {
+  // Ref'd host elements get page DOM elements (focus(); a zero DOMRect: the scripted page has no layout engine).
+  const w = createWorld({ lang, hostRefs: true, clients: [{ id: TASKBOARD.moduleId, file: exportPath(TASKBOARD.package, TASKBOARD.clientExport) }] })
+  Object.defineProperty(w.dom.Element.prototype, 'ownerDocument', { get: () => w.document })
+  w.dom.Element.prototype.getBoundingClientRect ??= () => ({ x: 0, y: 0, top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 })
+  // The sandbox document's addEventListener is a no-op; record its listeners so a case can fire document events.
   const documentListeners = new Map()
   w.onDocument = (doc) => {
     doc.addEventListener = (type, fn) => { documentListeners.set(type, [...(documentListeners.get(type) ?? []), fn]) }
     doc.removeEventListener = (type, fn) => { documentListeners.set(type, (documentListeners.get(type) ?? []).filter((f) => f !== fn)) }
   }
-  // Browser facts the sandbox window lacks: a viewport size (the rendered rows' tab width × viewport height) and an
-  // animation frame that does run (the sandbox's requestAnimationFrame never calls back). Harness only.
+  // Browser facts the sandbox lacks: a viewport size and an animation frame that does run.
   w.onSandbox = (sandbox) => {
     Object.assign(sandbox, { innerWidth: BOUND.tabPx, innerHeight: HARNESS.viewportHeight })
     sandbox.requestAnimationFrame = (fn) => sandbox.setTimeout(() => fn(Date.now()), HARNESS.frameMs)
@@ -157,21 +144,17 @@ export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteS
       tab.view = view
       if (open !== null && !tab.opened && sessionId === FIXTURE.manager) { tab.opened = true; await tab.openProject(open) }
     },
-    /** R3: the tab unmounted (its pane closed or the conversation left); the page, its client and its feed stay loaded. */
+    /** R3: unmount (the page, its client and its feed stay loaded); remount in conversation `id` with no frame delivered. */
     async unmount() { await page.unmount(FIXTURE.mountKey) },
-    /** R3: the tab mounted again in conversation `id` (default the manager's) with no frame delivered: only its own read decides. */
     async remount(id = sessionId) { await page.mount(FIXTURE.mountKey, () => w.renderEntry(body, { ...owner, sessionId: id })) },
-    /** R3: a page-stream frame arriving late on the subscriptions the tab already left (never on a live one). */
+    /** R3: a page-stream frame arriving late on the subscriptions the tab already left. */
     async lateFrame(view) {
       for (const s of subscribers.filter((x) => x.gone && x.topic === TASKBOARD.topic)) s.sink.frame?.({ managerSessionId: FIXTURE.manager, board: view })
       await page.settled()
     },
     /** V3: the folder row button of Project `id` on the current screen, if drawn. */
     folder: (id) => tab.byAttr(V3.hook.project, id)[0],
-    /**
-     * V3: navigates from Home to Project `id` through its ancestors' folder rows (revealing completed roots when the
-     * root is hidden). Harness navigation; the rows that test navigation press the controls themselves.
-     */
+    /** Harness navigation from Home to Project `id` through its ancestors' folder rows (Show completed when hidden). */
     async openProject(id) {
       const byId = new Map((tab.view?.projects ?? []).map((p) => [p.id, p]))
       const chain = []
@@ -186,7 +169,6 @@ export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteS
     byAttr: (name, value, nodes = tree()) => findAll(nodes, (n) => has(n, name, value)),
     action: (name, nodes = tree()) => tab.byAttr(HOOK.action, name, nodes),
     buttons: (nodes = tree()) => findAll(nodes, (n) => n.tag === HOOK.button),
-    /** Every element with its parent, document order. */
     walk: () => [...walk(tree())],
     async press(node, what = 'control') {
       if (!node) throw new Error('no ' + what + ' to press')
@@ -195,10 +177,7 @@ export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteS
     },
     /** Pointer over a node (its onMouseEnter, as the Tooltip stand-in listens). */
     async hover(node) { node.props.onMouseEnter?.({ currentTarget: node, target: node }); await page.settled() },
-    /**
-     * A key pressed with focus in `node`, bubbling as in the DOM: onKeyDown of `node`, then of each
-     * ancestor up to the tab's root, until a handler calls stopPropagation.
-     */
+    /** A key pressed with focus in `node`, its onKeyDown bubbling up the ancestors until one stops propagation. */
     async keyBubbling(node, key) {
       if (!node) throw new Error('no node for key ' + key)
       const parents = new Map(tab.walk().map(({ node: n, parent }) => [n, parent]))
@@ -216,7 +195,6 @@ export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteS
       await page.settled()
     },
     quotes,
-    /** Lets pending answers and renders run (an answer released by the case). */
     settle: () => page.settled(),
     /** Fires an event (type, props) to the page's document listeners, then its window's, then lets renders run. */
     async dispatchDocument(type, props = {}) {
@@ -234,9 +212,8 @@ export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteS
 }
 
 /**
- * Gives the tab root's page element ([data-fishball-taskboard]) a browser's layout facts: its box at `origin` (default
- * the viewport origin, as the rendered rows lay it out), `width` × HARNESS.viewportHeight (clientWidth / clientHeight), and a browser's
- * scrollTop (a write of a non-finite or negative value reads 0) with scrollTo. Answers the element. Harness only.
+ * Gives the tab root's page element a browser's layout facts: its box at `origin`, `width` × the viewport height, content
+ * taller than the viewport, and a browser's scrollTop (a non-finite or negative write reads 0) with scrollTo.
  */
 export function layoutRoot(tab, width = BOUND.tabPx, origin = { left: 0, top: 0 }) {
   const roots = tab.world.dom.hosted().filter((e) => e.getAttribute(HOOK.root) !== null)
@@ -246,62 +223,42 @@ export function layoutRoot(tab, width = BOUND.tabPx, origin = { left: 0, top: 0 
   const height = HARNESS.viewportHeight
   Object.defineProperty(root, 'scrollTop', { configurable: true, get: () => top, set: (v) => { const n = Number(v); top = Number.isFinite(n) && n > 0 ? n : 0 } })
   Object.assign(root, {
-    clientWidth: width, clientHeight: height, offsetWidth: width, offsetHeight: height, scrollLeft: 0,
-    // Test data: content taller than the viewport, so a restored offset is within the scroll range.
-    scrollWidth: width, scrollHeight: height * HARNESS.contentScreens,
+    clientWidth: width, clientHeight: height, offsetWidth: width, offsetHeight: height, scrollLeft: 0, scrollWidth: width, scrollHeight: height * HARNESS.contentScreens,
     getBoundingClientRect: () => ({ x: origin.left, y: origin.top, left: origin.left, top: origin.top, width, height, right: origin.left + width, bottom: origin.top + height }),
     scrollTo(x, y) { root.scrollTop = typeof x === 'object' && x !== null ? x.top ?? root.scrollTop : y },
   })
   return root
 }
 
-// ------------------------------------------------------------------------------- DSH's icon sizes
-
-const ICON = Object.freeze({
-  prefix: 'Icon',
-  bundle: /^index-[\w-]+\.js$/,
-  exported: (name) => new RegExp('[{,]' + name + ':([\\w$]+)[,}]'),
-  escape: (local) => local.replace(/\$/g, '\\$'),
-})
+// ------------------------------------------------------------------------------- rendered
+const ICON = Object.freeze({ prefix: 'Icon', bundle: /^index-[\w-]+\.js$/, exported: (name) => new RegExp('[{,]' + name + ':([\\w$]+)[,}]') })
 const iconCache = new Map()
 /**
- * DSH's own default size of icon `name` ({width, height}, CSS px), read from the current DSH's shipped
- * frontend bundle (0.2.2-rc.x: `local=M("<key>",…)` sized by the table entry `"<key>":{size:N, aspect?}`;
- * 0.2.1-rc.x: `Inner=({size:e=N,…})`). Copied from the removed harness of 32160546.
+ * DSH's own default size of icon `name` ({width, height}, CSS px), read from the current DSH's frontend bundle
+ * (0.2.2-rc.x: `local=M("<key>",…)` sized by the table entry `"<key>":{size:N, aspect?}`).
  */
 function dshIconSize(name) {
   if (iconCache.has(name)) return iconCache.get(name)
   const dir = frontendAssets()
   const source = fs.readFileSync(path.join(dir, fs.readdirSync(dir).find((f) => ICON.bundle.test(f))), 'utf8')
   const local = source.match(ICON.exported(name))?.[1]
-  if (!local) throw new Error(`the current DSH's bundle exports no ${name}`)
-  const def = source.slice(source.search(new RegExp('[,;\\s]' + ICON.escape(local) + '='))).slice(0, 200)
-  let size
-  const table = def.match(/=M\("([^"]+)"/)
-  if (table) {
-    const entry = source.slice(source.indexOf('"' + table[1] + '":{')).slice(0, 300)
-    const n = Number(entry.match(/size:(\d+)/)?.[1])
-    const aspect = entry.match(/^[^}]*?aspect:\[(\d+),(\d+)\]/)
-    size = { width: aspect ? (n * aspect[1]) / aspect[2] : n, height: n }
-  } else {
-    const inner = def.match(/jsxs?\(([\w$]+),/)?.[1]
-    const at = inner && source.search(new RegExp('[,;\\s]' + ICON.escape(inner) + '=\\(\\{size:\\w=(\\d+)'))
-    const n = at > 0 ? Number(source.slice(at).match(/size:\w=(\d+)/)[1]) : NaN
-    size = { width: n, height: n }
-  }
-  if (!Number.isFinite(size.width) || !Number.isFinite(size.height)) throw new Error(`no default size for ${name} in the current DSH's bundle`)
+  if (!local) throw new Error('the current DSH bundle exports no ' + name)
+  const key = source.slice(source.search(new RegExp('[,;\\s]' + local.replace(/\$/g, '\\$') + '='))).slice(0, 200).match(/=M\("([^"]+)"/)?.[1]
+  const entry = key ? source.slice(source.indexOf('"' + key + '":{')).slice(0, 300) : ''
+  const n = Number(entry.match(/size:(\d+)/)?.[1])
+  const aspect = entry.match(/^[^}]*?aspect:\[(\d+),(\d+)\]/)
+  const size = { width: aspect ? (n * aspect[1]) / aspect[2] : n, height: n }
+  if (!Number.isFinite(size.width) || !Number.isFinite(size.height)) throw new Error('no default size for ' + name + ' in the current DSH bundle')
   iconCache.set(name, size)
   return size
 }
-
 /** React's unitless style properties (the ones a layout uses). */
 const UNITLESS = new Set(['opacity', 'zIndex', 'flex', 'flexGrow', 'flexShrink', 'order', 'lineHeight', 'fontWeight', 'zoom', 'lineClamp', 'WebkitLineClamp', 'aspectRatio'])
-const STRINGIFIED = /^(aria|data)-/
 /** The drawn tree as React DOM writes it (px units, stringified boolean aria/data), icons at DSH's size. */
 function reactStyled(nodes) {
   return nodes.map((n) => {
     if (typeof n === 'string') return n
-    const props = Object.fromEntries(Object.entries(n.props ?? {}).map(([k, v]) => [k, STRINGIFIED.test(k) && typeof v === 'boolean' ? String(v) : v]))
+    const props = Object.fromEntries(Object.entries(n.props ?? {}).map(([k, v]) => [k, /^(aria|data)-/.test(k) && typeof v === 'boolean' ? String(v) : v]))
     const icon = n.tag === HOOK.svg && String(props[STAND_IN.primitive] ?? '').startsWith(ICON.prefix) ? props[STAND_IN.primitive] : null
     if (icon && props.width === undefined) Object.assign(props, dshIconSize(icon))
     const style = props.style
@@ -309,13 +266,10 @@ function reactStyled(nodes) {
     return { ...n, props, children: reactStyled(n.children ?? []) }
   })
 }
-
-// ------------------------------------------------------------------------------- rendered
-
 /**
- * The tab's current screen laid out in Chromium in a wrapper `width` CSS px wide. `steps(page)` runs
- * with `page.evaluate(fn, arg)`, `page.forcePseudo(selector, states)` and `page.screenshot(file)`;
- * its value is returned. The tab closes afterwards.
+ * The tab's current screen laid out in Chromium in a wrapper `width` CSS px wide (light or dark `theme`). `steps(page)` runs
+ * with page.evaluate(fn, arg) (plain-source fn), page.box(selector) (the first match's box or null),
+ * page.forcePseudo(selector, states) (CSS.forcePseudoState) and page.screenshot(file); its value is returned.
  */
 export async function inChromium(tab, { theme, width }, steps) {
   const wrapper = { tag: 'div', props: { [FIXTURE.tabAttr]: '', style: { width: width + 'px' } }, children: reactStyled(tab.tree()) }
@@ -331,11 +285,11 @@ export async function inChromium(tab, { theme, width }, steps) {
     await send('Page.setDocumentContent', { frameId: frameTree.frame.id, html })
     const page = {
       async evaluate(fn, arg) {
-        const r = await send('Runtime.evaluate', { expression: `(${String(fn)})(${JSON.stringify(arg ?? null)})`, awaitPromise: true, returnByValue: true })
+        const r = await send('Runtime.evaluate', { expression: '(' + String(fn) + ')(' + JSON.stringify(arg ?? null) + ')', awaitPromise: true, returnByValue: true })
         if (r.exceptionDetails) throw new Error('page evaluation failed: ' + (r.exceptionDetails.exception?.description ?? r.exceptionDetails.text))
         return r.result.value
       },
-      /** CSS.forcePseudoState on the first element matching `selector` (empty `states` clears it). */
+      box: (selector) => page.evaluate((sel) => { const el = document.querySelector(sel); if (!el) return null; const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height } }, selector),
       async forcePseudo(selector, states) {
         await send('DOM.enable'); await send('CSS.enable')
         const { root } = await send('DOM.getDocument', { depth: -1 })
@@ -343,42 +297,15 @@ export async function inChromium(tab, { theme, width }, steps) {
         if (!nodeId) throw new Error('no element ' + selector + ' to force ' + states.join())
         await send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: states })
       },
-      /** A PNG of the wrapper (the tab) written to `file`. */
       async screenshot(file) {
-        const box = await page.evaluate((sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height } }, '[' + FIXTURE.tabAttr + ']')
-        const { data } = await send('Page.captureScreenshot', { format: HARNESS.png, clip: { ...box, scale: 1 } })
+        const { left: x, top: y, width: w, height: h } = await page.box('[' + FIXTURE.tabAttr + ']')
+        const { data } = await send('Page.captureScreenshot', { format: HARNESS.png, clip: { x, y, width: w, height: h, scale: 1 } })
         fs.mkdirSync(path.dirname(file), { recursive: true })
         fs.writeFileSync(file, Buffer.from(data, 'base64'))
-        return file
       },
     }
     return await steps(page)
   } finally {
     await devtools.send('Target.closeTarget', { targetId }).catch(() => {})
   }
-}
-
-/**
- * Page-side probe (plain source): the corner control `[data-fishball-action=<arg.action>]`'s box, the
- * screen root's content box ([data-fishball-taskboard], padding and border excluded), the header row
- * (the nearest ancestor of the control that also holds the screen's h2) and that h2's box; the
- * control's computed colour and background.
- */
-export function cornerProbe(arg) {
-  const box = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height } }
-  const el = document.querySelector('[data-fishball-action="' + arg.action + '"]')
-  if (!el) return { missing: arg.action }
-  const root = document.querySelector('[data-fishball-taskboard]')
-  const rs = getComputedStyle(root)
-  const rb = box(root)
-  const content = {
-    left: rb.left + parseFloat(rs.paddingLeft) + parseFloat(rs.borderLeftWidth),
-    right: rb.right - parseFloat(rs.paddingRight) - parseFloat(rs.borderRightWidth),
-    top: rb.top + parseFloat(rs.paddingTop) + parseFloat(rs.borderTopWidth),
-  }
-  let header = el.parentElement
-  while (header && header !== root && !header.querySelector('h2')) header = header.parentElement
-  const heading = header?.querySelector('h2')
-  const s = getComputedStyle(el)
-  return { control: box(el), root: content, header: header ? box(header) : null, heading: heading ? box(heading) : null, color: s.color, bg: s.backgroundColor }
 }

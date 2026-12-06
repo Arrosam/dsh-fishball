@@ -11,7 +11,7 @@ import { caseTest } from 'fishball-test-helpers/cases'
 import { contains, textOf } from 'fishball-test-helpers/react-shim'
 import { parseColour } from 'fishball-test-helpers/wcag'
 import { BOUND, COPY, DIR, HARNESS, HOME, HOOK, PSEUDO, R3, THEME, V3 } from './constants.mjs'
-import { board, boardTab, cornerProbe, inChromium, task } from './page.mjs'
+import { board, boardTab, inChromium, task } from './page.mjs'
 import { evidence, show, tr } from './board-readers.mjs'
 
 const near = (a, b, tolerance) => Math.abs(a - b) <= tolerance
@@ -42,6 +42,25 @@ async function assertIconOnly(tab, nodes, label, what) {
 /** U2: the back controls of a screen: [data-fishball-action=back] and any button named or reading "back". */
 const backControls = (tab) => tab.buttons().filter((b) => b.props[HOOK.action] === HOOK.backAction || COPY.backWord.test(String(b.props[HOOK.ariaLabel] ?? '')) || COPY.backWord.test(textOf(b)))
 const names = (nodes) => nodes.map((b) => textOf(b).trim() || String(b.props[HOOK.ariaLabel] ?? ''))
+
+/**
+ * Page-side (plain source): the corner control [data-fishball-action=arg.action]'s box, the screen root's content box
+ * (padding and border excluded), the header row (the control's nearest ancestor holding the screen's h2) and that h2's
+ * box; the control's computed colour and background.
+ */
+function cornerProbe(arg) {
+  const box = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height } }
+  const el = document.querySelector('[data-fishball-action="' + arg.action + '"]')
+  if (!el) return { missing: arg.action }
+  const root = document.querySelector('[data-fishball-taskboard]')
+  const [rs, rb] = [getComputedStyle(root), box(root)]
+  const content = { left: rb.left + parseFloat(rs.paddingLeft) + parseFloat(rs.borderLeftWidth), right: rb.right - parseFloat(rs.paddingRight) - parseFloat(rs.borderRightWidth) }
+  let header = el.parentElement
+  while (header && header !== root && !header.querySelector('h2')) header = header.parentElement
+  const heading = header?.querySelector('h2')
+  const s = getComputedStyle(el)
+  return { control: box(el), root: content, header: header ? box(header) : null, heading: heading ? box(heading) : null, color: s.color, bg: s.backgroundColor }
+}
 
 export function registerCornerCases() {
   after(stopBrowser)
@@ -102,8 +121,6 @@ export function registerCornerCases() {
     if (!(p.control.width > 0 && p.control.height > 0)) out.push('back has no size: ' + show(p.control))
     return out
   }
-  /** Page-side: the box of the directory nav (plain source). */
-  const navProbe = (sel) => { const el = document.querySelector(sel); if (!el) return null; const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom } }
   for (const width of BOUND.widths) {
     tr('TBV-BVA-01', width + ' px', 'at a ' + width + ' px tab Home\'s gear is in the header\'s top-right corner (±' + BOUND.cornerPx + ' px); Settings\' Back starts its title bar with the directory nav after it on the same row', async (c) => {
       const tab = await onHome(c)
@@ -111,7 +128,7 @@ export function registerCornerCases() {
       const probe = (action, shot) => inChromium(tab, { theme: THEME.light, width }, async (page) => {
         const p = await page.evaluate(cornerProbe, { action })
         if (shot) await page.screenshot(shot)
-        return action === HOOK.backAction ? { ...p, nav: await page.evaluate(navProbe, '[' + V3.hook.breadcrumb + ']') } : p
+        return action === HOOK.backAction ? { ...p, nav: await page.box('[' + V3.hook.breadcrumb + ']') } : p
       })
       const g = await probe(HOOK.settingsAction, shoot(HARNESS.evidence.board))
       await openSettings(tab)

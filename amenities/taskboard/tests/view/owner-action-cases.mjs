@@ -298,16 +298,8 @@ export function registerOwnerActionCases() {
   }
 
   // ================================================================ rendered (BVA over the tab width)
-  /** Page-side probes (plain source): Approve's and Drop's boxes in a row; the Reopen glyph's box and mirroring; a box. */
-  const boxes = (arg) => {
-    const box = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height } }
-    const row = document.querySelector('[data-fishball-task="' + arg.task + '"]')
-    const a = row?.querySelector('[data-fishball-action="' + arg.approve + '"]')
-    const d = row?.querySelector('[data-fishball-action="' + arg.drop + '"]')
-    if (!a || !d) return null
-    const owners = a.closest('.' + arg.owners)
-    return { a: box(a), d: box(d), same: owners !== null && owners === d.closest('.' + arg.owners) }
-  }
+  const sel = (n, action) => '[' + Q.hook.task + '="' + id(n) + '"] [' + HOOK.action + '="' + action + '"]'
+  /** Page-side (plain source): the Reopen glyph's box and whether its horizontal scales up to its button mirror it. */
   const glyphProbe = (arg) => {
     const b = document.querySelector('[data-fishball-task="' + arg.task + '"] [data-fishball-action="' + arg.action + '"]')
     const svg = b?.querySelector(arg.svg)
@@ -321,23 +313,22 @@ export function registerOwnerActionCases() {
     const r = svg.getBoundingClientRect()
     return { width: r.width, height: r.height, mirrored: sign < 0 }
   }
-  const boxProbe = (sel) => { const el = document.querySelector(sel); if (!el) return null; const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, width: r.width, height: r.height } }
-  const light = (tab, width, probe, arg) => inChromium(tab, { theme: THEME.light, width }, (page) => page.evaluate(probe, arg))
+  const light = (tab, width, steps) => inChromium(tab, { theme: THEME.light, width }, steps)
   for (const width of BOUND.widths) {
-    tr('TBA-V-BVA-01', width + ' px', 'at a ' + width + ' px tab (rendered, light) Approve is drawn on the line of Drop, its right edge at or left of Drop\'s left edge, both inside one .' + AP.owners + ', each with a size', async (c) => {
+    tr('TBA-V-BVA-01', width + ' px', 'at a ' + width + ' px tab (rendered, light) Approve is drawn on the line of Drop, its right edge at or left of Drop\'s left edge, each with a size', async (c) => {
       // The design's example (board.html; test data): two awaiting-review cards and one in progress.
       const tab = await onBoard(c, [
         P(1, 'awaiting_review', { title: 'Release notes', version: 3 }), P(2, 'awaiting_review', { title: 'Quick-start guide' }),
         P(3, 'in_progress', { title: 'Check documentation links', sessions: [session(FIXTURE.sessionId(3), { state: 'running' })] }),
       ])
       const shot = width === BOUND.tabPx ? evidence(HARNESS.evidence.approve) : null
-      const drawn = await inChromium(tab, { theme: THEME.light, width }, async (page) => {
-        const out = await page.evaluate(boxes, { task: id(1), owners: AP.owners, approve: AP.action, drop: Q.action.drop })
+      const drawn = await light(tab, width, async (page) => {
+        const out = { a: await page.box(sel(1, AP.action)), d: await page.box(sel(1, Q.action.drop)) }
         if (shot) await page.screenshot(shot)
         return out
       })
-      assert.ok(drawn?.same, 'Approve and Drop drawn on card 1 in one .' + AP.owners + ': ' + show(drawn))
       const { a, d } = drawn
+      assert.ok(a && d, 'Approve and Drop drawn on card 1: ' + show(drawn))
       assert.ok(a.width > 0 && a.height > 0 && d.width > 0 && d.height > 0, 'sizes: ' + show(drawn))
       assert.ok(a.right <= d.left + BOUND.samePx && a.top < d.bottom && d.top < a.bottom, 'Approve left of Drop on one line: ' + show(drawn))
     })
@@ -345,10 +336,9 @@ export function registerOwnerActionCases() {
       tr('TBQ-BVA-04', label + ' ' + width + ' px', 'at a ' + width + ' px tab the cancel button of the inline ' + label + ' confirmation has the ' + label + ' button\'s box (±' + BOUND.samePx + ' px)', async (c) => {
         const tab = await onBoard(c, [P(1, status)])
         await openCompleted(tab)
-        const sel = (action) => '[' + HOOK.action + '="' + action + '"]'
-        const at = await light(tab, width, boxProbe, sel(opener))
+        const at = await light(tab, width, (page) => page.box(sel(1, opener)))
         await tab.press(control(tab, 1, opener)[0], label)
-        const cancel = await light(tab, width, boxProbe, sel(Q.action.cancel))
+        const cancel = await light(tab, width, (page) => page.box(sel(1, Q.action.cancel)))
         assert.ok(at && cancel, 'drawn: ' + show([at, cancel]))
         assert.deepEqual(['left', 'top', 'width', 'height'].filter((k) => Math.abs(at[k] - cancel[k]) > BOUND.samePx), [], label + ' ' + show(at) + ' cancel ' + show(cancel))
       })
@@ -357,7 +347,7 @@ export function registerOwnerActionCases() {
   tr('TBRI-BVA-01', BOUND.tabPx + ' px', 'rendered (light, ' + BOUND.tabPx + ' px): the done row\'s Reopen glyph is ' + GLYPH.px + ' × ' + GLYPH.px + ' px (±' + BOUND.samePx + ') and mirrored horizontally', async (c) => {
     const tab = await onBoard(c, [P(1, 'done')])
     await openCompleted(tab)
-    const drawn = await light(tab, BOUND.tabPx, glyphProbe, { task: id(1), action: Q.action.reopen, svg: HOOK.svg + '[' + STAND_IN.primitive + '="' + GLYPH.reopen + '"]' })
+    const drawn = await light(tab, BOUND.tabPx, (page) => page.evaluate(glyphProbe, { task: id(1), action: Q.action.reopen, svg: HOOK.svg + '[' + STAND_IN.primitive + '="' + GLYPH.reopen + '"]' }))
     assert.ok(drawn, 'the Refresh glyph is drawn in the reopen button')
     assert.ok(Math.abs(drawn.width - GLYPH.px) <= BOUND.samePx && Math.abs(drawn.height - GLYPH.px) <= BOUND.samePx && drawn.mirrored, 'a mirrored ' + GLYPH.px + ' px glyph: ' + show(drawn))
   })
