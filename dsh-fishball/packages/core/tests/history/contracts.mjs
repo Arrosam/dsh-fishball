@@ -12,7 +12,7 @@
  *
  * Techniques: EP (each vocabulary, valid vs invalid shapes), BVA (naturals at 0 / -1 / 1.5, empty
  * strings, version 0 / 1 / 2), DT (failure policy per phase, the fence's defer, Config per stored value), ST (the
- * transition table walked state by state: every state's next edge, failure edge and recovery class).
+ * transition table walked state by state: every state's next edge and failure edge; §2.10's v3 table).
  */
 import assert from 'node:assert/strict'
 import path from 'node:path'
@@ -26,23 +26,23 @@ const moduleOf = (name) => importBound(path.join(CORE, 'src', 'history', name + 
 
 /** The contract as the requirements state it; never read from the implementation. */
 const REQ = Object.freeze({
-  /** The success path in order; 'cleaned' ends it. */
+  /** The success path in order; 'done' ends it (§2.10 "States": add and switch only, nothing retired or cleaned). */
   success: Object.freeze(['pending', 'planned', 'archived', 'archive-verified', 'fenced', 'backed-up', 'successor-staged',
-    'published', 'reopened', 'rebound', 'retired', 'complete', 'cleaned']),
-  /** States with no transition entry. */
-  terminal: Object.freeze(['cleaned', 'rolled-back', 'paused']),
-  onFailure: Object.freeze({ rollBack: 'roll-back', unlessWritten: 'roll-back-unless-written', forward: 'forward', defer: 'defer' }),
-  /** Failure policy by phase (decision table): before published / published…retired / complete; the fence
-   * step (archive-verified → fenced) defers, never cancels (§2.3, the lead's change 2026-12-06). */
+    'published', 'done']),
+  /** States with no transition entry (done keeps two failure edges in journal.js, HT-JNL-ST-01, but no table row). */
+  terminal: Object.freeze(['done', 'rolled-back', 'paused']),
+  /** v2's states that v3 withdrew (§2.10 supersedes reopened … cleaned). */
+  withdrawnStates: Object.freeze(['reopened', 'rebound', 'retired', 'complete', 'cleaned']),
+  onFailure: Object.freeze({ rollBack: 'roll-back', unlessWritten: 'roll-back-unless-written', defer: 'defer' }),
+  /** Failure policy by phase (decision table, §2.10 table): before published roll back; published flips back
+   * unless the successor was written; the fence step (archive-verified → fenced) defers, never cancels. */
   firstUnlessWritten: 'published',
-  forwardState: 'complete',
   deferState: 'archive-verified',
+  /** recovery.js settle's state groups (lead's v3 contract): published is in none (its rows depend on the pointer). */
   recovery: Object.freeze({
-    none: Object.freeze(['cleaned', 'rolled-back']),
     reuseArchives: Object.freeze(['pending', 'planned', 'archived', 'archive-verified']),
-    rollBack: Object.freeze(['fenced', 'backed-up', 'successor-staged']),
-    forward: Object.freeze(['published', 'reopened', 'rebound', 'retired', 'complete']),
-    hold: Object.freeze(['paused']),
+    fenced: Object.freeze(['fenced', 'backed-up', 'successor-staged']),
+    terminal: Object.freeze(['done', 'rolled-back', 'paused']),
   }),
   row: Object.freeze({ id: 'history-trim', name: 'fishball-core/history-trim', service: 'fishballHistoryTrim' }),
   firstGeneration: 0,
@@ -50,7 +50,10 @@ const REQ = Object.freeze({
   pointer: Object.freeze({ sessionId: 'sessionId', generation: 'generation', manifest: 'manifest' }),
   files: Object.freeze({ directory: 'history', journal: 'journal.json', manifest: 'manifest.json', seqMap: 'seqmap.json', backup: 'backup' }),
   logPrefix: 'history-',
-  logCodes: Object.freeze(['history-search-disabled', 'history-id-conflict', 'history-pointer-unknown']),
+  logCodes: Object.freeze(['history-search-disabled', 'history-id-conflict', 'history-pointer-unknown', 'history-owner-gap', 'history-pointer-moved']),
+  /** logCode keys of v2's delete guards, withdrawn with them (§2.10 I1). */
+  withdrawnLogKeys: Object.freeze(['removeRefused', 'notOwned', 'rollbackInterrupted']),
+  logKeys: Object.freeze({ ownerGap: 'history-owner-gap', pointerMoved: 'history-pointer-moved' }),
   compactionEnd: 'compaction/end',
   /** Names that moved to direct-reply.js's DIRECT (a later block): no longer in HISTORY.event, and no HISTORY.block. */
   withdrawnEvents: Object.freeze(['stepStart', 'stepEnd', 'assistantMessage', 'settledAttempt']),
@@ -63,16 +66,16 @@ const REQ = Object.freeze({
   schemas: Object.freeze(['PointerSchema', 'SourceRefSchema', 'CoverageSchema', 'SeqMapSchema', 'ManifestSchema', 'JournalSchema']),
 })
 const ALL_STATES = Object.freeze([...REQ.success, ...REQ.terminal.filter((s) => !REQ.success.includes(s))])
-/** The 12 states with a transition: the success path without its terminal end. */
+/** The 8 states with a transition: the success path without its terminal end. */
 const STEPPING = Object.freeze(REQ.success.filter((s) => !REQ.terminal.includes(s)))
 /** Expected failure edge per stepping state (DT: phase → policy). */
 const failureOf = (state) => {
   const at = REQ.success.indexOf(state)
-  if (state === REQ.forwardState) return REQ.onFailure.forward
   if (state === REQ.deferState) return REQ.onFailure.defer
   return at < REQ.success.indexOf(REQ.firstUnlessWritten) ? REQ.onFailure.rollBack : REQ.onFailure.unlessWritten
 }
 const recoveryOf = (state) => Object.keys(REQ.recovery).find((group) => REQ.recovery[group].includes(state))
+const GROUPED = Object.freeze(Object.values(REQ.recovery).flat())
 
 // Fixtures (test data shaped by §2.1).
 const omit = (value, key) => Object.fromEntries(Object.entries(value).filter(([k]) => k !== key))
@@ -128,17 +131,18 @@ export function registerContractCases() {
     assert.equal(typeof h, 'object')
     frozenData.assertDeepFrozen(h, 'HISTORY')
   })
-  t('HT-CON-EP-02', 'states', 'HISTORY.state holds exactly the 15 rotation states, each once', async () => {
+  t('HT-CON-EP-02', 'states', 'HISTORY.state holds exactly the 11 rotation states, each once (none of reopened, rebound, retired, complete, cleaned)', async () => {
     const values = Object.values((await history()).state)
     assert.equal(values.length, ALL_STATES.length)
     assert.deepEqual([...values].sort(), [...ALL_STATES].sort())
+    for (const state of REQ.withdrawnStates) assert.equal(values.includes(state), false, state)
   })
-  t('HT-CON-EP-03', 'onFailure', 'HISTORY.onFailure holds exactly roll-back, roll-back-unless-written, forward and defer', async () => {
+  t('HT-CON-EP-03', 'onFailure', 'HISTORY.onFailure holds exactly roll-back, roll-back-unless-written and defer', async () => {
     assert.deepEqual(Object.values((await history()).onFailure).sort(), Object.values(REQ.onFailure).sort())
   })
 
   // ============================================================== transitions: the state machine (ST, DT)
-  t('HT-CON-ST-01', 'keys', 'HISTORY.transitions has one entry per success-path non-terminal state (12) and none other', async () => {
+  t('HT-CON-ST-01', 'keys', 'HISTORY.transitions has one entry per success-path non-terminal state (8: pending … published) and none other', async () => {
     assert.deepEqual(Object.keys((await history()).transitions).sort(), [...STEPPING].sort())
   })
   for (const state of REQ.terminal) {
@@ -159,7 +163,7 @@ export function registerContractCases() {
       assert.equal((await history()).transitions[state]?.onFailure, failureOf(state))
     })
   }
-  t('HT-CON-ST-03', 'walk', 'following next from pending visits pending … cleaned in order, each state once, and stops at cleaned', async () => {
+  t('HT-CON-ST-03', 'walk', 'following next from pending visits pending … done in order, each state once, and stops at done', async () => {
     const { transitions } = await history()
     const visited = ['pending']
     while (transitions[visited.at(-1)] && visited.length <= ALL_STATES.length) visited.push(transitions[visited.at(-1)].next)
@@ -174,24 +178,25 @@ export function registerContractCases() {
       assert.ok(policies.includes(entry.onFailure), state + '.onFailure ' + entry.onFailure)
     }
   })
-  t('HT-CON-ST-05', 'actions', 'the 12 action names are distinct', async () => {
+  t('HT-CON-ST-05', 'actions', 'the 8 action names are distinct', async () => {
     const actions = Object.values((await history()).transitions).map((entry) => entry.action)
     assert.equal(new Set(actions).size, actions.length, actions.join(', '))
   })
 
-  // ============================================================== recovery: a partition of the 15 states
-  t('HT-CON-EP-04', 'groups', 'HISTORY.recovery has exactly the groups none, reuseArchives, rollBack, forward, hold', async () => {
+  // ============================================================== recovery: settle's state groups
+  t('HT-CON-EP-04', 'groups', 'HISTORY.recovery has exactly the groups reuseArchives, fenced, terminal', async () => {
     assert.deepEqual(Object.keys((await history()).recovery).sort(), Object.keys(REQ.recovery).sort())
   })
-  t('HT-CON-EP-05', 'partition', 'the recovery groups partition all 15 states: each state in exactly one group', async () => {
+  t('HT-CON-EP-05', 'partition', 'the recovery groups are disjoint and hold every state but published', async () => {
     const all = Object.values((await history()).recovery).flat()
-    assert.equal(all.length, ALL_STATES.length, all.join(', '))
-    assert.deepEqual([...all].sort(), [...ALL_STATES].sort())
+    assert.equal(all.length, GROUPED.length, all.join(', '))
+    assert.deepEqual([...all].sort(), [...GROUPED].sort())
   })
   for (const state of ALL_STATES) {
-    t('HT-CON-ST-06', state, 'recovery of ' + state + ' is ' + recoveryOf(state), async () => {
+    const group = recoveryOf(state)
+    t('HT-CON-ST-06', state, 'recovery group of ' + state + ' is ' + (group ?? 'none'), async () => {
       const { recovery } = await history()
-      assert.deepEqual(Object.keys(recovery).filter((group) => recovery[group]?.includes(state)), [recoveryOf(state)])
+      assert.deepEqual(Object.keys(recovery).filter((key) => recovery[key]?.includes(state)), group ? [group] : [])
     })
   }
 
@@ -212,12 +217,15 @@ export function registerContractCases() {
       assert.equal((await history()).files?.[key], value)
     })
   }
-  t('HT-CON-EP-09', 'logCode', 'HISTORY.logCode values are distinct history-* strings including search-disabled, id-conflict and pointer-unknown', async () => {
-    const codes = Object.values((await history()).logCode)
+  t('HT-CON-EP-09', 'logCode', 'HISTORY.logCode values are distinct history-* strings including search-disabled, id-conflict, pointer-unknown, owner-gap and pointer-moved; ownerGap / pointerMoved keyed so; no removeRefused, notOwned, rollbackInterrupted', async () => {
+    const { logCode } = await history()
+    const codes = Object.values(logCode)
     assert.ok(codes.length > 0)
     for (const code of codes) assert.ok(typeof code === 'string' && code.startsWith(REQ.logPrefix), show(code))
     assert.equal(new Set(codes).size, codes.length)
     for (const code of REQ.logCodes) assert.ok(codes.includes(code), code)
+    for (const [key, code] of Object.entries(REQ.logKeys)) assert.equal(logCode[key], code, 'logCode.' + key)
+    for (const key of REQ.withdrawnLogKeys) assert.equal(Object.hasOwn(logCode, key), false, 'logCode.' + key)
   })
   t('HT-CON-EP-10', 'event', 'HISTORY.event.compactionEnd is compaction/end; DIRECT\'s names (step, assistant message, settled attempt, block) are not in HISTORY', async () => {
     const h = await history()
@@ -349,7 +357,10 @@ export function registerContractCases() {
     ['successor stagedHead -1', { ...JOURNAL, successor: { sessionId: 'succ-1', stagedHead: -1 } }, false],
   ])
   for (const state of ALL_STATES) table('HT-CON-EP-19', 'JournalSchema', [['state ' + state, { ...JOURNAL, state }, true]])
-  table('HT-CON-EP-19', 'JournalSchema', [['unknown state done', { ...JOURNAL, state: 'done' }, false], ['state idle (not a journal state)', { ...JOURNAL, state: 'idle' }, false]])
+  table('HT-CON-EP-19', 'JournalSchema', [
+    ...REQ.withdrawnStates.map((state) => ['withdrawn state ' + state, { ...JOURNAL, state }, false]),
+    ['state idle (not a journal state)', { ...JOURNAL, state: 'idle' }, false],
+  ])
   const archive = (patch) => ({ ...JOURNAL, archives: [patch] })
   table('HT-CON-DT-03', 'JournalSchema', [
     ['archive intent only', archive({ sessionId: 'arc-1', intent: true }), true],
@@ -371,7 +382,7 @@ export function registerContractCases() {
     ...Object.keys(OPTIONAL.backup).map((key) => ['backup without ' + key, { ...JOURNAL, backup: omit(OPTIONAL.backup, key) }, false]),
     ...Object.keys(OPTIONAL.failure).map((key) => ['failure without ' + key, { ...JOURNAL, failure: omit(OPTIONAL.failure, key) }, false]),
     ['failure code not a log code', { ...JOURNAL, failure: { code: 'history-made-up', at: 'archived' } }, false],
-    ['failure at unknown state', { ...JOURNAL, failure: { code: 'history-id-conflict', at: 'done' } }, false],
+    ['failure at withdrawn state cleaned', { ...JOURNAL, failure: { code: 'history-id-conflict', at: 'cleaned' } }, false],
   ])
   t('HT-CON-DT-04', 'every log code', 'JournalSchema accepts a failure with each HISTORY.logCode value', async () => {
     for (const code of Object.values((await history()).logCode)) await accepts('JournalSchema', { ...JOURNAL, failure: { code, at: 'fenced' } })
