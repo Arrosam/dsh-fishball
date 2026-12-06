@@ -177,6 +177,7 @@ const SINK = Object.freeze({ note() {} })
  * - enabled(live) (rotation only, default true), faults (rotation only), durablePort (spyFs options for
  *   durable.js's fs port), storeWrap(store) (a SessionStore decorator), onRequest (the model's request hook);
  * - recover: pass the coordinator's recover() to session.start() (default true, as main/index.js does);
+ * - newId(prefix?) (rotation only): the coordinator's id source (default prefix + UUID);
  * - filesWrap(files), portWrap(port) (rotation only): decorators of the journal store and the session port the
  *   coordinator gets (a fault after a real write, e.g. a failed read-back after the rename).
  */
@@ -228,7 +229,7 @@ export class T9Process {
         query: ctx.get(T9.services.query),
         projections: () => ctx.sessions.messageProjections,
         enabled: (live) => (options.enabled ?? (() => true))(live),
-        newId: (prefix) => (typeof prefix === 'string' ? prefix : REQ.successorPrefix) + randomUUID(),
+        newId: options.newId ?? ((prefix) => (typeof prefix === 'string' ? prefix : REQ.successorPrefix) + randomUUID()),
         now: () => Date.now(), logger,
         faults: async (arg) => { this.faultLog.push(plain(arg)); await options.faults?.(arg) },
       })
@@ -271,6 +272,9 @@ export class T9Process {
   /** A session other than the manager, made by DSH's agents in the manager's cwd (a resumable stored log). */
   async createSession(sessionId) {
     const handle = await this.ctx.get(T9.services.agents).create({ sessionId, agentOptions: { provider: INPROC.provider, model: INPROC.models.dshDefault }, meta: { cwd: this.home.cwd } })
+    // One turn, so DSH has a durable log to keep (a created session with no turn is not stored).
+    await this.turn(handle.agent, T9.ownerText + sessionId)
+    await this.ctx.sessions.flush(handle.agent.session)
     await handle.dispose()
     return sessionId
   }

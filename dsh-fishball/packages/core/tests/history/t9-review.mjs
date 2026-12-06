@@ -6,6 +6,7 @@
  * SessionStore, journal, fence, coordinator).
  */
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
@@ -252,5 +253,34 @@ export function registerT9ReviewCases() {
     assert.equal((await s.home.pointer()).sessionId, j.successor.sessionId, 'switched back to a corrupt source')
     assert.ok(await p.exists(j.successor.sessionId), 'the good successor was deleted')
     assert.equal(idOf(p.port.live() ?? await p.manager.activate()), j.successor.sessionId)
+  })
+
+  // ============================================================== P1-7: an intent id is not proof of ownership
+  /** The events of id before, then: id still stored with every one of them unchanged. */
+  const unchanged = async (p, id, before, what) => {
+    assert.ok(await p.exists(id), what + ' was deleted')
+    assert.deepEqual((await p.events(id)).slice(0, before.length), before, what + ' changed')
+  }
+  t('HT-REV-07', 'archive intent collides with an unrelated session', 'the archive id the generation intends already names an unrelated stored session: stage refuses it and the rollback leaves that session untouched', async (tc) => {
+    const s = scope(tc)
+    const unrelated = REQ.successorPrefix + 'ht-rev-07-unrelated'
+    const p = await s.open({ coordinator: 'rotation', seed: true, newId: (prefix) => (typeof prefix === 'string' ? unrelated : REQ.successorPrefix + randomUUID()) })
+    await p.createSession(unrelated)
+    const before = await p.events(unrelated)
+    await p.ready().catch(() => {})
+    await p.quiet()
+    assert.equal((await s.home.latest())?.archives?.[0]?.sessionId, unrelated, 'harness: the intent is not the colliding id')
+    await unchanged(p, unrelated, before, 'the unrelated session')
+  })
+  t('HT-REV-07', 'a shape-valid journal lists the source as an archive', 'restart over an archived journal whose archive id is the source: recovery does not remove the pointer target', async (tc) => {
+    const s = scope(tc)
+    const { source, journal } = await cutRun(s, 'journal:archived', 'after')
+    const file = await s.home.journalPath(journal.generation)
+    await fsp.writeFile(file, JSON.stringify({ ...journal, archives: journal.archives.map((a) => ({ ...a, sessionId: source })) }) + '\n')
+    const probe = await s.open({ coordinator: 'none', recover: false })
+    const before = await probe.events(source)
+    await probe.close()
+    const p = await restart(s)
+    await unchanged(p, source, before, 'the source (the pointer target)')
   })
 }
