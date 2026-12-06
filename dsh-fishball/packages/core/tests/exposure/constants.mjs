@@ -65,25 +65,5 @@ export const FIXTURE = Object.freeze({
   site: '127.0.0.1',
 })
 
-/**
- * The one-time cleanup of a stored exposure.port (the lead's requirement, 2026-12-06): core's main row removes it
- * once from its own profile entry (options.id fishball-core) through DSH's configEditor service, after the row's
- * fiber is active; a failure is only logged. The editor stand-ins of the cleanup rows (./cleanup-ext.mjs), chosen
- * per boot by env.
- */
-export const CLEANUP = Object.freeze({
-  env: 'FBTEST_EXPOSURE_EDITOR',
-  editor: Object.freeze({ ok: 'ok', rejects: 'rejects', missing: 'missing', noEntry: 'no-entry' }),
-  service: 'configEditor',
-  coreRow: 'fishball-core',
-  /** Core's own cordis logger. */
-  logger: 'fishball-core',
-  /** cordis FiberState.ACTIVE (types/fiber.d.ts). */
-  fiberActive: 2,
-  refusal: 'fbtest: the config editor refused the edit',
-  storedPort: 47650,
-  logTypes: Object.freeze(['warn', 'error']),
-})
-
 /** Harness waits only (a hanging site outlasts the Test's own bound). */
 export const HARNESS = Object.freeze({ boot: 180000, connectMs: 60000, pollMs: 100, quietMs: 1500, hangBoundMs: 30000 })

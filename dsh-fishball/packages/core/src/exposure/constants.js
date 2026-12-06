@@ -8,8 +8,6 @@ import { OFFER } from '../targets/constants.js'
 export const EXPOSURE = Object.freeze({
   /** Core's setting `exposure.url` ('' or absent = the local default). */
   setting: Object.freeze({ group: 'exposure', url: 'url' }),
-  /** The removed `exposure.port` (cleanup.js) and DSH's config editor service that drops it. */
-  stale: Object.freeze({ port: 'port', editor: 'configEditor', unavailable: 'config-editor-unavailable' }),
   /**
    * The URL rule (url.js): https, or http only on a loopback host; no user or password, no query or
    * fragment (`forbidden`, checked on the parsed href, where a literal `?` or `#` can only start
