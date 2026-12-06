@@ -36,9 +36,11 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
 - **Returns**: an attached session's `turn-finished` is the board's (no competing core wake); with an
   owner-picked model, a scoped auto-update appends notes, never a status.
 - **Task board tab** on the Fishball page. **Home** is a cockpit: a dark band with one numeral per
-  open status (no bars), then **Needs you** (with Approve), Running and Blocked rows across Projects,
-  root Project tiles and the global procedures. A **Project** shows its child Projects and its own tasks
-  in status sections under a sticky breadcrumb and summary counts. A card quotes its task into the
+  open status (no bars), then **Needs you** (with Approve), Running and Blocked rows across Projects
+  (two rows, the third peeking; a longer zone expands), root Project tiles; the band's Procedures button
+  opens the global procedures. A **Project** shows its child Projects and its own tasks in status sections
+  under a sticky breadcrumb (its name quotes the Project) and a summary with a stacked status bar and
+  counts. Screens, rows and sections move with shared CSS motions (off under reduced motion). A card quotes its task into the
   composer; a procedure task shows its current stage's steps and a link to its flow. **Procedures**
   lists and edits the library. The owner can Drop, Approve, Reopen and delete a Project (its
   tasks are dropped and kept in Default Project), and decide reviews and feedback in the chat waiting

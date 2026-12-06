@@ -352,7 +352,8 @@ Reopen, Send back and deleting a Project. The approved mockup is the
 [v3 design](<../../../docs/design/taskboard-v3/README.md>); quotes follow
 [docs/proposals/taskboard-quotes/](<../proposals/taskboard-quotes/README.md>).
 
-- **No bars** (the owner, 2026-12-05): counts are numbers only, everywhere.
+- **No bars** (the owner, 2026-12-05): counts are numbers only, except a Project page's summary, which keeps
+  the v3 stacked status bar (the owner, 2026-12-06).
 - **Home is the cockpit** ([Home design](<../../../docs/design/taskboard-home/README.md>), approved
   2026-12-05). There is no breadcrumb. A sticky dark band holds the title, Procedures and Settings, and
   one numeral per open status. Pressing a numeral lists every open task in that status across
@@ -364,16 +365,18 @@ Reopen, Send back and deleting a Project. The approved mockup is the
   - **Projects** as tiles: open counts as dots and numbers, child names and a badge counting what
     needs the owner inside. Tiles with something that needs the owner come first, then by open count,
     then by name. A root whose whole subtree is done or dropped is hidden behind "Show completed (N)".
-  - A **Global procedures** tile.
   - **Unassigned sessions**, shown only when there are any.
   - **Memos**.
 
+  Needs you, Running and Blocked show two rows with the third peeking; a longer zone expands into Home's
+  list of that zone (the owner, 2026-12-06). The global procedures open from the band's Procedures button.
   On Home a task is a two-line row, never a card: its title quotes it, and its Project path opens that
   Project. With no open task, Home shows the smiling fish and "Well done, board clean".
 - **A Project page** keeps a sticky unit: the breadcrumb (Home, with the Fishball mark, / … /
   current; a path deeper than Home plus three levels folds its middle into "…") and the summary
-  ("Project + subprojects", "<n> tasks · <m> unfinished", and the open counts; a count toggles the
-  section of its status when it has direct tasks). It lists all its child Projects (empty and
+  ("Project + subprojects", "<n> tasks · <m> unfinished", the stacked bar of open statuses and the open
+  counts; a segment or count toggles the section of its status when it has direct tasks). The current
+  level's name quotes the Project into Fishball's chat. It lists all its child Projects (empty and
   completed included) as rows, then its **direct** tasks in status sections: In progress, Blocked,
   Awaiting review, Watching, To do, Done, Dropped. Open sections start expanded; closed ones start
   collapsed with condensed rows.
