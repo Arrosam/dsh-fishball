@@ -21,7 +21,7 @@ window.__ModuleLoader__.load({
         // A procedure's final review is Accepted; a step's is Approved (the owner, 2026-12-06).
         task: (view, task) => Object.freeze({ key: task.status, title: task.title, action: BOARD.action.approve, final: Boolean(task.procedure), approve: () => view.act(BOARD.owner.approve, task, { reviewId: task.review?.id }) }),
         // One step's review: the same route as the task's own, by the step's review ID; its line names the step.
-        step: (view, task, step) => Object.freeze({ key: step.id, title: step.name, action: BOARD.action.approveStep, approve: () => view.act(BOARD.owner.approveStep, task, { reviewId: step.review_record.id }, step.name) }),
+        step: (view, task, step) => Object.freeze({ key: step.id, title: view.t('stepReviewOf', { ...stageNumbers(task.procedure), step: step.name }), action: BOARD.action.approveStep, approve: () => view.act(BOARD.owner.approveStep, task, { reviewId: step.review_record.id }, step.name) }),
       })
       /** Approve (docs/proposals/taskboard-approve/): one click, outside the title's quote button so the card's click guard never quotes on it. */
       const Approve = ({ view, decision }) => button(view.t(decision.final ? 'accept' : 'approve'), decision.approve, {
