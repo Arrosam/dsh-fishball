@@ -38,8 +38,6 @@ window.__ModuleLoader__.load({
     /** Browser copies of src/config-values.js ranges (the owner route checks them again). */
     const POLL = Object.freeze({ min: 15, max: 600 })
     const MODEL_TIMEOUT = Object.freeze({ min: 5, max: 25_535 })
-    /** An empty time zone is prefilled with the browser's; it is saved with the next Save. */
-    const BROWSER_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone
     const TIME = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/
     const HOUR_MS = 3_600_000
     const STATUS_REFRESH_MS = 30_000
@@ -48,6 +46,8 @@ window.__ModuleLoader__.load({
     const ROUTE_SEP = ' / '
     const FACT_SEP = ' · '
     const ZONES = ['UTC', ...Intl.supportedValuesOf('timeZone')]
+    /** An empty time zone is prefilled with the browser's, saved with the next Save; a zone the list lacks (Etc/Unknown) is not offered. */
+    const BROWSER_ZONE = ZONES.find(zone => zone === Intl.DateTimeFormat().resolvedOptions().timeZone) ?? EMPTY
     const REQUEST = Object.freeze({ credentials: 'same-origin', cache: 'no-store' })
     const JSON_HEADER = Object.freeze({ 'content-type': 'application/json' })
     /** The kit's state tones (its StateLine) for this page's states. */

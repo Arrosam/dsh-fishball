@@ -183,8 +183,8 @@ export async function prepareModelRoute(llm, route, signal, bytes = LIMIT.inputB
 /**
  * `probe(signal)` is the same metadata check as `available`, but rejects with the typed failure.
  * `classify({mail,rules,signal})` takes decoded plain text and returns validated, unmodified verdict text.
- * Each call reads the owner's saved route and model timeout through `ownerSelection()`; a Save that changes
- * either aborts a running call through the caller's signal.
+ * Each call reads the owner's saved route and model timeout through `ownerSelection()`; any Save aborts a
+ * running call through the caller's signal.
  */
 export function createModel({ ctx, config, ownerSelection } = {}) {
   function selection() {

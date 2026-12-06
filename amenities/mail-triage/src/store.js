@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import { LIMITS, boundedInteger as integer, codedError as error } from './config-values.js'
-import { validSettingsFields } from './settings-fields.js'
+import { SETTING_KEYS, validSettingsFields } from './settings-fields.js'
 
 const VERSION = 2
 export const DELIVERY = Object.freeze({ sealed: 'sealed', accepted: 'accepted', admitted: 'admitted', dismissed: 'dismissed', unresolved: 'unresolved', expired: 'expired' })
@@ -50,9 +50,10 @@ function validBatch(batch) {
 }
 const validDigest = value => value === null || record(value) && date(value.date) && instant(value.at) && typeof value.skipped === 'boolean'
 const validSchedule = value => value === null || record(value) && text(value.zone, 128) && text(value.time, 5) && instant(value.since)
-// Nothing saved yet means Off. A Phase 1 save has no digest flag; readers default it, so it is optional here.
-const validOwnerSettings = saved => saved === null ||
-  record(saved) && integer(saved.revision, 1) && validSettingsFields({ digestEnabled: false, ...saved })
+// Nothing saved yet means Off. A migrated save may lack the timeout and (Phase 1) the digest flag; readers default both.
+const OPTIONAL_SAVED = Object.freeze(['modelTimeoutSeconds', 'digestEnabled'])
+const validOwnerSettings = saved => saved === null || record(saved) && integer(saved.revision, 1) &&
+  SETTING_KEYS.every(key => OPTIONAL_SAVED.includes(key) || Object.hasOwn(saved, key)) && validSettingsFields({ digestEnabled: false, ...saved })
 function validState(value) {
   if (!record(value) || value.version !== VERSION) return false
   const { cursor, rows, batches, health, budget, rules, lastRuleConfirmation, lastImportantAt, lastDigest, digestSchedule, resetWindow, evictedBatches } = value
@@ -145,7 +146,7 @@ export async function openShadowStore(directory, binding) {
   return Object.freeze({
     signal: privacy.signal,
     onSettingsChange(fn) { settingsListeners.add(fn); return () => settingsListeners.delete(fn) },
-    // A caller that needs one field passes a projection, so a consent check does not copy the whole journal.
+    // A caller that needs one field passes a projection, so a settings check does not copy the whole journal.
     read(select = whole => whole) {
       if (uncertain) throw error('store-reconcile-required')
       return structuredClone(select(state))

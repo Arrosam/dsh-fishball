@@ -53,7 +53,7 @@ function digestOccurrence(config, at, forward, floor = null) {
   return null
 }
 export const lastDigestAt = (config, at) => digestOccurrence(config, at, false)?.at ?? null
-// The digest is the only consumer of the time zone: without one it stays off.
+// The digest needs the time zone: without one it stays off (the budget then counts UTC days).
 const digestOn = config => config.digestEnabled !== false && Boolean(config.timeZone)
 export const nextDigestAt = (state, config, at) => !digestOn(config) ? null :
   digestOccurrence(config, at, true, state.lastDigest?.date)?.at ?? null

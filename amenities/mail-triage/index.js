@@ -20,6 +20,8 @@ const LOG = Object.freeze({
   stopFailed: 'Mail triage did not shut down cleanly.',
 })
 const TIMER = Object.freeze({ minMs: TIME.secondMs, maxMs: TIME.dayMs })
+/** The core manager methods a bound row needs; handing important mail to Fishball is the feature. */
+const MANAGER_API = Object.freeze(['registerSetup', 'sessionId', 'notify', 'registerMailWakePolicy'])
 const ABORT = 'abort'
 
 const PORTS = Object.freeze({ createImap, createModel, openShadowStore, createShadow, now: Date.now, setTimeout, clearTimeout })
@@ -110,10 +112,8 @@ export function applyWith(ctx, value, overrides) {
       const child = ctx.get(HOST.child)
       if (!child?.hostId || !child?.instanceId) return
       const home = ctx.get(HOST.profile)?.home
-      // Handing important mail to Fishball is the feature: a core without the wake API cannot run it.
       if (typeof home !== 'string' || !path.isAbsolute(home) || (bound &&
-          (typeof ctx.get(HOST.credentials)?.resolve !== 'function' || ['registerSetup', 'sessionId', 'notify', 'registerMailWakePolicy']
-            .some(method => typeof manager?.[method] !== 'function')))) {
+          (typeof ctx.get(HOST.credentials)?.resolve !== 'function' || MANAGER_API.some(method => typeof manager?.[method] !== 'function')))) {
         logger.warn(LOG.startFailed)
         return
       }
