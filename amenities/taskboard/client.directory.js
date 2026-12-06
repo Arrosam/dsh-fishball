@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
   id: 'fishball-taskboard',
   chunk: 'client.directory.js',
   factory() {
-    function part({ React, h, ui, BOARD, S, HOOK, classes, reducedMotion, iconButton, Notice, Fish, marked, attr, Root }) {
+    function part({ React, h, ui, BOARD, S, HOOK, classes, reducedMotion, iconButton, QuoteGlyph, Notice, Fish, marked, attr, Root }) {
       const { IconChevronLeftOutlineRegular } = ui
       /**
        * The screen header's corner control, icon-only and quiet until hovered: the board's settings gear,
@@ -90,7 +90,10 @@ window.__ModuleLoader__.load({
         return h('nav', { className: S.crumbs, 'aria-label': t('projectPath'), [HOOK.breadcrumb]: true, onKeyDown },
           parts, trail.length > 0 ? separator(BOARD.crumbKey.current) : null,
           h('h2', { className: classes(S.heading, S.current), tabIndex: -1, 'aria-current': 'page', title, ref: headingRef }, quote
-            ? h(BOARD.native.button, { type: BOARD.button.type, className: S.currentQuote, title: t('quoteTask', { title }), [HOOK.quote]: quote.id, onClick: quote.onClick }, title)
+            // The name in the accent's text colour with the quote mark boxed beside it (the owner, 2026-12-06:
+            // it should draw the eye and read as "click to quote").
+            ? h(BOARD.native.button, { type: BOARD.button.type, className: S.currentQuote, title: t('quoteTask', { title }), [HOOK.quote]: quote.id, onClick: quote.onClick },
+              h('span', { className: S.title }, title), h(QuoteGlyph, { className: classes(S.quoteMark, S.quoteBox) }))
             : title))
       }
 

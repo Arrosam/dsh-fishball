@@ -12,17 +12,12 @@ window.__ModuleLoader__.load({
       reducedMotion, classes, projectTarget, button, iconButton, chevron, disclosure, Chip, codePoints, overChars, sendable,
       SessionList, wakeText, runningText, runningOf, countText, tallyText, Glyph, DeleteDialog, marked,
       FolderSection, FolderRow, StepBadge, LoopMark, sessionsOfStep, isStepReview, currentStepsOf,
-      REVIEW_DECISION, Approve,
+      REVIEW_DECISION, Approve, QuoteGlyph,
     }) {
       const {
         IconArchiveOutlineRegular, IconCheckCircleFillRegular, IconCloseCircleFillRegular,
         IconCloseOutlineRegular, IconRefreshOutlineRegular,
       } = ui
-      /** The quote mark at a card's top right: what activating the card does. */
-      const QuoteGlyph = () => h('span', { className: S.quoteMark, 'aria-hidden': true },
-        h('svg', { width: BOARD.smallIcon, height: BOARD.smallIcon, viewBox: BOARD.quoteGlyph.viewBox, fill: 'none' },
-          h('path', { d: BOARD.quoteGlyph.path, stroke: 'currentColor', strokeWidth: BOARD.quoteGlyph.stroke, strokeLinejoin: 'round' })))
-
       /** A muted note; a long one (BOARD.note) is clamped behind Show more / Show less. */
       function Note({ id, text, view }) {
         if (!text) return null

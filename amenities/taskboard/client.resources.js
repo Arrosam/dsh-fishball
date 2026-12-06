@@ -181,6 +181,8 @@ window.__ModuleLoader__.load({
         /** A card step's name keeps at least this width (em) before its badge and Approve wrap below it. */
         stepNameEm: 8,
         headingIconPx: 18,
+        /** The directory's quote box beside the current Project's name (CSS px). */
+        quoteBoxPx: 20,
         /** What a click on a card's plain parts leaves to the control it landed on, or to an open confirmation (it never quotes then). */
         interactive: 'button,a,input,textarea,select,summary,label,[data-fishball-confirm]',
         styleId: 'fishball-taskboard-style',
@@ -201,7 +203,8 @@ window.__ModuleLoader__.load({
           smileEye: 'M15.0 6.9 L17.0 8.9 L16.4 9.5 L15.0 8.1 L13.6 9.5 L13.0 8.9 Z',
           fill: 'currentColor',
         }),
-        cssVar: Object.freeze({ accent: '--fb-tb-accent', tone: '--fb-tb-tone', fill: '--fb-tb-fill' }),
+        /** `accentText`: the accent as small text, mixed toward the theme's primary label (mix.accentText) so it stays readable in light and dark. */
+        cssVar: Object.freeze({ accent: '--fb-tb-accent', accentText: '--fb-tb-accent-text', tone: '--fb-tb-tone', fill: '--fb-tb-fill' }),
         token: Object.freeze({
           secondary: '--dsw-alias-label-secondary', tertiary: '--dsw-alias-label-tertiary',
           warn: '--dsw-alias-state-warn-primary', success: '--dsw-alias-state-success-primary',
@@ -210,7 +213,7 @@ window.__ModuleLoader__.load({
         }),
         /** View-only disclosure keys (never saved, reset when the tab remounts); each names a state flipped from its default. */
         flip: Object.freeze({ details: 'details:', note: 'note:' }),
-        mix: Object.freeze({ headingIcon: '9%', chip: '14%', summary: '4%', memo: '5%', glowBorder: '55%', glowRing: '14%', doneFill: '6%', error: '8%', reviewBorder: '45%', reviewFill: '5%', badge: '45%', hover: '6%', approveText: '60%', approveHover: '8%' }),
+        mix: Object.freeze({ headingIcon: '9%', chip: '14%', summary: '4%', memo: '5%', glowBorder: '55%', glowRing: '14%', doneFill: '6%', error: '8%', reviewBorder: '45%', reviewFill: '5%', badge: '45%', hover: '6%', approveText: '60%', approveHover: '8%', accentText: '70%' }),
         /** Locale key prefixes of the server's vocabularies; a value without copy is shown as given (or not at all, `wake.`). */
         vocab: Object.freeze({ status: 'status.', session: 'session.', wake: 'wake.', step: 'step.' }),
         /** The public hooks of the tab's markup (what tests and other parts may read). */
@@ -284,7 +287,7 @@ window.__ModuleLoader__.load({
           quoteTip: 'fb-tb-quote-tip', cockpit: 'fb-tb-cockpit', pulse: 'fb-tb-pulse', pulseTile: 'fb-tb-pulse-tile', zone: 'fb-tb-zone', zoneHead: 'fb-tb-zone-head', zoneCount: 'fb-tb-zone-count',
           homeList: 'fb-tb-home-list', homeRow: 'fb-tb-home-row', rowDot: 'fb-tb-row-dot', rowTitle: 'fb-tb-row-title', rowMeta: 'fb-tb-row-meta', rowPath: 'fb-tb-row-path', rowState: 'fb-tb-row-state',
           tiles: 'fb-tb-tiles', tile: 'fb-tb-tile', tileHead: 'fb-tb-tile-head', tileCounts: 'fb-tb-tile-counts', tileSub: 'fb-tb-tile-sub', needBadge: 'fb-tb-need-badge',
-          zoneToggle: 'fb-tb-zone-toggle', peek: 'fb-tb-peek', peekCrop: 'fb-tb-peek-crop', currentQuote: 'fb-tb-current-quote', tipBelow: 'fb-tb-tip-below',
+          zoneToggle: 'fb-tb-zone-toggle', peek: 'fb-tb-peek', peekCrop: 'fb-tb-peek-crop', quoteBox: 'fb-tb-quote-box', currentQuote: 'fb-tb-current-quote', tipBelow: 'fb-tb-tip-below',
           // The shared motions: each class names its own @keyframes.
           enter: 'fb-tb-enter', exit: 'fb-tb-exit', move: 'fb-tb-move', recolor: 'fb-tb-recolor',
           stageTools: 'fb-tb-stage-tools', connector: 'fb-tb-connector', endNode: 'fb-tb-end-node', field: 'fb-tb-field', area: 'fb-tb-area', check: 'fb-tb-check', invalid: 'fb-tb-invalid', grid: 'fb-tb-grid',

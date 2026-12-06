@@ -117,6 +117,13 @@ window.__ModuleLoader__.load({
 
       /** A task's one status chip: awaiting review is a status of its own, so there is no second tag. */
       const Chip = ({ t, status }) => h('span', { className: S.chip, [HOOK.chip]: status }, statusText(t, status))
+      /**
+       * The quote mark: what activating its control does (a card's title at its top right, the directory's
+       * current Project boxed beside its name). `className` styles its place.
+       */
+      const QuoteGlyph = ({ className = S.quoteMark }) => h('span', { className, 'aria-hidden': true },
+        h('svg', { width: BOARD.smallIcon, height: BOARD.smallIcon, viewBox: BOARD.quoteGlyph.viewBox, fill: 'none' },
+          h('path', { d: BOARD.quoteGlyph.path, stroke: 'currentColor', strokeWidth: BOARD.quoteGlyph.stroke, strokeLinejoin: 'round' })))
       /** A line for the user: an error is an alert, anything else a polite status. */
       const Notice = ({ text, error = false, extra }) => h('p', { className: classes(error ? S.error : S.notice, S.enter), role: error ? 'alert' : 'status', ...extra }, text)
       const Empty = ({ t }) => h('p', { className: S.empty, [HOOK.empty]: true }, t('empty'))
@@ -209,7 +216,7 @@ window.__ModuleLoader__.load({
       return {
         statuses, url, list, request, useLanguage, outcomeOf, useWrite, isOpen, openOf, isCompleted,
         openStatusesOf, vocabText, statusText, reducedMotion, classes, joinText, countLabel, projectTarget, button,
-        iconButton, chevron, disclosure, Chip, Notice, Empty, Section, Fish, codePoints, overChars, sendable,
+        iconButton, chevron, disclosure, Chip, QuoteGlyph, Notice, Empty, Section, Fish, codePoints, overChars, sendable,
         SessionList, wakeText, runningText, runningOf, countText, tallyText, Glyph, glyphIcon, DeleteDialog,
         marked, attr, Root,
         FolderIcon, FolderSection, FolderRow,

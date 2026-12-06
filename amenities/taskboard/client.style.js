@@ -14,6 +14,7 @@ window.__ModuleLoader__.load({
       /** A custom property read as a CSS value: each built `var(...)` comes from here. */
       const cssVar = (name) => `var(${name})`
       const accentVar = cssVar(BOARD.cssVar.accent)
+      const accentTextVar = cssVar(BOARD.cssVar.accentText)
       const toneVar = cssVar(BOARD.cssVar.tone)
       const warnVar = cssVar(BOARD.token.warn)
       const reviewVar = cssVar(BOARD.token.review)
@@ -46,7 +47,7 @@ window.__ModuleLoader__.load({
        */
       const CHANGING = [
         ...[HOOK.status, HOOK.chip, HOOK.count, HOOK.sessionState, HOOK.stepState].map((hook) => `.${S.root} [${hook}]`),
-        ...[S.card, S.line, S.homeRow, S.tile, S.pulseTile, S.folder, S.crumb, S.ancestor, S.reveal, S.zoneToggle, S.toggle, S.chevron, S.quote, S.quoteMark, S.count, S.rowTitle, S.rowPath, S.currentQuote, S.link, S.groupToggle].map((name) => '.' + name),
+        ...[S.card, S.line, S.homeRow, S.tile, S.pulseTile, S.folder, S.crumb, S.ancestor, S.reveal, S.zoneToggle, S.toggle, S.chevron, S.quote, S.quoteMark, S.quoteBox, S.count, S.rowTitle, S.rowPath, S.currentQuote, S.link, S.groupToggle].map((name) => '.' + name),
       ]
       const motionCss = [
         `@property ${BOARD.cssVar.tone}{syntax:'<color>';inherits:true;initial-value:transparent}`,
@@ -65,7 +66,7 @@ window.__ModuleLoader__.load({
       ]
       const focusRing = 'outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px'
       const css = [
-        `.${S.root}{${BOARD.cssVar.accent}:${BOARD.accent.fishball};position:relative;display:flex;flex-direction:column;gap:12px;padding:${BOARD.panePx}px;height:100%;box-sizing:border-box;overflow:auto;overflow-x:hidden;overflow-anchor:none;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-primary)}`,
+        `.${S.root}{${BOARD.cssVar.accent}:${BOARD.accent.fishball};${BOARD.cssVar.accentText}:${mix(accentVar, BOARD.mix.accentText, 'var(--dsw-alias-label-primary)')};position:relative;display:flex;flex-direction:column;gap:12px;padding:${BOARD.panePx}px;height:100%;box-sizing:border-box;overflow:auto;overflow-x:hidden;overflow-anchor:none;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-primary)}`,
         `[${BOARD.accent.brandAttribute}="${BOARD.accent.deepseek}"] .${S.root}{${BOARD.cssVar.accent}:${cssVar(BOARD.accent.business)}}`,
         ...tones,
         ...sessionTones,
@@ -185,7 +186,7 @@ window.__ModuleLoader__.load({
         `${condensedOf(BOARD.dropped)} .${S.title}{color:var(--dsw-alias-label-tertiary);text-decoration:line-through}`,
         `.${S.line}{display:flex;align-items:center;gap:8px;width:100%;box-sizing:border-box;min-width:0;padding:5px 10px;cursor:pointer;border-radius:inherit}`,
         `.${S.line} .${S.quote}{align-items:center;font:var(--dsw-font-xs-13)}`,
-        `.${S.line} .${S.title}{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}`,
+        `:is(.${S.line},.${S.currentQuote}) .${S.title}{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}`,
         `.${S.mark}{display:inline-flex;flex-shrink:0;color:${toneVar}}`,
         `.${S.details}{display:flex;flex-direction:column;gap:6px;padding:0 10px 8px}`,
         `.${S.confirm}{display:flex;align-items:center;gap:8px;flex-wrap:wrap;cursor:auto}`,
@@ -272,6 +273,11 @@ window.__ModuleLoader__.load({
         `:is(.${S.rowTitle},.${S.rowPath},.${S.currentQuote}){max-width:100%;padding:0;border:0;background:none;font:inherit;color:inherit;text-align:start;cursor:pointer;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}`,
         `.${S.rowTitle}{font:var(--dsw-font-xs-strong-13)}`,
         `:is(.${S.rowTitle},.${S.rowPath},.${S.currentQuote}):hover{text-decoration:underline}`,
+        // The directory's current Project quotes it: its name in the accent's text colour, the quote mark boxed beside it.
+        `.${S.currentQuote}{display:inline-flex;align-items:center;gap:6px;color:${accentTextVar}}`,
+        `.${S.quoteBox}{flex:none;display:inline-grid;place-items:center;box-sizing:border-box;width:${BOARD.quoteBoxPx}px;height:${BOARD.quoteBoxPx}px;border:1px solid ${mix(accentVar, BOARD.mix.glowBorder)};border-radius:var(--dsw-radius-xs);background:${mix(accentVar, BOARD.mix.headingIcon)};color:${accentTextVar}}`,
+        `.${S.currentQuote}:hover .${S.quoteBox}{background:${mix(accentVar, BOARD.mix.chip)}}`,
+        `.${S.currentQuote}:active .${S.quoteBox}{background:${mix(accentVar, BOARD.cockpit.pressed)}}`,
         `.${S.rowMeta}{display:flex;align-items:center;gap:6px;min-width:0;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}`,
         `.${S.rowMeta}>*+*::before{content:"·";margin-inline-end:6px;color:var(--dsw-alias-label-tertiary)}`,
         `.${S.rowPath}{display:inline-flex;align-items:center;gap:4px;flex:0 1 auto;min-width:0;font:inherit;color:inherit}`,
