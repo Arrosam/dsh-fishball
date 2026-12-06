@@ -14,12 +14,13 @@ import { norm, onBoard, ownText, rowOf, show } from './board-readers.mjs'
 const C = PROCEDURE_COPY
 const REVIEW = Object.freeze({ whatToReview: 'fbtest check it', howToVerify: 'fbtest compare', createdAt: 1 })
 const RUNNING = session(FIXTURE.sessionId(1), { state: 'running' })
+const BLOCK = Object.freeze({ id: 'k_fbtest_card', reason: 'fbtest wait for the deadline', hook: Object.freeze({ kind: 'time', at: '2099-01-01T00:00:00Z' }), createdAt: 1 })
 /** A step view (test data); `more` adds members (a review record, a blocked reason, sessions). */
 const stepOf = (key, status, more = {}) => ({ id: 'ps_fbtest_card_' + key, name: 'fbtest card step ' + key, instruction: '', review: false, status, sessions: [], ...more })
 const flowOf = (stage, stages, complete = false) => ({ source: null, name: 'fbtest card flow', stage, complete, stages: stages.map((steps) => ({ steps })) })
 /** [task number, task view, procedure line, [step key, status] rows of the current stage]. */
 const CARDS = Object.freeze([
-  [1, { status: 'blocked', blockedReason: 'unstaffed', sessions: [RUNNING], procedure: flowOf(0, [[stepOf('A', 'in_progress', { sessions: [RUNNING.bindingId] }), stepOf('B', 'blocked', { blockedReason: 'unstaffed' })], [stepOf('Z', 'pending')]]) }, C.stage(1, 2), [['A', 'in_progress'], ['B', 'blocked']]],
+  [1, { status: 'blocked', sessions: [RUNNING], procedure: flowOf(0, [[stepOf('A', 'in_progress', { sessions: [RUNNING.bindingId] }), stepOf('B', 'blocked', { block: BLOCK })], [stepOf('Z', 'pending')]]) }, C.stage(1, 2), [['A', 'in_progress'], ['B', 'blocked']]],
   [2, { status: 'todo', procedure: flowOf(1, [[stepOf('P', 'done')], [stepOf('C', 'todo'), stepOf('D', 'todo')], [stepOf('Y', 'pending')]]) }, C.staffing(2, 3), [['C', 'todo'], ['D', 'todo']]],
   [3, { status: 'awaiting_review', procedure: flowOf(0, [[stepOf('R', 'awaiting_review', { review: true, review_record: { id: 'r_fbtest_card_step', kind: 'step', ...REVIEW } })]]) }, C.stage(1, 1), [['R', 'awaiting_review']]],
 ])

@@ -9,7 +9,6 @@ import { stepped } from '../src/procedures.js'
 import { createScheduler } from '../src/scheduler.js'
 import { attach, closeBindings, settleProcedure, withChange } from '../src/tasks.js'
 import { emptyDoc } from '../src/store.js'
-import { BLOCKED_REASON } from './system/constants/board.mjs'
 import { PARALLEL } from './system/constants/parallel.mjs'
 import { ENTRY_HEAD, SESSION_STATE, STATUS, WAKE_GAP_MS } from './unit/constants.mjs'
 import { START, ids, memoryStore } from './unit/scheduler.mjs'
@@ -63,7 +62,7 @@ function schedulerOf(t, built, states) {
   }
 }
 
-test('TBPS-BVA-01: with A done and B unstaffed, B\'s todo wake at a stop 29 999 ms after the last wake waits for a timer at 30 000 ms, a stop at the gap wakes at once, one wake per stop, each naming only B; after the third todo wake (the bound) a fourth stop is quiet and B is blocked unstaffed; B staffed idle (in_progress) wakes with the unattended instruction a gap later; B running wakes nothing', async (t) => {
+test('TBPS-BVA-01: with A done and B todo (no session), B\'s todo wake at a stop 29 999 ms after the last wake waits for a timer at 30 000 ms, a stop at the gap wakes at once, one wake per stop, each naming only B; a fourth stop wakes B again (no todo-wake limit) with B and the task still todo; B staffed idle (in_progress) wakes with the unattended instruction a gap later; B running wakes nothing', async (t) => {
   t.mock.timers.enable({ apis: SEAM.mockApis })
   const built = gatedBoard()
   const states = {}
@@ -94,18 +93,18 @@ test('TBPS-BVA-01: with A done and B unstaffed, B\'s todo wake at a stop 29 999 
   f.advance(WAKE_GAP_MS)
   await f.evaluate()
   wakes(3, PARALLEL.instruction.todo, 'one wake per stop; time alone is no stop')
-  // §0 SCHEDULE.stepTodoWakes: the third todo wake is the last; the step is blocked unstaffed and a later stop is quiet.
+  // The owner's correction (2026-12-06): no todo-wake limit; the step keeps waking and the host never blocks it.
   f.advance(WAKE_GAP_MS)
   await f.evaluate('s3b')
-  wakes(3, PARALLEL.instruction.todo, 'a fourth stop: no fourth todo wake')
-  const stalled = task().procedure.stages[1].steps.find((s) => s.id === built.steps.b)
-  assert.deepEqual([stalled.status, stalled.blockedReason, task().status], [STATUS.blocked, BLOCKED_REASON.unstaffed, STATUS.blocked], json(task().procedure))
+  wakes(4, PARALLEL.instruction.todo, 'a fourth stop: a fourth todo wake')
+  const still = task().procedure.stages[1].steps.find((s) => s.id === built.steps.b)
+  assert.deepEqual([still.status, still.blockedReason ?? null, task().status], [STATUS.todo, null, STATUS.todo], json(task().procedure))
   await f.store.change((doc) => ({ doc: bound(doc, built.taskId, built.steps.b, SESSION.b, built.newId) }))
   f.advance(WAKE_GAP_MS)
   await f.evaluate('s4')
-  wakes(4, PARALLEL.instruction.in_progress, 'B staffed, idle', STATUS.inProgress)
+  wakes(5, PARALLEL.instruction.in_progress, 'B staffed, idle', STATUS.inProgress)
   states[SESSION.b] = SESSION_STATE.running
   f.advance(WAKE_GAP_MS)
   await f.evaluate('s5')
-  wakes(4, PARALLEL.instruction.in_progress, 'B running', STATUS.inProgress)
+  wakes(5, PARALLEL.instruction.in_progress, 'B running', STATUS.inProgress)
 })

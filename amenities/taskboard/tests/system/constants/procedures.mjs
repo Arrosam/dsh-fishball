@@ -13,8 +13,6 @@ export const PROCEDURE = Object.freeze({
   /** §0: reviews carry their kind; an ended step keeps the owner's last decision. */
   reviewKind: Object.freeze({ step: 'step', final: 'final' }),
   decision: Object.freeze({ approved: 'approved', sentBack: 'sent_back' }),
-  /** §0: a current step still unstaffed after this many todo wakes is blocked by the host (SCHEDULE.stepTodoWakes). */
-  stepTodoWakes: 3,
   /** Q9: 1–20 stages, 1–5 steps per stage, names 1–200 code points, instruction 0–2000, 100 procedures per board. */
   limit: Object.freeze({ stages: 20, steps: 5, name: 200, instruction: 2000, perBoard: 100 }),
   code: Object.freeze({

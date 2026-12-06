@@ -39,12 +39,12 @@ function homeTasks({ watching = true } = {}) {
   const busy = [12, 13, 14, 15, 16].map((n) => task(n, { project: P.busy }))
   return [
     task(1, { status: 'awaiting_review', review: { id: TASK_REVIEW_ID, ...REVIEW } }),
-    // §0 (the owner, 2026-12-06): a step in review makes its task awaiting_review (derived); a stalled step blocks it (unstaffed).
+    // §0 (the owner, 2026-12-06): a step in review makes its task awaiting_review (derived); a blocked step blocks it.
     task(2, { project: P.beta, status: 'awaiting_review', procedure: flow([{ ...STEP, status: 'awaiting_review', reviewId: STEP_REVIEW_ID }]) }),
     task(3, { project: P.gamma, status: 'blocked', blockedReason: 'waiting_for_owner', wake: { state: 'waiting-for-owner', reason: 'waiting-for-owner' }, sessions: [session(FIXTURE.sessionId(3), { state: 'waiting' })] }),
     task(4, { project: P.gamma, status: 'blocked', block: { id: 'k_fbtest4', reason: 'fbtest ask the owner', hook: { kind: 'userFeedback', question: { question: 'fbtest which source?' } }, createdAt: 1 } }),
     task(5, { project: P.alpha, status: 'in_progress', sessions: [session(FIXTURE.sessionId(5), { state: 'running' })] }),
-    task(6, { status: 'blocked', blockedReason: 'unstaffed', procedure: flow([{ ...STEP, status: 'blocked', blockedReason: 'unstaffed' }]) }),
+    task(6, { status: 'blocked', procedure: flow([{ ...STEP, status: 'blocked', block: { id: 'k_fbtest6', reason: 'fbtest wait for the deadline', hook: { kind: 'time', at: '2099-01-01T00:00:00Z' }, createdAt: 1 } }]) }),
     task(7, { project: P.gamma, status: 'blocked', block: { id: 'k_fbtest7', reason: 'fbtest wait for the deadline', hook: { kind: 'time', at: '2099-01-01T00:00:00Z' }, createdAt: 1 } }),
     task(8, { project: P.alpha }),
     ...(watching ? [task(9, { status: 'watching' })] : []),
@@ -312,7 +312,7 @@ export function registerHomeCases() {
     assert.ok(tab.byAttr(H.count).length >= 1, 'and its summary counts')
     assert.deepEqual([tab.byAttr(H.pulse).length, tab.byAttr(H.zone).length], [0, 0], 'no pulse and no zone on a Project page')
   })
-  caseTest('TBH-DT-01', 'zones', '(updated, ZONE: each zone read whole, expanded when capped) Needs you holds exactly the awaiting_review task, the step in review, the session waiting for the owner and the unresolved userFeedback block; Running the task with a running session; Blocked the stalled (unstaffed) step and the pending time hook; todo and watching tasks are in no zone; Approve only on the awaiting_review row and Approve step only on the step-review row (Q2), each posting its task and review id (in the expanded Needs you); a row\'s title quotes its task', async (c) => {
+  caseTest('TBH-DT-01', 'zones', '(updated, ZONE: each zone read whole, expanded when capped) Needs you holds exactly the awaiting_review task, the step in review, the session waiting for the owner and the unresolved userFeedback block; Running the task with a running session; Blocked the blocked step and the pending time hook; todo and watching tasks are in no zone; Approve only on the awaiting_review row and Approve step only on the step-review row (Q2), each posting its task and review id (in the expanded Needs you); a row\'s title quotes its task', async (c) => {
     const tab = await home(c)
     const approves = (rid) => { const row = tab.byAttr(H.row, rid)[0]; return [rid, [actionsIn(row, AP.action).length, actionsIn(row, HOME.action.approveStep).length]] }
     const seen = {}

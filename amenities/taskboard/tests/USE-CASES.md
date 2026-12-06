@@ -92,9 +92,11 @@ names no hook for it. Whether listing a zone also presses its coinciding numeral
 Each step is an internal task: its status (todo, in_progress, blocked, awaiting_review, done, skipped; later stages pending)
 follows the task rules with its own sessions, the task's status is derived (blocked > awaiting_review > todo > in_progress),
 each due step wakes Fishball as its own entry, and a stage advances in the same commit once every step is done or skipped.
-Oracle in system/constants/parallel.mjs and procedures.mjs (`status`, `reviewKind`, `decision`, `stepTodoWakes`, `copy`),
+Oracle in system/constants/parallel.mjs and procedures.mjs (`status`, `reviewKind`, `decision`, `copy`),
 view/constants.mjs `PROCEDURE_COPY`. Superseded and deleted: the step gate (next_step), step_review, a hook on the gate,
-a review beside an unstaffed step and the parallel-stage gate rows (TBPF-ST-02, DT-04, ST-13, R3-P2-step-review).
+a review beside an unstaffed step and the parallel-stage gate rows (TBPF-ST-02, DT-04, ST-13, R3-P2-step-review). The owner's
+correction (2026-12-06): a todo step of a started task wakes under the ordinary persistent rule, with no wake limit and no
+host block (`unstaffed` is gone).
 
 | id | file | case |
 |---|---|---|
@@ -103,11 +105,11 @@ a review beside an unstaffed step and the parallel-stage gate rows (TBPF-ST-02, 
 | TBPS-ST-02 | procedure-parallel | (e) A idle, B todo wake as two entries; A running before the held stop's gap ends: that wake carries B only |
 | TBPS-ST-03 | procedure-parallel | (k) the owner's Stop holds every step's wake; after Resume one wake carries the three due steps |
 | TBPS-ST-04 | procedure-parallel | (i) done / skip in either order: the stage holds after the first (the other todo), advances (Z todo) only after both |
-| TBPS-BVA-01 | procedure-parallel-gap | scheduler seam: a stop 29 999 ms after B's todo wake waits for the timer at 30 000 ms; a stop at the gap wakes at once; one wake per stop; the 4th stop after 3 todo wakes is quiet with B blocked unstaffed; B attached idle → unattended instruction; running → none |
+| TBPS-BVA-01 | procedure-parallel-gap | scheduler seam: a stop 29 999 ms after B's todo wake waits for the timer at 30 000 ms; a stop at the gap wakes at once; one wake per stop; a 4th stop wakes B again (todo, never blocked); B attached idle → unattended instruction; running → none |
 | TBPS-DT-02 | procedure-steps | derived status: blocked + in_progress → blocked; blocked + awaiting_review → blocked; awaiting_review + todo / in_progress → awaiting_review; todo + in_progress / done → todo; in_progress + done → in_progress; done + skipped → the next stage todo in the same commit; the task's blockedReason is the blocked step's |
-| TBPS-DT-03 | procedure-steps | step block: from todo STATUS_TRANSITION_NOT_ALLOWED, nothing written; from in_progress the step and task blocked; its resolved time hook keeps it blocked and wakes it with the blocked instruction |
-| TBPS-ST-06 | procedure-steps | a started task's todo step wakes at 3 settled stops >= 30 s apart, then the 4th is quiet and step and task read blocked / unstaffed; attach lifts it; a never-attached procedure task is a passive todo |
+| TBPS-DT-03 | procedure-steps | step block: from todo STATUS_TRANSITION_NOT_ALLOWED, nothing written; from in_progress the step and task blocked; its resolved time hook keeps it blocked and wakes it with the blocked instruction; only its session running returns step and task to in_progress |
+| TBPS-ST-06 | procedure-steps | a started task's todo step wakes at each of 4 consecutive settled stops >= 30 s apart (new key, its own entry) and stays todo, never blocked by the host; attach starts it; a never-attached procedure task is a passive todo |
 | TBPS-ST-07 | procedure-steps | decisions by review id: Approve of A's step review ends A only (B keeps its review, the stage holds); a repeated and a stale Approve are refused with no change; Approve of B advances; the last done with a review files kind final, whose Approve makes the task done |
 | TBPS-V-01 | view/procedure-card-cases | the card's "Stage n/N" and "Stage n/N · staffing" (todo only), each step row's status chip, a step review's "Review stage n/N: <step>", the final review's "Accept" |
 | TBPF-EP-01, ST-01, ST-03, DT-02, ST-05, ST-07, DT-03, ST-08, ST-09, ST-14 | procedure-flow | (updated, §0) attach starts a todo step; done is done at once with its workers (never awaiting_review) and the next stage todo; final review kind final; every manual status but dropped PROCEDURE_INCOMPLETE (allowed [dropped]); skip / redo to todo; a step review (kind step) makes the task awaiting_review and its Approve records decision approved; Send back returns the step and task to todo; Drop returns the current unfinished steps to todo |
-| TBW-ST-01, TBPR-EP-02, TBPR-DT-02, TBH-DT-01, R3-P2-filter | wake-delivery, procedure-library, view/home-cases | (updated, §0) a todo step's own entry; first stage todo; step wake views ignored in an unchanged-procedure check; a step review under Needs you and the Awaiting review filter with its "Review stage" label |
+| TBW-ST-01, TBPR-EP-02, TBPR-DT-02, TBH-DT-01, R3-P2-filter | wake-delivery, procedure-library, view/home-cases | (updated, §0) a todo step's own entry; first stage todo; step wake views ignored in an unchanged-procedure check; a step review under Needs you and the Awaiting review filter |

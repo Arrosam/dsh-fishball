@@ -1,16 +1,18 @@
 // Procedure steps as task-like units (the owner, m06828–m06870; docs/design/taskboard-procedure §0; TBPS-*): the task's
-// status derived from its current steps, step blocks and their resolved hooks, the todo-step wake bound and the host's
-// unstaffed block, a passive never-attached procedure task, and the owner's decisions per review id (step and final).
+// status derived from its current steps, step blocks and their resolved hooks, a todo step's persistent wake (the owner's
+// correction of 2026-12-06: no wake limit, never blocked by the host), a passive never-attached procedure task, and the
+// owner's decisions per review id (step and final).
 // Step done / review / Drop / Reopen / PROCEDURE_INCOMPLETE: procedure-flow; the parallel wakes: procedure-parallel.
 import assert from 'node:assert/strict'
 import { until } from 'fishball-test-helpers/wait'
-import { AUTHORED, BLOCKED_REASON, CODE, PROCEDURE, ROUTE, STATUS, TOOL, WAIT, WAKE_GAP_MS } from './system/constants.mjs'
-import { inputs, refusedWith, row } from './system/cases.mjs'
+import { AUTHORED, CODE, PROCEDURE, ROUTE, SESSION_STATE, STATUS, TOOL, WAIT, WAKE_GAP_MS } from './system/constants.mjs'
+import { inputs, refusedWith, row, setWorker } from './system/cases.mjs'
 import { approve } from './system/owner.mjs'
 import {
   STEP_REVIEW, assertStatuses, assertStepEntry, finish, inReview, reviewStep, staff, startedTask, stepIdOf, stepOk,
   stepsOf, taskWith,
 } from './system/procedures.mjs'
+import { stateIs } from './system/waiting.mjs'
 import { json, sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-procedure-steps')
@@ -61,7 +63,7 @@ row(world, 'TBPS-DT-02', 'derived status', '§0: blocked > awaiting_review > tod
   })
 })
 
-row(world, 'TBPS-DT-03', 'step block', '§0 block {stepId, block}: from a todo step STATUS_TRANSITION_NOT_ALLOWED (nothing written); from in_progress the step blocked with its block and the task blocked; its time hook resolves with the step still blocked, and the next stop wakes that step with its session and the blocked instruction', async (tb) => {
+row(world, 'TBPS-DT-03', 'step block', '§0 block {stepId, block}: from a todo step STATUS_TRANSITION_NOT_ALLOWED (nothing written); from in_progress the step blocked with its block and the task blocked; its time hook resolves with the step still blocked, and the next stop wakes that step with its session and the blocked instruction; only its session running returns it (and the task) to in_progress', async (tb) => {
   const id = await startedTask(tb, 'step block', [['Prep'], ['A'], ['Z']])
   const revision = (await tb.read()).revision
   refusedWith(await tb.tool(TOOL.step, { taskId: id, stepId: stepIdOf(await tb.task(id), 'A'), action: step.block, block: AUTHORED.block }), CODE.notAllowed)
@@ -80,27 +82,34 @@ row(world, 'TBPS-DT-03', 'step block', '§0 block {stepId, block}: from a todo s
   const wakes = await tb.wakesOf(id, mark)
   assert.equal(wakes.length, 1, json(wakes.map((n) => n.text)))
   assertStepEntry(wakes[0], t, 'A', [s])
+  await setWorker(tb, s, { running: true })
+  await tb.taskWhen(id, stateIs(s, SESSION_STATE.running), 'A\'s session runs')
+  const running = await tb.task(id)
+  assert.deepEqual([stepsOf(running).A.status, running.status], [status.inProgress, STATUS.inProgress], 'a running session lifts the step block: ' + json(running.procedure))
 })
 
-row(world, 'TBPS-ST-06', 'todo-step wake bound', '§0 (SCHEDULE.stepTodoWakes ' + PROCEDURE.stepTodoWakes + '): a started task\'s todo step B wakes at each of ' + PROCEDURE.stepTodoWakes + ' settled stops (>= ' + WAKE_GAP_MS + ' ms apart); at the next stop it is not woken and reads blocked / unstaffed, as does the task; an attach lifts it (B and the task in_progress). A never-attached procedure task beside it is a passive todo, never named', async (tb) => {
-  const id = await startedTask(tb, 'todo bound', [['Prep'], ['B']])
+/** Test data: consecutive settled stops a todo step keeps waking at (more than any bound). */
+const STOPS = 4
+row(world, 'TBPS-ST-06', 'todo step persists', '§0 (the owner\'s correction, 2026-12-06: no wake limit): a started task\'s todo step B wakes at each of ' + STOPS + ' consecutive settled stops (>= ' + WAKE_GAP_MS + ' ms apart, a new key each, its own entry) and is never blocked by the host (B and the task stay todo); an attach starts it (B and the task in_progress). A never-attached procedure task beside it is a passive todo, never named', async (tb) => {
+  const id = await startedTask(tb, 'todo persists', [['Prep'], ['B']])
   const passive = await taskWith(tb, 'passive', [['A', 'B']])
   const t = await tb.task(id)
   await tb.quiet()
   const mark = await tb.noticeMark()
-  for (let n = 1; n <= PROCEDURE.stepTodoWakes + 1; n += 1) await tb.ownerTurn()
+  for (let n = 1; n <= STOPS; n += 1) await tb.ownerTurn()
   const wakes = await tb.wakesOf(id, mark)
-  assert.equal(wakes.length, PROCEDURE.stepTodoWakes, 'at most ' + PROCEDURE.stepTodoWakes + ' todo wakes: ' + json(wakes.map((n) => n.text)))
+  assert.equal(wakes.length, STOPS, 'one wake per stop: ' + json(wakes.map((n) => n.text)))
+  assert.equal(new Set(wakes.map((n) => n.dedupeKey)).size, STOPS, 'a new key each')
   for (const [i, n] of wakes.entries()) {
     assertStepEntry(n, t, 'B')
     if (i > 0) assert.ok(n.at - wakes[i - 1].at >= WAKE_GAP_MS, 'the gap apart')
   }
   assert.deepEqual(await tb.wakesOf(passive, mark), [], 'a never-attached procedure task is a passive todo')
-  const stalled = await tb.task(id)
-  assert.deepEqual([stepsOf(stalled).B.status, stepsOf(stalled).B.blockedReason, stalled.status, stalled.blockedReason], [status.blocked, BLOCKED_REASON.unstaffed, STATUS.blocked, BLOCKED_REASON.unstaffed], json(stalled))
+  const still = await tb.task(id)
+  assert.deepEqual([stepsOf(still).B.status, stepsOf(still).B.blockedReason ?? null, still.status, still.blockedReason ?? null], [status.todo, null, STATUS.todo, null], 'never blocked by the host: ' + json(still))
   await staff(tb, id, 'B')
-  const lifted = await tb.task(id)
-  assert.deepEqual([stepsOf(lifted).B.status, lifted.status], [status.inProgress, STATUS.inProgress], json(lifted))
+  const started = await tb.task(id)
+  assert.deepEqual([stepsOf(started).B.status, started.status], [status.inProgress, STATUS.inProgress], json(started))
 })
 
 /** Approve of `name`'s review (`version`: the expectedVersion, default current); answers the route's answer. */
