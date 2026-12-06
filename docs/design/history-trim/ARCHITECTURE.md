@@ -433,6 +433,8 @@ The tests are written by a separate test subagent from this document and the pla
 - G0-5: removing a directory, then `list()` and the SQLite reconcile;
 - G0-6: the lease keeps out a second process and a stale tab.
 
+**G0 results (2026-12-06, [spike README](<../../../dsh-fishball/spikes/history-trim/README.md>)).** Owner decisions: Q1 and Q2 yes, Q3 delete the old log folder directly after verified switch, reopen and retirement, Q4 as recommended, trim on by default. G0-1, G0-2, G0-4, G0-5 and G0-6 pass; G0-2 settles Q8 (renumber turns from 1) and adds pre-write stored-V4 validation to `SessionStore.stage`. **G0-3 fails**: the Fishball child shadows DSH's session browser and search, so the "existing DSH sidebar" path does not exist there. Implementation is stopped until the owner chooses how archives are found.
+
 ## 8. Cold-archive check and the session_search question
 
 ### 8.1 "Find and open a cold archive in an isolated profile"
