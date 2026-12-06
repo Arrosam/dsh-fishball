@@ -8,10 +8,11 @@
  * |---|---|---|---|
  * | HOST-EP-01 row 4 shipped | EP | the manifest | dsh.client web, ./client → client.js, client.js and its chunks exist and ship in files |
  * | HOST-EP-01 row 4 slots | EP | the page applied | registers Plugins Configure, the native Fishball section and Instance editor, and only the existing Fishball Plugins extension slots (tab, Add menu, detail action, shell overlay) |
+ * | HOST-SET-EP-02 editors | EP | the Fishball section mounted in the main DSH | it renders the fishball.settings.editor slot for dsh-instance only (the connector's editors moved to its own section) |
  * | HOST-EP-01 row 4 not served | EP | the Host serves no dsh-instance namespace | no settings entry |
  * | HOST-EP-01 row 4 summary | EP over the view | view summary | the one-liner, no form |
  * | HOST-EP-01 row 4 no token | EP | every action pressed | no password field; no request or text names a token or the credential reference |
- * | UIPD-INST-SECTIONS ×2 | EP over the language | en / zh | headings Fishball / Model for Fishball / Launch; no remote target editor; Open then Reconnect under Fishball; Open has an icon |
+ * | UIPD-INST-SECTIONS ×2 | EP over the language | en / zh | headings Fishball / Model for Fishball / Launch; no remote target editor; the one text field (the Fishball port) under Launch; Open then Reconnect under Fishball; Open has an icon |
  * | UIPD-INST-RETRY ×7 | EP over the state | the seven states | Retry only for failed, primary, one POST retry; the status tag holds a StateDot |
  * | UIPD-INST-SYNC ×4 | state transition + decision | Check, then tick/untick | listed ticked Checkboxes named in <strong>; Add posts exactly the ticked ids; none ticked → Add disabled |
  */
@@ -66,6 +67,16 @@ eachSdk((sdk) => {
     assert.deepEqual(page.entriesOf(SLOT.fishballEditor).map((e) => e.options.id), [PAGE_UI.id])
     assert.deepEqual(page.entriesOf(SLOT.rowConfig), [], 'a row configuration page')
     for (const name of [SLOT.tab, SLOT.addActions, SLOT.detailActions, SLOT.overlay]) assert.equal(page.entriesOf(name).length, 1, name)
+  })
+
+  caseTest(sdk, 'HOST-SET-EP-02', 'editors', "the main DSH's Fishball section lists only the instance's editor", async (t) => {
+    const page = await openInstancePage(t, { sdk, respond: scriptedInstance().respond })
+    const [section] = page.entriesOf(SLOT.settingsSection)
+    const editors = new Set()
+    const renderSlot = (name, props, options) => { if (name === SLOT.fishballEditor) editors.add(options?.only); return null }
+    await page.mount(SLOT.settingsSection, section, { close() {}, renderSlot })
+    await page.until(() => editors.size > 0)
+    assert.deepEqual([...editors], [PAGE_UI.id])
   })
 
   caseTest(sdk, 'HOST-EP-01', '4 not served', 'while the Host serves no dsh-instance namespace the page registers no settings entry', async (t) => {
@@ -149,8 +160,10 @@ eachSdk((sdk) => {
       assert.deepEqual(findAll(tree(), (n) => n.tag === 'h3').map(wordsOf), [...HEADINGS[lang]])
       assert.deepEqual(byHook(tree, HOOK.target), [], 'a remote target editor')
       assert.deepEqual(findAll(tree(), (n) => n.props['aria-label'] === WORDS.targetLabel[lang] || n.props.label === WORDS.targetLabel[lang]), [], 'a remote target field under another hook')
-      assert.deepEqual(findAll(tree(), (n) => n.tag === 'input' && n.props.type === 'text'), [], 'an editable text field (the only launch field is the enabled switch)')
       const order = findAll(tree(), () => true)
+      const texts = findAll(tree(), (n) => n.tag === 'input' && n.props.type === 'text')
+      assert.equal(texts.length, 1, 'text fields other than the Fishball port')
+      assert.ok(order.indexOf(findAll(tree(), (n) => n.tag === 'h3').at(-1)) < order.indexOf(texts[0]), 'the Fishball port is not under Launch')
       const [heading] = findAll(tree(), (n) => n.tag === 'h3')
       const [open] = byHook(tree, HOOK.open)
       const [reconnect] = byHook(tree, HOOK.reconnect)

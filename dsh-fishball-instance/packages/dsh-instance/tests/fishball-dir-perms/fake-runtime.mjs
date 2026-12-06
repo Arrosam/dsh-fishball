@@ -4,12 +4,13 @@
  */
 import { worldOf } from '@dsh-instance/test-helpers/swap'
 import { memoryWire } from '../support/fakes.mjs'
+import { RuntimeSurface } from '../support/runtime-surface.mjs'
 import { HARNESS } from './constants.mjs'
 
 const world = () => worldOf(HARNESS.worldParam, import.meta.url)
 export const RUNTIME_LIMITS = world().runtimeLimits
 
-class FakeRuntime {
+class FakeRuntime extends RuntimeSurface {
   #ctl = world()
   #credentialListeners = new Set()
   #wire
@@ -17,6 +18,7 @@ class FakeRuntime {
   #ready = false
 
   constructor(options) {
+    super()
     this.options = options
     this.hostId = HARNESS.runtimeId
     this.limits = RUNTIME_LIMITS
@@ -27,10 +29,6 @@ class FakeRuntime {
     if (this.#wire?.open) listener(this.#wire.host, { instanceId: HARNESS.generation })
     return () => this.#credentialListeners.delete(listener)
   }
-
-  onProviderSyncTransport() { return () => {} }
-
-  onChildModelTransport() { return () => {} }
 
   childOrigin() { return this.#ready ? HARNESS.hostOrigin : undefined }
 

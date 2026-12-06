@@ -1,15 +1,16 @@
 /**
  * The title bar and directory (TBD-*; DIR, the owner, 2026-12-05): Back and the directory nav on every child screen,
  * the current level its h2 (aria-current page, focused after a move); Back to the parent level or the place a screen was
- * opened from, restoring that place's scroll offset; forward moves open at the top. The fold's boundary is TBPV-BVA-02.
+ * opened from, restoring that place's scroll offset; forward moves open at the top; the "…" list's motion (DISCLOSE); the
+ * current Project's quote (PQ). The fold's boundary is TBPV-BVA-02.
  */
 import assert from 'node:assert/strict'
 import { until } from 'fishball-test-helpers/wait'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { contains, findAll, textOf } from 'fishball-test-helpers/react-shim'
-import { DIR, FIXTURE, HOME, V3 } from './constants.mjs'
-import { DEFAULT_PROJECT, board, boardTab, layoutRoot, project, task } from './page.mjs'
-import { crumbs, current, norm } from './board-readers.mjs'
+import { DIR, DISCLOSE, FIXTURE, HOME, MOTION, Q, TIP, V3 } from './constants.mjs'
+import { DEFAULT_PROJECT, board, boardTab, layoutRoot, project, quoteSpy, task, throwingQuoteSpy } from './page.mjs'
+import { POINTER, assertCloses, assertOpens, assertTip, assertTipLifetime, attrOn, clickBubbling, composerQuote, crumbs, current, norm, reducedMotion, show } from './board-readers.mjs'
 
 const H = { ...V3.hook, sticky: HOME.hook.sticky, count: HOME.hook.count, procedure: DIR.procedure }
 const A = DIR.action
@@ -30,8 +31,9 @@ const TASKS = () => [
   task(3, { project: G }), task(4, { project: K }), task(5),
 ]
 const frame = () => ({ ...board(TASKS(), PROJECTS), procedures: [LIBRARY] })
-async function at(c, open) {
-  const tab = await boardTab(c, { open })
+/** The tab at `open`; `media` the page's matchMedia (board-readers reducedMotion), when given. */
+async function at(c, open, quotes = quoteSpy(), media = undefined) {
+  const tab = await boardTab(c, { open, quotes, media })
   await tab.deliver(frame())
   return tab
 }
@@ -73,6 +75,21 @@ function assertChildBar(tab, name, why) {
   assert.ok(header, why + ': Back and the nav share the title bar')
 }
 
+// ------------------------------------------------------------------------------- PQ: the current Project's quote (feature 2)
+/** Every quote control inside the directory nav. */
+const navQuotes = (tab) => tab.byAttr(Q.hook.quote, undefined, nav(tab))
+/** The composer's quote of Project `p`: the JSON {id, title} and a summary with no label. */
+const quoteOfProject = (p) => composerQuote(p.id, p.name)
+/** The quote control of the current level: a native button in the current h2, reading and titled for Project `p`. */
+function projectQuote(tab, p) {
+  const [button, more] = findAll(heading(tab) ? [heading(tab)] : [], (n) => n.props?.[Q.hook.quote] !== undefined)
+  assert.ok(button && !more, 'one quote control in the current h2')
+  assert.deepEqual([button.tag, button.props[Q.hook.quote], norm(textOf(button)), button.props.title], ['button', p.id, p.name, DIR.copy.quoteTitle(p.name)], 'the current level\'s quote button')
+  return button
+}
+/** Board lines of either role (the refusal is the alert line). */
+const lines = (tab) => [...tab.lines(Q.role.status), ...tab.lines(Q.role.alert)].map(norm)
+
 export function registerDirectoryCases() {
   // ================================================================ title bars (EP; Home's is cases.mjs TBV-UC-01)
   for (const [label, p, ancestors, deletable] of [['Default Project', DEFAULT_PROJECT, [], false], ['a root', R, [], true], ['a nested Project', C, [R], true]]) {
@@ -89,8 +106,9 @@ export function registerDirectoryCases() {
   }
 
   // ================================================================ the fold's list (ST; the fold's boundary 3 / 4 levels is TBPV-BVA-02)
-  caseTest('TBD-ST-01', 'ancestors list', 'at 5 levels the "…" control opens the list of the folded levels in order (aria-expanded true); Escape closes it; opened again, a press outside closes it', async (c) => {
-    const tab = await at(c, K.id)
+  // Updated, DISCLOSE: run with reduced motion, where the list closes at once (with motion it stays for the exit: TBM-ST-03).
+  caseTest('TBD-ST-01', 'ancestors list', '(updated, DISCLOSE: reduced motion) at 5 levels the "…" control opens the list of the folded levels in order (aria-expanded true); Escape closes it; opened again, a press outside closes it', async (c) => {
+    const tab = await at(c, K.id, quoteSpy(), reducedMotion)
     const more = () => tab.action(A.ancestors)[0]
     const folded = () => crumbs(tab).filter((id) => [R.id, C.id].includes(id))
     assert.deepEqual([String(more().props[H.expanded]), folded()], ['false', []], 'closed at rest')
@@ -103,14 +121,36 @@ export function registerDirectoryCases() {
     assert.deepEqual([String(more().props[H.expanded]), folded()], ['false', []], 'a press outside closes it')
   })
 
+  // DISCLOSE (change A): the list's motion per way of closing it (DT closer × motion; the reduced-motion rule does not depend
+  // on the closer, so one closer stands for it).
+  const CLOSERS = Object.freeze({
+    toggle: (tab) => tab.press(tab.action(A.ancestors)[0], '…'),
+    Escape: (tab) => escape(tab, tab.action(A.ancestors)[0]),
+    'press outside': (tab) => outsidePress(tab),
+  })
+  for (const [closer, reduced] of [['toggle', false], ['Escape', false], ['press outside', false], ['press outside', true]]) {
+    caseTest('TBM-ST-03', closer + (reduced ? ', reduced motion' : ''), 'at 5 levels the "…" list opens ' + (reduced ? '' : 'wearing ' + MOTION.cls.expand + ' ') + 'and closes by ' + closer + ': aria-expanded false at once, ' + (reduced ? 'hidden at once' : 'still visible wearing ' + MOTION.cls.collapse + ', then hidden'), async (c) => {
+      const tab = await at(c, K.id, quoteSpy(), reduced ? reducedMotion : undefined)
+      const listId = () => tab.action(A.ancestors)[0]?.props[DISCLOSE.hook.controls]
+      const list = () => tab.byAttr(DISCLOSE.hook.id, listId())[0]
+      const hidden = () => attrOn(list()?.props[DISCLOSE.hook.hidden])
+      const d = {
+        what: 'the "…" list', control: () => tab.action(A.ancestors)[0], region: () => [DISCLOSE.hook.id, listId()],
+        shown: () => Boolean(list()) && !hidden(), closed: () => Boolean(list()) && hidden(),
+      }
+      await assertOpens(tab, d, () => tab.press(d.control(), '…'), reduced)
+      await assertCloses(tab, d, () => CLOSERS[closer](tab), reduced)
+    })
+  }
+
   // ================================================================ moves (ST)
-  caseTest('TBD-ST-04', 'child screens', 'Settings (from Home), the library (from Home and from Child two), the editor (from the library; its "procedures" crumb) and a task\'s procedure flow (from Child two) each show Back and the directory, and Back returns to the place each was opened from (the editor to the library)', async (c) => {
+  caseTest('TBD-ST-04', 'child screens', '(updated, ZONE: the library from Home\'s corner Procedures button, titled "' + HOME.libraryTitle + '") Settings (from Home), the library (from Home and from Child two), the editor (from the library; its "procedures" crumb) and a task\'s procedure flow (from Child two) each show Back and the directory, and Back returns to the place each was opened from (the editor to the library)', async (c) => {
     const tab = await at(c, null)
     await tab.press(tab.action(A.settings)[0], 'gear')
     assertChildBar(tab, undefined, 'Settings')
     await pressBack(tab)
-    await tab.press(tab.action(A.proceduresTile)[0], 'Global procedures')
-    assertChildBar(tab, undefined, 'the library from Home')
+    await tab.press(tab.action(A.procedures)[0], 'Home\'s corner Procedures')
+    assertChildBar(tab, HOME.libraryTitle, 'the library from Home')
     const row = () => tab.byAttr(H.procedure, LIBRARY.id)[0]
     assert.ok(row(), 'the library lists the procedure')
     await tab.press(row(), 'the procedure')
@@ -159,6 +199,60 @@ export function registerDirectoryCases() {
     await offsetIs(tab, 0, 'Settings opens at the top')
     await pressBack(tab)
     await offsetIs(tab, 180, 'Settings\' Back restores Home')
+  })
+
+  // ================================================================ PQ: the directory bar quotes the current Project (feature 2)
+  for (const [label, p] of [['Default Project', DEFAULT_PROJECT], ['a root', R], ['a nested Project', C]]) {
+    caseTest('TBD-UC-01', label, label + ': the current level holds a native button [data-fishball-quote=' + p.id + '] "' + p.name + '" titled "' + DIR.copy.quoteTitle(p.name) + '"; a click inserts one quote (JSON {id, title}; summary {title, detail: id, body}, no label) and shows the "Quoted" tip; no request, no line, no move', async (c) => {
+      const tab = await at(c, p.id)
+      const before = [current(tab), crumbs(tab), tab.fetches().length]
+      await clickBubbling(tab, projectQuote(tab, p), POINTER)
+      assert.deepEqual(tab.quotes.calls, [quoteOfProject(p)], 'the Project\'s quote')
+      assertTip(tab)
+      assert.deepEqual(lines(tab).filter((l) => l === norm(Q.copy.quoteRefused)), [], 'no refusal line')
+      assert.deepEqual([current(tab), crumbs(tab), tab.fetches().length], before, 'the same screen, no request')
+    })
+  }
+  caseTest('TBD-ST-06', 'Project quote tip', 'the Project quote\'s tip lives as a task quote\'s: still there at ' + TIP.presentMs + ' ms, gone by ' + TIP.goneMs + ' ms', async (c) => {
+    const tab = await at(c, R.id)
+    const started = Date.now()
+    await clickBubbling(tab, projectQuote(tab, R), POINTER)
+    await assertTipLifetime(tab, started)
+  })
+  for (const [label, quotes] of [['insert false', () => quoteSpy(false)], ['insert throws', throwingQuoteSpy]]) {
+    caseTest('TBD-DT-03', label, label + ': a Project quote shows the alert line "' + Q.copy.quoteRefused + '" and no tip; the screen unchanged', async (c) => {
+      const spy = quotes()
+      const tab = await at(c, R.id, spy)
+      const before = [current(tab), crumbs(tab), tab.fetches().length]
+      await clickBubbling(tab, projectQuote(tab, R), POINTER)
+      assert.equal(spy.calls.length, 1, 'insertQuote was asked once')
+      assert.ok(tab.lines(Q.role.alert).map(norm).includes(norm(Q.copy.quoteRefused)), 'the alert line: ' + show(lines(tab)))
+      assert.deepEqual(tab.byAttr(TIP.hook), [], 'no tip')
+      assert.deepEqual([current(tab), crumbs(tab), tab.fetches().length], before, 'the same screen, no request')
+    })
+  }
+  caseTest('TBD-EP-03', 'ancestors', 'at 5 levels only the current level quotes: the Home fish, the parent and the folded levels (the "…" list open) carry no quote, and pressing a crumb moves without quoting', async (c) => {
+    const tab = await at(c, K.id)
+    assert.deepEqual(navQuotes(tab).map((n) => n.props[Q.hook.quote]), [K.id], 'closed list')
+    await tab.press(tab.action(A.ancestors)[0], '…')
+    assert.deepEqual(navQuotes(tab).map((n) => n.props[Q.hook.quote]), [K.id], 'the "…" list open')
+    await tab.press(tab.byAttr(H.crumb, R.id)[0], R.name)
+    await tab.press(tab.byAttr(H.crumb, DIR.crumb.home)[0], 'Home')
+    assert.deepEqual([tab.quotes.calls, nav(tab).length], [[], 0], 'crumbs moved to Root one, then Home, and quoted nothing')
+  })
+  caseTest('TBD-EP-03', 'child screens', 'the procedure library, the editor, a task\'s flow and Settings: no quote in the directory', async (c) => {
+    const tab = await at(c, C.id)
+    const none = (why) => assert.deepEqual([nav(tab).length, navQuotes(tab).length], [1, 0], why + ': the directory with no quote')
+    await tab.press(tab.action(A.procedures)[0], 'Procedures')
+    none('the library')
+    await tab.press(tab.byAttr(H.procedure, LIBRARY.id)[0], 'the procedure')
+    none('the editor')
+    await tab.press(tab.byAttr(H.crumb, C.id)[0], C.name)
+    await tab.press(findAll(tab.byAttr(H.procedure, FIXTURE.id(FLOW_TASK)), (n) => n.props?.['data-fishball-action'] === A.taskProcedure)[0], 'the task\'s Procedure link')
+    none('the task flow')
+    await tab.press(homeCrumb(tab), 'Home')
+    await tab.press(tab.action(A.settings)[0], 'gear')
+    none('Settings')
   })
 }
 

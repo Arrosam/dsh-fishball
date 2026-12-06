@@ -8,7 +8,7 @@ window.__ModuleLoader__.load({
   factory() {
     function part({
       React, h, ui, BOARD, en, zh, S, HOOK, css, list, request, useLanguage, useWrite, isOpen, openOf, isCompleted,
-      openStatusesOf, statusText, classes, joinText, countLabel, projectTarget, button, iconButton, native, Notice, Empty,
+      openStatusesOf, statusText, classes, joinText, countLabel, projectTarget, button, iconButton, native, disclosure, Notice, Empty,
       Section, Fish, SessionList, runningOf, liveState, countText, tallyText, Glyph, FolderIcon, Root, createFeed,
       useFeed, Corner, Screen, BoardPane, usePlaces, FlowIcon, TaskFlow, ProcedureLibrary, draftOf,
       ProcedureEditorScreen, needsOf, taskDecision, makeReviewRow, useQuote, Summary, StatusSections, FolderRows,
@@ -16,81 +16,119 @@ window.__ModuleLoader__.load({
     }) {
       const { IconChecklistOutlineRegular, IconCloseOutlineRegular, IconSettingsOutlineRegular, IconTrashOutlineRegular } = ui
 
-      /** The cockpit's numerals: one per open status; pressing one lists that status across Projects. A zero stays focusable (aria-disabled); a pressed one always releases. */
+      /**
+       * The cockpit's numerals: one per open status; pressing one lists that status across Projects. A zero stays focusable
+       * (aria-disabled); a pressed one always releases. Home's filter (`view.filter`) is `{ status }` from a numeral or
+       * `{ zone }` from an expanded zone, never both.
+       */
       const Pulse = ({ view, view: { t }, counts }) => h('div', { className: S.pulse, role: 'group', 'aria-label': t('openByStatus') }, BOARD.open.map((status) => {
         const n = counts?.[status] ?? 0
-        const pressed = view.filter === status
+        const pressed = view.filter?.status === status
         return native({
           key: status, className: S.pulseTile, [HOOK.status]: status, [HOOK.pulse]: status,
           'aria-pressed': pressed, 'aria-disabled': n === 0 && !pressed, 'aria-label': countText(t, status, n),
-          onClick: () => { if (n > 0 || pressed) view.setFilter(pressed ? undefined : status) },
+          onClick: () => { if (n > 0 || pressed) view.setFilter(pressed ? undefined : { status }) },
         }, h('strong', null, n), h('span', null, statusText(t, status)))
       }))
 
-      /** A task on Home: two lines, never a card. Its title quotes it, its path opens its Project; only the owner's action sits at the end. */
-      const HomeRow = ({ view, view: { t }, task, state, action }) => h('li', { className: S.homeRow, [HOOK.status]: task.status, [HOOK.homeRow]: task.id },
-        h('span', { className: S.rowDot, 'aria-hidden': true }),
-        h('span', { className: S.grow },
-          native({ className: S.rowTitle, title: t('quoteTask', { title: task.title }), [HOOK.quote]: task.id, onClick: (event) => view.quote(task, event) }, task.title),
-          h('span', { className: S.rowMeta },
-            native({ className: S.rowPath, title: joinText(t('projectPath'), task.project_path), onClick: () => view.navigate(task.project_id) },
-              h(Glyph, { glyph: BOARD.folderGlyph, size: BOARD.glyphPx.step }), task.project_path),
-            state ? h('span', { className: S.rowState }, state) : null)),
-        action ?? null)
+      /**
+       * The inert attribute as DSH's React (18.3) passes it: an unknown attribute goes through as a string,
+       * while `true` would be dropped with a warning. Revisit when DSH moves to React 19 (boolean `inert`).
+       */
+      const INERT = Object.freeze({ inert: '' })
+      /**
+       * A task on Home: two lines, never a card. Its title quotes it, its path opens its Project; only the owner's action
+       * sits at the end. A `peek` row is a zone's next row as a top crop of a full row: inert and hidden from assistive
+       * technology, so a click on it reaches its zone (which expands) and never quotes.
+       */
+      function HomeRow({ view, view: { t }, task, state, action, peek = false }) {
+        const face = (tag, attrs) => h(tag, { className: S.homeRow, [HOOK.status]: task.status, ...attrs },
+          h('span', { className: S.rowDot, 'aria-hidden': true }),
+          h('span', { className: S.grow },
+            native({ className: S.rowTitle, title: t('quoteTask', { title: task.title }), [HOOK.quote]: task.id, onClick: (event) => view.quote(task, event) }, task.title),
+            h('span', { className: S.rowMeta },
+              native({ className: S.rowPath, title: joinText(t('projectPath'), task.project_path), onClick: () => view.navigate(task.project_id) },
+                h(Glyph, { glyph: BOARD.folderGlyph, size: BOARD.glyphPx.step }), task.project_path),
+              state ? h('span', { className: S.rowState }, state) : null)),
+          action ?? null)
+        return peek
+          ? h('li', { className: S.peek, [HOOK.peek]: task.id, 'aria-hidden': true, ...INERT }, h('div', { className: S.peekCrop }, face('div')))
+          : face('li', { [HOOK.homeRow]: task.id })
+      }
 
-      /** One of Home's zones: its heading (with its count) and `tools` beside it, then its content; `attrs` are its own hooks. */
-      const Zone = ({ zone, title, count, tools, attrs, children }) => h('section', { className: S.zone, [HOOK.zone]: zone, 'aria-label': title, ...attrs },
-        h('div', { className: S.zoneHead }, h('h3', null, title), count === undefined ? null : h('span', { className: S.zoneCount }, count), tools), children)
-      const rowsZone = (zone, title, rows) => (rows.length > 0 ? h(Zone, { key: zone, zone, title, count: rows.length }, h('ul', { className: S.homeList }, rows)) : null)
+      /**
+       * One of Home's zones: its heading (with its count) and `tools` beside it, then its content; `attrs` are its own hooks,
+       * `heading` replaces the title's text inside the heading (an expandable zone's button). A zone enters as it appears
+       * (Home, a filter, a new zone); Home's screen itself does not, so they never double up.
+       */
+      const Zone = ({ zone, title, heading = title, count, tools, attrs, children }) => h('section', { className: classes(S.zone, S.enter), [HOOK.zone]: zone, 'aria-label': title, ...attrs },
+        h('div', { className: S.zoneHead }, h('h3', null, heading), count === undefined ? null : h('span', { className: S.zoneCount }, count), tools), children)
+      /** The × that releases Home's filter (a numeral's status or an expanded zone). */
+      const clearFilter = (view) => iconButton(view.t('back'), IconCloseOutlineRegular, () => view.setFilter(undefined), { [HOOK.action]: BOARD.action.clearFilter })
+      /** Home rows drawn from their specs (`{ key, task, state, action }`); `peek` crops the last. */
+      const homeList = (view, rows, peek) => h('ul', { className: S.homeList }, rows.map((row) => h(HomeRow, { ...row, view })), peek ? h(HomeRow, { ...peek, view, peek: true }) : null)
+      /**
+       * A row zone (Needs you, Running, Blocked): its first BOARD.zoneRows rows and the next one peeking. A zone with more
+       * rows expands into Home's filter of its own (all its rows and the filter's ×) from its heading button, its peek or
+       * any plain part of it; the rows' own controls act for themselves. A status filter is `expanded` too.
+       */
+      function RowsZone({ view, zone, title, rows, expandable = true, expanded = false }) {
+        const more = expandable && rows.length > BOARD.zoneRows
+        const toggle = () => view.setFilter(expanded ? undefined : { zone })
+        const heading = expandable && (more || expanded)
+          ? disclosure({ open: expanded, className: S.zoneToggle, [HOOK.action]: BOARD.action.expandZone, onClick: toggle }, title)
+          : title
+        const expandOnClick = more && !expanded ? { onClick: (event) => { if (!event.target.closest(BOARD.interactive)) toggle() } } : undefined
+        return h(Zone, { zone, title, heading, count: rows.length, tools: expanded ? clearFilter(view) : undefined, attrs: expandOnClick },
+          expanded ? (rows.length > 0 ? homeList(view, rows) : h(Empty, { t: view.t })) : homeList(view, rows.slice(0, BOARD.zoneRows), more ? rows[BOARD.zoneRows] : null))
+      }
 
       /** "Show completed (N)" / "Hide completed (N)": the Project tiles whose whole subtree is closed. */
       const CompletedToggle = ({ view, hidden }) => (hidden > 0 ? native({
         className: S.reveal, 'aria-pressed': view.showCompleted, [HOOK.action]: BOARD.action.toggleCompleted, onClick: () => view.setShowCompleted(!view.showCompleted),
       }, view.t(view.showCompleted ? 'hideCompleted' : 'showCompleted', { n: hidden })) : null)
 
-      /** One Home tile: a glyph, a name, an optional badge, then its lines. `label` names the whole tile for screen readers. */
-      const Tile = ({ glyph, name, badge, label, className, attrs, onClick, children }) => h('li', null,
-        native({ className: classes(S.tile, className), 'aria-label': label, onClick, ...attrs }, h('span', { className: S.tileHead }, h(FolderIcon, { glyph }), h('strong', null, name), badge), children))
-      /** Names joined on one quiet line (a tile's child folders or procedures). */
-      const NamesLine = ({ items }) => (items.length > 0 ? h('span', { className: S.tileSub }, items.map((item) => item.name).join(BOARD.textSeparator)) : null)
-
-      /** A root Project's tile: its open counts (dot and number), its child folders and how many of its tasks need the owner. */
+      /** A root Project's tile: its glyph and name, a needs badge, its open counts (dot and number) and its child folders on one quiet line. */
       function ProjectTile({ view, view: { t }, project, needs }) {
         const children = view.forest.children(project.id)
         const shown = openStatusesOf(project.subtree)
-        return h(Tile, {
-          glyph: BOARD.folderGlyph, name: project.name, attrs: { ...projectTarget(view, project), [HOOK.completed]: isCompleted(project) || undefined },
-          label: joinText(project.name, tallyText(t, project.subtree), needs > 0 ? countLabel(t('needsYou'), needs) : null, children.map((child) => child.name).join(BOARD.listSeparator)),
-          badge: needs > 0 ? h('span', { className: S.needBadge, 'aria-hidden': true, [HOOK.needs]: needs }, needs) : null,
+        return h('li', null, native({
+          className: S.tile, ...projectTarget(view, project), [HOOK.completed]: isCompleted(project) || undefined,
+          'aria-label': joinText(project.name, tallyText(t, project.subtree), needs > 0 ? countLabel(t('needsYou'), needs) : null, children.map((child) => child.name).join(BOARD.listSeparator)),
         },
+        h('span', { className: S.tileHead }, h(FolderIcon, { glyph: BOARD.folderGlyph }), h('strong', null, project.name),
+          needs > 0 ? h('span', { className: S.needBadge, 'aria-hidden': true, [HOOK.needs]: needs }, needs) : null),
         shown.length > 0
           ? h('span', { className: S.tileCounts }, shown.map((status) => h('span', { key: status, className: S.count, [HOOK.count]: status, title: countText(t, status, project.subtree[status]) }, h('strong', null, project.subtree[status]))))
           : h('span', { className: S.tally }, tallyText(t, project.subtree)),
-        h(NamesLine, { items: children }))
+        children.length > 0 ? h('span', { className: S.tileSub }, children.map((child) => child.name).join(BOARD.textSeparator)) : null))
       }
 
-      /** The global procedures' tile ends the Project grid: it opens Home's procedure library. */
-      const ProceduresTile = ({ view, procedures }) => h(Tile, {
-        glyph: BOARD.flowGlyph, name: view.t('globalProcedures'), className: S.proceduresTile, onClick: view.openProcedures,
-        label: countLabel(view.t('globalProcedures'), procedures.length), attrs: { [HOOK.action]: BOARD.action.proceduresTile },
-        badge: h('span', { className: S.zoneCount, 'aria-hidden': true }, procedures.length),
-      }, h(NamesLine, { items: procedures }))
-
-      /** Home's body: a pressed numeral's tasks; else the zones (Needs you, Running, Blocked), the root Projects' tiles, the global procedures, unassigned sessions, memos. */
+      /**
+       * Home's body: a pressed numeral's tasks (with the owner's Approve where it applies); an expanded zone alone with all its
+       * rows; else the zones (Needs you, Running, Blocked; an empty one left out), the root Projects' tiles, unassigned sessions
+       * and memos. The global procedures open from the cockpit's corner.
+       */
       function Home({ view, view: { t }, board }) {
         const open = board.tasks.filter(isOpen)
         const needs = new Map(open.map((task) => [task, needsOf(view, task)]))
-        const row = (task, state, action, key = task.id) => h(HomeRow, { key, view, task, state, action })
+        const row = (task, state, action, key = task.id) => ({ key, task, state, action })
         const live = (task) => liveState(t, task, view.clock)
         // Every decision a task waits on, each Approve named by its own review: sibling step reviews of one
         // stage can wait at once, and a filtered row must not hide any of them.
         const actionsOf = (task) => needs.get(task).filter((item) => item.action).map((item) => h(React.Fragment, { key: item.key }, item.action))
-        if (view.filter) {
-          const rows = open.filter((task) => task.status === view.filter).map((task) => row(task, live(task), actionsOf(task)))
-          const clear = iconButton(t('back'), IconCloseOutlineRegular, () => view.setFilter(undefined), { [HOOK.action]: BOARD.action.clearFilter })
-          return h(Zone, { zone: BOARD.zone.filter, title: statusText(t, view.filter), count: rows.length, tools: clear },
-            rows.length > 0 ? h('ul', { className: S.homeList }, rows) : h(Empty, { t }))
+        const { status, zone } = view.filter ?? {}
+        if (status) {
+          const rows = open.filter((task) => task.status === status).map((task) => row(task, live(task), actionsOf(task)))
+          return h(RowsZone, { view, zone: BOARD.zone.filter, title: statusText(t, status), rows, expandable: false, expanded: true })
         }
+        const zones = [
+          { zone: BOARD.zone.needs, title: t('needsYou'), rows: [...needs].flatMap(([task, items]) => items.map((item) => row(task, item.state, item.action, task.id + item.key))) },
+          { zone: BOARD.zone.running, title: t('runningZone'), rows: open.filter((task) => runningOf(task) > 0).map((task) => row(task, live(task))) },
+          { zone: BOARD.zone.blocked, title: statusText(t, BOARD.blocked), rows: open.filter((task) => task.status === BOARD.blocked && needs.get(task).length === 0).map((task) => row(task, live(task))) },
+        ]
+        const expanded = zones.find((item) => item.zone === zone)
+        if (expanded) return h(RowsZone, { view, ...expanded, expanded: true })
         // A Project's tile counts what needs the owner anywhere in its subtree.
         const needy = new Map()
         for (const [task, items] of needs) for (const level of view.forest.path(task.project_id)) needy.set(level.id, (needy.get(level.id) ?? 0) + items.length)
@@ -100,12 +138,9 @@ window.__ModuleLoader__.load({
         const unassigned = list(board.unassigned)
         return [
           open.length === 0 ? h('div', { key: BOARD.zone.clean, className: S.clean, [HOOK.clean]: true }, h(Fish), h('span', null, t('clean'))) : null,
-          rowsZone(BOARD.zone.needs, t('needsYou'), [...needs].flatMap(([task, items]) => items.map((item) => row(task, item.state, item.action, task.id + item.key)))),
-          rowsZone(BOARD.zone.running, t('runningZone'), open.filter((task) => runningOf(task) > 0).map((task) => row(task, live(task)))),
-          rowsZone(BOARD.zone.blocked, statusText(t, BOARD.blocked), open.filter((task) => task.status === BOARD.blocked && needs.get(task).length === 0).map((task) => row(task, live(task)))),
+          ...zones.filter((item) => item.rows.length > 0).map((item) => h(RowsZone, { key: item.zone, view, ...item })),
           h(Zone, { key: BOARD.zone.projects, zone: BOARD.zone.projects, title: t('projects'), tools: h(CompletedToggle, { view, hidden: roots.filter(isCompleted).length }) },
-            h('ul', { className: S.tiles }, tiles.map((project) => h(ProjectTile, { key: project.id, view, project, needs: needy.get(project.id) ?? 0 })),
-              h(ProceduresTile, { key: BOARD.action.proceduresTile, view, procedures: list(board.procedures).filter((item) => item.project_id === null) }))),
+            h('ul', { className: S.tiles }, tiles.map((project) => h(ProjectTile, { key: project.id, view, project, needs: needy.get(project.id) ?? 0 })))),
           unassigned.length > 0
             ? h(Zone, { key: BOARD.zone.unassigned, zone: BOARD.zone.unassigned, title: t('unassigned'), attrs: { [HOOK.unassigned]: true } }, h(SessionList, { t, sessions: unassigned, label: t('unassigned') }))
             : null,
@@ -189,7 +224,8 @@ window.__ModuleLoader__.load({
         const id = React.useId()
         const [sections, setSections] = React.useState(() => new Map())
         const [showCompleted, setShowCompleted] = React.useState(false)
-        // Home's pressed pulse numeral: the open status it lists across every Project (none: the zones).
+        // Home's filter: a pressed pulse numeral's `{ status }` (that open status across every Project) or an
+        // expanded zone's `{ zone }` (all its rows); none: the zones.
         const [homeFilter, setHomeFilter] = React.useState(undefined)
         // The procedure screens: the library's location, the editor's draft and the task whose flow is open.
         const [procedureScope, setProcedureScope] = React.useState(BOARD.home)
@@ -208,10 +244,11 @@ window.__ModuleLoader__.load({
         })
         const { screen, here, visit, go, trailTo } = places
         const clock = React.useMemo(() => clockOf(board, language), [board.timeZone, board.now, language])
-        const { quote, tip } = useQuote({ t, write, inputActions, rootRef: places.scrollport.rootRef })
+        const { quote, quoteProject, tip } = useQuote({ t, write, inputActions, rootRef: places.scrollport.rootRef })
         const deletion = useProjectDelete({ t, write, forest, places, titleId: id + '-delete' })
         const lines = [lost ? { text: closed ? t('closed') : t('lost') } : null, write.outcome ? { text: write.outcome.text, error: write.outcome.error } : null]
-        // Each screen is keyed by its name, so switching remounts its frame and its heading takes the focus.
+        // Each screen is keyed by its name (a board place by its place), so switching remounts its frame, which
+        // enters, and its heading takes the focus.
         const framed = (content) => h(BoardPane, { ...places.scrollport, board }, content, tip)
         /** A child screen's frame: Back (to `to`, the place it was opened from, as it was left), its directory and lines. */
         const child = (to, trail) => ({ t, back: { label: t('back'), onClick: () => go(to, true) }, trail, focus: true, lines })
@@ -256,7 +293,7 @@ window.__ModuleLoader__.load({
         }
         const settings = iconButton(t('boardSettings'), IconSettingsOutlineRegular, () => go(BOARD.screen.settings), { [HOOK.action]: BOARD.action.settings })
         const procedures = iconButton(t('procedures'), FlowIcon, view.openProcedures, { [HOOK.action]: BOARD.action.procedures })
-        const frame = { key: screen, t, focus: places.moved, headingRef: places.scrollport.heading, lines }
+        const frame = { key: places.scrollport.place, t, focus: places.moved, headingRef: places.scrollport.heading, lines }
         // Home is the cockpit (docs/design/taskboard-home): its band, the procedures beside settings, no breadcrumb.
         if (here === BOARD.home) {
           return framed(h(Screen, { ...frame, title: t('title'), band: h(Pulse, { view, counts: board.home }), corner: h(Corner, null, procedures, settings) }, h(Home, { view, board })))
@@ -268,6 +305,8 @@ window.__ModuleLoader__.load({
         // delete). The board's settings stay on Home's bar, so a narrow bar keeps room for the directory.
         return framed(h(Screen, {
           ...frame, title: project.name, trail: trailTo(project.parent_project_id ?? BOARD.home),
+          // The directory's current level quotes this Project, as a card's title quotes its task.
+          quote: { id: project.id, onClick: (event) => quoteProject(project, event) },
           back: { label: t('back'), onClick: () => visit({ at: project.parent_project_id ?? BOARD.home, back: true }) },
           band: h(Summary, { view, counts: project.subtree, direct }),
           corner: h(Corner, null,

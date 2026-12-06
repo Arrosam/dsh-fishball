@@ -136,8 +136,55 @@ Fishball tab is `client.fishball.js`, below):
 - **Reconnect** and **Open Fishball**. Open Fishball uses the same trusted panel as the sidebar
   when the connector UI provides it; otherwise it opens the child in a new tab. Use `127.0.0.1`,
   `localhost` or the configured HTTPS URL below;
-- `enabled` (saving it off stops the child at once, on starts it; private data is kept);
-- **Model for Fishball**: model sync.
+- `enabled` (saving it off stops the child at once, on starts it; private data is kept) and
+  **Fishball port** (`childPort`, 1–65535, empty = automatic; saved with the same Save, applied at
+  the next start: below), with its hint under it;
+- **Model for Fishball**: model sync;
+- the Fishball port's state in the status line (below): the port in effect ("Automatic" or
+  "Listening on <port>"), a warning notice "<port> in use · on <actual port>" when the saved port was
+  busy at launch, and **Restart needed** beside **Restart** while the saved port differs from the
+  running start's. `GET /api/dsh-instance/status` carries it as
+  `launch: {requestedPort, port, busy, configuredPort}`.
+
+## Fishball port and Exposed URL
+
+Fishball's own port may be published and bound (settings redesign, Decision 2).
+
+- **Fishball port** is this DSH's setting (the owner, 2026-12-06): the instance row's config key
+  `childPort` (1–65535, absent = automatic), set in the instance's settings page beside
+  **Enabled** (Plugins → Fishball instance, or Settings → Fishball). It applies at the next Fishball
+  start: the instance reads it at each launch, checks that `127.0.0.1:<port>` is free and starts
+  Fishball on it; if the port is busy, or is a low port this user may not bind, Fishball starts on
+  an automatic port and the instance page shows the warning with the port it used (Decision 1, an
+  assumption the owner may revise). While the saved port differs from the running start's, the
+  status line shows **Restart needed** beside **Restart**. Fishball's own settings do not show the
+  port: Fishball is a complete DSH the instance manages.
+- **Exposed URL** is Fishball's setting (`exposure.url` in core's row). The child-side row reads it
+  through DSH's settings and reports it to this DSH over the authenticated lifecycle wire (channel
+  `child-exposure`); this DSH keeps it in `<home>/fishball/runtime/exposure.json` and, at the next
+  start, passes a non-loopback host as the child's `--trusted-host`. It is checked with Fishball's
+  rule (https, or http only on localhost, 127.0.0.1 or [::1], no user or password, no `?` or `#`);
+  an invalid one counts as unset, so a report is always kept. A `port` field an older child reports
+  or an older file holds is ignored.
+
+The hosted Fishball gets exactly these permissions beyond before (the minimal set):
+
+1. it binds a fixed loopback port;
+2. it accepts the Exposed URL's host on DSH's /api trust fence.
+
+Unchanged: the child binds `127.0.0.1` only (the tunnel connects to it); DSH's token sign-in is
+required on every page (no unauthenticated page is added); debugger flags are still dropped (the
+inspector stays off); it has no TLS of its own; plugin operations still run from the main DSH.
+
+In the child, two authenticated routes (page-relative, on DSH's Connection fetch registry) serve
+Fishball's settings: `GET api/dsh-instance-child/launch` → `{version: 1, requestedPort, port, busy,
+trustedHost}` (the running start's port, for Fishball's read-only display; `trustedHost`: the
+authority this start passed as `--trusted-host`, or null), and `POST api/dsh-instance-child/restart`
+→ `{ok: true}` or `{ok: false, code}`, which carries the current Exposed URL (kept first, so the
+restart never reads an older report) and asks this DSH to restart Fishball as the instance page's
+**Restart** does (same refusals). This DSH's own `GET /api/dsh-instance/status` answers `launch` as
+`{requestedPort, port, busy, configuredPort}` (`configuredPort`: the saved `childPort` the next start
+uses).
 
 ## Remote embedding (opt-in)
 
@@ -153,7 +200,7 @@ Set `remoteEmbedUrl` on the host's `dsh-instance` row using an instance patch (p
 Preserve other values in the row if editing an existing override, then restart the main DSH. Without the field (or with an empty string), only the original local access is available.
 
 - For sidebar access, install a connector built with the [companion change](../../patches/dsh-connector-remote-embed.patch). Older connectors refuse non-loopback sidebar admission; the instance settings page's **Open Fishball** does not depend on that change.
-- Continue to configure the main DSH's `--trusted-host` and TLS as usual. If an outer reverse proxy terminates TLS, it must preserve `Host`, strip only the main DSH prefix (`/ui` in the example), and forward WebSocket upgrades at `/ui/fishball/api/remote.mux` to the **main** DSH. Do not publish the child's port. Use the native Node Web host with mount-aware frontend assets and the Connection owner APIs (0.2.2-rc.3 Web SDK contract).
+- Continue to configure the main DSH's `--trusted-host` and TLS as usual. If an outer reverse proxy terminates TLS, it must preserve `Host`, strip only the main DSH prefix (`/ui` in the example), and forward WebSocket upgrades at `/ui/fishball/api/remote.mux` to the **main** DSH. This relay never needs the child's port; publishing Fishball's own port is the separate path above (Fishball port and Exposed URL). Use the native Node Web host with mount-aware frontend assets and the Connection owner APIs (0.2.2-rc.3 Web SDK contract).
 - HTTP requests and WebSocket handshakes require the existing main DSH browser-owner session. The relay exchanges a one-use ticket with the ready child, and keeps the resulting child credential server-side. Connector tokens are not used for webpage authentication.
 - **Trust boundary:** the proxied page and its frontend plugins share the main DSH's browser origin. A path prefix is not a JavaScript or browser-storage sandbox; enable this only for Fishball plugins you also trust with the main DSH web session. Child login endpoints, the experimental inspector and requests to register a child Service Worker are not relayed.
 

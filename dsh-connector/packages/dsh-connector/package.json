@@ -34,6 +34,8 @@
     "client.js",
     "client.marks.js",
     "client.amenities.js",
+    "client.settings-kit.js",
+    "client.fishball-settings.js",
     "src/",
     "mcp-schema/",
     "tools/",

@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { fail, RUNTIME, HOSTED } from './constants.js'
+import { fail, RUNTIME, HOSTED, EXPOSURE } from './constants.js'
 
 /** Row identities the attached profile composes; each id is also the patch target below. */
 const ROW = Object.freeze({
@@ -12,7 +12,11 @@ const ROW = Object.freeze({
   child: HOSTED.childRow,
 })
 
-const WEB_CONFIG = Object.freeze({ host: RUNTIME.host, port: 0, tls: undefined })
+// No TLS of its own (Decision 2's minimal set): a tunnel or proxy terminates it. The port is the
+// start's (launchOverlay `ports`), the one its `--port` names too (index.js launch).
+const WEB_CONFIG = Object.freeze({ host: RUNTIME.host, tls: undefined })
+/** An automatic launch: what a caller that names no port gets. */
+const AUTOMATIC = Object.freeze({ requestedPort: null, port: RUNTIME.automaticPort, trustedHost: null })
 const WEB_RUNTIME_CONFIG = Object.freeze({ openBrowser: false, printUrl: false, publicUrl: undefined })
 /**
  * What the launch overlay carries (R-HOST-04; design §6.2; Q-5 and the isolation patches decided
@@ -27,10 +31,16 @@ const WEB_RUNTIME_CONFIG = Object.freeze({ openBrowser: false, printUrl: false, 
  * No token value and no key: the hosted import travels on the wire (credential.js), and the
  * admission key is derived from the lifecycle secret at both ends (ticket.js).
  *
+ * The `connection` row is never patched: the child's `--trusted-host` (the Exposed URL's host)
+ * reaches its trusted hosts through dsh-web-app's web-startup service, which a whole-row config
+ * here would replace.
+ *
  * Whole-row replacement preserves standard native configuration and tool declarations.
  * @param child - `{targetUrl}` for the child-side row ('' when there is no target)
+ * @param ports - the start's `{requestedPort, port, trustedHost}` (index.js launch): the webserver
+ *   row listens on `port`; the child-side row gets `requestedPort` and `trustedHost` to report them.
  */
-export function launchOverlay(paths, record, childModule, limits, control, entries, child = { [HOSTED.targetField]: '' }, hmrRoots = []) {
+export function launchOverlay(paths, record, childModule, limits, control, entries, child = { [HOSTED.targetField]: '' }, hmrRoots = [], ports = AUTOMATIC) {
   const rows = new Map()
   function collect(entries) {
     for (const row of entries) {
@@ -73,7 +83,7 @@ export function launchOverlay(paths, record, childModule, limits, control, entri
     hmrRoots.length
       ? { id: ROW.hmr, disabled: false, config: { ...rows.get(ROW.hmr).config, root: hmrRoots } }
       : { id: ROW.hmr, disabled: true },
-    { id: ROW.webserver, disabled: false, config: { ...rows.get(ROW.webserver).config, ...WEB_CONFIG } },
+    { id: ROW.webserver, disabled: false, config: { ...rows.get(ROW.webserver).config, ...WEB_CONFIG, port: ports.port } },
     { id: ROW.webRuntime, disabled: false, config: { ...rows.get(ROW.webRuntime).config, ...WEB_RUNTIME_CONFIG } },
     { insert: [
       // The lifecycle row provides nativeRuntime, which the child-side row injects.
@@ -83,7 +93,7 @@ export function launchOverlay(paths, record, childModule, limits, control, entri
       // admission route is up (child.js childReadiness), so a row that cannot load fails the
       // child's boot at once. A part of it that fails later is logged by the row and leaves the
       // child `starting`, which the host reports as a failed start at its startup bound.
-      { id: ROW.child, name: path.join(path.dirname(childModule), RUNTIME.snapshot.childRow), required: true, config: child },
+      { id: ROW.child, name: path.join(path.dirname(childModule), RUNTIME.snapshot.childRow), required: true, config: { ...child, [EXPOSURE.requestedPortField]: ports.requestedPort, [EXPOSURE.trustedHostField]: ports.trustedHost ?? null } },
     ] },
   ]
 }

@@ -18,13 +18,15 @@
  *    reminder tools, message_user, the question tools, the private Skills and the turn-end reminder
  *    of undecided managed-session requests (manager/pending-requests.js), registered through X2 so
  *    they reach only the manager;
- * 6. the routes (the target routes, the web callback, the question cards); the session route is its own row.
+ * 6. the routes (the target routes, the web callback, the question cards, the Exposed URL's); the
+ *    session route is its own row.
  *
  * Start order (K3 events.d.ts, F-ASKCARD): each link starts at once; `events.recover()` runs once at
  * app ready, when the plugins of this DSH have registered, and polled pages wait for it before any
  * intake. A change of the client metadata URL or `identity.id` reconnects every link;
  * a change of `identity.name` asks every pairing to send it (R-NAME-03); a change of the instance's
- * target reconnects the parent; a change of `model` is applied to the live manager.
+ * target reconnects the parent; a change of `model` is applied to the live manager; a change of the
+ * quick access URL is offered to every target, and of the Exposed URL to the parent (targets/offer.js).
  */
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
 import { SEAM_PAGE_STREAM, SEAM_TARGETS, UI_SEAM } from 'fishball-shared/ui-seam'
@@ -55,6 +57,9 @@ import { TARGET_LOG } from '../targets/constants.js'
 import { createTargets } from '../targets/index.js'
 import { registerTargetRoutes } from '../targets/routes.js'
 import { openTargets } from '../targets/store.js'
+import { EXPOSURE } from '../exposure/constants.js'
+import { registerExposureRoutes } from '../exposure/routes.js'
+import { exposedUrlOf } from '../exposure/url.js'
 import { Config, valueAt } from './config.js'
 import { openGeneratedId } from './identity.js'
 import { MAIN } from './constants.js'
@@ -93,6 +98,8 @@ export async function apply(ctx, config) {
   const logger = ctx.logger(MAIN.logger)
   const warn = (what) => (error) => logger.warn(MAIN.text.failed, what, codeOf(error))
   const setting = (key) => valueAt(config, MAIN.setting[key])
+  // The Exposed URL in force: a stored value the rule refuses is the local default (`null`).
+  const exposedUrl = () => exposedUrlOf(setting('exposureUrl'))
 
   // 1. tables, and the generated id (identity.js)
   let targets, questions
@@ -170,7 +177,7 @@ export async function apply(ctx, config) {
   ctx.effect(() => () => page.dispose())
   targets = createTargets(ctx, {
     tables: targetTables, identityRecords: records, events, recovered: recovery.promise, bridgeOptions, watch: page,
-    settings: { clientId, clientMetadataUrl: () => setting('metadataUrl'), name: () => setting('name'), quickAccessUrl: () => setting('quickAccessUrl') },
+    settings: { clientId, clientMetadataUrl: () => setting('metadataUrl'), name: () => setting('name'), quickAccessUrl: () => setting('quickAccessUrl'), pageUrl: exposedUrl },
     logger: ctx.logger(TARGET_LOG.name),
   })
   // 5. Contributions. Each is one X2 registration: only the manager's scope receives it.
@@ -205,6 +212,7 @@ export async function apply(ctx, config) {
   const webCallback = webServer === undefined ? undefined : createWebCallback({ webServer })
   if (webCallback !== undefined) ctx.effect(() => () => webCallback.dispose())
   ctx.effect(() => registerTargetRoutes(ctx, targets, { callbackFor: (request) => webCallback?.callbackFor(request) }))
+  ctx.effect(() => registerExposureRoutes(ctx, { url: exposedUrl, parent: () => targets.parentPageUrl(), clientModules: () => ctx.get(EXPOSURE.probe.clientModules) }))
   const frame = () => {
     const rows = waiting.list()
     return { managerSessionId: session.sessionId() ?? null, cards: questions.list(), ...(rows.length > 0 ? { rows } : {}) }
@@ -234,7 +242,7 @@ export async function apply(ctx, config) {
   }))
   ctx.provide(STATUS_MODEL.serviceName, status)
 
-  followSettings(ctx, { targets, session, setting, clientId, warn })
+  followSettings(ctx, { targets, session, setting, clientId, exposedUrl, warn })
 
   const ready = () => {
     service.markReady()
@@ -278,13 +286,15 @@ function idInForce(read, generated, logger) {
  * fields through DSH's loader event, the instance's child settings through the settings document
  * event. Each change is compared with the last value seen, so an unrelated save changes nothing.
  */
-function followSettings(ctx, { targets, session, setting, clientId, warn }) {
+function followSettings(ctx, { targets, session, setting, clientId, exposedUrl, warn }) {
   // The effective id, so saving the generated one at the first start is no change.
   const snapshot = () => JSON.stringify([setting('metadataUrl'), clientId()])
   let linkKey = snapshot()
   let nameKey = JSON.stringify(setting('name'))
   let modelKey = JSON.stringify(setting('model'))
-  let lastAccessUrl = setting('quickAccessUrl')
+  const quickAccessChanged = changeOf(() => setting('quickAccessUrl'))
+  // The URL in force, so a save the rule refuses, or a respelling of the same URL, offers nothing new.
+  const pageUrlChanged = changeOf(exposedUrl)
   const changed = () => {
     const nextLink = snapshot()
     const nextName = JSON.stringify(setting('name'))
@@ -293,13 +303,21 @@ function followSettings(ctx, { targets, session, setting, clientId, warn }) {
     linkKey = nextLink
     nameKey = nextName
     // The instance's target (the parent's URL) and its presence are read by the collection itself.
-    const nextAccessUrl = setting('quickAccessUrl')
-    const quickAccess = nextAccessUrl !== lastAccessUrl
-    lastAccessUrl = nextAccessUrl
-    targets.settingsChanged({ link, name, quickAccess })
+    targets.settingsChanged({ link, name, quickAccess: quickAccessChanged(), pageUrl: pageUrlChanged() })
     const nextModel = JSON.stringify(setting('model'))
     if (nextModel !== modelKey) { modelKey = nextModel; void session.applyModel().catch(warn(MAIN.text.model)) }
   }
   ctx.on(MAIN.event.volatileUpdate, changed)
   ctx.on(MAIN.event.settingsUpdated, changed)
+}
+
+/** `() => boolean`: whether `read()` differs from its value at the previous call (the first: at creation). */
+function changeOf(read) {
+  let last = read()
+  return () => {
+    const next = read()
+    const changed = next !== last
+    last = next
+    return changed
+  }
 }

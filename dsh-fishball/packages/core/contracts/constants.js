@@ -303,6 +303,8 @@ export const MCP = Object.freeze({
     pair: 'pair',
     setName: 'set_name',
     setAccessUrl: 'set_access_url',
+    // Settings redesign: the hosted child's Exposed URL, offered to its parent only (src/targets/index.js).
+    setPageUrl: 'set_page_url',
   }),
   workTurn: Object.freeze({ version: 1, purpose: 'work', checkField: 'checkTurn', noHistory: 0 }),
   eventTypes: Object.freeze({

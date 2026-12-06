@@ -79,9 +79,10 @@ export async function applyNativeChild(ctx, config) {
     } else if (core.has(entry.name) && core.get(entry.name) !== physical) fail('CHILD_RESOLUTION_MISMATCH')
   }
   const secret = await readPrivate(path.join(paths.root, RUNTIME.secret))
-  // T16's provider-sync target, the hosted token's channel (credential.js) and onboarding's
-  // child-model channel (child-model.js), each on its own payload channel of the host's attached wire.
-  const channels = Object.freeze({ providerSync: new ChannelPublisher(), credential: new ChannelPublisher(), childModel: new ChannelPublisher() })
+  // T16's provider-sync target, the hosted token's channel (credential.js), onboarding's
+  // child-model channel (child-model.js) and the exposure channel (exposure.js), each on its own
+  // payload channel of the host's attached wire.
+  const channels = Object.freeze({ providerSync: new ChannelPublisher(), credential: new ChannelPublisher(), childModel: new ChannelPublisher(), exposure: new ChannelPublisher() })
   // The host's one attached connection (operation `attach`).
   let current
   // The readiness signals (childReadiness): appReady fired, and the web published by the child-side row.
@@ -111,6 +112,8 @@ export async function applyNativeChild(ctx, config) {
     onCredentialTransport: (listener) => channels.credential.subscribe(listener),
     /** The `child-model` transport of the current authenticated connection; same rules as above. */
     onChildModelTransport: (listener) => channels.childModel.subscribe(listener),
+    /** The `child-exposure` transport of the current authenticated connection; here the child asks. */
+    onExposureTransport: (listener) => channels.exposure.subscribe(listener),
     /** Redeems one admission ticket for this generation (design §4.1; ticket.js createTicketRedeemer). */
     redeemTicket: (ticket, audience) => tickets.redeem(ticket, audience),
     /**
@@ -162,6 +165,7 @@ export async function applyNativeChild(ctx, config) {
           channels.providerSync.publish(wire, wire.providerSyncTransport())
           channels.credential.publish(wire, wire.credentialTransport())
           channels.childModel.publish(wire, wire.childModelTransport())
+          channels.exposure.publish(wire, wire.exposureTransport())
           payload = metadata
         } else if (message.operation === RUNTIME.operation.stop) {
           stopped = true

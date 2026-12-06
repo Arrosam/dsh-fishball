@@ -4,6 +4,7 @@ import { spawn as nodeSpawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { RUNTIME, RUNTIME_LIMITS, READY_CAPABILITIES, LIFETIME, UNINSTALL, NativeRuntimeError, fail, runtimeLimits, loopbackOrigin } from './constants.js'
+import { childPortOf, launchPort, readExposure, trustedAuthority, writeExposure } from './exposure.js'
 import { pathsFor, prepareLayout, existingLayout, removeRuntime, exists, jsonPrivate, writePrivate, privateDirectory, launchPath, removeLaunch, removeInterruptedLaunch, lifecycleLog, validId } from './files.js'
 import { resolveInstallation, isolatedEnvironment, childExecArgv, initializeProfile, copyChildCode, runProbe } from './installation.js'
 import { connectWire, ChannelPublisher } from './wire.js'
@@ -13,8 +14,9 @@ import { captureChildStderr } from './stderr-log.js'
 import { preflight as defaultPreflight } from '../native-preflight.js'
 
 // launchOverlay is public so a reader can compute a start's overlay operations from the same
-// arguments the start uses (paths, record, childModule, limits, control, composed entries and the
-// child-side row's `{targetUrl}`, from `options.child()` at each start); the
+// arguments the start uses (paths, record, childModule, limits, control, composed entries, the
+// child-side row's `{targetUrl}` from `options.child()` at each start, and the start's port, from
+// `options.childPort()`: the instance's configured Fishball port or null for automatic); the
 // file each start writes (launches/<instanceId>/launch.patch.yml) holds exactly its result.
 export { RUNTIME_LIMITS, NativeRuntimeError, launchOverlay }
 export { composedProfile, COMPOSE_RECORD } from './compose.js'
@@ -44,7 +46,9 @@ class NativeRuntime {
     this.host = dependencies.host ?? process
     this.limits = runtimeLimits(options.limits)
     // The attached wire's payload channels (wire.js), offered to the host row's parts.
-    this.channels = Object.freeze({ providerSync: new ChannelPublisher(), credential: new ChannelPublisher(), childModel: new ChannelPublisher() })
+    this.channels = Object.freeze({ providerSync: new ChannelPublisher(), credential: new ChannelPublisher(), childModel: new ChannelPublisher(), exposure: new ChannelPublisher() })
+    // The last launch's port (exposure.js launchPort): `{requestedPort, busy}`, automatic until one launched.
+    this.ports = { requestedPort: null, busy: false }
     this.pending = Promise.resolve()
     this.warnings = []
     this.paths = pathsFor(options.mainHome)
@@ -60,6 +64,20 @@ class NativeRuntime {
   onCredentialTransport(listener) { return this.channels.credential.subscribe(listener) }
   /** The `child-model` transport of the attached wire; same authentication as every channel. */
   onChildModelTransport(listener) { return this.channels.childModel.subscribe(listener) }
+  /** The `child-exposure` transport of the attached wire, on which the child asks (exposure.js). */
+  onExposureTransport(listener) { return this.channels.exposure.subscribe(listener) }
+  /** The last launch's requested port and whether it was busy (Decision 1), for the instance page. */
+  launchPorts() { return { ...this.ports } }
+  /**
+   * Keeps the child's reported Exposed URL (already normalized, exposure.js) for the next
+   * launch, in the runtime root proved as uninstall proves it (no link, private): a report only
+   * comes from a running child, whose root exists.
+   */
+  async saveExposure(exposure) {
+    const paths = await existingLayout(this.options.mainHome)
+    if (!paths) fail('NOT_READY')
+    await writeExposure(paths.root, exposure)
+  }
   /**
    * The ready child's own web origin (`http://127.0.0.1:<port>`), from the attached generation's
    * health answer, or undefined. It is not a secret: the port alone admits nobody.
@@ -242,12 +260,14 @@ class NativeRuntime {
       const providerSync = wire.providerSyncTransport()
       const credential = wire.credentialTransport()
       const childModel = wire.childModelTransport()
+      const exposure = wire.exposureTransport()
       this.attached = { wire, metadata, origin: status.origin }
       wire.once('closed', () => { if (this.attached?.wire === wire) this.dropAttached() })
       const channelMetadata = { instanceId: metadata.instanceId }
       this.channels.providerSync.publish(wire, providerSync, channelMetadata)
       this.channels.credential.publish(wire, credential, channelMetadata)
       this.channels.childModel.publish(wire, childModel, channelMetadata)
+      this.channels.exposure.publish(wire, exposure, channelMetadata)
     } catch (error) { wire.close(); throw error }
   }
   /**
@@ -305,10 +325,19 @@ class NativeRuntime {
       const profile = await initializeProfile(this.paths, this.installation, this.options.preflight ?? defaultPreflight, this.options.mainWorkspaces ?? [], signal, this.options.fishballLiveRepo)
       this.warnings = profile.warnings
       const childModule = await copyChildCode(this.paths, record)
+      // The instance's configured Fishball port, read live at each launch as `enabled` is
+      // (options.childPort), and the kept Exposed URL (Decision 2): one port for the overlay's
+      // webserver row and `--port`, and the URL's host on the /api trust fence. `--trusted-host`
+      // reaches DSH's connection row through web-startup (dsh-web-app's patch), a row the overlay
+      // leaves alone.
+      const exposure = await readExposure(this.paths.root)
+      const ports = await launchPort(childPortOf(this.options.childPort?.()))
+      this.ports = { requestedPort: ports.requestedPort, busy: ports.busy }
+      const trusted = trustedAuthority(exposure.exposedUrl)
       const overlay = path.join(directory, 'launch.patch.yml')
-      await writePrivate(overlay, launchOverlay(this.paths, record, childModule, this.limits, this.options.control ?? {}, profile.entries, this.options.child?.() ?? undefined, profile.hmrRoots), true)
+      await writePrivate(overlay, launchOverlay(this.paths, record, childModule, this.limits, this.options.control ?? {}, profile.entries, this.options.child?.() ?? undefined, profile.hmrRoots, { ...ports, trustedHost: trusted ?? null }), true)
       const preload = pathToFileURL(path.join(path.dirname(childModule), 'src/native-runtime/parent-watch.js')).href
-      const args = [...childExecArgv(this.host.execArgv), '--import', preload, this.installation.bin, '--profile', RUNTIME.profileName, '--patch', overlay, '--host', RUNTIME.host, '--port', '0', '--no-open']
+      const args = [...childExecArgv(this.host.execArgv), '--import', preload, this.installation.bin, '--profile', RUNTIME.profileName, '--patch', overlay, '--host', RUNTIME.host, '--port', String(ports.port), '--no-open', ...(trusted === undefined ? [] : ['--trusted-host', trusted])]
       if (signal?.aborted) fail('START_INTERRUPTED')
       // stderr is piped into a bounded, redacted private log (B6) so a row that fails to mount is
       // diagnosable; stdout stays ignored as before.

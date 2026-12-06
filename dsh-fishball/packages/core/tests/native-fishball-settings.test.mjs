@@ -1,189 +1,77 @@
-// Package-level coverage: real core client and DSH form logic, scripted shell and settings Host.
+/**
+ * The two hosts of core's one settings page (settings redesign, IMPLEMENTATION.md "Shared settings kit"; design
+ * README §1): DSH's Settings window (Settings → Fishball, the settings.section entry that renders core's editor)
+ * and DSH's Plugins page (Plugins → fishball-core). Both show the same tabbed page; each renders its own add-on
+ * slot (requirement 6: 'fishball.settings.addon' in the Settings window, 'fishball.plugins.addon' on the plugin
+ * page); a value saved in one host is the value the other shows (one namespace); the Settings window offers
+ * Plugin details (closes Settings, opens core's bundle) only when DSH's plugin navigation exists.
+ *
+ * Techniques: UC (open Settings → Fishball), DT (host → its add-on slot), ST (save in one host → read in the
+ * other), EP (plugin navigation present / absent).
+ */
 import assert from 'node:assert/strict'
-import test from 'node:test'
-import { textOf, walk } from 'fishball-test-helpers/react-shim'
-import { DSH_PAGE } from 'fishball-test-helpers/scripted-page'
-import { CATALOG, CORE, DSH, FIELDS, FIXTURE, MARK, STORED } from './settings/constants.mjs'
-import { coreWorld, loadCorePage } from './settings/page.mjs'
+import { caseTest } from 'fishball-test-helpers/cases'
+import { ADDON, CARD, CORE, DSH, FIXTURE, MARK, PATH, TAB, TABS, WORD } from './settings/constants.mjs'
+import { loadSettings, set, settingsWorld, textOf } from './settings/page.mjs'
 
-const SECTION = 'settings.section'
-const CORE_EDITOR = 'fishball.settings.editor'
-const LABEL = 'Fishball'
-const MANAGER_SERVICE = 'remote.pluginManager'
-const BUNDLE_INVENTORY = [{ name: CORE.bundle, installed: true, availability: 'available' }]
 const DETAILS = 'Plugin details'
-const HOST = Object.freeze({
-  slots: Object.freeze({ settings: 'fishball.settings.core-preferences', configure: 'fishball.plugins.core-preferences' }),
-  id: 'fishball-taskboard',
-  label: 'Task board host address',
-  copy: /task\s*board host (?:address|url)/i,
-  brandLabel: 'Sidebar logo',
-  outlet: Object.freeze({ kind: 'list', scope: 'root' }),
-})
-const PLUGINS_FALLBACK = /\b(?:open|go to|use) (?:the )?Plugins\b|\b(?:edit|configure)\b[^.!?]*\bin Plugins\b/i
-const FIELD = FIELDS.metadata
-const LEGACY_EDIT = 'https://owner.test/edited-in-plugins/client.json'
+const OCCUPANT = 'data-fbtest-addon'
+const STORED_URL = 'https://owner.example/old.json'
+const NEW_URL = 'https://owner.example/new.json'
 
-async function openSettings(t, { navigation = true, taskboard = false } = {}) {
-  const world = coreWorld({
-    core: STORED,
-    navigation,
-    remoteSession: { async modelCatalog() { return { ok: true, value: CATALOG.mixed } } },
-    services: { [MANAGER_SERVICE]: {
-      async listBundles() { return { ok: true, value: BUNDLE_INVENTORY } },
-    } },
+/** A page with core installed in the plugin manager and one test occupant in each add-on slot. */
+async function hostsPage(t, { navigation = true } = {}) {
+  const world = settingsWorld({ navigation, core: { connect: { clientMetadataUrl: STORED_URL } } })
+  world.manager.bundles = [{ name: CORE.bundle, official: false, availability: 'profile', installed: true, enabled: true, rows: [], overrides: [] }]
+  for (const slot of [ADDON.settingsSlot, ADDON.pluginSlot]) {
+    world.services.slots.register({ name: slot, id: FIXTURE.addon }, () => world.React.createElement('div', { [OCCUPANT]: slot }))
+  }
+  return loadSettings(t, world)
+}
+const WINDOW = DSH.settingsSection
+const details = (page) => page.find((n) => (n.tag === 'button' || n.tag === 'a') && textOf(n).trim() === DETAILS, page.tree(WINDOW))
+const metadataField = (page, nodes) => page.field(page.find((n) => n.props[MARK.card] === CARD.advanced, nodes)[0], WORD.label.clientMetadataUrl)
+
+caseTest('SET4-HOSTS-UC-01', 'Settings window', "Settings → Fishball shows core's page once, with the five tabs; opening it writes nothing", async (t) => {
+  const page = await hostsPage(t)
+  await page.openWindow()
+  assert.equal(page.byAttr(MARK.page, undefined, page.tree(WINDOW)).length, 1)
+  assert.deepEqual(page.tabs().map((tab) => textOf(tab)), TABS.map((tab) => tab.label))
+  assert.deepEqual(page.world.mutations, [])
+  assert.deepEqual(page.world.errors, [])
+})
+for (const [host, slot] of [['Settings window', ADDON.settingsSlot], ['plugin page', ADDON.pluginSlot]]) {
+  caseTest('SET4-HOSTS-DT-01', host, 'the ' + host + ' Add-ons tab renders the occupants of ' + slot + ' only', async (t) => {
+    const page = await hostsPage(t)
+    await (host === 'plugin page' ? page.openPlugin() : page.openWindow())
+    await page.selectTab(TAB.addons)
+    assert.deepEqual(page.byAttr(OCCUPANT).map((n) => n.props[OCCUPANT]), [slot])
   })
-  // This fixture keeps composition fixed; rc.3 describes its namespaces as a list of rows.
-  const configForms = world.services.configForms
-  const directory = {
-    status: DSH.status.ready,
-    view: { namespaces: [...world.namespaces].map(([ns, state]) => ({ ns, ...state })), writable: true, hasDocument: true },
-    error: null,
-  }
-  const describe = { ...configForms.describe(), getSnapshot: () => directory }
-  configForms.describe = () => describe
-  // The harness's generic proxy supplies a refusal for unknown Remote namespaces. Let Cordis
-  // resolve this real namespace service instead, as it does for the scripted remote.session.
-  const remote = world.services.remote
-  world.services.remote = new Proxy(remote, {
-    get(target, key, receiver) {
-      return key === 'pluginManager' ? undefined : Reflect.get(target, key, receiver)
-    },
-  })
-  // rc.3 reserves child slot names at registration, across all parents, not at render time.
-  const { slots } = world.services
-  const childNames = new Set()
-  const register = slots.register.bind(slots)
-  slots.register = (options, Component) => {
-    const names = Object.keys(options.children ?? {})
-    for (const name of names) assert.ok(!childNames.has(name), 'duplicate child slot declaration: ' + name)
-    const dispose = register(options, Component)
-    for (const name of names) childNames.add(name)
-    return () => {
-      for (const name of names) childNames.delete(name)
-      dispose()
-    }
-  }
-  // Supply the renderer's public child outlet at the existing scripted-page boundary.
-  const renderEntry = world.renderEntry
-  world.renderEntry = (entry, props) => {
-    const children = entry.options.children
-    if (!children) return renderEntry(entry, props)
-    return renderEntry(entry, {
-      renderSlot(name, owner, { only, entryKey, fallback = null } = {}) {
-        assert.ok(Object.hasOwn(children, name), 'renderer requires a declared child slot')
-        const entries = world.entries(name)
-          .filter(({ options }) => (only === undefined || options.id === only) && (entryKey === undefined || options.key === entryKey))
-          .sort((a, b) => (a.options.order ?? 0) - (b.options.order ?? 0))
-        return entries.length ? entries.map((child) => world.renderEntry(child, owner)) : fallback
-      },
-      ...props,
-    })
-  }
-  if (taskboard) {
-    // Core tests consume only the slot contract. Taskboard's real contribution is tested in its package.
-    for (const name of Object.values(HOST.slots)) {
-      const dispose = slots.register({ name, id: HOST.id }, () =>
-        world.React.createElement('input', { type: 'url', 'aria-label': HOST.label }))
-      t.after(dispose)
-    }
-  }
-  const page = await loadCorePage(t, world)
-  assert.deepEqual(world.errors, [])
-  assert.deepEqual(world.failedFibers, [])
-  const entries = world.entries(SECTION).filter(({ options }) =>
-    (typeof options.label === 'function' ? options.label() : options.label) === LABEL)
-  assert.equal(entries.length, 1, 'the native Settings navigation lists Fishball once')
-  let closed = 0
-  const open = () => page.mount(SECTION, () => world.renderEntry(entries[0], { close: () => { closed += 1 } }))
-  await open()
-  return { page, open, tree: () => page.tree(SECTION), closed: () => closed }
 }
-
-function metadataInput(page, nodes) {
-  const fields = page.byAttr(MARK.field, FIELD.name, nodes)
-  assert.equal(fields.length, 1, 'the existing metadata setting is present exactly once')
-  const [input] = page.find((node) => node.tag === 'input', fields)
-  assert.ok(input && !input.props.disabled && !input.props.readOnly, 'metadata is editable here, not just linked from here')
-  return input
-}
-
-async function stageAndSave(page, tree, value) {
-  const before = page.world.mutations.length
-  await page.edit(metadataInput(page, tree()), value)
-  assert.equal(page.world.mutations.length, before, 'an unsaved draft does not write')
-  const save = page.saveButton(tree())
-  assert.ok(save && !save.props.disabled, 'the existing form can save the change')
-  await page.press(save)
-}
-
-function pluginDetails(page, tree) {
-  return page.find((node) =>
-    (node.tag === 'button' || node.tag === 'a') && (node.props['aria-label'] ?? textOf(node).trim()) === DETAILS, tree())
-}
-
-test('Settings → Fishball opens the existing core controls, not a fallback page or Taskboard editor', async (t) => {
-  const { page, tree } = await openSettings(t)
-  assert.equal(metadataInput(page, tree()).props.value, FIXTURE.storedMetadataUrl)
-  assert.doesNotMatch(page.text(tree()), PLUGINS_FALLBACK)
-  await page.open()
-  for (const nodes of [tree(), page.tree()]) {
-    assert.equal(page.byAttr('aria-label', HOST.brandLabel, nodes).length, 1)
-    assert.doesNotMatch(page.text(nodes), HOST.copy)
-    assert.equal(page.byAttr('aria-label', HOST.label, nodes).length, 0)
-  }
-  assert.deepEqual(page.world.mutations, [], 'opening Settings does not write configuration')
+caseTest('SET4-HOSTS-ST-01', 'one namespace', "a client metadata URL saved in the Settings window is what the plugin page shows, written once to core's namespace", async (t) => {
+  const page = await hostsPage(t)
+  await page.openWindow()
+  await page.selectTab(TAB.connections)
+  await page.type(metadataField(page, page.tree(WINDOW)), NEW_URL)
+  await page.press(page.find((n) => n.props[MARK.save] !== undefined && page.shown(n), page.tree(WINDOW))[0])
+  await page.unmount(WINDOW)
+  await page.openPlugin()
+  await page.selectTab(TAB.connections)
+  assert.equal(metadataField(page, page.tree()).props.value, NEW_URL)
+  assert.deepEqual(page.writes(), [{ ns: CORE.namespace, ops: [set(PATH.clientMetadataUrl, NEW_URL)] }])
 })
-
-test('both settings surfaces place the optional Task Board outlet immediately after Sidebar logo', async (t) => {
-  const { page, tree } = await openSettings(t, { taskboard: true })
-  await page.open()
-  for (const [surface, entries, slot, nodes] of [
-    [SECTION, page.world.entries(CORE_EDITOR), HOST.slots.settings, tree()],
-    [DSH_PAGE.slot.bundleConfig, page.entries(), HOST.slots.configure, page.tree()],
-  ]) {
-    assert.equal(entries.length, 1, surface + ': one core editor')
-    const { children } = entries[0].options
-    assert.deepEqual(Object.keys(children ?? {}), [slot], surface + ': declares its own outlet')
-    assert.deepEqual({ ...children[slot] }, HOST.outlet)
-    const [logo, ...extraLogos] = page.byAttr('aria-label', HOST.brandLabel, nodes)
-    const [host, ...extraHosts] = page.byAttr('aria-label', HOST.label, nodes)
-    assert.ok(logo && host && !extraLogos.length && !extraHosts.length, surface + ': exactly one logo control and host field')
-    const { parent } = [...walk(nodes)].find(({ node }) => node === logo)
-    const siblings = parent?.children ?? nodes
-    assert.equal(siblings[siblings.indexOf(logo) + 1], host, surface + ': host follows logo in Core preferences')
-  }
-})
-
-test('committed changes round-trip between Settings → Fishball and Plugins without a new settings namespace', async (t) => {
-  const { page, tree, open } = await openSettings(t)
-  await stageAndSave(page, tree, FIXTURE.metadataUrl)
-  await page.unmount(SECTION)
-  await page.open()
-  assert.equal(metadataInput(page, page.tree()).props.value, FIXTURE.metadataUrl)
-
-  await stageAndSave(page, () => page.tree(), LEGACY_EDIT)
-  await page.close()
-  await open()
-  assert.equal(metadataInput(page, tree()).props.value, LEGACY_EDIT)
-  assert.deepEqual(page.world.mutations, [FIXTURE.metadataUrl, LEGACY_EDIT].map((value, index) => ({
-    ns: CORE.namespace,
-    expectedRevision: FIXTURE.revision + index,
-    ops: [{ op: DSH.op.set, path: FIELD.path, value }],
-  })), 'only the original revisioned setting is written')
-})
-
-test('Plugin details closes Settings and opens the containing core bundle', async (t) => {
-  const { page, tree, closed } = await openSettings(t)
-  const details = pluginDetails(page, tree)
-  assert.equal(details.length, 1)
-  await page.press(details[0])
-  assert.equal(closed(), 1)
+caseTest('SET4-HOSTS-EP-01', 'navigation', 'with DSH plugin navigation, Plugin details closes Settings and opens the fishball-core bundle', async (t) => {
+  const page = await hostsPage(t)
+  await page.openWindow()
+  assert.equal(details(page).length, 1)
+  await page.press(details(page)[0])
+  assert.equal(page.world.closed, 1)
   assert.deepEqual(page.world.openBundle, [CORE.bundle])
 })
-
-test('Fishball remains editable when Plugins navigation is unavailable', async (t) => {
-  const { page, tree } = await openSettings(t, { navigation: false })
-  assert.equal(pluginDetails(page, tree).length, 0)
-  assert.equal(metadataInput(page, tree()).props.value, FIXTURE.storedMetadataUrl)
+caseTest('SET4-HOSTS-EP-01', 'no navigation', 'without plugin navigation there is no Plugin details, and the page is still there and editable', async (t) => {
+  const page = await hostsPage(t, { navigation: false })
+  await page.openWindow()
+  assert.equal(details(page).length, 0)
+  await page.selectTab(TAB.connections)
+  assert.equal(metadataField(page, page.tree(WINDOW)).props.value, STORED_URL)
 })

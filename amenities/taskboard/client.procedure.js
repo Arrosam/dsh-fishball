@@ -39,7 +39,7 @@ window.__ModuleLoader__.load({
           stages.flatMap((stage, index) => [
             between(index),
             h('li', {
-              key: 'stage-' + (stage.key ?? index), className: S.stage, [HOOK.stage]: index,
+              key: 'stage-' + (stage.key ?? index), className: classes(S.stage, S.enter), [HOOK.stage]: index,
               [HOOK.current]: index === current || undefined, [HOOK.parallel]: stage.steps.length > 1 || undefined,
             },
             stage.steps.length > 1 ? h('span', { className: S.parallel }, t('parallel')) : null,
@@ -104,7 +104,7 @@ window.__ModuleLoader__.load({
           value, 'aria-label': label, placeholder: label, disabled: busy, onChange: (event) => onChange(event.target.value),
         })
         const setStep = (stage, index, key, value) => change((next) => { next.stages[stage].steps[index][key] = value })
-        const stepOf = (step, stage, index) => h('div', { key: step.key, className: S.stepNode },
+        const stepOf = (step, stage, index) => h('div', { key: step.key, className: classes(S.stepNode, S.enter) },
           h('div', { className: S.stepTop },
             h('input', { type: BOARD.native.text, ...input(stepField(stage, index, 'name'), step.name, t('stepName'), (value) => setStep(stage, index, 'name', value)) }),
             draft.stages[stage].steps.length > 1

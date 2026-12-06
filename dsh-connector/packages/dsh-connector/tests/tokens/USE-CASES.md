@@ -117,40 +117,7 @@ only in C-PAIR's store, so the registry's transitions are Ready's and Off's.
 AUTH-UC-01 A1, A2, E1, E2, E3 (old); AUTH-EP-04 rows 2–7, 7a; AUTH-BVA-03 rows 1–7; AUTH-DT-05
 rows 3, 4; AUTH-ST-01 row 10 and 10a–10m.
 
-### UI-POLISH-D — the settings page's layout (../settings-page/polish-cases.mjs)
+### The settings page itself
 
-From the UI-POLISH-D requirements relayed 2026-11-18 (and the developer's note: a setting row's
-error spans sit outside its `<label>`). Behaviour, routes, keys, hooks and roles are unchanged.
-
-| Id | Technique | Rows |
-|---|---|---|
-| UIPD-SET-SECTIONS | EP (language) | en "Tokens", "Approval page", "Safety limits" / zh "Token", "授权页面", "安全限制": three `h3` sections in order; the token parts in the first, `approval.port` and `approval.dshName` in the second, the five limits in the third |
-| UIPD-SET-COUNT | BVA (list length) | 0 → no count beside Tokens; 1 → "1"; 3 → "3" |
-| UIPD-SET-BUTTONS | EP (language), BVA (row index), ST | each row's Move up / Move down / Delete (上移 / 下移 / 删除) are icon-only, named by aria-label and title; single item: up and down disabled; first of 3: up disabled; middle: both enabled; last: down disabled; Delete always enabled; Move down on row 1 stages B, A, C, saves nothing |
-| UIPD-SET-DOTS | EP (pair state, listener status) | paired + connected → StateDot `done`; paired + offline → `idle`; unpaired → no dot; approval ok → a `role=status` line, StateDot, "Approval page: listening on port N"; port in use → a different dot; the status sits beside the port's `<label>`, not in it |
-| UIPD-SET-PRIMITIVES | UC / EP | text fields are DSH's Input (hooks on it); New token has a plus icon; Copy keeps its word, its icon turns to a check after a copy, "Copied"; the duplicate notice keeps `role=alert` with a warning icon first; a limit field's error (`role=alert`, invalid only) sits outside its `<label data-dsh-connector-setting>` |
-
-### R-FIX-CUI — scalar drafts, runtime state, number fields (../settings-page/cui-cases.mjs)
-
-From the requirements relayed for R-FIX-CUI (2026-11-18; `.runtime/reports/review-x-dsh-connector-ui.md`
-UI-03, UI-04, UI-05) and the dev session's answers of that day (the conflict alert's words, `request-failed`,
-Retry, the 1000 ms poll that skips while a read is pending and pauses while hidden). The page's host form
-holds the row's other settings and refuses a mutate whose expected revision is stale, as DSH fences it.
-
-| Id | Technique | Rows |
-|---|---|---|
-| RFC-UI03 | DT (same field changed × blur / Enter), ST | DSH name, approval port, a limit: a draft, then another editor saves the same field → blur / Enter sends nothing, the draft stays, a role=alert says "changed elsewhere"; a second blur / Enter saves the draft with the live revision, the alert goes; Escape discards it and shows the live value; Escape with no conflict discards; another field changed (revision bumps) → the draft saves with the live revision, both changes kept |
-| RFC-UI04 | ST, EP | the state refreshes with no config change (unpaired / port in use → paired / ok within 3 s); re-read while mounted, none after unmount; none while hidden, again once visible; first read pending → no pair line, no "Not paired"; a failed read (500 `{ok:false, operation-failed}`, fetch rejects, body not JSON) → no pair line, one alert "The connector's status could not be read (<code>)." with Retry; Retry re-reads and the alert goes; a held older read answering after a newer one (Retry / revision re-read) does not overwrite it |
-| RFC-UI05 | BVA, EP | approval.port: "" / "   " / "\t\n" / "-1" / "65536" / "abc" → "Enter a whole number.", aria-invalid, blur sends nothing, the field reverts; "0", "65535" save; a limit: "" / "  " refused, "1" saves; Enter on a cleared port sends nothing |
-
-### R-FIX-CUI — the DSH name field, multi-DSH naming (../settings-page/cui-cases.mjs)
-
-From the user's multi-DSH naming decision relayed 2026-11-18 ("照 MCP 协议来": the name is saved exactly
-as typed; only an entirely blank value unsets).
-
-| Id | Technique | Rows |
-|---|---|---|
-| RFC-DSHNAME hint | EP (language) | en "The name the approval page shows for this DSH. Empty: this DSH shows as <device name>-DSH." / zh "授权页面为此 DSH 显示的名称。留空则此 DSH 显示为 <设备名称>-DSH。" in the row; the old address wording nowhere |
-| RFC-DSHNAME save | DT (saved × typed), EP, BVA | "  Office DSH  " → `set` verbatim (saved or not; blur and Enter); "Lab/α <b>x</b>" → `set` verbatim, shown as text (no `<b>` element); "Office" with none saved → `set`; equal to saved → nothing; saved + one trailing space → `set`; a padded saved name typed the same → nothing, typed trimmed → `set`; '' / "   " / "\t" → `unset` with a saved name, nothing without one |
-| RFC-DSHNAME R1B slow save / lost reply (en, zh) | DT (persisted × reply), EP (language) | Enter + blur sends one write. The field shows the persisted name. An intact reply leaves no alert. After a lost reply, the form learns the saved value from a recovery read, then shows one localized alert to check the current value and retry if needed, with no automatic retry. |
-| RFC-DSHNAME R1B stale save | ST (refused → explicit retry → saved) | A stale write leaves the original value saved, the draft visible and the same unconfirmed-change alert. Only a second Enter retries, using the refreshed revision; the alert clears on success. |
+Retired with the settings redesign (2026-12-06): UI-POLISH-D, R-FIX-CUI and RFC-DSHNAME described the old page.
+The redesigned page's cases are in [../settings-page/README.md](<../settings-page/README.md>).

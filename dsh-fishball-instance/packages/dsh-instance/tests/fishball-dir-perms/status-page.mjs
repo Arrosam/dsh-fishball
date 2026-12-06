@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { configForm, openPage, trackLocale } from '@dsh-instance/test-helpers/page'
 import { primitivesFor } from '@dsh-instance/test-helpers/primitives'
 import { fetchRegistry } from '@dsh-instance/test-helpers/routes'
+import { instanceServiceDefaults } from '../support/fakes.mjs'
 import { PACKAGE_DIR, importInstance } from '../support/instance.mjs'
 import { HARNESS, MODULES, STATES, UI } from './constants.mjs'
 
@@ -18,9 +19,9 @@ export async function openStatusPage(t, sdk, { state = STATES.ready, code = null
   }
   const world = { status: { state, code, detail }, notice }
   const service = {
+    ...instanceServiceDefaults(),
     status: () => ({ ...world.status }),
     notice: () => world.notice,
-    busy: () => false,
     async retry() {},
     async reconnect() { return { ok: true } },
     async open() { return { ok: false, code: 'not-ready' } },

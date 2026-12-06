@@ -16,8 +16,8 @@ export function settingsEntry(page) {
 }
 
 /** Open the page over a scripted instance and mount the settings page. */
-export async function openSettings(t, sdk, { lang, world = scriptedInstance(), mainBundles } = {}) {
-  const page = await openInstancePage(t, { sdk, lang, respond: world.respond, mainBundles })
+export async function openSettings(t, sdk, { lang, world = scriptedInstance(), mainBundles, config } = {}) {
+  const page = await openInstancePage(t, { sdk, lang, respond: world.respond, mainBundles, config })
   const tree = await page.mount('settings', settingsEntry(page), { view: 'page', t: page.services.locale.bind(PAGE_UI.id) })
   return { page, world, tree }
 }

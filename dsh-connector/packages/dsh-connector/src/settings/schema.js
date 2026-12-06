@@ -12,11 +12,15 @@ import { APPROVAL_LISTENER } from '../../mcp-schema/constants.js'
 import { PORT_RANGE } from '../mcp/oauth-web/constants.js'
 import { SETTING, SETTING_TEXT } from './constants.js'
 
-/** One `{label, enabled, key}` item (K1d TokenSettingsItem). */
+/**
+ * One `{label, enabled, key, sidebar?}` item (K1d TokenSettingsItem). `sidebar` has no default:
+ * absent means shown, and a default would rewrite every saved list.
+ */
 const tokenItem = Schema.object({
   label: Schema.string().required().description(SETTING_TEXT.tokenLabel),
   enabled: Schema.boolean().required().description(SETTING_TEXT.tokenEnabled),
   key: Schema.string().required().description(SETTING_TEXT.tokenKey),
+  sidebar: Schema.boolean().description(SETTING_TEXT.tokenSidebar),
 })
 
 /** The V3 fields of the row's Config (see the module comment). */

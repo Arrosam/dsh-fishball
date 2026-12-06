@@ -1,22 +1,23 @@
 /**
- * The cards and summary in a Project (TBQ-*; the lead's requirements of 2026-11-30 A–C, C §4 card, HOME Q1): counts
- * without a bar, the clean board, the read-only board, the quote button, running and wake lines, other conversations.
+ * The cards and summary in a Project (TBQ-*; the lead's requirements of 2026-11-30 A–C, C §4 card, HOME Q1, BAR): counts
+ * (the bar is status-bar-cases'), Home's clean board with no bar, the read-only board, the quote button, running and wake
+ * lines, a closed task's details disclosure (DISCLOSE), other conversations.
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { findAll, textOf } from 'fishball-test-helpers/react-shim'
-import { AP, FIXTURE, HOOK, Q } from './constants.mjs'
+import { AP, DISCLOSE, FIXTURE, HOOK, MOTION, Q } from './constants.mjs'
 import { session } from './page.mjs'
-import { P, id, norm, onBoard, openCompleted, ownBy, ownText, rowOf, show } from './board-readers.mjs'
+import { P, assertCloses, assertOpens, id, norm, onBoard, openCompleted, ownBy, ownText, reducedMotion, rowOf, show } from './board-readers.mjs'
 
 const H = Q.hook
 const noBar = (tab) => [tab.byAttr(H.statusBar).length, tab.byAttr(H.segment).length]
 
 export function registerCardCases() {
-  caseTest('TBQ-BVA-01', 'summary counts', '(updated, HOME Q1) the Project summary draws no status bar or segment; its counts show each nonzero open count with its label, in the fixed order; no zero or closed status', async (c) => {
+  // Updated, BAR (2026-12-06): the Project summary's status bar is back (status-bar-cases TBBAR-*); Home keeps none (TBQ-EP-02).
+  caseTest('TBQ-BVA-01', 'summary counts', '(updated, BAR) the Project summary\'s counts show each nonzero open count with its label, in the fixed order; no zero or closed status', async (c) => {
     const tab = await onBoard(c, [P(1, 'todo'), P(2, 'in_progress'), P(3, 'awaiting_review'), P(4, 'in_progress'), P(5, 'done'), P(6, 'dropped')])
     const counts = { in_progress: 2, awaiting_review: 1, todo: 1 }
-    assert.deepEqual(noBar(tab), [0, 0], 'no status bar, no segment')
     const legends = tab.byAttr(H.legend).filter((n) => [...Q.open, ...Q.closed].includes(n.props[H.legend]))
     assert.deepEqual(legends.map((n) => n.props[H.legend]), Object.keys(counts).sort((a, b) => Q.open.indexOf(a) - Q.open.indexOf(b)), 'the nonzero open statuses, in order')
     for (const n of legends) {
@@ -88,6 +89,24 @@ export function registerCardCases() {
       assert.ok(line, 'wake line ' + wake.state + ': ' + ownText(row))
       if (text) assert.ok(norm(textOf(line)).includes(text), show(textOf(line)))
       assert.deepEqual(ownBy(row, H.running), [])
+    })
+  }
+  // DISCLOSE: a closed task's details disclosure (test data: a done task with a note).
+  for (const reduced of [false, true]) {
+    caseTest('TBM-ST-02', reduced ? 'details, reduced motion' : 'details', 'a done row\'s details toggle opens [' + DISCLOSE.hook.details + '] (' + (reduced ? 'shown' : 'wearing ' + MOTION.cls.expand) + ') and closes it: aria-expanded false at once, ' + (reduced ? 'the region removed at once' : 'the region kept wearing ' + MOTION.cls.collapse + ', then removed'), async (c) => {
+      const tab = await onBoard(c, [P(1, 'done', { note: 'fbtest details note' })], reduced ? { media: reducedMotion } : {})
+      await openCompleted(tab)
+      const details = () => ownBy(rowOf(tab, 1), DISCLOSE.hook.details)
+      const d = {
+        what: 'the done row\'s details',
+        control: () => findAll([rowOf(tab, 1)], (n) => n.tag === HOOK.button && n.props?.[DISCLOSE.hook.expanded] !== undefined)[0],
+        region: () => [DISCLOSE.hook.details, undefined],
+        shown: () => details().length > 0,
+        closed: () => details().length === 0,
+      }
+      assert.ok(d.control() && !d.shown(), 'precondition: a details toggle, closed')
+      await assertOpens(tab, d, () => tab.press(d.control(), 'details toggle'), reduced)
+      await assertCloses(tab, d, () => tab.press(d.control(), 'details toggle'), reduced)
     })
   }
   caseTest('TBQ-EP-10', 'other session', 'in a session other than the manager\'s the tab shows no board (no task row, no quote button)', async (c) => {

@@ -25,6 +25,9 @@
  * WAKE: `wake.quietWindowSeconds`, `wake.maxBatch` and `wake.classes` (event type → `wake` |
  * `silent`), the batching of events to Fishball, written by core's settings page. Read at each
  * event, so a save applies to the next event without a restart.
+ *
+ * Settings redesign: `exposure.url` (src/exposure/constants.js). The Fishball port is not core's: it is the
+ * instance's own setting (dsh-instance `childPort`, owner 2026-12-06), which core's page only shows.
  */
 import Schema from '@deepseek-ai/schemastery'
 import { SEAM_BRAND } from 'fishball-shared/ui-seam'
@@ -32,6 +35,7 @@ import { WAKE } from '../../contracts/constants.js'
 import { QUICK_ACCESS_FIELD } from '../settings/constants.js'
 import { MANAGER_PTC } from '../manager/ptc.js'
 import { HIGH_RISK } from '../asks/high-risk.js'
+import { EXPOSURE } from '../exposure/constants.js'
 
 const text = () => Schema.string().volatile()
 /** A whole number of at least `min`; an absent or invalid stored value reads as `fallback` (`loose`). */
@@ -58,6 +62,10 @@ export const Config = Schema.object({
     maxBatch: wholeAtLeast(WAKE.bounds.maxBatch, WAKE.defaults.maxBatch),
     classes: Schema.object(Object.fromEntries(Object.entries(WAKE.defaults.classes)
       .map(([type, word]) => [type, Schema.union(Object.values(WAKE.class)).default(word).loose()]))).volatile(),
+  }),
+  // The hosted Fishball's Exposed URL (src/exposure/), offered to the parent on change.
+  [EXPOSURE.setting.group]: Schema.object({
+    [EXPOSURE.setting.url]: text(),
   }),
 })
 

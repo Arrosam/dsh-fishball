@@ -11,6 +11,7 @@ export const MODULE = Object.freeze({
   runtime: 'src/native-runtime/index.js',
   constants: 'src/native-runtime/constants.js',
   credential: 'src/native-runtime/credential.js',
+  files: 'src/native-runtime/files.js',
 })
 
 /**
@@ -63,8 +64,18 @@ export const FAKE = Object.freeze({
   wireClosed: 'dshi-test wire closed',
 })
 
-/** The host row's config field, the loader's volatile update it follows, and the level of its warnings (host.js). */
-export const ROW_CONFIG = Object.freeze({ enabled: 'enabled', volatileUpdate: 'loader/volatile-update', warnLevel: 'warn' })
+/**
+ * The Fishball port with none requested (README "Fishball port and Exposed URL"): the launch the
+ * instance's status reports as `launch` `{requestedPort, port, busy}` (beside `configuredPort`)
+ * while no `childPort` was used, with no ready child (port null). A runtime's `launchPorts()` answers its requestedPort and busy.
+ */
+export const NO_PORT = Object.freeze({ requestedPort: null, port: null, busy: false })
+
+/**
+ * The host row's config fields (`enabled`; `childPort`, the Fishball port: README "Fishball port and
+ * Exposed URL"), the loader's volatile update they follow, and the level of its warnings (host.js).
+ */
+export const ROW_CONFIG = Object.freeze({ enabled: 'enabled', childPort: 'childPort', volatileUpdate: 'loader/volatile-update', warnLevel: 'warn' })
 
 /**
  * The host row's world (host-row.mjs): the query tag its modules carry, the builtin it swaps, what

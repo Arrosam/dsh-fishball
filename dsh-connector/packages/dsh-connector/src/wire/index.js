@@ -51,6 +51,7 @@ import { registerSettingsPage } from '../settings-page/index.js'
 import { createSettings } from '../settings/index.js'
 import { createTokenRegistry } from '../tokens/index.js'
 import { createUiBackend } from '../ui/index.js'
+import { QUICK_ACCESS_SOURCE } from '../ui/constants.js'
 import { createQuickAccess } from '../ui/quick-access.js'
 import { WEB_SERVICE } from '../constants.js'
 import { LABEL, LOG, MISUSE, OPTIONAL_WIRE_SERVICE, ROUTE_KIND, TLS_FILE } from './constants.js'
@@ -234,7 +235,7 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
     const overrides = createToolOverrides({ logger, disabled: () => settings.read().disabledOverrides })
     const domain = await createSessionDomain(ctx, { storageDomain, readLimits: limits, routing, stoppedByManager: sessions.stoppedByManager, logger })
     closers.push(() => domain.close())
-    const quickAccess = createQuickAccess({ tokens, pairs })
+    const quickAccess = createQuickAccess({ tokens, pairs, isHosted: hosted.isHosted, currentHosted: hosted.currentHosted })
     closers.push(tokens.onRevoked(quickAccess.revoke))
     const populate = createCoreTools({
       pairs, mailbox, managed: routing.managed, manageWork: routing.manageWork, checkCurrentTurn: routing.checkCurrentTurn,
@@ -306,19 +307,23 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
  * now; and the approval listener's status and port. No value or digest: neither reaches here.
  * C-WIRE-2 dropped `designated` with the designated agent (the user's answer q5, 2026-11-17).
  * `overrides` is the plugins' tool overrides as the owner sees them (src/overrides `list`).
+ * Each entry's `hosted`, `sidebar` (`{show, url, source}`), `exposedUrl` and `agentUrl` are
+ * quick-access.js `sidebar` (IMPLEMENTATION.md "Connector").
  */
 function settingsState({ tokens, pairs, presence, quickAccess, approval, overrides }) {
   return Object.freeze({
     entries: tokens.list().map((entry) => {
       const pair = pairs.pairOf(entry.entryKey)
-      const access = pair === undefined ? undefined : quickAccess.resolve(pair.principalKey)
+      const { hosted, show, url, source, exposedUrl, agentUrl } = quickAccess.sidebar(entry.entryKey)
       return Object.freeze({
         key: entry.entryKey, label: entry.label, enabled: entry.enabled, paired: pair !== undefined,
         id: pair?.id ?? null, name: pair?.name ?? null, lastSeenAt: pair?.lastSeenAt ?? null,
         connected: pair !== undefined && presence.isConnected(pair.principalKey),
+        hosted, sidebar: Object.freeze({ show, url, source }), exposedUrl, agentUrl,
+        // The current settings page's fields, derived from the same sidebar rule.
         quickAccessOverride: pair?.quickAccessOverride ?? null,
-        quickAccessPublishedUrl: pair === undefined ? null : quickAccess.published(pair.principalKey) ?? null,
-        quickAccessUrl: access?.url ?? null, quickAccessSource: access?.source ?? null,
+        quickAccessPublishedUrl: exposedUrl ?? agentUrl,
+        quickAccessUrl: url, quickAccessSource: QUICK_ACCESS_SOURCE[source] ?? null,
       })
     }),
     approval: Object.freeze({ status: approval.status(), port: approval.port(), defaultPort: APPROVAL_LISTENER.defaultPort }),

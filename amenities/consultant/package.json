@@ -24,6 +24,7 @@
     "assets/fishball-consultant-icon.svg",
     "index.js",
     "client.js",
+    "client.settings-kit.js",
     "src/",
     "cordis.patch.yml",
     "README.md",

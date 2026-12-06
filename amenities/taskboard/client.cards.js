@@ -9,9 +9,9 @@ window.__ModuleLoader__.load({
   factory() {
     function part({
       React, h, ui, BOARD, S, HOOK, statuses, list, request, outcomeOf, useLanguage, useWrite, isOpen, openStatusesOf,
-      vocabText, statusText, plural, classes, projectTarget, button, iconButton, native, chevron, disclosure, Chip, Notice,
+      vocabText, statusText, plural, reducedMotion, classes, projectTarget, button, iconButton, native, chevron, disclosure, Chip, Notice,
       codePoints, overChars, sendable, SessionList, wakeText, runningOf, countText, tallyText, DeleteDialog, marked,
-      FolderSection, FolderRow, StepBadge, LoopMark, ProcHead, sessionsOfStep, isStepReview, currentStepsOf, stepReviewsOf,
+      FolderSection, FolderRow, StepBadge, LoopMark, ProcHead, sessionsOfStep, isStepReview, currentStepsOf, stepReviewsOf, QuoteGlyph, Collapse,
     }) {
       const {
         IconArchiveOutlineRegular, IconCheckCircleFillRegular, IconCloseCircleFillRegular, IconCloseOutlineRegular, IconRefreshOutlineRegular,
@@ -95,11 +95,6 @@ window.__ModuleLoader__.load({
         }
       }
 
-      /** The quote mark at a card's top right: what activating the card does. */
-      const QuoteGlyph = () => h('span', { className: S.quoteMark, 'aria-hidden': true },
-        h('svg', { width: BOARD.smallIcon, height: BOARD.smallIcon, viewBox: BOARD.quoteGlyph.viewBox, fill: 'none' },
-          h('path', { d: BOARD.quoteGlyph.path, stroke: 'currentColor', strokeWidth: BOARD.quoteGlyph.stroke, strokeLinejoin: 'round' })))
-
       /** A muted note; a long one (BOARD.note) is clamped behind Show more / Show less. */
       function Note({ id, text, view }) {
         if (!text) return null
@@ -122,8 +117,8 @@ window.__ModuleLoader__.load({
           task.wake?.delivery ? h('span', { [HOOK.delivery]: task.wake.delivery }, t('deliveryUnconfirmed')) : null)
       }
 
-      /** The quote a card puts in Fishball's composer: one JSON object, the full id and the title as shown. */
-      const quoteTextOf = (task) => JSON.stringify({ id: task.id, title: task.title })
+      /** The quote the board puts in Fishball's composer: one JSON object, the full id and the title as shown. */
+      const quoteTextOf = ({ id, title }) => JSON.stringify({ id, title })
       /** Whether a click on a card's plain parts quotes it: not on one of its own controls, nor when it ends a text selection. */
       function quotesOnClick(event) {
         if (event.target?.closest?.(BOARD.interactive)) return false
@@ -150,24 +145,43 @@ window.__ModuleLoader__.load({
         const y = pointer ? event.clientY : rect ? rect.top : box.top
         return { x: x - box.left + root.scrollLeft, y: y - box.top + root.scrollTop }
       }
-      /** Quoting into the composer (`inputActions`): `quote(task, event)` and the brief "Quoted" `tip`; DSH's answer is authoritative, a refusal says so and touches nothing. */
+      /**
+       * Quoting into the composer (`inputActions`): `quote(task, event)`, `quoteProject(project, event)` (the directory's
+       * current level) and the brief "Quoted" `tip`; DSH's answer is authoritative, a refusal says so and touches nothing.
+       */
       function useQuote({ t, write, inputActions, rootRef }) {
-        // Where the tip shows (`{x, y}`), until BOARD.quoteTip.ms pass.
+        // Where the tip shows (`{x, y}`) for BOARD.quoteTip.ms, then `leaving` while its exit motion plays
+        // (none under reduced motion, so it simply goes).
         const [at, setAt] = React.useState(undefined)
+        // A tip that would rise above the board (a quote from the directory bar at its top) shows below
+        // the pointer instead, so it is never clipped out of sight.
+        React.useLayoutEffect(() => {
+          const root = rootRef.current
+          const tip = root?.querySelector(marked(HOOK.quoteTip))
+          if (at && !at.below && tip && root && tip.getBoundingClientRect().top < root.getBoundingClientRect().top) setAt({ ...at, below: true })
+        }, [at])
         React.useEffect(() => {
           if (!at) return undefined
-          const timer = setTimeout(() => setAt(undefined), BOARD.quoteTip.ms)
+          const leave = !at.leaving && !reducedMotion()
+          const timer = setTimeout(() => setAt(leave ? { ...at, leaving: true } : undefined), at.leaving ? BOARD.motion.exit.ms : BOARD.quoteTip.ms)
           return () => clearTimeout(timer)
         }, [at])
-        const quote = (task, event) => {
-          const text = quoteTextOf(task)
+        /** One quote of `{ id, title }`; `kind` is the chip's label, if any. */
+        const insert = (subject, kind, event) => {
+          const text = quoteTextOf(subject)
           let accepted = false
-          try { accepted = inputActions?.insertQuote?.(text, { label: t('quoteLabel'), title: task.title, detail: task.id, body: text }) === true } catch { accepted = false }
+          try { accepted = inputActions?.insertQuote?.(text, { ...kind, title: subject.title, detail: subject.id, body: text }) === true } catch { accepted = false }
           // An accepted quote says so beside the pointer (the owner, 2026-12-05: the outcome line was easy to miss); a refusal stays an outcome line.
           if (accepted) { write.clear(); setAt(tipAt(rootRef.current, event)) } else write.say({ text: t('quoteRefused'), error: true })
         }
-        const tip = at ? h('div', { className: S.quoteTip, role: 'status', [HOOK.quoteTip]: true, style: { left: at.x, top: at.y } }, t('quotedTip')) : null
-        return { quote, tip }
+        const quote = (task, event) => insert(task, { label: t('quoteLabel') }, event)
+        // A Project's quote carries no label: its p_… id tells Fishball what it is (the owner, 2026-12-06: no new copy).
+        const quoteProject = (project, event) => insert({ id: project.id, title: project.name }, {}, event)
+        // Keyed by its place, so a new quote's tip enters afresh.
+        const tip = at ? h('div', {
+          key: at.x + BOARD.classSeparator + at.y, className: classes(S.quoteTip, at.below && S.tipBelow, at.leaving ? S.exit : S.enter), role: 'status', [HOOK.quoteTip]: true, style: { left: at.x, top: at.y },
+        }, t('quotedTip')) : null
+        return { quote, quoteProject, tip }
       }
 
       /** Reopen's glyph, the approved "Reverse loop" (docs/proposals/reopen-icon/, B): DSH's own Refresh artwork mirrored, keeping DSH's size and stroke. */
@@ -192,7 +206,7 @@ window.__ModuleLoader__.load({
       function DropConfirm({ task, view }) {
         const ref = React.useRef(null)
         React.useLayoutEffect(() => { ref.current?.querySelector(marked(HOOK.action))?.focus({ preventScroll: true }) }, [])
-        return h('div', { ref, className: S.confirm, [HOOK.confirm]: BOARD.owner.drop.name, onKeyDown: closeOnEscape(view) },
+        return h('div', { ref, className: classes(S.confirm, S.enter), [HOOK.confirm]: BOARD.owner.drop.name, onKeyDown: closeOnEscape(view) },
           h('span', { className: S.note }, view.t('dropConfirm')),
           button(view.t('confirmDrop'), () => view.act(BOARD.owner.drop, task), { variant: BOARD.variant.primary, disabled: view.busy, [HOOK.action]: BOARD.action.confirmDrop }))
       }
@@ -204,7 +218,7 @@ window.__ModuleLoader__.load({
         const over = overChars(text, BOARD.instructionChars)
         const confirm = () => { if (ready) view.act(BOARD.owner.reopen, task, { instruction: text }) }
         const onKeyDown = (event) => { if (event.key === BOARD.key.enter) { event.preventDefault(); confirm() } else closeOnEscape(view)(event) }
-        return h('div', { className: S.confirm, [HOOK.confirm]: BOARD.owner.reopen.name },
+        return h('div', { className: classes(S.confirm, S.enter), [HOOK.confirm]: BOARD.owner.reopen.name },
           h('input', {
             type: BOARD.native.text, className: classes(S.input, over && S.invalid), 'aria-invalid': over || undefined, [HOOK.reopenInput]: true, value: text, autoFocus: true,
             placeholder: view.t('reopenPlaceholder'), 'aria-label': view.t('reopenPlaceholder'), disabled: view.busy,
@@ -270,25 +284,29 @@ window.__ModuleLoader__.load({
             hasDetails ? disclosure({ className: S.toggle, open, label: t('showDetails'), onClick: () => view.flip(BOARD.flip.details + task.id) }, chevron()) : null,
             h(OwnerSlot, { task, kind: BOARD.owner.reopen, view })),
           isPending(view, task, BOARD.owner.reopen) ? h('div', { className: S.details }, h(ReopenConfirm, { task, view })) : null,
-          hasDetails && open ? h('div', { className: S.details, [HOOK.details]: true }, ...taskFacts(task, view, sessions)) : null)
+          hasDetails ? h(Collapse, { open, attrs: { className: S.details, [HOOK.details]: true } }, ...taskFacts(task, view, sessions)) : null)
       }
 
       const sectionControls = (view, status) => ({ open: view.sectionOpen(status), 'aria-controls': view.sectionId(status), onClick: () => view.toggleSection(status) })
 
-      /** A Project's sticky summary (with descendants): a count controls a status section only when the Project has direct tasks in it; else it is plain data. */
+      /**
+       * A Project's sticky summary (with descendants): one stacked bar of its open tasks per status, each segment's share its
+       * count (the owner, 2026-12-06: Project pages keep the v3 bar; Home has none), then the counts legend. A segment or
+       * count controls a status section only when the Project has direct tasks in it; else it is plain data.
+       */
       function Summary({ view, view: { t }, counts, direct }) {
-        const count = (status) => {
-          const label = countText(t, status, counts[status])
-          const props = { key: status, className: S.count, [HOOK.count]: status }
-          const body = [h('strong', { key: status }, counts[status]), statusText(t, status)]
-          return direct.some((task) => task.status === status)
-            ? disclosure({ ...sectionControls(view, status), label, ...props }, ...body)
-            : h('span', { title: label, 'aria-label': label, role: 'img', ...props }, ...body)
-        }
         const shown = openStatusesOf(counts)
+        const piece = (status, props, ...children) => {
+          const label = countText(t, status, counts[status])
+          return direct.some((task) => task.status === status)
+            ? disclosure({ ...sectionControls(view, status), key: status, label, ...props }, ...children)
+            : h('span', { key: status, title: label, 'aria-label': label, role: 'img', ...props }, ...children)
+        }
         return h('div', { className: S.summary, [HOOK.summary]: true },
           h('div', { className: S.scope }, h('strong', null, t('projectScope')), h('small', null, tallyText(t, counts))),
-          shown.length > 0 ? h('div', { className: S.counts }, shown.map(count)) : null)
+          shown.length > 0 ? h('div', { className: S.stack, role: 'group', 'aria-label': t('openByStatus'), [HOOK.bar]: true },
+            shown.map((status) => piece(status, { className: S.segment, [HOOK.segment]: status, [HOOK.segmentCount]: counts[status], style: { flexGrow: counts[status] } }))) : null,
+          shown.length > 0 ? h('div', { className: S.counts }, shown.map((status) => piece(status, { className: S.count, [HOOK.count]: status }, h('strong', null, counts[status]), statusText(t, status)))) : null)
       }
 
       /** The direct tasks' sections in status order; each heading counts direct tasks only. */
@@ -297,7 +315,7 @@ window.__ModuleLoader__.load({
         const controls = sectionControls(view, status)
         return h('section', { key: status, className: S.group, [HOOK.section]: status, 'aria-label': label },
           h('h3', null, disclosure({ ...controls, className: S.groupToggle, [HOOK.sectionToggle]: status }, chevron(), label)),
-          h('div', { id: view.sectionId(status), hidden: !controls.open }, controls.open ? h('ul', { className: S.list }, rows.map((task) => h(TaskNode, { key: task.id, task, view }))) : null))
+          h(Collapse, { open: controls.open, attrs: { id: view.sectionId(status) } }, h('ul', { className: S.list }, rows.map((task) => h(TaskNode, { key: task.id, task, view })))))
       })
 
       /** A Project page's child Projects as rows, each with its subtree's counts (Home shows tiles instead). */

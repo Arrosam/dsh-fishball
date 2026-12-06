@@ -47,7 +47,7 @@ eachSdk((sdk) => {
     const { w } = await readyRow(t)
     assert.notEqual(w.status().code, K3.withdrawnCode)
   })
-  caseTest(sdk, 'ROUTES', 'status row', "the row's own GET status answers {state, code, detail, notice, busy} (busy false with no Fishball plugin change)", async (t) => {
+  caseTest(sdk, 'ROUTES', 'status row', "the row's own GET status answers {state, code, detail, notice, busy, launch} (busy false with no Fishball plugin change)", async (t) => {
     const { w } = await readyRow(t)
     const out = await w.call('GET', ROUTE.status)
     assert.deepEqual(Object.keys(out.json).sort(), [...ROUTE.statusKeys].sort())

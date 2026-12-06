@@ -2,34 +2,28 @@
  * dsh-connector's browser half (task C-TOKENS-REVEAL; design §5.9, §28; requirements 1.27, 1.28 R2;
  * R-ARCH-03, R-CON-10, R-TOK-03, R-TOK-11). It does four things, and works with dsh-connector-ui
  * uninstalled:
- * 1. its own plugin settings page: the Plugins page's `plugins.bundle.config` entry for the connector's
- *    own bundle, keyed `dsh-agent-connector`, while DSH serves that bundle's settings (below);
+ * 1. its own settings page (docs/design/settings-redesign, approved 2026-12-06), one page with the settings kit's
+ *    tabs (Access tokens, Sidebar, Watchdog, Tool overrides, Advanced, About), in two hosts: the Plugins page's
+ *    `plugins.bundle.config` entry keyed `dsh-agent-connector`, and its own "Fishball connector" section of DSH's
+ *    Settings window (Decision 5; the generated section shell client.fishball-settings.js), while DSH serves the
+ *    row's settings;
  * 2. the marks part (client.marks.js): Hand over / Take back, "Managed by <agent>" and the managed
- *    row mark. It moved here from dsh-connector-ui (DESIGN.md §28, the user 2026-11-20: "every
- *    connector install has it"), so every DSH with the connector shows it, with or without Embed UI;
+ *    row mark (DESIGN.md §28);
  * 3. the one home of the browser helpers over the connector UI backend (`UI_CLIENT`, exported as
  *    `ui`): the snapshot stream, the POST helper and the value store. The marks part and
  *    dsh-connector-ui's shell and attention part all draw from it, so a page opens one stream;
- * 4. the amenities part (client.amenities.js): the Configure pages of its bundled members
+ * 4. the amenities part (client.amenities.js): the cards and Configure pages of its bundled members
  *    dsh-connector-adapter and dsh-connector-watchdog (packaging-bundle, 2026-12-05).
  *
- * Each token has a compact summary and an expandable editor for its label and quick-access override.
- * Label saves and staged list saves use the DSH config form; overrides use the connector settings route.
- * New token opens a blank editor; Cancel discards it without writing anything.
+ * Tokens: Access tokens manages tokens only (create, revoke, delete, delete unused); the Sidebar tab holds each
+ * paired agent's display name (the token label), Override URL, order (the token order) and Show in sidebar (the
+ * token's `sidebar` field, absent = shown). Every list change is one write of the row's `tokens` list through
+ * DSH's config form, fenced by the revision it was read at, so a list changed meanwhile refuses the write instead
+ * of being overwritten. Override URLs use the connector's quick-access route.
  *
- * The reveal (R-TOK-11): saving a new token POSTs `{label}` to the connector's owner-only create route; its
- * one answer carries the value. The value lives only in the modal's state, shown with **Copy** and
- * **Close** (Close works at any time, 1.33 Q-D3 B); closing drops it and nothing re-opens it. It is
- * never put in a URL, the settings document, the console or storage. The list refreshes from the
- * config form, which shows the new entry without a value.
- *
- * C-WIRE mounts it (the package's `dsh.client`) and adds, on the same page, the read-only pair state
- * of each entry (R-ID-12), the approval port with the approval listener's status (R-OA-20), the
- * DSH name the approval page shows (C-WIRE-2; the user, 2026-11-17), the connector's limits, which moved here
- * from dsh-connector-ui's card (decided item 55), and whether agents may allow high-risk requests
- * (HIGH-RISK-APPROVAL, the user, 2026-11-21). Every edit is a save of the row's settings
- * through DSH's form, as the token list's. The strings are this file's dictionaries: DSH's client loads no JSON, and the package's
- * locale/*.json hold only the Plugins page's `meta` text.
+ * The reveal (R-TOK-11): Create POSTs `{label}` to the owner-only create route; its one answer carries the value.
+ * The value lives only in the new-token panel's state, shown once with Copy and Done; Done drops it and nothing
+ * re-opens it. It is never put in a URL, the settings document, the console or storage.
  */
 /**
  * The package's npm name (the user, 2026-11-17: `dsh-connector` is taken on npm). The Loader
@@ -42,34 +36,39 @@ window.__ModuleLoader__.load({
   id: PACKAGE_NAME,
   factory(require) {
     const React = require('react')
-    // DSH's own primitives and icons (the same exports on 0.2.1-rc.5 and 0.2.2-rc.1): the page
-    // draws no control of its own, so focus rings, hover, disabled and both themes are DSH's.
-    const {
-      Button, Input, Modal, StateDot, Switch,
-      IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconChevronUpOutlineRegular,
-      IconCopyOutlineRegular, IconPlusOutlineRegular, IconTrashOutlineRegular, IconWarningOutlineRegular,
-    } = require('@deepseek-ai/dsh-client-ui-primitives')
+    const { Menu, Modal, IconChevronDownOutlineRegular, IconChevronUpOutlineRegular, IconPlusOutlineRegular } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
 
     /**
-     * The bundle's identity (design §5.9, re-baselined by df9d83d): the settings page fills
-     * `plugins.bundle.config`, whose key is the bundle's package name
-     * (dsh-client-ui-plugin-manager). The row id is the settings namespace DSH serves and stays
-     * `dsh-connector`; the package is `dsh-agent-connector` since the npm rename (the user,
-     * 2026-11-17). `tokensField` is the settings list.
+     * The bundle's identity (design §5.9): the plugin page fills `plugins.bundle.config`, whose key is the bundle's
+     * package name. The row id is the settings namespace DSH serves and stays `dsh-connector`. `section` is the
+     * connector's own Settings window section (the shared shell's options; its editor slot is the connector's own,
+     * since child slot names are global).
      */
     const PAGE = Object.freeze({
       id: 'dsh-connector',
       packageName: PACKAGE_NAME,
       slot: 'plugins.bundle.config',
-      settings: Object.freeze({ slot: 'fishball.settings.editor', order: 20 }),
       locale: 'dsh-connector-tokens',
+      kit: 'dsh-connector-settings-kit',
+      members: 'dsh-connector-members',
       tokensField: 'tokens',
       pageView: 'page',
-      /** ConfigFormSnapshot.status when DSH does not serve the row's settings to this client. */
-      unavailable: 'unavailable',
-      /** ConfigFormSnapshot.status before the first accepted section. */
-      loading: 'loading',
+      section: Object.freeze({
+        chunk: './client.fishball-settings.js',
+        options: Object.freeze({
+          namespace: 'dsh-connector', id: 'dsh-connector', order: 26, editorSlot: 'dsh-connector.settings.editor', locale: 'dsh-connector-settings',
+          // The package's shipped title (locale/*.json meta.title).
+          title: Object.freeze({ en: 'Fishball connector', zh: 'Fishball 连接器' }),
+          editors: Object.freeze(['dsh-connector']),
+          // Plugin details opens the root bundle's page when the connector came with it, else its own.
+          bundles: Object.freeze(['dsh-fishball-bundle', PACKAGE_NAME]), bundledDetails: 'dsh-fishball-bundle',
+        }),
+      }),
+      kitChunk: './client.settings-kit.js',
+      /** ConfigFormSnapshot.status values. */
+      status: Object.freeze({ unavailable: 'unavailable', loading: 'loading' }),
+      tabs: Object.freeze({ tokens: 'tokens', sidebar: 'sidebar', watchdog: 'watchdog', overrides: 'overrides', advanced: 'advanced', about: 'about' }),
       effect: Object.freeze({ locale: 'dsh-connector: settings page words', page: 'dsh-connector: settings page' }),
     })
     /**
@@ -88,46 +87,43 @@ window.__ModuleLoader__.load({
       unreadable: 'request-failed',
       invalidArguments: 'invalid-arguments',
     })
-    /** Settings-path writes (dsh-settings SettingsPathOpView). */
-    const OP_SET = 'set'
-    const OP_UNSET = 'unset'
-    /**
-     * The other V3 settings, by their path in the row's config (src/settings/constants.js SETTING;
-     * a browser chunk cannot import it, so the paths are written here once more: change both together).
-     */
+    const OP = Object.freeze({ set: 'set', unset: 'unset' })
+    /** The other settings, by their path in the row's config (src/settings/constants.js SETTING; keep in step). */
     const SETTING_PATH = Object.freeze({
       approvalPort: Object.freeze(['approval', 'port']),
       dshName: Object.freeze(['approval', 'dshName']),
       disabledOverrides: Object.freeze(['disabledOverrides']),
     })
-    /** The override row's mode and state words' key prefixes (src/overrides OVERRIDE_MODE, OVERRIDE_STATE). */
-    const OVERRIDE_KEY = Object.freeze({ mode: 'overrideMode.', state: 'overrideState.' })
     /** The `approval.port` bounds (src/settings/constants.js PORT_RANGE). */
     const PORT_RANGE = Object.freeze({ min: 0, max: 65535 })
-    /** The approval listener's healthy status (mcp/oauth-web LISTENER_STATUS.ok); any other is shown as its code. */
+    /** The approval listener's healthy status (mcp/oauth-web LISTENER_STATUS.ok); any other is shown by its words. */
     const LISTENER_OK = 'ok'
-    /** The approval status words' key prefix (one key per CONNECTOR_STATUS code). */
-    const APPROVAL_STATUS_KEY = 'approval.'
+    /**
+     * The connector's limits, in src/config.js LIMITS order, with the design's copy key of each. A browser chunk
+     * cannot import that Node module: change both together.
+     */
+    const LIMITS = Object.freeze([
+      Object.freeze({ field: 'maxQueuedInputs', k: 'cn.limit.queue' }),
+      Object.freeze({ field: 'argumentExcerptBytes', k: 'cn.limit.callBytes' }),
+      Object.freeze({ field: 'maxMessageBytes', k: 'cn.limit.messageBytes' }),
+      Object.freeze({ field: 'readSessionMessages', k: 'cn.limit.readMessages' }),
+      Object.freeze({ field: 'readSessionBytes', k: 'cn.limit.readBytes' }),
+    ])
+    /** Override rows: the state words of src/overrides OVERRIDE_STATE drawn with the kit's words where it has them. */
+    const OVERRIDE = Object.freeze({ active: 'active', disabled: 'disabled', modeKey: 'overrideMode.', stateKey: 'overrideState.' })
     /** Scripting hooks (data attributes) for the page's parts. */
     const DATA = Object.freeze({
       root: 'data-dsh-connector-tokens',
       row: 'data-dsh-connector-token-row',
+      group: 'data-dsh-connector-token-group',
       newToken: 'data-dsh-connector-new-token',
       notice: 'data-dsh-connector-notice',
       reveal: 'data-dsh-connector-reveal',
-      copy: 'data-dsh-connector-copy',
-      pair: 'data-dsh-connector-pair',
-      connected: 'data-dsh-connector-connected',
+      agent: 'data-dsh-connector-sidebar-agent',
       approval: 'data-dsh-connector-approval',
       limits: 'data-dsh-connector-limits',
-      setting: 'data-dsh-connector-setting',
-      overrides: 'data-dsh-connector-overrides',
       override: 'data-dsh-connector-override',
     })
-    const ACCESS_BADGE = Object.freeze({ 'fishball-published': 'publishedUrl', 'connector-override': 'connectorOverride' })
-    /** The key that saves a field, as its blur does, and the key that discards its unsaved text. */
-    const ENTER_KEY = 'Enter'
-    const ESCAPE_KEY = 'Escape'
     /**
      * How often the page re-reads the connector's read-only state (pair rows, the approval
      * listener) while it is mounted and the document is visible (review UI-04): pairing, a
@@ -137,323 +133,87 @@ window.__ModuleLoader__.load({
     const STATE_POLL_MS = 1000
     /** The read-only state's three conditions: not read yet, read, or its last read failed. */
     const STATE_READ = Object.freeze({ loading: 'loading', ok: 'ok', failed: 'failed' })
-    /** Every limit's minimum (src/config.js MIN.count): the Host's schema refuses anything below it. */
-    const LIMIT_MIN = 1
+    /** The kit Card's `state` values this page sets (client.settings-kit.js Card). */
+    const CARD_STATE = Object.freeze({ loading: 'loading', unavailable: 'unavailable', readonly: 'readonly' })
+    /** A token's group by its pair state: the keys of GROUP below. */
+    const GROUP_ID = Object.freeze({ connected: 'connected', offline: 'offline', unused: 'unused' })
     /**
-     * The connector's limits, in src/config.js LIMITS order. A browser chunk cannot import that
-     * Node module, so the field names are written here once more: change both together.
+     * A token's group on Access tokens and the filter's values: by its pair state (design: Connected, Offline,
+     * Never paired), with the copy key of each group's label and tip and the tone of its state dot.
      */
-    const LIMIT_FIELDS = Object.freeze(['maxQueuedInputs', 'argumentExcerptBytes', 'maxMessageBytes', 'readSessionMessages', 'readSessionBytes'])
+    const GROUP = Object.freeze({
+      [GROUP_ID.connected]: Object.freeze({ k: 'cn.token.connected', tone: 'ok' }),
+      [GROUP_ID.offline]: Object.freeze({ k: 'cn.token.offline', tone: 'bad' }),
+      [GROUP_ID.unused]: Object.freeze({ k: 'cn.token.unused', tone: 'idle' }),
+    })
+    const ALL = 'all'
+    /** A long group shows this many rows, then "Show {n} more" (mockup.js UNUSED_SHOWN). */
+    const GROUP_SHOWN = 4
+    /** The Sidebar row's source words (src/ui/constants.js SIDEBAR_SOURCE → the kit's words). */
+    const SOURCE_WORD = Object.freeze({ override: 'override', exposed: 'fromFishball', agent: 'fromAgent', local: 'localDefault', none: 'notSet' })
+    /** SIDEBAR_SOURCE.none: an entry the state route did not describe (yet). */
+    const NO_SOURCE = 'none'
+    /** The design's placeholder for a URL that is not set (mockup.js sidebarItem). */
+    const NO_URL = '—'
+    const SEPARATOR = ' · '
+    /** The ⋯ menu's two items. */
+    const MENU = Object.freeze({ toggle: 'toggle', remove: 'remove', glyph: '⋯' })
     /**
-     * Inline layout: the settings page adds no style sheet (R-ARCH-03; only the marks part, a part of
-     * its own since DESIGN.md §28, mounts one), so every rule is an inline style and
-     * every interactive state (focus, hover, disabled) comes from DSH's primitives. Colours, fonts and
-     * radii are DSH's theme tokens (dsh-client-ui-theme), so light and dark both follow DSH. DSH has
-     * no spacing tokens; the gaps copy its Plugins page (detailSections 32px, detailSection 12px) and
-     * its settings field (SettingsValueField: 12px rows, 6px inside, a 0.5px l2 rule between rows).
-     * The page is three sections (tokens, the approval page, the limits), each a titled card of rows,
-     * so it reads as one of DSH's own settings pages.
+     * The order buttons: a step and the arrow each one draws. The design gives the buttons no words, so each
+     * button's accessible name is the copy's 'Order' label, the agent's name and its arrow (read out as "up
+     * arrow" / "down arrow"), which keeps every button's name distinct without new words.
      */
-    const GAP = Object.freeze({ page: '32px', section: '12px', row: '12px', item: '8px', tight: '6px', column: '24px', icon: '4px', hairline: '2px' })
-    /**
-     * `control`: a setting's input beside its words. `column`: the narrowest a row's part gets
-     * before the row stacks (UI-FIX-D: at 390 px the words were squeezed beside the inputs and the
-     * pair line touched the switch). The page has no style sheet for a media query, so a row stacks
-     * by flex wrapping: its words keep at least `column` beside the control, else they take a line
-     * of their own and the control the next one.
-     */
-    const SIZE = Object.freeze({ control: '240px', column: '240px', iconButton: '28px', dot: 8, icon: 14, noticeIcon: 16 })
-    /**
-     * The wrapping row's two shares: the words take every free pixel (`fill`, the Every Layout
-     * "sidebar" pattern), so on one line the control stays at its `control` basis; each part fills
-     * its own line once the row stacks.
-     */
-    const GROW = Object.freeze({ fill: 999, one: 1 })
-    const TOKEN = Object.freeze({
-      label: 'var(--dsw-alias-label-primary)',
-      secondary: 'var(--dsw-alias-label-secondary)',
-      tertiary: 'var(--dsw-alias-label-tertiary)',
-      error: 'var(--dsw-alias-state-error-primary)',
-      rule: '.5px solid var(--dsw-alias-border-l2)',
-      frame: '.5px solid var(--dsw-alias-border-l3)',
-      card: 'var(--dsw-alias-bg-layer-1)',
-      code: 'var(--dsw-alias-markdown-code-block)',
-      codeFont: 'var(--dsw-font-markdown-code-font-family)',
-      radius: 'var(--dsw-radius-md)',
-      radiusSmall: 'var(--dsw-radius-sm)',
-      body: 'var(--dsw-font-xs-13)',
-      // DSH's danger tint (its Tag's `danger` tone mixes the error colour at 10%).
-      errorTint: 'color-mix(in srgb, var(--dsw-alias-state-error-primary) 8%, transparent)',
-      errorFrame: '.5px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 30%, transparent)',
-      errorBar: '3px solid var(--dsw-alias-state-error-primary)',
-    })
-    /** DSH's type steps the page uses (its settings field: 12/18 captions, 13/20 body, 14/20 headings). */
-    const TYPE = Object.freeze({
-      caption: Object.freeze({ fontSize: '12px', lineHeight: '18px' }),
-      body: Object.freeze({ fontSize: '13px', lineHeight: '20px' }),
-      heading: Object.freeze({ fontSize: '14px', lineHeight: '20px', fontWeight: 500 }),
-    })
-    /**
-     * A wrapping row's two parts (SIZE.column, GROW): the words (`main`) first, at least `column`
-     * wide and taking the free space; the control or tools (`end`) beside them while both fit, else
-     * on a line of their own. `endTools` keeps its own size and sits at the line's end either way.
-     */
-    const WRAP = Object.freeze({
-      row: Object.freeze({ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: GAP.column, rowGap: GAP.item, minWidth: 0 }),
-      main: Object.freeze({ flex: `${GROW.fill} 1 ${SIZE.column}`, minWidth: 0 }),
-      end: Object.freeze({ flex: `${GROW.one} 1 ${SIZE.control}`, minWidth: 0 }),
-      endTools: Object.freeze({ flex: 'none', marginInlineStart: 'auto' }),
-    })
-    const STYLE = Object.freeze({
-      page: Object.freeze({ display: 'grid', gap: GAP.page, color: TOKEN.label, font: TOKEN.body }),
-      section: Object.freeze({ display: 'grid', gap: GAP.section, minWidth: 0 }),
-      head: Object.freeze({ display: 'flex', alignItems: 'baseline', gap: GAP.item }),
-      heading: Object.freeze({ margin: 0, ...TYPE.heading }),
-      count: Object.freeze({ color: TOKEN.secondary, ...TYPE.caption }),
-      lead: Object.freeze({ margin: 0, color: TOKEN.secondary, ...TYPE.caption }),
-      hint: Object.freeze({ margin: 0, color: TOKEN.tertiary, ...TYPE.caption }),
-      error: Object.freeze({ margin: 0, color: TOKEN.error, ...TYPE.caption }),
-      card: Object.freeze({ display: 'grid', minWidth: 0, border: TOKEN.frame, borderRadius: TOKEN.radius, background: TOKEN.card, overflow: 'hidden' }),
-      list: Object.freeze({ listStyle: 'none', margin: 0, padding: 0, display: 'grid' }),
-      cardRow: Object.freeze({ padding: `${GAP.row} 16px`, minWidth: 0 }),
-      cardRule: Object.freeze({ borderTop: TOKEN.rule }),
-      // Fit a single summary line where space allows; on narrow pages move the controls together.
-      tokenLine: Object.freeze({ ...WRAP.row, columnGap: GAP.row }),
-      tokenMain: Object.freeze({ ...WRAP.main, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: GAP.row }),
-      ellipsis: Object.freeze({ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }),
-      tokenTitle: Object.freeze({ margin: 0, maxWidth: SIZE.column, ...TYPE.heading }),
-      effective: Object.freeze({ display: 'flex', alignItems: 'center', minWidth: 0, maxWidth: '100%', gap: GAP.tight, color: TOKEN.secondary, ...TYPE.caption }),
-      urlSummary: Object.freeze({ flex: '1 1 min(100%, 120px)' }),
-      badge: Object.freeze({ flex: 'none', borderRadius: TOKEN.radiusSmall, background: 'var(--dsw-alias-bg-layer-2)', paddingInline: GAP.tight }),
-      overrideBadge: Object.freeze({ background: 'color-mix(in srgb, currentColor 10%, transparent)' }),
-      tokenEditor: Object.freeze({ display: 'grid', gap: GAP.item }),
-      tokenEditorRule: Object.freeze({ marginTop: GAP.row, paddingTop: GAP.row, borderTop: TOKEN.rule }),
-      tokenTools: Object.freeze({ ...WRAP.endTools, display: 'flex', alignItems: 'center', gap: GAP.icon }),
-      switchGap: Object.freeze({ marginInlineEnd: GAP.item, display: 'inline-flex' }),
-      iconButton: Object.freeze({ width: SIZE.iconButton, padding: 0 }),
-      pair: Object.freeze({ display: 'flex', alignItems: 'center', gap: GAP.tight, color: TOKEN.tertiary, ...TYPE.caption, minWidth: 0, maxWidth: SIZE.column, whiteSpace: 'nowrap' }),
-      statusText: Object.freeze({ flex: 'none' }),
-      actions: Object.freeze({ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: GAP.item }),
-      // DSH's settings row (its general settings rows: words, then the control at the row's end, a
-      // 24px gap) as two wrapping lines with the same shares (WRAP): the label (title, input), then
-      // the hint under the title and the errors under the input. On a narrow page each part takes a
-      // line of its own: title, input, hint, errors (DSH's settings field order: input, then hint).
-      setting: Object.freeze({ ...WRAP.row, rowGap: GAP.hairline, alignItems: 'flex-start' }),
-      settingLabel: Object.freeze({ ...WRAP.row, flex: '1 1 100%' }),
-      settingTitle: Object.freeze({ ...WRAP.main, fontWeight: TYPE.heading.fontWeight, lineHeight: TYPE.body.lineHeight }),
-      settingControl: Object.freeze({ ...WRAP.end, display: 'grid' }),
-      settingHint: Object.freeze({ ...WRAP.main, display: 'grid', gap: GAP.icon }),
-      settingError: Object.freeze({ ...WRAP.end, display: 'grid', color: TOKEN.error, ...TYPE.caption }),
-      status: Object.freeze({ margin: 0, display: 'flex', alignItems: 'center', gap: GAP.tight, ...TYPE.caption }),
-      // The words in the label colour (full contrast on the tint); the error colour is the tint, the
-      // frame, the start bar and the icon, so the box still reads as an error.
-      notice: Object.freeze({ margin: 0, display: 'flex', alignItems: 'flex-start', gap: GAP.item, padding: '10px 12px', border: TOKEN.errorFrame, borderInlineStart: TOKEN.errorBar, borderRadius: TOKEN.radiusSmall, background: TOKEN.errorTint, color: TOKEN.label, lineHeight: TYPE.body.lineHeight }),
-      noticeIcon: Object.freeze({ flex: 'none', marginTop: '2px', color: TOKEN.error }),
-      revealBody: Object.freeze({ display: 'grid', gap: GAP.section }),
-      value: Object.freeze({ margin: 0, padding: '12px 14px', border: TOKEN.frame, borderRadius: TOKEN.radiusSmall, background: TOKEN.code, fontFamily: TOKEN.codeFont, ...TYPE.body, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap', userSelect: 'all' }),
-    })
-    // The Fishball placement has one enclosing card. Auto-fit keeps paired fields side by
-    // side where there is room, and drops to one column without a viewport breakpoint.
-    const COMPACT = Object.freeze({
-      page: Object.freeze({ ...STYLE.card, ...STYLE.section, padding: GAP.row, overflow: 'visible' }),
-      rule: Object.freeze({ ...STYLE.cardRule, paddingTop: GAP.row }),
-      fields: Object.freeze({ display: 'grid', gap: GAP.row, gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 180px), 1fr))' }),
-      field: Object.freeze({ display: 'grid', gap: GAP.tight, minWidth: 0 }),
-      statusHead: Object.freeze({ ...STYLE.head, flexWrap: 'wrap', justifyContent: 'space-between' }),
-      list: Object.freeze({ ...STYLE.list, gap: GAP.item }),
-      token: Object.freeze({ ...STYLE.card, overflow: 'visible' }),
-      disclosure: Object.freeze({ ...TYPE.heading, cursor: 'pointer' }),
-      disclosedFields: Object.freeze({ marginTop: GAP.row }),
-    })
-    /** DSH's StateDot states the pair line and the listener line use (dsh-client-ui-primitives StateDot). */
-    const DOT = Object.freeze({ on: 'done', off: 'idle', problem: 'error' })
-    /** A local editor identity that cannot match a persisted key or enter the settings list. */
-    const NEW_TOKEN_ROW = Symbol()
-    const EMPTY_TOKEN_DRAFT = Object.freeze({ label: '', url: '' })
-    /** Only one page-level token write may run at a time. */
-    const BUSY = Object.freeze({ none: null, saving: 'saving', creating: 'creating' })
-    /** The Copy button's outcome, by its message key. */
-    const COPY = Object.freeze({ done: 'copied', failed: 'copyFailed' })
-    /** Separates a duplicated entry key from a row index in a React key. */
-    const DUPLICATE_ROW = '#'
-    /** A step in the list for the reorder buttons. */
-    const MOVE = Object.freeze({ up: -1, down: 1 })
+    const MOVE = Object.freeze({ up: Object.freeze({ step: -1, arrow: '↑' }), down: Object.freeze({ step: 1, arrow: '↓' }) })
+    const ICON = 14
     /** The marks part's chunk (beside this file: DSH serves only client.<name>.js there), its effect label and its load-failure line. */
     const MARKS = Object.freeze({ chunk: './client.marks.js', effect: 'dsh-connector: marks part', unavailable: 'dsh-connector: part unavailable' })
-    /**
-     * The settings pages of the bundled members (client.amenities.js: dsh-connector-adapter and
-     * dsh-connector-watchdog have no browser code). The connector depends on both and its patch
-     * inserts their rows, so it carries their pages, as the dsh-connector-amenities umbrella did.
-     */
-    const AMENITIES = Object.freeze({ chunk: './client.amenities.js', effect: 'dsh-connector: amenities part', unavailable: MARKS.unavailable })
+    /** The bundled members' cards and Configure pages (client.amenities.js), started with the kit. */
+    const AMENITIES = Object.freeze({ chunk: './client.amenities.js', effect: 'dsh-connector: settings parts', unavailable: MARKS.unavailable })
 
+    /** The shipped words this page still uses (refusals, notices, the reveal); every other word is the kit's copy. */
     const en = {
-      title: 'Connector',
+      lang: 'en',
       summary: 'Tokens for agents that connect to this DSH.',
-      tokens: 'Tokens',
-      approvalSection: 'Approval page',
-      loading: 'Loading…',
-      label: 'Label',
-      edit: 'Edit',
-      labelChanged: 'The label changed elsewhere. Cancel and reopen the editor to see the latest value.',
       labelEmpty: 'No label',
-      cancel: 'Cancel',
-      enabled: 'On',
-      up: 'Move up',
-      down: 'Move down',
-      remove: 'Delete',
-      save: 'Save',
-      saving: 'Saving…',
-      discard: 'Discard',
+      idPrefix: 'ID:',
       saveFailed: 'The settings were not saved.',
-      labelSaveAfterUrlFailed: 'URL saved. Label not saved.',
-      fieldRefused: 'Could not confirm the change. Check the current value and try again if needed.',
-      fieldUnconfirmed: 'Could not confirm the save: {reason}',
-      changedElsewhere: 'This setting was changed elsewhere meanwhile. Leave the field or press Enter again to save your value over it, or press Esc to keep the new one.',
       stateFailed: 'The connector\'s status could not be read ({code}).',
-      retry: 'Retry',
-      quickAccessUrl: 'Quick access URL',
-      quickAccessOverride: 'Override URL',
-      quickAccessPlaceholder: 'https://',
-      noQuickAccessUrl: 'None',
-      lastKnownUrl: '{value} (last known)',
-      publishedUrl: 'Fishball',
-      connectorOverride: 'Override',
-      quickAccessClear: 'Use Fishball URL',
       quickAccessClearFailed: 'Could not restore the Fishball URL.',
       quickAccessFailed: 'Could not save the override.',
       quickAccessInvalid: 'Enter an absolute HTTP(S) URL without credentials.',
-      readOnly: 'This deployment stores settings read-only.',
-      unavailable: 'The connector is not loaded, so its tokens cannot be managed right now.',
-      newToken: 'New token',
       createFailed: 'No token was created ({code}).',
       notice: 'These tokens are duplicated or were added by hand, so they refuse service until this is fixed: {labels}. Delete them and create new ones.',
       noticeSeparator: '; ',
       labelSeparator: ', ',
-      revealTitle: 'Your new token',
       revealHint: 'Copy it now: this is the only time it is shown. If you lose it, delete the token and create a new one.',
-      copy: 'Copy',
       copied: 'Copied',
       copyFailed: 'Copy failed; select the token and copy it by hand.',
-      close: 'Close',
-
-      unpaired: 'Not paired',
-      connected: 'Connected',
-      offline: 'Not connected',
-
-      lastSeen: 'last seen {at}',
-      neverSeen: 'never seen',
-      idPrefix: 'ID:',
-      dshName: 'DSH name',
-      dshNameHint: 'The name the approval page shows for this DSH. Empty: this DSH shows as <device name>-DSH.',
-      approvalPort: 'Approval page port',
-      approvalHint: 'Browser agents sign in on this port of DSH\'s host.',
-      approvalStatus: 'Approval page: {status}',
-      approvalOk: 'listening on port {port}',
       'approval.approval-port-in-use': 'the port is in use; it is tried again every 30 seconds. Choose another port or free this one.',
-      limits: 'Safety limits',
-      invalid: 'Enter a whole number.',
-      'field.maxQueuedInputs': 'Events queued for an agent and not yet taken',
-      'field.argumentExcerptBytes': 'Bytes of a request\'s call the managing agent sees',
-      'field.maxMessageBytes': 'Bytes in one message',
-      'field.readSessionMessages': 'Messages session_read returns',
-      'field.readSessionBytes': 'Bytes session_read returns',
-      'compactField.maxQueuedInputs': 'Queued events',
-      'compactField.argumentExcerptBytes': 'Request call excerpt (bytes)',
-      'compactField.maxMessageBytes': 'Message size (bytes)',
-      'compactField.readSessionMessages': 'Session read (messages)',
-      'compactField.readSessionBytes': 'Session read (bytes)',
-      overrides: 'Tool overrides',
-      overrideSeparator: ' · ',
       'overrideMode.wrap': 'Wrap',
       'overrideMode.replace': 'Replace',
-      'overrideState.active': 'Active',
       'overrideState.shadowed': 'Shadowed',
-      'overrideState.disabled': 'Off',
     }
     const zh = {
-      'compactField.maxQueuedInputs': '排队事件数',
-      'compactField.argumentExcerptBytes': '请求调用摘要（字节）',
-      'compactField.maxMessageBytes': '消息大小（字节）',
-      'compactField.readSessionMessages': '读取会话（消息条数）',
-      'compactField.readSessionBytes': '读取会话（字节）',
-      title: '连接器',
+      lang: 'zh',
       summary: '连接到此 DSH 的 agent 所用的 token。',
-      tokens: 'Token',
-      approvalSection: '授权页面',
-      loading: '加载中…',
-      label: '标签',
-      edit: '编辑',
-      labelChanged: '标签已在别处更新。请取消后重新编辑以查看最新标签。',
       labelEmpty: '无标签',
-      cancel: '取消',
-      enabled: '启用',
-      up: '上移',
-      down: '下移',
-      remove: '删除',
-      save: '保存',
-      saving: '保存中…',
-      discard: '放弃',
+      idPrefix: 'ID:',
       saveFailed: '设置没有保存。',
-      labelSaveAfterUrlFailed: 'URL 已保存。标签未保存。',
-      fieldRefused: '无法确认更改是否生效。请检查当前值，必要时重试。',
-      fieldUnconfirmed: '无法确认保存结果：{reason}',
-      changedElsewhere: '此设置已在别处被修改。再次离开此字段或按 Enter 将用你的值覆盖它，按 Esc 则保留新值。',
       stateFailed: '无法读取连接器的状态（{code}）。',
-      retry: '重试',
-      quickAccessUrl: '快速访问 URL',
-      quickAccessOverride: '覆盖 URL',
-      quickAccessPlaceholder: 'https://',
-      noQuickAccessUrl: '无',
-      lastKnownUrl: '{value}（上次读取）',
-      publishedUrl: 'Fishball',
-      connectorOverride: '覆盖',
-      quickAccessClear: '使用 Fishball URL',
       quickAccessClearFailed: '未能恢复 Fishball URL。',
       quickAccessFailed: '无法保存覆盖 URL。',
       quickAccessInvalid: '请输入不含凭据的绝对 HTTP(S) URL。',
-      readOnly: '本部署的设置是只读的。',
-      unavailable: '连接器未加载，暂时无法管理它的 token。',
-      newToken: '新建 token',
       createFailed: '没有创建 token（{code}）。',
       notice: '这些 token 重复或是手动添加的，在修复之前拒绝服务：{labels}。请删除它们并新建。',
       noticeSeparator: '；',
       labelSeparator: '、',
-      revealTitle: '你的新 token',
       revealHint: '请现在复制：它只显示这一次。如果丢失，请删除该 token 并新建一个。',
-      copy: '复制',
       copied: '已复制',
       copyFailed: '复制失败；请选中 token 手动复制。',
-      close: '关闭',
-
-      unpaired: '未配对',
-      connected: '已连接',
-      offline: '未连接',
-
-      lastSeen: '最近一次 {at}',
-      neverSeen: '从未连接',
-      idPrefix: 'ID:',
-      dshName: 'DSH 名称',
-      dshNameHint: '授权页面为此 DSH 显示的名称。留空则此 DSH 显示为 <设备名称>-DSH。',
-      approvalPort: '授权页面端口',
-      approvalHint: '浏览器 agent 在 DSH 主机的这个端口上登录。',
-      approvalStatus: '授权页面：{status}',
-      approvalOk: '正在监听端口 {port}',
       'approval.approval-port-in-use': '端口被占用；每 30 秒重试一次。请换一个端口或释放此端口。',
-      limits: '安全限制',
-      invalid: '请输入整数。',
-      'field.maxQueuedInputs': '为 agent 排队、尚未取走的事件',
-      'field.argumentExcerptBytes': '管理 agent 可见的请求调用字节数',
-      'field.maxMessageBytes': '单条消息字节数',
-      'field.readSessionMessages': 'session_read 返回的消息数',
-      'field.readSessionBytes': 'session_read 返回的字节数',
-      overrides: '工具覆盖',
-      overrideSeparator: ' · ',
       'overrideMode.wrap': '包装',
       'overrideMode.replace': '替换',
-      'overrideState.active': '生效',
       'overrideState.shadowed': '被遮蔽',
-      'overrideState.disabled': '关闭',
     }
 
     const routeUrl = (path) => new URL(path, document.baseURI).toString()
@@ -615,435 +375,24 @@ window.__ModuleLoader__.load({
       return { ok: false, code: ROUTE.unreadable }
     }
 
-    /** The settings list as the page edits it: `{label, enabled, key}` items only. */
+    /** The settings list as the page edits it: `{label, enabled, key}` items, and a boolean `sidebar` kept as saved. */
     const listOf = (value) => (Array.isArray(value?.[PAGE.tokensField]) ? value[PAGE.tokensField] : [])
-      .map((item) => ({ label: typeof item?.label === 'string' ? item.label : '', enabled: item?.enabled === true, key: typeof item?.key === 'string' ? item.key : '' }))
-    const sameList = (a, b) => JSON.stringify(a) === JSON.stringify(b)
-
-    /** The duplicate notice (R3, R5): labels only, one group per problem, in DSH's danger tint. */
-    function Notice({ t, notice }) {
-      if (notice === null) return null
-      const labels = notice.labels.map((group) => group.join(t('labelSeparator'))).join(t('noticeSeparator'))
-      return h('p', { style: STYLE.notice, role: 'alert', [DATA.notice]: notice.code },
-        // DSH's icons take no style prop, so the glyph's offset sits on a wrapper.
-        h('span', { style: STYLE.noticeIcon, 'aria-hidden': true }, h(IconWarningOutlineRegular, { size: SIZE.noticeIcon })),
-        h('span', null, t('notice', { labels })))
-    }
-
-    /**
-     * The one-time reveal (AUTH-ST-08): open while `value` is set. Copy writes the clipboard; Close
-     * calls `onClose`, which drops the value from the page.
-     */
-    function Reveal({ t, value, onClose }) {
-      const [copy, setCopy] = React.useState(null)
-      const copyValue = async () => {
-        try { await navigator.clipboard.writeText(value); setCopy(COPY.done) } catch { setCopy(COPY.failed) }
-      }
-      // A done copy swaps Copy's glyph for a check; the words stay, and the status line says it.
-      const copied = copy === COPY.done
-      return h(Modal, {
-        open: true,
-        onClose,
-        closeLabel: t('close'),
-        title: t('revealTitle'),
-        footer: h(React.Fragment, null,
-          h(Button, { type: 'button', variant: 'outline', icon: h(copied ? IconCheckOutlineRegular : IconCopyOutlineRegular, { size: SIZE.icon }), [DATA.copy]: true, onClick: () => void copyValue() }, t('copy')),
-          h(Button, { type: 'button', variant: 'primary', onClick: onClose }, t('close'))),
-      },
-        h('div', { style: STYLE.revealBody },
-          h('p', { style: STYLE.lead }, t('revealHint')),
-          h('pre', { style: STYLE.value, [DATA.reveal]: true }, value),
-          copy === null ? null : h('p', { style: copied ? STYLE.hint : STYLE.error, role: 'status' }, t(copy))))
-    }
-
-    /** Pair identity is read-only, and a failed state read must not claim a token is unpaired. */
-    function TokenIdentity({ t, pair, known }) {
-      if (!known && !pair?.paired) return null
-      const paired = pair?.paired === true
-      const name = paired ? pair.name ?? [t('idPrefix'), pair.id].join(' ') : null
-      const seen = paired ? (pair.lastSeenAt === null ? t('neverSeen') : t('lastSeen', { at: new Date(pair.lastSeenAt).toLocaleString() })) : undefined
-      const status = t(paired ? pair.connected ? 'connected' : 'offline' : 'unpaired')
-      return h('span', { style: STYLE.pair, [DATA.pair]: paired ? 'paired' : 'unpaired', [DATA.connected]: paired ? pair.connected : undefined },
-        name && h('span', { style: STYLE.ellipsis, title: name }, name),
-        paired && h(StateDot, { state: pair.connected ? DOT.on : DOT.off, size: SIZE.dot }),
-        h('span', { style: STYLE.statusText, title: seen }, status))
-    }
-
-    function TokenAccess({ t, pair, known }) {
-      if (!known && !pair?.quickAccessUrl) return null
-      const url = pair?.quickAccessUrl
-      const source = ACCESS_BADGE[pair?.quickAccessSource] ?? 'noQuickAccessUrl'
-      const value = known || !url ? url : t('lastKnownUrl', { value: url })
-      return h('span', { style: url ? { ...STYLE.effective, ...STYLE.urlSummary } : STYLE.effective, title: t('quickAccessUrl') },
-        value && h('span', { style: STYLE.ellipsis, title: value }, value),
-        h('span', { style: source === 'connectorOverride' ? { ...STYLE.badge, ...STYLE.overrideBadge } : STYLE.badge }, t(source)))
-    }
-
-    /** A card row's style: every row after the first carries the l2 rule above it (DSH's settings list). */
-    const RULED_ROW = Object.freeze({ ...STYLE.cardRow, ...STYLE.cardRule })
-    const cardRowStyle = (index) => (index === 0 ? STYLE.cardRow : RULED_ROW)
-
-    /** An icon-only ghost button: its words are its name and tooltip, so it reads the same without the glyph. */
-    const iconButton = (Icon, label, props) => h(Button, { type: 'button', size: 'sm', variant: 'ghost', 'aria-label': label, title: label, style: STYLE.iconButton, ...props }, h(Icon, { size: SIZE.icon }))
-
-    const tokenButton = (t, label, props) => h(Button, { type: 'button', size: 'sm', variant: 'outline', ...props }, t(label))
-
-    async function saveAccessOverride(entryKey, url) {
-      const answer = await call(ROUTE.quickAccess, { ...ROUTE.post, body: JSON.stringify({ entryKey, url }) })
-      if (answer.ok) return null
-      if (url === null) return 'quickAccessClearFailed'
-      return answer.code === ROUTE.invalidArguments ? 'quickAccessInvalid' : 'quickAccessFailed'
-    }
-
-    function TokenEditor({ t, draft, update, close, save, disabled, urlDisabled, publishedUrl, changed }) {
-      const keyDown = (event) => {
-        if (event.nativeEvent?.isComposing || disabled) return
-        if (event.key === ESCAPE_KEY) { event.preventDefault(); close() }
-        if (event.key === ENTER_KEY && changed) { event.preventDefault(); void save() }
-      }
-      const field = (name, value, change, props) => h('label', { style: COMPACT.field }, t(name), h(Input, {
-        value, onChange: (event) => change(event.target.value), onKeyDown: keyDown, ...props,
+      .map((item) => ({
+        label: typeof item?.label === 'string' ? item.label : '', enabled: item?.enabled === true, key: typeof item?.key === 'string' ? item.key : '',
+        ...(typeof item?.sidebar === 'boolean' ? { sidebar: item.sidebar } : {}),
       }))
-      return h('div', { style: STYLE.tokenEditor },
-        h('div', { style: COMPACT.fields },
-          field('label', draft.label, (label) => update({ label }), { type: 'text', autoFocus: true, disabled }),
-          field('quickAccessOverride', draft.url, (url) => update({ url }), { type: 'url', placeholder: publishedUrl ?? t('quickAccessPlaceholder'), disabled: disabled || urlDisabled })),
-        h('div', { style: STYLE.actions },
-          tokenButton(t, 'quickAccessClear', { variant: 'ghost', disabled: disabled || urlDisabled || draft.url === '', onClick: () => update({ url: '' }) }),
-          tokenButton(t, 'cancel', { disabled, onClick: close }),
-          tokenButton(t, 'save', { variant: 'primary', disabled: disabled || !changed, onClick: () => void save() })))
-    }
-
-    function TokenEntry({ compact, index, entryKey, summary, editor, problem }) {
-      return h('li', { style: compact ? COMPACT.token : index === 0 ? undefined : STYLE.cardRule, [DATA.row]: entryKey },
-        h('div', { style: STYLE.cardRow }, summary,
-          editor && (summary ? h('div', { style: STYLE.tokenEditorRule }, editor) : editor),
-          problem && h('p', { style: STYLE.error, role: 'alert' }, problem)))
-    }
-
-    function NewTokenRow({ t, compact, index, disabled, create, close }) {
-      const [draft, setDraft] = React.useState(EMPTY_TOKEN_DRAFT)
-      const [problem, setProblem] = React.useState(null)
-      const saving = React.useRef(false)
-      const changed = draft.label.trim() !== ''
-      const update = (patch) => { setProblem(null); setDraft((current) => ({ ...current, ...patch })) }
-      const save = async () => {
-        if (disabled || saving.current || !changed) return
-        saving.current = true
-        setProblem(null)
-        try {
-          const error = await create(draft.label)
-          if (error) setProblem(error)
-        } finally { saving.current = false }
-      }
-      // Overrides belong to a connected, enabled pair, which does not exist before creation.
-      const editor = h(TokenEditor, { t, draft, update, close, save, disabled, urlDisabled: true, changed })
-      return h(TokenEntry, { compact, index, editor, problem })
-    }
-
-    function TokenRow({ t, item, index, count, disabled, edit, pair, known, compact, readState, prepareRename, dirty, activeRow, setActiveRow, rowKey }) {
-      const [draft, setDraft] = React.useState(null)
-      const [busy, setBusy] = React.useState(false)
-      const [problem, setProblem] = React.useState(null)
-      const saving = React.useRef(false)
-      const trigger = React.useRef(null)
-      const restoreFocus = React.useRef(false)
-      const editing = activeRow === rowKey && draft !== null
-      const override = pair?.quickAccessOverride ?? ''
-      const urlDisabled = !known || !item.enabled || !pair?.enabled || !pair?.connected || !pair?.paired
-      // An untouched URL follows the latest read; a label-only edit must never write it.
-      const nextUrl = draft?.url?.trim()
-      const urlChanged = editing && nextUrl !== undefined && nextUrl !== override
-      const labelChanged = editing && draft.label !== draft.baseLabel
-      const changed = (labelChanged || urlChanged) && !(urlChanged && urlDisabled)
-      React.useEffect(() => {
-        if (!editing && !busy && restoreFocus.current) {
-          restoreFocus.current = false
-          // Don't pull focus back from another control reached while the save was pending.
-          if (document.activeElement === document.body) trigger.current?.focus()
-        }
-      }, [editing, busy])
-      const close = () => {
-        restoreFocus.current = true
-        setDraft(null)
-        setProblem(null)
-        setActiveRow((current) => current === rowKey ? null : current)
-      }
-      const update = (patch) => {
-        setProblem(null)
-        setDraft((current) => ({ ...current, ...patch }))
-      }
-      const save = async () => {
-        if (disabled || dirty || !changed || saving.current) return
-        const rename = labelChanged ? prepareRename(index, draft.label, draft.baseLabel) : null
-        if (typeof rename === 'string') { setProblem(rename); return }
-        saving.current = true
-        setBusy(true)
-        setProblem(null)
-        try {
-          // Validate and save the URL first: a rejected URL must not commit a label edit.
-          if (urlChanged) {
-            const error = await saveAccessOverride(item.key, nextUrl || null)
-            if (error !== null) { setProblem(error); return }
-            setDraft((current) => ({ ...current, url: undefined }))
-            await readState()
-          }
-          if (rename !== null && !(await rename())) {
-            setProblem(urlChanged ? 'labelSaveAfterUrlFailed' : 'saveFailed')
-            return
-          }
-          close()
-        } finally {
-          saving.current = false
-          setBusy(false)
-        }
-      }
-      const toolsDisabled = disabled || activeRow !== null
-      const tools = h('div', { style: STYLE.tokenTools },
-        tokenButton(t, 'edit', { ref: trigger, 'aria-expanded': editing, disabled: toolsDisabled || dirty,
-          onClick: () => { setDraft({ label: item.label, baseLabel: item.label }); setActiveRow(rowKey) } }),
-        h('span', { style: STYLE.switchGap }, h(Switch, { checked: item.enabled, label: t('enabled'), title: t('enabled'), disabled: toolsDisabled, onChange: (on) => edit.enabled(index, on) })),
-        iconButton(IconChevronUpOutlineRegular, t('up'), { disabled: toolsDisabled || index === 0, onClick: () => edit.move(index, MOVE.up) }),
-        iconButton(IconChevronDownOutlineRegular, t('down'), { disabled: toolsDisabled || index === count - 1, onClick: () => edit.move(index, MOVE.down) }),
-        iconButton(IconTrashOutlineRegular, t('remove'), { disabled: toolsDisabled, onClick: () => edit.remove(index) }))
-      const label = item.label || t('labelEmpty')
-      const summary = h('div', { style: STYLE.tokenLine },
-        h('div', { style: STYLE.tokenMain },
-          h('h4', { style: { ...STYLE.tokenTitle, ...STYLE.ellipsis }, title: label }, label),
-          h(TokenIdentity, { t, pair, known }), h(TokenAccess, { t, pair, known })), tools)
-      const editor = editing && h(TokenEditor, { t, draft: { ...draft, url: draft.url ?? override }, update, close, save, disabled: disabled || busy, urlDisabled, publishedUrl: pair?.quickAccessPublishedUrl, changed })
-      return h(TokenEntry, { compact, index, entryKey: item.key, summary, editor, problem: problem === null ? null : t(problem) })
-    }
-
-    /** A titled section of the page (DSH's Plugins page section: a heading, an optional count, then its parts). */
-    const section = (title, count, data, ...children) => h('section', { style: STYLE.section, ...data },
-      h('div', { style: STYLE.head }, h('h3', { style: STYLE.heading }, title), count === undefined ? null : h('span', { style: STYLE.count }, count)),
-      ...children)
-
-    /** A card of rows (DSH's settings list on a layer-1 surface): each child is one row. */
-    const card = (rows) => h('div', { style: STYLE.card }, rows.map((row, index) => h('div', { key: row.key ?? index, style: cardRowStyle(index) }, row)))
-
-    /**
-     * One setting row, DSH's settings layout: the `label` holds exactly the title and the control,
-     * so it names the input by the title alone; the hint (with any status line) and the errors are
-     * the label's siblings, so neither becomes part of the input's accessible name (USE-CASES
-     * AUTH, limits). Both lines wrap as WRAP says (STYLE.setting).
-     * @param control - the input element.
-     */
-    function SettingRow({ data, title, hint, control, errors, compact }) {
-      return h('div', { style: compact ? COMPACT.field : STYLE.setting },
-        h('label', { style: compact ? COMPACT.field : STYLE.settingLabel, [DATA.setting]: data },
-          h('span', { style: compact ? undefined : STYLE.settingTitle }, title),
-          h('span', { style: STYLE.settingControl }, control)),
-        hint === null ? null : h('div', { style: STYLE.settingHint }, hint),
-        // Always laid out, empty without an error, so on a wide row the hint keeps to the title's
-        // column instead of running on under the input.
-        compact && !errors.some(Boolean) ? null : h('span', { style: STYLE.settingError }, ...errors))
-    }
-
-    /**
-     * One single-field setting saved on its own (the approval port, the DSH name, each limit): the row's config form, fenced by the revision it was read at, as the list's Save.
-     * @returns `{busy, problem, save(ops)}`
-     */
-    function useFieldSave(form, snapshot) {
-      const [busy, setBusy] = React.useState(false)
-      const [problem, setProblem] = React.useState(null)
-      const saving = React.useRef(false)
-      const save = async (ops) => {
-        // Enter and blur can reach the same draft before React disables the input. Sending both
-        // with the same revision would let a stale refusal overwrite the first write's success.
-        if (saving.current) return false
-        saving.current = true
-        setBusy(true)
-        setProblem(null)
-        try {
-          const accepted = await form.mutate(ops, snapshot.revision)
-          // The form returns false for both a refusal and a lost reply, even if the change persisted.
-          if (!accepted) setProblem({ key: 'fieldRefused' })
-          return accepted
-        } catch (error) {
-          const reason = error?.message || (typeof error === 'string' && error) || error?.code || ROUTE.unreadable
-          setProblem({ key: 'fieldUnconfirmed', values: { reason } })
-          return false
-        } finally {
-          saving.current = false
-          setBusy(false)
-        }
-      }
-      return { busy, problem, save }
-    }
-
-    /** The value at `path` in the row's settings value. */
     const valueAt = (value, path) => path.reduce((node, key) => node?.[key], value)
+    /** One op for a path: '' or undefined clears it (the row's default comes back). */
+    const op = (path, value) => (value === '' || value === undefined ? { op: OP.unset, path: [...path] } : { op: OP.set, path: [...path], value })
+    const groupOf = (entry) => (entry?.paired !== true ? GROUP_ID.unused : entry.connected ? GROUP_ID.connected : GROUP_ID.offline)
+    /** The agent's own name as the pair state gives it, else its bound id. */
+    const agentName = (t, entry) => (entry?.paired ? entry.name ?? (entry.id ? t('idPrefix') + ' ' + entry.id : null) : null)
 
     /**
-     * One single-field setting's unsaved text and its save (the DSH name, the port, each limit):
-     * the one draft rule both scalar fields share (review UI-03).
-     *
-     * The draft remembers the field's saved value when typing began (`base`). The save is fenced by
-     * the live revision, so a change of another field meanwhile does not refuse it; but when this
-     * field itself was changed elsewhere since (`base` differs from `saved`), the first blur or
-     * Enter sends nothing and shows `changedElsewhere`, keeping the typed text. Another blur or
-     * Enter then saves it over the newer value on purpose; Escape discards it at any time. A newer
-     * change after that warning warns again (`warned` is the value the user was warned about).
-     * @param saved - the field's live saved value
-     * @returns `{text, busy, problem, conflict, edit(text), discard(), commit(ops)}`: `conflict` is
-     *   `{value}` (the newer value warned about) or undefined; `text` is null
-     *   without a draft; `commit(null)` means "nothing to save" (unchanged or invalid text) and drops the draft
-     */
-    function useScalarDraft(form, snapshot, saved) {
-      const { busy, problem, save } = useFieldSave(form, snapshot)
-      const [draft, setDraft] = React.useState(null)
-      const edit = (text) => setDraft((current) => (current === null ? { text, base: saved, warned: undefined } : { ...current, text }))
-      const discard = () => setDraft(null)
-      const changedElsewhere = draft !== null && !Object.is(draft.base, saved)
-      const commit = (ops) => {
-        if (draft === null || ops === null) { discard(); return }
-        if (changedElsewhere && !(draft.warned !== undefined && Object.is(draft.warned.value, saved))) {
-          setDraft({ ...draft, warned: { value: saved } })
-          return
-        }
-        // Keep the draft on an unconfirmed save so the user can retry without retyping.
-        void save(ops).then((accepted) => { if (accepted) discard() })
-      }
-      // `conflict` is the value warned about (undefined: no warning), so a newer change elsewhere
-      // after a warning shows a fresh alert, which a screen reader announces again.
-      const conflict = changedElsewhere ? draft.warned : undefined
-      return { text: draft?.text ?? null, busy, problem, conflict, edit, discard, commit }
-    }
-
-    /** A scalar field's input events: change stages, blur and Enter commit, Escape discards (useScalarDraft). */
-    const scalarInput = (draft, commit) => ({
-      onChange: (event) => draft.edit(event.target.value),
-      onBlur: commit,
-      onKeyDown: (event) => {
-        if (event.key === ENTER_KEY) commit()
-        else if (event.key === ESCAPE_KEY) draft.discard()
-      },
-    })
-    /** The conflict alert's React key prefix; the warned value follows it, so each warning is a new alert. */
-    const CONFLICT_KEY = 'conflict:'
-    /** A scalar field's alerts: the conflict warning and a refused save. */
-    const scalarErrors = (t, draft) => [
-      draft.conflict === undefined ? null : h('span', { key: CONFLICT_KEY + JSON.stringify(draft.conflict.value), role: 'alert' }, t('changedElsewhere')),
-      draft.problem === null ? null : h('span', { key: 'failed', role: 'alert' }, t(draft.problem.key, draft.problem.values)),
-    ]
-
-    /**
-     * The DSH name (the user, 2026-11-17): one text field saved on blur or Enter. Left blank, this
-     * DSH shows as `<device name>-DSH` (multi-DSH plan D04/D05, docs/planning/v3-multi-dsh.md).
-     * A name is kept exactly as typed, surrounding spaces included (D06, the user: "照 MCP 协议来",
-     * no sanitising); only an entirely blank field unsets it, as the connector's own resolver
-     * counts a whitespace-only setting as unset.
-     */
-    function DshName({ t, form, snapshot, disabled, compact }) {
-      const saved = valueAt(snapshot.value, SETTING_PATH.dshName) ?? ''
-      const draft = useScalarDraft(form, snapshot, saved)
-      const commit = () => {
-        const next = draft.text ?? saved
-        const blank = next.trim() === ''
-        draft.commit(next === saved || (blank && saved === '') ? null : [blank ? { op: OP_UNSET, path: SETTING_PATH.dshName } : { op: OP_SET, path: SETTING_PATH.dshName, value: next }])
-      }
-      return h(SettingRow, {
-        data: SETTING_PATH.dshName.join('.'),
-        title: t('dshName'),
-        compact,
-        hint: compact ? null : h('p', { style: STYLE.hint }, t('dshNameHint')),
-        control: h(Input, { type: 'text', value: draft.text ?? saved, disabled: disabled || draft.busy, ...scalarInput(draft, commit) }),
-        errors: scalarErrors(t, draft),
-      })
-    }
-
-    /**
-     * One whole-number field saved on blur or Enter; a value outside `min`–`max` is refused here.
-     * `hint` is the row's left-hand detail under its title (or null).
-     */
-    function NumberSetting({ t, form, snapshot, path, label, hint = null, min, max, disabled, data, compact }) {
-      const saved = valueAt(snapshot.value, path)
-      const draft = useScalarDraft(form, snapshot, saved)
-      const shown = draft.text ?? (saved === undefined ? '' : String(saved))
-      // A blank field is no number (review UI-05: `Number('')` is 0, which for the port would rebind
-      // to an OS-assigned port); only an explicit `0` is the port's "let the OS choose".
-      const number = shown.trim() === '' ? NaN : Number(shown)
-      const invalid = draft.text !== null && !(Number.isSafeInteger(number) && number >= min && (max === undefined || number <= max))
-      const commit = () => draft.commit(invalid || number === saved ? null : [{ op: OP_SET, path, value: number }])
-      return h(SettingRow, {
-        data,
-        title: label,
-        hint,
-        compact,
-        control: h(Input, { type: 'text', inputMode: 'numeric', value: shown, disabled: disabled || draft.busy, 'aria-invalid': invalid, ...scalarInput(draft, commit) }),
-        errors: [invalid ? h('span', { key: 'invalid', role: 'alert' }, t('invalid')) : null, ...scalarErrors(t, draft)],
-      })
-    }
-
-    /** Listener status is operational feedback in either placement. */
-    function ApprovalStatus({ t, approval, compact }) {
-      if (approval === undefined) return null
-      const ok = approval.status === LISTENER_OK
-      const status = ok ? t('approvalOk', { port: approval.port }) : t(APPROVAL_STATUS_KEY + approval.status)
-      return h('p', { style: { ...STYLE.status, color: ok ? TOKEN.secondary : TOKEN.error }, role: 'status' },
-        h(StateDot, { state: ok ? DOT.on : DOT.problem, size: SIZE.dot }),
-        h('span', null, compact ? status : t('approvalStatus', { status })))
-    }
-
-    function Approval({ t, form, snapshot, approval, disabled, compact }) {
-      const status = h(ApprovalStatus, { t, approval, compact })
-      const hint = compact ? null : h(React.Fragment, null, h('p', { style: STYLE.hint }, t('approvalHint')), status)
-      const port = h(NumberSetting, { key: 'port', t, form, snapshot, path: SETTING_PATH.approvalPort, label: t('approvalPort'), hint, min: PORT_RANGE.min, max: PORT_RANGE.max, disabled, data: SETTING_PATH.approvalPort.join('.'), compact })
-      const name = h(DshName, { key: 'name', t, form, snapshot, disabled, compact })
-      const title = t('approvalSection')
-      const portRow = h('div', { key: port.key, [DATA.approval]: approval?.status ?? '' }, port)
-      return compact ? h('section', { style: { ...STYLE.section, ...COMPACT.rule } },
-        h('div', { style: COMPACT.statusHead }, h('h3', { style: STYLE.heading }, title), status),
-        h('div', { style: COMPACT.fields }, name, portRow))
-        : section(title, undefined, {}, card([portRow, name]))
-    }
-
-    /** The same numeric fields are kept mounted while the Fishball disclosure is closed. */
-    function Limits({ t, form, snapshot, disabled, compact }) {
-      const fields = LIMIT_FIELDS.map((field) => h(NumberSetting, { key: field, t, form, snapshot, path: [field], label: t((compact ? 'compactField.' : 'field.') + field), min: LIMIT_MIN, disabled, data: field, compact }))
-      const title = t('limits')
-      return compact ? h('details', { style: COMPACT.rule, [DATA.limits]: true },
-        h('summary', { style: COMPACT.disclosure }, title),
-        h('div', { style: { ...COMPACT.fields, ...COMPACT.disclosedFields } }, fields))
-        : section(title, undefined, { [DATA.limits]: true }, card(fields))
-    }
-
-    /**
-     * The plugins' tool overrides (the state route's `overrides`; docs/design/connector-tool-override):
-     * one row per override or disabled id, its switch saving the `disabledOverrides` list through
-     * the row's config form, as every other field of the page. Nothing is drawn while there is none.
-     */
-    function Overrides({ t, form, snapshot, overrides, disabled }) {
-      const { busy, problem, save } = useFieldSave(form, snapshot)
-      if (overrides.length === 0) return null
-      const off = valueAt(snapshot.value, SETTING_PATH.disabledOverrides) ?? []
-      const toggle = (id, on) => void save([{ op: OP_SET, path: SETTING_PATH.disabledOverrides, value: on ? off.filter((each) => each !== id) : [...off, id] }])
-      const words = (...parts) => parts.filter(Boolean).join(t('overrideSeparator'))
-      const rows = overrides.map((row) => {
-        // A disabled id no plugin holds now has no tool name or package when its id is unreadable,
-        // and never a package: its row is named by what the id itself says.
-        const title = words(row.tool ?? row.id, row.plugin ?? row.namespace)
-        return h('div', { key: row.id, style: STYLE.tokenLine, [DATA.override]: row.id },
-          h('div', { style: STYLE.tokenMain },
-            h('h4', { style: { ...STYLE.tokenTitle, ...STYLE.ellipsis }, title }, title),
-            h('span', { style: STYLE.effective }, words(row.mode && t(OVERRIDE_KEY.mode + row.mode), t(OVERRIDE_KEY.state + row.state)))),
-          h('span', { style: STYLE.switchGap }, h(Switch, { checked: !off.includes(row.id), label: title, title: t('enabled'), disabled: disabled || busy, onChange: (on) => toggle(row.id, on) })))
-      })
-      return section(t('overrides'), String(rows.length), { [DATA.overrides]: true },
-        problem === null ? null : h('p', { style: STYLE.error, role: 'alert' }, t(problem.key, problem.values)),
-        card(rows))
-    }
-
-    /**
-     * The connector's read-only state (the state route: pair rows, the approval listener), read
-     * while `active` at once and every STATE_POLL_MS while the document is visible (review UI-04).
-     * A poll is skipped while one is in flight, so a slow host is not asked twice; `read()` (Retry,
-     * a config change) always asks. Only the newest read's answer is kept: an older one that lands
-     * later is dropped, and none lands after unmount.
-     * @returns `{state, read}`: `state` is `{status: STATE_READ.loading}`, `{status: ok, value}` or
-     *   `{status: failed, code, value?: last successful response}`.
+     * The connector's read-only state (the state route: pair rows, the approval listener, the overrides), read
+     * while `active` at once and every STATE_POLL_MS while the document is visible (review UI-04). A poll is
+     * skipped while one is in flight; `read()` always asks. Only the newest read's answer is kept, and a failed
+     * read keeps the last good value so a draft does not lose its rows.
      */
     function useRuntimeState(active) {
       const [state, setState] = React.useState({ status: STATE_READ.loading })
@@ -1056,7 +405,6 @@ window.__ModuleLoader__.load({
         try { answer = await call(ROUTE.state, ROUTE.get) } finally { inFlight.current-- }
         if (ticket !== latest.current) return
         setState((current) => {
-          // Keep the last good rows mounted so a transient read failure doesn't discard a URL draft.
           const next = answer.ok ? { status: STATE_READ.ok, value: answer }
             : { status: STATE_READ.failed, code: answer.code ?? ROUTE.unreadable, value: current.value }
           return JSON.stringify(current) === JSON.stringify(next) ? current : next
@@ -1064,210 +412,464 @@ window.__ModuleLoader__.load({
       }, [])
       React.useEffect(() => {
         if (!active) return undefined
+        void read()
         const timer = setInterval(() => { if (!document.hidden && inFlight.current === 0) void read() }, STATE_POLL_MS)
-        return () => {
-          clearInterval(timer)
-          latest.current++
-        }
+        return () => { clearInterval(timer); latest.current++ }
       }, [active, read])
       return { state, read }
     }
 
-    /** The failed state read, once for the page, with Retry (review UI-04). */
-    function StateFailure({ t, state, retry }) {
-      if (state.status !== STATE_READ.failed) return null
-      return h('div', { style: STYLE.actions },
-        h('p', { style: { ...STYLE.error, flex: GROW.one }, role: 'alert' }, t('stateFailed', { code: state.code })),
-        h(Button, { type: 'button', size: 'sm', variant: 'outline', onClick: () => void retry() }, t('retry')))
-    }
-
     /**
-     * The page over DSH's host-owned `form` (`{state, mutate}`, plugin-manager slot-contract
-     * ConfigPageForm) that the Plugins page hands its row entry (design §5.9): the page owner
-     * refreshes `state`, so an accepted change, including the item `create` adds, re-renders it.
-     * No form means DSH does not serve the row's settings to this client.
+     * The page's shared context: the row's config form (the Plugins page may hand its own `form`, plugin-manager
+     * ConfigPageForm; else DSH's `configForms`), the token list and its one write, the read-only state, the card
+     * state the form implies, and the duplicate notice.
      */
-    const NOOP_SUBSCRIBE = () => () => {}
-    const NOOP_SNAPSHOT = () => undefined
-
-    function makePage(t, configForm) {
-      // DSH's ConfigFormController methods read `this` (this.store, this.ctx), so bind them once
-      // here rather than passing unbound prototype methods to React.useSyncExternalStore.
-      const subscribe = configForm ? (listener) => configForm.subscribe(listener) : NOOP_SUBSCRIBE
-      const getSnapshot = configForm ? () => configForm.getSnapshot() : NOOP_SNAPSHOT
-      const mutate = configForm ? (ops, revision) => configForm.mutate(ops, revision) : undefined
-      return function DshConnectorSettings(props) {
-        const { compact } = props
-        const liveSnapshot = React.useSyncExternalStore(subscribe, getSnapshot)
-        const form = props.form ?? (configForm ? { state: liveSnapshot, mutate } : undefined)
-        const snapshot = form?.state
-        const saved = listOf(snapshot?.value)
-        // The staged list and the revision it was staged from, which fences its Save: a list
-        // changed underneath (New token, the hosted create, another tab) refuses that Save instead
-        // of being overwritten, which would delete the new entry for good.
-        const [draft, setDraft] = React.useState(null)
-        const [busy, setBusy] = React.useState(BUSY.none)
-        const [problem, setProblem] = React.useState(null)
-        const [notice, setNotice] = React.useState(null)
-        const [editingKey, setActiveRow] = React.useState(null)
-        const newTokenButton = React.useRef(null)
-        const restoreNewTokenFocus = React.useRef(false)
-        const creatingToken = editingKey === NEW_TOKEN_ROW
-        React.useEffect(() => {
-          if (!creatingToken && restoreNewTokenFocus.current) {
-            restoreNewTokenFocus.current = false
-            if (document.activeElement === document.body) newTokenButton.current?.focus()
-          }
-        }, [creatingToken])
-        // The value of the token just created: only here, only until Close (R-TOK-11).
-        const [revealed, setRevealed] = React.useState(null)
-        const onPage = (compact || props.view === PAGE.pageView) && snapshot !== undefined && snapshot.status !== PAGE.unavailable
-        // The read-only state (pair rows, the approval listener): polled, and read again with the notice.
-        const runtime = useRuntimeState(onPage)
-        const readState = runtime.read
-        const refreshNotice = React.useCallback(async () => {
-          const [answer] = await Promise.all([call(ROUTE.notice, ROUTE.get), readState()])
-          setNotice(answer.ok ? answer.notice ?? null : null)
-        }, [readState])
-        React.useEffect(() => { if (onPage) void refreshNotice() }, [refreshNotice, onPage, snapshot?.revision])
-        const known = runtime.state.status === STATE_READ.ok
-        const state = runtime.state.value
-        if (!compact && props.view !== PAGE.pageView) return t('summary')
-        const title = compact ? h('h2', { style: STYLE.heading }, t('title')) : null
-        const renderPage = (...children) => h(compact ? 'section' : 'div', { style: compact ? COMPACT.page : STYLE.page, [DATA.root]: true }, title, ...children)
-        if (!onPage || snapshot.status === PAGE.loading) {
-          const feedback = h('p', { style: STYLE.hint, role: 'status' }, t(onPage ? 'loading' : 'unavailable'))
-          return compact ? renderPage(feedback) : feedback
-        }
-        // A draft equal to the saved list is no edit: the saved list is shown, so nothing hides
-        // an item added meanwhile.
-        const dirty = draft !== null && !sameList(draft.items, saved)
-        const list = dirty ? draft.items : saved
-        // If another tab deletes the edited row, the surviving controls must unlock.
-        const rowKeys = list.map((item, index) => list.findIndex((other) => other.key === item.key) === index ? item.key : item.key + DUPLICATE_ROW + index)
-        const activeRow = creatingToken || rowKeys.includes(editingKey) ? editingKey : null
-        const disabled = !snapshot.writable || busy !== BUSY.none
-        const stage = (change) => {
-          setProblem(null)
-          setDraft((current) => (current !== null && !sameList(current.items, saved)
-            ? { ...current, items: change([...current.items]) }
-            : { items: change([...saved]), revision: snapshot.revision }))
-        }
-        const edit = {
-          enabled: (index, enabled) => stage((next) => { next[index] = { ...next[index], enabled }; return next }),
-          remove: (index) => stage((next) => { next.splice(index, 1); return next }),
-          move: (index, step) => stage((next) => { const [item] = next.splice(index, 1); next.splice(index + step, 0, item); return next }),
-        }
-        const writeTokens = async (items, revision) => {
-          setBusy(BUSY.saving)
-          let accepted = false
-          try { accepted = await form.mutate([{ op: OP_SET, path: [PAGE.tokensField], value: items }], revision) } catch { /* unconfirmed */ }
-          await refreshNotice()
-          setBusy(BUSY.none)
-          return accepted
-        }
-        const save = async () => {
-          if (await writeTokens(draft.items, draft.revision)) setDraft(null)
-          else setProblem(t('saveFailed'))
-        }
-        const prepareRename = (index, label, base) => {
-          // Fence the label write at the revision before either field is saved.
-          if (disabled || dirty) return 'saveFailed'
-          if (saved[index].label !== base) return 'labelChanged'
-          const items = saved.map((item, position) => position === index ? { ...item, label } : item)
-          return () => writeTokens(items, snapshot.revision)
-        }
-        const create = async (label) => {
-          setBusy(BUSY.creating)
-          const answer = await call(ROUTE.create, { ...ROUTE.post, body: JSON.stringify({ label }) })
-          setBusy(BUSY.none)
-          if (!answer.ok || typeof answer.value !== 'string') return t('createFailed', { code: answer.code ?? ROUTE.unreadable })
-          setActiveRow(null)
-          setRevealed(answer.value)
-        }
-        const openNewToken = () => {
-          // Only allowed when clean. Forget a staged list that now matches the saved list so
-          // it cannot become dirty again and hide the newly created token.
-          setDraft(null)
-          setProblem(null)
-          setActiveRow(NEW_TOKEN_ROW)
-        }
-        const cancelNewToken = () => {
-          restoreNewTokenFocus.current = true
-          setActiveRow(null)
-        }
-        const controls = { t, form, snapshot, disabled, compact }
-        return renderPage(
-          h(StateFailure, { t, state: runtime.state, retry: readState }),
-          section(t('tokens'), compact || list.length === 0 ? undefined : String(list.length), {},
-            snapshot.writable ? null : h('p', { style: STYLE.hint }, t('readOnly')),
-            h(Notice, { t, notice }),
-            h('div', { style: compact ? STYLE.section : STYLE.card },
-              (list.length > 0 || creatingToken) && h('ul', { style: compact ? COMPACT.list : STYLE.list },
-                // Keyed by the entry key, so a reorder moves a row (and its focus) instead of remounting
-                // it; a key two items share is a duplicate (design §5.9), whose second row is keyed apart.
-                list.map((item, index) => {
-                  const rowKey = rowKeys[index]
-                  return h(TokenRow, {
-                    key: rowKey, rowKey, activeRow, setActiveRow,
-                    t, item, index, count: list.length, disabled, edit, prepareRename, dirty, known, pair: state?.entries?.find((row) => row.key === item.key), compact, readState,
-                  })
-                }),
-                creatingToken && h(NewTokenRow, { t, compact, index: list.length, disabled, create, close: cancelNewToken })),
-              h('div', { style: compact ? STYLE.actions : { ...cardRowStyle(list.length), ...STYLE.actions } },
-                tokenButton(t, 'newToken', { ref: newTokenButton, icon: h(IconPlusOutlineRegular, { size: SIZE.icon }), disabled: disabled || dirty || activeRow !== null, 'aria-expanded': creatingToken, [DATA.newToken]: true, onClick: openNewToken }))),
-            compact || dirty ? h('div', { style: STYLE.actions },
-              h(Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: !dirty || busy !== BUSY.none, onClick: () => { setDraft(null); setProblem(null) } }, t('discard')),
-              h(Button, { type: 'button', size: 'sm', variant: 'primary', disabled: !dirty || disabled, onClick: () => void save() }, busy === BUSY.saving ? t('saving') : t('save'))) : null,
-            problem === null ? null : h('p', { style: STYLE.error, role: 'alert' }, problem)),
-          h(Approval, { ...controls, approval: known ? state.approval : undefined }),
-          h(Limits, controls),
-          h(Overrides, { ...controls, overrides: known ? state.overrides ?? [] : [] }),
-          revealed === null ? null : h(Reveal, { t, value: revealed, onClose: () => setRevealed(null) }))
+    function usePageContext(ctx, kit, t, configForm, hostForm) {
+      const live = React.useSyncExternalStore((listener) => configForm.subscribe(listener), () => configForm.getSnapshot())
+      const snapshot = hostForm?.state ?? live
+      const mutate = hostForm?.mutate ?? ((ops, revision) => configForm.mutate(ops, revision))
+      const served = snapshot !== undefined && snapshot.status !== PAGE.status.unavailable
+      const runtime = useRuntimeState(served)
+      const [notice, setNotice] = React.useState(null)
+      const refreshNotice = React.useCallback(async () => {
+        const [answer] = await Promise.all([call(ROUTE.notice, ROUTE.get), runtime.read()])
+        setNotice(answer.ok ? answer.notice ?? null : null)
+      }, [runtime.read])
+      React.useEffect(() => { if (served) void refreshNotice() }, [refreshNotice, served, snapshot?.revision])
+      const cardState = !served ? CARD_STATE.unavailable : snapshot.status === PAGE.status.loading || snapshot.value === undefined ? CARD_STATE.loading : snapshot.writable ? undefined : CARD_STATE.readonly
+      /** Writes ops fenced by the revision read now; true when DSH accepted them. */
+      const write = async (ops) => {
+        let accepted = false
+        try { accepted = Boolean(await mutate(ops, snapshot.revision)) } catch { accepted = false }
+        await refreshNotice()
+        return accepted
+      }
+      const list = listOf(snapshot?.value)
+      const known = runtime.state.status === STATE_READ.ok
+      // A list card waits for both the form and the first state read (its rows need the pair states).
+      const listState = cardState ?? (known ? undefined : CARD_STATE.loading)
+      const state = runtime.state.value
+      return {
+        ctx, kit, t, value: snapshot?.value ?? {}, list, cardState, listState, disabled: cardState !== undefined, write, runtime, known, notice,
+        entryOf: (key) => state?.entries?.find((entry) => entry.key === key),
+        state,
+        /** One write of the whole token list, changed by `change(items)`. */
+        writeList: (change) => write([{ op: OP.set, path: [PAGE.tokensField], value: change(list.map((item) => ({ ...item }))) }]),
       }
     }
 
     /**
-     * One chunk's part (MARKS or AMENITIES) as a sub-plugin while this row runs, as dsh-connector-ui
-     * starts its parts: the load is held by an effect, so a chunk that arrives after the row stopped
-     * starts nothing, and a chunk that fails to load loses only that part, logged once.
-     * @param plugin - the part to start, from the loaded chunk's module.
+     * A card whose controls save at once: ✓ Saved after an accepted write, the failure line (the shipped
+     * saveFailed) after a refused one. `run(write)` checks the write's answer.
      */
-    function startPart(ctx, part, plugin) {
+    function useImmediate(page) {
+      const [saved, flash] = page.kit.useSavedFlash()
+      const [failed, setFailed] = React.useState(false)
+      const run = async (write) => {
+        const ok = await write()
+        setFailed(!ok)
+        if (ok) flash()
+        return ok
+      }
+      return { saved, run, error: failed ? h(page.kit.FieldError, { text: page.t('saveFailed') }) : null }
+    }
+
+    /** The failed state read, once for the page, with Retry (review UI-04). */
+    function StateFailure({ page }) {
+      const { runtime, kit, t } = page
+      if (runtime.state.status !== STATE_READ.failed) return null
+      return h(kit.Line, null, h('div', { className: kit.css.grow }, h(kit.FieldError, { text: t('stateFailed', { code: runtime.state.code }) })),
+        h(kit.Button, { type: 'button', size: 'sm', variant: 'outline', onClick: () => void runtime.read() }, kit.copy.word('retry')))
+    }
+
+    /** The duplicate notice (R3, R5): labels only, one group per problem. */
+    function Notice({ page }) {
+      const { notice, t, kit } = page
+      if (notice === null) return null
+      const labels = notice.labels.map((group) => group.join(t('labelSeparator'))).join(t('noticeSeparator'))
+      return h('p', { className: kit.css.error, role: 'alert', [DATA.notice]: notice.code }, t('notice', { labels }))
+    }
+
+    // ---------------------------------------------------------------- Access tokens
+
+    /**
+     * New token: a panel that folds open under the filters: name, Create (the owner-only create route), then the
+     * value once with Copy and Done (R-TOK-11). Done drops the value and closes the panel; the new row rises in
+     * under Never paired (`onCreated` marks its key).
+     */
+    function NewTokenPanel({ page, open, close, onCreated }) {
+      const { kit, t } = page
+      const [name, setName] = React.useState('')
+      const [value, setValue] = React.useState(null)
+      const [problem, setProblem] = React.useState(null)
+      const [busy, setBusy] = React.useState(false)
+      const [copied, setCopied] = React.useState(null)
+      const input = React.useRef(null)
+      const id = React.useId()
+      React.useEffect(() => { if (open) input.current?.focus() }, [open])
+      const reset = () => { setName(''); setValue(null); setProblem(null); setCopied(null); close() }
+      const create = async (event) => {
+        event?.preventDefault()
+        if (busy || name.trim() === '') { input.current?.focus(); return }
+        setBusy(true)
+        setProblem(null)
+        const answer = await call(ROUTE.create, { ...ROUTE.post, body: JSON.stringify({ label: name.trim() }) })
+        setBusy(false)
+        if (!answer.ok || typeof answer.value !== 'string') { setProblem(t('createFailed', { code: answer.code ?? ROUTE.unreadable })); return }
+        if (typeof answer.entryKey === 'string') onCreated(answer.entryKey)
+        setValue(answer.value)
+        await page.runtime.read()
+      }
+      const copy = async () => {
+        try { await navigator.clipboard.writeText(value); setCopied(true) } catch { setCopied(false) }
+      }
+      return h(kit.Collapse, { open },
+        h('form', { onSubmit: (event) => void create(event), style: { display: 'grid', gap: '10px', padding: '12px 16px', border: '1px dashed var(--dsw-alias-border-l4)', borderRadius: 'var(--dsw-radius-xl)' }, [DATA.newToken]: true },
+          h(kit.Line, null,
+            h('div', { className: kit.css.grow }, h(kit.TextInput, { ref: input, id, value: name, placeholder: kit.copy.word('tokenName'), 'aria-label': kit.copy.word('tokenName'), disabled: page.disabled || value !== null || busy,
+              invalid: Boolean(problem), errorId: id + '-error', onChange: (event) => { setName(event.target.value); setProblem(null) } })),
+            value === null ? h(kit.Button, { type: 'submit', size: 'sm', variant: 'primary', disabled: page.disabled || busy || name.trim() === '' }, kit.copy.word('create')) : null,
+            value === null ? h(kit.Button, { type: 'button', size: 'sm', variant: 'ghost', onClick: reset }, kit.copy.word('cancel')) : null),
+          h(kit.FieldError, { id: id + '-error', text: problem }),
+          h(kit.Collapse, { open: value !== null },
+            value === null ? null : h('div', { style: { display: 'grid', gap: '8px' } },
+              h(kit.Line, { style: { padding: '8px 10px', borderRadius: 'var(--dsw-radius-sm)', border: '.5px dashed var(--dsw-alias-border-l4)', background: 'var(--dsw-alias-bg-layer-3)' } },
+                h('span', { className: kit.css.mono + ' ' + kit.css.grow, style: { userSelect: 'all' }, [DATA.reveal]: true }, value),
+                h(kit.KitTag, { tone: 'warn' }, kit.copy.word('tokenOnce')),
+                h(kit.Button, { type: 'button', size: 'sm', variant: 'outline', onClick: () => void copy() }, kit.copy.word('copy')),
+                h(kit.Button, { type: 'button', size: 'sm', variant: 'primary', onClick: reset }, kit.copy.word('done'))),
+              h('p', { className: kit.css.purpose, role: 'status' }, copied === null ? t('revealHint') : t(copied ? 'copied' : 'copyFailed'))))))
+    }
+
+    /** One token row: label (sub: the agent's name), Hosted, its state, the enabled switch and the ⋯ menu. */
+    function TokenRow({ page, immediate, item, index, fresh }) {
+      const { kit, t } = page
+      const [menu, setMenu] = React.useState(false)
+      const entry = page.entryOf(item.key)
+      const group = GROUP[groupOf(entry)]
+      const label = item.label || t('labelEmpty')
+      const setEnabled = (enabled) => immediate.run(() => page.writeList((items) => { items[index] = { ...items[index], enabled }; return items }))
+      const remove = () => immediate.run(() => page.writeList((items) => items.filter((_, position) => position !== index)))
+      const trigger = h(kit.Button, { type: 'button', size: 'sm', variant: 'ghost', 'aria-label': kit.copy.word('edit'), 'aria-haspopup': 'menu', 'aria-expanded': menu, disabled: page.disabled, onClick: () => setMenu(!menu) }, MENU.glyph)
+      return h(kit.Item, {
+        name: label, sub: agentName(t, entry), className: kit.css.item + (fresh ? ' ' + kit.css.enter : ''), [DATA.row]: item.key,
+        tags: entry?.hosted ? h(kit.KitTag, { tone: 'accent' }, kit.copy.word('hosted')) : null,
+        end: h(React.Fragment, null,
+          h(kit.StateLine, { tone: group.tone }, kit.copy.label(group.k)),
+          h(kit.Switch, { checked: item.enabled, label: kit.copy.label('cn.token.switch') + SEPARATOR + label, disabled: page.disabled, onChange: (on) => void setEnabled(on) }),
+          h(Menu, {
+            open: menu, anchor: trigger, align: 'end', portal: true, selectedIds: item.enabled ? [MENU.toggle] : [], onClose: () => setMenu(false),
+            items: [{ id: MENU.toggle, label: kit.copy.label('cn.token.switch') }, { id: MENU.remove, label: kit.copy.word('del'), danger: true }],
+            onSelect: (id) => { setMenu(false); void (id === MENU.toggle ? setEnabled(!item.enabled) : remove()) },
+          })),
+      })
+    }
+
+    /** One group (Connected, Offline, Never paired) with its count, folding open from its head; long groups show more on request. */
+    function TokenGroup({ page, immediate, id, rows, fresh, onDeleteUnused }) {
+      const { kit } = page
+      const [open, setOpen] = React.useState(true)
+      const [all, setAll] = React.useState(false)
+      const k = GROUP[id].k
+      const shown = all ? rows : rows.slice(0, GROUP_SHOWN)
+      const toggle = () => setOpen(!open)
+      return h('div', { [DATA.group]: id },
+        h('div', { className: kit.css.line, style: { padding: '10px 16px 6px', borderTop: '.5px solid var(--dsw-alias-settings-card-stroke)', color: 'var(--dsw-alias-label-secondary)', font: 'var(--dsw-font-xxs-12)', fontWeight: 600 } },
+          h('button', { type: 'button', 'aria-expanded': open, onClick: toggle, style: { display: 'inline-flex', alignItems: 'center', gap: '6px', padding: 0, border: 0, background: 'none', color: 'inherit', font: 'inherit', cursor: 'pointer' } },
+            h(open ? IconChevronDownOutlineRegular : IconChevronUpOutlineRegular, { size: ICON }), kit.copy.label(k) + SEPARATOR + rows.length),
+          h(kit.InfoTip, { k }),
+          onDeleteUnused ? h('span', { className: kit.css.end }, h(kit.Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: page.disabled, onClick: onDeleteUnused, style: { color: 'var(--dsw-alias-state-error-primary)' } },
+            kit.copy.label('cn.deleteUnused')), h(kit.InfoTip, { k: 'cn.deleteUnused' })) : null),
+        h(kit.Collapse, { open },
+          shown.map(({ item, index }) => h(TokenRow, { key: item.key + ':' + index, page, immediate, item, index, fresh: fresh.has(item.key) })),
+          rows.length > shown.length ? h('div', { className: kit.css.item }, h(kit.Button, { type: 'button', size: 'sm', variant: 'ghost', onClick: () => setAll(true) }, kit.copy.word('moreRows', { n: rows.length - shown.length }))) : null))
+    }
+
+    function TokensTab({ page }) {
+      const { kit } = page
+      const [query, setQuery] = React.useState('')
+      const [filter, setFilter] = React.useState(ALL)
+      const [creating, setCreating] = React.useState(false)
+      const [confirm, setConfirm] = React.useState(false)
+      const [fresh, setFresh] = React.useState(() => new Set())
+      const immediate = useImmediate(page)
+      const needle = query.trim().toLowerCase()
+      const rows = page.list.map((item, index) => ({ item, index, entry: page.entryOf(item.key) }))
+        .filter(({ item, entry }) => needle === '' || [item.label, entry?.name ?? ''].join(' ').toLowerCase().includes(needle))
+      const groups = Object.keys(GROUP).filter((id) => filter === ALL || filter === id)
+        .map((id) => [id, rows.filter((row) => groupOf(row.entry) === id)]).filter(([, members]) => members.length > 0)
+      const unused = new Set(page.list.filter((item) => groupOf(page.entryOf(item.key)) === GROUP_ID.unused).map((item) => item.key))
+      const deleteUnused = async () => {
+        setConfirm(false)
+        await immediate.run(() => page.writeList((items) => items.filter((item) => !unused.has(item.key))))
+      }
+      return [
+        h(kit.Line, { key: 'filters' },
+          h('div', { className: kit.css.grow }, h(kit.TextInput, { type: 'search', value: query, placeholder: kit.copy.word('search'), 'aria-label': kit.copy.word('search'), onChange: (event) => setQuery(event.target.value) })),
+          h(kit.Segmented, { id: 'dsh-connector-token-filter', label: kit.copy.label('cn.card.tokens'), value: filter, onChange: setFilter,
+            options: [{ value: ALL, label: kit.copy.word('all') }, ...Object.entries(GROUP).map(([id, group]) => ({ value: id, label: kit.copy.label(group.k) }))] }),
+          h('span', { className: kit.css.check },
+            h(kit.Button, { type: 'button', size: 'sm', variant: 'primary', disabled: page.disabled, 'aria-expanded': creating, onClick: () => setCreating(true) },
+              h(IconPlusOutlineRegular, { size: ICON }), kit.copy.label('cn.newToken')),
+            h(kit.InfoTip, { k: 'cn.newToken' }))),
+        h(NewTokenPanel, { key: 'new', page, open: creating, close: () => setCreating(false), onCreated: (key) => setFresh((current) => new Set([...current, key])) }),
+        h(Notice, { key: 'notice', page }),
+        h(kit.Card, { key: 'tokens', k: 'cn.card.tokens', state: page.listState, saved: immediate.saved, end: h('span', { className: kit.css.muted }, String(page.list.length)), [DATA.root]: true },
+          immediate.error,
+          groups.length === 0 ? h('span', { className: kit.css.muted }, kit.copy.word('noTokens'))
+            : h('div', { className: kit.css.list, style: { margin: '0 -16px -16px' } },
+              groups.map(([id, members]) => h(TokenGroup, { key: id, page, immediate, id, rows: members, fresh, onDeleteUnused: id === GROUP_ID.unused ? () => setConfirm(true) : undefined })))),
+        confirm ? h(Modal, {
+          key: 'confirm', open: true, onClose: () => setConfirm(false), title: kit.copy.label('cn.deleteUnused'), description: kit.copy.tip('cn.deleteUnused'), closeLabel: kit.copy.word('cancel'),
+          footer: h(React.Fragment, null,
+            h(kit.Button, { type: 'button', variant: 'outline', onClick: () => setConfirm(false) }, kit.copy.word('cancel')),
+            h(kit.Button, { type: 'button', variant: 'primary', onClick: () => void deleteUnused(), 'data-dsh-connector-delete-unused': true }, kit.copy.word('del'))),
+        }) : null,
+      ]
+    }
+
+    // ---------------------------------------------------------------- Sidebar
+
+    /**
+     * One paired agent's sidebar row: order, display name, Hosted, the URL its entry opens and its source, Show in
+     * sidebar, and Edit, which folds open the drawer (display name, Override URL; for the hosted Fishball also the
+     * Exposed URL it sent and whether the override wins). Offline agents are dimmed but keep every control.
+     */
+    function AgentRow({ page, immediate, item, index, position, count, move }) {
+      const { kit, t } = page
+      const entry = page.entryOf(item.key)
+      const [open, setOpen] = React.useState(false)
+      const override = entry?.quickAccessOverride ?? ''
+      // The quick-access route admits an override only for an enabled, connected pair (wire/index.js setQuickAccess).
+      const urlWritable = item.enabled && entry?.connected === true
+      const staged = kit.useStaged({
+        id: 'cn.sidebar:' + item.key, values: { name: item.label, url: override }, rules: { url: kit.rules.webUrl },
+        save: async (draft) => {
+          if (draft.url !== override) {
+            const answer = await call(ROUTE.quickAccess, { ...ROUTE.post, body: JSON.stringify({ entryKey: item.key, url: draft.url || null }) })
+            if (!answer.ok) return { url: t(draft.url === '' ? 'quickAccessClearFailed' : answer.code === ROUTE.invalidArguments ? 'quickAccessInvalid' : 'quickAccessFailed') }
+            await page.runtime.read()
+          }
+          if (draft.name !== item.label && !await page.writeList((items) => { items[index] = { ...items[index], label: draft.name }; return items })) return { name: t('saveFailed') }
+          return true
+        },
+      })
+      const sidebar = entry?.sidebar ?? { show: item.sidebar !== false, url: null, source: NO_SOURCE }
+      const show = (on) => immediate.run(() => page.writeList((items) => {
+        const { sidebar: _hidden, ...rest } = items[index]
+        items[index] = on ? rest : { ...rest, sidebar: false }
+        return items
+      }))
+      const label = item.label || t('labelEmpty')
+      const close = () => { staged.discard(); setOpen(false) }
+      const save = async () => { if (await staged.submit()) setOpen(false) }
+      const orderButton = ({ step, arrow }, Icon) => h(kit.Button, { type: 'button', size: 'sm', variant: 'ghost', 'aria-label': [kit.copy.label('cn.sidebar.order'), label, arrow].join(SEPARATOR),
+        disabled: page.disabled || position + step < 0 || position + step >= count, onClick: () => move(position, step), style: { height: '16px', padding: 0 } }, h(Icon, { size: 10 }))
+      return h('div', { 'data-flip': item.key, [DATA.agent]: item.key },
+        h(kit.Item, {
+          name: h('span', null, h('span', { style: { display: 'inline-flex', flexDirection: 'column', verticalAlign: 'middle', marginInlineEnd: '8px' } },
+            orderButton(MOVE.up, IconChevronUpOutlineRegular), orderButton(MOVE.down, IconChevronDownOutlineRegular)), label),
+          sub: (sidebar.url ?? NO_URL) + SEPARATOR + kit.copy.word(SOURCE_WORD[sidebar.source] ?? SOURCE_WORD.none),
+          dim: entry?.connected !== true,
+          tags: entry?.hosted ? h(kit.KitTag, { tone: 'accent' }, kit.copy.word('hosted')) : null,
+          end: h(React.Fragment, null,
+            entry?.connected ? null : h(kit.StateLine, { tone: GROUP.offline.tone }, kit.copy.label(GROUP.offline.k)),
+            h('span', { className: kit.css.check }, h(kit.Switch, { checked: sidebar.show, label: kit.copy.label('cn.sidebar.show') + SEPARATOR + label, disabled: page.disabled, onChange: (on) => void show(on) }), h(kit.InfoTip, { k: 'cn.sidebar.show' })),
+            h(kit.Button, { type: 'button', size: 'sm', variant: 'outline', 'aria-expanded': open, disabled: page.disabled, onClick: () => (open ? close() : setOpen(true)) }, kit.copy.word('edit'))),
+        }),
+        h(kit.Collapse, { open },
+          h('div', { style: { display: 'grid', gap: '12px', padding: '12px 16px 14px', borderTop: '.5px solid var(--dsw-alias-settings-card-stroke)', background: 'color-mix(in srgb, var(--dsw-alias-bg-layer-1) 60%, transparent)' } },
+            h(kit.StagedRow, { k: 'cn.sidebar.displayName', staged, field: 'name', inputProps: { disabled: page.disabled } }),
+            h(kit.StagedRow, { k: 'cn.sidebar.overrideUrl', staged, field: 'url', inputProps: { type: 'url', placeholder: entry?.exposedUrl ?? entry?.agentUrl ?? NO_URL, disabled: page.disabled || !urlWritable } }),
+            entry?.hosted && entry.exposedUrl ? h(kit.Row, { label: '' }, h(kit.Line, null,
+              h(kit.KitTag, { tone: 'plain' }, kit.copy.word('exposedFrom')), h('span', { className: kit.css.mono }, entry.exposedUrl),
+              override ? h(kit.KitTag, { tone: 'accent' }, kit.copy.word('usesOverride')) : null)) : null,
+            h(kit.Line, { style: { justifyContent: 'flex-end' } },
+              h(kit.Button, { type: 'button', size: 'sm', variant: 'outline', onClick: close }, kit.copy.word('cancel')),
+              h(kit.Button, { type: 'button', size: 'sm', variant: 'primary', disabled: !staged.dirty || staged.saving, onClick: () => void save() }, staged.saving ? kit.copy.word('saving') : kit.copy.word('save'))))))
+    }
+
+    function SidebarTab({ page }) {
+      const { kit } = page
+      const container = React.useRef(null)
+      const capture = kit.useFlip(container)
+      const immediate = useImmediate(page)
+      const paired = page.list.map((item, index) => ({ item, index })).filter(({ item }) => page.entryOf(item.key)?.paired === true)
+      // Moving among the paired agents swaps their places in the whole token list (the sidebar's order).
+      const move = (position, step) => {
+        const from = paired[position].index
+        const to = paired[position + step].index
+        capture()
+        void immediate.run(() => page.writeList((items) => { [items[from], items[to]] = [items[to], items[from]]; return items }))
+      }
+      return h(kit.Card, { k: 'cn.card.agents', state: page.listState, saved: immediate.saved },
+        immediate.error,
+        paired.length === 0 ? h('span', { className: kit.css.muted }, kit.copy.word('none'))
+          : h('div', { ref: container, className: kit.css.list, style: { margin: '0 -16px -16px' } },
+            paired.map(({ item, index }, position) => h(AgentRow, { key: item.key, page, immediate, item, index, position, count: paired.length, move }))))
+    }
+
+    // ---------------------------------------------------------------- Tool overrides
+
+    /** The plugins' tool overrides (state route `overrides`): each switch saves `disabledOverrides` at once. */
+    function OverridesTab({ page }) {
+      const { kit, t } = page
+      const immediate = useImmediate(page)
+      const overrides = page.state?.overrides ?? []
+      const off = valueAt(page.value, SETTING_PATH.disabledOverrides) ?? []
+      const toggle = (id, on) => immediate.run(() => page.write([op(SETTING_PATH.disabledOverrides, on ? off.filter((each) => each !== id) : [...off, id])]))
+      const stateWord = (state) => (state === OVERRIDE.active ? kit.copy.word('active') : state === OVERRIDE.disabled ? kit.copy.word('off') : t(OVERRIDE.stateKey + state))
+      return h(kit.Card, { k: 'cn.card.overrides', state: page.listState, saved: immediate.saved },
+        overrides.length === 0 ? h('span', { className: kit.css.muted }, kit.copy.word('noOverrides'))
+          : h('div', { className: kit.css.list, style: { margin: '0 -16px -16px' } }, overrides.map((row) => h(kit.Item, {
+            key: row.id, [DATA.override]: row.id, name: h('span', { className: kit.css.mono }, row.tool ?? row.id), sub: row.plugin ?? row.namespace,
+            end: h(React.Fragment, null,
+              row.mode ? h('span', { className: kit.css.check }, h(kit.KitTag, { tone: 'plain' }, t(OVERRIDE.modeKey + row.mode)), h(kit.InfoTip, { k: 'cn.ov.mode' })) : null,
+              h(kit.StateLine, { tone: row.state === OVERRIDE.active ? 'ok' : 'idle' }, stateWord(row.state)),
+              h(kit.Switch, { checked: !off.includes(row.id), label: row.tool ?? row.id, disabled: page.disabled, onChange: (on) => void toggle(row.id, on) })),
+          }))),
+        immediate.error)
+    }
+
+    // ---------------------------------------------------------------- Advanced
+
+    /** The approval page (R-OA-20): its port and the DSH name it shows, staged; the listener's status under the port. */
+    function ApprovalCard({ page }) {
+      const { kit, t } = page
+      const approval = page.known ? page.state.approval : undefined
+      const saved = { port: String(valueAt(page.value, SETTING_PATH.approvalPort) ?? ''), name: valueAt(page.value, SETTING_PATH.dshName) ?? '' }
+      const staged = kit.useStaged({
+        id: 'cn.card.approval', values: saved, rules: { port: kit.rules.range(PORT_RANGE.min, PORT_RANGE.max, true) },
+        // The DSH name is kept exactly as typed (D06: no sanitising); only an all-blank name unsets it.
+        verbatim: ['name'],
+        save: async (draft) => (await page.write([
+          ...(draft.port === saved.port ? [] : [op(SETTING_PATH.approvalPort, draft.port === '' ? '' : Number(draft.port))]),
+          ...(draft.name === saved.name ? [] : [op(SETTING_PATH.dshName, draft.name.trim() === '' ? '' : draft.name)]),
+        ])) || { port: t('saveFailed') },
+      })
+      const ok = approval?.status === LISTENER_OK
+      const status = approval === undefined ? null : h(kit.StateLine, { tone: ok ? 'ok' : 'bad' }, ok ? kit.copy.word('listening', { p: approval.port }) : t('approval.' + approval.status))
+      return h(kit.Card, { k: 'cn.card.approval', state: page.cardState, dirty: staged.dirty, saved: staged.saved, footer: staged.footer, [DATA.approval]: approval?.status ?? '' },
+        h(kit.StagedRow, { k: 'cn.approval.port', staged, field: 'port', input: kit.NumberInput, inputProps: { placeholder: String(approval?.defaultPort ?? ''), disabled: page.disabled } }),
+        status ? h(kit.Row, { label: '' }, h(kit.Line, null, status)) : null,
+        h(kit.StagedRow, { k: 'cn.approval.dshName', staged, field: 'name', inputProps: { disabled: page.disabled } }))
+    }
+
+    /** The five safety limits, staged together; each a whole number of 1 or more. */
+    function LimitsCard({ page }) {
+      const { kit, t } = page
+      const saved = Object.fromEntries(LIMITS.map(({ field }) => [field, String(page.value[field] ?? '')]))
+      const staged = kit.useStaged({
+        id: 'cn.card.limits', values: saved, rules: Object.fromEntries(LIMITS.map(({ field }) => [field, kit.rules.n1])),
+        save: async (draft) => (await page.write(LIMITS.filter(({ field }) => draft[field] !== saved[field]).map(({ field }) => op([field], Number(draft[field])))))
+          || { [LIMITS[0].field]: t('saveFailed') },
+      })
+      return h(kit.Card, { k: 'cn.card.limits', state: page.cardState, dirty: staged.dirty, saved: staged.saved, footer: staged.footer, [DATA.limits]: true },
+        h(kit.Grid, null, LIMITS.map(({ field, k }) => h(kit.StagedField, { key: field, k, staged, field, input: kit.NumberInput, inputProps: { disabled: page.disabled, 'data-dsh-connector-limit': field } }))))
+    }
+
+    // ---------------------------------------------------------------- About
+
+    /** Version and package; the README folded away (read through DSH's plugin manager, shown as plain text). */
+    function AboutTab({ page }) {
+      const { ctx, kit, t } = page
+      const [bundle, setBundle] = React.useState(undefined)
+      const [readme, setReadme] = React.useState(undefined)
+      const [open, setOpen] = React.useState(false)
+      const unwrap = (answer) => (answer?.ok === true ? answer.value : answer)
+      React.useEffect(() => {
+        let live = true
+        Promise.resolve().then(() => ctx.get(REMOTE_PLUGINS).listBundles()).then((answer) => {
+          if (live) setBundle((unwrap(answer) ?? []).find?.((item) => item.name === PAGE.packageName) ?? null)
+        }, () => { if (live) setBundle(null) })
+        return () => { live = false }
+      }, [])
+      const show = async () => {
+        setOpen(!open)
+        if (readme !== undefined) return
+        try {
+          const detail = unwrap(await ctx.get(REMOTE_PLUGINS).readBundleDetail(PAGE.packageName, t('lang')))
+          setReadme(detail?.status === README_FOUND ? detail.markdown : null)
+        } catch { setReadme(null) }
+      }
+      return [
+        h(kit.Card, { key: 'about', k: 'cn.about', purpose: null, state: bundle === undefined ? CARD_STATE.loading : undefined },
+          h(kit.Row, { k: 'cn.about.version' }, h('span', null, bundle?.version ?? NO_URL)),
+          h(kit.Row, { k: 'cn.about.package' }, h('span', { className: kit.css.mono }, PAGE.packageName))),
+        // Without a listed bundle (the connector came with the root bundle) DSH has no README to give here.
+        bundle ? h(kit.Card, { key: 'readme', k: 'cn.about.readme' },
+          h(kit.Line, null, h(kit.Button, { type: 'button', size: 'sm', variant: 'outline', 'aria-expanded': open, onClick: () => void show() }, kit.copy.word('readme'))),
+          h(kit.Collapse, { open: open && typeof readme === 'string' },
+            h('pre', { className: kit.css.muted, style: { margin: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', font: 'var(--dsw-font-xxs-12)' } }, readme ?? '')),
+          open && readme === null ? h(kit.StateLine, { tone: 'bad' }, kit.copy.word('unavailable')) : null) : null,
+      ]
+    }
+    const REMOTE_PLUGINS = 'remote.pluginManager'
+    const README_FOUND = 'found'
+
+    // ---------------------------------------------------------------- the page
+
+    function ConnectorSettings({ ctx, kit, t, members, configForm, hostForm }) {
+      kit.useLanguage()
+      const page = usePageContext(ctx, kit, t, configForm, hostForm)
+      const T = PAGE.tabs
+      const sections = [
+        { id: T.tokens, key: 'cn.tokens', render: () => h(TokensTab, { page }) },
+        { id: T.sidebar, key: 'cn.sidebar', render: () => h(SidebarTab, { page }) },
+        { id: T.watchdog, key: 'cn.watchdog', render: () => h(members.Watchdog) },
+        { id: T.overrides, key: 'cn.overrides', render: () => h(OverridesTab, { page }) },
+        { id: T.advanced, key: 'cn.advanced', render: () => [h(ApprovalCard, { key: 'approval', page }), h(LimitsCard, { key: 'limits', page }), h(members.Adapter, { key: 'adapter' })] },
+        { id: T.about, key: 'cn.about', render: () => h(AboutTab, { page }) },
+      ]
+      return h(kit.SettingsPage, { sections, label: kit.copy.word('settings'), before: h(StateFailure, { page }), dataset: { 'data-dsh-connector-settings': true } })
+    }
+
+    /** The page in both hosts, registered while DSH serves the row's settings (a deployment without the row shows no trace). */
+    const pagePlugin = (kitModule, amenities) => Object.freeze({
+      name: PAGE.packageName + ': settings page',
+      inject: ['slots', 'locale', 'configForms'],
+      apply(ctx) {
+        const t = ctx.locale.bind(PAGE.locale)
+        ctx.effect(() => ctx.locale.register(PAGE.locale, { en, zh }), PAGE.effect.locale)
+        const kit = kitModule.settingsKit(ctx, PAGE.kit)
+        const members = amenities.memberCards(ctx, kit, PAGE.members)
+        ctx.effect(() => {
+          const configForm = ctx.configForms.get(PAGE.id)
+          const page = (props) => h(ConnectorSettings, { ctx, kit, t, members, configForm, hostForm: props?.form })
+          return ctx.configForms.whileServed([PAGE.id], () => {
+            const plugin = ctx.slots.inject(PAGE.slot, () => ctx.slots.register({ name: PAGE.slot, key: PAGE.packageName, locale: PAGE.locale },
+              (props) => (props.view !== PAGE.pageView ? t('summary') : page(props))))
+            const settings = ctx.slots.inject(PAGE.section.options.editorSlot, () => ctx.slots.register({
+              name: PAGE.section.options.editorSlot, id: PAGE.id, label: () => kit.copy.word('connectorTitle'), locale: PAGE.locale,
+            }, () => page()))
+            return () => { settings(); plugin() }
+          })
+        }, PAGE.effect.page)
+      },
+    })
+
+    /**
+     * A part loaded from this package's chunks, started as a sub-plugin while this row runs: the load is held by an
+     * effect, so chunks that arrive after the row stopped start nothing, and a chunk that fails to load loses only
+     * that part, logged once.
+     */
+    function startPart(ctx, part, chunks, start) {
       ctx.effect(() => {
         let live = true
-        require.async(part.chunk).then((module) => { if (live) ctx.plugin(plugin(module)) })
-          .catch((error) => { ctx.logger?.warn?.(part.unavailable, part.chunk, error) })
+        Promise.all(chunks.map((chunk) => require.async(chunk))).then((modules) => { if (live) start(...modules) })
+          .catch((error) => { ctx.logger?.warn?.(part.unavailable, chunks.join(), error) })
         return () => { live = false }
       }, part.effect)
     }
 
     function apply(ctx) {
-      startPart(ctx, MARKS, (module) => module.marksPart(UI_CLIENT))
-      startPart(ctx, AMENITIES, (module) => module.amenitiesPart(PAGE.packageName))
-      const t = ctx.locale.bind(PAGE.locale)
-      ctx.effect(() => ctx.locale.register(PAGE.locale, { en, zh }), PAGE.effect.locale)
-      // Registered only while DSH serves the row's settings, so a deployment without the row shows
-      // no trace of the page (the Plugins page asks slot keys for a configure control).
-      ctx.effect(() => {
-        const configForm = ctx.configForms.get(PAGE.id)
-        const Editor = makePage(t, configForm)
-        return ctx.configForms.whileServed([PAGE.id], () => {
-          const legacy = ctx.slots.inject(PAGE.slot, () => ctx.slots.register({
-            name: PAGE.slot,
-            key: PAGE.packageName,
-            locale: PAGE.locale,
-          }, Editor))
-          const settings = ctx.slots.inject(PAGE.settings.slot, () => ctx.slots.register({
-            name: PAGE.settings.slot,
-            id: PAGE.id,
-            order: PAGE.settings.order,
-            label: () => t('title'),
-            locale: PAGE.locale,
-          }, () => h(Editor, { compact: true })))
-          return () => { settings(); legacy() }
-        })
-      }, PAGE.effect.page)
+      startPart(ctx, MARKS, [MARKS.chunk], (module) => ctx.plugin(module.marksPart(UI_CLIENT)))
+      startPart(ctx, AMENITIES, [PAGE.kitChunk, AMENITIES.chunk, PAGE.section.chunk], (kit, amenities, section) => {
+        ctx.plugin(amenities.amenitiesPart(PAGE.packageName, kit))
+        ctx.plugin(pagePlugin(kit, amenities))
+        // The Settings window section: its own plugin, so a host without that window keeps the page.
+        ctx.plugin(section.sectionPlugin(PAGE.section.options))
+      })
     }
 
     // `ui` rides on the plugin object the Loader applies (it reads name, inject and apply only), so
@@ -1275,4 +877,4 @@ window.__ModuleLoader__.load({
     return { name: PAGE.id, inject: ['slots', 'locale', 'configForms'], apply, ui: UI_CLIENT }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 8bd0dd495b13b948 */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): cd4bc8bc6ab23ef8 */

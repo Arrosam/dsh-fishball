@@ -1,10 +1,19 @@
-// fishball-core's own settings page, registered once on the current DSH (fishball-test-helpers/dsh DSH_VERSION):
-// core's client.js and client.settings.js alone in the scripted DSH page (settings/page.mjs): the page
-// entry and form, the target cards and their Connect, the model select, the logo theme, the wake
-// settings. See settings/README.md.
-import { registerSettingsCases } from './settings/cases.mjs'
-import { registerHighRiskSettingCases } from './settings/high-risk.mjs'
+// fishball-core's own settings page (settings redesign, 2026-12-06), registered once on the current DSH: core's
+// client.js alone in the scripted DSH page (settings/page.mjs), split by business area. See settings/README.md.
+import { registerTabCases } from './settings/tabs.mjs'
+import { registerImmediateCases } from './settings/immediate.mjs'
+import { registerStagedCases } from './settings/staged.mjs'
+import { registerTargetCases } from './settings/targets.mjs'
+import { registerConnectRaceCases } from './settings/connect-races.mjs'
+import { registerHostedCases } from './settings/hosted.mjs'
+import { registerAddonCases } from './settings/addons.mjs'
+import { registerConfigCases } from './settings/config.mjs'
 
-registerSettingsCases()
-// H3 (the user, 2026-11-30): the "High-risk approvals need your answer" switch.
-registerHighRiskSettingCases()
+registerTabCases()
+registerImmediateCases()
+registerStagedCases()
+registerTargetCases()
+registerConnectRaceCases()
+registerHostedCases()
+registerAddonCases()
+registerConfigCases()

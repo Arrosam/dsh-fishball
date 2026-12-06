@@ -92,6 +92,36 @@ export const UI_TOOL = Object.freeze({
   }),
 })
 
+/**
+ * Where an entry's sidebar URL comes from (quick-access.js `sidebar`; the settings state's
+ * `sidebar.source`, IMPLEMENTATION.md "Connector"): the owner's Override URL, the hosted agent's
+ * Exposed URL (`set_page_url`), another agent's quick access URL (`set_access_url`), the hosted
+ * entry's local default (no URL), or none.
+ */
+/**
+ * The Exposed URL rule `set_page_url` applies (IMPLEMENTATION.md "Fishball side", the same rule core's
+ * src/exposure/url.js checks before it sends): https, or http only on these loopback hosts (URL
+ * hostnames, so IPv6 keeps its brackets); no user or password; no query or fragment, not even empty.
+ */
+export const EXPOSED_URL = Object.freeze({
+  https: 'https:',
+  http: 'http:',
+  loopbackHosts: Object.freeze(['localhost', '127.0.0.1', '[::1]']),
+  forbidden: Object.freeze(['?', '#']),
+})
+
+export const SIDEBAR_SOURCE = Object.freeze({ override: 'override', exposed: 'exposed', agent: 'agent', local: 'local', none: 'none' })
+
+/**
+ * The settings state's older `quickAccessSource` words, still read by the current settings page
+ * (client.js ACCESS_BADGE), derived from SIDEBAR_SOURCE; a source without a URL has none (null).
+ */
+export const QUICK_ACCESS_SOURCE = Object.freeze({
+  [SIDEBAR_SOURCE.override]: 'connector-override',
+  [SIDEBAR_SOURCE.exposed]: 'fishball-published',
+  [SIDEBAR_SOURCE.agent]: 'fishball-published',
+})
+
 /** The latch's two counts (design §13.6, D3: a 0/1 latch with importance). */
 export const LATCH = Object.freeze({ clear: 0, set: 1 })
 

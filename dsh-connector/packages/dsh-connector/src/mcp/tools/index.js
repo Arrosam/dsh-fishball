@@ -49,6 +49,8 @@
  * - `contributions` (optional): C-EXT's `{list, call}`; contributed tools follow the core tools;
  * - `overrides` (optional): src/overrides' `{run}`, the plugins' wraps and replacements of the core
  *   tools' bodies (docs/design/connector-tool-override);
+ * - `quickAccess` (optional): src/ui/quick-access.js's `{setAccessUrl, setPageUrl}`, the bodies of
+ *   `set_access_url` and `set_page_url`; without it both answer `feature-off`;
  * - `now`: the injected clock (epoch ms); `logger`: `{warn}`.
  *
  * No timer, no watch tool, no attention tool (R-WATCH-03, R-EXT-13).

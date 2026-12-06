@@ -6,31 +6,41 @@ window.__ModuleLoader__.load({
   id: 'fishball-taskboard',
   chunk: 'client.directory.js',
   factory() {
-    function part({ React, h, ui, BOARD, S, HOOK, classes, iconButton, native, Notice, Fish, marked, attr, Root }) {
+    function part({ React, h, ui, BOARD, S, HOOK, classes, reducedMotion, iconButton, native, QuoteGlyph, PRESENCE, usePresence, presenceClass, Notice, Fish, marked, attr, Root }) {
       const { IconChevronLeftOutlineRegular } = ui
       /** The screen header's corner controls, icon-only and quiet until hovered, at the top right of every screen. */
       const Corner = ({ children }) => h('span', { className: S.corner }, children)
 
-      /** Every screen's frame: its heading (focused on open), `corner` and `lines`; Home's bar is the fish in the cockpit band, a child's is Back and its directory (the owner, 2026-12-05). */
-      function Screen({ t, title, back, trail, corner, band, focus, headingRef, lines, extra, children }) {
+      /**
+       * Every screen's frame: its heading (focused on open), `corner` and `lines`; Home's bar is the fish in the cockpit
+       * band, a child's is Back and its directory (the owner, 2026-12-05). `quote` (`{ id, onClick }`, a Project's
+       * screen) makes the directory's current level quote that Project.
+       */
+      function Screen({ t, title, back, trail, quote, corner, band, focus, headingRef, lines, extra, children }) {
         const own = React.useRef(null)
         // The board passes its own ref, so an action that removes the focused control can move focus here.
         const heading = headingRef ?? own
         React.useEffect(() => { if (focus) heading.current?.focus({ preventScroll: true }) }, [])
         const top = h('div', { className: S.top }, ...(back
-          ? [iconButton(back.label, IconChevronLeftOutlineRegular, back.onClick, { [HOOK.action]: BOARD.action.back }), h(Crumbs, { t, trail, title, headingRef: heading })]
+          ? [iconButton(back.label, IconChevronLeftOutlineRegular, back.onClick, { [HOOK.action]: BOARD.action.back }), h(Crumbs, { t, trail, title, quote, headingRef: heading })]
           : [h('span', { className: S.headingIcon, 'aria-hidden': true }, h(Fish, { size: BOARD.headingIconPx })), h('h2', { className: S.heading, tabIndex: -1, ref: heading }, title)]), corner ?? null)
-        return h('section', { className: S.screen, 'aria-label': title, ...extra },
+        // A child screen enters whole; Home's zones enter on their own (client.board.js Zone).
+        return h('section', { className: classes(S.screen, back && S.enter), 'aria-label': title, ...extra },
           h('header', { className: back ? S.sticky : S.cockpit, [HOOK.sticky]: true }, top, band),
           lines.filter(Boolean).map((line, index) => h(Notice, { key: index, ...line })),
           children)
       }
 
-      /** A child screen's directory (`trail`: `[{key, name, home?, onOpen}]`, Home first): past BOARD.shortPath the middle levels fold behind "…". */
-      function Crumbs({ t, trail, title, headingRef }) {
+      /**
+       * A child screen's directory (`trail`: `[{key, name, home?, onOpen}]`, Home first): past BOARD.shortPath the middle
+       * levels fold behind "…". With `quote`, the current level is a button quoting what it names (the heading keeps the focus target).
+       */
+      function Crumbs({ t, trail, title, quote, headingRef }) {
         const [open, setOpen] = React.useState(false)
         const menu = React.useRef(null)
         const menuId = React.useId()
+        // The "…" list opens and closes with the shared height-and-fade motion.
+        const menuPhase = usePresence(open)
         React.useEffect(() => {
           if (!open) return undefined
           // A press outside the "…" list closes it, as Escape does.
@@ -52,22 +62,43 @@ window.__ModuleLoader__.load({
               className: S.crumb, 'aria-label': t('earlierProjects'), title: t('earlierProjects'),
               'aria-expanded': open, 'aria-controls': menuId, [HOOK.action]: BOARD.action.ancestors, onClick: () => setOpen(!open),
             }, BOARD.ellipsis),
-            h('ul', { className: S.ancestors, id: menuId, hidden: !open }, folded.map((level) => h('li', { key: level.key }, jump(level, S.ancestor)))))] : null,
+            h('ul', { className: classes(S.ancestors, presenceClass(menuPhase)), id: menuId, hidden: menuPhase === PRESENCE.closed }, folded.map((level) => h('li', { key: level.key }, jump(level, S.ancestor)))))] : null,
         ])
         const onKeyDown = (event) => { if (event.key === BOARD.key.escape && open) { event.preventDefault(); setOpen(false) } }
         return h('nav', { className: S.crumbs, 'aria-label': t('projectPath'), [HOOK.breadcrumb]: true, onKeyDown },
           parts, trail.length > 0 ? separator(BOARD.crumbKey.current) : null,
-          h('h2', { className: classes(S.heading, S.current), tabIndex: -1, 'aria-current': 'page', title, ref: headingRef }, title))
+          h('h2', { className: classes(S.heading, S.current), tabIndex: -1, 'aria-current': 'page', title, ref: headingRef }, quote
+            // The name in the accent's text colour with the quote mark boxed beside it (the owner, 2026-12-06:
+            // it should draw the eye and read as "click to quote").
+            ? native({ className: S.currentQuote, title: t('quoteTask', { title }), [HOOK.quote]: quote.id, onClick: quote.onClick },
+              h('span', { className: S.title }, title), h(QuoteGlyph, { className: classes(S.quoteMark, S.quoteBox) }))
+            : title))
       }
 
       const visibleNodes = (root, ...hooks) => [...root.querySelectorAll(hooks.map(marked).join(','))].filter((node) => node.getClientRects().length > 0)
       const markedBy = (root, hook, value) => visibleNodes(root, hook).find((node) => attr(node, hook) === value)
+      /** The rows the scrollport tracks: task cards, Home rows and section toggles (the last only as anchors). */
+      const TRACKED = Object.freeze([HOOK.task, HOOK.homeRow, HOOK.sectionToggle])
       const markOf = (node) => {
-        const hook = node.hasAttribute(HOOK.task) ? HOOK.task : HOOK.sectionToggle
+        const hook = TRACKED.find((name) => node.hasAttribute(name))
         return { hook, value: attr(node, hook) }
       }
+      /** A task's row (a card or a Home row), not a section toggle. */
+      const isRow = (row) => row.hook !== HOOK.sectionToggle
+      const keyOf = ({ hook, value }) => JSON.stringify([hook, value])
       const taskStates = (board) => new Map(board.tasks.map(({ id, status, project_id: projectId }) => [id, status + ':' + projectId]))
+      // A card's face is its first child (its row also holds separately drawn details); a Home row is its own face.
       const rowFace = (node) => node.hasAttribute(HOOK.task) ? node.firstElementChild : node
+      /** A row's status colour as drawn now (the recolor starts from it). */
+      const toneOf = (node) => getComputedStyle(node).getPropertyValue(BOARD.cssVar.tone).trim()
+      /** A visual-only copy of a row's face (a card's own face without its separately drawn descendants). */
+      const exitCopyOf = (node) => {
+        const face = rowFace(node)
+        if (face === node) return node.cloneNode(true)
+        const copy = node.cloneNode(false)
+        copy.append(face.cloneNode(true))
+        return copy
+      }
       const sectionOf = (node) => attr(node?.closest(marked(HOOK.section)), HOOK.section)
       const inPort = (rect, port) => rect.bottom > port.top && rect.top < port.bottom
       /** The part of the scrollport below the sticky unit: rows under it are not visible anchors. */
@@ -75,8 +106,9 @@ window.__ModuleLoader__.load({
         const sticky = root.querySelector(marked(HOOK.sticky))
         return { top: Math.max(rect.top, sticky?.getBoundingClientRect().bottom ?? rect.top), bottom: rect.bottom }
       }
-      const motionOf = (root) => globalThis.matchMedia?.(BOARD.motion.query).matches !== true && typeof root.animate === 'function'
-      const motionOptions = { duration: BOARD.motion.durationMs, easing: BOARD.motion.easing }
+      const motionOf = (root) => !reducedMotion() && typeof root.getAnimations === 'function'
+      /** The shared motion classes a row can wear (client.style.js). */
+      const MOTIONS = Object.freeze([S.enter, S.move, S.recolor])
 
       /** Only the scrollport knows its real pre-commit geometry, including a user's latest real scroll. */
       class BoardPane extends React.Component {
@@ -103,28 +135,30 @@ window.__ModuleLoader__.load({
           const changed = new Set()
           for (const [id, state] of next) if (state !== before.get(id)) changed.add(id)
           for (const id of before.keys()) if (!next.has(id)) changed.add(id)
-          const motion = motionOf(root)
-          if (changed.size > 0 || !motion) this.stopMotion()
+          // Any new board frame may move, add or remove rows: each one animates (unless the owner asked for
+          // reduced motion). Rows are measured as drawn, mid-motion included, so a frame arriving while
+          // rows still move carries them on from where they are (animateChanges).
+          const animate = previous.board !== this.props.board && motionOf(root)
+          if (!motionOf(root)) this.stopMotion()
           const rect = root.getBoundingClientRect()
           const port = viewOf(root, rect)
-          const rows = visibleNodes(root, HOOK.task, HOOK.sectionToggle).map((node) => ({ ...markOf(node), node, rect: rowFace(node).getBoundingClientRect() }))
+          const rows = visibleNodes(root, ...TRACKED).map((node) => ({ ...markOf(node), node, rect: rowFace(node).getBoundingClientRect() }))
           const visible = rows.filter((row) => inPort(row.rect, port))
           const focused = root.ownerDocument.activeElement
           const active = root.contains(focused) ? focused : null
-          const status = sectionOf(active) ?? attr(active, HOOK.count)
-          const animate = changed.size > 0 && motion
+          const status = sectionOf(active) ?? attr(active, HOOK.segment) ?? attr(active, HOOK.count)
           if (animate) for (const row of visible) {
-            if (row.hook !== HOOK.task || !changed.has(row.value)) continue
-            // Snapshot only the task's own face; its separately rendered descendants must not move twice.
-            row.exit = row.node.cloneNode(false)
-            row.exit.append(rowFace(row.node).cloneNode(true))
+            row.seen = true
+            if (!isRow(row)) continue
+            row.exit = exitCopyOf(row.node)
+            row.tone = toneOf(row.node)
+            row.status = attr(row.node, HOOK.status)
           }
           return { rows, visible, rect, port, active, status, offset: root.scrollTop, animate, changed }
         }
 
         stopMotion() {
-          for (const animation of this.animations.values()) animation.cancel()
-          this.animations.clear()
+          for (const motion of [...this.animations.values()]) motion.stop()
         }
 
         componentWillUnmount() { this.stopMotion() }
@@ -138,15 +172,12 @@ window.__ModuleLoader__.load({
             return
           }
           const { rows, visible, rect, active, status, offset } = snapshot
-          const live = new Map(visibleNodes(root, HOOK.task, HOOK.sectionToggle).map((node) => {
-            const { hook, value } = markOf(node)
-            return [JSON.stringify([hook, value]), node]
-          }))
-          const now = ({ hook, value }) => live.get(JSON.stringify([hook, value]))
+          const live = new Map(visibleNodes(root, ...TRACKED).map((node) => [keyOf(markOf(node)), node]))
+          const now = (row) => live.get(keyOf(row))
           // A task that moved under another heading is not a usable anchor even when still visible.
           const stable = (row) => {
             const element = now(row)
-            return element === row.node && (row.hook !== HOOK.task || (!snapshot.changed.has(row.value) && !this.animations.has(rowFace(element))))
+            return element === row.node && (!isRow(row) || (!snapshot.changed.has(row.value) && !this.animations.has(element)))
           }
           const nearest = rows.filter((row) => row.hook === HOOK.sectionToggle).sort((a, b) => Math.abs(a.rect.top - rect.top) - Math.abs(b.rect.top - rect.top))
           const anchor = visible.find(stable) ?? nearest.find(stable)
@@ -163,40 +194,69 @@ window.__ModuleLoader__.load({
             const sameControl = quote ? markedBy(root, HOOK.quote, quote) : undefined
             this.focusFallback(root, status, sameControl)
           }
-          if (snapshot.animate) this.animateChanges(root, snapshot, now)
+          if (snapshot.animate) this.animateChanges(root, snapshot, live)
         }
 
         focusFallback(root, status, control) {
           const target = control ?? (status ? markedBy(root, HOOK.sectionToggle, status) : undefined) ?? this.props.heading.current
           target?.focus({ preventScroll: true })
         }
-
-        animateChanges(root, snapshot, now) {
-          const { changed, rows, rect, port } = snapshot
-          const before = new Map(rows.filter(({ hook }) => hook === HOOK.task).map((row) => [row.value, row]))
-          const play = (node, frames) => this.playMotion(node, frames)
-          for (const id of changed) {
-            const old = before.get(id)
-            const row = now({ hook: HOOK.task, value: id })
-            if (row) {
-              const node = rowFace(row)
-              const current = node.getBoundingClientRect()
-              if (old && inPort(old.rect, port) && inPort(current, port)) {
-                const delta = old.rect.top - current.top
-                if (delta) play(node, [{ transform: 'translateY(' + delta + 'px)' }, { transform: 'none' }])
-              } else if (inPort(current, port)) {
-                play(node, [{ opacity: 0, transform: 'translateY(' + BOARD.motion.entryPx + 'px)' }, { opacity: 1, transform: 'none' }])
-              } else if (old?.exit) this.animateExit(root, old, rect)
-            } else if (old?.exit) this.animateExit(root, old, rect)
+        /**
+         * The frame's motions, all CSS (BOARD.motion, client.style.js), each on the whole row (a condensed
+         * row draws its own box): a row or section heading seen before and after slides from where it was
+         * seen and a row whose status changed recolours from the colour it showed; a row that came into view
+         * enters; one that left the view fades out as an inert copy. One this frame did not move or restatus
+         * keeps any motion it is still playing (frames come in bursts).
+         */
+        animateChanges(root, { rows, rect, port }, live) {
+          // Only what was in view carries its place (and a row its exit copy and colour): getSnapshotBeforeUpdate.
+          const before = new Map(rows.filter((row) => row.seen).map((row) => [keyOf(row), row]))
+          for (const [key, old] of before) {
+            const node = live.get(key)
+            if (isRow(old) && (!node || !inPort(rowFace(node).getBoundingClientRect(), port))) this.animateExit(root, old, rect)
+          }
+          for (const [key, node] of live) {
+            const row = isRow(markOf(node))
+            const seen = rowFace(node).getBoundingClientRect()
+            if (!inPort(seen, port)) continue
+            const old = before.get(key)
+            if (!old) { if (row && !this.animations.has(node)) this.playMotion(node, [S.enter]); continue }
+            const restatus = row && old.status !== attr(node, HOOK.status)
+            if (seen.top === old.rect.top && !restatus) continue
+            // Its layout changed: a running motion stops, and it moves on from where it was seen.
+            this.animations.get(node)?.stop()
+            const delta = old.rect.top - rowFace(node).getBoundingClientRect().top
+            const motions = [delta ? [S.move, { [BOARD.motion.fromY]: delta + 'px' }] : null, restatus ? [S.recolor, { [BOARD.motion.fromTone]: old.tone }] : null].filter(Boolean)
+            if (motions.length > 0) this.playMotion(node, motions.map(([name]) => name), Object.assign({}, ...motions.map(([, properties]) => properties)))
           }
         }
 
-        playMotion(node, frames) {
-          const animation = node.animate(frames, motionOptions)
-          this.animations.set(node, animation)
-          const clear = () => { if (this.animations.get(node) === animation) this.animations.delete(node) }
-          void animation.finished.then(clear, clear)
-          return animation
+        /**
+         * Plays shared motion classes on a node: sets their custom properties, adds the classes and tracks the
+         * CSS animations they start; when those end or are stopped the classes and properties go. Its `stop`
+         * cleans up at once, so a following motion on the node starts afresh (the measuring in between
+         * flushes the style). Answers the motion's end as a promise.
+         */
+        playMotion(node, names, properties = {}) {
+          this.animations.get(node)?.stop()
+          for (const [name, value] of Object.entries(properties)) node.style.setProperty(name, value)
+          node.classList.add(...names)
+          const running = node.getAnimations().filter((animation) => names.includes(animation.animationName))
+          let ended = false
+          const motion = {
+            stop: () => {
+              if (ended) return
+              ended = true
+              for (const animation of running) animation.cancel()
+              node.classList.remove(...names)
+              for (const name of Object.keys(properties)) node.style.removeProperty(name)
+              if (this.animations.get(node) === motion) this.animations.delete(node)
+            },
+          }
+          this.animations.set(node, motion)
+          const finished = Promise.all(running.map((animation) => animation.finished))
+          void finished.then(motion.stop, motion.stop)
+          return finished
         }
 
         animateExit(root, { exit, rect }, port) {
@@ -207,14 +267,17 @@ window.__ModuleLoader__.load({
           Object.assign(layer.style, { position: 'absolute', insetInline: '0', top: root.scrollTop + 'px', height: root.clientHeight + 'px', overflow: 'hidden', pointerEvents: 'none' })
           // Remove identity hooks and any copied form IDs from the visual-only clone.
           exit.removeAttribute(HOOK.task)
+          exit.removeAttribute(HOOK.homeRow)
+          // Its parts' motions (an entry when drawn, a move still playing) must not replay in the leaving picture.
+          for (const node of [exit, ...exit.querySelectorAll(MOTIONS.map((name) => '.' + name).join(','))]) node.classList.remove(...MOTIONS)
           for (const hook of [HOOK.quote, HOOK.action, HOOK.confirm, HOOK.reopenInput, 'id']) {
             for (const node of exit.querySelectorAll(marked(hook))) node.removeAttribute(hook)
           }
           Object.assign(exit.style, { position: 'absolute', top: rect.top - port.top + 'px', left: rect.left - port.left + 'px', width: rect.width + 'px', margin: '0', listStyle: 'none' })
           layer.append(exit)
           root.append(layer)
-          const animation = this.playMotion(exit, [{ opacity: 1 }, { opacity: 0 }])
-          void animation.finished.then(() => layer.remove(), () => layer.remove())
+          const remove = () => layer.remove()
+          void this.playMotion(exit, [S.exit]).then(remove, remove)
         }
 
         render() { return h(Root, { mode: BOARD.mode.view, rootRef: this.root }, this.props.children) }

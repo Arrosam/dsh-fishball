@@ -9,9 +9,10 @@
  * - `memoryWire`: one relayed transport pair `{send(text), onMessage(fn) → dispose, onClose(fn) →
  *   dispose}`, delivering on the microtask queue like a socket, every frame recorded;
  * - `fakeLifecycle`: the child lifecycle the locator takes (locator.js JSDoc);
- * - the MULTI-2 additional targets' credentials, planted in a child store.
+ * - the MULTI-2 additional targets' credentials, planted in a child store;
+ * - `instanceServiceDefaults`: what a settings-page service stand-in answers unless a case scripts it.
  */
-import { EXTRA_CREDENTIALS, FAKE, GRANT, HOSTED_IMPORT, TOKENS } from './constants.mjs'
+import { EXTRA_CREDENTIALS, FAKE, GRANT, HOSTED_IMPORT, NO_PORT, TOKENS } from './constants.mjs'
 
 /**
  * A fake K3 `dshConnectorTokens`, itself the service handed to the instance. `createHosted` makes a
@@ -67,6 +68,13 @@ export function fakeTokens({ fixture, apiVersion = TOKENS.apiVersion, retire = t
   if (onChange) tokens.onChange = (fn) => { subscribers.add(fn); return () => { subscribers.delete(fn) } }
   return tokens
 }
+
+/**
+ * The settings-page service members routes.js reads (its JSDoc) that a case does not script: no
+ * notice, no Fishball plugin change running, and `launch()` with no requested Fishball port and no
+ * ready child. A stand-in spreads these first and adds its own members.
+ */
+export const instanceServiceDefaults = () => ({ notice: () => null, busy: () => false, launch: () => ({ ...NO_PORT }) })
 
 const grant = (payload) => ({ kind: GRANT, payload })
 

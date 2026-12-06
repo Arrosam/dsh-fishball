@@ -266,6 +266,7 @@ export const TOOL = Object.freeze({
   pair: 'pair',
   setName: 'set_name',
   setAccessUrl: 'set_access_url',
+  setPageUrl: 'set_page_url',
 })
 
 /** A pair-only access token reaches exactly these (R-OA-04, R-EXT-05). */

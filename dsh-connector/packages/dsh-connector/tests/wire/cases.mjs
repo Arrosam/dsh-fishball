@@ -28,7 +28,8 @@ import { okCall as wireSuccess, refusedCall as wireRefusal } from 'dsh-connector
 const T = { timeout: BUDGET.testMs }
 const { TOOL, REFUSAL, SCOPE, PATHS, RESOURCE, EVENT_TYPE, READ_ROLE, OAUTH_METADATA, GRANT, APPROVAL_LISTENER, CONNECTOR_STATUS, SETTINGS_REFUSAL, PAIR_ONLY, PROTOCOL, MAILBOX, OAUTH_ERROR } = K1
 const S = SURFACE.settings
-const STATE_ENTRY_KEYS = Object.freeze([...SURFACE.stateEntryKeys, 'quickAccessPublishedUrl', 'quickAccessSource', 'quickAccessUrl'].sort())
+// The settings redesign adds hosted, sidebar, exposedUrl and agentUrl (their rules: ../sidebar).
+const STATE_ENTRY_KEYS = Object.freeze([...SURFACE.stateEntryKeys, 'quickAccessPublishedUrl', 'quickAccessSource', 'quickAccessUrl', 'agentUrl', 'exposedUrl', 'hosted', 'sidebar'].sort())
 let counter = 0
 /** A fresh fixture id (ids are unique per connector, R-ID-13). */
 const fresh = (base) => `${base}-${process.pid}-${++counter}`
@@ -639,7 +640,7 @@ function machineRows(sdk) {
     assert.deepEqual(await tokensOf(w), before)
   })
   // AUTH-UC-09 (integration part) / R13: the state route.
-  row(sdk, 'AUTH-UC-09', 'main (R13)', 'GET state: owner-only JSON no-store {ok, entries, approval, overrides} (no designated since C-WIRE-2, q5); entries in settings order with {key, label, enabled, paired, id, name, lastSeenAt, connected, quickAccessOverride, quickAccessPublishedUrl, quickAccessSource, quickAccessUrl}', async (t) => {
+  row(sdk, 'AUTH-UC-09', 'main (R13)', 'GET state: owner-only JSON no-store {ok, entries, approval, overrides} (no designated since C-WIRE-2, q5); entries in settings order with {key, label, enabled, paired, id, name, lastSeenAt, connected, quickAccessOverride, quickAccessPublishedUrl, quickAccessSource, quickAccessUrl, hosted, sidebar, exposedUrl, agentUrl}', async (t) => {
     const w = await main(sdk)
     const e1 = await createToken(w, FIXTURE.label.a)
     const e2 = await pairedPrincipal(t, w, { label: FIXTURE.label.b, name: fresh(FIXTURE.name.a) })
@@ -660,7 +661,11 @@ function machineRows(sdk) {
     for (const entry of json.entries) {
       assert.deepEqual(Object.keys(entry).sort(), STATE_ENTRY_KEYS)
       assert.deepEqual([entry.quickAccessOverride, entry.quickAccessUrl, entry.quickAccessSource, entry.quickAccessPublishedUrl], [null, null, null, null])
+      // Other cases of this shared DSH make hosted entries: nothing is offered or overridden, so a hosted entry
+      // opens the local default and any other none (their rules: ../sidebar).
+      assert.deepEqual([entry.sidebar, entry.exposedUrl, entry.agentUrl], [{ show: true, url: null, source: entry.hosted ? 'local' : 'none' }, null, null])
     }
+    assert.deepEqual([e1, e2, e3].map((e) => json.entries.find((x) => x.key === e.entryKey).hosted), [false, false, false], 'a page-made token is hosted')
     const r1 = json.entries.find((e) => e.key === e1.entryKey)
     assert.deepEqual([r1.paired, r1.id, r1.name, r1.lastSeenAt, r1.connected], [false, null, null, null, false])
     const r2 = json.entries.find((e) => e.key === e2.entryKey)

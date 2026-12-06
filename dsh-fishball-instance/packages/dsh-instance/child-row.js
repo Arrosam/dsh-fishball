@@ -12,15 +12,19 @@
  *   mints the child's own login cookie through DSH's public `connection.authorizeIndex`; once it is
  *   registered the row publishes the child's web server to the lifecycle row, which is the last of
  *   the child's readiness signals (I-READY, src/native-runtime/child.js childReadiness);
- * - the child half of model sync (src/child/provider-sync-target.js), moved from core.
+ * - the child half of model sync (src/child/provider-sync-target.js), moved from core;
+ * - the exposure part (src/child/exposure-target.js): core's Exposed URL reported to the host, and
+ *   the child's own launch and restart routes (the launch's port, the instance's `childPort`, read
+ *   only).
  * The admin relay's child half is gone (I-READY; the user's answer 2026-11-16: delete it): its only
  * caller was core's V2 settings page.
  */
 import Schema from '@deepseek-ai/schemastery'
-import { CHILD_MODEL, HOSTED, LOOPBACK, TICKET } from './src/native-runtime/constants.js'
+import { CHILD_MODEL, EXPOSURE, HOSTED, LOOPBACK, TICKET } from './src/native-runtime/constants.js'
 import { createCredentialReceiver } from './src/native-runtime/credential.js'
 import { createChildModelReceiver } from './src/native-runtime/child-model.js'
 import { mountProviderSyncTarget } from './src/child/provider-sync-target.js'
+import { mountExposureTarget } from './src/child/exposure-target.js'
 
 export const name = HOSTED.childRow
 /**
@@ -35,6 +39,10 @@ export const name = HOSTED.childRow
 export const Config = Schema.object({
   [HOSTED.targetField]: Schema.string().default('').volatile(),
   [HOSTED.entryField]: Schema.string().default('').volatile(),
+  // The launch's requested Fishball port, or null (automatic); written by the launch overlay and
+  // read by this row only, so it is not volatile and no settings form lists it.
+  [EXPOSURE.requestedPortField]: Schema.natural(),
+  [EXPOSURE.trustedHostField]: Schema.string(),
 })
 // The provider-sync target's inject list is the one core's row had (no `sessionController`), so
 // moving it changed nothing it does; the row gates on no session service. `pluginManager` left
@@ -110,13 +118,14 @@ export function admitAndPublish(ctx) {
   return () => { unpublish(); unregister() }
 }
 
-/** The row's five parts. Each is its own effect, and a part that fails is logged with its code only. */
+/** The row's six parts. Each is its own effect, and a part that fails is logged with its code only. */
 const PART = Object.freeze({
   credential: HOSTED.childRow + ': credential receiver',
   childModel: HOSTED.childRow + ': child model receiver',
   admission: ADMIT.label,
   sync: HOSTED.childRow + ': provider sync',
   target: HOSTED.childRow + ': target announcement',
+  exposure: HOSTED.childRow + ': exposure',
   failed: '%s failed (%s)',
 })
 
@@ -150,6 +159,7 @@ export function apply(ctx, config) {
   })
   part(PART.admission, () => admitAndPublish(ctx))
   part(PART.sync, () => mountProviderSyncTarget(ctx))
+  part(PART.exposure, () => mountExposureTarget(ctx, config))
   // Core reads the target once at its own start and again on `settings/document-updated`. DSH
   // emits that event only from inside a `describe()` call, and describe skips a fiber that is still
   // loading (both SDKs). Core can start before this row is active, because this row waits for

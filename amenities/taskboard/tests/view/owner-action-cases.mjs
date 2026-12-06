@@ -253,7 +253,8 @@ export function registerOwnerActionCases() {
     }
     return svg ? { width: svg.getBoundingClientRect().width, height: svg.getBoundingClientRect().height, mirrored: sign < 0 } : null
   }
-  const light = (tab, width, steps) => inChromium(tab, { theme: THEME.light, width }, steps)
+  // Laid out at rest (DISCLOSE: reduced motion), so a just-opened Done section (fb-tb-expand, from height 0) is not measured mid-animation.
+  const light = (tab, width, steps) => inChromium(tab, { theme: THEME.light, width, reducedMotion: true }, steps)
   for (const width of BOUND.widths) {
     tr('TBA-V-BVA-01', width + ' px', 'at a ' + width + ' px tab (rendered, light) Approve is drawn on the line of Drop, its right edge at or left of Drop\'s left edge, each with a size', async (c) => {
       const tab = await onBoard(c, [
@@ -267,7 +268,7 @@ export function registerOwnerActionCases() {
       assert.ok(a.right <= d.left + BOUND.samePx && a.top < d.bottom && d.top < a.bottom, 'Approve left of Drop on one line: ' + show(drawn))
     })
     for (const [label, status, opener] of [['drop', 'blocked', Q.action.drop], ['reopen', 'done', Q.action.reopen]]) {
-      tr('TBQ-BVA-04', label + ' ' + width + ' px', 'at a ' + width + ' px tab the cancel button of the inline ' + label + ' confirmation has the ' + label + ' button\'s box (±' + BOUND.samePx + ' px)', async (c) => {
+      tr('TBQ-BVA-04', label + ' ' + width + ' px', '(updated, DISCLOSE: measured at rest) at a ' + width + ' px tab the cancel button of the inline ' + label + ' confirmation has the ' + label + ' button\'s box (±' + BOUND.samePx + ' px)', async (c) => {
         const tab = await onBoard(c, [P(1, status)])
         await openCompleted(tab)
         const at = await light(tab, width, (page) => page.box(sel(1, opener)))

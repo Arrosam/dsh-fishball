@@ -104,12 +104,13 @@ export const EVENT_TYPES = Object.freeze([
 /**
  * R-CON-02 with the names of design §3.2 (PLAT-EP-02, K: names D§3.2), in tools/list order. The
  * DISCOVERY-TOOLS decision adds workspaces_list and models_list right after sessions_list (22 tools);
- * SESSION-PRESETS (the user, 2026-11-30) adds presets_list right after models_list (23 tools).
+ * SESSION-PRESETS (the user, 2026-11-30) adds presets_list right after models_list (23 tools); the
+ * settings redesign (2026-12-06) adds set_page_url right after set_access_url (25 tools).
  */
 export const CORE_TOOLS = Object.freeze([
   'sessions_list', 'workspaces_list', 'models_list', 'presets_list', 'session_start', 'session_message', 'session_redirect', 'session_stop', 'session_read', 'session_release',
   'approvals_list', 'approval_answer', 'question_answer', 'prompts_list', 'prompt_answer', 'grants_list', 'grant_revoke',
-  'attachment_put', 'attachment_read', 'inbox_poll', 'inbox_ack', 'pair', 'set_name', 'set_access_url',
+  'attachment_put', 'attachment_read', 'inbox_poll', 'inbox_ack', 'pair', 'set_name', 'set_access_url', 'set_page_url',
 ])
 /** R-WATCH-03 (WATCH-UC-03) and R-EXT-13 (PLAT-EP-02 row 4): never core tools. */
 export const ABSENT_TOOLS = Object.freeze(['session_watch', 'session_unwatch', 'watches_list', 'attention_signal'])

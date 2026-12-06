@@ -1,6 +1,5 @@
 /**
- * Saved model routes and how the consultant reads them, shared by the request suite (consultant_ask)
- * and the settings-page suite, so the page and the consultant are held to one table.
+ * Saved model routes and how the consultant reads them (consultant_ask's request suite).
  */
 export const ROUTE = Object.freeze({ provider: 'review-provider', model: 'review-model' })
 const PAD = '  '

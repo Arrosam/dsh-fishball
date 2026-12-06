@@ -10,8 +10,11 @@ hand-over marks (see [Hand over and Take back](#hand-over-and-take-back)), so ev
 connector shows them.
 The sidebar entries, their windows, the light and the notify prompt come from optional
 [`dsh-connector-ui`](https://www.npmjs.com/package/dsh-connector-ui). It shows a **Fishball**
-entry for the hosted instance, independent of pairing and Quick access. Connected agents with an
-effective Quick access URL get separate rows, labelled with their agent names.
+entry for the hosted instance, independent of pairing and Quick access; on a page opened under a
+non-loopback name it opens the hosted entry's Override URL, else the Exposed URL its agent sends
+(`set_page_url`). Other connected agents with an effective Quick access URL get separate rows,
+labelled with their agent names. A token entry saved with `sidebar: false` gets no sidebar entry
+(Hand over menus still list its agent).
 
 ## Requirements
 

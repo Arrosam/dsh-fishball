@@ -11,7 +11,21 @@ window.__ModuleLoader__.load({
         kind: 'fishball-taskboard',
         waitingSlot: 'fishball.waiting.row',
         feedbackChars: 500,
-        motion: Object.freeze({ query: '(prefers-reduced-motion: reduce)', durationMs: 160, easing: 'ease-out', entryPx: 6 }),
+        /**
+         * The board's motion tokens (the owner, 2026-12-06): what appears, leaves, moves and changes colour or
+         * state, as CSS (client.style.js, one class per motion); the scrollport only measures and adds the
+         * classes. `fromY` and `fromTone` are the custom properties a move reads: where the row was and its
+         * status colour then. Reduced motion turns every one off.
+         */
+        motion: Object.freeze({
+          query: '(prefers-reduced-motion: reduce)',
+          enter: Object.freeze({ ms: 160, easing: 'ease-out' }),
+          exit: Object.freeze({ ms: 100, easing: 'ease-in' }),
+          move: Object.freeze({ ms: 160, easing: 'ease-out' }),
+          change: Object.freeze({ ms: 120 }),
+          entryPx: 6,
+          fromY: '--fb-tb-from-y', fromTone: '--fb-tb-from-tone',
+        }),
         route: Object.freeze({
           board: 'api/fishball-taskboard/board', events: 'api/fishball-taskboard/events',
           settings: 'api/fishball-taskboard/settings', models: 'api/fishball-taskboard/models',
@@ -76,6 +90,11 @@ window.__ModuleLoader__.load({
         homePx: Object.freeze({ title: 16, numeral: 22, numeralLine: 26, zoneCount: 18, needBadge: 20 }),
         /** How much of a Home row the state may take before it ellipsizes. */
         rowStateShare: '60%',
+        /**
+         * Home's row zones (Needs you, Running, Blocked) show this many rows; the next one peeks at this
+         * share of its height, and the zone expands into Home's filter of its own (the owner, 2026-12-06).
+         */
+        zoneRows: 2, peekShare: '0.5fr',
         /** Procedures, restated from the host: step states, the library's actions and bounds (the editor disables what the host refuses), the outline's joiners. */
         procedure: Object.freeze({
           step: Object.freeze({ pending: 'pending', open: 'open', review: 'review', done: 'done', skipped: 'skipped' }),
@@ -126,6 +145,8 @@ window.__ModuleLoader__.load({
         /** A card step's name keeps at least this width (em) before its badge and Approve wrap below it. */
         stepNameEm: 8,
         headingIconPx: 18,
+        /** The directory's quote box beside the current Project's name (CSS px). */
+        quoteBoxPx: 20,
         /** What a click on a card's plain parts leaves to the control it landed on, or to an open confirmation (it never quotes then). */
         interactive: 'button,a,input,textarea,select,summary,label,[data-fishball-confirm]',
         styleId: 'fishball-taskboard-style',
@@ -138,7 +159,8 @@ window.__ModuleLoader__.load({
           smileEye: 'M15.0 6.9 L17.0 8.9 L16.4 9.5 L15.0 8.1 L13.6 9.5 L13.0 8.9 Z',
           fill: 'currentColor',
         }),
-        cssVar: Object.freeze({ accent: '--fb-tb-accent', tone: '--fb-tb-tone', fill: '--fb-tb-fill' }),
+        /** `accentText`: the accent as small text, mixed toward the theme's primary label (mix.accentText) so it stays readable in light and dark. */
+        cssVar: Object.freeze({ accent: '--fb-tb-accent', accentText: '--fb-tb-accent-text', tone: '--fb-tb-tone', fill: '--fb-tb-fill' }),
         token: Object.freeze({
           secondary: '--dsw-alias-label-secondary', tertiary: '--dsw-alias-label-tertiary',
           warn: '--dsw-alias-state-warn-primary', success: '--dsw-alias-state-success-primary',
@@ -147,7 +169,7 @@ window.__ModuleLoader__.load({
         }),
         /** View-only disclosure keys (never saved, reset when the tab remounts); each names a state flipped from its default. */
         flip: Object.freeze({ details: 'details:', note: 'note:' }),
-        mix: Object.freeze({ headingIcon: '9%', chip: '14%', summary: '4%', memo: '5%', glowBorder: '55%', glowRing: '14%', doneFill: '6%', error: '8%', reviewBorder: '45%', reviewFill: '5%', badge: '45%', hover: '6%', approveText: '60%', approveHover: '8%' }),
+        mix: Object.freeze({ headingIcon: '9%', chip: '14%', summary: '4%', memo: '5%', glowBorder: '55%', glowRing: '14%', doneFill: '6%', error: '8%', reviewBorder: '45%', reviewFill: '5%', badge: '45%', hover: '6%', approveText: '60%', approveHover: '8%', accentText: '70%' }),
         /** Locale key prefixes of the server's vocabularies; a value without copy is shown as given (or not at all, `wake.`). */
         vocab: Object.freeze({ status: 'status.', session: 'session.', wake: 'wake.', step: 'step.' }),
         /** The public hooks of the tab's markup (what tests and other parts may read). */
@@ -166,6 +188,8 @@ window.__ModuleLoader__.load({
           editor: 'data-fishball-procedure-editor', flow: 'data-fishball-procedure-flow', field: 'data-fishball-field',
           current: 'data-current', parallel: 'data-parallel',
           quoteTip: 'data-fishball-quote-tip', zone: 'data-fishball-zone', homeRow: 'data-fishball-home-row', pulse: 'data-fishball-pulse', completed: 'data-fishball-completed', needs: 'data-fishball-needs',
+          peek: 'data-fishball-peek',
+          bar: 'data-fishball-status-bar', segment: 'data-fishball-segment', segmentCount: 'data-count',
         }),
         /** The board's root wears its mode: the board is read-only, so always `view`. */
         mode: Object.freeze({ view: 'view' }),
@@ -177,7 +201,7 @@ window.__ModuleLoader__.load({
           sendBack: 'send-back', confirmSendBack: 'confirm-send-back',
           procedures: 'procedures', newProcedure: 'new-procedure', openProcedure: 'open-procedure', saveProcedure: 'save-procedure',
           deleteProcedure: 'delete-procedure', confirmDeleteProcedure: 'confirm-delete-procedure', taskProcedure: 'task-procedure', approveStep: 'approve-step',
-          proceduresTile: 'procedures-tile', clearFilter: 'clear-filter',
+          expandZone: 'expand-zone', clearFilter: 'clear-filter',
           addStage: 'add-stage', addStep: 'add-step', moveUp: 'move-up', moveDown: 'move-down', removeStage: 'remove-stage', removeStep: 'remove-step',
         }),
         /** The owner actions: the route each posts to, its success copy (given `title`) and, for a close, the copy naming sessions it could not stop. */
@@ -214,7 +238,10 @@ window.__ModuleLoader__.load({
           flow: 'fb-tb-flow', flowView: 'fb-tb-flow-view', stage: 'fb-tb-stage', parallel: 'fb-tb-parallel', stageSteps: 'fb-tb-stage-steps', stepNode: 'fb-tb-step-node', stepTop: 'fb-tb-step-top',
           quoteTip: 'fb-tb-quote-tip', cockpit: 'fb-tb-cockpit', pulse: 'fb-tb-pulse', pulseTile: 'fb-tb-pulse-tile', zone: 'fb-tb-zone', zoneHead: 'fb-tb-zone-head', zoneCount: 'fb-tb-zone-count',
           homeList: 'fb-tb-home-list', homeRow: 'fb-tb-home-row', rowDot: 'fb-tb-row-dot', rowTitle: 'fb-tb-row-title', rowMeta: 'fb-tb-row-meta', rowPath: 'fb-tb-row-path', rowState: 'fb-tb-row-state',
-          tiles: 'fb-tb-tiles', tile: 'fb-tb-tile', tileHead: 'fb-tb-tile-head', tileCounts: 'fb-tb-tile-counts', tileSub: 'fb-tb-tile-sub', needBadge: 'fb-tb-need-badge', proceduresTile: 'fb-tb-procedures-tile',
+          tiles: 'fb-tb-tiles', tile: 'fb-tb-tile', tileHead: 'fb-tb-tile-head', tileCounts: 'fb-tb-tile-counts', tileSub: 'fb-tb-tile-sub', needBadge: 'fb-tb-need-badge',
+          zoneToggle: 'fb-tb-zone-toggle', peek: 'fb-tb-peek', peekCrop: 'fb-tb-peek-crop', quoteBox: 'fb-tb-quote-box', stack: 'fb-tb-stack', segment: 'fb-tb-segment', currentQuote: 'fb-tb-current-quote', tipBelow: 'fb-tb-tip-below',
+          // The shared motions: each class names its own @keyframes.
+          enter: 'fb-tb-enter', exit: 'fb-tb-exit', move: 'fb-tb-move', recolor: 'fb-tb-recolor', expand: 'fb-tb-expand', collapse: 'fb-tb-collapse',
           stageTools: 'fb-tb-stage-tools', connector: 'fb-tb-connector', endNode: 'fb-tb-end-node', field: 'fb-tb-field', area: 'fb-tb-area', check: 'fb-tb-check', invalid: 'fb-tb-invalid', grid: 'fb-tb-grid',
         }),
       })

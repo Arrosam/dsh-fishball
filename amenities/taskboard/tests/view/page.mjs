@@ -6,7 +6,7 @@ import { STAND_IN, frontendAssets } from 'fishball-test-helpers/dsh-primitives'
 import { exportPath } from 'fishball-test-helpers/packages'
 import { findAll, textOf, walk } from 'fishball-test-helpers/react-shim'
 import { createWorld, loadPage } from 'fishball-test-helpers/scripted-page'
-import { BOUND, FIXTURE, HARNESS, HOOK, PAGE_STREAM, RIGHT_SIDEBAR, TASKBOARD, V3 } from './constants.mjs'
+import { BOUND, FIXTURE, HARNESS, HOOK, MOTION, PAGE_STREAM, RIGHT_SIDEBAR, TASKBOARD, V3 } from './constants.mjs'
 
 export const project = (id, name, parent = null) => Object.freeze({ id, name, parent })
 export const DEFAULT_PROJECT = project(V3.defaultId, V3.defaultName)
@@ -55,8 +55,16 @@ export function quoteSpy(answer = true) {
   spy.actions = Object.freeze({ insertQuote(text, summary) { spy.calls.push(summary === undefined ? { text } : { text, summary: structuredClone(summary) }); return spy.answer } })
   return spy
 }
-export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteSpy(), lang = 'en', open = V3.defaultId } = {}) {
+// TIP: an insertQuote that records the call, then throws (test data): a refusal like false.
+export function throwingQuoteSpy() {
+  const spy = quoteSpy()
+  spy.actions = Object.freeze({ insertQuote(text, summary) { spy.calls.push({ text, summary }); throw new Error('fbtest composer refused') } })
+  return spy
+}
+// MOTION: `media` is what the page's matchMedia answers ((query) => boolean; the reduced-motion rows), when given.
+export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteSpy(), lang = 'en', open = V3.defaultId, media } = {}) {
   const w = createWorld({ lang, hostRefs: true, clients: [{ id: TASKBOARD.moduleId, file: exportPath(TASKBOARD.package, TASKBOARD.clientExport) }] })
+  if (media) w.media = media
   // Ref'd host elements get page DOM elements; the scripted page has no layout engine, so their DOMRect is zero.
   Object.defineProperty(w.dom.Element.prototype, 'ownerDocument', { get: () => w.document })
   w.dom.Element.prototype.getBoundingClientRect ??= () => ({ x: 0, y: 0, top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 })
@@ -200,7 +208,8 @@ function reactStyled(nodes) {
     return { ...n, props, children: reactStyled(n.children ?? []) }
   })
 }
-export async function inChromium(tab, { theme, width }, steps) {
+// `reducedMotion` emulates prefers-reduced-motion: reduce (MOTION) before the document loads.
+export async function inChromium(tab, { theme, width, reducedMotion = false }, steps) {
   const wrapper = { tag: 'div', props: { [FIXTURE.tabAttr]: '', style: { width: width + 'px' } }, children: reactStyled(tab.tree()) }
   const html = documentOf({ tree: [wrapper], sheets: tab.sheets(), dark: theme.dark })
   const { devtools } = await sharedBrowser()
@@ -210,6 +219,7 @@ export async function inChromium(tab, { theme, width }, steps) {
     const send = (method, params = {}) => devtools.send(method, params, sessionId)
     await send('Emulation.setDeviceMetricsOverride', { width: width + BOUND.tabPx, height: HARNESS.viewportHeight, deviceScaleFactor: 1, mobile: false })
     await send('Page.enable')
+    if (reducedMotion) await send('Emulation.setEmulatedMedia', { features: [MOTION.reduce.feature] })
     const { frameTree } = await send('Page.getFrameTree')
     await send('Page.setDocumentContent', { frameId: frameTree.frame.id, html })
     const page = {

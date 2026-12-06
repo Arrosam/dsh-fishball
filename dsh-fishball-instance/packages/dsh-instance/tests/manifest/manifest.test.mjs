@@ -71,7 +71,7 @@ eachSdk((sdk) => {
     assert.equal(row.name, CHILD_ROW.name)
     assert.equal(typeof row.apply, 'function', 'the row has no apply')
     const fields = Object.keys(row.Config?.dict ?? {})
-    assert.deepEqual(new Set(fields), new Set(CHILD_ROW.fields), 'child config must expose only the parent URL and entry identifier, not a credential field')
+    assert.deepEqual(new Set(fields), new Set(CHILD_ROW.fields), 'child config must expose only the parent URL, the entry identifier and the launch\'s port and trusted host, not a credential field')
   })
 
   // ============================================================== BOUNDARY R-ARCH-10

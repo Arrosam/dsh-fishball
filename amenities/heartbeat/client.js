@@ -1,280 +1,149 @@
 /**
- * fishball-heartbeat's browser half: its settings page, as a Plugins Configure page and a Fishball
- * settings editor. It was the fishball-amenities umbrella's until the umbrella was deleted
- * (docs/design/packaging-bundle); the heartbeat now carries it, as fishball-consultant carries its own.
+ * fishball-heartbeat's browser half: its settings card (docs/design/settings-redesign), drawn in Fishball's
+ * settings Add-ons tab (core's add-on slots) and as this row's Plugins Configure page. It was the
+ * fishball-amenities umbrella's until the umbrella was deleted (docs/design/packaging-bundle).
+ *
+ * The card uses the settings kit (client.settings-kit.js, a generated copy of fishball-core's; never edit it here),
+ * loaded as a chunk and started as a sub-plugin, as core's own page does.
  */
 window.__ModuleLoader__.load({
   id: 'fishball-heartbeat',
   factory(require) {
     const React = require('react')
-    const {
-      Button, Input, SettingsForm, SettingsFormModel, SettingsValueField, settingsNumberField, settingsTextField,
-    } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     /**
-     * The heartbeat's identity and its settings page. DSH's Plugins page gives a component row a
+     * The heartbeat's identity and where its card goes. DSH's Plugins page gives a component row a
      * Configure control only when a client registers `plugins.row.config` keyed
      * `<bundle package>#<row id>`. The row is in this package's own bundle when it is installed alone,
      * and in fishball-core's when core brings it (core depends on it and its patch inserts the row),
      * so the page is registered under both keys while the namespace is served, as consultant's is.
+     * Core's page declares one add-on slot per host (DSH Settings window, plugin page); the card goes in both.
      */
     const HEARTBEAT = Object.freeze({
       id: 'fishball-heartbeat',
       locale: 'fishball-heartbeat',
-      /** The row with settings, by row id (cordis.patch.yml). */
-      rows: Object.freeze(['fishball-heartbeat']),
+      kit: './client.settings-kit.js',
+      kitNamespace: 'fishball-heartbeat-settings-kit',
+      /** The row with settings, by row id (cordis.patch.yml); also its plugin row for the switch. */
+      row: 'fishball-heartbeat',
       /** The bundles that insert the row: this package alone, or fishball-core. */
       bundles: Object.freeze(['fishball-heartbeat', 'fishball-core']),
       rowKeySeparator: '#',
-      slot: Object.freeze({ row: 'plugins.row.config', editor: 'fishball.settings.editor' }),
-      editorOrder: 20,
+      slot: Object.freeze({ row: 'plugins.row.config' }),
+      /** The design's add-on order: heartbeat, consultant, task board, mail triage. */
+      addonOrder: 10,
       summaryView: 'summary',
-      effect: Object.freeze({ locale: 'fishball-heartbeat: locale', page: 'fishball-heartbeat: settings page ' }),
+      card: 'fb.card.heartbeat',
+      effect: Object.freeze({ locale: 'fishball-heartbeat: locale', load: 'fishball-heartbeat: settings kit', page: 'fishball-heartbeat: settings page', addon: 'fishball-heartbeat: add-on card', unavailable: 'fishball-heartbeat: settings page unavailable' }),
     })
+    const OP = Object.freeze({ set: 'set', unset: 'unset' })
+    // The largest delay setTimeout accepts (2^31 − 1 ms), in whole seconds: src/config.js MAX_TIMER_SECONDS.
+    const TIMER = Object.freeze({ maxMs: 2 ** 31 - 1, msPerSecond: 1000 })
+    const MAX_TIMER_SECONDS = Math.floor(TIMER.maxMs / TIMER.msPerSecond)
     /**
-     * The page is built from the schema DSH serves for the namespace (dsh-settings: only the row's
-     * `.volatile()` fields, serialized schemastery), so a field a member adds shows with no code
-     * here beyond its label. Kinds: a number or a string is one staged text field of DSH's own
-     * settings form (Save writes them together); an array of objects is a list editor with its own
-     * Save, writing the whole list at once, as the connector's token list does. No member serves
-     * another kind (a boolean would need a switch; none is served today), so none is drawn.
+     * Browser copy of src/config.js SETTINGS (this factory cannot import Node modules; keep them in step).
+     * The two timer settings have no default: empty is off. The compaction threshold has its default.
+     * Units: 's' is the symbol the design uses for seconds; the design has no word for turns or tokens.
      */
-    const SCHEMA = Object.freeze({ number: 'number', string: 'string', array: 'array', object: 'object' })
-    const OP_SET = 'set'
-    /** ConfigFormSnapshot.status while the namespace is not served to this client. */
-    const UNAVAILABLE = 'unavailable'
-    /** A label's dictionary key: `field.<field>`, and `field.<list>.<item field>` inside a list. */
-    const LABEL_PREFIX = 'field.'
-    const PATH_SEPARATOR = '.'
-    const SUMMARY_PREFIX = 'summary.'
-    const TITLE_PREFIX = 'title.'
-    /** DSH's theme tokens and its settings-field type steps (12/18 captions), as dsh-agent-connector's page uses them. */
-    const STYLE = Object.freeze({
-      page: Object.freeze({ display: 'grid', gap: '24px', minWidth: 0 }),
-      card: Object.freeze({ display: 'grid', gap: '12px', minWidth: 0, padding: '14px 16px', borderRadius: 'var(--dsw-radius-xl)', background: 'var(--dsw-alias-settings-card-fill)', boxShadow: 'inset 0 0 0 .5px var(--dsw-alias-settings-card-stroke)' }),
-      fields: Object.freeze({ display: 'grid', gap: '8px 12px', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 190px), 1fr))' }),
-      list: Object.freeze({ display: 'grid', gap: '8px' }),
-      title: Object.freeze({ margin: 0, fontSize: '13px', fontWeight: 500 }),
-      caption: Object.freeze({ margin: 0, fontSize: '12px', lineHeight: '18px', color: 'var(--dsw-alias-label-tertiary)' }),
-      error: Object.freeze({ margin: 0, fontSize: '12px', lineHeight: '18px', color: 'var(--dsw-alias-state-error-primary)' }),
-      item: Object.freeze({ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }),
-      // A grid cell, so DSH's Input stretches to it (as dsh-agent-connector's page lays its inputs out).
-      itemField: Object.freeze({ flex: '1 1 160px', minWidth: 0, display: 'grid' }),
-      actions: Object.freeze({ display: 'flex', justifyContent: 'flex-end', gap: '8px' }),
-    })
-    const FORM_WORDS = Object.freeze(['unavailable', 'readOnly', 'saveFailed', 'save', 'saving'])
+    const FIELDS = Object.freeze([
+      Object.freeze({ name: 'intervalSeconds', k: 'fb.hb.interval', unit: 's', rule: (rules) => rules.range(1, MAX_TIMER_SECONDS, true) }),
+      Object.freeze({ name: 'maxConsecutive', k: 'fb.hb.inARow', rule: (rules) => rules.n1opt }),
+      // Empty clears the field, so it reverts to its default (the user's own layer no longer holds it).
+      Object.freeze({ name: 'compactThresholdTokens', k: 'fb.hb.compactAbove', defaultValue: 256_000, rule: (rules) => rules.n1opt }),
+    ])
 
     const en = {
-      'title.fishball-heartbeat': 'Heartbeat',
       'summary.fishball-heartbeat': 'Keeps Fishball\'s prompt cache warm while it is idle.',
-      'field.intervalSeconds': 'Heartbeat interval (seconds)',
-      'field.maxConsecutive': 'Heartbeats in a row',
-      // fishball-heartbeat's compaction threshold (feat/heartbeat-compact); its owner chose the words.
-      'field.compactThresholdTokens': 'Compact above (tokens)',
-      unavailable: 'This component is not loaded, so it cannot be configured right now.',
-      readOnly: 'This deployment stores settings read-only.',
-      save: 'Save',
-      saving: 'Saving…',
       saveFailed: 'The deployment did not accept these values; they were left for you to correct.',
-      overridden: 'Set',
-      reset: 'Reset',
-      invalid: 'Not a valid value.',
-      add: 'Add',
-      remove: 'Remove',
-      discard: 'Discard',
     }
     const zh = {
-      'title.fishball-heartbeat': '心跳',
       'summary.fishball-heartbeat': '在 Fishball 空闲时保持其提示缓存温热。',
-      'field.intervalSeconds': '心跳间隔（秒）',
-      'field.maxConsecutive': '连续心跳次数',
-      'field.compactThresholdTokens': '超过此长度时压缩（token）',
-      unavailable: '该组件当前未加载，暂时无法配置。',
-      readOnly: '本部署的设置为只读。',
-      save: '保存',
-      saving: '保存中…',
       saveFailed: '本部署没有接受这些值，已保留供你修改。',
-      overridden: '已设置',
-      reset: '重置',
-      invalid: '不是有效的值。',
-      add: '添加',
-      remove: '移除',
-      discard: '放弃',
     }
 
-    /** A field's label: its dictionary entry, else its own name (a field added since has no entry yet). */
-    const labelOf = (t, path) => {
-      const key = LABEL_PREFIX + path.join(PATH_SEPARATOR)
-      return Object.hasOwn(en, key) ? t(key) : path[path.length - 1]
-    }
-    const hintOf = (node) => (typeof node.meta?.description === 'string' ? node.meta.description : undefined)
-    const isList = (node) => node.type === SCHEMA.array && node.inner?.type === SCHEMA.object
     const useSnapshot = (source) => React.useSyncExternalStore((listener) => source.subscribe(listener), () => source.getSnapshot())
-
     /**
-     * One namespace's page parts, built from one served schema: the staged form over its number and
-     * string fields, and its lists. Each group keeps schema order; the lists come after the form,
-     * because DSH's SettingsForm draws its Save after its children, so a list (with its own Save)
-     * placed among them would put two Saves in one block, the form's far below its fields.
+     * A field's text: the user's own number, else empty (a timer is then off; a defaulted field shows its default
+     * as the placeholder). The served value is schema-resolved, so only the user layer (ConfigFormSnapshot.user)
+     * tells an override of a defaulted field from its default.
      */
-    function buildForm(ctx, rowId, schema) {
-      const scope = ctx.configForms.get(rowId)
-      const fields = Object.entries(schema.dict ?? {})
-      // A text field whose draft the field's own schema refuses (bounds, whole number, pattern)
-      // is invalid, so DSH's form blocks Save instead of sending what the Host would refuse.
-      const checked = (spec, node) => ({ ...spec, parse: (text) => {
-        const write = spec.parse(text)
-        return write?.kind === OP_SET && ctx.settingsSchema.validate(node, write.value) !== undefined ? undefined : write
-      } })
-      const values = fields.filter(([, node]) => node.type === SCHEMA.number || node.type === SCHEMA.string)
-      const specs = values.map(([field, node]) => checked((node.type === SCHEMA.number ? settingsNumberField : settingsTextField)(field), node))
-      const model = new SettingsFormModel(scope, specs)
-      const store = model.bind(() => ({ ...model.shell(), fields: Object.fromEntries(values.map(([field]) => [field, model.field(field)])) }))
-      return { scope, model, store, actions: model.actions(), values, lists: fields.filter(([, node]) => isList(node)) }
+    const textOf = (snapshot, field) => {
+      const value = snapshot.value?.[field.name]
+      const own = field.defaultValue === undefined || Object.hasOwn(Object(snapshot.user), field.name)
+      return own && Number.isSafeInteger(value) ? String(value) : ''
     }
-
     /**
-     * A list of objects (the adapter's servers): each item's string fields, Add, Remove, and one
-     * Save writing the whole list, fenced by the revision read when editing began, so a list
-     * changed elsewhere meanwhile refuses the save instead of being overwritten. Save waits until
-     * the list is valid under its schema; a refused save keeps the draft. Rules a schema cannot state
-     * (the adapter's unique names and allowed URLs) are dsh-agent-connector's amenities part's own, not served here.
+     * The heartbeat card: its plugin row's switch in the head, and the three numbers staged together (one
+     * atomic write of the changed fields; an emptied timer is cleared, which turns heartbeats off).
      */
-    function ListField({ ctx, t, scope, field, node, disabled, settings }) {
-      const snapshot = useSnapshot(scope)
-      const [draft, setDraft] = React.useState(null)
-      const [busy, setBusy] = React.useState(false)
-      const [failed, setFailed] = React.useState(false)
-      const baseId = React.useId()
-      const saved = Array.isArray(snapshot.value?.[field]) ? snapshot.value[field] : []
-      const items = draft?.items ?? saved
-      const itemFields = Object.entries(node.inner.dict ?? {})
-      const stage = (change) => {
-        setFailed(false)
-        setDraft((current) => ({ items: change([...(current?.items ?? saved)]), revision: current?.revision ?? snapshot.revision }))
-      }
-      const invalid = draft !== null && ctx.settingsSchema.validate(node, draft.items) !== undefined
-      const save = async () => {
-        setBusy(true)
-        let accepted = false
-        try { accepted = await scope.mutate([{ op: OP_SET, path: [field], value: draft.items }], draft.revision) } catch { accepted = false }
-        setBusy(false)
-        if (accepted) setDraft(null)
-        setFailed(!accepted)
-      }
-      const off = disabled || busy
-      const hint = settings ? undefined : hintOf(node)
-      const listButton = (variant, disabled, onClick, word) => h(Button, { type: 'button', size: 'sm', variant, disabled, onClick }, t(word))
-      return h('section', { style: STYLE.list, 'data-amenities-list': field },
-        h('h4', { style: STYLE.title }, labelOf(t, [field])),
-        hint === undefined ? null : h('p', { style: STYLE.caption }, hint),
-        ...items.map((item, index) => h('div', { key: index, style: STYLE.item, 'data-amenities-list-item': index },
-          ...itemFields.map(([name, inner]) => {
-            const label = labelOf(t, [field, name])
-            return h('span', { key: name, style: STYLE.itemField }, h(Input, {
-              id: baseId + index + name, 'aria-label': label, placeholder: label, title: settings ? undefined : hintOf(inner),
-              value: typeof item?.[name] === 'string' ? item[name] : '', disabled: off,
-              onChange: (event) => stage((next) => { next[index] = { ...next[index], [name]: event.target.value }; return next }),
-            }))
-          }),
-          listButton('outline', off, () => stage((next) => { next.splice(index, 1); return next }), 'remove'))),
-        h('div', { style: STYLE.actions },
-          listButton('outline', off, () => stage((next) => [...next, Object.fromEntries(itemFields.map(([name]) => [name, '']))]), 'add'),
-          draft === null ? null : listButton('ghost', busy, () => { setDraft(null); setFailed(false) }, 'discard'),
-          draft === null ? null : listButton('primary', off || invalid, () => void save(), busy ? 'saving' : 'save')),
-        invalid ? h('p', { style: STYLE.error, role: 'alert' }, t('invalid')) : null,
-        failed ? h('p', { style: STYLE.error, role: 'alert' }, t('saveFailed')) : null)
+    function HeartbeatCard({ ctx, kit, t, requestRestart }) {
+      kit.useLanguage()
+      const form = ctx.configForms.get(HEARTBEAT.row)
+      const snapshot = useSnapshot(form)
+      const row = kit.usePluginRow(HEARTBEAT.row)
+      const { state, body, hidden } = kit.addonCardState(snapshot, row)
+      const values = Object.fromEntries(FIELDS.map((field) => [field.name, textOf(snapshot, field)]))
+      const staged = kit.useStaged({
+        id: HEARTBEAT.card, values,
+        rules: Object.fromEntries(FIELDS.map((field) => [field.name, field.rule(kit.rules)])),
+        save: async (draft) => {
+          const changed = FIELDS.filter((field) => draft[field.name] !== values[field.name])
+          const ops = changed.map(({ name }) => (draft[name] === '' ? { op: OP.unset, path: [name] } : { op: OP.set, path: [name], value: Number(draft[name]) }))
+          let ok = false
+          try { ok = ops.length === 0 || await form.mutate(ops) } catch { ok = false }
+          return ok || { [changed[0].name]: t('saveFailed') }
+        },
+      })
+      if (hidden) return null
+      return h(kit.Card, {
+        k: HEARTBEAT.card, state, dirty: staged.dirty, saved: staged.saved, footer: body ? staged.footer : null, 'data-fishball-addon': HEARTBEAT.row,
+        end: h(kit.AddonSwitch, { k: HEARTBEAT.card, row, requestRestart }),
+      },
+      body ? h(kit.Grid, null, FIELDS.map((field) => h(kit.StagedField, {
+        key: field.name, k: field.k, staged, field: field.name, input: kit.NumberInput,
+        // The design's placeholders: the default, or Off for a timer whose empty value turns heartbeats off.
+        inputProps: { unit: field.unit, placeholder: field.defaultValue === undefined ? kit.copy.word('off') : String(field.defaultValue), disabled: state !== undefined, 'data-amenities-setting': field.name },
+      }))) : null)
     }
 
-    /** Canonicalize the transport's reference IDs, not defaults, bounds or field order. */
-    function stableSchema(schema) {
-      const { uid, refs } = schema
-      if (refs === undefined) return schema
-      // DSH projects a fresh Schemastery object on each describe. Drafts must survive refreshes
-      // that leave the schema unchanged, including a commit from another editor placement.
-      const ids = new Map()
-      const nodes = []
-      const visit = (ref) => {
-        if (ids.has(ref)) return ids.get(ref)
-        const id = nodes.length
-        ids.set(ref, id)
-        nodes.push(null)
-        const { dict, list, inner, sKey, ...node } = refs[ref]
-        nodes[id] = {
-          ...node,
-          dict: dict && Object.fromEntries(Object.entries(dict).map(([field, child]) => [field, visit(child)])),
-          list: list?.map(visit),
-          inner: inner === undefined ? undefined : visit(inner),
-          sKey: sKey === undefined ? undefined : visit(sKey),
-        }
-        return id
-      }
-      const root = visit(uid)
-      return { uid: root, refs: Object.fromEntries(nodes.entries()) }
-    }
+    /** The page plugin, started once the kit chunk is loaded. */
+    const pagePlugin = ({ settingsKit }) => Object.freeze({
+      name: HEARTBEAT.id + '-settings-page',
+      inject: ['slots', 'locale', 'configForms'],
+      apply(ctx) {
+        const t = ctx.locale.bind(HEARTBEAT.locale)
+        ctx.effect(() => ctx.locale.register(HEARTBEAT.locale, { en, zh }), HEARTBEAT.effect.locale)
+        const kit = settingsKit(ctx, HEARTBEAT.kitNamespace)
+        /** One entry in slot `name`, under this package's dictionary; returns its disposer. */
+        const inject = (name, options, render) => ctx.slots.inject(name, () => ctx.slots.register({ name, locale: HEARTBEAT.locale, ...options }, render))
+        // The Configure page passes no registry or restart request (the card then reports nowhere) and is framed as a
+        // kit page, whose width the rows' stacking follows.
+        const card = (props) => h(HeartbeatCard, { ctx, kit, t, ...props })
+        const configure = ({ view }) => (view === HEARTBEAT.summaryView ? t('summary.' + HEARTBEAT.row) : h('div', { className: kit.css.page }, card({})))
+        // The Configure page is registered only while DSH serves the row's namespace (configForms.whileServed), as
+        // DSH's own settings pages and dsh-agent-connector's page are: a row that is not running has no page.
+        ctx.effect(() => ctx.configForms.whileServed([HEARTBEAT.row], () => {
+          const offs = HEARTBEAT.bundles.map((bundle) => inject(HEARTBEAT.slot.row, { key: bundle + HEARTBEAT.rowKeySeparator + HEARTBEAT.row }, configure))
+          return () => { for (const off of offs) off() }
+        }), HEARTBEAT.effect.page)
+        // The add-on card always: switched off, the row is not served, and its switch is the way back on.
+        ctx.effect(() => kit.registerAddon({ id: HEARTBEAT.row, order: HEARTBEAT.addonOrder, locale: HEARTBEAT.locale, render: card }), HEARTBEAT.effect.addon)
+      },
+    })
 
-    function RowEditor({ ctx, t, rowId, settings }) {
-      useSnapshot(ctx.locale)
-      const mirrored = useSnapshot(ctx.configForms.describe())
-      const served = mirrored.view?.namespaces.find((view) => view.ns === rowId)
-      if (served === undefined) return h('p', { style: STYLE.caption, role: 'status' }, t('unavailable'))
-      const schemaJson = JSON.stringify(stableSchema(served.schema))
-      const formBody = h(MountedRowForm, { key: schemaJson, ctx, t, rowId, schemaJson, settings })
-      return settings
-        ? h('section', { style: STYLE.card }, h('h2', { style: STYLE.title }, t(TITLE_PREFIX + rowId)), formBody)
-        : formBody
-    }
-
-    // The namespace controller is shared, but a SettingsFormModel owns the drafts for one mount.
-    // Rebuild after a schema change and dispose on close, not just on plugin removal.
-    function MountedRowForm({ ctx, t, rowId, schemaJson, settings }) {
-      const [form, setForm] = React.useState(null)
-      React.useEffect(() => {
-        const next = buildForm(ctx, rowId, ctx.settingsSchema.rehydrate(JSON.parse(schemaJson)))
-        setForm(next)
-        return () => next.model.dispose()
-      }, [ctx, rowId, schemaJson])
-      return form === null ? null : h(RowForm, { ctx, t, form, settings })
-    }
-
-    function RowForm({ ctx, t, form, settings }) {
-      const state = useSnapshot(form.store)
-      const baseId = React.useId()
-      const disabled = !state.writable || state.saving
-      const labels = Object.fromEntries(FORM_WORDS.map((word) => [word, t(word)]))
-      const fields = form.values.map(([field, node]) => h('div', { key: field, 'data-amenities-setting': field },
-        h(SettingsValueField, {
-          id: baseId + field, label: labelOf(t, [field]), hint: settings ? undefined : hintOf(node), numeric: node.type === SCHEMA.number,
-          ...state.fields[field], overriddenLabel: t('overridden'), resetLabel: t('reset'), invalidLabel: t('invalid'), disabled,
-          onEdit: (text) => form.actions.edit(field, text), onReset: () => form.actions.resetField(field),
-        })))
-      return h('div', { style: STYLE.page, 'data-amenities-settings': true },
-        h(SettingsForm, { labels, state, onSave: form.actions.save, onDiscard: form.actions.discard },
-          settings ? h('div', { style: STYLE.fields }, fields) : fields),
-        // DSH's form shows the unavailable line itself; a list has no controls then either.
-        state.available && form.scope.getSnapshot().status !== UNAVAILABLE
-          ? form.lists.map(([field, node]) => h(ListField, { key: field, ctx, t, scope: form.scope, field, node, disabled: !state.writable, settings }))
-          : null)
-    }
-
+    // The same load-then-start shape as fishball-core's client.js: a chunk that fails to load loses only the
+    // settings card, logged once; a chunk that arrives after this plugin stopped is not started.
     function apply(ctx) {
-      const t = ctx.locale.bind(HEARTBEAT.locale)
-      /** One entry in slot `name`, under this package's dictionary; returns its disposer. */
-      const inject = (name, options, render) => ctx.slots.inject(name, () => ctx.slots.register({ name, locale: HEARTBEAT.locale, ...options }, render))
-      ctx.effect(() => ctx.locale.register(HEARTBEAT.locale, { en, zh }), HEARTBEAT.effect.locale)
-      // Registered only while DSH serves the row's namespace (configForms.whileServed), as DSH's own
-      // settings pages and dsh-agent-connector's page are: a row that is not running has no page.
-      for (const rowId of HEARTBEAT.rows) {
-        ctx.effect(() => ctx.configForms.whileServed([rowId], () => {
-          const rows = HEARTBEAT.bundles.map((bundle) => inject(HEARTBEAT.slot.row, { key: bundle + HEARTBEAT.rowKeySeparator + rowId },
-            ({ view }) => view === HEARTBEAT.summaryView ? t(SUMMARY_PREFIX + rowId) : h(RowEditor, { ctx, t, rowId })))
-          const editor = inject(HEARTBEAT.slot.editor, { id: rowId, order: HEARTBEAT.editorOrder, label: () => t(TITLE_PREFIX + rowId) },
-            () => h(RowEditor, { ctx, t, rowId, settings: true }))
-          return () => { editor(); for (const off of rows) off() }
-        }), HEARTBEAT.effect.page + rowId)
-      }
+      ctx.effect(() => {
+        let live = true
+        require.async(HEARTBEAT.kit).then((kit) => { if (live) ctx.plugin(pagePlugin(kit)) })
+          .catch((error) => { ctx.logger?.warn?.(HEARTBEAT.effect.unavailable, error) })
+        return () => { live = false }
+      }, HEARTBEAT.effect.load)
     }
 
-    return { name: HEARTBEAT.id, inject: ['slots', 'locale', 'configForms', 'settingsSchema'], apply }
+    // No inject of its own: the page plugin declares the client services it needs and starts with them.
+    return { name: HEARTBEAT.id, apply }
   },
 })
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): eb52e97c763bc5a8 */

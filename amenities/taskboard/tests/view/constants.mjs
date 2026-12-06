@@ -127,26 +127,73 @@ export const HOME = Object.freeze({
   }),
   zone: Object.freeze({ needs: 'needs', running: 'running', blocked: 'blocked', projects: 'projects', memos: 'memos', filter: 'filter' }),
   zoneOrder: Object.freeze(['needs', 'running', 'blocked', 'projects', 'memos']),
-  action: Object.freeze({ clearFilter: 'clear-filter', approveStep: 'approve-step', proceduresTile: 'procedures-tile' }),
+  // ZONE: proceduresTile is the removed Global procedures tile (none may be drawn); procedures is Home's corner button.
+  action: Object.freeze({ clearFilter: 'clear-filter', approveStep: 'approve-step', proceduresTile: 'procedures-tile', procedures: 'procedures', expandZone: 'expand-zone' }),
   pulse: Object.freeze(['in_progress', 'blocked', 'awaiting_review', 'watching', 'todo']),
+  libraryTitle: 'Global procedures',
+})
+// ZONE (the owner, 2026-12-06): Needs you, Running and Blocked draw at most `rows` rows, the heading counts all; from rows + 1
+// one inert aria-hidden peek li (no row hook) last, and a native expand button. Test reading of "a peek": rendered height ratio.
+export const ZONE = Object.freeze({
+  capped: Object.freeze(['needs', 'running', 'blocked']),
+  title: Object.freeze({ needs: 'Needs you', running: 'Running', blocked: 'Blocked' }),
+  rows: 2,
+  hook: Object.freeze({ peek: 'data-fishball-peek', hidden: 'aria-hidden', expanded: V3.hook.expanded, inert: 'inert', item: 'li' }),
+  peekRatio: Object.freeze({ low: 0.3, high: 0.7 }),
 })
 export const DIR = Object.freeze({
   procedure: 'data-fishball-procedure',
   crumb: Object.freeze({ home: 'home', procedures: 'procedures' }),
-  action: Object.freeze({ back: 'back', ancestors: 'ancestors', procedures: 'procedures', proceduresTile: 'procedures-tile', deleteProject: 'delete-project', settings: 'settings', taskProcedure: 'task-procedure' }),
-  copy: Object.freeze({ title: 'Task board', back: 'Back', home: 'Home' }),
+  action: Object.freeze({ back: 'back', ancestors: 'ancestors', procedures: 'procedures', deleteProject: 'delete-project', settings: 'settings', taskProcedure: 'task-procedure' }),
+  copy: Object.freeze({ title: 'Task board', back: 'Back', home: 'Home', quoteTitle: (name) => 'Quote ' + name + ' in Fishball chat' }),
   page: 'page',
   key: Object.freeze({ escape: 'Escape' }),
   outsidePress: Object.freeze(['pointerdown', 'mousedown']),
 })
 // Test reading of "just above": the tip's bottom within abovePx px above the point (rendered), slackPx tolerance.
 export const TIP = Object.freeze({
-  hook: 'data-fishball-quote-tip', role: 'status', text: Object.freeze({ en: 'Quoted', zh: '已引用' }), presentMs: 1400, goneMs: 1600,
+  hook: 'data-fishball-quote-tip', role: 'status', text: Object.freeze({ en: 'Quoted', zh: '已引用' }),
+  // MOTION: the tip stays ~1500 ms then leaves with the 100 ms exit (gone by goneMs); reduced motion just removes it. pollMs: harness.
+  presentMs: 1400, goneMs: 1700, reducedGoneMs: 1600, pollMs: 10,
   abovePx: 48, slackPx: 2,
+})
+// MOTION (the owner, 2026-12-06): shared CSS classes in the tab's one style element on the owner's tokens; expand / collapse
+// are the disclosures' named animations; nothing animates under prefers-reduced-motion. settleMs: harness only.
+export const MOTION = Object.freeze({
+  styleId: 'fishball-taskboard-style',
+  cls: Object.freeze({ enter: 'fb-tb-enter', exit: 'fb-tb-exit', move: 'fb-tb-move', recolor: 'fb-tb-recolor', expand: 'fb-tb-expand', collapse: 'fb-tb-collapse' }),
+  token: Object.freeze({
+    enter: Object.freeze({ ms: 160, easing: 'ease-out' }), exit: Object.freeze({ ms: 100, easing: 'ease-in' }),
+    move: Object.freeze({ ms: 160, easing: 'ease-out' }), recolor: Object.freeze({ ms: 120 }),
+    expand: Object.freeze({ ms: 160, easing: 'ease-out', animation: 'fb-tb-expand' }), collapse: Object.freeze({ ms: 100, easing: 'ease-in', animation: 'fb-tb-collapse' }),
+  }),
+  controlMs: 120,
+  controls: Object.freeze(['[data-fishball-pulse]', '[data-fishball-home-row] [data-fishball-quote]']),
+  reduce: Object.freeze({ pattern: /prefers-reduced-motion\s*:\s*reduce/, feature: Object.freeze({ name: 'prefers-reduced-motion', value: 'reduce' }) }),
+  settleMs: 400,
+})
+// DISCLOSE (the owner, 2026-12-06): a section, a closed task's details and the "…" list open wearing fb-tb-expand and close
+// at once (aria-expanded) while the region keeps its content wearing fb-tb-collapse. Test reading of "height 0, opacity 0".
+export const DISCLOSE = Object.freeze({
+  hook: Object.freeze({ details: 'data-fishball-task-details', controls: 'aria-controls', expanded: V3.hook.expanded, hidden: 'hidden', id: 'id', count: HOME.hook.count }),
+  keyframe: Object.freeze({ px: 1, opacity: 0.05, endFraction: 0.999 }),
 })
 export const R3 = Object.freeze({
   nextManager: 'session-fbtest-r3-next-manager',
   unavailable: Object.freeze({ status: 503, json: Object.freeze({ ok: false, code: 'board-unavailable' }) }),
   instructionMax: 500, astral: '🐟', lineBreaks: /[\r\n]/g, textInput: 'text',
   stepDisclosure: Object.freeze({ en: 'and the procedure step (id and name) each task is bound to', zh: '以及每个任务绑定的流程步骤（编号和名称）' }),
+})
+// BAR (the owner, 2026-12-06; supersedes HOME Q1 for Project pages): one group "Open tasks by status" in the Project summary,
+// a segment per non-zero open status in pulse order, named like its count legend: a disclosure button when the Project has
+// direct tasks in that status, else a span role img; sizes move over the move token. Test reading of "proportional".
+export const BAR = Object.freeze({
+  hook: Object.freeze({ bar: Q.hook.statusBar, segment: Q.hook.segment, legend: Q.hook.legend, count: 'data-count', expanded: V3.hook.expanded, controls: DISCLOSE.hook.controls, label: HOOK.ariaLabel, role: 'role' }),
+  role: Object.freeze({ bar: 'group', still: 'img' }),
+  label: 'Open tasks by status',
+  order: HOME.pulse,
+  name: (status, n) => ({ ...Q.label, watching: 'Watching' })[status] + ' (' + n + ')',
+  percent: /\d\s*%/,
+  transition: Object.freeze({ ms: 160, easing: 'ease-out', property: /^(all|width|inline-size|flex|flex-grow|flex-basis|min-width|max-width)$/ }),
+  perTaskTolerance: 0.1,
 })

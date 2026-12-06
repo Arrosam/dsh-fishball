@@ -24,6 +24,7 @@
     "index.js",
     "client.js",
     "client.amenities.js",
+    "client.settings-kit.js",
     "assets/fishball-icon.svg",
     "locale/*.json",
     "cordis.patch.yml",

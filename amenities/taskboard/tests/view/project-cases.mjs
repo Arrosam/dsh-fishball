@@ -1,11 +1,11 @@
-// V3 Projects (TBPV-*; docs/design/taskboard-v3/): completed roots, a Project's folders and sections, the fold, delete.
+// V3 Projects (TBPV-*; docs/design/taskboard-v3/): completed roots, a Project's folders and sections (their motion: DISCLOSE TBM-ST-01), the fold, delete.
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { textOf } from 'fishball-test-helpers/react-shim'
 import { deferred } from 'fishball-test-helpers/wait'
-import { HARNESS, HOOK, Q, V3 } from './constants.mjs'
+import { DISCLOSE, HARNESS, HOOK, MOTION, Q, V3 } from './constants.mjs'
 import { DEFAULT_PROJECT, board, boardTab, pathOf, project, session, task } from './page.mjs'
-import { completedCount, crumbs, current, norm, openCompleted, openCounts, pulseCounts, truthy } from './board-readers.mjs'
+import { assertCloses, assertOpens, attrOn, classOn, completedCount, crumbs, current, norm, openCompleted, openCounts, pulseCounts, reducedMotion, summary, tally, truthy } from './board-readers.mjs'
 
 const [H, C] = [V3.hook, V3.copy]
 const P = Object.freeze((() => {
@@ -31,17 +31,16 @@ function tasks(overrides = {}) {
   return rows.map(([n, p, status, more = {}]) => task(n, { project: p, status, ...more, ...(overrides[n] ?? {}) }))
 }
 const frame = (overrides, revision = 1) => ({ ...board(tasks(overrides), PROJECTS), revision })
-const OPEN = new Set(['in_progress', 'blocked', 'awaiting_review', 'watching', 'todo'])
-const tally = (list) => C.tally(list.length, list.filter((t) => OPEN.has(t.status)).length)
 const scopeOf = (list, p) => list.filter((t) => t.project_path === pathOf(p) || t.project_path.startsWith(pathOf(p) + V3.separator))
 const folders = (tab) => tab.byAttr(H.project).map((n) => n.props[H.project])
-const summaryText = (tab) => norm(textOf(tab.byAttr(HOOK.summary)[0] ?? { children: [] }))
+const summaryText = (tab) => norm(textOf(summary(tab) ?? { children: [] }))
 const toggle = (tab) => tab.action(V3.action.toggleCompleted)[0]
 const cards = (tab) => tab.byAttr(Q.hook.task).map((n) => n.props[Q.hook.task])
 const previewOf = (target) => ({ id: target.id, project_path: pathOf(target), project_ids: [target.id], projects: 6, task_ids: [], tasks: 10, sessions: 3, destination: { id: V3.defaultId, project_path: V3.defaultName }, confirm_token: 'fbtest-token-' + target.id })
 const previewAnswer = (target) => ({ status: HARNESS.ok, json: { ok: true, revision: 1, preview: previewOf(target) } })
-async function at(c, open) {
-  const tab = await boardTab(c, { open })
+// The tab at Project `open` (null: Home); `media` the page's matchMedia (board-readers reducedMotion), when given.
+async function at(c, open, media) {
+  const tab = await boardTab(c, { open, media })
   await tab.deliver(frame())
   return tab
 }
@@ -75,8 +74,9 @@ export function registerProjectCases() {
     const text = summaryText(tab)
     assert.ok(text.includes(C.scope) && text.includes(tally(scopeOf(all, P.release))), 'the subtree summary: ' + text)
   })
-  caseTest('TBPV-ST-02', 'sections', 'open sections start expanded and closed ones collapsed, Done and Dropped counting the folder\'s own closed tasks; a section toggle folds and unfolds its cards', async (c) => {
-    const tab = await at(c, P.release.id)
+  // Updated, DISCLOSE: reduced motion, where a fold is immediate (with motion the cards stay for the exit: TBM-ST-01).
+  caseTest('TBPV-ST-02', 'sections', '(updated, DISCLOSE: reduced motion) open sections start expanded and closed ones collapsed, Done and Dropped counting the folder\'s own closed tasks; a section toggle folds and unfolds its cards', async (c) => {
+    const tab = await at(c, P.release.id, reducedMotion)
     assert.equal(completedCount(tab), RELEASE_DIRECT.filter((s) => V3.closed.includes(s)).length, 'the Done and Dropped counts')
     for (const s of V3.order.filter((x) => RELEASE_DIRECT.includes(x))) {
       assert.equal(truthy(tab.byAttr(H.sectionToggle, s)[0]?.props[H.expanded]), !V3.closed.includes(s), s + ' disclosure')
@@ -87,6 +87,31 @@ export function registerProjectCases() {
     await tab.press(tab.byAttr(H.sectionToggle, 'todo')[0], 'To do again')
     assert.ok(cards(tab).includes(tasks()[6].id), 'unfolded')
   })
+  // DISCLOSE: Release kit's To do section (direct task 7) closed and opened by its toggle or its summary count (DT control × motion).
+  const sectionDisclosure = (tab, attr) => {
+    const regionId = () => tab.byAttr(H.sectionToggle, 'todo')[0]?.props[DISCLOSE.hook.controls]
+    const region = () => tab.byAttr(DISCLOSE.hook.id, regionId())[0]
+    return {
+      what: 'todo by [' + attr + ']', control: () => tab.byAttr(attr, 'todo')[0], region: () => [DISCLOSE.hook.id, regionId()],
+      shown: () => cards(tab).includes(tasks()[6].id),
+      // The region stays (aria-controls names it), hidden and empty.
+      closed: () => Boolean(region()) && attrOn(region().props[DISCLOSE.hook.hidden]) && tab.byAttr(Q.hook.task, undefined, [region()]).length === 0,
+    }
+  }
+  for (const [label, attr] of [['section toggle', H.sectionToggle], ['summary count', DISCLOSE.hook.count]]) {
+    for (const reduced of [false, true]) {
+      caseTest('TBM-ST-01', label + (reduced ? ', reduced motion' : ''), 'Release kit\'s open sections are drawn with no motion class; its ' + label + ' closes To do (aria-expanded false at once; ' + (reduced ? 'the cards gone at once, never ' + MOTION.cls.collapse : 'the cards kept wearing ' + MOTION.cls.collapse + ', then the region hidden and empty but present') + ') and opens it again (' + (reduced ? 'shown' : 'wearing ' + MOTION.cls.expand) + ')', async (c) => {
+        const tab = await at(c, P.release.id, reduced ? reducedMotion : undefined)
+        const d = sectionDisclosure(tab, attr)
+        await tab.settle()
+        const open = V3.order.filter((s) => RELEASE_DIRECT.includes(s) && !V3.closed.includes(s))
+        const moving = open.filter((s) => [MOTION.cls.expand, MOTION.cls.collapse].some((cls) => classOn(tab, DISCLOSE.hook.id, tab.byAttr(H.sectionToggle, s)[0]?.props[DISCLOSE.hook.controls], cls)))
+        assert.deepEqual(moving, [], 'sections drawn open on first draw wear no motion class')
+        await assertCloses(tab, d, () => tab.press(d.control(), d.what), reduced)
+        await assertOpens(tab, d, () => tab.press(d.control(), d.what), reduced)
+      })
+    }
+  }
   for (const [label, p, omitted] of [['depth 2', P.distribution, []], ['depth 3', P.desktop, [P.release]]]) {
     caseTest('TBPV-BVA-02', label, (omitted.length ? 'a ' + label + ' path collapses ' + omitted.map((x) => x.name).join(', ') + ' behind "…"; Home, the parent and the current folder stay; the list jumps to an omitted level' : 'a ' + label + ' path shows every level, no "…"'), async (c) => {
       const tab = await at(c, p.id)

@@ -65,6 +65,15 @@ export const TARGET_SESSIONS = Object.freeze({
   watchIntervalMs: 15000,
 })
 
+/**
+ * A volatile offer to a target (offer.js): the tools' one argument (K1 `set_access_url({url})`,
+ * `set_page_url({url})`) and the delivery state of the current value.
+ */
+export const OFFER = Object.freeze({
+  argument: 'url',
+  state: Object.freeze({ sent: 'sent', waiting: 'waiting', refused: 'refused' }),
+})
+
 /** The target routes' own HTTP words (the statuses and the unavailable code are `SEAM_TARGETS.http`). */
 export const TARGET_HTTP = Object.freeze({
   /** The `ConnectBegin` members each outcome carries besides `outcome` (connect.d.ts); any other outcome is not answered. */

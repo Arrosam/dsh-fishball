@@ -1,16 +1,20 @@
 // Readers shared by the view rows (harness only).
+import assert from 'node:assert/strict'
 import path from 'node:path'
 import { BROWSER, chromeBinary } from 'fishball-test-helpers/browser'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { matchesSelector } from 'fishball-test-helpers/fake-dom'
 import { findAll, textOf } from 'fishball-test-helpers/react-shim'
-import { FIXTURE, HARNESS, HOME, HOOK, Q, R3, V3 } from './constants.mjs'
+import { sleep, until } from 'fishball-test-helpers/wait'
+import { DISCLOSE, FIXTURE, HARNESS, HOME, HOOK, MOTION, Q, R3, TIP, V3 } from './constants.mjs'
 import { board, boardTab, task } from './page.mjs'
 
 export const show = (v) => JSON.stringify(v)
 export const id = FIXTURE.id
 export const norm = (s) => String(s).replace(/[\s\u00a0]+/g, ' ').trim()
 export const truthy = (v) => v === true || v === 'true'
+// A boolean attribute that is on (hidden, inert): true, 'true' or present empty.
+export const attrOn = (v) => truthy(v) || v === ''
 export const hasClass = (node, name) => String(node?.props?.className ?? '').split(/\s+/).includes(name)
 export const P = (n, status, more = {}) => task(n, { status, ...more })
 export const tr = (cid, rowName, title, fn) => caseTest(cid, rowName, title, async (c) => {
@@ -40,7 +44,7 @@ export const quoteOf = (tab, n) => tab.byAttr(Q.hook.quote, id(n))[0]
 export const actionIn = (row, name) => ownBy(row, HOOK.action, name)
 export const inputOf = (tab, n) => ownBy(rowOf(tab, n), Q.hook.reopenInput)[0]
 export const labelled = (node, label) => [node.props[HOOK.ariaLabel], norm(textOf(node)), node.props['data-fbtest-tooltip'], node.props.title].includes(label)
-const sectionToggle = (tab, status) => tab.byAttr(V3.hook.sectionToggle, status)[0]
+export const sectionToggle = (tab, status) => tab.byAttr(V3.hook.sectionToggle, status)[0]
 export const completedCount = (tab) => V3.closed.reduce((n, status) => {
   const toggle = sectionToggle(tab, status)
   return n + Number((toggle && norm(textOf(toggle)).match(/[（(](\d+)[）)]$/)?.[1]) ?? 0)
@@ -91,7 +95,100 @@ export const tileIds = (tab) => tilesOf(tab).map((n) => n.props[V3.hook.project]
 // The breadcrumb jumps the owner can see: one inside a hidden element (the closed "…" list) does not count.
 export function crumbs(tab) {
   const parents = parentsOf(tab)
-  const hidden = (n) => { for (let at = n; at; at = parents.get(at)) if (truthy(at.props?.hidden) || at.props?.hidden === '') return true; return false }
+  const hidden = (n) => { for (let at = n; at; at = parents.get(at)) if (attrOn(at.props?.hidden)) return true; return false }
   return tab.byAttr(V3.hook.crumb).filter((n) => !hidden(n)).map((n) => n.props[V3.hook.crumb])
 }
 export const current = (tab) => norm(textOf(findAll(tab.byAttr(V3.hook.breadcrumb), (n) => n.props?.[V3.hook.current] === 'page')[0] ?? { children: [] }))
+// The Project summary, its status bar's segments (BAR), its count legend of a status, and a task list's tally line.
+export const summary = (tab) => tab.byAttr(HOOK.summary)[0]
+export const segments = (tab) => tab.byAttr(Q.hook.segment)
+export const legendOf = (tab, status) => tab.byAttr(Q.hook.legend, status)[0]
+export const tally = (list) => V3.copy.tally(list.length, list.filter((t) => !V3.closed.includes(t.status)).length)
+
+// ------------------------------------------------------------------------------- quotes and the Quoted tip (TIP, PQ)
+// Test data: a pointer click's event members (the tip anchors at its point).
+export const POINTER = Object.freeze({ detail: 1, clientX: 150, clientY: 220 })
+// The composer's quote of {id, title}: the JSON and its summary (a task's carries the 'Task' label, a Project's none).
+export function composerQuote(qid, title, label) {
+  const text = JSON.stringify({ id: qid, title })
+  return { text, summary: { ...(label === undefined ? {} : { label }), title, detail: qid, body: text } }
+}
+export const tips = (tab) => tab.byAttr(TIP.hook)
+export const tipTexts = (tab) => tips(tab).map((n) => norm(textOf(n)))
+// One tip with the expected text and role status; answers it.
+export function assertTip(tab, lang = 'en') {
+  const [tip, more] = tips(tab)
+  assert.ok(tip && !more, 'one tip: ' + show(tipTexts(tab)))
+  assert.deepEqual([norm(textOf(tip)), tip.props.role], [TIP.text[lang], TIP.role], show(tip.props))
+  return tip
+}
+// The tip's life from `at` (the activation's time): still there at TIP.presentMs, none by TIP.goneMs.
+export async function assertTipLifetime(tab, at) {
+  await sleep(Math.max(0, at + TIP.presentMs - Date.now()))
+  await tab.settle()
+  assertTip(tab)
+  await sleep(Math.max(0, at + TIP.goneMs - Date.now()))
+  await tab.settle()
+  assert.deepEqual(tipTexts(tab), [], 'gone by ' + TIP.goneMs + ' ms')
+}
+
+// ------------------------------------------------------------------------------- motion (MOTION, DISCLOSE)
+// The scripted page's matchMedia under the owner's "reduce motion" setting.
+export const reducedMotion = (query) => MOTION.reduce.pattern.test(String(query))
+// Whether class `cls` is worn by a node with `attr` (= value) or inside it: drawn, or on a page element (a page may add a transient class).
+export function classOn(tab, attr, value, cls) {
+  const sel = '[' + attr + (value === undefined ? '' : '="' + value + '"') + ']'
+  const elements = new Set([...tab.world.dom.hosted(), ...tab.world.dom.html.descendants()])
+  return tab.byAttr(attr, value).some((n) => findAll([n], (m) => hasClass(m, cls)).length > 0) ||
+    [...elements].some((e) => !e.removed && e.classList?.contains(cls) && e.closest?.(sel))
+}
+// Waits (harness time) until `fn` holds; answers whether it did.
+export const soon = (tab, fn) => until(async () => { await tab.settle(); return fn() }, MOTION.settleMs)
+/*
+ * A disclosure `d` (test's model): { what, control() its aria-expanded toggle, region() the [attr, value] naming its region,
+ * shown() its content visible, closed() its settled closed state }. Opening: aria-expanded true, shown, with motion the region
+ * wears fb-tb-expand. Closing: aria-expanded false at once; with motion the content stays wearing fb-tb-collapse, then closes;
+ * reduced, closed at once and never fb-tb-collapse.
+ */
+const expandedOf = (d) => String(d.control()?.props[DISCLOSE.hook.expanded])
+export async function assertOpens(tab, d, act, reduced) {
+  await act()
+  assert.deepEqual([expandedOf(d), d.shown()], ['true', true], d.what + ': opened')
+  if (!reduced) assert.ok(await soon(tab, () => classOn(tab, ...d.region(), MOTION.cls.expand)), d.what + ': the region opens wearing ' + MOTION.cls.expand)
+}
+export async function assertCloses(tab, d, act, reduced) {
+  await act()
+  assert.equal(expandedOf(d), 'false', d.what + ': aria-expanded false at once')
+  const collapsing = () => classOn(tab, ...d.region(), MOTION.cls.collapse)
+  if (reduced) {
+    assert.deepEqual([d.shown(), collapsing(), d.closed()], [false, false, true], d.what + ': closed at once, no ' + MOTION.cls.collapse)
+    return
+  }
+  assert.deepEqual([d.shown(), collapsing()], [true, true], d.what + ': kept for the exit wearing ' + MOTION.cls.collapse)
+  assert.ok(await soon(tab, () => !d.shown() && d.closed()), d.what + ': closed after the exit')
+}
+// Page-side (plain source): per class a probe div in the tab root and per control selector, the computed animations and
+// transitions ({kind, name, ms, easing}; none and zero-length left out) and the class probes' running animations; the page's running count.
+export const motionProbe = (arg) => {
+  const root = document.querySelector('[data-fishball-taskboard]')
+  const ms = (v) => (v.trim().endsWith('ms') ? parseFloat(v) : parseFloat(v) * 1000)
+  const list = (v) => String(v).split(',').map((s) => s.trim())
+  const entries = (el) => {
+    const s = getComputedStyle(el)
+    const at = (l, i) => l[i % l.length]
+    const anim = list(s.animationName).map((name, i) => ({ kind: 'animation', name, ms: ms(at(list(s.animationDuration), i)), easing: at(list(s.animationTimingFunction), i) }))
+    const tran = list(s.transitionProperty).map((name, i) => ({ kind: 'transition', name, ms: ms(at(list(s.transitionDuration), i)), easing: at(list(s.transitionTimingFunction), i) }))
+    return [...anim, ...tran].filter((e) => e.name !== 'none' && e.ms > 0)
+  }
+  const out = { classes: {}, controls: {} }
+  for (const [key, cls] of Object.entries(arg.classes)) {
+    const el = document.createElement('div')
+    el.className = cls
+    el.textContent = 'fbtest motion probe'
+    root.appendChild(el)
+    out.classes[key] = { entries: entries(el), running: el.getAnimations().map((a) => ({ name: a.animationName ?? a.transitionProperty, ms: a.effect?.getTiming?.().duration })) }
+  }
+  for (const sel of arg.controls) { const el = document.querySelector(sel); out.controls[sel] = el ? entries(el) : null }
+  out.running = document.getAnimations().length
+  return out
+}
