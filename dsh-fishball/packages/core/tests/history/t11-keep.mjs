@@ -240,6 +240,7 @@ export function registerKeepCases() {
   registerR4Back(t)
   registerR4FlipPause(t)
   registerR4SameTarget(t)
+  registerR4Temp(t)
 }
 
 // ============================================================== HT-V3-PUB: I2 publication is a compare-and-swap
@@ -998,5 +999,52 @@ function registerR4SameTarget(t) {
     assert.equal(next.logText(REQ.startRefusal).length, 0, 'the restart refused recovery')
     assert.equal((await s.home.journalOf(j.generation)).state, S.rolledBack, 'the restart changed the generation')
     await assertStored(next, [source, ...idsOf(j)])
+  })
+}
+
+// ---------------------------------------------------------------- R4-TEMP: the temp's removal fails after a successful switch
+/** Whether two paths name the same file (inode), both existing. */
+function sameFile(a, b) {
+  try { const [x, y] = [fs.statSync(a), fs.statSync(b)]; return x.ino === y.ino && x.dev === y.dev } catch { return false }
+}
+
+function registerR4Temp(t) {
+  t('HT-V3-R4-TEMP-ST-01', "EPERM removing the forward switch's temp", "the forward switch links the successor's pointer into chat.json, then removing its temp fails (EPERM): the switch is done — the generation ends done, chat.json the successor's pointer, the successor the live manager (X1, the next activation) without a restart, every participant on it", async (tc) => {
+    const s = t9Scope(tc)
+    const inj = { done: false }
+    patchFs(tc, 'rm', (rm) => async (target, ...rest) => {
+      const temp = s.home.pointerFile + V3.tempSuffix
+      if (!inj.done && String(target) === temp && s.home.seeded && sameFile(temp, s.home.pointerFile) && tempPointer(temp)?.generation !== undefined) {
+        inj.done = true
+        throw errnoError(V3.errno.eperm)
+      }
+      return rm(target, ...rest)
+    })
+    const { p } = await seededRun(s)
+    assert.ok(inj.done, "harness: the temp's removal after the link was not reached")
+    const j = await s.home.latest()
+    const successor = j.successor?.sessionId
+    assert.equal(j.state, S.done, 'the generation is ' + show({ state: j.state, failure: j.failure }) + ', expected done')
+    assert.deepEqual(await s.home.pointer(), { sessionId: successor, generation: j.generation, manifest: REQ.manifestRef(j.generation) }, 'chat.json')
+    const activated = await bounded(p.manager.activate())
+    assert.equal(activated.error, undefined, 'the next activation failed: ' + activated.error?.message)
+    assert.equal(idOf(activated.value), successor, 'the next activation is not the successor')
+    assert.equal(p.manager.sessionId(), successor, 'X1 does not name the successor')
+    assertReferences([p], successor, sourceOf(s))
+    await assertStored(p, [sourceOf(s), ...idsOf(j)])
+  })
+
+  const { old: OLD, next: NEXT } = POINTERS
+  tempCase('HT-V3-R4-TEMP-DT-02', 'EPERM on the temp after the link', "durable.swap: the temp's removal after a successful link and folder fsync fails (EPERM) → the switch is done: swap resolves and chat.json holds the new pointer", async (root) => {
+    const inj = { linked: false, done: false }
+    const w = await swapWorld(root, (op, file, args, world) => {
+      if (isOnto(op, args, world.file)) inj.linked = true
+      if (inj.linked && !inj.done && op === 'rm' && file === world.temp) { inj.done = true; return errnoError(V3.errno.eperm) }
+      return undefined
+    })
+    await fsp.writeFile(w.file, line(OLD))
+    await w.durable.swap(w.file, NEXT, OLD)
+    assert.ok(inj.done, "harness: the temp's removal after the link was not reached")
+    assert.deepEqual(await parsed(w.file), NEXT)
   })
 }
