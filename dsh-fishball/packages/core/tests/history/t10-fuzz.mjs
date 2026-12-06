@@ -25,13 +25,16 @@
  *
  * Fake extensions (contract, not implementation): FuzzSessions.remove(id, guard, held) runs guard() under the write
  * lease (§2.8 layer 3, §2.10 I2) and an owner write needs the session's lease (a leased session refuses a resume,
- * §2.8 layer 1); FuzzManager re-adopts the pointer from disk when a quiesce ends (§2.10 I4) and activates the
+ * §2.8 layer 1); FuzzManager passes publish(next, check) through to files.writePointer(next, check) (types.js
+ * ManagerPort: the I3 compare-and-swap runs inside the durable commit), re-adopts the pointer from disk when a
+ * quiesce ends (§2.10 I4) and activates the
  * unrelated session without a seed end (it is an ordinary log). A process death releases every lease.
  */
 import assert from 'node:assert/strict'
 import { describe } from 'node:test'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { B6, FakeManager, FakeSessions, LOG, NO_COMPACTION, REQ, Rig, hostError, modules, nth, plain } from './b6-fixtures.mjs'
 
@@ -133,6 +136,16 @@ class FuzzManager extends FakeManager {
       if (this.pointer) this.agent = await this.activate(this.pointer.sessionId)
     }
   }
+  /** types.js ManagerPort: publish(next, check) hands check to writePointer (I3 compare-and-swap before the rename). */
+  async publish(next, check) {
+    this.rig.note('manager:publish:' + next.sessionId)
+    const error = this.fail.publish?.(next)
+    if (error) throw error
+    await this.files.writePointer(next, check)
+    const back = await this.files.readPointer()
+    if (!isDeepStrictEqual(plain(back), plain(next))) throw new (await modules()).errors.HistoryError(REQ.code.publishFailed)
+    this.pointer = back
+  }
   /** The unrelated session is an ordinary log: activating it appends nothing. */
   async activate(id) { return id === B6.unrelated ? this.agentOf(id) : super.activate(id) }
 }
@@ -176,7 +189,7 @@ class World {
     return w
   }
   constructor(seed) {
-    Object.assign(this, { seed, faults: faultsOf(seed), calls: 0, pointerRenames: 0, pointerCloses: 0, journalRenames: 0, accepted: [], tampered: [], process: 0, crashed: -1 })
+    Object.assign(this, { seed, faults: faultsOf(seed), calls: 0, pointerRenames: 0, pointerCloses: 0, journalRenames: 0, accepted: [], tampered: [], unknownPointers: new Set(), process: 0, crashed: -1 })
   }
   get rendered() { return 'seed ' + this.seed + ' faults ' + JSON.stringify(this.faults) }
   /** Records what an event did; effect = false when it changed nothing (no target, a refused write). */
@@ -241,7 +254,9 @@ class World {
       },
     }
   }
+  /** A pointer written from outside; one naming a session already deleted is deliberately unknown (nothing can undo it). */
   async tamper(sessionId) {
+    if (!this.rig.store.has(sessionId)) this.unknownPointers.add(sessionId)
     await fsp.writeFile(this.rig.pointerFile, JSON.stringify({ sessionId }) + '\n')
     this.tampered.push(sessionId)
   }
@@ -317,7 +332,8 @@ class World {
     for (let i = 1; i <= FUZZ.restarts; i++) {
       const refusal = await this.run(i)
       const state = (await this.latest().catch(() => undefined))?.state
-      if (refusal || (this.crashed !== i && FUZZ.terminal.includes(state))) break
+      // A crash inside recover() is a crash, not a refusal: the next process recovers again.
+      if (this.crashed !== i && (refusal || FUZZ.terminal.includes(state))) break
     }
     this.process = 'oracle'
     this.refusal = await (await this.boot(false)).rotation.recover().then(() => undefined, (error) => error)
@@ -345,7 +361,8 @@ class World {
     if (!pointer?.sessionId) out.push('the durable pointer is unreadable or absent: ' + JSON.stringify(pointer))
     else {
       const id = pointer.sessionId
-      if (!store.has(id)) out.push('the pointer names a deleted session ' + id)
+      if (this.unknownPointers.has(id)) { /* written from outside after its session was deleted: deliberately unknown */ }
+      else if (!store.has(id)) out.push('the pointer names a deleted session ' + id)
       else if (!(await store.readCold(id).then(() => true, () => false))) out.push('the pointer session does not read ' + id)
       if (store.retired.has(id) && !this.refusal) out.push('the pointer names a retired (not resumable) session ' + id)
     }
