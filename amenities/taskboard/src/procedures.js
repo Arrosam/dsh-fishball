@@ -158,10 +158,7 @@ export const withStep = (procedure, stepId, fn) => mapSteps(procedure, (step) =>
 export const changedStep = ({ block: _block, blockedReason: _reason, review_record: _record, endedAt: _ended, handoff: _handoff, ...step }, changes) => ({ ...step, ...changes })
 /** A rewound step forgets its last run's redo note and the owner's decision on it (a stale approval must not stand). */
 const rewound = ({ note: _note, decision: _decision, ...step }) => step
-/**
- * A step opened again (its stage opening, or a redo): todo with one more run (Q3); a redo's `note` briefs the next session (Q2).
- * A pending step without `run` never opened; a step stored before runs were counted reads as its first run (no migration).
- */
+/** A step opened again (stage opening or redo): one more run (Q3; a never-opened pending step has none, an older step one); a redo's `note` briefs it (Q2). */
 const reopened = (step, note) => changedStep(rewound(step), {
   status: STATUS.todo, run: (step.run ?? (step.status === PENDING ? 0 : PROCEDURE.firstRun)) + 1, ...(note ? { note } : {}),
 })

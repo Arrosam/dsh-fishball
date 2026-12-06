@@ -21,7 +21,7 @@ const observed = (session) => (sessionWaiting(session) ? SESSION_STATE.waiting :
 /**
  * @param deps.instance() - the bound core; deps.onChange() - after any observed state changed;
  *   deps.onGone(targetId, endpointEpoch, listedIds) - after a complete read (the caller closes the rest);
- *   deps.onIdle(targetId, endpointEpoch, sessionId) - a read saw a running session idle (its return may still be in flight).
+ *   deps.onIdle(targetId, endpointEpoch, sessionId) - a running session is seen idle (a read, or its return's stop).
  */
 export function createSessions({ instance, onGone, onChange, onIdle, logger }) {
   /** key → {state, title, listed} of the last read (a missing key is unknown; unlisted entries are display history). */
@@ -39,6 +39,8 @@ export function createSessions({ instance, onGone, onChange, onIdle, logger }) {
   function put(key, next) {
     const before = seen.get(key)
     if (before?.state === next.state && before?.title === next.title && before?.listed === next.listed) return false
+    // Told before the change is announced, so a step judge can hold the wake this edge would allow.
+    if (before?.state === SESSION_STATE.running && next.state === SESSION_STATE.idle) onIdle?.(...JSON.parse(key))
     seen.set(key, next)
     return true
   }
@@ -52,9 +54,7 @@ export function createSessions({ instance, onGone, onChange, onIdle, logger }) {
       if (typeof session?.sessionId !== 'string') continue
       listed.add(session.sessionId)
       const next = { state: observed(session), title: typeof session.title === 'string' ? session.title : '', listed: true }
-      const key = sessionKey(targetId, endpointEpoch, session.sessionId)
-      if (seen.get(key)?.state === SESSION_STATE.running && next.state === SESSION_STATE.idle) onIdle?.(targetId, endpointEpoch, session.sessionId)
-      changed = put(key, next) || changed
+      changed = put(sessionKey(targetId, endpointEpoch, session.sessionId), next) || changed
     }
     for (const [key, before] of [...seen]) {
       const [target, epoch, sessionId] = JSON.parse(key)

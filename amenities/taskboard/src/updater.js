@@ -35,9 +35,6 @@ function reportOf(event) {
   const text = typeof payload.finalMessage?.text === 'string' ? payload.finalMessage.text : typeof payload.stop?.message === 'string' ? payload.stop.message : ''
   return { outcome: payload.outcome, text, truncated: payload.finalMessage?.truncated === true }
 }
-/** Why a return's report cannot be judged (a skip word), or undefined. */
-const unusable = (report) => report.outcome !== HOST.outcomeCompleted ? WHY.notCompleted : report.truncated ? WHY.truncated
-  : report.text.trim() === '' ? WHY.empty : undefined
 
 /** The legal redo targets (one redo per step ending, Q7): the step itself and every step of an earlier stage. */
 const targetsOf = (procedure, step) => procedure.stages.slice(0, procedure.stage + 1).flatMap(({ steps }, stage) =>
@@ -49,15 +46,14 @@ const requestOf = ({ task, step }, targets, report) => ({
 })
 const unsure = (note) => ({ verdict: JUDGE.verdict.unsure, note })
 
-/** The one call's arguments when they pass the declared schema, re-checked here (the provider may not enforce it); else invalid-output. */
-function verdictOf(call, targets) {
+/** The one call's arguments when they pass the declared `tool`, re-checked here (the provider may not enforce it); else invalid-output. */
+function verdictOf(call, tool) {
   let args
   try { args = JSON.parse(call.arguments) } catch { return unsure(WHY.invalidOutput) }
-  const redo = args?.verdict === JUDGE.verdict.redo
-  const valid = call.name === JUDGE.tool && isRecord(args) && extraKey(args, JUDGE.keys) === undefined
-    && Object.values(JUDGE.verdict).includes(args.verdict)
-    && (redo ? targets.some(({ id }) => id === args.redoStepId) : args.redoStepId === undefined)
-    && typeof args.note === 'string' && args.note.trim() !== '' && codePoints(args.note) <= PROCEDURE.noteChars.max
+  const { verdict, redoStepId, note } = tool.parameters.properties
+  const valid = call.name === tool.name && isRecord(args) && extraKey(args, Object.keys(tool.parameters.properties)) === undefined
+    && verdict.enum.includes(args.verdict) && (args.verdict === JUDGE.verdict.redo ? redoStepId.enum.includes(args.redoStepId) : args.redoStepId === undefined)
+    && typeof args.note === 'string' && args.note.trim() !== '' && codePoints(args.note) <= note.maxLength
   return valid ? { ...args, note: args.note.trim() } : unsure(WHY.invalidOutput)
 }
 
@@ -78,31 +74,16 @@ export function createReturns({ store, sessions, scheduler, model, step: changeS
 
   /**
    * Fishball's wakes for a judged step's task wait for the verdict (≤ the model's deadline), so a decided step saves
-   * Fishball's judgement turn. A session list can show the step's session idle before its turn-finished arrives, and
-   * core starts `observe` a macrotask after `intercept`, whose evaluate could wake first: the idle edge, `intercept`
-   * and `observe` all take the hold synchronously (one per binding). It ends with the judge or at the deadline.
+   * Fishball's judgement turn. A step can only wake Fishball once the board sees its session idle, so the hold starts
+   * at that edge (a session read or the return's own stop, sessions.js) or with `observe`, whichever is first.
    */
   const holds = new Map()
-  /** Returns already judged: an `intercept` that runs after its `observe` finished must not hold the task again. */
-  const judgedReturns = new Set()
-  function holdSteps(doc, bindings) {
-    for (const binding of bindings) {
-      if (holds.has(binding.bindingId) || !judged(doc, binding)) continue
-      const release = scheduler.hold(binding.taskId)
-      const timer = setTimeout(() => holds.get(binding.bindingId)?.(), UPDATE_LIMIT.timeoutMs)
-      timer.unref?.()
-      holds.set(binding.bindingId, () => { clearTimeout(timer); holds.delete(binding.bindingId); release() })
-    }
-  }
-  const releaseSteps = (bindings) => { for (const binding of bindings) holds.get(binding.bindingId)?.() }
-  function holdReturn(event) {
-    const doc = store.read()
-    if (doc.updater.model !== null && !judgedReturns.has(receiptOf(event)) && !unusable(reportOf(event))) holdSteps(doc, boundAt(doc, event))
-  }
-  function spend(event) {
-    const receipt = receiptOf(event)
-    judgedReturns.add(receipt)
-    setTimeout(() => judgedReturns.delete(receipt), UPDATE_LIMIT.timeoutMs).unref?.()
+  function holdStep(binding) {
+    if (holds.has(binding.bindingId)) return
+    const release = scheduler.hold(binding.taskId)
+    const timer = setTimeout(() => holds.get(binding.bindingId)?.(), UPDATE_LIMIT.timeoutMs)
+    timer.unref?.()
+    holds.set(binding.bindingId, () => { clearTimeout(timer); holds.delete(binding.bindingId); release() })
   }
 
   /** Record the return and its held report notice in the receipt's commit, so a re-offered event records nothing. */
@@ -155,22 +136,22 @@ export function createReturns({ store, sessions, scheduler, model, step: changeS
       if (error?.code !== CODE.stale) logger.warn(LOG.updateFailed, error?.code ?? error?.message, LOG.noField)
       return WHY.stale
     }
-    return undefined
   }
 
-  /** Judge one binding's step (under the step's hold, `holdSteps`); every call and check shares the model's deadline. */
+  /** Judge one binding's step (under its hold, `holdStep`); every call and check shares the model's deadline. */
   async function judge(event, binding, route, report) {
     const found = judged(store.read(), binding)
     if (!found) return
-    const why = unusable(report)
+    const why = report.outcome !== HOST.outcomeCompleted ? WHY.notCompleted : report.truncated ? WHY.truncated : report.text.trim() === '' ? WHY.empty : undefined
     if (why) return logLine(found.task.id, ACTIVITY.skip, why)
     const signal = AbortSignal.timeout(UPDATE_LIMIT.timeoutMs)
     if (!await isCurrent(event, signal)) return logLine(found.task.id, ACTIVITY.skip, WHY.notCurrent)
     let verdict
     try {
       const targets = targetsOf(found.task.procedure, found.step)
-      const send = await model.prepare(route, { data: requestOf(found, targets, report.text), tools: [JUDGE.schema(targets.map(({ id }) => id))] }, signal)
-      verdict = verdictOf(await send(), targets)
+      const tool = JUDGE.schema(targets.map(({ id }) => id))
+      const send = await model.prepare(route, { data: requestOf(found, targets, report.text), tools: [tool] }, signal)
+      verdict = verdictOf(await send(), tool)
     } catch (error) {
       logger.warn(LOG.updateFailed, error?.code ?? error?.message, error?.field ?? LOG.noField)
       verdict = unsure(Object.values(WHY).includes(error?.code) ? error.code : WHY.modelFailed)
@@ -185,27 +166,20 @@ export function createReturns({ store, sessions, scheduler, model, step: changeS
   return Object.freeze({
     registration: Object.freeze({ pluginId: NAMESPACE, types: Object.freeze([HOST.turnFinished]), filter }),
     /** A step session seen going idle (sessions.js): its return will be judged, so Fishball waits for it. */
-    awaitReturn(targetId, endpointEpoch, sessionId) {
-      const doc = store.read()
-      if (doc.updater.model !== null) holdSteps(doc, activeBindings(doc).filter((binding) => binding.targetId === targetId && binding.endpointEpoch === endpointEpoch && binding.sessionId === sessionId))
-    },
+    awaitReturn: (targetId, endpointEpoch, sessionId) => judgedAt(store.read(), { source: { targetId, endpointEpoch }, payload: { sessionId } }).forEach(holdStep),
     async intercept(event, ctl) {
-      holdReturn(event)
-      if (!await ctl.accept()) return releaseSteps(boundAt(store.read(), event))
+      if (!await ctl.accept()) return
       await record(event)
       sessions.stopped(event.source.targetId, event.source.endpointEpoch, event.payload.sessionId)
       void scheduler.evaluate()
     },
     async observe(event) {
-      holdReturn(event)
       const doc = store.read()
       const bindings = judgedAt(doc, event)
+      bindings.forEach(holdStep)
       try {
         await Promise.all(bindings.map((binding) => judge(event, binding, doc.updater.model, reportOf(event))))
-      } finally {
-        spend(event)
-        releaseSteps(bindings)
-      }
+      } finally { for (const binding of bindings) holds.get(binding.bindingId)?.() }
       if (bindings.length > 0) void scheduler.evaluate()
     },
   })

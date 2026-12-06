@@ -82,10 +82,8 @@ export async function apply(ctx) {
     disposers.push(() => { disposed = true; clearTimeout(settleTimer) })
     // The turn-end event can precede the idle edge. Do not reserve against the previous stop then.
     const deliverable = (doc) => doc.paused === null && live?.status === HOST.idle && pendingStop === undefined
-    // The returns hold a step whose session a read saw going idle; they are created once the sessions exist.
-    let awaitReturn = () => {}
     const sessions = createSessions({
-      instance: current, logger, onIdle: (...session) => awaitReturn(...session),
+      instance: current, logger, onIdle: (...session) => returns.awaitReturn(...session),
       onChange: () => { notifyChanged(); void scheduler.evaluate() },
       onGone: (targetId, endpointEpoch, listed) => void closeUnclaimed(store, (item) => item.targetId === targetId && item.endpointEpoch === endpointEpoch && !listed.has(item.sessionId), END_REASON.released, now()),
     })
@@ -126,7 +124,6 @@ export async function apply(ctx) {
 
     // Returns: attached sessions' turn-finished belong to the board (no competing core wake).
     const returns = createReturns({ store, sessions, scheduler, model, step: service.step, instance: current, now, logger })
-    awaitReturn = returns.awaitReturn
     disposers.push(instance.events.intercept(returns.registration, (event, ctl) => returns.intercept(event, ctl)))
     disposers.push(instance.events.observeTurnFinished((event) => returns.observe(event)))
 
