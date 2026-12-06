@@ -89,14 +89,11 @@ export function createProcedureService({ board, closes, sessionsFor, taskOut }) 
     }
   }
 
-  /** The step judge's verdict (updater.js) on the close queue, serialized with every close and owner action; `ready()` is checked there first. */
+  /** The step judge's verdict (updater.js) on the close queue, serialized with every close and owner action: a step change after `ready()`, or a handoff `handoff(doc)` (none: stale). */
   function judged({ ready, change, handoff }) {
     if (change) return step(change, ready)
     const stale = () => { throw refusal(CODE.stale) }
-    return closes.enqueue(() => {
-      if (!ready()) stale()
-      return board.change((doc) => ({ doc: handoff(doc) || stale() }))
-    })
+    return closes.enqueue(() => board.change((doc) => ({ doc: handoff(doc) || stale() })))
   }
 
   return Object.freeze({

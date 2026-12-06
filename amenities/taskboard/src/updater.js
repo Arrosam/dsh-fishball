@@ -59,26 +59,23 @@ function verdictOf(call, tool) {
   return valid ? { ...args, note: args.note.trim() } : unsure(WHY.invalidOutput)
 }
 
-/** The binding's step while the judge may act on it: live binding, current in_progress step with auto-judge instructions. */
+/** The binding's step while the judge may act on it: a model set, live binding, current in_progress step with auto-judge instructions. */
 function judged(doc, binding) {
   const task = doc.tasks.find((item) => item.id === binding.taskId)
   const step = task && runsProcedure(task) ? currentSteps(task.procedure).find((item) => item.id === binding.stepId) : undefined
   const live = doc.bindings.some((item) => item.bindingId === binding.bindingId && isActive(item))
-  return live && step?.status === STATUS.inProgress && step.autoJudge ? { task, step } : undefined
+  return doc.updater.model !== null && live && step?.status === STATUS.inProgress && step.autoJudge ? { task, step } : undefined
 }
 const handedOff = (doc, { task, step }, handoff) => withTask(doc, task, { ...task, procedure: withStep(task.procedure, step.id, (item) => ({ ...item, handoff })) })
-/**
- * Fishball's to decide (Q5, Q6, the owner's review): unsure, any verdict on an owner-review or last-stage step, a redo past a
- * pending owner review, to an owner-review step or rewinding an approved one.
- */
+/** Fishball's to decide (Q5, Q6, the owner's review): unsure, any verdict on an owner-review or last-stage step, a redo past or to an owner review. */
 const forFishball = ({ task, step }, verdict, redoStepId) => verdict === JUDGE.verdict.unsure || step.review || task.procedure.stage === task.procedure.stages.length - 1
   || (verdict === JUDGE.verdict.redo && (currentSteps(task.procedure).some((item) => item.status === STATUS.awaitingReview) || redoesReview(task.procedure, redoStepId)))
 
 export function createReturns({ store, sessions, scheduler, model, judgeStep, instance, now, logger }) {
   const log = (doc, taskIds, kind, text, at) => taskIds.reduce((next, taskId) => withActivity(next, taskId, kind, text, at), doc)
-  const logLine = (taskId, kind, text) => store.change((doc) => ({ doc: log(doc, [taskId], kind, text, now()) })).catch(() => {})
+  const logLine = (taskId, kind, text, before = (doc) => doc) => store.change((doc) => ({ doc: log(before(doc), [taskId], kind, text, now()) })).catch(() => {})
   const isCurrent = async (event, signal) => await instance()?.events?.isCurrentWorkTurn?.(event, { signal }) === true
-  const judgedAt = (doc, event) => (doc.updater.model === null ? [] : boundAt(doc, event).filter((binding) => judged(doc, binding)))
+  const judgedAt = (doc, event) => boundAt(doc, event).filter((binding) => judged(doc, binding))
 
   /**
    * A judged step's own wake waits for its verdict, so a decided step saves Fishball's judgement turn. It can only wake
@@ -119,18 +116,12 @@ export function createReturns({ store, sessions, scheduler, model, judgeStep, in
     })
   }
 
-  /**
-   * Judge one binding's step under one deadline; the setting is read again before the call and before applying. After the turn
-   * is checked again, the verdict is applied or handed to Fishball on the close queue (procedure-service.js `judged`), which
-   * checks the setting and the step again; a step whose state would now route otherwise is tried again.
-   */
+  /** Judge one binding's step under one deadline, the setting read again before the call; applied or handed off on the close queue. */
   async function judge(event, binding) {
     const start = judged(store.read(), binding)
     if (!start) return
     // A skipped round also drops the last round's handoff: its note would read as this round's.
-    const skip = (why) => store.change((doc) => ({
-      doc: log([judged(doc, binding)].reduce((next, at) => (at?.step.handoff ? handedOff(next, at, undefined) : next), doc), [start.task.id], ACTIVITY.skip, why, now()),
-    })).catch(() => {})
+    const skip = (why) => logLine(start.task.id, ACTIVITY.skip, why, (doc) => (judged(doc, binding) ? handedOff(doc, judged(doc, binding)) : doc))
     const report = turnReport(event)
     const deadline = AbortSignal.timeout(UPDATE_LIMIT.timeoutMs)
     const route = report.why ? undefined : await isCurrent(event, deadline) ? store.read().updater.model : undefined
@@ -149,23 +140,19 @@ export function createReturns({ store, sessions, scheduler, model, judgeStep, in
     const redoStepId = targets.find(({ id }) => id === verdict.redoStepId)?.stepId
     // The handoff stays on the step for its wake line until the step changes status; bookkeeping, no new task version.
     const handoff = { verdict: verdict.verdict, note: verdict.note, ...(redoStepId ? { redoStepId } : {}), at: now() }
-    const change = { taskId: start.task.id, ...(redoStepId
-      ? { action: PROCEDURE.stepAction.redo, stepId: redoStepId, note: verdict.note } : { action: PROCEDURE.stepAction.done, stepId: start.step.id }) }
-    // Each try re-checks this step's own binding, status and route (not the task's version, which a sibling's change moves too).
-    // A refusal while the step still stands is tried once more, then handed to Fishball.
+    const change = { taskId: start.task.id, ...(redoStepId ? { action: PROCEDURE.stepAction.redo, stepId: redoStepId, note: verdict.note } : { action: PROCEDURE.stepAction.done, stepId: start.step.id }) }
+    // Each try checks the turn (a fresh deadline) before the close queue, as the host may wait, then in it this step's own state
+    // and route, never the task version a sibling moves too; a refused step still standing is tried once more, then handed
+    // off. The line is written only once applied or handed off.
     for (const last of [false, false, true]) {
       const at = judged(store.read(), binding)
-      // The host's turn check (a fresh deadline: the call's may be spent) may wait, so it runs before the close queue, never in it.
-      if (store.read().updater.model === null || !at || !await isCurrent(event, AbortSignal.timeout(UPDATE_LIMIT.timeoutMs))) break
+      if (!at || !await isCurrent(event, AbortSignal.timeout(UPDATE_LIMIT.timeoutMs))) break
       const toFishball = last || forFishball(at, verdict.verdict, redoStepId)
       const found = (doc) => [judged(doc, binding)].find((item) => item && (last || forFishball(item, verdict.verdict, redoStepId) === toFishball))
-      const ready = () => store.read().updater.model !== null && found(store.read()) !== undefined
       try {
-        await judgeStep(toFishball ? { ready, handoff: (doc) => found(doc) && handedOff(doc, found(doc), handoff) } : { ready, change })
-        // Only once applied or handed off: the line never shows a verdict that did not land.
+        await judgeStep(toFishball ? { handoff: (doc) => found(doc) && handedOff(doc, found(doc), handoff) } : { ready: () => found(store.read()), change })
         return logLine(start.task.id, ACTIVITY.update, JUDGE.activity(verdict.verdict, start.step.id, verdict.note))
       } catch (error) {
-        // A refusal (the step, task or setting moved meanwhile) is stale; anything else is logged too.
         if (error?.code !== CODE.stale) logger.warn(LOG.updateFailed, error?.code ?? error?.message, LOG.noField)
       }
     }
