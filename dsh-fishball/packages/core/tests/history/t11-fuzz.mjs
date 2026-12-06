@@ -85,6 +85,8 @@ const REQ = Object.freeze({
   terminal: Object.freeze(['done', 'rolled-back', 'paused']),
   /** The settle table's documented stops (§2.10): a running journal may outlive the restarts only with one of these refusals. */
   stops: Object.freeze([T9REQ.code.pointerUnknown, T9REQ.code.corrupt]),
+  /** The kept-file check's violation kinds (I1). */
+  byteKinds: Object.freeze(['deleted', 'changed', 'rewritten']),
   /** The success-path journal states, in table order. */
   journalStates: Object.freeze(['pending', 'planned', 'archived', 'archive-verified', 'fenced', 'successor-staged', 'published', 'done']),
   /** The faults-port points of a fault-free run, in order (stage:<id> named by the staged object's role). */
@@ -815,11 +817,14 @@ export function registerV3FuzzCases() {
       caseTest('HT-V3-FUZZ-NEG', row, 'negative control: after a clean run, ' + row + ' is reported by the oracle (a ' + kind + ' violation from its search/read part, and the full oracle)', { timeout: FUZZ.caseTimeoutMs }, async (t) => {
         const w = await cleanWorld(0, FUZZ.fixtureSeeds[0])
         try {
+          // The control's bytes are judged against a clean baseline: every byte violation after it is the control's own.
+          await w.checkKept('before the mutation')
+          assert.deepEqual(w.violations, [], 'harness: the clean run already has violations: ' + report(w))
           await mutate(w)
           await w.oracle({ semanticOnly: true })
           assert.ok(w.violations.some((v) => v.kind === kind), 'the oracle missed it: ' + report(w))
           await w.checkKept('after the mutation')
-          assert.ok(w.violations.length > 0)
+          assert.ok(w.violations.some((v) => REQ.byteKinds.includes(v.kind)), 'the kept-file check missed the mutation: ' + report(w))
           t.diagnostic(w.violations.map((v) => v.kind + ': ' + v.detail).join(' || '))
         } finally { w.dispose() }
       })
