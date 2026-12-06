@@ -15,6 +15,7 @@ import { archiveEvents } from './archive-events.js'
 import { physicalSeqMap, successorEvents } from './successor-events.js'
 import { VERIFY, verifyArchive, verifyContext, verifyOwners } from './verify.js'
 import { eventsDigest } from './session-store.js'
+import { DURABLE } from './durable.js'
 import { HISTORY } from './constants.js'
 import { codeOf, HistoryError } from './errors.js'
 import { admit, deferred } from './fence.js'
@@ -289,6 +290,8 @@ export function createSteps(deps) {
     for (const generation of memo.keys()) {
       try { await release(generation) } catch (error) { logger?.warn(LOG.leaseRelease, error?.name ?? String(error)) }
     }
+    // A job's decoded source and plan are not kept past it (a later job rebuilds the plan from disk).
+    memo.clear()
   }
 
   /**
@@ -342,7 +345,14 @@ export function createSteps(deps) {
    */
   async function late(journal, quiesce) {
     const log = await logOf(journal.sourceSessionId)
-    const size = log === undefined ? undefined : (await stat(log).catch(() => undefined))?.size
+    let size
+    try {
+      size = log === undefined ? undefined : (await stat(log)).size
+    } catch (error) {
+      // Only a removed source means nothing to check; any other read error is unknown: the job waits (no new rotation).
+      if (error?.code !== DURABLE.errno.missing) throw deferred(error?.code, error)
+      return journal
+    }
     if (!(size > recorded(journal)?.bytes) || !acceptedWrite(await store.readCold(journal.sourceSessionId), journal.frozen.head)) return journal
     return flip(journal, { code: CODE.lateWrite, at: journal.state }, quiesce)
   }

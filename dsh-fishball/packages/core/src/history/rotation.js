@@ -19,6 +19,7 @@ const { state: STATE, transitions: TRANSITIONS, logCode: CODE, log: LOG, event: 
 /** States whose actions run under the fence (§2.3: between the lease and the pointer's publication). */
 const FENCED_SPAN = HISTORY.recovery.fenced
 
+const WAIT = Symbol('wait')
 const isRunning = (journal) => journal !== undefined && Object.hasOwn(TRANSITIONS, journal.state)
 const defaultId = (prefix) => (prefix === undefined ? newManagerSessionId() : prefix + randomUUID())
 
@@ -56,13 +57,8 @@ export function createRotation(deps) {
     // the next notice retries); then the references follow, outside it (a participant's queue may wait on an activation
     // the quiesce holds), and no new rotation starts in this process (§2.10 I5).
     back: async (current, why) => {
-      try {
-        await manager.live()?.whenIdle()
-        await quiesce(async () => {})
-      } catch (error) {
-        if (error?.code === CODE.deferred) return current
-        throw error
-      }
+      await manager.live()?.whenIdle()
+      await quiesce(async () => {})
       const settled = await steps.back(current, why)
       stop(CODE.pointerMoved)
       return settled
@@ -143,11 +139,18 @@ export function createRotation(deps) {
     return drive(journal)
   }
 
+  /** The latest generation settled, or WAIT when settling had to wait (a busy manager, an unreadable log): nothing more now. */
+  const settleLatest = async (quiesce) => settleWith(await files.latestJournal(), undefined, quiesce).catch((error) => {
+    if (error?.code !== CODE.deferred) throw error
+    logger?.info?.(LOG.deferred, HISTORY.row.id, error.reason)
+    return WAIT
+  })
+
   /** One job under the process lock: settle first (in-process the manager may be live), then the table or a new generation. */
   const job = () => fence.exclusive(async () => {
     if (closed || searchOff) return
-    const latest = await settleWith(await files.latestJournal(), undefined, quiesceManager)
-    if (closed || latest?.state === STATE.paused) return
+    const latest = await settleLatest(quiesceManager)
+    if (closed || latest === WAIT || latest?.state === STATE.paused) return
     await (isRunning(latest) ? drive(latest) : startNew(latest))
   })
 
@@ -201,7 +204,7 @@ export function createRotation(deps) {
      * §2.5 under the process lock, before any manager exists (a replayed roll back quiesces nothing). A refusal
      * fails closed and also stops this coordinator, so neither app ready nor a notice can advance it (review P1-2).
      */
-    recover: () => fence.exclusive(async () => settleWith(await files.latestJournal(), undefined, (fn) => fn({}))).catch((error) => {
+    recover: () => fence.exclusive(() => settleLatest((fn) => fn({}))).catch((error) => {
       stop(codeOf(error instanceof Crash ? error.error : error))
       throw error instanceof Crash ? error.error : error
     }),
