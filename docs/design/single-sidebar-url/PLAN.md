@@ -152,8 +152,8 @@ Edge (owner env, `cd edge && node --test …`):
 - E2 top-level (`none`, `document`) → 303 to the old landing, cookie partitioned too.
 - E3 cross-site `fetch`/`POST`/WebSocket/`document` → 403; `?token=` with another parameter, on another path, on an upgrade → 403;
   wrong token in a frame → 401 and nothing reaches the parent or child; foreign `Origin` → 403.
-- E4 nginx: the map passes only `cross-site:GET:navigate:iframe`; CSP header lists the two loopback sources; the 11th token
-  request in a burst → 429.
+- E4 nginx: the map passes only `cross-site:GET:navigate:iframe` and `…:document`; CSP header lists the two loopback sources;
+  `burst=10 nodelay` lets 11 token requests through, the 12th → 429.
 
 ## Rollout inside the unified restart task t_fc8af593
 

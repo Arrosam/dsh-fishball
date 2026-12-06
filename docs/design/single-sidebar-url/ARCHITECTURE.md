@@ -94,15 +94,15 @@ sole parameter of a **top-level** index load; 303 to `/#view=chat&lang=en`. Chil
 
 | Blocker today | Change | Risk kept bounded by |
 |---|---|---|
-| nginx 403 on `Sec-Fetch-Site: cross-site` | `map` on `site:method:mode:dest`: cross-site refused except exactly `cross-site:GET:navigate:iframe` | cross-site fetch/XHR/POST/WS/top-level stay 403; the frame's own requests are same-origin |
-| follower: `allowedFetchSites` lacks cross-site; `isOwnerTokenRequest` wants `dest document` | accept cross-site only for `GET` + `navigate` + `iframe`, never an upgrade; `isOwnerTokenRequest` also accepts `dest iframe` (site same-site or cross-site); the token stays the sole parameter on an index path | wrong token → 401, nothing reaches parent or child (unchanged); Origin rule unchanged |
+| nginx 403 on `Sec-Fetch-Site: cross-site` | `map` on `site:method:mode:dest`: cross-site refused except exactly `cross-site:GET:navigate:iframe` and (implementation, lead decision 2026-12-07, Lax-equivalent so Open in new window can sign in) `cross-site:GET:navigate:document` | cross-site fetch/XHR/POST/WS/nested embeds stay 403; the frame's own requests are same-origin |
+| follower: `allowedFetchSites` lacks cross-site; `isOwnerTokenRequest` wants `dest document` | accept cross-site only for `GET` + `navigate` + `iframe` or `document`, never an upgrade; a sign-in not typed in the address bar lands on `/` (keeps the caller's fragment); `isOwnerTokenRequest` also accepts `dest iframe` (site same-site or cross-site); the token stays the sole parameter on an index path | wrong token → 401, nothing reaches parent or child (unchanged); Origin rule unchanged |
 | landing `/#view=chat&lang=en` would replace the frame's fragment | for an `iframe` redemption the 303 goes to `/` (no fragment); top-level unchanged | — |
 | `SameSite=Strict` cookie not sent / not stored in a cross-site frame | the follower writes the login cookie (frame and top-level alike) as `SameSite=None; Secure; Partitioned`, keeping the child's lifetime. nginx cannot add `Partitioned` (`proxy_cookie_flags` has no such flag, nginx trac #2547) | partition key = top-level site; CSRF fence = the fetch-metadata map + the follower's Origin rule + `frame-ancestors` |
 | CSP `frame-ancestors` | `'self' https://dsh.areel.org http://127.0.0.1:* http://localhost:*` (CSP cannot name `[::1]`; open the main DSH as 127.0.0.1 or localhost) | other sites cannot frame it |
 | rate limits sized for one top-level visit | nginx token zone 30/min burst 10; owner raises the Cloudflare rule to 30/min per IP | the token is 256-bit: guessing stays hopeless at any such rate |
 | browser support | Chrome/Edge ≥ 114, Firefox ≥ 141 keep partitioned cookies even with third-party cookies blocked. Safari: CHIPS withdrawn in 18.5; the frame cannot sign in | Safari: **Open in new window** (top-level: the same token URL signs in first-party) |
 
-Existing `SameSite=Strict` cookies stay valid top-level; they are replaced at the next sign-in.
+A partitioned cookie does not replace an unpartitioned one: every token sign-in also expires the old `SameSite=Strict` cookie; every child `dsh-auth-…` cookie passing the follower is rewritten partitioned.
 
 ## 5. Security (owner decision Q0, binding)
 
