@@ -196,10 +196,11 @@ export function createModelPort(ctx) {
       }))
       return groups.flat().filter(Boolean)
     },
-    /** `request`: `{data, tools}`, the user JSON and the declared tools. */
-    async prepare(model, request, signal) {
+    /** One judge request (`request`: `{data, tools}`) and its one tool call; a failure before dispatch reads model-unavailable. */
+    async call(model, request, signal) {
       const deadline = AbortSignal.timeout(UPDATE_LIMIT.timeoutMs)
       const bounded = signal ? AbortSignal.any([signal, deadline]) : deadline
+      let fallback = WHY.modelUnavailable
       try {
         bounded.throwIfAborted()
         const input = requestInput(request)
@@ -209,20 +210,11 @@ export function createModelPort(ctx) {
             Object.freeze({ type: TEXT, text: input.text }),
           ]) }),
         ]) })
-        let sent = false
-        return async () => {
-          try {
-            bounded.throwIfAborted()
-            if (sent) throw new ModelError(WHY.modelFailed)
-            sent = true
-            // No agent loop, session identity, tool executor, or retry. Prepared SDK streams are single-dispatch.
-            return await untilAbort(bounded, () => readCall(call, options, bounded))
-          } catch (error) {
-            throw safeFailure(error, bounded)
-          }
-        }
+        fallback = WHY.modelFailed
+        // No agent loop, session identity, tool executor, or retry. Prepared SDK streams are single-dispatch.
+        return await untilAbort(bounded, () => readCall(call, options, bounded))
       } catch (error) {
-        throw safeFailure(error, bounded, WHY.modelUnavailable)
+        throw safeFailure(error, bounded, fallback)
       }
     },
   }

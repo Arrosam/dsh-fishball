@@ -10,7 +10,7 @@ export const UPDATE_LIMIT = Object.freeze({
 })
 
 export const WHY = Object.freeze({
-  notCompleted: 'not-completed', truncated: 'truncated', empty: 'empty-report', notCurrent: 'not-current',
+  off: 'off', notCompleted: 'not-completed', truncated: 'truncated', empty: 'empty-report', notCurrent: 'not-current',
   modelUnavailable: 'model-unavailable', inputBudget: 'input-budget', invalidOutput: 'invalid-output',
   timeout: 'timeout', modelFailed: 'model-failed', rateLimited: 'rate-limited', stale: 'stale',
 })
@@ -32,6 +32,8 @@ const TOOL_NAME = 'step_transition'
  */
 export const JUDGE = Object.freeze({
   verdict: VERDICT,
+  /** A redo target's per-request key: the model never sees the board's step ids. */
+  targetKey: (index) => 'S' + (index + 1),
   /** The declared tool; `targetIds`: the steps a redo may name. The reply is re-checked against it (its properties are the only keys). */
   schema: (targetIds) => ({ name: TOOL_NAME, description: 'Record this step\'s one transition.', parameters: { type: 'object', additionalProperties: false, required: ['verdict', 'note'], properties: {
     verdict: { type: 'string', enum: Object.values(VERDICT) }, redoStepId: { type: 'string', enum: targetIds }, note: { type: 'string', minLength: 1, maxLength: PROCEDURE.noteChars.max },

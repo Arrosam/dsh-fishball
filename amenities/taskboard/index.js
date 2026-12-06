@@ -123,7 +123,7 @@ export async function apply(ctx) {
     disposers.push(instance.ui?.targets?.onChange?.(refreshAndSweep) ?? (() => {}))
 
     // Returns: attached sessions' turn-finished belong to the board (no competing core wake).
-    const returns = createReturns({ store, sessions, scheduler, model, step: service.step, instance: current, now, logger })
+    const returns = createReturns({ store, sessions, scheduler, model, judgeStep: service.judged, instance: current, now, logger })
     disposers.push(instance.events.intercept(returns.registration, (event, ctl) => returns.intercept(event, ctl)))
     disposers.push(instance.events.observeTurnFinished((event) => returns.observe(event)))
 
