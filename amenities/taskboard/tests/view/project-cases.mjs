@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { findAll, textOf } from 'fishball-test-helpers/react-shim'
+import { textOf } from 'fishball-test-helpers/react-shim'
 import { deferred } from 'fishball-test-helpers/wait'
 import { HARNESS, HOOK, Q, V3 } from './constants.mjs'
 import { DEFAULT_PROJECT, board, boardTab, pathOf, project, session, task } from './page.mjs'

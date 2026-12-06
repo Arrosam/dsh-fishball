@@ -161,7 +161,6 @@ export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteS
       if (!tab.folder(chain[0])) await tab.press(tab.action(V3.action.toggleCompleted)[0], 'Show completed')
       for (const step of chain) await tab.press(tab.folder(step), 'folder ' + step)
     },
-    root: () => all().find((n) => has(n, HOOK.root)),
     byAttr: (name, value, nodes = tree()) => findAll(nodes, (n) => has(n, name, value)),
     action: (name, nodes = tree()) => tab.byAttr(HOOK.action, name, nodes),
     buttons: (nodes = tree()) => findAll(nodes, (n) => n.tag === HOOK.button),
