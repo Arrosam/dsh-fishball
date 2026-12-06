@@ -52,12 +52,15 @@ export function createProcedureService({ board, closes, sessionsFor, taskOut }) 
     return { doc: next, closing }
   }
 
-  /** Fishball's taskboard_step: ending steps' sessions only go through the close; a review step's done keeps its session. */
-  async function step(args) {
+  /**
+   * Fishball's taskboard_step: ending steps' sessions only go through the close; a review step's done keeps its session.
+   * The step judge's (`judged`) also awaits `ready` inside the close queue, before any stop.
+   */
+  async function step(args, ready) {
     stepArgs(args)
     let closing = []
     const done = await closes.closeApplying({
-      taskId: args.taskId, reason: PROCEDURE.reason, endReason: END_REASON.closed, noticePrefix: SCHEDULE.notice.close,
+      taskId: args.taskId, reason: PROCEDURE.reason, endReason: END_REASON.closed, noticePrefix: SCHEDULE.notice.close, ready,
       // The check's apply picks what is stopped; the commit plans again on the same queue (another write: overtaken).
       apply: (doc, at) => {
         const committed = stepCommit(doc, args, at)
@@ -89,8 +92,27 @@ export function createProcedureService({ board, closes, sessionsFor, taskOut }) 
     }
   }
 
+  /**
+   * The step judge's verdict (updater.js), on the close queue so it serializes with every close and owner action:
+   * `ready()` (the setting, the turn, the step still judged) is checked inside it before any side effect. A step change
+   * goes through the one close at the version read before (`expectedVersion`: nothing moved since); a handoff
+   * (`handoff(doc)`, undefined when the step moved) is bookkeeping and raises no version.
+   */
+  function judged({ ready, change, handoff }) {
+    if (change) return step(change, ready)
+    return closes.enqueue(async () => {
+      const next = await ready() && handoff(board.read())
+      if (!next) throw refusal(CODE.stale)
+      await board.change((doc) => {
+        const written = handoff(doc)
+        if (!written) throw refusal(CODE.stale)
+        return { doc: written }
+      })
+    })
+  }
+
   return Object.freeze({
-    step, procedure,
+    step: (args) => step(args), procedure, judged,
     ownerProcedure: (body) => (isRecord(body) && body.action === PROCEDURE.action.list ? invalid('action') : procedure(body)),
   })
 }
