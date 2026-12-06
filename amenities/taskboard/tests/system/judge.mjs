@@ -9,14 +9,22 @@ import { json } from './world.mjs'
 import { finish, staff, stepsOf, taskWith } from './procedures.mjs'
 
 let sequence = 0
-/** One managed session's return (CORE turn-finished), test data. Resolves once every observer has run. */
-export const sessionReturn = (tb, sessionId, { outcome = FAKE_CORE.outcome.completed, text = FIXTURE.reportText('return'), truncated = false } = {}) =>
-  tb.call('coreTurnFinished', { target: TARGET.a, sessionId, outcome, text, truncated, eventId: FIXTURE.eventId(), turnId: FIXTURE.turnId(), sequence: ++sequence })
+/**
+ * One managed session's return (CORE turn-finished), test data; `more` passes ext.mjs coreTurnFinished's overrides
+ * (message, finalMessage, reason, observe) and a re-offer's own eventId / turnId / sequence. Resolves once every observer
+ * and the interceptor have run.
+ */
+export const sessionReturn = (tb, sessionId, { outcome = FAKE_CORE.outcome.completed, text = FIXTURE.reportText('return'), truncated = false, ...more } = {}) =>
+  tb.call('coreTurnFinished', { target: TARGET.a, sessionId, outcome, text, truncated, eventId: FIXTURE.eventId(), turnId: FIXTURE.turnId(), sequence: ++sequence, ...more })
+/** The ids of a new return event, to offer it again later (R6). */
+export const eventIds = () => ({ eventId: FIXTURE.eventId(), turnId: FIXTURE.turnId(), sequence: ++sequence })
 export const setModel = (tb, updaterModel) => tb.post(ROUTE.settings, { updaterModel })
 
 // ---------------------------------------------------------------- scripted replies (system/ext.mjs judgeAnswers)
-/** The step_transition arguments {verdict, note, redoStepId?}. */
+/** The step_transition arguments {verdict, note, redoStepId?}; redoStepId {target: name} is that target's request key. */
 export const verdictOf = (verdict, note, redoStepId) => ({ verdict, note, ...(redoStepId === undefined ? {} : { redoStepId }) })
+/** The request key of target `name` (ext.mjs resolves it from the request). */
+export const keyOf = (name) => ({ target: name })
 /** A fake-llm tool-call step of the judge's tool (`name` overrides it). */
 export const transition = (args, name = JUDGE.tool) => ({ tool: name, args })
 /** A reply of one step_transition call; `extra` adds script-level members (tail, finish, hold). */
@@ -51,6 +59,12 @@ export async function judgedStep(tb, label, spec, { name = 'A', done = [] } = {}
   const staffed = await staff(tb, id, name)
   return { id, ...staffed, stepId: stepsOf(await tb.task(id))[name].id }
 }
+/** Diagnostics only: a row's steps as labelled offsets from its start (epoch ms), for failure messages. */
+export function timeline() {
+  const start = Date.now()
+  const marks = []
+  return { at: (label) => { marks.push(label + ' +' + (Date.now() - start) + 'ms') }, toString: () => 'start ' + start + ': ' + marks.join(', ') }
+}
 /** The task's step-judge lines (kind update, J §5). */
 export const judgeLines = (task) => (task?.activity ?? []).filter((a) => a.kind === JUDGE.activityKind.update && String(a.text ?? '').startsWith(JUDGE.linePrefix)).map((a) => a.text)
 const SKIP_WORDS = Object.freeze(Object.values(JUDGE.skip))
@@ -72,11 +86,11 @@ export async function taskWhenWithin(tb, id, predicate, label, waitMs) {
   return last
 }
 /**
- * J §5: step `name` stays in_progress with the handoff {verdict, note, at} (`at` a number) and the task has exactly one
- * step-judge line, `line` (default the handoff's own: the verdict, the step and the note).
+ * J §5: step `name` stays in_progress with the handoff {verdict, note, at[, redoStepId]} (`at` a number; P2b: a redo's
+ * real target `redoStepId`) and the task has exactly one step-judge line: the verdict, the step and the note.
  */
-export function assertHandoff(task, name, verdict, note, line) {
+export function assertHandoff(task, name, verdict, note, redoStepId) {
   const step = stepsOf(task)[name]
-  assert.deepEqual([step?.status, step?.handoff?.verdict, step?.handoff?.note, typeof step?.handoff?.at], [PROCEDURE.status.inProgress, verdict, note, 'number'], 'the handoff of ' + name + ': ' + json(step))
-  assert.deepEqual(judgeLines(task), [line ?? JUDGE.line(verdict, step.id, note)], 'one step-judge line')
+  assert.deepEqual([step?.status, step?.handoff?.verdict, step?.handoff?.note, typeof step?.handoff?.at, step?.handoff?.redoStepId], [PROCEDURE.status.inProgress, verdict, note, 'number', redoStepId], 'the handoff of ' + name + ': ' + json(step))
+  assert.deepEqual(judgeLines(task), [JUDGE.line(verdict, step.id, note)], 'one step-judge line')
 }

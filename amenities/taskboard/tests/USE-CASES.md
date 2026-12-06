@@ -164,3 +164,24 @@ view (system/procedures.mjs `assertStepEntry`).
 
 Not covered: model-unavailable (no harness way to make the owner's route unavailable without the settings route refusing
 it), old stored steps without autoJudge (no seeding of a v3_2 board with old steps), and a restart while a judge runs.
+
+### Review findings of the step judge (the lead, 2026-12-07; failing-first rows, tagged R1–R6, P2a–P2c)
+
+The fake core answers an aborted current-work check false, as core's interception does, and can hold that check
+(`coreCurrentWorkHold`); a turn-finished carries the turn's own `turnFinal.message` and can be re-offered to the
+interceptor alone (`observe: false`); a scripted redoStepId `{target: name}` becomes that target's request key.
+
+| id | file | finding | case |
+|---|---|---|---|
+| TBJ-UC-01 (updated) | step-judge | R1, R3 | the user JSON is exactly {instruction, autoJudge, run, report, targets}, targets {id S1…, name}, no task / real step id / stage / review; the enum is the keys; report is turnFinal.message's text, not an older finalMessage |
+| TBJ-DT-02 (updated) | step-judge | R1 | turnFinal.reason max-tokens → not-completed; no message this turn → empty-report (an older finalMessage ignored); this turn's message truncated → truncated |
+| TBJ-EP-03 (updated) | step-judge | R3 | a real step id as redoStepId (earlier, sibling) and a key outside the targets are invalid-output |
+| TBJ-DT-03 (updated) | step-judge | R3, P2b | a redo by request key applies to the mapped real step; a redo handed off beside a step review keeps redoStepId (real) |
+| TBJ-ST-01 (updated) | step-judge | R2 | the single-stage completion by the model is gone (now TBJ-DT-05) |
+| TBJ-DT-05 | step-judge | R2, P2b | a last-stage step (single-stage too) and an owner-review step are never transitioned: done / redo → handoff with the real redo target, nothing applied; the wake line ends " · step judge: redo … (redo <id>)" |
+| TBJ-DT-06 | step-judge | R3 | the model turned off during the current-work check → no request; during the call → nothing applied, no handoff, skip "off" |
+| TBJ-DT-07 | step-judge | R4 | a done decided while the owner's Drop closes the task → dropped, the step not done, skip "stale"; a handoff keeps task.version (Drop with the earlier version succeeds) |
+| TBJ-BVA-02 (renamed) | step-judge | R5 | the deadline's handoff {unsure, timeout}, its one line and the wake survive the aborted signal |
+| TBJ-ST-03 | step-judge | R6 | a return re-offered to the interceptor alone holds the step at most 30 s and the held stop then wakes by itself; a recorded return re-offered holds nothing |
+| TBJ-ST-04 | step-judge | P2a | a due parallel sibling wakes while one step is judged; a first round ending late does not release the second round's hold |
+| TBPS-R-12 | fresh-install | P2c | a stored board without autoJudge / run reads '' and run 1 on opened steps; a rewound step that ran reopens with run 2 |

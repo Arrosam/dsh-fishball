@@ -11,12 +11,15 @@ export const JUDGE = Object.freeze({
   /** J §1, §2: autoJudge and a redo note are trimmed strings of 0–1000 code points. */
   autoJudgeMax: 1000, redoNoteMax: 1000,
   field: Object.freeze({ autoJudge: (i, j) => 'stages[' + i + '].steps[' + j + '].autoJudge', note: 'note', inline: 'tasks[0].procedure.' }),
-  /** J §4: the request's one user message (JSON) and its members. */
+  /**
+   * J §4 as narrowed by R3 (the review findings, 2026-12-07): the one user message is exactly {instruction, autoJudge, run,
+   * report, targets}; targets are {id, name} with per-request keys S1, S2, … (no real step id, task, stage or review flag).
+   */
   userRole: 'user', textBlock: 'text',
-  requestKeys: Object.freeze(['report', 'step', 'targets', 'task']),
-  taskKeys: Object.freeze(['id', 'title']),
-  stepKeys: Object.freeze(['autoJudge', 'id', 'instruction', 'name', 'review', 'run']),
-  targetKeys: Object.freeze(['id', 'name', 'stage']),
+  requestKeys: Object.freeze(['autoJudge', 'instruction', 'report', 'run', 'targets']),
+  targetKeys: Object.freeze(['id', 'name']),
+  targetKey: (n) => 'S' + n,
+  realStepId: 'ps_',
   /** J §4: the escaped characters of the user text and their JSON escapes. */
   escaped: Object.freeze([['<', '\\u003c'], ['｜', '\\uff5c']]),
   /** J §4: the one tool and its schema. */
@@ -31,21 +34,24 @@ export const JUDGE = Object.freeze({
   /** J §4: the model deadline (≈30 s), J §6: the wake hold is bounded by it. */
   deadlineMs: 30000,
   /** J §3: the skip words (activity kind skip). */
-  skip: Object.freeze({ notCompleted: 'not-completed', truncated: 'truncated', emptyReport: 'empty-report', notCurrent: 'not-current', stale: 'stale' }),
+  skip: Object.freeze({ notCompleted: 'not-completed', truncated: 'truncated', emptyReport: 'empty-report', notCurrent: 'not-current', stale: 'stale', off: 'off' }),
+  /** R1: the turn's own final message counts only when its turnFinal.reason is this. */
+  completedReason: 'completed', maxTokensReason: 'max-tokens',
   /** J §4: model failures handed off as unsure with the word as note. */
   failure: Object.freeze({ modelUnavailable: 'model-unavailable', timeout: 'timeout', rateLimited: 'rate-limited', modelFailed: 'model-failed', inputBudget: 'input-budget', invalidOutput: 'invalid-output' }),
   activityKind: Object.freeze({ skip: 'skip', update: 'update' }),
   /** J §5: the one activity line of a judged outcome. */
   linePrefix: 'step-judge ',
   line: (verdict, stepId, note) => 'step-judge ' + verdict + ' ' + stepId + ' ' + JSON.stringify(note),
-  /** J §5: a handoff's members. */
-  handoffKeys: Object.freeze(['at', 'note', 'verdict']),
-  /** J §6: a step line's suffixes in a wake notice, in this order, each only when present (run only above 1). */
+  /**
+   * J §6: a step line's suffixes in a wake notice, in this order, each only when present (run only above 1); P2b: a
+   * handed-off redo names its real target.
+   */
   suffix: ({ run, autoJudge, note, handoff }) => [
     run > 1 ? ' · run ' + run : '',
     autoJudge ? ' · auto-judge ' + JSON.stringify(autoJudge) : '',
     note ? ' · redo note ' + JSON.stringify(note) : '',
-    handoff ? ' · step judge: ' + handoff.verdict + ' ' + JSON.stringify(handoff.note) : '',
+    handoff ? ' · step judge: ' + handoff.verdict + ' ' + JSON.stringify(handoff.note) + (handoff.redoStepId ? ' (redo ' + handoff.redoStepId + ')' : '') : '',
   ].join(''),
 })
 /** A step's run count as read: a stored step without run reads 1 (J §2). */
@@ -57,7 +63,6 @@ export const JUDGE_FIXTURE = Object.freeze({
   rateLimit: Object.freeze({ code: 'RATE_LIMIT', status: 429 }),
   wrongTool: 'taskboard_step', extraKey: 'fbtestExtra', blank: '   ', badVerdict: 'approve',
   reasoning: 'fbtest weighing the report', prose: 'fbtest the step looks done', unknownChunk: 'fbtest-unknown-chunk',
-  foreignStep: 'ps_00000000-0000-4000-8000-0000000000aa',
   /** A unique note. */
   note: (label) => 'fbtest verdict ' + label + ' ' + unique(),
   autoJudge: (label) => 'fbtest judge ' + label + ' ' + unique(),

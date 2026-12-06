@@ -4,14 +4,14 @@
 // the apply table (done / redo applied, else a handoff), the fences at apply and the wake hold (TBJ-*).
 import assert from 'node:assert/strict'
 import { until } from 'fishball-test-helpers/wait'
-import { AUTHORED, CLOSE_END, FAKE_CORE, FIXTURE, JUDGE, JUDGE_FIXTURE, MODEL, PROCEDURE, STATUS, TARGET, TOOL, WAIT } from './system/constants.mjs'
+import { AUTHORED, CLOSE_END, FAKE_CORE, FIXTURE, JUDGE, JUDGE_FIXTURE, MODEL, PROCEDURE, ROUTE, STATUS, TARGET, TOOL, WAIT } from './system/constants.mjs'
 import { inputs, row, sessionOf, sortedKeys, worker } from './system/cases.mjs'
-import { assertStopThenRelease, sessionOps } from './system/owner.mjs'
+import { assertStopThenRelease, bodyOf as ownerBodyOf, drop, sessionOps } from './system/owner.mjs'
 import { json, sharedWorld } from './system/world.mjs'
-import { STEP_REVIEW, assertNotNamed, assertStatuses, assertStepEntry, finish, inReview, reviewStep, staff, stepIdOf, stepOf, stepOk, stepsOf, taskWith } from './system/procedures.mjs'
+import { STEP_REVIEW, assertNotNamed, assertStatuses, assertStepEntry, entriesOfStep, finish, inReview, reviewStep, staff, stepIdOf, stepOf, stepOk, stepsOf, taskWith } from './system/procedures.mjs'
 import {
-  assertHandoff, assertNotJudged, blockChunks, handedOff, judgeLines, judgedStep, reply, requestOf, returnWith, sessionReturn,
-  setModel, settledCalls, skipLines, transition, verdictOf,
+  assertHandoff, assertNotJudged, blockChunks, eventIds, handedOff, judgeLines, judgedStep, keyOf, reply, requestOf, returnWith,
+  sessionReturn, setModel, settledCalls, skipLines, timeline, transition, verdictOf,
 } from './system/judge.mjs'
 
 const world = sharedWorld('tb-step-judge')
@@ -34,8 +34,8 @@ async function judgeOnce(tb, f, answer, options) {
   return { call: calls[0], task: await tb.task(f.id) }
 }
 
-// ---------------------------------------------------------------- the request (J §4)
-row(world, 'TBJ-UC-01', 'request', 'J §4: one request per qualifying return: a non-empty fixed system text (the same for every call), exactly one user message of one text block, the JSON {task {id, title}, step {id, name, instruction, autoJudge, run 1, review}, targets [{id, name, stage}], report} with < and ｜ JSON-escaped; targets are the judged step and every step of every earlier stage in stage order (a skipped one too), never a sibling or a later step; exactly one tool step_transition with the schema {verdict enum, redoStepId enum of the targets, note 1–1000} (additionalProperties false, required verdict and note)', async (tb) => {
+// ---------------------------------------------------------------- the request (J §4, R1, R3)
+row(world, 'TBJ-UC-01', 'R1 R3 request', 'J §4 narrowed by R3: one request per qualifying return: a non-empty fixed system text (the same for every call), exactly one user message of one text block, the JSON exactly {instruction, autoJudge, run 1, report, targets} with < and ｜ JSON-escaped and no task id or title, real step id, stage or review flag; targets are {id, name} keyed S1, S2, … in order, for the judged step and every step of every earlier stage in stage order (a skipped one too), never a sibling or a later step; R1: report is this turn\'s turnFinal.message text, not the payload\'s older finalMessage; exactly one tool step_transition {verdict enum, redoStepId enum exactly the target keys, note 1–1000} (additionalProperties false, required verdict and note)', async (tb) => {
   await setModel(tb, MODEL)
   const [aj, bj, instruction] = [X.autoJudge('request A'), X.autoJudge('request B'), FIXTURE.title('instruction <a> ｜')]
   const id = await taskWith(tb, 'request', [['P1', 'P2'], [stepOf('A', { autoJudge: aj, instruction }), stepOf('B', { autoJudge: bj })], ['Z']])
@@ -44,34 +44,34 @@ row(world, 'TBJ-UC-01', 'request', 'J §4: one request per qualifying return: a 
   await stepOk(tb, id, 'P2', step.skip)
   const [a, b] = [await staff(tb, id, 'A'), await staff(tb, id, 'B')]
   const t = await tb.task(id)
-  const sid = (n) => stepIdOf(t, n)
   const report = X.reportOf(400)
-  const [callA] = await returnWith(tb, a.s, [reply(verdictOf(V.unsure, X.note('A')))], { text: report })
+  const older = { text: FIXTURE.reportText('older'), truncated: false }
+  const [callA] = await returnWith(tb, a.s, [reply(verdictOf(V.unsure, X.note('A')))], { text: report, finalMessage: older })
   const [callB, ...more] = await returnWith(tb, b.s, [reply(verdictOf(V.unsure, X.note('B')))])
   assert.ok(callA && callB && more.length === 0, 'one request per return: ' + json([callA, callB, more].map((c) => Boolean(c))))
   assert.ok(typeof callA.system === 'string' && callA.system.trim() !== '' && callB.system === callA.system, 'a fixed, non-empty system text')
   assert.deepEqual([callA.roles, callA.userBlocks], [[JUDGE.userRole], [JUDGE.textBlock]], 'one user message of one text block')
   for (const [char, escape] of JUDGE.escaped) assert.ok(!callA.user.includes(char) && callA.user.includes(escape), char + ' is sent as ' + escape)
   const body = requestOf(callA)
-  assert.deepEqual([sortedKeys(body), body.task, sortedKeys(body.step), body.report], [JUDGE.requestKeys, { id, title: t.title }, JUDGE.stepKeys, report], callA.user)
-  assert.deepEqual(body.step, { id: sid('A'), name: 'A', instruction, autoJudge: aj, run: 1, review: false })
-  const targetsOf = (call) => requestOf(call).targets
-  const earlier = [{ id: sid('P1'), name: 'P1', stage: 0 }, { id: sid('P2'), name: 'P2', stage: 0 }]
+  assert.deepEqual([sortedKeys(body), body.instruction, body.autoJudge, body.run, body.report], [JUDGE.requestKeys, instruction, aj, 1, report], callA.user)
+  for (const call of [callA, callB]) {
+    for (const hidden of [id, t.title, JUDGE.realStepId, '"stage"', '"review"']) assert.ok(!call.user.includes(hidden) && !call.user.includes(JSON.stringify(hidden).slice(1, -1)), 'not sent: ' + hidden)
+  }
   for (const [call, name] of [[callA, 'A'], [callB, 'B']]) {
-    const targets = targetsOf(call)
+    const targets = requestOf(call).targets
     for (const target of targets) assert.deepEqual(sortedKeys(target), JUDGE.targetKeys, json(target))
-    const byStage = [...targets].sort((x, y) => x.stage - y.stage || x.name.localeCompare(y.name))
-    assert.deepEqual(byStage, [...earlier, { id: sid(name), name, stage: 1 }], name + ': the judged step and the earlier stage only: ' + json(targets))
-    assert.deepEqual(targets.filter((x) => x.stage === 0), earlier, name + ': earlier steps in stage order')
+    assert.deepEqual(targets.map((x) => x.id), targets.map((_, i) => JUDGE.targetKey(i + 1)), name + ': keys S1, S2, … in order: ' + json(targets))
+    assert.deepEqual(targets.map((x) => x.name).sort(), ['P1', 'P2', name].sort(), name + ': the judged step and the earlier stage only: ' + json(targets))
+    assert.deepEqual(targets.map((x) => x.name).filter((n) => n !== name), ['P1', 'P2'], name + ': earlier steps in stage order')
     const [tool, ...others] = call.tools
     assert.deepEqual([others, tool?.name, typeof tool?.description, String(tool?.description ?? '').trim() !== ''], [[], JUDGE.tool, 'string', true], 'one ToolSchema: ' + json(call.tools))
     const p = tool.parameters
     assert.deepEqual([p?.type, p?.additionalProperties, p?.required, sortedKeys(p?.properties)], ['object', false, JUDGE.required, JUDGE.argKeys], json(p))
     const { verdict, redoStepId, note } = p.properties
-    assert.deepEqual([verdict.type, verdict.enum, redoStepId.type, [...redoStepId.enum].sort(), note.type, note.minLength, note.maxLength],
-      ['string', JUDGE.verdicts, 'string', targets.map((x) => x.id).sort(), 'string', JUDGE.noteMin, JUDGE.noteMax], json(p))
+    assert.deepEqual([verdict.type, verdict.enum, redoStepId.type, redoStepId.enum, note.type, note.minLength, note.maxLength],
+      ['string', JUDGE.verdicts, 'string', targets.map((x) => x.id), 'string', JUDGE.noteMin, JUDGE.noteMax], json(p))
   }
-  assert.equal(requestOf(callB).step.autoJudge, bj)
+  assert.equal(requestOf(callB).autoJudge, bj)
 })
 
 // ---------------------------------------------------------------- the trigger (J §3)
@@ -103,12 +103,16 @@ row(world, 'TBJ-DT-01', 'no request', 'J §3 a), b): a completed return with a r
 /** [label, return options or null (not current work), skip word]. */
 const SKIPPED = Object.freeze([
   ['a stopped turn', { outcome: FAKE_CORE.outcome.stopped }, SKIP.notCompleted],
+  // R1: only this turn's turnFinal.message counts, and only when turnFinal.reason is completed.
+  ['R1 turnFinal reason max-tokens', { reason: JUDGE.maxTokensReason }, SKIP.notCompleted],
+  ['R1 no message this turn (an older finalMessage)', { message: null, finalMessage: { text: FIXTURE.reportText('older'), truncated: false } }, SKIP.emptyReport],
+  ['R1 this turn\'s message truncated (finalMessage not)', { message: { text: FIXTURE.reportText('cut'), truncated: true }, finalMessage: { text: FIXTURE.reportText('whole'), truncated: false } }, SKIP.truncated],
   ['a truncated final text', { truncated: true }, SKIP.truncated],
   ['an empty final text', { text: FIXTURE.emptyText }, SKIP.emptyReport],
   ['a whitespace-only final text', { text: X.blank }, SKIP.emptyReport],
   ['not current work', null, SKIP.notCurrent],
 ])
-row(world, 'TBJ-DT-02', 'skipped returns', 'J §3 c), d): with a model and an in_progress step with autoJudge, ' + SKIPPED.map(([l, , w]) => l + ' → ' + w).join(', ') + ': zero requests, one skip line with the word, no step-judge line, no handoff; the step stays in_progress', async (tb) => {
+row(world, 'TBJ-DT-02', 'R1 skipped returns', 'J §3 c), d), R1: with a model and an in_progress step with autoJudge, ' + SKIPPED.map(([l, , w]) => l + ' → ' + w).join(', ') + ': zero requests, one skip line with the word, no step-judge line, no handoff; the step stays in_progress', async (tb) => {
   await inputs(SKIPPED, async (label, options, word) => {
     const f = await ready(tb, 'skip ' + word)
     const from = await tb.call('judgeCallCount')
@@ -157,11 +161,12 @@ const BAD_ARGS = Object.freeze([
   ['no verdict', () => ({ note: X.note('no verdict') })],
   ['a verdict outside the enum', () => verdictOf(X.badVerdict, X.note('verdict'))],
   ['redo without redoStepId', () => verdictOf(V.redo, X.note('redo'))],
-  ['redo of a foreign step', () => verdictOf(V.redo, X.note('redo'), X.foreignStep)],
-  ['redo of a later-stage step', (ids) => verdictOf(V.redo, X.note('redo'), ids.Z)],
-  ['redo of a sibling', (ids) => verdictOf(V.redo, X.note('redo'), ids.B)],
-  ['done with redoStepId', (ids) => verdictOf(V.done, X.note('done'), ids.Prep)],
-  ['unsure with redoStepId', (ids) => verdictOf(V.unsure, X.note('unsure'), ids.A)],
+  ['redo of a key outside the targets', () => verdictOf(V.redo, X.note('redo'), JUDGE.targetKey(9))],
+  // R3: redoStepId is a request key; a real step id (the earlier step's, a sibling's, a later one's) is not.
+  ['R3 redo naming the earlier step\'s real id', (ids) => verdictOf(V.redo, X.note('redo'), ids.Prep)],
+  ['R3 redo naming a sibling\'s real id', (ids) => verdictOf(V.redo, X.note('redo'), ids.B)],
+  ['done with redoStepId', () => verdictOf(V.done, X.note('done'), keyOf('Prep'))],
+  ['unsure with redoStepId', () => verdictOf(V.unsure, X.note('unsure'), keyOf('A'))],
   ['an empty note', () => verdictOf(V.unsure, '')],
   ['a whitespace-only note', () => verdictOf(V.unsure, X.blank)],
   ['a note of 1001 code points', () => verdictOf(V.unsure, X.codePointsOf(JUDGE.noteMax + 1))],
@@ -182,7 +187,7 @@ async function assertInvalid(tb, table, answerOf) {
 row(world, 'TBJ-EP-02', 'invalid reply shapes', 'J §4: a reply with ' + BAD_SHAPES.map(([l]) => l).join(' / ') + ' is invalid-output: one request (no retry), nothing applied, the step handed off {unsure, "invalid-output"}', async (tb) => {
   await assertInvalid(tb, BAD_SHAPES, (make) => make())
 })
-row(world, 'TBJ-EP-03', 'invalid arguments', 'J §4: one step_transition call with ' + BAD_ARGS.map(([l]) => l).join(' / ') + ' is invalid-output: nothing applied, the step handed off {unsure, "invalid-output"}', async (tb) => {
+row(world, 'TBJ-EP-03', 'R3 invalid arguments', 'J §4: one step_transition call with ' + BAD_ARGS.map(([l]) => l).join(' / ') + ' is invalid-output: nothing applied, the step handed off {unsure, "invalid-output"}', async (tb) => {
   await assertInvalid(tb, BAD_ARGS, (make, ids) => reply(make(ids)))
 })
 row(world, 'TBJ-EP-04', 'model failures', 'J §4: an error finish is model-failed, a rate-limit failure (RATE_LIMIT, 429) rate-limited, each one request handed off {unsure, word}; a report over the 32768-byte input budget starts no stream and is handed off {unsure, "input-budget"}; a ~20 KB report fits (one request carrying it whole)', async (tb) => {
@@ -223,7 +228,7 @@ row(world, 'TBJ-BVA-01', 'input budget', 'J §4: the input is the UTF-8 bytes of
 })
 
 // ---------------------------------------------------------------- apply (J §5)
-row(world, 'TBJ-ST-01', 'done applied', 'J §5 done on a step without owner review, exactly as Fishball\'s done: the step done, its session stopped then released (binding ended closed), the next stage\'s steps todo, no handoff, one line "step-judge done"; the next stop wakes the new todo steps and not the judged one. The last step\'s done completes the procedure (task in_progress) and the next stop wakes Fishball to file the review', async (tb) => {
+row(world, 'TBJ-ST-01', 'done applied', 'J §5 done on a step without owner review, exactly as Fishball\'s done: the step done, its session stopped then released (binding ended closed), the next stage\'s steps todo, no handoff, one line "step-judge done"; the next stop wakes the new todo steps and not the judged one (the last stage: TBJ-DT-05)', async (tb) => {
   const f = await ready(tb, 'done', [[stepOf('A', { autoJudge: X.autoJudge('done') })], ['B', 'C']])
   const note = X.note('done')
   await tb.quiet()
@@ -241,17 +246,8 @@ row(world, 'TBJ-ST-01', 'done applied', 'J §5 done on a step without owner revi
   assert.equal(wakes.length, 1, json(wakes.map((n) => n.text)))
   for (const n of ['B', 'C']) assertStepEntry(wakes[0], t, n)
   assertNotNamed(wakes[0], t, 'A')
-  const last = await ready(tb, 'done last', [[stepOf('A', { autoJudge: X.autoJudge('last') })]])
-  await judgeOnce(tb, last, reply(verdictOf(V.done, X.note('last'))))
-  const complete = await tb.taskWhen(last.id, (x) => x.procedure.complete === true, 'the procedure completes')
-  assert.deepEqual([complete.status, stepsOf(complete).A.status], [STATUS.inProgress, status.done], json(complete))
-  await tb.quiet()
-  const later = await tb.noticeMark()
-  await tb.ownerTurn()
-  const filed = await tb.wakesOf(last.id, later)
-  assert.ok(filed.length === 1 && filed[0].text.includes(PROCEDURE.wakeText.procedureComplete), json(filed.map((n) => n.text)))
 })
-row(world, 'TBJ-DT-03', 'apply table', 'J §5: done of an owner-review step → handoff {done} (the step in_progress, no session stopped; a later status change removes the handoff); redo with no current step in review → applied as taskboard_step redo {redoStepId, note}: an earlier step (todo, run 2, the note, the current steps pending and their sessions stopped then released, the task todo; its wake entry carries " · run 2 · auto-judge … · redo note …") or the judged step itself (todo, run 2, the note); redo while a sibling is awaiting_review → handoff {redo}, nothing rewound', async (tb) => {
+row(world, 'TBJ-DT-03', 'R3 P2b apply table', 'J §5 (R3: the redo names a request key; P2b: a handed-off redo keeps its real target): done of an owner-review step → handoff {done} (the step in_progress, no session stopped; a later status change removes the handoff); redo with no current step in review → applied as taskboard_step redo {redoStepId, note}: an earlier step (todo, run 2, the note, the current steps pending and their sessions stopped then released, the task todo; its wake entry carries " · run 2 · auto-judge … · redo note …") or the judged step itself (todo, run 2, the note); redo while a sibling is awaiting_review → handoff {redo, redoStepId: the real earlier step}, nothing rewound', async (tb) => {
   // done on an owner-review step
   await setModel(tb, MODEL)
   const rid = await taskWith(tb, 'review done', [[{ ...reviewStep('R'), autoJudge: X.autoJudge('review') }], ['Z']])
@@ -272,7 +268,7 @@ row(world, 'TBJ-DT-03', 'apply table', 'J §5: done of an owner-review step → 
   await tb.quiet()
   from = await tb.call('coreBridgeCount')
   const redoNote = X.note('redo earlier')
-  await judgeOnce(tb, e, reply(verdictOf(V.redo, redoNote, stepIdOf(before, 'Prep'))))
+  await judgeOnce(tb, e, reply(verdictOf(V.redo, redoNote, keyOf('Prep'))))
   const rewound = await tb.taskWhen(e.id, (x) => stepsOf(x).Prep.status === status.todo, 'rewound to Prep')
   assertStatuses(rewound, { Prep: status.todo, A: status.pending, B: status.pending, Z: status.pending })
   const prep = stepsOf(rewound).Prep
@@ -290,7 +286,7 @@ row(world, 'TBJ-DT-03', 'apply table', 'J §5: done of an owner-review step → 
   const self = await ready(tb, 'redo self')
   from = await tb.call('coreBridgeCount')
   const selfNote = X.note('redo self')
-  await judgeOnce(tb, self, reply(verdictOf(V.redo, selfNote, self.stepId)))
+  await judgeOnce(tb, self, reply(verdictOf(V.redo, selfNote, keyOf('A'))))
   const again = await tb.taskWhen(self.id, (x) => stepsOf(x).A.status === status.todo, 'A todo again')
   assert.deepEqual([stepsOf(again).A.id, stepsOf(again).A.run, stepsOf(again).A.note, stepsOf(again).A.handoff ?? null], [self.stepId, 2, selfNote, null])
   assertStopThenRelease(await sessionOps(tb, from, self.s), self.s)
@@ -298,19 +294,20 @@ row(world, 'TBJ-DT-03', 'apply table', 'J §5: done of an owner-review step → 
   const held = await ready(tb, 'redo held', stagedSpec('redo held', reviewStep('B')), ['Prep'])
   await inReview(tb, held.id, 'B')
   const heldNote = X.note('redo held')
-  await judgeOnce(tb, held, reply(verdictOf(V.redo, heldNote, stepIdOf(await tb.task(held.id), 'Prep'))))
+  await judgeOnce(tb, held, reply(verdictOf(V.redo, heldNote, keyOf('Prep'))))
   const kept = await handedOff(tb, held.id, 'A')
   assertStatuses(kept, { Prep: status.done, A: status.inProgress, B: status.awaitingReview, Z: status.pending }, 'nothing rewound')
-  assertHandoff(kept, 'A', V.redo, heldNote)
+  assertHandoff(kept, 'A', V.redo, heldNote, stepIdOf(kept, 'Prep'))
 })
 /** [label, act(tb, f) during the held request, skip word or null (applied)]. */
 const FENCES = Object.freeze([
   ['Fishball skips the step', (tb, f) => stepOk(tb, f.id, 'A', step.skip), SKIP.stale, status.skipped],
   ['the binding is detached', (tb, f) => tb.ok(TOOL.detach, { taskId: f.id, bindingId: f.bindingId }), SKIP.stale, status.inProgress],
-  ['current work is refused at apply', (tb) => tb.call('coreCurrentWork', { value: false }), SKIP.notCurrent, status.inProgress],
+  // R4 (the lead's clarification, 2026-12-07): a re-check inside the close queue that fails is 'stale'.
+  ['R4 current work is refused at apply', (tb) => tb.call('coreCurrentWork', { value: false }), SKIP.stale, status.inProgress],
   ['an unrelated task is added', (tb) => tb.addOne(FIXTURE.title('unrelated')), null, status.done],
 ])
-row(world, 'TBJ-DT-04', 'fences', 'J §5: a done verdict whose request is in flight while ' + FENCES.map(([l, , w]) => l + (w ? ' → ' + w : ' → applied')).join(', ') + ': a fenced one writes nothing to the step (no handoff) and one skip line with the word', async (tb) => {
+row(world, 'TBJ-DT-04', 'R4 fences', 'J §5: a done verdict whose request is in flight while ' + FENCES.map(([l, , w]) => l + (w ? ' → ' + w : ' → applied')).join(', ') + ': a fenced one writes nothing to the step (no handoff) and one skip line with the word', async (tb) => {
   await inputs(FENCES, async (label, act, word, after) => {
     const f = await ready(tb, label, [[stepOf('A', { autoJudge: X.autoJudge(label) })], ['Z']])
     await tb.call('judgeAnswers', { answers: [reply(verdictOf(V.done, X.note(label)), { hold: true })] })
@@ -327,8 +324,101 @@ row(world, 'TBJ-DT-04', 'fences', 'J §5: a done verdict whose request is in fli
   })
 })
 
+/** [label, spec, steps done first, the judged step, verdict, the redo's target (a name) or undefined, a wake check]. */
+const NEVER = Object.freeze([
+  ['a single-stage single step, done', [[stepOf('A', { autoJudge: X.autoJudge('single') })]], [], 'A', V.done],
+  ['a last-stage step, done', [['Prep'], [stepOf('A', { autoJudge: X.autoJudge('last done') })]], ['Prep'], 'A', V.done],
+  ['a last-stage step, redo of the earlier step', [['Prep'], [stepOf('A', { autoJudge: X.autoJudge('last redo') })]], ['Prep'], 'A', V.redo, 'Prep', true],
+  ['an owner-review step, redo of itself', [[{ ...reviewStep('R'), autoJudge: X.autoJudge('review redo') }], ['Z']], [], 'R', V.redo, 'R'],
+])
+row(world, 'TBJ-DT-05', 'R2 P2b never auto-transitioned', 'R2: an owner-review step and any step of the last stage are never transitioned by the model: ' + NEVER.map(([l]) => l).join(' / ') + ' → handoff {verdict, note, at[, redoStepId: the real target (P2b)]}, nothing applied or stopped, the procedure not complete; Fishball is woken with " · step judge: redo \"<note>\" (redo <real step id>)" on the step line', async (tb) => {
+  await inputs(NEVER, async (label, spec, done, name, verdict, target, wake) => {
+    await setModel(tb, MODEL)
+    const f = await judgedStep(tb, label, spec, { name, done })
+    const before = await tb.task(f.id)
+    await tb.quiet()
+    const from = await tb.call('coreBridgeCount')
+    const note = X.note(label)
+    await judgeOnce(tb, f, reply(verdictOf(verdict, note, target === undefined ? undefined : keyOf(target))))
+    const t = await handedOff(tb, f.id, name)
+    assertHandoff(t, name, verdict, note, target === undefined ? undefined : stepIdOf(t, target))
+    assert.deepEqual([Object.fromEntries(Object.entries(stepsOf(t)).map(([n, s]) => [n, s.status])), t.procedure.complete, await sessionOps(tb, from)],
+      [Object.fromEntries(Object.entries(stepsOf(before)).map(([n, s]) => [n, s.status])), false, []], 'nothing applied: ' + json(t.procedure))
+    if (!wake) return
+    await tb.quiet()
+    const mark = await tb.noticeMark()
+    await tb.ownerTurn()
+    const wakes = await tb.wakesOf(f.id, mark)
+    assert.equal(wakes.length, 1, 'Fishball is woken: ' + json(wakes.map((n) => n.text)))
+    assertStepEntry(wakes[0], await tb.task(f.id), name, [f.s])
+    assert.ok(wakes[0].text.includes(' · step judge: redo ' + JSON.stringify(note) + ' (redo ' + stepIdOf(t, target) + ')'), wakes[0].text)
+  })
+})
+/** Holds the next request (or, with \`check\`, the current-work check) of A's return; answers the return's promise. */
+async function heldReturn(tb, f, { check = false, answer, trace } = {}) {
+  if (check) await tb.call('coreCurrentWorkHold', { value: true })
+  else await tb.call('judgeAnswers', { answers: [{ ...answer, hold: true }] })
+  trace?.at('return sent')
+  const returned = sessionReturn(tb, f.s).then((r) => { trace?.at('return observed'); return r })
+  const held = () => tb.call(check ? 'coreCurrentWorkHeld' : 'judgeHeld')
+  assert.ok(await until(async () => (await held()) > 0, WAIT.untilMs, WAIT.pollMs), 'precondition: the ' + (check ? 'current-work check' : 'request') + ' is in flight')
+  trace?.at((check ? 'check' : 'request') + ' held')
+  return { returned }
+}
+row(world, 'TBJ-DT-06', 'R3 model turned off', 'R3: the owner turning the Auto-update model off while the judge waits for the current-turn check → no model request; while the model call runs → its done is not applied, no handoff is stored, one skip line "off"', async (tb) => {
+  const waiting = await ready(tb, 'off at the check')
+  const from = await tb.call('judgeCallCount')
+  const { returned } = await heldReturn(tb, waiting, { check: true })
+  await setModel(tb, null)
+  await tb.call('coreCurrentWorkHold', { value: false })
+  await returned
+  assert.deepEqual(await settledCalls(tb, from), [], 'no request once the model is off')
+  assert.equal(stepsOf(await tb.task(waiting.id)).A.handoff ?? null, null)
+  const calling = await ready(tb, 'off during the call')
+  const trace = timeline()
+  const { returned: running } = await heldReturn(tb, calling, { answer: reply(verdictOf(V.done, X.note('off'))), trace })
+  const r = await setModel(tb, null)
+  trace.at('settings updaterModel null answered ' + r.status)
+  await tb.call('judgeRelease')
+  trace.at('request released (done)')
+  await running
+  await tb.quiet()
+  trace.at('quiet')
+  const t = await tb.task(calling.id)
+  assert.deepEqual([stepsOf(t).A.status, stepsOf(t).A.handoff ?? null], [status.inProgress, null], trace + '; A ' + json(stepsOf(t).A) + '; activity ' + json(t.activity))
+  assert.ok(skipLines(t).length === 1 && skipLines(t)[0].includes(SKIP.off), 'one skip line "off": ' + json(t.activity))
+})
+row(world, 'TBJ-DT-07', 'R4 serialized with closes', 'R4 (a) the owner\'s Drop is closing the task (its session_stop held) when the judge decides done: after both settle the task is dropped, the step not done, a skip line "stale"; (b) a handoff does not raise task.version: Drop with the version read before it succeeds', async (tb) => {
+  const f = await ready(tb, 'drop races done')
+  const trace = timeline()
+  const { returned } = await heldReturn(tb, f, { answer: reply(verdictOf(V.done, X.note('race'))), trace })
+  await tb.call('coreSessionOps', { sessionId: f.s, answers: { [FAKE_CORE.sessionStop]: FAKE_CORE.opAnswer.hold } })
+  trace.at('Drop sent (session_stop to be held)')
+  const dropping = drop(tb, await ownerBodyOf(tb, f.id)).then((r) => { trace.at('Drop answered ' + r.status); return r })
+  try {
+    assert.ok(await until(async () => (await tb.call('coreSessionOpsHeld')) > 0, WAIT.untilMs, WAIT.pollMs), 'precondition: the Drop\'s close is in progress: ' + trace)
+    trace.at('session_stop held')
+    await tb.call('judgeRelease')
+    trace.at('request released (done)')
+    // The judge's apply waits in the close queue behind the held stop; give it the harness quiet period to get there.
+    await tb.quiet()
+    trace.at('quiet')
+  } finally { await tb.call('coreSessionOpsRelease'); trace.at('session_stop released') }
+  assert.equal((await dropping).status, ROUTE.status.ok, 'the Drop')
+  await returned
+  await tb.quiet()
+  const t = await tb.task(f.id)
+  assert.ok(t.status === STATUS.dropped && stepsOf(t).A.status !== status.done, 'dropped, A not done: ' + trace + '; ' + json([t.status, stepsOf(t).A]))
+  assert.ok(skipLines(t).some((l) => l.includes(SKIP.stale)), 'skip "stale": ' + trace + '; activity ' + json(t.activity))
+  const g = await ready(tb, 'handoff version')
+  const version = (await tb.task(g.id)).version
+  await judgeOnce(tb, g, reply(unsure()))
+  assert.equal((await handedOff(tb, g.id, 'A')).version, version, 'the handoff keeps the version')
+  assert.equal((await drop(tb, { taskId: g.id, expectedVersion: version })).status, ROUTE.status.ok, 'Drop with the version read before the handoff')
+})
+
 // ---------------------------------------------------------------- wakes (J §6) and the return itself
-row(world, 'TBJ-BVA-02', 'deadline and wake hold', 'J §4, §6: a request that never answers holds the step\'s wake (a settled stop during it wakes nothing for the task) and is handed off {unsure, "timeout"} within the ≈30 s deadline; the next stop wakes Fishball with the step\'s entry ending " · auto-judge … · step judge: unsure \\"timeout\\""; no wake for the task came before the handoff', async (tb) => {
+row(world, 'TBJ-BVA-02', 'R5 deadline and wake hold', 'J §4, §6, R5 (the fake core answers an aborted check false, as core does): a request that never answers holds the step\'s wake (a settled stop during it wakes nothing for the task) and is handed off {unsure, "timeout"} within the ≈30 s deadline; the next stop wakes Fishball with the step\'s entry ending " · auto-judge … · step judge: unsure \\"timeout\\""; no wake for the task came before the handoff', async (tb) => {
   const f = await ready(tb, 'deadline')
   await tb.quiet()
   await tb.wakeGap()
@@ -359,4 +449,65 @@ row(world, 'TBJ-ST-02', 'the return itself', 'J §0: a judged return still recor
   assert.ok((await tb.notices(mark)).some((n) => n.wake === false && String(n.text).includes(report)), 'a held notice carries the report')
   assert.equal(t.note, before, 'no note change')
   assert.ok(!Object.hasOwn(requestOf(call), 'patch') && !call.system.includes('"patch"'), 'no patch request')
+})
+row(world, 'TBJ-ST-03', 'R6 re-offered return', 'R6: a return re-offered to the interceptor only (after a restart no observer runs) holds the in_progress idle step\'s wake for at most the 30 s deadline, and a settled stop during the hold wakes Fishball for it by itself when the hold ends; re-offering a return already recorded holds nothing (the next stop wakes at once)', async (tb) => {
+  const f = await ready(tb, 're-offered')
+  await tb.quiet()
+  await tb.wakeGap()
+  const mark = await tb.noticeMark()
+  const at = Date.now()
+  await sessionReturn(tb, f.s, { observe: false })
+  await tb.turnNow()
+  let wakes = []
+  await until(async () => { wakes = await tb.wakesOf(f.id, mark); return wakes.length > 0 }, JUDGE.deadlineMs + WAIT.untilMs, WAIT.pollMs)
+  assert.ok(wakes.length > 0, 'woken with no other trigger')
+  assert.ok(wakes[0].at - at <= JUDGE.deadlineMs + WAIT.gapMarginMs, 'held at most the deadline: ' + (wakes[0].at - at) + ' ms')
+  assertStepEntry(wakes[0], await tb.task(f.id), 'A', [f.s])
+  const g = await ready(tb, 're-offered recorded')
+  const event = { ...eventIds(), text: FIXTURE.reportText('recorded') }
+  await judgeOnce(tb, g, reply(unsure()), event)
+  await handedOff(tb, g.id, 'A')
+  await tb.quiet()
+  await tb.wakeGap()
+  const later = await tb.noticeMark()
+  await sessionReturn(tb, g.s, { ...event, observe: false })
+  await tb.turnNow()
+  assert.ok((await tb.wakesOf(g.id, later)).length > 0, 'a recorded return re-offered holds nothing')
+})
+row(world, 'TBJ-ST-04', 'P2a hold scope', 'P2a: while A is judged, its due parallel sibling B (in_progress, idle) still wakes Fishball at a settled stop (A not named); of two consecutive returns of A, the first round finishing late does not let Fishball wake for A during the second round\'s model call', async (tb) => {
+  await setModel(tb, MODEL)
+  const id = await taskWith(tb, 'hold scope', [[stepOf('A', { autoJudge: X.autoJudge('scope') }), 'B'], ['Z']])
+  const a = await staff(tb, id, 'A')
+  const b = await staff(tb, id, 'B')
+  await tb.quiet()
+  await tb.wakeGap()
+  let mark = await tb.noticeMark()
+  const trace = timeline()
+  const { returned } = await heldReturn(tb, { id, s: a.s }, { answer: reply(unsure()), trace })
+  try {
+    const t = await tb.task(id)
+    await tb.turnNow()
+    trace.at('settled stop (owner turn) and quiet; requests still held: ' + (await tb.call('judgeHeld')))
+    const wakes = await tb.wakesOf(id, mark)
+    const why = trace + '; wakes at ' + json(wakes.map((n) => n.at)) + '; activity ' + json((await tb.task(id)).activity)
+    assert.ok(wakes.length > 0, 'the sibling still wakes Fishball: ' + why)
+    assertStepEntry(wakes.at(-1), t, 'B', [b.s])
+    assert.deepEqual(entriesOfStep(wakes.at(-1), stepIdOf(t, 'A')), [], 'A is not named: ' + why)
+  } finally { await tb.call('judgeRelease'); await returned }
+  const f = await ready(tb, 'two rounds')
+  await tb.quiet()
+  await tb.wakeGap()
+  mark = await tb.noticeMark()
+  await tb.call('judgeAnswers', { answers: [reply(unsure(), { hold: true }), reply(unsure(), { hold: true })] })
+  const first = sessionReturn(tb, f.s)
+  assert.ok(await until(async () => (await tb.call('judgeHeld')) > 0, WAIT.untilMs, WAIT.pollMs), 'precondition: round 1 in flight')
+  const second = sessionReturn(tb, f.s)
+  try {
+    assert.ok(await until(async () => (await tb.call('judgeHeld')) > 1, WAIT.untilMs, WAIT.pollMs), 'precondition: round 2 in flight')
+    await tb.call('judgeRelease', { count: 1 })
+    await first
+    await tb.quiet()
+    await tb.turnNow()
+    assert.deepEqual(await tb.wakesOf(f.id, mark), [], 'round 2 still holds A\'s wake')
+  } finally { await tb.call('judgeRelease'); await first; await second }
 })

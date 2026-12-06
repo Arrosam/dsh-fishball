@@ -8,8 +8,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { scenario } from 'fishball-test-helpers/dsh-world'
-import { CODE, DSH, FAKE_CORE, FIXTURE, PROJECT, ROUTE, STORE, TOOLS, WAIT } from './system/constants.mjs'
+import { CODE, DSH, FAKE_CORE, FIXTURE, PROCEDURE, PROJECT, ROUTE, STORE, TOOL, TOOLS, WAIT } from './system/constants.mjs'
 import { Taskboard, json, worldOptions } from './system/world.mjs'
+import { finish, stepsOf, stepIdOf, taskWith } from './system/procedures.mjs'
 
 /** Test data: what the seeded files hold, and a domain no board owns. */
 const SEED = Object.freeze({ body: (domain) => JSON.stringify({ fbtest: 'old ' + domain, global: { tasks: [{ id: FIXTURE.oldId(1), title: 'fbtest old task' }] } }), unrelated: 'fbtest_unrelated' })
@@ -93,6 +94,47 @@ caseTest('TBPS-R-01', 'staging board wiped', 'P1-A: a staging board in ' + STAGI
   assert.deepEqual([f.files.old, Boolean(f.files.current)], [null, true], 'the staging domain is deleted, the new one written')
   assert.deepEqual(f.edited.tasks.map((t) => t.id), [f.task])
   assert.deepEqual([f.again.tasks.map((t) => t.id), f.again.revision], [[f.task], f.edited.revision], 'a restart wipes nothing')
+})
+
+// P2c (the review findings, 2026-12-07): a v3_2 board stored before the procedure auto-judge has steps without autoJudge
+// and run. It reads with autoJudge '' on every step and run 1 on every step ever opened; a rewound step that ran reopens
+// with run 2. The legacy board is the real board of a first boot with those fields removed from its stored file.
+const LEGACY = Object.freeze({ fields: Object.freeze(['autoJudge', 'run', 'note', 'handoff']) })
+function stripLegacy(home) {
+  const file = fileOf(home, STORE.domain)
+  const doc = JSON.parse(fs.readFileSync(file, 'utf8'))
+  const stepsIn = (board) => [...(board?.tasks ?? []).map((t) => t.procedure?.stages), ...(board?.procedures ?? []).map((p) => p.stages)].flatMap((stages) => (stages ?? []).flatMap((s) => s.steps ?? []))
+  for (const step of stepsIn(doc.global)) for (const k of LEGACY.fields) delete step[k]
+  fs.writeFileSync(file, JSON.stringify(doc))
+  const stored = stepsIn(JSON.parse(fs.readFileSync(file, 'utf8')).global)
+  return LEGACY.fields.filter((k) => stored.some((step) => Object.hasOwn(step, k)))
+}
+const legacy = scenario('tb-fresh-install-legacy', [
+  async (boot, f) => {
+    const tb = new Taskboard(await boot(worldOptions()))
+    await tb.startManager()
+    f.manager = tb.manager
+    f.task = await taskWith(tb, 'legacy', [['A'], ['B'], ['C']])
+    await finish(tb, f.task, 'A')
+  },
+  async (boot, f) => {
+    f.left = stripLegacy(f.home)
+    const tb = new Taskboard(await boot(worldOptions({ env: { [FAKE_CORE.managerEnv]: f.manager } })))
+    await tb.startManager(f.manager)
+    f.read = await tb.task(f.task)
+    f.redo = await tb.tool(TOOL.step, { taskId: f.task, stepId: stepIdOf(f.read, 'A'), action: PROCEDURE.step.redo })
+    await finish(tb, f.task, 'A')
+    f.after = await tb.task(f.task)
+  },
+])
+caseTest('TBPS-R-12', 'P2c legacy steps', 'P2c: a stored board whose steps carry no autoJudge or run (A done, B todo, C pending) reads autoJudge "" on every step and run 1 on A and B; a redo of A rewinds B (which ran) to pending, and B\'s next opening reads run 2', T, async () => {
+  const f = await legacy(); assert.ifError(f.error)
+  assert.deepEqual(f.left, [], 'precondition: the stored steps carry none of ' + LEGACY.fields.join(', '))
+  const steps = stepsOf(f.read)
+  assert.deepEqual(Object.fromEntries(Object.entries(steps).map(([n, s]) => [n, [s.status, s.autoJudge]])), { A: [PROCEDURE.status.done, ''], B: [PROCEDURE.status.todo, ''], C: [PROCEDURE.status.pending, ''] }, json(f.read.procedure))
+  assert.deepEqual([steps.A.run, steps.B.run], [1, 1], 'run 1 on every opened step')
+  assert.equal(f.redo?.ok, true, 'the redo of A: ' + json(f.redo))
+  assert.deepEqual([stepsOf(f.after).B.status, stepsOf(f.after).B.run], [PROCEDURE.status.todo, 2], json(f.after.procedure))
 })
 
 const immutable = process.platform === 'darwin' && fs.existsSync(IMMUTABLE.tool)

@@ -55,7 +55,7 @@ export class Taskboard {
   }
   /** No notice-started turns, notices accepted, session ops ok, nothing held, no judge answer left for the next case. */
   async release() {
-    for (const [op, args] of [['coreBudget', { turns: 0 }], ['coreRefuse', { value: false }], ['coreSessionOpsReset'], ['coreListHold', { value: false }], ['coreListFail', { value: false }], ['judgeRelease'], ['judgeReset']]) await this.call(op, args)
+    for (const [op, args] of [['coreBudget', { turns: 0 }], ['coreRefuse', { value: false }], ['coreSessionOpsReset'], ['coreListHold', { value: false }], ['coreListFail', { value: false }], ['coreCurrentWorkHold', { value: false }], ['judgeRelease'], ['judgeReset']]) await this.call(op, args)
   }
   sessions(t, sessions) { return this.call('coreSessions', { targetId: t.targetId, sessions }) }
 

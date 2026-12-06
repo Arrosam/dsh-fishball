@@ -2,9 +2,9 @@
  * World ops of the system rows, run inside the DSH child on public state and the fake core's records. The scripted
  * judge: a step-judge request (C §7: a session-less call offering the one step_transition tool, not DSH's compaction or
  * title call) is recorded with its tool schemas, output cap and reasoning effort, and answered with the next scripted
- * answer (default plain text, an invalid output): text, or `{script, tail, finish, hold}` — fake-llm steps, raw chunks put
- * before the usage chunk (their `index` the next block's), a finish kind replacing the script's, held until judgeRelease
- * or the call's abort.
+ * answer (default plain text, an invalid output): text, or `{script, tail, finish, hold}` — fake-llm steps (a redoStepId
+ * {target: name} becomes that target's request key), raw chunks put before the usage chunk (their `index` the next
+ * block's), a finish kind replacing the script's, held until judgeRelease or the call's abort.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -18,10 +18,22 @@ const EXT = Object.freeze({
 const STORAGE = Object.freeze({ dir: 'storages', ext: '.json' })
 const textOf = (content) => (Array.isArray(content) ? content.map((b) => b?.text ?? '').join('') : String(content ?? ''))
 const core = () => globalThis[FAKE_CORE.stateKey]
+/** A payload member: `given` (null omits it), else `fallback` when defined. */
+const optional = (key, given, fallback) => { const value = given === undefined ? fallback : given; return value === null || value === undefined ? {} : { [key]: value } }
+/** A redoStepId scripted as {target: name} becomes that target's request key (the request's targets, by name). */
+function resolveTargets(steps, user) {
+  let targets
+  return steps.map((s) => {
+    const want = s.args?.redoStepId?.target
+    if (want === undefined) return s
+    try { targets ??= JSON.parse(user).targets ?? [] } catch { targets = [] }
+    return { ...s, args: { ...s.args, redoStepId: targets.find((t) => t.name === want)?.id ?? null } }
+  })
+}
 /** A scripted judge answer's chunks: its tail before the usage chunk, its finish (a kind or a whole reason) replacing the script's. */
-function scripted(answer) {
+function scripted(answer, user) {
   if (typeof answer === 'string') return chunksFor([{ text: answer }])
-  const chunks = chunksFor(answer.script ?? [])
+  const chunks = chunksFor(resolveTargets(answer.script ?? [], user))
   const blocks = (answer.script ?? []).filter((s) => s.fail === undefined).length
   const at = chunks.findIndex((c) => c.type === EXT.usage)
   chunks.splice(at, 0, ...(answer.tail ?? []).map((c) => (Object.hasOwn(c, 'index') ? { ...c, index: blocks } : c)))
@@ -61,7 +73,7 @@ export const ops = ({ ctx, model, world }) => {
       if (typeof answer === 'object' && answer.hold) {
         await new Promise((resolve) => { model.judge.releases.push(resolve); options.signal?.addEventListener?.('abort', resolve, { once: true }) })
       }
-      for (const chunk of scripted(answer)) yield chunk
+      for (const chunk of scripted(answer, textOf(content))) yield chunk
     }
   }
   let callSeq = 0
@@ -91,6 +103,9 @@ export const ops = ({ ctx, model, world }) => {
     coreListFail({ value }) { core().listFail = value; return true },
     coreBudget({ turns }) { core().turnBudget = turns; return true },
     coreCurrentWork({ value }) { core().currentWork = value; return true },
+    /** Holds every current-work check in flight while `value`; false lets the held ones answer. */
+    coreCurrentWorkHold({ value }) { core().currentWorkHold = value; if (!value) for (const release of core().heldChecks.splice(0)) release(); return true },
+    coreCurrentWorkHeld: () => core().heldChecks.length,
     coreNotices: ({ from = 0 } = {}) => core().notices.slice(from),
     coreNoticeCount: () => core().notices.length,
     coreBridgeCalls: ({ from = 0 } = {}) => core().bridgeCalls.slice(from),
@@ -111,8 +126,13 @@ export const ops = ({ ctx, model, world }) => {
     },
     coreWatchCount: ({ kind, name }) => core().watches?.get(kind + ':' + name)?.count ?? 0,
     coreFrame: ({ topic }) => core().topics.get(topic)?.frame?.(FAKE_CORE.frameUrl) ?? null,
-    /** One turn-finished (CORE InterceptedEvent): observers, then the highest-priority live match (earliest among equals), else Fishball. */
-    async coreTurnFinished({ target, sessionId, outcome, text, truncated = false, eventId, turnId, sequence }) {
+    /**
+     * One turn-finished (CORE InterceptedEvent): observers, then the highest-priority live match (earliest among equals),
+     * else Fishball. The turn's own final message is turnFinal.message {text, truncated} (`message` overrides it, null
+     * omits it); `finalMessage` overrides the payload's (null omits it); `reason` overrides turnFinal.reason (default the
+     * outcome); `observe: false` offers it to the interceptors only (a re-offer after a restart).
+     */
+    async coreTurnFinished({ target, sessionId, outcome, text, truncated = false, eventId, turnId, sequence, message, finalMessage, reason, observe = true }) {
       const s = core()
       const event = {
         source: { targetId: target.targetId, endpointEpoch: target.endpointEpoch, serverName: target.name, name: target.name },
@@ -120,14 +140,14 @@ export const ops = ({ ctx, model, world }) => {
         sourceSessionId: sessionId, correlationId: null,
         payload: {
           sessionId, outcome,
-          ...(text === undefined ? {} : { finalMessage: { text, truncated } }),
+          ...optional('finalMessage', finalMessage, text === undefined ? undefined : { text, truncated }),
           ...(outcome === FAKE_CORE.outcome.stopped ? { stop: { kind: EXT.userKind, message: '' } } : {}),
           assignment: { id: FAKE_CORE.assignment, purpose: FAKE_CORE.workPurpose },
-          turnFinal: { version: 1, turnId, sequence, reason: outcome },
+          turnFinal: { version: 1, turnId, sequence, reason: reason ?? outcome, ...optional('message', message, text === undefined ? undefined : { text, truncated }) },
         },
         payloadDigest: FAKE_CORE.digest,
       }
-      for (const fn of [...s.observers]) { try { await fn(event) } catch { /* an observer's failure is its own */ } }
+      if (observe) for (const fn of [...s.observers]) { try { await fn(event) } catch { /* an observer's failure is its own */ } }
       const candidates = s.intercepts.filter((r) => { if (!r.live || !r.types.includes(event.type)) return false; try { return r.filter ? r.filter(event) === true : true } catch { return false } })
       candidates.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0) || a.order - b.order)
       const winner = candidates[0]
@@ -143,7 +163,8 @@ export const ops = ({ ctx, model, world }) => {
     judgeCalls: ({ from = 0 } = {}) => model.judge.calls.slice(from),
     judgeCallCount: () => model.judge.calls.length,
     judgeHeld: () => model.judge.releases.length,
-    judgeRelease() { for (const release of model.judge.releases.splice(0)) release(); return true },
+    /** Lets the held requests answer: the first `count` (oldest first), else all. */
+    judgeRelease({ count } = {}) { for (const release of model.judge.releases.splice(0, count ?? model.judge.releases.length)) release(); return true },
     judgeReset() { model.judge.answers.length = 0; return true },
     // ---- tools in an agent's own scope
     async tool({ sessionId, name, args }) {

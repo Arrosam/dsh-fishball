@@ -13,7 +13,7 @@ const { createUserMessage } = await importRuntime('dsh-llm')
 export const state = (globalThis[FAKE_CORE.stateKey] ??= {
   manager: process.env[FAKE_CORE.managerEnv] || undefined,
   setups: [], applied: new WeakMap(), notices: [], keys: new Set(), turnBudget: 0,
-  observers: new Set(), intercepts: [], dispatched: [], currentWork: true, bridgeCalls: [],
+  observers: new Set(), intercepts: [], dispatched: [], currentWork: true, currentWorkHold: false, heldChecks: [], bridgeCalls: [],
   targets: [], sessions: {}, sessionOps: {}, heldOps: [], listHold: false, heldLists: [], targetListeners: new Set(), cards: [], asksOffered: false, cardListeners: new Set(), topics: new Map(), waitingProviders: new Map(),
 })
 export const name = FAKE_CORE.row
@@ -94,7 +94,15 @@ export function apply(ctx) {
   })
   const events = Object.freeze({
     observeTurnFinished(fn) { state.observers.add(fn); return () => state.observers.delete(fn) },
-    async isCurrentWorkTurn() { return state.currentWork },
+    /**
+     * CORE events/interception.js: an aborted check answers false (core's probe rejects on the signal and the check
+     * catches it). `currentWorkHold` keeps a check in flight until released (ext.mjs coreCurrentWorkRelease) or aborted.
+     */
+    async isCurrentWorkTurn(_event, { signal } = {}) {
+      if (signal?.aborted) return false
+      if (state.currentWorkHold) await new Promise((resolve) => { state.heldChecks.push(resolve); signal?.addEventListener?.('abort', resolve, { once: true }) })
+      return signal?.aborted ? false : state.currentWork
+    },
     intercept(registration, handler) {
       const entry = { ...registration, handler, order: state.intercepts.length, live: true }
       state.intercepts.push(entry)
