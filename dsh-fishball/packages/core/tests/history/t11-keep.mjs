@@ -26,6 +26,8 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { untilOrFail } from 'fishball-test-helpers/wait'
+import { INPROC } from '../manager/inproc.mjs'
+import { FIX, Log, text } from './b1-log.mjs'
 import { moduleOf } from './b2-fixtures.mjs'
 import { SPY, contentOf, rejectsHistory, spyFs, tempCase } from './b4-durable.mjs'
 import { hostError, plain } from './b6-fixtures.mjs'
@@ -55,6 +57,12 @@ const V3 = Object.freeze({
   /** The coordinator's newId in these cases tags the successor. */
   successorTag: 'v3succ-',
   services: Object.freeze({ workspaces: 'workspaceRegistry' }),
+  /** A synthetic compaction whose checkpoint shadows one owner message and whose end carries data.error (review-3 item 2). */
+  failedCompaction: Object.freeze({
+    idPrefix: 'fbtest-ht-v3-own-', summary: 'fbtest ht-v3-own synthetic checkpoint', error: 'fbtest ht-v3-own: the compaction failed',
+    event: Object.freeze({ start: 'compaction/start', summary: 'compaction/summary', end: 'compaction/end' }),
+    checkpoint: 'compact-checkpoint', replace: 'replace', tokens: 1,
+  }),
   /** Harness: resume() rounds until the latest journal stops changing. */
   idleRounds: 5,
   /** Harness: how long history may take to settle after an activation notified it. */
@@ -210,6 +218,7 @@ export function registerKeepCases() {
   const t = (id, row, title, fn, options = CASE) => caseTest(id, row, title, options, fn)
   registerPub(t)
   registerMoved(t)
+  registerOwn(t)
 }
 
 // ============================================================== HT-V3-PUB: I2 publication is a compare-and-swap
@@ -402,6 +411,128 @@ function registerMoved(t) {
       // §2.10 settle: published + source → rolled-back with its failure, else history-pointer-moved; done + source → pointer-moved
       const codes = moment === S.done ? [V3.code.pointerMoved] : undefined
       await expectFollowedSource(s, p, { g, codes, bytes: box.bytes, frozen })
+    })
+  }
+}
+
+// ============================================================== HT-V3-OWN: I3 owner-message conservation
+const FC = V3.failedCompaction
+/** A genuine owner message (source kind user, no principal, non-empty text) appended to the surface. */
+const isOwnerMessage = (e) => e.type === T9.event.user && e.surfaceOp === 'append' && e.data?.source?.kind === T9.userSource.kind
+  && e.data.source.principal === undefined && (e.data.content ?? []).some((b) => b.type === T9.textBlock && b.text.trim() !== '')
+/**
+ * On the live manager agent: a compaction/start, its summary, a checkpoint (replace over the latest owner message on the
+ * surface after the last completed compaction/end, source compact-checkpoint) and a compaction/end with data.error, flushed
+ * (the review-3 trace). Answers the shadowed owner message's text.
+ */
+async function failedCheckpoint(p, agent) {
+  const session = agent.session
+  const events = session.snapshotEvents()
+  const lastEnd = events.findLast((e) => e.type === FC.event.end && e.data?.error === undefined)
+  const owner = [...session.surface.nodes].reverse().map((seq) => events[seq]).find((e) => isOwnerMessage(e) && e.seq > lastEnd.seq)
+  assert.ok(owner, 'harness: no owner message on the surface after the last completed compaction')
+  const compactionId = FC.idPrefix + randomUUID()
+  const blocks = [{ type: T9.textBlock, text: FC.summary }]
+  const start = session.append(FC.event.start, { compactionId, turn: null })
+  const summary = session.append(FC.event.summary, {
+    compactionId, summary: blocks, shadowedRange: { start: owner.seq, end: owner.seq }, shadowedSeqs: [owner.seq], shadowedTokenCount: FC.tokens,
+    provider: INPROC.provider, model: INPROC.models.dshDefault,
+  })
+  session.append(T9.event.user, { id: randomUUID(), role: T9.role, content: blocks, source: { kind: FC.checkpoint, compactionId } },
+    { surfaceOp: { op: FC.replace, startSeq: owner.seq, endSeq: owner.seq }, sourceEventSeqs: [start.seq, summary.seq, owner.seq] })
+  session.append(FC.event.end, { compactionId, turn: null, error: FC.error })
+  await p.ctx.sessions.flush(session)
+  return owner.data.content.find((b) => b.type === T9.textBlock).text
+}
+
+function registerOwn(t) {
+  /** [row, when the failed checkpoint is appended]. */
+  const WHEN = [
+    ['after archive verification', (box) => ({ hook: async (arg, p) => {
+      if (box.text !== undefined || arg.point !== V3.point.journal + S.archiveVerified || arg.phase !== V3.point.after) return
+      box.text = await failedCheckpoint(p, p.port.live() ?? await p.manager.activate())
+    } })],
+    ['before the plan', (box) => ({ setup: async (p) => { box.text = await failedCheckpoint(p, await p.manager.activate()) } })],
+  ]
+  for (const [row, when] of WHEN) {
+    t('HT-V3-OWN-ST-01', row, 'an owner message shadowed by a checkpoint whose compaction then failed (appended ' + row + '): no switch; the generation is rolled-back with history-owner-gap at backed-up, chat.json still names the source, which still holds the owner text and is the manager; nothing deleted, no participant moved, the boundary is not retried', async (tc) => {
+      const s = t9Scope(tc)
+      const box = {}
+      const { p } = await seededRun(s, when(box))
+      assert.ok(box.text, 'harness: the failed checkpoint was not appended')
+      const source = sourceOf(s)
+      const j = await s.home.latest()
+      assert.equal(j.state, S.rolledBack, 'the generation is ' + show({ state: j.state, failure: j.failure }) + ', expected rolled-back')
+      assert.deepEqual(j.failure, { code: V3.code.ownerGap, at: S.backedUp }, 'failure')
+      assert.deepEqual(await s.home.pointer(), { sessionId: source }, 'chat.json')
+      assert.ok(holdsText(await p.events(source), box.text), 'the owner text is not in the pointed-to session')
+      assert.equal(idOf(p.port.live() ?? await p.manager.activate()), source, 'the manager is not the source')
+      await assertStored(p, [source, ...idsOf(j)])
+      assertUntouched([p])
+      const generations = await s.home.generations()
+      await resumeOnce(p)
+      assert.deepEqual(await s.home.generations(), generations, 'the boundary was retried')
+    })
+  }
+
+  // ---------------------------------------------------------------- verifyOwners decision table (unit)
+  const ASKS = Object.freeze(['fbtest ht-v3-own first ask', 'fbtest ht-v3-own second ask', 'fbtest ht-v3-own third ask'])
+  const OTHER = 'fbtest ht-v3-own a message by another principal'
+  const ANSWER = 'fbtest ht-v3-own answer'
+  /** One character changed (the last). */
+  const changed = (value) => value.slice(0, -1) + (value.at(-1) === 'x' ? 'y' : 'x')
+  /** How one owner message is accounted for. */
+  const HOW = Object.freeze({
+    archived: 'archived', previous: 'previous', carried: 'carried', none: 'none',
+    archivedChanged: 'archived, one character changed', carriedChanged: 'carried, one character changed',
+    carriedUnnamed: 'carried with equal text, not named by the SeqMap', archivedOtherRef: 'archived with equal text under another SourceRef',
+  })
+  /** [row, how each of the three owner messages is accounted for, ok]. A principal's message is never accounted for. */
+  const ROWS = [
+    ['archived, earlier coverage, carried', [HOW.archived, HOW.previous, HOW.carried], true],
+    ['all archived (generation 0: no previous coverage)', [HOW.archived, HOW.archived, HOW.archived], true],
+    ['all in earlier coverage', [HOW.previous, HOW.previous, HOW.previous], true],
+    ['all carried', [HOW.carried, HOW.carried, HOW.carried], true],
+    ['first: a gap', [HOW.none, HOW.previous, HOW.carried], false],
+    ['last: a gap', [HOW.archived, HOW.previous, HOW.none], false],
+    ['archived text changed by one character', [HOW.archivedChanged, HOW.previous, HOW.carried], false],
+    ['carried text changed by one character', [HOW.archived, HOW.previous, HOW.carriedChanged], false],
+    ['carried but not named by the SeqMap', [HOW.archived, HOW.previous, HOW.carriedUnnamed], false],
+    ['archived under another SourceRef', [HOW.archivedOtherRef, HOW.previous, HOW.carried], false],
+  ]
+  /** The frozen source: three owner turns, then a turn whose user message is another principal's. */
+  function sourceLog() {
+    const b = new Log()
+    const owners = ASKS.map((ask) => b.exchange(ask, ANSWER).user)
+    b.turnStart(); b.stepStart(); b.user(OTHER, FIX.source.principal); b.say(ANSWER); b.stepEnd(); b.turnEnd()
+    return { b, owners }
+  }
+  for (const [row, how, ok] of ROWS) {
+    caseTest('HT-V3-OWN-DT-02', row, 'verifyOwners: ' + how.join(' / ') + ' → ' + (ok ? '{ ok: true }' : "{ ok: false, code: 'history-owner-gap', reason: 'owners' }"), {}, async () => {
+      const { b, owners } = sourceLog()
+      const frozen = await b.valid()
+      const ref = (seq) => ({ sessionId: FIX.session, seq })
+      const turns = []
+      const sources = []
+      const successor = new Log()
+      const seqs = []
+      successor.turnStart(); successor.stepStart(); successor.head()
+      owners.forEach((seq, i) => {
+        const archive = (value, source = ref(seq)) => turns.push({ user: { blocks: [text(value)], source }, assistant: [], time: frozen[seq].time })
+        const carry = (value, named = true) => { const at = successor.user(value); if (named) seqs.push({ successorSeq: at, source: ref(seq) }) }
+        if (how[i] === HOW.archived) archive(ASKS[i])
+        if (how[i] === HOW.archivedChanged) archive(changed(ASKS[i]))
+        if (how[i] === HOW.archivedOtherRef) archive(ASKS[i], ref(seq + 1))
+        if (how[i] === HOW.previous) sources.push({ sessionId: FIX.session, fromSeq: seq, toSeq: seq })
+        if (how[i] === HOW.carried) carry(ASKS[i])
+        if (how[i] === HOW.carriedChanged) carry(changed(ASKS[i]))
+        if (how[i] === HOW.carriedUnnamed) carry(ASKS[i], false)
+      })
+      successor.say(ANSWER); successor.stepEnd(); successor.turnEnd()
+      const events = await successor.valid()
+      const previous = sources.length > 0 ? { sources } : undefined
+      const verdict = await (await moduleOf('verify')).verifyOwners(frozen, { origin: { sessionId: FIX.session }, previous, turns }, { events, seqMap: { seqs, turns: [] } })
+      assert.deepEqual(plain(verdict), ok ? { ok: true } : { ok: false, code: V3.code.ownerGap, reason: V3.reason.owners })
     })
   }
 }
