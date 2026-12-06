@@ -20,8 +20,9 @@ export const DURABLE = Object.freeze({
   // History files name sessions; like chat.json they are the profile owner's only.
   fileMode: 0o600,
   directoryMode: 0o700,
-  digest: 'sha256',
-  digestEncoding: 'hex',
+  // One digest for every history file and log (HISTORY.digest, shared with SessionStore's eventsDigest).
+  digest: HISTORY.digest.algorithm,
+  digestEncoding: HISTORY.digest.encoding,
   newline: '\n',
   /** HistoryError.reason for a file that exists but cannot be one we wrote. */
   read: Object.freeze({ tooLarge: 'too-large', notJson: 'not-json', shape: 'shape' }),

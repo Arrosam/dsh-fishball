@@ -428,6 +428,20 @@ The tests are written by a separate test subagent from this document and the pla
 - `direct-reply.js` changes in B1 only.
 - `main/index.js` and `cordis.patch.yml` each have one owner.
 
+**Integration status** (branch `feat/history-trim`, merged one at a time with `--no-ff`, 2026-12-06):
+
+| Block branch | Tip merged | State on `feat/history-trim` |
+| --- | --- | --- |
+| `feat/history-trim-b4` | `23536bea` | merged |
+| `feat/history-trim-b2` | `41098fbb` | merged (its `DIRECT` import resolves once B1 is in) |
+| `feat/history-trim-b1` | `5d6248f4` | merged |
+| `feat/history-trim-b5` | `d033199f` | merged (blocker codes in `HISTORY.rebind`) |
+| `feat/history-trim-b8` | `53ae0fdf` | merged |
+| `feat/history-trim-t1` | `df8e8ee5` | merged |
+| B3, B6, B7, T9 | — | not started on this branch |
+
+Integration fix: `session-store.js` throws `errors.js`'s `HistoryError` (exported as B2's `HistoryStoreError` too) and `durable.js` reads its digest from `HISTORY.digest`, so history has one error type and one digest constant.
+
 **Estimate:** about 13–16 owner-days of work. With 4–5 parallel owners, wall time stays within the plan's 8–13 engineering days.
 
 ## 7. Open questions (recommended answer in bold)

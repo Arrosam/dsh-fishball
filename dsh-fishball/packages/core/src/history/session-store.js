@@ -21,17 +21,17 @@ import { createHash } from 'node:crypto'
 import { KNOWN_SESSION_EVENT_TYPES, SESSION_FORMAT_VERSION, Session } from '@deepseek-ai/dsh-session'
 import { restoreReleasedV4Artifact } from '@deepseek-ai/dsh-session-format-v3-to-v4'
 import { HISTORY } from './constants.js'
+import { HistoryError } from './errors.js'
 
 const { logCode, services } = HISTORY
 
-/** A refusal of this module; `code` is one of HISTORY.logCode, `cause` the host's error when there is one. */
-export class HistoryStoreError extends Error {
-  constructor(code, cause) {
-    super(code, cause === undefined ? undefined : { cause })
-    this.name = 'HistoryStoreError'
-    this.code = code
-  }
-}
+/**
+ * A refusal of this module: history's one error type (errors.js, B4), so the coordinator records every
+ * module's failure the same way. `code` is one of HISTORY.logCode, `cause` the host's error when there is
+ * one. Exported under B2's name too, which the store's callers and tests use.
+ */
+const storeError = (code, cause) => new HistoryError(code, undefined, cause)
+export { HistoryError as HistoryStoreError }
 
 /** JSON with object keys sorted, so equal content gives equal text whatever key order a reader returns. */
 const canonical = (value) => JSON.stringify(value, (_key, item) => (item !== null && typeof item === 'object' && !Array.isArray(item)
@@ -46,7 +46,7 @@ async function refuse(code, fn) {
   try {
     return await fn()
   } catch (error) {
-    throw new HistoryStoreError(code, error)
+    throw storeError(code, error)
   }
 }
 
@@ -82,7 +82,7 @@ export class SessionStore {
   async #write(stored, events) {
     // `stat` misses an id whose stored header is unreadable, but `create` still refuses it: that id is taken.
     const handle = await this.#persistence.create(stored).catch((error) => {
-      throw error?.name === HISTORY.hostError.exists ? new HistoryStoreError(logCode.idConflict, error) : error
+      throw error?.name === HISTORY.hostError.exists ? storeError(logCode.idConflict, error) : error
     })
     try {
       await handle.append(events)
@@ -97,7 +97,7 @@ export class SessionStore {
   async #assertSame(existing, stored, events) {
     const read = await refuse(logCode.idConflict, () => this.readCold(stored.id))
     const sameHeader = Object.entries(stored).every(([key, value]) => existing.header[key] === value)
-    if (!sameHeader || eventsDigest(read) !== eventsDigest(events)) throw new HistoryStoreError(logCode.idConflict)
+    if (!sameHeader || eventsDigest(read) !== eventsDigest(events)) throw storeError(logCode.idConflict)
   }
 
   /** The stored log, read without a live agent. */
@@ -133,7 +133,7 @@ export class SessionStore {
     const { location } = snapshot
     const folder = location === undefined ? undefined : path.dirname(location.path)
     // A destructive delete: only the jsonl backend's per-session folder, which is named by the id.
-    if (location?.kind !== HISTORY.removableLocation || path.basename(folder) !== id) throw new HistoryStoreError(logCode.removeRefused)
+    if (location?.kind !== HISTORY.removableLocation || path.basename(folder) !== id) throw storeError(logCode.removeRefused)
     await this.#detach(snapshot)
     const held = await this.lease(id)
     try {
