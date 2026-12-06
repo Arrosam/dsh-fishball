@@ -82,11 +82,11 @@ const SESSION = Object.freeze({
   finish: Object.freeze({ stop: 'stop', tools: 'tool-calls', error: 'error' }),
   cutoverVersion: 1,
   runtimeSections: Object.freeze(['working-directory:current', 'workspace:root']),
-  checkpoint: Object.freeze({ preamble: 'This is an automatically generated checkpoint condensing an earlier span of the conversation to free up context.\n\n<compacted-summary>', close: '</compacted-summary>', tokensPerChar: 0.25 }),
+  checkpoint: Object.freeze({ preamble: 'This is an automatically generated checkpoint condensing an earlier span of the conversation to free up context.\n\n<compacted-summary>', close: '</compacted-summary>' }),
 })
 
 /** Seeded generator constants (mulberry32) and id shapes. */
-const RNG = Object.freeze({ increment: 0x6D2B79F5, shiftA: 15, shiftB: 7, shiftC: 14, orA: 1, orB: 61, range: 2 ** 32, hexDigits: 16, uuidHex: [8, 4, 4, 4, 12], uuidVersion: '4', callHex: 24, responseHex: 32, attachmentHex: 64 })
+const RNG = Object.freeze({ increment: 0x6D2B79F5, shiftA: 15, shiftB: 7, shiftC: 14, orA: 1, orB: 61, range: 2 ** 32, hexDigits: 16, uuidHex: [8, 4, 4, 4, 12], uuidVersion: '4', callHex: 24, attachmentHex: 64 })
 
 /** Timeline: fixed start, ms between events, between turns, between stream pieces. */
 const CLOCK = Object.freeze({ startMs: 1790000000000, eventMs: [1, 40], turnGapMs: [30000, 3600000], pieceMs: [0, 25] })
@@ -105,7 +105,7 @@ const WORDS = Object.freeze({
 })
 const LANGS = Object.freeze({ weights: Object.freeze({ en: 10, fr: 1, de: 1, es: 1, zh: 2, ja: 1 }), joined: Object.freeze(['zh', 'ja']), latinEnd: Object.freeze(['.', '.', '?', '!']), cjkEnd: '。' })
 const MARKDOWN = Object.freeze({
-  heading: '## ', bullet: '- ', numbered: '. ', bold: '**', code: '`', fence: '```', fenceLang: 'text', indent: '  ', gap: '  ',
+  heading: '## ', bullet: '- ', numbered: '. ', bold: '**', fence: '```', fenceLang: 'text', indent: '  ', gap: '  ',
   emoji: Object.freeze(['👍', '✅', '🙂', '📎']),
   /** chance per paragraph of each shape */
   odds: Object.freeze({ heading: 0.15, list: 0.2, fence: 0.08, bold: 0.2, gap: 0.1, emoji: 0.05, repeat: 0.5 }),
@@ -116,14 +116,13 @@ const PROBE = Object.freeze({ syllables: Object.freeze(['zeph', 'quok', 'marm', 
 
 /**
  * Turn openers: [kind, reply-eligible under core's direct-reply rules (direct-reply.js eligible())].
- * Replies are the recipes in ManagerLog#reply. LEGACY replies exist only before the cutover.
+ * Replies are the recipes in ManagerLog#reply; the coverage uses legacy-send and retracted only before the cutover.
  */
 const OPENER = Object.freeze({
   owner: true, ownerImage: true, imageOnly: true, ownerFile: true, retry: true, cardAnswer: true,
   event: true, reminder: true, mail: true, pending: true, notice: false, relay: false,
 })
 const REPLY = Object.freeze({ prose: 'prose', tools: 'tools', send: 'send', nested: 'nested', failedSend: 'failed-send', card: 'card', error: 'error', legacySend: 'legacy-send', retracted: 'retracted' })
-const LEGACY = Object.freeze([REPLY.legacySend, REPLY.retracted])
 
 /**
  * Every opener and reply once, in an order that makes each case possible: legacy turns, then the
