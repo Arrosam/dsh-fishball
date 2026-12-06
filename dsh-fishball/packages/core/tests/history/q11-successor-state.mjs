@@ -237,7 +237,7 @@ export function registerSuccessorStateCases() {
       const terminal = [B6REQ.success.at(-1), B6REQ.rolledBack, B6REQ.paused]
       await rig.until(terminal)
       const journal = await rig.latest()
-      assert.equal(journal.state, B6REQ.success.at(-1), 'harness: the rotation did not clean up')
+      assert.equal(journal.state, B6REQ.success.at(-1), 'harness: the rotation did not finish')
       for (const id of [journal.successor.sessionId, journal.archives[0].sessionId]) {
         const { header, events } = rig.store.archives.get(id)
         const titles = events.filter((e) => e.type === E.title).map((e) => e.data.title)

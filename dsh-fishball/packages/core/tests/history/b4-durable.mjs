@@ -1,7 +1,8 @@
 /**
  * HT-DUR: durable files (block B4, src/history/durable.js; ARCHITECTURE.md §2.4 "backed-up", §2.6
  * "disk-full, a bad checksum … stop the step and leave source and backup intact", §3 "durable.js adds
- * only fsync and directory sync"). Black box: the module is imported with fishball-test-helpers/bind and
+ * only fsync and directory sync"; §2.10 v3: I1 nothing is ever deleted (no remove, a mismatched copy is
+ * kept), I2 the pointer switch `swap`, I7 makeDirectory fsyncs every ancestor up to the root). Black box: the module is imported with fishball-test-helpers/bind and
  * driven through its exports only; its fs port is a spy around node:fs/promises that logs every call,
  * injects faults and can flip a byte of a re-read. Real temp folders under the OS temp folder.
  *
@@ -9,7 +10,8 @@
  *
  * Techniques: EP (DURABLE data, error class, read outcomes), BVA (maxChars at N / N+1, characters vs
  * bytes, free space F-1 / F / F+1, empty and one-byte files), DT (fault × prior content for writeJson,
- * fault for copyWithDigest), ST/order (temp open → temp sync → close → rename → directory sync).
+ * fault for copyWithDigest, swap per stored pointer × expected), ST/order (temp open → temp sync → close →
+ * rename → directory sync; swap: temp sync → aside rename → link → directory sync; makeDirectory per call).
  *
  * The spy, the order check and the small helpers are exported for b4-journal.mjs (HT-JNL).
  */
@@ -32,13 +34,17 @@ export const REQ = Object.freeze({
   errorName: 'HistoryError',
   durable: Object.freeze({ fileMode: 0o600, directoryMode: 0o700, digest: 'sha256', read: Object.freeze({ tooLarge: 'too-large', notJson: 'not-json', shape: 'shape' }) }),
   code: Object.freeze({ noSpace: 'history-no-space', corrupt: 'history-corrupt', publishFailed: 'history-publish-failed' }),
-  reason: Object.freeze({ transition: 'transition' }),
+  reason: Object.freeze({ transition: 'transition', pointerMoved: 'pointer-moved' }),
   tempSuffix: '.tmp',
+  /** swap renames the replaced file aside to <file>.prev (§2.10 I2). */
+  prevSuffix: '.prev',
   newline: '\n',
   encoding: 'utf8',
   permissionBits: 0o777,
   hex: /^[0-9a-f]{64}$/,
-  methods: Object.freeze(['writeJson', 'readJson', 'syncDirectory', 'digestOf', 'copyWithDigest', 'freeBytes', 'ensureSpace', 'remove']),
+  methods: Object.freeze(['writeJson', 'readJson', 'makeDirectory', 'syncDirectory', 'digestOf', 'copyWithDigest', 'freeBytes', 'ensureSpace', 'list', 'swap']),
+  /** §2.10 I1: no remove operation exists. */
+  withdrawn: Object.freeze(['remove']),
   /** The directory fsync is skipped on win32. */
   syncsDirectories: process.platform !== 'win32',
 })
@@ -46,12 +52,12 @@ export const REQ = Object.freeze({
 /** Test-side names: spy op names and the fs errors to inject. */
 export const SPY = Object.freeze({
   handle: 'handle.',
-  open: 'open', rename: 'rename', statfs: 'statfs', readFile: 'readFile', read: 'read', createReadStream: 'createReadStream',
+  open: 'open', rename: 'rename', link: 'link', mkdir: 'mkdir', statfs: 'statfs', readFile: 'readFile', read: 'read', createReadStream: 'createReadStream',
   sync: 'handle.sync', close: 'handle.close',
   /** Every port write a file's bytes can go through. */
   writes: Object.freeze(['writeFile', 'appendFile', 'copyFile', 'handle.writeFile', 'handle.write', 'handle.appendFile']),
   /** Ops whose target is their second argument. */
-  secondArgTarget: Object.freeze(['rename', 'copyFile']),
+  secondArgTarget: Object.freeze(['rename', 'copyFile', 'link']),
   errno: Object.freeze({ ENOSPC: 'ENOSPC', EIO: 'EIO', EACCES: 'EACCES', ENOENT: 'ENOENT', EISDIR: 'EISDIR' }),
   flipMask: 0xff,
 })
@@ -62,6 +68,9 @@ const FIXTURE = Object.freeze({
   copyText: 'archive log line\nzweite Zeile — 第三行\n',
   limit: 64,
   stat: Object.freeze({ bavail: 1000, bsize: 4096 }),
+  /** makeDirectory's target below the root: three levels. */
+  nested: Object.freeze(['a', 'b', 'c']),
+  pointer: Object.freeze({ mine: Object.freeze({ sessionId: 'succ-1', generation: 1 }), theirs: Object.freeze({ sessionId: 'other-1' }), stored: Object.freeze({ sessionId: 'src-1' }) }),
 })
 
 const temps = new TempDirsHelper()
@@ -215,10 +224,11 @@ export function registerDurableCases() {
   t('HT-DUR-EP-09', 'no HistoryError export', 'durable.js does not export HistoryError (it lives in errors.js only)', async () => {
     assert.equal(Object.hasOwn(await durable(), REQ.errorName), false)
   })
-  t('HT-DUR-EP-03', 'createDurableFiles', 'createDurableFiles() (default fs) answers a frozen object with the eight operations', async () => {
+  t('HT-DUR-EP-03', 'createDurableFiles', 'createDurableFiles() (default fs) answers a frozen object with the ten operations and no remove (§2.10 I1)', async () => {
     const files = (await durable()).createDurableFiles()
     assert.ok(Object.isFrozen(files))
     for (const name of REQ.methods) assert.equal(typeof files[name], 'function', name)
+    for (const name of REQ.withdrawn) assert.equal(name in files, false, name)
   })
 
   // ============================================================== writeJson (EP, ST/order, DT faults)
@@ -247,7 +257,9 @@ export function registerDurableCases() {
   for (const [fault, ops, errno, code] of WRITE_FAULTS) {
     for (const prior of [FIXTURE.old, undefined]) {
       const row = fault + (prior ? ', old file' : ', no file')
-      t('HT-DUR-DT-01', row, 'writeJson with ' + row + ': rejects' + (code ? ' as ' + code : '') + ', the temp is removed and the file keeps its previous content', async (root) => {
+      // Whether a temp that never reached its rename is unlinked is not asserted (§2.10 I1 allows unlinking only
+      // renamed or linked temps); what matters is that the file keeps its previous content.
+      t('HT-DUR-DT-01', row, 'writeJson with ' + row + ': rejects' + (code ? ' as ' + code : '') + ' and the file keeps its previous content', async (root) => {
         const file = path.join(root, 'value.json')
         const temp = file + REQ.tempSuffix
         const before = prior === undefined ? undefined : JSON.stringify(prior) + REQ.newline
@@ -256,7 +268,6 @@ export function registerDurableCases() {
         const { files } = await filesWith({ fail: failOn(ops, (target) => target === temp || target === file, injected) })
         if (code) assert.equal((await rejectsHistory(files.writeJson(file, FIXTURE.next), code)).cause, injected, 'cause')
         else await assert.rejects(files.writeJson(file, FIXTURE.next))
-        assert.equal(await exists(temp), false, 'temp left behind')
         assert.equal(await contentOf(file), before)
       })
     }
@@ -318,10 +329,9 @@ export function registerDurableCases() {
     await fsp.writeFile(from, FIXTURE.copyText)
     await body({ root, from, to })
   })
-  /** Neither the target nor a temp is left, and the source is unchanged. */
+  /** No target was created, and the source is unchanged. */
   const assertNoCopy = async ({ from, to }) => {
-    assert.equal(await exists(to), false, 'target kept')
-    assert.equal(await exists(to + REQ.tempSuffix), false, 'temp kept')
+    assert.equal(await exists(to), false, 'target created')
     assert.equal(await contentOf(from), FIXTURE.copyText, 'source changed')
   }
   copyCase('HT-DUR-EP-06', 'copy', 'copyWithDigest copies the bytes (parents created), answers {bytes, sha256} equal to node:crypto\'s and leaves no temp', async ({ from, to }) => {
@@ -340,13 +350,15 @@ export function registerDurableCases() {
   /** Reads of file once something has been renamed onto to: the re-read after the durable copy. */
   const reReadOf = (file, to) => (read, log) => read === file && log.some((e) => e.op === SPY.rename && String(e.args[1]) === to)
   for (const [row, side] of [['flipped byte in the target re-read', 'to'], ['flipped byte in the source re-read', 'from']]) {
-    copyCase('HT-DUR-DT-02', row, 'copyWithDigest with a ' + row + ': history-corrupt, the target is removed, the source is intact', async (paths) => {
-      const { files } = await filesWith({ flip: reReadOf(paths[side], paths.to) })
+    copyCase('HT-DUR-DT-02', row, 'copyWithDigest with a ' + row + ': history-corrupt, the mismatched copy is kept (§2.10 I1: never removed), the source is intact', async (paths) => {
+      const { files, log } = await filesWith({ flip: reReadOf(paths[side], paths.to) })
       await rejectsHistory(files.copyWithDigest(paths.from, paths.to), REQ.code.corrupt)
-      await assertNoCopy(paths)
+      assert.equal(await contentOf(paths.to), FIXTURE.copyText, 'the copy is not kept')
+      assert.equal(await contentOf(paths.from), FIXTURE.copyText, 'source changed')
+      assertNoUnlinkOf(log, [paths.to, paths.from])
     })
   }
-  copyCase('HT-DUR-DT-02', 'ENOSPC', 'copyWithDigest with ENOSPC on the copy: history-no-space, no target and no temp, the source is intact', async (paths) => {
+  copyCase('HT-DUR-DT-02', 'ENOSPC', 'copyWithDigest with ENOSPC on the copy: history-no-space, no target, the source is intact', async (paths) => {
     const { files } = await filesWith({ fail: failOn(SPY.writes, (target) => target === paths.to || target === paths.to + REQ.tempSuffix, fsError(SPY.errno.ENOSPC)) })
     await rejectsHistory(files.copyWithDigest(paths.from, paths.to), REQ.code.noSpace)
     await assertNoCopy(paths)
@@ -371,19 +383,103 @@ export function registerDurableCases() {
     })
   }
 
-  // ============================================================== remove (EP)
-  for (const [row, make] of [
-    ['folder with content', async (target) => { await fsp.mkdir(path.join(target, 'inner'), { recursive: true }); await fsp.writeFile(path.join(target, 'inner', 'f'), 'x') }],
-    ['file', (target) => fsp.writeFile(target, 'x')],
-    ['absent', async () => {}],
-  ]) {
-    t('HT-DUR-EP-08', row, 'remove(' + row + ') removes it recursively (absent is fine), then fsyncs the parent folder', async (root) => {
-      const { files, log } = await filesWith()
-      const target = path.join(root, 'backup')
-      await make(target)
-      assert.equal(await files.remove(target), undefined)
-      assert.equal(await exists(target), false)
-      if (REQ.syncsDirectories) assert.ok(log.some((e) => e.op === SPY.sync && e.file === root), 'the parent folder is not fsynced: ' + logText(log))
-    })
+  // ============================================================== makeDirectory (ST: every call, every ancestor; §2.10 I7)
+  /** Every directory from dir up to (not including) root has its parent opened and fsynced in log[from…]. */
+  const assertAncestorsSynced = (log, root, dir, from = 0) => {
+    if (!REQ.syncsDirectories) return
+    const missing = []
+    for (let d = dir; d !== root && d.startsWith(root); d = path.dirname(d)) {
+      const parent = path.dirname(d)
+      const opened = log.findIndex((e, i) => i >= from && e.op === SPY.open && e.file === parent)
+      if (opened < 0 || log.findIndex((e, i) => i > opened && e.op === SPY.sync && e.file === parent) < 0) missing.push(parent)
+    }
+    assert.deepEqual(missing, [], 'parents not fsynced: ' + logText(log.slice(from)))
   }
+  t('HT-DUR-ST-04', 'fresh', 'makeDirectory(dir) creates dir and its missing parents (0o700) and fsyncs the parent of every directory from dir up to the root', async (base) => {
+    const root = path.join(base, 'fishball')
+    await fsp.mkdir(root)
+    const spy = spyFs()
+    const files = (await durable()).createDurableFiles(spy.port, { root })
+    const dir = path.join(root, ...FIXTURE.nested)
+    await files.makeDirectory(dir)
+    for (let d = dir; d !== root; d = path.dirname(d)) assert.equal(await modeOf(d), REQ.durable.directoryMode, d)
+    assertAncestorsSynced(spy.log, root, dir)
+  })
+  t('HT-DUR-ST-04', 'existing', 'makeDirectory(dir) of an existing dir again fsyncs the parent of every directory up to the root (a retry never skips one)', async (base) => {
+    const root = path.join(base, 'fishball')
+    const dir = path.join(root, ...FIXTURE.nested)
+    await fsp.mkdir(dir, { recursive: true })
+    const spy = spyFs()
+    const files = (await durable()).createDurableFiles(spy.port, { root })
+    await files.makeDirectory(dir)
+    assertAncestorsSynced(spy.log, root, dir)
+    const second = spy.log.length
+    await files.makeDirectory(dir)
+    assertAncestorsSynced(spy.log, root, dir, second)
+  })
+
+  // ============================================================== swap: the pointer compare-and-swap (DT, ST; §2.10 I2)
+  const P = FIXTURE.pointer
+  const pointerText = (value) => JSON.stringify(value) + REQ.newline
+  /** A swap case: <root>/chat.json holds stored (undefined: absent) before body runs. */
+  const swapCase = (id, row, title, stored, body, options) => t(id, row, title, async (root) => {
+    const file = path.join(root, 'chat.json')
+    if (stored !== undefined) await fsp.writeFile(file, pointerText(stored))
+    const spy = spyFs(options?.(file))
+    await body({ file, files: (await durable()).createDurableFiles(spy.port, { root }), log: spy.log })
+  })
+  swapCase('HT-DUR-DT-03', 'no pointer, expected none', 'swap(file, value, undefined) with no file links a synced temp to the file: JSON+newline, 0o600, no .prev', undefined, async ({ file, files, log }) => {
+    await files.swap(file, P.mine, undefined)
+    assert.equal(await contentOf(file), pointerText(P.mine))
+    assert.equal(await modeOf(file), REQ.durable.fileMode)
+    assert.equal(await exists(file + REQ.prevSuffix), false, '.prev written although no pointer existed')
+    assertSwapOrder(log, file, false)
+  })
+  swapCase('HT-DUR-DT-03', 'expected pointer', 'swap(file, value, expected) over the expected pointer: the file holds value, .prev holds the replaced pointer (kept), order temp fsync → aside → link → folder fsync', P.stored, async ({ file, files, log }) => {
+    await files.swap(file, P.mine, P.stored)
+    assert.equal(await contentOf(file), pointerText(P.mine))
+    assert.deepEqual(JSON.parse(await contentOf(file + REQ.prevSuffix)), P.stored)
+    assertSwapOrder(log, file, true)
+  })
+  swapCase('HT-DUR-DT-03', 'another pointer', 'swap over a pointer that is not the expected one: history-publish-failed / pointer-moved, theirs stays in the file', P.theirs, async ({ file, files }) => {
+    await rejectsHistory(files.swap(file, P.mine, P.stored), REQ.code.publishFailed, REQ.reason.pointerMoved)
+    assert.deepEqual(JSON.parse(await contentOf(file)), P.theirs)
+  })
+  swapCase('HT-DUR-DT-03', 'competitor, expected none', 'swap(file, value, undefined) when a pointer exists (a competitor created it): history-publish-failed / pointer-moved, theirs stays', P.theirs, async ({ file, files }) => {
+    await rejectsHistory(files.swap(file, P.mine, undefined), REQ.code.publishFailed, REQ.reason.pointerMoved)
+    assert.deepEqual(JSON.parse(await contentOf(file)), P.theirs)
+  })
+  swapCase('HT-DUR-DT-03', 'check rejects', 'swap whose check() rejects: the same error, the stored pointer unchanged', P.stored, async ({ file, files }) => {
+    const refused = new Error('check refused (HT-DUR)')
+    await assert.rejects(files.swap(file, P.mine, P.stored, () => { throw refused }), (error) => error === refused)
+    assert.deepEqual(JSON.parse(await contentOf(file)), P.stored)
+  })
+  // Only the temp's link fails; the restore of the aside copy (however it is made) is not faulted.
+  swapCase('HT-DUR-DT-03', 'link fails', 'swap whose link of the temp fails after the aside rename: rejects and the expected pointer is restored in the file', P.stored, async ({ file, files }) => {
+    await assert.rejects(files.swap(file, P.mine, P.stored))
+    assert.deepEqual(JSON.parse(await contentOf(file)), P.stored)
+  }, (file) => ({ fail: (op, target, args) => (op === SPY.link && target === file && String(args[0]).endsWith(REQ.tempSuffix) ? fsError(SPY.errno.EIO) : undefined) }))
+}
+
+/** swap's durable order for file in a spy log (§2.10 I2): the temp is fsynced before the aside rename (when a pointer
+ * existed), the aside rename precedes the hard link of the temp onto file, and the folder is fsynced after the link. */
+export function assertSwapOrder(log, file, aside) {
+  const linked = log.findIndex((e) => e.op === SPY.link && String(e.args[1]) === file)
+  assert.ok(linked >= 0, 'no link onto ' + file + ': ' + logText(log))
+  const temp = String(log[linked].args[0])
+  const synced = log.findLastIndex((e, i) => i < linked && e.op === SPY.sync && e.file === temp)
+  assert.ok(synced >= 0, 'the temp ' + temp + ' is not fsynced before the link: ' + logText(log))
+  const renamed = log.findIndex((e) => e.op === SPY.rename && String(e.args[0]) === file && String(e.args[1]) === file + REQ.prevSuffix)
+  if (aside) assert.ok(renamed > synced && renamed < linked, 'the aside rename is not between the temp fsync and the link: ' + logText(log))
+  else assert.equal(renamed, -1, 'renamed aside although no pointer existed')
+  if (!REQ.syncsDirectories) return
+  const directory = path.dirname(file)
+  const opened = log.findIndex((e, i) => i > linked && e.op === SPY.open && e.file === directory)
+  assert.ok(opened > linked && log.findIndex((e, i) => i > opened && e.op === SPY.sync && e.file === directory) > opened, 'the folder is not fsynced after the link: ' + logText(log))
+}
+
+/** §2.10 I1: no unlink / rm / rmdir of any of files through the port. */
+function assertNoUnlinkOf(log, files) {
+  const removals = log.filter((e) => ['unlink', 'rm', 'rmdir'].includes(e.op) && files.includes(e.file))
+  assert.deepEqual(removals.map((e) => e.op + ' ' + e.file), [], 'removed')
 }

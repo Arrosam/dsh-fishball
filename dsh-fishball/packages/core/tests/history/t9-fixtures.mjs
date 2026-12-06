@@ -32,13 +32,13 @@ import { spyFs } from './b4-durable.mjs'
 /** The requirements T9 adds (§2.8), restated; never read from the implementation. */
 export const REQ = Object.freeze({
   ...B6REQ,
-  code: Object.freeze({ ...B6REQ.code, lateWrite: 'history-late-write', rollbackInterrupted: 'history-rollback-interrupted' }),
+  code: Object.freeze({ ...B6REQ.code, lateWrite: 'history-late-write' }),
   /** §2.8 layer 3: the only event that is not a write. */
   notAWrite: 'session/end-seed',
   /** §2.8: session.start()'s line for any recovery refusal; never the damaged-record line. */
   startRefusal: 'history trim recovery keeps the manager unactivated',
   damaged: 'damaged',
-  terminal: Object.freeze(['cleaned', 'rolled-back', 'paused']),
+  terminal: Object.freeze(['done', 'rolled-back', 'paused']),
   successorPrefix: 'session-fishball-',
   ownedError: 'SessionAlreadyOwnedError',
   levels: Object.freeze({ warn: 'warn', error: 'error' }),
@@ -52,7 +52,7 @@ export const T9 = Object.freeze({
   memory: ':memory:', openAt: 'first-search',
   loggerName: 'fishball-history-t9',
   participants: Object.freeze(['t9-first', 't9-second']),
-  services: Object.freeze({ agents: 'agents', profileContext: 'profileContext', compaction: 'compaction', query: 'sessionQuery' }),
+  services: Object.freeze({ agents: 'agents', profileContext: 'profileContext', compaction: 'compaction', query: 'sessionQuery', workspaces: 'workspaceRegistry' }),
   event: Object.freeze({ sessionEvent: 'session/event', compactionEnd: 'compaction/end', user: 'user/message', assistant: 'assistant/message' }),
   userSource: Object.freeze({ kind: 'user' }), role: 'user', textBlock: 'text',
   /** Harness waits only (never an oracle). */
@@ -171,15 +171,17 @@ export class T9Home {
     await untilOrFail(later, timeoutMs, 'a generation after ' + generation + ' in ' + states.join('|'))
     return this.latest()
   }
-  /** The sessions a finished history may store: every cleaned generation's archives and the pointer's session. */
-  async expectedSessions() {
-    const ids = []
+  /**
+   * The sessions a finished history keeps (§2.10 "What is kept"): every generation's source, archives and successor
+   * that were stored (a failed generation's orphans too), and the pointer's session; nothing is ever deleted.
+   */
+  async keptSessions(exists) {
+    const ids = new Set([(await this.pointer()).sessionId])
     for (const g of await this.generations()) {
       const j = await this.journalOf(g)
-      if (j?.state === 'cleaned') ids.push(...j.archives.map((a) => a.sessionId))
+      for (const id of [j?.sourceSessionId, ...(j?.archives ?? []).map((a) => a.sessionId), j?.successor?.sessionId]) if (id && await exists(id)) ids.add(id)
     }
-    ids.push((await this.pointer()).sessionId)
-    return ids.sort()
+    return [...ids].sort()
   }
   /** The T1 manager fixture for this home's manager cwd, on the rig's model. */
   fixture(seed = T9.fixtureSeed) {
@@ -260,7 +262,8 @@ export class T9Process {
   async seed() {
     const f = this.home.fixture()
     await this.store.stage(f.header, f.events)
-    await (await this.home.files()).writePointer({ sessionId: f.header.id })
+    // A fresh home: no pointer is expected (§2.10 I2, the first record expects none).
+    await (await this.home.files()).writePointer({ sessionId: f.header.id }, undefined)
     this.home.seeded = f
   }
   /** The app's order after start(): activation, then resume() at app ready (§2.7 wiring). */
@@ -309,6 +312,12 @@ export class T9Process {
   async events(id) { return this.store.readCold(id) }
   async exists(id) { return (await this.ctx.sessionPersistence.stat(id)) !== undefined }
   async listed() { return (await this.ctx.sessionPersistence.list()).map((item) => item.header?.id ?? item.id) }
+  /** Whether id is a member of the manager cwd's workspace and not archived there (§2.10: the source is never retired). */
+  async member(id) {
+    const registry = this.ctx.get(T9.services.workspaces)
+    const members = (await registry.resolveByPath(this.home.cwd))?.sessionIds ?? []
+    return members.includes(id) && !(registry.archivedSessionIds ?? []).includes(id)
+  }
   /** Resume id through DSH's agents (a stale tab's POST resumes the session the same way); answers the handle. */
   resumeElsewhere(id) { return this.ctx.get(T9.services.agents).resume({ resumeSessionId: id }) }
   logText(fragment) { return this.logs.filter((l) => l.text.includes(fragment)) }

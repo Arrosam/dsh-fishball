@@ -1,13 +1,16 @@
 /**
  * Shared data, fakes and the rig of block B6's areas (b6-fence.mjs HT-FEN, b6-rotation.mjs HT-ROT,
- * b6-recovery.mjs HT-REC / HT-CRASH; ARCHITECTURE.md §2.3, §2.5, §2.6, §2.7). Registration-free. Black box:
+ * b6-recovery.mjs HT-REC / HT-CRASH; ARCHITECTURE.md §2.3, §2.5, §2.6, §2.7, superseded by §2.10 v3 where they
+ * disagree: add and switch only, nothing is ever deleted). Registration-free. Black box:
  * fence.js, rotation.js, recovery.js and index.js are imported bound to the current DSH and only their
  * exports are used; every expectation is the contract's, never read from the implementation.
  *
  * Real parts: journal.js createJournalStore and durable.js createDurableFiles on a temp folder, rebind.js
  * createRebindRegistry, fence.js createFence with dsh-atomic-write's default lock, the B1/B2/B3/B7 builders.
  * Fakes (ports the contract defines): FakeSessions (SessionStore in memory, one real file per session so the
- * backup copies bytes), FakeManager (the session port of §2.7), Participant (a recording RebindParticipant),
+ * backup copies bytes; stage / readCold / lease / stat only: no retire, restore or remove, §2.10 I1), FakeManager
+ * (the session port of §2.7 / §2.10: publish(next, expected, check) through the journal store's swap; the live
+ * manager follows the disk pointer when a quiesce ends, I5), Participant (a recording RebindParticipant),
  * B7's FakeQuery (sessionQuery.searchSessions), a recording logger. The manager log is the T1 generator's
  * unit profile (several completed compactions, so coverage is non-empty).
  *
@@ -17,7 +20,6 @@
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import { isDeepStrictEqual } from 'node:util'
 import { generate } from 'fishball-test-helpers/session-fixture'
 import { TempDirsHelper } from 'fishball-test-helpers/temp-dirs'
 import { settleFor, until, untilOrFail } from 'fishball-test-helpers/wait'
@@ -25,18 +27,19 @@ import { importRuntime } from 'fishball-test-helpers/runtime'
 import { dshVerdict, moduleOf } from './b2-fixtures.mjs'
 import { FakeQuery } from './b7-fixtures.mjs'
 
-/** §2.3, §2.5, §2.7 restated (never read from the implementation). */
+/** §2.3, §2.5, §2.7 and §2.10 restated (never read from the implementation). */
 export const REQ = Object.freeze({
   success: Object.freeze(['pending', 'planned', 'archived', 'archive-verified', 'fenced', 'backed-up', 'successor-staged',
-    'published', 'reopened', 'rebound', 'retired', 'complete', 'cleaned']),
+    'published', 'done']),
+  done: 'done',
   rolledBack: 'rolled-back',
   paused: 'paused',
   code: Object.freeze({
     deferred: 'history-deferred', stepFailed: 'history-step-failed', pointerUnknown: 'history-pointer-unknown', corrupt: 'history-corrupt',
     verifyFailed: 'history-verify-failed', searchDisabled: 'history-search-disabled', noSpace: 'history-no-space',
     publishFailed: 'history-publish-failed', idConflict: 'history-id-conflict', invalidLog: 'history-invalid-log',
-    /** T9 §2.8 */
-    lateWrite: 'history-late-write', rollbackInterrupted: 'history-rollback-interrupted',
+    /** T9 §2.8, §2.10 I3, I5 */
+    lateWrite: 'history-late-write', ownerGap: 'history-owner-gap', pointerMoved: 'history-pointer-moved',
   }),
   reason: Object.freeze({ lock: 'lock', lease: 'lease', head: 'head', busy: 'busy', notOwned: 'not-owned', separator: ',' }),
   /** <home>/fishball/history/rotation; withFileLock adds '.lock'. */
@@ -46,13 +49,11 @@ export const REQ = Object.freeze({
   manifestRef: (g) => 'history/' + g + '/manifest.json',
   seqMapFile: 'seqmap.json',
   hostSearchDisabled: 'SESSION_QUERY_SEARCH_DISABLED',
-  /** §2.7 recovery table classes. */
+  /** §2.10 settle table state groups. */
   recovery: Object.freeze({
-    nothing: Object.freeze(['cleaned', 'rolled-back', 'paused']),
-    keep: Object.freeze(['pending', 'archive-verified']),
-    dropUnverified: Object.freeze(['planned', 'archived']),
-    rollBack: Object.freeze(['fenced', 'backed-up', 'successor-staged']),
-    forward: Object.freeze(['published', 'reopened', 'rebound', 'retired', 'complete']),
+    terminal: Object.freeze(['done', 'rolled-back', 'paused']),
+    keep: Object.freeze(['pending', 'planned', 'archived', 'archive-verified']),
+    fenced: Object.freeze(['fenced', 'backed-up', 'successor-staged']),
   }),
 })
 export const stateIndex = (state) => REQ.success.indexOf(state)
@@ -127,7 +128,6 @@ export class FakeSessions {
   constructor(rig) {
     this.rig = rig
     this.archives = new Map() // id → {header, events}; B7's FakeQuery reads this name
-    this.retired = new Set()
     this.held = new Set()
     this.calls = []
     /** op → (…args) => Error | undefined: a rejection injected before the op acts. */
@@ -187,14 +187,6 @@ export class FakeSessions {
     if (!stored) return undefined
     return { header: structuredClone(stored.header), location: { kind: 'jsonl', path: this.fileOf(id) }, sizeBytes: (await fsp.stat(this.fileOf(id))).size }
   }
-  async retire(id) { await this.#enter('retire', [id]); this.retired.add(id) }
-  async restore(id) { await this.#enter('restore', [id]); this.retired.delete(id) }
-  async remove(id) {
-    await this.#enter('remove', [id])
-    this.archives.delete(id)
-    this.retired.delete(id)
-    await fsp.rm(path.dirname(this.fileOf(id)), { recursive: true, force: true })
-  }
   has(id) { return this.archives.has(id) }
   ids() { return [...this.archives.keys()].sort() }
 }
@@ -227,22 +219,27 @@ export class FakeManager {
   }
   live() { return this.agent }
   recorded() { return this.pointer }
+  /** When a quiesce ends the live manager follows the disk pointer (§2.10 I5), whoever moved it. */
   async quiesce(fn) {
     this.rig.note('manager:quiesce')
     if (this.refuse) throw await historyError(REQ.code.deferred, this.refuse)
     await this.hooks.quiesce?.()
     this.agent = undefined
-    try { return await fn({ id: this.pointer.sessionId }) } finally { this.agent = await this.activate(this.pointer.sessionId) }
+    try { return await fn({ id: this.pointer.sessionId }) } finally {
+      this.pointer = plain(await this.files.readPointer()) ?? this.pointer
+      this.agent = await this.activate(this.pointer.sessionId)
+    }
   }
-  /** ManagerPort publish(next, check): `check` is the rotation's compare-and-swap, run by writePointer right before the rename (§2.10 I3). */
-  async publish(next, check) {
+  /**
+   * ManagerPort publish(next, expected, check): the switch is the journal store's compare-and-swap from expected
+   * (§2.10 I2); check runs right before the aside rename. A write that reports an error is not read back (I7).
+   */
+  async publish(next, expected, check) {
     this.rig.note('manager:publish:' + next.sessionId)
     const error = this.fail.publish?.(next)
     if (error) throw error
-    await this.files.writePointer(next, check)
-    const back = await this.files.readPointer()
-    if (!isDeepStrictEqual(plain(back), plain(next))) throw await historyError(REQ.code.publishFailed)
-    this.pointer = back
+    await this.files.writePointer(next, expected, check)
+    this.pointer = plain(next)
   }
   async reopen() {
     this.rig.note('manager:reopen')
@@ -314,6 +311,18 @@ export class Rig {
   async generations() { return (await this.files()).generations() }
   async exists(file) { return fsp.access(file).then(() => true, () => false) }
   async backupExists(g) { return this.exists((await this.files()).paths(g).backup) }
+  /**
+   * What §2.10 I1 keeps for ever: every stored session's log bytes and every generation's backup folder. Compare a
+   * later snapshot with keptSince(earlier): every earlier session still stored with a log that starts with its
+   * earlier bytes (later appends allowed), every earlier backup still present.
+   */
+  async kept() {
+    const sessions = {}
+    for (const id of this.store.ids()) sessions[id] = await fsp.readFile(this.store.fileOf(id), 'utf8').catch(() => undefined)
+    const backups = []
+    for (const g of await this.generations()) if (await this.backupExists(g)) backups.push(g)
+    return { sessions, backups }
+  }
   async sourceDigest() { return (await modules()).durable.createDurableFiles().digestOf(this.store.fileOf(this.source)) }
 
   /**
@@ -413,6 +422,19 @@ export function crashAt(rig, normalize, point, phase, occurrence = 1) {
     if (normalize(arg.point) === point && arg.phase === phase && ++seen === occurrence) { crash.thrown = true; throw crash.error }
   }
   return crash
+}
+
+/**
+ * §2.10 I1 "nothing is ever deleted": every session of an earlier rig.kept() snapshot is still stored and its log
+ * still starts with its earlier bytes (appends allowed); every earlier backup folder is still there.
+ */
+export async function assertNothingDeleted(rig, earlier, label = '') {
+  const now = await rig.kept()
+  for (const [id, bytes] of Object.entries(earlier.sessions)) {
+    assert.ok(rig.store.has(id), label + 'session ' + id + ' deleted')
+    if (bytes !== undefined) assert.ok(now.sessions[id]?.startsWith(bytes), label + 'session ' + id + ' rewritten or truncated')
+  }
+  for (const g of earlier.backups) assert.ok(now.backups.includes(g), label + 'backup of generation ' + g + ' deleted')
 }
 
 /** Assert a rejection is a HistoryError with code (and reason). */

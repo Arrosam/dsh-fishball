@@ -1,8 +1,8 @@
 /**
- * HT-V2: failing-first reproductions of the re-review of 8ca8ea3e (review-2 items 1, 2, 3, 5, 7, 9, 11), black box
- * from ARCHITECTURE.md §2.10 (invariants I1–I7, the settle table and the "Expected end states" oracle) and §2.3–§2.9
- * where §2.10 does not override them. Every case asserts an exact end state: the latest journal's state and failure
- * code, the durable pointer object, which sessions are stored and what they hold, the backup, the participants'
+ * HT-V2: reproductions of the re-review of 8ca8ea3e (review-2 items 1, 2, 3, 5, 7, 9, 11), adapted to ARCHITECTURE.md
+ * §2.10 v3 (nothing is ever deleted; add and switch; the settle table; the flip back). The v2 delete guards (HT-V2-DEL)
+ * are gone with deletion. Every case asserts an end state: the latest journal's state (and failure code where §2.10
+ * names it), the durable pointer object, which sessions are stored and what they hold, the backup, the participants'
  * references, and that every owner message ever durably accepted is still in some stored session.
  *
  * Rigs: t9-fixtures.mjs (a real in-process DSH: leases, native writes, readCold, core's session port) for
@@ -11,10 +11,9 @@
  * crash; a restart is a fresh process over the same home), and spy fs ports (b4-durable.mjs spyFs) injected into
  * createDurableFiles for the coordinator's durable files and journal store.
  *
- * Interfaces assumed from §2.10 (the v2 ones are named where a case depends on them): journal.reverse === true (the
- * rollback intent, I5); createFence({ …, durable }) (I7). A pointer write is observed on whichever route it takes
- * (the session port's publish, the coordinator's journal store, its durable files), so the cases do not depend on
- * where switchPointer (I3) lives.
+ * Interfaces assumed: createFence({ …, durable }) (I7). A pointer write is observed on whichever route it takes (the
+ * session port's publish, the coordinator's journal store, its durable files), so the cases do not depend on where
+ * the switch (durable swap, I2) is called from.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -36,15 +35,17 @@ const MATRIX = Object.freeze({ timeout: 600000, concurrency: 8 })
 
 /** §2.10 restated (never read from the implementation). */
 const V2 = Object.freeze({
-  state: Object.freeze({ cleaned: 'cleaned', rolledBack: 'rolled-back', paused: 'paused', complete: 'complete', published: 'published', staged: 'successor-staged', archived: 'archived' }),
-  /** §2.10 "Expected end states": a crash cut before the rename in one of these states is rolled back by recover(). */
-  crashRollBack: Object.freeze(['fenced', 'backed-up', 'successor-staged', 'published']),
-  /** I2: the failure codes a guard refusal ends the generation paused with. */
-  guardCodes: Object.freeze([REQ.code.pointerUnknown, REQ.code.corrupt, 'history-not-owned', REQ.code.lateWrite]),
-  /** §2.7 fault points. */
-  point: Object.freeze({ pointer: 'pointer', backup: 'backup', journal: 'journal:', before: 'before', after: 'after', complete: 'journal:complete', archived: 'journal:archived' }),
+  state: Object.freeze({ done: 'done', rolledBack: 'rolled-back', paused: 'paused', published: 'published', staged: 'successor-staged', archived: 'archived' }),
+  /** §2.10 settle: a crash cut before the switch in one of these states is rolled back (without failure) by recover(). */
+  crashRollBack: Object.freeze(['fenced', 'backed-up', 'successor-staged']),
+  /** §2.10 settle "published | source": the flip's switch happened (its failure) or the pointer was moved back. */
+  flipCodes: Object.freeze([REQ.code.stepFailed, REQ.code.pointerMoved]),
+  /** §2.10 fault points. */
+  point: Object.freeze({ pointer: 'pointer', backup: 'backup', journal: 'journal:', before: 'before', after: 'after', published: 'journal:published', archived: 'journal:archived' }),
+  /** The flip's own switch is the second pointer write of a run that published once. */
+  flipSwitch: 2,
   role: Object.freeze({ source: '<source>', successor: '<successor>', archive: '<archive>' }),
-  idPoint: /^(stage|remove):(.+)$/,
+  idPoint: /^(stage):(.+)$/,
   /** The coordinator's newId in these cases tags the successor, so a fault point's id names its role. */
   successorTag: 'v2succ-',
   /** §2.1 layout: history/<g>/journal.json. */
@@ -67,7 +68,7 @@ const V2 = Object.freeze({
   /** Harness: a job, resume() or close() that has not settled after this long is hung (a hung job is a failure, never a wait). */
   hungMs: 20000,
 })
-const ROLLED_BACK_OR_CLEANED = Object.freeze([V2.state.rolledBack, V2.state.cleaned])
+const SETTLED_STATES = Object.freeze([V2.state.rolledBack, V2.state.done, V2.state.paused])
 const HUNG = Symbol('hung')
 /** promise's outcome ({value} or {error}), or HUNG when it has not settled within V2.hungMs (the timer keeps the loop alive). */
 async function bounded(promise) {
@@ -110,9 +111,6 @@ const noWriteAfter = (events, head) => events.slice(head + 1).every((e) => e.typ
 async function assertStored(p, ids, what = 'session') {
   for (const id of ids) assert.ok(await p.exists(id), what + ' ' + id + ' was deleted')
 }
-async function assertAbsent(p, ids, what = 'session') {
-  for (const id of ids) assert.equal(await p.exists(id), false, what + ' ' + id + ' is still stored')
-}
 
 /**
  * The participants' current reference: the last rebind each one accepted (a change whose rebind threw is not
@@ -124,7 +122,7 @@ function assertReferences(procs, expected, source) {
     assert.equal(accepted.at(-1)?.to ?? source, expected, T9.participants[i] + ' names another session than the manager')
   }
 }
-/** The second participant's forward rebind fails once (a non-crash failure after publication): the undo runs. */
+/** The second participant's forward rebind fails once (a non-crash failure after publication): the flip back runs. */
 function failForward(p) {
   const participant = p.participants[1]
   participant.fail = (change) => {
@@ -158,7 +156,7 @@ const reopenHome = (s, options = {}) => s.open({ coordinator: 'rotation', newId:
  * bytes (the source's file at the crash), journal, pointer, outcome}.
  */
 async function rotationRun(s, { reverse = false, cut, hook, setup, options = {} } = {}) {
-  const at = { frozen: undefined, bytes: undefined }
+  const at = { frozen: undefined, bytes: undefined, listed: undefined }
   const crash = new Error(V2.crash)
   let seen = 0
   let p
@@ -167,8 +165,8 @@ async function rotationRun(s, { reverse = false, cut, hook, setup, options = {} 
     if (point === V2.point.backup && arg.phase === V2.point.before && !at.frozen) at.frozen = await p.events(sourceOf(s))
     await hook?.(point, arg.phase, arg, p)
     if (!cut || point !== cut.point || arg.phase !== cut.phase || ++seen !== cut.occurrence) return
-    // the source is gone once the forward cleanup removed it
-    if (await p.exists(sourceOf(s))) at.bytes = await fsp.readFile(await locationOf(p, sourceOf(s)))
+    at.bytes = await fsp.readFile(await locationOf(p, sourceOf(s)))
+    at.listed = await p.listed()
     throw crash
   }
   p = await s.open({ coordinator: 'rotation', seed: true, newId: taggedId, faults, ...options })
@@ -185,61 +183,67 @@ async function rotationRun(s, { reverse = false, cut, hook, setup, options = {} 
   return { p, ...at, outcome, journal: await s.home.latest(), pointer: await s.home.pointer() }
 }
 
-/** §2.10 forward end state: the latest generation cleaned on its successor, nothing else left. */
-async function expectCleaned(s, p, { procs, texts, generation, trigger }) {
+/** Every backup a generation journaled is still there (§2.10 "What is kept"). */
+async function assertBackupsKept(s) {
+  for (const g of await s.home.generations()) if ((await s.home.journalOf(g))?.backup) assert.ok(await s.home.backupExists(g), 'generation ' + g + "'s backup was deleted")
+}
+
+/**
+ * §2.10 forward end state: the latest generation done on its successor; the source and every earlier generation's
+ * objects kept (a crash rollback's without failure); nothing stored outside the generations.
+ */
+async function expectDone(s, p, { procs, texts, generation, trigger, listed = [] }) {
   const files = await s.home.files()
   const source = sourceOf(s)
   const last = await s.home.latest()
-  assert.equal(last?.state, V2.state.cleaned, 'the latest generation is not cleaned: ' + show(last && { generation: last.generation, state: last.state, failure: last.failure }))
+  assert.equal(last?.state, V2.state.done, 'the latest generation is not done: ' + show(last && { generation: last.generation, state: last.state, failure: last.failure }))
   if (generation !== undefined) assert.equal(last.generation, generation, 'the generation that was cut did not finish (another one did)')
   if (trigger) assert.deepEqual(last.trigger, trigger, 'another boundary was rotated')
   assert.deepEqual(await s.home.pointer(), { sessionId: last.successor.sessionId, generation: last.generation, manifest: files.manifestRef(last.generation) }, 'the durable pointer')
-  assert.equal(await p.exists(source), false, 'the source is still stored after cleaned')
+  await assertStored(p, [source, ...listed], 'kept')
+  await assertBackupsKept(s)
   for (const g of await s.home.generations()) {
-    assert.equal(await s.home.backupExists(g), false, 'generation ' + g + ' kept its backup')
     if (g === last.generation) continue
     const j = await s.home.journalOf(g)
     assert.equal(j?.state, V2.state.rolledBack, 'an earlier generation ' + g + ' is ' + j?.state)
     assert.equal(j.failure, undefined, 'a crash rollback recorded a failure in generation ' + g)
-    await assertAbsent(p, idsOf(j), 'rolled-back generation ' + g + "'s")
   }
   const successor = await p.events(last.successor.sessionId)
   assert.equal(await digestOf(successor.slice(0, last.successor.stagedHead + 1)), last.successor.digest, 'the successor does not hold its frozen content')
   assert.ok(noWriteAfter(successor, last.successor.stagedHead), 'the successor holds an unexpected write')
   for (const a of last.archives) assert.equal(await digestOf(await p.events(a.sessionId)), a.digest, 'archive ' + a.sessionId + ' does not hold its content')
-  assert.deepEqual((await p.listed()).sort(), idsOf(last).sort(), "stored sessions: exactly the generation's archives and successor")
+  assert.deepEqual((await p.listed()).sort(), await s.home.keptSessions((id) => p.exists(id)), 'a session stored outside every generation')
   assertReferences(procs, last.successor.sessionId, source)
   await assertOwnerTextsStored(p, texts)
   assert.equal(idOf(p.port.live() ?? await p.manager.activate()), last.successor.sessionId, 'the activatable manager')
 }
 
-/** §2.10 reverse end state: rolled-back with the induced failure on the source, nothing of the generation left, not retried. */
-async function expectReversed(s, p, { procs, texts, generation, frozen, pointer }) {
+/** §2.10 flip end state: rolled-back on the source, the generation's objects kept unreferenced, not retried. */
+async function expectFlipped(s, p, { procs, texts, generation, frozen, pointer }) {
   const source = sourceOf(s)
   const last = await s.home.latest()
   assert.equal(last.generation, generation, 'resume() retried a boundary whose generation failed (generation ' + last.generation + ')')
-  assert.equal(last.state, V2.state.rolledBack, 'the reverse did not end rolled-back: ' + show({ state: last.state, failure: last.failure }))
-  assert.equal(last.failure?.code, REQ.code.stepFailed, 'the induced failure is not recorded')
+  assert.equal(last.state, V2.state.rolledBack, 'the flip did not end rolled-back: ' + show({ state: last.state, failure: last.failure }))
+  assert.ok(V2.flipCodes.includes(last.failure?.code), 'failure code ' + last.failure?.code + ' is not one of ' + V2.flipCodes.join(', '))
   assert.deepEqual(await s.home.pointer(), pointer, 'the durable pointer is not the previous one')
   assert.ok(frozen?.length > 0, 'harness: no frozen source snapshot')
   assert.deepEqual((await p.events(source)).slice(0, frozen.length), frozen, 'the source does not hold its frozen prefix')
-  await assertAbsent(p, idsOf(last), "the rolled-back generation's")
-  for (const g of await s.home.generations()) assert.equal(await s.home.backupExists(g), false, 'generation ' + g + ' kept its backup')
-  assert.deepEqual(await p.listed(), [source], 'stored sessions: exactly the source')
+  await assertStored(p, [source, ...idsOf(last)], 'the flipped generation\'s')
+  await assertBackupsKept(s)
   assertReferences(procs, source, source)
   await assertOwnerTextsStored(p, texts)
   assert.equal(idOf(p.port.live() ?? await p.manager.activate()), source, 'the activatable manager')
 }
 
-/** §2.10 forward, cut before the rename in fenced…published: recover() rolls back without failure, source byte-identical. */
+/** §2.10 forward, cut before the switch in fenced…successor-staged: recover() rolls back without failure, nothing deleted. */
 async function expectCrashRollBack(s, p, crashed) {
   const j = await s.home.journalOf(crashed.journal.generation)
   assert.equal(j.state, V2.state.rolledBack, 'recover() did not roll the cut generation back (' + j.state + ')')
   assert.equal(j.failure, undefined, 'a crash rollback recorded a failure')
   assert.deepEqual(await s.home.pointer(), { sessionId: sourceOf(s) }, 'the durable pointer is not the previous one')
   assert.ok((await fsp.readFile(await locationOf(p, sourceOf(s)))).equals(crashed.bytes), 'the source is not byte-identical')
-  await assertAbsent(p, idsOf(j), "the rolled-back generation's")
-  assert.equal(await s.home.backupExists(j.generation), false, 'the rolled-back generation kept its backup')
+  await assertStored(p, crashed.listed, 'kept')
+  await assertBackupsKept(s)
 }
 
 /** A fault log as cuts: normalized point, phase, its occurrence among equal (point, phase) entries, its index. */
@@ -307,16 +311,6 @@ async function probeRead(s, ids) {
   await probe.close()
   return out
 }
-/**
- * A §2.10 I2 guard refusal: the generation paused with one of codes (default: the guard codes). §2.10 "Consequences
- * for the earlier contracts": a paused generation keeps the failure it was rolling back for, when there is one;
- * otherwise the refusal's code.
- */
-function assertPaused(j, codes = V2.guardCodes) {
-  assert.equal(j?.state, V2.state.paused, 'the generation is not paused: ' + show(j && { state: j.state, failure: j.failure }))
-  assert.ok(codes.includes(j.failure?.code), 'failure code ' + j.failure?.code + ' is not one of ' + codes.join(', '))
-}
-
 /** Ops that create a file (their target): the first one in a folder must follow the folder's durable creation. */
 const FIRST_FILE_OPS = Object.freeze([SPY.open, SPY.rename, 'writeFile', 'copyFile'])
 const MKDIR = 'mkdir'
@@ -337,16 +331,16 @@ export function registerT10GuardCases() {
   /** [row, reverse, isTarget(written sessionId, source)]: a competing chat.json lands after that switch's temp is fsynced. */
   const COMPETING = [
     ['forward switch', false, (written, source) => written !== undefined && written !== source],
-    ['reverse switch (post-publication rollback)', true, (written, source) => written === source],
+    ['flip switch (back to the source after publication)', true, (written, source) => written === source],
   ]
   for (const [row, reverse, isTarget] of COMPETING) {
-    t('HT-V2-PUB', row, 'a competing chat.json written after the ' + row + "'s temp fsync and before its rename is not overwritten; nothing is deleted, the generation stops, a restart changes nothing", async (tc) => {
+    t('HT-V2-PUB', row, 'a competing chat.json written after the ' + row + "'s temp fsync and before its switch is not overwritten; nothing is deleted, the generation stops (history-pointer-unknown), a restart changes nothing", async (tc) => {
       const s = scope(tc)
       const M = await t9Modules()
       const competitor = { sessionId: V2.competitor }
       const inj = { done: false }
       const inject = () => { inj.done = true; fs.writeFileSync(s.home.pointerFile, JSON.stringify(competitor) + '\n') }
-      // the coordinator's routes: the temp is written, fsynced and closed; the rename has not been called
+      // the coordinator's routes: the temp is written, fsynced and closed; the aside rename has not been called
       const fail = (op, file) => { if (!inj.done && op === SPY.close && isPointerTemp(s.home, file) && isTarget(tempSessionId(file), sourceOf(s))) inject() }
       // the session port's route: its publish has not written its temp yet (strictly before its rename)
       const portWrap = (port) => Object.freeze({ ...port, publish: async (next, ...rest) => { if (!inj.done && isTarget(next.sessionId, sourceOf(s))) inject(); return port.publish(next, ...rest) } })
@@ -354,14 +348,9 @@ export function registerT10GuardCases() {
       assert.ok(inj.done, 'harness: the ' + row + ' was not reached')
       const j = await s.home.latest()
       assert.deepEqual(await s.home.pointer(), competitor, 'the competing pointer was overwritten')
-      assert.ok(!ROLLED_BACK_OR_CLEANED.includes(j.state), 'the generation ended ' + j.state + ' over a pointer it does not own')
-      if (reverse) {
-        assert.equal(j.failure?.code, REQ.code.stepFailed, 'the induced failure is not journaled')
-        assert.equal(j.reverse, true, 'no rollback intent (journal.reverse, §2.10 I5)')
-      } else {
-        assert.ok([V2.state.staged, V2.state.paused].includes(j.state), 'the forward switch did not stop at successor-staged (' + j.state + ')')
-        if (j.state === V2.state.paused) assert.equal(j.failure?.code, REQ.code.pointerUnknown, 'failure code')
-      }
+      // §2.10 settle "running | neither": stop; the journal is not settled over a pointer the generation does not own.
+      assert.ok(!SETTLED_STATES.includes(j.state), 'the generation ended ' + j.state + ' over a pointer it does not own')
+      assert.equal(j.state, reverse ? V2.state.published : V2.state.staged, 'the switch did not stop where it was')
       await assertStored(p, [sourceOf(s), ...idsOf(j), V2.competitor])
       assert.ok(await s.home.backupExists(j.generation), 'the backup was deleted')
       await assertOwnerTextsStored(p, ownerTexts(s.home.seeded.events))
@@ -376,31 +365,40 @@ export function registerT10GuardCases() {
     })
   }
 
-  t('HT-V2-PUB', 'read-back EIO after the forward rename', 'the pointer read-back fails (EIO) after a successful forward rename: the durable pointer decides (published), the live and recorded manager agree with the disk on the successor, and the generation finishes cleaned', async (tc) => {
+  t('HT-V2-PUB', 'publish errors after the forward switch', 'publish reports an error after a successful forward switch: the durable pointer decides (published); the generation then finishes done on the successor, or flips back to the source (settle table) and a restart resumes the source; nothing deleted, the recorded manager agrees with the disk', async (tc) => {
     const s = scope(tc)
     const M = await t9Modules()
-    const inj = { renamed: false, done: false }
-    const fail = (op, file, args) => {
-      if (op === SPY.rename && String(args[1]) === s.home.pointerFile && !inj.renamed) { inj.renamed = true; return undefined }
-      if (inj.renamed && !inj.done && [SPY.readFile, SPY.open].includes(op) && file === s.home.pointerFile) { inj.done = true; return fsError(V2.eio) }
-      return undefined
-    }
-    // the session port's route: its rename succeeded, its read-back failed before it adopted the pointer
+    const inj = { done: false }
+    // the session port's route: its switch succeeded, then it reported an error before it adopted the pointer
     const portWrap = (port) => Object.freeze({ ...port, publish: async (next, ...rest) => {
       if (inj.done || next.sessionId === sourceOf(s)) return port.publish(next, ...rest)
       inj.done = true
-      await port.files.writePointer(next)
+      await port.files.writePointer(next, ...rest)
       throw await historyError(REQ.code.publishFailed)
     } })
-    const { p, journal } = await rotationRun(s, { options: { ...spiedRoutes(s, M, fail), portWrap } })
-    assert.ok(inj.done, 'harness: no read-back failure was injected')
+    const { p, journal, frozen } = await rotationRun(s, { options: { ...spiedRoutes(s, M, () => undefined), portWrap } })
+    assert.ok(inj.done, 'harness: no publish error was injected')
     if (await bounded(p.coordinator.resume()) === HUNG) boundClose(p)
     await p.quiet()
-    await expectCleaned(s, p, { procs: [p], texts: ownerTexts(s.home.seeded.events), generation: journal.generation })
-    assert.deepEqual(plain(p.port.recorded()), await s.home.pointer(), 'the recorded pointer disagrees with the disk')
+    // The disk decides (I7, settle "successor-staged | successor"): the generation is journaled published. The port never
+    // adopted the switch, so finishing may fail; §2.10 then flips back (the successor is unwritten). Either end state is
+    // the table's, and in both nothing is deleted and the recorded pointer agrees with the disk.
+    assert.ok(p.faultLog.some((f) => f.point === V2.point.published && f.phase === V2.point.after), 'the generation was not journaled published')
+    const texts = ownerTexts(s.home.seeded.events)
+    if ((await s.home.latest()).state === V2.state.done) {
+      await expectDone(s, p, { procs: [p], texts, generation: journal.generation })
+      return assert.deepEqual(plain(p.port.recorded()), await s.home.pointer(), 'the recorded pointer disagrees with the disk')
+    }
+    // Flipped back: the port saw the disk name a session it never adopted and stays closed until a restart (fail
+    // closed); the restarted process resumes the source.
+    await p.close()
+    const next = await reopenHome(s)
+    await runIdle(s, next)
+    await expectFlipped(s, next, { procs: [p, next], texts, generation: journal.generation, frozen, pointer: { sessionId: sourceOf(s) } })
+    assert.deepEqual(plain(next.port.recorded()), await s.home.pointer(), 'the recorded pointer disagrees with the disk')
   })
 
-  t('HT-V2-PUB', "the 'published' journal renamed, then errored", "the 'published' journal write renames, then reports EIO: it was written (I4); neither the process nor a restart rolls the publication back, the generation ends cleaned on the successor", async (tc) => {
+  t('HT-V2-PUB', "the 'published' journal renamed, then errored", "the 'published' journal write renames, then reports EIO: a stop (I7), never a roll back of the publication; a restart decides from disk and the generation ends done on the successor", async (tc) => {
     const s = scope(tc)
     const M = await t9Modules()
     const inj = { done: false }
@@ -421,43 +419,13 @@ export function registerT10GuardCases() {
     await first.p.close()
     const p = await reopenHome(s)
     await runIdle(s, p)
-    await expectCleaned(s, p, { procs: [first.p, p], texts: ownerTexts(s.home.seeded.events), generation: j.generation })
+    await expectDone(s, p, { procs: [first.p, p], texts: ownerTexts(s.home.seeded.events), generation: j.generation })
   })
 
-  // ============================================================== HT-V2-DEL: I1/I2 the pointer is re-read at the deletion
-  /** [row, reverse, when(point, phase, pointer writes so far), where the pointer moves]. */
-  const MOVES = [
-    ["right after journal 'complete'", false, (point, phase) => point === V2.point.complete && phase === V2.point.after, 'source'],
-    ["right before the source's delete (under its lease)", false, (point, phase) => point === 'remove:' + V2.role.source && phase === V2.point.before, 'source'],
-    ['reverse: right after the switch back to the source', true, (point, phase, n) => point === V2.point.pointer && phase === V2.point.after && n === 2, 'successor'],
-    ["reverse: right before the successor's delete", true, (point, phase) => point === 'remove:' + V2.role.successor && phase === V2.point.before, 'successor'],
-  ]
-  for (const [row, reverse, when, target] of MOVES) {
-    t('HT-V2-DEL', row, 'the durable pointer moves to the ' + target + ' ' + row + ': source, successor, archives and backup are all kept, the generation is paused (history-pointer-unknown), the pointer stays as moved', async (tc) => {
-      const s = scope(tc)
-      const inj = { pointers: 0, moved: undefined, published: undefined }
-      const hook = async (point, phase) => {
-        if (point === V2.point.pointer && phase === V2.point.after && ++inj.pointers === 1) inj.published = await s.home.pointer()
-        if (inj.moved || !when(point, phase, inj.pointers)) return
-        inj.moved = target === 'source' ? { sessionId: sourceOf(s) } : inj.published
-        await (await s.home.files()).writePointer(inj.moved)
-      }
-      const { p } = await rotationRun(s, { reverse, hook })
-      assert.ok(inj.moved, 'harness: the moment was not reached')
-      const j = await s.home.latest()
-      // the reverse rows were rolling back for the induced rebind failure: the pause keeps it
-      assertPaused(j, [reverse ? REQ.code.stepFailed : REQ.code.pointerUnknown])
-      assert.deepEqual(await s.home.pointer(), inj.moved, 'the moved pointer was rewritten')
-      await assertStored(p, [sourceOf(s), ...idsOf(j)])
-      assert.ok(await s.home.backupExists(j.generation), 'the backup was deleted')
-      await assertOwnerTextsStored(p, ownerTexts(s.home.seeded.events))
-    })
-  }
-
-  // ============================================================== HT-V2-AGREE: I2 journal and manifest must agree
-  t('HT-V2-AGREE', 'manifest lists an archive the journal omits', 'a complete journal whose manifest lists one more (missing) archive than the journal: after a restart nothing is deleted and the generation is paused', async (tc) => {
+  // ============================================================== HT-V2-AGREE: I4 journal and manifest must agree
+  t('HT-V2-AGREE', 'manifest lists an archive the journal omits', 'a published journal whose manifest lists one more (missing) archive than the journal: after a restart nothing is deleted or changed and the generation does not reach done', async (tc) => {
     const s = scope(tc)
-    const { source, journal } = await cutRun(s, V2.point.complete, V2.point.after)
+    const { source, journal } = await cutRun(s, V2.point.published, V2.point.after)
     const files = await s.home.files()
     const manifest = plain(await files.readManifest(journal.generation))
     manifest.archives.push({ sessionId: V2.missingArchive, digest: V2.otherDigest, messages: 1 })
@@ -466,15 +434,15 @@ export function registerT10GuardCases() {
     const pointer = await s.home.pointer()
     const p = await reopenHome(s)
     await runIdle(s, p)
-    assertPaused(await s.home.latest())
+    assert.notEqual((await s.home.latest()).state, V2.state.done, 'finished over a disagreeing manifest')
     assert.deepEqual(await s.home.pointer(), pointer, 'the pointer changed')
     await assertKept(p, before)
     await assertStored(p, [journal.successor.sessionId])
     assert.ok(await s.home.backupExists(journal.generation), 'the backup was deleted')
   })
-  t('HT-V2-AGREE', 'journal sourceSessionId names an unrelated session', 'a complete journal whose only change is sourceSessionId = an unrelated stored session (12+ events): after a restart that session is unchanged, the real source is kept, the generation is paused', async (tc) => {
+  t('HT-V2-AGREE', 'journal sourceSessionId names an unrelated session', 'a published journal whose only change is sourceSessionId = an unrelated stored session (12+ events): after a restart that session is unchanged, the real source is kept, the generation does not reach done', async (tc) => {
     const s = scope(tc)
-    const { source, journal } = await cutRun(s, V2.point.complete, V2.point.after, { setup: (p) => unrelatedSession(p, V2.unrelated) })
+    const { source, journal } = await cutRun(s, V2.point.published, V2.point.after, { setup: (p) => unrelatedSession(p, V2.unrelated) })
     const before = await probeRead(s, [V2.unrelated, source])
     assert.ok(before[V2.unrelated]?.length >= V2.unrelatedEvents, 'harness: the unrelated session has ' + before[V2.unrelated]?.length + ' events')
     await fsp.writeFile(await s.home.journalPath(journal.generation), JSON.stringify({ ...journal, sourceSessionId: V2.unrelated }) + '\n')
@@ -482,12 +450,12 @@ export function registerT10GuardCases() {
     await runIdle(s, p)
     assert.deepEqual(await p.events(V2.unrelated).catch(() => undefined), before[V2.unrelated], 'the unrelated session changed or was deleted')
     await assertKept(p, { [source]: before[source] })
-    assertPaused(await s.home.latest())
+    assert.notEqual((await s.home.latest()).state, V2.state.done, 'finished over a journal naming another source')
     assert.ok(await s.home.backupExists(journal.generation), 'the backup was deleted')
   })
 
   // ============================================================== HT-V2-OWN: I1 an archive that does not hold its content is kept
-  t('HT-V2-OWN', 'native follow-up flushed to a staged archive', 'a native owner follow-up is flushed to a staged archive before the rollback its changed content causes: the archive is kept, the message is still stored, the generation is paused on the source', async (tc) => {
+  t('HT-V2-OWN', 'native follow-up flushed to a staged archive', 'a native owner follow-up is flushed to a staged archive before its verification: the generation rolls back (history-verify-failed), the archive is kept with the message, the pointer stays on the source', async (tc) => {
     const s = scope(tc)
     const inj = { archive: undefined, accepted: false }
     const hook = async (point, phase, arg, p) => {
@@ -497,8 +465,9 @@ export function registerT10GuardCases() {
     }
     const { p } = await rotationRun(s, { hook })
     assert.ok(inj.accepted, 'harness: the follow-up was not accepted by the staged archive')
-    // rolling back for the failed verification (the changed archive), then its removal refused: the pause keeps that failure
-    assertPaused(await s.home.latest(), [REQ.code.verifyFailed])
+    const j = await s.home.latest()
+    assert.equal(j.state, V2.state.rolledBack, 'state ' + show({ state: j.state, failure: j.failure }))
+    assert.equal(j.failure?.code, REQ.code.verifyFailed)
     assert.ok(await p.exists(inj.archive), 'the archive holding a native owner message was deleted')
     assert.ok(JSON.stringify(await p.events(inj.archive)).includes(V2.text.native), 'the archive lost the follow-up')
     await assertOwnerTextsStored(p, [...ownerTexts(s.home.seeded.events), V2.text.native])
@@ -511,7 +480,7 @@ export function registerT10GuardCases() {
     ['digest mismatched, staged:true', (a) => ({ ...a, digest: V2.otherDigest })],
   ]
   for (const [row, change] of UNPROVEN) {
-    t('HT-V2-OWN', row, 'an archived journal whose archive entry has its ' + row + ', and an owner message flushed to that archive: a restart removes nothing (archive with the message, source unchanged) and the generation does not move past it', async (tc) => {
+    t('HT-V2-OWN', row, 'an archived journal whose archive entry has its ' + row + ', and an owner message flushed to that archive: a restart removes nothing (archive with the message, source unchanged) and the generation does not reach done', async (tc) => {
       const s = scope(tc)
       const { source, journal } = await cutRun(s, V2.point.archived, V2.point.after)
       const archive = journal.archives[0]
@@ -530,21 +499,20 @@ export function registerT10GuardCases() {
       await assertKept(p, before)
       assert.deepEqual(await s.home.pointer(), { sessionId: source }, 'the pointer changed')
       const j = await s.home.journalOf(journal.generation).catch(() => undefined)
-      // §2.10 leaves open whether such a journal is a guard refusal (paused) or corrupt (recovery fails closed, nothing moves).
-      if (j?.state === V2.state.paused) return assertPaused(j)
-      assert.equal(refusal?.code, REQ.code.corrupt, 'neither paused nor refused as corrupt (state ' + j?.state + ')')
-      assert.equal(await fsp.readFile(file, 'utf8'), edited, 'a refused journal was rewritten')
+      // §2.10 leaves open how such a journal ends (a failed re-stage, a refusal as corrupt); it never ends done.
+      assert.notEqual(j?.state, V2.state.done, 'finished over an unproven archive')
+      if (refusal?.code === REQ.code.corrupt) assert.equal(await fsp.readFile(file, 'utf8'), edited, 'a refused journal was rewritten')
     })
   }
 
   // ============================================================== HT-V2-REPLAY: I5 one direction per cut, exact end states
-  t('HT-V2-REPLAY', 'forward', 'a crash after and before every durable write of a clean forward run, then a restart (recover, resume until idle): before the rename, recover() rolls fenced…published back and a new generation cleans the same boundary; after it, the same generation cleans; exact end states (§2.10)', async (tc) => {
+  t('HT-V2-REPLAY', 'forward', 'a crash after and before every durable write of a clean forward run, then a restart (recover, resume until idle): before the switch, recover() rolls fenced…successor-staged back without failure and a new generation rotates the same boundary to done; after it, the same generation is done; nothing deleted (§2.10)', async (tc) => {
     const s = scope(tc)
     const clean = await rotationRun(s)
     const cuts = cutsOf(clean.p.faultLog, s.home)
     const rec = { texts: ownerTexts(s.home.seeded.events), trigger: clean.journal.trigger, rename: cuts.findIndex((c) => c.point === V2.point.pointer && c.phase === V2.point.after) }
     assert.ok(rec.rename > 0, 'harness: the clean run wrote no pointer')
-    await expectCleaned(s, clean.p, { procs: [clean.p], texts: rec.texts, generation: clean.journal.generation })
+    await expectDone(s, clean.p, { procs: [clean.p], texts: rec.texts, generation: clean.journal.generation })
     await clean.p.close()
     await Promise.all(cuts.map((cut) => tc.test(cutName('forward', cut), { timeout: CASE.timeout }, async (st) => {
       const home = scope(st)
@@ -554,11 +522,11 @@ export function registerT10GuardCases() {
       if (rollsBack) await expectCrashRollBack(home, p, crashed)
       await runIdle(home, p)
       if (rollsBack) assert.ok((await home.home.latest()).generation > crashed.journal.generation, 'the boundary was not rotated again in a new generation')
-      await expectCleaned(home, p, { procs: [crashed.p, p], texts: rec.texts, trigger: rec.trigger, generation: rollsBack ? undefined : crashed.journal?.generation })
+      await expectDone(home, p, { procs: [crashed.p, p], texts: rec.texts, trigger: rec.trigger, generation: rollsBack ? undefined : crashed.journal?.generation, listed: crashed.listed })
     })))
   }, MATRIX)
 
-  t('HT-V2-REPLAY', 'reverse', "a post-publication failure (a participant's rebind), then a crash after and before every durable write of the undo, then a restart (recover, resume until idle): before the intent, forward to cleaned; from the intent on, rolled-back with the failure on the source, nothing of the generation left, the boundary not retried (§2.10 I5)", async (tc) => {
+  t('HT-V2-REPLAY', 'flip', "a post-publication failure (a participant's rebind), then a crash after and before every durable write of the flip back, then a restart (recover, resume until idle): before the flip's switch the generation finishes forward to done; from the switch on it ends rolled-back on the source, every object kept, the boundary not retried (§2.10 \"The flip\")", async (tc) => {
     const s = scope(tc)
     const forward = await rotationRun(s)
     const forwardCuts = cutsOf(forward.p.faultLog, s.home)
@@ -567,24 +535,23 @@ export function registerT10GuardCases() {
     const run = await rotationRun(r, { reverse: true })
     const cuts = cutsOf(run.p.faultLog, r.home)
     const diverge = cuts.findIndex((c, i) => forwardCuts[i]?.point !== c.point || forwardCuts[i]?.phase !== c.phase)
-    const intent = cuts.findIndex((c, i) => i >= diverge && c.point.startsWith(V2.point.journal) && c.phase === V2.point.after)
-    assert.ok(diverge > 0 && intent >= diverge, 'harness: no undo after the failure (' + diverge + ', ' + intent + ')')
-    assert.deepEqual(cuts.slice(diverge, intent).filter((c) => !c.point.startsWith(V2.point.journal)), [], 'the undo wrote before its intent (I5)')
+    const switched = cuts.findIndex((c) => c.point === V2.point.pointer && c.phase === V2.point.after && c.occurrence === V2.flipSwitch)
+    assert.ok(diverge > 0 && switched >= diverge, 'harness: no flip after the failure (' + diverge + ', ' + switched + ')')
     const rec = { texts: ownerTexts(r.home.seeded.events), pointer: { sessionId: sourceOf(r) } }
-    // the uncut run rolled back in process; neither resume() nor a notice retries the boundary
+    // the uncut run flipped back in process; neither resume() nor a notice retries the boundary
     if (await bounded(run.p.coordinator.resume()) === HUNG) boundClose(run.p)
     run.p.coordinator.notice({ sessionId: sourceOf(r), ...run.journal.trigger })
     await run.p.quiet()
-    await expectReversed(r, run.p, { ...rec, procs: [run.p], frozen: run.frozen, generation: run.journal.generation })
+    await expectFlipped(r, run.p, { ...rec, procs: [run.p], frozen: run.frozen, generation: run.journal.generation })
     await run.p.close()
-    await Promise.all(cuts.slice(diverge).map((cut) => tc.test(cutName('reverse', cut), { timeout: CASE.timeout }, async (st) => {
+    await Promise.all(cuts.slice(diverge).map((cut) => tc.test(cutName('flip', cut), { timeout: CASE.timeout }, async (st) => {
       const home = scope(st)
       const crashed = await rotationRun(home, { reverse: true, cut })
       const p = await reopenHome(home)
       await runIdle(home, p)
       const procs = [crashed.p, p]
-      if (cut.index < intent) return expectCleaned(home, p, { procs, texts: rec.texts, generation: crashed.journal.generation })
-      await expectReversed(home, p, { ...rec, procs, frozen: crashed.frozen, generation: crashed.journal.generation })
+      if (cut.index < switched) return expectDone(home, p, { procs, texts: rec.texts, generation: crashed.journal.generation, listed: crashed.listed })
+      await expectFlipped(home, p, { ...rec, procs, frozen: crashed.frozen, generation: crashed.journal.generation })
     })))
   }, MATRIX)
 
@@ -594,7 +561,7 @@ export function registerT10GuardCases() {
     tc.after(() => rig.dispose())
     const M = await b6Modules()
     const spy = spyFs()
-    const durable = M.durable.createDurableFiles(spy.port)
+    const durable = M.durable.createDurableFiles(spy.port, { root: rig.directory })
     const files = M.journal.createJournalStore({ directory: rig.directory, pointerFile: rig.pointerFile, files: durable })
     const registry = M.rebind.createRebindRegistry()
     for (const participant of rig.participants) registry.register(participant)
@@ -617,16 +584,16 @@ export function registerT10GuardCases() {
     tc.after(() => rig.dispose())
     const M = await b6Modules()
     const spy = spyFs()
-    const durable = M.durable.createDurableFiles(spy.port)
+    const durable = M.durable.createDurableFiles(spy.port, { root: rig.directory })
     rig.files = async () => M.journal.createJournalStore({ directory: rig.directory, pointerFile: rig.pointerFile, now: () => rig.now(), files: durable })
     const proc = await rig.boot({ durable: () => durable })
     tc.after(() => proc.rotation.close())
     await proc.rotation.recover()
     await proc.manager.load()
     await proc.rotation.resume().catch(() => {})
-    await rig.until([V2.state.cleaned, V2.state.rolledBack, V2.state.paused])
+    await rig.until(SETTLED_STATES)
     const j = await rig.latest()
-    assert.equal(j.state, V2.state.cleaned, 'harness: the rotation did not finish')
+    assert.equal(j.state, V2.state.done, 'harness: the rotation did not finish')
     const paths = (await rig.files()).paths(j.generation)
     for (const folder of [paths.folder, paths.backup]) {
       const first = spy.log.findIndex((e) => FIRST_FILE_OPS.includes(e.op) && path.dirname(e.file) === folder)

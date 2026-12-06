@@ -1,28 +1,28 @@
 /**
- * T9 integration (ARCHITECTURE.md §2.7 session port and wiring, §2.8, §5.2): HT-PORT, HT-INT, HT-T9-L1/L2/L3 and
- * HT-T9-RB over the T9 rig (t9-fixtures.mjs): a real in-process DSH, core's real manager session and its
+ * T9 integration (ARCHITECTURE.md §2.7 session port and wiring, §2.8, §5.2, superseded by §2.10 v3: nothing is ever
+ * deleted, the source stays a workspace member, I6 late writes after done flip back): HT-PORT, HT-INT, HT-T9-L1/L2/L3
+ * and HT-T9-RB over the T9 rig (t9-fixtures.mjs): a real in-process DSH, core's real manager session and its
  * historyPort(), the real SessionStore, journal, fence and coordinator; the model answers at once. Rotations are
  * triggered as in production: a seeded manager log (§8.1) scanned at resume(), or DSH's own compactNow followed
  * by a settled turn, observed through the manager's session/event hook.
  *
  * Techniques: DT (port refusals, layer-2 resolution, late write vs end-seed, release paths, recovery pairings),
  * ST (quiesce → fn → reopen; publish → reopen; generation life cycle across restarts), BVA (the lease window from
- * the first post-publication write to the complete write).
+ * the first post-publication write to the done write).
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import fsp from 'node:fs/promises'
-import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { settleFor } from 'fishball-test-helpers/wait'
 import { rejectsHistory, nth, hostError } from './b6-fixtures.mjs'
-import { REQ, T9, barrier, crashAt, cutRun, gate, holdLease, idOf, t9Modules, t9Scope } from './t9-fixtures.mjs'
+import { REQ, T9, barrier, crashAt, cutRun, gate, holdLease, idOf, t9Scope } from './t9-fixtures.mjs'
 
 const CASE = Object.freeze({ timeout: 240000 })
 const VALUE = Object.freeze({ fnResult: 'fbtest-ht-t9-quiesce-value', fnError: 'fbtest-ht-t9-quiesce-error', unrelated: 'session-fbtest-ht-t9-unrelated', next: 'fbtest-ht-t9-next' })
 /** A late owner message in the old log (§2.8 layer 3) and the text of a successor write (§2.6). */
 const TEXT = Object.freeze({ late: 'fbtest ht-t9 a stale tab message', write: 'fbtest ht-t9 successor write', reply: 'fbtest ht-t9 next reply' })
-const ALL = Object.freeze(['cleaned', 'rolled-back', 'paused'])
+const ALL = REQ.terminal
 
 const scope = t9Scope
 /** A seeded rotation process brought to the app's ready point; setup(p) runs before (the job runs inside ready()). */
@@ -127,8 +127,9 @@ function registerPort(t) {
     const old = idOf(await p.manager.activate())
     const successor = await p.createSession(REQ.successorPrefix + randomUUID())
     const next = { sessionId: successor, generation: 1, manifest: REQ.manifestRef(1) }
+    const expected = p.port.recorded()
     let waiting
-    await p.port.quiesce(async () => { await p.port.publish(next); waiting = p.manager.activate() })
+    await p.port.quiesce(async () => { await p.port.publish(next, expected); waiting = p.manager.activate() })
     assert.deepEqual(p.port.recorded(), next, 'recorded()')
     assert.deepEqual(await s.home.pointer(), next, 'chat.json')
     assert.equal(idOf(await waiting), successor, 'a waiting activation got another session')
@@ -144,17 +145,17 @@ function registerPort(t) {
     const p = await s.open({ coordinator: 'none' })
     await p.manager.activate()
     const [before, bytes] = [p.port.recorded(), await s.home.pointerBytes()]
-    await rejectsHistory(p.port.publish({ sessionId: idOf(p.port.live()), generation: -1 }), REQ.code.publishFailed)
+    await rejectsHistory(p.port.publish({ sessionId: idOf(p.port.live()), generation: -1 }, before), REQ.code.publishFailed)
     assert.deepEqual(p.port.recorded(), before)
     assert.equal(await s.home.pointerBytes(), bytes)
   })
 }
 
-// ================================================================= §2.8 layer 1: the old lease is kept until cleanup
+// ================================================================= §2.8 layer 1: the old lease is kept to the end of the job
 function registerLayer1(t) {
-  // BVA over the window: the first post-publication write, a participant step, retire, and the complete write.
-  for (const [point, phase] of [['journal:published', 'after'], ['rebind', 'before'], ['retire', 'after'], ['journal:complete', 'after']]) {
-    t('HT-T9-L1-BVA-01', point + ' ' + phase, 'held at ' + point + ' (' + phase + '): a resume of the old id is refused (SessionAlreadyOwnedError) and its lease is held; released, the generation is cleaned', async (tc) => {
+  // BVA over the window: the first post-publication write, a participant step (before and after), and the done write.
+  for (const [point, phase] of [['journal:published', 'after'], ['rebind', 'before'], ['rebind', 'after'], ['journal:done', 'before']]) {
+    t('HT-T9-L1-BVA-01', point + ' ' + phase, 'held at ' + point + ' (' + phase + '): a resume of the old id is refused (SessionAlreadyOwnedError) and its lease is held; released, the generation is done, the old log kept and its lease free', async (tc) => {
       const s = scope(tc)
       const hold = barrier(point, phase)
       const { p, ready } = await seeded(s, { faults: hold.faults })
@@ -164,30 +165,34 @@ function registerLayer1(t) {
       await assert.rejects(p.store.lease(source), 'the old id could be leased')
       hold.open()
       await ready
-      assert.equal((await s.home.until(ALL)).state, 'cleaned')
-      assert.equal(await p.exists(source), false, 'the old log was kept')
+      assert.equal((await s.home.until(ALL)).state, REQ.done)
+      assert.equal(await p.exists(source), true, 'the old log was deleted')
+      await leaseFree(p, source, 'after the job')
     })
   }
   /**
-   * [row, run(s) → p, check(p, source)]: a job that ends without reaching cleaned releases the old lease. After the
-   * undo the source is the live manager again (its own agent holds it, which needs the coordinator's lease gone);
+   * [row, run(s) → p, check(p, source)]: a job that ends without reaching done releases the old lease. After the
+   * flip back the source is the live manager again (its own agent holds it, which needs the coordinator's lease gone);
    * otherwise nothing should hold it.
    */
+  const sourceResumes = (what) => async (p, source) => assert.equal(idOf(p.port.live() ?? await p.manager.activate()), source, what + ': the source did not resume as the manager')
   const RELEASES = [
-    ['undo after publication (a participant rejects, no write)', async (s) => {
+    ['the flip back after publication (a participant rejects, no write)', async (s) => {
       const { p, ready } = await seeded(s, {}, (proc) => { proc.participants[1].fail = nth(1, hostError()) })
       await ready
       assert.equal((await s.home.latest()).state, REQ.rolledBack)
       return p
-    }, async (p, source) => assert.equal(idOf(p.port.live() ?? await p.manager.activate()), source, 'the undo did not resume the source')],
-    ['a crash at retire', async (s) => {
-      const crash = crashAt('retire', 'before')
+    }, sourceResumes('flip')],
+    ['a crash at rebind', async (s) => {
+      const crash = crashAt('rebind', 'before')
       const p = await s.open({ coordinator: 'rotation', seed: true, faults: crash.faults })
       await assert.rejects(p.ready(), (e) => e === crash.error)
       return p
     }, (p, source) => leaseFree(p, source, 'crash')],
+    // Held at the backup (inside the fence, before publication): close() lets the current step finish and starts nothing
+    // new; the quiesce ends with the manager back on the source, which needs the fence's lease gone.
     ['close() during the job', async (s) => {
-      const hold = barrier('retire', 'before')
+      const hold = barrier('backup', 'before')
       const { p, ready } = await seeded(s, { faults: hold.faults })
       await hold.reached
       const closing = p.coordinator.close()
@@ -195,14 +200,14 @@ function registerLayer1(t) {
       await closing
       await ready.catch(() => {})
       return p
-    }, (p, source) => leaseFree(p, source, 'close')],
+    }, sourceResumes('close')],
   ]
   for (const [row, run, check] of RELEASES) {
-    t('HT-T9-L1-DT-01', row, 'the old lease is released when ' + row + ' ends the job before cleaned', async (tc) => {
+    t('HT-T9-L1-DT-01', row, 'the old lease is released when ' + row + ' ends the job before done', async (tc) => {
       const s = scope(tc)
       const p = await run(s)
-      // §2.7 wiring: on close() a running job finishes its current step and nothing new starts; none of these reaches cleaned.
-      assert.notEqual((await s.home.latest()).state, 'cleaned', 'the job ran on to cleaned')
+      // §2.7 wiring: on close() a running job finishes its current step and nothing new starts; none of these reaches done.
+      assert.notEqual((await s.home.latest()).state, REQ.done, 'the job ran on to done')
       await check(p, s.home.seeded.header.id)
     })
   }
@@ -259,9 +264,9 @@ function registerLayer2(t) {
   }
 }
 
-// ================================================================= §2.8 layer 3: late-write guard before deletion
+// ================================================================= §2.8 layer 3 / §2.10 I6: a late write to the old session after done
 function registerLayer3(t) {
-  /** [row, write(p, source)]: after a restart (no lease), something resumes the old id before cleanup. */
+  /** [row, write(p, source), accepted]: after a restart (no lease), something resumes the old id of a done generation. */
   const ROWS = [
     ['an owner message stored in the old log', async (p, source) => {
       const handle = await p.resumeElsewhere(source)
@@ -271,9 +276,9 @@ function registerLayer3(t) {
     ['a resume that leaves only session/end-seed', async (p, source) => { await (await p.resumeElsewhere(source)).dispose() }, false],
   ]
   for (const [row, write, accepted] of ROWS) {
-    t('HT-T9-L3-DT-01', row, row + ' after frozenHead → ' + (accepted ? 'no deletion: complete → paused (history-late-write), both logs kept, trim paused' : 'not a write: cleanup removes the old log'), async (tc) => {
+    t('HT-T9-L3-DT-01', row, row + ' after frozenHead of a done generation → ' + (accepted ? 'the successor accepted no write: flipped back (rolled-back, history-late-write), the late message in the pointed-to source, both logs kept' : 'not a write: stays done on the successor, the old log kept'), async (tc) => {
       const s = scope(tc)
-      const { source } = await cut(s, 'journal:complete', 'after')
+      const { source } = await cut(s, 'journal:done', 'after')
       const p = await s.open({ coordinator: 'rotation' })
       await p.manager.activate()
       await write(p, source)
@@ -281,118 +286,53 @@ function registerLayer3(t) {
       const after = (await p.events(source)).filter((e) => e.seq > frozenHead).map((e) => e.type)
       assert.equal(after.some((type) => type !== REQ.notAWrite), accepted, 'harness: events after frozenHead ' + after.join(','))
       await p.coordinator.resume()
+      await p.quiet()
       const j = await s.home.until(ALL)
-      if (!accepted) {
-        assert.equal(j.state, 'cleaned')
-        return assert.equal(await p.exists(source), false, 'the old log was kept')
-      }
-      assert.equal(j.state, REQ.paused)
-      assert.deepEqual(j.failure, { code: REQ.code.lateWrite, at: 'complete' })
       assert.ok(await p.exists(source), 'the old log was deleted')
       assert.ok(await p.exists(j.successor.sessionId), 'the successor was deleted')
+      if (!accepted) {
+        assert.equal(j.state, REQ.done)
+        return assert.equal((await s.home.pointer()).sessionId, j.successor.sessionId)
+      }
+      assert.equal(j.state, REQ.rolledBack)
+      assert.equal(j.failure?.code, REQ.code.lateWrite)
+      assert.deepEqual(await s.home.pointer(), { sessionId: source }, 'the pointer is not back on the source')
       assert.ok((await p.events(source)).some((e) => JSON.stringify(e.data ?? {}).includes(TEXT.late)), 'the late message is not in the old log')
-      assert.equal((await s.home.pointer()).sessionId, j.successor.sessionId)
-      // trim stops: another boundary starts no generation
-      const generations = await s.home.generations()
-      await p.boundary(p.port.live() ?? await p.manager.activate())
-      await p.quiet()
-      assert.deepEqual(await s.home.generations(), generations, 'a paused trim started a generation')
     })
   }
 }
 
-// ================================================================= §2.8 interrupted rollback after publication
+// ================================================================= §2.10 I5: the pointer moved back after publication
 function registerInterrupted(t) {
-  /** A post-publication undo (participant rejects, no write) cut at its own pointer write (the second one). */
-  const interrupted = (s, phase = 'after') => cut(s, 'pointer', phase, { occurrence: 2, setup: (p) => { p.participants[1].fail = nth(1, hostError()) } })
-  /**
-   * [row, phase of the cut, the pointer then names]: either way the journal is past published with a failure. §2.10
-   * "Consequences": a bare recovery.js recover() refuses (history-rollback-interrupted, nothing changed) only while the
-   * intent still needs the flip (pointer on the successor); once the pointer names the source it finishes the roll back.
-   */
-  const CUTS = [['before the undo\'s pointer write', 'before', 'successor'], ['after the undo\'s pointer write', 'after', 'source']]
-  const bareTitle = (names) => (names === 'source'
-    ? 'a bare recovery.js recover() finishes the roll back: rolled-back with the failure, successor, archives and backup gone'
-    : 'a bare recovery.js recover() refuses (history-rollback-interrupted) and changes nothing')
-
-  for (const [row, phase, names] of CUTS) {
-    t('HT-T9-RB-DT-01', row, 'undo cut ' + row + ' (pointer on the ' + names + '), intent journaled: ' + bareTitle(names) + '; the app\'s start ends rolled-back, one resumable manager on the source, never a damaged record', async (tc) => {
-      const s = scope(tc)
-      const { source, journal } = await interrupted(s, phase)
-      assert.ok(REQ.recovery.forward.includes(journal.state), 'harness: journal ' + journal.state)
-      assert.ok(journal.failure, 'the undo did not journal its intent (failure) first (§2.8)')
-      const pointed = names === 'source' ? source : journal.successor.sessionId
-      assert.equal((await s.home.pointer()).sessionId, pointed, 'harness: the pointer does not name the ' + names)
-      const journalFile = await s.home.journalPath(journal.generation)
-      const bytes = { pointer: await s.home.pointerBytes(), journal: await fsp.readFile(journalFile, 'utf8') }
-      const bare = await s.open({ coordinator: 'none', recover: false })
-      const M = await t9Modules()
-      const recovered = M.recovery.recover({ files: await s.home.files(), store: bare.store, durable: M.durable.createDurableFiles() })
-      if (names === 'source') {
-        await recovered
-        const done = await s.home.latest()
-        assert.deepEqual([done.state, done.failure], [REQ.rolledBack, journal.failure], 'the bare recovery did not finish the roll back')
-        assert.deepEqual(await s.home.pointer(), { sessionId: source })
-        assert.equal(await bare.exists(journal.successor.sessionId), false, 'the successor was kept')
-        for (const a of journal.archives) assert.equal(await bare.exists(a.sessionId), false, 'archive ' + a.sessionId + ' was kept')
-        assert.equal(await s.home.backupExists(journal.generation), false, 'the backup was kept')
-      } else {
-        // No flip is available to a bare recovery.js recover(), so it fails closed.
-        await rejectsHistory(recovered, REQ.code.rollbackInterrupted)
-        assert.equal(await s.home.pointerBytes(), bytes.pointer)
-        assert.equal(await fsp.readFile(journalFile, 'utf8'), bytes.journal)
-      }
-      await bare.close()
-      const p = await s.open({ coordinator: 'rotation' })
-      assert.equal((await s.home.latest()).state, REQ.rolledBack, 'the start did not replay the undo')
-      assert.deepEqual(await s.home.pointer(), { sessionId: source })
-      assert.equal(idOf(await p.manager.activate()), source, 'no resumable manager on the source')
-      assert.equal(p.logs.filter((l) => l.text.toLowerCase().includes(REQ.damaged)).length, 0, 'logged as a damaged record')
-    })
-  }
-
-  t('HT-T9-RB-DT-02', 'a participant rejects during the undo', 'any non-crash failure inside the post-publication undo ends the generation paused (failure kept), both sessions kept', async (tc) => {
+  t('HT-T9-RB-DT-03', 'published + source', 'published with the pointer on the source (moved back) rolls back (history-pointer-moved) at the next start: the manager resumes the source, nothing deleted', async (tc) => {
     const s = scope(tc)
-    const { p, ready } = await seeded(s, {}, (proc) => { proc.participants[1].fail = (change) => hostError() })
-    await ready
-    const j = await s.home.until(ALL)
-    assert.equal(j.state, REQ.paused)
-    assert.ok(j.failure, 'no failure journaled')
-    assert.ok(await p.exists(s.home.seeded.header.id) && await p.exists(j.successor.sessionId), 'both sessions kept')
-  })
-
-  t('HT-T9-RB-ST-02', 'by hand', 'moving history/<g>/ out of history/ lets the next start resume the source', async (tc) => {
-    const s = scope(tc)
-    const { source, journal } = await interrupted(s)
-    const folder = path.dirname(await s.home.journalPath(journal.generation))
-    const parked = path.join(s.home.root, T9.dirs.parked)
-    await fsp.mkdir(parked, { recursive: true })
-    await fsp.rename(folder, path.join(parked, path.basename(folder)))
+    const { source, journal } = await cut(s, 'journal:published', 'after')
+    // Written as the owner would, outside history's own compare-and-swap.
+    await fsp.writeFile(s.home.pointerFile, JSON.stringify({ sessionId: source }) + '\n')
     const p = await s.open({ coordinator: 'rotation' })
+    const j = await s.home.latest()
+    assert.equal(j.state, REQ.rolledBack)
+    assert.equal(j.failure?.code, REQ.code.pointerMoved)
     assert.equal(idOf(await p.manager.activate()), source)
-  })
-
-  t('HT-T9-RB-DT-03', 'published + source', 'published with the pointer on the source (rename lost) still rolls back: rolled-back, the manager resumes the source', async (tc) => {
-    const s = scope(tc)
-    const { source } = await cut(s, 'journal:published', 'after')
-    await (await s.home.files()).writePointer({ sessionId: source })
-    const p = await s.open({ coordinator: 'rotation' })
-    assert.equal((await s.home.latest()).state, REQ.rolledBack)
-    assert.equal(idOf(await p.manager.activate()), source)
+    assert.ok(await p.exists(journal.successor.sessionId), 'the successor was deleted')
+    for (const a of journal.archives) assert.ok(await p.exists(a.sessionId), 'archive ' + a.sessionId + ' was deleted')
+    assert.ok(await s.home.backupExists(journal.generation), 'the backup was deleted')
   })
 }
 
 // ================================================================= HT-INT (§5.2, core in-process)
 function registerIntegration(t) {
-  t('HT-INT-01', 'compaction → settled turn → rotation → restart', 'DSH compactNow then a settled turn rotates through the session/event hook; after a restart the manager resumes on the successor and answers the next turn there', async (tc) => {
+  t('HT-INT-01', 'compaction → settled turn → rotation → restart', 'DSH compactNow then a settled turn rotates through the session/event hook to done; the source stays stored and a workspace member, the backup kept; after a restart the manager resumes on the successor and answers the next turn there', async (tc) => {
     const s = scope(tc)
     const first = await s.open({ coordinator: 'rotation' })
     const agent = await first.ready()
     const source = idOf(agent)
     await first.boundary(agent)
     const j = await s.home.until(ALL)
-    assert.equal(j.state, 'cleaned')
+    assert.equal(j.state, REQ.done)
     assert.equal(j.sourceSessionId, source)
+    // §2.10 "What is kept": the source is not retired; it stays a member of the manager's workspace.
+    assert.equal(await first.member(source), true, 'the source is no longer a workspace member (or archived)')
     assert.equal(idOf(first.port.live()), j.successor.sessionId, 'not reopened on the successor')
     await first.close()
     const second = await s.open({ coordinator: 'rotation' })
@@ -400,7 +340,8 @@ function registerIntegration(t) {
     assert.equal(idOf(manager), j.successor.sessionId, 'the restart did not resume the successor')
     await second.turn(manager, TEXT.reply)
     assert.ok((await second.events(j.successor.sessionId)).some((e) => e.type === T9.event.assistant && e.seq > j.successor.stagedHead), 'no reply in the successor')
-    assert.equal(await second.exists(source), false, 'the old log was kept')
+    assert.equal(await second.exists(source), true, 'the old log was deleted')
+    assert.equal(await s.home.backupExists(j.generation), true, 'the backup was deleted')
   })
 
   t('HT-INT-03', 'a blocker defers, then the next boundary rotates', 'a participant blocker (an open card) defers at the fence: no publication, nothing lost; cleared, the next boundary finishes the generation', async (tc) => {
@@ -416,7 +357,7 @@ function registerIntegration(t) {
     p.participants[0].codes = []
     await p.boundary(p.port.live() ?? await p.manager.activate())
     const done = await s.home.until(ALL)
-    assert.equal(done.state, 'cleaned')
+    assert.equal(done.state, REQ.done)
     assert.equal(done.generation, j.generation, 'the deferred generation was not continued')
   })
 
@@ -426,7 +367,7 @@ function registerIntegration(t) {
     const p = await s.open({ coordinator: 'history' })
     await p.ready()
     const done = await s.home.until(ALL)
-    assert.equal(done.state, 'cleaned')
+    assert.equal(done.state, REQ.done)
     assert.equal(done.generation, journal.generation)
     assert.equal(idOf(p.port.live()), journal.successor.sessionId)
     const generations = await s.home.generations()
@@ -443,7 +384,7 @@ function registerIntegration(t) {
     assert.deepEqual(await s.home.generations(), [])
   })
 
-  /** [row, event(compactionEnd)] observed on the manager after a cleaned generation, then a settled assistant message. */
+  /** [row, event(compactionEnd)] observed on the manager after a done generation, then a settled assistant message. */
   const OBSERVED = [
     ['the same compaction/end again (duplicate)', (end) => end],
     ['a failed compaction/end', (end) => ({ ...end, data: { ...end.data, compactionId: randomUUID(), error: { message: 'fbtest ht-t9 failed' } } })],
@@ -458,7 +399,7 @@ function registerIntegration(t) {
       const live = p.port.live()
       const { trigger } = await s.home.latest()
       const generations = await s.home.generations()
-      // The covered boundary's own end, as the manager's hook would see it again (the old log is already removed).
+      // The covered boundary's own end, as the manager's hook would see it again.
       p.coordinator.observe(live, eventOf({ type: T9.event.compactionEnd, seq: trigger.endSeq, time: Date.now(), data: { compactionId: trigger.compactionId } }))
       await p.turn(live, TEXT.reply)
       await p.quiet()
@@ -489,7 +430,7 @@ function registerIntegration(t) {
     await p.manager.activate()
     p.coordinator.notice({ sessionId: source, ...j.trigger })
     const done = await s.home.until(ALL)
-    assert.equal(done.state, 'cleaned')
+    assert.equal(done.state, REQ.done)
     assert.equal(done.generation, j.generation, 'the deferred generation was not continued')
   })
 }

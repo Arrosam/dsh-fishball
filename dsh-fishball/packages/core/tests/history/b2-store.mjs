@@ -7,10 +7,9 @@
  * methods, persistence stat/list, sessionQuery.readSession, the workspace registry and the files on disk.
  * Valid logs come from archiveEvents (the block's other export, HT-AEV).
  *
- * Techniques: ST (stage → re-stage; lease free → held → released; retire twice; remove twice, under a
- * held lease), DT (re-stage verdict per changed header field or events; invalid log rows; remove's
- * location rule), BVA (0, 1 and many turns; empty event list digest; never-staged id), EP (digest
- * key-order and content partitions).
+ * Techniques: ST (stage → re-stage; lease free → held → released), DT (re-stage verdict per changed header
+ * field or events; invalid log rows), BVA (0, 1 and many turns; empty event list digest), EP (digest
+ * key-order and content partitions; the store has no retire, restore or remove: §2.10 I1).
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -96,13 +95,17 @@ export function registerStoreCases() {
   const t = (id, row, title, fn) => caseTest(id, row, title, fn)
 
   // ============================================================== HISTORY additions (EP)
-  t('HT-STO-EP-01', 'vocabulary', 'HISTORY has storedHeader, digest sha256/hex, lease access write, removable jsonl and the three store log codes', async () => {
+  t('HT-STO-EP-01', 'vocabulary', 'HISTORY has storedHeader, digest sha256/hex, lease access write and the two store log codes', async () => {
     const h = await historyOf()
     assert.deepEqual({ ...h.storedHeader }, { ...REQ.storedHeader })
     assert.deepEqual({ ...h.digest }, { algorithm: REQ.digest.algorithm, encoding: REQ.digest.encoding })
     assert.equal(h.leaseAccess, REQ.leaseAccess)
-    assert.equal(h.removableLocation, REQ.removableLocation)
     for (const [key, code] of Object.entries(REQ.logCode)) assert.equal(h.logCode[key], code, key)
+  })
+  t('HT-STO-EP-03', 'operations', 'SessionStore offers stage, readCold, lease and stat, and no retire, restore or remove (§2.10 I1, I2)', async (tc) => {
+    const w = await openWorld(tc)
+    for (const name of REQ.storeMethods) assert.equal(typeof w.store[name], 'function', name)
+    for (const name of REQ.withdrawnStoreMethods) assert.equal(w.store[name], undefined, name)
   })
 
   // ============================================================== eventsDigest (EP, BVA)
@@ -235,83 +238,4 @@ export function registerStoreCases() {
     await second.release()
     await second.release()
   })
-
-  // ============================================================== retire (ST)
-  t('HT-STO-ST-04', 'retire', 'retire: archived and detached from its cwd workspace; a second retire resolves; another session is untouched', async (tc) => {
-    const w = await openWorld(tc)
-    await w.staged(ID.a)
-    await w.staged(ID.b)
-    for (const round of [1, 2]) {
-      await w.store.retire(ID.a)
-      assert.deepEqual(w.registry.archivedSessionIds.filter((id) => id === ID.a), [ID.a], 'round ' + round)
-      assert.equal(await w.inWorkspace(ID.a), false, 'round ' + round)
-    }
-    assert.equal(w.registry.archivedSessionIds.includes(ID.b), false)
-    assert.equal(await w.inWorkspace(ID.b), true)
-  })
-
-  // ============================================================== remove (ST, BVA, DT)
-  t('HT-STO-ST-05', 'remove', 'remove: stat undefined, unlisted, folder deleted, detached; a second remove resolves; another session is untouched', async (tc) => {
-    const w = await openWorld(tc)
-    await w.staged(ID.a)
-    const { events: other } = await w.staged(ID.b)
-    const folder = path.dirname((await w.store.stat(ID.a)).location.path)
-    for (const round of [1, 2]) {
-      await w.store.remove(ID.a)
-      assert.equal(await w.store.stat(ID.a), undefined, 'round ' + round)
-      assert.equal(await w.listed(ID.a), false)
-      assert.equal(fs.existsSync(folder), false)
-      assert.equal(await w.inWorkspace(ID.a), false)
-    }
-    assert.deepEqual(await w.readCold(ID.b), other)
-    assert.equal(await w.listed(ID.b), true)
-    assert.equal(await w.inWorkspace(ID.b), true)
-  })
-  t('HT-STO-BVA-02', 'never staged', 'remove of an id that was never staged resolves and changes nothing', async (tc) => {
-    const w = await openWorld(tc)
-    const { events } = await w.staged(ID.a)
-    await w.store.remove(ID.never)
-    assert.deepEqual(await w.readCold(ID.a), events)
-  })
-  t('HT-STO-ST-06', 'held lease', 'remove while a lease is held rejects and deletes nothing; after release it removes', async (tc) => {
-    const w = await openWorld(tc)
-    const { events } = await w.staged(ID.a)
-    const folder = path.dirname((await w.store.stat(ID.a)).location.path)
-    const held = await w.store.lease(ID.a)
-    await assert.rejects(w.store.remove(ID.a))
-    assert.equal(fs.existsSync(folder), true)
-    assert.deepEqual(await w.readCold(ID.a), events)
-    await held.release()
-    await w.store.remove(ID.a)
-    assert.equal(await w.store.stat(ID.a), undefined)
-  })
-  for (const [row, locate, refused] of [
-    ['kind not jsonl', (loc) => ({ ...loc, kind: 'sqlite' }), true],
-    ['folder named otherwise', (loc) => ({ ...loc, path: path.join(path.dirname(path.dirname(loc.path)), ID.b, path.basename(loc.path)) }), true],
-    ['log directly in the parent folder', (loc) => ({ ...loc, path: path.join(path.dirname(path.dirname(loc.path)), path.basename(loc.path)) }), true],
-    ['its own jsonl folder', (loc) => loc, false],
-  ]) {
-    t('HT-STO-DT-05', row, 'remove when stat().location is ' + row + (refused ? ' rejects history-remove-refused and deletes nothing' : ' deletes the folder'), async (tc) => {
-      const w = await openWorld(tc)
-      const { events } = await w.staged(ID.a)
-      const real = await w.persistence.stat(ID.a)
-      const folder = path.dirname(real.location.path)
-      // Only stat's answer is altered; every other persistence call reaches DSH's real service.
-      const persistence = new Proxy(w.persistence, {
-        get: (target, key) => key === 'stat'
-          ? async (id) => { const snap = await target.stat(id); return snap && { ...snap, location: locate(snap.location) } }
-          : (typeof target[key] === 'function' ? target[key].bind(target) : target[key]),
-      })
-      const store = new w.S.SessionStore({ get: (name) => name === REQ.services.persistence ? persistence : w.ctx.get(name) })
-      if (!refused) {
-        await store.remove(ID.a)
-        assert.equal(fs.existsSync(folder), false)
-        return
-      }
-      await rejectsWith(w.S, store.remove(ID.a), REQ.logCode.removeRefused)
-      assert.equal(fs.existsSync(folder), true)
-      assert.deepEqual(await w.readCold(ID.a), events)
-      assert.equal(await w.inWorkspace(ID.a), true)
-    })
-  }
 }

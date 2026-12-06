@@ -1,8 +1,8 @@
 /**
  * HT-REV: regression cases for the independent review of the history trim (P1-1 … P3-12), black box from the
- * review's "Test:" lines and ARCHITECTURE.md §2.6–2.8. The principle every case checks: when the disk pointer, the
- * journal or ownership is uncertain, both copies are preserved and the rotation stops; nothing is deleted on a cached
- * or in-memory belief. Rig: t9-fixtures.mjs (real in-process DSH, core's manager session and port, real
+ * review's "Test:" lines and ARCHITECTURE.md §2.6–2.8, adapted to §2.10 v3 (nothing is ever deleted; the cases that
+ * pinned v2's cleanup, retirement and undo removals are gone). The principle every case checks: when the disk pointer,
+ * the journal or ownership is uncertain, every copy is preserved and the rotation stops. Rig: t9-fixtures.mjs (real in-process DSH, core's manager session and port, real
  * SessionStore, journal, fence, coordinator).
  */
 import assert from 'node:assert/strict'
@@ -23,7 +23,7 @@ import { REQ, T9, barrier, cutRun, idOf, spawnChild, t9Scope } from './t9-fixtur
 
 const CASE = Object.freeze({ timeout: 240000 })
 /** A one-letter change inside a stored text block (the JSON line stays valid). */
-const DAMAGE = Object.freeze({ textKey: '"text":"', letter: /[a-z]/, from: 'a', to: 'b', blocker: 'rebind-question-open' })
+const DAMAGE = Object.freeze({ textKey: '"text":"', letter: /[a-z]/, from: 'a', to: 'b' })
 /** Changes one letter of the first text block in a stored session file. */
 async function damageText(file) {
   const text = await fsp.readFile(file, 'utf8')
@@ -119,8 +119,10 @@ const SETTLES = Object.freeze([
   ['assistant/message', true], ['assistant/attempt', true],
   ['tool/result', false], ['user/message', false], ['turn/end', false], ['step/start', false],
 ])
-const WRITE = Object.freeze({ forward: 'fbtest ht-rev-04 stale write during reopen', reverse: 'fbtest ht-rev-04 stale write before the undo deletes' })
-const ALL = Object.freeze(['cleaned', 'rolled-back', 'paused'])
+const WRITE = Object.freeze({ forward: 'fbtest ht-rev-04 stale write during reopen' })
+const ALL = REQ.terminal
+/** A pointer written on disk as the owner (or another core) would, outside history's compare-and-swap. */
+const ownPointer = async (s, pointer) => fsp.writeFile(s.home.pointerFile, JSON.stringify(pointer) + '\n')
 
 const scope = t9Scope
 /** Runs fn once: the first call's outcome, later calls pass through to fallback. */
@@ -149,26 +151,26 @@ async function restart(s) {
 /** HT-REV-09 (P2-9) [row, options]: one failure that rolls the first generation back. Shared with HT-STRESS. */
 export const LEAKS = Object.freeze([
   ['seqmap.json persistence fails', { filesWrap: (files) => Object.freeze({ ...files, writeSeqMap: once(async () => { throw hostError() }, (...a) => files.writeSeqMap(...a)) }) }],
-  ['retirement fails', { storeWrap: (store) => new Proxy(store, { get: (target, key) => (key === 'retire' ? once(async () => { throw hostError() }, (...a) => target.retire(...a)) : typeof target[key] === 'function' ? target[key].bind(target) : target[key]) }) }],
 ])
 /**
  * HT-REV-09's scenario on scope s (t9Scope), shared with HT-STRESS (t9-flush.mjs): a seeded rotation with one
- * LEAKS failure rolls back without leftovers; after a reboot the next real boundary rotates and cleans.
+ * LEAKS failure rolls back, its objects kept unreferenced (§2.10 I1); after a reboot the next real boundary rotates
+ * to done; every session stored belongs to a generation or is the pointer's, every backup made is kept.
  */
 export async function leakRun(s, options) {
   const first = await s.open({ coordinator: 'rotation', seed: true, ...options })
   const failed = await settle(s, first)
-  assert.ok(['rolled-back', 'paused'].includes(failed.state), 'harness: the generation did not fail (' + failed.state + ')')
-  assert.equal(await s.home.backupExists(failed.generation), false, 'the failed generation kept its backup')
-  for (const a of failed.archives) assert.equal(await first.exists(a.sessionId), false, 'the failed generation kept archive ' + a.sessionId)
+  assert.equal(failed.state, REQ.rolledBack, 'harness: the generation did not roll back (' + failed.state + ')')
+  if (failed.backup) assert.equal(await s.home.backupExists(failed.generation), true, 'the failed generation\'s backup was deleted')
+  for (const a of failed.archives.filter((x) => x.staged)) assert.equal(await first.exists(a.sessionId), true, 'the failed generation\'s archive ' + a.sessionId + ' was deleted')
   await first.close()
   const p = await restart(s)
   // A boundary that failed is not retried (§2.7); the next one is: a real compaction and a settled turn.
   await p.boundary(p.port.live() ?? await p.manager.activate())
   // The next rotation is a later generation; the latest journal is the failed one until its job writes.
-  assert.equal((await s.home.untilAfter(failed.generation, ALL)).state, 'cleaned', 'no later rotation finished')
-  assert.deepEqual((await p.listed()).sort(), await s.home.expectedSessions(), 'orphan or duplicate sessions')
-  for (const g of await s.home.generations()) assert.equal(await s.home.backupExists(g), false, 'obsolete backup in generation ' + g)
+  assert.equal((await s.home.untilAfter(failed.generation, ALL)).state, REQ.done, 'no later rotation finished')
+  assert.deepEqual((await p.listed()).sort(), await s.home.keptSessions((id) => p.exists(id)), 'a session outside every generation')
+  for (const g of await s.home.generations()) if ((await s.home.journalOf(g))?.backup) assert.equal(await s.home.backupExists(g), true, 'the backup of generation ' + g + ' was deleted')
 }
 
 export function registerT9ReviewCases() {
@@ -184,11 +186,11 @@ export function registerT9ReviewCases() {
       },
     })],
     ['the pointer read-back fails', () => ({
-      portWrap: (port) => Object.freeze({ ...port, publish: once(async (next) => { await port.publish(next); throw await historyError(REQ.code.publishFailed) }, (next) => port.publish(next)) }),
+      portWrap: (port) => Object.freeze({ ...port, publish: once(async (next, ...rest) => { await port.publish(next, ...rest); throw await historyError(REQ.code.publishFailed) }, (next, ...rest) => port.publish(next, ...rest)) }),
     })],
   ]
   for (const [row, optionsOf] of AFTER_RENAME) {
-    t('HT-REV-01', row, 'the pointer rename succeeded but ' + row + ': no rolled-back journal over a published pointer, source, successor and backup kept until cleanup; after a restart the successor is the manager', async (tc) => {
+    t('HT-REV-01', row, 'the pointer switch succeeded but ' + row + ': no rolled-back journal over a published pointer, source, successor and backup kept; after a restart the successor is the manager', async (tc) => {
       const s = scope(tc)
       const p = await s.open({ coordinator: 'rotation', seed: true, ...optionsOf(s) })
       const j = await settle(s, p)
@@ -197,10 +199,8 @@ export function registerT9ReviewCases() {
       assert.equal((await s.home.pointer()).sessionId, successor, 'harness: the rename did not happen')
       assert.ok(await p.exists(successor), 'the pointed-to successor was deleted')
       assert.notEqual(j.state, REQ.rolledBack, 'the journal says rolled-back while the pointer names the successor')
-      if (j.state !== 'cleaned') {
-        assert.ok(await p.exists(s.home.seeded.header.id), 'the source was deleted before cleanup')
-        assert.ok(await s.home.backupExists(j.generation), 'the backup was deleted before cleanup')
-      }
+      assert.ok(await p.exists(s.home.seeded.header.id), 'the source was deleted')
+      assert.ok(await s.home.backupExists(j.generation), 'the backup was deleted')
       await p.close()
       const next = await restart(s)
       assert.equal((await s.home.pointer()).sessionId, successor, 'the restart moved the pointer')
@@ -214,7 +214,7 @@ export function registerT9ReviewCases() {
     const p = await s.open({
       coordinator: 'rotation', seed: true,
       // just before the publication: the owner (or another core) moved the pointer on disk
-      faults: async ({ point, phase }) => { if (!replaced && point === 'pointer' && phase === 'before') { replaced = true; await p.createSession(other.sessionId); await (await s.home.files()).writePointer(other) } },
+      faults: async ({ point, phase }) => { if (!replaced && point === 'pointer' && phase === 'before') { replaced = true; await p.createSession(other.sessionId); await ownPointer(s, other) } },
     })
     const j = await settle(s, p)
     assert.ok(replaced, 'harness: the publication was not reached')
@@ -227,14 +227,13 @@ export function registerT9ReviewCases() {
   // ============================================================== P1-2: app-ready keeps a fail-closed recovery closed
   /** [row, cut point, pointer change, the recovery code]: pairings recovery refuses (§2.5, §2.8). */
   const REFUSED = [
-    ['complete, the pointer on the source', 'journal:complete', (src) => ({ sessionId: src }), REQ.code.rollbackInterrupted],
-    ['retired, a pointer naming another session', 'journal:retired', () => ({ sessionId: REQ.successorPrefix + 'ht-rev-02-other' }), REQ.code.pointerUnknown],
+    ['published, a pointer naming another session', 'journal:published', () => ({ sessionId: REQ.successorPrefix + 'ht-rev-02-other' }), REQ.code.pointerUnknown],
   ]
   for (const [row, point, pointerOf, code] of REFUSED) {
     t('HT-REV-02', row, row + ': recovery refuses (' + code + '); app-ready resume() and a later notice advance nothing: pointer, journal, both sessions and the backup unchanged', async (tc) => {
       const s = scope(tc)
       const { source, journal } = await cutRun(s, point, 'after')
-      await (await s.home.files()).writePointer(pointerOf(source))
+      await ownPointer(s, pointerOf(source))
       const journalFile = await s.home.journalPath(journal.generation)
       const before = { pointer: await s.home.pointerBytes(), journal: await fsp.readFile(journalFile, 'utf8'), backup: await s.home.backupExists(journal.generation) }
       assert.ok(before.backup, 'harness: no backup at ' + journal.state)
@@ -253,50 +252,10 @@ export function registerT9ReviewCases() {
     })
   }
 
-  // ============================================================== P1-3: cleanup verifies the stored copies
-  t('HT-REV-03', 'the successor\'s disk image damaged after reopen', 'the live successor stays intact but its stored seed is damaged: cleanup does not delete the source or the backup', async (tc) => {
-    const s = scope(tc)
-    let p
-    const hold = barrier('rebind', 'before', { onReach: async () => damageText(await locationOf(p, (await s.home.latest()).successor.sessionId)) })
-    p = await s.open({ coordinator: 'rotation', seed: true, faults: hold.faults })
-    const ready = p.ready()
-    await hold.reached
-    hold.open()
-    await ready.catch(() => {})
-    await p.quiet()
-    const j = await s.home.latest()
-    assert.notEqual(j.state, 'cleaned', 'cleaned over a damaged stored successor')
-    assert.ok(await p.exists(s.home.seeded.header.id), 'the source was deleted')
-    assert.ok(await s.home.backupExists(j.generation), 'the backup was deleted')
-  })
-  t('HT-REV-03', 'an archive removed during a deferral', 'an archive verified before a deferral is gone when the job continues: no generation is cleaned without its stored archives; otherwise source and backup are kept', async (tc) => {
-    const s = scope(tc)
-    const { p, ready } = await seededReady(s, (proc) => { proc.participants[0].codes = [DAMAGE.blocker] })
-    await ready
-    const deferred = await s.home.latest()
-    assert.equal(deferred.state, 'archive-verified', 'harness: the fence did not defer')
-    const archive = deferred.archives[0].sessionId
-    await fsp.rm(path.dirname(await locationOf(p, archive)), { recursive: true, force: true })
-    p.participants[0].codes = []
-    p.coordinator.notice({ sessionId: s.home.seeded.header.id, ...deferred.trigger })
-    // A fixed implementation may stay 'complete' (copies kept), so this wait is bounded and its timeout is not a failure.
-    await s.home.until(ALL, SECOND.startMs).catch(() => {})
-    await p.quiet()
-    const j = await s.home.latest()
-    if (j.state === 'cleaned') {
-      for (const a of j.archives) assert.ok(await p.exists(a.sessionId), 'cleaned while archive ' + a.sessionId + ' is not stored')
-      return
-    }
-    assert.ok(await p.exists(s.home.seeded.header.id), 'the source was deleted')
-    if (j.backup) assert.ok(await s.home.backupExists(j.generation), 'the backup was deleted')
-  })
-
-  // ============================================================== P1-4: no write between verification and deletion
+  // ============================================================== P1-4: a second writer's accepted message survives
   /** [row, barrier (point, phase), the session written, setup(p)]: a second writer at that moment. */
   const WRITERS = [
     ['the old log during reopen (forward)', (point) => point === 'rebind', 'before', (j) => j.sourceSessionId, WRITE.forward, () => {}],
-    ['the successor just before the undo deletes it (reverse)', (point) => point.startsWith('remove:' + REQ.successorPrefix) && !point.includes('history'), 'before', (j) => j.successor.sessionId, WRITE.reverse,
-      (p) => { p.participants[1].fail = (change) => (change.to !== p.home.seeded?.header.id ? hostError() : undefined) }],
   ]
   for (const [row, match, phase, target, text, setup] of WRITERS) {
     t('HT-REV-04', row, 'a second writer appends a unique owner message to ' + row + ': if it was accepted, its durable copy survives the job', async (tc) => {
@@ -315,22 +274,20 @@ export function registerT9ReviewCases() {
     })
   }
 
-  // ============================================================== P1-5: a post-publication rollback can be finished
-  /** The forward rebind of the second participant fails once (no successor write): the post-publication undo runs. */
+  // ============================================================== P1-5: the flip back after publication can be finished
+  /** The forward rebind of the second participant fails once (no successor write): the flip back (§2.10) runs. */
   const failForward = (p) => { p.participants[1].fail = (change) => (change.from === p.home.seeded.header.id && !p.failedOnce ? (p.failedOnce = true, hostError()) : undefined) }
-  const isSuccessorRemoval = (point) => point.startsWith('remove:' + REQ.successorPrefix) && !point.includes('history')
   /**
-   * [row, point, phase, occurrence]: every reverse write of the undo. The forward run passed 'rebind' before (its
+   * [row, point, phase, occurrence]: every durable write of the flip. The forward run passed 'rebind' before (its
    * rebind then failed, so no 'rebind' after) and the pointer before and after once.
    */
   const REVERSE = [
     ['the inverse rebind, before', 'rebind', 'before', 2], ['the inverse rebind, after', 'rebind', 'after', 1],
-    ['the previous pointer, before its rename', 'pointer', 'before', 2], ['the previous pointer, after its rename', 'pointer', 'after', 2],
-    ['the successor removal, before', isSuccessorRemoval, 'before', 1], ['the successor removal, after', isSuccessorRemoval, 'after', 1],
+    ['the previous pointer, before its switch', 'pointer', 'before', 2], ['the previous pointer, after its switch', 'pointer', 'after', 2],
     ['the rolled-back journal, before', 'journal:rolled-back', 'before', 1],
   ]
   for (const [row, point, phase, occurrence] of REVERSE) {
-    t('HT-REV-05', row, 'a crash at ' + row + ' of the post-publication undo, then a restart: one resumable manager on a stored session, and every reference names it', async (tc) => {
+    t('HT-REV-05', row, 'a crash at ' + row + ' of the flip back, then a restart: one resumable manager on a stored session, and every reference names it', async (tc) => {
       const s = scope(tc)
       const { proc } = await cutRun(s, point, phase, { occurrence, setup: failForward })
       const p = await restart(s)
@@ -377,7 +334,7 @@ export function registerT9ReviewCases() {
     assert.equal((await s.home.latest())?.archives?.[0]?.sessionId, unrelated, 'harness: the intent is not the colliding id')
     await unchanged(p, unrelated, before, 'the unrelated session')
   })
-  t('HT-REV-07', 'a shape-valid journal lists the source as an archive', 'restart over an archived journal whose archive id is the source: recovery does not remove the pointer target', async (tc) => {
+  t('HT-REV-07', 'a shape-valid journal lists the source as an archive', 'restart over an archived journal whose archive id is the source: recovery leaves the pointer target unchanged', async (tc) => {
     const s = scope(tc)
     const { source, journal } = await cutRun(s, 'journal:archived', 'after')
     const file = await s.home.journalPath(journal.generation)
@@ -430,9 +387,9 @@ export function registerT9ReviewCases() {
     })
   }
 
-  // ============================================================== P2-9: a rollback leaves no searchable leftovers
+  // ============================================================== P2-9: a rollback, then the next rotation
   for (const [row, options] of LEAKS) {
-    t('HT-REV-09', row, row + ' → rolled back; after a reboot and a new rotation: no orphan successor or archive, no obsolete backup, each archived prose stored once', async (tc) => leakRun(scope(tc), options))
+    t('HT-REV-09', row, row + ' → rolled back, its objects kept unreferenced; after a reboot the next boundary rotates to done; nothing deleted', async (tc) => leakRun(scope(tc), options))
   }
 
   // ============================================================== P2-10: a split tool turn keeps one visible send
@@ -468,8 +425,8 @@ export function registerT9ReviewCases() {
       await freshTemps.within(FRESH.prefix, async (root) => {
         const M = await moduleOf('journal')
         const spy = spyFs()
-        const files = (await moduleOf('durable')).createDurableFiles(spy.port)
         const directory = path.join(root, FRESH.fishball)
+        const files = (await moduleOf('durable')).createDurableFiles(spy.port, { root: directory })
         await fsp.mkdir(directory)
         const store = M.createJournalStore({ directory, pointerFile: path.join(directory, FRESH.pointer), now: () => FRESH.journal.updatedAt, files })
         const file = await write(store, files, root)
