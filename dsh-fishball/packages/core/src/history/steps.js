@@ -8,6 +8,7 @@
  * (its coverage) and seqmap (its SeqMap); lineageOf finds them. Generation 0 has neither.
  */
 import path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { stat } from 'node:fs/promises'
 import { coverage } from './coverage.js'
 import { project } from './projection.js'
@@ -234,11 +235,35 @@ export function createSteps(deps) {
     },
   }
 
+  /** Halt with every copy kept (a crash: start-up recovery then fails closed) unless `holds`. */
+  const ownedOr = (holds) => { if (!holds) throw new Crash(new HistoryError(CODE.corrupt, ROTATION.ownership)) }
+
+  /** The stored session's prefix 0…head has the journaled digest (later writes allowed). */
+  async function holds(sessionId, { head, digest } = {}) {
+    const events = await store.readCold(sessionId).catch(() => undefined)
+    ownedOr(events !== undefined && digest !== undefined && eventsDigest(events.slice(0, head + 1)) === digest)
+  }
+
+  /**
+   * §2.10 I4: before any reference moves, the manifest agrees with the journal field by field and both sessions hold
+   * their journaled prefixes, so one damaged field can never make a rebind name an unrelated session.
+   */
+  async function owned(journal) {
+    const { generation, sourceSessionId, successor, frozen, archives } = journal
+    const manifest = await files.readManifest(generation).catch(() => undefined)
+    const ids = (list) => list.map(({ sessionId, digest }) => [sessionId, digest])
+    ownedOr(manifest?.generation === generation && manifest.previous === sourceSessionId && manifest.current === successor?.sessionId
+      && manifest.frozenHead === frozen?.head && isDeepStrictEqual(ids(manifest.archives), ids(archives)))
+    await holds(sourceSessionId, frozen)
+    await holds(successor.sessionId, { head: successor.stagedHead, digest: successor.digest })
+  }
+
   /**
    * Rebind the participants from `from` to `to` (the generation's source and successor, either way round): the
    * `to` session's createdAt and the physical SeqMap, inverted when going back to the source.
    */
   async function move(journal, from, to) {
+    await owned(journal)
     const source = journal.sourceSessionId
     const [{ header }, seqMap, { origin }] = await Promise.all([store.stat(to), files.readSeqMap(journal.generation), lineageOf(source)])
     const physical = physicalSeqMap(seqMap, origin)

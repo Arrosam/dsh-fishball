@@ -124,6 +124,8 @@ const ROTATION = Object.freeze({
   stale: 'stale-plan',
   /** HistoryError.reason of a publish whose pointer no longer names the source (code LOG_CODE.publishFailed). */
   moved: 'pointer-moved',
+  /** HistoryError.reason of a manifest or session that disagrees with its journal before a rebind (code LOG_CODE.corrupt, §2.10 I4). */
+  ownership: 'ownership',
   /**
    * Free space the backup step requires, in copies of the old log: the backup and the successor, which
    * carries only the source's tail (§2.4 "enough free space for backup + successor").
