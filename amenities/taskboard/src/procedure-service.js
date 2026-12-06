@@ -6,13 +6,13 @@ import { SCHEDULE } from './constants/scheduling.js'
 import { STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { invalid, isRecord, refusal, transitionError } from './input.js'
-import { newId, openTaskIn, sessionsOut, taskIn } from './board-context.js'
-import { activeBindings, settleProcedure, unitSessions, withActivity, withChange } from './tasks.js'
+import { newId, openTaskIn, sessionsOut } from './board-context.js'
+import { settleProcedure, unitSessions, withActivity, withChange } from './tasks.js'
 import { stepCloseNotice } from './close.js'
 import { normalizeBlock } from './blocks.js'
 import { REVIEW, normalizeReview, reviewOf, workersRefusal } from './reviews.js'
 import { projection, resolveProject } from './projects.js'
-import { advanced, availableTo, createProcedure, deleteProcedure, isComplete, libraryEntry, procedureArgs, stepArgs, stepped, unstaffed, updateProcedure } from './procedures.js'
+import { advanced, availableTo, createProcedure, deleteProcedure, isComplete, libraryEntry, procedureArgs, stepArgs, stepped, updateProcedure } from './procedures.js'
 import { transitionRefusal } from './rules.js'
 
 export function createProcedureService({ board, closes, sessionsFor, taskOut }) {
@@ -67,12 +67,7 @@ export function createProcedureService({ board, closes, sessionsFor, taskOut }) 
       select: (binding) => closing.includes(binding.stepId),
       notice: stepCloseNotice,
     })
-    const doc = board.read()
-    const task = taskIn(doc, args.taskId)
-    return {
-      ok: true, revision: done.revision, task: taskOut(task.id), sessions: sessionsOut(done.results),
-      unstaffed: task.procedure ? unstaffed(task.procedure, activeBindings(doc, task.id)) : [],
-    }
+    return { ok: true, revision: done.revision, task: taskOut(args.taskId), sessions: sessionsOut(done.results) }
   }
 
   const libraryWrite = (change) => board.writeEntry(change, (doc, id) => ({

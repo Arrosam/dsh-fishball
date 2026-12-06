@@ -10,7 +10,7 @@ import { CODE } from './constants/transitions.js'
 import { forcedBlocked, forcedInProgress, waitEnded } from './rules.js'
 import { refusal, revisedTask } from './input.js'
 import { recordWatchEvents, WATCH_STATE } from './watches.js'
-import { advanced, changedStep, claimStep, currentSteps, isComplete, isEnded, resetSteps, stepReviews, unstaffed, withStep } from './procedures.js'
+import { advanced, changedStep, claimStep, currentSteps, isComplete, isEnded, resetSteps, stepReviews, withStep } from './procedures.js'
 
 export const isActive = (binding) => binding.endedAt === null
 export const activeBindings = (doc, taskId) => doc.bindings.filter((binding) => isActive(binding) && (taskId === undefined || binding.taskId === taskId))
@@ -19,10 +19,7 @@ export const anyIn = (sessions, state) => sessions.some((session) => session.sta
 
 /** A task whose status follows its procedure's steps (the owner, m06870): an open task with an incomplete procedure. */
 export const runsProcedure = (task) => task.procedure !== undefined && !isComplete(task.procedure) && !CLOSED_STATUSES.includes(task.status)
-/**
- * The task-like units the host's status rules, hooks and wakes act on, one code path for both (the owner,
- * m06860: a step is handled exactly like a task): a running procedure's unfinished current steps, else the task.
- */
+/** What the status rules, hooks and wakes act on (m06860: a step is a task): a running procedure's unfinished steps, else the task. */
 export const unitsOf = (task) => (runsProcedure(task) ? currentSteps(task.procedure).filter((step) => !isEnded(step)) : [task])
 export const unitOf = (task, unitId) => (unitId === undefined || unitId === task.id ? task : unitsOf(task).find((step) => step.id === unitId))
 /** A unit's own sessions: a step's, else every session of its task. */
@@ -98,11 +95,7 @@ function pruned(bindings) {
   return bindings.filter((binding) => !drop.has(binding))
 }
 
-/**
- * What a procedure task's steps make of it (the owner, m06870): the next stage opened once all current steps
- * ended (also repairing a board stored in between), its status the highest of its current steps' while the
- * procedure runs, and in_progress once it completes, to file the final review.
- */
+/** A procedure task by its steps (m06870): the next stage once all ended (repairs a crash too), the derived status, in_progress at the end. */
 function procedureChange(task) {
   if (!task.procedure || CLOSED_STATUSES.includes(task.status)) return undefined
   const procedure = advanced(task.procedure)
@@ -123,7 +116,7 @@ export function settleProcedure(doc, taskId, at) {
 /**
  * A verified attach (contract §3.1 rule 3), inside the writer: the binding, a todo task moved to
  * in_progress and a procedure step claimed in the same commit. An already-active pair answers the
- * existing binding. @returns {{doc, binding, from, to, unstaffed}}
+ * existing binding. @returns {{doc, binding, from, to}}
  */
 export function attach(doc, { taskId, targetId, endpointEpoch, sessionId, title, stepId }, { at, newId, closing }) {
   const index = doc.tasks.findIndex((task) => task.id === taskId)
@@ -132,7 +125,7 @@ export function attach(doc, { taskId, targetId, endpointEpoch, sessionId, title,
   // binding names) moved back to todo reaffirms an existing pair (one transition); in any other status it is a no-op.
   const matching = activeBindings(doc).find((binding) => sessionKey(binding) === sessionKey({ targetId, endpointEpoch, sessionId }))
   const existing = matching?.taskId === taskId ? matching : undefined
-  if (existing && (closing || unitOf(task, existing.stepId ?? undefined)?.status !== STATUS.todo)) return { doc, binding: existing, from: task.status, to: task.status, unstaffed: unstaffed(task.procedure, activeBindings(doc, taskId)) }
+  if (existing && (closing || unitOf(task, existing.stepId ?? undefined)?.status !== STATUS.todo)) return { doc, binding: existing, from: task.status, to: task.status }
   if ((matching && !existing) || closing) throw refusal(CODE.sessionAlreadyBound, 'sessionId')
   const binding = existing ?? {
     bindingId: newId(ID.binding), taskId, targetId, endpointEpoch, sessionId, title,
@@ -155,7 +148,7 @@ export function attach(doc, { taskId, targetId, endpointEpoch, sessionId, title,
     next = withTask(next, current, revisedTask(current, { procedure: withStep(current.procedure, unit.id, () => step) }, at))
   }
   next = settleProcedure(next, taskId, at)
-  return { doc: next, binding, from: task.status, to: next.tasks[index].status, unstaffed: unstaffed(next.tasks[index].procedure, activeBindings(next, taskId)) }
+  return { doc: next, binding, from: task.status, to: next.tasks[index].status }
 }
 
 export function closeBindings(doc, match, reason, at) {

@@ -67,16 +67,13 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
   const context = []
   const standing = []
   const members = new Set(actionable.flatMap((item) => item.taskIds ?? []))
-  // A notice covers its own unit only (a step's decision never masks a sibling step, the hostile review P1-B); an owner
-  // instruction sent between stops takes its task's other due units along in the same turn.
+  // A notice covers its own unit (never a sibling step); an owner instruction between stops takes its task's due units along.
   const covered = new Set(actionable.flatMap((item) => (item.taskIds ?? []).map((id) => item.stepId ?? id)))
   const riding = new Set(actionable.filter((item) => item.instruction).flatMap((item) => item.taskIds ?? []))
   for (const task of next.tasks) {
     if (held.has(task.id)) continue
     const sessions = sessionsOf(next, task.id, stateOf)
-    // Each unit (the task, or each step of its running procedure, the owner m06860) is woken by the same rules.
-    // A running procedure's task itself carries only the owner's Reopen, repeated while it is todo; its todo steps
-    // still wait for the first session.
+    // Each unit is woken by the same rules (m06860); a running procedure's task itself carries only the owner's Reopen.
     const ownerOnly = runsProcedure(task)
     for (const unit of ownerOnly ? [...unitsOf(task), task] : unitsOf(task)) {
       const step = unit === task ? null : unit

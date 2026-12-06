@@ -73,7 +73,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       // A close still owns its worker until stop/release finishes, even after detachment.
       const done = attach(doc, claim, { at, newId, closing: closes.owns(claim) })
       return {
-        doc: done.doc, bindingId: done.binding.bindingId, stepId: done.binding.stepId ?? null, from: done.from, to: done.to, unstaffed: done.unstaffed,
+        doc: done.doc, bindingId: done.binding.bindingId, stepId: done.binding.stepId ?? null, from: done.from, to: done.to,
         sessionState: sessions.stateOf(target.targetId, target.endpointEpoch, args.sessionId),
       }
     })

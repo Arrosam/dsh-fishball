@@ -151,10 +151,7 @@ function currentStep(procedure, stepId, statuses) {
 const mapSteps = (procedure, fn) => ({ ...procedure, stages: procedure.stages.map((stage, index) => ({ steps: stage.steps.map((step) => fn(step, index)) })) })
 /** `procedure` with step `stepId` replaced by `fn(step)`. */
 export const withStep = (procedure, stepId, fn) => mapSteps(procedure, (step) => (step.id === stepId ? fn(step) : step))
-/**
- * A step moved to another status: as a task's status change does (tasks.js withTasks), it leaves its block,
- * block reason and review behind unless `changes` names them; its history (workers, decision) stays.
- */
+/** A step moved to another status leaves its block, reason and review behind (as tasks.js withTasks does); its history stays. */
 export const changedStep = ({ block: _block, blockedReason: _reason, review_record: _record, endedAt: _ended, ...step }, changes) => ({ ...step, ...changes })
 const ended = (procedure, stepId, status, at, extra) => withStep(procedure, stepId, (step) => changedStep(step, { status, endedAt: at, ...extra }))
 
@@ -177,10 +174,6 @@ export function claimStep(procedure, bindings, stepId) {
   if (bindings.some((binding) => binding.stepId === stepId)) throw refusal(CODE.stepAlreadyStaffed, 'stepId')
   return stepId
 }
-
-export const unstaffed = (procedure, bindings) => (isIncomplete(procedure)
-  ? currentSteps(procedure).filter((step) => WORKING.includes(step.status) && !bindings.some((binding) => binding.stepId === step.id)).map((step) => step.id)
-  : [])
 
 /** A closed task's unfinished current steps start again from todo: their sessions are gone and their reviews void. */
 export const resetSteps = (procedure) => mapSteps(procedure, (step, index) => (
@@ -205,11 +198,7 @@ export function stepArgs(args) {
   return args
 }
 
-/**
- * The procedure after one taskboard_step change, and the steps whose sessions end (`closing`). `change.review()`
- * files a review step's record, `change.block(step)` the step's checked move to blocked. The stage advances when
- * the task settles (tasks.js settleProcedure), in the same commit.
- */
+/** One taskboard_step change and the steps whose sessions end (`closing`); the stage advances as the task settles (tasks.js). */
 export function stepped(procedure, change, { at, newId }) {
   if (!procedure) throw refusal(CODE.noProcedure, 'taskId')
   const { action, stepId } = change

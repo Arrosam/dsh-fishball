@@ -61,8 +61,7 @@ function lockedOf(task, to, sessions) {
 
 export function transitionRefusal({ task, to, sessions }) {
   const rearming = to === STATUS.watching && task.status === STATUS.watching
-  // A running procedure's own status is never set, not even to the one it has (E: refused, not ignored); blocked →
-  // blocked adds a hook only to a block nobody still waits on (a pending hook's question or a waiting session stays).
+  // A running procedure's status is never set (refused, not ignored); re-blocking never drops a pending question or wait.
   const holds = to === STATUS.blocked && (pendingHook(task) !== undefined || anyIn(sessions, SESSION_STATE.waiting))
   if (to === task.status && !rearming && !holds && !runsProcedure(task)) return undefined
   const allowed = allowedTargets(task, sessions)
