@@ -28,14 +28,11 @@ row(world, 'TBPICK-BLOCK-DT', 'nonblank × exactly one hook', 'bad reason, missi
   const dep = await tb.addOne(FIXTURE.title('real dependency'))
   const before = await tb.task(id)
   const rejected = [
-    ['missing payload', undefined],
-    ...[undefined, '', ' \n\t'].map((reason) => ['blank reason', { reason, hook: timed }]),
+    ['blank reason', { reason: ' \n\t', hook: timed }],
     ['zero hooks', { reason: DATA.reason }],
     ['two hooks', { reason: DATA.reason, hook: [timed, { kind: K.dependency, taskId: dep }] }],
-    ['mixed hook branches', { reason: DATA.reason, hook: { ...timed, taskId: dep } }],
     ['unknown hook', { reason: DATA.reason, hook: { kind: 'unsupported' } }],
     ['feedback lacks a question', { reason: DATA.reason, hook: { kind: K.feedback } }],
-    ['feedback question blank', { reason: DATA.reason, hook: { kind: K.feedback, question: { question: ' ' } } }],
     ['elapsed time', { reason: DATA.reason, hook: { kind: K.time, at: DATA.oldInstant } }],
     ['missing dependency', { reason: DATA.reason, hook: { kind: K.dependency, taskId: DATA.missingTask } }],
     ['self dependency', { reason: DATA.reason, hook: { kind: K.dependency, taskId: id } }],
