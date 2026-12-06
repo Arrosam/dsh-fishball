@@ -20,6 +20,23 @@ const { defer: DEFER } = HISTORY.rotation
 export const deferred = (reason, cause) => new HistoryError(HISTORY.logCode.deferred, reason, cause)
 
 /**
+ * The rebind blockers of manager `id`: any code defers. Asked within the manager's quiesce, a participant's own serial
+ * queue may be waiting on an activation the quiesce holds (a card answer resolving the manager): an answer that does not
+ * come in time defers too, which ends the quiesce and so breaks that wait instead of deadlocking.
+ * @throws {HistoryError} logCode.deferred (the codes, or DEFER.blockersLate)
+ */
+export async function admit(registry, id) {
+  let timer
+  const late = new Promise((resolve, reject) => { timer = setTimeout(() => reject(deferred(DEFER.blockersLate)), DEFER.blockersMs) })
+  try {
+    const codes = await Promise.race([registry.blockers(id), late])
+    if (codes.length > 0) throw deferred(codes.join(DEFER.blockersSeparator))
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
  * @param {{lockFile: string, store: import('./types.js').SessionStore,
  *   registry: {blockers(id: string): Promise<string[]>}, lock?: typeof withFileLock, durable?: object}} deps
  *   `lockFile` is `<home>/fishball/history/rotation` (HISTORY.files.lock); `durable` creates its folder (I7)
@@ -36,8 +53,7 @@ export function createFence({ lockFile, store, registry, lock = withFileLock, du
     try {
       return await exclusive(async () => {
         entered = true
-        const blockers = await registry.blockers(id)
-        if (blockers.length > 0) throw deferred(blockers.join(DEFER.blockersSeparator))
+        await admit(registry, id)
         const lease = await store.lease(id).catch((error) => { throw deferred(DEFER.lease, error) })
         // §2.8 layer 1: fn may keep the lease past the fence (the published source until its job ends).
         let kept = false

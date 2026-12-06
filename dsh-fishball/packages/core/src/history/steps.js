@@ -18,7 +18,7 @@ import { verifyArchive, verifyContext, verifyOwners } from './verify.js'
 import { eventsDigest } from './session-store.js'
 import { HISTORY } from './constants.js'
 import { codeOf, HistoryError } from './errors.js'
-import { deferred } from './fence.js'
+import { admit, deferred } from './fence.js'
 import { acceptedWrite } from './recovery.js'
 import { Crash } from './writer.js'
 import { selectionIn } from '../manager/session.js'
@@ -159,12 +159,15 @@ export function createSteps(deps) {
     async fence(journal, inside) {
       const plan = await currentPlan(journal)
       await manager.live()?.whenIdle()
-      const blockers = await registry.blockers(journal.sourceSessionId)
-      if (blockers.length > 0) throw deferred(blockers.join(ROTATION.defer.blockersSeparator))
+      await admit(registry, journal.sourceSessionId)
       const outcome = await manager.quiesce(() => fence.hold(journal.sourceSessionId, journal.frozenHead, async ({ events, keep }) => {
         const fresh = coverage(events, plan.lineage.previous, plan.lineage.origin)
         if (fresh?.boundary.compactionId !== plan.boundary.compactionId) return STALE
-        memoOf(journal.generation).frozen = events
+        // The switch compares with the pointer as read here, under the lock, so one an older core rewrote (without
+        // history's fields) still names the source and is not taken for a competitor.
+        const current = await files.readPointer()
+        if (current?.sessionId !== journal.sourceSessionId) throw new HistoryError(CODE.publishFailed, ROTATION.moved)
+        Object.assign(memoOf(journal.generation), { frozen: events, expected: current })
         const ended = await inside(await write(journal, STATE.fenced, { frozen: { head: events.at(-1).seq, digest: eventsDigest(events) } }))
         // §2.8 layer 1: the published source stays leased until the job ends, so no stale tab or delivery by
         // the old id can resume it while the successor is reopened and the references move.
@@ -219,10 +222,7 @@ export function createSteps(deps) {
      */
     async publish(journal) {
       const source = journal.sourceSessionId
-      await switchPointer(await previousPointer(source), pointerOf(journal), async () => {
-        const blockers = await registry.blockers(source)
-        if (blockers.length > 0) throw deferred(blockers.join(ROTATION.defer.blockersSeparator))
-      })
+      await switchPointer(memoOf(journal.generation).expected ?? await previousPointer(source), pointerOf(journal), () => admit(registry, source))
       return write(journal, STATE.published)
     },
 
@@ -299,8 +299,10 @@ export function createSteps(deps) {
 
   /**
    * The flip back after publication (§2.10): under the fence over the successor, only while it accepted no write after its
-   * staged head, the references move back, the source's kept lease goes (it resumes as the manager) and the previous
-   * pointer is published through the one switch; then rolled-back. A written successor keeps the pointer: paused.
+   * staged head and the generation owns both sessions (I4), the source's kept lease goes (it resumes as the manager) and
+   * the previous pointer is published through the one switch; then, outside the quiesce (a participant's queue may be
+   * waiting on an activation it holds), the references follow the pointer (`back`). A refused or failed switch leaves
+   * pointer and references together on the successor: paused (a written successor, a switch error) or retried (deferred).
    * @param {Function} quiesce the manager port's quiesce; start-up recovery passes one that quiesces nothing
    */
   async function flip(journal, failure, quiesce) {
@@ -308,7 +310,7 @@ export function createSteps(deps) {
     try {
       await quiesce(() => fence.hold(successor, stagedHead, async ({ events }) => {
         if (acceptedWrite(events, stagedHead)) throw new HistoryError(CODE.lateWrite)
-        await move(journal, successor, source)
+        await owned(journal)
         await release(journal.generation)
         await switchPointer(pointerOf(journal), await previousPointer(source))
       }))
@@ -324,7 +326,7 @@ export function createSteps(deps) {
       await release(journal.generation)
       memo.delete(journal.generation)
     }
-    return write(journal, STATE.rolledBack, { failure })
+    return back(journal, failure)
   }
 
   /**

@@ -119,7 +119,11 @@ const LOG = Object.freeze({
  */
 const ROTATION = Object.freeze({
   /** HistoryError.reason of a deferral (code LOG_CODE.deferred). */
-  defer: Object.freeze({ busy: 'busy', notOwned: 'not-owned', lock: 'lock', lease: 'lease', head: 'head', blockersSeparator: ',' }),
+  defer: Object.freeze({
+    busy: 'busy', notOwned: 'not-owned', lock: 'lock', lease: 'lease', head: 'head', blockersSeparator: ',',
+    /** fence.js admit: blockers that do not answer within blockersMs defer (a participant queue waiting on the quiesce). */
+    blockersLate: 'blockers-late', blockersMs: 10_000,
+  }),
   /** HistoryError.reason of a plan that no longer matches the log (code LOG_CODE.verifyFailed). */
   stale: 'stale-plan',
   /** HistoryError.reason of a publish whose pointer no longer names the source (code LOG_CODE.publishFailed). */

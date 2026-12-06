@@ -60,10 +60,18 @@ export function createRotation(deps) {
     files, writer, logger,
     flip: (current, why) => steps.flip(current, why, quiesce),
     // The pointer names the source after publication: something else moved it (or a flip crashed after its switch).
-    // Under the quiesce, so a live manager left on the successor follows the disk when it ends; then everything has
-    // followed the disk and no new rotation starts in this process (§2.10 I5).
+    // An empty quiesce first, so a live manager left on the successor follows the disk when it ends (a busy one defers:
+    // the next notice retries); then the references follow, outside it (a participant's queue may wait on an activation
+    // the quiesce holds), and no new rotation starts in this process (§2.10 I5).
     back: async (current, why) => {
-      const settled = await quiesce(() => steps.back(current, why))
+      try {
+        await manager.live()?.whenIdle()
+        await quiesce(async () => {})
+      } catch (error) {
+        if (error?.code === CODE.deferred) return current
+        throw error
+      }
+      const settled = await steps.back(current, why)
       stop(CODE.pointerMoved)
       return settled
     },
