@@ -31,8 +31,11 @@ export const CORE_SPLIT = Object.freeze({
 })
 /** fishball-shared's ui-seam (UI-UC-07 E1): SEAM_STATUS key → [core contracts export, member]. */
 export const SEAM_DRIFT = Object.freeze({ link: Object.freeze(['LINK', 'state']), connect: Object.freeze(['CONNECT', 'state']) })
-/** Core's browser entry and its own chunks, none of fishball-ui's (UI-UC-08; the native Fishball Settings section since 4c49f749). */
-export const CORE_CLIENT = Object.freeze({ file: 'client.js', moduleId: 'fishball-core', chunks: Object.freeze(['./client.fishball-settings.js', './client.settings.js']), partName: (file) => 'fbtest stand-in part ' + file, base: 'http://fishball-core.test/' })
+/**
+ * Core's browser entry and its own chunks, none of fishball-ui's (UI-UC-08; the native Fishball Settings
+ * section since 4c49f749; the settings kit, the settings pages' shared look and copy, since docs/design/settings-redesign).
+ */
+export const CORE_CLIENT = Object.freeze({ file: 'client.js', moduleId: 'fishball-core', chunks: Object.freeze(['./client.fishball-settings.js', './client.settings.js', './client.settings-kit.js']), partName: (file) => 'fbtest stand-in part ' + file, base: 'http://fishball-core.test/' })
 /** EP over profileContext.startedBundles (R-FIX-FUI F2): the UI guard rows read the same for every list, HMR on or off. */
 export const STARTED = Object.freeze([
   ['empty list (BVA: no bundle)', Object.freeze([])],
