@@ -3,12 +3,13 @@ import { appendPluginRecord } from '@deepseek-ai/dsh-session'
 import { HOST } from '../events/constants.js'
 import { REBIND, successorSeqOf } from '../history/rebind.js'
 import { isPluginNoticeFrom } from './notice-source.js'
+import { isOwnerSource } from './owner-source.js'
 
 export const MAIL_WAKE = Object.freeze({
   pluginId: 'fishball-mail-triage', prefix: 'fishball-mail-triage:', invalid: 'invalid-mail-wake',
   phase: Object.freeze({ handoff: 'handoff', admission: 'admission' }),
   delivery: Object.freeze({ pending: 'pending', admitted: 'admitted', dismissed: 'dismissed', unresolved: 'unresolved' }),
-  journalKind: 'mail-owner-stop', owner: 'owner', hash: 'sha256', hashEncoding: 'hex',
+  journalKind: 'mail-owner-stop', hash: 'sha256', hashEncoding: 'hex',
   event: Object.freeze({ splice: 'agent/inbox/spliced', restored: 'plugin:fishball-mail-wake-unarmed', stream: 'llm/stream' }),
   target: Object.freeze({ turn: 'next-turn', step: 'next-step' }), canceled: 'canceled', interrupted: 'interrupted',
   unavailable: 'mail wake durability unavailable',
@@ -19,7 +20,8 @@ const PARKED = Symbol('parked')
 const CLAIMED = Symbol('claimed')
 const INTERRUPTED = Symbol('interrupted')
 export const isMailNoticeMessage = (message) => isPluginNoticeFrom(message, MAIL_WAKE.pluginId)
-export const trustedOwnerMessage = (message) => message?.source?.kind === HOST.userSource && message.source.principal?.kind === MAIL_WAKE.owner
+// Only the owner's own typed message clears a locked Stop (owner-source.js says why that means no principal).
+export const trustedOwnerMessage = (message) => isOwnerSource(message)
 const canceledBy = (end, kind) => end?.kind === HOST.aborted && end.reason?.kind === kind
 
 /** Reconstruct the host's durable distinctions, not just an insertion index. */
@@ -305,7 +307,9 @@ export function createMailWake({ ctx, flush, persistStop, mayRun, hasMailGuard, 
     },
   })
 
-  return Object.freeze({ hydrateStop, prepare, register, allows, outcome, handoff, resumeAfterStop, refresh, participant, close() {
+  /** Whether an owner Stop holds mail wakes now (synchronous, so mail triage can show it without a hand-off attempt). */
+  const stopped = () => stop?.locked === true
+  return Object.freeze({ hydrateStop, prepare, register, allows, outcome, handoff, resumeAfterStop, stopped, refresh, participant, close() {
     revoke(state)
     for (const dispose of off) dispose()
   } })

@@ -26,6 +26,10 @@
  * `silent`), the batching of events to Fishball, written by core's settings page. Read at each
  * event, so a save applies to the next event without a restart.
  *
+ * NOTICE-JOURNAL (review 2026-12-08 finding 7): `noticeJournal.keys`, `.slackPercent` and `.maxMiB`, the
+ * notify journal's dedupe window, its compaction slack and its start-up read bound (manager/journal-limits.js).
+ * Read at each notice and at start-up; the service checks the values again at its own boundary.
+ *
  * Single sidebar URL: `exposure.url` is gone; a stored value is an unknown key, kept and never read. The
  * Fishball port is not core's: it is the instance's own setting (dsh-instance `childPort`, owner
  * 2026-12-06), which core's page only shows.
@@ -36,6 +40,7 @@ import { WAKE } from '../../contracts/constants.js'
 import { QUICK_ACCESS_FIELD } from '../settings/constants.js'
 import { MANAGER_PTC } from '../manager/ptc.js'
 import { HIGH_RISK } from '../asks/high-risk.js'
+import { NOTICE_JOURNAL } from '../manager/journal-limits.js'
 
 const text = () => Schema.string().volatile()
 /** A whole number of at least `min`; an absent or invalid stored value reads as `fallback` (`loose`). */
@@ -63,6 +68,8 @@ export const Config = Schema.object({
     classes: Schema.object(Object.fromEntries(Object.entries(WAKE.defaults.classes)
       .map(([type, word]) => [type, Schema.union(Object.values(WAKE.class)).default(word).loose()]))).volatile(),
   }),
+  [NOTICE_JOURNAL.setting]: Schema.object(Object.fromEntries(Object.entries(NOTICE_JOURNAL.defaults)
+    .map(([key, fallback]) => [key, wholeAtLeast(NOTICE_JOURNAL.bounds[key], fallback)]))),
 })
 
 /**
