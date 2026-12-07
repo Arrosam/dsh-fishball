@@ -93,10 +93,15 @@ export function createRotation(deps) {
   /** A plan declined before any id exists: one `abandoned` journal with its failure and no ids; undefined when the lock is busy. */
   const decline = (base, code) => unlessBusy(async () => writer.journal({ ...base, generation: await files.nextGeneration(await files.readPointer()), archives: [] }, STATE.abandoned, { failure: { code } }))
 
-  /** The attempt's staging journal after its commit ended in an error: abandoned under the lock, with the failure unless a deferral. */
+  /**
+   * The attempt's own journal after its commit ended in an error, by §2.0 settle's table on the journal and chat.json
+   * as on disk, under the lock: chat.json naming the successor (a switch that took effect, then an error such as the
+   * pointer lock's clean-up) publishes it, so a switched pointer is always rebound; anything else abandons it, with the
+   * failure unless a deferral. Undefined when the lock is busy: the staging journal stays for the next settle.
+   */
   function conclude(staged, error) {
     const code = codeOf(error)
-    return unlessBusy(async () => writer.journal(staged, STATE.abandoned, code === CODE.deferred ? {} : { failure: { code } }))
+    return unlessBusy(async () => settle(settleDeps, await files.readJournal(staged.generation), code === CODE.deferred ? undefined : { code }))
   }
 
   /** Finish a published generation; a failure keeps it published for the next job (forward only). */

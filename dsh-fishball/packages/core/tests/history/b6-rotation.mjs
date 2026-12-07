@@ -139,6 +139,37 @@ const PARKS = [
   ['inside the commit, right after the staging journal (control)', (rig, proc, park, ctl) => { ctl.fault = (arg) => arg.point === 'journal:staging' && arg.phase === 'after' }, false],
 ]
 
+/**
+ * P2 rows: [row, at the first switch ('before' | 'after' the rename), fault(rig) → the rejection (undefined: the real
+ * switch then refuses), expected]. expected.published: §2.0 settle row "staging, chat.json names its successor" →
+ * published, finished forward to done, never abandoned; expected.state / failure: abandoned with or without a
+ * failure, nothing rebound; expected.stops: an uncertain switch stops the coordinator (unchanged), the next start decides.
+ */
+const SWITCH = [
+  ['publish rejects after switching (EIO, not pointer-unknown)', 'after', () => eioError(), { published: true }],
+  ['publish rejects after switching (a deferral)', 'after', () => historyError(REQ.code.deferred, REQ.reason.lock), { published: true }],
+  ['publish rejects without switching (EIO before the rename)', 'before', () => eioError(), { state: REQ.abandoned, failure: true }],
+  ['a deferral right before the rename (a blocker appears)', 'before', (rig) => { rig.participants[0].codes = [R9.blocker] }, { state: REQ.abandoned, failure: false }],
+  ['pointer-unknown after the rename', 'after', () => historyError(REQ.code.pointerUnknown), { stops: true }],
+]
+/** The first manager.publish of proc rejects per a SWITCH row; rig.switched records whether chat.json named the successor. */
+function failSwitch(rig, proc, at, fault) {
+  const own = proc.manager.publish.bind(proc.manager)
+  let first = true
+  proc.manager.publish = async (next, ...rest) => {
+    if (!first) return own(next, ...rest)
+    first = false
+    if (at === 'before') {
+      const error = await fault(rig)
+      if (error) throw error
+      return own(next, ...rest)
+    }
+    await own(next, ...rest)
+    rig.switched = (await rig.pointer())?.sessionId === next.sessionId
+    throw await fault(rig)
+  }
+}
+
 /** Every stored session beyond the source and the unrelated one. */
 const created = (rig) => rig.store.ids().filter((id) => id !== rig.source && id !== B6.unrelated)
 
@@ -496,4 +527,54 @@ export function registerRotationCases() {
     } finally { await proc.rotation.close() }
   })
 
+  // ============================================================== review round 9 P2: the commit fails at the switch (DT)
+  for (const [row, at, fault, expected] of SWITCH) {
+    const outcome = expected.published ? 'published → done: every reference rebound to the successor, never abandoned, the coordinator not stopped'
+      : expected.stops ? 'the coordinator stops (unchanged): staging kept, chat.json the successor\'s, nothing more written in process; the next start finishes to done'
+        : 'abandoned ' + (expected.failure ? 'with' : 'without') + ' a failure, chat.json the source, nothing rebound, the coordinator not stopped'
+    caseTest('HT-ROT-DT-05', row, 'P2: ' + row + ' → ' + outcome, async () => {
+      const rig = await rigOf()
+      const f = await formats()
+      const proc = await rig.boot()
+      await proc.rotation.recover()
+      await proc.manager.load()
+      failSwitch(rig, proc, at, fault)
+      await proc.rotation.resume().catch(() => {})
+      await rig.quiet()
+      const journal = await rig.latest()
+      const succ = journal?.successor?.sessionId
+      assert.ok(succ, 'harness: no staging journal (' + journal?.state + ')')
+      if (at === 'after') assert.equal(rig.switched, true, 'harness: chat.json did not name the successor after the switch')
+      const changes = () => rig.participants.map((p) => p.changes.map((c) => c.from + '>' + c.to))
+      const states = () => rig.journalWrites.map((w) => w.state)
+      try {
+        if (expected.published) {
+          // Finished forward in this job, or by the next one (forward only); never abandoned.
+          if (journal.state === 'published') { proc.rotation.notice(LOG().trigger); await rig.until([REQ.done], 'done', R9.settleMs) }
+          assert.deepEqual(states(), REQ.success, 'journal writes')
+          assert.deepEqual(await rig.pointer(), { sessionId: succ, generation: journal.generation, manifest: REQ.manifestRef(journal.generation) }, 'chat.json')
+          assert.deepEqual(changes(), rig.participants.map(() => [rig.source + '>' + succ]), 'every participant rebound once to the successor')
+          assert.equal(proc.manager.live()?.id, succ, 'the live manager')
+          assert.equal(proc.log.count(f.stopped), 0, 'the coordinator stopped')
+        } else if (expected.stops) {
+          assert.deepEqual([journal.state, states()], ['staging', ['staging']], 'the stopped attempt moved on in process')
+          assert.equal((await rig.pointer())?.sessionId, succ, 'chat.json')
+          proc.rotation.notice(LOG().trigger)
+          await rig.quiet()
+          assert.deepEqual(states(), ['staging'], 'the stopped coordinator wrote again')
+          await proc.rotation.close()
+          const next = await rig.start()
+          await rig.until([REQ.done], 'done', R9.settleMs)
+          assert.deepEqual(changes(), rig.participants.map(() => [rig.source + '>' + succ]), 'every participant rebound once to the successor')
+          await next.rotation.close()
+        } else {
+          assert.equal(journal.state, expected.state)
+          assert.equal(Boolean(journal.failure?.code), expected.failure, 'failure ' + JSON.stringify(journal.failure))
+          assert.deepEqual(await rig.pointer(), { sessionId: rig.source }, 'chat.json')
+          assert.deepEqual(changes(), rig.participants.map(() => []), 'a participant was rebound')
+          assert.equal(proc.log.count(f.stopped), 0, 'the coordinator stopped')
+        }
+      } finally { await proc.rotation.close() }
+    })
+  }
 }
