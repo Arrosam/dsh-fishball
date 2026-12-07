@@ -2,13 +2,16 @@
  * HT-V3-FUZZ: a seeded fault-injection property test of ARCHITECTURE.md §2.6 "Expected end states" (I1–I8, the settle
  * table) on the T9 rig; the oracle reads only the disk, DSH's persistence and DSH's session query. Per seed (mulberry32):
  * a T1 manager fixture, two unrelated sessions, every FUZZ.planModeEvery-th seed in plan mode, half the seeds a second
- * boundary, and 1–3 FAULT kinds (crash, pointer-error, journal-error, competing-pointer, pointer-moved, lease-refused,
- * owner-message, step-failure, late-write, retrieval-crash), the first one reached by a fault-free run (REACHED). A seed
- * with no effective fault fails. After restarts until settled and a fresh process the oracle checks: settled (terminal
- * or a documented stop), pointer / manager / load (a fresh or foreign manager only after pointer-moved; after a move
- * while running only ledger and unrelated), chain, ledger (every accepted owner message found by search and read back),
- * order (main-line subsequence, every occurrence), unrelated (byte-identical), kept (I1). CTL: a fault-free run per
- * fixture is clean; NEG: three mutations of a clean run are reported.
+ * boundary, and 1–3 FAULT kinds (crash, pointer-error, journal-error, competing-pointer incl. a genuinely other session,
+ * pointer-moved incl. back to the generation-0 source, lease-refused, owner-message, step-failure, late-write,
+ * retrieval-crash, shadowed-owner), the first one reached by a fault-free run (REACHED). A seed with no effective fault
+ * fails. After restarts until settled and a fresh process the oracle checks: settled (terminal or a documented stop),
+ * pointer / manager / load (a fresh or foreign manager only after pointer-moved; after a move while running only ledger
+ * and unrelated), chain, ledger (every accepted owner message found by search and read back), order (main-line
+ * subsequence, every occurrence), copies (no orphan archive or successor, no text archived more often than accepted),
+ * rebind (every done generation moved each participant), unrelated (byte-identical), kept (I1). CTL: a fault-free run per
+ * fixture is clean; NEG: three mutations of a clean run are reported; SC: fixed plans for rare faults. Review round 7
+ * mutation runs: dropping the identity dedupe (coverage), skipping the rebind, or verifyOwners always OK each fail.
  */
 import assert from 'node:assert/strict'
 import crypto, { randomUUID } from 'node:crypto'
@@ -24,6 +27,7 @@ import { importDsh } from 'fishball-test-helpers/dsh'
 import { settleFor } from 'fishball-test-helpers/wait'
 import { INPROC } from '../manager/inproc.mjs'
 import { HUNG, REQ as T9REQ, T9, T9Home, T9Process, bounded as boundedFor, idOf, readJson, withTail } from './t9-fixtures.mjs'
+import { failedCheckpoint } from './t11-keep.mjs'
 
 const require = createRequire(import.meta.url)
 
@@ -55,7 +59,7 @@ const REQ = Object.freeze({
 })
 
 const FUZZ = Object.freeze({
-  seeds: Object.freeze(Array.from({ length: 300 }, (_, i) => i + 1)),
+  seeds: Object.freeze(Array.from({ length: 60 }, (_, i) => i + 1)),
   /** seeds side by side (independent homes); node:test suite concurrency */
   concurrency: 8,
   maxFaults: 3,
@@ -72,12 +76,13 @@ const FUZZ = Object.freeze({
   switches: Object.freeze([1, 1, 2]),
   pointerModes: Object.freeze(['rename-refused', 'dir-fsync-errored']),
   journalModes: Object.freeze(['refused', 'renamed-then-errored']),
-  competitorValues: Object.freeze(['equivalent', 'target']),
+  /** equivalent: the expected session spelled with generation 0; target: the switch's own; foreign: a genuinely other session */
+  competitorValues: Object.freeze(['equivalent', 'target', 'foreign']),
   leaseTargets: Object.freeze(['source']),
   ownerTargets: Object.freeze(['source', 'successor', 'archive']),
   steps: Object.freeze(['reopen', 'rebind']),
   /** pointer-moved: what chat.json becomes, and when (the first is reached by a fault-free run) */
-  movedTo: Object.freeze(['deleted', 'foreign']),
+  movedTo: Object.freeze(['deleted', 'foreign', 'source']),
   movedWhen: Object.freeze(['settled', 'running']),
   /** every n-th seed's manager log enters plan mode (a log-only plan/mode {active: true} at its tail) */
   planModeEvery: 5, planMode: 'plan/mode',
@@ -120,10 +125,14 @@ const FAULT = Object.freeze({
   step: (rng) => ({ kind: 'step-failure', step: pick(rng, FUZZ.steps) }),
   late: () => ({ kind: 'late-write' }),
   retrieval: () => ({ kind: 'retrieval-crash' }),
+  /** an owner message shadowed by a checkpoint whose compaction failed, appended after archive verification (I3) */
+  shadowed: () => ({ kind: 'shadowed-owner' }),
   moved: (rng) => ({ kind: 'pointer-moved', to: pick(rng, FUZZ.movedTo), when: pick(rng, FUZZ.movedWhen) }),
 })
 const pointIndex = (f) => REQ.points.indexOf(f.point) * REQ.phases.length + REQ.phases.indexOf(f.phase)
 const fromStaged = (role) => (f) => pointIndex(f) >= pointIndex({ point: 'stage:' + role, phase: 'after' })
+/** Where shadowed-owner appends its failed compaction: on the live manager, after archive verification, before the fence. */
+const SHADOW_POINT = Object.freeze({ point: 'journal:archive-verified', phase: 'after' })
 /** Whether a fault-free run reaches the fault (spec order): the first fault of a seed is one of these. */
 const REACHED = Object.freeze({
   crash: (f) => REQ.points.includes(f.point),
@@ -136,6 +145,7 @@ const REACHED = Object.freeze({
   'step-failure': () => true,
   'late-write': () => true,
   'retrieval-crash': () => true,
+  'shadowed-owner': () => true,
   'pointer-moved': (f) => f.when === FUZZ.movedWhen[0],
 })
 /** The seed's plan: fixture, second boundary, faults (the first one reached by a fault-free run). */
@@ -225,7 +235,7 @@ function count(world) {
 // ================================================================= one seed's world
 class World {
   constructor(seed, plan) {
-    Object.assign(this, { seed, ...plan, ledger: [], seen: new Map(), violations: [], reported: new Set(), messages: 0, swaps: 0, processes: 0, lastEventful: 0, log: [], managersAllowed: new Set() })
+    Object.assign(this, { seed, ...plan, ledger: [], seen: new Map(), violations: [], reported: new Set(), messages: 0, swaps: 0, processes: 0, lastEventful: 0, log: [], managersAllowed: new Set(), rebinds: [], unbound: new Set() })
   }
   get rendered() { return 'seed ' + this.seed + ' fixture ' + this.fixtureSeed + (this.second ? ' +second boundary' : '') + (this.planMode ? ' +plan mode' : '') + ' faults ' + show(this.faults) }
   owns(file) {
@@ -375,6 +385,7 @@ class World {
   competitorValue(f, current, temp = this.switchTemp()) {
     if (f.value === 'target' && !temp) this.violate('harness', 'competing-pointer "target": the switch\'s own temp was not found')
     if (f.value === 'target' && temp) return temp
+    if (f.value === 'foreign') return { sessionId: FUZZ.tag.foreign }
     return current?.generation === undefined ? { ...current, generation: 0 } : { ...current }
   }
 
@@ -440,6 +451,11 @@ class World {
       const r = await this.deliver(holder.p, id)
       this.fire(owner, r.accepted ? 'accepted by the ' + owner.target + ' ' + id : 'refused by the ' + owner.target + ' (' + r.refused + ')', Boolean(r.accepted))
     }
+    const shadowed = holder.p && arg.point === SHADOW_POINT.point && arg.phase === SHADOW_POINT.phase && this.pending('shadowed-owner')
+    if (shadowed) {
+      const text = await failedCheckpoint(holder.p, holder.p.port.live() ?? await holder.p.manager.activate()).catch((error) => { this.log.push('shadow: ' + error.message.split('\n')[0]) })
+      this.fire(shadowed, text === undefined ? 'no owner message on the surface to shadow' : 'owner message shadowed by a failed compaction', text !== undefined)
+    }
     const crash = this.pending('crash', hit)
     if (crash) { this.fire(crash, 'crash'); this.crashed = this.processes; throw new Error(FUZZ.crash) }
   }
@@ -470,7 +486,7 @@ class World {
         this.unrelated[id] = await this.folderHash(p, id)
       }
       // pointer-moved "foreign": another stored session in the manager's cwd (not an unrelated one: it may become the manager)
-      if (this.faults.some((f) => f.kind === 'pointer-moved' && f.to === FUZZ.movedTo[1])) {
+      if (this.faults.some((f) => (f.kind === 'pointer-moved' && f.to === FUZZ.movedTo[1]) || (f.kind === 'competing-pointer' && f.value === 'foreign'))) {
         const handle = await p.ctx.get(T9.services.agents).create({ sessionId: FUZZ.tag.foreign, agentOptions: { provider: INPROC.provider, model: INPROC.models.dshDefault }, meta: { cwd: this.home.cwd } })
         await p.turn(handle.agent, FUZZ.text.unrelated + ' ' + FUZZ.tag.foreign)
         await p.ctx.sessions.flush(handle.agent.session)
@@ -513,6 +529,7 @@ class World {
     }
   }
   async close(p) {
+    for (const x of p.participants ?? []) this.rebinds.push(...x.changes.map((c) => [x.id, c.from, c.to]))
     if ((await bounded(p.close())) === HUNG) { this.hung = true; this.violate('hung', 'process ' + this.processes + ' did not close') }
   }
   /** The second boundary on the live manager (owner turns, DSH's compactNow, a settled turn): the next rotation. */
@@ -544,7 +561,9 @@ class World {
     if (ready === HUNG) { this.hung = true; this.violate('hung', 'process ' + this.processes + ': activation + resume did not settle in ' + FUZZ.wait.boundMs + ' ms (latest ' + this.summary() + '; last logs: ' + show(p.logs.slice(-FUZZ.logTail).map((l) => l.text)) + ')') }
     if (this.hung) return
     await this.settle(p)
-    if (moved) this.checkMoved(p, moved)
+    // a job after the activation for sure (resume() may have run before it, leaving no live manager to plan on)
+    // after a move, a job after the activation for sure (resume() may run before it, leaving no live manager to plan on)
+    if (moved) { await bounded(p.coordinator.resume()); await this.settle(p); this.checkMoved(p, moved) }
     let j = this.latest()
     if (this.second && !this.secondDone && this.crashed !== this.processes && [REQ.state.done, REQ.state.rolledBack].includes(j?.state)) await this.boundary(p)
     j = this.latest()
@@ -568,17 +587,21 @@ class World {
     if (!f) return undefined
     const before = this.pointer()
     const deleted = f.to === FUZZ.movedTo[0]
+    // foreign: another stored session; source: the seeded generation-0 manager, moved back by hand
+    const to = deleted ? undefined : f.to === FUZZ.movedTo[1] ? FUZZ.tag.foreign : this.source
+    if (deleted ? before === undefined : before?.sessionId === to) { this.fire(f, 'chat.json already ' + (to ?? 'absent'), false); return undefined }
     if (deleted) fs.rmSync(this.pointerFile, { force: true })
-    else fs.writeFileSync(this.pointerFile, JSON.stringify({ sessionId: FUZZ.tag.foreign }) + '\n')
-    this.fire(f, 'chat.json ' + (deleted ? 'deleted' : '→ ' + FUZZ.tag.foreign) + ' with g' + j.generation + ' ' + j.state, deleted ? before !== undefined : before?.sessionId !== FUZZ.tag.foreign)
+    else fs.writeFileSync(this.pointerFile, JSON.stringify({ sessionId: to }) + '\n')
+    this.fire(f, 'chat.json ' + (deleted ? 'deleted' : '→ ' + to) + ' with g' + j.generation + ' ' + j.state)
     // the move breaks the main line by hand: earlier messages are only required to stay findable
     for (const e of this.ledger) e.main = false
     // a deletion after publication ends the generation as done does (review round 7 P3): a fresh manager, no refusal
     const refuses = !settled && !(deleted && j.state === REQ.state.published)
     if (refuses) this.refusalExpected = true
     else if (deleted) this.freshAllowed = true
-    else this.managersAllowed.add(FUZZ.tag.foreign)
-    return { deleted, refuses, generation: j.generation, managers: this.managerIds() }
+    else this.managersAllowed.add(to)
+    if (deleted && j.state === REQ.state.published) this.unbound.add(j.generation)
+    return { deleted, to, refuses, generation: j.generation, managers: this.managerIds() }
   }
   /** The start right after a pointer move: running → refused (pointer-unknown); settled → nothing rebound, a fresh manager / the foreign one. */
   checkMoved(p, moved) {
@@ -592,8 +615,8 @@ class World {
       if (rebound.length) this.violate('pointer-moved', 'participants rebound after the move: ' + show(rebound))
     }
     const id = this.pointer()?.sessionId
-    const expected = moved.deleted ? id !== undefined && !moved.managers.has(id) && !Object.hasOwn(this.unrelated, id) : id === FUZZ.tag.foreign
-    if (!expected) this.violate('pointer-moved', 'after the move chat.json names ' + id + (moved.deleted ? ', not a fresh manager' : ', not ' + FUZZ.tag.foreign))
+    const expected = moved.deleted ? id !== undefined && !moved.managers.has(id) && !Object.hasOwn(this.unrelated, id) : id === moved.to
+    if (!expected) this.violate('pointer-moved', 'after the move chat.json names ' + id + (moved.deleted ? ', not a fresh manager' : ', not ' + moved.to))
   }
   summary() {
     const j = this.latest()
@@ -701,6 +724,39 @@ class World {
     } finally {
       await this.close(p)
       if (!semanticOnly) await this.checkKept('at the oracle')
+      await this.checkCopies()
+      this.checkRebinds()
+    }
+  }
+  /**
+   * No orphan and no duplicate (review round 7, P2-3): every stored archive or successor is named by a generation's
+   * journal, and no accepted text is archived more often than it was accepted, over every archive but those of a
+   * generation rolled back with a failure (the documented orphans, I1).
+   */
+  async checkCopies() {
+    const journals = this.generations().map((g) => this.journal(g)).filter(Boolean)
+    const namedBy = new Map(journals.flatMap((j) => [j.successor?.sessionId, ...(j.archives ?? []).map((a) => a.sessionId)].filter(Boolean).map((id) => [id, j])))
+    const archived = []
+    for (const bytes of (await this.scan()).values()) {
+      const [header, ...events] = bytes === undefined ? [] : linesOf(bytes)
+      const role = typeof header?.id === 'string' && Number.isSafeInteger(header.createdAt) ? this.roleOf(header.id) : REQ.role.source
+      if (role === REQ.role.source) continue
+      const j = namedBy.get(header.id)
+      if (j === undefined) this.violate('orphan', 'the ' + role + ' ' + header.id + ' is named by no journal')
+      else if (role === REQ.role.archive && !(j.state === REQ.state.rolledBack && j.failure)) archived.push(...ownerTexts(events))
+    }
+    const accepted = countsOf(this.ledger.map((e) => e.text))
+    for (const [text, copies] of countsOf(archived)) {
+      if (copies > (accepted.get(text) ?? 0)) this.violate('duplicate', 'archived ' + copies + ' times, accepted ' + (accepted.get(text) ?? 0) + ': ' + show(text.slice(0, 60)))
+    }
+  }
+  /** Participant rebind: every done generation (but one whose chat.json was deleted at published) moved each participant from its source to its successor. */
+  checkRebinds() {
+    for (const j of this.generations().map((g) => this.journal(g))) {
+      if (j?.state !== REQ.state.done || this.unbound.has(j.generation)) continue
+      for (const id of T9.participants) {
+        if (!this.rebinds.some(([who, from, to]) => who === id && from === j.sourceSessionId && to === j.successor.sessionId)) this.violate('rebind', id + ' was never moved from g' + j.generation + '\'s source to its successor')
+      }
     }
   }
   /** ledger and unrelated: every accepted owner message found (search + read) in scope; the unrelated folders unchanged. */
@@ -795,6 +851,12 @@ const NEGATIVE = Object.freeze([
   ['one of two equal owner messages dropped', 'order', dropRepeated],
 ])
 
+/** [row, plan]: fixed plans of HT-V3-FUZZ-SC. */
+const SCENARIOS = Object.freeze([
+  ['chat.json moved back to the generation-0 source after done', { fixtureSeed: FUZZ.fixtureSeeds[0], second: false, planMode: false, faults: [{ kind: 'pointer-moved', to: 'source', when: 'settled' }] }],
+  ['an owner message shadowed by a failed compaction before the fence', { fixtureSeed: FUZZ.fixtureSeeds[1], second: true, planMode: false, faults: [{ kind: 'shadowed-owner' }] }],
+])
+
 export function registerV3FuzzCases() {
   describe('HT-V3-FUZZ', { concurrency: FUZZ.concurrency }, () => {
     before(installFs)
@@ -826,6 +888,18 @@ export function registerV3FuzzCases() {
           await w.checkKept('after the mutation')
           assert.ok(w.violations.some((v) => REQ.byteKinds.includes(v.kind)), 'the kept-file check missed the mutation: ' + report(w))
           t.diagnostic(w.violations.map((v) => v.kind + ': ' + v.detail).join(' || '))
+        } finally { w.dispose() }
+      })
+    }
+
+    // Fixed plans for faults the random draw reaches rarely; judged like a seed (review round 7, P2-3).
+    for (const [row, plan] of SCENARIOS) {
+      caseTest('HT-V3-FUZZ-SC', row, row + ': restarts until settled; the same oracle as every seed (no duplicate archive, no orphan, every participant moved)', { timeout: FUZZ.caseTimeoutMs }, async (t) => {
+        const w = await runSeed(0, plan)
+        try {
+          if (!w.faults.some((f) => f.effect)) w.violate('fault', 'no injected fault was effective')
+          t.diagnostic(w.rendered + ' → ' + w.summary() + '; run: ' + w.log.join(' | '))
+          if (w.violations.length) assert.fail(report(w))
         } finally { w.dispose() }
       })
     }

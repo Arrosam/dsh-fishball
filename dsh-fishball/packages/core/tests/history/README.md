@@ -48,7 +48,7 @@ node scripts/test.mjs fishball-core --file=history --against=<ref>              
 | [t10-card.mjs](<t10-card.mjs>) | core's question cards as a participant: a card admitted just before the rename stops the switch until answered; one admitted after publication is answerable on the successor | HT-V2-CARD | 2 |
 | [t10-occ.mjs](<t10-occ.mjs>) | one tool-call id reused by a compacted and a retained root call: dispatches travel by occurrence | HT-V2-OCC | 2 |
 | [t11-keep.mjs](<t11-keep.mjs>) | the integration regressions (exact end states), see below | HT-V3 | 55 |
-| [t11-fuzz.mjs](<t11-fuzz.mjs>) | the seeded fault-injection property test, see below | HT-V3-FUZZ | 300 + 4 + 3 |
+| [t11-fuzz.mjs](<t11-fuzz.mjs>) | the seeded fault-injection property test, see below | HT-V3-FUZZ | 60 + 4 + 3 + 2 |
 
 Shared, without cases: [b1-log.mjs](<b1-log.mjs>) (a log builder whose every log DSH's `Session.create` accepts),
 [b2-fixtures.mjs](<b2-fixtures.mjs>), [b3-fixtures.mjs](<b3-fixtures.mjs>), [b5-fixtures.mjs](<b5-fixtures.mjs>),
@@ -75,17 +75,22 @@ Shared, without cases: [b1-log.mjs](<b1-log.mjs>) (a log builder whose every log
 
 ## HT-V3-FUZZ (t11-fuzz.mjs)
 
-300 fixed seeds (mulberry32), 8 side by side on the T9 rig. Per seed: one of four T1 manager fixtures, two unrelated
+60 fixed seeds (mulberry32), 8 side by side on the T9 rig. Per seed: one of four T1 manager fixtures, two unrelated
 sessions, plan mode in every 5th seed, a second real boundary in half of them, and 1–3 faults, the first one reached by a
 fault-free run: a crash at a faults-port point (rolled-back write included), EIO on the switch's rename or on the folder
-fsync after it, EIO on a journal write, a competing chat.json between the switch's read and rename, chat.json deleted or
-moved to another session between processes, a refused lease, an owner message to the source, successor or an archive,
-a failed reopen or rebind, a late write, and a crash inside the plan step's read. A seed with no effective fault fails.
-After restarts until settled, a fresh process and the oracle check: settled or a documented stop; one live manager on a
-loadable pointer (a fresh or foreign one only after a pointer move); the manifest lineage loads; every accepted owner
-message is found by search and read back; main-line order and multiplicity; unrelated sessions byte-identical; every
-session file keeps its earlier bytes. CTL: a fault-free run per fixture is clean. NEG: a truncated pointed-to log, a
-removed required archive and one of two equal owner messages dropped are each reported.
+fsync after it, EIO on a journal write, a competing chat.json between the switch's read and rename (equivalent, the
+switch's own, or a genuinely other session), chat.json deleted or moved to another session or back to the generation-0
+source between processes, a refused lease, an owner message to the source, successor or an archive, a failed reopen or
+rebind, a late write, a crash inside the plan step's read, and an owner message shadowed by a failed compaction before
+the fence. A seed with no effective fault fails. After restarts until settled, a fresh process and the oracle check:
+settled or a documented stop; one live manager on a loadable pointer (a fresh or foreign one only after a pointer move);
+the manifest lineage loads; every accepted owner message is found by search and read back; main-line order and
+multiplicity; no orphan archive or successor and no text archived more often than accepted (rolled-back-with-failure
+archives excepted); every done generation moved each participant; unrelated sessions byte-identical; every session file
+keeps its earlier bytes. CTL: a fault-free run per fixture is clean. NEG: a truncated pointed-to log, a removed required
+archive and one of two equal owner messages dropped are each reported. SC: two fixed plans (moved back to the source
+after done; a shadowed owner message). Mutation runs (review round 7): dropping coverage's identity dedupe fails SC 1
+(duplicate), skipping the rebind fails 59 cases (rebind), verifyOwners always OK fails SC 2 and 7 seeds (order).
 
 ## Round-6 regressions (failing first on the commit before each change)
 

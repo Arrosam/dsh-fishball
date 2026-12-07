@@ -336,7 +336,7 @@ const textsOf = (e) => (e.data?.content ?? e.data?.message?.content ?? []).filte
 /** What a failed checkpoint shadows: [name, predicate(event, events)]. */
 const SHADOWED = Object.freeze({ owner: ['an owner message', (e) => isOwnerMessage(e)] })
 /** On the live manager: a compaction whose checkpoint replaces the latest `shadowed` surface node and whose end carries data.error; answers that node's text. */
-async function failedCheckpoint(p, agent, [what, accepts] = SHADOWED.owner) {
+export async function failedCheckpoint(p, agent, [what, accepts] = SHADOWED.owner) {
   const session = agent.session
   const events = session.snapshotEvents()
   const lastEnd = events.findLast((e) => e.type === FC.event.end && e.data?.error === undefined)
