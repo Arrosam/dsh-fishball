@@ -8,7 +8,7 @@ rules it serves.
 ## Modules
 
 Modules marked † live in [dsh-test-support](<../../../test-support/README.md>) (shared with the connector and
-instance helpers) and are re-exported here; `./dsh-primitives` and `./dsh-patch` bind them to the current DSH,
+instance helpers) and are re-exported here; `./dsh-primitives` and `./dsh-patch` bind them to the current DSH, `./fake-llm` binds the scripted model to `./runtime`'s DSH,
 `./bind` uses its `SdkBinder`, `./dsh-host` its `cleanups` and `tempRoot`.
 
 | module | what it gives |
@@ -20,7 +20,7 @@ instance helpers) and are re-exported here; `./dsh-primitives` and `./dsh-patch`
 | `./wait` † | `until`, `settle`, `settleFor`, `sleep`, `spin`, `deferred` |
 | `./packages` | the package catalogue (`packages`, `packageByName`, `exportPath`, `REPO`, `WORKSPACE_ROOT`) |
 | `./runtime` | `RUNTIME` (FBTEST_DSH_RUNTIME, else the current DSH's), `importRuntime(name)`, `runtimeFile(name, file)` |
-| `./fake-llm` | the scripted model row (`FAKE`, `FAKE_MODELS`, `FAKE_WINDOW`, `REQUEST_PLACEHOLDER`, `FAKE_LLM_MODULE`, `model`, `chunksFor`, `FakeAdapter`) |
+| `./fake-llm` † | the scripted model row DSH loads (`FAKE_LLM_MODULE`): dsh-test-support's `./fake-llm` bound to `./runtime`'s `LlmAdapter` (`FakeAdapter`, `apply`); its `model`, `chunksFor`, `FAKE`, `FAKE_MODELS`, `FAKE_WINDOW`, `REQUEST_PLACEHOLDER`, `FAKE_LLM`, `FAKE_LLM_ENV` re-exported |
 | `./dsh-world` | a booted standalone DSH in a child process: `bootWorld(home, {packages, env, extension, overlay})`, `scenario(label, steps, options)`, `newHome(label)`, `removeHome`; base ops in `dsh-world-child.mjs`; a call settles when the child disconnects |
 | `./world-home` | `WorldHomeHelper(root)`: `allocate(label)` (one path component), `contains(home)`, `remove(home)` (own allocations only), `root()`; `TEST_HOMES`, `HOMES` |
 | `./pending-requests` † | `PendingRequests`: `request(send, {timeoutMs, timeoutError})`, `resolve`/`reject(id, …)` (false when late), `rejectAll(error)` once a peer is gone |

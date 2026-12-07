@@ -44,12 +44,14 @@ SDK binding hook, temp folders, waits). This package is the one home both sides 
 | `./pending-requests` | `PendingRequests`: request/reply by id, settled once (reply, timeout, failed send, peer gone) | Fishball (the DevTools client needs it) |
 | `./frozen` | `FrozenObjectHelper` / `FrozenDataHelper`, `frozenObjects`, `frozenData` | Fishball class; inline copies on the connector side |
 | `./temp-path`, `./temp-dirs`, `./scope` | `tempPath(target, {root, allowRoot, boundary})`; `TempDirsHelper`, `canonicalTmp`, `tempRoot(scope, prefix)`; `cleanups(t)` (one LIFO cleanup stack per test) | three copies of cleanups / tempRoot / canonicalTmp (Fishball, instance, connector adapter tests) |
+| `./fake-llm`, `./fake-llm-constants` | the scripted model (no network): `model` (one state object per process, on globalThis: queues, approval / question plans, markers, holds, windows, lookup failures), `chunksFor(steps)` (`{text}`, `{tool, args, id?}`, `{tool, rawArgs}`, `{fail}`, `finish: 'max-tokens'`, `{text, deltas, delayMs}`), `fakeLlmRow(LlmAdapter)` → `{FakeAdapter, name, inject, apply}` (the caller passes DSH's base class); `FAKE`, `FAKE_MODELS`, `FAKE_WINDOW`, `REQUEST_PLACEHOLDER`, `FAKE_LLM`, `FAKE_LLM_ENV` in the side-effect-free constants module | two diverged copies (fishball-test-helpers `fake-llm`, the connector helpers' `dsh/fake-llm-row`), merged 2026-12-08 keeping the Fishball superset |
 | `./wait` | `sleep`, `until(predicate, timeoutMs, stepMs)`, `untilOrFail(predicate, timeoutMs, what, stepMs)`, `spin`, `settle(rounds)`, `settleFor(ms)`, `deferred()` | two copies |
 
 ## What stays out
 
 Anything that names a side or a DSH selection policy: DSH version discovery and release matrices,
-case naming (`[DSH v]` vs `[SDK v]`), DSH worlds and workers, fake connectors and models, scripted
+case naming (`[DSH v]` vs `[SDK v]`), DSH worlds and workers, fake connectors, the row module DSH loads for
+the fake model (each side binds `./fake-llm` to its own DSH's `LlmAdapter`), scripted
 pages and their side-specific services (layout, remote, configForms…), what a side does in Chromium (served origins, DSH's styles, measuring, cookies), package catalogues and the runner. The
 instance helpers' deadline-free waits (`gate`, `hold`, `until(cond, step)`) have a different
 contract from `./wait` and stay there.
