@@ -39,9 +39,9 @@ node scripts/test.mjs fishball-core --file=history --against=<ref>              
 | [b8-row.mjs](<b8-row.mjs>) | `row.js` in a cordis wrapper mount: Config identity, absent config, scope, dispose | HT-ROW | 4 |
 | [b8-patch.mjs](<b8-patch.mjs>) | core's patch through `DshPatchHelper`: session-query-sqlite keys, preset rows `tool-session-query` and `history-trim`, package exports | HT-PAT | 13 |
 | [b6-fence.mjs](<b6-fence.mjs>) | `fence.js`: refusals in order (lock, blockers, lease, head) → history-deferred, nothing held; minHead H / H + 1; released on resolve and reject; exclusive() re-entrant only within its own async chain; HT-V2-DIR: the lock's folder made durable first | HT-FEN, HT-V2-DIR | 12 |
-| [b6-rotation.mjs](<b6-rotation.mjs>) | `rotation.js` on the B6 rig: observe → jobs, job gating, the happy path in one table case (three journal writes, journal, pointer, archive, manifest, seqmap, successor, rebind, order, end state), deferral storms (ST-20), a compaction between plan and fence (ST-21), the retry backoff (ST-22), failure per point (a deferral before the commit leaves nothing, a failure after it is abandoned, a published one finished forward) | HT-ROT | 34 |
-| [b6-recovery.mjs](<b6-recovery.mjs>) | the settle table (one row per state × chat.json class; only a corrupt journal fails closed), published changed by hand, chat.json deleted at every pre-publish point (REC-ST-03), a crash at every faults-port point (CRASH-ST-01) | HT-REC, HT-CRASH | 20 |
-| [t9-integration.mjs](<t9-integration.mjs>) | T9 rig: the quiesce slot (PORT-ST-01), the old lease kept from publication to done and released otherwise (L1), the replaced id resolving to the manager (L2), end-seed is not a late write (L3), the real compactNow trigger, createHistory without its row, a second process's lease (INT), a published pointer moved back by hand and a second process mid-generation (REV) | HT-PORT, HT-T9, HT-INT, HT-REV | 15 |
+| [b6-rotation.mjs](<b6-rotation.mjs>) | `rotation.js` on the B6 rig: observe → jobs, job gating, the happy path in one table case (three journal writes, journal, pointer, archive, manifest, seqmap, successor, rebind, order, end state), deferral storms (ST-20), a compaction between plan and fence (ST-21), the retry backoff (ST-22), failure per point (a deferral before the commit leaves nothing, a failure after it is abandoned, a published one finished forward); round 9: where a job holds the process lock (DT-04), settle meeting a busy lock (ST-23), the switch failing, decided by chat.json (DT-05) | HT-ROT | 43 |
+| [b6-recovery.mjs](<b6-recovery.mjs>) | the settle table (one row per state × chat.json class; only a corrupt journal fails closed), published changed by hand, chat.json deleted at every pre-publish point (REC-ST-03), a crash at every faults-port point (CRASH-ST-01), recover() over a busy process lock (REC-BVA-01, round 9) | HT-REC, HT-CRASH | 22 |
+| [t9-integration.mjs](<t9-integration.mjs>) | T9 rig: the quiesce slot (PORT-ST-01), the old lease kept from publication to done and released otherwise (L1), the replaced id resolving to the manager (L2), end-seed is not a late write (L3), the real compactNow trigger, createHistory without its row, a second process's lease (INT), core's plugin reload while a job waits for whenIdle (INT-08, round 9), a published pointer moved back by hand and a second process mid-generation (REV) | HT-PORT, HT-T9, HT-INT, HT-REV | 16 |
 | [t9-kill.mjs](<t9-kill.mjs>) | a child process SIGKILLed right after the pointer rename; a fresh process carries the generation to done, one manager, no lease stuck | HT-KILL | 1 |
 | [t9-flush.mjs](<t9-flush.mjs>) | the live trigger's settled attempt not yet written by DSH when the job reads the log: readCold flushes it, the generation reaches done | HT-FLUSH | 1 |
 | [t9-mailguard.mjs](<t9-mailguard.mjs>) | core's mail guard on the session-query tools of a booted DSH: off without a mail notice, on with one (all five tools), and after a rotation off when the notice was archived, on when carried | HT-MAILGUARD | 9 |
@@ -121,3 +121,12 @@ after done; a shadowed owner message). Mutation runs (review round 7): dropping 
 | P3 the trigger stale after a re-plan | HT-ROT-ST-20 / ST-21 (trigger = the recorded plan's boundary) |
 | a deferral storm leaves at most one recorded attempt; retries are spaced | HT-ROT-ST-20, HT-ROT-ST-22 |
 
+## Round-9 regressions (failing first on 7317c1ac, `--against`)
+
+| finding | cases |
+|---|---|
+| P1 R1 the process lock held while a job waits for whenIdle or plans | HT-ROT-DT-04 (whenIdle, cold read; the commit row is a control that passes on 7317c1ac) |
+| P1 R2 recover() rejects on a busy process lock | HT-REC-BVA-01 (busy for tries − 1 takes / for all tries); a corrupt journal still rejects: HT-REC-DT-01 |
+| P1 R3 a busy lock at a job's settle stops the coordinator | HT-ROT-ST-23 |
+| P1 R4 core's reload: the second core's start refused | HT-INT-08 |
+| P2 publish rejects after the pointer switched → abandoned | HT-ROT-DT-05 (after the rename: EIO, a deferral; the before-the-rename and pointer-unknown rows are controls that pass on 7317c1ac) |
