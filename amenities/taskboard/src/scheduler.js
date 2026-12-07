@@ -29,8 +29,9 @@ const causeStands = (cause, byId, held = new Set()) => !cause.taskIds?.length
  * change that rides along only beside another cause), else a notice's own text.
  */
 const entryCause = (taskId, text, { context, stepId, streak } = {}) => ({ taskIds: [taskId], text, entry: true, ...(context ? { context } : {}), ...(stepId ? { stepId } : {}), ...(streak ? { streak } : {}) })
-const causeOf = ({ taskIds = [], text, closed, instruction, watchId, stepId }) => ({
+const causeOf = ({ taskIds = [], text, closed, instruction, watchId, stepId, streak }) => ({
   taskIds, text, ...(closed ? { closed } : {}), ...(instruction ? { instruction } : {}), ...(watchId !== undefined ? { watchId } : {}), ...(stepId ? { stepId } : {}),
+  ...(streak ? { streak } : {}),
 })
 /**
  * A unit's wakes in a row (`wakes[unitId].streak`): `prior` plus this one, or the first since it became due.
@@ -44,7 +45,8 @@ function causeText(causes, now) {
   const entries = causes.filter((cause) => cause.entry)
   // The heading counts tasks; a task's due steps are entries of it.
   const notice = () => boardNotice(entries.map(({ text }) => text), {
-    tasks: new Set(entries.map(({ taskIds }) => taskIds[0])).size, streak: longest(entries.flatMap(({ streak }) => (streak ? [streak] : []))), now,
+    // Every woken unit's streak counts, a standing owner instruction's too (it rides beside the entries).
+    tasks: new Set(entries.map(({ taskIds }) => taskIds[0])).size, streak: longest(causes.flatMap(({ streak }) => (streak ? [streak] : []))), now,
   })
   return [...(entries.length ? [notice()] : []), ...causes.filter((cause) => !cause.entry).map(({ text }) => text)].filter(Boolean).join(batchSeparator)
 }
@@ -115,8 +117,8 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
         if (owner) {
           const repeat = (owner.repeats ?? 0) + 1
           repeats.set(unit.id, repeat)
-          counted(unit.id)
-          standing.push(causeOf({ taskIds: [task.id], text: WAKE_TEXT.ownerRepeat(repeat) + '\n' + owner.text, instruction: true, stepId: step?.id }))
+          const streak = counted(unit.id)
+          standing.push(causeOf({ taskIds: [task.id], text: WAKE_TEXT.ownerRepeated(repeat, owner.text), instruction: true, stepId: step?.id, streak }))
         } else {
           const streak = counted(unit.id)
           entries.push(entryCause(task.id, wakeEntry({ task, sessions, step, now, streak }), { stepId: step?.id, streak }))
