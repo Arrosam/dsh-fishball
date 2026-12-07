@@ -16,7 +16,7 @@ const REQ = Object.freeze({
   /** Unknown states fail closed (§2.1). */
   notStates: Object.freeze(['backed-up', 'paused', 'idle']),
   fencedAction: 'stageSuccessor',
-  successor: Object.freeze({ headTurn: 1, headStep: 1, systemSource: 'system-prompt', draftId: 'session-fishball-successor-draft' }),
+  successor: Object.freeze({ headTurn: 1, headStep: 1, systemSource: 'system-prompt' }),
   /** The native operational state compared at the hand-off (§2.5 I3). */
   operationalState: Object.freeze(['goal', 'plan', 'permissions', 'todos', 'inbox', 'worktree']),
   reseed: Object.freeze({ all: Object.freeze(['goal/change', 'plan/mode']), latest: Object.freeze(['permission/preset', 'todo/write', 'working-directory/change']) }),
@@ -81,7 +81,7 @@ export function registerContractCases() {
     assert.equal(new Set(actions).size, actions.length, actions.join(', '))
     assert.equal(h.transitions.fenced.action, REQ.fencedAction)
   })
-  caseTest('HT-CON-EP-11', 'successor', 'HISTORY.successor is {headTurn 1, headStep 1, systemSource system-prompt, draftId, reseed {all, latest}, state [goal, plan, permissions, todos, inbox, worktree]}; checkpointSource compact-checkpoint', async () => {
+  caseTest('HT-CON-EP-11', 'successor', 'HISTORY.successor is {headTurn 1, headStep 1, systemSource system-prompt, reseed {all, latest}, state [goal, plan, permissions, todos, inbox, worktree]}; checkpointSource compact-checkpoint', async () => {
     const h = await history()
     const { reseed, state, ...rest } = h.successor
     assert.deepEqual([...state], [...REQ.operationalState])

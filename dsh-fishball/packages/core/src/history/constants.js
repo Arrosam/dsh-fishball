@@ -188,7 +188,6 @@ export const HISTORY = Object.freeze({
     reseed: Object.freeze({ all: Object.freeze(['goal/change', 'plan/mode']), latest: Object.freeze(['todo/write', 'working-directory/change', 'permission/preset']) }),
     /** Projection units that drive the agent (I3): the successor's must equal the source's; statistics, usage, title differ. */
     state: Object.freeze(['goal', 'plan', 'permissions', 'todos', 'inbox', 'worktree']),
-    draftId: 'session-fishball-successor-draft', // freshPlan's in-memory successor; never stored
   }),
   logCode: LOG_CODE,
   log: LOG,

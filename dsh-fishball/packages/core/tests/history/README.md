@@ -24,7 +24,7 @@ node scripts/test.mjs fishball-core --file=history --against=<ref>              
 
 | module | covers | ids | cases |
 |---|---|---|---|
-| [contracts.mjs](<contracts.mjs>) | `constants.js` HISTORY (transition table, terminal states done / rolled-back, successor reseed kinds and draftId), `config.js` Config, `schema.js`'s six schemas (journal shape, frozen bytes / sha256; backed-up and paused are not states) | HT-CON | 75 |
+| [contracts.mjs](<contracts.mjs>) | `constants.js` HISTORY (transition table, terminal states done / rolled-back, successor reseed kinds), `config.js` Config, `schema.js`'s six schemas (journal shape, frozen bytes / sha256; backed-up and paused are not states) | HT-CON | 75 |
 | [b4-durable.mjs](<b4-durable.mjs>) | `durable.js` createDurableFiles over a spy fs port: atomic fsynced JSON, bounded reads, makeDirectory fsyncing every ancestor; no remove | HT-DUR | 18 |
 | [b4-journal.mjs](<b4-journal.mjs>) | `journal.js` legalTransition (published only forward, nothing leaves done or rolled-back), readPointer per content, writePointer through swap, journal / manifest / seqmap round trips, fail-closed reads, nextGeneration | HT-JNL | 53 |
 | [b2-archive-events.mjs](<b2-archive-events.mjs>) | `archive-events.js` archiveEvents: the importer-shaped log judged by DSH's `Session.create` and stored-V4 check | HT-AEV | 13 |

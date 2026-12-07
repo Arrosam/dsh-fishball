@@ -114,11 +114,11 @@ Round 6 narrowed the feature (owner decision, 2026-12-07): **after publication a
 
 | State | Action | Next |
 | --- | --- | --- |
-| `pending` | plan: wait for the live manager to be idle (a still-open turn defers), read the log cold, compute coverage and the archive plan, **build the successor in memory and run `verifyContext` and `verifyOwners` on it** (P2-B: a rotation that would be declined writes no archive), journal the archive ids | `planned` |
+| `pending` | plan: wait for the live manager to be idle (a still-open turn defers), read the log cold, compute coverage and the archive plan, **build the successor in memory and run `verifyContext` and `verifyOwners` on it** (P2-B: a rotation that would be declined writes no archive; the checked build is kept for the job), journal the archive ids | `planned` |
 | `planned` | stage the archive (`SessionStore.stage`: idempotent by digest; a stored strict prefix of the planned events, a write cut short by a crash, is resumed) | `archived` |
 | `archived` | `verifyArchive`: tiling, identity, parity, discovery probe | `archive-verified` |
 | `archive-verified` | fence: `whenIdle`, blockers, `manager.quiesce`, `fence.hold(source)` (process lock, blockers again, write lease, frozen read ≥ `frozenHead`); a stale plan is planned again; journal `frozen` = head + the log file's bytes and sha256 (no copy) | `fenced` |
-| `fenced` | successor: build from the frozen log, `verifyContext` (model context, native operational state, direct replies) and `verifyOwners` (I3), journal its id/head/digest, stage it, write seqmap and manifest | `successor-staged` |
+| `fenced` | successor: the plan's checked build when the frozen head is the planned one (append-only: the same log), else build from the frozen log, `verifyContext` (model context, native operational state, direct replies) and `verifyOwners` (I3), journal its id/head/digest, stage it, write seqmap and manifest | `successor-staged` |
 | `successor-staged` | publish: the pointer switch (I2) with the blockers and the written outputs re-checked right before the rename | `published` (commit point) |
 | `published` | finish: reopen the successor (attached), ownership (I4), rebind every participant forward | `done` |
 

@@ -105,9 +105,10 @@ export function createSteps(deps) {
   }
 
   /**
-   * A plan over the log now, under a new archive id. Its successor is checked in memory first, so a declined rotation
-   * writes no archive (no disk and no duplicate search hits per compaction); the fence checks again on the frozen log.
-   * A turn still open defers: a log ending inside a turn is never a valid successor.
+   * A plan over the log now, under a new archive id. Its successor is built and checked in memory first, so a declined
+   * rotation writes no archive (no disk and no duplicate search hits per compaction). The build is kept with the plan:
+   * a fence that freezes this very log stages it (the log is append-only, so the same head is the same log); a grown
+   * log is built and checked again. A turn still open defers: a log ending inside a turn is never a valid successor.
    */
   async function freshPlan(journal) {
     await manager.live()?.whenIdle()
@@ -115,8 +116,8 @@ export function createSteps(deps) {
     const plan = await planOf(journal, events, newId(HISTORY.archiveIdPrefix))
     if (plan === undefined) return plan
     if (events.findLast(({ type }) => type === EVENT.turnStart || type === EVENT.turnEnd)?.type === EVENT.turnStart) throw deferred(ROTATION.defer.busy)
-    await checkedSuccessor(events, plan, HISTORY.successor.draftId, plan.header.createdAt)
-    return plan
+    const draft = { id: newId(), createdAt: now(), head: plan.frozenHead }
+    return { ...plan, draft: { ...draft, built: await checkedSuccessor(events, plan, draft.id, draft.createdAt) } }
   }
 
   /** Journal `plan` (its archive ids before any is staged) and keep it for the later steps. */
@@ -184,10 +185,12 @@ export function createSteps(deps) {
     async stageSuccessor(journal) {
       const plan = await currentPlan(journal)
       const { frozen } = memoOf(journal.generation)
-      const id = journal.successor?.sessionId ?? newId()
+      // The plan's checked build when the fence froze the log it was built from; else built and checked here.
+      const draft = journal.successor === undefined && plan.draft?.head === frozen.at(-1).seq ? plan.draft : undefined
+      const id = draft?.id ?? journal.successor?.sessionId ?? newId()
       // One clock read: the header's createdAt and the title's start (owner Q11) are the same instant; a kept successor's own.
-      const createdAt = (journal.successor && (await store.stat(id))?.header.createdAt) ?? now()
-      const built = await checkedSuccessor(frozen, plan, id, createdAt)
+      const createdAt = draft?.createdAt ?? (journal.successor && (await store.stat(id))?.header.createdAt) ?? now()
+      const built = draft?.built ?? await checkedSuccessor(frozen, plan, id, createdAt)
       // Record before create (§2.1), with what it will hold: the ownership checks compare it.
       const intent = { sessionId: id, stagedHead: built.events.at(-1).seq, digest: eventsDigest(built.events) }
       journal = await write(journal, STATE.fenced, { successor: intent })
