@@ -346,3 +346,62 @@ Focus: <focus | none set: review your current work and the sessions you manage>.
 Options: A. do the focus work; B. nothing useful to do → end the turn with no message (it still counts toward the limit).
 At the end, call heartbeat_focus to set the next heartbeat's focus.
 ```
+
+## 9. Code changes needed (not implemented)
+
+Ordered by dependency. "D*" items change behaviour and need the user's decision first (§10); the rest
+only change wording and add facts.
+
+| # | Package / file | Change |
+|---|---|---|
+| C1 | `dsh-fishball/packages/shared` (new `wake-notice.js`, `package.json` exports, the package's "//" usage note) | One pure formatter `wakeNotice({headline, why, clears, items, options, quiet})` and its section-label constants, used by core, the board and the heartbeat (≥2 users, so it belongs in fishball-shared per its rule). No behaviour. |
+| C2 | `dsh-fishball/packages/core/src/manager/pending-requests.js` | (a) `undecidedOn` (`:78-94`) keeps `offerId`, `at`, `toolName`, question count/first question, `delegate`, and the session's `running`; (b) the turn tracker (`:119-131`) records the turn's start time and which work sources it admitted (for "Why now"); (c) an in-memory per-request counter `{firstRemindedAt, count}` pruned when a request is gone (restart resets it; the request's own `at` still gives the age); (d) the callable tool name per target through a port from `main/index.js` (core's existing target-qualified naming, `targets/names.js:69`); (e) `PENDING_REQUESTS.text` (`:48-53`) replaced by the §8.1 parts and a per-kind option table (constants only). |
+| C2-D1 | same | Do not list a request whose `at` is at or after the start of the turn that just ended (it was just delivered to that turn, or will arrive as the next event batch, which reminds after its own turn). If nothing is left, send nothing. |
+| C3-D2 | `core/src/asks/question-shape.js` (`:13-16`, `:57-71`, `:101-106`), `core/src/asks/constants.js` (`:29-40`), `core/src/asks/questions.js` (`list`, `:463-478`) | Optional `about: {sessionId, requestId}` on any `ask_user` question (an approve question's `request` counts as `about`), stored on the card and returned by `list()`. Wire `questions.list` into `watchPendingRequests` (`main/index.js:196-199`); a request with an open linked question is shown only in the "Already asked" line and does not wake; if every live request is linked and open, no reminder is sent. Answer or withdrawal of that question makes it remindable again at the next work turn end. |
+| C4 | `core/src/persona.js` (`:59-60`, `:75`; `:36` per Q8) | Describe the new reminder (what is not listed, what "Clears when" means), tell Fishball to set `about` when it asks about a request, and the quiet exit. |
+| C5 | `amenities/taskboard/src/wake.js` (`WAKE_TEXT` `:10-30`, `instructionOf` `:106-110`, `wakeEntry` `:113-121`, `wakeNotice` `:123`, `OWNER_TEXT.reopenNotice` `:58-60`) | Header with "Why now" / "Clears when" / "ending the turn does NOT stop it"; per entry: age in status, wake count, "Why", options filtered by `allowedTargets` (`rules.js:50-53`) and by unit kind (task, step state, unlocked hook with its resolution, fired watch, owner instruction). Texts in `WAKE_TEXT` / `constants/presentation.js`. |
+| C6 | `amenities/taskboard/src/scheduler.js` (`:84-99`, `:122-127`) | Per-unit streak `wakes[unitId].streak = {since, count}`: +1 when the unit is woken, cleared when the unit is no longer due; a set-level count for the header. Additive field in the persisted `wakes` map (check `constants/persistence.js` versioning). Optional: show "woken N×" on the card (`view.js:23-45`). |
+| C7 | `amenities/heartbeat/src/constants.js` (`TEXT` `:91-100`), `src/heartbeat.js` (`heartbeatText` `:6-8`) | Add "Why" / "Clears" / options lines (§8.7). |
+| C8 | Docs: `dsh-fishball/DESIGN.md:515-516`; `dsh-fishball/docs/plugins/fishball-taskboard.md:438-474`; `docs/design/direct-reply.md` if the quiet-exit rule changes | Record the new shape and any approved D-items (DESIGN.md is the approved plan). |
+| C9 | Connector (optional, needs approval; public MCP surface, README amendment): `dsh-connector/packages/dsh-connector/mcp-schema/shapes.js:40-50`, `src/domain/questions.js` keep-open path | Mark a kept-open question in its descriptor (e.g. `callEnded: true`) so R1 can say "`session_stop` will not end it". Without it, core can only infer it from the `question-call-ended` notice it saw (lost on restart). |
+| C10-D3 | core (new manager tool) | Only if the user wants it: an explicit per-request defer/snooze for "the owner is unresponsive". Not proposed by default: D2 already makes an asked request quiet until the owner acts. |
+| C11-D4 | `amenities/taskboard/src/scheduler.js` (`:59-62`), `constants/scheduling.js:19-20` | Only if the user reverses the 2026-12-05 rule: back-off for an unchanged condition (e.g. gap doubles per consecutive wake of the same set, capped). |
+| C12-D5 | `amenities/heartbeat/src/turns.js:48` | Only if the user wants it: a board wake or reminder turn that changed nothing does not reset the heartbeat count. |
+
+Token cost: options are emitted once per kind (not per item) and only when valid, so a typical R1 or
+board wake grows by roughly 150–400 tokens; D1/D2 remove most R1 wakes outright.
+
+## 10. Open questions for the user (decide before implementing)
+
+1. **D1** Skip requests that arrived during the turn that just ended (§9 C2-D1)? Recommended.
+2. **D2** Add `about: {sessionId, requestId}` to `ask_user` questions so an asked request stops
+   waking until the card is answered or withdrawn? When *every* request is asked-and-open: send nothing
+   (recommended) or a `wake: false` context line?
+3. **"Owner unresponsive" for a request**: is option F ("leave it; no timer; reminded only on new
+   work") enough, or do you want an explicit defer (D3), or a default answer after some time (needs
+   your rule)?
+4. **D4** Keep "30 s gap is the only brake" for board wakes (owner, 2026-12-05), or add back-off for an
+   unchanged condition?
+5. **D5** Should a board wake / reminder turn reset the heartbeat count (today it does, `turns.js:48`)?
+6. Board T3: may Fishball re-block an unlocked task with a new hook (blocked → blocked)? The same-status
+   path in `rules.js:64` does not refuse it, but whether it clears `unlockedAt` must be verified;
+   option E of §8.4 depends on it.
+7. The board doc says todo leaves by "attach, block, watch or close" (`fishball-taskboard.md:454`),
+   but `MANUAL_TARGETS` allows todo → watching / dropped only (`transitions.js:7`). Which is meant?
+   (T5 options follow the code until decided.)
+8. On board wakes, should Fishball message the owner only when an outcome changed (persona `:36`
+   currently says to use the talk tool on every kind of turn, including Task Board wakes)?
+9. C9: accept a connector descriptor flag for kept-open questions, or let core infer it?
+
+## 11. Test plan (written later by a separate subagent from these requirements only)
+
+- R1 (core, extend `dsh-fishball/packages/core/tests/pending-request-wake.test.mjs`): decision table
+  over kind × call state × linked card (open / answered / withdrawn / none) × arrival (`at` before /
+  equal to / after turn start: boundary values) → listed / "already asked" / omitted / no notify;
+  counter state transitions (first, repeat, settle, reappear, restart); every listed request carries
+  `offerId` and the callable tool name; options present only per §8.1 table; untrusted text quoted.
+- Board (taskboard tests): per unit kind, the entry's options equal the allowed moves; header always
+  states that ending the turn does not stop it; streak counts across wakes and resets when the unit
+  stops being due; owner instruction repeat carries its count; no change to wake timing.
+- Heartbeat: text contains the why / clears lines; timing unchanged.
+- Run per AGENTS.md: `npm run test:changed` (or one package with `npm test -w <name>`), never the whole repo.
