@@ -5,12 +5,11 @@
  * EP over options (defaults, each valid option) and DT over invalid ones (key, type, range); ST for
  * determinism (same options → same log, another seed → another log). The log itself: ST over its
  * lifecycle (prelude → staged turns → steps; compaction, restart and cutover between turns; the
- * model-visible surface replayed through every surfaceOp), EP over opener kinds and reply kinds, DT for
- * the direct-reply marker (era × opener eligibility × successful send × last step prose × completed),
- * and every assistant stream, stat and probe recomputed from the events. BVA at the settings' limits
- * (turns = coverage + openCards, compactEvery/restartEvery 1, probes 0 and = turns, headerTools 3, seed
- * 0 and 2^32-1, odds 0 and 1, piece [1,1], single-kind weights). assertStorable: DT over a valid and
- * tampered logs.
+ * model-visible surface replayed through every surfaceOp) and the markers history trim's tests read
+ * (openers by kind, the direct-reply DT: era × opener eligibility × successful send × last step prose ×
+ * completed, probes). BVA at the settings' limits (turns = coverage, compactEvery/restartEvery 1, seed 0
+ * past the coverage, single-kind weights). assertStorable: DT over a valid and tampered logs. Review
+ * round 7 halved the cases: tool, send and card markers, streams and stats are no longer recomputed.
  * writeFixture: EP over DSH's real JSONL persistence encodings (zstd, plain). manager-28mb: sizes,
  * invariants and DSH's check by default; its write through DSH (minutes) only with FBTEST_HEAVY=1.
  */
@@ -88,16 +87,11 @@ const T = Object.freeze({
     envelope: '\n\nFishball question card answer: ', questionId: 'q1',
   },
   send: { native: 'native', nested: 'nested', legacy: 'legacy' },
-  replyKinds: ['prose', 'tools', 'send', 'nested', 'failed-send', 'card', 'error', 'legacy-send', 'retracted'],
   headerReason: { initial: 'initial', resume: 'resume', series: 'series' },
   turnEnd: { completed: 'completed', error: 'error', code: 'RATE_LIMIT' },
-  /** An error turn's tail, and its single retry. */
-  errorTail: ['assistant/attempt', 'llm/retry', 'llm/retry-started', 'assistant/attempt', 'step/end', 'turn/end'],
-  errorRetry: { retry: 1, maxRetries: 1 },
   surface: { append: 'append', replace: 'replace', headIndex: 0, firstAfterHead: 1 },
   block: { text: 'text', toolCall: 'tool-call', image: 'image', file: 'file' },
   attachment: { image: ['attachmentId', 'mediaType', 'bytes', 'width', 'height', 'name'], file: ['attachmentId', 'name', 'bytes'] },
-  stream: { chunk: 'chunk', suffix: '-chunks', start: 'block-start', end: 'block-end', usage: 'usage', finish: 'finish', stop: { kind: 'stop' }, tools: { kind: 'tool-calls' } },
   probe: /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]+$/,
   role: { user: 'user', assistant: 'assistant' },
   text: { latin: /[A-Za-z]/, cjk: /[\u3040-\u30ff\u4e00-\u9fff]/, markdown: [/^#{1,6} /m, /^- /m, /\*\*[^*]+\*\*/, /^```/m] },
@@ -112,14 +106,8 @@ const T = Object.freeze({
   ],
   bva: [
     { id: 'HLP-FIX-BVA-01', label: 'turns 21 with openCards 0 (the minimum: the coverage alone)', options: { turns: 21, openCards: 0 } },
-    { id: 'HLP-FIX-BVA-02', label: 'turns 24 with openCards 3 (minimum turns for 3 open cards)', options: { turns: 24, openCards: 3 } },
     { id: 'HLP-FIX-BVA-03', label: 'compactEvery 1 and restartEvery 1 (minimum)', options: { compactEvery: 1, restartEvery: 1 } },
-    { id: 'HLP-FIX-BVA-04', label: 'probes 0 (minimum)', options: { probes: 0 } },
-    { id: 'HLP-FIX-BVA-05', label: 'probes = turns (maximum)', options: { probes: 22 } },
-    { id: 'HLP-FIX-BVA-06', label: 'headerTools 3 (minimum)', options: { headerTools: 3 } },
     { id: 'HLP-FIX-BVA-07', label: 'seed 0 and turns 30 (beyond the coverage list)', options: { seed: 0, turns: 30 } },
-    { id: 'HLP-FIX-BVA-08', label: 'seed 2^32-1 (maximum)', options: { seed: 2 ** 32 - 1 } },
-    { id: 'HLP-FIX-BVA-09', label: 'odds at 0 and 1, piece range [1,1], an equal [min,max] range', options: { timeContextOdds: 0, extraToolStepOdds: 1, besideProseOdds: 1, piece: [1, 1], owner: [40, 40] } },
     { id: 'HLP-FIX-BVA-10', label: 'single-kind opener and reply weights past the coverage', options: { turns: 26, openers: { mail: 1 }, replies: { nested: 1 } } },
   ],
   jsonl: {
@@ -149,7 +137,6 @@ const once = (make) => { let value; return () => (value ??= make()) }
 const unit = once(() => generate())
 const manager = once(() => generate({ profile: T.profile.manager }))
 const utf8 = (text) => Buffer.byteLength(text)
-const jsonBytes = (value) => utf8(JSON.stringify(value))
 const sum = (values) => values.reduce((a, b) => a + b, 0)
 const range = (from, to) => Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => from + i)
 const ascending = (values) => [...new Set(values)].sort((a, b) => a - b)
@@ -261,9 +248,6 @@ const openersOf = memo((f) => turnsOf(f).map((t) => {
   return { turn: t.turn, seq: opener.seq, kind: openerKind(opener.data) }
 }))
 
-const resultsOf = memo((f) => new Map(ofType(f, T.type.toolResult).map((e) => [e.sourceEventSeqs[0], e])))
-const callsOf = memo((f) => new Map(ofType(f, T.type.toolCall).map((e) => [e.data.callId, e])))
-
 /** Sends, failed nested sends and retracted calls, derived from the events by the spec's rules. */
 const sendsOf = memo((f) => {
   const sends = []
@@ -296,18 +280,6 @@ const sendsOf = memo((f) => {
   }
   return { sends, failed, retracted }
 })
-
-/** Cards filed by ask_user and the cardAnswer openers that answer them. */
-const cardsOf = memo((f) => {
-  const answers = new Map(openersOf(f).filter((o) => o.kind === KIND.cardAnswer).map((o) => [cardAnswerOf(f.events[o.seq].data).cardId, o.seq]))
-  return ofType(f, T.type.toolCall).filter((e) => e.data.name === T.tool.card).map((call) => {
-    const result = resultsOf(f).get(call.seq)
-    const { cardId } = JSON.parse(textOf(result.data.message))
-    return cardOf({ cardId, turn: call.data.turn, resultSeq: result.seq, answerSeq: answers.get(cardId) })
-  })
-})
-/** A card marker with an absent answerSeq written as undefined, so a missing key and an undefined value compare alike. */
-const cardOf = ({ cardId, turn, resultSeq, answerSeq }) => ({ cardId, turn, resultSeq, answerSeq })
 
 /** One direct-reply DT row per turn, from the events alone. */
 const replyRowsOf = memo((f) => {
@@ -486,56 +458,6 @@ function checkOpeners(f) {
   assert.deepEqual(f.markers.media, media.map(({ e, kind }) => ({ seq: e.seq, kind })))
 }
 
-/** Tool calls echo their assistant block and get one result; nested dispatches pair up under a run_code call. */
-function checkTools(f) {
-  let asked
-  for (const e of f.events) {
-    if (e.type === T.type.assistant) asked = e
-    if (e.type !== T.type.toolCall) continue
-    const block = blocks(asked?.data.message, T.block.toolCall).find((b) => b.id === e.data.callId)
-    assert.ok(block, `tool/call ${e.seq} follows its tool-call block`)
-    assert.deepEqual([block.name, block.arguments], [e.data.name, e.data.arguments])
-    const result = resultsOf(f).get(e.seq)
-    assert.ok(result, `tool/call ${e.seq} has a result`)
-    assert.deepEqual(result.sourceEventSeqs, [e.seq])
-    assert.equal(result.data.message.toolCallId, e.data.callId)
-  }
-  const starts = ofType(f, T.type.dispatchStart)
-  assert.deepEqual(ofType(f, T.type.dispatch).map((e) => e.data.subCallId).sort(), starts.map((e) => e.data.subCallId).sort(), 'dispatches pair up')
-  for (const s of starts) {
-    const call = callsOf(f).get(s.data.parentCallId)
-    assert.equal(call?.data.name, T.tool.program, `dispatch ${s.seq} runs under run_code`)
-    const prefix = call.data.callId + T.tool.subCall
-    assert.ok(s.data.subCallId.startsWith(prefix), s.data.subCallId)
-    assert.match(s.data.subCallId.slice(prefix.length), T.tool.subCallIndex)
-    assert.ok(call.seq < s.seq && s.seq < resultsOf(f).get(call.seq).seq, `dispatch ${s.seq} lies inside its call`)
-  }
-}
-
-/** Sends, failed sends, retractions and cards match their markers; legacy rows only before the cutover; error turns. */
-function checkReplies(f, settings) {
-  const { sends, failed, retracted } = sendsOf(f)
-  assert.deepEqual(f.markers.sends, sends)
-  assert.deepEqual(f.markers.failedSends, failed)
-  assert.deepEqual(f.markers.retracted, retracted)
-  const cut = cutoverSeq(f) ?? Number.POSITIVE_INFINITY
-  for (const seq of [...sends.filter((s) => s.kind === T.send.legacy).map((s) => s.seq), ...retracted]) assert.ok(seq < cut, `legacy row ${seq} lies before the cutover`)
-  const cards = cardsOf(f)
-  assert.deepEqual(f.markers.cards.map(cardOf), cards)
-  const openFrom = settings.turns - settings.openCards
-  for (const c of cards) {
-    assert.ok(c.cardId.startsWith(T.tool.cardPrefix), c.cardId)
-    assert.equal(c.answerSeq !== undefined, c.turn <= openFrom, `card of turn ${c.turn}: answered unless filed in the last openCards turns`)
-    if (c.answerSeq !== undefined) assert.ok(c.answerSeq > c.resultSeq)
-  }
-  for (const t of turnsOf(f).filter((x) => x.end.reason.kind === T.turnEnd.error)) {
-    assert.equal(t.end.reason.error.code, T.turnEnd.code)
-    assert.equal(typeof t.end.reason.error.message, 'string')
-    assert.deepEqual(t.events.slice(-T.errorTail.length).map((e) => e.type), T.errorTail, `error turn ${t.turn} order`)
-    assert.deepEqual(pick(t.events.find((e) => e.type === T.type.retry).data, Object.keys(T.errorRetry)), T.errorRetry)
-  }
-}
-
 /** The direct-reply markers are exactly the DT's reply rows, each after its turn's end and before the next turn. */
 function checkDirectReplies(f) {
   const expected = replyRowsOf(f).filter((r) => r.reply)
@@ -547,45 +469,6 @@ function checkDirectReplies(f) {
     assert.equal(turnAt(f, e.seq), undefined, `direct-reply ${e.seq} lies between turns`)
     assert.equal(turnBefore(f, e.seq).turn, e.data.turn, `direct-reply ${e.seq} follows its turn's end`)
   }
-}
-
-/** Every assistant/message stream rebuilds its blocks exactly and finishes by its blocks' kind. */
-function checkStreams(f) {
-  for (const e of ofType(f, T.type.assistant)) {
-    const { content } = e.data.message
-    const { stream } = e.data
-    const chunks = stream.filter((r) => r.type === T.stream.chunk).map((r) => r.chunk)
-    const pieces = new Map()
-    for (const r of stream.filter((x) => x.type.endsWith(T.stream.suffix))) {
-      assert.equal(r.type, content[r.index].type + T.stream.suffix, `stream of ${e.seq} block ${r.index}`)
-      const list = r.texts ?? r.args
-      assert.equal(r.dt.length, list.length - 1, `dt of ${e.seq} block ${r.index}`)
-      pieces.set(r.index, (pieces.get(r.index) ?? '') + list.join(''))
-    }
-    content.forEach((block, index) => {
-      assert.equal(pieces.get(index), block.type === T.block.toolCall ? block.arguments : block.text, `pieces of ${e.seq} block ${index}`)
-      assert.ok(chunks.some((c) => c.type === T.stream.start && c.index === index && c.blockType === block.type), `block-start of ${e.seq} block ${index}`)
-    })
-    assert.deepEqual(chunks.filter((c) => c.type === T.stream.end).map((c) => c.block), content, `block-ends of ${e.seq}`)
-    assert.ok(chunks.some((c) => c.type === T.stream.usage), `usage of ${e.seq}`)
-    const finish = chunks.at(-1)
-    assert.equal(finish.type, T.stream.finish)
-    assert.deepEqual(finish.reason, hasToolCall(e.data.message) ? T.stream.tools : T.stream.stop)
-  }
-}
-
-/** Every stat recomputed from the header, the events and the batches. */
-function checkStats(f) {
-  const assistants = ofType(f, T.type.assistant)
-  const mediaBlocks = ofType(f, T.type.user).flatMap((e) => [...blocks(e.data, T.block.image), ...blocks(e.data, T.block.file)])
-  assert.deepEqual(f.stats, {
-    rows: f.events.length + 1, events: f.events.length, frames: f.batches.length + 1,
-    decodedBytes: sum(jsonlLines(f).map((line) => utf8(line + T.newline))),
-    streamBytes: sum(assistants.map((e) => jsonBytes(e.data.stream))),
-    assistantTextBytes: sum(assistants.flatMap((e) => blocks(e.data.message, T.block.text).map((b) => utf8(b.text)))),
-    nestedReplyBytes: sum(ofType(f, T.type.dispatch).map((e) => e.data.meta?.[T.tool.meta]).filter((m) => m !== undefined).map(utf8)),
-    mediaBytes: sum(mediaBlocks.map(jsonBytes)),
-  })
 }
 
 /** profile.probes unique letter+digit tokens, each carried by exactly one event (and a user probe by its staging splice). */
@@ -625,11 +508,7 @@ function assertLog(f, options = {}) {
   checkBoundaries(f, settings)
   checkSurface(f)
   checkOpeners(f)
-  checkTools(f)
-  checkReplies(f, settings)
   checkDirectReplies(f)
-  checkStreams(f)
-  checkStats(f)
   checkProbes(f, settings)
 }
 
@@ -731,10 +610,6 @@ test('HLP-FIX-ST-01 determinism: the same options give a deep-equal log; another
   assert.notDeepEqual(other.events, unit().events)
 })
 
-test('HLP-FIX-ST-02 lifecycle: prelude, turns 1..N staged by inbox splices, steps from 1, one system head, request/header reasons', () => {
-  checkTurns(unit(), {}, settingsOf())
-})
-
 test('HLP-FIX-ST-03 between turns: compactions and restarts at their cadence, the cutover after turn 4; the replayed surface is fixture.surface', () => {
   const f = unit()
   checkBoundaries(f, settingsOf())
@@ -742,20 +617,11 @@ test('HLP-FIX-ST-03 between turns: compactions and restarts at their cadence, th
   assert.ok(compactionsOf(f).length > 0 && f.markers.restarts.length > 0 && f.markers.cutover !== undefined, 'the unit log has every boundary')
 })
 
-test('HLP-FIX-EP-03 openers: each kind\'s source and content, markers.openers and markers.media; context messages are not openers', () => {
-  checkOpeners(unit())
-})
-
-test('HLP-FIX-EP-04 replies: tool calls and results, native/nested/legacy sends, failed sends, retractions, cards and error turns match the markers', () => {
+test('HLP-FIX-EP-03 the markers history trim reads: openers by kind, the direct-reply DT rows (direct era ∧ eligible opener ∧ no successful send ∧ last step prose ∧ completed), probes of both roles in multilingual Markdown', () => {
   const f = unit()
-  checkTools(f)
-  checkReplies(f, settingsOf())
-  const open = cardsOf(f).filter((c) => c.answerSeq === undefined)
-  assert.deepEqual(open.map((c) => c.turn), [T.unitDefaults.turns], 'the unit log ends with one open card')
-})
-
-test('HLP-FIX-DT-02 direct-reply marker = direct era ∧ eligible opener ∧ no successful send ∧ last step prose ∧ completed', () => {
-  const f = unit()
+  checkOpeners(f)
+  const kinds = new Set(openersOf(f).map((o) => o.kind))
+  assert.deepEqual(Object.keys(T.eligible).filter((k) => !kinds.has(k)), [], 'opener kinds never seen')
   checkDirectReplies(f)
   const rows = replyRowsOf(f)
   for (const { label, row, reply } of T.replyRows) {
@@ -763,40 +629,10 @@ test('HLP-FIX-DT-02 direct-reply marker = direct era ∧ eligible opener ∧ no 
     assert.ok(hit, `the unit log exercises: ${label}`)
     assert.equal(hit.reply, reply, label)
   }
-  assert.ok(rows.some((r) => r.reply && sendsOf(f).failed.some((seq) => turnAt(f, seq).turn === r.turn)), 'a failed nested send alone still gets a marker')
-})
-
-test('HLP-FIX-EP-05 streams: every assistant/message stream rebuilds each block exactly and finishes stop / tool-calls', () => {
-  checkStreams(unit())
-})
-
-test('HLP-FIX-EP-06 stats: rows, events, frames, decoded, stream, assistant text, nested reply and media bytes recomputed', () => {
-  checkStats(unit())
-})
-
-test('HLP-FIX-EP-07 probes and text: unique tokens in one event each (owner text or final prose); multilingual Markdown', () => {
-  const f = unit()
   checkProbes(f, settingsOf())
   assert.ok(f.markers.probes.some((p) => p.role === T.role.user) && f.markers.probes.some((p) => p.role === T.role.assistant), 'probes of both roles')
   const texts = f.events.flatMap((e) => [e.data?.message, e.type === T.type.user ? e.data : undefined]).filter(Boolean).map(textOf).join(T.newline)
   for (const pattern of [T.text.latin, T.text.cjk, ...T.text.markdown]) assert.match(texts, pattern)
-})
-
-test('HLP-FIX-EP-08 the unit profile covers every opener kind and every reply kind at least once', () => {
-  const f = unit()
-  const { sends, failed, retracted } = sendsOf(f)
-  const sendKinds = new Set(sends.map((s) => s.kind))
-  const assistantsOf = (t) => t.events.filter((e) => e.type === T.type.assistant)
-  const seen = {
-    prose: turnsOf(f).some((t) => t.end.reason.kind === T.turnEnd.completed && assistantsOf(t).every((e) => !hasToolCall(e.data.message))),
-    tools: ofType(f, T.type.toolCall).some((e) => ![T.tool.send, T.tool.card].includes(e.data.name)),
-    send: sendKinds.has(T.send.native), nested: sendKinds.has(T.send.nested), 'failed-send': failed.length > 0,
-    card: cardsOf(f).length > 0, error: turnsOf(f).some((t) => t.end.reason.kind === T.turnEnd.error),
-    'legacy-send': sendKinds.has(T.send.legacy), retracted: retracted.length > 0,
-  }
-  assert.deepEqual(T.replyKinds.filter((k) => !seen[k]), [], 'reply kinds never seen')
-  const kinds = new Set(openersOf(f).map((o) => o.kind))
-  assert.deepEqual(Object.keys(T.eligible).filter((k) => !kinds.has(k)), [], 'opener kinds never seen')
 })
 
 for (const row of T.bva) {

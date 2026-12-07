@@ -248,7 +248,6 @@ function registerPub(t) {
   const commits = (op, args, w) => isOnto(op, args, w.file) && isTempOf(w.file, args[0])
   /** Another writer's chat.json right before the swap commits (after its read), once. */
   const competitorBeforeCommit = (op, file, args, w, state) => { if (!state.done && commits(op, args, w)) { state.done = true; fs.writeFileSync(w.file, lineOf(THEIRS)) } }
-  const failCommit = (ops, errno) => (op, file, args, w, state) => (!state.done && ops.includes(op) && commits(op, args, w) ? ((state.done = true), fsError(errno)) : undefined)
   const failAfterCommit = (when, errno) => (op, file, args, w, state) => {
     if (commits(op, args, w)) state.committed = true
     return state.committed && !state.done && when(op, file, w) ? ((state.done = true), fsError(errno)) : undefined
@@ -259,18 +258,13 @@ function registerPub(t) {
    * [row, chat.json before (pointer, raw text or none), expected, fail(op, file, args, world, state), outcome]: {value} resolves,
    * {code, reason?, file} a HistoryError, {refused, file} check()'s error; file = chat.json after. No file beside chat.json but temps.
    */
+  // Only the rows no other case reaches (review round 7 slimming). Covered elsewhere: another pointer and a refused
+  // check() (HT-ROT-DT-03, HT-ROT-ST-13, the fuzz's competing-pointer), EIO on the rename or the folder fsync
+  // (HT-V3-DUR-ST-01, ST-03), create-if-absent with or without a file (HT-JNL-DT-02, HT-V3-R5-CAS-DT-03).
   const SWAPS = [
     ['the expected pointer on disk (order)', OLD, OLD, undefined, { value: NEXT, order: true }],
-    ['expected given as the exact text on disk', OLD, lineOf(OLD), undefined, { value: NEXT }],
     ['expected text, the same pointer spelled differently on disk', PRETTY, lineOf(OLD), undefined, { ...MOVED, file: OLD }],
     ['chat.json already holds the value (nothing written)', NEXT, OLD, undefined, { value: NEXT, unwritten: true }],
-    ['chat.json holds another pointer', THEIRS, OLD, undefined, { ...MOVED, file: THEIRS }],
-    ['check() rejects', OLD, OLD, undefined, { refused: true, file: OLD }],
-    ['a competitor writes chat.json between the read and the rename (overwritten: accepted)', OLD, OLD, competitorBeforeCommit, { value: NEXT }],
-    ['EIO on the rename', OLD, OLD, failCommit([SPY.rename], V3.eio), { code: V3.code.publishFailed, file: OLD }],
-    ['EIO on the folder fsync after the rename', OLD, OLD, failAfterCommit((op, file, w) => op === SPY.sync && file === w.root, V3.eio), { code: V3.code.pointerUnknown, file: NEXT }],
-    ['expected none, no chat.json (create-if-absent link)', undefined, undefined, undefined, { value: NEXT }],
-    ['expected none, chat.json exists', THEIRS, undefined, undefined, { ...MOVED, file: THEIRS }],
     ['expected none, a competitor creates chat.json before the link (EEXIST)', undefined, undefined, competitorBeforeCommit, { ...MOVED, file: THEIRS }],
     ['expected none, EPERM removing the temp after the link', undefined, undefined, failAfterCommit((op, file, w) => V3.removals.includes(op) && isTempOf(w.file, file), V3.errno.eperm), { value: NEXT, temp: true }],
   ]
