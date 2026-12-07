@@ -879,18 +879,23 @@ it is deprecated in the specification. Machine clients are pre-registered by the
 
 **`dsh-mcp-client` (S7b F1):** DSH's own MCP client has no OAuth support (no `authProvider`, no
 OAuth config). A DSH reaches a Fishball connector through it with the adapter
-`fishball-connector-adapter` of §5.5b. Fishball's own DSHs are unaffected:
+`dsh-connector-adapter` (was `fishball-connector-adapter`) of §5.5b. Fishball's own DSHs are unaffected:
 `fishball-core` uses the SDK's `ClientCredentialsProvider` (R-OA-19).
 
-### 5.5b The connector adapter `fishball-connector-adapter` (requirements 1.25, 1.25a, R-OA-21; spike V3-S7c `51e9ff1`)
+### 5.5b The connector adapter `dsh-connector-adapter` (requirements 1.25, 1.25a, R-OA-21; spike V3-S7c `51e9ff1`)
+
+*Names as built (§1.0c, Q-G8 = B):* the package was `fishball-connector-adapter`; it is now
+`dsh-connector-adapter` (`dsh-connector/packages/dsh-connector-adapter/`), the check reads the
+`/api/agent/*` paths and the `agent` scope, and the tool is `dsh_connector_sign_in`. This section uses
+the current names.
 
 The user: "改成加一个adapter，给DSH的MCP客户端加个Adapter，用来帮DSH的MCP客户端更新token，以此来满足网页端授权",
 then "CCB" for Q-S7C-1…3 (S7c §6). The adapter runs in the DSH that wants to use another DSH's
 connector (the client side), never in the connector. Toward the connector it is an ordinary browser
 OAuth client (§5.5a). S7c passed with this design on 0.2.1-rc.5 and 0.2.2-rc.1, no host patch.
 
-- **Package:** `fishball-connector-adapter`, `packages/connector-adapter/`, a standalone plugin,
-  **Fishball connectors only** (Q-S7C-1 = C). It is not in the Fishball set and does not depend on
+- **Package:** `dsh-connector-adapter`, `dsh-connector/packages/dsh-connector-adapter/`, a standalone plugin,
+  **dsh-connector endpoints only** (Q-S7C-1 = C). It is not in the Fishball set and does not depend on
   the connector. No existing plugin is reused (S7c §3.3: none combines a user URL, CIMD, live refresh,
   a 401 retry, DSH's credential store and MCP 2026-07-28 under a usable licence).
 - **Mechanism c2: loopback proxy plus a child stock row.** Per configured server the adapter owns the
@@ -910,29 +915,33 @@ OAuth client (§5.5a). S7c passed with this design on 0.2.1-rc.5 and 0.2.2-rc.1,
     addresses and redirects, 5 KiB cap, §5.5a item 9); `client_id` equal to its own URL; a
     `client_name`; `redirect_uris: ["http://127.0.0.1:<any port>/callback"]`;
     `token_endpoint_auth_method: "none"`, no secret. The README ships a template (task DOCS).
-- **Fishball-connector check (Q-S7C-5 = A), before any authorization request**, on the discovered
+- **Connector check (Q-S7C-5 = A), before any authorization request**, on the discovered
   metadata (RFC 9728, then RFC 8414), with no connector change:
-  - the protected-resource `resource` equals the configured URL, with path `/api/fishball/mcp`;
-  - `authorization_servers[0]` is the same origin plus `/api/fishball/oauth`;
-  - `scopes_supported` includes `fishball`.
+  - the protected-resource `resource` equals the configured URL, with path `/api/agent/mcp`;
+  - `authorization_servers[0]` is the same origin plus `/api/agent/oauth`;
+  - `scopes_supported` includes `agent`.
 
   A server that fails is refused with a message (`needs-configuration`); no authorization,
   registration or token request is sent.
 - **States per server:** `needs-configuration`, `needs-authorization`, `authorizing`, `authorized`,
   `failed`. They never show a token value.
-- **Browser leg:** a `ctx.authorization` flow (one attempt per key, S7c F4) with the SDK's `auth()`:
-  CIMD `client_id` = `clientMetadataUrl` (no dynamic registration: Fishball connectors have no
-  `registration_endpoint`), PKCE S256, `state` generated and checked by the adapter (the SDK does
+- **Browser leg:** a `ctx.authorization` flow (one attempt per key, S7c F4) built from the SDK's own
+  primitives (`startAuthorization`, `exchangeAuthorization`, `refreshAuthorization`,
+  `validateAuthorizationResponseIssuer`, the two discovery reads), **not** its `auth()` orchestrator:
+  on an `invalid_grant` from the code exchange `auth()` runs the exchange again with the same code,
+  which the connector answers by revoking every token of that code (R-OA-14), and it would fall back
+  to dynamic registration (`src/oauth-client.js` header). CIMD `client_id` = `clientMetadataUrl`
+  (no dynamic registration: dsh-connector endpoints have no `registration_endpoint`), PKCE S256, `state` generated and checked by the adapter (the SDK does
   not), `resource`, scope from `scopes_supported`, a loopback callback
   `http://127.0.0.1:<OS port>/callback` on a fresh port per attempt, and `iss` checked on success and
   error responses before they are believed (RFC 9207). The code exchange sends `resource` and no
   client secret.
-- **Sign-in (Q-S7C-3 = B): the agent tool `fishball_connector_sign_in`, input `{server}`:**
+- **Sign-in (Q-S7C-3 = B): the agent tool `dsh_connector_sign_in`, input `{server}`:**
   - `authorized`: nothing to do;
   - `approval-url`: the URL, with "open it in your browser and enter a token from the connector's
     settings". A second call while the attempt is pending returns the **same** URL;
-  - `needs-configuration`: `clientMetadataUrl` is missing, or the server is not a Fishball
-    connector.
+  - `needs-configuration`: `clientMetadataUrl` is missing, or the server is not a dsh-connector
+    endpoint.
 
   It returns at once; the attempt runs on until the callback, the timeout (K, at most the
   connector's 600 s pending lifetime) or cancellation. The URL carries no secret (`client_id`,

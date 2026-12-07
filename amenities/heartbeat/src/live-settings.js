@@ -6,7 +6,10 @@
  *
  * It lives here, not in fishball-shared, because fishball-heartbeat is its only Fishball-side user
  * (fishball-shared holds only modules two Fishball packages use). Move it to fishball-shared when a second amenity needs it.
- * It restates dsh-connector-shared/live-settings (the two sides share no module): keep the two in step.
+ * It restates dsh-connector-shared/live-settings, a sanctioned cross-side duplicate (R-ARCH-08: no module
+ * is shared across the sides; DESIGN.md §30 "Live settings"). The `live-settings parity` test (the root
+ * bundle's tests, which may read both sides' files) runs `settingsSnapshot` and `runWithSettings` of both
+ * copies on the same cases: change both together.
  *
  * A member that computes everything at apply from plain values (its timers, its servers) keeps
  * doing so through `runWithSettings`: its body runs as a child plugin of the row with a plain
