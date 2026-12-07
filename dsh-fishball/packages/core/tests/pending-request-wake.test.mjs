@@ -178,7 +178,8 @@ test('pending requests: the reminder names the target-qualified answer tool the 
   const line = reminders(events)[0].text.split('\n').find((text) => text.includes(WAKE_NOTICE.answerWith))
   assert.ok(line, 'no "Answer with:" line in the reminder')
   const name = line.slice(line.indexOf(WAKE_NOTICE.answerWith) + WAKE_NOTICE.answerWith.length).split(/\s/)[0]
-  assert.ok(name.endsWith(WAKE_NOTICE.approvalTool), 'not an approval_answer tool: ' + name)
+  // The target-qualified name wraps the raw name (mcp__<target>__approval_answer_<digest>).
+  assert.ok(name.includes(WAKE_NOTICE.approvalTool), 'not an approval_answer tool: ' + name)
   const offered = (await f.manager('requests')).at(-1)?.tools ?? []
   assert.ok(offered.includes(name), name + ' is not offered to the manager: ' + JSON.stringify(offered))
 })

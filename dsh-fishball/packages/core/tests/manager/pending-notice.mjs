@@ -15,7 +15,8 @@
  *   "Clears when: …"; one item per listed request numbered "1.", "2.": kind, JSON-quoted target name,
  *   "session <sessionId>" + JSON-quoted title, "waiting <age>", "reminded <r>×", "approvalId <id>" or
  *   "questionId <id>", "offer <offerId>"; a detail line (permission: "tool <toolName>", "delegate <name>
- *   <outcome>" when present; question: its question count and the JSON-quoted first question); an
+ *   <outcome>" when present, tool and delegate names plain or JSON-quoted (connector data); question: its
+ *   question count and the JSON-quoted first question); an
  *   "Answer with: <callable tool name> {…}" line naming sessionId, approvalId|questionId and offerId with
  *   their values (approval_answer for a permission, question_answer otherwise; the target-qualified name
  *   from `targets.toolName`, else the raw name); an "Already asked and waiting (no action needed): …"
@@ -163,8 +164,9 @@ function assertItem(notice, d, { view = A, title = FIX.title, age, reminded = 1,
   }
   const rest = lines.join('\n')
   if (kind === 'permission') {
-    assert.ok(rest.includes('tool ' + d.toolName), 'no "tool <toolName>" in ' + JSON.stringify(rest))
-    if (d.delegate) assert.ok(rest.includes(`delegate ${d.delegate.name} ${d.delegate.outcome}`), 'no delegate in ' + JSON.stringify(rest))
+    // The tool name is connector-supplied data, so it may be shown JSON-quoted like the other untrusted text.
+    assert.ok([d.toolName, JSON.stringify(d.toolName)].some((name) => rest.includes('tool ' + name)), 'no "tool <toolName>" in ' + JSON.stringify(rest))
+    if (d.delegate) assert.ok([d.delegate.name, JSON.stringify(d.delegate.name)].some((name) => rest.includes(`delegate ${name} ${d.delegate.outcome}`)), 'no delegate in ' + JSON.stringify(rest))
   }
   if (kind === 'question') {
     assert.ok(new RegExp('\\b' + d.questions.length + ' question').test(rest), 'no question count in ' + JSON.stringify(rest))
@@ -273,7 +275,7 @@ export function registerPendingNoticeCases() {
     const first = parse((await remind(w, [FIX.batch([{ offerId: subject.offerId }])])).text)
     assert.equal(first.text.includes(subject.approvalId), false, 'listed after the turn that carried it')
     const second = parse((await remind(w)).text)
-    assertItem(second, subject, { age: AGE.hour.text })
+    assertItem(second, subject, { age: AGE.hour.text, tool: FIX.qualified(A, WN.raw.permission) })
   })
 
   // ============================================================== PEND-WN-DT-02: D1(b) linked open cards
