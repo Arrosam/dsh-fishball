@@ -30,11 +30,11 @@ import { withdrawnRow } from 'dsh-connector-test-helpers/withdrawn'
 import { CHROME, FIXTURE, HEADER, NAV, PX, SETTINGS, WIDTH, WINDOW } from './constants.mjs'
 import { measure, near, overlaps, sameLine, show } from './geometry.mjs'
 import { at, connectorWorld, noBrowser, openConnectorPage, openSession, sessionIn } from './world.mjs'
+import { sleep } from 'dsh-connector-test-helpers/wait'
 
 /** Why the hosted rename row is not run here (its world needs fishball-core, which lives in dsh-fishball since the repo split). */
 const RENAME_WITHDRAWN = 'moved out: needs a live fishball-core child (dsh-fishball repository); the connector half (the DSH name saved and the identity hint) runs in the connector suites (DSH-NAME, IX-MULTI)'
 const ID = Object.freeze({ header: 'UIFD-HEADER', settings: 'UIFD-SETTINGS', window: 'UIFD-WINDOW' })
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** One row: skipped (saying why) when no Chromium is installed, since only a browser has layout. */
 function row(sdk, id, part, title, fn) {

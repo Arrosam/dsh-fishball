@@ -22,16 +22,15 @@
  * Everything observed is public: the registry's answers, the SettingsWriter calls, the logger's
  * records, the credential store's writes, and the files and records under the world's root.
  */
-import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import fs from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import os from 'node:os'
 import path from 'node:path'
 import { SKILL_SDK } from 'dsh-connector-test-helpers/sdk'
 import { importSdk } from 'dsh-connector-test-helpers/sdk'
 import { sleep, until } from 'dsh-connector-test-helpers/wait'
+import { filesUnder } from 'dsh-test-support/leaks'
+import { cleanups } from 'dsh-test-support/scope'
+import { tempRoot } from 'dsh-test-support/temp-dirs'
 import { DSH, FIXTURE, STORE, TOKEN_VALUE, WAIT } from './constants.mjs'
 import { makeSubject, syncReason } from './subject.mjs'
 
@@ -182,14 +181,12 @@ export async function openWorld(sdk, root, doc, { stage, stageVersion = STORE.ve
  * root and document (`options.stage` edits the records store by hand while it is down).
  */
 export async function worldFor(t, sdk, { tokens = [], ...options } = {}) {
-  const root = await mkdtemp(path.join(os.tmpdir(), FIXTURE.tempPrefix))
+  // dsh-test-support's temp-dirs: an own folder under the canonical temp dir; the cleanup stack closes the world before removing it.
+  const scope = cleanups(t)
+  const root = tempRoot(scope, FIXTURE.tempPrefix)
   const doc = { tokens }
   let world
-  t.after(async () => {
-    await world?.close()
-    assert.ok(path.dirname(root) === os.tmpdir() && path.basename(root).startsWith(FIXTURE.tempPrefix), 'refusing to remove ' + root)
-    await rm(root, { recursive: true, force: true })
-  })
+  scope.defer(() => world?.close())
   const open = async (opts) => {
     world = await openWorld(sdk, root, doc, opts)
     world.restart = async (next = {}) => {
@@ -213,15 +210,6 @@ export async function staysFalse(predicate) {
   return !(await predicate())
 }
 
-/** Every file under `dir`, as `[relative path, text]`. */
-function filesUnder(dir) {
-  if (!fs.existsSync(dir)) return []
-  return fs.readdirSync(dir, { recursive: true })
-    .map((f) => path.join(dir, String(f)))
-    .filter((f) => fs.statSync(f).isFile())
-    .map((f) => [path.relative(dir, f), fs.readFileSync(f, 'latin1')])
-}
-
 /** Every registry answer that could carry a value: list, get of each entry, and the notice. */
 export const answersOf = (world) => JSON.stringify([world.registry.list(), world.registry.list().map((e) => world.registry.get(e.entryKey)), world.registry.notice() ?? null])
 
@@ -234,7 +222,7 @@ export function leaksOf(world, needle) {
   const has = (text) => (typeof needle === 'string' ? text.includes(needle) : needle.test(text))
   const hits = []
   for (const l of world.logs) if (has(l.text)) hits.push('log: ' + l.name)
-  for (const [file, text] of filesUnder(world.root)) if (has(text)) hits.push('file: ' + file)
+  for (const [file, text] of filesUnder(world.root)) if (has(text)) hits.push('file: ' + path.relative(world.root, file))
   if (has(answersOf(world))) hits.push('registry answer')
   if (has(JSON.stringify(world.doc))) hits.push('settings document')
   if (has(JSON.stringify(world.settingsCalls))) hits.push('SettingsWriter call')

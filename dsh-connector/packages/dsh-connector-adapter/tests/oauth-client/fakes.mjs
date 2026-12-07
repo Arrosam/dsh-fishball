@@ -21,8 +21,8 @@ import { createHash, randomBytes } from 'node:crypto'
 import http from 'node:http'
 import net from 'node:net'
 import { FIXTURE, K, K1, MARK, OAUTH, RPC, WAIT, WEB } from './constants.mjs'
+import { sleep } from 'dsh-connector-test-helpers/wait'
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 /** A planted, recognisable secret of one class (MARK): the marker, the class, random base64url. */
 export const plant = (kind) => MARK.prefix + kind + randomBytes(MARK.randomBytes).toString('base64url')
 const s256 = (verifier) => createHash('sha256').update(verifier).digest('base64url')
