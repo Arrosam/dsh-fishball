@@ -9,6 +9,9 @@ window.__ModuleLoader__.load({
       name: 'fishball-page', route: 'api/fishball/session', read: 'GET', ensure: 'POST',
       requestFailed: 'FISHBALL_SESSION_REQUEST_FAILED', invalidSession: 'FISHBALL_SESSION_INVALID',
       priority: -1,
+      // `root` and `brandControl` are this package's own; fishball-ui restates them (client.js
+      // kit.pageRoot, client.brand.js BRAND.controlAttribute) and the root `tests/client-constants-parity.test.mjs`
+      // checks the copies.
       root: 'data-fishball-page', ready: 'data-fishball-session',
       hidden: 'data-fishball-hidden', label: 'aria-label',
       /**
@@ -182,9 +185,9 @@ window.__ModuleLoader__.load({
     /**
      * The machine envelope at the end of a question-card answer (fishball-core src/asks/questions.js
      * replyText; the user, 2026-11-28: the chat must show the readable summary, Fishball still gets
-     * {cards: [{cardId, answers}]}, or {cardId, answers} from older builds). This classic module imports nothing of core, so `separator` and `prefix`
-     * restate core's QUESTION_CARD.answerSummary.envelopeSeparator and answerPrefix; change them
-     * together. A DSH user-text rule (ui-conversation `userText`, both SDKs) gives the blank line
+     * {cards: [{cardId, answers}]}, or {cardId, answers} from older builds). This classic module can import no package module, so `separator` and `prefix`
+     * restate their owner, core's `src/asks/constants.js` QUESTION_CARD.answerSummary.envelopeSeparator
+     * and QUESTION_CARD.answerPrefix; the root `tests/client-constants-parity.test.mjs` checks they match. A DSH user-text rule (ui-conversation `userText`, both SDKs) gives the blank line
      * and the envelope an empty display, so the bubble shows only the summary while the message, its
      * copy action and the model keep the full text. The rule is client-wide (every conversation of
      * this child DSH) and sees only the text, so it hides only a trailing, parseable envelope:
@@ -252,9 +255,11 @@ window.__ModuleLoader__.load({
      * (img-src data:, both SDKs); the mark is a pseudo-element because the reply rows are native and
      * the page only styles them. The eye is a background layer under the body's mask: it lies inside
      * the body, so the mask keeps it whole.
-     * `fish` restates fishball-ui's brand mark (client.brand.js BRAND.mark) and `brand` core's setting
-     * (fishball-shared `SEAM_BRAND`): this classic module is its own package, loads no chunk of
-     * fishball-ui and imports nothing of core. The theme is read through DSH's own config form, as core's settings page
+     * `fish` restates fishball-ui's brand mark (client.brand.js BRAND.fish: its viewBox, body and
+     * eye; the eye colour is BRAND.accent.fishball.color) and `brand` core's setting (`namespace` is core's row id; `field`, `style` and
+     * `default` are fishball-shared `SEAM_BRAND`'s `setting`, `style` and `default`): this classic
+     * module is its own package, loads no chunk of fishball-ui and can import no package module.
+     * The root `tests/client-constants-parity.test.mjs` checks both against their owners. The theme is read through DSH's own config form, as core's settings page
      * writes it, so a saved choice reaches the page without a reload; absent or unknown is Fishball.
      */
     const AVATAR = Object.freeze({
@@ -739,12 +744,18 @@ window.__ModuleLoader__.load({
      * Definition `input-message` draws every `user/message` whose source is not the user as a
      * collapsed context row, or as an expandable "Request" header when it woke the turn
      * (dsh-client-ui-chat). A message is hidden when its `data.source` carries every field of one
-     * `sources` pattern; this classic module imports nothing of core, so they restate core's values:
+     * `sources` pattern; this classic module can import no package module, so they restate their
+     * owners' values, and the root `tests/client-constants-parity.test.mjs` checks each against its owner:
      * - `fishball-event`: core's contracts/constants.js MESSAGE.sourceKind, the event batch
      *   messages src/events/delivery.js builds;
-     * - `fishball-notice` from `fishball-core-pending-requests`: core's turn-end reminder of
-     *   undecided managed-session requests, sent through manager.notify, whose source is
-     *   `{kind: 'fishball-notice', form: 'plugin', pluginId}` (src/manager/service.js noticeMessage).
+     * - `fishball-notice` (core's src/manager/notice-source.js PLUGIN_NOTICE_SOURCE `kind`; only the
+     *   mail-triage pattern also restates its `form`) from `fishball-core-pending-requests` (core's src/manager/pending-requests.js
+     *   PENDING_REQUESTS.pluginId): core's turn-end reminder of undecided managed-session requests,
+     *   sent through manager.notify, whose source is `{kind: 'fishball-notice', form: 'plugin', pluginId}`
+     *   (src/manager/service.js noticeMessage);
+     * - the amenities' notice senders, by `pluginId`: fishball-heartbeat's NAMESPACE
+     *   (src/constants.js), fishball-taskboard's NAMESPACE (src/constants/host.js) and
+     *   fishball-mail-triage's PLUGIN_ID (src/config-values.js).
      * Heartbeat and taskboard wakes are internal; Mail triage appears only as Fishball's final report.
      * The user's own messages, card answers, reminders and other plugin notices keep DSH's rows.
      */
@@ -1435,7 +1446,10 @@ window.__ModuleLoader__.load({
     // page adds only the shortcut gate, the frame guard, the manager selection, empty occupants of
     // the shadowed slots, its Settings launcher and one entry beside Settings in the sidebar's foot.
     // Hosted Frame Readiness v1. These classic clients ship separately; the wire values are
-    // defined in the connector contract. Never include location, session state or credentials.
+    // defined in the connector contract (dsh-fishball/docs/history/connector-contract.md §1.5) and
+    // its receiver, dsh-connector's ui/src/client/client.shell.js FRAME_READY, restates them too: no
+    // code export owns them (Fishball and the connector share no module), so
+    // the root `tests/client-constants-parity.test.mjs` checks the two copies match. Never include location, session state or credentials.
     const FRAME_READY = Object.freeze({ type: 'fishball:frame-ready', version: 1 })
     const announcement = Symbol.for(FRAME_READY.type)
     function announceFrameReady() {
