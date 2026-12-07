@@ -1,6 +1,6 @@
 # dsh-connector-integration-watchdog
 
-The real `dsh-connector-watchdog` bundle running beside `dsh-agent-connector` in one booted DSH.
+The real `dsh-connector-watchdog`, mounted by `dsh-agent-connector` (which bundles it), in one booted DSH.
 Fishball is played by a stock MCP client; the supervised session and Watchdog's judge answer from
 the scripted fake model.
 

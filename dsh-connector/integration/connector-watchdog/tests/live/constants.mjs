@@ -6,8 +6,12 @@ import { PRODUCT } from 'dsh-connector-test-helpers/static/constants'
 import { ENV } from 'dsh-connector-test-helpers/connector-world/constants'
 
 export const WD = Object.freeze({
-  /** The booted DSH links the real watchdog bundle (its preset-watchdog and dsh-connector-watchdog rows). */
-  env: Object.freeze({ [ENV.link]: JSON.stringify([PRODUCT.watchdog]) }),
+  /**
+   * dsh-agent-connector bundles the watchdog and its patch inserts preset-watchdog and
+   * dsh-connector-watchdog, so the watchdog is linked beside it as a plain dependency (as an install
+   * places it), never as a second bundle: that would insert the same rows twice.
+   */
+  env: Object.freeze({ [ENV.link]: JSON.stringify([{ ...PRODUCT.watchdog, bundle: false }]) }),
   scenario: Object.freeze({ main: 'wd-main', restart: 'wd-restart', defaultOff: 'wd-default-off', unroutable: 'wd-unroutable' }),
   model: Object.freeze({
     /** Distinct from DSH's default fake model (`fishball-test/test-model`) to prove dedicated routing. */

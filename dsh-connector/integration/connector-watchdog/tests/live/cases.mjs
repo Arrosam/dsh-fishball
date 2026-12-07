@@ -1,6 +1,6 @@
 /**
- * WD-LIVE: the real dsh-connector-watchdog on a real DSH (the dsh-connector-watchdog bundle linked beside
- * dsh-agent-connector), driven only as Fishball and the session's model reach it: Watchdog's
+ * WD-LIVE: the real dsh-connector-watchdog on a real DSH (the dsh-connector-watchdog member that
+ * dsh-agent-connector bundles, linked beside it), driven only as Fishball and the session's model reach it: Watchdog's
  * contributed MCP tools, the connector's events, and DSH's own session turns. The judge's side
  * session answers from the scripted fake model; its requests are recognised by a marker in the
  * brief's purpose (the side session's id is minted by Watchdog). Gap check against

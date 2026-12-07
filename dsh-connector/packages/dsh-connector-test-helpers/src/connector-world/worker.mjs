@@ -107,7 +107,7 @@ if (!fs.existsSync(profileDir)) {
   for (const library of PACKAGES.libraries) if (fs.existsSync(library.dir)) install(library.name, library.dir, false)
   for (const bundle of extension?.bundles?.() ?? []) install(bundle.name, bundle.dir, true)
   if (process.env[ENV.noConnector] !== ENV.on) install(PACKAGES.connector.name, PACKAGES.connector.dir, true)
-  for (const extra of json(ENV.link, [])) install(extra.name, extra.dir, true)
+  for (const extra of json(ENV.link, [])) install(extra.name, extra.dir, extra.bundle !== false)
   for (const name of json(ENV.contributors, [])) install(name, contributorBundle(name), true)
   /**
    * The connector row's starting config in the user's own profile patch layer (where DSH's settings
