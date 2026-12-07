@@ -292,7 +292,7 @@ The tests are written by a separate test subagent from this document and the pla
 
 | Block | Owner-sized unit (days) | Files owned exclusively | Depends on |
 | --- | --- | --- | --- |
-| **G0** spike: host gates G0-1…G0-6 (§7) in an isolated profile | 1.5–2 | `dsh-fishball/spikes/history-trim/*` | — |
+| **G0** spike: host gates G0-1…G0-6 (§7) in an isolated profile | 1.5–2 | `dsh-fishball/spikes/history-trim/*` (removed in review round 7; in git at 88e26e4d) | — |
 | **B0** contracts: constants, types, config schema, journal schema, port stubs | 0.5 | `src/history/{constants,types,config}.js` | — (with G0) |
 | **B1** coverage + projection; reply-rule exports | 1.5 | `coverage.js`, `projection.js`, export lines in `direct-reply.js` | B0 |
 | **B2** archive events + SessionStore | 1.5 | `archive-events.js`, `session-store.js` | B0, G0-1/G0-5 |
@@ -366,7 +366,7 @@ Integration fix: `session-store.js` throws `errors.js`'s `HistoryError` (exporte
 - G0-5: removing a directory, then `list()` and the SQLite reconcile;
 - G0-6: the lease keeps out a second process and a stale tab.
 
-**G0 results (2026-12-06, [spike README](<../../../dsh-fishball/spikes/history-trim/README.md>)).** Owner decisions: Q1 and Q2 yes, Q3 delete the old log folder directly after verified switch, reopen and retirement, Q4 as recommended, trim on by default. G0-1, G0-2, G0-4, G0-5 and G0-6 pass; G0-2 settles Q8 (renumber turns from 1) and adds pre-write stored-V4 validation to `SessionStore.stage`. **G0-3 fails**: the Fishball child shadows DSH's session browser and search, so the "existing DSH sidebar" path does not exist there. Implementation is stopped until the owner chooses how archives are found.
+**G0 results (2026-12-06, spike README, removed in review round 7, in git at `88e26e4d`).** Owner decisions: Q1 and Q2 yes, Q3 delete the old log folder directly after verified switch, reopen and retirement, Q4 as recommended, trim on by default. G0-1, G0-2, G0-4, G0-5 and G0-6 pass; G0-2 settles Q8 (renumber turns from 1) and adds pre-write stored-V4 validation to `SessionStore.stage`. **G0-3 fails**: the Fishball child shadows DSH's session browser and search, so the "existing DSH sidebar" path does not exist there. Implementation is stopped until the owner chooses how archives are found.
 
 ## 8. Cold-archive check and the session_search question
 

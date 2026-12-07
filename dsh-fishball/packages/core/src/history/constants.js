@@ -2,7 +2,7 @@
  * History trim's vocabulary (docs/design/history-trim/ARCHITECTURE.md §1.2, §2), so behaviour code holds
  * no bare value. Data only. Owner decisions encoded: content search is on (Q1); nothing is ever deleted
  * (§2.5 I1); the switch waits for the first settled model attempt after the compaction (Q4).
- * Host facts (G0 spike, dsh-fishball/spikes/history-trim/README.md): stored V4 logs number turns densely
+ * Host facts (G0 spike, removed from the branch; its README is in git at 88e26e4d): stored V4 logs number turns densely
  * from 1 with the system head inside turn 1 (G0-2); resuming a staged log appends `session/end-seed`.
  */
 import { HOST } from '../events/constants.js'

@@ -13,7 +13,7 @@
  *   preset's compactor has auto off and heartbeat compacts explicitly (history-trim plan README). Each
  *   shadows every node from the first after the system head (or the previous checkpoint) through the
  *   opening message of the latest turn, keeping that turn's reply, as DSH's basic compaction did in the
- *   G0 spike (dsh-fishball/spikes/history-trim/README.md).
+ *   G0 spike (removed; its README is in git at 88e26e4d).
  * - Restarts append session/end-seed; the first after the legacy turns writes the direct-reply cutover,
  *   and every later eligible completed turn without a send gets its direct-reply marker.
  * - In-log pending markers: cards filed at the tail stay unanswered (profile `openCards`). Pending
