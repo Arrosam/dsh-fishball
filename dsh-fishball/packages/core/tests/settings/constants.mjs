@@ -45,6 +45,8 @@ export const ADDON = Object.freeze({
   pluginSlot: 'fishball.plugins.addon',
   props: Object.freeze(['registry', 'hosted', 'requestRestart']),
   taskboardRow: 'fishball-taskboard',
+  /** The task board's routes its Add-ons card reads (GET board, models) and writes (POST settings), its body key, its row's copy key and its "no model" label. */
+  taskboard: Object.freeze({ board: 'api/fishball-taskboard/board', models: 'api/fishball-taskboard/models', settings: 'api/fishball-taskboard/settings', modelKey: 'updaterModel', field: 'fb.tb.autoModel', off: '—' }),
 })
 
 /** The page's public markers (data attributes). */

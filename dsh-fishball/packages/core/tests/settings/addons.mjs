@@ -15,8 +15,8 @@
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { ADDON, CORE, FIXTURE, MARK, TAB, WORD } from './constants.mjs'
-import { loadSettings, settingsWorld, show } from './page.mjs'
+import { ADDON, CORE, FIXTURE, MARK, ROUTE, TAB, WORD } from './constants.mjs'
+import { loadSettings, settingsWorld, show, textOf } from './page.mjs'
 
 /** A DSH BundleInfo (test data: only the fields the page may read). */
 const bundle = (name, extra = {}) => ({ name, official: false, availability: 'profile', version: '1.0.0', enabled: true, installed: true, optional: false, removable: true, rows: [], overrides: [], ...extra })
@@ -28,8 +28,9 @@ const rowsOf = (...rowIds) => rowIds.map((rowId) => ({ rowId }))
 const OCCUPANT = 'data-fbtest-addon'
 
 /** A page whose plugin manager lists bundles (and the task board's plugin entry), with add-on occupants recorded. */
-async function addonsPage(t, { hosted = false, bundles = [], tab = TAB.addons } = {}) {
+async function addonsPage(t, { hosted = false, bundles = [], tab = TAB.addons, prepare } = {}) {
   const world = settingsWorld({ hosted })
+  prepare?.(world)
   world.manager.bundles = bundles
   world.manager.plugins = [{ entryId: FIXTURE.entry, enabled: true, patchId: FIXTURE.entry }]
   world.launch = { requestedPort: null, port: FIXTURE.busyPort, busy: false, trustedHost: null }
@@ -64,6 +65,38 @@ export function registerAddonCases() {
     caseTest('SET4-ADD-DT-02', part, 'the fishball-taskboard ' + part + ' → its Add-ons card is ' + (present ? 'shown' : 'absent'), async (t) => {
       const { page } = await addonsPage(t, { bundles })
       assert.equal(page.byAttr(MARK.addon, ADDON.taskboardRow).length, present ? 1 : 0)
+    })
+  }
+
+  // The owner's report (2026-12-07): after a pick the Auto-update model select still showed "—" (saved, never re-read).
+  const TB = ADDON.taskboard
+  const PICKED = Object.freeze({ provider: 'fbtest-provider', model: 'fbtest-model' })
+  const PICKED_LABEL = 'FB Test / FB Test Model'
+  /** The task board's routes over one stored updater model, which a settings POST replaces. */
+  const taskboardRoutes = (stored) => (world) => {
+    const ok = (json) => ({ status: ROUTE.ok, json })
+    world.route(TB.board, () => ok({ ok: true, updater: { model: stored } }), { method: ROUTE.get })
+    world.route(TB.models, () => ok({ ok: true, models: [{ ...PICKED, providerName: 'FB Test', name: 'FB Test Model' }] }), { method: ROUTE.get })
+    world.route(TB.settings, (call) => { stored = call.json()[TB.modelKey]; return ok({ ok: true }) }, { method: ROUTE.post })
+  }
+  const shownModel = (page) => {
+    const select = page.byAttr(MARK.model, TB.field)[0]
+    return textOf(page.within(select, (n) => n.tag === 'option' && n.props.value === select.props.value)[0] ?? '')
+  }
+  for (const [part, stored, choose, expected] of [
+    ['off → a model', null, PICKED_LABEL, PICKED_LABEL],
+    ['a model → off', PICKED, TB.off, TB.off],
+  ]) {
+    caseTest('SET4-ADD-ST-01', part, 'picking "' + choose + '" in the task board card\'s Auto-update model posts it and the select then shows "' + expected + '"', async (t) => {
+      const { page } = await addonsPage(t, { bundles: [TASKBOARD()], prepare: taskboardRoutes(stored) })
+      await page.until(() => shownModel(page) === (stored ? PICKED_LABEL : TB.off))
+      const select = page.byAttr(MARK.model, TB.field)[0]
+      const option = page.within(select, (n) => n.tag === 'option' && textOf(n) === choose)[0]
+      select.props.onChange({ target: { value: option.props.value } })
+      await page.settled()
+      assert.deepEqual(page.posts(TB.settings), [{ [TB.modelKey]: choose === TB.off ? null : PICKED }])
+      await page.until(() => shownModel(page) === expected)
+      assert.equal(shownModel(page), expected)
     })
   }
 

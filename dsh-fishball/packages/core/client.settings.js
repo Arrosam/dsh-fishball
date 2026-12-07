@@ -745,7 +745,7 @@ window.__ModuleLoader__.load({
     function TaskboardCard({ kit, t, requestRestart }) {
       const row = kit.usePluginRow(SHARED.taskboard.row)
       const ready = row.state === kit.state.ready
-      const [board] = useRoute(SHARED.taskboard.board, isObject, ready)
+      const [board, reread, invalidate] = useRoute(SHARED.taskboard.board, isObject, ready)
       const [models] = useRoute(SHARED.taskboard.models, (answer) => answer?.ok === true && Array.isArray(answer.models), ready)
       const [saved, flash] = kit.useSavedFlash()
       const [failed, setFailed] = React.useState(false)
@@ -759,9 +759,12 @@ window.__ModuleLoader__.load({
         group.models.push({ id: model.model, name: model.name ?? model.model })
       }
       const pick = async (selection) => {
+        invalidate()
         const answer = await request(SHARED.taskboard.settings, { [SHARED.taskboard.modelKey]: selection ? { provider: selection.provider, model: selection.model } : null })
         setFailed(answer?.ok !== true)
         if (answer?.ok === true) flash()
+        // The select shows the board's stored model, so the save is visible only after the board is read again.
+        await reread()
       }
       return h(kit.Card, { k: 'fb.card.taskboard', saved, state: ready ? undefined : kit.state.loading, 'data-fishball-addon': SHARED.taskboard.row,
         end: h(kit.AddonSwitch, { k: 'fb.card.taskboard', row, requestRestart }) },
