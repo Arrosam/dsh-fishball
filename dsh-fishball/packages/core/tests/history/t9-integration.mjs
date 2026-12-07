@@ -3,14 +3,15 @@
  * (the old lease kept to the end, the replaced id resolving to the manager, end-seed is not a write), HT-INT (the
  * real trigger, createHistory, a second process's lease), HT-REV (a pointer moved by hand, a second process mid-generation).
  * Techniques: DT (layer-2 resolution, release paths, recovery pairings), ST (quiesce → fn → reopen; a generation across
- * restarts), BVA (the lease window from the first post-publication write to the done write).
+ * restarts), BVA (the lease window from the first post-publication write to the done write). HT-INT-08 (review round 9
+ * P1 R4): core's plugin reload while a job waits for whenIdle.
  */
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { settleFor } from 'fishball-test-helpers/wait'
 import { nth, hostError } from './b6-fixtures.mjs'
-import { REQ, T9, barrier, cutRun, holdLease, idOf, spawnChild, t9Scope } from './t9-fixtures.mjs'
+import { HUNG, REQ, T9, barrier, bounded, cutRun, gate, holdLease, idOf, spawnChild, t9Modules, t9Scope } from './t9-fixtures.mjs'
 
 const CASE = Object.freeze({ timeout: 240000 })
 const VALUE = Object.freeze({ fnResult: 'fbtest-ht-t9-quiesce-value', unrelated: 'session-fbtest-ht-t9-unrelated', next: 'fbtest-ht-t9-next' })
@@ -43,6 +44,7 @@ export function registerT9IntegrationCases() {
   registerLayer2(t)
   registerLayer3(t)
   registerIntegration(t)
+  registerReload(t)
   registerReview(t)
 }
 
@@ -243,6 +245,41 @@ function registerIntegration(t) {
     p.coordinator.notice()
     const done = await s.home.until(ALL)
     assert.deepEqual([done.state, done.generation], [REQ.done, 1])
+  })
+}
+
+// ================================================================= HT-INT-08: core's plugin reload (review round 9 P1 R4)
+function registerReload(t) {
+  t('HT-INT-08', 'reload while a job waits for whenIdle', 'R4: A\'s job waits in live.whenIdle() (the manager stays busy across the reload); A.close() is called but not awaited, as core\'s reload does; B, a second core over the same home in the same process, starts: no recovery refusal at its start, its manager activates on chat.json\'s session and its coordinator is not stopped (its next job rotates to done)', async (tc) => {
+    const s = scope(tc)
+    const busy = gate()
+    const waiting = Promise.withResolvers()
+    // A's port answers a live manager whose whenIdle() stays pending (a turn that outlives the reload).
+    const a = await s.open({
+      coordinator: 'rotation', seed: true,
+      portWrap: (port) => Object.freeze({ ...port, live: () => ({ id: s.home.seeded.header.id, whenIdle: async () => { waiting.resolve(); await busy.wait() } }) }),
+    })
+    const source = s.home.seeded.header.id
+    let closingA
+    try {
+      a.coordinator.notice()
+      assert.notEqual(await bounded(waiting.promise), HUNG, 'harness: A\'s job never waited for whenIdle')
+      closingA = a.close()
+      const b = await s.open({ coordinator: 'rotation' })
+      assert.deepEqual(b.logText(REQ.startRefusal).map((l) => l.text), [], 'B\'s start refused')
+      const activated = await bounded(b.manager.activate())
+      assert.ok(activated !== HUNG && !activated.error, 'B\'s manager did not activate: ' + (activated === HUNG ? 'hung' : activated.error?.message))
+      assert.equal(idOf(activated.value), source, 'B\'s manager is not chat.json\'s session')
+      await b.coordinator.resume()
+      const j = await s.home.until(ALL)
+      assert.deepEqual([j.state, j.sourceSessionId], [REQ.done, source], 'B\'s rotation')
+      assert.equal(idOf(b.port.live()), j.successor.sessionId, 'B\'s manager after its rotation')
+      const stopped = (await t9Modules()).constants.HISTORY.log.stopped.split('%s')[0]
+      assert.deepEqual(b.logText(stopped).map((l) => l.text), [], 'B\'s coordinator stopped')
+    } finally {
+      busy.open()
+      if (closingA) await bounded(closingA)
+    }
   })
 }
 

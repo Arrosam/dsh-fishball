@@ -48,6 +48,8 @@ const RIG = Object.freeze({
   clockStart: 1790100000000, clockStep: 1000, quietMs: 250, timeoutMs: 60000,
   policy: Object.freeze({ sandbox: 'read-only', approval: 'ask' }),
   hostError: 'injected host error (HT-B6)', crash: 'injected crash (HT-B6 faults port)', owned: 'SessionAlreadyOwnedError',
+  /** What dsh-atomic-write's withFileLock throws once its acquire timeout (~2 s) passed. */
+  lockTimeout: 'atomic-write: timed out waiting for the writer lock (HT-B6 stand-in)',
 })
 export const B6 = RIG
 
@@ -310,9 +312,10 @@ export class Rig {
 
   /**
    * One process: options enabled(live), faults, query (FakeQuery options), durable(real) → port,
-   * failJournal(next) → Error, lock (fence lock override), backoffMs (the retry backoff; 0: a notice retries at once).
+   * failJournal(next) → Error, lock (fence lock override), backoffMs (the retry backoff; 0: a notice retries at once),
+   * recoverBackoffMs (recover()'s pause between attempts on a busy process lock; omitted: the coordinator's default).
    */
-  async boot({ enabled = () => true, faults, query = {}, durable, failJournal, lock, backoffMs = 0 } = {}) {
+  async boot({ enabled = () => true, faults, query = {}, durable, failJournal, lock, backoffMs = 0, recoverBackoffMs } = {}) {
     const M = await modules()
     const real = await this.files()
     const rig = this
@@ -349,6 +352,7 @@ export class Rig {
       operational: () => this.operational,
       enabled: (live) => { enabledCalls.push(live?.id); this.note('enabled'); return enabled(live, proc) },
       newId: (...args) => this.newId(...args), now: () => this.now(), logger: log.logger, backoffMs,
+      ...(recoverBackoffMs === undefined ? {} : { recoverBackoffMs }),
       faults: async (arg) => { faultLog.push(plain(arg)); this.note('fault:' + arg?.point + ':' + arg?.phase); await faults?.(arg) },
     })
     return proc
@@ -405,6 +409,27 @@ export function crashAt(rig, normalize, point, phase, occurrence = 1) {
     if (normalize(arg.point) === point && arg.phase === phase && ++seen === occurrence) { crash.thrown = true; throw crash.error }
   }
   return crash
+}
+
+/**
+ * A stand-in for withFileLock(file, op) (the fence's lock option): the n-th take (1-based) is refused as the real lock
+ * refuses after its acquire timeout while refuses(n) is true; `takes` records the time of every take.
+ */
+export function refusingLock(refuses) {
+  const lock = { takes: [], refuses }
+  lock.run = async (file, op) => {
+    lock.takes.push(Date.now())
+    if (lock.refuses(lock.takes.length)) throw new Error(RIG.lockTimeout)
+    return op()
+  }
+  return lock
+}
+
+/** A park point: park() waits until open(); reached resolves at the first park. */
+export function parking() {
+  const reached = Promise.withResolvers()
+  const opened = Promise.withResolvers()
+  return { reached: reached.promise, open: () => opened.resolve(), park: () => { reached.resolve(); return opened.promise } }
 }
 
 /** I1: every session of an earlier rig.kept() snapshot is still stored and starts with its earlier bytes. */

@@ -58,7 +58,7 @@ const openTurn = (events) => events.findLast(({ type }) => type === EVENT.turnSt
 const PUBLISHED = Object.freeze([STATE.published, STATE.done])
 
 export function createSteps(deps) {
-  const { files, durable, store, manager, registry, query, projections, operational, newId, now, writer, logger } = deps
+  const { files, durable, store, manager, registry, query, projections, operational, newId, now, writer, logger, fence } = deps
   const { durably, journal: write } = writer
 
   /**
@@ -180,8 +180,11 @@ export function createSteps(deps) {
   async function finish(journal) {
     const live = await manager.reopen()
     if (live?.id !== journal.successor.sessionId) throw new HistoryError(CODE.reopenFailed)
-    await rebind(journal)
-    return write(journal, STATE.done)
+    // The process lock for the durable part only (§2.5 Locks): the reopen waits for an activation.
+    return fence.exclusive(async () => {
+      await rebind(journal)
+      return write(journal, STATE.done)
+    })
   }
 
   /** The stored log file of a session (undefined once the owner removed it by hand). */

@@ -3,13 +3,16 @@
  * jobs; the happy path with every write it makes; deferral storms and the retry backoff, review round 8), EP/DT (job
  * gating), DT (failure per point: a deferral before the commit leaves nothing durable, a failure after it is abandoned
  * with its failure and nothing removed, after publication the next job finishes forward). Jobs are counted through
- * enabled(live), consulted once per job that may start an attempt.
+ * enabled(live), consulted once per job that may start an attempt. Review round 9: where a job holds the process lock
+ * (DT-04, P1 R1), a settle step that meets a busy lock (ST-23, P1 R3), the commit failing at the switch decided by what
+ * chat.json names (DT-05, P2).
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import {
-  B6, LOG, NO_COMPACTION, REQ, assertNothingDeleted, hostError, historyError, modules, nth, once, planOracle, plain, rigOf, searchDisabledError,
+  B6, LOG, NO_COMPACTION, REQ, assertNothingDeleted, hostError, historyError, modules, nth, once, parking, planOracle, plain, refusingLock, rigOf, searchDisabledError,
 } from './b6-fixtures.mjs'
+import { HUNG, bounded } from './t9-fixtures.mjs'
 
 const indexIn = (timeline, entry, from = 0) => timeline.indexOf(entry, from)
 const formats = async () => (await modules()).constants.HISTORY.log
@@ -102,6 +105,38 @@ const FAILURES = [
     { state: 'published', failure: ANY, pointer: 'successor', successor: true, archives: true, quiet: true, retry: 'done', undo: (rig, proc) => { delete proc.manager.hooks.reopenAs } }],
   ['published: a participant rejects', (rig) => { rig.participants[1].fail = nth(1, hostError()) },
     { state: 'published', failure: ANY, pointer: 'successor', successor: true, archives: true, quiet: true, retry: 'done' }],
+]
+
+/** Review round 9 (harness bounds and injected values; the oracles are in each case). */
+const R9 = Object.freeze({
+  /** P1 R1: "at once" = well under withFileLock's ~2 s acquire timeout. */
+  freeMs: 1000,
+  /** P1 R1 control: how long an exclusive() from another chain is watched while the commit holds the lock. */
+  heldMs: 300,
+  /** A job's whole run on the rig, as a bound (a stopped coordinator never gets there). */
+  settleMs: 8000,
+  value: 'fbtest-ht-r9-exclusive',
+  blocker: 'rebind-notice-pending',
+  eio: Object.freeze({ code: 'EIO', message: 'EIO: i/o error, unlink rotation.lock (HT-R9 injected after the rename)' }),
+})
+const eioError = () => Object.assign(new Error(R9.eio.message), { code: R9.eio.code })
+
+/**
+ * P1 R1 rows: [row, arm(rig, proc, park, ctl) parking the next job there, whether the process lock is free while parked].
+ * The plan (whenIdle, cold read) runs unlocked; the commit inside the fence hold holds the lock (the control row).
+ */
+const PARKS = [
+  ['waiting for live.whenIdle()', (rig, proc, park) => { proc.manager.hooks.whenIdle = park.park }, true],
+  ['in the plan\'s cold read (before the quiesce)', (rig, proc, park) => {
+    const from = rig.timeline.length
+    const own = rig.store.readCold.bind(rig.store)
+    let parked = false
+    rig.store.readCold = async (id) => {
+      if (!parked && id === rig.source && !rig.timeline.slice(from).includes('manager:quiesce')) { parked = true; await park.park() }
+      return own(id)
+    }
+  }, true],
+  ['inside the commit, right after the staging journal (control)', (rig, proc, park, ctl) => { ctl.fault = (arg) => arg.point === 'journal:staging' && arg.phase === 'after' }, false],
 ]
 
 /** Every stored session beyond the source and the unrelated one. */
@@ -402,4 +437,63 @@ export function registerRotationCases() {
       await proc.rotation.close()
     })
   }
+
+  // ============================================================== review round 9 P1 R1: where a job holds the process lock (DT)
+  for (const [row, arm, free] of PARKS) {
+    const what = free
+      ? 'does not hold the process lock: an exclusive() from another async chain takes it at once (well under the ~2 s lock timeout); released, the job still reaches done'
+      : 'holds the process lock: an exclusive() from another async chain does not run while it is parked; released, the job reaches done'
+    caseTest('HT-ROT-DT-04', row, 'R1: a job parked ' + row + ' ' + what, async () => {
+      const rig = await rigOf()
+      const park = parking()
+      const ctl = { allow: false }
+      // The real lock (dsh-atomic-write withFileLock); the faults port parks where ctl.fault matches, once.
+      const proc = await rig.start({ enabled: () => ctl.allow, faults: async (arg) => { if (ctl.fault?.(arg)) { ctl.fault = undefined; await park.park() } } })
+      try {
+        await rig.quiet()
+        arm(rig, proc, park, ctl)
+        ctl.allow = true
+        proc.rotation.notice(LOG().trigger)
+        assert.notEqual(await bounded(park.reached, R9.settleMs), HUNG, 'harness: the job never parked ' + row)
+        let ran = false
+        const other = proc.fence.exclusive(async () => { ran = true; return R9.value })
+        const got = await bounded(other, free ? R9.freeMs : R9.heldMs)
+        if (free) assert.deepEqual(got, { value: R9.value }, 'exclusive() from another chain while the job is parked: ' + (got === HUNG ? 'still waiting after ' + R9.freeMs + ' ms' : got.error?.message))
+        else assert.equal(ran, false, 'exclusive() from another chain ran while the commit was in progress')
+        park.open()
+        await other.catch(() => {})
+        await rig.until([REQ.done, REQ.abandoned], 'settled', R9.settleMs)
+        assert.equal((await rig.latest()).state, REQ.done, 'the parked job did not reach done')
+      } finally {
+        park.open()
+        await proc.rotation.close()
+      }
+    })
+  }
+
+  // ============================================================== review round 9 P1 R3: settle meets a busy lock (ST)
+  caseTest('HT-ROT-ST-23', 'the settle step meets a busy process lock', 'R3: jobs whose settle step cannot take the process lock (refused, as withFileLock after its timeout) end quietly as deferrals: nothing journaled, staged or rebound, no job failure and no stop logged; once the lock is free the next notice runs a job to done', async () => {
+    const rig = await rigOf()
+    const lock = refusingLock(() => false)
+    const ctl = { allow: false }
+    const proc = await rig.start({ lock: lock.run, enabled: () => ctl.allow })
+    try {
+      await rig.quiet()
+      const f = await formats()
+      lock.refuses = () => true
+      ctl.allow = true
+      const takes = lock.takes.length
+      for (let i = 0; i < 2; i++) { proc.rotation.notice(LOG().trigger); await rig.quiet() }
+      assert.ok(lock.takes.length > takes, 'harness: no job asked for the process lock')
+      assert.deepEqual([await rig.generations(), created(rig)], [[], []], 'a job went past the refused lock')
+      assert.deepEqual(rig.participants.flatMap((p) => p.changes), [], 'a participant was rebound')
+      for (const format of [f.stopped, f.jobFailed]) assert.equal(proc.log.count(format), 0, 'logged: ' + format)
+      lock.refuses = () => false
+      proc.rotation.notice(LOG().trigger)
+      await rig.until([REQ.done, REQ.abandoned], 'settled', R9.settleMs)
+      assert.equal((await rig.latest()).state, REQ.done, 'the job after the lock was freed')
+      assert.equal(proc.log.count(f.stopped), 0, 'the coordinator stopped')
+    } finally { await proc.rotation.close() }
+  })
+
 }

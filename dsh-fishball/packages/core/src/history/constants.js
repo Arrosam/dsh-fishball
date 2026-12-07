@@ -60,12 +60,15 @@ const LOG = Object.freeze({
   jobFailed: 'history trim job failed (%s)',
   leaseRelease: 'history trim could not release the old session\'s write lease (%s)',
   stopped: 'history trim stopped in this process (%s); every copy is kept, the next start decides',
+  recoverBusy: 'history trim start-up settle skipped: the process lock stayed busy for %d tries; the first job settles',
 })
 
 /** The coordinator's vocabulary: deferral and failure reasons, crash-test fault points. Diagnostics only. */
 const ROTATION = Object.freeze({
   defer: Object.freeze({
     busy: 'busy', notOwned: 'not-owned', lock: 'lock', lease: 'lease', head: 'head', closed: 'closed', blockersSeparator: ',',
+    /** The latest journal changed between the job's settle and its fence (another coordinator wrote one meanwhile). */
+    journal: 'journal',
     /** fence.js admit: blockers that do not answer within blockersMs defer (a participant queue waiting on the quiesce). */
     blockersLate: 'blockers-late', blockersMs: 10_000,
   }),
@@ -76,6 +79,12 @@ const ROTATION = Object.freeze({
    * end their job); every warnEvery-th consecutive skipped attempt is logged with the count (LOG.starved).
    */
   retry: Object.freeze({ backoffMs: 60_000, warnEvery: 10 }),
+  /**
+   * Start-up settle (recover) against a busy process lock (a closing coordinator's commit in this process, another
+   * process): up to `tries` lock attempts (each waits withFileLock's own timeout) with backoffMs between them, then the
+   * start goes on unsettled (LOG.recoverBusy) and the first job settles. A busy lock never refuses the manager.
+   */
+  recover: Object.freeze({ tries: 5, backoffMs: 1_000 }),
   /** Fault points (test-only port): awaited with {point, phase} around each durable write. */
   fault: Object.freeze({
     journal: 'journal:', stage: 'stage:', seqMap: 'seqmap', manifest: 'manifest', pointer: 'pointer', rebind: 'rebind',

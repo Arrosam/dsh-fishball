@@ -9,9 +9,14 @@
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { B6, LOG, REQ, assertNothingDeleted, hostError, nth, rejectsHistory, rigOf } from './b6-fixtures.mjs'
+import { B6, LOG, REQ, assertNothingDeleted, hostError, modules, nth, refusingLock, rejectsHistory, rigOf } from './b6-fixtures.mjs'
 
 const CONTINUE_MS = 20000
+/**
+ * Review round 9 P1 R2: recover()'s pause on a busy process lock (passed as recoverBackoffMs), the timer slack allowed
+ * on a gap, the tries when HISTORY.rotation.recover.tries is not there yet (the base commit), a job's settle bound.
+ */
+const BUSY = Object.freeze({ backoffMs: 30, slackMs: 5, fallbackTries: 5, settleMs: 8000 })
 
 /** One successful run with a recording faults port: its points (normalized) and the ids to normalize with. */
 let recorded
@@ -104,6 +109,48 @@ export function registerRecoveryCases() {
     await rejectsHistory(proc.rotation.recover(), REQ.code.corrupt)
     assert.equal(await fsp.readFile(file, 'utf8'), '{"version":1,"generation')
   })
+
+  // ================================================================= a busy process lock at recover() (review round 9 P1 R2, BVA)
+  /** [row, takes refused out of tries, whether recover() settles the staging journal]. */
+  for (const [row, refused, settles] of [
+    ['busy for tries − 1 takes', (tries) => tries - 1, true],
+    ['busy for all tries', (tries) => tries, false],
+  ]) {
+    const outcome = settles
+      ? 'the last take succeeds: staging (chat.json the source) → abandoned without failure'
+      : 'recover() resolves without settling (the journal unchanged), logs HISTORY.log.recoverBusy as a warning, the coordinator is not stopped: once the lock is free a later job settles it first'
+    t('HT-REC-BVA-01', row, 'R2: recover() over a process lock ' + row + ' never rejects; it takes the lock up to HISTORY.rotation.recover.tries times, recoverBackoffMs apart; ' + outcome, async () => {
+      const rig = await rigOf()
+      const cutAt = await rig.crashRun('journal:staging', 'after')
+      await cutAt.proc.rotation.close()
+      const staging = await rig.latest()
+      assert.equal(staging?.state, 'staging', 'harness: no staging journal')
+      const { HISTORY } = (await modules()).constants
+      const tries = HISTORY.rotation.recover?.tries ?? BUSY.fallbackTries
+      const lock = refusingLock((n) => n <= refused(tries))
+      const proc = await rig.boot({ lock: lock.run, recoverBackoffMs: BUSY.backoffMs, enabled: () => false })
+      try {
+        const error = await proc.rotation.recover().then(() => undefined, (e) => e)
+        assert.equal(error, undefined, 'recover() rejected: ' + error?.message)
+        assert.equal(lock.takes.length, tries, 'process-lock takes')
+        const gaps = lock.takes.slice(1).map((at, i) => at - lock.takes[i])
+        assert.ok(gaps.every((gap) => gap >= BUSY.backoffMs - BUSY.slackMs), 'takes closer than recoverBackoffMs (' + BUSY.backoffMs + ' ms): ' + gaps.join(', '))
+        if (settles) {
+          const latest = await rig.latest()
+          assert.deepEqual([latest.state, latest.failure], [REQ.abandoned, undefined])
+          return
+        }
+        assert.deepEqual(await rig.latest(), staging, 'recover() changed the journal without the lock')
+        const busy = HISTORY.log.recoverBusy
+        assert.ok(busy && proc.log.entries.some((e) => e.level === 'warn' && e.args.includes(busy)), 'no HISTORY.log.recoverBusy warning')
+        lock.refuses = () => false
+        await proc.manager.load()
+        proc.rotation.notice(LOG().trigger)
+        await rig.until([REQ.abandoned], 'abandoned', BUSY.settleMs)
+        assert.equal(proc.log.count(HISTORY.log.stopped), 0, 'the coordinator stopped')
+      } finally { await proc.rotation.close() }
+    })
+  }
 
   // ================================================================= published, then changed by hand (review round 7 P3)
   /** [row, the change after a cut at journal:published, what the next start does]. */

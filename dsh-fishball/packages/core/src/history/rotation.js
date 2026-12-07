@@ -1,10 +1,12 @@
 /**
- * The RotationCoordinator (ARCHITECTURE.md §2.0): one job at a time, under the process lock, settles the latest
- * generation against the pointer on disk, finishes a published one, or makes one attempt. An attempt is atomic until the
- * switch: planned in memory, committed inside one fence hold after one staging journal, abandoned otherwise; a later
- * attempt starts from scratch after a backoff. A crash or an unsettled failure stops the coordinator.
+ * The RotationCoordinator (ARCHITECTURE.md §2.0): one job at a time settles the latest generation against the pointer on
+ * disk, finishes a published one, or makes one attempt, holding the process lock only for those durable sections. An
+ * attempt is atomic until the switch: planned in memory, committed inside one fence hold after one staging journal,
+ * settled by §2.0's table otherwise; a later attempt starts from scratch after a backoff. A crash or an unsettled
+ * failure stops the coordinator.
  */
 import { randomUUID } from 'node:crypto'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { newManagerSessionId } from '../manager/session.js'
 import { HISTORY } from './constants.js'
 import { settles } from './coverage.js'
@@ -14,15 +16,22 @@ import { codeOf } from './errors.js'
 import { admit, deferred } from './fence.js'
 
 const { state: STATE, logCode: CODE, log: LOG, event: EVENT, rotation: ROTATION } = HISTORY
-const { retry: RETRY } = ROTATION
+const { retry: RETRY, recover: RECOVER } = ROTATION
+
+/** Whether two latest journals are the same generation in the same state (undefined: none yet). */
+const sameJournal = (a, b) => a?.generation === b?.generation && a?.state === b?.state
 
 const defaultId = (prefix) => (prefix === undefined ? newManagerSessionId() : prefix + randomUUID())
 
-/** `backoffMs` (test-only override of HISTORY.rotation.retry.backoffMs): the pause after an attempt that did not publish. */
+/**
+ * `backoffMs` (test-only override of HISTORY.rotation.retry.backoffMs): the pause after an attempt that did not publish;
+ * `recoverBackoffMs` (test-only override of HISTORY.rotation.recover.backoffMs): recover()'s pause after a busy lock.
+ */
 export function createRotation(deps) {
   const { files, store, manager, registry, enabled, logger, faults, fence } = deps
   const now = deps.now ?? Date.now
   const backoffMs = deps.backoffMs ?? RETRY.backoffMs
+  const recoverBackoffMs = deps.recoverBackoffMs ?? RECOVER.backoffMs
   const writer = createWriter({ files, faults })
   const steps = createSteps({ ...deps, newId: deps.newId ?? defaultId, now, projections: deps.projections ?? (() => []), writer })
   let armed
@@ -44,12 +53,25 @@ export function createRotation(deps) {
     closed = true
   }
 
+  /** A deferral because the process lock stayed busy (fence.exclusive): another holder's durable section. */
+  const lockBusy = (error) => codeOf(error) === CODE.deferred && error?.reason === ROTATION.defer.lock
+
+  /** `fn` under the process lock; undefined when the lock stays busy (what `fn` would write is left for the next settle). */
+  async function unlessBusy(fn) {
+    try {
+      return await fence.exclusive(fn)
+    } catch (error) {
+      if (lockBusy(error)) return undefined
+      throw error
+    }
+  }
+
   /**
-   * An attempt that ended before the switch (§2.0). A deferral before the staging journal leaves only a log line; any
-   * other end is journaled `abandoned` (with its failure unless a deferral, so a failed boundary is not retried).
+   * An attempt that did not publish (§2.0). `journal` is its staging journal as concluded, undefined before it: a
+   * deferral before it leaves only a log line, a failure before it is journaled `abandoned` with its failure (so a
+   * failed boundary is not retried).
    */
-  async function abandon(error, journal, base) {
-    if (error instanceof Crash) throw error
+  async function abandon(error, base, journal) {
     const code = codeOf(error)
     skipped += 1
     skippedAt = now()
@@ -62,11 +84,19 @@ export function createRotation(deps) {
     const deferral = code === CODE.deferred
     if (deferral) logger?.info?.(LOG.deferred, base.sourceSessionId, error?.reason ?? code)
     if (deferral && journal === undefined) return
-    const start = journal ?? { ...base, generation: await files.nextGeneration(await files.readPointer()), archives: [] }
-    const ended = await writer.journal(start, STATE.abandoned, deferral ? {} : { failure: { code } })
-    if (!deferral) logger?.warn(LOG.failed, ended.generation, code)
+    const ended = journal ?? await decline(base, code)
+    if (!deferral && ended !== undefined) logger?.warn(LOG.failed, ended.generation, code)
     // A compare-and-swap that found another pointer than ours (§2.5 I2, I5): nothing more starts in this process.
     if (error?.reason === ROTATION.moved && !deferral) stop(code)
+  }
+
+  /** A plan declined before any id exists: one `abandoned` journal with its failure and no ids; undefined when the lock is busy. */
+  const decline = (base, code) => unlessBusy(async () => writer.journal({ ...base, generation: await files.nextGeneration(await files.readPointer()), archives: [] }, STATE.abandoned, { failure: { code } }))
+
+  /** The attempt's staging journal after its commit ended in an error: abandoned under the lock, with the failure unless a deferral. */
+  function conclude(staged, error) {
+    const code = codeOf(error)
+    return unlessBusy(async () => writer.journal(staged, STATE.abandoned, code === CODE.deferred ? {} : { failure: { code } }))
   }
 
   /** Finish a published generation; a failure keeps it published for the next job (forward only). */
@@ -102,6 +132,8 @@ export function createRotation(deps) {
     const pointer = await files.readPointer()
     if (pointer?.sessionId !== live.id) return
     const source = pointer.sessionId
+    // Outside the process lock (§2.5 Locks): the manager may stay busy for long, and a start-up settle in this process
+    // (core reloaded while this job waits) or in another one must not wait for it.
     await live.whenIdle()
     const events = await store.readCold(source)
     const covered = await steps.coverageOf(source, events)
@@ -109,28 +141,34 @@ export function createRotation(deps) {
     const base = { version: HISTORY.journalVersion, sourceSessionId: source, trigger: { compactionId: covered.boundary.compactionId, endSeq: covered.boundary.endSeq } }
     if (latest?.failure !== undefined && latest.trigger.compactionId === base.trigger.compactionId) return
     const prior = latest?.state === STATE.abandoned ? latest : undefined
+    let staged
     let journal
     let lease
     try {
-      const plan = await steps.plan(source, events, covered, prior)
-      await admit(registry, source)
-      journal = await manager.quiesce(() => fence.hold(source, plan.head, async ({ events: frozen, keep }) => {
-        // Quiet means unchanged: the frozen log is the planned one (append-only: the same head) and chat.json the source.
-        const expected = await files.readPointer()
-        if (frozen.at(-1).seq !== plan.head) throw deferred(ROTATION.defer.head)
-        if (expected?.sessionId !== source) throw deferred(ROTATION.moved)
+      try {
+        const plan = await steps.plan(source, events, covered, prior)
         open()
-        journal = await steps.record(plan, expected, prior)
-        const published = await steps.commit(journal, plan, expected, open)
-        // §2.5 Locks: the published source stays leased until the job ends.
-        lease = keep()
-        return published
-      }))
-    } catch (error) {
-      return abandon(error, journal, base)
-    }
-    skipped = 0
-    try {
+        await admit(registry, source)
+        journal = await manager.quiesce(() => fence.hold(source, plan.head, async ({ events: frozen, keep }) => {
+          // Quiet means unchanged: the frozen log is the planned one (append-only: the same head), chat.json the source
+          // and the latest journal the one this job settled (the lock was free in between: another coordinator may write).
+          const expected = await files.readPointer()
+          if (frozen.at(-1).seq !== plan.head) throw deferred(ROTATION.defer.head)
+          if (expected?.sessionId !== source) throw deferred(ROTATION.moved)
+          if (!sameJournal(await files.latestJournal(), latest)) throw deferred(ROTATION.defer.journal)
+          open()
+          staged = await steps.record(plan, expected, prior)
+          const published = await steps.commit(staged, plan, expected, open)
+          // §2.5 Locks: the published source stays leased until the job ends.
+          lease = keep()
+          return published
+        }))
+      } catch (error) {
+        if (error instanceof Crash) throw error
+        journal = staged && await conclude(staged, error)
+        if (journal?.state !== STATE.published) return await abandon(error, base, journal ?? staged)
+      }
+      skipped = 0
       // On close() the generation stays published and the next start finishes it forward (§2.0 settle).
       if (!closed) await finish(journal)
     } finally {
@@ -138,15 +176,49 @@ export function createRotation(deps) {
     }
   }
 
-  const settleLatest = async () => settle({ files, writer, logger, late: steps.late }, await files.latestJournal())
+  const settleDeps = { files, writer, logger, late: steps.late }
+  const settleLatest = async () => settle(settleDeps, await files.latestJournal())
 
-  /** One job under the process lock: settle first, then finish a published generation or make one attempt. */
-  const job = () => fence.exclusive(async () => {
+  /**
+   * One job: settle first under the process lock, then finish a published generation or make one attempt, each taking
+   * the lock only for its durable sections (§2.5 Locks). A busy lock ends the job; the next settled attempt notices again.
+   */
+  async function job() {
     if (closed || searchOff) return
-    const latest = await settleLatest()
+    let latest
+    try {
+      latest = await fence.exclusive(settleLatest)
+    } catch (error) {
+      if (!lockBusy(error)) throw error
+      const live = manager.live()
+      if (live !== undefined) rearm(live.id)
+      logger?.info?.(LOG.deferred, live?.id, error.reason)
+      return
+    }
     if (closed) return
     await (latest?.state === STATE.published ? finish(latest) : attempt(latest))
-  })
+  }
+
+  /**
+   * §2.0 settle under the process lock, before any manager exists. A busy lock (a closing coordinator's commit after a
+   * core reload, another process) is retried, then left to the first job: it never refuses the manager. Any other
+   * error stops the coordinator and rejects (fail closed).
+   */
+  async function recover() {
+    for (let tries = 1; ; tries += 1) {
+      try {
+        return await fence.exclusive(settleLatest)
+      } catch (error) {
+        if (!lockBusy(error)) {
+          const cause = error instanceof Crash ? error.error : error
+          stop(codeOf(cause))
+          throw cause
+        }
+        if (tries >= RECOVER.tries || closed) return logger?.warn(LOG.recoverBusy, tries)
+        await sleep(recoverBackoffMs)
+      }
+    }
+  }
 
   /** Run jobs one at a time; requests while one runs collapse into one rerun. A crash or an escaped failure stops the coordinator. */
   function schedule() {
@@ -190,11 +262,7 @@ export function createRotation(deps) {
   return Object.freeze({
     observe,
     notice,
-    /** §2.0 settle under the process lock, before any manager exists. An error also stops the coordinator. */
-    recover: () => fence.exclusive(settleLatest).catch((error) => {
-      stop(codeOf(error instanceof Crash ? error.error : error))
-      throw error instanceof Crash ? error.error : error
-    }),
+    recover,
     resume: async () => { if (!closed) await schedule() },
     async close() {
       closed = true

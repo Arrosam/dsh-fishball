@@ -36,40 +36,40 @@ export function createFence({ lockFile, store, registry, lock = withFileLock, du
    * Hold the fence over session `id` while `fn({events, keep})` runs on its frozen log (head ≥ minHead). `keep()` hands
    * the write lease to the caller; hold then drops the process lock only. Refusals before fn runs are deferrals.
    */
-  async function hold(id, minHead, fn) {
-    let entered = false
-    try {
-      return await exclusive(async () => {
-        entered = true
-        await admit(registry, id)
-        const lease = await store.lease(id).catch((error) => { throw deferred(DEFER.lease, error) })
-        // §2.5 Locks: fn may keep the lease past the fence (the published source until its job ends).
-        let kept = false
-        const keep = () => { kept = true; return lease }
-        try {
-          const events = await store.readCold(id)
-          if (!(events.at(-1)?.seq >= minHead)) throw deferred(DEFER.head)
-          return await fn({ events, keep })
-        } finally {
-          if (!kept) await lease.release()
-        }
-      })
-    } catch (error) {
-      // Only a lock that was never taken is the lock's refusal; fn's errors pass through unchanged.
-      throw entered ? error : deferred(DEFER.lock, error)
-    }
+  function hold(id, minHead, fn) {
+    return exclusive(async () => {
+      await admit(registry, id)
+      const lease = await store.lease(id).catch((error) => { throw deferred(DEFER.lease, error) })
+      // §2.5 Locks: fn may keep the lease past the fence (the published source until its job ends).
+      let kept = false
+      const keep = () => { kept = true; return lease }
+      try {
+        const events = await store.readCold(id)
+        if (!(events.at(-1)?.seq >= minHead)) throw deferred(DEFER.head)
+        return await fn({ events, keep })
+      } finally {
+        if (!kept) await lease.release()
+      }
+    })
   }
   /**
-   * The process lock alone (§2.5 Locks): one writer of the history files across processes, held for a whole job and for
-   * recovery. The lock file is per pid, not re-entrant: re-entry is decided by the holder's async call chain, never a
-   * shared counter, so any other caller in this process waits as another process does.
+   * The process lock alone (§2.5 Locks): one writer of the history files across processes, held only for a durable
+   * section (a settle, the commit, finish's last writes), never across a wait on the manager. The lock file is per pid,
+   * not re-entrant: re-entry is decided by the holder's async call chain, never a shared counter, so any other caller
+   * in this process waits as another process does. A lock not taken in time is a deferral (DEFER.lock).
    */
   const holder = new AsyncLocalStorage()
   async function exclusive(fn) {
     if (holder.getStore() === lockFile) return fn()
-    // I7: history/ is usually created here first, so its entry in fishball/ is fsynced here too.
-    await durable.makeDirectory(path.dirname(lockFile))
-    return lock(lockFile, () => holder.run(lockFile, fn))
+    let entered = false
+    try {
+      // I7: history/ is usually created here first, so its entry in fishball/ is fsynced here too.
+      await durable.makeDirectory(path.dirname(lockFile))
+      return await lock(lockFile, () => { entered = true; return holder.run(lockFile, fn) })
+    } catch (error) {
+      // Only a lock that was never taken is the lock's refusal; fn's errors pass through unchanged.
+      throw entered ? error : deferred(DEFER.lock, error)
+    }
   }
 
   return Object.freeze({ hold, exclusive })
