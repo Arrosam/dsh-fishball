@@ -56,7 +56,7 @@ export function docLines(doc, dir = releaseDir()) {
   assert.ok(fs.existsSync(file), missing(doc))
   return fs.readFileSync(file, 'utf8').split(RELEASE.lineBreak)
 }
-export const releaseStore = () => ({ store: path.join(releaseDir(), RELEASE.store), cache: path.join(releaseDir(), RELEASE.cache) })
+export const releaseStore = (dir = releaseDir()) => ({ store: path.join(dir, RELEASE.store), cache: path.join(dir, RELEASE.cache) })
 export function copyRelease(scratch) {
   const copy = path.join(scratch, ISOLATION.copyDir)
   fs.cpSync(releaseDir(), copy, { recursive: true, verbatimSymlinks: true })

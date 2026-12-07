@@ -153,6 +153,13 @@ export const SHELVED_BOARD = Object.freeze({
     clean: Object.freeze(['dashboard', 'clipboard-write', 'onboarding', 'keyboard', 'settings.onboarding', 'fishball-taskboard', 'taskboard']),
   }),
   liveTaskBoard: Object.freeze(['Task Board wakes', 'the task board', 'retired-task-board-event', 'TASK_BOARD', 'RETIRED_BOARD_EVENT']),
+  /**
+   * Core's Fishball settings draw the Task Board's add-on card from fishball-taskboard's public routes
+   * (core bundles the task board, 850350ec; the card's model re-read, 3b3ac424), so core's shipped JS names
+   * that board's route and the `board` view it answers (a key and a variable). Exactly these values pass;
+   * every other mention, the deleted package's spellings included, is still caught.
+   */
+  liveTaskBoardRefs: Object.freeze(['board', 'api/fishball-taskboard/board']),
 })
 /** A package with browser code ships a client entry (the amenities split: only such a package carries dsh.client). */
 export const CLIENT = Object.freeze({ file: /^client(?:\.[\w-]+)?\.js$/ })
