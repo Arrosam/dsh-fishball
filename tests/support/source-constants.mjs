@@ -4,15 +4,13 @@
  * compared with the owner's export. Only the constant definitions are read, never the logic.
  */
 import fs from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import path from 'node:path'
 import assert from 'node:assert/strict'
 import { isDeepStrictEqual } from 'node:util'
 import vm from 'node:vm'
 
-/** A package file by its public specifier (`fishball-page/client`, `fishball-ui/client`), as text. */
-export const sourceOf = (specifier) => fs.readFileSync(fileURLToPath(import.meta.resolve(specifier)), 'utf8')
-/** A sibling file of fishball-ui's folder, as text (own package). */
-export const uiFile = (name) => fs.readFileSync(fileURLToPath(new URL('../../' + name, import.meta.url)), 'utf8')
+/** A checkout file (repo-relative) as text. Owners are read as text: most export nothing public and the browser files are classic scripts. */
+export const sourceOf = (relative) => fs.readFileSync(path.join(import.meta.dirname, '..', '..', relative), 'utf8')
 
 /** The matching close of the bracket at `open`, skipping string literals. */
 function closeOf(text, open) {
@@ -30,7 +28,7 @@ function closeOf(text, open) {
   throw new Error('unbalanced constant')
 }
 
-/** The expression text of `const NAME = <expr>` (the first one in `source`). */
+/** The expression text of `[export ]const NAME = <expr>` (the first one in `source`). */
 export function expressionOf(source, name) {
   const at = source.search(new RegExp(`\\bconst ${name} = `))
   if (at < 0) throw new Error(`no const ${name}`)
@@ -47,9 +45,9 @@ export function constantOf(source, name) {
 
 /** The string value of `key: '<value>'` inside the `const NAME` block (for blocks that hold functions or template text). */
 export function stringKeyOf(source, name, key) {
-  const match = new RegExp(`\\b${key}:\\s*'([^']*)'`).exec(expressionOf(source, name))
+  const match = new RegExp(`\\b${key}:\\s*'((?:[^'\\\\]|\\\\.)*)'`).exec(expressionOf(source, name))
   if (!match) throw new Error(`no ${name}.${key}`)
-  return match[1]
+  return vm.runInNewContext(`'${match[1]}'`)
 }
 
 /** One labelled table: every row whose `got` differs from its `expected` is listed (deep equality), and the list must be empty. */

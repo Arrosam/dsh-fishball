@@ -8,8 +8,7 @@
  *
  * Ids: FOLLOW-CONTAIN-ST-01 (publish), -ST-02 (re-publish), -ST-03 (replacement), -DT-01 (onError),
  * -ST-04 (present at load fails the apply).
- * ASSUMPTION: the row-supplied handler is `onError(error)`, passed as `{ onError }` in a fourth argument
- * to followInstance; the helper below also puts it on the host object, so either placement is observed.
+ * The row-supplied handler is `onError(error)`, the optional last argument of followInstance (builder's hand-off).
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
@@ -27,13 +26,12 @@ async function build(t, { onError, coreFirst = false } = {}) {
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())
   const w = { ctx, errors: [], goodAttached: [], badTries: 0, failing: true, coreFiber: undefined, instances: [] }
-  const rowHost = onError ? Object.freeze({ ...host, onError }) : host
   const mountRows = async () => {
     const bad = ctx.plugin({
       name: FIXTURE.row,
       apply(c) {
         const attach = () => { w.badTries++; if (w.failing) throw new Error(FIXTURE.attachFailure); return () => {} }
-        followInstance(c, rowHost, attach, onError ? { onError } : undefined)
+        followInstance(c, host, attach, onError)
       },
     })
     const good = ctx.plugin({
