@@ -9,6 +9,7 @@ import { QUICK_ACCESS_FIELD, SETTINGS } from '../settings/constants.js'
 import { MANAGER_PTC } from '../manager/ptc.js'
 import { PENDING_REQUESTS } from '../manager/pending-requests.js'
 import { HIGH_RISK } from '../asks/high-risk.js'
+import { NOTICE_JOURNAL } from '../manager/journal-limits.js'
 
 export const MAIN = Object.freeze({
   /** The row id and Cordis plugin name: also its settings namespace (SETTINGS.namespace, FISHBALL_MODEL). */
@@ -49,6 +50,8 @@ export const MAIN = Object.freeze({
     highRiskNeedsUser: HIGH_RISK.setting,
     /** WAKE: the batching settings, as nested paths (`WAKE.setting`'s dotted names). */
     wake: Object.freeze(Object.fromEntries(Object.entries(WAKE.setting).map(([key, dotted]) => [key, Object.freeze(dotted.split('.'))]))),
+    /** NOTICE-JOURNAL: the notify journal's limits, one nested path per field (manager/journal-limits.js). */
+    noticeJournal: Object.freeze(Object.fromEntries(Object.keys(NOTICE_JOURNAL.defaults).map((key) => [key, Object.freeze([NOTICE_JOURNAL.setting, key])]))),
   }),
   /** DSH events: a volatile config change of a row (cordis-plugin-loader) and a settings document change (dsh-settings). */
   event: Object.freeze({ volatileUpdate: 'loader/volatile-update', settingsUpdated: 'settings/document-updated' }),

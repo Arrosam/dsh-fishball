@@ -96,6 +96,11 @@ Core's own page on DSH's Plugins page (`client.js` with `client.settings.js`, in
   `wake.classes`, each event type wakes or is recorded quietly): connector events are handed to
   Fishball in batches, one turn per batch (DESIGN §29). A save applies from the next event. A message
   you send is never delayed.
+- **Notice journal** (`noticeJournal.keys`, default 10000, ≥ 1; `noticeJournal.slackPercent`, default 25,
+  ≥ 1; `noticeJournal.maxMiB`, default 128, ≥ 1): how many delivered notices `notify-keys.jsonl` keeps
+  to recognise a repeat, how far past that it may grow before one compaction trims it back, and the
+  largest file start-up reads (a larger one is left untouched and logged; notices are refused until a
+  restart reads a smaller file, the rest of core runs). DESIGN §20.
 
 ### Programmatic tool calling
 
