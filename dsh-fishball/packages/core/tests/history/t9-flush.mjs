@@ -12,7 +12,7 @@ import { REQ, idOf, t9Scope } from './t9-fixtures.mjs'
 
 const ALL = REQ.terminal
 /** Every journal state: "a generation started" is any state of a later generation. */
-const ANY = Object.freeze([...REQ.success, REQ.rolledBack])
+const ANY = Object.freeze([...REQ.success, REQ.abandoned])
 const FLUSH = Object.freeze({
   /** DSH's batching deadline, restated from storage.ts LIVE_WRITE_BATCH_MAX_DELAY_MS (the package entry does not export it). */
   batchMs: 200,

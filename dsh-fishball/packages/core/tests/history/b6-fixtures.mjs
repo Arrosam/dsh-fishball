@@ -19,12 +19,12 @@ import { dshVerdict, moduleOf } from './b2-fixtures.mjs'
 import { FakeQuery } from './b7-fixtures.mjs'
 export { rejectsHistory } from './b4-durable.mjs'
 
-/** §2.3, §2.5, §2.7 and §2 restated (never read from the implementation). */
+/** §2.0, §2.5, §2.7 and §2 restated (never read from the implementation). */
 export const REQ = Object.freeze({
-  success: Object.freeze(['pending', 'planned', 'archived', 'archive-verified', 'fenced', 'successor-staged',
-    'published', 'done']),
+  /** A successful attempt's journal states, in order. */
+  success: Object.freeze(['staging', 'published', 'done']),
   done: 'done',
-  rolledBack: 'rolled-back',
+  abandoned: 'abandoned',
   code: Object.freeze({
     deferred: 'history-deferred', stepFailed: 'history-step-failed', pointerUnknown: 'history-pointer-unknown', corrupt: 'history-corrupt',
     verifyFailed: 'history-verify-failed', searchDisabled: 'history-search-disabled', noSpace: 'history-no-space',
@@ -40,15 +40,7 @@ export const REQ = Object.freeze({
   manifestRef: (g) => 'history/' + g + '/manifest.json',
   seqMapFile: 'seqmap.json',
   hostSearchDisabled: 'SESSION_QUERY_SEARCH_DISABLED',
-  /** §2.4 settle table state groups. */
-  recovery: Object.freeze({
-    terminal: Object.freeze(['done', 'rolled-back']),
-    keep: Object.freeze(['pending', 'planned', 'archived', 'archive-verified']),
-    fenced: Object.freeze(['fenced', 'successor-staged']),
-  }),
 })
-export const stateIndex = (state) => REQ.success.indexOf(state)
-export const between = (state, from, to) => stateIndex(state) >= stateIndex(from) && stateIndex(state) <= stateIndex(to)
 
 const RIG = Object.freeze({
   prefix: 'ht-b6-', fishball: 'fishball', pointer: 'chat.json', sessions: 'sessions', logFile: 'session.jsonl',
@@ -318,9 +310,9 @@ export class Rig {
 
   /**
    * One process: options enabled(live), faults, query (FakeQuery options), durable(real) → port,
-   * failJournal(next) → Error, lock (fence lock override).
+   * failJournal(next) → Error, lock (fence lock override), backoffMs (the retry backoff; 0: a notice retries at once).
    */
-  async boot({ enabled = () => true, faults, query = {}, durable, failJournal, lock } = {}) {
+  async boot({ enabled = () => true, faults, query = {}, durable, failJournal, lock, backoffMs = 0 } = {}) {
     const M = await modules()
     const real = await this.files()
     const rig = this
@@ -356,7 +348,7 @@ export class Rig {
       // DSH's session projection registry for the hand-off's operational-state check (I3)
       operational: () => this.operational,
       enabled: (live) => { enabledCalls.push(live?.id); this.note('enabled'); return enabled(live, proc) },
-      newId: (...args) => this.newId(...args), now: () => this.now(), logger: log.logger,
+      newId: (...args) => this.newId(...args), now: () => this.now(), logger: log.logger, backoffMs,
       faults: async (arg) => { faultLog.push(plain(arg)); this.note('fault:' + arg?.point + ':' + arg?.phase); await faults?.(arg) },
     })
     return proc

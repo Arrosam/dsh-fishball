@@ -1,6 +1,6 @@
 /**
  * HT-CON: src/history constants.js (HISTORY), config.js (Config) and schema.js (the six file schemas), black box
- * against ARCHITECTURE.md §2.1 and §2.3. Techniques: ST (the transition table), DT (Config per stored value),
+ * against ARCHITECTURE.md §2.0 and §2.1. Techniques: ST (the transition table), DT (Config per stored value),
  * EP/BVA (valid and invalid shapes, naturals at 0 / -1 / 1.5, versions 0 / 1 / 2).
  */
 import assert from 'node:assert/strict'
@@ -10,20 +10,17 @@ import { moduleOf, show } from './b2-fixtures.mjs'
 
 /** The contract as the requirements state it; never read from the implementation. */
 const REQ = Object.freeze({
-  /** The success path in order; done ends it. */
-  success: Object.freeze(['pending', 'planned', 'archived', 'archive-verified', 'fenced', 'successor-staged', 'published', 'done']),
-  terminal: Object.freeze(['done', 'rolled-back']),
-  /** Unknown states fail closed (§2.1). */
-  notStates: Object.freeze(['backed-up', 'paused', 'idle']),
-  fencedAction: 'stageSuccessor',
+  /** §2.0: the four states and the journal's edges (start: a new generation's first state). */
+  states: Object.freeze(['staging', 'published', 'done', 'abandoned']),
+  edges: Object.freeze({ start: ['staging', 'abandoned'], from: { staging: ['published', 'abandoned'], abandoned: ['staging'], published: ['done'] } }),
+  /** Unknown states fail closed (§2.1), the round-7 states included. */
+  notStates: Object.freeze(['pending', 'planned', 'archived', 'archive-verified', 'fenced', 'successor-staged', 'rolled-back', 'backed-up', 'paused']),
   successor: Object.freeze({ headTurn: 1, headStep: 1, systemSource: 'system-prompt' }),
   /** The native operational state compared at the hand-off (§2.5 I3). */
   operationalState: Object.freeze(['goal', 'plan', 'permissions', 'todos', 'inbox', 'worktree']),
   reseed: Object.freeze({ all: Object.freeze(['goal/change', 'plan/mode']), latest: Object.freeze(['permission/preset', 'todo/write', 'working-directory/change']) }),
   checkpointSource: 'compact-checkpoint',
 })
-const ALL_STATES = Object.freeze([...REQ.success, ...REQ.terminal.filter((s) => !REQ.success.includes(s))])
-const STEPPING = Object.freeze(REQ.success.filter((s) => !REQ.terminal.includes(s)))
 
 // Fixtures (test data shaped by §2.1).
 const omit = (value, key) => Object.fromEntries(Object.entries(value).filter(([k]) => k !== key))
@@ -35,15 +32,15 @@ const MANIFEST = Object.freeze({
   archives: [{ sessionId: 'arc-1', digest: 'sha-arc-1', messages: 12 }], seqMap: 'seqmap.json', coverage: COVERAGE, createdAt: 1765000000000,
 })
 const JOURNAL = Object.freeze({
-  version: 1, generation: 1, state: 'pending', sourceSessionId: 'src-1', trigger: { compactionId: 'cmp-1', endSeq: 100 }, archives: [], updatedAt: 1765000000000,
+  version: 1, generation: 1, state: 'staging', sourceSessionId: 'src-1', trigger: { compactionId: 'cmp-1', endSeq: 100 }, archives: [], updatedAt: 1765000000000,
 })
 const OPTIONAL = Object.freeze({
-  frozenHead: 120, plannedDigest: 'sha-plan',
-  successor: { sessionId: 'succ-1', stagedHead: 30, digest: 'sha-succ' },
+  plannedDigest: 'sha-plan',
+  successor: { sessionId: 'succ-1', createdAt: 1765000000000, stagedHead: 30, digest: 'sha-succ' },
   frozen: { head: 120, bytes: 2048, sha256: 'cd'.repeat(32) },
-  failure: { code: 'history-id-conflict', at: 'archived' },
+  failure: { code: 'history-id-conflict' },
 })
-const ARCHIVE = Object.freeze({ sessionId: 'arc-1', intent: true, staged: true, verified: true, digest: 'sha-arc-1' })
+const ARCHIVE = Object.freeze({ sessionId: 'arc-1', digest: 'sha-arc-1' })
 
 export function registerContractCases() {
   const history = async () => (await moduleOf('constants')).HISTORY
@@ -68,18 +65,12 @@ export function registerContractCases() {
   caseTest('HT-CON-EP-01', 'frozen', 'HISTORY is exported as deep-frozen data (no function, every object frozen)', async () => {
     frozenData.assertDeepFrozen(await history(), 'HISTORY')
   })
-  caseTest('HT-CON-ST-02', 'transitions', 'HISTORY.state is exactly the 9 states; transitions has one row per stepping state, each to the next success state with a distinct non-empty action; fenced runs stageSuccessor', async () => {
+  caseTest('HT-CON-ST-02', 'transitions', 'HISTORY.state is exactly staging, published, done, abandoned; transitions are start → staging | abandoned, staging → published | abandoned, abandoned → staging, published → done', async () => {
     const h = await history()
-    assert.deepEqual(Object.values(h.state).sort(), [...ALL_STATES].sort())
-    assert.deepEqual(Object.keys(h.transitions).sort(), [...STEPPING].sort())
-    for (const state of STEPPING) {
-      const entry = h.transitions[state]
-      assert.ok(typeof entry.action === 'string' && entry.action.length > 0, state + ' action')
-      assert.equal(entry.next, REQ.success[REQ.success.indexOf(state) + 1], state + ' next')
-    }
-    const actions = Object.values(h.transitions).map((entry) => entry.action)
-    assert.equal(new Set(actions).size, actions.length, actions.join(', '))
-    assert.equal(h.transitions.fenced.action, REQ.fencedAction)
+    assert.deepEqual(Object.values(h.state).sort(), [...REQ.states].sort())
+    const sorted = (list) => [...list].sort()
+    assert.deepEqual(sorted(h.transitions.start), sorted(REQ.edges.start))
+    assert.deepEqual(Object.fromEntries(Object.entries(h.transitions.from).map(([k, v]) => [k, sorted(v)])), Object.fromEntries(Object.entries(REQ.edges.from).map(([k, v]) => [k, sorted(v)])))
   })
   caseTest('HT-CON-EP-11', 'successor', 'HISTORY.successor is {headTurn 1, headStep 1, systemSource system-prompt, reseed {all, latest}, state [goal, plan, permissions, todos, inbox, worktree]}; checkpointSource compact-checkpoint', async () => {
     const h = await history()
@@ -155,39 +146,26 @@ export function registerContractCases() {
     ['trigger endSeq -1', { ...JOURNAL, trigger: { compactionId: 'cmp-1', endSeq: -1 } }, false],
     ['trigger empty compactionId', { ...JOURNAL, trigger: { compactionId: '', endSeq: 1 } }, false],
     ['updatedAt -1', { ...JOURNAL, updatedAt: -1 }, false],
-    ['frozenHead 0', { ...JOURNAL, frozenHead: 0 }, true],
-    ['frozenHead -1', { ...JOURNAL, frozenHead: -1 }, false],
-    ['successor stagedHead -1', { ...JOURNAL, successor: { sessionId: 'succ-1', stagedHead: -1 } }, false],
-    ['frozen {head} only', { ...JOURNAL, frozen: { head: 120 } }, true],
+    ['successor stagedHead -1', { ...JOURNAL, successor: { ...OPTIONAL.successor, stagedHead: -1 } }, false],
+    ...Object.keys(OPTIONAL.successor).map((key) => ['successor without ' + key, { ...JOURNAL, successor: omit(OPTIONAL.successor, key) }, false]),
+    ...Object.keys(OPTIONAL.frozen).map((key) => ['frozen without ' + key, { ...JOURNAL, frozen: omit(OPTIONAL.frozen, key) }, false]),
     ['frozen bytes 1.5', { ...JOURNAL, frozen: { ...OPTIONAL.frozen, bytes: 1.5 } }, false],
     ['frozen sha256 empty', { ...JOURNAL, frozen: { ...OPTIONAL.frozen, sha256: '' } }, false],
+    ['archive without digest', { ...JOURNAL, archives: [omit(ARCHIVE, 'digest')] }, false],
+    ['archive empty sessionId', { ...JOURNAL, archives: [{ ...ARCHIVE, sessionId: '' }] }, false],
+    ['failure without code', { ...JOURNAL, failure: {} }, false],
+    ['failure code not a log code', { ...JOURNAL, failure: { code: 'history-made-up' } }, false],
   ])
-  caseTest('HT-CON-EP-19', 'states', 'JournalSchema accepts each of the 9 states and refuses backed-up, paused and idle', async () => {
-    for (const state of ALL_STATES) await accepts('JournalSchema', { ...JOURNAL, state })
+  caseTest('HT-CON-EP-19', 'states', 'JournalSchema accepts each of the 4 states and refuses the round-7 states, backed-up and paused', async () => {
+    for (const state of REQ.states) await accepts('JournalSchema', { ...JOURNAL, state })
     const { JournalSchema } = await moduleOf('schema')
     for (const state of REQ.notStates) assert.throws(() => JournalSchema({ ...JOURNAL, state }), undefined, state)
   })
-  const archive = (patch) => ({ ...JOURNAL, archives: [patch] })
-  table('HT-CON-DT-03', 'JournalSchema', [
-    ['archive intent only', archive({ sessionId: 'arc-1', intent: true }), true],
-    ['archive intent false', archive({ sessionId: 'arc-1', intent: false }), false],
-    ['archive without sessionId', archive({ intent: true }), false],
-    ['archive staged false', archive({ sessionId: 'arc-1', intent: true, staged: false }), false],
-    ['archive verified false', archive({ sessionId: 'arc-1', intent: true, verified: false }), false],
-    ['archive empty digest', archive({ sessionId: 'arc-1', intent: true, digest: '' }), false],
-  ])
   caseTest('HT-CON-EP-20', 'absent optionals', 'JournalSchema leaves absent optional fields absent', async () => {
     const out = await accepts('JournalSchema', { ...JOURNAL })
     for (const key of Object.keys(OPTIONAL)) assert.equal(out[key], undefined, key)
   })
-  table('HT-CON-DT-04', 'JournalSchema', [
-    ['successor id only', { ...JOURNAL, successor: { sessionId: 'succ-1' } }, true],
-    ['successor without sessionId', { ...JOURNAL, successor: { stagedHead: 3 } }, false],
-    ...Object.keys(OPTIONAL.failure).map((key) => ['failure without ' + key, { ...JOURNAL, failure: omit(OPTIONAL.failure, key) }, false]),
-    ['failure code not a log code', { ...JOURNAL, failure: { code: 'history-made-up', at: 'archived' } }, false],
-    ['failure at paused (not a state)', { ...JOURNAL, failure: { code: 'history-id-conflict', at: 'paused' } }, false],
-  ])
   caseTest('HT-CON-DT-04', 'every log code', 'JournalSchema accepts a failure with each HISTORY.logCode value', async () => {
-    for (const code of Object.values((await history()).logCode)) await accepts('JournalSchema', { ...JOURNAL, failure: { code, at: 'fenced' } })
+    for (const code of Object.values((await history()).logCode)) await accepts('JournalSchema', { ...JOURNAL, failure: { code } })
   })
 }

@@ -12,21 +12,14 @@ import { caseTest } from 'fishball-test-helpers/cases'
 import { REQ as DUR, contentOf, exists, modeOf, rejectsHistory, tempCase } from './b4-durable.mjs'
 import { moduleOf, show } from './b2-fixtures.mjs'
 
-/** §2.3 restated; never read from the implementation. */
+/** §2.0 restated; never read from the implementation. */
 const REQ = Object.freeze({
-  success: Object.freeze(['pending', 'planned', 'archived', 'archive-verified', 'fenced', 'successor-staged', 'published', 'done']),
-  /** Nothing leaves done or rolled-back, not even a same-state update (forward only after publication). */
-  terminal: Object.freeze(['done', 'rolled-back']),
-  rolledBack: 'rolled-back',
-  published: 'published',
-  /** pending … archive-verified retry from planned. */
-  reuseArchives: Object.freeze(['pending', 'planned', 'archived', 'archive-verified']),
-  retryState: 'planned',
-  /** fenced, successor-staged fence again from archive-verified (a deferral or a crash in the fenced span, review round 7 P1). */
-  fenced: Object.freeze(['fenced', 'successor-staged']),
-  refenceState: 'archive-verified',
-  firstState: 'pending',
-  unknownStates: Object.freeze(['idle', 'backed-up', 'paused', '']),
+  states: Object.freeze(['staging', 'published', 'done', 'abandoned']),
+  /** A new generation's first states, then each state's next ones; nothing leaves done. */
+  start: Object.freeze(['staging', 'abandoned']),
+  edges: Object.freeze({ staging: ['published', 'abandoned'], abandoned: ['staging'], published: ['done'] }),
+  firstState: 'staging',
+  unknownStates: Object.freeze(['pending', 'fenced', 'rolled-back', 'backed-up', 'paused', '']),
   firstGeneration: 0,
   pointerMaxChars: 4096,
   /** A pointer with a usable sessionId but an invalid generation or manifest fails closed with this reason. */
@@ -35,16 +28,9 @@ const REQ = Object.freeze({
   fishball: 'fishball',
   pointerFile: 'chat.json',
 })
-const ALL_STATES = Object.freeze([...REQ.success, ...REQ.terminal.filter((s) => !REQ.success.includes(s))])
-const STEPPING = Object.freeze(REQ.success.filter((s) => !REQ.terminal.includes(s)))
-const nextOf = (state) => REQ.success[REQ.success.indexOf(state) + 1]
-/** The oracle: a stepping state → itself, next, rolled-back (only before published) or the recovery retry; nothing from
- * done, rolled-back or an unknown state. */
-const legal = (from, to) => {
-  if (!ALL_STATES.includes(to) || !STEPPING.includes(from)) return false
-  return from === to || to === nextOf(from) || (from !== REQ.published && to === REQ.rolledBack) || (REQ.reuseArchives.includes(from) && to === REQ.retryState)
-    || (REQ.fenced.includes(from) && to === REQ.refenceState)
-}
+const ALL_STATES = REQ.states
+/** The oracle: from undefined (a new generation) the start states, else the state's edges; never a same-state write. */
+const legal = (from, to) => (from === undefined ? REQ.start : REQ.edges[from] ?? []).includes(to)
 
 // Fixtures (shaped by §2.1).
 const NOW = 1765000000000
@@ -83,7 +69,7 @@ export function registerJournalCases() {
   const durableWith = async (wrap) => { const real = (await moduleOf('durable')).createDurableFiles(); return Object.freeze({ ...real, ...wrap(real) }) }
 
   // ============================================================== legalTransition (ST: every state × every state)
-  caseTest('HT-JNL-ST-01', 'every state', 'legalTransition(from, to) is true exactly for a stepping state to itself, its next state, rolled-back before published, planned from pending … archive-verified, or archive-verified from fenced and successor-staged; never from done, rolled-back, an unknown state or undefined', async () => {
+  caseTest('HT-JNL-ST-01', 'every state', 'legalTransition(from, to) is true exactly for start → staging | abandoned, staging → published | abandoned, abandoned → staging, published → done; never a same-state write, from done or an unknown state', async () => {
     const { legalTransition } = await journal()
     const wrong = []
     for (const from of [...ALL_STATES, ...REQ.unknownStates, undefined]) {
@@ -187,16 +173,16 @@ export function registerJournalCases() {
   }
 
   // ============================================================== writeJournal (EP, ST, DT)
-  tempCase('HT-JNL-EP-05', 'first write', 'writeJournal of a first pending journal writes it with updatedAt = now() and answers it; readJournal reads it back', async (root) => {
+  tempCase('HT-JNL-EP-05', 'first write', 'writeJournal of a first staging journal writes it with updatedAt = now() and answers it; readJournal reads it back', async (root) => {
     const { store } = await storeIn(root)
     const expected = { ...JOURNAL, updatedAt: NOW }
     assert.deepEqual(JSON.parse(JSON.stringify(await store.writeJournal({ ...JOURNAL }))), expected)
     assert.deepEqual(JSON.parse(await contentOf(store.paths(JOURNAL.generation).journal)), expected)
     assert.deepEqual(JSON.parse(JSON.stringify(await store.readJournal(JOURNAL.generation))), expected)
   })
-  tempCase('HT-JNL-ST-02', 'first write not pending', 'writeJournal with no stored journal refuses every state but pending (history-corrupt, reason transition) and writes nothing', async (root) => {
+  tempCase('HT-JNL-ST-02', 'first write not a start state', 'writeJournal with no stored journal refuses published and done (history-corrupt, reason transition) and writes nothing', async (root) => {
     const { store } = await storeIn(root)
-    for (const state of ALL_STATES.filter((s) => s !== REQ.firstState)) {
+    for (const state of ALL_STATES.filter((s) => !REQ.start.includes(s))) {
       await rejectsHistory(store.writeJournal({ ...JOURNAL, state }), DUR.code.corrupt, DUR.reason.transition)
       assert.equal(await exists(store.paths(JOURNAL.generation).journal), false, state + ' was written')
     }
@@ -224,15 +210,23 @@ export function registerJournalCases() {
     }
     assert.deepEqual(wrong, [])
   })
-  for (const [row, change] of [
-    ['sourceSessionId', { sourceSessionId: 'src-2' }],
-    ['trigger.endSeq', { trigger: { ...JOURNAL.trigger, endSeq: JOURNAL.trigger.endSeq + 1 } }],
+  // §2.0: a journal's ids are written once; abandoned with a failure is never resumed.
+  const IDS = Object.freeze({ plannedDigest: 'sha-plan', frozen: { head: 120, bytes: 2048, sha256: 'cd'.repeat(32) }, archives: [{ sessionId: 'arc-1', digest: 'sha-arc' }], successor: { sessionId: 'succ-1', createdAt: NOW, stagedHead: 30, digest: 'sha-succ' } })
+  for (const [row, from, change, failed = {}] of [
+    ['sourceSessionId', 'staging', { sourceSessionId: 'src-2' }],
+    ['trigger.endSeq', 'staging', { trigger: { ...JOURNAL.trigger, endSeq: JOURNAL.trigger.endSeq + 1 } }],
+    ['an archive dropped (R8 P2)', 'staging', { archives: [] }],
+    ['the successor id', 'abandoned', { successor: { ...IDS.successor, sessionId: 'succ-2' } }],
+    ['the frozen log', 'abandoned', { frozen: { ...IDS.frozen, bytes: 4096 } }],
+    ['plannedDigest', 'staging', { plannedDigest: 'sha-other' }],
+    ['nothing, but abandoned with a failure', 'abandoned', {}, { failure: { code: 'history-verify-failed' } }],
   ]) {
-    tempCase('HT-JNL-DT-04', row, 'writeJournal pending → planned that changes ' + row + ' is refused (history-corrupt, reason transition); the stored journal is kept', async (root) => {
+    tempCase('HT-JNL-DT-04', row, 'writeJournal ' + from + ' → its next state that changes ' + row + ' is refused (history-corrupt, reason transition); the stored journal is kept', async (root) => {
       const { store } = await storeIn(root)
-      await seedJournal(store, JOURNAL)
-      await rejectsHistory(store.writeJournal({ ...JOURNAL, ...change, state: REQ.retryState }), DUR.code.corrupt, DUR.reason.transition)
-      assert.equal(await contentOf(store.paths(JOURNAL.generation).journal), raw(JOURNAL))
+      const stored = { ...JOURNAL, ...IDS, ...failed, state: from }
+      await seedJournal(store, stored)
+      await rejectsHistory(store.writeJournal({ ...JOURNAL, ...IDS, ...change, state: REQ.edges[from][0] }), DUR.code.corrupt, DUR.reason.transition)
+      assert.equal(await contentOf(store.paths(JOURNAL.generation).journal), raw(stored))
     })
   }
 

@@ -1,5 +1,5 @@
 /**
- * HT-KILL (ARCHITECTURE.md §5.3 real-kill variant, §2.4 settle): a real child process (t9-child.mjs, the T9 rig) is
+ * HT-KILL (ARCHITECTURE.md §5.3 real-kill variant, §2.0 settle): a real child process (t9-child.mjs, the T9 rig) is
  * held at the faults-port barrier right after the pointer rename and killed with SIGKILL, so no finally, release or
  * close runs. A fresh process then starts as the app does (recover() in session.start(), activation, resume()).
  * Oracle: the published generation is carried forward to done, exactly one writable manager (the pointer's session),
@@ -48,7 +48,7 @@ export function registerT9KillCases() {
       for (let i = 0; i < MAX_RESUMES && (await s.home.latest())?.state !== REQ.done; i++) await p.coordinator.resume()
       const j = await s.home.until([REQ.done])
       if (names === 'successor') assert.equal(j.generation, killed.generation, 'a published generation was not carried forward')
-      else assert.equal((await s.home.journalOf(killed.generation)).state, REQ.rolledBack, 'the killed generation was not rolled back')
+      else assert.equal((await s.home.journalOf(killed.generation)).state, REQ.abandoned, 'the killed attempt was not abandoned')
 
       const now = await s.home.pointer()
       assert.deepEqual(now, { sessionId: j.successor.sessionId, generation: j.generation, manifest: REQ.manifestRef(j.generation) })

@@ -1,7 +1,7 @@
 /**
  * T9 integration (ARCHITECTURE.md §2.3–§2.5, §4, §5.2) over the T9 rig: HT-PORT (the quiesce slot), HT-T9-L1/L2/L3
  * (the old lease kept to the end, the replaced id resolving to the manager, end-seed is not a write), HT-INT (the
- * real trigger, createHistory, a second process's lease), HT-REV (a refused pointer, a second process mid-generation).
+ * real trigger, createHistory, a second process's lease), HT-REV (a pointer moved by hand, a second process mid-generation).
  * Techniques: DT (layer-2 resolution, release paths, recovery pairings), ST (quiesce → fn → reopen; a generation across
  * restarts), BVA (the lease window from the first post-publication write to the done write).
  */
@@ -102,10 +102,10 @@ function registerLayer1(t) {
       assert.equal((await s.home.latest()).state, REQ.success.at(-2), 'harness: the generation is not published')
       return p
     }, (p, source) => leaseFree(p, source, 'finish failure')],
-    // Held right after the fenced journal write (inside the fence, before publication): close() lets the current step finish and starts nothing
-    // new; the quiesce ends with the manager back on the source, which needs the fence's lease gone.
+    // Held right after the staging journal write (inside the fence, before publication): close() makes the attempt end
+    // before the switch (abandoned); the quiesce ends with the manager back on the source, which needs the fence's lease gone.
     ['close() during the job', async (s) => {
-      const hold = barrier('journal:fenced', 'after')
+      const hold = barrier('journal:staging', 'after')
       const { p, ready } = await seeded(s, { faults: hold.faults })
       await hold.reached
       const closing = p.coordinator.close()
@@ -220,7 +220,7 @@ function registerIntegration(t) {
     assert.deepEqual(await s.home.generations(), generations, 'a rotation started without the row')
   })
 
-  t('HT-INT-05', 'a second process holds the old lease', 'another process leasing the old session makes the fence defer (lease): nothing published, the source unchanged; once it lets go, the generation finishes', async (tc) => {
+  t('HT-INT-05', 'a second process holds the old lease', 'another process leasing the old session makes the fence defer (lease): no journal, nothing staged, the source unchanged; once it lets go, the next notice rotates to done in generation 1', async (tc) => {
     const s = scope(tc)
     let holder
     // The other process takes the lease in the fence's own window: after quiesce disposed the manager and before
@@ -235,43 +235,37 @@ function registerIntegration(t) {
     const source = s.home.seeded.header.id
     const j = await s.home.latest()
     assert.ok(holder, 'harness: the fence never asked for blockers')
-    assert.equal(j?.state, 'archive-verified', 'the fence did not defer')
+    assert.equal(j, undefined, 'the deferral left a journal')
     assert.ok(p.logText(REQ.reason.lease).length > 0, 'no deferred log with the lease reason')
     assert.deepEqual(await s.home.pointer(), { sessionId: source }, 'published while another process held the lease')
-    assert.equal(j.successor, undefined, 'a successor was staged')
     await holder.stop()
     await p.manager.activate()
-    p.coordinator.notice({ sessionId: source, ...j.trigger })
+    p.coordinator.notice()
     const done = await s.home.until(ALL)
-    assert.equal(done.state, REQ.done)
-    assert.equal(done.generation, j.generation, 'the deferred generation was not continued')
+    assert.deepEqual([done.state, done.generation], [REQ.done, 1])
   })
 }
 
 // ================================================================= HT-REV: an uncertain pointer or a second process keeps every copy
 function registerReview(t) {
-  /** [row, cut point, pointer change, the recovery code]: pairings recovery refuses (§2.5, §2.8). */
-  const REFUSED = [
-    ['published, a pointer naming another session', 'journal:published', () => ({ sessionId: REQ.successorPrefix + 'ht-rev-02-other' }), REQ.code.pointerUnknown],
-    // R3: a published generation whose pointer was moved back to the source is refused too (never rolled back).
-    ['published, the pointer moved back to the source', 'journal:published', (source) => ({ sessionId: source }), REQ.code.pointerUnknown],
+  /** [row, cut point, pointer change]: a published generation whose chat.json was moved by hand (§2.0 settle). */
+  const MOVED = [
+    ['published, the pointer moved back to the source', 'journal:published', (source) => ({ sessionId: source })],
   ]
-  for (const [row, point, pointerOf, code] of REFUSED) {
-    t('HT-REV-02', row, row + ': recovery refuses (' + code + '); the manager is not activated; app-ready resume() and a later notice advance nothing: pointer, journal and both sessions unchanged', async (tc) => {
+  for (const [row, point, pointerOf] of MOVED) {
+    t('HT-REV-02', row, row + ': the start does not refuse; the generation ends done with nothing rebound, chat.json untouched and its session the manager, both sessions kept', async (tc) => {
       const s = t9Scope(tc)
       const { source, journal } = await cutRun(s, point, 'after')
       await fsp.writeFile(s.home.pointerFile, JSON.stringify(pointerOf(source)) + '\n')
-      const journalFile = await s.home.journalPath(journal.generation)
-      const before = { pointer: await s.home.pointerBytes(), journal: await fsp.readFile(journalFile, 'utf8') }
+      const before = await s.home.pointerBytes()
       const p = await s.open({ coordinator: 'rotation' })
-      const refusal = await p.coordinator.recover().then(() => undefined, (e) => e)
-      assert.equal(refusal?.code, code, 'harness: recovery did not refuse')
-      assert.ok(await p.manager.activate().then(() => false, () => true), 'the manager was activated')
-      await p.coordinator.resume().catch(() => {})
-      p.coordinator.notice({ sessionId: source, ...journal.trigger })
+      assert.deepEqual(p.logText(REQ.startRefusal), [], 'the start refused')
+      assert.equal(idOf(await p.manager.activate()), pointerOf(source).sessionId, 'the manager is not chat.json\'s session')
+      await p.coordinator.resume()
       await p.quiet()
-      assert.equal(await s.home.pointerBytes(), before.pointer, 'the pointer changed')
-      assert.equal(await fsp.readFile(journalFile, 'utf8'), before.journal, 'the journal advanced')
+      assert.equal((await s.home.journalOf(journal.generation)).state, REQ.done)
+      assert.equal(await s.home.pointerBytes(), before, 'the pointer changed')
+      assert.deepEqual(p.participants.flatMap((x) => x.changes), [], 'a participant was rebound')
       assert.ok(await p.exists(source), 'the source was deleted')
       assert.ok(await p.exists(journal.successor.sessionId), 'the successor was deleted')
     })

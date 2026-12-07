@@ -1,16 +1,16 @@
 /**
- * HT-ROT: rotation.js createRotation(deps) (ARCHITECTURE.md §2.3, §2.4) over the B6 rig. Techniques: ST (observe
- * sequences → jobs; the happy path with every write it makes; a stale plan under the fence), EP/DT (job gating), DT
- * (failure per state: rolled back with nothing removed before publication, deferred, or published and finished forward
- * by the next job, never rebound back). Jobs are counted through enabled(live), consulted once per job that may start.
+ * HT-ROT: rotation.js createRotation(deps) (ARCHITECTURE.md §2.0) over the B6 rig. Techniques: ST (observe sequences →
+ * jobs; the happy path with every write it makes; deferral storms and the retry backoff, review round 8), EP/DT (job
+ * gating), DT (failure per point: a deferral before the commit leaves nothing durable, a failure after it is abandoned
+ * with its failure and nothing removed, after publication the next job finishes forward). Jobs are counted through
+ * enabled(live), consulted once per job that may start an attempt.
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import {
-  B6, LOG, NO_COMPACTION, REQ, assertNothingDeleted, hostError, historyError, modules, nth, once, planOracle, plain, rigOf, searchDisabledError, stateIndex,
+  B6, LOG, NO_COMPACTION, REQ, assertNothingDeleted, hostError, historyError, modules, nth, once, planOracle, plain, rigOf, searchDisabledError,
 } from './b6-fixtures.mjs'
 
-const dedupe = (states) => states.filter((s, i) => s !== states[i - 1])
 const indexIn = (timeline, entry, from = 0) => timeline.indexOf(entry, from)
 const formats = async () => (await modules()).constants.HISTORY.log
 
@@ -60,7 +60,7 @@ const HAPPY = once(async () => {
 })
 
 /** The settled states a job ends in. */
-const SETTLED = Object.freeze([REQ.done, REQ.rolledBack])
+const SETTLED = Object.freeze([REQ.done, REQ.abandoned])
 /** SessionStore's operations (I1, I2: the source is never retired, nothing removed). */
 const STORE_OPS = Object.freeze(['lease', 'readCold', 'release', 'stage', 'stat'])
 
@@ -68,31 +68,33 @@ const STORE_OPS = Object.freeze(['lease', 'readCold', 'release', 'stage', 'stat'
 /** expected.failure: the journal's failure is not asserted. */
 const ANY = Symbol('any failure')
 /**
- * [row, setup(rig, proc), expected]. expected: state, failure ({code, at} | {at} any code | undefined | 'any': not
- * asserted), pointer ('source' | 'successor'), successor / archives stored, changes ('none': no participant touched;
- * never a rebind back to the source, R1), retry ('none': the same boundary is not retried | 'done': after undo(rig, proc), the next notice finishes the
- * same generation), quiet (the job stops without settling: wait for the fakes only). Whatever the row, nothing is deleted
- * (I1): every session stays stored, the source byte-identical.
+ * [row, setup(rig, proc), options?, expected]. expected: state (undefined: no journal at all), failure ({code} |
+ * undefined | ANY), pointer ('source' | 'successor'), successor / archives stored, changes ('none': no participant
+ * touched; never a rebind back to the source, R1), retry ('none': the same boundary is not retried | 'done': after
+ * undo(rig, proc) the next notice reaches done with the same ids), quiet (wait for the fakes only). Whatever the row,
+ * nothing is deleted (I1): every session stays stored, the source byte-identical.
  */
 const FAILURES = [
-  ['planned: the archive stage rejects (host error)', (rig) => { rig.store.fail.stage = nth(1, hostError()) },
-    { state: REQ.rolledBack, failure: { code: REQ.code.stepFailed, at: 'planned' }, pointer: 'source', successor: false, archives: false, changes: 'none', retry: 'none' }],
-  ['planned: the archive stage rejects history-id-conflict', async (rig) => { rig.store.fail.stage = nth(1, await historyError(REQ.code.idConflict)) },
-    { state: REQ.rolledBack, failure: { code: REQ.code.idConflict, at: 'planned' }, pointer: 'source', successor: false, archives: false, changes: 'none', retry: 'none' }],
-  ['archived: the discovery probe finds no archive', () => {}, { query: { unindexed: { includes: () => true } } },
-    { state: REQ.rolledBack, failure: { code: REQ.code.verifyFailed, at: 'archived' }, pointer: 'source', successor: false, archives: true, changes: 'none', retry: 'none' }],
-  ['archived: content search is disabled', () => {}, { query: 'disabled' },
-    { state: REQ.rolledBack, failure: { code: REQ.code.searchDisabled, at: 'archived' }, pointer: 'source', successor: false, archives: true, changes: 'none', retry: 'none', searchDisabled: true }],
-  ['archive-verified: a participant blocks (defer)', (rig) => { rig.participants[1].codes = ['rebind-card-open'] },
-    { state: 'archive-verified', failure: undefined, pointer: 'source', successor: false, archives: true, changes: 'none', deferred: 'rebind-card-open', quiet: true, retry: 'done', undo: (rig) => { rig.participants[1].codes = [] } }],
-  ['archive-verified: the manager is busy (defer)', (rig, proc) => { proc.manager.refuse = REQ.reason.busy },
-    { state: 'archive-verified', failure: undefined, pointer: 'source', successor: false, archives: true, changes: 'none', deferred: REQ.reason.busy, quiet: true, retry: 'done', undo: (rig, proc) => { proc.manager.refuse = undefined } }],
-  ['archive-verified: the source lease is refused (defer)', (rig) => { rig.store.fail.lease = (id) => (id === rig.source ? hostError() : undefined) },
-    { state: 'archive-verified', failure: undefined, pointer: 'source', successor: false, archives: true, changes: 'none', deferred: REQ.reason.lease, quiet: true, retry: 'done', undo: (rig) => { delete rig.store.fail.lease } }],
-  ['fenced: the successor stage rejects', (rig) => { rig.store.fail.stage = nth(2, hostError()) },
-    { state: REQ.rolledBack, failure: { code: REQ.code.stepFailed, at: 'fenced' }, pointer: 'source', successor: false, archives: true, changes: 'none', retry: 'none' }],
-  ['successor-staged: publishing rejects', (rig, proc) => { proc.manager.fail.publish = nth(1, hostError()) },
-    { state: REQ.rolledBack, failure: { code: REQ.code.stepFailed, at: 'successor-staged' }, pointer: 'source', successor: true, archives: true, changes: 'none', retry: 'none' }],
+  ['the archive stage rejects (host error)', (rig) => { rig.store.fail.stage = nth(1, hostError()) },
+    { state: REQ.abandoned, failure: { code: REQ.code.stepFailed }, pointer: 'source', successor: false, archives: false, changes: 'none', retry: 'none' }],
+  ['the archive stage rejects history-id-conflict', async (rig) => { rig.store.fail.stage = nth(1, await historyError(REQ.code.idConflict)) },
+    { state: REQ.abandoned, failure: { code: REQ.code.idConflict }, pointer: 'source', successor: false, archives: false, changes: 'none', retry: 'none' }],
+  ['the discovery probe finds no archive', () => {}, { query: { unindexed: { includes: () => true } } },
+    { state: REQ.abandoned, failure: { code: REQ.code.verifyFailed }, pointer: 'source', successor: false, archives: true, changes: 'none', retry: 'none' }],
+  ['content search is disabled', () => {}, { query: 'disabled' },
+    { state: REQ.abandoned, failure: { code: REQ.code.searchDisabled }, pointer: 'source', successor: false, archives: true, changes: 'none', retry: 'none', searchDisabled: true }],
+  ['a participant blocks before the fence (defer)', (rig) => { rig.participants[1].codes = ['rebind-card-open'] },
+    { state: undefined, pointer: 'source', changes: 'none', deferred: 'rebind-card-open', quiet: true, retry: 'done', undo: (rig) => { rig.participants[1].codes = [] } }],
+  ['the manager is busy (defer)', (rig, proc) => { proc.manager.refuse = REQ.reason.busy },
+    { state: undefined, pointer: 'source', changes: 'none', deferred: REQ.reason.busy, quiet: true, retry: 'done', undo: (rig, proc) => { proc.manager.refuse = undefined } }],
+  ['the source lease is refused (defer)', (rig) => { rig.store.fail.lease = (id) => (id === rig.source ? hostError() : undefined) },
+    { state: undefined, pointer: 'source', changes: 'none', deferred: REQ.reason.lease, quiet: true, retry: 'done', undo: (rig) => { delete rig.store.fail.lease } }],
+  ['a blocker appears before the switch (defer after staging)', (rig) => { rig.store.fail.stage = nth(2, () => { rig.participants[0].codes = ['rebind-notice-pending'] }) },
+    { state: REQ.abandoned, failure: undefined, pointer: 'source', successor: true, archives: true, changes: 'none', deferred: 'rebind-notice-pending', quiet: true, retry: 'done', undo: (rig) => { rig.participants[0].codes = [] } }],
+  ['the successor stage rejects', (rig) => { rig.store.fail.stage = nth(2, hostError()) },
+    { state: REQ.abandoned, failure: { code: REQ.code.stepFailed }, pointer: 'source', successor: false, archives: true, changes: 'none', retry: 'none' }],
+  ['publishing rejects', (rig, proc) => { proc.manager.fail.publish = nth(1, hostError()) },
+    { state: REQ.abandoned, failure: { code: REQ.code.stepFailed }, pointer: 'source', successor: true, archives: true, changes: 'none', retry: 'none' }],
   // After publication (R1): finish fails → the generation stays published, the pointer on the successor; the next job finishes forward.
   ['published: reopen rejects', (rig, proc) => { proc.manager.fail.reopen = nth(1, hostError()) },
     { state: 'published', failure: ANY, pointer: 'successor', successor: true, archives: true, quiet: true, retry: 'done' }],
@@ -101,6 +103,9 @@ const FAILURES = [
   ['published: a participant rejects', (rig) => { rig.participants[1].fail = nth(1, hostError()) },
     { state: 'published', failure: ANY, pointer: 'successor', successor: true, archives: true, quiet: true, retry: 'done' }],
 ]
+
+/** Every stored session beyond the source and the unrelated one. */
+const created = (rig) => rig.store.ids().filter((id) => id !== rig.source && id !== B6.unrelated)
 
 export function registerRotationCases() {
   // ============================================================== trigger (ST)
@@ -162,15 +167,14 @@ export function registerRotationCases() {
       assert.equal(rig.store.calls.filter(([op]) => op === 'stage').length, 0, 'nothing staged')
     })
   }
-  caseTest('HT-ROT-DT-02', 'started generation, enabled false', 'a started, non-terminal generation is continued by the next job even when enabled(live) is false', async () => {
+  caseTest('HT-ROT-DT-02', 'published generation, enabled false', 'a published generation is finished by the next job even when enabled(live) is false', async () => {
     const rig = await rigOf()
-    const { crash, proc: first } = await rig.crashRun('journal:archive-verified', 'after')
+    const { crash, proc: first } = await rig.crashRun('journal:published', 'after')
     assert.equal(crash.thrown, true, 'the crash point was reached')
     await first.rotation.close()
     const proc = await rig.start({ enabled: () => false })
     proc.rotation.notice(LOG().trigger)
-    await rig.until(SETTLED)
-    assert.equal((await rig.latest()).state, REQ.done)
+    await rig.until([REQ.done])
     assert.deepEqual(await rig.generations(), [1])
   })
 
@@ -178,20 +182,19 @@ export function registerRotationCases() {
   /** One happy-path run judged by every [row, what, check]; every failed check is reported. */
   const CHECKS = []
   const happy = (row, title, fn) => CHECKS.push([row, title, fn])
-  happy('states', 'one observed boundary runs the journal through pending → planned → archived → archive-verified → fenced → successor-staged → published → done, in table order', ({ snapshot }) => {
-    assert.deepEqual(dedupe(snapshot.writes.map((w) => w.state)), REQ.success)
+  happy('states', 'one observed boundary writes the journal exactly three times: staging → published → done', ({ snapshot }) => {
+    assert.deepEqual(snapshot.writes.map((w) => w.state), REQ.success)
   })
-  happy('journal', 'the done journal: generation 1, the observed trigger, frozenHead = the log\'s last seq, plannedDigest = eventsDigest([boundary, turns]), one archive intent/staged/verified, the successor\'s stagedHead and digest, frozen.bytes / sha256 = the source log file at the fence, no failure', async ({ rig, before, snapshot, oracle }) => {
+  happy('journal', 'the done journal: generation 1, the observed trigger, frozen.head = the log\'s last seq, plannedDigest = eventsDigest([boundary, turns]), one archive {id, digest}, the successor\'s createdAt, stagedHead and digest, frozen.bytes / sha256 = the source log file at the fence, no failure', async ({ rig, before, snapshot, oracle }) => {
     const { journal } = snapshot
     const { eventsDigest } = (await modules())['session-store']
     assert.equal(journal.generation, 1)
     assert.equal(journal.sourceSessionId, rig.source)
     assert.deepEqual(journal.trigger, { compactionId: LOG().trigger.compactionId, endSeq: LOG().trigger.endSeq })
-    assert.equal(journal.frozenHead, LOG().events.at(-1).seq)
+    assert.equal(journal.frozen.head, LOG().events.at(-1).seq)
     assert.equal(journal.plannedDigest, oracle.plannedDigest)
-    assert.equal(journal.archives.length, 1)
-    assert.deepEqual({ ...journal.archives[0], digest: undefined, sessionId: undefined }, { intent: true, staged: true, verified: true, digest: undefined, sessionId: undefined })
-    assert.equal(journal.archives[0].digest, eventsDigest(snapshot.archive.events))
+    assert.deepEqual(journal.archives, [{ sessionId: snapshot.archive.header.id, digest: eventsDigest(snapshot.archive.events) }])
+    assert.equal(journal.successor.createdAt, snapshot.successor.header.createdAt)
     const staged = snapshot.successor.events.slice(0, journal.successor.stagedHead + 1)
     assert.equal(journal.successor.digest, eventsDigest(staged))
     assert.deepEqual({ bytes: journal.frozen?.bytes, sha256: journal.frozen?.sha256 }, before.digest, 'frozen bytes / sha256')
@@ -242,11 +245,12 @@ export function registerRotationCases() {
     const at = indexIn(tl, 'rebind:' + rig.participants[0].id + ':' + expected.from + '>' + expected.to)
     assert.ok(at > indexIn(tl, 'journal:published') && at < indexIn(tl, 'journal:done'), 'rebind between published and done')
   })
-  happy('ordering', 'publish between successor-staged and published; the source log at every journal write; the store is only staged, read, leased and stat-ed (I1, I2)', ({ rig, snapshot }) => {
+  happy('ordering', 'the staging journal before any stage, every stage and publish inside the quiesce, between staging and published; the source log at every journal write; the store is only staged, read, leased and stat-ed (I1, I2)', ({ rig, snapshot }) => {
     const tl = snapshot.timeline
     const succ = snapshot.journal.successor.sessionId
-    const inside = (entry, from, to) => { const i = indexIn(tl, entry); assert.ok(i > indexIn(tl, 'journal:' + from) && i < indexIn(tl, 'journal:' + to), entry + ' between ' + from + ' and ' + to) }
-    inside('manager:publish:' + succ, 'successor-staged', 'published')
+    const inside = (entry, from, to) => { const i = indexIn(tl, entry); assert.ok(i > indexIn(tl, from) && i < indexIn(tl, to), entry + ' between ' + from + ' and ' + to) }
+    for (const entry of ['store:stage:' + snapshot.journal.archives[0].sessionId, 'store:stage:' + succ, 'manager:publish:' + succ]) inside(entry, 'journal:staging', 'journal:published')
+    assert.ok(indexIn(tl, 'manager:quiesce') < indexIn(tl, 'journal:staging'), 'staging before the quiesce')
     for (const w of snapshot.writes) assert.equal(w.source, true, 'source log at ' + w.state)
     assert.deepEqual(snapshot.storeOps.filter((op) => !STORE_OPS.includes(op)), [], 'store operations beyond stage / readCold / lease / stat')
   })
@@ -264,67 +268,84 @@ export function registerRotationCases() {
     assert.deepEqual(failed, [], failed.join('; '))
   })
 
-  // ============================================================== stale plan under the fence (ST)
-  for (const [row, prefix, boundary, stale] of [
-    ['a later completed compaction arrived (stale)', () => LOG().beforeLastCompaction, () => LOG().bounds.at(-2), true],
-    ['only later turns arrived (same boundary)', () => LOG().afterLastBoundary, () => LOG().bounds.at(-1), false],
-  ]) {
-    caseTest('HT-ROT-ST-12', row, 'the log grew before the fence: ' + row + (stale ? ' → back to planned with a new plan at H (the stale plan\'s archive kept, unreferenced), then done' : ' → no re-plan, the successor and manifest are built at H'), async () => {
-      const rig = await rigOf({ events: prefix() })
-      const rest = LOG().events.slice(prefix().length)
-      let grown = false
-      const b = boundary()
-      const proc = await rig.start({}, (r, p) => { p.manager.hooks.quiesce = async () => { if (!grown) { grown = true; await rig.store.append(rig.source, rest) } } })
-      proc.rotation.notice({ sessionId: rig.source, compactionId: b.end.data.compactionId, endSeq: b.end.seq })
-      await rig.until(SETTLED)
-      const journal = await rig.latest()
-      assert.equal(journal.state, REQ.done)
-      const states = dedupe(rig.journalWrites.map((w) => w.state))
-      const replanned = states.indexOf('planned', states.indexOf('archive-verified')) > 0
-      assert.equal(replanned, stale, 'went back to planned: ' + states.join(' → '))
-      const H = LOG().events.at(-1).seq
-      const manifest = plain(await (await rig.files()).readManifest(journal.generation))
-      assert.equal(manifest.frozenHead, H)
-      const full = await planOracle(LOG().events, rig.source)
-      const early = await planOracle(prefix(), rig.source)
-      assert.deepEqual(manifest.coverage, plain((stale ? full : early).cov.after))
-      assert.equal(journal.frozenHead, stale ? H : prefix().at(-1).seq)
-      assert.equal(journal.plannedDigest, (stale ? full : early).plannedDigest)
-      const staged = rig.store.calls.filter(([op]) => op === 'stage').map(([, id]) => id).filter((id) => id !== journal.successor.sessionId)
-      assert.equal(new Set(staged).size, stale ? 2 : 1, 'archives staged')
-      // I1: the stale plan's archive stays as an unreferenced orphan.
-      assert.deepEqual(rig.store.ids(), [...new Set([rig.source, ...staged, journal.successor.sessionId, B6.unrelated])].sort(), 'a staged session was removed')
+  // ============================================================== review round 8: an attempt is atomic until the switch (ST)
+  const STORM = 10
+  /** [row, prefix of the log, setup(rig, proc) making every attempt defer, undo, sessions and journals the storm leaves]. */
+  const STORMS = [
+    ['a blocker before the fence', undefined, (rig) => { rig.participants[1].codes = ['rebind-card-open'] }, (rig) => { rig.participants[1].codes = [] }, 0],
+    ['the manager refuses the quiesce (busy)', undefined, (rig, proc) => { proc.manager.refuse = REQ.reason.busy }, (rig, proc) => { proc.manager.refuse = undefined }, 0],
+    ['the source lease is refused', undefined, (rig) => { rig.store.fail.lease = (id) => (id === rig.source ? hostError() : undefined) }, (rig) => { delete rig.store.fail.lease }, 0],
+    // One event per quiesce: the frozen head never is the planned one, or the log ends inside a turn (busy at the plan).
+    ['the log grows during every quiesce (R8 P1)', () => LOG().afterLastBoundary, (rig, proc) => {
+      proc.rest = LOG().events.slice(LOG().afterLastBoundary.length)
+      proc.manager.hooks.quiesce = async () => { if (proc.rest.length > 0) await rig.store.append(rig.source, [proc.rest.shift()]) }
+    }, async (rig, proc) => { delete proc.manager.hooks.quiesce; await rig.store.append(rig.source, proc.rest.splice(0)) }, 0],
+    // Clear at the archive's (re)stage, raised at the successor's: every attempt reaches the switch's check and defers there.
+    ['a blocker appears right before every switch', undefined, (rig) => { rig.store.fail.stage = (header) => { rig.participants[0].codes = header.id.startsWith('session-fishball-history-') ? [] : ['rebind-notice-pending'] } },
+      (rig) => { delete rig.store.fail.stage; rig.participants[0].codes = [] }, 1],
+  ]
+  for (const [row, prefix, setup, undo, journals] of STORMS) {
+    caseTest('HT-ROT-ST-20', row, 'a deferral storm (' + STORM + ' notices): ' + row + ' → ' + (journals ? 'one recorded attempt, its archive and successor created once' : 'no journal and no session') + '; one LOG.starved line; once it clears, done in at most one generation with one archive and one successor', async () => {
+      const rig = await rigOf(prefix ? { events: prefix() } : {})
+      const proc = await rig.start({}, setup)
+      for (let i = 1; i < STORM; i++) { await rig.quiet(); proc.rotation.notice(LOG().trigger) }
+      await rig.quiet()
+      assert.equal((await rig.generations()).length, journals, 'recorded attempts')
+      assert.equal(created(rig).length, journals * 2, 'sessions created: ' + created(rig))
+      if (journals) assert.deepEqual([(await rig.latest()).state, (await rig.latest()).failure], [REQ.abandoned, undefined])
+      assert.equal(proc.log.count((await formats()).starved), 1, 'LOG.starved after ' + STORM + ' skipped attempts')
+      await undo(rig, proc)
+      proc.rotation.notice(LOG().trigger)
+      await rig.until([REQ.done])
+      const done = await rig.latest()
+      assert.deepEqual(await rig.generations(), [1])
+      assert.deepEqual(created(rig), [done.archives[0].sessionId, done.successor.sessionId].sort())
+      // R8 P3: the trigger is the boundary the recorded plan archived.
+      const oracle = await planOracle(await rig.store.readCold(rig.source).then((events) => events.slice(0, done.frozen.head + 1)), rig.source)
+      assert.deepEqual([done.trigger.compactionId, done.plannedDigest], [oracle.cov.boundary.compactionId, oracle.plannedDigest])
       await proc.rotation.close()
     })
   }
 
-  // ============================================================== a blocker inside the fenced span (ST, review round 7 P1)
-  caseTest('HT-ROT-ST-13', 'a blocker after the fence on five jobs', 'a blocker appearing after the fence defers back to archive-verified in the same generation on each of five jobs: one archive and one successor in all, both reused once it clears, then done', async () => {
-    const rig = await rigOf()
-    let block = true
-    const created = () => rig.store.ids().filter((id) => id !== rig.source && id !== B6.unrelated)
-    const proc = await rig.start({ faults: ({ point, phase }) => { if (block && point === 'journal:fenced' && phase === 'after') rig.participants[0].codes = ['rebind-notice-pending'] } })
-    for (let job = 1; job <= 5; job++) {
-      if (job > 1) proc.rotation.notice(LOG().trigger)
-      await rig.quiet()
-      rig.participants[0].codes = []
-      const journal = await rig.latest()
-      assert.deepEqual([journal.generation, journal.state, journal.failure], [1, 'archive-verified', undefined], 'job ' + job)
-      assert.equal(created().length, 2, 'job ' + job + ': one archive and one successor, not ' + created())
-    }
-    block = false
+  caseTest('HT-ROT-ST-21', 'a new compaction between plan and fence', 'the source gains a later completed compaction while the manager is quiesced: the attempt defers with nothing durable; the next one plans and records the new boundary as its trigger (R8 P3), done with one archive', async () => {
+    const rig = await rigOf({ events: LOG().beforeLastCompaction })
+    const rest = LOG().events.slice(LOG().beforeLastCompaction.length)
+    let grown = false
+    const proc = await rig.start({}, (r, p) => { p.manager.hooks.quiesce = async () => { if (!grown) { grown = true; await rig.store.append(rig.source, rest) } } })
+    await rig.quiet()
+    assert.deepEqual([grown, await rig.generations(), created(rig)], [true, [], []], 'the deferred attempt left something')
     proc.rotation.notice(LOG().trigger)
-    await rig.until(SETTLED)
+    await rig.until([REQ.done])
     const done = await rig.latest()
-    assert.deepEqual([done.generation, done.state], [1, REQ.done])
-    assert.deepEqual(created(), [done.archives[0].sessionId, done.successor.sessionId].sort())
+    const full = await planOracle(LOG().events, rig.source)
+    assert.deepEqual([done.trigger, done.plannedDigest, done.frozen.head], [{ compactionId: LOG().trigger.compactionId, endSeq: LOG().trigger.endSeq }, full.plannedDigest, LOG().events.at(-1).seq])
+    assert.deepEqual(rig.journalWrites.map((w) => w.state), REQ.success, 'a journal write before the deferral')
+    assert.deepEqual(created(rig), [done.archives[0].sessionId, done.successor.sessionId].sort())
+    await proc.rotation.close()
+  })
+
+  caseTest('HT-ROT-ST-22', 'retry backoff', 'after a deferred attempt no attempt starts within backoffMs (notices and settled model attempts only re-arm); the first settled attempt after it retries without a new compaction', async () => {
+    const backoffMs = 3600000
+    const rig = await rigOf()
+    const proc = await rig.start({ backoffMs }, (r) => { r.participants[1].codes = ['rebind-card-open'] })
+    await rig.quiet()
+    const attempts = () => rig.participants[1].blockerCalls.length
+    const first = attempts()
+    assert.ok(first > 0, 'the first attempt asked the blockers')
+    rig.participants[1].codes = []
+    for (let i = 0; i < 3; i++) { proc.rotation.notice(LOG().trigger); proc.rotation.observe(proc.manager.live(), EV().message); await rig.quiet() }
+    assert.equal(attempts(), first, 'an attempt inside the backoff')
+    assert.deepEqual(await rig.generations(), [])
+    rig.clock += backoffMs
+    proc.rotation.observe(proc.manager.live(), EV().attempt)
+    await rig.until([REQ.done])
     await proc.rotation.close()
   })
 
   // ============================================================== failure policy (DT)
   for (const [row, setup, maybeOptions, maybeExpected] of FAILURES) {
     const [options, expected] = maybeExpected === undefined ? [{}, maybeOptions] : [maybeOptions, maybeExpected]
-    caseTest('HT-ROT-DT-03', row, 'failure at ' + row + ' → ' + expected.state + (expected.failure?.code ? ' (' + expected.failure.code + ')' : '') + '; nothing is deleted', async () => {
+    caseTest('HT-ROT-DT-03', row, row + ' → ' + (expected.state ?? 'no journal') + (expected.failure?.code ? ' (' + expected.failure.code + ')' : '') + '; nothing is deleted', async () => {
       const rig = await rigOf()
       const before = await rig.sourceDigest()
       const kept = await rig.kept()
@@ -335,20 +356,23 @@ export function registerRotationCases() {
       if (expected.quiet) await rig.quiet()
       else await rig.until([expected.state, ...SETTLED])
       const journal = await rig.latest()
-      assert.equal(journal.state, expected.state)
-      if (expected.failure === undefined) assert.equal(journal.failure, undefined, 'no failure recorded')
-      else if (expected.failure === ANY) { /* not asserted */ } else if (expected.failure.code) assert.deepEqual(journal.failure, expected.failure)
-      else if (expected.failure.at) assert.equal(journal.failure?.at, expected.failure.at)
+      assert.equal(journal?.state, expected.state)
+      if (expected.state === undefined) assert.deepEqual(created(rig), [], 'a deferral before the commit created a session')
+      if (expected.failure === undefined) assert.equal(journal?.failure, undefined, 'no failure recorded')
+      else if (expected.failure !== ANY) assert.deepEqual(journal.failure, expected.failure)
       const pointer = await rig.pointer()
-      const succ = journal.successor?.sessionId
-      if (expected.pointer === 'source') assert.deepEqual(pointer, { sessionId: rig.source }, 'pointer back on the source (generation 0)')
+      const succ = journal?.successor?.sessionId
+      if (expected.pointer === 'source') assert.deepEqual(pointer, { sessionId: rig.source }, 'pointer still on the source (generation 0)')
       else assert.equal(pointer.sessionId, succ)
-      assert.equal(Boolean(succ) && rig.store.has(succ), expected.successor, 'successor stored')
-      assert.equal(journal.archives.some((a) => rig.store.has(a.sessionId)), expected.archives, 'archives stored')
+      if (journal) {
+        assert.equal(rig.store.has(succ), expected.successor, 'successor stored')
+        assert.equal(journal.archives.some((a) => rig.store.has(a.sessionId)), expected.archives, 'archives stored')
+        // §2.0: every stored history session is one this journal recorded before creating it.
+        assert.deepEqual(created(rig).filter((id) => id !== succ && !journal.archives.some((a) => a.sessionId === id)), [], 'an unrecorded session')
+      }
       // I1: nothing deleted, the source byte-identical, no store operation beyond the four.
       await assertNothingDeleted(rig, kept)
       assert.deepEqual(await rig.sourceDigest(), before, 'the source log changed')
-      for (const a of journal.archives.filter((x) => x.staged)) assert.ok(rig.store.has(a.sessionId), 'staged archive ' + a.sessionId + ' deleted')
       assert.deepEqual([...new Set(rig.store.calls.map(([op]) => op))].filter((op) => !STORE_OPS.includes(op)), [], 'store operations beyond stage / readCold / lease / stat')
       const changes = rig.participants.flatMap((p) => p.changes)
       if (expected.changes === 'none') assert.deepEqual(changes, [], 'participants touched')
@@ -363,20 +387,19 @@ export function registerRotationCases() {
         await rig.until(SETTLED)
         const done = await rig.latest()
         assert.equal(done.state, REQ.done)
-        assert.deepEqual(await rig.generations(), generations, 'the same generation finished')
-        assert.deepEqual(done.archives.map((a) => a.sessionId), journal.archives.map((a) => a.sessionId), 'archives reused')
+        assert.deepEqual(await rig.generations(), generations.length ? generations : [1], 'the same generation finished')
+        if (journal) assert.deepEqual([done.archives, done.successor.sessionId], [journal.archives, journal.successor.sessionId], 'ids reused')
+        assert.deepEqual(created(rig), [done.archives[0].sessionId, done.successor.sessionId].sort(), 'one archive and one successor in all')
         assert.equal(rig.store.has(rig.source), true, 'the source log is gone')
         assert.deepEqual(rig.participants.flatMap((p) => p.changes).filter((c) => c.to === rig.source), [], 'a participant was rebound back to the source (R1)')
         await assertNothingDeleted(rig, kept)
       } else {
         await rig.quiet()
         if (expected.retry === 'none') assert.deepEqual(await rig.generations(), generations, 'no new generation for the same boundary')
-        if (expected.retry === 'none') assert.deepEqual((await rig.latest()).state, journal.state)
+        if (expected.retry === 'none') assert.deepEqual(await rig.latest(), journal)
       }
       if (expected.searchDisabled) assert.equal(proc.log.count((await formats()).searchDisabled), 1, 'search-disabled logged once')
       await proc.rotation.close()
     })
   }
 }
-
-export { stateIndex }

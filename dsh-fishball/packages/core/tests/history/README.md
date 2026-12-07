@@ -1,7 +1,7 @@
 # fishball-core tests: history trim
 
 Black-box tests of `src/history/` against [ARCHITECTURE.md](<../../../../../docs/design/history-trim/ARCHITECTURE.md>) §2
-(the narrowed design of round 6). Entry file: [history.test.mjs](<../history.test.mjs>), registered once on the current DSH.
+(the narrowed design of round 6) and §2.0 (round 8: one atomic attempt). Entry file: [history.test.mjs](<../history.test.mjs>), registered once on the current DSH.
 Case names are `<id> <row> [DSH <version>] <title>`; the id's suffix names the technique (EP, BVA, DT, ST, UC).
 
 ## Run
@@ -24,9 +24,9 @@ node scripts/test.mjs fishball-core --file=history --against=<ref>              
 
 | module | covers | ids | cases |
 |---|---|---|---|
-| [contracts.mjs](<contracts.mjs>) | `constants.js` HISTORY (transition table, terminal states done / rolled-back, successor reseed kinds), `config.js` Config, `schema.js`'s six schemas (journal shape, frozen bytes / sha256; backed-up and paused are not states) | HT-CON | 75 |
+| [contracts.mjs](<contracts.mjs>) | `constants.js` HISTORY (states staging / published / done / abandoned and their edges, successor reseed kinds), `config.js` Config, `schema.js`'s six schemas (journal shape, the round-7 states, backed-up and paused are not states) | HT-CON | 73 |
 | [b4-durable.mjs](<b4-durable.mjs>) | `durable.js` createDurableFiles over a spy fs port: atomic fsynced JSON, bounded reads, makeDirectory fsyncing every ancestor; no remove | HT-DUR | 18 |
-| [b4-journal.mjs](<b4-journal.mjs>) | `journal.js` legalTransition (published only forward, nothing leaves done or rolled-back), readPointer per content, writePointer through swap, journal / manifest / seqmap round trips, fail-closed reads, nextGeneration | HT-JNL | 53 |
+| [b4-journal.mjs](<b4-journal.mjs>) | `journal.js` legalTransition (every state × every state), ids written once (an archive dropped, a successor or frozen log changed, a failed attempt resumed are refused), readPointer per content, writePointer through swap, round trips, fail-closed reads, nextGeneration | HT-JNL | 57 |
 | [b2-archive-events.mjs](<b2-archive-events.mjs>) | `archive-events.js` archiveEvents: the importer-shaped log judged by DSH's `Session.create` and stored-V4 check | HT-AEV | 13 |
 | [b2-store.mjs](<b2-store.mjs>) | `session-store.js` eventsDigest, SessionStore stage / readCold / lease / stat over DSH's real persistence, query and workspace | HT-STO | 28 |
 | [b1-coverage.mjs](<b1-coverage.mjs>) | `coverage.js`: completed boundary, settled attempt (Q4), covered originals through checkpoint ancestry, log-only pairs, `after` ranges, identity through the SeqMap | HT-COV | 29 |
@@ -39,9 +39,9 @@ node scripts/test.mjs fishball-core --file=history --against=<ref>              
 | [b8-row.mjs](<b8-row.mjs>) | `row.js` in a cordis wrapper mount: Config identity, absent config, scope, dispose | HT-ROW | 4 |
 | [b8-patch.mjs](<b8-patch.mjs>) | core's patch through `DshPatchHelper`: session-query-sqlite keys, preset rows `tool-session-query` and `history-trim`, package exports | HT-PAT | 13 |
 | [b6-fence.mjs](<b6-fence.mjs>) | `fence.js`: refusals in order (lock, blockers, lease, head) → history-deferred, nothing held; minHead H / H + 1; released on resolve and reject; exclusive() re-entrant only within its own async chain; HT-V2-DIR: the lock's folder made durable first | HT-FEN, HT-V2-DIR | 12 |
-| [b6-rotation.mjs](<b6-rotation.mjs>) | `rotation.js` on the B6 rig: observe → jobs, job gating, the happy path in one table case (states, journal, pointer, archive, manifest, seqmap, successor, rebind, order, end state), a stale plan under the fence, failure per state (rolled back before publication, deferred, or published and finished forward by the next job) | HT-ROT | 28 |
-| [b6-recovery.mjs](<b6-recovery.mjs>) | the settle table at start-up (one row per class: keep, roll back, publish, forward, nothing, fail closed incl. published + the source) and one crash point per settle class (CRASH-ST-01) | HT-REC, HT-CRASH | 25 (18 + 7) |
-| [t9-integration.mjs](<t9-integration.mjs>) | T9 rig: the quiesce slot (PORT-ST-01), the old lease kept from publication to done and released otherwise (L1), the replaced id resolving to the manager (L2), end-seed is not a late write (L3), the real compactNow trigger, createHistory without its row, a second process's lease (INT), a refused published pointer and a second process mid-generation (REV) | HT-PORT, HT-T9, HT-INT, HT-REV | 15 |
+| [b6-rotation.mjs](<b6-rotation.mjs>) | `rotation.js` on the B6 rig: observe → jobs, job gating, the happy path in one table case (three journal writes, journal, pointer, archive, manifest, seqmap, successor, rebind, order, end state), deferral storms (ST-20), a compaction between plan and fence (ST-21), the retry backoff (ST-22), failure per point (a deferral before the commit leaves nothing, a failure after it is abandoned, a published one finished forward) | HT-ROT | 34 |
+| [b6-recovery.mjs](<b6-recovery.mjs>) | the settle table (one row per state × chat.json class; only a corrupt journal fails closed), published changed by hand, chat.json deleted at every pre-publish point (REC-ST-03), a crash at every faults-port point (CRASH-ST-01) | HT-REC, HT-CRASH | 20 |
+| [t9-integration.mjs](<t9-integration.mjs>) | T9 rig: the quiesce slot (PORT-ST-01), the old lease kept from publication to done and released otherwise (L1), the replaced id resolving to the manager (L2), end-seed is not a late write (L3), the real compactNow trigger, createHistory without its row, a second process's lease (INT), a published pointer moved back by hand and a second process mid-generation (REV) | HT-PORT, HT-T9, HT-INT, HT-REV | 15 |
 | [t9-kill.mjs](<t9-kill.mjs>) | a child process SIGKILLed right after the pointer rename; a fresh process carries the generation to done, one manager, no lease stuck | HT-KILL | 1 |
 | [t9-flush.mjs](<t9-flush.mjs>) | the live trigger's settled attempt not yet written by DSH when the job reads the log: readCold flushes it, the generation reaches done | HT-FLUSH | 1 |
 | [t9-mailguard.mjs](<t9-mailguard.mjs>) | core's mail guard on the session-query tools of a booted DSH: off without a mail notice, on with one (all five tools), and after a rotation off when the notice was archived, on when carried | HT-MAILGUARD | 9 |
@@ -60,7 +60,7 @@ Shared, without cases: [b1-log.mjs](<b1-log.mjs>) (a log builder whose every log
 | group | ids | what it pins |
 |---|---|---|
 | PUB | PUB-DT-03 (5 rows) | durable.swap over its order (temp fsynced → check → read → rename or link → folder fsync) and the rows no rig case reaches: a pointer spelled differently, already switched, EEXIST on the link, EPERM on the temp |
-| OWN, PARITY, WRITTEN | OWN-ST-01, R5-PARITY-ST-01, R6-WRITTEN-ST-01 | I3: a shadowed owner message declines at the plan step or the fence; an archive or the successor changed before the switch → verify-failed |
+| OWN, PARITY, WRITTEN | OWN-ST-01, R5-PARITY-ST-01, R6-WRITTEN-ST-01 | I3: a shadowed owner message declines at the plan (appended between plan and fence: that attempt defers first); an archive or the successor changed before the switch → abandoned, verify-failed |
 | AGREE | AGREE-DT-01 | I4: a manifest naming an unrelated session → nothing rebound, history-corrupt |
 | DUR | DUR-ST-01 (2 rows), ST-04 | R5: folder fsync EIO after the rename stops the coordinator, the next start decides; makeDirectory retried fsyncs again |
 | OCC | OCC-DT-01 | I8: an UNKNOWN_TOOL retraction answers its own call occurrence |
@@ -72,7 +72,7 @@ Shared, without cases: [b1-log.mjs](<b1-log.mjs>) (a log builder whose every log
 
 ## HT-V3-FUZZ (t11-fuzz.mjs)
 
-60 fixed seeds (mulberry32), 8 side by side on the T9 rig. Per seed: one of four T1 manager fixtures, two unrelated
+60 fixed seeds (mulberry32), 8 side by side on the T9 rig (round 8: the faults-port points of §2.0; a shadowed owner message is appended at the quiesce). Per seed: one of four T1 manager fixtures, two unrelated
 sessions, plan mode in every 5th seed, a second real boundary in half of them, and 1–3 faults, the first one reached by a
 fault-free run: a crash at a faults-port point (rolled-back write included), EIO on the switch's rename or on the folder
 fsync after it, EIO on a journal write, a competing chat.json between the switch's read and rename (equivalent, the
@@ -82,8 +82,8 @@ rebind, a late write, a crash inside the plan step's read, and an owner message 
 the fence. A seed with no effective fault fails. After restarts until settled, a fresh process and the oracle check:
 settled or a documented stop; one live manager on a loadable pointer (a fresh or foreign one only after a pointer move);
 the manifest lineage loads; every accepted owner message is found by search and read back; main-line order and
-multiplicity; no orphan archive or successor and no text archived more often than accepted (rolled-back-with-failure
-archives excepted); every done generation moved each participant; unrelated sessions byte-identical; every session file
+multiplicity; every stored archive or successor named by a journal, no text archived more often than accepted by the published
+archives, no archive named by two publications, every seeded assistant reply in the chain in order (unbroken main line); every done generation moved each participant; unrelated sessions byte-identical; every session file
 keeps its earlier bytes. CTL: a fault-free run per fixture is clean. NEG: a truncated pointed-to log, a removed required
 archive and one of two equal owner messages dropped are each reported. SC: two fixed plans (moved back to the source
 after done; a shadowed owner message). Mutation runs (review round 7): dropping coverage's identity dedupe fails SC 1
@@ -110,3 +110,14 @@ after done; a shadowed owner message). Mutation runs (review round 7): dropping 
 | P2-2 manifest coverage copied per generation | HT-COV-ST-02, BVA-02, EP-01 |
 | P3 moved back to the source, published changed by hand | HT-REC-DT-01 (done rows), HT-REC-ST-02 |
 | P2-3 oracle blind to dedupe, rebind, verifyOwners | HT-V3-FUZZ-SC (+ copies and rebind checks on every seed) |
+
+## Round-8 regressions (failing first on 148dbe5b, `--against`)
+
+| finding | cases |
+|---|---|
+| P1 a re-fence after source growth stages an unrecorded successor | HT-ROT-ST-20 (the log grows during every quiesce), HT-CRASH-ST-01 (every session recorded) |
+| P2 a stale re-plan overwrites `archives` | HT-JNL-DT-04 (an archive dropped), HT-ROT-ST-21 |
+| P2 chat.json deleted before publication → refused for ever | HT-REC-ST-03, HT-REC-DT-01 (staging rows) |
+| P3 the trigger stale after a re-plan | HT-ROT-ST-20 / ST-21 (trigger = the recorded plan's boundary) |
+| a deferral storm leaves at most one recorded attempt; retries are spaced | HT-ROT-ST-20, HT-ROT-ST-22 |
+

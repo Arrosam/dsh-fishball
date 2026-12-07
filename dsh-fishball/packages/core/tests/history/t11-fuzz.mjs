@@ -33,24 +33,23 @@ const require = createRequire(import.meta.url)
 
 /** §2 restated (never read from the implementation). */
 const REQ = Object.freeze({
-  state: Object.freeze({ done: 'done', rolledBack: 'rolled-back', published: 'published' }),
-  terminal: Object.freeze(['done', 'rolled-back']),
-  /** The settle table's documented stops (§2.4): a running journal may outlive the restarts only with one of these refusals. */
-  stops: Object.freeze([T9REQ.code.pointerUnknown, T9REQ.code.corrupt]),
+  state: Object.freeze({ done: 'done', abandoned: 'abandoned', published: 'published' }),
+  terminal: Object.freeze(['done', 'abandoned']),
+  /** The documented stops (§2.0): a running journal may outlive the restarts only with this refusal (never for what chat.json names). */
+  stops: Object.freeze([T9REQ.code.corrupt]),
   /** The kept-file check's violation kinds (I1). */
   byteKinds: Object.freeze(['deleted', 'rewritten']),
   /** The success-path journal states, in table order. */
-  journalStates: Object.freeze(['pending', 'planned', 'archived', 'archive-verified', 'fenced', 'successor-staged', 'published', 'done']),
+  journalStates: Object.freeze(['staging', 'published', 'done']),
   /** The faults-port points of a fault-free run, in order (stage:<id> named by the staged object's role). */
-  points: Object.freeze(['journal:pending', 'journal:planned', 'stage:archive', 'journal:archived', 'journal:archive-verified', 'journal:fenced',
-    'stage:successor', 'seqmap', 'manifest', 'journal:successor-staged', 'pointer', 'journal:published', 'rebind', 'journal:done']),
+  points: Object.freeze(['journal:staging', 'stage:archive', 'stage:successor', 'seqmap', 'manifest', 'pointer', 'journal:published', 'rebind', 'journal:done']),
   /** Points only a failure path reaches. */
-  failurePoints: Object.freeze(['journal:rolled-back']),
+  failurePoints: Object.freeze(['journal:abandoned']),
   phases: Object.freeze(['before', 'after']),
   stagePoint: /^stage:(.+)$/,
   /** §2.1 layout under <home>/fishball; the switch's own temp beside chat.json. */
   files: Object.freeze({ history: 'history', journal: 'journal.json', manifest: 'manifest.json', sessions: 'sessions', lock: 'session.lock', temp: '.tmp' }),
-  event: Object.freeze({ user: 'user/message' }),
+  event: Object.freeze({ user: 'user/message', assistant: 'assistant/message' }),
   ownerKind: 'user', textBlock: 'text',
   /** The page hides a question card's JSON envelope; archives keep the readable lines only (§2.2 project). */
   cardSuffix: '\n\nFishball question card answer: ',
@@ -67,7 +66,7 @@ const FUZZ = Object.freeze({
   restarts: 3, maxProcesses: 9,
   fixtureSeeds: Object.freeze([1, 2, 3, 4]),
   secondBoundaryOdds: 0.5,
-  /** a crash point on the success path, else on the failure path (the rolled-back journal write) */
+  /** a crash point on the success path, else on the failure path (the abandoned journal write) */
   successPathOdds: 0.85,
   boundaryTurns: 2,
   /** negative control: the share of the pointed-to log's events a truncation keeps */
@@ -125,14 +124,12 @@ const FAULT = Object.freeze({
   step: (rng) => ({ kind: 'step-failure', step: pick(rng, FUZZ.steps) }),
   late: () => ({ kind: 'late-write' }),
   retrieval: () => ({ kind: 'retrieval-crash' }),
-  /** an owner message shadowed by a checkpoint whose compaction failed, appended after archive verification (I3) */
+  /** an owner message shadowed by a checkpoint whose compaction failed, appended between the plan and the fence (I3) */
   shadowed: () => ({ kind: 'shadowed-owner' }),
   moved: (rng) => ({ kind: 'pointer-moved', to: pick(rng, FUZZ.movedTo), when: pick(rng, FUZZ.movedWhen) }),
 })
 const pointIndex = (f) => REQ.points.indexOf(f.point) * REQ.phases.length + REQ.phases.indexOf(f.phase)
 const fromStaged = (role) => (f) => pointIndex(f) >= pointIndex({ point: 'stage:' + role, phase: 'after' })
-/** Where shadowed-owner appends its failed compaction: on the live manager, after archive verification, before the fence. */
-const SHADOW_POINT = Object.freeze({ point: 'journal:archive-verified', phase: 'after' })
 /** Whether a fault-free run reaches the fault (spec order): the first fault of a seed is one of these. */
 const REACHED = Object.freeze({
   crash: (f) => REQ.points.includes(f.point),
@@ -140,8 +137,8 @@ const REACHED = Object.freeze({
   'journal-error': () => true,
   'competing-pointer': (f) => f.n === 1,
   'lease-refused': (f) => f.target === REQ.role.source,
-  // the source is the live manager until the fence leases it; an archive and the successor once staged
-  'owner-message': (f) => (f.target === REQ.role.source ? pointIndex(f) < pointIndex({ point: 'journal:fenced', phase: 'before' }) : fromStaged(f.target)(f)),
+  // the source is leased at every point (all are inside the fence or after it): only an archive and the successor once staged
+  'owner-message': (f) => f.target !== REQ.role.source && fromStaged(f.target)(f),
   'step-failure': () => true,
   'late-write': () => true,
   'retrieval-crash': () => true,
@@ -181,6 +178,8 @@ const isOwner = (e) => e?.type === REQ.event.user && e.data?.source?.kind === RE
 const textsOf = (e) => (e.data?.content ?? []).filter((b) => b.type === REQ.textBlock).map((b) => readable(b.text)).filter((t) => t.trim() !== '')
 /** Genuine owner text blocks of a log in log order (every occurrence), envelope dropped. */
 const ownerTexts = (events) => events.filter(isOwner).flatMap(textsOf)
+/** Every assistant/message's text blocks (the replies an archive or the successor must keep, verbatim). */
+const assistantTexts = (events) => events.filter((e) => e.type === REQ.event.assistant).flatMap(textsOf)
 /** Authorship: text is a block of a genuine owner message (never an assistant message, a checkpoint, a notice or metadata). */
 const holds = (event, text) => isOwner(event) && textsOf(event).includes(text)
 /** How often each value occurs. */
@@ -396,9 +395,9 @@ class World {
       get(target, key) {
         if (key === 'readCold') {
           return async (id, ...rest) => {
-            // the plan step's read of the manager's log: no generation yet, or the latest terminal or still pending
+            // the plan's read of the manager's log: no generation yet, or the latest terminal
             const j = w.latest()
-            const planning = id === w.pointer()?.sessionId && (!j || REQ.terminal.includes(j.state) || j.state === REQ.journalStates[0])
+            const planning = id === w.pointer()?.sessionId && (!j || REQ.terminal.includes(j.state))
             const f = planning && w.pending('retrieval-crash')
             if (f) { w.fire(f, 'crash inside the plan step\'s read of ' + id); w.crashed = w.processes; throw new Error(FUZZ.crash) }
             return target.readCold(id, ...rest)
@@ -407,7 +406,8 @@ class World {
         if (key === 'lease') {
           return async (id, ...rest) => {
             const j = w.latest()
-            const role = id === j?.sourceSessionId ? REQ.role.source : id === j?.successor?.sessionId ? REQ.role.successor : undefined
+            // §2.0: the fence leases the pointer's session before any journal of its attempt exists
+            const role = id === j?.sourceSessionId || id === w.pointer()?.sessionId ? REQ.role.source : id === j?.successor?.sessionId ? REQ.role.successor : undefined
             const f = role && w.pending('lease-refused', (x) => x.target === role)
             if (f) { w.fire(f, 'lease of the ' + role + ' refused'); throw ownedError() }
             return target.lease(id, ...rest)
@@ -418,10 +418,19 @@ class World {
       },
     })
   }
-  wrapPort(port) {
+  wrapPort(port, holder) {
     const w = this
     return Object.freeze({
       ...port,
+      // shadowed-owner: on the live manager between the plan and the fence (§2.0: that attempt defers, the next plan declines)
+      quiesce: async (fn) => {
+        const shadowed = holder.p && w.pending('shadowed-owner')
+        if (shadowed) {
+          const text = await failedCheckpoint(holder.p, port.live() ?? await holder.p.manager.activate()).catch((error) => { w.log.push('shadow: ' + error.message.split('\n')[0]) })
+          w.fire(shadowed, text === undefined ? 'no owner message on the surface to shadow' : 'owner message shadowed by a failed compaction', text !== undefined)
+        }
+        return port.quiesce(fn)
+      },
       reopen: async (...args) => {
         const f = w.pending('step-failure', (x) => x.step === 'reopen')
         if (f) { w.fire(f, 'reopen failed'); throw hostError() }
@@ -450,11 +459,6 @@ class World {
       const id = { source: j?.sourceSessionId ?? this.pointer()?.sessionId, successor: j?.successor?.sessionId, archive: j?.archives?.[0]?.sessionId }[owner.target]
       const r = await this.deliver(holder.p, id)
       this.fire(owner, r.accepted ? 'accepted by the ' + owner.target + ' ' + id : 'refused by the ' + owner.target + ' (' + r.refused + ')', Boolean(r.accepted))
-    }
-    const shadowed = holder.p && arg.point === SHADOW_POINT.point && arg.phase === SHADOW_POINT.phase && this.pending('shadowed-owner')
-    if (shadowed) {
-      const text = await failedCheckpoint(holder.p, holder.p.port.live() ?? await holder.p.manager.activate()).catch((error) => { this.log.push('shadow: ' + error.message.split('\n')[0]) })
-      this.fire(shadowed, text === undefined ? 'no owner message on the surface to shadow' : 'owner message shadowed by a failed compaction', text !== undefined)
     }
     const crash = this.pending('crash', hit)
     if (crash) { this.fire(crash, 'crash'); this.crashed = this.processes; throw new Error(FUZZ.crash) }
@@ -507,7 +511,7 @@ class World {
         newId: (prefix) => (typeof prefix === 'string' ? prefix + FUZZ.tag.archive : FUZZ.tag.successor) + randomUUID(),
         faults: (arg) => this.onFault(arg, holder),
         storeWrap: (store) => this.wrapStore(store),
-        portWrap: (port) => this.wrapPort(port),
+        portWrap: (port) => this.wrapPort(port, holder),
         ...extra,
       },
     }
@@ -565,7 +569,7 @@ class World {
     // after a move, a job after the activation for sure (resume() may run before it, leaving no live manager to plan on)
     if (moved) { await bounded(p.coordinator.resume()); await this.settle(p); this.checkMoved(p, moved) }
     let j = this.latest()
-    if (this.second && !this.secondDone && this.crashed !== this.processes && [REQ.state.done, REQ.state.rolledBack].includes(j?.state)) await this.boundary(p)
+    if (this.second && !this.secondDone && this.crashed !== this.processes && REQ.terminal.includes(j?.state)) await this.boundary(p)
     j = this.latest()
     const late = this.pending('late-write')
     if (late && this.crashed !== this.processes && j?.state === REQ.state.done && this.pointer()?.sessionId === j.successor?.sessionId) {
@@ -595,21 +599,16 @@ class World {
     this.fire(f, 'chat.json ' + (deleted ? 'deleted' : '→ ' + to) + ' with g' + j.generation + ' ' + j.state)
     // the move breaks the main line by hand: earlier messages are only required to stay findable
     for (const e of this.ledger) e.main = false
-    // a deletion after publication ends the generation as done does (review round 7 P3): a fresh manager, no refusal
-    const refuses = !settled && !(deleted && j.state === REQ.state.published)
-    if (refuses) this.refusalExpected = true
-    else if (deleted) this.freshAllowed = true
+    // §2.0: no start refuses for what chat.json names; a staging attempt is abandoned, a published one ends done unbound
+    if (deleted) this.freshAllowed = true
     else this.managersAllowed.add(to)
-    if (deleted && j.state === REQ.state.published) this.unbound.add(j.generation)
-    return { deleted, to, refuses, generation: j.generation, managers: this.managerIds() }
+    if (j.state === REQ.state.published) this.unbound.add(j.generation)
+    return { deleted, to, generation: j.generation, managers: this.managerIds() }
   }
-  /** The start right after a pointer move: running → refused (pointer-unknown); settled → nothing rebound, a fresh manager / the foreign one. */
+  /** The start right after a pointer move: no refusal, nothing rebound, a fresh manager / the session chat.json names. */
   checkMoved(p, moved) {
     const refusal = p.logText(T9REQ.startRefusal).map((l) => l.text).join(' ')
-    if (moved.refuses) {
-      if (!refusal.includes(T9REQ.code.pointerUnknown)) this.violate('pointer-moved', 'the start after the move during g' + moved.generation + ' did not refuse with ' + T9REQ.code.pointerUnknown + ': ' + (refusal || 'no refusal'))
-      return
-    }
+    if (refusal) this.violate('pointer-moved', 'the start after the move during g' + moved.generation + ' refused: ' + refusal)
     if (this.latest()?.generation === moved.generation) {
       const rebound = p.participants.flatMap((x) => x.changes)
       if (rebound.length) this.violate('pointer-moved', 'participants rebound after the move: ' + show(rebound))
@@ -669,6 +668,22 @@ class World {
       if (copies !== accepted) this.violate('order', 'a main-line owner message accepted ' + accepted + ' time(s) occurs ' + copies + ' time(s) in the chain: ' + show(text.slice(0, 60)))
     }
   }
+  /**
+   * Assistant replies (cheap): on an unbroken main line every assistant/message text of the seeded manager log is, in
+   * order, in the chain read in generation order (archives keep prose verbatim, the successor carries the tail).
+   */
+  async checkReplies(query, pointer, lineage) {
+    if (this.ledger.some((e) => !e.main)) return
+    const ids = [...lineage.toReversed().flatMap((m) => (m.archives ?? []).map((a) => a.sessionId)), pointer.sessionId]
+    const sequence = []
+    for (const id of ids) sequence.push(...assistantTexts((await query.readSession(id).catch(() => undefined))?.events ?? []))
+    let at = 0
+    for (const [i, text] of assistantTexts(this.home.seeded.events).entries()) {
+      const k = sequence.indexOf(text, at)
+      if (k < 0) return this.violate('replies', 'assistant reply ' + (i + 1) + ' of the seeded log is not found after position ' + at + ' of the chain: ' + show(text.slice(0, 60)))
+      at = k + 1
+    }
+  }
   /** Every session any generation's journal names (source, archives, successor), read from history/<g>/journal.json. */
   journalNamed() {
     return this.generations().map((g) => this.journal(g)).filter(Boolean)
@@ -689,13 +704,6 @@ class World {
       await bounded(p.coordinator.resume())
       await p.quiet(FUZZ.wait.pollMs)
       const query = p.ctx.get(T9.services.query)
-      if (this.refusalExpected) {
-        // a pointer moved during a running or published generation: every start refuses (a documented stop)
-        if (!refusal.includes(T9REQ.code.pointerUnknown)) this.violate('pointer-moved', 'the final start did not refuse with ' + T9REQ.code.pointerUnknown + ': ' + (refusal || 'no refusal'))
-        if (activated !== HUNG && !activated.error) this.violate('manager', 'a manager activated over a refused pointer: ' + idOf(activated.value))
-        await this.checkLedger(p, query, new Set([this.source, ...this.journalNamed()]), this.home.cwd)
-        return
-      }
       const pointer = this.pointer()
       if (!pointer?.sessionId) { this.violate('pointer', 'chat.json is unreadable or names no session: ' + show(pointer)); return }
       const id = pointer.sessionId
@@ -717,9 +725,10 @@ class World {
         if (read.error) this.violate('chain', 'the chain\'s ' + this.roleOf(member) + ' ' + member + ' does not load: ' + read.error.message)
       }
       // Every object any generation created lives in the manager's cwd and is read by
-      // the search tools, so the archive chain is every session any generation's journal names (rolled-back
+      // the search tools, so the archive chain is every session any generation's journal names (abandoned
       // ones included); the lineage above stays the set that must load (a removed lineage archive is a violation).
       await this.checkOrder(query, pointer, lineage)
+      await this.checkReplies(query, pointer, lineage)
       await this.checkLedger(p, query, new Set([id, ...chain, ...this.journalNamed()]), head.session.cwd)
     } finally {
       await this.close(p)
@@ -728,19 +737,23 @@ class World {
       this.checkRebinds()
     }
   }
-  /** No orphan (every stored archive or successor named by a journal) and no text archived more often than accepted
-   *  (archives of a generation rolled back with a failure excepted: the documented orphans, I1). */
+  /**
+   * No orphan (every stored archive or successor named by a journal, §2.0) and no text archived more often than accepted
+   * by the published archives (an abandoned attempt's archive that no publication reused is the documented orphan, I1);
+   * no two publications name one archive (a retry reuses an abandoned attempt's ids, never a published one's).
+   */
   async checkCopies() {
     const journals = this.generations().map((g) => this.journal(g)).filter(Boolean)
-    const namedBy = new Map(journals.flatMap((j) => [j.successor?.sessionId, ...(j.archives ?? []).map((a) => a.sessionId)].filter(Boolean).map((id) => [id, j])))
+    const named = new Set(journals.flatMap((j) => [j.successor?.sessionId, ...(j.archives ?? []).map((a) => a.sessionId)].filter(Boolean)))
+    const published = journals.filter((j) => j.state === REQ.state.published || j.state === REQ.state.done).flatMap((j) => j.archives.map((a) => a.sessionId))
+    if (new Set(published).size !== published.length) this.violate('duplicate', 'two publications name one archive: ' + show(published))
     const archived = []
     for (const bytes of (await this.scan()).values()) {
       const [header, ...events] = bytes === undefined ? [] : linesOf(bytes)
       const role = typeof header?.id === 'string' && Number.isSafeInteger(header.createdAt) ? this.roleOf(header.id) : REQ.role.source
       if (role === REQ.role.source) continue
-      const j = namedBy.get(header.id)
-      if (j === undefined) this.violate('orphan', 'the ' + role + ' ' + header.id + ' is named by no journal')
-      else if (role === REQ.role.archive && !(j.state === REQ.state.rolledBack && j.failure)) archived.push(...ownerTexts(events))
+      if (!named.has(header.id)) this.violate('orphan', 'the ' + role + ' ' + header.id + ' is named by no journal')
+      else if (role === REQ.role.archive && published.includes(header.id)) archived.push(...ownerTexts(events))
     }
     const accepted = countsOf(this.ledger.map((e) => e.text))
     for (const [text, copies] of countsOf(archived)) {

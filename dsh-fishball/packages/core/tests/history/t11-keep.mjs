@@ -32,10 +32,7 @@ const CASE = Object.freeze({ timeout: 240000 })
 
 /** §2 restated (never read from the implementation). */
 const V3 = Object.freeze({
-  state: Object.freeze({
-    archiveVerified: 'archive-verified', fenced: 'fenced', staged: 'successor-staged', published: 'published',
-    done: 'done', rolledBack: 'rolled-back',
-  }),
+  state: Object.freeze({ staging: 'staging', published: 'published', done: 'done', abandoned: 'abandoned' }),
   code: Object.freeze({
     ...REQ.code, ownerGap: 'history-owner-gap', reopenFailed: 'history-reopen-failed',
   }),
@@ -49,6 +46,8 @@ const V3 = Object.freeze({
   unrelated: REQ.successorPrefix + 'ht-v3-unrelated',
   /** The coordinator's newId in these cases tags the successor. */
   successorTag: 'v3succ-',
+  /** §2.1: every archive id's prefix. */
+  archivePrefix: 'session-fishball-history-',
   services: Object.freeze({ workspaces: 'workspaceRegistry' }),
   crash: 'injected crash (HT-V3 faults port)',
   eio: 'EIO',
@@ -76,9 +75,11 @@ const V3 = Object.freeze({
   settleMs: 20000,
 })
 const S = V3.state
+/** The coordinator's deferral line (constants.js LOG.deferred's fixed prefix). */
+const DEFERRED = 'history trim deferred for'
 /** R7: plan mode and goal rounds across a rotation, the plan step's own check. */
 const R7 = Object.freeze({
-  planMode: 'plan/mode', goalChange: 'goal/change', create: 'create', turnStart: 'turn/start', turnEnd: 'turn/end', planned: 'planned', stage: 'stage',
+  planMode: 'plan/mode', goalChange: 'goal/change', create: 'create', turnStart: 'turn/start', turnEnd: 'turn/end', planned: 'staging', stage: 'stage',
   goal: Object.freeze({ id: 'goal-ht-v3-r7', revision: 1, objective: 'fbtest ht-v3-r7 ship the report', phase: 'active', maxGoalRounds: 5 }),
   goalSource: 'goal', round: 'fbtest ht-v3-r7 the first goal round', compactions: 2,
 })
@@ -110,7 +111,7 @@ async function seededRun(s, { hook, setup, options = {} } = {}) {
   const at = { frozen: undefined, frozenFile: undefined }
   let p
   const faults = async (arg) => {
-    if (arg.point === V3.point.journal + S.fenced && arg.phase === V3.point.after && !at.frozen) {
+    if (arg.point === V3.point.journal + S.staging && arg.phase === V3.point.after && !at.frozen) {
       at.frozen = await p.events(sourceOf(s))
       at.frozenFile = await bytesOf(p, sourceOf(s))
     }
@@ -181,7 +182,7 @@ async function assertOnSource(s, p, j) {
 /** The live manager reaches the next completed boundary; answers the later generation, which must be done. */
 async function nextBoundaryDone(s, p, after) {
   await p.boundary(await liveManager(p))
-  const next = await s.home.untilAfter(after, [S.done, S.rolledBack], V3.settleMs * 3).catch(() => s.home.latest())
+  const next = await s.home.untilAfter(after, [S.done, S.abandoned], V3.settleMs * 3).catch(() => s.home.latest())
   assert.ok(next.generation > after && next.state === S.done, 'the next boundary did not rotate: ' + show({ generation: next.generation, state: next.state, failure: next.failure }))
   return next
 }
@@ -327,34 +328,42 @@ async function changeArchivedOwnerText(p, id) {
 }
 
 function registerOwn(t) {
-  /** When the failed checkpoint is appended: after archive verification (a faults-port hook) or before the plan (setup). */
-  const after = (box, shadowed) => ({ hook: async (arg, p) => {
-    if (box.text !== undefined || arg.point !== V3.point.journal + S.archiveVerified || arg.phase !== V3.point.after) return
-    box.text = await failedCheckpoint(p, p.port.live() ?? await p.manager.activate(), shadowed)
-  } })
+  /**
+   * When the failed checkpoint is appended: between the plan and the fence (the port's quiesce, while the manager is
+   * still live: the frozen head is not the planned one, so the attempt defers and the next plan declines) or before the plan.
+   */
+  const after = (box, shadowed) => ({
+    setup: (p) => { box.p = p },
+    options: { portWrap: (port) => Object.freeze({ ...port, quiesce: async (fn) => {
+      if (box.text === undefined) box.text = await failedCheckpoint(box.p, port.live(), shadowed)
+      return port.quiesce(fn)
+    } }) },
+    retry: true,
+  })
   const before = (box, shadowed) => ({ setup: async (p) => { box.text = await failedCheckpoint(p, await p.manager.activate(), shadowed) } })
   /** [id, row, what is shadowed, when, the failure codes allowed (at fenced for the owner rows)]. */
   const ROWS = [
-    ['HT-V3-OWN-ST-01', 'after archive verification', SHADOWED.owner, after, [V3.code.ownerGap]],
+    ['HT-V3-OWN-ST-01', 'between the plan and the fence', SHADOWED.owner, after, [V3.code.ownerGap]],
     ['HT-V3-OWN-ST-01', 'before the plan', SHADOWED.owner, before, [V3.code.ownerGap]],
   ]
   for (const [id, row, shadowed, when, codes] of ROWS) {
-    t(id, row, shadowed[0] + ' shadowed by a checkpoint whose compaction then failed (appended ' + row + '): no switch; the generation is rolled-back (' + codes.join(' or ') + '), chat.json still names the source, which still holds the text and is the manager; nothing deleted, no participant moved, the boundary is not retried', async (tc) => {
+    t(id, row, shadowed[0] + ' shadowed by a checkpoint whose compaction then failed (appended ' + row + '): no switch; the generation is abandoned (' + codes.join(' or ') + '), chat.json still names the source, which still holds the text and is the manager; nothing deleted, no participant moved, the boundary is not retried', async (tc) => {
       const s = t9Scope(tc)
       const box = {}
-      const { p } = await seededRun(s, when(box, shadowed))
+      const run = when(box, shadowed)
+      const { p } = await seededRun(s, run)
       assert.ok(box.text, 'harness: the failed checkpoint was not appended')
       const source = sourceOf(s)
-      const j = await s.home.latest()
-      assertEnded(j, S.rolledBack)
-      assert.ok(codes.includes(j.failure?.code), 'failure ' + show(j.failure))
-      // R7: the plan step checks the owners before anything is staged; after archive verification the fence re-checks
-      if (when === before) {
-        const staged = []
-        for (const a of j.archives) if (await p.exists(a.sessionId)) staged.push(a.sessionId)
-        assertDeclinedAtPlan(j, j.failure?.code, staged, p.faultLog.some((f) => f.point === V3.point.journal + R7.planned))
+      // Between the plan and the fence: that attempt defers with nothing durable (§2.0); the next one declines at the plan.
+      if (run.retry) {
+        assert.deepEqual(await s.home.generations(), [], 'the deferred attempt left a journal')
+        await resumeOnce(p)
       }
-      else if (shadowed === SHADOWED.owner) assert.equal(j.failure.at, S.fenced, 'failure.at')
+      const j = await s.home.latest()
+      assert.ok(codes.includes(j.failure?.code), 'failure ' + show(j.failure))
+      // R7: the plan step checks the owners before anything is staged.
+      const staged = (await p.listed()).filter((id) => id.includes(V3.successorTag) || id.startsWith(V3.archivePrefix))
+      assertDeclinedAtPlan(j, j.failure?.code, staged, p.faultLog.some((f) => f.point === V3.point.journal + R7.planned))
       await assertOnSource(s, p, j)
       assert.ok((await p.events(source)).some((e) => textsOf(e).includes(box.text)), 'the shadowed text is not in the pointed-to session')
       const generations = await s.home.generations()
@@ -362,24 +371,24 @@ function registerOwn(t) {
       assert.deepEqual(await s.home.generations(), generations, 'the boundary was retried')
     })
   }
-  /** [id, row, the journal write after which the output changes, the change (answers the changed session, if any)]. */
+  /** [id, row, the faults-port point before which the output changes, the change]. */
   const TAMPER = [
-    ['HT-V3-R5-PARITY-ST-01', "an archive's owner text, after archive-verified", S.archiveVerified, async (p, j) => changeArchivedOwnerText(p, j.archives[0].sessionId)],
-    ['HT-V3-R6-WRITTEN-ST-01', "the successor's carried owner text, after successor-staged", S.staged, async (p, j) => changeArchivedOwnerText(p, j.successor.sessionId)],
+    ['HT-V3-R5-PARITY-ST-01', "an archive's owner text, after its verification", (point) => point.startsWith('stage:') && point.includes(V3.successorTag), async (p, j) => changeArchivedOwnerText(p, j.archives[0].sessionId)],
+    ['HT-V3-R6-WRITTEN-ST-01', "the successor's carried owner text, after its stage", (point) => point === 'seqmap', async (p, j) => changeArchivedOwnerText(p, j.successor.sessionId)],
   ]
   for (const [id, row, at, change] of TAMPER) {
-    t(id, row, row + ' changes by one character or number before the switch: no switch — rolled-back (history-verify-failed), chat.json still the source\'s, the source the manager, every output kept, no participant moved', async (tc) => {
+    t(id, row, row + ' changes by one character or number before the switch: no switch — abandoned (history-verify-failed), chat.json still the source\'s, the source the manager, every output kept, no participant moved', async (tc) => {
       const s = t9Scope(tc)
       const box = {}
       const hook = async (arg, p) => {
-        if (box.j || arg.point !== V3.point.journal + at || arg.phase !== V3.point.after) return
+        if (box.j || !at(arg.point) || arg.phase !== V3.point.before) return
         box.j = await s.home.latest()
         await change(p, box.j, s)
       }
       const { p } = await seededRun(s, { hook })
       assert.ok(box.j, 'harness: nothing was changed')
       const j = await s.home.latest()
-      assertEnded(j, S.rolledBack, V3.r5.verifyFailed)
+      assertEnded(j, S.abandoned, V3.r5.verifyFailed)
       await assertOnSource(s, p, j)
     })
   }
@@ -446,7 +455,7 @@ async function spiedRoutes(s, fail) {
 
 function registerDur(t) {
   // chat.json reverted to the source before the restart: HT-REC-DT-01 'successor-staged, source' (fenced again).
-  t('HT-V3-DUR-ST-01', 'the restart as it is', "R5: the pointer's folder fsync fails (EIO) right after the switch renamed the successor's pointer over chat.json → history-pointer-unknown: the coordinator stops (no rollback in process: the journal stays successor-staged, chat.json the successor's, another resume() writes nothing); the next start finishes the generation from disk, nothing deleted", async (tc) => {
+  t('HT-V3-DUR-ST-01', 'the restart as it is', "R5: the pointer's folder fsync fails (EIO) right after the switch renamed the successor's pointer over chat.json → history-pointer-unknown: the coordinator stops (no rollback in process: the journal stays staging, chat.json the successor's, another resume() writes nothing); the next start finishes the generation from disk, nothing deleted", async (tc) => {
     const s = t9Scope(tc)
     const inj = { committed: false, done: false }
     const fail = (op, file, args) => {
@@ -457,7 +466,7 @@ function registerDur(t) {
     const { p } = await seededRun(s, { options: await spiedRoutes(s, fail) })
     assert.ok(inj.done, 'harness: no folder fsync after the switch was failed')
     const j = await s.home.latest()
-    assert.equal(j.state, S.staged, 'the generation moved on in process: ' + show({ state: j.state, failure: j.failure }))
+    assert.equal(j.state, S.staging, 'the generation moved on in process: ' + show({ state: j.state, failure: j.failure }))
     assert.deepEqual(await s.home.pointer(), { sessionId: j.successor.sessionId, generation: j.generation, manifest: REQ.manifestRef(j.generation) }, 'chat.json')
     const journalBytes = await fsp.readFile(await s.home.journalPath(j.generation), 'utf8')
     await resumeOnce(p)
@@ -589,14 +598,13 @@ function registerLate(t) {
 
 // ============================================================== HT-V3-R4-DEADLOCK: participants' own queues vs the manager's quiesce
 function registerR4Deadlock(t) {
-  t('HT-V3-R4-DEADLOCK-ST-02', 'a card answer as the quiesce starts', "core's question cards as the first participant; the moment the rotation's quiesce stands the manager down (inside its runMaintenance, X1 still naming it) an amenity question is projected and the owner answers it: the card task resolves the manager (waiting on the quiesce) while holding the cards' queue, and the switch re-checks the cards' blockers → no deadlock: the rotation defers (chat.json stays the source's, no participant moved), the answer is accepted and reaches the amenity once, and a later job rotates to done", async (tc) => {
+  t('HT-V3-R4-DEADLOCK-ST-02', 'a card answer as the quiesce starts', "core's question cards as the first participant; the moment the rotation's quiesce stands the manager down (inside its runMaintenance, X1 still naming it) an amenity question is projected and the owner answers it: the card task resolves the manager (waiting on the quiesce) while holding the cards' queue, and the switch re-checks the cards' blockers → no deadlock: that attempt defers, the answer is accepted and reaches the amenity once, and a later attempt rotates to done", async (tc) => {
     const s = t9Scope(tc)
     const box = {}
-    // armed right before the fence action; fires inside the quiesce's stand-down of the manager
-    const hook = async (arg, p) => {
-      if (box.armed || arg.point !== V3.point.journal + S.archiveVerified || arg.phase !== V3.point.after) return
+    // armed as the quiesce starts; fires inside its stand-down of the manager
+    const arm = (live) => {
+      if (box.armed) return
       box.armed = true
-      const live = p.port.live()
       const runMaintenance = live.runMaintenance.bind(live)
       live.runMaintenance = async (...args) => {
         if (!box.answer) {
@@ -608,12 +616,12 @@ function registerR4Deadlock(t) {
       }
     }
     tc.after(() => box.amenity?.off())
-    const { p, outcome } = await seededRun(s, { hook, setup: async (proc) => Object.assign(box, await managerCards(tc, proc)) })
+    const portWrap = (port) => Object.freeze({ ...port, quiesce: (fn) => { arm(port.live()); return port.quiesce(fn) } })
+    const { p, outcome } = await seededRun(s, { options: { portWrap }, setup: async (proc) => Object.assign(box, await managerCards(tc, proc)) })
     assert.ok(box.answer, "harness: the quiesce's stand-down was not reached")
     assert.notEqual(outcome, HUNG, "the job hung: the card answer and the switch's blockers re-check wait on each other")
-    const source = sourceOf(s)
-    assert.deepEqual(await s.home.pointer(), { sessionId: source }, 'the pointer switched while a projected question was being answered')
-    assert.deepEqual(p.participants[1].changes, [], 'a participant was rebound')
+    // The attempt during the answer deferred (nothing switched under it); the answer's own turn re-arms the retry (§2.0).
+    assert.ok(p.logText(DEFERRED).length > 0, 'the attempt during the answer did not defer')
     const answered = await bounded(box.answer)
     assert.notEqual(answered, HUNG, 'the answer never settled')
     assert.deepEqual(plain(answered.value), V3.ok, 'the answer was refused')
@@ -730,11 +738,12 @@ function registerR5Cas(t) {
 // ---------------------------------------------------------------- R5-STATE (R7): the successor's operational state, checked at the plan step
 /** One goal/change create as dsh-goal's strict fold reads it (event time = createdAt = updatedAt). */
 const goalCreate = (version, time) => ({ kind: R7.goalChange, version, operation: R7.create, goal: { ...R7.goal }, roundsStarted: 0, createdAt: time, updatedAt: time })
-/** The plan step declined: rolled-back with code, no 'planned' journal write and no archive staged (rig: the B6 FakeSessions; p: a T9 process). */
+/** The plan step declined (§2.0): abandoned with code and no ids, no staging journal, nothing staged (rig: the B6 FakeSessions; p: a T9 process). */
 function assertDeclinedAtPlan(j, code, staged, planned) {
-  assertEnded(j, S.rolledBack, code)
-  assert.equal(planned, false, "the generation journaled 'planned' before its check")
-  assert.deepEqual(staged, [], 'an archive was staged before the check')
+  assertEnded(j, S.abandoned, code)
+  assert.deepEqual([j.archives, j.successor], [[], undefined], 'the declined journal names ids')
+  assert.equal(planned, false, 'the generation journaled staging before its check')
+  assert.deepEqual(staged, [], 'a session was staged before the check')
 }
 /** dsh-plan-mode's plan projection folded over events. */
 const planOf = async (events) => { const { planProjectionDefinition: plan } = await importRuntime('dsh-plan-mode'); return plain(events.reduce(plan.apply, plan.init())) }
@@ -750,14 +759,14 @@ function registerR5State(t) {
     ['no session projection registry (equivalence unprovable)', () => ({}), false, false],
   ]
   for (const [row, hooks, published, registry = true] of ROWS) {
-    t('HT-V3-R5-STATE-DT-01', row, 'the B6 rig with DSH\'s projection registry (dsh-goal and dsh-plan-mode units) rotates a source log with ' + row + ': ' + (published ? 'the successor folds to the same goal / plan state, done' : "the successor's goal / plan state would differ from the source's → declined at the plan step (R7): rolled-back history-verify-failed, no 'planned' journal, no archive staged, chat.json still the source's"), async (tc) => {
+    t('HT-V3-R5-STATE-DT-01', row, 'the B6 rig with DSH\'s projection registry (dsh-goal and dsh-plan-mode units) rotates a source log with ' + row + ': ' + (published ? 'the successor folds to the same goal / plan state, done' : "the successor's goal / plan state would differ from the source's → declined at the plan step (R7): abandoned history-verify-failed with no ids, no staging journal, no archive staged, chat.json still the source's"), async (tc) => {
       const g = new GoalScript((await importRuntime('dsh-goal')).GOAL_CHANGE_VERSION)
       const { events } = splitTurn(hooks(g))
       // the Rig's default registers dsh-goal's and dsh-plan-mode's units (b6-fixtures operationalRegistry)
       const rig = await rigOf({ events, header: { ...LOG().header, id: FIX.session }, ...(registry ? {} : { operational: null }) })
       const proc = await rig.start()
       tc.after(() => proc.rotation.close())
-      await rig.until([S.done, S.rolledBack])
+      await rig.until([S.done, S.abandoned])
       const j = await rig.latest()
       if (published) return assert.equal(j.state, S.done, 'the control did not rotate: ' + show({ state: j.state, failure: j.failure }))
       assertDeclinedAtPlan(j, V3.r5.verifyFailed, rig.store.calls.filter(([op]) => op === R7.stage), rig.journalWrites.some((w) => w.state === R7.planned))
@@ -765,7 +774,7 @@ function registerR5State(t) {
     }, CASE)
   }
 
-  t('HT-V3-R5-STATE-ST-02', 'a turn still open at the plan step', "R7, B6 rig: the manager's log ends in an open turn (a turn/start after the last turn/end) → the plan step defers (history-deferred logged): no 'planned' journal, nothing staged; once the turn ends the next notice rotates to done", async (tc) => {
+  t('HT-V3-R5-STATE-ST-02', 'a turn still open at the plan step', "R7, B6 rig: the manager's log ends in an open turn (a turn/start after the last turn/end) → the plan step defers (history-deferred logged): no staging journal, nothing staged; once the turn ends the next notice rotates to done", async (tc) => {
     const base = LOG().events
     const start = base.findLast((e) => e.type === R7.turnStart)
     const end = base.findLast((e) => e.type === R7.turnEnd)
@@ -776,11 +785,11 @@ function registerR5State(t) {
     await rig.quiet()
     const deferred = (await moduleOf('constants')).HISTORY.log.deferred
     assert.ok(proc.log.entries.some((e) => e.args.includes(deferred)), 'no deferral was logged')
-    assert.equal(rig.journalWrites.some((w) => w.state === R7.planned), false, "'planned' was journaled over an open turn")
+    assert.equal(rig.journalWrites.some((w) => w.state === R7.planned), false, 'staging was journaled over an open turn')
     assert.deepEqual(rig.store.calls.filter(([op]) => op === R7.stage), [], 'something was staged over an open turn')
     await rig.store.append(rig.source, [{ ...end, time: rig.now(), data: { ...end.data, turn } }])
     proc.rotation.notice(LOG().trigger)
-    await rig.until([S.done, S.rolledBack])
+    await rig.until([S.done, S.abandoned])
     assertEnded(await rig.latest(), S.done, undefined, 'once the turn ended')
   }, CASE)
 
@@ -799,7 +808,7 @@ function registerR5State(t) {
     })
   }
 
-  t('HT-V3-R5-STATE-ST-04', 'a goal round compacted away', "R7, T9 rig with DSH's real goal unit: a goal created in the manager's log, its first round's user/message (source kind goal) compacted away → declined at the plan step: rolled-back history-verify-failed, no 'planned' journal, no session staged (no archive, no successor, no extra search hit); a second compaction with the same condition again stages nothing (no growth per compaction)", async (tc) => {
+  t('HT-V3-R5-STATE-ST-04', 'a goal round compacted away', "R7, T9 rig with DSH's real goal unit: a goal created in the manager's log, its first round's user/message (source kind goal) compacted away → declined at the plan step: abandoned history-verify-failed with no ids, no staging journal, no session staged (no archive, no successor, no extra search hit); a second compaction with the same condition again stages nothing (no growth per compaction)", async (tc) => {
     const s = t9Scope(tc)
     const { GOAL_CHANGE_VERSION } = await importRuntime('dsh-goal')
     tailed(s, [[R7.goalChange, (time) => goalCreate(GOAL_CHANGE_VERSION, time)]])
@@ -812,7 +821,7 @@ function registerR5State(t) {
       const stored = (await p.listed()).sort()
       const faults = p.faultLog.length
       await p.boundary(await liveManager(p))
-      const j = await s.home.untilAfter(after, [S.done, S.rolledBack], V3.settleMs * 3).catch(() => s.home.latest())
+      const j = await s.home.untilAfter(after, [S.done, S.abandoned], V3.settleMs * 3).catch(() => s.home.latest())
       assert.ok(j.generation > after, 'compaction ' + round + ': no generation started')
       after = j.generation
       const added = (await p.listed()).filter((id) => !stored.includes(id))
