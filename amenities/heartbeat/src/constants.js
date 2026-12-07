@@ -28,6 +28,8 @@ export const SESSION = Object.freeze({
   turnEnd: 'turn/end',
   stepStart: 'step/start',
   userMessage: 'user/message',
+  /** dsh-session's record of one tool call the model made (a run_code program counts as one). */
+  toolCall: 'tool/call',
   /** dsh-compaction's lock marker, first event of every compaction attempt that got past selection. */
   compactionStart: 'compaction/start',
   /** Its closing marker (also written, with `error`, when the attempt failed). */
@@ -95,6 +97,13 @@ export const TEXT = Object.freeze({
   focus: focus => `Focus for this heartbeat:\n${focus}`,
   noFocus: 'No focus was set for this heartbeat: review your current work and the sessions you manage.',
   closing: `At the end of this turn, call ${TOOL.name} to set the next heartbeat's focus from the current state (for example, the progress of the sessions you manage and what to check next).`,
+  /** The shared wake-notice parts (fishball-shared/wake-notice; design wake-prompt-optimization §8.7). */
+  why: "the owner's heartbeat setting keeps your context cache warm while you are idle; nothing needs fixing.",
+  clears: (limit) => `by itself after ${limit} heartbeat${limit === 1 ? '' : 's'} in a row; a turn that does real work starts the count again.`,
+  options: Object.freeze([
+    'Do the focus work (with no focus set: review your current work and the sessions you manage).',
+    'Nothing useful to do → end the turn with no message (it still counts toward the limit).',
+  ]),
   separator: '\n\n',
   saved: focus => focus === '' ? 'Heartbeat focus cleared.' : 'Heartbeat focus saved.',
 })

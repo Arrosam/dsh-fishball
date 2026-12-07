@@ -1,10 +1,18 @@
+import { wakeNotice } from 'fishball-shared/wake-notice'
 import { LOG, NAMESPACE, SESSION, TEXT, TIME, dedupeKey, reasonOf } from './constants.js'
 import { createCompactor } from './compactor.js'
 import { foldTurn, initialTurns } from './turns.js'
 
-/** The heartbeat message: heading, focus (or its absence), and the closing focus instruction. */
+/**
+ * The heartbeat message: the shared wake-notice shape (heading, why now, what clears it, the focus
+ * or its absence, the options), then the closing focus instruction, which every heartbeat ends with.
+ */
 export function heartbeatText({ position, limit, idleSeconds, focus }) {
-  return [TEXT.heading(position, limit, idleSeconds), focus === '' ? TEXT.noFocus : TEXT.focus(focus), TEXT.closing].join(TEXT.separator)
+  const notice = wakeNotice({
+    headline: TEXT.heading(position, limit, idleSeconds), why: TEXT.why, clears: TEXT.clears(limit),
+    items: [focus === '' ? TEXT.noFocus : TEXT.focus(focus)], options: TEXT.options,
+  })
+  return [notice, TEXT.closing].join(TEXT.separator)
 }
 
 /**

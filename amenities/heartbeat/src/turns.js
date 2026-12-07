@@ -7,11 +7,19 @@ import { NAMESPACE, SESSION } from './constants.js'
  * which turns were heartbeats.
  *
  * A turn that entered a step is a heartbeat turn when it admitted this amenity's notice and no
- * work message (SESSION.workSources, or another plugin's notice). Anything else is a real turn:
- * the user's words, a batch of connector events, a reminder, or a turn with none of these. DSH's
- * inbox claims every waiting message at once, so a heartbeat queued while core handed over an
- * event batch can land in the same turn; that turn did the batch's work, so it is real. Ambient
- * context messages (runtime/time context) carry other source kinds and decide nothing.
+ * work message (SESSION.workSources, or another plugin's notice that Fishball acted on). Anything
+ * else is a real turn: the user's words, a batch of connector events, a reminder, or a turn with
+ * none of these. DSH's inbox claims every waiting message at once, so a heartbeat queued while core
+ * handed over an event batch can land in the same turn; that turn did the batch's work, so it is
+ * real. Ambient context messages (runtime/time context) carry other source kinds and decide nothing.
+ *
+ * A quiet notice turn (design wake-prompt-optimization D4; the coordinator, 2026-12-08): a turn
+ * that admitted another plugin's notice (a task board wake, core's undecided-request reminder) and
+ * no work message, and made no tool call (`tool/call`; a run_code program is one), changed nothing:
+ * it is not real work, so it leaves the count as it was (or adds one, when it also carried the
+ * heartbeat). Otherwise the board, which wakes after every turn, would restart the heartbeats for
+ * ever. A notice turn with any tool call stays real: the log cannot tell a read from a change, so a
+ * call counts as acting. It still moves the anchor: it sent a model request and warmed the cache.
  *
  * A turn that entered no step (DSH's loop opens and closes one when its inbox turned out empty)
  * sent no model request, so it neither warmed the cache nor did work: it keeps the count and the
@@ -38,15 +46,17 @@ import { NAMESPACE, SESSION } from './constants.js'
  * that entered a step, since its claim took every waiting next-step message (or it was removed).
  * Read from the log, so a restart before that turn still knows them.
  *
- * State: { open, stepped, heartbeat, work, consecutive, compacted, caused, idleCompaction,
- *   lastEnd: {seq, time} | undefined }. `idleCompaction`: { id, ended } of the heartbeat's
+ * State: { open, stepped, heartbeat, work, notice, acted, consecutive, compacted, caused, idleCompaction,
+ *   lastEnd: {seq, time} | undefined }. `notice`: the open turn admitted another plugin's notice;
+ *   `acted`: it made a tool call. `idleCompaction`: { id, ended } of the heartbeat's
  *   compaction between its start and the event right after its end, else undefined.
  */
-export const initialTurns = () => ({ open: false, stepped: false, heartbeat: false, work: false, consecutive: 0, compacted: false, caused: [], idleCompaction: undefined, lastEnd: undefined })
+export const initialTurns = () => ({ open: false, stepped: false, heartbeat: false, work: false, notice: false, acted: false, consecutive: 0, compacted: false, caused: [], idleCompaction: undefined, lastEnd: undefined })
 
 const isHeartbeatNotice = source => source?.kind === SESSION.noticeSource && source.pluginId === NAMESPACE
-const isWork = source => SESSION.workSources.includes(source?.kind) || source?.kind === SESSION.noticeSource
-const resetTurn = (state, open) => ({ ...state, open, stepped: false, heartbeat: false, work: false })
+const isWork = source => SESSION.workSources.includes(source?.kind)
+const isOtherNotice = source => source?.kind === SESSION.noticeSource
+const resetTurn = (state, open) => ({ ...state, open, stepped: false, heartbeat: false, work: false, notice: false, acted: false })
 const injectedIds = data => data?.target !== SESSION.inboxNextStep ? []
   : (data.inserted ?? []).filter(message => message.source?.kind !== SESSION.userSource).map(message => message.id)
 
@@ -70,16 +80,22 @@ function foldEvent(state, event) {
       const source = event.data?.source
       if (isHeartbeatNotice(source)) return { ...state, heartbeat: true }
       if (isWork(source)) return { ...state, work: true }
+      if (isOtherNotice(source)) return { ...state, notice: true }
       return state
     }
+    case SESSION.toolCall:
+      return state.open ? { ...state, acted: true } : state
     case SESSION.turnEnd: {
       const closed = resetTurn(state, false)
       if (!state.stepped) return closed
       // The count rises when a heartbeat turn ENDS, not when one is sent: only the log's record
       // is rebuilt at restart, and a send that never became a turn warmed nothing.
-      const heartbeat = state.heartbeat && !state.work
+      // A quiet notice turn (see the header) is not real work; every other turn but a heartbeat is.
+      const quiet = state.notice && !state.acted && !state.work
+      const heartbeat = state.heartbeat && !state.work && (!state.notice || quiet)
+      const consecutive = heartbeat ? state.consecutive + 1 : quiet ? state.consecutive : 0
       return {
-        ...closed, consecutive: heartbeat ? state.consecutive + 1 : 0, compacted: heartbeat && state.compacted, caused: [],
+        ...closed, consecutive, compacted: (heartbeat || quiet) && state.compacted, caused: [],
         lastEnd: { seq: event.seq, time: event.time },
       }
     }
