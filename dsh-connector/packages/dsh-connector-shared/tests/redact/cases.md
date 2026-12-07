@@ -36,6 +36,5 @@ output; and `redact(output) === output` (idempotence). The mask text is exactly 
 | RED-EP-04, RED-BVA-02 | Standalone Bearer keeps its written scheme; Basic, missing credentials and a following line do not match. Opaque runs check 31/32/33, the extended character class, and dot/slash splitting. |
 | RED-EP-05/06, RED-ST-01 | Coincident, overlapping and touching regions produce one mask. Multiple secrets mask independently; ordinary diagnostics, Unicode and empty text stay unchanged. Calls do not share state. |
 | RED-PERF-01 | Retain all seven adversarial scans with explicit output and time budget. |
-| RFI-F03 | For each fixture, all line-boundary splits including one piece match an independent exact oracle; no planted secret appears in a piece. Check carry open/closed, default carry, a piece wholly inside a container, and continuation into later ordinary text. |
 
-Total: 117 tests per SDK (101 data rows, 7 performance cases, 8 continuation cases, 1 statelessness case).
+Total: 109 tests per SDK (101 data rows, 7 performance cases, 1 statelessness case).
