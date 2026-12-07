@@ -11,6 +11,8 @@ import { CODE } from './constants/transitions.js'
 import { isRecord, refusal } from './input.js'
 import { latchDependencyChanges } from './blocks.js'
 import { assertForest, fenceDeletion } from './projects.js'
+import { pruneClosedTasks } from './prune.js'
+import { defaultLimits } from './limits.js'
 
 const CONTENT = Object.freeze(['projects', 'procedures', 'tasks', 'memos', 'bindings', 'watchHooks'])
 const LISTS = Object.freeze(['projects', 'procedures', 'tasks', 'memos', 'bindings', 'receipts', 'outbox', 'watchHooks', 'deletions'])
@@ -58,7 +60,8 @@ const SPEC = Object.freeze({
   global: { schema: schemaOf(assertDoc), initial: emptyDoc() },
 })
 
-export async function openStore(ctx, { defineDomain }) {
+/** `limits()`: the board's caps now (limits.js boardLimits); the closed-task cap is applied to every write. */
+export async function openStore(ctx, { defineDomain, limits = defaultLimits }) {
   const domain = await ctx.storage.domain.open(defineDomain(SPEC))
   const listeners = new Set()
   const queue = serialQueue()
@@ -75,7 +78,9 @@ export async function openStore(ctx, { defineDomain }) {
       const before = domain.global.get()
       const { doc: changed = before, ownerApprovedTaskId, operationId, ...rest } = await fn(before)
       if (changed !== before) fenceDeletion(before, changed, operationId)
-      const proposed = latchDependencyChanges(before, changed)
+      const latched = latchDependencyChanges(before, changed)
+      // Derived like the latch, after the fence: a no-op stays a no-op, and a Project deletion's claimed tasks are never pruned (prune.js).
+      const proposed = latched === before ? before : pruneClosedTasks(latched, limits().closedTasks, before)
       const content = CONTENT.some((name) => proposed[name] !== before[name])
       const after = proposed === before ? before : { ...proposed, revision: before.revision + (content ? 1 : 0) }
       if (after !== before) {

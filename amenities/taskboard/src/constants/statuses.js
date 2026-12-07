@@ -11,6 +11,7 @@ export const STATUS = Object.freeze({
 export const STATUSES = Object.freeze(Object.values(STATUS))
 /** Closed: attached sessions never move them (the user, 2026-11-30); the owner's Reopen opens them again. */
 export const CLOSED_STATUSES = Object.freeze([STATUS.done, STATUS.dropped])
+export const isClosed = (task) => CLOSED_STATUSES.includes(task.status)
 
 /** An attached session's observed state (sessions.js); never a task status. */
 export const SESSION_STATE = Object.freeze({ running: 'running', waiting: 'waiting', idle: 'idle', unknown: 'unknown' })

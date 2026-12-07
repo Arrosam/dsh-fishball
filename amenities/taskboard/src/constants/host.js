@@ -1,4 +1,5 @@
 /** DSH's, fishball-core's and the connector's names this row reads; its routes, tools and prompt section. */
+import { FISHBALL_HOST } from 'fishball-shared/instance-follower'
 export const NAMESPACE = 'fishball-taskboard'
 
 export const TOOL = Object.freeze({
@@ -45,8 +46,12 @@ export const ROUTE = Object.freeze({
 
 /** DSH's and fishball-core's names this row reads. */
 export const HOST = Object.freeze({
-  /** Fishball core: looked up, never injected (R-FB-06); its page stream member and topic. */
-  service: 'fishballInstance', apiVersion: 2, serviceEvent: 'internal/service', appReady: 'appReady',
+  /**
+   * Fishball core: looked up, never injected (R-FB-06). Its service name, api version, service event
+   * and app-ready name come from fishball-shared's one copy, so this row follows core's version bump
+   * instead of silently never attaching; then core's page stream member and topic.
+   */
+  ...FISHBALL_HOST,
   pageMember: 'page', pageTopic: NAMESPACE,
   llm: 'llm', profileContext: 'profileContext',
   sessionEvent: 'session/event', agentStatus: 'agent/status',
