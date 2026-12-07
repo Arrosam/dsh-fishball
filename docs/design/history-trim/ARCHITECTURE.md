@@ -43,8 +43,7 @@ dsh-fishball/packages/core/
     journal.js          generation folders, journal/manifest/pointer read+write (uses durable.js)
     verify.js           cold parity, model-context equivalence, native discovery probe
     fence.js            process lock + idle preconditions + write lease; release on every exit path
-    writer.js           (B6) durable writes with the test-only fault points; journal writes by state
-    steps.js            (B6) one function per table action + the late-write log (§2.5 I6)
+    steps.js            (B6) one function per table action + the late-write log (§2.5 I6); the durable writes with the test-only fault points (createWriter, Crash)
     rebind.js           RebindRegistry: blockers() and rebind(oldId, newId) across participants
     rotation.js         RotationCoordinator: the state machine of §2.3 (one job at a time)
     recovery.js         settle: the one reconcile of failures, jobs and start-up (§2.4)
@@ -154,7 +153,7 @@ A crash (the test-only faults port, an uncertain journal write, an uncertain poi
 | I4 | **Ownership before references move.** The manifest agrees with the journal, the source's first `frozen.bytes` bytes hash to `frozen.sha256` (unless the owner removed the source by hand) and the successor holds its staged digest; else a crash (`history-corrupt`): a source changed by hand halts every start, fail closed. | steps.js `owned` |
 | I5 | **The disk pointer is the authority.** Every decision reads `chat.json` from disk. `session.js` re-reads it at every activation and when a quiesce ends; a pointer moved back to the replaced session is followed (references to either id resolve to the manager), one moved anywhere else keeps the manager unactivated until a restart. | session.js `followDisk`, recovery.js |
 | I6 | **A late write to the old session is kept and logged, never re-delivered (Q12).** The fence records the source log file's bytes and sha256. While the latest generation is `done`, every job compares DSH's stat size of the source with `frozen.bytes`; a larger log is read once per new size and an accepted write after `frozen.head` (any event but `session/end-seed`) is logged (`HISTORY.log.lateWrite`). The write stays in the old session, which the manifest names as `previous` and the search tools read; nothing pauses, rolls back or waits, and new rotations continue. A source that cannot be stat'ed or read (removed by hand) is no finding. | steps.js `late` |
-| I7 | **Durability is fsync, not read-back.** Every new history folder and its ancestors up to `<home>/fishball` are fsynced on each write; a journal write that reports an error is a stop. | durable.js, writer.js |
+| I7 | **Durability is fsync, not read-back.** Every new history folder and its ancestors up to `<home>/fishball` are fsynced on each write; a journal write that reports an error is a stop. | durable.js, steps.js `createWriter` |
 | I8 | **Occurrence identity.** A nested tool dispatch travels with its root call's own event; an `UNKNOWN_TOOL` retraction drops only the send whose call occurrence it answers. | coverage.js, projection.js, successor-events.js |
 
 **Locks.** `fence.exclusive` (the process lock, `<home>/fishball/history/rotation`) is held for a whole job and for recovery; it is re-entrant only within the holder's own async call chain (`AsyncLocalStorage`), so a `hold()` inside the job reuses it and any other caller waits as another process would. The source's write lease is kept from the fence to the end of the job, so no stale tab or delivery by the old id resumes it while the successor is reopened and the references move; `session.js` resolves the replaced id to the manager.
@@ -299,7 +298,7 @@ The tests are written by a separate test subagent from this document and the pla
 | **B3** successor events | 1.5–2 | `successor-events.js` | B0, B1 exports, G0-2 |
 | **B4** durable files, journal, pointer | 1 | `durable.js`, `journal.js`, the `record`/`readRecord` part of `session.js` | B0 |
 | **B5** rebind participants and blockers | 1.5 | `rebind.js`, `service.js`, `reminders.js`, `mail-wake.js`, `asks/questions.js` (participant code only) | B0 |
-| **B6** fence, coordinator, recovery, session port, wiring | 2 | `fence.js`, `writer.js`, `steps.js`, `rotation.js`, `recovery.js`, `index.js`, the remaining `session.js` edits, `main/index.js`, `DESIGN.md` | B1–B5, B7 |
+| **B6** fence, coordinator, recovery, session port, wiring | 2 | `fence.js`, `steps.js` (writer.js folded in, round 7), `rotation.js`, `recovery.js`, `index.js`, the remaining `session.js` edits, `main/index.js`, `DESIGN.md` | B1–B5, B7 |
 | **B7** verify | 1 | `verify.js` | B2, G0-4 |
 | **B8** preset row + patch + exports | 0.5 | `row.js`, `cordis.patch.yml`, `package.json` | B0, Q1/Q2 |
 | **T1** fixture generator | 1 | `test-helpers/session-fixture.mjs` + README row | — |

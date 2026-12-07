@@ -7,10 +7,9 @@ import { randomUUID } from 'node:crypto'
 import { newManagerSessionId } from '../manager/session.js'
 import { HISTORY } from './constants.js'
 import { settles } from './coverage.js'
-import { createSteps } from './steps.js'
+import { Crash, createSteps, createWriter } from './steps.js'
 import { settle } from './recovery.js'
 import { codeOf } from './errors.js'
-import { Crash, createWriter } from './writer.js'
 
 const { state: STATE, transitions: TRANSITIONS, logCode: CODE, log: LOG, event: EVENT } = HISTORY
 
@@ -47,20 +46,18 @@ export function createRotation(deps) {
   async function fail(stale, error) {
     if (error instanceof Crash) throw error
     const code = codeOf(error)
-    if (code === CODE.deferred) {
-      if (FENCED_SPAN.includes(stale.state)) {
-        await writer.journal(await files.readJournal(stale.generation), STATE.archiveVerified)
-        throw error
-      }
+    const deferral = code === CODE.deferred
+    if (deferral && !FENCED_SPAN.includes(stale.state)) {
       logger?.info?.(LOG.deferred, stale.sourceSessionId, error?.reason ?? code)
       return stale
     }
+    const journal = await files.readJournal(stale.generation)
+    if (deferral) throw await writer.journal(journal, STATE.archiveVerified).then(() => error)
     logger?.warn(LOG.failed, stale.generation, stale.state, code)
     if (code === CODE.searchDisabled && !searchOff) {
       searchOff = true
       logger?.warn(LOG.searchDisabled, code)
     }
-    const journal = await files.readJournal(stale.generation)
     const settled = await settleWith(journal, { code, at: journal.state })
     // A compare-and-swap that found another pointer than ours (§2.5 I2, I5): nothing more starts in this process.
     if (error?.reason === HISTORY.rotation.moved && settled?.state !== STATE.published) stop(code)

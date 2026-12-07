@@ -41,10 +41,10 @@ export class SessionStore {
 
   /**
    * Write one complete session cold, or accept an equal one already stored and resume one cut short (a retry after a
-   * crash: the stored log is a strict prefix of these events, whose rest is appended). DSH's stored-V4
-   * validation and `Session.create` both run before any write (G0-2: `Session.create` alone accepted a log the stored
-   * reader refused, and one unreadable stored log made EVERY content search of the profile fail); then the chat
-   * importer's writer (importer.ts writeSession) and the workspace membership.
+   * crash: a stored strict prefix of these events; DSH's write path drops a torn tail before appending the rest). DSH's
+   * stored-V4 validation and `Session.create` both run before any write (G0-2: `Session.create` alone accepted a log the
+   * stored reader refused, and one unreadable stored log made EVERY content search fail); then the chat importer's writer
+   * (importer.ts writeSession) and the workspace membership.
    */
   async stage(header, events) {
     const stored = { ...header, version: SESSION_FORMAT_VERSION, ...HISTORY.storedHeader }
@@ -56,12 +56,9 @@ export class SessionStore {
     const from = existing === undefined ? 0 : await this.#storedPrefix(existing, stored, events)
     if (from < events.length) {
       // `stat` misses an id whose stored header is unreadable, but `create` still refuses it: that id is taken.
-      const handle = existing === undefined
-        ? await this.#persistence.create(stored).catch((error) => {
-          throw error?.name === HISTORY.hostError.exists ? storeError(logCode.idConflict, error) : error
-        })
-        : await this.#persistence.open(stored.id, HISTORY.leaseAccess)
-      // A resumed handle first drops a torn tail (DSH's write path), then continues at seq `from`.
+      const handle = await (existing === undefined ? this.#persistence.create(stored).catch((error) => {
+        throw error?.name === HISTORY.hostError.exists ? storeError(logCode.idConflict, error) : error
+      }) : this.#persistence.open(stored.id, HISTORY.leaseAccess))
       try {
         await handle.append(events.slice(from))
         await handle.flush()

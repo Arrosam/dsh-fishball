@@ -4,7 +4,6 @@
  */
 import { HISTORY } from './constants.js'
 import { HistoryError } from './errors.js'
-import { createWriter } from './writer.js'
 
 const { state: STATE, recovery: GROUP, logCode: CODE, log: LOG } = HISTORY
 
@@ -24,14 +23,14 @@ async function refuse({ files, logger }, journal) {
 }
 
 /**
- * §2.4's table on the durable `journal`; `failure` is the failing step's (never a deferral: those journal nothing). After
- * `done` the pointer is the owner's (not followed) and `deps.late` only looks for a late write (I6).
+ * §2.4's table on the durable `journal`; `failure` is the failing step's (never a deferral). `deps.writer` is steps.js
+ * createWriter's. After `done` the pointer is the owner's (not followed) and `deps.late` only looks for a late write (I6).
  */
 export async function settle(deps, journal, failure) {
   if (journal?.state === STATE.done) await deps.late?.(journal)
   if (journal === undefined || GROUP.terminal.includes(journal.state)) return journal
-  const writer = deps.writer ?? createWriter(deps)
-  const side = await pointerSide(deps.files, journal)
+  const { writer, files } = deps
+  const side = await pointerSide(files, journal)
   const { state } = journal
   if (side === SIDE.source && state !== STATE.published) {
     // A failure before publication rolls back. Before the fence a crash only interrupted the table, which continues; in
@@ -48,6 +47,3 @@ export async function settle(deps, journal, failure) {
   if (side !== SIDE.successor || (state !== STATE.successorStaged && state !== STATE.published)) return refuse(deps, journal)
   return state === STATE.successorStaged ? writer.journal(journal, STATE.published) : journal
 }
-
-/** §2.4: settle the latest generation; resolves with its journal. */
-export const recover = async (deps) => settle(deps, await deps.files.latestJournal())

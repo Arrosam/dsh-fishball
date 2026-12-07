@@ -13,15 +13,37 @@ import { eventsDigest } from './session-store.js'
 import { HISTORY } from './constants.js'
 import { HistoryError } from './errors.js'
 import { admit, deferred } from './fence.js'
-import { Crash } from './writer.js'
 import { selectionIn } from '../manager/session.js'
 
 const { state: STATE, logCode: CODE, rotation: ROTATION, log: LOG, event: EVENT } = HISTORY
 const { fault: FAULT } = ROTATION
 
-function required(verdict) {
-  if (!verdict.ok) throw new HistoryError(verdict.code, verdict.reason)
+/** A crash: the faults port's (`error` is what it threw) or an uncertain durable write's; no failure policy handles it (§2.4). */
+export class Crash extends Error {
+  constructor(error) { super(error?.message); Object.assign(this, { name: 'Crash', error }) }
 }
+
+/**
+ * The coordinator's durable writes: the test-only faults port cuts before and after each `durably(point, fn)`. A
+ * journal.js refusal (shape, ownership, an illegal edge; nothing written) is the step's failure; any other journal write
+ * error may have renamed without making it durable, and a read-back proves nothing (§2.5 I7): a crash.
+ */
+export function createWriter({ files, faults }) {
+  const cut = async (point, phase) => { try { await faults?.({ point, phase }) } catch (error) { throw new Crash(error) } }
+  async function durably(point, fn) {
+    await cut(point, FAULT.before)
+    const result = await fn()
+    await cut(point, FAULT.after)
+    return result
+  }
+  const refused = (error) => error instanceof HistoryError && error.code === CODE.corrupt
+  const journal = (current, state, patch = {}) => durably(FAULT.journal + state, () => files.writeJournal({ ...current, ...patch, state }).catch((error) => {
+    throw refused(error) ? error : new Crash(error)
+  }))
+  return Object.freeze({ durably, journal })
+}
+
+const required = (verdict) => { if (!verdict.ok) throw new HistoryError(verdict.code, verdict.reason) }
 
 const messagesOf = (turns) => turns.reduce((count, { user, assistant }) => count + (user === undefined ? 0 : 1) + assistant.length, 0)
 
@@ -59,10 +81,7 @@ export function createSteps(deps) {
     return { previous, origin }
   }
 
-  async function nextCoverage(sessionId, events) {
-    const { previous, origin } = await lineageOf(sessionId)
-    return coverage(events, previous, origin)
-  }
+  const nextCoverage = async (sessionId, events) => lineageOf(sessionId).then(({ previous, origin }) => coverage(events, previous, origin))
 
   /** The archive plan of `events` with one segment stored as `archiveId`, or undefined. */
   async function planOf(journal, events, archiveId) {
