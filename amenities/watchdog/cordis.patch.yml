@@ -1,6 +1,12 @@
 - insert:
-    # Watchdog's own agent preset for its side sessions (watchdog notes 1.24, U8). Read-only tools
-    # only: it judges and never acts on a session (the withdrawn fishball-watchdog's user decision P-4).
+    # Watchdog's own agent preset for its side sessions (watchdog notes 1.24, U8). No tools at all: the
+    # judge only judges the text it is given and never acts on a session (the withdrawn fishball-watchdog's
+    # "read-only", user decision P-4, meant not acting). The review of 2026-12-08 (finding 1) removed
+    # tool-fs: a judge reading untrusted text must not read files. Its one row is the native tool
+    # executor, which adds no tool: it pins the preset's executor (the nearest scoped one wins,
+    # dsh-tools), so a deployment that makes the PTC executor its default cannot offer the judge
+    # `run_code`, which no tool mask may name. src/judge.js masks the global tools every agent
+    # inherits. The root bundle's and dsh-agent-connector's patches repeat this row.
     - id: preset-watchdog
       name: '@deepseek-ai/dsh-agent-preset'
       config:
@@ -9,9 +15,8 @@
         description: Supervises a managed session for its manager (dsh-connector-watchdog).
         order: 90
         plugins:
-          - id: tool-fs
-            name: '@deepseek-ai/dsh-tool-fs'
-            config: { read: true, readImage: true, write: false, edit: false }
+          - id: tool-executor-native
+            name: '@deepseek-ai/dsh-tool-executor-native'
     - id: dsh-connector-watchdog
       name: 'dsh-connector-watchdog'
       config: {}
