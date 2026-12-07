@@ -42,7 +42,7 @@
  *   same idle period.
  */
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
-import { ageText, wakeNotice } from 'fishball-shared/wake-notice'
+import { WAKE_NOTICE, ageText, wakeNotice } from 'fishball-shared/wake-notice'
 import { MCP, MESSAGE } from '../../contracts/constants.js'
 import { ASK_TOOL, QUESTION_CARD } from '../asks/constants.js'
 import { aboutOf } from '../asks/question-shape.js'
@@ -166,10 +166,9 @@ async function undecidedOn(view, callTool, logger) {
 /** Fishball's pending card questions by the request they are about → `{cardId, askedAt}` (the oldest card). */
 function askedRequests(cards) {
   const asked = new Map()
-  for (const { cardId, askedAt, questions = [] } of cards) for (const question of questions) {
-    const about = aboutOf(question)
-    const key = about && askedKey(about[ABOUT.sessionId], about[ABOUT.requestId])
-    if (key && !asked.has(key)) asked.set(key, { cardId, askedAt })
+  for (const { cardId, askedAt, questions = [] } of cards) for (const question of questions) for (const about of aboutOf(question)) {
+    const key = askedKey(about[ABOUT.sessionId], about[ABOUT.requestId])
+    if (!asked.has(key)) asked.set(key, { cardId, askedAt })
   }
   return asked
 }
@@ -190,7 +189,7 @@ function requestLines(request, index, { now, reminded, toolName }) {
     P.text.item({ index, kind, target: view.name ?? view.targetId, sessionId, title, age: ageText(now - descriptor.at), reminded, id: descriptor.approvalId, offerId: descriptor.offerId }),
     P.text.detailIndent + detail,
     P.text.detailIndent + P.text.answerWith(toolName(view, kind.tool) ?? kind.tool, ids, kind.answerAdds),
-  ].join('\n')
+  ].join(WAKE_NOTICE.lineSeparator)
 }
 
 /** The options valid for the kinds listed (A–F of the design's §8.1; C only while Fishball has a card open). */
@@ -243,27 +242,31 @@ export function watchPendingRequests({ agentCtx, agent, targets, cards = () => [
     // A request gone from the live list (settled, or its target unreadable this time) starts again at 1 if it comes back.
     reminded = new Map(live.map(requestKey).filter((key) => reminded.has(key)).map((key) => [key, reminded.get(key)]))
     if (listed.length === 0) return
-    for (const key of listed.map(requestKey)) reminded.set(key, (reminded.get(key) ?? 0) + 1)
-    const set = JSON.stringify(listed.map(requestKey).sort())
-    setRepeat = set === lastSet ? setRepeat + 1 : 1
-    lastSet = set
+    // The counts this reminder shows; kept only once it was sent, so a failed send counts nothing.
+    const counts = new Map(listed.map(requestKey).map((key) => [key, (reminded.get(key) ?? 0) + 1]))
+    const set = JSON.stringify([...counts.keys()].sort())
+    const repeat = set === lastSet ? setRepeat + 1 : 1
     const at = now()
     const text = wakeNotice({
-      headline: P.text.headline(listed.length, setRepeat, ageText(at - Math.min(...listed.map(({ descriptor }) => descriptor.at)))),
+      headline: P.text.headline(listed.length, repeat, ageText(at - Math.min(...listed.map(({ descriptor }) => descriptor.at)))),
       why: P.text.why(handledText(ended)) + (listed.length < live.length ? P.text.leftOut : ''),
       clears: P.text.clears,
       items: [
         P.text.itemsLead,
-        ...listed.map((request, index) => requestLines(request, index + 1, { now: at, reminded: reminded.get(requestKey(request)), toolName })),
+        ...listed.map((request, index) => requestLines(request, index + 1, { now: at, reminded: counts.get(requestKey(request)), toolName })),
         ...(waiting.length > 0 ? [P.text.asked(waiting.map((request) => {
           const { cardId, askedAt } = askedOf(request)
           return P.text.askedEntry({ requestId: request.descriptor.approvalId, cardId, age: ageText(at - askedAt) })
         }))] : []),
       ],
-      options: optionsFor(new Set(listed.map(({ descriptor }) => kindOf(descriptor))), open.length > 0),
+      // Only Fishball's own cards can be withdrawn; an amenity's projected rows (requiresAnswer) cannot.
+      options: optionsFor(new Set(listed.map(({ descriptor }) => kindOf(descriptor))), open.some((card) => !card.requiresAnswer)),
       quiet: P.text.quiet,
     })
     await notify({ pluginId: P.pluginId, dedupeKey: P.dedupeKey(session.id, turnEndSeq), text, wake: true })
+    for (const [key, count] of counts) reminded.set(key, count)
+    lastSet = set
+    setRepeat = repeat
   }
 
   agentCtx.on(HOST.sessionEvent, (subject, event) => {

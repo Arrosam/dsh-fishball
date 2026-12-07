@@ -61,10 +61,10 @@ const isRequest = (value) => isRecord(value) && Object.values(QUESTION_CARD.requ
 const requestOf = (value) => Object.fromEntries(Object.values(QUESTION_CARD.requestFields).map((field) => [field, value[field]]))
 
 /**
- * The managed-session request a stored or listed question asks the user about: its `about`, else
- * the request its approve option authorises (that question is about it too); undefined for neither.
+ * The managed-session requests a stored or listed question asks the user about: its `about` and
+ * the request its approve option authorises (that question is about it too); both when they differ.
  */
-export const aboutOf = (question) => question?.[QUESTION_CARD.aboutField] ?? question?.[QUESTION_CARD.requestField]
+export const aboutOf = (question) => [question?.[QUESTION_CARD.aboutField], question?.[QUESTION_CARD.requestField]].filter(isRequest)
 
 /**
  * An approve-marked option must be the one approving choice of a single-choice question, and such
