@@ -37,9 +37,11 @@ window.__ModuleLoader__.load({
     const h = React.createElement
 
     /**
-     * The brand's public values. `theme` is `fishball-shared/ui-seam`'s `SEAM_BRAND` and `pageRoot`
-     * is fishball-page's `PAGE.root`; both are restated because a browser chunk cannot import either
-     * (Q-G2: fishball-ui imports nothing of core; the chunk loads no library module).
+     * The brand's public values. `theme` / `themes` are `fishball-shared/ui-seam`'s `SEAM_BRAND`
+     * `style` and `default`, and `controlAttribute` is fishball-page's `PAGE.brandControl`; both are
+     * restated because a browser chunk can import no package module (and Q-G2: fishball-ui imports
+     * nothing of core). The root `tests/client-constants-parity.test.mjs` checks them against their owners; the page's
+     * own mark (`PAGE.root`) comes from the kit (`kit.pageRoot`, `kit.whilePage`).
      */
     const BRAND = Object.freeze({
       markSlot: 'sidebar.brand.mark',

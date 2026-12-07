@@ -10,12 +10,12 @@
 # - the owner's profile patch, home patch and launch overlays apply after this file, so the owner can
 #   override any guard (Q20); core does not change it back (R-FB-09).
 #
-# fishball-ui's UI guard rows are here too, conditional on fishball-ui (below, R-FIX-FUI).
+# fishball-ui's UI guard rows are here too (below, R-FIX-FUI); fishball-ui ships inside core, so they are unconditional.
 
 # Session-creating service rows (V2 LITE). schedule: scheduled prompts run as new sessions;
 # open-in-app: native launches off the page; terminal-controller: a shell outside read-only. Their
 # UI rows (ui-schedule, ui-open-in-app, ui-sidebar-terminal and the other ui-* rows) are UI-only and
-# are fishball-ui's guard rows (R-FB-14, F-UI), switched with fishball-ui below. Each service these rows
+# are fishball-ui's guard rows (R-FB-14, F-UI), switched off below. Each service these rows
 # provide is injected only by another row switched off here (checked in 0.2.1-rc.5 and
 # 0.2.2-rc.1), so boot is unaffected.
 - { id: schedule, disabled: true }
@@ -67,23 +67,13 @@
 
 # fishball-ui's rows, kept here since R-FIX-FUI (the user, 2026-11-18): a patch row always writes its
 # value, so a row in fishball-ui's own patch could not "change nothing" without core (Q-G2 = A).
-# It would overwrite what an earlier bundle set (the host's `applyEntryPatches`, both SDKs). This
-# patch exists exactly when core does, so these rows apply only beside core. Each one also depends on
-# whether fishball-ui is in this DSH, because UI-only rows are fishball-ui's concern (R-FB-14) and core
-# alone shows DSH's own UI (Q-G1). Accepted limit: with core but without fishball-ui these rows read
-# `disabled: false` and the Preview Notice value `undefined`. So an earlier bundle's setting of one of
-# them is lost then. No DSH-shipped bundle patches them. The counterpart, also accepted: while HMR
-# is on, a fishball-ui that is selected but skipped, or whose row fails, counts as present, so these
-# rows are off.
-# The test, `fishball-ui` as in its package name (YAML can neither share it with code nor reuse one
-# expression in another, so the Preview Notice row below spells its own):
-# - with HMR (the `hmr` service, a standalone DSH by default): fishball-ui is selected in the profile
-#   manifest's `dsh.profile.bundles` now, read when the loader evaluates the row. DSH's HMR
-#   recomposes the profile after the plugin manager changes that list and re-evaluates every row's
-#   `disabled` (cordis-plugin-loader `EntryGroup.update`, both SDKs), so switching fishball-ui on or
-#   off in a running DSH switches these rows with it;
-# - without HMR (a hosted child: the instance switches HMR off), or when the manifest cannot be read:
-#   fishball-ui is among the bundles this process started with (`profileContext.startedBundles`).
+# It would overwrite what an earlier bundle set (the host's `applyEntryPatches`, both SDKs).
+# Unconditional since fishball-ui became a component of core (2026-11-20, 117cb2a2): it ships inside
+# core's tarball and has no patch of its own, so this patch, which exists exactly when core does,
+# always comes with fishball-ui, and the rows are the literal `disabled: true` (the `&with-ui`
+# anchor only names that one value). R-FIX-FUI's earlier test of whether fishball-ui was in the
+# profile (HMR manifest, else `startedBundles`) is gone. Switching only the fishball-ui row off
+# leaves these rows off. No DSH-shipped bundle patches them.
 #
 # UI-only session-creating rows (V2 LITE; their service rows are the guards above). ui-subagent: header
 # lineage and catalogue tree items open other sessions; ui-schedule: scheduled prompts run as new
