@@ -176,7 +176,11 @@ export const DSH = Object.freeze({
 
 /** The worker's environment switches. */
 export const ENV = Object.freeze({
-  /** JSON: extra bundles to link at the first boot ([{name, dir}]). */
+  /**
+   * JSON: extra packages to link at the first boot ([{name, dir, bundle?}]), as bundles unless
+   * `bundle: false`: a member a linked host bundles (the connector's watchdog) is linked beside it as
+   * a plain dependency, so its folder resolves DSH's packages while only the host's patch inserts its rows.
+   */
   link: 'FBWIRE_LINK',
   /** JSON: the connector row's base config for this boot (written into the home patch). */
   rowConfig: 'FBWIRE_ROW_CONFIG',

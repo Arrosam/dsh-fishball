@@ -1,6 +1,6 @@
 # WD-LIVE: dsh-connector-watchdog on a real DSH
 
-The real dsh-connector-watchdog bundle is linked beside `dsh-agent-connector` in a booted DSH (the C-WIRE worker with
+The real dsh-connector-watchdog, which `dsh-agent-connector` bundles and mounts, is linked beside it in a booted DSH (the C-WIRE worker with
 the interactions extension). Fishball is a stock MCP client; the supervised session and the judge's side
 session answer from the scripted fake model. Source: [watchdog-project-notes.md](../../../../docs/watchdog-project-notes.md)
 §2–§3 and the user's decisions of 2026-11-20.
