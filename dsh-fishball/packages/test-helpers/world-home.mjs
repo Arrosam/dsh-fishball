@@ -14,7 +14,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { tempPath } from './temp-path.mjs'
+import { tempPath } from 'dsh-test-support/temp-path'
 
 /** The env name and folder mirror the repository runner's layout (scripts/test-execution.mjs RUN). */
 export const HOMES = Object.freeze({

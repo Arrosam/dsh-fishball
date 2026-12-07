@@ -43,6 +43,7 @@
     "!ui/tests/"
   ],
   "devDependencies": {
+    "dsh-test-support": "1.0.0-alpha.1",
     "fishball-test-helpers": "1.0.0-alpha.1"
   },
   "engines": {

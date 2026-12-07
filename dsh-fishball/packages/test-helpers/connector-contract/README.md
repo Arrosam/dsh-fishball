@@ -20,5 +20,12 @@ copy was the one of `test/fixtures/dsh-connector-contract/` at 165b734c
 and had fallen behind the source.
 
 Rules: never edit a file here by hand. When the connector changes its contract, copy its modules
-again (both folders, unchanged) and update the paragraph above. The modules import no DSH package and
+again (both folders, unchanged) and update the paragraph above. One exemption (2026-12-08, review
+fishball-test-helpers finding 13): a copied README's relative links that leave the folder are
+re-pointed so they resolve from here, because a byte copy's links would break one level of folders
+away. Today these are `tools/README.md`'s two links and `mcp-schema/README.md`'s four links into
+`dsh-fishball/` (docs/planning and DESIGN.md): in the source they start `../../../../dsh-fishball/`, here
+`../../../../`. Code files are
+always byte copies, so a drift check can compare them exactly and the READMEs with only those links
+masked. The modules import no DSH package and
 load in plain Node.

@@ -1,7 +1,7 @@
 /**
- * The one place that binds the C-WIRE-2 interaction cases to a real DSH: the C-WIRE world
- * (wire/world.mjs, one booted DSH per scenario and SDK, with this suite's worker extension) and the
- * stock MCP SDK client (wire/review/steps.mjs). No connector module is imported: the connector is
+ * The one place that binds the C-WIRE-2 interaction cases to a real DSH: the connector world
+ * (./world.mjs, one booted DSH per scenario and SDK, with this suite's worker extension) and the
+ * stock MCP SDK client (./steps.mjs). No connector module is imported: the connector is
  * reached only as DSH and an MCP principal reach it.
  *
  * Steps state one oracle each. A "call" is one model tool call in a session's turn (the scripted
@@ -10,12 +10,12 @@
  * names the call's unique text).
  */
 import assert from 'node:assert/strict'
-import { until } from '../wait.mjs'
-import { call, connect, createToken, fresh, managedOf, okCall, refusedCall, saveTokens, tokensOf } from './steps.mjs'
+import { sleep } from '../wait.mjs'
+import { call, connect, eventually as eventuallyWithin, fresh, handOver as handOverTo, managedOf, okCall, paired, refusedCall, saveTokens, tokensOf } from './steps.mjs'
 import { scenario } from './world.mjs'
 import { BUDGET, EVENT_TYPE, FIXTURE, IX, K1, NO_DIRECT, RELAYED, SURFACE, TOOL, WORLD } from './interactions-constants.mjs'
 
-export { call, connect, fresh, managedOf, okCall, refusedCall, saveTokens, tokensOf }
+export { call, connect, fresh, managedOf, okCall, refusedCall, saveTokens, sleep, tokensOf }
 
 /** One booted DSH with the extension; `env` adds worker environment (e.g. PTC mode). */
 export const world = (sdk, label = WORLD.scenario.main, env = {}, rowConfig) => scenario(sdk, label, { env: { [WORLD.envKey]: WORLD.extension, ...env }, rowConfig })
@@ -29,9 +29,9 @@ export function permissionOption(sdk, field, value) {
   return world(sdk, 'ix-' + field + '-' + String(value), {}, () => ({ approval: { port: 0 }, [SURFACE.settings.requests]: { [field]: value } }))
 }
 
-export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 export const quiet = () => sleep(BUDGET.quietMs)
-export const eventually = (predicate, ms = BUDGET.eventMs) => until(predicate, ms, BUDGET.pollMs)
+/** steps' `eventually` with this suite's event budget. */
+export const eventually = (predicate, ms = BUDGET.eventMs) => eventuallyWithin(predicate, ms)
 let seq = 0
 /** A unique token per case (fixed-width counter, so no token is a prefix of another). */
 export const tok = (label) => FIXTURE.tokenPrefix + label + 'x' + String(++seq).padStart(4, '0') + Math.random().toString(36).slice(2, 7)
@@ -49,13 +49,8 @@ export function ofBytes(n, unit = FIXTURE.padUnit, head = '') {
 
 /** A paired principal: New token, a stock client, pair. `{made, id, client, principalKey, entryKey, value}` */
 export async function principal(t, w, label = FIXTURE.label.p) {
-  const made = await createToken(w, fresh(label))
-  const id = fresh(FIXTURE.idBase)
-  const client = await connect(t, w, { id, value: made.value })
-  assert.equal((await okCall(client, TOOL.pair)).id, id)
-  const row = (await w.service(SURFACE.service.handover, 'principals')).value.find((p) => p.id === id)
-  assert.ok(row, 'the paired principal is not among principals()')
-  return { made, id, client, principalKey: row.key, entryKey: made.entryKey, value: made.value }
+  const p = await paired(t, w, { label, idBase: FIXTURE.idBase })
+  return { ...p, entryKey: p.made.entryKey, value: p.made.value }
 }
 /** The same principal through a new client (a reconnect, after a re-enable or a restart). */
 export const reconnect = async (t, w, p) => ({ ...p, client: await connect(t, w, { id: p.id, value: p.value }) })
@@ -97,10 +92,8 @@ export async function retirement(client, event) {
 
 /** A fresh session on `preset` (default: no tools of its own, so the fixture tools are what it sees). */
 export const session = async (w, preset = IX.preset.bare) => (await w.call('createIn', { name: fresh(FIXTURE.folder), preset })).sessionId
-export async function handOver(w, sessionId, p) {
-  const r = await w.service(SURFACE.service.handover, 'handOver', sessionId, p.principalKey)
-  assert.equal(r.value?.ok, true, 'Hand over: ' + JSON.stringify(r))
-}
+/** steps' `handOver` to the principal `p`. */
+export const handOver = (w, sessionId, p) => handOverTo(w, sessionId, p.principalKey)
 export async function takeBack(w, sessionId) {
   const r = await w.service(SURFACE.service.handover, 'takeBack', sessionId)
   assert.equal(r.value?.ok, true, 'Take back: ' + JSON.stringify(r))

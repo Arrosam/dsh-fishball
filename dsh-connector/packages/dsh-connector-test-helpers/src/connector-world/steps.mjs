@@ -7,7 +7,8 @@ import { BUDGET, DATA, EXPECT, FIXTURE, HTTP, K1, LIMITS, OP, SCHEMA_TEXT, SURFA
 const S = SURFACE.settings
 let sequence = 0
 export const fresh = (base = DATA.id) => `${base}-${process.pid}-${++sequence}`
-export const eventually = (predicate) => until(predicate, BUDGET.readyMs, BUDGET.pollMs)
+/** Polls `predicate` until it is truthy or `ms` passes, and answers its last value: the connector world's one `eventually` (interactions and multi build on it with their own budget or an assertion). */
+export const eventually = (predicate, ms = BUDGET.readyMs) => until(predicate, ms, BUDGET.pollMs)
 export const tokensOf = async (w) => (await w.settings()).value[S.tokens]
 export const saveTokens = (w, tokens) => w.call(OP.settingsMutate, { ops: [{ op: 'set', path: [S.tokens], value: tokens }] })
 export const duplicateOf = (tokens, key, label) => [...tokens, { label, enabled: true, key }]
@@ -56,9 +57,10 @@ export async function connect(t, w, { id, value }) {
   return client
 }
 
-export async function paired(t, w) {
-  const made = await createToken(w, fresh(DATA.label))
-  const id = fresh()
+/** A paired principal (New token, a stock client, pair): `{made, id, client, principalKey}`. `label` and `idBase` name the token and the client id. */
+export async function paired(t, w, { label = DATA.label, idBase = DATA.id } = {}) {
+  const made = await createToken(w, fresh(label))
+  const id = fresh(idBase)
   const client = await connect(t, w, { id, value: made.value })
   assert.equal((await okCall(client, K1.TOOL.pair)).id, id)
   const principals = await w.service(SURFACE.service.handover, 'principals')
