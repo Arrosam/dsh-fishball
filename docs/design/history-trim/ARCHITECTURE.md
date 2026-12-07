@@ -93,7 +93,7 @@ Rounds 7 and 8 kept finding one family of bugs: durable state left by an attempt
 | the stale-plan re-plan under the fence (`adopt`, `STALE`, `currentPlan` rebuilt from `frozenHead`), the per-generation memo and plan draft | the frozen head must equal the planned head (the log is append-only), else a deferral; the plan is one job's in-memory value |
 | settle's refuse row for running states (`history-pointer-unknown` at start-up) | before publication only `staging` exists and it is abandoned whatever `chat.json` says |
 
-**States.** Edges: (none) → `staging` | `abandoned`; `staging` → `published` | `abandoned`; `published` → `done`. A journal's ids are written once and never change.
+**States.** Edges: (none) → `staging` | `abandoned`; `staging` → `published` | `abandoned`; `abandoned` → `staging` (only an abandoned attempt without failure, resumed in its own generation with every id and the frozen log unchanged); `published` → `done`. A journal's ids are written once and never change.
 
 | State | Meaning | Written |
 | --- | --- | --- |
