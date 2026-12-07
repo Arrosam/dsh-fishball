@@ -69,7 +69,7 @@ export async function world(t, { start = INSTANT.start, config: overrides, oldUi
   const classifier = { available: true, defaultReply: VERDICT.routine, answers: new Map(), onClassify: null }
   const sent = []
   const sink = { reply: WAKE_REPLY.admitted }
-  const wake = { async submit({ dedupeKey, text }) { sent.push({ at: now(), dedupeKey, text }); return sink.reply } }
+  const wake = { stopped: () => sink.stopped === true, async submit({ dedupeKey, text }) { sent.push({ at: now(), dedupeKey, text }); return sink.reply } }
   // Like IMAP UIDPLUS, a request for any epoch but the mailbox's current one is refused, never answered.
   const sameEpoch = (uidValidity) => { if (uidValidity !== mailbox.uidValidity) throw codedError('epoch-changed') }
   const mail = {

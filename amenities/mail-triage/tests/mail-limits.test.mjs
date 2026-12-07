@@ -1,24 +1,22 @@
 // Black-box tests for the MAIL fix group R1–R6 (body token budget, clipped bodies never ignored, held-retry cap, separate daily call
 // budgets, owner-Stop visibility, journal quiet while held). Written from the requirements alone.
-// ASSUMED NAMES (confirm against the builder's notes): the four config fields in CFG and the status field STATUS_FIELD.
+// Names per the builder's hand-off: config fields in CFG; settings status fields wakeStopped / resumable / parked / calls.
 import assert from 'node:assert/strict'
 import { stat } from 'node:fs/promises'
 import { test } from 'node:test'
 import { normalizeConfig } from '../src/config-values.js'
 import { createModel } from '../src/model.js'
-import { attachedWorld, HANDOFF, INTERVAL, MAIL, ownerSettings, storeFile, VERDICT, WAKE_REPLY } from './fixtures.mjs'
-import { fakeLlm } from './host.mjs'
+import { attachedWorld, HANDOFF, MAIL, ownerSettings, storeFile, VERDICT } from './fixtures.mjs'
+import { fakeLlm, fakeOwnerConnection } from './host.mjs'
+import { mountSettings } from '../src/settings.js'
 
 /** ASSUMPTION: config field names. */
-const CFG = Object.freeze({ bodyTokens: 'bodyBudgetTokens', maxRetries: 'maxHeldRetries', freshCalls: 'dailyFreshCalls', retryCalls: 'dailyRetryCalls' })
-/** ASSUMPTION: the status field (shadow.status() and GET ?view=status → status) that says wakes are held by an owner Stop. */
-const STATUS_FIELD = 'wakesHeld'
+const CFG = Object.freeze({ bodyTokens: 'bodyTokens', maxRetries: 'heldRetries', freshCalls: 'dailyCalls', retryCalls: 'dailyRetryCalls' })
 const DEFAULTS = Object.freeze({ bodyTokens: 2_000, maxRetries: 3 })
 const HOUR_MS = 3_600_000
 const FIRST = 1
 const INVALID = '{"verdict":"wake"}'
 const INSUFFICIENT = '{"verdict":"uncertain","reason":"insufficient_evidence"}'
-const HELD_BY_STOP = Object.freeze({ status: 'held', delivery: 'pending' })
 const NEXT_DIGEST = '2026-02-11T09:00:00Z'
 const NEXT_DAY = '2026-02-11T00:00:30Z'
 
@@ -241,71 +239,74 @@ test('R4 defaults: 1000 fresh and 200 retry calls a day (a held row cannot excee
   assert.ok(subjects.every((subject) => classified(w, subject) === 'routine'), 'a normal day of mail is never starved')
 })
 
-// ---- R5 / R6: the owner Stop --------------------------------------------------------------------------------------------------
+// ---- R5 / R6: the owner Stop (core's mailWakeStopped latch) -------------------------------------------------------------------
 
-/** An ON world with one important mail sealed and handed over while core answers "held" (an owner Stop). */
-async function stopped(t) {
+/** The settings route mounted on the world's store with a scripted Stop latch (null: core cannot say). */
+async function stopFixture(t, { stopped, resumeWake } = {}) {
   const w = await attachedWorld(t)
-  w.sink.reply = HELD_BY_STOP
+  const sdk = fakeLlm()
+  const http = fakeOwnerConnection()
+  const latch = { value: stopped }
+  const dispose = mountSettings({ ...sdk.ctx, connection: http.connection }, { config: normalizeConfig({}), store: w.store,
+    wakeStopped: () => latch.value, resumeWake })
+  t.after(dispose)
+  const status = async () => (await http.request(undefined, { query: '?view=status' })).body.status
+  return { w, latch, status }
+}
+
+// [wakeStopped from core, expected status.wakeStopped]
+for (const [given, expected] of [[true, true], [false, false], [null, null]]) {
+  test('R5 status.wakeStopped is ' + expected + ' when core says ' + given, async (t) => {
+    const { status } = await stopFixture(t, { stopped: given })
+    assert.equal((await status()).wakeStopped, expected)
+  })
+}
+
+test('R5 status follows the latch and reports resumable only where the resume route exists', async (t) => {
+  const withResume = await stopFixture(t, { stopped: true, resumeWake: async () => {} })
+  assert.deepEqual([(await withResume.status()).wakeStopped, (await withResume.status()).resumable], [true, true])
+  withResume.latch.value = false
+  assert.equal((await withResume.status()).wakeStopped, false, 'cleared Stop is reported at once')
+  const without = await stopFixture(t, { stopped: true })
+  assert.equal((await without.status()).resumable, false)
+})
+
+test('R5 status reports parked rows and today\'s fresh/retry call counts', async (t) => {
+  const { w, status } = await stopFixture(t, { stopped: false })
+  w.add(FIRST, { answer: VERDICT.ambiguous })
+  await pass(w, 30)
+  const reported = await status()
+  assert.equal(reported.parked, 1)
+  assert.deepEqual(reported.calls, { fresh: 1, retry: DEFAULTS.maxRetries })
+})
+
+// ---- R6: the dispatcher leaves the journal alone while core's Stop holds ------------------------------------------------------
+
+async function sealedUnderStop(t) {
+  const w = await attachedWorld(t)
+  w.sink.stopped = true
   const subject = w.add(FIRST, { answer: VERDICT.important })
   await w.after()
   await w.after(15_000)
   return { w, subject }
 }
+const storeBytes = async (w) => ({ bytes: (await w.storedFiles()).map((b) => b.toString('base64')), mtime: (await stat(storeFile(w.directory), { bigint: true })).mtimeNs })
 
-test('R5 status reports wakes held by an owner Stop, and clears once core accepts the hand-off', async (t) => {
-  const w = await attachedWorld(t)
-  assert.equal(w.shadow.status()[STATUS_FIELD], false, 'not held with nothing sent')
-  w.sink.reply = HELD_BY_STOP
-  w.add(FIRST, { answer: VERDICT.important })
-  await w.after()
-  await w.after(15_000)
-  assert.equal(w.sent.length >= 1, true)
-  assert.equal(w.shadow.status()[STATUS_FIELD], true, 'core answered held')
-  w.sink.reply = WAKE_REPLY.admitted
+test('R6 while the Stop holds, once-a-minute dispatch passes neither hand over nor rewrite the journal', async (t) => {
+  const { w } = await sealedUnderStop(t)
   await w.after(HANDOFF.sendGapMs)
-  await w.after(HANDOFF.sendGapMs)
-  assert.equal(w.shadow.status()[STATUS_FIELD], false, 'once admitted the Stop no longer holds wakes')
+  const before = await storeBytes(w)
+  for (let i = 0; i < 5; i++) await w.after(HANDOFF.sendGapMs)
+  assert.deepEqual([await storeBytes(w), w.sent.length], [before, 0])
 })
 
-test('R5 status is not "held" for an ordinary pending (non-Stop) answer', async (t) => {
-  const w = await attachedWorld(t)
-  w.sink.reply = WAKE_REPLY.pending
-  w.add(FIRST, { answer: VERDICT.important })
-  await w.after()
-  await w.after(15_000)
-  assert.equal(w.shadow.status()[STATUS_FIELD], false)
-})
-
-// ---- R6: the dispatcher leaves the journal alone while held and unchanged -----------------------------------------------------------
-
-async function snapshotFiles(w) {
-  const names = (await w.storedFiles()).length
-  const sums = []
-  for (const bytes of await w.storedFiles()) sums.push(bytes.toString('base64'))
-  return { names, sums }
-}
-const storeStat = async (w) => (await stat(storeFile(w.directory), { bigint: true })).mtimeNs
-
-test('R6 while core answers held, once-a-minute dispatch passes do not rewrite the journal', async (t) => {
-  const { w } = await stopped(t)
-  await w.after(HANDOFF.sendGapMs) // settle: the first held answers may legitimately be recorded
-  await w.after(HANDOFF.sendGapMs)
-  const files = await snapshotFiles(w)
-  const mtime = await storeStat(w)
-  for (let i = 0; i < 5; i++) await w.after(INTERVAL.standard * 2)
-  assert.deepEqual(await snapshotFiles(w), files, 'bytes unchanged')
-  assert.equal(await storeStat(w), mtime, 'file not rewritten')
-})
-
-test('R6 the quiet journal still changes when something does: releasing the Stop hands the batch over and records it', async (t) => {
-  const { w, subject } = await stopped(t)
+test('R6 the quiet journal changes again when the Stop clears: the batch is handed over and recorded', async (t) => {
+  const { w, subject } = await sealedUnderStop(t)
   for (let i = 0; i < 3; i++) await w.after(HANDOFF.sendGapMs)
-  const before = (await snapshotFiles(w)).sums.join()
-  w.sink.reply = WAKE_REPLY.admitted
+  const before = await storeBytes(w)
+  w.sink.stopped = false
   await w.after(HANDOFF.sendGapMs)
   await w.after(HANDOFF.sendGapMs)
-  assert.notEqual((await snapshotFiles(w)).sums.join(), before)
-  const [batch] = w.store.read().batches
-  assert.ok(batch.entries.some((entry) => entry.subject === subject) && batch.delivery !== 'unresolved')
+  assert.ok(w.sent.some(({ text }) => text.includes(subject)))
+  assert.notDeepEqual(await storeBytes(w), before)
 })
