@@ -18,8 +18,8 @@ import { admit, deferred } from './fence.js'
 const { state: STATE, logCode: CODE, log: LOG, event: EVENT, rotation: ROTATION } = HISTORY
 const { retry: RETRY, recover: RECOVER } = ROTATION
 
-/** Whether two latest journals are the same generation in the same state (undefined: none yet). */
-const sameJournal = (a, b) => a?.generation === b?.generation && a?.state === b?.state
+/** Whether two latest journals are the same write: generation, state and updatedAt (undefined: none yet). */
+const sameJournal = (a, b) => a?.generation === b?.generation && a?.state === b?.state && a?.updatedAt === b?.updatedAt
 
 const defaultId = (prefix) => (prefix === undefined ? newManagerSessionId() : prefix + randomUUID())
 
@@ -53,8 +53,12 @@ export function createRotation(deps) {
     closed = true
   }
 
-  /** A deferral because the process lock stayed busy (fence.exclusive): another holder's durable section. */
-  const lockBusy = (error) => codeOf(error) === CODE.deferred && error?.reason === ROTATION.defer.lock
+  /**
+   * A deferral because the process lock stayed busy (fence.exclusive): another holder's durable section. Only
+   * withFileLock's timeout counts, a plain Error; a file-system failure (it carries its errno code) is no contention and
+   * fails as before (recover() rejects: fail closed).
+   */
+  const lockBusy = (error) => codeOf(error) === CODE.deferred && error?.reason === ROTATION.defer.lock && error.cause?.code === undefined
 
   /** `fn` under the process lock; undefined when the lock stays busy (what `fn` would write is left for the next settle). */
   async function unlessBusy(fn) {
@@ -111,6 +115,8 @@ export function createRotation(deps) {
     } catch (error) {
       if (error instanceof Crash) throw error
       logger?.warn(LOG.failed, journal.generation, codeOf(error))
+      // Another holder's durable section: the successor's next settled attempt retries it, as after a busy settle.
+      if (lockBusy(error)) rearm(journal.successor.sessionId)
     }
   }
 
@@ -147,6 +153,7 @@ export function createRotation(deps) {
     if (latest?.failure !== undefined && latest.trigger.compactionId === base.trigger.compactionId) return
     const prior = latest?.state === STATE.abandoned ? latest : undefined
     let staged
+    let concluded
     let journal
     let lease
     try {
@@ -163,14 +170,24 @@ export function createRotation(deps) {
           if (!sameJournal(await files.latestJournal(), latest)) throw deferred(ROTATION.defer.journal)
           open()
           staged = await steps.record(plan, expected, prior)
-          const published = await steps.commit(staged, plan, expected, open)
+          let published
+          try {
+            published = await steps.commit(staged, plan, expected, open)
+          } catch (error) {
+            if (error instanceof Crash) throw error
+            // Concluded inside this hold, so no other coordinator settles the staging journal first (losing the failure).
+            concluded = await conclude(staged, error)
+            if (concluded.state !== STATE.published) throw error
+            published = concluded
+          }
           // §2.5 Locks: the published source stays leased until the job ends.
           lease = keep()
           return published
         }))
       } catch (error) {
         if (error instanceof Crash) throw error
-        journal = staged && await conclude(staged, error)
+        // An error after the hold's commit (the process lock's own clean-up) is concluded here, from the disk.
+        journal = concluded ?? (staged && await conclude(staged, error))
         if (journal?.state !== STATE.published) return await abandon(error, base, journal ?? staged)
       }
       skipped = 0
@@ -219,7 +236,8 @@ export function createRotation(deps) {
           stop(codeOf(cause))
           throw cause
         }
-        if (tries >= RECOVER.tries || closed) return logger?.warn(LOG.recoverBusy, tries)
+        if (closed) return undefined
+        if (tries >= RECOVER.tries) return logger?.warn(LOG.recoverBusy, tries)
         await sleep(recoverBackoffMs)
       }
     }
