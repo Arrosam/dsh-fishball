@@ -26,7 +26,7 @@ export function registerOwnerCases({ native, coreOff, preset }) {
   t('PLAT-UC-04', 'main', 'the effective policy is the intended one (sandbox read-only, approval read directly, permission presets, defaults)', async () => {
     assert.deepEqual((await native()).policy1, { ...GUARDS.policy, permissionPresets: [...GUARDS.policy.permissionPresets] })
   })
-  t('PLAT-UC-04', 'main', "agentPresets.list() offers exactly core's preset, the default", async () => {
+  t('PLAT-UC-04', 'main', "agentPresets.list() offers exactly core's preset (the default) and its bundled consultant's preset", async () => {
     const { presets1 } = await native()
     assert.deepEqual([...presets1.ids].sort(), [...GUARDS.offeredPresets].sort())
     assert.equal(presets1.defaultId, GUARDS.policy.defaultAgentPreset)

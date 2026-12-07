@@ -6,7 +6,11 @@
 export const GUARDS = Object.freeze({
   rows: Object.freeze(['ui-subagent', 'ui-schedule', 'schedule', 'ui-permission', 'ui-agent-preset', 'entry-customization', 'ui-open-in-app', 'open-in-app', 'ui-sidebar-terminal', 'terminal-controller', 'dsh-instance', 'ui-model-selection']),
   shippedPresets: Object.freeze(['preset-standard', 'preset-ptc', 'preset-cordis', 'preset-minimal']),
-  offeredPresets: Object.freeze(['fishball']),
+  /**
+   * Core's preset (the default) and the consultant preset of fishball-consultant, which core bundles and
+   * whose rows its patch inserts (850350ec; the amenity's own preset accepted by the user, 2026-11-29).
+   */
+  offeredPresets: Object.freeze(['fishball', 'fishball-consultant']),
   /** DSH's native question tool, kept by controller sessions on the Fishball preset. */
   controllerAskTool: 'ask_user_question',
   policy: Object.freeze({ sandbox: 'read-only', approval: 'ask', permissionPresets: Object.freeze(['read-only']), defaultPermissionPreset: 'read-only', defaultAgentPreset: 'fishball' }),
