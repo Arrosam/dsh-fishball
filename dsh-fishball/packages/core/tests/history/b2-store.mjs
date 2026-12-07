@@ -180,9 +180,8 @@ export function registerStoreCases() {
     })
   }
 
-  // A write cut short (a crash mid-append): the stored log is a strict prefix of the planned one, torn mid-line or at a
-  // line end. Re-staging the same plan resumes it (DSH's write path drops a torn tail before appending), so a restart
-  // never fails the generation with history-id-conflict (review round 7, P2-1).
+  // A write cut short by a crash (a strict prefix, torn mid-line or at a line end) is resumed by re-staging the same plan,
+  // so a restart never fails the generation with history-id-conflict (review round 7, P2-1).
   for (const [row, cut] of [
     ['torn at 50% of its bytes', (bytes) => bytes.subarray(0, Math.floor(bytes.length * 0.5))],
     ['torn at 97% of its bytes', (bytes) => bytes.subarray(0, Math.floor(bytes.length * 0.97))],

@@ -150,6 +150,13 @@ export function registerRecoveryCases() {
       }
       await recover()
       await assertRecovered(rig, cls, before)
+      // A done generation, whatever the pointer names now (the source moved back by hand too: every published manifest's
+      // coverage counts, review round 7 P3): the next job archives nothing again.
+      if (before.journal?.state === REQ.done) {
+        await proc.manager.load()
+        await proc.rotation.resume()
+        assert.deepEqual([await rig.generations(), rig.store.ids()], [[before.journal.generation], before.ids], 'a new generation or session')
+      }
       if (cls === 'forward' || cls === 'published') {
         await proc.manager.load()
         await proc.rotation.resume()
@@ -161,41 +168,37 @@ export function registerRecoveryCases() {
   }
 
   // ================================================================= published, then changed by hand (review round 7 P3)
-  t('HT-REC-ST-02', 'published, chat.json deleted by hand', 'published with chat.json deleted by hand ends as done does: done, nothing rebound, no refusal (the next activation creates a new manager)', async () => {
-    const rig = await rigOf()
-    await cut('journal:published')(rig)
-    await rig.removePointer()
-    const proc = await rig.boot()
-    await proc.rotation.recover()
-    assert.equal((await rig.latest()).state, REQ.done)
-    assert.equal(await rig.pointer(), undefined)
-    assert.deepEqual(rig.participants.flatMap((p) => p.changes), [])
-    await proc.rotation.close()
-  })
-  t('HT-REC-ST-02', 'published, the source removed by hand', 'published with its source session removed by hand finishes forward: done on the successor, every participant moved to it (a missing source contradicts no ownership)', async () => {
-    const rig = await rigOf()
-    await cut('journal:published')(rig)
-    rig.store.archives.delete(rig.source)
-    await fsp.rm(rig.store.fileOf(rig.source))
-    const proc = await rig.start()
-    await rig.until([REQ.done], 'done', CONTINUE_MS)
-    const j = await rig.latest()
-    for (const p of rig.participants) assert.equal(p.changes.at(-1)?.to, j.successor.sessionId, p.id)
-    await proc.rotation.close()
-  })
+  /** [row, the change after a cut at journal:published, what the next start does]. */
+  const BY_HAND = [
+    ['chat.json deleted', (rig) => rig.removePointer(), 'done as after done: nothing rebound, no refusal (the next activation creates a new manager)'],
+    ['the source removed', async (rig) => { rig.store.archives.delete(rig.source); await fsp.rm(rig.store.fileOf(rig.source)) }, 'finished forward: done, every participant on the successor (a missing source contradicts no ownership)'],
+    ['the source rewritten', (rig) => fsp.writeFile(rig.store.fileOf(rig.source), '{"rewritten":true}\n'), 'fails closed (documented): history-corrupt before any participant moves, still published'],
+  ]
+  for (const [row, change, outcome] of BY_HAND) {
+    t('HT-REC-ST-02', 'published, ' + row + ' by hand', 'published with ' + row + ' by hand: ' + outcome, async () => {
+      const rig = await rigOf()
+      await cut('journal:published')(rig)
+      await change(rig)
+      const proc = await rig.boot()
+      await proc.rotation.recover()
+      await proc.manager.load()
+      const resumed = proc.rotation.resume()
+      const changes = () => rig.participants.flatMap((p) => p.changes)
+      if (row === BY_HAND[2][0]) {
+        await rejectsHistory(resumed, REQ.code.corrupt)
+        assert.equal((await rig.latest()).state, 'published')
+        assert.deepEqual(changes(), [])
+      } else {
+        await resumed
+        await rig.until([REQ.done], 'done', CONTINUE_MS)
+        const j = await rig.latest()
+        if (row === BY_HAND[0][0]) assert.deepEqual([await rig.pointer(), changes()], [undefined, []])
+        else for (const p of rig.participants) assert.equal(p.changes.at(-1)?.to, j.successor.sessionId, p.id)
+      }
+      await proc.rotation.close()
+    })
+  }
 
-  t('HT-REC-ST-02', 'published, the source rewritten by hand', 'published with its source log rewritten by hand fails closed (documented): the finish halts with history-corrupt before any participant moves, the journal stays published', async () => {
-    const rig = await rigOf()
-    await cut('journal:published')(rig)
-    await fsp.writeFile(rig.store.fileOf(rig.source), '{"rewritten":true}\n')
-    const proc = await rig.boot()
-    await proc.rotation.recover()
-    await proc.manager.load()
-    await rejectsHistory(proc.rotation.resume(), REQ.code.corrupt)
-    assert.equal((await rig.latest()).state, 'published')
-    assert.deepEqual(rig.participants.flatMap((p) => p.changes), [])
-    await proc.rotation.close()
-  })
 
   // ================================================================= crash points (§5.3)
   for (const [point, phase] of POINTS) {

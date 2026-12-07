@@ -136,7 +136,6 @@ const memo = (fn) => { const cache = new WeakMap(); return (f) => { if (!cache.h
 const once = (make) => { let value; return () => (value ??= make()) }
 const unit = once(() => generate())
 const manager = once(() => generate({ profile: T.profile.manager }))
-const utf8 = (text) => Buffer.byteLength(text)
 const sum = (values) => values.reduce((a, b) => a + b, 0)
 const range = (from, to) => Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => from + i)
 const ascending = (values) => [...new Set(values)].sort((a, b) => a - b)

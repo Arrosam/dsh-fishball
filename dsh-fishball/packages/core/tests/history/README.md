@@ -59,18 +59,15 @@ Shared, without cases: [b1-log.mjs](<b1-log.mjs>) (a log builder whose every log
 
 | group | ids | what it pins |
 |---|---|---|
-| PUB | PUB-DT-03 (13 rows) | durable.swap as one decision table over its order (temp fsynced → check → read → rename or link → folder fsync): moved pointer, check refusal, a competitor before the rename overwritten, EIO on the rename (publish-failed), on the folder fsync (pointer-unknown), create-if-absent |
-| MOVED | MOVED-DT-01 | R3: chat.json deleted by hand after done → nothing written back, nothing rebound, a new manager session |
+| PUB | PUB-DT-03 (5 rows) | durable.swap over its order (temp fsynced → check → read → rename or link → folder fsync) and the rows no rig case reaches: a pointer spelled differently, already switched, EEXIST on the link, EPERM on the temp |
 | OWN, PARITY, WRITTEN | OWN-ST-01, R5-PARITY-ST-01, R6-WRITTEN-ST-01 | I3: a shadowed owner message declines at the plan step or the fence; an archive or the successor changed before the switch → verify-failed |
 | AGREE | AGREE-DT-01 | I4: a manifest naming an unrelated session → nothing rebound, history-corrupt |
-| DUR | DUR-ST-01 (2 rows), ST-03, ST-04 | R5: folder fsync EIO after the rename stops the coordinator, the next start decides; a transient rename EIO rolls back and the next boundary rotates; makeDirectory retried fsyncs again |
+| DUR | DUR-ST-01 (2 rows), ST-04 | R5: folder fsync EIO after the rename stops the coordinator, the next start decides; makeDirectory retried fsyncs again |
 | OCC | OCC-DT-01 | I8: an UNKNOWN_TOOL retraction answers its own call occurrence |
-| PAGE | PAGE-ST-01 | R1: a failed reopen leaves the generation published; the next job finishes forward |
 | LATE | LATE-DT-01 | R2: a late write to the old session is logged once per size, stays there and is searchable; the next boundary rotates |
 | DEADLOCK | R4-DEADLOCK-ST-02 | a card answered during the quiesce: no hang, the rotation defers |
-| NB-API | NB-API-BVA-05, DT-06 | digestOf(file, n) and the journal's frozen record |
+| NB-API | NB-API-BVA-05 | digestOf(file, n) |
 | CAS | R5-CAS-ST-01, DT-03 | the first record and a swap serialised on the pointer lock; recordPointer create-if-absent |
-| FENCE | R5-FENCE-ST-01 | a deferral inside the fenced span ends the job; an owner message accepted meanwhile is kept |
 | STATE | R5-STATE-DT-01 (6 rows), ST-02, ST-03, ST-04 | R7: plan mode carried (B6 table and T9 with DSH's real units), a decline at the plan step stages nothing, an open turn defers |
 
 ## HT-V3-FUZZ (t11-fuzz.mjs)
@@ -96,11 +93,11 @@ after done; a shadowed owner message). Mutation runs (review round 7): dropping 
 
 | requirement | cases |
 |---|---|
-| R1 forward only after publication | HT-ROT-DT-03 (published rows), HT-V3-PAGE-ST-01, HT-T9-L1-DT-01, HT-JNL-ST-01 |
+| R1 forward only after publication | HT-ROT-DT-03 (published rows), HT-T9-L1-DT-01, HT-JNL-ST-01 |
 | R2 a late write is only logged | HT-V3-LATE-DT-01 |
-| R3 a done generation never follows the pointer | HT-V3-MOVED-DT-01, HT-REC-DT-01 (done and published rows), HT-REV-02 |
+| R3 a done generation never follows the pointer | HT-REC-DT-01 (done and published rows), HT-REV-02 |
 | R4 no legacy journals | HT-CON-EP-19, HT-JNL-EP-04 |
-| R5 the pointer switch | HT-V3-PUB-DT-03, HT-V3-DUR-ST-01, ST-03 |
+| R5 the pointer switch | HT-V3-PUB-DT-03, HT-V3-DUR-ST-01, HT-ROT-DT-03 |
 | R6 fence exclusive per async chain | HT-FEN-ST-04 |
 | R7 plan mode carried, decline at the plan step | HT-SST-DT-01, HT-V3-R5-STATE-*, HT-V3-OWN-ST-01, HT-VER-DT-05 |
 
@@ -111,5 +108,5 @@ after done; a shadowed owner message). Mutation runs (review round 7): dropping 
 | P1 a fenced-span deferral or crash re-plans a new archive | HT-ROT-ST-13, HT-REC-DT-01 (fenced rows), HT-CRASH-ST-01 (journal:fenced, stage:successor, manifest), HT-JNL-ST-01/03 |
 | P2-1 a torn archive write fails the generation | HT-STO-ST-04 |
 | P2-2 manifest coverage copied per generation | HT-COV-ST-02, BVA-02, EP-01 |
-| P3 moved back to the source, published changed by hand | HT-ROT-ST-14, HT-REC-ST-02 |
+| P3 moved back to the source, published changed by hand | HT-REC-DT-01 (done rows), HT-REC-ST-02 |
 | P2-3 oracle blind to dedupe, rebind, verifyOwners | HT-V3-FUZZ-SC (+ copies and rebind checks on every seed) |

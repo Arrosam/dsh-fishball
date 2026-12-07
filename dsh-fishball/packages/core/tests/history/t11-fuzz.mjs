@@ -728,11 +728,8 @@ class World {
       this.checkRebinds()
     }
   }
-  /**
-   * No orphan and no duplicate (review round 7, P2-3): every stored archive or successor is named by a generation's
-   * journal, and no accepted text is archived more often than it was accepted, over every archive but those of a
-   * generation rolled back with a failure (the documented orphans, I1).
-   */
+  /** No orphan (every stored archive or successor named by a journal) and no text archived more often than accepted
+   *  (archives of a generation rolled back with a failure excepted: the documented orphans, I1). */
   async checkCopies() {
     const journals = this.generations().map((g) => this.journal(g)).filter(Boolean)
     const namedBy = new Map(journals.flatMap((j) => [j.successor?.sessionId, ...(j.archives ?? []).map((a) => a.sessionId)].filter(Boolean).map((id) => [id, j])))
@@ -892,30 +889,21 @@ export function registerV3FuzzCases() {
       })
     }
 
-    // Fixed plans for faults the random draw reaches rarely; judged like a seed (review round 7, P2-3).
-    for (const [row, plan] of SCENARIOS) {
-      caseTest('HT-V3-FUZZ-SC', row, row + ': restarts until settled; the same oracle as every seed (no duplicate archive, no orphan, every participant moved)', { timeout: FUZZ.caseTimeoutMs }, async (t) => {
-        const w = await runSeed(0, plan)
-        try {
-          if (!w.faults.some((f) => f.effect)) w.violate('fault', 'no injected fault was effective')
-          t.diagnostic(w.rendered + ' → ' + w.summary() + '; run: ' + w.log.join(' | '))
-          if (w.violations.length) assert.fail(report(w))
-        } finally { w.dispose() }
-      })
+    /** One run judged: an effective fault, then no violation. */
+    const judged = (seed, plan, stats) => async (t) => {
+      const w = await runSeed(seed, plan)
+      try {
+        if (!w.faults.some((f) => f.effect)) w.violate('fault', 'no injected fault was effective')
+        if (stats) { count(w); if (w.violations.length) STATS.failed++ }
+        t.diagnostic(w.rendered + ' → ' + w.summary())
+        if (w.violations.length) assert.fail(report(w))
+      } finally { w.dispose() }
     }
-
+    // Fixed plans for faults the random draw reaches rarely; judged like a seed (review round 7, P2-3).
+    for (const [row, plan] of SCENARIOS) caseTest('HT-V3-FUZZ-SC', row, row + ': restarts until settled; the same oracle as every seed', { timeout: FUZZ.caseTimeoutMs }, judged(0, plan, false))
     for (const seed of FUZZ.seeds) {
       const plan = planOf(seed)
-      caseTest('HT-V3-FUZZ-ST', 'seed ' + String(seed).padStart(3, '0'), plan.faults.map((f) => f.kind).join(' + ') + (plan.second ? ' + second boundary' : '') + ': restarts until settled; one live manager on a loadable pointer, every accepted owner message in its chain (search + read), unrelated sessions unchanged, nothing deleted (§2.4)', { timeout: FUZZ.caseTimeoutMs }, async (t) => {
-        const w = await runSeed(seed, plan)
-        try {
-          if (!w.faults.some((f) => f.effect)) w.violate('fault', 'no injected fault was effective')
-          count(w)
-          if (w.violations.length) STATS.failed++
-          t.diagnostic(w.rendered + ' → ' + w.summary())
-          if (w.violations.length) assert.fail(report(w))
-        } finally { w.dispose() }
-      })
+      caseTest('HT-V3-FUZZ-ST', 'seed ' + String(seed).padStart(3, '0'), plan.faults.map((f) => f.kind).join(' + ') + (plan.second ? ' + second boundary' : '') + ': restarts until settled; one live manager on a loadable pointer, every accepted owner message in its chain (search + read), no duplicate or orphan, every participant moved, unrelated sessions unchanged, nothing deleted (§2.4)', { timeout: FUZZ.caseTimeoutMs }, judged(seed, plan, true))
     }
   })
 }

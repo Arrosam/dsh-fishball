@@ -158,6 +158,9 @@ export function registerContractCases() {
     ['frozenHead 0', { ...JOURNAL, frozenHead: 0 }, true],
     ['frozenHead -1', { ...JOURNAL, frozenHead: -1 }, false],
     ['successor stagedHead -1', { ...JOURNAL, successor: { sessionId: 'succ-1', stagedHead: -1 } }, false],
+    ['frozen {head} only', { ...JOURNAL, frozen: { head: 120 } }, true],
+    ['frozen bytes 1.5', { ...JOURNAL, frozen: { ...OPTIONAL.frozen, bytes: 1.5 } }, false],
+    ['frozen sha256 empty', { ...JOURNAL, frozen: { ...OPTIONAL.frozen, sha256: '' } }, false],
   ])
   caseTest('HT-CON-EP-19', 'states', 'JournalSchema accepts each of the 9 states and refuses backed-up, paused and idle', async () => {
     for (const state of ALL_STATES) await accepts('JournalSchema', { ...JOURNAL, state })
