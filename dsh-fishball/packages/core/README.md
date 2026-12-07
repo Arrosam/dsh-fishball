@@ -33,8 +33,9 @@ row; in a standalone DSH you install it yourself, last (see the [Fishball instal
   `dsh-instance` (no nested hosted Fishball), every DSH-shipped agent preset (switched off, never
   deleted), and the read-only sandbox, `ask` approval and read-only permission preset. fishball-ui's UI
   guard rows (`ui-*`, `entry-customization`) and the hosted child's Preview Notice acknowledgement are
-  here too, but apply only while fishball-ui is in the profile; without fishball-ui core leaves DSH's own
-  UI as it is. The owner may override any guard; core does not change it back.
+  here too, and apply whenever core does: fishball-ui ships inside this package and its row is inserted
+  by the same patch. Switching the `fishball-ui` row off leaves those DSH UI pieces hidden (DESIGN §25).
+  The owner may override any guard; core does not change it back.
 - fishball-ui's rows (`./ui/`): `fishball-ui`, `fishball-page`, and one of two rows by mode (DESIGN
   §28). The child is instance-run while the instance's launch overlay inserts its row
   `dsh-instance-child`; only the main DSH installs plugins into it then. Standalone:
