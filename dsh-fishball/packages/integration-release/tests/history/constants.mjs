@@ -35,18 +35,14 @@ export const E2E = Object.freeze({
     /** The harness's own notes inside the throwaway home (probe texts never leave it). */
     notes: 'fbtest-e2e', probes: 'probes.json',
   }),
+  /** §2.0 success order (one atomic attempt: the staging journal is written inside the fence) and the terminal non-success state. */
+  states: Object.freeze(['staging', 'published', 'done']),
+  failed: Object.freeze(['abandoned']),
   /**
-   * §2.10 success order (v3, add and switch only: no 'backed-up' (no copy of the old log is made), 'reopened',
-   * 'rebound', 'retired', 'complete' or 'cleaned' any more) and the two terminal non-success states.
+   * The trim pause: from 'staging' (written inside the fence, after the frozen read) until the successor is reopened,
+   * which happens inside published → done, so 'done' is the first journal state after the reopen (an upper bound).
    */
-  states: Object.freeze(['pending', 'planned', 'archived', 'archive-verified', 'fenced', 'successor-staged',
-    'published', 'done']),
-  failed: Object.freeze(['rolled-back', 'paused']),
-  /**
-   * The trim pause: from 'fenced' until the successor is reopened. §2.10 reopens it inside published → done, so
-   * 'done' is the first journal state after the reopen (an upper bound of the pause).
-   */
-  fence: Object.freeze({ from: 'fenced', to: 'done' }),
+  fence: Object.freeze({ from: 'staging', to: 'done' }),
   done: 'done',
   /** The fence's file measure (§2.10 Journal.frozen.bytes/sha256: the source log file's byte length and sha256). */
   digest: Object.freeze({ algorithm: 'sha256', encoding: 'hex' }),

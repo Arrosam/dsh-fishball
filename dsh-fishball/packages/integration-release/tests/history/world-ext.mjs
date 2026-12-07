@@ -200,6 +200,8 @@ export function ops({ ctx, model, world }) {
       const seen = {}
       let absentMs = 0
       let backupMax = 0
+      // The DSH process's V8 heap, sampled at every poll (a lower bound of the true peak).
+      let heapMax = process.memoryUsage().heapUsed
       let latest
       let trigger
       for (let last = Date.now(); Date.now() - start < E2E.budget.trimMs; last = Date.now()) {
@@ -208,6 +210,7 @@ export function ops({ ctx, model, world }) {
         const state = latest?.journal.state
         if (state && !(state in seen)) seen[state] = Date.now()
         if (active && !managerId()) absentMs += Date.now() - last
+        heapMax = Math.max(heapMax, process.memoryUsage().heapUsed)
         if (latest) backupMax = Math.max(backupMax, dirSize(path.join(generationDir(latest.generation), F.backup)))
         if (state === E2E.done || E2E.failed.includes(state)) break
         // No generation from the restart scan: the live trigger instead (the scan's own row fails on scanStarted).
@@ -215,7 +218,7 @@ export function ops({ ctx, model, world }) {
       }
       await activation
       return {
-        start, listedBefore, storeBefore, seen, absentMs, backupMax, scanStarted: trigger === undefined, trigger: trigger ? await trigger : null,
+        start, listedBefore, storeBefore, seen, absentMs, backupMax, heapMax, scanStarted: trigger === undefined, trigger: trigger ? await trigger : null,
         generation: latest?.generation ?? null, journal: latest?.journal ?? null, managerId: managerId(),
         logs: world.logs.filter((l) => /histor/i.test(l.text + ' ' + l.name)).map((l) => ({ type: l.type, name: l.name, text: l.text })),
       }

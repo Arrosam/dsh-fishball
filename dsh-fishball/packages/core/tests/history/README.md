@@ -74,7 +74,7 @@ Shared, without cases: [b1-log.mjs](<b1-log.mjs>) (a log builder whose every log
 
 60 fixed seeds (mulberry32), 8 side by side on the T9 rig (round 8: the faults-port points of §2.0; a shadowed owner message is appended at the quiesce). Per seed: one of four T1 manager fixtures, two unrelated
 sessions, plan mode in every 5th seed, a second real boundary in half of them, and 1–3 faults, the first one reached by a
-fault-free run: a crash at a faults-port point (rolled-back write included), EIO on the switch's rename or on the folder
+fault-free run: a crash at a faults-port point (the abandoned write included), EIO on the switch's rename or on the folder
 fsync after it, EIO on a journal write, a competing chat.json between the switch's read and rename (equivalent, the
 switch's own, or a genuinely other session), chat.json deleted or moved to another session or back to the generation-0
 source between processes, a refused lease, an owner message to the source, successor or an archive, a failed reopen or

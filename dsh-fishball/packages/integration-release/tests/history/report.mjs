@@ -32,7 +32,7 @@ const firstAtLeast = (seen, state) => Math.min(...Object.entries(seen).filter(([
 export function trimMetrics(trim) {
   return {
     fenceMs: firstAtLeast(trim.seen, E2E.fence.to) - firstAtLeast(trim.seen, E2E.fence.from),
-    absentMs: trim.absentMs, totalMs: trim.seen[E2E.done] - Math.min(...Object.values(trim.seen)), backupMaxBytes: trim.backupMax,
+    absentMs: trim.absentMs, totalMs: trim.seen[E2E.done] - Math.min(...Object.values(trim.seen)), backupMaxBytes: trim.backupMax, heapMax: trim.heapMax,
   }
 }
 
@@ -80,6 +80,7 @@ export function renderReport({ mode, dshVersion, f, date }) {
     row(['trim pause (journal ' + E2E.fence.from + ' → ' + E2E.fence.to + ', polled every ' + E2E.budget.pollMs + ' ms)', ms(trim.fenceMs)]),
     row(['manager absent to the page (X1) during the rotation', ms(trim.absentMs)]),
     row(['rotation total (first journal state → ' + E2E.done + ')', ms(trim.totalMs)]),
+    row(['peak V8 heap of the DSH process during the rotation (polled every ' + E2E.budget.pollMs + ' ms)', mb(trim.heapMax)]),
     row(['started by', f.trim.scanStarted ? 'the restart boundary scan' : 'a live compaction (the restart scan started none)']),
     row(['first content search in a cold process', ms(f.search.firstSearchMs)]), '',
     '## Disk', '',
