@@ -4,7 +4,7 @@ Core's one manager session (F-WIRE, DESIGN §20): reminders in the manager (MGR-
 its setup (MGR-SET), the generated identity (MGR-ID, RFIX-F09), Fishball's model (MGR-MOD), the
 R-FIX-CORE review fixes (RFIX-F05…F18, RFIX2, R3-CORE), the persona (MGR-SET-EP-04, WD-PERSONA,
 PRESETS-PERSONA), PTC (MGR-PTC), question cards (MGR-QUESTION, MGR-QBATCH, MGR-MERGED, MGR-QVAL,
-MGR-QSUM, MGR-QMULTI) and the pending-request reminder (PEND). Row index: [USE-CASES.md](<USE-CASES.md>);
+MGR-QSUM, MGR-QMULTI, MGR-QABOUT) and the pending-request reminder (PEND, PEND-WN). Row index: [USE-CASES.md](<USE-CASES.md>);
 entry [../manager.test.mjs](<../manager.test.mjs>).
 
 One module per business area; every module is registration-free (it exports a `register…Cases()`), and the
@@ -21,14 +21,15 @@ entry imports and registers each one explicitly, in this order:
 | [reminder-delivery.mjs](<reminder-delivery.mjs>) | a reminder coming due | RFIX-F08, RFIX2 DELIVER/ABOVE-ST, RFIX-F15 |
 | [cases.mjs](<cases.mjs>) | the booted manager (one scenario: boot A, then boot B after a downtime) | MGR-REM, MGR-SET, MGR-ID, RFIX-F09, MGR-MOD, WD-PERSONA-SYS-01 |
 | [persona.mjs](<persona.mjs>) | the persona text | MGR-SET-EP-04, WD-PERSONA, PRESETS-PERSONA, RELAY-PERSONA |
-| [question-validation.mjs](<question-validation.mjs>) | what ask_user accepts; the answer summary | MGR-QVAL, MGR-QSUM, MGR-QMULTI |
+| [question-validation.mjs](<question-validation.mjs>) | what ask_user accepts; the answer summary | MGR-QVAL, MGR-QSUM, MGR-QMULTI, MGR-QABOUT |
 | [pending-requests.mjs](<pending-requests.mjs>) | the turn-end reminder of undecided requests (unit) | PEND |
+| [pending-notice.mjs](<pending-notice.mjs>) | the reminder's wake notice, its D1 rules and counters (unit) | PEND-WN |
 
 Fixtures (no cases): [ptc-host.mjs](<ptc-host.mjs>) (the in-process host over the installed SDK and the
 `ManagerHostWorld` base; `PtcWorld` and `QuestionWorld` override its mount, call and inspect),
 [question-fixture.mjs](<question-fixture.mjs>) (`QuestionWorld` and the question oracles),
 [inproc.mjs](<inproc.mjs>) and [reminder-fixture.mjs](<reminder-fixture.mjs>) (the reminder words, sizing and
-delivery helpers), [constants.mjs](<constants.mjs>), and the mail-wake world of the sibling entries
+delivery helpers), [pending-world.mjs](<pending-world.mjs>) (the pending-request reminder's unit world, shared by PEND and PEND-WN), [constants.mjs](<constants.mjs>), and the mail-wake world of the sibling entries
 ([mail-wake-world.mjs](<mail-wake-world.mjs>), [mail-wake-fixture.mjs](<mail-wake-fixture.mjs>)).
 
 ## How it is observed
@@ -134,6 +135,25 @@ is listed with multi_select: true and answered with 1 / 2 / 5 labels, labels + c
 Already covered before this fix: multi_select must be a boolean (MGR-QVAL-EP-01), true / false accepted (MGR-QVAL-EP-02), the
 two-label summary (MGR-QSUM-DT-01), a multi-select batch answer with both labels (MGR-QUESTION, `batchAnswers`), approve on a
 multi_select question refused (HR-SHAPE-EP-01).
+
+## Wake prompt optimization (2026-12-08)
+
+From the lead's requirements R1 (the reminder's wake notice) and decisions D1 / D2 only:
+- [pending-notice.mjs](<pending-notice.mjs>), PEND-WN (unit, the optional ports `cards()`, `targets.toolName`,
+  `now()` on a fake clock): -UC-01 the whole notice (exact headline, Why now, Clears when, numbered items
+  with kind, quoted target and title, waiting age, reminded count, approvalId/questionId, offer, detail
+  line, Answer-with call naming sessionId / id / offerId, lettered options, the quiet exit); -EP-01 the
+  callable name (no port / undefined → raw name; a qualified name); -EP-02 quoted untrusted text; -DT-01
+  D1(a) arrival (BVA `at` = turn start − 1 / = / + 1; offerId carried by this turn's batch; only arrivals →
+  no notify); -DT-02 D1(b) linked cards (about, approve request, other session, other request, unrelated
+  card, every request asked → no notify, answered → listed again); -DT-03 Why now by admitted sources;
+  -DT-04 options by kinds present × open card; -ST-01 the set count k and per-request count r over turns
+  (repeat, set change, gone and back, asked then answered); -ST-02 a restart resets them.
+- [question-validation.mjs](<question-validation.mjs>), MGR-QABOUT: ask_user's optional `about` (malformed →
+  "questions[i].about: must be {sessionId, requestId}, both non-empty strings"; valid; in the schema; kept
+  across a reload).
+- The PEND rows moved their world to [pending-world.mjs](<pending-world.mjs>); their facts still hold under the
+  new text (each request's first line carries target, session, quoted title, kind and id).
 
 ## Regression rows
 

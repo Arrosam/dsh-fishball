@@ -2,12 +2,12 @@
  * Oracle values of the unit rows (rules.js, wake.js), each with its source:
  * - C §n: docs/plugins/fishball-taskboard.md (2026-11-29 rewrite, task scopes), section n;
  * - API: the pure-module API the lead gave the test writer (src/constants.js, rules.js, wake.js).
- * The wake texts, entry head and gap are the system rows' (../system/constants/wake.mjs). Test data is marked as such.
+ * The wake notice's parts, entry head and gap are the system rows' (../system/constants/wake.mjs). Test data is marked as such.
  * No implementation file was read.
  */
 import { WAKE_ENTRY } from '../system/constants/wake.mjs'
 
-export { WAKE_GAP_MS, WAKE_TEXT } from '../system/constants/wake.mjs'
+export { BOARD_WAKE, WAKE_ENTRY, WAKE_GAP_MS } from '../system/constants/wake.mjs'
 export const ENTRY_HEAD = WAKE_ENTRY.head
 export const PERCENT = WAKE_ENTRY.percent
 

@@ -23,6 +23,9 @@ const FIX = Object.freeze({
 const open = multiWorld({ coreConfig: { ptc: false, wake: { quietWindowSeconds: 0, classes: { message: 'wake', [EVENT_TYPE.turnFinished]: 'wake' } } } })
 const options = { timeout: FIX.timeout }
 const askArgs = { questions: [{ id: FIX.card.id, question: FIX.card.question }] }
+// The wake prompt optimization (the lead, 2026-12-08): D1(b) a question asked about the request, and R1's callable name.
+const WAKE_NOTICE = Object.freeze({ answerWith: 'Answer with: ', approvalTool: 'approval_answer' })
+const aboutArgs = { questions: [{ id: FIX.card.id, question: FIX.card.question, about: { sessionId: FIX.sessionId, requestId: FIX.approvalId } }] }
 
 async function fixture(t, beforeApprovals = () => {}) {
   let approvalReads = 0
@@ -155,6 +158,29 @@ test('pending requests: overlapping checks do not emit a stale second reminder',
   } finally {
     older.resolve()
   }
+})
+
+test('pending requests: a turn whose card asks about the request (about {sessionId, requestId}) sends no reminder while that question is open', options, async (t) => {
+  const f = await fixture(t)
+  const read = await f.after(async () => {
+    await f.manager('turn', { text: FIX.userText, scripts: [[{ tool: MULTI.ask, args: aboutArgs }]] })
+    const result = (await f.manager('requests'))[1]?.last.filter(({ role }) => role === 'tool').at(-1)
+    assert.equal(result?.isError, false, 'ask_user with about did not succeed: ' + JSON.stringify(result))
+  })
+  await completed(read, FIX.userText, 1)
+  await expectNoMore(read, 0, 'a request asked about on an open card was reminded')
+})
+
+test('pending requests: the reminder names the target-qualified answer tool the manager is offered', options, async (t) => {
+  const f = await fixture(t)
+  const read = await f.after(() => f.manager('turn', { text: FIX.userText }))
+  const events = await completed(read, FIX.approvalId, 2)
+  const line = reminders(events)[0].text.split('\n').find((text) => text.includes(WAKE_NOTICE.answerWith))
+  assert.ok(line, 'no "Answer with:" line in the reminder')
+  const name = line.slice(line.indexOf(WAKE_NOTICE.answerWith) + WAKE_NOTICE.answerWith.length).split(/\s/)[0]
+  assert.ok(name.endsWith(WAKE_NOTICE.approvalTool), 'not an approval_answer tool: ' + name)
+  const offered = (await f.manager('requests')).at(-1)?.tools ?? []
+  assert.ok(offered.includes(name), name + ' is not offered to the manager: ' + JSON.stringify(offered))
 })
 
 // A heartbeat-only wake is the unit row PEND-DT-01 "only another plugin notice" (manager/pending-requests.mjs).

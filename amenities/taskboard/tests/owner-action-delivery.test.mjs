@@ -3,7 +3,7 @@
 // failed one) while the task stays todo; and owner instructions merged into a settled stop.
 import assert from 'node:assert/strict'
 import { assertWakeView, inProgressUnattached, row, worker } from './system/cases.mjs'
-import { FIXTURE, NTW, OWNER, PROJECT, ROUTE, SEND_BACK, STATUS, TARGET, TOOL, TURN_END, WAKE_GAP_MS, WAKE_TEXT } from './system/constants.mjs'
+import { FIXTURE, NTW, OWNER, PROJECT, ROUTE, SEND_BACK, STATUS, TARGET, TOOL, TURN_END, BOARD_WAKE, WAKE_ENTRY, WAKE_GAP_MS } from './system/constants.mjs'
 import { assertOneReopenWake, bodyOf, closedTask, drop, dropAnswer, reopen, reopenBodyOf, reopenWakes } from './system/owner.mjs'
 import { json, sharedWorld } from './system/world.mjs'
 
@@ -15,7 +15,7 @@ async function issueReopen(tb, id) {
   assert.deepEqual([r.status, r.json?.task?.status], [ROUTE.status.ok, STATUS.todo], r.text)
 }
 /** PW R1 c: the wake carries the todo entry and the owner's instruction JSON-quoted. */
-const assertInstruction = (notice) => assert.ok(String(notice?.text).includes(QUOTED) && notice.text.includes(WAKE_TEXT.todo), 'instruction and todo entry: ' + notice?.text)
+const assertInstruction = (notice) => assert.ok(String(notice?.text).includes(QUOTED) && WAKE_ENTRY.has(notice.text, STATUS.todo), 'instruction and todo entry: ' + notice?.text)
 /** `count` wakes naming `id` since `mark`, each with its own dedupe key. */
 async function wakesWithKeys(tb, id, mark, count) {
   const found = await tb.wakesOf(id, mark)
@@ -40,12 +40,15 @@ row(world, 'TB-OWNER-DELIVERY-01', 'spent cycle', '(updated, PW R1 c, R3, R5 c) 
   await assertWakeView(tb, closed, STATUS.todo, NTW.wakeState.due)
   await tb.ok(TOOL.update, { id: active, status: STATUS.done })
   await tb.ownerTurn()
-  assertInstruction((await wakesWithKeys(tb, closed, mark, 2))[1])
+  const repeated = (await wakesWithKeys(tb, closed, mark, 2))[1]
+  assertInstruction(repeated)
+  // The wake prompt optimization: an owner instruction's repeat carries its count ("repeat 2" on its second wake).
+  assert.ok(repeated.text.includes(BOARD_WAKE.repeat(2)), 'the repeat count: ' + repeated.text)
   await tb.attach(closed, await worker(tb), TARGET.a.targetId)
   const left = await tb.noticeMark()
   await tb.ownerTurn()
   const text = String((await wakesWithKeys(tb, closed, left, 1))[0].text)
-  assert.ok(text.includes(WAKE_TEXT.inProgress) && !text.includes(WAKE_TEXT.todo) && !text.includes(QUOTED), 'R5 c: the in_progress entry only: ' + text)
+  assert.ok(WAKE_ENTRY.has(text, STATUS.inProgress) && !WAKE_ENTRY.has(text, STATUS.todo) && !text.includes(QUOTED), 'R5 c: the in_progress entry only: ' + text)
 })
 // R3 (review P2 "Wake content outlives its cause"): an instruction queued while busy whose task left todo is never sent.
 row(world, 'R3-P2-cause', 'queued while busy', 'two Reopens issued during a running turn, a session then attached to one of the reopened tasks in the same turn (in_progress): nothing interrupts the turn; once idle the other instruction is delivered once and no notice carries the resolved one', async (tb) => {
@@ -118,6 +121,7 @@ async function assertBatch(tb, mark, ids, evidence = []) {
   const found = await tb.wakes(mark)
   assert.equal(found.length, 1, 'one coordinator wake: ' + json(found))
   for (const part of [...ids, ...evidence]) assert.ok(String(found[0].text).includes(part), 'the merged wake has ' + part)
+  return found[0]
 }
 row(world, 'TBPICK-NUDGE-ST', 'busy → settled', '(updated, PW) while Fishball is busy a new and an edited Todo, send-back feedback and a dependency unlock wake nothing; after the busy turn the feedback and the unlock merge into one wake; a Reopen then wakes once; the next completed stop wakes once more for all standing conditions (the sent-back and reopened todo tasks with the owner\'s words, the unlocked block with its own entry) while the prompt lists the passive Todo (edited title, V3 Project id) and the reopened dependency as Todo', async (tb) => {
   const reviewing = await inProgressUnattached(tb, 'merge review')
@@ -148,7 +152,8 @@ row(world, 'TBPICK-NUDGE-ST', 'busy → settled', '(updated, PW) while Fishball 
   const from = (await managerRequests(tb)).length
   await tb.ownerTurn()
   // PW R1 b c, R2: every standing condition wakes again after a completed stop; the passive Todo never does.
-  await assertBatch(tb, repeated, [reviewing, waiting, prerequisite], [FLOW.feedback, QUOTED, WAKE_TEXT.blocked])
+  const again = await assertBatch(tb, repeated, [reviewing, waiting, prerequisite], [FLOW.feedback, QUOTED])
+  assert.ok(WAKE_ENTRY.has(again.text, STATUS.blocked), 'the unlocked block with its own entry: ' + again.text)
   assert.deepEqual((await tb.wakes(repeated)).filter((n) => n.text.includes(todo)), [], 'the passive Todo never wakes')
   // The latest manager model request lists the edited passive Todo and the reopened dependency, each with its Project.
   const requests = (await managerRequests(tb)).slice(from)

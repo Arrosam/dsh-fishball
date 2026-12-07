@@ -81,7 +81,9 @@ row(world, 'TBPS-R-03', 'reopen never attached', 'P2: a never-attached procedure
   assert.equal(t.status, STATUS.todo)
   for (const n of wakes) {
     assert.ok(n.text.includes(body.instruction), 'the owner\'s instruction: ' + n.text)
-    assert.ok(!n.text.includes(PARALLEL.instruction.todo) && entriesOfTask(n, id).length === 1, 'no step wakes on its own: ' + n.text)
+    // The wake prompt optimization: a step's own wake is a step line of its status (no fixed instruction any more).
+    const stepTodo = entriesOfTask(n, id).flat().some((l) => l.trim().startsWith(PARALLEL.bullet + 'step ') && l.includes(PARALLEL.stepStatus(STATUS.todo)))
+    assert.ok(!stepTodo && entriesOfTask(n, id).length === 1, 'no step wakes on its own: ' + n.text)
   }
 })
 

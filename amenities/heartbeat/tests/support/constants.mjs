@@ -2,7 +2,10 @@
  * Oracle values of the fishball-heartbeat suites, taken only from the requirements the lead relayed
  * (the user's words plus the derived row contract, the refinements of 2026-11-21/22 and the review
  * fixes of 2026-12-05): a turn that entered no step is neutral; plain setTimeout; remaining <= 0 is
- * overdue; work messages (user, fishball-event, schedule, another plugin's notice) make a turn real;
+ * overdue; work messages (user, fishball-event, schedule) make a turn real; D4 of the wake prompt optimization (the
+ * lead, 2026-12-08): a turn that admitted another plugin's notice (task board wake, undecided-request reminder) but
+ * no work message and made no tool call does not reset the count (+1 when it also admitted a heartbeat notice, else
+ * unchanged) and still moves the anchor to its end; such a turn with a tool call, or any work turn, resets it;
  * focus is an optional untyped field; a timer firing more than 5000 ms late is dropped with a
  * warning; the armed delay is capped at the interval. The package's modules are imported only
  * through their exported contracts (index.js, src/focus.js, src/turns.js, src/live-settings.js).
@@ -41,7 +44,7 @@ export const DSH = frozen({
   /** Logger types a failure may be logged at. */
   problemLevels: ['warn', 'error'],
   services: { tools: 'tools', profileContext: 'profileContext', instance: 'fishballInstance', appReady: 'appReady' },
-  event: { turnStart: 'turn/start', stepStart: 'step/start', stepEnd: 'step/end', userMessage: 'user/message', turnEnd: 'turn/end', inboxSpliced: 'agent/inbox/spliced' },
+  event: { turnStart: 'turn/start', stepStart: 'step/start', stepEnd: 'step/end', userMessage: 'user/message', toolCall: 'tool/call', turnEnd: 'turn/end', inboxSpliced: 'agent/inbox/spliced' },
   /** dsh-agent-loop's pending-input lists: inject/steer splice into next-step, followup into next-turn. */
   inbox: { nextStep: 'next-step', nextTurn: 'next-turn' },
   /** Surface placement every user/message append needs (dsh-session SurfaceIntent). */
@@ -107,6 +110,8 @@ export const SOURCE = frozen({
   heartbeat: { kind: 'fishball-notice', form: 'plugin', pluginId: PLUGIN_ID },
   /** Another plugin's notice: not a heartbeat. */
   otherPlugin: { kind: 'fishball-notice', form: 'plugin', pluginId: 'fbtest-other-plugin' },
+  /** fishball-core's undecided-request reminder (another plugin's notice, D4). */
+  pendingReminder: { kind: 'fishball-notice', form: 'plugin', pluginId: 'fishball-core-pending-requests' },
   /** core's event batch (one Fishball turn per batch; packages/core/contracts FISHBALL_EVENT sourceKind). */
   fishballEvent: { kind: 'fishball-event', events: [{ key: 'fbtest-key-1', eventId: 'fbtest-event-1', type: 'fbtest.event', targetId: 'fbtest-target' }] },
   /** core's reminders. */
@@ -130,6 +135,17 @@ export const TURN = frozen({
   heartbeatAndEvent: [SOURCE.heartbeat, SOURCE.fishballEvent],
   heartbeatAndSchedule: [SOURCE.heartbeat, SOURCE.schedule],
   heartbeatAndContexts: [SOURCE.runtimeContext, SOURCE.heartbeat, SOURCE.timeContext],
+  /** D4: other plugins' notices with no heartbeat notice and no work message. */
+  boardWake: [SOURCE.taskboard],
+  reminderOnly: [SOURCE.pendingReminder],
+  boardAndReminder: [SOURCE.taskboard, SOURCE.pendingReminder],
+  boardAndContexts: [SOURCE.runtimeContext, SOURCE.taskboard, SOURCE.timeContext],
+  /** D4: another plugin's notice beside a work message. */
+  boardAndUser: [SOURCE.taskboard, SOURCE.user],
+  boardAndEvent: [SOURCE.taskboard, SOURCE.fishballEvent],
+  reminderAndSchedule: [SOURCE.pendingReminder, SOURCE.schedule],
+  /** D4: a heartbeat notice beside another plugin's notice. */
+  heartbeatAndBoard: [SOURCE.heartbeat, SOURCE.taskboard],
   meowDream: [SOURCE.meowDream],
   /** A step with no user/message at all: "neither", so real. */
   stepOnly: [],
@@ -151,6 +167,9 @@ export const FIXTURE = frozen({
   homeDir: 'dsh-home',
   profileName: 'fishball',
   callIdPrefix: 'fbtest-call-',
+  /** D4: the one tool call a turn under test makes (a board tool Fishball calls), and its raw arguments. */
+  toolName: 'taskboard_update',
+  toolArguments: '{}',
   rejectMessage: 'fbtest notify refused',
   writeRejectMessage: 'fbtest focus write refused',
   /** Two focus writes racing for one file, and a third for another home. */
