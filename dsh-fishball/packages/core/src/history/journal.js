@@ -12,14 +12,14 @@ import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import { createDurableFiles, DURABLE, serialize } from './durable.js'
 import { HistoryError } from './errors.js'
 
-const { state: STATE, logCode: CODE } = HISTORY
+const { logCode: CODE } = HISTORY
 
 const JOURNAL = Object.freeze({
   // chat.json holds a session id and two short fields; anything larger is not ours (session.js's
   // established limit, which older cores still apply when they read the extended pointer).
   pointerChars: 4096,
-  /** Journal fields fixed for a generation's whole life. */
-  identity: Object.freeze(['version', 'generation', 'sourceSessionId', 'trigger']),
+  /** Journal fields fixed for a generation's whole life (§2.0: ids are written once, so no step can drop one). */
+  identity: Object.freeze(['version', 'generation', 'sourceSessionId', 'trigger', 'plannedDigest', 'frozen', 'archives', 'successor']),
   // HistoryError reasons.
   refused: 'transition',
   ownership: 'ownership',
@@ -28,14 +28,11 @@ const JOURNAL = Object.freeze({
   message: Object.freeze({ paths: 'history journal: directory and pointerFile must be absolute paths' }),
 })
 
-/** §2.3: the same or next state, the retry back to `planned` before the fence or to `archive-verified` from inside it, or a rollback before publication. */
+/** §2.0: an edge of HISTORY.transitions; `from` undefined is a new generation. */
 export function legalTransition(from, to) {
-  const row = Object.hasOwn(HISTORY.transitions, from) ? HISTORY.transitions[from] : undefined
-  if (row === undefined) return false
-  if (to === from || to === row.next) return true
-  if (to === STATE.planned && HISTORY.recovery.reuseArchives.includes(from)) return true
-  if (to === STATE.archiveVerified && HISTORY.recovery.fenced.includes(from)) return true
-  return to === STATE.rolledBack && from !== STATE.published
+  const { start, from: edges } = HISTORY.transitions
+  const next = from === undefined ? start : Object.hasOwn(edges, from) ? edges[from] : []
+  return next.includes(to)
 }
 
 export const generationOf = (pointer) => pointer.generation ?? HISTORY.firstGeneration
@@ -47,9 +44,10 @@ function validated(schema, value, code, reason = DURABLE.read.shape) {
 /** A usable id beside invalid history fields is a damaged pointer: session.js fails closed, never makes a second manager. */
 const pointerReason = (raw) => typeof raw?.[HISTORY.pointer.sessionId] === 'string' && raw[HISTORY.pointer.sessionId] !== '' ? JOURNAL.pointerFields : DURABLE.read.shape
 
+/** A legal edge that keeps every identity field; a failed abandoned attempt is never resumed (its boundary is not retried). */
 function admits(stored, next) {
-  if (stored === undefined) return next.state === STATE.pending
-  return legalTransition(stored.state, next.state) && JOURNAL.identity.every((key) => isDeepStrictEqual(stored[key], next[key]))
+  if (!legalTransition(stored?.state, next.state)) return false
+  return stored === undefined || (stored.failure === undefined && JOURNAL.identity.every((key) => isDeepStrictEqual(stored[key], next[key])))
 }
 
 /** `directory` is `<home>/fishball`, `pointerFile` its chat.json (both owned by session.js). */

@@ -1,7 +1,8 @@
 /**
- * The rotation's actions (ARCHITECTURE.md §2.3), each returning the journal in the next state, and the late-write check.
- * Add and switch only (§2.5 I1, I2): no action removes or rewrites anything that existed before it. A log produced by
- * generation p is described by p's seqmap; each published manifest holds the coverage p added. Generation 0 has neither.
+ * One rotation attempt's work (ARCHITECTURE.md §2.0): the plan in memory, the commit inside the fence (one staging
+ * journal naming every id, then each object and the switch), finish after publication, and the late-write check.
+ * Add and switch only (§2.5 I1, I2). A log produced by generation p is described by p's seqmap; each published
+ * manifest holds the coverage p added. Generation 0 has neither.
  */
 import { isDeepStrictEqual } from 'node:util'
 import { coverage } from './coverage.js'
@@ -18,15 +19,15 @@ import { selectionIn } from '../manager/session.js'
 const { state: STATE, logCode: CODE, rotation: ROTATION, log: LOG, event: EVENT } = HISTORY
 const { fault: FAULT } = ROTATION
 
-/** A crash: the faults port's (`error` is what it threw) or an uncertain durable write's; no failure policy handles it (§2.4). */
+/** A crash: the faults port's (`error` is what it threw) or an uncertain durable write's; no failure policy handles it. */
 export class Crash extends Error {
   constructor(error) { super(error?.message); Object.assign(this, { name: 'Crash', error }) }
 }
 
 /**
  * The coordinator's durable writes: the test-only faults port cuts before and after each `durably(point, fn)`. A
- * journal.js refusal (shape, ownership, an illegal edge; nothing written) is the step's failure; any other journal write
- * error may have renamed without making it durable, and a read-back proves nothing (§2.5 I7): a crash.
+ * journal.js refusal (shape, ownership, an illegal edge; nothing written) is the attempt's failure; any other journal
+ * write error may have renamed without making it durable, and a read-back proves nothing (§2.5 I7): a crash.
  */
 export function createWriter({ files, faults }) {
   const cut = async (point, phase) => { try { await faults?.({ point, phase }) } catch (error) { throw new Crash(error) } }
@@ -50,22 +51,20 @@ const messagesOf = (turns) => turns.reduce((count, { user, assistant }) => count
 /** Whether a log accepted a write after `head` (I6): any event but a resume's session/end-seed. seq is the index. */
 const acceptedWrite = (events, head) => events.slice(head + 1).some(({ type }) => type !== EVENT.endSeed)
 
-/** The marker a fence callback returns when the plan no longer matches the frozen log. */
-const STALE = Symbol('stale-plan')
+/** Whether a log ends inside a turn (the live manager is mid-turn): never a valid successor. */
+const openTurn = (events) => events.findLast(({ type }) => type === EVENT.turnStart || type === EVENT.turnEnd)?.type === EVENT.turnStart
+
 /** A generation whose manifest the pointer took: its coverage is archived for good. */
 const PUBLISHED = Object.freeze([STATE.published, STATE.done])
 
 export function createSteps(deps) {
-  const { files, durable, store, manager, registry, fence, query, projections, operational, newId, now, writer, logger } = deps
+  const { files, durable, store, manager, registry, query, projections, operational, newId, now, writer, logger } = deps
   const { durably, journal: write } = writer
-  /** Per generation: the plan (rebuilt from the log when absent) and, under the fence, the frozen log. */
-  const memo = new Map()
-  const memoOf = (generation) => memo.get(generation) ?? memo.set(generation, {}).get(generation)
 
   /**
    * `origin`: `sessionId` with the SeqMap of the generation that produced it; `previous`: what every published generation
    * archived. Each manifest holds only its own ranges (no copy per generation) and SourceRefs are global, so their union
-   * holds whichever session the pointer names (one moved back by hand included).
+   * holds whichever session the pointer names (one moved back by hand included). Abandoned attempts never count.
    */
   async function lineageOf(sessionId) {
     const previous = { sources: [] }
@@ -81,186 +80,114 @@ export function createSteps(deps) {
     return { previous, origin }
   }
 
-  const nextCoverage = async (sessionId, events) => lineageOf(sessionId).then(({ previous, origin }) => coverage(events, previous, origin))
-
-  /** The archive plan of `events` with one segment stored as `archiveId`, or undefined. */
-  async function planOf(journal, events, archiveId) {
-    const lineage = await lineageOf(journal.sourceSessionId)
+  /** What `events` of `sessionId` would archive now, with its lineage; undefined when nothing new is covered. */
+  async function coverageOf(sessionId, events) {
+    const lineage = await lineageOf(sessionId)
     const covered = coverage(events, lineage.previous, lineage.origin)
-    if (covered === undefined) return undefined
-    const turns = project(covered.covered, lineage.origin)
-    const { header: source } = await store.stat(journal.sourceSessionId)
-    // Deterministic, so a plan rebuilt after a restart re-stages the same archive (SessionStore.stage).
-    const header = { id: archiveId, cwd: source.cwd, createdAt: turns[0]?.time ?? events[covered.boundary.endSeq].time }
-    return {
-      generation: journal.generation, sourceSessionId: journal.sourceSessionId, frozenHead: events.at(-1).seq,
-      boundary: covered.boundary, turns, coverageAfter: covered.after, lineage, header, source,
-      segments: [{ sessionId: archiveId, turnRange: [0, turns.length], digest: eventsDigest(archiveEvents(turns, header)) }],
-      digest: eventsDigest([covered.boundary, turns]),
-    }
-  }
-
-  /** The journaled plan, rebuilt from the log at frozenHead after a restart; it must be the same plan. */
-  async function currentPlan(journal) {
-    const held = memoOf(journal.generation)
-    if (held.plan === undefined) {
-      const events = (await store.readCold(journal.sourceSessionId)).slice(0, journal.frozenHead + 1)
-      const plan = await planOf(journal, events, journal.archives[0]?.sessionId)
-      if (plan?.digest !== journal.plannedDigest) throw new HistoryError(CODE.verifyFailed, ROTATION.stale)
-      held.plan = plan
-    }
-    return held.plan
-  }
-
-  /** The successor of `log` under `id`, checked (§2.6, I3); a failed check is the step's failure. */
-  async function checkedSuccessor(log, plan, id, createdAt) {
-    const messageProjections = projections()
-    const built = successorEvents(log, {
-      sessionId: id, origin: plan.lineage.origin, policies: manager.policy, model: selectionIn(log), projections: messageProjections, createdAt,
-    })
-    required(await verifyContext(log, { id, events: built.events }, messageProjections, operational?.()))
-    required(verifyOwners(log, { origin: plan.lineage.origin, previous: plan.lineage.previous, turns: plan.turns }, { id, ...built }))
-    return built
+    return covered && { ...covered, lineage }
   }
 
   /**
-   * A plan over the log now, under a new archive id. Its successor is built and checked in memory first, so a declined
-   * rotation writes no archive (no disk and no duplicate search hits per compaction). The build is kept with the plan:
-   * a fence that freezes this very log stages it (the log is append-only, so the same head is the same log); a grown
-   * log is built and checked again. A turn still open defers: a log ending inside a turn is never a valid successor.
+   * The attempt's plan of `events` (§2.0 step 1), in memory only: the archive and the checked successor (§2.6, I3), so a
+   * declined rotation writes nothing. `prior` is the latest abandoned attempt: its archive id is reused for the same
+   * plannedDigest and its successor id and createdAt for the same head, so a retry rebuilds the very same sessions.
    */
-  async function freshPlan(journal) {
-    await manager.live()?.whenIdle()
-    const events = await store.readCold(journal.sourceSessionId)
-    const plan = await planOf(journal, events, newId(HISTORY.archiveIdPrefix))
-    if (plan === undefined) return plan
-    if (events.findLast(({ type }) => type === EVENT.turnStart || type === EVENT.turnEnd)?.type === EVENT.turnStart) throw deferred(ROTATION.defer.busy)
-    const draft = { id: newId(), createdAt: now(), head: plan.frozenHead }
-    return { ...plan, draft: { ...draft, built: await checkedSuccessor(events, plan, draft.id, draft.createdAt) } }
+  async function plan(sessionId, events, covered, prior) {
+    if (openTurn(events)) throw deferred(ROTATION.defer.busy)
+    const { boundary, lineage } = covered
+    const turns = project(covered.covered, lineage.origin)
+    const digest = eventsDigest([boundary, turns])
+    const head = events.at(-1).seq
+    const reuse = prior?.sourceSessionId === sessionId ? prior : undefined
+    const { header: source } = await store.stat(sessionId)
+    // Deterministic, so a reused id re-stages the same archive (SessionStore.stage).
+    const header = { id: reuse?.plannedDigest === digest ? reuse.archives[0].sessionId : newId(HISTORY.archiveIdPrefix), cwd: source.cwd, createdAt: turns[0]?.time ?? events[boundary.endSeq].time }
+    const kept = reuse?.frozen?.head === head ? reuse.successor : undefined
+    // One clock read: the header's createdAt and the title's start (owner Q11) are the same instant.
+    const successor = { id: kept?.sessionId ?? newId(), createdAt: kept?.createdAt ?? now() }
+    const messageProjections = projections()
+    const built = successorEvents(events, {
+      sessionId: successor.id, origin: lineage.origin, policies: manager.policy, model: selectionIn(events), projections: messageProjections, createdAt: successor.createdAt,
+    })
+    required(await verifyContext(events, { id: successor.id, events: built.events }, messageProjections, operational?.()))
+    required(verifyOwners(events, { origin: lineage.origin, previous: lineage.previous, turns }, { id: successor.id, ...built }))
+    const archive = archiveEvents(turns, header)
+    return {
+      sessionId, head, boundary, turns, digest, lineage, source, header, archive, coverageAfter: covered.after, successor: { ...successor, built },
+      segments: [{ sessionId: header.id, turnRange: [0, turns.length], digest: eventsDigest(archive) }],
+    }
   }
 
-  /** Journal `plan` (its archive ids before any is staged) and keep it for the later steps. */
-  async function adopt(journal, plan) {
-    memo.delete(journal.generation)
-    memoOf(journal.generation).plan = plan
-    // Each archive's intended digest is journaled with its id: the manifest and ownership checks compare it.
-    return write(journal, STATE.planned, { frozenHead: plan.frozenHead, plannedDigest: plan.digest, archives: plan.segments.map(({ sessionId, digest }) => ({ sessionId, intent: true, digest })) })
+  /**
+   * The staging journal (§2.0 step 3): every id with its digest and the frozen log, before any of them is created. The
+   * same attempt abandoned without failure (equal ids and frozen log) resumes in its own generation; else a new one.
+   */
+  async function record(plan, expected, prior) {
+    const { id, createdAt, built } = plan.successor
+    // No copy of the source is made (owner): its length and hash under the lease recognise it later (I4) and notice a late write (I6).
+    const frozen = { head: plan.head, ...await durable.digestOf(await logOf(plan.sessionId)) }
+    const intent = {
+      version: HISTORY.journalVersion, sourceSessionId: plan.sessionId, trigger: { compactionId: plan.boundary.compactionId, endSeq: plan.boundary.endSeq },
+      plannedDigest: plan.digest, frozen, archives: plan.segments.map(({ sessionId, digest }) => ({ sessionId, digest })),
+      successor: { sessionId: id, createdAt, stagedHead: built.events.at(-1).seq, digest: eventsDigest(built.events) },
+    }
+    const same = prior?.state === STATE.abandoned && prior.failure === undefined && isDeepStrictEqual(intent, pick(prior, intent))
+    return write(same ? prior : { ...intent, generation: await files.nextGeneration(expected) }, STATE.staging)
   }
 
-  const pointerOf = ({ successor, generation }) => ({ sessionId: successor.sessionId, generation, manifest: files.manifestRef(generation) })
-
-  const actions = {
-    async plan(journal) {
-      const plan = await freshPlan(journal)
-      if (plan === undefined) throw new HistoryError(CODE.verifyFailed, ROTATION.stale)
-      return adopt(journal, plan)
-    },
-
-    async stageArchives(journal) {
-      const plan = await currentPlan(journal)
-      const events = archiveEvents(plan.turns, plan.header)
-      await durably(FAULT.stage + plan.header.id, () => store.stage(plan.header, events))
-      const archives = journal.archives.map((archive) => ({ ...archive, staged: true, digest: plan.segments[0].digest }))
-      return write(journal, STATE.archived, { archives })
-    },
-
-    async verifyArchives(journal) {
-      const plan = await currentPlan(journal)
-      required(await verifyArchive(plan, { store, query, cwd: plan.header.cwd }))
-      return write(journal, STATE.archiveVerified, { archives: journal.archives.map((archive) => ({ ...archive, verified: true })) })
-    },
-
-    /** Quiesce, hold the fence and run `inside` (the fenced span); a stale plan is planned again, its archives orphaned. */
-    async fence(journal, inside) {
-      const plan = await currentPlan(journal)
-      await manager.live()?.whenIdle()
-      await admit(registry, journal.sourceSessionId)
-      const outcome = await manager.quiesce(() => fence.hold(journal.sourceSessionId, journal.frozenHead, async ({ events, keep }) => {
-        const fresh = coverage(events, plan.lineage.previous, plan.lineage.origin)
-        if (fresh?.boundary.compactionId !== plan.boundary.compactionId) return STALE
-        // The switch compares with the pointer as read here, under the lock, so one an older core rewrote (without
-        // history's fields) still names the source and is not taken for a competitor.
-        const current = await files.readPointer()
-        if (current?.sessionId !== journal.sourceSessionId) throw new HistoryError(CODE.publishFailed, ROTATION.moved)
-        Object.assign(memoOf(journal.generation), { frozen: events, expected: current })
-        // No copy of the source is made (owner): it is never written again, so its length and hash under the lease are
-        // enough to recognise it later (I4) and to notice a late write (I6).
-        const { bytes, sha256 } = await durable.digestOf(await logOf(journal.sourceSessionId))
-        const frozen = { head: events.at(-1).seq, bytes, sha256 }
-        // Fenced again over the same log (§2.4), the staged successor is kept: stageSuccessor rebuilds it equal.
-        const successor = isDeepStrictEqual(journal.frozen, frozen) ? journal.successor : undefined
-        const ended = await inside(await write(journal, STATE.fenced, { frozen, successor }))
-        // §2.5 Locks: the published source stays leased until the job ends.
-        if (ended.state === STATE.published) memoOf(journal.generation).lease = keep()
-        return ended
-      }))
-      if (outcome !== STALE) return outcome
-      // A stale plan's replacement, unless a compaction is still in progress (the archives stay valid until it ends).
-      const replanned = await freshPlan(journal)
-      if (replanned === undefined) throw deferred(ROTATION.stale)
-      return adopt(journal, replanned)
-    },
-
-    async stageSuccessor(journal) {
-      const plan = await currentPlan(journal)
-      const { frozen } = memoOf(journal.generation)
-      // The plan's checked build when the fence froze the log it was built from; else built and checked here.
-      const draft = journal.successor === undefined && plan.draft?.head === frozen.at(-1).seq ? plan.draft : undefined
-      const id = draft?.id ?? journal.successor?.sessionId ?? newId()
-      // One clock read: the header's createdAt and the title's start (owner Q11) are the same instant; a kept successor's own.
-      const createdAt = draft?.createdAt ?? (journal.successor && (await store.stat(id))?.header.createdAt) ?? now()
-      const built = draft?.built ?? await checkedSuccessor(frozen, plan, id, createdAt)
-      // Record before create (§2.1), with what it will hold: the ownership checks compare it.
-      const intent = { sessionId: id, stagedHead: built.events.at(-1).seq, digest: eventsDigest(built.events) }
-      journal = await write(journal, STATE.fenced, { successor: intent })
-      const { cwd, agentPreset } = plan.source
-      await durably(FAULT.stage + id, () => store.stage({ id, cwd, createdAt, ...(agentPreset === undefined ? {} : { agentPreset }) }, built.events))
-      const seqMap = await durably(FAULT.seqMap, () => files.writeSeqMap(journal.generation, built.seqMap))
-      const manifest = await durably(FAULT.manifest, () => files.writeManifest({
-        generation: journal.generation, previous: journal.sourceSessionId, current: id, frozenHead: frozen.at(-1).seq,
+  /**
+   * The archive, its verification, the successor, seqmap and manifest, then the switch (§2.5 I2): the commit point.
+   * `open()` throws once the coordinator closed, so a closing process never switches.
+   */
+  async function commit(journal, plan, expected, open) {
+    await durably(FAULT.stage + plan.header.id, () => store.stage(plan.header, plan.archive))
+    required(await verifyArchive(plan, { store, query, cwd: plan.header.cwd }))
+    const { cwd, agentPreset } = plan.source
+    const { id, createdAt, built } = plan.successor
+    await durably(FAULT.stage + id, () => store.stage({ id, cwd, createdAt, ...(agentPreset === undefined ? {} : { agentPreset }) }, built.events))
+    const written = {
+      seqMap: await durably(FAULT.seqMap, () => files.writeSeqMap(journal.generation, built.seqMap)),
+      // createdAt is the successor's: an attempt resumed in its generation rewrites the same bytes.
+      manifest: await durably(FAULT.manifest, () => files.writeManifest({
+        generation: journal.generation, previous: journal.sourceSessionId, current: id, frozenHead: plan.head,
         archives: journal.archives.map(({ sessionId, digest }) => ({ sessionId, digest, messages: messagesOf(plan.turns) })),
-        seqMap: HISTORY.files.seqMap, coverage: plan.coverageAfter, createdAt: now(),
-      }))
-      // What was checked above, as written: publish compares the stored files with it right before the switch.
-      memoOf(journal.generation).written = { seqMap, manifest }
-      return write(journal, STATE.successorStaged)
-    },
-
-    /** The commit point (§2.5 I2): blockers and written outputs are re-checked right before the rename; uncertain halts. */
-    async publish(journal) {
-      const ready = async () => {
-        await admit(registry, journal.sourceSessionId)
-        await unchanged(journal)
-      }
-      try {
-        await durably(FAULT.pointer, () => manager.publish(pointerOf(journal), memoOf(journal.generation).expected, ready))
-      } catch (error) {
-        throw error?.code === CODE.pointerUnknown ? new Crash(error) : error
-      }
-      return write(journal, STATE.published)
-    },
-
-    /** Reopen the successor as the manager, then move every reference to it (both idempotent: a crash reruns the step). */
-    async finish(journal) {
-      const live = await manager.reopen()
-      if (live?.id !== journal.successor.sessionId) throw new HistoryError(CODE.reopenFailed)
-      await rebind(journal)
-      return write(journal, STATE.done)
-    },
+        seqMap: HISTORY.files.seqMap, coverage: plan.coverageAfter, createdAt,
+      })),
+    }
+    // Blockers and the stored outputs are checked again right before the rename; an uncertain switch halts.
+    const ready = async () => {
+      open()
+      await admit(registry, journal.sourceSessionId)
+      await unchanged(journal, written)
+    }
+    const pointer = { sessionId: id, generation: journal.generation, manifest: files.manifestRef(journal.generation) }
+    try {
+      await durably(FAULT.pointer, () => manager.publish(pointer, expected, ready))
+    } catch (error) {
+      throw error?.code === CODE.pointerUnknown ? new Crash(error) : error
+    }
+    return write(journal, STATE.published)
   }
 
   /** I3 on the written outputs: archives and successor hold their journaled digests, seqmap and manifest what was written. */
-  async function unchanged({ generation, archives, successor }) {
-    const { written } = memoOf(generation)
+  async function unchanged({ generation, archives, successor }, written) {
     const logs = await Promise.all([...archives, successor].map(async ({ sessionId, digest }) => eventsDigest(await store.readCold(sessionId)) === digest))
-    const same = isDeepStrictEqual(await files.readSeqMap(generation), written?.seqMap) && isDeepStrictEqual(await files.readManifest(generation), written?.manifest)
+    const same = isDeepStrictEqual(await files.readSeqMap(generation), written.seqMap) && isDeepStrictEqual(await files.readManifest(generation), written.manifest)
     if (!same || logs.includes(false)) throw new HistoryError(CODE.verifyFailed, VERIFY.reason.parity)
+  }
+
+  /** Reopen the successor as the manager, then move every reference to it (both idempotent: a later job reruns this). */
+  async function finish(journal) {
+    const live = await manager.reopen()
+    if (live?.id !== journal.successor.sessionId) throw new HistoryError(CODE.reopenFailed)
+    await rebind(journal)
+    return write(journal, STATE.done)
   }
 
   /** The stored log file of a session (undefined once the owner removed it by hand). */
   const logOf = async (sessionId) => (await store.stat(sessionId))?.location?.path
 
-  /** Halt with every copy kept (a crash: start-up recovery then fails closed) unless `holds`. */
+  /** Halt with every copy kept (a crash) unless `holds`. */
   const ownedOr = (holds) => { if (!holds) throw new Crash(new HistoryError(CODE.corrupt, ROTATION.ownership)) }
 
   /** §2.5 I4: before any reference moves, the manifest agrees with the journal and both sessions hold their prefixes. */
@@ -268,8 +195,8 @@ export function createSteps(deps) {
     const { generation, sourceSessionId, successor, frozen, archives } = journal
     const manifest = await files.readManifest(generation).catch(() => undefined)
     const ids = (list) => list.map(({ sessionId, digest }) => [sessionId, digest])
-    ownedOr(manifest?.generation === generation && manifest.previous === sourceSessionId && manifest.current === successor?.sessionId
-      && manifest.frozenHead === frozen?.head && isDeepStrictEqual(ids(manifest.archives), ids(archives)))
+    ownedOr(manifest?.generation === generation && manifest.previous === sourceSessionId && manifest.current === successor.sessionId
+      && manifest.frozenHead === frozen.head && isDeepStrictEqual(ids(manifest.archives), ids(archives)))
     // The source: the first recorded bytes of its log file still hash as at the fence (later appends allowed). A source
     // the owner removed by hand (§2.6 clean-up) contradicts nothing.
     const log = await logOf(sourceSessionId)
@@ -288,15 +215,6 @@ export function createSteps(deps) {
     await durably(FAULT.rebind, () => registry.rebind({ from, to, createdAt: header.createdAt, seqMap: physicalSeqMap(seqMap, origin) }))
   }
 
-  /** At a job's end, every source lease kept past its fence; a refused release is logged, never thrown (not a crash). */
-  async function releaseAll() {
-    for (const { lease } of memo.values()) {
-      try { await lease?.release() } catch (error) { logger?.warn(LOG.leaseRelease, error?.name ?? String(error)) }
-    }
-    // A job's decoded source and plan are not kept past it (a later job rebuilds the plan from disk).
-    memo.clear()
-  }
-
   /** Per generation, the source log size last read for a late write: a grown log is read once per new size. */
   const lateRead = new Map()
 
@@ -308,5 +226,8 @@ export function createSteps(deps) {
     if (acceptedWrite(await store.readCold(source).catch(() => []), frozen.head)) logger?.warn(LOG.lateWrite, generation, source)
   }
 
-  return Object.freeze({ actions, late, nextCoverage, releaseAll })
+  return Object.freeze({ coverageOf, plan, record, commit, finish, late })
 }
+
+/** `value`'s fields named by `shape`'s keys (the identity record() compares). */
+const pick = (value, shape) => Object.fromEntries(Object.keys(shape).map((key) => [key, value[key]]))

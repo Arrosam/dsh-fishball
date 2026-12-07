@@ -8,42 +8,34 @@
 import { HOST } from '../events/constants.js'
 
 const STATE = Object.freeze({
-  pending: 'pending',
-  planned: 'planned',
-  archived: 'archived',
-  archiveVerified: 'archive-verified',
-  fenced: 'fenced',
-  successorStaged: 'successor-staged',
+  /** One attempt's intent list, written once inside the fence before any id it names is created (§2.0). */
+  staging: 'staging',
+  /** The pointer switch happened: from here a generation only goes forward. */
   published: 'published',
-  /** Terminal: the successor is the manager; every log is kept (§2.5 I1). */
+  /** Terminal: the successor is the manager and every reference moved; every log is kept (§2.5 I1). */
   done: 'done',
-  /** Terminal: a failure before publication (after it a generation only goes forward). */
-  rolledBack: 'rolled-back',
+  /** The attempt ended before the switch; every id it lists stays recorded and stored. With a failure its boundary is not retried. */
+  abandoned: 'abandoned',
 })
 
-/** The step table rotation.js runs (§2.3); recovery runs the same table, so a resumed generation runs the same code. */
+/**
+ * The journal's edges (§2.0). `start`: a new generation's first state (abandoned: an in-memory plan declined). An
+ * abandoned attempt without failure is resumed as staging only with every id and the frozen log unchanged (journal.js).
+ */
 const TRANSITIONS = Object.freeze({
-  [STATE.pending]: Object.freeze({ action: 'plan', next: STATE.planned }),
-  [STATE.planned]: Object.freeze({ action: 'stageArchives', next: STATE.archived }),
-  [STATE.archived]: Object.freeze({ action: 'verifyArchives', next: STATE.archiveVerified }),
-  [STATE.archiveVerified]: Object.freeze({ action: 'fence', next: STATE.fenced }),
-  [STATE.fenced]: Object.freeze({ action: 'stageSuccessor', next: STATE.successorStaged }),
-  [STATE.successorStaged]: Object.freeze({ action: 'publish', next: STATE.published }),
-  [STATE.published]: Object.freeze({ action: 'finish', next: STATE.done }),
-})
-
-/** settle's groups (§2.4): a crash continues `reuseArchives` (re-staging is idempotent), fences `fenced` again from archive-verified. */
-const RECOVERY = Object.freeze({
-  reuseArchives: Object.freeze([STATE.pending, STATE.planned, STATE.archived, STATE.archiveVerified]),
-  fenced: Object.freeze([STATE.fenced, STATE.successorStaged]),
-  terminal: Object.freeze([STATE.done, STATE.rolledBack]),
+  start: Object.freeze([STATE.staging, STATE.abandoned]),
+  from: Object.freeze({
+    [STATE.staging]: Object.freeze([STATE.published, STATE.abandoned]),
+    [STATE.abandoned]: Object.freeze([STATE.staging]),
+    [STATE.published]: Object.freeze([STATE.done]),
+  }),
 })
 
 /** Log and failure codes (journal `failure.code`, diagnostics). Never message content. */
 const LOG_CODE = Object.freeze({
   searchDisabled: 'history-search-disabled', // content search is off: no switch, logged once, coordinator idle
   idConflict: 'history-id-conflict', // a staged id already holds another log
-  pointerUnknown: 'history-pointer-unknown', // the pointer names neither source nor successor: fail closed
+  pointerUnknown: 'history-pointer-unknown', // the switch's folder fsync failed: the coordinator stops, the next start reads the disk
   noSpace: 'history-no-space', // ENOSPC
   corrupt: 'history-corrupt', // a stored file or log differs from its journaled digest
   unknownEvent: 'history-unknown-event', // the frozen log holds a required event type this DSH does not know
@@ -51,7 +43,7 @@ const LOG_CODE = Object.freeze({
   verifyFailed: 'history-verify-failed',
   publishFailed: 'history-publish-failed',
   reopenFailed: 'history-reopen-failed',
-  deferred: 'history-deferred', // a fence precondition failed: the step waits; never journaled
+  deferred: 'history-deferred', // a precondition failed: the attempt waits (journaled only as an abandoned attempt without failure)
   stepFailed: 'history-step-failed', // an error without a history code (a host error, a RebindError)
   ownerGap: 'history-owner-gap', // §2.5 I3
 })
@@ -60,11 +52,11 @@ const LOG_CODE = Object.freeze({
 const LOG = Object.freeze({
   searchDisabled: 'history trim is idle: DSH content search is off (%s)',
   deferred: 'history trim deferred for %s: %s',
-  failed: 'history trim generation %d failed at %s (%s)',
+  failed: 'history trim generation %d abandoned (%s)',
   lateWrite: 'history trim generation %d: the replaced session %s accepted a write after the switch; it stays there',
-  pointerUnknown: 'the manager pointer names neither generation %d session (%s); the manager is not activated',
   rowAbsent: 'history trim starts nothing: the manager\'s preset has no %s row (an owner patch replaced its plugins)',
-  recovered: 'history trim generation %d recovered from %s (%s)',
+  recovered: 'history trim generation %d: %s → %s at settle',
+  starved: 'history trim skipped %d attempts in a row; it retries from scratch when the manager is quiet',
   jobFailed: 'history trim job failed (%s)',
   leaseRelease: 'history trim could not release the old session\'s write lease (%s)',
   stopped: 'history trim stopped in this process (%s); every copy is kept, the next start decides',
@@ -73,13 +65,17 @@ const LOG = Object.freeze({
 /** The coordinator's vocabulary: deferral and failure reasons, crash-test fault points. Diagnostics only. */
 const ROTATION = Object.freeze({
   defer: Object.freeze({
-    busy: 'busy', notOwned: 'not-owned', lock: 'lock', lease: 'lease', head: 'head', blockersSeparator: ',',
+    busy: 'busy', notOwned: 'not-owned', lock: 'lock', lease: 'lease', head: 'head', closed: 'closed', blockersSeparator: ',',
     /** fence.js admit: blockers that do not answer within blockersMs defer (a participant queue waiting on the quiesce). */
     blockersLate: 'blockers-late', blockersMs: 10_000,
   }),
-  stale: 'stale-plan', // the plan no longer matches the log (verifyFailed)
-  moved: 'pointer-moved', // the pointer no longer names the source (publishFailed)
+  moved: 'pointer-moved', // the pointer no longer names the source (a deferral before the commit, publishFailed at the switch)
   ownership: 'ownership', // §2.5 I4 (corrupt)
+  /**
+   * §2.0 bounded retries: after an attempt that did not publish, none starts before backoffMs (notices inside the window
+   * end their job); every warnEvery-th consecutive skipped attempt is logged with the count (LOG.starved).
+   */
+  retry: Object.freeze({ backoffMs: 60_000, warnEvery: 10 }),
   /** Fault points (test-only port): awaited with {point, phase} around each durable write. */
   fault: Object.freeze({
     journal: 'journal:', stage: 'stage:', seqMap: 'seqmap', manifest: 'manifest', pointer: 'pointer', rebind: 'rebind',
@@ -121,7 +117,6 @@ export const HISTORY = Object.freeze({
   services: Object.freeze({ agentPresets: 'agentPresets', sessionPersistence: 'sessionPersistence', sessionQuery: 'sessionQuery', workspaceRegistry: 'workspaceRegistry', projectionCache: 'sessionProjectionCache', sessions: 'sessions', sessionProjections: 'sessionProjections' }),
   state: STATE,
   transitions: TRANSITIONS,
-  recovery: RECOVERY,
   firstGeneration: 0, // a pointer without `generation` (never rotated), as older cores wrote it
   files: Object.freeze({
     directory: 'history',

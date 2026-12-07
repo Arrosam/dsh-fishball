@@ -47,21 +47,18 @@ export const ManifestSchema = Schema.object({
   createdAt: Schema.natural().required(),
 })
 
+/** A journal (§2.0): its ids, digests and frozen log are written once, before anything they name is created. */
 export const JournalSchema = Schema.object({
   version: Schema.const(HISTORY.journalVersion).required(),
   generation: seq().required(),
   state: states.required(),
   sourceSessionId: id().required(),
   trigger: Schema.object({ compactionId: id().required(), endSeq: seq().required() }).required(),
-  frozenHead: seq(),
   plannedDigest: id(),
-  // The source at the fence (§2.3): head and log file bytes and sha256, compared by the I4 and I6 checks.
-  frozen: optional(Schema.object({ head: seq().required(), bytes: Schema.natural(), sha256: id() })),
-  // Every id is recorded with `intent` before the object it names is created (§2.1 "record before create").
-  archives: Schema.array(Schema.object({
-    sessionId: id().required(), intent: Schema.const(true).required(), staged: Schema.const(true), verified: Schema.const(true), digest: id(),
-  })).required(),
-  successor: optional(Schema.object({ sessionId: id().required(), stagedHead: seq(), digest: id() })),
-  failure: optional(Schema.object({ code: Schema.union(Object.values(HISTORY.logCode)).required(), at: states.required() })),
+  // The source at the fence: head and log file bytes and sha256, compared by the I4 and I6 checks.
+  frozen: optional(Schema.object({ head: seq().required(), bytes: Schema.natural().required(), sha256: id().required() })),
+  archives: Schema.array(Schema.object({ sessionId: id().required(), digest: id().required() })).required(),
+  successor: optional(Schema.object({ sessionId: id().required(), createdAt: Schema.natural().required(), stagedHead: seq().required(), digest: id().required() })),
+  failure: optional(Schema.object({ code: Schema.union(Object.values(HISTORY.logCode)).required() })),
   updatedAt: Schema.natural().required(),
 })
