@@ -5,16 +5,16 @@
  *
  * PS-TB is meaningful only if it fails where the condition is absent. `--against` cannot show that here
  * (it swaps only the package under test, this integration package), so a controlled world stands in:
- * the taskboard's row switched off through DSH's plugin manager (then on again), and a second home where
- * it is not installed at all, must carry no taskboard topic while core's topics stay.
+ * the taskboard's row switched off through DSH's plugin manager (then on again) must carry no taskboard
+ * topic while core's topics stay. A home without the taskboard no longer exists: fishball-core bundles it
+ * and inserts its row (850350ec), so the former "not installed" row of PS-TB-DT-01 is withdrawn.
  */
 import assert from 'node:assert/strict'
-import { scenario } from 'fishball-test-helpers/dsh-world'
-import { HOME, LANG, TASKBOARD, TOPIC, TOPICS } from '../constants.mjs'
+import { LANG, TASKBOARD, TOPIC, TOPICS } from '../constants.mjs'
 import { NAMES } from '../support/names.mjs'
-import { EXTENSION, corePackages, readBoard } from '../support/world.mjs'
+import { readBoard } from '../support/world.mjs'
 import { atOpen, framesOf, hasTopics, quiet, show, topicsOf, withWire } from '../support/wire.mjs'
-import { StreamArea, collected } from './area.mjs'
+import { StreamArea } from './area.mjs'
 
 /** A board view without its read-time clock (TASKBOARD.clock), so a frame and a GET of one revision compare equal. */
 const timeless = (board) => { const { [TASKBOARD.clock]: _clock, ...rest } = board ?? {}; return rest }
@@ -53,22 +53,10 @@ export class BoardArea extends StreamArea {
   }
 
   rows() {
-    // A second home, fishball-taskboard never installed: the controlled world of PS-TB-DT-01.
-    const unbound = scenario(HOME.unbound, [async (boot, f) => {
-      const h = await boot()
-      f.rows = await h.call('rows', { ids: [NAMES.taskboardRow] })
-      f.atOpen = await atOpen(h, TOPICS.base)
-    }], { packages: corePackages(), extension: EXTENSION })
-
     this.test('PS-TB-DT-01', 'bound', 'fishball-taskboard bound: the carrier sends its board topic at open; the board frame equals GET /api/fishball-taskboard/board', async () => {
       const f = await this.read('atOpen', 'board')
       assert.ok(hasTopics(f.atOpen, [TOPIC.taskboard]), 'missing taskboard topic: ' + show(topicsOf(f.atOpen)))
       assert.deepEqual(comparable(framesOf(f.atOpen, TOPIC.taskboard)[0]), expected(f.manager, f.board))
-    })
-    this.test('PS-TB-DT-01', 'not installed', 'controlled world, fishball-taskboard not installed: the carrier sends only asks and strip', async () => {
-      const f = collected(await unbound(), ['atOpen', 'rows'])
-      assert.equal(f.rows[0].present, false, 'precondition: no taskboard row ' + show(f.rows))
-      assert.deepEqual(topicsOf(f.atOpen.messages), TOPICS.base)
     })
     this.test('PS-TB-ST-01', 'row off → on', "controlled world: fishball-taskboard's row off → a new carrier has only asks and strip; on again → the taskboard topic returns", async () => {
       const f = await this.read('whenOff', 'whenOn', 'offRows')

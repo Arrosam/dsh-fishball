@@ -114,5 +114,5 @@ export const TB_PAGE = Object.freeze({
   titles: Object.freeze({ first: 'fbtest-conn task first', second: 'fbtest-conn task second', hidden: 'fbtest-conn task while hidden' }),
   invalid: Object.freeze([['null', null], ['a string', 'fbtest-not-a-board']]),
 })
-export const HOME = Object.freeze({ stream: 'fbps', unbound: 'fbps-unbound' })
+export const HOME = Object.freeze({ stream: 'fbps' })
 export const fakeFrame = (i, n = 0) => ({ fbtest: i, n })
