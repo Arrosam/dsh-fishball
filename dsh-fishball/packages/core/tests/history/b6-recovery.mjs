@@ -2,7 +2,9 @@
  * HT-REC and HT-CRASH (ARCHITECTURE.md §2.4 settle table, §5.3) over the B6 rig. REC-DT-01: the settle table without a
  * failure, one row per class boundary (a real run cut after the state's journal write, then the pointer changed).
  * CRASH-ST-01: one fault point per settle class (every point is a fuzz crash fault): the crash propagates unchanged, a
- * fresh process recovers per the table, then a done generation, one resumable pointer, nothing deleted.
+ * fresh process recovers per the table (a crash in the fenced span fences again in the same generation, review round 7
+ * P1), then a done generation, one resumable pointer, one copy of the first owner message, nothing deleted. REC-ST-02:
+ * a published generation changed by hand (chat.json deleted, the source removed or rewritten).
  */
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'

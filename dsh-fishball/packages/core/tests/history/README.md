@@ -103,3 +103,13 @@ after done; a shadowed owner message). Mutation runs (review round 7): dropping 
 | R5 the pointer switch | HT-V3-PUB-DT-03, HT-V3-DUR-ST-01, ST-03 |
 | R6 fence exclusive per async chain | HT-FEN-ST-04 |
 | R7 plan mode carried, decline at the plan step | HT-SST-DT-01, HT-V3-R5-STATE-*, HT-V3-OWN-ST-01, HT-VER-DT-05 |
+
+## Round-7 regressions (failing first on the commit before each change)
+
+| finding | cases |
+|---|---|
+| P1 a fenced-span deferral or crash re-plans a new archive | HT-ROT-ST-13, HT-REC-DT-01 (fenced rows), HT-CRASH-ST-01 (journal:fenced, stage:successor, manifest), HT-JNL-ST-01/03 |
+| P2-1 a torn archive write fails the generation | HT-STO-ST-04 |
+| P2-2 manifest coverage copied per generation | HT-COV-ST-02, BVA-02, EP-01 |
+| P3 moved back to the source, published changed by hand | HT-ROT-ST-14, HT-REC-ST-02 |
+| P2-3 oracle blind to dedupe, rebind, verifyOwners | HT-V3-FUZZ-SC (+ copies and rebind checks on every seed) |
