@@ -143,7 +143,7 @@ function mergeRanges(ranges) {
   return merged
 }
 
-/** §2.2: `{covered, boundary, after}`, or undefined when nothing new is eligible. `previous` is a CoverageSchema. */
+/** §2.2: `{covered, boundary, after}`, or undefined when nothing new is eligible. `previous` is every earlier generation's coverage. */
 export function coverage(events, previous = NOTHING_COVERED, origin) {
   const latest = latestCompaction(events)
   if (latest === undefined || latest.compactionId === previous.lastCompactionId) return undefined
@@ -158,8 +158,9 @@ export function coverage(events, previous = NOTHING_COVERED, origin) {
   return {
     covered: withPairs(events, originals),
     boundary: { ...latest, settledSeq: settled.seq },
+    // Only this generation's ranges (a manifest never copies earlier ones; steps.js lineageOf unites them).
     after: {
-      sources: mergeRanges([...previous.sources, ...refs.map(({ sessionId, seq }) => ({ sessionId, fromSeq: seq, toSeq: seq }))]),
+      sources: mergeRanges(refs.map(({ sessionId, seq }) => ({ sessionId, fromSeq: seq, toSeq: seq }))),
       lastCompactionId: latest.compactionId,
     },
   }

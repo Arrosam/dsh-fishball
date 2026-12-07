@@ -58,12 +58,12 @@ const expand = (sources) => sources.flatMap((r) => span(r.fromSeq, r.toSeq).map(
 const sorted = (seqs) => [...seqs].sort((a, b) => a - b)
 
 /**
- * after.sources holds exactly the expected refs plus previous.sources, as canonical ranges: sorted by
- * sessionId then fromSeq, overlapping or adjacent ranges merged.
+ * after.sources holds exactly the expected refs, never previous.sources (each manifest stores only its own generation's
+ * ranges, review round 7 P2-2), as canonical ranges: sorted by sessionId then fromSeq, overlapping or adjacent ranges merged.
  */
-function assertSources(sources, refs, previous) {
+function assertSources(sources, refs) {
   assert.ok(Array.isArray(sources), 'after.sources is not an array')
-  assert.deepEqual(new Set(expand(sources)), new Set([...refs.map(key), ...expand(previous.sources ?? [])]), 'after.sources covers other refs')
+  assert.deepEqual(new Set(expand(sources)), new Set(refs.map(key)), 'after.sources covers other refs')
   sources.forEach((range, i) => {
     assert.ok(range.fromSeq <= range.toSeq, 'range ' + JSON.stringify(range))
     const before = sources[i - 1]
@@ -87,7 +87,7 @@ async function check(b, expect, previous = REQ.empty, origin = originOf()) {
   out.covered.forEach((event) => assert.deepEqual(plain(event), plain(events[event.seq]), 'covered event ' + event.seq + ' differs from the log'))
   assert.equal(out.after?.lastCompactionId, expect.boundary.compactionId)
   if (expect.sources) assert.deepEqual(plain(out.after.sources), expect.sources)
-  assertSources(out.after.sources, expect.refs, previous)
+  assertSources(out.after.sources, expect.refs)
 }
 
 /** The decision-table log: base, then tokens (BRACKET names or a settle) in order inside turn 3. */
@@ -160,12 +160,10 @@ export function registerCoverageCases() {
   // ============================================================== BVA: after.sources ranges, empty coverage
   const B = FIX.session
   for (const [row, previous, sources, drop] of [
+    // Only this generation's refs, merged among themselves; previous ranges are never copied in (review round 7 P2-2).
     ['no previous', REQ.empty, [[B, 3, 4], [B, 9, 10], [B, 12, 12], [B, 15, 15]], []],
-    ['adjacent previous merges', { sources: [{ sessionId: B, fromSeq: 5, toSeq: 8 }] }, [[B, 3, 10], [B, 12, 12], [B, 15, 15]], []],
-    ['gap of one stays apart', { sources: [{ sessionId: B, fromSeq: 6, toSeq: 7 }] }, [[B, 3, 4], [B, 6, 7], [B, 9, 10], [B, 12, 12], [B, 15, 15]], []],
-    ['other session sorts first', { sources: [{ sessionId: FIX.sortsFirst, fromSeq: 1, toSeq: 2 }] },
-      [[FIX.sortsFirst, 1, 2], [B, 3, 4], [B, 9, 10], [B, 12, 12], [B, 15, 15]], []],
-    ['overlapping previous drops covered refs', { sources: [{ sessionId: B, fromSeq: 4, toSeq: 11 }] }, [[B, 3, 12], [B, 15, 15]], [4, 9, 10]],
+    ['disjoint previous (adjacent, a gap of one, another session) is not copied', { sources: [{ sessionId: B, fromSeq: 5, toSeq: 8 }, { sessionId: FIX.sortsFirst, fromSeq: 1, toSeq: 2 }] }, [[B, 3, 4], [B, 9, 10], [B, 12, 12], [B, 15, 15]], []],
+    ['overlapping previous drops covered refs', { sources: [{ sessionId: B, fromSeq: 4, toSeq: 11 }] }, [[B, 3, 3], [B, 12, 12], [B, 15, 15]], [4, 9, 10]],
   ]) {
     caseTest('HT-COV-BVA-02', row, 'after.sources with ' + row + ' is ' + JSON.stringify(sources), async () => {
       const { b, expect } = scripted(['completed', S.message])

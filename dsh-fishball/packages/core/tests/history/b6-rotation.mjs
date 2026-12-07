@@ -321,6 +321,22 @@ export function registerRotationCases() {
     await proc.rotation.close()
   })
 
+  // ============================================================== the pointer moved back by hand (ST, review round 7 P3)
+  caseTest('HT-ROT-ST-14', 'done, the source moved back by hand', 'after done, chat.json moved back to the generation-0 source by hand: its next jobs archive nothing again (every published manifest\'s coverage counts), no new generation', async () => {
+    const rig = await rigOf()
+    const first = await rig.start()
+    await rig.until(SETTLED)
+    await first.rotation.close()
+    await rig.writePointer({ sessionId: rig.source })
+    const ids = rig.store.ids()
+    const proc = await rig.start()
+    proc.rotation.notice(LOG().trigger)
+    await rig.quiet()
+    assert.deepEqual(await rig.generations(), [1])
+    assert.deepEqual(rig.store.ids(), ids, 'archived again')
+    await proc.rotation.close()
+  })
+
   // ============================================================== failure policy (DT)
   for (const [row, setup, maybeOptions, maybeExpected] of FAILURES) {
     const [options, expected] = maybeExpected === undefined ? [{}, maybeOptions] : [maybeOptions, maybeExpected]

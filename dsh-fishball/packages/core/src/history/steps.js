@@ -1,7 +1,7 @@
 /**
  * The rotation's actions (ARCHITECTURE.md §2.3), each returning the journal in the next state, and the late-write check.
  * Add and switch only (§2.5 I1, I2): no action removes or rewrites anything that existed before it. A log produced by
- * generation p is described by p's manifest (coverage) and seqmap; lineageOf finds them. Generation 0 has neither.
+ * generation p is described by p's seqmap; each published manifest holds the coverage p added. Generation 0 has neither.
  */
 import { isDeepStrictEqual } from 'node:util'
 import { coverage } from './coverage.js'
@@ -30,6 +30,8 @@ const acceptedWrite = (events, head) => events.slice(head + 1).some(({ type }) =
 
 /** The marker a fence callback returns when the plan no longer matches the frozen log. */
 const STALE = Symbol('stale-plan')
+/** A generation whose manifest the pointer took: its coverage is archived for good. */
+const PUBLISHED = Object.freeze([STATE.published, STATE.done])
 
 export function createSteps(deps) {
   const { files, durable, store, manager, registry, fence, query, projections, operational, newId, now, writer, logger } = deps
@@ -38,14 +40,23 @@ export function createSteps(deps) {
   const memo = new Map()
   const memoOf = (generation) => memo.get(generation) ?? memo.set(generation, {}).get(generation)
 
-  /** The coverage and SeqMap of the generation that produced `sessionId`, and that generation (p). */
+  /**
+   * `origin`: `sessionId` with the SeqMap of the generation that produced it; `previous`: what every published generation
+   * archived. Each manifest holds only its own ranges (no copy per generation) and SourceRefs are global, so their union
+   * holds whichever session the pointer names (one moved back by hand included).
+   */
   async function lineageOf(sessionId) {
-    for (const generation of (await files.generations()).reverse()) {
+    const previous = { sources: [] }
+    const origin = { sessionId }
+    for (const generation of await files.generations()) {
       const manifest = await files.readManifest(generation)
-      if (manifest?.current !== sessionId) continue
-      return { generation, previous: manifest.coverage, origin: { sessionId, seqMap: await files.readSeqMap(generation) } }
+      if (manifest === undefined || !PUBLISHED.includes((await files.readJournal(generation))?.state)) continue
+      previous.sources.push(...manifest.coverage.sources)
+      if (manifest.current !== sessionId) continue
+      previous.lastCompactionId = manifest.coverage.lastCompactionId
+      origin.seqMap = await files.readSeqMap(generation)
     }
-    return { origin: { sessionId } }
+    return { previous, origin }
   }
 
   async function nextCoverage(sessionId, events) {

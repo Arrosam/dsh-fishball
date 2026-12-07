@@ -90,7 +90,7 @@ Round 6 narrowed the feature (owner decision, 2026-12-07): **after publication a
 
 - `<home>/fishball/chat.json`: `{ sessionId, generation?, manifest? }`. `sessionId` alone is generation 0 (what older cores wrote and still read). A usable `sessionId` beside invalid history fields fails closed.
 - `history/<g>/journal.json`: `{ version: 1, generation, state, sourceSessionId, trigger: { compactionId, endSeq }, frozenHead?, plannedDigest?, frozen?: { head, bytes, sha256 }, archives: [{ sessionId, intent, staged?, verified?, digest? }], successor?: { sessionId, stagedHead?, digest? }, failure?: { code, at }, updatedAt }`. Every id is journaled with its intended digest **before** the object it names is created. A journal outside its own folder or naming one session twice is `history-corrupt`; any unknown state (an earlier build's `backed-up`, v2's `cleaned`, `paused`) fails closed the same way.
-- `history/<g>/manifest.json` (`previous`, `current`, `frozenHead`, archives with digests and message counts, `coverage`) and `seqmap.json` (carried events by original `SourceRef`, renumbered turns). A generation is write-once; the next attempt takes `nextGeneration()`.
+- `history/<g>/manifest.json` (`previous`, `current`, `frozenHead`, archives with digests and message counts, `coverage`: only the `SourceRef` ranges this generation archived, never a copy of earlier ones; the coordinator unites every published generation's ranges, so a pointer moved back by hand to an older session archives nothing twice) and `seqmap.json` (carried events by original `SourceRef`, renumbered turns). A generation is write-once; the next attempt takes `nextGeneration()`.
 
 ### 2.2 Builders (pure)
 
