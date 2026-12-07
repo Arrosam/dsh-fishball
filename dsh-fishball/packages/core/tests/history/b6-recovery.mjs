@@ -7,15 +7,15 @@
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { B6, LOG, REQ, assertNothingDeleted, hostError, nth, rejectsHistory, rigOf, stateIndex } from './b6-fixtures.mjs'
+import { B6, LOG, REQ, assertNothingDeleted, hostError, nth, planOracle, rejectsHistory, rigOf, stateIndex } from './b6-fixtures.mjs'
 
 const SETTLED = Object.freeze([REQ.done, REQ.rolledBack])
 const CONTINUE_MS = 20000
 
-/** [point, phase] per settle class after the crash: keep, keep with verified archives reused, roll back (in the fenced span, and right before the switch), published, forward; ids are placeholders resolved per run. */
+/** [point, phase] per settle class after the crash: keep, keep with verified archives reused, re-fence (in the fenced span: after the fence, the successor staged, before the manifest, right before the switch), published, forward; ids are placeholders resolved per run. */
 const POINTS = Object.freeze([
-  ['journal:pending', 'after'], ['journal:archive-verified', 'after'], ['journal:fenced', 'after'], ['pointer', 'before'],
-  ['pointer', 'after'], ['journal:published', 'after'], ['rebind', 'before'],
+  ['journal:pending', 'after'], ['journal:archive-verified', 'after'], ['journal:fenced', 'after'], ['stage:<successor>', 'after'], ['manifest', 'before'],
+  ['pointer', 'before'], ['pointer', 'after'], ['journal:published', 'after'], ['rebind', 'before'],
 ])
 
 /** One successful run with a recording faults port: its points (normalized) and the ids to normalize with. */
@@ -39,7 +39,7 @@ function classOf(journal, pointer) {
   // done + any pointer is left alone; published + source fails closed (a crash never leaves the latter).
   if (REQ.recovery.terminal.includes(s)) return 'nothing'
   if (owner === 'source' && REQ.recovery.keep.includes(s)) return 'keep'
-  if (owner === 'source' && REQ.recovery.fenced.includes(s)) return 'rollBack'
+  if (owner === 'source' && REQ.recovery.fenced.includes(s)) return 'refence'
   if (owner === 'successor' && s === 'successor-staged') return 'published'
   if (owner === 'successor' && s === 'published') return 'forward'
   return 'failClosed'
@@ -60,12 +60,13 @@ async function assertRecovered(rig, cls, before) {
     case 'nothing': case 'keep':
       assert.deepEqual(now, before, 'recovery changed something')
       break
-    case 'rollBack':
-      // fenced … successor-staged + source after a crash: rolled-back without failure; nothing is undone, orphans stay.
-      assert.equal(j.state, REQ.rolledBack)
-      assert.equal(j.failure, undefined, 'a crash rollback records no failure')
+    case 'refence':
+      // fenced … successor-staged + source after a crash: back to archive-verified in the same generation, its verified
+      // archives and staged successor kept (no new archive id per crash, review round 7 P1); nothing is undone.
+      assert.deepEqual({ ...j, state: undefined, updatedAt: undefined }, { ...before.journal, state: undefined, updatedAt: undefined })
+      assert.equal(j.state, 'archive-verified')
       assert.deepEqual(now.pointer, { sessionId: rig.source })
-      assert.ok(stored(rig.source) && stored(B6.unrelated))
+      assert.deepEqual(now.ids, before.ids)
       break
     case 'published':
       // successor-staged + successor: the swap happened, journal published, then finish.
@@ -91,6 +92,10 @@ async function assertFinal(rig, proc, crashed, generation, original) {
   assert.deepEqual(rig.store.ids(), [...new Set([...crashed.ids, ...j.archives.map((a) => a.sessionId), j.successor.sessionId])].sort(), 'a session deleted or an extra one created')
   assert.deepEqual(await rig.sourceDigest(), original, 'the source log changed')
   for (const p of rig.participants) assert.equal(p.changes.at(-1)?.to, j.successor.sessionId, p.id + ' names the manager')
+  // Exactly one stored copy of the first archived owner message (review round 7 P1): a crash never re-archives it.
+  const first = JSON.stringify((await planOracle(LOG().events, rig.source)).turns.find((turn) => turn.user).user.blocks[0].text)
+  const copies = rig.store.ids().filter((id) => id !== rig.source && id !== B6.unrelated && JSON.stringify(rig.store.archives.get(id).events).includes(first))
+  assert.deepEqual(copies, j.archives.map((a) => a.sessionId), 'copies of the first owner message')
   assert.equal(proc.manager.live()?.id, j.successor.sessionId)
 }
 
@@ -110,8 +115,8 @@ const ROWS = [
   ['rolled-back (with failure), source', full((rig) => { rig.store.fail.stage = nth(1, hostError()) }), undefined, 'nothing'],
   ['pending, source', cut('journal:pending'), undefined, 'keep'],
   ['archive-verified, source', cut('journal:archive-verified'), undefined, 'keep'],
-  ['fenced, source', cut('journal:fenced'), undefined, 'rollBack'],
-  ['successor-staged, source', cut('journal:successor-staged'), undefined, 'rollBack'],
+  ['fenced, source', cut('journal:fenced'), undefined, 'refence'],
+  ['successor-staged, source', cut('journal:successor-staged'), undefined, 'refence'],
   ['successor-staged, successor (the swap was durable)', cut('pointer'), undefined, 'published'],
   ['published, successor', cut('journal:published'), undefined, 'forward'],
   ['pending, a pointer naming another session', cut('journal:pending'), other, 'failClosed'],
@@ -194,10 +199,9 @@ export function registerRecoveryCases() {
         await rig.until([REQ.done], at + 'done after resume', CONTINUE_MS)
         proc.rotation.notice(LOG().trigger)
         await rig.quiet()
-        // A cut before the switch from fenced on rolls back without failure and the boundary retries at once as g + 1.
-        const generation = (j?.generation ?? 1) + (cls === 'rollBack' ? 1 : 0)
-        await assertFinal(rig, proc, crashed, generation, original)
-        if (cls === 'keep' && j.state === 'archive-verified') assert.deepEqual((await rig.latest()).archives.map((a) => a.sessionId), j.archives.map((a) => a.sessionId), at + 'verified archives reused')
+        // Every crash finishes its own generation; one before the switch reuses its verified archives.
+        await assertFinal(rig, proc, crashed, j?.generation ?? 1, original)
+        if (cls === 'refence' || (cls === 'keep' && j.state === 'archive-verified')) assert.deepEqual((await rig.latest()).archives.map((a) => a.sessionId), j.archives.map((a) => a.sessionId), at + 'verified archives reused')
         await proc.rotation.close()
       }
     })

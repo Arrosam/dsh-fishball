@@ -39,11 +39,19 @@ export function createRotation(deps) {
 
   const settleWith = (journal, failure) => settle({ files, writer, logger, late: steps.late }, journal, failure)
 
-  /** The failure handler: a deferral journals nothing; any other failure goes to settle with the journal on disk. */
+  /**
+   * The failure handler: any failure but a deferral goes to settle with the journal on disk. A deferral journals nothing
+   * before the fence; inside the fenced span it goes back to archive-verified and is thrown on, so the fence action ends
+   * the job and the next one fences again in this generation (its verified archives and an equal successor reused).
+   */
   async function fail(stale, error) {
     if (error instanceof Crash) throw error
     const code = codeOf(error)
     if (code === CODE.deferred) {
+      if (FENCED_SPAN.includes(stale.state)) {
+        await writer.journal(await files.readJournal(stale.generation), STATE.archiveVerified)
+        throw error
+      }
       logger?.info?.(LOG.deferred, stale.sourceSessionId, error?.reason ?? code)
       return stale
     }
@@ -61,7 +69,7 @@ export function createRotation(deps) {
 
   /**
    * Run the table from `journal` while `more(state)` holds. The fenced span runs only inside the fence action: left there,
-   * the job ends and the next one rolls back and fences again, never publishing without the fence (§2.3 Deferrals).
+   * the job ends and the next one fences again, never publishing without the fence (§2.3 Deferrals).
    */
   async function drive(journal, more = (state) => !FENCED_SPAN.includes(state)) {
     while (!closed && isRunning(journal) && more(journal.state)) {
@@ -76,8 +84,8 @@ export function createRotation(deps) {
   }
 
   /**
-   * A new generation over the live manager (§2.3 Trigger). A boundary whose generation rolled back with a failure is not
-   * retried, so a deterministic failure does not restage archives on every model attempt; a crash's rollback retries.
+   * A new generation over the live manager (§2.3 Trigger). A boundary whose generation rolled back (always with its
+   * failure) is not retried, so a deterministic failure does not restage archives on every model attempt.
    */
   async function startNew(latest) {
     const live = manager.live()

@@ -110,7 +110,7 @@ Round 6 narrowed the feature (owner decision, 2026-12-07): **after publication a
 
 ### 2.3 States and steps
 
-`pending → planned → archived → archive-verified → fenced → successor-staged → published → done`; terminal `done` and `rolled-back`. The table is data (`HISTORY.transitions`); `rotation.js` runs it in a loop, so recovery and a normal run execute the same code. `legalTransition` admits the same state, the next state, the retry edge back to `planned` before the fence, and `rolled-back` from any state **before** `published`.
+`pending → planned → archived → archive-verified → fenced → successor-staged → published → done`; terminal `done` and `rolled-back`. The table is data (`HISTORY.transitions`); `rotation.js` runs it in a loop, so recovery and a normal run execute the same code. `legalTransition` admits the same state, the next state, the retry edge back to `planned` before the fence, the re-fence edge from `fenced` and `successor-staged` back to `archive-verified`, and `rolled-back` from any state **before** `published`.
 
 | State | Action | Next |
 | --- | --- | --- |
@@ -124,7 +124,7 @@ Round 6 narrowed the feature (owner decision, 2026-12-07): **after publication a
 
 **Trigger.** `observe` arms on a `compaction/end` without error and queues a job at the next settled model attempt of the same session (Q4). Every activation (X1 `onChange`) and app ready (`resume()`) also queue one, so a missed boundary is found. A new generation starts only when the row's service says `enabled: true` and the cold log has new coverage; a boundary whose generation rolled back **with** a failure is not retried (the next boundary is).
 
-**Deferrals** (`history-deferred`: busy, not owned, lock, blockers, lease, head, an open turn at plan) journal nothing; the next notice retries. A deferral inside the fenced span ends the job; the next job rolls the generation back and fences, freezes and checks again, so nothing is published without the fence. Blockers asked inside a quiesce that do not answer within `HISTORY.rotation.defer.blockersMs` defer.
+**Deferrals** (`history-deferred`: busy, not owned, lock, blockers, lease, head, an open turn at plan) journal nothing; the next notice retries. A deferral inside the fenced span journals the generation back to `archive-verified` and ends the job; the next job fences, freezes and checks again in the same generation, so nothing is published without the fence and no deferral plans a new archive (review round 7 P1). Fenced again over the same frozen bytes, the staged successor is kept (rebuilt equal with its stored `createdAt`); over a log that grew, a new successor is built and the earlier one stays an unreferenced orphan. Blockers asked inside a quiesce that do not answer within `HISTORY.rotation.defer.blockersMs` defer.
 
 ### 2.4 Settle: one reconcile for failures, every job and start-up
 
@@ -136,7 +136,7 @@ Round 6 narrowed the feature (owner decision, 2026-12-07): **after publication a
 | `done` | any | — | nothing; only the late-write check (I6). A pointer moved or deleted by hand is the owner's: it is not followed, nothing is rebound (a deleted `chat.json` → the next activation creates a new manager) |
 | `pending` … `archive-verified` | source | none (a crash, a continuation) | keep: the table continues |
 | `pending` … `successor-staged` | source | a failure | `rolled-back` with it (orphans stay) |
-| `fenced`, `successor-staged` | source | none (a crash) | `rolled-back` without failure: the boundary retries at once |
+| `fenced`, `successor-staged` | source | none (a crash) | back to `archive-verified`: the same generation fences again, its verified archives reused |
 | `successor-staged` | successor | any | the switch happened: `published`, then finish |
 | `published` | successor | none / a failure | keep: finish is retried by later jobs until `done` (forward only) |
 | any running state | anything else (neither, unreadable, the source after publication) | any | refuse: `history-pointer-unknown`, every copy kept, the coordinator stops and at start-up no manager is activated |

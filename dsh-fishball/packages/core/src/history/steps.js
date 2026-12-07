@@ -155,7 +155,10 @@ export function createSteps(deps) {
         // No copy of the source is made (owner): it is never written again, so its length and hash under the lease are
         // enough to recognise it later (I4) and to notice a late write (I6).
         const { bytes, sha256 } = await durable.digestOf(await logOf(journal.sourceSessionId))
-        const ended = await inside(await write(journal, STATE.fenced, { frozen: { head: events.at(-1).seq, bytes, sha256 } }))
+        const frozen = { head: events.at(-1).seq, bytes, sha256 }
+        // Fenced again over the same log (§2.4), the staged successor is kept: stageSuccessor rebuilds it equal.
+        const successor = isDeepStrictEqual(journal.frozen, frozen) ? journal.successor : undefined
+        const ended = await inside(await write(journal, STATE.fenced, { frozen, successor }))
         // §2.5 Locks: the published source stays leased until the job ends.
         if (ended.state === STATE.published) memoOf(journal.generation).lease = keep()
         return ended
@@ -171,8 +174,8 @@ export function createSteps(deps) {
       const plan = await currentPlan(journal)
       const { frozen } = memoOf(journal.generation)
       const id = journal.successor?.sessionId ?? newId()
-      // One clock read: the header's createdAt and the title's start (owner Q11) are the same instant.
-      const createdAt = now()
+      // One clock read: the header's createdAt and the title's start (owner Q11) are the same instant; a kept successor's own.
+      const createdAt = (journal.successor && (await store.stat(id))?.header.createdAt) ?? now()
       const built = await checkedSuccessor(frozen, plan, id, createdAt)
       // Record before create (§2.1), with what it will hold: the ownership checks compare it.
       const intent = { sessionId: id, stagedHead: built.events.at(-1).seq, digest: eventsDigest(built.events) }

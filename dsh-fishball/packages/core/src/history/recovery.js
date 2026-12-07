@@ -33,10 +33,12 @@ export async function settle(deps, journal, failure) {
   const side = await pointerSide(deps.files, journal)
   const { state } = journal
   if (side === SIDE.source && state !== STATE.published) {
-    // Before the fence a crash only interrupted the table, which continues; any other end before publication rolls back.
-    if (GROUP.reuseArchives.includes(state) && failure === undefined) return journal
-    if (failure === undefined) deps.logger?.info?.(LOG.recovered, journal.generation, state, SIDE.source)
-    return writer.journal(journal, STATE.rolledBack, failure === undefined ? {} : { failure })
+    // A failure before publication rolls back. Before the fence a crash only interrupted the table, which continues; in
+    // the fenced span the generation fences again from archive-verified, so its verified archives are never re-planned.
+    if (failure !== undefined) return writer.journal(journal, STATE.rolledBack, { failure })
+    if (GROUP.reuseArchives.includes(state)) return journal
+    deps.logger?.info?.(LOG.recovered, journal.generation, state, SIDE.source)
+    return writer.journal(journal, STATE.archiveVerified)
   }
   // The pointer names the successor: only this generation's switch explains it, and from there on it only goes forward
   // (a failed finish stays published and the next job retries it). Any other pointer is refused.

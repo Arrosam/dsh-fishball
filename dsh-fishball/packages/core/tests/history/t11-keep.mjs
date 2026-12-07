@@ -499,7 +499,7 @@ function patchFs(tc, name, wrap) {
 
 function registerDur(t) {
   /** [row, chat.json reverted to the source before the restart, the generation's end state after it]. */
-  const UNKNOWN = [['the restart as it is', false, S.done], ['chat.json reverted to the source before the restart', true, S.rolledBack]]
+  const UNKNOWN = [['the restart as it is', false, S.done], ['chat.json reverted to the source before the restart (fenced again, same generation)', true, S.done]]
   for (const [row, revert, end] of UNKNOWN) {
     t('HT-V3-DUR-ST-01', row, "R5: the pointer's folder fsync fails (EIO) right after the switch renamed the successor's pointer over chat.json → history-pointer-unknown: the coordinator stops (no rollback in process: the journal stays successor-staged, chat.json the successor's, another resume() writes nothing); the next start decides from disk (" + row + ' → ' + end + '), nothing deleted', async (tc) => {
       const s = t9Scope(tc)
@@ -525,9 +525,9 @@ function registerDur(t) {
       await runIdle(s, next)
       const last = await s.home.journalOf(j.generation)
       assert.equal(last.state, end, 'after the restart: ' + show({ state: last.state, failure: last.failure }))
-      // a crash rollback retries its boundary at once: a later done generation may own chat.json by now
-      const latest = await s.home.latest()
-      const owner = end === S.done ? j.successor.sessionId : latest.generation > j.generation && latest.state === S.done ? latest.successor.sessionId : sourceOf(s)
+      // reverted: the generation fences again from archive-verified (review round 7 P1), its successor kept or rebuilt
+      const owner = last.successor.sessionId
+      if (!revert) assert.equal(owner, j.successor.sessionId)
       assert.equal((await s.home.pointer()).sessionId, owner, 'chat.json after the restart')
       assertReferences([p, next], owner, sourceOf(s))
       await assertStored(next, [sourceOf(s), ...idsOf(j)])

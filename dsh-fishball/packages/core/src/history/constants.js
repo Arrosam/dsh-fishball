@@ -32,7 +32,7 @@ const TRANSITIONS = Object.freeze({
   [STATE.published]: Object.freeze({ action: 'finish', next: STATE.done }),
 })
 
-/** settle's groups (§2.4): a crash continues `reuseArchives` (re-staging is idempotent), rolls back `fenced`. */
+/** settle's groups (§2.4): a crash continues `reuseArchives` (re-staging is idempotent), fences `fenced` again from archive-verified. */
 const RECOVERY = Object.freeze({
   reuseArchives: Object.freeze([STATE.pending, STATE.planned, STATE.archived, STATE.archiveVerified]),
   fenced: Object.freeze([STATE.fenced, STATE.successorStaged]),

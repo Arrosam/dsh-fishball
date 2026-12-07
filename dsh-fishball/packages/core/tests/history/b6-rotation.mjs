@@ -298,6 +298,29 @@ export function registerRotationCases() {
     })
   }
 
+  // ============================================================== a blocker inside the fenced span (ST, review round 7 P1)
+  caseTest('HT-ROT-ST-13', 'a blocker after the fence on five jobs', 'a blocker appearing after the fence defers back to archive-verified in the same generation on each of five jobs: one archive and one successor in all, both reused once it clears, then done', async () => {
+    const rig = await rigOf()
+    let block = true
+    const created = () => rig.store.ids().filter((id) => id !== rig.source && id !== B6.unrelated)
+    const proc = await rig.start({ faults: ({ point, phase }) => { if (block && point === 'journal:fenced' && phase === 'after') rig.participants[0].codes = ['rebind-notice-pending'] } })
+    for (let job = 1; job <= 5; job++) {
+      if (job > 1) proc.rotation.notice(LOG().trigger)
+      await rig.quiet()
+      rig.participants[0].codes = []
+      const journal = await rig.latest()
+      assert.deepEqual([journal.generation, journal.state, journal.failure], [1, 'archive-verified', undefined], 'job ' + job)
+      assert.equal(created().length, 2, 'job ' + job + ': one archive and one successor, not ' + created())
+    }
+    block = false
+    proc.rotation.notice(LOG().trigger)
+    await rig.until(SETTLED)
+    const done = await rig.latest()
+    assert.deepEqual([done.generation, done.state], [1, REQ.done])
+    assert.deepEqual(created(), [done.archives[0].sessionId, done.successor.sessionId].sort())
+    await proc.rotation.close()
+  })
+
   // ============================================================== failure policy (DT)
   for (const [row, setup, maybeOptions, maybeExpected] of FAILURES) {
     const [options, expected] = maybeExpected === undefined ? [{}, maybeOptions] : [maybeOptions, maybeExpected]

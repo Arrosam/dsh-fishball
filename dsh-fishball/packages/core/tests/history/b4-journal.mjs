@@ -22,6 +22,9 @@ const REQ = Object.freeze({
   /** pending … archive-verified retry from planned. */
   reuseArchives: Object.freeze(['pending', 'planned', 'archived', 'archive-verified']),
   retryState: 'planned',
+  /** fenced, successor-staged fence again from archive-verified (a deferral or a crash in the fenced span, review round 7 P1). */
+  fenced: Object.freeze(['fenced', 'successor-staged']),
+  refenceState: 'archive-verified',
   firstState: 'pending',
   unknownStates: Object.freeze(['idle', 'backed-up', 'paused', '']),
   firstGeneration: 0,
@@ -40,6 +43,7 @@ const nextOf = (state) => REQ.success[REQ.success.indexOf(state) + 1]
 const legal = (from, to) => {
   if (!ALL_STATES.includes(to) || !STEPPING.includes(from)) return false
   return from === to || to === nextOf(from) || (from !== REQ.published && to === REQ.rolledBack) || (REQ.reuseArchives.includes(from) && to === REQ.retryState)
+    || (REQ.fenced.includes(from) && to === REQ.refenceState)
 }
 
 // Fixtures (shaped by §2.1).
@@ -79,7 +83,7 @@ export function registerJournalCases() {
   const durableWith = async (wrap) => { const real = (await moduleOf('durable')).createDurableFiles(); return Object.freeze({ ...real, ...wrap(real) }) }
 
   // ============================================================== legalTransition (ST: every state × every state)
-  caseTest('HT-JNL-ST-01', 'every state', 'legalTransition(from, to) is true exactly for a stepping state to itself, its next state, rolled-back before published, or planned from pending … archive-verified; never from done, rolled-back, an unknown state or undefined', async () => {
+  caseTest('HT-JNL-ST-01', 'every state', 'legalTransition(from, to) is true exactly for a stepping state to itself, its next state, rolled-back before published, planned from pending … archive-verified, or archive-verified from fenced and successor-staged; never from done, rolled-back, an unknown state or undefined', async () => {
     const { legalTransition } = await journal()
     const wrong = []
     for (const from of [...ALL_STATES, ...REQ.unknownStates, undefined]) {

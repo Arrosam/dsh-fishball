@@ -28,12 +28,13 @@ const JOURNAL = Object.freeze({
   message: Object.freeze({ paths: 'history journal: directory and pointerFile must be absolute paths' }),
 })
 
-/** §2.3: the same or next state, the retry back to `planned` before the fence, or a rollback before publication. */
+/** §2.3: the same or next state, the retry back to `planned` before the fence or to `archive-verified` from inside it, or a rollback before publication. */
 export function legalTransition(from, to) {
   const row = Object.hasOwn(HISTORY.transitions, from) ? HISTORY.transitions[from] : undefined
   if (row === undefined) return false
   if (to === from || to === row.next) return true
   if (to === STATE.planned && HISTORY.recovery.reuseArchives.includes(from)) return true
+  if (to === STATE.archiveVerified && HISTORY.recovery.fenced.includes(from)) return true
   return to === STATE.rolledBack && from !== STATE.published
 }
 
