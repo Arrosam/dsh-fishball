@@ -16,10 +16,7 @@ export const moduleOf = (name) => importBound(path.join(CORE, 'src', 'history', 
 export const historyOf = async () => (await moduleOf('constants')).HISTORY
 /** A value in an assertion message (undefined spelled out). */
 export const show = (value) => value === undefined ? 'undefined' : JSON.stringify(value)
-export const deepFreeze = (value) => {
-  if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) Object.values(Object.freeze(value)).forEach(deepFreeze)
-  return value
-}
+export { deepFreeze } from 'dsh-test-support/frozen'
 
 /** The archive and store contract (ARCHITECTURE.md §2.1, §2.2). */
 export const REQ = Object.freeze({

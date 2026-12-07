@@ -1,5 +1,5 @@
 /**
- * fishball-test-helpers ./client-graph applyPlugins over the current DSH's Cordis (needs a real DSH,
+ * dsh-test-support's ./client-graph applyPlugins over the current DSH's Cordis (needs a real DSH,
  * so it stays here; the module table is tested in dsh-test-support).
  * Techniques: EP for a graph entry's exports (a plugin, plain data, a throwing factory).
  */
@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import test from 'node:test'
 import { createBrowserSandbox } from '../browser-sandbox.mjs'
-import { applyPlugins, moduleTable } from '../client-graph.mjs'
+import { applyPlugins, moduleTable } from 'dsh-test-support/client-graph'
 import { importDsh } from '../dsh.mjs'
 import { settle } from '../wait.mjs'
 

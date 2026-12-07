@@ -3,7 +3,7 @@
  * the current DSH's own Cordis. No browser, no DSH process.
  *
  * What is real: the caller's client files (`clients: [{id, file}]`) and the package-local chunks
- * they load (from each client file's folder, ./client-graph), the current DSH's Cordis `Context`
+ * they load (from each client file's folder, dsh-test-support's ./client-graph), the current DSH's Cordis `Context`
  * that applies them with their declared `inject` lists, and DSH's own `SettingsFormModel` and
  * `settingsTextField` (./dsh-primitives).
  *
@@ -36,7 +36,7 @@
  */
 import { PageServices } from 'dsh-test-support/page-services'
 import { DSH_VERSION, importDsh } from './dsh.mjs'
-import { applyPlugins, loadClients } from './client-graph.mjs'
+import { applyPlugins, loadClients } from 'dsh-test-support/client-graph'
 import { createBrowserSandbox } from './browser-sandbox.mjs'
 import { createDom } from './fake-dom.mjs'
 import { STAND_IN, primitivesFor } from './dsh-primitives.mjs'
