@@ -30,6 +30,7 @@
     "node": ">=22.14"
   },
   "devDependencies": {
-    "dsh-connector-test-helpers": "1.0.0-alpha.1"
+    "dsh-connector-test-helpers": "1.0.0-alpha.1",
+    "dsh-test-support": "1.0.0-alpha.1"
   }
 }

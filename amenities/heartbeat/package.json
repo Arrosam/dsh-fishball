@@ -44,7 +44,8 @@
     "fishball-shared"
   ],
   "devDependencies": {
-    "fishball-test-helpers": "1.0.0-alpha.1"
+    "fishball-test-helpers": "1.0.0-alpha.1",
+    "dsh-test-support": "1.0.0-alpha.1"
   },
   "peerDependencies": {
     "@deepseek-ai/dsh-atomic-write": "*",
