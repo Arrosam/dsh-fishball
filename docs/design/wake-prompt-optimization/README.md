@@ -1,8 +1,8 @@
-# Wake prompt optimization (design, not implemented)
+# Wake prompt optimization
 
-Status: **research + proposal**, branch `design/wake-prompt-optimization`, based on `staging` @ 9cb8778d.
-No product code is changed on this branch. All paths are relative to the repository root; `file:line`
-references are to that base commit.
+Status: **implemented** on branch `design/wake-prompt-optimization` (2026-12-08), based on `staging` @ 9cb8778d.
+Sections 1–8 are the research and proposal as written; `file:line` references are to that base commit. All
+paths are relative to the repository root. §12 records what was built and the coordinator's decisions on §10.
 
 ## 0. Summary
 
@@ -347,7 +347,7 @@ Options: A. do the focus work; B. nothing useful to do → end the turn with no 
 At the end, call heartbeat_focus to set the next heartbeat's focus.
 ```
 
-## 9. Code changes needed (not implemented)
+## 9. Code changes needed (implemented except C9–C11, see §12)
 
 Ordered by dependency. "D*" items change behaviour and need the user's decision first (§10); the rest
 only change wording and add facts.
@@ -416,3 +416,22 @@ board wake grows by roughly 150–400 tokens; D1/D2 remove most R1 wakes outrigh
   stops being due; owner instruction repeat carries its count; no change to wake timing.
 - Heartbeat: text contains the why / clears lines; timing unchanged.
 - Run per AGENTS.md: `npm run test:changed` (or one package with `npm test -w <name>`), never the whole repo.
+
+## 12. Implementation record (2026-12-08)
+
+Coordinator decisions on §10 (the user delegated them):
+
+| Q | Decision | Built |
+|---|---|---|
+| 1, 2 (D1, D2) | Both noise rules; when every open request is already asked about, send nothing | C2-D1: a request whose offer rode in a batch the ended turn admitted (batch references carry `offerId`), or whose `at` is at or after that turn's start, is not listed; no skew margin (a skewed clock only delays or repeats one reminder). C3-D2: `ask_user` questions take `about {sessionId, requestId}`; an approve question's `request` counts too |
+| 3 | No defer, no timer; the prompt states each request's age | "waiting <age>" from the descriptor's `at`; option F. C10 not built |
+| 4 (D4) | 30 s gap stays the only brake; say that ending the turn does not stop a board wake and what does | Board header, Clears-when and quiet lines; board prompt. C11 not built |
+| 5 (D5) | A board wake or reminder turn that changed nothing does not restart the heartbeat count | heartbeat `turns.js`: another plugin's notice, no work message and no `tool/call` → count unchanged (+1 with the heartbeat). Known gap: a turn that carried both the heartbeat and a notice nearly always calls `heartbeat_focus` (often inside `run_code`, so the log cannot tell it apart), which makes it real and resets the count; such coincidences are rare |
+| 6, 7 | Verify the two board mismatches in code, make doc and code consistent | Q6 works (a new block replaces the resolved one); Q7 follows the code (todo leaves by attach, `watching` or `dropped`); see the notes in §10 |
+| 8 (D6) | Message the owner on board wakes only when something changed | Board prompt (board-specific), core persona (generic "repeating background wake"; core must not assume the board) |
+| 9 | not decided | C9 not built: it changes the connector's public MCP surface. Option D says in fixed words that `session_stop` does not end a question whose asking call ended |
+
+Other notes: the reminder's options D/E name base tool names (the persona's naming rule applies); only the
+"Answer with" line carries the target-qualified name. A fired watch's "Why" keeps naming the watch while
+the task stays in progress. Tasks that never changed status since the upgrade show no "<status> for <age>"
+until their next status change (`statusAt` is stamped on status changes).

@@ -13,7 +13,7 @@ import { NAMESPACE, SESSION } from './constants.js'
  * handed over an event batch can land in the same turn; that turn did the batch's work, so it is
  * real. Ambient context messages (runtime/time context) carry other source kinds and decide nothing.
  *
- * A quiet notice turn (design wake-prompt-optimization D4; the coordinator, 2026-12-08): a turn
+ * A quiet notice turn (design wake-prompt-optimization §10 Q5, D5; the coordinator, 2026-12-08): a turn
  * that admitted another plugin's notice (a task board wake, core's undecided-request reminder) and
  * no work message, and made no tool call (`tool/call`; a run_code program is one), changed nothing:
  * it is not real work, so it leaves the count as it was (or adds one, when it also carried the
