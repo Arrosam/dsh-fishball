@@ -33,7 +33,7 @@ export const BOARD_WAKE = Object.freeze({
   /** The tool an unattended in_progress task (no session) or an unstaffed step offers first. */
   attachTool: 'taskboard_attach',
   stepTool: 'taskboard_step',
-  /** "repeat <k>" on an owner instruction's k-th wake. */
+  /** "repeat <k>" on an owner instruction's wake after its first delivery (k = 1 on its second wake). */
   repeat: (k) => 'repeat ' + k,
 })
 /**

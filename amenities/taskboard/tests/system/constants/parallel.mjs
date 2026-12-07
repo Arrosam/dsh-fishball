@@ -32,6 +32,5 @@ export const PARALLEL = Object.freeze({
   sessionStart: (sessionId, targetId) => '· session ' + sessionId + ' on ' + targetId + ':',
   /** A step line's head and its sessions part (before the judge suffixes, JUDGE.suffix). */
   stepHead: (stepId, name, status) => '· step ' + stepId + ' ' + JSON.stringify(name) + ' (' + status + ')',
-  stepStatus: (status) => '" (' + status + ')',
   stepSessions: (sessionIds) => (sessionIds.length ? sessionIds.map((s) => 'session ' + s).join(', ') : 'no session'),
 })

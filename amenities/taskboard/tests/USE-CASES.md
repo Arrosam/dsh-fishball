@@ -214,5 +214,6 @@ oracle now ends "…need(s) you;" (the headline goes on with the streak); the en
 | TBWN-DT-01 | wake-notice | DT | unlocked blocked task: options = the table's blocked targets, never watching; fired watch: the watch named, in_progress moves and taskboard_attach |
 | TBWN-EP-01 | wake-notice | EP | a hostile title is JSON-quoted and never starts a line |
 | TBWN-ST-01 | wake-notice | ST | streak {since, count}: 1, 2, (restart) 3 with since kept; a second task's own 1; headline k = highest, age = earliest; no longer due → removed; due again → 1 |
-| TB-OWNER-DELIVERY-01 | owner-action-delivery | ST | (updated) the owner instruction's second wake carries "repeat 2" |
+| TB-OWNER-DELIVERY-01 | owner-action-delivery | ST | (updated) the owner instruction's second wake (its first repeat) carries "repeat 1" |
+| TBPF-ST-03 | procedure-flow | UC | (updated) the completed procedure's wake entry has a Why line and an option filing the review (awaiting_review), no fixed sentence |
 | TBO-BVA-13 / TBO-ST-12 (assertOneReopenWake) | owner-reopen, owner-action-delivery | EP | (updated) the reopen entry's options name taskboard_attach, watching and dropped, never awaiting_review |

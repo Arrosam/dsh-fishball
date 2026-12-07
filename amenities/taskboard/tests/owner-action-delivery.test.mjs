@@ -42,8 +42,9 @@ row(world, 'TB-OWNER-DELIVERY-01', 'spent cycle', '(updated, PW R1 c, R3, R5 c) 
   await tb.ownerTurn()
   const repeated = (await wakesWithKeys(tb, closed, mark, 2))[1]
   assertInstruction(repeated)
-  // The wake prompt optimization: an owner instruction's repeat carries its count ("repeat 2" on its second wake).
-  assert.ok(repeated.text.includes(BOARD_WAKE.repeat(2)), 'the repeat count: ' + repeated.text)
+  // The wake prompt optimization: an owner instruction's repeat carries its count; the first delivery is no repeat,
+  // so its second wake is "repeat 1".
+  assert.ok(repeated.text.includes(BOARD_WAKE.repeat(1)), 'the repeat count: ' + repeated.text)
   await tb.attach(closed, await worker(tb), TARGET.a.targetId)
   const left = await tb.noticeMark()
   await tb.ownerTurn()
