@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { localDate, shiftDate, instantOfLocal } from 'fishball-shared/wall-clock'
-import { LIMITS, TIME } from './config-values.js'
+import { LIMITS, SETTINGS, TIME } from './config-values.js'
 import { DELIVERY, unsettled } from './store.js'
 
 export const STATE = Object.freeze({ pending: 'pending', held: 'held', eligible: 'eligible', routine: 'routine', recorded: 'recorded' })
@@ -15,13 +15,6 @@ const DAY_LOOKUP = 8
 const DATE_WIDTH = 4
 const FIELD_WIDTH = 2
 const singleLine = (text) => typeof text === 'string' ? text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').trim() : ''
-function clipBytes(value, limit) {
-  const bytes = Buffer.from(value)
-  if (bytes.length <= limit) return value
-  let end = limit
-  while ((bytes[end] & 0xc0) === 0x80) end--
-  return bytes.subarray(0, end).toString()
-}
 const ADDRESS = /^[^@\s<>]+@[^@\s<>]+$/u
 export function senderOf(text) {
   const clean = singleLine(text)
@@ -29,8 +22,13 @@ export function senderOf(text) {
   return ADDRESS.test(address) && Buffer.byteLength(address) <= LIMITS.senderBytes ? address : '(unknown sender)'
 }
 export const subjectOf = (text) => Array.from(singleLine(text)).slice(0, LIMITS.subjectChars).join('') || '(no subject)'
-export const bodyOf = (text) => clipBytes(text, LIMITS.bodyBytes)
 export const localDay = ({year, month, day}) => [String(year).padStart(DATE_WIDTH, '0'), ...[month, day].map(part => String(part).padStart(FIELD_WIDTH, '0'))].join('-')
+/** The day a classification request is counted on: the owner's zone, or UTC without one (it serves only the digest). */
+export const budgetDay = (settings, at) => localDay(localDate(at, settings?.timeZone ?? SETTINGS.budgetZone))
+/** A row's first billed request is fresh mail; every later one is a retry and draws on the retry budget only. */
+export const isRetry = row => (row.calls ?? 0) > 0
+/** Today's request count of one budget, from the stored {date, calls, retryCalls}. */
+export const callsToday = (budget, date, retry) => budget.date !== date ? 0 : retry ? budget.retryCalls ?? 0 : budget.calls
 const literals = /[<>&\x60｜]/gu
 const safeJSON = (value) => JSON.stringify(value).replace(literals, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(DATE_WIDTH, '0'))
 const timeOf = (config) => { const [hour, minute] = config.digestTime.split(':').map(Number); return { hour, minute, second: 0, millisecond: 0 } }

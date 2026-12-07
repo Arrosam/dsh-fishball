@@ -19,7 +19,7 @@ const active = new Set()
 const initial = () => ({ version: VERSION, cursor: null, rows: [], batches: [], lastDigest: null, digestSchedule: null,
   ownerSettings: null, lastDispatchAt: null, expired: null,
   rules: { instruction: '', revision: 0 }, lastRuleConfirmation: null, health: { watch: 'idle', model: 'idle', failures: 0, nextPollAt: null, nextModelAt: null,
-    lastScanAt: null, lastClassificationAt: null, epochChanged: false }, lastImportantAt: null, budget: { date: null, calls: 0 } })
+    lastScanAt: null, lastClassificationAt: null, epochChanged: false }, lastImportantAt: null, budget: { date: null, calls: 0, retryCalls: 0 } })
 
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const instant = value => Number.isSafeInteger(value) && Math.abs(value) <= 8_640_000_000_000_000
@@ -32,6 +32,8 @@ function validRow(row) {
   return record(row) && id(row.email_id) && integer(row.uid, 1, LIMITS.uid) && integer(row.uidValidity, 1, LIMITS.uid) &&
     text(row.sender, LIMITS.senderBytes) && text(row.subject, LIMITS.subjectChars * 4) && stateNames.has(row.state) &&
     (row.reason === null || text(row.reason, 64)) && instant(row.discoveredAt) &&
+    // Billed classification requests of this row; absent before the retry cap (a row of an earlier build has none).
+    (row.calls === undefined || integer(row.calls)) &&
     (row.state !== 'held' || instant(row.heldAt) && moment(row.retryAt)) &&
     (row.state !== 'eligible' || instant(row.eligibleAt)) &&
     (['recorded', 'routine'].includes(row.state) ? instant(row.settledAt) : row.settledAt === undefined)
@@ -70,7 +72,10 @@ function validState(value) {
     moment(lastImportantAt) && validDigest(lastDigest) && validSchedule(digestSchedule) &&
     record(health) && text(health.watch, 64) && text(health.model, 64) && integer(health.failures) && typeof health.epochChanged === 'boolean' &&
     ['nextPollAt', 'nextModelAt', 'lastScanAt', 'lastClassificationAt'].every(field => moment(health[field])) &&
-    record(budget) && (budget.date === null || date(budget.date)) && integer(budget.calls, 0, LIMITS.dailyCalls)
+    // The daily caps are config, which may shrink after a day's count was stored, so only the shape is checked.
+    // An earlier build's budget has no retry count.
+    record(budget) && (budget.date === null || date(budget.date)) && integer(budget.calls) &&
+    (budget.retryCalls === undefined || integer(budget.retryCalls))
 }
 
 export function stateFilename(binding) {
@@ -136,9 +141,11 @@ export async function openShadowStore(directory, binding) {
     acquired.resolve()
     await release.promise
   }, { waitMs: PRIVATE.waitMs }).catch(() => { acquired.reject(error('store-busy')) }).finally(() => active.delete(file))
-  let state
+  let state, committed
   try { await acquired.promise; state = (await readShadowFile(file)) ?? initial() }
   catch (cause) { release.resolve(); await lease; throw cause }
+  // The serialized form of `state`, so a change stringifies only its draft to tell whether anything changed.
+  committed = JSON.stringify(state)
   let closed = false, uncertain = false
   const privacy = new AbortController()
   const settingsListeners = new Set()
@@ -146,7 +153,8 @@ export async function openShadowStore(directory, binding) {
   return Object.freeze({
     signal: privacy.signal,
     onSettingsChange(fn) { settingsListeners.add(fn); return () => settingsListeners.delete(fn) },
-    // A caller that needs one field passes a projection, so a settings check does not copy the whole journal.
+    // A caller passes a projection, so only what it selects is copied, never the whole journal on a hot path. The
+    // projection sees the live state: it must only read it.
     read(select = whole => whole) {
       if (uncertain) throw error('store-reconcile-required')
       return structuredClone(select(state))
@@ -158,7 +166,7 @@ export async function openShadowStore(directory, binding) {
         const draft = structuredClone(state)
         const result = fn(draft)
         const text = JSON.stringify(draft)
-        if (text === JSON.stringify(state)) return result
+        if (text === committed) return result
         if (Buffer.byteLength(text) > LIMITS.storeBytes) throw error('store-full')
         // The reader rejects the whole journal for one bad field, so never make durable what it would refuse.
         // Measured on a full journal (10,000 rows, 200 batches, 3.3 MB): ~9 ms of a ~47 ms change.
@@ -178,6 +186,7 @@ export async function openShadowStore(directory, binding) {
           }
           const settingsChanged = state.ownerSettings?.revision !== draft.ownerSettings?.revision
           state = draft
+          committed = text
           // A revoked snapshot and its invalidation publish in the same synchronous
           // section; an awaiting DSH turn cannot admit against the old policy.
           if (settingsChanged) for (const listener of settingsListeners) {
