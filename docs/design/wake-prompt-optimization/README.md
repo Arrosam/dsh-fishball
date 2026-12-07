@@ -386,9 +386,20 @@ board wake grows by roughly 150–400 tokens; D1/D2 remove most R1 wakes outrigh
 6. Board T3: may Fishball re-block an unlocked task with a new hook (blocked → blocked)? The same-status
    path in `rules.js:64` does not refuse it, but whether it clears `unlockedAt` must be verified;
    option E of §8.4 depends on it.
+   **Verified (board implementation):** yes. `taskboard_update` blocked → blocked passes `transitionRefusal`
+   (same status), `normalizeBlock` builds a new block (new id, no `unlockedAt`) and `revisedTask` replaces the
+   old one; `withTasks` keeps it (status unchanged). A step's `taskboard_step` block on a blocked step does the
+   same (`procedures.js` stepped, "Blocked again replaces the hook as a task's does"), matching
+   `docs/design/taskboard-v2.md` ("A task already in the same status may replace a block"). The task stops
+   waking until the new hook resolves, so option E is offered; no code change. Recorded in
+   `fishball-taskboard.md` §3 Authored blocks.
 7. The board doc says todo leaves by "attach, block, watch or close" (`fishball-taskboard.md:454`),
    but `MANUAL_TARGETS` allows todo → watching / dropped only (`transitions.js:7`). Which is meant?
    (T5 options follow the code until decided.)
+   **Decided (board implementation): the code.** `MANUAL_TARGETS` (the owner's table, 2026-11-30) allows
+   todo → watching / dropped by hand; the host moves todo → in_progress on attach. A todo task cannot be
+   blocked by hand. The doc's §5 row and §3.1 table/summary now say "an attach, `watching` or `dropped`";
+   T5 offers attach, watching (when allowed) and dropped (after asking the owner).
 8. On board wakes, should Fishball message the owner only when an outcome changed (persona `:36`
    currently says to use the talk tool on every kind of turn, including Task Board wakes)?
 9. C9: accept a connector descriptor flag for kept-open questions, or let core infer it?
