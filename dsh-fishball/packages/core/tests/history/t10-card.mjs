@@ -3,6 +3,9 @@
  * question cards, composed as main/index.js does, are the first rebind participant on the T9 rig; an amenity question
  * is projected at a faults-port point. DT-01 (just before the rename): no switch while it is unsettled; once answered a
  * later job ends done. DT-02 (after publication): the rotation ends done and the question is answerable on the successor.
+ * DT-01 starts no attempt between the answer and the next boundary's settled turn (enabled false): §2.0 re-arms the
+ * retry at any settled attempt, so the answer's own reply or a boundary turn could otherwise rotate while the case takes
+ * or drives the manager (a quiesce disposing it mid-turn, a second rotation after the awaited one).
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
@@ -45,11 +48,15 @@ export async function managerCards(tc, p) {
   return { cards, waiting }
 }
 
-/** A seeded rotation with core's cards whose amenity projects PROJECTED at (point, phase); answers {s, p, cards, amenity, source}. */
+/**
+ * A seeded rotation with core's cards whose amenity projects PROJECTED at (point, phase); answers {s, p, cards, amenity,
+ * source, jobs}: setting jobs.allow false makes enabled(live) false, so later jobs start no attempt.
+ */
 async function rotateWithQuestionAt(tc, point, phase) {
   const s = t9Scope(tc)
+  const jobs = { allow: true }
   let insert
-  const p = await s.open({ coordinator: 'rotation', seed: true, faults: async (arg) => { if (arg.point === point && arg.phase === phase) insert?.() } })
+  const p = await s.open({ coordinator: 'rotation', seed: true, enabled: () => jobs.allow, faults: async (arg) => { if (arg.point === point && arg.phase === phase) insert?.() } })
   const { cards, waiting } = await managerCards(tc, p)
   let amenity
   insert = () => { insert = undefined; amenity = projectQuestions(waiting) }
@@ -57,7 +64,7 @@ async function rotateWithQuestionAt(tc, point, phase) {
   await p.ready().catch(() => {})
   await p.quiet()
   assert.ok(amenity, 'harness: the rotation never reached ' + point + ' ' + phase)
-  return { s, p, cards, amenity: () => amenity, source: s.home.seeded.header.id }
+  return { s, p, cards, amenity: () => amenity, source: s.home.seeded.header.id, jobs }
 }
 
 /** The owner answers the projected question; resolves once the amenity got the answer (DSH admitted the reply). */
@@ -78,7 +85,9 @@ export function registerCardCases() {
   ]
   for (const [row, point, phase] of FENCED) {
     caseTest('HT-V2-CARD-DT-01', row, 'an amenity question projected to the quiesced manager ' + row + ' (after both blockers() reads): the pointer does not switch while it is unsettled; once answered, a later job rotates to done', CASE, async (tc) => {
-      const { s, p, cards, amenity, source } = await rotateWithQuestionAt(tc, point, phase)
+      const { s, p, cards, amenity, source, jobs } = await rotateWithQuestionAt(tc, point, phase)
+      jobs.allow = false
+      const blocked = await s.home.latest()
       // The recorded manager is the durable pointer's session (the id the fence asks blockers() about).
       const recorded = (await s.home.pointer()).sessionId
       assert.ok((await cards.participant.blockers(recorded)).includes(RBD.blocker.questionWaiting), 'harness: the question is not pending for the recorded manager')
@@ -91,10 +100,12 @@ export function registerCardCases() {
 
       await answerIt(p, cards, amenity)
       assert.deepEqual(await cards.participant.blockers(source), [], 'harness: the answered question still blocks')
-      // A later job: the next real boundary (a compaction and a settled turn; §2.3 trigger).
-      await p.boundary(p.port.live() ?? await p.manager.activate())
-      const done = await s.home.until(CARD.done, CASE.timeout / 2)
-      assert.equal((await s.home.pointer()).sessionId, done.successor.sessionId, 'the done generation\'s successor is not the manager')
+      assert.deepEqual([await s.home.latest(), (await s.home.pointer()).sessionId], [blocked, source], 'harness: an attempt ran with jobs disallowed')
+      // A later job: the next real boundary (a compaction and a settled turn; §2.3 trigger), the only one allowed to start an attempt.
+      await p.boundary(await p.manager.activate(), undefined, { beforeSettle: () => { jobs.allow = true } })
+      const done = await s.home.untilAfter((blocked?.generation ?? 1) - 1, CARD.done, CASE.timeout / 2)
+      assert.equal((await s.home.pointer()).sessionId, done.successor.sessionId, 'the done generation\'s successor is not chat.json\'s session')
+      assert.equal(idOf(p.port.live() ?? await p.manager.activate()), done.successor.sessionId, 'the done generation\'s successor is not the manager')
     })
   }
 

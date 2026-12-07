@@ -291,11 +291,12 @@ export class T9Process {
     await this.startTurn(agent, text)
     await agent.whenIdle()
   }
-  /** A completed compaction of the live manager, then a settled turn (the §2.3 trigger, Q4). */
-  async boundary(agent, turns = T9.turnsBeforeCompaction) {
+  /** A completed compaction of the live manager, then a settled turn (the §2.3 trigger, Q4); beforeSettle() runs right before that turn. */
+  async boundary(agent, turns = T9.turnsBeforeCompaction, { beforeSettle } = {}) {
     for (let i = 0; i < turns; i++) await this.turn(agent, T9.ownerText + i)
     const result = await this.compact(agent)
     if (!result) throw new Error('harness: compactNow compacted nothing')
+    await beforeSettle?.()
     await this.turn(agent, T9.ownerText + T9.afterCompaction)
     return result
   }
