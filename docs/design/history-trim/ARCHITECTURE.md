@@ -1,6 +1,6 @@
 # History trim: architecture
 
-Status: implemented on `feat/history-trim-keep`, narrowed in review round 6 (2026-12-07; §2 is the current design, the status table in §6 the history). Builds on the owner-approved [plan](<README.md>). Host facts are from DSH 0.2.2-rc.3 sources (paths are relative to that version's `node_modules/@deepseek-ai/`).
+Status: implemented on `feat/history-trim-simple` (from `feat/history-trim-keep`), narrowed in review round 6 and simplified to one atomic attempt in round 8 (2026-12-07; §2.0 is the current state machine and overrides §2.3–§2.4, §2 the rest of the design, the status table in §6 the history). Builds on the owner-approved [plan](<README.md>). Host facts are from DSH 0.2.2-rc.3 sources (paths are relative to that version's `node_modules/@deepseek-ai/`).
 
 ## 0. Summary of decisions
 
@@ -78,6 +78,65 @@ Untouched: fishball-ui (no new UI; the page already follows X1 `onChange`), hear
 ```
 
 The row provides `fishballHistoryTrim` in the agent's preset scope. The coordinator reads it with `agentPresets.serviceFor(live, 'fishballHistoryTrim')`, the same way heartbeat reads its compaction engine ([compactor.js](<../../../amenities/heartbeat/src/compactor.js#L47-L48>)). If the service is absent (another preset, an older profile or the row disabled), no **new** rotation starts. Recovery of a started one still runs. Agents that are not the manager also get the row, because `fishball` is the default preset, but the coordinator only asks for the manager.
+
+## 2.0 Atomic attempt (review round 8, owner-approved simplification; supersedes §2.3–§2.4 where they differ)
+
+Rounds 7 and 8 kept finding one family of bugs: durable state left by an attempt that did not publish (each re-fence after the log grew staged an unrecorded successor; a stale re-plan overwrote the journal's `archives`; the trigger id went stale after a re-plan; a pre-publication journal refused start-up for ever once `chat.json` was deleted). The design now has one rule: **a rotation attempt is atomic-or-nothing until the single publish point.** Everything before the fence is in memory; everything durable is written inside one fence hold, after **one** journal write that names every id it will create; whatever does not end in the switch abandons the attempt, and a later attempt starts from scratch when the manager is quiet.
+
+**Deleted.**
+
+| Deleted | Replaced by |
+| --- | --- |
+| states `pending`, `planned`, `archived`, `archive-verified`, `fenced`, `successor-staged`, `rolled-back`; `HISTORY.recovery` groups; `failure.at` | `staging` and `abandoned` |
+| archive staging and verification **before** the fence | both inside the fence hold, after the staging journal |
+| the re-fence edge (`fenced`/`successor-staged` → `archive-verified`) and "keep the staged successor over the same bytes" | a deferral before the staging journal writes nothing; after it the attempt is `abandoned` |
+| the stale-plan re-plan under the fence (`adopt`, `STALE`, `currentPlan` rebuilt from `frozenHead`), the per-generation memo and plan draft | the frozen head must equal the planned head (the log is append-only), else a deferral; the plan is one job's in-memory value |
+| settle's refuse row for running states (`history-pointer-unknown` at start-up) | before publication only `staging` exists and it is abandoned whatever `chat.json` says |
+
+**States.** Edges: (none) → `staging` | `abandoned`; `staging` → `published` | `abandoned`; `published` → `done`. A journal's ids are written once and never change.
+
+| State | Meaning | Written |
+| --- | --- | --- |
+| `staging` | the attempt's intent list: source, trigger, `frozen` {head, bytes, sha256}, `plannedDigest`, archive ids with digests, successor id with `createdAt`, `stagedHead` and digest, **all before any of them is created** | once, inside the fence, after the frozen log is checked to be the planned one and `chat.json` still names the source |
+| `published` | the pointer switch happened (the commit point) | after the swap, or by settle when `chat.json` names the successor |
+| `done` | the successor is the manager and every reference moved | finish |
+| `abandoned` | the attempt ended before the switch; every id it lists stays recorded and stored (I1). With `failure` its boundary is not retried; without, a later attempt retries from scratch | in-process on a failure or deferral after `staging`; by settle; directly, without ids, when the in-memory plan declines |
+
+**One job** (under the process lock): settle the latest journal; `published` → finish. Else the gates (row enabled, `chat.json` = the live manager, the retry backoff, new coverage, the boundary has no recorded failure), then:
+1. **Plan in memory:** `whenIdle`, cold read, coverage, projection, archive events, the successor built and checked (`verifyContext`, `verifyOwners`). A decline records one `abandoned` journal with its failure and no ids (P2-B: refused before any archive write); a deferral records nothing.
+2. **Fence:** blockers, `quiesce`, `hold` (process lock, blockers, write lease, frozen read). The frozen head must be the planned head and `chat.json` the source; else a deferral, nothing durable.
+3. **Commit:** journal `staging`; stage the archive (idempotent, resumes its own torn write); `verifyArchive`; stage the successor; seqmap; manifest; the switch (blockers and the stored outputs re-checked right before the rename); journal `published`. Any failure or deferral here → `abandoned` (with the failure unless a deferral); a crash leaves `staging` for settle.
+4. **Finish:** the quiesce reopens the pointer's session; ownership (I4), rebind, `done`. Forward only: a failed finish stays `published` and the next job retries it.
+
+**Abandoned artifacts are reused, never duplicated by a retry of the same boundary.** The next attempt over the same source takes the latest `abandoned` journal's archive id when its `plannedDigest` is equal (the archive is deterministic, so staging it again is a no-op or completes a torn write) and its successor id and `createdAt` when the planned head is that journal's frozen head (the same log builds the same successor). Otherwise it takes new ids; the earlier ones stay listed in the abandoned journal, which the newer journal for the same source supersedes. Honest limit: a superseded archive stays searchable beside the newer one (nothing is deleted). It exists only when an attempt failed after staging **and** a new compaction moved the boundary before the retry.
+
+**Settle** (start-up, every job):
+
+| Latest journal | `chat.json` | Result |
+| --- | --- | --- |
+| none, `abandoned` | any | nothing |
+| `done` | any | nothing; only the late-write check (I6) |
+| `staging` | names its successor | `published`; finish follows |
+| `staging` | anything else: the source, absent, moved, damaged content | `abandoned` without failure; `session.js` then reads `chat.json` as at any start (absent → a new manager) |
+| `published` | names its successor | keep; finish follows |
+| `published` | anything else | `done`; nothing is rebound (the owner's pointer) |
+
+An I/O error reading `chat.json` (not its content) throws, so the start decides again next time; no state refuses start-up because of what `chat.json` names.
+
+**Bounded retries and starvation.** After an attempt that deferred or was abandoned, no new attempt starts until `HISTORY.rotation.retry.backoffMs` passed; notices inside the window only end the job. Every attempt waits for `whenIdle` and any activity before the commit defers it. Consecutive skipped attempts are counted; every `HISTORY.rotation.retry.warnEvery`-th logs `LOG.starved` with the count, and publication resets it. There is no forced or mid-fence path.
+
+**Why the earlier findings cannot recur.**
+
+| Finding | By construction |
+| --- | --- |
+| R8 P1: each re-fence after source growth stages an unrecorded successor | no re-fence; the successor id is in the `staging` journal before it is staged; at most one successor per attempt, attempts after staging are rare (a failure past the checks) and spaced by the backoff, and an unchanged log reuses the id |
+| R8 P2: a stale re-plan overwrites `archives` | no re-plan; a journal's ids are written once and only its state changes |
+| R8 P2: `chat.json` deleted before publication → `history-pointer-unknown` for ever | settle abandons `staging` whatever the pointer says; there is no refuse row |
+| R8 P3: the trigger id stale after a re-plan | the trigger is written once, from the plan the same journal records |
+| R7 P1: a fenced-span deferral re-plans a new archive | a deferral before the commit writes nothing; after it the attempt is abandoned and the retry reuses the archive by `plannedDigest` |
+| R7 P2-1: a torn archive write | `SessionStore.stage` resumes a stored strict prefix (kept) |
+| R7 P2-2: coverage copied per manifest | kept: a manifest holds its own ranges; plans unite those of `published`/`done` generations (abandoned ones never count) |
+| R7 P2-3: an oracle blind to orphans, duplicates and rebinds | kept, plus: every stored history session is listed by some journal, and no two published archives hold one original |
 
 ## 2. Design (narrowed, review round 6)
 
