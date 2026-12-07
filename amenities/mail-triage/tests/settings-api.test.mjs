@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { normalizeConfig } from '../src/config-values.js'
-import { mountSettings } from '../src/settings.js'
+import { source } from './support/source.mjs'
 import { gate, OTHER_MODEL, OWNER_DEFAULTS, ownerSettings, PRIMARY, SETTINGS_KEYS, TIMEOUT, world, ZONE } from './fixtures.mjs'
 import { CATALOG, DENIED, ENDPOINT, fakeLlm, fakeOwnerConnection, hostedRow, OWNER_BROWSER, RESUME_ENDPOINT } from './host.mjs'
 import { fakeDeadlines, observe } from './support/deadlines.mjs'
+const { normalizeConfig } = await source('src/config-values.js')
+const { mountSettings } = await source('src/settings.js')
 
 const CASE = { timeout: 5_000 }
 const HTTP = Object.freeze({ ok: 200, invalid: 400, conflict: 409 })

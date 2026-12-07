@@ -2,9 +2,10 @@ import assert from 'node:assert/strict'
 import { readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { TempDirsHelper } from 'fishball-test-helpers/temp-dirs'
-import { normalizeConfig } from '../src/config-values.js'
-import { createShadow } from '../src/shadow.js'
-import { openShadowStore, stateFilename } from '../src/store.js'
+import { source } from './support/source.mjs'
+const { normalizeConfig } = await source('src/config-values.js')
+const { createShadow } = await source('src/shadow.js')
+const { openShadowStore, stateFilename } = await source('src/store.js')
 
 export const INSTANT = Object.freeze({ start: '2026-02-10T12:00:00.000Z' })
 export const ZONE = Object.freeze({ utc: 'Etc/UTC', newYork: 'America/New_York' })

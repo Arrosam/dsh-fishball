@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createRulesRepository, mountRules } from '../src/rules.js'
+import { source } from './support/source.mjs'
 import { VERDICT, world } from './fixtures.mjs'
 import { MANAGER_ID } from './host.mjs'
+const { createRulesRepository, mountRules } = await source('src/rules.js')
 
 const RULE = 'Wake for confirmed changes to my "fixture" appointment.'
 const DIFFERENT = 'Wake for updates from the synthetic ticket queue.'

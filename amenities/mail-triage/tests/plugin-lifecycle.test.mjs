@@ -2,10 +2,11 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { settle, until } from 'fishball-test-helpers/wait'
-import { createShadow } from '../src/shadow.js'
-import { openShadowStore } from '../src/store.js'
+import { source } from './support/source.mjs'
 import { gate, INSTANT, MAIL, ownerSettings, PRIMARY, TIMEOUT, ZONE } from './fixtures.mjs'
 import { CREDENTIAL, hostedRow } from './host.mjs'
+const { createShadow } = await source('src/shadow.js')
+const { openShadowStore } = await source('src/store.js')
 
 const CASE = { timeout: 5_000 }
 const FIRST = 1
