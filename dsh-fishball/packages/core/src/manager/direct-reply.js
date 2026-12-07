@@ -4,6 +4,7 @@ import { MESSAGE } from '../../contracts/constants.js'
 import { HOST } from '../events/constants.js'
 import { isMailNoticeMessage } from './mail-wake.js'
 import { MESSAGE_TOOL } from './message-tools.js'
+import { isOwnerSource } from './owner-source.js'
 import { isPendingRequestReplyNotice } from './pending-requests.js'
 import { REMINDER_OCCURRENCE } from './reminder-tools.js'
 
@@ -19,15 +20,13 @@ const DIRECT = Object.freeze({
   replyFailed: 'Fishball could not checkpoint a selected reply (%s)',
 })
 
-const ownerMessage = (message) => message?.source?.kind === HOST.userSource && message.source.principal === undefined
-  && Array.isArray(message.content) && message.content.length > 0
+const ownerMessage = (message) => isOwnerSource(message) && Array.isArray(message.content) && message.content.length > 0
 
 // rc.3 records a native owner Retry/Continue as empty content with an rpcId and absent principal.
 // Provider retry is an assistant/attempt event, not an append-surface user message.
 function ownerRetry(message) {
   const source = message?.source
-  return source?.kind === DIRECT.retry && source.principal === undefined
-    && typeof source.rpcId === 'string' && source.rpcId.length > 0 && message.content?.length === 0
+  return isOwnerSource(message, DIRECT.retry) && typeof source.rpcId === 'string' && source.rpcId.length > 0 && message.content?.length === 0
 }
 
 function eligible(message) {

@@ -9,7 +9,8 @@
  * - Connections: the DSH targets (MULTI-1: add, per target its URL, its own write-only token, Connect / Cancel /
  *   Retry, Remove; a URL change to another endpoint and a removal ask first, Q07), in a hosted child the Exposed
  *   URL with its Test and the Fishball port, the quick access URL and the client metadata URL;
- * - Approvals & wake: the high-risk switch, the quiet window and largest batch, and each event type's class;
+ * - Approvals & wake: the high-risk switch, the quiet window and largest batch, each event type's class, and the
+ *   notice journal's limits;
  * - Add-ons: the cards other packages register into this page's add-on slot (heartbeat, consultant, mail triage);
  * - Plugins: Fishball's own plugins with their switches.
  * Saving follows the kit's rule: switches, segmented controls and selects outside staged cards save at once
@@ -32,6 +33,7 @@ window.__ModuleLoader__.load({
      * - `tokenRef`: a target's token entry (MULTI-0 `TARGETS.credentials`, `HOSTED_IMPORT.credentialRef`);
      * - `targets`: `fishball-shared/ui-seam` `SEAM_TARGETS`; `connectState` / `configuration`: K3a `CONNECT`;
      * - `wake`: `contracts/constants.js` `WAKE`; `highRisk`: src/asks/high-risk.js; `brand`: `SEAM_BRAND`;
+     * - `noticeJournal`: src/manager/journal-limits.js `NOTICE_JOURNAL`;
      * - `exposure`: the Quick access URL Test route (src/exposure/routes.js);
      * - `hosted`: the instance's child-side row namespace and its launch routes (IMPLEMENTATION.md, Instance).
      */
@@ -61,6 +63,7 @@ window.__ModuleLoader__.load({
         highRisk: Object.freeze(['approvals', 'highRiskNeedsUser']),
         brand: Object.freeze(['brandStyle']),
         wake: Object.freeze(['wake']),
+        noticeJournal: Object.freeze(['noticeJournal']),
       }),
       highRiskDefault: true,
       wake: Object.freeze({
@@ -75,6 +78,10 @@ window.__ModuleLoader__.load({
             state: 'silent', settlement: 'silent', retirement: 'silent',
           }),
         }),
+      }),
+      noticeJournal: Object.freeze({
+        keys: 'keys', slackPercent: 'slackPercent', maxMiB: 'maxMiB',
+        defaults: Object.freeze({ keys: 10000, slackPercent: 25, maxMiB: 128 }),
       }),
       brand: Object.freeze({ default: 'fishball', style: Object.freeze({ fishball: 'fishball', deepseek: 'deepseek' }) }),
       exposure: Object.freeze({ test: 'api/fishball/exposure/test' }),
@@ -645,21 +652,40 @@ window.__ModuleLoader__.load({
         immediate.error)
     }
 
-    function WakeCard({ card }) {
+    /**
+     * A staged card of whole-number settings under one nested path (the wake batching, the notice journal): each
+     * field shows its stored value, or its default, which is also its placeholder; Save writes them together.
+     */
+    function NumbersCard({ card, id, path, defaults, fields, dataset }) {
       const { kit } = card
-      const W = SHARED.wake
-      const wake = isObject(at(card.value, SHARED.path.wake)) ? at(card.value, SHARED.path.wake) : {}
-      const numberOf = (key) => (Number.isSafeInteger(wake[key]) ? String(wake[key]) : String(W.defaults[key]))
+      const stored = isObject(at(card.value, path)) ? at(card.value, path) : {}
+      const numberOf = (name) => (Number.isSafeInteger(stored[name]) ? String(stored[name]) : String(defaults[name]))
+      const names = fields.map((field) => field.name)
       const staged = kit.useStaged({
-        id: 'fb.card.wake',
-        values: { [W.window]: numberOf(W.window), [W.maxBatch]: numberOf(W.maxBatch) },
-        rules: { [W.window]: kit.rules.n0, [W.maxBatch]: kit.rules.n1 },
-        save: async (draft) => (await card.write([W.window, W.maxBatch].map((key) => op([...SHARED.path.wake, key], Number(draft[key]))))) || { [W.window]: card.t('saveFailed') },
+        id,
+        values: Object.fromEntries(names.map((name) => [name, numberOf(name)])),
+        rules: Object.fromEntries(fields.map((field) => [field.name, field.rule])),
+        save: async (draft) => (await card.write(names.map((name) => op([...path, name], Number(draft[name]))))) || { [names[0]]: card.t('saveFailed') },
       })
-      return h(kit.Card, { k: 'fb.card.wake', state: card.state, dirty: staged.dirty, saved: staged.saved, footer: staged.footer, 'data-fishball-wake': true },
-        h(kit.Grid, null,
-          h(kit.StagedField, { k: 'fb.quietWindow', staged, field: W.window, input: kit.NumberInput, inputProps: { unit: 's', placeholder: String(W.defaults[W.window]), disabled: card.disabled, 'data-fishball-wake-setting': W.window } }),
-          h(kit.StagedField, { k: 'fb.largestBatch', staged, field: W.maxBatch, input: kit.NumberInput, inputProps: { placeholder: String(W.defaults[W.maxBatch]), disabled: card.disabled, 'data-fishball-wake-setting': W.maxBatch } })))
+      return h(kit.Card, { k: id, state: card.state, dirty: staged.dirty, saved: staged.saved, footer: staged.footer, [dataset.card]: true },
+        h(kit.Grid, null, fields.map((field) => h(kit.StagedField, { key: field.name, k: field.k, staged, field: field.name, input: kit.NumberInput,
+          inputProps: { unit: field.unit, placeholder: String(defaults[field.name]), disabled: card.disabled, [dataset.field]: field.name } }))))
+    }
+
+    function WakeCard({ card }) {
+      const W = SHARED.wake
+      return h(NumbersCard, { card, id: 'fb.card.wake', path: SHARED.path.wake, defaults: W.defaults,
+        dataset: { card: 'data-fishball-wake', field: 'data-fishball-wake-setting' },
+        fields: [{ name: W.window, k: 'fb.quietWindow', rule: card.kit.rules.n0, unit: 's' }, { name: W.maxBatch, k: 'fb.largestBatch', rule: card.kit.rules.n1 }] })
+    }
+
+    /** The notify journal's limits (NOTICE-JOURNAL): its dedupe window, compaction slack and start-up read bound. */
+    function JournalCard({ card }) {
+      const J = SHARED.noticeJournal
+      return h(NumbersCard, { card, id: 'fb.card.journal', path: SHARED.path.noticeJournal, defaults: J.defaults,
+        dataset: { card: 'data-fishball-journal', field: 'data-fishball-journal-setting' },
+        fields: [{ name: J.keys, k: 'fb.journalKeys', rule: card.kit.rules.n1 }, { name: J.slackPercent, k: 'fb.journalSlack', rule: card.kit.rules.n1, unit: '%' },
+          { name: J.maxMiB, k: 'fb.journalMax', rule: card.kit.rules.n1, unit: 'MiB' }] })
     }
 
     /** Each event type's class (Wake or Quiet), staged together (the design's per-event card). */
@@ -820,7 +846,7 @@ window.__ModuleLoader__.load({
       const sections = [
         { id: S.general, key: 'fb.general', render: () => [h(ModelCard, { key: 'model', card }), h(LogoCard, { key: 'logo', card }), h(IdentityCard, { key: 'identity', card })] },
         { id: S.connections, key: 'fb.connections', render: () => h(ConnectionsSection, { card }) },
-        { id: S.approvals, key: 'fb.approvals', render: () => [h(ApprovalsCard, { key: 'approvals', card }), h(WakeCard, { key: 'wake', card }), h(EventsCard, { key: 'events', card })] },
+        { id: S.approvals, key: 'fb.approvals', render: () => [h(ApprovalsCard, { key: 'approvals', card }), h(WakeCard, { key: 'wake', card }), h(EventsCard, { key: 'events', card }), h(JournalCard, { key: 'journal', card })] },
         { id: S.addons, key: 'fb.addons', render: ({ registry }) => renderSlot?.(addonSlot, { registry, hosted, requestRestart: () => setRestart((current) => ({ ...current, asked: true })) }) ?? null },
         { id: S.plugins, key: 'fb.plugins', render: () => h(PluginsCard, { card }) },
       ]
