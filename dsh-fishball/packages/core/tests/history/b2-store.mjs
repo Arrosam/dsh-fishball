@@ -150,7 +150,8 @@ export function registerStoreCases() {
   }
   for (const [row, again] of [
     ['one reply text changed', (w, h, e) => [h, withText(e, 'another reply')]],
-    ['one turn more', (w, h) => [h, w.eventsFor(h, turnsOf(2))]],
+    // (one turn more is a stored prefix: resumed, HT-STO-ST-04)
+    ['one turn fewer', (w, h) => [h, w.eventsFor(h, turnsOf(0))]],
     ['createdAt one ms later', (w, h, e) => [{ ...h, createdAt: h.createdAt + 1 }, e]],
     ['another cwd', (w, h, e) => [{ ...h, cwd: w.otherCwd }, e]],
     ['an agentPreset added', (w, h, e) => [{ ...h, agentPreset: 'fishball' }, e]],
@@ -165,8 +166,8 @@ export function registerStoreCases() {
     })
   }
   for (const [row, corrupt] of [
+    // (a header followed by an unreadable line is a torn tail DSH drops: resumed, HT-STO-ST-04)
     ['no readable header', () => GARBAGE],
-    ['header kept, events corrupt', (bytes) => bytes.split(LINE)[0] + LINE + GARBAGE],
   ]) {
     caseTest('HT-STO-DT-04', row, 'stage over an existing log with ' + row + ' rejects history-id-conflict and leaves its bytes as they are', async (tc) => {
       const w = await openWorld(tc)
@@ -176,6 +177,28 @@ export function registerStoreCases() {
       fs.writeFileSync(file, bytes)
       await rejectsWith(w.S, w.store.stage(header, events), REQ.logCode.idConflict)
       assert.equal(fs.readFileSync(file, ENCODING), bytes)
+    })
+  }
+
+  // A write cut short (a crash mid-append): the stored log is a strict prefix of the planned one, torn mid-line or at a
+  // line end. Re-staging the same plan resumes it (DSH's write path drops a torn tail before appending), so a restart
+  // never fails the generation with history-id-conflict (review round 7, P2-1).
+  for (const [row, cut] of [
+    ['torn at 50% of its bytes', (bytes) => bytes.subarray(0, Math.floor(bytes.length * 0.5))],
+    ['torn at 97% of its bytes', (bytes) => bytes.subarray(0, Math.floor(bytes.length * 0.97))],
+    ['cut after its header line', (bytes) => bytes.subarray(0, bytes.indexOf(LINE) + 1)],
+    ['an unreadable line after its header', (bytes) => Buffer.from(String(bytes).split(LINE)[0] + LINE + GARBAGE)],
+  ]) {
+    caseTest('HT-STO-ST-04', row, 'stage over its own interrupted write (' + row + ') resumes it: resolves, readCold returns the planned events, attached', async (tc) => {
+      const w = await openWorld(tc)
+      const { header, events } = await w.staged(ID.a, turnsOf(5))
+      const file = (await w.store.stat(ID.a)).location.path
+      const whole = fs.readFileSync(file)
+      fs.writeFileSync(file, cut(whole))
+      assert.ok((await w.readCold(ID.a)).length < events.length, 'harness: the cut kept every event')
+      await w.store.stage(header, structuredClone(events))
+      assert.deepEqual(await w.readCold(ID.a), events)
+      assert.equal(await w.inWorkspace(ID.a), true)
     })
   }
 

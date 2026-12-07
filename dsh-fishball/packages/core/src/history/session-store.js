@@ -40,7 +40,8 @@ export class SessionStore {
   get #workspaces() { return this.ctx.get(services.workspaceRegistry) }
 
   /**
-   * Write one complete session cold, or accept an equal one already stored (a retry after a crash). DSH's stored-V4
+   * Write one complete session cold, or accept an equal one already stored and resume one cut short (a retry after a
+   * crash: the stored log is a strict prefix of these events, whose rest is appended). DSH's stored-V4
    * validation and `Session.create` both run before any write (G0-2: `Session.create` alone accepted a log the stored
    * reader refused, and one unreadable stored log made EVERY content search of the profile fail); then the chat
    * importer's writer (importer.ts writeSession) and the workspace membership.
@@ -52,30 +53,32 @@ export class SessionStore {
       Session.create(stored.id, structuredClone(events), stored)
     })
     const existing = await this.#persistence.stat(stored.id)
-    if (existing === undefined) await this.#write(stored, events)
-    else await this.#assertSame(existing, stored, events)
+    const from = existing === undefined ? 0 : await this.#storedPrefix(existing, stored, events)
+    if (from < events.length) {
+      // `stat` misses an id whose stored header is unreadable, but `create` still refuses it: that id is taken.
+      const handle = existing === undefined
+        ? await this.#persistence.create(stored).catch((error) => {
+          throw error?.name === HISTORY.hostError.exists ? storeError(logCode.idConflict, error) : error
+        })
+        : await this.#persistence.open(stored.id, HISTORY.leaseAccess)
+      // A resumed handle first drops a torn tail (DSH's write path), then continues at seq `from`.
+      try {
+        await handle.append(events.slice(from))
+        await handle.flush()
+      } finally {
+        await handle.close()
+      }
+    }
+    this.ctx.get(services.projectionCache)?.coldSnapshot(stored, 0, events)
     await (await this.#workspaces.create(stored.cwd)).attachSession(stored.id)
   }
 
-  async #write(stored, events) {
-    // `stat` misses an id whose stored header is unreadable, but `create` still refuses it: that id is taken.
-    const handle = await this.#persistence.create(stored).catch((error) => {
-      throw error?.name === HISTORY.hostError.exists ? storeError(logCode.idConflict, error) : error
-    })
-    try {
-      await handle.append(events)
-      await handle.flush()
-    } finally {
-      await handle.close()
-    }
-    this.ctx.get(services.projectionCache)?.coldSnapshot(stored, 0, events)
-  }
-
-  /** An existing session is accepted only with the same header fields and the same events. */
-  async #assertSame(existing, stored, events) {
+  /** How many of `events` an existing session holds: it is ours only with the same header fields and a prefix of them. */
+  async #storedPrefix(existing, stored, events) {
     const read = await refuse(logCode.idConflict, () => this.readCold(stored.id))
     const sameHeader = Object.entries(stored).every(([key, value]) => existing.header[key] === value)
-    if (!sameHeader || eventsDigest(read) !== eventsDigest(events)) throw storeError(logCode.idConflict)
+    if (!sameHeader || eventsDigest(read) !== eventsDigest(events.slice(0, read.length))) throw storeError(logCode.idConflict)
+    return read.length
   }
 
   /**
