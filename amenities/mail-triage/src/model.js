@@ -1,11 +1,15 @@
 import { Buffer } from 'node:buffer'
 import { abortRace } from './abort.js'
-import { LIMITS, TIME, boundedInteger, plainText, sameRoute } from './config-values.js'
+import { LIMITS, TIME, boundedInteger, estimateTokens, limitOf, plainText, sameRoute, tokenCount, tokenTally } from './config-values.js'
 import { readVerdict } from './plans.js'
 import { modelTimeoutSeconds } from './settings-fields.js'
 
 const LIMIT = Object.freeze({
-  inputBytes: 2048, framingBytes: 64,
+  // The request's fixed framing (role and message wrapper) as estimated tokens; the system prompt is counted from its text.
+  framingTokens: 16,
+  // The provider's reported input may exceed this port's heuristic estimate (src/config-values.js TOKENS); twice the
+  // estimate still catches a host that adds unexpected input, without refusing an ordinary tokenizer's count.
+  usageSlack: 2,
   outputTokens: 100, reasoningTokens: 1024, reasoningBytes: 16384,
   chunks: 2048, probeTimeoutMs: 15000, idChars: 256,
 })
@@ -13,6 +17,8 @@ const CODE = Object.freeze({
   unavailable: 'unavailable', aborted: 'aborted',
   timeout: 'timeout', rateLimited: 'rate-limited', budget: 'input-budget', failed: 'model-failed',
   input: 'invalid-input', output: 'invalid-output',
+  // `ignore` on a body this port had to clip: not an invalid answer, only not enough evidence to settle the mail.
+  clipped: 'body-clipped',
 })
 const SDK = Object.freeze({
   llm: 'llm', text: 'text', reasoning: 'reasoning', off: 'off', user: 'user',
@@ -80,25 +86,36 @@ async function bounded(caller, work, timeoutMs) {
   }
 }
 
-const baseInputBytes = countBytes(SYSTEM) + LIMIT.framingBytes
+const BODY_TOKENS = 'bodyTokens'
+// The fixed part of every request; it is not counted against the owner's body budget (bodyTokens).
+const baseTokens = estimateTokens(SYSTEM) + LIMIT.framingTokens
 const json = value => JSON.stringify(value).replace(/[<｜]/gu, marker => MARKERS[marker])
-const emptyJsonBytes = countBytes(json(''))
-function requestInput(mail, rules) {
+// The largest non-body part of a request: the packet's keys plus criteria, sender and subject at their stored
+// bounds, counting each byte or code point as a token (an estimate never exceeds that).
+const headerCeiling = estimateTokens(json({ criteria: '', mail: { sender: '', subject: '', body: '' }, bodyClipped: false, bodyUnavailable: false })) +
+  LIMITS.ruleBytes + LIMITS.senderBytes + LIMITS.subjectChars
+/**
+ * The largest request this config can send: a route whose window cannot hold it is refused (a probe or the route
+ * check), and the provider's reported input may reach it (any one request's own estimate may be far smaller).
+ */
+export const minimumWindow = config => baseTokens + headerCeiling + limitOf(config, BODY_TOKENS)
+function requestInput(mail, rules, bodyTokens) {
   const { sender, subject, body = '', bodyClipped = false, bodyUnavailable = false } = mail ?? {}
   const { instruction } = rules ?? {}
   if (![sender, subject, body, instruction].every(string) ||
       !(typeof bodyClipped === 'boolean' && typeof bodyUnavailable === 'boolean')) fail(CODE.input)
-  if ([sender, subject, instruction].some(value => value.length > LIMIT.inputBytes) ||
+  // Sender, subject and criteria are bounded where they are stored, so only the body is budgeted.
+  if (countBytes(sender) > LIMITS.senderBytes || [...subject].length > LIMITS.subjectChars ||
       countBytes(instruction) > LIMITS.ruleBytes) fail(CODE.budget)
-  // The IMAP boundary decodes MIME locally. Only these inert fields are serialized. Reserve space for all
-  // non-body data first; clip only the body, by Unicode code point and after accounting for JSON escapes.
+  // The IMAP boundary decodes MIME locally. Only these inert fields are serialized. Clip only the body, by Unicode
+  // code point, counting the estimated tokens of its JSON-escaped form against the owner's body budget.
   const packet = { criteria: instruction, mail: { sender, subject, body: '' }, bodyClipped, bodyUnavailable }
-  let budget = LIMIT.inputBytes - baseInputBytes - countBytes(json(packet))
-  if (budget < 0) fail(CODE.budget)
   if (!bodyUnavailable) {
+    const tally = { ascii: 0, other: 0 }
     for (const point of body) {
-      budget -= countBytes(json(point)) - emptyJsonBytes
-      if (budget < 0) { packet.bodyClipped = true; break }
+      // json() of one code point wraps its escaped form in two quotes; only the escaped form joins the body.
+      tokenTally(json(point).slice(1, -1), tally)
+      if (tokenCount(tally) > bodyTokens) { packet.bodyClipped = true; break }
       packet.mail.body += point
     }
     if (!packet.mail.body.trim()) {
@@ -107,7 +124,7 @@ function requestInput(mail, rules) {
     }
   }
   const text = json(packet)
-  return { text, bytes: baseInputBytes + countBytes(text), incomplete: packet.bodyClipped || packet.bodyUnavailable }
+  return { text, tokens: baseTokens + estimateTokens(text), incomplete: packet.bodyClipped || packet.bodyUnavailable }
 }
 
 function controlsFor(controls, model) {
@@ -115,15 +132,15 @@ function controlsFor(controls, model) {
   return model.reasoning ? { ...controls, maxTokens: LIMIT.reasoningTokens } : controls
 }
 
-function checkUsage(usage, window, maxTokens) {
+function checkUsage(usage, window, maxTokens, requestTokens, ceiling) {
   const counts = [usage?.inputTokens, usage?.cacheReadTokens ?? 0, usage?.cacheWriteTokens ?? 0, usage?.outputTokens]
   if (!counts.every(nonnegative)) fail(CODE.output)
   const [input, read, write, output] = counts
-  if (input + read + write > LIMIT.inputBytes || input + read + write + output > window) fail(CODE.budget)
+  if (input + read + write > Math.max(requestTokens * LIMIT.usageSlack, ceiling) || input + read + write + output > window) fail(CODE.budget)
   if (output > maxTokens) fail(CODE.output)
 }
 
-async function readText(call, options) {
+async function readText(call, options, requestTokens, ceiling) {
   const blocks = new Map()
   const bytes = { [SDK.text]: 0, [SDK.reasoning]: 0 }
   const byteLimit = { [SDK.text]: LIMITS.verdictBytes, [SDK.reasoning]: LIMIT.reasoningBytes }
@@ -142,7 +159,7 @@ async function readText(call, options) {
       continue
     }
     if (type === SDK.usage) {
-      checkUsage(chunk.usage, call.context?.contextWindow, options.maxTokens)
+      checkUsage(chunk.usage, call.context?.contextWindow, options.maxTokens, requestTokens, ceiling)
       continue
     }
     const kind = type === SDK.start ? chunk.blockType : type === SDK.end ? chunk.block?.type
@@ -168,7 +185,7 @@ async function readText(call, options) {
 }
 
 /** Prepare the exact text-model route without dispatching a prompt. */
-export async function prepareModelRoute(llm, route, signal, bytes = LIMIT.inputBytes) {
+export async function prepareModelRoute(llm, route, signal, tokens = baseTokens) {
   if (typeof llm?.prepareCall !== 'function') fail(CODE.unavailable)
   const call = await llm.prepareCall({ ...route, maxTokens: LIMIT.outputTokens }, signal, controlsFor)
   signal?.throwIfAborted()
@@ -176,7 +193,7 @@ export async function prepareModelRoute(llm, route, signal, bytes = LIMIT.inputB
   const { maxTokens } = call.config
   const window = call.context?.contextWindow
   if (!nonnegative(maxTokens) || !maxTokens || maxTokens > LIMIT.reasoningTokens ||
-      (window !== undefined && (!nonnegative(window) || bytes + maxTokens > window))) fail(CODE.budget)
+      (window !== undefined && (!nonnegative(window) || tokens + maxTokens > window))) fail(CODE.budget)
   return call
 }
 
@@ -194,17 +211,17 @@ export function createModel({ ctx, config, ownerSelection } = {}) {
     return { route: { provider, model }, timeoutMs: modelTimeoutSeconds(saved, config) * TIME.secondMs }
   }
 
-  async function prepare(route, bytes, signal) {
+  async function prepare(route, tokens, signal) {
     const llm = typeof ctx?.get === 'function' ? ctx.get(SDK.llm) : ctx?.[SDK.llm]
     if (typeof llm?.listModels !== 'function' || typeof llm.prepareCall !== 'function') fail(CODE.unavailable)
     const listed = await llm.listModels(route.provider)
     signal.throwIfAborted()
     if (!Array.isArray(listed) || !listed.some(entry => entry?.id === route.model && supportsText(entry))) fail(CODE.unavailable)
-    return prepareModelRoute(llm, route, signal, bytes)
+    return prepareModelRoute(llm, route, signal, tokens)
   }
 
   async function probe(signal) {
-    try { await bounded(signal, active => prepare(selection().route, baseInputBytes, active), LIMIT.probeTimeoutMs); return true }
+    try { await bounded(signal, active => prepare(selection().route, minimumWindow(config), active), LIMIT.probeTimeoutMs); return true }
     catch (error) { throw safeFailure(error, CODE.unavailable) }
   }
 
@@ -219,9 +236,9 @@ export function createModel({ ctx, config, ownerSelection } = {}) {
         const { mail, rules, signal } = input ?? {}
         const { route, timeoutMs } = selection()
         return await bounded(signal, async active => {
-          const request = requestInput(mail, rules)
+          const request = requestInput(mail, rules, limitOf(config, BODY_TOKENS))
           let call
-          try { call = await prepare(route, request.bytes, active) }
+          try { call = await prepare(route, request.tokens, active) }
           catch (error) { throw safeFailure(error, CODE.unavailable) }
           active.throwIfAborted()
           const { maxTokens, reasoningEffort } = call.config
@@ -232,9 +249,10 @@ export function createModel({ ctx, config, ownerSelection } = {}) {
               role: SDK.user, source: Object.freeze({ kind: SDK.user }),
               content: Object.freeze([Object.freeze({ type: SDK.text, text: request.text })]),
             })]),
-          }))
+          }), request.tokens, minimumWindow(config))
           const verdict = readVerdict(answer)
-          if (!verdict || (request.incomplete && verdict.verdict === 'ignore')) fail(CODE.output)
+          if (!verdict) fail(CODE.output)
+          if (request.incomplete && verdict.verdict === 'ignore') fail(CODE.clipped)
           return answer
         }, timeoutMs)
       } catch (error) { throw safeFailure(error, CODE.failed) }

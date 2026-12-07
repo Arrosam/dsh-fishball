@@ -4,8 +4,6 @@ import { DELIVERY, outstanding } from './store.js'
 
 const WAKE = Object.freeze({ queued: 'queued', duplicate: 'duplicate', admission: 'admission',
   settled: Object.freeze([DELIVERY.admitted, DELIVERY.dismissed, DELIVERY.unresolved]) })
-// Everything a delivery decision reads, without copying the mail rows.
-const deliveryView = ({ batches, ownerSettings, lastDispatchAt }) => ({ batches, ownerSettings, lastDispatchAt })
 export const keyOf = batch => PLUGIN_ID + ':' + batch.id
 // Park sealed digests while disabled without dropping their mail or blocking important batches.
 export const headOf = state => state.batches.find(batch => outstanding(batch) &&
@@ -16,15 +14,27 @@ export const dispatchAt = state => state.lastDispatchAt === null ? null : state.
  * Handoff of sealed batches to the core: only the oldest outstanding batch, at most one per
  * minute, retried under the same key. `on(state)` is the owner's switch; `patch`
  * is the watcher's lifetime-fenced store change; `signal` is the watcher's lifetime.
+ * `wake.stopped()` (optional) is core's owner-Stop latch: while it holds, no hand-off is tried.
  */
 export function createDelivery({ store, wake, on, patch, now, signal }) {
   let permittedKey
+  // When a dispatch last found core's Stop latch holding mail wakes. Kept in memory only: a Stop must not rewrite
+  // the journal (lastDispatchAt) once a minute, and after a restart the first dispatch simply asks again.
+  let stopSeenAt = null
+
+  /** When the head batch may next be handed over; during a Stop, the latch is asked again a minute later. */
+  function dueAt(state, at) {
+    const due = dispatchAt(state) ?? at
+    return stopSeenAt === null ? due : Math.max(due, stopSeenAt + TIME.minuteMs)
+  }
 
   function allow({ dedupeKey, phase }) {
     if (signal.aborted || (phase !== WAKE.admission && dedupeKey !== permittedKey)) return false
-    const state = store.read(deliveryView)
-    const head = headOf(state)
-    return on(state) && !!head && keyOf(head) === dedupeKey
+    // Decided inside the projection: only the answer is copied, not the batch journal.
+    return store.read(state => {
+      const head = headOf(state)
+      return on(state) && !!head && keyOf(head) === dedupeKey
+    })
   }
 
   // Record a delivery outcome on the batch while it is still outstanding.
@@ -44,16 +54,19 @@ export function createDelivery({ store, wake, on, patch, now, signal }) {
   }
 
   async function dispatch() {
-    const before = store.read(deliveryView)
-    const head = headOf(before)
+    const ready = state => on(state) && due(dispatchAt(state), now())
+    // Only the head batch and the decision are copied, not the batch journal.
+    const before = store.read(state => ({ head: headOf(state) ?? null, ready: ready(state) }))
+    const { head } = before
     if (!head) return
     if (head.attemptedAt !== undefined && wake.status) {
       let delivery
       try { delivery = await wake.status(keyOf(head)) } catch { /* Reconcile through the same-key handoff. */ }
       if (await settle(head, delivery)) return
     }
-    const ready = state => on(state) && due(dispatchAt(state), now())
-    if (!ready(before)) return
+    if (!before.ready) return
+    if (wake.stopped?.() === true) { stopSeenAt = now(); return }
+    stopSeenAt = null
     const batch = await patch(state => {
       const head = ready(state) && headOf(state)
       if (!head) return
@@ -78,5 +91,5 @@ export function createDelivery({ store, wake, on, patch, now, signal }) {
     } finally { permittedKey = undefined }
   }
 
-  return Object.freeze({ allow, dispatch, revoke() { permittedKey = undefined } })
+  return Object.freeze({ allow, dispatch, dueAt, revoke() { permittedKey = undefined } })
 }
