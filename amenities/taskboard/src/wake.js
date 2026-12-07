@@ -60,8 +60,9 @@ export const WAKE_TEXT = Object.freeze({
   ownerRepeated: (k, text) => [WAKE_TEXT.ownerRepeat(k), text].join(WAKE_NOTICE.lineSeparator),
 })
 
+const sessionIds = (own) => own.map((session) => session.sessionId).join(TEXT.listSeparator)
 /**
- * One option of a wake entry. `to`: the task's status move it makes, offered only while the host allows it now;
+ * One option of a wake entry. `text`: a string, or a function of the unit's own sessions. `to`: the task's status move it makes, offered only while the host allows it now;
  * `stepTo`: the step's own move (taskboard_step block), checked against the step as procedure-service.js does;
  * neither: a session or step action.
  */
@@ -71,7 +72,8 @@ const OPTION = Object.freeze({
   review: option(`Finished and the owner should check → ${REVIEW_CALL} (quiet until the owner approves or sends it back).`, STATUS.awaitingReview),
   fileReview: option(`File the review → ${REVIEW_CALL}.`, STATUS.awaitingReview),
   done: option(`Finished, no review needed → status "${STATUS.done}" (it stops, releases and detaches its sessions).`, STATUS.done),
-  prompt: option('Not finished → prompt its attached session to continue (a running session keeps it quiet).'),
+  // An option's text may name the unit's own sessions (design §8.2: "prompt session <sessionId>").
+  prompt: option((own) => `Not finished → prompt session ${sessionIds(own)} to continue (a running session keeps it quiet).`),
   attach: option(`Not finished → attach a session with ${TOOL.attach} and brief it (a running session keeps it quiet).`),
   ask: option(`Needs the owner's decision → status "${STATUS.blocked}" with block {reason, hook: {kind: "${HOOK.feedback}", question}} (quiet until they answer).`, STATUS.blocked),
   wait: option(`Must wait for a time or another task → status "${STATUS.blocked}" with block {reason, hook} of kind "${HOOK.time}" {at} or "${HOOK.dependency}" {taskId} (quiet until it resolves).`, STATUS.blocked),
@@ -85,7 +87,7 @@ const OPTION = Object.freeze({
   stepAttach: option(`Staff it → ${TOOL.attach} a new managed session with its stepId and brief it with the step's redo note, if any.`),
   stepSkip: option(`Not needed → ${TOOL.step} skip.`),
   stepDone: option(`Its last report meets the step's instruction (and the step judge's note, if any) → ${TOOL.step} done (a review step's done carries its review).`),
-  stepPrompt: option('Unfinished → prompt its session to continue.'),
+  stepPrompt: option((own) => `Unfinished → prompt session ${sessionIds(own)} to continue.`),
   stepRedo: option(`The work must be redone → ${TOOL.step} redo with a note instead of done, then attach a new session and brief it.`),
   stepAsk: option(`Needs the owner's decision → ${TOOL.step} block with a "${HOOK.feedback}" hook (quiet until they answer).`, undefined, STATUS.blocked),
   stepResume: option(`Resume it → prompt its session or attach one with ${TOOL.attach} and its stepId.`),
@@ -217,7 +219,8 @@ export function wakeEntry({ task, sessions, step = null, instruction: context, n
   const steps = step ? [step] : task.procedure ? currentSteps(task.procedure) : []
   const kind = context === undefined ? kindOf(task, unit, own) : undefined
   const allowed = allowedTargets(task, sessions)
-  const options = kind ? kind.options.filter((item) => offered(item, { task, unit, sessions, own, allowed })).map(({ text }) => text) : []
+  const options = kind ? kind.options.filter((item) => offered(item, { task, unit, sessions, own, allowed }))
+    .map(({ text }) => (typeof text === 'function' ? text(own) : text)) : []
   return [
     WAKE_TEXT.entry(task, { since: task.statusAt, streak, now }),
     ...own.map((session) => WAKE_TEXT.session(session, now)),
