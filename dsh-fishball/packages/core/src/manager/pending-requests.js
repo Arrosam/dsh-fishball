@@ -111,7 +111,7 @@ export const PENDING_REQUESTS = Object.freeze({
       answer: "The owner's own words already decide it → answer it now with its \"Answer with\" call.",
       ask: (highRisk) => `It needs the owner and you have not asked → file ${ASK_TOOL.fileCard}, one question per request, with about {sessionId, requestId} (requestId: its id)${highRisk ? '; for a high-risk permission use the approve option with request {sessionId, requestId} instead' : ''}; then end the turn. It is not reminded while that question is open.`,
       withdraw: `Your card about it is stale or wrong → ${ASK_TOOL.withdrawQuestions} {cardId, questionIds}, then B or A. This only clears your own card; the session still waits.`,
-      notWanted: (answers) => `The work behind it is no longer wanted → ${answers.join(', ')}; or ${T.sessionStop} its session (this does not end a question whose asking call already ended); or close its Task Board task (done or dropped), which stops and releases its sessions and withdraws the request.`,
+      notWanted: (answers) => `The work behind it is no longer wanted → ${answers.join(', ')}; or ${T.sessionStop} its session (this does not end a question whose asking call already ended); or, if a task holds its session, close that task (done or dropped stops and releases its sessions, withdrawing the request).`,
       release: `The owner should decide it in that session directly → ${T.sessionRelease} its session: the request leaves you and appears in DSH's own prompt.`,
       silent: 'The owner has not answered for long → leave it: it has no timer and is reminded only after turns that handle new work (its age above tells how long it waits). Do not message the owner again unless they asked you to chase.',
     }),
@@ -240,7 +240,7 @@ export function watchPendingRequests({ agentCtx, agent, targets, cards = () => [
     const askedOf = ({ sessionId, descriptor }) => asked.get(askedKey(sessionId, descriptor.approvalId))
     const listed = live.filter((request) => !arrived(request) && askedOf(request) === undefined)
     const waiting = live.filter((request) => askedOf(request) !== undefined)
-    // A request gone from the live list starts again at 1 if it ever comes back.
+    // A request gone from the live list (settled, or its target unreadable this time) starts again at 1 if it comes back.
     reminded = new Map(live.map(requestKey).filter((key) => reminded.has(key)).map((key) => [key, reminded.get(key)]))
     if (listed.length === 0) return
     for (const key of listed.map(requestKey)) reminded.set(key, (reminded.get(key) ?? 0) + 1)
