@@ -11,6 +11,7 @@ import { LOG, TEXT } from './src/constants/presentation.js'
 import { PAUSE_REASON, SCHEDULE } from './src/constants/scheduling.js'
 import { CODE } from './src/constants/transitions.js'
 import { openStore, resetRetiredBoards } from './src/store.js'
+import { boardLimits } from './src/limits.js'
 import { createModelPort } from './src/model.js'
 import { createSessions } from './src/sessions.js'
 import { createScheduler } from './src/scheduler.js'
@@ -40,13 +41,16 @@ const cutByHost = (event) => event?.data?.reason?.kind === HOST.interrupted
   || (event?.data?.reason?.kind === HOST.aborted && event.data.reason.reason?.kind === HOST.hostCancel)
 
 export const name = NAMESPACE
+export { Config } from './src/config.js'
 // `fishballInstance` and `llm` are looked up, never injected, so the row loads without core (R-FB-06).
 export const inject = ['storage', 'storageDomain', 'connection']
 
-export async function apply(ctx) {
+export async function apply(ctx, config) {
   const now = Date.now
   const logger = ctx.logger(NAMESPACE)
-  const store = await openStore(ctx, { defineDomain })
+  // The owner's caps, read at each check: a settings change applies at the next write (src/config.js).
+  const limits = () => boardLimits(config)
+  const store = await openStore(ctx, { defineDomain, limits })
   ctx.effect(() => () => store.close())
   let ready = false
   try {
@@ -96,7 +100,7 @@ export async function apply(ctx) {
         && instance.manager.sessionId?.() === pollContext.agent.session.id ? pollContext : undefined }),
     })
     disposers.push(() => scheduler.dispose())
-    const service = createService({ store, sessions, stateOf, scheduler, instance: current, model, now })
+    const service = createService({ store, sessions, stateOf, scheduler, instance: current, model, now, limits })
     // First on the close queue, before any route or tool can start a close over its journal.
     void service.recoverClose().catch(() => {})
     bound = service
@@ -141,7 +145,7 @@ export async function apply(ctx) {
       const pollScope = { ctx: agentCtx, agent, signal: pollLifetime.signal }
       pollContext = pollScope
       const isManager = (exec) => !disposed && current() && exec?.agent === agent && instance.manager.sessionId?.() === agent.session.id
-      const writeWatchHook = createWatchAuthor({ ctx: agentCtx, store, now, newId, isManager })
+      const writeWatchHook = createWatchAuthor({ ctx: agentCtx, store, now, newId, isManager, limits })
       for (const tool of createTools({ service, isManager, notManager: { ok: false, code: CODE.notManager }, writeWatchHook })) agentCtx.tools.register(tool)
       registerPrompt(agentCtx, agent, store)
       agentCtx.on(HOST.sessionEvent, (session, event) => {

@@ -5,7 +5,7 @@
  */
 import { ID, LIMITS } from './constants/persistence.js'
 import { PROJECT } from './constants/projects.js'
-import { CLOSED_STATUSES, STATUS, STATUSES, TASK_DEFAULTS } from './constants/statuses.js'
+import { isClosed, STATUS, STATUSES, TASK_DEFAULTS } from './constants/statuses.js'
 import { CODE, TRANSITION_CODE, TRANSITION_HINT } from './constants/transitions.js'
 import { checkFields, checkVersion, invalid, refusal, revisedTask, taskText, transitionError } from './input.js'
 import { normalizeBlock } from './blocks.js'
@@ -14,6 +14,7 @@ import { normalizeReview } from './reviews.js'
 import { armWatch } from './watches.js'
 import { projectById, projection, resolveProject } from './projects.js'
 import { snapshotOf } from './procedures.js'
+import { DEFAULT_LIMITS } from './limits.js'
 
 /** Every accepted key: anything else (a withdrawn `parentId` or `progress`) is refused by name before any value is read. */
 const FIELD = Object.freeze({
@@ -38,8 +39,12 @@ const TASK_FIELD = Object.freeze({
 })
 
 const itemPath = (field, index) => field + '[' + index + ']'
-function checkCounts(tasks, memos) {
-  if (tasks.length > LIMITS.tasks) throw refusal(CODE.limitReached, 'tasks')
+const isOpen = (task) => !isClosed(task)
+/** Only open tasks count against the task cap (review 2026-12-08 F1); closed ones have their own pruned cap (prune.js). */
+function checkOpenTasks(tasks, maxOpen) {
+  if (tasks.filter(isOpen).length > maxOpen) throw refusal(CODE.limitReached, 'tasks')
+}
+function checkMemos(memos) {
   if (memos.length > LIMITS.memos) throw refusal(CODE.limitReached, 'memos')
 }
 
@@ -57,9 +62,10 @@ const withRevised = (doc, index, previous, task) => (task === previous ? { doc, 
 
 /**
  * taskboard_add: `args.tasks` into one Project (an ID or exact path; omitted: Default). Any invalid
- * item refuses the whole batch. @returns {{doc, project: {id, project_path}, created: {id, title, project_id}[]}}
+ * item refuses the whole batch. `maxOpen`: the open-task cap (config.js).
+ * @returns {{doc, project: {id, project_path}, created: {id, title, project_id}[]}}
  */
-export function addTasks(doc, args, at, newId) {
+export function addTasks(doc, args, at, newId, maxOpen = DEFAULT_LIMITS.openTasks) {
   checkFields(args, FIELD.addArgs)
   if (!Array.isArray(args.tasks) || args.tasks.length === 0) invalid('tasks')
   args.tasks.forEach((item, index) => checkFields(item, FIELD.addItem, itemPath('tasks', index)))
@@ -79,7 +85,7 @@ export function addTasks(doc, args, at, newId) {
     }
   })
   const tasks = [...doc.tasks, ...added]
-  checkCounts(tasks, doc.memos)
+  checkOpenTasks(tasks, maxOpen)
   return {
     doc: { ...doc, tasks }, project: view.ref(project.id),
     created: added.map(({ id, title, project_id }) => ({ id, title, project_id })),
@@ -147,7 +153,7 @@ export function changeMemo(doc, args, at, newId) {
     if (args.delete !== undefined) invalid('delete')
     const memo = { id: newId(ID.memo), text: taskText(args.text, LIMITS.memoChars, 'text'), createdAt: at, updatedAt: at }
     const memos = [...doc.memos, memo]
-    checkCounts(doc.tasks, memos)
+    checkMemos(memos)
     return { doc: { ...doc, memos }, memo }
   }
   if (typeof args.id !== 'string') invalid('id')
@@ -163,4 +169,4 @@ export function changeMemo(doc, args, at, newId) {
   return { doc: { ...doc, memos: doc.memos.with(index, memo) }, memo }
 }
 
-export const unfinishedCount = (doc) => doc.tasks.filter((task) => !CLOSED_STATUSES.includes(task.status)).length
+export const unfinishedCount = (doc) => doc.tasks.filter(isOpen).length

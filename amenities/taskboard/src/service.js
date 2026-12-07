@@ -9,6 +9,7 @@ import { SCHEDULE } from './constants/scheduling.js'
 import { CLOSED_STATUSES, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { addTasks, changeMemo, readArgs, updateTask } from './board.js'
+import { defaultLimits } from './limits.js'
 import { invalid, isRecord, isTimeZone, refusal } from './input.js'
 import { boardStore, newId, openTaskIn, sessionsOut, taskIn, unpaused } from './board-context.js'
 import { attach, closeBindings, sessionsOf, settleProcedure, withTasks, zoneOf } from './tasks.js'
@@ -20,7 +21,8 @@ import { createOwnerService } from './owner.js'
 import { createProcedureService } from './procedure-service.js'
 import { createProjectService } from './project-service.js'
 
-export function createService({ store, sessions, stateOf, scheduler, instance, model, now }) {
+/** `limits()`: the board's caps now (limits.js boardLimits). */
+export function createService({ store, sessions, stateOf, scheduler, instance, model, now, limits = defaultLimits }) {
   const board = boardStore({ store, scheduler, now })
   const sessionsFor = (doc) => (taskId) => sessionsOf(doc, taskId, stateOf)
 
@@ -134,7 +136,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
 
   return Object.freeze({
     view, read, setZone,
-    add: (args) => board.write((doc, at) => addTasks(doc, args, at, newId)),
+    add: (args) => board.write((doc, at) => addTasks(doc, args, at, newId, limits().openTasks)),
     update: updateTaskTool,
     memo: (args) => board.write((doc, at) => changeMemo(doc, args, at, newId)),
     attach: attachSession, detach: detachSession, settings,
