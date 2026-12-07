@@ -3,11 +3,12 @@ import { execFile as execFileCallback } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { test } from 'node:test'
-import { normalizeConfig } from '../src/config-values.js'
-import { createModel } from '../src/model.js'
+import { source } from './support/source.mjs'
 import { attachedWorld, codedError, includesMail, INTERVAL, MAIL, OTHER_MODEL, OTHER_PROVIDER, ownerSettings, PRIMARY, SECOND_MS, TIMEOUT, VERDICT } from './fixtures.mjs'
 import { fakeLlm } from './host.mjs'
 import { fakeDeadlines, observe, reached } from './support/deadlines.mjs'
+const { normalizeConfig } = await source('src/config-values.js')
+const { createModel } = await source('src/model.js')
 
 const execFile = promisify(execFileCallback)
 const STATUS_CLI = fileURLToPath(new URL('../status.js', import.meta.url))

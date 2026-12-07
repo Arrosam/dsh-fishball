@@ -7,9 +7,10 @@ import { test } from 'node:test'
 import { createServer } from 'node:tls'
 import { setImmediate } from 'node:timers/promises'
 import { promisify } from 'node:util'
-import { createImap } from '../src/imap.js'
+import { source } from './support/source.mjs'
 import { temps } from './fixtures.mjs'
 import { fakeDeadlines } from './support/deadlines.mjs'
+const { createImap } = await source('src/imap.js')
 
 const execFile = promisify(execFileCallback)
 const WIRE = Object.freeze({

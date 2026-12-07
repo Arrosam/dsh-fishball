@@ -4,8 +4,9 @@ import { fork } from 'node:child_process'
 import { once } from 'node:events'
 import { readFile, writeFile } from 'node:fs/promises'
 import { test } from 'node:test'
-import { openShadowStore } from '../src/store.js'
+import { source } from './support/source.mjs'
 import { INSTANT, MAIL, PRIMARY, storeFile, temps, world, ZONE } from './fixtures.mjs'
+const { openShadowStore } = await source('src/store.js')
 
 const SCHEMA_BYTES = Object.freeze({ rule: 1_024, confirmation: 256 })
 const MULTIBYTE = '会' // three UTF-8 bytes

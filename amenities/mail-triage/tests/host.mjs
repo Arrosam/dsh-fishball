@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
-import { applyWith } from '../index.js'
+import { source } from './support/source.mjs'
 import { OTHER_MODEL, OTHER_PROVIDER, PRIMARY, temps, VERDICT } from './fixtures.mjs'
+const { applyWith } = await source('index.js')
 
 export const ENDPOINT = '/api/fishball/mail-triage/settings'
 export const RESUME_ENDPOINT = '/api/fishball/mail-triage/resume'
