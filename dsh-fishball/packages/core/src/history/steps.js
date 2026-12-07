@@ -248,11 +248,11 @@ export function createSteps(deps) {
     const ids = (list) => list.map(({ sessionId, digest }) => [sessionId, digest])
     ownedOr(manifest?.generation === generation && manifest.previous === sourceSessionId && manifest.current === successor?.sessionId
       && manifest.frozenHead === frozen?.head && isDeepStrictEqual(ids(manifest.archives), ids(archives)))
-    // The source: the first recorded bytes of its log file still hash as at the fence (later appends allowed).
-    const { bytes, sha256 } = frozen ?? {}
+    // The source: the first recorded bytes of its log file still hash as at the fence (later appends allowed). A source
+    // the owner removed by hand (§2.6 clean-up) contradicts nothing.
     const log = await logOf(sourceSessionId)
-    const prefix = log === undefined || bytes === undefined ? undefined : await durable.digestOf(log, bytes).catch(() => undefined)
-    ownedOr(prefix?.bytes === bytes && prefix.sha256 === sha256)
+    const prefix = log && await durable.digestOf(log, frozen.bytes).catch(() => undefined)
+    ownedOr(log === undefined || (prefix?.bytes === frozen.bytes && prefix.sha256 === frozen.sha256))
     // The successor: its events 0…stagedHead still have the staged digest (later writes allowed).
     const staged = await store.readCold(successor.sessionId).catch(() => undefined)
     ownedOr(staged !== undefined && eventsDigest(staged.slice(0, successor.stagedHead + 1)) === successor.digest)

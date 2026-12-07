@@ -29,7 +29,7 @@ const require = createRequire(import.meta.url)
 
 /** §2 restated (never read from the implementation). */
 const REQ = Object.freeze({
-  state: Object.freeze({ done: 'done', rolledBack: 'rolled-back' }),
+  state: Object.freeze({ done: 'done', rolledBack: 'rolled-back', published: 'published' }),
   terminal: Object.freeze(['done', 'rolled-back']),
   /** The settle table's documented stops (§2.4): a running journal may outlive the restarts only with one of these refusals. */
   stops: Object.freeze([T9REQ.code.pointerUnknown, T9REQ.code.corrupt]),
@@ -573,15 +573,17 @@ class World {
     this.fire(f, 'chat.json ' + (deleted ? 'deleted' : '→ ' + FUZZ.tag.foreign) + ' with g' + j.generation + ' ' + j.state, deleted ? before !== undefined : before?.sessionId !== FUZZ.tag.foreign)
     // the move breaks the main line by hand: earlier messages are only required to stay findable
     for (const e of this.ledger) e.main = false
-    if (!settled) this.refusalExpected = true
+    // a deletion after publication ends the generation as done does (review round 7 P3): a fresh manager, no refusal
+    const refuses = !settled && !(deleted && j.state === REQ.state.published)
+    if (refuses) this.refusalExpected = true
     else if (deleted) this.freshAllowed = true
     else this.managersAllowed.add(FUZZ.tag.foreign)
-    return { deleted, settled, generation: j.generation, managers: this.managerIds() }
+    return { deleted, refuses, generation: j.generation, managers: this.managerIds() }
   }
   /** The start right after a pointer move: running → refused (pointer-unknown); settled → nothing rebound, a fresh manager / the foreign one. */
   checkMoved(p, moved) {
     const refusal = p.logText(T9REQ.startRefusal).map((l) => l.text).join(' ')
-    if (!moved.settled) {
+    if (moved.refuses) {
       if (!refusal.includes(T9REQ.code.pointerUnknown)) this.violate('pointer-moved', 'the start after the move during g' + moved.generation + ' did not refuse with ' + T9REQ.code.pointerUnknown + ': ' + (refusal || 'no refusal'))
       return
     }

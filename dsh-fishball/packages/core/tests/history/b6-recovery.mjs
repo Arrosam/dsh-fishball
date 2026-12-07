@@ -158,6 +158,43 @@ export function registerRecoveryCases() {
     })
   }
 
+  // ================================================================= published, then changed by hand (review round 7 P3)
+  t('HT-REC-ST-02', 'published, chat.json deleted by hand', 'published with chat.json deleted by hand ends as done does: done, nothing rebound, no refusal (the next activation creates a new manager)', async () => {
+    const rig = await rigOf()
+    await cut('journal:published')(rig)
+    await rig.removePointer()
+    const proc = await rig.boot()
+    await proc.rotation.recover()
+    assert.equal((await rig.latest()).state, REQ.done)
+    assert.equal(await rig.pointer(), undefined)
+    assert.deepEqual(rig.participants.flatMap((p) => p.changes), [])
+    await proc.rotation.close()
+  })
+  t('HT-REC-ST-02', 'published, the source removed by hand', 'published with its source session removed by hand finishes forward: done on the successor, every participant moved to it (a missing source contradicts no ownership)', async () => {
+    const rig = await rigOf()
+    await cut('journal:published')(rig)
+    rig.store.archives.delete(rig.source)
+    await fsp.rm(rig.store.fileOf(rig.source))
+    const proc = await rig.start()
+    await rig.until([REQ.done], 'done', CONTINUE_MS)
+    const j = await rig.latest()
+    for (const p of rig.participants) assert.equal(p.changes.at(-1)?.to, j.successor.sessionId, p.id)
+    await proc.rotation.close()
+  })
+
+  t('HT-REC-ST-02', 'published, the source rewritten by hand', 'published with its source log rewritten by hand fails closed (documented): the finish halts with history-corrupt before any participant moves, the journal stays published', async () => {
+    const rig = await rigOf()
+    await cut('journal:published')(rig)
+    await fsp.writeFile(rig.store.fileOf(rig.source), '{"rewritten":true}\n')
+    const proc = await rig.boot()
+    await proc.rotation.recover()
+    await proc.manager.load()
+    await rejectsHistory(proc.rotation.resume(), REQ.code.corrupt)
+    assert.equal((await rig.latest()).state, 'published')
+    assert.deepEqual(rig.participants.flatMap((p) => p.changes), [])
+    await proc.rotation.close()
+  })
+
   // ================================================================= crash points (§5.3)
   for (const [point, phase] of POINTS) {
     t('HT-CRASH-ST-01', point + ' ' + phase, 'a crash ' + phase + ' every "' + point + '" write: propagates unchanged, no failure policy, recover() per the settle table, then a done generation and nothing deleted', async () => {

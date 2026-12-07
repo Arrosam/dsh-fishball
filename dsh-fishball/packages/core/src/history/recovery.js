@@ -8,10 +8,11 @@ import { createWriter } from './writer.js'
 
 const { state: STATE, recovery: GROUP, logCode: CODE, log: LOG } = HISTORY
 
-/** Which session of the journal the pointer names: 'source', 'successor', or undefined (neither, unreadable). */
-const SIDE = Object.freeze({ source: 'source', successor: 'successor' })
+/** Which session of the journal the pointer names: 'source', 'successor', 'none' (no chat.json), or undefined (neither, unreadable). */
+const SIDE = Object.freeze({ source: 'source', successor: 'successor', none: 'none' })
 async function pointerSide(files, journal) {
-  const pointer = await files.readPointer().catch(() => undefined)
+  const pointer = await files.readPointer().catch(() => null)
+  if (pointer === undefined) return SIDE.none
   if (pointer?.sessionId === journal.sourceSessionId) return SIDE.source
   return pointer?.sessionId !== undefined && pointer.sessionId === journal.successor?.sessionId ? SIDE.successor : undefined
 }
@@ -40,6 +41,8 @@ export async function settle(deps, journal, failure) {
     deps.logger?.info?.(LOG.recovered, journal.generation, state, SIDE.source)
     return writer.journal(journal, STATE.archiveVerified)
   }
+  // chat.json deleted by hand after publication ends as after done: the next activation creates a new manager, nothing moves.
+  if (side === SIDE.none && state === STATE.published) return writer.journal(journal, STATE.done)
   // The pointer names the successor: only this generation's switch explains it, and from there on it only goes forward
   // (a failed finish stays published and the next job retries it). Any other pointer is refused.
   if (side !== SIDE.successor || (state !== STATE.successorStaged && state !== STATE.published)) return refuse(deps, journal)
