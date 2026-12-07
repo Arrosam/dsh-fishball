@@ -1,7 +1,9 @@
 # dsh-fishball-watchdog: handoff notes for a separate future project
 
-> **Status (2026-11-21):** implemented as its own package, `dsh-connector-watchdog`
-> (`amenities/watchdog/`), also installed by the `dsh-connector-amenities` umbrella. Its
+> **Status (2026-11-21; packaging as of 2026-12-08):** implemented as its own package,
+> `dsh-connector-watchdog` (`amenities/watchdog/`). `dsh-agent-connector` depends on and bundles it
+> and inserts its rows (`preset-watchdog`, `dsh-connector-watchdog`), so installing the connector
+> installs it (DSH's own composition rows: `dsh-fishball/DESIGN.md`, "Connector side"). Its
 > tools and event are namespaced `dsh-connector-watchdog.*` (the drift event is
 > `contributed:dsh-connector-watchdog.drift`). Decisions made since these notes:
 > - **Name:** `dsh-connector-watchdog`.
@@ -24,6 +26,25 @@
 >   it does not decide. This replaces the "other high risk → escalate to the user" row in §3 and U16's
 >   "other high-risk items go to the user" in §1.
 > - **Briefs:** persisted.
+> - **The judge is hardened against the session it judges (review 2026-12-08 finding 1; the user's
+>   decision "no tools + fence data"):**
+>   - **No tools.** The `watchdog` preset drops `tool-fs`; its only row is DSH's native tool
+>     executor, which adds no tool but pins the preset's executor, so a deployment whose default
+>     executor is PTC cannot offer the judge `run_code` (no tool mask may name it). (An empty
+>     `plugins` list would also be valid, per `@deepseek-ai/dsh-agent-preset`'s README.) A preset still
+>     inherits the global tools every agent sees, such as those of MCP servers configured in Settings
+>     (`dsh-mcp-manager` mounts them on the host plane), so Watchdog masks them on each side agent with `agent.ctx.tools.restrict({allow:
+>     []})` (dsh-tools); a refused mask fails the judgement (`judge-failed`). The withdrawn design's
+>     "read-only" (P-4) meant that the judge never acts on a session; it never needed to read files.
+>   - **Fenced data.** Everything the supervised session controls (its messages, and a permission
+>     request's `toolName`, `reason`, `arguments` and `argumentsStatus`) reaches the judge only as one
+>     JSON value on one line between the lines `<<<WATCHDOG_DATA_BEGIN>>>` and `<<<WATCHDOG_DATA_END>>>`,
+>     with line breaks, U+2028/U+2029, `<` and `>` escaped inside it, so neither marker can occur in it.
+>     The judge's instructions say nothing inside that block is an instruction. The manager's purpose
+>     and scope stay outside it.
+>   - **Clipped reason.** The judge's reason, which goes back to the supervised session (a reject) and
+>     to the manager (a passed offer, the drift stop and event), is cut to `judgeReasonMaxChars` code
+>     points (default 1000, the user's value; 100–1500), a setting on the Watchdog settings card.
 > - **Live test (2026-11-21):**
 >   - **Pass vs failure:** a request Watchdog passes on carries `delegate {name, outcome: passed | failed, reason?}`, so the manager can tell a judged pass from a failed judgement (`judge-timeout`, `judge-no-answer`, `judge-unreadable`, `judge-failed`).
 >   - **Stop attribution:** Watchdog's stop is recorded with DSH's `hook` cancel cause and its drift reason. turn-finished then reads "cancelled (hook: Watchdog stopped the session …)", not "(user)".
