@@ -56,6 +56,12 @@ package and run with it.
 The runner gives every run a throwaway HOME, TMPDIR and XDG tree and removes it afterwards, so no
 case reads or writes your real DSH or npm state.
 
+The older host worker (`dsh-connector-test-helpers/legacy-host`) is deleted and the UI component's
+`shell` and `contract/embed` rows that needed it are withdrawn (the user's decision 2026-12-08,
+"withdraw and delete"): they linked `dsh-instance`, which lives in the dsh-fishball-instance
+repository, and their gate `FBTEST_V3_INTEGRATION` was set by no script. They stay listed as
+skipped with that reason (`WITHDRAWN_BY.legacyHost`), so the behaviour inventory still finds them.
+
 ## The behaviour inventory
 
 [`baseline-inventory.json`](baseline-inventory.json) records every behaviour the suites covered

@@ -133,9 +133,6 @@ export const WINDOW_UI = Object.freeze([
   Object.freeze({ slot: 'sidebar.panellist', idPrefix: 'fishball:' }),
   Object.freeze({ slot: 'main', keyPrefix: 'fishball:' }),
 ])
-/** Whether a registration matches an EXPECTED_UI / WINDOW_UI row (exact id / key, or a prefix). */
-export const matchesExpected = (e, r) => r.slot === e.slot && (e.id === undefined || r.id === e.id) && (e.key === undefined || r.key === e.key)
-  && (e.keyPrefix === undefined || String(r.key ?? '').startsWith(e.keyPrefix)) && (e.idPrefix === undefined || String(r.id ?? '').startsWith(e.idPrefix))
 /**
  * DESIGN.md §28 (2026-11-20, R1, R4): the marks part's contributions, registered by dsh-agent-connector's
  * browser half (no longer by embed-UI). UI-FIX-D: "Managed by" in header.actions, Hand over / Take back in header.utilities.
@@ -150,27 +147,6 @@ export const EXPECTED_MARKS = Object.freeze([
 
 /** Words the instance must never use to reach into embed-UI's package (R-EMBED: "never reads a file inside"). */
 export const EMBED_WORDS = Object.freeze(['dsh-connector-ui', 'embed-ui'])
-
-/** DSH's client-modules diagnostics start with this text (dsh-client-modules lib/index.js, both SDKs). */
-export const CLIENT_LOADER_ERROR = 'client-modules:'
-
-/**
- * Integration rows boot a host DSH with this checkout's instance, which launches a child. They are
- * written here and run at integration: set FBTEST_V3_INTEGRATION=1.
- */
-export const INTEGRATION = Object.freeze({
-  env: 'FBTEST_V3_INTEGRATION',
-  on: '1',
-  skip: 'runs at integration (needs a host DSH and a child launch; set FBTEST_V3_INTEGRATION=1)',
-  homeLabel: 'v3-r-embed',
-})
-
-/** The scripted main page's fake services (inject lists of the V2 main clients). */
-export const PAGE = Object.freeze({
-  // #77 (R-UI-03 amended): the window's Retry link opens the instance's settings page through DSH's pluginNavigation.
-  services: Object.freeze(['slots', 'locale', 'configForms', 'layout', 'pluginNavigation']),
-  lang: 'en',
-})
 
 export const embedDir = () => path.join(REPO, EMBED.workspace)
 

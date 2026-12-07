@@ -15,14 +15,13 @@ through its `SdkBinder`. They keep their names here so no suite changes.
 | --- | --- |
 | `./runner` (`src/runner/run.mjs`) | `runPackage(dir, args)`: runs one package's suites (`tests/**/*.test.mjs`, a nested package's suites excluded) in one `node --test` process with a throwaway HOME/TMPDIR/XDG tree. No time limit. Workspace `npm test` uses the [root testing entry](../../../TESTING.md). |
 | `./sdk` | DSH version selection and binding: `versions()` (the current DSH, or the release matrix when `DSH_TEST_MATRIX` is set), `importBound(version, file)` / `boundUrl` (a repository module whose `@deepseek-ai/*` imports resolve to that DSH), `importSdk`, `requireSdk`, `runtimeOf`, `sdkFile`. |
-| `./cases` | `caseName`, `caseTest`, `integrationCase`, `withdrawnCase`, `forEachVersion(register)`: one naming scheme, `<id> <row> [SDK <version>] <title>`. |
+| `./cases` | `caseName`, `caseTest`, `withdrawnCase`, `forEachVersion(register)`: one naming scheme, `<id> <row> [SDK <version>] <title>`. |
 | `./wait` | `sleep`, `until`, `settle` (harness waits, never oracles). |
 | `./repo` | `REPO`, `packageDir(...)`. |
 | `./page/*` | A scripted DSH page for client code: `browser-sandbox` (node:vm page), `client-graph` (DSH's client module table), `react-shim` (hooks + host tree queries), `primitives`, `services` (slots, locale, layout), `boot` (boot-page vocabulary), `chrome` (a real headless Chromium for layout rows). |
 | `./static/*` | Static package analysis: `packages` (`observe()`: real `npm pack` listings and import specifiers on a throwaway copy), `tokens` (names and strings per file), `icon-set` (the icon rules and SVG reader), `mcp-pins` (the release's MCP SDK pins). |
 | `./dsh/*` | `fake-llm` (the scripted model row a live DSH loads), `settings-schema` (a row's served settings), `inspect` (DSH's Plugins-page package inspection). |
 | `./connector-world/*` | The real DSH the connector suites boot: `world` (one DSH per scenario and version, with the connector row wired and nothing faked inside it), `worker` (the process that runs it), `interactions` and `steps` (black-box steps over owner HTTP and a stock MCP client), their `*-constants` and `*-extension` modules, `rows`, `ready-probe`, and `fixture-bundle/` (fixture tools installed before the connector). |
-| `./legacy-host/*` | An older host worker kept for the UI component's `shell` and `contract/embed` suites: `host` (`newHome`, `bootHost`), `worker`, `fixture-tools`, `contract-link`, and `fixtures/` (fixture bundles and the fake model it loads). |
 | `./homes`, `./withdrawn`, `./legacy`, `./config`, `./constants` | Throwaway homes (`TEST_HOMES`), withdrawn rows kept as skipped cases with their reason, names the moved suites still import, run configuration, fixed vocabulary. |
 
 ## Which DSH a run covers
@@ -47,8 +46,6 @@ src/
                     interactions.mjs  interactions-constants.mjs  interactions-extension.mjs
                     steps.mjs  steps-constants.mjs  multi.mjs  multi-constants.mjs  multi-extension.mjs
                     fixture-bundle/  (index.js  package.json  cordis.patch.yml)
-  legacy-host/      host.mjs  worker.mjs  constants.mjs  util.mjs  fixture-tools.mjs  contract-link.mjs
-                    fixtures/  (fixture bundles fbtest-*, rec-*; fake-llm.mjs  boot-log.mjs  spoof-row.mjs ...)
 tests/              helpers.test.mjs  independence.test.mjs
 ```
 
@@ -57,9 +54,9 @@ tests/              helpers.test.mjs  independence.test.mjs
   hosted child is ever launched. The connector suites (`interactions`, `mcp-http`, `oauth-web`,
   `settings-page`, `wire`), the UI component's `layout` suite and `integration/connector-watchdog`
   use it.
-- **legacy-host/** is the older test worker from the root harness: it boots DSH with a plugin under
-  test linked as a bundle, a fixture tools bundle and a fake model, driven over IPC. Only the UI
-  component's `shell` and `contract/embed` suites still use it.
+- The older host worker (`legacy-host/`) is deleted (the user's decision 2026-12-08): it linked
+  `dsh-instance`, which lives in the dsh-fishball-instance repository. The UI component's `shell` and
+  `contract/embed` rows that needed it are withdrawn (`WITHDRAWN_BY.legacyHost` in `./withdrawn`).
 
 ## Testing
 
