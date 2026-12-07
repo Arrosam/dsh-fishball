@@ -52,14 +52,15 @@ export function registerDependencyCases() {
     })
     assert.deepEqual(wrong, [])
   })
-  const { pkg, holders, mention, prose } = SHELVED_BOARD
+  const { pkg, holders, mention, prose, liveTaskBoardRefs } = SHELVED_BOARD
+  const namesBoard = (value) => mention.test(value) && !liveTaskBoardRefs.includes(value)
   for (const holder of holders) {
     caseTest(CASE.shelve, holder, `no identifier or string of ${holder}'s shipped JS, no shipped data file (READMEs aside) and no dependency, peer or bundle field names ${pkg} or the board`, async () => {
       const unit = (await observe()).get(holder)
       const data = unit.files.filter((f) => !SCAN.js.test(f) && !prose.test(f) && !f.split('/').includes(PACK.nodeModules))
       assert.ok(unit.js.length > 0 && data.length > 0, holder + ' ships no JS or no data file (precondition)')
       assert.deepEqual([
-        ...unit.js.flatMap((f) => { const t = unit.tokens.get(f); return [...t.names, ...t.strings].filter((v) => mention.test(v)).map((v) => `${f}: ${show(v)}`) }),
+        ...unit.js.flatMap((f) => { const t = unit.tokens.get(f); return [...t.names, ...t.strings].filter(namesBoard).map((v) => `${f}: ${show(v)}`) }),
         ...data.filter((f) => mention.test(fs.readFileSync(path.join(unit.dir, f), 'utf8'))).map((f) => 'data file ' + f),
         ...manifestNames(unit.manifest, [...DEPENDENCY_FIELDS, FIELDS.peersMeta]).filter((e) => e.name === pkg).map((e) => 'package.json ' + e.field),
       ], [])

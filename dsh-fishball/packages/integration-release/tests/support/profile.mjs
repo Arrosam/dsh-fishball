@@ -9,7 +9,7 @@ import path from 'node:path'
 import { DSH_RUNTIME } from 'fishball-test-helpers/dsh'
 import { BUDGET, DSH, INSTALL_DOC, ISOLATION, PACK, RELEASE, VERSION } from '../constants.mjs'
 import { isolatedEnv, runTool } from './process.mjs'
-import { dshModule, readJson, releaseStore, resolveIn, tarballPath } from './release.mjs'
+import { copyRelease, dshModule, readJson, releaseStore, resolveIn, tarballPath } from './release.mjs'
 import { show, tail } from './report.mjs'
 
 /** The current DSH's real `dsh` CLI, asserted to exist (a missing CLI must never pass a "must fail" row). */
@@ -34,9 +34,17 @@ export class OfflineProfileHelper {
   cli(args) { return this.run(checkedCli(), args) }
   installedDir(name) { return path.join(this.profileDir, PACK.nodeModules, name) }
 
-  /** `dsh plugin --profile web add <names' tarballs…>` offline from `where`; asserts exit 0 and no install problem. */
-  async add(names, { bundles }, { store, cache } = releaseStore()) {
-    const r = await this.cli(DSH.pluginArgs(DSH.profile, names.map((n) => tarballPath(n)), store, cache))
+  /**
+   * `dsh plugin --profile web add <names' tarballs…>` offline from `where` (default: the release's warmed
+   * store and cache); asserts exit 0 and no install problem. The tarballs and store come from a copy of the
+   * release in this scratch folder: pnpm names a store index file after the tarball's path from the
+   * working folder, which from a deep checkout exceeds the file-name limit (ENAMETOOLONG), and the copy
+   * leaves the release's own store unwritten.
+   */
+  async add(names, { bundles }, where) {
+    const copy = copyRelease(this.scratch)
+    const { store, cache } = where ?? releaseStore(copy)
+    const r = await this.cli(DSH.pluginArgs(DSH.profile, names.map((n) => tarballPath(n, copy)), store, cache))
     assert.equal(r.code, DSH.okExit, tail(r.output))
     assert.deepEqual(this.problems(names, { bundles }), [], tail(r.output))
   }
