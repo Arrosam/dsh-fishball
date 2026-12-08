@@ -70,20 +70,20 @@ export async function open(w, { browser = w.browser(), overrides = {} } = {}) {
   const res = await browser.open(PATHS.authorize, authorizeParams(w, challenge, overrides))
   return { b: browser, verifier, challenge, page: res }
 }
+/** One pending request for client id `clientId` (a usable CIMD document is registered for it first). */
+export async function openAs(w, clientId) {
+  w.cimd.document(clientId, documentOf(clientId))
+  return open(w, { overrides: { [PARAM.clientId]: clientId } })
+}
 /**
- * Opens `count` pending requests from the world's one address within GET /authorize's rate limit
- * (X-SEC X-04: RATE_LIMITS.tokenRequestsPerAddressPerWindow per RATE_LIMITS.windowMs): after each full
- * batch the injected clock moves one window on. The whole run stays inside LIFETIME.pendingRequestMs,
- * so no request expires on its own. Returns the flows, oldest first.
+ * Opens `count` pending requests from the world's one address, spread over client ids of at most
+ * `perClient` each (security review 2026-12-08 F1: pending requests are capped per client id, and each
+ * validated id is rate-limited per minute), so neither cap refuses one. The whole run stays inside
+ * LIFETIME.pendingRequestMs, so no request expires on its own. Returns the flows, oldest first.
  */
-export async function openPaced(w, count) {
-  const batch = XSEC.authorizePerAddress
-  assert.ok(Math.ceil(count / batch) * XSEC.windowMs < LIFETIME.pendingRequestMs, 'harness: the paced opens would outlive a pending request')
+export async function openPaced(w, count, perClient = XSEC.pendingPerClient) {
   const flows = []
-  for (let i = 0; i < count; i += 1) {
-    if (i > 0 && i % batch === 0) w.clock.advance(XSEC.windowMs)
-    flows.push(await open(w))
-  }
+  for (let i = 0; i < count; i += 1) flows.push(await openAs(w, XSEC.otherClient(Math.floor(i / perClient))))
   return flows
 }
 /**
@@ -611,17 +611,13 @@ function boundaryValues(sdk) {
     })
   }
 
-  // The pending-request cap (relayed: 256, oldest evicted first; an evicted request reads as expired).
-  // Re-baselined by X-SEC X-04: the opens are paced within GET /authorize's per-address rate (openPaced).
-  for (const [part, count] of [['cap', RELAYED.pendingMax], ['cap + 1', RELAYED.pendingMax + 1]]) {
-    row(sdk, CASE.st04, `pending ${part}`, `${count} pending requests → the oldest ${count > RELAYED.pendingMax ? 'reads as expired' : 'still authorizes'}`, async (w) => {
-      w.tokens.add(5, V(5))
-      const flows = await openPaced(w, count)
-      const res = await flows[0].b.authorize({ token: V(5) })
-      if (count > RELAYED.pendingMax) assertOnPage(res, PAGE_TEXT.expired)
-      else assertCode(w, { res, redirect: redirectOf(res) })
-    })
-  }
+  // The pending-request cap (relayed: 256). Over it a new request is refused, never an old one evicted (security review 2026-12-08 F1; sec-cases.mjs SEC-F1-WEB-PENDING covers the refusal).
+  row(sdk, CASE.st04, 'pending cap', `${RELAYED.pendingMax} pending requests → the oldest still authorizes`, async (w) => {
+    w.tokens.add(5, V(5))
+    const flows = await openPaced(w, RELAYED.pendingMax)
+    const res = await flows[0].b.authorize({ token: V(5) })
+    assertCode(w, { res, redirect: redirectOf(res) })
+  })
 
   // The CIMD cache cap (relayed: 256, oldest evicted first).
   for (const [part, count] of [['cap', RELAYED.cimdCacheMax], ['cap + 1', RELAYED.cimdCacheMax + 1]]) {

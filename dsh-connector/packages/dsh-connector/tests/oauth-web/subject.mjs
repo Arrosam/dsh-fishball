@@ -80,6 +80,9 @@ const listen = (server, port = 0) => new Promise((resolve, reject) => {
 })
 const closeServer = (server) => new Promise((resolve) => { server.closeAllConnections?.(); server.close(() => resolve()) })
 
+/** The documented default of approvalPendingPerClient (the connector's settings field). */
+const PENDING_PER_CLIENT_DEFAULT = 16
+
 /**
  * One connector's browser-authorization side over fakes, served on an ephemeral loopback port.
  * `options.trustedHosts` are DSH's `--trusted-host` list; `options.cimd` replaces the fake fetcher
@@ -100,6 +103,8 @@ export async function webWorld(t, sdk, options = {}) {
   const facts = { host: FIXTURE.loopback, secure: false, trustedHosts: options.trustedHosts ?? [] }
   const gate = fakeGate(facts)
   const dshOrigin = `${HOSTS.loopbackScheme}//${FIXTURE.loopback}:${FIXTURE.dshPort}`
+  // approvalPendingPerClient (default 16, read live per request): tests change it through `world.limits`.
+  const limits = { pendingPerClient: options.pendingPerClient ?? PENDING_PER_CLIENT_DEFAULT }
   let server
   let port
   let handler
@@ -108,7 +113,7 @@ export async function webWorld(t, sdk, options = {}) {
   const boot = async () => {
     handler = mod[SUBJECT.handler]({
       gate, originOf, secure: facts.secure, cimd, tokens, pairs, store, limiter, dshName: options.dshName ?? STUB.dshName,
-      dshPort: () => FIXTURE.dshPort, approvalPort: () => port, now: clock.now, logger,
+      dshPort: () => FIXTURE.dshPort, approvalPort: () => port, pendingPerClient: () => limits.pendingPerClient, now: clock.now, logger,
     })
     assert.equal(typeof handler, 'function', `${SUBJECT.handler}() returned no request handler`)
     codeGrant = mod[SUBJECT.codeGrant]({ store, tokens, pairs })
@@ -121,7 +126,7 @@ export async function webWorld(t, sdk, options = {}) {
   if (options.cimd === undefined) cimd.document(FIXTURE.clientId, documentOf(FIXTURE.clientId))
 
   const world = {
-    mod, clock, tokens, pairs, store, limiter, logger, cimd, gate, dshOrigin,
+    mod, clock, tokens, pairs, store, limiter, logger, cimd, gate, dshOrigin, limits,
     get port() { return port },
     get handler() { return handler },
     get codeGrant() { return codeGrant },
