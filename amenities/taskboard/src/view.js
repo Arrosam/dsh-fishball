@@ -46,8 +46,8 @@ function wakeOf(doc, task, sessions, step) {
 function taskView(doc, task, { stateOf, projects = projection(doc) }) {
   const sessions = sessionsOf(doc, task.id, stateOf)
   const lock = lockView(task, sessions)
-  // `everAttached` is the board's own bookkeeping (tasks.js attach), not a task field the contract shows.
-  const { review: _privateReview, everAttached: _bookkeeping, ...fields } = task
+  // `everAttached` and `statusAt` are the board's own bookkeeping (tasks.js attach, withTasks), not task fields the contract shows.
+  const { review: _privateReview, everAttached: _bookkeeping, statusAt: _statusAt, ...fields } = task
   const review = reviewOf(task)
   return {
     ...fields, project_path: projects.path(task.project_id), sessions, allowed: allowedTargets(task, sessions),

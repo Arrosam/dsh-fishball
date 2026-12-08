@@ -63,6 +63,8 @@ export const HOST = Object.freeze({
   /** The connector's turn-finished event and tools (fishball-core contracts MCP). */
   turnFinished: 'turn-finished', sessionsList: 'sessions_list', listLimit: 100, listLimitArgument: 'limit',
   sessionStop: 'session_stop', sessionRelease: 'session_release',
+  /** fishball-core's own question card tool, named in a board wake's options. */
+  askUser: 'ask_user',
   outcomeCompleted: 'completed', targetConnected: 'connected',
   sessionIdPattern: /^[A-Za-z0-9_.:-]{1,256}$/,
   /** The page stream's query parameter for the reader's IANA zone (fishball-shared SEAM_PAGE_STREAM.zoneParameter). */

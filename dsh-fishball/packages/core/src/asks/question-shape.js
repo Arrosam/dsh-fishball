@@ -10,10 +10,11 @@ const objectOf = (properties, required) => ({ type: 'object', properties, requir
  * (src/asks/high-risk.js). At most one per question, and only on a single-choice question.
  */
 const option = objectOf({ label: string, description: string, [QUESTION_CARD.approveFlag]: { type: 'boolean' } }, ['label'])
-/** The request an approve option authorises (QUESTION_CARD.requestField). */
+/** The request an approve option authorises (QUESTION_CARD.requestField), or the one a question is about (aboutField): the same shape. */
 const request = objectOf({ [QUESTION_CARD.requestFields.sessionId]: string, [QUESTION_CARD.requestFields.requestId]: string }, Object.values(QUESTION_CARD.requestFields))
 const question = objectOf({
-  id: string, header: string, question: string, options: arrayOf(option), multi_select: { type: 'boolean' }, [QUESTION_CARD.requestField]: request,
+  id: string, header: string, question: string, options: arrayOf(option), multi_select: { type: 'boolean' },
+  [QUESTION_CARD.requestField]: request, [QUESTION_CARD.aboutField]: request,
 }, ['id', 'question'])
 
 export const QUESTION_PARAMETERS = objectOf({ questions: arrayOf(question, { minItems: 1 }) }, ['questions'])
@@ -56,6 +57,14 @@ function optionProblems(path, options) {
 
 /** Whether `value` is a well-formed `{sessionId, requestId}`. */
 const isRequest = (value) => isRecord(value) && Object.values(QUESTION_CARD.requestFields).every((field) => nonBlank(value[field]))
+/** A well-formed `{sessionId, requestId}` with only its own fields. */
+const requestOf = (value) => Object.fromEntries(Object.values(QUESTION_CARD.requestFields).map((field) => [field, value[field]]))
+
+/**
+ * The managed-session requests a stored or listed question asks the user about: its `about` and
+ * the request its approve option authorises (that question is about it too); both when they differ.
+ */
+export const aboutOf = (question) => [question?.[QUESTION_CARD.aboutField], question?.[QUESTION_CARD.requestField]].filter(isRequest)
 
 /**
  * An approve-marked option must be the one approving choice of a single-choice question, and such
@@ -90,6 +99,7 @@ export function questionProblems(questions, path = QUESTION_CARD.invalid.field) 
       ...(optional(item.multi_select, isBoolean) ? [] : [at(`${here}.multi_select`, RULE.flag)]),
       ...Object.entries(QUESTION_CARD.invalid.misnamed).filter(([wrong]) => Object.hasOwn(item, wrong)).map(([wrong, right]) => at(`${here}.${wrong}`, RULE.misnamed(right))),
       ...approveProblems(here, item),
+      ...(optional(item[QUESTION_CARD.aboutField], isRequest) ? [] : [at(`${here}.${QUESTION_CARD.aboutField}`, RULE.about)]),
     ]
   })
   const ids = questions.map((item) => (isRecord(item) && nonBlank(item.id) ? item.id : undefined))
@@ -98,12 +108,13 @@ export function questionProblems(questions, path = QUESTION_CARD.invalid.field) 
 
 export function questionsOf(questions) {
   if (questionProblems(questions).length > 0) return undefined
-  return questions.map(({ id, header, question, options, multi_select, [QUESTION_CARD.requestField]: approves }) => ({
+  return questions.map(({ id, header, question, options, multi_select, [QUESTION_CARD.requestField]: approves, [QUESTION_CARD.aboutField]: about }) => ({
     id, question,
     ...(header === undefined ? {} : { header }),
     ...(options === undefined ? {} : { options: options.map(({ label, description, [QUESTION_CARD.approveFlag]: approve }) => ({ label, ...(description === undefined ? {} : { description }), ...(approve === true ? { [QUESTION_CARD.approveFlag]: true } : {}) })) }),
     ...(multi_select === undefined ? {} : { multi_select }),
-    ...(approves === undefined ? {} : { [QUESTION_CARD.requestField]: Object.fromEntries(Object.values(QUESTION_CARD.requestFields).map((field) => [field, approves[field]])) }),
+    ...(approves === undefined ? {} : { [QUESTION_CARD.requestField]: requestOf(approves) }),
+    ...(about === undefined ? {} : { [QUESTION_CARD.aboutField]: requestOf(about) }),
   }))
 }
 

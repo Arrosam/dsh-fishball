@@ -18,6 +18,8 @@ export interface FishballQuestion {
   readonly multi_select?: boolean
   /** Required with an `approve` option: the one request it approves (approvalId, or a prompt's promptId). */
   readonly request?: { readonly sessionId: string; readonly requestId: string }
+  /** Optional: the managed-session request this question asks the user about (its approvalId); not reminded while pending. */
+  readonly about?: { readonly sessionId: string; readonly requestId: string }
 }
 
 /** Pending questions from one manager-local batch; keeps the original card ID and common handle. */
