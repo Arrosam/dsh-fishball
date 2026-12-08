@@ -236,7 +236,8 @@ export function wakeEntry({ task, sessions, step = null, instruction: context, n
   const options = kind ? kind.options.filter((item) => offered(item, { task, unit, sessions, own, allowed }))
     .map(({ text }) => (typeof text === 'function' ? text(own) : text)) : []
   return [
-    WAKE_TEXT.entry(task, { since: task.statusAt, streak, now }),
+    // A task never moved since it was created (v4 creates in_progress or blocked directly) has been in its status since then.
+    WAKE_TEXT.entry(task, { since: task.statusAt ?? task.createdAt, streak, now }),
     ...own.map((session) => WAKE_TEXT.session(session, now)),
     ...steps.map((item) => WAKE_TEXT.step(item, unitSessions(task, item, sessions))),
     INDENT + WAKE_TEXT.why + (context ?? whyOf(kind, task, unit, now)),
