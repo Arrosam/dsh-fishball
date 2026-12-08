@@ -393,6 +393,8 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
     attention,
     /** The Fishball branch's content of one event (`presentEvent`, the delivery list's port, Q-11). */
     present: presentEvent,
+    /** The name the model sees for the listed tool `rawName` now, or undefined when it is not on offer. */
+    offeredName: (rawName) => offer.offered.find((entry) => entry.name === rawName)?.modelName,
     /** How many contributed tools are on offer to the model now (R-EXT-14's status note). */
     contributedCount: () => offer.offered.filter((entry) => entry.contributed).length,
     /** Calls `fn()` after each refresh of the offer. Returns its disposer. */

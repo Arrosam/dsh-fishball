@@ -193,9 +193,13 @@ export async function apply(ctx, config) {
     agentCtx.tools.register(questions.withdrawToolFor(live.id))
   }))
   ctx.effect(() => attachPrivateSkills(ctx, service.manager))
-  // Undecided managed-session requests at a turn end: one reminder to Fishball, never the user.
+  // Undecided managed-session requests at a turn end: one reminder to Fishball, never the user. It
+  // names each target's callable answer tool, and leaves out requests an open card asks about.
   ctx.effect(() => service.manager.registerSetup(MAIN.setupId.pendingRequests, (agentCtx, live) => {
-    watchPendingRequests({ agentCtx, agent: live, targets: { list: () => targets?.service.list(), callTool: ports.callTool }, notify: service.manager.notify, logger })
+    watchPendingRequests({
+      agentCtx, agent: live, cards: () => questions.list(), notify: service.manager.notify, logger,
+      targets: { list: () => targets?.service.list(), callTool: ports.callTool, toolName: (source, rawName) => targets?.toolName(source, rawName) },
+    })
   }))
 
   // History trim (src/history/, ARCHITECTURE.md §2.7): every holder of the manager's id is a rebind

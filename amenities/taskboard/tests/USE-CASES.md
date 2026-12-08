@@ -15,7 +15,8 @@ code, and the view keeps one case per control and flow.
 | owner Drop / Reopen / Approve | owner-drop, owner-reopen, owner-approve, owner-waiting | TBO-*, TBA-*, TBOW-* | versioned refusals, commits, the Reopen instruction bound, Approve's review id, Drop of a task waiting on the owner |
 | owner delivery | owner-action-delivery, send-back, review-findings, sidebar-notice | TB-OWNER-DELIVERY-*, TBO-ST, TBSB-*, TBR-ST, TB-SIDEBAR | Reopen held / delivered / re-sent; Send back decisions and refusals; idle-cycle findings; sidebar status notices |
 | waiting | waiting | TBW8-* | a session waiting on the owner forces blocked; wait ends |
-| wakes | wake (unit), wake-persist (scheduler seam), wake-eligibility, wake-delivery, wake-restart | WK-*, TBWP-*, TBW-*, TBW-RS-* | eligibility and entry texts; the 30 s gap boundaries (29 999 / 30 000 ms); Stop / Resume; delivery per completed stop; restart keyed by the last stored turn end |
+| wakes | wake (unit), wake-persist (scheduler seam), wake-eligibility, wake-delivery, wake-restart | WK-*, TBWP-*, TBW-*, TBW-RS-* | eligibility (WK-EP-04, the fixed entry texts, retired by the wake prompt optimization); the 30 s gap boundaries (29 999 / 30 000 ms); Stop / Resume; delivery per completed stop; restart keyed by the last stored turn end |
+| wake notice | wake-notice (scheduler seam) | TBWN-* | the wake prompt optimization (2026-12-08): headline, Why now, Clears when, quiet exit, per-entry facts and options; the streak (see below) |
 | watches and hooks | poll-watch, poll-watch-examples, acceptance-watching, acceptance-block-hooks | TBPICK-WATCH-ST, TBPICK-BLOCK-*, TBPICK-FEEDBACK-ST | poll definitions and polling; the shipped examples; structured-child watches; resolved blocks wake in place |
 | Projects | projects, project-delete | TBP-*, TBP-DEL-* | create, rename, move, names, removed keys; deletion preview, stale confirm, commit as Drop, owner route |
 | procedures | procedure-library, procedure-flow, procedure-history | TBPR-*, TBPF-* | library bounds and scopes (autoJudge too); step flow, gates, step reviews; redo notes, run counts, the rewind fix; PROCEDURE_STARTED after any binding |
@@ -197,3 +198,22 @@ interceptor alone (`observe: false`); a scripted redoStepId `{target: name}` bec
 | TBJ-RR2-05 | step-judge-rr2 | P3-5 | a done in flight while Fishball redoes and re-staffs, or the model is turned off → no step-judge line, only skip stale / off |
 | TBJ-RR2-06 | step-judge-commit | TBJ-BVA-02 flake (R1) | every board state a change listener sees with the step's handoff (unsure invalid-output; done of an owner-review step; done of a last-stage step) carries its step-judge line (one commit) |
 | TBJ-RR2-07 | step-judge-commit | TBJ-BVA-02 flake (R2) | every board state a change listener sees with the verdict applied (done; redo of itself → todo) carries its step-judge line (one commit). Not covered: a failing handoff write (R3; it latches the board until a restart, no harness hook) |
+
+## Wake prompt optimization (the lead's requirements of 2026-12-08; design docs/design/wake-prompt-optimization §8.2–§8.6)
+
+The board wake is fishball-shared's wake notice. The old fixed per-status instruction sentences (C §5's verbatim
+entry texts, the procedure steps' instructions, the reopen wake's "You may also mark it dropped.") are gone, so the rows
+that used them as markers now tell an entry by its head's status (`WAKE_ENTRY.has`), unattended in_progress work by having
+no session line and offering taskboard_attach (`WAKE_ENTRY.unattended`), attached work by its session line, and a step
+entry by its head, session, step and "Why:" lines and the tools its options name (`PARALLEL.optionTools`). The heading
+oracle now ends "…need(s) you;" (the headline goes on with the streak); the entry head is matched up to its status.
+
+| id | file | technique | case |
+|---|---|---|---|
+| TBWN-UC-01 | wake-notice | UC | one stop, two in_progress tasks (no session / idle session): headline "2 tasks need you; … woken you 1× over 0s.", Why now, Clears when (does NOT stop; 30 s), quiet exit (blocked, watching); each entry: head, age in status (5m), "woken 1× since 0s ago", Why, lettered options with every allowed move, taskboard_attach / the idle session |
+| TBWN-DT-01 | wake-notice | DT | unlocked blocked task: options = the table's blocked targets, never watching; fired watch: the watch named, in_progress moves and taskboard_attach |
+| TBWN-EP-01 | wake-notice | EP | a hostile title is JSON-quoted and never starts a line |
+| TBWN-ST-01 | wake-notice | ST | streak {since, count}: 1, 2, (restart) 3 with since kept; a second task's own 1; headline k = highest, age = earliest; no longer due → removed; due again → 1 |
+| TB-OWNER-DELIVERY-01 | owner-action-delivery | ST | (updated) the owner instruction's second wake (its first repeat) carries "repeat 1" |
+| TBPF-ST-03 | procedure-flow | UC | (updated) the completed procedure's wake entry has a Why line and an option filing the review (awaiting_review), no fixed sentence |
+| TBO-BVA-13 / TBO-ST-12 (assertOneReopenWake) | owner-reopen, owner-action-delivery | EP | (updated) the reopen entry's options name taskboard_attach, watching and dropped, never awaiting_review |
