@@ -322,6 +322,8 @@ See the mockup ([screens](#screens)).
 
 ## Screens
 
+Open [index.html](index.html) from a local static server at `docs/design/`, because it loads the v3 and Home stylesheets by relative path. **Next ▸** steps through five moments: the v4 board, the watch fires, Fishball handles it, you send a review back, and you reopen a task. Home, the Project page and Fishball's side update together. *Fishball's side* has four tabs: the wake text for the board as it stands, the create call (pick kind × status × hook and read the host's answer), the state tables and the migration sample. URL options for screenshots: `?step=1..5`, `tab=wake|create|states|migration`, `project=p_mobile|p_conn|…`, `theme=light|dark`, `tall=1`.
+
 | Screen | Shows |
 |---|---|
 | [home-project](screens/home-project.png) | Home (four numerals, zones) beside a Project page with the Watching lane, hatched bar segment and watch cards |
