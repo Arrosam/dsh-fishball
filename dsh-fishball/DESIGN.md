@@ -38,7 +38,8 @@ asks stream (connection, manager id, open approval/question cards with V1's 99+ 
 list (working), and the strip view (core on/off). Working animates (fish wag / whale swim); reduced
 motion is static. Two themes, Fishball's fish or DSH's own whale mark (`FishLogo`), default Fishball;
 both keep the FISHBALL wordmark and tag; the DeepSeek theme's accent (tag shadow, count pill) is
-DeepSeek blue instead of magenta (user, 2026-11-20);
+DeepSeek blue instead of magenta (user, 2026-11-20); the page's "Fishball" footer entry draws the
+same theme's mark (the fish, or `FishLogo` under DeepSeek), followed live (user, 2026-12-09);
 core's settings page owns `brandStyle` (`SEAM_BRAND`), applied live through core's status and the
 strip stream. The rail mark stays inside DSH's collapse control (which keeps expand/collapse); the
 expanded brand row is Fishball's control. `fishball-page`'s 44px narrow bar has no brand row on either SDK;

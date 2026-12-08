@@ -35,7 +35,7 @@ window.__ModuleLoader__.load({
        * UI-POLISH-F (the user: "我更乐意看到是按钮的图标"): the controls are DSH's own icons with the
        * name as aria-label and DSH's Tooltip, as DSH's collapsed sidebar rail draws its Settings
        * trigger. Glyphs are the ones DSH uses for the same destinations (its Settings trigger, its
-       * brand fish), all exported by the primitives in 0.2.1-rc.5 and 0.2.2-rc.1. 16px in the wide
+       * brand fish; "Fishball" draws the logo theme's mark instead, BRAND_ICON), all exported by the primitives in 0.2.1-rc.5 and 0.2.2-rc.1. 16px in the wide
        * column, 18px in the rail and bar, as DSH's own panel rows size theirs (dsh-client-ui-sidebar).
        */
       icon: Object.freeze({ wide: 16, rail: 18 }),
@@ -271,6 +271,8 @@ window.__ModuleLoader__.load({
         eye: 'M14.6 7.4 h2 v2 h-2 Z',
         eyeColor: '#EC0A6E',
         bodyColor: 'var(--dsw-alias-label-primary)',
+        // The footer icon's body takes its button's label colour, as DSH's own icons there do.
+        iconColor: 'currentColor',
       }),
       deepseekColor: 'var(--dsw-alias-state-business-primary)',
       brand: Object.freeze({
@@ -625,15 +627,18 @@ window.__ModuleLoader__.load({
 
     /**
      * Marks <html> with the logo theme the reply avatar follows (AVATAR.brand), read from core's config
-     * form and followed live. A form that is missing, or a namespace the Host does not serve, reads
+     * form and followed live, and keeps `theme` (a cell) on the same value for the React parts (the
+     * footer's Fishball icon). A form that is missing, or a namespace the Host does not serve, reads
      * the default, so a DSH without core's row still shows Fishball's fish.
      */
-    function mountBrand(ctx) {
+    function mountBrand(ctx, theme) {
       const { brand } = AVATAR
       const form = ctx.configForms?.get?.(brand.namespace)
       const sync = () => {
         const stored = form?.getSnapshot?.()?.value?.[brand.field]
-        document.documentElement.setAttribute(brand.attribute, Object.values(brand.style).includes(stored) ? stored : brand.default)
+        const style = Object.values(brand.style).includes(stored) ? stored : brand.default
+        theme.set(style)
+        document.documentElement.setAttribute(brand.attribute, style)
       }
       sync()
       const unsubscribe = typeof form?.subscribe === 'function' ? form.subscribe(sync) : () => {}
@@ -642,6 +647,22 @@ window.__ModuleLoader__.load({
         document.documentElement.removeAttribute(brand.attribute)
       }
     }
+
+    /**
+     * Fishball's fish (AVATAR.fish, the mark the sidebar logo and the reply avatar draw) as an icon:
+     * the body in the control's colour, the eye the one magenta.
+     */
+    function FishMark({ size }) {
+      const { fish } = AVATAR
+      return h('svg', { width: size, height: size, viewBox: `0 0 ${fish.box.width} ${fish.box.height}`, 'aria-hidden': 'true', focusable: 'false' },
+        h('path', { d: fish.body, fill: fish.iconColor }),
+        h('path', { d: fish.eye, fill: fish.eyeColor }))
+    }
+    /**
+     * The footer's "Fishball" icon for each logo theme (core's `brandStyle`), so it matches the
+     * sidebar logo and the reply avatar: Fishball's fish, or DSH's own mark under the DeepSeek theme.
+     */
+    const BRAND_ICON = Object.freeze({ [AVATAR.brand.style.fishball]: FishMark, [AVATAR.brand.style.deepseek]: FishLogo })
 
     /** Direct calls record JSON text; a PTC dispatch records already normalized arguments. */
     function messageOf(args) {
@@ -1471,7 +1492,10 @@ window.__ModuleLoader__.load({
         const continuation = readContinuation()
         applyLanguage(ctx, continuation.lang, own)
         own(mountStyles())
-        own(mountBrand(ctx))
+        // Created before the footer that reads it; mountBrand keeps it on the saved logo theme.
+        const brandTheme = createCell(AVATAR.brand.default)
+        own(brandTheme.clear)
+        own(mountBrand(ctx, brandTheme))
         // Fishball's messages and the folded replies (MESSAGE, REPLY_FOLD). `uiConversation` is a
         // required inject (cordis starts the page only once DSH's conversation service exists, both
         // SDKs), so the messages can always be drawn when replies are folded.
@@ -1541,9 +1565,10 @@ window.__ModuleLoader__.load({
           const answered = useCell(session.answered)
           const state = useCell(gate)
           const narrow = useNarrow()
+          const theme = useCell(brandTheme)
           const status = navStatus(text, { starting: !answered, unavailable: lookupFailed || selectFailed || assigned === null, gate: state })
           return h('div', { className: PAGE.css.footer, 'data-wide': wide ? '' : undefined },
-            h(PageControl, { wide, kind: NAV.fishball, label: text.back, Icon: FishLogo, onClick: () => session.back() }),
+            h(PageControl, { wide, kind: NAV.fishball, label: text.back, Icon: BRAND_ICON[theme], onClick: () => session.back() }),
             status === null ? null : h(React.Fragment, null,
               // In the rail and the bar the status is its dot: its text stays in the live region for
               // assistive technology (visually hidden) and shows in DSH's Tooltip on hover. The region
