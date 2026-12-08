@@ -163,3 +163,12 @@ test('R3 state transition: re-arming a task on another definition releases the o
   assert.equal(b.saveWatch(POLL).code, null)
   assert.ok(!b.hookIds().includes(hooks[1]) && b.hookIds().includes(hooks[0]) && b.hookIds().includes(hooks[2]))
 })
+test('R3 equivalence (confirmed with the lead): a closed task that still carries its watch keeps the definition protected from pruning', () => {
+  const b = board()
+  const hooks = saveAll(b, CAP.hooks)
+  const holder = b.task('holder')
+  b.arm(holder, hooks[0])
+  b.update(holder, { status: 'dropped' })
+  const [added] = saveAll(b, 1)
+  assert.deepEqual(b.hookIds(), [hooks[0], hooks[2], added], 'the oldest definition is still named by a task, so the next oldest went')
+})
