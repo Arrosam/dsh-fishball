@@ -319,7 +319,10 @@ export function registerMultiCases() {
       const marker = /^<untrusted-([0-9a-f-]{36})>$/.exec(open)?.[1]
       assert.ok(marker, 'the source text is not opened by a random marker: ' + open)
       assert.equal(close, `</untrusted-${marker}>`)
-      assert.ok(t.description.endsWith(K1.TOOLS.find((x) => x.name === K1.TOOL.sessionsList).description), 'the trusted description does not follow')
+      // SEC-M1: the server's own description follows inside a second block with the same marker, JSON-quoted, after the trusted line.
+      const own = K1.TOOLS.find((x) => x.name === K1.TOOL.sessionsList).description
+      assert.ok(t.description.slice(at + inner.length).includes('description: ' + JSON.stringify(own)), 'the server\'s description does not follow, JSON-quoted')
+      assert.equal(t.description.split('<untrusted-' + marker + '>').length, 3, 'the name block and the tool-text block do not share the marker')
     }
   })
   // Also MULTI-TOOL-EP-02 (adversarial names stay data), a fourth server name in the same world.
@@ -343,7 +346,8 @@ export function registerMultiCases() {
       assert.ok(at > 0, 'no framed source text: ' + t.description)
       const marker = /^<untrusted-([0-9a-f-]{36})>$/.exec(t.description.slice(0, at).trim())?.[1]
       assert.ok(marker, 'not opened by a random marker')
-      assert.equal(t.description.split('<untrusted-' + marker + '>').length, 2, 'the marker appears twice before the block')
+      // SEC-M1: the name block and the tool-text block (the server's description) share one marker: two opening lines.
+      assert.equal(t.description.split('<untrusted-' + marker + '>').length, 3, 'the marker does not open exactly the name block and the tool-text block')
       const outside = t.description.slice(0, at) + t.description.slice(at + inner.length)
       assert.equal(outside.includes(MULTI.name.adversarialNeedle), false, 'the server name leaks outside the framed block')
     }

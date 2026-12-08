@@ -1,7 +1,7 @@
 /**
  * HT-MAILGUARD (ARCHITECTURE.md §2.6 "Decisions kept"): core's mail guard denies the five session-query tools once the
  * manager's log holds a mail notice; a successor whose carried tail still holds one is guarded the same way, one whose
- * notices were all archived starts unguarded. Black box over a real booted DSH with fishball-core's own patch
+ * notices were all archived stays guarded too (SEC M-1: rotation carries the durable mail-exposure mark). Black box over a real booted DSH with fishball-core's own patch
  * (../support/core-world.mjs) and ./t9-mailguard-world.mjs in the child; notices are admitted as core's mail wake
  * admits them, rotations run through compactNow and one settled turn. One scenario walks the states in order and
  * records each listed tool's result and the sessionQuery methods it executed. Oracle: denied ⇔ an error result with
@@ -58,7 +58,7 @@ const STATES = Object.freeze([
   { id: 'HT-MAILGUARD-EP-01', state: 'none', row: 'no notice', notice: NOTICE.first, carried: false, denied: false, tools: ONE },
   { id: 'HT-MAILGUARD-EP-01', state: 'ordinary', row: 'ordinary notice only', notice: NOTICE.ordinary, carried: true, denied: false, tools: ONE },
   { id: 'HT-MAILGUARD-EP-01', state: 'mail', row: 'mail notice', notice: NOTICE.first, carried: true, denied: true, tools: MG.tools },
-  { id: 'HT-MAILGUARD-ST-01', state: 'archived', row: 'rotated, notice archived', notice: NOTICE.first, carried: false, after: 'mail', denied: false, tools: ONE },
+  { id: 'HT-MAILGUARD-ST-01', state: 'archived', row: 'rotated, notice archived (the mark keeps the guard)', notice: NOTICE.first, carried: false, after: 'mail', denied: true, tools: ONE },
   { id: 'HT-MAILGUARD-ST-01', state: 'carried', row: 'rotated, notice in the carried tail', notice: NOTICE.second, carried: true, after: 'archived', denied: true, tools: ONE },
 ])
 
