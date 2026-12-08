@@ -36,7 +36,9 @@ record value-equal hands back the same document (review 2026-12-08 F3; before, e
 What the board shows from observed state alone is republished when it changes: session state, a target's
 connection and the manager's session. A step block over an observed waiting session is judged as the
 `blocked` / `waiting_for_owner` step the host forces (kept with the new block), whether or not an
-evaluation has stored that yet:
+evaluation has stored that yet.
+
+The stored value:
 
 ```
 { revision,                         // +1 per committed change of Projects, tasks, memos, bindings or watch hooks
@@ -243,7 +245,7 @@ A `taskboard_update` with `status: 'blocked'` requires `block: {reason, hook}`. 
 - `{kind: 'dependency', taskId}`: an existing task that is not already done. It resolves when that task becomes `done`. Self-dependencies and dependency cycles are refused.
 - `{kind: 'userFeedback', question: {question, header?, options?: [{label, description?}], multi_select?}}`: shows an ordinary question card in the manager's waiting panel. The owner must answer; the normal question reply carries their choices and/or text to the manager. After durable admission it resolves only the matching block.
 
-Each hook unlocks the task in place: status stays `blocked`, and `block.unlockedAt` and `block.resolution` retain the time and evidence (`taskId` for dependency, `answer: {selected, custom?}` for feedback). A repeated observation or reply cannot replace that evidence. Leaving `blocked` clears that block. The stored `block` is optional: a host-held waiting block has none.
+Each hook unlocks the task in place: status stays `blocked`, and `block.unlockedAt` and `block.resolution` retain the time and evidence (`taskId` for dependency, `answer: {selected, custom?}` for feedback). A repeated observation or reply cannot replace that evidence. Leaving `blocked` clears that block. Setting `blocked` again on a `blocked` task (the same-status write §3.1 accepts) or `taskboard_step` block on a blocked step replaces the block with the new one, without `unlockedAt`: a resolved hook whose wait continues stops waking Fishball until the new hook resolves. The stored `block` is optional: a host-held waiting block has none.
 
 ### 3.1 Status rules (host code; the same rules for every manual change)
 
@@ -268,7 +270,7 @@ repeats a stop or release.
 
 | From | By hand (Fishball's `taskboard_update`) | By the owner (board) | By the host |
 |---|---|---|---|
-| `todo` | `dropped` | Drop → `dropped` | → `in_progress` (attach, or a running session); → `blocked` (a waiting session) |
+| `todo` | `watching` (an armed watch, §3 Saved watches), `dropped` | Drop → `dropped` | → `in_progress` (attach, or a running session); → `blocked` (a waiting session) |
 | `in_progress` | `blocked`, `awaiting_review` (rule 4); `done`, `dropped` (always: closing) | Drop → `dropped` | → `blocked` (a waiting session) |
 | `blocked` | `awaiting_review`, `done`, `dropped` | Drop → `dropped` | explicit hook resolves in place; → `in_progress` (running session or end of a wait), or a waiting session sets reason `waiting_for_owner` |
 | `awaiting_review` | `dropped` | Approve → `done`; Send back with a reason or question → `todo`; Drop → `dropped` | → `in_progress` (a running session: rework); → `blocked` (a waiting session) |
@@ -277,7 +279,7 @@ repeats a stop or release.
 
 Nothing else is allowed. In words: any status may become `dropped`; Fishball can set `done` except
 from `todo` or `awaiting_review`; only `in_progress` and `blocked` may enter `awaiting_review`; only
-`in_progress` may become `blocked` by hand (`todo` leaves by hand only to `dropped`); `in_progress` is never set by hand.
+`in_progress` may become `blocked` by hand (`todo` leaves by hand only to `watching` or `dropped`; it starts through an attach); `in_progress` is never set by hand.
 
 0. **Waiting forces `blocked`.** While any attached session is `waiting`, each open task it is
    attached to becomes `blocked` with `blockedReason: 'waiting_for_owner'` (replacing any authored
@@ -478,7 +480,7 @@ wake the coordinator, for any task with no running, waiting or unknown attached 
 | A current procedure step (§9), by the rows above on its own sessions; and a todo step of a started task | the step's session runs or waits, it changes status or ends, or the task closes |
 | Blocked with a resolved hook (time, completed dependency, user feedback answer): "constraint lifted, task still blocked" | a session runs or waits, or the task leaves Blocked |
 | A fired watch: the task becomes In progress and the watch supplies the first wake's reason | as In progress |
-| Todo after the owner's Reopen or Send back: the owner's notice, repeated as it was | the task leaves Todo (attach, block, watch or close) |
+| Todo after the owner's Reopen or Send back: the owner's notice, repeated as it was | the task leaves Todo (an attach, `watching` or `dropped`; Fishball cannot block a Todo task) |
 
 While Fishball is idle (not in a turn, not paused by the owner's Stop) and any condition holds, the
 board wakes it again after **each** of its settled turns, including a turn that only handled board
@@ -488,8 +490,27 @@ yet used; at setup, a turn the host cut by a restart or crash counts as settled,
 is woken after a restart), and never sooner than 30 seconds (`SCHEDULE.wakeGapMs`) after core
 accepted the previous wake: an earlier stop is evaluated again when the gap ends. That gap is the
 only brake. A dependency status change that does not resolve the hook never starts a turn on its
-own; it rides as context in a wake that happens anyway. Each entry reads `- Task <id> "<title>" (<status>):`. Consecutive wakes of a
+own; it rides as context in a wake that happens anyway. Consecutive wakes of a
 task keep one activity line, the latest. A Project create, rename, move or deletion is never a wake.
+
+**Wake text** (docs/design/wake-prompt-optimization §7–§8; the shared `fishball-shared/wake-notice` shape). A merged wake reads:
+`Task board: <n> task(s) need(s) you; the longest-standing has woken you <k>× over <age>.`, then `Why now:` (Fishball's last turn ended and each
+task still needs it), `Clears when:` (a session runs or waits, or the status changes; ending the turn without one of the options does **not** stop
+it: the board wakes Fishball again after each of its turns, at least `SCHEDULE.wakeGapMs` apart), the entries, `Call taskboard_read …` and the
+quiet line (`If nothing applies yet:` choose blocked with a hook or watching rather than ending the turn; ending it changes nothing). Each entry
+reads `- Task <id> "<title>" (<status> for <age>; woken <w>× since <age> ago):` (the status age from the task's `statusAt`, stamped on each
+status change; omitted when unknown), its session lines (with the last report's outcome and age), its step line, a `Why:` line by the unit's kind
+and lettered `Options:` that offer only what applies now: status moves only while `allowedTargets` permits them (a re-block of a resolved hook
+is the same-status write), and only the actions of the unit's kind: In progress with or without a session (a fired watch adds why it came back),
+a finished procedure (file the review), a todo, in_progress or unlocked-blocked step, a blocked task with a resolved hook, and a todo task under
+the owner's instruction. A dependency change that rides as context has its Why and no options. A fired watch's own notice still comes last; its
+task's entry rides beside it under the notice's identity.
+
+**Streaks.** `wakes[unitId].streak = {since, count}`: each reserved wake a unit is part of (an entry, or the owner's instruction) adds one, keeping
+`since`; the plan removes it once the unit is no longer due (not eligible and no standing owner instruction), so a later wake counts from one.
+A repeated owner instruction (Reopen, Send back) is prefixed `Task board: repeat <k> of the owner's instruction below.` (`wakes[unitId].owner.repeats`).
+Both are additive fields of the persisted `wakes` map and change no timing. The guide tells Fishball to message the owner on a board
+wake only when something actually changed (a new report, a status change), and otherwise to stay silent.
 
 The owner's instructions (Reopen, Send back) are first delivered as a wake without waiting for a new
 settled stop or the gap. Approve and Drop are information only; an Approve notice is delivered once.
@@ -577,7 +598,7 @@ The owner-approved [procedure design](<../../../docs/design/taskboard-procedure/
 - **Library** (`board.procedures`): `{id: 'pr_…', project_id | null, name, stages: [{steps: [{name, instruction, review, autoJudge}]}], version}`. 1–20 stages, 1–5 parallel steps each, names in the Project name grammar (unique per scope), step names 1–200 and instructions 0–2000 and auto-judge instructions (`autoJudge`, §7) 0–1000 code points, at most 100 per board. A task in a Project may use the global procedures and those of its Project and every ancestor. Deleting a Project deletes the procedures of its subtree (preview `procedure_ids`, `procedures`).
 - **Task copy** (`task.procedure`): `{source | null, name, stage, stages}` with step ids `ps_…` and step statuses (see below), copied on `taskboard_add` (or set by `taskboard_update` before the task ever had a binding; else `PROCEDURE_STARTED`). Library edits never change a task. Each binding names its `stepId`; while the procedure is incomplete an attach needs an unstaffed todo, in_progress or blocked step of the current stage (`STEP_REQUIRED`, `STEP_NOT_OPEN`, `STEP_ALREADY_STAFFED`).
 - **Loops** (the owner, 2026-12-07): `taskboard_step redo` takes `note?` (0–1000 code points), kept on the redone step for its next session and shown on its wake line. A step's `run` (absent: 1) counts its openings: +1 on a redo and on its stage reopening after a rewind; information only. A rewind drops the redone and the re-pended steps' owner `decision` and note. A step's wake line adds ` · run N` (N > 1), ` · auto-judge "…"`, ` · redo note "…"` and ` · step judge: <verdict> "…"` when present.
-- **Steps as task-like units (the owner, 2026-12-06; [design §0](<../../../docs/design/taskboard-procedure/README.md>)):** each current step has a task status (`todo | in_progress | blocked | awaiting_review | done`, plus `pending` and `skipped`) and takes the task rules (§3.1 rules 0–3 on its own sessions, hooks, wakes). While the procedure runs, the task's status is derived: `blocked` > `awaiting_review` > `todo` > `in_progress` (its `blockedReason` the step's); `taskboard_update` with a status is `PROCEDURE_INCOMPLETE` except `dropped`. The next stage opens (its steps `todo`) in the commit where the last step ends, else at the next evaluation. A todo step wakes once its task started, under the ordinary persistent rule. Reviews carry `kind: step | final`. `next_step` and `step_review` are retired. Each due step is its own wake entry `- Task <id> "<title>" (<status>):` with only that step's sessions, its `· step <id> "<name>" (<step status>): …` line and an instruction by its status; due steps of one stop share one merged wake, under the usual gap and Stop. `wakes` is keyed by unit (task or step ID); the view gives each unfinished current step its own `wake`, shown on its card row.
+- **Steps as task-like units (the owner, 2026-12-06; [design §0](<../../../docs/design/taskboard-procedure/README.md>)):** each current step has a task status (`todo | in_progress | blocked | awaiting_review | done`, plus `pending` and `skipped`) and takes the task rules (§3.1 rules 0–3 on its own sessions, hooks, wakes). While the procedure runs, the task's status is derived: `blocked` > `awaiting_review` > `todo` > `in_progress` (its `blockedReason` the step's); `taskboard_update` with a status is `PROCEDURE_INCOMPLETE` except `dropped`. The next stage opens (its steps `todo`) in the commit where the last step ends, else at the next evaluation. A todo step wakes once its task started, under the ordinary persistent rule. Reviews carry `kind: step | final`. `next_step` and `step_review` are retired. Each due step is its own wake entry `- Task <id> "<title>" (<status>):` with only that step's sessions, its `· step <id> "<name>" (<step status>): …` line, and a Why and options by its status (§5); due steps of one stop share one merged wake, under the usual gap and Stop. `wakes` is keyed by unit (task or step ID); the view gives each unfinished current step its own `wake`, shown on its card row.
 - **`taskboard_step`** `{taskId, stepId, action: done | skip | redo}` or `{taskId, action: revise, stages}`: `done` ends an open step (its sessions stopped, detached as `closed` and released by the shared close, restricted to that step), or files a review step's review (`review` required, its session idle and kept). The last step's `done` may carry the task's review (→ `awaiting_review`); without it Fishball is woken to file it. `skip` ends an open or in-review step; `redo` reopens a step of the current or an earlier stage (rewinding; its own and later steps' sessions end); `revise` replaces only the stages after the current one. A stage whose steps are all done or skipped opens the next.
 - **Status table:** a procedure task is never set `done` by hand and reaches `awaiting_review` only once complete (`PROCEDURE_INCOMPLETE` with the current steps). Closing a task resets a step in review to open.
 - **Owner:** `POST /api/fishball-taskboard/procedure` `{action: create | update | delete, …}` (the tool's bodies). Approve and Send back take a step review's `reviewId`: Approve ends the step (its sessions released; Fishball told once, no wake), Send back reopens it and returns the task to `todo` with one owner-instruction wake. The waiting panel labels the row *Step review* with the step's name.

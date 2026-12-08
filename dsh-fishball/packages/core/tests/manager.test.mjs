@@ -2,6 +2,7 @@
 // suite module is registration-free, one per business area; this entry registers them in order. See manager/README.md.
 import { registerManagerCases } from './manager/cases.mjs'
 import { registerManagerSessionCases } from './manager/manager-session.mjs'
+import { registerPendingNoticeCases } from './manager/pending-notice.mjs'
 import { registerPendingRequestCases } from './manager/pending-requests.mjs'
 import { registerPersonaCases } from './manager/persona.mjs'
 import { registerPtcCases } from './manager/ptc.mjs'
@@ -28,3 +29,5 @@ registerPersonaCases()
 registerQuestionValidationCases()
 // R3 (the user, 2026-11-30): the turn-end reminder of undecided managed-session requests.
 registerPendingRequestCases()
+// The wake prompt optimization (2026-12-08): the reminder's wake notice, D1 arrival and asked-request rules, counters.
+registerPendingNoticeCases()

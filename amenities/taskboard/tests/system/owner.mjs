@@ -1,6 +1,6 @@
 /** Shared steps and oracle checks of the owner's decisions and the closes they cause (Drop, Reopen, Approve). */
 import assert from 'node:assert/strict'
-import { APPROVE, CODE, FAKE_CORE, FIXTURE, OWNER, ROUTE, STATUS, TARGET, TOOL, WAKE_ENTRY, WAKE_TEXT } from './constants.mjs'
+import { APPROVE, CODE, FAKE_CORE, FIXTURE, OWNER, ROUTE, STATUS, TARGET, TOOL, BOARD_WAKE, WAKE_ENTRY } from './constants.mjs'
 import { inputs, row, statusChange, worker } from './cases.mjs'
 import { json } from './world.mjs'
 
@@ -146,15 +146,22 @@ export function versionedWriteRefusals(world, { id, route, call, subject, body, 
 }
 
 export async function reopenWakes(tb, id, mark) { await tb.quiet(); return tb.wakesOf(id, mark) }
-/** F: exactly one reopen wake naming `id` since `mark`: the todo entry and (when given) the instruction on its own line. */
+/**
+ * F: exactly one reopen wake naming `id` since `mark`: the todo entry and (when given) the instruction on its own line.
+ * The wake prompt optimization: the entry's lettered options list only a todo task's allowed moves (watching, dropped;
+ * never awaiting_review) and the start by taskboard_attach.
+ */
 export async function assertOneReopenWake(tb, id, mark, instruction) {
   const wakes = await reopenWakes(tb, id, mark)
   assert.equal(wakes.length, 1, 'one reopen wake: ' + json(wakes.map((n) => n.text)))
   const [text, task] = [String(wakes[0].text), await tb.task(id)]
-  // V3: the entry head has no percent; the todo text ends "You may also mark it dropped." (the user's table, 2026-11-30).
-  for (const part of [task.id, JSON.stringify(task.title), WAKE_ENTRY.head(task.id, task.title, STATUS.todo), WAKE_TEXT.todo, OWNER.reopenWakeEnd]) assert.ok(text.includes(part), 'the wake has ' + part + ': ' + text)
-  for (const part of [WAKE_ENTRY.percent, OWNER.oldReopenWakeEnd]) assert.ok(!text.includes(part), 'the wake has no ' + part + ': ' + text)
+  // V3: the entry head has no percent.
+  for (const part of [task.id, JSON.stringify(task.title), WAKE_ENTRY.head(task.id, task.title, STATUS.todo)]) assert.ok(text.includes(part), 'the wake has ' + part + ': ' + text)
+  assert.ok(!text.includes(WAKE_ENTRY.percent), 'the wake has no percent: ' + text)
+  const options = WAKE_ENTRY.optionLines(WAKE_ENTRY.ofTask(text, task.id).flat()).join('\n')
+  for (const part of [BOARD_WAKE.attachTool, STATUS.watching, STATUS.dropped]) assert.ok(options.includes(part), 'the todo options name ' + part + ': ' + text)
+  assert.ok(!options.includes(STATUS.awaitingReview), 'a todo task cannot move to awaiting_review: ' + text)
   if (instruction === undefined) return
   const lines = text.split('\n').filter((l) => l.includes(JSON.stringify(instruction)))
-  assert.ok(lines.some((l) => !l.includes(task.id) && !l.includes(WAKE_TEXT.todo)), 'the instruction JSON-quoted on its own line: ' + text)
+  assert.ok(lines.some((l) => !l.includes(task.id) && !BOARD_WAKE.option.test(l)), 'the instruction JSON-quoted on its own line: ' + text)
 }

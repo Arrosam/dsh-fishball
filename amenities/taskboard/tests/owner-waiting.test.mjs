@@ -2,7 +2,7 @@
 // Drop is the owner's own answer, so the waiting lock does not apply; the task is dropped for good, Fishball gets one
 // wake-less notice, and Reopen works as usual.
 import assert from 'node:assert/strict'
-import { BLOCKED_REASON, CLOSING, CODE, FAKE_CORE, OPEN_STATUSES, OWNER, ROUTE, SESSION_STATE, STATUS, TARGET, TOOL, WAITING, WAKE_TEXT } from './system/constants.mjs'
+import { BLOCKED_REASON, CLOSING, CODE, FAKE_CORE, OPEN_STATUSES, OWNER, ROUTE, SESSION_STATE, STATUS, TARGET, TOOL, WAITING, WAKE_ENTRY } from './system/constants.mjs'
 import { inputs, refused, row, setWorker, statusChange } from './system/cases.mjs'
 import { OP_FAILURES, activityHas, assertDropNotice, assertStopThenRelease, bodyOf, drop, dropAnswer, refusedRoute, reopen, reopenBodyOf, sessionOps, unchanged } from './system/owner.mjs'
 import { ask, blockedByWait, stateIs, waitingFrom, whenBlocked } from './system/waiting.mjs'
@@ -123,6 +123,6 @@ row(world, 'TBOW-ST-01', 'drop then reopen', 'R4: blocked by a wait → owner Dr
     assert.ok(after.activity.filter((a) => a.kind === OWNER.ownerKind).length >= 2, 'the Drop\'s and the Reopen\'s owner lines: ' + json(after.activity))
     const wakes = await tb.wakesOf(t.id, mark)
     assert.equal(wakes.length, 1, 'one reopen wake: ' + json(wakes.map((n) => n.text)))
-    assert.ok(String(wakes[0].text).includes(WAKE_TEXT.todo), 'the todo entry: ' + wakes[0].text)
+    assert.ok(WAKE_ENTRY.has(wakes[0].text, STATUS.todo), 'the todo entry: ' + wakes[0].text)
   })
 })

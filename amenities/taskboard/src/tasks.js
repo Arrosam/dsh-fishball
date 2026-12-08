@@ -53,7 +53,7 @@ export function withWakeActivity(doc, taskId, noticeId, at) {
 }
 
 /**
- * Commit the full new task list `next` with its bookkeeping: a status change is logged and clears the
+ * Commit the full new task list `next` with its bookkeeping: a status change is logged, stamps `statusAt` and clears the
  * task's earlier block reason (unless `blockedReason` names the one it sets, or the task carries a new
  * reason of its own) and the payloads of the status it left.
  */
@@ -71,7 +71,8 @@ export function withTasks(doc, next, { at, blockedReason }) {
     }
     const reason = blockedReason ?? (previousReason !== old.blockedReason ? previousReason : undefined)
     return {
-      ...rest,
+      // When the task entered its status, for a wake's "<status> for <age>"; bookkeeping, not shown (view.js).
+      ...rest, statusAt: at,
       ...(rest.procedure && CLOSED_STATUSES.includes(task.status) ? { procedure: resetSteps(rest.procedure) } : {}),
       ...(task.status === STATUS.blocked && block ? { block } : {}),
       ...(task.status === STATUS.awaitingReview && review ? { review } : {}),

@@ -403,6 +403,9 @@ export function createTargets(ctx, { tables, identityRecords, events, recovered,
     return runtime === undefined ? Promise.resolve({ ok: false, code: LINK.disconnected }) : runtime.link.callTool(name, args)
   }
 
+  /** The model-facing name `source`'s façade offers for the connector tool `rawName` now, or undefined. */
+  const toolName = (source, rawName) => runtimeOf(source)?.bridge.offeredName(rawName)
+
   async function isCurrentWorkTurn(source, sessionId, assignmentId, turnSeq, signal) {
     const runtime = runtimeOf(source)
     if (runtime === undefined) return false
@@ -489,6 +492,7 @@ export function createTargets(ctx, { tables, identityRecords, events, recovered,
     settingsChanged,
     live: (source) => runtimeOf(source) !== undefined,
     callTool,
+    toolName,
     isCurrentWorkTurn,
     ack: (receipts, source) => callTool(source, MCP.tools.inboxAck, { receipts }),
     /** Resolves once the parent follows the instance's current setting (a start or change in flight). */
