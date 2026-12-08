@@ -36,7 +36,9 @@ record value-equal hands back the same document (review 2026-12-08 F3; before, e
 What the board shows from observed state alone is republished when it changes: session state, a target's
 connection and the manager's session. A step block over an observed waiting session is judged as the
 `blocked` / `waiting_for_owner` step the host forces (kept with the new block), whether or not an
-evaluation has stored that yet:
+evaluation has stored that yet.
+
+The stored value:
 
 ```
 { revision,                         // +1 per committed change of Projects, tasks, memos, bindings or watch hooks
