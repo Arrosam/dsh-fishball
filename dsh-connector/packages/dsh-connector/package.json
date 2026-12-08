@@ -69,7 +69,7 @@
     "dsh-connector-shared",
     "dsh-connector-watchdog"
   ],
-  "//peerDependencies": "Host packages are resolved from the running DSH installation (verified in spike S8). '*' because engines.dsh is the real compatibility gate. dsh-agent-preset and dsh-tool-fs are named by the preset-watchdog row this patch inserts.",
+  "//peerDependencies": "Host packages are resolved from the running DSH installation (verified in spike S8). '*' because engines.dsh is the real compatibility gate. dsh-agent-preset and dsh-tool-executor-native are named by the preset-watchdog row this patch inserts.",
   "peerDependencies": {
     "@deepseek-ai/dsh-agent": "*",
     "@deepseek-ai/dsh-agent-preset": "*",
@@ -78,7 +78,7 @@
     "@deepseek-ai/dsh-session": "*",
     "@deepseek-ai/dsh-session-title": "*",
     "@deepseek-ai/dsh-storage-domain": "*",
-    "@deepseek-ai/dsh-tool-fs": "*",
+    "@deepseek-ai/dsh-tool-executor-native": "*",
     "@deepseek-ai/dsh-tools": "*",
     "@deepseek-ai/schemastery": "*",
     "yaml": "*",

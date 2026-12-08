@@ -22,7 +22,12 @@ test('UC: brief → claims → decide (the 2026-11-21 live sandbox request): the
   assert.equal(w.claims(), true)
   const command = JSON.stringify({ command: 'ls ~/.dsh/storages', sandbox_permissions: 'danger-full-access' })
   assert.deepEqual(await w.decide({ toolName: 'bash', reason: 'escalate sandbox, read-only', arguments: command, argumentsStatus: 'complete' }), verdict)
-  for (const part of [purpose, scope, '[assistant] running tests', 'tool "bash"', 'ls ~/.dsh/storages', 'danger-full-access', JUDGE.permissionRules]) {
+  // The session's messages and request sit in the encoded data block (R2); purpose, scope and rules stay prose.
+  const block = JSON.parse(w.state.calls[0].prompt.split('\n').slice(w.state.calls[0].prompt.split('\n').indexOf('<<<WATCHDOG_DATA_BEGIN>>>') + 1)[0])
+  assert.deepEqual(block.messages, [{ role: 'assistant', text: 'running tests' }])
+  assert.equal(block.permissionRequest.toolName, 'bash')
+  assert.equal(block.permissionRequest.arguments, command)
+  for (const part of [purpose, scope, JUDGE.permissionRules]) {
     assert.ok(w.state.calls[0].prompt.includes(part), 'the judgement lacks ' + part)
   }
   assert.match(JUDGE.permissionRules, /sandbox/i)
