@@ -92,13 +92,16 @@ export function createQuickAccess({ tokens, pairs, isHosted, currentHosted }) {
       return row === undefined || row.hosted || !row.show || row.url === null ? undefined : row.url
     },
     /**
-     * The current hosted entry's sidebar entry (currentHosted), or null without one. `name` is its
-     * agent's name as paired (the hosted Fishball's `identity.name`, sent by `pair`/`set_name`),
-     * null while unpaired or nameless: the sidebar row's label, the local default without one.
+     * The current hosted entry's sidebar entry (currentHosted), or null without one. `name` is the
+     * name its agent chose (the hosted Fishball's `identity.name`, sent by `pair`/`set_name`), or
+     * a page-bound name; null for a name the connector generated (a cleared or never-usable name: a
+     * placeholder, not the user's choice; the user, 2026-12-09) or none. The row then reads "Fishball".
      */
     hostedSidebar() {
       const entryKey = currentHosted()
-      return entryKey === undefined ? null : Object.freeze({ ...sidebar(entryKey), name: pairs.pairOf(entryKey)?.name ?? null })
+      if (entryKey === undefined) return null
+      const pair = pairs.pairOf(entryKey)
+      return Object.freeze({ ...sidebar(entryKey), name: pair?.nameGenerated === true ? null : pair?.name ?? null })
     },
     revoke: access.revoke,
     onChange(listener) {

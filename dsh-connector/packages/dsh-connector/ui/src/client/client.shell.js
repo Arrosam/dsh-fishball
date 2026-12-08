@@ -904,8 +904,9 @@ window.__ModuleLoader__.load({
 
     /**
      * Registers the hosted row while its entry is shown. The panel stays, so Open Fishball still works.
-     * DSH reads a row's label when it is registered, so a name change registers the row again (as
-     * followQuickAccess does for a renamed agent).
+     * DSH resolves a row's label only on slot or locale changes, never on a snapshot, so a name change
+     * registers the row again (as followQuickAccess does for a renamed agent). The name is shown as
+     * the user spelled it (no windowLabel capitalisation; the user, 2026-12-09).
      */
     function showHostedRow(hosted, register) {
       let dispose

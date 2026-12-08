@@ -31,7 +31,7 @@ import { LOG, MISUSE, PAIRS } from './constants.js'
 import { generateName } from './names.js'
 import {
   EMPTY_REGISTRY, findByEntry, findByPrincipal, idHeldByOther, nameHeldByOther, namesHeldByOthers, pairView, registrySchema, withPairAdded,
-  withPairChanged, withPairRemoved, succeededName, withSuccession,
+  withPairChanged, withPairRemoved, succeededFields, withSuccession,
 } from './registry.js'
 
 const SILENT_LOGGER = Object.freeze({ warn() {} })
@@ -57,8 +57,8 @@ function alreadyPaired(stored, id) {
  * starts empty; the pair's first authenticated request sets it (Fishball 2026-11-14, Q4).
  * `page` is the approval page's `{clientIdUrl, redirectUri}`, absent for `pair`.
  */
-function newPair(entryKey, id, name, now, page) {
-  const stored = { entryKey, principalKey: randomUUID(), id, name, pairedAt: now, lastSeenAt: null }
+function newPair(entryKey, id, name, now, page, generated = false) {
+  const stored = { entryKey, principalKey: randomUUID(), id, ...nameFields(name, generated), pairedAt: now, lastSeenAt: null }
   return page === undefined ? stored : { ...stored, clientIdUrl: page.clientIdUrl, redirectUri: page.redirectUri }
 }
 
@@ -82,6 +82,15 @@ const generatedName = (registry, entryKey, random, replaced = null) =>
   generateName([...namesHeldByOthers(registry, entryKey), ...(replaced === null ? [] : [replaced])], random)
 
 /**
+ * A pair's stored name fields. `nameGenerated: true` marks a name the connector drew (the
+ * 2026-11-21 rule: a pair is never nameless), as opposed to one the agent or the page chose, so a
+ * reader can tell a placeholder from a chosen name (the hosted Fishball's sidebar row shows only a
+ * chosen one; the user, 2026-12-09). A chosen name over a generated one unsets the mark (`stored`).
+ */
+const nameFields = (name, generated, stored) => (generated ? { name, nameGenerated: true }
+  : stored?.nameGenerated === true ? { name, nameGenerated: undefined } : { name })
+
+/**
  * `pair`'s name outcome (R-NAME-06, NAME-DT-01): never fails the pairing, and never leaves the pair
  * nameless (the user's decision, 2026-11-21, superseding R-NAME-04's "the connector never assigns
  * a name"): without a usable name the pair gets a generated one. With no name given (`undefined`,
@@ -90,11 +99,11 @@ const generatedName = (registry, entryKey, random, replaced = null) =>
  * the agent learns its own name was not taken and `name` is the generated one.
  */
 function pairNameOutcome(registry, entryKey, requested, random) {
-  if (requested === undefined || requested === null) return { name: generatedName(registry, entryKey, random), extra: {} }
+  if (requested === undefined || requested === null) return { name: generatedName(registry, entryKey, random), generated: true, extra: {} }
   const claimed = claimName(registry, entryKey, requested)
   return claimed.code === undefined
-    ? { name: claimed.name, extra: { nameAssigned: true } }
-    : { name: generatedName(registry, entryKey, random), extra: { nameAssigned: false, nameRefused: claimed.code } }
+    ? { name: claimed.name, generated: false, extra: { nameAssigned: true } }
+    : { name: generatedName(registry, entryKey, random), generated: true, extra: { nameAssigned: false, nameRefused: claimed.code } }
 }
 
 /**
@@ -106,10 +115,11 @@ function pairNameOutcome(registry, entryKey, requested, random) {
  *   same step, while the answer still reports the refusal.
  */
 function setNameStep(registry, stored, requested, random) {
-  const claimed = requested === null ? { name: generatedName(registry, stored.entryKey, random, stored.name) } : claimName(registry, stored.entryKey, requested)
-  if (claimed.code === undefined) return setFields(registry, stored, { name: claimed.name }, Object.freeze({ ok: true, name: claimed.name }))
+  const generated = requested === null
+  const claimed = generated ? { name: generatedName(registry, stored.entryKey, random, stored.name) } : claimName(registry, stored.entryKey, requested)
+  if (claimed.code === undefined) return setFields(registry, stored, nameFields(claimed.name, generated, stored), Object.freeze({ ok: true, name: claimed.name }))
   const refused = refusal(claimed.code)
-  return stored.name === null ? setFields(registry, stored, { name: generatedName(registry, stored.entryKey, random) }, refused) : { result: refused }
+  return stored.name === null ? setFields(registry, stored, nameFields(generatedName(registry, stored.entryKey, random), true), refused) : { result: refused }
 }
 
 /**
@@ -127,7 +137,7 @@ const awaitsFirstName = (stored) => stored.clientIdUrl !== undefined && stored.l
  */
 function backfillStep(registry, random) {
   const nameless = registry.pairs.filter((stored) => stored.name === null && !awaitsFirstName(stored))
-  const next = nameless.reduce((acc, stored) => withPairChanged(acc, stored.entryKey, { name: generatedName(acc, stored.entryKey, random) }), registry)
+  const next = nameless.reduce((acc, stored) => withPairChanged(acc, stored.entryKey, nameFields(generatedName(acc, stored.entryKey, random), true)), registry)
   return nameless.length === 0 ? { result: undefined } : { next, result: undefined }
 }
 
@@ -264,7 +274,7 @@ function buildPairStore(table, { logger = SILENT_LOGGER, random } = {}) {
         if (idHeldByOther(registry, id, entryKey)) return { result: refusal(REFUSAL.idTaken) }
         const outcome = pairNameOutcome(registry, entryKey, name, random)
         return {
-          next: withPairAdded(registry, newPair(entryKey, id, outcome.name, now)),
+          next: withPairAdded(registry, newPair(entryKey, id, outcome.name, now, undefined, outcome.generated)),
           result: Object.freeze({ ok: true, paired: true, id, name: outcome.name, ...outcome.extra }),
         }
       })
@@ -366,7 +376,7 @@ function buildPairStore(table, { logger = SILENT_LOGGER, random } = {}) {
     /**
      * Reinstall succession's pair step (K1 `PairStore.succeed`; R-HOST-09, R-NAME-07, NAME-ST-01
      * rows 8–9), for C-SUCCEED's `retire`. One registry write removes the old pair, which frees its
-     * id, and gives the successor the old pair's name (`succeededName`: a nameless old pair moves
+     * id, and gives the successor the old pair's name (`succeededFields`: a nameless old pair moves
      * none, so the successor keeps its own, 2026-11-21). The name therefore moves
      * without ever being held twice, and the uniqueness check cannot refuse it: the only other holder
      * of that name was the old pair, which leaves in the same write. A failed write changes nothing.
@@ -387,7 +397,7 @@ function buildPairStore(table, { logger = SILENT_LOGGER, random } = {}) {
         const old = findByEntry(registry, oldEntryKey)
         const succeeded = (stored) => Object.freeze({ ok: true, pair: pairView(visible(stored)) })
         if (old === undefined) return { result: succeeded(successor) }
-        const result = succeeded({ ...successor, name: succeededName(old, successor) })
+        const result = succeeded({ ...successor, ...succeededFields(old, successor) })
         return { next: withSuccession(registry, old, successor), result }
       })
     },

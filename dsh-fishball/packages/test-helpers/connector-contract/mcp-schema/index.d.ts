@@ -195,6 +195,8 @@ export interface Pair {
   readonly principalKey: PrincipalKey
   readonly id: string
   readonly name: string | null
+  /** True when the connector generated `name` (no usable name was given); absent for a chosen name. */
+  readonly nameGenerated?: true
   readonly pairedAt: EpochMs
   readonly lastSeenAt: EpochMs | null
   /** Recorded for a pair the approval page made (R-ID-13, R-OA-12). */

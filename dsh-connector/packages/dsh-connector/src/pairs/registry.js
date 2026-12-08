@@ -3,7 +3,8 @@
  * (`./store.js`) owns every write; this file never touches storage.
  *
  * One record holds every pair as an array in pairing order: `{pairs: [{entryKey, principalKey,
- * id, name, pairedAt, lastSeenAt, clientIdUrl?, redirectUri?}]}`. An array rather than an object
+ * id, name, nameGenerated?, pairedAt, lastSeenAt, clientIdUrl?, redirectUri?}]}` (`nameGenerated`:
+ * true when the connector drew the name, store.js `nameFields`). An array rather than an object
  * keyed by entry key, because entry keys are opaque strings and a key such as `__proto__` would
  * corrupt an object spread; the order also gives `list()` a stable order. Only bound entries
  * appear: an unbound entry has no pair. A disabled entry's pair stays until `remove`, so it keeps
@@ -24,6 +25,7 @@ function isStoredPair(value) {
     && (value.name === null || typeof value.name === 'string')
     && isTime(value.pairedAt) && (value.lastSeenAt === null || isTime(value.lastSeenAt))
     && isOptionalKey(value.clientIdUrl) && isOptionalKey(value.redirectUri)
+    && (value.nameGenerated === undefined || value.nameGenerated === true)
 }
 
 /** Whether `keyOf` gives every item a different key; `null` keys (nameless principals) never clash. */
@@ -56,9 +58,10 @@ export const registrySchema = Object.freeze({
 /** The K1 `Pair` view of a stored pair (or `undefined`): frozen, the optional page fields only when recorded. */
 export function pairView(stored) {
   if (stored === undefined) return undefined
-  const { entryKey, principalKey, id, name, pairedAt, lastSeenAt, clientIdUrl, redirectUri, quickAccessOverride } = stored
+  const { entryKey, principalKey, id, name, nameGenerated, pairedAt, lastSeenAt, clientIdUrl, redirectUri, quickAccessOverride } = stored
   return Object.freeze({
     entryKey, principalKey, id, name, pairedAt, lastSeenAt,
+    ...(nameGenerated === true ? { nameGenerated } : {}),
     ...(clientIdUrl === undefined ? {} : { clientIdUrl }),
     ...(redirectUri === undefined ? {} : { redirectUri }),
     ...(typeof quickAccessOverride === 'string' ? { quickAccessOverride } : {}),
@@ -97,8 +100,10 @@ export const withPairRemoved = (registry, entryKey) => ({ pairs: registry.pairs.
  * the old one's name. Only this result is checked and written, once; the old pair's removal comes
  * first, so the name is never on two pairs even within the computation. A nameless old pair (one
  * still awaiting its first name call) moves no name: the successor keeps its own, since no pair is
- * left nameless by the connector (the user's decision, 2026-11-21).
+ * left nameless by the connector (the user's decision, 2026-11-21). A moved name keeps its
+ * `nameGenerated` mark (store.js `nameFields`).
  */
-export const succeededName = (old, successor) => old.name ?? successor.name
+export const succeededFields = (old, successor) =>
+  (old.name === null ? { name: successor.name } : { name: old.name, nameGenerated: old.nameGenerated })
 export const withSuccession = (registry, old, successor) =>
-  withPairChanged(withPairRemoved(registry, old.entryKey), successor.entryKey, { name: succeededName(old, successor) })
+  withPairChanged(withPairRemoved(registry, old.entryKey), successor.entryKey, succeededFields(old, successor))
