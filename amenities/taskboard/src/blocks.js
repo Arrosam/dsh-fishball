@@ -16,6 +16,16 @@ const FEEDBACK = Object.freeze({
   optionFields: Object.freeze(['label', 'description']),
   field: '.hook.question',
 })
+/**
+ * What a dependency hook waits for (Task Board v4): a work task being done, or a watching task's watch firing (the
+ * event happening is the dependency being met; a watching task is never done).
+ */
+export const dependencyMet = (task) => task !== undefined && task.status === STATUS.done
+/** A dependency's state as the board tracks and shows it: a work task's status, or "fired" for a fired watching task. */
+export const dependencyStatus = (task) => task?.status ?? null
+/** The resolution evidence of a met dependency. */
+const metDetails = (task) => ({ taskId: task.id })
+
 const nonblank = (value) => typeof value === 'string' && value.trim() !== ''
 const optional = (value, predicate) => value === undefined || predicate(value)
 
@@ -56,7 +66,8 @@ export function normalizeBlock(doc, task, input, at, newId, field = 'block') {
   if (hook.kind === HOOK.dependency) {
     const tasks = new Map(doc.tasks.map((item) => [item.id, item]))
     const dependency = tasks.get(hook.taskId)
-    if (!dependency || dependency.status === STATUS.done) invalid(field + '.hook.taskId')
+    // Already met: a done task, or a watching task whose watch fired and was not re-armed.
+    if (!dependency || dependencyMet(dependency)) invalid(field + '.hook.taskId')
     // `task` is the blocked unit's task: a step waiting on its own task, or on a task that waits on it, never ends.
     const seen = new Set()
     for (const stack = [dependency]; stack.length > 0;) {
@@ -98,10 +109,10 @@ export function latchDependencyChanges(before, proposed) {
     const prior = previous.has(task.id) ? unitOf(previous.get(task.id), unit.id) : undefined
     if (hook?.kind !== HOOK.dependency || prior?.block?.id !== unit.block.id) continue
     const dependency = current.get(hook.taskId)
-    const status = dependency?.status ?? null
-    if (status === (previous.get(hook.taskId)?.status ?? null)) continue
-    if (status === STATUS.done) {
-      next = unlockBlock(next, task.id, unit.id, dependency.updatedAt, { taskId: hook.taskId })
+    const status = dependencyStatus(dependency)
+    if (status === dependencyStatus(previous.get(hook.taskId))) continue
+    if (dependencyMet(dependency)) {
+      next = unlockBlock(next, task.id, unit.id, dependency.updatedAt, metDetails(dependency))
     } else {
       if (wakes === proposed.wakes) wakes = { ...wakes }
       wakes[unit.id] = { ...wakes[unit.id], dependency: { id: unit.block.id, status, pending: true } }
@@ -113,15 +124,15 @@ export function latchDependencyChanges(before, proposed) {
 /** Resolve persisted hooks without needing a live manager or an open delivery gate. */
 export function resolveBlocks(doc, { now, held = new Set() }) {
   let nextAt
-  const done = new Set(doc.tasks.filter(({ status }) => status === STATUS.done).map(({ id }) => id))
+  const met = new Map(doc.tasks.filter(dependencyMet).map((task) => [task.id, task]))
   for (const task of doc.tasks) for (const unit of unitsOf(task)) {
     const hook = pendingHook(unit)
     if (!hook || held.has(task.id)) continue
     if (hook.kind === HOOK.time) {
       if (hook.at > now) nextAt = Math.min(nextAt ?? hook.at, hook.at)
       else doc = unlockBlock(doc, task.id, unit.id, now)
-    } else if (hook.kind === HOOK.dependency && done.has(hook.taskId)) {
-      doc = unlockBlock(doc, task.id, unit.id, now, { taskId: hook.taskId })
+    } else if (hook.kind === HOOK.dependency && met.has(hook.taskId)) {
+      doc = unlockBlock(doc, task.id, unit.id, now, metDetails(met.get(hook.taskId)))
     }
   }
   return { doc, nextAt }

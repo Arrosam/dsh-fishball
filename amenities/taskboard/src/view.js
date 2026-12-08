@@ -1,7 +1,7 @@
 /** The board as the read tool, the owner's routes and the page stream show it (contract §3–§4). Pure. */
 import { PROJECT } from './constants/projects.js'
 import { DELIVERY } from './constants/scheduling.js'
-import { SESSION_STATE, STATUS } from './constants/statuses.js'
+import { SESSION_STATE, taskKind } from './constants/statuses.js'
 import { unfinishedCount } from './board.js'
 import { reviewOf } from './reviews.js'
 import { armedWatch, publicWatch, savedWatches } from './watches.js'
@@ -33,7 +33,6 @@ function wakeOf(doc, task, sessions, step) {
   const ownerWaits = ownerStands(doc, task, unit)
   const due = dueUnits({ task, sessions }).filter((item) => !step || item.id === step.id)
   if (anyIn(own, SESSION_STATE.waiting)) return at(WAKE_STATE.waitingForOwner)
-  if (unit.status === STATUS.todo && !ownerWaits && due.length === 0) return at(WAKE_STATE.notActionable)
   if (anyIn(own, SESSION_STATE.running)) return at(WAKE_STATE.running)
   if (anyIn(own, SESSION_STATE.unknown)) return at(WAKE_STATE.unknown)
   if (doc.paused) return at(WAKE_STATE.paused)
@@ -50,7 +49,8 @@ function taskView(doc, task, { stateOf, projects = projection(doc) }) {
   const { review: _privateReview, everAttached: _bookkeeping, statusAt: _statusAt, ...fields } = task
   const review = reviewOf(task)
   return {
-    ...fields, project_path: projects.path(task.project_id), sessions, allowed: allowedTargets(task, sessions),
+    // A task saved without a kind is work (constants/statuses.js taskKind).
+    ...fields, kind: taskKind(task), project_path: projects.path(task.project_id), sessions, allowed: allowedTargets(task, sessions),
     ...(task.procedure ? { procedure: procedureView(task.procedure, sessions, (step) => wakeOf(doc, task, sessions, step)) } : {}),
     ...(review ? { review } : {}),
     ...(lock ? { lock } : {}),

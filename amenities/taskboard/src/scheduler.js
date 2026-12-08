@@ -8,18 +8,19 @@ import { ID } from './constants/persistence.js'
 import { LOG } from './constants/presentation.js'
 import { SCHEDULE } from './constants/scheduling.js'
 import { CLOSED_STATUSES, STATUS } from './constants/statuses.js'
-import { HOOK, resolveBlocks } from './blocks.js'
+import { dependencyStatus, HOOK, resolveBlocks } from './blocks.js'
 import { POLL, completePoll, nextPoll, reservePoll, resolveWatches, watchNoticeCurrent } from './watches.js'
-import { boardNotice, canRemind, isDue, isEligible, ownerStands, WAKE_TEXT, wakeEntry } from './wake.js'
-import { forceHostStatuses, runsProcedure, sessionsOf, unitOf, unitSessions, unitsOf, withWakeActivity } from './tasks.js'
+import { awaitsFishball, boardNotice, canRemind, isDue, isEligible, ownerStands, WAKE_TEXT, wakeEntry, wokenUnits } from './wake.js'
+import { forceHostStatuses, sessionsOf, unitOf, unitSessions, unitsOf, withWakeActivity } from './tasks.js'
+import { followsSteps } from './rules.js'
 import { claimOf } from './projects.js'
 
 const noticeKey = (noticeId) => SCHEDULE.notifyKeyPrefix + noticeId
 const batchSeparator = '\n\n'
-/** Whether a wake item or cause still stands for `task`: an Approve's while done, an owner instruction while its unit (the task or a step) is todo, else while open; a watch's for its current arm. */
+/** Whether a wake item or cause still stands for `task`: an Approve's while done, an owner instruction while its unit (the task or a step) awaits Fishball, else while open; a watch's for its current arm. */
 const ownsWake = (item, task) => item.taskIds?.includes(task.id) && watchNoticeCurrent(item, task)
   && (item.closed ? task.status === STATUS.done
-    : item.instruction ? unitOf(task, item.stepId)?.status === STATUS.todo : !CLOSED_STATUSES.includes(task.status))
+    : item.instruction ? awaitsFishball(task, unitOf(task, item.stepId)) : !CLOSED_STATUSES.includes(task.status))
 /** A cause with no task (a general notice) always stands; else while one of its tasks, not `held`, owns it. */
 const causeStands = (cause, byId, held = new Set()) => !cause.taskIds?.length
   || cause.taskIds.some((id) => !held.has(id) && byId.has(id) && ownsWake(cause, byId.get(id)))
@@ -55,7 +56,7 @@ function causeText(causes, now) {
 function dependencyChange(task, byId, prior) {
   const block = task.block
   if (task.status !== STATUS.blocked || block?.hook.kind !== HOOK.dependency || block.unlockedAt != null) return undefined
-  const status = byId.get(block.hook.taskId)?.status ?? null
+  const status = dependencyStatus(byId.get(block.hook.taskId))
   const changed = prior?.id === block.id && prior.status !== status
   // Capture the baseline even while no delivery is possible. Keep a change pending until reserved.
   return { id: block.id, status, pending: changed || (prior?.id === block.id && prior.pending === true) }
@@ -64,10 +65,11 @@ function dependencyChange(task, byId, prior) {
 const withoutOwner = ({ owner: _resolved, ...rest }) => rest
 const withoutStreak = ({ streak: _ended, ...rest }) => rest
 export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = new Set() }) {
-  const blocks = resolveBlocks(forceHostStatuses(doc, stateOf, { at: now, held }).doc, { now, held })
-  const watches = resolveWatches(blocks.doc, { now, held })
-  // A fired watch returns its task to in_progress, and a resolved step hook moves its task: settle both before any wake.
-  let next = forceHostStatuses(watches.doc, stateOf, { at: now, held }).doc
+  // Watches fire before hooks resolve, so a dependency on a watching task unlocks in the same plan as its fire.
+  const watches = resolveWatches(forceHostStatuses(doc, stateOf, { at: now, held }).doc, { now, held })
+  const blocks = resolveBlocks(watches.doc, { now, held })
+  // A fired watch opens its task's procedure, and a resolved step hook moves its task: settle both before any wake.
+  let next = forceHostStatuses(blocks.doc, stateOf, { at: now, held }).doc
   const byId = new Map(next.tasks.map((task) => [task.id, task]))
   const wakes = { ...next.wakes }
   const available = deliverable && !next.outbox.some((item) => item.cycle)
@@ -97,17 +99,19 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
   for (const task of next.tasks) {
     if (held.has(task.id)) continue
     const sessions = sessionsOf(next, task.id, stateOf)
-    // Each unit is woken by the same rules (m06860); a running procedure's task itself carries only the owner's Reopen.
-    const ownerOnly = runsProcedure(task)
-    for (const unit of ownerOnly ? [...unitsOf(task), task] : unitsOf(task)) {
+    // Each unit is woken by the same rules (m06860); a work task following its steps itself carries only the owner's Reopen.
+    const ownerOnly = followsSteps(task)
+    for (const unit of ownerOnly ? [...unitsOf(task), task] : wokenUnits(task)) {
       const step = unit === task ? null : unit
       if (step && held.has(step.id)) continue
       const own = unitSessions(task, unit, sessions)
       const prior = wakes[unit.id] ?? {}
       const dependency = dependencyChange(unit, byId, prior.dependency)
       if (dependency) wakes[unit.id] = { ...prior, dependency }
-      if (prior.owner && unit.status !== STATUS.todo) wakes[unit.id] = withoutOwner(wakes[unit.id])
       const due = (step || !ownerOnly) && isEligible({ task, unit, sessions: own })
+      // The owner's instruction stands while its unit awaits Fishball and is free (Task Board v4): a session running or
+      // waiting on it, or a status change, ends it. (A work task following its steps is not due itself, but may be free.)
+      if (prior.owner && !(awaitsFishball(task, unit) && canRemind(unit, own))) wakes[unit.id] = withoutOwner(wakes[unit.id])
       // Checked on every plan, not only when a wake may be reserved: a unit that stopped being due ends its streak.
       if (!due && wakes[unit.id]?.streak && !ownerStands({ wakes, outbox: next.outbox }, task, unit)) wakes[unit.id] = withoutStreak(wakes[unit.id])
       if (!(canReserve || riding.has(task.id)) || covered.has(unit.id)) continue
@@ -115,15 +119,14 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
       const free = canRemind(unit, own)
       const owner = free ? wakes[unit.id]?.owner : undefined
       if (due || owner) {
+        const streak = counted(unit.id)
         if (owner) {
           const repeat = (owner.repeats ?? 0) + 1
           repeats.set(unit.id, repeat)
-          const streak = counted(unit.id)
           standing.push(causeOf({ taskIds: [task.id], text: WAKE_TEXT.ownerRepeated(repeat, owner.text), instruction: true, stepId: step?.id, streak }))
-        } else {
-          const streak = counted(unit.id)
-          entries.push(entryCause(task.id, wakeEntry({ task, sessions, step, now, streak }), { stepId: step?.id, streak }))
         }
+        // The owner's repeated instruction rides beside the unit's own entry, which lists the options valid now.
+        if (due) entries.push(entryCause(task.id, wakeEntry({ task, sessions, step, now, streak }), { stepId: step?.id, streak }))
         members.add(task.id)
         wakes[unit.id] = consumed
       } else if (free && dependency?.pending) {
@@ -163,10 +166,10 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
       }
       // Each woken step's own last wake, as the board shows it per step.
       for (const { stepId } of entries) if (stepId) wakes[stepId] = { ...wakes[stepId], lastAt: now }
-      // An owner instruction stands until Fishball moves its unit out of todo: later stops repeat its text.
+      // An owner instruction stands while its unit awaits Fishball: later stops repeat its text until a session runs or the status changes.
       for (const item of actionable) if (item.instruction) for (const id of item.taskIds) {
         const unit = byId.has(id) ? unitOf(byId.get(id), item.stepId) : undefined
-        if (unit?.status === STATUS.todo) {
+        if (awaitsFishball(byId.get(id), unit)) {
           wakes[unit.id] = { ...wakes[unit.id], owner: { text: item.text } }
           if (!streaks.has(unit.id)) counted(unit.id)
         }
