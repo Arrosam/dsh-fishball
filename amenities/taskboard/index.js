@@ -124,7 +124,11 @@ export async function apply(ctx, config) {
     disposers.push(() => clearInterval(poll))
     // At startup and on target changes: refresh, then finish a Project deletion a restart interrupted.
     const refreshAndSweep = () => { void refresh().then(service.recoverDeletion).catch(() => {}).then(() => scheduler.evaluate()) }
-    disposers.push(instance.ui?.targets?.onChange?.(refreshAndSweep) ?? (() => {}))
+    // A target's connection is part of each of its sessions' observed state (sessions.js: not connected reads
+    // unknown), and a target that went away is not read again: republish the board and review rows now. They
+    // used to ride on the scheduler's rewrite of an unchanged board, which no longer happens (review 2026-12-08 F3).
+    const targetsChanged = () => { notifyChanged(); refreshAndSweep() }
+    disposers.push(instance.ui?.targets?.onChange?.(targetsChanged) ?? (() => {}))
 
     // Returns: attached sessions' turn-finished belong to the board (no competing core wake).
     const returns = createReturns({ store, sessions, scheduler, model, judgeStep: service.judged, instance: current, now, logger })
@@ -141,6 +145,8 @@ export async function apply(ctx, config) {
     }
     disposers.push(instance.manager.registerSetup(NAMESPACE, (agentCtx, agent) => {
       live = agent
+      // Frames carry the manager's session id; nothing on the board changes with it (no scheduler rewrite since F3).
+      notifyChanged()
       const pollLifetime = new AbortController()
       const pollScope = { ctx: agentCtx, agent, signal: pollLifetime.signal }
       pollContext = pollScope
@@ -191,6 +197,7 @@ export async function apply(ctx, config) {
         pollLifetime.abort()
         if (pollContext === pollScope) pollContext = undefined
         if (live === agent) live = undefined
+        notifyChanged()
       })
       // A restart cuts the running turn; dropping that end left an idle Fishball unwoken after the restart.
       const lastStop = agent.session.snapshotEvents?.().findLast((event) => event.type === HOST.turnEnd)

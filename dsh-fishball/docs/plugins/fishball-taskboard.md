@@ -32,7 +32,11 @@ Storage domain `fishball_task_scopes_v3_2` (version 1), one global value, writte
 change starts from the previous commit; a write with an unknown outcome stops all later writes until a restart).
 A change that changes nothing writes nothing and pushes no frame: in particular a scheduler evaluation
 (§5) that moves no status, reserves or retires no notice, keeps the held stop and leaves every wake
-record value-equal hands back the same document (review 2026-12-08 F3; before, every evaluation rewrote the whole file):
+record value-equal hands back the same document (review 2026-12-08 F3; before, every evaluation rewrote the whole file).
+What the board shows from observed state alone is republished when it changes: session state, a target's
+connection and the manager's session. A step block over an observed waiting session is judged as the
+`blocked` / `waiting_for_owner` step the host forces (kept with the new block), whether or not an
+evaluation has stored that yet:
 
 ```
 { revision,                         // +1 per committed change of Projects, tasks, memos, bindings or watch hooks
