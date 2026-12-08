@@ -105,7 +105,7 @@ export const Config = Schema.object({
   fishballLiveRepo: Schema.string().description('Opt in to live Fishball development from an absolute path to a trusted Fishball checkout.'),
   remoteEmbedUrl: Schema.string().description('Opt in to owner-only Fishball embedding through the main DSH public HTTPS URL.'),
   enabled: Schema.boolean().default(true).volatile().description('Start the private native child after main appReady. Turning it off stops the child at once and turning it on starts it, as the row switch does; private data is retained.'),
-  [EXPOSURE.childPortField]: Schema.natural().min(EXPOSURE.port.min).max(EXPOSURE.port.max).volatile().description('A fixed loopback port for the hosted Fishball, so a tunnel can point straight at it. Absent: an automatic port. Applies at the next start; a busy port starts on an automatic one.'),
+  [EXPOSURE.childPortField]: Schema.natural().min(EXPOSURE.port.min).max(EXPOSURE.port.max).volatile().description('A fixed loopback port for the hosted Fishball, so a tunnel can point straight at it. Absent: an automatic port. Applies at the next start; a busy port fails the start.'),
 })
 const unavailable = code => Object.assign(new Error(code), { code })
 /**
@@ -343,10 +343,12 @@ export async function apply(ctx, config) {
   /** The state of an instance with no child: off, or stopped. */
   const idleState = () => (enabled ? PLUGIN.state.stopped : PLUGIN.state.disabled)
   /**
-   * The code a failed start keeps: a non-canonical main home (D2) and an incompatible enabled
-   * bundle (R-BND-03) are the failures the user can act on; every other one is the generic code.
+   * The code a failed start keeps: a non-canonical main home (D2), an incompatible enabled bundle
+   * (R-BND-03) and a busy fixed Fishball port (security finding I-01) are the failures the user can
+   * act on, each with its own reason on the page (client.status.js `reason.<code>`); every other
+   * one is the generic code.
    */
-  const startFailureCode = (error) => ([PLUGIN.code.invalidMainHome, PLUGIN.code.incompatible].includes(error?.code) ? error.code : PLUGIN.code.failed)
+  const startFailureCode = (error) => ([PLUGIN.code.invalidMainHome, PLUGIN.code.incompatible, PLUGIN.code.portBusy].includes(error?.code) ? error.code : PLUGIN.code.failed)
   async function start() {
     if (closed || !owner) return status()
     if (!enabled) return set(PLUGIN.state.disabled)
@@ -583,7 +585,7 @@ export async function apply(ctx, config) {
       const refused = restartRefusal()
       return refused === undefined ? requestRestart() : { ...status(), refused }
     },
-    // The Fishball port row (Decision 1): the last launch's requested port and whether it was busy,
+    // The Fishball port row (Decision 1): the last launch's requested port and `busy` (always false now),
     // the port the ready child listens on (its origin), and the configured port the next start uses
     // (the page shows Restart needed while it differs from the running launch's).
     launch: () => ({
