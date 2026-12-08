@@ -2,7 +2,7 @@
 // the bounds, names per scope, the ceiling, availability by Project ancestry, how a task starts, copy on use, setting a
 // task's procedure before work starts (once staffed: procedure-history) and Project deletion.
 import assert from 'node:assert/strict'
-import { FIXTURE, JUDGE, JUDGE_FIXTURE, OWNER, PROCEDURE, PROJECT, ROUTE, STATUS, TOOL } from './system/constants.mjs'
+import { AUTHORED, FIXTURE, JUDGE, JUDGE_FIXTURE, OWNER, PROCEDURE, PROJECT, ROUTE, STATUS, TOOL } from './system/constants.mjs'
 import { inputs, refusedWith, row } from './system/cases.mjs'
 import { refusedRoute } from './system/owner.mjs'
 import { json, sharedWorld } from './system/world.mjs'
@@ -30,12 +30,12 @@ row(world, 'TBPR-UC-01', 'tool and copy on use', 'create (padded name) answers a
   const id = await procedureTask(tb, 'copy', p.id)
   const snapshot = (await tb.task(id)).procedure
   const v2 = (await update(tb, p, 1, { name: FIXTURE.name('crud renamed'), stages: stagesOf([['X']]) }))?.procedure
-  assert.deepEqual([v2?.version, namesOf(v2?.stages ?? []), (await entryOf(tb, p.id))?.[PROCEDURE.tasksUsing], (await tb.task(id)).procedure], [2, [['X']], 1, snapshot])
+  assert.deepEqual([v2?.version, namesOf(v2?.stages ?? []), (await entryOf(tb, p.id))?.[PROCEDURE.tasksUsing], withoutWakes((await tb.task(id)).procedure)], [2, [['X']], 1, withoutWakes(snapshot)])
   const now = (await tb.read()).revision
   refusedWith(await update(tb, p, 1, { name: FIXTURE.name('crud stale') }), code.stale)
   assert.equal((await tb.read()).revision, now, 'a stale update writes nothing')
   const out = await tb.ok(TOOL.procedure, { action: action.delete, id: p.id })
-  assert.deepEqual([out[PROCEDURE.deleted], out[PROCEDURE.tasksUsing], (await tb.task(id)).procedure, idsOf(await listed(tb)).includes(p.id)], [p.id, 1, snapshot, false])
+  assert.deepEqual([out[PROCEDURE.deleted], out[PROCEDURE.tasksUsing], withoutWakes((await tb.task(id)).procedure), idsOf(await listed(tb)).includes(p.id)], [p.id, 1, withoutWakes(snapshot), false])
   refusedWith(await remove(tb, p.id), code.notFound)
 })
 row(world, 'TBPR-UC-02', 'owner route', 'POST procedure: create in a Project 200 (list scope {project_id, project_path}); a stale update 409; stages [] 400; an unknown id 404; delete 200 {deleted, tasks_using 0}', async (tb) => {
@@ -137,7 +137,7 @@ row(world, 'TBPR-UC-04', 'autoJudge on every path', 'J §1: autoJudge is accepte
   const added = await procedureTask(tb, 'aj inline', inline(ok))
   assert.equal(stepsOf(await tb.task(added)).A.autoJudge, ok)
   const count = (await tb.read()).tasks.length
-  refusedAt(await tb.tool(TOOL.add, { tasks: [{ title: FIXTURE.title('aj inline bad'), procedure: inline(bad) }] }), JUDGE.field.inline + field)
+  refusedAt(await tb.tool(TOOL.add, { tasks: [{ title: FIXTURE.title('aj inline bad'), status: STATUS.inProgress, procedure: inline(bad) }] }), JUDGE.field.inline + field)
   assert.equal((await tb.read()).tasks.length, count, 'no task created')
   const fresh = await tb.addOne(FIXTURE.title('aj update'))
   await tb.ok(TOOL.update, { id: fresh, procedure: inline(ok) })
@@ -191,25 +191,27 @@ row(world, 'TBPR-EP-01', 'availability', 'with A ⊃ B and a sibling C: list {pr
   assert.deepEqual(all.map((p) => ofA.includes(p.id)), [true, true, false, false])
   for (const p of [pa, pg]) assert.equal((await tb.task(await procedureTask(tb, 'available', p.id, b.id))).procedure?.source?.id, p.id)
   const count = (await tb.read()).tasks.length
-  for (const [procedure, project] of [[pc.id, b], [pb.id, a], [MISSING_PROCEDURE, b]]) refusedWith(await tb.tool(TOOL.add, { project: project.id, tasks: [{ title: FIXTURE.title('unavailable'), procedure }] }), code.notFound)
+  for (const [procedure, project] of [[pc.id, b], [pb.id, a], [MISSING_PROCEDURE, b]]) refusedWith(await tb.tool(TOOL.add, { project: project.id, tasks: [{ title: FIXTURE.title('unavailable'), status: STATUS.inProgress, procedure }] }), code.notFound)
   assert.equal((await tb.read()).tasks.length, count, 'no task created')
 })
-row(world, 'TBPR-EP-02', 'start', 'taskboard_add with a library ID, an inline temporary procedure and none: every task todo; the library task\'s procedure is {source {id, version 1, name, project_id null}, name, stage 0, complete false} with distinct ps_ steps, (updated, §0) the first stage todo, the later pending, name / instruction / review copied; the temporary one has source null and is not listed; the plain one has none; a batch with one bad procedure creates no task', async (tb) => {
+row(world, 'TBPR-EP-02', 'start', 'taskboard_add with a library ID, an inline temporary procedure and none, each in_progress (v4): every task in_progress; the library task\'s procedure is {source {id, version 1, name, project_id null}, name, stage 0, complete false} with distinct ps_ steps, (v4 §4) the first stage open (in_progress, no session), the later pending, name / instruction / review copied; the temporary one has source null and is not listed; the plain one has none; (v4) one created blocked with a hook keeps its procedure unopened (every step pending, the task blocked); a batch with one bad procedure creates no task', async (tb) => {
   const lib = await createProcedure(tb, { name: FIXTURE.name('start lib'), stages: stagesOf([[stepOf('A', { instruction: 'fbtest do A' }), stepOf('B', { review: true })], ['C']]) })
   const temporary = bodyOf('start temporary', [['T']])
   const [t, tmp, plain] = await Promise.all([await procedureTask(tb, 'library', lib.id), await procedureTask(tb, 'temporary', temporary), await tb.addOne(FIXTURE.title('plain'))].map((id) => tb.task(id)))
-  assert.deepEqual([t.status, tmp.status, plain.status, plain.procedure ?? null], [STATUS.todo, STATUS.todo, STATUS.todo, null])
+  assert.deepEqual([t.status, tmp.status, plain.status, plain.procedure ?? null], [STATUS.inProgress, STATUS.inProgress, STATUS.inProgress, null])
   const v = t.procedure
   assert.deepEqual([PROCEDURE.viewKeys.every((k) => Object.hasOwn(v, k)), v.source, v.name, v.stage, v.complete], [true, { id: lib.id, version: 1, name: lib.name, project_id: null }, lib.name, 0, false], json(v))
   const steps = stepsOf(t)
   for (const s of Object.values(steps)) assert.deepEqual([PROCEDURE.stepKeys.every((k) => Object.hasOwn(s, k)), String(s.id).startsWith(PROCEDURE.stepPrefix), s.sessions], [true, true, []], json(s))
-  assert.deepEqual([new Set(Object.values(steps).map((s) => s.id)).size, steps.A.status, steps.B.status, steps.C.status, steps.A.instruction, steps.A.review, steps.B.review], [3, status.todo, status.todo, status.pending, 'fbtest do A', false, true])
-  assert.deepEqual([tmp.procedure?.source, tmp.procedure?.name, stepsOf(tmp).T?.status, (await listed(tb)).some((p) => p.name === temporary.name)], [null, temporary.name, status.todo, false])
+  assert.deepEqual([new Set(Object.values(steps).map((s) => s.id)).size, steps.A.status, steps.B.status, steps.C.status, steps.A.instruction, steps.A.review, steps.B.review], [3, status.inProgress, status.inProgress, status.pending, 'fbtest do A', false, true])
+  assert.deepEqual([tmp.procedure?.source, tmp.procedure?.name, stepsOf(tmp).T?.status, (await listed(tb)).some((p) => p.name === temporary.name)], [null, temporary.name, status.inProgress, false])
+  const held = await tb.task(await procedureTask(tb, 'held', lib.id, undefined, { status: STATUS.blocked, block: AUTHORED.block }))
+  assert.deepEqual([held.status, Object.values(stepsOf(held)).map((s) => s.status), held.sessions], [STATUS.blocked, [status.pending, status.pending, status.pending], []], json(held))
   const before = await tb.read()
-  refusedWith(await tb.tool(TOOL.add, { tasks: [{ title: FIXTURE.title('batch good'), procedure: lib.id }, { title: FIXTURE.title('batch bad'), procedure: bodyOf('batch bad', []) }] }), code.invalidInput)
+  refusedWith(await tb.tool(TOOL.add, { tasks: [{ title: FIXTURE.title('batch good'), status: STATUS.inProgress, procedure: lib.id }, { title: FIXTURE.title('batch bad'), status: STATUS.inProgress, procedure: bodyOf('batch bad', []) }] }), code.invalidInput)
   assert.deepEqual([(await tb.read()).revision, (await tb.read()).tasks.length], [before.revision, before.tasks.length], 'the batch is checked whole')
 })
-row(world, 'TBPR-DT-02', 'update procedure', 'taskboard_update on a never-attached todo task sets a procedure by ID, replaces it inline (source null) and removes it; on an in_progress procedure task it is PROCEDURE_STARTED and changes nothing (a reopened task: procedure-history)', async (tb) => {
+row(world, 'TBPR-DT-02', 'update procedure', 'taskboard_update on a never-attached task (v4: in_progress, no binding) sets a procedure by ID, replaces it inline (source null) and removes it; on an in_progress procedure task it is PROCEDURE_STARTED and changes nothing (a reopened task: procedure-history)', async (tb) => {
   const lib = await createProcedure(tb, bodyOf('update', [['A'], ['B']]))
   const fresh = await tb.addOne(FIXTURE.title('fresh'))
   const inline = bodyOf('update inline', [['T']])
@@ -235,5 +237,5 @@ row(world, 'TBPR-UC-03', 'project delete', 'deleting Project R (child C) preview
   await tb.ok(TOOL.project, { action: PROJECT.action.delete, id: r.id, confirm_token: preview.confirm_token })
   const all = idsOf(await listed(tb))
   const t = await tb.task(id)
-  assert.deepEqual([[pr, pc, px].map((p) => all.includes(p.id)), t.status, t.project_id, t.procedure], [[false, false, true], STATUS.dropped, PROJECT.defaultId, before])
+  assert.deepEqual([[pr, pc, px].map((p) => all.includes(p.id)), t.status, t.project_id, withoutWakes(t.procedure)], [[false, false, true], STATUS.dropped, PROJECT.defaultId, withoutWakes(before)])
 })

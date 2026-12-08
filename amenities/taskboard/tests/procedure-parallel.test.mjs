@@ -2,7 +2,8 @@
 // each due step of the current stage wakes Fishball on its own entry (an instruction by its status) and is managed on its
 // own; the stage advances only when every step is done or skipped. System rows on the real tools and the fake core; the
 // 29 999 / 30 000 ms gap boundary is procedure-parallel-gap (scheduler seam); the derived status table, step blocks and the
-// todo-step wake bound are procedure-steps.
+// unstaffed-step wake bound are procedure-steps. v4 §4: a step has no todo; an opened step with no session is in_progress
+// ("Needs a session"), written "unstaffed" in the row labels.
 import assert from 'node:assert/strict'
 import { PROCEDURE, ROUTE, SESSION_STATE, STATUS, WAKE_GAP_MS } from './system/constants.mjs'
 import { inputs, row, setWorker } from './system/cases.mjs'
@@ -49,17 +50,17 @@ const idleOf = (staffed, name) => (staffed[name]?.op === SESSION_STATE.idle ? [s
 // ---------------------------------------------------------------- §0 wakes per unit: one stop, rows (a)–(h)
 /**
  * [label, spec, ops, the task's derived status, due steps]: the lead's rows (a)–(h); a sibling's running or waiting
- * session, its review or its finished step never silences a todo or unattended in_progress step.
+ * session, its review or its finished step never silences an unstaffed or unattended in_progress step.
  */
 const STEP_TABLE = Object.freeze([
-  ['(a) A done, B todo', SPEC, [PREP, ['A', 'done']], STATUS.todo, ['B']],
+  ['(a) A done, B unstaffed', SPEC, [PREP, ['A', 'done']], STATUS.inProgress, ['B']],
   ['(b) A done, B idle', SPEC, [PREP, ['B', 'idle'], ['A', 'done']], STATUS.inProgress, ['B']],
-  ['(c) A running, B todo', SPEC, [PREP, ['A', 'running']], STATUS.todo, ['B']],
+  ['(c) A running, B unstaffed', SPEC, [PREP, ['A', 'running']], STATUS.inProgress, ['B']],
   ['(d) A running, B idle', SPEC, [PREP, ['A', 'running'], ['B', 'idle']], STATUS.inProgress, ['B']],
-  ['(e) A idle, B todo', SPEC, [PREP, ['A', 'idle']], STATUS.todo, ['A', 'B']],
+  ['(e) A idle, B unstaffed', SPEC, [PREP, ['A', 'idle']], STATUS.inProgress, ['A', 'B']],
   ['(f) A running, B running', SPEC, [PREP, ['A', 'running'], ['B', 'running']], STATUS.inProgress, []],
-  ['(g) A waiting, B todo', SPEC, [PREP, ['A', 'waiting']], STATUS.blocked, ['B']],
-  ['(h) A awaiting review, B todo', REVIEW_SPEC, [PREP, ['A', 'review']], STATUS.awaitingReview, ['B']],
+  ['(g) A waiting, B unstaffed', SPEC, [PREP, ['A', 'waiting']], STATUS.blocked, ['B']],
+  ['(h) A awaiting review, B unstaffed', REVIEW_SPEC, [PREP, ['A', 'review']], STATUS.awaitingReview, ['B']],
 ].map(([label, spec, ops, derived, due]) => Object.freeze({ label, spec, ops, derived, due })))
 
 row(world, 'TBPS-DT-01', 'one stop, per step', '§0 at one settled stop over ' + STEP_TABLE.length + ' procedure tasks (' + STEP_TABLE.map((r) => r.label).join('; ') + '): each task\'s derived status; ONE wake whose heading counts the tasks (R9); each due step its own entry (its status, its own sessions, the instruction for its status, no sibling step or session); no other step named', async (tb) => {
@@ -85,7 +86,7 @@ row(world, 'TBPS-DT-01', 'one stop, per step', '§0 at one settled stop over ' +
 })
 
 // ---------------------------------------------------------------- persistence, handoff, the owner's Stop
-row(world, 'TBPS-ST-01', '(a) persists until running', '§0 with A done (released by taskboard_step) and B todo: a stop wakes B (one entry, the todo instruction); a stop inside the gap wakes B again at the gap\'s end (a new key, >= ' + WAKE_GAP_MS + ' ms later, the same entry); B attached idle (in_progress): the next stop wakes B with its session and the unattended instruction; B running: the next stop wakes nothing', async (tb) => {
+row(world, 'TBPS-ST-01', '(a) persists until running', '§0 with A done (released by taskboard_step) and B unstaffed (in_progress, no session): a stop wakes B (one entry, the Needs a session options); a stop inside the gap wakes B again at the gap\'s end (a new key, >= ' + WAKE_GAP_MS + ' ms later, the same entry); B attached idle (in_progress): the next stop wakes B with its session and the unattended instruction; B running: the next stop wakes nothing', async (tb) => {
   const { id } = await built(tb, 'persist', SPEC, [PREP, ['A', 'done']])
   const gate = await tb.task(id)
   await tb.quiet()
@@ -119,7 +120,7 @@ row(world, 'TBPS-ST-01', '(a) persists until running', '§0 with A done (release
   await tb.ownerTurn()
   assert.deepEqual((await tb.wakesOf(id, later)).map((n) => n.text), [], 'a running step no longer wakes')
 })
-row(world, 'TBPS-ST-02', '(e) handoff drops a step', '§0 with A idle (in_progress) and B todo: a stop wakes both (two entries of "1 task", R9); a stop inside the gap, then A\'s session runs before the gap ends: the gap\'s wake carries B\'s entry only', async (tb) => {
+row(world, 'TBPS-ST-02', '(e) handoff drops a step', '§0 with A idle (in_progress) and B unstaffed: a stop wakes both (two entries of "1 task", R9); a stop inside the gap, then A\'s session runs before the gap ends: the gap\'s wake carries B\'s entry only', async (tb) => {
   const { id, staffed } = await built(tb, 'handoff', SPEC, [PREP, ['A', 'idle']])
   await settled(tb, { id, staffed })
   const t = await tb.task(id)
@@ -141,7 +142,7 @@ row(world, 'TBPS-ST-02', '(e) handoff drops a step', '§0 with A idle (in_progre
   assertStepEntry(wakes[1], await tb.task(id), 'B')
   assertNotNamed(wakes[1], t, 'A')
 })
-row(world, 'TBPS-ST-03', '(k) owner Stop', '§0 in a three-way stage (A running, B todo, C idle): the owner\'s Stop pauses the board; A\'s session going idle meanwhile wakes nothing; Resume: the next stop wakes all three in one notice (three entries)', async (tb) => {
+row(world, 'TBPS-ST-03', '(k) owner Stop', '§0 in a three-way stage (A running, B unstaffed, C idle): the owner\'s Stop pauses the board; A\'s session going idle meanwhile wakes nothing; Resume: the next stop wakes all three in one notice (three entries)', async (tb) => {
   const { id, staffed } = await built(tb, 'paused', THREE_SPEC, [PREP, ['A', 'running'], ['C', 'idle']])
   await settled(tb, { id, staffed })
   await tb.quiet()
@@ -173,14 +174,14 @@ const ADVANCE = Object.freeze([
   ['skip, then done', [['B', 'skip', STAGE], ['A', 'done', STAGE + 1]]],
   ['skip, then skip', [['A', 'skip', STAGE], ['B', 'skip', STAGE + 1]]],
 ])
-row(world, 'TBPS-ST-04', '(i) stage advance', '§0 on [Prep] → [A ‖ B] → [Z]: ' + ADVANCE.map(([l]) => l).join('; ') + ': after the first finished step the stage holds (the other step todo, Z pending); it advances (Z todo) in the same commit only when both are done or skipped', async (tb) => {
+row(world, 'TBPS-ST-04', '(i) stage advance', '§0 on [Prep] → [A ‖ B] → [Z]: ' + ADVANCE.map(([l]) => l).join('; ') + ': after the first finished step the stage holds (the other step in_progress, Z pending); it advances (Z in_progress, v4) in the same commit only when both are done or skipped', async (tb) => {
   await inputs(ADVANCE, async (label, acts) => {
     const { id } = await built(tb, label, SPEC, [PREP])
     for (const [name, act, stage] of acts) {
       await OPS[act](tb, id, name)
       const t = await tb.task(id)
       const other = name === 'A' ? 'B' : 'A'
-      const expected = stage === STAGE ? { [name]: act === 'done' ? status.done : status.skipped, [other]: status.todo, Z: status.pending } : { Z: status.todo }
+      const expected = stage === STAGE ? { [name]: act === 'done' ? status.done : status.skipped, [other]: status.inProgress, Z: status.pending } : { Z: status.inProgress }
       assert.deepEqual([t.procedure.stage, Object.fromEntries(Object.keys(expected).map((n) => [n, stepsOf(t)[n].status]))], [stage, expected], name + ' ' + act + ': ' + json(t.procedure))
     }
   })

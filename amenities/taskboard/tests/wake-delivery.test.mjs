@@ -9,8 +9,8 @@ import { json, sharedWorld } from './system/world.mjs'
 const world = sharedWorld('tb-wake')
 
 // PW R1–R3 (the owner's bug report of 2026-12-05): the turn that only handled a board wake is a stop too; TBP3 §0: a
-// started procedure task's todo step wakes as its own entry until its session runs (within its todo-wake bound).
-row(world, 'TBW-ST-01', 'notice-run turns', '(updated, §0) an unattended in_progress task, an unlocked blocked task and a started procedure task whose next step is todo: the owner turn wakes Fishball with one notice naming all three (each with its entry, the step\'s own); the board-started turn that only handled that wake ends inside the gap, so the board wakes again at the gap with a new key and the same three entries; no third wake without another stop; once the todo step has a running session, the next stop names the other two only', async (tb) => {
+// started procedure task's unstaffed step (v4: in_progress with no session) wakes as its own entry until its session runs.
+row(world, 'TBW-ST-01', 'notice-run turns', '(updated, §0, v4) an unattended in_progress task, an unlocked blocked task and a started procedure task whose next step is open with no session (in_progress): the owner turn wakes Fishball with one notice naming all three (each with its entry, the step\'s own); the board-started turn that only handled that wake ends inside the gap, so the board wakes again at the gap with a new key and the same three entries; no third wake without another stop; once that step has a running session, the next stop names the other two only', async (tb) => {
   const prog = await inProgressUnattached(tb, 'chain')
   const blocked = await unlockedBlocked(tb, 'chain blocked')
   const gate = { id: await startedTask(tb, 'chain step', [['A'], ['B']]) }

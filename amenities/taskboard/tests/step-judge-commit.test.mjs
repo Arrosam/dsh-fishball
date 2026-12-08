@@ -41,7 +41,7 @@ row(world, 'TBJ-RR2-06', 'handoff and line in one commit', 'J §5: the commit in
 
 const APPLIED = [
   ['done applied', [[judged('commit done')], ['Z']], [], said('done', V.done), (t) => stepsOf(t).A?.status === status.done],
-  ['redo of itself applied', [[judged('commit redo')], ['Z']], [], said('redo', V.redo, keyOf('A')), (t) => stepsOf(t).A?.status === status.todo],
+  ['redo of itself applied', [[judged('commit redo')], ['Z']], [], said('redo', V.redo, keyOf('A')), (t) => stepsOf(t).A?.status === status.inProgress && stepsOf(t).A?.run === 2],
 ]
 row(world, 'TBJ-RR2-07', 'applied verdict and line in one commit', 'J §5: the commit that applies the verdict to the step (' + APPLIED.map(([l]) => l).join(' / ') + ') also carries its step-judge line; no change listener sees the step done or redone without it', async (tb) => {
   await inputs(APPLIED, (...input) => assertOneCommit(tb, input))

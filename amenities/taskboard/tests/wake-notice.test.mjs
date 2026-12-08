@@ -14,28 +14,31 @@
 // See USE-CASES.md (TBWN-*).
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { addTasks, updateTask } from '../src/board.js'
+import { addTasks, armWatchingTask, updateTask } from '../src/board.js'
 import { attach, closeBindings } from '../src/tasks.js'
 import { emptyDoc } from '../src/store.js'
-import { BOARD_WAKE, HOSTILE_TITLE, SESSION_STATE, STATUS, TABLE, WAKE_ENTRY, WAKE_GAP_MS } from './unit/constants.mjs'
+import { saveWatch } from '../src/watches.js'
+import { BOARD_WAKE, HOSTILE_TITLE, SESSION_STATE, STATUS, TABLE, WAKE_ENTRY, WAKE_GAP_MS, WATCH_TABLE } from './unit/constants.mjs'
 import { START, WATCH, boardScheduler, ids, schedulerFixture } from './unit/scheduler.mjs'
+import { WATCH as WATCH_TEXT, WATCH_WAKE } from './system/constants.mjs'
 
 /** Harness: mocked timers; test data: the target, the sessions, the clock steps and the hook's delay. */
 const SEAM = Object.freeze({ mockApis: Object.freeze(['setTimeout']), closed: 'closed', hookMs: 1_000 })
 const TARGET = Object.freeze({ targetId: 't-fbtest-notice', endpointEpoch: 1 })
 const MINUTE = 60_000
 /** Ages by ageText's rule: the largest unit and the next when non-zero, down to minutes. */
-const AGE = Object.freeze({ zero: '0s', gap: '30s', twoGaps: '1m', fiveMinutes: '5m' })
+const AGE = Object.freeze({ zero: '0s', gap: '30s', twoGaps: '1m', fiveMinutes: '5m', interval: '1m' })
 const L = BOARD_WAKE.label
 const json = (value) => JSON.stringify(value)
 
 /**
- * A board of `specs` [{title, session, kind}]: each task attached to its session at START (in_progress); kind
- * 'unattended' then closes that binding (no session), 'unlocked' also blocks it on a time hook SEAM.hookMs ahead.
+ * A board of `specs` [{title, session, kind}]: each task created in_progress (v4: the status is explicit) and attached
+ * to its session at START; kind 'unattended' then closes that binding (no session), 'unlocked' also blocks it on a time
+ * hook SEAM.hookMs ahead.
  */
 function boardOf(specs) {
   const newId = ids()
-  let doc = addTasks(emptyDoc(), { tasks: specs.map(({ title }) => ({ title })) }, START, newId).doc
+  let doc = addTasks(emptyDoc(), { tasks: specs.map(({ title }) => ({ title, status: STATUS.inProgress })) }, START, newId).doc
   const taskIds = doc.tasks.map(({ id }) => id)
   specs.forEach(({ session, kind }, i) => {
     doc = attach(doc, { taskId: taskIds[i], ...TARGET, sessionId: session, title: '' }, { at: START, newId }).doc
@@ -89,7 +92,7 @@ function assertEntry(notice, task, { status, woken, since, allowed, refused = []
 }
 const taskOf = (f, id) => f.store.read().tasks.find((task) => task.id === id)
 
-test('TBWN-UC-01: one stop 5 minutes after two tasks went in_progress (one with no session, one with an idle session) wakes once: the headline "2 tasks need you; … woken you 1× over 0s.", Why now, Clears when (NOT stopped by ending the turn, 30 s apart), the quiet exit, and per task its head, age in status, "woken 1× since 0s ago", Why, options for every allowed move (taskboard_attach without a session, the session to prompt with one)', async (t) => {
+test('TBWN-UC-01: one stop 5 minutes after two tasks went in_progress (one with no session, one with an idle session) wakes once: the headline "2 tasks need you; … woken you 1× over 0s.", Why now, Clears when (NOT stopped by ending the turn, 30 s apart), the quiet exit, and per task its head, age in status, "woken 1× since 0s ago", Why, options for every allowed move (taskboard_attach without a session, the session to prompt with one) and waiting for an outside event (taskboard_write_watch_hook)', async (t) => {
   const f = seam(t, [{ title: 'fbtest no session', session: 's-fbtest-gone', kind: 'unattended' }, { title: 'fbtest idle session', session: 's-fbtest-idle', kind: 'attached' }])
   f.advance(5 * MINUTE)
   await f.evaluate('s1')
@@ -99,8 +102,8 @@ test('TBWN-UC-01: one stop 5 minutes after two tasks went in_progress (one with 
   assertShape(notice, { n: 2, k: 1, age: AGE.zero })
   const [none, idle] = f.taskIds.map((id) => taskOf(f, id))
   const common = { status: STATUS.inProgress, woken: 1, since: AGE.zero, allowed: TABLE[STATUS.inProgress], also: [AGE.fiveMinutes] }
-  assertEntry(notice, none, { ...common, tools: [BOARD_WAKE.attachTool] })
-  assertEntry(notice, idle, { ...common, tools: ['s-fbtest-idle'] })
+  assertEntry(notice, none, { ...common, tools: [BOARD_WAKE.attachTool, WAIT_FOR_EVENT] })
+  assertEntry(notice, idle, { ...common, tools: ['s-fbtest-idle', WAIT_FOR_EVENT] })
   assert.ok(WAKE_ENTRY.sessionLines(notice.entry(idle.id)).some((line) => line.includes('s-fbtest-idle')), 'the idle session\'s line')
   assert.deepEqual(WAKE_ENTRY.sessionLines(notice.entry(none.id)), [], 'no session line without a session')
 })
@@ -116,17 +119,66 @@ test('TBWN-DT-01: a blocked task whose time hook resolved: its entry (status blo
   assertEntry(notice, task, { status: STATUS.blocked, woken: 1, since: AGE.zero, allowed: TABLE[STATUS.blocked], refused: [STATUS.watching] })
 })
 
-test('TBWN-DT-01: a task whose poll watch fired (back in in_progress, no session): its entry names the watch, offers every in_progress move and taskboard_attach', async (t) => {
+/**
+ * v4 "Decisions taken in the build" (Fired wake; text pieces WATCH_WAKE, evidence WATCH.evidence): a fired watching
+ * task's Why and options, and a dependent unlocked by the fire. Test data: the reaction note.
+ */
+const FIRED = Object.freeze({
+  why: (title, kind, age, evidence) => WATCH_WAKE.firedStart(title, kind) + age + WATCH_WAKE.firedEvidence(evidence),
+  /** Work moves a watching task's options never offer (v4 §1.2: refused on a watching task). */
+  workMoves: Object.freeze(['"done"', '"awaiting_review"', '"blocked"', '"in_progress"']),
+  note: 'fbtest then follow up with the release notes',
+})
+const OPTION = WATCH_WAKE.option
+/** v4 §5.2: a work task's way to wait for an outside event (no watching option on work). */
+const WAIT_FOR_EVENT = WATCH_WAKE.workWaitOption
+
+test('TBWN-DT-01: a watching task whose poll watch fired (status still watching, no note, no session): its entry quotes the watch, its kind, age and evidence, says it has no reaction note, and offers React now (taskboard_attach), keep watching (re-arm) and dropped only', async (t) => {
   t.mock.timers.enable({ apis: SEAM.mockApis })
   const fixture = schedulerFixture(t, { run: async () => true })
-  await fixture.arm(fixture.taskIds[0])
   fixture.advance(WATCH.intervalMs)
   await fixture.evaluate('s1')
   const task = fixture.read()
-  assert.equal(task.status, STATUS.inProgress, 'precondition: the watch fired')
+  assert.deepEqual([task.kind, task.status, task.watch?.state], ['watching', STATUS.watching, 'fired'], 'precondition: the watch fired: ' + json(task))
   const notice = parse(fixture.notices.at(-1)?.text ?? '')
   assertShape(notice, { n: 1, k: 1, age: AGE.zero })
-  assertEntry(notice, task, { status: STATUS.inProgress, woken: 1, since: AGE.zero, allowed: TABLE[STATUS.inProgress], tools: [BOARD_WAKE.attachTool], also: [WATCH.title] })
+  assertEntry(notice, task, {
+    status: STATUS.watching, woken: 1, since: AGE.zero, allowed: WATCH_TABLE[STATUS.watching], refused: FIRED.workMoves,
+    tools: [OPTION.react, OPTION.keep, OPTION.drop],
+    // Created armed at START, fired an interval later: watching for that long.
+    also: [STATUS.watching + ' for ' + AGE.interval, FIRED.why(WATCH.title, WATCH.kind, AGE.zero, WATCH_TEXT.evidence.poll) + WATCH_WAKE.noNote],
+  })
+})
+
+test('TBWN-DT-02: one fire, one wake: the fired watching task (a reaction note, an idle session) quotes its reaction and offers to prompt that session; the work task blocked on it by a dependency unlocks in the same commit and rides in the same notice ("the constraint you set was lifted … (watching task <id> fired)")', async (t) => {
+  t.mock.timers.enable({ apis: SEAM.mockApis })
+  const newId = ids()
+  const saved = saveWatch(emptyDoc(), WATCH, { at: START, newId })
+  const armed = armWatchingTask(saved.doc, { task: { title: 'fbtest release mail', note: FIRED.note } }, saved.hook, START, newId)
+  const watcherId = armed.task.id
+  let doc = attach(armed.doc, { taskId: watcherId, ...TARGET, sessionId: 's-fbtest-watcher', title: '' }, { at: START, newId }).doc
+  const added = addTasks(doc, { tasks: [{ title: 'fbtest publish', status: STATUS.blocked, block: { reason: 'fbtest waits for the mail', hook: { kind: 'dependency', taskId: watcherId } } }] }, START, newId)
+  doc = added.doc
+  const dependentId = added.created[0].id
+  const f = boardScheduler(t, doc, { newId, runPoll: async () => true })
+  assert.equal(f.store.read().tasks.find((x) => x.id === watcherId).status, STATUS.watching, 'precondition: an idle session leaves the armed task watching')
+  f.advance(WATCH.intervalMs)
+  await f.evaluate('s1')
+  const [watcher, dependent] = [taskOf(f, watcherId), taskOf(f, dependentId)]
+  assert.deepEqual([watcher.status, watcher.watch?.state], [STATUS.watching, 'fired'], 'the watch fired: ' + json(watcher))
+  assert.equal(dependent.status, STATUS.blocked, 'the dependent stays blocked: ' + json(dependent))
+  assert.deepEqual([dependent.block?.resolution?.kind, dependent.block?.resolution?.taskId, dependent.block?.resolution?.fired], ['dependency', watcherId, true], 'unlocked by the fire: ' + json(dependent.block))
+  const wakes = f.notices.filter((n) => n.wake)
+  assert.equal(wakes.length, 1, 'one wake carries both: ' + json(f.notices))
+  const notice = parse(wakes[0].text)
+  assertShape(notice, { n: 2, k: 1, age: AGE.zero })
+  assertEntry(notice, watcher, {
+    status: STATUS.watching, woken: 1, since: AGE.zero, allowed: WATCH_TABLE[STATUS.watching], refused: FIRED.workMoves,
+    tools: [OPTION.reactPrompt(['s-fbtest-watcher']), OPTION.keep, OPTION.drop],
+    also: [FIRED.why(WATCH.title, WATCH.kind, AGE.zero, WATCH_TEXT.evidence.poll), WATCH_WAKE.reaction(FIRED.note)],
+  })
+  assert.ok(!notice.entry(watcherId).join('\n').includes(WATCH_WAKE.noNote.trim()), 'a note is quoted, not reported missing')
+  assertEntry(notice, dependent, { status: STATUS.blocked, woken: 1, since: AGE.zero, allowed: TABLE[STATUS.blocked], refused: [OPTION.keep], also: [WATCH_WAKE.lifted, WATCH_WAKE.liftedBy(watcherId)] })
 })
 
 test('TBWN-EP-01: a hostile task title (quotes, a newline, an instruction) is JSON-quoted in its head and never starts a line', async (t) => {

@@ -3,7 +3,7 @@
 // in view/review-wording-cases and acceptance-review-actions, R11 (core's collapsed waiting row) in fishball-ui's tests.
 import assert from 'node:assert/strict'
 import { until } from 'fishball-test-helpers/wait'
-import { AUTHORED, BLOCKED_REASON, CODE, FAKE_CORE, FIXTURE, PARALLEL, PROCEDURE, ROUTE, SEND_BACK, SESSION_STATE, STATUS, TARGET, TOOL, WAIT } from './system/constants.mjs'
+import { AUTHORED, BLOCKED_REASON, FAKE_CORE, FIXTURE, PARALLEL, PROCEDURE, ROUTE, SEND_BACK, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, WATCH_WAKE } from './system/constants.mjs'
 import { inputs, refusedWith, row, sessionOf, setWorker } from './system/cases.mjs'
 import { approve, bodyOf as ownerBodyOf, drop, openTask, reopen, reopenBodyOf } from './system/owner.mjs'
 import {
@@ -31,13 +31,16 @@ const stepAct = async (tb, id, name, extra) => tb.tool(TOOL.step, { taskId: id, 
 /** Test data: Send back's feedback; the Approve notice's word (C §5 "Review approved", case aside). */
 const R2_FEEDBACK = SEND_BACK.feedback('R2')
 const APPROVED = /approved/i
-/** [label, the owner's decision on A's step review (answers the route's answer), whether a notice text carries it]. */
+/**
+ * [label, the owner's decision on A's step review (answers the route's answer), whether a notice text carries it, whether
+ * that notice wakes]. v4: a step Approve never wakes (its notice is information only); Send back's instruction wakes at once.
+ */
 const DECISIONS = Object.freeze([
-  ['Approve', (tb, id, reviewId, version) => approve(tb, { taskId: id, expectedVersion: version, reviewId }), (text) => APPROVED.test(text)],
-  ['Send back', (tb, id, reviewId) => tb.post(SEND_BACK.route, { taskId: id, reviewId, feedback: R2_FEEDBACK }), (text) => text.includes(R2_FEEDBACK)],
+  ['Approve', (tb, id, reviewId, version) => approve(tb, { taskId: id, expectedVersion: version, reviewId }), (text) => APPROVED.test(text), false],
+  ['Send back', (tb, id, reviewId) => tb.post(SEND_BACK.route, { taskId: id, reviewId, feedback: R2_FEEDBACK }), (text) => text.includes(R2_FEEDBACK), true],
 ])
-row(world, 'TBPS-R-02', 'decision and sibling', 'P1-B with A (review) awaiting_review and B todo in a started task: the owner\'s ' + DECISIONS.map(([l]) => l).join(' / ') + ' of A → the very next notice naming the task (at once, or at the next settled stop) is one wake that carries the decision (Approve: "approved"; Send back: its feedback) AND B\'s own todo entry; the next settled stop wakes B again', async (tb) => {
-  await inputs(DECISIONS, async (label, decide, carries) => {
+row(world, 'TBPS-R-02', 'decision and sibling', 'P1-B with A (review) awaiting_review and B unstaffed (v4: in_progress, no session) in a started task: the owner\'s ' + DECISIONS.map(([l]) => l).join(' / ') + ' of A → the very next notice naming the task (at once, or at the next settled stop) carries the decision (Approve: "approved", information only, v4: a step Approve never wakes; Send back: its feedback, one wake that also carries B\'s own entry); the next settled stop wakes B (its own entry)', async (tb) => {
+  await inputs(DECISIONS, async (label, decide, carries, wakes) => {
     const id = await startedTask(tb, 'R2 ' + label, REVIEW_A)
     const { recordId } = await inReview(tb, id, 'A')
     await tb.quiet()
@@ -51,9 +54,9 @@ row(world, 'TBPS-R-02', 'decision and sibling', 'P1-B with A (review) awaiting_r
     if ((await tb.noticesOf(id, mark)).length === 0) await tb.ownerTurn()
     const [first] = await tb.noticesOf(id, mark)
     assert.ok(first, 'a notice after the decision')
-    assert.equal(first.wake, true, 'the decision notice wakes Fishball for B: ' + json(first))
     assert.ok(carries(first.text), 'it carries the decision: ' + first.text)
-    assertStepEntry(first, t, 'B')
+    assert.equal(first.wake === true, wakes, 'the decision notice ' + (wakes ? 'wakes Fishball' : 'is information only') + ': ' + json(first))
+    if (wakes) assertStepEntry(first, t, 'B')
     const later = await tb.noticeMark()
     await tb.ownerTurn()
     const [next] = await tb.wakesOf(id, later)
@@ -64,7 +67,7 @@ row(world, 'TBPS-R-02', 'decision and sibling', 'P1-B with A (review) awaiting_r
 })
 
 // ---------------------------------------------------------------- R3 (P2): Reopen of a never-attached procedure task
-row(world, 'TBPS-R-03', 'reopen never attached', 'P2: a never-attached procedure task dropped and reopened by the owner: the Reopen instruction is delivered at once and repeated (a new key) after the next settled stop while the task stays todo, like a plain task\'s Reopen; its todo steps never wake on their own (the task\'s one entry, no step instruction)', async (tb) => {
+row(world, 'TBPS-R-03', 'reopen never attached', 'P2 (v4): a never-attached procedure task dropped and reopened by the owner: the task and its open steps in_progress with no session; the Reopen instruction is delivered at once and repeated (a new key, "repeat 1") after the next settled stop while no session works on it, like a plain task\'s Reopen; the repeat also carries each unstaffed step\'s own entry (v4: such steps wake)', async (tb) => {
   const id = await taskWith(tb, 'R3', [['A', 'B']])
   assert.equal((await drop(tb, await ownerBodyOf(tb, id))).status, ROUTE.status.ok, 'precondition: dropped')
   await tb.quiet()
@@ -78,18 +81,17 @@ row(world, 'TBPS-R-03', 'reopen never attached', 'P2: a never-attached procedure
   assert.equal(wakes.length, 2, 'delivered, then repeated after the stop: ' + json(wakes.map((n) => n.text)))
   assert.notEqual(wakes[1].dedupeKey, wakes[0].dedupeKey, 'a new key')
   const t = await tb.task(id)
-  assert.equal(t.status, STATUS.todo)
-  for (const n of wakes) {
-    assert.ok(n.text.includes(body.instruction), 'the owner\'s instruction: ' + n.text)
-    // The wake prompt optimization: no fixed step instruction any more. The task's one entry is the reopen entry (it
-    // carries the owner's instruction; its step lines are facts), so no todo step has an entry of its own.
-    const entries = entriesOfTask(n, id)
-    assert.ok(entries.length === 1 && entries[0].join('\n').includes(body.instruction), 'no step wakes on its own: ' + n.text)
-  }
+  assertStatuses(t, { A: status.inProgress, B: status.inProgress })
+  assert.deepEqual([t.status, t.sessions], [STATUS.inProgress, []])
+  for (const n of wakes) assert.ok(n.text.includes(body.instruction), 'the owner\'s instruction: ' + n.text)
+  assert.ok(wakes[1].text.includes(WATCH_WAKE.ownerRepeat(1)), 'the repeat: ' + wakes[1].text)
+  // The steps' own entries come before the repeated instruction, whose entry lists the steps as facts.
+  const own = { ...wakes[1], text: wakes[1].text.split(WATCH_WAKE.ownerRepeat(1))[0] }
+  for (const name of ['A', 'B']) assertStepEntry(own, t, name)
 })
 
 // ---------------------------------------------------------------- R4 (P2): attach retries use the bound step
-row(world, 'TBPS-R-04', 'attach retries', 'P2: re-attaching a step\'s own session to it is a no-op (one binding, its workers never duplicated after done); after Send back of A (A todo, its session still attached) while B is blocked (the task blocked), re-attaching A\'s session to A starts A (in_progress)', async (tb) => {
+row(world, 'TBPS-R-04', 'attach retries', 'P2: re-attaching a step\'s own session to it is a no-op (one binding, its workers never duplicated after done); after Send back of A (v4: A in_progress, its session still attached) while B is blocked (the task blocked), re-attaching A\'s session to A is accepted, keeps one binding and A in_progress', async (tb) => {
   const id = await startedTask(tb, 'R4 retry', SPEC)
   const { s, bindingId } = await staff(tb, id, 'A')
   const again = await tb.tool(TOOL.attach, { taskId: id, sessionId: s, target: TARGET.a.targetId, stepId: stepIdOf(await tb.task(id), 'A') })
@@ -104,23 +106,24 @@ row(world, 'TBPS-R-04', 'attach retries', 'P2: re-attaching a step\'s own sessio
   const a = await inReview(tb, other, 'A')
   assert.equal((await tb.post(SEND_BACK.route, { taskId: other, reviewId: a.recordId, feedback: SEND_BACK.feedback('R4') })).status, ROUTE.status.ok)
   const back = await tb.task(other)
-  assert.deepEqual([stepsOf(back).A.status, stepsOf(back).B.status, back.status, Boolean(sessionOf(back, a.s))], [status.todo, status.blocked, STATUS.blocked, true], 'precondition: ' + json(back))
+  assert.deepEqual([stepsOf(back).A.status, stepsOf(back).B.status, back.status, Boolean(sessionOf(back, a.s))], [status.inProgress, status.blocked, STATUS.blocked, true], 'precondition: ' + json(back))
   const retried = await tb.tool(TOOL.attach, { taskId: other, sessionId: a.s, target: TARGET.a.targetId, stepId: stepIdOf(back, 'A') })
   assert.equal(retried?.ok, true, json(retried))
-  assert.equal(stepsOf(await tb.task(other)).A.status, status.inProgress, 'the retry starts A')
+  const retriedTask = await tb.task(other)
+  assert.deepEqual([stepsOf(retriedTask).A.status, (retriedTask.sessions ?? []).filter((x) => x.sessionId === a.s).length], [status.inProgress, 1], 'the retry keeps A in_progress with one binding')
 })
 
 // ---------------------------------------------------------------- R5 (P2): an atomic refusal
-row(world, 'TBPS-R-05', 'procedure with watching', 'P2: taskboard_update {procedure, status watching, watch} on a never-attached todo task is PROCEDURE_INCOMPLETE and writes nothing (no procedure, no watch, todo, the same revision)', async (tb) => {
+row(world, 'TBPS-R-05', 'procedure with watching', 'P2 (v4: watching is no work status and a watch payload on a work task is refused): taskboard_update {procedure, status watching, watch} on a never-attached in_progress work task is refused and writes nothing (no procedure, no watch, in_progress, the same revision)', async (tb) => {
   const source = await tb.addOne(FIXTURE.title('R5 source'))
   const id = await tb.addOne(FIXTURE.title('R5'))
   await tb.call('fakeWatchOutput', { output: { title: 'fbtest R5 watch', kind: 'taskDone' } })
   const { hook } = await tb.ok(TOOL.writeWatchHook, { instruction: 'Create a reusable hook which fires after another task is done' })
   const revision = (await tb.read()).revision
   const out = await tb.tool(TOOL.update, { id, procedure: { name: FIXTURE.name('R5'), stages: [{ steps: [{ name: 'A', instruction: '', review: false }] }] }, status: STATUS.watching, watch: { hookId: hook.id, taskId: source } })
-  refusedWith(out, PROCEDURE.code.incomplete)
+  assert.equal(out?.ok, false, 'refused: ' + json(out))
   const t = await tb.task(id)
-  assert.deepEqual([t.status, t.procedure ?? null, t.watch ?? null, (await tb.read()).revision], [STATUS.todo, null, null, revision], json(t))
+  assert.deepEqual([t.kind, t.status, t.procedure ?? null, t.watch ?? null, (await tb.read()).revision], ['work', STATUS.inProgress, null, null, revision], json(t))
 })
 
 // ---------------------------------------------------------------- R6: a step block follows the task rule
@@ -129,10 +132,18 @@ const REPLACED = Object.freeze({ ...FEEDBACK.hook, question: Object.freeze({ ...
 const cardsAsking = async (tb, text) => (await questions(tb)).filter((c) => c.question?.question === text)
 /** [label, make(tb): answers {id, block(), check(out)}] — each re-block as a task's blocked → blocked would go. */
 const REBLOCK = Object.freeze([
-  ['a todo step: STATUS_TRANSITION_NOT_ALLOWED, nothing written', async (tb) => {
-    const id = await startedTask(tb, 'R6 todo', SPEC)
+  ['a pending step (a later stage): STEP_NOT_OPEN, nothing written', async (tb) => {
+    const id = await startedTask(tb, 'R6 pending', SPEC)
     const revision = (await tb.read()).revision
-    return { id, block: () => blockStep(tb, id, 'A'), check: async (out) => { refusedWith(out, CODE.notAllowed); assert.equal((await tb.read()).revision, revision) } }
+    return { id, block: () => blockStep(tb, id, 'Z'), check: async (out) => { refusedWith(out, PROCEDURE.code.stepNotOpen); assert.equal((await tb.read()).revision, revision) } }
+  }],
+  ['(v4) an unstaffed step (in_progress, no session): accepted, the step and the task blocked (in_progress → blocked)', async (tb) => {
+    const id = await startedTask(tb, 'R6 unstaffed', SPEC)
+    return { id, block: () => blockStep(tb, id, 'A'), check: async (out) => {
+      assert.equal(out?.ok, true, json(out))
+      const t = await tb.task(id)
+      assert.deepEqual([stepsOf(t).A.status, stepsOf(t).A.block?.reason, t.status], [status.blocked, AUTHORED.block.reason, STATUS.blocked], json(t.procedure))
+    } }
   }],
   ['a step blocked on a pending question: accepted, the new block\'s question replaces the old card', async (tb) => {
     const id = await startedTask(tb, 'R6 feedback', SPEC)
@@ -222,7 +233,7 @@ row(world, 'TBPS-R-08', 'sidebar per step', 'a step entering blocked sends exact
 })
 
 // ---------------------------------------------------------------- R9: the heading counts tasks
-row(world, 'TBPS-R-09', 'heading counts tasks', 'one task with two due steps (A idle, B todo): the wake reads "' + PARALLEL.heading(1) + '" with two step entries', async (tb) => {
+row(world, 'TBPS-R-09', 'heading counts tasks', 'one task with two due steps (A idle, B unstaffed): the wake reads "' + PARALLEL.heading(1) + '" with two step entries', async (tb) => {
   const id = await startedTask(tb, 'R9', SPEC)
   const { s } = await staff(tb, id, 'A')
   await tb.taskWhen(id, stateIs(s, SESSION_STATE.idle), 'A idle')

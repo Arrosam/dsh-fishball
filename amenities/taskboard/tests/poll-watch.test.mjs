@@ -63,12 +63,13 @@ test('poll retries from completion after false and transient failure, one succes
   armed(fixture, armId)
   await dueAfter(2, 'do not retry a failure in a tight loop')
   const [notice] = fixture.notices
-  assert.deepEqual([fixture.read().status, fixture.read().watch.state, fixture.notices.length, notice.wake, Boolean(notice.dedupeKey)], ['in_progress', 'fired', 1, true, true])
-  assert.ok(notice.text.includes(fixture.read().title) && !notice.text.includes('private-script-marker'), notice.text)
+  // v4: a fired watching task keeps status watching; watch.state tells the fire, with the poll's evidence.
+  assert.deepEqual([fixture.read().status, fixture.read().watch.state, fixture.notices.length, notice.wake, Boolean(notice.dedupeKey)], ['watching', 'fired', 1, true, true])
+  assert.ok(notice.text.includes(fixture.read().title) && notice.text.includes('the script check matched') && !notice.text.includes('private-script-marker'), notice.text)
   fixture.restart()
   fixture.advance(WATCH.intervalMs * 3)
   await fixture.evaluate(STOPS.later)
-  // The later stop's repeat wake of the now unattended work is wake-persist's (PW R1 d).
+  // The later stop's repeat wake of the fired watching task is wake-persist's (PW R1 d).
   assert.deepEqual([fixture.calls.length, fixture.read().watch.state], [3, 'fired'], 'do not replay a successful arm after restart')
   assert.notEqual((await fixture.arm()).watch.id, armId, 'the saved definition can be reused')
 })

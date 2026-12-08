@@ -1,6 +1,6 @@
 /**
  * The owner's parallel-steps rule (m06828): each open step of a parallel stage is handled like its own task for
- * wakes. Pure seam: src/scheduler.js plan() over a board built with the board's own pure operations.
+ * wakes. v4: the task is created in_progress (a status is required), so stage 1 opens at once. Pure seam: src/scheduler.js plan() over a board built with the board's own pure operations.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -20,7 +20,7 @@ function ids() { let count = 0; return (prefix) => prefix + ++count }
 /** A task in stage 2 (both parallel steps open); `staff` attaches one session per named step. */
 function board(staff) {
   const newId = ids()
-  let doc = addTasks(emptyDoc(), { tasks: [{ title: 'Parallel task', procedure: PROCEDURE }] }, START, newId).doc
+  let doc = addTasks(emptyDoc(), { tasks: [{ title: 'Parallel task', status: 'in_progress', procedure: PROCEDURE }] }, START, newId).doc
   const taskId = doc.tasks[0].id
   const draft = doc.tasks[0].procedure.stages[0].steps[0].id
   doc = attach(doc, { taskId, targetId: 't', endpointEpoch: 1, sessionId: 's-draft', title: '', stepId: draft }, { at: START, newId }).doc
