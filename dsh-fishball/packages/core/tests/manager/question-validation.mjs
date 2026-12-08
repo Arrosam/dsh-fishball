@@ -13,7 +13,13 @@
  * - UC MGR-QVAL-UC-01: the message's example is itself a valid call; EP MGR-QVAL-EP-02 / MGR-QMULTI-EP-03: valid inputs;
  * - EP MGR-QMULTI-EP-02: an own key multiSelect, any value -> "questions[<i>].multiSelect: not a field; use multi_select";
  * - DT MGR-QSUM-DT-01 / BVA MGR-QMULTI-BVA-02: labels 0 / 1 / 2 / 5, custom, both, on single and multi choice -> the
- *   summary line; DT MGR-QMULTI-DT-03: answer refusals × single / multi choice.
+ *   summary line; DT MGR-QMULTI-DT-03: answer refusals × single / multi choice;
+ * - MGR-QABOUT (the wake prompt optimization, the lead 2026-12-08, decision D1(b)): an optional per-question
+ *   `about: {sessionId, requestId}` (both non-empty strings), in the offered schema, stored on the card and
+ *   returned with the card's pending questions; a malformed one is refused with exactly
+ *   "questions[i].about: must be {sessionId, requestId}, both non-empty strings". EP -EP-01 malformed values
+ *   (at a later index), -EP-02 valid (with and beside other questions), UC -UC-01 the schema, ST -ST-01 kept
+ *   across a reload.
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
@@ -27,8 +33,9 @@ const ERR = Object.freeze({
   example: ' Example of a valid call: ',
   rule: Object.freeze({
     questions: 'required, a non-empty array of question objects',
-    // B1 (the user, 2026-12-01): a question may also name the request its approve option approves.
-    question: 'must be an object {id, question, header?, options?, multi_select?, request?}',
+    // B1 (the user, 2026-12-01): a question may also name the request its approve option approves; D1(b) of the wake
+    // prompt optimization (2026-12-08): and the request it asks about.
+    question: 'must be an object {id, question, header?, options?, multi_select?, request?, about?}',
     string: 'required, a non-empty string',
     distinctId: (j) => 'must be distinct; already used by questions[' + j + '].id',
     optionalString: 'must be a string when given',
@@ -41,6 +48,14 @@ const ERR = Object.freeze({
   }),
 })
 const R = ERR.rule
+/** D1(b) of the wake prompt optimization: the optional link from a question to the request it asks about. */
+const ABOUT = Object.freeze({
+  id: 'MGR-QABOUT',
+  field: 'about',
+  keys: Object.freeze(['sessionId', 'requestId']),
+  rule: 'must be {sessionId, requestId}, both non-empty strings',
+  value: Object.freeze({ sessionId: 'fbtest-managed-session', requestId: 'apr_' + 'b'.repeat(32) }),
+})
 const problem = (path, rule) => path + ': ' + rule
 const camel = (i) => problem('questions[' + i + '].' + MULTI.camelField, MULTI.camelRule)
 const q = (n, extra = {}) => ({ id: 'q' + n, question: 'Question ' + n + '?', ...extra })
@@ -145,6 +160,44 @@ export function registerQuestionValidationCases() {
     const question = { ...MULTI.pick, [MULTI.camelField]: value }
     assert.ok(Object.hasOwn(question, MULTI.camelField), 'harness: multiSelect is an own key')
     await expectInvalid(world, { questions: [question] }, [camel(0)])
+  })
+
+  // D1(b): a malformed about, at a later index (BVA), is the one problem; nothing filed.
+  group(ABOUT.id, 'EP-01 malformed', 'questions[1].about present but not {sessionId, requestId} with both non-empty strings -> exactly "questions[1].about: ' + ABOUT.rule + '"; nothing filed', [
+    ['null', null], ['string', ABOUT.value.requestId], ['array', [ABOUT.value]], ['empty object', {}],
+    ['sessionId only', { sessionId: ABOUT.value.sessionId }], ['requestId only', { requestId: ABOUT.value.requestId }],
+    ['empty sessionId', { ...ABOUT.value, sessionId: '' }], ['empty requestId', { ...ABOUT.value, requestId: '' }],
+    ['number sessionId', { ...ABOUT.value, sessionId: 7 }], ['null requestId', { ...ABOUT.value, requestId: null }],
+  ], (world, value) => expectInvalid(world, { questions: [q(1), q(2, { [ABOUT.field]: value })] }, [problem('questions[1].' + ABOUT.field, ABOUT.rule)]))
+
+  group(ABOUT.id, 'EP-02 valid', 'a question with about {sessionId, requestId} is filed; the listed card returns it on that question exactly, and none on the others', [
+    ['one question', [q(1, { [ABOUT.field]: ABOUT.value })]],
+    ['BVA one-character ids', [q(1, { [ABOUT.field]: { sessionId: 's', requestId: 'r' } })]],
+    ['beside a question without about, and one with options', [q(1), q(2, { [ABOUT.field]: ABOUT.value, options: [{ label: 'Yes' }, { label: 'No' }] })]],
+  ], async ({ manager, snapshot }, questions) => {
+    const result = await run(manager, { questions })
+    const card = (await snapshot()).cards.find((item) => item.cardId === result?.cardId)
+    assert.ok(card, 'the card is filed: ' + JSON.stringify(result))
+    assert.deepEqual(card.questions.map((item) => item[ABOUT.field]), questions.map((item) => item[ABOUT.field]))
+  })
+
+  booted(ABOUT.id, 'UC-01 schema', 'the offered ask_user schema has an optional per-question about object requiring sessionId and requestId (strings)', async ({ manager, inspect }) => {
+    const tool = (await inspect(manager)).tools.find(({ name }) => name === FORM.ask)
+    const question = tool?.parameters?.properties?.questions?.items
+    const about = question?.properties?.[ABOUT.field]
+    assert.equal(about?.type, 'object', 'questions[].about is in the schema: ' + JSON.stringify(question))
+    assert.deepEqual([...(about.required ?? [])].sort(), [...ABOUT.keys].sort())
+    for (const key of ABOUT.keys) assert.equal(about.properties?.[key]?.type, 'string', key)
+    assert.equal((question.required ?? []).includes(ABOUT.field), false, 'about stays optional')
+  })
+
+  booted(ABOUT.id, 'ST-01 reload', 'about is stored on the card: after core reloads, the still-pending question is listed with the same about', async ({ manager, snapshot, reload }) => {
+    const question = q(1, { [ABOUT.field]: ABOUT.value })
+    const cardId = cardIdOf(await call(manager, FORM.ask, { questions: [question] }))
+    await reload()
+    const card = (await snapshot()).cards.find((item) => item.cardId === cardId)
+    assert.ok(card, 'the card is still pending after the reload')
+    assert.deepEqual(card.questions[0][ABOUT.field], ABOUT.value)
   })
 
   // ---------------------------------------------------------------- every problem of one call
