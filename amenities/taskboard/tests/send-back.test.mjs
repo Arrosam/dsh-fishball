@@ -27,25 +27,26 @@ function assertRow(r, task, sessionIds) {
   for (const s of r.sessions) assert.deepEqual(sortedKeys(s), SEND_BACK.sessionKeys, json(s))
 }
 /**
- * Accept: 200 todo, the review closed, the feedback in the activity, one wake keyed owner:<reviewId> naming the task,
+ * Accept: 200 in_progress (v4), the review closed, the feedback in the activity, one wake keyed owner:<reviewId> naming the task,
  * idle bindings kept, no session started, stopped or released, the row gone; a repeat is refused and sends nothing.
  */
 async function assertAccepted(tb, f, body) {
   const before = await tb.task(f.id)
   const [mark, bridge] = [await tb.noticeMark(), await tb.call('coreBridgeCount')]
   const r = await sendBack(tb, body)
-  assert.deepEqual([r.status, r.json?.ok, r.json?.task?.status], [ROUTE.status.ok, true, STATUS.todo], r.text)
+  assert.deepEqual([r.status, r.json?.ok, r.json?.task?.status], [ROUTE.status.ok, true, STATUS.inProgress], r.text)
   await tb.quiet()
   const after = await tb.task(f.id)
-  assert.deepEqual([after.status, after.review ?? null, activityHas(after, body.feedback.trim())], [STATUS.todo, null, true], 'todo, review closed, feedback recorded: ' + json(after))
+  assert.deepEqual([after.status, after.review ?? null, activityHas(after, body.feedback.trim())], [STATUS.inProgress, null, true], 'in_progress, review closed, feedback recorded: ' + json(after))
   assert.deepEqual(after.sessions.map((s) => s.bindingId), before.sessions.map((s) => s.bindingId), 'idle bindings stay attached')
   const wakes = await tb.wakes(mark)
   assert.equal(wakes.length, 1, 'one coordinator wake: ' + json(wakes.map((n) => [n.dedupeKey, n.text])))
   assert.ok(String(wakes[0].dedupeKey).endsWith(SEND_BACK.dedupeEnd(f.reviewId)) && String(wakes[0].text).includes(f.id), 'keyed by the review, naming the task')
+  assert.ok(String(wakes[0].text).includes(JSON.stringify(body.feedback.trim())), 'the wake quotes the feedback: ' + wakes[0].text)
   assert.deepEqual(await sessionOps(tb, bridge), [], 'no session stopped or released')
   assert.ok((await tb.call('coreBridgeCalls', { from: bridge })).every((c) => c.op === FAKE_CORE.sessionsList), 'no session started or prompted')
   assert.equal(await waitingRow(tb, f.id), undefined, 'the decided row leaves the panel')
-  assert.equal((await assertRefused(tb, f, body, SEND_BACK.code.statusChanged)).json?.status, STATUS.todo, 'a repeat')
+  assert.equal((await assertRefused(tb, f, body, SEND_BACK.code.statusChanged)).json?.status, STATUS.inProgress, 'a repeat')
 }
 /** A refusal: 409 with `code`, the task, its review and the outbox unchanged, no session call. Answers the answer. */
 async function assertRefused(tb, f, body, code) {
@@ -100,7 +101,7 @@ row(world, 'TBSB-DT-01', 'decision gone', 'the task left awaiting_review (Fishba
   refusedRoute(await tb.post(APPROVE.route, { taskId: f.id, reviewId: f.reviewId, expectedVersion: now.version }), ROUTE.status.conflict, SEND_BACK.code.replaced)
 })
 // The lead (2026-12-04): the host's own rule may move the task meanwhile; Send back itself names the worker and does nothing.
-row(world, 'TBSB-DT-01', 'busy', 'an attached session is running or waiting when the decision is taken (seen by the refresh before the host\'s own observation): 409 REVIEW_SESSION_BUSY {sessionId, targetId, state}; Send back has no effect (no todo, no feedback, no owner wake) and stops nothing', async (tb) => {
+row(world, 'TBSB-DT-01', 'busy', 'an attached session is running or waiting when the decision is taken (seen by the refresh before the host\'s own observation): 409 REVIEW_SESSION_BUSY {sessionId, targetId, state}; Send back has no effect (no feedback, no owner wake) and stops nothing', async (tb) => {
   await inputs([[SESSION_STATE.running, { running: true }], [SESSION_STATE.waiting, { running: false, pendingInteraction: true }]], async (state, flags) => {
     const f = await filed(tb, state)
     await setWorker(tb, f.session.sessionId, { ...flags, quiet: true })
@@ -112,7 +113,8 @@ row(world, 'TBSB-DT-01', 'busy', 'an attached session is running or waiting when
       assert.deepEqual([r.json?.sessionId, r.json?.targetId, r.json?.state], [f.session.sessionId, TARGET.a.targetId, state], r.text)
       await tb.quiet()
       const after = await tb.task(f.id)
-      assert.deepEqual([after.status === STATUS.todo, activityHas(after, body.feedback), await sessionOps(tb, bridge)], [false, false, []], 'not sent back, no feedback, nothing stopped')
+      // v4: in_progress no longer tells a send back apart (the host's rule may move a running task there itself).
+      assert.deepEqual([activityHas(after, body.feedback), await sessionOps(tb, bridge)], [false, []], 'not sent back, no feedback, nothing stopped: ' + json(after))
       assert.deepEqual((await tb.notices(mark)).filter((n) => String(n.dedupeKey).endsWith(SEND_BACK.dedupeEnd(f.reviewId))), [], 'no owner wake')
     } finally { await tb.call('coreTargetsNotify') }
   })

@@ -20,12 +20,34 @@ export const AUTHORED = Object.freeze({
   block: Object.freeze({ reason: 'Wait for the fixture deadline', hook: Object.freeze({ kind: 'time', at: '2099-01-01T00:00:00Z' }) }),
   review: Object.freeze({ whatToReview: 'Inspect the synthetic results', howToVerify: 'Compare the report totals' }),
 })
-export const STATUS = Object.freeze({ todo: 'todo', inProgress: 'in_progress', watching: 'watching', blocked: 'blocked', awaitingReview: 'awaiting_review', done: 'done', dropped: 'dropped' })
+/**
+ * Updated, Task Board v4 (docs/design/taskboard-v4, "Owner's final answers" 2026-12-09; "v4" below): todo is gone, and
+ * watching is the open status of a watching task only.
+ */
+export const STATUS = Object.freeze({ inProgress: 'in_progress', watching: 'watching', blocked: 'blocked', awaitingReview: 'awaiting_review', done: 'done', dropped: 'dropped' })
+/** v4: the removed status (taskboard_update refuses it invalid-input on status; taskboard_add INITIAL_STATUS_NOT_ALLOWED). */
+export const RETIRED_STATUS = Object.freeze({ todo: 'todo' })
+/** v4: the two task kinds; every task lists its kind (a stored task without kind reads as work). */
+export const KIND = Object.freeze({ work: 'work', watching: 'watching' })
+/**
+ * v4 §3 and the lead's precise requirements: taskboard_add's initial statuses and the fields its whole-batch refusals name.
+ */
+export const INITIAL = Object.freeze({
+  allowed: Object.freeze(['in_progress', 'blocked']),
+  status: (i) => 'tasks[' + i + '].status',
+  block: (i) => 'tasks[' + i + '].block',
+  kind: (i) => 'tasks[' + i + '].kind',
+  /** A batch-local dependency's item must name an earlier item. */
+  item: (i) => 'tasks[' + i + '].block.hook.item',
+  writeWatchHook: 'taskboard_write_watch_hook',
+})
 /** C §3, §3.1, §4. */
 export const CODE = Object.freeze({
-  startViaAttach: 'START_VIA_ATTACH', inProgressViaRunning: 'IN_PROGRESS_VIA_RUNNING_SESSION',
+  inProgressViaRunning: 'IN_PROGRESS_VIA_RUNNING_SESSION',
   stillRunning: 'SESSIONS_STILL_RUNNING', stateUnknown: 'SESSION_STATE_UNKNOWN', notAllowed: 'STATUS_TRANSITION_NOT_ALLOWED',
-  initialTodo: 'INITIAL_STATUS_MUST_BE_TODO', notManaged: 'SESSION_NOT_MANAGED', targetUnavailable: 'TARGET_UNAVAILABLE',
+  /** v4: START_VIA_ATTACH and INITIAL_STATUS_MUST_BE_TODO are gone; these replace them. */
+  initialRequired: 'INITIAL_STATUS_REQUIRED', initialNotAllowed: 'INITIAL_STATUS_NOT_ALLOWED', taskKindWatching: 'TASK_KIND_WATCHING',
+  notManaged: 'SESSION_NOT_MANAGED', targetUnavailable: 'TARGET_UNAVAILABLE',
   targetAmbiguous: 'TARGET_AMBIGUOUS', stale: 'stale', unavailable: 'board-unavailable', invalidInput: 'invalid-input',
   /** WAIT W5 (2026-11-30). */
   waitingForOwner: 'SESSIONS_WAITING_FOR_OWNER',
@@ -38,21 +60,23 @@ export const BLOCKED_REASON = Object.freeze({ routineExpired: 'routine_expired',
 /**
  * The user's status table of 2026-11-30 (C §3.1): Fishball's manual targets per status when no lock applies, the
  * open statuses (which carry the session locks and the host's moves) and the closed ones (never moved by sessions).
- * Updated by the user's table of 2026-11-30 (later revision): todo leaves by hand only to dropped (no todo → blocked);
- * the host's moves (a waiting session blocks a todo task, attach / running start it) are unchanged.
+ * Updated, v4 §1.1: a work task's table (no todo, no watching target); blocked may also be re-blocked in place
+ * (blocked → blocked with a new block), which allowed does not list.
  */
 export const TABLE = Object.freeze({
-  todo: Object.freeze(['watching', 'dropped']),
-  in_progress: Object.freeze(['watching', 'blocked', 'awaiting_review', 'done', 'dropped']),
-  watching: Object.freeze(['blocked', 'awaiting_review', 'done', 'dropped']),
+  in_progress: Object.freeze(['blocked', 'awaiting_review', 'done', 'dropped']),
   blocked: Object.freeze(['awaiting_review', 'done', 'dropped']),
   awaiting_review: Object.freeze(['dropped']),
   done: Object.freeze(['dropped']),
   dropped: Object.freeze(['done']),
 })
-/** The user's table (2026-11-30, later revision): the START_VIA_ATTACH hint's start. */
-export const HINT = Object.freeze({ startViaAttach: 'From todo you may only set dropped.' })
-export const OPEN_STATUSES = Object.freeze(['todo', 'in_progress', 'blocked', 'awaiting_review'])
+/** v4 §1.2: a watching task's table: watching → dropped (watching → watching only as a re-arm with a watch); dropped → none. */
+export const WATCH_TABLE = Object.freeze({
+  watching: Object.freeze(['dropped']),
+  dropped: Object.freeze([]),
+})
+/** A work task's open statuses (they carry the session locks and the host's moves). */
+export const OPEN_STATUSES = Object.freeze(['in_progress', 'blocked', 'awaiting_review'])
 export const CLOSED_STATUSES = Object.freeze(['done', 'dropped'])
 /** C §4 routes and HTTP answers (C §3.1 P: transition refusals and stale are 409). */
 export const ROUTE = Object.freeze({
@@ -78,14 +102,35 @@ export const WITHDRAWN = Object.freeze({
   readKey: 'reviews',
 })
 /**
- * V3 (the lead's contract, "Storage / upgrade"): the v3 domain, the old board-owned domains a fresh v3 board deletes
+ * Updated, v4 §6 and the lead's precise requirements: the board lives in fishball_task_scopes_v4; the v3.2 file is
+ * never deleted (it is not retired): its first v4 start copies it to a byte-identical backup beside it.
+ * Earlier: V3 (the lead's contract, "Storage / upgrade"): the v3 domain, the old board-owned domains a fresh v3 board deletes
  * once, and the shared per-session domain it never opens. Updated, TBP3 (Q10, the owner: destructive cutover): the
  * v3 domain joins the retired ones. Updated, procedure §0 (P1-A, the owner: no backward compatibility in alpha): the
  * board lives in fishball_task_scopes_v3_2 and staging's v3_1 (old step states) is retired too.
  */
 export const STORE = Object.freeze({
-  domain: 'fishball_task_scopes_v3_2',
+  domain: 'fishball_task_scopes_v4',
+  v32: 'fishball_task_scopes_v3_2',
+  /** fishball_task_scopes_v3_2.pre-v4-<YYYYMMDDTHHMMSSZ>.json.bak */
+  v32Backup: /^fishball_task_scopes_v3_2\.pre-v4-\d{8}T\d{6}Z\.json\.bak$/,
   oldDomains: Object.freeze(['fishball_task_scopes', 'fishball_task_scopes_v2', 'fishball_taskboard', 'fishball_task_scopes_v3', 'fishball_task_scopes_v3_1']),
   shared: 'taskboard_sessions',
 })
 export const PLUGIN_ID = 'fishball-taskboard'
+/**
+ * v4 §2 and the lead's precise requirements: taskboard_write_watch_hook's subagent outputs (test data, one per hook
+ * kind, admitted by ext.mjs fakeWatchOutput), the arm and hook id prefixes, the arm states and the fire evidence.
+ */
+export const WATCH = Object.freeze({
+  hookPrefix: 'wh_', armPrefix: 'wa_',
+  state: Object.freeze({ armed: 'armed', fired: 'fired' }),
+  /** Test data: a timer far enough away that it stays armed for a whole file. */
+  armedOutput: (title) => ({ title, kind: 'timer', delayMs: 86_400_000 }),
+  /** Test data: a timer that fires a moment after it is armed (the host's own deadline). */
+  soonOutput: (title, delayMs = 1000) => ({ title, kind: 'timer', delayMs }),
+  /** Test data: fires when its sourceTaskId is marked done. */
+  doneOutput: (title) => ({ title, kind: 'taskDone' }),
+  instruction: 'fbtest write a watch hook for the fixture',
+  evidence: Object.freeze({ timer: 'the timer reached its deadline', done: (id) => 'task ' + id + ' was marked done', poll: 'the script check matched' }),
+})

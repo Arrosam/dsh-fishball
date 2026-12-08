@@ -103,8 +103,8 @@ row(world, 'TBOW-DT-03', 'independent wait', 'a drop of a waiting-blocked task w
   await assertFishballRefused(tb, other.id)
 })
 
-// ================================================================= R4: Reopen afterwards (ST blocked(waiting) → dropped → todo)
-row(world, 'TBOW-ST-01', 'drop then reopen', 'R4: blocked by a wait → owner Drop (released, or stop refused: the session still waits, unattached) → owner Reopen: 200 {ok, revision, task} todo at the next version with both owner lines, no active attachment, stays todo (not forced blocked), one reopen wake with the todo entry', async (tb) => {
+// ================================================================= R4: Reopen afterwards (ST blocked(waiting) → dropped → in_progress, v4)
+row(world, 'TBOW-ST-01', 'drop then reopen', 'R4: blocked by a wait → owner Drop (released, or stop refused: the session still waits, unattached) → owner Reopen: 200 {ok, revision, task} in_progress (v4) at the next version with both owner lines, no active attachment, stays in_progress (not forced blocked by the unattached waiting session), one reopen wake with the in_progress entry', async (tb) => {
   await inputs([['released', {}, false], ['stop refused', STOP_REFUSED[1], true]], async (label, answers, relist) => {
     const t = await waitingTask(tb, STATUS.inProgress, 'drop waiting reopen')
     await tb.call('coreSessionOps', { sessionId: t.s, answers })
@@ -114,15 +114,15 @@ row(world, 'TBOW-ST-01', 'drop then reopen', 'R4: blocked by a wait → owner Dr
     const dropped = await tb.task(t.id)
     const mark = await tb.noticeMark()
     const r = await reopen(tb, await reopenBodyOf(tb, t.id))
-    assert.deepEqual([r.status, r.json?.ok, typeof r.json?.revision, r.json?.task?.id, r.json?.task?.status], [ROUTE.status.ok, true, 'number', t.id, STATUS.todo], r.text)
+    assert.deepEqual([r.status, r.json?.ok, typeof r.json?.revision, r.json?.task?.id, r.json?.task?.status], [ROUTE.status.ok, true, 'number', t.id, STATUS.inProgress], r.text)
     await tb.quiet()
     const after = await tb.task(t.id)
-    assert.deepEqual([after.status, after.version, after.sessions.length], [STATUS.todo, dropped.version + 1, 0], json(after))
+    assert.deepEqual([after.status, after.version, after.sessions.length], [STATUS.inProgress, dropped.version + 1, 0], json(after))
     assert.notEqual(after.blockedReason, BLOCKED_REASON.waitingForOwner, json(after.blockedReason))
-    assert.ok(activityHas(after, OWNER.statusLine(STATUS.dropped, STATUS.todo)), json(after.activity))
+    assert.ok(activityHas(after, OWNER.statusLine(STATUS.dropped, STATUS.inProgress)), json(after.activity))
     assert.ok(after.activity.filter((a) => a.kind === OWNER.ownerKind).length >= 2, 'the Drop\'s and the Reopen\'s owner lines: ' + json(after.activity))
     const wakes = await tb.wakesOf(t.id, mark)
     assert.equal(wakes.length, 1, 'one reopen wake: ' + json(wakes.map((n) => n.text)))
-    assert.ok(WAKE_ENTRY.has(wakes[0].text, STATUS.todo), 'the todo entry: ' + wakes[0].text)
+    assert.ok(WAKE_ENTRY.has(wakes[0].text, STATUS.inProgress), 'the in_progress entry: ' + wakes[0].text)
   })
 })

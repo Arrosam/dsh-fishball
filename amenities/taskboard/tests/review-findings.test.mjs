@@ -6,7 +6,7 @@ import { inProgressUnattached, inputs, row, sessionOf, worker } from './system/c
 import { json, sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-findings')
-const isWake = (n) => n.wake === true && (WAKE_ENTRY.has(n.text, STATUS.todo) || WAKE_ENTRY.has(n.text, STATUS.inProgress))
+const isWake = (n) => n.wake === true && WAKE_ENTRY.has(n.text, STATUS.inProgress)
 const wakes = async (tb, id, from) => (await tb.noticesOf(id, from)).filter(isWake)
 let sequence = 0
 const finish = (tb, sessionId) => tb.call('coreTurnFinished', { target: TARGET.a, sessionId, outcome: FAKE_CORE.outcome.completed, text: FIXTURE.reportText('edge'), eventId: FIXTURE.eventId(), turnId: FIXTURE.turnId(), sequence: ++sequence })
@@ -31,7 +31,7 @@ row(world, 'TBR-ST-03', 'idle cycle', EDGES.map(([label]) => label).join(' or ')
   await tb.ownerTurn()
   await inputs(tasks, async (label, act, id) => assert.equal((await wakes(tb, id, mark)).length, 1, 'eligible work joins the next stop'))
 })
-// Updated, NTW (the user, 2026-12-02: a todo task never wakes): the woken task is in_progress with no attachment.
+// Updated, NTW (2026-12-02) and v4 (no todo): the woken task is in_progress with no attachment.
 row(world, 'TBR-ST-04', 'reservation', '(updated, NTW: an in_progress task with no attachment) while core refuses a reserved wake, a manager stop does not debit a second one for that task; the retry keeps its dedupe key', async (tb) => {
   await tb.call('coreRefuse', { value: true })
   const id = await inProgressUnattached(tb, 'reserved')

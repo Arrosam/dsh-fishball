@@ -2,7 +2,7 @@
 // rename, list, add by project, the removed task-tree language, moves, the read filter, the board view and the guide.
 import assert from 'node:assert/strict'
 import { until } from 'fishball-test-helpers/wait'
-import { CODE, DEFAULT_DESTINATION, FAKE_CORE, FIXTURE, GUIDE_V3, OWNER, PROJECT, REMOVED, SESSION_STATE, STATUS, TOOL, WAIT } from './system/constants.mjs'
+import { CODE, DEFAULT_DESTINATION, FAKE_CORE, FIXTURE, GUIDE_V3, OWNER, PROJECT, REMOVED, SESSION_STATE, STATUS, TOOL, WAIT, WATCH } from './system/constants.mjs'
 import { inProgressUnattached, inputs, keysDeep, refusedWith, row, sessionOf, setWorker, sortedKeys } from './system/cases.mjs'
 import { closedTask, openTask, sessionOps, unchanged } from './system/owner.mjs'
 import { json, sharedWorld } from './system/world.mjs'
@@ -10,11 +10,11 @@ import { json, sharedWorld } from './system/world.mjs'
 const world = sharedWorld('tb-projects')
 const { action, code, field } = PROJECT
 const pathOf = (...names) => names.join(PROJECT.separator)
-/** All seven status counts, `byStatus` over zero. */
+/** Every status count (v4: six, watching included and no todo), `byStatus` over zero. */
 const counts = (byStatus = {}) => ({ ...Object.fromEntries(Object.values(STATUS).map((s) => [s, 0])), ...byStatus })
 const create = (tb, args) => tb.project({ action: action.create, ...args })
 const rename = (tb, args) => tb.project({ action: action.rename, ...args })
-const titled = (label) => [{ title: FIXTURE.title(label) }]
+const titled = (label) => [{ title: FIXTURE.title(label), status: STATUS.inProgress }]
 const snapshot = async (tb) => ({ ...(await tb.read()), projectCount: (await tb.projects()).size, mark: await tb.noticeMark() })
 /** A refused call changed nothing: the same revision, project and task counts, and no new notice. */
 async function nothingChanged(tb, before, why) {
@@ -39,7 +39,7 @@ row(world, 'TBP-BVA-01', 'Default and a deep chain', 'the list starts with the r
   const board = await tb.board()
   chain.forEach((p, i) => {
     const e = list.get(p.id)
-    assert.deepEqual([e.subtree, e.direct, board.projects.find((x) => x.id === p.id)], [counts({ todo: 1 }), i === chain.length - 1 ? counts({ todo: 1 }) : counts(), e], p.project_path)
+    assert.deepEqual([e.subtree, e.direct, board.projects.find((x) => x.id === p.id)], [counts({ in_progress: 1 }), i === chain.length - 1 ? counts({ in_progress: 1 }) : counts(), e], p.project_path)
     if (i) assert.ok(order.indexOf(p.id) > order.indexOf(chain[i - 1].id), 'preorder')
   })
   assert.equal(board.defaultProjectId, PROJECT.defaultId)
@@ -105,7 +105,7 @@ row(world, 'TBP-EP-03', 'add selectors', 'add by Project ID or exact path; null 
   assert.deepEqual(typo.near_matches, [{ id: fishball.id, project_path: fishball.project_path }])
   const root = (await tb.tool(TOOL.add, { project: FIXTURE.name('nowhere'), tasks: titled('root miss') })).near_matches ?? []
   assert.ok(root.some((m) => m.id === PROJECT.defaultId) && root.some((m) => m.id === work.id) && root.every((m) => m.id !== fishball.id), 'Home\'s children: ' + json(root))
-  refusedWith(await tb.tool(TOOL.add, { project: work.id, tasks: [...titled('batch ok'), { title: FIXTURE.title('batch done'), status: STATUS.done }] }), CODE.initialTodo)
+  refusedWith(await tb.tool(TOOL.add, { project: work.id, tasks: [...titled('batch ok'), { title: FIXTURE.title('batch done'), status: STATUS.done }] }), CODE.initialNotAllowed)
   await nothingChanged(tb, before, 'refused adds')
 })
 
@@ -128,13 +128,10 @@ row(world, 'TBP-DT-02', 'removed keys', 'taskboard_add (top and tasks[1]), taskb
   await nothingChanged(tb, before, 'removed keys')
 })
 
-/** A watching task in `project`: a reusable taskDone hook authored once, armed on an open source task. */
+/** v4: a watching task in `project`, created by taskboard_write_watch_hook armed with a taskDone hook on an open source task. */
 async function watchingTask(tb, project) {
   const source = await inProgressUnattached(tb, 'move watch source')
-  const id = await tb.addOne(FIXTURE.title('move watching'), {}, project)
-  await tb.call('fakeWatchOutput', { output: { title: 'fbtest move watch', kind: 'taskDone' } })
-  const { hook } = await tb.ok(TOOL.writeWatchHook, { instruction: 'Create a reusable hook which fires after another task is done' })
-  await tb.ok(TOOL.update, { id, status: STATUS.watching, watch: { hookId: hook.id, taskId: source } })
+  const { id } = await tb.watchTask({ title: FIXTURE.title('move watching'), project }, { output: WATCH.doneOutput('fbtest move watch'), sourceTaskId: source })
   return id
 }
 async function runningTask(tb, project) {
@@ -182,7 +179,7 @@ row(world, 'TBP-EP-05', 'read by project', 'read {project} answers the folder\'s
   await tb.tool(TOOL.memo, { text: FIXTURE.memo })
   const whole = await tb.read()
   const scoped = await tb.ok(TOOL.read, { project: a.id })
-  assert.deepEqual([scoped.tasks.map((t) => t.id).sort(), scoped.scope], [[open, closed].sort(), { project: { id: a.id, project_path: a.project_path }, direct: counts({ todo: 1, dropped: 1 }), subtree: counts({ todo: 2, dropped: 1 }) }])
+  assert.deepEqual([scoped.tasks.map((t) => t.id).sort(), scoped.scope], [[open, closed].sort(), { project: { id: a.id, project_path: a.project_path }, direct: counts({ in_progress: 1, dropped: 1 }), subtree: counts({ in_progress: 2, dropped: 1 }) }])
   for (const key of ['memos', 'targets', 'watchHooks', 'unassigned']) assert.deepEqual(scoped[key], whole[key], key)
   assert.deepEqual((await tb.ok(TOOL.read, { project: a.project_path, taskIds: [open, nested] })).tasks.map((t) => t.id), [open], 'taskIds intersect the folder')
   for (const [id, p] of [[open, a], [nested, child], [elsewhere, DEFAULT_DESTINATION]]) {

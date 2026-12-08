@@ -14,24 +14,27 @@ const del = (tb, args) => tb.project({ action: action.delete, ...args })
 const sorted = (list) => [...list].sort()
 const routeDelete = (tb, body) => tb.post(PROJECT.route, body)
 
-/** R → C → G and an outside X: R a todo, an in_progress (idle), a dropped and a done task; C awaiting_review (idle); G a running task; X a todo. */
+/**
+ * R → C → G and an outside X: R a blocked task with no session (pending hook; v4: it replaced the todo), an in_progress
+ * (idle), a dropped and a done task; C awaiting_review (idle); G a running task; X a blocked one with no session.
+ */
 async function scope(tb, label) {
   const [r, c, g] = await tb.chain([FIXTURE.name(label + ' R'), FIXTURE.name('C'), FIXTURE.name('G')])
   const x = await tb.createProject(FIXTURE.name(label + ' X'))
   const t = {
-    todo: await openTask(tb, label + ' todo', STATUS.todo, { project: r.id }),
+    blocked: await tb.addBlocked(FIXTURE.title(label + ' blocked'), {}, r.id),
     working: await openTask(tb, label + ' working', STATUS.inProgress, { project: r.id }),
     dropped: await closedTask(tb, label + ' dropped', STATUS.dropped, { project: r.id }),
     done: await closedTask(tb, label + ' done', STATUS.done, { project: r.id }),
     review: await openTask(tb, label + ' review', STATUS.awaitingReview, { project: c.id }),
     running: await openTask(tb, label + ' running', STATUS.inProgress, { project: g.id }),
-    outside: await openTask(tb, label + ' outside', STATUS.todo, { project: x.id }),
+    outside: await tb.addBlocked(FIXTURE.title(label + ' outside'), {}, x.id),
   }
   const [{ sessionId: runningSession }] = (await tb.task(t.running)).sessions
   await setWorker(tb, runningSession, { running: true })
   await tb.taskWhen(t.running, (task) => task.sessions[0]?.state === 'running', 'precondition: the G task\'s session runs')
   await tb.quiet()
-  const members = [t.todo, t.working, t.dropped, t.done, t.review, t.running]
+  const members = [t.blocked, t.working, t.dropped, t.done, t.review, t.running]
   return { r, c, g, x, t, members, projectIds: [r.id, c.id, g.id] }
 }
 /** V3 delete preview: the exact subtree by ID, its counts, the distinct attached sessions, the destination, a token. */
@@ -49,9 +52,9 @@ const statuses = async (tb, ids) => Promise.all(ids.map(async (id) => (await tb.
 /** Member changes that keep every count (DT row: the change, made after the preview). */
 const STALE = Object.freeze([
   ['one task out, another in', async (tb, f) => {
-    await tb.ok(TOOL.update, { id: f.t.todo, project_id: f.x.id })
+    await tb.ok(TOOL.update, { id: f.t.blocked, project_id: f.x.id })
     await tb.ok(TOOL.update, { id: f.t.outside, project_id: f.r.id })
-    f.members = f.members.map((id) => (id === f.t.todo ? f.t.outside : id))
+    f.members = f.members.map((id) => (id === f.t.blocked ? f.t.outside : id))
   }],
   ['a member\'s binding swapped', async (tb, f) => {
     const [{ bindingId }] = (await tb.task(f.t.working)).sessions
@@ -101,7 +104,7 @@ row(world, 'TBP-DEL-ST-01', 'preview, commit and replay', 'delete {id} previews 
   const alreadyDropped = await tb.task(f.t.dropped)
   assert.ok(alreadyDropped.version <= before.get(f.t.dropped).version + 1 && !json(alreadyDropped.activity).includes(OWNER.statusLine(STATUS.dropped, STATUS.dropped)), json(alreadyDropped))
   const outside = await tb.task(f.t.outside)
-  assert.deepEqual([outside.status, outside.version, outside.project_id], [STATUS.todo, before.get(f.t.outside).version, f.x.id])
+  assert.deepEqual([outside.status, outside.version, outside.project_id], [STATUS.blocked, before.get(f.t.outside).version, f.x.id])
   await tb.quiet()
   assert.deepEqual((await tb.wakes(mark)).filter((n) => f.members.some((id) => String(n.text).includes(id))), [], 'the delete is no action wake')
 
@@ -112,7 +115,7 @@ row(world, 'TBP-DEL-ST-01', 'preview, commit and replay', 'delete {id} previews 
 
   assert.equal((await reopen(tb, await reopenBodyOf(tb, f.t.done))).status, ROUTE.status.ok)
   const reopened = await tb.task(f.t.done)
-  assert.deepEqual([reopened.status, reopened.project_id], [STATUS.todo, PROJECT.defaultId])
+  assert.deepEqual([reopened.status, reopened.project_id], [STATUS.inProgress, PROJECT.defaultId])
 })
 
 // The lead (2026-12-04): a claimed deletion holds its tasks from host-forced statuses and wakes; a retried confirm resumes.

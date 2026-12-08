@@ -39,6 +39,25 @@ row(world, 'TBO-EP-04', 'open statuses', 'POST drop of a ' + OPEN_STATUSES.join(
   })
 })
 
+// v4 §1.2, §2.5: the owner may drop a watching task, armed or fired; work blocked on it by a dependency stays pending.
+row(world, 'TBO-EP-05', 'watching', 'v4: POST drop of an armed and of a fired watching task: 200, dropped at version + 1, activity "watching → dropped" and an owner line; a work task blocked on the armed one by a dependency hook stays blocked with its hook pending (no unlock)', async (tb) => {
+  const armed = await tb.watchTask({ title: FIXTURE.title('drop armed watch') })
+  const dependent = await tb.addBlocked(FIXTURE.title('waits on the dropped watch'), { block: { reason: 'fbtest waits on the watch', hook: { kind: 'dependency', taskId: armed.id } } })
+  const fired = await tb.firedWatchTask({ title: FIXTURE.title('drop fired watch') })
+  await inputs([['armed', armed.id], ['fired', fired.id]], async (label, id) => {
+    const before = await tb.task(id)
+    assert.equal(before.status, STATUS.watching, 'precondition: ' + json(before))
+    dropAnswer(await drop(tb, await bodyOf(tb, id)), id)
+    const after = await tb.task(id)
+    assert.deepEqual([after.status, after.version], [STATUS.dropped, before.version + 1], json(after))
+    assert.ok(activityHas(after, OWNER.statusLine(STATUS.watching, STATUS.dropped)), 'status line: ' + json(after.activity))
+    assert.ok((after.activity ?? []).some((a) => a.kind === OWNER.ownerKind), 'an owner line: ' + json(after.activity))
+  })
+  await tb.quiet()
+  const waiting = await tb.task(dependent)
+  assert.deepEqual([waiting.status, waiting.block?.hook?.taskId, waiting.block?.unlockedAt ?? null], [STATUS.blocked, armed.id, null], 'the dependency stays pending: ' + json(waiting.block))
+})
+
 /** An in_progress task with one attached session `s` (running or idle). */
 async function withSession(tb, label, { running = false } = {}) {
   const id = await tb.addOne(FIXTURE.title(label))

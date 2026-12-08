@@ -3,7 +3,7 @@
  * names one settled Fishball turn end (no key re-evaluates against the last one). Shared by poll-watch and wake-persist.
  */
 import { setImmediate } from 'node:timers/promises'
-import { addTasks, updateTask } from '../../src/board.js'
+import { addTasks, armWatchingTask, updateTask } from '../../src/board.js'
 import { createScheduler } from '../../src/scheduler.js'
 import { emptyDoc } from '../../src/store.js'
 import { saveWatch } from '../../src/watches.js'
@@ -73,18 +73,38 @@ export function memoryStore(initial, onCommit) {
   }
 }
 
+/** Test data: the kinds a fixture's tasks are created as (v4: a watching task is created armed; work in_progress). */
+export const FIXTURE_KIND = Object.freeze({ watching: 'watching', work: 'work' })
 /**
- * A board of `titles` (todo) and one saved poll watch; `run(attempt)` answers each poll; `deliverable()` stands for
+ * One task per title, as `kind`: a watching task armed with `hook` (taskboard_write_watch_hook's commit,
+ * armWatchingTask), or work created in_progress (v4: there is no todo). Answers {doc, ids}.
+ */
+function seedTasks(doc, titles, kind, hook, at, newId) {
+  if (kind === FIXTURE_KIND.work) {
+    const added = addTasks(doc, { tasks: titles.map((title) => ({ title, status: 'in_progress' })) }, at, newId)
+    return { doc: added.doc, ids: added.created.map(({ id }) => id) }
+  }
+  const ids = []
+  for (const title of titles) {
+    const armed = armWatchingTask(doc, { task: { title } }, hook, at, newId)
+    doc = armed.doc
+    ids.push(armed.task.id)
+  }
+  return { doc, ids }
+}
+/**
+ * A board of `titles` and one saved poll watch. Updated, Task Board v4: each title is a watching task armed with that
+ * watch at START (`kind` 'work': an in_progress work task instead); `run(attempt)` answers each poll; `deliverable()` stands for
  * "Fishball reads idle and is not paused"; `refuse(attempt)` (1-based over every notify call) makes core reject that
  * call (a transient failure; default none); `onCommit(doc)` sees each committed board. `notices` are the calls core
  * accepted, `attempts` every call. Answers the fixture's handles.
  */
-export function schedulerFixture(t, { titles = ['Watchable task'], run, deliverable = () => true, refuse = () => false, onCommit } = {}) {
+export function schedulerFixture(t, { titles = ['Watchable task'], kind = FIXTURE_KIND.watching, run, deliverable = () => true, refuse = () => false, onCommit } = {}) {
   const newId = ids()
   const saved = saveWatch(emptyDoc(), WATCH, { at: START, newId })
-  const added = addTasks(saved.doc, { tasks: titles.map((title) => ({ title })) }, START, newId)
-  const store = memoryStore(added.doc, onCommit)
-  const taskIds = added.created.map(({ id }) => id)
+  const seeded = seedTasks(saved.doc, titles, kind, saved.hook, START, newId)
+  const store = memoryStore(seeded.doc, onCommit)
+  const taskIds = seeded.ids
   const calls = []
   const notices = []
   const attempts = []
@@ -113,7 +133,7 @@ export function schedulerFixture(t, { titles = ['Watchable task'], run, delivera
   }
   let scheduler = makeScheduler()
   const read = (id = taskIds[0]) => store.read().tasks.find((task) => task.id === id)
-  /** Fishball's manual change of `id` to `status` (`extra` adds members, e.g. a block); arms the saved watch for watching. */
+  /** Fishball's manual change of `id` to `status` (`extra` adds members, e.g. a block); watching re-arms the saved watch. */
   const update = async (status, id = taskIds[0], extra = {}) => {
     await store.change((doc) => updateTask(doc, {
       id, status, ...(status === 'watching' && { watch: { hookId: saved.hook.id } }), ...extra,
@@ -135,6 +155,7 @@ export function schedulerFixture(t, { titles = ['Watchable task'], run, delivera
     doc: () => store.read(),
     /** The scheduler's hold of one task (a close holds its task); answers the release. */
     hold: (id) => scheduler.hold(id),
+    /** v4: re-arms the watching task `id` with the saved watch (a new arm; it was created armed at START). */
     arm: (id) => update('watching', id),
     advance: (timeMs) => { at += timeMs },
     now: () => at,

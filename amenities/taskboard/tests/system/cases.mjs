@@ -33,7 +33,7 @@ export function refused(out, code, { taskId, from, to } = {}) {
   if (taskId !== undefined) assert.equal(out.taskId, taskId)
   if (from !== undefined) assert.equal(out.from, from)
   if (to !== undefined) assert.equal(out.to, to)
-  if ([CODE.startViaAttach, CODE.inProgressViaRunning, CODE.stillRunning, CODE.stateUnknown, CODE.notAllowed, CODE.waitingForOwner].includes(code)) {
+  if ([CODE.inProgressViaRunning, CODE.stillRunning, CODE.stateUnknown, CODE.notAllowed, CODE.waitingForOwner].includes(code)) {
     assert.ok(Array.isArray(out.allowed), 'allowed: ' + json(out))
     assert.equal(typeof out.hint, 'string', 'hint: ' + json(out))
   }
@@ -77,12 +77,9 @@ export async function listPage(tb, count, keep = [], target = TARGET.a) {
   const restore = async () => { tb.listed.set(target.targetId, before); await tb.sessions(target, before) }
   return { ids: listed.map((s) => s.sessionId), restore }
 }
-/** NTW: an in_progress task with no attachment (attach an idle session, then detach it). Answers its id. */
+/** NTW: an in_progress task with no attachment (v4: created in_progress, never attached). Answers its id. */
 export async function inProgressUnattached(tb, label) {
-  const id = await tb.addOne(FIXTURE.title(label))
-  const { bindingId } = await tb.attach(id, await worker(tb), TARGET.a.targetId)
-  await tb.ok(TOOL.detach, { taskId: id, bindingId })
-  return id
+  return tb.addOne(FIXTURE.title(label), { status: STATUS.inProgress })
 }
 /** PW R1 b: a blocked task whose dependency hook resolved (blocked, block.unlockedAt set). Answers its id. */
 export async function unlockedBlocked(tb, label) {

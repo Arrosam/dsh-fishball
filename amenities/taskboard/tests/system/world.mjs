@@ -8,7 +8,7 @@ import path from 'node:path'
 import { after } from 'node:test'
 import { bootWorld, newHome, removeHome } from 'fishball-test-helpers/dsh-world'
 import { sleep, until } from 'fishball-test-helpers/wait'
-import { FAKE_CORE, PROJECT, ROUTE, STATUS, STORE, SUBJECT, TARGET, TOOL, TURN_END, WAIT, WAKE_GAP_MS } from './constants.mjs'
+import { AUTHORED, FAKE_CORE, PROJECT, ROUTE, STATUS, STORE, SUBJECT, TARGET, TOOL, TURN_END, WAIT, WAKE_GAP_MS, WATCH } from './constants.mjs'
 
 export const json = (value) => JSON.stringify(value)
 export const pick = (value, keys) => Object.fromEntries(keys.filter((k) => Object.hasOwn(value ?? {}, k)).map((k) => [k, value[k]]))
@@ -76,8 +76,38 @@ export class Taskboard {
     const lines = await this.w.call('logs', {})
     return lines.filter((l) => (l.name === SUBJECT.name && l.type !== LOG.info) || (l.text ?? '').includes(SUBJECT.name + ' (')).slice(-LOG.tail).map((l) => l.name + ' ' + l.type + ': ' + String(l.text).slice(0, LOG.chars))
   }
-  /** taskboard_add of one task into `project` (an ID or exact path; omitted: Default). */
-  async addOne(title, extra = {}, project) { return (await this.ok(TOOL.add, { ...opt('project', project), tasks: [{ title, ...extra }] })).created[0].id }
+  /**
+   * taskboard_add of one task into `project` (an ID or exact path; omitted: Default). v4: a status is required; this
+   * helper sends in_progress (work started now, which wakes Fishball while no session runs) unless `extra.status` is given.
+   */
+  async addOne(title, extra = {}, project) { return (await this.ok(TOOL.add, { ...opt('project', project), tasks: [{ title, status: STATUS.inProgress, ...extra }] })).created[0].id }
+  /** v4: a quiet work task: created blocked on a pending time hook (AUTHORED.block; `extra.block` replaces it). */
+  addBlocked(title, extra = {}, project) { return this.addOne(title, { status: STATUS.blocked, block: AUTHORED.block, ...extra }, project) }
+  /**
+   * v4 §2.2: taskboard_write_watch_hook {instruction, task, sourceTaskId?}; the scripted subagent answers `output`
+   * (default WATCH.armedOutput: a far timer that stays armed). Answers the result {ok, revision, hook, task} and `id`.
+   */
+  async watchTask(task, { output = WATCH.armedOutput(task.title + ' hook'), sourceTaskId, instruction = WATCH.instruction } = {}) {
+    await this.call('fakeWatchOutput', { output })
+    const out = await this.ok(TOOL.writeWatchHook, { instruction, task, ...opt('sourceTaskId', sourceTaskId) })
+    return { ...out, id: out.task?.id }
+  }
+  /** v4: taskboard_write_watch_hook {instruction, taskId} re-arming the watching task `taskId` with a new hook. */
+  async rearmByHook(taskId, { output = WATCH.armedOutput('rearm hook ' + taskId), sourceTaskId, instruction = WATCH.instruction } = {}) {
+    await this.call('fakeWatchOutput', { output })
+    return this.ok(TOOL.writeWatchHook, { instruction, taskId, ...opt('sourceTaskId', sourceTaskId) })
+  }
+  /**
+   * v4: a watching task (fields `task`) whose taskDone watch fires: a new in_progress source task is marked done, and
+   * the watch reads fired. Answers {id, source, hook, task} (task: the fired watching task).
+   */
+  async firedWatchTask(task) {
+    const source = await this.addOne(task.title + ' source')
+    const made = await this.watchTask(task, { output: WATCH.doneOutput(task.title + ' hook'), sourceTaskId: source })
+    await this.ok(TOOL.update, { id: source, status: STATUS.done })
+    const fired = await this.taskWhen(made.id, (t) => t.watch?.state === WATCH.state.fired, 'the watch fired on its source\'s done')
+    return { id: made.id, source, hook: made.hook, task: fired }
+  }
   async read(taskIds) { return this.ok(TOOL.read, opt('taskIds', taskIds)) }
   async task(id) { return (await this.read([id])).tasks.find((t) => t.id === id) }
   async attach(taskId, sessionId, target) { return this.ok(TOOL.attach, { taskId, sessionId, ...opt('target', target) }) }

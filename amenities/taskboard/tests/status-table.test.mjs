@@ -1,9 +1,9 @@
-// System rows of the status table (C §3.1, the user's decisions of 2026-11-30; the full matrix is rules.test.mjs):
-// manual moves through the transport, the view's allowed list, closed tasks never moved by sessions, the host's moves
-// by a running session and the wait's end.
+// System rows of the status table (C §3.1, the user's decisions of 2026-11-30, as Task Board v4 rewrote it per kind;
+// the full matrix is rules.test.mjs): manual moves through the transport, the view's allowed list, closed tasks never
+// moved by sessions, the host's moves by a running session and the wait's end, and v4's watching task table.
 import assert from 'node:assert/strict'
-import { CLOSED_STATUSES, CODE, OPEN_STATUSES, SESSION_STATE, STATUS, TABLE, TOOL, WAITING } from './system/constants.mjs'
-import { inputs, statusChange, refused, row, setWorker } from './system/cases.mjs'
+import { CLOSED_STATUSES, CODE, FIXTURE, KIND, OPEN_STATUSES, RETIRED_STATUS, SESSION_STATE, STATUS, TABLE, TARGET, TOOL, WAITING, WATCH, WATCH_TABLE } from './system/constants.mjs'
+import { inputs, statusChange, refused, refusedWith, row, setWorker, worker } from './system/cases.mjs'
 import { answered, ask, blockedByWait, stateIs, taskAt, waitingFrom } from './system/waiting.mjs'
 import { json, sharedWorld } from './system/world.mjs'
 
@@ -13,7 +13,7 @@ const sorted = (list) => [...list].sort()
 /** C §3.1 rule 2 / rule 5: the code of a manual from → to with no lock, or undefined when allowed or a no-op. */
 function codeOf(from, to) {
   if (to === from) return undefined
-  if (to === STATUS.inProgress) return from === STATUS.todo ? CODE.startViaAttach : CODE.inProgressViaRunning
+  if (to === STATUS.inProgress) return CODE.inProgressViaRunning
   return TABLE[from].includes(to) ? undefined : CODE.notAllowed
 }
 /** The task's status, version and activity length: what a host move would change. */
@@ -23,7 +23,7 @@ const footprint = (t) => [t.status, t.version, t.activity?.length]
 const MANUAL_CELLS = Object.freeze([
   [STATUS.inProgress, STATUS.blocked], [STATUS.blocked, STATUS.awaitingReview], [STATUS.dropped, STATUS.done],
   [STATUS.inProgress, STATUS.inProgress], [STATUS.blocked, STATUS.blocked], [STATUS.awaitingReview, STATUS.awaitingReview],
-  [STATUS.todo, STATUS.inProgress], [STATUS.done, STATUS.inProgress], [STATUS.todo, STATUS.blocked], [STATUS.todo, STATUS.done], [STATUS.awaitingReview, STATUS.done],
+  [STATUS.blocked, STATUS.inProgress], [STATUS.done, STATUS.inProgress], [STATUS.inProgress, STATUS.watching], [STATUS.done, STATUS.blocked], [STATUS.awaitingReview, STATUS.done],
 ].map(([from, to]) => [from + ' → ' + to, from, to]))
 row(world, 'TBT-DT-01', 'transport cells', 'taskboard_update with an idle attached session: ' + MANUAL_CELLS.map(([label, from, to]) => label + ' ' + (codeOf(from, to) ?? (to === from ? 'no-op' : 'allowed'))).join(', ') + '; a refusal lists allowed = the table row and changes nothing (nor the title sent along); a same-status block / review write replaces it (version + 1)', async (tb) => {
   await inputs(MANUAL_CELLS, async (label, from, to) => {
@@ -40,10 +40,6 @@ row(world, 'TBT-DT-01', 'transport cells', 'taskboard_update with an idle attach
       refused(out, code, { taskId: id, from, to })
       assert.deepEqual(sorted(out.allowed), sorted(TABLE[from]), 'allowed = the table row: ' + json(out.allowed))
       assert.deepEqual([after.status, after.version, after.title, (await tb.read()).revision], [from, before.version, before.title, revision], 'a refusal changes nothing')
-      if (code === CODE.startViaAttach) {
-        assert.match(out.hint, /taskboard_attach/)
-        assert.doesNotMatch(out.hint, /only set dropped/i)
-      }
       return
     }
     assert.equal(out?.ok, true, json(out))
@@ -95,10 +91,10 @@ row(world, 'TBT-DT-02', 'closed × session', '(updated, ST31) a done / dropped t
   })
 })
 
-// Waiting × open status is waiting.test TBW8-DT-01; todo × running is the attach (board TBS-DT-02).
+// Waiting × open status is waiting.test TBW8-DT-01; an attach never moves a status by itself (board TBS-UC-01).
 row(world, 'TBT-DT-04', 'open × running', 'C rule 1: an attached session that runs makes an in_progress (no change), blocked or awaiting_review task in_progress (version up, "<status> → in_progress"); a manager stop meanwhile nudges none of them (running work is no nudge candidate); stopped, each stays in_progress (no rewind)', async (tb) => {
   const tasks = []
-  await inputs(OPEN_STATUSES.filter((s) => s !== STATUS.todo).map((status) => [status]), async (status) => {
+  await inputs(OPEN_STATUSES.map((status) => [status]), async (status) => {
     const { id, s } = await taskAt(tb, status, 'running ' + status)
     await tb.quiet()
     const before = await tb.task(id)
@@ -123,11 +119,82 @@ row(world, 'TBT-DT-04', 'open × running', 'C rule 1: an attached session that r
   await tb.quiet()
   await inputs(tasks, async (status, id) => assert.equal((await tb.task(id)).status, STATUS.inProgress, 'stopping never rewinds the status'))
 })
-row(world, 'TBT-ST-01', 'wait end', '(updated, ST31: from todo an already-waiting session attached to the todo task) C: a todo or awaiting_review task blocked by its waiting session returns to in_progress when the wait ends (nothing running), blockedReason gone', async (tb) => {
-  await inputs([[STATUS.todo], [STATUS.awaitingReview]], async (status) => {
+row(world, 'TBT-ST-01', 'wait end', '(updated, v4: no todo) C: an in_progress or awaiting_review task blocked by its waiting session returns to in_progress when the wait ends (nothing running), blockedReason gone', async (tb) => {
+  await inputs([[STATUS.inProgress], [STATUS.awaitingReview]], async (status) => {
     const { id, s } = await waitingFrom(tb, status, 'wait end ' + status)
     await answered(tb, s)
     const t = await tb.taskWhen(id, (x) => x.status === STATUS.inProgress, 'in_progress after the wait')
     assert.ok(!t.blockedReason, json(t.blockedReason))
   })
+})
+// v4 §1.1: the removed statuses at the tool boundary.
+row(world, 'TBT-EP-02', 'todo refused', 'v4: taskboard_update with status "todo" is refused invalid-input naming status, with a hint; nothing changes', async (tb) => {
+  const id = await tb.addBlocked(FIXTURE.title('todo refused'))
+  const before = await tb.read()
+  const out = await tb.tool(TOOL.update, { id, status: RETIRED_STATUS.todo })
+  refusedWith(out, CODE.invalidInput, 'status')
+  assert.equal(typeof out.hint, 'string', 'a hint: ' + json(out))
+  assert.ok(out.hint.trim().length > 0, 'a non-empty hint')
+  assert.deepEqual([(await tb.read()).revision, (await tb.task(id)).status], [before.revision, STATUS.blocked], 'nothing changes')
+})
+row(world, 'TBT-EP-03', 'watch on work', 'v4: a watch payload on a work task (in_progress or blocked, status watching or with its own status) is refused; nothing changes', async (tb) => {
+  const { hook } = await tb.watchTask({ title: FIXTURE.title('hook owner') })
+  const work = [[STATUS.inProgress, await tb.addOne(FIXTURE.title('watch on in_progress'))], [STATUS.blocked, await tb.addBlocked(FIXTURE.title('watch on blocked'))]]
+  await inputs(work.flatMap(([status, id]) => [[status + ' → watching', id, status, STATUS.watching], [status + ' → ' + status, id, status, status]]), async (label, id, status, to) => {
+    const before = await tb.read()
+    const out = await tb.tool(TOOL.update, { id, status: to, watch: { hookId: hook.id } })
+    assert.equal(out?.ok, false, 'refused: ' + json(out))
+    const after = await tb.task(id)
+    assert.deepEqual([after.status, after.watch, (await tb.read()).revision], [status, undefined, before.revision], 'nothing changes: ' + json(after))
+  })
+})
+
+// v4 §1.2: a watching task has two statuses; its table refuses every work status, and sessions never move or lock it.
+const WATCH_CELLS = Object.freeze([STATUS.inProgress, STATUS.blocked, STATUS.awaitingReview, STATUS.done].map((to) => ['watching → ' + to, to, CODE.notAllowed]))
+row(world, 'TBT-DT-05', 'watching table', 'v4: a watching task lists kind watching and allowed = ' + json(WATCH_TABLE.watching) + ' in the view and taskboard_read; ' + WATCH_CELLS.map(([label]) => label).join(', ') + ' are STATUS_TRANSITION_NOT_ALLOWED and change nothing; watching → watching without a watch is refused; with watch {hookId} it re-arms (a new arm, state armed, version + 1); → dropped is allowed; a dropped one lists allowed [] and refuses watching / done', async (tb) => {
+  const made = await tb.watchTask({ title: FIXTURE.title('watching table') })
+  const { id } = made
+  assert.deepEqual([made.task.kind, made.task.status, made.task.watch?.state], [KIND.watching, STATUS.watching, WATCH.state.armed], 'created armed: ' + json(made.task))
+  const view = (await tb.board()).tasks.find((t) => t.id === id)
+  for (const [name, t] of [['board', view], ['read', await tb.task(id)]]) {
+    assert.deepEqual([t.kind, sorted(t.allowed)], [KIND.watching, sorted(WATCH_TABLE.watching)], name + ': ' + json(t))
+  }
+  await inputs(WATCH_CELLS, async (label, to, code) => {
+    const before = await tb.task(id)
+    refused(await tb.tool(TOOL.update, statusChange(id, to)), code, { taskId: id, from: STATUS.watching, to })
+    const after = await tb.task(id)
+    assert.deepEqual([after.status, after.version, after.watch?.id], [STATUS.watching, before.version, before.watch.id], 'nothing changes')
+  })
+  const before = await tb.task(id)
+  assert.equal((await tb.tool(TOOL.update, { id, status: STATUS.watching }))?.ok, false, 'watching → watching needs a watch')
+  assert.equal((await tb.task(id)).version, before.version, 'that refusal changes nothing')
+  await tb.ok(TOOL.update, { id, status: STATUS.watching, watch: { hookId: made.hook.id } })
+  const rearmed = await tb.task(id)
+  assert.deepEqual([rearmed.status, rearmed.watch?.state, rearmed.watch?.hookId, rearmed.version], [STATUS.watching, WATCH.state.armed, made.hook.id, before.version + 1], json(rearmed))
+  assert.notEqual(rearmed.watch.id, before.watch.id, 'a re-arm is a new arm')
+  await tb.ok(TOOL.update, { id, status: STATUS.dropped })
+  const dropped = (await tb.board()).tasks.find((t) => t.id === id)
+  assert.deepEqual([dropped.status, dropped.allowed], [STATUS.dropped, WATCH_TABLE.dropped], json(dropped))
+  for (const to of [STATUS.watching, STATUS.done]) {
+    const out = await tb.tool(TOOL.update, to === STATUS.watching ? { id, status: to, watch: { hookId: made.hook.id } } : { id, status: to })
+    refused(out, CODE.notAllowed, { taskId: id, from: STATUS.dropped, to })
+  }
+})
+row(world, 'TBT-DT-06', 'watching × sessions', 'v4: sessions never move a watching task: an attached session that runs, then waits on the owner, leaves it watching (no in_progress, no blocked / waiting_for_owner, version unchanged) and locks nothing (allowed stays [dropped], no lock); dropping it while one runs is allowed', async (tb) => {
+  const { id } = await tb.watchTask({ title: FIXTURE.title('watching sessions') })
+  const s = await worker(tb, { pendingInteraction: false })
+  await tb.attach(id, s, TARGET.a.targetId)
+  const attached = await tb.task(id)
+  assert.equal(attached.status, STATUS.watching, 'an attach alone never changes the status')
+  for (const [label, flags, state] of [['running', { running: true, pendingInteraction: false }, SESSION_STATE.running], ['waiting', { running: false, pendingInteraction: true }, SESSION_STATE.waiting], ['running again', { running: true, pendingInteraction: false }, SESSION_STATE.running]]) {
+    await setWorker(tb, s, flags)
+    const t = await tb.taskWhen(id, (x) => x.sessions?.find((y) => y.sessionId === s)?.state === state, label + ': the session reads ' + state)
+    await tb.quiet()
+    const now = await tb.task(id)
+    assert.deepEqual([now.status, now.blockedReason ?? null, now.version], [STATUS.watching, null, attached.version], label + ': unchanged: ' + json(now))
+    const view = (await tb.board()).tasks.find((x) => x.id === id)
+    assert.deepEqual([view.allowed, view.lock], [WATCH_TABLE.watching, undefined], label + ': no lock: ' + json([view.allowed, view.lock, t.status]))
+  }
+  const out = await tb.tool(TOOL.update, { id, status: STATUS.dropped })
+  assert.equal(out?.ok, true, 'drop while a session runs: ' + json(out))
 })

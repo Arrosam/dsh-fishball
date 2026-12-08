@@ -13,7 +13,7 @@ function counted(t, options) {
   return { fixture, seen }
 }
 
-test('R4: after the stop is recorded, repeated evaluations of an idle board of todo tasks rewrite nothing and leave the content equal', async (t) => {
+test('R4: after the stop is recorded, repeated evaluations of an idle board of armed watching tasks (v4: no todo; nothing due) rewrite nothing and leave the content equal', async (t) => {
   const { fixture, seen } = counted(t, { titles: ['a', 'b'] })
   await fixture.evaluate('stop-1')
   const settled = structuredClone(fixture.doc())

@@ -16,13 +16,15 @@ export async function approveBodyOf(tb, id, extra = {}) {
   const { version, review } = await tb.task(id)
   return { taskId: id, expectedVersion: version, reviewId: review?.id ?? APPROVE.noReview, ...extra }
 }
-/** A task back to todo: done by hand if open, then the owner's Reopen. Answers its answer. */
-export async function backToTodo(tb, id) {
+/** v4: a task reopened by the owner (to in_progress): done by hand if open, then the owner's Reopen. Answers its answer. */
+export async function reopenTask(tb, id) {
   if (![STATUS.done, STATUS.dropped].includes((await tb.task(id)).status)) await tb.ok(TOOL.update, { id, status: STATUS.done })
   const r = await reopen(tb, await reopenBodyOf(tb, id))
   assert.equal(r.status, ROUTE.status.ok, 'precondition: the owner reopens the task: ' + r.text)
   return r
 }
+/** The v3.2 name of reopenTask (Reopen gave todo then); kept so callers keep working. */
+export const backToTodo = reopenTask
 /** ST31 (C §3.1): a close answer {ok, revision, task, sessions:[{bindingId, sessionId, targetId, outcome}]}; answers the sessions by id. */
 export function closeAnswer(out, id, status) {
   assert.deepEqual([out?.ok, typeof out?.revision, out?.task?.id, out?.task?.status, Array.isArray(out?.sessions)], [true, 'number', id, status, true], 'close answer: ' + json(out))
@@ -48,17 +50,19 @@ export async function unchanged(tb, before, id) {
   assert.deepEqual([b?.status, b?.version, b?.sessions?.length], [a?.status, a?.version, a?.sessions?.length], 'the task is unchanged')
 }
 export const activityHas = (task, text, kind) => (task?.activity ?? []).some((a) => (kind === undefined || a.kind === kind) && String(a.text ?? '').includes(text))
-/** A closed task without sessions by legal manual moves: todo → dropped (→ done), into `project` (omitted: Default). */
+/**
+ * A closed task without sessions by legal manual moves: created blocked on a pending hook (quiet, v4) → dropped (→ done),
+ * into `project` (omitted: Default).
+ */
 export async function closedTask(tb, label, status, { project } = {}) {
-  const id = await tb.addOne(FIXTURE.title(label), {}, project)
+  const id = await tb.addBlocked(FIXTURE.title(label), {}, project)
   await tb.ok(TOOL.update, { id, status: STATUS.dropped })
   if (status !== STATUS.dropped) await tb.ok(TOOL.update, statusChange(id, status))
   return id
 }
-/** An open task of `status`: todo has no session; the others an idle attached one (then blocked / awaiting_review by hand). */
+/** An open work task of `status` with an idle attached session (created in_progress, then blocked / awaiting_review by hand). */
 export async function openTask(tb, label, status, { title = FIXTURE.title(label), project } = {}) {
   const id = await tb.addOne(title, {}, project)
-  if (status === STATUS.todo) return id
   await tb.attach(id, await worker(tb), TARGET.a.targetId)
   if (status !== STATUS.inProgress) await tb.ok(TOOL.update, statusChange(id, status))
   return id
@@ -147,20 +151,19 @@ export function versionedWriteRefusals(world, { id, route, call, subject, body, 
 
 export async function reopenWakes(tb, id, mark) { await tb.quiet(); return tb.wakesOf(id, mark) }
 /**
- * F: exactly one reopen wake naming `id` since `mark`: the todo entry and (when given) the instruction on its own line.
- * The wake prompt optimization: the entry's lettered options list only a todo task's allowed moves (watching, dropped;
- * never awaiting_review) and the start by taskboard_attach.
+ * F: exactly one reopen wake naming `id` since `mark`: the in_progress entry (v4: Reopen → in_progress) and (when
+ * given) the instruction on its own line. The entry is unattended in_progress work: its lettered options attach a
+ * session (taskboard_attach) and offer the table's moves (blocked, dropped).
  */
 export async function assertOneReopenWake(tb, id, mark, instruction) {
   const wakes = await reopenWakes(tb, id, mark)
   assert.equal(wakes.length, 1, 'one reopen wake: ' + json(wakes.map((n) => n.text)))
   const [text, task] = [String(wakes[0].text), await tb.task(id)]
   // V3: the entry head has no percent.
-  for (const part of [task.id, JSON.stringify(task.title), WAKE_ENTRY.head(task.id, task.title, STATUS.todo)]) assert.ok(text.includes(part), 'the wake has ' + part + ': ' + text)
+  for (const part of [task.id, JSON.stringify(task.title), WAKE_ENTRY.head(task.id, task.title, STATUS.inProgress)]) assert.ok(text.includes(part), 'the wake has ' + part + ': ' + text)
   assert.ok(!text.includes(WAKE_ENTRY.percent), 'the wake has no percent: ' + text)
   const options = WAKE_ENTRY.optionLines(WAKE_ENTRY.ofTask(text, task.id).flat()).join('\n')
-  for (const part of [BOARD_WAKE.attachTool, STATUS.watching, STATUS.dropped]) assert.ok(options.includes(part), 'the todo options name ' + part + ': ' + text)
-  assert.ok(!options.includes(STATUS.awaitingReview), 'a todo task cannot move to awaiting_review: ' + text)
+  for (const part of [BOARD_WAKE.attachTool, STATUS.blocked, STATUS.dropped]) assert.ok(options.includes(part), 'the in_progress options name ' + part + ': ' + text)
   if (instruction === undefined) return
   const lines = text.split('\n').filter((l) => l.includes(JSON.stringify(instruction)))
   assert.ok(lines.some((l) => !l.includes(task.id) && !BOARD_WAKE.option.test(l)), 'the instruction JSON-quoted on its own line: ' + text)

@@ -24,8 +24,8 @@ export const BOARD_WAKE = Object.freeze({
   /** Clears when: ending the turn does NOT stop the wake, and the 30 s gap. */
   notStopped: /\bnot stop/i,
   gap: /\b30 ?s\b/,
-  /** The quiet exit names the non-waking choices. */
-  quietChoices: Object.freeze(['blocked', 'watching']),
+  /** The quiet exit names the non-waking choices (v4 §5.2: "choose blocked with a hook"; watching and todo are gone from it). */
+  quietChoices: Object.freeze(['blocked']),
   /** "woken <w>× since <age> ago" on an entry. */
   woken: (w, age) => 'woken ' + w + '× since ' + age + ' ago',
   /** An option line (lettered, possibly indented). */
@@ -37,18 +37,29 @@ export const BOARD_WAKE = Object.freeze({
   repeat: (k) => 'repeat ' + k,
 })
 /**
- * NTW (the user, 2026-12-02: "todo tasks should not wake Fishball"): a todo task's view wake.state is not-actionable;
- * an in_progress task with no running / waiting / unknown session is due. PW: the guide's wake sentences (the lead's
- * wording of 2026-12-05, verbatim in part) and the old wordings, now gone.
+ * NTW: an in_progress task with no running / waiting / unknown session is due (its view wake.state). Updated, v4 (the
+ * owner, 2026-12-09, superseding "todo is passive"): the guide's old todo / watching sentences are gone; it tells
+ * Fishball to create work blocked with a hook unless it staffs it now, and to write a watch hook for an outside event.
+ * PW: the guide's persistent-wake sentence (the lead's wording of 2026-12-05, verbatim in part).
  */
 export const NTW = Object.freeze({
   wakeState: Object.freeze({ notActionable: 'not-actionable', due: 'due' }),
   guide: Object.freeze({
-    wakes: 'todo is passive: it is listed in your context and never starts a turn by itself, unless the user reopened it or sent it back (below).',
-    persistent: 'Unattended in_progress work and a blocked task whose hook resolved wake you again after each of your turns until you resolve them',
-    reopen: 'you are woken with the user\'s instruction (a reopen always has one) after each of your turns until it leaves todo',
-    oldWakes: 'for a todo or in_progress task',
-    oldReopen: 'you are woken once with the user\'s instruction',
+    /** v4 rewrote the sentence's subjects (a fired watching task joins them); its persistent part stays. */
+    persistent: 'wake you again after each of your turns until you resolve them',
+    /** v4 §5.2: what the guide must say ("Create as in_progress only what you staff in this turn. Create everything else blocked with a hook…"). */
+    names: Object.freeze([
+      ['taskboard_write_watch_hook', /taskboard_write_watch_hook/],
+      ['in_progress only for what is staffed now', /in_progress only what you staff in this turn/],
+      ['everything else blocked with a hook', /everything else blocked with a hook/],
+    ]),
+    /** The v3.2 sentences now gone. */
+    gone: Object.freeze([
+      'todo is passive: it is listed in your context and never starts a turn by itself, unless the user reopened it or sent it back (below).',
+      'you are woken with the user\'s instruction (a reopen always has one) after each of your turns until it leaves todo',
+      'for a todo or in_progress task',
+      'you are woken once with the user\'s instruction',
+    ]),
   }),
 })
 /**
@@ -89,4 +100,36 @@ export const WAKE_ENTRY = Object.freeze({
   has: (text, status) => entries(text).some(([head]) => head.includes(statusOf(status))),
   unattended: (text) => entries(text).some((lines) => lines[0].includes(statusOf('in_progress')) && !lines.some((l) => l.trim().startsWith(SESSION_LINE)) && optionLines(lines).some((l) => l.includes(BOARD_WAKE.attachTool))),
   attached: (text) => entries(text).some((lines) => lines[0].includes(statusOf('in_progress')) && lines.some((l) => l.trim().startsWith(SESSION_LINE))),
+})/**
+ * Task Board v4 ("Decisions taken in the build" and the lead's precise requirements, 2026-12-09): the exact pieces of a
+ * fired watching task's wake entry, a reopened (unarmed) one, a dependent unlocked by a fire, a migrated todo task and
+ * the owner's repeated instruction.
+ */
+export const WATCH_WAKE = Object.freeze({
+  /** The entry head of a watching task: '- Task <id> "<title>" (watching…):'. */
+  head: (id, title) => HEAD + id + ' ' + JSON.stringify(title) + ' (watching',
+  /** Why: its watch "<hook title>" (<hook kind>) fired <age> ago: <evidence>. */
+  firedStart: (hookTitle, hookKind) => 'Why: its watch ' + JSON.stringify(hookTitle) + ' (' + hookKind + ') fired ',
+  firedEvidence: (evidence) => ' ago: ' + evidence + '.',
+  reaction: (note) => ' Your reaction when it fires (quoted): ' + JSON.stringify(note),
+  noNote: ' It has no reaction note: react as its title says.',
+  option: Object.freeze({
+    react: 'React now → attach a session with taskboard_attach (with stepId on its procedure) and brief it with the reaction.',
+    reactPrompt: (sessionIds) => 'React → prompt session ' + sessionIds.join(', '),
+    keep: 'Reacted, keep watching → status "watching" with watch {hookId',
+    drop: 'No longer wanted → status "dropped".',
+  }),
+  /** A reopened watching task (no arm). */
+  unarmed: 'it has no armed watch (the owner reopened it).',
+  /** A work task (or step) unlocked by the fire of watching task <id>. */
+  lifted: 'the constraint you set was lifted',
+  liftedBy: (id) => '(watching task ' + id + ' fired), but it is still blocked.',
+  /** A work task's option for an outside event (it replaced the watching option). */
+  workWaitOption: 'Must wait for an outside event → taskboard_write_watch_hook {instruction, task} for a watching task, then status "blocked" with a "dependency" hook on it',
+  /** The Why of a task migrated from todo begins with this. */
+  migratedTodo: 'it was To do before Task Board v4 (no backlog status): start it, block it with a hook, or drop it; ',
+  /** The owner's instruction repeated after each settled stop while its unit awaits Fishball. */
+  ownerRepeat: (k) => 'Task board: repeat ' + k + " of the owner's instruction below",
+  /** The watch notice's wake-cause prefix (one cause per fire: watch:<armId>). */
+  cause: (armId) => 'watch:' + armId,
 })

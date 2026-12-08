@@ -9,7 +9,13 @@ import { ask, stateIs, taskAt, whenBlocked } from './system/waiting.mjs'
 import { failed, isWake, json, sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-owner-approve')
-const NOT_AWAITING = Object.freeze([STATUS.todo, STATUS.inProgress, STATUS.blocked, STATUS.done, STATUS.dropped])
+/** v4: every other work status, and an armed watching task (never under review). */
+const NOT_AWAITING = Object.freeze([STATUS.inProgress, STATUS.blocked, STATUS.done, STATUS.dropped, STATUS.watching])
+/** A task at `status` of NOT_AWAITING (watching: a watching task, armed). */
+async function notAwaiting(tb, status) {
+  if (status === STATUS.watching) return (await tb.watchTask({ title: FIXTURE.title('approve watching') })).id
+  return CLOSED_STATUSES.includes(status) ? closedTask(tb, 'approve ' + status, status) : openTask(tb, 'approve ' + status, status)
+}
 const { released, stopped, failed: couldNotStop } = OWNER.outcome
 
 /** An awaiting_review task without a session, the manager quiet. */
@@ -62,7 +68,7 @@ async function assertDecisionNotice(tb, id, title, mark) {
 
 row(world, 'TBA-EP-01', 'not awaiting review', '(updated, V3) POST approve of a ' + NOT_AWAITING.join(' / ') + ' task is 409 REVIEW_STATUS_CHANGED {status}; no revision, the task unchanged, no notice', async (tb) => {
   await inputs(NOT_AWAITING.map((status) => [status]), async (status) => {
-    const id = await (CLOSED_STATUSES.includes(status) ? closedTask(tb, 'approve ' + status, status) : openTask(tb, 'approve ' + status, status))
+    const id = await notAwaiting(tb, status)
     await tb.quiet()
     const [before, mark] = [await tb.read(), await tb.noticeMark()]
     statusChanged(await approve(tb, await approveBodyOf(tb, id)), status)

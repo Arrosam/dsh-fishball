@@ -35,8 +35,11 @@ export async function listed(tb, project) {
 export const idsOf = (list) => list.map((p) => p.id)
 
 // ---------------------------------------------------------------- a task's procedure
-/** A todo task following `procedure` (an ID or an inline body) in `project` (omitted: Default); answers its id. */
-export const procedureTask = (tb, label, procedure, project) => tb.addOne(FIXTURE.title(label), { procedure }, project)
+/**
+ * A task following `procedure` (an ID or an inline body) in `project` (omitted: Default), created in_progress (v4: stage
+ * 1 opens at once, its steps in_progress with no session) unless `extra.status` says otherwise; answers its id.
+ */
+export const procedureTask = (tb, label, procedure, project, extra = {}) => tb.addOne(FIXTURE.title(label), { procedure, ...extra }, project)
 /** The task's step views by name (a row's step names are unique). */
 export const stepsOf = (task) => Object.fromEntries((task?.procedure?.stages ?? []).flatMap((s) => s.steps).map((s) => [s.name, s]))
 export const stepIdOf = (task, name) => stepsOf(task)[name]?.id
@@ -47,8 +50,8 @@ export function assertStatuses(task, expected, why = 'step statuses') {
   const views = stepsOf(task)
   assert.deepEqual(Object.fromEntries(Object.keys(expected).map((n) => [n, views[n]?.status])), expected, why + ': ' + json(task?.procedure))
 }
-/** A todo task with an inline procedure of `spec` (see stagesOf); answers its id. */
-export const taskWith = (tb, label, spec) => procedureTask(tb, label, bodyOf(label, spec))
+/** A task (in_progress unless `extra.status`) with an inline procedure of `spec` (see stagesOf); answers its id. */
+export const taskWith = (tb, label, spec, extra) => procedureTask(tb, label, bodyOf(label, spec), undefined, extra)
 
 // ---------------------------------------------------------------- steps and their sessions
 /** A new session on target a (`summary` as worker), attached to step `name`; answers {s, bindingId, out}. */
@@ -85,7 +88,7 @@ export async function inReview(tb, id, name) {
 
 /**
  * §0: a started procedure task: the first stage's one step (its first name) staffed and done, so the task has been
- * attached and the second stage's steps are todo. `spec` as stagesOf; answers its id.
+ * attached and the second stage's steps are in_progress with no session (v4). `spec` as stagesOf; answers its id.
  */
 export async function startedTask(tb, label, spec) {
   const id = await taskWith(tb, label, spec)
@@ -105,7 +108,8 @@ export function assertHeading(notice, n) {
  * Step `name` of `task` (as read before the stop: the head's task status and the step's own status) has exactly one
  * entry: the head, its own sessions `sessionIds` (on target a, with the last report `task` shows), its step line (with
  * the judge suffixes of its run, autoJudge, redo note and handoff as `task` shows them), a "Why:" line and lettered
- * options naming the tools for its status (PARALLEL.optionTools); no other step or session line (no sibling).
+ * options naming the tools for its status (PARALLEL.optionTools; v4: an in_progress step with no session is `unstaffed`);
+ * no other step or session line (no sibling).
  * The wake prompt optimization (2026-12-08) replaced the fixed instruction with Why and options and added the head's age
  * and wake count and the last report's age, so the head, session and step lines are matched by their fixed parts.
  */
@@ -126,7 +130,8 @@ export function assertStepEntry(notice, task, name, sessionIds = []) {
   assert.ok(steps[0].startsWith(PARALLEL.stepHead(stepId, name, status)) && steps[0].endsWith(PARALLEL.stepSessions(sessionIds) + JUDGE.suffix({ run, autoJudge, note, handoff })), 'the step line of ' + name + ': ' + steps[0])
   assert.ok(WAKE_ENTRY.why(lines), 'a "Why:" line in the entry of ' + name + ': ' + notice.text)
   const options = WAKE_ENTRY.optionLines(lines).join('\n')
-  for (const tool of PARALLEL.optionTools[status]) assert.ok(options.includes(tool), 'the options of a ' + status + ' step name ' + tool + ': ' + notice.text)
+  const tools = PARALLEL.optionTools[status === PROCEDURE.status.inProgress && sessionIds.length === 0 ? 'unstaffed' : status]
+  for (const tool of tools) assert.ok(options.includes(tool), 'the options of a ' + status + ' step name ' + tool + ': ' + notice.text)
 }
 export const assertNotNamed = (notice, task, name) => assert.deepEqual(entriesOfStep(notice, stepIdOf(task, name)), [], 'step ' + name + ' is not named: ' + notice.text)
 

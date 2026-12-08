@@ -21,7 +21,6 @@ row(world, 'TBW8-DT-01', 'every open status', 'W1/W2/W9: a waiting session force
     const { id, s, before } = await waitingFrom(tb, status, status, status === STATUS.inProgress ? { running: true, runningSubagents: 2 } : {})
     const t = await whenBlocked(tb, id, s)
     assert.notEqual(sessionOf(t, s)?.state, SESSION_STATE.running)
-    // From todo the attach starts the task first (rule 3), so the line may read in_progress → blocked.
     if (status !== STATUS.blocked) assert.ok(t.version > before.version && [status, STATUS.inProgress].some((f) => transitions(t, f, STATUS.blocked) > 0), json(t))
     await answered(tb, s)
     assert.ok(!(await tb.taskWhen(id, (x) => x.status === STATUS.inProgress, 'W2: in_progress')).blockedReason)
@@ -88,7 +87,7 @@ row(world, 'TBW8-ST-03', 'two waiting', 'W2: two sessions wait; one answered →
   await answered(tb, s2)
   await tb.taskWhen(id, (t) => t.status === STATUS.inProgress, 'in_progress once none waits')
 })
-row(world, 'TBW8-EP-02', 'attach a waiting session', 'W4: attaching an already-waiting session to a todo task reports waiting, ends blocked and never wakes Fishball, not even at a stop', async (tb) => {
+row(world, 'TBW8-EP-02', 'attach a waiting session', 'W4: attaching an already-waiting session to a new in_progress task (v4: no todo) reports waiting, ends blocked and never wakes Fishball, not even at a stop', async (tb) => {
   const id = await tb.addOne(FIXTURE.title('attach waiting'))
   await tb.quiet()
   const s = await worker(tb, { pendingInteraction: true })

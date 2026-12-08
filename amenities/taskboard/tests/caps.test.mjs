@@ -10,7 +10,7 @@ import { CAP, LIMITS, LIMIT_REACHED, board as boardWith } from './unit/caps.mjs'
 const WIDE = Object.freeze({ ...LIMITS, maxOpenTasks: 100 })
 const board = (limits = WIDE) => boardWith(limits)
 const TAXDONE = { kind: 'taskDone', title: 'when done' }
-/** n open (todo) tasks. */
+/** n open (in_progress) tasks. */
 const openTasks = (b, n) => Array.from({ length: n }, (_, i) => b.task('open ' + i))
 /** n closed tasks, oldest first. */
 const closedTasks = (b, n) => Array.from({ length: n }, (_, i) => b.close(b.task('closed ' + i)))
@@ -40,6 +40,18 @@ test('R1 BVA: one add of several tasks that would exceed the cap is refused whol
   assert.equal(b.openCount(), CAP.open - 2, 'nothing of it was written')
   assert.equal(b.add(2).code, null, 'exactly cap')
   assert.equal(b.openCount(), CAP.open)
+})
+test('R1 partition (v4): an open watching task counts toward the cap; at the cap creating one is refused limit-reached and saves nothing; a dropped one makes room', () => {
+  const b = board(LIMITS)
+  const hook = b.saveWatch({}).hook.id
+  const watching = b.watching(hook)
+  openTasks(b, CAP.open - 1)
+  assert.equal(b.add().code, LIMIT_REACHED, 'the watching task is open')
+  const before = b.doc
+  assert.equal(b.addWatching(hook).code, LIMIT_REACHED)
+  assert.deepEqual(b.doc, before, 'a refused watching task writes nothing')
+  b.update(watching, { status: 'dropped' })
+  assert.equal(b.add().code, null)
 })
 test('R1 state transition: at the cap an add is refused; closing one open task makes room; reopening is not needed', () => {
   const b = board(LIMITS)
@@ -91,9 +103,8 @@ test('R2 decision table: the oldest closed task survives while an open task depe
 test('R2 decision table: the oldest closed task survives while an armed taskDone watch names it', () => {
   const b = board()
   const target = b.task('watched target')
-  const watcher = b.task('watcher')
   const hook = b.saveWatch(TAXDONE).hook
-  b.arm(watcher, hook.id, { taskId: target })
+  const watcher = b.watching(hook.id, target)
   b.close(target)
   const fillers = closedTasks(b, CAP.closed)
   assert.ok(b.has(target), 'referenced by an armed watch')
@@ -103,8 +114,7 @@ test('R2 decision table: the oldest closed task survives while an armed taskDone
 test('R2 decision table: both referenced and unreferenced closed tasks beyond the cap — only the unreferenced are pruned, oldest first', () => {
   const b = board()
   const dep = b.task('dep'); const wait = b.task('wait'); b.dependOn(wait, dep)
-  const watched = b.task('watched'); const watcher = b.task('watcher')
-  b.arm(watcher, b.saveWatch(TAXDONE).hook.id, { taskId: watched })
+  const watched = b.task('watched'); const watcher = b.watching(b.saveWatch(TAXDONE).hook.id, watched)
   b.close(dep); b.close(watched)
   const fillers = closedTasks(b, CAP.closed + 1)
   assert.ok(b.has(dep) && b.has(watched))
@@ -141,33 +151,32 @@ test('R3 BVA: cap-1 and cap definitions are kept as written; cap+1 prunes exactl
 test('R3 decision table: an arm-referenced oldest definition is skipped, the next oldest is pruned', () => {
   const b = board()
   const hooks = saveAll(b, CAP.hooks)
-  b.arm(b.task('armed'), hooks[0])
+  b.watching(hooks[0])
   const [added] = saveAll(b, 1)
   assert.deepEqual(b.hookIds(), [hooks[0], hooks[2], added])
 })
 test('R3 decision table: every definition referenced — the write is refused limit-reached and changes nothing', () => {
   const b = board()
   const hooks = saveAll(b, CAP.hooks)
-  hooks.forEach((id) => b.arm(b.task('armed'), id))
+  hooks.forEach((id) => b.watching(id))
   const before = b.doc
   assert.equal(b.saveWatch(POLL).code, LIMIT_REACHED)
   assert.deepEqual(b.doc, before)
 })
-test('R3 state transition: re-arming a task on another definition releases the old one, which can then be pruned so the write succeeds', () => {
+test('R3 state transition: re-arming a watching task on another definition releases the old one, which can then be pruned so the write succeeds', () => {
   const b = board()
   const hooks = saveAll(b, CAP.hooks)
-  const armed = hooks.map((id) => { const t = b.task('armed'); b.arm(t, id); return t })
+  const armed = hooks.map((id) => b.watching(id))
   assert.equal(b.saveWatch(POLL).code, LIMIT_REACHED)
   // "Arm or replace a watch": the second arm of a task replaces its first, so hooks[1] has no arm left once armed[1] moves to hooks[0].
   b.arm(armed[1], hooks[0])
   assert.equal(b.saveWatch(POLL).code, null)
   assert.ok(!b.hookIds().includes(hooks[1]) && b.hookIds().includes(hooks[0]) && b.hookIds().includes(hooks[2]))
 })
-test('R3 equivalence (confirmed with the lead): a closed task that still carries its watch keeps the definition protected from pruning', () => {
+test('R3 equivalence (confirmed with the lead): a closed (dropped) watching task that still carries its watch keeps the definition protected from pruning', () => {
   const b = board()
   const hooks = saveAll(b, CAP.hooks)
-  const holder = b.task('holder')
-  b.arm(holder, hooks[0])
+  const holder = b.watching(hooks[0])
   b.update(holder, { status: 'dropped' })
   const [added] = saveAll(b, 1)
   assert.deepEqual(b.hookIds(), [hooks[0], hooks[2], added], 'the oldest definition is still named by a task, so the next oldest went')

@@ -9,7 +9,8 @@ export const PROCEDURE = Object.freeze({
   action: Object.freeze({ list: 'list', create: 'create', update: 'update', delete: 'delete' }),
   step: Object.freeze({ done: 'done', skip: 'skip', redo: 'redo', revise: 'revise', block: 'block' }),
   /** §0 (the owner, m06828–m06870): a step is a task-like unit with a task status, or pending (a later stage) or skipped. */
-  status: Object.freeze({ pending: 'pending', todo: 'todo', inProgress: 'in_progress', blocked: 'blocked', awaitingReview: 'awaiting_review', done: 'done', skipped: 'skipped' }),
+  /** v4 §4: steps lose todo (a stage opens, a redo and a step's Send back give in_progress). */
+  status: Object.freeze({ pending: 'pending', inProgress: 'in_progress', blocked: 'blocked', awaitingReview: 'awaiting_review', done: 'done', skipped: 'skipped' }),
   /** §0: reviews carry their kind; an ended step keeps the owner's last decision. */
   reviewKind: Object.freeze({ step: 'step', final: 'final' }),
   decision: Object.freeze({ approved: 'approved', sentBack: 'sent_back' }),
@@ -38,6 +39,5 @@ export const PROCEDURE = Object.freeze({
     reviewStage: (n, of, step) => 'Review stage ' + n + '/' + of + ': ' + step,
     accept: 'Accept',
     stage: (n, of) => 'Stage ' + n + '/' + of,
-    staffing: (n, of) => 'Stage ' + n + '/' + of + ' · staffing',
   }),
 })

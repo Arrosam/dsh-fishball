@@ -8,7 +8,9 @@ import { boardTab } from './view/page.mjs'
 const UI = Object.freeze({ slot: 'fishball.waiting.row', sendBack: '/api/fishball-taskboard/send-back', approve: '/api/fishball-taskboard/approve',
   action: Object.freeze({ approve: 'approve', sendBack: 'send-back', confirm: 'confirm-send-back' }), method: 'POST', ok: 200,
   feedback: 'Why was the last fixture row excluded?', taskId: 't_fbtest_1', reviewId: 'r_fbtest_1', version: 4,
-  title: 'Check synthetic reconciliation', what: 'Inspect the fixtures', how: 'Compare both report totals' })
+  title: 'Check synthetic reconciliation', what: 'Inspect the fixtures', how: 'Compare both report totals',
+  /** Task Board v4 §7: Send back's field hint (the task goes back to In progress, no longer To do). */
+  placeholder: 'Reason or question for Fishball (the task goes back to In progress)' })
 
 for (const decision of ['sendBack', 'approve']) {
   test('TBPICK-REVIEW-UI: ' + decision + ' uses the exact displayed review identity', async (t) => {
@@ -31,6 +33,7 @@ for (const decision of ['sendBack', 'approve']) {
     if (decision === 'sendBack') {
       const field = findAll(tree(), (n) => n.tag === 'textarea')[0]
       assert.ok(field, 'Send back opens a free-text field for a reason or question')
+      assert.equal(field.props.placeholder, UI.placeholder, 'the v4 field hint')
       assert.ok(action('confirm')?.props.disabled, 'blank feedback is not actionable')
       assert.deepEqual(calls(), [])
       edit(field, UI.feedback)
