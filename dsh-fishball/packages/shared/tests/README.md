@@ -20,6 +20,7 @@ node scripts/test.mjs fishball-shared --file=core-missing
 | `session-running.test.mjs` | [session-running/](<session-running/cases.mjs>): running and waiting summaries | SR-UC-01, SR-DT-01, SW-DT-01, SW-EP-02, SW-ST-01 |
 | `wall-clock.test.mjs` | [wall-clock/](<wall-clock/cases.mjs>): calendar arithmetic over IANA zones | WC-EP-01..05, WC-BVA-01..03, WC-DT-01 |
 | `notify-transport.test.mjs` | [notify-transport/](<notify-transport/cases.mjs>): best-effort sidebar notices | NT-UC-01, NT-DT-01/02, NT-EP-01..04, NT-ST-01, NT-BVA-01 |
+| `wake-notice.test.mjs` | [wake-notice/](<wake-notice/cases.mjs>): the shape of a repeating wake, its option letters and ages | WN-UC-01, WN-BVA-01, WN-EP-01/02, WN-DT-01 |
 
 Each area's sources and oracles are in its `constants.mjs`; each `cases.mjs` header lists what its
 ids cover. The one cross-package seam row (UI-UC-07 "E1 drift": SEAM_STATUS's restated words equal
@@ -37,7 +38,7 @@ observed in their suites.
   `appReady` stand-in with DSH's `onReady(fn) → dispose` shape. FOLLOW-ST-02 row 8 (events while
   attach runs: the same instance, a replacement, a removal, the row's disposal) uses a synchronous
   stand-in host, because cordis cannot change a provider inside a listener call.
-- **wall-clock:** pure calls with frozen inputs; expected instants worked out by hand from published
+- **wall-clock, wake-notice:** pure calls with frozen inputs; expected instants worked out by hand from published
   UTC offsets, never from the subject.
 - **notify-transport:** a fake targets port recording `callTool` and answering scripted outcomes; no
   network or timers; failures read after `settle()`.

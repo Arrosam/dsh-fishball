@@ -21,6 +21,7 @@ shared across the two sides.
 | `wall-clock` | calendar arithmetic over IANA zones: plain dates, local wall-clock instants (gap → none, overlap → earlier) | fishball-core's reminders, fishball-mail-triage's digests |
 | `notify-transport` | best-effort sidebar notices over embed-UI: parent or connected targets, epoch-bound, no retry, clipped to 4000 code points | fishball-core's asks, fishball-taskboard's notices |
 | `recommended` | Fishball's curated recommended plugins: `RECOMMENDED_PLUGINS`, `RECOMMENDED_CATEGORY`, `recommendedList()` | fishball-core's persona, fishball-ui's Recommended tab |
+| `wake-notice` | the one shape of a repeating wake (`wakeNotice`: headline, Why now, Clears when, items, lettered options, quiet exit), `letteredOptions`, `ageText`, `WAKE_NOTICE` labels | fishball-core's undecided-request reminder, fishball-taskboard's wakes, fishball-heartbeat's text |
 
 ### Binding an amenity to core
 
