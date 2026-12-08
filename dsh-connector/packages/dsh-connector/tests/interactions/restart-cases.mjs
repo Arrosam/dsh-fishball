@@ -63,8 +63,10 @@ export function registerRestartCases(sdk) {
   row(sdk, 'IX-SET-01', 'EP (settings schema and defaults)', `the settings hold exactly tokens, approval, ${SURFACE.settings.disabledOverrides}, ${Object.keys(RELAYED.kept).join(', ')}; limits retain their defaults, ${SURFACE.settings.disabledOverrides} is []; no ${REQUESTS} section`, async () => {
     const w = await world(sdk)
     const { value: v } = await w.settings()
-    assert.deepEqual(Object.keys(v).sort(), [SET.tokens, SET.approval, SURFACE.settings.disabledOverrides, ...Object.keys(RELAYED.kept)].sort())
-    for (const [k, d] of Object.entries(RELAYED.kept)) assert.equal(v[k], d, k)
+    // approvalPendingPerClient (security review 2026-12-08 F1) joins the kept limits, default 16.
+    const kept = { ...RELAYED.kept, approvalPendingPerClient: 16 }
+    assert.deepEqual(Object.keys(v).sort(), [SET.tokens, SET.approval, SURFACE.settings.disabledOverrides, ...Object.keys(kept)].sort())
+    for (const [k, d] of Object.entries(kept)) assert.equal(v[k], d, k)
     assert.deepEqual(v[SURFACE.settings.disabledOverrides], [])
   })
   row(sdk, 'IX-SET-02', 'EP (removed fields)', `none of ${RELAYED.removed.join(', ')} is a setting; no routing.agentToken (${DECISION_TEXT.q5}); no requests.${REMOVED_REQUESTS.join(' / ')} in the value or the schema (NO-DIRECT-TO-USER part 2, H1, H2)`, async () => {
