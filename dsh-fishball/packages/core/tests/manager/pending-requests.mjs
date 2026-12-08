@@ -24,7 +24,10 @@
  *   turn reminds again while requests remain.
  *
  * Level: unit, the exported function over a fake agent scope (its 'session/event' listeners), a fake target
- * port answering K1-shaped results, and recording notify / logger.
+ * port answering K1-shaped results, and recording notify / logger (./pending-world.mjs, shared with the
+ * PEND-WN rows of ./pending-notice.mjs). The wake prompt optimization (2026-12-08) changed the text's
+ * shape, not these rows' facts: each request's first line still carries target, session, quoted title,
+ * kind and id, and ask_user / question_answer / approval_answer still appear.
  *
  * Techniques: UC (PEND-UC-01), DT (PEND-DT-01 source kinds, PEND-DT-02 turn-end reasons, PEND-DT-03 read
  * failures), EP (PEND-EP-01 kinds, PEND-EP-02 target states, PEND-EP-03 other sessions, PEND-EP-04 failing
@@ -32,136 +35,14 @@
  * ST (PEND-ST-01 turns over time).
  */
 import assert from 'node:assert/strict'
-import path from 'node:path'
 import test from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { importBound } from 'fishball-test-helpers/bind'
 import { caseName } from 'fishball-test-helpers/cases'
-import { until } from 'fishball-test-helpers/wait'
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
 import { TOOL } from 'fishball-test-helpers/connector-contract/mcp-schema'
+import { A, B, R, T, onePlan, request, session, target, watched } from './pending-world.mjs'
 
-/** The requirements' words; the rest is fixture data. */
-const R = Object.freeze({
-  entry: path.join(import.meta.dirname, '..', '..', 'src', 'manager', 'pending-requests.js'),
-  pluginId: 'fishball-core-pending-requests',
-  sessionEvent: 'session/event',
-  type: Object.freeze({ turnStart: 'turn/start', turnEnd: 'turn/end', userMessage: 'user/message' }),
-  workSources: Object.freeze(['user', 'fishball-event', 'schedule']),
-  nonWorkSources: Object.freeze(['time-context', 'runtime-context', 'compact-checkpoint']),
-  notice: 'fishball-notice',
-  otherNoticePlugin: 'fishball-heartbeat',
-  listLimit: 100,
-  kind: Object.freeze({ permission: 'permission request', question: 'question', planReview: 'plan review' }),
-  answerTools: Object.freeze(['question_answer', 'approval_answer']),
-  askTool: 'ask_user',
-  planIntent: 'plan-review',
-  reason: Object.freeze({
-    completed: { kind: 'completed' },
-    stopped: { kind: 'aborted', reason: { kind: 'user' } },
-    disposed: { kind: 'aborted', reason: { kind: 'disposed' } },
-    hook: { kind: 'aborted', reason: { kind: 'hook', reason: 'fbtest-hook' } },
-    parent: { kind: 'aborted', reason: { kind: 'parent' } },
-    error: { kind: 'error', error: { message: 'fbtest', code: 'UNKNOWN' } },
-    maxTokens: { kind: 'max-tokens' },
-  }),
-  refused: Object.freeze({ ok: false, code: 'operation-failed' }),
-  fault: 'fbtest: injected callTool fault',
-  managerSession: 'fbtest-fishball-manager',
-  otherSession: 'fbtest-other-session',
-  waitMs: 5000, pollMs: 10, quietMs: 150,
-})
-const T = { timeout: 30000 }
 const row = (id, part, title, fn) => test(caseName(id, part, title), T, fn)
-
-const target = (letter, { state = SEAM_TARGETS.state.connected, name = 'FBTEST-DSH-' + letter.toUpperCase() } = {}) => Object.freeze({
-  targetId: 't-' + letter.repeat(16), endpointEpoch: 'e-' + letter.repeat(16), name, serverName: name, kind: SEAM_TARGETS.kind.remote, state,
-})
-const A = target('a')
-const B = target('b')
-let made = 0
-/** A live request descriptor (K1 `descriptor`) of `kind`: 'permission', 'question' or 'plan'. */
-function request(kind) {
-  made += 1
-  const approvalId = (kind === 'permission' ? 'apr_' : 'qst_') + String(made).padStart(32, '0')
-  const base = { approvalId, offerId: approvalId + '.r1', prompt: 'FBTEST prompt ' + made, choices: [], title: 'x', at: 0, toolName: 'bash', callId: null, reason: '', quotes: [] }
-  if (kind === 'permission') return { ...base, kind: 'approval' }
-  const intent = kind === 'plan' ? { intent: { kind: R.planIntent, approve: 'Approve' } } : {}
-  return { ...base, kind: 'question', questions: [{ id: 'q' + made, question: 'FBTEST question?', ...intent }] }
-}
-const session = (id, title) => ({ sessionId: id, title, workspaceId: null, running: false, runningSubagents: 0, pendingInteraction: true })
-
-/**
- * The fake world: `plan` maps targetId → {sessions: [{session, approvals | refused | throws}], refused?, throws?}.
- * Returns the module's inputs and the recordings.
- */
-function worldOf(views, plan = {}) {
-  const calls = []
-  const notified = []
-  const warnings = []
-  const listeners = new Set()
-  const managerSession = { id: R.managerSession }
-  const notifyState = { failures: 0 }
-  const targets = {
-    list: () => ({ version: SEAM_TARGETS.snapshotVersion, targets: views.map((v) => ({ ...v })) }),
-    async callTool(source, name, args) {
-      calls.push({ targetId: source?.targetId, endpointEpoch: source?.endpointEpoch, name, args: structuredClone(args) })
-      const p = plan[source?.targetId] ?? { sessions: [] }
-      if (name === TOOL.sessionsList) {
-        if (p.throws) throw new Error(R.fault)
-        if (p.refused) return R.refused
-        return { ok: true, sessions: p.sessions.map((s) => s.session) }
-      }
-      if (name === TOOL.approvalsList) {
-        const s = p.sessions.find((x) => x.session.sessionId === args?.sessionId)
-        if (s?.throws) throw new Error(R.fault)
-        if (s?.refused) return R.refused
-        return { ok: true, approvals: structuredClone(s?.approvals ?? []) }
-      }
-      return { ok: true }
-    },
-  }
-  const agentCtx = {
-    on(name, fn) {
-      assert.equal(name, R.sessionEvent, 'subscribed to ' + name)
-      listeners.add(fn)
-      return () => listeners.delete(fn)
-    },
-  }
-  let seq = 0
-  const emit = (subject, type, data) => { seq += 1; for (const fn of [...listeners]) fn(subject, { type, seq, time: Date.now(), data }) }
-  const world = {
-    calls, notified, warnings, notifyState, listeners, managerSession,
-    agentCtx, agent: { id: R.managerSession, session: managerSession }, targets,
-    async notify(input) {
-      notified.push(structuredClone(input))
-      if (notifyState.failures > 0) { notifyState.failures -= 1; throw new Error(R.fault) }
-      return { ok: true }
-    },
-    logger: { warn: (...args) => warnings.push(args), info() {}, debug() {}, error: (...args) => warnings.push(args) },
-    /** One turn of `subject` (default the manager's session) admitting messages of `kinds`, ended with `reason`. Answers the turn/end seq. */
-    turn(kinds, reason = R.reason.completed, subject = managerSession) {
-      emit(subject, R.type.turnStart, { turn: seq })
-      for (const kind of kinds) emit(subject, R.type.userMessage, { id: 'm' + seq, role: 'user', source: typeof kind === 'string' ? { kind } : kind, content: [] })
-      emit(subject, R.type.turnEnd, { turn: seq, reason })
-      return seq
-    },
-    /** Harness wait: until `count` notify calls, then a quiet spell (a negative oracle needs it too). */
-    async settle(count = 0) {
-      if (count > 0) await until(() => notified.length >= count, R.waitMs, R.pollMs)
-      await sleep(R.quietMs)
-    },
-  }
-  return world
-}
-
-let mod
-async function watched(views, plan) {
-  mod ??= await importBound(R.entry)
-  const w = worldOf(views, plan)
-  mod.watchPendingRequests({ agentCtx: w.agentCtx, agent: w.agent, targets: w.targets, notify: w.notify, logger: w.logger })
-  return w
-}
 
 /** The reminder line of one request: it carries every part the requirement lists. */
 function assertListed(text, { view, sessionId, title, kind, approvalId }) {
@@ -172,7 +53,6 @@ function assertListed(text, { view, sessionId, title, kind, approvalId }) {
 function assertGuidance(text) {
   for (const word of [R.askTool, ...R.answerTools]) assert.ok(text.includes(word), word + ' missing from ' + JSON.stringify(text))
 }
-const onePlan = (approvals = [request('permission')], title = 'FBTEST session one') => ({ [A.targetId]: { sessions: [{ session: session('fbtest-s1', title), approvals }] } })
 
 export function registerPendingRequestCases() {
   // ============================================================== PEND-UC-01
