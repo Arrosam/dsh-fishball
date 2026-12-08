@@ -236,10 +236,15 @@ export function createShadow({ config, store, mail, model, wake, now = Date.now,
         counts[row.state] += 1
         if (row.state === STATE.held && row.retryAt !== null && (nextRetryAt === null || row.retryAt < nextRetryAt)) nextRetryAt = row.retryAt
       }
-      return { enabled: on(state), cursor: state.cursor, health: state.health, counts, nextRetryAt,
+      const enabled = on(state)
+      // Timers are read only while the switch is on, as before: a never-configured row has no saved settings, and
+      // so no digest time.
+      return { enabled, cursor: state.cursor, health: state.health, counts, nextRetryAt,
         batches: state.batches.map(({ id, kind, at: sealedAt, delivery: handoff, entries }) => ({ id, kind, at: sealedAt, delivery: handoff, count: entries.length })),
-        lastDigest: state.lastDigest, evictedBatches: state.evictedBatches ?? 0, digestAt: nextDigestAt(state, state.ownerSettings, at),
-        importantAt: canSeal(state) ? importantDueAt(state) : null, handoffAt: headOf(state) ? delivery.dueAt(state, at) : null }
+        lastDigest: state.lastDigest, evictedBatches: state.evictedBatches ?? 0,
+        digestAt: enabled ? nextDigestAt(state, state.ownerSettings, at) : null,
+        importantAt: enabled && canSeal(state) ? importantDueAt(state) : null,
+        handoffAt: enabled && headOf(state) ? delivery.dueAt(state, at) : null }
     })
     const { enabled, cursor, health, counts, batches, nextRetryAt } = view
     // Left-over work keeps its own time now that no poll tick picks it up: unread pending rows (while the Inbox

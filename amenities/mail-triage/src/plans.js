@@ -52,7 +52,8 @@ function digestOccurrence(config, at, forward, floor = null) {
 }
 export const lastDigestAt = (config, at) => digestOccurrence(config, at, false)?.at ?? null
 // The digest needs the time zone: without one it stays off (the budget then counts UTC days).
-const digestOn = config => config.digestEnabled !== false && Boolean(config.timeZone)
+// No saved settings (a never-configured row) means no digest.
+const digestOn = config => config != null && config.digestEnabled !== false && Boolean(config.timeZone)
 export const nextDigestAt = (state, config, at) => !digestOn(config) ? null :
   digestOccurrence(config, at, true, state.lastDigest?.date)?.at ?? null
 export function syncDigestSchedule(state, config, at) {
