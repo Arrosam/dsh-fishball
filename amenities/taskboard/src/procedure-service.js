@@ -7,7 +7,7 @@ import { STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { invalid, isRecord, refusal, transitionError } from './input.js'
 import { newId, openTaskIn, sessionsOut } from './board-context.js'
-import { settleProcedure, unitSessions, withActivity, withChange } from './tasks.js'
+import { hostChange, settleProcedure, unitSessions, withActivity, withChange } from './tasks.js'
 import { stepCloseNotice } from './close.js'
 import { normalizeBlock } from './blocks.js'
 import { REVIEW, normalizeReview, reviewOf, workersRefusal } from './reviews.js'
@@ -30,10 +30,16 @@ export function createProcedureService({ board, closes, sessionsFor, taskOut }) 
       return normalizeReview(args.review, at, newId, REVIEW.kind.step)
     }
     // A step is blocked by the task's own rule for → blocked: its table, its session locks and its hooks.
+    // A step whose session is observed waiting is judged as blocked (waiting_for_owner), the status the host
+    // forces, even before the scheduler stores it (asynchronously, only when an evaluation runs): the re-block
+    // is accepted and keeps waiting_for_owner, as over a stored one. Only the wait is applied here.
     const stepBlock = (unit) => {
-      const refused = transitionRefusal({ task: unit, to: STATUS.blocked, sessions: unitSessions(task, unit, sessions) })
+      const own = unitSessions(task, unit, sessions)
+      const forced = hostChange(unit, own)
+      const waiting = forced?.status === STATUS.blocked ? forced : undefined
+      const refused = transitionRefusal({ task: waiting ? { ...unit, ...waiting } : unit, to: STATUS.blocked, sessions: own })
       if (refused) throw transitionError(refused)
-      return { status: STATUS.blocked, block: normalizeBlock(doc, task, args.block, at, newId) }
+      return { status: STATUS.blocked, ...waiting, block: normalizeBlock(doc, task, args.block, at, newId) }
     }
     const { procedure, closing, step } = stepped(task.procedure, { ...args, review: stepReview, block: stepBlock }, { at, newId })
     const finishing = isComplete(advanced(procedure)) && !isComplete(task.procedure)
