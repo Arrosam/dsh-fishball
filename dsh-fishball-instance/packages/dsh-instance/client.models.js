@@ -145,7 +145,7 @@ window.__ModuleLoader__.load({
       // The design's range phrase for the Fishball port (mockup.js check('port')).
       'port.range': '1–65535',
       // The design's approved tip for the Fishball port (copy.js fb.port, before the port moved here).
-      portHint: 'A fixed local port for Fishball\'s DSH, so a tunnel can point straight at it. Empty: automatic. Restart Fishball to apply; if the port is busy, Fishball starts on an automatic port and warns with the port it used. Sign-in stays required on this port.',
+      portHint: 'A fixed local port for Fishball\'s DSH, so a tunnel can point straight at it. Empty: automatic. Restart Fishball to apply; if the port is busy, Fishball does not start until it is free or changed. Sign-in stays required on this port.',
       launch: 'Launch',
       actions: 'Fishball',
       reconnect: 'Reconnect',
@@ -217,7 +217,7 @@ window.__ModuleLoader__.load({
       summary: 'Fishball 的私有实例：DSH 如何启动它。',
       'field.enabled': '启用',
       'port.range': '1–65535',
-      portHint: 'Fishball 所在 DSH 的固定本地端口，方便隧道直接指向它。留空：自动分配。重启 Fishball 后生效；如果启动时端口被占用，Fishball 会改用自动端口，并提示实际使用的端口。此端口仍需登录。',
+      portHint: 'Fishball 所在 DSH 的固定本地端口，方便隧道直接指向它。留空：自动分配。重启 Fishball 后生效；如果启动时端口被占用，Fishball 不会启动，直到端口空闲或被修改。此端口仍需登录。',
       launch: '启动',
       actions: 'Fishball',
       reconnect: '重新连接',

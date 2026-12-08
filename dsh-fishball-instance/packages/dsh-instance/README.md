@@ -141,10 +141,10 @@ Fishball tab is `client.fishball.js`, below):
   the next start: below), with its hint under it;
 - **Model for Fishball**: model sync;
 - the Fishball port's state in the status line (below): the port in effect ("Automatic" or
-  "Listening on <port>"), a warning notice "<port> in use · on <actual port>" when the saved port was
-  busy at launch, and **Restart needed** beside **Restart** while the saved port differs from the
-  running start's. `GET /api/dsh-instance/status` carries it as
-  `launch: {requestedPort, port, busy, configuredPort}`.
+  "Listening on <port>"), and **Restart needed** beside **Restart** while the saved port differs
+  from the running start's. A saved port that was busy at launch fails the start with
+  `CHILD_PORT_BUSY` and its reason (below). `GET /api/dsh-instance/status` carries it as
+  `launch: {requestedPort, port, busy, configuredPort}` (`busy` is always false: below).
 
 ## Fishball port and public URL
 
@@ -154,9 +154,14 @@ Fishball's own port may be published and bound (settings redesign, Decision 2).
   `childPort` (1–65535, absent = automatic), set in the instance's settings page beside
   **Enabled** (Plugins → Fishball instance, or Settings → Fishball). It applies at the next Fishball
   start: the instance reads it at each launch, checks that `127.0.0.1:<port>` is free and starts
-  Fishball on it; if the port is busy, or is a low port this user may not bind, Fishball starts on
-  an automatic port and the instance page shows the warning with the port it used (Decision 1, an
-  assumption the owner may revise). While the saved port differs from the running start's, the
+  Fishball on it. If the port is busy, or is a low port this user may not bind, the start fails:
+  the status line shows `failed` with the code `CHILD_PORT_BUSY`, its reason and the port in the
+  detail, and **Retry** starts again once the port is free or changed. Fishball never moves to
+  another port then: a tunnel pointed at the fixed port would publish whatever process holds it, and
+  the framed Quick access URL, which may carry `?token=`, would reach that process (Decision 1, revised
+  by the owner on 2026-12-08 after security finding I-01; it used to fall back to an automatic port
+  with a warning). Without a saved port Fishball starts on an automatic port, as before. While the
+  saved port differs from the running start's, the
   status line shows **Restart needed** beside **Restart**. Fishball's own settings do not show the
   port: Fishball is a complete DSH the instance manages.
 - **Public URL** is Fishball's **Quick access URL** (`quickAccessUrl` in core's row; the main DSH's
@@ -183,7 +188,8 @@ authority this start passed as `--trusted-host`, or null), and `POST api/dsh-ins
 restart never reads an older report) and asks this DSH to restart Fishball as the instance page's
 **Restart** does (same refusals). This DSH's own `GET /api/dsh-instance/status` answers `launch` as
 `{requestedPort, port, busy, configuredPort}` (`configuredPort`: the saved `childPort` the next start
-uses).
+uses). In both answers `busy` is always false since a busy port fails the start; it is kept so older
+readers of version 1 keep working.
 
 ## Remote embedding (opt-in)
 
