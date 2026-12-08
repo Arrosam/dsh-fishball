@@ -76,9 +76,11 @@ export interface UiSnapshot {
   /**
    * The hosted Fishball entry (the first current hosted token entry), or null without one: `show`
    * is its token entry's `sidebar` (absent = true) and `url` its Override URL ▸ its quick access
-   * URL (`set_access_url`), null for the local default. Served with `quickAccess`.
+   * URL (`set_access_url`), null for the local default. `name` is its agent's paired name (the
+   * hosted Fishball's `identity.name`), null while unpaired or nameless: the sidebar row then reads
+   * the local default "Fishball". Served with `quickAccess`.
    */
-  readonly hosted?: { readonly show: boolean; readonly url: string | null } | null
+  readonly hosted?: { readonly show: boolean; readonly url: string | null; readonly name: string | null } | null
   readonly attention: UiAttention
   readonly notice: UiNotice | null
   readonly light: { readonly on: boolean; readonly important: boolean }

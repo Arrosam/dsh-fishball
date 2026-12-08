@@ -877,13 +877,13 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** The hosted entry until the connector states it (no frame yet, or no hosted entry): shown, the local default. */
-    const HOSTED_DEFAULT = Object.freeze({ show: true, url: null })
+    /** The hosted entry until the connector states it (no frame yet, or no hosted entry): shown, the local default, no name. */
+    const HOSTED_DEFAULT = Object.freeze({ show: true, url: null, name: null })
 
     /**
-     * The hosted Fishball entry as the connector's snapshot states it, live (`hosted`: `{show, url}`,
-     * url the Override URL ▸ Quick access URL or null for the local default; null without a hosted
-     * entry). The last frame's value is kept while the stream has none (the empty state of a hidden
+     * The hosted Fishball entry as the connector's snapshot states it, live (`hosted`: `{show, url, name}`,
+     * url the Override URL ▸ Quick access URL or null for the local default, name the hosted
+     * Fishball's paired name or null; null without a hosted entry). The last frame's value is kept while the stream has none (the empty state of a hidden
      * tab or a reconnect has no `windows`), so a gap neither reloads the frame nor brings a hidden
      * row back. @returns `{get, subscribe, dispose}`
      */
@@ -892,22 +892,28 @@ window.__ModuleLoader__.load({
       const update = () => {
         const snapshot = store.get()
         if (!Array.isArray(snapshot?.windows)) return
-        const next = { show: snapshot.hosted?.show !== false, url: typeof snapshot.hosted?.url === 'string' ? snapshot.hosted.url : null }
+        const textOrNull = (field) => (typeof snapshot.hosted?.[field] === 'string' ? snapshot.hosted[field] : null)
+        const next = { show: snapshot.hosted?.show !== false, url: textOrNull('url'), name: textOrNull('name') }
         const current = value.get()
-        if (next.show !== current.show || next.url !== current.url) value.set(Object.freeze(next))
+        if (next.show !== current.show || next.url !== current.url || next.name !== current.name) value.set(Object.freeze(next))
       }
       const unsubscribe = store.subscribe(update)
       update()
       return Object.freeze({ get: value.get, subscribe: value.subscribe, dispose: unsubscribe })
     }
 
-    /** Registers the hosted row while its entry is shown. The panel stays, so Open Fishball still works. */
+    /**
+     * Registers the hosted row while its entry is shown. The panel stays, so Open Fishball still works.
+     * DSH reads a row's label when it is registered, so a name change registers the row again (as
+     * followQuickAccess does for a renamed agent).
+     */
     function showHostedRow(hosted, register) {
       let dispose
+      let registeredName
       const update = () => {
-        const { show } = hosted.get()
-        if (show && dispose === undefined) dispose = register()
-        if (!show && dispose !== undefined) { dispose(); dispose = undefined }
+        const { show, name } = hosted.get()
+        if (dispose !== undefined && (!show || name !== registeredName)) { dispose(); dispose = undefined }
+        if (show && dispose === undefined) { registeredName = name; dispose = register() }
       }
       const unsubscribe = hosted.subscribe(update)
       update()
@@ -967,8 +973,10 @@ window.__ModuleLoader__.load({
           { name: SLOT.main, key: PORTAL_SERVICE.panelId, locale: NS }, makeChildView(ctx, t, available.routes, useHostedUrl, hostedTitle)) : undefined
         const disposeRows = ctx.slots.inject(SLOT.panelList, () => {
           // The trusted launcher follows the hosted panel and its entry's `show`, not pairing.
+          // The row reads the hosted Fishball's own name (its Identity "Name"), the local default without one.
+          const hostedLabel = () => hosted.get().name || hostedTitle()
           const disposeHostedRow = available.page ? showHostedRow(hosted, () => registerPanelRow(ctx, PORTAL_SERVICE.panelId,
-            { order: EMBED_UI.hostedPanelOrder, label: hostedTitle, Icon: AttentionMark })) : undefined
+            { order: EMBED_UI.hostedPanelOrder, label: hostedLabel, Icon: AttentionMark })) : undefined
           // The connector's shared attention indicator belongs on one row, preferably a shown Fishball row.
           const stopFollowing = followQuickAccess(ctx, t, store, () => (hosted?.get().show ? PlainMark : AttentionMark))
           return () => { stopFollowing(); disposeHostedRow?.() }

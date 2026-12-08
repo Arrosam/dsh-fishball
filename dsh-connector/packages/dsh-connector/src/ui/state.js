@@ -17,7 +17,7 @@
  *   sidebar entry of their own (windows.js): an enabled, paired and online principal whose token
  *   entry a window source names, in `principals()` order, so the entries keep the settings order;
  *   `quickAccess` the online agents' quick access rows (quick-access.js `effective`) and `hosted`
- *   the hosted Fishball entry's `{show, url}` (`hostedSidebar`; null without a hosted entry).
+ *   the hosted Fishball entry's `{show, url, name}` (`hostedSidebar`; null without a hosted entry).
  * Nothing here is stored: the latch and the notice are in memory, as V2's latch was (D3).
  */
 import { LATCH } from './constants.js'
@@ -80,7 +80,7 @@ export function createUiState({ handover, pairs, windows, quickAccess, changed }
           const url = online ? quickAccess.effective(key) : undefined
           return url === undefined ? [] : [{ key, name, id, url }]
         })),
-        ...(hosted === undefined ? {} : { hosted: hosted === null ? null : Object.freeze({ show: hosted.show, url: hosted.url }) }),
+        ...(hosted === undefined ? {} : { hosted: hosted === null ? null : Object.freeze({ show: hosted.show, url: hosted.url, name: hosted.name ?? null }) }),
       }
       const light = Object.freeze({ on: latch.count === LATCH.set || notice !== null, important: latch.important || notice?.important === true })
       return Object.freeze({ marks, targets, windows: windowRows, ...accessRows, attention: attention(), notice, light })

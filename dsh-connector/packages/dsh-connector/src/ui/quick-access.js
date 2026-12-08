@@ -91,10 +91,14 @@ export function createQuickAccess({ tokens, pairs, isHosted, currentHosted }) {
       const row = pair === undefined ? undefined : sidebar(pair.entryKey)
       return row === undefined || row.hosted || !row.show || row.url === null ? undefined : row.url
     },
-    /** The current hosted entry's sidebar entry (currentHosted), or null without one. */
+    /**
+     * The current hosted entry's sidebar entry (currentHosted), or null without one. `name` is its
+     * agent's name as paired (the hosted Fishball's `identity.name`, sent by `pair`/`set_name`),
+     * null while unpaired or nameless: the sidebar row's label, the local default without one.
+     */
     hostedSidebar() {
       const entryKey = currentHosted()
-      return entryKey === undefined ? null : sidebar(entryKey)
+      return entryKey === undefined ? null : Object.freeze({ ...sidebar(entryKey), name: pairs.pairOf(entryKey)?.name ?? null })
     },
     revoke: access.revoke,
     onChange(listener) {
