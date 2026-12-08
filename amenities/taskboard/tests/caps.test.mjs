@@ -4,8 +4,11 @@
 // partitions, a decision table (closed task referenced by a dependency / an armed watch / nothing), state transitions.
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { CAP, LIMIT_REACHED, board } from './unit/caps.mjs'
+import { CAP, LIMITS, LIMIT_REACHED, board as boardWith } from './unit/caps.mjs'
 
+/** R2 rows overflow the closed cap, so they need open room for the tasks they close: a wide open cap. */
+const WIDE = Object.freeze({ ...LIMITS, maxOpenTasks: 100 })
+const board = (limits = WIDE) => boardWith(limits)
 const TAXDONE = { kind: 'taskDone', title: 'when done' }
 /** n open (todo) tasks. */
 const openTasks = (b, n) => Array.from({ length: n }, (_, i) => b.task('open ' + i))
@@ -14,7 +17,7 @@ const closedTasks = (b, n) => Array.from({ length: n }, (_, i) => b.close(b.task
 
 // ---- R1: only open tasks count against the task cap
 test('R1 BVA: open cap-1 accepts one more, cap refuses the next with limit-reached and writes nothing', () => {
-  const b = board()
+  const b = board(LIMITS)
   openTasks(b, CAP.open - 1)
   assert.equal(b.add().code, null, 'cap-1 open + 1 = cap is accepted')
   const before = b.doc
@@ -22,7 +25,7 @@ test('R1 BVA: open cap-1 accepts one more, cap refuses the next with limit-reach
   assert.deepEqual(b.doc, before, 'a refused add writes nothing')
 })
 test('R1 partition: closed tasks never count — a full set of closed tasks and no open one accepts an add; cap closed + cap-1 open too', () => {
-  const b = board()
+  const b = board(LIMITS)
   closedTasks(b, CAP.closed)
   assert.equal(b.openCount(), 0)
   assert.equal(b.add().code, null)
@@ -31,7 +34,7 @@ test('R1 partition: closed tasks never count — a full set of closed tasks and 
   assert.equal(b.add().code, LIMIT_REACHED, 'now the open ones are at the cap')
 })
 test('R1 BVA: one add of several tasks that would exceed the cap is refused whole; exactly reaching the cap is accepted', () => {
-  const b = board()
+  const b = board(LIMITS)
   openTasks(b, CAP.open - 2)
   assert.equal(b.add(3).code, LIMIT_REACHED, 'cap+1 in one call')
   assert.equal(b.openCount(), CAP.open - 2, 'nothing of it was written')
@@ -39,7 +42,7 @@ test('R1 BVA: one add of several tasks that would exceed the cap is refused whol
   assert.equal(b.openCount(), CAP.open)
 })
 test('R1 state transition: at the cap an add is refused; closing one open task makes room; reopening is not needed', () => {
-  const b = board()
+  const b = board(LIMITS)
   const [first] = openTasks(b, CAP.open)
   assert.equal(b.add().code, LIMIT_REACHED)
   b.close(first)
@@ -105,7 +108,7 @@ test('R2 decision table: both referenced and unreferenced closed tasks beyond th
   b.close(dep); b.close(watched)
   const fillers = closedTasks(b, CAP.closed + 1)
   assert.ok(b.has(dep) && b.has(watched))
-  assert.deepEqual(fillers.map((id) => b.has(id)), fillers.map((_, i) => i >= 2), 'the two oldest fillers were pruned to get back to the cap of unreferenced ones')
+  assert.deepEqual(fillers.map((id) => b.has(id)), fillers.map((_, i) => i >= 3), 'closed total is cap+3 (two referenced + cap+1 fillers), so the three oldest unreferenced go and the referenced two count toward the cap')
   assert.ok(b.has(wait) && b.has(watcher))
 })
 test('R2 equivalence: when every closed task over the cap is referenced, none is pruned (referenced tasks outrank the cap)', () => {
@@ -150,13 +153,13 @@ test('R3 decision table: every definition referenced — the write is refused li
   assert.equal(b.saveWatch(POLL).code, LIMIT_REACHED)
   assert.deepEqual(b.doc, before)
 })
-test('R3 state transition: leaving Watching retires the arm, after which the definition can be pruned and the write succeeds', () => {
+test('R3 state transition: re-arming a task on another definition releases the old one, which can then be pruned so the write succeeds', () => {
   const b = board()
   const hooks = saveAll(b, CAP.hooks)
   const armed = hooks.map((id) => { const t = b.task('armed'); b.arm(t, id); return t })
   assert.equal(b.saveWatch(POLL).code, LIMIT_REACHED)
-  b.update(armed[1], { status: 'in_progress' })
-  const out = b.saveWatch(POLL)
-  assert.equal(out.code, null)
+  // "Arm or replace a watch": the second arm of a task replaces its first, so hooks[1] has no arm left once armed[1] moves to hooks[0].
+  b.arm(armed[1], hooks[0])
+  assert.equal(b.saveWatch(POLL).code, null)
   assert.ok(!b.hookIds().includes(hooks[1]) && b.hookIds().includes(hooks[0]) && b.hookIds().includes(hooks[2]))
 })

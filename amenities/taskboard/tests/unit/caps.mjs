@@ -4,6 +4,7 @@
  * ASSUMED: the three caps are config fields `maxOpenTasks`, `maxClosedTasks`, `maxWatchHooks`, passed as `limits` in the
  * last options argument; a refused write throws an error with `code: 'limit-reached'` (a returned `{ok:false, code}` also counts).
  */
+import { pruneClosedTasks } from '../../src/prune.js'
 import { addTasks, updateTask } from '../../src/board.js'
 import { emptyDoc } from '../../src/store.js'
 import { saveWatch } from '../../src/watches.js'
@@ -25,7 +26,7 @@ export function board(limits = LIMITS) {
     try {
       const out = fn()
       if (out?.ok === false) return out.code
-      state.doc = out.doc
+      state.doc = pruneClosedTasks(out.doc, limits.maxClosedTasks, state.doc) // the store's write path prunes after each change
       return { ...out, code: null }
     } catch (error) { return { code: error.code, error } }
   }
@@ -33,17 +34,17 @@ export function board(limits = LIMITS) {
     get doc() { return state.doc },
     limits,
     /** Adds `n` todo tasks in one call; answers {code, created}. */
-    add: (n = 1, label = 'task') => attempt(() => addTasks(state.doc, { tasks: Array.from({ length: n }, (_, i) => ({ title: label + ' ' + (at + i) })) }, tick(), newId, { limits })),
+    add: (n = 1, label = 'task') => attempt(() => addTasks(state.doc, { tasks: Array.from({ length: n }, (_, i) => ({ title: label + ' ' + (at + i) })) }, tick(), newId, limits.maxOpenTasks)),
     /** One accepted task, returning its id. */
     task(label) { const out = api.add(1, label); if (out.code) throw new Error('precondition: add refused ' + out.code); return out.created[0].id },
-    update: (id, patch) => attempt(() => updateTask(state.doc, { id, ...patch }, tick(), () => [], { newId, limits })),
+    update: (id, patch) => attempt(() => updateTask(state.doc, { id, ...patch }, tick(), () => [], { newId })),
     /** Closes by hand as C §3.1 allows without a session: todo → dropped → done (Fishball can set done from dropped). */
     close(id) {
       for (const status of ['dropped', 'done']) { const out = api.update(id, { status }); if (out.code) throw new Error('precondition: close to ' + status + ' refused ' + out.code) }
       return id
     },
     /** A saved watch definition; answers {code, hook}. */
-    saveWatch: (patch = {}) => attempt(() => saveWatch(state.doc, { ...(patch.kind ? {} : WATCH), ...patch, title: (patch.title ?? WATCH.title) + ' ' + (at + 1) }, { at: tick(), newId, limits })),
+    saveWatch: (patch = {}) => attempt(() => saveWatch(state.doc, { ...(patch.kind ? {} : WATCH), ...patch, title: (patch.title ?? WATCH.title) + ' ' + (at + 1) }, { at: tick(), newId, maxHooks: limits.maxWatchHooks })),
     arm(taskId, hookId, extra = {}) { const out = api.update(taskId, { status: 'watching', watch: { hookId, ...extra } }); if (out.code) throw new Error('precondition: arm refused ' + out.code); return out },
     /**
      * Blocks `taskId` on the dependency `onId`. A by-hand block needs an in_progress task (which needs a session), so the
