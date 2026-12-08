@@ -16,7 +16,7 @@ shared across the two sides.
 | module | what | users |
 |---|---|---|
 | `ui-seam` | the frozen fishball-core / fishball-ui contract: status words, the `fishballInstance.ui` seam, `SEAM_TARGETS` and its routes, `SEAM_BRAND`, `SEAM_PAIRING`, the page's one live connection `SEAM_PAGE_STREAM` | fishball-core, fishball-ui |
-| `instance-follower` | `FISHBALL_HOST` (the v2 `fishballInstance` host contract), `followCore` (bind and report in one call), `followInstance`, `reportCoreMissing` | the amenities (heartbeat, taskboard, consultant, mail-triage), fishball-ui's Node row |
+| `instance-follower` | `FISHBALL_HOST` (the v2 `fishballInstance` host contract), `FOLLOWER_LOG`, `followCore` (bind and report in one call), `followInstance`, `reportCoreMissing` | the amenities (heartbeat, taskboard, consultant, mail-triage), fishball-ui's Node row and its view streams |
 | `session-running` | `sessionRunning`, `sessionWaiting`, `SESSION_RUNNING`: whether a `sessions_list` summary runs (DSH's spinner) or waits on the owner (DSH's warning dot, which beats running) | fishball-core's session sidebar, fishball-taskboard's session state |
 | `wall-clock` | calendar arithmetic over IANA zones: plain dates, local wall-clock instants (gap → none, overlap → earlier) | fishball-core's reminders, fishball-mail-triage's digests |
 | `notify-transport` | best-effort sidebar notices over embed-UI: parent or connected targets, epoch-bound, no retry, clipped to 4000 code points | fishball-core's asks, fishball-taskboard's notices |
@@ -33,8 +33,11 @@ followCore(ctx, (instance) => contribute(instance) /* returns its dispose */, ()
 ```
 
 `attach` runs for each compatible instance and is bound only once it returns; one that throws leaves
-the row unbound, and the next `internal/service` event for the instance retries it. A row bound to
-another `apiVersion` passes its own host to `followInstance` / `reportCoreMissing`.
+the row unbound, and the next `internal/service` event for the instance retries it. At load the throw
+fails the row's apply. On a service event it is contained: it goes to the row's `onError` (the optional
+last argument of `followInstance` / `followCore`), by default one `ctx.logger('fishball-shared')` error
+line (`FOLLOWER_LOG`), and never reaches the provider that emitted the event or the listeners after this
+row. A row bound to another `apiVersion` passes its own host to `followInstance` / `reportCoreMissing`.
 
 ## Testing
 

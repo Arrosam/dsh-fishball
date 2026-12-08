@@ -1,17 +1,19 @@
 import { ImapFlow } from 'imapflow'
 import { MailParser } from 'mailparser'
 import { abortRace } from './abort.js'
-import { LIMITS as TRIAGE, SETTINGS, boundedInteger } from './config-values.js'
+import { LIMITS as TRIAGE, SETTINGS, TIME, bodyTextBytes, boundedInteger } from './config-values.js'
 
 const INBOX = SETTINGS.mailbox
 const LOOPBACK = new Set(['127.0.0.1', '::1', 'localhost'])
+// The watcher's page size, the decoded excerpt (src/config-values.js bodyTextBytes) and the operation deadline
+// come from the one config source; only this transport's own wire and protocol bounds are kept here.
 const LIMITS = Object.freeze({
   uid: TRIAGE.uid,
-  headerRange: 200,
+  headerRange: TRIAGE.scope,
+  // One raw message read and its parse input: a memory bound of this transport, above the largest excerpt.
   bodyWireBytes: 64 * 1024,
-  bodyTextBytes: 4 * 1024,
   responseBytes: 128 * 1024,
-  operationMs: 20_000,
+  operationMs: TIME.operationMs,
   // Servers end IDLE after ~29 min (RFC 2177); imapflow re-issues it after this long.
   idleRestartMs: 25 * 60_000,
 })
@@ -58,18 +60,18 @@ function safeError(error) {
 
 const isUid = value => boundedInteger(value, 1, LIMITS.uid)
 
-function textExcerpt(value) {
+function textExcerpt(value, maxBytes) {
   let text = ''
   let bytes = 0
   for (const char of value.trim()) {
     bytes += Buffer.byteLength(char)
-    if (bytes > LIMITS.bodyTextBytes) return { text, truncated: true }
+    if (bytes > maxBytes) return { text, truncated: true }
     text += char
   }
   return { text, truncated: !text || text.includes('\uFFFD') }
 }
 
-async function decodeBody({ source, size, partialOrigins }) {
+async function decodeBody({ source, size, partialOrigins }, maxTextBytes) {
   const offset = partialOrigins?.get('') ?? 0
   if (!Buffer.isBuffer(source) || source.length > LIMITS.bodyWireBytes || offset !== 0 ||
       !Number.isSafeInteger(size) || size < source.length) throw new ImapReadError('unavailable')
@@ -86,7 +88,7 @@ async function decodeBody({ source, size, partialOrigins }) {
     parser.once('end', () => resolve(body))
     parser.end(source)
   }).catch(() => null)
-  const excerpt = textExcerpt(parsed?.text ?? '')
+  const excerpt = textExcerpt(parsed?.text ?? '', maxTextBytes)
   return { text: excerpt.text, truncated: excerpt.truncated || source.length !== size || !!parsed?.textConversionError }
 }
 
@@ -252,7 +254,7 @@ export function createImap({ config, resolvePassword, fixture, onChange }) {
           if (row.uid === uid && (row.size !== undefined || row.source !== undefined)) match = row
         }
         if (!match) return null
-        const body = await decodeBody(match)
+        const body = await decodeBody(match, bodyTextBytes(config))
         checkSelection(session)
         return body
       })

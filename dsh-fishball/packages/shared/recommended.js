@@ -1,7 +1,7 @@
 /**
- * Fishball's recommended plugins (DESIGN §10f, revision 12): a curated list. In V2 its only reader
- * is the Fishball Recommended tab (below); the older per-entry catalog state view
- * (recommendedView) and the admin relay's ADMIN_RECOMMENDED copy were removed as dead code.
+ * Fishball's recommended plugins (DESIGN §10f, revision 12): a curated list with two readers (named
+ * below); the older per-entry catalog state view (recommendedView) and the admin relay's
+ * ADMIN_RECOMMENDED copy were removed as dead code.
  *
  * The list is data. Every entry was installed through Fishball's own install route in a
  * throwaway sandbox on 2026-11-02 and ran for Fishball alone (spikes/rev12-recheck.mjs).

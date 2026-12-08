@@ -13,12 +13,12 @@
  * @param deps.judge - judge.js `{judge(brief, prompt, signal) → Promise<{verdict, reason} | undefined>}`
  *   (undefined: an unreadable answer)
  * @param deps.config - `{minCheckIntervalSeconds, readMaxMessages, readMaxBytes, checkTimeoutSeconds,
- *   superviseAllStarts?, defaultScope?}`
+ *   judgeReasonMaxChars, superviseAllStarts?, defaultScope?}`
  * @param deps.timers - `{setTimeout, clearTimeout}`; @param deps.now - epoch ms; @param deps.logger - `{warn}`
  * @param deps.defer - runs a function after the current request is answered (setImmediate)
  */
 import { BriefCommands } from './commands.js'
-import { DRIFT_EVENT, JUDGE, LOG, TEXT, WATCHDOG } from './constants.js'
+import { DRIFT_EVENT, LOG, TEXT, WATCHDOG } from './constants.js'
 import { PatrolCheck, PermissionCheck } from './judgement.js'
 import { SupervisionLeases } from './lease.js'
 import { PatrolScheduler } from './patrol.js'
@@ -30,17 +30,16 @@ export function createWatchdog({ store, services, judge, config, timers = global
   const leases = new SupervisionLeases(store, services)
 
   /**
-   * The supervised session's messages since the watermark, as one prompt section, and the new
-   * watermark. The read keeps the newest messages, so a `truncated` read whose oldest kept message
-   * is still new says older new ones were left out.
+   * The supervised session's messages since the watermark as `{role, text}` data (judgement.js fences
+   * them, JUDGE_DATA), and the new watermark. The read keeps the newest messages, so a `truncated`
+   * read whose oldest kept message is still new says older new ones were left out (`omitted`).
    */
   async function read(brief) {
     const read = await services().sessions.read({ sessionId: brief.sessionId, maxMessages: config.readMaxMessages, maxBytes: config.readMaxBytes })
     const fresh = read.messages.filter((message) => message.seq > brief.watermark)
     const watermark = fresh.reduce((max, message) => Math.max(max, message.seq), brief.watermark)
-    const text = fresh.map((message) => JUDGE.message(message.role, message.text)).join('\n')
-    const cut = read.truncated && fresh.length === read.messages.length && fresh.length > 0
-    return { count: fresh.length, watermark, section: JUDGE.messages(text) + (cut ? '\n' + JUDGE.truncated : '') }
+    const omitted = read.truncated && fresh.length === read.messages.length && fresh.length > 0
+    return { count: fresh.length, watermark, messages: fresh.map(({ role, text }) => ({ role, text })), omitted }
   }
 
   /**

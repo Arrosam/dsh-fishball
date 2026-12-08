@@ -6,9 +6,7 @@
  * - the port is the row's config `childPort` (a whole number 1–65535, absent = automatic,
  *   volatile), read live at each launch; an invalid one is automatic. A set port is probed on
  *   127.0.0.1: free → the launch's `--port` and the overlay's webserver row both name it; busy or refused
- *   by the OS (EACCES) → the
- *   automatic port 0, recorded as busy; the child-side row's config carries the requested port
- *   either way;
+ *   by the OS (EACCES) → the start fails with CHILD_PORT_BUSY (port-busy.test.mjs), never an automatic port;
  * - the kept exposure.json `{format: 1, exposedUrl}`: a missing or unreadable one adds no trusted
  *   host, an invalid URL counts as unset, and a stray `port` in an older file is ignored;
  * - a non-loopback URL host → `--trusted-host <authority>` (host, with a non-default port; PLAN.md I2), which the child-side row's config
@@ -22,7 +20,7 @@
  * |---|---|---|---|
  * | XL-DT-01 ×5 | EP + BVA (automatic) | childPort absent / 0 / 65536 / 8080.5 / '8080' | port 0, requestedPort null, launch not busy (configuredPort null when absent) |
  * | XL-DT-02 | DT | childPort p, free | --port p = webserver port; requestedPort p; launch {p, null, false, p} |
- * | XL-DT-03 ×3 | DT + BVA | childPort held by another listener: an OS-picked port / 1 (held, or refused by the OS) / 65535 | port 0; requestedPort p; launch {p, null, true, p} |
+ * | XL-DT-03 | (moved) | a held or refused childPort fails the start: see port-busy.test.mjs |
  * | XL-DT-04 ×7 | DT + EP over the URL host | kept https / https with port / ?token= / http with port / three loopback URLs | --trusted-host fb.example.com / fb.example.com:8443 / fb.areel.org / h:8080 / none |
  * | XL-DT-06 ×5 | EP over the kept file | not JSON / format 2 / an older file with a free port and https / a URL carrying a user / blank | automatic port; trusted host none / none / fb.example.com / none / none |
  * | XL-ST-07 | ST (live read) | childPort absent → free p → absent, a launch at each | automatic → p → automatic, with no re-apply |
@@ -31,8 +29,6 @@
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import net from 'node:net'
-import { once } from 'node:events'
 import path from 'node:path'
 import { caseTest, eachSdk } from '@dsh-instance/test-helpers/cases'
 import { importSdk } from '@dsh-instance/test-helpers/sdk'
@@ -41,6 +37,7 @@ import { fakeFishball, insertedOf, useFishballRepo } from '../placement/subject.
 import { until } from '@dsh-instance/test-helpers/wait'
 import { ROW_CONFIG } from '../support/constants.mjs'
 import { CHILD_ROUTE, FIXTURE, KEPT, LAUNCH_ARGS, NO_PORT, OVERLAY_ROW, PORT, URLS, YAML } from './constants.mjs'
+import { freePort } from './ports.mjs'
 import { homeOf, hostWorld, scopeOf } from './world.mjs'
 
 const kept = (exposedUrl, extra = {}) => JSON.stringify({ format: KEPT.format, exposedUrl, ...extra })
@@ -52,32 +49,6 @@ const TRUSTED = Object.freeze([
   [URLS.httpPort, URLS.httpPortAuthority],
   ...URLS.loopback.map((url) => [url, undefined]),
 ])
-/** A bind the OS refuses: the port is in use, or a low port this user may not bind. */
-const REFUSED_BINDS = Object.freeze(['EADDRINUSE', 'EACCES'])
-
-const listen = (port) => {
-  const server = net.createServer().listen(port, LAUNCH_ARGS.loopback)
-  return Promise.race([once(server, 'listening').then(() => server), once(server, 'error').then(([error]) => { throw error })])
-}
-/** A loopback port nothing listens on: the OS picks one, then it is released. */
-async function freePort() {
-  const server = await listen(PORT.zero)
-  const { port } = server.address()
-  await new Promise((resolve) => server.close(resolve))
-  return port
-}
-/** `port` (default: one the OS picks) held by another listener until the case ends; one already in use or refused by the OS is busy as it is. */
-async function heldPort(t, port = PORT.zero) {
-  try {
-    const server = await listen(port)
-    scopeOf(t).defer(() => new Promise((resolve) => server.close(resolve)))
-    return server.address().port
-  } catch (error) {
-    if (!REFUSED_BINDS.includes(error.code)) throw error
-    return port
-  }
-}
-
 /**
  * The launch world on a canonical home, the host running with debugger flags and `childPort` as the
  * row's live config field: each step answers the spawn's arguments, its overlay (read at spawn) and
@@ -150,7 +121,7 @@ function assertLaunch({ args, overlay, status }, expected) {
 const automatic = Object.freeze({ port: LAUNCH_ARGS.automatic, requestedPort: null, busy: false, trustedHost: undefined, configuredPort: null })
 /** Automatic, without a claim on configuredPort (an invalid saved value). */
 const { configuredPort: _unchecked, ...automaticAnyConfigured } = automatic
-const fixed = (port, busy) => ({ ...automatic, port: busy ? LAUNCH_ARGS.automatic : port, requestedPort: port, busy, configuredPort: port })
+const fixed = (port) => ({ ...automatic, port, requestedPort: port, busy: false, configuredPort: port })
 
 eachSdk((sdk) => {
   caseTest(sdk, 'XL-DT-01', 'childPort absent', 'no childPort → automatic port 0, no requested port, configuredPort null', async (t) => {
@@ -164,15 +135,8 @@ eachSdk((sdk) => {
 
   caseTest(sdk, 'XL-DT-02', 'free port', 'a free childPort: --port and the webserver row name it, the child row carries it, launch not busy', async (t) => {
     const port = await freePort()
-    assertLaunch(await launchWith(t, sdk, { childPort: port }), fixed(port, false))
+    assertLaunch(await launchWith(t, sdk, { childPort: port }), fixed(port))
   })
-
-  for (const [part, wanted] of [['OS-picked', PORT.zero], ['min 1', PORT.min], ['max 65535', PORT.max]]) {
-    caseTest(sdk, 'XL-DT-03', part, 'a childPort another listener holds: automatic port 0, the child row still carries it, launch busy', async (t) => {
-      const port = await heldPort(t, wanted)
-      assertLaunch(await launchWith(t, sdk, { childPort: port }), fixed(port, true))
-    })
-  }
 
   for (const [url, trustedHost] of TRUSTED) {
     caseTest(sdk, 'XL-DT-04', url, `kept URL ${url} → ${trustedHost === undefined ? 'no --trusted-host' : '--trusted-host ' + trustedHost}`, async (t) => {
@@ -197,7 +161,7 @@ eachSdk((sdk) => {
     assertLaunch(await world.start(), automatic)
     const port = await freePort()
     world.setChildPort(port)
-    assertLaunch(await world.retry(), fixed(port, false))
+    assertLaunch(await world.retry(), fixed(port))
     world.setChildPort(undefined)
     assertLaunch(await world.retry(), automatic)
   })

@@ -127,7 +127,15 @@ export function applyWith(ctx, value, overrides) {
       const mailChanged = () => { if (stopped || !shadow) return; shadow.mailChanged(); ports.clearTimeout(timeout); void tick() }
       mail = ports.createImap({ config, resolvePassword: async () => (await ctx.get(HOST.credentials)?.resolve(credentialRef))?.value, onChange: mailChanged })
       const model = ports.createModel({ ctx, config, ownerSelection: () => stopped ? null : store.read(state => state.ownerSettings) })
-      const wake = { submit: ({ dedupeKey, text }) => manager.notify({ pluginId: name, dedupeKey, text, wake: true }), status: manager.mailWakeStatus }
+      // Core's owner-Stop latch, where this core exposes it (fishball-core mailWakeStopped); without it the status
+      // says unknown and hand-offs are tried as before.
+      // It throws while core could not load its durable queue (and so its Stop): that reads as unknown (null). The
+      // hand-off then asks core, which refuses during a Stop anyway.
+      const wakeStopped = typeof manager.mailWakeStopped !== 'function' ? undefined : () => {
+        try { return manager.mailWakeStopped() === true } catch { return null }
+      }
+      const wake = { submit: ({ dedupeKey, text }) => manager.notify({ pluginId: name, dedupeKey, text, wake: true }), status: manager.mailWakeStatus,
+        stopped: wakeStopped }
       shadow = ports.createShadow({ config, store, mail, model, now, wake })
       lifetime.register(manager.registerMailWakePolicy(request => !stopped && shadow.allowWake(request)))
       function refreshPolicy() {
@@ -138,7 +146,7 @@ export function applyWith(ctx, value, overrides) {
       lifetime.register(offSettings)
       store.signal?.addEventListener(ABORT, refreshPolicy, { once: true })
       lifetime.register(() => store.signal?.removeEventListener(ABORT, refreshPolicy))
-      lifetime.register(mountSettings(ctx, { config, store, now,
+      lifetime.register(mountSettings(ctx, { config, store, now, wakeStopped,
         resumeWake: typeof manager.resumeMailWakeAfterOwnerStop === 'function'
           ? async () => { await manager.resumeMailWakeAfterOwnerStop(); if (!stopped) void tick() } : undefined,
         onChange() { if (!stopped) { if (!offSettings) refreshPolicy(); ports.clearTimeout(timeout); void tick() } } }))

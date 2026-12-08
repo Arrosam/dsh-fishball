@@ -161,7 +161,7 @@ export function closeBindings(doc, match, reason, at) {
 }
 
 /** The status the host forces on a unit (a task or a step) from its own sessions; a wait is never overridden. */
-function hostChange(unit, sessions) {
+export function hostChange(unit, sessions) {
   if (forcedBlocked(unit, sessions)) return { status: STATUS.blocked, blockedReason: BLOCKED_REASON.waitingForOwner }
   return waitEnded(unit, sessions) || forcedInProgress(unit, sessions) ? { status: STATUS.inProgress } : undefined
 }

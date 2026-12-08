@@ -8,14 +8,16 @@
  * `ui.pairing`; each target's pairing is drawn from that stream); a browser
  * press never goes through here.
  */
+import { FISHBALL_HOST } from 'fishball-shared/instance-follower'
+
 export const VIEW_STREAM = Object.freeze({
   method: 'GET',
   requestBody: 'buffered',
   ok: 200,
   headers: Object.freeze({ 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', connection: 'keep-alive' }),
   frame: (json) => `data: ${json}\n\n`,
-  /** Cordis's event for a service provided, replaced or withdrawn (both SDKs), with its name. */
-  serviceEvent: 'internal/service',
+  /** Cordis's event for a service provided, replaced or withdrawn, with its name: the host contract's. */
+  serviceEvent: FISHBALL_HOST.serviceEvent,
   abort: 'abort',
 })
 

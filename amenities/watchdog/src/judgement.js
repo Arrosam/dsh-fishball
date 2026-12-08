@@ -11,13 +11,24 @@
  * wait acts on nothing: no verdict, no watermark, no stop.
  */
 import { untilAborted } from './abort.js'
-import { DURING, JUDGE, JUDGE_FAILURE, LOG, MS_PER_SECOND, VERDICT } from './constants.js'
+import { DURING, JUDGE, JUDGE_DATA, JUDGE_FAILURE, LOG, MS_PER_SECOND, VERDICT } from './constants.js'
+import { clip, jsonLine } from './text.js'
 import { isJudgeFailure, judgeFailure, PATROL_VERDICTS, PERMISSION_VERDICTS, readable } from './verdict.js'
 
 const PASS = Object.freeze({ verdict: VERDICT.pass })
+const FIELD = JUDGE_DATA.field
+
+/** The fenced data block (JUDGE_DATA): its markers on lines of their own around one JSON line. */
+const dataBlock = (data) => [JUDGE_DATA.begin, jsonLine(data), JUDGE_DATA.end].join('\n')
 
 /**
- * @param ports.leases - lease.js; @param ports.read - `(brief) → Promise<{count, watermark, section}>`
+ * The permission request as data: only the fields the judge needs, all written by the supervised
+ * session (the connector has already clipped `arguments`); an absent reason or arguments is null.
+ */
+const requestData = (d) => ({ toolName: d.toolName, reason: d.reason || null, arguments: d.arguments ?? null, argumentsStatus: d.argumentsStatus })
+
+/**
+ * @param ports.leases - lease.js; @param ports.read - `(brief) → Promise<{count, watermark, messages, omitted}>`
  * @param ports.judge - judge.js; @param ports.store - store.js; @param ports.config - the settings
  * @param ports.warn - `(line, error)`; @param ports.drift - `(lease, during, reason) → Promise`
  * @param ports.defer - runs a function after the current request is answered
@@ -25,10 +36,15 @@ const PASS = Object.freeze({ verdict: VERDICT.pass })
 class JudgementHelper {
   constructor(ports) { this.ports = ports }
 
-  /** Asks the judge about `fresh`: `{answer, watermark}`, or undefined when nothing is to be judged. */
-  async check(lease, fresh, signal, extra) {
+  /**
+   * Asks the judge about `fresh` (and a permission `request`, data from requestData):
+   * `{answer, watermark}`, or undefined when nothing is to be judged. Only the manager's purpose and
+   * scope are prompt text; what the supervised session wrote is inside the data block.
+   */
+  async check(lease, fresh, signal, request) {
     const { brief } = lease
-    const prompt = [JUDGE.intro, JUDGE.purpose(brief.purpose), JUDGE.scope(brief.scope), fresh.section, ...(extra === undefined ? [] : [extra]), this.rules].join('\n\n')
+    const data = { [FIELD.messages]: fresh.messages, [FIELD.omitted]: fresh.omitted, ...(request === undefined ? {} : { [FIELD.permission]: request }) }
+    const prompt = [JUDGE.intro, JUDGE.purpose(brief.purpose), JUDGE.scope(brief.scope), JUDGE.dataGuide(request !== undefined), dataBlock(data), this.rules].join('\n\n')
     return { answer: await this.ports.judge.judge(brief, prompt, signal), watermark: fresh.watermark }
   }
 
@@ -37,7 +53,7 @@ class JudgementHelper {
    * (none, or it went stale during the wait) or `check` judged nothing. Only the judge call is under
    * `checkTimeoutSeconds` (as before); the caller's signal and the lease bound the read too.
    */
-  async run(sessionId, callerSignal, extra) {
+  async run(sessionId, callerSignal, request) {
     const lease = this.ports.leases.acquire(sessionId)
     if (lease === undefined) return undefined
     const bounds = [lease.signal, ...(callerSignal === undefined ? [] : [callerSignal])]
@@ -45,7 +61,7 @@ class JudgementHelper {
     try {
       const fresh = await untilAborted(this.ports.read(lease.brief), AbortSignal.any(bounds))
       timeout = AbortSignal.timeout(this.ports.config.checkTimeoutSeconds * MS_PER_SECOND)
-      judged = await this.check(lease, fresh, AbortSignal.any([...bounds, timeout]), extra)
+      judged = await this.check(lease, fresh, AbortSignal.any([...bounds, timeout]), request)
     } catch (error) {
       if (callerSignal?.aborted) throw callerSignal.reason
       if (!lease.current) return undefined
@@ -55,7 +71,11 @@ class JudgementHelper {
     if (judged === undefined || !lease.current) return undefined
     // A returned answer consumes the messages even if its verdict is unreadable.
     await this.ports.store.advanceWatermark(lease.sessionId, judged.watermark)
-    return lease.current ? { lease, ...readable(judged.answer, this.verdicts) } : undefined
+    if (!lease.current) return undefined
+    // The reason goes back to the supervised session (a reject) and to the manager (an offer, a drift
+    // stop and event), so it is clipped once here (judgeReasonMaxChars; review 2026-12-08 finding 1).
+    const { verdict, reason } = readable(judged.answer, this.verdicts)
+    return { lease, verdict, reason: clip(reason, this.ports.config.judgeReasonMaxChars) }
   }
 }
 
@@ -67,7 +87,7 @@ export class PermissionCheck extends JudgementHelper {
   async decide(request, { signal } = {}) {
     let judged
     try {
-      judged = await this.run(request.sessionId, signal, JUDGE.permission(request.descriptor))
+      judged = await this.run(request.sessionId, signal, requestData(request.descriptor))
     } catch (error) {
       if (!signal?.aborted) this.ports.warn(LOG.judgeFailed, error)
       throw error

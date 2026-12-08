@@ -41,6 +41,7 @@ import { cordisContext, routeWorld } from './subject.mjs'
 import { registerReviewXCases } from './review-x-cases.mjs'
 import { registerCuiCases } from './cui-cases.mjs'
 import { registerPresetsDomainCases } from './presets-cases.mjs'
+import { sleep } from 'dsh-connector-test-helpers/wait'
 
 const T = { timeout: WAIT.testMs }
 const { ids: ID, sessions: S, names: NAME } = FIXTURE
@@ -62,7 +63,7 @@ const withdrawnRow = (sdk, id, part, title, reason) => test(caseName(sdk, id, pa
 // ------------------------------------------------------------------------------------------------
 // Observation: every mailbox of the world
 
-export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+export { sleep }
 export const quiet = () => sleep(WAIT.quietMs)
 /** Waits until `cond()` (sync or async) is truthy; fails after WAIT.eventMs naming `what`. */
 export async function until(cond, what) {

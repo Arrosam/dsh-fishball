@@ -5,30 +5,38 @@
  * One token request, in order (nothing past a refusal runs):
  * 1. `RequestGate.check(req, 'token')`: 405, 403 (`Host`, `Origin`), 503 (C-HTTP's gate). A `Host`
  *    the gate passed but no origin can be built from is 403 too.
- * 2. The address ceiling (RATE_LIMITS.tokenRequestsPerAddressPerWindow): every request counts,
- *    before its body is read, so no refusal below is free.
- * 3. `client_secret` or `access_token` in the URL query: 400 `invalid_request` (R-TOK-02, RFC 6750
+ * 2. `client_secret` or `access_token` in the URL query: 400 `invalid_request` (R-TOK-02, RFC 6750
  *    §2.3). Before the body is read, so a secret in the URL is refused even with a valid form.
- * 4. The body: the form media type, at most TOKEN_ENDPOINT_LIMITS.formBodyBytes, no repeated
+ * 3. The body: the form media type, at most TOKEN_ENDPOINT_LIMITS.formBodyBytes, no repeated
  *    parameter (RFC 6749 §3.2), else 400 `invalid_request`. An empty value counts as omitted (§3.1).
- * 5. Client authentication: two methods at once is 400 `invalid_request` (§2.3).
- * 6. RATE_LIMITS per (address, client id): every request reaching this step counts, whatever its
- *    grant (R-OA-17). The client id is the one the request names, before it is verified.
- * 7. `grant_type`: missing is 400 `invalid_request`; with no handler 400 `unsupported_grant_type`.
- * 8. The grant's handler. A success is written at once: a valid credential is never refused by
- *    FAILURE_LIMIT (X-SEC X-03, C-WIRE-2), so one client's wrong secrets on a shared address
- *    (loopback, the user's tunnel) never lock out another, the hosted agent included. A counted
- *    failure is answered with FAILURE_LIMIT's 429 while its key or address is already limited
- *    (uncounted), else recorded and written unchanged (Fishball 2026-11-14), with
- *    `WWW-Authenticate: Basic` on `invalid_client` after Basic. A throw is 500 `server_error`.
- *    FAILURE_LIMIT's values are kept (#19, #21); only the order moved (verify, then limit).
- * Over a limit (2, 6 or 8): 429, `Retry-After` in whole seconds, `temporarily_unavailable`; a
- * refused request counts toward no limit.
+ * 4. Client authentication: two methods at once is 400 `invalid_request` (§2.3).
+ * 5. RATE_LIMITS.tokenRequestsPerWindow per (address, client id), counting **granted** requests
+ *    only: a refused request never adds to it, so a stranger naming another client's id cannot
+ *    fill it. It bounds how many tokens one client mints (the access-token map's memory).
+ * 6. `grant_type`: missing is 400 `invalid_request`; with no handler 400 `unsupported_grant_type`.
+ * 7. The grant's handler. A success is written at once: a valid credential is never refused by
+ *    FAILURE_LIMIT or by the address ceiling (X-SEC X-03, C-WIRE-2, security review 2026-12-08
+ *    F1), so a stranger's requests on a shared address (loopback, the user's tunnel) never lock out
+ *    another client, the hosted agent included. A counted failure is answered with FAILURE_LIMIT's
+ *    429 while its key or address is already limited (uncounted), else recorded and written
+ *    unchanged (Fishball 2026-11-14), with `WWW-Authenticate: Basic` on `invalid_client` after
+ *    Basic. A throw is 500 `server_error`. FAILURE_LIMIT's values are kept (#19, #21).
+ * The address ceiling (RATE_LIMITS.tokenRequestsPerAddressPerWindow) counts every **refused**
+ * request of an address (steps 2–4, 6 and 7) but a refused credential, which FAILURE_LIMIT alone
+ * counts (step 7): the anonymous bucket a flood lands in. While it is
+ * full a refusal is answered 429 instead, uncounted; a request with a valid credential still
+ * reaches its grant and succeeds. Before the 2026-12-08 review it counted every request before its
+ * body was read, which let an unauthenticated flood through the user's tunnel (one shared address)
+ * refuse every agent's token requests. A request is now read before it can be judged, which the
+ * form cap (TOKEN_ENDPOINT_LIMITS.formBodyBytes) keeps bounded.
+ * Over a limit (5, 7 or the ceiling): 429, `Retry-After` in whole seconds, `temporarily_unavailable`;
+ * a 429 counts toward no limit.
  *
- * Steps 6–8 run one request at a time per (address, client id): a handler that awaits (the
+ * Steps 5–7 run one request at a time per (address, client id): a handler that awaits (the
  * durable `putRefresh` of C-OAUTH-WEB's grants) would otherwise let parallel requests of one key
- * all pass the failure check before any of their failures is recorded, overshooting
- * FAILURE_LIMIT.perKeyPerWindow. Different keys still run in parallel.
+ * all pass the success and failure checks before any of them is recorded, overshooting
+ * RATE_LIMITS.tokenRequestsPerWindow or FAILURE_LIMIT.perKeyPerWindow. Different keys still run
+ * in parallel.
  */
 import {
   BEARER_CHALLENGE, CLIENT_AUTH, GATE_SURFACE, GRANT_DISPATCH, HTTP_STATUS, OAUTH_ERROR, OAUTH_METADATA, PATHS, RATE_LIMITS,
@@ -164,8 +172,10 @@ export function createTokenEndpoint({ gate, failureLimiter, tokenStore, tokenReg
   const handlers = new Map()
   const builtIn = [createClientCredentialsGrant({ tokenStore, tokenRegistry, pairStore })]
   for (const handler of builtIn) handlers.set(handler.grantType, handler)
-  const requests = createWindowLog(RATE_LIMITS.windowMs)
-  const addressRequests = createWindowLog(RATE_LIMITS.windowMs)
+  /** Granted requests per (address, client id): step 5. */
+  const granted = createWindowLog(RATE_LIMITS.windowMs)
+  /** Refused requests per address: the address ceiling, the bucket an anonymous flood lands in. */
+  const refused = createWindowLog(RATE_LIMITS.windowMs)
   const perKey = createKeyedQueue()
 
   /** K1b `GrantRegistry.register`: a wiring bug (built-in, duplicate or unsupported type) throws. */
@@ -188,17 +198,42 @@ export function createTokenEndpoint({ gate, failureLimiter, tokenStore, tokenReg
 
   const rateLimitedHeaders = (retryAfterMs) => ({ [RATE_LIMITS.retryAfterHeader]: retryAfterSeconds(retryAfterMs) })
 
-  /** Steps 6–8, one at a time per key (see the header). */
+  /**
+   * Writes a refusal through the address ceiling (see the header): while the address's refusals
+   * fill RATE_LIMITS.tokenRequestsPerAddressPerWindow, `writeLimited(headers)` answers 429
+   * uncounted; otherwise the refusal is counted and `write()` answers it.
+   */
+  function refuse(address, at, write, writeLimited) {
+    const waitMs = refused.retryAfterMs(address, at, RATE_LIMITS.tokenRequestsPerAddressPerWindow)
+    if (waitMs > 0) return writeLimited(rateLimitedHeaders(waitMs))
+    refused.add(address, at)
+    return write()
+  }
+
+  /** A refusal written before or instead of reading the body (`writeUnread`), through the ceiling. */
+  const refuseUnread = (req, res, address, at, error) => refuse(address, at,
+    () => writeUnread(req, res, error),
+    (headers) => writeUnread(req, res, OAUTH_ERROR.temporarilyUnavailable, headers))
+
+  /** A refusal after the body was read, through the ceiling. */
+  const refuseRead = (res, address, at, error, headers = {}, description = undefined) => refuse(address, at,
+    () => writeOAuthError(res, error, headers, description),
+    (limitedHeaders) => writeOAuthError(res, OAUTH_ERROR.temporarilyUnavailable, limitedHeaders))
+
+  /** Steps 5–7, one at a time per key (see the header). */
   async function grant(res, form, auth, failureKey, origin) {
     const at = now()
-    const waitMs = requests.retryAfterMs(limitKeyOf(failureKey), at, RATE_LIMITS.tokenRequestsPerWindow)
+    const address = failureKey.remoteAddress
+    const key = limitKeyOf(failureKey)
+    // Only grants fill this log, so the client named here can be limited by its own successes
+    // only. The 429 says no more than that this key was granted that often in the window.
+    const waitMs = granted.retryAfterMs(key, at, RATE_LIMITS.tokenRequestsPerWindow)
     if (waitMs > 0) return writeOAuthError(res, OAUTH_ERROR.temporarilyUnavailable, rateLimitedHeaders(waitMs))
-    requests.add(limitKeyOf(failureKey), at)
 
     const grantType = form[GRANT_DISPATCH.formField]
-    if (grantType === undefined) return writeOAuthError(res, OAUTH_ERROR.invalidRequest)
+    if (grantType === undefined) return refuseRead(res, address, at, OAUTH_ERROR.invalidRequest)
     const handler = handlers.get(grantType)
-    if (handler === undefined) return writeOAuthError(res, OAUTH_ERROR.unsupportedGrantType)
+    if (handler === undefined) return refuseRead(res, address, at, OAUTH_ERROR.unsupportedGrantType)
 
     let result
     try {
@@ -211,34 +246,38 @@ export function createTokenEndpoint({ gate, failureLimiter, tokenStore, tokenReg
       logger.warn(LOG.format, LOG.grantFailed, MISUSE.grantResult)
       return writeServerError(res)
     }
-    if (result.ok) return writeToken(res, HTTP_STATUS.ok, result.body)
+    if (result.ok) {
+      granted.add(key, at)
+      return writeToken(res, HTTP_STATUS.ok, result.body)
+    }
+    // RFC 6749 §5.2: a 401 `invalid_client` after Basic names the scheme the client used (K1 basicScheme).
+    const basic = result.error === OAUTH_ERROR.invalidClient && auth.client.method === CLIENT_AUTH.basic
+    const headers = basic ? { [HEADER.wwwAuthenticate]: BEARER_CHALLENGE.basicScheme } : {}
+    // A refused credential goes through FAILURE_LIMIT alone (with its own per-address ceiling), not
+    // the address ceiling: were the ceiling full of a stranger's junk, its uncounted 429 would
+    // answer every guess without FAILURE_LIMIT ever recording one, an unlimited wrong/right oracle.
     if (result.countedFailure) {
       const limited = failureLimiter.check(failureKey, at)
       if (limited.limited) return writeOAuthError(res, OAUTH_ERROR.temporarilyUnavailable, rateLimitedHeaders(limited.retryAfterMs))
       failureLimiter.recordFailure(failureKey, at)
+      return writeOAuthError(res, result.error, headers, result.description)
     }
-    // RFC 6749 §5.2: a 401 `invalid_client` after Basic names the scheme the client used (K1 basicScheme).
-    const basic = result.error === OAUTH_ERROR.invalidClient && auth.client.method === CLIENT_AUTH.basic
-    return writeOAuthError(res, result.error, basic ? { [HEADER.wwwAuthenticate]: BEARER_CHALLENGE.basicScheme } : {}, result.description)
+    return refuseRead(res, address, at, result.error, headers, result.description)
   }
 
   async function serveToken(req, res, origin) {
     const address = remoteAddressOf(req)
     const at = now()
-    const addressWaitMs = addressRequests.retryAfterMs(address, at, RATE_LIMITS.tokenRequestsPerAddressPerWindow)
-    if (addressWaitMs > 0) return writeUnread(req, res, OAUTH_ERROR.temporarilyUnavailable, rateLimitedHeaders(addressWaitMs))
-    addressRequests.add(address, at)
-
     const query = urlOf(req).searchParams
-    if (QUERY_SECRETS.some((name) => query.has(name))) return writeUnread(req, res, OAUTH_ERROR.invalidRequest)
-    if (!isFormMediaType(req.headers[HEADER.contentType])) return writeUnread(req, res, OAUTH_ERROR.invalidRequest)
-    if (declaredTooLarge(req, TOKEN_ENDPOINT_LIMITS.formBodyBytes)) return writeUnread(req, res, OAUTH_ERROR.invalidRequest)
+    if (QUERY_SECRETS.some((name) => query.has(name))) return refuseUnread(req, res, address, at, OAUTH_ERROR.invalidRequest)
+    if (!isFormMediaType(req.headers[HEADER.contentType])) return refuseUnread(req, res, address, at, OAUTH_ERROR.invalidRequest)
+    if (declaredTooLarge(req, TOKEN_ENDPOINT_LIMITS.formBodyBytes)) return refuseUnread(req, res, address, at, OAUTH_ERROR.invalidRequest)
     const body = await readBody(req, TOKEN_ENDPOINT_LIMITS.formBodyBytes)
-    if (body === TOO_LARGE) return writeUnread(req, res, OAUTH_ERROR.invalidRequest)
+    if (body === TOO_LARGE) return refuseUnread(req, res, address, now(), OAUTH_ERROR.invalidRequest)
     const form = parseForm(body)
-    if (form === BAD_FORM) return writeOAuthError(res, OAUTH_ERROR.invalidRequest)
+    if (form === BAD_FORM) return refuseRead(res, address, now(), OAUTH_ERROR.invalidRequest)
     const auth = clientAuthOf(req.headers[HEADER.authorization], form)
-    if (auth.twoMethods) return writeOAuthError(res, OAUTH_ERROR.invalidRequest)
+    if (auth.twoMethods) return refuseRead(res, address, now(), OAUTH_ERROR.invalidRequest)
 
     const failureKey = Object.freeze({ remoteAddress: address, ...(auth.client.clientId === undefined ? {} : { clientId: auth.client.clientId }) })
     return perKey(limitKeyOf(failureKey), () => grant(res, form, auth, failureKey, origin))

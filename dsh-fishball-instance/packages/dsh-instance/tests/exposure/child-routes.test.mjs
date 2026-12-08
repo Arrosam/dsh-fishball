@@ -29,7 +29,7 @@ import { childWorld, hostWorld } from './world.mjs'
 const LAUNCHES = Object.freeze([
   ['automatic', null, null, false],
   ['requested and used', FIXTURE.childPort, URLS.plainAuthority, false],
-  ['requested but busy', PORT.fixed, URLS.withPortAuthority, true],
+  ['requested, other than the actual (busy is kept false for older readers)', PORT.fixed, URLS.withPortAuthority, false],
 ])
 /** Core's settings at the restart (with a stale exposure.url, never carried), and the value its request carries. */
 const CURRENT = Object.freeze({ core: Object.freeze({ url: URLS.token, staleUrl: URLS.plain }), kept: Object.freeze({ exposedUrl: URLS.token }) })

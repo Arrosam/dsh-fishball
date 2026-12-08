@@ -78,6 +78,14 @@ export const URL_BASE = 'http://request.invalid'
 
 /** Fishball's decision: sample the local hostname only while the configured DSH name is blank. */
 export const HOSTNAME_WATCH = Object.freeze({ intervalMs: 30 * TIME_UNIT.msPerSecond })
+
+/**
+ * A listen stream ended on its own (expiry, revoked chain; streams.js) whose response has not
+ * finished this long after is destroyed. Internal timing, not a behaviour limit: it only lets the
+ * last frames flush. A client that stopped reading keeps Node's adapter waiting on a drain that
+ * never comes, so without it the stream would keep its slot and presence past its token's life.
+ */
+export const STREAM_END = Object.freeze({ flushGraceMs: 5 * TIME_UNIT.msPerSecond })
 /** The connector manifest, relative to this module, read once for `serverInfo.version`. */
 export const MANIFEST_URL = new URL('../../../package.json', import.meta.url)
 

@@ -2,10 +2,9 @@
  * The Fishball port on the instance's settings page (README "Settings page", "Fishball port and
  * Exposed URL"; the instance status route's `launch` {requestedPort, port, busy, configuredPort}):
  * - the status card's row [data-fishball-instance-port] shows the effective port: "Automatic" without a
- *   requested port, "Listening on {port}" for the port the ready child uses (also after a busy
- *   fallback), and is hidden while a requested port's child is not running (port null);
- * - a busy launch adds the warning notice [data-fishball-instance-port-busy] role=alert
- *   "{p} in use · on {q}"; it is absent otherwise;
+ *   requested port, "Listening on {port}" for the port the ready child uses, and is hidden while a requested port's child is not running (port null);
+ * - the old busy-port warning [data-fishball-instance-port-busy] "{p} in use · on {q}" is gone: it never
+ *   appears, whatever `busy` says (a busy fixed port now fails the start);
  * - "Restart needed" beside Restart while the child runs (ready) and configuredPort differs from
  *   requestedPort;
  * - the staged Launch form holds Enabled and a "Fishball port" text field (placeholder "Automatic",
@@ -16,8 +15,8 @@
  * |---|---|---|---|
  * | PORT-DT automatic ×2 | DT | ready / stopped, no requested port | Automatic; no busy notice |
  * | PORT-DT listening | DT | ready, requested p, listening on p | Listening on p; no busy notice |
- * | PORT-DT busy | DT | ready, requested p busy, on q | Listening on q; alert "p in use · on q" |
- * | PORT-DT requested ×2 | DT | stopped / failed, requested p, no port (busy false / true) | no row (notice: none / not claimed) |
+ * | PORT-DT legacy busy | DT | ready, requested p, on q, busy true (an older reader's flag) | Listening on q; the old "p in use · on q" alert never appears |
+ * | PORT-DT requested ×2 | DT | stopped / failed, requested p, no port | no row, no notice |
  * | PORT-RESTART-DT ×6 | DT state × (configuredPort vs requestedPort) | ready: null→p / p→null / p→q / p=p; stopped, failed: differ | Restart needed beside Restart ×3 / none ×3 |
  * | PORT-FORM-EP ×2 | EP over the stored value | childPort unset / p | Enabled switch and a "Fishball port" text field, placeholder Automatic, text '' / 'p' |
  * | PORT-FORM-HINT ×2 | EP over the surface | Plugins page / Settings → Fishball section | the hint under the field / the field without it |
@@ -43,9 +42,9 @@ const ROWS = Object.freeze([
   ['automatic, ready', STATE.ready, launch(null, q, false), PORT_ROW.automatic, null],
   ['automatic, stopped', STATE.stopped, NO_PORT, PORT_ROW.automatic, null],
   ['listening', STATE.ready, launch(p, p, false), PORT_ROW.listening(p), null],
-  ['busy', STATE.ready, launch(p, q, true), PORT_ROW.listening(q), PORT_ROW.busy(p, q)],
+  ['legacy busy flag, ready', STATE.ready, launch(p, q, true), PORT_ROW.listening(q), null],
   ['requested, stopped', STATE.stopped, launch(p, null, false), null, null],
-  ['requested busy, failed', STATE.failed, launch(p, null, true), null, undefined],
+  ['requested, failed', STATE.failed, launch(p, null, false), null, null],
 ])
 /** [part, state, launch, Restart needed shown]. */
 const RESTART_NEEDED = Object.freeze([

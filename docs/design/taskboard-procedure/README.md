@@ -2,7 +2,7 @@
 
 **Approved by the owner on 2026-12-04 and implemented** (branch `feat/taskboard-procedure`; contract: [§9](<../../../dsh-fishball/docs/plugins/fishball-taskboard.md#9-procedures>)). The owner's answers are recorded in the [open questions](OPEN-QUESTIONS.md). [Open the clickable mockup](index.html) and read the [open questions](OPEN-QUESTIONS.md). The mockup uses local fixtures: no build, worker, connector or live board.
 
-A **procedure** is a reusable work procedure: an ordered list of **stages**, each holding one step or several **parallel** steps. A task that follows a procedure is pushed forward one step at a time. Every step is worked on by its **own, newly attached session**. When a step finishes, the task waits (Blocked) until Fishball attaches a session for the next step. The task reaches Awaiting review only after the last stage.
+A **procedure** is a reusable work procedure: an ordered list of **stages**, each holding one step or several **parallel** steps. A task that follows a procedure is pushed forward one step at a time. Every step is worked on by its **own, newly attached session**. When a stage finishes, the next stage's steps are created `todo` and the task's status follows them (§0: a step is a task-like unit; the task is never gated Blocked between steps). The task reaches Awaiting review only after the last stage.
 
 | Owner example | Stages (`‖` = parallel in one stage, ↻ = owner-review loop) |
 |---|---|
@@ -51,6 +51,8 @@ What this design reuses instead of adding:
 
 ## 1. Data model
 
+> **History where §0 supersedes it.** §1–§2 are the design approved on 2026-12-04. §0 (2026-12-06) replaced the step states `open`/`review`, the `next_step`/`step_review` block reasons and the step gate; the code follows §0. The rest of §1–§2 still holds.
+
 ### Procedure (library record)
 
 | Field | Meaning | Constraint |
@@ -90,7 +92,7 @@ StepRun = { id: 'ps_<uuid>', name, instruction, review,          // copied from 
 
 `procedures: Procedure[]` joins the content lists (`store.js` `CONTENT`/`LISTS`): any library change raises the revision and publishes a frame. `assertDoc` refuses a procedure whose `project_id` is not a live Project. Proposed ceiling 100 procedures per board.
 
-**Destructive alpha cutover**, as for v3: no reader for boards without `procedures`. Proposed: a new domain `fishball_task_scopes_v3_1` with `fishball_task_scopes_v3` added to `STORE.retired`, so the first start wipes the current v3 board and starts with Default Project and no procedures. No migration code. [Q10](OPEN-QUESTIONS.md#q10).
+**Destructive alpha cutover**, as for v3: no reader for boards without `procedures`. Proposed (shipped, then superseded by v3.2's §0 cutover: the board's domain is now `fishball_task_scopes_v3_2`): a new domain `fishball_task_scopes_v3_1` with `fishball_task_scopes_v3` added to `STORE.retired`, so the first start wipes the current v3 board and starts with Default Project and no procedures. No migration code. [Q10](OPEN-QUESTIONS.md#q10).
 
 ## 2. State machine
 

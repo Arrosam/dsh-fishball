@@ -60,7 +60,8 @@
     "@deepseek-ai/dsh-llm": "*",
     "@deepseek-ai/dsh-sandbox": "*",
     "@deepseek-ai/dsh-storage-domain": "*",
-    "@deepseek-ai/dsh-tools": "*"
+    "@deepseek-ai/dsh-tools": "*",
+    "@deepseek-ai/schemastery": "*"
   },
   "//dsh": "Its browser half is client.js (the Task board tab), so it declares dsh.client; fishball-consultant also ships browser code with its own dsh.client.",
   "dsh": {

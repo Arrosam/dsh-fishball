@@ -18,7 +18,12 @@ The guard override notice was removed by user decision. Other status and pairing
 
 - **Node row** `fishball-ui` (`index.js`): serves the sidebar
   targets drawn from core's `fishballStatus` (`/api/fishball/strip`), and registers that view as the
-  `strip` topic of core's one page stream (DESIGN §34).
+  `strip` topic of core's one page stream (DESIGN §34), bound through fishball-shared's `FISHBALL_HOST`.
+- **Restated constants**: the browser files are classic scripts that can import no package module, so
+  the values they share with other packages (fishball-shared's seam words, core's notice sources and
+  answer envelope, the amenities' notice senders, fishball-page's page marks, the connector's frame-ready
+  message) are restated, each with a comment naming its owner; the root
+  `tests/client-constants-parity.test.mjs` checks every copy against its owner.
 - **Browser half** (`client.js` and its flat chunks, each run as its own part; a chunk that fails to
   load loses only its part):
   - `client.entries.js`: the Fishball page's "Fishball settings" and "DSH settings" entries and the
@@ -55,7 +60,8 @@ Which of the last two runs, and whether any of fishball-ui runs, is decided by c
 | `src/status/` | the sidebar targets' view model, its copy and route |
 | `src/pairing/` | a target's pairing view model and its copy |
 | `src/stream.js` | the live view route helper |
-| `src/core-missing.js` | a row that logs `fishball-core-missing` (exported as `./core-missing`; no patch row inserts it today) |
+| `src/view-line.js` | `viewLine`: one immutable line of plain text in a view |
+| `src/core-missing.js` | a dormant row that would log `fishball-core-missing` (exported as `./core-missing`; no patch row inserts it, and fishball-ui never runs without core) |
 | `fishball-page/`, `fishball-recommend-plugins/`, `fishball-child-plugins/` | sub-packages, each with `index.js` and `client.js` |
 | `assets/` | the plugin icon |
 | `tests/` | fishball-ui's own tests (not shipped) |

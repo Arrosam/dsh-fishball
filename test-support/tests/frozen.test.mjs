@@ -41,3 +41,34 @@ test('TS-FRZ-EP-02 assertDeepFrozen throws an AssertionError for a reachable unf
   assert.throws(() => frozenObjects.assertDeepFrozen(mixed(), T.name), assert.AssertionError)
   assert.throws(() => frozenData.assertDeepFrozen(Object.freeze({ f: fn }), T.name), assert.AssertionError)
 })
+
+// deepFreeze: EP over the value shape (primitive, nested object/array, already-frozen root with unfrozen child, cycle); BVA on null.
+test('FRZ-DEEP-EP-01 deepFreeze freezes every reachable object in place and answers the same value', async () => {
+  const { deepFreeze } = await import('dsh-test-support/frozen')
+  const value = { a: { b: [{ c: 1 }, 2] }, d: 'x' }
+  assert.equal(deepFreeze(value), value)
+  frozenData.assertDeepFrozen(value, 'V')
+  assert.throws(() => { 'use strict'; value.a.b[0].c = 9 }, TypeError)
+})
+
+test('FRZ-DEEP-EP-02 an already frozen root is still walked into its unfrozen children', async () => {
+  const { deepFreeze } = await import('dsh-test-support/frozen')
+  const value = Object.freeze({ child: { leaf: [] } })
+  deepFreeze(value)
+  frozenData.assertDeepFrozen(value, 'V')
+})
+
+test('FRZ-DEEP-BVA-01 primitives and null pass through unchanged', async () => {
+  const { deepFreeze } = await import('dsh-test-support/frozen')
+  for (const v of [null, undefined, 0, '', 'x', true]) assert.equal(deepFreeze(v), v)
+})
+
+test('FRZ-DEEP-ST-01 a cycle terminates and every node on it is frozen; usable as array.map callback', async () => {
+  const { deepFreeze } = await import('dsh-test-support/frozen')
+  const a = { name: 'a' }
+  a.self = a
+  deepFreeze(a)
+  assert.ok(Object.isFrozen(a))
+  const out = [{ x: {} }, { y: [] }].map(deepFreeze)
+  for (const o of out) frozenData.assertDeepFrozen(o, 'V')
+})

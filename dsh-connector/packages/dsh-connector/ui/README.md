@@ -85,15 +85,17 @@ node scripts/test-package.mjs packages/dsh-connector/ui
 
 | `tests/` folder | What it checks |
 | --- | --- |
-| `contract/embed` | R-EMBED: manifests, packed listings and import specifiers; a main DSH boots with and without this component, and the UI comes only from it. |
+| `contract/embed` | R-EMBED: manifests, packed listings and import specifiers. Its main-DSH boot rows are withdrawn (see below). |
 | `draw` | U-DRAW: it draws, the connector holds every operation and all state (entries, window, light, notify prompt). |
 | `layout` | UI-FIX-D: the layout at narrow widths, in real DSH processes drawn by a headless Chromium. |
-| `shell` | U-SHELL: hosted sidebar entry, optional agent quick access, no brand override, missing services and routes. |
+| `shell` | U-SHELL: the client split, the slots and V2 answer route the shipped code must not name, and the host half's constants. Its host-DSH rows are withdrawn (see below). |
 | `wire` | U-WIRE: install combinations, service availability and `apiVersion`. |
 
-The `shell` and `contract/embed` suites boot DSH with the older host worker in
-`dsh-connector-test-helpers/legacy-host`. The component's icon is also checked with every other
-package's in [`integration/package-icons`](<../../../integration/package-icons/README.md>).
+The `shell` and `contract/embed` rows that booted a host DSH with `dsh-instance` are withdrawn
+(the user's decision 2026-12-08): the instance lives in the dsh-fishball-instance repository, and
+the older host worker they used is deleted. They stay listed as skipped under their names. The
+component's icon is also checked with every other package's in
+[`integration/package-icons`](<../../../integration/package-icons/README.md>).
 
 ## Licence
 

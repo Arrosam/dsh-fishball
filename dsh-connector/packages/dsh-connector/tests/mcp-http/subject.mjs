@@ -82,11 +82,22 @@ export function recordingLogger() {
 export class FakeVerifier {
   calls = []
   #issued = new Map()
+  #budget = new Map()
   issue(token, caller) { this.#issued.set(token, caller) }
+  /**
+   * `token` verifies `validCalls` more times, then no longer (it expired, or was revoked, between two
+   * checks of one request: the listen stream opening re-verifies the bearer).
+   */
+  expireAfter(token, validCalls) { this.#budget.set(token, validCalls) }
   verify(authorization, audience, now) {
     this.calls.push({ authorization, audience, now })
     const [scheme, value] = (authorization ?? '').split(HEADER.schemeSeparator)
     if (scheme !== BEARER_CHALLENGE.scheme || !value) return { error: VERIFY.missing }
+    if (this.#budget.has(value)) {
+      const left = this.#budget.get(value)
+      if (left <= 0) return { error: OAUTH_ERROR.invalidToken }
+      this.#budget.set(value, left - 1)
+    }
     return this.#issued.get(value) ?? { error: OAUTH_ERROR.invalidToken }
   }
 }
@@ -154,6 +165,17 @@ const readEvents = async () => ({
   contents: [{ uri: RESOURCE.events.uri, mimeType: RESOURCE.events.mimeType, text: JSON.stringify([]) }],
 })
 
+/**
+ * C-OAUTH's `OAuthTokenStore.onChainsRevoked`, faked (security review 2026-12-08 F2): `revokeChain`
+ * reports `{chainId}` and `revokeEntryChains` `{entryKey}` synchronously, as the store does.
+ */
+export class FakeChains {
+  #listeners = new Set()
+  onChainsRevoked(listener) { this.#listeners.add(listener); return () => this.#listeners.delete(listener) }
+  revokeChain(chainId) { for (const l of [...this.#listeners]) l({ chainId }) }
+  revokeEntryChains(entryKey) { for (const l of [...this.#listeners]) l({ entryKey }) }
+}
+
 /** C-TOKENS' `onRevoked`, faked: `revoke` fires it as the registry would (R-TOK-05). */
 export class FakeTokens {
   #listeners = new Set()
@@ -161,17 +183,23 @@ export class FakeTokens {
   revoke(entryKey, kind, generation) { for (const l of [...this.#listeners]) l(entryKey, kind, generation) }
 }
 
+/** An access token's lifetime (requirement: one hour). */
+const ACCESS_TOKEN_MS = 60 * 60 * 1000
+
 /**
  * A K1 `Caller` of fishball id `id` on its own entry: full power with a principal key, or
  * pair-only (no binding, scope `agent:pair`).
  */
-export const callerOf = (id, audience, { pairOnly = false } = {}) => Object.freeze({
+export const callerOf = (id, audience, { pairOnly = false, chainId, expiresAt = FIXTURE.t0 + ACCESS_TOKEN_MS } = {}) => Object.freeze({
   entryKey: FIXTURE.entry(id),
   clientId: id,
   ...(pairOnly ? {} : { principalKey: FIXTURE.principal(id) }),
   scope: pairOnly ? SCOPE.pair : SCOPE.full,
   audience,
   generation: FIXTURE.generation,
+  // K1 Caller: `chainId` for code and refresh tokens only; `expiresAt` = issuedAt + 1 h (the fake clock starts at t0).
+  ...(chainId === undefined ? {} : { chainId }),
+  expiresAt,
 })
 
 /** One raw HTTP exchange with the world's listener; `headers.host` may name any Host. */
@@ -229,6 +257,9 @@ export async function httpWorld(t, sdk, facts = {}, { failures = new FakeFailure
   assert.equal(typeof route?.closeEntry, 'function', 'the route has no closeEntry(entryKey)')
   // C-WIRE's wiring: a token entry's revocation closes that entry's listen streams (R-TOK-05).
   const unsubscribe = tokens.onRevoked((entryKey) => route.closeEntry(entryKey))
+  // C-WIRE's wiring of the token store: a revoked chain ends the streams its access tokens opened (F2).
+  const chains = new FakeChains()
+  const unsubscribeChains = chains.onChainsRevoked((revoked) => route.closeChains(revoked))
 
   const server = http.createServer((req, res) => {
     // Exact match on the pathname, as DSH's listener routes (S1 F3).
@@ -242,13 +273,14 @@ export async function httpWorld(t, sdk, facts = {}, { failures = new FakeFailure
   t.after(async () => {
     await Promise.allSettled(clients.map((c) => c.close()))
     unsubscribe()
+    unsubscribeChains()
     await route.close()
     server.closeAllConnections()
     await new Promise((resolve) => server.close(resolve))
   })
 
   const world = {
-    port, gate, verifier, failures, tokens, pairs, hints: route.hints, logger, clock, facts: listenerFacts,
+    port, gate, verifier, failures, tokens, chains, pairs, hints: route.hints, logger, clock, facts: listenerFacts,
     /** K1 `Presence` of the route (R-FIX-CONNECTOR F07: a revoked principal is not connected). */
     presence: route.presence,
     /** The Host of a request to this listener under its loopback name, and its origin. */
@@ -258,9 +290,9 @@ export async function httpWorld(t, sdk, facts = {}, { failures = new FakeFailure
      * An access token of a principal with id `id` and full power (or pair-only: no principalKey),
      * known to the fake verifier. Returns {token, caller}.
      */
-    principal(id, { pairOnly = false } = {}) {
-      const caller = callerOf(id, oauthUrls(world.origin).resource, { pairOnly })
-      const token = FIXTURE.accessToken(id)
+    principal(id, { pairOnly = false, chainId, expiresAt, tag = '' } = {}) {
+      const caller = callerOf(id, oauthUrls(world.origin).resource, { pairOnly, chainId, expiresAt })
+      const token = FIXTURE.accessToken(id) + tag
       verifier.issue(token, caller)
       // A full principal is its entry's pair under its own id; a pair-only one has no pair yet.
       if (!pairOnly) pairs.bind(caller.entryKey, caller.principalKey, id)

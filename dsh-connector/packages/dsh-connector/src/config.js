@@ -29,6 +29,10 @@ export const LIMITS = Object.freeze([
   ['maxMessageBytes', 65536, MIN.count, 'Size of one message to or from a managed session, in bytes.'],
   ['readSessionMessages', 12, MIN.count, 'Messages session_read returns.'],
   ['readSessionBytes', 12288, MIN.count, 'Bytes session_read returns.'],
+  // Security review 2026-12-08 F1: the approval page's pending requests are capped per client id
+  // (APPROVAL_LISTENER.pendingRequestsMax stays the cap over all), so a flood under one client id
+  // cannot fill the page for everyone. 16 lets 16 client ids share the 256 at once.
+  ['approvalPendingPerClient', 16, MIN.count, 'Sign-in requests one client can have open on the approval page at once; each expires after 10 minutes. One more is refused until one ends.'],
 ].map(([field, defaultValue, min, description]) => Object.freeze({ field, defaultValue, min, description })))
 
 /** The limits, plus the V3 settings (src/settings/schema.js: the token list, the approval port and the DSH name). */

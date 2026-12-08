@@ -66,7 +66,7 @@ window.__ModuleLoader__.load({
       pendingDotPx: 12,
     })
     /** Classes the main card's model block reuses too (`statusRow`, `hint`), so their rules live once, here. */
-    const CLS = Object.freeze({ status: 'fb-instance-status', statusRow: 'fb-instance-status-row', statusHead: 'fb-instance-status-head', statusTitle: 'fb-instance-status-title', hint: 'fb-instance-hint', code: 'fb-instance-code', card: 'fb-instance-card', warn: 'fb-instance-warn' })
+    const CLS = Object.freeze({ status: 'fb-instance-status', statusRow: 'fb-instance-status-row', statusHead: 'fb-instance-status-head', statusTitle: 'fb-instance-status-title', hint: 'fb-instance-hint', code: 'fb-instance-code', card: 'fb-instance-card' })
     /**
      * Layout tokens shared with the main card's own rules. The sheet id is the V2 card's: each page
      * mounts one sheet under it (the main card mounts these rules plus its own). The look uses DSH's
@@ -82,7 +82,6 @@ window.__ModuleLoader__.load({
       stackGap: '6px',
       rowPadding: '12px 16px',
       hintSize: '12px',
-      warnPadding: '6px 10px',
       lineHeight: '1.5',
     })
     const css = [
@@ -94,8 +93,6 @@ window.__ModuleLoader__.load({
       `.${CLS.card}>*+*{border-top:.5px solid var(--dsw-alias-border-l2)}`,
       `.${CLS.statusHead}{display:flex;align-items:center;justify-content:space-between;gap:${STYLE.blockGap}}`,
       `.${CLS.statusTitle}{font:var(--dsw-font-s-strong-14);color:var(--dsw-alias-label-primary)}`,
-      // A warning notice (the busy Fishball port): DSH's warn state tokens, as its own warning notices.
-      `.${CLS.warn}{margin:0;padding:${STYLE.warnPadding};border-radius:var(--dsw-radius-md);background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-label);font:var(--dsw-font-xs-13);line-height:${STYLE.lineHeight}}`,
       `.${CLS.statusRow}{display:flex;align-items:center;flex-wrap:wrap;gap:${STYLE.stackGap};color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);line-height:${STYLE.lineHeight}}`,
     ].join('')
 
@@ -113,6 +110,7 @@ window.__ModuleLoader__.load({
       'state.unavailable': 'unavailable',
       'reason.PROFILE_INCOMPATIBLE': 'An enabled Fishball plugin cannot load in the instance, so it did not start. The detail names it and the reason.',
       'reason.INVALID_MAIN_HOME': 'The DSH home is not a canonical real path. Start DSH with a home that is its own real path, not one through a symlink such as /tmp (on macOS, /private/tmp rather than /tmp).',
+      'reason.CHILD_PORT_BUSY': 'The saved Fishball port is in use by another program, or this user may not use it, so Fishball did not start. It does not move to another port, because a tunnel pointed at this port would then reach the other program. Free the port or change it on this page, then press Retry.',
       retry: 'Retry',
       retrying: 'Retrying…',
       restart: 'Restart',
@@ -129,7 +127,6 @@ window.__ModuleLoader__.load({
       // The settings redesign's words (copy.js `fb.port`, mockup.js T).
       port: 'Fishball port',
       'port.listening': 'Listening on {p}',
-      'port.busy': '{p} in use · on {q}',
       'port.automatic': 'Automatic',
       'port.restartNeeded': 'Restart needed',
     }
@@ -146,6 +143,7 @@ window.__ModuleLoader__.load({
       'state.unavailable': '无法读取',
       'reason.PROFILE_INCOMPATIBLE': '一个已启用的 Fishball 插件无法在实例中加载，所以实例没有启动。详情里写有它的名字和原因。',
       'reason.INVALID_MAIN_HOME': 'DSH home 不是规范的真实路径。请让 DSH 使用它自身的真实路径，而不是经过 /tmp 之类符号链接的路径（macOS 上应使用 /private/tmp，而不是 /tmp）。',
+      'reason.CHILD_PORT_BUSY': '保存的 Fishball 端口已被其他程序占用，或当前用户无权使用，所以 Fishball 没有启动。它不会改用其他端口，因为指向此端口的隧道会因此连到那个程序。请释放该端口或在本页修改，然后点击“重试”。',
       retry: '重试',
       retrying: '正在重试…',
       restart: '重启',
@@ -161,7 +159,6 @@ window.__ModuleLoader__.load({
       'notice.hosted-record-unreadable': '无法读取或创建托管 token 记录（fishball/hosted.json），因此 Fishball 无法自动配对或显示在侧边栏。请检查 <DSH_HOME>/fishball/ 目录权限及文件内容后重启 DSH。',
       port: 'Fishball 端口',
       'port.listening': '监听 {p}',
-      'port.busy': '{p} 被占用 · 改用 {q}',
       'port.automatic': '自动',
       'port.restartNeeded': '需要重启',
     }
@@ -239,8 +236,8 @@ window.__ModuleLoader__.load({
     /**
      * The Fishball port, read-only (status `launch`, src/host/routes.js): the port in effect, so
      * "Automatic" without a requested port and "Listening on <port>" for the port the ready child
-     * listens on (the automatic one when the requested port was busy). Nothing while a requested
-     * port's child is not running. A busy requested port is PortBusy's warning, beside it.
+     * listens on. Nothing while a requested port's child is not running (a busy requested port fails
+     * the start, and the status line explains it: `reason.CHILD_PORT_BUSY`).
      */
     /**
      * Whether the instance's saved Fishball port (`launch.configuredPort`) differs from the one the
@@ -259,16 +256,6 @@ window.__ModuleLoader__.load({
       return h('div', { className: CLS.statusRow, 'data-fishball-instance-port': kind },
         h('span', null, t('port')),
         h(Tag, { tone: STATUS_UI.portTone[kind] }, text))
-    }
-
-    /**
-     * The busy-port warning (Decision 1; it moved here from Fishball's page: the port is only the
-     * instance's): the requested port was taken at launch, so the ready child runs on another one.
-     */
-    function PortBusy({ t, launch }) {
-      if (launch?.busy !== true || !Number.isSafeInteger(launch.port)) return null
-      return h('p', { className: CLS.warn, role: 'alert', 'data-fishball-instance-port-busy': true },
-        t('port.busy', { p: launch.requestedPort, q: launch.port }))
     }
 
     /**
@@ -309,7 +296,6 @@ window.__ModuleLoader__.load({
             portRestartNeeded(status) ? h(Tag, { tone: STATUS_UI.restartTone }, h('span', { 'data-fishball-instance-restart-needed': true }, t('port.restartNeeded'))) : null,
             h(RestartAction, { t, status, setStatus }))),
         h(PortRow, { t, launch: status?.launch }),
-        h(PortBusy, { t, launch: status?.launch }),
         reason ? h('p', { className: CLS.hint }, reason) : null,
         // A failed start's specific cause (host.js, already sanitized and bounded by the route).
         typeof status?.detail === 'string' && status.detail ? h('p', { className: CLS.hint, 'data-fishball-instance-detail': true }, status.detail) : null,

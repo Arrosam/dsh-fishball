@@ -22,7 +22,7 @@ import { pathToFileURL } from 'node:url'
 import test from 'node:test'
 import { caseName } from 'dsh-connector-test-helpers/cases'
 import { importSdk } from 'dsh-connector-test-helpers/sdk'
-import { until } from 'dsh-connector-test-helpers/wait'
+import { sleep, until } from 'dsh-connector-test-helpers/wait'
 import { FakeManaged } from '../mcp-tools/subject.mjs'
 import { FIXTURE, K1, K2, METHOD, OVERRIDE, SUBJECT, WAIT } from './constants.mjs'
 import { coreToolsModule, overridesModule } from './subject.mjs'
@@ -39,7 +39,6 @@ export const Q = FIXTURE.pairs.q
 export const startArgs = (extra = {}) => ({ ...structuredClone(FIXTURE.start), ...extra })
 /** The K1 Caller a full-scope principal's request carries. */
 const callerOf = (pair) => ({ scope: K1.SCOPE.full, principalKey: pair.principalKey, generation: FIXTURE.generation, entryKey: pair.entryKey, clientId: pair.clientId })
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** The `tools/list` and `tools/call` handlers `populate` registers for `caller`. */
 function handlersOf(populate, caller) {

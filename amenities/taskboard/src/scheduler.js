@@ -2,6 +2,7 @@
  * Reserve one merged wake per settled coordinator stop, at least SCHEDULE.wakeGapMs after the last
  * one, while any wake condition holds; retry it under the same dedupe key.
  */
+import { isDeepStrictEqual } from 'node:util'
 import { NAMESPACE } from './constants/host.js'
 import { ID } from './constants/persistence.js'
 import { LOG } from './constants/presentation.js'
@@ -147,8 +148,10 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
     const causes = [...entries, ...actionable.filter(({ watchId }) => watchId === undefined).map(causeOf), ...standing,
       ...actionable.filter(({ watchId }) => watchId !== undefined).map(causeOf)]
     const text = causeText(causes, now)
-    outbox = outbox.filter((item) => !pending.includes(item) || (
+    const kept = outbox.filter((item) => !pending.includes(item) || (
       !actionable.includes(item) && item.taskIds?.some((id) => held.has(id) && byId.has(id) && ownsWake(item, byId.get(id)))))
+    // Keep the same list when nothing left it, so a stop that reserves nothing stays a no-op (F3).
+    if (kept.length !== outbox.length) outbox = kept
     if (text) {
       // A single old notice can preserve its identity across an upgrade or restart, also beside its own fired watch's entry.
       const alone = actionable.length === 1 && standing.length === 0
@@ -177,7 +180,12 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
   }
   // A stop that came within the gap is evaluated again when the gap ends.
   const deadlines = [blocks.nextAt, watches.nextAt, newStop && !canReserve ? gapEnd : undefined].filter(Number.isFinite)
-  return { doc: { ...next, wakes, outbox, heldStop: stopKey ?? null }, nextAt: deadlines.length ? Math.min(...deadlines) : undefined }
+  const nextAt = deadlines.length ? Math.min(...deadlines) : undefined
+  const heldStop = stopKey ?? null
+  // An evaluation that changed nothing hands back the same document, so the store writes and pushes
+  // nothing (review 2026-12-08 F3): `wakes` is always a fresh copy, so it is compared by value.
+  if (next === doc && outbox === doc.outbox && heldStop === doc.heldStop && isDeepStrictEqual(wakes, doc.wakes)) return { doc, nextAt }
+  return { doc: { ...next, wakes, outbox, heldStop }, nextAt }
 }
 
 export function createScheduler({ store, stateOf, deliverable, notify, now, newId, logger, runPoll }) {

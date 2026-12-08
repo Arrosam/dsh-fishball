@@ -76,6 +76,10 @@ export interface Caller {
   readonly audience: string
   /** The entry generation the token was issued under (TokenEntry.generation); a newer one means revoked. */
   readonly generation: number
+  /** The refresh chain the access token belongs to; absent for a machine (client-credentials) token. */
+  readonly chainId?: string
+  /** When the access token expires (`issuedAt + LIFETIME.accessTokenMs`): a listen stream it opened ends then. */
+  readonly expiresAt: EpochMs
 }
 
 /**
@@ -461,6 +465,16 @@ export interface OAuthTokenStore {
    * reconnect's code.
    */
   revokeEntryChains(entryKey: EntryKey): Promise<void>
+  /**
+   * Subscribes to chain revocations (security review 2026-12-08 F2): `revokeChain` reports
+   * `{chainId}` and `revokeEntryChains` `{entryKey}` (every chain of the entry), synchronously, at
+   * the moment the revocation becomes visible, before its durable write; every chain a revocation
+   * picks (again) at its write slot is reported as `{chainId}` too, and so are the chains
+   * `revokeEntry` revokes. A chain may be reported more than once. C-WIRE closes the listen
+   * streams those chains' access tokens opened. A listener that throws is skipped.
+   * @returns the unsubscribe function
+   */
+  onChainsRevoked(listener: (revoked: { readonly chainId: string } | { readonly entryKey: EntryKey }) => void): () => void
 }
 
 /** A FailureLimiter key's parts (FAILURE_LIMIT.keyParts): `clientId` is absent for an MCP bearer. */

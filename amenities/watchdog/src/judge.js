@@ -4,6 +4,8 @@
  * whole brief and the new messages (judgement.js builds it), and the side session's next assistant
  * message is read as one JSON object `{verdict, reason}`.
  *
+ * - The judge has no tools: the `watchdog` preset mounts only the native executor, and every side agent gets
+ *   SIDE.toolMask, which hides the global tools it would still inherit (review 2026-12-08 finding 1).
  * - The side session is created on first use in `<home>/dsh-connector-watchdog/side` and its id is
  *   kept in the brief, so a restart resumes the same conversation.
  * - Judgements of one side session run one after another (a queue per session). The caller's signal
@@ -26,6 +28,26 @@ const textOf = (event) => (event.data?.message?.content ?? []).filter((block) =>
 const ignore = () => undefined
 
 /**
+ * Side agents already masked. Module-wide, not per judge: a settings change builds a new judge, and
+ * the mask is an effect of the agent's own scope that lasts as long as the agent, so it is applied
+ * once per agent whatever judge resolves it.
+ */
+const masked = new WeakSet()
+
+/**
+ * `agent` with SIDE.toolMask applied once. Without a tools service the agent has no tools to hide.
+ * A refused mask (or an agent without its `ctx`) throws, so the judgement fails (judge-failed)
+ * rather than run with inherited tools.
+ */
+function withoutTools(agent) {
+  if (!masked.has(agent)) {
+    agent.ctx.tools?.restrict(SIDE.toolMask)
+    masked.add(agent)
+  }
+  return agent
+}
+
+/**
  * @param ctx - the row's context (`sessionController`, `on`, `get`)
  * @param deps.home - the profile home
  * @param deps.store - store.js (the side session id is kept in the brief)
@@ -40,12 +62,12 @@ export function createJudge(ctx, { home, store, model, logger }) {
   async function sideAgent(brief) {
     if (brief.sideSessionId !== null) {
       const resolved = await ctx.sessionController.resolveAgent(brief.sideSessionId).catch(ignore)
-      if (resolved?.agent !== undefined) return resolved.agent
+      if (resolved?.agent !== undefined) return withoutTools(resolved.agent)
     }
     await mkdir(dir, { recursive: true, mode: STORE.directoryMode })
     const { sessionId } = await ctx.sessionController.create({ cwd: dir, agentPreset: WATCHDOG.preset })
     await store.update(brief.sessionId, { sideSessionId: sessionId })
-    return (await ctx.sessionController.resolveAgent(sessionId)).agent
+    return withoutTools((await ctx.sessionController.resolveAgent(sessionId)).agent)
   }
 
   /**

@@ -227,10 +227,12 @@ function staticRows(sdk) {
     assert.deepEqual(value[S.tokens], [])
     // Unset optional dshName resolves to a present key with value undefined (Schemastery; relayed 2026-11-17).
     assert.deepEqual(value[S.approval], { [S.port]: APPROVAL_LISTENER.defaultPort, [S.dshName]: undefined })
-    for (const [k, d] of Object.entries(S.limits)) assert.equal(value[k], d, 'default of ' + k)
+    // approvalPendingPerClient (security review 2026-12-08 F1) is beside the shared helper's limits: default 16.
+    const limits = { ...S.limits, approvalPendingPerClient: 16 }
+    for (const [k, d] of Object.entries(limits)) assert.equal(value[k], d, 'default of ' + k)
     // Connector tool overrides: the owner's off switches, none by default.
     assert.deepEqual(value[S.disabledOverrides], [])
-    assert.deepEqual(Object.keys(value).sort(), [S.tokens, S.approval, S.disabledOverrides, ...Object.keys(S.limits)].sort())
+    assert.deepEqual(Object.keys(value).sort(), [S.tokens, S.approval, S.disabledOverrides, ...Object.keys(limits)].sort())
   })
   // H1 / H2 / NO-DIRECT part 2: removed switches do not change the kept settings, even when malformed.
   row(sdk, 'C-WIRE-R2', 'removed switch matrix', 'stored requests switches do not change the kept settings', async () => {
@@ -1091,6 +1093,19 @@ function readRows(sdk) {
     const none = await call(p.client, TOOL.sessionRead, { sessionId: s.sessionId, maxMessages: 0, maxBytes: 65536 })
     if (none.ok) assert.deepEqual([none.messages, none.truncated], [[], true])
     else assert.equal(none.code, REFUSAL.limitExceeded)
+  })
+  // Security review 2026-12-08 F1: approvalPendingPerClient, default 16, a whole number of at least 1.
+  row(sdk, 'SEC-F1-SETTING', 'approvalPendingPerClient', 'the row serves approvalPendingPerClient 16 by default; 0, 1.5 and "x" are refused; 1 and 17 are accepted', async (t) => {
+    const w = await main(sdk)
+    const field = 'approvalPendingPerClient'
+    const was = (await settingsValue(w))[field]
+    t.after(() => setLimit(w, field, was))
+    assert.equal(was ?? 16, 16)
+    for (const bad of [0, 1.5, 'x']) assert.equal((await setLimit(w, field, bad)).ok, false, `${JSON.stringify(bad)} was accepted`)
+    for (const good of [1, 17]) {
+      assert.equal((await setLimit(w, field, good)).ok, true)
+      assert.equal((await settingsValue(w))[field], good)
+    }
   })
   // The two read caps stay in the row's schema (Config({}) lists them: readSessionMessages 12, readSessionBytes 12288).
   row(sdk, 'LRR-01 / L50', 'readSessionMessages live (ST)', 'readSessionMessages := 1 → a session_read asking 50 messages gets at most 1, truncated; restored → more again', async (t) => {

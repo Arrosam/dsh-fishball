@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer'
 import { abortRace } from './abort.js'
 import { SETTINGS, TIME, boundedInteger, plainText, sameRoute } from './config-values.js'
-import { prepareModelRoute } from './model.js'
+import { minimumWindow, prepareModelRoute } from './model.js'
 import { SETTING_KEYS, modelTimeoutSeconds, recordWith, settingsFields, validSettingsFields } from './settings-fields.js'
 import { settingsStatus } from './settings-status.js'
 import { ownerView } from './store.js'
@@ -90,8 +90,8 @@ async function listedModels(llm, provider, signal) {
     (entry.inputModalities === undefined || (Array.isArray(entry.inputModalities) && entry.inputModalities.includes(CATALOG.text))))
 }
 
-async function pickable(llm, route, signal) {
-  try { return Boolean(await abortRace(signal, () => prepareModelRoute(llm, route, signal))) }
+async function pickable(llm, route, signal, tokens) {
+  try { return Boolean(await abortRace(signal, () => prepareModelRoute(llm, route, signal, tokens))) }
   catch { return false }
 }
 
@@ -127,25 +127,36 @@ async function readCatalog(llm, modelsFor, signal) {
   } catch { return { status: CATALOG.error, providers: [] } }
 }
 
-async function routeIsAvailable(llm, route, signal, listing = listedModels(llm, route.provider, signal)) {
+async function routeIsAvailable(llm, route, signal, tokens, listing = listedModels(llm, route.provider, signal)) {
   try {
     const models = await listing
-    return models.some(model => model.id === route.model) && await pickable(llm, route, signal)
+    return models.some(model => model.id === route.model) && await pickable(llm, route, signal, tokens)
   } catch { return false }
 }
 
 /** Mount only on the hosted child. DSH's exact Fetch registry rejects non-owner peers before invoking this handler. */
-export function mountSettings(ctx, { config, store, onChange, resumeWake, now = Date.now } = {}) {
+/**
+ * `resumeWake` clears core's owner Stop (the resume route exists only with it); `wakeStopped()` reads that latch for
+ * the status (absent: the status reports null, unknown).
+ */
+export function mountSettings(ctx, { config, store, onChange, resumeWake, wakeStopped, now = Date.now } = {}) {
   // Fetch is optional for headless child profiles; Cordis access must be explicit.
   const connection = ctx.get?.('connection') ?? Object.getOwnPropertyDescriptor(ctx, 'connection')?.value
   if (typeof connection?.fetch?.register !== 'function' || typeof connection.requestRejection !== 'function') return
   const lifetime = new AbortController()
   const llm = () => ctx.get(CATALOG.llm)
   const snapshot = () => readOwnerSettings(config, store?.read(ownerView))
+  // The route a saved model must fit: one request with a full body excerpt.
+  const routeWindow = minimumWindow(config)
+  // true, false, or null where core cannot say (no accessor, or its queue is unavailable).
+  const stopped = () => typeof wakeStopped === 'function' ? wakeStopped() ?? null : null
 
   async function get(request, signal) {
-    const state = store?.read()
-    const settings = readOwnerSettings(config, state)
+    const settings = snapshot()
+    // The status is computed inside the store's projection, so a GET copies the summary, not the journal.
+    const at = now(), wakeState = stopped()
+    const project = state => settingsStatus(config, settings, state, at, wakeState)
+    const status = { ...(store ? store.read(project) : project(undefined)), resumable: typeof resumeWake === 'function' }
     const service = llm()
     const listings = new Map()
     const modelsFor = provider => {
@@ -155,9 +166,9 @@ export function mountSettings(ctx, { config, store, onChange, resumeWake, now = 
     const statusOnly = new URL(request.url).searchParams.get(VIEW.param) === VIEW.status
     const [catalog, routeAvailable] = await Promise.all([
       statusOnly ? undefined : readCatalog(service, modelsFor, signal),
-      settings.route ? routeIsAvailable(service, settings.route, signal, modelsFor(settings.route.provider)) : false,
+      settings.route ? routeIsAvailable(service, settings.route, signal, routeWindow, modelsFor(settings.route.provider)) : false,
     ])
-    return json(FETCH.ok, { ok: true, settings, routeAvailable, catalog, status: settingsStatus(config, settings, state, now()) })
+    return json(FETCH.ok, { ok: true, settings, routeAvailable, catalog, status })
   }
 
   async function post(request, signal) {
@@ -168,7 +179,7 @@ export function mountSettings(ctx, { config, store, onChange, resumeWake, now = 
     if (current.revision !== save.revision) return refusal(FETCH.conflict, CODE.conflict)
     // Saving Off never probes and is never blocked; the route is checked when it is switched on (or changed while on).
     if (save.enabled && (!sameRoute(save.route, current.route) || !current.enabled) &&
-        !await routeIsAvailable(llm(), save.route, signal)) return refusal(FETCH.conflict, CODE.route)
+        !await routeIsAvailable(llm(), save.route, signal, routeWindow)) return refusal(FETCH.conflict, CODE.route)
     const settings = await store.change(draft => {
       signal.throwIfAborted()
       if (readOwnerSettings(config, draft).revision !== save.revision) return undefined

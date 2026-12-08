@@ -6,17 +6,16 @@
  */
 import path from 'node:path'
 import { createHash } from 'node:crypto'
-import { open, readFile, rename, writeFile } from 'node:fs/promises'
+import { open, rename, writeFile } from 'node:fs/promises'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { appendPluginRecord } from '@deepseek-ai/dsh-session'
 import { REBIND } from '../history/rebind.js'
+import { journalLimits } from './journal-limits.js'
 import { createMailWake, MAIL_WAKE, trustedOwnerMessage } from './mail-wake.js'
 import { PLUGIN_NOTICE_SOURCE } from './notice-source.js'
 import { PENDING_REQUESTS, pendingRequestNoticeSource } from './pending-requests.js'
 
 const MANAGER_SERVICE = Object.freeze({
-  /** Accepted notification keys kept for dedupe before the oldest are compacted away. */
-  notifyKeys: 10_000,
   logger: 'fishballInstance',
   file: 'notify-keys.jsonl', fileMode: 0o600, encoding: 'utf8', tempSuffix: '.tmp', missingFile: 'ENOENT',
   services: Object.freeze({ profileContext: 'profileContext', persistence: 'sessionPersistence' }),
@@ -41,6 +40,7 @@ const MANAGER_SERVICE = Object.freeze({
   }),
   member: Object.freeze({ setup: 'manager.registerSetup', notify: 'manager.notify', ensure: 'manager.ensureSession' }),
   boundsMessage: 'userTexts requires nonnegative integer bounds',
+  tooLarge: 'notice journal %s is %s bytes, over its %s-byte start-up bound (noticeJournal.maxMiB); notices are unavailable until a restart with a smaller file or a higher noticeJournal.maxMiB',
 })
 
 export class ExtensionError extends Error {
@@ -75,7 +75,7 @@ function observeAcceptance(index, event) {
  *   setup and published are the manager session's options of the same names; bind takes that
  *   session (src/manager/session.js) before anything activates it.
  */
-export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerMessage = trustedOwnerMessage } = {}) {
+export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerMessage = trustedOwnerMessage, journal = () => undefined } = {}) {
   const { state: STATE, receipt: RECEIPT, code: CODE, member: MEMBER } = MANAGER_SERVICE
   const filename = path.join(ctx.get(MANAGER_SERVICE.services.profileContext).home, MANAGER_SERVICE.file)
   const logger = ctx.logger?.(MANAGER_SERVICE.logger)
@@ -127,6 +127,10 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
   let closed = false
   let ready = false
   let stopRecord
+  /** Records in the journal file (complete lines), to tell its superseded records from its live ones. */
+  let records = 0
+  /** Start-up found the journal over `noticeJournal.maxMiB`: every journal use is refused until a restart. */
+  let refused = false
   const mail = createMailWake({ ctx, flush, hasMailGuard, isOwnerMessage, closed: () => closed,
     mayRun: () => ready, warn: (code) => logger?.warn('%s', code),
     persistStop: (record) => exclusive(() => append(record)),
@@ -147,7 +151,12 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     const handle = await open(file, 'r')
     try { await handle.sync() } finally { await handle.close() }
   }
+  /** Refuse every journal use while start-up refused the file: it is never read, rewritten or appended to. */
+  function requireJournal() {
+    if (refused) throw new ExtensionError(CODE.queueUnavailable, MEMBER.notify)
+  }
   async function compact() {
+    requireJournal()
     const temp = filename + MANAGER_SERVICE.tempSuffix
     await writeFile(temp, [stopRecord, ...notices.values()].filter(Boolean).map((entry) => JSON.stringify(entry) + '\n').join(''), { mode: MANAGER_SERVICE.fileMode })
     await syncFile(temp)
@@ -155,10 +164,12 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     await syncFile(path.dirname(filename))
     linked = true
     dirty = false
+    records = notices.size + (stopRecord ? 1 : 0)
   }
   async function append(entry) {
     // A failed write never becomes success in memory. Reconcile the whole snapshot
     // before another append if an earlier write/rename had an uncertain outcome.
+    requireJournal()
     if (dirty) await compact()
     dirty = true
     const handle = await open(filename, 'a', MANAGER_SERVICE.fileMode)
@@ -166,6 +177,7 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
       await handle.writeFile(JSON.stringify(entry) + '\n')
       await handle.sync()
     } finally { await handle.close() }
+    records += 1
     // Appending changes the inode, not its directory entry. Sync the directory
     // only to establish the initial link (and after compaction's rename).
     if (!linked) {
@@ -176,27 +188,62 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     else remember(entry)
     dirty = false
   }
+  /**
+   * Drop the oldest evictable keys back to the limit once they pass it by the slack (journal-limits.js
+   * says why the slack). Evicted entries are already accepted, so dropping them only shortens the dedupe
+   * window; the journal is rewritten by the caller's compaction. Returns whether anything was dropped.
+   */
+  function trim({ keys, compactAbove }) {
+    if (evictable.size <= compactAbove) return false
+    while (evictable.size > keys) {
+      const key = evictable.values().next().value
+      evictable.delete(key)
+      notices.delete(key)
+    }
+    return true
+  }
+  /**
+   * Compact when keys are trimmed, or when the file holds more superseded records than the slack: each
+   * notice appends several records (pending, accepted, released) and mail and held notices never evict,
+   * so counting keys alone would let the file grow without a rewrite. With both rules the file stays
+   * within its live entries plus the slack, and each rewrite is paid for by at least `slack` appends.
+   */
   async function save(entry) {
     await append(entry)
-    if (evictable.size > MANAGER_SERVICE.notifyKeys) {
-      while (evictable.size > MANAGER_SERVICE.notifyKeys) {
-        const key = evictable.values().next().value
-        evictable.delete(key)
-        notices.delete(key)
-      }
+    const limits = journalLimits(journal())
+    const trimmed = trim(limits)
+    if (trimmed || records - notices.size - (stopRecord ? 1 : 0) > limits.slack) {
       dirty = true
       await compact()
     }
   }
+  /** The whole journal, or undefined when there is none or it is over the start-up bound (then refused). */
+  async function readJournal() {
+    let handle
+    try { handle = await open(filename, 'r') } catch (error) { if (error.code === MANAGER_SERVICE.missingFile) return; throw error }
+    try {
+      // Checked on the open handle, so the size read is the file read. Only this service writes it.
+      const { size } = await handle.stat()
+      const { maxBytes } = journalLimits(journal())
+      if (size > maxBytes) {
+        // Core's other parts keep running; only the journal's users are refused (requireJournal).
+        logger?.warn(MANAGER_SERVICE.tooLarge, filename, size, maxBytes)
+        refused = true
+        return
+      }
+      return await handle.readFile(MANAGER_SERVICE.encoding)
+    } finally { await handle.close() }
+  }
   async function start() {
-    let text
-    try { text = await readFile(filename, MANAGER_SERVICE.encoding) } catch (error) { if (error.code === MANAGER_SERVICE.missingFile) return; throw error }
+    const text = await readJournal()
+    if (text === undefined) return
     // Only complete JSONL records were committed. An interrupted final append
     // cannot have reached queueing; a lost accepted marker is reconciled by ID.
     const lines = text.split('\n')
     if (lines.pop() !== '') dirty = true
     for (const line of lines) {
       if (!line) continue
+      records += 1
       const entry = JSON.parse(line)
       if (entry.kind === MAIL_WAKE.journalKind) {
         if (typeof entry.locked !== 'boolean' || typeof entry.sessionId !== 'string' || !Number.isSafeInteger(entry.seq)) throw new ExtensionError(CODE.queueUnavailable, MEMBER.notify)
@@ -215,6 +262,8 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
       } else remember(entry)
     }
     mail.hydrateStop(stopRecord)
+    // `records` now counts the file's lines, so the first save applies the compaction rules to it; start-up
+    // itself rewrites only when it must (as before), never during a live reload for size alone.
     if (dirty) await compact()
   }
   function warn(pluginId) {
@@ -285,6 +334,7 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     return [...live.inbox.nextTurn, ...live.inbox.nextStep].some((message) => message.id === id)
   }
   function requireQueue(live) {
+    requireJournal()
     persistence()
     if (!live.inbox || !Array.isArray(live.inbox.nextTurn) || !Array.isArray(live.inbox.nextStep)) {
       throw new ExtensionError(CODE.queueUnavailable, MEMBER.notify)
@@ -326,6 +376,7 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
   }
   async function mailWakeStatus(key) {
     if (!mailKey(key)) throw invalidMail()
+    requireJournal()
     return exclusive(async () => {
       const entry = notices.get(key)
       if (isMail(entry)) return reconcileMail(entry)
@@ -367,6 +418,8 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
   }
   async function notify(input) {
     requirePublished()
+    // Before activation: a refused journal must not create or resume the manager session for nothing.
+    requireJournal()
     input = JSON.parse(JSON.stringify(input))
     if (isMail(input)) return notifyMail(input)
     if (typeof input.dedupeKey === 'string' && input.dedupeKey.startsWith(MAIL_WAKE.prefix)) throw invalidMail()
@@ -512,7 +565,11 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
   })
   const manager = Object.freeze({
     sessionId: () => session?.sessionId(), directReply: () => session?.directReply?.(), ensureSession, registerSetup, notify, userTexts,
-    registerMailWakePolicy: mail.register, refreshMailWakePolicy: mail.refresh, mailWakeStatus, resumeMailWakeAfterOwnerStop: mail.resumeAfterStop,
+    registerMailWakePolicy: mail.register, refreshMailWakePolicy: mail.refresh, mailWakeStatus, resumeMailWakeAfterOwnerStop: mail.resumeAfterStop, mailWakeStopped: () => {
+      // A refused journal never loaded the durable Stop, so "not stopped" would be a guess: refuse instead.
+      requireJournal()
+      return mail.stopped()
+    },
   })
   return {
     manager, start, setup, close, prepareMailWake: mail.prepare,

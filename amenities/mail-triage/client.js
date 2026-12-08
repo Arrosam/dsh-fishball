@@ -33,6 +33,11 @@ window.__ModuleLoader__.load({
       effect: Object.freeze({ locale: ROW + ': locale', style: ROW + ': style', load: ROW + ': settings kit', page: ROW + ': settings pages', unavailable: ROW + ': settings page unavailable' }),
     })
     const SETTINGS_PATH = 'api/fishball/mail-triage/settings'
+    /** src/settings.js RESUME_ROUTE: clears core's owner Stop for mail wakes; its body is an empty object. */
+    const RESUME_PATH = 'api/fishball/mail-triage/resume'
+    const RESUME_BODY = '{}'
+    /** The row config's limits (src/config-values.js LIMIT_FIELDS), in the order shown; the server sends value and default. */
+    const LIMIT_ORDER = Object.freeze(['bodyTokens', 'heldRetries', 'dailyCalls', 'dailyRetryCalls'])
     // Periodic refreshes skip model discovery; the catalog is read on open, retry and conflict reload.
     const STATUS_VIEW = '?view=status'
     /** Browser copy of src/config-values.js's range (the owner route checks it again). */
@@ -76,6 +81,10 @@ window.__ModuleLoader__.load({
       admitted: 'Admitted', unresolved: 'Unconfirmed', dismissed: 'Dismissed', expired: 'Expired', saved: 'Saved', unsaved: 'Unsaved changes',
       discard: 'Discard', save: 'Save', saving: 'Saving…',
       invalid: 'Invalid settings', conflict: 'Settings changed', modelRequired: 'Model required', retry: 'Retry',
+      wakes: 'Mail wakes', stopHeld: 'Held by Stop', wakesAllowed: 'Allowed', resume: 'Resume', resuming: 'Resuming…', resumed: 'Resumed', resumeFailed: 'Resume failed',
+      parked: 'Parked', callsFresh: 'New-mail requests today', callsRetry: 'Retry requests today',
+      limits: 'Limits', defaultValue: 'default', bodyTokens: 'Body excerpt (tokens)', heldRetries: 'Retries of held mail',
+      dailyCalls: 'New-mail requests per day', dailyRetryCalls: 'Retry requests per day',
     }
     const zh = {
       status: '状态', monitoring: '监控', model: '分拣模型', digest: '每日摘要', review: '审阅',
@@ -91,6 +100,10 @@ window.__ModuleLoader__.load({
       batch: '批次', delivery: '投递', entries: '条目数', important: '重要邮件', sealed: '已封存', accepted: '已接受', admitted: '已接纳',
       unresolved: '未确认', dismissed: '已忽略', expired: '已过期', saved: '已保存', unsaved: '未保存的更改',
       discard: '放弃', save: '保存', saving: '保存中…', invalid: '设置无效', conflict: '设置已更改', modelRequired: '需要选择模型', retry: '重试',
+      wakes: '邮件唤醒', stopHeld: '已被停止暂挂', wakesAllowed: '允许', resume: '恢复', resuming: '恢复中…', resumed: '已恢复', resumeFailed: '恢复失败',
+      parked: '已搁置', callsFresh: '今日新邮件请求', callsRetry: '今日重试请求',
+      limits: '限制', defaultValue: '默认', bodyTokens: '正文摘录（token）', heldRetries: '暂存邮件重试次数',
+      dailyCalls: '每日新邮件请求数', dailyRetryCalls: '每日重试请求数',
     }
 
     const routeKey = route => route ? JSON.stringify([route.provider, route.model]) : EMPTY
@@ -247,7 +260,30 @@ window.__ModuleLoader__.load({
       ] : null)
     }
 
-    function StatusCard({ kit, t, data }) {
+    /**
+     * Core's owner Stop for mail wakes (status.wakeStopped: true, false, or null when this core cannot say) and the
+     * Resume control, which posts the owner-only resume route. Shown while a Stop holds or its state is unknown.
+     */
+    function WakeControl({ kit, t, status, refresh }) {
+      const [phase, setPhase] = React.useState(null)
+      if (!status.resumable || status.wakeStopped === false) return null
+      async function resume() {
+        setPhase('resuming')
+        try {
+          const response = await fetch(new URL(RESUME_PATH, document.baseURI), { ...REQUEST, method: 'POST', headers: JSON_HEADER, body: RESUME_BODY })
+          const result = await response.json()
+          if (!response.ok || !result.ok) throw new Error(result.code)
+          // Shown until the next status says whether the Stop still holds (it stays unknown on a core without the accessor).
+          setPhase('resumed')
+          void refresh()
+        } catch { setPhase('resumeFailed') }
+      }
+      return h('div', { className: 'mail-triage-resume', 'data-mail-triage-resume': true },
+        h(kit.Button, { type: 'button', ...MAIL.button, disabled: phase === 'resuming', onClick: resume }, t(phase === 'resuming' ? 'resuming' : 'resume')),
+        phase === 'resumeFailed' || phase === 'resumed' ? h('span', { role: 'status', className: kit.css.muted }, t(phase)) : null)
+    }
+
+    function StatusCard({ kit, t, data, refresh }) {
       const { status, settings, routeAvailable, catalog } = data
       const stamp = at => timestamp(at, settings.timeZone)
       const monitoring = stateOf(data, kit, t)
@@ -261,17 +297,27 @@ window.__ModuleLoader__.load({
         ['model', model, { unset: TONE.idle, unavailable: TONE.error, holding: TONE.warning, ready: TONE.ready }[modelState]],
         ...(status.nextModelAt == null ? [] : [['nextProbe', stamp(status.nextModelAt)]]),
         ...(status.nextPollAt == null || status.watch === 'ready' ? [] : [['nextCheck', stamp(status.nextPollAt)]]),
+        ...(status.wakeStopped == null ? [] : [['wakes', t(status.wakeStopped ? 'stopHeld' : 'wakesAllowed'), status.wakeStopped ? TONE.warning : TONE.ready]]),
         ['lastScan', stamp(status.lastScanAt)], ['lastClassification', stamp(status.lastClassificationAt)],
       ]
       const age = status.oldestHeldAt == null ? DASH : new Intl.NumberFormat(undefined, { style: 'unit', unit: 'hour', maximumFractionDigits: 1 })
         .format(Math.max(0, Date.now() - status.oldestHeldAt) / HOUR_MS)
-      const counts = [['held', status.held], ['oldest', age], ['overdue', fallback(status.overdue)],
-        ['manual', status.manualReview], ['unconfirmed', status.unconfirmed]]
+      const counts = [['held', status.held], ['parked', status.parked], ['oldest', age], ['overdue', fallback(status.overdue)],
+        ['manual', status.manualReview], ['unconfirmed', status.unconfirmed], ['callsFresh', status.calls.fresh], ['callsRetry', status.calls.retry]]
       return h(kit.Card, { title: t('status'), purpose: null, 'data-mail-triage-status': true },
         h('dl', { className: 'mail-triage-facts' }, facts.map(([key, value, tone]) => h(React.Fragment, { key }, h('dt', null, t(key)),
           h('dd', null, tone ? h(kit.StateLine, { tone }, value) : value)))),
+        h(WakeControl, { kit, t, status, refresh }),
         h('div', { className: 'mail-triage-counts' }, counts.map(([key, value]) => h('div', { className: 'mail-triage-count', key, 'data-warn': key === 'overdue' && value > 0 },
           h('b', null, value), h('span', null, t(key))))))
+    }
+
+    /** The row config's limits, read-only: they are set in the row's config, like the mailbox binding. */
+    function LimitsCard({ kit, t, data }) {
+      const { limits } = data.status
+      return h(kit.Card, { title: t('limits'), purpose: null, 'data-mail-triage-limits': true },
+        h('dl', { className: 'mail-triage-facts' }, LIMIT_ORDER.map(field => h(React.Fragment, { key: field }, h('dt', null, t(field)),
+          h('dd', null, String(limits[field].value) + FACT_SEP + t('defaultValue') + ' ' + String(limits[field].defaultValue))))))
     }
 
     function ReviewCard({ kit, t, data, refresh }) {
@@ -293,7 +339,8 @@ window.__ModuleLoader__.load({
       const { data } = mail
       return h('div', { className: kit.css.page, 'data-mail-triage-page': true },
         h(MailCard, { kit, t, mail }),
-        data ? h(StatusCard, { kit, t, data }) : null,
+        data ? h(StatusCard, { kit, t, data, refresh: mail.refresh }) : null,
+        data ? h(LimitsCard, { kit, t, data }) : null,
         data ? h(ReviewCard, { kit, t, data, refresh: mail.refresh }) : null)
     }
 
@@ -346,8 +393,9 @@ window.__ModuleLoader__.load({
       '.mail-triage-facts dt,.mail-triage-count span{color:var(--dsw-alias-label-tertiary)}.mail-triage-facts dd{margin:0;display:flex;align-items:center;gap:6px;overflow-wrap:anywhere}' +
       '.mail-triage-counts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,96px),1fr));gap:12px}.mail-triage-count{display:grid;gap:2px;padding:10px 12px;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-module-platform)}' +
       '.mail-triage-count b{font-size:18px;line-height:26px;font-weight:500}.mail-triage-count span{font:var(--dsw-font-xxs-12)}.mail-triage-count[data-warn=true] b{color:var(--dsw-alias-state-warn-primary)}' +
+      '.mail-triage-resume{display:flex;align-items:center;gap:8px;margin-block:8px}' +
       '.mail-triage-review{width:100%;border-collapse:collapse;font:var(--dsw-font-xxs-12);text-align:start;overflow-wrap:anywhere}.mail-triage-review :is(td,th){padding:6px;text-align:start;border-top:.5px solid var(--dsw-alias-border-l3)}'
     return { default: { name: ROW, apply } }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 507e5fb876642dfb */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 69b5a60150996821 */

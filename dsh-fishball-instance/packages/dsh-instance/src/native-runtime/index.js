@@ -3,8 +3,8 @@ import { pathToFileURL } from 'node:url'
 import { spawn as nodeSpawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
-import { RUNTIME, RUNTIME_LIMITS, READY_CAPABILITIES, LIFETIME, UNINSTALL, NativeRuntimeError, fail, runtimeLimits, loopbackOrigin } from './constants.js'
-import { childPortOf, launchPort, readExposure, trustedAuthority, writeExposure } from './exposure.js'
+import { RUNTIME, RUNTIME_LIMITS, READY_CAPABILITIES, LIFETIME, UNINSTALL, EXPOSURE, LIFECYCLE_CODE, NativeRuntimeError, fail, runtimeLimits, loopbackOrigin } from './constants.js'
+import { childPortOf, launchPort, originPort, readExposure, trustedAuthority, writeExposure } from './exposure.js'
 import { pathsFor, prepareLayout, existingLayout, removeRuntime, exists, jsonPrivate, writePrivate, privateDirectory, launchPath, removeLaunch, removeInterruptedLaunch, lifecycleLog, validId } from './files.js'
 import { resolveInstallation, isolatedEnvironment, childExecArgv, initializeProfile, copyChildCode, runProbe } from './installation.js'
 import { connectWire, ChannelPublisher } from './wire.js'
@@ -47,7 +47,8 @@ class NativeRuntime {
     this.limits = runtimeLimits(options.limits)
     // The attached wire's payload channels (wire.js), offered to the host row's parts.
     this.channels = Object.freeze({ providerSync: new ChannelPublisher(), credential: new ChannelPublisher(), childModel: new ChannelPublisher(), exposure: new ChannelPublisher() })
-    // The last launch's port (exposure.js launchPort): `{requestedPort, busy}`, automatic until one launched.
+    // The last launch's port (exposure.js launchPort): `{requestedPort, busy}`, automatic until one
+    // launched. `busy` is always false now (a busy fixed port fails the start) and stays for older readers.
     this.ports = { requestedPort: null, busy: false }
     this.pending = Promise.resolve()
     this.warnings = []
@@ -66,7 +67,7 @@ class NativeRuntime {
   onChildModelTransport(listener) { return this.channels.childModel.subscribe(listener) }
   /** The `child-exposure` transport of the attached wire, on which the child asks (exposure.js). */
   onExposureTransport(listener) { return this.channels.exposure.subscribe(listener) }
-  /** The last launch's requested port and whether it was busy (Decision 1), for the instance page. */
+  /** The last launch's requested port and `busy` (always false, Decision 1 as revised), for the instance page. */
   launchPorts() { return { ...this.ports } }
   /**
    * Keeps the child's reported Quick access URL (already normalized, exposure.js) for the next
@@ -331,8 +332,12 @@ class NativeRuntime {
       // reaches DSH's connection row through web-startup (dsh-web-app's patch), a row the overlay
       // leaves alone.
       const exposure = await readExposure(this.paths.root)
-      const ports = await launchPort(childPortOf(this.options.childPort?.()))
-      this.ports = { requestedPort: ports.requestedPort, busy: ports.busy }
+      // Recorded before the probe, so a start that fails on a busy port reports that port, not the last launch's.
+      // The probe stays here, next to the spawn rather than before the profile work, to keep the window
+      // in which another process can take the port as short as possible (the check after ready covers it).
+      const requestedPort = childPortOf(this.options.childPort?.())
+      this.ports = { requestedPort, busy: false }
+      const ports = await launchPort(requestedPort)
       const trusted = trustedAuthority(exposure.exposedUrl)
       const overlay = path.join(directory, 'launch.patch.yml')
       await writePrivate(overlay, launchOverlay(this.paths, record, childModule, this.limits, this.options.control ?? {}, profile.entries, this.options.child?.() ?? undefined, profile.hmrRoots, { ...ports, trustedHost: trusted ?? null }), true)
@@ -368,6 +373,10 @@ class NativeRuntime {
         await delay(this.limits.pollIntervalMs)
       }
       if (!status) fail('STARTUP_TIMEOUT')
+      // A fixed port must be the one the ready child listens on: should the port be taken between the
+      // probe and the child's own listen and the child still come up elsewhere, that is the fallback
+      // I-01 removed, so it fails as a busy port does (the catch below stops the child).
+      if (ports.requestedPort !== null && originPort(status.origin) !== ports.requestedPort) fail(LIFECYCLE_CODE.portBusy, EXPOSURE.portBusyDetail(ports.requestedPort, RUNTIME.host))
       await this.attach(record, status)
       await this.log('READY')
       if (signal?.aborted) fail('START_INTERRUPTED')

@@ -11,7 +11,9 @@
  * (fishball-child-plugins/index.js). One style sheet does all of it.
  *
  * DEPENDENCY ON DSH'S MARKUP (dsh-client-ui-plugin-manager `PluginManagerPage.tsx`, checked in
- * 0.2.2-rc.3). No hashed CSS-module class is used; the selectors read what DSH renders:
+ * 0.2.2-rc.3; the 2026-12-08 review found every selector still holds in 0.2.2-rc.5 and 0.2.3-alpha.2).
+ * DSH sources are cited by the symbol or text to search for, not by line, since lines move every
+ * release. No hashed CSS-module class is used; the selectors read what DSH renders:
  * - `[data-plugin-toolbar]`: the main list's toolbar, where Refresh and Add plugin sit;
  * - Add plugin: the `role="group"` with `aria-label` = DSH's `addPlugin` word, holding the
  *   primary button (same label) and the menu anchor (`aria-label` = `chooseAddMethod`). The menu
@@ -44,7 +46,8 @@ window.__ModuleLoader__.load({
       words: Object.freeze({ addPlugin: 'addPlugin', chooseAddMethod: 'chooseAddMethod' }),
       /**
        * The bundle page's buttons that run pnpm in the child, each by its `aria-label` template and
-       * that template's one placeholder (PluginManagerPage.tsx L770-779, versions.tsx L153): Uninstall
+       * that template's one placeholder (the `aria-label`s built from these words in PluginManagerPage.tsx
+       * and versions.tsx): Uninstall
        * ("Uninstall {name}"), the Git/registry Update ("Update {name}") and the version Update
        * ("Update to {version}", in the head and on each Versions row). Hidden like Uninstall (the user,
        * 2026-11-20): updating is uninstalling and reinstalling from the main DSH.
@@ -64,10 +67,11 @@ window.__ModuleLoader__.load({
       tabsPart: '[data-plugin-header-part="tabs"]',
       /**
        * plugin-market's Discover tab, matched exactly. DSH builds a tab's id as
-       * `${useId()}-${entry.id}` (PluginManagerPage.tsx L1742-1743, 0.2.2-rc.3), plugin-market
+       * `${useId()}-${entry.id}` (PluginManagerPage.tsx, the ids it gives SegmentedTabs), plugin-market
        * registers the entry id `discover`, and React's `useId` ends with `:` (`:r1:`) in every
        * React the DSH web frontend bundles: 0.2.1-rc.2 through 0.2.2-rc.3, 0.2.1-rc.5 and 0.2.2-rc.1
-       * included (checked in each installation's dsh-web-frontend bundle). So only `:-discover` is
+       * included (checked in each installation's dsh-web-frontend bundle), and React 18.3.1 in 0.2.2-rc.5
+       * and 0.2.3-alpha.2 (the 2026-12-08 review). So only `:-discover` is
        * Discover; another entry whose own id ends in `-discover` (`fbtest-discover`) ends
        * `fbtest-discover` after the delimiter and does not match. A DSH whose React changes that
        * delimiter (React 19.1 ends with `»`) brings the tab back: the accepted risk above. CSS
@@ -78,8 +82,8 @@ window.__ModuleLoader__.load({
       selected: '[aria-selected="true"]',
       /**
        * The Discover panel, matched exactly by either of two facts: DSH's panel id
-       * `${useId()}-${tab}-panel` (PluginManagerPage.tsx L1756), with the same `:` delimiter as
-       * `discoverTab`, or plugin-market's own root marker inside it (DiscoverSection.tsx L634,
+       * `${useId()}-${tab}-panel` (PluginManagerPage.tsx, the tab panel's id), with the same `:` delimiter
+       * as `discoverTab`, or plugin-market's own root marker inside it (DiscoverSection.tsx,
        * `data-plugin-tab="discover"`). A selector list, so either one alone still hides it.
        */
       discoverPanel: '[role="tabpanel"][id$=":-discover-panel"],[role="tabpanel"]:has([data-plugin-tab="discover"])',

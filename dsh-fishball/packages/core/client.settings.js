@@ -10,7 +10,8 @@
  *   Retry, Remove; a URL change to another endpoint and a removal ask first, Q07), in a hosted child the Exposed
  *   URL with its Test and the Fishball port, the quick access URL and the client metadata URL, and the bounds on a
  *   target's own tool text (SEC-M1);
- * - Approvals & wake: the high-risk switch, the quiet window and largest batch, and each event type's class;
+ * - Approvals & wake: the high-risk switch, the quiet window and largest batch, each event type's class, and the
+ *   notice journal's limits;
  * - Add-ons: the cards other packages register into this page's add-on slot (heartbeat, consultant, mail triage);
  * - Plugins: Fishball's own plugins with their switches.
  * Saving follows the kit's rule: switches, segmented controls and selects outside staged cards save at once
@@ -34,6 +35,7 @@ window.__ModuleLoader__.load({
      * - `targets`: `fishball-shared/ui-seam` `SEAM_TARGETS`; `connectState` / `configuration`: K3a `CONNECT`;
      * - `wake`: `contracts/constants.js` `WAKE`; `highRisk`: src/asks/high-risk.js; `brand`: `SEAM_BRAND`;
      * - `toolText`: src/bridge/constants.js `TOOL_TEXT`;
+     * - `noticeJournal`: src/manager/journal-limits.js `NOTICE_JOURNAL`;
      * - `exposure`: the Quick access URL Test route (src/exposure/routes.js);
      * - `hosted`: the instance's child-side row namespace and its launch routes (IMPLEMENTATION.md, Instance).
      */
@@ -64,6 +66,7 @@ window.__ModuleLoader__.load({
         brand: Object.freeze(['brandStyle']),
         wake: Object.freeze(['wake']),
         toolText: Object.freeze(['toolText']),
+        noticeJournal: Object.freeze(['noticeJournal']),
       }),
       highRiskDefault: true,
       wake: Object.freeze({
@@ -83,6 +86,10 @@ window.__ModuleLoader__.load({
       toolText: Object.freeze({
         descriptionChars: 'descriptionChars', schemaChars: 'schemaChars',
         defaults: Object.freeze({ descriptionChars: 2000, schemaChars: 8000 }),
+      }),
+      noticeJournal: Object.freeze({
+        keys: 'keys', slackPercent: 'slackPercent', maxMiB: 'maxMiB',
+        defaults: Object.freeze({ keys: 10000, slackPercent: 25, maxMiB: 128 }),
       }),
       brand: Object.freeze({ default: 'fishball', style: Object.freeze({ fishball: 'fishball', deepseek: 'deepseek' }) }),
       exposure: Object.freeze({ test: 'api/fishball/exposure/test' }),
@@ -654,37 +661,40 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * A card of whole-number settings under one config path, staged together (the wake card's numbers, SEC-M1's
-     * tool text bounds). `fields`: `{k, key, rule, unit?, data}`, `data` the field input's test attribute name;
-     * a stored value that is not a whole number shows its default from `defaults`.
+     * A staged card of whole-number settings under one nested path (the wake batching, the notice journal, SEC-M1's
+     * tool text bounds): each field shows its stored value, or its default, which is also its placeholder; Save
+     * writes them together.
      */
-    function NumberGroupCard({ card, id, path, defaults, fields, dataset }) {
+    function NumbersCard({ card, id, path, defaults, fields, dataset }) {
       const { kit } = card
       const stored = isObject(at(card.value, path)) ? at(card.value, path) : {}
-      const numberOf = (key) => (Number.isSafeInteger(stored[key]) ? String(stored[key]) : String(defaults[key]))
+      const numberOf = (name) => (Number.isSafeInteger(stored[name]) ? String(stored[name]) : String(defaults[name]))
+      const names = fields.map((field) => field.name)
       const staged = kit.useStaged({
         id,
-        values: Object.fromEntries(fields.map(({ key }) => [key, numberOf(key)])),
-        rules: Object.fromEntries(fields.map(({ key, rule }) => [key, rule])),
-        save: async (draft) => (await card.write(fields.map(({ key }) => op([...path, key], Number(draft[key]))))) || { [fields[0].key]: card.t('saveFailed') },
+        values: Object.fromEntries(names.map((name) => [name, numberOf(name)])),
+        rules: Object.fromEntries(fields.map((field) => [field.name, field.rule])),
+        save: async (draft) => (await card.write(names.map((name) => op([...path, name], Number(draft[name]))))) || { [names[0]]: card.t('saveFailed') },
       })
-      return h(kit.Card, { k: id, state: card.state, dirty: staged.dirty, saved: staged.saved, footer: staged.footer, ...dataset },
-        h(kit.Grid, null, ...fields.map(({ k, key, unit, data }) => h(kit.StagedField, {
-          key, k, staged, field: key, input: kit.NumberInput,
-          inputProps: { ...(unit === undefined ? {} : { unit }), placeholder: String(defaults[key]), disabled: card.disabled, [data]: key },
-        }))))
+      return h(kit.Card, { k: id, state: card.state, dirty: staged.dirty, saved: staged.saved, footer: staged.footer, [dataset.card]: true },
+        h(kit.Grid, null, fields.map((field) => h(kit.StagedField, { key: field.name, k: field.k, staged, field: field.name, input: kit.NumberInput,
+          inputProps: { unit: field.unit, placeholder: String(defaults[field.name]), disabled: card.disabled, [dataset.field]: field.name } }))))
     }
 
     function WakeCard({ card }) {
       const W = SHARED.wake
-      const data = 'data-fishball-wake-setting'
-      return h(NumberGroupCard, {
-        card, id: 'fb.card.wake', path: SHARED.path.wake, defaults: W.defaults, dataset: { 'data-fishball-wake': true },
-        fields: [
-          { k: 'fb.quietWindow', key: W.window, rule: card.kit.rules.n0, unit: 's', data },
-          { k: 'fb.largestBatch', key: W.maxBatch, rule: card.kit.rules.n1, data },
-        ],
-      })
+      return h(NumbersCard, { card, id: 'fb.card.wake', path: SHARED.path.wake, defaults: W.defaults,
+        dataset: { card: 'data-fishball-wake', field: 'data-fishball-wake-setting' },
+        fields: [{ name: W.window, k: 'fb.quietWindow', rule: card.kit.rules.n0, unit: 's' }, { name: W.maxBatch, k: 'fb.largestBatch', rule: card.kit.rules.n1 }] })
+    }
+
+    /** The notify journal's limits (NOTICE-JOURNAL): its dedupe window, compaction slack and start-up read bound. */
+    function JournalCard({ card }) {
+      const J = SHARED.noticeJournal
+      return h(NumbersCard, { card, id: 'fb.card.journal', path: SHARED.path.noticeJournal, defaults: J.defaults,
+        dataset: { card: 'data-fishball-journal', field: 'data-fishball-journal-setting' },
+        fields: [{ name: J.keys, k: 'fb.journalKeys', rule: card.kit.rules.n1 }, { name: J.slackPercent, k: 'fb.journalSlack', rule: card.kit.rules.n1, unit: '%' },
+          { name: J.maxMiB, k: 'fb.journalMax', rule: card.kit.rules.n1, unit: 'MiB' }] })
     }
 
     /**
@@ -693,14 +703,9 @@ window.__ModuleLoader__.load({
      */
     function ToolTextCard({ card }) {
       const T = SHARED.toolText
-      const data = 'data-fishball-tool-text-setting'
-      return h(NumberGroupCard, {
-        card, id: 'fb.card.toolText', path: SHARED.path.toolText, defaults: T.defaults, dataset: { 'data-fishball-tool-text': true },
-        fields: [
-          { k: 'fb.descriptionChars', key: T.descriptionChars, rule: card.kit.rules.n0, data },
-          { k: 'fb.schemaChars', key: T.schemaChars, rule: card.kit.rules.n1, data },
-        ],
-      })
+      return h(NumbersCard, { card, id: 'fb.card.toolText', path: SHARED.path.toolText, defaults: T.defaults,
+        dataset: { card: 'data-fishball-tool-text', field: 'data-fishball-tool-text-setting' },
+        fields: [{ name: T.descriptionChars, k: 'fb.descriptionChars', rule: card.kit.rules.n0 }, { name: T.schemaChars, k: 'fb.schemaChars', rule: card.kit.rules.n1 }] })
     }
 
     /** Each event type's class (Wake or Quiet), staged together (the design's per-event card). */
@@ -861,7 +866,7 @@ window.__ModuleLoader__.load({
       const sections = [
         { id: S.general, key: 'fb.general', render: () => [h(ModelCard, { key: 'model', card }), h(LogoCard, { key: 'logo', card }), h(IdentityCard, { key: 'identity', card })] },
         { id: S.connections, key: 'fb.connections', render: () => [h(ConnectionsSection, { key: 'connections', card }), h(ToolTextCard, { key: 'toolText', card })] },
-        { id: S.approvals, key: 'fb.approvals', render: () => [h(ApprovalsCard, { key: 'approvals', card }), h(WakeCard, { key: 'wake', card }), h(EventsCard, { key: 'events', card })] },
+        { id: S.approvals, key: 'fb.approvals', render: () => [h(ApprovalsCard, { key: 'approvals', card }), h(WakeCard, { key: 'wake', card }), h(EventsCard, { key: 'events', card }), h(JournalCard, { key: 'journal', card })] },
         { id: S.addons, key: 'fb.addons', render: ({ registry }) => renderSlot?.(addonSlot, { registry, hosted, requestRestart: () => setRestart((current) => ({ ...current, asked: true })) }) ?? null },
         { id: S.plugins, key: 'fb.plugins', render: () => h(PluginsCard, { card }) },
       ]

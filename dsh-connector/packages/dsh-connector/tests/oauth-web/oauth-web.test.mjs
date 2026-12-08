@@ -9,6 +9,7 @@ import { registerPolishWebCases } from './polish-cases.mjs'
 import { registerXsecWebCases } from './xsec-cases.mjs'
 import { registerReviewXWebCases } from './review-x-cases.mjs'
 import { registerMultiApprovalCases } from './multi-cases.mjs'
+import { registerSecWebCases } from './sec-cases.mjs'
 
 forEachVersion((version) => {
   registerCOAuthWebCases(version)
@@ -19,4 +20,5 @@ forEachVersion((version) => {
   registerIconWebCases(version)
   registerReviewXWebCases(version)
   registerMultiApprovalCases(version)
+  registerSecWebCases(version)
 })

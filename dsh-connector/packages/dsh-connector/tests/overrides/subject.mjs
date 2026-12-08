@@ -12,7 +12,6 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { REPO } from 'dsh-connector-test-helpers/legacy'
-import { linkContractForSourceRun } from 'dsh-connector-test-helpers/runner/links'
 import { importBound } from 'dsh-connector-test-helpers/sdk'
 import { resolveRuntimePackages } from '../pairs/subject.mjs'
 import { SUBJECT } from './constants.mjs'
@@ -20,7 +19,6 @@ import { SUBJECT } from './constants.mjs'
 /** `file` bound to `sdk`, with `names` exported. */
 async function bound(sdk, file, names) {
   assert.ok(fs.existsSync(file), `${path.relative(REPO, file)} does not exist`)
-  linkContractForSourceRun()
   resolveRuntimePackages()
   const mod = await importBound(sdk, file)
   for (const name of names) assert.notEqual(mod[name], undefined, `${path.relative(REPO, file)} exports no ${name}`)
