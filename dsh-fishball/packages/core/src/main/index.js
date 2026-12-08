@@ -62,7 +62,7 @@ import { openTargets } from '../targets/store.js'
 import { EXPOSURE } from '../exposure/constants.js'
 import { registerExposureRoutes } from '../exposure/routes.js'
 import { Config, valueAt } from './config.js'
-import { openGeneratedId } from './identity.js'
+import { openGeneratedId, saveGeneratedId } from './identity.js'
 import { MAIN } from './constants.js'
 
 export const name = MAIN.name
@@ -278,6 +278,8 @@ export async function apply(ctx, config) {
     void questions.recover((id) => ctx.get(QUESTION_CARD.services.agents)?.get(id)).catch(warn(MAIN.text.questionRecovery))
     // A started rotation continues (and a missed boundary is found) once the plugins are ready.
     void history.resume().catch(warn(MAIN.text.history))
+    // The settings page shows the id in force: an empty `identity.id` gets the generated one (identity.js).
+    void saveGeneratedId(ctx.settings, setting('id'), generated.id).catch(warn(MAIN.text.saveId))
   }
   // Every DSH launcher provides appReady (both SDKs); a bare Cordis host has no ready moment, so it
   // recovers at once.

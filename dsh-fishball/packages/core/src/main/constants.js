@@ -76,6 +76,7 @@ export const MAIN = Object.freeze({
     questionRecovery: 'recovering pending question replies',
     model: 'applying Fishball\'s model',
     id: 'applying Fishball\'s id setting',
+    saveId: 'saving Fishball\'s generated id to its settings',
     history: 'resuming history trim',
   }),
 })
@@ -86,5 +87,7 @@ export const IDENTITY_STORE = Object.freeze({
   table: 'identity',
   version: 1,
   key: 'generated-id',
+  /** DSH settings' path op that writes the generated id into `identity.id` (saveGeneratedId). */
+  settingOp: 'set',
   malformed: 'fishball-core: malformed generated id record',
 })
