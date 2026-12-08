@@ -242,12 +242,12 @@ test('R4 defaults: 1000 fresh and 200 retry calls a day (a held row cannot excee
 // ---- R5 / R6: the owner Stop (core's mailWakeStopped latch) -------------------------------------------------------------------
 
 /** The settings route mounted on the world's store with a scripted Stop latch (null: core cannot say). */
-async function stopFixture(t, { stopped, resumeWake } = {}) {
-  const w = await attachedWorld(t)
+async function stopFixture(t, { stopped, resumeWake, owner } = {}) {
+  const w = await attachedWorld(t, { owner })
   const sdk = fakeLlm()
   const http = fakeOwnerConnection()
   const latch = { value: stopped }
-  const dispose = mountSettings({ ...sdk.ctx, connection: http.connection }, { config: normalizeConfig({}), store: w.store,
+  const dispose = mountSettings({ ...sdk.ctx, connection: http.connection }, { config: normalizeConfig({}), store: w.store, now: w.now,
     wakeStopped: () => latch.value, resumeWake })
   t.after(dispose)
   const status = async () => (await http.request(undefined, { query: '?view=status' })).body.status
@@ -272,9 +272,9 @@ test('R5 status follows the latch and reports resumable only where the resume ro
 })
 
 test('R5 status reports parked rows and today\'s fresh/retry call counts', async (t) => {
-  const { w, status } = await stopFixture(t, { stopped: false })
+  const { w, status } = await stopFixture(t, { stopped: false, owner: noDigest })
   w.add(FIRST, { answer: VERDICT.ambiguous })
-  await pass(w, 30)
+  await pass(w, 10, HOUR_MS / 2) // stays on the day of the calls
   const reported = await status()
   assert.equal(reported.parked, 1)
   assert.deepEqual(reported.calls, { fresh: 1, retry: DEFAULTS.maxRetries })

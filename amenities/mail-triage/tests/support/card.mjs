@@ -55,6 +55,9 @@ export const ON = Object.freeze({ ...WITH_MODEL, enabled: true })
 export const STATUS = Object.freeze({
   configured: true, account: 'fixture@example.test', watch: 'ready', model: 'ready', lastScanAt: null, lastClassificationAt: null, nextPollAt: null,
   nextModelAt: null, held: 0, oldestHeldAt: null, overdue: null, manualReview: 0, unconfirmed: 0, review: Object.freeze([]),
+  parked: 0, wakeStopped: null, resumable: false, calls: Object.freeze({ fresh: 0, retry: 0 }),
+  limits: Object.freeze({ bodyTokens: { value: 2_000, defaultValue: 2_000 }, heldRetries: { value: 3, defaultValue: 3 },
+    dailyCalls: { value: 1_000, defaultValue: 1_000 }, dailyRetryCalls: { value: 200, defaultValue: 200 } }),
 })
 
 export const show = (value) => JSON.stringify(value)
