@@ -15,6 +15,7 @@ node scripts/test.mjs fishball-shared --file=core-missing
 |---|---|---|
 | `ui-seam.test.mjs` | [ui-seam/](<ui-seam/cases.mjs>): the frozen fishball-core / fishball-ui seam | UI-UC-07, SEAM-EP-01..03 |
 | `instance-follower.test.mjs` | [binding-cases](<instance-follower/binding-cases.mjs>): followInstance's binding lifecycle, the v2 host | FOLLOW-EP-01/02, FOLLOW-BVA-01, FOLLOW-ST-01/02, FOLLOW-HOST-01 |
+| `instance-follower-contain.test.mjs` | [contain-cases](<instance-follower/contain-cases.mjs>): a throwing `attach` on publish is contained and reported, later rows still attach; at load it still fails the apply | FOLLOW-CONTAIN-* |
 | `core-missing.test.mjs` | [core-missing-cases](<instance-follower/core-missing-cases.mjs>): reportCoreMissing's one line, followCore | CORE-MISSING-DT-01, FOLLOW-HOST-02 |
 | `session-running.test.mjs` | [session-running/](<session-running/cases.mjs>): running and waiting summaries | SR-UC-01, SR-DT-01, SW-DT-01, SW-EP-02, SW-ST-01 |
 | `wall-clock.test.mjs` | [wall-clock/](<wall-clock/cases.mjs>): calendar arithmetic over IANA zones | WC-EP-01..05, WC-BVA-01..03, WC-DT-01 |

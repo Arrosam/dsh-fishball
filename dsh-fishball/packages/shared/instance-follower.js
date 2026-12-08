@@ -27,6 +27,22 @@ export const FISHBALL_HOST = Object.freeze({
 })
 
 /**
+ * Where followInstance reports a binding that failed on a service event when the row passes no
+ * `onError`: one printf line, `ctx.logger(FOLLOWER_LOG.logger).error(FOLLOWER_LOG.bindFailed,
+ * host.service, error)`, on the row's own context. The whole error is kept (not only its code):
+ * an attach that throws is a bug, and its stack is what finds it. The line does not name the row; a
+ * row that wants its own name in it passes its own `onError`. A host without `ctx.logger` (a bare
+ * Cordis host, not a DSH profile) has nowhere to report, so there such a failure is only contained.
+ */
+export const FOLLOWER_LOG = Object.freeze({
+  logger: 'fishball-shared',
+  bindFailed: 'fishball-instance-bind-failed: binding to %s failed: %s',
+})
+
+/** FOLLOWER_LOG's reporter for one row and host: the default `onError` of followInstance. */
+const logBindFailure = (ctx, host) => (error) => ctx.logger?.(FOLLOWER_LOG.logger)?.error?.(FOLLOWER_LOG.bindFailed, host.service, error)
+
+/**
  * Keep one contribution bound to the live, compatible `fishballInstance` (extension points §1).
  *
  * A missing service or another `apiVersion` is an "older instance": nothing is attached. The
@@ -39,18 +55,28 @@ export const FISHBALL_HOST = Object.freeze({
  * function-declaration `apply` as a constructor (`isConstructor`, then `new apply(ctx, config)`)
  * and discards what it returns, so a returned disposer would never run on disable.
  *
- * @param {object} ctx - the row's Cordis context (`get`, `on`, `effect`).
+ * A throwing `attach` (or a throwing dispose of the contribution it replaces) is handled by where it
+ * ran. At load it is thrown on, so it fails the row's apply. On a service event it is contained and
+ * reported to `onError` (default: FOLLOWER_LOG), never thrown: that event is emitted synchronously
+ * by whoever provided the service, which is core's own `ctx.set` of its instance, and Cordis 4's
+ * `emit` runs its listeners in one `map` with no per-listener catch. A throw there would fail
+ * core's publication and stop every `internal/service` listener registered after this row (other
+ * amenities, fishball-ui's page-stream topic) from hearing that the instance arrived.
+ *
+ * @param {object} ctx - the row's Cordis context (`get`, `on`, `effect`, optional `logger`).
  * @param {{service: string, apiVersion: number, serviceEvent: string}} host - the service contract.
  * @param {(instance: object) => (() => void)} attach - contributes to one instance; returns its dispose.
+ * @param {(error: unknown) => void} [onError] - reports a binding that failed on a service event; it
+ *   runs inside that event's emit, so it must not throw. Defaults to `ctx.logger` (FOLLOWER_LOG).
  * @returns {{attached: () => boolean}} whether a compatible instance is bound now.
  */
-export function followInstance(ctx, host, attach) {
+export function followInstance(ctx, host, attach, onError = logBindFailure(ctx, host)) {
   let bound
   let detach
   // The instance whose attach is running now. It is not `bound` until attach returns: one that
   // throws contributed nothing, so the row reads as unbound and the next service event for the
-  // instance retries it. (At load the error fails the row's apply instead; on an event it reaches
-  // whoever emitted `internal/service`, unchanged, so the failure stays visible.)
+  // instance retries it. (At load the error fails the row's apply; on an event it goes to
+  // `onError` and stops there, see above.)
   let attempt
   // Also ends a running attempt, so a row disposed or a core replaced or removed while attach runs
   // makes that attempt give its contribution back instead of binding.
@@ -83,7 +109,11 @@ export function followInstance(ctx, host, attach) {
     detach = dispose
   }
   sync()
-  ctx.on(host.serviceEvent, (name) => { if (name === host.service) sync() })
+  ctx.on(host.serviceEvent, (name) => {
+    if (name !== host.service) return
+    // sync has already released the failed attempt (its catch), so the row reads as unbound.
+    try { sync() } catch (error) { onError(error) }
+  })
   ctx.effect(() => release)
   return { attached: () => bound !== undefined }
 }
@@ -125,10 +155,11 @@ export function reportCoreMissing(ctx, host, binding, warn) {
  * @param {() => void} warn - writes the row's one missing-core line (reportCoreMissing).
  * @param {{service: string, apiVersion: number, serviceEvent: string, appReady: string}} [host]
  *   defaults to FISHBALL_HOST; pass an extension of it when the row reads more services.
+ * @param {(error: unknown) => void} [onError] - as followInstance's.
  * @returns {{attached: () => boolean}} followInstance's binding.
  */
-export function followCore(ctx, attach, warn, host = FISHBALL_HOST) {
-  const binding = followInstance(ctx, host, attach)
+export function followCore(ctx, attach, warn, host = FISHBALL_HOST, onError) {
+  const binding = followInstance(ctx, host, attach, onError)
   reportCoreMissing(ctx, host, binding, warn)
   return binding
 }
