@@ -6,12 +6,11 @@ import { setImmediate } from 'node:timers/promises'
 import test from 'node:test'
 import { addTasks } from '../src/board.js'
 import { stepped } from '../src/procedures.js'
-import { createScheduler } from '../src/scheduler.js'
 import { attach, closeBindings, settleProcedure, withChange } from '../src/tasks.js'
 import { emptyDoc } from '../src/store.js'
 import { PARALLEL } from './system/constants/parallel.mjs'
 import { ENTRY_HEAD, SESSION_STATE, STATUS, WAKE_GAP_MS } from './unit/constants.mjs'
-import { START, ids, memoryStore } from './unit/scheduler.mjs'
+import { START, boardScheduler, ids } from './unit/scheduler.mjs'
 
 /** Harness: microtask turns for a mocked timer's evaluation to reach notify; test data: the board, target and sessions. */
 const SEAM = Object.freeze({ yields: 10, mockApis: Object.freeze(['setTimeout']), closed: 'closed' })
@@ -46,65 +45,51 @@ function gatedBoard() {
 }
 
 /** The scheduler over `built`; `states` maps a session id to its state (default idle). */
-function schedulerOf(t, built, states) {
-  const store = memoryStore(built.doc)
-  const notices = []
-  let at = START
-  const scheduler = createScheduler({
-    store, now: () => at, newId: built.newId, stateOf: (binding) => states[binding.sessionId] ?? SESSION_STATE.idle,
-    deliverable: () => true, notify: async (notice) => { notices.push(notice); return { ok: true } }, logger: { warn: () => {} }, runPoll: async () => false,
-  })
-  t.after(() => scheduler.dispose())
-  return {
-    store, notices,
-    advance: (ms) => { at += ms; t.mock.timers.tick(ms) },
-    async evaluate(stop) { await scheduler.evaluate(stop); await setImmediate(); await scheduler.evaluate() },
-  }
-}
+const schedulerOf = (t, built, states) => boardScheduler(t, built.doc, { newId: built.newId, states })
 
-test('TBPS-BVA-01: with A done and B todo (no session), B\'s todo wake at a stop 29 999 ms after the last wake waits for a timer at 30 000 ms, a stop at the gap wakes at once, one wake per stop, each naming only B; a fourth stop wakes B again (no todo-wake limit) with B and the task still todo; B staffed idle (in_progress) wakes with the unattended instruction a gap later; B running wakes nothing', async (t) => {
+test('TBPS-BVA-01: with A done and B todo (no session), B\'s todo wake at a stop 29 999 ms after the last wake waits for a timer at 30 000 ms, a stop at the gap wakes at once, one wake per stop, each naming only B; a fourth stop wakes B again (no todo-wake limit) with B and the task still todo; B staffed idle (in_progress) wakes with the in_progress step\'s options a gap later; B running wakes nothing', async (t) => {
   t.mock.timers.enable({ apis: SEAM.mockApis })
   const built = gatedBoard()
   const states = {}
   const f = schedulerOf(t, built, states)
   const task = () => f.store.read().tasks[0]
   const stepLine = (id) => PARALLEL.stepPrefix(id)
-  /** `count` wakes so far, each a new key, the newest naming only B (the task then `status`) with `instruction`. */
-  const wakes = (count, instruction, label, status = STATUS.todo) => {
+  /** `count` wakes so far, each a new key, the newest naming only B (the task then `status`) with options naming `tools`. */
+  const wakes = (count, tools, label, status = STATUS.todo) => {
     assert.equal(f.notices.length, count, label + ': ' + json(f.notices.map((n) => n.text)))
     if (count === 0) return
     assert.ok(f.notices.every((n) => n.wake === true) && new Set(f.notices.map((n) => n.dedupeKey)).size === count, label + ': wakes with a new key each')
     const { text } = f.notices.at(-1)
-    assert.ok(text.includes(ENTRY_HEAD(built.taskId, TITLE, status)) && text.includes(stepLine(built.steps.b)) && text.includes(instruction), label + ': B\'s entry: ' + text)
+    assert.ok(text.includes(ENTRY_HEAD(built.taskId, TITLE, status)) && text.includes(stepLine(built.steps.b)) && tools.every((tool) => text.includes(tool)), label + ': B\'s entry: ' + text)
     assert.ok(!text.includes(stepLine(built.steps.a)), label + ': A is done and never named: ' + text)
   }
   await f.evaluate('s1')
-  wakes(1, PARALLEL.instruction.todo, 'the first stop')
+  wakes(1, PARALLEL.optionTools.todo, 'the first stop')
   f.advance(WAKE_GAP_MS - 1)
   await f.evaluate('s2')
-  wakes(1, PARALLEL.instruction.todo, '1 ms inside the gap')
+  wakes(1, PARALLEL.optionTools.todo, '1 ms inside the gap')
   f.advance(1)
   await settle()
-  wakes(2, PARALLEL.instruction.todo, 'the timer at the gap')
+  wakes(2, PARALLEL.optionTools.todo, 'the timer at the gap')
   f.advance(WAKE_GAP_MS)
   await f.evaluate('s3')
-  wakes(3, PARALLEL.instruction.todo, 'a stop at the gap')
+  wakes(3, PARALLEL.optionTools.todo, 'a stop at the gap')
   await f.evaluate('s3')
   f.advance(WAKE_GAP_MS)
   await f.evaluate()
-  wakes(3, PARALLEL.instruction.todo, 'one wake per stop; time alone is no stop')
+  wakes(3, PARALLEL.optionTools.todo, 'one wake per stop; time alone is no stop')
   // The owner's correction (2026-12-06): no todo-wake limit; the step keeps waking and the host never blocks it.
   f.advance(WAKE_GAP_MS)
   await f.evaluate('s3b')
-  wakes(4, PARALLEL.instruction.todo, 'a fourth stop: a fourth todo wake')
+  wakes(4, PARALLEL.optionTools.todo, 'a fourth stop: a fourth todo wake')
   const still = task().procedure.stages[1].steps.find((s) => s.id === built.steps.b)
   assert.deepEqual([still.status, still.blockedReason ?? null, task().status], [STATUS.todo, null, STATUS.todo], json(task().procedure))
   await f.store.change((doc) => ({ doc: bound(doc, built.taskId, built.steps.b, SESSION.b, built.newId) }))
   f.advance(WAKE_GAP_MS)
   await f.evaluate('s4')
-  wakes(5, PARALLEL.instruction.in_progress, 'B staffed, idle', STATUS.inProgress)
+  wakes(5, PARALLEL.optionTools.in_progress, 'B staffed, idle', STATUS.inProgress)
   states[SESSION.b] = SESSION_STATE.running
   f.advance(WAKE_GAP_MS)
   await f.evaluate('s5')
-  wakes(5, PARALLEL.instruction.in_progress, 'B running', STATUS.inProgress)
+  wakes(5, PARALLEL.optionTools.in_progress, 'B running', STATUS.inProgress)
 })

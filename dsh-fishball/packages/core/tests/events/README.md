@@ -14,7 +14,7 @@ presenter retry and give-up, recovery after a crash, MULTI-1's per-target tuples
 | [rfix.mjs](<rfix.mjs>) | RFIX-F11-ST-01, RFIX-F14-DT-01 |
 | [multi.mjs](<multi.mjs>), [retired.mjs](<retired.mjs>) | MULTI-EVT-EP-01, -DT-01, -ST-01, MULTI-EVT-RETIRED-ST-01 |
 | [batch.mjs](<batch.mjs>) | WAKE-EVT-* system rows (the wake batching design of 2026-11-21): one per rule |
-| [batch-unit.mjs](<batch-unit.mjs>) | WAKE-EVT-EP-01, -EP-02, -DT-01, -BVA-01 window 0, -BVA-02: every value, over core's delivery list (unit level) |
+| [batch-unit.mjs](<batch-unit.mjs>) | WAKE-EVT-EP-01, -EP-02, -EP-03 (offerId on a batch's event references, 2026-12-08), -DT-01, -BVA-01 window 0, -BVA-02: every value, over core's delivery list (unit level) |
 | [turn-observer.mjs](<turn-observer.mjs>) | TURN-OBSERVER |
 | [r3-redeliver.mjs](<r3-redeliver.mjs>) | R3-CORE-EVT-REDELIVER-ST-01 (teardown redelivery drops retired epochs; unit level) |
 | [r3-silent-backlog.mjs](<r3-silent-backlog.mjs>) | R3-CORE-EVT-SILENT-BVA-01 (150 000 silent events ride along; unit level) |

@@ -1,7 +1,7 @@
 // Wake delivery (C §5; PW, the owner, 2026-12-05): standing work wakes after every completed turn, WAKE_GAP_MS apart
 // (boundaries: wake-persist), one notice per stop naming every eligible task; held and dropped stops.
 import assert from 'node:assert/strict'
-import { PLUGIN_ID, SESSION_STATE, STATUS, TURN_END, WAKE_ENTRY, WAKE_GAP_MS, WAKE_TEXT } from './system/constants.mjs'
+import { PLUGIN_ID, SESSION_STATE, STATUS, TURN_END, WAKE_ENTRY, WAKE_GAP_MS } from './system/constants.mjs'
 import { assertWakes, inProgressUnattached, row, sessionOf, unlockedBlocked } from './system/cases.mjs'
 import { assertStepEntry, staff, startedTask } from './system/procedures.mjs'
 import { json, sharedWorld } from './system/world.mjs'
@@ -27,8 +27,8 @@ row(world, 'TBW-ST-01', 'notice-run turns', '(updated, §0) an unattended in_pro
   assert.deepEqual([(await tb.call('turnEnds', { sessionId: tb.manager })).length - ends, wakes.map((n) => n.startedTurn)], [2, [true, false]], 'two stops, one wake each: ' + json(wakes.map((n) => n.text)))
   assert.ok(wakes[1].dedupeKey !== wakes[0].dedupeKey && wakes[1].at - wakes[0].at >= WAKE_GAP_MS, 'a new key, the gap apart')
   for (const n of wakes) {
-    assert.ok(n.pluginId === PLUGIN_ID && n.text.includes(WAKE_ENTRY.head(prog, prior.title, STATUS.inProgress)) && n.text.includes(WAKE_TEXT.inProgress + WAKE_TEXT.noAttachment), n.text)
-    assert.ok(n.text.includes(WAKE_ENTRY.head(blocked, title, STATUS.blocked)) && n.text.includes(WAKE_TEXT.blocked), n.text)
+    assert.ok(n.pluginId === PLUGIN_ID && n.text.includes(WAKE_ENTRY.head(prog, prior.title, STATUS.inProgress)) && WAKE_ENTRY.unattended(WAKE_ENTRY.ofTask(n.text, prog).flat().join('\n')), n.text)
+    assert.ok(n.text.includes(WAKE_ENTRY.head(blocked, title, STATUS.blocked)), n.text)
     assertStepEntry(n, gate.task, 'B')
   }
   assert.deepEqual(await tb.wakesOf(gate.id, mark), wakes, 'the gate wakes with the same notices, no third')
