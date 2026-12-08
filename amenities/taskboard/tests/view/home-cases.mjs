@@ -144,9 +144,18 @@ function assertCapped(tab, zone, all) {
 // ------------------------------------------------------------------------------- SHARE: one behaviour (the owner, 2026-12-06)
 const S = SHARE
 const pressedOf = (node) => (node?.props?.[S.hook.pressed] === undefined ? undefined : String(node.props[S.hook.pressed]))
+/** A numeral's or heading's trigger attributes: its group hook parsed, aria-pressed, aria-disabled, focusable (no disabled attribute, no negative tabIndex). */
+function triggerState(node) {
+  let group
+  try { group = JSON.parse(node?.props?.[S.hook.group]) } catch { group = undefined }
+  const props = node?.props ?? {}
+  return { group, pressed: pressedOf(node), ariaDisabled: String(props[S.hook.disabled] ?? S.state.off), focusable: Boolean(node) && !attrOn(props[S.hook.nativeDisabled]) && !(Number(props[S.hook.tabIndex]) < 0) }
+}
+/** The trigger attributes `group`'s control carries: aria-pressed = listed, aria-disabled = empty and not listed, always focusable. */
+const triggerOf = (group, listed, empty) => ({ group: group.hook, pressed: listed ? S.state.on : S.state.off, ariaDisabled: empty && !listed ? S.state.on : S.state.off, focusable: true })
 /** A group Home lists: a status (by its numeral, in the filter section) or a row zone (by its heading); `title` per language. */
-const statusGroup = (status) => Object.freeze({ label: 'the ' + status + ' numeral', key: status, section: HOME.zone.filter, control: (tab) => pulseOf(tab, status) })
-const zoneGroup = (zone) => Object.freeze({ label: 'the ' + zone + ' heading', key: zone, section: zone, zone, control: (tab) => headingIn(tab, zone) })
+const statusGroup = (status) => Object.freeze({ label: 'the ' + status + ' numeral', key: status, section: HOME.zone.filter, hook: Object.freeze({ [S.groupKey.status]: status }), control: (tab) => pulseOf(tab, status) })
+const zoneGroup = (zone) => Object.freeze({ label: 'the ' + zone + ' heading', key: zone, section: zone, zone, hook: Object.freeze({ [S.groupKey.zone]: zone }), control: (tab) => headingIn(tab, zone) })
 const titleOf = (group, lang = 'en') => S.title[lang][group.key]
 /** A section's own heading controls: its buttons outside its list items, the × left out (a hook-free reading: R1 names none for a listed status). */
 function headsOf(section) {
@@ -494,19 +503,19 @@ export function registerHomeCases() {
     ['numeral, a row\'s Project, Home', [[press(G.blocked), L.blocked], [openRowProject, PROJECT_PAGE], [toHome, REST]]],
     ['Needs you heading, a row\'s Project, Home', [[press(G.needs), L.needs], [openRowProject, PROJECT_PAGE], [toHome, REST]]],
   ])
-  caseTest('TBH-SHARE-ST-01', 'transitions', 'R2 / R4 from the zones: listed by a numeral or a heading (1, 2 and 4 rows), the same control again, the ×, or a listed status\'s own heading returns the zones as at rest (capped, the peek, tiles and memos, nothing pressed); another non-zero numeral lists its status instead; a 0 numeral (aria-disabled) changes nothing at rest or listed; a row\'s Project then Home shows the zones', async (c) => {
-    await inputs(TRANSITIONS, async (label, steps) => {
-      const tab = await home(c, ST_TASKS)
-      const rest = zonesShape(tab)
-      for (const [i, [act, expect]] of steps.entries()) {
-        const what = label + ', step ' + (i + 1)
-        await act(tab)
-        if (expect === REST) assertZonesBack(tab, rest, what)
-        else if (expect === PROJECT_PAGE) assert.ok(onProject(tab), what + ': the Project page')
-        else assertListed(tab, expect.group, expect.all, what)
-      }
-    })
+  /** Runs each transition row of `table` from the ST_TASKS zones: each step's act, then its expected state. */
+  const runTransitions = (c, table) => inputs(table, async (label, steps) => {
+    const tab = await home(c, ST_TASKS)
+    const rest = zonesShape(tab)
+    for (const [i, [act, expect]] of steps.entries()) {
+      const what = label + ', step ' + (i + 1)
+      await act(tab)
+      if (expect === REST) assertZonesBack(tab, rest, what)
+      else if (expect === PROJECT_PAGE) assert.ok(onProject(tab), what + ': the Project page')
+      else assertListed(tab, expect.group, expect.all, what)
+    }
   })
+  caseTest('TBH-SHARE-ST-01', 'transitions', 'R2 / R4 from the zones: listed by a numeral or a heading (1, 2 and 4 rows), the same control again, the ×, or a listed status\'s own heading returns the zones as at rest (capped, the peek, tiles and memos, nothing pressed); another non-zero numeral lists its status instead; a 0 numeral (aria-disabled) changes nothing at rest or listed; a row\'s Project then Home shows the zones', (c) => runTransitions(c, TRANSITIONS))
   const unblocked = () => homeTasks().map((t) => (t.status === G.blocked.key ? { ...t, status: G.inProgress.key, version: 2, block: undefined, blockedReason: undefined, procedure: undefined } : t))
   const EMPTIED = Object.freeze([
     ['its numeral', press(G.blocked)],
@@ -547,6 +556,66 @@ export function registerHomeCases() {
       await tab.press(node, label)
       assert.equal(pressedOf(lands(tab)), pressed, label + ': where focus lands, aria-pressed')
       assertFocus(tab, lands(tab), label)
+    })
+  })
+  // ================================================================ one trigger (the owner, 2026-12-09): the numeral, a heading,
+  // an unlisted zone's plain part and the × act through one rule: toggle the listing when the group has rows or is listed.
+  // Clicks here bubble through the drawn ancestors (clickAt), as a browser's do, so one press must toggle exactly once.
+  const click = (group) => (tab) => clickAt(tab, group.control(tab))
+  const clickListedHeading = (tab) => clickAt(tab, headsOf(tab.byAttr(H.zone)[0])[0])
+  const clickClear = (tab) => clickAt(tab, clearOf(tab))
+  const [BACKGROUND, PEEK_ROW] = PLAIN
+  const clickPart = (zone, part) => (tab) => clickAt(tab, part.target(tab, zoneOf(tab, zone)))
+  caseTest('TBH-SHARE-EP-03', 'trigger attributes at rest', 'with the watching numeral at 0: every numeral carries its group hook {status}, aria-pressed false, aria-disabled true only at 0, and stays focusable (no disabled attribute, no negative tabIndex); every shown zone heading carries {zone}, aria-pressed false, aria-disabled false, focusable', async (c) => {
+    const tab = await home(c, ST_TASKS)
+    for (const s of HOME.pulse) assert.deepEqual(triggerState(pulseOf(tab, s)), triggerOf(statusGroup(s), false, pulseCount(tab, s) === 0), 'the ' + s + ' numeral ' + show(pulseOf(tab, s)?.props))
+    for (const z of ZONE.capped) assert.deepEqual(triggerState(headingIn(tab, z)), triggerOf(zoneGroup(z), false, false), 'the ' + z + ' heading ' + show(headingIn(tab, z)?.props))
+  })
+  const ONE_TOGGLE = Object.freeze([
+    ['Needs you heading (4 rows), the same heading', [[click(G.needs), L.needs], [click(G.needs), REST]]],
+    ['Running heading (1 row), ×', [[click(G.running), L.running], [clickClear, REST]]],
+    ['Blocked heading (2 rows), the same heading', [[click(G.blockedZone), L.blockedZone], [click(G.blockedZone), REST]]],
+    ['Needs you background, its heading', [[clickPart(HOME.zone.needs, BACKGROUND), L.needs], [click(G.needs), REST]]],
+    ['Needs you peek row, ×', [[clickPart(HOME.zone.needs, PEEK_ROW), L.needs], [clickClear, REST]]],
+    ['Running background, its heading', [[clickPart(HOME.zone.running, BACKGROUND), L.running], [click(G.running), REST]]],
+    ['a 1 numeral, the same numeral', [[click(G.inProgress), L.inProgress], [click(G.inProgress), REST]]],
+    ['a 0 numeral at rest', [[click(G.zero), REST]]],
+    ['numeral, the listed status\'s heading', [[click(G.blocked), L.blocked], [clickListedHeading, REST]]],
+    ['numeral, ×', [[click(G.blocked), L.blocked], [clickClear, REST]]],
+  ])
+  caseTest('TBH-SHARE-ST-04', 'one press, one toggle', 'state transitions with each click bubbling through its ancestors as in a browser: an unlisted zone\'s heading lists it exactly once (not list-then-release) and pressed again, or the ×, releases it; its background or peek row lists it and its heading or × releases it; a numeral of 1 lists and releases; a 0 numeral does nothing; a numeral\'s listing is released by its listed heading or the ×', (c) => runTransitions(c, ONE_TOGGLE))
+  /** DT inputs: a group listed by its own control, with rows (1 or more) or emptied by a frame after listing (count 0). */
+  const withoutNeeds = () => homeTasks().filter((t) => !NEEDS.includes(t.id))
+  const EMPTY_FRAME = Object.freeze({ [G.blocked.key]: unblocked, [G.needs.key]: withoutNeeds })
+  const LISTINGS = Object.freeze([
+    ['in_progress (1 task)', L.inProgress, false], ['blocked (4 tasks)', L.blocked, false], ['blocked emptied (0)', L.blocked, true],
+    ['Needs you (4 rows)', L.needs, false], ['Running (1 row)', L.running, false], ['Needs you emptied (0)', L.needs, true],
+  ])
+  const RELEASES_BY = Object.freeze([
+    Object.freeze({ label: 'its own control', act: click }),
+    Object.freeze({ label: 'the listed heading', act: () => clickListedHeading, status: true }),
+    Object.freeze({ label: 'the ×', act: () => clickClear }),
+  ])
+  const TRIGGER_TABLE = LISTINGS.flatMap(([label, listing, emptied]) => RELEASES_BY.filter((r) => !r.status || !listing.group.zone)
+    .map((r) => [label + ', released by ' + r.label, listing, emptied, r.act(listing.group)]))
+  caseTest('TBH-SHARE-DT-04', 'one trigger rule', 'decision table group × count (0 after listing, 1, more) × release (numeral, listed heading, ×; a zone: its heading, ×), clicks bubbling: listed, the heading is pressed, not aria-disabled, focusable, with the group hook ({status} or {zone}); a status\'s numeral carries exactly its listed heading\'s attributes, at 0 too; any release returns the zones at rest, the numeral unpressed and aria-disabled only at 0; clicked again, a group with rows lists again while an empty unlisted one does nothing (an emptied zone is not shown)', async (c) => {
+    await inputs(TRIGGER_TABLE, async (label, { group, all }, emptied, release) => {
+      const tab = await home(c)
+      await click(group)(tab)
+      if (emptied) await tab.deliver(homeFrame(EMPTY_FRAME[group.key](), 2))
+      const rows = emptied ? [] : all
+      assertListed(tab, group, rows, label + ': listed')
+      const head = headsOf(zoneOf(tab, group.section))[0]
+      assert.deepEqual(triggerState(head), triggerOf(group, true, emptied), label + ': the listed heading ' + show(head?.props))
+      if (!group.zone) assert.deepEqual(triggerState(pulseOf(tab, group.key)), triggerState(head), label + ': the numeral as its listed heading')
+      await release(tab)
+      assertAtRest(tab, label + ': released')
+      if (!group.zone) assert.deepEqual(triggerState(group.control(tab)), triggerOf(group, false, emptied), label + ': the numeral released')
+      if (group.zone && emptied) return assert.equal(zoneOf(tab, group.zone), undefined, label + ': an empty unlisted zone is not shown')
+      await click(group)(tab)
+      if (!emptied) return assertListed(tab, group, rows, label + ': listed again')
+      assertNotListed(tab, label + ': an empty unlisted numeral does nothing')
+      assertAtRest(tab, label + ': still at rest')
     })
   })
   caseTest('TBH-SHARE-DT-02', 'numeral vs heading', 'R10 with coinciding groups (every in_progress task runs a session and nothing else does; no blocked task needs the owner; Needs you is the awaiting_review tasks, ' + COINCIDE.rows + ' each over Projects), for every open status: its numeral lists it (R3, Approve on every awaiting_review row); in_progress / Running, blocked / Blocked and awaiting_review / Needs you list the same outcome by numeral and by heading (sections, pressed heading, ×, row ids in order, Approve per row, no peek, ' + MOTION.cls.enter + ', count, no tile or memo, the pulse), title and zone name aside; × and a second press return the same zones as at rest on both paths; watching (no zone) by its numeral alone', async (c) => {

@@ -151,7 +151,10 @@ export const ZONE = Object.freeze({
 // group (a status's open tasks across Projects, listed in the "filter" section; a zone's rows). Copy from the board's en / zh
 // resources, unchanged by the decision; `transparent`: the computed values of no background (test reading of R7).
 export const SHARE = Object.freeze({
-  hook: Object.freeze({ pressed: 'aria-pressed', expanded: ZONE.hook.expanded, disabled: 'aria-disabled', label: HOOK.ariaLabel }),
+  // The trigger unification (the owner, 2026-12-09): a numeral and a heading carry their group as JSON in `group`, { status }
+  // or { zone } (`groupKey`); an empty one stays focusable: no native `disabled`, no negative `tabIndex`.
+  hook: Object.freeze({ pressed: 'aria-pressed', expanded: ZONE.hook.expanded, disabled: 'aria-disabled', label: HOOK.ariaLabel, group: 'data-fishball-group', nativeDisabled: 'disabled', tabIndex: 'tabIndex' }),
+  groupKey: Object.freeze({ status: 'status', zone: 'zone' }),
   state: Object.freeze({ on: 'true', off: 'false' }),
   css: Object.freeze({ rowPath: 'fb-tb-row-path' }),
   langs: Object.freeze(['en', 'zh']),
