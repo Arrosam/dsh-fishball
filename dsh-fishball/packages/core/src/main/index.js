@@ -99,6 +99,8 @@ export async function apply(ctx, config) {
   const logger = ctx.logger(MAIN.logger)
   const warn = (what) => (error) => logger.warn(MAIN.text.failed, what, codeOf(error))
   const setting = (key) => valueAt(config, MAIN.setting[key])
+  /** A group of settings (`MAIN.setting[key]` maps field → path), read live: a save applies at the next read. */
+  const settings = (key) => Object.fromEntries(Object.entries(MAIN.setting[key]).map(([field, path]) => [field, valueAt(config, path)]))
 
   // 1. tables, and the generated id (identity.js)
   let targets, questions
@@ -109,7 +111,7 @@ export async function apply(ctx, config) {
   const clientId = idInForce(() => setting('id'), generated.id, logger)
 
   // 2. The manager service and its one session (before the façades: their image gate reads the model).
-  const service = createManagerService(ctx, { hasMailGuard: hasManagerMailGuard })
+  const service = createManagerService(ctx, { hasMailGuard: hasManagerMailGuard, journal: () => settings('noticeJournal') })
   const session = createManagerSession(ctx, {
     setup: service.setup, published: service.published, prepareMailWake: service.prepareMailWake, model: () => setting('model'), ptc: () => setting('ptc'),
   })
@@ -167,7 +169,7 @@ export async function apply(ctx, config) {
     fishball: { activate: () => session.activate(), present: (event) => presentOf(event) },
     logger: ctx.logger(EVENTS_LOG.name),
     // Read at each event (volatile fields), so a save applies to the next one (WAKE).
-    batching: () => Object.fromEntries(Object.entries(MAIN.setting.wake).map(([key, path]) => [key, valueAt(config, path)])),
+    batching: () => settings('wake'),
   })
   ctx.effect(() => () => events.close())
   // The page's one live connection (SEAM_PAGE_STREAM), before the targets: their running sessions

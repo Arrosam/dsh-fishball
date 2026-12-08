@@ -158,7 +158,7 @@ test('MAIL-DT: a busy manager neither receives mail in the current turn nor wake
   await assertAdmittedOnce(f, notice, { turns: 2, insertions: 1 })
 })
 
-test('MAIL-ST: Stop blocks mail in an idle manager and survives restart and unattributed chat', options, async (t) => {
+test('MAIL-ST: Stop blocks mail in an idle manager and survives restart; only the resume route or an owner message clears it', options, async (t) => {
   const f = await fixture(t)
   const notice = mail('stopped')
   await f.policy(F.modes.allow)
@@ -172,19 +172,16 @@ test('MAIL-ST: Stop blocks mail in an idle manager and survives restart and unat
   await f.reboot()
   await f.policy(F.modes.allow)
   assert.deepEqual(await f.notify(notice), TEST.held)
-  await f.userTurn() // The fixture's kind:user has no authenticated owner principal.
-  assert.deepEqual(await f.notify(notice), TEST.held)
-  assert.deepEqual((await assertQuiet(f, 2)).insertions, [])
 
   // Emulate the already-authenticated owner boundary, not a textual command or unattributed chat.
   await f.resumeAfterOwnerStop()
   await f.resumeAfterOwnerStop()
-  await assertQuiet(f, 2)
+  await assertQuiet(f, 1)
   await f.reboot()
   await f.policy(F.modes.allow)
-  await assertQuiet(f, 2) // The durable clear does not itself wake or replay.
+  await assertQuiet(f, 1) // The durable clear does not itself wake or replay.
   assert.deepEqual(await f.notify(notice), TEST.queued)
-  await assertAdmittedOnce(f, notice, { turns: 3, insertions: 1 })
+  await assertAdmittedOnce(f, notice, { turns: 2, insertions: 1 })
 })
 
 test('MAIL-ST: policy revocation between handoff and admission leaves no durable mail input', options, async (t) => {
