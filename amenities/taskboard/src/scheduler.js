@@ -17,13 +17,23 @@ import { claimOf } from './projects.js'
 
 const noticeKey = (noticeId) => SCHEDULE.notifyKeyPrefix + noticeId
 const batchSeparator = '\n\n'
-/** Whether a wake item or cause still stands for `task`: an Approve's while done, an owner instruction while its unit (the task or a step) awaits Fishball, else while open; a watch's for its current arm. */
-const ownsWake = (item, task) => item.taskIds?.includes(task.id) && watchNoticeCurrent(item, task)
+/**
+ * An owner instruction stands while its unit (the task or a step) awaits Fishball and no session runs or waits on it
+ * (Task Board v4: a status change or a session at work answers it); `sessions`: all of the task's.
+ */
+function instructionStands(item, task, sessions) {
+  const unit = unitOf(task, item.stepId)
+  if (!awaitsFishball(task, unit)) return false
+  const own = unitSessions(task, unit, sessions)
+  return !anyIn(own, SESSION_STATE.running) && !anyIn(own, SESSION_STATE.waiting)
+}
+/** Whether a wake item or cause still stands for `task`: an Approve's while done, an owner instruction (instructionStands), else while open; a watch's for its current arm. */
+const ownsWake = (item, task, sessions) => item.taskIds?.includes(task.id) && watchNoticeCurrent(item, task)
   && (item.closed ? task.status === STATUS.done
-    : item.instruction ? awaitsFishball(task, unitOf(task, item.stepId)) : !CLOSED_STATUSES.includes(task.status))
-/** A cause with no task (a general notice) always stands; else while one of its tasks, not `held`, owns it. */
-const causeStands = (cause, byId, held = new Set()) => !cause.taskIds?.length
-  || cause.taskIds.some((id) => !held.has(id) && byId.has(id) && ownsWake(cause, byId.get(id)))
+    : item.instruction ? instructionStands(item, task, sessions) : !CLOSED_STATUSES.includes(task.status))
+/** A cause with no task (a general notice) always stands; else while one of its tasks, not `held`, owns it. `sessionsOf(taskId)`: its sessions now. */
+const causeStands = (cause, byId, sessionsOf, held = new Set()) => !cause.taskIds?.length
+  || cause.taskIds.some((id) => !held.has(id) && byId.has(id) && ownsWake(cause, byId.get(id), sessionsOf(id)))
 
 /**
  * One reason a reserved wake was composed, kept on the item so each is checked again before the first
@@ -79,7 +89,8 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
   const canReserve = newStop && now >= gapEnd
   // Reopen and Send back are new explicit owner instructions, not repeat reminders from an already-spent stop.
   const pending = next.outbox.filter((item) => item.wake && !item.cycle && (canReserve || item.instruction))
-  const actionable = pending.filter((item) => causeStands(item, byId, held))
+  const sessionsNow = (taskId) => sessionsOf(next, taskId, stateOf)
+  const actionable = pending.filter((item) => causeStands(item, byId, sessionsNow, held))
   const entries = []
   const context = []
   const standing = []
@@ -152,7 +163,7 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
       ...actionable.filter(({ watchId }) => watchId !== undefined).map(causeOf)]
     const text = causeText(causes, now)
     const kept = outbox.filter((item) => !pending.includes(item) || (
-      !actionable.includes(item) && item.taskIds?.some((id) => held.has(id) && byId.has(id) && ownsWake(item, byId.get(id)))))
+      !actionable.includes(item) && item.taskIds?.some((id) => held.has(id) && byId.has(id) && ownsWake(item, byId.get(id), sessionsNow(id)))))
     // Keep the same list when nothing left it, so a stop that reserves nothing stays a no-op (F3).
     if (kept.length !== outbox.length) outbox = kept
     if (text) {
@@ -274,7 +285,7 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
       // session started running or Fishball moved the task (e.g. to awaiting_review) since the reservation.
       const eligible = (cause) => !cause.entry || cause.context
         || cause.taskIds.some((id) => byId.has(id) && isDue({ task: byId.get(id), sessions: sessionsOf(doc, id, stateOf) }, cause.stepId ?? id))
-      const standing = item.causes.filter((cause) => causeStands(cause, byId) && eligible(cause))
+      const standing = item.causes.filter((cause) => causeStands(cause, byId, (id) => sessionsOf(doc, id, stateOf)) && eligible(cause))
       const current = standing.some((cause) => !cause.context) ? standing : []
       const held = heldTasks(doc)
       if (current.some((cause) => held.has(cause.stepId) || cause.taskIds.some((id) => held.has(id)))) return {}
