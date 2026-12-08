@@ -10,7 +10,8 @@
  *   settings order) ▸ local (url null); other agents: Override URL ▸ its offer ▸ none; show = sidebar !== false;
  * - the token item's optional sidebar (absent = shown) is accepted and kept; changing it never revokes;
  * - the UI snapshot: quickAccess rows exclude the hosted entry and entries saved with sidebar false; hosted
- *   {show, url} of the current hosted entry, or null without one.
+ *   {show, url, name} of the current hosted entry (name: its pair's name, null while unpaired or nameless; the
+ *   user, 2026-12-09), or null without one.
  * Values below are fixture data (example / invalid hosts, PLAN.md C9's boundary values) or the requirement's words.
  */
 import { K1, SURFACE } from 'dsh-connector-test-helpers/connector-world/constants'
@@ -27,7 +28,16 @@ export const SIDEBAR = Object.freeze({
   sidebarFields: Object.freeze(['show', 'source', 'url']),
   source: Object.freeze({ override: 'override', agent: 'agent', local: 'local', none: 'none' }),
   quickAccessRoute: '/api/dsh-connector/settings/quick-access',
-  refusal: Object.freeze({ invalid: 'invalid-arguments' }),
+  refusal: Object.freeze({ invalid: 'invalid-arguments', nameInvalid: K1.REFUSAL.nameInvalid }),
+})
+
+/** The hosted Fishball's Identity "Name" (the requirement's example) and a rename (HOSTED-NAME, 2026-12-09). */
+export const HOSTED = Object.freeze({
+  name: '鱼丸', renamed: 'Navigator',
+  /** R2c: names shown exactly as spelled, never capitalised. */
+  cased: 'iFish', lower: 'fishball-dev',
+  /** A name set_name refuses (blank, name-invalid). */
+  blank: '   ',
 })
 
 /** Fixture URLs, already in their normalised (href) form so an echo compares exactly. */

@@ -36,12 +36,13 @@ export function createBackend(mod, ports) {
 }
 
 /** A backend over a fresh FakeHandover and logger; closed by `t`. */
-export async function unitBackend(t, sdk, { pairs } = {}) {
+export async function unitBackend(t, sdk, { pairs, quickAccess } = {}) {
   const mod = await uiModule(sdk)
   const handover = new FakeHandover()
   const logger = recordingLogger()
   // Contract A (2026-11-21): createUiBackend takes the K1 pair store; rows that need windows pass one.
-  const backend = createBackend(mod, { handover, logger, ...(pairs === undefined ? {} : { pairs }) })
+  // The quick access port (`effective`, `onChange`, optional `hostedSidebar`) is passed only by rows that state one.
+  const backend = createBackend(mod, { handover, logger, ...(pairs === undefined ? {} : { pairs }), ...(quickAccess === undefined ? {} : { quickAccess }) })
   t.after(() => backend.close())
   return { mod, handover, logger, backend }
 }

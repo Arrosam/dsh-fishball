@@ -11,6 +11,7 @@ import { registerStreamCases } from './stream-cases.mjs'
 import { registerVisibilityCases } from './visibility-cases.mjs'
 import { registerWindowDrawCases } from './window-cases.mjs'
 import { registerHostedPageCases } from './hosted-page-cases.mjs'
+import { registerHostedNameCases } from './hosted-name-cases.mjs'
 import { registerOpenWindowCases } from './open-window-cases.mjs'
 
 forEachVersion((version) => {
@@ -24,5 +25,6 @@ forEachVersion((version) => {
   registerVisibilityCases(version)
   registerWindowDrawCases(version)
   registerHostedPageCases(version)
+  registerHostedNameCases(version)
   registerOpenWindowCases(version)
 })

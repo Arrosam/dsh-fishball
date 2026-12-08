@@ -24,13 +24,18 @@ export async function sidebarWorld(sdk) {
  * One agent: a hosted entry (the hosted service's createHosted) or a token made on the settings page, then the
  * stock client authenticated with it, paired (unless `pair: false`) and listening (`listen: true`, "connected").
  */
-export async function agent(t, w, { hosted = false, pair = true, listen = false, label = SIDEBAR.label.agent } = {}) {
+export async function agent(t, w, { hosted = false, pair = true, listen = false, label = SIDEBAR.label.agent, name } = {}) {
   const made = hosted ? (await w.service(SURFACE.service.tokens, 'createHosted', fresh(SIDEBAR.instance))).value : await createToken(w, label)
   assert.ok(made?.entryKey, 'no entry made: ' + JSON.stringify(made))
   const a = { entryKey: made.entryKey, id: fresh(), value: made.value }
   if (!pair) return a
   a.client = await connect(t, w, { id: a.id, value: made.value })
-  assert.equal((await okCall(a.client, TOOL.pair)).id, a.id)
+  // `name`: the agent's own name sent with pair (the hosted Fishball's Identity "Name"); `a.name` is the name the pair got.
+  const paired = await okCall(a.client, TOOL.pair, ...(name === undefined ? [] : [{ name }]))
+  assert.equal(paired.id, a.id)
+  a.name = paired.name
+  // R2b (the user, 2026-12-09): only a name the agent chose shows on the hosted row; a generated placeholder does not.
+  a.shownName = paired.nameAssigned === true ? paired.name : null
   if (listen) await listenOn(t, w, a)
   return a
 }

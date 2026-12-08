@@ -12,10 +12,10 @@ import { agent, eventually, expectSidebar, listenOn, okCall, putFirst, refusedCa
 const { TOOL } = K1
 const S = SIDEBAR.source
 const offer = (a, url) => okCall(a.client, TOOL.setAccessUrl, { url })
-/** The snapshot's hosted entry: shown, framing `url`. */
-async function expectHosted(w, url, what) {
+/** The snapshot's hosted entry: shown, framing `url`, with agent `a`'s chosen name or null (HOSTED-NAME, 2026-12-09). */
+async function expectHosted(w, url, a, what) {
   await eventually(async () => (await snapshot(w)).hosted?.url === url)
-  assert.deepEqual((await snapshot(w)).hosted, { show: true, url }, what)
+  assert.deepEqual((await snapshot(w)).hosted, { show: true, url, name: a.shownName }, what)
 }
 
 export function registerHostedOfferCases(sdk) {
@@ -35,7 +35,7 @@ export function registerHostedOfferCases(sdk) {
       ['H2 disabled', () => setEnabled(w, h2.entryKey, false), h1, h2],
     ]) {
       await step()
-      await expectHosted(w, offered.get(current), what)
+      await expectHosted(w, offered.get(current), current, what)
       await expectSidebar(w, current.entryKey, { url: offered.get(current), source: S.agent }, what)
       await expectSidebar(w, other.entryKey, { url: null, source: S.local }, what + ': the other hosted entry')
     }
@@ -47,7 +47,7 @@ export function registerHostedOfferCases(sdk) {
     for (const [label, url] of ACCESS_URL.accepted) {
       await offer(hosted, url)
       await expectSidebar(w, hosted.entryKey, { url, source: S.agent, agentUrl: url }, label)
-      await expectHosted(w, url, label)
+      await expectHosted(w, url, hosted, label)
     }
     const [, last] = ACCESS_URL.accepted.at(-1)
     for (const [label, url] of ACCESS_URL.refused) {
@@ -56,7 +56,7 @@ export function registerHostedOfferCases(sdk) {
     }
     await offer(hosted, null)
     await expectSidebar(w, hosted.entryKey, { url: null, source: S.local, agentUrl: null }, 'null')
-    await expectHosted(w, null, 'withdrawn')
+    await expectHosted(w, null, hosted, 'withdrawn')
   })
 
   for (const [kind, hosted, none] of [['hosted', true, S.local], ['other agent', false, S.none]]) {

@@ -22,8 +22,15 @@ const NEW = 2
 const THIRD = 3
 const FOURTH = 4
 
-/** The successor pair as `succeed` must leave it: its own identity, the old name (or null). */
-const successorAfter = (before, name) => ({ ...before, name })
+/**
+ * The successor pair as `succeed` must leave it: its own identity, the old name (or null). NAME-MARK (the user,
+ * 2026-12-09): the name's origin mark moves with the name, so a successor's own `nameGenerated` does not survive a
+ * moved name; `generated` states the mark of the name it ends with (every caller here ends with a chosen name or none).
+ */
+const successorAfter = (before, name, generated = false) => {
+  const { nameGenerated: _own, ...rest } = before
+  return { ...rest, name, ...(generated ? { nameGenerated: true } : {}) }
+}
 /** `succeed` on the entries `oldN` → `newN`. */
 const succeed = (w, oldN = OLD, newN = NEW) => w.store.succeed(E(oldN), E(newN))
 /**
