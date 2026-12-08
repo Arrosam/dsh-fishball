@@ -11,7 +11,6 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { INSTANCE, REPO } from 'dsh-connector-test-helpers/legacy'
-import { linkContractForSourceRun } from 'dsh-connector-test-helpers/runner/links'
 import { importInstance } from 'dsh-connector-test-helpers/sdk'
 import { SKILL_SDK } from 'dsh-connector-test-helpers/sdk'
 import { API, FIXTURE, MCP_CORE, REGISTER_CODE, TOOLS_MODULE, WALK_DEPTH } from './constants.mjs'
@@ -20,7 +19,6 @@ const loaded = new Map()
 
 /** The file `dsh-agent-connector/tools` resolves to (throws when the export map's target is missing). */
 export function resolveToolsFile() {
-  linkContractForSourceRun()
   return fileURLToPath(import.meta.resolve(TOOLS_MODULE.specifier))
 }
 

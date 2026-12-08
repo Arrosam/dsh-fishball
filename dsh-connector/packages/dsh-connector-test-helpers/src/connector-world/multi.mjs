@@ -2,16 +2,18 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { until } from '../wait.mjs'
+import { sleep } from '../wait.mjs'
 import { BUDGET, ENV, FILES, FIXTURE, HTTP, K1, SURFACE } from './constants.mjs'
 import { scenario, sdkClient } from './world.mjs'
 import { MULTI as M } from './multi-constants.mjs'
+import { eventually as eventuallyWithin } from './steps.mjs'
 
 export const clientInfo = Object.freeze({ name: 'multi-black-box', version: '1.0.0' })
 let counter = 0
 export const freshClientId = (kind = M.idPrefix) => `${kind}-${process.pid}-${++counter}`
-export const quiet = () => new Promise((resolve) => setTimeout(resolve, BUDGET.quietMs))
-export const eventually = async (predicate, label) => assert.ok(await until(predicate, BUDGET.readyMs, BUDGET.pollMs), label)
+export const quiet = () => sleep(BUDGET.quietMs)
+/** steps' `eventually`, asserted: fails with `label` when `predicate` never holds. */
+export const eventually = async (predicate, label) => assert.ok(await eventuallyWithin(predicate), label)
 export const multiWorld = (sdk) => scenario(sdk, M.scenario, {
   env: { [ENV.extension]: path.join(import.meta.dirname, 'multi-extension.mjs') },
 })
@@ -65,10 +67,11 @@ export async function observer(t, w, filter) {
   const client = new Client(clientInfo, { capabilities: {}, versionNegotiation: { mode: { pin: K1.PROTOCOL.version } } })
   client.setNotificationHandler(M.updated, (notice) => notices.push(notice))
   client.setNotificationHandler(M.toolsChanged, (notice) => toolHints.push(notice))
+  // Registered before connecting (as steps' connect does), so a failed connect or pair still closes the client.
+  t.after(() => client.close().catch(() => {}))
   await client.connect(transport, { timeout: BUDGET.rpcMs })
   const paired = await client.callTool({ name: K1.TOOL.pair, arguments: {} }, undefined, { timeout: BUDGET.rpcMs })
   assert.equal(paired.structuredContent?.ok, true, JSON.stringify(paired))
-  t.after(() => client.close().catch(() => {}))
   let subscription
   if (filter !== undefined) subscription = await client.listen(filter, { timeout: BUDGET.rpcMs })
   return { client, transport, requests, notices, toolHints, made: made.json, get subscription() { return subscription }, async reopen() { subscription = await client.listen(filter, { timeout: BUDGET.rpcMs }); return subscription } }

@@ -30,7 +30,7 @@ import path from 'node:path'
 import { after } from 'node:test'
 import { DSH_ENV } from './dsh.mjs'
 import { RUNTIME } from './runtime.mjs'
-import { PendingRequests } from './pending-requests.mjs'
+import { PendingRequests } from 'dsh-test-support/pending-requests'
 import { until } from './wait.mjs'
 import { HOMES, TEST_HOMES, WorldHomeHelper } from './world-home.mjs'
 

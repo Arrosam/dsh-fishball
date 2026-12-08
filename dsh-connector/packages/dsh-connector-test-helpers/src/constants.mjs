@@ -17,8 +17,6 @@ export const ENV = Object.freeze({
   homes: 'DSH_TEST_HOMES',
   /** Chromium binary for the browser cases (otherwise the Playwright cache is searched). */
   chrome: 'DSH_TEST_CHROME',
-  /** A file: the runner also writes one JSON line per finished case there (names-reporter.mjs). */
-  names: 'DSH_TEST_NAMES',
 })
 
 /**
@@ -49,11 +47,7 @@ export const VERSION_TAG = 'dshsdk'
 /** Test-file layout every package follows: <package>/tests/**\/*.test.mjs. */
 export const SUITES = Object.freeze({ dir: 'tests', suffix: '.test.mjs', manifest: 'package.json' })
 
-/** Runner bookkeeping. */
+/** Where a process without the runner's DSH_TEST_HOMES keeps its throwaway homes (homes.mjs). */
 export const RUN = Object.freeze({
-  homesPrefix: 'dsh-test-run-',
   homesTail: Object.freeze(['.runtime', 'test-homes']),
-  signals: Object.freeze(['SIGINT', 'SIGTERM']),
-  cancelExit: 130,
-  fileConcurrency: 3,
 })

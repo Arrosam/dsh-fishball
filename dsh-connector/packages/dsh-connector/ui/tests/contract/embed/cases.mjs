@@ -11,10 +11,11 @@
  * C + I → no Fishball UI and no client-loader error).
  *
  * Levels: unit (manifests, packed listings, import specifiers and source tokens; DSH's own bundle
- * inspection; the instance's child-code copy into a throwaway profile, which launches nothing) and
- * integration (a real host DSH, its child, and a scripted main page fed by the host's served
- * bundles; page.mjs). Integration rows are written here and run at integration only
- * (FBTEST_V3_INTEGRATION=1). No browser. Rows a later task owns are `todo` and name it.
+ * inspection; the instance's child-code copy into a throwaway profile, which launches nothing). The
+ * integration rows (a real host DSH, its child, and a scripted main page) are withdrawn
+ * (WITHDRAWN_BY.legacyHost, the user's decision 2026-12-08): they needed the legacy host and
+ * dsh-instance, which lives in the dsh-fishball-instance repository. They stay listed as skipped under
+ * their names. No browser.
  */
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
@@ -22,23 +23,17 @@ import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import { mkdtemp, mkdir, readFile, readdir, rm } from 'node:fs/promises'
 import path from 'node:path'
-import { after } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
-import { REPO, TEST_HOMES } from 'dsh-connector-test-helpers/legacy'
-import { bootHost, newHome, until } from 'dsh-connector-test-helpers/legacy-host/host'
-import { BUDGET, ROUTE, STATE, runtimeOf } from 'dsh-connector-test-helpers/page/boot'
-import { withdrawnCase } from 'dsh-connector-test-helpers/withdrawn'
-import { WITHDRAWN_BY, withdrawnRow } from 'dsh-connector-test-helpers/withdrawn'
+import { REPO } from 'dsh-connector-test-helpers/legacy'
+import { WITHDRAWN_BY, withdrawnCase, withdrawnRow } from 'dsh-connector-test-helpers/withdrawn'
 import { describeRef, has, ownFiles, tokensOf, unitOf } from 'dsh-connector-test-helpers/static/tokens'
-import { caseTest, dshInspect, integrationCase as gatedCase } from 'dsh-connector-test-helpers/cases'
+import { caseTest, dshInspect } from 'dsh-connector-test-helpers/cases'
 import { DSH_FIELD, JS_FILE, NPM, SDK, V3 } from 'dsh-connector-test-helpers/static/constants'
 import { npmTempRoot, observe, readManifest } from 'dsh-connector-test-helpers/static/packages'
-import { BASE, CARD_SLOTS, CHILD_COPY, CONNECTOR_CLIENT, CLIENT_LOADER_ERROR, EMBED, EMBED_WORDS, EXPECTED_MARKS, EXPECTED_UI, FIELD, FISHBALL_PREFIX, HOST_SLOTS, INTEGRATION, WINDOW_UI, matchesExpected } from './constants.mjs'
-import { hostGraph, openMainPage } from './page.mjs'
+import { BASE, CARD_SLOTS, CHILD_COPY, CONNECTOR_CLIENT, EMBED, EMBED_WORDS, EXPECTED_MARKS, EXPECTED_UI, FIELD, FISHBALL_PREFIX, HOST_SLOTS, WINDOW_UI } from './constants.mjs'
 
 const run = promisify(execFile)
-const FISHBALL_ENTRY = (id) => id.startsWith(FISHBALL_PREFIX)
 
 const needEmbed = () => { const m = readManifest(V3.embed.dir); assert.ok(m, EMBED.workspace + '/package.json is missing (R-EMBED (1))'); return m }
 const manifestOf = (pkg) => { const m = readManifest(pkg.dir); assert.ok(m, path.relative(REPO, pkg.dir) + '/package.json is missing'); return m }
@@ -63,45 +58,7 @@ async function unitTokens(pkg) {
   return tokensOf(fs.realpathSync(pkg.dir), ownFiles(unit).filter((f) => JS_FILE.test(f) && !f.split('/').includes('tests')))
 }
 
-/** Run `fn` only at integration: it boots a host DSH and launches a child (see INTEGRATION). */
-const integrationCase = (sdk, id, row, title, fn) => gatedCase(sdk, id, row, title, fn, INTEGRATION)
-
-// ---------------------------------------------------------------------------------------------
-// Real hosts, one per installed set and SDK process (integration rows only).
-// ---------------------------------------------------------------------------------------------
-
-const SETS = Object.freeze({
-  /** C + I + U: embed-UI linked into the profile beside the connector and the instance the harness always links. */
-  full: Object.freeze({ label: 'cIU', link: Object.freeze([{ name: V3.embed.name, dir: V3.embed.dir, enabled: true }]) }),
-  /** C + I alone. */
-  noEmbed: Object.freeze({ label: 'cI', link: Object.freeze([]) }),
-})
-const hosts = new Map()
-function hostWith(sdk, set) {
-  if (!hosts.has(set)) {
-    hosts.set(set, (async () => {
-      // Canonical and outside the checkout: the child refuses a non-canonical main home and a Git ancestor.
-      const home = fs.realpathSync(newHome(INTEGRATION.homeLabel + '-' + set.label))
-      const host = await bootHost(home, { env: { FBTEST_DSH_RUNTIME: runtimeOf(sdk), FBTEST_LINK: JSON.stringify(set.link) } })
-      let status
-      await until(async () => { status = (await host.get(ROUTE.status)).json; return status?.state === STATE.ready || status?.state === STATE.failed }, BUDGET.readyMs, BUDGET.pollMs)
-      return { home, host, status }
-    })())
-  }
-  return hosts.get(set)
-}
-const loaderErrors = (host) => host.output.split('\n').filter((line) => line.includes(CLIENT_LOADER_ERROR))
-
 export function registerEmbedCases(sdk) {
-  after(async () => {
-    for (const pending of hosts.values()) {
-      const setup = await pending.catch(() => undefined)
-      await setup?.host.stop().catch(() => {})
-      // Guard the one recursive delete: a home this file created directly under the test-homes root.
-      if (setup && path.dirname(setup.home) === fs.realpathSync(TEST_HOMES) && path.basename(setup.home).startsWith(INTEGRATION.homeLabel)) fs.rmSync(setup.home, { recursive: true, force: true })
-    }
-  })
-
   // ================================================================ R-EMBED (1): the minimal package
   caseTest(sdk, 'R-EMBED', '(1)', `dsh-connector-ui exists in ${EMBED.workspace} (lowercase name, S4-Q3) inside the connector's root workspace`, () => {
     const manifest = needEmbed()
@@ -253,55 +210,14 @@ export function registerEmbedCases(sdk) {
   })
 
   // ================================================================ definition of done, integration
-  integrationCase(sdk, 'R-EMBED', 'done', 'C + I + U: the main DSH boots with no client-loader error and its only Fishball client entry is dsh-connector-ui', async () => {
-    const { host } = await hostWith(sdk, SETS.full)
-    assert.deepEqual(loaderErrors(host), [], 'client-loader errors')
-    assert.deepEqual((await hostGraph(host)).map((e) => e.id).filter(FISHBALL_ENTRY), [V3.embed.name])
-  })
-  integrationCase(sdk, 'R-EMBED', 'done', 'C + I + U: contributions render without a Plugins card (V2 never deployed (U-WIRE))', async (t) => {
-    const { host } = await hostWith(sdk, SETS.full)
-    const page = await openMainPage(t, { sdk, host })
-    // Attribution is by serving package: a registration belongs to the graph entry whose served
-    // bundle (or package-local chunk) made it. The moved parts may keep their V2 plugin names
-    // inside embed-UI (a pure move); no design section ties the slots to embed-UI's own name.
-    const fromEmbed = () => page.registrations.filter((r) => r.owner === V3.embed.name)
-    const missingOf = () => EXPECTED_UI.filter((e) => !fromEmbed().some((r) => matchesExpected(e, r)))
-    await page.waitFor(() => missingOf().length === 0)
-    assert.deepEqual(page.failed(), [], 'failed plugins')
-    assert.deepEqual(page.errors, [], 'page errors')
-    const missing = missingOf()
-    assert.deepEqual(missing, [], 'contributions not registered by embed-UI; it registered ' + JSON.stringify(fromEmbed()))
-    assert.equal(fromEmbed().some((r) => CARD_SLOTS.includes(r.slot)), false, 'embed-UI must have no Plugins card')
-    // DESIGN.md §28 (R1, R2): the marks come from the connector, never from embed-UI.
-    const fromConnector = () => page.registrations.filter((r) => r.owner === V3.connector.name)
-    await page.waitFor(() => EXPECTED_MARKS.every((e) => fromConnector().some((r) => r.slot === e.slot && r.id === e.id)))
-    assert.deepEqual(EXPECTED_MARKS.filter((e) => !fromConnector().some((r) => r.slot === e.slot && r.id === e.id)), [], 'marks not registered by the connector')
-    assert.deepEqual(fromEmbed().filter((r) => EXPECTED_MARKS.some((e) => e.slot === r.slot)).map((r) => r.slot + '#' + r.id), [], 'embed-UI still registers in the marks seats')
-  })
-  integrationCase(sdk, 'HOST-UC-08', 'post', 'C + I + U: the host shows no UI from the instance or the connector (no registration by another Fishball entry)', async (t) => {
-    const { host } = await hostWith(sdk, SETS.full)
-    const page = await openMainPage(t, { sdk, host })
-    // The served chunks register after their fetches; wait for embed-UI's first contribution.
-    await page.waitFor((regs) => regs.some((r) => r.owner === V3.embed.name))
-    assert.deepEqual(page.registrations.filter((r) => FISHBALL_ENTRY(r.owner) && r.owner !== V3.embed.name), [])
-  })
+  withdrawnRow(sdk, 'R-EMBED', 'done', 'C + I + U: the main DSH boots with no client-loader error and its only Fishball client entry is dsh-connector-ui', WITHDRAWN_BY.legacyHost)
+  withdrawnRow(sdk, 'R-EMBED', 'done', 'C + I + U: contributions render without a Plugins card (V2 never deployed (U-WIRE))', WITHDRAWN_BY.legacyHost)
+  withdrawnRow(sdk, 'HOST-UC-08', 'post', 'C + I + U: the host shows no UI from the instance or the connector (no registration by another Fishball entry)', WITHDRAWN_BY.legacyHost)
   // The child's slim settings panel is removed (requirements 1.34 item 4, R-HOST-11 withdrawn; F-SETTINGS).
   withdrawnCase(sdk, 'R-EMBED', 'done', 'C + I + U: the hosted child starts and its settings panel still shows the status line (ready)')
-  integrationCase(sdk, 'R-EMBED', 'done', 'C + I alone: the main DSH boots with no client-loader error, no Fishball client entry, and the child still starts', async () => {
-    const { host, status } = await hostWith(sdk, SETS.noEmbed)
-    assert.deepEqual(loaderErrors(host), [], 'client-loader errors')
-    assert.deepEqual((await hostGraph(host)).map((e) => e.id).filter(FISHBALL_ENTRY), [])
-    assert.equal(status?.state, STATE.ready, 'the hosted child is ready; status ' + JSON.stringify(status))
-  })
+  withdrawnRow(sdk, 'R-EMBED', 'done', 'C + I alone: the main DSH boots with no client-loader error, no Fishball client entry, and the child still starts', WITHDRAWN_BY.legacyHost)
   // DESIGN.md §28 (R1): the connector's client entry (settings page and the marks part) shows with or without embed-UI.
-  integrationCase(sdk, 'PLAT-EP-03', 1, 'C + I alone: the connector\'s client entry is in the graph and registers the marks part; no Fishball sidebar entry', async (t) => {
-    const { host } = await hostWith(sdk, SETS.noEmbed)
-    assert.equal((await hostGraph(host)).some((e) => e.id === V3.connector.name), true, 'no connector client entry')
-    const page = await openMainPage(t, { sdk, host })
-    await page.waitFor((regs) => EXPECTED_MARKS.every((e) => regs.some((r) => r.slot === e.slot && r.id === e.id)))
-    assert.deepEqual(EXPECTED_MARKS.filter((e) => !page.registrations.some((r) => r.owner === V3.connector.name && r.slot === e.slot && r.id === e.id)), [], 'marks without embed-UI')
-    assert.deepEqual(page.registrations.filter((r) => WINDOW_UI.some((e) => matchesExpected(e, r))), [], 'a Fishball window entry without embed-UI')
-  })
+  withdrawnRow(sdk, 'PLAT-EP-03', 1, 'C + I alone: the connector\'s client entry is in the graph and registers the marks part; no Fishball sidebar entry', WITHDRAWN_BY.legacyHost)
 
   // ================================================================ later tasks
 }

@@ -21,8 +21,8 @@ import { connect, createToken, fresh, okCall, userSession } from 'dsh-connector-
 import { scenario } from 'dsh-connector-test-helpers/connector-world/world'
 import { launch } from './browser.mjs'
 import { CHROME, FIXTURE, NAV, SETTINGS, WIDTH, WINDOW } from './constants.mjs'
+import { sleep } from 'dsh-connector-test-helpers/wait'
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const LINK_UI = JSON.stringify([{ name: PACKAGES.ui.name, dir: PACKAGES.ui.dir, enabled: true }])
 
 // ------------------------------------------------------------------------------------------ browser

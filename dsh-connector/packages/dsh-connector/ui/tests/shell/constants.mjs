@@ -19,12 +19,7 @@ export const SERVICE = Object.freeze({
   tools: 'dshConnectorTools',
 })
 /** K3: every host-only service has apiVersion 1; any other value counts as absent (UIM-EP-01 #5). */
-export const API_VERSION = Object.freeze({ current: 1, older: 2 })
-
-/** R-UI-01 / design §4.2: the one diagnostic embed-UI logs without a usable locator. */
-export const DIAGNOSTIC = 'instance-missing'
-/** Q-U1 (requirements 1.38): the one error embed-UI logs without a usable local connector. */
-export const CONNECTOR_DIAGNOSTIC = 'connector-missing'
+const API_VERSION = Object.freeze({ current: 1, older: 2 })
 
 /**
  * R-UI-02 / K3 `LoopbackHostname`: the frame may use exactly these names. A WHATWG URL's hostname is
@@ -51,9 +46,6 @@ export const PAGE_NAME = Object.freeze({
    */
   edge: Object.freeze({ row: '4 (BVA)', display: '127.0.0.2', header: '127.0.0.2', expected: null }),
 })
-/** The address the scripted page's requests really go to (the host DSH listens on loopback). */
-export const LISTEN_IP = '127.0.0.1'
-
 /** Host-DSH slots (S4 §2.2, R-UI-11, design §4.2; dsh-client-ui-sidebar / -tool slot contracts). */
 export const SLOT = Object.freeze({
   /** Optional quick access entries use the sidebar panel list. */
@@ -72,11 +64,6 @@ export const SLOT = Object.freeze({
 })
 /** V2's answer route for a pending `ask_agent` row (rev11c PILE_API), which the main DSH loses (R-UI-12). */
 export const V2_ANSWER_ROUTE = 'api/fishball/requests/answer'
-/** R-UI-03 / design §4.2: the Retry control's label (en). */
-export const RETRY_LABEL = 'Retry'
-/** #77 (R-UI-03 amended): Retry is a link to the instance's settings page; embed-UI's own Retry button is gone. */
-export const RETRY = Object.freeze({ link: 'data-fishball-retry-link', button: 'data-fishball-frame-retry', bundle: 'dsh-instance', state: 'data-fishball-embed-state' })
-
 /** K3 `ChildState`, `LifecycleCode`, `TargetState`, `TargetCode`, `AdmitView`, `AdmitLang`, `AdmitErrorCode`. */
 export const CHILD = Object.freeze({
   ready: 'ready',
@@ -120,7 +107,6 @@ export const ROUTE_REFUSAL = Object.freeze({
   // Q-U1: without a usable connector every route but services answers this.
   connectorMissing: Object.freeze({ status: 503, code: 'connector-missing' }),
 })
-export const HTTP_OK = 200
 /** Hosts that name a loopback host only after URL parsing: userinfo and a path (relayed: refused as hostname-refused). */
 export const HOST_TRICK = Object.freeze({ userinfo: 'fishball-tunnel.example@localhost', path: 'localhost/fbtest' })
 
@@ -134,31 +120,6 @@ export const HOST_CONSTANTS = Object.freeze({
   // Requirements 1.34: the connector service embed-UI follows is C-UI-BACKEND's (its exported data only).
   ui: path.join(REPO, 'packages', 'dsh-connector', 'src', 'ui', 'constants.js'),
   handoverService: 'dshConnectorHandover',
-})
-
-/** The fake host-only services (fake-services.mjs) and what they record. */
-export const FAKE = Object.freeze({
-  module: path.join(import.meta.dirname, 'fake-services.mjs'),
-  name: 'fbtest-u-shell-fakes',
-  /** The record file (JSON lines) lives outside the DSH home, so the home sweep never meets it. */
-  recordEnv: 'FBU_RECORD',
-  rowPrefix: 'fbtest-u-shell-',
-  recorder: 'recorder',
-  /** Cordis logger level that lets every message through (debug is 3; cordis lib/index.js Logger). */
-  allLevels: 3,
-  ticketPrefix: 'fbu-ticket-',
-  ticketBytes: 12,
-  ticketParam: 'ticket',
-  admitPath: '/fbtest-admit',
-  syncRefused: 'fbtest-sync-off',
-  eventPrefix: 'fbtest-event-',
-  /** The fake UI backend's routes and tools (C-UI-BACKEND's relayed UI_ROUTE and local tool names). */
-  uiRoutes: Object.freeze({ state: '/api/dsh-connector/ui/state', events: '/api/dsh-connector/ui/events', handOver: '/api/dsh-connector/ui/handover', takeBack: '/api/dsh-connector/ui/takeback', dismiss: '/api/dsh-connector/ui/notice/dismiss', opened: '/api/dsh-connector/ui/opened' }),
-  uiTools: Object.freeze(['notify', 'attention.signal', 'attention.state']),
-  // Requirements 1.34: the UI backend's contribution replaces the hand-over service's calls.
-  kind: Object.freeze({ started: 'started', log: 'log', admit: 'admit', retry: 'retry', sync: 'sync', register: 'register', contribute: 'contribute', offer: 'offer' }),
-  /** Entries by window (2026-11-21): the hosted agent the fake locator's agentEntry names and the fake backend's window of it. */
-  window: Object.freeze({ entry: 'fbtest-u-shell-entry-hosted', key: 'fbtest-u-shell-pk-hosted', name: 'fishball', id: 'fishball-hosted', label: 'Fishball' }),
 })
 
 /** A ready local child with a connected target (UIM-DT-01 row 7 / 8). */
@@ -186,17 +147,6 @@ export const SCENARIO = Object.freeze({
   blank: Object.freeze({ label: 'blank', services: Object.freeze({ child: Object.freeze({ ...READY, status: Object.freeze({ state: CHILD.ready, code: CHILD.unreachable.code }), targetStatus: CHILD.unreachable }) }) }),
 })
 
-/** The host DSH (support/host.mjs worker): embed-UI linked; the connector and instance bundles deselected, so no child is launched. */
-export const HOST = Object.freeze({
-  pluginOff: Object.freeze({ FBTEST_PLUGIN: 'off' }),
-  /** DSH reads `<DSH_HOME>/cordis.patch.yml` after the profile patch (dsh-app-boot readProfilePatches, both SDKs). */
-  homePatch: 'cordis.patch.yml',
-  /** The browser-trust fence's row (dsh-web-app cordis.patch.yml, both SDKs): the tunnel name is a trusted host of it. */
-  connectionRow: 'connection',
-  urlLine: /dsh web: (http\S+)/,
-  tokenParam: 'token',
-})
-
 /** U-SHELL's split (brief F2, Q-7): flat parts beside the entry, no folders (DSH serves only flat chunks). */
 export const SPLIT = Object.freeze({
   clientDir: Object.freeze(['src', 'client']),
@@ -217,17 +167,5 @@ export const SPLIT = Object.freeze({
    */
   statusTarget: '../../../dsh-instance/src/child-settings/client.status.js',
 })
-
-/** Integration rows boot host DSHs; they run at integration only (the same switch as R-EMBED's). */
-export const INTEGRATION = Object.freeze({
-  env: 'FBTEST_V3_INTEGRATION',
-  on: '1',
-  skip: 'runs at integration (boots a host DSH with fake host-only services; set FBTEST_V3_INTEGRATION=1)',
-  homeLabel: 'v3-u-shell',
-  recordPrefix: 'fbtest-v3-u-shell-',
-})
-
-/** Harness budgets (waiting only; none is a product oracle). */
-export const BUDGET = Object.freeze({ readyMs: 60000, pollMs: 250, quietMs: 3000, sweepFileBytes: 4 * 1024 * 1024, maxRedirects: 5 })
 
 /** Owners of the rows U-SHELL cannot check (v3-tasks.md W4–W6, brief "Seam"). */

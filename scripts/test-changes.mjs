@@ -3,6 +3,8 @@ import path from 'node:path'
 import { owner } from './test-workspaces.mjs'
 
 const ROOT_FILES = /^(?:tests\/|assets\/|locale\/|index\.js$|client(?:\.amenities)?\.js$|cordis\.patch\.yml$|scripts\/(?:test[.-]|module-specifiers\.mjs$|amenity-boundaries\.mjs$|client-stamps\.mjs$))/
+// The vendored connector contract and its source: the root package's drift check compares them.
+const CONTRACT_PAIR = /^(?:dsh-fishball\/packages\/test-helpers\/connector-contract|dsh-connector\/packages\/dsh-connector)\/(?:mcp-schema|tools)\//
 const GLOBAL_FILES = new Set(['package.json', 'package-lock.json', '.npmrc', '.node-version', '.nvmrc', '.gitignore'])
 const COMPONENT_SCRIPTS = /^(dsh-fishball(?:-instance)?|dsh-connector)\/scripts\//
 
@@ -39,6 +41,7 @@ export function changedPackages(root, catalog, base, report = console.error) {
   const impact = (file, affected) => report(file + ': affects ' + affected.join(', ') + ' (not automatically selected)')
   for (const file of changedFiles(root, base)) {
     const pkg = owner(catalog, path.join(root, file))
+    if (CONTRACT_PAIR.test(file)) selected.add(rootPackage)
     if (pkg && pkg !== rootPackage) {
       if (pkg.integration) report(file + ': release-only (' + pkg.name + ')')
       else {

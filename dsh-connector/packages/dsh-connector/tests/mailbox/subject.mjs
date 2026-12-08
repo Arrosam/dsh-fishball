@@ -29,7 +29,6 @@ import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { INSTANCE } from 'dsh-connector-test-helpers/legacy'
-import { linkContractForSourceRun } from 'dsh-connector-test-helpers/runner/links'
 import { HARNESS, SKILL_SDK } from 'dsh-connector-test-helpers/sdk'
 import { importInstance, importSdk } from 'dsh-connector-test-helpers/sdk'
 import { DSH, FIXTURE, SUBJECT } from './constants.mjs'
@@ -56,7 +55,6 @@ const ENTRY = Object.freeze({ openTables: 'openMailboxTables', create: 'createMa
 /** The module's two entry points, bound to `sdk` (its `@deepseek-ai/*` imports resolve to that SDK). */
 async function moduleFor(sdk) {
   assert.ok(fs.existsSync(SUBJECT.entry), `${path.relative(process.cwd(), SUBJECT.entry)} does not exist (C-MAILBOX "Owns" packages/dsh-connector/src/mailbox/)`)
-  linkContractForSourceRun()
   const mod = await importInstance(sdk, path.relative(INSTANCE.dir, SUBJECT.entry))
   for (const name of Object.values(ENTRY)) assert.equal(typeof mod[name], 'function', `mailbox/index.js does not export ${name}()`)
   return { openTables: mod[ENTRY.openTables], create: mod[ENTRY.create] }

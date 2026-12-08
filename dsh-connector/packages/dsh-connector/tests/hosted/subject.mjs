@@ -29,7 +29,6 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { INSTANCE, REPO } from 'dsh-connector-test-helpers/legacy'
-import { linkContractForSourceRun } from 'dsh-connector-test-helpers/runner/links'
 import { importInstance } from 'dsh-connector-test-helpers/sdk'
 import { SUBJECT as PAIRS } from '../pairs/constants.mjs'
 import { resolveRuntimePackages, storageContext } from '../pairs/subject.mjs'
@@ -46,7 +45,6 @@ function moduleOf(sdk, entry, names, owner) {
   if (!loaded.has(key)) {
     loaded.set(key, (async () => {
       assert.ok(fs.existsSync(entry), `${path.relative(REPO, entry)} does not exist (${owner})`)
-      linkContractForSourceRun()
       resolveRuntimePackages()
       const mod = await importInstance(sdk, path.relative(INSTANCE.dir, entry))
       for (const name of names) assert.ok(mod[name] !== undefined, `${path.relative(REPO, entry)} exports no ${name}`)
