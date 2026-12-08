@@ -34,9 +34,10 @@ window.__ModuleLoader__.load({
       /**
        * UI-POLISH-F (the user: "我更乐意看到是按钮的图标"): the controls are DSH's own icons with the
        * name as aria-label and DSH's Tooltip, as DSH's collapsed sidebar rail draws its Settings
-       * trigger. Glyphs are the ones DSH uses for the same destinations (its Settings trigger, its
-       * brand fish; "Fishball" draws the logo theme's mark instead, BRAND_ICON), all exported by the primitives in 0.2.1-rc.5 and 0.2.2-rc.1. 16px in the wide
-       * column, 18px in the rail and bar, as DSH's own panel rows size theirs (dsh-client-ui-sidebar).
+       * trigger. Settings and Retry use DSH's glyphs for the same destinations, exported by the
+       * primitives in 0.2.1-rc.5 and 0.2.2-rc.1; "Fishball" draws the logo theme's mark (BRAND_ICON).
+       * 16px in the wide column, 18px in the rail and bar, as DSH's own panel rows size theirs
+       * (dsh-client-ui-sidebar).
        */
       icon: Object.freeze({ wide: 16, rail: 18 }),
       // The rail's tooltips open to its right, as DSH's own rail rows do; in the bottom bar, above it.
@@ -650,7 +651,8 @@ window.__ModuleLoader__.load({
 
     /**
      * Fishball's fish (AVATAR.fish, the mark the sidebar logo and the reply avatar draw) as an icon:
-     * the body in the control's colour, the eye the one magenta.
+     * the body in the control's colour, the eye the one magenta. It mirrors fishball-ui's `Art`
+     * (client.brand.js), which this classic module cannot import; the parity test checks the geometry.
      */
     function FishMark({ size }) {
       const { fish } = AVATAR
