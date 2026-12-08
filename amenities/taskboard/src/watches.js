@@ -1,14 +1,15 @@
 /** A saved definition is immutable; each task arm has its own ID and one consumption. */
 import { LIMITS } from './constants/persistence.js'
-import { STATUS } from './constants/statuses.js'
+import { isWatching, STATUS, WATCH_STATE } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { explicitInstant, extraKey, invalid, isRecord, refusal, revisedTask, taskText } from './input.js'
 import { withNotice, withTask, withTasks } from './tasks.js'
+import { opened } from './procedures.js'
 import { DEFAULT_LIMITS } from './limits.js'
 
 export const WATCH_KIND = Object.freeze({ timer: 'timer', time: 'time', taskDone: 'taskDone', poll: 'poll' })
 export const POLL = Object.freeze({ minIntervalMs: 60_000, maxIntervalMs: 86_400_000, maxScriptBytes: 16_384, attemptPrefix: 'wp_' })
-export const WATCH_STATE = Object.freeze({ armed: 'armed', fired: 'fired' })
+export { WATCH_STATE }
 const FIELD = Object.freeze({
   output: 'hook', arm: 'watch', hookId: 'watch.hookId', taskId: 'watch.taskId', hooks: 'watchHooks',
   delay: 'hook.delayMs', at: 'hook.at', title: 'hook.title', script: 'hook.script', interval: 'hook.intervalMs',
@@ -23,16 +24,20 @@ const WATCH = Object.freeze({
   }),
   arm: Object.freeze(['hookId', 'taskId']),
   notice: (task, watch, evidence) =>
-    `Task board: watch ${JSON.stringify(watch.title)} fired for task ${task.id} ${JSON.stringify(task.title)}: ${evidence}.`,
+    `Task board: watch ${JSON.stringify(watch.title)} fired for watching task ${task.id} ${JSON.stringify(task.title)}: ${evidence}.`,
   timerEvidence: 'the timer reached its deadline',
   doneEvidence: (id) => `task ${id} was marked done`,
   pollEvidence: 'the script check matched',
 })
 
 export const savedWatches = (doc) => doc.watchHooks ?? []
-export const armedWatch = (task) => task.status === STATUS.watching && task.watch?.state === WATCH_STATE.armed ? task.watch : undefined
+/** An open watching task's live arm (only a watching task is ever armed, Task Board v4). */
+export const armedWatch = (task) => isWatching(task) && task.status === STATUS.watching && task.watch?.state === WATCH_STATE.armed ? task.watch : undefined
+/** An open watching task whose watch fired, or that has no arm (reopened): it waits on Fishball to re-arm or drop it. */
+export const unarmedWatching = (task) => isWatching(task) && task.status === STATUS.watching && armedWatch(task) === undefined
+export const firedWatch = (task) => (unarmedWatching(task) && task.watch?.state === WATCH_STATE.fired ? task.watch : undefined)
 /** Fences notices superseded by another arm or an intervening status change. */
-export const watchNoticeCurrent = (item, task) => !item.watchId || (task.status === STATUS.inProgress && task.watch?.id === item.watchId)
+export const watchNoticeCurrent = (item, task) => !item.watchId || firedWatch(task)?.id === item.watchId
 export const validPollScript = (script) => typeof script === 'string' && script.trim() !== ''
   && !script.includes('\0') && Buffer.byteLength(script) <= POLL.maxScriptBytes
 const validPollInterval = (ms) => Number.isSafeInteger(ms) && ms >= POLL.minIntervalMs && ms <= POLL.maxIntervalMs
@@ -131,10 +136,15 @@ export function nextPoll(doc, held, armId) {
   return next
 }
 
+/**
+ * A fire keeps the task watching (the owner, 2026-12-09): its arm records when and why it fired (the wake quotes
+ * `evidence`), and its procedure, the reaction, opens.
+ */
 function fire(task, watch, now, evidence) {
   const text = WATCH.notice(task, watch, evidence)
   const notice = { noticeId: WATCH.noticePrefix + watch.id, taskIds: [task.id], watchId: watch.id, text, owner: true, wake: true }
-  return { notice, task: revisedTask(task, { status: STATUS.inProgress, watch: { ...watch, state: WATCH_STATE.fired, firedAt: now } }, now) }
+  const procedure = task.procedure && opened(task.procedure)
+  return { notice, task: revisedTask(task, { watch: { ...watch, state: WATCH_STATE.fired, firedAt: now, evidence }, ...(procedure ? { procedure } : {}) }, now) }
 }
 
 const setPoll = (doc, task, watch) => withTask(doc, task, { ...task, watch })

@@ -6,9 +6,8 @@
 import { isAbsolute, join } from 'node:path'
 import { LIMITS } from './constants/persistence.js'
 import { CODE } from './constants/transitions.js'
-import { extraKey, invalid, isRecord, refusal, taskText } from './input.js'
-import { defaultLimits } from './limits.js'
-import { POLL, publicWatch, saveWatch, validPollScript, WATCH_KIND } from './watches.js'
+import { invalid, isRecord, refusal, taskText } from './input.js'
+import { POLL, validPollScript, WATCH_KIND } from './watches.js'
 
 const RUN = Object.freeze({
   tool: 'bash', callType: 'tool-call', callPrefix: 'taskboard_poll_',
@@ -164,7 +163,7 @@ export function createWatchRunner({ context, newId, execute = executeNative }) {
 
 const AUTHOR = Object.freeze({
   service: 'subagents', provider: 'spawn', label: 'Write a reusable Task Board watch',
-  delivery: 'caller', completed: 'completed', text: 'text', fields: ['instruction'],
+  delivery: 'caller', completed: 'completed', text: 'text', instruction: 'instruction',
   instructionChars: Object.freeze({ min: 1, max: LIMITS.memoChars.max }),
   prompt: [
     'Return one declarative Fishball Task Board hook. Choose exactly one of these shapes:',
@@ -189,11 +188,15 @@ const SCHEMA = Object.freeze({
   }, required: ['title', 'kind'], additionalProperties: false,
 })
 
-/** `limits()`: the board's caps now (limits.js boardLimits). */
-export function createWatchAuthor({ ctx, store, now, newId, isManager, limits = defaultLimits }) {
+/**
+ * taskboard_write_watch_hook. `board`: the service's `checkWatchHook(args)` (refuses bad arguments before the
+ * subagent starts) and `saveWatchHook(args, output, isCurrent)` (one commit: the hook and its watching task).
+ */
+export function createWatchAuthor({ ctx, board, isManager }) {
   return async (args, exec) => {
-    if (!isRecord(args) || extraKey(args, AUTHOR.fields)) invalid(AUTHOR.fields[0])
-    const instruction = taskText(args.instruction, AUTHOR.instructionChars, AUTHOR.fields[0])
+    if (!isRecord(args)) invalid(AUTHOR.instruction)
+    board.checkWatchHook(args)
+    const instruction = taskText(args.instruction, AUTHOR.instructionChars, AUTHOR.instruction)
     const subagents = ctx.get(AUTHOR.service)
     const provider = subagents?.getProvider(AUTHOR.provider)
     if (!provider?.prepareContinuable || !provider.capabilities.outputSchema) throw refusal(CODE.watchAuthorUnavailable)
@@ -209,10 +212,6 @@ export function createWatchAuthor({ ctx, store, now, newId, isManager, limits = 
       result = await child.result
     } catch (error) { throw refusal(CODE.watchAuthorUnavailable, undefined, error) }
     if (result.stopReason !== AUTHOR.completed || result.structured === undefined) throw refusal(CODE.watchNotWritten)
-    const { after, result: saved } = await store.change((doc) => {
-      if (!isManager(exec) || exec.signal.aborted) throw refusal(CODE.notManager)
-      return saveWatch(doc, result.structured, { at: now(), newId, maxHooks: limits().watchHooks })
-    })
-    return { ok: true, revision: after.revision, hook: publicWatch(saved.hook) }
+    return board.saveWatchHook(args, result.structured, () => isManager(exec) && !exec.signal.aborted)
   }
 }

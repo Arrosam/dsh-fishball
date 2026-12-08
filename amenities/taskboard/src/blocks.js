@@ -14,22 +14,22 @@ const BLOCK = Object.freeze({
 const FEEDBACK = Object.freeze({
   fields: Object.freeze(['question', 'header', 'options', 'multi_select']),
   optionFields: Object.freeze(['label', 'description']),
-  field: 'block.hook.question',
+  field: '.hook.question',
 })
 const nonblank = (value) => typeof value === 'string' && value.trim() !== ''
 const optional = (value, predicate) => value === undefined || predicate(value)
 
 /** Question data only: a task block cannot grant permissions or supply its own card identity. */
-function normalizeFeedbackQuestion(input) {
+function normalizeFeedbackQuestion(input, field) {
   if (!isRecord(input) || extraKey(input, FEEDBACK.fields) || !nonblank(input.question) ||
-      !optional(input.header, nonblank) || !optional(input.multi_select, (value) => typeof value === 'boolean')) invalid(FEEDBACK.field)
+      !optional(input.header, nonblank) || !optional(input.multi_select, (value) => typeof value === 'boolean')) invalid(field)
   const { question, header, options, multi_select } = input
   const labels = new Set()
   if (options !== undefined) {
-    if (!Array.isArray(options)) invalid(FEEDBACK.field + '.options')
+    if (!Array.isArray(options)) invalid(field + '.options')
     for (const option of options) {
       if (!isRecord(option) || extraKey(option, FEEDBACK.optionFields) || !nonblank(option.label) ||
-          !optional(option.description, (value) => typeof value === 'string') || labels.has(option.label.trim())) invalid(FEEDBACK.field + '.options')
+          !optional(option.description, (value) => typeof value === 'string') || labels.has(option.label.trim())) invalid(field + '.options')
       labels.add(option.label.trim())
     }
   }
@@ -41,26 +41,27 @@ function normalizeFeedbackQuestion(input) {
   }
 }
 
-export function normalizeBlock(doc, task, input, at, newId) {
-  if (!isRecord(input) || extraKey(input, BLOCK.fields) || !isRecord(input.hook)) invalid('block')
-  const reason = taskText(input.reason, BLOCK.reasonChars, 'block.reason')
+/** A block {reason, hook} checked and stamped; `field` names it in a refusal (`tasks[i].block` in taskboard_add). */
+export function normalizeBlock(doc, task, input, at, newId, field = 'block') {
+  if (!isRecord(input) || extraKey(input, BLOCK.fields) || !isRecord(input.hook)) invalid(field)
+  const reason = taskText(input.reason, BLOCK.reasonChars, field + '.reason')
   const { hook } = input
-  if (!Object.hasOwn(BLOCK.hookFields, hook.kind) || extraKey(hook, BLOCK.hookFields[hook.kind])) invalid('block.hook')
+  if (!Object.hasOwn(BLOCK.hookFields, hook.kind) || extraKey(hook, BLOCK.hookFields[hook.kind])) invalid(field + '.hook')
   const id = newId(BLOCK.idPrefix)
   if (hook.kind === HOOK.time) {
     const due = explicitInstant(hook.at)
-    if (!Number.isFinite(due) || due <= at) invalid('block.hook.at')
+    if (!Number.isFinite(due) || due <= at) invalid(field + '.hook.at')
     return { id, reason, hook: { kind: hook.kind, at: due } }
   }
   if (hook.kind === HOOK.dependency) {
     const tasks = new Map(doc.tasks.map((item) => [item.id, item]))
     const dependency = tasks.get(hook.taskId)
-    if (!dependency || dependency.status === STATUS.done) invalid('block.hook.taskId')
+    if (!dependency || dependency.status === STATUS.done) invalid(field + '.hook.taskId')
     // `task` is the blocked unit's task: a step waiting on its own task, or on a task that waits on it, never ends.
     const seen = new Set()
     for (const stack = [dependency]; stack.length > 0;) {
       const current = stack.pop()
-      if (current.id === task.id) throw refusal(CODE.dependencyCycle, 'block.hook.taskId')
+      if (current.id === task.id) throw refusal(CODE.dependencyCycle, field + '.hook.taskId')
       if (seen.has(current.id)) continue
       seen.add(current.id)
       for (const unit of unitsOf(current)) {
@@ -70,7 +71,7 @@ export function normalizeBlock(doc, task, input, at, newId) {
     }
     return { id, reason, hook: { kind: hook.kind, taskId: dependency.id } }
   }
-  return { id, reason, createdAt: at, hook: { kind: HOOK.feedback, requestId: id, question: normalizeFeedbackQuestion(hook.question) } }
+  return { id, reason, createdAt: at, hook: { kind: HOOK.feedback, requestId: id, question: normalizeFeedbackQuestion(hook.question, field + FEEDBACK.field) } }
 }
 
 export const pendingHook = (task) => task.status === STATUS.blocked && task.block?.unlockedAt === undefined ? task.block?.hook : undefined

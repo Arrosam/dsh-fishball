@@ -5,20 +5,23 @@
  */
 import { ID, LIMITS } from './constants/persistence.js'
 import { PROJECT } from './constants/projects.js'
-import { isClosed, STATUS, STATUSES, TASK_DEFAULTS } from './constants/statuses.js'
-import { CODE, TRANSITION_CODE, TRANSITION_HINT } from './constants/transitions.js'
-import { checkFields, checkVersion, invalid, refusal, revisedTask, taskText, transitionError } from './input.js'
-import { normalizeBlock } from './blocks.js'
+import { INITIAL_STATUSES, isClosed, isWatching, STATUS, STATUSES, TASK_DEFAULTS, TASK_KIND } from './constants/statuses.js'
+import { CODE, REMOVED_STATUS_HINT, TRANSITION_CODE, TRANSITION_HINT } from './constants/transitions.js'
+import { checkFields, checkVersion, invalid, isRecord, refusal, revisedTask, taskText, transitionError } from './input.js'
+import { HOOK, normalizeBlock } from './blocks.js'
 import { transitionRefusal } from './rules.js'
 import { normalizeReview } from './reviews.js'
-import { armWatch } from './watches.js'
+import { armWatch, firedWatch } from './watches.js'
 import { projectById, projection, resolveProject } from './projects.js'
-import { snapshotOf } from './procedures.js'
+import { rearmed, snapshotOf } from './procedures.js'
 import { DEFAULT_LIMITS } from './limits.js'
 
 /** Every accepted key: anything else (a withdrawn `parentId` or `progress`) is refused by name before any value is read. */
 const FIELD = Object.freeze({
-  addItem: Object.freeze(['title', 'note', 'status', 'procedure']),
+  addItem: Object.freeze(['title', 'note', 'status', 'block', 'procedure', 'kind']),
+  /** taskboard_write_watch_hook's own task: what a watching task is created with (its hook comes from the subagent). */
+  watchTask: Object.freeze(['title', 'note', 'project', 'procedure']),
+  watchHookArgs: Object.freeze(['instruction', 'task', 'taskId', 'sourceTaskId']),
   addArgs: Object.freeze(['project', 'tasks']),
   update: Object.freeze(['title', 'note', 'status', 'procedure']),
   updateArgs: Object.freeze(['id', 'title', 'note', 'status', 'expectedVersion', 'block', 'review', 'watch', 'project_id', 'procedure']),
@@ -29,6 +32,8 @@ const FIELD = Object.freeze({
 })
 
 function status(value, field) {
+  // A removed status names its replacement (v4 has no todo).
+  if (Object.hasOwn(REMOVED_STATUS_HINT, value)) throw refusal(CODE.invalidInput, field, undefined, { hint: REMOVED_STATUS_HINT[value] })
   if (!STATUSES.includes(value)) invalid(field)
   return value
 }
@@ -48,15 +53,36 @@ function checkMemos(memos) {
   if (memos.length > LIMITS.memos) throw refusal(CODE.limitReached, 'memos')
 }
 
-/** A new task always starts todo (contract §3: INITIAL_STATUS_MUST_BE_TODO); in_progress comes only from the host. */
-function initialStatus(value, field, taskId) {
-  if (value === undefined || value === STATUS.todo) return STATUS.todo
-  status(value, field)
-  throw transitionError({
-    ok: false, code: TRANSITION_CODE.initialTodo, field, ...(taskId === undefined ? {} : { taskId }), from: null, to: value,
-    allowed: [STATUS.todo], hint: TRANSITION_HINT[TRANSITION_CODE.initialTodo],
-  })
+/**
+ * A new task's status is explicit (Task Board v4: there is no backlog status and no default): in_progress, work
+ * started now, or blocked, work waiting on a hook. Creation is the only way to choose in_progress directly.
+ */
+function initialStatus(value, field) {
+  if (INITIAL_STATUSES.includes(value)) return value
+  const code = value === undefined ? TRANSITION_CODE.initialRequired : TRANSITION_CODE.initialNotAllowed
+  throw transitionError({ ok: false, code, field, from: null, to: value ?? null, allowed: INITIAL_STATUSES, hint: TRANSITION_HINT[code] })
 }
+
+/** taskboard_add makes work tasks only; a watching task needs a subagent-written hook (taskboard_write_watch_hook). */
+function workKind(value, field) {
+  if (value === undefined || value === TASK_KIND.work) return TASK_KIND.work
+  if (value === TASK_KIND.watching) throw refusal(CODE.taskKindWatching, field, undefined, { hint: TRANSITION_HINT[TRANSITION_CODE.taskKindWatching] })
+  return invalid(field)
+}
+
+/** A batch-local dependency `{kind: "dependency", item: i}` names an earlier item of the same call; it is stored as that task's ID. */
+function batchBlock(block, created, field) {
+  const hook = isRecord(block) && isRecord(block.hook) ? block.hook : undefined
+  if (hook?.kind !== HOOK.dependency || !Object.hasOwn(hook, BATCH_ITEM)) return block
+  // Only an earlier item, so a batch never forms a cycle.
+  if (Object.hasOwn(hook, 'taskId') || !Number.isSafeInteger(hook.item) || hook.item < 0 || hook.item >= created.length) invalid(field + '.hook.' + BATCH_ITEM)
+  const { item, ...rest } = hook
+  return { ...block, hook: { ...rest, taskId: created[item].id } }
+}
+const BATCH_ITEM = 'item'
+
+/** Whether a procedure given now opens at once: on work started now, or on a watching task whose watch fired (its reaction). */
+const opensNow = (task) => (isWatching(task) ? firedWatch(task) !== undefined : task.status === STATUS.inProgress)
 
 const withRevised = (doc, index, previous, task) => (task === previous ? { doc, task } : { doc: { ...doc, tasks: doc.tasks.with(index, task) }, task })
 
@@ -71,20 +97,29 @@ export function addTasks(doc, args, at, newId, maxOpen = DEFAULT_LIMITS.openTask
   args.tasks.forEach((item, index) => checkFields(item, FIELD.addItem, itemPath('tasks', index)))
   const view = projection(doc)
   const project = Object.hasOwn(args, 'project') ? resolveProject(doc, args.project, 'project', view) : view.byId.get(PROJECT.defaultId)
-  const added = args.tasks.map((item, index) => {
+  const added = []
+  // Each item's block is checked against the board with the earlier items of this call (a batch-local dependency).
+  let working = doc
+  args.tasks.forEach((item, index) => {
     const path = itemPath('tasks', index)
     // An explicit `undefined` (a field the model left empty) reads as omitted.
     const given = Object.fromEntries(Object.entries(item).filter(([, value]) => value !== undefined))
     const fields = { ...TASK_DEFAULTS, ...given }
-    return {
-      id: newId(ID.task), project_id: project.id,
+    const task = {
+      id: newId(ID.task), kind: workKind(given.kind, path + '.kind'), project_id: project.id,
       title: TASK_FIELD.title(fields.title, path + '.title'), note: TASK_FIELD.note(fields.note, path + '.note'),
       status: initialStatus(given.status, path + '.status'),
-      ...(given.procedure === undefined ? {} : { procedure: snapshotOf(doc, project.id, given.procedure, newId, path + '.procedure') }),
       version: LIMITS.firstVersion, createdAt: at, updatedAt: at,
     }
+    // blocked needs its block and in_progress takes none: a hook-less block would never resolve or wake Fishball.
+    const blockField = path + '.block'
+    if ((task.status === STATUS.blocked) !== (given.block !== undefined)) invalid(blockField)
+    if (given.block !== undefined) task.block = normalizeBlock(working, task, batchBlock(given.block, added, blockField), at, newId, blockField)
+    if (given.procedure !== undefined) task.procedure = snapshotOf(doc, project.id, given.procedure, newId, path + '.procedure', opensNow(task))
+    added.push(task)
+    working = { ...working, tasks: [...working.tasks, task] }
   })
-  const tasks = [...doc.tasks, ...added]
+  const { tasks } = working
   checkOpenTasks(tasks, maxOpen)
   return {
     doc: { ...doc, tasks }, project: view.ref(project.id),
@@ -110,14 +145,14 @@ function taskIndex(doc, args) {
 }
 
 /**
- * A procedure set, replaced or removed (null) only on a todo task that never had a binding, else
- * PROCEDURE_STARTED. `everAttached` is the durable fact; the bounded binding history only still
- * answers for a task attached before that fact was recorded.
+ * A procedure set, replaced or removed (null) only on a task that never had a binding, else PROCEDURE_STARTED.
+ * `everAttached` is the durable fact; the bounded binding history only still answers for a task attached before
+ * that fact was recorded.
  */
 function replacedProcedure(doc, task, value, newId) {
   const attached = task.everAttached || doc.bindings.some((binding) => binding.taskId === task.id)
-  if (task.status !== STATUS.todo || attached) throw refusal(CODE.procedureStarted, 'procedure')
-  return value === null ? undefined : snapshotOf(doc, task.project_id, value, newId, 'procedure')
+  if (attached) throw refusal(CODE.procedureStarted, 'procedure')
+  return value === null ? undefined : snapshotOf(doc, task.project_id, value, newId, 'procedure', opensNow(task))
 }
 
 export function updateTask(doc, args, at, sessionsOf, { newId } = {}) {
@@ -140,10 +175,65 @@ export function updateTask(doc, args, at, sessionsOf, { newId } = {}) {
   else if (Object.hasOwn(args, 'block')) invalid('block')
   if (changes.status === STATUS.awaitingReview) changes.review = normalizeReview(args.review, at, newId)
   else if (Object.hasOwn(args, 'review')) invalid('review')
-  if (changes.status === STATUS.watching) changes.watch = armWatch(doc, previous, args.watch, { at, newId })
-  else if (Object.hasOwn(args, 'watch')) invalid('watch')
+  if (changes.status === STATUS.watching) {
+    // A re-arm (only a watching task reaches here): its reaction procedure, if finished, waits for the next fire.
+    changes.watch = armWatch(doc, previous, args.watch, { at, newId })
+    const procedure = rearmed(Object.hasOwn(changes, 'procedure') ? changes.procedure : previous.procedure)
+    if (procedure !== previous.procedure) changes.procedure = procedure
+  } else if (Object.hasOwn(args, 'watch')) invalid('watch')
   const task = revisedTask(previous, changes, at)
   return withRevised(doc, index, previous, task)
+}
+
+/** taskboard_write_watch_hook's arguments, checked before its subagent starts: `task` creates, `taskId` re-arms, neither only saves. */
+export function watchHookArgs(doc, args) {
+  checkFields(args, FIELD.watchHookArgs)
+  if (args.task !== undefined && args.taskId !== undefined) invalid('taskId')
+  if (args.task !== undefined) watchTaskOf(doc, args.task)
+  if (args.taskId !== undefined) watchingTaskIn(doc, args.taskId)
+  if (args.sourceTaskId !== undefined && (typeof args.sourceTaskId !== 'string' || (args.task === undefined && args.taskId === undefined))) invalid('sourceTaskId')
+  return args
+}
+
+/** A watching task's own fields and Project (the arm is added once the hook is saved). */
+function watchTaskOf(doc, input) {
+  checkFields(input, FIELD.watchTask, 'task')
+  const project = Object.hasOwn(input, 'project') ? resolveProject(doc, input.project, 'task.project') : projection(doc).byId.get(PROJECT.defaultId)
+  return {
+    kind: TASK_KIND.watching, project_id: project.id, title: TASK_FIELD.title(input.title, 'task.title'),
+    note: TASK_FIELD.note(input.note ?? TASK_DEFAULTS.note, 'task.note'), status: STATUS.watching,
+  }
+}
+
+/** The open watching task `taskId` names (a re-arm by taskboard_write_watch_hook). */
+function watchingTaskIn(doc, taskId) {
+  if (typeof taskId !== 'string') invalid('taskId')
+  const task = doc.tasks.find((item) => item.id === taskId)
+  if (!task) throw refusal(CODE.notFound, 'taskId')
+  if (!isWatching(task)) throw refusal(CODE.taskKindWatching, 'taskId', undefined, { hint: TRANSITION_HINT[TRANSITION_CODE.taskKindWatching] })
+  return task
+}
+
+/**
+ * The second half of taskboard_write_watch_hook, in the commit that saved `hook` (the owner, 2026-12-09: one step):
+ * a new watching task armed with it (`args.task`), or an existing one re-armed (`args.taskId`). Its procedure, the
+ * reaction, stays unopened until the watch fires. @returns {{doc, task?}}
+ */
+export function armWatchingTask(doc, args, hook, at, newId, maxOpen = DEFAULT_LIMITS.openTasks) {
+  const arm = { hookId: hook.id, ...(args.sourceTaskId === undefined ? {} : { taskId: args.sourceTaskId }) }
+  if (args.taskId !== undefined) {
+    watchingTaskIn(doc, args.taskId)
+    const next = updateTask(doc, { id: args.taskId, status: STATUS.watching, watch: arm }, at, () => [], { newId })
+    return { doc: next.doc, task: next.task }
+  }
+  if (args.task === undefined) return { doc }
+  const fields = watchTaskOf(doc, args.task)
+  const task = { id: newId(ID.task), ...fields, version: LIMITS.firstVersion, createdAt: at, updatedAt: at }
+  task.watch = armWatch(doc, task, arm, { at, newId })
+  if (args.task.procedure !== undefined) task.procedure = snapshotOf(doc, task.project_id, args.task.procedure, newId, 'task.procedure', false)
+  const tasks = [...doc.tasks, task]
+  checkOpenTasks(tasks, maxOpen)
+  return { doc: { ...doc, tasks }, task }
 }
 
 export const readArgs = (args) => { checkFields(args, FIELD.readArgs); return args }

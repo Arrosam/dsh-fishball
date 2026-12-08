@@ -13,7 +13,7 @@ import { projectById, projectName } from './projects.js'
 const { pending: PENDING, skipped: SKIPPED } = PROCEDURE.status
 const ENDED = Object.freeze([STATUS.done, SKIPPED])
 /** A current step's statuses that work may still change (attach, done, block); awaiting_review waits on the owner. */
-const WORKING = Object.freeze([STATUS.todo, STATUS.inProgress, STATUS.blocked])
+const WORKING = Object.freeze([STATUS.inProgress, STATUS.blocked])
 const UNFINISHED = Object.freeze([...WORKING, STATUS.awaitingReview])
 const FIELD = Object.freeze({
   stage: Object.freeze(['steps']),
@@ -117,8 +117,12 @@ export const libraryEntry = (doc, projects, procedure) => ({
 
 const runs = (stages, status, newId) => stages.map(({ steps }) => ({ steps: steps.map((step) => ({ id: newId(ID.step), ...step, status })) }))
 
-/** A task's copy of an available library procedure (by ID) or an inline `{name, stages}`; its first stage open. */
-export function snapshotOf(doc, projectId, value, newId, field) {
+/**
+ * A task's copy of an available library procedure (by ID) or an inline `{name, stages}`. `open`: its first stage
+ * opens now (its steps in_progress with no session); otherwise it stays unopened (every step pending) until an
+ * attach to a first-stage step, or a watching task's fire, opens it (Task Board v4 §3).
+ */
+export function snapshotOf(doc, projectId, value, newId, field, open = true) {
   let base
   if (typeof value === 'string') {
     const found = availableTo(doc, projectId).find((item) => item.id === value)
@@ -129,13 +133,15 @@ export function snapshotOf(doc, projectId, value, newId, field) {
     base = { source: null, name: projectName(value.name, field + '.name'), stages: normalizeStages(value.stages, field + '.stages') }
   }
   const [first, ...rest] = base.stages
-  // Only the current stage's steps exist as tasks (todo); later ones are created when their stage opens.
-  return { source: base.source, name: base.name, stage: 0, stages: [...runs([first], STATUS.todo, newId), ...runs(rest, PENDING, newId)] }
+  // Only the current stage's steps exist as tasks (in_progress); later ones are created when their stage opens.
+  return { source: base.source, name: base.name, stage: 0, stages: [...runs([first], open ? STATUS.inProgress : PENDING, newId), ...runs(rest, PENDING, newId)] }
 }
 
 export const isComplete = (procedure) => procedure.stage >= procedure.stages.length
 export const currentSteps = (procedure) => procedure.stages[procedure.stage]?.steps ?? []
 export const isEnded = (step) => ENDED.includes(step.status)
+/** A procedure held before its first stage (every current step pending): its task acts as a plain task until it opens. */
+export const isUnopened = (procedure) => !isComplete(procedure) && currentSteps(procedure).every((step) => step.status === PENDING)
 const isIncomplete = (procedure) => procedure !== undefined && !isComplete(procedure)
 function locate(procedure, stepId) {
   if (typeof stepId !== 'string') invalid('stepId')
@@ -165,10 +171,20 @@ export function redoesReview(procedure, stepId) {
 /** Times a step was opened (Q3): stored, else 0 while pending and 1 for one stored before runs were counted; reopening adds one. */
 export const runOf = (step) => step.run ?? (step.status === PENDING ? 0 : PROCEDURE.firstRun)
 const runField = (step) => (runOf(step) ? { run: runOf(step) } : {})
-const reopened = (step, note) => changedStep(rewound(step), { status: STATUS.todo, run: runOf(step) + 1, ...(note ? { note } : {}) })
+const reopened = (step, note) => changedStep(rewound(step), { status: STATUS.inProgress, run: runOf(step) + 1, ...(note ? { note } : {}) })
 const ended = (procedure, stepId, status, at, extra) => withStep(procedure, stepId, (step) => changedStep(step, { status, endedAt: at, ...extra }))
 
-/** The next stage opened once every current step is done or skipped (its steps created as todo); the same procedure otherwise. */
+/** An unopened procedure's first stage opened (its steps in_progress with no session); the same procedure otherwise. */
+export const opened = (procedure) => (isUnopened(procedure) ? mapSteps(procedure, (step, index) => (index === procedure.stage ? reopened(step) : step)) : procedure)
+
+/**
+ * A watching task's procedure (its reaction) made ready for the next fire on a re-arm: a finished or unopened one
+ * is unopened again from its first stage (an unopened one already is); one still in flight continues (the owner, 2026-12-09; design README).
+ */
+export const rearmed = (procedure) => (procedure !== undefined && isComplete(procedure)
+  ? { ...mapSteps(procedure, (step) => changedStep(rewound(step), { status: PENDING })), stage: 0 } : procedure)
+
+/** The next stage opened once every current step is done or skipped (its steps created as in_progress); the same procedure otherwise. */
 export function advanced(procedure) {
   if (isComplete(procedure) || !currentSteps(procedure).every(isEnded)) return procedure
   const stage = procedure.stage + 1
@@ -188,9 +204,9 @@ export function claimStep(procedure, bindings, stepId) {
   return stepId
 }
 
-/** A closed task's unfinished current steps start again from todo: their sessions are gone and their reviews void. */
+/** A closed task's unfinished current steps start again from in_progress: their sessions are gone and their reviews void. */
 export const resetSteps = (procedure) => mapSteps(procedure, (step, index) => (
-  index === procedure.stage && UNFINISHED.includes(step.status) && step.status !== STATUS.todo ? changedStep(step, { status: STATUS.todo }) : step))
+  index === procedure.stage && UNFINISHED.includes(step.status) && step.status !== STATUS.inProgress ? changedStep(step, { status: STATUS.inProgress }) : step))
 const reviewing = (step) => step.status === STATUS.awaitingReview && step.review_record
 export const stepReviews = (task) => (isIncomplete(task.procedure) ? currentSteps(task.procedure).filter(reviewing) : [])
 export const stepReviewOf = (task, reviewId) => (task ? stepReviews(task).find((step) => step.review_record.id === reviewId) : undefined)
@@ -262,5 +278,5 @@ export function approvedStep(procedure, stepId, at) {
 }
 export const sentBackStep = (procedure, stepId) => {
   reviewed(procedure, stepId)
-  return withStep(procedure, stepId, (step) => changedStep(step, { status: STATUS.todo, decision: PROCEDURE.decision.sentBack }))
+  return withStep(procedure, stepId, (step) => changedStep(step, { status: STATUS.inProgress, decision: PROCEDURE.decision.sentBack }))
 }

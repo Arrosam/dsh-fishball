@@ -8,7 +8,8 @@ import { HOST, ROUTE } from './constants/host.js'
 import { SCHEDULE } from './constants/scheduling.js'
 import { CLOSED_STATUSES, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
-import { addTasks, changeMemo, readArgs, updateTask } from './board.js'
+import { publicWatch, saveWatch } from './watches.js'
+import { addTasks, armWatchingTask, changeMemo, readArgs, updateTask, watchHookArgs } from './board.js'
 import { defaultLimits } from './limits.js'
 import { invalid, isRecord, isTimeZone, refusal } from './input.js'
 import { boardStore, newId, openTaskIn, sessionsOut, taskIn, unpaused } from './board-context.js'
@@ -129,13 +130,29 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     return invalid(key)
   }
 
+  /**
+   * taskboard_write_watch_hook's commit (the subagent has written `output`): the hook saved and, with `args.task` or
+   * `args.taskId`, the watching task created or re-armed in the same commit; any refusal saves nothing.
+   */
+  async function saveWatchHook(args, output, isCurrent) {
+    const done = await board.write((doc, at) => {
+      if (!isCurrent()) throw refusal(CODE.notManager)
+      const saved = saveWatch(doc, output, { at, newId, maxHooks: limits().watchHooks })
+      const armed = armWatchingTask(saved.doc, args, saved.hook, at, newId, limits().openTasks)
+      return { doc: withTasks(saved.doc, armed.doc.tasks, { at }), hook: publicWatch(saved.hook), taskId: armed.task?.id }
+    })
+    const { taskId, ...result } = done
+    return { ...result, ...(taskId === undefined ? {} : { task: taskOut(taskId) }) }
+  }
+
   function setZone(zone) {
     if (!isTimeZone(zone) || zone === store.read().timeZone || !store.canWrite()) return
     void store.change((doc) => (doc.timeZone === zone ? {} : { doc: { ...doc, timeZone: zone } })).catch(() => {})
   }
 
   return Object.freeze({
-    view, read, setZone,
+    view, read, setZone, saveWatchHook,
+    checkWatchHook: (args) => watchHookArgs(store.read(), args),
     add: (args) => board.write((doc, at) => addTasks(doc, args, at, newId, limits().openTasks)),
     update: updateTaskTool,
     memo: (args) => board.write((doc, at) => changeMemo(doc, args, at, newId)),

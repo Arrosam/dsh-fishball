@@ -20,12 +20,12 @@ export const REVIEW = Object.freeze({
     feedback === undefined ? undefined : 'Owner’s reason or question (quoted): ' + JSON.stringify(feedback),
   ].filter(Boolean).join('\n'),
   approvedDetail: 'Task is done. This is information only; no further work is requested.',
-  sentBackDetail: 'Task is todo again. Address the owner’s reason or question. No worker was started.',
+  sentBackDetail: 'Task is in_progress again; its idle sessions stay attached. Address the owner’s reason or question: prompt a session, attach one, or change the status.',
   /** A procedure step's review (the owner, Q8): the same row and decisions, scoped to the step. */
   step: Object.freeze({
     approved: 'Step review approved', sentBack: 'Step review sent back',
     approvedDetail: (step) => `Step ${step.id} ${JSON.stringify(step.name)} is done. This is information only.`,
-    sentBackDetail: (step) => `Step ${step.id} ${JSON.stringify(step.name)} is todo again. Address the owner’s reason or question. No worker was started.`,
+    sentBackDetail: (step) => `Step ${step.id} ${JSON.stringify(step.name)} is in_progress again; its idle session stays attached. Address the owner’s reason or question.`,
   }),
 })
 

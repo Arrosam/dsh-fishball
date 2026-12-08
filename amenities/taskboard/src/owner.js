@@ -7,17 +7,22 @@ import { APPROVE, END_REASON, OWNER } from './constants/closes.js'
 import { ACTIVITY, TEXT } from './constants/presentation.js'
 import { PROCEDURE } from './constants/procedures.js'
 import { SCHEDULE } from './constants/scheduling.js'
-import { SESSION_STATE, STATUS } from './constants/statuses.js'
+import { isWatching, SESSION_STATE, STATUS } from './constants/statuses.js'
 import { CODE, TRANSITION_CODE } from './constants/transitions.js'
 import { checkVersion, codePoints, invalid, isRecord, refusalValue, revisedTask, taskText, transitionError } from './input.js'
-import { activeBindings, sessionsOf, settleProcedure, withActivity, withNotice, withStatus, withTask } from './tasks.js'
+import { activeBindings, sessionsOf, settleProcedure, withActivity, withChange, withNotice, withStatus, withTask } from './tasks.js'
 import { closeNotice, isClosed, stepCloseNotice } from './close.js'
 import { OWNER_TEXT, wakeEntry } from './wake.js'
 import { newId, sessionsOut, taskAt, taskIn } from './board-context.js'
 import { REVIEW, decisionRefusal } from './reviews.js'
 import { approvedStep, sentBackStep, stepReviewOf } from './procedures.js'
 
-const ALLOWED = Object.freeze({ drop: Object.freeze([STATUS.dropped]), approve: Object.freeze([STATUS.done]), reopen: Object.freeze([STATUS.todo]) })
+const ALLOWED = Object.freeze({ drop: Object.freeze([STATUS.dropped]), approve: Object.freeze([STATUS.done]), reopen: Object.freeze([STATUS.inProgress]) })
+/**
+ * What a Reopen makes of a closed task (Task Board v4): work goes back to in_progress; a watching task to watching
+ * with no arm, so it wakes Fishball with the instruction until it re-arms or drops it.
+ */
+const reopenedChange = (task) => (isWatching(task) ? { status: STATUS.watching, watch: undefined } : { status: STATUS.inProgress })
 function ownerArgs(body, versioned = true) {
   if (!isRecord(body)) invalid()
   if (typeof body.taskId !== 'string') invalid('taskId')
@@ -195,13 +200,12 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
     reviewIdOf(args)
     const feedback = args.feedback === undefined ? undefined : taskText(args.feedback, REVIEW.feedback, 'feedback')
     const step = stepReviewOf(board.read().tasks.find((task) => task.id === args.taskId), args.reviewId)
-    // Not a task close: Fishball hears it once, as information; the gate or completion wakes it. A
-    // todo task (its review was filed while todo, after a Send back) has neither, so the notice wakes.
-    if (step) return ownerClose(OWNER_CLOSE.approveStep, args, { action: REVIEW.step.approved, detail: REVIEW.step.approvedDetail(step), feedback, wake: (task) => task.status === STATUS.todo })
+    // Not a task close: Fishball hears it once, as information; the gate or completion wakes it.
+    if (step) return ownerClose(OWNER_CLOSE.approveStep, args, { action: REVIEW.step.approved, detail: REVIEW.step.approvedDetail(step), feedback, wake: false })
     return ownerClose(OWNER_CLOSE.approve, args, { action: REVIEW.approved, detail: REVIEW.approvedDetail, feedback, closed: true })
   }
 
-  /** Send back by review ID (no version): todo, review closed and one owner instruction in one commit; idle workers stay attached. */
+  /** Send back by review ID (no version): in_progress, review closed and one owner instruction in one commit; idle workers stay attached. */
   async function sendBack(body) {
     const args = ownerArgs(body, false)
     reviewIdOf(args)
@@ -211,11 +215,11 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
       const task = taskIn(doc, args.taskId)
       const refused = decisionRefusal(task, args.reviewId, sessionsFor(doc)(task.id))
       if (refused) throw refused
-      // A step review sent back returns that step to todo, as a task Send back does the task; the task's status follows.
+      // A step review sent back returns that step to in_progress, as a task Send back does the task; the task's status follows.
       const step = stepReviewOf(task, args.reviewId)
       const next = step
         ? settleProcedure(withTask(doc, task, revisedTask(task, { procedure: sentBackStep(task.procedure, step.id) }, at)), task.id, at)
-        : withStatus(doc, task, STATUS.todo, at)
+        : withStatus(doc, task, STATUS.inProgress, at)
       const decision = step
         ? { action: REVIEW.step.sentBack, detail: REVIEW.step.sentBackDetail(step), stepId: step.id }
         : { action: REVIEW.sentBack, detail: REVIEW.sentBackDetail }
@@ -224,14 +228,14 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
     return { ...result, task: taskOut(args.taskId) }
   }
 
-  /** Reopen to passive todo; the owner's instruction wakes Fishball, repeated after each turn while the task stays todo. */
+  /** Reopen (reopenedChange); the owner's instruction wakes Fishball, repeated after each turn while the task stays due. */
   async function reopen(body) {
     const args = ownerArgs(body)
     const instruction = instructionOf(args.instruction)
     const done = await board.write((doc, at) => {
       const task = taskAt(doc, args.taskId, args.expectedVersion)
       if (!isClosed(task)) throw notAllowed(task, ALLOWED.reopen, OWNER.hint.open)
-      let next = withStatus(doc, task, STATUS.todo, at)
+      let next = withChange(doc, task, reopenedChange(task), at)
       const reopened = next.tasks[doc.tasks.indexOf(task)]
       next = withActivity(next, task.id, ACTIVITY.owner, OWNER_TEXT.reopenActivity(instruction), at)
       const text = OWNER_TEXT.reopenNotice(wakeEntry({ task: reopened, sessions: sessionsOf(next, task.id, stateOf) }), instruction)

@@ -1,41 +1,47 @@
 /**
- * The host's status rules (contract §3.1; the user, 2026-11-29 and 2026-11-30). Pure: the caller passes
- * the task and the observed state of each of its active attached sessions.
+ * The host's status rules (contract §3.1; the user, 2026-11-29 and 2026-11-30; Task Board v4). Pure: the
+ * caller passes the task and the observed state of each of its active attached sessions.
  * - done and dropped are closed: no session state moves them; only a manual change leaves them.
- * - A waiting session forces an open task to blocked (waiting_for_owner); waiting beats running. When
+ * - A waiting session forces an open work unit to blocked (waiting_for_owner); waiting beats running. When
  *   none waits and none is unknown, that block returns to in_progress. Unknown moves nothing.
- * - Otherwise a running session forces an open task to in_progress. Nobody sets in_progress by hand.
- * - A manual change follows MANUAL_TARGETS; while a session waits or runs only closing is allowed
- *   (it stops and detaches every session first, close.js), and in_progress leaves by hand to an open
- *   status only when no session is unknown either. An allowed change applies at once.
+ * - Otherwise a running session forces an open work unit to in_progress. Nobody sets in_progress by hand.
+ * - A watching task's sessions never move its status (it is watching or dropped, the owner 2026-12-09).
+ * - A manual change follows its kind's MANUAL_TARGETS; while a session waits or runs on a work task only
+ *   closing is allowed (it stops and detaches every session first, close.js), and in_progress leaves by hand
+ *   to an open status only when no session is unknown either. An allowed change applies at once.
  */
-import { BLOCKED_REASON, CLOSED_STATUSES, SESSION_STATE, STATUS } from './constants/statuses.js'
+import { BLOCKED_REASON, CLOSED_STATUSES, isWatching, SESSION_STATE, STATUS, taskKind } from './constants/statuses.js'
 import { MANUAL_TARGETS, TRANSITION_CODE, TRANSITION_HINT } from './constants/transitions.js'
 import { anyIn, runsProcedure, unitsOf } from './tasks.js'
 
 const inState = (sessions, state) => sessions.filter((session) => session.state === state)
 const isOpen = (task) => !CLOSED_STATUSES.includes(task.status)
+/** A unit whose status its sessions force: an open task or step, never a watching task. */
+const hostDriven = (unit) => isOpen(unit) && !isWatching(unit)
 export const blockedForWaiting = (task) => task.status === STATUS.blocked && task.blockedReason === BLOCKED_REASON.waitingForOwner
-export const forcedBlocked = (task, sessions) => isOpen(task) && !blockedForWaiting(task) && anyIn(sessions, SESSION_STATE.waiting)
+export const forcedBlocked = (task, sessions) => hostDriven(task) && !blockedForWaiting(task) && anyIn(sessions, SESSION_STATE.waiting)
 export const waitEnded = (task, sessions) => blockedForWaiting(task)
   && !anyIn(sessions, SESSION_STATE.waiting) && !anyIn(sessions, SESSION_STATE.unknown)
 
-export const forcedInProgress = (task, sessions) => isOpen(task) && task.status !== STATUS.inProgress
+export const forcedInProgress = (task, sessions) => hostDriven(task) && task.status !== STATUS.inProgress
   && anyIn(sessions, SESSION_STATE.running) && !anyIn(sessions, SESSION_STATE.waiting)
+
+/** A task whose own status follows its procedure's steps: a work task running one (a watching task's never does). */
+export const followsSteps = (task) => runsProcedure(task) && !isWatching(task)
 
 const FORCING_LOCKS = Object.freeze([
   Object.freeze({ state: SESSION_STATE.waiting, code: TRANSITION_CODE.waitingForOwner }),
   Object.freeze({ state: SESSION_STATE.running, code: TRANSITION_CODE.stillRunning }),
 ])
 
-/** Why the status cannot be changed by hand now: a waiting or running session locks an open task; an unknown one only in_progress and watching. */
-function lockOf(task, sessions, to) {
-  if (!isOpen(task)) return undefined
+/** Why the status cannot be changed by hand now: a waiting or running session locks an open work task; an unknown one only in_progress. */
+function lockOf(task, sessions) {
+  if (!hostDriven(task)) return undefined
   for (const { state, code } of FORCING_LOCKS) {
     const holding = inState(sessions, state)
     if (holding.length > 0) return { code, sessions: holding }
   }
-  if ((task.status === STATUS.inProgress || task.status === STATUS.watching || to === STATUS.watching) && anyIn(sessions, SESSION_STATE.unknown)) return { code: TRANSITION_CODE.stateUnknown }
+  if (task.status === STATUS.inProgress && anyIn(sessions, SESSION_STATE.unknown)) return { code: TRANSITION_CODE.stateUnknown }
   return undefined
 }
 
@@ -44,26 +50,26 @@ export function lockView(task, sessions) {
   return lock && { code: lock.code, hint: TRANSITION_HINT[lock.code] }
 }
 
-/** A running procedure's status follows its steps (the owner, m06870): only dropped is Fishball's; a procedure task is never set done by hand (Q5). */
-const procedureRefuses = (task, to) => task.procedure !== undefined && (runsProcedure(task) ? to !== STATUS.dropped : to === STATUS.done)
+/** A running procedure's status follows its steps (the owner, m06870): only dropped is Fishball's; a work procedure task is never set done by hand (Q5). */
+const procedureRefuses = (task, to) => task.procedure !== undefined && (followsSteps(task) ? to !== STATUS.dropped : to === STATUS.done)
 
 export function allowedTargets(task, sessions) {
-  const targets = MANUAL_TARGETS[task.status]
-  return targets.filter((status) => !procedureRefuses(task, status) && (CLOSED_STATUSES.includes(status) || !lockOf(task, sessions, status)))
+  const targets = MANUAL_TARGETS[taskKind(task)][task.status] ?? []
+  return targets.filter((status) => !procedureRefuses(task, status) && (CLOSED_STATUSES.includes(status) || !lockOf(task, sessions)))
 }
 
 function lockedOf(task, to, sessions) {
-  if (runsProcedure(task)) return { code: TRANSITION_CODE.procedureIncomplete, steps: unitsOf(task).map(({ id, status }) => ({ id, status })) }
-  if (to === STATUS.inProgress) return { code: task.status === STATUS.todo ? TRANSITION_CODE.startViaAttach : TRANSITION_CODE.inProgressViaRunning }
-  return lockOf(task, sessions, to) ?? { code: TRANSITION_CODE.notAllowed }
+  if (followsSteps(task)) return { code: TRANSITION_CODE.procedureIncomplete, steps: unitsOf(task).map(({ id, status }) => ({ id, status })) }
+  if (to === STATUS.inProgress && !isWatching(task)) return { code: TRANSITION_CODE.inProgressViaRunning }
+  return lockOf(task, sessions) ?? { code: TRANSITION_CODE.notAllowed }
 }
 
 export function transitionRefusal({ task, to, sessions }) {
-  const rearming = to === STATUS.watching && task.status === STATUS.watching
-  // A running procedure's own status is never set, not even to the one it has (refused, not ignored).
-  if (to === task.status && !rearming && !runsProcedure(task)) return undefined
+  // A same-status write is a re-block or a re-arm (its payload replaces the old one), or a no-op. A running
+  // procedure's own status is never set, not even to the one it has (refused, not ignored).
+  if (to === task.status && !followsSteps(task)) return undefined
   const allowed = allowedTargets(task, sessions)
-  if (allowed.includes(to) || (rearming && !lockOf(task, sessions, to))) return undefined
+  if (allowed.includes(to)) return undefined
   const { code, sessions: holding, steps } = lockedOf(task, to, sessions)
   return {
     ok: false, code, taskId: task.id, from: task.status, to, allowed, hint: TRANSITION_HINT[code],

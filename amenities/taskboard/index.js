@@ -151,7 +151,7 @@ export async function apply(ctx, config) {
       const pollScope = { ctx: agentCtx, agent, signal: pollLifetime.signal }
       pollContext = pollScope
       const isManager = (exec) => !disposed && current() && exec?.agent === agent && instance.manager.sessionId?.() === agent.session.id
-      const writeWatchHook = createWatchAuthor({ ctx: agentCtx, store, now, newId, isManager, limits })
+      const writeWatchHook = createWatchAuthor({ ctx: agentCtx, board: service, isManager })
       for (const tool of createTools({ service, isManager, notManager: { ok: false, code: CODE.notManager }, writeWatchHook })) agentCtx.tools.register(tool)
       registerPrompt(agentCtx, agent, store)
       agentCtx.on(HOST.sessionEvent, (session, event) => {
