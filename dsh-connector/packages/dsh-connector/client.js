@@ -81,6 +81,7 @@ window.__ModuleLoader__.load({
       notice: 'api/dsh-connector/tokens/notice',
       state: 'api/dsh-connector/settings/state',
       quickAccess: 'api/dsh-connector/settings/quick-access',
+      phonePair: 'api/dsh-connector/phone/pair',
       post: Object.freeze({ method: 'POST', cache: 'no-store', credentials: 'same-origin', headers: Object.freeze({ 'content-type': 'application/json' }) }),
       get: Object.freeze({ method: 'GET', cache: 'no-store', credentials: 'same-origin' }),
       /** The answer that could not be read: shown as this code. */
@@ -93,6 +94,26 @@ window.__ModuleLoader__.load({
       approvalPort: Object.freeze(['approval', 'port']),
       dshName: Object.freeze(['approval', 'dshName']),
       disabledOverrides: Object.freeze(['disabledOverrides']),
+      publicMcpUrl: Object.freeze(['phone', 'publicMcpUrl']),
+      tunnelCredentialsFile: Object.freeze(['phone', 'tunnelCredentialsFile']),
+      cloudflared: Object.freeze(['phone', 'cloudflared']),
+    })
+    /**
+     * Phone pairing (docs/design/connector-mcp-qr §4.1): the supervised tunnel's healthy state (src/phone
+     * TUNNEL_STATE.connected) and the Phone fields, in their card's order, with their copy keys. A browser chunk
+     * cannot import the Node module: change both together.
+     */
+    const PHONE = Object.freeze({
+      /** Each tunnel state's dot tone (the kit's StateLine tones). */
+      tone: Object.freeze({ off: 'idle', starting: 'idle', connected: 'ok', restarting: 'bad', failed: 'bad' }),
+      /** The QR's drawn size, in CSS pixels: large enough for a phone camera across a desk. */
+      qrSizePx: 240,
+      emptyBody: '{}',
+      fields: Object.freeze([
+        Object.freeze({ field: 'publicMcpUrl', k: 'cn.phone.publicUrl' }),
+        Object.freeze({ field: 'tunnelCredentialsFile', k: 'cn.phone.credentials' }),
+        Object.freeze({ field: 'cloudflared', k: 'cn.phone.cloudflared' }),
+      ]),
     })
     /** The `approval.port` bounds (src/settings/constants.js PORT_RANGE). */
     const PORT_RANGE = Object.freeze({ min: 0, max: 65535 })
@@ -124,6 +145,9 @@ window.__ModuleLoader__.load({
       approval: 'data-dsh-connector-approval',
       limits: 'data-dsh-connector-limits',
       override: 'data-dsh-connector-override',
+      pairPhone: 'data-dsh-connector-pair-phone',
+      phoneQr: 'data-dsh-connector-phone-qr',
+      phone: 'data-dsh-connector-phone',
     })
     /**
      * How often the page re-reads the connector's read-only state (pair rows, the approval
@@ -193,6 +217,31 @@ window.__ModuleLoader__.load({
       'overrideMode.wrap': 'Wrap',
       'overrideMode.replace': 'Replace',
       'overrideState.shadowed': 'Shadowed',
+      'phone.reason.no-public-url': 'Set the Public MCP URL under Advanced → Phone first.',
+      'phone.reason.invalid-public-url': 'The Public MCP URL must be https://<host>/api/agent/mcp (Advanced → Phone).',
+      'phone.reason.host-not-trusted': 'DSH does not trust {host}: start DSH with --trusted-host {host}.',
+      'phone.reason.no-credentials': 'Set the tunnel credentials file under Advanced → Phone first.',
+      'phone.trusted': 'DSH trusts {host}',
+      'phone.tunnel.off': 'Tunnel off (it runs while a phone token is switched on)',
+      'phone.tunnel.starting': 'Tunnel starting',
+      'phone.tunnel.connected': 'Tunnel connected',
+      'phone.tunnel.restarting': 'Tunnel restarting ({reason})',
+      'phone.tunnel.failed': 'Tunnel failed: {reason}; retrying',
+      'phone.why.exited': 'cloudflared stopped',
+      'phone.why.cloudflared-missing': 'cloudflared was not found',
+      'phone.why.spawn-failed': 'cloudflared could not be started',
+      'phone.why.credentials-unreadable': 'the credentials file cannot be read',
+      'phone.why.config-unwritable': 'the tunnel config cannot be written',
+      'phone.revoked': 'This token was switched off or deleted: the code no longer works.',
+      'phone.title': 'Pair phone',
+      'phone.scan': 'Scan this code with the Fishball app. It pairs the phone with {name} at {host}.',
+      'phone.warning': 'This code is the phone\'s key and does not expire: anyone who photographs it can pair until you switch the token off or delete it. It is shown only now.',
+      'phone.creating': 'Creating the phone token…',
+      'phone.failed': 'No phone token was created ({code}).',
+      'phone.waiting': 'Waiting for the phone…',
+      'phone.paired': 'Paired: {name}',
+      'phone.notYou': 'Not you? Remove',
+      'phone.close': 'Close',
     }
     const zh = {
       lang: 'zh',
@@ -215,6 +264,31 @@ window.__ModuleLoader__.load({
       'overrideMode.wrap': '包装',
       'overrideMode.replace': '替换',
       'overrideState.shadowed': '被遮蔽',
+      'phone.reason.no-public-url': '请先在“高级 → 手机”中设置公网 MCP URL。',
+      'phone.reason.invalid-public-url': '公网 MCP URL 必须是 https://<主机>/api/agent/mcp（高级 → 手机）。',
+      'phone.reason.host-not-trusted': 'DSH 不信任 {host}：请用 --trusted-host {host} 启动 DSH。',
+      'phone.reason.no-credentials': '请先在“高级 → 手机”中设置隧道凭据文件。',
+      'phone.trusted': 'DSH 信任 {host}',
+      'phone.tunnel.off': '隧道未运行（有启用的手机 token 时运行）',
+      'phone.tunnel.starting': '隧道启动中',
+      'phone.tunnel.connected': '隧道已连接',
+      'phone.tunnel.restarting': '隧道重启中（{reason}）',
+      'phone.tunnel.failed': '隧道失败：{reason}；正在重试',
+      'phone.why.exited': 'cloudflared 已退出',
+      'phone.why.cloudflared-missing': '找不到 cloudflared',
+      'phone.why.spawn-failed': '无法启动 cloudflared',
+      'phone.why.credentials-unreadable': '无法读取凭据文件',
+      'phone.why.config-unwritable': '无法写入隧道配置',
+      'phone.revoked': '该 token 已关闭或删除：此码不再有效。',
+      'phone.title': '配对手机',
+      'phone.scan': '用 Fishball App 扫描此码，手机将与 {host} 上的 {name} 配对。',
+      'phone.warning': '此码就是手机的钥匙，且不会过期：在你关闭或删除该 token 之前，任何拍下它的人都能配对。它只显示这一次。',
+      'phone.creating': '正在创建手机 token…',
+      'phone.failed': '没有创建手机 token（{code}）。',
+      'phone.waiting': '等待手机…',
+      'phone.paired': '已配对：{name}',
+      'phone.notYou': '不是你？删除',
+      'phone.close': '关闭',
     }
 
     const routeUrl = (path) => new URL(path, document.baseURI).toString()
@@ -542,7 +616,56 @@ window.__ModuleLoader__.load({
               h('p', { className: kit.css.purpose, role: 'status' }, copied === null ? t('revealHint') : t(copied ? 'copied' : 'copyFailed'))))))
     }
 
-    /** One token row: label (sub: the agent's name), Hosted, its state, the enabled switch and the ⋯ menu. */
+    /** The supervised tunnel's state as one status line (Phone card, pair dialog); nothing before the first state read. */
+    function TunnelStatus({ page }) {
+      const { kit, t } = page
+      const tunnel = page.state?.phone?.tunnel
+      if (!tunnel) return null
+      const reason = tunnel.reason ? t('phone.why.' + tunnel.reason) : ''
+      return h(kit.StateLine, { tone: PHONE.tone[tunnel.state] ?? PHONE.tone.failed }, t('phone.tunnel.' + tunnel.state, { reason }))
+    }
+
+    /** Why Pair phone is unavailable (state route `phone.reason`), in the page's words; null when it is ready. */
+    const phoneReason = (t, phone) => (phone?.reason ? t('phone.reason.' + phone.reason, { host: phone.host ?? '' }) : null)
+
+    /**
+     * Pair phone (docs/design/connector-mcp-qr §4.1): `pairing` is the pair route's answer (`{pending: true}`
+     * while it runs). The QR (an SVG the connector drew) lives only in this state; closing drops it and nothing
+     * re-opens it. Once the new entry is paired the dialog says so, with Done and "Not you? Remove", which
+     * deletes the entry at once.
+     */
+    function PairPhoneDialog({ page, pairing, close }) {
+      const { kit, t } = page
+      const immediate = useImmediate(page)
+      const entry = pairing.ok ? page.entryOf(pairing.entryKey) : undefined
+      const paired = entry?.paired === true
+      // Switched off or deleted elsewhere while open (once the state lists it at all).
+      const revoked = pairing.ok && page.known && (entry === undefined || !entry.enabled)
+      const remove = async () => {
+        if (await immediate.run(() => page.writeList((items) => items.filter((item) => item.key !== pairing.entryKey)))) close()
+      }
+      const body = pairing.pending ? h('p', { className: kit.css.purpose, role: 'status' }, t('phone.creating'))
+        : !pairing.ok ? h(kit.FieldError, { text: t('phone.failed', { code: pairing.code ?? ROUTE.unreadable }) })
+          : revoked ? h(kit.StateLine, { tone: 'bad' }, t('phone.revoked'))
+          : paired ? h(kit.StateLine, { tone: 'ok' }, t('phone.paired', { name: agentName(t, entry) ?? pairing.label }))
+            : h('div', { style: { display: 'grid', gap: '10px', justifyItems: 'center' } },
+              h('div', { [DATA.phoneQr]: pairing.entryKey, role: 'img', 'aria-label': t('phone.title'), style: { width: PHONE.qrSizePx + 'px', height: PHONE.qrSizePx + 'px' },
+                dangerouslySetInnerHTML: { __html: pairing.svg } }),
+              h('p', { className: kit.css.purpose }, t('phone.scan', { name: pairing.dshName, host: pairing.host })),
+              h('p', { className: kit.css.error }, t('phone.warning')),
+              h(kit.Line, null, h(TunnelStatus, { page }), h(kit.StateLine, { tone: 'idle' }, t('phone.waiting'))))
+      // Not closable while the token is being made: its answer is the only time its QR can be shown.
+      const closeNow = pairing.pending ? () => {} : close
+      return h(Modal, {
+        open: true, onClose: closeNow, closeLabel: t('phone.close'), title: t('phone.title'),
+        footer: pairing.pending ? null : paired && !revoked ? h(React.Fragment, null,
+          h(kit.Button, { type: 'button', variant: 'ghost', disabled: page.disabled, onClick: () => void remove(), style: { color: 'var(--dsw-alias-state-error-primary)' } }, t('phone.notYou')),
+          h(kit.Button, { type: 'button', variant: 'primary', onClick: close }, kit.copy.word('done')))
+          : h(kit.Button, { type: 'button', variant: 'outline', onClick: close }, t('phone.close')),
+      }, body, immediate.error)
+    }
+
+    /** One token row: label (sub: the agent's name), Hosted or Phone, its state, the enabled switch and the ⋯ menu. */
     function TokenRow({ page, immediate, item, index, fresh }) {
       const { kit, t } = page
       const [menu, setMenu] = React.useState(false)
@@ -554,7 +677,8 @@ window.__ModuleLoader__.load({
       const trigger = h(kit.Button, { type: 'button', size: 'sm', variant: 'ghost', 'aria-label': kit.copy.word('edit'), 'aria-haspopup': 'menu', 'aria-expanded': menu, disabled: page.disabled, onClick: () => setMenu(!menu) }, MENU.glyph)
       return h(kit.Item, {
         name: label, sub: agentName(t, entry), className: kit.css.item + (fresh ? ' ' + kit.css.enter : ''), [DATA.row]: item.key,
-        tags: entry?.hosted ? h(kit.KitTag, { tone: 'accent' }, kit.copy.word('hosted')) : null,
+        tags: entry?.hosted ? h(kit.KitTag, { tone: 'accent' }, kit.copy.word('hosted'))
+          : entry?.phone ? h(kit.KitTag, { tone: 'accent', [DATA.phone]: true }, kit.copy.word('phone')) : null,
         end: h(React.Fragment, null,
           h(kit.StateLine, { tone: group.tone }, kit.copy.label(group.k)),
           h(kit.Switch, { checked: item.enabled, label: kit.copy.label('cn.token.switch') + SEPARATOR + label, disabled: page.disabled, onChange: (on) => void setEnabled(on) }),
@@ -593,7 +717,18 @@ window.__ModuleLoader__.load({
       const [creating, setCreating] = React.useState(false)
       const [confirm, setConfirm] = React.useState(false)
       const [fresh, setFresh] = React.useState(() => new Set())
+      const [pairing, setPairing] = React.useState(null)
       const immediate = useImmediate(page)
+      const phone = page.state?.phone
+      const notReady = phoneReason(page.t, phone)
+      // Created on the press, not in the dialog's effect, so a re-mounted dialog never makes a second token.
+      const pairPhone = async () => {
+        setPairing({ pending: true })
+        const answer = await call(ROUTE.phonePair, { ...ROUTE.post, body: PHONE.emptyBody })
+        setPairing(answer)
+        if (answer.ok && typeof answer.entryKey === 'string') setFresh((current) => new Set([...current, answer.entryKey]))
+        await page.runtime.read()
+      }
       const needle = query.trim().toLowerCase()
       const rows = page.list.map((item, index) => ({ item, index, entry: page.entryOf(item.key) }))
         .filter(({ item, entry }) => needle === '' || [item.label, entry?.name ?? ''].join(' ').toLowerCase().includes(needle))
@@ -612,8 +747,13 @@ window.__ModuleLoader__.load({
           h('span', { className: kit.css.check },
             h(kit.Button, { type: 'button', size: 'sm', variant: 'primary', disabled: page.disabled, 'aria-expanded': creating, onClick: () => setCreating(true) },
               h(IconPlusOutlineRegular, { size: ICON }), kit.copy.label('cn.newToken')),
-            h(kit.InfoTip, { k: 'cn.newToken' }))),
+            h(kit.InfoTip, { k: 'cn.newToken' })),
+          h('span', { className: kit.css.check, title: notReady ?? undefined },
+            h(kit.Button, { type: 'button', size: 'sm', variant: 'outline', disabled: page.disabled || phone?.ready !== true || pairing !== null, [DATA.pairPhone]: phone?.reason ?? true, onClick: () => void pairPhone() },
+              kit.copy.label('cn.pairPhone')),
+            h(kit.InfoTip, { k: 'cn.pairPhone' }))),
         h(NewTokenPanel, { key: 'new', page, open: creating, close: () => setCreating(false), onCreated: (key) => setFresh((current) => new Set([...current, key])) }),
+        pairing ? h(PairPhoneDialog, { key: 'pair', page, pairing, close: () => setPairing(null) }) : null,
         h(Notice, { key: 'notice', page }),
         h(kit.Card, { key: 'tokens', k: 'cn.card.tokens', state: page.listState, saved: immediate.saved, end: h('span', { className: kit.css.muted }, String(page.list.length)), [DATA.root]: true },
           immediate.error,
@@ -756,6 +896,30 @@ window.__ModuleLoader__.load({
         h(kit.StagedRow, { k: 'cn.approval.dshName', staged, field: 'name', inputProps: { disabled: page.disabled } }))
     }
 
+    /**
+     * Phone pairing (docs/design/connector-mcp-qr §3.3): the Public MCP URL, the tunnel credentials file and the
+     * cloudflared program, staged together and saved trimmed (blank unsets); under them the connector's judgement
+     * (URL invalid, host trusted or not) and the tunnel's state.
+     */
+    function PhoneCard({ page }) {
+      const { kit, t } = page
+      const phone = page.known ? page.state.phone : undefined
+      const saved = Object.fromEntries(PHONE.fields.map(({ field }) => [field, valueAt(page.value, SETTING_PATH[field]) ?? '']))
+      const staged = kit.useStaged({
+        id: 'cn.card.phone', values: saved,
+        // Saved trimmed: a stray space would make a path unreadable; blank unsets.
+        save: async (draft) => (await page.write(PHONE.fields.filter(({ field }) => draft[field] !== saved[field])
+          .map(({ field }) => op(SETTING_PATH[field], draft[field].trim())))) || { [PHONE.fields[0].field]: t('saveFailed') },
+      })
+      // A set URL is judged: invalid, or its host trusted or not (an unset one needs no line).
+      const trust = phone?.publicMcpUrl == null ? null
+        : phone.valid && phone.trusted ? h(kit.StateLine, { tone: 'ok' }, t('phone.trusted', { host: phone.host })) : h(kit.StateLine, { tone: 'bad' }, phoneReason(t, phone))
+      return h(kit.Card, { k: 'cn.card.phone', state: page.cardState, dirty: staged.dirty, saved: staged.saved, footer: staged.footer, [DATA.phone]: phone?.tunnel?.state ?? '' },
+        PHONE.fields.map(({ field, k }) => h(kit.StagedRow, { key: field, k, staged, field, inputProps: { disabled: page.disabled } })),
+        trust ? h(kit.Row, { label: '' }, h(kit.Line, null, trust)) : null,
+        phone ? h(kit.Row, { label: '' }, h(kit.Line, null, h(TunnelStatus, { page }))) : null)
+    }
+
     /** The safety limits, staged together; each a whole number of 1 or more. */
     function LimitsCard({ page }) {
       const { kit, t } = page
@@ -819,7 +983,7 @@ window.__ModuleLoader__.load({
         { id: T.sidebar, key: 'cn.sidebar', render: () => h(SidebarTab, { page }) },
         { id: T.watchdog, key: 'cn.watchdog', render: () => h(members.Watchdog) },
         { id: T.overrides, key: 'cn.overrides', render: () => h(OverridesTab, { page }) },
-        { id: T.advanced, key: 'cn.advanced', render: () => [h(ApprovalCard, { key: 'approval', page }), h(LimitsCard, { key: 'limits', page }), h(members.Adapter, { key: 'adapter' })] },
+        { id: T.advanced, key: 'cn.advanced', render: () => [h(ApprovalCard, { key: 'approval', page }), h(PhoneCard, { key: 'phone', page }), h(LimitsCard, { key: 'limits', page }), h(members.Adapter, { key: 'adapter' })] },
         { id: T.about, key: 'cn.about', render: () => h(AboutTab, { page }) },
       ]
       return h(kit.SettingsPage, { sections, label: kit.copy.word('settings'), before: h(StateFailure, { page }), dataset: { 'data-dsh-connector-settings': true } })
@@ -878,4 +1042,4 @@ window.__ModuleLoader__.load({
     return { name: PAGE.id, inject: ['slots', 'locale', 'configForms'], apply, ui: UI_CLIENT }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 7be987b1824ff787 */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 25f0c2200cf73064 */
