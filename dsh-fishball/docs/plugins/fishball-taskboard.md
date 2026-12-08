@@ -1,7 +1,8 @@
 # `fishball-taskboard`: Fishball's task board, with Projects, task-scoped sessions and wakes
 
-Status: Task Board v3 (2026-12-04, `feat/taskboard-v3`), the owner-approved
-[v3 design](<../../../docs/design/taskboard-v3/README.md>) on top of the
+Status: Task Board v4 (2026-12-09, `design/taskboard-v4`), the owner-approved
+[v4 design](<../../../docs/design/taskboard-v4/README.md>) (its "Owner's final answers" and "Decisions taken in
+the build" win) on the [v3 design](<../../../docs/design/taskboard-v3/README.md>) and the
 [task-scope proposal](<../proposals/task-scopes/README.md>). Package, folder and row keep the name
 `fishball-taskboard` (`amenities/taskboard`).
 
@@ -17,10 +18,13 @@ Status: Task Board v3 (2026-12-04, `feat/taskboard-v3`), the owner-approved
 - **Sessions under tasks.** Fishball attaches managed sessions to tasks (`taskboard_attach`). A
   session is identified by `(targetId, endpointEpoch, sessionId)`: core's local target id and epoch
   and the remote root session id. Each session may be attached to only one live task.
+- **Two task kinds** (v4, the owner 2026-12-09). A **work** task is worked by sessions. A **watching**
+  task keeps monitoring something that keeps happening and wakes Fishball to take its reaction each
+  time it does. There is no backlog status: `todo` and the `watching` status of a work task are gone.
 - **Host-enforced statuses** (§3.1). No model approves or infers a transition.
-- **Wakes** (§5): Todo is passive context; unattended In progress work and unlocked blocks wake
-  Fishball by their status. Fired watches and owner instructions wake it too. Every condition keeps
-  waking Fishball after each of its turns until it is resolved. Routines and wake limits are removed.
+- **Wakes** (§5): no status is passive. Unattended In progress work, unlocked blocks and fired
+  watching tasks wake Fishball, and so do the owner's instructions. Every condition keeps waking
+  Fishball after each of its turns until it is resolved. Routines and wake limits are removed.
 - **Auto-update model = step judge** (§7): when an attached session of a procedure step with auto-judge
   instructions returns, one request to the model the owner picked from Fishball's own DSH must answer with one
   `step_transition` call (done, redo or unsure). Task statuses stay host rules; it writes no notes.
@@ -28,7 +32,7 @@ Status: Task Board v3 (2026-12-04, `feat/taskboard-v3`), the owner-approved
 
 ## 2. Data
 
-Storage domain `fishball_task_scopes_v3_2` (version 1), one global value, written through one queue (a
+Storage domain `fishball_task_scopes_v4` (version 1; §8 migrates the v3.2 board into it), one global value, written through one queue (a
 change starts from the previous commit; a write with an unknown outcome stops all later writes until a restart).
 A change that changes nothing writes nothing and pushes no frame: in particular a scheduler evaluation
 (§5) that moves no status, reserves or retires no notice, keeps the held stop and leaves every wake
@@ -58,15 +62,18 @@ The stored value:
                                     // the close between its detach and its record commit (§3.1); reported once after a restart
   deletions: [{token, deleted}],    // finished deletion receipts (latest 64), so a replayed confirm repeats its receipt
   reset: null | { at },             // the one-time alpha reset ran (§8)
+  migration: { from: 'v3_2' | null, at, report?, backup? },  // the one-time v3.2 → v4 migration ran (§8)
   activity: { [taskId]: Activity[] } }  // Activity = {at, kind, text}; latest 20 per task, newest first
 Project = { id: 'p_default' | 'p_<uuid>', name, parent_project_id: string | null }   // null: a root under Home
-Task    = { id: 't_<uuid>', project_id, title, note, status, version, createdAt, updatedAt,
-            blockedReason?: 'waiting_for_owner', block?, watch?, review? }
+Task    = { id: 't_<uuid>', kind: 'work' | 'watching', project_id, title, note, status, version, createdAt, updatedAt,
+            blockedReason?: 'waiting_for_owner', block?, review?, procedure?,
+            watch?,                 // watching tasks only: {id: 'wa_…', hookId, title, kind, state: 'armed'|'fired', armedAt, dueAt?, taskId?, firedAt?}
+            migratedFrom?: 'todo' } // a v3.2 todo task, until its first status change (§8)
 Binding = { bindingId, taskId, targetId, endpointEpoch, sessionId, title, attachedAt,
             endedAt: null | number, endReason: null | 'detached'|'released'|'retired'|'dropped'|'closed',
             lastReport?: { at, outcome, text, truncated } }
 WakeState = { lastAt?: number, dependency?: {id, status, pending},
-              owner?: {text} }      // owner: a Reopen or Send back notice that stands while the task (or step) is todo; keyed by task or step ID (§9)
+              owner?: {text} }      // owner: a Reopen or Send back notice that stands while the task (or step) awaits Fishball (§5); keyed by task or step ID (§9)
 ```
 
 A fresh board holds one Project, `p_default` named **Default Project**, at Home; it is identified by
@@ -79,8 +86,14 @@ Ordinary edits and automatic note updates apply directly. An explicit move to `a
 files one review on the task with what the owner is accepting and how they can verify it. The
 owner decides from Fishball chat’s **Waiting for you** panel.
 
-Statuses: `todo`, `in_progress`, `watching`, `blocked`, `awaiting_review`, `done`, `dropped`. New tasks start
-`todo`. Limits: title 1–200, note 0–2000, memo 1–4000, ≤ 200 memos; tasks and saved watch hooks
+Statuses per kind (v4; a task saved without `kind` is work, and `kind` never changes):
+
+| Kind | Statuses | Created by |
+|---|---|---|
+| work | `in_progress`, `blocked`, `awaiting_review`, `done`, `dropped` | `taskboard_add` with an explicit `in_progress` or `blocked` (§3) |
+| watching | `watching` (armed or fired: `watch.state`), `dropped` | `taskboard_write_watch_hook` only, armed in the commit that saves its hook (§3 Saved watches) |
+
+There is no `todo`. Limits: title 1–200, note 0–2000, memo 1–4000, ≤ 200 memos; tasks and saved watch hooks
 are capped by the owner's settings (Caps, below). `version` starts at 1 and rises with every change of that task.
 
 ### Caps (review 2026-12-08 F1; the user chose "auto-prune oldest closed")
@@ -100,7 +113,7 @@ carries a dependency block on it (pending or already unlocked); an armed `taskDo
 has an active binding; it is the close journal's task (`closing`, also in the commit that clears it); a
 Project deletion's claim holds it; a queued outbox notice names it; or this very write closed it (a
 close's reply always finds its task). A saved hook is **referenced** while any task's `watch` (armed, or
-fired and still on its In progress task) names its ID. Pruning is derived bookkeeping applied after
+fired and still on its watching task) names its ID. Pruning is derived bookkeeping applied after
 the deletion fence, like the dependency latch, and never runs on a no-op change.
 
 ### Session state
@@ -136,14 +149,15 @@ returns the new `revision`. An unknown key is refused first, before any other ch
 | Tool | Parameters | Success |
 |---|---|---|
 | `taskboard_read` | `taskIds?` (subset), `project?` (ID or exact path) | `{ok, revision, managerSessionId, timeZone, now, paused, updater, targets:[{targetId, name, state}], unassigned:[{targetId, sessionId, title, state}], unfinished, memos, watchHooks, defaultProjectId, projects, home, scope?, tasks:[TaskView]}` (`home`: the Home scope's counts per status, every task on the board) |
-| `taskboard_add` | `tasks` (1+ `{title, note?, status?}`), `project?` (ID or exact path) | `{ok, revision, project:{id, project_path}, created:[{id, title, project_id}]}` |
-| `taskboard_update` | `id`, `expectedVersion?`, and either edits (`title, note, status, block?, review?, watch?`) or a move (`project_id` alone) | `{ok, revision, task}` |
+| `taskboard_add` | `tasks` (1+ `{title, note?, status, block?, procedure?, kind?}`), `project?` (ID or exact path) | `{ok, revision, project:{id, project_path}, created:[{id, title, project_id}]}` |
+| `taskboard_update` | `id`, `expectedVersion?`, and either edits (`title, note, status, block?, review?, watch?, procedure?`) or a move (`project_id` alone); `watch` only with `status: watching` on a watching task (a re-arm), else `invalid-input` field `watch` | `{ok, revision, task}` |
 | `taskboard_project` | `action`: `create {name, parent_project_id?}`, `rename {id, name}`, `list`, `delete {id, confirm_token?}` | see Projects below |
 | `taskboard_memo` | `id?`, `text?`, `delete?`: no `id` adds a memo (`text`); `id` + `text` replaces its text; `id` + `delete: true` deletes it | `{ok, revision, memo}`; a delete answers `{ok, revision, deleted: id}` |
 | `taskboard_attach` | `taskId`, `sessionId`, `target?` (targetId or target name; optional when exactly one target is connected), `expectedVersion?` | `{ok, revision, bindingId, sessionState, from, to}` |
 | `taskboard_detach` | `taskId`, `bindingId` | `{ok, revision, closed: bool}` |
+| `taskboard_write_watch_hook` | `instruction`, and `task?` (`{title, note?, project?, procedure?}`: create) or `taskId?` (re-arm), `sourceTaskId?` | `{ok, revision, hook, task?}` (§3 Saved watches) |
 
-TaskView = Task + `project_path`, `sessions:[{bindingId, targetId, endpointEpoch, sessionId, title, state, lastReport?}]`,
+TaskView = Task (with `kind`) + `project_path`, `sessions:[{bindingId, targetId, endpointEpoch, sessionId, title, state, lastReport?}]`,
 `review?` (`{id, whatToReview, howToVerify}` while awaiting review), `allowed` (the statuses a manual
 change may pick now, §3.1; `[]` while locked), `lock?` (`{code, hint}` while a waiting, running or
 unknown session locks the status), `wake: {state, reason, nextAt?, lastAt?}` (`state`
@@ -151,7 +165,7 @@ unknown session locks the status), `wake: {state, reason, nextAt?, lastAt?}` (`s
 state; `delivery: 'unconfirmed'` while a reserved wake was not accepted by core), `activity`.
 `projects` lists every Project in preorder (parent first, siblings in creation order), empty and
 completed ones included: `{id, name, parent_project_id, project_path, direct, subtree}`, where
-`direct` and `subtree` count tasks by each of the seven statuses (subtree: the Project and all its
+`direct` and `subtree` count tasks by each of the six statuses, the five work statuses and `watching` (subtree: the Project and all its
 descendants). `unassigned` lists the managed sessions the connected targets list now that are
 attached to no task (shown, never turned into tasks). `unfinished` counts tasks not `done`/`dropped`.
 
@@ -162,8 +176,19 @@ attached to no task (shown, never turned into tasks). `unfinished` counts tasks 
 - **Add** puts the whole batch in one Project. Only an omitted `project` selects Default Project;
   `null`, `''` or a non-string is `invalid-input`. A miss is `PROJECT_NOT_FOUND` (field `project`)
   with `near_matches:[{id, project_path}]`, the children of the longest exactly matching prefix (Home
-  when none); no folder is ever created. An initial status other than `todo` is
-  `INITIAL_STATUS_MUST_BE_TODO`. The whole batch is validated before anything is written.
+  when none); no folder is ever created. The whole batch is validated before anything is written,
+  and one refused item refuses it all. Creation rules (v4):
+  - `status` is required: `in_progress` (work staffed in this turn) or `blocked`. Omitted is
+    `INITIAL_STATUS_REQUIRED`; any other value (`todo`, `watching`, `awaiting_review`, …) is
+    `INITIAL_STATUS_NOT_ALLOWED`. Both carry `allowed: ["in_progress", "blocked"]` and a hint.
+  - `block` is required with `blocked` and refused with `in_progress` (`invalid-input` field
+    `tasks[i].block`). It is the `{reason, hook}` of Authored blocks below, so a hook-less `blocked` is
+    never created; the only hook-less `blocked` is the host's `waiting_for_owner` hold (§3.1 rule 0).
+    A dependency hook may name an earlier item of the same call, `{kind: "dependency", item: <index>}`
+    (stored as that task's ID; only earlier items, so a batch has no cycle).
+  - `kind` is omitted or `"work"`. `"watching"` is `TASK_KIND_WATCHING`, with a hint naming
+    `taskboard_write_watch_hook`.
+  - `procedure` is allowed with either status (§9).
 - **Move** is exactly `{id, project_id, expectedVersion?}`; `project_id` with any other edit field is
   `invalid-input` naming that field. `project_id` must be an existing Project ID (a path is
   `PROJECT_NOT_FOUND`). Same destination is a no-op. A move changes only `project_id`, `version` and
@@ -205,16 +230,16 @@ attached to no task (shown, never turned into tasks). `unfinished` counts tasks 
 
 ### Saved watches
 
-`taskboard_write_watch_hook({instruction})` starts the local DSH `spawn` subagent in the manager's normal composition and saves its validated structured definition. It returns `{ok, revision, hook}` and does not arm anything. The host accepts a positive delay from each arm (`timer`), a future instant with an explicit UTC offset or epoch milliseconds (`time`), a real transition of another board task to Done (`taskDone`), or a sampled condition (`poll`). Saved definitions appear in `taskboard_read.watchHooks` and can be reused on different tasks until pruned under `maxWatchHooks` (Caps, §2). The board shows poll metadata, not its Bash source. The source is stored as data in the board; never embed credentials. Remote worker lifecycle subscriptions are not supported.
+`taskboard_write_watch_hook({instruction, task?, taskId?, sourceTaskId?})` starts the local DSH `spawn` subagent in the manager's normal composition and saves its validated structured definition. With `task: {title, note?, project?, procedure?}` the host also creates an armed **watching task** in the same commit; this is the only way to make one (the owner, 2026-12-09). With `taskId` it re-arms that existing watching task with the new hook (a work task is `TASK_KIND_WATCHING`). With neither it only saves a reusable definition. `task` and `taskId` together are `invalid-input`. `sourceTaskId` names the source of a `taskDone` hook, for a new task or a re-arm. It returns `{ok, revision, hook, task?}`. If any part is refused (invalid subagent output, the hook cap or the open-task cap), nothing is saved; `WATCH_NOT_WRITTEN` and `WATCH_AUTHOR_UNAVAILABLE` keep their meaning. The host accepts a positive delay from each arm (`timer`), a future instant with an explicit UTC offset or epoch milliseconds (`time`), a real transition of another board task to Done (`taskDone`), or a sampled condition (`poll`). Saved definitions appear in `taskboard_read.watchHooks` and can be reused on different tasks until pruned under `maxWatchHooks` (Caps, §2). The board shows poll metadata, not its Bash source. The source is stored as data in the board; never embed credentials. Remote worker lifecycle subscriptions are not supported.
 
-Arm or replace a watch with `taskboard_update({id, status: 'watching', watch: {hookId, taskId?}, expectedVersion?})`. The target must be Todo, In progress, or Watching with no running, waiting or unknown attached session; `taskId` is required only for a `taskDone` source, which cannot be the watching task or be Done already. Fishball can inspect the arm in `task.watch`. Leaving Watching to work, block, review or close retires the arm. When a current arm fires, the task atomically becomes In progress with one durable wake cause. This uses the board's merged stop/idle delivery, not a second scheduler or session. The saved definition is not consumed.
+A watching task's purpose is to keep monitoring something that keeps happening and take a specified reaction when it does: its note, and optionally a procedure (§9). It may carry sessions, but they never change its status (§3.1). Re-arm it with `taskboard_update({id, status: 'watching', watch: {hookId, taskId?}, expectedVersion?})` (a saved hook) or `taskboard_write_watch_hook({instruction, taskId})` (a new one). `watch` is accepted only there; on a work task it is `invalid-input` field `watch`. `taskId` is required only for a `taskDone` source, which cannot be the watching task or be Done already. Fishball can inspect the arm in `task.watch`. Only an armed watching task is checked or fired. When its arm fires, in one commit the task **stays `watching`** with `watch.state: 'fired'`, `firedAt` and the evidence; dependency hooks on it resolve (Authored blocks); and one durable wake cause is reserved. It then wakes Fishball with what it watched for and its reaction (§5) until Fishball re-arms or drops it. This uses the board's merged stop/idle delivery, not a second scheduler or session. The saved definition is not consumed.
 
 #### Poll scripts
 
-The subagent authors `{title, kind: 'poll', intervalMs, script}`. The interval is a whole number of milliseconds from 60,000 to 86,400,000 inclusive; `script` is nonblank Bash source, at most 16,384 UTF-8 bytes, with no NUL. No script is run by saving the definition. Arm it with `watch: {hookId}` as above.
+The subagent authors `{title, kind: 'poll', intervalMs, script}`. The interval is a whole number of milliseconds from 60,000 to 86,400,000 inclusive; `script` is nonblank Bash source, at most 16,384 UTF-8 bytes, with no NUL. No script is run by saving the definition. It is armed on a watching task as above.
 
 - Read one explicitly authorized source per check. Return exit code 0 and only `{"matched":true}` or `{"matched":false}` on stdout (JSON whitespace is allowed; up to 256 bytes total). Exit nonzero on a failed, partial or untrusted read. A malformed result, nonzero exit, truncation, timeout, policy denial or cancellation cannot fire a watch. The board wake records a fixed match reason, not script text, stdout, stderr, or mailbox contents.
-- A check uses the idle manager's ordinary DSH session, tool policy and fully enforcing foreground Bash sandbox, with a ten-second check budget, then terminates and drains the process range DSH owns before another check. If DSH cannot confirm cleanup, that process provider stops serving polls. Do not run detached jobs; process tracking has the same platform limits as DSH Bash. The board does not spill raw output. A check does not launch a model turn or background Bash job, widen permissions or approve a request. If the session or sandbox cannot run the check, it stays Watching. Do not author a check that sends messages or changes an external source.
+- A check uses the idle manager's ordinary DSH session, tool policy and fully enforcing foreground Bash sandbox, with a ten-second check budget, then terminates and drains the process range DSH owns before another check. If DSH cannot confirm cleanup, that process provider stops serving polls. Do not run detached jobs; process tracking has the same platform limits as DSH Bash. The board does not spill raw output. A check does not launch a model turn or background Bash job, widen permissions or approve a request. If the session or sandbox cannot run the check, the arm stays armed. Do not author a check that sends messages or changes an external source.
 - Stateless checks also work under the stock read-only policy. If the manager already has workspace-write permission, `TASKBOARD_WATCH_STATE_DIR` names a scratch directory under `<workspace>/.fishball-taskboard-watches/<arm-id>`. It is unset otherwise. Use small files; keep them out of version control and remove retired directories when no check is using them. Scratch can persist across checks and restarts in the same workspace but is not part of the board backup. A re-arm starts with a different directory. It is not a security boundary between scripts in the same workspace.
 - First check: no earlier than one interval after arming. Only one check runs at a time. A false or failed check retries no earlier than one interval after completion. Restart, temporary suspension and Stop do not replay missed occurrences; an overdue arm checks the present condition once when eligible. The board durably records the next eligible time before dispatch. Stale or cancelled attempts cannot commit. A notice already handed off or frozen after an uncertain handoff may still be delivered under its original dedupe key.
 
@@ -239,20 +264,20 @@ Use that same literal cursor, safely quoted as one argument, in the Bash source 
 
 ### Authored blocks
 
-A `taskboard_update` with `status: 'blocked'` requires `block: {reason, hook}`. The reason is a nonempty string of at most 500 Unicode characters after trimming. The hook is exactly one of:
+A `taskboard_update` with `status: 'blocked'` on a work task, and a `taskboard_add` item created `blocked`, require `block: {reason, hook}`; a watching task is never blocked. The reason is a nonempty string of at most 500 Unicode characters after trimming. The hook is exactly one of:
 
 - `{kind: 'time', at}`: a future epoch millisecond timestamp or an ISO 8601 time with an explicit zone offset. It resolves when that instant is reached.
-- `{kind: 'dependency', taskId}`: an existing task that is not already done. It resolves when that task becomes `done`. Self-dependencies and dependency cycles are refused.
+- `{kind: 'dependency', taskId}`: an existing work task that is not already done, or a watching task whose watch has not fired (one fired and not re-armed is refused like a done task). It resolves when that work task becomes `done`, or when that watching task's watch **fires** (v4: the event happening is the dependency being met). Self-dependencies and dependency cycles are refused. In `taskboard_add` it may name an earlier item of the call (`item`, §3 Add).
 - `{kind: 'userFeedback', question: {question, header?, options?: [{label, description?}], multi_select?}}`: shows an ordinary question card in the manager's waiting panel. The owner must answer; the normal question reply carries their choices and/or text to the manager. After durable admission it resolves only the matching block.
 
-Each hook unlocks the task in place: status stays `blocked`, and `block.unlockedAt` and `block.resolution` retain the time and evidence (`taskId` for dependency, `answer: {selected, custom?}` for feedback). A repeated observation or reply cannot replace that evidence. Leaving `blocked` clears that block. Setting `blocked` again on a `blocked` task (the same-status write §3.1 accepts) or `taskboard_step` block on a blocked step replaces the block with the new one, without `unlockedAt`: a resolved hook whose wait continues stops waking Fishball until the new hook resolves. The stored `block` is optional: a host-held waiting block has none.
+Each hook unlocks the task in place: status stays `blocked`, and `block.unlockedAt` and `block.resolution` retain the time and evidence (`taskId` for dependency, plus `fired: true` for a watching task, `answer: {selected, custom?}` for feedback). A repeated observation or reply cannot replace that evidence. Leaving `blocked` clears that block. Setting `blocked` again on a `blocked` task (the same-status write §3.1 accepts) or `taskboard_step` block on a blocked step replaces the block with the new one, without `unlockedAt`: a resolved hook whose wait continues stops waking Fishball until the new hook resolves. The stored `block` is optional: a host-held waiting block has none.
 
 ### 3.1 Status rules (host code; the same rules for every manual change)
 
 The user's decisions: `in_progress` is host-derived (2026-11-29); so is `blocked` while a session
 waits for the owner (2026-11-30: "on the task board it counts as blocked"); one status table for
-every move (2026-11-30). **Open** statuses: `todo`, `in_progress`, `blocked`, `awaiting_review`.
-**Closed**: `done`, `dropped`. **Closing detaches every session** (the user, 2026-11-30: "As soon as a
+every move (2026-11-30); one table per task kind (v4, 2026-12-09). **Open** statuses: `in_progress`,
+`blocked`, `awaiting_review` (work) and `watching` (watching). **Closed**: `done`, `dropped`. **Closing detaches every session** (the user, 2026-11-30: "As soon as a
 task enters done or dropped, automatically detach ALL its sessions, even if they are still running.
 Stop the ones that can be stopped before detaching. Detaching also releases them from Fishball at
 the same time."): every way a task becomes `done` or `dropped` (Fishball's `taskboard_update`, the
@@ -268,47 +293,61 @@ detach commit journals every planned session (`closing`); a restart before the r
 them once in Fishball's close notice, a session whose release was pending as `unknown`, and never
 repeats a stop or release.
 
+**Work task:**
+
 | From | By hand (Fishball's `taskboard_update`) | By the owner (board) | By the host |
 |---|---|---|---|
-| `todo` | `watching` (an armed watch, §3 Saved watches), `dropped` | Drop → `dropped` | → `in_progress` (attach, or a running session); → `blocked` (a waiting session) |
+| *(new)* | `taskboard_add` with `in_progress`, or `blocked` + `block` (§3 Add) | none | none |
 | `in_progress` | `blocked`, `awaiting_review` (rule 4); `done`, `dropped` (always: closing) | Drop → `dropped` | → `blocked` (a waiting session) |
 | `blocked` | `awaiting_review`, `done`, `dropped` | Drop → `dropped` | explicit hook resolves in place; → `in_progress` (running session or end of a wait), or a waiting session sets reason `waiting_for_owner` |
-| `awaiting_review` | `dropped` | Approve → `done`; Send back with a reason or question → `todo`; Drop → `dropped` | → `in_progress` (a running session: rework); → `blocked` (a waiting session) |
-| `done` | `dropped` | Reopen → `todo` (instruction required) | none |
-| `dropped` | `done` | Reopen → `todo` (instruction required) | none |
+| `awaiting_review` | `dropped` | Approve → `done`; Send back with a reason or question → `in_progress`; Drop → `dropped` | → `in_progress` (a running session: rework); → `blocked` (a waiting session) |
+| `done` | `dropped` | Reopen → `in_progress` (instruction required) | none |
+| `dropped` | `done` | Reopen → `in_progress` (instruction required) | none |
 
-Nothing else is allowed. In words: any status may become `dropped`; Fishball can set `done` except
-from `todo` or `awaiting_review`; only `in_progress` and `blocked` may enter `awaiting_review`; only
-`in_progress` may become `blocked` by hand (`todo` leaves by hand only to `watching` or `dropped`; it starts through an attach); `in_progress` is never set by hand.
+**Watching task:**
 
-0. **Waiting forces `blocked`.** While any attached session is `waiting`, each open task it is
+| From | By hand (Fishball) | By the owner (board) | By the host |
+|---|---|---|---|
+| *(new)* | `taskboard_write_watch_hook` with `task` only (armed; §3 Saved watches) | none | none |
+| `watching` (armed, fired, or no arm) | `watching` again with a new `watch` (re-arm); `dropped` | Drop → `dropped` | the arm fires: stays `watching`, `watch.state: fired` |
+| `dropped` | none | Reopen → `watching` with no arm (instruction required) | none |
+
+Nothing else is allowed. In words: any status may become `dropped`; Fishball can set `done` on a
+work task except from `awaiting_review`; only `in_progress` and `blocked` may enter `awaiting_review`;
+only `in_progress` may become `blocked` by hand (and `blocked` again replaces the hook); `in_progress`
+is never set by hand, so creation is the only way to choose it directly. A watching task is never
+`in_progress`, `blocked`, `awaiting_review` or `done` (`STATUS_TRANSITION_NOT_ALLOWED`); its sessions
+never change its status (rules 0 and 1 apply to work tasks and steps only) and lock none of its
+changes. A request with `status: 'todo'` is `invalid-input` field `status`, with a hint naming the
+replacement.
+
+0. **Waiting forces `blocked`.** While any attached session is `waiting`, each open work task it is
    attached to becomes `blocked` with `blockedReason: 'waiting_for_owner'` (replacing any authored
    block) and stays there; waiting beats running (one waiting, one running: `blocked`). When no
    attached session waits any more and none is `unknown`, the task returns to `in_progress` and the
    usual rules apply (with nothing running it wakes Fishball; an unknown session moves nothing, so the
    task stays blocked until its state is known).
-1. **Running forces `in_progress`.** A confirmed running attachment moves its open task to
-   `in_progress`, including from `blocked`, `watching` or `awaiting_review`, unless another
+1. **Running forces `in_progress`.** A confirmed running attachment moves its open work task to
+   `in_progress`, including from `blocked` or `awaiting_review`, unless another
    attachment is waiting (rule 0). This retires any earlier authored block or pending review: late
    replies and review actions cannot change the superseded task. Closed tasks are never reopened.
-2. **Nobody sets `in_progress` by hand.** A manual `in_progress` is refused: from `todo`
-   `START_VIA_ATTACH`, from any other status `IN_PROGRESS_VIA_RUNNING_SESSION`.
-3. **Attaching starts a `todo` task.** A verified attach to a `todo` task records the binding and
-   moves the task to `in_progress` in the same commit, even when the session is idle (the user's
-   earlier rule; such a task then wakes Fishball until a session runs or the status changes).
-   Attaching to any other status records the binding only; rules 0 and 1 still apply.
+2. **Nobody sets `in_progress` by hand.** A manual `in_progress` is refused
+   `IN_PROGRESS_VIA_RUNNING_SESSION` (`START_VIA_ATTACH` is gone with `todo`). Creating a task
+   `in_progress` is an initial status, not a move.
+3. **Attaching only records the binding** (v4: the earlier rule "attaching starts a `todo` task" is
+   removed with `todo`). Rules 0 and 1 then apply as usual.
 4. **Leaving `in_progress`** by hand to `blocked` or `awaiting_review` needs every attached session
    stopped: refused `SESSIONS_STILL_RUNNING` (with `sessions`) while one runs, and
    `SESSION_STATE_UNKNOWN` while one is unknown (detach it, or wait). `done` and `dropped` are allowed
    at any time from the statuses the table lists: closing stops and detaches the sessions first.
 5. **Manual moves follow the table**; any other target is `STATUS_TRANSITION_NOT_ALLOWED`.
 
-   **Precedence of refusals:** a requested `in_progress` is always `START_VIA_ATTACH` (from `todo`) or
+   **Precedence of refusals:** a requested `in_progress` on a work task is always
    `IN_PROGRESS_VIA_RUNNING_SESSION`. Otherwise, on an open task, while any attached session waits,
    **every** manual change except closing (`done`, `dropped`) is refused `SESSIONS_WAITING_FOR_OWNER` (with `sessions`; rule 0 holds or
    is about to force `blocked`); then, while any runs, `SESSIONS_STILL_RUNNING` (with `sessions`;
    rule 1); an unknown session blocks only a change out of `in_progress` (`SESSION_STATE_UNKNOWN`);
-   then the table's own `STATUS_TRANSITION_NOT_ALLOWED` (e.g. `in_progress → todo`). A closed task
+   then the table's own `STATUS_TRANSITION_NOT_ALLOWED` (e.g. `awaiting_review → blocked`). A closed task
    has no sessions, so no lock; `allowed` under a lock lists only the closing targets.
    Routes answer transition refusals and `stale` with HTTP 409.
 6. Writing the current status is a no-op. Losing the last attachment never rewinds a status.
@@ -344,8 +383,9 @@ or its review ID, never the board revision. Edits to unrelated tasks do not inva
   Refusals: `invalid-input`, `not-found`, `stale`, and `STATUS_TRANSITION_NOT_ALLOWED` for a done or
   dropped task.
 - **Reopen** (a `done` or `dropped` task, `POST …/reopen {taskId, expectedVersion, instruction}`):
-  status `todo` with no session attached, an `owner` activity line, and one owner instruction
-  (repeated while the task stays `todo`, §5) reserved in the same commit: the task's wake entry, then the owner's instruction JSON-quoted on its
+  status `in_progress` (a work task) or `watching` with no arm (a watching task), with no session
+  attached, an `owner` activity line, and one owner instruction (repeated while the task awaits
+  Fishball, §5) reserved in the same commit: the task's wake entry, then the owner's instruction JSON-quoted on its
   own line. `instruction`: required (the user, 2026-11-30: a reopen says why and how to go on), one
   line, 1 to 500 code points after trimming; missing, blank, multi-line or longer is `invalid-input`
   field `instruction`. An open task is refused `STATUS_TRANSITION_NOT_ALLOWED`.
@@ -357,14 +397,14 @@ or its review ID, never the board revision. Edits to unrelated tasks do not inva
 
   | At decision time | Answer |
   |---|---|
-  | Same pending review; no attached session, or all verified idle (even a different set than at filing) | Accept: `todo`, review closed, feedback in the activity, one coordinator wake (dedupe key ending `owner:<reviewId>`; repeated while the task stays `todo`, §5). Idle bindings stay attached; no session is started. |
+  | Same pending review; no attached session, or all verified idle (even a different set than at filing) | Accept: `in_progress`, review closed, feedback in the activity, one coordinator wake (dedupe key ending `owner:<reviewId>`; repeated while the task awaits Fishball, §5). Idle bindings stay attached; no session is started. |
   | The task left `awaiting_review` | 409 `REVIEW_STATUS_CHANGED` with its current `status` |
   | Still awaiting review, but a newer review was filed | 409 `REVIEW_REPLACED` |
   | An attached session runs or waits for the owner | 409 `REVIEW_SESSION_BUSY` with `sessionId`, `targetId`, `state`; nothing is stopped |
   | An attached session's state is unknown (target unreachable) | 409 `REVIEW_UNAVAILABLE` with `sessionId`, `targetId`; retry after it is known |
 
   An unknown task is 404 `not-found`. A refusal changes nothing (state, outbox). A repeated Send back
-  is refused (the task is `todo` now) and queues no second notice. A Project move or a title or note
+  is refused (the task is `in_progress` now) and queues no second notice. A Project move or a title or note
   edit does not make it refuse.
 - **Approve** (`POST …/approve {taskId, expectedVersion, reviewId, feedback?}`): the same review and
   session checks as Send back, plus the task version; then `done` via the shared close and one
@@ -386,8 +426,9 @@ Reopen, Send back and deleting a Project. The approved mockup is the
   the v3 stacked status bar (the owner, 2026-12-06).
 - **Home is the cockpit** ([Home design](<../../../docs/design/taskboard-home/README.md>), approved
   2026-12-05). There is no breadcrumb. A sticky dark band holds the title, Procedures and Settings, and
-  one numeral per open status. Pressing a numeral lists every open task in that status across
-  Projects. With none pressed, Home shows these zones in order:
+  four numerals (v4): In progress, Blocked and Awaiting review (work tasks by status) and **Watching**
+  (open watching tasks, armed and fired; a number only). Pressing a numeral lists those open tasks
+  across Projects. With none pressed, Home shows these zones in order:
   - **Needs you**: a task review or step review (each with Approve), a session waiting for the owner,
     or an unanswered question hook.
   - **Running**.
@@ -405,17 +446,23 @@ Reopen, Send back and deleting a Project. The approved mockup is the
   Project. With no open task, Home shows the smiling fish and "Well done, board clean".
 - **A Project page** keeps a sticky unit: the breadcrumb (Home, with the Fishball mark, / … /
   current; a path deeper than Home plus three levels folds its middle into "…") and the summary
-  ("Project + subprojects", "<n> tasks · <m> unfinished", the stacked bar of open statuses and the open
-  counts; a segment or count toggles the section of its status when it has direct tasks). The current
+  ("Project + subprojects", "<n> tasks · <m> unfinished", the stacked bar and the open counts; a
+  segment or count toggles the section of its status when it has direct tasks). The bar has segments
+  for `in_progress`, `blocked` and `awaiting_review` only: watching tasks are not in the bar and there
+  is no hatched segment (the owner, 2026-12-09). The current
   level's name quotes the Project into Fishball's chat. It lists all its child Projects (empty and
   completed included) as rows, then its **direct** tasks in status sections: In progress, Blocked,
-  Awaiting review, Watching, To do, Done, Dropped. Open sections start expanded; closed ones start
-  collapsed with condensed rows.
+  Awaiting review, **Watching** (watching tasks, fired first), Done, Dropped. There is no To do
+  section. Open sections start expanded; closed ones start collapsed with condensed rows.
 - **A card**: title, status, and what keeps the task going: "1 session running" / "N sessions
   running" (running confirmed in this snapshot; idle and unknown never count), else the host's wake
   line. Every attached session is listed (`S-…` short id, title, running / waiting for you / idle /
   unknown). While an attached session waits on the owner the chip reads blocked and the wake line
   reads "Waiting for you", beside any running work. No progress or percentages.
+- **A watching task's card** adds an eye **Watch** badge beside its chip. The chip reads **Watching**
+  (armed) or **Fired** (accent tone). Its watch line reads "<hook title> · next <time>" while armed,
+  "Fired <time> · <hook title>" once fired, and "No armed watch" after a Reopen; the note (its
+  reaction) shows as on any card. A dropped watching task sits in Dropped with its badge.
 - **Quote.** A card's title is one native button with a quote mark at the card's top right; a click on
   the card's plain parts, Enter or Space quotes the task into Fishball's composer through DSH's own
   session action `inputActions.insertQuote(text, summary)` (the one DSH's selection Quote calls): the
@@ -466,21 +513,26 @@ content change, an empty new Project included, raises the revision and publishes
 
 ## 5. Waking Fishball
 
-**Passive:** A Todo never starts a turn. The coordinator sees all Todo tasks
-(`{id, title, project_id, project_path}`) in its prompt context whenever it runs for something else,
-alongside each dependency block’s current dependency status and any admitted feedback answers for
-blocks that are still open.
+**No passive status** (v4, the owner 2026-12-09; it supersedes "a todo task never wakes Fishball").
+Every open task is worked by a running session, waits (on a hook, an armed watch, the owner's review
+or a session's question), or wakes Fishball. The prompt context lists no backlog. Whenever Fishball
+runs for something else it sees each dependency block's current dependency status (a work task's
+status, or `fired` for a watching task), admitted feedback answers for blocks that are still open, and
+the **armed watching tasks** (`{id, title, project_path, hook, dueAt?}`) it can block work on by ID.
 
 **Active** (the owner, 2026-12-05: every wake condition keeps waking, not once). These conditions
 wake the coordinator, for any task with no running, waiting or unknown attached session:
 
 | Condition | Resolved when |
 |---|---|
-| In progress | a session runs or waits, or the status changes |
-| A current procedure step (§9), by the rows above on its own sessions; and a todo step of a started task | the step's session runs or waits, it changes status or ends, or the task closes |
-| Blocked with a resolved hook (time, completed dependency, user feedback answer): "constraint lifted, task still blocked" | a session runs or waits, or the task leaves Blocked |
-| A fired watch: the task becomes In progress and the watch supplies the first wake's reason | as In progress |
-| Todo after the owner's Reopen or Send back: the owner's notice, repeated as it was | the task leaves Todo (an attach, `watching` or `dropped`; Fishball cannot block a Todo task) |
+| A work task `in_progress`, including one just created, reopened, sent back or migrated | a session runs or waits, or the status changes |
+| A current procedure step (§9), by the rows above on its own sessions; a step with no session in its current run wakes as "Needs a session" | the step's session runs or waits, it changes status or ends, or the task closes |
+| Blocked with a resolved hook (time, completed dependency or **fired watch**, user feedback answer): "constraint lifted, task still blocked" | a session runs or waits, or the task leaves Blocked or is re-blocked |
+| A **fired** watching task, or a reopened one with no arm: it wakes with what it watched for and its reaction (its note) | Fishball re-arms it (`watching` + `watch`, or `taskboard_write_watch_hook {instruction, taskId}`) or drops it |
+
+The owner's Reopen or Send back instruction leads its unit's entry and stands while the unit is due
+by these rows (no longer "while todo"). **Quiet:** `blocked` with a pending hook or `waiting_for_owner`,
+`awaiting_review`, an armed watching task, `done` and `dropped`.
 
 While Fishball is idle (not in a turn, not paused by the owner's Stop) and any condition holds, the
 board wakes it again after **each** of its settled turns, including a turn that only handled board
@@ -497,14 +549,26 @@ task keep one activity line, the latest. A Project create, rename, move or delet
 `Task board: <n> task(s) need(s) you; the longest-standing has woken you <k>× over <age>.`, then `Why now:` (Fishball's last turn ended and each
 task still needs it), `Clears when:` (a session runs or waits, or the status changes; ending the turn without one of the options does **not** stop
 it: the board wakes Fishball again after each of its turns, at least `SCHEDULE.wakeGapMs` apart), the entries, `Call taskboard_read …` and the
-quiet line (`If nothing applies yet:` choose blocked with a hook or watching rather than ending the turn; ending it changes nothing). Each entry
+quiet line (`If nothing applies yet:` for an in_progress task choose blocked with a hook, for a step `taskboard_step` block, for a fired watching task re-arm or drop it, rather than ending the turn; ending it changes nothing). Each entry
 reads `- Task <id> "<title>" (<status> for <age>; woken <w>× since <age> ago):` (the status age from the task's `statusAt`, stamped on each
 status change; omitted when unknown), its session lines (with the last report's outcome and age), its step line, a `Why:` line by the unit's kind
 and lettered `Options:` that offer only what applies now: status moves only while `allowedTargets` permits them (a re-block of a resolved hook
-is the same-status write), and only the actions of the unit's kind: In progress with or without a session (a fired watch adds why it came back),
-a finished procedure (file the review), a todo, in_progress or unlocked-blocked step, a blocked task with a resolved hook, and a todo task under
-the owner's instruction. A dependency change that rides as context has its Why and no options. A fired watch's own notice still comes last; its
-task's entry rides beside it under the notice's identity.
+is the same-status write), and only the actions of the unit's kind: In progress with or without a session (a task migrated from `todo` adds
+"it was To do before Task Board v4 …" to its Why until its first status change), a finished procedure (file the review), an in_progress step
+with or without a session ("Needs a session" when none has worked on it) or an unlocked-blocked step, a blocked task with a resolved hook, and a
+fired watching task. A fired watching task's entry reads, for example:
+
+```
+- Task t_w1 "Release mail" (watching for 2d; woken 1× since 1m ago):
+  Why: its watch "Unread mail from dispatch@example.com" (poll) fired 1m ago: the script check matched. Your reaction when it fires (quoted): "Then follow up with the release notes."
+  Options:
+  a. React now → attach a session with taskboard_attach (with stepId on its procedure) and brief it with the reaction.
+  b. Reacted, keep watching → status "watching" with watch {hookId} (its own hook, or another saved one) or taskboard_write_watch_hook {instruction, taskId} for a new one (quiet until it fires again).
+  c. No longer wanted → status "dropped".
+```
+
+A dependency change that rides as context has its Why and no options. A fired watch's own notice still comes last; its task's entry rides
+beside it under the notice's identity.
 
 **Streaks.** `wakes[unitId].streak = {since, count}`: each reserved wake a unit is part of (an entry, or the owner's instruction) adds one, keeping
 `since`; the plan removes it once the unit is no longer due (not eligible and no standing owner instruction), so a later wake counts from one.
@@ -517,7 +581,7 @@ settled stop or the gap. Approve and Drop are information only; an Approve notic
 Retries use the same dedupe key and text: after a failed delivery the board retries on its own timer,
 5 s doubling to a 5-minute cap (`SCHEDULE.notifyRetry`), until core accepts it. Before its first
 delivery attempt a reserved wake drops each cause that no longer stands (a task closed, an owner
-instruction whose task left todo) and waits while one of its tasks is being closed. Owner Stop holds automatic wakes until the owner speaks or
+instruction whose unit no longer awaits Fishball) and waits while one of its tasks is being closed. Owner Stop holds automatic wakes until the owner speaks or
 resumes. An attached worker return is intercepted; its report is available as held context and on its binding. Other workers keep core’s ordinary
 return handling.
 
@@ -587,6 +651,29 @@ the same way (no migration).
 **v3.2 (steps as task-like units, the owner, 2026-12-06):** the board moved to `fishball_task_scopes_v3_2`; the
 v3.1 board joined the deleted files (no compatibility in alpha, no migration): the first v3.2 start wipes it once.
 
+**v4 (two kinds, no backlog status, the owner, 2026-12-09):** the board moved to `fishball_task_scopes_v4`,
+and this cutover **keeps the board** (the owner: existing `todo` tasks become `in_progress`). On the
+first v4 start, before any write, the plugin copies `<profileHome>/storages/fishball_task_scopes_v3_2.json`
+to `fishball_task_scopes_v3_2.pre-v4-<UTC timestamp>.json.bak` beside it (never over an earlier copy)
+and checks the copy byte for byte. A pure `migrateV32` then builds the v4 document, the strict v4
+reader validates it, and it is committed **once** with `migration: {from: 'v3_2', at, report, backup}`
+and one activity line per changed task, `v4 migration: <from> → <to>`:
+
+| v3.2 | v4 |
+|---|---|
+| `todo` | `in_progress`, bindings kept, stamped `migratedFrom: 'todo'` (it wakes Fishball, §5) |
+| a `todo` step | `in_progress`; `run`, `note` and `workers` kept |
+| `watching` with an active session | split: the work task becomes `blocked` on a `dependency` hook (reason `Waits for watch "<hook title>" (v4 migration)`) on a new watching task "Watch: <hook title>" in the same Project, which takes over the arm; the bindings stay on the work task |
+| `watching` without an active session | a watching task with the same arm (a poll's in-flight attempt cleared) and its procedure, if any |
+| `in_progress` with a fired `watch` | `in_progress`; the `watch` removed (the fire stays in the activity) |
+| everything else | unchanged, `kind: 'work'`; wake streaks reset, `lastAt` and `owner` kept |
+
+With no v3.2 file there is nothing to migrate, and only the stamp is written. A failed copy, check or
+validation commits nothing and leaves the board unavailable (503 `board-unavailable`, no tools). The
+v3.2 file is **never deleted** and not read again, so a downgrade reopens the board as it stood at the
+upgrade (changes made under v4 are lost). A later restart never migrates again. The migration starts,
+stops and messages no session.
+
 **Known leftovers (by the owner's decision, 2026-12-04):** the shared `taskboard_sessions` table keeps
 its old Fishball manager row; v3 never reads or writes it, and it is not ours to erase. The v2
 rollback's `*.rollback-*.bak` copies beside the old store files are the owner's own backups and stay.
@@ -596,10 +683,11 @@ rollback's `*.rollback-*.bak` copies beside the old store files are the owner's 
 The owner-approved [procedure design](<../../../docs/design/taskboard-procedure/README.md>) (2026-12-04; owner answers: the step gate wakes, skip and redo happen in chat, every other open question as recommended).
 
 - **Library** (`board.procedures`): `{id: 'pr_…', project_id | null, name, stages: [{steps: [{name, instruction, review, autoJudge}]}], version}`. 1–20 stages, 1–5 parallel steps each, names in the Project name grammar (unique per scope), step names 1–200 and instructions 0–2000 and auto-judge instructions (`autoJudge`, §7) 0–1000 code points, at most 100 per board. A task in a Project may use the global procedures and those of its Project and every ancestor. Deleting a Project deletes the procedures of its subtree (preview `procedure_ids`, `procedures`).
-- **Task copy** (`task.procedure`): `{source | null, name, stage, stages}` with step ids `ps_…` and step statuses (see below), copied on `taskboard_add` (or set by `taskboard_update` before the task ever had a binding; else `PROCEDURE_STARTED`). Library edits never change a task. Each binding names its `stepId`; while the procedure is incomplete an attach needs an unstaffed todo, in_progress or blocked step of the current stage (`STEP_REQUIRED`, `STEP_NOT_OPEN`, `STEP_ALREADY_STAFFED`).
+- **Task copy** (`task.procedure`): `{source | null, name, stage, stages}` with step ids `ps_…` and step statuses (see below), copied on `taskboard_add` (or set by `taskboard_update` before the task ever had a binding; else `PROCEDURE_STARTED`). Library edits never change a task. Each binding names its `stepId`; while the procedure is incomplete an attach needs an unstaffed in_progress or blocked step of the current stage, or a first-stage step of an unopened procedure (`STEP_REQUIRED`, `STEP_NOT_OPEN`, `STEP_ALREADY_STAFFED`).
+- **When it opens (v4).** On a task created `in_progress`, stage 1 opens at once: its steps are `in_progress` with no session, and each shows and wakes as "Needs a session". On a task created `blocked`, the block is the task's own and the procedure stays **unopened** (stage-1 steps `pending`) until Fishball attaches a session to a first-stage step, which opens the stage. On a **watching** task the procedure is its reaction: it stays unopened while the watch is armed and opens when the watch fires; its steps then work and wake like any task's, but the watching task's status never follows them. A re-arm resets a finished (or unopened) reaction to unopened from its first stage, ready for the next fire; one still in flight continues.
 - **Loops** (the owner, 2026-12-07): `taskboard_step redo` takes `note?` (0–1000 code points), kept on the redone step for its next session and shown on its wake line. A step's `run` (absent: 1) counts its openings: +1 on a redo and on its stage reopening after a rewind; information only. A rewind drops the redone and the re-pended steps' owner `decision` and note. A step's wake line adds ` · run N` (N > 1), ` · auto-judge "…"`, ` · redo note "…"` and ` · step judge: <verdict> "…"` when present.
-- **Steps as task-like units (the owner, 2026-12-06; [design §0](<../../../docs/design/taskboard-procedure/README.md>)):** each current step has a task status (`todo | in_progress | blocked | awaiting_review | done`, plus `pending` and `skipped`) and takes the task rules (§3.1 rules 0–3 on its own sessions, hooks, wakes). While the procedure runs, the task's status is derived: `blocked` > `awaiting_review` > `todo` > `in_progress` (its `blockedReason` the step's); `taskboard_update` with a status is `PROCEDURE_INCOMPLETE` except `dropped`. The next stage opens (its steps `todo`) in the commit where the last step ends, else at the next evaluation. A todo step wakes once its task started, under the ordinary persistent rule. Reviews carry `kind: step | final`. `next_step` and `step_review` are retired. Each due step is its own wake entry `- Task <id> "<title>" (<status>):` with only that step's sessions, its `· step <id> "<name>" (<step status>): …` line, and a Why and options by its status (§5); due steps of one stop share one merged wake, under the usual gap and Stop. `wakes` is keyed by unit (task or step ID); the view gives each unfinished current step its own `wake`, shown on its card row.
+- **Steps as task-like units (the owner, 2026-12-06; [design §0](<../../../docs/design/taskboard-procedure/README.md>)):** each current step has a task status (`in_progress | blocked | awaiting_review | done`, plus `pending` and `skipped`; v4 removed `todo`) and takes the work-task rules (§3.1 rules 0–2 and 4–6 on its own sessions, hooks, wakes). While a work task's procedure runs, the task's status is derived: `blocked` > `awaiting_review` > `in_progress` (its `blockedReason` the step's); `taskboard_update` with a status is `PROCEDURE_INCOMPLETE` except `dropped`. The next stage opens (its steps `in_progress` with no session) in the commit where the last step ends, else at the next evaluation. A redo and a step's Send back also give `in_progress`. A current step with no session in its current run shows and wakes as "Needs a session" (attach with `stepId`, `taskboard_step skip`, or drop the task), under the ordinary persistent rule. Reviews carry `kind: step | final`. `next_step` and `step_review` are retired. Each due step is its own wake entry `- Task <id> "<title>" (<status>):` with only that step's sessions, its `· step <id> "<name>" (<step status>): …` line, and a Why and options by its status (§5); due steps of one stop share one merged wake, under the usual gap and Stop. `wakes` is keyed by unit (task or step ID); the view gives each unfinished current step its own `wake`, shown on its card row.
 - **`taskboard_step`** `{taskId, stepId, action: done | skip | redo}` or `{taskId, action: revise, stages}`: `done` ends an open step (its sessions stopped, detached as `closed` and released by the shared close, restricted to that step), or files a review step's review (`review` required, its session idle and kept). The last step's `done` may carry the task's review (→ `awaiting_review`); without it Fishball is woken to file it. `skip` ends an open or in-review step; `redo` reopens a step of the current or an earlier stage (rewinding; its own and later steps' sessions end); `revise` replaces only the stages after the current one. A stage whose steps are all done or skipped opens the next.
 - **Status table:** a procedure task is never set `done` by hand and reaches `awaiting_review` only once complete (`PROCEDURE_INCOMPLETE` with the current steps). Closing a task resets a step in review to open.
-- **Owner:** `POST /api/fishball-taskboard/procedure` `{action: create | update | delete, …}` (the tool's bodies). Approve and Send back take a step review's `reviewId`: Approve ends the step (its sessions released; Fishball told once, no wake), Send back reopens it and returns the task to `todo` with one owner-instruction wake. The waiting panel labels the row *Step review* with the step's name.
-- **UI:** a Procedures button beside the breadcrumb opens the library of the location (Home: global; a Project: its own, then each ancestor's and the global ones), each row opening the flowchart editor (name, stages with parallel steps, owner review, instruction; Save, Cancel, Delete with *Tasks using it*). A procedure card shows its current stage's steps with their state, sessions or *No session*, and Approve for a step in review; *Procedure* opens the task's read-only flow. No counters, bars or percentages.
+- **Owner:** `POST /api/fishball-taskboard/procedure` `{action: create | update | delete, …}` (the tool's bodies). Approve and Send back take a step review's `reviewId`: Approve ends the step (its sessions released; Fishball told once, no wake), Send back returns the step to `in_progress` (an idle session stays attached; the task's status follows) with one owner-instruction wake. The waiting panel labels the row *Step review* with the step's name.
+- **UI:** a Procedures button beside the breadcrumb opens the library of the location (Home: global; a Project: its own, then each ancestor's and the global ones), each row opening the flowchart editor (name, stages with parallel steps, owner review, instruction; Save, Cancel, Delete with *Tasks using it*). A procedure card shows its current stage's steps with their state, sessions or *No session* (with the wake line *Needs a session*), and Approve for a step in review; *Procedure* opens the task's read-only flow. No counters, bars or percentages.
