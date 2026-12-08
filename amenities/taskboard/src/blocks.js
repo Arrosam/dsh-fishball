@@ -1,8 +1,9 @@
 /** Authored blocks are additive task data; old waiting/routine blocks have no explicit hook. */
-import { STATUS } from './constants/statuses.js'
+import { isWatching, STATUS, WATCH_STATE } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { explicitInstant, extraKey, invalid, isRecord, refusal, taskText } from './input.js'
 import { revisedUnit, unitOf, unitsOf, withTask } from './tasks.js'
+import { firedWatch } from './watches.js'
 
 export const HOOK = Object.freeze({ time: 'time', dependency: 'dependency', feedback: 'userFeedback' })
 const BLOCK = Object.freeze({
@@ -20,11 +21,11 @@ const FEEDBACK = Object.freeze({
  * What a dependency hook waits for (Task Board v4): a work task being done, or a watching task's watch firing (the
  * event happening is the dependency being met; a watching task is never done).
  */
-export const dependencyMet = (task) => task !== undefined && task.status === STATUS.done
+export const dependencyMet = (task) => task !== undefined && (isWatching(task) ? firedWatch(task) !== undefined : task.status === STATUS.done)
 /** A dependency's state as the board tracks and shows it: a work task's status, or "fired" for a fired watching task. */
-export const dependencyStatus = (task) => task?.status ?? null
+export const dependencyStatus = (task) => (task === undefined ? null : isWatching(task) && firedWatch(task) ? WATCH_STATE.fired : task.status)
 /** The resolution evidence of a met dependency. */
-const metDetails = (task) => ({ taskId: task.id })
+const metDetails = (task) => ({ taskId: task.id, ...(isWatching(task) ? { fired: true } : {}) })
 
 const nonblank = (value) => typeof value === 'string' && value.trim() !== ''
 const optional = (value, predicate) => value === undefined || predicate(value)
