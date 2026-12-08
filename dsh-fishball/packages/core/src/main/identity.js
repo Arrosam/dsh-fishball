@@ -43,17 +43,36 @@ export async function openGeneratedId(ctx, { defineDomain, domainTable }) {
 }
 
 /**
+ * Runs `save` outside any running dsh-hmr transaction. DSH's app-ready service calls a late
+ * subscriber at once, so a row applied into a running DSH (an install, an enable, a remount) runs
+ * `ready()` inside apply, in dsh-hmr's transaction store, where a settings save is refused ("HMR
+ * transactions cannot be nested"); a timer or a promise stays in that store. Exiting it queues the
+ * save behind the running transaction, as dsh-connector's own saves do (its settings/index.js
+ * `outsideHmr`). dsh-hmr exposes no public way out, so this reads its private `executing` store
+ * (the same field on 0.2.1-rc.5 and 0.2.2-rc.x); without one, the save runs as it is. Revisit if
+ * dsh-hmr adds a public escape.
+ */
+function outsideHmr(ctx, save) {
+  const store = ctx.get(MAIN.hmr.service)?.[MAIN.hmr.transactionField]
+  return typeof store?.exit === 'function' ? store.exit(save) : save()
+}
+
+/**
  * Saves the generated id into core's `identity.id` setting when that setting holds no value, so
  * the settings page shows the id in force. A set value, valid or not, is the user's and is never
- * overwritten (`idInForce` applies the save rule to it). Called after app ready, outside the
- * row's apply, because DSH refuses a settings save inside a running HMR transaction.
- * @param settings - DSH's `settings` service (`mutate(ns, ops)`)
- * @param {unknown} current - the `identity.id` setting as stored
+ * overwritten (`idInForce` applies the save rule to it). The setting is read again just before
+ * the save, since a queued save may run after a user's own save of the field. Runs on each load
+ * (app ready), not on a later clear: a cleared field reads the same generated id (`idInForce`)
+ * and is filled again at the next load.
+ * @param ctx - core's row context (`settings.mutate(ns, ops)`, `get`)
+ * @param {() => unknown} read - the `identity.id` setting as stored, live
  * @param {string} generated - the stored generated id (`openGeneratedId`)
  * @returns {Promise<boolean>} whether it saved
  */
-export async function saveGeneratedId(settings, current, generated) {
-  if (current) return false
-  await settings.mutate(MAIN.name, [{ op: IDENTITY_STORE.settingOp, path: [...MAIN.setting.id], value: generated }])
-  return true
+export function saveGeneratedId(ctx, read, generated) {
+  return outsideHmr(ctx, async () => {
+    if (read()) return false
+    await ctx.settings.mutate(MAIN.name, [{ op: MAIN.settingsOp, path: [...MAIN.setting.id], value: generated }])
+    return true
+  })
 }

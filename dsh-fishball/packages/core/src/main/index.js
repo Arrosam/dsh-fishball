@@ -279,7 +279,7 @@ export async function apply(ctx, config) {
     // A started rotation continues (and a missed boundary is found) once the plugins are ready.
     void history.resume().catch(warn(MAIN.text.history))
     // The settings page shows the id in force: an empty `identity.id` gets the generated one (identity.js).
-    void saveGeneratedId(ctx.settings, setting('id'), generated.id).catch(warn(MAIN.text.saveId))
+    void saveGeneratedId(ctx, () => setting('id'), generated.id).catch(warn(MAIN.text.saveId))
   }
   // Every DSH launcher provides appReady (both SDKs); a bare Cordis host has no ready moment, so it
   // recovers at once.

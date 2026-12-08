@@ -59,6 +59,10 @@ export const MAIN = Object.freeze({
     /** NOTICE-JOURNAL: the notify journal's limits, one nested path per field (manager/journal-limits.js). */
     noticeJournal: Object.freeze(Object.fromEntries(Object.keys(NOTICE_JOURNAL.defaults).map((key) => [key, Object.freeze([NOTICE_JOURNAL.setting, key])]))),
   }),
+  /** DSH settings' path op that writes the generated id into `identity.id` (identity.js saveGeneratedId). */
+  settingsOp: 'set',
+  /** dsh-hmr's service and its private transaction store (identity.js outsideHmr). */
+  hmr: Object.freeze({ service: 'hmr', transactionField: 'executing' }),
   /** DSH events: a volatile config change of a row (cordis-plugin-loader) and a settings document change (dsh-settings). */
   event: Object.freeze({ volatileUpdate: 'loader/volatile-update', settingsUpdated: 'settings/document-updated' }),
   /** The plugin id core's own manager-scope contributions register under (X2). */
@@ -87,7 +91,5 @@ export const IDENTITY_STORE = Object.freeze({
   table: 'identity',
   version: 1,
   key: 'generated-id',
-  /** DSH settings' path op that writes the generated id into `identity.id` (saveGeneratedId). */
-  settingOp: 'set',
   malformed: 'fishball-core: malformed generated id record',
 })
