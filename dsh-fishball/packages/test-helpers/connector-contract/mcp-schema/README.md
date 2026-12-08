@@ -38,8 +38,9 @@ domain's operation codes, payload vocabularies and payload bounds are this modul
 - **`server/discover`** advertises `io.modelcontextprotocol/oauth-client-credentials` (R-OA-09) and
   `tools.listChanged: true`.
 - **Routes (`PATHS`):** `/api/agent/mcp`, issuer `/api/agent/oauth`, token
-  `/api/agent/oauth/token`, both well-known documents path-inserted (RFC 9728 / 8414 §3.1); the
-  approval listener serves only `/authorize` and `/authorize/decision`.
+  `/api/agent/oauth/token`, phone redemption `/api/agent/oauth/ticket` (PHONE-QR amendment), both
+  well-known documents path-inserted (RFC 9728 / 8414 §3.1); the approval listener serves only
+  `/authorize` and `/authorize/decision`.
 
 ## Tools (`TOOLS`, in `tools/list` order)
 
@@ -730,6 +731,17 @@ Additive (the user's request, 2026-11-30: let a managing agent start a session w
   message is cut to K2's 500 characters, as every refusal message is. `dshConnectorSessions.start`
   answers the same refusal with the same `message`; a contributed tool cannot answer
   `invalid-arguments` (K2), so Watchdog reports it as `session_start refused: invalid-arguments (…)`.
+
+## PHONE-QR amendment (2026-12-09): phone pairing redemption
+
+Owner decisions on docs/design/connector-mcp-qr (card question-882e936b). `PATHS.ticket` =
+`/api/agent/oauth/ticket`, on the `token` gate surface with `POST` only (`REQUEST_GATE.routes`),
+so it inherits that surface's `Origin` refusal. It is served by the token endpoint's own form
+pipeline with a fixed handler: not a grant, not in `grant_types_supported`, not in either metadata
+document. It accepts only a token entry made by the settings page's **Pair phone**: client id +
+that token bind the id as a machine pair named `Fishball Mobile` (or the pair already bound to
+this id), and the answer is `tokenResponse`'s fields plus `client_id`, `name` and `mcp_url`.
+Every other credential is 401 `invalid_client`, counted as a failed credential.
 
 ## Left to a task (not frozen here)
 

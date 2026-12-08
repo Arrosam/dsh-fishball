@@ -31,15 +31,29 @@ const BAD_TARGET = refused(OAUTH_ERROR.invalidTarget, false)
 /**
  * The entry and id of the first candidate whose secret matches an entry and whose id is a
  * fishball id, else `undefined`. Every candidate is tried, so trying the form-decoded pair takes
- * the same work whether or not the raw one matched.
+ * the same work whether or not the raw one matched. Shared with the phone redemption
+ * (src/phone/redeem.js), which authenticates the same token + id credential.
  */
-function authenticate(tokenRegistry, client) {
+export function authenticate(tokenRegistry, client) {
   let found
   for (const candidate of secretCandidates(client)) {
     const entry = tokenRegistry.match(candidate.secret)
     if (found === undefined && entry !== undefined && isAgentId(candidate.clientId)) found = { entry, clientId: candidate.clientId }
   }
   return found
+}
+
+/**
+ * Issues one access token of `entry` to `clientId` for `audience`, under the entry's current
+ * generation, with the scope the pair gives now. The one issuance of a machine client's access
+ * token: `client_credentials` here and the phone redemption (src/phone/redeem.js).
+ * @returns the standard token response body (`tokenResponse`)
+ */
+export function issueAccess(tokenStore, { entry, clientId, audience, pair, now }) {
+  const accessToken = newOpaqueValue()
+  tokenStore.putAccess(digestOf(accessToken), { entryKey: entry.entryKey, clientId, audience, generation: entry.generation, issuedAt: now })
+  const { scope } = powerOf(pair, clientId)
+  return tokenResponse({ accessToken, scope })
 }
 
 /**
@@ -63,10 +77,7 @@ export function createClientCredentialsGrant({ tokenStore, tokenRegistry, pairSt
       // TQ-3 A: `resource` is required and must be this host's canonical MCP URI (R-OA-05).
       const audience = oauthUrls(ctx.origin).resource
       if (form[TOKEN_FORM.fields.resource] !== audience) return BAD_TARGET
-      const accessToken = newOpaqueValue()
-      tokenStore.putAccess(digestOf(accessToken), { entryKey: entry.entryKey, clientId, audience, generation: entry.generation, issuedAt: ctx.now })
-      const { scope } = powerOf(pair, clientId)
-      return Object.freeze({ ok: true, body: tokenResponse({ accessToken, scope }) })
+      return Object.freeze({ ok: true, body: issueAccess(tokenStore, { entry, clientId, audience, pair, now: ctx.now }) })
     },
   })
 }

@@ -13,6 +13,9 @@
  *   unset or whitespace-only uses `node:os.hostname()` (MULTI-2);
  * - `disabledOverrides`: the ids (`<plugin namespace>:<tool>`) of the plugins' tool overrides the
  *   owner switched off (docs/design/connector-tool-override "Owner control").
+ * - `phone.*`: phone pairing (docs/design/connector-mcp-qr §3.3). The credentials setting is the
+ *   *location* of the file `cloudflared tunnel create` wrote: the tunnel secret stays in that file
+ *   and never enters the settings document (owner decision Q1, 2026-12-09).
  * The `requests` section is gone (the user, 2026-11-30, final): `requests.autoEscalatePermissions`
  * went with `escalate` (NO-DIRECT-TO-USER amendment, part 2, mcp-schema README),
  * `requests.allowHighRisk` with the connector's owner switch (HIGH-RISK-APPROVAL amendment; the
@@ -27,6 +30,11 @@ export const SETTING = Object.freeze({
   approvalPort: Object.freeze(['approval', 'port']),
   dshName: Object.freeze(['approval', 'dshName']),
   disabledOverrides: Object.freeze(['disabledOverrides']),
+  // Phone pairing (docs/design/connector-mcp-qr §3.3): the Public MCP URL the QR carries, the
+  // cloudflared credentials file the supervised tunnel runs with, and the cloudflared program.
+  publicMcpUrl: Object.freeze(['phone', 'publicMcpUrl']),
+  tunnelCredentialsFile: Object.freeze(['phone', 'tunnelCredentialsFile']),
+  cloudflared: Object.freeze(['phone', 'cloudflared']),
 })
 
 /** DSH's settings-service path edits (dsh-settings SettingsPathOp). */
@@ -52,6 +60,9 @@ export const SETTING_TEXT = Object.freeze({
   tokenSidebar: 'All agents are shown by default. A link appears while the agent is connected and has a URL to open; offline agents stay listed, greyed out, and keep this choice.',
   approvalPort: 'The port of the approval page that browser agents sign in on. It binds the same host as DSH.',
   dshName: 'The DSH name shown on the approval page and advertised over MCP with -DSH appended. Empty: the OS device name.',
+  publicMcpUrl: 'The public https URL of this DSH\'s MCP endpoint (https://<host>/api/agent/mcp) that a paired phone uses. Its host is the name the connector\'s Cloudflare tunnel publishes; add it to DSH\'s --trusted-host.',
+  tunnelCredentialsFile: 'The credentials file cloudflared tunnel create wrote (~/.cloudflared/<tunnel id>.json). The connector runs that tunnel while a phone token exists.',
+  cloudflared: 'The cloudflared program. Empty: cloudflared from PATH.',
 })
 
 /** Programming errors (thrown, never shown to a user). */

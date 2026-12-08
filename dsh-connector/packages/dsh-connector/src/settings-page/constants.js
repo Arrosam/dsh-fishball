@@ -31,6 +31,12 @@ export const SETTINGS_PAGE = Object.freeze({
      */
     state: '/api/dsh-connector/settings/state',
     quickAccess: '/api/dsh-connector/settings/quick-access',
+    /**
+     * POST → `{ok: true, entryKey, label, payload, svg, host, dshName}`: **Pair phone**
+     * (docs/design/connector-mcp-qr §4.1), the other answer that carries a token value (in the QR);
+     * 409 `{ok: false, code}` (src/phone READY_REASON) when the Phone settings are not ready.
+     */
+    phonePair: '/api/dsh-connector/phone/pair',
   }),
   /**
    * The largest create body read (design §5.9 "JSON body bound"; the value is this route's own

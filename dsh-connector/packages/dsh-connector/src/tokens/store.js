@@ -15,7 +15,7 @@ const isBoolean = (value) => typeof value === 'boolean'
 const isGeneration = (value) => Number.isSafeInteger(value) && value >= 0
 
 /**
- * One entry record `{entryKey, label, enabled, generation, digest, hosted, removed}`. The domain
+ * One entry record `{entryKey, label, enabled, generation, digest, hosted, phone?, removed}`. The domain
  * calls `parse` on load only, so a record of the wrong shape fails the open loudly (DSH's
  * `invalid-record`) instead of being trusted. A per-record document that is not JSON or carries
  * another version reads as absent (dsh-storage-json): its item then has no record, which fails
@@ -29,6 +29,8 @@ const entryRecord = Object.freeze({
     const ok = value !== null && typeof value === 'object' && isString(value.entryKey) && value.entryKey.length > 0
       && isString(value.label) && isBoolean(value.enabled) && isGeneration(value.generation)
       && isString(value.digest) && value.digest.length > 0 && isBoolean(value.hosted) && isBoolean(value.removed)
+      // Optional (phone pairing): absent on every record written before it, which reads as false.
+      && (value.phone === undefined || isBoolean(value.phone))
     if (!ok) throw new TypeError(LOG.invalidRecord)
     return value
   },

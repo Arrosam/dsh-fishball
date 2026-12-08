@@ -15,4 +15,6 @@ export { createOAuthTokenStore, followRevocations, openOAuthTokenStore } from '.
 export { createFailureLimiter } from './failure-limiter.js'
 export { createBearerVerifier } from './bearer-verifier.js'
 export { createTokenEndpoint } from './token-endpoint.js'
+// The machine-client credential check and access-token issuance, shared with the phone redemption.
+export { authenticate, issueAccess } from './client-credentials.js'
 export { originOf } from './origin.js'

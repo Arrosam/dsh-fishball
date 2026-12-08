@@ -164,9 +164,10 @@ function createKeyedQueue() {
  *   this client (C-WIRE / C-OAUTH-WEB know the approval port; design §5.5a item 8)
  * @param deps.now - injected clock
  * @param deps.logger - background log
- * @returns `{register(handler), handleToken(req, res), handleProtectedResource(req, res),
+ * @returns `{register(handler), formRoute(path, handler), handleToken(req, res), handleProtectedResource(req, res),
  *   handleAuthorizationServer(req, res), routes}`: `register` is the K1b `GrantRegistry`; `routes`
- *   are the three DSH `WebRoute`s (exact) for `webServer.register`.
+ *   are the three DSH `WebRoute`s (exact) for `webServer.register`; `formRoute` builds one more
+ *   route on the same pipeline with a fixed handler (the phone redemption).
  */
 export function createTokenEndpoint({ gate, failureLimiter, tokenStore, tokenRegistry, pairStore, secure, approvalOrigin, now, logger = SILENT_LOGGER }) {
   const handlers = new Map()
@@ -220,8 +221,19 @@ export function createTokenEndpoint({ gate, failureLimiter, tokenStore, tokenReg
     () => writeOAuthError(res, error, headers, description),
     (limitedHeaders) => writeOAuthError(res, OAUTH_ERROR.temporarilyUnavailable, limitedHeaders))
 
-  /** Steps 5–7, one at a time per key (see the header). */
-  async function grant(res, form, auth, failureKey, origin) {
+  /**
+   * Step 6 of the token route: the handler for the form's `grant_type`, or the OAuth error that
+   * refuses it. A `formRoute` replaces this with its one fixed handler.
+   */
+  function grantHandlerOf(form) {
+    const grantType = form[GRANT_DISPATCH.formField]
+    if (grantType === undefined) return { error: OAUTH_ERROR.invalidRequest }
+    const handler = handlers.get(grantType)
+    return handler === undefined ? { error: OAUTH_ERROR.unsupportedGrantType } : { handler }
+  }
+
+  /** Steps 5–7, one at a time per key (see the header). `handlerOf(form)` is step 6. */
+  async function grant(res, form, auth, failureKey, origin, handlerOf) {
     const at = now()
     const address = failureKey.remoteAddress
     const key = limitKeyOf(failureKey)
@@ -230,10 +242,8 @@ export function createTokenEndpoint({ gate, failureLimiter, tokenStore, tokenReg
     const waitMs = granted.retryAfterMs(key, at, RATE_LIMITS.tokenRequestsPerWindow)
     if (waitMs > 0) return writeOAuthError(res, OAUTH_ERROR.temporarilyUnavailable, rateLimitedHeaders(waitMs))
 
-    const grantType = form[GRANT_DISPATCH.formField]
-    if (grantType === undefined) return refuseRead(res, address, at, OAUTH_ERROR.invalidRequest)
-    const handler = handlers.get(grantType)
-    if (handler === undefined) return refuseRead(res, address, at, OAUTH_ERROR.unsupportedGrantType)
+    const { handler, error } = handlerOf(form)
+    if (handler === undefined) return refuseRead(res, address, at, error)
 
     let result
     try {
@@ -265,7 +275,8 @@ export function createTokenEndpoint({ gate, failureLimiter, tokenStore, tokenReg
     return refuseRead(res, address, at, result.error, headers, result.description)
   }
 
-  async function serveToken(req, res, origin) {
+  /** Steps 2–7 of one form request; `handlerOf` picks its handler (step 6). */
+  const serveForm = (handlerOf) => async (req, res, origin) => {
     const address = remoteAddressOf(req)
     const at = now()
     const query = urlOf(req).searchParams
@@ -280,7 +291,7 @@ export function createTokenEndpoint({ gate, failureLimiter, tokenStore, tokenReg
     if (auth.twoMethods) return refuseRead(res, address, now(), OAUTH_ERROR.invalidRequest)
 
     const failureKey = Object.freeze({ remoteAddress: address, ...(auth.client.clientId === undefined ? {} : { clientId: auth.client.clientId }) })
-    return perKey(limitKeyOf(failureKey), () => grant(res, form, auth, failureKey, origin))
+    return perKey(limitKeyOf(failureKey), () => grant(res, form, auth, failureKey, origin, handlerOf))
   }
 
   /** Wraps a route body: a throw past the gate is 500 `server_error`, never an unhandled rejection. */
@@ -294,13 +305,27 @@ export function createTokenEndpoint({ gate, failureLimiter, tokenStore, tokenReg
     }
   }
 
-  const handleToken = guarded(serveToken)
+  const handleToken = guarded(serveForm(grantHandlerOf))
+
+  /**
+   * Another form route on this pipeline with one fixed handler (the phone redemption at
+   * PATHS.ticket, docs/design/connector-mcp-qr §5.3): the same gate on the `token` surface, form
+   * rules, client authentication, limits and queue, so the rules are written once. The handler
+   * answers a K1b GrantResult; it is not a grant type and is never advertised.
+   * @returns a DSH `WebRoute` (exact) for `webServer.register`
+   */
+  function formRoute(path, handler) {
+    if (handler === null || typeof handler !== 'object' || typeof handler.handle !== 'function') throw new TypeError(MISUSE.handler)
+    const fixed = Object.freeze({ handler })
+    return Object.freeze({ kind: ROUTE_KIND, path, handler: guarded(serveForm(() => fixed)) })
+  }
   const handleProtectedResource = guarded((req, res, origin) => writeJson(res, HTTP_STATUS.ok, {}, protectedResourceMetadata(origin)))
   const handleAuthorizationServer = guarded((req, res, origin) =>
     writeJson(res, HTTP_STATUS.ok, {}, authorizationServerMetadata(origin, approvalOrigin(req, origin))))
 
   return Object.freeze({
     register,
+    formRoute,
     handleToken,
     handleProtectedResource,
     handleAuthorizationServer,

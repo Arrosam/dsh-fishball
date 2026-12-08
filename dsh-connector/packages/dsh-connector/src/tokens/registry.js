@@ -3,7 +3,8 @@
  * §5.9; R-TOK-03…11; requirements 1.27–1.29).
  *
  * A token entry is one item `{label, enabled, key, sidebar?}` of the connector's native settings list plus
- * one durable record (store.js) holding the SHA-256 digest of its value. **Only the connector
+ * one durable record (store.js) holding the SHA-256 digest of its value (and `hosted` / `phone`,
+ * which entry kind made it). **Only the connector
  * generates a value** (`create`, `createHosted`), and each returns it **once**: nothing here keeps
  * it, and nothing can read it back (R-TOK-04, R-TOK-11). Nothing in this module touches
  * `ctx.credentials`: the host keeps no token value at all, hosted ones included (R1).
@@ -44,7 +45,7 @@ import { serialChain } from '../serial.js'
 // mcp/oauth/digest.js): a token value's stored digest is taken the same way as every OAuth token's.
 import { DIGEST_ENCODING } from '../mcp/oauth/constants.js'
 import { digestOf } from '../mcp/oauth/digest.js'
-import { CREATE_ERROR, ENTRY_KEY, GENERATION, HOSTED_TOKEN, LOG, NO_TEXT, SYNC_REASON, VALUE_ENCODING } from './constants.js'
+import { CREATE_ERROR, ENTRY_KEY, GENERATION, HOSTED_TOKEN, LOG, NO_TEXT, PHONE_TOKEN, SYNC_REASON, VALUE_ENCODING } from './constants.js'
 import { openTokenStore } from './store.js'
 
 /** A generated token value (design §5.2): prefix + base64url of the K1 number of random bytes. */
@@ -293,6 +294,8 @@ export function createTokenRegistry({ ctx, logger, settings, restoreTokens }) {
         status: ENTRY_STATUS.ok,
         generation: next?.generation ?? GENERATION.first,
         hosted: next?.hosted ?? false,
+        // Made by Pair phone: the redemption endpoint admits only these, and the tunnel runs for them.
+        phone: next?.phone === true,
         // Display only: never a revocation, so a change of it bumps nothing.
         sidebar: item.sidebar !== false,
       }),
@@ -319,9 +322,11 @@ export function createTokenRegistry({ ctx, logger, settings, restoreTokens }) {
    * the value once. A failure at either write removes the record again and returns no value, so
    * there is no entry whose value nobody saw.
    */
-  async function createEntry(label, hosted) {
+  async function createEntry(label, { hosted = false, phone = false } = {}) {
     const value = generateTokenValue()
-    const record = { entryKey: newEntryKey(), label, enabled: true, generation: GENERATION.first, digest: digestOf(value), hosted, removed: false }
+    // `phone` is written only when true: an older record has no such field and reads as not a
+    // phone entry, so no store version bump (which would drop every entry) is needed.
+    const record = { entryKey: newEntryKey(), label, enabled: true, generation: GENERATION.first, digest: digestOf(value), hosted, ...(phone ? { phone } : {}), removed: false }
     try {
       await serial(async () => {
         await store.table.put(record.entryKey, record)
@@ -372,7 +377,7 @@ export function createTokenRegistry({ ctx, logger, settings, restoreTokens }) {
     create(label) {
       const trimmed = typeof label === 'string' ? label.trim() : NO_TEXT
       if (trimmed === NO_TEXT) return Promise.reject(new TypeError(CREATE_ERROR.invalidLabel))
-      return createEntry(trimmed, false)
+      return createEntry(trimmed)
     },
 
     /**
@@ -380,7 +385,14 @@ export function createTokenRegistry({ ctx, logger, settings, restoreTokens }) {
      * `hosted`. Its only caller is C-SUCCEED's K3 `createHosted(instanceId)`, which returns the value
      * to the instance in process; it never reaches a UI.
      */
-    createHosted: () => createEntry(HOSTED_TOKEN.label, true),
+    createHosted: () => createEntry(HOSTED_TOKEN.label, { hosted: true }),
+
+    /**
+     * The phone create (docs/design/connector-mcp-qr §4.1, §5.1): as `create`, labelled "Fishball
+     * Mobile" and marked `phone`. Its only caller is the settings page's **Pair phone** (owner
+     * decision Q3: no MCP tool mints one); the value goes once into that dialog's QR.
+     */
+    createPhone: () => createEntry(PHONE_TOKEN.label, { phone: true }),
 
     /**
      * K1: constant-time match of the presented value's digest against the usable entries' digests

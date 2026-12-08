@@ -4,6 +4,8 @@
  * - `createRequestGate(facts, {logger})` → the one K1 `RequestGate` (`check` on the `mcp`,
  *   `token` and `approval` surfaces, `admit` on `mcp`), handed to C-OAUTH and C-OAUTH-WEB too; an
  *   insecure listener is logged once, when the gate is built;
+ * - `createHostTrust(facts)` → the gate's `Host` rule as `(authority) => boolean`, for the
+ *   settings page's Phone card (design connector-mcp-qr §3.3);
  * - `createMcpEndpoint({gate, verifier, failures, pairs, secure, readEvents, dshName?, populate?, now,
  *   logger})` → `{handler, hints, presence, toolsChanged, identityChanged, closeEntry, close}`:
  *   - `dshName()`: the live configured/OS base name; the endpoint appends the literal `-DSH`;
@@ -19,5 +21,5 @@
  * The request's origin (audience, `resource_metadata`, the approval page's own origin) is C-OAUTH's
  * one rule, `originOf(req, {secure})` from `../oauth/`, imported rather than re-derived.
  */
-export { createRequestGate } from './gate.js'
+export { createHostTrust, createRequestGate } from './gate.js'
 export { createMcpEndpoint } from './endpoint.js'

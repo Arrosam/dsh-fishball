@@ -98,6 +98,28 @@ function trustedMatcher(entry, scheme) {
   return writesPort(entry) ? (hostUrl) => entryUrl.host === hostUrl.host : (hostUrl) => entryUrl.hostname === hostUrl.hostname
 }
 
+/** The scheme a `Host` is read under on this listener. */
+const schemeOf = (facts) => (facts.secure ? HOSTS.remoteScheme : HOSTS.loopbackScheme)
+
+/**
+ * The gate's one `Host` rule as a function of an authority (`host[:port]`): a loopback name, the
+ * bind address, or a `--trusted-host` entry. Shared with the settings page's Phone card (design
+ * connector-mcp-qr §3.3), so the page's "host trusted" and the gate's 403 cannot disagree.
+ * The listener facts never change while it runs (DSH rebinds by restarting), so they are read once.
+ * @param facts - the K1 GateListenerFacts (`host`, `secure`, `trustedHosts` are read)
+ * @returns {(authority: string | undefined) => boolean}
+ */
+export function createHostTrust(facts) {
+  const scheme = schemeOf(facts)
+  const bound = bindHostname(facts.host, scheme)
+  const trusted = facts.trustedHosts.map((entry) => trustedMatcher(entry, scheme))
+  return (authority) => {
+    const hostUrl = authority === undefined ? undefined : parseAuthority(authority, scheme)
+    if (hostUrl === undefined) return false
+    return HOSTS.loopbackNames.includes(hostUrl.hostname) || hostUrl.hostname === bound || trusted.some((matches) => matches(hostUrl))
+  }
+}
+
 /**
  * @param {import('../../../mcp-schema/index.js').GateListenerFacts} facts DSH's listener facts and the clock.
  *   `approvalPort` is part of the facts but unused here: `Host` is port-agnostic on every surface,
@@ -107,21 +129,12 @@ function trustedMatcher(entry, scheme) {
  * @returns {import('../../../mcp-schema/index.js').RequestGate}
  */
 export function createRequestGate(facts, { logger = SILENT_LOGGER } = {}) {
-  const scheme = facts.secure ? HOSTS.remoteScheme : HOSTS.loopbackScheme
-  // The listener facts never change while it runs (DSH rebinds by restarting), so the bind address,
-  // the trusted hosts and the exposure are decided once.
-  const bound = bindHostname(facts.host, scheme)
-  const trusted = facts.trustedHosts.map((entry) => trustedMatcher(entry, scheme))
-  const insecure = !HOSTS.loopbackNames.includes(bound) && !facts.secure
+  const trusts = createHostTrust(facts)
+  const insecure = !HOSTS.loopbackNames.includes(bindHostname(facts.host, schemeOf(facts))) && !facts.secure
   // One diagnostic per listener, never per request (R-REM-02, design §3.1).
   if (insecure) logger.warn(LOG.format, LOG.insecureListener, HTTP_REFUSAL.insecureListener)
 
-  function hostAllowed(headers) {
-    const host = single(headers, REQUEST_GATE.headers.host)
-    const hostUrl = host === undefined ? undefined : parseAuthority(host, scheme)
-    if (hostUrl === undefined) return false
-    return HOSTS.loopbackNames.includes(hostUrl.hostname) || hostUrl.hostname === bound || trusted.some((matches) => matches(hostUrl))
-  }
+  const hostAllowed = (headers) => trusts(single(headers, REQUEST_GATE.headers.host))
 
   /** A present `Origin` (empty and `null` included) passes only the surface's ORIGIN_RULE. */
   function originAllowed(req, surface) {
