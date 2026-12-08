@@ -12,8 +12,9 @@
  *   31st is 429 before the grant runs (a refresh token is not rotated); refused requests never fill it.
  */
 import assert from 'node:assert/strict'
-import { AMEND, CLIENT_AUTH, FIXTURE, GRANT, HTTP_STATUS, HTTP_WIRE, OAUTH_ERROR, RATE_LIMITS, SCOPE, TOKEN_ENDPOINT_LIMITS } from './constants.mjs'
-import { assertError, assertLimited, assertToken, codeRequest, okGrant, refusingGrant, row, tokenRequest } from './cases.mjs'
+import { AMEND, CLIENT_AUTH, LIFETIME, FIXTURE, GRANT, HTTP_STATUS, HTTP_WIRE, OAUTH_ERROR, RATE_LIMITS, SCOPE, TOKEN_ENDPOINT_LIMITS } from './constants.mjs'
+import { createHash } from 'node:crypto'
+import { at, assertError, assertLimited, assertToken, audience, codeRequest, okGrant, refreshRecord, refusingGrant, row, storeRow, tokenRequest, verify } from './cases.mjs'
 
 const REFUSED_ID = 'SEC-F1-TOKEN-REFUSED'
 const VALID_ID = 'SEC-F1-TOKEN-VALID'
@@ -187,5 +188,83 @@ export function registerSecTokenCases(sdk) {
     for (let i = 0; i < 100; i += 1) assertLimited(await tokenRequest(w, { clientId: client(1), secret: e.value }))
     w.clock.advance(RATE_LIMITS.windowMs / 2)
     assertToken(await tokenRequest(w, { clientId: client(1), secret: e.value }), SCOPE.pair)
+  })
+
+  // ------------------------------------------------- requirement 13: OAuthTokenStore.onChainsRevoked
+  const STORE_ID = 'SEC-F2-STORE'
+  const E1 = FIXTURE.entryKey(1)
+  const G = FIXTURE.firstGeneration
+  const seed = async (s) => {
+    await s.store.putRefresh(FIXTURE.digest(1), refreshRecord(E1, FIXTURE.chain(1), G))
+    await s.store.putRefresh(FIXTURE.digest(2), refreshRecord(E1, FIXTURE.chain(2), G))
+  }
+  storeRow(sdk, STORE_ID, '13 revokeChain', 'revokeChain reports {chainId} synchronously, before the durable write is awaited', async (s) => {
+    await seed(s)
+    const seen = []
+    s.store.onChainsRevoked((r) => seen.push(r))
+    const pending = s.store.revokeChain(FIXTURE.chain(1))
+    assert.deepEqual(seen, [{ chainId: FIXTURE.chain(1) }], 'not reported by the time revokeChain returned its promise')
+    await pending
+    assert.equal(s.store.getRefresh(FIXTURE.digest(1)), undefined)
+  })
+  storeRow(sdk, STORE_ID, '13 revokeEntryChains', 'revokeEntryChains reports {entryKey} synchronously', async (s) => {
+    await seed(s)
+    const seen = []
+    s.store.onChainsRevoked((r) => seen.push(r))
+    const pending = s.store.revokeEntryChains(E1)
+    assert.ok(seen.some((r) => r.entryKey === E1), 'not reported by the time revokeEntryChains returned its promise')
+    await pending
+    assert.equal(s.store.getRefresh(FIXTURE.digest(2)), undefined)
+  })
+  storeRow(sdk, STORE_ID, '13 unsubscribe', 'the returned function unsubscribes: later revocations are not reported to that listener only', async (s) => {
+    await seed(s)
+    const kept = []
+    const dropped = []
+    s.store.onChainsRevoked((r) => kept.push(r))
+    const off = s.store.onChainsRevoked((r) => dropped.push(r))
+    assert.equal(typeof off, 'function')
+    off()
+    await s.store.revokeChain(FIXTURE.chain(1))
+    assert.deepEqual(dropped, [])
+    assert.equal(kept.length > 0, true)
+  })
+  storeRow(sdk, STORE_ID, '13 throwing listener', 'a listener that throws does not stop the revocation or the next listener', async (s) => {
+    await seed(s)
+    const seen = []
+    s.store.onChainsRevoked(() => { throw new Error('fbtest: listener failure') })
+    s.store.onChainsRevoked((r) => seen.push(r))
+    await s.store.revokeChain(FIXTURE.chain(1))
+    assert.equal(s.store.getRefresh(FIXTURE.digest(1)), undefined, 'the chain was not revoked')
+    assert.deepEqual(seen, [{ chainId: FIXTURE.chain(1) }])
+    assert.ok(s.store.getRefresh(FIXTURE.digest(2)), 'another chain was revoked')
+  })
+  storeRow(sdk, STORE_ID, '13 revokeEntry', 'revokeEntry reports the chains it revokes as {chainId}', async (s) => {
+    await seed(s)
+    const seen = []
+    s.store.onChainsRevoked((r) => seen.push(r))
+    await s.store.revokeEntry(E1, G + 1)
+    const chains = seen.filter((r) => r.chainId !== undefined).map((r) => r.chainId).sort()
+    assert.deepEqual([...new Set(chains)], [FIXTURE.chain(1), FIXTURE.chain(2)])
+  })
+
+  // ------------------------------------------------- requirement 14: the verifier's caller
+  const digestOf = (value) => createHash('sha256').update(value).digest('hex')
+  row(sdk, STORE_ID, '14 machine token', 'a client_credentials token verifies with expiresAt = issue time + 1 h and no chainId', async (w) => {
+    const e = w.tokens.add()
+    const issued = w.clock.now()
+    const value = assertToken(await tokenRequest(w, { clientId: FIXTURE.id.agentA, secret: e.value }), SCOPE.pair)
+    const caller = verify(w, value)
+    assert.equal(caller.expiresAt, issued + LIFETIME.accessTokenMs)
+    assert.equal(caller.chainId, undefined)
+    assert.equal(caller.audience, audience(w))
+  })
+  row(sdk, STORE_ID, '14 chain token', 'a code- or refresh-grant access token verifies with its chainId and expiresAt = issuedAt + 1 h', async (w) => {
+    const e = w.tokens.add()
+    const value = `fbtest-chain-access-${'a'.repeat(32)}`
+    w.store.putAccess(digestOf(value), { entryKey: e.entryKey, clientId: FIXTURE.cimd, audience: audience(w), generation: G, issuedAt: at(), chainId: FIXTURE.chain(1) })
+    const caller = verify(w, value)
+    assert.equal(caller.error, undefined, `the chain token did not verify: ${JSON.stringify(caller)}`)
+    assert.equal(caller.chainId, FIXTURE.chain(1))
+    assert.equal(caller.expiresAt, at() + LIFETIME.accessTokenMs)
   })
 }
