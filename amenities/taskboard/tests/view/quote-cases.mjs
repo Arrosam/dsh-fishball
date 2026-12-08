@@ -65,7 +65,7 @@ const tipProbe = (sel) => {
 
 export function registerQuoteCases() {
   caseTest('TBQ-ST-02', 'insert true', '(updated, TIP) each press on a quote (a closed task in Completed too) calls insertQuote once with the JSON {id, title} and the Task summary, in click order; no outcome line, the "Quoted" tip; no request, no navigation', async (c) => {
-    const tab = await onBoard(c, [P(1, 'blocked', { title: FIXTURE.hostileTitle }), P(2, 'todo'), P(3, 'dropped')])
+    const tab = await onBoard(c, [P(1, 'blocked', { title: FIXTURE.hostileTitle }), P(2, 'in_progress'), P(3, 'dropped')])
     const fetches = tab.fetches().length
     await tab.press(quoteOf(tab, 1), 'quote 1')
     assert.deepEqual(tab.quotes.calls, [quoteOfTask(1, FIXTURE.hostileTitle)])
@@ -82,7 +82,7 @@ export function registerQuoteCases() {
   })
   for (const [label, quotes] of [['insert false', quoteSpy(false)], ['insert throws', throwingQuoteSpy()], ['no inputActions', null]]) {
     caseTest('TBQ-ST-03', label, '(updated, TIP) ' + label + ': "' + Q.copy.quoteRefused + '" (status or alert) and no "Quoted" tip; no request, the board unchanged', async (c) => {
-      const tab = await onBoard(c, [P(1, 'todo'), P(2, 'blocked')], { quotes })
+      const tab = await onBoard(c, [P(1, 'in_progress'), P(2, 'blocked')], { quotes })
       const rows = () => show(tab.byAttr(Q.hook.task).map((r) => [r.props[Q.hook.task], r.props[Q.hook.status]]))
       const [before, fetches] = [rows(), tab.fetches().length]
       await tab.press(quoteOf(tab, 1), 'quote')

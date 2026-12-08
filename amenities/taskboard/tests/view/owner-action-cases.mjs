@@ -4,8 +4,8 @@ import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { contains, findAll, textOf } from 'fishball-test-helpers/react-shim'
 import { STAND_IN } from 'fishball-test-helpers/dsh-primitives'
-import { AP, BOUND, FIXTURE, GLYPH, HARNESS, HOOK, Q, R3, REVIEW_COPY, THEME } from './constants.mjs'
-import { board, inChromium, session } from './page.mjs'
+import { AP, BOUND, FIXTURE, GLYPH, HARNESS, HOOK, Q, R3, REVIEW_COPY, THEME, V4 } from './constants.mjs'
+import { board, inChromium, session, watchOf } from './page.mjs'
 import { P, actionIn, browserValue, clickBubbling, completedCount, evidence, hasClass, id, inputOf, labelled, norm, onBoard, openCompleted, ownBy, ownText, parentsOf, quoteOf, rowOf, show, tr, truthy } from './board-readers.mjs'
 
 const H = Q.hook
@@ -15,7 +15,7 @@ const ACTIONS = Object.freeze([AP.action, Q.action.drop, Q.action.reopen])
 const control = (tab, n, name) => actionIn(rowOf(tab, n), name)
 const route = (tab, path, answer) => { const calls = []; tab.answer(path, (call) => { calls.push(call); return answer(call) }); return calls }
 const closed = (t, status, outcomes = []) => () => ({ status: HARNESS.ok, json: { ok: true, revision: 2, task: { ...t, status, version: t.version + 1, sessions: [], wake: { state: status, reason: status } }, sessions: outcomes.map((outcome, i) => ({ bindingId: 'b-' + t.sessions[i].sessionId, sessionId: t.sessions[i].sessionId, targetId: FIXTURE.targetId, outcome })) } })
-const reopened = (t) => () => ({ status: HARNESS.ok, json: { ok: true, revision: 3, task: { ...t, status: 'todo', version: t.version + 1 } } })
+const reopened = (t) => () => ({ status: HARNESS.ok, json: { ok: true, revision: 3, task: { ...t, status: 'in_progress', version: t.version + 1 } } })
 const withSessions = (outcomes) => outcomes.map((_, i) => session(FIXTURE.sessionId(i + 1)))
 const notices = (tab) => findAll(tab.tree(), (n) => n.props?.role === Q.role.status && hasClass(n, AP.notice)).map((n) => norm(textOf(n)))
 const alerts = (tab) => tab.lines(Q.role.alert).map(norm)
@@ -58,13 +58,14 @@ function assertBoardGlyphs(tab) {
   assert.deepEqual(all.filter(([n, name]) => name === GLYPH.reopen && !tab.action(Q.action.reopen).some((b) => contains(b, n))).length, 0, GLYPH.reopen + ' outside a reopen button')
 }
 export function registerOwnerActionCases() {
-  caseTest('TBQ-EP-11', 'controls by status', 'Approve and Drop on awaiting_review cards (with or without a session), Drop alone on todo / in_progress / blocked / blocked waiting-for-owner cards, Reopen alone on done / dropped rows (its tooltip "' + Q.copy.reopenLabel + '"); each a native button with its name and glyph; no ' + GLYPH.retired + ' anywhere', async (c) => {
+  caseTest('TBQ-EP-11', 'controls by status', '(updated, v4) Approve and Drop on awaiting_review cards (with or without a session), Drop alone on in_progress / blocked / blocked waiting-for-owner cards and on armed and fired watching cards, Reopen alone on done / dropped rows, a dropped watching one too (its tooltip "' + Q.copy.reopenLabel + '"); each a native button with its name and glyph; no ' + GLYPH.retired + ' anywhere', async (c) => {
     const waiting = { sessions: [session(FIXTURE.sessionId(5), { state: W.session })], wake: waitingWake }
     const ROWS = [
-      [1, 'todo', {}, [Q.action.drop]], [2, 'in_progress', {}, [Q.action.drop]], [3, 'blocked', {}, [Q.action.drop]],
+      [1, 'watching', {}, [Q.action.drop]], [2, 'in_progress', {}, [Q.action.drop]], [3, 'blocked', {}, [Q.action.drop]],
       [4, 'blocked', waiting, [Q.action.drop]], [5, 'awaiting_review', {}, [AP.action, Q.action.drop]],
       [6, 'awaiting_review', { sessions: [session(FIXTURE.sessionId(6))] }, [AP.action, Q.action.drop]],
       [7, 'done', {}, [Q.action.reopen]], [8, 'dropped', {}, [Q.action.reopen]],
+      [9, 'watching', { watch: watchOf(9, { state: V4.state.fired }) }, [Q.action.drop]], [10, 'dropped', { kind: V4.kind.watching }, [Q.action.reopen]],
     ]
     const tab = await onBoard(c, ROWS.map(([n, status, more]) => P(n, status, more)))
     await openCompleted(tab)
@@ -76,7 +77,7 @@ export function registerOwnerActionCases() {
   })
   caseTest('TBQ-ST-04', 'drop: Escape, Cancel, Confirm', 'Drop shows [data-fishball-confirm=drop] with confirm-drop and a cancel in the drop button\'s place; Escape (bubbling from confirm) and Cancel each restore it with no request; Confirm POSTs {taskId, expectedVersion} once; the answer\'s board shows the card in Completed and "' + Q.copy.dropped + '" (status)', async (c) => {
     const t1 = P(1, 'blocked', { version: 7 })
-    const tab = await onBoard(c, [t1, P(2, 'todo')])
+    const tab = await onBoard(c, [t1, P(2, 'in_progress')])
     const calls = route(tab, Q.route.drop, closed(t1, 'dropped'))
     const state = () => [control(tab, 1, Q.action.drop).length, ownBy(rowOf(tab, 1), H.confirm, 'drop').length, control(tab, 1, Q.action.confirmDrop).length, control(tab, 1, Q.action.cancel).length, calls.length]
     await tab.press(control(tab, 1, Q.action.drop)[0], 'drop')
@@ -88,7 +89,7 @@ export function registerOwnerActionCases() {
     assert.deepEqual(state(), [1, 0, 0, 0, 0], 'Cancel cancels, no request')
     await perform(tab, Q.action.drop)
     assert.deepEqual(calls.map((x) => [x.method, x.json()]), [[Q.route.post, { taskId: id(1), expectedVersion: 7 }]], 'one POST')
-    await tab.deliver(board([{ ...t1, status: 'dropped', version: 8 }, P(2, 'todo')]))
+    await tab.deliver(board([{ ...t1, status: 'dropped', version: 8 }, P(2, 'in_progress')]))
     assert.ok(completedCount(tab) >= 1 && rowOf(tab, 1)?.props[H.status] !== 'blocked', 'the card moved into Completed')
     assert.ok(statusHas(tab, Q.copy.dropped), 'outcome line: ' + show([tab.lines(Q.role.status), alerts(tab)]))
   })
@@ -150,7 +151,7 @@ export function registerOwnerActionCases() {
     assert.ok(!truthy(control(tab, 1, Q.action.confirmReopen)[0]?.props.disabled), 'confirm enabled with an instruction')
     await tab.keyBubbling(inputOf(tab, 1), Q.key.enter)
     assert.deepEqual(calls.map((b) => [b.method, b.json()]), [[Q.route.post, { taskId: id(1), expectedVersion: 4, instruction: Q.copy.instruction }]], 'Enter confirms once')
-    await tab.deliver(board([{ ...t1, status: 'todo', version: 5 }]))
+    await tab.deliver(board([{ ...t1, status: 'in_progress', version: 5 }]))
     assert.ok(statusHas(tab, Q.copy.reopened), 'outcome line: ' + show([tab.lines(Q.role.status), alerts(tab)]))
   })
   // R3-P3: the host's bound is 500 code points (C §3.1): past it the client sends nothing or exactly the first 500 symbols,
@@ -219,7 +220,7 @@ export function registerOwnerActionCases() {
   const refusedBy = (code, more = {}) => ({ status: 409, json: { ok: false, code, taskId: id(1), allowed: [], hint: HINT, ...more } })
   const REFUSALS = [
     ['approve, stale task', AP.action, { status: 409, json: { ok: false, code: 'stale', field: 'expectedVersion' } }, Q.copy.stale],
-    ['approve, task left review', AP.action, { status: 409, json: { ok: false, code: 'REVIEW_STATUS_CHANGED', status: 'todo' } }, REVIEW_COPY.statusChanged(Q.label.todo)],
+    ['approve, task left review', AP.action, { status: 409, json: { ok: false, code: 'REVIEW_STATUS_CHANGED', status: 'in_progress' } }, REVIEW_COPY.statusChanged(Q.label.in_progress)],
     ['approve, newer review', AP.action, { status: 409, json: { ok: false, code: 'REVIEW_REPLACED' } }, REVIEW_COPY.replaced],
     ['approve, session running', AP.action, busy('REVIEW_SESSION_BUSY', 'running'), REVIEW_COPY.running(Q.copy.shortId(REVIEWED))],
     ['approve, session waiting', AP.action, busy('REVIEW_SESSION_BUSY', 'waiting'), REVIEW_COPY.waiting(Q.copy.shortId(REVIEWED))],
@@ -233,7 +234,7 @@ export function registerOwnerActionCases() {
   const SUCCESS = Object.freeze({ [AP.action]: AP.approved.en(FIXTURE.title(1)), [Q.action.drop]: Q.copy.dropped, [Q.action.reopen]: Q.copy.reopened })
   for (const [label, action, answer, line] of REFUSALS) {
     caseTest('TBQ-EP-13', label, 'a refused ' + label + ': the error line (role alert) reads ' + (line ? '"' + line + '"' : 'something') + '; no success line, no quote', async (c) => {
-      const tab = await onBoard(c, [P(1, action === Q.action.reopen ? 'done' : action === AP.action ? 'awaiting_review' : 'todo'), P(2, 'todo')])
+      const tab = await onBoard(c, [P(1, action === Q.action.reopen ? 'done' : action === AP.action ? 'awaiting_review' : 'in_progress'), P(2, 'in_progress')])
       route(tab, action === AP.action ? AP.route : Q.route[action], () => answer)
       await perform(tab, action)
       assert.ok(line ? alerts(tab).includes(norm(line)) : alerts(tab).length > 0, 'the error line: ' + show(alerts(tab)))

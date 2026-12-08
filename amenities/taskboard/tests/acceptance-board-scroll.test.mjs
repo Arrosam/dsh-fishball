@@ -8,7 +8,7 @@ const SCROLL_TOP = 240
 const ACTIVE = 4
 const CASES = [
   { action: AP.action, route: AP.route, from: 'awaiting_review', to: 'done' },
-  { action: Q.action.drop, confirm: Q.action.confirmDrop, route: Q.route.drop, from: 'todo', to: 'dropped' },
+  { action: Q.action.drop, confirm: Q.action.confirmDrop, route: Q.route.drop, from: 'in_progress', to: 'dropped' },
 ]
 for (const { action, confirm, route, from, to } of CASES) {
   test('TBPICK-CLOSE-SCROLL: ' + action + ' does not jump the native task board to the top', async (t) => {

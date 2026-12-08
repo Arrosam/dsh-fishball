@@ -16,8 +16,8 @@ const noBar = (tab) => [tab.byAttr(H.statusBar).length, tab.byAttr(H.segment).le
 export function registerCardCases() {
   // Updated, BAR (2026-12-06): the Project summary's status bar is back (status-bar-cases TBBAR-*); Home keeps none (TBQ-EP-02).
   caseTest('TBQ-BVA-01', 'summary counts', '(updated, BAR) the Project summary\'s counts show each nonzero open count with its label, in the fixed order; no zero or closed status', async (c) => {
-    const tab = await onBoard(c, [P(1, 'todo'), P(2, 'in_progress'), P(3, 'awaiting_review'), P(4, 'in_progress'), P(5, 'done'), P(6, 'dropped')])
-    const counts = { in_progress: 2, awaiting_review: 1, todo: 1 }
+    const tab = await onBoard(c, [P(1, 'watching'), P(2, 'in_progress'), P(3, 'awaiting_review'), P(4, 'in_progress'), P(5, 'done'), P(6, 'dropped')])
+    const counts = { in_progress: 2, awaiting_review: 1, watching: 1 }
     const legends = tab.byAttr(H.legend).filter((n) => [...Q.open, ...Q.closed].includes(n.props[H.legend]))
     assert.deepEqual(legends.map((n) => n.props[H.legend]), Object.keys(counts).sort((a, b) => Q.open.indexOf(a) - Q.open.indexOf(b)), 'the nonzero open statuses, in order')
     for (const n of legends) {
@@ -36,7 +36,7 @@ export function registerCardCases() {
   }
   caseTest('TBQ-EP-03', 'read-only', 'A: no input, textarea or select at rest, no removed action, no Edit / Add / Save / Delete / routine button, no "Approve all" or Undo, none of ' + show(Q.copy.gone) + ', no cadence or expiry chip for old routine data', async (c) => {
     const routine = { maxWakesPerDay: 2, minIntervalSeconds: 3600 }
-    const tab = await onBoard(c, [P(1, 'in_progress', { sessions: [session(FIXTURE.sessionId(1), { state: 'running' })] }), P(2, 'awaiting_review'), P(3, 'awaiting_review'), P(4, 'todo', { routine })])
+    const tab = await onBoard(c, [P(1, 'in_progress', { sessions: [session(FIXTURE.sessionId(1), { state: 'running' })] }), P(2, 'awaiting_review'), P(3, 'awaiting_review'), P(4, 'blocked', { routine })])
     assert.deepEqual(tab.all().filter((n) => ['input', 'textarea', 'select'].includes(n.tag)).map((n) => n.tag), [], 'no form field at rest')
     assert.deepEqual(Q.removedActions.filter((a) => tab.action(a).length > 0), [], 'removed actions')
     const forbidden = /^(Edit|Add task|Add subtask|Add memo|Save|Delete task.*|Delete memo|Save routine|Remove routine|Renew( routine)?)$/
@@ -46,9 +46,9 @@ export function registerCardCases() {
     assert.deepEqual(ownBy(rowOf(tab, 4), H.limit), [], 'no routine chip')
   })
   caseTest('TBQ-EP-05', 'rows', 'each task row carries data-fishball-task and data-status; its body is one native <button> [data-fishball-quote=id] holding the title and a glyph (svg), with no control inside', async (c) => {
-    const tab = await onBoard(c, [P(1, 'blocked'), P(2, 'todo', { sessions: [session(FIXTURE.sessionId(2))] }), P(3, 'done')])
+    const tab = await onBoard(c, [P(1, 'blocked'), P(2, 'in_progress', { sessions: [session(FIXTURE.sessionId(2))] }), P(3, 'done'), P(4, 'watching')])
     await openCompleted(tab)
-    for (const [n, status] of [[1, 'blocked'], [2, 'todo'], [3, 'done']]) {
+    for (const [n, status] of [[1, 'blocked'], [2, 'in_progress'], [3, 'done'], [4, 'watching']]) {
       assert.equal(rowOf(tab, n)?.props[H.status], status, 'row ' + n + ' data-status')
       const q = tab.byAttr(H.quote, id(n))
       assert.ok(q.length === 1 && q[0].tag === HOOK.button && !['submit', 'reset'].includes(q[0].props.type), 'one native non-form quote button for ' + n)
@@ -83,7 +83,7 @@ export function registerCardCases() {
   ]
   for (const [label, wake, sessions, text] of WAKE_ROWS) {
     caseTest('TBQ-DT-02', label + ', nothing running', 'nothing running and the host\'s wake state ' + wake.state + ': [data-fishball-wake=' + wake.state + ']' + (text ? ' "' + text + '…"' : '') + ', no running count', async (c) => {
-      const tab = await onBoard(c, [P(1, 'todo', { sessions, wake })])
+      const tab = await onBoard(c, [P(1, 'in_progress', { sessions, wake })])
       const row = rowOf(tab, 1)
       const line = ownBy(row, H.wake, wake.state)[0]
       assert.ok(line, 'wake line ' + wake.state + ': ' + ownText(row))
@@ -110,7 +110,7 @@ export function registerCardCases() {
     })
   }
   caseTest('TBQ-EP-10', 'other session', 'in a session other than the manager\'s the tab shows no board (no task row, no quote button)', async (c) => {
-    const tab = await onBoard(c, [P(1, 'todo')], { sessionId: FIXTURE.otherSession })
+    const tab = await onBoard(c, [P(1, 'in_progress')], { sessionId: FIXTURE.otherSession })
     assert.deepEqual([tab.byAttr(H.task).length, tab.byAttr(H.quote).length], [0, 0])
   })
 }

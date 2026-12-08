@@ -24,7 +24,7 @@ const flowTask = () => task(FLOW_TASK, {
   status: 'in_progress',
   procedure: { source: null, name: 'fbtest judge flow', stage: 0, complete: false, stages: [{ steps: [
     { id: STEP.a, name: 'fbtest step A', instruction: '', autoJudge: JUDGED, review: false, status: 'in_progress', sessions: [] },
-    { id: STEP.b, name: 'fbtest step B', instruction: '', autoJudge: '', review: false, status: 'todo', sessions: [] },
+    { id: STEP.b, name: 'fbtest step B', instruction: '', autoJudge: '', review: false, status: 'in_progress', sessions: [] },
   ] }] },
 })
 const codePoints = (s) => [...s].length

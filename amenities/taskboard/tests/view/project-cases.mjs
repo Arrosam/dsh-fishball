@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { textOf } from 'fishball-test-helpers/react-shim'
 import { deferred } from 'fishball-test-helpers/wait'
-import { DISCLOSE, HARNESS, HOOK, MOTION, Q, V3 } from './constants.mjs'
-import { DEFAULT_PROJECT, board, boardTab, pathOf, project, session, task } from './page.mjs'
+import { DISCLOSE, HARNESS, HOOK, MOTION, Q, V3, V4 } from './constants.mjs'
+import { DEFAULT_PROJECT, board, boardTab, pathOf, project, session, task, watchOf } from './page.mjs'
 import { assertCloses, assertOpens, attrOn, classOn, completedCount, crumbs, current, norm, openCompleted, openCounts, pulseCounts, reducedMotion, summary, tally, truthy } from './board-readers.mjs'
 
 const [H, C] = [V3.hook, V3.copy]
@@ -21,12 +21,16 @@ const P = Object.freeze((() => {
   }
 })())
 const PROJECTS = [DEFAULT_PROJECT, P.release, P.distribution, P.desktop, P.mac, P.signing, P.graphics, P.studio, P.empty, P.spring, P.print]
-const RELEASE_DIRECT = ['in_progress', 'blocked', 'awaiting_review', 'awaiting_review', 'watching', 'todo', 'done', 'dropped']
+// v4: no To do; Release kit's direct tasks hold two watching ones, task 6 armed and task 7 fired (the section's first card).
+const RELEASE_DIRECT = ['in_progress', 'blocked', 'awaiting_review', 'awaiting_review', 'watching', 'watching', 'done', 'dropped']
+const DIRECT_MORE = Object.freeze({ 0: { sessions: [session('sessrel-fbtest-1', { state: 'running' })] }, 5: { watch: watchOf(7, { state: V4.state.fired }) } })
+// The section toggled by TBPV-ST-02 / TBM-ST-01 and its card (task 7, the fired watching task).
+const FOLD = Object.freeze({ status: 'watching', at: 6 })
 function tasks(overrides = {}) {
   const rows = [
-    [1, DEFAULT_PROJECT, 'todo'],
-    ...RELEASE_DIRECT.map((status, i) => [2 + i, P.release, status, i === 0 ? { sessions: [session('sessrel-fbtest-1', { state: 'running' })] } : {}]),
-    [10, P.signing, 'in_progress'], [11, P.graphics, 'done'], [12, P.studio, 'todo'], [13, P.print, 'done'], [14, P.print, 'dropped'],
+    [1, DEFAULT_PROJECT, 'in_progress'],
+    ...RELEASE_DIRECT.map((status, i) => [2 + i, P.release, status, DIRECT_MORE[i] ?? {}]),
+    [10, P.signing, 'in_progress'], [11, P.graphics, 'done'], [12, P.studio, 'in_progress'], [13, P.print, 'done'], [14, P.print, 'dropped'],
   ]
   return rows.map(([n, p, status, more = {}]) => task(n, { project: p, status, ...more, ...(overrides[n] ?? {}) }))
 }
@@ -45,14 +49,14 @@ async function at(c, open, media) {
   return tab
 }
 export function registerProjectCases() {
-  caseTest('TBPV-ST-01', 'close last → reopen', 'closing Studio notes\' last open task hides it (Show completed (2)) and the To do numeral drops by one; reopening a task two levels below Spring handoff shows that root again without the toggle and the numerals count it; with no completed root left there is no toggle', async (c) => {
+  caseTest('TBPV-ST-01', 'close last → reopen', 'closing Studio notes\' last open task hides it (Show completed (2)) and the In progress numeral drops by one; reopening a task two levels below Spring handoff shows that root again without the toggle and the numerals count it; with no completed root left there is no toggle', async (c) => {
     const tab = await at(c, null)
     await tab.deliver(frame({ 12: { status: 'done' } }, 2))
     const seen = (root) => [pulseCounts(tab), folders(tab).includes(root.id), toggle(tab) && norm(textOf(toggle(tab)))]
     assert.deepEqual(seen(P.studio), [openCounts(tasks({ 12: { status: 'done' } })), false, C.toggle(false, 2)], 'closed: the numerals, the root hidden')
-    await tab.deliver(frame({ 12: { status: 'done' }, 13: { status: 'todo' } }, 3))
-    assert.deepEqual(seen(P.spring), [openCounts(tasks({ 12: { status: 'done' }, 13: { status: 'todo' } })), true, C.toggle(false, 1)], 'reopened: the numerals, the root back')
-    await tab.deliver(frame({ 13: { status: 'todo' } }, 4))
+    await tab.deliver(frame({ 12: { status: 'done' }, 13: { status: 'in_progress' } }, 3))
+    assert.deepEqual(seen(P.spring), [openCounts(tasks({ 12: { status: 'done' }, 13: { status: 'in_progress' } })), true, C.toggle(false, 1)], 'reopened: the numerals, the root back')
+    await tab.deliver(frame({ 13: { status: 'in_progress' } }, 4))
     assert.deepEqual([toggle(tab), folders(tab).includes(P.studio.id)], [undefined, true], 'no completed root, no toggle')
   })
   caseTest('TBPV-EP-02', 'Project view', 'Release kit: the breadcrumb Home / Release kit, a trash, its child folders (completed Cover artwork included) before the status sections, and only its 8 direct tasks in the fixed section order; the summary counts its 10-task subtree as Project + subprojects', async (c) => {
@@ -81,26 +85,25 @@ export function registerProjectCases() {
     for (const s of V3.order.filter((x) => RELEASE_DIRECT.includes(x))) {
       assert.equal(truthy(tab.byAttr(H.sectionToggle, s)[0]?.props[H.expanded]), !V3.closed.includes(s), s + ' disclosure')
     }
-    const todo = tab.byAttr(H.sectionToggle, 'todo')[0]
-    await tab.press(todo, 'To do')
-    assert.ok(!cards(tab).includes(tasks()[6].id), 'folded')
-    await tab.press(tab.byAttr(H.sectionToggle, 'todo')[0], 'To do again')
-    assert.ok(cards(tab).includes(tasks()[6].id), 'unfolded')
+    await tab.press(tab.byAttr(H.sectionToggle, FOLD.status)[0], FOLD.status)
+    assert.ok(!cards(tab).includes(tasks()[FOLD.at].id), 'folded')
+    await tab.press(tab.byAttr(H.sectionToggle, FOLD.status)[0], FOLD.status + ' again')
+    assert.ok(cards(tab).includes(tasks()[FOLD.at].id), 'unfolded')
   })
-  // DISCLOSE: Release kit's To do section (direct task 7) closed and opened by its toggle or its summary count (DT control × motion).
+  // DISCLOSE: Release kit's Watching section (direct task 7) closed and opened by its toggle or its summary count (DT control × motion).
   const sectionDisclosure = (tab, attr) => {
-    const regionId = () => tab.byAttr(H.sectionToggle, 'todo')[0]?.props[DISCLOSE.hook.controls]
+    const regionId = () => tab.byAttr(H.sectionToggle, FOLD.status)[0]?.props[DISCLOSE.hook.controls]
     const region = () => tab.byAttr(DISCLOSE.hook.id, regionId())[0]
     return {
-      what: 'todo by [' + attr + ']', control: () => tab.byAttr(attr, 'todo')[0], region: () => [DISCLOSE.hook.id, regionId()],
-      shown: () => cards(tab).includes(tasks()[6].id),
+      what: FOLD.status + ' by [' + attr + ']', control: () => tab.byAttr(attr, FOLD.status)[0], region: () => [DISCLOSE.hook.id, regionId()],
+      shown: () => cards(tab).includes(tasks()[FOLD.at].id),
       // The region stays (aria-controls names it), hidden and empty.
       closed: () => Boolean(region()) && attrOn(region().props[DISCLOSE.hook.hidden]) && tab.byAttr(Q.hook.task, undefined, [region()]).length === 0,
     }
   }
   for (const [label, attr] of [['section toggle', H.sectionToggle], ['summary count', DISCLOSE.hook.count]]) {
     for (const reduced of [false, true]) {
-      caseTest('TBM-ST-01', label + (reduced ? ', reduced motion' : ''), 'Release kit\'s open sections are drawn with no motion class; its ' + label + ' closes To do (aria-expanded false at once; ' + (reduced ? 'the cards gone at once, never ' + MOTION.cls.collapse : 'the cards kept wearing ' + MOTION.cls.collapse + ', then the region hidden and empty but present') + ') and opens it again (' + (reduced ? 'shown' : 'wearing ' + MOTION.cls.expand) + ')', async (c) => {
+      caseTest('TBM-ST-01', label + (reduced ? ', reduced motion' : ''), 'Release kit\'s open sections are drawn with no motion class; its ' + label + ' closes Watching (aria-expanded false at once; ' + (reduced ? 'the cards gone at once, never ' + MOTION.cls.collapse : 'the cards kept wearing ' + MOTION.cls.collapse + ', then the region hidden and empty but present') + ') and opens it again (' + (reduced ? 'shown' : 'wearing ' + MOTION.cls.expand) + ')', async (c) => {
         const tab = await at(c, P.release.id, reduced ? reducedMotion : undefined)
         const d = sectionDisclosure(tab, attr)
         await tab.settle()

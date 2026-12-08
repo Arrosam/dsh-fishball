@@ -6,20 +6,28 @@ import { STAND_IN, frontendAssets } from 'fishball-test-helpers/dsh-primitives'
 import { exportPath } from 'fishball-test-helpers/packages'
 import { findAll, textOf, walk } from 'fishball-test-helpers/react-shim'
 import { createWorld, loadPage } from 'fishball-test-helpers/scripted-page'
-import { BOUND, FIXTURE, HARNESS, HOOK, MOTION, PAGE_STREAM, RIGHT_SIDEBAR, TASKBOARD, V3 } from './constants.mjs'
+import { BOUND, FIXTURE, HARNESS, HOOK, MOTION, PAGE_STREAM, RIGHT_SIDEBAR, TASKBOARD, V3, V4 } from './constants.mjs'
 
 export const project = (id, name, parent = null) => Object.freeze({ id, name, parent })
 export const DEFAULT_PROJECT = project(V3.defaultId, V3.defaultName)
 export const pathOf = (p) => (p.parent ? pathOf(p.parent) + V3.separator : '') + p.name
-// C §3 TaskView test data; the default wake view (NTW): "due" for in_progress, "not-actionable" for todo, else the status.
-export function task(n, { title = FIXTURE.title(n), status = 'todo', version = 1, sessions = [], routine, wake, project: p = DEFAULT_PROJECT, ...more } = {}) {
-  const idle = status === 'in_progress' ? FIXTURE.wakeDue : status === 'todo' ? FIXTURE.notActionable : status
+// C §3 TaskView test data; the default wake view (NTW): "due" for in_progress, else the status. v4: no todo, so a task is
+// in_progress unless given a status; status watching makes a watching-kind task (kind is listed on every task) with an
+// armed watch (watchOf) unless `watch` is given; a closed watching task passes kind: 'watching'.
+export function task(n, { title = FIXTURE.title(n), status = 'in_progress', kind = status === V4.kind.watching ? V4.kind.watching : V4.kind.work, version = 1, sessions = [], routine, wake, project: p = DEFAULT_PROJECT, ...more } = {}) {
+  const idle = status === 'in_progress' ? FIXTURE.wakeDue : status
   return {
-    id: FIXTURE.id(n), project_id: p.id, project_path: pathOf(p), title, note: '', status, version, createdAt: n, updatedAt: n,
+    id: FIXTURE.id(n), kind, project_id: p.id, project_path: pathOf(p), title, note: '', status, version, createdAt: n, updatedAt: n,
     sessions, wake: wake ?? { state: idle, reason: idle }, activity: [],
+    ...(kind === V4.kind.watching && status === V4.kind.watching ? { watch: watchOf(n) } : {}),
     ...more,
     ...(routine === undefined ? {} : { routine: { maxWakesPerDay: null, minIntervalSeconds: null, durationSeconds: null, startAt: 1, expiresAt: null, period: 1, today: { date: FIXTURE.today, used: 0, limit: routine.maxWakesPerDay ?? null }, ...routine } }),
   }
+}
+/** A watching task's arm (C §2 Task.watch; test data): armed with a due time, or fired with its evidence. */
+export function watchOf(n, { state = V4.state.armed, title = FIXTURE.hookTitle(n), at = FIXTURE.watchAt } = {}) {
+  const base = { id: 'wa_fbtest_' + n, hookId: 'wh_fbtest_' + n, title, kind: 'timer', state, armedAt: at - 1 }
+  return state === V4.state.fired ? { ...base, firedAt: at, evidence: 'the timer reached its deadline' } : { ...base, dueAt: at }
 }
 export function session(sessionId, { state = 'idle', title = FIXTURE.sessionTitle(sessionId) } = {}) {
   return { bindingId: 'b-' + sessionId, targetId: FIXTURE.targetId, endpointEpoch: FIXTURE.epoch, sessionId, title, state }

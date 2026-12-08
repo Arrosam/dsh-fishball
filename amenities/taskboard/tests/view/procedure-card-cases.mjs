@@ -1,6 +1,6 @@
 /**
  * Procedure cards under §0 (TBPS-V-*; the owner, 2026-12-06: steps as task-like units; copy in view/constants.mjs
- * PROCEDURE_COPY): the procedure line "Stage n/N" (a todo procedure task "Stage n/N · staffing"), each current step row
+ * PROCEDURE_COPY): the procedure line "Stage n/N" (v4: no "· staffing" label, no todo step), each current step row
  * [data-fishball-step] with its status chip in the task status names, a step review labelled "Review stage n/N: <step>"
  * and the final review's Approve labelled "Accept". Test data: four procedure tasks in the Default Project.
  */
@@ -21,7 +21,8 @@ const flowOf = (stage, stages, complete = false) => ({ source: null, name: 'fbte
 /** [task number, task view, procedure line, [step key, status] rows of the current stage]. */
 const CARDS = Object.freeze([
   [1, { status: 'blocked', sessions: [RUNNING], procedure: flowOf(0, [[stepOf('A', 'in_progress', { sessions: [RUNNING.bindingId] }), stepOf('B', 'blocked', { block: BLOCK })], [stepOf('Z', 'pending')]]) }, C.stage(1, 2), [['A', 'in_progress'], ['B', 'blocked']]],
-  [2, { status: 'todo', procedure: flowOf(1, [[stepOf('P', 'done')], [stepOf('C', 'todo'), stepOf('D', 'todo')], [stepOf('Y', 'pending')]]) }, C.staffing(2, 3), [['C', 'todo'], ['D', 'todo']]],
+  // v4: a stage opened with no session (its steps in_progress, each "Needs a session") is no longer "staffing".
+  [2, { status: 'in_progress', procedure: flowOf(1, [[stepOf('P', 'done')], [stepOf('C', 'in_progress'), stepOf('D', 'in_progress')], [stepOf('Y', 'pending')]]) }, C.stage(2, 3), [['C', 'in_progress'], ['D', 'in_progress']]],
   [3, { status: 'awaiting_review', procedure: flowOf(0, [[stepOf('R', 'awaiting_review', { review: true, review_record: { id: 'r_fbtest_card_step', kind: 'step', ...REVIEW } })]]) }, C.stage(1, 1), [['R', 'awaiting_review']]],
 ])
 const FINAL = 4
@@ -29,14 +30,14 @@ const finalTask = () => task(FINAL, { status: 'awaiting_review', review: { id: '
 const tasksOf = () => [...CARDS.map(([n, view]) => task(n, view)), finalTask()]
 
 export function registerProcedureCardCases() {
-  caseTest('TBPS-V-01', 'procedure cards', '§0: the procedure line ' + show(CARDS.map(([, , line]) => line)) + ' (staffing only on the todo one); each current step row [' + C.stepHook + '] shows its status chip (' + show(Q.label) + '); a step review reads "' + C.reviewStage(1, 1, '<step>') + '"; the final review\'s Approve reads "' + C.accept + '"', async (c) => {
+  caseTest('TBPS-V-01', 'procedure cards', '§0 (updated, v4): the procedure line ' + show(CARDS.map(([, , line]) => line)) + ' (no "' + C.staffingSuffix + '" on any card); each current step row [' + C.stepHook + '] shows its status chip (' + show(Q.label) + '); a step review reads "' + C.reviewStage(1, 1, '<step>') + '"; the final review\'s Approve reads "' + C.accept + '"', async (c) => {
     const tab = await onBoard(c, tasksOf())
     for (const [n, , line, steps] of CARDS) {
       const card = rowOf(tab, n)
       assert.ok(card, 'card ' + n + ' is drawn')
       const text = norm(ownText(card))
       assert.ok(text.includes(line), 'card ' + n + ' reads ' + show(line) + ': ' + text)
-      if (line !== C.staffing(2, 3)) assert.ok(!text.includes(C.staffingSuffix), 'card ' + n + ' is not staffing: ' + text)
+      assert.ok(!text.includes(C.staffingSuffix), 'card ' + n + ' is not staffing: ' + text)
       for (const [key, status] of steps) {
         const row = findAll([card], (x) => x.props?.[C.stepHook] === stepOf(key).id)[0]
         assert.ok(row, 'card ' + n + ' step row ' + key + ': ' + text)

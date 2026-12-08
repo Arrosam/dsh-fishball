@@ -27,10 +27,11 @@ export const FIXTURE = Object.freeze({
   manager: 'session-fbtest-corner-manager', otherSession: 'session-fbtest-not-the-manager',
   mountKey: 'fbtest-corner-board', tabId: 'fbtest-corner-tab', tabAttr: 'data-fbtest-tab', timeZone: 'Pacific/Auckland',
   models: Object.freeze([Object.freeze({ provider: 'fbtest-provider', model: 'fbtest-model', providerName: 'Fbtest Provider', name: 'Fbtest Model' })]),
-  wakeDue: 'due', notActionable: 'not-actionable', today: '2026-11-30', targetId: 't-fbtestviewaaaaaaaa', epoch: 'e-fbtestviewaaaaaaaa',
+  wakeDue: 'due', today: '2026-11-30', targetId: 't-fbtestviewaaaaaaaa', epoch: 'e-fbtestviewaaaaaaaa',
   sessionTitle: (sessionId) => 'fbtest worker ' + sessionId,
   sessionId: (n) => 'sess' + n + 'abcdef-fbtest-view-' + n,
   hostileTitle: 'fbtest "quoted" \\ back <b>bold</b>\nnext line',
+  hookTitle: (n) => 'fbtest watch hook ' + n, watchAt: Date.UTC(2026, 10, 30, 9),
 })
 export const HARNESS = Object.freeze({
   viewportHeight: 900, frameMs: 16, contentScreens: 10, notFound: 404, ok: 200, png: 'png',
@@ -38,9 +39,10 @@ export const HARNESS = Object.freeze({
   evidence: Object.freeze({ board: 'taskboard-board-light-360.png', settings: 'taskboard-settings-light-360.png', approve: 'approve-before.png' }),
 })
 export const Q = Object.freeze({
-  open: Object.freeze(['in_progress', 'blocked', 'awaiting_review', 'todo']),
+  // v4 (the owner, 2026-12-09): no To do; the open statuses are the three work ones and watching (a watching task's own).
+  open: Object.freeze(['in_progress', 'blocked', 'awaiting_review', 'watching']),
   closed: Object.freeze(['done', 'dropped']),
-  label: Object.freeze({ in_progress: 'In progress', blocked: 'Blocked', awaiting_review: 'Awaiting review', todo: 'To do' }),
+  label: Object.freeze({ in_progress: 'In progress', blocked: 'Blocked', awaiting_review: 'Awaiting review', watching: 'Watching' }),
   hook: Object.freeze({
     statusBar: 'data-fishball-status-bar', segment: 'data-fishball-segment', legend: 'data-fishball-count', average: 'data-fishball-average',
     clean: 'data-fishball-board-clean', fish: 'data-fishball-fish', task: 'data-fishball-task', status: 'data-status',
@@ -76,7 +78,7 @@ export const GLYPH = Object.freeze({
   cancel: 'IconCloseOutlineRegular', px: 16,
 })
 export const AP = Object.freeze({
-  action: 'approve', owners: 'fb-tb-owners', notice: 'fb-tb-notice', variant: 'outline', route: '/api/fishball-taskboard/approve',
+  action: 'approve', slot: 'fishball.waiting.row', owners: 'fb-tb-owners', notice: 'fb-tb-notice', variant: 'outline', route: '/api/fishball-taskboard/approve',
   // R10 (the hostile review, 2026-12-06): a final review (every plain task's too) reads Accept; a step review keeps Approve.
   label: Object.freeze({ en: 'Accept', zh: '接受' }),
   stepLabel: Object.freeze({ en: 'Approve', zh: '批准' }),
@@ -118,7 +120,7 @@ export const V3 = Object.freeze({
     gone: /average|\d\s*%/i,
     goneRoles: Object.freeze(['meter', 'progressbar']),
   }),
-  order: Object.freeze(['in_progress', 'blocked', 'awaiting_review', 'watching', 'todo', 'done', 'dropped']),
+  order: Object.freeze(['in_progress', 'blocked', 'awaiting_review', 'watching', 'done', 'dropped']),
   closed: Object.freeze(['done', 'dropped']),
   route: '/api/fishball-taskboard/project/delete',
 })
@@ -132,7 +134,8 @@ export const HOME = Object.freeze({
   zoneOrder: Object.freeze(['needs', 'running', 'blocked', 'projects', 'memos']),
   // ZONE: proceduresTile is the removed Global procedures tile (none may be drawn); procedures is Home's corner button.
   action: Object.freeze({ clearFilter: 'clear-filter', approveStep: 'approve-step', proceduresTile: 'procedures-tile', procedures: 'procedures', expandZone: 'expand-zone' }),
-  pulse: Object.freeze(['in_progress', 'blocked', 'awaiting_review', 'watching', 'todo']),
+  // v4: four numerals, Watching last (a number only); the To do numeral is gone.
+  pulse: Object.freeze(['in_progress', 'blocked', 'awaiting_review', 'watching']),
   libraryTitle: 'Global procedures',
 })
 // ZONE (the owner, 2026-12-06): Needs you, Running and Blocked draw at most `rows` rows, the heading counts all; from rows + 1
@@ -153,8 +156,8 @@ export const SHARE = Object.freeze({
   css: Object.freeze({ rowPath: 'fb-tb-row-path' }),
   langs: Object.freeze(['en', 'zh']),
   title: Object.freeze({
-    en: Object.freeze({ ...Q.label, watching: 'Watching', ...ZONE.title }),
-    zh: Object.freeze({ in_progress: '进行中', blocked: '受阻', awaiting_review: '待复核', watching: '观察中', todo: '待办', needs: '需要你处理', running: '运行中' }),
+    en: Object.freeze({ ...Q.label, ...ZONE.title }),
+    zh: Object.freeze({ in_progress: '进行中', blocked: '受阻', awaiting_review: '待复核', watching: '观察中', needs: '需要你处理', running: '运行中' }),
   }),
   back: Object.freeze({ en: 'Back', zh: '返回' }),
   countLabel: Object.freeze({ en: (title, n) => title + ' (' + n + ')', zh: (title, n) => title + '（' + n + '）' }),
@@ -225,23 +228,37 @@ export const AUTO_JUDGE = Object.freeze({
 // BAR (the owner, 2026-12-06; supersedes HOME Q1 for Project pages): one group "Open tasks by status" in the Project summary,
 // a segment per non-zero open status in pulse order, named like its count legend: a disclosure button when the Project has
 // direct tasks in that status, else a span role img; sizes move over the move token. Test reading of "proportional".
+// v4 (the owner's answer 5, 2026-12-09): segments for in_progress, blocked and awaiting_review only; watching tasks are not
+// in the bar (no hatched segment) while the counts legend still lists Watching.
 export const BAR = Object.freeze({
   hook: Object.freeze({ bar: Q.hook.statusBar, segment: Q.hook.segment, legend: Q.hook.legend, count: 'data-count', expanded: V3.hook.expanded, controls: DISCLOSE.hook.controls, label: HOOK.ariaLabel, role: 'role' }),
   role: Object.freeze({ bar: 'group', still: 'img' }),
   label: 'Open tasks by status',
-  order: HOME.pulse,
-  name: (status, n) => ({ ...Q.label, watching: 'Watching' })[status] + ' (' + n + ')',
+  order: Object.freeze(['in_progress', 'blocked', 'awaiting_review']),
+  name: (status, n) => Q.label[status] + ' (' + n + ')',
   percent: /\d\s*%/,
   transition: Object.freeze({ ms: 160, easing: 'ease-out', property: /^(all|width|inline-size|flex|flex-grow|flex-basis|min-width|max-width)$/ }),
   perTaskTolerance: 0.1,
 })
 // Procedure §0 (the owner, 2026-12-06; the lead's copy): a step review's label, the final review's Approve, the card's
-// procedure line (a todo procedure task adds "staffing") and each step row [data-fishball-step=<id>] with its status chip.
+// procedure line and each step row [data-fishball-step=<id>] with its status chip. v4 removed the "· staffing" label.
 export const PROCEDURE_COPY = Object.freeze({
   reviewStage: (n, of, step) => 'Review stage ' + n + '/' + of + ': ' + step,
   accept: 'Accept',
   stage: (n, of) => 'Stage ' + n + '/' + of,
-  staffingSuffix: ' · staffing',
-  staffing: (n, of) => 'Stage ' + n + '/' + of + ' · staffing',
+  staffingSuffix: '· staffing',
   stepHook: 'data-fishball-step',
+})
+// Task Board v4 (docs/design/taskboard-v4, the owner's final answers of 2026-12-09): the watching kind's card (an eye "Watch"
+// badge, a chip "Watching" or "Fired", a watch line), no To do anywhere (`todo`: the removed copy), Send back's field hint.
+export const V4 = Object.freeze({
+  kind: Object.freeze({ work: 'work', watching: 'watching' }),
+  state: Object.freeze({ armed: 'armed', fired: 'fired' }),
+  hook: Object.freeze({ chip: 'data-fishball-status', watch: 'data-fishball-watch', condensed: 'data-condensed', placeholder: 'placeholder' }),
+  chip: Object.freeze({ en: Object.freeze({ watching: 'Watching', fired: 'Fired' }), zh: Object.freeze({ watching: '观察中', fired: '已触发' }) }),
+  badge: Object.freeze({ cls: 'fb-tb-watch-badge', text: 'Watch', icon: 'IconEyeOutlineRegular' }),
+  // The watch line: "Fired <time> · <hook title>" once fired, "<hook title> · next <time>" while armed (time: the board's clock).
+  line: Object.freeze({ fired: Object.freeze({ head: 'Fired ', tail: (title) => ' · ' + title }), armed: Object.freeze({ head: (title) => title + ' · next ' }) }),
+  todo: Object.freeze({ status: 'todo', en: 'To do', zh: '待办' }),
+  sendBack: Object.freeze({ action: 'send-back', hint: 'Reason or question for Fishball (the task goes back to In progress)' }),
 })

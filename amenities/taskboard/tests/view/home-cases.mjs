@@ -254,7 +254,7 @@ const rowPath = (row) => findAll([row], (n) => String(n.props?.className ?? '').
 
 /** R10 test data: groups coincide (every in_progress task runs a session and nothing else does, no blocked task needs the owner, Needs you holds only awaiting_review tasks), spread over Projects. */
 const COINCIDE = Object.freeze({ base: 400, step: 10, rows: ZONE.rows + 1, alone: 1, projects: Object.freeze([P.alpha, P.gamma, DEFAULT_PROJECT]) })
-const COINCIDE_TASK = Object.freeze({ in_progress: ZONE_TASK.running, blocked: ZONE_TASK.blocked, awaiting_review: ZONE_TASK.needs, watching: (n) => task(n, { status: 'watching' }), todo: (n) => task(n) })
+const COINCIDE_TASK = Object.freeze({ in_progress: ZONE_TASK.running, blocked: ZONE_TASK.blocked, awaiting_review: ZONE_TASK.needs, watching: (n) => task(n, { status: 'watching' }) })
 function coincideTasks() {
   return HOME.pulse.flatMap((status, i) => Array.from({ length: S.coincide[status] ? COINCIDE.rows : COINCIDE.alone }, (_, j) => {
     const p = COINCIDE.projects[j % COINCIDE.projects.length]
@@ -291,7 +291,7 @@ const backgroundProbe = (sel) => { const el = document.querySelector(sel); retur
 const selectorOf = (attr, value) => '[' + attr + '="' + value + '"]'
 
 export function registerHomeCases() {
-  caseTest('TBH-EP-01', 'cockpit vs Project page', '(updated, ZONE, BAR) Home: no breadcrumb, the sticky header holds the five pulse numerals with their counts, the zones in order (needs, running, blocked, projects, memos) with the memo, no Global procedures tile (the corner Procedures button instead), no task card, no unassigned section, no status bar or progress measure; a Project page (a tile pressed): the breadcrumb and the summary counts, no pulse, no zone (its status bar: TBBAR-*)', async (c) => {
+  caseTest('TBH-EP-01', 'cockpit vs Project page', '(updated, ZONE, BAR, v4) Home: no breadcrumb, the sticky header holds the four pulse numerals with their counts, the zones in order (needs, running, blocked, projects, memos) with the memo, no Global procedures tile (the corner Procedures button instead), no task card, no unassigned section, no status bar or progress measure; a Project page (a tile pressed): the breadcrumb and the summary counts, no pulse, no zone (its status bar: TBBAR-*)', async (c) => {
     const tab = await home(c)
     assert.deepEqual(tab.byAttr(V3.hook.breadcrumb), [], 'Home has no breadcrumb')
     const sticky = tab.byAttr(H.sticky)[0]
@@ -312,7 +312,7 @@ export function registerHomeCases() {
     assert.ok(tab.byAttr(H.count).length >= 1, 'and its summary counts')
     assert.deepEqual([tab.byAttr(H.pulse).length, tab.byAttr(H.zone).length], [0, 0], 'no pulse and no zone on a Project page')
   })
-  caseTest('TBH-DT-01', 'zones', '(updated, ZONE: each zone read whole, expanded when capped) Needs you holds exactly the awaiting_review task, the step in review, the session waiting for the owner and the unresolved userFeedback block; Running the task with a running session; Blocked the blocked step and the pending time hook; todo and watching tasks are in no zone; Approve only on the awaiting_review row and Approve step only on the step-review row (Q2), each posting its task and review id (in the expanded Needs you); a row\'s title quotes its task', async (c) => {
+  caseTest('TBH-DT-01', 'zones', '(updated, ZONE: each zone read whole, expanded when capped) Needs you holds exactly the awaiting_review task, the step in review, the session waiting for the owner and the unresolved userFeedback block; Running the task with a running session; Blocked the blocked step and the pending time hook; (v4) in_progress tasks with no session and watching tasks are in no zone; Approve only on the awaiting_review row and Approve step only on the step-review row (Q2), each posting its task and review id (in the expanded Needs you); a row\'s title quotes its task', async (c) => {
     const tab = await home(c)
     const approves = (rid) => { const row = tab.byAttr(H.row, rid)[0]; return [rid, [actionsIn(row, AP.action).length, actionsIn(row, HOME.action.approveStep).length]] }
     const seen = {}
@@ -470,11 +470,11 @@ export function registerHomeCases() {
   const REST = Object.freeze({ rest: true })
   const PROJECT_PAGE = Object.freeze({ project: true })
   const G = Object.freeze({
-    blocked: statusGroup('blocked'), inProgress: statusGroup('in_progress'), todo: statusGroup('todo'), zero: statusGroup('watching'),
+    blocked: statusGroup('blocked'), inProgress: statusGroup('in_progress'), review: statusGroup('awaiting_review'), zero: statusGroup('watching'),
     needs: zoneGroup(HOME.zone.needs), running: zoneGroup(HOME.zone.running), blockedZone: zoneGroup(HOME.zone.blocked),
   })
   const listed = (group, all = idsOf(ST_TASKS, group.key)) => Object.freeze({ group, all })
-  const L = Object.freeze({ blocked: listed(G.blocked), inProgress: listed(G.inProgress), todo: listed(G.todo), needs: listed(G.needs, NEEDS), running: listed(G.running, RUNNING), blockedZone: listed(G.blockedZone, BLOCKED) })
+  const L = Object.freeze({ blocked: listed(G.blocked), inProgress: listed(G.inProgress), review: listed(G.review), needs: listed(G.needs, NEEDS), running: listed(G.running, RUNNING), blockedZone: listed(G.blockedZone, BLOCKED) })
   const press = (group) => (tab) => pressGroup(tab, group)
   const pressListedHeading = (tab) => tab.press(headsOf(tab.byAttr(H.zone)[0])[0], 'the listed heading')
   const openRowProject = (tab) => clickAt(tab, rowPath(firstRow(tab, tab.byAttr(H.zone)[0])))
@@ -486,7 +486,7 @@ export function registerHomeCases() {
     ['Needs you heading, ×', [[press(G.needs), L.needs], [clearFilter, REST]]],
     ['Running heading (1 row), ×', [[press(G.running), L.running], [clearFilter, REST]]],
     ['Blocked heading (2 rows), the same heading', [[press(G.blockedZone), L.blockedZone], [press(G.blockedZone), REST]]],
-    ['Needs you heading, the To do numeral, ×', [[press(G.needs), L.needs], [press(G.todo), L.todo], [clearFilter, REST]]],
+    ['Needs you heading, the Awaiting review numeral, ×', [[press(G.needs), L.needs], [press(G.review), L.review], [clearFilter, REST]]],
     ['numeral, another numeral, that numeral again', [[press(G.blocked), L.blocked], [press(G.inProgress), L.inProgress], [press(G.inProgress), REST]]],
     ['a 0 numeral at rest', [[press(G.zero), REST]]],
     ['numeral, a 0 numeral', [[press(G.blocked), L.blocked], [press(G.zero), L.blocked]]],
@@ -507,7 +507,7 @@ export function registerHomeCases() {
       }
     })
   })
-  const unblocked = () => homeTasks().map((t) => (t.status === G.blocked.key ? { ...t, status: G.todo.key, version: 2, block: undefined, blockedReason: undefined, procedure: undefined } : t))
+  const unblocked = () => homeTasks().map((t) => (t.status === G.blocked.key ? { ...t, status: G.inProgress.key, version: 2, block: undefined, blockedReason: undefined, procedure: undefined } : t))
   const EMPTIED = Object.freeze([
     ['its numeral', press(G.blocked)],
     ['the ×', clearFilter],
@@ -549,7 +549,7 @@ export function registerHomeCases() {
       assertFocus(tab, lands(tab), label)
     })
   })
-  caseTest('TBH-SHARE-DT-02', 'numeral vs heading', 'R10 with coinciding groups (every in_progress task runs a session and nothing else does; no blocked task needs the owner; Needs you is the awaiting_review tasks, ' + COINCIDE.rows + ' each over Projects), for every open status: its numeral lists it (R3, Approve on every awaiting_review row); in_progress / Running, blocked / Blocked and awaiting_review / Needs you list the same outcome by numeral and by heading (sections, pressed heading, ×, row ids in order, Approve per row, no peek, ' + MOTION.cls.enter + ', count, no tile or memo, the pulse), title and zone name aside; × and a second press return the same zones as at rest on both paths; watching and to do (no zone) by their numeral alone', async (c) => {
+  caseTest('TBH-SHARE-DT-02', 'numeral vs heading', 'R10 with coinciding groups (every in_progress task runs a session and nothing else does; no blocked task needs the owner; Needs you is the awaiting_review tasks, ' + COINCIDE.rows + ' each over Projects), for every open status: its numeral lists it (R3, Approve on every awaiting_review row); in_progress / Running, blocked / Blocked and awaiting_review / Needs you list the same outcome by numeral and by heading (sections, pressed heading, ×, row ids in order, Approve per row, no peek, ' + MOTION.cls.enter + ', count, no tile or memo, the pulse), title and zone name aside; × and a second press return the same zones as at rest on both paths; watching (no zone) by its numeral alone', async (c) => {
     const tasks = coincideTasks()
     await inputs(HOME.pulse.map((s) => [s, s]), async (label, status) => {
       const tab = await home(c, tasks)
