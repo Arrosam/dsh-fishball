@@ -85,6 +85,18 @@ export const REASON = Object.freeze({
   claimTurnEnded: 'claim-turn-ended',
   /** Every attempt to present the event failed; Fishball got a notice instead (decision 3.A). */
   presentGivenUp: 'present-given-up',
+  /**
+   * An answerable event whose request (`payload.approvalId`, same target epoch) Fishball already
+   * holds at this revision or a newer one: waiting for a hand-over, handed over, or admitted. It is
+   * never presented again, so one request wakes Fishball once.
+   */
+  duplicateOffer: 'duplicate-offer',
+  /**
+   * A waiting (not yet handed over) answerable event replaced by a newer revision of the same
+   * request (a connector re-issue): only the newest offer id is still answerable, so only it is
+   * presented.
+   */
+  supersededOffer: 'superseded-offer',
 })
 
 /**

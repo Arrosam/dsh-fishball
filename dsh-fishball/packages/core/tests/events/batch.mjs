@@ -24,7 +24,7 @@ import test from 'node:test'
 import { caseName } from 'fishball-test-helpers/cases'
 import { ledgerStates } from './crash.mjs'
 import { CORE, DSH, EVENT_TYPE, FIXTURE, WAIT, WAKE_CONTRACT, WAKE_REQUIRED as R, wakeMs as ms } from './constants.mjs'
-import { busyGate, contributedType, eventually, fakeClock, makeEvent, newRoot, openWorld, removeRoot, startBusy, worldFor } from './world.mjs'
+import { busyGate, contributedType, deliveries, eventually, fakeClock, makeEvent, newRoot, openWorld, removeRoot, startBusy, turns, worldFor } from './world.mjs'
 
 const T = { timeout: WAIT.testMs }
 const ID = Object.freeze({
@@ -45,9 +45,6 @@ async function batchWorld(t, { config = WAKE_CONTRACT.config(), clock = fakeCloc
 
 // ---------------------------------------------------------------------------------------------- oracles
 const json = (v) => JSON.stringify(v)
-/** Core's deliveries: durable user messages of the Fishball session whose source is core's event kind. */
-const deliveries = async (world) => (await world.sessionLog()).filter((e) => e.type === DSH.userMessage && e.data?.source?.kind === DSH.eventSource)
-const turns = async (world) => (await world.sessionLog()).filter((e) => e.type === DSH.turnStart).length
 const holds = (delivery, event) => json(delivery.data).includes(event.marker)
 const ackCount = (world, event) => world.link.state().acked[event.eventId] ?? 0
 /** Core has taken the event (recorded and acked; delivery.add runs before the ack). */

@@ -101,6 +101,8 @@ export const DSH = Object.freeze({
   eventSource: 'fishball-event',
   turnEnd: 'turn/end',
   preStep: 'agent/pre-step',
+  /** dsh-agent `PreStepDecision` kind of a step that enters with its (possibly replaced) messages. */
+  enterStep: 'enter',
   /** dsh-agent's live notice of an agent's status change (`idle` ⇄ `running`). */
   agentStatus: 'agent/status',
   running: 'running',

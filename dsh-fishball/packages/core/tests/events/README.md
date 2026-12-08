@@ -19,6 +19,8 @@ presenter retry and give-up, recovery after a crash, MULTI-1's per-target tuples
 | [r3-redeliver.mjs](<r3-redeliver.mjs>) | R3-CORE-EVT-REDELIVER-ST-01 (teardown redelivery drops retired epochs; unit level) |
 | [r3-silent-backlog.mjs](<r3-silent-backlog.mjs>) | R3-CORE-EVT-SILENT-BVA-01 (150 000 silent events ride along; unit level) |
 | [r3-ledger-retention.mjs](<r3-ledger-retention.mjs>) | R3-CORE-LEDGER-RETENTION-ST-01 (prune reads the table only once a record may have expired; unit level) |
+| [offer-dedupe.mjs](<offer-dedupe.mjs>) | DUP-OFFER-DT-01, -EP-01, -EP-02, -ST-01, -ST-02 (one request, one wake, 2026-12-08: duplicate and superseded offers; unit level), -UC-01 (system) |
+| [handover-wake.mjs](<handover-wake.mjs>) | HANDOVER-WAKE-BVA-01, -ST-01, -DT-01, -EP-01 (one pending busy retry per agent; unit level) |
 
 ## How it is observed
 
@@ -36,7 +38,7 @@ Crash rows ([crash.mjs](<crash.mjs>), [retired.mjs](<retired.mjs>)) SIGKILL a re
 reopen the same root in a second one (the child inherits FBTEST_DSH_VERSION). Wake batching runs on an
 injected fake clock (`fakeClock`); one row keeps the real clock.
 
-The R3-CORE rows (r3-*.mjs), batch-unit.mjs and discard-unit.mjs are unit level instead: [unit-fakes.mjs](<unit-fakes.mjs>) composes core's real
+The R3-CORE rows (r3-*.mjs), batch-unit.mjs, discard-unit.mjs, offer-dedupe.mjs (but its system row) and handover-wake.mjs are unit level instead: [unit-fakes.mjs](<unit-fakes.mjs>) composes core's real
 ledger and delivery list over a Map-backed KvTable, fake quiet-window timers and a fake agent that plays
 DSH's claim, turn-end and idle events.
 

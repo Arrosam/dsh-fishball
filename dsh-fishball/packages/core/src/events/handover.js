@@ -33,12 +33,19 @@ function claimVerdict(end) {
  * Runs `job` under the agent's true-idle maintenance and returns its promise, or `undefined` when
  * another owner holds the agent (a turn, or another plugin's maintenance, which emits no status
  * edge); `retry` then runs once the agent is idle again (dsh-agent runMaintenance contract).
+ * One retry per agent is pending at a time (`waiting`): while a slow model keeps a turn running,
+ * every refused hand-over used to queue one more `whenIdle` retry, and they all fired at the one
+ * idle edge as a burst of wakes. One is enough: it hands over again, and a refusal re-arms it.
  */
-function whenTrulyIdle(agent, job, retry) {
+function whenTrulyIdle(agent, job, retry, waiting) {
   try {
     return agent.runMaintenance(job)
   } catch {
-    void agent.whenIdle().then(retry)
+    if (!waiting.has(agent)) {
+      waiting.add(agent)
+      // Cleared on either outcome, so a rejected wait never blocks the agent's later retries.
+      void agent.whenIdle().finally(() => waiting.delete(agent)).then(retry)
+    }
     return undefined
   }
 }
@@ -69,6 +76,8 @@ function whenTrulyIdle(agent, job, retry) {
  */
 export function createHandover({ isMine, admitted, dropped, redeliver, idle, closed, flush, preStep }) {
   const watched = new WeakSet()
+  // Agents with a hand-over retry pending (whenTrulyIdle).
+  const retrying = new WeakSet()
   // messageId → the agent whose turn claimed it and has not admitted it yet.
   const claimed = new Map()
   // Message ids core itself is removing (a stale copy before a hand-over; see `handOver`).
@@ -129,7 +138,7 @@ export function createHandover({ isMine, admitted, dropped, redeliver, idle, clo
       return whenTrulyIdle(agent, async () => {
         for (const id of stale) removeCopy(agent, id)
         agent.followup(message)
-      }, () => { if (!closed()) idle() })
+      }, () => { if (!closed()) idle() }, retrying)
     },
     /**
      * A message the owner put into one of `agent`'s steps itself (a pre-step listener), with no

@@ -34,11 +34,13 @@ const epochOf = (source) => JSON.stringify([source.targetId, source.endpointEpoc
 /**
  * A Map-backed KvTable. `reads` counts `entries()` calls; `failDeletes(n)` rejects the next n deletes.
  * `update` computes the new value at once and stores it a microtask later, as DSH's write chain
- * stores it only after its asynchronous write.
+ * stores it only after its asynchronous write. `holdUpdates(matches)` keeps every later update whose
+ * new value `matches` from being stored until the returned `release()` (a write still in flight).
  */
 export function memoryTable(records = []) {
   const rows = new Map(records.map((record) => [record.key, record]))
   let failing = 0
+  let hold
   const table = {
     reads: 0,
     get: (key) => rows.get(key),
@@ -46,6 +48,7 @@ export function memoryTable(records = []) {
     async put(key, value) { rows.set(key, value) },
     async update(key, next) {
       const value = next(rows.get(key))
+      if (hold?.matches(value)) await hold.released
       await Promise.resolve()
       rows.set(key, value)
     },
@@ -54,6 +57,11 @@ export function memoryTable(records = []) {
       rows.delete(key)
     },
     failDeletes(n) { failing = n },
+    holdUpdates(matches) {
+      const gate = Promise.withResolvers()
+      hold = { matches, released: gate.promise }
+      return () => { hold = undefined; gate.resolve() }
+    },
     keys: () => [...rows.keys()],
   }
   return table
@@ -107,6 +115,16 @@ export function fakeAgent() {
     },
     /** That turn ends cancelled by `cause` (`turn/end` aborted, its `reason` the cause). */
     endTurn(cause) { agent.endTurnWith({ kind: DSH.ended.aborted, reason: cause }) },
+    /**
+     * A model step of the running turn carrying `messages` (DSH `agent/pre-step`, a waterfall):
+     * resolves the decision the listeners leave (`{kind: 'enter', messages}` when none replaces it).
+     */
+    step(messages) {
+      const payload = { agent, messages, signal: new AbortController().signal }
+      const chain = listeners.get(DSH.preStep) ?? []
+      const run = (i) => (i < chain.length ? chain[i](payload, () => run(i + 1)) : Promise.resolve({ kind: DSH.enterStep, messages }))
+      return run(0)
+    },
     /** The agent is truly idle again (`whenIdle` resolves, `agent/status` idle). */
     becomeIdle() {
       agent.busy = false
@@ -119,28 +137,35 @@ export function fakeAgent() {
   return agent
 }
 
+/** The eventIds a message core handed over carries (its `source.events` references), in order. */
+export const eventIdsOf = (message) => message.source.events.map((ref) => ref.eventId)
+
 /** The model-facing content of one event: its type and id (the id is the case's marker). */
 const presentEvent = (event) => [{ type: 'text', text: `${event.type} ${event.eventId}` }]
 
 /**
  * Core's ledger and delivery list over fakes; `batching` is the wake settings the delivery reads
  * (one object, read live: a row may change its fields between events); `timers` its quiet-window timers.
+ * `present(event, base)` gives the model-facing content (`base` is the default one; a row may throw
+ * instead: `presented` lists only the presentations that succeeded); `delay` is the delivery's wait
+ * between presentation attempts (the product's real wait when absent); `table` the ledger's KvTable
+ * (a restart opens a second delivery over the first one's table).
  * `record(event, source)` writes the event's ledger record in state `fishball` (accepted for
  * Fishball) and returns it, for `delivery.add`. `retire(source)` retires that target epoch as core
  * does: `live` answers false for it from then on, and `delivery.retire` is told.
  */
-export async function openDelivery({ batching, timers = fakeTimers() }) {
+export async function openDelivery({ batching, timers = fakeTimers(), present = (event, base) => base(event), delay, table = memoryTable() }) {
   const [{ createDelivery }, { createLedger }] = await Promise.all([eventsModule('delivery.js'), eventsModule('ledger.js')])
-  const ledger = createLedger(memoryTable(), Date.now)
+  const ledger = createLedger(table, Date.now)
   const agent = fakeAgent()
   const retired = new Set()
   const presented = []
   const live = (source) => !retired.has(epochOf(source))
   const fishball = {
     activate: async () => agent,
-    present: (event) => { presented.push(event.eventId); return presentEvent(event) },
+    present: (event) => { const content = present(event, presentEvent); presented.push(event.eventId); return content },
   }
-  const delivery = createDelivery({ ledger, fishball, live, batching: () => batching, timers })
+  const delivery = createDelivery({ ledger, fishball, live, batching: () => batching, timers, ...(delay === undefined ? {} : { delay }) })
   return {
     ledger, agent, timers, delivery, presented,
     async record(event, source) {

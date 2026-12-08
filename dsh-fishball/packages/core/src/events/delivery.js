@@ -20,6 +20,22 @@
  * applies to every record in it. Records recovered at a start, and a batch handed back by an owner
  * teardown, already waited their window: they are due at the next idle.
  *
+ * One request, one wake (the user, 2026-12-08: a slow model made one permission request reach
+ * Fishball two or three times, under different event ids with one `approvalId`): an answerable
+ * event (one with an `offer`) is matched to the others of its request by its target epoch and
+ * `payload.approvalId`, and only the newest revision is presented, once (`dedupeOffer`):
+ * - a revision Fishball already holds (waiting, handed over or admitted), or an older one, is a
+ *   duplicate and is discarded (`REASON.duplicateOffer`) without being presented;
+ * - a newer revision (the connector's re-issue, whose offer id is the only one still answered)
+ *   replaces an older one still waiting for a hand-over (`REASON.supersededOffer`). An older one
+ *   already handed over (or in an earlier process's inbox copy) is left to its own outcome: the
+ *   model may have seen it.
+ * A duplicate of a record handed over but not yet admitted is discarded too; if that record's turn
+ * then ends unadmitted, the request is not lost: it stays live at the connector, and the
+ * undecided-request reminder (manager/pending-requests.js) lists it after the next work turn.
+ * Records recovered at a start are not matched against each other (each is delivered once, as
+ * before), but they and the earlier run's admitted records count as held for later arrivals.
+ *
  * Why hold instead of queueing into DSH's inbox: a `followup` queued on a busy agent is lost when
  * the user then stops cleanly or the owner disposes the agent (S2 rows 12, 13), and a restored
  * pending input never wakes by itself. Inside `runMaintenance` the followup only latches the wake;
@@ -84,6 +100,19 @@ function extract(list, take) {
   return taken
 }
 
+/**
+ * An answerable record's request id (the header's "one request, one wake"): the descriptor's
+ * `approvalId`, which every revision of one request keeps (K1 offer id `<approvalId>.r<revision>`);
+ * undefined for any other event.
+ */
+const requestOf = (record) => (record.event.offer !== undefined && typeof record.event.payload?.approvalId === 'string' ? record.event.payload.approvalId : undefined)
+const revisionOf = (record) => record.event.offer.revision
+/** One request's key: its target epoch too, since two targets' (or epochs') ids are unrelated. */
+const requestKeyOf = (record) => {
+  const request = requestOf(record)
+  return request === undefined ? undefined : JSON.stringify([record.event.source.targetId, record.event.source.endpointEpoch, request])
+}
+
 /** The global timers; each handle is unref'd where it is armed (see `arm`). */
 const GLOBAL_TIMERS = Object.freeze({ setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (handle) => clearTimeout(handle) })
 
@@ -137,6 +166,15 @@ export function createDelivery({ ledger, fishball, logger, delay = realDelay, li
   const backingOff = new Set()
   /** keys whose content is the given-up notice (decision 3.A); their ledger reason says so. */
   const givenUp = new Set()
+  /**
+   * request key (`requestKeyOf`) → record key → `{revision, admitted}` of every answerable record
+   * Fishball holds: tracked by this generation, or admitted (this run, or a run before, read once at
+   * recovery). Kept in memory, not read from the ledger at each event: an admission is marked here
+   * when it is observed, before its ledger write lands, so a copy arriving in between is still a
+   * duplicate; and no event scans the whole ledger. Admitted entries stay for the run (a few per
+   * request, and requests are rare next to the silent backlog).
+   */
+  const offers = new Map()
   /** Ledger writes of admissions not yet durable; the flush checkpoint waits for them. */
   const writes = new Set()
   let window
@@ -152,6 +190,48 @@ export function createDelivery({ ledger, fishball, logger, delay = realDelay, li
   const isWake = (key) => classes.get(key) !== WAKE.class.silent
   const wakeCount = (keys) => keys.filter(isWake).length
 
+  /** Whether a record is in a message already handed to the agent, or in a copy pending in its inbox. */
+  const isHanded = (key) => [...handed.values()].some((batch) => batch.keys.includes(key)) || [...copies.values()].some((keys) => keys.includes(key))
+
+  /** Record that Fishball holds an answerable record (`offers`); any other record is ignored. */
+  function holdOffer(record, admitted) {
+    const request = requestKeyOf(record)
+    if (request === undefined) return
+    if (!offers.has(request)) offers.set(request, new Map())
+    offers.get(request).set(record.key, { revision: revisionOf(record), admitted })
+  }
+
+  /** A record leaves `offers` when it stops being held, unless it was admitted (then it stays held). */
+  function releaseOffer(key) {
+    const record = ledger.get(key)
+    const request = record === undefined ? undefined : requestKeyOf(record)
+    const held = offers.get(request)
+    if (held?.get(key)?.admitted !== false) return
+    held.delete(key)
+    if (held.size === 0) offers.delete(request)
+  }
+
+  /**
+   * One request, one wake (the header): decides a just-accepted answerable record against the
+   * records of its request Fishball holds (`offers`).
+   * @returns whether `record` is a duplicate (then discarded here and never tracked).
+   */
+  function dedupeOffer(record) {
+    const held = offers.get(requestKeyOf(record))
+    if (held === undefined) return false
+    if ([...held.values()].some(({ revision }) => revision >= revisionOf(record))) {
+      void finish(record.key, STATE.discarded, REASON.duplicateOffer)
+      return true
+    }
+    // Every held record is an older revision now. Deleting while iterating a Map is safe.
+    for (const [key, { admitted }] of held) {
+      if (admitted || isHanded(key)) continue
+      untrack(key)
+      void finish(key, STATE.discarded, REASON.supersededOffer)
+    }
+    return false
+  }
+
   /** Every record key a message of core's carries, or undefined when the message is not core's. */
   function keysOf(messageId) {
     return handed.get(messageId)?.keys ?? copies.get(messageId) ?? (tracked.has(messageId) ? [tracked.get(messageId)] : undefined)
@@ -163,6 +243,7 @@ export function createDelivery({ ledger, fishball, logger, delay = realDelay, li
     if (tracked.has(messageId)) return false
     tracked.set(messageId, key)
     classes.set(key, classOf(wakeSettings(batching()), ledger.get(key).event.type))
+    holdOffer(ledger.get(key), false)
     return true
   }
 
@@ -175,6 +256,7 @@ export function createDelivery({ ledger, fishball, logger, delay = realDelay, li
 
   /** Forget a record everywhere this generation holds it (a handed batch keeps its own list). */
   function untrack(key) {
+    releaseOffer(key)
     tracked.delete(messageIdOf(key))
     classes.delete(key)
     backingOff.delete(key)
@@ -215,6 +297,8 @@ export function createDelivery({ ledger, fishball, logger, delay = realDelay, li
     release(messageId)
     for (const key of keys) {
       const reason = reasonOf(key)
+      // Held as admitted from now on, before the ledger write lands (`offers`).
+      if (state === STATE.admitted) holdOffer(ledger.get(key), true)
       untrack(key)
       void finish(key, state, reason)
     }
@@ -504,7 +588,8 @@ export function createDelivery({ ledger, fishball, logger, delay = realDelay, li
      * the first record of a buffer starts following the agent.
      */
     add(record) {
-      if (closed || !track(record.key)) return
+      if (closed || isTracked(record.key) || dedupeOffer(record)) return
+      track(record.key)
       if (buffer.length === 0) void follow(record)
       if (collect(record.key, wakeSettings(batching()), true) || window === undefined) void drain()
     },
@@ -523,6 +608,8 @@ export function createDelivery({ ledger, fishball, logger, delay = realDelay, li
       const mine = []
       try {
         const retired = []
+        // An earlier run's admissions still count as held (`offers`): a late copy stays a duplicate.
+        for (const record of ledger.inOrder([STATE.admitted])) holdOffer(record, true)
         for (const record of ledger.inOrder([STATE.fishball])) {
           if (!live(record.event.source)) retired.push(messageIdOf(record.key))
           else if (track(record.key)) mine.push(record.key)

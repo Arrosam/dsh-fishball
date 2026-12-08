@@ -39,6 +39,10 @@ export const removeRoot = (root) => ROOTS.remove(root)
 /** Core's acceptance-ledger record of `event` from `source` (MULTI-0 TARGETS.key tuple), or undefined. */
 export const ledgerRecord = (world, source, event) =>
   world.ctx.storageDomain.get(CORE.ledger.domain)?.table(CORE.ledger.table)?.get(keyOf(TARGETS.key.kind.event, source, event.eventId))
+/** Core's deliveries: durable user messages of the Fishball session whose source is core's event kind. */
+export const deliveries = async (world) => (await world.sessionLog()).filter((e) => e.type === DSH.userMessage && e.data?.source?.kind === DSH.eventSource)
+/** The turns the Fishball session started (durable `turn/start`). */
+export const turns = async (world) => (await world.sessionLog()).filter((e) => e.type === DSH.turnStart).length
 
 /**
  * The messages of every unhandledRejection raised while `act` runs and `drain()` then lets its
