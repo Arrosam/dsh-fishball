@@ -3,13 +3,13 @@
 // is the unit rules table's; W3 unknown holds it: owner-waiting TBOW-DT-01 (TBW8-*).
 import assert from 'node:assert/strict'
 import { until } from 'fishball-test-helpers/wait'
-import { CLOSING, CODE, FIXTURE, OPEN_STATUSES, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, WAITING, WAKE_TEXT } from './system/constants.mjs'
+import { CLOSING, CODE, FIXTURE, OPEN_STATUSES, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, WAITING, WAKE_ENTRY } from './system/constants.mjs'
 import { statusChange, refused, row, inputs, sessionOf, setWorker, worker } from './system/cases.mjs'
 import { answered, ask, blockedByWait, stateIs, taskAt, waitingFrom, whenBlocked } from './system/waiting.mjs'
 import { json, sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-waiting')
-const wakesOf = async (tb, id, from) => (await tb.noticesOf(id, from)).filter((n) => n.wake === true && String(n.text).includes(WAKE_TEXT.inProgress))
+const wakesOf = async (tb, id, from) => (await tb.noticesOf(id, from)).filter((n) => n.wake === true && WAKE_ENTRY.has(n.text, STATUS.inProgress))
 /** W9: the number of activity lines logging from → to. */
 const transitions = (t, from, to) => (t?.activity ?? []).filter((a) => json(a).includes(WAITING.transition(from, to))).length
 const sorted = (list) => [...list].sort()
