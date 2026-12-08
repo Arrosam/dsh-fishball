@@ -1,15 +1,15 @@
-# Connector MCP exposure and one-time QR pairing — design draft (M3)
+# Connector MCP exposure and QR phone pairing — design (M3)
 
-> **给 owner 的说明（先批设计，再开发）**
-> 1. **MCP 传输不用新做**：connector 已经在主 DSH 的 web 端口上提供 **Streamable HTTP** MCP（`/api/agent/mcp`，协议 `2026-07-28`，Bearer + OAuth）。手机 App 是原生客户端，正好适用（它拒绝带 `Origin` 的请求，只挡网页/WebView）。stdio 不适用：手机无法启动电脑上的进程。
-> 2. **要新做的只有三件事**：connector 设置里的 **Public MCP URL**（公网地址，二维码用它）；**一次性配对票据**（5 分钟、只能用一次、只存在内存里，不含任何可重复使用的东西）；设置页 **Tokens** 卡里的 **Pair phone** 对话框（显示二维码、倒计时、配对结果）。
-> 3. **重要的事实出入**：staging 上 connector **没有**打开 Cloudflare 隧道的功能（connector README 原话："The connector has no tunnel feature of its own"），我在所有本地分支里也没找到。之前的决定（研究报告 Q3）是**你自己运行**的隧道主机名（如 `dsh.areel.org`）+ Cloudflare Access。本设计按这个来：connector 只**知道**公网 URL，不**开**隧道。见 Q1。
-> 4. 手机扫码后用票据换到一个**新的、只属于这台手机**的 token 条目（"Fishball Mobile · <设备>"），并以 **Fishball Mobile** 配对。撤销就是现有的 Off / Delete。
-> 5. 需要你回答的问题见 §9（Q1–Q7），每题已作为决策卡片单独发给你；Q6、Q7 是复审时新发现的。
+> **给 owner 的说明**
+> 1. 7 个问题你都已回答（决策卡 question-882e936b），记录在 §9 “Decisions made”；正文已按你的答案改写，覆盖了草稿里的推荐方案。
+> 2. **隧道由 connector 自己启动和看管**（`cloudflared`）：打开 **Pair phone** 或已有手机令牌时启动，崩溃自动重启，没有手机需要时停止。Cloudflare 凭据文件的位置写在 connector 设置里（不进仓库）。见 §3。
+> 3. **二维码里就是 connector 的连接 token + 公网隧道 URL**，不过期；一个 token 一个二维码；扫码并连上就算配对，之后这个 token 只认这台手机；在设置里 Off / Delete 就作废。**安全后果**：被拍下的二维码在撤销前等于一把完整权限的钥匙——你已接受（§6.1）。
+> 4. 不做 Cloudflare Access 旁路；隧道只是普通 HTTPS，只放行 `/api/agent/*` 的几条路径，靠 connector 自己的 OAuth 和限流保护。
+> 5. M3 = P1–P3，用 curl 模拟手机验收；P4（真机/模拟器端到端）移到 App 里程碑。
 
-Status: **draft, waiting for the owner's approval. No product code.** Branch `design/connector-mcp-qr` from local `staging` 811673c6 (the brief named 09912737; `staging` fast-forwarded to 811673c6 with `fishball-identity-name` before this branch was cut, and nothing in that merge touches this design).
-Procedure: the standard feature procedure (design first → owner approval → phases, each with black-box tests by a separate subagent, an independent review and a local commit).
-Clickable mockup: [mockup/index.html](<mockup/index.html>) (screenshots in [mockup/screens/](<mockup/screens/>)).
+Status: **owner decisions recorded 2026-12-09 (card question-882e936b); P1–P3 implemented on this branch.** Branch `design/connector-mcp-qr` from local `staging` 811673c6.
+Procedure: the standard feature procedure (design → owner decisions → phases, each with black-box tests by a separate subagent, an independent review and a local commit).
+Clickable mockup: [mockup/index.html](<mockup/index.html>) (screenshots in [mockup/screens/](<mockup/screens/>)). The mockup predates the decisions: its countdown, "expired" and "New code" states are obsolete (§4.1 is authoritative).
 
 Inputs this builds on:
 
@@ -21,14 +21,16 @@ Inputs this builds on:
 
 ## 1. Goal and non-goals
 
-**Goal.** The owner opens the connector's settings on the computer, presses **Pair phone**, and scans the QR with the Fishball phone app. The app then talks to the main DSH's connector over the internet as its own agent named **Fishball Mobile**, with nothing reusable ever shown on the screen.
+**Goal.** The owner opens the connector's settings on the computer, presses **Pair phone**, and scans the QR with the Fishball phone app. The app then talks to the main DSH's connector over the internet, through a Cloudflare tunnel the connector runs itself, as its own agent named **Fishball Mobile**, with full power (Q7).
 
 **Non-goals.**
 
 - The phone app itself (scanner, Keystore, manager loop). This milestone delivers the computer side and a written contract the app follows (§5.4).
-- Opening or supervising a tunnel from the connector (see Q1).
+- Creating the Cloudflare tunnel, its DNS route or the Cloudflare account login: one-time owner setup with `cloudflared` (§3.2). The connector *runs* the tunnel; it does not *create* it.
 - Changing the Fishball child's `fb.areel.org` edge. That edge serves the *Fishball web page* with the owner cookie; the phone app is an *MCP agent* of the *main* DSH. Different doors (research §3.4).
+- Cloudflare Access in front of the phone's paths (Q2).
 - Push / wake-up (FCM) and `session_set_model`. Later milestones.
+- P4, the end-to-end run with a scanning app (Q6): moved to the App milestone.
 
 ---
 
@@ -39,15 +41,14 @@ Inputs this builds on:
 | The connector serves MCP over **Streamable HTTP** at `/api/agent/mcp` on DSH's own web listener, protocol revision `2026-07-28` only. No stdio transport | README "What it serves"; `mcp-schema/constants.js` `PATHS` |
 | OAuth 2.1 authorization server at `/api/agent/oauth`; token endpoint `/api/agent/oauth/token`; RFC 9728 and RFC 8414 metadata under `/.well-known/…` | same |
 | **Machine clients** use `client_credentials`: client id = the agent's own id (1–64 of `[A-Za-z0-9_-]`), secret = the `dsht_…` token, `resource` = the MCP URL. First access token is pair-only; one `pair` call binds the id; access tokens last 1 h, no refresh token | README "Connect an agent"; `src/mcp/oauth/client-credentials.js` |
+| Once an entry is paired, its token presented with any other client id gets only a pair-only token (`id-mismatch`) and `pair` answers `already-paired`: "a token serves one agent" | `src/pairs/power.js`; README "Tokens" |
 | Any request with an `Origin` header is refused. A native app sends none; a PWA/WebView cannot use this door | README "What it serves" |
-| The issuer, the canonical MCP URI and the access token's audience are built from the request's **`Host`** (never a forwarded header). A non-loopback host is taken as `https:` (reached only through the user's TLS tunnel) | `src/mcp/oauth/origin.js` |
+| The issuer, the canonical MCP URI and the access token's audience are built from the request's **`Host`** (never a forwarded header). A non-loopback host is taken as `https:` | `src/mcp/oauth/origin.js` |
 | A non-loopback `Host` must be in DSH's `--trusted-host` list, else refused | README "Plain http only on loopback"; `src/mcp/http/gate.js` |
-| **The connector has no tunnel feature of its own** | README line 248 |
-| Token values are generated only by the connector (`create(label)` for the settings page, `createHosted` for the instance), shown once, stored only as a SHA-256 digest. Off / Delete revoke (generation bump) and return the agent's sessions to the owner | `src/tokens/registry.js`; README "Tokens" |
-| The token endpoint has a grant registry (`register(handler)`), a per-address refusal ceiling and the shared failure limiter, tuned for "everyone behind a tunnel shares one address" (security review 2026-12-08 F1) | `src/mcp/oauth/token-endpoint.js` |
+| Before M3 the connector had no tunnel feature of its own | README (before this branch) |
+| Token values are generated only by the connector, shown once, stored only as a SHA-256 digest. Off / Delete revoke (generation bump) and return the agent's sessions to the owner | `src/tokens/registry.js`; README "Tokens" |
+| The token endpoint has a per-address refusal ceiling and the shared failure limiter, tuned for "everyone behind a tunnel shares one address" (security review 2026-12-08 F1) | `src/mcp/oauth/token-endpoint.js` |
 | Agent names are unique per connector, case-insensitive; a clashing `pair({name})` still pairs and gets a generated readable name | README "Hand over"; `src/pairs/names.js` |
-| The settings page's **New token** shows the value once with Copy/Done, through an owner-only route answered `no-store` | `src/settings-page/routes.js`; `client.js` `NewTokenPanel` |
-| No QR code anywhere in the repo | research §3.1 |
 
 ---
 
@@ -55,71 +56,72 @@ Inputs this builds on:
 
 ### 3.1 Transport decision
 
-**Streamable HTTP, the endpoint that already exists.** Nothing about the transport changes.
+**Streamable HTTP, the endpoint that already exists.** stdio needs the client to spawn the server (impossible from a phone); the legacy HTTP+SSE transport is not offered. The phone sees exactly the tool list any agent sees and only the sessions it manages.
 
-- stdio needs the client to spawn the server as a child process: impossible from a phone.
-- The legacy HTTP+SSE transport is not offered by the connector (only revision `2026-07-28`), and the Koog/Ktor MCP client the app plans to use speaks Streamable HTTP.
-- Events keep their current shape: the app opens `subscriptions/listen` on `dsh-agent://events` while in the foreground and drains with `inbox_poll` / `inbox_ack` after a wake-up.
-- The phone sees exactly the tool list any agent sees, contributed `<namespace>.<tool>` tools included, and only the sessions it manages.
-
-### 3.2 The public route (owner's environment)
+### 3.2 The public route: a tunnel the connector supervises (Q1)
 
 ```mermaid
 flowchart LR
-  Phone["Fishball phone app<br/>(native, no Origin)"] -- "HTTPS<br/>Host: dsh.areel.org" --> CFA["Cloudflare Access<br/>(service token; §6.2)"]
-  CFA --> Tun["cloudflared<br/>(owner-run)"]
-  Tun -- "http://127.0.0.1:&lt;DSH port&gt;<br/>Host preserved" --> DSH["Main DSH web listener"]
+  Phone["Fishball phone app<br/>(native, no Origin)"] -- "HTTPS<br/>Host: dsh.areel.org" --> CF["Cloudflare edge"]
+  CF --> Tun["cloudflared<br/>(child process of the connector)"]
+  Tun -- "http://127.0.0.1:&lt;DSH port&gt;<br/>Host preserved, phone paths only" --> DSH["Main DSH web listener"]
   DSH --> Conn["dsh-agent-connector<br/>/api/agent/*"]
 ```
 
-Owner-side requirements (documented in the connector README, checked by the page where possible):
+**One-time owner setup** (documented in the connector README "Pair a phone"; the connector never logs in to Cloudflare):
 
-1. A tunnel hostname (for example `dsh.areel.org`) to the **main** DSH's port, with ingress for exactly these paths and nothing else (no `/`, no other `/api`, no approval port — machine clients never use the approval page):
-   - `/api/agent/mcp`
-   - `/api/agent/oauth/token`
-   - `/api/agent/oauth/ticket` (new, §5.3)
-   - `/.well-known/oauth-protected-resource/api/agent/mcp`
-   - `/.well-known/oauth-authorization-server/api/agent/oauth`
-2. The tunnel must **preserve the `Host` header** (no `httpHostHeader` rewrite). The audience check compares `resource` with `https://<Host>/api/agent/mcp`; a rewritten Host makes every token request `invalid_target`.
-3. The hostname in DSH's `--trusted-host`.
+1. `cloudflared tunnel login`, `cloudflared tunnel create <name>` (writes `~/.cloudflared/<tunnel-id>.json`), `cloudflared tunnel route dns <name> <public host>`.
+2. Start DSH with `--trusted-host <public host>`.
+3. In the connector's settings, **Advanced → Phone**: **Public MCP URL** `https://<public host>/api/agent/mcp` and **Tunnel credentials file** (the JSON path from step 1). **cloudflared** (the program) is optional: empty runs `cloudflared` from `PATH`.
 
-### 3.3 New setting: **Public MCP URL**
+**Where the Cloudflare credentials live.** The connector's settings (DSH profile, never a repository file) hold only the *location* of the credentials file `cloudflared tunnel create` wrote; the tunnel secret stays in that file (`~/.cloudflared`, outside every repository) and never enters DSH's settings document, the settings page, logs or the QR. The connector reads only its `TunnelID` field.
 
-The connector cannot learn its public address from a request (only the owner's tunnel knows it), and the QR must carry it. So:
+**The published hostname** is the Public MCP URL's host. The connector writes a private, generated `cloudflared` config (a fresh `0700` temporary folder, file `0600`, removed when the tunnel stops) whose ingress publishes **only** the phone's paths on that host, everything else 404 — so DSH's web UI and the approval port are never on the public host:
 
-| Item | Rule |
+| Path (exact) | Why |
 |---|---|
-| Name / place | `publicMcpUrl`, a field on the connector's settings page next to **DSH name** |
-| Value | Empty (default) or an absolute `https:` URL whose path is exactly `/api/agent/mcp`, no query, no fragment, no userinfo. The page offers the path when only a host is typed |
-| Check shown on the page | The host is (or is not) in DSH's trusted hosts — the same matcher the gate uses (`gate.js` `trustedMatcher`), so the page and the gate cannot disagree. A non-trusted host is saved but marked "DSH will refuse this host: add it with `--trusted-host`", and **Pair phone** stays disabled |
-| No probing | The connector does not call its own public URL (no outbound requests, like the DSH name watcher). Reachability is proven by the phone's first request, which the dialog reports (§4) |
-| Empty | **Pair phone** is disabled with the reason and a link to the field |
+| `/api/agent/mcp` | MCP |
+| `/api/agent/oauth/token` | hourly `client_credentials` renewal |
+| `/api/agent/oauth/ticket` | QR redemption (§5.3) |
+| `/.well-known/oauth-protected-resource/api/agent/mcp` | RFC 9728 metadata |
+| `/.well-known/oauth-authorization-server/api/agent/oauth` | RFC 8414 metadata |
+
+The origin service is DSH's own listener (its bound address, `127.0.0.1` for a wildcard bind; `https` with `noTLSVerify` on that loopback hop when DSH itself serves TLS). `cloudflared` forwards the public `Host` unchanged (no `httpHostHeader`), which the audience check and `--trusted-host` both need.
+
+**Lifecycle** (`src/phone/tunnel.js`):
+
+| Event | Behaviour |
+|---|---|
+| *Wanted* | Public MCP URL valid **and** credentials file set **and** at least one **enabled phone entry** exists (an entry made by **Pair phone**, scanned or not yet scanned: the QR has no expiry, so an unscanned code still needs the tunnel). Opening **Pair phone** makes such an entry, so it starts the tunnel; setting the Public MCP URL while phone entries exist starts it too |
+| Start | Read the credentials file's `TunnelID`, write the generated config, spawn `cloudflared tunnel --no-autoupdate --config <file> run <TunnelID>`. State `starting` → `connected` once cloudflared reports a registered connection |
+| Crash / exit while wanted | State `restarting`; restart after 1 s, doubling to at most 60 s; the delay resets once a run stayed up 60 s. A failed start (program missing, credentials unreadable) is `failed` with a reason code and retried on the same schedule |
+| Settings change while running | Stop and start with the new values |
+| No longer wanted (last phone entry switched off or deleted, URL or credentials cleared) | Stop: `SIGTERM`, `SIGKILL` after 5 s; the generated config is removed. State `off` |
+| Connector unload / DSH stop | Stop as above |
+
+The settings page shows the state (`off`, `starting`, `connected`, `restarting`, `failed` + reason) in the Phone card and in the pair dialog. cloudflared's output is read only for the connection line; it is never logged.
+
+### 3.3 Settings: the **Phone** card
+
+| Setting (config path) | Rule |
+|---|---|
+| **Public MCP URL** (`phone.publicMcpUrl`) | Empty (default) or an absolute `https:` URL whose path is exactly `/api/agent/mcp`, no query, no fragment, no userinfo. Anything else is shown invalid and counts as empty |
+| **Tunnel credentials file** (`phone.tunnelCredentialsFile`) | Path of the cloudflared credentials JSON. Empty = no tunnel |
+| **cloudflared** (`phone.cloudflared`) | Optional program path; empty = `cloudflared` on `PATH` |
+
+The card shows whether the host is in DSH's trusted hosts — by the same matcher the gate uses (`gate.js` `hostTrust`), so page and gate cannot disagree — and the tunnel state. **Pair phone** is enabled only when the URL is valid, its host is trusted and a credentials file is set; otherwise it is disabled with the reason. The connector never calls its own public URL.
 
 ---
 
 ## 4. The pairing flow
 
-### 4.1 Owner's view (see the [mockup](<mockup/index.html>))
+### 4.1 Owner's view
 
-1. Settings → Connector → **Tokens** card: a new **Pair phone** button beside **New token**.
-2. The dialog shows the QR, the host it points to, this DSH's name, and a countdown (5:00). Buttons: **New code**, **Close**.
-3. When the phone redeems the ticket, the dialog switches to **"Paired: Fishball Mobile · Pixel 7"** with **Done** and a secondary **Not you? Remove** (deletes the new entry at once).
-4. On expiry: "This code expired" and **New code**. Closing the dialog voids an open ticket.
-5. The new entry appears in the Tokens list like any other, with a **Phone** tag, and is switched off or deleted the usual way.
-
-Mockup states (captured with browser-skill from [mockup/index.html](<mockup/index.html>); the review bar on top switches states, simulates the phone's scan, skips to expiry, and toggles 中文 and dark):
-
-| State | Screenshot |
-|---|---|
-| Tokens card with **Pair phone** | [01-tokens-ready.png](<mockup/screens/01-tokens-ready.png>) |
-| QR open, countdown | [02-qr-open.png](<mockup/screens/02-qr-open.png>) |
-| Phone redeemed → paired, new row highlighted | [03-paired.png](<mockup/screens/03-paired.png>) |
-| Expired | [04-expired.png](<mockup/screens/04-expired.png>) |
-| No Public MCP URL → button disabled with reason | [05-no-public-url.png](<mockup/screens/05-no-public-url.png>) |
-| Host not in `--trusted-host` | [06-host-not-trusted.png](<mockup/screens/06-host-not-trusted.png>) |
-| 中文, dark | [07-qr-zh-dark.png](<mockup/screens/07-qr-zh-dark.png>) |
-
-![QR dialog](<mockup/screens/02-qr-open.png>)
+1. Settings → Connector → **Access tokens**: a **Pair phone** button beside **New token** (disabled with the reason when §3.3's conditions are not met).
+2. Pressing it creates a new token entry labelled **Fishball Mobile**, marked *phone*, and opens a dialog with its QR, the host it points to, this DSH's name and the tunnel state. One press = one token = one QR (Q4).
+3. When the phone redeems the code, the dialog switches to **"Paired: <agent name>"** with **Done** and **Not you? Remove** (deletes the entry at once).
+4. **Close** before scanning leaves the entry in the list under *Never paired* with a **Phone** tag. Its QR cannot be shown again (token values are stored as digests only); the code keeps working until the entry is switched off or deleted (no expiry, Q4). Delete it and press **Pair phone** again for a new code.
+5. Phone entries are switched off or deleted the usual way (Q7). There is no separate "unpair but keep the token": **Delete** removes the token and its pairing together, so a phone deleted in settings needs a new QR.
 
 ### 4.2 Sequence
 
@@ -128,154 +130,159 @@ sequenceDiagram
   autonumber
   participant O as Owner (settings page)
   participant C as Connector (main DSH)
+  participant T as cloudflared (child)
   participant P as Phone app
-  O->>C: POST settings route pair-ticket/open (owner-only, same origin)
-  C->>C: void any open ticket; mint ticket (32 random bytes); keep digest + expiry in memory
-  C-->>O: {qrPayload, expiresAt} (no-store)
-  O->>O: draw QR, start countdown
-  P->>P: scan → parse v=1, check https + path → "Pair with Studio DSH at dsh.areel.org?"
+  O->>C: POST /api/dsh-connector/phone/pair (owner-only, same origin)
+  C->>C: tokens.createPhone() → entry "Fishball Mobile" (phone) + dsht_ value
+  C->>T: tunnel wanted → start / keep running
+  C-->>O: {entryKey, svg, host, dshName, payload} (no-store)
+  P->>P: scan → parse v=1, check https + path → "Pair with <n> at <host>?"
   P->>P: generate agent id fbm-<random> (kept for life)
-  P->>C: POST /api/agent/oauth/ticket {ticket, client_id, device_label} (no Origin; through Access)
-  C->>C: look up digest; open + unexpired? consume (one use)
-  C->>C: tokens.create("Fishball Mobile · <device_label>") → value; bind client_id as a machine pair, name "Fishball Mobile"
-  C-->>P: {client_id, client_secret: dsht_…, mcp_url, access_token, expires_in, scope: agent}
-  C-->>O: page state: ticket redeemed → entry key + label
-  P->>P: store client_secret in Android Keystore
-  P->>C: MCP initialize + sessions_list (Bearer access_token)
-  Note over P,C: every hour: client_credentials(client_id, client_secret, resource) at /api/agent/oauth/token
+  P->>C: POST /api/agent/oauth/ticket client_id + client_secret (= t) (no Origin, via tunnel)
+  C->>C: match token → phone entry, unpaired (or paired to this id) → pair(id, "Fishball Mobile")
+  C-->>P: {access_token, token_type, expires_in, scope: agent, client_id, name, mcp_url}
+  O->>O: state poll: entry paired → "Paired: <name>"
+  P->>P: keep t in the Keystore (it is the client secret)
+  P->>C: MCP initialize + sessions_list (Bearer)
+  Note over P,C: every hour: client_credentials(client_id, t, resource) at /api/agent/oauth/token
 ```
 
 ---
 
-## 5. The one-time ticket
+## 5. The QR "ticket": token + URL (Q4)
 
-### 5.1 What the ticket is
+### 5.1 What it is
 
-- **Value:** `dshq_` + 32 random bytes base64url (prefix distinct from `dsht_` so a ticket pasted where a token belongs, or the reverse, is recognisably wrong and is never matched as a token).
-- **Kept:** only `{digest (SHA-256, the connector's one digest), expiresAt, state: open | redeemed | void, redeemed?: {entryKey, label}}`, **in memory only**. A restart voids every ticket; nothing about tickets is ever written to disk or settings.
-- **Lifetime:** 5 minutes (feature constant; Q4). **At most one open ticket**: opening a new one voids the previous one.
-- **Holds nothing reusable:** after its single redemption, or its expiry, or the dialog closing, the ticket opens nothing. The long-lived credential is created **after** redemption and sent only to the redeemer, never shown on any screen.
+- The QR carries the entry's **real `dsht_` token** and the **Public MCP URL**. Nothing is kept besides the usual token entry (digest only); there is no separate ticket store, no expiry, no "one open ticket" rule.
+- **One token = one QR**: each **Pair phone** press makes a new entry. The value is returned once, to the dialog, and cannot be shown again.
+- **One-shot by pairing**: the first client id that redeems (or pairs through `client_credentials` + `pair`) binds the entry. The token then serves only that phone: another id is refused at the redemption endpoint and gets only pair-only tokens at the token endpoint (the existing rule). It stays so until the owner deletes the entry.
+- **Revocation** is the token's: **Off** / **Delete** invalidate the QR and the phone at once (generation bump, live streams end, sessions return to the owner).
 
 ### 5.2 The QR payload
 
 ```
-fishball://pair?v=1&mcp=https%3A%2F%2Fdsh.areel.org%2Fapi%2Fagent%2Fmcp&t=dshq_…&n=Studio%20DSH
+fishball://pair?v=1&mcp=https%3A%2F%2Fdsh.areel.org%2Fapi%2Fagent%2Fmcp&t=dsht_…&n=Studio%20DSH
 ```
 
 | Field | Meaning |
 |---|---|
-| scheme `fishball://pair` | Android/iOS deep link into the app from the system camera. Not an `https` URL on purpose: a camera that opens a browser would put the ticket in browser history |
+| scheme `fishball://pair` | Deep link into the app from the system camera; not `https`, so a camera that opens a browser never puts the token in browser history |
 | `v` | Payload version (`1`); the app refuses versions it does not know |
-| `mcp` | The Public MCP URL (§3.3). The ticket endpoint is derived from its origin (`<origin>/api/agent/oauth/ticket`) |
-| `t` | The ticket |
-| `n` | The DSH name (the same base name the approval page shows), only for the app's "Pair with …?" card. Display text, never trusted |
+| `mcp` | The Public MCP URL. The redemption endpoint is `<origin>/api/agent/oauth/ticket` |
+| `t` | The `dsht_` token |
+| `n` | The DSH name (the base name the approval page shows), display only |
 
-No Cloudflare Access secret is ever in the QR (see Q2). Expiry is not in the payload; the server is the only judge.
+Drawn by the npm package **`qrcode`** (Q5) on the connector side as an SVG string (error correction M), so the browser chunk needs no dependency.
 
 ### 5.3 Redemption endpoint
 
-`POST /api/agent/oauth/ticket` on DSH's web listener, `application/x-www-form-urlencoded`, beside the token endpoint and sharing its machinery (gate, body cap, failure limiter, address ceiling, keyed queue). It is **not** an OAuth grant in `grant_types_supported`: its response includes a client secret, which no token response may carry, so it follows the shape of an RFC 7591 client-information response instead (an "initial access token" in RFC 7591 §3 is the closest standard idea: the ticket is exactly that). Not advertised in the metadata, so stock MCP clients never try it.
+`POST /api/agent/oauth/ticket` on DSH's web listener, `application/x-www-form-urlencoded`, served by the token endpoint's own pipeline (gate, query-secret refusal, form cap, repeated-parameter refusal, client authentication, address ceiling, failure limiter, granted-per-key limit, per-key queue): one implementation, two routes. Not an OAuth grant and not in the metadata, so stock MCP clients never try it.
 
 | Step | Rule |
 |---|---|
-| Gate | Same as the token endpoint: method, `Host` (trusted), **`Origin` refused**, insecure-listener 503 |
-| Form | `ticket` (required), `client_id` (required, agent-id grammar), `device_label` (optional, ≤ 40 code points, display only). Ticket in the query string → 400 (as `client_secret` today) |
-| Unknown / expired / used / void ticket | One answer for all: 400 `invalid_grant`, **counted** toward the failure limiter (a ticket guess is a credential guess). Never says which |
-| `client_id` already paired to another entry | 400 `invalid_client` (an id is one principal); the ticket stays open so the app can retry with a fresh id |
-| Success (atomic, on the registry's serial chain) | Consume the ticket → `tokens.create(label)` with label `Fishball Mobile · <device_label>` (or `Fishball Mobile`) and marked `origin: ticket` → bind `client_id` to the new entry as a **machine** pair (so `client_credentials` works; not page-bound) and request the name **Fishball Mobile** (a clash follows the existing rule: generated readable name; the app can `set_name`) → issue the first access token as `client_credentials` would. If any step fails, the entry is deleted again and the ticket stays **void** (owner opens a new one) |
-| Response | 200, `Cache-Control: no-store`: `{client_id, client_secret, mcp_url, access_token, token_type, expires_in, scope}` |
-| Logs | `phone paired: <label>` at info. Never the ticket, the secret or the access token |
+| Gate | As the token endpoint: method POST (405 otherwise), `Host` trusted, **`Origin` refused** (403), insecure listener 503 |
+| Client authentication | `client_id` + `client_secret` (form) or HTTP Basic, as the token endpoint; no secret → 401 `invalid_client` (uncounted) |
+| Token matches no enabled entry, id not an agent id, entry not a **phone** entry, or entry already paired to **another** id | One answer for all: 401 `invalid_client`, **counted** toward the failure limiter (a guess is a credential guess; the answer never tells which) |
+| Entry paired to **this** id | Idempotent success (a retry after a lost response) |
+| Unpaired phone entry | Bind the id as a **machine** pair (`client_credentials` keeps working), requesting the name **Fishball Mobile** (a clash follows the existing rule: a generated readable name; the app may `set_name`) |
+| Success | 200, `Cache-Control: no-store`: the standard token fields (`access_token`, `token_type`, `expires_in`, `scope: agent`) plus `client_id`, `name`, `mcp_url`. The access token is issued exactly as `client_credentials` issues one (audience = this host's MCP URL) |
+| Logs | none with the token, the id or the access token |
 
-Why mint a **new entry per phone** instead of reusing one: per-device revocation, a visible row per phone, and the existing "one token serves one agent" rule stays true.
+### 5.4 Contract for the phone app (what the App milestone implements)
 
-### 5.4 Contract for the phone app (what M-app implements)
-
-1. Parse the QR; refuse unless `v=1`, `mcp` is `https:` with path `/api/agent/mcp`.
+1. Parse the QR; refuse unless `v=1` and `mcp` is `https:` with path `/api/agent/mcp`.
 2. Confirm with the user: "Pair with <n> at <host>?".
-3. Generate `fbm-<random>` once; POST the ticket; on success store `client_secret` in the Keystore and drop the ticket.
-4. Use the returned access token; renew with `client_credentials` hourly; send no `Origin`; send the Access headers if configured (§6.2).
+3. Generate `fbm-<random>` once; POST it with `t` to the redemption endpoint; on success keep `t` in the Keystore.
+4. Use the returned access token; renew hourly with `client_credentials` (`client_id`, `t`, `resource` = `mcp`); send no `Origin`.
 5. On 401 `invalid_client` at renewal: the entry was switched off or deleted → show "Unpaired on the computer" and offer to scan again.
 
 ---
 
 ## 6. Security
 
-### 6.1 Ticket blast radius
+### 6.1 The QR is a full-power credential (accepted by the owner)
 
 | Threat | Exposure | Mitigation |
 |---|---|---|
-| Someone photographs the QR | Within ≤ 5 min and before the owner's phone redeems it, they can pair **one** device with full manager rights | One use; 5 min; one open ticket; dialog visibly flips to "Paired: <device>" so a stranger's redemption is noticed at once, with **Not you? Remove** one click away; plus Access (§6.2) means a photo alone does not reach the endpoint |
-| Ticket guessing | 256-bit value; failures counted by the existing failure limiter and address ceiling | Same limits as token guesses |
-| Ticket at rest | None: memory only, digest only | Restart voids |
-| Replay after redemption | None | State `redeemed` answers the uniform `invalid_grant` |
-| Leaked phone secret later | Full manager rights until revoked | Per-phone entry → **Off** / **Delete** in Tokens (generation bump, live streams end, sessions return to the owner); unchanged revocation path |
-| Minting via MCP | — | No MCP tool creates tickets (Q3): a stolen agent token cannot mint further long-lived credentials that survive its own revocation |
+| **Someone photographs the QR** | **Until the entry is switched off or deleted**, the photo is a full-power credential: whoever redeems it first pairs a device with full manager rights over the sessions it is handed or starts (Q7). Once the owner's phone has paired, the photo only yields pair-only tokens and `already-paired` (the token is bound to the phone's id), but it remains the phone's renewal secret, and any knowledge of the phone's id plus the photo would renew as the phone | Owner-accepted (Q4). The dialog flips to "Paired: <name>" so a stranger's redemption is visible, with **Not you? Remove**; the Tokens list shows every phone entry; **Off** / **Delete** revoke at once |
+| Token guessing | 256-bit value; failures counted by the failure limiter and the address ceiling | Same limits as token guesses |
+| Token at rest on the computer | Digest only (unchanged) | — |
+| Leaked phone secret later | Full manager rights until revoked | Per-phone entry → **Off** / **Delete** |
+| Minting via MCP | — | No MCP tool creates phone entries (Q3): only the owner-only settings dialog |
+| Public surface | Only the five phone paths on the tunnel host; DSH's UI, every other `/api` route and the approval port are not routed (§3.2) | Generated ingress; plus `--trusted-host` and the `Origin` refusal |
 
-### 6.2 Cloudflare Access
+### 6.2 No Cloudflare Access (Q2)
 
-Access in front of `dsh.areel.org` keeps scanners away from the OAuth endpoints. The app must present Access credentials, and the pairing QR must not carry a reusable secret, so the Access service token reaches the phone another way (Q2). The connector's own limits (above) are designed to stay safe even without Access; Access is defence in depth.
+The tunnel is plain HTTPS in front of the phone paths. Protection is the connector's own: OAuth (token + id), the failure limiter, the per-address refusal ceiling, the per-key grant limit and the MCP endpoint's per-entry limits, all designed for one shared tunnel address. No Access token is entered in the app or carried in the QR.
 
 ### 6.3 What does not change
 
-The approval page, the child's `fb.areel.org` edge and its owner token, the hosted Fishball's token, and every existing token are untouched. With **Public MCP URL** empty the connector behaves exactly as today; the ticket route then answers 404.
+The approval page, the child's `fb.areel.org` edge and its owner token, the hosted Fishball's token, and every existing token are untouched. With no phone entry the tunnel never runs; with the Phone settings empty the connector behaves as before (the redemption route then refuses every request, as no phone entry exists).
 
 ---
 
-## 7. Components and code touch points (after approval)
+## 7. Components and code touch points
 
-| Piece | Where | New / changed |
-|---|---|---|
-| `publicMcpUrl` setting, validation and trusted-host check | `src/settings/`, `src/settings-page/`, gate's matcher exported | New field |
-| Ticket store (memory, one open, expiry, digest) | `src/tickets/` (new folder, own constants) | New |
-| Ticket route `/api/agent/oauth/ticket` | `src/mcp/oauth/ticket-endpoint.js`, reusing token-endpoint helpers (body read, form parse, limiter) — shared code extracted, not copied | New + small refactor |
-| Entry origin marker `ticket` and machine-pair binding from a route | `src/tokens/registry.js`, `src/pairs/store.js` | Changed (one field, one call path) |
-| Owner-only page routes: open / void ticket, state | `src/settings-page/routes.js` | Changed |
-| **Pair phone** dialog, QR drawing, **Phone** tag | `client.js` (settings kit components) | New UI |
-| Contract rows: path, refusal codes, limits, ticket prefix | `mcp-schema/constants.js` + README (K1 amendment) | Changed |
-| README: "Pair a phone", "Reach the connector from a phone" (tunnel paths, Host, trusted host, Access) | connector README | Docs |
+| Piece | Where |
+|---|---|
+| Phone settings (`phone.*`), Public MCP URL rule | `src/settings/`, `src/phone/public-url.js` |
+| Host trust shared by gate and page | `src/mcp/http/gate.js` `hostTrust` |
+| Tunnel supervisor | `src/phone/tunnel.js` (spawn, clock and file system injected) |
+| Phone entry marker and create | `src/tokens/registry.js` (`createPhone`, record field `phone`, optional so older records stay valid) |
+| QR payload and SVG | `src/phone/qr.js` (`qrcode`) |
+| Redemption | `src/phone/redeem.js` (handler) + `src/mcp/oauth/token-endpoint.js` `formRoute` (the shared pipeline) |
+| Owner-only route `/api/dsh-connector/phone/pair`, state `phone` | `src/settings-page/`, `src/wire/index.js` |
+| **Pair phone** dialog, **Phone** tag, **Phone** card (en/zh) | `client.js`, `client.settings-kit.js` |
+| Contract rows: `PATHS.ticket`, `REQUEST_GATE.routes.token` | `mcp-schema/constants.js` + README (amendment) |
+| README "Pair a phone" | connector README |
 
 ### Phases
 
 | Phase | Content | Done when |
 |---|---|---|
-| P1 | Public MCP URL setting + trusted-host check + README exposure section | Black-box tests; a curl "phone" through a lab tunnel/Host header gets tokens with `client_credentials` |
-| P2 | Ticket store + redemption route + pairing binding + contract rows | Black-box tests (expiry boundary, one use, uniform refusal, limiter, rollback); curl redeem → MCP `sessions_list` |
-| P3 | Pair phone dialog + QR + Phone tag (en/zh) | UI tests; browser-skill screenshots on a lab instance |
-| P4 | End-to-end lab run with the Android emulator once the app side has a scanner | Paired, renewed, revoked |
+| P1 | Phone settings + Public MCP URL rule + trusted-host check + tunnel supervisor + README | Black-box tests (lifecycle, restart backoff, stop, config) |
+| P2 | Phone entries + QR + redemption route + contract rows | Black-box tests (redeem, idempotent retry, second id refused, uniform refusal, Origin refused, revocation); curl acceptance script |
+| P3 | Pair phone dialog + Phone tag + Phone card (en/zh) | UI tests |
+| ~~P4~~ | moved to the App milestone (Q6) | — |
 
-Each phase: tests by a separate subagent from the requirements, an independent review, a local commit.
+Curl acceptance (a "phone" without a camera): [acceptance/phone-curl.sh](<acceptance/phone-curl.sh>).
 
 ---
 
 ## 8. Alternatives considered
 
-| Alternative | Why not |
+| Alternative | Outcome |
 |---|---|
-| QR v1: put the `dsht_` token itself in the QR (research §3.2) | A photo of the screen is a permanent credential. The brief asks for a ticket that holds nothing reusable |
-| Redeem as a new OAuth grant at `/api/agent/oauth/token` | A token response cannot carry a client secret; the phone would have no way to renew without a refresh token, which machine clients deliberately do not get (R-OA-07) |
-| Use the approval page (PKCE + CIMD) from the phone | Needs a hosted CIMD, the approval port in the tunnel, and a browser round trip; page-bound entries refuse `client_credentials`. Heavier for no gain |
-| Connector spawns `cloudflared` | See Q1 |
-| Phone shows a code, owner confirms on the computer | Stronger against a photographed QR, one more click. Kept as Q4 option B |
+| QR with a one-time ticket that holds nothing reusable (the draft) | Not chosen by the owner (Q4): the QR carries the token itself |
+| Owner-run tunnel; connector only knows the URL (the draft's Q1 A) | Not chosen (Q1): the connector supervises `cloudflared` |
+| Remotely managed tunnel (`cloudflared tunnel run --token`) | Its ingress comes from the Cloudflare dashboard, so the connector could not limit the public host to the phone paths; a locally managed tunnel with a generated config can |
+| Store the tunnel secret itself in the connector's settings | It would show in DSH's settings document and forms; the settings hold the file's location only |
+| Hand-written QR encoder | Not chosen (Q5): npm `qrcode` |
+| A restricted power level for phones | Not chosen (Q7): full power |
 
 ---
 
-## 9. Open questions (recommended answer first)
+## 9. Decisions made
 
-**Decisions pending.** Review round 1 came back with "有问题就发卡片给我": each question below is sent to the owner as its own decision card (Chinese, recommended option first). This table is updated with her answers before any phase starts. Q6 and Q7 were found while re-reading the draft for that review.
+The owner answered all seven decision cards (question-882e936b, 2026-12-09). These override the draft's recommendations.
 
-| # | Question | Options (recommended first) |
+| # | Question | Decision |
 |---|---|---|
-| **Q1** | **Where does the public URL come from?** The brief says the connector "already can open a Cloudflare Access tunnel per earlier decision", but staging has no tunnel code (README: "The connector has no tunnel feature of its own") and no local branch adds one. The earlier decision I found (research Q3) is an owner-run hostname + Access | **A** Owner runs the tunnel (`dsh.areel.org`); the connector gets a **Public MCP URL** setting (§3.3). **B** The connector starts and supervises `cloudflared` itself (process supervision, Cloudflare credentials on the computer, a new failure surface). **C** There is a tunnel feature I have not found: point me to the branch/session and I fold it in |
-| **Q2** | **How does the phone get past Cloudflare Access without a reusable secret in the QR?** | **A** The owner enters the Access service-token id/secret in the app once (Settings → Connection); the QR stays secret-free. **B** Access *Bypass* on `/api/agent/oauth/ticket` only; the connector holds the Access service token and returns it once in the redemption response (one-scan pairing, but the connector stores a Cloudflare secret). **C** No Access on `/api/agent/*`; rely on the connector's OAuth and limits |
-| **Q3** | **Who can create a ticket?** The brief allows "a new connector tool or dialog" | **A** Only the owner-only settings dialog. **B** Also an MCP tool `pair_ticket_create` so desktop Fishball can show the QR in chat (any full-power agent could then mint new long-lived phone credentials that outlive its own revocation) |
-| **Q4** | **Ticket policy** | **A** 5 minutes, one open ticket, voided when the dialog closes, no confirm step (owner sees "Paired: <device>" with **Not you? Remove**). **B** As A, plus the owner presses **Confirm** in the dialog before the phone's secret is released (defeats a photographed QR; one more click). **C** 10 minutes |
-| **Q5** | **QR encoder** (the repo has no build step and avoids dependencies) | **A** Hand-written byte-mode encoder in the connector (~300 lines, fixed ECC level M, tested against known vectors), drawn as inline SVG. **B** The `qrcode` npm package (MIT; pulls `pngjs`, `dijkstrajs`, `yargs`) |
-| **Q6** | **Where does M3 end?** P4 (end-to-end with the emulator) needs the phone app's scanner, which is another milestone | **A** M3 closes after P1–P3, accepted with a curl "phone" through a lab Host/tunnel; P4 moves to the app milestone. **B** M3 includes P4 and stays open until the app can scan |
-| **Q7** | **What power does a paired phone get?** The connector has only two levels today: pair-only (before `pair`) and full (`pairs/power.js`). Phone = full manager rights over the sessions it manages | **A** Full power, like every other agent; revoked per phone with Off / Delete. **B** A new restricted level (e.g. read-only) for ticket-born entries: a new scope in the MCP contract and per-tool checks, a larger milestone |
+| **Q1** | Where does the public URL come from? | **The connector itself starts and supervises `cloudflared`** (not owner-run): start on demand (when **Pair phone** opens or the Public MCP URL is set), supervise, restart on crash, stop when no paired phone needs it; Cloudflare credentials referenced from the connector config, never committed; the published hostname is the Public MCP URL's host (§3.2) |
+| **Q2** | Cloudflare Access for the phone? | **No separate Access bypass.** The phone pairs by id + token, the connector's existing connection method; once the scan completes, the phone app is bound to that connection and the token stops working for anyone else. No Access token in the app; the tunnel is plain HTTPS in front of `/api/agent/*`, protected by the connector's own OAuth and rate limits (§6.2) |
+| **Q3** | Who can create a QR? | **Only the settings page's Pair phone dialog** (no MCP tool) |
+| **Q4** | Ticket rules | **The QR contains the connector's connection token and the public tunnel URL. No expiry. One token = one QR. Revoking the token invalidates it. Scanning + connecting = paired. The token is one-shot unless the owner deletes the pairing in settings.** (The draft's 5-minute, single-open, digest-only ticket is dropped.) |
+| **Q5** | QR encoder | **The npm package `qrcode`** |
+| **Q6** | Where does M3 end? | **P1–P3**, accepted with curl simulating the phone; **P4 moves to the App milestone** |
+| **Q7** | Phone power | **Full power, same as other agents**; each phone can be switched off or deleted individually |
+
+**Security consequence of Q4, stated plainly (accepted by the owner):** a photographed QR is a full-power credential until its entry is switched off or deleted. Before the owner's phone pairs, anyone holding the photo can pair their own device with full manager rights; after it pairs, the photo is still the phone's renewal secret. The only defences are noticing ("Paired: <name>" in the dialog, the Tokens list) and revoking (Off / Delete).
+
+Implementation notes on the decisions (not new rules): "deletes the pairing in settings" is the existing **Delete**, which removes token and pairing together, so a re-pair needs a new QR; a closed dialog's QR cannot be shown again because token values are stored as digests only; the draft's `device_label` field was dropped (the app can `set_name`).
 
 ---
 
-## 10. What changes in the repository after approval
+## 10. Repository changes
 
-- This doc gets the owner's answers; [DESIGN.md](<../../../dsh-fishball/DESIGN.md>) gains a short "Phone pairing" row pointing here (Fishball-side impact: none in code; the phone is a second agent beside the hosted child).
-- Connector code and README per §7; `mcp-schema` amendment rows; the connector's `settings-page`, `oauth` and `pairs` suites gain the black-box cases.
+- This doc records the owner's answers; [DESIGN.md](<../../../dsh-fishball/DESIGN.md>) is unaffected in code (the phone is a second agent beside the hosted child).
+- Connector code and README per §7; `mcp-schema` amendment rows; new black-box suites for the phone module and the redemption route.
