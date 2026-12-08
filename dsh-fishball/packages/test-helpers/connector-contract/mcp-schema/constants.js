@@ -309,13 +309,19 @@ export const LIFETIME = Object.freeze({
  * Request-rate limits (R-TOK-06, R-OA-17, design §5.6), counted per (remote address, OAuth
  * `client_id`), the key FAILURE_LIMIT.keyParts names. PROPOSED numbers: they allow the stock client's 2 token requests per failed
  * call and its 3 requests per hourly re-discovery (S7 §4.4) many times over.
- * - tokenRequestsPerWindow: every token-endpoint request, of any grant (R-OA-17).
+ * Neither limit can be filled by a stranger for a client presenting a valid credential (security
+ * review 2026-12-08 F1): behind the user's tunnel every client shares one address, so a limit
+ * that counted every request let an unauthenticated flood refuse every agent's token requests.
+ * - tokenRequestsPerWindow: **granted** token-endpoint requests per (address, client id), of any
+ *   grant (R-OA-17), checked before the grant runs; a refused request adds nothing. The approval
+ *   page's `GET /authorize` uses the same value per (address, client id).
  * - tokenRequestsPerAddressPerWindow (K1 amendment after W2; PROPOSED, Fishball 2026-11-14):
- *   every token request of one remote address, over all client ids, counted before its body is
- *   read, so refusals that never reach the per-(address, client id) limit (a query secret, a bad
- *   media type, an over-long or bad form) are bounded too and rotating `client_id` buys nothing
- *   past it. 150 is tokenRequestsPerWindow (30) scaled as FAILURE_LIMIT's address ceiling is
- *   (50 / 10). It shares windowMs.
+ *   **refused** token requests of one remote address, over all client ids (a query secret, a bad
+ *   media type, an over-long or bad form, an unknown grant, a grant refused for anything but a
+ *   wrong credential, which FAILURE_LIMIT alone counts). While it is full a refusal is answered
+ *   429 instead, uncounted; a request with a valid credential is still read and granted. 150 is
+ *   tokenRequestsPerWindow (30) scaled as FAILURE_LIMIT's address ceiling is (50 / 10). It shares
+ *   windowMs.
  * Over a limit, as over FAILURE_LIMIT: HTTP 429 with `Retry-After` (whole seconds until the window
  * admits one more) and, at the token endpoint, `{error: "temporarily_unavailable"}`; nothing says
  * which tokens or ids exist.
@@ -343,7 +349,9 @@ export const RATE_LIMITS = Object.freeze({
  *   agent out. No token material is in a key.
  * - Limited (PROPOSED; S7b's `>=` rule, over S7b's one address-only key): a key with `perKeyPerWindow` or more counted failures within
  *   the last `windowMs`, or an address with `perAddressPerWindow` or more over all its keys.
- *   While limited, a **failing** credential gets RATE_LIMITS' 429 answer, uncounted. A valid one
+ *   While limited, a **failing** credential gets RATE_LIMITS' 429 answer, uncounted; at the MCP
+ *   endpoint it stays 401 `invalid_token`, with `Retry-After` (security review 2026-12-08 F1), so
+ *   a client whose token expired during a stranger's flood still refreshes. A valid one
  *   always passes (X-SEC X-03, C-WIRE-2, amending S7b P2 "even a valid credential is refused"):
  *   the credential is verified first, as MCP Authorization's guidance on token validation and
  *   OAuth 2.1 §7 (brute-force protection on failed attempts) expect, so one client's failures on a
@@ -574,8 +582,10 @@ export const REQUEST_GATE = Object.freeze({
  *   token, an id, a name and two opaque values. Over it is 413 with no body;
  * - pendingRequestsMax: pending authorization requests held at once. `GET /authorize` needs no
  *   credential and is reachable through a tunnel, so without a cap every request (held for
- *   LIFETIME.pendingRequestMs) would grow memory without bound. At the cap the oldest is evicted
- *   first; an evicted request answers "expired" like any other.
+ *   LIFETIME.pendingRequestMs) would grow memory without bound. At the cap a new request is
+ *   refused (429 with `Retry-After`) and no live one is evicted (security review 2026-12-08 F1:
+ *   eviction let a flood expire the owner's open page); the connector's `approvalPendingPerClient`
+ *   setting caps each client id's share, so one client id cannot fill it.
  */
 export const APPROVAL_LISTENER = Object.freeze({
   defaultPort: 47615,
