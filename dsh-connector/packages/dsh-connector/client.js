@@ -108,6 +108,7 @@ window.__ModuleLoader__.load({
       Object.freeze({ field: 'maxMessageBytes', k: 'cn.limit.messageBytes' }),
       Object.freeze({ field: 'readSessionMessages', k: 'cn.limit.readMessages' }),
       Object.freeze({ field: 'readSessionBytes', k: 'cn.limit.readBytes' }),
+      Object.freeze({ field: 'approvalPendingPerClient', k: 'cn.limit.approvalPending' }),
     ])
     /** Override rows: the state words of src/overrides OVERRIDE_STATE drawn with the kit's words where it has them. */
     const OVERRIDE = Object.freeze({ active: 'active', disabled: 'disabled', modeKey: 'overrideMode.', stateKey: 'overrideState.' })
@@ -755,7 +756,7 @@ window.__ModuleLoader__.load({
         h(kit.StagedRow, { k: 'cn.approval.dshName', staged, field: 'name', inputProps: { disabled: page.disabled } }))
     }
 
-    /** The five safety limits, staged together; each a whole number of 1 or more. */
+    /** The safety limits, staged together; each a whole number of 1 or more. */
     function LimitsCard({ page }) {
       const { kit, t } = page
       const saved = Object.fromEntries(LIMITS.map(({ field }) => [field, String(page.value[field] ?? '')]))
@@ -877,4 +878,4 @@ window.__ModuleLoader__.load({
     return { name: PAGE.id, inject: ['slots', 'locale', 'configForms'], apply, ui: UI_CLIENT }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): e31950f7b9a02daf */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 97c3be8daa568124 */

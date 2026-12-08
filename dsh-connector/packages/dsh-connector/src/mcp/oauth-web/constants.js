@@ -204,6 +204,9 @@ export const PAGE_TEXT = Object.freeze({
   expired: 'This request has expired, start again from your agent.',
   badClient: 'The client id is not a valid client metadata document URL, or its document could not be used.',
   badRedirect: 'The redirect URI is not registered for this client.',
+  // A pending-request cap is full (security review 2026-12-08 F1): the new request is refused, so
+  // pages already open stay usable.
+  busy: 'Too many authorization requests are open for this client or on this DSH. Finish or wait out an open one, then start again from your agent.',
 })
 
 /**
