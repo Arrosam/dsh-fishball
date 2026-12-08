@@ -5,7 +5,7 @@
 > 2. **要新做的只有三件事**：connector 设置里的 **Public MCP URL**（公网地址，二维码用它）；**一次性配对票据**（5 分钟、只能用一次、只存在内存里，不含任何可重复使用的东西）；设置页 **Tokens** 卡里的 **Pair phone** 对话框（显示二维码、倒计时、配对结果）。
 > 3. **重要的事实出入**：staging 上 connector **没有**打开 Cloudflare 隧道的功能（connector README 原话："The connector has no tunnel feature of its own"），我在所有本地分支里也没找到。之前的决定（研究报告 Q3）是**你自己运行**的隧道主机名（如 `dsh.areel.org`）+ Cloudflare Access。本设计按这个来：connector 只**知道**公网 URL，不**开**隧道。见 Q1。
 > 4. 手机扫码后用票据换到一个**新的、只属于这台手机**的 token 条目（"Fishball Mobile · <设备>"），并以 **Fishball Mobile** 配对。撤销就是现有的 Off / Delete。
-> 5. 需要你回答的问题见 §9（Q1–Q5）。
+> 5. 需要你回答的问题见 §9（Q1–Q7），每题已作为决策卡片单独发给你；Q6、Q7 是复审时新发现的。
 
 Status: **draft, waiting for the owner's approval. No product code.** Branch `design/connector-mcp-qr` from local `staging` 811673c6 (the brief named 09912737; `staging` fast-forwarded to 811673c6 with `fishball-identity-name` before this branch was cut, and nothing in that merge touches this design).
 Procedure: the standard feature procedure (design first → owner approval → phases, each with black-box tests by a separate subagent, an independent review and a local commit).
@@ -261,6 +261,8 @@ Each phase: tests by a separate subagent from the requirements, an independent r
 
 ## 9. Open questions (recommended answer first)
 
+**Decisions pending.** Review round 1 came back with "有问题就发卡片给我": each question below is sent to the owner as its own decision card (Chinese, recommended option first). This table is updated with her answers before any phase starts. Q6 and Q7 were found while re-reading the draft for that review.
+
 | # | Question | Options (recommended first) |
 |---|---|---|
 | **Q1** | **Where does the public URL come from?** The brief says the connector "already can open a Cloudflare Access tunnel per earlier decision", but staging has no tunnel code (README: "The connector has no tunnel feature of its own") and no local branch adds one. The earlier decision I found (research Q3) is an owner-run hostname + Access | **A** Owner runs the tunnel (`dsh.areel.org`); the connector gets a **Public MCP URL** setting (§3.3). **B** The connector starts and supervises `cloudflared` itself (process supervision, Cloudflare credentials on the computer, a new failure surface). **C** There is a tunnel feature I have not found: point me to the branch/session and I fold it in |
@@ -268,6 +270,8 @@ Each phase: tests by a separate subagent from the requirements, an independent r
 | **Q3** | **Who can create a ticket?** The brief allows "a new connector tool or dialog" | **A** Only the owner-only settings dialog. **B** Also an MCP tool `pair_ticket_create` so desktop Fishball can show the QR in chat (any full-power agent could then mint new long-lived phone credentials that outlive its own revocation) |
 | **Q4** | **Ticket policy** | **A** 5 minutes, one open ticket, voided when the dialog closes, no confirm step (owner sees "Paired: <device>" with **Not you? Remove**). **B** As A, plus the owner presses **Confirm** in the dialog before the phone's secret is released (defeats a photographed QR; one more click). **C** 10 minutes |
 | **Q5** | **QR encoder** (the repo has no build step and avoids dependencies) | **A** Hand-written byte-mode encoder in the connector (~300 lines, fixed ECC level M, tested against known vectors), drawn as inline SVG. **B** The `qrcode` npm package (MIT; pulls `pngjs`, `dijkstrajs`, `yargs`) |
+| **Q6** | **Where does M3 end?** P4 (end-to-end with the emulator) needs the phone app's scanner, which is another milestone | **A** M3 closes after P1–P3, accepted with a curl "phone" through a lab Host/tunnel; P4 moves to the app milestone. **B** M3 includes P4 and stays open until the app can scan |
+| **Q7** | **What power does a paired phone get?** The connector has only two levels today: pair-only (before `pair`) and full (`pairs/power.js`). Phone = full manager rights over the sessions it manages | **A** Full power, like every other agent; revoked per phone with Off / Delete. **B** A new restricted level (e.g. read-only) for ticket-born entries: a new scope in the MCP contract and per-tool checks, a larger milestone |
 
 ---
 
