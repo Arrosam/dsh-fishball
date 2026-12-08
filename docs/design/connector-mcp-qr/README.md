@@ -93,11 +93,11 @@ The origin service is DSH's own listener (its bound address, `127.0.0.1` for a w
 | Event | Behaviour |
 |---|---|
 | *Wanted* | Public MCP URL valid **and** credentials file set **and** at least one **enabled phone entry** exists (an entry made by **Pair phone**, scanned or not yet scanned: the QR has no expiry, so an unscanned code still needs the tunnel). Opening **Pair phone** makes such an entry, so it starts the tunnel; setting the Public MCP URL while phone entries exist starts it too |
-| Start | Read the credentials file's `TunnelID`, write the generated config, spawn `cloudflared tunnel --no-autoupdate --config <file> run <TunnelID>`. State `starting` → `connected` once cloudflared reports a registered connection |
+| Start | Read the credentials file's `TunnelID`, write the generated config, spawn `cloudflared tunnel --no-autoupdate --grace-period 3s --config <file> run <TunnelID>`. State `starting` → `connected` once cloudflared reports a registered connection |
 | Crash / exit while wanted | State `restarting`; restart after 1 s, doubling to at most 60 s; the delay resets once a run stayed up 60 s. A failed start (program missing, credentials unreadable) is `failed` with a reason code and retried on the same schedule |
 | Settings change while running | Stop and start with the new values |
 | No longer wanted (last phone entry switched off or deleted, URL or credentials cleared) | Stop: `SIGTERM`, `SIGKILL` after 5 s; the generated config is removed. State `off` |
-| Connector unload / DSH stop | Stop as above |
+| Connector unload / DSH stop | Stop as above. A DSH process that exits without unloading the connector kills cloudflared synchronously on its way out; a `SIGKILL`ed DSH runs no code, so then cloudflared is left running (documented) |
 
 The settings page shows the state (`off`, `starting`, `connected`, `restarting`, `failed` + reason) in the Phone card and in the pair dialog. cloudflared's output is read only for the connection line; it is never logged.
 
