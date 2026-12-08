@@ -148,8 +148,9 @@ test('durable state, operator lookup and hand-off payload hold only capped sanit
 // The owner-selected route port: the saved route (and model timeout) are read for every call; no consent exists.
 const SUBJECT = 'Synthetic triage port fixture'
 const SECRET_TAIL = 'SYNTHETIC_OUTSIDE_EXCERPT'
-const INPUT_BYTES = 2_048
-const LARGE_BODY = MAIL.body + '🐟<"'.repeat(INPUT_BYTES) + SECRET_TAIL
+const INPUT_BYTES = 2_048 // the body's old byte limit
+const BODY_TOKENS = 2_000 // the default body budget (R1)
+const LARGE_BODY = MAIL.body + '🐟<"'.repeat(BODY_TOKENS) + SECRET_TAIL
 const RETRY = 1_234
 const MODEL_TIME = Object.freeze({ probeMs: 15_000, edgeMs: 1, savedSeconds: 45, configSeconds: 300, shortSeconds: 30, longerSeconds: 60 })
 const PRIVACY_CODES = Object.freeze(['privacy-denied', 'route-unverified'])
@@ -190,7 +191,9 @@ test('TS-04 the saved route receives one bounded excerpt with no consent field a
   const wireText = [system, ...messages.flatMap(({ content }) => content.map(({ text }) => text))].join('')
   for (const expected of [MAIL.sender, SUBJECT, MAIL.body]) assert.ok(wireText.includes(expected), expected)
   assert.ok(!wireText.includes(SECRET_TAIL), 'clipping removes the unbounded remainder')
-  assert.ok(Buffer.byteLength(wireText, 'utf8') <= INPUT_BYTES, 'budget counts UTF-8 and escaped characters')
+  // R1: the body budget is 2000 tokens (the fixed prompt is not counted); every non-ASCII character is at least one token.
+  const fish = [...wireText].filter((character) => character === '🐟').length
+  assert.ok(fish <= BODY_TOKENS && fish > INPUT_BYTES / 4, 'the body is clipped by tokens, far past the old 2 KB limit: ' + fish)
   assert.ok(!wireText.includes('�'), 'clipping does not split a Unicode code point')
 })
 

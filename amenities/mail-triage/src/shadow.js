@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto'
-import { localDate } from 'fishball-shared/wall-clock'
-import { LIMITS, SETTINGS, TIME, boundedInteger, codedError as error } from './config-values.js'
-import { createDelivery, dispatchAt, headOf } from './delivery.js'
+import { LIMITS, TIME, boundedInteger, codedError as error, limitOf } from './config-values.js'
+import { createDelivery, headOf } from './delivery.js'
 import { ownerView } from './store.js'
-import { STATE, bodyOf, canSeal, importantDueAt, localDay, nextDigestAt, plan, readVerdict, senderOf, subjectOf } from './plans.js'
+import { STATE, budgetDay, callsToday, canSeal, importantDueAt, isRetry, nextDigestAt, plan, readVerdict, senderOf, subjectOf } from './plans.js'
 
 const CODE = Object.freeze({ idle: 'idle', ready: 'ready', noIdle: 'no-idle', rate: 'rate-limited', epoch: 'epoch-changed', auth: 'auth', tls: 'tls', busy: 'storage-pressure',
-  model: 'model-unavailable', invalid: 'invalid-output', missing: 'body-unavailable', budget: 'budget-exhausted' })
+  model: 'model-unavailable', invalid: 'invalid-output', missing: 'body-unavailable', budget: 'budget-exhausted',
+  // The model port's refusal of `ignore` for a body it clipped (src/model.js CODE.clipped).
+  clipped: 'body-clipped', insufficient: 'insufficient_evidence' })
 const WATCH_CODES = new Set([CODE.rate, CODE.epoch, CODE.auth, CODE.tls, CODE.busy])
 const CONNECTED = new Set([CODE.ready, CODE.noIdle])
 // Credential and certificate failures stop reading the Inbox until the owner acts; a rate limit only defers it.
@@ -32,7 +33,7 @@ const uidRows = (rows, from, to) => {
 const on = state => state.ownerSettings?.enabled === true
 
 /** UID discovery, classification, reservation and handoff are independently durable steps. */
-export function createShadow({ store, mail, model, wake, now = Date.now, jitter = Math.random }) {
+export function createShadow({ config, store, mail, model, wake, now = Date.now, jitter = Math.random }) {
   const controller = new AbortController()
   const lifetime = store.signal ? AbortSignal.any([controller.signal, store.signal]) : controller.signal
   let generation = new AbortController()
@@ -104,38 +105,54 @@ export function createShadow({ store, mail, model, wake, now = Date.now, jitter 
     }
   }
 
-  async function outcome(row, state, reason, revision, retryMs = null, classified = false) {
+  /**
+   * `classified`: the model answered (health turns ready). `billed`: the hold follows a billed request that the model
+   * answered or answered invalidly; past heldRetries such a row is parked (retryAt null), so no further request is made
+   * and only the digest or a piggyback slot takes it.
+   */
+  async function outcome(row, state, reason, revision, retryMs = null, { classified = false, billed = false } = {}) {
     const at = now()
     await patch(draft => {
       const current = draft.rows.find(item => item.email_id === row.email_id)
       if (!current || current.state !== row.state || draft.ownerSettings?.revision !== revision) return
       if (classified) Object.assign(draft.health, { model: 'ready', nextModelAt: null, lastClassificationAt: at })
-      if (state === STATE.held) hold(current, reason, at, retryMs === null ? null : at + retryMs)
+      const parked = billed && (current.calls ?? 0) > limitOf(config, 'heldRetries')
+      if (state === STATE.held) hold(current, reason, at, retryMs === null || parked ? null : at + retryMs)
       else Object.assign(current, { state, reason, ...(state === STATE.eligible ? { eligibleAt: at } : { settledAt: at }) })
     })
   }
 
+  // Only the rows this tick may work on are copied, not the journal.
+  const queueOf = at => store.read(({ rows }) => {
+    const pending = rows.filter(r => r.state === STATE.pending)
+    const retries = rows.filter(r => r.state === STATE.held && r.retryAt !== null && r.retryAt <= at).sort((a, b) => a.heldAt - b.heldAt)
+    return [...pending.slice(0, LIMITS.workPerTick - Number(retries.length > 0)), ...retries.slice(0, LIMITS.workPerTick)].slice(0, LIMITS.workPerTick)
+  })
+  // Everything one row's decision reads: the row itself and the small top-level records, never the other rows.
+  const rowView = id => ({ rows, health, budget, rules, ownerSettings }) =>
+    ({ current: rows.find(item => item.email_id === id), health, budget, rules, ownerSettings })
+
   async function classify() {
-    const start = store.read()
-    const pending = start.rows.filter(r => r.state === STATE.pending)
-    const retries = start.rows.filter(r => r.state === STATE.held && r.retryAt !== null && r.retryAt <= now()).sort((a, b) => a.heldAt - b.heldAt)
-    const queue = [...pending.slice(0, LIMITS.workPerTick - Number(retries.length > 0)), ...retries.slice(0, LIMITS.workPerTick)].slice(0, LIMITS.workPerTick)
-    for (const row of queue) {
+    for (const row of queueOf(now())) {
       await planDue()
       await delivery.dispatch()
       // One snapshot serves this whole synchronous decision: nothing awaits between its reads.
-      const state = store.read()
+      const state = store.read(rowView(row.email_id))
       if (!on(state)) return
       const active = generation.signal
-      const current = state.rows.find(item => item.email_id === row.email_id)
+      const { current } = state
       if (current?.state !== row.state) continue // A due digest may have just consumed this retry.
       const at = now()
       const { health, budget, rules, ownerSettings } = state
       const revision = ownerSettings?.revision
       if (health.nextModelAt !== null && health.nextModelAt > at) { await outcome(row, STATE.held, health.model, revision, TIME.modelProbeMs); continue }
-      // Without a zone (it serves only the digest) the daily budget counts UTC days.
-      const date = localDay(localDate(at, ownerSettings.timeZone ?? SETTINGS.budgetZone))
-      if (budget.date === date && budget.calls >= LIMITS.dailyCalls) { await outcome(row, STATE.held, CODE.budget, revision, TIME.retryHeldMs); continue }
+      const date = budgetDay(ownerSettings, at)
+      const retry = isRetry(current)
+      if (callsToday(budget, date, retry) >= limitOf(config, retry ? 'dailyRetryCalls' : 'dailyCalls')) {
+        // A spent retry budget only defers the retry: the row keeps the reason it is held for.
+        await outcome(row, STATE.held, retry ? current.reason : CODE.budget, revision, TIME.retryHeldMs)
+        continue
+      }
       try {
         if (!await (model.probe ?? model.available)(operation(active))) throw error(CODE.model)
         if (active.aborted) return
@@ -162,25 +179,37 @@ export function createShadow({ store, mail, model, wake, now = Date.now, jitter 
       }
       if (active.aborted) return
       if (typeof body?.text !== 'string' || body.text.trim() === '') { await outcome(row, STATE.held, CODE.missing, revision); continue }
-      const excerpt = bodyOf(body.text)
-      const clipped = body.truncated === true || excerpt !== body.text
+      // The transport reads at most what the token budget can carry; the model port clips by tokens and refuses
+      // `ignore` for any clipped body, as this check does for one the transport already clipped.
+      const clipped = body.truncated === true
       try {
-        const reserved = await patch(state => {
-          if (active.aborted || state.ownerSettings?.revision !== revision) return false
-          state.budget = { date, calls: (state.budget.date === date ? state.budget.calls : 0) + 1 }
+        const reserved = await patch(draft => {
+          const target = draft.rows.find(item => item.email_id === row.email_id)
+          if (active.aborted || draft.ownerSettings?.revision !== revision) return false
+          // A digest consumed the row meanwhile: nothing to bill, the next row goes on.
+          if (target?.state !== row.state) return null
+          const today = draft.budget.date === date
+          draft.budget = { date, calls: today ? draft.budget.calls : 0, retryCalls: today ? draft.budget.retryCalls ?? 0 : 0 }
+          draft.budget[retry ? 'retryCalls' : 'calls'] += 1
+          target.calls = (target.calls ?? 0) + 1
           return true
         })
+        if (reserved === null) continue
         if (!reserved || active.aborted) return
-        const answer = readVerdict(await model.classify({ mail: { sender: row.sender, subject: row.subject, body: excerpt, bodyClipped: clipped, bodyUnavailable: false }, rules, signal: cancellable(active) }))
+        const answer = readVerdict(await model.classify({ mail: { sender: row.sender, subject: row.subject, body: body.text, bodyClipped: clipped, bodyUnavailable: false }, rules, signal: cancellable(active) }))
         if (active.aborted) return
-        if (!answer) await outcome(row, STATE.held, CODE.invalid, revision, TIME.retryHeldMs, true)
-        else if (answer.verdict === 'wake') await outcome(row, STATE.eligible, answer.reason, revision, null, true)
-        else if (answer.verdict === 'ignore' && !clipped) await outcome(row, STATE.routine, answer.reason, revision, null, true)
-        else await outcome(row, STATE.held, answer.verdict === 'uncertain' ? answer.reason : 'insufficient_evidence', revision, TIME.retryHeldMs, true)
+        const answered = { classified: true, billed: true }
+        if (!answer) await outcome(row, STATE.held, CODE.invalid, revision, TIME.retryHeldMs, answered)
+        else if (answer.verdict === 'wake') await outcome(row, STATE.eligible, answer.reason, revision, null, answered)
+        else if (answer.verdict === 'ignore' && !clipped) await outcome(row, STATE.routine, answer.reason, revision, null, answered)
+        else await outcome(row, STATE.held, answer.verdict === 'uncertain' ? answer.reason : CODE.insufficient, revision, TIME.retryHeldMs, answered)
       } catch (cause) {
         if (superseded(cause, active)) return
         if (PROBE_CODES.has(cause?.code)) await holdModel(row, cause, revision)
-        else await outcome(row, STATE.held, CODE.invalid, revision, TIME.retryHeldMs)
+        // `ignore` on a body only the port clipped: held for lack of evidence, as for a body the transport clipped.
+        else if (cause?.code === CODE.clipped) await outcome(row, STATE.held, CODE.insufficient, revision, TIME.retryHeldMs, { classified: true, billed: true })
+        // An invalid answer (the port's own refusal included) was billed like any other.
+        else await outcome(row, STATE.held, CODE.invalid, revision, TIME.retryHeldMs, { billed: true })
       }
     }
   }
@@ -194,23 +223,38 @@ export function createShadow({ store, mail, model, wake, now = Date.now, jitter 
     await outcome(row, STATE.held, code, revision, wait)
   }
 
+  /**
+   * The watcher's own status: counts and the next timer, computed inside one projection so no row or batch text is
+   * copied. `batches` lists each retained batch's id, kind, time, delivery and entry count.
+   */
   function status() {
-    const state = store.read()
-    const { cursor, health, batches } = state
-    const enabled = on(state)
-    const counts = Object.fromEntries(Object.values(STATE).map(kind => [kind, 0]))
-    for (const row of state.rows) counts[row.state] += 1
     const at = now()
+    const view = store.read(state => {
+      const counts = Object.fromEntries(Object.values(STATE).map(kind => [kind, 0]))
+      let nextRetryAt = null
+      for (const row of state.rows) {
+        counts[row.state] += 1
+        if (row.state === STATE.held && row.retryAt !== null && (nextRetryAt === null || row.retryAt < nextRetryAt)) nextRetryAt = row.retryAt
+      }
+      const enabled = on(state)
+      // Timers are read only while the switch is on, as before: a never-configured row has no saved settings, and
+      // so no digest time.
+      return { enabled, cursor: state.cursor, health: state.health, counts, nextRetryAt,
+        batches: state.batches.map(({ id, kind, at: sealedAt, delivery: handoff, entries }) => ({ id, kind, at: sealedAt, delivery: handoff, count: entries.length })),
+        lastDigest: state.lastDigest, evictedBatches: state.evictedBatches ?? 0,
+        digestAt: enabled ? nextDigestAt(state, state.ownerSettings, at) : null,
+        importantAt: enabled && canSeal(state) ? importantDueAt(state) : null,
+        handoffAt: enabled && headOf(state) ? delivery.dueAt(state, at) : null }
+    })
+    const { enabled, cursor, health, counts, batches, nextRetryAt } = view
     // Left-over work keeps its own time now that no poll tick picks it up: unread pending rows (while the Inbox
     // can be read) and the earliest held retry.
     const classifiable = !BACKOFF_CODES.has(health.watch)
-    const retries = state.rows.filter(row => row.state === STATE.held && row.retryAt !== null).map(row => row.retryAt)
     const timer = enabled && !controller.signal.aborted ? [authenticationPaused ? null : nextPollAt ?? (inboxChanged ? at : null),
-      classifiable && counts.pending ? at : null, classifiable && retries.length ? Math.min(...retries) : null,
-      nextDigestAt(state, state.ownerSettings, at), canSeal(state) ? importantDueAt(state) : null,
-      headOf(state) ? dispatchAt(state) ?? at : null].filter(n => n !== null) : []
-    return { enabled, cursor, health, counts, batches, lastDigest: state.lastDigest,
-      evictedBatches: state.evictedBatches ?? 0, nextPollAt, nextTickAt: timer.length ? Math.min(...timer) : null }
+      classifiable && counts.pending ? at : null, classifiable ? nextRetryAt : null,
+      view.digestAt, view.importantAt, view.handoffAt].filter(n => n !== null) : []
+    return { enabled, cursor, health, counts, batches, lastDigest: view.lastDigest,
+      evictedBatches: view.evictedBatches, nextPollAt, nextTickAt: timer.length ? Math.min(...timer) : null }
   }
 
   const planDue = () => patch(state => { if (on(state)) plan(state, state.ownerSettings, now()) })

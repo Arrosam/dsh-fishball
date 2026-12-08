@@ -119,7 +119,7 @@ test('TS-11 ON with no saved time zone reads and classifies; the daily request b
   const w = await attachedWorld(t, { start: '2026-02-10T23:59:29.999Z', owner: { timeZone: null, digestEnabled: false } })
   for (let uid = FIRST; uid <= BUDGET.firstPass + BUDGET.rest; uid++) w.add(uid)
   await w.at('2026-02-10T23:59:59.999Z') // the announced mail is read; one pass classifies ten
-  assert.deepEqual(w.store.read().budget, { date: '2026-02-10', calls: BUDGET.firstPass })
+  assert.deepEqual(w.store.read().budget, { date: '2026-02-10', calls: BUDGET.firstPass, retryCalls: 0 })
   await w.at('2026-02-11T00:00:00.000Z') // the eleventh is classified on the next UTC date
-  assert.deepEqual([w.store.read().budget, w.calls.classify.length], [{ date: '2026-02-11', calls: BUDGET.rest }, BUDGET.firstPass + BUDGET.rest])
+  assert.deepEqual([w.store.read().budget, w.calls.classify.length], [{ date: '2026-02-11', calls: BUDGET.rest, retryCalls: 0 }, BUDGET.firstPass + BUDGET.rest])
 })

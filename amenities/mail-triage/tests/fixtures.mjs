@@ -69,7 +69,7 @@ export async function world(t, { start = INSTANT.start, config: overrides, oldUi
   const classifier = { available: true, defaultReply: VERDICT.routine, answers: new Map(), onClassify: null }
   const sent = []
   const sink = { reply: WAKE_REPLY.admitted }
-  const wake = { async submit({ dedupeKey, text }) { sent.push({ at: now(), dedupeKey, text }); return sink.reply } }
+  const wake = { stopped: () => sink.stopped === true, async submit({ dedupeKey, text }) { sent.push({ at: now(), dedupeKey, text }); return sink.reply } }
   // Like IMAP UIDPLUS, a request for any epoch but the mailbox's current one is refused, never answered.
   const sameEpoch = (uidValidity) => { if (uidValidity !== mailbox.uidValidity) throw codedError('epoch-changed') }
   const mail = {
@@ -133,6 +133,8 @@ export async function world(t, { start = INSTANT.start, config: overrides, oldUi
     await current.store.change((draft) => { draft.ownerSettings = settings })
     await current.shadow.settingsChanged()
   }
+  // status().batches is a summary (id, kind, at, delivery, count); these tests read whole batches, so the harness returns the stored ones.
+  const status = async (pending) => ({ ...(await pending), batches: current.store.read((state) => state.batches) })
   t.after(async () => { try { await close() } finally { temps.remove(directory) } })
   if (stored !== undefined) await writeFile(storeFile(directory), JSON.stringify(stored))
   for (const uid of oldUids) add(uid)
@@ -143,15 +145,15 @@ export async function world(t, { start = INSTANT.start, config: overrides, oldUi
     get shadow() { return current.shadow },
     get store() { return current.store },
     rows: () => current.store.read((state) => state.rows),
-    tick: () => current.shadow.tick(),
+    tick: () => status(current.shadow.tick()),
     drop() { mailbox.down = true; current.shadow.mailChanged?.() },
     /** Moves the clock without a tick (time spent inside a port call). */
     elapse(ms) { clock += ms },
-    async after(ms = INTERVAL.standard) { clock += ms; return current.shadow.tick() },
+    async after(ms = INTERVAL.standard) { clock += ms; return status(current.shadow.tick()) },
     async at(iso) {
       assert.ok(Date.parse(iso) >= clock, 'fixture clock only moves forward')
       clock = Date.parse(iso)
-      return current.shadow.tick()
+      return status(current.shadow.tick())
     },
     /** The owner saves `changes` over the saved settings (or the ON defaults) at the next revision. */
     async set(changes) {
