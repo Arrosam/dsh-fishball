@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mockup — Connector: Pair phone (M3)</title>
+<style>
+:root{
+  --ink:#0f1115;--muted:#61666b;--paper:#fff;--backdrop:#e2e4e8;--active:#ebeef2;--inset:#f5f6f7;
+  --stroke:rgba(0,0,0,.16);--line:rgba(0,0,0,.09);--ok:#22c55e;--warn:#d97706;--bad:#dc2626;--accent:#2563eb;
+  --r-sm:8px;--r-md:12px;--r-xl:20px;--gap:12px;--panel:800px;--rail:188px;--scrim:rgba(15,17,21,.42);
+}
+[data-theme=dark]{
+  --ink:#e8eaed;--muted:#9aa0a6;--paper:#1b1d21;--backdrop:#0e0f11;--active:#2a2d33;--inset:#23262b;
+  --stroke:rgba(255,255,255,.18);--line:rgba(255,255,255,.09);--scrim:rgba(0,0,0,.6);
+}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC",sans-serif;color:var(--ink);background:var(--backdrop)}
+.review{position:sticky;top:0;z-index:30;display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 16px;background:#111827;color:#f9fafb;font-size:12px}
+.review b{margin-right:6px}
+.review button{font:inherit;color:inherit;background:#374151;border:0;border-radius:6px;padding:4px 8px;cursor:pointer}
+.review button[aria-pressed=true]{background:#2563eb}
+.review .sep{width:1px;height:18px;background:#4b5563;margin:0 6px}
+.frame{max-width:calc(var(--panel) + var(--rail) + 48px);margin:24px auto;background:var(--paper);border-radius:var(--r-xl);box-shadow:0 10px 40px rgba(0,0,0,.08);display:flex;min-height:900px}
+.rail{width:var(--rail);padding:24px 12px;border-right:1px solid var(--line)}
+.rail h2{font-size:16px;margin:0 12px 16px}
+.rail a{display:block;padding:8px 12px;border-radius:var(--r-sm);color:var(--ink);text-decoration:none}
+.rail a.on{background:var(--active)}
+main{flex:1;padding:24px;min-width:0}
+main h1{font-size:20px;margin:0 0 16px;font-weight:600}
+.card{border:1px solid var(--stroke);border-radius:var(--r-md);padding:16px;margin-bottom:16px}
+.card h3{font-size:14px;margin:0 0 12px;font-weight:600;display:flex;justify-content:space-between;align-items:center}
+.muted{color:var(--muted)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+label.f{display:block;font-weight:500;margin-bottom:6px}
+.input{width:100%;font:inherit;color:var(--ink);background:var(--paper);border:1px solid var(--stroke);border-radius:var(--r-sm);padding:7px 10px}
+.input.invalid{border-color:var(--warn)}
+.hint{font-size:12px;margin-top:6px}
+.hint.warn{color:var(--warn)}.hint.ok{color:var(--ok)}
+.line{display:flex;gap:8px;align-items:center;margin-bottom:12px}
+.grow{flex:1}
+.btn{font:inherit;font-size:13px;border-radius:var(--r-sm);padding:6px 12px;cursor:pointer;border:1px solid var(--stroke);background:var(--paper);color:var(--ink);display:inline-flex;gap:6px;align-items:center}
+.btn.primary{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.btn.ghost{border-color:transparent;background:transparent}
+.btn.danger{color:var(--bad)}
+.btn[disabled]{opacity:.45;cursor:not-allowed}
+.seg{display:inline-flex;border:1px solid var(--stroke);border-radius:var(--r-sm);overflow:hidden}
+.seg span{padding:5px 10px;font-size:12px}.seg span.on{background:var(--active)}
+.group{margin:0 -16px;border-top:1px solid var(--line)}
+.group .gh{padding:8px 16px;font-size:12px;color:var(--muted)}
+.row{display:flex;align-items:center;gap:10px;padding:10px 16px;border-top:1px solid var(--line)}
+.row .t{flex:1;min-width:0}
+.row .t div:first-child{font-weight:500}
+.row .t div:last-child{font-size:12px;color:var(--muted)}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:6px;background:var(--muted)}
+.dot.ok{background:var(--ok)}
+.tag{font-size:11px;border-radius:999px;padding:1px 8px;border:1px solid var(--stroke)}
+.tag.accent{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 40%,transparent)}
+.tag.warn{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 40%,transparent)}
+.row.fresh{animation:rise .6s ease}
+@keyframes rise{from{background:color-mix(in srgb,var(--ok) 18%,transparent)}to{background:transparent}}
+.switch{width:34px;height:20px;border-radius:999px;background:var(--ink);position:relative}
+.switch::after{content:"";position:absolute;right:3px;top:3px;width:14px;height:14px;border-radius:50%;background:var(--paper)}
+.tipbtn{width:18px;height:18px;border-radius:50%;border:1px solid var(--stroke);font-size:11px;display:inline-grid;place-items:center;color:var(--muted)}
+/* dialog */
+/* absolute, not fixed: the page is short enough, and stitched screenshots keep the dialog whole */
+body{position:relative;min-height:100vh}
+.scrim{position:absolute;inset:0;background:var(--scrim);display:none;align-items:flex-start;justify-content:center;padding-top:120px;z-index:20}
+.scrim.open{display:flex}
+.dialog{width:420px;max-width:calc(100vw - 32px);background:var(--paper);border-radius:var(--r-xl);box-shadow:0 20px 60px rgba(0,0,0,.25);padding:20px}
+.dialog h4{margin:0 0 4px;font-size:16px}
+.dialog .sub{color:var(--muted);font-size:13px;margin:0 0 16px}
+.qrbox{display:grid;place-items:center;background:#fff;border-radius:var(--r-md);border:1px solid var(--line);padding:16px;position:relative}
+.qrbox svg{width:232px;height:232px;display:block}
+.qrbox.expired svg{filter:blur(5px);opacity:.35}
+.qrbox .over{position:absolute;inset:0;display:none;place-items:center;text-align:center;color:#0f1115;font-weight:600}
+.qrbox.expired .over{display:grid}
+.facts{margin:12px 0 0;display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:13px}
+.facts dt{color:var(--muted)}.facts dd{margin:0;overflow-wrap:anywhere}
+.count{font-variant-numeric:tabular-nums}
+.count.low{color:var(--warn)}
+.foot{display:flex;justify-content:space-between;gap:8px;margin-top:16px}
+.foot .r{display:flex;gap:8px}
+.note{font-size:12px;color:var(--muted);margin-top:12px}
+.done{display:flex;gap:12px;align-items:flex-start;background:var(--inset);border-radius:var(--r-md);padding:14px}
+.done .ic{width:28px;height:28px;border-radius:50%;background:var(--ok);color:#fff;display:grid;place-items:center;font-weight:700;flex:none}
+.blocked{background:var(--inset);border-radius:var(--r-md);padding:14px;font-size:13px}
+.illus{font-size:11px;color:var(--muted);text-align:center;margin-top:6px}
+</style>
+</head>
+<body data-theme="light">
+<div class="review" role="toolbar" aria-label="Mockup controls">
+  <b>Mockup M3</b>
+  <span>State:</span>
+  <button data-state="nourl">No public URL</button>
+  <button data-state="untrusted">Host not trusted</button>
+  <button data-state="ready" aria-pressed="true">Ready</button>
+  <button data-state="qr">QR open</button>
+  <button data-state="expired">Expired</button>
+  <button data-state="paired">Paired</button>
+  <span class="sep"></span>
+  <button id="scan">▶ Simulate phone scan</button>
+  <button id="skip">⏭ Skip to expiry</button>
+  <span class="sep"></span>
+  <button id="lang">中文</button>
+  <button id="theme">Dark</button>
+</div>
+
+<div class="frame">
+  <nav class="rail">
+    <h2 data-i="settings">Settings</h2>
+    <a href="#" data-i="general">General</a>
+    <a href="#" data-i="models">Models</a>
+    <a href="#" data-i="plugins">Built-in plugins</a>
+    <a href="#" class="on">Connector</a>
+    <a href="#">Fishball</a>
+  </nav>
+  <main>
+    <h1>Connector</h1>
+
+    <section class="card" aria-labelledby="c-general">
+      <h3 id="c-general"><span data-i="general">General</span><span class="muted" style="font-weight:400;font-size:12px"><span class="dot ok"></span><span data-i="listening">Approval page listening on 47615</span></span></h3>
+      <div class="grid">
+        <div>
+          <label class="f" for="dshname" data-i="dshName">DSH name</label>
+          <input class="input" id="dshname" value="Studio DSH">
+        </div>
+        <div>
+          <label class="f" for="puburl"><span data-i="pubUrl">Public MCP URL</span> <span class="tipbtn" title="">i</span></label>
+          <input class="input" id="puburl" placeholder="https://dsh.example.org/api/agent/mcp" value="https://dsh.areel.org/api/agent/mcp">
+          <div class="hint" id="urlhint"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="c-tokens">
+      <h3 id="c-tokens"><span data-i="tokens">Tokens</span><span class="muted" id="count" style="font-weight:400">3</span></h3>
+      <div class="line">
+        <input class="input grow" type="search" placeholder="Search" data-ph="search" aria-label="Search">
+        <span class="seg"><span class="on" data-i="all">All</span><span data-i="connected">Connected</span><span data-i="offline">Offline</span><span data-i="never">Never paired</span></span>
+        <button class="btn" id="pair" data-i="pairPhone"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 20h4v-3"/></svg> Pair phone</button>
+        <button class="btn primary">+ <span data-i="newToken">New token</span></button>
+        <span class="tipbtn">i</span>
+      </div>
+      <div class="hint warn" id="pairwhy" style="margin:-6px 0 10px"></div>
+      <div id="list"></div>
+    </section>
+  </main>
+</div>
+
+<div class="scrim" id="scrim" role="presentation">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
+    <div id="dlg"></div>
+  </div>
+</div>
+
+<script>
+const I18N = {
+  en: {
+    settings:'Settings', general:'General', models:'Models', plugins:'Built-in plugins', listening:'Approval page listening on 47615',
+    dshName:'DSH name', pubUrl:'Public MCP URL', tokens:'Tokens', all:'All', connected:'Connected', offline:'Offline', never:'Never paired',
+    pairPhone:'Pair phone', newToken:'New token', search:'Search',
+    urlOk:'dsh.areel.org is a trusted host. Phones reach this DSH here.',
+    urlUntrusted:'DSH will refuse dsh.example.org: start DSH with --trusted-host dsh.example.org.',
+    urlEmpty:'Empty: phones cannot pair. Enter your tunnel address, e.g. https://dsh.example.org/api/agent/mcp.',
+    whyNoUrl:'Pair phone needs a Public MCP URL (General card).', whyUntrusted:'Pair phone needs a trusted Public MCP URL.',
+    gConnected:'Connected', gOffline:'Offline', hosted:'Hosted', phone:'Phone',
+    qrTitle:'Pair a phone', qrSub:'Scan with the Fishball app. The code works once and expires in 5 minutes.',
+    host:'Host', dsh:'DSH', expires:'Expires in', newCode:'New code', close:'Close',
+    qrNote:'The code holds no password. The phone gets its own token after scanning; you can switch it off or delete it here.',
+    expired:'This code expired', expiredSub:'Make a new code to pair a phone.',
+    pairedTitle:'Phone paired', pairedLine:'Paired as <b>Fishball Mobile</b> · Pixel 7', pairedSub:'New token entry “Fishball Mobile · Pixel 7”. Switch it off or delete it in Tokens to unpair.',
+    notYou:'Not you? Remove', doneBtn:'Done', removed:'Removed. That phone can no longer connect.',
+    illus:'Illustrative pattern, not a real code', justNow:'paired just now',
+  },
+  zh: {
+    settings:'设置', general:'常规', models:'模型', plugins:'内置插件', listening:'授权页面正在监听 47615',
+    dshName:'DSH 名称', pubUrl:'公网 MCP 地址', tokens:'令牌', all:'全部', connected:'已连接', offline:'离线', never:'从未配对',
+    pairPhone:'配对手机', newToken:'新建令牌', search:'搜索',
+    urlOk:'dsh.areel.org 是受信任主机，手机从这里连接本 DSH。',
+    urlUntrusted:'DSH 会拒绝 dsh.example.org：请用 --trusted-host dsh.example.org 启动 DSH。',
+    urlEmpty:'未填写：手机无法配对。请填写你的隧道地址，如 https://dsh.example.org/api/agent/mcp。',
+    whyNoUrl:'配对手机需要先填写公网 MCP 地址（常规卡片）。', whyUntrusted:'配对手机需要受信任的公网 MCP 地址。',
+    gConnected:'已连接', gOffline:'离线', hosted:'托管', phone:'手机',
+    qrTitle:'配对手机', qrSub:'用 Fishball App 扫码。此码只能用一次，5 分钟后失效。',
+    host:'主机', dsh:'DSH', expires:'剩余', newCode:'换一个码', close:'关闭',
+    qrNote:'二维码里没有密码。手机扫码后会得到自己的令牌，你可以在这里关闭或删除它。',
+    expired:'此码已失效', expiredSub:'生成新码再配对手机。',
+    pairedTitle:'手机已配对', pairedLine:'已配对为 <b>Fishball Mobile</b> · Pixel 7', pairedSub:'新增令牌条目“Fishball Mobile · Pixel 7”。在令牌列表里关闭或删除即可解除配对。',
+    notYou:'不是你？移除', doneBtn:'完成', removed:'已移除，那台手机无法再连接。',
+    illus:'示意图案，不是真实二维码', justNow:'刚刚配对',
+  },
+};
+let lang='en', state='ready', remaining=300, timer=null, phoneEntry=false, removedNote=false;
+const T=(k)=>I18N[lang][k];
+const $=(s)=>document.querySelector(s);
+
+/* Illustrative QR-like pattern (version 4 size, finder + timing patterns, seeded noise). Not a real QR code. */
+function qrSvg(seed){
+  const n=33; let s=seed>>>0; const rnd=()=>{s^=s<<13;s^=s>>>17;s^=s<<5;return (s>>>0)/4294967296};
+  const m=[...Array(n)].map(()=>Array(n).fill(0));
+  const finder=(r,c)=>{for(let i=0;i<7;i++)for(let j=0;j<7;j++){const e=i===0||i===6||j===0||j===6,core=i>=2&&i<=4&&j>=2&&j<=4;m[r+i][c+j]=e||core?1:0}};
+  const reserved=(r,c)=>(r<8&&c<8)||(r<8&&c>=n-8)||(r>=n-8&&c<8)||r===6||c===6||(r>=24&&r<=28&&c>=24&&c<=28);
+  for(let r=0;r<n;r++)for(let c=0;c<n;c++)if(!reserved(r,c))m[r][c]=rnd()<.5?1:0;
+  finder(0,0);finder(0,n-7);finder(n-7,0);
+  for(let i=8;i<n-8;i++){m[6][i]=i%2===0?1:0;m[i][6]=i%2===0?1:0}
+  for(let i=0;i<5;i++)for(let j=0;j<5;j++){const e=i===0||i===4||j===0||j===4;m[24+i][24+j]=e||(i===2&&j===2)?1:0}
+  let p='';for(let r=0;r<n;r++)for(let c=0;c<n;c++)if(m[r][c])p+='M'+(c+4)+' '+(r+4)+'h1v1h-1z';
+  return '<svg viewBox="0 0 '+(n+8)+' '+(n+8)+'" shape-rendering="crispEdges" role="img" aria-label="QR code"><rect width="100%" height="100%" fill="#fff"/><path d="'+p+'" fill="#0f1115"/></svg>';
+}
+let seed=20261209;
+
+function rows(){
+  const r=(name,sub,tags,ok,fresh)=>'<div class="row'+(fresh?' fresh':'')+'"><div class="t"><div>'+name+' '+tags+'</div><div>'+sub+'</div></div><span class="switch" aria-hidden="true"></span><button class="btn ghost">⋯</button></div>';
+  let out='<div class="group"><div class="gh">'+T('gConnected')+' · '+(phoneEntry?2:1)+'</div>';
+  out+=r('<span class="dot ok"></span>Fishball (hosted)','Fishball · fb.areel.org','<span class="tag accent">'+T('hosted')+'</span>',true);
+  if(phoneEntry) out+=r('<span class="dot ok"></span>Fishball Mobile · Pixel 7','Fishball Mobile · '+T('justNow'),'<span class="tag">'+T('phone')+'</span>',true,true);
+  out+='</div><div class="group"><div class="gh">'+T('gOffline')+' · 1</div>';
+  out+=r('<span class="dot"></span>Workshop laptop','Claude Code','',false);
+  out+='</div>';
+  $('#list').innerHTML=out; $('#count').textContent=phoneEntry?3:2;
+}
+
+function urlState(){
+  const v=$('#puburl').value.trim(); const h=$('#urlhint'); $('#puburl').classList.remove('invalid');
+  if(v===''){h.className='hint warn';h.textContent=T('urlEmpty');$('#puburl').classList.add('invalid');return 'nourl'}
+  if(!/^https:\/\/dsh\.areel\.org\/api\/agent\/mcp$/.test(v)){h.className='hint warn';h.textContent=T('urlUntrusted');$('#puburl').classList.add('invalid');return 'untrusted'}
+  h.className='hint ok';h.textContent='✓ '+T('urlOk');return 'ok';
+}
+function pairButton(){
+  const u=urlState(); const b=$('#pair'); b.disabled=u!=='ok';
+  $('#pairwhy').textContent=u==='nourl'?T('whyNoUrl'):u==='untrusted'?T('whyUntrusted'):'';
+}
+
+function fmt(s){return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}
+function stopTimer(){clearInterval(timer);timer=null}
+function startTimer(){stopTimer();timer=setInterval(()=>{remaining--;if(remaining<=0){remaining=0;setState('expired');return}const c=$('#cd');if(c){c.textContent=fmt(remaining);c.classList.toggle('low',remaining<=60)}},1000)}
+
+function dialog(){
+  const d=$('#dlg'); const host='dsh.areel.org';
+  if(state==='qr'||state==='expired'){
+    const exp=state==='expired';
+    d.innerHTML='<h4 id="dlg-title">'+T('qrTitle')+'</h4><p class="sub">'+T('qrSub')+'</p>'
+      +'<div class="qrbox'+(exp?' expired':'')+'">'+qrSvg(seed)+'<div class="over"><div>'+T('expired')+'<div style="font-weight:400;font-size:12px;margin-top:4px">'+T('expiredSub')+'</div></div></div></div>'
+      +'<div class="illus">'+T('illus')+'</div>'
+      +'<dl class="facts"><dt>'+T('host')+'</dt><dd>'+host+'</dd><dt>'+T('dsh')+'</dt><dd>Studio DSH</dd><dt>'+T('expires')+'</dt><dd><span id="cd" class="count'+(remaining<=60?' low':'')+'">'+(exp?'0:00':fmt(remaining))+'</span></dd></dl>'
+      +'<p class="note">'+T('qrNote')+'</p>'
+      +'<div class="foot"><span></span><div class="r"><button class="btn'+(exp?' primary':'')+'" id="renew">'+T('newCode')+'</button><button class="btn'+(exp?'':' primary')+'" id="close">'+T('close')+'</button></div></div>';
+    $('#renew').onclick=()=>{seed+=7919;remaining=300;setState('qr')};
+    $('#close').onclick=()=>setState('ready');
+  } else if(state==='paired'){
+    d.innerHTML='<h4 id="dlg-title">'+T('pairedTitle')+'</h4><p class="sub">dsh.areel.org · Studio DSH</p>'
+      +(removedNote?'<div class="blocked">'+T('removed')+'</div>':'<div class="done"><div class="ic">✓</div><div><div>'+T('pairedLine')+'</div><div class="muted" style="font-size:13px;margin-top:4px">'+T('pairedSub')+'</div></div></div>')
+      +'<div class="foot">'+(removedNote?'<span></span>':'<button class="btn ghost danger" id="notyou">'+T('notYou')+'</button>')+'<div class="r"><button class="btn primary" id="done">'+T('doneBtn')+'</button></div></div>';
+    $('#done').onclick=()=>setState('ready');
+    const ny=$('#notyou'); if(ny) ny.onclick=()=>{phoneEntry=false;removedNote=true;rows();dialog()};
+  }
+}
+
+function setState(s){
+  state=s;
+  document.querySelectorAll('[data-state]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.state===s)));
+  if(s==='nourl') $('#puburl').value='';
+  if(s==='untrusted') $('#puburl').value='https://dsh.example.org/api/agent/mcp';
+  if(s==='ready'||s==='qr'||s==='expired'||s==='paired'){ if(urlState()!=='ok') $('#puburl').value='https://dsh.areel.org/api/agent/mcp'; }
+  if(s==='qr'&&remaining<=0) remaining=300;
+  if(s==='paired'&&!removedNote) phoneEntry=true;
+  if(s!=='paired') removedNote=false;
+  pairButton(); rows();
+  const open=s==='qr'||s==='expired'||s==='paired';
+  $('#scrim').classList.toggle('open',open);
+  if(s==='qr') startTimer(); else stopTimer();
+  if(s==='expired') remaining=0;
+  if(open) dialog();
+}
+
+function applyLang(){
+  document.documentElement.lang=lang==='zh'?'zh-CN':'en';
+  document.querySelectorAll('[data-i]').forEach(e=>{const k=e.dataset.i; if(e.id==='pair'){e.lastChild.textContent=' '+T(k)} else e.textContent=T(k)});
+  document.querySelectorAll('[data-ph]').forEach(e=>e.placeholder=T(e.dataset.ph));
+  $('#lang').textContent=lang==='en'?'中文':'English';
+  setState(state);
+}
+
+document.querySelectorAll('[data-state]').forEach(b=>b.onclick=()=>{if(b.dataset.state==='qr'){remaining=300;seed+=7919}setState(b.dataset.state)});
+$('#pair').onclick=()=>{remaining=300;seed+=7919;setState('qr')};
+$('#scan').onclick=()=>{if(state==='qr')setState('paired')};
+$('#skip').onclick=()=>{if(state==='qr'){remaining=1}};
+$('#lang').onclick=()=>{lang=lang==='en'?'zh':'en';applyLang()};
+$('#theme').onclick=()=>{const d=document.body.dataset.theme==='dark';document.body.dataset.theme=d?'light':'dark';$('#theme').textContent=d?'Dark':'Light'};
+$('#puburl').oninput=pairButton;
+$('#scrim').onclick=(e)=>{if(e.target.id==='scrim'&&state!=='paired')setState('ready')};
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('#scrim').classList.contains('open'))setState('ready')});
+const q=new URLSearchParams(location.search); if(q.get('lang')==='zh')lang='zh'; if(q.get('theme')==='dark'){document.body.dataset.theme='dark';$('#theme').textContent='Light'}
+state=q.get('state')||'ready'; applyLang();
+</script>
+</body>
+</html>
