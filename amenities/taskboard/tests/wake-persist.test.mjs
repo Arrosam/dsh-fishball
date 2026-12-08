@@ -3,12 +3,13 @@
 import assert from 'node:assert/strict'
 import { setImmediate } from 'node:timers/promises'
 import test from 'node:test'
-import { ENTRY_HEAD, STATUS, WAKE_GAP_MS, WAKE_TEXT } from './unit/constants.mjs'
+import { ENTRY_HEAD, STATUS, WAKE_ENTRY, WAKE_GAP_MS } from './unit/constants.mjs'
 import { WATCH, schedulerFixture } from './unit/scheduler.mjs'
 
 /** Harness: microtask turns to let a mocked timer's evaluation reach notify; test data: the time hook's delay. */
 const SEAM = Object.freeze({ yields: 10, hookMs: 1_000, mockApis: Object.freeze(['setTimeout']) })
-const UNATTENDED = WAKE_TEXT.inProgress + WAKE_TEXT.noAttachment
+/** The wake prompt optimization: an unattended in_progress entry (no session line; it offers taskboard_attach). */
+const unattended = (text) => WAKE_ENTRY.unattended(text)
 const json = (value) => JSON.stringify(value)
 
 async function settle() { for (let i = 0; i < SEAM.yields; i += 1) await setImmediate() }
@@ -41,7 +42,7 @@ test('TBWP-BVA-01 / DT-01: a stop 29 999 ms after the last wake defers it to a t
   fixture.advance(1)
   t.mock.timers.tick(1)
   await settle()
-  assert.ok(wakesSoFar(fixture, 2, 'the timer wakes at the gap').text.includes(UNATTENDED))
+  assert.ok(unattended(wakesSoFar(fixture, 2, 'the timer wakes at the gap').text))
   fixture.advance(WAKE_GAP_MS)
   await fixture.evaluate('s3')
   wakesSoFar(fixture, 3, 'a stop at the gap wakes at once')
@@ -81,7 +82,7 @@ test('TBWP-BVA-02: a restart\'s setup stop 29 999 ms after the last wake, then a
         await settle()
         await fixture.evaluate()
         const last = wakesSoFar(fixture, counts[i], 'step ' + i)
-        if (counts[i] > 1) assert.ok(last.text.includes(UNATTENDED), last.text)
+        if (counts[i] > 1) assert.ok(unattended(last.text), last.text)
       }
       if (idle) return
       gate.idle = true
@@ -102,7 +103,7 @@ test('TBWP-ST-02: R1 b, R5: a blocked task whose time hook resolved wakes on its
     const task = fixture.read()
     assert.ok(task.status === STATUS.blocked && task.block?.unlockedAt, 'the hook resolved in place')
     const { text } = wakesSoFar(fixture, count, stop)
-    assert.ok(text.includes(ENTRY_HEAD(task.id, task.title, STATUS.blocked)) && text.includes(WAKE_TEXT.blocked), text)
+    assert.ok(text.includes(ENTRY_HEAD(task.id, task.title, STATUS.blocked)), text)
   }
   await fixture.update(STATUS.done)
   fixture.advance(WAKE_GAP_MS)
@@ -126,7 +127,7 @@ test('R3-P1-2: an unattended wake whose first notify core rejects is retried by 
   fixture.advance(WAKE_GAP_MS)
   await fixture.evaluateOnce('s2')
   const rejected = fixture.attempts.at(-1)
-  assert.ok(fixture.attempts.length === 2 && rejected.text.includes(UNATTENDED), 'precondition: the unattended wake rejected once')
+  assert.ok(fixture.attempts.length === 2 && unattended(rejected.text), 'precondition: the unattended wake rejected once')
   await runClock(t, fixture, () => fixture.notices.length > 1)
   const accepted = wakesSoFar(fixture, 2, 'accepted on a retry')
   assert.deepEqual([accepted.dedupeKey, accepted.text], [rejected.dedupeKey, rejected.text], 'the reserved key and payload')
@@ -165,6 +166,6 @@ test('R3-P2-cause: a reserved two-task wake not yet handed off is not sent while
   await fixture.evaluate()
   const sent = fixture.attempts.slice(before)
   assert.ok(sent.length >= 2 && fixture.notices.at(-1) === sent.at(-1), 'precondition: rejected, then accepted on a retry')
-  for (const n of sent) assert.ok(n.dedupeKey.endsWith(reserved.noticeId) && !n.text.includes(heads[closing]) && n.text.includes(heads[valid]) && n.text.includes(UNATTENDED), n.text)
+  for (const n of sent) assert.ok(n.dedupeKey.endsWith(reserved.noticeId) && !n.text.includes(heads[closing]) && n.text.includes(heads[valid]) && unattended(n.text), n.text)
   assert.equal(new Set(sent.map((n) => n.text)).size, 1, 'one payload once handed off')
 })

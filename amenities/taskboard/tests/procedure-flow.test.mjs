@@ -3,7 +3,7 @@
 // step's todo, the step review loop (kind step), completion and the final review, skip / redo / revise, Drop / Reopen.
 // The derived task status, step blocks, todo-step wakes and parallel stages: procedure-steps and procedure-parallel.
 import assert from 'node:assert/strict'
-import { AUTHORED, CLOSE_END, FIXTURE, JUDGE, JUDGE_FIXTURE, OWNER, PROCEDURE, ROUTE, SEND_BACK, SESSION_STATE, STATUS, TARGET, TOOL } from './system/constants.mjs'
+import { AUTHORED, CLOSE_END, FIXTURE, JUDGE, JUDGE_FIXTURE, OWNER, PROCEDURE, ROUTE, SEND_BACK, SESSION_STATE, STATUS, TARGET, TOOL, WAKE_ENTRY } from './system/constants.mjs'
 import { inputs, refusedWith, row, sessionOf, setWorker, statusChange, worker } from './system/cases.mjs'
 import { approve, assertStopThenRelease, bodyOf as ownerBodyOf, drop, reopen, reopenBodyOf, sessionOps } from './system/owner.mjs'
 import { connected, failed, json, sharedWorld } from './system/world.mjs'
@@ -69,7 +69,10 @@ row(world, 'TBPF-ST-03', 'completion', 'Q3 (updated, §0): the last step done wi
   const mark = await tb.noticeMark()
   await tb.ownerTurn()
   const wakes = await tb.wakesOf(id, mark)
-  assert.ok(wakes.length === 1 && wakes[0].text.includes(PROCEDURE.wakeText.procedureComplete), json(wakes.map((n) => n.text)))
+  assert.equal(wakes.length, 1, json(wakes.map((n) => n.text)))
+  // The wake prompt optimization: the task's one entry has its Why and an option filing the review (awaiting_review).
+  const [entry = []] = WAKE_ENTRY.ofTask(wakes[0].text, id)
+  assert.ok(WAKE_ENTRY.why(entry) && WAKE_ENTRY.optionLines(entry).some((line) => line.includes(PROCEDURE.completeReviewStatus)), 'the file-the-review entry: ' + wakes[0].text)
   refusedWith(await stepAct(tb, id, 'A', step.done), code.complete)
   assert.equal((await tb.tool(TOOL.update, { id, status: STATUS.done }))?.ok, false, 'Q5: no done by hand')
   await tb.attach(id, await worker(tb), TARGET.a.targetId)

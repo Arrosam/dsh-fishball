@@ -1,12 +1,12 @@
 // System rows of the contract changes of 2026-11-29 (commit 065e4eaf, the lead's message; C §5): an idle cycle spent
 // once and the unaccepted reservation. See system/USE-CASES.md (TBR-*).
 import assert from 'node:assert/strict'
-import { FAKE_CORE, FIXTURE, TARGET, TOOL, WAKE_TEXT } from './system/constants.mjs'
+import { FAKE_CORE, FIXTURE, STATUS, TARGET, TOOL, WAKE_ENTRY } from './system/constants.mjs'
 import { inProgressUnattached, inputs, row, sessionOf, worker } from './system/cases.mjs'
 import { json, sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-findings')
-const isWake = (n) => n.wake === true && (String(n.text).includes(WAKE_TEXT.todo) || String(n.text).includes(WAKE_TEXT.inProgress))
+const isWake = (n) => n.wake === true && (WAKE_ENTRY.has(n.text, STATUS.todo) || WAKE_ENTRY.has(n.text, STATUS.inProgress))
 const wakes = async (tb, id, from) => (await tb.noticesOf(id, from)).filter(isWake)
 let sequence = 0
 const finish = (tb, sessionId) => tb.call('coreTurnFinished', { target: TARGET.a, sessionId, outcome: FAKE_CORE.outcome.completed, text: FIXTURE.reportText('edge'), eventId: FIXTURE.eventId(), turnId: FIXTURE.turnId(), sequence: ++sequence })

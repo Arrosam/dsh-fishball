@@ -94,38 +94,39 @@ export async function startedTask(tb, label, spec) {
 }
 
 // ---------------------------------------------------------------- a wake notice's entries (§0 wakes per unit)
-/** V3 "Wakes": how every entry's head (WAKE_ENTRY.head) starts. */
-const HEAD = '- Task '
-/** The notice's entries: each the lines from one head up to the next head. */
-export function entriesOf(text) {
-  const out = []
-  for (const line of String(text).split('\n')) {
-    if (line.startsWith(HEAD)) out.push([line])
-    else out.at(-1)?.push(line)
-  }
-  return out
-}
+/** The notice's entries: each the lines from one head up to the next head (WAKE_ENTRY.entries). */
+export const entriesOf = (text) => WAKE_ENTRY.entries(text)
 export const entriesOfStep = (notice, stepId) => entriesOf(notice.text).filter((lines) => lines.some((l) => l.trim().startsWith(PARALLEL.stepPrefix(stepId))))
-export const entriesOfTask = (notice, id) => entriesOf(notice.text).filter(([head]) => head.startsWith(HEAD + id + ' '))
+export const entriesOfTask = (notice, id) => WAKE_ENTRY.ofTask(notice.text, id)
 export function assertHeading(notice, n) {
   assert.ok(notice.text.startsWith(PARALLEL.heading(n)), 'the heading counts ' + n + ' task(s): ' + notice.text)
 }
 /**
  * Step `name` of `task` (as read before the stop: the head's task status and the step's own status) has exactly one
- * entry: the head, its own idle sessions `sessionIds` (on target a, with the last report `task` shows), its step line (with the judge suffixes of its run,
- * autoJudge, redo note and handoff as `task` shows them) and the instruction for its status; no other step or session
- * line (no sibling).
+ * entry: the head, its own sessions `sessionIds` (on target a, with the last report `task` shows), its step line (with
+ * the judge suffixes of its run, autoJudge, redo note and handoff as `task` shows them), a "Why:" line and lettered
+ * options naming the tools for its status (PARALLEL.optionTools); no other step or session line (no sibling).
+ * The wake prompt optimization (2026-12-08) replaced the fixed instruction with Why and options and added the head's age
+ * and wake count and the last report's age, so the head, session and step lines are matched by their fixed parts.
  */
 export function assertStepEntry(notice, task, name, sessionIds = []) {
   const { id: stepId, status, run, autoJudge, note, handoff } = stepsOf(task)[name]
   const found = entriesOfStep(notice, stepId)
   assert.equal(found.length, 1, 'one entry for step ' + name + ': ' + notice.text)
-  const expected = PARALLEL.entry({ head: WAKE_ENTRY.head(task.id, task.title, task.status), stepId, name, status, sessions: sessionIds.map((s) => [s, TARGET.a.targetId, (task.sessions ?? []).find((x) => x.sessionId === s)?.lastReport?.text]), suffix: JUDGE.suffix({ run, autoJudge, note, handoff }) })
   const [lines] = found
-  // The bullets' two-space indent is fixed; the instruction line is compared without its indent.
-  const got = lines.slice(0, expected.length).map((l, i) => (i === expected.length - 1 ? l.trim() : l))
-  assert.deepEqual(got, expected, 'the entry of step ' + name + ': ' + notice.text)
-  assert.deepEqual(lines.slice(expected.length).filter((l) => l.trim().startsWith(PARALLEL.bullet)), [], 'no sibling step or session line in the entry of ' + name)
+  assert.ok(lines[0].startsWith(WAKE_ENTRY.head(task.id, task.title, task.status)), 'the head of step ' + name + ': ' + lines[0])
+  const sessions = WAKE_ENTRY.sessionLines(lines).map((l) => l.trim())
+  assert.equal(sessions.length, sessionIds.length, 'one session line per own session of ' + name + ': ' + notice.text)
+  sessionIds.forEach((s, i) => {
+    const report = (task.sessions ?? []).find((x) => x.sessionId === s)?.lastReport?.text
+    assert.ok(sessions[i].startsWith(PARALLEL.sessionStart(s, TARGET.a.targetId)) && (report === undefined || sessions[i].includes(JSON.stringify(report))), 'the session line of ' + s + ': ' + sessions[i])
+  })
+  const steps = lines.map((l) => l.trim()).filter((l) => l.startsWith(PARALLEL.bullet + 'step '))
+  assert.deepEqual(steps.length, 1, 'one step line, no sibling, in the entry of ' + name + ': ' + notice.text)
+  assert.ok(steps[0].startsWith(PARALLEL.stepHead(stepId, name, status)) && steps[0].endsWith(PARALLEL.stepSessions(sessionIds) + JUDGE.suffix({ run, autoJudge, note, handoff })), 'the step line of ' + name + ': ' + steps[0])
+  assert.ok(WAKE_ENTRY.why(lines), 'a "Why:" line in the entry of ' + name + ': ' + notice.text)
+  const options = WAKE_ENTRY.optionLines(lines).join('\n')
+  for (const tool of PARALLEL.optionTools[status]) assert.ok(options.includes(tool), 'the options of a ' + status + ' step name ' + tool + ': ' + notice.text)
 }
 export const assertNotNamed = (notice, task, name) => assert.deepEqual(entriesOfStep(notice, stepIdOf(task, name)), [], 'step ' + name + ' is not named: ' + notice.text)
 
