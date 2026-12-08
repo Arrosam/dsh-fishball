@@ -1,0 +1,117 @@
+/**
+ * The one-time, board-preserving v3.2 → v4 migration (docs/design/taskboard-v4 §6 and the owner's final answers,
+ * 2026-12-09). The v3.2 file is first copied to a byte-checked .bak beside it; it is never deleted or written, so a
+ * downgrade reopens the pre-v4 board. A failure leaves the board unavailable and migrates nothing.
+ */
+import { copyFile, readFile, stat } from 'node:fs/promises'
+import { constants as fsConstants } from 'node:fs'
+import path from 'node:path'
+import { HOST } from './constants/host.js'
+import { ID, LIMITS, MIGRATION, STORE } from './constants/persistence.js'
+import { ACTIVITY } from './constants/presentation.js'
+import { STATUS, TASK_KIND } from './constants/statuses.js'
+import { CODE } from './constants/transitions.js'
+import { isRecord, refusal } from './input.js'
+import { isActive, withActivity } from './tasks.js'
+import { HOOK } from './blocks.js'
+
+const BLOCK_PREFIX = 'block:'
+/** blocks.js's reason bound (BLOCK.reasonChars.max), restated: the migration builds the split's block directly. */
+const BLOCK_REASON_MAX = 500
+const { todo: TODO, watching: WATCHING } = MIGRATION.legacy
+
+/** A v3.2 procedure without todo: every todo step is in_progress (run, note and workers kept). */
+function withoutTodo(procedure, count) {
+  if (!procedure) return procedure
+  const stages = procedure.stages.map(({ steps }) => ({
+    steps: steps.map((step) => (step.status === TODO ? (count(), { ...step, status: STATUS.inProgress }) : step)),
+  }))
+  return { ...procedure, stages }
+}
+
+/** An arm as v4 keeps it: the same arm, minus an in-flight poll attempt (its check is not resumed). */
+const keptArm = ({ attemptId: _attempt, ...watch }) => watch
+/** A title bounded like any task title (code points), for the split's new watching task. */
+const bounded = (text, max) => [...text].slice(0, max).join('')
+
+/**
+ * The v4 document built from a v3.2 one, and a report of what changed per row. Pure: `at` and `newId` come from the caller.
+ * @returns {{doc, report: {todo, steps, watching, split, fired, unchanged}}}
+ */
+export function migrateV32(old, at, newId) {
+  const report = { todo: 0, steps: 0, watching: 0, split: 0, fired: 0, unchanged: 0 }
+  const live = new Set(old.bindings.filter(isActive).map((binding) => binding.taskId))
+  const arms = new Map()
+  const lines = []
+  const tasks = []
+  for (const original of old.tasks) {
+    const { watch, ...task } = { ...original, kind: TASK_KIND.work, procedure: withoutTodo(original.procedure, () => { report.steps += 1 }) }
+    if (task.procedure === undefined) delete task.procedure
+    if (original.status === TODO) {
+      report.todo += 1
+      tasks.push({ ...task, status: STATUS.inProgress, migratedFrom: TODO })
+      lines.push([task.id, TODO, STATUS.inProgress])
+    } else if (original.status === WATCHING && !live.has(original.id)) {
+      // No live session: it becomes the watching task, with the same arm (pending watch notices keep their identity).
+      report.watching += 1
+      tasks.push({ ...task, kind: TASK_KIND.watching, ...(watch ? { watch: keptArm(watch) } : {}) })
+      lines.push([task.id, WATCHING, TASK_KIND.watching + ' task'])
+    } else if (original.status === WATCHING) {
+      // A live session: the work stays here, blocked on a new watching task that takes over the arm.
+      report.split += 1
+      const watcher = {
+        id: newId(ID.task), kind: TASK_KIND.watching, project_id: task.project_id,
+        title: bounded(MIGRATION.splitTitle + (watch?.title ?? task.title), LIMITS.titleChars.max), note: '', status: STATUS.watching,
+        ...(watch ? { watch: keptArm(watch) } : {}), version: LIMITS.firstVersion, createdAt: at, updatedAt: at,
+      }
+      if (watch) arms.set(watch.id, watcher.id)
+      const block = { id: newId(BLOCK_PREFIX), reason: bounded(MIGRATION.splitReason(watch?.title ?? task.title), BLOCK_REASON_MAX), hook: { kind: HOOK.dependency, taskId: watcher.id } }
+      tasks.push({ ...task, status: STATUS.blocked, block, statusAt: at }, watcher)
+      lines.push([task.id, WATCHING, STATUS.blocked], [watcher.id, WATCHING, TASK_KIND.watching + ' task'])
+    } else {
+      // A fired watch stays in the activity; a work task has no arm in v4.
+      if (watch) report.fired += 1
+      else report.unchanged += 1
+      tasks.push(task)
+    }
+  }
+  // A notice of an arm that moved to a split's watching task names that task.
+  const outbox = old.outbox.map((item) => (arms.has(item.watchId) ? { ...item, taskIds: [arms.get(item.watchId)] } : item))
+  // Wake streaks count from one again; the last wake and a standing owner instruction are kept.
+  const wakes = Object.fromEntries(Object.entries(old.wakes).map(([id, { streak: _streak, ...wake }]) => [id, wake]))
+  let doc = { ...old, tasks, outbox, wakes }
+  for (const [taskId, from, to] of lines) doc = withActivity(doc, taskId, ACTIVITY.status, MIGRATION.activity(from, to), at)
+  return { doc, report }
+}
+
+/**
+ * On the first v4 start (no `migration` stamp on a still-empty v4 board): back up the v3.2 file beside it, verify
+ * the copy byte for byte, migrate, and commit once with the stamp. No v3.2 file: only the stamp. A later start never
+ * migrates again. Nothing here starts, stops or messages a session.
+ */
+export async function migrateBoard(ctx, store, now, newId) {
+  const current = store.read()
+  if (current.migration != null) return
+  const stamp = (migration) => store.change((doc) => ({ doc: { ...doc, migration } }))
+  if (current.revision !== STORE.emptyRevision) return void await stamp({ from: null, at: now() })
+  const home = ctx.get(HOST.profileContext)?.home
+  if (typeof home !== 'string' || !path.isAbsolute(home)) throw refusal(CODE.unavailable)
+  const root = path.join(home, STORE.directory)
+  if (!(await stat(root)).isDirectory()) throw refusal(CODE.unavailable)
+  const source = path.join(root, STORE.previous + STORE.extension)
+  let bytes
+  try { bytes = await readFile(source) } catch (error) {
+    if (error?.code !== MIGRATION.missing) throw error
+    return void await stamp({ from: null, at: now() })
+  }
+  const at = now()
+  const backup = path.join(root, MIGRATION.backup(STORE.previous, at))
+  // Never over an earlier backup; a copy that does not read back identical stops the migration.
+  await copyFile(source, backup, fsConstants.COPYFILE_EXCL)
+  if (!(await readFile(backup)).equals(bytes)) throw refusal(CODE.unavailable)
+  const old = JSON.parse(bytes.toString())?.global
+  if (!isRecord(old) || !Array.isArray(old.tasks)) throw refusal(CODE.unavailable)
+  const { doc, report } = migrateV32(old, at, newId)
+  // The store's strict v4 reader validates the result before it is written (store.js assertDoc).
+  await store.change(() => ({ doc: { ...doc, migration: { from: MIGRATION.from, at, report, backup: path.basename(backup) } } }))
+}

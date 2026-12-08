@@ -9,6 +9,7 @@ import { STORE } from './constants/persistence.js'
 import { PROJECT } from './constants/projects.js'
 import { CODE } from './constants/transitions.js'
 import { isRecord, refusal } from './input.js'
+import { KIND_STATUSES, taskKind } from './constants/statuses.js'
 import { latchDependencyChanges } from './blocks.js'
 import { assertForest, fenceDeletion } from './projects.js'
 import { pruneClosedTasks } from './prune.js'
@@ -24,13 +25,18 @@ export const emptyDoc = () => ({
   revision: STORE.emptyRevision, projects: [{ id: PROJECT.defaultId, name: PROJECT.defaultName, parent_project_id: null }],
   procedures: [], tasks: [], memos: [], bindings: [], wakes: {}, activity: {}, watchHooks: [], receipts: [], outbox: [],
   stops: null, heldStop: null, paused: null, updater: { model: null }, timeZone: null, deletion: null, closing: null, deletions: [], reset: null,
+  /** The one-time v3.2 → v4 migration's stamp (migration.js); null until the first v4 start settles it. */
+  migration: null,
 })
+/** A task the v4 reader accepts: a known kind in one of that kind's statuses (no todo, no watching work task). */
+const validTask = (task) => isRecord(task) && typeof task.id === 'string' && Number.isSafeInteger(task.version)
+  && Object.hasOwn(KIND_STATUSES, taskKind(task)) && KIND_STATUSES[taskKind(task)].includes(task.status)
 
 /** Structural checks only, so corrupt data is refused (never repaired) and a later, smaller field bound never makes a board unreadable. */
 function assertDoc(value) {
   if (!isRecord(value) || !Number.isSafeInteger(value.revision)) broken()
   if (!LISTS.every((name) => Array.isArray(value[name])) || !MAPS.every((name) => isRecord(value[name]))) broken()
-  if (!value.tasks.every((task) => isRecord(task) && typeof task.id === 'string' && Number.isSafeInteger(task.version))) broken()
+  if (!value.tasks.every(validTask)) broken()
   if (!isRecord(value.updater) || !(value.paused === null || isRecord(value.paused)) || !(value.deletion === null || isRecord(value.deletion))) broken()
   // A board saved before the close journal existed has no `closing` (undefined): no close in flight.
   if (!(value.closing == null || (isRecord(value.closing) && Array.isArray(value.closing.sessions)))) broken()

@@ -34,7 +34,7 @@ export const LOG = Object.freeze({
   pollWriteFailed: 'task board poll state could not be written (%s)',
   statusNoticeFailed: 'task board status notice not delivered to the sidebar (%s)',
   reminderUnavailable: 'could not read the task board for the compaction reminder',
-  resetFailed: 'Task Board v3 could not retire the earlier board (%s); the board remains unavailable. Check the stores and retry by restarting the plugin.',
+  resetFailed: 'Task Board could not retire or migrate the earlier board (%s); the board remains unavailable. Check the stores and retry by restarting the plugin.',
   inventoryFailed: 'could not read the managed sessions of target %s (%s)',
   /** The reason, then which model-port check refused the reply (`noField` when none named one). */
   updateFailed: 'task board step judge handed the step to Fishball (%s; check %s)', noField: 'none',

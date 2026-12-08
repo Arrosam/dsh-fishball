@@ -11,6 +11,7 @@ import { LOG, TEXT } from './src/constants/presentation.js'
 import { PAUSE_REASON, SCHEDULE } from './src/constants/scheduling.js'
 import { CODE } from './src/constants/transitions.js'
 import { openStore, resetRetiredBoards } from './src/store.js'
+import { migrateBoard } from './src/migration.js'
 import { boardLimits } from './src/limits.js'
 import { createModelPort } from './src/model.js'
 import { createSessions } from './src/sessions.js'
@@ -55,6 +56,8 @@ export async function apply(ctx, config) {
   let ready = false
   try {
     await resetRetiredBoards(ctx, store, now)
+    // Then the board-preserving v3.2 → v4 migration (backup first); a failure leaves the board unavailable.
+    await migrateBoard(ctx, store, now, newId)
     ready = true
   } catch (error) { logger.warn(LOG.resetFailed, error?.code ?? error?.name) }
   const model = createModelPort(ctx)

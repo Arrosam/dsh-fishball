@@ -33,11 +33,27 @@ export const ID = Object.freeze({
 /**
  * The one board's domain. `retired`: earlier boards' domains the one-time reset deletes (store.js
  * resetRetiredBoards), never read; the shared per-session `taskboard_sessions` table is not ours to open.
+ * `previous`: the v3.2 board, migrated once into v4 (migration.js) and never deleted, so a downgrade reopens it.
  */
 export const STORE = Object.freeze({
-  domain: 'fishball_task_scopes_v3_2', version: 1, emptyRevision: 0,
+  domain: 'fishball_task_scopes_v4', previous: 'fishball_task_scopes_v3_2', version: 1, emptyRevision: 0,
   // v3.2's steps are task-like units with no reader of the v3.1 board (the owner: no compatibility in alpha, wipe once).
   retired: Object.freeze(['fishball_task_scopes', 'fishball_task_scopes_v2', 'fishball_taskboard', 'fishball_task_scopes_v3', 'fishball_task_scopes_v3_1']),
   /** dsh-storage-json keeps a single-layout unit at `<profile home>/storages/<name>.json`. */
   directory: 'storages', extension: '.json',
+})
+/**
+ * The board-preserving v3.2 → v4 migration (docs/design/taskboard-v4 §6; the owner, 2026-12-09: todo becomes
+ * in_progress). `legacy`: v3.2's statuses v4 no longer has on a work task.
+ */
+export const MIGRATION = Object.freeze({
+  from: 'v3_2',
+  legacy: Object.freeze({ todo: 'todo', watching: 'watching' }),
+  /** The byte-checked copy beside the v3.2 file, written before anything is migrated. */
+  backup: (domain, at) => `${domain}.pre-v4-${new Date(at).toISOString().replace(/[-:]|\.\d+/g, '')}.json.bak`,
+  /** A watching task with a live session is split: the work waits on a new watching task that takes over the arm. */
+  splitReason: (title) => `Waits for watch ${JSON.stringify(title)} (v4 migration)`,
+  splitTitle: 'Watch: ',
+  activity: (from, to) => `v4 migration: ${from} → ${to}`,
+  missing: 'ENOENT',
 })

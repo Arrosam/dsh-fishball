@@ -66,7 +66,8 @@ export function withTasks(doc, next, { at, blockedReason }) {
     const old = before.get(task.id)
     if (old === undefined || old.status === task.status) return task
     result = withActivity(result, task.id, ACTIVITY.status, old.status + TEXT.arrow + task.status, at)
-    const { block, review, watch, blockedReason: previousReason, ...rest } = task
+    // A v4 migration's stamp lasts until the task's first status change (design §6).
+    const { block, review, watch, blockedReason: previousReason, migratedFrom: _migrated, ...rest } = task
     if (old.review && task.status !== STATUS.awaitingReview) {
       result = withActivity(result, task.id, ACTIVITY.review, TEXT.reviewClosed(old.review.id), at)
     }
