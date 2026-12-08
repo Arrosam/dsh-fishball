@@ -23,9 +23,16 @@ window.__ModuleLoader__.load({
        */
       const isListed = (view, group) => view.filter?.status === group.status && view.filter?.zone === group.zone
       const toggleListed = (view, group) => view.setFilter(isListed(view, group) ? undefined : group)
+      /** A press acts on a group with rows, or on a listed one (to release it); an empty, unlisted group stays put. */
+      const listable = (view, group, count) => count > 0 || isListed(view, group)
+      /**
+       * The one click path of every trigger of a group: a numeral, a zone's heading, its plain body and its ×. A numeral and
+       * the heading of the same group are thus the same control, never two rules that can drift apart (the owner, 2026-12-09).
+       */
+      const listTrigger = (view, group, count) => () => { if (listable(view, group, count)) toggleListed(view, group) }
       const listControl = (view, group, count, props, ...children) => native({
-        ...props, [HOOK.group]: JSON.stringify(group), 'aria-pressed': isListed(view, group), 'aria-disabled': count === 0 && !isListed(view, group),
-        onClick: () => { if (count > 0 || isListed(view, group)) toggleListed(view, group) },
+        ...props, [HOOK.group]: JSON.stringify(group), 'aria-pressed': isListed(view, group), 'aria-disabled': !listable(view, group, count),
+        onClick: listTrigger(view, group, count),
       }, ...children)
       /** The cockpit's numerals: one per open status. */
       const Pulse = ({ view, view: { t }, counts }) => h('div', { className: S.pulse, role: 'group', 'aria-label': t('openByStatus') }, BOARD.open.map((status) => [status, counts?.[status] ?? 0]).map(([status, n]) => listControl(view, { status }, n,
@@ -69,10 +76,13 @@ window.__ModuleLoader__.load({
         const group = status ? { status } : { zone }
         const listed = isListed(view, group)
         const more = !listed && rows.length > BOARD.zoneRows
+        const trigger = listTrigger(view, group, rows.length)
         const heading = listControl(view, group, rows.length, { className: S.zoneToggle, [HOOK.action]: BOARD.action.expandZone }, title)
-        const listOnClick = listed ? undefined : { onClick: (event) => { if (!event.target.closest(BOARD.interactive)) toggleListed(view, group) } }
-        const clear = listed ? iconButton(view.t('back'), IconCloseOutlineRegular, () => toggleListed(view, group), { [HOOK.action]: BOARD.action.clearFilter }) : undefined
-        return h(Zone, { zone, title, heading, count: rows.length, tools: clear, attrs: listOnClick },
+        // The body forwards a plain click to the heading's own trigger; a click on a control (the heading included) is that
+        // control's alone, so one press never fires two handlers.
+        const body = listed ? undefined : { onClick: (event) => { if (!event.target.closest(BOARD.interactive)) trigger() } }
+        const clear = listed ? iconButton(view.t('back'), IconCloseOutlineRegular, trigger, { [HOOK.action]: BOARD.action.clearFilter }) : undefined
+        return h(Zone, { zone, title, heading, count: rows.length, tools: clear, attrs: body },
           listed && rows.length === 0 ? h(Empty, { t: view.t }) : homeList(view, listed ? rows : rows.slice(0, BOARD.zoneRows), more ? rows[BOARD.zoneRows] : null))
       }
 
