@@ -116,9 +116,10 @@ export function registerBindingCases() {
       assert.equal(w.attaches.length, 1, 'no attach after the row left')
       assert.equal(w.attaches[0].disposed, 1, 'not disposed twice')
     }],
-    [7, 'attach throws → same instance announced again', 'a failed attach is not a binding: the error reaches the caller, attached() stays false, the next announcement retries and binds once, disposed once with the row', async (w) => {
+    [7, 'attach throws → same instance announced again', 'a failed attach is not a binding: the error is contained (R1: not thrown to the publisher), attached() stays false, the next announcement retries and binds once, disposed once with the row', async (w) => {
       await w.loadRow()
-      await assert.rejects(w.provideCore(API.current), { message: FIXTURE.attachFailure }, 'the attach error is preserved')
+      await assert.doesNotReject(w.provideCore(API.current), 'the attach error is contained, not thrown to the publisher')
+      assert.equal(w.attempts, 1, 'attach was tried')
       assertBound(w, null, 'after the failed attach')
       await w.announceCore()
       assert.equal(w.attempts, 2, 'retried on the same-instance announcement')

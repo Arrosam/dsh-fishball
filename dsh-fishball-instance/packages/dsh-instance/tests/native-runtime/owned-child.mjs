@@ -51,7 +51,7 @@ class LifetimePipe extends EventEmitter {
  * The owned child. `exitOn` lists what ends it: OWNED.exitOn.pipeEof (after OWNED.gracefulExitMs,
  * as DSH's graceful exit) and/or signal names. Every kill() is recorded, in order.
  */
-class ScriptedChild extends EventEmitter {
+export class ScriptedChild extends EventEmitter {
   pid = OWNED.pid
   exitCode = null
   signalCode = null
@@ -84,7 +84,7 @@ class ScriptedChild extends EventEmitter {
 }
 
 /** A /bin/ps run answering from the scripted child's state (a probe of any other pid finds nothing). */
-function psRun(child, args) {
+export function psRun(child, args) {
   const run = new EventEmitter()
   run.stdout = new EventEmitter()
   run.kill = () => true

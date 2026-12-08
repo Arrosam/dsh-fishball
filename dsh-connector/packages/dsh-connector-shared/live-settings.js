@@ -3,6 +3,9 @@
  * declared `.volatile()` (dsh-settings volatileForm), and a change of such a field does not
  * remount the row: the Loader commits the new value into the running reference (`.get()`) and
  * emits `loader/volatile-update` to the row's fiber (cordis-plugin-loader Entry._commitVolatile).
+ * fishball-heartbeat restates this module on the Fishball side (amenities/heartbeat/src/live-settings.js;
+ * R-ARCH-08: the sides share no module): the `live-settings parity` test (the root bundle's tests) keeps
+ * the two equal, so change both together.
  *
  * A member that computes everything at apply from plain values (its timers, its servers) keeps
  * doing so through `runWithSettings`: its body runs as a child plugin of the row with a plain

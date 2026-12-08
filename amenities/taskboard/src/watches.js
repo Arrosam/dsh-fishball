@@ -4,6 +4,7 @@ import { STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { explicitInstant, extraKey, invalid, isRecord, refusal, revisedTask, taskText } from './input.js'
 import { withNotice, withTask, withTasks } from './tasks.js'
+import { DEFAULT_LIMITS } from './limits.js'
 
 export const WATCH_KIND = Object.freeze({ timer: 'timer', time: 'time', taskDone: 'taskDone', poll: 'poll' })
 export const POLL = Object.freeze({ minIntervalMs: 60_000, maxIntervalMs: 86_400_000, maxScriptBytes: 16_384, attemptPrefix: 'wp_' })
@@ -13,7 +14,7 @@ const FIELD = Object.freeze({
   delay: 'hook.delayMs', at: 'hook.at', title: 'hook.title', script: 'hook.script', interval: 'hook.intervalMs',
 })
 const WATCH = Object.freeze({
-  hookPrefix: 'wh_', armPrefix: 'wa_', noticePrefix: 'watch:', limit: LIMITS.tasks,
+  hookPrefix: 'wh_', armPrefix: 'wa_', noticePrefix: 'watch:',
   fields: Object.freeze({
     [WATCH_KIND.timer]: ['title', 'kind', 'delayMs'],
     [WATCH_KIND.time]: ['title', 'kind', 'at'],
@@ -37,8 +38,26 @@ export const validPollScript = (script) => typeof script === 'string' && script.
 const validPollInterval = (ms) => Number.isSafeInteger(ms) && ms >= POLL.minIntervalMs && ms <= POLL.maxIntervalMs
 export const publicWatch = ({ script: _script, ...definition }) => definition
 
-/** Persist source as data; only the normal DSH tool executor may run it. */
-export function saveWatch(doc, output, { at, newId }) {
+/** Hook IDs a task's watch (armed, or fired and still shown on its in_progress task) names: never pruned. */
+const hooksInUse = (doc) => new Set(doc.tasks.map((task) => task.watch?.hookId).filter((id) => id !== undefined))
+
+/**
+ * The saved list with room for one more under `maxHooks` (config.js): the oldest definitions (list
+ * order is save order) that no task's watch names are removed, as many as needed; when too few can go,
+ * nothing is removed and the save is refused (review 2026-12-08 F1).
+ */
+function withRoomForHook(doc, maxHooks) {
+  const hooks = savedWatches(doc)
+  const excess = hooks.length + 1 - maxHooks
+  if (excess <= 0) return hooks
+  const used = hooksInUse(doc)
+  const pruned = new Set(hooks.filter(({ id }) => !used.has(id)).slice(0, excess))
+  if (pruned.size < excess) throw refusal(CODE.limitReached, FIELD.hooks)
+  return hooks.filter((hook) => !pruned.has(hook))
+}
+
+/** Persist source as data; only the normal DSH tool executor may run it. `maxHooks`: the saved-hook cap. */
+export function saveWatch(doc, output, { at, newId, maxHooks = DEFAULT_LIMITS.watchHooks }) {
   if (!isRecord(output) || typeof output.kind !== 'string' || !Object.hasOwn(WATCH.fields, output.kind)
       || extraKey(output, WATCH.fields[output.kind])) invalid(FIELD.output)
   const title = taskText(output.title, LIMITS.titleChars, FIELD.title)
@@ -56,8 +75,7 @@ export function saveWatch(doc, output, { at, newId }) {
     if (!validPollScript(output.script)) invalid(FIELD.script)
     parameters = { intervalMs: output.intervalMs, script: output.script }
   }
-  const previous = savedWatches(doc)
-  if (previous.length >= WATCH.limit) throw refusal(CODE.limitReached, FIELD.hooks)
+  const previous = withRoomForHook(doc, maxHooks)
   const hook = { id: newId(WATCH.hookPrefix), title, kind, ...parameters }
   return { doc: { ...doc, watchHooks: [...previous, hook] }, hook }
 }

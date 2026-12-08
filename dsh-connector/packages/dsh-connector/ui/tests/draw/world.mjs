@@ -42,11 +42,11 @@ import { CLIENT as SETTINGS_CLIENT } from '../../../tests/settings-page/constant
 import { FakeHandover, FakePairStore, recordingLogger, row } from '../../../tests/ui/fakes.mjs'
 import { SUBJECT as BACKEND_SUBJECT } from '../../../tests/ui/constants.mjs'
 import { ADMIT, ATTR, BACKEND, CHILD, CONNECTOR_CLIENT, DIAGNOSTIC, DSH, EMBED, FIXTURE, K2, MARKS, PAGE_HOST, PORTAL, ROUTE, SERVICE, SLOT, TAG, TEXT, WAIT, WINDOW } from './constants.mjs'
+import { sleep } from 'dsh-connector-test-helpers/wait'
 
 export { row }
 
 const settle = async (rounds = WAIT.settleRounds) => { for (let i = 0; i < rounds; i++) await new Promise((resolve) => setImmediate(resolve)) }
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** Polls `predicate` until it holds or `ms` pass (a harness wait, never an oracle); returns its last value. */
 export async function until(predicate, ms = WAIT.settleMs) {

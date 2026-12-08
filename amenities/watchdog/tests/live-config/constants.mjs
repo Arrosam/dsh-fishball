@@ -36,6 +36,8 @@ export const FIELDS = Object.freeze([
   Object.freeze({ name: 'readMaxMessages', type: 'number', step: 1, default: 8, min: 1, max: 100, description: 'Most new messages one judgement reads; the connector\'s caps still apply.' }),
   Object.freeze({ name: 'readMaxBytes', type: 'number', step: 1, default: 8192, min: 1024, max: 1_048_576, description: 'Most UTF-8 bytes of new messages one judgement reads.' }),
   Object.freeze({ name: 'checkTimeoutSeconds', type: 'number', step: 1, default: 120, min: 30, max: 900, description: 'How long one judgement may take; a late one passes the request to the manager.' }),
+  // R3 (fix-watchdog-judge, 2026-12-08): default 1000, range 100-1500 from the hand-off; the description is the builder's wording.
+  Object.freeze({ name: 'judgeReasonMaxChars', type: 'number', step: 1, default: 1000, min: 100, max: 1500, description: 'Most characters of the judge\'s reason passed to the supervised session (on a reject) and to the manager; a longer reason is cut.' }),
 ])
 
 /**

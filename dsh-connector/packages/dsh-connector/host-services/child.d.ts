@@ -18,13 +18,15 @@ export type ChildState = 'disabled' | 'waiting' | 'starting' | 'ready' | 'stoppi
  * Lifecycle codes (V2 STATUS_CODES and the instance's own launch codes, plus V3's).
  * - `PROFILE_INCOMPATIBLE`: an enabled placed bundle was skipped by the child's profile load; the
  *   start is blocked (design §8.1, R-BND-03).
+ * - `CHILD_PORT_BUSY`: the instance's fixed Fishball port was busy at launch; the start fails
+ *   rather than moving to another port (security finding I-01, 2026-12-08).
  * `fishball-off` is withdrawn (I-HOST, the user's answer Q4 = A, R-FB-10 amended by 1.39: "the
  * instance reports only generic child states"; whether Fishball is on is core's own status inside
  * the child).
  */
 export type LifecycleCode =
   | 'NATIVE_START_FAILED' | 'NATIVE_STOP_FAILED' | 'NATIVE_CHILD_EXITED' | 'NATIVE_UNAVAILABLE'
-  | 'NATIVE_TIMEOUT' | 'NATIVE_DISABLED' | 'INVALID_MAIN_HOME' | 'PROFILE_INCOMPATIBLE'
+  | 'NATIVE_TIMEOUT' | 'NATIVE_DISABLED' | 'INVALID_MAIN_HOME' | 'PROFILE_INCOMPATIBLE' | 'CHILD_PORT_BUSY'
 
 /**
  * Target codes (design §6.1), reported in `targetStatus().code` only (I-HOST: since 1.39 the

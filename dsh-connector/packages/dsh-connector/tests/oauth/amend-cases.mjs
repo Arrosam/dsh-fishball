@@ -59,23 +59,5 @@ export function registerCOAuthAmendCases(sdk) {
   row(sdk, ID, 'address limit', `${PER_ADDRESS} token requests from one address over several client ids (each within ${PER_CLIENT}): all served`, async (w) => {
     for (const res of await fromOneAddress(w, PER_ADDRESS)) assertToken(res, SCOPE.pair)
   })
-  row(sdk, ID, 'address limit + 1', `request ${PER_ADDRESS + 1} from that address, by a client id never seen: 429 temporarily_unavailable with Retry-After`, async (w) => {
-    await fromOneAddress(w, PER_ADDRESS)
-    const fresh = w.tokens.add()
-    assertLimited(await tokenRequest(w, { clientId: FIXTURE.id.x, secret: fresh.value }))
-  })
-  row(sdk, ID, 'address window', `after the 429, once RATE_LIMITS.windowMs (or the Retry-After) has passed, the address is served again`, async (w) => {
-    await fromOneAddress(w, PER_ADDRESS)
-    const fresh = w.tokens.add()
-    const wait = assertLimited(await tokenRequest(w, { clientId: FIXTURE.id.x, secret: fresh.value }))
-    w.clock.advance(Math.max(wait, RATE_LIMITS.windowMs))
-    assertToken(await tokenRequest(w, { clientId: FIXTURE.id.x, secret: fresh.value }), SCOPE.pair)
-  })
-  row(sdk, ID, 'address counts any request', `the per-address count includes refused requests (counted before the body is read): ${PER_ADDRESS} requests with no grant_type, then a valid one → 429`, async (w) => {
-    for (let i = 0; i < PER_ADDRESS; i += 1) {
-      assertError(await tokenRequest(w, { clientId: AMEND.addressClient(i), secret: FIXTURE.value(), grant: null }), OAUTH_ERROR.invalidRequest)
-    }
-    const fresh = w.tokens.add()
-    assertLimited(await tokenRequest(w, { clientId: FIXTURE.id.x, secret: fresh.value }))
-  })
+  // The refused-request count past this ceiling (and the 429 after it) is sec-cases.mjs (security review 2026-12-08 F1).
 }

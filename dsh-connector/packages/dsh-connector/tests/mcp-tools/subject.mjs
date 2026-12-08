@@ -41,7 +41,6 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { INSTANCE } from 'dsh-connector-test-helpers/legacy'
-import { linkContractForSourceRun } from 'dsh-connector-test-helpers/runner/links'
 import { importInstance } from 'dsh-connector-test-helpers/sdk'
 import { FakeFailures, FakeVerifier, fakeClock, fakeOriginOf, recordingLogger, sdkClient } from '../mcp-http/subject.mjs'
 import { resolveRuntimePackages, storageContext } from '../pairs/subject.mjs'
@@ -162,7 +161,6 @@ const readEvents = async () => ({ contents: [{ uri: RESOURCE.events.uri, mimeTyp
  * Returns {pairs, mailbox, managed, domainCalls, clock, logger, full(id, name), pairOnly(id), connect(token)}.
  */
 export async function toolsWorld(t, sdk, { overridePairs, domain } = {}) {
-  linkContractForSourceRun()
   resolveRuntimePackages()
   const [createTools, pairsMod, mailboxMod, httpMod] = await Promise.all([
     toolsFactory(sdk), load(sdk, PAIR_ENTRY.file), load(sdk, MAILBOX_ENTRY.file), load(sdk, SUBJECT.httpEntry),

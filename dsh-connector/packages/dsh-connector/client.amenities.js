@@ -40,6 +40,7 @@ globalThis.__ModuleLoader__?.load({
         Object.freeze({ field: 'checkTimeoutSeconds', k: 'cn.wd.judgeTime', min: 30, max: 900, defaultValue: 120, unit: 's' }),
         Object.freeze({ field: 'readMaxMessages', k: 'cn.wd.msgs', min: 1, max: 100, defaultValue: 8 }),
         Object.freeze({ field: 'readMaxBytes', k: 'cn.wd.bytes', min: 1024, max: 1048576, defaultValue: 8192 }),
+        Object.freeze({ field: 'judgeReasonMaxChars', k: 'cn.wd.reasonChars', min: 100, max: 1500, defaultValue: 1000 }),
       ]),
     })
     const ADAPTER = Object.freeze({

@@ -20,7 +20,6 @@ import { registerHooks } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { HARNESS, SKILL_SDK } from 'dsh-connector-test-helpers/sdk'
 import { INSTANCE } from 'dsh-connector-test-helpers/legacy'
-import { linkContractForSourceRun } from 'dsh-connector-test-helpers/runner/links'
 import { importInstance } from 'dsh-connector-test-helpers/sdk'
 import { resolveRuntimePackages } from '../pairs/subject.mjs'
 import { FILES, PACKAGES } from 'dsh-connector-test-helpers/connector-world/constants'
@@ -45,7 +44,6 @@ function resolveEntryPeers() {
 
 const bound = (sdk, file) => {
   assert.ok(fs.existsSync(file), `${file} does not exist`)
-  linkContractForSourceRun()
   resolveRuntimePackages()
   resolveEntryPeers()
   return importInstance(sdk, path.relative(INSTANCE.dir, file))

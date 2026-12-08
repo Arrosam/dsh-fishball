@@ -24,7 +24,8 @@ export const RUNTIME = Object.freeze({
   snapshot: Object.freeze({ lifecycle: 'native-child.js', childRow: 'child-row.js', entries: Object.freeze(['src/native-runtime/parent-watch.js', 'src/lib/provider-sync-host.js']) }),
   host: '127.0.0.1',
   // The child web's automatic port (`--port 0`, the OS picks a free one): the launch's port when
-  // no fixed Fishball port is set or the set one is busy (EXPOSURE, index.js launch).
+  // no fixed Fishball port is set (EXPOSURE, index.js launch). A busy fixed port fails the start
+  // instead (LIFECYCLE_CODE.portBusy).
   automaticPort: 0,
   socketName: 'control.sock',
   socketPathBytes: 100,
@@ -517,8 +518,9 @@ export const CHILD_MODEL = Object.freeze({
  *   channels); the host keeps it in `file` under the runtime root for the next launch
  *   (src/native-runtime/exposure.js).
  * - `port`: the fixed port's bounds (the owner, 2026-12-06: 1–65535), the one source for the schema and
- *   the launch read; a busy port launches on RUNTIME.automaticPort (Decision 1). A low port this user
- *   may not bind is not refused here: the launch probe cannot listen on it, so it is treated as busy;
+ *   the launch read; a busy port fails the start with LIFECYCLE_CODE.portBusy (Decision 1, revised by
+ *   the owner on 2026-12-08 after security finding I-01). A low port this user may not bind is not
+ *   refused here: the launch probe cannot listen on it, so it is treated as busy;
  * - `url`: core's Quick access rule (restated, keep in step): http(s), no user or password; a
  *   query (the owner's `?token=`) is allowed. A non-loopback host of a valid URL becomes
  *   `--trusted-host`. Each value is checked on its own, and an invalid one reads as null (none);
@@ -536,6 +538,8 @@ export const EXPOSURE = Object.freeze({
   file: 'exposure.json',
   format: 1,
   port: Object.freeze({ min: 1, max: 65535 }),
+  // The failed start's detail beside LIFECYCLE_CODE.portBusy (exposure.js launchPort, index.js launch).
+  portBusyDetail: (port, host) => `Fishball port ${port} is in use or cannot be bound on ${host}.`,
   url: Object.freeze({ schemes: Object.freeze(['https:', 'http:']) }),
   requestedPortField: 'requestedPort',
   trustedHostField: 'trustedHost',
@@ -592,6 +596,10 @@ export const CHILD_STATE = Object.freeze({ disabled: 'disabled', waiting: 'waiti
 export const LIFECYCLE_CODE = Object.freeze({
   failed: 'NATIVE_START_FAILED', stop: 'NATIVE_STOP_FAILED', exited: 'NATIVE_CHILD_EXITED', unavailable: 'NATIVE_UNAVAILABLE',
   timeout: 'NATIVE_TIMEOUT', disabled: 'NATIVE_DISABLED', invalidMainHome: 'INVALID_MAIN_HOME', incompatible: 'PROFILE_INCOMPATIBLE',
+  // The configured fixed Fishball port was busy at launch (exposure.js launchPort): the start
+  // fails rather than moving to another port, which would leave a tunnel aimed at that port, and
+  // the Quick access URL it frames, to whatever process holds it (security finding I-01).
+  portBusy: 'CHILD_PORT_BUSY',
 })
 /** Every state and code the instance itself reports (its settings page, src/host/routes.js publicStatus). */
 export const INSTANCE_STATES = Object.freeze(Object.values(CHILD_STATE))

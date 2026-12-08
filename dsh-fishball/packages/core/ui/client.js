@@ -174,8 +174,10 @@ window.__ModuleLoader__.load({
     ].join('')
 
     /**
-     * The Fishball page's one live connection (fishball-shared `SEAM_PAGE_STREAM`, restated: a chunk
-     * imports no module). A browser opens at most `perHost` HTTP/1.1 connections per host (Chrome,
+     * The Fishball page's one live connection (fishball-shared `SEAM_PAGE_STREAM`'s
+     * `perPage`, `route` without its leading slash, `langParameter`, `zoneParameter`, `field`, `topic`
+     * and `client`, restated: a chunk can import no package module; the root
+     * `tests/client-constants-parity.test.mjs` checks them). A browser opens at most `perHost` HTTP/1.1 connections per host (Chrome,
      * Firefox by default), shared by every tab of the profile, and a loopback DSH serves no HTTP/2.
      * Each open EventSource holds one, and DSH's own calls (sending a message, uploads, history pages)
      * are ordinary fetches that queue behind them: with one stream per panel the page held all 6
@@ -370,7 +372,7 @@ window.__ModuleLoader__.load({
       usePress,
       /**
        * fishball-page's mark on `<html>` while Fishball's page is open (fishball-page `PAGE.root`;
-       * restated: a chunk imports no module). The sidebar changes of this row (the target list and
+       * restated: a chunk can import no package module; the root `tests/client-constants-parity.test.mjs` checks it). The sidebar changes of this row (the target list and
        * LOGO-BUTTON's brand) take their effect only on that page, never in another DSH that merely
        * has fishball-ui.
        */
@@ -460,4 +462,4 @@ window.__ModuleLoader__.load({
     return { name: UI.name, apply }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): a326fa1f6c417073 */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): e5a18708d41df147 */

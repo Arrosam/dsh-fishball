@@ -1,8 +1,10 @@
 /**
  * The hostname of a page's request (dsh-connector-shared, R-ARCH-08): the Host header, parsed as
- * a WHATWG URL parses it (lower-cased, an IPv6 literal kept in brackets). dsh-connector-ui's admit
- * route and dsh-instance's Open route both bind an admission to the name the page was opened under
- * (S4-Q1 A, K3 `LoopbackHostname`), so they read it with this one rule.
+ * a WHATWG URL parses it (lower-cased, an IPv6 literal kept in brackets). Its one user is
+ * dsh-connector-ui's admit route (dsh-agent-connector ui/src/host/routes.js), which binds an
+ * admission to the name the page was opened under (S4-Q1 A, K3 `LoopbackHostname`). dsh-instance's
+ * Open route applies the same rule through its own copy (dsh-fishball-instance/packages/dsh-instance/
+ * src/lib/request-host.js), not this module.
  */
 const REQUEST_HOST = Object.freeze({
   header: 'host',

@@ -224,6 +224,8 @@ export const XSEC = Object.freeze({
   referrerPolicy: 'same-origin',
   nullOrigin: 'null',
   otherClient: (i) => `https://agent-${i}.example/cimd.json`,
+  /** approvalPendingPerClient's default (16): the most one client id may hold pending. */
+  pendingPerClient: 16,
   authorizePerAddress: RATE_LIMITS.tokenRequestsPerAddressPerWindow,
   windowMs: RATE_LIMITS.windowMs,
   retryAfterHeader: RATE_LIMITS.retryAfterHeader,

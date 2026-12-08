@@ -29,11 +29,11 @@ import { pageServices } from 'dsh-connector-test-helpers/page/services'
 import { BOOT, runtimeOf } from 'dsh-connector-test-helpers/page/boot'
 import { pathToFileURL } from 'node:url'
 import { WORLD } from './settings-constants.mjs'
+import { sleep } from 'dsh-connector-test-helpers/wait'
 
 export { textOf }
 
 const settleRounds = async (n = WORLD.settleRounds) => { for (let i = 0; i < n; i++) await new Promise((resolve) => setImmediate(resolve)) }
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** The three DSH controls the kit uses that dsh-test-support has no stand-in for. */
 function controls(React) {

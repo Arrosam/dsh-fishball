@@ -12,7 +12,6 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { INSTANCE, REPO } from 'dsh-connector-test-helpers/legacy'
-import { linkContractForSourceRun } from 'dsh-connector-test-helpers/runner/links'
 import { importInstance } from 'dsh-connector-test-helpers/sdk'
 import { SKILL_SDK } from 'dsh-connector-test-helpers/sdk'
 import { MCP, SCHEMA_MODULE, TOOLS_SPECIFIER, UNITS, WALK_DEPTH } from './constants.mjs'
@@ -21,7 +20,6 @@ const loaded = new Map()
 const onSdk = (sdk, specifier) => {
   const key = sdk + ' ' + specifier
   if (!loaded.has(key)) {
-    linkContractForSourceRun()
     // import.meta.resolve does not check that the export target exists; the import below does.
     const file = fileURLToPath(import.meta.resolve(specifier))
     loaded.set(key, importInstance(sdk, path.relative(INSTANCE.dir, file)))

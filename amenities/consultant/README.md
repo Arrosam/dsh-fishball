@@ -45,8 +45,11 @@ session deletion API). With fishball-ui, which turns off DSH's subagent UI, neit
 
 Open the Consultant row in Plugins. Choose the consultant model from this Fishball DSH's own model
 catalog, and a reasoning effort when the model offers one. There is no default; clearing the model
-turns the consultant off. A stored value the setting cannot read, such as the previous design's
-`provider/model` string, reads as unset: choose the model again.
+turns the consultant off. A blank effort sends none: DSH lays the consultant's options over Fishball's
+own, so on the same provider and model as Fishball the consultant runs at Fishball's current
+reasoning effort, and on another route at that model's default. Choose an effort to fix it. A stored
+value the setting cannot read, such as the previous design's `provider/model` string, reads as unset:
+choose the model again.
 
 ## Installing and removing
 

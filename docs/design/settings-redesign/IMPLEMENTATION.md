@@ -39,8 +39,11 @@ the instance's (the owner, 2026-12-06).
 - The child-side row reads core's `quickAccessUrl` (published setting name, like core reads
   `dsh-instance-child.targetUrl`) and sends `{exposedUrl}` to the host over the authenticated lifecycle wire; the host
   keeps it privately for the next launch (a stray `port` from an older child or file is ignored).
-- Launch: with a port, the host checks `127.0.0.1:<port>` is free and launches with it; if busy, it launches on an
-  automatic port and records the conflict (Decision 1, an assumption the owner may revise). The URL's host
+- Launch: with a port, the host checks `127.0.0.1:<port>` is free and launches with it; if busy, the start fails with
+  `CHILD_PORT_BUSY` and never moves to another port (Decision 1, revised by the owner on 2026-12-08 after security
+  finding I-01: a tunnel aimed at the fixed port, and the framed Quick access URL with any `?token=`, would otherwise
+  reach whatever process holds it; it used to launch on an automatic port and record the conflict). Without a port
+  it launches on an automatic port. `busy` stays in both launch answers, always false, for older readers. The URL's host
   (non-loopback) is passed as `--trusted-host`.
 - Hosted child permissions beyond today (Decision 2, the minimal set): (1) bind a fixed loopback port, (2) accept the
   Quick access URL's host on the /api trust fence. Unchanged: the child binds 127.0.0.1 only (the tunnel connects to it),
@@ -48,8 +51,8 @@ the instance's (the owner, 2026-12-06).
   (the inspector stays off), no own TLS, plugin operations still run from the main DSH.
 - Child routes (authenticated, page-relative): `GET api/dsh-instance-child/launch` → `{version, requestedPort, port,
   busy, trustedHost}`; `POST api/dsh-instance-child/restart` carries `{exposedUrl}` and asks the host to restart Fishball.
-- The instance page's status line shows the port in effect (Automatic / Listening on), a warning notice when the saved
-  port was busy at launch, and **Restart needed**
+- The instance page's status line shows the port in effect (Automatic / Listening on), `failed` / `CHILD_PORT_BUSY`
+  with its reason when the saved port was busy at launch (the busy-port warning is gone), and **Restart needed**
   beside **Restart** while the saved `childPort` differs from the running start's (`GET /api/dsh-instance/status`
   `launch.configuredPort` vs `launch.requestedPort`).
 

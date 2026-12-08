@@ -4,7 +4,7 @@
  * bundle (and its two libraries as plain dependencies). **`dsh-instance` is never linked**, so no
  * hosted child is ever launched (the brief: "Launch no hosted child"). Optionally `dsh-connector-ui`
  * and generated contributor bundles are linked (ENV.link, ENV.contributors). A scripted fake model
- * answers every session turn (support/fixtures/fake-llm.mjs).
+ * answers every session turn (../dsh/fake-llm.mjs, over dsh-test-support's ./fake-llm).
  *
  * The parent drives it over IPC (world.mjs `call`); stdin is held open by the parent because DSH's
  * launcher shuts down on stdin EOF. Black box: the connector is reached only through what DSH itself

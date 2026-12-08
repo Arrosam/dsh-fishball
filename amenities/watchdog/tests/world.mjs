@@ -14,7 +14,7 @@ import { openBriefStore } from '../src/store.js'
 import { TOOL, VERDICT } from '../src/constants.js'
 
 export const [P, Q, ROOT, CHILD, PURPOSE] = ['principal-p', 'principal-q', 'root-1', 'child-1', 'Fix the login bug']
-export const CONFIG = Object.freeze({ minCheckIntervalSeconds: 60, readMaxMessages: 8, readMaxBytes: 8192, checkTimeoutSeconds: 30 })
+export const CONFIG = Object.freeze({ minCheckIntervalSeconds: 60, readMaxMessages: 8, readMaxBytes: 8192, checkTimeoutSeconds: 30, judgeReasonMaxChars: 1000 })
 export const MS = 1000
 export const PASS = Object.freeze({ verdict: VERDICT.pass })
 export const ALLOW = Object.freeze({ verdict: VERDICT.allow, reason: 'in scope' })
@@ -98,7 +98,7 @@ export const fakeLogger = () => { const warnings = []; return { warnings, warn: 
  */
 export async function judgeWorld({ steer, lookup, llm, agentModel, answer = '{"verdict":"ok","reason":"fine"}' } = {}) {
   const { createJudge } = await importBound(versions()[0], path.join(import.meta.dirname, '../src/judge.js'))
-  const state = { handlers: new Set(), events: [], routed: [], cancels: [], offs: 0, creates: 0, resolves: 0, steers: 0, lookups: 0, idle: Promise.resolve() }
+  const state = { handlers: new Set(), events: [], routed: [], cancels: [], offs: 0, creates: 0, resolves: 0, steers: 0, lookups: 0, restricts: [], idle: Promise.resolve() }
   const session = { id: SIDE_ID, append: (type, data) => state.events.push({ type, data }), snapshotEvents: () => [...state.events] }
   const say = (text) => session.append('assistant/message', { message: { content: [{ type: 'text', text }] } })
   function reply(agent) {
@@ -110,6 +110,7 @@ export async function judgeWorld({ steer, lookup, llm, agentModel, answer = '{"v
   const makeAgent = () => {
     const agent = {
       session, model: agentModel?.(session) ?? { select() {} }, whenIdle: () => state.idle,
+      ctx: { tools: { restrict: (mask) => { state.restricts.push(mask) } } },
       steer: (m) => { state.steers++; return steer ? steer(m) : queueMicrotask(() => reply(agent)) },
     }
     return agent

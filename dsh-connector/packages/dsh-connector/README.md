@@ -73,6 +73,12 @@ Events reach an agent through its own mailbox. The agent subscribes to the resou
 `dsh-agent://events` to get change hints, reads events with `inbox_poll` and confirms them with
 `inbox_ack`. An agent counts as **connected** while it holds an open listen stream on that resource.
 
+A listen stream lives no longer than the access token that opened it. The connector ends it when
+that token expires, when the token's sign-in is ended (a reused refresh token, or the agent
+authorized again on the approval page), and when the token entry is switched off or deleted. The
+agent then opens a new stream with a current access token. A stream opened with a client-credentials
+token ends at that token's expiry and with its entry only.
+
 ## Settings
 
 Open DSH → Plugins and open the connector's settings. The same fields are in DSH's own settings
@@ -172,6 +178,7 @@ Each limit is a whole number of at least 1, with no maximum.
 | `maxMessageBytes` | 65536 | The size of one message to or from a managed session, in bytes. |
 | `readSessionMessages` | 12 | The number of messages `session_read` returns. |
 | `readSessionBytes` | 12288 | The number of bytes `session_read` returns. |
+| `approvalPendingPerClient` | 16 | Sign-in requests one client can have open on the approval page at once. Each expires after 10 minutes. One more is refused (HTTP 429) until one ends. The page holds at most 256 in all. |
 
 ## Connect an agent
 
@@ -212,6 +219,28 @@ For a client that signs in through a person's browser, such as
   connector ends that sign-in.
 
 Repeated failed credentials are rate-limited (HTTP 429). A valid credential always passes.
+
+Behind a tunnel every client reaches the connector from the same address, so no limit lets a
+stranger's requests lock out an agent with a valid credential:
+
+- **Token endpoint.** Refused requests of one address (a bad form, an unknown grant, a refused
+  grant other than a wrong credential) count up to 150 a minute. Past that, a further refused
+  request gets 429 instead of its error, but a request with a valid credential is still granted.
+  Wrong credentials keep their own limit (above). Separately, one
+  client id is granted at most 30 tokens a minute from one address; only its own granted requests
+  count toward that.
+- **MCP endpoint.** A refused access token always gets 401 `invalid_token`, even while its address
+  is limited, so a client whose token expired still refreshes. While limited, the 401 also carries
+  `Retry-After`.
+- **Approval page.** Opening `/authorize` for a client whose document was usable recently is
+  limited to 30 a minute per address and client id, so a flood under other client ids never blocks
+  it. Requests naming any other client id (each makes the connector fetch a document) share 150 a
+  minute per address. An open request is never pushed out by new ones: past the per-client cap
+  (`approvalPendingPerClient`) or the overall cap of 256, the new request is refused instead, and a
+  page already open keeps working. A valid token typed on the page is never refused by a limit.
+  The page cannot tell the owner's browser from a stranger's before the token is typed, so a flood
+  that names the owner's own client id can still keep new sign-ins for that client refused while it
+  lasts.
 
 ### Plain http only on loopback
 

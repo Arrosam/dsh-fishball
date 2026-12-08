@@ -7,6 +7,7 @@ import { isAbsolute, join } from 'node:path'
 import { LIMITS } from './constants/persistence.js'
 import { CODE } from './constants/transitions.js'
 import { extraKey, invalid, isRecord, refusal, taskText } from './input.js'
+import { defaultLimits } from './limits.js'
 import { POLL, publicWatch, saveWatch, validPollScript, WATCH_KIND } from './watches.js'
 
 const RUN = Object.freeze({
@@ -188,7 +189,8 @@ const SCHEMA = Object.freeze({
   }, required: ['title', 'kind'], additionalProperties: false,
 })
 
-export function createWatchAuthor({ ctx, store, now, newId, isManager }) {
+/** `limits()`: the board's caps now (limits.js boardLimits). */
+export function createWatchAuthor({ ctx, store, now, newId, isManager, limits = defaultLimits }) {
   return async (args, exec) => {
     if (!isRecord(args) || extraKey(args, AUTHOR.fields)) invalid(AUTHOR.fields[0])
     const instruction = taskText(args.instruction, AUTHOR.instructionChars, AUTHOR.fields[0])
@@ -209,7 +211,7 @@ export function createWatchAuthor({ ctx, store, now, newId, isManager }) {
     if (result.stopReason !== AUTHOR.completed || result.structured === undefined) throw refusal(CODE.watchNotWritten)
     const { after, result: saved } = await store.change((doc) => {
       if (!isManager(exec) || exec.signal.aborted) throw refusal(CODE.notManager)
-      return saveWatch(doc, result.structured, { at: now(), newId })
+      return saveWatch(doc, result.structured, { at: now(), newId, maxHooks: limits().watchHooks })
     })
     return { ok: true, revision: after.revision, hook: publicWatch(saved.hook) }
   }

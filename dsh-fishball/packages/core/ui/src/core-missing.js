@@ -1,8 +1,10 @@
 /**
  * fishball-ui without core (requirements 1.41 Q-G2 = A: "fishball-ui without core logs
- * `fishball-core-missing` and changes nothing"). fishball-ui's patch turns this row on, and every
- * other fishball-ui row off, exactly when `fishball-core` is not in this DSH (`cordis.patch.yml`); the
- * UI guard rows are core's patch's (R-FIX-FUI), so without core nothing else changes. So its one job is the one line, once per start of the row.
+ * `fishball-core-missing` and changes nothing"). Dormant: fishball-ui has no patch of its own since
+ * it became a component of core (2026-11-20) and ships only inside core's tarball, so no patch row
+ * inserts this row and fishball-ui never runs without core. It stays exported as `./core-missing`
+ * (the package's export map) until a decision removes it. Its one job would be the one line, once
+ * per start of the row.
  * It is a package subpath row (`fishball-ui/core-missing`), not a path row, so DSH serves no
  * fishball-ui browser code for it: without core the DSH shows no Fishball UI at all.
  */

@@ -3,7 +3,8 @@
  * 2026-11-17; K1 FAILURE_LIMIT amended): a valid bearer always passes; an invalid bearer is counted
  * (its key is the remote address alone); while the address is limited an invalid bearer gets 429 with
  * Retry-After and is not counted again. State transition: Open --(perAddressPerWindow / perKeyPerWindow
- * refused bearers)--> Limited; in Limited a valid bearer → 200, an invalid one → 429.
+ * refused bearers)--> Limited; in Limited a valid bearer → 200, an invalid one → 401 invalid_token with
+ * Retry-After (security review 2026-12-08 F1: never 429, so an expired client still refreshes).
  * The limiter is a fake that applies K1 FAILURE_LIMIT's rule (subject.mjs LimitingFailures).
  */
 import assert from 'node:assert/strict'
@@ -36,12 +37,13 @@ export function registerXsecHttpCases(sdk) {
     const { token } = w.principal(FIXTURE.idP)
     assertDiscovered(await post(w, wire, modernRpc(wire, RPC.discover), { token }))
   })
-  limitedWorld(sdk, 'invalid while limited', 'while limited an unknown bearer → 429 with a whole-second Retry-After, not counted again', async (w, wire) => {
+  limitedWorld(sdk, 'invalid while limited', 'while limited an unknown bearer stays 401 invalid_token with a whole-second Retry-After and no body (security review 2026-12-08 F1), never 429, not counted again', async (w, wire) => {
     await refusedBearers(w, wire, TO_LIMIT)
     const counted = w.failures.recorded.length
     const res = await post(w, wire, modernRpc(wire, RPC.discover), { token: WRONG(TO_LIMIT) })
-    assert.equal(res.status, HTTP_STATUS.tooManyRequests)
+    assert401(w, res, { presented: true })
     assert.match(res.headers[RATE_LIMITS.retryAfterHeader] ?? '', /^\d+$/)
+    assert.equal(res.text, '')
     assert.equal(w.failures.recorded.length, counted, 'a limited refusal was counted')
   })
 }

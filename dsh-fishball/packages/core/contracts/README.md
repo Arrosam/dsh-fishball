@@ -76,9 +76,9 @@ state under published names and as core's own copy of the MCP surface. K3a's ear
   connector's published `tools/list` and OAuth metadata, so a K1 change shows as a failing row.
   F-OWN-SCHEMA repointed core's code to these values and deleted `vendor/` and its generator.
 - **fishball-ui** (`UI_SEAM`, in `fishball-shared/ui-seam` since F-UI; `ui.d.ts`): fishball-ui reads
-  `fishballInstance.ui` with `ctx.get` and draws through core's routes; without core (decided in
-  its patch from the started bundles) it logs `fishball-core-missing` and changes nothing; core
-  reports nothing when fishball-ui is absent.
+  `fishballInstance.ui` with `ctx.get` and draws through core's routes. It ships inside core's
+  tarball with no patch of its own, so it never runs without core (its `./core-missing` row is
+  dormant); core reports nothing when fishball-ui's row is off.
 
 ## F-WIRE amendment (K3/K3a, 2026-11-16)
 

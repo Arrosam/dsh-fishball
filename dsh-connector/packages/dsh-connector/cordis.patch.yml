@@ -22,9 +22,8 @@
         description: Supervises a managed session for its manager (dsh-connector-watchdog).
         order: 90
         plugins:
-          - id: tool-fs
-            name: '@deepseek-ai/dsh-tool-fs'
-            config: { read: true, readImage: true, write: false, edit: false }
+          - id: tool-executor-native
+            name: '@deepseek-ai/dsh-tool-executor-native'
     - id: dsh-connector-watchdog
       name: 'dsh-connector-watchdog'
       config: {}

@@ -6,6 +6,7 @@
  * idle and an accepted release unlisting it, as the connector does. Its state is one global object ext.mjs reads and sets.
  */
 import { importRuntime } from 'fishball-test-helpers/runtime'
+import { FISHBALL_HOST } from 'fishball-shared/instance-follower'
 import { FAKE_CORE, SUMMARY } from './constants.mjs'
 
 const { createUserMessage } = await importRuntime('dsh-llm')
@@ -129,7 +130,9 @@ export function apply(ctx) {
   }
   const asksFace = Object.freeze({ list: () => state.cards, onChange(fn) { state.cardListeners.add(fn); return () => state.cardListeners.delete(fn) } })
   ctx.provide(FAKE_CORE.service, Object.freeze({
-    apiVersion: FAKE_CORE.apiVersion,
+    // The core publishes the version the shared binding constant names (FISHBALL_HOST), never its own literal; a case may
+    // override it through the environment to stand for a core of another version.
+    apiVersion: process.env[FAKE_CORE.apiVersionEnv] === undefined ? FISHBALL_HOST.apiVersion : Number(process.env[FAKE_CORE.apiVersionEnv]),
     manager, events, bridge,
     waiting: registry(state.waitingProviders),
     page: registry(state.topics),

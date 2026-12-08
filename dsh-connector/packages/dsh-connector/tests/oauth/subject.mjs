@@ -29,14 +29,14 @@
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
 import http from 'node:http'
-import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { INSTANCE } from 'dsh-connector-test-helpers/legacy'
 import { SKILL_SDK } from 'dsh-connector-test-helpers/sdk'
 import { importInstance } from 'dsh-connector-test-helpers/sdk'
+import { cleanups } from 'dsh-test-support/scope'
+import { tempRoot as ownTempRoot } from 'dsh-test-support/temp-dirs'
 import { MCP } from '../contract/k1-mcp-schema/constants.mjs'
 import { resolveRuntimePackages, storageContext } from '../pairs/subject.mjs'
 import { APPROVAL_LISTENER, FIXTURE, HOSTS, SUBJECT, TOKEN_STORE_MEMBERS } from './constants.mjs'
@@ -74,15 +74,14 @@ export function stockClient(sdk) {
   return import(pathToFileURL(path.join(SKILL_SDK.versionsDir, sdk, SKILL_SDK.nodeModules, MCP.client, MCP.clientEntry)).href)
 }
 
-/** A throwaway root under the OS temp dir, removed by `t`'s cleanup after `beforeRemove`. */
+/**
+ * A throwaway root under the canonical temp dir (dsh-test-support's temp-dirs: own folders only,
+ * symlink-checked), removed by `t`'s cleanup after `beforeRemove` (the cleanup stack runs last in, first out).
+ */
 async function tempRoot(t, beforeRemove) {
-  const root = await mkdtemp(path.join(os.tmpdir(), FIXTURE.tempPrefix))
-  t.after(async () => {
-    await beforeRemove()
-    // Guard the one recursive delete: only the directory this helper created under the OS temp dir.
-    assert.ok(path.dirname(root) === os.tmpdir() && path.basename(root).startsWith(FIXTURE.tempPrefix), 'refusing to remove ' + root)
-    await rm(root, { recursive: true, force: true })
-  })
+  const scope = cleanups(t)
+  const root = ownTempRoot(scope, FIXTURE.tempPrefix)
+  scope.defer(beforeRemove)
   return root
 }
 

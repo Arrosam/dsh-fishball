@@ -7,13 +7,15 @@
  * One request runs, and nothing after a refusal runs (design §3.1, PLAT-EP-01):
  * 1. `RequestGate.check` (405 → 403 → 503);
  * 2. a token in the query string → 400 `invalid_request`, before any lookup (R-TOK-02; RFC 6750 §2.3);
- * 3. the shared FailureLimiter, keyed by the remote address alone (FAILURE_LIMIT) → 429;
- * 4. `BearerVerifier.verify` → 401 with the K1 challenge and no body; the SDK is never reached;
- * 5. `RequestGate.admit` (413 for a declared length → 429), before the body is read, so the
+ * 3. `BearerVerifier.verify` → 401 with the K1 challenge and no body; the SDK is never reached.
+ *    A refused bearer counts toward the shared FailureLimiter, keyed by the remote address alone
+ *    (FAILURE_LIMIT); while that key is limited it is still 401 `invalid_token`, with `Retry-After`
+ *    and uncounted (security review 2026-12-08 F1), never 429;
+ * 4. `RequestGate.admit` (413 for a declared length → 429), before the body is read, so the
  *    in-flight slot it takes also bounds the entry's concurrent uploads (K1 AdmitRequest);
  *    then the body is read up to one byte past the limit, and an undeclared body past it is 413;
- * 6. a pair-only caller reaches only PAIR_ONLY → else 403 `insufficient_scope` (R-ID-06);
- * 7. the SDK (`createMcpHandler`, `legacy: 'reject'`): version and header checks, then dispatch.
+ * 5. a pair-only caller reaches only PAIR_ONLY → else 403 `insufficient_scope` (R-ID-06);
+ * 6. the SDK (`createMcpHandler`, `legacy: 'reject'`): version and header checks, then dispatch.
  *
  * Every tunable is K1's (`../../../mcp-schema`). The audience and `resource_metadata` follow the
  * request's origin as C-OAUTH's `originOf(req, {secure})` (`../oauth/`) gives it (R-OA-01, S1 C29),
@@ -219,22 +221,31 @@ export function createMcpEndpoint({ gate, verifier, failures, pairs, secure, rea
   const handlerOptions = Object.freeze({ legacy: SDK_OPTION.legacy, maxRequestBodySize: ENDPOINT_LIMITS.bodyBytes, onerror })
   const requests = createMcpHandler(factory, { ...handlerOptions, maxSubscriptions: SDK_OPTION.noListenStreams })
   const requestNode = toNodeHandler({ fetch: naming(requests.fetch) }, NODE_ADAPTER_OPTIONS)
-  const streams = createListenStreams({ factory, handlerOptions, logger })
+  const streams = createListenStreams({ factory, handlerOptions, now, logger })
 
-  /** Steps 2–4: the caller, or undefined once a refusal has been written. */
+  /** Steps 2–3: the caller, or undefined once a refusal has been written. */
   function authenticate(req, res, url, origin) {
     if (url.searchParams.has(BEARER_CHALLENGE.queryParameter)) return void writeRefusal(res, QUERY_TOKEN)
     const failureKey = { remoteAddress: req.socket?.remoteAddress ?? UNKNOWN_ADDRESS }
     const at = now()
     // Verified first (X-SEC X-03): a valid bearer always passes, so one client's refused bearers on
     // a shared address (loopback, the user's tunnel) never lock out another, the hosted agent
-    // included. A 256-bit bearer cannot be guessed, so the limit only slows a failing caller: only
-    // a refused bearer is answered 429 while its address is limited (FAILURE_LIMIT, values kept).
+    // included. A 256-bit bearer cannot be guessed, so the limit only slows a failing caller.
     const caller = verifier.verify(req.headers[HTTP_HEADER.authorization], oauthUrls(origin).resource, at)
     if (caller.error === BEARER_MISSING) return void writeChallenge(res, HTTP_STATUS.unauthorized, bearerChallenge(origin))
     if (caller.error !== undefined) {
       const limited = failures.check(failureKey, at)
-      if (limited.limited) return void writeRefusal(res, rateLimited(limited.retryAfterMs))
+      // Still 401 `invalid_token` while limited (security review 2026-12-08 F1): a stranger's junk
+      // bearers fill this address-only key behind a tunnel, and a 429 would keep a legitimate
+      // client whose token just expired from the refresh its 401 triggers. `Retry-After` is the
+      // slowing; the answer is uncounted, as every limited answer is.
+      if (limited.limited) {
+        return void writeRefusal(res, {
+          status: HTTP_STATUS.unauthorized,
+          headers: { ...rateLimited(limited.retryAfterMs).headers, [HTTP_HEADER.wwwAuthenticate]: invalidTokenChallenge(origin) },
+          body: null,
+        })
+      }
       // A refused credential counts toward the shared failure limit (FAILURE_LIMIT, AUTH-UC-07); no token is not one.
       failures.recordFailure(failureKey, at)
       return void writeChallenge(res, HTTP_STATUS.unauthorized, invalidTokenChallenge(origin))
@@ -252,10 +263,14 @@ export function createMcpEndpoint({ gate, verifier, failures, pairs, secure, rea
    * after the reservation is the stream registry's own guard (streams.js). An ordinary request
    * already past its token check still completes (R-TOK-05); only a long-lived stream is refused.
    * Not a counted failure: the bearer was valid when the request began.
+   * The stream lives no longer than this bearer (security review 2026-12-08 F2): it carries the
+   * token's chain and expiry, and the bearer is verified once more as the stream opens.
    */
   async function listen(req, res, body, caller, message, admitted, origin) {
-    const current = verifier.verify(req.headers[HTTP_HEADER.authorization], caller.audience, now())
-    if (current.error !== undefined || current.principalKey !== caller.principalKey) {
+    const verify = () => verifier.verify(req.headers[HTTP_HEADER.authorization], caller.audience, now())
+    const isCurrentFor = (checked) => checked.error === undefined && checked.principalKey === caller.principalKey
+    const current = verify()
+    if (!isCurrentFor(current)) {
       admitted.done()
       return writeChallenge(res, HTTP_STATUS.unauthorized, invalidTokenChallenge(origin))
     }
@@ -268,7 +283,8 @@ export function createMcpEndpoint({ gate, verifier, failures, pairs, secure, rea
     const node = toNodeHandler({
       fetch: async (request, options) => {
         try {
-          return await namingServedRevision(await reservation.fetch(request, options, { res, events }))
+          const grant = { chainId: current.chainId, expiresAt: current.expiresAt }
+          return await namingServedRevision(await reservation.fetch(request, options, { res, events, grant, isCurrent: () => isCurrentFor(verify()) }))
         } finally {
           // An open stream holds no in-flight slot (the user's decision 2026-11-14, K1b).
           admitted.done()
@@ -344,6 +360,7 @@ export function createMcpEndpoint({ gate, verifier, failures, pairs, secure, rea
     // Identity is shared, unlike mailbox hints: the SDK applies each stream's exact URI filter.
     identityChanged: () => streams.resourceChanged(RESOURCE.identity.uri),
     closeEntry: streams.closeEntry,
+    closeChains: streams.closeChains,
     close,
   })
 }

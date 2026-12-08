@@ -2,8 +2,8 @@
  * The hosted Fishball's port and public URL (EXPOSURE in constants.js; IMPLEMENTATION.md
  * "Instance", Decisions 1 and 2; the URL is core's Quick access URL, docs/design/single-sidebar-url).
  * - The Fishball port is the instance's own setting (its row config `childPort`, the owner,
- *   2026-12-06): the host reads it at each launch (`childPortOf`), probes it and falls back to an
- *   automatic port when it is busy (`launchPort`).
+ *   2026-12-06): the host reads it at each launch (`childPortOf`), probes it, and fails the start
+ *   (`LIFECYCLE_CODE.portBusy`) when it is busy (`launchPort`).
  * - The URL is core's setting: the child-side row reads it and reports it, and asks for a
  *   restart, on the `child-exposure` channel (src/child/exposure-target.js); the host keeps it
  *   privately under the runtime root and trusts its host at the next launch. Here the child asks and
@@ -13,7 +13,7 @@
  */
 import net from 'node:net'
 import path from 'node:path'
-import { EXPOSURE, LOOPBACK, REFUSAL, RUNTIME } from './constants.js'
+import { EXPOSURE, LIFECYCLE_CODE, LOOPBACK, REFUSAL, RUNTIME, fail } from './constants.js'
 import { jsonPrivate, writePrivate } from './files.js'
 import { createChannelClient, createChannelReceiver, isRecord } from './channel-rpc.js'
 
@@ -58,7 +58,7 @@ export const writeExposure = (root, exposure) => writePrivate(exposureFile(root)
 
 /**
  * Whether the loopback port is free: one listen, then close. Any listen failure counts as busy, so a
- * privileged port this user may not bind (EACCES) falls back to an automatic port with the busy warning.
+ * privileged port this user may not bind (EACCES) fails the start as a taken one does.
  */
 export function portFree(port) {
   return new Promise((resolve) => {
@@ -69,15 +69,20 @@ export function portFree(port) {
 }
 
 /**
- * One launch's port (Decision 1, an assumption the owner may revise): the fixed port when it is
- * free, else the automatic port, recorded as busy. A port taken between the probe and the child's
- * own listen fails that start, as any other listen failure does.
- * @returns {Promise<{requestedPort: number|null, port: number, busy: boolean}>}
+ * One launch's port (Decision 1, revised by the owner on 2026-12-08 after security finding I-01):
+ * the automatic port without a fixed one, the fixed port when it is free, and otherwise a failed
+ * start (LIFECYCLE_CODE.portBusy). It never moves to another port: the owner points a tunnel at the
+ * fixed port and frames the Quick access URL (which may carry `?token=`) through it, so whatever
+ * process holds that port would be published, and receive the token, while Fishball ran elsewhere.
+ * A port taken between the probe and the child's own listen fails that start, as any other listen
+ * failure does. `busy` stays in the answer, always false, for its older readers.
+ * @returns {Promise<{requestedPort: number|null, port: number, busy: false}>}
+ * @throws {NativeRuntimeError} LIFECYCLE_CODE.portBusy when the fixed port is busy
  */
 export async function launchPort(requestedPort) {
   if (requestedPort === null) return { requestedPort, port: RUNTIME.automaticPort, busy: false }
-  const free = await portFree(requestedPort)
-  return { requestedPort, port: free ? requestedPort : RUNTIME.automaticPort, busy: !free }
+  if (!await portFree(requestedPort)) fail(LIFECYCLE_CODE.portBusy, EXPOSURE.portBusyDetail(requestedPort, RUNTIME.host))
+  return { requestedPort, port: requestedPort, busy: false }
 }
 
 /**
@@ -97,12 +102,12 @@ export const originPort = (origin) => (typeof origin === 'string' ? Number(new U
 /**
  * The child's `GET api/dsh-instance-child/launch` answer: the launch's requested port and the
  * authority it passed as `--trusted-host` (child-row config; null without one), the port it listens
- * on, and `busy` when a requested port could not be used. With `trustedHost` the page can tell a
- * saved URL whose host this launch does not trust yet (Restart needed).
+ * on, and `busy`. With `trustedHost` the page can tell a saved URL whose host this launch does not
+ * trust yet (Restart needed). `busy` is always false since a busy fixed port fails the start
+ * (launchPort); it stays in the answer, at version 1, so older readers of this route keep working.
  */
 export function childLaunch(requestedPort, trustedHost, origin) {
-  const port = originPort(origin)
-  return { version: EXPOSURE.launchVersion, requestedPort, port, busy: requestedPort !== null && port !== requestedPort, trustedHost }
+  return { version: EXPOSURE.launchVersion, requestedPort, port: originPort(origin), busy: false, trustedHost }
 }
 
 /** Core's Quick access URL setting, normalized as the host keeps it, from its `settings.describe()` row. */

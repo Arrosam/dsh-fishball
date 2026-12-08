@@ -1,4 +1,10 @@
-export const FORM = Object.freeze({
+/**
+ * The manager question cards' shared data (UI and backend cases use the same batches). Deeply frozen:
+ * several suites import it in one process, so a case that mutated it would change it for the others.
+ */
+import { deepFreeze } from './frozen.mjs'
+
+export const FORM = deepFreeze({
   ask: 'ask_user', legacy: 'ask_user_question', program: 'run_code',
   answer: '/api/fishball/asks/answer',
   origin: 'https://fishball.test',
@@ -18,10 +24,10 @@ export const FORM = Object.freeze({
   cardA: 'release-card', cardB: 'report-card',
 })
 
-export const batch = [FORM.first, FORM.second]
-export const freeBatch = [FORM.free]
-export const batchAnswers = [
+export const batch = deepFreeze([FORM.first, FORM.second])
+export const freeBatch = deepFreeze([FORM.free])
+export const batchAnswers = deepFreeze([
   { id: FORM.first.id, selected: [FORM.first.options[0].label] },
   { id: FORM.second.id, selected: FORM.second.options.map(({ label }) => label) },
-]
-export const freeAnswers = [{ id: FORM.free.id, selected: [], custom: FORM.text }]
+])
+export const freeAnswers = deepFreeze([{ id: FORM.free.id, selected: [], custom: FORM.text }])

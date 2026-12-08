@@ -21,9 +21,9 @@ import { mcpHeaders, upload } from './amend-cases.mjs'
 import { assert401, assertDiscovered, modernRpc, wireOf } from './cases.mjs'
 import { FIXTURE, HEADER, REVIEW_X as RX, RESOURCE, REVOCATION, RPC, UPLOAD, WAIT } from './constants.mjs'
 import { httpWorld } from './subject.mjs'
+import { sleep } from 'dsh-connector-test-helpers/wait'
 
 const row = (sdk, part, title, fn) => caseTest(sdk, RX.id, part, title, async (t) => fn(await httpWorld(t, sdk), await wireOf(sdk)))
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const listenRpc = (wire) => modernRpc(wire, RPC.listen, { params: { notifications: { resourceSubscriptions: [RESOURCE.events.uri] } } })
 
 /** `rpc`'s raw upload by P, held after its first bytes: `{held, text, caller}`. The route has not answered. */

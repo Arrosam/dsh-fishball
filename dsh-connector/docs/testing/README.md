@@ -56,6 +56,19 @@ package and run with it.
 The runner gives every run a throwaway HOME, TMPDIR and XDG tree and removes it afterwards, so no
 case reads or writes your real DSH or npm state.
 
+The older host worker (`dsh-connector-test-helpers/legacy-host`) is deleted and the UI component's
+`shell` and `contract/embed` rows that needed it are withdrawn (the user's decision 2026-12-08,
+"withdraw and delete"): they linked `dsh-instance`, which lives in the dsh-fishball-instance
+repository, and their gate `FBTEST_V3_INTEGRATION` was set by no script. They stay listed as
+skipped with that reason (`WITHDRAWN_BY.legacyHost`), so the behaviour inventory still finds them.
+
+Workspace links in `node_modules` are made once per run by the root runner
+(`scripts/test-workspaces.mjs` `linkWorkspaces`, which tolerates a link another run made). No test or
+helper links into the checkout itself, so run tests through the runner: a bare `node --test` in an
+unlinked worktree resolves packages from the enclosing checkout's `node_modules`. The connector helpers have no runner of their own
+(2026-12-08, review dsh-connector-test-helpers findings 7 and 8). The scripted fake model is
+dsh-test-support's `./fake-llm`, shared with the Fishball helpers (finding 13).
+
 ## The behaviour inventory
 
 [`baseline-inventory.json`](baseline-inventory.json) records every behaviour the suites covered

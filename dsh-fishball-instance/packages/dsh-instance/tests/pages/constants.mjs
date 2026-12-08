@@ -105,7 +105,7 @@ export const PORT_FORM = Object.freeze({
   label: 'Fishball port',
   placeholder: 'Automatic',
   invalid: '1–65535',
-  hint: "A fixed local port for Fishball's DSH, so a tunnel can point straight at it. Empty: automatic. Restart Fishball to apply; if the port is busy, Fishball starts on an automatic port and warns with the port it used. Sign-in stays required on this port.",
+  hint: "A fixed local port for Fishball's DSH, so a tunnel can point straight at it. Empty: automatic. Restart Fishball to apply; if the port is busy, Fishball does not start until it is free or changed. Sign-in stays required on this port.",
   min: 1,
   max: 65535,
   set: (path, value) => ({ op: 'set', path: [path], value }),

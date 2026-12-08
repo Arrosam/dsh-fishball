@@ -58,6 +58,10 @@ export function createBearerVerifier({ tokenStore, tokenRegistry, pairStore, log
       scope,
       audience: token.audience,
       generation: token.generation,
+      // For the listen streams (security review 2026-12-08 F2): a stream ends when the token that
+      // opened it expires or its refresh chain is revoked. A machine token has no chain.
+      ...(token.chainId === undefined ? {} : { chainId: token.chainId }),
+      expiresAt: token.issuedAt + LIFETIME.accessTokenMs,
     })
   }
 
