@@ -44,7 +44,7 @@ async function bound(file, owner) {
  * One façade over `link`, mounted on `tools`. `gate` and `imagesSupported` are passed only
  * when a case sets them, so the module's own defaults apply otherwise.
  */
-export async function makeBridge({ tools, link, logger, gate, imagesSupported, attachments }) {
+export async function makeBridge({ tools, link, logger, gate, imagesSupported, attachments, toolText, naming, guard }) {
   const mod = await bound(SUBJECT.entry, 'F-FACADE "Owns" packages/core/src/bridge/')
   assert.equal(typeof mod[SUBJECT.factory], 'function', `packages/core/src/bridge/index.js exports no ${SUBJECT.factory}()`)
   const bridge = mod[SUBJECT.factory]({
@@ -54,6 +54,10 @@ export async function makeBridge({ tools, link, logger, gate, imagesSupported, a
     ...(imagesSupported === undefined ? {} : { imagesSupported: () => imagesSupported }),
     // R-FIX-CORE F13: DSH's attachment store, looked up per call (`() => store`).
     ...(attachments === undefined ? {} : { attachments }),
+    // SEC-M1: the tool-text bounds, the target naming and the guard policy, passed only when a case sets them.
+    ...(toolText === undefined ? {} : { toolText }),
+    ...(naming === undefined ? {} : { naming }),
+    ...(guard === undefined ? {} : { guard }),
   })
   assert.equal(typeof bridge?.mount, 'function', `${SUBJECT.factory}() returned no mount()`)
   let dispose = bridge.mount(tools)
