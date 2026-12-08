@@ -7,13 +7,14 @@
 :root[data-theme] .home{--cockpit-bg:var(--surface);--cockpit-tile:color-mix(in srgb,var(--ink) 3%,var(--surface))}
 .cockpit{border-bottom:1px solid var(--line)}
 .pulse.v4{grid-template-columns:repeat(4,minmax(0,1fr))}
-/* The Watching lane is a kind, not a status: its own tone, a dashed top on the pulse and a hatched bar segment. */
+/* The Watching lane is a kind, not a status: its own tone and a dashed top on the pulse. It is not in the bar (owner's answer 5).
+   A fired watch's chip is Fired in the accent: it needs Fishball now. */
 .fb-tb [data-status=watching]{--fb-tb-tone:var(--dsw-alias-state-business-primary)}
+.fb-tb [data-status=fired]{--fb-tb-tone:var(--fb-tb-accent)}
 .pulse-tile[data-status=watching]{border-top-style:dashed}
-.fb-tb-segment[data-status=watching]{background:repeating-linear-gradient(135deg,var(--fb-tb-tone) 0 3px,color-mix(in srgb,var(--fb-tb-tone) 35%,transparent) 3px 6px)}
 .watch-badge{display:inline-flex;align-items:center;gap:3px;height:20px;padding:0 6px;border-radius:var(--dsw-radius-xs);border:1px dashed color-mix(in srgb,var(--dsw-alias-state-business-primary) 60%,transparent);color:var(--dsw-alias-state-business-primary);font:var(--dsw-font-xxs-strong-12)}
 li[data-kind=watching]>.watch-card{border-style:dashed}
-li[data-kind=watching][data-status=in_progress]>.watch-card{border-style:solid;border-color:color-mix(in srgb,var(--fb-tb-accent) 50%,transparent);background:color-mix(in srgb,var(--fb-tb-accent) 5%,var(--surface))}
+li[data-kind=watching][data-watch=fired]>.watch-card{border-style:solid;border-color:color-mix(in srgb,var(--fb-tb-accent) 50%,transparent);background:color-mix(in srgb,var(--fb-tb-accent) 5%,var(--surface))}
 .wake-line{font:var(--dsw-font-xxs-strong-12);color:var(--ink)}
 .wake-line::before{content:"";display:inline-block;width:6px;height:6px;margin-inline-end:6px;border-radius:50%;border:1.5px solid var(--fb-tb-accent)}
 .watch-plan,.owner-line{font-style:italic}

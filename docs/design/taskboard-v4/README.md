@@ -156,7 +156,7 @@ taskboard_write_watch_hook({
   instruction: "Check every 5 minutes for an unread mail from dispatch@example.com with subject 'Release ready' …",
   task: { title: "Release mail arrives", note: "Then publish the notes (t_publish).", project: "Fishball app/Mobile", sourceTaskId?: "t_…" }
 })
-→ {ok, revision, hook: {id: "wh_…", …}, task: {id: "t_…", kind: "watching", status: "blocked", watch: {id: "wa_…", state: "armed", dueAt}}}
+→ {ok, revision, hook: {id: "wh_…", …}, task: {id: "t_…", kind: "watching", status: "watching", watch: {id: "wa_…", state: "armed", dueAt}}}
 ```
 
 1. As today, the tool starts DSH's `spawn` subagent in the manager's normal composition. It admits only the subagent's structured definition: `timer`, `time`, `taskDone` or `poll`.
@@ -255,7 +255,7 @@ Steps are task-like units ([contract §9](../../../dsh-fishball/docs/plugins/fis
 | Work task `in_progress`, including just created, reopened, sent back or migrated | a session runs or waits, or the status changes |
 | A current step `in_progress` (with or without a session), or a step blocked with a resolved hook | the step's session runs or waits, the step changes or ends, or the task closes |
 | Work task `blocked` with a resolved hook (time, dependency done or **watch fired**, feedback answer) | a session runs or waits, or the task leaves `blocked` or is re-blocked |
-| **Watching task fired** (`in_progress`) | Fishball re-arms, closes or drops it |
+| **Watching task fired** (status `watching`, `watch.state: fired`) or reopened with no arm | Fishball re-arms or drops it |
 
 **Quiet:**
 - `blocked` with a pending hook.
@@ -332,7 +332,7 @@ See the mockup ([screens](#screens)).
 | `owner.js` | Reopen and Send back → `in_progress`. Step approve without the todo case. Reopen of a watching task leaves no arm |
 | `prompt.js` | Guide (§5.2). Live context without todo, with armed watches |
 | `store.js` + new `migration.js` | Domain `fishball_task_scopes_v4`, backup copy, `migrateV32`, report |
-| `client.*`, locale | Chips, kind badge, pulse ×4, sections, hatched segment, watch card, send-back hint |
+| `client.*`, locale | Chips (Fired), kind badge, pulse ×4, sections, bar without watching tasks, watch line, send-back hint |
 | Docs | Contract §2, §3, §3.1, §4, §5, §8, §9; [DESIGN.md](../../../dsh-fishball/DESIGN.md) new "Task Board v4" entry; package README |
 | Tests | Written by a separate subagent from this document alone. Use decision tables for creation (kind × status × block), state-transition tables per kind, migration rows, and wake eligibility. Run with `npm test -w fishball-taskboard` |
 
@@ -350,7 +350,7 @@ See the mockup ([screens](#screens)).
 | Send back, Reopen | `in_progress`. The instruction wakes at once and repeats while the task is due. The idle binding is kept on Send back |
 | Procedure task added `in_progress` / `blocked` | Stage 1 open with unstaffed `in_progress` steps (wakes) / steps `pending` until a stage-1 attach after the hook resolves |
 | Upgrade a v3.2 board with todo, watching (with and without sessions), fired watch and steps | Backup file byte-equal. Every row of §6 holds. No session call. The v3.2 file is untouched. A restart does not migrate again |
-| UI | No To do anywhere. Four pulse numerals. Watching lane and hatched segment. Watch card fields. Send back hint |
+| UI | No To do anywhere. Four pulse numerals. Watching section; watching tasks not in the bar. Watch card fields (badge, Fired chip, watch line). Send back hint |
 
 ## Screens
 
@@ -358,7 +358,7 @@ Open [index.html](index.html) from a local static server at `docs/design/`, beca
 
 | Screen | Shows |
 |---|---|
-| [home-project](screens/home-project.png) | Home (four numerals, zones) beside a Project page with the Watching lane, hatched bar segment and watch cards |
+| [home-project](screens/home-project.png) | Home (four numerals, zones) beside a Project page with the Watching lane and watch cards. *These screenshots predate the owner's final answers (hatched segment, Fired as in_progress); the live mockup is current.* |
 | [fired](screens/fired.png) | Scenario step 2: the release mail watch fired, its dependent unlocked, and the merged wake Fishball receives |
 | [send-back](screens/send-back.png) | Scenario step 4: a review sent back goes to In progress with the owner's reason |
 | [create](screens/create.png) | Fishball's create call: kind × status × hook and the host's answer (an explainer, not an owner form) |
