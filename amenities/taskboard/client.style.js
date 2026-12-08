@@ -19,8 +19,10 @@ window.__ModuleLoader__.load({
       const successVar = cssVar(BOARD.token.success)
       /** Each status's colour, for its chip's dot and tint, its counts and numerals and a condensed row's mark. */
       const TONE = Object.freeze({
-        todo: secondaryVar, in_progress: accentVar, blocked: warnVar, awaiting_review: reviewVar,
+        in_progress: accentVar, blocked: warnVar, awaiting_review: reviewVar,
         watching: cssVar(BOARD.token.watching), done: successVar, dropped: cssVar(BOARD.token.tertiary),
+        // A watching task's Fired chip (the owner, 2026-12-09): the accent, as work that needs Fishball now.
+        [BOARD.fired]: accentVar,
       })
       /** Each session state's colour, for its badge: running is the accent, unknown a warning. */
       const SESSION_TONE = Object.freeze({ running: accentVar, waiting: warnVar, idle: secondaryVar, unknown: warnVar })
@@ -71,7 +73,7 @@ window.__ModuleLoader__.load({
       const css = [
         `.${S.root}{${BOARD.cssVar.accent}:${BOARD.accent.fishball};${BOARD.cssVar.accentText}:${mix(accentVar, BOARD.mix.accentText, 'var(--dsw-alias-label-primary)')};position:relative;display:flex;flex-direction:column;gap:12px;padding:${BOARD.panePx}px;height:100%;box-sizing:border-box;overflow:auto;overflow-x:hidden;overflow-anchor:none;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-primary)}`,
         `[${BOARD.accent.brandAttribute}="${BOARD.accent.deepseek}"] .${S.root}{${BOARD.cssVar.accent}:${cssVar(BOARD.accent.business)}}`,
-        ...toneRules([HOOK.status, HOOK.count, HOOK.segment, HOOK.chip], Object.fromEntries(statuses.map((status) => [status, TONE[status]]))),
+        ...toneRules([HOOK.status, HOOK.count, HOOK.segment, HOOK.chip], Object.fromEntries([...statuses, BOARD.fired].map((status) => [status, TONE[status]]))),
         ...toneRules([HOOK.sessionState], SESSION_TONE),
         ...toneRules([HOOK.stepState], STEP_TONE),
         // Only the tab's own native controls: DSH's Buttons keep their own focus style.
@@ -216,6 +218,9 @@ window.__ModuleLoader__.load({
         // Procedures (the approved mock, docs/design/taskboard-procedure): badges, the card's current stage, the flowchart.
         `.${S.stepBadge}{display:inline-flex;align-items:center;gap:3px;height:18px;padding:0 6px;border-radius:var(--dsw-radius-xs);border:1px solid ${mix(toneVar, BOARD.mix.badge, 'var(--dsw-alias-border-l3)')};font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary);white-space:nowrap;justify-self:start}`,
         `.${S.stepBadge} svg{color:${toneVar}}`,
+        // A watching task's eye badge, in the Watching tone wherever it sits.
+        `.${S.watchBadge}{gap:3px;${BOARD.cssVar.tone}:${cssVar(BOARD.token.watching)}}`,
+        `.${S.watchBadge} svg{color:${toneVar}}`,
         `.${S.loop}{display:inline-flex;flex:none;color:${reviewVar}}`,
         // The auto-judge scale (procedure-loops mock): the flow's mark opens the owner's text in place; the editor's field counts code points.
         `.${S.judge}{display:inline-block;vertical-align:-2px;margin-inline-end:4px;color:${accentVar}}`,

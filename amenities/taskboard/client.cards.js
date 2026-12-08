@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
       FolderSection, FolderRow, StepBadge, LoopMark, ProcHead, sessionsOfStep, isStepReview, stageNumbers, stageLabel, currentStepsOf, stepReviewsOf, QuoteGlyph, Collapse,
     }) {
       const {
-        IconArchiveOutlineRegular, IconCheckCircleFillRegular, IconCloseCircleFillRegular, IconCloseOutlineRegular, IconRefreshOutlineRegular,
+        IconArchiveOutlineRegular, IconCheckCircleFillRegular, IconCloseCircleFillRegular, IconCloseOutlineRegular, IconRefreshOutlineRegular, IconEyeOutlineRegular,
       } = ui
       /** The owner's review decisions on a task, the one source of every Approve: `key` tells sibling decisions apart, `title` names the button, `action` is its hook. */
       const REVIEW_LABEL = Object.freeze({
@@ -239,6 +239,23 @@ window.__ModuleLoader__.load({
         ? h('span', { className: S.owners }, h(Approve, { view, decision: REVIEW_DECISION.task(view, task) }), h(OwnerSlot, { task, kind, view }))
         : h(OwnerSlot, { task, kind, view }))
 
+      /** A watching task (its own kind, Task Board v4) and whether its watch fired: then its chip reads Fired. */
+      const isWatchingTask = (task) => task.kind === BOARD.watching
+      const isFired = (task) => isWatchingTask(task) && task.status === BOARD.watching && task.watch?.state === BOARD.fired
+      const chipOf = (task) => (isFired(task) ? BOARD.fired : task.status)
+      /** A task's chip, and a watching task's eye badge beside it. */
+      const StatusMarks = ({ t, task }) => h(React.Fragment, null, h(Chip, { t, status: chipOf(task) }),
+        isWatchingTask(task) ? h('span', { className: classes(S.badge, S.watchBadge) }, h(IconEyeOutlineRegular, { size: BOARD.smallIcon }), t('watchBadge')) : null)
+      /** What an open watching task watches for (its hook's title): when it fired, or when it is next checked. */
+      function WatchLine({ t, task, clock }) {
+        if (!isWatchingTask(task) || task.status !== BOARD.watching) return null
+        const watch = task.watch
+        const text = !watch ? t('watchUnarmed')
+          : isFired(task) ? t('watchFired', { time: clock(watch.firedAt), title: watch.title })
+            : Number.isFinite(watch.dueAt) ? t('watchNext', { title: watch.title, time: clock(watch.dueAt) }) : watch.title
+        return h('div', { className: S.meta, [HOOK.watch]: watch?.state ?? BOARD.fired }, h('span', null, text))
+      }
+
       /** Shared card facts (full card, expanded condensed row); a procedure step's sessions are listed under their step. */
       const taskFacts = (task, view, sessions) => [
         h(SessionList, { t: view.t, sessions: sessions.filter((session) => !session.stepId), title: task.title }), h(Note, { id: task.id, text: task.note, view }),
@@ -274,8 +291,9 @@ window.__ModuleLoader__.load({
       const FullRow = ({ task, view, view: { t } }) => h('li', { [HOOK.task]: task.id, [HOOK.status]: task.status },
         h('div', { className: S.card, onClick: cardClick(task, view) },
           h('div', { className: S.head }, h(QuoteButton, { task, view })),
-          h('div', { className: S.meta }, h(Chip, { t, status: task.status }), h(OwnerActions, { task, kind: BOARD.owner.drop, view })),
+          h('div', { className: S.meta }, h(StatusMarks, { t, task }), h(OwnerActions, { task, kind: BOARD.owner.drop, view })),
           isPending(view, task, BOARD.owner.drop) ? h(DropConfirm, { task, view }) : null,
+          h(WatchLine, { t, task, clock: view.clock }),
           h(WakeMeta, { t, task, clock: view.clock }),
           task.procedure ? h(CardProcedure, { task, view }) : null,
           ...taskFacts(task, view, list(task.sessions))))
@@ -290,7 +308,7 @@ window.__ModuleLoader__.load({
           h('div', { className: S.line, onClick: cardClick(task, view) },
             h('span', { className: S.mark, 'aria-hidden': true }, h(Mark, { size: BOARD.smallIcon })),
             h(QuoteButton, { task, view }),
-            h(Chip, { t, status: task.status }),
+            h(StatusMarks, { t, task }),
             hasDetails ? disclosure({ className: S.toggle, open, label: t('showDetails'), onClick: () => view.flip(BOARD.flip.details + task.id) }, chevron()) : null,
             h(OwnerSlot, { task, kind: BOARD.owner.reopen, view })),
           isPending(view, task, BOARD.owner.reopen) ? h('div', { className: S.details }, h(ReopenConfirm, { task, view })) : null,
@@ -300,12 +318,14 @@ window.__ModuleLoader__.load({
       const sectionControls = (view, status) => ({ open: view.sectionOpen(status), 'aria-controls': view.sectionId(status), onClick: () => view.toggleSection(status) })
 
       /**
-       * A Project's sticky summary (with descendants): one stacked bar of its open tasks per status, each segment's share its
-       * count (the owner, 2026-12-06: Project pages keep the v3 bar; Home has none), then the counts legend. A segment or
-       * count controls a status section only when the Project has direct tasks in it; else it is plain data.
+       * A Project's sticky summary (with descendants): one stacked bar of its open work tasks per status, each segment's share
+       * its count (the owner, 2026-12-06: Project pages keep the v3 bar; Home has none; 2026-12-09: watching tasks are not in
+       * the bar), then the counts legend (Watching included). A segment or count controls a status section only when the
+       * Project has direct tasks in it; else it is plain data.
        */
       function Summary({ view, view: { t }, counts, direct }) {
         const shown = openStatusesOf(counts)
+        const bar = shown.filter((status) => BOARD.bar.includes(status))
         const piece = (status, props, ...children) => {
           const label = countText(t, status, counts[status])
           return direct.some((task) => task.status === status)
@@ -314,13 +334,13 @@ window.__ModuleLoader__.load({
         }
         return h('div', { className: S.summary, [HOOK.summary]: true },
           h('div', { className: S.scope }, h('strong', null, t('projectScope')), h('small', null, tallyText(t, counts))),
-          shown.length > 0 ? h('div', { className: S.stack, role: 'group', 'aria-label': t('openByStatus'), [HOOK.bar]: true },
-            shown.map((status) => piece(status, { className: S.segment, [HOOK.segment]: status, [HOOK.segmentCount]: counts[status], style: { flexGrow: counts[status] } }))) : null,
+          bar.length > 0 ? h('div', { className: S.stack, role: 'group', 'aria-label': t('openByStatus'), [HOOK.bar]: true },
+            bar.map((status) => piece(status, { className: S.segment, [HOOK.segment]: status, [HOOK.segmentCount]: counts[status], style: { flexGrow: counts[status] } }))) : null,
           shown.length > 0 ? h('div', { className: S.counts }, shown.map((status) => piece(status, { className: S.count, [HOOK.count]: status }, h('strong', null, counts[status]), statusText(t, status)))) : null)
       }
 
-      /** The direct tasks' sections in status order; each heading counts direct tasks only. */
-      const StatusSections = ({ view, tasks }) => statuses.map((status) => [status, tasks.filter((task) => task.status === status)]).filter(([, rows]) => rows.length > 0).map(([status, rows]) => {
+      /** The direct tasks' sections in status order (Watching after Awaiting review, fired first); each heading counts direct tasks only. */
+      const StatusSections = ({ view, tasks }) => statuses.map((status) => [status, tasks.filter((task) => task.status === status).toSorted((a, b) => isFired(b) - isFired(a))]).filter(([, rows]) => rows.length > 0).map(([status, rows]) => {
         const label = countText(view.t, status, rows.length)
         const controls = sectionControls(view, status)
         return h('section', { key: status, className: S.group, [HOOK.section]: status, 'aria-label': label },

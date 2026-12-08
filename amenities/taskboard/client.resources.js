@@ -49,10 +49,17 @@ window.__ModuleLoader__.load({
         /** Core's page stream (fishball-shared `SEAM_PAGE_STREAM`, restated): fishball-ui's service and the board's topic; frames are `{managerSessionId, board}`. */
         pageStream: Object.freeze({ client: 'fishballPageStream', topic: 'fishball-taskboard' }),
         health: Object.freeze({ live: 'live', closed: 'closed' }),
-        /** The open statuses in the counts' order (approved design, 2026-11-30): what runs, is stuck, waits on the owner, is next. */
-        open: Object.freeze(['in_progress', 'blocked', 'awaiting_review', 'watching', 'todo']),
+        /**
+         * The open statuses in the counts' order (Task Board v4, the owner 2026-12-09): what runs, is stuck, waits on the
+         * owner, then the watching tasks (a kind of its own, counted apart). There is no To do.
+         */
+        open: Object.freeze(['in_progress', 'blocked', 'awaiting_review', 'watching']),
         closed: Object.freeze(['done', 'dropped']),
-        todo: 'todo',
+        /** The stacked bar's statuses: work only; watching tasks never enter it (the owner, 2026-12-09). */
+        bar: Object.freeze(['in_progress', 'blocked', 'awaiting_review']),
+        /** A watching task (the host's TASK_KIND.watching and STATUS.watching) and its arm's fired state, shown as its own chip. */
+        watching: 'watching',
+        fired: 'fired',
         blocked: 'blocked',
         awaitingReview: 'awaiting_review',
         /** A block whose hook asks the owner a question (the host's HOOK.feedback): Home lists it under Needs you. */
@@ -86,7 +93,7 @@ window.__ModuleLoader__.load({
         /** Home's zones (docs/design/taskboard-home), in their order: what needs the owner, what runs, what is stuck. */
         zone: Object.freeze({ needs: 'needs', running: 'running', blocked: 'blocked', filter: 'filter', projects: 'projects', unassigned: 'unassigned', memos: 'memos', clean: 'clean' }),
         /** Home's grids (the design's Q7): two tile columns, then one column and three numerals per row below `narrowPx`. */
-        grid: Object.freeze({ tiles: 2, narrowPx: 380, narrowPulse: 3 }),
+        grid: Object.freeze({ tiles: 2, narrowPx: 380, narrowPulse: 2 }),
         /** Home's type and badge sizes (CSS px): the cockpit title, a numeral and its line, a zone count and a needs badge. */
         homePx: Object.freeze({ title: 16, numeral: 22, numeralLine: 26, zoneCount: 18, needBadge: 20 }),
         /** How much of a Home row the state may take before it ellipsizes. */
@@ -194,7 +201,7 @@ window.__ModuleLoader__.load({
           current: 'data-current', parallel: 'data-parallel',
           quoteTip: 'data-fishball-quote-tip', zone: 'data-fishball-zone', homeRow: 'data-fishball-home-row', pulse: 'data-fishball-pulse', completed: 'data-fishball-completed', needs: 'data-fishball-needs',
           peek: 'data-fishball-peek', group: 'data-fishball-group',
-          bar: 'data-fishball-status-bar', segment: 'data-fishball-segment', segmentCount: 'data-count',
+          bar: 'data-fishball-status-bar', segment: 'data-fishball-segment', segmentCount: 'data-count', watch: 'data-fishball-watch',
         }),
         /** The board's root wears its mode: the board is read-only, so always `view`. */
         mode: Object.freeze({ view: 'view' }),
@@ -238,7 +245,7 @@ window.__ModuleLoader__.load({
           reviewBody: 'fb-tb-review', reviewFact: 'fb-tb-review-fact', reviewActions: 'fb-tb-review-actions',
           sessions: 'fb-tb-sessions', session: 'fb-tb-session', shortId: 'fb-tb-short-id', badge: 'fb-tb-badge',
           screen: 'fb-tb-screen', top: 'fb-tb-top', corner: 'fb-tb-corner', srOnly: 'fb-tb-sr-only',
-          stepBadge: 'fb-tb-step-badge', loop: 'fb-tb-loop', judge: 'fb-tb-judge', judgeMark: 'fb-tb-judge-mark', judgeText: 'fb-tb-judge-text', charCount: 'fb-tb-char-count',
+          stepBadge: 'fb-tb-step-badge', watchBadge: 'fb-tb-watch-badge', loop: 'fb-tb-loop', judge: 'fb-tb-judge', judgeMark: 'fb-tb-judge-mark', judgeText: 'fb-tb-judge-text', charCount: 'fb-tb-char-count',
           cardProc: 'fb-tb-card-proc', procHead: 'fb-tb-proc-head', cardSteps: 'fb-tb-card-steps', cardStep: 'fb-tb-card-step', cardStepHead: 'fb-tb-card-step-head', stepName: 'fb-tb-step-name', noSession: 'fb-tb-no-session',
           flow: 'fb-tb-flow', flowView: 'fb-tb-flow-view', stage: 'fb-tb-stage', parallel: 'fb-tb-parallel', stageSteps: 'fb-tb-stage-steps', stepNode: 'fb-tb-step-node', stepTop: 'fb-tb-step-top',
           quoteTip: 'fb-tb-quote-tip', cockpit: 'fb-tb-cockpit', pulse: 'fb-tb-pulse', pulseTile: 'fb-tb-pulse-tile', zone: 'fb-tb-zone', zoneHead: 'fb-tb-zone-head', zoneCount: 'fb-tb-zone-count',
@@ -257,14 +264,16 @@ window.__ModuleLoader__.load({
         foreign: 'The task board belongs to Fishball.', unavailable: 'The task board is unavailable: Fishball is not running here.',
         memos: 'Memos', empty: 'Nothing yet.', statusSection: '{status} ({n})', showDetails: 'Show details',
         home: 'Home', projects: 'Projects', projectScope: 'Project + subprojects',
-        needsYou: 'Needs you', runningZone: 'Running', question: 'Question', stepReviewOf: 'Review stage {stage}/{stages}: {step}', stageOf: 'Stage {stage}/{stages}', staffing: '{stage} · staffing', accept: 'Accept', acceptTask: 'Accept {title}', projectPath: 'Project path', earlierProjects: 'Earlier projects',
+        needsYou: 'Needs you', runningZone: 'Running', question: 'Question', stepReviewOf: 'Review stage {stage}/{stages}: {step}', stageOf: 'Stage {stage}/{stages}', accept: 'Accept', acceptTask: 'Accept {title}', projectPath: 'Project path', earlierProjects: 'Earlier projects',
         tally1: '1 task · {open} unfinished', tallyN: '{n} tasks · {open} unfinished',
         showCompleted: 'Show completed ({n})', hideCompleted: 'Hide completed ({n})',
         deleteProject: 'Delete project', deleteTitle: 'Delete {path}?', projectsToDelete: 'Projects to delete', tasksToDrop: 'Tasks to drop',
         sessionsToStop: 'Sessions to stop and release', taskDestination: 'Task destination',
         projectDeleted: 'Project deleted: {title}.', projectDeletedUnstopped: 'Project deleted: {title}. These sessions could not be stopped or released and were only detached: {sessions}. Fishball has been told.', projectChanged: 'Not done: this project changed meanwhile. Check it and try again.',
         showMore: 'Show more', showLess: 'Show less', settings: 'Settings', boardSettings: 'Task board settings',
-        'status.todo': 'To do', 'status.in_progress': 'In progress', 'status.blocked': 'Blocked', 'status.awaiting_review': 'Awaiting review', 'status.watching': 'Watching', 'status.done': 'Done', 'status.dropped': 'Dropped',
+        'status.in_progress': 'In progress', 'status.blocked': 'Blocked', 'status.awaiting_review': 'Awaiting review', 'status.watching': 'Watching', 'status.fired': 'Fired', 'status.done': 'Done', 'status.dropped': 'Dropped',
+        // A watching task's card: its badge and what it watches for (the hook's title), armed or fired.
+        watchBadge: 'Watch', watchNext: '{title} · next {time}', watchFired: 'Fired {time} · {title}', watchUnarmed: 'No armed watch',
         loading: 'Loading…', lost: 'The board cannot be reached right now; retrying.', closed: 'The board cannot be reached. Reopen this tab to try again.',
         changed: 'Not done: this task changed meanwhile. Check it and try again.',
         reviewStatusChanged: 'Not done: the task is now {status}.', reviewReplaced: 'Not done: a newer review was filed.',
@@ -287,7 +296,7 @@ window.__ModuleLoader__.load({
         dropped: 'Task dropped.', droppedUnstopped: 'Task dropped. These sessions could not be stopped and were only detached: {sessions}. Fishball has been told.',
         reopenTask: 'Reopen task', reopenPlaceholder: 'Why reopen / how to continue (required)', confirmReopen: 'Reopen', reopened: 'Task reopened.',
         approve: 'Approve', approveTask: 'Approve {title}', approved: 'Approved: {title}.',
-        sendBack: 'Send back', sentBack: 'Sent back: {title}.', reviewFeedback: 'Reason or question for Fishball',
+        sendBack: 'Send back', sentBack: 'Sent back: {title}.', reviewFeedback: 'Reason or question for Fishball (the task goes back to In progress)',
         whatToReview: 'What to accept', howToVerify: 'How to verify',
         reviewUnavailable: 'Not done: session {session} could not be reached. Try again once it is available.',
         approvedUnstopped: 'Approved: {title}. These sessions could not be stopped and were only detached: {sessions}. Fishball has been told.',
@@ -312,14 +321,15 @@ window.__ModuleLoader__.load({
         foreign: '任务板属于 Fishball。', unavailable: '任务板不可用：此处没有运行 Fishball。',
         memos: '备忘', empty: '还没有内容。', statusSection: '{status}（{n}）', showDetails: '显示详情',
         home: '首页', projects: '项目', projectScope: '项目及子项目',
-        needsYou: '需要你处理', runningZone: '运行中', question: '问题', stepReviewOf: '复核第 {stage}/{stages} 阶段：{step}', stageOf: '第 {stage}/{stages} 阶段', staffing: '{stage} · 待配置会话', accept: '接受', acceptTask: '接受 {title}', projectPath: '项目路径', earlierProjects: '上层项目',
+        needsYou: '需要你处理', runningZone: '运行中', question: '问题', stepReviewOf: '复核第 {stage}/{stages} 阶段：{step}', stageOf: '第 {stage}/{stages} 阶段', accept: '接受', acceptTask: '接受 {title}', projectPath: '项目路径', earlierProjects: '上层项目',
         tally1: '1 项任务 · {open} 项未完成', tallyN: '{n} 项任务 · {open} 项未完成',
         showCompleted: '显示已完成（{n}）', hideCompleted: '隐藏已完成（{n}）',
         deleteProject: '删除项目', deleteTitle: '删除 {path}？', projectsToDelete: '要删除的项目', tasksToDrop: '要放弃的任务',
         sessionsToStop: '要停止并交还的会话', taskDestination: '任务去向',
         projectDeleted: '项目已删除：{title}。', projectDeletedUnstopped: '项目已删除：{title}。以下会话无法停止或交还，仅已解除关联：{sessions}。已告知 Fishball。', projectChanged: '未完成：此项目已发生变化。请核对后重试。',
         showMore: '展开', showLess: '收起', settings: '设置', boardSettings: '任务板设置',
-        'status.todo': '待办', 'status.in_progress': '进行中', 'status.blocked': '受阻', 'status.awaiting_review': '待复核', 'status.watching': '观察中', 'status.done': '已完成', 'status.dropped': '已放弃',
+        'status.in_progress': '进行中', 'status.blocked': '受阻', 'status.awaiting_review': '待复核', 'status.watching': '观察中', 'status.fired': '已触发', 'status.done': '已完成', 'status.dropped': '已放弃',
+        watchBadge: '观察', watchNext: '{title} · 下次 {time}', watchFired: '{time} 已触发 · {title}', watchUnarmed: '没有已布置的观察',
         loading: '正在载入…', lost: '暂时无法连接任务板，正在重试。', closed: '无法连接任务板。请重新打开此标签页重试。',
         changed: '未完成：此任务已发生变化。请核对后重试。',
         reviewStatusChanged: '未完成：任务现在是{status}。', reviewReplaced: '未完成：已有更新的复核请求。',
@@ -339,7 +349,7 @@ window.__ModuleLoader__.load({
         dropped: '任务已放弃。', droppedUnstopped: '任务已放弃。以下会话无法停止，仅已解除关联：{sessions}。已告知 Fishball。',
         reopenTask: '重新打开任务', reopenPlaceholder: '为什么重新打开 / 如何继续（必填）', confirmReopen: '重新打开', reopened: '任务已重新打开。',
         approve: '批准', approveTask: '批准 {title}', approved: '已批准：{title}。',
-        sendBack: '退回', sentBack: '已退回：{title}。', reviewFeedback: '给 Fishball 的理由或问题',
+        sendBack: '退回', sentBack: '已退回：{title}。', reviewFeedback: '给 Fishball 的理由或问题（任务会回到进行中）',
         whatToReview: '验收内容', howToVerify: '如何验证',
         reviewUnavailable: '未完成：无法连接会话 {session}。请在它可用后重试。',
         approvedUnstopped: '已批准：{title}。以下会话无法停止，仅已解除关联：{sessions}。已告知 Fishball。',

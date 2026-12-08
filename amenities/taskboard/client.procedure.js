@@ -22,10 +22,9 @@ window.__ModuleLoader__.load({
 
       const sessionsOfStep = (task, step) => list(task.sessions).filter((session) => list(step.sessions).includes(session.bindingId))
       const isStepReview = (step) => step.status === BOARD.awaitingReview && step.review_record
-      /** Where a running procedure stands, "Stage n/N" (the owner, 2026-12-06), and "· staffing" while its task is todo, apart from a passive todo. */
+      /** Where a running procedure stands, "Stage n/N" (the owner, 2026-12-06); a step with no session says "Needs a session" itself. */
       const stageNumbers = (procedure) => ({ stage: procedure.stage + 1, stages: procedure.stages.length })
-      const stageLabel = (t, task) => (task.procedure.complete ? null
-        : task.status === BOARD.todo ? t('staffing', { stage: t('stageOf', stageNumbers(task.procedure)) }) : t('stageOf', stageNumbers(task.procedure)))
+      const stageLabel = (t, task) => (task.procedure.complete ? null : t('stageOf', stageNumbers(task.procedure)))
       const FlowIcon = glyphIcon(BOARD.flowGlyph)
       const UpIcon = glyphIcon(BOARD.upGlyph)
       const DownIcon = glyphIcon(BOARD.downGlyph)
