@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict'
 import { DECISION_TEXT, EVENT_TYPE, FIXTURE, IX, REFUSAL, RELAYED, SURFACE, TOOL, WORLD } from 'dsh-connector-test-helpers/connector-world/interactions-constants'
 import { row } from 'dsh-connector-test-helpers/connector-world/rows'
+import { PHONE_SETTINGS } from '../phone/constants.mjs'
 import {
   A, answer, asked, assertCovered, decided, managed, ofType, okCall, pending, prefixGrant, principal, qAnswer, questioned, quiet, reconnect, tok, turn,
   world,
@@ -60,14 +61,16 @@ export function registerRestartCases(sdk) {
 
   // ------------------------------------------------------------------------- settings (the user's decisions)
   // Connector tool overrides add disabledOverrides: the owner's off switches, none by default.
-  row(sdk, 'IX-SET-01', 'EP (settings schema and defaults)', `the settings hold exactly tokens, approval, ${SURFACE.settings.disabledOverrides}, ${Object.keys(RELAYED.kept).join(', ')}; limits retain their defaults, ${SURFACE.settings.disabledOverrides} is []; no ${REQUESTS} section`, async () => {
+  // Amended by M3 (docs/design/connector-mcp-qr §3.3): the optional phone section, every field unset by default.
+  row(sdk, 'IX-SET-01', 'EP (settings schema and defaults)', `the settings hold exactly tokens, approval, ${SURFACE.settings.disabledOverrides}, ${PHONE_SETTINGS.section}, ${Object.keys(RELAYED.kept).join(', ')}; limits retain their defaults, ${SURFACE.settings.disabledOverrides} is [], ${PHONE_SETTINGS.fields.join(' / ')} unset; no ${REQUESTS} section`, async () => {
     const w = await world(sdk)
     const { value: v } = await w.settings()
     // approvalPendingPerClient (security review 2026-12-08 F1) joins the kept limits, default 16.
     const kept = { ...RELAYED.kept, approvalPendingPerClient: 16 }
-    assert.deepEqual(Object.keys(v).sort(), [SET.tokens, SET.approval, SURFACE.settings.disabledOverrides, ...Object.keys(kept)].sort())
+    assert.deepEqual(Object.keys(v).sort(), [SET.tokens, SET.approval, SURFACE.settings.disabledOverrides, PHONE_SETTINGS.section, ...Object.keys(kept)].sort())
     for (const [k, d] of Object.entries(kept)) assert.equal(v[k], d, k)
     assert.deepEqual(v[SURFACE.settings.disabledOverrides], [])
+    for (const field of PHONE_SETTINGS.fields) assert.equal(v[PHONE_SETTINGS.section]?.[field], undefined, PHONE_SETTINGS.section + '.' + field)
   })
   row(sdk, 'IX-SET-02', 'EP (removed fields)', `none of ${RELAYED.removed.join(', ')} is a setting; no routing.agentToken (${DECISION_TEXT.q5}); no requests.${REMOVED_REQUESTS.join(' / ')} in the value or the schema (NO-DIRECT-TO-USER part 2, H1, H2)`, async () => {
     const w = await world(sdk)
@@ -95,10 +98,11 @@ export function registerRestartCases(sdk) {
   // MULTI-2 user naming decision (2026-11-18): approval reuses the bare resolved base;
   // only MCP discovery/resource identity appends -DSH. URL/origin is no longer a fallback.
   // Connector tool overrides add `overrides`: the override table's owner view (an array).
-  row(sdk, 'IX-SET-05', 'EP (the state route)', 'GET state answers {ok, entries, approval, overrides}: no designated field (q5); overrides is an array', async () => {
+  // Amended by M3 (task brief D): the state answer also carries the phone block.
+  row(sdk, 'IX-SET-05', 'EP (the state route)', 'GET state answers {ok, entries, approval, overrides, phone}: no designated field (q5); overrides is an array', async () => {
     const w = await world(sdk)
     const r = await w.owner('GET', SURFACE.route.state)
-    assert.deepEqual(Object.keys(r.json).sort(), [...SURFACE.stateKeys])
+    assert.deepEqual(Object.keys(r.json).sort(), [...SURFACE.stateKeys, PHONE_SETTINGS.stateKey].sort())
     assert.ok(Array.isArray(r.json.overrides), 'overrides is not an array: ' + JSON.stringify(r.json.overrides))
     assert.deepEqual(Object.keys(r.json.approval).sort(), [...SURFACE.approvalKeys])
   })

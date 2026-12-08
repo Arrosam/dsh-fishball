@@ -123,6 +123,8 @@ export const ROUTES = Object.freeze({
   [SURFACES.mcp]: Object.freeze([[['mcp'], [METHODS.post]]]),
   [SURFACES.token]: Object.freeze([
     [['token'], [METHODS.post]],
+    // Amended by M3 (docs/design/connector-mcp-qr §5.3): the QR redemption runs the token endpoint's pipeline.
+    [['ticket'], [METHODS.post]],
     [['protectedResourcePrefix', 'mcp'], [METHODS.get]],
     [['authorizationServerPrefix', 'issuer'], [METHODS.get]],
   ]),

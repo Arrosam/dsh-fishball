@@ -24,6 +24,8 @@ export const WORLD = Object.freeze({
     notice: '/api/dsh-connector/tokens/notice',
     create: '/api/dsh-connector/tokens/create',
     quickAccess: '/api/dsh-connector/settings/quick-access',
+    /** M3 (docs/design/connector-mcp-qr §4.2): Pair phone. */
+    phonePair: '/api/dsh-connector/phone/pair',
   }),
   get: 'GET',
   post: 'POST',
@@ -40,6 +42,11 @@ export const WORLD = Object.freeze({
     Object.freeze({ id: 'thinker', name: 'Thinker', reasoning: Object.freeze({ efforts: Object.freeze([Object.freeze({ id: 'low', name: 'Low' }), Object.freeze({ id: 'high', name: 'High' })]), defaultEffort: 'low' }) }),
   ]) })]) }),
   revision: 1,
+  /** Fixture: the state route's phone block when a case sets none (M3: nothing configured, tunnel off). */
+  phone: Object.freeze({
+    publicMcpUrl: null, valid: false, host: null, trusted: false, credentialsSet: false, ready: false, reason: 'no-public-url',
+    tunnel: Object.freeze({ state: 'off', reason: null, restarts: 0 }),
+  }),
   /** Fixture: what the scripted create route makes. */
   createdKey: (n) => 'fbtest-created-' + n,
   createdValue: (n) => 'dsht_fbtestcreatedvalue' + n,
@@ -74,21 +81,27 @@ export const PAGE = Object.freeze({
   card: Object.freeze({
     tokens: 'cn.card.tokens', agents: 'cn.card.agents', watchdog: 'cn.card.watchdog', wdlimits: 'cn.card.wdlimits',
     overrides: 'cn.card.overrides', approval: 'cn.card.approval', limits: 'cn.card.limits', adapter: 'cn.card.adapter', about: 'cn.about', readme: 'cn.about.readme',
+    phone: 'cn.card.phone',
   }),
   /** The cards each tab shows, in order. */
   tabCards: Object.freeze({
     tokens: Object.freeze(['cn.card.tokens']), sidebar: Object.freeze(['cn.card.agents']), watchdog: Object.freeze(['cn.card.watchdog', 'cn.card.wdlimits']),
-    overrides: Object.freeze(['cn.card.overrides']), advanced: Object.freeze(['cn.card.approval', 'cn.card.limits', 'cn.card.adapter']), about: Object.freeze(['cn.about']),
+    overrides: Object.freeze(['cn.card.overrides']), advanced: Object.freeze(['cn.card.approval', 'cn.card.phone', 'cn.card.limits', 'cn.card.adapter']), about: Object.freeze(['cn.about']),
   }),
   attr: Object.freeze({
     row: 'data-dsh-connector-token-row', group: 'data-dsh-connector-token-group', newToken: 'data-dsh-connector-new-token', reveal: 'data-dsh-connector-reveal',
     agent: 'data-dsh-connector-sidebar-agent', override: 'data-dsh-connector-override', limit: 'data-dsh-connector-limit',
     watchdogLimit: 'data-dsh-connector-watchdog-limit', adapterServer: 'data-dsh-connector-adapter-server', deleteUnused: 'data-dsh-connector-delete-unused',
+    /** M3: the Pair phone button, the dialog's QR (= its entry key), the Phone tag and the Phone card (= the tunnel state). */
+    pairPhone: 'data-dsh-connector-pair-phone', phoneQr: 'data-dsh-connector-phone-qr', phone: 'data-dsh-connector-phone',
   }),
   group: Object.freeze({ connected: 'connected', offline: 'offline', unused: 'unused' }),
   /** A long group shows this many rows before "Show {n} more" (design mockup.js UNUSED_SHOWN). */
   groupShown: 4,
-  path: Object.freeze({ port: Object.freeze(['approval', 'port']), dshName: Object.freeze(['approval', 'dshName']), disabledOverrides: Object.freeze(['disabledOverrides']) }),
+  path: Object.freeze({
+    port: Object.freeze(['approval', 'port']), dshName: Object.freeze(['approval', 'dshName']), disabledOverrides: Object.freeze(['disabledOverrides']),
+    publicMcpUrl: Object.freeze(['phone', 'publicMcpUrl']), tunnelCredentialsFile: Object.freeze(['phone', 'tunnelCredentialsFile']), cloudflared: Object.freeze(['phone', 'cloudflared']),
+  }),
   limits: Object.freeze(['maxQueuedInputs', 'argumentExcerptBytes', 'maxMessageBytes', 'readSessionMessages', 'readSessionBytes']),
 })
 
@@ -113,4 +126,11 @@ export const WORD = Object.freeze({
   discardQ: 'Discard changes?', keep: 'Keep editing', readOnly: 'Read-only', add: 'Add', remove: 'Remove',
   serverName: 'Server name', mcpUrl: 'MCP URL', notSetModel: '—', effortNotSet: 'Not set',
   listInvalid: 'Not a valid value.', listUnique: 'Each entry needs its own name.',
+  /** M3 phone words (the lead's relay of design §3.3 / §4.1, 2026-12-09). */
+  pairPhone: 'Pair phone', phoneTag: 'Phone', close: 'Close', creatingPhone: 'Creating the phone token…', waitingPhone: 'Waiting for the phone…',
+  phoneFailed: (code) => 'No phone token was created (' + code + ')', paired: (name) => 'Paired: ' + name, notYou: 'Not you? Remove',
+  publicUrl: 'Public MCP URL', credentials: 'Tunnel credentials file', cloudflared: 'cloudflared', trusts: (host) => 'DSH trusts ' + host,
+  /** The tunnel line: restarting and failed name their reason in words (review 2026-12-09), so only the frame is fixed. */
+  tunnel: Object.freeze({ off: 'off', starting: 'starting', connected: 'connected', restarting: Object.freeze(['restarting (']), failed: Object.freeze(['failed: ', '; retrying']) }),
+  revoked: 'This token was switched off or deleted: the code no longer works.',
 })

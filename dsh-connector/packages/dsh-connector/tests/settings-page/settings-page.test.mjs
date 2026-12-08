@@ -7,6 +7,8 @@ import { registerTokenCases } from './tokens-cases.mjs'
 import { registerSidebarCases } from './sidebar-cases.mjs'
 import { registerAdvancedCases } from './advanced-cases.mjs'
 import { registerOverridesAboutCases } from './overrides-about-cases.mjs'
+import { registerPhonePageCases } from './phone-page-cases.mjs'
+import { registerPhoneRouteCases } from './phone-route-cases.mjs'
 
 forEachVersion((version) => {
   registerSettingsPageCases(version)
@@ -15,4 +17,6 @@ forEachVersion((version) => {
   registerSidebarCases(version)
   registerAdvancedCases(version)
   registerOverridesAboutCases(version)
+  registerPhoneRouteCases(version)
+  registerPhonePageCases(version)
 })

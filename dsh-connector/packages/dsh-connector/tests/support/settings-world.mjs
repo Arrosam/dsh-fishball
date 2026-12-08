@@ -14,8 +14,8 @@
  *   (a role=switch button), SegmentedControl (a radiogroup of role=radio buttons) and Menu (its anchor, and while
  *   open a role=menu of role=menuitem buttons carrying `data-fbtest-menu-item`);
  * - the connector's settings routes, answered from the world: GET state (`entries` built from the token list and
- *   `world.pairs`, `approval`, `overrides`), POST create (appends the item as the host does), GET notice, POST
- *   quick-access (`world.answers` override any answer).
+ *   `world.pairs`, `approval`, `overrides`, M3's `phone` block from `world.phone`), POST create (appends the item as the
+ *   host does), GET notice, POST quick-access, POST phone/pair (`world.answers` override any answer).
  *
  * LIMIT: the React shim, not React's reconciler; no DOM layout, no focus. Interactions call the elements' handlers.
  */
@@ -65,7 +65,7 @@ export function stateEntry(item, pair = {}) {
   const hosted = pair.hosted ?? false
   return {
     key: item.key, label: item.label, enabled: item.enabled, paired, id: pair.id ?? null, name: pair.name ?? null, lastSeenAt: null,
-    connected: pair.connected ?? false, hosted,
+    connected: pair.connected ?? false, hosted, phone: pair.phone ?? false,
     sidebar: { show: item.sidebar !== false, url: pair.url ?? null, source: pair.source ?? (hosted ? WORLD.source.local : WORLD.source.none) },
     agentUrl: pair.agentUrl ?? null, quickAccessOverride: pair.override ?? null,
   }
@@ -79,13 +79,14 @@ export function stateEntry(item, pair = {}) {
  * @param options.members - `{[rowId]: value}` of the served member rows (dsh-connector-adapter, -watchdog).
  * @param options.pairs - `{[entryKey]: {id, name, connected, hosted, url, source, agentUrl, override}}`.
  * @param options.bundles - what remote.pluginManager.listBundles answers.
+ * @param options.phone - the state route's phone block (M3), `world.phone` afterwards.
  */
-export async function settingsWorld(t, { sdk, lang = WORLD.lang, connector = {}, members = {}, pairs = {}, overrides = [], bundles = [], readme = null, catalog = WORLD.catalog } = {}) {
+export async function settingsWorld(t, { sdk, lang = WORLD.lang, connector = {}, members = {}, pairs = {}, overrides = [], bundles = [], readme = null, catalog = WORLD.catalog, phone = WORLD.phone } = {}) {
   const shim = createReactShim({ stale() {} })
   const { React } = shim
   const world = {
     pairs: structuredClone(pairs), overrides: structuredClone(overrides), notice: null, answers: {},
-    approval: { ...WORLD.approval }, fetches: [], mutations: [], errors: [], readmeCalls: 0,
+    approval: { ...WORLD.approval }, phone: structuredClone(phone), fetches: [], mutations: [], errors: [], readmeCalls: 0,
   }
 
   // ---------------------------------------------------------------- the forms
@@ -140,7 +141,7 @@ export async function settingsWorld(t, { sdk, lang = WORLD.lang, connector = {},
   const tokens = () => forms.get(WORLD.ns.connector)?.value?.[WORLD.tokensField] ?? []
   let made = 0
   const routes = {
-    [WORLD.route.state]: () => ({ ok: true, entries: tokens().map((item) => stateEntry(item, world.pairs[item.key])), approval: world.approval, overrides: world.overrides }),
+    [WORLD.route.state]: () => ({ ok: true, entries: tokens().map((item) => stateEntry(item, world.pairs[item.key])), approval: world.approval, overrides: world.overrides, phone: world.phone }),
     [WORLD.route.notice]: () => ({ ok: true, notice: world.notice }),
     [WORLD.route.create]: (body) => {
       const key = WORLD.createdKey(++made)
@@ -154,13 +155,16 @@ export async function settingsWorld(t, { sdk, lang = WORLD.lang, connector = {},
       world.pairs[body.entryKey] = { ...world.pairs[body.entryKey], override: body.url }
       return { ok: true }
     },
+    /** M3: a case answers Pair phone through `world.answers`; unscripted, the host is not ready. */
+    [WORLD.route.phonePair]: () => ({ ok: false, code: WORLD.phone.reason }),
   }
   async function pageFetch(input, init = {}) {
     const url = new URL(String(input instanceof Request ? input.url : input))
     const method = String(init.method ?? WORLD.get).toUpperCase()
     const body = init.body === undefined ? undefined : JSON.parse(String(init.body))
     world.fetches.push({ method, path: url.pathname, body })
-    const answer = world.answers[url.pathname]?.(body) ?? routes[url.pathname]?.(body)
+    // A case may answer later (a promise): the page then shows its pending state meanwhile.
+    const answer = await (world.answers[url.pathname]?.(body) ?? routes[url.pathname]?.(body))
     if (answer === undefined) return new Response('', { status: WORLD.http.notFound })
     return new Response(JSON.stringify(answer), { status: answer.ok === false ? WORLD.http.conflict : WORLD.http.ok, headers: { 'content-type': WORLD.json } })
   }

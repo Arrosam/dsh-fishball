@@ -32,6 +32,8 @@ export const ROUTE = Object.freeze({
   notice: '/api/dsh-connector/tokens/notice',
   state: '/api/dsh-connector/settings/state',
   quickAccess: '/api/dsh-connector/settings/quick-access',
+  /** M3 (docs/design/connector-mcp-qr §4.2): Pair phone; registered only when routes() gets a pairPhone port. */
+  phonePair: '/api/dsh-connector/phone/pair',
   /** The page calls them page-relative (resolved against `document.baseURI`). */
   createRelative: 'api/dsh-connector/tokens/create',
   noticeRelative: 'api/dsh-connector/tokens/notice',

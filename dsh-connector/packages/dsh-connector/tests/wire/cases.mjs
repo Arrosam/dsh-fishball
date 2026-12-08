@@ -22,6 +22,7 @@ import { pluginEntry, resolveConfig, revocationNoteText, settingsPageRoutes, uiR
 import { freePort, holdPort, scenario, sdkClient } from 'dsh-connector-test-helpers/connector-world/world'
 import { until } from 'dsh-connector-test-helpers/wait'
 import { UI_AVAILABILITY } from './review/added-constants.mjs'
+import { PHONE_SETTINGS } from '../phone/constants.mjs'
 import { V3_SERVICES } from 'dsh-connector-test-helpers/connector-world/steps-constants'
 import { okCall as wireSuccess, refusedCall as wireRefusal } from 'dsh-connector-test-helpers/connector-world/steps'
 
@@ -29,7 +30,10 @@ const T = { timeout: BUDGET.testMs }
 const { TOOL, REFUSAL, SCOPE, PATHS, RESOURCE, EVENT_TYPE, READ_ROLE, OAUTH_METADATA, GRANT, APPROVAL_LISTENER, CONNECTOR_STATUS, SETTINGS_REFUSAL, PAIR_ONLY, PROTOCOL, MAILBOX, OAUTH_ERROR } = K1
 const S = SURFACE.settings
 // The settings redesign adds hosted, sidebar and agentUrl; the single sidebar URL removed exposedUrl (their rules: ../sidebar).
-const STATE_ENTRY_KEYS = Object.freeze([...SURFACE.stateEntryKeys, 'quickAccessPublishedUrl', 'quickAccessSource', 'quickAccessUrl', 'agentUrl', 'hosted', 'sidebar'].sort())
+// M3 (task brief D) adds each entry's phone marker.
+const STATE_ENTRY_KEYS = Object.freeze([...SURFACE.stateEntryKeys, 'quickAccessPublishedUrl', 'quickAccessSource', 'quickAccessUrl', 'agentUrl', 'hosted', 'sidebar', PHONE_SETTINGS.entryKey].sort())
+/** M3 (task brief D): the state answer also carries the phone block. */
+const STATE_KEYS = Object.freeze([...SURFACE.stateKeys, PHONE_SETTINGS.stateKey].sort())
 let counter = 0
 /** A fresh fixture id (ids are unique per connector, R-ID-13). */
 const fresh = (base) => `${base}-${process.pid}-${++counter}`
@@ -222,7 +226,7 @@ function staticRows(sdk) {
   // Re-baselined by C-WIRE-2 (q5: no routing object; item 8: approval.dshName optional, unset; item 9: the removed fields).
   // Re-baselined by the NO-DIRECT-TO-USER amendment, part 2, and H1 / H2 (the user, 2026-11-30, final): the whole
   // `requests` section is gone (autoEscalatePermissions, allowHighRisk, autoRejectIncompleteArguments).
-  row(sdk, 'C-WIRE-R2', 'schema', 'Config resolves {} to exactly tokens [], approval {port: APPROVAL_LISTENER.defaultPort, dshName: undefined} and the kept limits at their defaults; no routing and no requests section (no autoEscalatePermissions, allowHighRisk or autoRejectIncompleteArguments)', async () => {
+  row(sdk, 'C-WIRE-R2', 'schema', 'Config resolves {} to exactly tokens [], approval {port: APPROVAL_LISTENER.defaultPort, dshName: undefined}, phone {publicMcpUrl, tunnelCredentialsFile, cloudflared: undefined} and the kept limits at their defaults; no routing and no requests section (no autoEscalatePermissions, allowHighRisk or autoRejectIncompleteArguments)', async () => {
     const value = await resolveConfig(sdk, {})
     assert.deepEqual(value[S.tokens], [])
     // Unset optional dshName resolves to a present key with value undefined (Schemastery; relayed 2026-11-17).
@@ -232,7 +236,9 @@ function staticRows(sdk) {
     for (const [k, d] of Object.entries(limits)) assert.equal(value[k], d, 'default of ' + k)
     // Connector tool overrides: the owner's off switches, none by default.
     assert.deepEqual(value[S.disabledOverrides], [])
-    assert.deepEqual(Object.keys(value).sort(), [S.tokens, S.approval, S.disabledOverrides, ...Object.keys(limits)].sort())
+    // Amended by M3 (docs/design/connector-mcp-qr §3.3): the optional phone section, every field undefined.
+    assert.deepEqual(value[PHONE_SETTINGS.section], Object.fromEntries(PHONE_SETTINGS.fields.map((f) => [f, undefined])))
+    assert.deepEqual(Object.keys(value).sort(), [S.tokens, S.approval, S.disabledOverrides, PHONE_SETTINGS.section, ...Object.keys(limits)].sort())
   })
   // H1 / H2 / NO-DIRECT part 2: removed switches do not change the kept settings, even when malformed.
   row(sdk, 'C-WIRE-R2', 'removed switch matrix', 'stored requests switches do not change the kept settings', async () => {
@@ -642,7 +648,7 @@ function machineRows(sdk) {
     assert.deepEqual(await tokensOf(w), before)
   })
   // AUTH-UC-09 (integration part) / R13: the state route.
-  row(sdk, 'AUTH-UC-09', 'main (R13)', 'GET state: owner-only JSON no-store {ok, entries, approval, overrides} (no designated since C-WIRE-2, q5); entries in settings order with {key, label, enabled, paired, id, name, lastSeenAt, connected, quickAccessOverride, quickAccessPublishedUrl, quickAccessSource, quickAccessUrl, hosted, sidebar, agentUrl}', async (t) => {
+  row(sdk, 'AUTH-UC-09', 'main (R13)', 'GET state: owner-only JSON no-store {ok, entries, approval, overrides, phone} (no designated since C-WIRE-2, q5; phone since M3); entries in settings order with {key, label, enabled, paired, id, name, lastSeenAt, connected, quickAccessOverride, quickAccessPublishedUrl, quickAccessSource, quickAccessUrl, hosted, sidebar, agentUrl}', async (t) => {
     const w = await main(sdk)
     const e1 = await createToken(w, FIXTURE.label.a)
     const e2 = await pairedPrincipal(t, w, { label: FIXTURE.label.b, name: fresh(FIXTURE.name.a) })
@@ -655,7 +661,7 @@ function machineRows(sdk) {
     assert.match(answer.headers.get(HTTP.contentType) ?? '', HTTP.json)
     assert.match(answer.headers.get(HTTP.cacheControl) ?? '', HTTP.noStore)
     const json = answer.json
-    assert.deepEqual(Object.keys(json).sort(), [...SURFACE.stateKeys])
+    assert.deepEqual(Object.keys(json).sort(), [...STATE_KEYS])
     assert.equal(json.ok, true)
     // No plugin overrides a tool and nothing is switched off in this DSH.
     assert.deepEqual(json.overrides, [])
@@ -668,6 +674,7 @@ function machineRows(sdk) {
       assert.deepEqual([entry.sidebar, entry.agentUrl], [{ show: true, url: null, source: entry.hosted ? 'local' : 'none' }, null])
     }
     assert.deepEqual([e1, e2, e3].map((e) => json.entries.find((x) => x.key === e.entryKey).hosted), [false, false, false], 'a page-made token is hosted')
+    assert.deepEqual([e1, e2, e3].map((e) => json.entries.find((x) => x.key === e.entryKey)[PHONE_SETTINGS.entryKey]), [false, false, false], 'a page-made token is a phone entry')
     const r1 = json.entries.find((e) => e.key === e1.entryKey)
     assert.deepEqual([r1.paired, r1.id, r1.name, r1.lastSeenAt, r1.connected], [false, null, null, null, false])
     const r2 = json.entries.find((e) => e.key === e2.entryKey)

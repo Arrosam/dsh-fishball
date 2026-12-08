@@ -13,7 +13,7 @@
 import assert from 'node:assert/strict'
 import { blankComments } from '../k3-host-services/declarations.mjs'
 import { caseTest, declarationText } from './cases.mjs'
-import { MOVED_LIMITS } from './constants.mjs'
+import { MOVED_LIMITS, TICKET } from './constants.mjs'
 
 const ID = 'K1-AMEND-8'
 export function registerK1AmendCases(sdk) {
@@ -29,6 +29,11 @@ export function registerK1AmendCases(sdk) {
       assert.match(blankComments(text), decl, `${name} is not declared as a number`)
     })
   }
+  // M3 (docs/design/connector-mcp-qr §5.3, §7 "Contract rows: PATHS.ticket").
+  caseTest(sdk, 'K1-AMEND-M3', 'PATHS.ticket', `PATHS.ticket is ${TICKET.path}, under ${TICKET.agentPrefix}`, (mod) => {
+    assert.equal(mod.PATHS?.ticket, TICKET.path)
+    assert.ok(mod.PATHS.ticket.startsWith(TICKET.agentPrefix))
+  })
   caseTest(sdk, ID, 'listen-stream Retry-After (value)', 'REQUEST_GATE.inFlightRetryAfterMs is a positive number', (mod) => {
     assert.equal(typeof mod.REQUEST_GATE?.inFlightRetryAfterMs, 'number')
     assert.ok(mod.REQUEST_GATE.inFlightRetryAfterMs > 0)
