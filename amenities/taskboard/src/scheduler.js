@@ -9,7 +9,7 @@ import { SCHEDULE } from './constants/scheduling.js'
 import { CLOSED_STATUSES, STATUS } from './constants/statuses.js'
 import { HOOK, resolveBlocks } from './blocks.js'
 import { POLL, completePoll, nextPoll, reservePoll, resolveWatches, watchNoticeCurrent } from './watches.js'
-import { canRemind, isDue, isEligible, WAKE_TEXT, wakeEntry, wakeNotice } from './wake.js'
+import { boardNotice, canRemind, isDue, isEligible, ownerStands, WAKE_TEXT, wakeEntry } from './wake.js'
 import { forceHostStatuses, runsProcedure, sessionsOf, unitOf, unitSessions, unitsOf, withWakeActivity } from './tasks.js'
 import { claimOf } from './projects.js'
 
@@ -28,14 +28,27 @@ const causeStands = (cause, byId, held = new Set()) => !cause.taskIds?.length
  * handoff: `entry` a task's or a procedure step's (`stepId`) entry of the merged notice (`context`: a dependency
  * change that rides along only beside another cause), else a notice's own text.
  */
-const entryCause = (taskId, text, { context, stepId } = {}) => ({ taskIds: [taskId], text, entry: true, ...(context ? { context } : {}), ...(stepId ? { stepId } : {}) })
-const causeOf = ({ taskIds = [], text, closed, instruction, watchId, stepId }) => ({
+const entryCause = (taskId, text, { context, stepId, streak } = {}) => ({ taskIds: [taskId], text, entry: true, ...(context ? { context } : {}), ...(stepId ? { stepId } : {}), ...(streak ? { streak } : {}) })
+const causeOf = ({ taskIds = [], text, closed, instruction, watchId, stepId, streak }) => ({
   taskIds, text, ...(closed ? { closed } : {}), ...(instruction ? { instruction } : {}), ...(watchId !== undefined ? { watchId } : {}), ...(stepId ? { stepId } : {}),
+  ...(streak ? { streak } : {}),
 })
-function causeText(causes) {
+/**
+ * A unit's wakes in a row (`wakes[unitId].streak`): `prior` plus this one, or the first since it became due.
+ * The plan removes it once the unit is no longer due, so a later wake counts from one again.
+ */
+const nextStreak = (prior, now) => (prior ? { since: prior.since, count: prior.count + 1 } : { since: now, count: 1 })
+/** The heading's longest-standing streak: the highest count and the earliest start among the entries' (none for context only). */
+const longest = (streaks) => (streaks.length === 0 ? undefined
+  : { count: Math.max(...streaks.map(({ count }) => count)), since: Math.min(...streaks.map(({ since }) => since)) })
+function causeText(causes, now) {
   const entries = causes.filter((cause) => cause.entry)
   // The heading counts tasks; a task's due steps are entries of it.
-  return [...(entries.length ? [wakeNotice(entries.map(({ text }) => text), new Set(entries.map(({ taskIds }) => taskIds[0])).size)] : []), ...causes.filter((cause) => !cause.entry).map(({ text }) => text)].filter(Boolean).join(batchSeparator)
+  const notice = () => boardNotice(entries.map(({ text }) => text), {
+    // Every woken unit's streak counts, a standing owner instruction's too (it rides beside the entries).
+    tasks: new Set(entries.map(({ taskIds }) => taskIds[0])).size, streak: longest(causes.flatMap(({ streak }) => (streak ? [streak] : []))), now,
+  })
+  return [...(entries.length ? [notice()] : []), ...causes.filter((cause) => !cause.entry).map(({ text }) => text)].filter(Boolean).join(batchSeparator)
 }
 
 function dependencyChange(task, byId, prior) {
@@ -48,6 +61,7 @@ function dependencyChange(task, byId, prior) {
 }
 
 const withoutOwner = ({ owner: _resolved, ...rest }) => rest
+const withoutStreak = ({ streak: _ended, ...rest }) => rest
 export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = new Set() }) {
   const blocks = resolveBlocks(forceHostStatuses(doc, stateOf, { at: now, held }).doc, { now, held })
   const watches = resolveWatches(blocks.doc, { now, held })
@@ -68,8 +82,17 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
   const standing = []
   const members = new Set(actionable.flatMap((item) => item.taskIds ?? []))
   // A notice covers its own unit (never a sibling step); an owner instruction between stops takes its task's due units along.
-  const covered = new Set(actionable.flatMap((item) => (item.taskIds ?? []).map((id) => item.stepId ?? id)))
+  // A fired watch's notice covers nothing: its task's own entry says why the work came back and what may resolve it.
+  const covered = new Set(actionable.filter(({ watchId }) => watchId === undefined).flatMap((item) => (item.taskIds ?? []).map((id) => item.stepId ?? id)))
   const riding = new Set(actionable.filter((item) => item.instruction).flatMap((item) => item.taskIds ?? []))
+  // Each unit this plan wakes, with its streak and (a standing owner instruction) its repeat count, kept only if the wake is reserved.
+  const streaks = new Map()
+  const repeats = new Map()
+  const counted = (unitId) => {
+    const streak = nextStreak(wakes[unitId]?.streak, now)
+    streaks.set(unitId, streak)
+    return streak
+  }
   for (const task of next.tasks) {
     if (held.has(task.id)) continue
     const sessions = sessionsOf(next, task.id, stateOf)
@@ -83,13 +106,23 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
       const dependency = dependencyChange(unit, byId, prior.dependency)
       if (dependency) wakes[unit.id] = { ...prior, dependency }
       if (prior.owner && unit.status !== STATUS.todo) wakes[unit.id] = withoutOwner(wakes[unit.id])
+      const due = (step || !ownerOnly) && isEligible({ task, unit, sessions: own })
+      // Checked on every plan, not only when a wake may be reserved: a unit that stopped being due ends its streak.
+      if (!due && wakes[unit.id]?.streak && !ownerStands({ wakes, outbox: next.outbox }, task, unit)) wakes[unit.id] = withoutStreak(wakes[unit.id])
       if (!(canReserve || riding.has(task.id)) || covered.has(unit.id)) continue
       const consumed = { ...wakes[unit.id], ...(dependency ? { dependency: { ...dependency, pending: false } } : {}) }
       const free = canRemind(unit, own)
       const owner = free ? wakes[unit.id]?.owner : undefined
-      if ((step || !ownerOnly) && isEligible({ task, unit, sessions: own }) || owner) {
-        if (owner) standing.push(causeOf({ taskIds: [task.id], text: owner.text, instruction: true, stepId: step?.id }))
-        else entries.push(entryCause(task.id, wakeEntry({ task, sessions, step }), { stepId: step?.id }))
+      if (due || owner) {
+        if (owner) {
+          const repeat = (owner.repeats ?? 0) + 1
+          repeats.set(unit.id, repeat)
+          const streak = counted(unit.id)
+          standing.push(causeOf({ taskIds: [task.id], text: WAKE_TEXT.ownerRepeated(repeat, owner.text), instruction: true, stepId: step?.id, streak }))
+        } else {
+          const streak = counted(unit.id)
+          entries.push(entryCause(task.id, wakeEntry({ task, sessions, step, now, streak }), { stepId: step?.id, streak }))
+        }
         members.add(task.id)
         wakes[unit.id] = consumed
       } else if (free && dependency?.pending) {
@@ -113,12 +146,14 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
     // A fired watch's own text comes last, after the merged entries and the owner's notices.
     const causes = [...entries, ...actionable.filter(({ watchId }) => watchId === undefined).map(causeOf), ...standing,
       ...actionable.filter(({ watchId }) => watchId !== undefined).map(causeOf)]
-    const text = causeText(causes)
+    const text = causeText(causes, now)
     outbox = outbox.filter((item) => !pending.includes(item) || (
       !actionable.includes(item) && item.taskIds?.some((id) => held.has(id) && byId.has(id) && ownsWake(item, byId.get(id)))))
     if (text) {
-      // A single old notice can preserve its identity across an upgrade or restart.
-      const noticeId = actionable.length === 1 && entries.length === 0 && standing.length === 0 ? actionable[0].noticeId : newId(SCHEDULE.notice.wake)
+      // A single old notice can preserve its identity across an upgrade or restart, also beside its own fired watch's entry.
+      const alone = actionable.length === 1 && standing.length === 0
+        && entries.every((entry) => actionable[0].watchId !== undefined && !entry.context && entry.taskIds[0] === actionable[0].taskIds?.[0])
+      const noticeId = alone ? actionable[0].noticeId : newId(SCHEDULE.notice.wake)
       for (const taskId of members) {
         next = withWakeActivity(next, taskId, noticeId, now)
         if (byId.has(taskId)) wakes[taskId] = { ...wakes[taskId], lastAt: now }
@@ -128,8 +163,13 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
       // An owner instruction stands until Fishball moves its unit out of todo: later stops repeat its text.
       for (const item of actionable) if (item.instruction) for (const id of item.taskIds) {
         const unit = byId.has(id) ? unitOf(byId.get(id), item.stepId) : undefined
-        if (unit?.status === STATUS.todo) wakes[unit.id] = { ...wakes[unit.id], owner: { text: item.text } }
+        if (unit?.status === STATUS.todo) {
+          wakes[unit.id] = { ...wakes[unit.id], owner: { text: item.text } }
+          if (!streaks.has(unit.id)) counted(unit.id)
+        }
       }
+      for (const [id, streak] of streaks) wakes[id] = { ...wakes[id], streak }
+      for (const [id, repeat] of repeats) wakes[id] = { ...wakes[id], owner: { ...wakes[id].owner, repeats: repeat } }
       outbox = [...outbox, { noticeId, taskIds: [...members], text, cycle: canReserve ? stopKey : noticeId, wake: true, causes }]
       // An owner instruction sent inside the gap spends a new stop too: a later stop must follow a turn.
       if (newStop) next = { ...next, stops: stopKey }
@@ -229,7 +269,7 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
       if (current.some((cause) => held.has(cause.stepId) || cause.taskIds.some((id) => held.has(id)))) return {}
       // After the first possible handoff, never reuse a dedupe key with another payload.
       if (item.frozen) return { ready: item }
-      const text = causeText(current)
+      const text = causeText(current, now())
       const ready = text ? { ...item, taskIds: [...new Set(current.flatMap((cause) => cause.taskIds))], causes: current, text, frozen: true } : undefined
       const outbox = ready ? doc.outbox.with(doc.outbox.indexOf(item), ready) : doc.outbox.filter((entry) => entry !== item)
       // A batch retired before handoff never used its stop. Let other pending causes use it.
