@@ -7,14 +7,22 @@
  *
  * Oracle: the messages core hands the agent (`followup`): one hand-over is one wake; an event is in
  * it when its eventId is in the message's `source.events`; the batch-limit notice is in its content.
+ *
+ * WAKE-EVT-EP-03 (the wake prompt optimization, the lead 2026-12-08, decision D1(a)): each reference in
+ * a batch message's `source.events` carries its event's offer id as `offerId` when the event has an
+ * offer (the answerable types), and no `offerId` otherwise; the reminder uses it to leave out a request
+ * whose offer the ended turn already carried.
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
+import { ANSWERABLE_TYPES } from 'fishball-test-helpers/connector-contract/mcp-schema'
 import { EVENT_TYPE, SOURCE, WAIT, WAKE_CONTRACT, WAKE_REQUIRED as R, wakeMs } from './constants.mjs'
 import { contributedType, fakeClock, makeEvent } from './world.mjs'
 import { openDelivery, settle } from './unit-fakes.mjs'
 
-const ID = Object.freeze({ wakeTypes: 'WAKE-EVT-EP-01', silentTypes: 'WAKE-EVT-EP-02', live: 'WAKE-EVT-DT-01', windowBva: 'WAKE-EVT-BVA-01', maxBatch: 'WAKE-EVT-BVA-02' })
+const ID = Object.freeze({ wakeTypes: 'WAKE-EVT-EP-01', silentTypes: 'WAKE-EVT-EP-02', offerRefs: 'WAKE-EVT-EP-03', live: 'WAKE-EVT-DT-01', windowBva: 'WAKE-EVT-BVA-01', maxBatch: 'WAKE-EVT-BVA-02' })
+/** D1(a): the reference member naming the event's offer. */
+const OFFER_REF = 'offerId'
 const WINDOW_MS = wakeMs(R.quietWindowSeconds)
 /** Fixture times and settings (seconds, counts) the rows name in their titles. */
 const AT = Object.freeze({ silentSeconds: 6, liveWindowSeconds: 3, liveMaxBatch: 2, quietWindows: 3 })
@@ -147,6 +155,15 @@ export function registerBatchUnitCases() {
     const [silent] = await b.add(EVENT_TYPE.state)
     await b.advance(WINDOW_MS - wakeMs(AT.silentSeconds))
     b.one(0, [wake, silent])
+  })
+  row(ID.offerRefs, 'offer ids', `one batch of every answerable type (${ANSWERABLE_TYPES.join(', ')}) beside a message and a silent state event: each answerable event's reference carries offerId = its offer.offerId; the others carry no offerId`, async () => {
+    const b = await batcher()
+    const records = await b.add(...ANSWERABLE_TYPES, EVENT_TYPE.message, EVENT_TYPE.state)
+    await b.advance(WINDOW_MS)
+    const message = b.one(0, records)
+    const observed = records.map(({ eventId }) => message.source.events.find((ref) => ref.eventId === eventId))
+    assert.deepEqual(observed.map((ref) => ref?.[OFFER_REF]), records.map(({ event }) => event.offer?.offerId))
+    assert.deepEqual(observed.map((ref) => Object.hasOwn(ref ?? {}, OFFER_REF)), records.map(({ event }) => event.offer !== undefined), 'offerId only on a reference to an event with an offer')
   })
   for (const [part, title, check] of LIVE) row(ID.live, part, title, async () => check(await batcher()))
   row(ID.windowBva, 'window 0', 'window 0: handed over at the next idle without the clock moving', async () => {

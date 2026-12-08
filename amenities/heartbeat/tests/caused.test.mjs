@@ -88,11 +88,12 @@ row('HB-CAU-ST', 4, 'restart after the admitting turn: the rebuilt count treats 
   // Real would anchor at that turn's end: a heartbeat half an interval after the restart.
   await expectCooling(s, 'rebuilt count 1 = max')
 })
-row('HB-CAU-ST', 5, 'restart before the admitting turn, reminder after /compact (sourceCommandId): still work → real turn', async (t) => {
+// D4 (2026-12-08): another plugin's notice makes a turn real only with a tool call, so the admitting turn calls one.
+row('HB-CAU-ST', 5, 'restart before the admitting turn, reminder after /compact (sourceCommandId): still work → the admitting turn (with a tool call) is real', async (t) => {
   const s = await midGap(t)
   await causeReminder(s.w, { sourceCommandId: FIXTURE.commandId })
   await s.restart(0, config(ONE))
-  await s.w.turn(TURN.heartbeat)
+  await s.w.turn(TURN.heartbeat, { toolCall: FIXTURE.toolName })
   await s.expectFire(INTERVAL_MS, '/compact after the restart: a real turn resets count and anchor')
 })
 
@@ -158,13 +159,13 @@ row('HB-CAU-INT', 6, 'max 1: a late timer dropped (count 0) cools and compacts; 
   await s.w.turn(TURN.heartbeat)
   await expectCooling(s, 'a heartbeat turn: limit 1 reached')
 })
-row('HB-CAU-INT', 7, 'a reminder the taskboard splices into next-turn after the heartbeat\'s compaction is work: [it + heartbeat notice] is real', async (t) => {
+row('HB-CAU-INT', 7, 'a reminder the taskboard splices into next-turn after the heartbeat\'s compaction is work: [it + heartbeat notice] with a tool call is real (D4)', async (t) => {
   const s = new IncidentScenarioHelper(t, { target: DSH.inbox.nextTurn })
   await s.open(MAX_ONE)
   await s.w.turn(TURN.real)
   await s.expectFire(INTERVAL_MS, 'heartbeat 1 of 1')
   await s.expectCompactions(ONE, 'the cooling compaction')
   assert.ok(await s.lab.until(() => s.w.pending()[DSH.inbox.nextTurn].length === ONE), 'the reminder is pending in next-turn')
-  await s.w.turn(TURN.heartbeat)
+  await s.w.turn(TURN.heartbeat, { toolCall: FIXTURE.toolName })
   await s.expectFire(INTERVAL_MS, 'a real turn re-arms')
 })
