@@ -253,7 +253,7 @@ window.__ModuleLoader__.load({
         const text = !watch ? t('watchUnarmed')
           : isFired(task) ? t('watchFired', { time: clock(watch.firedAt), title: watch.title })
             : Number.isFinite(watch.dueAt) ? t('watchNext', { title: watch.title, time: clock(watch.dueAt) }) : watch.title
-        return h('div', { className: S.meta, [HOOK.watch]: watch?.state ?? BOARD.fired }, h('span', null, text))
+        return h('div', { className: S.meta, [HOOK.watch]: watch?.state ?? BOARD.unarmed }, h('span', null, text))
       }
 
       /** Shared card facts (full card, expanded condensed row); a procedure step's sessions are listed under their step. */

@@ -9,8 +9,8 @@ import { BLOCKED_REASON, CLOSED_STATUSES, DERIVED_ORDER, isWatching, STATUS } fr
 import { CODE } from './constants/transitions.js'
 import { forcedBlocked, forcedInProgress, waitEnded } from './rules.js'
 import { refusal, revisedTask } from './input.js'
-import { recordWatchEvents } from './watches.js'
-import { advanced, claimStep, currentSteps, isComplete, isEnded, isUnopened, opened, resetSteps, stepReviews, withStep, changedStep } from './procedures.js'
+import { firedWatch, recordWatchEvents } from './watches.js'
+import { advanced, changedStep, claimStep, currentSteps, isComplete, isEnded, isUnopened, opened, resetSteps, runOf, stepReviews, withStep } from './procedures.js'
 
 export const isActive = (binding) => binding.endedAt === null
 export const activeBindings = (doc, taskId) => doc.bindings.filter((binding) => isActive(binding) && (taskId === undefined || binding.taskId === taskId))
@@ -134,8 +134,10 @@ export function attach(doc, { taskId, targetId, endpointEpoch, sessionId, title,
   const existing = matching?.taskId === taskId ? matching : undefined
   if (existing) return { doc, binding: existing, from: task.status, to: task.status }
   if (matching || closing) throw refusal(CODE.sessionAlreadyBound, 'sessionId')
-  // An attach to a first-stage step of an unopened procedure opens that stage (Task Board v4 §3).
-  const procedure = task.procedure && stepId !== undefined && stepId !== null ? opened(task.procedure) : task.procedure
+  // An attach to a first-stage step of an unopened procedure opens that stage (Task Board v4 §3); a watching task's
+  // reaction opens only when its watch fires, so before that its steps are not open (STEP_NOT_OPEN).
+  const opens = task.procedure && stepId !== undefined && stepId !== null && (!isWatching(task) || firedWatch(task) !== undefined)
+  const procedure = opens ? opened(task.procedure) : task.procedure
   const binding = {
     bindingId: newId(ID.binding), taskId, targetId, endpointEpoch, sessionId, title,
     stepId: claimStep(procedure, activeBindings(doc, taskId), stepId), attachedAt: at, endedAt: null, endReason: null,
@@ -147,8 +149,10 @@ export function attach(doc, { taskId, targetId, endpointEpoch, sessionId, title,
   let next = withActivity({ ...doc, bindings, tasks: doc.tasks.with(index, marked) }, taskId, ACTIVITY.attach, sessionId, at)
   const current = next.tasks[index]
   if (binding.stepId !== null) {
-    // A step keeps the sessions that worked on it in its history.
-    const staffed = withStep(procedure, binding.stepId, (step) => (step.workers?.includes(sessionId) ? step : { ...step, workers: [...(step.workers ?? []), sessionId] }))
+    // A step keeps the sessions that worked on it in its history, and the run they staffed (a reopened run needs a session again).
+    const staffed = withStep(procedure, binding.stepId, (step) => ({
+      ...step, workers: step.workers?.includes(sessionId) ? step.workers : [...(step.workers ?? []), sessionId], staffedRun: runOf(step),
+    }))
     next = withTask(next, current, revisedTask(current, { procedure: staffed }, at))
   }
   next = settleProcedure(next, taskId, at)

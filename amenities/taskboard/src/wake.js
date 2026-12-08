@@ -13,7 +13,7 @@ import { HOOK } from './blocks.js'
 import { allowedTargets, transitionRefusal } from './rules.js'
 import { firedWatch, unarmedWatching } from './watches.js'
 import { anyIn, runsProcedure, unitSessions, unitsOf } from './tasks.js'
-import { currentSteps, isComplete } from './procedures.js'
+import { currentSteps, isComplete, runOf } from './procedures.js'
 
 const HOLDING_STATES = Object.freeze([SESSION_STATE.running, SESSION_STATE.waiting, SESSION_STATE.unknown])
 /** An entry's own lines (sessions, steps, Why, options) sit under its `- Task` line. */
@@ -208,8 +208,8 @@ function kindOf(task, unit, own) {
   }
   if (isUnlocked(unit)) return KIND.stepUnlocked
   if (attended) return KIND.stepAttended
-  // A step no session has worked on yet needs one; one whose session left is unfinished work.
-  return unit.workers?.length ? KIND.stepUnattended : KIND.stepUnstaffed
+  // A step no session has worked on in its current run needs one; one whose session left is unfinished work.
+  return unit.staffedRun === runOf(unit) ? KIND.stepUnattended : KIND.stepUnstaffed
 }
 
 const whyOf = (kind, task, unit, now) => (unit === task && task.migratedFrom !== undefined && task.status === STATUS.inProgress ? WAKE_TEXT.migrated : '')

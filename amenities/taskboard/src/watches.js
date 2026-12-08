@@ -93,7 +93,8 @@ export function armWatch(doc, task, input, { at, newId }) {
   let selected
   if (hook.kind === WATCH_KIND.taskDone) {
     const source = doc.tasks.find(({ id }) => id === input.taskId)
-    if (!source || source.id === task.id || source.status === STATUS.done) invalid(FIELD.taskId)
+    // A watching task is never done, so it can never be a taskDone source.
+    if (!source || source.id === task.id || source.status === STATUS.done || isWatching(source)) invalid(FIELD.taskId)
     selected = { taskId: source.id }
   } else {
     if (Object.hasOwn(input, 'taskId')) invalid(FIELD.taskId)

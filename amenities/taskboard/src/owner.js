@@ -17,7 +17,7 @@ import { newId, sessionsOut, taskAt, taskIn } from './board-context.js'
 import { REVIEW, decisionRefusal } from './reviews.js'
 import { approvedStep, sentBackStep, stepReviewOf } from './procedures.js'
 
-const ALLOWED = Object.freeze({ drop: Object.freeze([STATUS.dropped]), approve: Object.freeze([STATUS.done]), reopen: Object.freeze([STATUS.inProgress]) })
+const ALLOWED = Object.freeze({ drop: Object.freeze([STATUS.dropped]), approve: Object.freeze([STATUS.done]) })
 /**
  * What a Reopen makes of a closed task (Task Board v4): work goes back to in_progress; a watching task to watching
  * with no arm, so it wakes Fishball with the instruction until it re-arms or drops it.
@@ -234,7 +234,7 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
     const instruction = instructionOf(args.instruction)
     const done = await board.write((doc, at) => {
       const task = taskAt(doc, args.taskId, args.expectedVersion)
-      if (!isClosed(task)) throw notAllowed(task, ALLOWED.reopen, OWNER.hint.open)
+      if (!isClosed(task)) throw notAllowed(task, [reopenedChange(task).status], OWNER.hint.open)
       let next = withChange(doc, task, reopenedChange(task), at)
       const reopened = next.tasks[doc.tasks.indexOf(task)]
       next = withActivity(next, task.id, ACTIVITY.owner, OWNER_TEXT.reopenActivity(instruction), at)

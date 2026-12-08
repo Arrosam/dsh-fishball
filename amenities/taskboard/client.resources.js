@@ -60,6 +60,8 @@ window.__ModuleLoader__.load({
         /** A watching task (the host's TASK_KIND.watching and STATUS.watching) and its arm's fired state, shown as its own chip. */
         watching: 'watching',
         fired: 'fired',
+        /** A watching task with no arm (reopened by the owner): its watch line's state. */
+        unarmed: 'unarmed',
         blocked: 'blocked',
         awaitingReview: 'awaiting_review',
         /** A block whose hook asks the owner a question (the host's HOOK.feedback): Home lists it under Needs you. */

@@ -59,7 +59,7 @@ export async function apply(ctx, config) {
     // Then the board-preserving v3.2 → v4 migration (backup first); a failure leaves the board unavailable.
     await migrateBoard(ctx, store, now, newId)
     ready = true
-  } catch (error) { logger.warn(LOG.resetFailed, error?.code ?? error?.name) }
+  } catch (error) { logger.warn(LOG.resetFailed, error?.code ?? error?.message ?? error?.name) }
   const model = createModelPort(ctx)
   let models = { at: Number.NEGATIVE_INFINITY, list: Promise.resolve([]) }
   const modelList = () => {

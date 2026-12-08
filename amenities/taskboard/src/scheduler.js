@@ -7,11 +7,11 @@ import { NAMESPACE } from './constants/host.js'
 import { ID } from './constants/persistence.js'
 import { LOG } from './constants/presentation.js'
 import { SCHEDULE } from './constants/scheduling.js'
-import { CLOSED_STATUSES, STATUS } from './constants/statuses.js'
+import { CLOSED_STATUSES, SESSION_STATE, STATUS } from './constants/statuses.js'
 import { dependencyStatus, HOOK, resolveBlocks } from './blocks.js'
 import { POLL, completePoll, nextPoll, reservePoll, resolveWatches, watchNoticeCurrent } from './watches.js'
 import { awaitsFishball, boardNotice, canRemind, isDue, isEligible, ownerStands, WAKE_TEXT, wakeEntry, wokenUnits } from './wake.js'
-import { forceHostStatuses, sessionsOf, unitOf, unitSessions, unitsOf, withWakeActivity } from './tasks.js'
+import { anyIn, forceHostStatuses, sessionsOf, unitOf, unitSessions, unitsOf, withWakeActivity } from './tasks.js'
 import { followsSteps } from './rules.js'
 import { claimOf } from './projects.js'
 
@@ -109,9 +109,9 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
       const dependency = dependencyChange(unit, byId, prior.dependency)
       if (dependency) wakes[unit.id] = { ...prior, dependency }
       const due = (step || !ownerOnly) && isEligible({ task, unit, sessions: own })
-      // The owner's instruction stands while its unit awaits Fishball and is free (Task Board v4): a session running or
-      // waiting on it, or a status change, ends it. (A work task following its steps is not due itself, but may be free.)
-      if (prior.owner && !(awaitsFishball(task, unit) && canRemind(unit, own))) wakes[unit.id] = withoutOwner(wakes[unit.id])
+      // The owner's instruction stands while its unit awaits Fishball (Task Board v4): a session running or waiting on it,
+      // or a status change, ends it; an unknown session only keeps it quiet (a brief disconnect must not erase the owner's words).
+      if (prior.owner && (!awaitsFishball(task, unit) || anyIn(own, SESSION_STATE.running) || anyIn(own, SESSION_STATE.waiting))) wakes[unit.id] = withoutOwner(wakes[unit.id])
       // Checked on every plan, not only when a wake may be reserved: a unit that stopped being due ends its streak.
       if (!due && wakes[unit.id]?.streak && !ownerStands({ wakes, outbox: next.outbox }, task, unit)) wakes[unit.id] = withoutStreak(wakes[unit.id])
       if (!(canReserve || riding.has(task.id)) || covered.has(unit.id)) continue

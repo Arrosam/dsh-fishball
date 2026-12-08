@@ -13,11 +13,8 @@ import { STATUS, TASK_KIND } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { isRecord, refusal } from './input.js'
 import { isActive, withActivity } from './tasks.js'
-import { HOOK } from './blocks.js'
-
-const BLOCK_PREFIX = 'block:'
-/** blocks.js's reason bound (BLOCK.reasonChars.max), restated: the migration builds the split's block directly. */
-const BLOCK_REASON_MAX = 500
+import { BLOCK, HOOK } from './blocks.js'
+import { rearmed } from './procedures.js'
 const { todo: TODO, watching: WATCHING } = MIGRATION.legacy
 
 /** A v3.2 procedure without todo: every todo step is in_progress (run, note and workers kept). */
@@ -54,7 +51,8 @@ export function migrateV32(old, at, newId) {
     } else if (original.status === WATCHING && !live.has(original.id)) {
       // No live session: it becomes the watching task, with the same arm (pending watch notices keep their identity).
       report.watching += 1
-      tasks.push({ ...task, kind: TASK_KIND.watching, ...(watch ? { watch: keptArm(watch) } : {}) })
+      // Its procedure, the reaction, is made ready for the next fire as a re-arm makes it.
+      tasks.push({ ...task, kind: TASK_KIND.watching, ...(task.procedure ? { procedure: rearmed(task.procedure) } : {}), ...(watch ? { watch: keptArm(watch) } : {}) })
       lines.push([task.id, WATCHING, TASK_KIND.watching + ' task'])
     } else if (original.status === WATCHING) {
       // A live session: the work stays here, blocked on a new watching task that takes over the arm.
@@ -65,7 +63,7 @@ export function migrateV32(old, at, newId) {
         ...(watch ? { watch: keptArm(watch) } : {}), version: LIMITS.firstVersion, createdAt: at, updatedAt: at,
       }
       if (watch) arms.set(watch.id, watcher.id)
-      const block = { id: newId(BLOCK_PREFIX), reason: bounded(MIGRATION.splitReason(watch?.title ?? task.title), BLOCK_REASON_MAX), hook: { kind: HOOK.dependency, taskId: watcher.id } }
+      const block = { id: newId(BLOCK.idPrefix), reason: bounded(MIGRATION.splitReason(watch?.title ?? task.title), BLOCK.reasonChars.max), hook: { kind: HOOK.dependency, taskId: watcher.id } }
       tasks.push({ ...task, status: STATUS.blocked, block, statusAt: at }, watcher)
       lines.push([task.id, WATCHING, STATUS.blocked], [watcher.id, WATCHING, TASK_KIND.watching + ' task'])
     } else {
