@@ -7,6 +7,7 @@ import { registerXsecHttpCases } from './xsec-cases.mjs'
 import { registerReviewXHttpCases } from './review-x-cases.mjs'
 import { registerMultiHttpCases } from './multi-cases.mjs'
 import { registerMultiHttpResourceCases } from './multi-resource-cases.mjs'
+import { registerSecHttpCases } from './sec-cases.mjs'
 
 forEachVersion((version) => {
   registerCHttpCases(version)
@@ -15,4 +16,5 @@ forEachVersion((version) => {
   registerReviewXHttpCases(version)
   registerMultiHttpCases(version)
   registerMultiHttpResourceCases(version)
+  registerSecHttpCases(version)
 })

@@ -247,6 +247,11 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
       dshName: dshName.read, populate, now: Date.now, logger,
     })
     closers.push(() => endpoint.close())
+    // A revoked refresh chain ends the listen streams its access tokens opened (security review
+    // 2026-12-08 F2). The store skips a listener that throws, so a failure is logged here.
+    closers.push(oauthStore.onChainsRevoked((revoked) => {
+      try { endpoint.closeChains(revoked) } catch (error) { logger.warn(LOG.format, LOG.closeChainsFailed, diagnosticOf(error)) }
+    }))
     closers.push(endpoint.presence.onChange((principalKey, connected) => {
       for (const listener of [...presenceListeners]) listener(principalKey, connected)
     }))
@@ -262,7 +267,7 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
     tokenEndpoint.register(createRefreshTokenGrant(grantDeps))
     const handler = createApprovalHandler({
       gate, originOf, secure: facts.secure, cimd: createCimdFetcher(), tokens, pairs, store: oauthStore, limiter: failures,
-      dshName: dshName.read, dshPort, approvalPort, now: Date.now, logger,
+      dshName: dshName.read, dshPort, approvalPort, pendingPerClient: () => limits().approvalPendingPerClient, now: Date.now, logger,
     })
     approval = createApprovalListener({
       handler, host: facts.host, port: settings.read().approvalPort, createServer: await serverFactory(webServer, facts.secure), logger,

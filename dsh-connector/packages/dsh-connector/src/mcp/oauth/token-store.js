@@ -91,6 +91,21 @@ export function createOAuthTokenStore(tables) {
   /** Runs a write after every earlier durable write of this store, settled or not. */
   const serial = serialChain()
 
+  /** `onChainsRevoked` subscribers (the listen streams, security review 2026-12-08 F2). */
+  const chainListeners = new Set()
+  /**
+   * Tells the subscribers which chains were just revoked. Called when the revocation becomes
+   * visible, before its durable write, so a stream ends as soon as its token is refused. A
+   * subscriber that throws is skipped: the store logs nothing, so the subscriber logs its own
+   * failures (C-WIRE wraps it), and it must never stop the revocation itself.
+   */
+  function chainsRevoked(revoked) {
+    const frozen = Object.freeze(revoked)
+    for (const listener of [...chainListeners]) {
+      try { listener(frozen) } catch { /* the subscriber's own failure: see above */ }
+    }
+  }
+
   const belowFloor = (entryKey, at) => at < (generationFloor.get(entryKey) ?? NO_GENERATION_FLOOR)
   const isRevoked = (record) => belowFloor(record.entryKey, record.generation) || (record.chainId !== undefined && revokedChains.has(record.chainId))
 
@@ -144,6 +159,9 @@ export function createOAuthTokenStore(tables) {
       const ids = new Set(chainIds)
       for (const chainId of ids) revokedChains.add(chainId)
       dropAccess((token) => ids.has(token.chainId))
+      // Each pick reports its chains, the write slot's second pick included: a chain whose code
+      // was redeemed in between may already have opened a stream (security review 2026-12-08 F2).
+      for (const chainId of ids) chainsRevoked({ chainId })
       return chainIds
     }
     revoke(pick())
@@ -204,6 +222,7 @@ export function createOAuthTokenStore(tables) {
     async revokeChain(chainId) {
       revokedChains.add(chainId)
       dropAccess((token) => token.chainId === chainId)
+      chainsRevoked({ chainId })
       await serial(() => persistRevocation([chainId]))
     },
 
@@ -223,7 +242,15 @@ export function createOAuthTokenStore(tables) {
     async revokeEntryChains(entryKey) {
       dropAccess((token) => token.entryKey === entryKey && token.chainId !== undefined)
       dropCodes(entryKey)
+      // Every chain of the entry, the ones still in flight included (as the dropped access tokens).
+      chainsRevoked({ entryKey })
       await revokeChainsOf(entryKey, () => true)
+    },
+
+    /** K1 `onChainsRevoked`. @returns the unsubscribe function */
+    onChainsRevoked(listener) {
+      chainListeners.add(listener)
+      return () => { chainListeners.delete(listener) }
     },
 
     async forgetEntry(entryKey) {

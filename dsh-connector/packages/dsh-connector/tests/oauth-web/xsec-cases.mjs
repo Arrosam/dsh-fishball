@@ -6,8 +6,7 @@
  *   still 403; the page's own Origin works (EP over the Origin header).
  * - X-03 (page part): a valid token always authorizes, even while its key or its address is past
  *   FAILURE_LIMIT; a wrong token while limited → 429, uncounted; an empty field is uncounted (DT).
- * - X-04: GET /authorize is limited per remote address at RATE_LIMITS.tokenRequestsPerAddressPerWindow
- *   per RATE_LIMITS.windowMs, counted before the CIMD fetch (BVA: limit, limit + 1, after the window).
+ * - X-04 (the GET rate) moved to sec-cases.mjs after security review 2026-12-08 F1.
  */
 import assert from 'node:assert/strict'
 import { assertCode, assertOnPage, open, redirectOf, row } from './cases.mjs'
@@ -77,37 +76,5 @@ export function registerXsecWebCases(sdk) {
     const flow = await open(w)
     assertCode(w, approved(flow, await flow.b.authorize({ token: V(5) })))
   })
-
-  // ---------------------------------------------------------------- X-04 (BVA on the GET rate)
-  const LIMIT = XSEC.authorizePerAddress
-  /** `n` GET /authorize from one browser (one address), each a fresh PKCE pair. */
-  async function gets(w, b, n) {
-    const out = []
-    for (let i = 0; i < n; i += 1) out.push(await b.open(PATHS.authorize, authorizeParams(w, pkce().challenge)))
-    return out
-  }
-  row(sdk, XSEC.id.x04, 'limit', `${LIMIT} GET /authorize from one address in a window: every page shown`, async (w) => {
-    const b = w.browser()
-    for (const res of await gets(w, b, LIMIT)) assert.equal(res.status, HTTP_STATUS.ok)
-  })
-  row(sdk, XSEC.id.x04, 'limit + 1', `request ${LIMIT + 1}: 429 with a whole-second Retry-After, the page headers, no body and no CIMD fetch`, async (w) => {
-    const b = w.browser()
-    await gets(w, b, LIMIT)
-    const fetches = w.cimd.calls.length
-    const [res] = await gets(w, b, 1)
-    assert.equal(res.status, HTTP_STATUS.tooManyRequests)
-    assert.match(res.headers[XSEC.retryAfterHeader] ?? '', /^\d+$/)
-    for (const [name, value] of Object.entries(APPROVAL_LISTENER.headers)) assert.equal(res.headers[name], value, name)
-    assert.equal(res.body, '')
-    assert.equal(w.cimd.calls.length, fetches, 'a limited request fetched the client document')
-  })
-  row(sdk, XSEC.id.x04, 'after the window', 'once the window has passed the address is served again', async (w) => {
-    const b = w.browser()
-    await gets(w, b, LIMIT)
-    const [limited] = await gets(w, b, 1)
-    assert.equal(limited.status, HTTP_STATUS.tooManyRequests)
-    w.clock.advance(XSEC.windowMs)
-    const [again] = await gets(w, b, 1)
-    assert.equal(again.status, HTTP_STATUS.ok)
-  })
+  // X-04's per-address GET rate was replaced by security review 2026-12-08 F1 (sec-cases.mjs SEC-F1-WEB-RATE).
 }

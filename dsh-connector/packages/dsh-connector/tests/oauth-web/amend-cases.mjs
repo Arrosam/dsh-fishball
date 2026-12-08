@@ -54,20 +54,13 @@ export function registerCOAuthWebAmendCases(sdk) {
   }
 
   // ---- APPROVAL_LISTENER.pendingRequestsMax ----
-  // Re-baselined by X-SEC X-04: the opens are paced within GET /authorize's per-address rate (openPaced).
-  for (const [part, count] of [['pending max', PENDING_MAX], ['pending max + 1', PENDING_MAX + 1]]) {
-    const evicted = count > PENDING_MAX
-    row(sdk, ID, part, `${count} pending requests (APPROVAL_LISTENER.pendingRequestsMax ${PENDING_MAX}) → the oldest ${evicted ? 'is evicted and reads as expired; the newest still authorizes' : 'still authorizes'}`, async (w) => {
-      w.tokens.add(5, V(5))
-      const flows = await openPaced(w, count)
-      const res = await flows[0].b.authorize({ token: V(5) })
-      if (!evicted) return assertCode(w, { res, redirect: redirectOf(res) })
-      assertOnPage(res, PAGE_TEXT.expired)
-      assert.equal(w.pairs.pairOf(E(5)), undefined)
-      const newest = await flows.at(-1).b.authorize({ token: V(5) })
-      assertCode(w, { res: newest, redirect: redirectOf(newest) })
-    })
-  }
+  // Over the cap a new request is refused and none evicted (security review 2026-12-08 F1): sec-cases.mjs.
+  row(sdk, ID, 'pending max', `${PENDING_MAX} pending requests (APPROVAL_LISTENER.pendingRequestsMax) → the oldest still authorizes`, async (w) => {
+    w.tokens.add(5, V(5))
+    const flows = await openPaced(w, PENDING_MAX)
+    const res = await flows[0].b.authorize({ token: V(5) })
+    assertCode(w, { res, redirect: redirectOf(res) })
+  })
 
   // ---- CIMD_LIMITS.cacheEntriesMax ----
   for (const [part, count] of [['cache max', CACHE_MAX], ['cache max + 1', CACHE_MAX + 1]]) {

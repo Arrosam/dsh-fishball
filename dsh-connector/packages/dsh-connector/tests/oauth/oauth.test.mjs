@@ -4,6 +4,7 @@ import { forEachVersion } from 'dsh-connector-test-helpers/cases'
 import { registerCOAuthAmendCases } from './amend-cases.mjs'
 import { registerCOAuthCases } from './cases.mjs'
 import { registerChainCases } from './chain-cases.mjs'
+import { registerSecTokenCases } from './sec-cases.mjs'
 import { registerXsecTokenCases } from './xsec-cases.mjs'
 
 forEachVersion((version) => {
@@ -11,4 +12,5 @@ forEachVersion((version) => {
   registerCOAuthAmendCases(version)
   registerChainCases(version)
   registerXsecTokenCases(version)
+  registerSecTokenCases(version)
 })

@@ -12,9 +12,20 @@
  * the `agent_id` it passed, or the id derived from its client id URL. The page asks for none, so the
  * person at the page can never type one. Authorize binds an unpaired entry at once, or reconnects
  * a bound one whose pair holds that same id (Q-A2 A); no refresh chain's age plays a part (R-OA-23).
+ *
+ * Behind the owner's tunnel every browser and agent arrives from one address (security review
+ * 2026-12-08 F1). So the address-wide ceiling of `GET /authorize` counts only requests naming a
+ * client id this page has not validated recently (each one costs a CIMD fetch); a validated client
+ * id is limited per (address, client id) instead. Pending requests are capped per client id as
+ * well as in all, and a live one is never evicted, so a page already shown stays usable. A valid
+ * token typed on the page is never refused by a limit (`authorizeDecision`).
+ * What remains (no request is authenticated before the token is typed): a flood that names the
+ * owner's own client id can use up that id's rate and pending cap, and floods under 16 or more
+ * validated client ids can fill the overall cap; the owner's new requests are then refused until
+ * the flood's expire, though an open page still works.
  */
 import {
-  APPROVAL_LISTENER, GATE_SURFACE, HTTP_STATUS, ID_REFUSAL, LIFETIME, OAUTH_ERROR, PATHS, RATE_LIMITS, REFUSAL,
+  APPROVAL_LISTENER, CIMD_LIMITS, GATE_SURFACE, HTTP_STATUS, ID_REFUSAL, LIFETIME, OAUTH_ERROR, PATHS, RATE_LIMITS, REFUSAL,
   RESPONSE_TYPE, TIME_UNIT, normaliseName, oauthUrls, principalLabel,
 } from '../../../mcp-schema/index.js'
 import { diagnosticOf } from '../../errors.js'
@@ -25,6 +36,7 @@ import {
   ADDRESS, AUTHORIZE_PARAM, FORM_ACTION, FORM_FIELD, LOG, PAGE_HTTP, PAGE_TEXT, RESPONSE_PARAM,
   URL_RULES,
 } from './constants.js'
+import { limitKeyOf } from '../oauth/failure-limiter.js'
 import { createWindowLog } from '../oauth/window-log.js'
 import { SILENT_LOGGER, readCapped } from './io.js'
 import { issuerOriginFor } from './origin.js'
@@ -48,6 +60,12 @@ function send(res, status, headers, body) {
 /** Every answer of the page's own routes carries the page headers (no-store, same-origin referrer, CSP; R-OA-11/12, X-01). */
 const sendEmpty = (res, status, extra = {}) => send(res, status, { ...APPROVAL_LISTENER.headers, ...extra })
 const sendHtml = (res, status, html, extra = {}) => send(res, status, { ...APPROVAL_LISTENER.headers, ...PAGE_HTTP.contentType, ...extra }, html)
+
+/** `Retry-After` in whole seconds (RATE_LIMITS) for a 429 of this page. */
+const retryAfterHeaders = (ms) => ({ [RATE_LIMITS.retryAfterHeader]: String(Math.ceil(ms / TIME_UNIT.msPerSecond)) })
+
+/** `validateAndShow`'s answer when a pending cap refused the request (its 429 is uncounted). */
+const BUSY = Symbol('busy')
 
 /** A gate refusal exactly as the gate built it: its status and headers, a JSON body or none. */
 const sendRefusal = (res, refusal) => send(res, refusal.status, refusal.headers, refusal.body === null ? undefined : JSON.stringify(refusal.body))
@@ -112,25 +130,38 @@ const alreadyPairedHtml = (pair) => `${fill(PAGE_TEXT.alreadyPaired)} ${
  * @param deps.dshName this DSH's name shown on the page: a string, or `() => string` read at each
  *   page (C-WIRE supplies one, because DSH's listener origin is known only once it has bound)
  * @param deps.dshPort `() => number`, DSH's own listener port; `deps.approvalPort` `() => number`, this listener's
+ * @param deps.pendingPerClient `() => number`: the live `approvalPendingPerClient` limit (src/config.js)
  * @param deps.now `() => epoch ms`; `deps.logger` `{warn}`
  * @returns `(req, res) => Promise<void>`, a node:http request handler; it never rejects
  */
 export function createApprovalHandler(deps) {
-  const { gate, originOf, secure, cimd, tokens, pairs, store, limiter, dshName, dshPort, approvalPort, now, logger = SILENT_LOGGER } = deps
+  const { gate, originOf, secure, cimd, tokens, pairs, store, limiter, dshName, dshPort, approvalPort, pendingPerClient, now, logger = SILENT_LOGGER } = deps
   /**
    * Pending requests by id, in creation order (a Map's), so the oldest is first. Bounded by
-   * APPROVAL_LISTENER.pendingRequestsMax: at the cap the oldest is evicted (it then reads as expired), and
-   * expired ones are dropped from the front as new ones arrive.
+   * APPROVAL_LISTENER.pendingRequestsMax in all and by `pendingPerClient()` per client id. Expired
+   * ones are dropped as new ones arrive. A live request is never evicted (security
+   * review 2026-12-08 F1): evicting the oldest let a flood under any client id expire the owner's
+   * open page. At either cap the new request is refused instead, so a page already shown stays
+   * usable; the per-client cap keeps one client id from filling the whole map.
    */
   const pending = new Map()
 
   const isExpired = (request, at) => at >= request.createdAt + LIFETIME.pendingRequestMs
+  const expiresAt = (request) => request.createdAt + LIFETIME.pendingRequestMs
+
+  /**
+   * Drops the expired requests, then holds `request` unless a cap is full.
+   * @returns undefined when held, else milliseconds until the cap that refused it frees a place
+   */
   function remember(request) {
-    for (const [id, held] of pending) {
-      if (!isExpired(held, request.createdAt) && pending.size < APPROVAL_LISTENER.pendingRequestsMax) break
-      pending.delete(id)
-    }
+    // Every expired one, not only those at the front: a clock that stepped back can leave an
+    // expired request behind a live one. The map holds at most pendingRequestsMax.
+    for (const [id, held] of [...pending]) if (isExpired(held, request.createdAt)) pending.delete(id)
+    const own = [...pending.values()].filter((held) => held.clientId === request.clientId)
+    const full = own.length >= pendingPerClient() ? own : pending.size >= APPROVAL_LISTENER.pendingRequestsMax ? [...pending.values()] : undefined
+    if (full !== undefined) return Math.max(0, Math.min(...full.map(expiresAt)) - request.createdAt)
     pending.set(request.id, request)
+    return undefined
   }
 
   /** Renders the form of `request` with a fresh single-use nonce (R-OA-17), so an older form is refused. */
@@ -149,26 +180,60 @@ export function createApprovalHandler(deps) {
   }
 
   /**
-   * GET /authorize's request rate per address (X-SEC X-04; R-OA-17: "the rate limits … apply to the
-   * approval listener as to DSH's listener"): the token endpoint's own per-address ceiling and
-   * window (RATE_LIMITS), counted before the CIMD fetch, so no address can evict every pending
-   * request or make the connector fetch without bound.
+   * GET /authorize's request rates (X-SEC X-04; R-OA-17: "the rate limits … apply to the approval
+   * listener as to DSH's listener"), both counted before the CIMD fetch and in RATE_LIMITS' window:
+   * - a client id not in `validated` (one with no usable document lately, junk and absent ids
+   *   included): the token endpoint's address ceiling, RATE_LIMITS.tokenRequestsPerAddressPerWindow
+   *   per address. Each such request costs a fetch, so this bounds the fetches an address causes
+   *   and the anonymous flood lands here;
+   * - a validated client id: RATE_LIMITS.tokenRequestsPerWindow per (address, client id), the
+   *   page's FailureLimiter key, so a flood under other client ids never refuses it (security
+   *   review 2026-12-08 F1: behind the owner's tunnel the address is everyone's).
+   * A 429 counts toward neither.
    */
-  const authorizeRequests = createWindowLog(RATE_LIMITS.windowMs)
+  const unvalidatedRequests = createWindowLog(RATE_LIMITS.windowMs)
+  const validatedRequests = createWindowLog(RATE_LIMITS.windowMs)
+  /**
+   * Client ids whose document was usable at a recent request, least recently used first (a Map's
+   * order), at most CIMD_LIMITS.cacheEntriesMax (CIMD's own cap on distinct documents kept). Not
+   * CIMD's cache: that keeps only documents served with `max-age`, and a valid client must not
+   * fall into the address ceiling for lacking one. A validated id is still fetched (or served from
+   * that cache) on every request; it only skips the address ceiling.
+   */
+  const validated = new Map()
+  function markValidated(clientId) {
+    validated.delete(clientId)
+    while (validated.size >= CIMD_LIMITS.cacheEntriesMax) validated.delete(validated.keys().next().value)
+    validated.set(clientId, true)
+  }
 
   async function authorize(query, res, origin, address) {
     const at = now()
-    const waitMs = authorizeRequests.retryAfterMs(address, at, RATE_LIMITS.tokenRequestsPerAddressPerWindow)
-    if (waitMs > 0) return sendEmpty(res, HTTP_STATUS.tooManyRequests, { [RATE_LIMITS.retryAfterHeader]: String(Math.ceil(waitMs / TIME_UNIT.msPerSecond)) })
-    authorizeRequests.add(address, at)
+    const clientId = single(query, AUTHORIZE_PARAM.clientId)
+    const known = typeof clientId === 'string' && validated.has(clientId)
+    const [log, key, limit] = known
+      ? [validatedRequests, limitKeyOf({ remoteAddress: address, clientId }), RATE_LIMITS.tokenRequestsPerWindow]
+      : [unvalidatedRequests, address, RATE_LIMITS.tokenRequestsPerAddressPerWindow]
+    const waitMs = log.retryAfterMs(key, at, limit)
+    if (waitMs > 0) return sendEmpty(res, HTTP_STATUS.tooManyRequests, retryAfterHeaders(waitMs))
+    const answered = await validateAndShow(query, res, origin, clientId, at)
+    // Counted once answered, so the pending caps' 429 (`busy`) stays uncounted, as every 429 is.
+    if (answered !== BUSY) log.add(key, at)
+  }
+
+  /** The rest of GET /authorize. @returns BUSY when a pending cap refused the request */
+  async function validateAndShow(query, res, origin, clientId, at) {
     // The origin passed C-OAUTH's `originOf`; one this rule cannot split into scheme, host and port
     // could only yield a broken `iss`, so it is refused before anything is fetched or redirected.
     const issuerOrigin = issuerOriginFor(origin, approvalPort(), dshPort())
     if (issuerOrigin === undefined) return sendEmpty(res, HTTP_STATUS.badRequest)
-    const clientId = single(query, AUTHORIZE_PARAM.clientId)
     // R-OA-14: a bad client id or redirect URI is shown on the page and never redirected.
     const fetched = typeof clientId === 'string' ? await cimd.fetch(clientId) : { ok: false }
-    if (!fetched.ok) return sendHtml(res, HTTP_STATUS.badRequest, errorPage(PAGE_TEXT.badClient))
+    if (!fetched.ok) {
+      validated.delete(clientId)
+      return sendHtml(res, HTTP_STATUS.badRequest, errorPage(PAGE_TEXT.badClient))
+    }
+    markValidated(clientId)
     const redirectUri = single(query, AUTHORIZE_PARAM.redirectUri)
     if (!isAllowedRedirect(redirectUri, redirectUrisOf(fetched.doc))) return sendHtml(res, HTTP_STATUS.badRequest, errorPage(PAGE_TEXT.badRedirect))
     const urls = oauthUrls(issuerOrigin)
@@ -185,8 +250,12 @@ export function createApprovalHandler(deps) {
     // `scope` is ignored: the grant's scope follows the pair (S7b §4, RFC 6749 §3.3).
     const agentId = requestedAgentId(single(query, AUTHORIZE_PARAM.agentId), clientId)
     const created = { ...request, id: mintOpaque(), clientId, agentId, doc: fetched.doc, redirectUri, challenge, resource: urls.resource, createdAt: at }
-    remember(created)
-    showForm(res, created)
+    const fullForMs = remember(created)
+    if (fullForMs !== undefined) {
+      sendHtml(res, HTTP_STATUS.tooManyRequests, errorPage(PAGE_TEXT.busy), retryAfterHeaders(fullForMs))
+      return BUSY
+    }
+    return showForm(res, created)
   }
 
   /**
@@ -255,10 +324,7 @@ export function createApprovalHandler(deps) {
     const entry = tokens.match(value)
     if (entry === undefined) {
       const limit = limiter.check(failureKey, at)
-      if (limit.limited) {
-        const retryAfter = String(Math.ceil(limit.retryAfterMs / TIME_UNIT.msPerSecond))
-        return showForm(res, request, fill(PAGE_TEXT.rateLimited), HTTP_STATUS.tooManyRequests, { [RATE_LIMITS.retryAfterHeader]: retryAfter })
-      }
+      if (limit.limited) return showForm(res, request, fill(PAGE_TEXT.rateLimited), HTTP_STATUS.tooManyRequests, retryAfterHeaders(limit.retryAfterMs))
       limiter.recordFailure(failureKey, at)
       return showForm(res, request, fill(PAGE_TEXT.invalidToken))
     }
