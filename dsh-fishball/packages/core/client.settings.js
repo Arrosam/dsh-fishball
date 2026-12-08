@@ -8,7 +8,8 @@
  * - General: Fishball's model and effort, the sidebar logo with its live preview, the identity (name, id);
  * - Connections: the DSH targets (MULTI-1: add, per target its URL, its own write-only token, Connect / Cancel /
  *   Retry, Remove; a URL change to another endpoint and a removal ask first, Q07), in a hosted child the Exposed
- *   URL with its Test and the Fishball port, the quick access URL and the client metadata URL;
+ *   URL with its Test and the Fishball port, the quick access URL and the client metadata URL, and the bounds on a
+ *   target's own tool text (SEC-M1);
  * - Approvals & wake: the high-risk switch, the quiet window and largest batch, each event type's class, and the
  *   notice journal's limits;
  * - Add-ons: the cards other packages register into this page's add-on slot (heartbeat, consultant, mail triage);
@@ -33,6 +34,7 @@ window.__ModuleLoader__.load({
      * - `tokenRef`: a target's token entry (MULTI-0 `TARGETS.credentials`, `HOSTED_IMPORT.credentialRef`);
      * - `targets`: `fishball-shared/ui-seam` `SEAM_TARGETS`; `connectState` / `configuration`: K3a `CONNECT`;
      * - `wake`: `contracts/constants.js` `WAKE`; `highRisk`: src/asks/high-risk.js; `brand`: `SEAM_BRAND`;
+     * - `toolText`: src/bridge/constants.js `TOOL_TEXT`;
      * - `noticeJournal`: src/manager/journal-limits.js `NOTICE_JOURNAL`;
      * - `exposure`: the Quick access URL Test route (src/exposure/routes.js);
      * - `hosted`: the instance's child-side row namespace and its launch routes (IMPLEMENTATION.md, Instance).
@@ -63,6 +65,7 @@ window.__ModuleLoader__.load({
         highRisk: Object.freeze(['approvals', 'highRiskNeedsUser']),
         brand: Object.freeze(['brandStyle']),
         wake: Object.freeze(['wake']),
+        toolText: Object.freeze(['toolText']),
         noticeJournal: Object.freeze(['noticeJournal']),
       }),
       highRiskDefault: true,
@@ -78,6 +81,11 @@ window.__ModuleLoader__.load({
             state: 'silent', settlement: 'silent', retirement: 'silent',
           }),
         }),
+      }),
+      /** SEC-M1: src/bridge/constants.js `TOOL_TEXT` (its defaults, keep them in step; the smallest values are the n0 / n1 rules). */
+      toolText: Object.freeze({
+        descriptionChars: 'descriptionChars', schemaChars: 'schemaChars',
+        defaults: Object.freeze({ descriptionChars: 2000, schemaChars: 8000 }),
       }),
       noticeJournal: Object.freeze({
         keys: 'keys', slackPercent: 'slackPercent', maxMiB: 'maxMiB',
@@ -653,8 +661,9 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * A staged card of whole-number settings under one nested path (the wake batching, the notice journal): each
-     * field shows its stored value, or its default, which is also its placeholder; Save writes them together.
+     * A staged card of whole-number settings under one nested path (the wake batching, the notice journal, SEC-M1's
+     * tool text bounds): each field shows its stored value, or its default, which is also its placeholder; Save
+     * writes them together.
      */
     function NumbersCard({ card, id, path, defaults, fields, dataset }) {
       const { kit } = card
@@ -686,6 +695,17 @@ window.__ModuleLoader__.load({
         dataset: { card: 'data-fishball-journal', field: 'data-fishball-journal-setting' },
         fields: [{ name: J.keys, k: 'fb.journalKeys', rule: card.kit.rules.n1 }, { name: J.slackPercent, k: 'fb.journalSlack', rule: card.kit.rules.n1, unit: '%' },
           { name: J.maxMiB, k: 'fb.journalMax', rule: card.kit.rules.n1, unit: 'MiB' }] })
+    }
+
+    /**
+     * SEC-M1: the bounds on a target's own tool descriptions and input schemas before Fishball's model reads them
+     * (src/bridge/index.js).
+     */
+    function ToolTextCard({ card }) {
+      const T = SHARED.toolText
+      return h(NumbersCard, { card, id: 'fb.card.toolText', path: SHARED.path.toolText, defaults: T.defaults,
+        dataset: { card: 'data-fishball-tool-text', field: 'data-fishball-tool-text-setting' },
+        fields: [{ name: T.descriptionChars, k: 'fb.descriptionChars', rule: card.kit.rules.n0 }, { name: T.schemaChars, k: 'fb.schemaChars', rule: card.kit.rules.n1 }] })
     }
 
     /** Each event type's class (Wake or Quiet), staged together (the design's per-event card). */
@@ -845,7 +865,7 @@ window.__ModuleLoader__.load({
       const S = PAGE.section
       const sections = [
         { id: S.general, key: 'fb.general', render: () => [h(ModelCard, { key: 'model', card }), h(LogoCard, { key: 'logo', card }), h(IdentityCard, { key: 'identity', card })] },
-        { id: S.connections, key: 'fb.connections', render: () => h(ConnectionsSection, { card }) },
+        { id: S.connections, key: 'fb.connections', render: () => [h(ConnectionsSection, { key: 'connections', card }), h(ToolTextCard, { key: 'toolText', card })] },
         { id: S.approvals, key: 'fb.approvals', render: () => [h(ApprovalsCard, { key: 'approvals', card }), h(WakeCard, { key: 'wake', card }), h(EventsCard, { key: 'events', card }), h(JournalCard, { key: 'journal', card })] },
         { id: S.addons, key: 'fb.addons', render: ({ registry }) => renderSlot?.(addonSlot, { registry, hosted, requestRestart: () => setRestart((current) => ({ ...current, asked: true })) }) ?? null },
         { id: S.plugins, key: 'fb.plugins', render: () => h(PluginsCard, { card }) },

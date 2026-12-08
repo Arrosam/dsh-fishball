@@ -138,6 +138,9 @@ export async function apply(ctx, config) {
       const info = await ctx.llm.resolveModelInfo(selection.provider, selection.model).catch(() => undefined)
       return info?.inputModalities === undefined || info.inputModalities.includes(MAIN.imageModality)
     },
+    // SEC-M1: read at each (re)registration of a target's tools (volatile fields).
+    // An absent or invalid value reads as its default in the bridge (limitsOf), so the bound never lifts.
+    toolText: () => settings('toolText'),
     // Fishball's high-risk approval gate on every target's approval_answer (asks/high-risk.js).
     guard: createHighRiskGate({
       enabled: () => setting('highRiskNeedsUser') ?? HIGH_RISK.default,

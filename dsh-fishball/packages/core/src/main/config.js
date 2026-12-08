@@ -26,6 +26,10 @@
  * `silent`), the batching of events to Fishball, written by core's settings page. Read at each
  * event, so a save applies to the next event without a restart.
  *
+ * SEC-M1 (security review 2026-12-08): `toolText.descriptionChars` and `toolText.schemaChars`, the bounds on a
+ * target's own tool descriptions and input schemas before they reach Fishball's model (bridge/index.js). Read at
+ * each (re)registration of a target's tools, so a save applies at its next tools list or reconnect.
+ *
  * NOTICE-JOURNAL (review 2026-12-08 finding 7): `noticeJournal.keys`, `.slackPercent` and `.maxMiB`, the
  * notify journal's dedupe window, its compaction slack and its start-up read bound (manager/journal-limits.js).
  * Read at each notice and at start-up; the service checks the values again at its own boundary.
@@ -40,6 +44,7 @@ import { WAKE } from '../../contracts/constants.js'
 import { QUICK_ACCESS_FIELD } from '../settings/constants.js'
 import { MANAGER_PTC } from '../manager/ptc.js'
 import { HIGH_RISK } from '../asks/high-risk.js'
+import { TOOL_TEXT } from '../bridge/constants.js'
 import { NOTICE_JOURNAL } from '../manager/journal-limits.js'
 
 const text = () => Schema.string().volatile()
@@ -68,6 +73,10 @@ export const Config = Schema.object({
     classes: Schema.object(Object.fromEntries(Object.entries(WAKE.defaults.classes)
       .map(([type, word]) => [type, Schema.union(Object.values(WAKE.class)).default(word).loose()]))).volatile(),
   }),
+  // SEC-M1: the bounds on a target's own tool text (bridge/constants.js TOOL_TEXT). A malformed stored value reads
+  // as the default (`loose`), so a bad value neither stops startup nor lifts the bound.
+  toolText: Schema.object(Object.fromEntries(Object.keys(TOOL_TEXT.defaults)
+    .map((key) => [key, wholeAtLeast(TOOL_TEXT.bounds[key], TOOL_TEXT.defaults[key])]))),
   [NOTICE_JOURNAL.setting]: Schema.object(Object.fromEntries(Object.entries(NOTICE_JOURNAL.defaults)
     .map(([key, fallback]) => [key, wholeAtLeast(NOTICE_JOURNAL.bounds[key], fallback)]))),
 })

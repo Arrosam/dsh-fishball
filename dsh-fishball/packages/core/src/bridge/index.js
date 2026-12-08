@@ -46,11 +46,11 @@ import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { LINK, TARGETS } from '../../contracts/constants.js'
 import { isEventType } from '../link/schema.js'
-import { CODE, FACADE, LOG, MISUSE, TEXT, TOOL_OUTPUT } from './constants.js'
+import { CODE, FACADE, LOG, MISUSE, TEXT, TOOL_OUTPUT, TOOL_TEXT } from './constants.js'
 import { imageContent } from './image.js'
 import { offerOf } from './names.js'
 
-export { FACADE, MODEL_NAME, TEXT as FACADE_TEXT } from './constants.js'
+export { FACADE, MODEL_NAME, TEXT as FACADE_TEXT, TOOL_TEXT } from './constants.js'
 export { modelNameOf, offerOf } from './names.js'
 
 const ALLOW = Object.freeze({ ok: true })
@@ -118,23 +118,74 @@ const withArgument = (schema, guard) => ({ ...schema, properties: { ...schema?.p
 /** A façade of one link with no namespace (a single-link caller): the façade names, all admitted, no label. */
 const BARE_NAMING = Object.freeze({ finalName: undefined, admit: () => true, label: () => undefined })
 
+const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
+
+/** Text as code points, so a cut never splits a surrogate pair. */
+const charsOf = (text) => [...text]
+
+/** A listed input schema's length as `schemaChars` measures it: its JSON, in code points. */
+const schemaChars = (tool) => charsOf(JSON.stringify(tool.inputSchema ?? null)).length
+
 /**
- * A description with its target first, or as it is without a label (MULTI-0 security amendment):
- * - the server's name is untrusted data: `TARGETS.text.toolSource` over its JSON-quoted value sits
- *   whole inside a random-marker block, with a fresh local marker per description;
- * - before any discovery there is no server text at all, so no block: a trusted line names the
- *   target by its state instead (`TEXT.unnamedTarget`), and no server can imitate it;
- * - a trusted line gives the local target id, which tells two equal names apart and matches the
- *   event header (`TEXT.eventSource`);
- * then the trusted façade description.
+ * The bounds `toolText()` gives, each one that is not a whole number at least its `TOOL_TEXT.bounds` read as its
+ * default: an absent or malformed value from any caller of this seam never lifts a bound.
  */
-function describe(label, description) {
-  if (label === undefined) return description
+function limitsOf(given) {
+  const valid = (key) => Number.isSafeInteger(given?.[key]) && given[key] >= TOOL_TEXT.bounds[key]
+  return Object.fromEntries(Object.keys(TOOL_TEXT.defaults).map((key) => [key, valid(key) ? given[key] : TOOL_TEXT.defaults[key]]))
+}
+
+/**
+ * SEC-M1: a listed input schema split in two: `schema`, the same schema without its free-text keywords
+ * (`TOOL_TEXT.annotations`) at any schema position, given to the model as the tool's parameters; and `words`, each
+ * keyword taken out with the path where it stood, which `describe` shows inside the fenced block. It fails closed:
+ * every value is walked as a schema except a name map's names (`TOOL_TEXT.subschemas.map`, so a property that is
+ * itself named `description` keeps its place) and the values that are data, not schemas (`subschemas.verbatim`).
+ * So a keyword outside DSH's subset (`anyOf`, `not`, …) loses its words too, whatever the host then accepts.
+ */
+function splitSchema(schema, at = [], words = []) {
+  if (Array.isArray(schema)) return { schema: schema.map((item, index) => splitSchema(item, [...at, index], words).schema), words }
+  if (!isPlainObject(schema)) return { schema, words }
+  const { map, verbatim } = TOOL_TEXT.subschemas
+  const kept = {}
+  const taken = {}
+  for (const [key, value] of Object.entries(schema)) {
+    if (TOOL_TEXT.annotations.includes(key)) taken[key] = value
+    else if (verbatim.includes(key)) kept[key] = value
+    else if (map.includes(key) && isPlainObject(value)) {
+      kept[key] = Object.fromEntries(Object.entries(value).map(([name, sub]) => [name, splitSchema(sub, [...at, key, name], words).schema]))
+    } else kept[key] = splitSchema(value, [...at, key], words).schema
+  }
+  // Pushed after the nested words, so they are listed deepest first; the order carries no meaning.
+  if (Object.keys(taken).length > 0) words.push({ [TOOL_TEXT.wordsAt]: at, ...taken })
+  return { schema: kept, words }
+}
+
+/**
+ * A tool's description (MULTI-0 security amendment; SEC-M1, security review 2026-12-08). Everything a server wrote
+ * is untrusted data inside a random-marker block, with one fresh local marker per description, so no server text
+ * can close a block or imitate core's own lines:
+ * - with a label, first the server's name: `TARGETS.text.toolSource` over its JSON-quoted value in a block;
+ *   before any discovery there is no server text at all, so no block: a trusted line names the target by its
+ *   state instead (`TEXT.unnamedTarget`); then a trusted line gives the local target id, which tells two equal
+ *   names apart and matches the event header (`TEXT.eventSource`);
+ * - then, with or without a label, the trusted `TEXT.toolText` line and a block holding the server's description,
+ *   JSON-quoted and cut to `descriptionChars` code points (the bound applies before quoting: JSON escapes may make
+ *   the quoted text longer), and the schema words `splitSchema` took out of the parameters (`words`); a trusted
+ *   line after the block says when the description was cut. The schema's length is bounded before this, by
+ *   `offerFor`. Only the words, not the whole schema, are shown again, so the schema's structure is sent once.
+ */
+function describe(label, tool, words, { descriptionChars }) {
   const marker = randomUUID()
-  const source = label.name === null
-    ? [TEXT.unnamedTarget]
-    : [TEXT.untrustedOpen(marker), TARGETS.text.toolSource(JSON.stringify(label.name)), TEXT.untrustedClose(marker)]
-  return [...source, TEXT.targetId(label.targetId), description].join(TEXT.lineEnd)
+  const fenced = (...lines) => [TEXT.untrustedOpen(marker), ...lines, TEXT.untrustedClose(marker)]
+  const source = label === undefined ? [] : [
+    ...(label.name === null ? [TEXT.unnamedTarget] : fenced(TARGETS.text.toolSource(JSON.stringify(label.name)))),
+    TEXT.targetId(label.targetId),
+  ]
+  const description = charsOf(String(tool.description ?? TEXT.noDescription))
+  const cut = description.length > descriptionChars
+  const own = fenced(TEXT.descriptionField + JSON.stringify(description.slice(0, descriptionChars).join('')), TEXT.schemaField + JSON.stringify(words))
+  return [...source, TEXT.toolText, ...own, ...(cut ? [TEXT.descriptionCut(descriptionChars)] : [])].join(TEXT.lineEnd)
 }
 
 /**
@@ -174,16 +225,20 @@ export function presentEvent(event) {
  *   one core policy wrapped around some tools' calls (asks/high-risk.js): it may refuse before
  *   sending, or send changed arguments; its own argument is added to those tools' schemas. It is
  *   applied inside `call`, so the model's calls and a plugin's scoped client (`bridge`) both pass it
+ * @param {() => {descriptionChars: number, schemaChars: number}} [options.toolText] SEC-M1: the bounds on a
+ *   target's own tool text (`TOOL_TEXT`), read at each (re)registration of the offer (a tools list, a reconnect, a
+ *   rename, a new mount); default `TOOL_TEXT.defaults`
  * @param {(name: string, args: object, result: object) => void} [options.called] told of every
  *   call that reached the connector and answered, with the tool's raw name, its arguments and the
  *   answer (the target collection refreshes its running sessions after Fishball's own calls). A
  *   listener's failure is logged and never changes the answer.
  */
-export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = async () => true, attachments = () => undefined, logger, naming = BARE_NAMING, guard, called }) {
+export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = async () => true, attachments = () => undefined, logger, naming = BARE_NAMING, guard, toolText = () => TOOL_TEXT.defaults, called }) {
   if (!isPortLink(link)) throw new TypeError(MISUSE.link)
   // Checked here so a wrong port fails at wiring time, not as a refused call at the model's turn.
   if (typeof gate?.send !== 'function') throw new TypeError(MISUSE.gate)
   if (typeof imagesSupported !== 'function') throw new TypeError(MISUSE.imagesSupported)
+  if (typeof toolText !== 'function') throw new TypeError(MISUSE.toolText)
   const mounts = new Set()
   const listeners = new Set()
   // Connector names already logged as not offered: each is logged once, not on every re-list.
@@ -243,10 +298,12 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
   /** The DSH tool definition of one offered tool (dsh-mcp-client's raw form, both SDKs). */
   function definitionOf({ name, modelName, tool }) {
     const label = naming.label()
+    const { schema, words } = splitSchema(tool.inputSchema)
     const definition = {
       name: modelName,
-      description: describe(label, tool.description ?? TEXT.noDescription),
-      parameters: guard?.tools.includes(name) ? withArgument(tool.inputSchema, guard) : tool.inputSchema,
+      description: describe(label, tool, words, limitsOf(toolText())),
+      // Core's own guard argument is added after the server's words are taken out: its text is core's.
+      parameters: guard?.tools.includes(name) ? withArgument(schema, guard) : schema,
       output: { schema: TOOL_OUTPUT.schema, render },
       execute: (args, exec) => call(name, args, exec),
     }
@@ -311,9 +368,16 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
   function offerFor(tools) {
     if (link.status()?.state === LINK.state.refused) return EMPTY_OFFER
     const computed = offerOf(tools, naming.finalName)
-    const admitted = computed.offered.filter((entry) => naming.admit(entry))
-    const bound = computed.offered.filter((entry) => !admitted.includes(entry)).map((entry) => Object.freeze({ name: entry.name, modelName: entry.modelName, reason: LOG.reason.bound }))
-    return Object.freeze({ offered: Object.freeze(admitted), refused: Object.freeze([...computed.refused, ...bound]) })
+    const notOffered = (reason) => (entry) => Object.freeze({ name: entry.name, modelName: entry.modelName, reason })
+    // SEC-M1: measured before `admit`, so a tool that is not offered binds no model name. offerOf has already
+    // counted its name as taken, so a later tool with the same model name is still refused as a duplicate.
+    const limit = limitsOf(toolText()).schemaChars
+    const fits = (entry) => schemaChars(entry.tool) <= limit
+    const sized = computed.offered.filter(fits)
+    const oversized = computed.offered.filter((entry) => !fits(entry)).map(notOffered(LOG.reason.schemaTooLarge))
+    const admitted = sized.filter((entry) => naming.admit(entry))
+    const bound = sized.filter((entry) => !admitted.includes(entry)).map(notOffered(LOG.reason.bound))
+    return Object.freeze({ offered: Object.freeze(admitted), refused: Object.freeze([...computed.refused, ...oversized, ...bound]) })
   }
 
   /** A new offer, logged, synced into every mount, then announced. */
@@ -325,7 +389,7 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
       const seen = JSON.stringify([name, modelName])
       if (reported.has(seen)) continue
       reported.add(seen)
-      logger?.warn(LOG.notOffered, logName(name), logName(modelName), reason)
+      logger?.warn(reason === LOG.reason.schemaTooLarge ? LOG.schemaTooLarge : LOG.notOffered, logName(name), logName(modelName), reason)
     }
     for (const mount of mounts) sync(mount, atomic)
     for (const fn of [...listeners]) { try { fn() } catch { /* a listener owns its failure */ } }

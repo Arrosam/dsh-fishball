@@ -53,12 +53,33 @@ const CORE_OFFERED = offerable(TOOLS)
 const offeredNamed = (offered, publicName) => offered.find((t) => t.name === modelName(publicName))
 const modelNames = (tools) => tools.map((t) => modelName(t.name)).sort()
 
+/**
+ * SEC-M1: the schema as the model is offered it: `description`, `title` and `examples` removed at every schema
+ * position. Names under the keywords that map names to schemas stay (a property NAMED description), and the values of
+ * enum / const / default / required stay verbatim.
+ */
+const NAME_MAPS = ['properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas']
+const VERBATIM = ['enum', 'const', 'default', 'required']
+const FREE_TEXT = ['description', 'title', 'examples']
+function strippedSchema(schema) {
+  if (Array.isArray(schema)) return schema.map(strippedSchema)
+  if (schema === null || typeof schema !== 'object') return schema
+  const out = {}
+  for (const [key, value] of Object.entries(schema)) {
+    if (FREE_TEXT.includes(key)) continue
+    if (VERBATIM.includes(key)) out[key] = structuredClone(value)
+    else if (NAME_MAPS.includes(key) && value !== null && typeof value === 'object' && !Array.isArray(value)) out[key] = Object.fromEntries(Object.entries(value).map(([name, sub]) => [name, strippedSchema(sub)]))
+    else out[key] = strippedSchema(value)
+  }
+  return out
+}
+
 /** Every offerable listed tool is offered under its model-facing name with the connector's input schema. */
 function assertOffersEvery(offered, tools) {
   for (const tool of offerable(tools)) {
     const found = offeredNamed(offered, tool.name)
     assert.ok(found, `${tool.name} is not offered to Fishball's model as ${modelName(tool.name)}; offered: ${json(names(offered))}`)
-    assert.deepEqual(found.parameters, tool.inputSchema, `${tool.name} is offered with another input schema`)
+    assert.deepEqual(found.parameters, strippedSchema(tool.inputSchema), `${tool.name} is offered with another input schema`)
   }
 }
 function assertNoRawMcp(offered) {
