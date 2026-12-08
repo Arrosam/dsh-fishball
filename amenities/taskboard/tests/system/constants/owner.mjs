@@ -23,8 +23,6 @@ export const OWNER = Object.freeze({
   /** B (the user, 2026-11-30): the reopen's activity line carries the instruction. */
   reopenedLine: (instruction) => 'reopened by the owner: ' + instruction,
   field: Object.freeze({ taskId: 'taskId', expectedVersion: 'expectedVersion', instruction: 'instruction', reviewId: 'reviewId' }),
-  /** The user's table (2026-11-30, later revision): the reopen wake's todo text ends so (was "blocked or dropped"). */
-  reopenWakeEnd: 'You may also mark it dropped.', oldReopenWakeEnd: 'blocked or dropped',
   guideSection: 'fishball-taskboard',
   guide: Object.freeze([
     ['names taskboard_read', /taskboard_read/],

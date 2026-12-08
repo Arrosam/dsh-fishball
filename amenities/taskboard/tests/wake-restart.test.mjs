@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { scenario } from 'fishball-test-helpers/dsh-world'
-import { DSH, FAKE_CORE, FIXTURE, SESSION_STATE, STATUS, TARGET, TURN_END, WAIT, WAKE_ENTRY, WAKE_GAP_MS, WAKE_TEXT } from './system/constants.mjs'
+import { DSH, FAKE_CORE, FIXTURE, SESSION_STATE, STATUS, TARGET, TURN_END, WAIT, WAKE_ENTRY, WAKE_GAP_MS } from './system/constants.mjs'
 import { sessionOf, worker } from './system/cases.mjs'
 import { Taskboard, json, worldOptions } from './system/world.mjs'
 
@@ -82,7 +82,9 @@ caseTest('TBW-RS-01', 'restart after a cut turn', 'after a restart whose last tu
   assert.ok(cutTurn(cut.end) && cut.wake, 'precondition: a cut turn: ' + json(cut.ends))
   assert.deepEqual([cut.endsAtWake, cut.task.status, sessionOf(cut.task, f.session)?.state], [cut.ends, STATUS.inProgress, SESSION_STATE.idle])
   const text = cut.wake.text
-  assert.ok(text.includes(WAKE_ENTRY.head(cut.task.id, cut.task.title, STATUS.inProgress)) && text.includes(WAKE_TEXT.inProgress) && !text.includes(WAKE_TEXT.inProgress + WAKE_TEXT.noAttachment), text)
+  // The wake prompt optimization: the attached entry is told by its session line, not by an old instruction sentence.
+  const [entry] = WAKE_ENTRY.ofTask(text, cut.task.id)
+  assert.ok(text.includes(WAKE_ENTRY.head(cut.task.id, cut.task.title, STATUS.inProgress)) && WAKE_ENTRY.sessionLines(entry ?? []).some((l) => l.includes(f.session)), text)
   assert.ok(!f.firstWakes.some((n) => n.dedupeKey === cut.wake.dedupeKey), 'a new dedupe key')
   const last = f.firstWakes.at(-1)
   if (last) assert.ok(cut.wake.at - last.at >= WAKE_GAP_MS, 'the gap holds across the restart')

@@ -1,12 +1,12 @@
 // Wake eligibility (C §5, NTW, PW, V3): the owner's Stop and Resume, running sessions, an attached session's return,
 // todo tasks, folder edits and the unlocked block's view; its own world so its 30 s gaps run beside wake-delivery.
 import assert from 'node:assert/strict'
-import { FAKE_CORE, FIXTURE, NTW, PLUGIN_ID, PROJECT, ROUTE, SESSION_STATE, STATUS, TARGET, TOOL, WAKE_TEXT } from './system/constants.mjs'
+import { FAKE_CORE, FIXTURE, NTW, PLUGIN_ID, PROJECT, ROUTE, SESSION_STATE, STATUS, TARGET, TOOL, WAKE_ENTRY } from './system/constants.mjs'
 import { assertWakeView, assertWakes, inProgressUnattached, inputs, row, sessionOf, setWorker, unlockedBlocked, worker } from './system/cases.mjs'
 import { json, sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-wake-eligibility')
-const attachedText = (n) => n.text.includes(WAKE_TEXT.inProgress) && !n.text.includes(WAKE_TEXT.inProgress + WAKE_TEXT.noAttachment)
+const attachedText = (n) => WAKE_ENTRY.attached(n.text)
 
 // ui.asks and a held wake at Resume: owner-action-delivery TBO-ST-12.
 row(world, 'TBW-ST-02', 'owner Stop and Resume', 'an owner Stop latches pause: an edit of unattended in_progress work wakes nothing; Resume clears the pause; the next stop wakes that task but not a todo task created while paused', async (tb) => {
@@ -77,7 +77,7 @@ row(world, 'TBW-NT-03', 'todo → in_progress', 'a todo task is not woken at a s
   await tb.quiet()
   await tb.ownerTurn()
   const found = await tb.wakesOf(id, mark)
-  assert.ok(found.length >= 1 && found.every((n) => n.text.includes(WAKE_TEXT.inProgress) && !n.text.includes(WAKE_TEXT.todo)), json(found.map((n) => n.text)))
+  assert.ok(found.length >= 1 && found.every((n) => WAKE_ENTRY.has(n.text, STATUS.inProgress) && !WAKE_ENTRY.has(n.text, STATUS.todo)), json(found.map((n) => n.text)))
 })
 // V3 ("Wake vs reminder"): folder edits are no wake; PW R1 b: an unlocked block is due (its wake: wake-delivery TBW-ST-01).
 row(world, 'TBW-V3-01', 'folder edits, unlocked block', 'unattended in_progress work moved to another Project, then that Project renamed: no wake; a dependency-blocked task unlocked by its dependency\'s done reads wake.state due in read and board', async (tb) => {

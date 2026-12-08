@@ -4,8 +4,8 @@
     "test": "node ../../scripts/test.mjs fishball-shared"
   },
   "version": "1.1.0-alpha.1",
-  "//": "A library, not a DSH plugin (R-ARCH-08, design §9.1): no `dsh` field, so no bundle, row, client or service, and it never appears on a Plugins page. It is the Fishball side's library (requirements 1.40, design §1.0b row 5): it holds only modules at least two Fishball-side packages use (R-ARCH-08 strict, Fishball 2026-11-16: ui-seam, for fishball-core and fishball-ui; since the amenities split, 2026-11-21, instance-follower, for fishball-heartbeat, fishball-taskboard and fishball-consultant; since 2026-11-29, session-running, for fishball-core's sidebar list and fishball-taskboard's session state; wall-clock, for fishball-core's reminders and fishball-mail-triage's digests; notify-transport, for fishball-core's asks and fishball-taskboard's notices; since 2026-12-05, recommended, for fishball-core's persona and fishball-ui's Recommended tab; a single-user module lives in its user), imports no other V3 package, and ships inside their tarballs through bundleDependencies. The DSH side has its own library, dsh-connector-shared; no module is shared across the sides.",
-  "description": "The Fishball side's library: the fishball-core / fishball-ui seam, the fishballInstance follower and its v2 host contract, the session-running rule, wall-clock calendar arithmetic and the sidebar notice transport (README).",
+  "//": "A library, not a DSH plugin (R-ARCH-08, design §9.1): no `dsh` field, so no bundle, row, client or service, and it never appears on a Plugins page. It is the Fishball side's library (requirements 1.40, design §1.0b row 5): it holds only modules at least two Fishball-side packages use (R-ARCH-08 strict, Fishball 2026-11-16: ui-seam, for fishball-core and fishball-ui; since the amenities split, 2026-11-21, instance-follower, for fishball-heartbeat, fishball-taskboard and fishball-consultant; since 2026-11-29, session-running, for fishball-core's sidebar list and fishball-taskboard's session state; wall-clock, for fishball-core's reminders and fishball-mail-triage's digests; notify-transport, for fishball-core's asks and fishball-taskboard's notices; since 2026-12-05, recommended, for fishball-core's persona and fishball-ui's Recommended tab; since 2026-12-08, wake-notice, for fishball-core's undecided-request reminder, fishball-taskboard's wakes and fishball-heartbeat's text; a single-user module lives in its user), imports no other V3 package, and ships inside their tarballs through bundleDependencies. The DSH side has its own library, dsh-connector-shared; no module is shared across the sides.",
+  "description": "The Fishball side's library: the fishball-core / fishball-ui seam, the fishballInstance follower and its v2 host contract, the session-running rule, wall-clock calendar arithmetic, the sidebar notice transport and the shared wake-notice shape (README).",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -23,6 +23,7 @@
     "./wall-clock": "./wall-clock.js",
     "./notify-transport": "./notify-transport.js",
     "./recommended": "./recommended.js",
+    "./wake-notice": "./wake-notice.js",
     "./package.json": "./package.json"
   },
   "files": [
