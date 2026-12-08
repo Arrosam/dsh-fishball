@@ -142,9 +142,10 @@ services or ask for a generic connector feature in a later Fishball release.
 **Shared code.** The user first said "每个项目间彼此独立，但是可以弄一个shared package", then
 (2026-11-16): "dsh的connector侧的插件间可以share一个包，fishball侧的插件间也可以share一个包". So
 there is one shared library per side, and none across the sides. Watchdog is a **DSH-side** plugin,
-so it may depend on **`dsh-connector-shared`** (the admin protocol, provider-sync, redaction, file
-helpers and the adapter's OAuth client), never on `fishball-shared`. The earlier answer Q-P1 = B
-("watchdog depends on fishball-shared as it is") is superseded.
+so it may depend on **`dsh-connector-shared`** (today: redaction, the request-hostname rule and
+`live-settings`, the one Watchdog imports; the admin protocol, provider-sync, file helpers and the
+adapter's OAuth client moved into their one user under C-WIRE-2), never on `fishball-shared`. The
+earlier answer Q-P1 = B ("watchdog depends on fishball-shared as it is") is superseded.
 
 ## 5. Merged Fishball code that belonged to Watchdog (deleted from V3, reusable as a starting point)
 

@@ -28,7 +28,8 @@ window.__ModuleLoader__.load({
       unset: '—',
       effect: Object.freeze({ locale: ROW + ': locale', load: ROW + ': settings kit', page: ROW + ': settings pages', addon: ROW + ': add-on card', unavailable: ROW + ': settings page unavailable' }),
     })
-    // Browser copy of the row's settings contract (src/constants.js MODEL_SETTING); this factory cannot import Node modules.
+    // Browser copy of src/constants.js MODEL_SETTING.field: this factory cannot import Node modules. The
+    // `consultant route parity` test (this package's tests) fails when the two differ.
     const FIELD = 'model'
 
     const en = Object.freeze({
@@ -48,9 +49,12 @@ window.__ModuleLoader__.load({
     /**
      * Browser copy of src/consultant.js modelOf: the saved route as consultant_ask runs it, so the page
      * never disagrees with the model that answers. Only the comparison is normalized; nothing is rewritten.
+     * Kept as a hand copy (a five-line function is not worth a generated chunk like the settings kit): its
+     * body is modelOf's line for line, and the `consultant route parity` test fails when the two differ.
      */
     function routeOf(value) {
       const provider = trimmed(value?.provider), model = trimmed(value?.model), reasoningEffort = trimmed(value?.reasoningEffort)
+      // A present but non-string effort is a malformed route, not a route without an effort.
       if (!provider || !model || (value.reasoningEffort !== undefined && typeof value.reasoningEffort !== 'string')) return undefined
       return reasoningEffort ? { provider, model, reasoningEffort } : { provider, model }
     }
