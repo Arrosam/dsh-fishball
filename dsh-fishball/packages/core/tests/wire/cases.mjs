@@ -20,6 +20,12 @@ const SYS = Object.freeze({ timeout: C.budget.boot + C.budget.call * 4 })
 const contracts = () => import(path.join(C.coreDir, 'contracts', 'constants.js'))
 /** Static scan of core's own shipped source: only forbidden (connector-side) import specifiers. */
 const forbiddenImports = () => coreImports().filter((r) => C.forbiddenDependency.test(r.specifier))
+/** R1: core's identity.id in the user's layer once the after-ready save has written it (polled; undefined if never). */
+async function savedId(h) {
+  let id
+  await until(async () => { id = (await h.call('settings', { ns: C.core }))?.user?.[C.identity.group]?.[C.identity.key]; return typeof id === 'string' && id !== C.empty }, C.budget.call, C.budget.poll)
+  return id
+}
 /** Core's `set` once app ready has settled it (null before). */
 async function settledSet(h) {
   let s
@@ -81,15 +87,16 @@ export function registerWireCases() {
   sys('SHELVE set is ok, nothing missing, never naming fishball-board', async () => {
     assert.deepEqual(await settledSet(await get()), C.shelved.set)
   })
-  sys('manager ensure is idempotent; generated identity stays out of settings', async () => {
+  sys('manager ensure is idempotent; the generated identity is saved into settings (R1)', async () => {
     const h = await get(); const f = await h.call('ensure')
     assert.ok(f.id)
     assert.equal(f.a, f.id); assert.equal(f.b, f.id)
     assert.equal(f.ids.filter((id) => id === f.id).length, C.one)
     assert.equal(f.ids.length, C.one)
-    // DESIGN §20: "Generated `identity.id` | Kept in core's storage domain `fishball_core_main`, not
-    // in the settings document". The user's layer stays without it (manager MGR-ID rows: the id itself).
-    const config = await h.call('settings', { ns: C.core }); assert.equal(config.user?.identity?.id, undefined, JSON.stringify(config.user))
+    // R1 (the user, 2026-12-09) replaced DESIGN §20's "not in the settings document": after app ready the first
+    // load saves the generated id (kept in core's storage domain) into identity.id (manager MGR-ID rows: the id itself).
+    const saved = await savedId(h)
+    assert.match(String(saved), C.identity.generated, 'settings identity.id: ' + JSON.stringify(saved))
   })
   sys('manager tool scope holds', async () => {
     const h = await get(); await h.call('ensure'); const f = await h.call('tools')
@@ -167,12 +174,13 @@ export function registerWireCases() {
     await until(async () => { s = await h.call('snapshot'); return !s.targets?.targets.some((t) => t.targetId === added.targetId) }, C.budget.call, C.budget.poll)
     assert.equal(s.targets.targets.some((t) => t.targetId === added.targetId), false)
   })
-  sys('restart resumes exactly the same manager; user settings unchanged', async () => {
-    const h = await get(); const old = await h.call('ensure'); const config = await h.call('settings', { ns: C.core })
+  sys('restart resumes exactly the same manager and keeps the same generated identity.id in settings; user settings otherwise unchanged', async () => {
+    const h = await get(); const old = await h.call('ensure'); const id = await savedId(h); const config = await h.call('settings', { ns: C.core })
     await h.stop(); live = await bootWire({ home: h.home })
     const next = await live.call('ensure'); assert.equal(next.id, old.id); assert.equal(next.ids.length, C.one)
-    // DESIGN §20 keeps the generated id out of settings; its persistence across a restart is manager
-    // MGR-ID-ST-01. Here: the user's layer is unchanged by the restart.
+    // R1: the second load keeps the SAME generated id in the settings document (manager MGR-ID-ST-01 also checks
+    // the id core sends); the user's layer is otherwise unchanged by the restart.
+    assert.equal(await savedId(live), id, 'the restart saved another id')
     assert.deepEqual((await live.call('settings', { ns: C.core })).user, config.user)
   })
 }

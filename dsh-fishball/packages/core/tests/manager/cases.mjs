@@ -9,13 +9,15 @@
  * is down. Every case reads the facts the two boots collected.
  */
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
 import { after } from 'node:test'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { scenario } from 'fishball-test-helpers/dsh-world'
 import { startFakeTarget } from 'fishball-test-helpers/fake-connector'
 import { sleep, until } from 'fishball-test-helpers/wait'
 import { CORE_EXTENSION, NATIVE_MANAGER, coreEnv, corePackages, post } from '../support/core-world.mjs'
-import { BUDGET, CONNECT_INPUT, FISHBALL_MODEL, HTTP, IDENTITY, MCP, MODEL, OP, PERSONA, REMINDER, ROLE, RETIRED, ROUTE, TOOLS, WATCHDOG, WORLD } from './constants.mjs'
+import { BUDGET, CONNECT_INPUT, FISHBALL_MODEL, GENERATED, HTTP, IDENTITY, MCP, MODEL, OP, PERSONA, REMINDER, ROLE, RETIRED, ROUTE, TOOLS, WATCHDOG, WORLD } from './constants.mjs'
 import { personaText, startLine } from './persona.mjs'
 
 const SYS = Object.freeze({ timeout: 900000 })
@@ -25,6 +27,32 @@ const unset = (path) => ({ op: OP.unset, path: [...path] })
 /** Core's own settings namespace through DSH's settings service (the base world ops). */
 const settingsOf = (h) => h.call('settings', { ns: WORLD.core })
 const mutate = (h, ops) => h.call('mutate', { ns: WORLD.core, ops })
+/** `identity.id` as the user's layer of the settings document holds it (undefined when absent). */
+const idOf = (settings) => settings?.user?.[IDENTITY.group]?.[IDENTITY.key]
+const isSaved = (value) => typeof value === 'string' && value !== IDENTITY.blank
+/** R1: polls the settings document until `identity.id` holds a value (the save runs after app ready); answers the last value. */
+async function savedId(h) {
+  let last
+  await until(async () => isSaved(last = idOf(await settingsOf(h))), BUDGET.applyMs, BUDGET.applyPollMs)
+  return last
+}
+/** R1's negative rows: after app ready, a save that must not happen is given GENERATED.settleMs; answers the value then. */
+async function settledId(h) {
+  await sleep(GENERATED.settleMs)
+  return idOf(await settingsOf(h))
+}
+/** The warning lines of this boot (DSH's own logger records, type warn). */
+const warnings = async (h) => (await h.call('logs', { type: GENERATED.warn })).map((l) => l.text)
+/**
+ * Harness: the settings document and its folder made read-only, so DSH's settings save fails (a failed save, R1).
+ * Answers the restore, run after that boot whatever happens.
+ */
+function lockDocument(file) {
+  const dir = path.dirname(file)
+  fs.chmodSync(file, GENERATED.mode.readOnlyFile)
+  fs.chmodSync(dir, GENERATED.mode.readOnlyDir)
+  return () => { fs.chmodSync(dir, GENERATED.mode.dir); fs.chmodSync(file, GENERATED.mode.file) }
+}
 /** One manager turn (scripts optional): the model requests it made. */
 const turnOf = (h, sessionId, scripts) => h.call('turn', { sessionId, ...(scripts ? { scripts } : {}) })
 /** An ordinary new session and its first turn. */
@@ -97,6 +125,8 @@ export function registerManagerCases() {
     async (boot, f) => {
       const h = await boot()
       f.firstStart = (await h.call('info')).firstStart
+      // R1: the first load saves the generated id into the settings document once the app is ready.
+      f.savedA = await savedId(h)
       f.patchesA = await h.call('patches')
       f.settingsA = await settingsOf(h)
       // MGR-SET-ST-01: two concurrent page opens, then a third: one manager.
@@ -155,6 +185,9 @@ export function registerManagerCases() {
       // The target added in boot A is a durable record (MULTI-1 requirement 1): the same id after the restart.
       h.connectTargetId = f.targetAdded?.targetId
       f.firstStartB = (await h.call('info')).firstStart
+      // R1: the second load (same storage, the document already holding the id) keeps the SAME id, read at once and after the settle.
+      f.idB = idOf(await settingsOf(h))
+      f.idBSettled = await settledId(h)
       f.postB = await post(h, ROUTE.session)
       f.getB = await h.request(ROUTE.session)
       const id = f.postB.json?.sessionId
@@ -186,6 +219,48 @@ export function registerManagerCases() {
       await mutate(h, [set(IDENTITY.path, IDENTITY.blank)])
       f.f09.blank = await waitAgentId(h, (v) => v !== IDENTITY.longestValid && v !== null)
       await mutate(h, [unset(IDENTITY.path)])
+    },
+    // R1 (the user, 2026-12-09): boots C–G of the same home walk the save rule by the value identity.id holds at each load.
+    async (boot, f) => {
+      // C: the field emptied (unset) at the end of B → the stored id is saved again.
+      const h = await boot()
+      h.connectTargetId = f.targetAdded?.targetId
+      f.idC = await savedId(h)
+      f.connectC = await waitAgentId(h, (v) => v !== null)
+      await mutate(h, [set(IDENTITY.path, IDENTITY.user)])
+    },
+    async (boot, f) => {
+      // D: the user's own valid id at load → never overwritten.
+      const h = await boot()
+      f.idD = await settledId(h)
+      await mutate(h, [set(IDENTITY.path, IDENTITY.invalid.dot)])
+    },
+    async (boot, f) => {
+      // E: an invalid id the user set → still the user's: never overwritten.
+      const h = await boot()
+      f.idE = await settledId(h)
+      await mutate(h, [set(IDENTITY.path, IDENTITY.blank)])
+    },
+    async (boot, f) => {
+      // F: an empty string counts as empty → the stored id is saved.
+      const h = await boot()
+      f.idF = await savedId(h)
+      f.warningsF = await warnings(h)
+      f.documentPath = (await h.call('patches')).documentPath
+      // G's precondition: the field empty again at the next load.
+      await mutate(h, [set(IDENTITY.path, IDENTITY.blank)])
+      f.idBeforeG = await settledId(h)
+    },
+    async (boot, f) => {
+      // G: the settings document cannot be written → the save fails; the row works on with the stored id.
+      assert.ok(f.documentPath && fs.existsSync(f.documentPath), 'harness: DSH named no settings document: ' + f.documentPath)
+      const unlock = lockDocument(f.documentPath)
+      try {
+        const h = await boot()
+        h.connectTargetId = f.targetAdded?.targetId
+        const id = await settledId(h)
+        f.g = { id, warnings: await warnings(h), status: await h.call('snapshot'), connect: await waitAgentId(h, (v) => v !== null) }
+      } finally { unlock() }
     },
   ], { packages: corePackages(), extension: CORE_EXTENSION, env: coreEnv({ profileConfig: NATIVE_MANAGER }) })
   /** The facts, failing the case with the scenario's own error when a step failed before them. */
@@ -296,20 +371,24 @@ export function registerManagerCases() {
   })
 
   // ------------------------------------------------------------------ MGR-ID: generated identity (R-ID-10, DESIGN §20)
-  test(name('MGR-ID-EP-01', 'the first start writes no settings document and saves no identity.id into settings'), async () => {
-    const f = await read('patchesA', 'settingsA')
+  // R1 (the user, 2026-12-09) replaced "the first start saves no identity.id into settings": the settings document now holds the generated id.
+  test(name('MGR-ID-EP-01', 'the first start saves the generated id (fb- + 16 of [a-z2-7]) into the settings document\'s identity.id once the app is ready'), async () => {
+    const f = await read('savedA', 'patchesA')
     assert.equal(f.firstStart, true, 'precondition: boot A is the home\'s first start')
-    for (const file of f.patchesA.files) if (file.before !== undefined) assert.equal(file.now, file.before, file.file + ' was written at first start')
-    assert.equal(f.settingsA?.user?.[IDENTITY.group]?.[IDENTITY.key], undefined, 'identity.id was written to the settings document')
+    assert.match(String(f.savedA), IDENTITY.generated, 'settings identity.id: ' + JSON.stringify(f.savedA))
+    assert.ok(f.patchesA.files.some((file) => file.now?.includes(f.savedA)), 'no settings document file on disk holds the saved id')
   })
-  test(name('MGR-ID-EP-02', 'with identity.id unset, the id core sends (Connect agent_id) is fb- + 16 of [a-z2-7]'), async () => {
-    const f = await read('connectA', 'settingsConfigured')
+  test(name('MGR-ID-EP-02', 'with identity.id unset at start, the id core sends (Connect agent_id) is fb- + 16 of [a-z2-7] and is the one the settings document holds'), async () => {
+    const f = await read('connectA', 'settingsConfigured', 'savedA')
     assert.match(String(f.connectA.agentId), IDENTITY.generated, 'Connect answered ' + JSON.stringify(f.connectA))
-    assert.equal(f.settingsConfigured?.user?.[IDENTITY.group]?.[IDENTITY.key], undefined, 'identity.id appeared in the settings document')
+    assert.equal(f.connectA.agentId, f.savedA, 'Connect sent another id than the saved one')
+    assert.equal(idOf(f.settingsConfigured), f.savedA, 'the settings document lost the saved id')
   })
-  test(name('MGR-ID-ST-01', 'the generated id is the same after a restart of the same home'), async () => {
-    const f = await read('connectA', 'connectB')
+  test(name('MGR-ID-ST-01', 'the generated id is the same after a restart of the same home, and the settings document still holds that same id'), async () => {
+    const f = await read('connectA', 'connectB', 'savedA', 'idB', 'idBSettled')
     assert.equal(f.connectB.agentId, f.connectA.agentId)
+    assert.equal(f.idB, f.savedA, 'settings identity.id at the second load')
+    assert.equal(f.idBSettled, f.savedA, 'settings identity.id after the second load settled (a new id was saved)')
   })
   test(name('MGR-ID-ST-02', 'a user-set identity.id overrides the generated id'), async () => {
     const f = await read('connectUser')
@@ -318,6 +397,35 @@ export function registerManagerCases() {
   test(name('MGR-ID-ST-03', 'identity.id unset again: the kept generated id is used again'), async () => {
     const f = await read('connectBack', 'connectA')
     assert.equal(f.connectBack.agentId, f.connectA.agentId)
+  })
+  // R1 decision table: the value identity.id holds at a load (boots C–F of the same home) → saved or kept.
+  test(name('MGR-ID-ST-04', 'a restart with identity.id emptied (unset) saves the SAME stored id again, and core sends it'), async () => {
+    const f = await read('savedA', 'idC', 'connectC')
+    assert.equal(f.idC, f.savedA)
+    assert.equal(f.connectC.agentId, f.savedA)
+  })
+  const kept = [
+    ['valid user id', 'idD', IDENTITY.user],
+    ['invalid user id (R-ID-02 refuses it; still the user\'s value)', 'idE', IDENTITY.invalid.dot],
+  ]
+  for (const [label, key, want] of kept) {
+    test(name('MGR-ID-DT-02 ' + label, 'a load with identity.id ' + JSON.stringify(want) + ' set saves nothing: the value is never overwritten'), async () => {
+      const f = await read(key)
+      assert.equal(f[key], want)
+    })
+  }
+  test(name('MGR-ID-DT-02 empty string', 'a load with identity.id "" (empty) saves the same stored id'), async () => {
+    const f = await read('savedA', 'idF')
+    assert.equal(f.idF, f.savedA)
+  })
+  test(name('MGR-ID-EP-06', 'the settings save fails (read-only document): only a new warning is logged; the row works on (status on, Connect sends the stored id) and identity.id stays empty'), async () => {
+    const f = await read('g', 'savedA', 'warningsF', 'idBeforeG')
+    assert.equal(f.idBeforeG, IDENTITY.blank, 'precondition: identity.id empty before G')
+    assert.equal(f.g.id, IDENTITY.blank, 'the save went through the read-only document')
+    assert.equal(f.g.status?.fishball, GENERATED.statusOn, 'status: ' + JSON.stringify(f.g.status))
+    assert.equal(f.g.connect.agentId, f.savedA, 'Connect answered ' + JSON.stringify(f.g.connect))
+    const fresh = f.g.warnings.filter((text) => !f.warningsF.includes(text))
+    assert.ok(fresh.length >= 1, 'no new warning: ' + JSON.stringify(f.g.warnings.slice(-5)))
   })
 
   // ------------------------------------------------------------------ RFIX-F09: identity.id validation (R-ID-02)

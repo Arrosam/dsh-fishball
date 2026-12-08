@@ -256,6 +256,30 @@ export const IDENTITY = Object.freeze({
   idInvalid: 'id-invalid',
 })
 
+/**
+ * The generated id saved into the settings document (R1, the user 2026-12-09): once the app is ready, a load that
+ * finds `identity.id` empty ('' or absent) saves the id kept in core's storage domain `fishball_core_main`
+ * (table identity, key generated-id) through DSH's settings `mutate('fishball-core', [{op: 'set', path:
+ * ['identity', 'id'], value}])`; a set value (valid or not) is never overwritten; a failed save is only a warning.
+ */
+export const GENERATED = Object.freeze({
+  namespace: 'fishball-core',
+  /** The stored id's domain, table and key (R1 wording; the unit rows open it through openGeneratedId). */
+  store: Object.freeze({ domain: 'fishball_core_main', table: 'identity', key: 'generated-id' }),
+  /** The one mutate op of a save. */
+  op: 'set',
+  /** core's main row module and the two exported helpers (packages/core/src/main/identity.js). */
+  entry: path.join(CORE_DIR, 'src', 'main', 'identity.js'),
+  helpers: Object.freeze(['openGeneratedId', 'saveGeneratedId']),
+  /** A negative wait after app ready: how long a save that must not happen is given to (wrongly) happen. */
+  settleMs: 3000,
+  /** Harness: the settings document and its folder made read-only so a save fails (restored after the boot). */
+  mode: Object.freeze({ readOnlyFile: 0o444, readOnlyDir: 0o555, file: 0o644, dir: 0o755 }),
+  /** DSH's cordis logger type of a warning, and core's status word of a working row. */
+  warn: 'warn', statusOn: 'on',
+  tempPrefix: 'fbtest-generated-id-',
+})
+
 /** Connect inputs that reach an approval URL (R12 = B: an https CIMD URL with a path; a loopback http target). */
 export const CONNECT_INPUT = Object.freeze({
   metadataPath: Object.freeze(['connect', 'clientMetadataUrl']),

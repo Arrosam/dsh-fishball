@@ -1,6 +1,7 @@
 // fishball-core's manager area, registered once on the current DSH (fishball-test-helpers/dsh DSH_VERSION). Each
 // suite module is registration-free, one per business area; this entry registers them in order. See manager/README.md.
 import { registerManagerCases } from './manager/cases.mjs'
+import { registerGeneratedIdCases } from './manager/generated-id.mjs'
 import { registerManagerSessionCases } from './manager/manager-session.mjs'
 import { registerPendingNoticeCases } from './manager/pending-notice.mjs'
 import { registerPendingRequestCases } from './manager/pending-requests.mjs'
@@ -24,6 +25,8 @@ registerReminderStoreCases()
 registerReminderDeliveryCases()
 // F-WIRE: one booted DSH scenario (reminders, singleton, identity, model), then the persona text.
 registerManagerCases()
+// R1 (2026-12-09): the generated identity.id helpers (storage and the settings save) at unit level.
+registerGeneratedIdCases()
 registerPersonaCases()
 // UX-POLISH R1/R2 (2026-11-29) and fix-ask-user-multiselect (2026-12-01): validation and the answer summary.
 registerQuestionValidationCases()

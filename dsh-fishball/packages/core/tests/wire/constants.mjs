@@ -44,6 +44,8 @@ export const C = Object.freeze({
   members: ['manager', 'events', 'ui', 'bridge', 'attention'],
   managerMembers: ['sessionId', 'ensureSession', 'registerSetup', 'registerMailWakePolicy', 'refreshMailWakePolicy', 'mailWakeStatus', 'resumeMailWakeAfterOwnerStop', 'notify', 'userTexts'],
   modelSeam: { settingsNamespace: 'fishball-core', path: ['model'] },
+  /** R-ID-10 / R1 (the user, 2026-12-09): the generated id's form, saved into core's identity.id once the app is ready. */
+  identity: Object.freeze({ group: 'identity', key: 'id', generated: /^fb-[a-z2-7]{16}$/ }),
   routes: { callback: '/api/fishball/connect/callback' },
   status: { ok: 200, missing: 404 },
   connectStates: ['needs-configuration', 'needs-authorization', 'authorizing', 'authorized', 'failed'],
