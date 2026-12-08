@@ -7,20 +7,20 @@ import { MAIL_WORLD as F } from './manager/mail-wake-fixture.mjs'
 import { bootCore, NATIVE_MANAGER } from './support/core-world.mjs'
 
 // Requirement R2: the notify journal (notify-keys.jsonl) is not rewritten on every accepted notice once it holds more
-// than `notifyKeys` keys: it compacts only after a slack margin (about 1.25x the limit) and trims back to the limit.
+// than `notifyKeys` keys (builder's settings: noticeJournal.keys 10000, slackPercent 25: compaction above 12,500 evictable keys): it compacts only after a slack margin (about 1.25x the limit) and trims back to the limit.
 // Start-up reads are bounded; notices accepted before a restart are still deduplicated after it.
 const NOTIFY = Object.freeze({
   // ASSUMPTION (confirm in stage 2): the default limit (docs/history/plugins/instance-extension-points.md 12.5: 10,000)
   // and no per-test way to lower it. Compaction is allowed to start between SLACK.min and SLACK.max times the limit.
-  limit: 10_000, slack: { min: 1.2, max: 1.3 }, batch: 50,
+  limit: 10_000, slackPercent: 25, batch: 50,
   home: 'fbtest-notify-journal', timeout: 600_000, accepted: 'accepted', pending: 'pending',
-  duplicate: { status: 'duplicate' }, held: { status: 'held' },
+  duplicate: { status: 'duplicate' }, held: { status: 'held' }, queued: { status: 'queued' },
 })
 const options = { timeout: NOTIFY.timeout }
 const noticeOf = (key) => ({ pluginId: F.legacyId, dedupeKey: key, text: 'FBTEST journal ' + key, wake: false })
 const keyOf = (i) => `fbtest-journal:k${String(i).padStart(6, '0')}`
-const recordOf = (key, state = NOTIFY.accepted) => JSON.stringify({
-  ...noticeOf(key), state,
+const recordOf = (key, state = NOTIFY.accepted, wake = false) => JSON.stringify({
+  ...noticeOf(key), wake, state,
   message: { id: 'fbtest-id-' + key, role: 'user', content: [{ type: 'text', text: 'FBTEST journal ' + key }], source: { kind: F.noticeKind, form: 'plugin', pluginId: F.legacyId } },
 }) + '\n'
 
@@ -51,6 +51,7 @@ async function fixture(t) {
     file,
     notify: (notice) => child.call('managerNotify', notice),
     notifyBatch: (notices) => child.call('notifyBatch', { notices }),
+    idle: async () => { const { id } = await child.call('ensure'); return child.call('mailWaitIdle', { sessionId: id }) },
     journal: () => readJournal(file),
     /** Replace the journal with `lines` while DSH is stopped, then boot again. */
     async reseed(lines) {
@@ -66,7 +67,8 @@ async function fixture(t) {
   return f
 }
 
-const seed = (count, state) => Array.from({ length: count }, (_, i) => recordOf(keyOf(i), state))
+const seed = (count, state, wake = false) => Array.from({ length: count }, (_, i) => recordOf(keyOf(i), state, wake))
+const waking = (name) => ({ ...noticeOf('fbtest-journal:' + name), wake: true })
 const fresh = (from, count) => Array.from({ length: count }, (_, i) => noticeOf(`fbtest-journal:new${String(from + i).padStart(6, '0')}`))
 
 test('NOTIFY-JOURNAL-BVA: below and at the limit nothing is trimmed, and the first notices above it do not rewrite the file', options, async (t) => {
@@ -94,49 +96,50 @@ test('NOTIFY-JOURNAL-BVA: below and at the limit nothing is trimmed, and the fir
   assert.equal(keys.get(keyOf(0)), NOTIFY.accepted, 'the oldest accepted key was evicted before the slack margin')
 })
 
-test('NOTIFY-JOURNAL-ST: compaction happens once, between 1.2x and 1.3x the limit, trims back to the limit, keeps the newest keys and survives a restart', options, async (t) => {
+test('NOTIFY-JOURNAL-BVA: compaction starts exactly above limit + slack, trims back to the limit, keeps the newest keys and survives a restart', options, async (t) => {
   const f = await fixture(t)
-  const { limit, batch, slack } = NOTIFY
-  await f.reseed(seed(limit))
-  const sent = []
-  let compactions = 0
-  let lastFirst = keyOf(0)
-  for (let n = 0; n < Math.ceil(limit * (slack.max - 1) / batch) + 4 && compactions < 2; n++) {
-    const notices = fresh(sent.length, batch)
-    await f.notifyBatch(notices)
-    sent.push(...notices.map(({ dedupeKey }) => dedupeKey))
-    const { first, keys } = f.journal()
-    if (first !== lastFirst) {
-      compactions++
-      lastFirst = first
-      if (compactions === 1) {
-        // Trimmed back to the limit (a compaction triggered by the batch's last notice leaves at most this batch over it).
-        assert.ok(keys.size >= limit && keys.size <= limit + batch, `compaction left ${keys.size} keys, not the limit ${limit}`)
-        assert.ok(sent.length + limit >= limit * slack.min - batch, `compacted too early, after ${sent.length} extra keys`)
-        assert.equal(keys.has(keyOf(0)), false, 'the oldest key survived the trim')
-        assert.equal(keys.has(sent.at(-1)), true, 'the newest key was trimmed')
-      }
-    }
+  const { limit, slackPercent } = NOTIFY
+  const compactAbove = limit + Math.ceil(limit * slackPercent / 100)
+  // Only accepted, non-held (waking) notices count toward the limit, so the seed and the probes are waking ones.
+  await f.reseed(seed(compactAbove - 1, undefined, true))
+  const [at, over] = [waking('at'), waking('over')]
+  assert.deepEqual(await f.notify(at), NOTIFY.queued)
+  await f.idle()
+  let { keys, first } = f.journal()
+  assert.equal(keys.size, compactAbove, 'seed plus one is exactly at the threshold')
+  assert.equal(first, keyOf(0), 'compacted at the threshold, not above it')
+  assert.deepEqual(await f.notify(over), NOTIFY.queued)
+  await f.idle();
+  ({ keys, first } = f.journal())
+  assert.equal(keys.size, limit, 'compaction did not trim back to the limit')
+  assert.equal(keys.has(keyOf(0)), false, 'the oldest key survived the trim')
+  // compactAbove + 1 keys were held (the seed's compactAbove - 1 plus the two probes): the oldest `compactAbove + 1 - limit` go.
+  const evicted = compactAbove + 1 - limit
+  assert.equal(keys.has(keyOf(evicted)), true, 'the boundary key between evicted and kept was trimmed')
+  assert.equal(keys.has(keyOf(evicted - 1)), false, 'the newest evicted key survived')
+  assert.equal(keys.has(at.dedupeKey) && keys.has(over.dedupeKey), true, 'a newest key was trimmed')
+  for (const crash of [false, true]) {
+    for (const notice of [at, over]) assert.deepEqual(await f.notify(notice), NOTIFY.duplicate, notice.dedupeKey)
+    assert.deepEqual(await f.notify(noticeOf(keyOf(compactAbove - 2))), NOTIFY.duplicate, 'a seeded newest key')
+    await f.reboot(crash)
   }
-  assert.equal(compactions, 1, 'expected exactly one compaction while crossing the slack margin once')
-  // Dedupe: the newest keys answer duplicate, in this process and after a crash restart; the evicted oldest one does not.
-  const newest = sent.slice(-20)
-  for (const key of newest) assert.deepEqual(await f.notify(noticeOf(key)), NOTIFY.duplicate, key)
-  await f.reboot(true)
-  for (const key of newest) assert.deepEqual(await f.notify(noticeOf(key)), NOTIFY.duplicate, 'after restart ' + key)
-  assert.deepEqual(await f.notify(noticeOf(keyOf(0))), NOTIFY.held, 'an evicted key is a new notice again')
+  for (const notice of [at, over]) assert.deepEqual(await f.notify(notice), NOTIFY.duplicate, 'after restart ' + notice.dedupeKey)
+  assert.deepEqual(await f.notify({ ...noticeOf(keyOf(0)), wake: true }), NOTIFY.queued, 'an evicted key is a new notice again')
 })
 
 test('NOTIFY-JOURNAL-ST: a pending key is never evicted by compaction', options, async (t) => {
   const f = await fixture(t)
-  const { limit, batch, slack } = NOTIFY
-  const lines = seed(limit)
-  lines[0] = recordOf(keyOf(0), NOTIFY.pending) // the oldest record is unfinished work
+  const { limit, slackPercent } = NOTIFY
+  const compactAbove = limit + Math.ceil(limit * slackPercent / 100)
+  const lines = seed(compactAbove - 1, undefined, true)
+  lines[0] = recordOf(keyOf(0), NOTIFY.pending, true) // the oldest record is unfinished work, so it is not evictable
   await f.reseed(lines)
-  for (let sent = 0; sent < Math.ceil(limit * (slack.max - 1) / batch) * batch + batch; sent += batch) await f.notifyBatch(fresh(sent, batch))
+  // One evictable key is short of the threshold; three probes cross it.
+  for (const i of [0, 1, 2]) { await f.notify(waking('p' + i)); await f.idle() }
   const { keys } = f.journal()
   assert.equal(keys.has(keyOf(1)), false, 'compaction never happened, so this test proves nothing')
-  assert.equal(keys.get(keyOf(0)), NOTIFY.pending, 'a pending key was evicted')
+  // Start-up recovery may already have settled the pending record, so only its survival is asserted.
+  assert.ok(keys.has(keyOf(0)), 'a pending key was evicted')
 })
 
 test('NOTIFY-JOURNAL-EP: a journal far over the limit at start-up still boots, and its newest keys are deduplicated', options, async (t) => {
