@@ -8,7 +8,8 @@
  * - General: Fishball's model and effort, the sidebar logo with its live preview, the identity (name, id);
  * - Connections: the DSH targets (MULTI-1: add, per target its URL, its own write-only token, Connect / Cancel /
  *   Retry, Remove; a URL change to another endpoint and a removal ask first, Q07), in a hosted child the Exposed
- *   URL with its Test and the Fishball port, the quick access URL and the client metadata URL;
+ *   URL with its Test and the Fishball port, the quick access URL and the client metadata URL, and the bounds on a
+ *   target's own tool text (SEC-M1);
  * - Approvals & wake: the high-risk switch, the quiet window and largest batch, and each event type's class;
  * - Add-ons: the cards other packages register into this page's add-on slot (heartbeat, consultant, mail triage);
  * - Plugins: Fishball's own plugins with their switches.
@@ -32,6 +33,7 @@ window.__ModuleLoader__.load({
      * - `tokenRef`: a target's token entry (MULTI-0 `TARGETS.credentials`, `HOSTED_IMPORT.credentialRef`);
      * - `targets`: `fishball-shared/ui-seam` `SEAM_TARGETS`; `connectState` / `configuration`: K3a `CONNECT`;
      * - `wake`: `contracts/constants.js` `WAKE`; `highRisk`: src/asks/high-risk.js; `brand`: `SEAM_BRAND`;
+     * - `toolText`: src/bridge/constants.js `TOOL_TEXT`;
      * - `exposure`: the Quick access URL Test route (src/exposure/routes.js);
      * - `hosted`: the instance's child-side row namespace and its launch routes (IMPLEMENTATION.md, Instance).
      */
@@ -61,6 +63,7 @@ window.__ModuleLoader__.load({
         highRisk: Object.freeze(['approvals', 'highRiskNeedsUser']),
         brand: Object.freeze(['brandStyle']),
         wake: Object.freeze(['wake']),
+        toolText: Object.freeze(['toolText']),
       }),
       highRiskDefault: true,
       wake: Object.freeze({
@@ -75,6 +78,11 @@ window.__ModuleLoader__.load({
             state: 'silent', settlement: 'silent', retirement: 'silent',
           }),
         }),
+      }),
+      /** SEC-M1: src/bridge/constants.js `TOOL_TEXT` (its defaults, keep them in step; the smallest values are the n0 / n1 rules). */
+      toolText: Object.freeze({
+        descriptionChars: 'descriptionChars', schemaChars: 'schemaChars',
+        defaults: Object.freeze({ descriptionChars: 2000, schemaChars: 8000 }),
       }),
       brand: Object.freeze({ default: 'fishball', style: Object.freeze({ fishball: 'fishball', deepseek: 'deepseek' }) }),
       exposure: Object.freeze({ test: 'api/fishball/exposure/test' }),
@@ -645,21 +653,54 @@ window.__ModuleLoader__.load({
         immediate.error)
     }
 
-    function WakeCard({ card }) {
+    /**
+     * A card of whole-number settings under one config path, staged together (the wake card's numbers, SEC-M1's
+     * tool text bounds). `fields`: `{k, key, rule, unit?, data}`, `data` the field input's test attribute name;
+     * a stored value that is not a whole number shows its default from `defaults`.
+     */
+    function NumberGroupCard({ card, id, path, defaults, fields, dataset }) {
       const { kit } = card
-      const W = SHARED.wake
-      const wake = isObject(at(card.value, SHARED.path.wake)) ? at(card.value, SHARED.path.wake) : {}
-      const numberOf = (key) => (Number.isSafeInteger(wake[key]) ? String(wake[key]) : String(W.defaults[key]))
+      const stored = isObject(at(card.value, path)) ? at(card.value, path) : {}
+      const numberOf = (key) => (Number.isSafeInteger(stored[key]) ? String(stored[key]) : String(defaults[key]))
       const staged = kit.useStaged({
-        id: 'fb.card.wake',
-        values: { [W.window]: numberOf(W.window), [W.maxBatch]: numberOf(W.maxBatch) },
-        rules: { [W.window]: kit.rules.n0, [W.maxBatch]: kit.rules.n1 },
-        save: async (draft) => (await card.write([W.window, W.maxBatch].map((key) => op([...SHARED.path.wake, key], Number(draft[key]))))) || { [W.window]: card.t('saveFailed') },
+        id,
+        values: Object.fromEntries(fields.map(({ key }) => [key, numberOf(key)])),
+        rules: Object.fromEntries(fields.map(({ key, rule }) => [key, rule])),
+        save: async (draft) => (await card.write(fields.map(({ key }) => op([...path, key], Number(draft[key]))))) || { [fields[0].key]: card.t('saveFailed') },
       })
-      return h(kit.Card, { k: 'fb.card.wake', state: card.state, dirty: staged.dirty, saved: staged.saved, footer: staged.footer, 'data-fishball-wake': true },
-        h(kit.Grid, null,
-          h(kit.StagedField, { k: 'fb.quietWindow', staged, field: W.window, input: kit.NumberInput, inputProps: { unit: 's', placeholder: String(W.defaults[W.window]), disabled: card.disabled, 'data-fishball-wake-setting': W.window } }),
-          h(kit.StagedField, { k: 'fb.largestBatch', staged, field: W.maxBatch, input: kit.NumberInput, inputProps: { placeholder: String(W.defaults[W.maxBatch]), disabled: card.disabled, 'data-fishball-wake-setting': W.maxBatch } })))
+      return h(kit.Card, { k: id, state: card.state, dirty: staged.dirty, saved: staged.saved, footer: staged.footer, ...dataset },
+        h(kit.Grid, null, ...fields.map(({ k, key, unit, data }) => h(kit.StagedField, {
+          key, k, staged, field: key, input: kit.NumberInput,
+          inputProps: { ...(unit === undefined ? {} : { unit }), placeholder: String(defaults[key]), disabled: card.disabled, [data]: key },
+        }))))
+    }
+
+    function WakeCard({ card }) {
+      const W = SHARED.wake
+      const data = 'data-fishball-wake-setting'
+      return h(NumberGroupCard, {
+        card, id: 'fb.card.wake', path: SHARED.path.wake, defaults: W.defaults, dataset: { 'data-fishball-wake': true },
+        fields: [
+          { k: 'fb.quietWindow', key: W.window, rule: card.kit.rules.n0, unit: 's', data },
+          { k: 'fb.largestBatch', key: W.maxBatch, rule: card.kit.rules.n1, data },
+        ],
+      })
+    }
+
+    /**
+     * SEC-M1: the bounds on a target's own tool descriptions and input schemas before Fishball's model reads them
+     * (src/bridge/index.js).
+     */
+    function ToolTextCard({ card }) {
+      const T = SHARED.toolText
+      const data = 'data-fishball-tool-text-setting'
+      return h(NumberGroupCard, {
+        card, id: 'fb.card.toolText', path: SHARED.path.toolText, defaults: T.defaults, dataset: { 'data-fishball-tool-text': true },
+        fields: [
+          { k: 'fb.descriptionChars', key: T.descriptionChars, rule: card.kit.rules.n0, data },
+          { k: 'fb.schemaChars', key: T.schemaChars, rule: card.kit.rules.n1, data },
+        ],
+      })
     }
 
     /** Each event type's class (Wake or Quiet), staged together (the design's per-event card). */
@@ -819,7 +860,7 @@ window.__ModuleLoader__.load({
       const S = PAGE.section
       const sections = [
         { id: S.general, key: 'fb.general', render: () => [h(ModelCard, { key: 'model', card }), h(LogoCard, { key: 'logo', card }), h(IdentityCard, { key: 'identity', card })] },
-        { id: S.connections, key: 'fb.connections', render: () => h(ConnectionsSection, { card }) },
+        { id: S.connections, key: 'fb.connections', render: () => [h(ConnectionsSection, { key: 'connections', card }), h(ToolTextCard, { key: 'toolText', card })] },
         { id: S.approvals, key: 'fb.approvals', render: () => [h(ApprovalsCard, { key: 'approvals', card }), h(WakeCard, { key: 'wake', card }), h(EventsCard, { key: 'events', card })] },
         { id: S.addons, key: 'fb.addons', render: ({ registry }) => renderSlot?.(addonSlot, { registry, hosted, requestRestart: () => setRestart((current) => ({ ...current, asked: true })) }) ?? null },
         { id: S.plugins, key: 'fb.plugins', render: () => h(PluginsCard, { card }) },

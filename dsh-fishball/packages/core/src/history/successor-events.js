@@ -5,7 +5,9 @@
  *    selection, retries' provider and developer `headerSeq` resolve) and the re-seeded session state; then the title;
  * 3. the model selection after those copies, so it stays the newest choice (session.js recordedSelection);
  * 4. the inbox pending at the cut, one splice per target: DSH refuses to resume a log whose splices do not fold
- *    (dsh-agent-loop inbox.ts), and a claim in the tail may take a message queued before the cut;
+ *    (dsh-agent-loop inbox.ts), and a claim in the tail may take a message queued before the cut; then, when the
+ *    frozen log held an admitted mail notice or its mark, the mark (mail-guard.js MAIL_EXPOSURE, SEC M-1): the
+ *    checkpoint may restate a compacted notice's text, so the manager's mail guard must hold in the successor too;
  * 5. the tail from the cut, turns renumbered: current nodes as appends of their projected messages, a pruned tool/result
  *    at its original's position, the checkpoint before the turn holding the next kept node. Compaction never separates
  *    a tool/result from its call, so a tool/call travels only with its carried result.
@@ -18,6 +20,7 @@ import { foldSurface, isSurfaceEvent } from '@deepseek-ai/dsh-session'
 import { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
 import { setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 import { DIRECT, turnReducer } from '../manager/direct-reply.js'
+import { MAIL_EXPOSURE, holdsMailExposure } from '../manager/mail-guard.js'
 import { HISTORY } from './constants.js'
 import { callRoots, sourceRefs } from './coverage.js'
 import { HistoryError } from './errors.js'
@@ -35,6 +38,8 @@ const SUCCESSOR = Object.freeze({
   dropped: Object.freeze([
     EVENT.compactionStart, EVENT.compactionSummary, EVENT.compactionEnd, 'compaction/prune', EVENT.sessionTitle,
     'session/title-llm-request', EVENT.endSeed, 'session-log-deepseek/delivery-accepted', 'image/offload', DIRECT.cutover, DIRECT.reply,
+    // Written once, fresh, by the successor's own seed (step 4 of the header), never copied from the tail.
+    MAIL_EXPOSURE.type,
   ]),
   header: 'request/header',
   context: 'request/context',
@@ -224,6 +229,7 @@ export function successorEvents(frozen, { sessionId, origin, policies, model, pr
   log.head(state.copies)
   if (model !== undefined) log.add(SUCCESSOR.model, model)
   for (const [target, inserted] of state.inbox) log.add(SUCCESSOR.inbox, { target, start: 0, inserted })
+  if (holdsMailExposure(frozen)) log.record(MAIL_EXPOSURE.type, MAIL_EXPOSURE.data)
 
   const roots = callRoots(frozen)
   // A tool call, and a nested program dispatch under it, travels only with its carried result, matched by occurrence

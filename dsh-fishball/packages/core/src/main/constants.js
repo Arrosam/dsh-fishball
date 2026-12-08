@@ -9,6 +9,10 @@ import { QUICK_ACCESS_FIELD, SETTINGS } from '../settings/constants.js'
 import { MANAGER_PTC } from '../manager/ptc.js'
 import { PENDING_REQUESTS } from '../manager/pending-requests.js'
 import { HIGH_RISK } from '../asks/high-risk.js'
+import { TOOL_TEXT } from '../bridge/constants.js'
+
+/** A group's dotted setting names (`WAKE.setting`, `TOOL_TEXT.setting`) as the nested key paths `valueAt` reads. */
+const pathsOf = (setting) => Object.freeze(Object.fromEntries(Object.entries(setting).map(([key, dotted]) => [key, Object.freeze(dotted.split('.'))])))
 
 export const MAIN = Object.freeze({
   /** The row id and Cordis plugin name: also its settings namespace (SETTINGS.namespace, FISHBALL_MODEL). */
@@ -48,7 +52,9 @@ export const MAIN = Object.freeze({
     /** The high-risk approval gate (asks/high-risk.js); absent reads its default (on). */
     highRiskNeedsUser: HIGH_RISK.setting,
     /** WAKE: the batching settings, as nested paths (`WAKE.setting`'s dotted names). */
-    wake: Object.freeze(Object.fromEntries(Object.entries(WAKE.setting).map(([key, dotted]) => [key, Object.freeze(dotted.split('.'))]))),
+    wake: pathsOf(WAKE.setting),
+    /** SEC-M1: the bounds on a target's own tool text (`TOOL_TEXT.setting`'s dotted names). */
+    toolText: pathsOf(TOOL_TEXT.setting),
   }),
   /** DSH events: a volatile config change of a row (cordis-plugin-loader) and a settings document change (dsh-settings). */
   event: Object.freeze({ volatileUpdate: 'loader/volatile-update', settingsUpdated: 'settings/document-updated' }),

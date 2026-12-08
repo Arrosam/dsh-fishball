@@ -26,6 +26,10 @@
  * `silent`), the batching of events to Fishball, written by core's settings page. Read at each
  * event, so a save applies to the next event without a restart.
  *
+ * SEC-M1 (security review 2026-12-08): `toolText.descriptionChars` and `toolText.schemaChars`, the bounds on a
+ * target's own tool descriptions and input schemas before they reach Fishball's model (bridge/index.js). Read at
+ * each (re)registration of a target's tools, so a save applies at its next tools list or reconnect.
+ *
  * Single sidebar URL: `exposure.url` is gone; a stored value is an unknown key, kept and never read. The
  * Fishball port is not core's: it is the instance's own setting (dsh-instance `childPort`, owner
  * 2026-12-06), which core's page only shows.
@@ -36,6 +40,7 @@ import { WAKE } from '../../contracts/constants.js'
 import { QUICK_ACCESS_FIELD } from '../settings/constants.js'
 import { MANAGER_PTC } from '../manager/ptc.js'
 import { HIGH_RISK } from '../asks/high-risk.js'
+import { TOOL_TEXT } from '../bridge/constants.js'
 
 const text = () => Schema.string().volatile()
 /** A whole number of at least `min`; an absent or invalid stored value reads as `fallback` (`loose`). */
@@ -63,6 +68,10 @@ export const Config = Schema.object({
     classes: Schema.object(Object.fromEntries(Object.entries(WAKE.defaults.classes)
       .map(([type, word]) => [type, Schema.union(Object.values(WAKE.class)).default(word).loose()]))).volatile(),
   }),
+  // SEC-M1: the bounds on a target's own tool text (bridge/constants.js TOOL_TEXT). A malformed stored value reads
+  // as the default (`loose`), so a bad value neither stops startup nor lifts the bound.
+  toolText: Schema.object(Object.fromEntries(Object.keys(TOOL_TEXT.defaults)
+    .map((key) => [key, wholeAtLeast(TOOL_TEXT.bounds[key], TOOL_TEXT.defaults[key])]))),
 })
 
 /**

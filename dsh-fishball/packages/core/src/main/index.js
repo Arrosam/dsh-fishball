@@ -36,7 +36,7 @@ import { createAskNotices } from '../asks/notices.js'
 import { createWaitingRows } from '../asks/waiting.js'
 import { registerAskRoutes } from '../asks/routes.js'
 import { HIGH_RISK, createHighRiskGate } from '../asks/high-risk.js'
-import { LOG as BRIDGE_LOG } from '../bridge/constants.js'
+import { LOG as BRIDGE_LOG, TOOL_TEXT } from '../bridge/constants.js'
 // The Fishball branch's content of one event, the same for every target's.
 import { presentEvent as presentOf } from '../bridge/index.js'
 import { codeOf } from '../events/diagnostics.js'
@@ -99,6 +99,8 @@ export async function apply(ctx, config) {
   const logger = ctx.logger(MAIN.logger)
   const warn = (what) => (error) => logger.warn(MAIN.text.failed, what, codeOf(error))
   const setting = (key) => valueAt(config, MAIN.setting[key])
+  /** A group of settings (`MAIN.setting.wake`, `.toolText`) as one object of their current values, each `fallback[key]` when absent. */
+  const settingsOf = (paths, fallback = {}) => Object.fromEntries(Object.entries(paths).map(([key, path]) => [key, valueAt(config, path) ?? fallback[key]]))
 
   // 1. tables, and the generated id (identity.js)
   let targets, questions
@@ -136,6 +138,9 @@ export async function apply(ctx, config) {
       const info = await ctx.llm.resolveModelInfo(selection.provider, selection.model).catch(() => undefined)
       return info?.inputModalities === undefined || info.inputModalities.includes(MAIN.imageModality)
     },
+    // SEC-M1: read at each (re)registration of a target's tools (volatile fields).
+    // An absent value reads as its default, so the bound never lifts.
+    toolText: () => settingsOf(MAIN.setting.toolText, TOOL_TEXT.defaults),
     // Fishball's high-risk approval gate on every target's approval_answer (asks/high-risk.js).
     guard: createHighRiskGate({
       enabled: () => setting('highRiskNeedsUser') ?? HIGH_RISK.default,
@@ -167,7 +172,7 @@ export async function apply(ctx, config) {
     fishball: { activate: () => session.activate(), present: (event) => presentOf(event) },
     logger: ctx.logger(EVENTS_LOG.name),
     // Read at each event (volatile fields), so a save applies to the next one (WAKE).
-    batching: () => Object.fromEntries(Object.entries(MAIN.setting.wake).map(([key, path]) => [key, valueAt(config, path)])),
+    batching: () => settingsOf(MAIN.setting.wake),
   })
   ctx.effect(() => () => events.close())
   // The page's one live connection (SEAM_PAGE_STREAM), before the targets: their running sessions
