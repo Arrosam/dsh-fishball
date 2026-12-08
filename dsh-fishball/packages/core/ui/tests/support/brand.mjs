@@ -186,3 +186,20 @@ export const ACCENT = Object.freeze({
   pillText: 'rgb(255, 255, 255)',
   cards: 1,
 })
+
+/**
+ * FOOTER-LOGO (the lead's relayed requirement, 2026-12-09): fishball-page's "Fishball" entry in DSH's sidebar
+ * foot (slot sidebar.footer.action, registration id fishball-page.return, the button carrying
+ * data-fishball-nav="fishball") draws the logo theme's mark: Fishball's fish (AVATAR.fish, its body path
+ * filled currentColor, its eye filled #EC0A6E) or DSH's FishLogo primitive (DSH_MARK). Its size follows the
+ * slot's owner prop `wide` (SidebarFooterActionOwnerProps): 16 in the wide row, 18 in the rail / bar.
+ */
+export const FOOTER_LOGO = Object.freeze({
+  slot: 'sidebar.footer.action',
+  id: 'fishball-page.return',
+  hook: 'data-fishball-nav',
+  value: 'fishball',
+  bodyFill: 'currentColor',
+  eyeFill: '#EC0A6E',
+  size: Object.freeze({ wide: 16, rail: 18 }),
+})

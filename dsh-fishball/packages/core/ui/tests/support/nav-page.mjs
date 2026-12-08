@@ -142,6 +142,9 @@ function realShortcuts(page) {
  * - `primitives` (GENTLE-TOOLS avatar) extra exports of the primitives module over the stand-ins
  *   (e.g. FISH_LOGO_PATH / FISH_LOGO_VIEWBOX, which the stand-ins do not carry);
  * - `prepare(page, ctx)` runs before the page client loads (startup services such as configForms);
+ * - `owner` (FOOTER-LOGO) owner props by slot name for the other mounted slots (e.g. `sidebar.footer.action`
+ *   `{wide}`, dsh-client-ui-sidebar contract/slots.d.ts SidebarFooterActionOwnerProps); `setOwner` re-renders with new ones;
+ * - `react(React)` (FOOTER-LOGO) runs on the page's React before the page loads (e.g. brand-shell's withFishLogo);
  * - `session(method)` (UX-POLISH R3) answers the page's `/api/fishball/session` requests (GET, POST):
  *   a Response or a promise of one (a pending promise holds the lookup); the default answers the manager.
  *
@@ -155,7 +158,7 @@ function realShortcuts(page) {
  * calls), `styles()` (the text of every style rule or sheet the page mounted, through
  * `CSSStyleSheet` or a `<style>` element) and `html` (the `<html>` element's attributes).
  */
-export async function navPage(t, { lang = NAV_PAGE.langs[0], openFails = 0, holdConfig = false, failEdits = false, launcher = {}, width = NAV_PAGE.wideWidth, shell, translate, primitives: extraPrimitives = {}, prepare = () => {}, session } = {}) {
+export async function navPage(t, { lang = NAV_PAGE.langs[0], openFails = 0, holdConfig = false, failEdits = false, launcher = {}, width = NAV_PAGE.wideWidth, shell, translate, primitives: extraPrimitives = {}, prepare = () => {}, session, owner = {}, react = () => {} } = {}) {
   // Host refs: a host element with a ref gets a stable stand-in element (React's commit does the
   // same), so a component that portals into another's element (the Settings launcher into the
   // nav's seat) can find it. `createPortal(node, container)` renders an `fbtest-portal` host node
@@ -171,6 +174,7 @@ export async function navPage(t, { lang = NAV_PAGE.langs[0], openFails = 0, hold
   }
   const shim = createReactShim({ stale() {}, hostRef })
   const { React } = shim
+  react(React)
   const log = { opens: [], panels: [], openSettings: 0, fetches: [], sessionRequests: [], errors: [], registrations: [], edits: [], toggles: 0, conversationDefinitions: [], userTextRules: [] }
   const page = createBrowserSandbox({
     lang, baseURI: NAV_PAGE.baseURI,
@@ -257,6 +261,7 @@ export async function navPage(t, { lang = NAV_PAGE.langs[0], openFails = 0, hold
   let failures = openFails
   const show = (id) => { list.set(catalog(id)); current.set({ key: id }) }
   const launcherProps = { wide: false, settingsOpen: false, openSettings: () => { log.openSettings += 1 }, openOnboarding() {}, ...launcher }
+  const ownerProps = Object.fromEntries(Object.entries(owner).map(([name, props]) => [name, { ...props }]))
   const mounted = []
   const chatRenderers = new Map()
   const slots = {
@@ -269,7 +274,7 @@ export async function navPage(t, { lang = NAV_PAGE.langs[0], openFails = 0, hold
         return () => chatRenderers.delete(options.key)
       }
       mounted.push({ key, options })
-      const props = () => (options.name === NAV_PAGE.slot.launcher ? launcherProps : {})
+      const props = () => (options.name === NAV_PAGE.slot.launcher ? launcherProps : ownerProps[options.name] ?? {})
       shim.mount(key, () => React.createElement(Component, props()))
       return idempotent(() => shim.unmountRoot(key))
     },
@@ -378,6 +383,8 @@ export async function navPage(t, { lang = NAV_PAGE.langs[0], openFails = 0, hold
     documentListeners: (type) => docListeners.filter((l) => l.type === type),
     /** Re-render the launcher with other owner props (DSH re-renders the slot so). */
     setLauncher: async (props) => { Object.assign(launcherProps, props); shim.rerender(); await settle() },
+    /** FOOTER-LOGO: re-render one slot's occupants with other owner props (DSH re-renders the slot so). */
+    setOwner: async (name, props) => { ownerProps[name] = { ...ownerProps[name], ...props }; shim.rerender(); await settle() },
     /** The nav's subtree (empty when absent). */
     inNav: () => { const n = nav(); return n ? findAll([n], () => true) : [] },
     /** The main view shows `id` with no user action (LITE's drift). */

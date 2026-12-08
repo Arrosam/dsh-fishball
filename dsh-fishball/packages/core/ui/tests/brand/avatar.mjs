@@ -61,13 +61,15 @@ function settingsSection(sandbox) {
 /**
  * One Fishball page. Options: 'style' the stored brandStyle (AVATAR.absent: no field), 'forms' false
  * for a client without configForms, 'value' false for a served form with no value yet, 'section' true
- * to put a settings-section-like [data-fishball-brand] element in the same document (`p.section`).
+ * to put a settings-section-like [data-fishball-brand] element in the same document (`p.section`),
+ * 'page' further navPage options (FOOTER-LOGO: `owner`, `react`).
  */
-export async function avatarPage(t, { style = AVATAR.absent, forms = true, value = true, section: withSection = false } = {}) {
+export async function avatarPage(t, { style = AVATAR.absent, forms = true, value = true, section: withSection = false, page: pageOptions = {} } = {}) {
   const form = coreForm(value ? sectionOf(style) : undefined)
   const names = new Set()
   let section = null
   const page = await navPage(t, {
+    ...pageOptions,
     primitives: { FISH_LOGO_PATH: AVATAR.dshPath, FISH_LOGO_VIEWBOX: AVATAR.dshViewBox },
     prepare(sandbox, ctx) {
       recordWrites(sandbox.document.documentElement, names)

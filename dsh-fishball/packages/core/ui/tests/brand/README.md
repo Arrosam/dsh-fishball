@@ -1,4 +1,4 @@
-# fishball-ui.brand: Fishball's brand in DSH's sidebar (LOGO-BUTTON, LOGO-FIX, the reply avatar)
+# fishball-ui.brand: Fishball's brand in DSH's sidebar (LOGO-BUTTON, LOGO-FIX, the reply avatar, FOOTER-LOGO)
 
 Requirement: LOGO-BUTTON (take 2, relayed 2026-11-19). On the Fishball page (the hosted child DSH
 page, `<html data-fishball-page>`), fishball-ui fills DSH's `sidebar.brand.mark` and
@@ -214,6 +214,33 @@ Level: fishball-page's real client in navPage (`../support/nav-page.mjs`, its `p
 | AVATAR-ST-01 ×3 | ST | a form notification fishball ⇄ deepseek flips the attribute live, both directions, no slot re-registration; deepseek → unknown reads fishball |
 | AVATAR-ST-02 ×2 (browser) | ST | the drawn avatar follows the live change and back |
 | AVATAR-ST-03 teardown | ST | unmounting removes the attribute and the form subscription; a later change writes nothing |
+
+## FOOTER-LOGO — the Fishball footer entry draws the logo theme's mark (the lead's relayed requirement, 2026-12-09)
+
+fishball-page's "Fishball" entry in DSH's sidebar foot (slot `sidebar.footer.action`, registration id
+`fishball-page.return`, the button carrying `data-fishball-nav="fishball"`) follows the same logo setting as
+the avatar (core's `brandStyle` in `configForms.get('fishball-core')`, followed by `subscribe()`):
+
+- **Fishball** (`fishball`, absent, or any other value): Fishball's fish, one `<svg viewBox="0 0 24 24">` with
+  the body path filled `currentColor` and the eye path filled `#EC0A6E`; no `FishLogo`.
+- **DeepSeek** (`deepseek`): DSH's `FishLogo` primitive, the only drawing.
+- Size: 16 in the wide sidebar row, 18 in the rail / bar (the slot's owner prop `wide` true / false,
+  dsh-client-ui-sidebar `SidebarFooterActionOwnerProps`).
+- A form notification redraws the icon without remounting the page; `<html data-fishball-page-brand>` keeps
+  following the same value.
+
+Level: avatar.mjs's `avatarPage` (fishball-page's real client in navPage, the ConfigForm stand-in), with the
+slot's owner props (navPage `owner` / `setOwner`) and brand-shell's FishLogo drawing (navPage `react`:
+`withFishLogo` records the `size` the page passed, `data-fbtest-fishlogo-size`). Words: `FOOTER_LOGO` in
+`../support/brand.mjs`. Cases: `footer-logo-cases.mjs`.
+
+| Id | Technique | Checks |
+| --- | --- | --- |
+| FOOTER-LOGO-EP-01 ×6 | EP | fishball / absent / unknown / other case / non-string → the fish at 16 (wide); deepseek → FishLogo at 16; the page attribute reads the same theme |
+| FOOTER-LOGO-BVA-01 ×4 | BVA | fishball / deepseek × wide true → 16, wide false → 18 |
+| FOOTER-LOGO-BVA-02 ×2 | BVA, ST | per theme, re-rendering the slot wide true → false → true resizes 16 → 18 → 16 and keeps the mark |
+| FOOTER-LOGO-ST-01 ×2 | ST | wide and rail: fishball → deepseek → fishball live through the form, the mark and the attribute follow each step, no slot re-registration |
+| FOOTER-LOGO-ST-02 ×2 | ST | deepseek → unknown and deepseek → absent (no field) live: the fish, the attribute fishball |
 
 ## LOGO-FIX (fault and native-input rows)
 

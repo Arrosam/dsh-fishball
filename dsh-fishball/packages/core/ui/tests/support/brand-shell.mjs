@@ -47,7 +47,7 @@ const SHELL_DOM = Object.freeze({
  * (DSH_MARK.sizeHandle). It wraps the page's createElement before the page loads, because the
  * primitives module binds it then.
  */
-function withFishLogo(React) {
+export function withFishLogo(React) {
   const create = React.createElement
   const drawn = new WeakMap()
   const { width, height } = DSH_MARK.viewBox
