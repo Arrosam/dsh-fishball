@@ -28,8 +28,17 @@ Status: Task Board v3 (2026-12-04, `feat/taskboard-v3`), the owner-approved
 
 ## 2. Data
 
-Storage domain `fishball_task_scopes_v3` (version 1), one global value, written through one queue (a
-change starts from the previous commit; a write with an unknown outcome stops all later writes until a restart):
+Storage domain `fishball_task_scopes_v3_2` (version 1), one global value, written through one queue (a
+change starts from the previous commit; a write with an unknown outcome stops all later writes until a restart).
+A change that changes nothing writes nothing and pushes no frame: in particular a scheduler evaluation
+(§5) that moves no status, reserves or retires no notice, keeps the held stop and leaves every wake
+record value-equal hands back the same document (review 2026-12-08 F3; before, every evaluation rewrote the whole file).
+What the board shows from observed state alone is republished when it changes: session state, a target's
+connection and the manager's session. A step block over an observed waiting session is judged as the
+`blocked` / `waiting_for_owner` step the host forces (kept with the new block), whether or not an
+evaluation has stored that yet.
+
+The stored value:
 
 ```
 { revision,                         // +1 per committed change of Projects, tasks, memos, bindings or watch hooks
@@ -71,8 +80,28 @@ files one review on the task with what the owner is accepting and how they can v
 owner decides from Fishball chat’s **Waiting for you** panel.
 
 Statuses: `todo`, `in_progress`, `watching`, `blocked`, `awaiting_review`, `done`, `dropped`. New tasks start
-`todo`. Limits: title 1–200, note 0–2000, memo 1–4000, ≤ 500 tasks, ≤ 200 memos. `version` starts at
-1 and rises with every change of that task.
+`todo`. Limits: title 1–200, note 0–2000, memo 1–4000, ≤ 200 memos; tasks and saved watch hooks
+are capped by the owner's settings (Caps, below). `version` starts at 1 and rises with every change of that task.
+
+### Caps (review 2026-12-08 F1; the user chose "auto-prune oldest closed")
+
+Three settings of the row (typed, volatile, on its settings page; read at each check, so a change
+applies at the next write). Before, one 500 cap counted closed tasks and nothing was ever removed, so a
+board that had ever held 500 tasks refused every add.
+
+| Setting | Default | Rule |
+|---|---|---|
+| `maxOpenTasks` | 500 | Only open tasks (not `done`/`dropped`) count. A `taskboard_add` that would pass it is refused whole, `limit-reached` field `tasks`. Only `taskboard_add` checks it (an owner Reopen does not, as before). |
+| `maxClosedTasks` | 500 | After every write, past the cap the oldest closed tasks (by `updatedAt`, normally their close) that nothing references are removed with their activity, wake record and ended bindings. An open task is never removed. When every excess closed task is referenced, they stay until a reference ends (the next write prunes them). |
+| `maxWatchHooks` | 500 | Saving one more hook past the cap first removes the oldest saved hooks (save order) that no task's watch names, as many as needed; when too few can go, nothing is removed and the save is refused `limit-reached` field `watchHooks`. |
+
+A closed task is **referenced**, so never pruned, while: an open task or its current procedure step
+carries a dependency block on it (pending or already unlocked); an armed `taskDone` watch names it; it
+has an active binding; it is the close journal's task (`closing`, also in the commit that clears it); a
+Project deletion's claim holds it; a queued outbox notice names it; or this very write closed it (a
+close's reply always finds its task). A saved hook is **referenced** while any task's `watch` (armed, or
+fired and still on its In progress task) names its ID. Pruning is derived bookkeeping applied after
+the deletion fence, like the dependency latch, and never runs on a no-op change.
 
 ### Session state
 
@@ -176,7 +205,7 @@ attached to no task (shown, never turned into tasks). `unfinished` counts tasks 
 
 ### Saved watches
 
-`taskboard_write_watch_hook({instruction})` starts the local DSH `spawn` subagent in the manager's normal composition and saves its validated structured definition. It returns `{ok, revision, hook}` and does not arm anything. The host accepts a positive delay from each arm (`timer`), a future instant with an explicit UTC offset or epoch milliseconds (`time`), a real transition of another board task to Done (`taskDone`), or a sampled condition (`poll`). Saved definitions appear in `taskboard_read.watchHooks` and can be reused on different tasks. The board shows poll metadata, not its Bash source. The source is stored as data in the board; never embed credentials. Remote worker lifecycle subscriptions are not supported.
+`taskboard_write_watch_hook({instruction})` starts the local DSH `spawn` subagent in the manager's normal composition and saves its validated structured definition. It returns `{ok, revision, hook}` and does not arm anything. The host accepts a positive delay from each arm (`timer`), a future instant with an explicit UTC offset or epoch milliseconds (`time`), a real transition of another board task to Done (`taskDone`), or a sampled condition (`poll`). Saved definitions appear in `taskboard_read.watchHooks` and can be reused on different tasks until pruned under `maxWatchHooks` (Caps, §2). The board shows poll metadata, not its Bash source. The source is stored as data in the board; never embed credentials. Remote worker lifecycle subscriptions are not supported.
 
 Arm or replace a watch with `taskboard_update({id, status: 'watching', watch: {hookId, taskId?}, expectedVersion?})`. The target must be Todo, In progress, or Watching with no running, waiting or unknown attached session; `taskId` is required only for a `taskDone` source, which cannot be the watching task or be Done already. Fishball can inspect the arm in `task.watch`. Leaving Watching to work, block, review or close retires the arm. When a current arm fires, the task atomically becomes In progress with one durable wake cause. This uses the board's merged stop/idle delivery, not a second scheduler or session. The saved definition is not consumed.
 

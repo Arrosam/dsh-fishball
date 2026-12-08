@@ -5,7 +5,7 @@
 
 /** CORE: the fake core's names (its row, service, apiVersion) and the K1/K3 vocabulary it serves. */
 export const FAKE_CORE = Object.freeze({
-  row: 'fbtest-fake-core', service: 'fishballInstance', apiVersion: 2, stateKey: '__fbtestTaskScopesCore',
+  row: 'fbtest-fake-core', service: 'fishballInstance', apiVersion: 2, apiVersionEnv: 'FBTEST_CORE_API_VERSION', stateKey: '__fbtestTaskScopesCore',
   managerEnv: 'FBTEST_FAKE_CORE_MANAGER',
   receipt: Object.freeze({ queued: 'queued', held: 'held', duplicate: 'duplicate' }),
   noticeSource: Object.freeze({ kind: 'fishball-notice', form: 'plugin' }),

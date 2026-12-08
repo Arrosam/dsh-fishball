@@ -29,7 +29,8 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   plan review or permission) holds the task `blocked` ("Waiting for you") until the wait ends, then
   it returns to `in_progress`. A managed session may belong to only one live task. Refusals include
   the allowed statuses and a hint; the [contract](<../../dsh-fishball/docs/plugins/fishball-taskboard.md#31-status-rules-host-code-the-same-rules-for-every-manual-change>) lists the transition rules.
-- **Wakes**: Todo is passive coordinator context. Unattended In progress work and unattended blocked
+- **Wakes**: a todo task is passive coordinator context (a todo procedure step of a started task does
+  wake, above). Unattended In progress work and unattended blocked
   tasks whose hook resolved wake Fishball by their status; fired watches and the owner's Reopen and
   Send back wake it too. Every condition wakes Fishball again after each of its settled turns while it
   is idle, until the condition is resolved, at least 30 s apart (`SCHEDULE.wakeGapMs`). There are no
@@ -38,6 +39,10 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   per task only the options valid now.
 - **Blocks and watches**: A manual block requires one time, dependency, or user-feedback hook. A
   saved watch moves the task to Watching when armed, then to In progress when its condition fires.
+- **Caps** (row settings, default 500 each): `maxOpenTasks` open tasks (adding past it is refused
+  `limit-reached`); `maxClosedTasks` done/dropped tasks, past which the oldest closed tasks nothing still
+  references are removed; `maxWatchHooks` saved watch hooks, past which the oldest hooks no task's watch
+  names are removed (or the save is refused when none can go). See the contract §2 "Caps".
 - **Returns**: an attached session's `turn-finished` is the board's (no competing core wake); with an
   owner-picked Auto-update model, a returning step with auto-judge instructions is judged by one forced
   `step_transition` call (done, redo or a handoff to Fishball). Task statuses stay host rules.

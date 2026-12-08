@@ -6,7 +6,7 @@
 import { SESSION_OUTCOME } from './constants/closes.js'
 import { HOST, NAMESPACE } from './constants/host.js'
 import { SCHEDULE } from './constants/scheduling.js'
-import { CLOSED_STATUSES } from './constants/statuses.js'
+import { CLOSED_STATUSES, isClosed } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { refusal } from './input.js'
 import { activeBindings, closeBindings, sessionKey, settleProcedure, withNotice } from './tasks.js'
@@ -15,7 +15,7 @@ import { claimOf } from './projects.js'
 import { serialQueue } from './store.js'
 import { CLOSE_TEXT } from './wake.js'
 
-export const isClosed = (task) => CLOSED_STATUSES.includes(task.status)
+export { isClosed }
 const ALL = () => true
 const closePlan = (doc, taskId, select = ALL) => activeBindings(doc, taskId).filter(select)
 export const sessionOut = (binding, outcome) => ({ taskId: binding.taskId, bindingId: binding.bindingId, sessionId: binding.sessionId, targetId: binding.targetId, outcome })

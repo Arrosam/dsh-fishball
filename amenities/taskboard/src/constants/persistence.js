@@ -3,7 +3,7 @@ export const LIMITS = Object.freeze({
   titleChars: Object.freeze({ min: 1, max: 200 }),
   noteChars: Object.freeze({ min: 0, max: 2000 }),
   memoChars: Object.freeze({ min: 1, max: 4000 }),
-  tasks: 500,
+  /** The open-task, closed-task and saved-watch-hook caps are the owner's settings (src/limits.js). */
   memos: 200,
   /** Activity entries kept per task, newest first (the UI's list). */
   activity: 20,
