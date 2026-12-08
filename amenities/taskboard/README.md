@@ -33,7 +33,9 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   tasks whose hook resolved wake Fishball by their status; fired watches and the owner's Reopen and
   Send back wake it too. Every condition wakes Fishball again after each of its settled turns while it
   is idle, until the condition is resolved, at least 30 s apart (`SCHEDULE.wakeGapMs`). There are no
-  routines, daily limits or expiries.
+  routines, daily limits or expiries. Each wake (the shared `fishball-shared/wake-notice` shape) says why
+  now, what clears it (ending the turn does not), how often each task has woken Fishball in a row, and
+  per task only the options valid now.
 - **Blocks and watches**: A manual block requires one time, dependency, or user-feedback hook. A
   saved watch moves the task to Watching when armed, then to In progress when its condition fires.
 - **Returns**: an attached session's `turn-finished` is the board's (no competing core wake); with an

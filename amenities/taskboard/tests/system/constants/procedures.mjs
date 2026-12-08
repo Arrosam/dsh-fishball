@@ -28,9 +28,11 @@ export const PROCEDURE = Object.freeze({
   stepKeys: Object.freeze(['id', 'instruction', 'name', 'review', 'sessions', 'status']),
   /** The lead: delete answers {deleted: id, tasks_using: n}; list entries carry scope and tasks_using. */
   deleted: 'deleted', tasksUsing: 'tasks_using', scope: 'scope',
-  wakeText: Object.freeze({
-    procedureComplete: 'Every procedure step is done. File the review: status awaiting_review with a review payload.',
-  }),
+  /**
+   * The wake prompt optimization (2026-12-08; design §8.3 "all steps done"): the completed procedure's entry no longer has
+   * a fixed sentence; it has a "Why:" line and an option filing the review, a move to this status.
+   */
+  completeReviewStatus: 'awaiting_review',
   /** §0 UI (the lead's copy of 2026-12-06): a step review's label, the final review's Approve, the procedure line. */
   copy: Object.freeze({
     reviewStage: (n, of, step) => 'Review stage ' + n + '/' + of + ': ' + step,

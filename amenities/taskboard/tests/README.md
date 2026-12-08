@@ -3,7 +3,8 @@
 Black-box tests written from the requirements only, never from the implementation: the contract
 [docs/plugins/fishball-taskboard.md](<../../../dsh-fishball/docs/plugins/fishball-taskboard.md>) (C §n), the approved
 Task Board v3 design [docs/design/taskboard-v3/README.md](<../../../docs/design/taskboard-v3/README.md>) with its mockup,
-and the lead's v3 implementation contract of 2026-12-04 (V3). The v3 upgrade is destructive (alpha): the task tree,
+and the lead's v3 implementation contract of 2026-12-04 (V3); the board wake's text since the wake prompt optimization
+(the lead, 2026-12-08; USE-CASES.md "Wake prompt optimization"). The v3 upgrade is destructive (alpha): the task tree,
 progress, cutover / rollback, held imports, legacy shared sessions and binding-snapshot reviews were removed with their
 tests and fixtures. Cases and techniques are in [USE-CASES.md](<USE-CASES.md>); oracle values in
 [system/constants.mjs](<system/constants.mjs>) (one module per business fixture under system/constants/),

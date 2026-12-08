@@ -12,7 +12,8 @@ DSH's packages come through `importDsh`, the code under test through `importBoun
 | entry | business area |
 |---|---|
 | [scheduling.test.mjs](<scheduling.test.mjs>) | the timer and delivery: enabling settings, interval and max bounds, firing edge, open turns, late timers, other sessions, the walk to the limit, a refused send |
-| [turns.test.mjs](<turns.test.mjs>) | turn classification and replay: the decision tables on the pure fold, one real-session mixed-source case, restart reconstruction |
+| [turns.test.mjs](<turns.test.mjs>) | turn classification and replay: the decision tables on the pure fold (with D4's wake-only turns), one real-session mixed-source case, D4 on the row, restart reconstruction |
+| [text.test.mjs](<text.test.mjs>) | the heartbeat's text: heading, focus, the wake-notice "Why now" / "Clears when" lines and options A / B, the closing heartbeat_focus line |
 | [focus.test.mjs](<focus.test.mjs>) | `heartbeat_focus`, the focus file and its limit, persistence, the store's write order, the end-to-end focus walk |
 | [binding.test.mjs](<binding.test.mjs>) | the core seam (X2), disabling and disposal, the row's live settings, `src/live-settings.js` on a fixture row |
 | [cooling.test.mjs](<cooling.test.mjs>) | compaction on cooling: threshold, reasons, engines, once per cooling, stale sends |
@@ -42,8 +43,10 @@ Case names are `<ID> <row> [DSH <version>] <title>`.
 | HB-EP-04 | EP | scheduling | another session's turns neither arm, clear nor reset |
 | HB-ST-01 | ST | scheduling | a real turn mid-run resets the count |
 | HB-INT 2 | INT | scheduling | a rejected notify: warning, no retry, re-armed |
-| HB-DT-01 | DT | turns | turn classification on the fold (rows 19/20: HB-EP-05's event batches); `live` and 13 on the row |
-| HB-CAU-DT/BVA, HB-CAU-ST 7–9 | DT/BVA/ST | turns | caused vs not caused, on the fold |
+| HB-DT-01 | DT | turns | turn classification on the fold (rows 19/20: HB-EP-05's event batches); `live` and 13 on the row; row 7 (heartbeat + another plugin's notice, no tool call) is a heartbeat turn since D4 |
+| HB-D4-DT-01, HB-D4-ST-01 | DT/ST | turns | D4 (2026-12-08): another plugin's notice with no work message and no tool call keeps the count (+1 with a heartbeat notice) and moves the anchor; with a tool call, or beside work, real; on the row at the limit and for the anchor |
+| HB-TXT-EP-01 | EP | text | the heartbeat text with and without a focus (wake prompt optimization) |
+| HB-CAU-DT/BVA, HB-CAU-ST 7–9 | DT/BVA/ST | turns | caused vs not caused, on the fold (since D4 the turn X calls a tool, so an uncaused notice still makes it real) |
 | HB-BVA-04, HB-BVA-07, HB-ST-02 | BVA/ST | turns | restart edge, delay cap after the clock was set back, rebuilt count and anchor, X2 create late, reload keeps the dedupeKey |
 | HB-EP-03, HB-BVA-03 | EP/BVA | focus | the tool's callers and arguments; focus 2000/2001 code points through the tool and in a stored file |
 | HB-INT 1, 5–7, HB-UC-01 | INT/UC | focus | persistence; write order across stores of one home; the whole flow |

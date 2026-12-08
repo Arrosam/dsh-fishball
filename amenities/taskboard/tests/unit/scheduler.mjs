@@ -7,6 +7,7 @@ import { addTasks, updateTask } from '../../src/board.js'
 import { createScheduler } from '../../src/scheduler.js'
 import { emptyDoc } from '../../src/store.js'
 import { saveWatch } from '../../src/watches.js'
+import { SESSION_STATE } from './constants.mjs'
 
 /** Test data: one saved poll watch and the clock's start. */
 export const WATCH = Object.freeze({
@@ -18,6 +19,33 @@ export const WATCH = Object.freeze({
 export const START = Date.parse('2026-12-24T00:00:00Z')
 /** Test data: a transient rejection by core's notify. */
 const FAILURE = Object.freeze({ message: 'fbtest notify unavailable', code: 'fbtest-notify-unavailable' })
+
+/**
+ * The scheduler over `doc` (a board built with the board's own operations) on the injected clock, its timers mocked by
+ * the caller (`t.mock.timers`): `states` maps a session id to its state (default idle); every notify is accepted and
+ * recorded in `notices`; `restart()` replaces the scheduler over the same store (what a host restart keeps).
+ */
+export function boardScheduler(t, doc, { newId, states = {}, runPoll = async () => false } = {}) {
+  const store = memoryStore(doc)
+  const notices = []
+  let at = START
+  let scheduler
+  const make = () => {
+    scheduler = createScheduler({
+      store, now: () => at, newId, stateOf: (binding) => states[binding.sessionId] ?? SESSION_STATE.idle,
+      deliverable: () => true, notify: async (notice) => { notices.push(notice); return { ok: true } }, logger: { warn: () => {} }, runPoll,
+    })
+  }
+  make()
+  t.after(() => scheduler.dispose())
+  return {
+    store, notices, states,
+    now: () => at,
+    advance: (ms) => { at += ms; t.mock.timers.tick(ms) },
+    async evaluate(stop) { await scheduler.evaluate(stop); await setImmediate(); await scheduler.evaluate() },
+    restart: () => { scheduler.dispose(); make() },
+  }
+}
 
 export function ids() {
   let count = 0

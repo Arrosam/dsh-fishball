@@ -328,8 +328,15 @@ export function createDelivery({ ledger, fishball, logger, delay = realDelay, li
     }
   }
 
-  /** What a batch message's source says of one record (its key lets a later process settle it). */
-  const referenceOf = (record) => ({ key: record.key, eventId: record.eventId, type: record.event.type, targetId: record.event.source.targetId })
+  /**
+   * What a batch message's source says of one record (its key lets a later process settle it). An
+   * answerable event names its offer too, so the undecided-request reminder can tell a request this
+   * very turn was handed (manager/pending-requests.js) without comparing two machines' clocks.
+   */
+  const referenceOf = (record) => ({
+    key: record.key, eventId: record.eventId, type: record.event.type, targetId: record.event.source.targetId,
+    ...(typeof record.event.offer?.offerId === 'string' ? { offerId: record.event.offer.offerId } : {}),
+  })
 
   /**
    * The one message of a batch, built once and kept until handed over, so a busy agent that refuses

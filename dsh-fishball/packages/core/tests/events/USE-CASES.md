@@ -31,6 +31,7 @@ Authority: the user-approved wake-batching design relayed 2026-11-21 (items 1–
 | WAKE-EVT-EP-00 contract / no batching option | EP | WAKE.defaults = 10 s, 20, the listed classes; without `batching` a message waits the 10 s default |
 | WAKE-EVT-EP-01 <type> (9 K1 types, drift, other contributed; unit) | EP | alone: no hand-over at window − 1 ms, one at the window |
 | WAKE-EVT-EP-02 state / settlement / retirement / timer (unit); state, system | EP, ST | alone: never a turn, acked, recorded; the next wake delivery holds it; never starts or restarts the timer |
+| WAKE-EVT-EP-03 offer ids (unit) | EP (D1(a), 2026-12-08) | one batch of every answerable type, a message and a state event | each answerable event's `source.events` reference carries `offerId` = its offer's; the others carry none |
 | WAKE-EVT-DT-01 wake→silent / silent→wake / window / max batch (unit) | DT (live setting) | a changed `batching()` applies to the next event |
 | WAKE-EVT-ST-01 main | ST | events at 0, 6, 12 s → nothing at 21.999 s, one turn at 22 s with all three |
 | WAKE-EVT-BVA-01 window 0 (unit) / real clock | BVA | restart; window 0 = next idle; a real 1 s window is honoured |

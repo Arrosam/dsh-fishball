@@ -114,14 +114,18 @@ export class SessionLog {
     return claimed
   }
 
-  /** Opens a turn; unless `sources` is null (an empty turn) it claims, enters a step and admits. Returns its `end(reason)`. */
-  begin(sources) {
+  /**
+   * Opens a turn; unless `sources` is null (an empty turn) it claims, enters a step and admits; with `toolCall` (a tool
+   * name) the step then makes that one tool call (dsh-session 'tool/call'). Returns its `end(reason)`.
+   */
+  begin(sources, { toolCall } = {}) {
     const turn = this.lastTurn() + 1
     this.append(EVENT.turnStart, { turn })
     if (sources !== null) {
       const claimed = this.claim()
       this.append(EVENT.stepStart, { turn, step: 1 })
       for (const message of [...claimed, ...sources.map((s) => this.message(s))]) this.append(EVENT.userMessage, message, DSH.surface)
+      if (toolCall !== undefined) this.append(EVENT.toolCall, { turn, step: 1, callId: FIXTURE.callIdPrefix + turn, name: toolCall, arguments: FIXTURE.toolArguments })
     }
     return (reason = DSH.endReason.completed) => {
       if (sources !== null) this.append(EVENT.stepEnd, { turn, step: 1 })
@@ -129,7 +133,7 @@ export class SessionLog {
     }
   }
 
-  turn(sources, reason) { return this.begin(sources)(reason) }
+  turn(sources, reason, options) { return this.begin(sources, options)(reason) }
 
   /** Closes the turn a resumed log left open (step/end when it entered a step, then turn/end). */
   closeOpenTurn(reason = DSH.endReason.completed) {
@@ -424,7 +428,7 @@ async function openWorld(modules, home, options) {
     statusMark: () => statuses.length,
     rowStatuses: (from = 0) => statuses.slice(from).filter((s) => s.fiber === loader.resolve(rowId)?.fiber).map((s) => s.state),
     /** One whole turn on the manager (or another `log`); `sources` from TURN (null = no step). */
-    turn: (sources, { reason, log = manager.log } = {}) => written(() => log.turn(sources, reason)),
+    turn: (sources, { reason, log = manager.log, toolCall } = {}) => written(() => log.turn(sources, reason, { toolCall })),
     /** Opens a turn left open; `await .end(reason)` closes it. */
     async beginTurn(sources, log = manager.log) {
       const end = await written(() => log.begin(sources))
