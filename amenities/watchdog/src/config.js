@@ -38,7 +38,8 @@ export const LIMITS = Object.freeze([
  * starts" and "default scope"): while on, Watchdog overrides the connector's `session_start` and
  * every session started with it is briefed (src/supervise-all.js). The field keeps its old name so a
  * profile's saved choice carries over; an unset one now reads as on. A saved `defaultScope` is no
- * longer a field: the schema drops it on load.
+ * longer a field: schemastery keeps unknown keys, so it may still sit in a parsed config, but it is
+ * inert (DSH's settings service does not serve it and nothing reads it; the brief's scope is fixed).
  */
 // No description: the owner writes the settings' words (no model-written UI text).
 export const SUPERVISE_SETTING = Object.freeze({ field: 'superviseAllStarts', defaultValue: true })

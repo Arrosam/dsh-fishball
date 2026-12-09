@@ -82,7 +82,8 @@ override({
 
 - One setting, `superviseAllStarts` ("Supervise new sessions", default on; the owner, 2026-12-09,
   replacing "supervise all starts" (default off) and `defaultScope`). A saved `defaultScope` is
-  dropped by the schema on load; a saved `superviseAllStarts` keeps its value.
+  inert (not served, never read; schemastery keeps the unknown key in a parsed config); a saved
+  `superviseAllStarts` keeps its value.
 - While on (and Watchdog is enabled), Watchdog registers a `session_start` override with the
   `afterManaged` stage only: a managed session is briefed for its manager with purpose = title and
   message, shortened, and no scope. A refused brief (for example `conflict`) changes
