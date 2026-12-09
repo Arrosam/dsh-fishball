@@ -102,7 +102,13 @@ export async function apply(ctx, config) {
     disposers.push(...registerPanels({ instance, current, store, onBoard, stateOf, now, logger }))
     const scheduler = createScheduler({
       store, stateOf, deliverable, now, newId, logger, settled: () => idleWake.quiet(),
-      notify: (input) => instance.manager.notify(input),
+      notify: async (input) => {
+        const receipt = await instance.manager.notify(input)
+        // A wake core accepted starts a Fishball turn: until it ends Fishball is not idle, so an earlier stop is
+        // superseded (that turn's end brings its own), as a turn start does; also before its turn/start arrives.
+        if (input.wake) { idleWake.turnStarted(); idleWake.cancel() }
+        return receipt
+      },
       runPoll: createWatchRunner({ newId, context: () => !disposed && current() && live?.status === HOST.idle && pollContext
         && instance.manager.sessionId?.() === pollContext.agent.session.id ? pollContext : undefined }),
     })
