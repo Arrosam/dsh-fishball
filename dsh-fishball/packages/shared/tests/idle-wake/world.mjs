@@ -11,7 +11,9 @@
  * - ['advance', ms] runs every fake timer due within ms, in order, then the clock reads +ms;
  * - ['clock', ms]  moves the clock by ms WITHOUT running timers (a timer still pending);
  * - ['count']      records how many times onDue has been called so far;
- * - ['still']      records still() of the latest firing (null when none fired).
+ * - ['still']      records still() of the latest firing (null when none fired);
+ * - ['again']      calls again() of the latest firing (dd5a24e8);
+ * - ['quiet']      records the controller's quiet() (dd5a24e8).
  */
 import { createIdleWake } from 'fishball-shared/idle-wake'
 
@@ -56,7 +58,7 @@ export class FakeClock {
 
 /**
  * Run `steps` against a fresh createIdleWake. `gapMs` omitted → the subject's default gap.
- * Returns { fires: [[payload, at, dueAt]] (times relative to T0), counts, stills, unrefs }.
+ * Returns { fires: [[payload, at, dueAt]] (times relative to T0), counts, stills, quiets, unrefs }.
  */
 export function runScript({ steps, gapMs, plainHandles = false }) {
   const clock = new FakeClock({ plainHandles })
@@ -64,6 +66,7 @@ export function runScript({ steps, gapMs, plainHandles = false }) {
   const fires = []
   const counts = []
   const stills = []
+  const quiets = []
   let latest = null
   const options = {
     onDue: (event) => {
@@ -88,7 +91,9 @@ export function runScript({ steps, gapMs, plainHandles = false }) {
     clock: (ms) => { clock.now += ms },
     count: () => counts.push(fires.length),
     still: () => stills.push(latest ? latest.still() : null),
+    again: () => latest.again(),
+    quiet: () => quiets.push(wake.quiet()),
   }
   for (const [op, arg] of steps) run[op](arg)
-  return { fires, counts, stills, unrefs: clock.unrefs }
+  return { fires, counts, stills, quiets, unrefs: clock.unrefs }
 }

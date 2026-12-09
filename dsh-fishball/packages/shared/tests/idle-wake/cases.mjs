@@ -16,12 +16,14 @@
  * - IW-DT-01: at the gap's end: requested? ended? open? idle? cancelled? disposed?;
  * - IW-DT-02: poke's conditions;
  * - IW-ST-01: request → turnStarted → turnEnded → fire, cancel, dispose, a second request;
- * - IW-ST-02: still() through the states after a firing.
+ * - IW-ST-02: still() through the states after a firing;
+ * - IW-ST-03: again() of a firing: the same payload after the next turn, unless requested or cancelled since;
+ * - IW-DT-03: quiet().
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import * as subject from 'fishball-shared/idle-wake'
-import { AT_DUE, DUE_AT, EXPORTS, GAP_EDGES, IDLE_WAKE_VALUE, METHODS, PARTITIONS, POKE, STILL, TRANSITIONS } from './constants.mjs'
+import { AGAIN, AT_DUE, DUE_AT, EXPORTS, GAP_EDGES, IDLE_WAKE_VALUE, METHODS, PARTITIONS, POKE, QUIET, STILL, TRANSITIONS } from './constants.mjs'
 import { runScript } from './world.mjs'
 import { PublishedModule, assertDeepFrozen } from '../support/module.mjs'
 import { assertTable } from '../support/table.mjs'
@@ -78,4 +80,8 @@ export function registerIdleWakeCases() {
     assertTable(TRANSITIONS, observe))
   caseTest('IW-ST-02', 'still', 'still() is true only while not disposed, no turn started since the firing and idle', () =>
     assertTable(STILL, (row) => runScript(row).stills))
+  caseTest('IW-ST-03', 'again', 'again() re-requests the fired payload for after the next turn end + gap, unless request() or cancel() was called since that firing', () =>
+    assertTable(AGAIN, observe))
+  caseTest('IW-DT-03', 'quiet', 'quiet() is true iff no turn is open, a turn has ended, the gap since it has passed and the caller is idle', () =>
+    assertTable(QUIET, (row) => runScript(row).quiets))
 }

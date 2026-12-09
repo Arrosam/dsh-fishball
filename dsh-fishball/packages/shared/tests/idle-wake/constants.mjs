@@ -13,6 +13,10 @@
  *   now ≥ dueAt, isIdle()); cancel withdraws; nothing fires after dispose; still() is true only while
  *   not disposed, no turn started since that firing, no turn open and isIdle(); the timer handle is
  *   unref'd when it has unref.
+ * - The review update (the lead, dd5a24e8): onDue also gets again(): it re-requests the same payload
+ *   (fired after the next turn end + gap) unless request() or cancel() was called since that firing;
+ *   the controller has quiet(): true iff no turn open, a turn has ended, now() ≥ latest end + gap and
+ *   isIdle().
  * - The lead's worked example: a wake accepted at t, a turn t..t+50 s → the next wake not before
  *   t+80 s; a turn ending 29 999 ms ago → no wake yet, at 30 000 ms → the wake.
  *
@@ -24,7 +28,7 @@ export const EXPORTS = Object.freeze(['IDLE_WAKE', 'idleDueAt', 'createIdleWake'
 /** IW-R: IDLE_WAKE, exactly (the owner's board gap of 2026-12-05). */
 export const IDLE_WAKE_VALUE = Object.freeze({ gapMs: 30_000 })
 /** IW-R: the controller's methods. */
-export const METHODS = Object.freeze(['turnStarted', 'turnEnded', 'request', 'cancel', 'poke', 'dispose'])
+export const METHODS = Object.freeze(['turnStarted', 'turnEnded', 'request', 'cancel', 'poke', 'dispose', 'quiet'])
 
 const rows = (list) => Object.freeze(list.map((row) => Object.freeze(row)))
 const GAP = IDLE_WAKE_VALUE.gapMs
@@ -215,4 +219,39 @@ export const STILL = rows([
     steps: [['end', 0], ['request', 'a'], ['advance', GAP], ['request', 'b'], ['still'], ['cancel'], ['still']],
     expected: [true, true],
   },
+])
+
+/** The prefix of every again() row: 'a' fired at the gap, then a turn starts at 31 s. */
+const FIRED_THEN_TURN = Object.freeze([['end', 0], ['request', 'a'], ['advance', GAP], ['advance', 1_000], ['start']])
+
+/** IW-ST-03: again() of a firing (dd5a24e8). */
+export const AGAIN = rows([
+  {
+    label: 'again() during the next turn: the same payload fires a gap after that turn ends (35 s → 65 s)',
+    steps: [...FIRED_THEN_TURN, ['again'], ['advance', 4_000], ['end', 35_000], ['advance', GAP - 1], ['count'], ['advance', 1], ['advance', HOUR]],
+    expected: { counts: [1], fires: [fire('a', GAP), fire('a', 35_000 + GAP)] },
+  },
+  {
+    label: 'a newer request since the firing: again() changes nothing, only the newer one fires',
+    steps: [...FIRED_THEN_TURN, ['request', 'b'], ['again'], ['advance', 4_000], ['end', 35_000], ['advance', HOUR]],
+    expected: { counts: [], fires: [fire('a', GAP), fire('b', 35_000 + GAP)] },
+  },
+  {
+    label: 'cancel() since the firing (the owner\'s Stop): again() does not undo it',
+    steps: [...FIRED_THEN_TURN, ['cancel'], ['again'], ['advance', 4_000], ['end', 35_000], ['advance', HOUR]],
+    expected: { counts: [], fires: [fire('a', GAP)] },
+  },
+  {
+    label: 'disposed: again() fires nothing',
+    steps: [...FIRED_THEN_TURN, ['dispose'], ['again'], ['advance', 4_000], ['end', 35_000], ['advance', HOUR]],
+    expected: { counts: [], fires: [fire('a', GAP)] },
+  },
+])
+
+/** IW-DT-03: quiet() — no turn open, a turn ended, the gap passed since it, idle (no request needed). */
+export const QUIET = rows([
+  { label: 'no turn ended yet → false', steps: [['advance', HOUR], ['quiet']], expected: [false] },
+  { label: 'ended, 29 999 ms later → false; at 30 000 ms → true (no request)', steps: [['end', 0], ['advance', GAP - 1], ['quiet'], ['advance', 1], ['quiet']], expected: [false, true] },
+  { label: 'the gap passed, then a turn opens → false; it ends → false until a gap after that end', steps: [['end', 0], ['advance', GAP], ['quiet'], ['start'], ['quiet'], ['advance', 5_000], ['end', GAP + 5_000], ['quiet'], ['advance', GAP], ['quiet']], expected: [true, false, false, true] },
+  { label: 'the gap passed but the caller is not idle → false; idle again → true', steps: [['end', 0], ['advance', GAP], ['idle', false], ['quiet'], ['idle', true], ['quiet']], expected: [false, true] },
 ])
