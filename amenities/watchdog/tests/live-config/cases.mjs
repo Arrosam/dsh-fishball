@@ -12,7 +12,7 @@
  */
 import assert from 'node:assert/strict'
 import { assertField, fieldsOf, servedNamespace } from 'dsh-connector-test-helpers/dsh/settings-schema'
-import { ALL_FIELDS, FIELDS, FIXTURE, MODEL_FIELD, START_FIELDS, TIME, WATCHDOG } from './constants.mjs'
+import { ALL_FIELDS, FIELDS, FIXTURE, MODEL_FIELD, REMOVED_FIELD, START_FIELDS, TIME, WATCHDOG } from './constants.mjs'
 import { caseTest, rowModule, storedBrief, watchdogWorld } from './world.mjs'
 
 const S = TIME.secondMs
@@ -49,7 +49,7 @@ export function registerWatchdogLiveConfigCases(sdk) {
   // ============================================================================================
   // R2: the schema
 
-  caseTest(sdk, 'WD-LC-SC-01', 'schema', 'Config exposes ordered volatile model, numeric and session-start fields with defaults and input boundaries', async () => {
+  caseTest(sdk, 'WD-LC-SC-01', 'schema', 'Config exposes ordered volatile model, numeric fields and superviseAllStarts (default on) with defaults and input boundaries; no defaultScope', async () => {
     const { Config } = await rowModule(sdk)
     const fields = fieldsOf(Config)
     assert.deepEqual(Object.keys(fields), ALL_FIELDS)
@@ -65,11 +65,29 @@ export function registerWatchdogLiveConfigCases(sdk) {
       }
     }
     for (const field of START_FIELDS) {
-      assertField(fields[field.name], { ...field, volatile: true, absent: ['description'] }, field.name)
+      assertField(fields[field.name], { ...field, volatile: true }, field.name)
       assert.equal(Config({})[field.name].get(), field.default, field.name + ' default')
     }
+    assert.equal(fields[REMOVED_FIELD], undefined, REMOVED_FIELD + ' is not in the schema')
   })
-  caseTest(sdk, 'WD-LC-SC-02', 1, 'DSH\'s settings service serves the dsh-connector-watchdog namespace with model, all four limit fields and the two session-start fields', async () => {
+  // ST of a stored choice across the change: explicit false stays off, explicit true stays on, unset reads on.
+  for (const [stored, expected] of [[false, false], [true, true], [undefined, true]]) {
+    caseTest(sdk, 'WD-LC-SC-03', 'stored ' + show(stored), `a stored superviseAllStarts ${show(stored)} parses as ${expected}`, async () => {
+      const { Config } = await rowModule(sdk)
+      const raw = stored === undefined ? {} : { superviseAllStarts: stored }
+      assert.equal(Config(raw).superviseAllStarts.get(), expected)
+    })
+  }
+  // EP of a stored defaultScope: empty, blank and a real scope are all dropped, alone or beside the switch.
+  for (const scope of ['', '   ', 'Read files under /work']) {
+    caseTest(sdk, 'WD-LC-SC-04', 'defaultScope ' + show(scope), `a stored defaultScope ${show(scope)} parses without throwing and is dropped; the stored switch keeps its value`, async () => {
+      const { Config } = await rowModule(sdk)
+      const parsed = Config({ [REMOVED_FIELD]: scope, superviseAllStarts: false })
+      assert.equal(REMOVED_FIELD in parsed, false, REMOVED_FIELD + ' kept: ' + show(parsed[REMOVED_FIELD]))
+      assert.equal(parsed.superviseAllStarts.get(), false)
+    })
+  }
+  caseTest(sdk, 'WD-LC-SC-02', 1, 'DSH\'s settings service serves the dsh-connector-watchdog namespace with model, all five limit fields and superviseAllStarts (default on), without defaultScope', async () => {
     const { Config } = await rowModule(sdk)
     const raw = { minCheckIntervalSeconds: FIXTURE.interval.first }
     const view = await servedNamespace(sdk, { id: WATCHDOG.name, Config, raw })
@@ -78,6 +96,14 @@ export function registerWatchdogLiveConfigCases(sdk) {
     assert.equal(view.value.minCheckIntervalSeconds, FIXTURE.interval.first)
     for (const f of [...FIELDS.slice(1), ...START_FIELDS]) assert.equal(view.value[f.name], f.default, f.name)
     assert.deepEqual(view.user, raw, 'the user layer holds what the user set')
+  })
+  caseTest(sdk, 'WD-LC-SC-02', 2, 'a profile that stored defaultScope and superviseAllStarts false: the namespace serves superviseAllStarts false and no defaultScope', async () => {
+    const { Config } = await rowModule(sdk)
+    const raw = { superviseAllStarts: false, [REMOVED_FIELD]: 'Read files under /work' }
+    const view = await servedNamespace(sdk, { id: WATCHDOG.name, Config, raw })
+    assert.ok(view, 'the namespace is served')
+    assert.equal(view.value.superviseAllStarts, false)
+    assert.equal(REMOVED_FIELD in view.value, false, 'served ' + REMOVED_FIELD + ': ' + show(view.value[REMOVED_FIELD]))
   })
 
   // ============================================================================================

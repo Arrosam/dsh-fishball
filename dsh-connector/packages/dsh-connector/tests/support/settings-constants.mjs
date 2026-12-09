@@ -120,7 +120,12 @@ export const WORD = Object.freeze({
   copied: 'Copied',
   version: 'Version', packageLabel: 'Package', readme: 'Show README', unavailable: 'Unavailable',
   patrol: 'Patrol interval', judgeTime: 'Judgement time limit', msgs: 'Messages per check', bytes: 'Bytes per check',
-  superviseAll: 'Supervise all starts', defaultScope: 'Default scope', judgeModel: 'Judge model',
+  /** "Supervise new sessions" (the owner, 2026-12-09) replaced "Supervise all starts" and the "Default scope" row, which is never shown. */
+  superviseAll: 'Supervise new sessions', superviseAllZh: '监督新会话', removedScope: 'Default scope', judgeModel: 'Judge model',
+  superviseAllTip: Object.freeze({
+    en: 'On: session_start is overridden so every new session is supervised, with its title and message as purpose. Default on.',
+    zh: '开启：覆盖 session_start，每个新会话都受监督，以其标题和消息为目的。默认开启。',
+  }),
   metadataUrl: 'Client metadata URL', port: 'Port', dshName: 'DSH name',
   invalid: Object.freeze({ range: (min, max) => min + '–' + max, n1: '≥ 1', useHttps: 'Use https', notUrl: 'Not a URL', noUser: 'No user or password' }),
   discardQ: 'Discard changes?', keep: 'Keep editing', readOnly: 'Read-only', add: 'Add', remove: 'Remove',

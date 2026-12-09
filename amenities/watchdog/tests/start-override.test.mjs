@@ -1,12 +1,15 @@
 /**
  * Watchdog's session_start override (docs/design/connector-tool-override, "Watchdog"; relayed seam:
- * createWatchdog(…).startOverride) over tests/world.mjs. With superviseAllStarts on it is
- * `{tool: 'session_start', stages: {afterManaged}}`, nothing else; off it is undefined. The stage
- * briefs a managed session exactly as watchdog_brief would for call.principal.key: purpose = the
- * trimmed title and message joined by a newline, cut to 500 code points (the last an ellipsis when
- * cut), scope = defaultScope trimmed. Unmanaged, or a refused brief, changes nothing and never throws.
+ * createWatchdog(…).startOverride) over tests/world.mjs. "Supervise new sessions" (the owner,
+ * 2026-12-09): with superviseAllStarts true or unset it is `{tool: 'session_start', stages:
+ * {afterManaged}}`, nothing else; only an explicit false makes it undefined. The stage briefs a
+ * managed session exactly as watchdog_brief would for call.principal.key: purpose = the trimmed title
+ * and message joined by a newline, cut to 500 code points (the last an ellipsis when cut), scope = ""
+ * always (defaultScope is gone; a config still carrying one is ignored). Unmanaged changes nothing; a
+ * refused brief changes nothing, never throws and is logged.
  * Techniques: Decision Table (setting → definition; managed × who manages × existing brief → effect),
- * Boundary Value Analysis (purpose length 499 / 500 / 501 code points, astral and BMP), EP (scope).
+ * Boundary Value Analysis (purpose length 499 / 500 / 501 code points, astral and BMP), EP (a stale
+ * defaultScope: unset, blank, non-empty → scope "").
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -20,7 +23,8 @@ const ELLIPSIS = '…'
 const NEWLINE = '\n'
 const START = Object.freeze({ folder: '/work/login', title: 'Login fix', message: 'Fix the login bug', attachments: Object.freeze([]) })
 const NAMES = Object.freeze({ [P]: 'Ops', [Q]: 'Board' })
-const on = (extra = {}) => ({ superviseAllStarts: true, ...extra })
+/** A config that still carries the removed defaultScope (a profile saved before 2026-12-09). */
+const stale = (scope) => ({ defaultScope: scope })
 
 /** The stage as the connector runs it after `principal` started a session with `args`. */
 function runStage(w, { managed = true, principal = P, args = START } = {}) {
@@ -32,21 +36,30 @@ const assertUntouched = (w, label) => assert.deepEqual([w.store.get(ROOT), w.cla
 /** `count` code points of `ch`. */
 const points = (ch, count) => ch.repeat(count)
 
-test('DT: superviseAllStarts on → {tool: session_start, stages: {afterManaged}} with no before, after or replace; off or unset → undefined', async (t) => {
-  const w = await watchdogWorld(t, { config: on() })
-  const def = w.wd.startOverride
-  assert.equal(def.tool, START_TOOL)
-  assert.deepEqual(Object.keys(def.stages), [STAGE])
-  assert.equal(typeof def.stages[STAGE], 'function')
-  for (const hook of ['before', 'after', 'replace']) assert.equal(def[hook], undefined, hook)
-  for (const config of [{ superviseAllStarts: false }, {}]) assert.equal((await watchdogWorld(t, { config })).wd.startOverride, undefined, JSON.stringify(config))
+// DT: [label, config, defined].
+const SETTINGS = Object.freeze([
+  ['true', { superviseAllStarts: true }, true],
+  ['unset (default on)', {}, true],
+  ['undefined', { superviseAllStarts: undefined }, true],
+  ['unset, a stale defaultScope', stale('tests only'), true],
+  ['false', { superviseAllStarts: false }, false],
+])
+test('DT: superviseAllStarts true, unset or undefined → {tool: session_start, stages: {afterManaged}} with no before, after or replace; only false → undefined', async (t) => {
+  for (const [label, config, defined] of SETTINGS) {
+    const def = (await watchdogWorld(t, { config })).wd.startOverride
+    if (!defined) { assert.equal(def, undefined, label); continue }
+    assert.equal(def?.tool, START_TOOL, label)
+    assert.deepEqual(Object.keys(def.stages), [STAGE], label)
+    assert.equal(typeof def.stages[STAGE], 'function', label)
+    for (const hook of ['before', 'after', 'replace']) assert.equal(def[hook], undefined, label + ': ' + hook)
+  }
 })
 
-test('UC: managed → briefed for the calling manager as watchdog_brief would: purpose "<title>\\n<message>", scope defaultScope trimmed; claimed and its patrol armed', async (t) => {
-  const w = await watchdogWorld(t, { config: on({ defaultScope: '  tests only  ' }) })
+test('UC: managed, setting unset → briefed for the calling manager as watchdog_brief would: purpose "<title>\\n<message>", scope ""; claimed and its patrol armed', async (t) => {
+  const w = await watchdogWorld(t)
   await runStage(w, { args: { ...START, title: '  ' + START.title + ' ', message: '\t' + START.message + '  ' } })
   const brief = w.store.get(ROOT)
-  assert.deepEqual([brief?.principalKey, brief?.purpose, brief?.scope, brief?.paused], [P, START.title + NEWLINE + START.message, 'tests only', false])
+  assert.deepEqual([brief?.principalKey, brief?.purpose, brief?.scope, brief?.paused], [P, START.title + NEWLINE + START.message, '', false])
   assert.equal(w.claims(), true)
   assert.deepEqual([...w.timers.pending.values()], [CONFIG.minCheckIntervalSeconds * MS])
   // As a watchdog_brief brief: that manager's own tools now see it.
@@ -54,8 +67,8 @@ test('UC: managed → briefed for the calling manager as watchdog_brief would: p
   assert.equal((await w.call(TOOL.refine, { scope: 'x' })).ok, true)
 })
 
-test('EP: defaultScope unset → scope ""; whitespace only → ""', async (t) => {
-  for (const config of [on(), on({ defaultScope: '   ' })]) {
+test('EP: a config carrying a stale defaultScope (unset, empty, blank, non-empty; switch unset or true) → scope "" always', async (t) => {
+  for (const config of [{}, stale(''), stale('   '), stale('  tests only  '), { superviseAllStarts: true, ...stale('Read files under /work') }]) {
     const w = await watchdogWorld(t, { config })
     await runStage(w)
     assert.equal(w.store.get(ROOT)?.scope, '', JSON.stringify(config))
@@ -76,7 +89,7 @@ const LENGTHS = Object.freeze([
 ])
 test('BVA: the purpose is cut to 500 code points, its last one an ellipsis, only when longer', async (t) => {
   for (const [label, title, message, expected] of LENGTHS) {
-    const w = await watchdogWorld(t, { config: on() })
+    const w = await watchdogWorld(t)
     await runStage(w, { args: { ...START, title, message } })
     const purpose = w.store.get(ROOT)?.purpose
     assert.equal(purpose, expected, label)
@@ -84,33 +97,36 @@ test('BVA: the purpose is cut to 500 code points, its last one an ellipsis, only
   }
 })
 
-// DT: the stage changes nothing and resolves: [label, world options, stage options, prepare(w)].
+// DT: the stage changes nothing and resolves: [label, world options, stage options, prepare(w), refused brief (logged)].
 const UNCHANGED = Object.freeze([
-  ['managed: false', {}, { managed: false }, undefined],
-  ['another principal manages the session (forbidden)', { manager: Q }, {}, undefined],
-  ['nobody manages the session (forbidden)', {}, {}, (w) => { w.state.manager = undefined }],
-  ['no connector services (forbidden)', {}, {}, (w) => w.disconnect()],
+  ['managed: false', {}, { managed: false }, undefined, false],
+  ['another principal manages the session (forbidden)', { manager: Q }, {}, undefined, true],
+  ['nobody manages the session (forbidden)', {}, {}, (w) => { w.state.manager = undefined }, true],
+  ['no connector services (forbidden)', {}, {}, (w) => w.disconnect(), true],
 ])
-test('DT: unmanaged, managed by another, or no services → nothing briefed, claimed or armed; the stage resolves', async (t) => {
-  for (const [label, options, stage, prepare] of UNCHANGED) {
-    const w = await watchdogWorld(t, { ...options, config: on() })
+test('DT: unmanaged → nothing; managed by another, by nobody, or no services → refused: nothing briefed, claimed or armed, logged; the stage resolves', async (t) => {
+  for (const [label, options, stage, prepare, refused] of UNCHANGED) {
+    const w = await watchdogWorld(t, options)
     prepare?.(w)
     await assert.doesNotReject(runStage(w, stage), label)
     assertUntouched(w, label)
+    if (refused) assert.ok(w.logs.length > 0, label + ': the refusal is logged')
   }
 })
 
-test('DT: the manager already briefed the session (conflict) → its brief stays as it was; the stage resolves', async (t) => {
-  const w = await watchdogWorld(t, { config: on({ defaultScope: 'other scope' }) })
+test('DT: the manager already briefed the session (conflict) → its brief stays as it was; the stage resolves and logs', async (t) => {
+  const w = await watchdogWorld(t, { config: stale('other scope') })
   assert.equal((await w.brief({ scope: 'mine' })).ok, true)
   const before = structuredClone(w.store.get(ROOT))
+  const logged = w.logs.length
   await assert.doesNotReject(runStage(w))
   assert.deepEqual(w.store.get(ROOT), before)
   assert.equal(w.claims(), true)
+  assert.ok(w.logs.length > logged, 'the refused brief is logged')
 })
 
 test('DT: a brief of an earlier manager is replaced by the current manager\'s, as watchdog_brief replaces it', async (t) => {
-  const w = await watchdogWorld(t, { manager: Q, config: on() })
+  const w = await watchdogWorld(t, { manager: Q })
   assert.equal((await w.brief({}, Q)).ok, true)
   w.state.manager = P
   await runStage(w)

@@ -29,9 +29,14 @@ new interval after the change, without a DSH restart and without remounting the 
 
 | Id | Technique | Rows | What it proves |
 | --- | --- | --- | --- |
-| WD-LC-SC-01 | EP | order, model, one per limit field | `model` (volatile object `{provider, model, reasoningEffort}`) followed by the four natural limit fields, in order, with defaults, bounds and descriptions |
+| WD-LC-SC-01 | EP | order, model, one per limit field | `model` (volatile object `{provider, model, reasoningEffort}`) followed by the five natural limit fields, in order, with defaults, bounds and descriptions, then `superviseAllStarts` (volatile boolean, default true); no `defaultScope` field |
 | WD-LC-BVA-01 | BVA | one per field | min and max accepted, min−1, max+1 and a fraction refused, unset → default |
-| WD-LC-SC-02 | EP | 1 | DSH's settings service serves the namespace with `model` and all four limit fields and the user layer |
+| WD-LC-SC-02 | EP | 1–2 | DSH's settings service serves the namespace with `model`, all limit fields, `superviseAllStarts` (true when unset) and the user layer; a profile that stored `defaultScope` and `superviseAllStarts: false` is served `false` and no `defaultScope` |
+| WD-LC-SC-03 | ST | false, true, unset | a stored `superviseAllStarts` carries over: false stays off, true stays on, unset reads on (the owner, 2026-12-09) |
+| WD-LC-SC-04 | EP | "", blank, a scope | parsing a config with a stored `defaultScope` does not throw and drops it; the stored switch keeps its value |
+| WD-OVR-DT | DT | 9 | `superviseAllStarts` (on / off / unset; a stale `defaultScope`) × model × override service (v1 / none / v2) → the one stage-only `session_start` override registered or not ([override-registration.test.mjs](<override-registration.test.mjs>)) |
+| WD-OVR-ST | ST | live switch, model cleared | unset (registered) → off (disposed) → on → unset (one registered) → off, live on the same fiber; the model cleared disposes it |
+| WD-OVR-UC | UC | 1 | the registered stage (setting unset, a stale `defaultScope` stored) briefs a managed session for the calling manager, purpose `<title>\n<message>` trimmed, scope `""` |
 | WD-LC-ST-01 | ST | 1–4 | armed(600) → change(900) → patrol 900 s after the change, not at 600; then every 900 s; a shorter interval too; same fiber, tools and brief kept |
 | WD-LC-EP-01 | EP | 1–2 | the read bounds changed live reach the next patrol; defaults 1740 s / 8 / 8192 (when a model is configured) |
 | WD-LC-BVA-02 | BVA | 1–5 | live 60 and 86400 applied; 59, 86401 and 600.5 refused (old interval stands, row active) |

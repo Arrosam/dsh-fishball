@@ -8,7 +8,7 @@ Watchdog tab and Advanced tab and on each member's Plugins Configure page (`plug
 | File | Ids | Technique | What it proves |
 | --- | --- | --- | --- |
 | [configure-pages.test.mjs](<configure-pages.test.mjs>) | CFG-DT-01, CFG-EP-01/02 | DT, EP | Configure entries per served member (without the connector row); summary view; the page's cards; read-only |
-| [watchdog-card.test.mjs](<watchdog-card.test.mjs>) | WD-BVA-01, WD-ST-01, WD-DT-01 | BVA, ST, DT | each limit's bounds; the judge model and its effort; Supervise all starts and the default scope in one Save |
+| [watchdog-card.test.mjs](<watchdog-card.test.mjs>) | WD-BVA-01, WD-ST-01, WD-ST-02, WD-DT-01, WD-EP-01 | BVA, ST, DT, EP | each limit's bounds; the judge model and its effort; "Supervise new sessions": stored unset/true → on, false → off, one Save writes one `superviseAllStarts` op (never `defaultScope`); off → on and back; the card's one switch and no Default scope row (en, zh, tips) |
 | [adapter-card.test.mjs](<adapter-card.test.mjs>) | AD-EP-01, AD-DT-01, AD-ST-01 | EP, DT, ST | the metadata URL (https; empty unsets); a new connector entry's rules; remove and Discard |
 | [packaging.test.mjs](<packaging.test.mjs>) | PG-MF-* | EP | unchanged: dependencies, bundles and patch rows |
 

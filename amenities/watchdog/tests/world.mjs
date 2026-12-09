@@ -39,7 +39,7 @@ function script(call, answer) {
 /**
  * verdicts: the judge's answers in call order; a later call is held until answer(i, value) and
  * ignores its signal (a judge that answers late). start(input, w): dshConnectorSessions.start.
- * config: settings added to (or replacing) CONFIG, e.g. superviseAllStarts and defaultScope.
+ * config: settings added to (or replacing) CONFIG, e.g. superviseAllStarts (unset: on) or a stale defaultScope.
  */
 export async function watchdogWorld(t, { manager = P, messages = [], verdicts = [], start, dir, config = {} } = {}) {
   const logs = []

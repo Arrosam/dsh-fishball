@@ -41,13 +41,16 @@ export const FIELDS = Object.freeze([
 ])
 
 /**
- * Connector tool overrides (docs/design/connector-tool-override, "Watchdog"): supervise every
- * session_start, and the scope those briefs get. Volatile, no description (relayed 2026-12-05).
+ * Connector tool overrides (docs/design/connector-tool-override, "Watchdog"): "Supervise new
+ * sessions", one volatile boolean, default on (the owner, 2026-12-09, replacing the default-off
+ * switch of 2026-12-05). Its description is not part of the requirement, so it is not checked.
  */
 export const START_FIELDS = Object.freeze([
-  Object.freeze({ name: 'superviseAllStarts', type: 'boolean', default: false }),
-  Object.freeze({ name: 'defaultScope', type: 'string', default: '' }),
+  Object.freeze({ name: 'superviseAllStarts', type: 'boolean', default: true }),
 ])
+
+/** The setting the owner removed on 2026-12-09: not in the schema, not served, a stored value dropped. */
+export const REMOVED_FIELD = 'defaultScope'
 
 export const ALL_FIELDS = Object.freeze([MODEL_FIELD.name, ...FIELDS.map((f) => f.name), ...START_FIELDS.map((f) => f.name)])
 
