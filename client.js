@@ -171,4 +171,4 @@ window.__ModuleLoader__.load({
     return { name: BUNDLE.id, inject: ['slots', 'locale'], apply }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): caeefa3c8e0cf95d */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 85684e6de4d8132a */

@@ -123,8 +123,8 @@ export const WORD = Object.freeze({
   /** "Supervise new sessions" (the owner, 2026-12-09) replaced "Supervise all starts" and the "Default scope" row, which is never shown. */
   superviseAll: 'Supervise new sessions', superviseAllZh: '监督新会话', removedScope: 'Default scope', judgeModel: 'Judge model',
   superviseAllTip: Object.freeze({
-    en: 'On: session_start is overridden so every new session is supervised, with its title and message as purpose. Default on.',
-    zh: '开启：覆盖 session_start，每个新会话都受监督，以其标题和消息为目的。默认开启。',
+    en: "On: sessions an agent starts with the connector's session_start and manages are supervised, with title and message as purpose. Handed-over sessions and sessions started in DSH are not. Default on.",
+    zh: '开启：agent 通过 connector 的 session_start 启动并管理的会话受监督，以标题和消息为目的；移交的会话和在 DSH 中启动的会话不受监督。默认开启。',
   }),
   metadataUrl: 'Client metadata URL', port: 'Port', dshName: 'DSH name',
   invalid: Object.freeze({ range: (min, max) => min + '–' + max, n1: '≥ 1', useHttps: 'Use https', notUrl: 'Not a URL', noUser: 'No user or password' }),
