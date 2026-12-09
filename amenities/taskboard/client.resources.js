@@ -94,6 +94,12 @@ window.__ModuleLoader__.load({
         cockpit: Object.freeze({ ink: '#fff', pressed: '30%' }),
         /** Home's zones (docs/design/taskboard-home), in their order: what needs the owner, what runs, what is stuck. */
         zone: Object.freeze({ needs: 'needs', running: 'running', blocked: 'blocked', filter: 'filter', projects: 'projects', unassigned: 'unassigned', memos: 'memos', clean: 'clean' }),
+        /**
+         * The top numeral a row zone presses (the owner, 2026-12-09): a zone has no click of its own and calls its numeral's,
+         * so the numeral is highlighted and its status listed. The pairs are the zones' own statuses (Needs you is what awaits
+         * review, Running what is in progress, Blocked what is blocked).
+         */
+        zoneStatus: Object.freeze({ needs: 'awaiting_review', running: 'in_progress', blocked: 'blocked' }),
         /** Home's grids (the design's Q7): two tile columns, then one column and three numerals per row below `narrowPx`. */
         grid: Object.freeze({ tiles: 2, narrowPx: 380, narrowPulse: 2 }),
         /** Home's type and badge sizes (CSS px): the cockpit title, a numeral and its line, a zone count and a needs badge. */

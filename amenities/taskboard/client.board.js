@@ -17,26 +17,25 @@ window.__ModuleLoader__.load({
       const { IconChecklistOutlineRegular, IconCloseOutlineRegular, IconSettingsOutlineRegular, IconTrashOutlineRegular } = ui
 
       /**
-       * Home lists one group alone (`view.filter`): a status across Projects (`{ status }`) or a row zone (`{ zone }`). A numeral
-       * and a zone's heading are the one control that lists it (the owner, 2026-12-06): pressed while listed, pressed again (or
-       * the ×) releasing; an empty one stays focusable (aria-disabled). Its group hook lets the focus follow a redraw.
+       * Home lists one status alone across Projects (`view.filter` is `{ status }`), and only its top numeral lists it: pressed
+       * while listed, pressed again releasing; an empty one stays focusable (aria-disabled). Nothing below the numerals has a
+       * click of its own (the owner, 2026-12-09): a zone's heading, its plain body, the listed status's heading and its × all
+       * call the numeral's own handler (`pressNumeral`) and wear the numeral's state, so the numeral is highlighted whichever
+       * of them was pressed. The group hook lets the focus follow a redraw.
        */
-      const isListed = (view, group) => view.filter?.status === group.status && view.filter?.zone === group.zone
-      const toggleListed = (view, group) => view.setFilter(isListed(view, group) ? undefined : group)
-      /** A press acts on a group with rows, or on a listed one (to release it); an empty, unlisted group stays put. */
-      const listable = (view, group, count) => count > 0 || isListed(view, group)
-      /**
-       * The one click path of every trigger of a group: a numeral, a zone's heading, its plain body and its ×. A numeral and
-       * the heading of the same group are thus the same control, never two rules that can drift apart (the owner, 2026-12-09).
-       */
-      const listTrigger = (view, group, count) => () => { if (listable(view, group, count)) toggleListed(view, group) }
-      const listControl = (view, group, count, props, ...children) => native({
-        ...props, [HOOK.group]: JSON.stringify(group), 'aria-pressed': isListed(view, group), 'aria-disabled': !listable(view, group, count),
-        onClick: listTrigger(view, group, count),
+      const isListed = (view, status) => view.filter?.status === status
+      /** The numeral's guard: a press acts on a status with open tasks, or on the listed one (to release it). */
+      const listable = (view, status, counts) => (counts?.[status] ?? 0) > 0 || isListed(view, status)
+      /** The top numeral's click: the one handler every trigger of a status calls. */
+      const pressNumeral = (view, status, counts) => () => { if (listable(view, status, counts)) view.setFilter(isListed(view, status) ? undefined : { status }) }
+      /** A control that presses the numeral of `status`: the numeral itself or a trigger below it. */
+      const numeralControl = (view, status, counts, props, ...children) => native({
+        ...props, [HOOK.group]: JSON.stringify({ status }), 'aria-pressed': isListed(view, status), 'aria-disabled': !listable(view, status, counts),
+        onClick: pressNumeral(view, status, counts),
       }, ...children)
       /** The cockpit's numerals: one per open status. */
-      const Pulse = ({ view, view: { t }, counts }) => h('div', { className: S.pulse, role: 'group', 'aria-label': t('openByStatus') }, BOARD.open.map((status) => [status, counts?.[status] ?? 0]).map(([status, n]) => listControl(view, { status }, n,
-        { key: status, className: S.pulseTile, [HOOK.status]: status, [HOOK.pulse]: status, 'aria-label': countText(t, status, n) }, h('strong', null, n), h('span', null, statusText(t, status)))))
+      const Pulse = ({ view, view: { t }, counts }) => h('div', { className: S.pulse, role: 'group', 'aria-label': t('openByStatus') }, BOARD.open.map((status) => numeralControl(view, status, counts,
+        { key: status, className: S.pulseTile, [HOOK.status]: status, [HOOK.pulse]: status, 'aria-label': countText(t, status, counts?.[status] ?? 0) }, h('strong', null, counts?.[status] ?? 0), h('span', null, statusText(t, status)))))
 
       /** `inert` as DSH's React 18.3 passes it: a string (`true` is dropped with a warning); revisit on React 19. */
       const INERT = Object.freeze({ inert: '' })
@@ -69,19 +68,19 @@ window.__ModuleLoader__.load({
       /** Home rows drawn from their specs (`{ key, task, state, action }`); `peek` crops the last. */
       const homeList = (view, rows, peek) => h('ul', { className: S.homeList }, rows.map((row) => h(HomeRow, { ...row, view })), peek ? h(HomeRow, { ...peek, view, peek: true }) : null)
       /**
-       * A row group (Needs you, Running, Blocked, or a listed `status`) headed by its list control. Unlisted: BOARD.zoneRows rows,
-       * the next peeking, and any plain part (the peek too) lists it; rows' controls act for themselves. Listed: all rows and the ×.
+       * A row group (Needs you, Running, Blocked, or the listed `status`) headed by a trigger of its status's numeral. Unlisted:
+       * BOARD.zoneRows rows, the next peeking, and any plain part (the peek too) presses the numeral; rows' controls act for
+       * themselves. Listed: all the status's tasks and the ×, which presses the numeral again.
        */
-      function RowsZone({ view, zone, status, title, rows }) {
-        const group = status ? { status } : { zone }
-        const listed = isListed(view, group)
+      function RowsZone({ view, zone, status, title, rows, counts }) {
+        const listed = isListed(view, status)
         const more = !listed && rows.length > BOARD.zoneRows
-        const trigger = listTrigger(view, group, rows.length)
-        const heading = listControl(view, group, rows.length, { className: S.zoneToggle, [HOOK.action]: BOARD.action.expandZone }, title)
-        // The body forwards a plain click to the heading's own trigger; a click on a control (the heading included) is that
+        const press = pressNumeral(view, status, counts)
+        const heading = numeralControl(view, status, counts, { className: S.zoneToggle, [HOOK.action]: BOARD.action.expandZone }, title)
+        // The body forwards a plain click to the numeral's handler; a click on a control (the heading included) is that
         // control's alone, so one press never fires two handlers.
-        const body = listed ? undefined : { onClick: (event) => { if (!event.target.closest(BOARD.interactive)) trigger() } }
-        const clear = listed ? iconButton(view.t('back'), IconCloseOutlineRegular, trigger, { [HOOK.action]: BOARD.action.clearFilter }) : undefined
+        const body = listed ? undefined : { onClick: (event) => { if (!event.target.closest(BOARD.interactive)) press() } }
+        const clear = listed ? iconButton(view.t('back'), IconCloseOutlineRegular, press, { [HOOK.action]: BOARD.action.clearFilter }) : undefined
         return h(Zone, { zone, title, heading, count: rows.length, tools: clear, attrs: body },
           listed && rows.length === 0 ? h(Empty, { t: view.t }) : homeList(view, listed ? rows : rows.slice(0, BOARD.zoneRows), more ? rows[BOARD.zoneRows] : null))
       }
@@ -108,7 +107,7 @@ window.__ModuleLoader__.load({
       }
 
       /**
-       * Home's body: a listed group alone (a numeral's tasks with the owner's Approve where it applies, or a zone's rows); else
+       * Home's body: a listed status alone (its numeral's tasks across Projects, with the owner's Approve where it applies); else
        * the zones (Needs you, Running, Blocked; an empty one left out), the root Projects' tiles, unassigned sessions
        * and memos. The global procedures open from the cockpit's corner.
        */
@@ -120,16 +119,15 @@ window.__ModuleLoader__.load({
         // Every decision a task waits on, each Approve named by its own review: sibling step reviews of one
         // stage can wait at once, and a filtered row must not hide any of them.
         const actionsOf = (task) => needs.get(task).filter((item) => item.action).map((item) => h(React.Fragment, { key: item.key }, item.action))
+        const counts = board.home
+        const zoneOf = (name, title, rows) => ({ zone: name, status: BOARD.zoneStatus[name], title, rows, counts })
         const zones = [
-          { zone: BOARD.zone.needs, title: t('needsYou'), rows: [...needs].flatMap(([task, items]) => items.map((item) => row(task, item.state, item.action, task.id + item.key))) },
-          { zone: BOARD.zone.running, title: t('runningZone'), rows: open.filter((task) => runningOf(task) > 0).map((task) => row(task, live(task))) },
-          { zone: BOARD.zone.blocked, title: statusText(t, BOARD.blocked), rows: open.filter((task) => task.status === BOARD.blocked && needs.get(task).length === 0).map((task) => row(task, live(task))) },
+          zoneOf(BOARD.zone.needs, t('needsYou'), [...needs].flatMap(([task, items]) => items.map((item) => row(task, item.state, item.action, task.id + item.key)))),
+          zoneOf(BOARD.zone.running, t('runningZone'), open.filter((task) => runningOf(task) > 0).map((task) => row(task, live(task)))),
+          zoneOf(BOARD.zone.blocked, statusText(t, BOARD.blocked), open.filter((task) => task.status === BOARD.blocked && needs.get(task).length === 0).map((task) => row(task, live(task)))),
         ]
-        const { status, zone } = view.filter ?? {}
-        const listed = status
-          ? { zone: BOARD.zone.filter, status, title: statusText(t, status), rows: open.filter((task) => task.status === status).map((task) => row(task, live(task), actionsOf(task))) }
-          : zones.find((item) => item.zone === zone)
-        if (listed) return h(RowsZone, { view, ...listed })
+        const status = view.filter?.status
+        if (status) return h(RowsZone, { view, zone: BOARD.zone.filter, status, title: statusText(t, status), rows: open.filter((task) => task.status === status).map((task) => row(task, live(task), actionsOf(task))), counts })
         // A Project's tile counts what needs the owner anywhere in its subtree.
         const needy = new Map()
         for (const [task, items] of needs) for (const level of view.forest.path(task.project_id)) needy.set(level.id, (needy.get(level.id) ?? 0) + items.length)
@@ -225,7 +223,7 @@ window.__ModuleLoader__.load({
         const id = React.useId()
         const [sections, setSections] = React.useState(() => new Map())
         const [showCompleted, setShowCompleted] = React.useState(false)
-        // Home's listed group (`{ status }` or `{ zone }`, see listControl); none: the zones.
+        // Home's listed status (`{ status }`, pressed only through its numeral, see pressNumeral); none: the zones.
         const [homeFilter, setHomeFilter] = React.useState(undefined)
         // The procedure screens: the library's location, the editor's draft and the task whose flow is open.
         const [procedureScope, setProcedureScope] = React.useState(BOARD.home)

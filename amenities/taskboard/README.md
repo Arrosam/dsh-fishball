@@ -54,7 +54,7 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   `step_transition` call (done, redo or a handoff to Fishball). Task statuses stay host rules.
 - **Task board tab** on the Fishball page. **Home** is a cockpit: a dark band with four numerals
   (In progress, Blocked, Awaiting review and Watching; no bars), then **Needs you** (with Approve), Running and Blocked rows across Projects
-  (two rows, the third peeking; a zone's heading lists it alone as a numeral lists its status, both shown pressed), root Project tiles; the band's Procedures button
+  (two rows, the third peeking; a zone has no click of its own: its heading or body presses its numeral — Needs you Awaiting review, Running In progress, Blocked Blocked — which is highlighted and lists that status), root Project tiles; the band's Procedures button
   opens the global procedures. A **Project** shows its child Projects and its own tasks in status sections
   under a sticky breadcrumb (its name quotes the Project) and a summary with a stacked status bar (work
   statuses only; watching tasks are not in it) and counts. A watching task's card shows a Watch badge and
