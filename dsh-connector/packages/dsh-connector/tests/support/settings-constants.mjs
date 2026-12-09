@@ -94,6 +94,8 @@ export const PAGE = Object.freeze({
     watchdogLimit: 'data-dsh-connector-watchdog-limit', adapterServer: 'data-dsh-connector-adapter-server', deleteUnused: 'data-dsh-connector-delete-unused',
     /** M3: the Pair phone button, the dialog's QR (= its entry key), the Phone tag and the Phone card (= the tunnel state). */
     pairPhone: 'data-dsh-connector-pair-phone', phoneQr: 'data-dsh-connector-phone-qr', phone: 'data-dsh-connector-phone',
+    /** The owner's pencil (2026-12-10): a token row's rename button (= its entry key) and the inline label editor it opens. */
+    rename: 'data-dsh-connector-rename-token', labelEditor: 'data-dsh-connector-label-editor',
   }),
   group: Object.freeze({ connected: 'connected', offline: 'offline', unused: 'unused' }),
   /** A long group shows this many rows before "Show {n} more" (design mockup.js UNUSED_SHOWN). */
@@ -138,4 +140,7 @@ export const WORD = Object.freeze({
   /** The tunnel line: restarting and failed name their reason in words (review 2026-12-09), so only the frame is fixed. */
   tunnel: Object.freeze({ off: 'off', starting: 'starting', connected: 'connected', restarting: Object.freeze(['restarting (']), failed: Object.freeze(['failed: ', '; retrying']) }),
   revoked: 'This token was switched off or deleted: the code no longer works.',
+  /** The pencil's accessible name (the owner's request, 2026-12-10); zh: 重命名 · <label>. */
+  rename: (label) => 'Rename · ' + label,
+  renameZh: (label) => '重命名 · ' + label,
 })

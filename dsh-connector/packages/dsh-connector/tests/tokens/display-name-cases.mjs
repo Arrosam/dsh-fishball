@@ -6,15 +6,18 @@
  * Techniques: Equivalence Partitioning and Boundary Value Analysis over the saved value (absent, empty, whitespace
  * only, a name, a padded name, one character), and a State Transition walk (none → a name → another → blank →
  * absent). Level: integration over the real registry and DSH storage (world.mjs).
+ * The label pencil (the owner, 2026-12-10): a Decision Table of a label rename (displayName absent / a name × enabled
+ * on / off) → the label changes and nothing else does: displayName, enabled and generation kept, no revocation, the
+ * value still matches when enabled (a rename is not a revocation, so the pair stays).
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'dsh-connector-test-helpers/cases'
 import { FIXTURE } from './constants.mjs'
 import { worldFor } from './world.mjs'
 
-const ID = Object.freeze({ ep: 'DISPLAY-NAME-EP-01', st: 'DISPLAY-NAME-ST-01' })
+const ID = Object.freeze({ ep: 'DISPLAY-NAME-EP-01', st: 'DISPLAY-NAME-ST-01', rename: 'LABEL-RENAME-DT-01' })
 /** Fixture names (not product values). */
-const NAME = Object.freeze({ name: 'Scout', other: 'Pilot', one: 'S' })
+const NAME = Object.freeze({ name: 'Scout', other: 'Pilot', one: 'S', label: 'Studio' })
 const ABSENT = Symbol('absent')
 
 /** The item of `key` in `list` with displayName `value` (ABSENT: the field removed). */
@@ -71,6 +74,25 @@ export function registerDisplayNameTokenCases(sdk) {
       assert.deepEqual([world.registry.get(other.entryKey).label, world.registry.get(other.entryKey).displayName], [FIXTURE.labelB, null], 'another entry changed')
     }
   })
+  for (const [rule, displayName, enabled] of [[1, ABSENT, true], [2, NAME.name, true], [3, ABSENT, false], [4, NAME.name, false]]) {
+    const named = displayName === ABSENT ? 'no displayName' : 'displayName ' + JSON.stringify(displayName)
+    row(ID.rename, 'rule ' + rule, `${named}, ${enabled ? 'enabled' : 'disabled'}: a label rename changes the label only: displayName ${JSON.stringify(displayName === ABSENT ? null : displayName)}, enabled and generation kept, no revocation, ${enabled ? 'the value still matches' : 'the value still matches nothing'}; the other entry unchanged`, async (t) => {
+      const world = await worldFor(t, sdk)
+      const made = await world.registry.create(FIXTURE.labelA)
+      const other = await world.registry.create(FIXTURE.labelB)
+      const prepared = withName(world.doc.tokens, made.entryKey, displayName).map((i) => (i.key === made.entryKey ? { ...i, enabled } : i))
+      assert.deepEqual(await world.save(prepared), { ok: true })
+      const before = world.registry.get(made.entryKey)
+      const revoked = world.revocations.length
+      assert.deepEqual(await world.save(world.doc.tokens.map((i) => (i.key === made.entryKey ? { ...i, label: NAME.label } : i))), { ok: true })
+      const entry = world.registry.get(made.entryKey)
+      assert.equal(entry.label, NAME.label)
+      assert.deepEqual([entry.displayName, entry.enabled, entry.generation], [before.displayName, enabled, before.generation], 'a rename changed displayName, enabled or generation')
+      assert.deepEqual(world.revocations.slice(revoked), [], 'a rename revoked')
+      assert.equal(world.registry.match(made.value)?.entryKey, enabled ? made.entryKey : undefined)
+      assert.deepEqual([world.registry.get(other.entryKey).label, world.registry.match(other.value)?.entryKey], [FIXTURE.labelB, other.entryKey], 'the other entry changed')
+    })
+  }
   row(ID.st, 'restart', 'a saved displayName survives a connector restart (it is the settings document\'s)', async (t) => {
     const world = await worldFor(t, sdk)
     const made = await world.registry.create(FIXTURE.labelA)
