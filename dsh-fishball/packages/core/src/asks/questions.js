@@ -13,6 +13,7 @@ import { renderJson } from '../tool-output.js'
 import { REBIND } from '../history/rebind.js'
 import { HIGH_RISK } from './high-risk.js'
 import { ASK_LOG, ASK_TOOL, ASK_TOOL_DEFINITION, CARD_STATE, QUESTION_CARD as Q } from './constants.js'
+import { answerTo, isOwnerReply, quotes, replyOf } from './composer-reply.js'
 import { answersOf, isRecord, isSkip, questionProblems, questionsOf, questionSchema, QUESTION_PARAMETERS, WITHDRAW_PARAMETERS, withdrawalOf } from './question-shape.js'
 
 const { refusal: REFUSAL } = MCP
@@ -211,8 +212,51 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
     }
   }
 
+  /**
+   * The owner's own composer message (composer-reply.js; the owner, 2026-12-09: a card is answered
+   * through DSH's composer, and only the sent message counts): once DSH admitted it to the manager,
+   * each quote of a pending question's text answers that question, oldest card first, with the
+   * message's unquoted text. A message without such a quote, or with nothing but quotes, answers
+   * nothing and stays an ordinary message. An amenity's question is settled through its provider
+   * first; with its provider gone it stays pending.
+   */
+  async function settleReply(log, message) {
+    const { quotes: quoted, answer } = replyOf(message)
+    if (quoted.length === 0 || answer === '') return
+    const live = projected(log.id)
+    const open = [...records().filter(({ source, sessionId }) => !source && sessionId === log.id),
+      ...live.map(({ cardId }) => recordOf(cardId, live)).filter((record) => record?.source)].sort((a, b) => a.askedAt - b.askedAt)
+    // cardId → {record, answers}: each quote answers one pending question once.
+    const claimed = new Map()
+    for (const quote of quoted) {
+      for (const record of open) {
+        const taken = claimed.get(record.cardId)?.answers ?? []
+        const question = pendingOf(record).find((item) => quotes(item, quote) && !taken.some(({ id }) => id === item.id))
+        if (question === undefined) continue
+        claimed.set(record.cardId, { record, answers: [...taken, answerTo(question, answer)] })
+        break
+      }
+    }
+    if (claimed.size === 0) return
+    if (!await flush(log)) throw new Error(Q.answerUnavailable)
+    for (const { record, answers } of claimed.values()) {
+      if (record.source) {
+        const provider = waiting?.()?.questionSource(record.source)
+        if (!provider) continue
+        for (const { id, selected, custom } of answers) await provider.onAnswer({ cardId: record.cardId, questionId: id, selected, custom })
+      }
+      const approvedIds = [...new Set([...(record.approvedIds ?? []), ...approvedBy(record, { answers })])]
+      await table.put(record.cardId, settledOr(record, { ...record, answeredIds: confirmedIds(record, { answers }), approvedIds }))
+    }
+    publish()
+  }
+
   const unwatch = watchSession((log, event) => {
-    if (event.type !== Q.event.admitted || !ownsSession(log.id) || !outstanding.has(event.data.id)) return
+    if (event.type !== Q.event.admitted || !ownsSession(log.id)) return
+    if (!outstanding.has(event.data.id)) {
+      if (isOwnerReply(event.data)) void run(() => settleReply(log, event.data))
+      return
+    }
     void run(async () => {
       if (partsOf(event.data.id).length === 0) return
       if (!await flush(log)) throw new Error(Q.answerUnavailable)

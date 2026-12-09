@@ -42,10 +42,10 @@ export const QUESTION_CARD = Object.freeze({
    * undecided-request reminder leaves that request out (manager/pending-requests.js).
    */
   aboutField: 'about',
-  description: 'Show one row per question in Fishball and return a shared cardId immediately. Do not wait or poll. Answers arrive later as ONE user message that covers every card answered in that send: '
-    + 'its envelope {cards: [{cardId, answers}]} groups the answers by cardId, each answer naming its question id; usually every open question is in it. If the user sends some first, each later message carries only the newly answered or skipped ones. An empty selection without text means skipped. To ask the user to approve a high-risk permission request, use one single-choice question with request {sessionId, requestId} (the request\'s approvalId, or a prompt\'s promptId) whose approving option has approve: true; then cite that cardId and question id as userApproval in the allow of that very request.'
+  description: 'Show one row per question in Fishball and return a shared cardId immediately. Do not wait or poll. The user answers later in their own message: it quotes the question (a Markdown blockquote) and the rest of the message is the answer, which may be an option\'s label, edited or not, or their own words; one message may quote several questions. '
+    + 'An answer may instead arrive as one message whose envelope {cards: [{cardId, answers}]} groups answers by cardId, each naming its question id; an empty selection without text there means skipped. To ask the user to approve a high-risk permission request, use one single-choice question with request {sessionId, requestId} (the request\'s approvalId, or a prompt\'s promptId) whose approving option has approve: true; then cite that cardId and question id as userApproval in the allow of that very request. Only a reply that is the approving option\'s exact label approves; any other reply approves nothing.'
     + ' When a question asks the user about a managed session\'s request, set about {sessionId, requestId} (requestId: the request\'s approvalId): that request is then not reminded while the question is open.'
-    + ' For a multi-choice question set multi_select: true (snake_case): the user may tick several options, and selected lists them all.',
+    + ' For a multi-choice question set multi_select: true (snake_case): the user may pick several options, and the reply names them.',
   answerPrefix: 'Fishball question card answer: ',
   /** The readable lines above the envelope (questions.js replyText): "Answered: 测试 1 → 能看到". */
   answerSummary: Object.freeze({
@@ -56,6 +56,18 @@ export const QUESTION_CARD = Object.freeze({
     /** Between the summary and the envelope: a blank line. fishball-page (client.js ANSWER_ENVELOPE) restates it with the prefix. */
     envelopeSeparator: '\n\n',
   }),
+  /**
+   * Composer replies (the owner, 2026-12-09: a question card is answered with DSH's own composer; an
+   * option only puts its text there, and only the sent message counts). The page quotes the question
+   * into the composer with DSH's Quote, which the sent message carries as a Markdown blockquote (each
+   * line `> `, ui-primitives formatQuoteText). The owner's own admitted message that quotes a pending
+   * question's exact text answers it with the message's unquoted text (composer-reply.js).
+   * - `quoteLine`: a blockquote line and its marker; `lineBreak`: any line ending; `space`: runs of
+   *   white space, compared as one space, since a quote may be rewrapped;
+   * - `principal`: the composer source's field naming a caller other than the owner
+   *   (dsh-api-session-controller `user-rpc`); a message carrying it never answers a card.
+   */
+  composerReply: Object.freeze({ quoteLine: /^> ?/, lineBreak: /\r\n?|\n/, lineJoin: '\n', space: /\s+/g, oneSpace: ' ', principal: 'principal' }),
   answerUnavailable: 'Fishball question answer could not be durably queued',
   /** Log line (printf) when DSH did not deliver a reply and its questions went back to the pile (questions.js `release`). */
   answerReturned: 'question answer did not reach Fishball; %d card(s) back in the pile',
