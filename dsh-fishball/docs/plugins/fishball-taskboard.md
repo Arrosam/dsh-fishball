@@ -50,7 +50,6 @@ The stored value:
   bindings: Binding[],              // active and closed attachments (closed kept as history, bounded)
   wakes:  { [taskId]: WakeState },  // last wake, dependency observation and standing owner instruction
   stops:  '<managerSessionId>|<seq>' | null,  // the last manager stop that carried a wake (one wake per stop)
-  wokeAt?: number,                  // when core accepted the last wake (the minimum gap, §5); absent before the first
   heldStop: same | null,            // a stop that arrived while delivery was held; used when it opens
   outbox: [{noticeId, taskIds, text, wake, …}],  // reserved notices until core accepts them (same dedupe key on retry)
   receipts: string[],               // return receipts already handled (dedupe across restarts; latest 64)
@@ -539,16 +538,18 @@ board wakes it again after **each** of its settled turns, including a turn that 
 notices and did not change the task, until the condition is resolved. One merged wake per settled
 stop (a turn that ended `completed`; a failed turn is not a stop, and a new turn drops a stop not
 yet used; at setup, a turn the host cut by a restart or crash counts as settled, so an idle Fishball
-is woken after a restart), and never sooner than 30 seconds (`SCHEDULE.wakeGapMs`) after core
-accepted the previous wake: an earlier stop is evaluated again when the gap ends. That gap is the
-only brake. A dependency status change that does not resolve the hook never starts a turn on its
+is woken after a restart). A stop is evaluated only once Fishball has been idle for 30 seconds
+(`SCHEDULE.wakeGapMs`) since its **latest turn ended** (the owner, 2026-12-09): a turn start withdraws the
+countdown and every turn end starts it again, so the gap is never consumed during a turn. It is the shared
+timer of every persistent wake (`fishball-shared/idle-wake`, [wake-unified](<../../../docs/design/wake-unified/README.md>)).
+That gap is the only brake. A dependency status change that does not resolve the hook never starts a turn on its
 own; it rides as context in a wake that happens anyway. Consecutive wakes of a
 task keep one activity line, the latest. A Project create, rename, move or deletion is never a wake.
 
 **Wake text** (docs/design/wake-prompt-optimization §7–§8; the shared `fishball-shared/wake-notice` shape). A merged wake reads:
 `Task board: <n> task(s) need(s) you; the longest-standing has woken you <k>× over <age>.`, then `Why now:` (Fishball's last turn ended and each
 task still needs it), `Clears when:` (a session runs or waits, or the status changes; ending the turn without one of the options does **not** stop
-it: the board wakes Fishball again after each of its turns, at least `SCHEDULE.wakeGapMs` apart), the entries, `Call taskboard_read …` and the
+it: the board wakes Fishball again after each of its turns, once it has been idle for `SCHEDULE.wakeGapMs`), the entries, `Call taskboard_read …` and the
 quiet line (`If nothing applies yet:` for an in_progress task choose blocked with a hook, for a step `taskboard_step` block, for a fired watching task re-arm or drop it, rather than ending the turn; ending it changes nothing). Each entry
 reads `- Task <id> "<title>" (<status> for <age>; woken <w>× since <age> ago):` (the status age from the task's `statusAt`, stamped on each
 status change; omitted when unknown), its session lines (with the last report's outcome and age), its step line, a `Why:` line by the unit's kind

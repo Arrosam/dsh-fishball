@@ -38,7 +38,7 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
 - **Wakes**: no status is passive. Unattended In progress work (including new, reopened, sent-back
   and migrated tasks), unattended blocked tasks whose hook resolved and fired watching tasks wake
   Fishball; the owner's Reopen and Send back instructions ride on those wakes. Every condition wakes
-  Fishball again after each of its settled turns while it is idle, until the condition is resolved, at least 30 s apart (`SCHEDULE.wakeGapMs`). There are no
+  Fishball again after each of its settled turns while it is idle, until the condition is resolved, once it has been idle for 30 s after its latest turn (`SCHEDULE.wakeGapMs`, the shared `fishball-shared/idle-wake` timer). There are no
   routines, daily limits or expiries. Each wake (the shared `fishball-shared/wake-notice` shape) says why
   now, what clears it (ending the turn does not), how often each task has woken Fishball in a row, and
   per task only the options valid now.

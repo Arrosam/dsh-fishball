@@ -538,7 +538,9 @@ task progress, makes Send back decide the filed review, and lets only unattended
 wake Fishball by its status. **Persistent wakes (the owner, 2026-12-05):** unattended In progress,
 unlocked blocks, fired watches and the owner's Reopen/Send back keep waking an idle Fishball after
 each of its settled turns until resolved, at least 30 s apart; the once-per-episode suppression after
-a notice-only turn is removed. **Alpha policy (the owner):** until the switch from alpha to beta, an
+a notice-only turn is removed. **One wake timer (the owner, 2026-12-09):** every persistent wake (the board,
+the undecided-request reminder, the heartbeat) uses `fishball-shared/idle-wake`; the 30 s gap is measured
+from the end of Fishball's latest turn, never from the last wake ([wake-unified](<../docs/design/wake-unified/README.md>)). **Alpha policy (the owner):** until the switch from alpha to beta, an
 upgrade may destroy earlier data with no compatibility, import or rollback. V3 deletes the earlier
 board domains once and starts empty. See [the Task Board contract](<docs/plugins/fishball-taskboard.md>).
 

@@ -1,6 +1,7 @@
 /**
- * Reserve one merged wake per settled coordinator stop, at least SCHEDULE.wakeGapMs after the last
- * one, while any wake condition holds; retry it under the same dedupe key.
+ * Reserve one merged wake per settled coordinator stop while any wake condition holds; retry it under
+ * the same dedupe key. A stop reaches `evaluate` only once Fishball has been idle for SCHEDULE.wakeGapMs
+ * since its latest turn ended (fishball-shared's idle wake, index.js), so the plan has no gap of its own.
  */
 import { isDeepStrictEqual } from 'node:util'
 import { NAMESPACE } from './constants/host.js'
@@ -83,10 +84,9 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
   const byId = new Map(next.tasks.map((task) => [task.id, task]))
   const wakes = { ...next.wakes }
   const available = deliverable && !next.outbox.some((item) => item.cycle)
-  // Each settled stop may carry one wake while any condition holds, never sooner than the gap (the owner, 2026-12-05).
-  const gapEnd = (next.wokeAt ?? Number.NEGATIVE_INFINITY) + SCHEDULE.wakeGapMs
-  const newStop = available && stopKey != null && next.stops !== stopKey
-  const canReserve = newStop && now >= gapEnd
+  // Each settled stop may carry one wake while any condition holds (the owner, 2026-12-05); the stop itself
+  // comes only after the idle gap (the owner, 2026-12-09).
+  const canReserve = available && stopKey != null && next.stops !== stopKey
   // Reopen and Send back are new explicit owner instructions, not repeat reminders from an already-spent stop.
   const pending = next.outbox.filter((item) => item.wake && !item.cycle && (canReserve || item.instruction))
   const sessionsNow = (taskId) => sessionsOf(next, taskId, stateOf)
@@ -188,12 +188,10 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
       for (const [id, streak] of streaks) wakes[id] = { ...wakes[id], streak }
       for (const [id, repeat] of repeats) wakes[id] = { ...wakes[id], owner: { ...wakes[id].owner, repeats: repeat } }
       outbox = [...outbox, { noticeId, taskIds: [...members], text, cycle: canReserve ? stopKey : noticeId, wake: true, causes }]
-      // An owner instruction sent inside the gap spends a new stop too: a later stop must follow a turn.
-      if (newStop) next = { ...next, stops: stopKey }
+      if (canReserve) next = { ...next, stops: stopKey }
     }
   }
-  // A stop that came within the gap is evaluated again when the gap ends.
-  const deadlines = [blocks.nextAt, watches.nextAt, newStop && !canReserve ? gapEnd : undefined].filter(Number.isFinite)
+  const deadlines = [blocks.nextAt, watches.nextAt].filter(Number.isFinite)
   const nextAt = deadlines.length ? Math.min(...deadlines) : undefined
   const heldStop = stopKey ?? null
   // An evaluation that changed nothing hands back the same document, so the store writes and pushes
@@ -245,7 +243,7 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
     arm(nextAt)
   }
 
-  /** The board's next deadline (a hook, a watch, the gap's end), a failed notify's retry time and the failed flushes in a row. */
+  /** The board's next deadline (a hook, a watch), a failed notify's retry time and the failed flushes in a row. */
   let deadline
   let retryAt
   let failedFlushes = 0
@@ -267,10 +265,8 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
     rearm()
   }
 
-  /** Retire an accepted item. The gap runs from a wake core accepted, not from its reservation (a late or retired batch). */
-  const retire = (item) => store.change((doc) => ({ doc: {
-    ...doc, outbox: doc.outbox.filter((entry) => entry.noticeId !== item.noticeId), ...(item.wake ? { wokeAt: now() } : {}),
-  } }))
+  /** Retire an accepted item. */
+  const retire = (item) => store.change((doc) => ({ doc: { ...doc, outbox: doc.outbox.filter((entry) => entry.noticeId !== item.noticeId) } }))
 
   /**
    * A reserved wake as it may be handed off now: before its first handoff only the causes that still
@@ -309,7 +305,7 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
     let failed = false
     for (const queued of store.read().outbox) {
       if (disposed) return
-      if (queued.wake && (!queued.cycle || !deliverable(store.read()))) continue
+      if (queued.wake && (!queued.cycle || !deliverable(store.read()) || !mayHandOff(queued))) continue
       const item = queued.causes ? await prepareWake(queued.noticeId) : queued
       if (disposed || !item || (item.wake && !deliverable(store.read()))) continue
       try {
@@ -326,6 +322,11 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
   }
 
   let currentCycle
+  /**
+   * A wake reserved at a stop is handed off only while a settled stop stands (no turn since it): one left
+   * over when a turn started waits for the next stop's idle gap. An owner instruction's own cycle goes when deliverable.
+   */
+  const mayHandOff = (item) => item.cycle === item.noticeId || currentCycle != null
   /** `stopKey`: a new settled stop; null drops the retained one (a manager turn started); omitted re-evaluates against it. */
   function evaluate(stopKey) {
     const run = tail.then(async () => {

@@ -4,6 +4,7 @@
  * scheduler only while a compatible `fishballInstance` is bound. Its browser half is client.js.
  */
 import { defineDomain } from '@deepseek-ai/dsh-storage-domain'
+import { createIdleWake } from 'fishball-shared/idle-wake'
 import { followInstance, reportCoreMissing } from 'fishball-shared/instance-follower'
 import { END_REASON } from './src/constants/closes.js'
 import { HOST, NAMESPACE } from './src/constants/host.js'
@@ -82,13 +83,16 @@ export async function apply(ctx, config) {
     let disposed = false
     let live
     let pollContext
-    let pendingStop
-    let settleTimer
-    /** Raised by every manager turn start: work begun for an earlier turn's stop (its refresh) is void. */
+    /** Raised by every manager turn start: a setup's refresh begun before it is void. */
     let turnGeneration = 0
-    disposers.push(() => { disposed = true; clearTimeout(settleTimer) })
-    // The turn-end event can precede the idle edge. Do not reserve against the previous stop then.
-    const deliverable = (doc) => doc.paused === null && live?.status === HOST.idle && pendingStop === undefined
+    /**
+     * Each completed turn's stop reaches the scheduler only through fishball-shared's idle wake, the one
+     * timer every persistent wake uses (the owner, 2026-12-09; docs/design/wake-unified): once Fishball
+     * has been idle for SCHEDULE.wakeGapMs since its latest turn ended, never counted from the last wake.
+     */
+    const idleWake = createIdleWake({ gapMs: SCHEDULE.wakeGapMs, now, isIdle: () => live?.status === HOST.idle, onDue: ({ payload, still }) => void stopped(payload, still) })
+    disposers.push(() => { disposed = true; idleWake.dispose() })
+    const deliverable = (doc) => doc.paused === null && live?.status === HOST.idle
     const sessions = createSessions({
       instance: current, logger, onIdle: (...session) => returns.awaitReturn(...session),
       onChange: () => { notifyChanged(); void scheduler.evaluate() },
@@ -138,12 +142,11 @@ export async function apply(ctx, config) {
     disposers.push(instance.events.intercept(returns.registration, (event, ctl) => returns.intercept(event, ctl)))
     disposers.push(instance.events.observeTurnFinished((event) => returns.observe(event)))
 
-    /** An ordinary Fishball stop, evaluated once the manager reads idle (DSH ends the turn first). */
-    async function stopped(stopKey) {
+    /** An ordinary Fishball stop, evaluated once Fishball is truly idle (`still`: no turn started since). */
+    async function stopped(stopKey, still) {
       if (disposed) return
       await refresh()
-      if (pendingStop !== stopKey) return
-      pendingStop = undefined
+      if (!still()) return
       await scheduler.evaluate(stopKey)
     }
     disposers.push(instance.manager.registerSetup(NAMESPACE, (agentCtx, agent) => {
@@ -168,33 +171,28 @@ export async function apply(ctx, config) {
         // so a failed turn is still no stop.
         if (event.type === HOST.turnStart) {
           turnGeneration += 1
-          pendingStop = undefined
-          clearTimeout(settleTimer)
+          idleWake.turnStarted()
+          idleWake.cancel()
           void scheduler.evaluate(null)
           return
         }
         if (event.type !== HOST.turnEnd) return
+        // Every turn end measures the gap again, a failed or stopped one too.
+        idleWake.turnEnded(event.time)
         const reason = event.data?.reason
         if (reason?.kind === HOST.aborted && reason.reason?.kind === HOST.humanCancel) {
           // The owner's Stop pauses automatic delivery until they speak or resume, and is no stop that continues work.
-          pendingStop = undefined
-          clearTimeout(settleTimer)
           void store.change((doc) => ({ doc: { ...doc, heldStop: null, paused: { reason: PAUSE_REASON.ownerStop, at: now() } } })).catch(() => {})
           return
         }
         // Every completed turn is a stop (a notice-only one too); a failed turn is not (the owner, 2026-12-05).
-        if (!canRepeatAfter(event)) return
-        pendingStop = agent.session.id + TEXT.keySeparator + event.seq
-        const key = pendingStop
-        // The agent may still read running right after turn/end; the idle edge (or this delay) evaluates it.
-        clearTimeout(settleTimer)
-        settleTimer = setTimeout(() => { if (pendingStop === key && agent.status === HOST.idle) void stopped(key) }, SCHEDULE.settleMs)
-        settleTimer.unref?.()
+        if (canRepeatAfter(event)) idleWake.request(agent.session.id + TEXT.keySeparator + event.seq)
       })
       agentCtx.on(HOST.agentStatus, ({ agent: subject, status }) => {
         if (subject !== agent || status !== HOST.idle) return
-        const key = pendingStop
-        void (key === undefined ? scheduler.evaluate() : stopped(key))
+        // The agent may still read running right after turn/end: a stop already due goes on this idle edge.
+        idleWake.poke()
+        void scheduler.evaluate()
       })
       agentCtx.effect(() => () => {
         pollLifetime.abort()
@@ -208,7 +206,13 @@ export async function apply(ctx, config) {
       const generation = turnGeneration
       void refresh().then(() => {
         // A turn running at setup settles by its own end; one started during this refresh superseded the setup's stop.
-        if (!disposed && pendingStop === undefined && generation === turnGeneration) return scheduler.evaluate(agent.status === HOST.idle ? bootstrap : null)
+        if (disposed || generation !== turnGeneration) return
+        if (agent.status === HOST.idle && bootstrap !== undefined) {
+          // The gap runs from the last turn's end, as after any turn: a long-idle Fishball is woken at once.
+          idleWake.turnEnded(lastStop?.time ?? now())
+          idleWake.request(bootstrap)
+        }
+        return scheduler.evaluate(null)
       })
     }))
 
