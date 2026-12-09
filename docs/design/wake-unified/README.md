@@ -68,7 +68,10 @@ undecided-request reminder; the heartbeat passes the owner's `intervalSeconds` s
 - Task board (rows 1–3): a completed turn end requests the stop on the shared timer; `evaluate(stopKey)`
   runs only when it fires. `plan` has no gap of its own any more (`wokeAt`, the gap deadline and the
   250 ms settle timer are gone). A turn start or the owner's Stop withdraws the requested stop, as it
-  dropped the pending one before. A restart's bootstrap stop is requested with the last turn end's time.
+  dropped the pending one before. A board wake core accepted (a stop's wake, or the first delivery of a
+  Reopen / Send back) supersedes a pending stop the same way: that wake starts a turn, whose end brings its
+  own stop. A failed turn's end gives no stop but still ends in an evaluation after its gap, so a wake
+  reserved before it is handed off. A restart's bootstrap stop is requested with the last turn end's time.
 - Undecided-request reminder (row 4): a work turn end requests it; it goes after the gap if no turn
   started. A turn that starts first (a board wake, the owner's message) postpones it to that turn's end
   plus the gap; a newer work turn end replaces it; the owner's Stop withdraws it.
