@@ -306,9 +306,8 @@ window.__ModuleLoader__.load({
       // DSH's standard session props; a host or harness without them gets a dock that cannot edit the
       // draft (tryInput) instead of no dock. The prop's presence never changes, so the hook order holds.
       const draft = normal(useInput ? useInput((state) => state.draft) : '')
-      // The last option text typed here: the caret DSH reported before it, where the text ended, and
-      // the draft's length after it (pick).
-      const typed = React.useRef(null)
+      // Reference chips (clipboard offsets), so the draft's end is known to be a chip or plain text (pick).
+      const chips = useInput ? useInput((state) => state.occurrences) : []
       /** Quotes an opened question into the draft (DSH's Quote) unless it already does; whether the draft now quotes it. */
       const quote = (row) => quoteAt(draft, row.question) >= 0
         || tryInput(() => inputActions.insertQuote(row.question.question, { label: t('header.question'), title: titleOf(row), body: row.question.question }))
@@ -320,16 +319,17 @@ window.__ModuleLoader__.load({
          */
         release(row) { if (draft.trim() === quoteTextOf(row.question).trim()) tryInput(() => inputActions.setDraft('')) },
         /**
-         * An option pressed: its text goes where the user's caret is if they placed it, else after
-         * the option text typed before (the owner, 2026-12-10: at the cursor if the user put it there,
-         * else at the end of what is there). DSH's insertText leaves its caret where it was, before
-         * the inserted text (seen on dev-1: a second option landed between the quote and the first),
-         * so the end of our own last insertion is kept: it is used while the draft is unchanged since
-         * (same length) and DSH still reports the caret it reported then; any typing or caret move
-         * by the user makes DSH's caret win. A selected range is not replaced: the text goes after it.
-         * A separator goes first when the draft holds text besides quotes. If the question is no
-         * longer quoted and cannot be quoted again (a draft being sent), nothing is typed: an
-         * unquoted text could never answer it. It answers nothing by itself.
+         * An option pressed: its text is added at the end of the draft (the owner, 2026-12-10: decided
+         * for the end; DSH reports no collapsed caret, captureInsertion answers the draft's end for
+         * one, so "where the user left the cursor" is not knowable). A range the user selected is not
+         * replaced: the text goes right after it. A separator goes first when the draft holds text
+         * besides quotes. If the question is no longer quoted and cannot be quoted again (a draft
+         * being sent), nothing is typed: an unquoted text could never answer it. It answers nothing.
+         *
+         * DSH maps the draft's very end to the end of its last block by its own child count, which
+         * lands BEFORE text typed after a quote (seen on dev-1: a second option went between the
+         * quote and the first). So when the draft ends in plain text, its last character is replaced
+         * by itself plus the option text: an offset inside text maps exactly.
          */
         pick(row, label) {
           const at = quoteAt(draft, row.question)
@@ -337,15 +337,22 @@ window.__ModuleLoader__.load({
           const answered = rest.split(Q_.newline).some((line) => line.trim() !== '' && !line.startsWith(Q_.marker))
           if (!quote(row)) return
           const text = (answered ? ASKS_UI.choiceSeparator : '') + label
+          // The draft's end is plain text unless a chip ends it: this question's quote with nothing
+          // after it, another quote (a last line in quote form that is not this quote's last line
+          // continued by text), or a reference chip. Rewriting a chip's last character would replace
+          // the whole chip, so those take the plain end insertion.
+          const quoteEnd = at < 0 ? -1 : at + quoteTextOf(row.question).length
+          const lastLineStart = draft.lastIndexOf(Q_.newline) + 1
+          const continuesQuote = quoteEnd >= 0 && lastLineStart <= quoteEnd && draft.length > quoteEnd
+          const otherQuoteEnds = draft.startsWith(Q_.marker, lastLineStart) && !continuesQuote
+          const plainEnd = draft !== '' && quoteEnd !== draft.length && !otherQuoteEnds
+            && !chips.some(({ offset, length }) => offset + length === draft.length)
           tryInput(() => {
-            const { end: caret, draftRev } = inputActions.captureInsertion()
-            const last = typed.current
-            const end = last !== null && last.length === draft.length && last.caret === caret ? last.end : caret
-            const done = inputActions.insertText(text, { start: end, end, draftRev })
-            // The draft's length once this text is in: DSH's revision may advance more than once per
-            // edit, so the unchanged draft is recognised by its length (a typed change alters it).
-            typed.current = done === false ? null : { caret, end: end + text.length, length: draft.length + text.length }
-            return done
+            const { start, end, draftRev } = inputActions.captureInsertion()
+            const atEnd = start === end && plainEnd && end > 0
+            return atEnd
+              ? inputActions.insertText(draft.slice(-1) + text, { start: end - 1, end, draftRev })
+              : inputActions.insertText(text, { start: end, end, draftRev })
           })
         },
       })
