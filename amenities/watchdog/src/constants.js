@@ -73,8 +73,9 @@ export const TOOL = Object.freeze({
  * Supervise new sessions (src/supervise-all.js): the connector's built-in tool and the stage of it
  * Watchdog overrides (dsh-agent-connector host-services/overrides.d.ts), the brief's scope (none:
  * the owner removed the default scope, so Watchdog allows nothing there and passes what it does
- * not reject to the manager), and the derived purpose's bound. 500 code points: long enough for a title and the gist of a first message, short enough
- * that a pasted document does not become the whole brief (a choice of this change, not a user value).
+ * not reject to the manager), and the derived purpose's bound. 500 code points: long enough for a
+ * title and the gist of a first message, short enough that a pasted document does not become the
+ * whole brief (a choice of this change, not a user value).
  */
 export const SUPERVISE_ALL = Object.freeze({
   tool: 'session_start',
