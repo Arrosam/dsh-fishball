@@ -71,7 +71,7 @@ window.__ModuleLoader__.load({
        * draft with it to tell whether the composer still quotes the question; core's
        * src/asks/composer-reply.js reads the same form back from the sent message.
        */
-      quote: Object.freeze({ prefix: '> ', lineEnd: /\r\n?/g, newline: '\n' }),
+      quote: Object.freeze({ prefix: '> ', marker: '>', lineEnd: /\r\n?/g, newline: '\n' }),
       // A row arriving while the pile is folded rings the dot twice (one ring each); the phase
       // words alternate so a second arrival replays it.
       ringMs: 800,
@@ -271,9 +271,15 @@ window.__ModuleLoader__.load({
       .filter((row) => typeof row?.id === 'string' && typeof row.source === 'string' && typeof row.title === 'string')
       .map((contributed) => ({ contributed, key: JSON.stringify([contributed.source, contributed.id]) }))
 
-    /** A question's text as DSH's Quote writes it into the draft (ASKS_UI.quote). */
-    const quoteTextOf = (question) => question.question.replace(ASKS_UI.quote.lineEnd, ASKS_UI.quote.newline)
-      .split(ASKS_UI.quote.newline).map((line) => ASKS_UI.quote.prefix + line).join(ASKS_UI.quote.newline)
+    const Q_ = ASKS_UI.quote
+    /** Text as lines, each without trailing white space (DSH's Quote is followed by a space in the draft). */
+    const linesOf = (text) => text.replace(Q_.lineEnd, Q_.newline).split(Q_.newline).map((line) => line.trimEnd())
+    /** A question's text as DSH's Quote writes it into the draft (ASKS_UI.quote), as lines. */
+    const quoteLinesOf = (question) => linesOf(question.question).map((line) => (Q_.prefix + line).trimEnd())
+    /** Whether `lines` hold the quote as whole consecutive lines (so one question's quote never counts as another's). */
+    const holds = (lines, quote) => lines.some((_, start) => quote.every((line, index) => lines[start + index] === line))
+    /** A call into DSH's input face: its answer, or false when it refused or threw (a draft being sent is read-only). */
+    const tryInput = (call) => { try { return call() !== false } catch { return false } }
 
     /**
      * DSH's own composer as an opened question's reply box (the owner, 2026-12-09), through the
@@ -283,37 +289,41 @@ window.__ModuleLoader__.load({
      * changed meanwhile, or one being sent, refuses it and stays as it is.
      */
     function useComposer(inputActions, useInput, t) {
-      // Both are DSH's standard session props; a host without them leaves the draft untouched.
-      const draft = useInput?.((state) => state.draft) ?? ''
-      const quoted = (question) => draft.includes(quoteTextOf(question))
-      /** Quotes an opened question into the draft (DSH's Quote), unless the draft already does. */
-      const quote = (row) => {
-        if (!quoted(row.question)) inputActions?.insertQuote(row.question.question, { label: t('header.question'), title: titleOf(row), body: row.question.question })
-      }
+      // DSH's standard session props; a host or harness without them gets a dock that cannot edit the
+      // draft (tryInput) instead of no dock. The prop's presence never changes, so the hook order holds.
+      const lines = linesOf(useInput ? useInput((state) => state.draft) : '')
+      /** Quotes an opened question into the draft (DSH's Quote) unless it already does; whether the draft now quotes it. */
+      const quote = (row) => holds(lines, quoteLinesOf(row.question))
+        || tryInput(() => inputActions.insertQuote(row.question.question, { label: t('header.question'), title: titleOf(row), body: row.question.question }))
       return Object.freeze({
         quote,
         /**
          * On closing a question: a draft that is still just its quote is cleared, so the quote cannot
          * make a later, unrelated message its answer. A draft with anything else is the user's and stays.
          */
-        release: (row) => { if (draft.trim() === quoteTextOf(row.question)) inputActions?.setDraft('') },
+        release(row) {
+          const quoteLines = quoteLinesOf(row.question)
+          const rest = lines.filter((line) => line !== '')
+          if (rest.length === quoteLines.length && holds(rest, quoteLines)) tryInput(() => inputActions.setDraft(''))
+        },
         /**
-         * An option pressed: its text is typed at the caret (quoting the question again if the user
-         * removed the quote), after a separator when the draft already holds an answer. It answers
+         * An option pressed: its text is typed at the caret, after a separator when the draft holds
+         * text besides quotes. If the question is no longer quoted and cannot be quoted again (a draft
+         * being sent), nothing is typed: an unquoted text could never answer the question. It answers
          * nothing by itself and can be edited before the send.
          */
         pick(row, label) {
-          const answered = draft.replace(quoteTextOf(row.question), '').trim() !== ''
-          quote(row)
-          if (inputActions) inputActions.insertText((answered ? ASKS_UI.choiceSeparator : '') + label, inputActions.captureInsertion())
+          const answered = lines.some((line) => line !== '' && !line.startsWith(Q_.marker))
+          if (quote(row)) tryInput(() => inputActions.insertText((answered ? ASKS_UI.choiceSeparator : '') + label, inputActions.captureInsertion()))
         },
       })
     }
 
     /**
      * While `full`, the pile's height fills DSH's scrollport except the rest of the composer seat
-     * (the composer below it), measured again whenever either changes size. Setting it does not move
-     * the measure (the seat grows with the pile), so the observer settles at once.
+     * (the composer below it), measured again whenever either changes size. The new height is set in
+     * the next frame, not inside the observer's callback: it resizes the observed seat itself, which
+     * in the same frame would raise ResizeObserver's loop error.
      */
     function useFullPage(ref, full) {
       React.useLayoutEffect(() => {
@@ -325,11 +335,13 @@ window.__ModuleLoader__.load({
           const height = port.clientHeight - (seat.offsetHeight - root.offsetHeight) - F.gapPx
           root.style.height = Math.max(0, height) + 'px'
         }
+        let frame = 0
+        const later = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(fit) }
         fit()
-        const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(fit) : undefined
+        const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(later) : undefined
         observer?.observe(port)
         observer?.observe(seat)
-        return () => { observer?.disconnect(); root.style.height = '' }
+        return () => { observer?.disconnect(); cancelAnimationFrame(frame); root.style.height = '' }
       }, [full])
     }
 

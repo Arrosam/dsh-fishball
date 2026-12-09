@@ -178,23 +178,29 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
     }
     let changed = false
     for (const { record, reply } of parts) {
-      const { answeredIds = [], outbox } = record
-      if (record.source) {
-        // Leave the durably admitted reply in its outbox until its provider can settle it. Recovery
-        // can replay this idempotent callback, without steering the message again.
-        const provider = waiting?.()?.questionSource(record.source)
-        if (!provider) continue
-        for (const { id, selected, custom } of reply.answers) {
-          await provider.onAnswer({ cardId: record.cardId, questionId: id, selected, custom })
-        }
-      }
-      const completed = confirmedIds(record, reply)
-      const approvedIds = [...new Set([...(record.approvedIds ?? []), ...approvedBy(record, reply)])]
-      await table.put(record.cardId, settledOr(record, { ...record, skippedIds: skippedIds(record), answeredIds: completed, approvedIds, outbox: outbox.filter((item) => item !== reply) }))
-      if (completed.length !== answeredIds.length) changed = true
+      // A share whose provider is gone stays durably admitted in its outbox until the provider can
+      // settle it. Recovery can replay this idempotent callback, without steering the message again.
+      if (await settleShare(record, reply.answers, { skippedIds: skippedIds(record), outbox: record.outbox.filter((item) => item !== reply) })) changed = true
     }
     if (partsOf(messageId).length === 0) outstanding.delete(messageId)
     if (changed) publish()
+  }
+
+  /**
+   * Records one card's delivered `answers` (with `patch` to the stored record): an amenity's question
+   * is settled through its provider first, and without its provider the card is left as it is. The
+   * approving answers are recorded (approvedBy). Resolves to whether new questions were answered.
+   */
+  async function settleShare(record, answers, patch = {}) {
+    if (record.source) {
+      const provider = waiting?.()?.questionSource(record.source)
+      if (!provider) return false
+      for (const { id, selected, custom } of answers) await provider.onAnswer({ cardId: record.cardId, questionId: id, selected, custom })
+    }
+    const answeredIds = confirmedIds(record, { answers })
+    const approvedIds = [...new Set([...(record.approvedIds ?? []), ...approvedBy(record, { answers })])]
+    await table.put(record.cardId, settledOr(record, { ...record, ...patch, answeredIds, approvedIds }))
+    return answeredIds.length !== (record.answeredIds ?? []).length
   }
 
   // A failed flush or provider write must never steer the reply again. Reconcile the durable
@@ -217,15 +223,17 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
    * through DSH's composer, and only the sent message counts): once DSH admitted it to the manager,
    * each quote of a pending question's text answers that question, oldest card first, with the
    * message's unquoted text. A message without such a quote, or with nothing but quotes, answers
-   * nothing and stays an ordinary message. An amenity's question is settled through its provider
-   * first; with its provider gone it stays pending.
+   * nothing and stays an ordinary message. Only cards asked before the message (`at`) count, so a
+   * re-scan never lets an old message answer a question asked again later. An amenity's question
+   * is settled through its provider first; with its provider gone it stays pending.
    */
-  async function settleReply(log, message) {
+  async function settleReply(log, message, at) {
     const { quotes: quoted, answer } = replyOf(message)
     if (quoted.length === 0 || answer === '') return
     const live = projected(log.id)
     const open = [...records().filter(({ source, sessionId }) => !source && sessionId === log.id),
-      ...live.map(({ cardId }) => recordOf(cardId, live)).filter((record) => record?.source)].sort((a, b) => a.askedAt - b.askedAt)
+      ...live.map(({ cardId }) => recordOf(cardId, live)).filter((record) => record?.source)]
+      .filter((record) => pendingOf(record).length > 0 && record.askedAt <= at).sort((a, b) => a.askedAt - b.askedAt)
     // cardId → {record, answers}: each quote answers one pending question once.
     const claimed = new Map()
     for (const quote of quoted) {
@@ -239,22 +247,25 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
     }
     if (claimed.size === 0) return
     if (!await flush(log)) throw new Error(Q.answerUnavailable)
-    for (const { record, answers } of claimed.values()) {
-      if (record.source) {
-        const provider = waiting?.()?.questionSource(record.source)
-        if (!provider) continue
-        for (const { id, selected, custom } of answers) await provider.onAnswer({ cardId: record.cardId, questionId: id, selected, custom })
-      }
-      const approvedIds = [...new Set([...(record.approvedIds ?? []), ...approvedBy(record, { answers })])]
-      await table.put(record.cardId, settledOr(record, { ...record, answeredIds: confirmedIds(record, { answers }), approvedIds }))
-    }
+    for (const { record, answers } of claimed.values()) await settleShare(record, answers)
     publish()
+  }
+
+  /**
+   * Re-reads the manager's admitted owner messages (recover): an answer whose settlement a restart,
+   * a failed flush or a failed provider write interrupted is settled now. settleReply is idempotent
+   * (answered questions are no longer pending).
+   */
+  async function rescanReplies(live) {
+    for (const event of live.session.snapshotEvents()) {
+      if (event.type === Q.event.admitted && isOwnerReply(event.data) && !outstanding.has(event.data.id)) await run(() => settleReply(live.session, event.data, event.time ?? Date.now()))
+    }
   }
 
   const unwatch = watchSession((log, event) => {
     if (event.type !== Q.event.admitted || !ownsSession(log.id)) return
     if (!outstanding.has(event.data.id)) {
-      if (isOwnerReply(event.data)) void run(() => settleReply(log, event.data))
+      if (isOwnerReply(event.data)) void run(() => settleReply(log, event.data, event.time ?? Date.now()))
       return
     }
     void run(async () => {
@@ -567,6 +578,14 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
      * activity finishes before a delivery counts as missing.
      */
     async recover(liveAgent) {
+      // Composer answers an earlier process did not get to settle (rescanReplies), per manager asked.
+      const asking = new Set(records().filter(({ settled, source, sessionId }) => !settled && !source && ownsSession(sessionId)).map(({ sessionId }) => sessionId))
+      const shown = managerSessionId?.()
+      if (shown && projected(shown).length > 0) asking.add(shown)
+      for (const sessionId of asking) {
+        const live = await resolveAgent(sessionId)
+        if (live?.id === sessionId) await rescanReplies(live)
+      }
       const pending = records().filter(({ sessionId, outbox }) => outbox?.length && ownsSession(sessionId))
       if (pending.length === 0) return
       const { sessionId } = pending[0]

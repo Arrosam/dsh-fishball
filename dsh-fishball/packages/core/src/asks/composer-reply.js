@@ -3,14 +3,21 @@
  * QUESTION_CARD.composerReply; the owner, 2026-12-09). Pure: questions.js decides which cards the
  * quoted questions belong to and records the answers.
  */
+import { isOwnerSource } from '../manager/owner-source.js'
 import { QUESTION_CARD } from './constants.js'
 
 const R = QUESTION_CARD.composerReply
 const flat = (text) => text.trim().replace(R.space, R.oneSpace)
 
-/** Whether an admitted message is the owner's own composer message (not core's, not another caller's). */
-export const isOwnerReply = (message) => message?.source?.kind === QUESTION_CARD.replySource.kind
-  && !Object.hasOwn(message.source, R.principal) && Array.isArray(message.content)
+const textOf = (message) => message.content.filter((block) => block?.type === 'text' && typeof block.text === 'string').map((block) => block.text).join(R.lineJoin)
+
+/**
+ * Whether an admitted message is the owner's own composer message: the owner's source
+ * (owner-source.js), and not a pile answer core sent with the same source (its envelope prefix),
+ * whose summary could otherwise quote a question that itself starts with `> `.
+ */
+export const isOwnerReply = (message) => isOwnerSource(message) && Array.isArray(message.content)
+  && !textOf(message).includes(QUESTION_CARD.answerPrefix)
 
 /**
  * A message's quoted blocks (each flattened to one line, as `quotes` compares them) and the rest of
@@ -18,7 +25,7 @@ export const isOwnerReply = (message) => message?.source?.kind === QUESTION_CARD
  * @returns {{quotes: string[], answer: string}}
  */
 export function replyOf(message) {
-  const text = message.content.filter((block) => block?.type === 'text' && typeof block.text === 'string').map((block) => block.text).join(R.lineJoin)
+  const text = textOf(message)
   const quotes = []
   const rest = []
   let block

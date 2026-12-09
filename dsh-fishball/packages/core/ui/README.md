@@ -29,7 +29,7 @@ The guard override notice was removed by user decision. Other status and pairing
   - `client.entries.js`: the Fishball page's "Fishball settings" and "DSH settings" entries and the
     `view=settings` continuation;
   - `client.asks.js`: the ask cards in Fishball's own conversation (`conversation.input.dock`), answered
-    through core's `/api/fishball/asks/answer`;
+    through DSH's own composer (an opened question is quoted into it);
   - `client.strip.js`: each DSH target in the sidebar, its inline details, Connect / Cancel / Retry, its
     pairing choices and its running managed sessions;
   - `client.brand.js`: Fishball's logo, wordmark and state in DSH's sidebar brand row; the wide brand
