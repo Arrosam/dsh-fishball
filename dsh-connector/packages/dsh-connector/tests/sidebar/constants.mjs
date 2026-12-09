@@ -40,6 +40,20 @@ export const HOSTED = Object.freeze({
   blank: '   ',
 })
 
+/**
+ * Display name (the owner's bug report, 2026-12-09): the token item's optional displayName names the agent's sidebar
+ * button only (owner displayName ▸ the agent's own name; hosted: ▸ its chosen name ▸ null); trimmed, blank = none;
+ * never the token's label; Hand over targets and marks keep the agent's own name. Fixture names below.
+ */
+export const DISPLAY = Object.freeze({
+  field: 'displayName',
+  name: 'Scout', other: 'Pilot', blank: '   ',
+  padded: '  Pilot  ',
+  /** The agent's own name (sent with pair) for a non-hosted agent. */
+  agentName: 'Planner',
+  suffix: ' (renamed)',
+})
+
 /** Fixture URLs, already in their normalised (href) form so an echo compares exactly. */
 export const URLS = Object.freeze({
   offer: 'https://fishball.example/?token=fbtest-token',

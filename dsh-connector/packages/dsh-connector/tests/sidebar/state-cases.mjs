@@ -3,16 +3,19 @@
  * (hosted: Override ▸ its offer ▸ local; other agents: Override ▸ its offer ▸ none; both offered with set_access_url),
  * walked as one state transition per kind; EP of the entry's fields (the removed exposedUrl absent); EP of the token
  * item's sidebar field (absent / true / false); a state transition showing that changing it keeps the entry, its
- * pairing, its offer and its generation.
+ * pairing, its offer and its generation. Display name (the owner's bug report, 2026-12-09): EP of the token item's
+ * displayName (absent / a name / blank) through DSH's real settings service: accepted as written, no default, kept by
+ * a later write of another item, and never the token's label.
  */
 import assert from 'node:assert/strict'
 import { row } from 'dsh-connector-test-helpers/connector-world/rows'
-import { K1, SIDEBAR, SURFACE, URLS } from './constants.mjs'
+import { DISPLAY, K1, SIDEBAR, SURFACE, URLS } from './constants.mjs'
 import { agent, changeItem, entryOf, expectSidebar, okCall, setOverride, sidebarWorld, tokensOf } from './steps.mjs'
 
 const { TOOL } = K1
 const S = SIDEBAR.source
 const withoutSidebar = ({ sidebar: _sidebar, ...rest }) => rest
+const withoutDisplayName = ({ [DISPLAY.field]: _name, ...rest }) => rest
 
 export function registerStateCases(sdk) {
   row(sdk, 'SIDEBAR-EP-02', 'fields', `every state entry carries ${SIDEBAR.stateFields.join(', ')}, never ${SIDEBAR.removedFields.join(', ')}; sidebar is {${SIDEBAR.sidebarFields.join(', ')}}; an unpaired token: not hosted, shown, no URL, source none`, async (t) => {
@@ -57,6 +60,28 @@ export function registerStateCases(sdk) {
     }
     await changeItem(w, a.entryKey, withoutSidebar)
     await expectSidebar(w, a.entryKey, { show: true }, 'absent again')
+  })
+
+  row(sdk, 'SIDEBAR-EP-03', 'displayName', `the token item's displayName: absent (no default) → "${DISPLAY.name}" saved as written through DSH's settings service → kept by a later write of another item → blank saved as written → removed; the item's label and the state route's label never change`, async (t) => {
+    const w = await sidebarWorld(sdk)
+    const a = await agent(t, w)
+    const other = await agent(t, w, { pair: false, label: SIDEBAR.label.other })
+    const item = async () => (await tokensOf(w)).find((i) => i.key === a.entryKey)
+    const labelsStay = async (what) => {
+      assert.equal((await item()).label, SIDEBAR.label.agent, 'the item\'s label moved: ' + what)
+      assert.equal((await entryOf(w, a.entryKey)).label, SIDEBAR.label.agent, 'the state route\'s label moved: ' + what)
+    }
+    assert.equal(Object.hasOwn(await item(), DISPLAY.field), false, 'a new item was given a displayName: ' + JSON.stringify(await item()))
+    for (const value of [DISPLAY.name, DISPLAY.blank]) {
+      await changeItem(w, a.entryKey, (i) => ({ ...i, [DISPLAY.field]: value }))
+      assert.equal((await item())[DISPLAY.field], value, 'the settings service did not keep displayName ' + JSON.stringify(value))
+      await changeItem(w, other.entryKey, (i) => ({ ...i, label: i.label + DISPLAY.suffix }))
+      assert.equal((await item())[DISPLAY.field], value, 'a later write of another item dropped displayName ' + JSON.stringify(value))
+      await labelsStay(JSON.stringify(value))
+    }
+    await changeItem(w, a.entryKey, withoutDisplayName)
+    assert.equal(Object.hasOwn(await item(), DISPLAY.field), false, 'displayName came back after its removal')
+    await labelsStay('removed')
   })
 
   row(sdk, 'SIDEBAR-ST-02', 'never a revocation', 'hosted, connected, its URL offered: sidebar false then absent keeps it enabled and connected, keeps its offer and the same generation (set_access_url still accepted, entryState enabled)', async (t) => {

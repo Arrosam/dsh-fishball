@@ -126,6 +126,18 @@ function tokenCases(sdk) {
     for (const [name, type] of Object.entries(TOKEN_ENTRY.added)) assert.equal(members.get(name)?.type.trim(), type, `TokenEntry.${name}`)
     assert.deepEqual(TOKEN_ENTRY.removed.filter((n) => members.has(n)), [], 'TokenEntry still has a withdrawn member')
   })
+  // The owner's Display name bug report (2026-12-09): the item's displayName names the sidebar button, never the label.
+  const DN = TOKEN_ENTRY.displayName
+  caseTest(sdk, ID.token, '11b', `TokenEntry.${DN.name} is ${DN.type} (required; the trimmed settings value, null when absent or blank)`, () => {
+    const found = interfaceMembers(k1().m, TOKEN_ENTRY.type).get(DN.name)
+    assert.ok(found, `TokenEntry has no ${DN.name}`)
+    assert.deepEqual([found.optional, found.type.replace(/\s+/g, ' ').trim()], [false, DN.type])
+  })
+  caseTest(sdk, ID.token, '11c', `${DN.settingsItem}.${DN.name} is an optional ${DN.itemType}; ${DN.settingsItem}.label stays a required string`, () => {
+    const members = interfaceMembers(k1().m, DN.settingsItem)
+    assert.deepEqual([members.get(DN.name)?.optional, members.get(DN.name)?.type.trim()], [true, DN.itemType])
+    assert.deepEqual([members.get('label')?.optional, members.get('label')?.type.trim()], [false, 'string'])
+  })
   caseTest(sdk, ID.token, 12, `no exported string or key of the module is a withdrawn code (${WITHDRAWN_CODES.join(', ')})`, (mod) => {
     const strings = exportedStringsAndKeys(mod)
     assert.deepEqual(WITHDRAWN_CODES.filter((c) => strings.has(c)), [])

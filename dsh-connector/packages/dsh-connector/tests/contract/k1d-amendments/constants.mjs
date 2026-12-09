@@ -81,6 +81,8 @@ export const CHAIN_MEANING = /chain/i
 export const TOKEN_ENTRY = Object.freeze({
   type: 'TokenEntry',
   added: Object.freeze({ hosted: 'boolean' }),
+  /** The owner's Display name bug report (2026-12-09): the item's displayName, trimmed; null when absent or blank. */
+  displayName: Object.freeze({ name: 'displayName', type: 'string | null', settingsItem: 'TokenSettingsItem', itemType: 'string' }),
   removed: Object.freeze(['ref', 'generated']),
   status: 'status',
   revocation: 'RevocationKind',
@@ -220,8 +222,11 @@ export const PORTS = Object.freeze({
   /** C-WIRE-2 (the user's q5, "Remove agentToken entirely"): setDesignated is withdrawn. */
   writerMembers: Object.freeze([['addToken', 1], ['removeToken', 1]]),
   withdrawnMember: 'setDesignated',
-  /** The settings redesign (2026-12-06) adds the optional `sidebar` (Show in sidebar; absent = shown). */
-  item: Object.freeze(['label', 'enabled', 'key', 'sidebar']),
+  /**
+   * The settings redesign (2026-12-06) adds the optional `sidebar` (Show in sidebar; absent = shown); the owner's
+   * Display name bug report (2026-12-09) adds the optional `displayName` (the sidebar button's name, never the label).
+   */
+  item: Object.freeze(['label', 'enabled', 'key', 'sidebar', 'displayName']),
   /** §5.1: "never the value, a digest or a reference". */
   itemForbidden: /value|digest|ref|secret|token/i,
   writerDoc: Object.freeze([['resolves once the document is saved', /saved/i], ['and the registry has applied it', /registry/i]]),

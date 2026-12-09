@@ -3,8 +3,12 @@
  * row's URL · source word (override, agent (the hosted entry's offer too), local default, not set), BVA of the order buttons (first,
  * middle, last) and a state transition of a move (one list write), a decision table of Show in sidebar (on → off
  * writes sidebar false; off → on removes it), the offline row (dimmed, switch still saves), and the Edit drawer's
- * state transitions (display name → the token label; Override URL → the quick-access route; invalid and refused
- * URLs; the hosted agent's offered Quick access URL under "From Fishball" and "Override wins"; never "Exposed URL").
+ * state transitions (Display name → the item's displayName, never its label; Override URL → the quick-access route;
+ * invalid and refused URLs; the hosted agent's offered Quick access URL under "From Fishball" and "Override wins";
+ * never "Exposed URL"). Display name (owner bug report, 2026-12-09): EP of the drawer's starting value (saved
+ * displayName or empty, never the label) and a decision table of Save (saved none / a name × typed empty, blank,
+ * the same, another, the label, padded with spaces) → one write of only that item's displayName (trimmed), its
+ * removal, or no write.
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'dsh-connector-test-helpers/cases'
@@ -25,6 +29,11 @@ const PAIRS = Object.freeze({
 })
 const PAIRED = Object.freeze(['fbtest-host', 'fbtest-nav', 'fbtest-laptop', 'fbtest-board'])
 const labelOf = (key) => LIST.find((i) => i.key === key).label
+/** Display names (fixture values): a saved one, another, and blanks (empty, whitespace only). */
+const NAME = Object.freeze({ saved: 'Scout', other: 'Pilot', empty: '', blank: '   ', pad: (name) => '  ' + name + '  ' })
+/** LIST with the item of `key` changed by `change`. */
+const listWith = (key, change, list = LIST) => list.map((i) => (i.key === key ? change({ ...i }) : i))
+const withoutDisplayName = ({ displayName: _name, ...rest }) => rest
 
 const open = (t, sdk, { list = LIST, pairs = PAIRS } = {}) => openPlugin(t, sdk, { tab: 'sidebar', connector: withTokens(list), pairs })
 const rowKeys = (v) => v.byAttr(PAGE.attr.agent).map((n) => n.props[PAGE.attr.agent])
@@ -106,22 +115,77 @@ export function registerSidebarCases(sdk) {
     assert.equal(listWrites(w).length, 1)
   })
 
-  caseTest(sdk, 'SET-SB-ST-02', 'display name', 'Edit → Display name holds the label → renamed → Save: one list write with only its label changed, the drawer closes; Cancel writes nothing', async (t) => {
+  caseTest(sdk, 'SET-SB-ST-02', 'display name', 'Edit → Display name starts empty (not the label) → typed → Cancel writes nothing → typed → Save: one list write adding only its displayName (label, enabled, key, sidebar and the other items kept), the drawer closes; reopened it shows the saved name; the Access tokens row still reads the label', async (t) => {
     const key = 'fbtest-nav'
     const { w, v } = await open(t, sdk)
     let drawer = await openDrawer(v, key)
-    assert.equal(v.field(WORD.displayName, drawer()).props.value, labelOf(key))
-    await v.type(v.field(WORD.displayName, drawer()), 'Scout')
+    assert.equal(v.field(WORD.displayName, drawer()).props.value, NAME.empty, 'the Display name field starts with the token label')
+    await v.type(v.field(WORD.displayName, drawer()), NAME.saved)
     await v.press(v.button(WORD.cancel, drawer()))
     assert.deepEqual(w.writes(), [])
     drawer = await openDrawer(v, key)
-    assert.equal(v.field(WORD.displayName, drawer()).props.value, labelOf(key), 'Cancel kept the draft')
-    await v.type(v.field(WORD.displayName, drawer()), 'Scout')
+    assert.equal(v.field(WORD.displayName, drawer()).props.value, NAME.empty, 'Cancel kept the draft')
+    await v.type(v.field(WORD.displayName, drawer()), NAME.saved)
     await v.press(v.button(WORD.save, drawer()))
-    assert.deepEqual(listWrites(w), [LIST.map((i) => (i.key === key ? { ...i, label: 'Scout' } : i))])
+    assert.deepEqual(listWrites(w), [listWith(key, (i) => ({ ...i, displayName: NAME.saved }))])
     assert.deepEqual(w.posts(WORLD.route.quickAccess), [], 'a name change posted an Override URL')
     assert.ok(await w.until(() => v.buttons(WORD.save, row(v, key)).length === 0), 'the drawer stayed open')
+    drawer = await openDrawer(v, key)
+    assert.ok(await w.until(() => v.field(WORD.displayName, drawer()).props.value === NAME.saved), 'the saved Display name is not shown')
+    await v.press(v.button(WORD.cancel, drawer()))
+    await v.selectTab(PAGE.tabs[0])
+    const tokenRow = v.text(v.one(v.byAttr(PAGE.attr.row, key), 'token row ' + key))
+    assert.ok(tokenRow.includes(labelOf(key)) && !tokenRow.includes(NAME.saved), 'the Access tokens row: ' + tokenRow)
   })
+
+  for (const [label, saved, expected] of [
+    ['none saved', undefined, NAME.empty],
+    ['a name saved', NAME.saved, NAME.saved],
+  ]) {
+    caseTest(sdk, 'SET-SB-EP-05', 'drawer starts ' + label, `${label}: the drawer's Display name starts "${expected}", never the token label "${labelOf('fbtest-nav')}"`, async (t) => {
+      const key = 'fbtest-nav'
+      const list = saved === undefined ? LIST : listWith(key, (i) => ({ ...i, displayName: saved }))
+      const { v } = await open(t, sdk, { list })
+      const drawer = await openDrawer(v, key)
+      assert.equal(v.field(WORD.displayName, drawer()).props.value, expected)
+    })
+  }
+
+  // Decision table of Save: the saved displayName (none / NAME.saved) × what the field holds on Save → the one
+  // list write (the item changed by `change`, every other item and field as it was) or none (undefined).
+  // The base list hides the agent (sidebar false), so a write that dropped or reset sidebar is seen.
+  const hiddenNav = listWith('fbtest-nav', (i) => ({ ...i, sidebar: false }))
+  for (const [rule, saved, typed, change] of [
+    [1, undefined, NAME.saved, (i) => ({ ...i, displayName: NAME.saved })],
+    [2, undefined, NAME.empty, undefined],
+    [3, undefined, NAME.blank, undefined],
+    [4, undefined, 'Navigator', (i) => ({ ...i, displayName: 'Navigator' })],
+    [5, NAME.saved, NAME.saved, undefined],
+    [6, NAME.saved, NAME.other, (i) => ({ ...i, displayName: NAME.other })],
+    [7, NAME.saved, NAME.empty, withoutDisplayName],
+    [8, NAME.saved, NAME.blank, withoutDisplayName],
+    // The lead's refinement (2026-12-09): Save stores the trimmed value; a trim equal to the saved one writes nothing.
+    [9, undefined, NAME.pad(NAME.other), (i) => ({ ...i, displayName: NAME.other })],
+    [10, NAME.saved, NAME.pad(NAME.saved), undefined],
+    [11, NAME.saved, NAME.pad(NAME.other), (i) => ({ ...i, displayName: NAME.other })],
+  ]) {
+    const what = change === undefined ? 'no list write' : change === withoutDisplayName ? 'one write removing displayName' : 'one write of displayName only'
+    caseTest(sdk, 'SET-SB-DT-03', 'rule ' + rule, `saved ${saved === undefined ? 'none' : JSON.stringify(saved)}, Save with ${JSON.stringify(typed)} → ${what}; label, enabled, key, sidebar and the other items unchanged`, async (t) => {
+      const key = 'fbtest-nav'
+      const list = saved === undefined ? hiddenNav : listWith(key, (i) => ({ ...i, displayName: saved }), hiddenNav)
+      const { w, v } = await open(t, sdk, { list })
+      const drawer = await openDrawer(v, key)
+      await v.type(v.field(WORD.displayName, drawer()), typed)
+      // An unchanged draft may leave Save disabled (nothing to save); either way it writes nothing.
+      const save = v.button(WORD.save, drawer())
+      if (change !== undefined || save.props.disabled !== true) {
+        await v.press(save)
+        assert.ok(await w.until(() => v.buttons(WORD.save, row(v, key)).length === 0), 'the drawer stayed open')
+      }
+      assert.deepEqual(listWrites(w), change === undefined ? [] : [listWith(key, change, list)])
+      assert.deepEqual(w.posts(WORLD.route.quickAccess), [], 'a name change posted an Override URL')
+    })
+  }
 
   for (const [label, typed, phrase] of [['not a URL', 'ftp://board.example/', WORD.invalid.notUrl], ['credentials', 'https://owner:secret@board.example/', WORD.invalid.noUser]]) {
     caseTest(sdk, 'SET-SB-EP-04', 'Override URL ' + label, `Override URL "${typed}" → "${phrase}" under the field on Save, nothing posted`, async (t) => {
