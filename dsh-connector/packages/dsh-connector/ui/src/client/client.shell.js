@@ -882,8 +882,8 @@ window.__ModuleLoader__.load({
 
     /**
      * The hosted Fishball entry as the connector's snapshot states it, live (`hosted`: `{show, url, name}`,
-     * url the Override URL ▸ Quick access URL or null for the local default, name the hosted
-     * Fishball's paired name or null; null without a hosted entry). The last frame's value is kept while the stream has none (the empty state of a hidden
+     * url the Override URL ▸ Quick access URL or null for the local default, name the owner's
+     * Display name ▸ the hosted Fishball's chosen name, or null; null without a hosted entry). The last frame's value is kept while the stream has none (the empty state of a hidden
      * tab or a reconnect has no `windows`), so a gap neither reloads the frame nor brings a hidden
      * row back. @returns `{get, subscribe, dispose}`
      */
@@ -974,7 +974,7 @@ window.__ModuleLoader__.load({
           { name: SLOT.main, key: PORTAL_SERVICE.panelId, locale: NS }, makeChildView(ctx, t, available.routes, useHostedUrl, hostedTitle)) : undefined
         const disposeRows = ctx.slots.inject(SLOT.panelList, () => {
           // The trusted launcher follows the hosted panel and its entry's `show`, not pairing.
-          // The row reads the hosted Fishball's own name (its Identity "Name"), the local default without one.
+          // The row reads the owner's Display name ▸ the hosted Fishball's own name (its Identity "Name"), the local default without either.
           const hostedLabel = () => hosted.get().name || hostedTitle()
           const disposeHostedRow = available.page ? showHostedRow(hosted, () => registerPanelRow(ctx, PORTAL_SERVICE.panelId,
             { order: EMBED_UI.hostedPanelOrder, label: hostedLabel, Icon: AttentionMark })) : undefined

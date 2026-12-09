@@ -795,9 +795,11 @@ window.__ModuleLoader__.load({
             if (!answer.ok) return { url: t(draft.url === '' ? 'quickAccessClearFailed' : answer.code === ROUTE.invalidArguments ? 'quickAccessInvalid' : 'quickAccessFailed') }
             await page.runtime.read()
           }
-          if (draft.name !== displayName && !await page.writeList((items) => {
+          // Stored trimmed, so padding alone is no change and writes nothing.
+          const name = draft.name.trim()
+          if (name !== displayName && !await page.writeList((items) => {
             const { displayName: _old, ...rest } = items[index]
-            items[index] = draft.name.trim() === '' ? rest : { ...rest, displayName: draft.name }
+            items[index] = name === '' ? rest : { ...rest, displayName: name }
             return items
           })) return { name: t('saveFailed') }
           return true
