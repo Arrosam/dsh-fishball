@@ -192,6 +192,10 @@ window.__ModuleLoader__.load({
      */
     const MOVE = Object.freeze({ up: Object.freeze({ step: -1, arrow: '↑' }), down: Object.freeze({ step: 1, arrow: '↓' }) })
     const ICON = 14
+    /** The key that closes an inline editor without saving. */
+    const KEY = Object.freeze({ escape: 'Escape' })
+    /** A row child that takes a line of its own under the row (the kit's item wraps). */
+    const OWN_LINE = Object.freeze({ flex: '1 1 100%' })
     /** The marks part's chunk (beside this file: DSH serves only client.<name>.js there), its effect label and its load-failure line. */
     const MARKS = Object.freeze({ chunk: './client.marks.js', effect: 'dsh-connector: marks part', unavailable: 'dsh-connector: part unavailable' })
     /** The bundled members' cards and Configure pages (client.amenities.js), started with the kit. */
@@ -680,7 +684,8 @@ window.__ModuleLoader__.load({
       const [draft, setDraft] = React.useState(value)
       const [busy, setBusy] = React.useState(false)
       const input = React.useRef(null)
-      React.useEffect(() => { input.current?.focus() }, [])
+      // Focus on open and again after a refused write (the input is disabled, so blurred, while it runs).
+      React.useEffect(() => { if (!busy) input.current?.focus() }, [busy])
       const label = draft.trim()
       const submit = async (event) => {
         event.preventDefault()
@@ -690,12 +695,18 @@ window.__ModuleLoader__.load({
         setBusy(false)
         if (ok) close()
       }
-      const escape = (event) => { if (event.key === 'Escape') { event.stopPropagation(); close() } }
+      // Not while a write runs (its answer would land on a closed editor), and not while an IME composes
+      // (Escape then drops the candidate). stopPropagation keeps the enclosing dialog open.
+      const escape = (event) => {
+        if (event.key !== KEY.escape || event.nativeEvent.isComposing) return
+        event.stopPropagation()
+        if (!busy) close()
+      }
       return h('form', { onSubmit: (event) => void submit(event), onKeyDown: escape, [DATA.labelEditor]: true },
         h(kit.Line, null,
           h('div', { className: kit.css.grow }, h(kit.TextInput, { ref: input, value: draft, 'aria-label': kit.copy.word('tokenName'), disabled: page.disabled || busy, onChange: (event) => setDraft(event.target.value) })),
           h(kit.Button, { type: 'submit', size: 'sm', variant: 'primary', disabled: page.disabled || busy || label === '' }, busy ? kit.copy.word('saving') : kit.copy.word('save')),
-          h(kit.Button, { type: 'button', size: 'sm', variant: 'ghost', onClick: close }, kit.copy.word('cancel'))))
+          h(kit.Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: busy, onClick: close }, kit.copy.word('cancel'))))
     }
 
     /**
@@ -707,23 +718,30 @@ window.__ModuleLoader__.load({
       const { kit, t } = page
       const [menu, setMenu] = React.useState(false)
       const [renaming, setRenaming] = React.useState(false)
+      // The pencil stays mounted (disabled while editing) so focus returns to it when the editor closes.
+      const pencilBox = React.useRef(null)
+      const wasRenaming = React.useRef(false)
+      React.useEffect(() => {
+        if (wasRenaming.current && !renaming) pencilBox.current?.querySelector('[' + DATA.renameToken + ']')?.focus()
+        wasRenaming.current = renaming
+      }, [renaming])
       const entry = page.entryOf(item.key)
       const group = GROUP[groupOf(entry)]
       const label = item.label || t('labelEmpty')
       const setEnabled = (enabled) => immediate.run(() => page.writeList((items) => { items[index] = { ...items[index], enabled }; return items }))
-      // An unchanged label writes nothing.
-      const rename = (next) => (next === item.label ? true : immediate.run(() => page.writeList((items) => { items[index] = { ...items[index], label: next }; return items })))
-      const pencil = h(kit.Button, { type: 'button', size: 'sm', variant: 'ghost', 'aria-label': t('rename') + SEPARATOR + label, disabled: page.disabled, onClick: () => setRenaming(true), [DATA.renameToken]: item.key },
-        h(IconEditOutlineRegular, { size: ICON }))
+      // An unchanged label (both trimmed) writes nothing.
+      const rename = (next) => (next === item.label.trim() ? true : immediate.run(() => page.writeList((items) => { items[index] = { ...items[index], label: next }; return items })))
+      const pencil = h('span', { ref: pencilBox }, h(kit.Button, { type: 'button', size: 'sm', variant: 'ghost', 'aria-label': t('rename') + SEPARATOR + label, disabled: page.disabled || renaming, onClick: () => setRenaming(true), [DATA.renameToken]: item.key },
+        h(IconEditOutlineRegular, { size: ICON })))
       const remove = () => immediate.run(() => page.writeList((items) => items.filter((_, position) => position !== index)))
       const trigger = h(kit.Button, { type: 'button', size: 'sm', variant: 'ghost', 'aria-label': kit.copy.word('edit'), 'aria-haspopup': 'menu', 'aria-expanded': menu, disabled: page.disabled, onClick: () => setMenu(!menu) }, MENU.glyph)
       return h(kit.Item, {
         name: label, sub: agentName(t, entry), className: kit.css.item + (fresh ? ' ' + kit.css.enter : ''), [DATA.row]: item.key,
         // The pencil sits in the tags slot, beside the name: the name's own span clips its overflow.
-        tags: h(React.Fragment, null, renaming ? null : pencil, entry?.hosted ? h(kit.KitTag, { tone: 'accent' }, kit.copy.word('hosted'))
+        tags: h(React.Fragment, null, pencil, entry?.hosted ? h(kit.KitTag, { tone: 'accent' }, kit.copy.word('hosted'))
           : entry?.phone ? h(kit.KitTag, { tone: 'accent', [DATA.phone]: true }, kit.copy.word('phone')) : null),
         // The editor takes a line of its own under the row (the item wraps).
-        children: renaming ? h('div', { style: { flex: '1 1 100%' } }, h(LabelEditor, { page, value: item.label, save: rename, close: () => setRenaming(false) })) : null,
+        children: renaming ? h('div', { style: OWN_LINE }, h(LabelEditor, { page, value: item.label, save: rename, close: () => setRenaming(false) })) : null,
         end: h(React.Fragment, null,
           h(kit.StateLine, { tone: group.tone }, kit.copy.label(group.k)),
           h(kit.Switch, { checked: item.enabled, label: kit.copy.label('cn.token.switch') + SEPARATOR + label, disabled: page.disabled, onChange: (on) => void setEnabled(on) }),
