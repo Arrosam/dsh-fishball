@@ -78,13 +78,20 @@ export function registerWatchdogLiveConfigCases(sdk) {
       assert.equal(Config(raw).superviseAllStarts.get(), expected)
     })
   }
-  // EP of a stored defaultScope: empty, blank and a real scope are all dropped, alone or beside the switch.
+  // EP of a leftover defaultScope: empty, blank and a real scope. Revised requirement (the lead, 2026-12-10): it
+  // parses without throwing and is inert; whether the parsed object still carries it is deliberately not asserted
+  // (schemastery keeps unknown keys). Its effect on briefs (scope "") is WD-OVR-UC and start-override.test.mjs.
   for (const scope of ['', '   ', 'Read files under /work']) {
-    caseTest(sdk, 'WD-LC-SC-04', 'defaultScope ' + show(scope), `a stored defaultScope ${show(scope)} parses without throwing and is dropped; the stored switch keeps its value`, async () => {
+    caseTest(sdk, 'WD-LC-SC-04', 'defaultScope ' + show(scope), `a leftover defaultScope ${show(scope)} parses without throwing and is inert: the stored switch keeps its value and the namespace is served without it`, async () => {
       const { Config } = await rowModule(sdk)
-      const parsed = Config({ [REMOVED_FIELD]: scope, superviseAllStarts: false })
-      assert.equal(REMOVED_FIELD in parsed, false, REMOVED_FIELD + ' kept: ' + show(parsed[REMOVED_FIELD]))
+      const raw = { [REMOVED_FIELD]: scope, superviseAllStarts: false }
+      let parsed
+      assert.doesNotThrow(() => { parsed = Config(raw) })
       assert.equal(parsed.superviseAllStarts.get(), false)
+      const view = await servedNamespace(sdk, { id: WATCHDOG.name, Config, raw })
+      assert.ok(view, 'the namespace is served')
+      assert.deepEqual(Object.keys(view.value).sort(), [...ALL_FIELDS].sort(), 'served fields')
+      assert.equal(view.value.superviseAllStarts, false)
     })
   }
   caseTest(sdk, 'WD-LC-SC-02', 1, 'DSH\'s settings service serves the dsh-connector-watchdog namespace with model, all five limit fields and superviseAllStarts (default on), without defaultScope', async () => {
