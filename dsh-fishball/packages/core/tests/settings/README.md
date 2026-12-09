@@ -29,6 +29,7 @@ uses (dsh-test-support's react-shim has only Children.toArray).
 | [hosted.mjs](<hosted.mjs>) | (5) single sidebar URL: no Exposed URL card, Test on the Quick access URL row; no port row, tunnel target or busy-port bar whatever the launch answer; Restart needed (stored Quick access URL host vs launch.trustedHost) | SET4-HOST-* | 20 |
 | [addons.mjs](<addons.mjs>) | (6) Add-ons slot and props, the task board card; (7) Plugins list and switches | SET4-ADD-*, SET4-PLG-* | 6 |
 | [config.mjs](<config.mjs>) | core's Config (high-risk, wake) and the brand status snapshot (unchanged, kept) | HIGHRISK-CFG, WAKE-SET-CFG, BRAND-STATUS | 15 |
+| [history-card.mjs](<history-card.mjs>) | HISTORY-SIZE (4): General's History card, one staged field "New session above" (MB, placeholder 50, ≥ 1) saved to historyTrim.thresholdMB | HIST-SET-EP-01/02, DT-01, BVA-01 | 11 |
 | ../native-fishball-settings.test.mjs | the two hosts: Settings → Fishball, add-on slot per host, one namespace, Plugin details | SET4-HOSTS-* | 6 |
 
 ## Retired (the old page the redesign replaced)

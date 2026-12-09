@@ -42,7 +42,7 @@ export const C = Object.freeze({
     mention: /fishball-board|taskboard_|(?<![a-z])board(?![a-z])/i,
   }),
   members: ['manager', 'events', 'ui', 'bridge', 'attention'],
-  managerMembers: ['sessionId', 'ensureSession', 'registerSetup', 'registerMailWakePolicy', 'refreshMailWakePolicy', 'mailWakeStatus', 'resumeMailWakeAfterOwnerStop', 'notify', 'userTexts'],
+  managerMembers: ['sessionId', 'settledSessionId', 'ensureSession', 'registerSetup', 'registerMailWakePolicy', 'refreshMailWakePolicy', 'mailWakeStatus', 'resumeMailWakeAfterOwnerStop', 'notify', 'userTexts'],
   modelSeam: { settingsNamespace: 'fishball-core', path: ['model'] },
   /** R-ID-10 / R1 (the user, 2026-12-09): the generated id's form, saved into core's identity.id once the app is ready. */
   identity: Object.freeze({ group: 'identity', key: 'id', generated: /^fb-[a-z2-7]{16}$/ }),

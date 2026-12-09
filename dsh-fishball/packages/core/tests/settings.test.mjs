@@ -8,6 +8,7 @@ import { registerConnectRaceCases } from './settings/connect-races.mjs'
 import { registerHostedCases } from './settings/hosted.mjs'
 import { registerAddonCases } from './settings/addons.mjs'
 import { registerConfigCases } from './settings/config.mjs'
+import { registerHistoryCardCases } from './settings/history-card.mjs'
 
 registerTabCases()
 registerImmediateCases()
@@ -17,3 +18,4 @@ registerConnectRaceCases()
 registerHostedCases()
 registerAddonCases()
 registerConfigCases()
+registerHistoryCardCases()
