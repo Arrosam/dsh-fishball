@@ -71,7 +71,8 @@ window.__ModuleLoader__.load({
        * draft with it to tell whether the composer still quotes the question; core's
        * src/asks/composer-reply.js reads the same form back from the sent message.
        */
-      quote: Object.freeze({ prefix: '> ', marker: '>', lineEnd: /\r\n?/g, newline: '\n' }),
+      // `after`: the space DSH's editor puts after an inserted quote (ui-conversation runtime insertQuote).
+      quote: Object.freeze({ prefix: '> ', marker: '>', after: ' ', lineEnd: /\r\n?/g, newline: '\n' }),
       // A row arriving while the pile is folded rings the dot twice (one ring each); the phase
       // words alternate so a second arrival replays it.
       ringMs: 800,
@@ -272,12 +273,25 @@ window.__ModuleLoader__.load({
       .map((contributed) => ({ contributed, key: JSON.stringify([contributed.source, contributed.id]) }))
 
     const Q_ = ASKS_UI.quote
-    /** Text as lines, each without trailing white space (DSH's Quote is followed by a space in the draft). */
-    const linesOf = (text) => text.replace(Q_.lineEnd, Q_.newline).split(Q_.newline).map((line) => line.trimEnd())
-    /** A question's text as DSH's Quote writes it into the draft (ASKS_UI.quote), as lines. */
-    const quoteLinesOf = (question) => linesOf(question.question).map((line) => (Q_.prefix + line).trimEnd())
-    /** Whether `lines` hold the quote as whole consecutive lines (so one question's quote never counts as another's). */
-    const holds = (lines, quote) => lines.some((_, start) => quote.every((line, index) => lines[start + index] === line))
+    /** Text with DSH's line endings (\n). */
+    const normal = (text) => text.replace(Q_.lineEnd, Q_.newline)
+    /** A question's text as DSH's Quote writes it into the draft (ASKS_UI.quote). */
+    const quoteTextOf = (question) => normal(question.question).split(Q_.newline).map((line) => Q_.prefix + line).join(Q_.newline)
+    /**
+     * Where the question's quote sits in the draft, or -1. DSH writes a quote from a line start and
+     * follows it with a space, after which the user's own text continues ON THE SAME LINE (the bug
+     * found on dev-1, 2026-12-10: a whole-line match missed the quote once anything followed it, so
+     * an option press quoted the question a second time). So the quote must start a line and end the
+     * draft, its line, or meet that space.
+     */
+    function quoteAt(draft, question) {
+      const quote = quoteTextOf(question)
+      for (let at = draft.indexOf(quote); at >= 0; at = draft.indexOf(quote, at + 1)) {
+        const after = draft.charAt(at + quote.length)
+        if ((at === 0 || draft[at - 1] === Q_.newline) && (after === '' || after === Q_.newline || after === Q_.after)) return at
+      }
+      return -1
+    }
     /** A call into DSH's input face: its answer, or false when it refused or threw (a draft being sent is read-only). */
     const tryInput = (call) => { try { return call() !== false } catch { return false } }
 
@@ -291,9 +305,9 @@ window.__ModuleLoader__.load({
     function useComposer(inputActions, useInput, t) {
       // DSH's standard session props; a host or harness without them gets a dock that cannot edit the
       // draft (tryInput) instead of no dock. The prop's presence never changes, so the hook order holds.
-      const lines = linesOf(useInput ? useInput((state) => state.draft) : '')
+      const draft = normal(useInput ? useInput((state) => state.draft) : '')
       /** Quotes an opened question into the draft (DSH's Quote) unless it already does; whether the draft now quotes it. */
-      const quote = (row) => holds(lines, quoteLinesOf(row.question))
+      const quote = (row) => quoteAt(draft, row.question) >= 0
         || tryInput(() => inputActions.insertQuote(row.question.question, { label: t('header.question'), title: titleOf(row), body: row.question.question }))
       return Object.freeze({
         quote,
@@ -301,24 +315,27 @@ window.__ModuleLoader__.load({
          * On closing a question: a draft that is still just its quote is cleared, so the quote cannot
          * make a later, unrelated message its answer. A draft with anything else is the user's and stays.
          */
-        release(row) {
-          const quoteLines = quoteLinesOf(row.question)
-          const rest = lines.filter((line) => line !== '')
-          if (rest.length === quoteLines.length && holds(rest, quoteLines)) tryInput(() => inputActions.setDraft(''))
-        },
+        release(row) { if (draft.trim() === quoteTextOf(row.question).trim()) tryInput(() => inputActions.setDraft('')) },
         /**
-         * An option pressed: its text is typed at the caret, after a separator when the draft holds
-         * text besides quotes. If the question is no longer quoted and cannot be quoted again (a draft
-         * being sent), nothing is typed: an unquoted text could never answer the question. It answers
-         * nothing by itself and can be edited before the send.
+         * An option pressed: its text is typed where DSH's caret is, which is where the user last
+         * left it, or the end of the draft if they never placed it (the owner, 2026-12-10: at the
+         * cursor if the user put it there, else at the end). A selected range is not replaced: the
+         * text goes after it. A separator goes first when the draft holds text besides quotes. If the
+         * question is no longer quoted and cannot be quoted again (a draft being sent), nothing is
+         * typed: an unquoted text could never answer it. It answers nothing by itself.
          */
         pick(row, label) {
-          const answered = lines.some((line) => line !== '' && !line.startsWith(Q_.marker))
-          if (quote(row)) tryInput(() => inputActions.insertText((answered ? ASKS_UI.choiceSeparator : '') + label, inputActions.captureInsertion()))
+          const at = quoteAt(draft, row.question)
+          const rest = at < 0 ? draft : draft.slice(0, at) + draft.slice(at + quoteTextOf(row.question).length)
+          const answered = rest.split(Q_.newline).some((line) => line.trim() !== '' && !line.startsWith(Q_.marker))
+          if (!quote(row)) return
+          tryInput(() => {
+            const { end, draftRev } = inputActions.captureInsertion()
+            return inputActions.insertText((answered ? ASKS_UI.choiceSeparator : '') + label, { start: end, end, draftRev })
+          })
         },
       })
     }
-
     /**
      * While `full`, the pile's height fills DSH's scrollport except the rest of the composer seat
      * (the composer below it), measured again whenever either changes size. The new height is set in
