@@ -306,6 +306,9 @@ window.__ModuleLoader__.load({
       // DSH's standard session props; a host or harness without them gets a dock that cannot edit the
       // draft (tryInput) instead of no dock. The prop's presence never changes, so the hook order holds.
       const draft = normal(useInput ? useInput((state) => state.draft) : '')
+      // The last option text typed here: the caret DSH reported before it, where the text ended, and
+      // the revision it made (pick).
+      const typed = React.useRef(null)
       /** Quotes an opened question into the draft (DSH's Quote) unless it already does; whether the draft now quotes it. */
       const quote = (row) => quoteAt(draft, row.question) >= 0
         || tryInput(() => inputActions.insertQuote(row.question.question, { label: t('header.question'), title: titleOf(row), body: row.question.question }))
@@ -317,21 +320,31 @@ window.__ModuleLoader__.load({
          */
         release(row) { if (draft.trim() === quoteTextOf(row.question).trim()) tryInput(() => inputActions.setDraft('')) },
         /**
-         * An option pressed: its text is typed where DSH's caret is, which is where the user last
-         * left it, or the end of the draft if they never placed it (the owner, 2026-12-10: at the
-         * cursor if the user put it there, else at the end). A selected range is not replaced: the
-         * text goes after it. A separator goes first when the draft holds text besides quotes. If the
-         * question is no longer quoted and cannot be quoted again (a draft being sent), nothing is
-         * typed: an unquoted text could never answer it. It answers nothing by itself.
+         * An option pressed: its text goes where the user's caret is if they placed it, else after
+         * the option text typed before (the owner, 2026-12-10: at the cursor if the user put it there,
+         * else at the end of what is there). DSH's insertText leaves its caret where it was, before
+         * the inserted text (seen on dev-1: a second option landed between the quote and the first),
+         * so the end of our own last insertion is kept: it is used while the draft is unchanged since
+         * (same revision) and DSH still reports the caret it reported then; any typing or caret move
+         * by the user makes DSH's caret win. A selected range is not replaced: the text goes after it.
+         * A separator goes first when the draft holds text besides quotes. If the question is no
+         * longer quoted and cannot be quoted again (a draft being sent), nothing is typed: an
+         * unquoted text could never answer it. It answers nothing by itself.
          */
         pick(row, label) {
           const at = quoteAt(draft, row.question)
           const rest = at < 0 ? draft : draft.slice(0, at) + draft.slice(at + quoteTextOf(row.question).length)
           const answered = rest.split(Q_.newline).some((line) => line.trim() !== '' && !line.startsWith(Q_.marker))
           if (!quote(row)) return
+          const text = (answered ? ASKS_UI.choiceSeparator : '') + label
           tryInput(() => {
-            const { end, draftRev } = inputActions.captureInsertion()
-            return inputActions.insertText((answered ? ASKS_UI.choiceSeparator : '') + label, { start: end, end, draftRev })
+            const { end: caret, draftRev } = inputActions.captureInsertion()
+            const last = typed.current
+            const end = last !== null && last.rev === draftRev && last.caret === caret ? last.end : caret
+            const done = inputActions.insertText(text, { start: end, end, draftRev })
+            // One content edit advances DSH's revision by exactly one (ui-conversation onEditorUpdate).
+            typed.current = done === false ? null : { caret, end: end + text.length, rev: draftRev + 1 }
+            return done
           })
         },
       })
