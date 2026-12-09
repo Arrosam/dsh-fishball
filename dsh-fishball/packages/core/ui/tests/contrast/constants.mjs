@@ -10,19 +10,16 @@
  */
 
 /**
- * The page languages and the placeholder each one shows. NO-DIRECT-TO-USER part 2 (the user, 2026-11-30,
- * R5) removed the permission card and its "Reason" / "理由" box; the measured box is now an own question
- * row's answer box, whose placeholder is its label (the question-card rows' words, question.custom).
+ * The page languages. The answer box whose placeholder UI-FIX-F measured is gone (the owner, 2026-12-09: a
+ * question is answered through DSH's own composer), and with it the placeholder rows and their control.
  */
-export const PLACEHOLDER = Object.freeze({ en: 'Your own answer (optional)', zh: '你自己的回答（可选）' })
-
-/** DSH's own default placeholder colour (the frontend's `::placeholder` rule): the 1.26:1 before UI-FIX-F. */
-export const DSH_TOKEN = Object.freeze({ defaultPlaceholder: '--dsw-alias-label-dimmed' })
+export const LANGS = Object.freeze(['en', 'zh'])
 
 /** The drawn cards' public hooks. */
 export const HOOK = Object.freeze({
   askCard: '[data-fishball-ask]',
-  reason: 'textarea',
+  /** The measured element of an ask row for the token-only rule: its button (the row's own toggle). */
+  rowButton: 'button',
   /** The sidebar list's measured element: the expanded row's button (only the open row carries aria-expanded in the written HTML: a false prop is dropped). */
   expandedRow: 'button[aria-expanded]',
   body: 'body',
