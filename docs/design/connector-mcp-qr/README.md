@@ -86,6 +86,8 @@ flowchart LR
 | `/.well-known/oauth-protected-resource/api/agent/mcp` | RFC 9728 metadata |
 | `/.well-known/oauth-authorization-server/api/agent/oauth` | RFC 8414 metadata |
 
+**Encoded paths (review, confirmed in the 2026-12-09 acceptance).** cloudflared matches the path rule on the *decoded* path, so a percent-encoded form of a phone path (`/api/agent%2Fmcp`, `/api/agent/oauth%2Fticket`, `/api/%61gent/mcp`) passes the tunnel and reaches DSH with its raw path. There no connector route matches (DSH's fetch registry is exact-path), so DSH's own `/api` sign-in wall answers `401 unauthorized`, as for any unknown `/api` route; forms outside `/api/` (`/api%2Fagent%2Fmcp`, `/.well-known%2F…`) get DSH's static 404/405. Nothing beyond the five routes is served; the acceptance script checks these forms.
+
 The origin service is DSH's own listener (its bound address, `127.0.0.1` for a wildcard bind; `https` with `noTLSVerify` on that loopback hop when DSH itself serves TLS). `cloudflared` forwards the public `Host` unchanged (no `httpHostHeader`), which the audience check and `--trusted-host` both need.
 
 **Lifecycle** (`src/phone/tunnel.js`):
@@ -246,6 +248,8 @@ The approval page, the child's `fb.areel.org` edge and its owner token, the host
 | ~~P4~~ | moved to the App milestone (Q6) | — |
 
 Curl acceptance (a "phone" without a camera): [acceptance/phone-curl.sh](<acceptance/phone-curl.sh>).
+
+**Acceptance run 2026-12-09** (lab slot dev-2, fbc3aaf0; evidence `DSH-TestLab/evidence/dev-2/20261209T022500Z-fbc3aaf0-m3-acceptance/`): passed over the public internet through a Cloudflare *quick* tunnel (`trycloudflare.com`, no account or DNS change, owner's choice) running the connector's generated ingress, with DSH started with `--trusted-host <quick host>`; the QR was decoded from the dialog's SVG. The connector's own supervised cloudflared ran with dummy credentials, so its spawn, restart, generated config and stop were observed but it never connected. **Not yet verified:** the named-tunnel hop (`cloudflared tunnel run <id>` with real credentials), the `connected` state and a crash restart of a connected run.
 
 ---
 

@@ -55,7 +55,7 @@ renew() { request "$1" POST /api/agent/oauth/token --data-urlencode grant_type=c
 mcp_call() {
   local meta="\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"$PROTOCOL\",\"io.modelcontextprotocol/clientInfo\":{\"name\":\"phone-curl\",\"version\":\"1\"},\"io.modelcontextprotocol/clientCapabilities\":{}}"
   request "$1" POST /api/agent/mcp -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
-    -H "mcp-protocol-version: $PROTOCOL" -H 'mcp-method: tools/call' -H "authorization: Bearer $2" \
+    -H "mcp-protocol-version: $PROTOCOL" -H 'mcp-method: tools/call' -H 'mcp-name: sessions_list' -H "authorization: Bearer $2" \
     --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"sessions_list\",\"arguments\":{},$meta}}"
 }
 
@@ -64,6 +64,12 @@ if [ "$CHECK" = revoked ]; then
   PHONE_ID=$(cat "$ID_FILE" 2>/dev/null || echo fbm-unknown)
   redeem revoked-redeem "$PHONE_ID"; [ "$STATUS" = 401 ] && pass "revoked: redemption refused (401)" || fail "revoked: redemption answered $STATUS"
   renew revoked-renew "$PHONE_ID"; [ "$STATUS" = 401 ] && pass "revoked: renewal refused (401)" || fail "revoked: renewal answered $STATUS"
+  # The access token the pair run kept (1 h life): revocation must end it before it expires.
+  if [ -s "$ID_FILE.access" ]; then
+    mcp_call revoked-mcp "$(cat "$ID_FILE.access")"
+    [ "$STATUS" = 401 ] && pass "revoked: an access token issued before is refused at MCP (401)" || fail "revoked: old access token answered $STATUS"
+    rm -f "$ID_FILE.access"
+  fi
   exit $FAILED
 fi
 
@@ -85,12 +91,21 @@ redeem again "$PHONE_ID"
 
 redeem other "$OTHER_ID"
 [ "$STATUS" = 401 ] && [ "$(json "$WORK/other" error)" = invalid_client ] && pass "another id with the same QR: 401 invalid_client (one-shot)" || fail "other id: $STATUS $(cat "$WORK/other")"
+OTHER_STATUS=$STATUS
+
+# A made-up token must get exactly the same answer (status and body), so a refusal never tells
+# "paired to someone else" from "no such token". The guess is counted by the failure limiter.
+(umask 077; printf 'dsht_%s' "$(node -e 'process.stdout.write(require("crypto").randomBytes(32).toString("base64url"))')" > "$WORK/guess")
+request guess POST /api/agent/oauth/ticket --data-urlencode "client_id=$OTHER_ID" --data-urlencode "client_secret@$WORK/guess"
+[ "$STATUS" = "$OTHER_STATUS" ] && cmp -s "$WORK/guess" "$WORK/other" && pass "a made-up token gets the same refusal ($STATUS, same body)" || fail "refusals differ: $STATUS $(cat "$WORK/guess") vs $OTHER_STATUS $(cat "$WORK/other")"
 
 mcp_call mcp "$ACCESS"
 if [ "$STATUS" = 200 ] && [ -n "$(json "$WORK/mcp" result)" ]; then pass "MCP tools/call sessions_list: 200"; else fail "MCP: $STATUS $(cat "$WORK/mcp")"; fi
 
 renew renew "$PHONE_ID"
 [ "$STATUS" = 200 ] && [ "$(json "$WORK/renew" scope)" = agent ] && pass "hourly renewal (client_credentials): scope agent" || fail "renewal: $STATUS $(cat "$WORK/renew")"
+# Kept (0600, beside the id) for CHECK=revoked: a live access token must die with the entry.
+(umask 077; json "$WORK/renew" access_token > "$ID_FILE.access")
 
 renew renew-other "$OTHER_ID"
 [ "$(json "$WORK/renew-other" scope)" != agent ] && pass "another id at the token endpoint gets no full power ($STATUS $(json "$WORK/renew-other" scope))" || fail "another id got full power"
@@ -98,6 +113,17 @@ renew renew-other "$OTHER_ID"
 if [ -z "$VIA" ]; then
   request root GET /
   [ "$STATUS" = 404 ] && pass "the tunnel publishes no other path (GET / → 404)" || fail "GET / on the public host answered $STATUS"
+  for path in /api/agent/oauth/authorize /api/dsh-connector/settings/state /.well-known/oauth-protected-resource; do
+    request other-path GET "$path"
+    [ "$STATUS" = 404 ] && pass "not published: GET $path → 404" || fail "GET $path on the public host answered $STATUS"
+  done
+  # Encoded slashes (review): cloudflared matches its path rule on the decoded path, so these pass
+  # the tunnel, but DSH routes the raw path: no connector route matches, and DSH's own /api wall
+  # (browser sign-in) or its static 404/405 refuses them. None may succeed.
+  for path in /api/agent%2Fmcp /api/agent/oauth%2Fticket /api/agent/oauth%2Ftoken /api%2Fagent%2Fmcp /.well-known%2Foauth-protected-resource%2Fapi%2Fagent%2Fmcp; do
+    request encoded POST "$path" --path-as-is -H "authorization: Bearer $ACCESS" --data-urlencode "client_id=$PHONE_ID" --data-urlencode "client_secret@$WORK/secret"
+    case "$STATUS" in 401|404|405) pass "encoded path refused: POST $path → $STATUS" ;; *) fail "encoded path POST $path answered $STATUS $(head -c 200 "$WORK/encoded")" ;; esac
+  done
 fi
 
 echo
