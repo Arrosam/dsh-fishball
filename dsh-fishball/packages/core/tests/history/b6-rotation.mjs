@@ -65,7 +65,8 @@ const HAPPY = once(async () => {
 /** The settled states a job ends in. */
 const SETTLED = Object.freeze([REQ.done, REQ.abandoned])
 /** SessionStore's operations (I1, I2: the source is never retired, nothing removed). */
-const STORE_OPS = Object.freeze(['lease', 'readCold', 'release', 'stage', 'stat'])
+// HISTORY-SIZE: flush (a live session's tail written before the size is read) neither retires nor removes anything.
+const STORE_OPS = Object.freeze(['flush', 'lease', 'readCold', 'release', 'stage', 'stat'])
 
 // ================================================================= failure policy rows (DT)
 /** expected.failure: the journal's failure is not asserted. */
@@ -318,7 +319,7 @@ export function registerRotationCases() {
     for (const entry of ['store:stage:' + snapshot.journal.archives[0].sessionId, 'store:stage:' + succ, 'manager:publish:' + succ]) inside(entry, 'journal:staging', 'journal:published')
     assert.ok(indexIn(tl, 'manager:quiesce') < indexIn(tl, 'journal:staging'), 'staging before the quiesce')
     for (const w of snapshot.writes) assert.equal(w.source, true, 'source log at ' + w.state)
-    assert.deepEqual(snapshot.storeOps.filter((op) => !STORE_OPS.includes(op)), [], 'store operations beyond stage / readCold / lease / stat')
+    assert.deepEqual(snapshot.storeOps.filter((op) => !STORE_OPS.includes(op)), [], 'store operations beyond stage / flush / readCold / lease / stat')
   })
   happy('end state', 'done keeps everything: the store holds the source (byte-identical, not retired), the archive, the successor and the unrelated session; a second notice of the same boundary starts no generation', async ({ rig, before, snapshot }) => {
     assert.deepEqual(snapshot.ids, [rig.source, snapshot.journal.archives[0].sessionId, snapshot.journal.successor.sessionId, B6.unrelated].sort())
@@ -439,7 +440,7 @@ export function registerRotationCases() {
       // I1: nothing deleted, the source byte-identical, no store operation beyond the four.
       await assertNothingDeleted(rig, kept)
       assert.deepEqual(await rig.sourceDigest(), before, 'the source log changed')
-      assert.deepEqual([...new Set(rig.store.calls.map(([op]) => op))].filter((op) => !STORE_OPS.includes(op)), [], 'store operations beyond stage / readCold / lease / stat')
+      assert.deepEqual([...new Set(rig.store.calls.map(([op]) => op))].filter((op) => !STORE_OPS.includes(op)), [], 'store operations beyond stage / flush / readCold / lease / stat')
       const changes = rig.participants.flatMap((p) => p.changes)
       if (expected.changes === 'none') assert.deepEqual(changes, [], 'participants touched')
       assert.deepEqual(changes.filter((c) => c.to === rig.source), [], 'a participant was rebound back to the source (R1)')
