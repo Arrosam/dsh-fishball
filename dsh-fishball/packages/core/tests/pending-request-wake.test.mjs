@@ -19,9 +19,15 @@ const FIX = Object.freeze({
   taskboardNotices: ['FBTEST task-board approval', 'FBTEST task-board drop'],
   event: { message: 'user/message', end: 'turn/end' },
   waitMs: 10_000, quietMs: 1_000, pollMs: 50, timeout: 90_000,
+  // Wake-unified (the owner's rule, 2026-12-09): the reminder goes only once Fishball has been idle
+  // IDLE_WAKE.gapMs (30 s, real time on a booted DSH) since its latest turn end. A wait for a reminder
+  // covers the gap; a "no (more) reminder" wait outlasts it, or it would prove nothing.
+  idleGapMs: 30_000, gapMarginMs: 5_000, gapTimeout: 240_000,
 })
+const REMINDER_WAIT_MS = FIX.idleGapMs + FIX.waitMs
+const NO_REMINDER_WAIT_MS = FIX.idleGapMs + FIX.gapMarginMs
 const open = multiWorld({ coreConfig: { ptc: false, wake: { quietWindowSeconds: 0, classes: { message: 'wake', [EVENT_TYPE.turnFinished]: 'wake' } } } })
-const options = { timeout: FIX.timeout }
+const options = { timeout: FIX.gapTimeout }
 const askArgs = { questions: [{ id: FIX.card.id, question: FIX.card.question }] }
 // The wake prompt optimization (the lead, 2026-12-08): D1(b) a question asked about the request, and R1's callable name.
 const WAKE_NOTICE = Object.freeze({ answerWith: 'Answer with: ', approvalTool: 'approval_answer' })
@@ -62,12 +68,12 @@ const journalMessages = (events) => events.filter(({ type }) => type === FIX.eve
 const turnEnds = (events) => events.filter(({ type }) => type === FIX.event.end)
 const reminders = (events) => journalMessages(events).filter(({ text }) => text.includes(FIX.approvalId))
 
-async function completed(read, inputText, count) {
+async function completed(read, inputText, count, waitMs = FIX.waitMs) {
   const events = await until(async () => {
     const events = await read()
     const input = journalMessages(events).find(({ text }) => text.includes(inputText))
     return input && turnEnds(events).length >= count ? events : null
-  }, FIX.waitMs, FIX.pollMs)
+  }, waitMs, FIX.pollMs)
   assert.ok(events, 'manager did not finish the expected turn(s) for ' + inputText)
   return events
 }
@@ -76,7 +82,7 @@ async function expectNoMore(read, count, description) {
   const repeat = await until(async () => {
     const found = reminders(await read())
     return found.length > count ? found.map(({ text }) => text) : null
-  }, FIX.quietMs, FIX.pollMs)
+  }, NO_REMINDER_WAIT_MS, FIX.pollMs)
   assert.equal(repeat, null, description + ': ' + JSON.stringify(repeat))
 }
 
@@ -86,13 +92,15 @@ function noticeInputs(events, start, end) {
 
 function assertNoticeOnly(events, previousEnd, noticeEnd, notice) {
   assert.ok(notice && previousEnd.seq < notice.seq && notice.seq < noticeEnd.seq, 'the reminder did not arrive in the next turn')
+  // (updated, wake-unified) not at the work turn's end: only after the idle gap since it.
+  assert.ok(notice.time - previousEnd.time >= FIX.idleGapMs, `the reminder came ${notice.time - previousEnd.time} ms after the turn end, inside the ${FIX.idleGapMs} ms idle gap`)
   assert.equal(notice.source?.kind, FIX.noticeKind)
   assert.equal(notice.source?.pluginId, FIX.plugins.pending)
   assert.deepEqual(noticeInputs(events, previousEnd.seq, noticeEnd.seq), [notice], 'another input was admitted with the reminder')
 }
 
 async function expectOneReminder(read, inputText) {
-  const events = await completed(read, inputText, 2)
+  const events = await completed(read, inputText, 2, REMINDER_WAIT_MS)
   const [firstWorkEnd, noticeEnd] = turnEnds(events)
   const input = journalMessages(events).find(({ text }) => text.includes(inputText))
   assert.ok(input.seq < firstWorkEnd.seq, 'the triggering input was not admitted before the first turn ended')
@@ -101,7 +109,7 @@ async function expectOneReminder(read, inputText) {
   await expectNoMore(read, 1, 'the reminder-only turn emitted another reminder')
 }
 
-test('pending requests: user turn filing a card reminds once; its delivered reminder does not remind again', options, async (t) => {
+test('pending requests: (updated, wake-unified) user turn filing a card reminds once; its delivered reminder does not remind again', options, async (t) => {
   const f = await fixture(t)
   const read = await f.after(async () => {
     const requests = await f.manager('turn', { text: FIX.userText, scripts: [[{ tool: MULTI.ask, args: askArgs }]] })
@@ -121,7 +129,7 @@ function mailboxEvent(type, payload, sourceSessionId = null) {
   }
 }
 
-test('pending requests: connector event-batch turn reminds once', options, async (t) => {
+test('pending requests: (updated, wake-unified) connector event-batch turn reminds once', options, async (t) => {
   const f = await fixture(t)
   const event = mailboxEvent(EVENT_TYPE.message, { text: FIX.eventText, images: [] })
   const read = await f.after(() => f.remote.enqueue(event))
@@ -130,7 +138,7 @@ test('pending requests: connector event-batch turn reminds once', options, async
   assert.equal(batches.flatMap(({ records }) => records ?? []).filter(({ eventId }) => eventId === FIX.eventId).length, 1)
 })
 
-test('pending requests: overlapping checks do not emit a stale second reminder', options, async (t) => {
+test('pending requests: (updated, wake-unified) overlapping checks do not emit a stale second reminder', options, async (t) => {
   const older = Promise.withResolvers()
   const f = await fixture(t, (readNumber) => readNumber === 1 ? older.promise : undefined)
   try {
@@ -139,11 +147,11 @@ test('pending requests: overlapping checks do not emit a stale second reminder',
     }, FIX.sessionId)
     const read = await f.after(() => f.remote.enqueue(event))
     await completed(read, FIX.finishedText, 1)
-    assert.ok(await until(() => f.remote.callsOf(TOOL.approvalsList).length, FIX.waitMs, FIX.pollMs), 'the earlier turn did not start its approval check')
+    assert.ok(await until(() => f.remote.callsOf(TOOL.approvalsList).length, REMINDER_WAIT_MS, FIX.pollMs), 'the earlier turn did not start its approval check')
     assert.equal(reminders(await read()).length, 0, 'the held approval response already produced a reminder')
 
     await f.manager('turn', { text: FIX.userText })
-    const events = await completed(read, FIX.approvalId, 3)
+    const events = await completed(read, FIX.approvalId, 3, REMINDER_WAIT_MS)
     assert.equal(f.remote.callsOf(TOOL.approvalsList).length, 2, 'the later work turn did not check the same pending request')
     const [connectorEnd, userEnd, noticeEnd] = turnEnds(events)
     const user = journalMessages(events).find(({ text }) => text === FIX.userText)
@@ -160,7 +168,7 @@ test('pending requests: overlapping checks do not emit a stale second reminder',
   }
 })
 
-test('pending requests: a turn whose card asks about the request (about {sessionId, requestId}) sends no reminder while that question is open', options, async (t) => {
+test('pending requests: (updated, wake-unified) a turn whose card asks about the request (about {sessionId, requestId}) sends no reminder while that question is open', options, async (t) => {
   const f = await fixture(t)
   const read = await f.after(async () => {
     await f.manager('turn', { text: FIX.userText, scripts: [[{ tool: MULTI.ask, args: aboutArgs }]] })
@@ -171,10 +179,10 @@ test('pending requests: a turn whose card asks about the request (about {session
   await expectNoMore(read, 0, 'a request asked about on an open card was reminded')
 })
 
-test('pending requests: the reminder names the target-qualified answer tool the manager is offered', options, async (t) => {
+test('pending requests: (updated, wake-unified) the reminder names the target-qualified answer tool the manager is offered', options, async (t) => {
   const f = await fixture(t)
   const read = await f.after(() => f.manager('turn', { text: FIX.userText }))
-  const events = await completed(read, FIX.approvalId, 2)
+  const events = await completed(read, FIX.approvalId, 2, REMINDER_WAIT_MS)
   const line = reminders(events)[0].text.split('\n').find((text) => text.includes(WAKE_NOTICE.answerWith))
   assert.ok(line, 'no "Answer with:" line in the reminder')
   const name = line.slice(line.indexOf(WAKE_NOTICE.answerWith) + WAKE_NOTICE.answerWith.length).split(/\s/)[0]
@@ -186,7 +194,7 @@ test('pending requests: the reminder names the target-qualified answer tool the 
 
 // A heartbeat-only wake is the unit row PEND-DT-01 "only another plugin notice" (manager/pending-requests.mjs).
 const [pluginId, texts] = [FIX.plugins.taskboard, FIX.taskboardNotices]
-test('pending requests: no reminder after a ' + pluginId + '-only wake', options, async (t) => {
+test('pending requests: (updated, wake-unified) no reminder after a ' + pluginId + '-only wake', options, async (t) => {
   const f = await fixture(t)
   const read = await f.after(async () => {
     await f.manager('queue', { scripts: [[{ tool: MULTI.ask, args: askArgs }]] })

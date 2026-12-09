@@ -5,12 +5,23 @@
  * scope (its 'session/event' listeners), a fake target port answering K1-shaped results, recording
  * notify / logger and, for PEND-WN, the optional ports `cards()`, `targets.toolName(view, rawName)`
  * and `now()` on a fake clock that also stamps every session event's `time`.
+ *
+ * Wake-unified (the owner's rule of 2026-12-09, relayed by the lead): the reminder is timed by
+ * fishball-shared/idle-wake on the module's default timers (globalThis setTimeout) and its `now` port
+ * (default Date.now). Each row therefore runs under node:test MockTimers ('setTimeout' and 'Date',
+ * started at R.clockStart): `w.clock.now` reads the mocked Date, `w.tick(ms)` moves it and fires due
+ * timers, and the harness waits spin on setImmediate (never mocked). `w.settle()` first lets Fishball
+ * stay idle for the whole 30 s gap (R.idleGapMs), the rows that predate the change keep their facts
+ * that way; the PEND-IDLE rows pass {idle: false} and move the clock themselves. The real X2 agentCtx
+ * has `effect`: the module registers its disposer there, so the fake records it and `w.dispose()`
+ * runs it (teardown).
  */
 import assert from 'node:assert/strict'
 import path from 'node:path'
-import { setTimeout as sleep } from 'node:timers/promises'
+import test from 'node:test'
 import { importBound } from 'fishball-test-helpers/bind'
-import { until } from 'fishball-test-helpers/wait'
+import { caseName } from 'fishball-test-helpers/cases'
+import { deferred, settle as drain, settleFor, spin } from 'fishball-test-helpers/wait'
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
 import { TOOL } from 'fishball-test-helpers/connector-contract/mcp-schema'
 
@@ -44,9 +55,34 @@ export const R = Object.freeze({
   otherSession: 'fbtest-other-session',
   /** The fake clock's first reading (ms); a fixed instant keeps ages exact. */
   clockStart: Date.UTC(2026, 11, 8, 0, 0, 0),
-  waitMs: 5000, pollMs: 10, quietMs: 150,
+  /** Wake-unified: the idle gap since Fishball's latest turn end before the reminder (IDLE_WAKE.gapMs). */
+  idleGapMs: 30_000,
+  /** MockTimers: the APIs the fake clock replaces. */
+  mockedApis: Object.freeze(['setTimeout', 'Date']),
+  waitMs: 5000, quietMs: 150,
 })
 export const T = Object.freeze({ timeout: 30000 })
+
+/** The running row's MockTimers (set by pendRow): the fake clock every world of that row moves. */
+let timers = null
+/**
+ * One PEND / PEND-WN / PEND-IDLE row: a node:test case under MockTimers started at R.clockStart (the
+ * mocks end with the case, node:test restores them).
+ */
+export function pendRow(id, part, title, fn) {
+  return test(caseName(id, part, title), T, (t) => {
+    t.mock.timers.enable({ apis: [...R.mockedApis], now: R.clockStart })
+    timers = t.mock.timers
+    return fn(t)
+  })
+}
+
+/** Harness wait (real time, spinning: setTimeout is mocked): until `predicate()` or R.waitMs. */
+async function until(predicate) {
+  const start = performance.now()
+  while (!predicate() && performance.now() - start < R.waitMs) await spin()
+  return predicate()
+}
 
 export const target = (letter, { state = SEAM_TARGETS.state.connected, name = 'FBTEST-DSH-' + letter.toUpperCase() } = {}) => Object.freeze({
   targetId: 't-' + letter.repeat(16), endpointEpoch: 'e-' + letter.repeat(16), name, serverName: name, kind: SEAM_TARGETS.kind.remote, state,
@@ -83,11 +119,15 @@ export function worldOf(views, plan = {}) {
   const listeners = new Set()
   const managerSession = { id: R.managerSession }
   const notifyState = { failures: 0 }
-  const clock = { now: R.clockStart }
+  const clock = { get now() { return Date.now() } }
+  const disposers = []
+  /** While set, every target read waits for it (reads in flight). */
+  const reads = { gate: null }
   const targets = {
     list: () => ({ version: SEAM_TARGETS.snapshotVersion, targets: views.map((v) => ({ ...v })) }),
     async callTool(source, name, args) {
       calls.push({ targetId: source?.targetId, endpointEpoch: source?.endpointEpoch, name, args: structuredClone(args) })
+      if (reads.gate) await reads.gate.promise
       const p = plan[source?.targetId] ?? { sessions: [] }
       if (name === TOOL.sessionsList) {
         if (p.throws) throw new Error(R.fault)
@@ -109,11 +149,18 @@ export function worldOf(views, plan = {}) {
       listeners.add(fn)
       return () => listeners.delete(fn)
     },
+    /** X2's effect: runs `execute` now, keeps the disposer it returns for teardown. */
+    effect(execute) {
+      const out = execute()
+      const dispose = typeof out === 'function' ? out : () => out?.dispose?.()
+      disposers.push(dispose)
+      return dispose
+    },
   }
   let seq = 0
   const emit = (subject, type, data) => { seq += 1; for (const fn of [...listeners]) fn(subject, { type, seq, time: clock.now, data }) }
   const world = {
-    calls, notified, warnings, notifyState, listeners, managerSession, clock, cards: [],
+    calls, notified, warnings, notifyState, listeners, managerSession, clock, cards: [], disposers,
     agentCtx, agent: { id: R.managerSession, session: managerSession }, targets,
     async notify(input) {
       notified.push(structuredClone(input))
@@ -127,15 +174,41 @@ export function worldOf(views, plan = {}) {
      * Answers the turn/end seq.
      */
     turn(kinds, reason = R.reason.completed, subject = managerSession) {
+      world.begin(kinds, subject)
+      return world.end(reason, subject)
+    },
+    /** The first half of a turn: turn/start, then one user/message per kind (see turn). */
+    begin(kinds, subject = managerSession) {
       emit(subject, R.type.turnStart, { turn: seq })
       for (const kind of kinds) emit(subject, R.type.userMessage, { id: 'm' + seq, role: 'user', source: typeof kind === 'string' ? { kind } : kind, content: [] })
+    },
+    /** The second half: turn/end with `reason`; answers its seq. */
+    end(reason = R.reason.completed, subject = managerSession) {
       emit(subject, R.type.turnEnd, { turn: seq, reason })
       return seq
     },
-    /** Harness wait: until `count` notify calls, then a quiet spell (a negative oracle needs it too). */
-    async settle(count = 0) {
-      if (count > 0) await until(() => notified.length >= count, R.waitMs, R.pollMs)
-      await sleep(R.quietMs)
+    /** Moves the fake clock `ms` (firing due timers), then lets the async work it started run. */
+    async tick(ms) {
+      timers.tick(ms)
+      await drain()
+    },
+    /** Holds every target read from now until `release()` (reads in flight). */
+    holdReads() {
+      reads.gate = deferred()
+      return () => { const gate = reads.gate; reads.gate = null; gate?.resolve() }
+    },
+    /** Teardown: runs the disposers registered through agentCtx.effect. */
+    dispose() { for (const dispose of disposers.splice(0)) dispose() },
+    /**
+     * Harness wait. Unless `idle: false`, Fishball first stays idle for the whole gap (R.idleGapMs on
+     * the fake clock, the reminder's wait since the latest turn end); then until `count` notify calls,
+     * then a quiet spell in real time (a negative oracle needs it too).
+     */
+    async settle(count = 0, { idle = true } = {}) {
+      await drain()
+      if (idle) await world.tick(R.idleGapMs)
+      if (count > 0) await until(() => notified.length >= count)
+      await settleFor(R.quietMs)
     },
   }
   return world

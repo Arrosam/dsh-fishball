@@ -123,9 +123,9 @@ export function ops({ ctx, model, world }) {
     async managerTurnJournal() {
       const { userMessage } = N
       const events = await world.logEvents(await ensure())
-      return events.flatMap(({ type, seq, data }) => {
-        if (type === userMessage) return [{ type, seq, id: data.id, source: data.source, text: data.content.filter((part) => part.type === 'text').map((part) => part.text).join('\n') }]
-        if (type === 'turn/end') return [{ type, seq, reason: data.reason }]
+      return events.flatMap(({ type, seq, time, data }) => {
+        if (type === userMessage) return [{ type, seq, time, id: data.id, source: data.source, text: data.content.filter((part) => part.type === 'text').map((part) => part.text).join('\n') }]
+        if (type === 'turn/end') return [{ type, seq, time, reason: data.reason }]
         return []
       })
     },

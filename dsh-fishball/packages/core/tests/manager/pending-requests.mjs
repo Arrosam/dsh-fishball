@@ -29,20 +29,20 @@
  * shape, not these rows' facts: each request's first line still carries target, session, quoted title,
  * kind and id, and ask_user / question_answer / approval_answer still appear.
  *
+ * Wake-unified (the owner, 2026-12-09): the reminder is no longer sent at the work turn's end but once Fishball has
+ * been idle 30 s since its latest turn end; these rows' facts are unchanged and observed after that gap (the world's
+ * `settle()` lets Fishball stay idle for it on the fake clock); the timing itself is PEND-IDLE (./pending-idle.mjs).
+ *
  * Techniques: UC (PEND-UC-01), DT (PEND-DT-01 source kinds, PEND-DT-02 turn-end reasons, PEND-DT-03 read
  * failures), EP (PEND-EP-01 kinds, PEND-EP-02 target states, PEND-EP-03 other sessions, PEND-EP-04 failing
  * notify, PEND-EP-05 the exported constants), BVA (PEND-BVA-01 0 / 1 / several requests and targets),
  * ST (PEND-ST-01 turns over time).
  */
 import assert from 'node:assert/strict'
-import test from 'node:test'
-import { setTimeout as sleep } from 'node:timers/promises'
-import { caseName } from 'fishball-test-helpers/cases'
+import { settleFor } from 'fishball-test-helpers/wait'
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
 import { TOOL } from 'fishball-test-helpers/connector-contract/mcp-schema'
-import { A, B, R, T, onePlan, request, session, target, watched } from './pending-world.mjs'
-
-const row = (id, part, title, fn) => test(caseName(id, part, title), T, fn)
+import { A, B, R, onePlan, pendRow as row, request, session, target, watched } from './pending-world.mjs'
 
 /** The reminder line of one request: it carries every part the requirement lists. */
 function assertListed(text, { view, sessionId, title, kind, approvalId }) {
@@ -56,7 +56,7 @@ function assertGuidance(text) {
 
 export function registerPendingRequestCases() {
   // ============================================================== PEND-UC-01
-  row('PEND-UC-01', 'main; PEND-EP-01 plan; PEND-ST-01 no answers sent', 'a work turn ends while a managed session has a permission, a question and a plan review undecided → one notify {pluginId, dedupeKey, text, wake: true}: the reads are sessions_list {limit: 100} then approvals_list {sessionId}, only (it never answers anything); the text lists all three ("permission request", "question", "plan review") with target, session, quoted title, kind and id, and the ask_user / answer guidance', async () => {
+  row('PEND-UC-01', 'main; PEND-EP-01 plan; PEND-ST-01 no answers sent', '(updated, wake-unified: once Fishball has been idle 30 s since the turn end) a work turn ends while a managed session has a permission, a question and a plan review undecided → one notify {pluginId, dedupeKey, text, wake: true}: the reads are sessions_list {limit: 100} then approvals_list {sessionId}, only (it never answers anything); the text lists all three ("permission request", "question", "plan review") with target, session, quoted title, kind and id, and the ask_user / answer guidance', async () => {
     const approvals = [request('permission'), request('question'), request('plan')]
     const w = await watched([A], onePlan(approvals))
     const seq = w.turn(['user'])
@@ -246,7 +246,7 @@ export function registerPendingRequestCases() {
     const w = await watched([A], onePlan())
     w.turn(['user', 'fishball-event', 'schedule', 'user'])
     await w.settle(1)
-    await sleep(R.quietMs)
+    await settleFor(R.quietMs)
     assert.equal(w.notified.length, 1)
   })
 }

@@ -4,7 +4,7 @@ Core's one manager session (F-WIRE, DESIGN §20): reminders in the manager (MGR-
 its setup (MGR-SET), the generated identity (MGR-ID, RFIX-F09), Fishball's model (MGR-MOD), the
 R-FIX-CORE review fixes (RFIX-F05…F18, RFIX2, R3-CORE), the persona (MGR-SET-EP-04, WD-PERSONA,
 PRESETS-PERSONA), PTC (MGR-PTC), question cards (MGR-QUESTION, MGR-QBATCH, MGR-MERGED, MGR-QVAL,
-MGR-QSUM, MGR-QMULTI, MGR-QABOUT) and the pending-request reminder (PEND, PEND-WN). Row index: [USE-CASES.md](<USE-CASES.md>);
+MGR-QSUM, MGR-QMULTI, MGR-QABOUT) and the pending-request reminder (PEND, PEND-WN, PEND-IDLE). Row index: [USE-CASES.md](<USE-CASES.md>);
 entry [../manager.test.mjs](<../manager.test.mjs>).
 
 One module per business area; every module is registration-free (it exports a `register…Cases()`), and the
@@ -24,12 +24,13 @@ entry imports and registers each one explicitly, in this order:
 | [question-validation.mjs](<question-validation.mjs>) | what ask_user accepts; the answer summary | MGR-QVAL, MGR-QSUM, MGR-QMULTI, MGR-QABOUT |
 | [pending-requests.mjs](<pending-requests.mjs>) | the turn-end reminder of undecided requests (unit) | PEND |
 | [pending-notice.mjs](<pending-notice.mjs>) | the reminder's wake notice, its D1 rules and counters (unit) | PEND-WN |
+| [pending-idle.mjs](<pending-idle.mjs>) | when the reminder goes: the shared 30 s idle gap after the latest turn end (unit, wake-unified) | PEND-IDLE |
 
 Fixtures (no cases): [ptc-host.mjs](<ptc-host.mjs>) (the in-process host over the installed SDK and the
 `ManagerHostWorld` base; `PtcWorld` and `QuestionWorld` override its mount, call and inspect),
 [question-fixture.mjs](<question-fixture.mjs>) (`QuestionWorld` and the question oracles),
 [inproc.mjs](<inproc.mjs>) and [reminder-fixture.mjs](<reminder-fixture.mjs>) (the reminder words, sizing and
-delivery helpers), [pending-world.mjs](<pending-world.mjs>) (the pending-request reminder's unit world, shared by PEND and PEND-WN), [constants.mjs](<constants.mjs>), and the mail-wake world of the sibling entries
+delivery helpers), [pending-world.mjs](<pending-world.mjs>) (the pending-request reminder's unit world under MockTimers, shared by PEND, PEND-WN and PEND-IDLE; wake-unified: `settle()` lets Fishball stay idle for the 30 s gap first, so the older rows keep their facts), [constants.mjs](<constants.mjs>), and the mail-wake world of the sibling entries
 ([mail-wake-world.mjs](<mail-wake-world.mjs>), [mail-wake-fixture.mjs](<mail-wake-fixture.mjs>)).
 
 ## How it is observed
