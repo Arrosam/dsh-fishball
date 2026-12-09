@@ -92,7 +92,7 @@ override({
   `watchdog_session_start` (purpose required). An override's refusal must use a K1 code and the
   connector drops its `message` (dispatch `shaped` keeps only declared extras), so the refusal
   could not say what to call instead without a connector change.
-- The new settings carry no description: their words are the owner's to write. The settings
+- The setting carries no schema description: its words are the owner's to write. The settings
   page's override section uses nouns only (title, mode, state).
 
 ## Side defect: checkTurn after watchdog_session_start
