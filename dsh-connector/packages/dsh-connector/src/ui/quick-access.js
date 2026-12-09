@@ -60,6 +60,8 @@ export function createQuickAccess({ tokens, pairs, isHosted, currentHosted }) {
   const changed = () => { for (const listener of listeners) listener() }
   const isCurrentHosted = (entryKey) => entryKey !== undefined && entryKey === currentHosted()
   const access = createOfferStore({ tokens, pairs, admits: () => true, parse: parseAccessUrl, changed })
+  /** The owner's Display name for an entry's sidebar button (its token entry's `displayName`), or null. */
+  const ownerName = (entryKey) => tokens.get(entryKey)?.displayName ?? null
 
   /**
    * An entry's sidebar entry (IMPLEMENTATION.md "Connector"): Override URL ▸ its agent's quick access
@@ -92,8 +94,16 @@ export function createQuickAccess({ tokens, pairs, isHosted, currentHosted }) {
       return row === undefined || row.hosted || !row.show || row.url === null ? undefined : row.url
     },
     /**
+     * The owner's Display name for a principal's sidebar button, or null: the button then shows the
+     * agent's own name. Sidebar only: Hand over menus and marks keep the agent's name.
+     */
+    displayName(principalKey) {
+      const pair = pairs.byPrincipal(principalKey)
+      return pair === undefined ? null : ownerName(pair.entryKey)
+    },
+    /**
      * The current hosted entry's sidebar entry (currentHosted), or null without one. `name` is the
-     * name its agent chose (the hosted Fishball's `identity.name`, sent by `pair`/`set_name`), or
+     * owner's Display name, else the name its agent chose (the hosted Fishball's `identity.name`, sent by `pair`/`set_name`), or
      * a page-bound name; null for a name the connector generated (a cleared or never-usable name: a
      * placeholder, not the user's choice; the user, 2026-12-09) or none. The row then reads "Fishball".
      */
@@ -101,7 +111,8 @@ export function createQuickAccess({ tokens, pairs, isHosted, currentHosted }) {
       const entryKey = currentHosted()
       if (entryKey === undefined) return null
       const pair = pairs.pairOf(entryKey)
-      return Object.freeze({ ...sidebar(entryKey), name: pair?.nameGenerated === true ? null : pair?.name ?? null })
+      const agentName = pair?.nameGenerated === true ? null : pair?.name ?? null
+      return Object.freeze({ ...sidebar(entryKey), name: ownerName(entryKey) ?? agentName })
     },
     revoke: access.revoke,
     onChange(listener) {

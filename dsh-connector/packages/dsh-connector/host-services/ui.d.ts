@@ -71,13 +71,14 @@ export interface UiSnapshot {
   /**
    * Online paired agents with an effective sidebar URL (Override URL ▸ the agent's quick access URL),
    * except the hosted agent and entries saved with `sidebar: false`. Served only on owner routes.
+   * A row's `name` (as a `windows` row's) is its token entry's Display name when set, else the agent's.
    */
   readonly quickAccess?: readonly (UiWindow & { readonly url: string })[]
   /**
    * The hosted Fishball entry (the first current hosted token entry), or null without one: `show`
    * is its token entry's `sidebar` (absent = true) and `url` its Override URL ▸ its quick access
-   * URL (`set_access_url`), null for the local default. `name` is the name its agent chose (the
-   * hosted Fishball's `identity.name`) or a page-bound one, null for a connector-generated name or
+   * URL (`set_access_url`), null for the local default. `name` is the owner's Display name (its token
+   * entry's `displayName`), else the name its agent chose (the hosted Fishball's `identity.name`) or a page-bound one, null for a connector-generated name or
    * none: the sidebar row then reads the local default "Fishball". Served with `quickAccess`.
    */
   readonly hosted?: { readonly show: boolean; readonly url: string | null; readonly name: string | null } | null

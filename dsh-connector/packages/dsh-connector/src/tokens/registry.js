@@ -2,7 +2,7 @@
  * The token registry (tasks C-TOKENS, C-TOKENS-REVEAL; K1 `TokenRegistry`; design §5.1–§5.3, §5.6,
  * §5.9; R-TOK-03…11; requirements 1.27–1.29).
  *
- * A token entry is one item `{label, enabled, key, sidebar?}` of the connector's native settings list plus
+ * A token entry is one item `{label, enabled, key, sidebar?, displayName?}` of the connector's native settings list plus
  * one durable record (store.js) holding the SHA-256 digest of its value (and `hosted` / `phone`,
  * which entry kind made it). **Only the connector
  * generates a value** (`create`, `createHosted`), and each returns it **once**: nothing here keeps
@@ -69,13 +69,15 @@ export class TokenCreateError extends Error {
 
 /**
  * One settings item as the registry reads it; anything else in it is ignored. A boolean `sidebar`
- * (absent = shown) is kept as it is, so a refused save's write-back does not drop it.
+ * (absent = shown) and a string `displayName` (the sidebar's name for the agent) are kept as they
+ * are, so a refused save's write-back does not drop them.
  */
 const itemOf = (raw) => ({
   label: typeof raw?.label === 'string' ? raw.label : NO_TEXT,
   enabled: raw?.enabled === true,
   key: typeof raw?.key === 'string' ? raw.key : NO_TEXT,
   ...(typeof raw?.sidebar === 'boolean' ? { sidebar: raw.sidebar } : {}),
+  ...(typeof raw?.displayName === 'string' ? { displayName: raw.displayName } : {}),
 })
 const itemsOf = (tokens) => (Array.isArray(tokens) ? tokens : []).map(itemOf)
 
@@ -298,6 +300,9 @@ export function createTokenRegistry({ ctx, logger, settings, restoreTokens }) {
         phone: next?.phone === true,
         // Display only: never a revocation, so a change of it bumps nothing.
         sidebar: item.sidebar !== false,
+        // Display only, like `sidebar`: the owner's name for the agent's sidebar button, never the
+        // token's `label` (the pairing credential's name; the owner, 2026-12-09). Blank = none.
+        displayName: item.displayName?.trim() || null,
       }),
       digest: problem ? null : next?.digest ?? null,
     }))

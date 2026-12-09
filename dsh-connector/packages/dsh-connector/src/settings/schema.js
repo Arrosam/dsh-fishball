@@ -13,14 +13,16 @@ import { PORT_RANGE } from '../mcp/oauth-web/constants.js'
 import { SETTING, SETTING_TEXT } from './constants.js'
 
 /**
- * One `{label, enabled, key, sidebar?}` item (K1d TokenSettingsItem). `sidebar` has no default:
- * absent means shown, and a default would rewrite every saved list.
+ * One `{label, enabled, key, sidebar?, displayName?}` item (K1d TokenSettingsItem). `sidebar` and
+ * `displayName` have no default: absent means shown under the agent's own name, and a default would
+ * rewrite every saved list.
  */
 const tokenItem = Schema.object({
   label: Schema.string().required().description(SETTING_TEXT.tokenLabel),
   enabled: Schema.boolean().required().description(SETTING_TEXT.tokenEnabled),
   key: Schema.string().required().description(SETTING_TEXT.tokenKey),
   sidebar: Schema.boolean().description(SETTING_TEXT.tokenSidebar),
+  displayName: Schema.string().description(SETTING_TEXT.tokenDisplayName),
 })
 
 /** The V3 fields of the row's Config (see the module comment). */

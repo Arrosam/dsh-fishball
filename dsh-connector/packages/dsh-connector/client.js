@@ -16,7 +16,7 @@
  *    dsh-connector-adapter and dsh-connector-watchdog (packaging-bundle, 2026-12-05).
  *
  * Tokens: Access tokens manages tokens only (create, revoke, delete, delete unused); the Sidebar tab holds each
- * paired agent's display name (the token label), Override URL, order (the token order) and Show in sidebar (the
+ * paired agent's display name (the token entry's `displayName`, never its label), Override URL, order (the token order) and Show in sidebar (the
  * token's `sidebar` field, absent = shown). Every list change is one write of the row's `tokens` list through
  * DSH's config form, fenced by the revision it was read at, so a list changed meanwhile refuses the write instead
  * of being overwritten. Override URLs use the connector's quick-access route.
@@ -450,11 +450,12 @@ window.__ModuleLoader__.load({
       return { ok: false, code: ROUTE.unreadable }
     }
 
-    /** The settings list as the page edits it: `{label, enabled, key}` items, and a boolean `sidebar` kept as saved. */
+    /** The settings list as the page edits it: `{label, enabled, key}` items, a boolean `sidebar` and a string `displayName` kept as saved. */
     const listOf = (value) => (Array.isArray(value?.[PAGE.tokensField]) ? value[PAGE.tokensField] : [])
       .map((item) => ({
         label: typeof item?.label === 'string' ? item.label : '', enabled: item?.enabled === true, key: typeof item?.key === 'string' ? item.key : '',
         ...(typeof item?.sidebar === 'boolean' ? { sidebar: item.sidebar } : {}),
+        ...(typeof item?.displayName === 'string' ? { displayName: item.displayName } : {}),
       }))
     const valueAt = (value, path) => path.reduce((node, key) => node?.[key], value)
     /** One op for a path: '' or undefined clears it (the row's default comes back). */
@@ -783,15 +784,22 @@ window.__ModuleLoader__.load({
       const override = entry?.quickAccessOverride ?? ''
       // The quick-access route admits an override only for an enabled, connected pair (wire/index.js setQuickAccess).
       const urlWritable = item.enabled && entry?.connected === true
+      // Display name is the sidebar button's name only (the token entry's `displayName`): it never
+      // touches `label`, the pairing token's name (the owner, 2026-12-09). Blank clears it.
+      const displayName = item.displayName ?? ''
       const staged = kit.useStaged({
-        id: 'cn.sidebar:' + item.key, values: { name: item.label, url: override }, rules: { url: kit.rules.webUrl },
+        id: 'cn.sidebar:' + item.key, values: { name: displayName, url: override }, rules: { url: kit.rules.webUrl },
         save: async (draft) => {
           if (draft.url !== override) {
             const answer = await call(ROUTE.quickAccess, { ...ROUTE.post, body: JSON.stringify({ entryKey: item.key, url: draft.url || null }) })
             if (!answer.ok) return { url: t(draft.url === '' ? 'quickAccessClearFailed' : answer.code === ROUTE.invalidArguments ? 'quickAccessInvalid' : 'quickAccessFailed') }
             await page.runtime.read()
           }
-          if (draft.name !== item.label && !await page.writeList((items) => { items[index] = { ...items[index], label: draft.name }; return items })) return { name: t('saveFailed') }
+          if (draft.name !== displayName && !await page.writeList((items) => {
+            const { displayName: _old, ...rest } = items[index]
+            items[index] = draft.name.trim() === '' ? rest : { ...rest, displayName: draft.name }
+            return items
+          })) return { name: t('saveFailed') }
           return true
         },
       })
@@ -820,7 +828,7 @@ window.__ModuleLoader__.load({
         }),
         h(kit.Collapse, { open },
           h('div', { style: { display: 'grid', gap: '12px', padding: '12px 16px 14px', borderTop: '.5px solid var(--dsw-alias-settings-card-stroke)', background: 'color-mix(in srgb, var(--dsw-alias-bg-layer-1) 60%, transparent)' } },
-            h(kit.StagedRow, { k: 'cn.sidebar.displayName', staged, field: 'name', inputProps: { disabled: page.disabled } }),
+            h(kit.StagedRow, { k: 'cn.sidebar.displayName', staged, field: 'name', inputProps: { placeholder: agentName(t, entry) ?? '', disabled: page.disabled } }),
             h(kit.StagedRow, { k: 'cn.sidebar.overrideUrl', staged, field: 'url', inputProps: { type: 'url', placeholder: entry?.agentUrl ?? NO_URL, disabled: page.disabled || !urlWritable } }),
             entry?.hosted && entry.agentUrl ? h(kit.Row, { label: '' }, h(kit.Line, null,
               h(kit.KitTag, { tone: 'plain' }, kit.copy.word('exposedFrom')), h('span', { className: kit.css.mono }, entry.agentUrl),

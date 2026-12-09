@@ -7,7 +7,7 @@
 
 /**
  * Where each V3 setting sits in the row's config (DSH's settings service addresses it by path).
- * - `tokens`: the token list, `{label, enabled, key, sidebar?}` items (K1d TokenSettingsItem);
+ * - `tokens`: the token list, `{label, enabled, key, sidebar?, displayName?}` items (K1d TokenSettingsItem);
  * - `approval.port`: the approval listener's port (R-OA-20, Q-OA-7 A);
  * - `approval.dshName`: the raw base of the MCP server name and the approval page's DSH name;
  *   unset or whitespace-only uses `node:os.hostname()` (MULTI-2);
@@ -58,6 +58,8 @@ export const SETTING_TEXT = Object.freeze({
   tokenKey: 'The entry\'s key, written when it was created. Do not edit it.',
   // The design's copy (settings redesign copy.js 'cn.sidebar.show').
   tokenSidebar: 'All agents are shown by default. A link appears while the agent is connected and has a URL to open; offline agents stay listed, greyed out, and keep this choice.',
+  // The settings page's copy ('t.cn.sidebar.displayName').
+  tokenDisplayName: 'The name this sidebar shows for the agent. It does not rename the agent or its token.',
   approvalPort: 'The port of the approval page that browser agents sign in on. It binds the same host as DSH.',
   dshName: 'The DSH name shown on the approval page and advertised over MCP with -DSH appended. Empty: the OS device name.',
   publicMcpUrl: 'The public https URL of this DSH\'s MCP endpoint (https://<host>/api/agent/mcp) that a paired phone uses. Its host is the name the connector\'s Cloudflare tunnel publishes; add it to DSH\'s --trusted-host.',
