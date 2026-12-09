@@ -78,15 +78,20 @@ export class SessionStore {
     return read.length
   }
 
+  /** A live session's unflushed tail written to its stored log (nothing for a session not live here). */
+  async flush(id) {
+    const sessions = this.ctx.get(services.sessions)
+    const live = sessions?.get?.(id)
+    if (live !== undefined) await sessions.flush(live)
+  }
+
   /**
    * The stored log, from persistence only: DSH's session query prefers a live session's memory, which can differ from
    * the durable copy the ownership checks rely on. A live session is flushed first, else an unflushed tail read right
    * after the triggering attempt would hide the boundary (the T9 flake).
    */
   async readCold(id) {
-    const sessions = this.ctx.get(services.sessions)
-    const live = sessions?.get?.(id)
-    if (live !== undefined) await sessions.flush(live)
+    await this.flush(id)
     const handle = await this.#persistence.open(id, HISTORY.readAccess)
     try {
       return (await handle.read()).events
