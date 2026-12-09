@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Connector settings — Tool overrides under name shadowing (mockup)</title>
+<!--
+  Stage 1 UI mockup for docs/design/override-name-shadowing/UI.md. Layout-accurate, not pixel-accurate:
+  it imitates client.settings-kit.js's SettingsPage / Card / Item / StateLine / Switch shapes with plain CSS.
+  The dashed "Mockup scenario" bar is NOT part of the design; it only simulates connector state.
+-->
+<style>
+  :root { --fg:#1f2328; --muted:#6e7781; --line:#d8dee4; --bg:#fff; --soft:#f6f8fa; --ok:#1a7f37; --idle:#8c959f; --bad:#cf222e; --accent:#0969da; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; color:var(--fg); background:var(--soft); }
+  .mock { margin:12px 16px; padding:8px 12px; border:1px dashed var(--bad); border-radius:6px; background:#fff8f8; font-size:12px; display:flex; gap:14px; flex-wrap:wrap; align-items:center; }
+  .mock b { color:var(--bad); }
+  .page { max-width:760px; margin:0 auto; padding:16px; }
+  h1 { font-size:18px; margin:4px 0 12px; }
+  .tabs { display:flex; gap:2px; border-bottom:1px solid var(--line); }
+  .tab { padding:6px 12px; border:0; background:none; cursor:pointer; color:var(--muted); font:inherit; border-bottom:2px solid transparent; }
+  .tab[aria-selected=true] { color:var(--fg); border-bottom-color:var(--accent); }
+  .purpose { color:var(--muted); font-size:13px; margin:10px 0 14px; }
+  .card { background:var(--bg); border:1px solid var(--line); border-radius:8px; margin-bottom:14px; }
+  .card-head { padding:12px 16px 4px; display:flex; justify-content:space-between; align-items:baseline; }
+  .card-title { font-weight:600; }
+  .card-purpose { color:var(--muted); font-size:12px; padding:0 16px; }
+  .card-body { padding:12px 16px 16px; }
+  .row { display:flex; justify-content:space-between; align-items:center; gap:16px; padding:6px 0; }
+  .info { display:inline-block; width:15px; height:15px; border-radius:50%; border:1px solid var(--muted); color:var(--muted); font-size:10px; text-align:center; line-height:13px; margin-left:4px; cursor:help; position:relative; }
+  .info:hover::after, .info.open::after { content:attr(data-tip); position:absolute; left:20px; top:-4px; width:340px; background:#24292f; color:#fff; padding:8px 10px; border-radius:6px; font-size:12px; line-height:1.4; z-index:5; text-align:left; }
+  .switch { width:34px; height:20px; border-radius:10px; background:var(--idle); position:relative; cursor:pointer; border:0; transition:background .15s; }
+  .switch::after { content:""; position:absolute; top:2px; left:2px; width:16px; height:16px; border-radius:50%; background:#fff; transition:left .15s; }
+  .switch[aria-checked=true] { background:var(--accent); }
+  .switch[aria-checked=true]::after { left:16px; }
+  .footer { display:flex; justify-content:flex-end; gap:8px; padding:10px 16px; border-top:1px solid var(--line); background:var(--soft); }
+  .btn { font:inherit; font-size:13px; padding:4px 12px; border-radius:6px; border:1px solid var(--line); background:#fff; cursor:pointer; }
+  .btn.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  .saved { color:var(--ok); font-size:12px; }
+  .group { border-top:1px solid var(--line); }
+  .group:first-child { border-top:0; }
+  .group-name { font:600 13px ui-monospace,SFMono-Regular,Menlo,monospace; padding:10px 16px 2px; }
+  .item { display:flex; justify-content:space-between; align-items:center; padding:6px 16px 6px 28px; }
+  .item.dim .who { opacity:.55; }
+  .who .name { font-size:13px; }
+  .who .sub { font:12px ui-monospace,SFMono-Regular,Menlo,monospace; color:var(--muted); }
+  .state { display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--muted); }
+  .dot { width:8px; height:8px; border-radius:50%; background:var(--idle); }
+  .dot.ok { background:var(--ok); } .dot.bad { background:var(--bad); }
+  .empty { color:var(--muted); padding:12px 16px 16px; }
+  .note { font-size:12px; color:var(--muted); }
+  body.shot { width:800px; }
+  body.shot .page { margin:0; }
+</style>
+</head>
+<body>
+<div class="mock"><b>Mockup scenario (not part of the design)</b>
+  <label><input type="checkbox" id="sc-other"> a second plugin also registered <code>session_start</code> (later than Watchdog)</label>
+  <label><input type="checkbox" id="sc-quar"> Watchdog's <code>session_start</code> quarantined</label>
+  <label>Language <select id="sc-lang"><option value="en">EN</option><option value="zh">中文</option></select></label>
+</div>
+<div class="page">
+  <h1 id="t-page"></h1>
+  <div class="tabs" role="tablist" id="tabs"></div>
+  <div class="purpose" id="purpose"></div>
+  <div id="content"></div>
+</div>
+<script>
+const TEXT = {
+  en: {
+    page: 'DSH Connector',
+    tabs: { tokens: 'Access tokens', sidebar: 'Sidebar', watchdog: 'Watchdog', overrides: 'Tool overrides', advanced: 'Advanced', about: 'About' },
+    purpose: {
+      watchdog: 'A helper that supervises managed sessions and decides in-scope permission requests.',
+      overrides: "Plugin tools registered under a built-in tool's name. Only the last registered is exposed.",
+      other: '(unchanged tab, not part of this design)',
+    },
+    wdCard: 'Watchdog', wdCardPurpose: 'The judge model, and which sessions Watchdog supervises.',
+    model: 'Judge model', modelValue: 'deepseek-v4 · high',
+    superviseAll: 'Supervise new sessions',
+    superviseTip: "On: agents' session_start is Watchdog's. It starts the session as the built-in one does and supervises it, with title and message as purpose. Handed-over sessions and sessions started in DSH are not supervised. Default on.",
+    save: 'Save', discard: 'Discard', savedTag: 'Saved',
+    ovCard: 'Tool overrides',
+    builtIn: 'Built in', active: 'Active', shadowed: 'Shadowed', quarantined: 'Quarantined', none: 'No overrides',
+  },
+  zh: {
+    page: 'DSH Connector',
+    tabs: { tokens: '访问 token', sidebar: '侧边栏', watchdog: 'Watchdog', overrides: '工具覆盖', advanced: '高级', about: '关于' },
+    purpose: {
+      watchdog: '监督受管会话、并处理范围内权限请求的助手。',
+      overrides: '以内置工具同名注册的插件工具。只暴露最后注册的一个。',
+      other: '（未改动的标签页，不属于本设计）',
+    },
+    wdCard: 'Watchdog', wdCardPurpose: '判断模型，以及 Watchdog 监督哪些会话。',
+    model: '判断模型', modelValue: 'deepseek-v4 · high',
+    superviseAll: '监督新会话',
+    superviseTip: '开启：agent 使用的 session_start 是 Watchdog 的。它像内置的一样启动会话，并以标题和消息为目的监督该会话；移交的会话和在 DSH 中启动的会话不受监督。默认开启。',
+    save: '保存', discard: '放弃', savedTag: '已保存',
+    ovCard: '工具覆盖',
+    builtIn: '内置', active: '生效', shadowed: '被遮蔽', quarantined: '已隔离', none: '没有覆盖',
+  },
+}
+const st = { tab: 'overrides', saved: true, draft: true, savedFlash: false, tip: false }
+const $ = (id) => document.getElementById(id)
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
+
+// The state route's overrides as UI.md section 3.3 proposes it, derived from the scenario; contenders newest first.
+function overridesState() {
+  const contenders = []
+  if ($('sc-other').checked) contenders.push({ plugin: 'acme-session-tools', version: '0.3.1', fault: null })
+  if (st.saved) contenders.push({ plugin: 'dsh-connector-watchdog', version: '1.2.0', fault: $('sc-quar').checked ? 'quarantined' : null })
+  if (contenders.length === 0) return []
+  const exposed = contenders.find((c) => c.fault === null)
+  const rows = contenders.map((c) => Object.assign({}, c, { state: c.fault || (c === exposed ? 'active' : 'shadowed') }))
+  rows.push({ builtIn: true, state: exposed ? 'shadowed' : 'active' })
+  return [{ tool: 'session_start', rows: rows }]
+}
+
+function render() {
+  const T = TEXT[$('sc-lang').value]
+  document.documentElement.lang = $('sc-lang').value
+  $('t-page').textContent = T.page
+  $('tabs').innerHTML = Object.keys(T.tabs).map((id) => '<button class="tab" role="tab" data-tab="' + id + '" aria-selected="' + (st.tab === id) + '">' + esc(T.tabs[id]) + '</button>').join('')
+  $('purpose').textContent = T.purpose[st.tab] || T.purpose.other
+  $('content').innerHTML = st.tab === 'watchdog' ? watchdog(T) : st.tab === 'overrides' ? overrides(T) : ''
+}
+
+function watchdog(T) {
+  const dirty = st.draft !== st.saved
+  return '<div class="card"><div class="card-head"><span class="card-title">' + esc(T.wdCard) + '</span>' + (st.savedFlash ? '<span class="saved">' + esc(T.savedTag) + '</span>' : '') + '</div>'
+    + '<div class="card-purpose">' + esc(T.wdCardPurpose) + '</div><div class="card-body">'
+    + '<div class="row"><span>' + esc(T.model) + '</span><span class="note">' + esc(T.modelValue) + '</span></div>'
+    + '<div class="row"><span>' + esc(T.superviseAll) + '<span class="info' + (st.tip ? ' open' : '') + '" data-tip="' + esc(T.superviseTip) + '">i</span></span>'
+    + '<button class="switch" id="sw-all" role="switch" aria-label="' + esc(T.superviseAll) + '" aria-checked="' + st.draft + '"></button></div>'
+    + '</div>' + (dirty ? '<div class="footer"><button class="btn" id="b-discard">' + esc(T.discard) + '</button><button class="btn primary" id="b-save">' + esc(T.save) + '</button></div>' : '') + '</div>'
+}
+
+function itemHtml(T, r) {
+  const tone = r.state === 'active' ? 'ok' : r.state === 'quarantined' ? 'bad' : 'idle'
+  const who = r.builtIn ? '<div class="name">' + esc(T.builtIn) + '</div><div class="sub">dsh-connector</div>'
+    : '<div class="name">' + esc(r.plugin) + '</div><div class="sub">' + esc(r.version) + '</div>'
+  return '<div class="item' + (r.state === 'active' ? '' : ' dim') + '"><div class="who">' + who + '</div><span class="state" role="status"><span class="dot ' + tone + '"></span>' + esc(T[r.state]) + '</span></div>'
+}
+
+function overrides(T) {
+  const groups = overridesState()
+  const body = groups.length === 0 ? '<div class="empty">' + esc(T.none) + '</div>'
+    : '<div style="padding-bottom:8px">' + groups.map((g) => '<div class="group"><div class="group-name">' + esc(g.tool) + '</div>' + g.rows.map((r) => itemHtml(T, r)).join('') + '</div>').join('') + '</div>'
+  return '<div class="card"><div class="card-head"><span class="card-title">' + esc(T.ovCard) + '</span></div>' + body + '</div>'
+}
+
+document.addEventListener('click', (e) => {
+  const tab = e.target.closest('[data-tab]')
+  if (tab) { st.tab = tab.dataset.tab; st.savedFlash = false; render(); return }
+  if (e.target.id === 'sw-all') { st.draft = !st.draft; st.savedFlash = false; render(); return }
+  if (e.target.id === 'b-save') { st.saved = st.draft; st.savedFlash = true; render(); return }
+  if (e.target.id === 'b-discard') { st.draft = st.saved; render() }
+})
+for (const id of ['sc-other', 'sc-quar', 'sc-lang']) $(id).addEventListener('change', render)
+// Query parameters preset a state for the screenshots: tab, supervise=off, other=1, quar=1, lang=zh, tip=1.
+const q = new URLSearchParams(location.search)
+if (q.get('tab')) st.tab = q.get('tab')
+if (q.get('supervise') === 'off') { st.saved = false; st.draft = false }
+if (q.get('other') === '1') $('sc-other').checked = true
+if (q.get('quar') === '1') $('sc-quar').checked = true
+if (q.get('lang')) $('sc-lang').value = q.get('lang')
+if (q.get('tip') === '1') st.tip = true
+if (q.get('shot') === '1') document.body.classList.add('shot')
+render()
+</script>
+</body>
+</html>
