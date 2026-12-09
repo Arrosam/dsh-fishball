@@ -418,16 +418,18 @@ row(world, 'TBJ-DT-07', 'R4 serialized with closes', 'R4 (a) the owner\'s Drop i
 })
 
 // ---------------------------------------------------------------- wakes (J §6) and the return itself
-row(world, 'TBJ-BVA-02', 'R5 deadline and wake hold', 'J §4, §6, R5 (the fake core answers an aborted check false, as core does): a request that never answers holds the step\'s wake (a settled stop during it wakes nothing for the task) and is handed off {unsure, "timeout"} within the ≈30 s deadline; the next stop wakes Fishball with the step\'s entry ending " · auto-judge … · step judge: unsure \\"timeout\\""; no wake for the task came before the handoff', async (tb) => {
+row(world, 'TBJ-BVA-02', 'R5 deadline and wake hold', '(updated, wake-unified: the stop\'s turn ends just before the request) J §4, §6, R5 (the fake core answers an aborted check false, as core does): a request that never answers holds the step\'s wake (a settled stop during it wakes nothing for the task) and is handed off {unsure, "timeout"} within the ≈30 s deadline; the next stop wakes Fishball with the step\'s entry ending " · auto-judge … · step judge: unsure \\"timeout\\""; no wake for the task came before the handoff', async (tb) => {
   const f = await ready(tb, 'deadline')
   await tb.quiet()
-  await tb.wakeGap()
   const mark = await tb.noticeMark()
+  // Wake-unified: the settled stop's turn ends first, so its evaluation (the idle gap after that end) falls inside the
+  // judge's hold, which starts after it.
+  await tb.turnNow()
   await tb.call('judgeAnswers', { answers: [reply(unsure(), { hold: true })] })
   const returned = sessionReturn(tb, f.s)
   try {
     assert.ok(await until(async () => (await tb.call('judgeHeld')) > 0, WAIT.untilMs, WAIT.pollMs), 'precondition: the request is in flight')
-    await tb.turnNow()
+    await tb.stopDue()
     assert.deepEqual(await tb.wakesOf(f.id, mark), [], 'the wake is held while the judge runs')
     const t = await handedOff(tb, f.id, 'A', JUDGE.deadlineMs + WAIT.untilMs)
     assertHandoff(t, 'A', V.unsure, F.timeout)
@@ -450,14 +452,14 @@ row(world, 'TBJ-ST-02', 'the return itself', 'J §0: a judged return still recor
   assert.equal(t.note, before, 'no note change')
   assert.ok(!Object.hasOwn(requestOf(call), 'patch') && !call.system.includes('"patch"'), 'no patch request')
 })
-row(world, 'TBJ-ST-03', 'R6 re-offered return', 'R6: a return re-offered to the interceptor only (after a restart no observer runs) holds the in_progress idle step\'s wake for at most the 30 s deadline, and a settled stop during the hold wakes Fishball for it by itself when the hold ends; re-offering a return already recorded holds nothing (the next stop wakes at once)', async (tb) => {
+row(world, 'TBJ-ST-03', 'R6 re-offered return', '(updated, wake-unified: the stop\'s turn ends just before the hold; the next stop waits the idle gap) R6: a return re-offered to the interceptor only (after a restart no observer runs) holds the in_progress idle step\'s wake for at most the 30 s deadline, and a settled stop during the hold wakes Fishball for it by itself when the hold ends; re-offering a return already recorded holds nothing (the next stop wakes at once)', async (tb) => {
   const f = await ready(tb, 're-offered')
   await tb.quiet()
-  await tb.wakeGap()
   const mark = await tb.noticeMark()
+  // Wake-unified: the stop's turn ends first; its evaluation an idle gap later falls inside the hold that starts after it.
+  await tb.turnNow()
   const at = Date.now()
   await sessionReturn(tb, f.s, { observe: false })
-  await tb.turnNow()
   let wakes = []
   await until(async () => { wakes = await tb.wakesOf(f.id, mark); return wakes.length > 0 }, JUDGE.deadlineMs + WAIT.untilMs, WAIT.pollMs)
   assert.ok(wakes.length > 0, 'woken with no other trigger')
@@ -468,36 +470,37 @@ row(world, 'TBJ-ST-03', 'R6 re-offered return', 'R6: a return re-offered to the 
   await judgeOnce(tb, g, reply(unsure()), event)
   await handedOff(tb, g.id, 'A')
   await tb.quiet()
-  await tb.wakeGap()
   const later = await tb.noticeMark()
   await sessionReturn(tb, g.s, { ...event, observe: false })
-  await tb.turnNow()
+  await tb.ownerTurn()
   assert.ok((await tb.wakesOf(g.id, later)).length > 0, 'a recorded return re-offered holds nothing')
 })
-row(world, 'TBJ-ST-04', 'P2a hold scope', 'P2a: while A is judged, its due parallel sibling B (in_progress, idle) still wakes Fishball at a settled stop (A not named); of two consecutive returns of A, the first round finishing late does not let Fishball wake for A during the second round\'s model call', async (tb) => {
+row(world, 'TBJ-ST-04', 'P2a hold scope', '(updated, wake-unified: each stop\'s turn ends just before the holds) P2a: while A is judged, its due parallel sibling B (in_progress, idle) still wakes Fishball at a settled stop (A not named); of two consecutive returns of A, the first round finishing late does not let Fishball wake for A during the second round\'s model call', async (tb) => {
   await setModel(tb, MODEL)
   const id = await taskWith(tb, 'hold scope', [[stepOf('A', { autoJudge: X.autoJudge('scope') }), 'B'], ['Z']])
   const a = await staff(tb, id, 'A')
   const b = await staff(tb, id, 'B')
   await tb.quiet()
-  await tb.wakeGap()
   let mark = await tb.noticeMark()
   const trace = timeline()
+  // Wake-unified: the settled stop's turn ends first; its evaluation an idle gap later falls inside A's judge hold.
+  await tb.turnNow()
+  trace.at('settled stop (owner turn) ended')
   const { returned } = await heldReturn(tb, { id, s: a.s }, { answer: reply(unsure()), trace })
   try {
     const t = await tb.task(id)
-    await tb.turnNow()
-    trace.at('settled stop (owner turn) and quiet; requests still held: ' + (await tb.call('judgeHeld')))
+    await tb.stopDue()
+    trace.at('the stop evaluated; requests still held: ' + (await tb.call('judgeHeld')))
     const wakes = await tb.wakesOf(id, mark)
     const why = trace + '; wakes at ' + json(wakes.map((n) => n.at)) + '; activity ' + json((await tb.task(id)).activity)
     assert.ok(wakes.length > 0, 'the sibling still wakes Fishball: ' + why)
-    assertStepEntry(wakes.at(-1), t, 'B', [b.s])
-    assert.deepEqual(entriesOfStep(wakes.at(-1), stepIdOf(t, 'A')), [], 'A is not named: ' + why)
+    assertStepEntry(wakes[0], t, 'B', [b.s])
+    assert.deepEqual(entriesOfStep(wakes[0], stepIdOf(t, 'A')), [], 'A is not named: ' + why)
   } finally { await tb.call('judgeRelease'); await returned }
   const f = await ready(tb, 'two rounds')
   await tb.quiet()
-  await tb.wakeGap()
   mark = await tb.noticeMark()
+  await tb.turnNow()
   await tb.call('judgeAnswers', { answers: [reply(unsure(), { hold: true }), reply(unsure(), { hold: true })] })
   const first = sessionReturn(tb, f.s)
   assert.ok(await until(async () => (await tb.call('judgeHeld')) > 0, WAIT.untilMs, WAIT.pollMs), 'precondition: round 1 in flight')
@@ -506,8 +509,7 @@ row(world, 'TBJ-ST-04', 'P2a hold scope', 'P2a: while A is judged, its due paral
     assert.ok(await until(async () => (await tb.call('judgeHeld')) > 1, WAIT.untilMs, WAIT.pollMs), 'precondition: round 2 in flight')
     await tb.call('judgeRelease', { count: 1 })
     await first
-    await tb.quiet()
-    await tb.turnNow()
+    await tb.stopDue()
     assert.deepEqual(await tb.wakesOf(f.id, mark), [], 'round 2 still holds A\'s wake')
   } finally { await tb.call('judgeRelease'); await first; await second }
 })

@@ -37,8 +37,10 @@ node dsh-fishball/scripts/test.mjs fishball-taskboard --file=projects
   the hooks in `view/constants.mjs` `V3`. Rendered rows skip without Chromium.
 
 Waits are harness timing only (`WAIT`); no oracle depends on them. The one real wait derived from an oracle is the
-board's 30 s wake gap (`WAKE_GAP_MS`): `tb.ownerTurn` waits out its remainder first (the wake rows in USE-CASES.md), and the
-gap's boundaries are tested at the scheduler seam ([unit/scheduler.mjs](<unit/scheduler.mjs>), wake-persist). Not covered: the composer's own quote serialization,
+board's 30 s idle gap (`WAKE_GAP_MS`, wake-unified 2026-12-09): a stop is evaluated only once Fishball has been idle that long
+since its latest turn end, so `tb.ownerTurn` is the turn and then `tb.idleGap()` (the wake rows in USE-CASES.md); the
+gap's boundaries are fishball-shared's idle-wake rows (IW-BVA-01), the scheduler seam has no gap of its own
+([unit/scheduler.mjs](<unit/scheduler.mjs>), wake-persist). Not covered: the composer's own quote serialization,
 native keyboard activation in the scripted page, concurrent overlapping deletes and crash recovery mid-delete (no
 harness hook to crash between a stop and its release). A crash between a close's commit and its releases is
 [close-recovery.test.mjs](<close-recovery.test.mjs>) (the world's `kill()` while a release is held in flight).

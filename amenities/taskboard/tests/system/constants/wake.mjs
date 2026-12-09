@@ -24,6 +24,11 @@ export const BOARD_WAKE = Object.freeze({
   /** Clears when: ending the turn does NOT stop the wake, and the 30 s gap. */
   notStopped: /\bnot stop/i,
   gap: /\b30 ?s\b/,
+  /** Wake-unified (the lead, 2026-12-09): the Clears-when gap is measured from Fishball's idleness, not between wakes. */
+  idleGap: 'once you have been idle for 30s',
+  oldGap: 'at least 30s apart',
+  /** The prompt guide's wording of the same rule. */
+  guideIdle: /idle for 30 ?s/,
   /** The quiet exit names the non-waking choices (v4 §5.2: "choose blocked with a hook"; watching and todo are gone from it). */
   quietChoices: Object.freeze(['blocked']),
   /** "woken <w>× since <age> ago" on an entry. */
@@ -68,7 +73,10 @@ export const NTW = Object.freeze({
  * (aborted with cause user, DSH.userKind) are not. `failure` is test data: the scripted model's error code.
  */
 export const TURN_END = Object.freeze({ completed: 'completed', aborted: 'aborted', interrupted: 'interrupted', disposed: 'disposed', error: 'error', failure: 'fbtest-turn-failure' })
-/** PW R3 (the owner, 2026-12-05; SCHEDULE.wakeGapMs): the minimum time between two board wakes (world.mjs wakeGap). */
+/**
+ * PW R3 (the owner, 2026-12-05), wake-unified (2026-12-09): the idle gap (fishball-shared IDLE_WAKE.gapMs): a stop is
+ * evaluated only once Fishball has been idle this long since its latest turn end (world.mjs ownerTurn / idleGap).
+ */
 export const WAKE_GAP_MS = 30_000
 const HEAD = '- Task '
 const SESSION_LINE = '· session '

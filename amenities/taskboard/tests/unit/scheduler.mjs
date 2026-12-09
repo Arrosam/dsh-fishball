@@ -24,8 +24,10 @@ const FAILURE = Object.freeze({ message: 'fbtest notify unavailable', code: 'fbt
  * The scheduler over `doc` (a board built with the board's own operations) on the injected clock, its timers mocked by
  * the caller (`t.mock.timers`): `states` maps a session id to its state (default idle); every notify is accepted and
  * recorded in `notices`; `restart()` replaces the scheduler over the same store (what a host restart keeps).
+ * Wake-unified (2026-12-09, review dd5a24e8): `settled()` stands for the shared idle wake's quiet() (Fishball idle a
+ * whole gap since its latest turn end); a stop is evaluated only once the idle wake fires, so here it reads true.
  */
-export function boardScheduler(t, doc, { newId, states = {}, runPoll = async () => false } = {}) {
+export function boardScheduler(t, doc, { newId, states = {}, runPoll = async () => false, settled = () => true } = {}) {
   const store = memoryStore(doc)
   const notices = []
   let at = START
@@ -33,7 +35,7 @@ export function boardScheduler(t, doc, { newId, states = {}, runPoll = async () 
   const make = () => {
     scheduler = createScheduler({
       store, now: () => at, newId, stateOf: (binding) => states[binding.sessionId] ?? SESSION_STATE.idle,
-      deliverable: () => true, notify: async (notice) => { notices.push(notice); return { ok: true } }, logger: { warn: () => {} }, runPoll,
+      deliverable: () => true, settled, notify: async (notice) => { notices.push(notice); return { ok: true } }, logger: { warn: () => {} }, runPoll,
     })
   }
   make()
@@ -97,9 +99,10 @@ function seedTasks(doc, titles, kind, hook, at, newId) {
  * watch at START (`kind` 'work': an in_progress work task instead); `run(attempt)` answers each poll; `deliverable()` stands for
  * "Fishball reads idle and is not paused"; `refuse(attempt)` (1-based over every notify call) makes core reject that
  * call (a transient failure; default none); `onCommit(doc)` sees each committed board. `notices` are the calls core
- * accepted, `attempts` every call. Answers the fixture's handles.
+ * accepted, `attempts` every call. `settled()` (wake-unified): the shared idle wake's quiet(), default true (see
+ * boardScheduler). Answers the fixture's handles.
  */
-export function schedulerFixture(t, { titles = ['Watchable task'], kind = FIXTURE_KIND.watching, run, deliverable = () => true, refuse = () => false, onCommit } = {}) {
+export function schedulerFixture(t, { titles = ['Watchable task'], kind = FIXTURE_KIND.watching, run, deliverable = () => true, settled = () => true, refuse = () => false, onCommit } = {}) {
   const newId = ids()
   const saved = saveWatch(emptyDoc(), WATCH, { at: START, newId })
   const seeded = seedTasks(saved.doc, titles, kind, saved.hook, START, newId)
@@ -116,6 +119,7 @@ export function schedulerFixture(t, { titles = ['Watchable task'], kind = FIXTUR
       newId,
       stateOf: () => 'idle',
       deliverable,
+      settled,
       notify: async (notice) => {
         attempts.push(notice)
         if (refuse(attempts.length)) throw Object.assign(new Error(FAILURE.message), { code: FAILURE.code })

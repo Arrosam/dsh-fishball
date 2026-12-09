@@ -1,5 +1,6 @@
 // Persistent wakes at the scheduler seam (PW, the owner, 2026-12-05, R1–R5): each completed turn end (a stop key) wakes
-// standing work once, never while Fishball is busy, never inside the wake gap (deferred to a timer). Injected clock.
+// standing work once, never while Fishball is busy. Wake-unified (2026-12-09): the gap is no longer the scheduler's
+// (it runs from the latest turn end on the shared idle wake, which evaluates the stop when it fires). Injected clock.
 // v4 (the owner, 2026-12-09): a fired watching task stays watching and wakes after each settled turn until Fishball
 // re-arms or drops it; it is the standing unit of most rows here (an in_progress work task of TBWP-ST-02).
 import assert from 'node:assert/strict'
@@ -51,47 +52,63 @@ function wakesSoFar(fixture, count, label) {
   return fixture.notices.at(-1)
 }
 
-test('TBWP-BVA-01 / DT-01: a stop 29 999 ms after the last wake defers it to a timer at 30 000 ms; a stop at the gap wakes at once; one wake per stop; none while Fishball is busy', async (t) => {
+// Wake-unified (the owner, 2026-12-09): the scheduler has no gap of its own any more. The 30 s gap runs from the end of
+// Fishball's latest turn on the shared idle wake (fishball-shared IW-BVA-01; the system rows), which evaluates the stop
+// only once it fires; so at this seam a stop wakes at once however soon after the last wake it comes.
+test('TBWP-BVA-01 / DT-01: (updated, wake-unified) a stop 1 ms or 29 999 ms after the last wake wakes at once (no gap from the last wake); one wake per stop; time alone is no stop; none while Fishball is busy', async (t) => {
   const { fixture, gate } = await firedTask(t)
-  fixture.advance(WAKE_GAP_MS - 1)
-  await fixture.evaluate('s2')
-  wakesSoFar(fixture, 1, 'no wake 1 ms inside the gap')
   fixture.advance(1)
-  t.mock.timers.tick(1)
+  await fixture.evaluate('s2')
+  assert.ok(fired(wakesSoFar(fixture, 2, 'a stop 1 ms after the last wake wakes').text))
+  fixture.advance(WAKE_GAP_MS - 1)
+  await fixture.evaluate('s3')
+  wakesSoFar(fixture, 3, 'a stop 29 999 ms after the last wake wakes')
+  await fixture.evaluate('s3')
+  fixture.advance(WAKE_GAP_MS)
+  t.mock.timers.tick(WAKE_GAP_MS)
   await settle()
-  assert.ok(fired(wakesSoFar(fixture, 2, 'the timer wakes at the gap').text))
-  fixture.advance(WAKE_GAP_MS)
-  await fixture.evaluate('s3')
-  wakesSoFar(fixture, 3, 'a stop at the gap wakes at once')
-  await fixture.evaluate('s3')
-  fixture.advance(WAKE_GAP_MS)
   await fixture.evaluate()
   wakesSoFar(fixture, 3, 'at most one wake per stop; time alone is no stop')
   gate.idle = false
   await fixture.evaluate('s4')
   wakesSoFar(fixture, 3, 'never while Fishball is busy')
   gate.idle = true
-  fixture.advance(WAKE_GAP_MS)
   await fixture.evaluate('s5')
   wakesSoFar(fixture, 4, 'the next idle stop wakes')
 })
 
+// Review dd5a24e8: a wake reserved at a stop is handed off only while settled() (the idle wake's quiet()) holds; an
+// evaluation once it holds again hands it off, under the same key.
+test('TBWP-DT-02: (wake-unified) a stop while not settled reserves no hand-off: nothing reaches core until an evaluation finds Fishball settled, then one wake', async (t) => {
+  const gate = { settled: true }
+  const { fixture } = await firedTask(t, { settled: () => gate.settled })
+  gate.settled = false
+  await fixture.evaluate('s2')
+  wakesSoFar(fixture, 1, 'not handed off while not settled')
+  gate.settled = true
+  await fixture.evaluate()
+  assert.ok(fired(wakesSoFar(fixture, 2, 'handed off once settled').text))
+  await fixture.evaluate()
+  wakesSoFar(fixture, 2, 'once')
+})
+
 // PW R2 (the owner, 2026-12-05): at a restart the setup's stop is the last stored turn end when it completed or was cut
 // (a new key), none after an error or the owner's Stop (no key; paused: not deliverable), and a used stop ('s1') wakes no
-// more; the gap since the last wake holds across the restart. Which stored ends count: wake-restart.
+// more. Wake-unified: the setup stop's timing (lastTurnEnd + 30 s on the shared idle wake) is not this seam's; here the
+// stop is evaluated 1 ms after the last wake and must wake at once. Which stored ends count: wake-restart.
 const RESTARTS = Object.freeze([
-  ['R2 a: a cut turn', 'cut', true, [1, 2, 2]],
+  ['R2 a: a cut turn', 'cut', true, [2, 2, 2]],
   ['R2 c: the used stop', 's1', true, [1, 1, 1]],
   ['R2 b: an error turn', undefined, true, [1, 1, 1]],
   ['R2 b: the owner\'s Stop, paused', undefined, false, [1, 1, 1]],
 ])
-test('TBWP-BVA-02: a restart\'s setup stop 29 999 ms after the last wake, then at 30 000 ms and a gap later: ' + RESTARTS.map(([l, , , c]) => l + ' ' + c.join('/')).join('; ') + ' wakes in all; the paused one wakes at the owner\'s next turn', async (t) => {
+test('TBWP-BVA-02: (updated, wake-unified) a restart\'s setup stop 1 ms after the last wake, then 1 ms and a gap later: ' + RESTARTS.map(([l, , , c]) => l + ' ' + c.join('/')).join('; ') + ' wakes in all; the paused one wakes at the owner\'s next turn', async (t) => {
   for (const [label, key, idle, counts] of RESTARTS) {
     await t.test(label, async (t) => {
       const { fixture, gate } = await firedTask(t)
       fixture.restart()
       gate.idle = idle
-      fixture.advance(WAKE_GAP_MS - 1)
+      fixture.advance(1)
       await fixture.evaluate(key)
       for (const [i, step] of [0, 1, WAKE_GAP_MS].entries()) {
         fixture.advance(step)

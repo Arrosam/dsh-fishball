@@ -152,7 +152,8 @@ export async function v4World(t, { limits = {}, states = {}, runPoll = async () 
   let stops = 0
   const stateOf = (binding) => states[binding.sessionId] ?? SESSION_STATE.idle
   const scheduler = createScheduler({
-    store, now: () => at, newId, stateOf, deliverable: () => true, logger: { warn: () => {} }, runPoll,
+    // settled: the shared idle wake's quiet() (wake-unified); stop() below stands for a stop after the idle gap.
+    store, now: () => at, newId, stateOf, deliverable: () => true, settled: () => true, logger: { warn: () => {} }, runPoll,
     notify: async (notice) => { notices.push(notice); return { ok: true } },
   })
   t.after(() => scheduler.dispose())

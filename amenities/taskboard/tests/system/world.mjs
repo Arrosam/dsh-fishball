@@ -139,18 +139,39 @@ export class Taskboard {
     return last
   }
 
-  /** One owner turn, then quiet; it first waits out the wake gap, so the stop's wake shows at once. */
-  async ownerTurn() { await this.wakeGap(); await this.turnNow() }
-  async turnNow() { await this.w.call('turn', { sessionId: this.manager }); await this.quiet() }
-  /** A turn whose model request fails (turn/end error: no stop), then quiet. */
+  /**
+   * One owner turn and its stop's wake. Wake-unified (the owner, 2026-12-09): a completed turn end is a stop, evaluated
+   * only once Fishball has been idle WAKE_GAP_MS since that turn's end; so the turn, then the idle gap (idleGap).
+   */
+  async ownerTurn() { await this.turnNow(); await this.idleGap() }
+  /**
+   * One owner turn, then quiet; no idle gap (its stop is not evaluated yet). Records when it was asked (`startedAt`, a
+   * lower bound of its end) and when it had ended (`endedAt`, an upper bound).
+   */
+  async turnNow() {
+    this.startedAt = Date.now()
+    await this.w.call('turn', { sessionId: this.manager })
+    this.endedAt = Date.now()
+    await this.quiet()
+  }
+  /** A turn whose model request fails (turn/end error: no stop; its end restarts the idle gap), then quiet. */
   async failedTurn() { await this.call('failNextTurn', { sessionId: this.manager, code: TURN_END.failure }); await this.turnNow() }
   /**
-   * PW R3: waits what remains of WAKE_GAP_MS since the newest recorded wake, or since `last` (a restarted world has no
-   * record of earlier wakes); gapMarginMs because the gap runs from core's acceptance, a little after the record.
+   * Wake-unified: waits until WAKE_GAP_MS has passed since `from` (default: the end of this harness's latest turn, else
+   * now), then quiet: by then a stop of that turn has been evaluated. gapMarginMs because `endedAt` is read a little
+   * after the turn/end. The gap no longer runs from the last wake (PW R3's old rule).
    */
-  async wakeGap(last) {
-    last ??= await this.lastWakeAt()
-    const remaining = last + WAKE_GAP_MS + WAIT.gapMarginMs - Date.now()
+  async idleGap(from = this.endedAt ?? Date.now()) {
+    const remaining = from + WAKE_GAP_MS + WAIT.gapMarginMs - Date.now()
+    if (remaining > 0) await sleep(remaining)
+    await this.quiet()
+  }
+  /**
+   * Wake-unified: waits only until the latest turn's stop has just been evaluated (WAKE_GAP_MS + stopMarginMs after
+   * `endedAt`), with no quiet spell: for rows whose next deadline (a judge hold) follows soon after.
+   */
+  async stopDue() {
+    const remaining = this.endedAt + WAKE_GAP_MS + WAIT.stopMarginMs - Date.now()
     if (remaining > 0) await sleep(remaining)
   }
   async lastWakeAt() { return Math.max(0, ...(await this.wakes()).map((n) => n.at)) }
@@ -166,11 +187,15 @@ export class Taskboard {
   async whileTurnHeld(fn) {
     await this.heldTurn()
     const manager = { sessionId: this.manager }
-    try { return await fn() } finally { if (await this.w.call('held', manager)) await this.w.call('release', manager) }
+    try { return await fn() } finally {
+      if (await this.w.call('held', manager)) await this.w.call('release', manager)
+      this.endedAt = Date.now()
+    }
   }
   async ownerStop() {
     await this.heldTurn()
     await this.w.call('stopTurn', { sessionId: this.manager })
+    this.endedAt = Date.now()
     await this.quiet()
   }
   noticeMark() { return this.call('coreNoticeCount') }

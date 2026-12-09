@@ -1,6 +1,7 @@
 // TBPS-BVA-01 (the owner, m06828; procedure §0 with PW R3's SCHEDULE.wakeGapMs): a parallel step's own wake at the scheduler seam
 // (src/scheduler.js createScheduler over an in-memory board built with the board's own operations, an injected clock).
-// The system rows (procedure-parallel) keep the transport; here the gap's 29 999 / 30 000 ms boundary of a step wake.
+// The system rows (procedure-parallel) keep the transport. Wake-unified (2026-12-09): the gap is no longer the scheduler's
+// (it runs from the latest turn end on the shared idle wake: fishball-shared IW-BVA-01), so here a stop wakes at once.
 import assert from 'node:assert/strict'
 import { setImmediate } from 'node:timers/promises'
 import test from 'node:test'
@@ -47,7 +48,7 @@ function gatedBoard() {
 /** The scheduler over `built`; `states` maps a session id to its state (default idle). */
 const schedulerOf = (t, built, states) => boardScheduler(t, built.doc, { newId: built.newId, states })
 
-test('TBPS-BVA-01: with A done and B unstaffed (v4: in_progress, no session), B\'s Needs a session wake at a stop 29 999 ms after the last wake waits for a timer at 30 000 ms, a stop at the gap wakes at once, one wake per stop, each naming only B; a fourth stop wakes B again (no wake limit) with B and the task still in_progress; B staffed idle (in_progress) wakes with the in_progress step\'s options a gap later; B running wakes nothing', async (t) => {
+test('TBPS-BVA-01: (updated, wake-unified) with A done and B unstaffed (v4: in_progress, no session), B\'s Needs a session wake at a stop 1 ms or 29 999 ms after the last wake comes at once (no gap from the last wake), one wake per stop, each naming only B; a fourth stop wakes B again (no wake limit) with B and the task still in_progress; B staffed idle (in_progress) wakes with the in_progress step\'s options a gap later; B running wakes nothing', async (t) => {
   t.mock.timers.enable({ apis: SEAM.mockApis })
   const built = gatedBoard()
   const states = {}
@@ -65,15 +66,14 @@ test('TBPS-BVA-01: with A done and B unstaffed (v4: in_progress, no session), B\
   }
   await f.evaluate('s1')
   wakes(1, PARALLEL.optionTools.unstaffed, 'the first stop')
-  f.advance(WAKE_GAP_MS - 1)
-  await f.evaluate('s2')
-  wakes(1, PARALLEL.optionTools.unstaffed, '1 ms inside the gap')
   f.advance(1)
+  await f.evaluate('s2')
+  wakes(2, PARALLEL.optionTools.unstaffed, 'a stop 1 ms after the last wake')
+  f.advance(WAKE_GAP_MS - 1)
   await settle()
-  wakes(2, PARALLEL.optionTools.unstaffed, 'the timer at the gap')
-  f.advance(WAKE_GAP_MS)
+  wakes(2, PARALLEL.optionTools.unstaffed, 'no timer of its own')
   await f.evaluate('s3')
-  wakes(3, PARALLEL.optionTools.unstaffed, 'a stop at the gap')
+  wakes(3, PARALLEL.optionTools.unstaffed, 'a stop 29 999 ms after the last wake')
   await f.evaluate('s3')
   f.advance(WAKE_GAP_MS)
   await f.evaluate()

@@ -77,7 +77,7 @@ row(world, 'R3-P2-cause', 'queued while busy', 'two Reopens issued during a runn
   assertInstruction((await wakesWithKeys(tb, queued, mark, 1))[0])
   assert.deepEqual((await tb.noticesOf(resolved, mark)).filter((n) => String(n.text).includes(QUOTED)).map((n) => n.text), [], 'no obsolete instruction')
 })
-row(world, 'TB-OWNER-DELIVERY-03', 'failed coordinator turn', '(updated, PW R4) the board turn the Reopen wake started fails (error): no stop, so no further wake even after the gap; the next completed owner turn re-sends the instruction', async (tb) => {
+row(world, 'TB-OWNER-DELIVERY-03', 'failed coordinator turn', '(updated, PW R4; wake-unified) the board turn the Reopen wake started fails (error): no stop, so no further wake even after the gap; the next completed owner turn re-sends the instruction', async (tb) => {
   const closed = await closedTask(tb, 'explicit instruction after failure', STATUS.done)
   await tb.quiet()
   const manager = { sessionId: tb.manager }
@@ -89,8 +89,8 @@ row(world, 'TB-OWNER-DELIVERY-03', 'failed coordinator turn', '(updated, PW R4) 
   await tb.wakesUntil(closed, mark, 1)
   await tb.quiet()
   assert.deepEqual((await tb.call('turnEnds', manager)).slice(stops).map((stop) => stop.kind), [TURN_END.error], 'precondition: the turn failed')
-  await tb.wakeGap()
-  await tb.quiet()
+  // Wake-unified: a whole idle gap after the failed turn's end (it ended before this quiet returned).
+  await tb.idleGap(Date.now())
   assert.ok((await wakesWithKeys(tb, closed, mark, 1))[0].startedTurn, 'only the delivery that started the failed turn')
   await tb.ownerTurn()
   assertInstruction((await wakesWithKeys(tb, closed, mark, 2))[1])
@@ -137,7 +137,7 @@ async function assertBatch(tb, mark, ids, evidence = []) {
   for (const part of [...ids, ...evidence]) assert.ok(String(found[0].text).includes(part), 'the merged wake has ' + part)
   return found[0]
 }
-row(world, 'TBPICK-NUDGE-ST', 'busy → settled', '(updated, PW; v4: no passive todo) while Fishball is busy a new quiet task (blocked on a pending time hook) edited by title, send-back feedback and a dependency unlock wake nothing; after the busy turn the feedback and the unlock merge into one wake; a Reopen then wakes once; the next completed stop wakes once more for all standing conditions (the sent-back and reopened in_progress tasks with the owner\'s words, the unlocked block with its own entry) while the quiet task never wakes and the prompt lists the unlocked block\'s dependency on the reopened task', async (tb) => {
+row(world, 'TBPICK-NUDGE-ST', 'busy → settled', '(updated, PW; v4: no passive todo; wake-unified) while Fishball is busy a new quiet task (blocked on a pending time hook) edited by title, send-back feedback and a dependency unlock wake nothing; after the busy turn the owner\'s feedback (a first delivery) goes at once, and the busy turn\'s stop, once Fishball has been idle the gap, wakes once for the unlock (with the standing sent-back task); a Reopen then wakes once; the next completed stop wakes once more for all standing conditions (the sent-back and reopened in_progress tasks with the owner\'s words, the unlocked block with its own entry) while the quiet task never wakes and the prompt lists the unlocked block\'s dependency on the reopened task', async (tb) => {
   const reviewing = await inProgressUnattached(tb, 'merge review')
   await tb.ok(TOOL.update, { id: reviewing, status: STATUS.awaitingReview, review: FLOW.review })
   const reviewId = (await tb.task(reviewing)).review.id
@@ -155,10 +155,12 @@ row(world, 'TBPICK-NUDGE-ST', 'busy → settled', '(updated, PW; v4: no passive 
     await tb.ok(TOOL.update, { id: prerequisite, status: STATUS.done })
     await tb.taskWhen(waiting, (t) => t.status === STATUS.blocked && t.block?.unlockedAt, 'the dependency unlocks in place')
     assert.deepEqual(await tb.wakes(mark), [], 'events accumulate without waking a busy manager')
-    // PW R3: the stop must fall outside the setup wakes' gap, or the feedback would go alone at once and spend it.
-    await tb.wakeGap()
   })
-  await assertBatch(tb, mark, [reviewing, waiting], [FLOW.feedback])
+  // Wake-unified: the owner's first delivery is not gap-bound; the stop's wake comes only after the idle gap.
+  await assertBatch(tb, mark, [reviewing], [FLOW.feedback])
+  const fed = await tb.noticeMark()
+  await tb.idleGap()
+  await assertBatch(tb, fed, [reviewing, waiting], [FLOW.feedback])
   const delivered = await tb.noticeMark()
   await issueReopen(tb, prerequisite)
   await assertBatch(tb, delivered, [prerequisite])

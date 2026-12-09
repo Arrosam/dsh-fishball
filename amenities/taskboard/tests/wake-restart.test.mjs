@@ -1,6 +1,7 @@
 // PW R2 (the owner, 2026-12-05; C §5): at a manager setup the last stored turn/end is a settled stop when it completed
 // or the host cut it; an error or the owner's Stop holds none, a used stop wakes no more. Real restarts prove which stored
-// ends count; the elapsed-time side is wake-persist's (BVA-02, ST-03, ST-04), so a negative waits only until due.
+// ends count. Wake-unified (the owner, 2026-12-09): the setup stop is due at the last turn end + WAKE_GAP_MS on the shared
+// idle wake (no gap from the last wake any more), so a negative waits a whole gap from the setup.
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { scenario } from 'fishball-test-helpers/dsh-world'
@@ -21,14 +22,12 @@ async function restart(boot, f) {
   await tb.startManager(f.manager)
   return { tb, end: await lastEnd(tb, f) }
 }
-/** The task's wakes once a held setup stop would be due (WAKE_GAP_MS after the last wake before the restart). */
+/** The task's wakes once a setup stop would be due (a whole WAKE_GAP_MS after the setup, past the last turn end + gap). */
 async function wakesWhenDue(tb, f) {
   await tb.quiet()
-  await tb.wakeGap(f.lastWakeAt)
-  await tb.quiet()
+  await tb.idleGap(Date.now())
   return tb.wakesOf(f.task)
 }
-async function recordLastWake(tb, f) { f.lastWakeAt = Math.max(f.lastWakeAt ?? 0, await tb.lastWakeAt()) }
 
 const restarted = scenario('tb-wake-restart', [
   // Start: an in_progress task attached to an idle session; then a manager turn left running when DSH shuts down.
@@ -42,6 +41,8 @@ const restarted = scenario('tb-wake-restart', [
     await tb.quiet()
     f.firstWakes = await tb.wakesOf(f.task)
     await tb.heldTurn()
+    // The held turn is cut at the shutdown: its end comes after this instant.
+    f.cutNotBefore = Date.now()
   },
   // Restart after the cut turn (R2 a): the wake with no new turn; then the owner's Stop.
   async (boot, f) => {
@@ -53,7 +54,6 @@ const restarted = scenario('tb-wake-restart', [
     await tb.quiet()
     await tb.ownerStop()
     f.pausedBefore = (await tb.read()).paused
-    await recordLastWake(tb, f)
   },
   // Restart after the owner's Stop (R2 b): paused, no wake for a whole gap; the owner's own turn clears it and wakes.
   async (boot, f) => {
@@ -61,7 +61,6 @@ const restarted = scenario('tb-wake-restart', [
     f.stopped = { end, paused: (await tb.read()).paused, wakes: await wakesWhenDue(tb, f) }
     await tb.ownerTurn()
     f.spoken = { paused: (await tb.read()).paused, wakes: await tb.wakesOf(f.task) }
-    await recordLastWake(tb, f)
   },
   // Reload after a used stop (R2 c): the last turn end is the completed turn that already woke; then an error turn.
   async (boot, f) => {
@@ -76,7 +75,7 @@ const restarted = scenario('tb-wake-restart', [
   },
 ])
 
-caseTest('TBW-RS-01', 'restart after a cut turn', 'after a restart whose last turn/end was cut, the board wakes the idle manager with no turn end in between, naming the in_progress task with its known idle session (the attached entry), a new dedupe key, no sooner than WAKE_GAP_MS after the last wake', T, async () => {
+caseTest('TBW-RS-01', 'restart after a cut turn', 'after a restart whose last turn/end was cut, the board wakes the idle manager with no turn end in between, naming the in_progress task with its known idle session (the attached entry), a new dedupe key, (updated, wake-unified) no sooner than WAKE_GAP_MS after the cut turn\'s end', T, async () => {
   const f = await restarted(); assert.ifError(f.error)
   const { cut } = f
   assert.ok(cutTurn(cut.end) && cut.wake, 'precondition: a cut turn: ' + json(cut.ends))
@@ -86,8 +85,7 @@ caseTest('TBW-RS-01', 'restart after a cut turn', 'after a restart whose last tu
   const [entry] = WAKE_ENTRY.ofTask(text, cut.task.id)
   assert.ok(text.includes(WAKE_ENTRY.head(cut.task.id, cut.task.title, STATUS.inProgress)) && WAKE_ENTRY.sessionLines(entry ?? []).some((l) => l.includes(f.session)), text)
   assert.ok(!f.firstWakes.some((n) => n.dedupeKey === cut.wake.dedupeKey), 'a new dedupe key')
-  const last = f.firstWakes.at(-1)
-  if (last) assert.ok(cut.wake.at - last.at >= WAKE_GAP_MS, 'the gap holds across the restart')
+  assert.ok(cut.wake.at - f.cutNotBefore >= WAKE_GAP_MS, 'the setup stop waits the idle gap since the last turn end: ' + (cut.wake.at - f.cutNotBefore) + ' ms')
 })
 caseTest('TBW-RS-03', 'restart after the owner\'s Stop', 'the owner\'s Stop (aborted, cause user) ended the last turn and its pause outlives the restart: no wake when a held stop would be due; the owner\'s own turn clears the pause and wakes once', T, async () => {
   const f = await restarted(); assert.ifError(f.error)

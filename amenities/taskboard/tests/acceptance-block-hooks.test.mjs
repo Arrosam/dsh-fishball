@@ -54,7 +54,6 @@ row(world, 'TBPICK-BLOCK-DT', 'nonblank × exactly one hook', 'bad reason, missi
 row(world, 'TBPICK-BLOCK-ST', 'timer', 'a future time hook unlocks in place at its deadline (not before)', async (tb) => {
   const id = await inProgressUnattached(tb, 'time hook')
   await tb.quiet()
-  await tb.wakeGap() // the owner turn below must not wait past the deadline
   const at = Date.now() + DATA.requestMs
   const accepted = await change(tb, id, DATA.reason, { kind: K.time, at })
   assert.equal(accepted?.ok, true, JSON.stringify(accepted))
