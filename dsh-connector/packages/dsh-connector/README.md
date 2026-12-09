@@ -96,9 +96,10 @@ manager rights over this DSH's sessions.
   dialog with **Copy**. After you close it, nobody can view or edit the value. If you lose a token,
   delete it and create a new one.
 - Each entry shows the token label, the paired agent and its status, and the effective quick-access
-  URL with its source. **Edit** expands **Label** and **Override URL** in the entry. **Save** stores
-  the edits and closes the editor; **Cancel** discards them. The label does not change the agent's
-  name or the token itself.
+  URL with its source. In **Sidebar**, **Edit** expands **Display name** and **Override URL** for the
+  agent. **Save** stores the edits and closes the editor; **Cancel** discards them. **Display name**
+  changes only the name on the agent's sidebar button (empty: the agent's own name). It never renames
+  the token, the agent or its Hand over entry.
 - On a connected, enabled pair, **Override URL** shows the Fishball publication as its placeholder.
   Leave the field empty or choose **Use Fishball URL**, then save to follow the Fishball publication.
 - Each entry keeps its **On** switch, **Delete** and reorder buttons. Press the list's **Save**

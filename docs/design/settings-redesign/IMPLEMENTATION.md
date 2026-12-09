@@ -62,6 +62,7 @@ the instance's (the owner, 2026-12-06).
   agent's quick access URL ▸ not set. The hosted agent has one sidebar row (no second quick access row).
   `remotePageUrl` (YAML-only) is removed.
 - Show in sidebar: token entry field `sidebar` (absent = shown); affects the sidebar only, not Hand over menus.
-  Display name = the token label; order = the token order; Override URL = the pair's `quickAccessOverride`.
+  Display name = the token entry field `displayName` (sidebar button only; absent or blank = the agent's own name;
+  never the token label, the owner 2026-12-09); order = the token order; Override URL = the pair's `quickAccessOverride`.
 - Pages: plugin page (`plugins.bundle.config`) and a DSH Settings section "Fishball connector", same content: Access
   tokens, Sidebar, Watchdog, Tool overrides, Advanced (approval page, safety limits, adapter), About.
