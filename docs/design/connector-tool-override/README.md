@@ -80,11 +80,17 @@ override({
 
 ## Watchdog
 
-- Settings `superviseAllStarts` (default off) and `defaultScope` (default empty).
+- One setting, `superviseAllStarts` ("Supervise new sessions", default on; the owner, 2026-12-09,
+  replacing "supervise all starts" (default off) and `defaultScope`). A saved `defaultScope` is
+  dropped by the schema on load; a saved `superviseAllStarts` keeps its value.
 - While on (and Watchdog is enabled), Watchdog registers a `session_start` override with the
   `afterManaged` stage only: a managed session is briefed for its manager with purpose = title and
-  message, shortened, and scope = `defaultScope`. A refused brief (for example `conflict`) changes
+  message, shortened, and no scope. A refused brief (for example `conflict`) changes
   nothing and is logged by code. Off: no override is registered.
+- Not chosen: refusing a plain `session_start` and pointing the caller to
+  `watchdog_session_start` (purpose required). An override's refusal must use a K1 code and the
+  connector drops its `message` (dispatch `shaped` keeps only declared extras), so the refusal
+  could not say what to call instead without a connector change.
 - The new settings carry no description: their words are the owner's to write. The settings
   page's override section uses nouns only (title, mode, state).
 

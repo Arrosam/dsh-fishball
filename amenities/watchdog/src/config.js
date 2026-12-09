@@ -34,15 +34,14 @@ export const LIMITS = Object.freeze([
 ].map(([field, defaultValue, min, max, description]) => Object.freeze({ field, defaultValue, min, max, description })))
 
 /**
- * Supervise every start (the owner's decision, 方案 B): while `superviseAllStarts` is on, every
- * session started with the connector's `session_start` is briefed with a purpose taken from its
- * title and message and `defaultScope` as its scope (src/supervise-all.js).
+ * Supervise new sessions (the owner, 2026-12-09: one switch, default on, replacing "supervise all
+ * starts" and "default scope"): while on, Watchdog overrides the connector's `session_start` and
+ * every session started with it is briefed (src/supervise-all.js). The field keeps its old name so a
+ * profile's saved choice carries over; an unset one now reads as on. A saved `defaultScope` is no
+ * longer a field: the schema drops it on load.
  */
 // No description: the owner writes the settings' words (no model-written UI text).
-export const SUPERVISE_SETTING = Object.freeze({
-  enabled: Object.freeze({ field: 'superviseAllStarts', defaultValue: false }),
-  scope: Object.freeze({ field: 'defaultScope', defaultValue: '' }),
-})
+export const SUPERVISE_SETTING = Object.freeze({ field: 'superviseAllStarts', defaultValue: true })
 
 export const Config = Schema.object({
   [MODEL_SETTING.field]: Schema.object({
@@ -53,6 +52,5 @@ export const Config = Schema.object({
   ...Object.fromEntries(LIMITS.map(({ field, defaultValue, min, max, description }) => [
     field, Schema.natural().min(min).max(max).default(defaultValue).description(description).volatile(),
   ])),
-  [SUPERVISE_SETTING.enabled.field]: Schema.boolean().default(SUPERVISE_SETTING.enabled.defaultValue).volatile(),
-  [SUPERVISE_SETTING.scope.field]: Schema.string().default(SUPERVISE_SETTING.scope.defaultValue).volatile(),
+  [SUPERVISE_SETTING.field]: Schema.boolean().default(SUPERVISE_SETTING.defaultValue).volatile(),
 })

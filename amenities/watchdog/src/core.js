@@ -13,7 +13,7 @@
  * @param deps.judge - judge.js `{judge(brief, prompt, signal) → Promise<{verdict, reason} | undefined>}`
  *   (undefined: an unreadable answer)
  * @param deps.config - `{minCheckIntervalSeconds, readMaxMessages, readMaxBytes, checkTimeoutSeconds,
- *   judgeReasonMaxChars, superviseAllStarts?, defaultScope?}`
+ *   judgeReasonMaxChars, superviseAllStarts?}`
  * @param deps.timers - `{setTimeout, clearTimeout}`; @param deps.now - epoch ms; @param deps.logger - `{warn}`
  * @param deps.defer - runs a function after the current request is answered (setImmediate)
  */
@@ -75,7 +75,7 @@ export function createWatchdog({ store, services, judge, config, timers = global
     }),
     /** `(toolName, args, principalKey) → ContributedResult` */
     call,
-    /** superviseAllStarts' session_start override (supervise-all.js), or undefined while it is off. */
+    /** The session_start override (supervise-all.js), or undefined while superviseAllStarts is off. */
     startOverride: startOverride({ config, call, warn }),
     /** For the cases: fire a patrol now. */
     patrol: (sessionId) => patrols.fire(sessionId),

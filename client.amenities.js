@@ -35,7 +35,9 @@ globalThis.__ModuleLoader__?.load({
      * them: keep in step with those.
      */
     const WATCHDOG = Object.freeze({
-      model: 'model', superviseAll: 'superviseAllStarts', defaultScope: 'defaultScope',
+      model: 'model', superviseAll: 'superviseAllStarts',
+      /** Supervise new sessions is on unless saved off (its default, src/config.js SUPERVISE_SETTING). */
+      superviseAllDefault: true,
       limits: Object.freeze([
         Object.freeze({ field: 'minCheckIntervalSeconds', k: 'cn.wd.patrol', min: 60, max: 86400, defaultValue: 1740, unit: 's' }),
         Object.freeze({ field: 'checkTimeoutSeconds', k: 'cn.wd.judgeTime', min: 30, max: 900, defaultValue: 120, unit: 's' }),
@@ -92,7 +94,7 @@ globalThis.__ModuleLoader__?.load({
 
     /**
      * The cards, bound to one kit and one dictionary namespace (registered here, under `locale`): Watchdog
-     * (judge model, supervise all starts, default scope; its limits) and Adapter (client metadata URL and the
+     * (judge model, supervise new sessions; its limits) and Adapter (client metadata URL and the
      * connectors to sign in to). Each card is one staged card; Save writes its fields in one mutate.
      */
     function memberCards(ctx, kit, locale) {
@@ -103,8 +105,7 @@ globalThis.__ModuleLoader__?.load({
         const member = useMemberForm(ctx, PART.row.watchdog)
         const saved = {
           model: JSON.stringify(storedModel(member.value[WATCHDOG.model]) ?? null),
-          all: String(member.value[WATCHDOG.superviseAll] === true),
-          scope: typeof member.value[WATCHDOG.defaultScope] === 'string' ? member.value[WATCHDOG.defaultScope] : '',
+          all: String(typeof member.value[WATCHDOG.superviseAll] === 'boolean' ? member.value[WATCHDOG.superviseAll] : WATCHDOG.superviseAllDefault),
         }
         const staged = kit.useStaged({
           id: 'cn.card.watchdog', values: saved,
@@ -112,7 +113,6 @@ globalThis.__ModuleLoader__?.load({
             const ops = []
             if (draft.model !== saved.model) ops.push(op(WATCHDOG.model, JSON.parse(draft.model) ?? undefined))
             if (draft.all !== saved.all) ops.push(op(WATCHDOG.superviseAll, draft.all === String(true)))
-            if (draft.scope !== saved.scope) ops.push(op(WATCHDOG.defaultScope, draft.scope))
             return (await member.write(ops)) || { scope: t('saveFailed') }
           },
         })
@@ -120,8 +120,7 @@ globalThis.__ModuleLoader__?.load({
           h(kit.ModelRows, { k: 'cn.wd.model', effortKey: 'fb.effort', value: JSON.parse(staged.draft.model) ?? undefined, unsetLabel: NO_MODEL, disabled: member.disabled,
             onChange: (selection) => staged.edit('model', JSON.stringify(selection ?? null)) }),
           h(kit.Row, { k: 'cn.wd.superviseAll' }, h(kit.Line, null, h(kit.Switch, { checked: staged.draft.all === String(true), label: kit.copy.label('cn.wd.superviseAll'), disabled: member.disabled,
-            onChange: (on) => staged.edit('all', String(on)) }))),
-          h(kit.StagedRow, { k: 'cn.wd.defaultScope', staged, field: 'scope', inputProps: { placeholder: kit.copy.word('notSet'), disabled: member.disabled } }))
+            onChange: (on) => staged.edit('all', String(on)) }))))
       }
 
       function WatchdogLimitsCard() {

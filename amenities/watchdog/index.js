@@ -9,7 +9,7 @@
  * It needs dsh-agent-connector's `dshConnectorSessions` (its permission delegate, reads, Stop) and
  * `dshConnectorTools` (its four tools and its drift event), both looked up at runtime: without them
  * the row loads and stays idle (host-services README: a consumer never lists them in `inject`).
- * With `superviseAllStarts` on it also overrides the connector's `session_start` through
+ * With `superviseAllStarts` on (the default) it also overrides the connector's `session_start` through
  * `dshConnectorToolOverrides` (src/supervise-all.js), so every started session is briefed.
  * It depends on nothing of the Fishball side.
  */
