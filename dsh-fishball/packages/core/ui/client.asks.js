@@ -307,7 +307,7 @@ window.__ModuleLoader__.load({
       // draft (tryInput) instead of no dock. The prop's presence never changes, so the hook order holds.
       const draft = normal(useInput ? useInput((state) => state.draft) : '')
       // The last option text typed here: the caret DSH reported before it, where the text ended, and
-      // the revision it made (pick).
+      // the draft's length after it (pick).
       const typed = React.useRef(null)
       /** Quotes an opened question into the draft (DSH's Quote) unless it already does; whether the draft now quotes it. */
       const quote = (row) => quoteAt(draft, row.question) >= 0
@@ -325,7 +325,7 @@ window.__ModuleLoader__.load({
          * else at the end of what is there). DSH's insertText leaves its caret where it was, before
          * the inserted text (seen on dev-1: a second option landed between the quote and the first),
          * so the end of our own last insertion is kept: it is used while the draft is unchanged since
-         * (same revision) and DSH still reports the caret it reported then; any typing or caret move
+         * (same length) and DSH still reports the caret it reported then; any typing or caret move
          * by the user makes DSH's caret win. A selected range is not replaced: the text goes after it.
          * A separator goes first when the draft holds text besides quotes. If the question is no
          * longer quoted and cannot be quoted again (a draft being sent), nothing is typed: an
@@ -340,10 +340,11 @@ window.__ModuleLoader__.load({
           tryInput(() => {
             const { end: caret, draftRev } = inputActions.captureInsertion()
             const last = typed.current
-            const end = last !== null && last.rev === draftRev && last.caret === caret ? last.end : caret
+            const end = last !== null && last.length === draft.length && last.caret === caret ? last.end : caret
             const done = inputActions.insertText(text, { start: end, end, draftRev })
-            // One content edit advances DSH's revision by exactly one (ui-conversation onEditorUpdate).
-            typed.current = done === false ? null : { caret, end: end + text.length, rev: draftRev + 1 }
+            // The draft's length once this text is in: DSH's revision may advance more than once per
+            // edit, so the unchanged draft is recognised by its length (a typed change alters it).
+            typed.current = done === false ? null : { caret, end: end + text.length, length: draft.length + text.length }
             return done
           })
         },
