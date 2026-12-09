@@ -27,8 +27,9 @@ row; in a standalone DSH you install it yourself, last (see the [Fishball instal
 - `preset-fishball`: core's agent preset. It includes `read`, `read_image` and DSH's
   `ask_user_question`. Only the Fishball singleton denies the inherited question tool with
   `tools.restrict`: it is absent from both native tools and the PTC SDK. Other sessions, including
-  those using `preset-fishball`, retain it. It uses DSH's `compaction-basic` with `auto: false`,
-  so only an explicit `compactNow` (fishball-heartbeat's, DESIGN §30) compacts.
+  those using `preset-fishball`, retain it. It uses DSH's `compaction-basic` with automatic compaction on and DSH's
+  `/compact` command (2026-12-09); fishball-heartbeat's `compactNow` on cooling (DESIGN §30)
+  runs beside them.
 - Guard rows: the session-creating service rows (`schedule`, `open-in-app`, `terminal-controller`),
   `dsh-instance` (no nested hosted Fishball), every DSH-shipped agent preset (switched off, never
   deleted), and the read-only sandbox, `ask` approval and read-only permission preset. fishball-ui's UI

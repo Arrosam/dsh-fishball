@@ -122,12 +122,12 @@
             config: { read: true, readImage: true, write: false, edit: false }
           - id: tool-ask-user
             name: '@deepseek-ai/dsh-tool-ask-user'
-          # DSH's compaction engine, for fishball-heartbeat's one compaction when it lets the cache
-          # cool (DESIGN §30). Placed as DSH's own presets place it (an isolated group, so it serves
-          # this preset's agents only and fishball-heartbeat reads it through agentPresets.serviceFor),
-          # but with `auto: false`: no pre-step pressure, model-switch or overflow listener is
-          # registered (dsh-compaction-basic's constructor, both SDKs), so Fishball's turns run as
-          # before and only an explicit compactNow compacts. No command-compact: /compact stays as it is.
+          # DSH's compaction engine and the human `/compact`, placed as DSH's own presets place them
+          # (an isolated group, so they serve this preset's agents only and fishball-heartbeat reads
+          # the engine through agentPresets.serviceFor). Automatic compaction stays on (the owner,
+          # 2026-12-09): with `auto: false` the manager's one session grew past every model window
+          # and then could neither answer nor compact. fishball-heartbeat's compaction on cooling
+          # (DESIGN §30) still runs beside it.
           - id: compaction
             name: cordis:group
             group: true
@@ -136,7 +136,8 @@
             config:
               - id: compaction-basic
                 name: '@deepseek-ai/dsh-compaction-basic'
-                config: { auto: false }
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
           # DSH's agent search tools (session_search, session_event_read, …; history trim Q2), so the
           # manager can search and read its archive sessions. They read the profile's `sessionQuery`
           # (content search on above) and only sessions of the caller's cwd. Off when the profile
