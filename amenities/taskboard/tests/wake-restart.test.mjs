@@ -40,9 +40,10 @@ const restarted = scenario('tb-wake-restart', [
     await tb.attach(f.task, f.session, TARGET.a.targetId)
     await tb.quiet()
     f.firstWakes = await tb.wakesOf(f.task)
-    await tb.heldTurn()
-    // The held turn is cut at the shutdown: its end comes after this instant.
+    // The held turn starts after this instant, and its stored end (cut at the shutdown, possibly stamped no later
+    // than its last event) is no earlier than its start.
     f.cutNotBefore = Date.now()
+    await tb.heldTurn()
   },
   // Restart after the cut turn (R2 a): the wake with no new turn; then the owner's Stop.
   async (boot, f) => {

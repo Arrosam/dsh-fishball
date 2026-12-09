@@ -6,8 +6,9 @@
 // Times are bounded from outside: `startedAt` is before a turn's end, `endedAt` after it (world.mjs turnNow).
 import assert from 'node:assert/strict'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { BOARD_WAKE, WAKE_GAP_MS, WAIT } from './system/constants.mjs'
+import { BOARD_WAKE, OWNER, ROUTE, STATUS, WAKE_GAP_MS, WAIT } from './system/constants.mjs'
 import { assertWakes, inProgressUnattached, row } from './system/cases.mjs'
+import { closedTask, reopen, reopenBodyOf } from './system/owner.mjs'
 import { json, sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-wake-idle')
@@ -69,4 +70,25 @@ row(world, 'TBWI-ST-02', 'a turn start withdraws', 'completed turn A, then turn 
   await tb.idleGap()
   const [wake] = await assertWakes(tb, id, mark, 1)
   assert.ok(wake.at - tb.startedAt >= WAKE_GAP_MS, 'a gap after B')
+})
+
+// The lead, 2026-12-10 (87126df8): a board wake core accepted (a stop's wake or the owner's first Reopen / Send back
+// delivery) makes Fishball busy for the board: no further board wake until a manager turn ends and its own gap passes,
+// however much time goes by (in production core's followup starts that turn at once).
+row(world, 'TBWI-ST-03', 'an accepted wake supersedes a pending stop', 'a completed turn requests its stop; inside its gap a Reopen\'s first delivery is accepted at once: no stop wake even a whole gap later with no manager turn; the next completed turn wakes once after its gap, repeating the instruction', async (tb) => {
+  const reopened = await closedTask(tb, 'superseding reopen', STATUS.done)
+  await tb.quiet()
+  const mark = await tb.noticeMark()
+  await tb.turnNow()
+  const instruction = OWNER.instruction('supersedes the stop')
+  const r = await reopen(tb, await reopenBodyOf(tb, reopened, { instruction }))
+  assert.equal(r.status, ROUTE.status.ok, r.text)
+  await tb.quiet()
+  const [first] = await assertWakes(tb, reopened, mark, 1)
+  assert.ok(first.at - tb.endedAt < WAKE_GAP_MS, 'precondition: delivered inside the stop\'s gap')
+  await tb.idleGap(Date.now())
+  await assertWakes(tb, reopened, mark, 1)
+  await tb.ownerTurn()
+  const wakes = await assertWakes(tb, reopened, mark, 2)
+  assert.ok(wakes[1].text.includes(JSON.stringify(instruction)) && wakes[1].at - tb.startedAt >= WAKE_GAP_MS, wakes[1].text)
 })
