@@ -172,10 +172,14 @@ any other value means "absent" (UIM-EP-01 #5).
 
 ### 2.7 Owner view (settings state `overrides`)
 
-`shadowRows()` → one row per stacked registration, grouped by core name in K1 order, newest first:
-`{tool, namespace, plugin, version, state: 'exposed' | 'shadowed' | 'quarantined'}`. A name with no
-`exposed` row is served by the built-in. Pending-withdrawal regs are left out. The state key stays
-`overrides` (the tab is still "Tool overrides"); `settings-page/constants.js` documents the new row.
+The shape is [UI.md](UI.md) §2.3 (the stage 1 UI design, `3ca1c118`), which this architecture adopts:
+one group per core name that has at least one stacked registration, in K1 `tools/list` order, each
+`{tool, rows}` with the plugin registrations newest first (by `seq`) and a `{builtIn: true, state}`
+row last; a plugin row is `{plugin, version, state}`, `state` ∈ `active | shadowed | quarantined`.
+Exactly one row per group is `active`: the exposed shadow (§2.3 "exposed"), or the built-in when no
+shadow is visible. Pending-withdrawal regs are left out. `shadowRows()` builds it in the registry (the
+only place that knows `seq`, visibility and quarantine); `src/overrides` passes it through as `list`;
+`wire/index.js` `settingsState` keeps the key `overrides`; `settings-page/constants.js` documents it.
 
 ---
 
@@ -351,7 +355,7 @@ and the settings state row of §2.7), so M2 and M3 start from types, not from M1
 | # | Owns | Provides | Consumes |
 |---|---|---|---|
 | **M1** Connector core | `src/contrib/{registry,calls,index,constants}.js` (shadow stacks, `seq`, `exposed`, `resolveShadow`, `shadowRows`, `callShadow`, §3.3's rules, `LOG.exposed` / `lateResult`); `src/overrides/{index,constants}.js` v2 (delete `table.js`, `chain.js`, `definition.js`); `src/mcp/tools/dispatch.js` (§3.1–3.2; remove step 5, `builtIn`, the `overrides` dep, `LOG.overridesFailed`); `handlers.js` (drop `stages`); `mcp/tools/constants.js` (drop `STAGE`, `TOOL_STAGES`); `src/wire/{index,domain}.js` (`createToolOverrides({contributions})`, `startOutput`, `startDescription`); `src/settings/*` (drop `disabledOverrides`); `host-services/{overrides,sessions,index}.d.ts` and `README.md` | M2: the state rows (§2.7). M3: `dshConnectorToolOverrides` v2, `startOutput`, `startDescription`. M4: the behaviour of §2–3 | K1 (`mcp-schema`), K2 (`tools`), existing C-EXT |
-| **M2** Settings page | `client.js` `OverridesTab` (read-only rows: name → exposed tool, then the shadowed ones; no switches), `client.settings-kit.js` copy EN/ZH, `settings-page/constants.js` doc | the owner's view | M1's state rows; **UI words from the owner** |
+| **M2** Settings page | per [UI.md](UI.md): `client.js` `OverridesTab` (read-only rows: name → exposed tool, then the shadowed ones; no switches), `client.settings-kit.js` copy EN/ZH, `settings-page/constants.js` doc | the owner's view | M1's state rows; **UI words from the owner** |
 | **M3** Watchdog | `index.js` (§4.1), `src/supervise-all.js` (`startShadow`; `derivedPurpose` kept), `src/commands.js` (§4.3), `src/constants.js` (per-service versions, `SUPERVISE_ALL` without `stage`, the TEXT suffix, LOG lines), `src/tools.js` (rows unchanged), `README.md` | M5: the behaviour of §4 | M1's d.ts contracts only |
 | **M4** Connector tests (test subagent, from this doc and PLAN only) | `tests/overrides/*` (rewritten), `tests/mcp-tools`, `tests/contrib`, `tests/settings-page` (`overrides-about-cases`), `tests/wire/cases.mjs`, `tests/interactions/restart-cases.mjs`, `tests/support/settings-constants.mjs`, `dsh-connector-test-helpers/src/connector-world/constants.mjs` | evidence | M1, M2 |
 | **M5** Watchdog tests (test subagent) | `tests/start-override.test.mjs` → shadow cases, `tests/live-config/{override-registration.test.mjs,world.mjs,constants.mjs}` (v2 fakes), `tests/session-start.test.mjs`; release-only `dsh-connector/integration/connector-watchdog` gains a shadow case | evidence | M3 (+ M1 for integration) |
@@ -433,6 +437,7 @@ kept (wording adjusted where it names the mechanism).
 | Q7 | Empty derived purpose | Start anyway; the brief refuses `empty-purpose`, logged, `supervised: false` (§4.3). | Resolved |
 | Q8 | Schemas, description | Input `startInput`; output `startOutput` + `supervised`; description `startDescription` + one sentence (§4.2, §4.5). | Resolved; **the owner writes the sentence** |
 | Q9 | Back-compat with 994da392 | As PLAN Q9, plus §3.3's differences (30 s answer cap, the shared in-flight bound, messages cut at 500) and §6.2's switch note. The `manageWorkNow` vs `manageWork` difference is accepted. | Resolved |
+| UI-Q5 | Does Watchdog register its shadow while the judge model is unset? | **No.** Without a model Watchdog is disabled (`applyWith` returns before any sub-scope), so there is no brief to add; the built-in stays exposed and the tab shows no group (UI.md state 4) on a fresh install until a model is set. | Resolved (unchanged from today's override) |
 | Q10 | Security | No allow-list; made visible through `LOG.exposed` and the owner's list. | Recommended; the owner may narrow `SHADOW.names` |
 
 Owner decisions needed before or during M2 / M3 (none blocks M1): Q3, Q5 (a longer limit), Q6, the Q8
