@@ -7,6 +7,7 @@
  * globally, so no other agent gets it.
  */
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { ASK_TOOL } from '../asks/constants.js'
 import { renderJson } from '../tool-output.js'
 import { MESSAGE_TOOL } from './message-tools.js'
 
@@ -16,7 +17,10 @@ import { MESSAGE_TOOL } from './message-tools.js'
  * reported back as not shown rather than silently dropped.
  */
 const MESSAGE = Object.freeze({
-  description: 'Send a persistent Markdown message bubble to the owner, in their language. Use this for anything they should see; the final reply does not add a bubble after a successful send. For a local image, use ![alt](<absolute path>). In a program, await this tool after checking the results you are reporting; printing them does not send a message.',
+  description: 'Send a persistent Markdown message bubble to the owner, in their language. Use this for anything they should see; the final reply does not add a bubble after a successful send. '
+    + 'A bubble is only for one-off information: the owner may scroll it away quickly, so anything that needs their response goes in an '
+    + `${ASK_TOOL.fileCard} question card, never in a message. `
+    + 'For a local image, use ![alt](<absolute path>). In a program, await this tool after checking the results you are reporting; printing them does not send a message.',
   argumentDescription: 'The whole message for the user, as Markdown. It must not be blank.',
   emptyCode: 'message-empty',
 })
