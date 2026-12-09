@@ -234,13 +234,13 @@ export function watchPendingRequests({ agentCtx, agent, targets, cards = () => [
   let lastSet
   let setRepeat = 0
 
-  async function remind({ payload, still }) {
+  async function remind({ payload, still, again }) {
     const { turnEndSeq, ended } = payload
     const connected = (targets.list()?.targets ?? []).filter((view) => view.state === SEAM_TARGETS.state.connected)
     const live = (await Promise.all(connected.map((view) => undecidedOn(view, targets.callTool, logger)))).flat()
     if (turnEndSeq !== latestWorkEnd) return
-    // A turn started during the reads: Fishball is no longer idle, so ask again after that turn.
-    if (!still()) return wake.request(payload)
+    // A turn started during the reads: Fishball is no longer idle, so ask again after that turn (unless withdrawn).
+    if (!still()) return again()
     const open = cards()
     const asked = askedRequests(open)
     const arrived = ({ descriptor }) => ended.offers.has(descriptor.offerId) || (Number.isFinite(ended.startedAt) && descriptor.at >= ended.startedAt)

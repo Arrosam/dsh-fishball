@@ -200,7 +200,8 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
   return { doc: { ...next, wakes, outbox, heldStop }, nextAt }
 }
 
-export function createScheduler({ store, stateOf, deliverable, notify, now, newId, logger, runPoll }) {
+/** `settled()`: Fishball is truly idle after its latest turn (fishball-shared's idle wake, the same gap as a stop). */
+export function createScheduler({ store, stateOf, deliverable, settled, notify, now, newId, logger, runPoll }) {
   let timer
   let tail = Promise.resolve()
   const holds = new Map()
@@ -323,10 +324,11 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
 
   let currentCycle
   /**
-   * A wake reserved at a stop is handed off only while a settled stop stands (no turn since it): one left
-   * over when a turn started waits for the next stop's idle gap. An owner instruction's own cycle goes when deliverable.
+   * A wake reserved at a stop is handed off only while Fishball is truly idle (`settled`): one left over when a
+   * turn started waits for the idle gap after that turn, whatever its outcome. An owner instruction's own cycle
+   * goes when deliverable.
    */
-  const mayHandOff = (item) => item.cycle === item.noticeId || currentCycle != null
+  const mayHandOff = (item) => item.cycle === item.noticeId || settled()
   /** `stopKey`: a new settled stop; null drops the retained one (a manager turn started); omitted re-evaluates against it. */
   function evaluate(stopKey) {
     const run = tail.then(async () => {

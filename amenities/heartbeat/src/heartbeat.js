@@ -129,7 +129,10 @@ export function startHeartbeat({ agentCtx, agent, config, notify, readFocus, log
   agentCtx.on(SESSION.event, (subject, event) => {
     if (subject !== session) return
     state = foldTurn(state, event)
-    if (event.type === SESSION.turnStart) { clear(); wake.turnStarted() } else if (event.type === SESSION.turnEnd) arm()
+    if (event.type === SESSION.turnStart) {
+      clear()
+      wake.turnStarted()
+    } else if (event.type === SESSION.turnEnd) arm()
   })
   agentCtx.effect(() => () => { disposed = true; clear(); wake.dispose(); disposal.abort() })
   arm()

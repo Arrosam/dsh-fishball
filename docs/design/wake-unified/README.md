@@ -54,7 +54,11 @@ repeats):
 - it fires only while **truly idle**: no turn open since that end, and the caller's `isIdle()` (the task
   board: the manager agent reads `idle`). Due but not idle, it waits for `poke()` (the idle edge);
 - the callback gets `still()`, true only while no turn has started since the firing, so an asynchronous
-  step (the board's target refresh, the reminder's reads) checks again before it notifies.
+  step (the board's target refresh, the reminder's reads) checks again before it notifies, and `again()`,
+  which asks for the same wake after the next turn's gap unless it was withdrawn or replaced since (both
+  the board and the reminder use it, so an owner Stop that withdrew a wake is never undone);
+- `quiet()` tells whether Fishball is truly idle now; the board hands off a wake it reserved at a stop
+  only while it holds, so one left over when a turn started (even a failed one) waits for that turn's gap.
 
 Gaps: `IDLE_WAKE.gapMs` (30 s, the owner's board gap of 2026-12-05) for the board and the
 undecided-request reminder; the heartbeat passes the owner's `intervalSeconds` setting as its gap.
@@ -73,6 +77,15 @@ undecided-request reminder; the heartbeat passes the owner's `intervalSeconds` s
 
 ## Open points for the owner
 
+- Two persistent wakes due in the same idle period (the board and the undecided-request reminder share
+  the 30 s gap from the same turn end; the heartbeat's interval may coincide) each check `still()` before
+  they notify, but core's `notify` cannot be withdrawn: if both notify before the first wake's
+  `turn/start` arrives, core queues the second behind the first turn and it starts right after it. Closing
+  that fully needs one idle-wake per manager owned by core and offered on the `fishballInstance` contract
+  (an API change of the v2 host contract), or core dropping a queued `wake: true` notice once a turn has
+  started since it was sent. Not done here; say which you want.
+- The reminder is not persisted: a restart inside its 30 s wait loses it until the next work turn ends
+  (before, only a restart between the turn end and the send could).
 - The undecided-request reminder used to go at once at a work turn end; it now waits the same 30 s idle
   gap as the board. Say if it should use another gap.
 - The first delivery of Reopen / Send back stays immediate once Fishball is idle (it is not a repeat).
