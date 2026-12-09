@@ -148,23 +148,38 @@ const QUOTE_OUTCOME = Object.freeze({
   refused: () => false,
   throws: () => { throw new Error('fixture: insertQuote failed') },
 })
-/** DSH's captured caret (TokenSpan) by default: collapsed at the draft's end, at the current revision. */
-const caretAtEnd = ({ draft, draftRev }) => ({ start: draft.length, end: draft.length, draftRev })
+/**
+ * DSH's captureInsertion counts in detect coordinates, where every reference chip (an `occurrences` entry, given in the
+ * draft's clipboard coordinates) is one character. `detectLength` is the draft's length in those coordinates;
+ * `toClipboard` maps a detect position back to the draft string (the double applies insertText there).
+ */
+const byOffset = (occurrences) => [...occurrences].sort((a, b) => a.offset - b.offset)
+const detectLength = ({ draft, occurrences = [] }) => occurrences.reduce((length, { length: chip }) => length - chip + 1, draft.length)
+function toClipboard(occurrences, at) {
+  let shift = 0
+  for (const { offset, length } of byOffset(occurrences)) {
+    if (offset - shift >= at) break
+    shift += length - 1
+  }
+  return at + shift
+}
+/** DSH's captured caret (TokenSpan) by default: collapsed at the draft's end (detect coordinates), at the current revision. */
+const caretAtEnd = (state) => ({ start: detectLength(state), end: detectLength(state), draftRev: state.draftRev })
 
 /**
  * DSH's session input face as a session slot receives it (inputActions, useInput): a test double that records every
  * call and keeps the draft as DSH does: insertQuote writes the quote and one space (unless `quoteOutcome` refuses or
- * throws), captureInsertion returns `caret(state)` (collapsed at the end by default), insertText(text, span) replaces
- * span.start..span.end with the text, setDraft replaces the draft. Every edit bumps draftRev. `type(text)` is the user
+ * throws), captureInsertion returns `caret(state)` (collapsed at the end by default, in detect coordinates),
+ * insertText(text, span) replaces span.start..span.end (mapped back to the draft) with the text, setDraft replaces the draft. Every edit bumps draftRev. `type(text)` is the user
  * editing the draft; `spans` are the spans insertText received, `captured` the spans captureInsertion returned.
  */
 function composerOf(React) {
-  let state = { draft: '', draftRev: 0 }
+  let state = { draft: '', draftRev: 0, occurrences: [] }
   const listeners = new Set()
   const calls = []
   const spans = []
   const captured = []
-  const set = (draft) => { state = { draft, draftRev: state.draftRev + 1 }; for (const fn of [...listeners]) fn() }
+  const set = (draft, occurrences = []) => { state = { draft, draftRev: state.draftRev + 1, occurrences }; for (const fn of [...listeners]) fn() }
   const subscribe = (fn) => { listeners.add(fn); return () => listeners.delete(fn) }
   const double = {
     calls,
@@ -173,7 +188,8 @@ function composerOf(React) {
     quoteOutcome: QUOTE_OUTCOME.accepted,
     caret: caretAtEnd,
     draft: () => state.draft,
-    async type(text) { set(text); await settle() },
+    /** The user edits the draft to `text`, holding reference chips at `occurrences` ({ offset, length } in the draft). */
+    async type(text, occurrences = []) { set(text, occurrences); await settle() },
   }
   const inputActions = {
     insertQuote(text) {
@@ -186,7 +202,9 @@ function composerOf(React) {
       calls.push({ method: 'insertText', text })
       spans.push(span)
       const { start, end } = span ?? caretAtEnd(state)
-      set(state.draft.slice(0, start) + text + state.draft.slice(end))
+      const at = (position) => toClipboard(state.occurrences, position)
+      // Chips before the span keep their offsets; the fixtures only insert after every chip.
+      set(state.draft.slice(0, at(start)) + text + state.draft.slice(at(end)), state.occurrences)
       return true
     },
     setDraft(text) { calls.push({ method: 'setDraft', text }); set(text) },
@@ -763,6 +781,24 @@ function expectNothingAnswered(page, q) {
   assert.deepEqual(chosen.map(labelOf), [], 'an option press selects nothing')
 }
 const callsAfter = (page, from) => page.composer.calls.slice(from)
+/**
+ * Where an option press types (the owner, 2026-12-10): always at the end. When DSH's capture is collapsed, past the
+ * draft's start and the draft ends in plain text, the press rewrites the draft's last character with itself plus the
+ * text (span end-1..end) — DSH maps the very end before text that follows a quote chip; otherwise (an empty draft, a
+ * draft ending in a quote or a reference chip, a selection, or a capture at 0) it types the text alone at end..end.
+ */
+const END = Object.freeze({ plain: true, notPlain: false })
+/** The last press typed `typed` into `draft` (the draft at the press) at DSH's captured end, as END says. */
+function expectTyped(page, draft, typed, plainEnd) {
+  const captured = page.composer.captured.at(-1)
+  assert.ok(captured, 'the insertion point is captured (captureInsertion)')
+  const { end, draftRev } = captured
+  const rewrites = plainEnd && captured.start === end && end > 0
+  assert.deepEqual(page.composer.calls.at(-1), { method: 'insertText', text: rewrites ? draft.at(-1) + typed : typed })
+  // The span is built in the page's realm; compare its fields, not its prototype.
+  assert.deepEqual({ ...page.composer.spans.at(-1) }, { start: rewrites ? end - 1 : end, end, draftRev }, 'a selection is never replaced')
+}
+const methodsAfter = (page, from) => callsAfter(page, from).map(({ method }) => method)
 
 caseTest('ASK-COMPOSER-ST-01', 'open, then close', 'closed -> opening a question quotes its text into the composer (one insertQuote) and makes the pile full-page; the same toggle closes it: the bare quote is cleared (setDraft("")) and the pile is no longer full-page; nothing is sent', async (t) => {
   const page = await openPage(t)
@@ -809,7 +845,7 @@ for (const [label, edit, typed] of [
   ['the quote and an option already typed', (draft) => draft + 'Stable', COMPOSER.separator + 'Preview'],
   ['the quote and own words', (draft) => draft + 'FBTEST not sure', COMPOSER.separator + 'Preview'],
 ]) {
-  caseTest('ASK-COMPOSER-DT-02', 'press with ' + label, 'the draft holds ' + label + '; pressing an option types ' + JSON.stringify(typed) + ' at the caret (insertText) and does nothing else', async (t) => {
+  caseTest('ASK-COMPOSER-DT-02', 'press with ' + label, 'the draft holds ' + label + '; pressing an option types ' + JSON.stringify(typed) + ' at the draft\'s end (insertText, rewriting the plain last character) and does nothing else', async (t) => {
     const page = await openPage(t)
     await page.show([composerCard])
     await expand(page, CQ.pick)
@@ -817,7 +853,8 @@ for (const [label, edit, typed] of [
     await page.composer.type(draft)
     const from = page.composer.calls.length
     await pressOption(page, CQ.pick, 'Preview')
-    assert.deepEqual(callsAfter(page, from), [{ method: 'insertText', text: typed }])
+    assert.deepEqual(methodsAfter(page, from), ['insertText'])
+    expectTyped(page, draft, typed, END.plain)
     assert.equal(page.composer.draft(), draft + typed, 'the label is only typed; the user may edit it before sending')
     toggleOf(page, CQ.pick, true)
     expectNothingAnswered(page, CQ.pick)
@@ -847,8 +884,10 @@ caseTest('ASK-COMPOSER-ST-03', 'multi-choice presses', 'a multi_select question:
   await page.show([composerCard])
   await expand(page, CQ.multi)
   await pressOption(page, CQ.multi, 'Lint')
+  expectTyped(page, bareQuote(CQ.multi), 'Lint', END.plain)
   await pressOption(page, CQ.multi, 'Docs build')
-  assert.deepEqual(callsAfter(page, 1), [{ method: 'insertText', text: 'Lint' }, { method: 'insertText', text: COMPOSER.separator + 'Docs build' }])
+  expectTyped(page, bareQuote(CQ.multi) + 'Lint', COMPOSER.separator + 'Docs build', END.plain)
+  assert.deepEqual(methodsAfter(page, 1), ['insertText', 'insertText'])
   assert.equal(page.composer.draft(), bareQuote(CQ.multi) + 'Lint' + COMPOSER.separator + 'Docs build')
   expectNothingAnswered(page, CQ.multi)
 })
@@ -868,7 +907,9 @@ caseTest('ASK-COMPOSER-EP-03', 'the approving option', 'pressing the approve: tr
   await page.show([card('composer-approve', [APPROVES.question])])
   await expand(page, APPROVES.question)
   await pressOption(page, APPROVES.question, 'Approve')
-  assert.deepEqual(callsAfter(page, 1), [{ method: 'insertText', text: 'Approve' }])
+  assert.deepEqual(methodsAfter(page, 1), ['insertText'])
+  expectTyped(page, bareQuote(APPROVES.question), 'Approve', END.plain)
+  assert.equal(page.composer.draft(), bareQuote(APPROVES.question) + 'Approve')
   expectNothingAnswered(page, APPROVES.question)
 })
 
@@ -911,8 +952,9 @@ caseTest('ASK-COMPOSER-EP-01', 'review rows open in place', 'a contributed task-
  * question whose text merely starts with this question's text is not this question's quote. Closing clears a draft that
  * is just the quote plus white space and keeps one with text after the quote.
  * Techniques: DT ASK-COMPOSER-DT-03 (draft after the quote -> label or ", " + label), -DT-04 (quote absent x
- * insertQuote outcome), -DT-05 (close: draft -> cleared or kept); EP -EP-04 (caret: collapsed / range, BVA at the
- * draft's start and end); -EP-05 (prefix-sharing questions).
+ * insertQuote outcome), -DT-05 (close: draft -> cleared or kept), -DT-06 (the draft's tail -> plain end or not); EP
+ * -EP-04 (capture: collapsed at the end / at 0 / range, BVA), -EP-05 (prefix-sharing questions), -EP-06 (the owner's
+ * example in detect coordinates). The press placement (END, expectTyped) follows the owner's 2026-12-10 decision.
  */
 const SAME_LINE = Object.freeze({
   one: Object.freeze({ id: 'sl-one', question: 'FBTEST Which colour?', options: Object.freeze([{ label: 'Blue' }, { label: 'Green' }]) }),
@@ -924,11 +966,11 @@ const SAME_LINE = Object.freeze({
 /** The draft DSH holds once `q` is quoted and the user typed `after` behind the quote's space. */
 const quotedWith = (q, after = '') => quoteOf(q.question) + COMPOSER.afterQuote + after
 /** A page with `questions` on one card, `q` opened and the draft then set to `draft`; returns the call index after that. */
-async function openWithDraft(t, questions, q, draft) {
+async function openWithDraft(t, questions, q, draft, occurrences = []) {
   const page = await openPage(t)
   await page.show([card('same-line-card', questions)])
   await expand(page, q)
-  await page.composer.type(draft)
+  await page.composer.type(draft, occurrences)
   return { page, from: page.composer.calls.length }
 }
 
@@ -945,37 +987,83 @@ for (const q of [SAME_LINE.one, SAME_LINE.two]) {
       const draft = quotedWith(q, after)
       const { page, from } = await openWithDraft(t, [q], q, draft)
       await pressOption(page, q, 'Blue')
-      assert.deepEqual(callsAfter(page, from), [{ method: 'insertText', text: typed }], 'the quote is found; it is not inserted again')
+      assert.deepEqual(methodsAfter(page, from), ['insertText'], 'the quote is found; it is not inserted again')
+      expectTyped(page, draft, typed, END.plain)
       assert.equal(page.composer.draft(), draft + typed)
       expectNothingAnswered(page, q)
     })
   }
 }
 
-const textAt = (span) => span.start
-for (const [label, caret, expected] of [
-  ['a collapsed caret at the end (default)', caretAtEnd, caretAtEnd],
-  ['a collapsed caret at the draft\'s start (BVA)', ({ draftRev }) => ({ start: 0, end: 0, draftRev }), ({ draftRev }) => ({ start: 0, end: 0, draftRev })],
-  ['a collapsed caret inside the user\'s words', ({ draft, draftRev }) => ({ start: draft.length - 3, end: draft.length - 3, draftRev }), ({ draft, draftRev }) => ({ start: draft.length - 3, end: draft.length - 3, draftRev })],
-  ['a selection inside the user\'s words', ({ draft, draftRev }) => ({ start: draft.length - 6, end: draft.length - 2, draftRev }), ({ draft, draftRev }) => ({ start: draft.length - 2, end: draft.length - 2, draftRev })],
-  ['a selection of one character (BVA)', ({ draft, draftRev }) => ({ start: draft.length - 1, end: draft.length, draftRev }), ({ draft, draftRev }) => ({ start: draft.length, end: draft.length, draftRev })],
-  ['a selection of the whole draft (BVA)', ({ draft, draftRev }) => ({ start: 0, end: draft.length, draftRev }), ({ draft, draftRev }) => ({ start: draft.length, end: draft.length, draftRev })],
+// DSH reports a collapsed caret at the draft's end wherever it is; a collapsed capture inside the text is not an input.
+for (const [label, caret] of [
+  ['a collapsed caret at the end (default)', caretAtEnd],
+  ['a collapsed capture at the draft\'s start (BVA: end 0)', ({ draftRev }) => ({ start: 0, end: 0, draftRev })],
+  ['a selection inside the user\'s words', ({ draft, draftRev }) => ({ start: draft.length - 6, end: draft.length - 2, draftRev })],
+  ['a selection of one character at the end (BVA)', ({ draft, draftRev }) => ({ start: draft.length - 1, end: draft.length, draftRev })],
+  ['a selection of the whole draft (BVA)', ({ draft, draftRev }) => ({ start: 0, end: draft.length, draftRev })],
 ]) {
-  caseTest('ASK-COMPOSER-EP-04', label, 'with ' + label + ' captured (captureInsertion), the option press passes insertText the caret collapsed to its end, at the captured revision: a selection is never replaced', async (t) => {
+  caseTest('ASK-COMPOSER-EP-04', label, 'with ' + label + ' captured (captureInsertion), the option press types at the capture\'s end at the captured revision — rewriting the plain last character only for a collapsed capture past 0: a selection is never replaced', async (t) => {
     const draft = quotedWith(SAME_LINE.one, SAME_LINE.words)
     const { page, from } = await openWithDraft(t, [SAME_LINE.one], SAME_LINE.one, draft)
     page.composer.caret = caret
     await pressOption(page, SAME_LINE.one, 'Blue')
-    assert.deepEqual(callsAfter(page, from).map(({ method }) => method), ['insertText'])
-    const captured = page.composer.captured.at(-1)
-    assert.ok(captured, 'the caret is captured (captureInsertion)')
-    const [span] = page.composer.spans.slice(-1)
-    const at = expected({ draft, draftRev: captured.draftRev })
-    // The span is built in the page's realm; compare its fields, not its prototype.
-    assert.deepEqual({ ...span }, at)
+    assert.deepEqual(methodsAfter(page, from), ['insertText'])
     const typed = COMPOSER.separator + 'Blue'
-    assert.equal(page.composer.draft(), draft.slice(0, textAt(at)) + typed + draft.slice(textAt(at)), 'the label is inserted, nothing selected is removed')
+    expectTyped(page, draft, typed, END.plain)
+    const { end } = page.composer.captured.at(-1)
+    assert.equal(page.composer.draft(), draft.slice(0, end) + typed + draft.slice(end), 'the label is inserted, nothing selected is removed')
     expectNothingAnswered(page, SAME_LINE.one)
+  })
+}
+
+/**
+ * The owner's example (2026-12-10): DSH's draft "> FBTEST Which colour? Red" with its quote counted as one character,
+ * captured collapsed at {5, 5}; the press rewrites the "d" before the end: insertText("d, Blue", {4, 5}).
+ */
+caseTest('ASK-COMPOSER-EP-06', 'the quote counted as one character', 'draft "<quote> Red", capture collapsed at 5 (the quote chip + " Red") -> insertText("d, Blue", {start: 4, end: 5}) at the captured revision', async (t) => {
+  const q = SAME_LINE.one
+  const after = 'Red'
+  const { page, from } = await openWithDraft(t, [q], q, quotedWith(q, after))
+  const quoteChip = 1
+  const end = quoteChip + COMPOSER.afterQuote.length + after.length
+  page.composer.caret = ({ draftRev }) => ({ start: end, end, draftRev })
+  await pressOption(page, q, 'Blue')
+  assert.deepEqual(callsAfter(page, from), [{ method: 'insertText', text: after.at(-1) + COMPOSER.separator + 'Blue' }])
+  const { draftRev } = page.composer.captured.at(-1)
+  assert.deepEqual({ ...page.composer.spans.at(-1) }, { start: end - 1, end, draftRev })
+  expectNothingAnswered(page, q)
+})
+
+/**
+ * Does the draft end in plain text (the owner, 2026-12-10)? Not when it ends exactly with this question's quote, when
+ * another quote ends it, or when a reference chip ends it; yes when the quote's own last line is continued, when plain
+ * text follows another quote or a chip. Separator: ", " only when the draft without this question's quote has a
+ * non-blank line not starting with ">". Techniques: DT over the draft's tail, BVA one character either side.
+ */
+const OTHER_QUOTE = quoteOf('FBTEST some other text')
+const CHIP = '@fbtest-notes.md'
+/** The draft `before` followed by one reference chip and then `after`, with the chip's occurrence. */
+const withChip = (before, after = '') => ({ draft: before + CHIP + after, occurrences: [{ offset: before.length, length: CHIP.length }] })
+for (const [label, q, { draft, occurrences = [] }, typed, plainEnd] of [
+  ['exactly the quote, its space deleted (BVA)', SAME_LINE.one, { draft: quoteOf(SAME_LINE.one.question) }, 'Blue', END.notPlain],
+  ['exactly the 2-line quote, its space deleted', SAME_LINE.two, { draft: quoteOf(SAME_LINE.two.question) }, 'Blue', END.notPlain],
+  ['the quote and its one space (BVA: the space is plain)', SAME_LINE.one, { draft: quotedWith(SAME_LINE.one) }, 'Blue', END.plain],
+  ['the quote and one character on its line (BVA)', SAME_LINE.one, { draft: quotedWith(SAME_LINE.one, 'x') }, COMPOSER.separator + 'Blue', END.plain],
+  ['the 2-line quote and words on its last line', SAME_LINE.two, { draft: quotedWith(SAME_LINE.two, SAME_LINE.words) }, COMPOSER.separator + 'Blue', END.plain],
+  ['words, then another quote ends the draft', SAME_LINE.one, { draft: quotedWith(SAME_LINE.one, SAME_LINE.words) + COMPOSER.newline + OTHER_QUOTE }, COMPOSER.separator + 'Blue', END.notPlain],
+  ['no answer, another quote ends the draft', SAME_LINE.one, { draft: quotedWith(SAME_LINE.one) + COMPOSER.newline + OTHER_QUOTE }, 'Blue', END.notPlain],
+  ['another quote, then one character on a new line (BVA)', SAME_LINE.one, { draft: quotedWith(SAME_LINE.one) + COMPOSER.newline + OTHER_QUOTE + COMPOSER.newline + 'k' }, COMPOSER.separator + 'Blue', END.plain],
+  ['a reference chip ends the draft', SAME_LINE.one, withChip(quotedWith(SAME_LINE.one, 'see ')), COMPOSER.separator + 'Blue', END.notPlain],
+  ['a reference chip, then one space (BVA)', SAME_LINE.one, withChip(quotedWith(SAME_LINE.one, 'see '), ' '), COMPOSER.separator + 'Blue', END.plain],
+]) {
+  caseTest('ASK-COMPOSER-DT-06', label, 'the open question quoted, the draft ' + label + ', the caret collapsed at the end -> no insertQuote; insertText ' + (plainEnd ? 'rewrites the last character with itself + ' : 'types ') + JSON.stringify(typed) + (plainEnd ? ' (end-1..end)' : ' at end..end'), async (t) => {
+    const { page, from } = await openWithDraft(t, [q], q, draft, occurrences)
+    await pressOption(page, q, 'Blue')
+    assert.deepEqual(methodsAfter(page, from), ['insertText'], 'the quote is found; it is not inserted again')
+    expectTyped(page, draft, typed, plainEnd)
+    assert.equal(page.composer.draft(), draft + typed, 'the text lands at the draft\'s end')
+    expectNothingAnswered(page, q)
   })
 }
 
@@ -994,7 +1082,10 @@ for (const [label, draftOf, outcome, typed] of [
     const calls = callsAfter(page, from)
     assert.deepEqual(calls.slice(0, 1), [{ method: 'insertQuote', text: q.question }], 'the quote is inserted first')
     if (typed) {
-      assert.deepEqual(calls, [{ method: 'insertQuote', text: q.question }, { method: 'insertText', text: typed }])
+      assert.deepEqual(calls.map(({ method }) => method), ['insertQuote', 'insertText'])
+      // The plain-end decision reads the draft as the press found it: an empty draft (the owner's "draft is empty"
+      // row) types the text alone at the captured end, after DSH has written the quote.
+      expectTyped(page, draft + quotedWith(q), typed, END.notPlain)
       assert.equal(page.composer.draft(), draft + quotedWith(q) + typed)
     } else {
       assert.deepEqual(calls.filter(({ method }) => method === 'insertText'), [], 'nothing is typed when the quote was not inserted')
