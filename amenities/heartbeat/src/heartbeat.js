@@ -1,3 +1,4 @@
+import { createIdleWake, idleDueAt } from 'fishball-shared/idle-wake'
 import { wakeNotice } from 'fishball-shared/wake-notice'
 import { LOG, NAMESPACE, SESSION, TEXT, TIME, dedupeKey, reasonOf } from './constants.js'
 import { createCompactor } from './compactor.js'
@@ -51,8 +52,8 @@ export function heartbeatText({ position, limit, idleSeconds, focus }) {
  * Known race: core's notify cannot be withdrawn. A turn the user starts between this timer firing
  * and core's followup leaves the heartbeat queued behind it, so it runs right after that turn.
  *
- * The timer is the platform's setTimeout, as core's reminders use: `ctx.timeout` needs the timer
- * service injected, which this row cannot require of every DSH it loads in.
+ * The timer is fishball-shared's idle wake, the one every persistent wake uses (the owner, 2026-12-09;
+ * docs/design/wake-unified): the heartbeat's gap is the interval, its anchor the turn `lastEnd` names.
  *
  * @param {object} options
  * @param {object} options.agentCtx - the X2 scope (`on`, `effect`); its disposal stops everything.
@@ -69,13 +70,13 @@ export function startHeartbeat({ agentCtx, agent, config, notify, readFocus, log
   const { session } = agent
   const intervalMs = config.intervalSeconds * TIME.millisecondsPerSecond
   let state = session.snapshotEvents().reduce(foldTurn, initialTurns())
-  let timer
   let disposed = false
   // Bumped whenever the timer is cleared, so a send whose focus read outlived its gap is dropped,
   // and a cooling whose gap a turn has since closed compacts nothing.
   let generation = 0
   const disposal = new AbortController()
   const compactOnce = createCompactor({ agentCtx, agent, thresholdTokens: config.compactThresholdTokens, logger, signal: disposal.signal })
+  const wake = createIdleWake({ gapMs: intervalMs, now, onDue: ({ payload: { gap, end }, dueAt }) => void fire(gap, end, dueAt) })
 
   /**
    * The heartbeat gives up on gap `gap` (the generation it was armed in): compact once (compactor.js)
@@ -91,14 +92,11 @@ export function startHeartbeat({ agentCtx, agent, config, notify, readFocus, log
 
   const clear = () => {
     generation += 1
-    if (timer !== undefined) clearTimeout(timer)
-    timer = undefined
+    wake.cancel()
   }
 
-  const dueAt = (end) => end.time + intervalMs
-
-  async function fire(gap, end) {
-    const late = now() - dueAt(end)
+  async function fire(gap, end, dueAt) {
+    const late = now() - dueAt
     if (late > TIME.lateToleranceMs) {
       logger.warn(LOG.lateDropped, late)
       return cool(gap)
@@ -123,24 +121,16 @@ export function startHeartbeat({ agentCtx, agent, config, notify, readFocus, log
     // No ended turn yet: nothing is cached to keep warm (and nothing to cool).
     if (disposed || state.open || end === undefined) return
     if (state.consecutive >= config.maxConsecutive) return cool(gap)
-    // Capped at the interval: a wall clock set back would otherwise ask for more than setTimeout's
-    // limit, which Node replaces with 1 ms.
-    const delay = Math.min(dueAt(end) - now(), intervalMs)
-    if (delay <= 0) return cool(gap)
-    timer = setTimeout(() => {
-      timer = undefined
-      void fire(gap, end)
-    }, delay)
-    // As core's reminder timer: a pending heartbeat never keeps a stopping process alive.
-    timer.unref?.()
+    if (idleDueAt(end.time, intervalMs) <= now()) return cool(gap)
+    wake.turnEnded(end.time)
+    wake.request({ gap, end })
   }
 
   agentCtx.on(SESSION.event, (subject, event) => {
     if (subject !== session) return
     state = foldTurn(state, event)
-    if (event.type === SESSION.turnStart) clear()
-    else if (event.type === SESSION.turnEnd) arm()
+    if (event.type === SESSION.turnStart) { clear(); wake.turnStarted() } else if (event.type === SESSION.turnEnd) arm()
   })
-  agentCtx.effect(() => () => { disposed = true; clear(); disposal.abort() })
+  agentCtx.effect(() => () => { disposed = true; clear(); wake.dispose(); disposal.abort() })
   arm()
 }

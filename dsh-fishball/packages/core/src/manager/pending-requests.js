@@ -36,11 +36,16 @@
  *   target-qualified answer tool, then the options valid for the kinds listed, and the quiet exit.
  *   Untrusted titles, prompts and questions are JSON-quoted. The repeat counts are in memory only: a
  *   restart starts them again, and the age still comes from the request itself.
- * - How it is sent: `wake: true`, one per turn end (`dedupeKey` names the session and the `turn/end`
- *   seq), so Fishball handles it as its own turn. If another work turn ends while a check is still
- *   reading, only the newer check may send: a late result can otherwise wake Fishball again in the
- *   same idle period.
+ * - How it is sent: `wake: true`, one per work turn end (`dedupeKey` names the session and the
+ *   `turn/end` seq), so Fishball handles it as its own turn. It is a persistent wake, so it is timed
+ *   by fishball-shared's idle wake like every other (the owner, 2026-12-09; docs/design/wake-unified):
+ *   it goes only once Fishball has been idle for IDLE_WAKE.gapMs since its latest turn ended. A turn
+ *   that starts first (a board wake, the owner's message) postpones it to that turn's end plus the
+ *   gap; a newer work turn end replaces it; the owner's Stop withdraws it. If a turn starts while a
+ *   check is still reading, the check sends nothing and waits for that turn's end; if another work
+ *   turn ends meanwhile, only the newer check may send.
  */
+import { createIdleWake } from 'fishball-shared/idle-wake'
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
 import { WAKE_NOTICE, ageText, wakeNotice } from 'fishball-shared/wake-notice'
 import { MCP, MESSAGE } from '../../contracts/constants.js'
@@ -229,10 +234,13 @@ export function watchPendingRequests({ agentCtx, agent, targets, cards = () => [
   let lastSet
   let setRepeat = 0
 
-  async function remind(turnEndSeq, ended) {
+  async function remind({ payload, still }) {
+    const { turnEndSeq, ended } = payload
     const connected = (targets.list()?.targets ?? []).filter((view) => view.state === SEAM_TARGETS.state.connected)
     const live = (await Promise.all(connected.map((view) => undecidedOn(view, targets.callTool, logger)))).flat()
     if (turnEndSeq !== latestWorkEnd) return
+    // A turn started during the reads: Fishball is no longer idle, so ask again after that turn.
+    if (!still()) return wake.request(payload)
     const open = cards()
     const asked = askedRequests(open)
     const arrived = ({ descriptor }) => ended.offers.has(descriptor.offerId) || (Number.isFinite(ended.startedAt) && descriptor.at >= ended.startedAt)
@@ -263,16 +271,22 @@ export function watchPendingRequests({ agentCtx, agent, targets, cards = () => [
       options: optionsFor(new Set(listed.map(({ descriptor }) => kindOf(descriptor))), open.some((card) => !card.requiresAnswer)),
       quiet: P.text.quiet,
     })
+    // The reads await nothing after this check, so the notice goes while Fishball is still idle.
     await notify({ pluginId: P.pluginId, dedupeKey: P.dedupeKey(session.id, turnEndSeq), text, wake: true })
     for (const [key, count] of counts) reminded.set(key, count)
     lastSet = set
     setRepeat = repeat
   }
 
+  const wake = createIdleWake({ now, onDue: (due) => void remind(due).catch((error) => logger?.warn(P.log.notifyFailed, codeOf(error))) })
+  agentCtx.effect(() => () => wake.dispose())
+
   agentCtx.on(HOST.sessionEvent, (subject, event) => {
     if (subject !== session) return
-    if (event.type === HOST.turnStart) turn = newTurn(event.time)
-    else if (event.type === HOST.userMessage && P.workSources.includes(event.data?.source?.kind)) {
+    if (event.type === HOST.turnStart) {
+      turn = newTurn(event.time)
+      wake.turnStarted()
+    } else if (event.type === HOST.userMessage && P.workSources.includes(event.data?.source?.kind)) {
       const { source } = event.data
       turn.sources.add(source.kind)
       // A batch names every event it carries; an answerable one also its offer (events/delivery.js referenceOf).
@@ -283,10 +297,13 @@ export function watchPendingRequests({ agentCtx, agent, targets, cards = () => [
     } else if (event.type === HOST.turnEnd) {
       const ended = turn
       turn = newTurn(undefined)
-      if (ended.sources.size === 0 || !remindable(event.data?.reason)) return
+      // Every turn end measures the gap again; only a work turn end asks for a reminder.
+      wake.turnEnded(event.time)
+      if (!remindable(event.data?.reason)) return wake.cancel()
+      if (ended.sources.size === 0) return
       latestWorkEnd = event.seq
-      // Never on the publication path: the reads and the notice run after it.
-      void Promise.resolve().then(() => remind(event.seq, ended)).catch((error) => logger?.warn(P.log.notifyFailed, codeOf(error)))
+      // Never on the publication path: the timer runs the reads and the notice after it.
+      wake.request({ turnEndSeq: event.seq, ended })
     }
   })
 }

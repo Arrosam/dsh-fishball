@@ -187,7 +187,9 @@ connected target (`sessions_list`, `approvals_list`) and sends Fishball one remi
 (target, session, kind, request id) as its own turn (`manager.notify`, plugin
 `fishball-core-pending-requests`). A turn woken only by plugin notices (this reminder, a heartbeat,
 the task board) sends none, so an idle period gets at most one reminder; a turn the owner stopped
-sends none either. The user never sees it.
+sends none either. Like every persistent wake it waits until Fishball has been idle for 30 s since its
+latest turn ended (`fishball-shared/idle-wake`): a turn that starts first postpones it to that turn's end.
+The user never sees it.
 
 While a Fishball page holds the page stream, core re-reads each connected target's running managed
 sessions every 15 s for the sidebar (DESIGN §35); with no page open it sends no such call.
