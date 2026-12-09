@@ -214,7 +214,7 @@ function composePresentation(agentCtx, live, ptc, logger, options) {
  * @param {() => (boolean|undefined)} [options.ptc] - Fishball's stored PTC setting.
  * @param {object} [options.logger] - defaults to `ctx.logger(MANAGER_SESSION.logger)`.
  * @returns {Readonly<{start(): Promise<void>, close(): void, activate(): Promise<object>,
- *   activateAttached(): Promise<object>, sessionId(): string|undefined,
+ *   activateAttached(): Promise<object>, sessionId(): string|undefined, settledSessionId(): Promise<string|undefined>,
  *   onChange(fn: (sessionId: string|undefined) => void): () => void,
  *   resolveAgent(id: string, next: Function): any, applyModel(): Promise<void>}>}
  *   start reads the durable record (never creates a Session by itself); activate and
@@ -265,6 +265,8 @@ export function createManagerSession(ctx, options) {
   let activation
   // The sessionId() value listeners last heard, so they hear each change exactly once.
   let announced
+  // The quiesce in flight until its reopen settles (settledSessionId); never rejects.
+  let quiescing
   // The newest read of the model setting, `{read, promise}`: a validation overtaken by a newer read
   // never applies its older choice (R-FIX F06: last write wins).
   let modelReads = 0
@@ -819,9 +821,22 @@ export function createManagerSession(ctx, options) {
       await tryAttach(reopened)
       return reopened
     })().finally(() => { activation = undefined })
-    // Waiters on prepare() observe a failed reopen; nothing else awaits it.
-    activation.catch(() => {})
+    // Waiters on prepare() observe a failed reopen; settledSessionId waits for it either way.
+    const settled = activation.then(() => {}, () => {})
+    quiescing = settled
+    void settled.then(() => { if (quiescing === settled) quiescing = undefined })
     return outcome.promise
+  }
+
+  /**
+   * X1 for the page's read (GET api/fishball/session): sessionId() once no quiesce is in flight. A rotation's quiesce
+   * disposes the manager and reopens the session the pointer names (the successor once published); read mid-way,
+   * sessionId() is undefined and the page showed "session unavailable" until a Retry. Waiting carries the page to the
+   * reopened manager instead (owner, 2026-12-09). A failed reopen still reads as undefined.
+   */
+  async function settledSessionId() {
+    while (quiescing !== undefined) await quiescing
+    return managerId()
   }
 
   /**
@@ -897,6 +912,7 @@ export function createManagerSession(ctx, options) {
     activate,
     activateAttached,
     sessionId: managerId,
+    settledSessionId,
     recordedId: () => sessionId,
     directReply: () => managerId() === undefined ? undefined : agentPresentations.get(agent)?.cutover,
     ownsSession: (id) => !closed && id !== undefined && id === sessionId,

@@ -564,7 +564,7 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     }),
   })
   const manager = Object.freeze({
-    sessionId: () => session?.sessionId(), directReply: () => session?.directReply?.(), ensureSession, registerSetup, notify, userTexts,
+    sessionId: () => session?.sessionId(), settledSessionId: async () => session?.settledSessionId?.(), directReply: () => session?.directReply?.(), ensureSession, registerSetup, notify, userTexts,
     registerMailWakePolicy: mail.register, refreshMailWakePolicy: mail.refresh, mailWakeStatus, resumeMailWakeAfterOwnerStop: mail.resumeAfterStop, mailWakeStopped: () => {
       // A refused journal never loaded the durable Stop, so "not stopped" would be a guess: refuse instead.
       requireJournal()
