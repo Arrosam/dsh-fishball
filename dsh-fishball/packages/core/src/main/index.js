@@ -51,6 +51,7 @@ import { createManagerService } from '../manager/service.js'
 import { createManagerSession } from '../manager/session.js'
 import { HISTORY } from '../history/constants.js'
 import { createHistory } from '../history/index.js'
+import { thresholdBytes } from '../history/config.js'
 import { watchPendingRequests } from '../manager/pending-requests.js'
 import { attachPrivateSkills } from '../manager/skills.js'
 import { createPageStream } from '../page/stream.js'
@@ -213,6 +214,8 @@ export async function apply(ctx, config) {
   const history = createHistory(ctx, {
     session: session.historyPort(),
     participants: [...service.participants, reminders.participant, questions.participant],
+    // HISTORY-SIZE: read at each attempt, so a save applies from the next compaction on.
+    thresholdBytes: () => thresholdBytes(settings('historyTrim')),
     logger: ctx.logger(HISTORY.logger),
   })
   ctx.effect(() => () => { void history.close() })

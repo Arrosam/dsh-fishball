@@ -11,8 +11,11 @@ import { SessionStore } from './session-store.js'
 
 const { services } = HISTORY
 
-/** `session` is session.js historyPort(); `participants` the RebindParticipants in HISTORY.rebind.participant order. */
-export function createHistory(ctx, { session, participants, logger }) {
+/**
+ * `session` is session.js historyPort(); `participants` the RebindParticipants in HISTORY.rebind.participant order;
+ * `thresholdBytes()` the stored-log size a switch needs (history/config.js HISTORY_SIZE).
+ */
+export function createHistory(ctx, { session, participants, thresholdBytes, logger }) {
   const registry = createRebindRegistry()
   for (const participant of participants) registry.register(participant)
   const store = new SessionStore(ctx)
@@ -30,6 +33,7 @@ export function createHistory(ctx, { session, participants, logger }) {
     operational: () => ctx.get(services.sessionProjections),
     // The row's service for the manager: undefined when its preset has no history-trim row.
     enabled: (live) => ctx.get(services.agentPresets)?.serviceFor?.(live, HISTORY.row.service)?.enabled,
+    thresholdBytes,
     logger,
   })
 }

@@ -34,6 +34,9 @@
  * notify journal's dedupe window, its compaction slack and its start-up read bound (manager/journal-limits.js).
  * Read at each notice and at start-up; the service checks the values again at its own boundary.
  *
+ * HISTORY-SIZE (owner, 2026-12-09): `historyTrim.thresholdMB`, the manager's stored-log size above which a completed
+ * compaction switches it to a successor (history/config.js). Read at each attempt.
+ *
  * Single sidebar URL: `exposure.url` is gone; a stored value is an unknown key, kept and never read. The
  * Fishball port is not core's: it is the instance's own setting (dsh-instance `childPort`, owner
  * 2026-12-06), which core's page only shows.
@@ -46,10 +49,14 @@ import { MANAGER_PTC } from '../manager/ptc.js'
 import { HIGH_RISK } from '../asks/high-risk.js'
 import { TOOL_TEXT } from '../bridge/constants.js'
 import { NOTICE_JOURNAL } from '../manager/journal-limits.js'
+import { HISTORY_SIZE } from '../history/config.js'
 
 const text = () => Schema.string().volatile()
 /** A whole number of at least `min`; an absent or invalid stored value reads as `fallback` (`loose`). */
 const wholeAtLeast = (min, fallback) => Schema.natural().min(min).default(fallback).loose().volatile()
+/** One object of whole numbers from a group's `defaults` and `bounds` (TOOL_TEXT, NOTICE_JOURNAL, HISTORY_SIZE). */
+const wholeNumbers = ({ defaults, bounds }) => Schema.object(Object.fromEntries(Object.entries(defaults)
+  .map(([key, fallback]) => [key, wholeAtLeast(bounds[key], fallback)])))
 
 export const Config = Schema.object({
   [MANAGER_PTC.setting]: Schema.boolean().default(MANAGER_PTC.default),
@@ -75,10 +82,10 @@ export const Config = Schema.object({
   }),
   // SEC-M1: the bounds on a target's own tool text (bridge/constants.js TOOL_TEXT). A malformed stored value reads
   // as the default (`loose`), so a bad value neither stops startup nor lifts the bound.
-  toolText: Schema.object(Object.fromEntries(Object.keys(TOOL_TEXT.defaults)
-    .map((key) => [key, wholeAtLeast(TOOL_TEXT.bounds[key], TOOL_TEXT.defaults[key])]))),
-  [NOTICE_JOURNAL.setting]: Schema.object(Object.fromEntries(Object.entries(NOTICE_JOURNAL.defaults)
-    .map(([key, fallback]) => [key, wholeAtLeast(NOTICE_JOURNAL.bounds[key], fallback)]))),
+  toolText: wholeNumbers(TOOL_TEXT),
+  [NOTICE_JOURNAL.setting]: wholeNumbers(NOTICE_JOURNAL),
+  // HISTORY-SIZE: the stored-log size above which a compaction switches the manager (history/config.js).
+  [HISTORY_SIZE.setting]: wholeNumbers(HISTORY_SIZE),
 })
 
 /**
