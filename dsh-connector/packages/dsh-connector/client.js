@@ -15,7 +15,7 @@
  * 4. the amenities part (client.amenities.js): the cards and Configure pages of its bundled members
  *    dsh-connector-adapter and dsh-connector-watchdog (packaging-bundle, 2026-12-05).
  *
- * Tokens: Access tokens manages tokens only (create, revoke, delete, delete unused); the Sidebar tab holds each
+ * Tokens: Access tokens manages tokens only (create, rename, revoke, delete, delete unused); the Sidebar tab holds each
  * paired agent's display name (the token entry's `displayName`, never its label), Override URL, order (the token order) and Show in sidebar (the
  * token's `sidebar` field, absent = shown). Every list change is one write of the row's `tokens` list through
  * DSH's config form, fenced by the revision it was read at, so a list changed meanwhile refuses the write instead
@@ -36,7 +36,7 @@ window.__ModuleLoader__.load({
   id: PACKAGE_NAME,
   factory(require) {
     const React = require('react')
-    const { Menu, Modal, IconChevronDownOutlineRegular, IconChevronUpOutlineRegular, IconPlusOutlineRegular } = require('@deepseek-ai/dsh-client-ui-primitives')
+    const { Menu, Modal, IconChevronDownOutlineRegular, IconChevronUpOutlineRegular, IconEditOutlineRegular, IconPlusOutlineRegular } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
 
     /**
@@ -148,6 +148,8 @@ window.__ModuleLoader__.load({
       pairPhone: 'data-dsh-connector-pair-phone',
       phoneQr: 'data-dsh-connector-phone-qr',
       phone: 'data-dsh-connector-phone',
+      renameToken: 'data-dsh-connector-rename-token',
+      labelEditor: 'data-dsh-connector-label-editor',
     })
     /**
      * How often the page re-reads the connector's read-only state (pair rows, the approval
@@ -200,6 +202,7 @@ window.__ModuleLoader__.load({
       lang: 'en',
       summary: 'Tokens for agents that connect to this DSH.',
       labelEmpty: 'No label',
+      rename: 'Rename',
       idPrefix: 'ID:',
       saveFailed: 'The settings were not saved.',
       stateFailed: 'The connector\'s status could not be read ({code}).',
@@ -247,6 +250,7 @@ window.__ModuleLoader__.load({
       lang: 'zh',
       summary: '连接到此 DSH 的 agent 所用的 token。',
       labelEmpty: '无标签',
+      rename: '重命名',
       idPrefix: 'ID:',
       saveFailed: '设置没有保存。',
       stateFailed: '无法读取连接器的状态（{code}）。',
@@ -666,20 +670,60 @@ window.__ModuleLoader__.load({
       }, body, immediate.error)
     }
 
-    /** One token row: label (sub: the agent's name), Hosted or Phone, its state, the enabled switch and the ⋯ menu. */
+    /**
+     * The token label's inline editor (the pencil): Save or Enter writes the trimmed label at once, Cancel or
+     * Escape closes it unchanged. A blank label cannot be saved (the registry and the create route require one).
+     * `save(label)` answers whether the write was accepted; the editor stays open after a refused one.
+     */
+    function LabelEditor({ page, value, save, close }) {
+      const { kit } = page
+      const [draft, setDraft] = React.useState(value)
+      const [busy, setBusy] = React.useState(false)
+      const input = React.useRef(null)
+      React.useEffect(() => { input.current?.focus() }, [])
+      const label = draft.trim()
+      const submit = async (event) => {
+        event.preventDefault()
+        if (busy || label === '') return
+        setBusy(true)
+        const ok = await save(label)
+        setBusy(false)
+        if (ok) close()
+      }
+      const escape = (event) => { if (event.key === 'Escape') { event.stopPropagation(); close() } }
+      return h('form', { onSubmit: (event) => void submit(event), onKeyDown: escape, [DATA.labelEditor]: true },
+        h(kit.Line, null,
+          h('div', { className: kit.css.grow }, h(kit.TextInput, { ref: input, value: draft, 'aria-label': kit.copy.word('tokenName'), disabled: page.disabled || busy, onChange: (event) => setDraft(event.target.value) })),
+          h(kit.Button, { type: 'submit', size: 'sm', variant: 'primary', disabled: page.disabled || busy || label === '' }, busy ? kit.copy.word('saving') : kit.copy.word('save')),
+          h(kit.Button, { type: 'button', size: 'sm', variant: 'ghost', onClick: close }, kit.copy.word('cancel'))))
+    }
+
+    /**
+     * One token row: label with its pencil (sub: the agent's name), Hosted or Phone, its state, the enabled switch
+     * and the ⋯ menu. The label is the token's own name; the sidebar's Display name never changes it, and renaming
+     * the token never changes the sidebar (the owner, 2026-12-09).
+     */
     function TokenRow({ page, immediate, item, index, fresh }) {
       const { kit, t } = page
       const [menu, setMenu] = React.useState(false)
+      const [renaming, setRenaming] = React.useState(false)
       const entry = page.entryOf(item.key)
       const group = GROUP[groupOf(entry)]
       const label = item.label || t('labelEmpty')
       const setEnabled = (enabled) => immediate.run(() => page.writeList((items) => { items[index] = { ...items[index], enabled }; return items }))
+      // An unchanged label writes nothing.
+      const rename = (next) => (next === item.label ? true : immediate.run(() => page.writeList((items) => { items[index] = { ...items[index], label: next }; return items })))
+      const pencil = h(kit.Button, { type: 'button', size: 'sm', variant: 'ghost', 'aria-label': t('rename') + SEPARATOR + label, disabled: page.disabled, onClick: () => setRenaming(true), [DATA.renameToken]: item.key },
+        h(IconEditOutlineRegular, { size: ICON }))
       const remove = () => immediate.run(() => page.writeList((items) => items.filter((_, position) => position !== index)))
       const trigger = h(kit.Button, { type: 'button', size: 'sm', variant: 'ghost', 'aria-label': kit.copy.word('edit'), 'aria-haspopup': 'menu', 'aria-expanded': menu, disabled: page.disabled, onClick: () => setMenu(!menu) }, MENU.glyph)
       return h(kit.Item, {
         name: label, sub: agentName(t, entry), className: kit.css.item + (fresh ? ' ' + kit.css.enter : ''), [DATA.row]: item.key,
-        tags: entry?.hosted ? h(kit.KitTag, { tone: 'accent' }, kit.copy.word('hosted'))
-          : entry?.phone ? h(kit.KitTag, { tone: 'accent', [DATA.phone]: true }, kit.copy.word('phone')) : null,
+        // The pencil sits in the tags slot, beside the name: the name's own span clips its overflow.
+        tags: h(React.Fragment, null, renaming ? null : pencil, entry?.hosted ? h(kit.KitTag, { tone: 'accent' }, kit.copy.word('hosted'))
+          : entry?.phone ? h(kit.KitTag, { tone: 'accent', [DATA.phone]: true }, kit.copy.word('phone')) : null),
+        // The editor takes a line of its own under the row (the item wraps).
+        children: renaming ? h('div', { style: { flex: '1 1 100%' } }, h(LabelEditor, { page, value: item.label, save: rename, close: () => setRenaming(false) })) : null,
         end: h(React.Fragment, null,
           h(kit.StateLine, { tone: group.tone }, kit.copy.label(group.k)),
           h(kit.Switch, { checked: item.enabled, label: kit.copy.label('cn.token.switch') + SEPARATOR + label, disabled: page.disabled, onChange: (on) => void setEnabled(on) }),
