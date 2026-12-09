@@ -24,8 +24,10 @@ window.__ModuleLoader__.load({
        * of them was pressed. The group hook lets the focus follow a redraw.
        */
       const isListed = (view, status) => view.filter?.status === status
+      /** A numeral's count: the open tasks of `status` across Projects (the board's `home` counts). */
+      const countOf = (counts, status) => counts?.[status] ?? 0
       /** The numeral's guard: a press acts on a status with open tasks, or on the listed one (to release it). */
-      const listable = (view, status, counts) => (counts?.[status] ?? 0) > 0 || isListed(view, status)
+      const listable = (view, status, counts) => countOf(counts, status) > 0 || isListed(view, status)
       /** The top numeral's click: the one handler every trigger of a status calls. */
       const pressNumeral = (view, status, counts) => () => { if (listable(view, status, counts)) view.setFilter(isListed(view, status) ? undefined : { status }) }
       /** A control that presses the numeral of `status`: the numeral itself or a trigger below it. */
@@ -35,7 +37,7 @@ window.__ModuleLoader__.load({
       }, ...children)
       /** The cockpit's numerals: one per open status. */
       const Pulse = ({ view, view: { t }, counts }) => h('div', { className: S.pulse, role: 'group', 'aria-label': t('openByStatus') }, BOARD.open.map((status) => numeralControl(view, status, counts,
-        { key: status, className: S.pulseTile, [HOOK.status]: status, [HOOK.pulse]: status, 'aria-label': countText(t, status, counts?.[status] ?? 0) }, h('strong', null, counts?.[status] ?? 0), h('span', null, statusText(t, status)))))
+        { key: status, className: S.pulseTile, [HOOK.status]: status, [HOOK.pulse]: status, 'aria-label': countText(t, status, countOf(counts, status)) }, h('strong', null, countOf(counts, status)), h('span', null, statusText(t, status)))))
 
       /** `inert` as DSH's React 18.3 passes it: a string (`true` is dropped with a warning); revisit on React 19. */
       const INERT = Object.freeze({ inert: '' })
