@@ -22,20 +22,26 @@ import {
 const BATCH = Object.freeze({
   id: 'MGR-QBATCH',
   unknownId: 'fbtest-not-a-question-of-this-card',
-  /** R9: the old promise, gone; the new ones, found in prose. */
+  /** R9: the old promise, gone. */
   ownMessage: /\bits own (?:user )?message\b|\banswered independently\b/i,
-  together: /\btogether\b|\bone (?:user )?message\b|\bsame (?:user )?message\b/i,
   later: /\blater\b/i,
-  skipped: /\bskip/i,
+})
+/**
+ * The owner, 2026-12-09 (question cards answered through DSH's composer; replaces R9's "together in one message …
+ * empty selection = skipped"): the user answers in a later message that quotes the question, the rest of that message
+ * is the answer, and one message may quote several questions. Found in prose.
+ */
+const QUOTED = Object.freeze({
+  quotes: /\bquot\w*/i,
+  restIsAnswer: /\b(?:rest|remainder)\b[^.;]*\banswer\b/i,
+  several: /\b(?:several|multiple|more than one)\b/i,
 })
 const MERGED = Object.freeze({
   id: 'MGR-MERGED',
-  /** I: the old promise, gone; the new ones, found in prose. */
+  /** I: the old promise, gone. */
   perCard: /\bone (?:user )?message (?:per|for each|for every) (?:card|cardId)\b|\bper cardId\b|\beach card(?:Id)?\b[^.]*\bits own (?:user )?message\b/i,
-  combined: /\b(?:one|a single|single|combined)\b[^.]*\bmessage\b/i,
-  everyCard: /\b(?:every|all|each|several)\b[^.]*\bcards?\b|\bcards?\b[^.]*\b(?:every|all|each)\b/i,
-  grouped: /\bgroup\w*\b[^.]*\bcardId\b|\bcardId\b[^.]*\bgroup\w*/i,
-  questionIds: /\bquestion ids?\b|\bquestion `?id`?s?\b/i,
+  /** The owner, 2026-12-09: one message may quote several questions (replaces "one combined message per send"). */
+  severalInOne: /\b(?:one|a single|same)\b[^.]*\bmessage\b[^.]*\b(?:several|multiple)\b|\b(?:several|multiple)\b[^.]*\bquot\w*[^.]*\btogether\b/i,
 })
 /** The answers for `indexes` of FOUR.questions, in the order the indexes are given. */
 const answersAt = (indexes) => indexes.map((index) => FOUR.answers[index])
@@ -162,12 +168,12 @@ export function registerQuestionBatchingCases() {
     }, { modelHook: held.hook })
   }))
 
-  caseTest(BATCH.id, 'EP-01 description and persona', 'the ask_user description and Fishball\'s own guidance name the cardId and say answers arrive later, usually together in one message, the rest possibly later; empty selection = skipped; neither says each answer is its own message', options, (t) => withWorld(t, async ({ boot, inspect }) => {
+  caseTest(BATCH.id, 'EP-01 description and persona', 'the ask_user description and Fishball\'s own guidance name the cardId and say the answer arrives later in the user\'s own message that quotes the question, its rest being the answer, several questions possibly quoted in one message; neither says each answer is its own message', options, (t) => withWorld(t, async ({ boot, inspect }) => {
     await boot(async ({ manager }) => {
       for (const [label, text] of await proseOf(inspect, manager, (line) => line.includes(FORM.ask) && line.includes('cardId'))) {
         assert.ok(text.includes('cardId'), label + ' must name the cardId: ' + text)
         assert.doesNotMatch(text, BATCH.ownMessage, label + ' still says each answer is its own message')
-        for (const pattern of [BATCH.together, BATCH.later, BATCH.skipped]) assert.match(text, pattern, label + ': ' + text)
+        for (const pattern of [BATCH.later, QUOTED.quotes, QUOTED.restIsAnswer, QUOTED.several]) assert.match(text, pattern, label + ': ' + text)
       }
     })
   }))
@@ -298,11 +304,11 @@ export function registerQuestionBatchingCases() {
     }, { modelHook: held.hook })
   }))
 
-  caseTest(MERGED.id, 'EP-02 description and persona', 'the ask_user description and Fishball\'s own guidance say ONE combined message per send covers every answered card, grouped by cardId with question ids; neither says one message per cardId', options, (t) => withWorld(t, async ({ boot, inspect }) => {
+  caseTest(MERGED.id, 'EP-02 description and persona', 'the ask_user description and Fishball\'s own guidance say one message may quote several questions (whatever their cards), the rest of it being the answer; neither says one message per cardId', options, (t) => withWorld(t, async ({ boot, inspect }) => {
     await boot(async ({ manager }) => {
       for (const [label, text] of await proseOf(inspect, manager, (line) => line.includes(FORM.ask) || line.includes('cardId'))) {
         assert.doesNotMatch(text, MERGED.perCard, label + ' still promises one message per card')
-        for (const pattern of [MERGED.combined, MERGED.everyCard, MERGED.grouped, MERGED.questionIds]) assert.match(text, pattern, label + ': ' + text)
+        for (const pattern of [MERGED.severalInOne, QUOTED.quotes, QUOTED.restIsAnswer]) assert.match(text, pattern, label + ': ' + text)
       }
     })
   }))

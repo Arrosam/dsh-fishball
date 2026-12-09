@@ -9,6 +9,7 @@ import { registerPendingRequestCases } from './manager/pending-requests.mjs'
 import { registerPersonaCases } from './manager/persona.mjs'
 import { registerPtcCases } from './manager/ptc.mjs'
 import { registerQuestionBatchingCases } from './manager/question-batching.mjs'
+import { registerQuestionComposerCases } from './manager/question-composer.mjs'
 import { registerQuestionDeliveryCases } from './manager/question-delivery.mjs'
 import { registerQuestionLifecycleCases } from './manager/question-lifecycle.mjs'
 import { registerQuestionValidationCases } from './manager/question-validation.mjs'
@@ -20,6 +21,8 @@ registerPtcCases()
 registerQuestionLifecycleCases()
 registerQuestionBatchingCases()
 registerQuestionDeliveryCases()
+// The owner, 2026-12-09: a question card is answered by the owner's quoting composer message.
+registerQuestionComposerCases()
 // R-FIX-CORE / R-FIX-CORE-2 / R3-CORE in-process rows: the manager session, the reminder store, reminder delivery.
 registerManagerSessionCases()
 registerReminderStoreCases()

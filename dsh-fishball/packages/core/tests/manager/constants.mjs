@@ -170,8 +170,11 @@ export const PERSONA_WATCHDOG = Object.freeze({
 export const MULTI = Object.freeze({
   id: 'MGR-QMULTI',
   flagWords: 'multi_select: true',
-  /** "selected lists every ticked option", found in one sentence of prose (all three meanings). */
-  everyTicked: Object.freeze([/\bselected\b/, /\b(?:every|each|all)\b/i, /\b(?:tick\w*|check\w*)\b/i]),
+  /**
+   * The owner, 2026-12-09 (question cards answered through DSH's composer): "the user may pick several options", found
+   * in one sentence of prose (both meanings). Replaces R1's "selected lists every ticked option": no box is ticked now.
+   */
+  severalOptions: Object.freeze([/\b(?:several|multiple|more than one)\b/i, /\boptions?\b/i]),
   camelField: 'multiSelect',
   camelRule: 'not a field; use multi_select',
   five: Object.freeze({ id: 'fbtest-checks', question: 'Which checks should run?', multi_select: true,
