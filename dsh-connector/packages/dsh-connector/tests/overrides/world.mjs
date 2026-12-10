@@ -1,17 +1,17 @@
 /**
- * One connector for the override cases, built from the installed SDK's real cordis and
- * cordis-plugin-loader as the C-EXT world is (../contrib/world.mjs):
- * - the connector is a loader row (`cordis:` built-in) whose apply creates the override table, provides
- *   `dshConnectorToolOverrides` on its context and builds the real core tools over it, so disabling or
- *   restarting that row is a connector unload or reload;
- * - every contributor is a real package (package.json with name and version, an entry module) loaded
- *   as its own loader row, so its identity is its loader entry's package; it opens the service in an
- *   inject sub-scope and registers the definitions its case scripts, on every activation;
- * - the core tools are driven through a fake MCP server: `tools/list` and `tools/call` handlers as
- *   populate(server, caller) registers them.
- * Fakes, and only these, of the ports the core tools take: the pair store (`byPrincipal`, `setName`),
- * K1c ManagedState (../mcp-tools/subject.mjs FakeManaged), the session port's `start`, the workspace
- * list and C-EXT's `{list, call}`. They record every call; nothing in them imitates the overrides.
+ * One connector for the name-shadowing cases, built from the installed SDK's real cordis and cordis-plugin-loader
+ * as the C-EXT world is (../contrib/world.mjs):
+ * - the connector is a loader row (`cordis:` built-in) whose apply creates the real contribution registry, provides
+ *   `dshConnectorTools` (K2) and `dshConnectorToolOverrides` (v2) on its context and builds the real core tools over
+ *   the registry, so disabling or restarting that row is a connector unload or reload;
+ * - every contributor is a real package (package.json with name and version, an entry module) loaded as its own
+ *   loader row, so its identity is its loader entry's package; it opens both services in an inject sub-scope and
+ *   registers the shadows and K2 tools its case scripts, on every activation;
+ * - the core tools are driven through a fake MCP server: the `tools/list` and `tools/call` handlers
+ *   populate(server, caller) registers, for a full-power or a pair-only caller.
+ * Fakes, and only these: the K1 mailbox and router (../contrib/world.mjs), the pair store (`byPrincipal`, `setName`),
+ * K1c ManagedState (../mcp-tools/subject.mjs FakeManaged), the session port's `start` and the workspace list. They
+ * record every call; nothing in them imitates the shadowing.
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -21,65 +21,91 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import test from 'node:test'
 import { caseName } from 'dsh-connector-test-helpers/cases'
+import { UNKNOWN_TOOL_CODE } from 'dsh-connector-test-helpers/connector-world/constants'
 import { importSdk } from 'dsh-connector-test-helpers/sdk'
-import { sleep, until } from 'dsh-connector-test-helpers/wait'
+import { until } from 'dsh-connector-test-helpers/wait'
+import { FakeMailbox, FakeRouter } from '../contrib/world.mjs'
 import { FakeManaged } from '../mcp-tools/subject.mjs'
-import { FIXTURE, K1, K2, METHOD, OVERRIDE, SUBJECT, WAIT } from './constants.mjs'
-import { coreToolsModule, overridesModule } from './subject.mjs'
+import { FIXTURE, K1, K2, METHOD, SHADOWING, WAIT } from './constants.mjs'
+import { factories } from './subject.mjs'
 
-const SERVICE = OVERRIDE.api.service
 const DSH = Object.freeze({ cordis: '@deepseek-ai/cordis', loader: '@deepseek-ai/cordis-plugin-loader', builtinPrefix: 'cordis:', allLevels: 3 })
+const SHADOW_SERVICE = SHADOWING.service
+const TOOLS_SERVICE = K2.TOOLS_API.service
 const json = (value) => JSON.stringify(value)
 const worlds = (globalThis[Symbol.for(FIXTURE.hookKey)] ??= new Map())
 let worldCounter = 0
 
 export const P = FIXTURE.pairs.p
-export const Q = FIXTURE.pairs.q
+/** The caller scopes of the decision table (K1 SCOPE). */
+export const SCOPE = K1.SCOPE
 /** session_start's arguments, a fresh copy. */
 export const startArgs = (extra = {}) => ({ ...structuredClone(FIXTURE.start), ...extra })
-/** The K1 Caller a full-scope principal's request carries. */
-const callerOf = (pair) => ({ scope: K1.SCOPE.full, principalKey: pair.principalKey, generation: FIXTURE.generation, entryKey: pair.entryKey, clientId: pair.clientId })
+/** A K2 success result. */
+export const ok = (data = {}) => ({ ok: true, data })
+/** The answer a shadow of `c` gives by default: it names its package. */
+export const servedBy = (c) => ({ [FIXTURE.served]: c.pkg, ok: true })
 
-/** The `tools/list` and `tools/call` handlers `populate` registers for `caller`. */
-function handlersOf(populate, caller) {
+/** The `tools/list` and `tools/call` handlers `populate` registers for a caller of `scope`. */
+function handlersOf(populate, scope, pair = P) {
   const handlers = new Map()
+  const caller = { scope, principalKey: pair.principalKey, generation: FIXTURE.generation, entryKey: pair.entryKey, clientId: pair.clientId }
   populate({ server: { setRequestHandler: (method, handler) => handlers.set(method, handler) } }, caller)
   return handlers
 }
 
+/** `register(def)` on `svc` → `{dispose}` or `{code}`; any throw other than a ToolContributionError fails the case. */
+function registered(svc, def) {
+  try {
+    return { dispose: svc.register(def) }
+  } catch (error) {
+    assert.equal(error?.name, SHADOWING.errorName, 'register threw something other than a ToolContributionError: ' + error)
+    return { code: error.code }
+  }
+}
+
 /** A contributor package and its activations. */
 class Contributor {
-  /** One list of register outcomes per activation (`{dispose}` or `{code}`). */
+  /** Every execute call: {name, args, call}. */
+  calls = []
+  /** Scripted behaviour per tool name (shadow name or K2 local name); default: servedBy. */
+  behaviour = {}
+  /** One {shadows, tools} list of register outcomes per activation. */
   activationResults = []
   activations = 0
-  svc = undefined
   live = false
-  constructor(world, pkg, definitions) {
-    Object.assign(this, { world, pkg, definitions })
+  constructor(world, pkg, script) {
+    Object.assign(this, { world, pkg, script })
     this.namespace = K2.namespaceOf(pkg)
     this.dir = path.join(world.root, FIXTURE.pluginsDir, String(world.contributors.size))
   }
-  /** The override id of `tool` for this plugin (`<namespace>:<tool>`). */
-  idOf(tool) { return this.namespace + OVERRIDE.idSeparator + tool }
-  /** The outcomes of the latest activation's registrations. */
-  get results() { return this.activationResults.at(-1) ?? [] }
-  /** `svc.override(def)` → `{dispose}` or `{code}`; any throw other than a ToolContributionError fails the case. */
-  override(def, svc = this.svc) {
-    try {
-      return { dispose: svc.override(def) }
-    } catch (error) {
-      assert.equal(error?.name, OVERRIDE.errorName, 'override threw something other than a ToolContributionError: ' + error)
-      return { code: error.code }
+  /** A definition named `name` whose execute records the call and runs the scripted behaviour. */
+  definition(name, extra = {}) {
+    const c = this
+    return {
+      name, description: FIXTURE.description, inputSchema: FIXTURE.inputSchema, codes: [FIXTURE.declaredCode],
+      async execute(args, call) {
+        c.calls.push({ name, args, call })
+        return (c.behaviour[name] ?? (() => ok({ [FIXTURE.served]: c.pkg })))(args, call)
+      },
+      ...extra,
     }
   }
+  /** The latest activation's outcomes. */
+  get results() { return this.activationResults.at(-1) ?? { shadows: [], tools: [] } }
+  /** The latest activation's shadow outcomes. */
+  get shadows() { return this.results.shadows }
+  shadow(def, svc = this.shadowSvc) { return registered(svc, def) }
+  tool(def, svc = this.toolsSvc) { return registered(svc, def) }
+  /** Execute calls of `name` so far. */
+  callsOf(name) { return this.calls.filter((c) => c.name === name) }
+  /** The public name of this package's K2 tool `local`. */
+  publicName(local = FIXTURE.local) { return this.namespace + K2.NAMESPACE.separator + local }
   get fiber() { return this.world.loader.resolve(this.entryId).fiber }
 }
 
-/**
- * A world in a fresh temp root, closed and removed by `t`'s cleanup. Options: `timeoutMs` (the
- * per-hook timeout; WAIT.hookTimeoutMs), `contributions` (false: no C-EXT port).
- */
-export async function overridesWorld(t, sdk, options = {}) {
+/** A world in a fresh temp root, closed and removed by `t`'s cleanup. */
+export async function shadowWorld(t, sdk) {
   const root = await mkdtemp(path.join(os.tmpdir(), FIXTURE.tempPrefix))
   let world
   t.after(async () => {
@@ -87,14 +113,12 @@ export async function overridesWorld(t, sdk, options = {}) {
     assert.ok(path.basename(root).startsWith(FIXTURE.tempPrefix), 'refusing to remove ' + root)
     await rm(root, { recursive: true, force: true })
   })
-  world = await openWorld(sdk, root, options)
+  world = await openWorld(sdk, root)
   return world
 }
 
-async function openWorld(sdk, root, { timeoutMs = WAIT.hookTimeoutMs, contributions = true } = {}) {
-  const [{ Context }, { Loader }, overridesMod, coreMod] = await Promise.all([
-    importSdk(sdk, DSH.cordis), importSdk(sdk, DSH.loader), overridesModule(sdk), coreToolsModule(sdk),
-  ])
+async function openWorld(sdk, root) {
+  const [{ Context }, { Loader }, made] = await Promise.all([importSdk(sdk, DSH.cordis), importSdk(sdk, DSH.loader), factories(sdk)])
   const ctx = new Context()
   const logs = []
   ctx.logger.exporter({ levels: { default: DSH.allLevels }, export: (m) => logs.push({ name: m.name, type: m.type, text: m.args.map((a) => (typeof a === 'string' ? a : json(a) ?? String(a))).join(' ') }) })
@@ -105,13 +129,10 @@ async function openWorld(sdk, root, { timeoutMs = WAIT.hookTimeoutMs, contributi
   let sessionSeq = 0
 
   const ports = {
-    /** Every setName(principalKey, name) the body made. */
+    /** Every setName(principalKey, name) the built-in set_name made. */
     setNames: [],
-    /** Every sessions.start: {sessionId, args}; then the session's first message once start went on. */
+    /** Every sessions.start the built-in session_start made. */
     starts: [],
-    firstMessages: [],
-    workspaceLists: 0,
-    contributedCalls: [],
     managed: new FakeManaged(),
   }
   const pairs = {
@@ -124,57 +145,58 @@ async function openWorld(sdk, root, { timeoutMs = WAIT.hookTimeoutMs, contributi
         const sessionId = FIXTURE.sessionPrefix + ++sessionSeq
         ports.starts.push({ sessionId, args: structuredClone(args) })
         await onCreated(sessionId)
-        ports.firstMessages.push(sessionId)
         return { sessionId, running: true }
       },
     },
-    workspaces: { async list() { ports.workspaceLists++; return [{ ...FIXTURE.workspace }] } },
+    workspaces: { async list() { return [{ ...FIXTURE.workspace }] } },
   }
-  const contributedTool = { name: FIXTURE.contributed.name, description: FIXTURE.contributed.name, inputSchema: { type: 'object' } }
-  const contributionsPort = contributions ? {
-    list: () => [contributedTool],
-    async call(name, args) {
-      if (name !== FIXTURE.contributed.name) return undefined
-      ports.contributedCalls.push(args)
-      return K1.okResult({ value: FIXTURE.contributed.value })
-    },
-  } : undefined
+  const coreTools = (contributions, logger) => made.createCoreTools({
+    pairs, mailbox: {}, managed: ports.managed, domain, contributions, now: () => FIXTURE.epochMs, logger,
+  })
 
   const world = {
     sdk, root, ctx, loader, logs, ports,
     contributors: new Map(),
-    /** The live override table of the current connector life (undefined before the first). */
+    connectorActivations: 0,
+    /** notifications/tools/list_changed the registry asked for (onToolsChanged). */
+    listChanges: 0,
     overrides: undefined,
     populate: undefined,
-    connectorActivations: 0,
-    /** `disabledOverrides` as the owner set it; read by the table on every call. */
-    disabledIds: [],
-    /** What the scripted hooks did, in order: {hook, tag, …}. */
-    journal: [],
-    /** The journal as "hook:tag" strings. */
-    trace: () => world.journal.map((e) => e.hook + ':' + e.tag),
-    /** The override table's owner view. */
-    list: () => world.overrides.list(),
-    listed: (id) => world.list().find((row) => row.id === id),
-    logsWith: (needle) => logs.filter((l) => l.text.includes(needle)),
-    /** The session id the next session_start creates. */
-    nextSessionId: () => FIXTURE.sessionPrefix + (sessionSeq + 1),
-    /** One `tools/call` by `pair`'s principal: the CallToolResult. */
-    call(name, args, { pair = P, signal = new AbortController().signal } = {}) {
-      return handlersOf(world.populate, callerOf(pair)).get(METHOD.call)({ params: { name, arguments: args } }, { mcpReq: { signal } })
+    /** The owner view (settings state `overrides`). */
+    rows: () => world.overrides.list(),
+    /** `tools/list` for a caller of `scope`. */
+    async toolsList(scope = SCOPE.full) { return (await handlersOf(world.populate, scope).get(METHOD.list)({ params: {} }, {})).tools },
+    async names(scope) { return (await world.toolsList(scope)).map((tool) => tool.name) },
+    /** The entry `tools/list` gives a full-power caller for `name`. */
+    async entry(name) { return (await world.toolsList()).find((tool) => tool.name === name) },
+    /** One `tools/call`: `{result}` (a CallToolResult) or `{unknown: true}` (JSON-RPC Invalid params). */
+    async reply(name, args, { scope = SCOPE.full, signal = new AbortController().signal } = {}) {
+      try {
+        return { result: await handlersOf(world.populate, scope).get(METHOD.call)({ params: { name, arguments: args } }, { mcpReq: { signal } }) }
+      } catch (error) {
+        assert.equal(error?.code, UNKNOWN_TOOL_CODE, 'tools/call threw something other than "unknown tool": ' + error)
+        return { unknown: true }
+      }
     },
     /** One `tools/call`'s structuredContent. */
-    async answer(name, args, options) { return (await world.call(name, args, options)).structuredContent },
-    /** `tools/list` for `pair`. */
-    toolsList: (pair = P) => handlersOf(world.populate, callerOf(pair)).get(METHOD.list)({ params: {} }, {}),
-    /** The same call answered by core tools built without an overrides port (the unchanged behaviour). */
-    async plainAnswer(name, args) {
-      const plain = coreMod[SUBJECT.coreToolsFactory]({ pairs, mailbox: {}, managed: new FakeManaged(), domain, contributions: contributionsPort, now: () => FIXTURE.epochMs, logger: ctx.logger(FIXTURE.connectorRow) })
-      return (await handlersOf(plain, callerOf(P)).get(METHOD.call)({ params: { name, arguments: args } }, { mcpReq: { signal: new AbortController().signal } })).structuredContent
+    async answer(name, args, options) {
+      const reply = await world.reply(name, args, options)
+      assert.ok(reply.result, name + ' is an unknown tool')
+      return reply.result.structuredContent
     },
-    /** Adds a contributor package and loads its row; `definitions(c)` are registered on every activation. */
-    async add(pkg, definitions = () => [], { version = FIXTURE.version } = {}) {
-      const c = new Contributor(world, pkg, definitions)
+    /** The built-in's answer to the same call: core tools built with no contributions at all. */
+    async builtInAnswer(name, args) {
+      const plain = coreTools(undefined, ctx.logger(FIXTURE.connectorRow))
+      return (await handlersOf(plain, SCOPE.full).get(METHOD.call)({ params: { name, arguments: args } }, { mcpReq: { signal: new AbortController().signal } })).structuredContent
+    },
+    /** Waits until the registry asked for a list_changed after `before`. */
+    listChangedSince: (before) => until(() => world.listChanges > before, WAIT.settleMs, WAIT.pollMs),
+    /**
+     * Adds a contributor package and loads its row. On every activation it registers `shadows(c)` through
+     * dshConnectorToolOverrides and `tools(c)` through dshConnectorTools, in that order.
+     */
+    async add(pkg, { shadows = () => [], tools = () => [], version = FIXTURE.version } = {}) {
+      const c = new Contributor(world, pkg, { shadows, tools })
       world.contributors.set(c.dir, c)
       fs.mkdirSync(c.dir, { recursive: true })
       fs.writeFileSync(path.join(c.dir, 'package.json'), json({ name: pkg, version, type: 'module', main: 'index.mjs' }))
@@ -189,15 +211,10 @@ async function openWorld(sdk, root, { timeoutMs = WAIT.hookTimeoutMs, contributi
     async uninstall(c) { loader.remove(c.entryId); await loader.await() },
     async disableConnector() { await loader.update(world.connectorId, { disabled: true }); await loader.await() },
     async restartConnector() { await loader.resolve(world.connectorId).fiber.restart(); await loader.await() },
-    /** `override(def)` from a context with no loader entry (code evaluated outside any profile row). */
+    /** `register(def)` on the shadow service from a context with no loader entry (code outside any profile row). */
     async unidentified(def) {
       let outcome
-      await ctx.plugin({
-        inject: [SERVICE],
-        apply(scope) {
-          try { outcome = { dispose: scope[SERVICE].override(def) } } catch (error) { outcome = { code: error.code, name: error.name } }
-        },
-      })
+      await ctx.plugin({ inject: [SHADOW_SERVICE], apply(scope) { outcome = registered(scope[SHADOW_SERVICE], def) } })
       assert.ok(outcome, 'harness: the service was not reachable from the root context')
       return outcome
     },
@@ -209,13 +226,14 @@ async function openWorld(sdk, root, { timeoutMs = WAIT.hookTimeoutMs, contributi
 
   worlds.set(worldId, (cctx, config) => {
     const c = world.contributors.get(config.contributor)
-    // The contributor's optional dependency: a sub-scope that activates while the service exists.
-    cctx.inject([SERVICE], (scope) => {
-      c.svc = scope[SERVICE]
+    // The contributor's optional dependency: a sub-scope that activates while both services exist.
+    cctx.inject([SHADOW_SERVICE, TOOLS_SERVICE], (scope) => {
+      c.shadowSvc = scope[SHADOW_SERVICE]
+      c.toolsSvc = scope[TOOLS_SERVICE]
       c.activations++
       c.live = true
       scope.effect(() => () => { c.live = false })
-      c.activationResults.push(c.definitions(c).map((def) => c.override(def)))
+      c.activationResults.push({ shadows: c.script.shadows(c).map((def) => c.shadow(def)), tools: c.script.tools(c).map((def) => c.tool(def)) })
     })
   })
 
@@ -224,12 +242,13 @@ async function openWorld(sdk, root, { timeoutMs = WAIT.hookTimeoutMs, contributi
     apply(cctx) {
       world.connectorActivations++
       const logger = cctx.logger(FIXTURE.connectorRow)
-      const overrides = overridesMod[SUBJECT.overridesFactory]({ logger, disabled: () => world.disabledIds, timeoutMs })
-      overrides.provide(cctx)
-      world.overrides = overrides
-      world.populate = coreMod[SUBJECT.coreToolsFactory]({
-        pairs, mailbox: {}, managed: ports.managed, domain, contributions: contributionsPort, overrides, now: () => FIXTURE.epochMs, logger,
+      const contributions = made.createContributions({
+        mailbox: new FakeMailbox(), router: new FakeRouter(), sessionExists: () => false, onToolsChanged: () => { world.listChanges++ }, logger, now: () => FIXTURE.epochMs,
       })
+      contributions.provide(cctx)
+      world.overrides = made.createToolOverrides({ contributions })
+      world.overrides.provide(cctx)
+      world.populate = coreTools(contributions, logger)
     },
   }
   world.connectorId = await loader.create({ name: DSH.builtinPrefix + 'connector' })
@@ -238,99 +257,60 @@ async function openWorld(sdk, root, { timeoutMs = WAIT.hookTimeoutMs, contributi
 }
 
 /** One case row, named as every connector suite names them, with the suite's time budget. */
-export const overrideCase = (sdk, id, part, title, fn) => test(caseName(sdk, id, part, title), { timeout: WAIT.testMs }, fn)
+export const shadowCase = (sdk, id, part, title, fn, options = {}) => test(caseName(sdk, id, part, title), { timeout: WAIT.testMs, ...options }, fn)
 
-/** A one-plugin world: `pkg` registers `definitions(c, world)`; answers {world, c}. */
-export async function withPlugin(t, sdk, pkg, definitions, options) {
-  const world = await overridesWorld(t, sdk, options)
-  const c = await world.add(pkg, (contributor) => definitions(contributor, world))
-  return { world, c }
+/** A world where each `[pkg, names]` registers a default shadow of every name in `names`, in that order; answers {world, cs}. */
+export async function withShadows(t, sdk, ...plugins) {
+  const world = await shadowWorld(t, sdk)
+  const cs = []
+  for (const [pkg, names, options] of plugins) cs.push(await world.add(pkg, { shadows: (c) => names.map((name) => c.definition(name)), ...options }))
+  for (const c of cs) assertAccepted(c)
+  return { world, cs }
 }
 
-/** The answer is K1's `operation-failed` refusal. */
-export const assertOperationFailed = (answer, label) => assert.deepEqual([answer.ok, answer.code], [false, K1.REFUSAL.operationFailed], (label ?? '') + ' ' + json(answer))
-
 /** Every registration of `c`'s latest activation was accepted. */
-export const assertAccepted = (c) => { for (const r of c.results) assert.equal(typeof r.dispose, 'function', 'refused: ' + json(r)) }
+export function assertAccepted(c) {
+  for (const r of [...c.results.shadows, ...c.results.tools]) assert.equal(typeof r.dispose, 'function', c.pkg + ' refused: ' + json(r))
+}
+
+/** `name` is served by `c`'s shadow (null: by the built-in): tools/list's entry, the owner view and a call agree. */
+export async function assertExposed(world, name, c, args = name === FIXTURE.tool.start ? startArgs() : { name: FIXTURE.name }, label = '') {
+  const entry = await world.entry(name)
+  const meta = entry?._meta?.[K2.CONTRIBUTOR_META_KEY]
+  if (c === null) {
+    assert.deepEqual(entry, K1.toolDefinition(name), label + ' tools/list does not hold the built-in ' + name)
+    assert.deepEqual(await world.answer(name, args), await world.builtInAnswer(name, args), label + ' a call did not reach the built-in')
+    return
+  }
+  assert.equal(meta?.plugin, c.pkg, label + ' tools/list does not name ' + c.pkg + ': ' + json(entry?._meta))
+  const before = c.callsOf(name).length
+  assert.deepEqual(await world.answer(name, args), servedBy(c), label + ' a call did not reach ' + c.pkg)
+  assert.equal(c.callsOf(name).length, before + 1, label + ' ' + c.pkg + "'s execute did not run once")
+}
+
+/** The owner view's group of `tool` as [plugin | 'built-in', state] pairs, newest first. */
+export const groupOf = (world, tool) => world.rows().find((group) => group.tool === tool)?.rows.map((row) => [row.builtIn ? BUILT_IN : row.plugin, row.state])
+export const BUILT_IN = 'built-in'
 
 /** Waits for `predicate` (a harness wait, not an oracle) and fails with `what`. */
 export async function eventually(predicate, what) {
   assert.ok(await until(predicate, WAIT.settleMs, WAIT.pollMs), 'timed out: ' + what)
 }
 
-// ------------------------------------------------------------------------------------------------
-// Scripted hooks. Each records itself in world.journal; set_name's hooks append a mark and their tag
-// to the name, so an answer shows which hooks ran and in what order.
-
-const { mark } = FIXTURE
-
-/** set_name's name after `tags`' before hooks (outer → inner). */
-export const beforeName = (name, ...tags) => name + tags.map((tag) => mark.before + tag).join('')
-/** `name` after `tags`' after hooks, in the order given. */
-export const afterName = (name, ...tags) => name + tags.map((tag) => mark.after + tag).join('')
-
-/** A `before` that appends `>tag` to set_name's name. */
-export const tagBefore = (world, tag) => (args, call) => {
-  world.journal.push({ hook: 'before', tag, args: structuredClone(args), call })
-  return { ...args, name: args.name + mark.before + tag }
-}
-/** An `after` that appends `<tag` to the answer's name. */
-export const tagAfter = (world, tag) => (answer, call) => {
-  world.journal.push({ hook: 'after', tag, answer: structuredClone(answer), call })
-  return { ...answer, name: answer.name + mark.after + tag }
-}
-/** A wrap of set_name with both tagging hooks; `extra` replaces or adds fields. */
-export const wrapping = (world, tag, extra = {}) => ({ tool: FIXTURE.tool.named, before: tagBefore(world, tag), after: tagAfter(world, tag), ...extra })
 /**
- * A replacement of set_name: with `next` it runs the built-in (on its arguments) and appends
- * `#tag`; without, it answers `{name: tag}` and the built-in never runs.
+ * A held execute: resolves with what `release` gives, or (unless `settleOnAbort` is false) with a success once its
+ * signal fires, so an aborted call never hangs the case; `reached` resolves with the call once one waits on it.
  */
-export const replacing = (world, tag, { next = true, extra = {} } = {}) => ({
-  tool: FIXTURE.tool.named,
-  async replace(args, call, inner) {
-    world.journal.push({ hook: 'replace', tag, args: structuredClone(args), call })
-    if (!next) return { ok: true, name: tag }
-    const answer = await inner()
-    return { ...answer, name: answer.name + mark.replaced + tag }
-  },
-  ...extra,
-})
-/** A session_start override with an `afterManaged` stage that records what it saw. */
-export const staging = (world, tag, { hold = 0, fail, extra = {} } = {}) => ({
-  tool: FIXTURE.tool.start,
-  stages: {
-    async [OVERRIDE.stage.afterManaged](input, call) {
-      world.journal.push({
-        hook: OVERRIDE.stage.afterManaged, tag, input: { ...input }, call,
-        manager: world.ports.managed.managerOf(input.sessionId) ?? null,
-        firstMessageSent: world.ports.firstMessages.includes(input.sessionId),
-      })
-      if (hold > 0) await sleep(hold)
-      if (fail !== undefined) return fail()
-    },
-  },
-  ...extra,
-})
-
-/** How a scripted hook fails (the design note's failure kinds). */
-export const FAILURE_KIND = Object.freeze({ throws: 'throws', rejects: 'rejects', hangs: 'hangs', invalid: 'invalid' })
-/**
- * A hook that records itself under `tag` and fails as `kind`; `invalid` returns `invalidValue`.
- * The thrown text is FIXTURE.secret, which must never reach a log line.
- */
-export const failing = (world, hook, tag, kind, invalidValue) => (...args) => {
-  world.journal.push({ hook, tag })
-  if (kind === FAILURE_KIND.throws) throw new Error(FIXTURE.secret)
-  if (kind === FAILURE_KIND.rejects) return Promise.reject(new Error(FIXTURE.secret))
-  if (kind === FAILURE_KIND.hangs) return new Promise(() => {})
-  return invalidValue
-}
-
-/** A gate: `hold` resolves when `release`d; `reached` once something waits on it. */
-export function gate() {
+export function gate({ settleOnAbort = true } = {}) {
   const reached = Promise.withResolvers()
   const released = Promise.withResolvers()
-  return { reached: reached.promise, release: () => released.resolve(), hold: () => { reached.resolve(); return released.promise } }
+  return {
+    reached: reached.promise,
+    release: (result) => released.resolve(result),
+    behaviour: (_args, call) => {
+      reached.resolve(call)
+      if (!settleOnAbort) return released.promise
+      return Promise.race([released.promise, new Promise((resolve) => call.signal.addEventListener('abort', () => resolve(ok()), { once: true }))])
+    },
+  }
 }
-
-export { sleep }

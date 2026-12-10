@@ -37,7 +37,7 @@ let worldCounter = 0
 export const mcpCore = (sdk) => import(pathToFileURL(path.join(SKILL_SDK.versionsDir, sdk, SKILL_SDK.nodeModules, DSH.mcpCore.pkg, DSH.mcpCore.entry)).href)
 
 /** K1 `Mailbox`: one ledger per recipient pair; a commit records the hint K1 says it sends. */
-class FakeMailbox {
+export class FakeMailbox {
   boxes = new Map()
   commits = []
   hints = []
@@ -136,7 +136,7 @@ class FakeMailbox {
  * is only a stand-in recipient for the rows that need some recipient, and `{designated: null}` is the
  * V3 rule.
  */
-class FakeRouter {
+export class FakeRouter {
   designated = FIXTURE.pairs.d.principalKey
   managed = new Map([[FIXTURE.session.managed, FIXTURE.pairs.e2.principalKey]])
   subjects = []
