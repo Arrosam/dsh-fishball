@@ -153,6 +153,9 @@ window.__ModuleLoader__.load({
       function readJson(key, fallback) {
         try { const value = JSON.parse(globalThis.sessionStorage?.getItem(key) ?? 'null'); return value ?? fallback } catch { return fallback }
       }
+      function readRaw(key) {
+        try { return globalThis.sessionStorage?.getItem(key) ?? null } catch { return null }
+      }
       function write(key, value) {
         try { if (value === null) globalThis.sessionStorage?.removeItem(key); else globalThis.sessionStorage?.setItem(key, value) } catch { /* memory only */ }
       }
@@ -172,7 +175,7 @@ window.__ModuleLoader__.load({
        */
       function deckStore() {
         let state = Object.freeze({
-          open: readJson(S.open, null) === S.openValue,
+          open: readRaw(S.open) === S.openValue,
           order: Object.freeze([]),
           answers: Object.freeze(onlyValid(readJson(S.answers, {}), isCaptured)),
           drafts: Object.freeze(onlyValid(readJson(S.drafts, {}), (text) => typeof text === 'string')),
@@ -228,7 +231,7 @@ window.__ModuleLoader__.load({
 
       return {
         entriesOf, pickedOf, pickText, wireAnswerOf, sendBodyOf, reconcileOrder, rotated, stackGeometry,
-        contextPieces, deckStore,
+        contextPieces, deckStore, without,
       }
     }
     return { part }

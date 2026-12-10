@@ -35,7 +35,8 @@ window.__ModuleLoader__.load({
         /** How the composer text maps to options (v2 ④): a multi-select pick lists its labels with this separator. */
         choiceSeparator: ', ',
         // Image markers in a card's context (owner, 2026-12-10): `![caption](image:n)`, n counted from 1.
-        imageMarker: /!\[([^\]\n]*)\]\(image:(\d+)\)/g,
+        // The same grammar core validates (QUESTION_IMAGE.reference): an image or a plain link, spaces allowed.
+        imageMarker: /!?\[([^\]\n]*)\]\(\s*image:(\d+)\s*\)/g,
         imageBase: 1,
         /** Card kinds (v3 ⑤): the tag word and the colour token of each. */
         kinds: Object.freeze({ ask: 'ask', approval: 'approval', review: 'review' }),
@@ -46,6 +47,17 @@ window.__ModuleLoader__.load({
         // The head's sent note stays this long (v4 ④: it replaces the head's title instead of adding a row).
         sentNoteMs: 2600,
         badgeMax: 99,
+        // The mark of an answered card (its tab, the answer row, the fling's stamp).
+        tick: '✓',
+        // How an entry left the front: answered or skipped (the fling's direction and stamp).
+        exit: Object.freeze({ answer: 'answer', skip: 'skip' }),
+        // The front card's scroll area, found again on a copy of it (the drop keeps its scroll position).
+        scrollHook: 'data-fishball-deck-scroll',
+        // Overflow below this many px is rounding, not "more below" (the fade at the card's lower edge).
+        moreEpsilonPx: 2,
+        // Safari confirms an IME candidate with an Enter whose keyCode is 229 (InputBar's guard too).
+        imeKeyCode: 229,
+        icon: Object.freeze({ size: 16, navSize: 14, shieldSize: 12, stroke: 1.6 }),
       })
 
       /**
@@ -58,6 +70,8 @@ window.__ModuleLoader__.load({
         wide: Object.freeze({ side: 16, inset: 12, stagger: 22 }),
         narrow: Object.freeze({ side: 8, inset: 6, stagger: 12 }),
         side: Object.freeze({ left: 'left', right: 'right' }),
+        // The fill of each card behind, as a share of the card colour mixed into the window's (v3 ⑥), by depth.
+        backSurfacePercent: Object.freeze([82, 60, 40]),
       })
 
       /** Motion (mockup MOTION, v8 timings). Springs are damped oscillators; the fling is a projectile. */
@@ -83,6 +97,10 @@ window.__ModuleLoader__.load({
         slideZ: 30,
         // rAF does not run in a background window, so a timer races it (mockup `tick`).
         tickMs: 20,
+        reducedQuery: '(prefers-reduced-motion: reduce)',
+        msPerSecond: 1000,
+        // A motion change: a rotation (switch, answer, send) that the window plays once.
+        kind: Object.freeze({ rotate: 'rotate' }),
       })
 
       /** v9 ①: hovering a card behind lifts the WHOLE card (tab and body) this far, straight up. */

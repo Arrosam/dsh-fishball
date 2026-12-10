@@ -7,8 +7,10 @@ window.__ModuleLoader__.load({
   id: 'fishball-ui',
   chunk: 'client.asks-motion.js',
   factory() {
-    function part({ MOTION }) {
-      const reduced = () => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
+    function part({ MOTION, ASKS_UI }) {
+      const scrollHook = ASKS_UI.scrollHook
+      const reduced = () => globalThis.matchMedia?.(MOTION.reducedQuery).matches === true
+      const seconds = (ms) => ms / MOTION.msPerSecond
       /** A damped spring's progress at t seconds (0 → 1). */
       function spring(t, { zeta, hz }) {
         const w = 2 * Math.PI * hz
@@ -26,13 +28,13 @@ window.__ModuleLoader__.load({
       }
       /** Runs `frame(seconds)` for `ms`, then `done`; returns a stopper. */
       function run(ms, frame, done) {
-        if (reduced()) { frame(ms / 1000); done?.(); return () => {} }
+        if (reduced()) { frame(seconds(ms)); done?.(); return () => {} }
         const start = performance.now()
         let stopped = false
         const step = () => {
           if (stopped) return
           const elapsed = Math.min(performance.now() - start, ms)
-          frame(elapsed / 1000)
+          frame(seconds(elapsed))
           if (elapsed < ms) tick(step)
           else done?.()
         }
@@ -69,7 +71,7 @@ window.__ModuleLoader__.load({
 
       /** v6 ②: float up from behind and fade in, after `delay` seconds (holding the start frame meanwhile). */
       function floatIn(element, delay = 0, motion = MOTION.enter) {
-        run(motion.ms + delay * 1000, (t) => {
+        run(motion.ms + delay * MOTION.msPerSecond, (t) => {
           const u = Math.max(0, t - delay)
           element.style.opacity = String(Math.min(1, u / motion.fadeFor))
           element.style.transform = 'translateY(' + motion.dy * (1 - spring(u, motion)) + 'px)'
@@ -125,10 +127,10 @@ window.__ModuleLoader__.load({
         const distance = box.height + O.past
         place(copy, box, { zIndex: String(MOTION.slideZ + layer), visibility: 'visible', transform: '', opacity: '' })
         container.appendChild(copy)
-        const scroll = copy.querySelector('[data-fishball-deck-scroll]')
+        const scroll = copy.querySelector('[' + scrollHook + ']')
         if (scroll) scroll.scrollTop = scrollTop || 0
-        run(O.ms + delay * 1000, (t) => {
-          const p = clamp01((t - delay) * 1000 / O.ms)
+        run(O.ms + delay * MOTION.msPerSecond, (t) => {
+          const p = clamp01((t - delay) * MOTION.msPerSecond / O.ms)
           copy.style.transform = 'translateY(' + distance * p * p + 'px)'
           copy.style.opacity = String(1 - Math.max(0, (p - O.fadeFrom) / (1 - O.fadeFrom)))
         }, () => copy.remove())
@@ -141,7 +143,7 @@ window.__ModuleLoader__.load({
       }
       function slideClose(sheet, done) {
         const height = sheet.offsetHeight + MOTION.open.past
-        return run(MOTION.close.ms, (t) => { sheet.style.transform = 'translateY(' + height * easeIn(t * 1000 / MOTION.close.ms) + 'px)' }, done)
+        return run(MOTION.close.ms, (t) => { sheet.style.transform = 'translateY(' + height * easeIn(t * MOTION.msPerSecond / MOTION.close.ms) + 'px)' }, done)
       }
       /** A small drop-in for the count or the pile line (an arrival). */
       function pop(element) {
@@ -149,7 +151,7 @@ window.__ModuleLoader__.load({
         springTo(MOTION.pop, (left) => { element.style.transform = 'translateY(' + MOTION.pop.dy * left + 'px)' }, () => { element.style.transform = '' })
       }
 
-      const MOTION_FN = Object.freeze({ reduced, run, rel, ghost, snapshot, pushLayers, floatIn, fling, slideOut, slideOpen, slideClose, pop })
+      const MOTION_FN = Object.freeze({ reduced, seconds, run, rel, ghost, snapshot, pushLayers, floatIn, fling, slideOut, slideOpen, slideClose, pop })
       return { motion: MOTION_FN }
     }
     return { part }

@@ -8,10 +8,11 @@ window.__ModuleLoader__.load({
   id: 'fishball-ui',
   chunk: 'client.asks-card.js',
   factory() {
+    const VIEWER_CLOSE_KEY = 'Escape'
     const SHIELD = 'M8 1.5l5.5 2v4.2c0 3.3-2.3 5.7-5.5 6.8C4.8 13.4 2.5 11 2.5 7.7V3.5z'
-    function part({ React, h, ui, ASKS_UI, REVIEW_LABEL, DECK_CSS: C, DECK_ATTR: A, pickedOf, contextPieces }) {
+    function part({ React, h, ui, ASKS_UI, LAYOUT, REVIEW_LABEL, DECK_CSS: C, DECK_ATTR: A, pickedOf, contextPieces }) {
       const { MarkdownText } = ui
-      const Shield = () => h('svg', { width: 12, height: 12, viewBox: '0 0 16 16', 'aria-hidden': true }, h('path', { d: SHIELD, fill: 'currentColor' }))
+      const Shield = () => h('svg', { width: ASKS_UI.icon.shieldSize, height: ASKS_UI.icon.shieldSize, viewBox: '0 0 16 16', 'aria-hidden': true }, h('path', { d: SHIELD, fill: 'currentColor' }))
       /** "Title · 2/3" on a tab behind: a card of several questions says where this one sits. */
       const tabTitle = (entry, withPlace) => entry.title + (withPlace && entry.of > 1 ? ' · ' + (entry.index + 1) + '/' + entry.of : '')
       const reviewLabel = (copy, step) => (step
@@ -22,17 +23,18 @@ window.__ModuleLoader__.load({
         return h('div', { className: C.tab },
           h('span', { className: C.tag }, copy['kind.' + entry.kind]),
           h('span', { className: C.title }, title),
-          answered ? h('span', { className: C.ok, 'aria-label': copy.answered }, '✓') : null)
+          answered ? h('span', { className: C.ok, 'aria-label': copy.answered }, ASKS_UI.tick) : null)
       }
 
       /**
        * A card behind (v4 ①, v9 ①). Only its tab and its body take the pointer (the layer box itself
-       * does not: client.asks-style.js); the window owns hover and click through `on` handlers.
+       * does not: client.asks-style.js); the window owns hover and click through `on` handlers. Hidden
+       * from assistive technology: ‹ › in the head reach every card by keyboard.
        */
       function BackLayer({ entry, depth, geometry, copy, answered, on }) {
         return h('div', {
           className: C.layer + ' ' + C.back, 'data-key': entry.key, [A.kind]: entry.kind, [A.depth]: depth, [A.side]: geometry.sideOf(depth),
-          'data-fishball-deck-card': entry.key,
+          'data-fishball-deck-card': entry.key, 'aria-hidden': true,
           style: { '--fb-d': depth, '--fb-stagger': geometry.stagger + 'px', top: (geometry.reserve - depth * geometry.step) + 'px', left: depth * geometry.inset + 'px', right: depth * geometry.inset + 'px' },
           onPointerOver: on.over, onPointerOut: on.out, onClick: () => on.select(depth),
         }, h(Tab, { entry, copy, title: tabTitle(entry, true), answered }), h('div', { className: C.body }))
@@ -41,7 +43,12 @@ window.__ModuleLoader__.load({
       function Figure({ image, caption, onZoom }) {
         return h('figure', { className: C.figure },
           h('button', { type: 'button', onClick: () => onZoom({ url: image.url, caption }), 'aria-label': caption || undefined },
-            h('img', { src: image.url, width: image.width, height: image.height, alt: caption ?? '', loading: 'lazy', decoding: 'async' })),
+            // The box is reserved from the given size before the image loads (v9 ②: nothing jumps): its aspect,
+            // and the width at which it meets the height cap, never wider than the card or the image.
+            h('img', {
+              src: image.url, width: image.width, height: image.height, alt: caption ?? '', loading: 'lazy', decoding: 'async',
+              style: { aspectRatio: image.width + ' / ' + image.height, width: 'min(100%, ' + image.width + 'px, calc(var(--fb-img-max) * ' + image.width / image.height + '))' },
+            })),
           caption ? h('figcaption', null, caption) : null)
       }
 
@@ -76,7 +83,7 @@ window.__ModuleLoader__.load({
         const { question, card } = entry
         const multi = question.multi_select === true
         const picked = pickedOf(question, text)
-        const state = answer ? (answer.skipped ? '✓ ' + copy.skipped : '✓ ' + copy.answered + ' · “' + answer.text + '”') : ''
+        const state = answer ? ASKS_UI.tick + ' ' + (answer.skipped ? copy.skipped : copy.answered + ' · “' + answer.text + '”') : ''
         return h('div', { className: C.answer },
           h('div', { className: C.qLine },
             h('p', { className: C.qText }, question.question),
@@ -103,25 +110,31 @@ window.__ModuleLoader__.load({
        * to the top on every switch, v5 ③); `renderRow` draws a contributed row's own decision UI.
        */
       function FrontCard({ entry, copy, lang, text, answer, locked, scroll, onScroll, onPick, onSkip, onZoom, renderRow }) {
-        return h('article', { className: C.layer + ' ' + C.front, 'data-key': entry.key, [A.kind]: entry.kind, [A.side]: 'left', 'data-fishball-deck-card': entry.key, 'data-fishball-deck-front': true },
+        return h('article', { className: C.layer + ' ' + C.front, 'data-key': entry.key, [A.kind]: entry.kind, [A.side]: LAYOUT.side.left, 'data-fishball-deck-card': entry.key, 'data-fishball-deck-front': true },
           h(Tab, { entry, copy, title: entry.title }),
           h('div', { className: C.body },
             h('div', { className: C.scrollWrap },
-              h('div', { ref: scroll, className: C.scroll, onScroll, 'data-fishball-deck-scroll': true },
+              h('div', { ref: scroll, className: C.scroll, onScroll, [ASKS_UI.scrollHook]: true },
                 h(Message, { entry, copy, lang, onZoom }, entry.row ? renderRow(entry.row) : null),
                 entry.answerable ? h(AnswerBlock, { entry, copy, text, answer, locked, onPick, onSkip }) : null))))
       }
 
-      /** v9 ②: an image at full size over the window; a click on it or Esc closes it. No new buttons. */
+      /**
+       * v9 ②: an image at full size over the window; a click on it or Esc closes it. No new buttons. It takes
+       * the focus while open and gives it back to the image that opened it.
+       */
       function ImageViewer({ image, onClose }) {
+        const viewer = React.useRef(null)
         React.useEffect(() => {
           if (!image) return undefined
-          const onKey = (event) => { if (event.key === 'Escape') { event.stopPropagation(); onClose() } }
+          const opener = document.activeElement
+          viewer.current?.focus()
+          const onKey = (event) => { if (event.key === VIEWER_CLOSE_KEY) { event.preventDefault(); event.stopPropagation(); onClose() } }
           document.addEventListener('keydown', onKey, true)
-          return () => document.removeEventListener('keydown', onKey, true)
+          return () => { document.removeEventListener('keydown', onKey, true); opener?.focus?.({ preventScroll: true }) }
         }, [image])
         if (!image) return null
-        return h('button', { type: 'button', className: C.viewer, onClick: onClose, 'aria-label': image.caption || undefined, 'data-fishball-deck-viewer': true },
+        return h('button', { ref: viewer, type: 'button', className: C.viewer, onClick: onClose, 'aria-label': image.caption || undefined, 'data-fishball-deck-viewer': true },
           h('img', { src: image.url, alt: image.caption ?? '' }))
       }
 

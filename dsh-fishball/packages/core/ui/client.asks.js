@@ -45,6 +45,7 @@ window.__ModuleLoader__.load({
       const Pile = kit.makePile(deck)
       const Seat = kit.makeSeat(deck)
       ctx.effect(() => kit.mountStyle(kit.DECK_CSS.id, kit.deckCss), 'fishball asks: styles')
+      ctx.effect(deck.start, 'fishball asks: frames')
       ctx.effect(() => ctx.slots.inject(ASKS_UI.dock.slot, () => ctx.slots.register({
         name: ASKS_UI.dock.slot, id: ASKS_UI.dock.id, order: ASKS_UI.dock.order, inject: (sessionId) => ({ sessionId }),
       }, Pile)), 'fishball asks: pile')

@@ -20,13 +20,16 @@ window.__ModuleLoader__.load({
   factory() {
     function part(kit) {
       const { React, h, ASKS_UI, LAYOUT, MOTION, COPY, DECK_CSS: C, DECK_ATTR: A, motion: M } = kit
-      const { entriesOf, pickText, sendBodyOf, rotated, stackGeometry, BackLayer, FrontCard, ImageViewer, ComposerCopy, tabTitle } = kit
+      const { entriesOf, pickText, sendBodyOf, rotated, stackGeometry, without, BackLayer, FrontCard, ImageViewer, ComposerCopy, tabTitle } = kit
+      const { seconds } = M
+      const ICON = ASKS_UI.icon
+      const EXIT = ASKS_UI.exit
+      const SCROLL = '[' + ASKS_UI.scrollHook + ']'
       const CHEVRON = Object.freeze({ up: 'M4 10l4-4 4 4', down: 'M4 6l4 4 4-4', left: 'M10 4L6 8l4 4', right: 'M6 4l4 4-4 4' })
-      const Chevron = ({ way, size = 16 }) => h('svg', { width: size, height: size, viewBox: '0 0 16 16', 'aria-hidden': true },
-        h('path', { d: CHEVRON[way], fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round' }))
+      const Chevron = ({ way, size = ICON.size }) => h('svg', { width: size, height: size, viewBox: '0 0 16 16', 'aria-hidden': true },
+        h('path', { d: CHEVRON[way], fill: 'none', stroke: 'currentColor', strokeWidth: ICON.stroke, strokeLinecap: 'round', strokeLinejoin: 'round' }))
       const LIVE_LAYER = '.' + C.layer + ':not(.' + C.ghost + ')'
       const TAB = '.' + C.tab
-      const seconds = (ms) => ms / 1000
       const NO_FRAME = Object.freeze({ managerSessionId: null, cards: Object.freeze([]) })
 
       /** The deck's shared model: one frame stream, one store, one press store, for both slot trees. */
@@ -37,7 +40,7 @@ window.__ModuleLoader__.load({
         let lang = Object.keys(COPY)[0]
         const presses = kit.pressStore()
         /** The window's DOM, while open (the controller animates through it). */
-        const view = { root: null, sheet: null, stack: null, ghosts: null, flings: null, scroll: null, composer: null }
+        const view = { root: null, sheet: null, stack: null, ghosts: null, flings: null, composer: null }
         let sentTimer
         let lastEntries = []
 
@@ -47,7 +50,10 @@ window.__ModuleLoader__.load({
         const liveLayers = () => (view.stack ? [...view.stack.querySelectorAll(LIVE_LAYER)] : [])
         const layerOf = (key) => liveLayers().find((element) => element.dataset.key === key)
 
-        /** v9 ①: a switch measures the deck at rest, so a lifted card drops back NOW, not part-way. */
+        /**
+         * Drops every lifted card (v9 ①). `instant`: a switch measures the deck at rest, so the card is back
+         * NOW, not part-way down its transition.
+         */
         function clearHover(instant) {
           for (const layer of view.stack?.querySelectorAll('[' + A.hover + ']') ?? []) {
             if (instant) layer.style.transition = 'none'
@@ -72,7 +78,7 @@ window.__ModuleLoader__.load({
           const goneRound = steps > 0 ? order.slice(0, steps) : [order[0]]
           const drops = manual ? goneRound.map(layerOf).filter(Boolean).map((element) => ({
             copy: M.ghost(element, C.ghost), box: M.rel(element, view.stack),
-            scrollTop: element.querySelector('[data-fishball-deck-scroll]')?.scrollTop,
+            scrollTop: element.querySelector(SCROLL)?.scrollTop,
           })) : []
           const target = rotated(order, steps)[0]
           const enter = {}
@@ -83,7 +89,7 @@ window.__ModuleLoader__.load({
             if (steps >= MOTION.dropChain.minSteps) enter[target] = (drops.length - 1) * gap + seconds(O.ms) * MOTION.dropChain.targetAfter
           } else if (answeredKey !== undefined) enter[answeredKey] = 0
           store.move({ ...patch, order: Object.freeze([...rotated(order, steps), ...state.sending]) },
-            { kind: 'rotate', before, drops, enter, surface: drops.length > 0, fling })
+            { kind: MOTION.kind.rotate, before, drops, enter, surface: drops.length > 0, fling })
         }
 
         /** A copy of the front card for the fling (v3 ④), in the seat's top layer so it flies over the composer. */
@@ -95,8 +101,8 @@ window.__ModuleLoader__.load({
           const copyText = COPY[lang]
           const stamp = document.createElement('span')
           stamp.className = C.stamp
-          if (kind === 'skip') stamp.setAttribute(A.skip, '')
-          stamp.textContent = kind === 'skip' ? copyText.skipped : '✓ ' + copyText.answered
+          if (kind === EXIT.skip) stamp.setAttribute(A.skip, '')
+          stamp.textContent = kind === EXIT.skip ? copyText.skipped : ASKS_UI.tick + ' ' + copyText.answered
           copy.querySelector('.' + C.body)?.prepend(stamp)
           return { copy, box: M.rel(front, view.flings), kind }
         }
@@ -106,7 +112,7 @@ window.__ModuleLoader__.load({
           const state = store.get()
           const key = frontKey()
           const answers = Object.freeze({ ...state.answers, [key]: captured })
-          const drafts = Object.freeze(Object.fromEntries(Object.entries(state.drafts).filter(([draftKey]) => draftKey !== key)))
+          const drafts = Object.freeze(without(state.drafts, [key]))
           const fling = flingOf(kind)
           const order = visibleOrder(state)
           const unanswered = order.filter((item) => entryOf(item)?.answerable && !answers[item])
@@ -121,8 +127,8 @@ window.__ModuleLoader__.load({
         }
 
         /** Captures the copy's text as the front question's answer (v2 ⑤); nothing reaches Fishball yet. */
-        function capture(text) { if (frontKey() && entryOf(frontKey())?.answerable) advance('answer', Object.freeze({ text: text.trim() })) }
-        function skip() { if (frontKey()) advance('skip', Object.freeze({ text: '', skipped: true })) }
+        function capture(text) { if (frontKey() && entryOf(frontKey())?.answerable) advance(EXIT.answer, Object.freeze({ text: text.trim() })) }
+        function skip() { if (frontKey()) advance(EXIT.skip, Object.freeze({ text: '', skipped: true })) }
 
         /**
          * ONE answer request for `keys` (v2 ⑥: one Fishball message). The sent cards leave the deck at
@@ -136,10 +142,11 @@ window.__ModuleLoader__.load({
           const before = snap()
           const sending = Object.freeze([...state.sending, ...sent])
           const left = state.order.filter((key) => !sending.includes(key))
-          store.move({ sending, sentNote: sent.length, refused: null }, { kind: 'rotate', before, drops: [], enter: {}, surface: false, fling })
+          store.move({ sending, sentNote: sent.length, refused: null }, { kind: MOTION.kind.rotate, before, drops: [], enter: {}, surface: false, fling })
           clearTimeout(sentTimer)
           sentTimer = setTimeout(() => store.set({ sentNote: null }), ASKS_UI.sentNoteMs)
-          if (left.length === 0) setTimeout(close, MOTION.closeAfterLast)
+          // The window slides away after the last card (v3 ④), unless a card arrived meanwhile.
+          if (left.length === 0) setTimeout(() => { if (visibleOrder().length === 0) close() }, MOTION.closeAfterLast)
           const sentLang = lang
           void presses.run(ASKS_UI.sendKey, () => kit.press(ASKS_UI.answer, body), (reply) => ({ refused: kit.refusalText(reply, sentLang) }))
             .then(({ answer, stale }) => {
@@ -171,16 +178,26 @@ window.__ModuleLoader__.load({
           else done()
         }
 
-        /** Follows a live frame for the manager's conversation (judged on live frames only, as before). */
-        function follow(entries, live) {
-          lastEntries = entries
-          if (!live) return
-          store.follow(entries)
-          store.adopt(entries)
+        /**
+         * Follows the frame for the manager's conversation. Pruning, adopting returns and closing an emptied
+         * window are judged on live frames only (a stale one, none yet, or one without a manager may omit a
+         * card that is still open).
+         */
+        function follow() {
+          const { frame, health } = stream.get()
+          lastEntries = entriesOf(frame, frame.managerSessionId)
+          if (health !== kit.HEALTH.live || frame === NO_FRAME || frame.managerSessionId == null) return
+          store.follow(lastEntries)
+          store.adopt(lastEntries)
+          const state = store.get()
+          // Nothing left to answer here (answered elsewhere, withdrawn): the window closes.
+          if (state.open && visibleOrder(state).length === 0 && !state.sentNote) store.set({ open: false })
         }
+        /** The controller owns the frame → store sync for both slot trees; returns its disposer. */
+        const start = () => { const off = stream.subscribe(follow); follow(); return off }
 
         const setLang = (next) => { lang = next }
-        return Object.freeze({ ctx, setLang, stream, store, presses, view, visibleOrder, draftOf, entries: () => lastEntries, follow, rotate, capture, skip, sendAnswered, pick, setDraft, open, close })
+        return Object.freeze({ ctx, setLang, stream, store, presses, view, visibleOrder, draftOf, start, clearHover, rotate, capture, skip, sendAnswered, pick, setDraft, open, close })
       }
 
       const useStore = (deck) => React.useSyncExternalStore(deck.store.subscribe, deck.store.get)
@@ -198,7 +215,6 @@ window.__ModuleLoader__.load({
           const live = health === kit.HEALTH.live && frame !== NO_FRAME && frame.managerSessionId != null
           const entries = React.useMemo(() => entriesOf(frame, sessionId), [frame, sessionId])
           const own = Boolean(sessionId) && sessionId === frame.managerSessionId
-          React.useEffect(() => { if (own) deck.follow(entries, live) }, [entries, live, own])
           // A new entry while the deck is closed lights the amber dot until it opens (v2 ①); never the
           // first frame of a newly shown conversation.
           const seen = React.useRef(null)
@@ -218,6 +234,8 @@ window.__ModuleLoader__.load({
           return h('div', { className: kit.css.dock, 'data-fishball-asks': true, 'data-fishball-asks-stale': health === kit.HEALTH.live ? undefined : health },
             state.sentNote ? h(SentLine, { copy, count: state.sentNote }) : null,
             h(kit.StreamNotice, { health, lang }),
+            // A refusal after the window closed itself (the last answer was sent) still reaches the user.
+            h(Refusal, { text: state.refused }),
             front ? h('button', {
               ref: pile, type: 'button', className: C.pile, [A.kind]: front.kind, 'aria-label': copy.open, 'data-fishball-asks-toggle': true,
               [A.arrived]: state.arrived ? true : undefined, onClick: deck.open,
@@ -227,14 +245,16 @@ window.__ModuleLoader__.load({
             state.arrived ? h('span', { className: C.dot, 'aria-hidden': true }) : null,
             h('span', null, copy.waiting, ' ', h('span', { className: C.count, 'data-fishball-asks-count': shown.length }, '· ' + (shown.length > ASKS_UI.badgeMax ? ASKS_UI.badgeMax + '+' : shown.length))),
             h('span', { className: C.peek }, front.title),
-            answered ? h('span', { className: C.done }, '✓ ' + answered) : null,
+            answered ? h('span', { className: C.done }, ASKS_UI.tick + ' ' + answered) : null,
             h('span', { className: C.chevron, 'aria-hidden': true }, h(Chevron, { way: 'up' }))) : null)
         }
       }
 
+      const Refusal = ({ text }) => (text ? h('p', { className: C.refusal, role: 'alert' }, text) : null)
+
       function SentLine({ copy, count }) {
         return h('div', { className: C.sentLine, role: 'status', 'data-fishball-deck-sent': count },
-          h('span', { className: C.tick, 'aria-hidden': true }, '✓'), h('span', null, copy.sent(count)), h('span', { className: C.wait }, copy.waitingForFishball))
+          h('span', { className: C.tick, 'aria-hidden': true }, ASKS_UI.tick), h('span', null, copy.sent(count)), h('span', { className: C.wait }, copy.waitingForFishball))
       }
 
       /** The open window in the composer seat (the `conversation.composer` chain entry). */
@@ -279,8 +299,6 @@ window.__ModuleLoader__.load({
           React.useEffect(() => () => { Object.keys(deck.view).forEach((key) => { deck.view[key] = null }) }, [])
           // v3 ④: opening slides the whole window up out of the composer seat.
           React.useLayoutEffect(() => { if (refs.sheet.current) M.slideOpen(refs.sheet.current) }, [])
-          // Nothing left to answer here (answered elsewhere, withdrawn): the window closes.
-          React.useEffect(() => { if (shown.length === 0 && !state.sentNote) deck.store.set({ open: false }) }, [shown.length, state.sentNote])
 
           // Motion of the last change (consumed once): FLIP of the layers, drops, the fling; arrivals float in.
           const played = React.useRef(0)
@@ -311,7 +329,7 @@ window.__ModuleLoader__.load({
           // A card always opens at its top, message first (v5 ③); the copy takes the focus.
           const markMore = () => {
             const scroll = refs.scroll.current
-            scroll?.parentElement.toggleAttribute(A.more, scroll.scrollTop + scroll.clientHeight < scroll.scrollHeight - 2)
+            scroll?.parentElement.toggleAttribute(A.more, scroll.scrollTop + scroll.clientHeight < scroll.scrollHeight - ASKS_UI.moreEpsilonPx)
           }
           React.useLayoutEffect(() => {
             if (refs.scroll.current) refs.scroll.current.scrollTop = 0
@@ -325,7 +343,7 @@ window.__ModuleLoader__.load({
             over(event) {
               const layer = event.currentTarget
               if (layer.hasAttribute(A.hover)) return
-              refs.stack.current?.querySelectorAll('[' + A.hover + ']').forEach((other) => other.removeAttribute(A.hover))
+              deck.clearHover(false)
               layer.setAttribute(A.hover, '')
             },
             out(event) {
@@ -351,13 +369,13 @@ window.__ModuleLoader__.load({
                 answered.length ? h('button', { type: 'button', className: C.early, disabled: locked, onClick: deck.sendAnswered, 'data-fishball-deck-early': true },
                   h('span', { className: C.earlyN }, answered.length), h('span', { className: C.earlyLong }, copy.sendAnswered), h('span', { className: C.earlyShort }, copy.sendShort)) : null,
                 h('span', { className: C.nav },
-                  h('button', { type: 'button', className: C.icon, 'aria-label': copy.previous, disabled: single, onClick: () => deck.rotate(-1), 'data-fishball-deck-prev': true }, h(Chevron, { way: 'left', size: 14 })),
+                  h('button', { type: 'button', className: C.icon, 'aria-label': copy.previous, disabled: single, onClick: () => deck.rotate(-1), 'data-fishball-deck-prev': true }, h(Chevron, { way: 'left', size: ICON.navSize })),
                   h('span', { className: C.count, 'data-fishball-deck-count': true }, position + ' / ' + shown.length),
-                  h('button', { type: 'button', className: C.icon, 'aria-label': copy.next, disabled: single, onClick: () => deck.rotate(1), 'data-fishball-deck-next': true }, h(Chevron, { way: 'right', size: 14 }))),
+                  h('button', { type: 'button', className: C.icon, 'aria-label': copy.next, disabled: single, onClick: () => deck.rotate(1), 'data-fishball-deck-next': true }, h(Chevron, { way: 'right', size: ICON.navSize }))),
                 // Close sits where the pile line's chevron opened it.
                 h('button', { type: 'button', className: C.icon, 'aria-label': copy.close, onClick: deck.close, 'data-fishball-deck-close': true }, h(Chevron, { way: 'down' }))),
               h(kit.StreamNotice, { health, lang }),
-              state.refused ? h('p', { className: C.refusal, role: 'alert' }, state.refused) : null,
+              h(Refusal, { text: state.refused }),
               // The band for the tabs is reserved for the most cards this width shows (v4 ④): the front card's top never moves.
               h('div', { ref: refs.stack, className: C.stack, [A.pair]: geometry.pair || undefined, style: { paddingTop: geometry.reserve + 'px' } },
                 [...backs].reverse().map((entry) => {
@@ -372,7 +390,7 @@ window.__ModuleLoader__.load({
               h(ImageViewer, { image: zoom, onClose: () => setZoom(null) })),
             h(ComposerCopy, {
               api: refs.composer, value: text, onChange: deck.setDraft, onSubmit: deck.capture, placeholder, sendLabel: copy.sendLabel,
-              disabled: locked || !front?.answerable, kind: front?.kind, notice: null,
+              disabled: locked || !front?.answerable, kind: front?.kind,
             }),
             h('div', { ref: refs.flings, className: C.flings }))
         }

@@ -22,7 +22,7 @@ window.__ModuleLoader__.load({
         option: 'fb-deck-option', mark: 'fb-deck-mark', optBody: 'fb-deck-opt-body', approves: 'fb-deck-approves', foot: 'fb-deck-foot',
         state: 'fb-deck-state', ghostBtn: 'fb-deck-ghost-btn', ghost: 'fb-deck-ghost', flung: 'fb-deck-flung', stamp: 'fb-deck-stamp',
         ghosts: 'fb-deck-ghosts', flings: 'fb-deck-flings', viewer: 'fb-deck-viewer',
-        cmpRoot: 'fb-cmp-root', cmpNotice: 'fb-cmp-notice', cmpCard: 'fb-cmp-card', cmpScroll: 'fb-cmp-scroll', cmpInput: 'fb-cmp-input',
+        cmpRoot: 'fb-cmp-root', cmpCard: 'fb-cmp-card', cmpScroll: 'fb-cmp-scroll', cmpInput: 'fb-cmp-input',
         cmpRow: 'fb-cmp-row', cmpPrimary: 'fb-cmp-primary', cmpFlash: 'fb-cmp-flash', cmpDock: 'fb-cmp-dock',
       })
       // Attributes the CSS reads (state, not styling): the window's layout and the stack's pairing,
@@ -33,7 +33,7 @@ window.__ModuleLoader__.load({
         multi: 'data-fishball-deck-multi', ok: 'data-fishball-deck-ok', skip: 'data-fishball-deck-skip', arrived: 'data-fishball-deck-arrived',
       })
       const kindRules = Object.entries(ASKS_UI.kindInk).map(([kind, ink]) => `[${A.kind}="${kind}"]{--fb-kind:var(${ink})}`)
-      const backSurfaces = [82, 60, 40].map((share, index) => `.${C.back}[${A.depth}="${index + 1}"]{--fb-surf:color-mix(in srgb,var(--fb-card) ${share}%,var(--fb-sheet))}`)
+      const backSurfaces = LAYOUT.backSurfacePercent.map((share, index) => `.${C.back}[${A.depth}="${index + 1}"]{--fb-surf:color-mix(in srgb,var(--fb-card) ${share}%,var(--fb-sheet))}`)
       const css = [
         // Surfaces (v3 ①): the window one step off the page, cards one step lighter than the window, and
         // an edge that differs from both, mixed from DSH's own tokens so both themes follow.
@@ -174,7 +174,6 @@ window.__ModuleLoader__.load({
         `.${C.stamp}[${A.skip}]{border-color:var(--dsw-alias-label-tertiary);color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-layer-2)}`,
         // The composer copy: DSH's InputBar (InputBar.module.css), values 1:1, on the window's colour.
         `.${C.cmpRoot}{position:relative;z-index:2;display:flex;flex-direction:column;align-items:center;padding:0 var(--dsh-composer-side-clearance) 4px;background:var(--fb-sheet)}`,
-        `.${C.cmpNotice}{width:100%;max-width:var(--dsh-composer-card-max-width);margin-bottom:6px;padding:4px 8px;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}`,
         `.${C.cmpCard}{box-sizing:border-box;position:relative;display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--dsh-composer-card-max-width);padding-top:8px;border:0;--dsw-elevation-stroke-color:var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-panel);background:var(--dsw-specific-input-major);box-shadow:var(--dsw-elevation-soft);font-size:var(--dsh-content-font-size,14px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}`,
         '@media (pointer:coarse){.' + C.cmpCard + '{font-size:max(16px,var(--dsh-content-font-size,14px))}}',
         `.${C.cmpScroll}{max-height:var(--dsh-composer-text-max-height,336px);overflow-y:auto;margin-right:4px}`,
