@@ -93,7 +93,6 @@ window.__ModuleLoader__.load({
     const SETTING_PATH = Object.freeze({
       approvalPort: Object.freeze(['approval', 'port']),
       dshName: Object.freeze(['approval', 'dshName']),
-      disabledOverrides: Object.freeze(['disabledOverrides']),
       publicMcpUrl: Object.freeze(['phone', 'publicMcpUrl']),
       tunnelCredentialsFile: Object.freeze(['phone', 'tunnelCredentialsFile']),
       cloudflared: Object.freeze(['phone', 'cloudflared']),
@@ -131,8 +130,15 @@ window.__ModuleLoader__.load({
       Object.freeze({ field: 'readSessionBytes', k: 'cn.limit.readBytes' }),
       Object.freeze({ field: 'approvalPendingPerClient', k: 'cn.limit.approvalPending' }),
     ])
-    /** Override rows: the state words of src/overrides OVERRIDE_STATE drawn with the kit's words where it has them. */
-    const OVERRIDE = Object.freeze({ active: 'active', disabled: 'disabled', modeKey: 'overrideMode.', stateKey: 'overrideState.' })
+    /**
+     * Tool override rows (docs/design/override-name-shadowing UI.md §2.2): the states of src/overrides
+     * OVERRIDE_STATE, each with its StateLine tone; `active` uses the kit's word, the others this page's.
+     * The built-in row's sub line names the connector's package, which owns the built-in tools.
+     */
+    const OVERRIDE = Object.freeze({
+      active: 'active', stateKey: 'overrideState.', builtInPackage: 'dsh-connector',
+      tone: Object.freeze({ active: 'ok', shadowed: 'idle', quarantined: 'bad' }),
+    })
     /** Scripting hooks (data attributes) for the page's parts. */
     const DATA = Object.freeze({
       root: 'data-dsh-connector-tokens',
@@ -228,9 +234,8 @@ window.__ModuleLoader__.load({
       copied: 'Copied',
       copyFailed: 'Copy failed; select the token and copy it by hand.',
       'approval.approval-port-in-use': 'the port is in use; it is tried again every 30 seconds. Choose another port or free this one.',
-      'overrideMode.wrap': 'Wrap',
-      'overrideMode.replace': 'Replace',
       'overrideState.shadowed': 'Shadowed',
+      'overrideState.quarantined': 'Quarantined',
       'phone.reason.no-public-url': 'Set the Public MCP URL under Advanced → Phone first.',
       'phone.reason.invalid-public-url': 'The Public MCP URL must be https://<host>/api/agent/mcp (Advanced → Phone).',
       'phone.reason.host-not-trusted': 'DSH does not trust {host}: start DSH with --trusted-host {host}.',
@@ -279,9 +284,8 @@ window.__ModuleLoader__.load({
       copied: '已复制',
       copyFailed: '复制失败；请选中 token 手动复制。',
       'approval.approval-port-in-use': '端口被占用；每 30 秒重试一次。请换一个端口或释放此端口。',
-      'overrideMode.wrap': '包装',
-      'overrideMode.replace': '替换',
       'overrideState.shadowed': '被遮蔽',
+      'overrideState.quarantined': '已隔离',
       'phone.reason.no-public-url': '请先在“高级 → 手机”中设置公网 MCP URL。',
       'phone.reason.invalid-public-url': '公网 MCP URL 必须是 https://<主机>/api/agent/mcp（高级 → 手机）。',
       'phone.reason.host-not-trusted': 'DSH 不信任 {host}：请用 --trusted-host {host} 启动 DSH。',
@@ -763,6 +767,9 @@ window.__ModuleLoader__.load({
       })
     }
 
+    /** A group's head line inside a list card (the token groups, the tool override groups). */
+    const GROUP_HEAD_STYLE = Object.freeze({ padding: '10px 16px 6px', borderTop: '.5px solid var(--dsw-alias-settings-card-stroke)', color: 'var(--dsw-alias-label-secondary)', font: 'var(--dsw-font-xxs-12)', fontWeight: 600 })
+
     /** One group (Connected, Offline, Never paired) with its count, folding open from its head; long groups show more on request. */
     function TokenGroup({ page, immediate, id, rows, fresh, onDeleteUnused }) {
       const { kit } = page
@@ -772,7 +779,7 @@ window.__ModuleLoader__.load({
       const shown = all ? rows : rows.slice(0, GROUP_SHOWN)
       const toggle = () => setOpen(!open)
       return h('div', { [DATA.group]: id },
-        h('div', { className: kit.css.line, style: { padding: '10px 16px 6px', borderTop: '.5px solid var(--dsw-alias-settings-card-stroke)', color: 'var(--dsw-alias-label-secondary)', font: 'var(--dsw-font-xxs-12)', fontWeight: 600 } },
+        h('div', { className: kit.css.line, style: GROUP_HEAD_STYLE },
           h('button', { type: 'button', 'aria-expanded': open, onClick: toggle, style: { display: 'inline-flex', alignItems: 'center', gap: '6px', padding: 0, border: 0, background: 'none', color: 'inherit', font: 'inherit', cursor: 'pointer' } },
             h(open ? IconChevronDownOutlineRegular : IconChevronUpOutlineRegular, { size: ICON }), kit.copy.label(k) + SEPARATOR + rows.length),
           h(kit.InfoTip, { k }),
@@ -945,24 +952,27 @@ window.__ModuleLoader__.load({
 
     // ---------------------------------------------------------------- Tool overrides
 
-    /** The plugins' tool overrides (state route `overrides`): each switch saves `disabledOverrides` at once. */
+    /**
+     * The plugins' shadows of built-in tools (state route `overrides`; UI.md §2), read-only: one group
+     * per shadowed built-in name, its rows in resolution order (newest plugin first, the built-in last),
+     * so the one Active row is the tool agents get. Nothing here writes a setting.
+     */
     function OverridesTab({ page }) {
       const { kit, t } = page
-      const immediate = useImmediate(page)
-      const overrides = page.state?.overrides ?? []
-      const off = valueAt(page.value, SETTING_PATH.disabledOverrides) ?? []
-      const toggle = (id, on) => immediate.run(() => page.write([op(SETTING_PATH.disabledOverrides, on ? off.filter((each) => each !== id) : [...off, id])]))
-      const stateWord = (state) => (state === OVERRIDE.active ? kit.copy.word('active') : state === OVERRIDE.disabled ? kit.copy.word('off') : t(OVERRIDE.stateKey + state))
-      return h(kit.Card, { k: 'cn.card.overrides', state: page.listState, saved: immediate.saved },
-        overrides.length === 0 ? h('span', { className: kit.css.muted }, kit.copy.word('noOverrides'))
-          : h('div', { className: kit.css.list, style: { margin: '0 -16px -16px' } }, overrides.map((row) => h(kit.Item, {
-            key: row.id, [DATA.override]: row.id, name: h('span', { className: kit.css.mono }, row.tool ?? row.id), sub: row.plugin ?? row.namespace,
-            end: h(React.Fragment, null,
-              row.mode ? h('span', { className: kit.css.check }, h(kit.KitTag, { tone: 'plain' }, t(OVERRIDE.modeKey + row.mode)), h(kit.InfoTip, { k: 'cn.ov.mode' })) : null,
-              h(kit.StateLine, { tone: row.state === OVERRIDE.active ? 'ok' : 'idle' }, stateWord(row.state)),
-              h(kit.Switch, { checked: !off.includes(row.id), label: row.tool ?? row.id, disabled: page.disabled, onChange: (on) => void toggle(row.id, on) })),
-          }))),
-        immediate.error)
+      const groups = page.state?.overrides ?? []
+      const stateWord = (state) => (state === OVERRIDE.active ? kit.copy.word('active') : t(OVERRIDE.stateKey + state))
+      const row = (entry, index) => h(kit.Item, {
+        key: entry.builtIn ? OVERRIDE.builtInPackage : entry.plugin + ':' + index,
+        name: entry.builtIn ? kit.copy.word('builtIn') : entry.plugin,
+        sub: h('span', { className: kit.css.mono }, entry.builtIn ? OVERRIDE.builtInPackage : entry.version),
+        dim: entry.state !== OVERRIDE.active,
+        end: h(kit.StateLine, { tone: OVERRIDE.tone[entry.state] }, stateWord(entry.state)),
+      })
+      return h(kit.Card, { k: 'cn.card.overrides', state: page.listState },
+        groups.length === 0 ? h('span', { className: kit.css.muted }, kit.copy.word('noOverrides'))
+          : h('div', { className: kit.css.list, style: { margin: '0 -16px -16px' } }, groups.map((group) => h('div', { key: group.tool, [DATA.override]: group.tool },
+            h('div', { className: kit.css.line, style: GROUP_HEAD_STYLE }, h('span', { className: kit.css.mono }, group.tool)),
+            group.rows.map(row)))))
     }
 
     // ---------------------------------------------------------------- Advanced
