@@ -67,7 +67,7 @@ export function createQuickAccess({ tokens, pairs, isHosted, currentHosted }) {
    * An entry's sidebar entry (IMPLEMENTATION.md "Connector"): Override URL ▸ its agent's quick access
    * URL ▸ the local default (hosted, url null) or none. `show` is the token entry's `sidebar` field
    * (absent = shown). `name` is the name its sidebar button shows: the owner's Display name, else the
-   * agent's own name; null for none, or for a hosted entry's connector-generated name (a placeholder,
+   * agent's own name; null for an unpaired entry, for none, or for a hosted entry's connector-generated name (a placeholder,
    * not the user's choice; the user, 2026-12-09), where the row reads "Fishball". The settings page's
    * Sidebar tab shows the same name (the owner, 2026-12-10).
    */
@@ -80,8 +80,10 @@ export function createQuickAccess({ tokens, pairs, isHosted, currentHosted }) {
     const [url, source] = typeof override === 'string' ? [override, SIDEBAR_SOURCE.override]
       : agentUrl !== null ? [agentUrl, SIDEBAR_SOURCE.agent]
         : [null, hosted ? SIDEBAR_SOURCE.local : SIDEBAR_SOURCE.none]
+    // An unpaired entry has no sidebar button, so no name even with a Display name saved.
     const agentName = hosted && pair?.nameGenerated === true ? null : pair?.name ?? null
-    return Object.freeze({ hosted, show: tokens.get(entryKey)?.sidebar !== false, url, source, agentUrl, name: ownerName(entryKey) ?? agentName })
+    const name = pair === undefined ? null : ownerName(entryKey) ?? agentName
+    return Object.freeze({ hosted, show: tokens.get(entryKey)?.sidebar !== false, url, source, agentUrl, name })
   }
 
   return Object.freeze({
