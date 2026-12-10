@@ -30,7 +30,7 @@ export const REQ = Object.freeze({
   /** §2.8: session.start()'s line for any recovery refusal; never the damaged-record line. */
   startRefusal: 'history trim recovery keeps the manager unactivated',
   damaged: 'damaged',
-  terminal: Object.freeze(['done', 'abandoned']),
+  terminal: Object.freeze(['done', 'rolled-back']),
   successorPrefix: 'session-fishball-',
   ownedError: 'SessionAlreadyOwnedError',
   levels: Object.freeze({ warn: 'warn', error: 'error' }),
@@ -203,7 +203,7 @@ const SINK = Object.freeze({ note() {} })
  *   durable.js's fs port), storeWrap(store) (a SessionStore decorator), onRequest (the model's request hook);
  * - participants: the recording participants' ids (default T9.participants);
  * - recover: pass the coordinator's recover() to session.start() (default true, as main/index.js does);
- * - newId(prefix?) (rotation only): the coordinator's id source (default prefix + UUID); backoffMs (rotation only, default 0);
+ * - newId(prefix?) (rotation only): the coordinator's id source (default prefix + UUID);
  * - filesWrap(files), portWrap(port) (rotation only): decorators of the journal store and the session port the
  *   coordinator gets (a fault after a real write, e.g. a failed read-back after the rename).
  */
@@ -259,7 +259,7 @@ export class T9Process {
         operational: () => ctx.get(T9.services.projections),
         enabled: (live) => (options.enabled ?? (() => true))(live),
         newId: options.newId ?? ((prefix) => (typeof prefix === 'string' ? prefix : REQ.successorPrefix) + randomUUID()),
-        now: () => Date.now(), logger, backoffMs: options.backoffMs ?? 0,
+        now: () => Date.now(), logger,
         faults: async (arg) => { this.faultLog.push(plain(arg)); await options.faults?.(arg) },
       })
     }
