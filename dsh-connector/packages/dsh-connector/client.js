@@ -117,6 +117,11 @@ window.__ModuleLoader__.load({
       linkOn: 'on',
       linkFailed: 'failed',
       linkOff: 'off',
+      linkUnavailable: 'unavailable',
+      /** Each link state's dot tone; a relay that is merely absent or connecting is not an error. */
+      linkTone: Object.freeze({ on: 'ok', starting: 'idle', unavailable: 'idle', failed: 'bad', off: 'idle' }),
+      /** The relay's "unavailable" line is shown only where the relay is the sole way (Internet). */
+      relayOnlyMode: 'internet',
       fields: Object.freeze([
         Object.freeze({ field: 'relayUrl', k: 'cn.phone.relayUrl' }),
         Object.freeze({ field: 'publicMcpUrl', k: 'cn.phone.publicUrl' }),
@@ -681,15 +686,17 @@ window.__ModuleLoader__.load({
     /** Pair refusals with their own words (src/phone PAIR_REFUSAL); any other code is shown as itself. */
     const PAIR_FAILURE = Object.freeze({ 'no-endpoint': 'phone.failed.no-endpoint' })
 
-    /** The phone link's LAN and relay lines (Phone card); nothing while the link is closed or before the first state read. */
-    function LinkStatus({ page }) {
+    /** The phone link's LAN and relay lines (Phone card), or null while the link is closed or before the first state read. */
+    function linkLines(page) {
       const { kit, t } = page
-      const link = page.state?.phone?.link
+      const phone = page.state?.phone
+      const link = phone?.link
       if (!link?.open) return null
-      const lan = link.lan.state === PHONE.linkOn ? h(kit.StateLine, { tone: 'ok' }, t('phone.lan.on', { port: link.lan.port, addresses: link.lan.addresses.join(SEPARATOR) }))
-        : link.lan.state === PHONE.linkFailed ? h(kit.StateLine, { tone: 'bad' }, t('phone.lan.failed')) : null
-      const relay = link.relay === PHONE.linkOff ? null : h(kit.StateLine, { tone: link.relay === PHONE.linkOn ? 'ok' : 'bad' }, t('phone.relay.' + link.relay))
-      return h(kit.Line, null, lan, relay)
+      const lan = link.lan.state === PHONE.linkOn ? h(kit.StateLine, { tone: PHONE.linkTone.on }, t('phone.lan.on', { port: link.lan.port, addresses: link.lan.addresses.join(SEPARATOR) }))
+        : link.lan.state === PHONE.linkFailed ? h(kit.StateLine, { tone: PHONE.linkTone.failed }, t('phone.lan.failed')) : null
+      const hidden = link.relay === PHONE.linkOff || (link.relay === PHONE.linkUnavailable && phone.connection !== PHONE.relayOnlyMode)
+      const relay = hidden ? null : h(kit.StateLine, { tone: PHONE.linkTone[link.relay] ?? PHONE.linkTone.failed }, t('phone.relay.' + link.relay))
+      return lan || relay ? h(kit.Line, null, lan, relay) : null
     }
 
     /** Why the tunnel cannot run (state route `phone.reason`), in the page's words; null when it can. */
@@ -712,7 +719,11 @@ window.__ModuleLoader__.load({
       const paired = entry?.paired === true
       // Switched off or deleted elsewhere while open (once the state lists it at all).
       const revoked = entryKey !== null && page.known && (entry === undefined || !entry.enabled)
-      const expired = pairing.ok && entryKey === null && page.known && (record === undefined || Date.now() >= record.expiresAt)
+      // Expiry by the pair answer's own time: right after the answer the state may not list the code yet.
+      // A code that leaves the list unpaired before then (its exchange failed) counts as expired too.
+      const [listed, setListed] = React.useState(false)
+      React.useEffect(() => { if (record !== undefined) setListed(true) }, [record !== undefined])
+      const expired = pairing.ok && entryKey === null && (Date.now() >= pairing.expiresAt || (listed && page.known && record === undefined))
       const remove = async () => {
         if (await immediate.run(() => page.writeList((items) => items.filter((item) => item.key !== entryKey)))) close()
       }
@@ -1071,11 +1082,12 @@ window.__ModuleLoader__.load({
       const immediate = useImmediate(page)
       const mode = valueAt(page.value, SETTING_PATH.connection) ?? PHONE.defaultMode
       const setMode = (next) => immediate.run(() => page.write([op(SETTING_PATH.connection, next)]))
+      const lines = linkLines(page)
       return h(kit.Card, { k: 'cn.card.phone', state: page.cardState, dirty: staged.dirty, saved: staged.saved || immediate.saved, footer: staged.footer, [DATA.phone]: phone?.tunnel?.state ?? '' },
         immediate.error,
-        h(kit.Row, { k: 'cn.phone.connection' }, h(kit.Segmented, { id: 'dsh-connector-phone-connection', label: kit.copy.label('cn.phone.connection'), value: mode, onChange: (next) => void setMode(next),
+        h(kit.Row, { k: 'cn.phone.connection' }, h(kit.Segmented, { id: 'dsh-connector-phone-connection', label: kit.copy.label('cn.phone.connection'), value: mode, disabled: page.disabled, onChange: (next) => void setMode(next),
           options: PHONE.modes.map((value) => ({ value, label: kit.copy.label('cn.phone.connection.' + value) })) })),
-        phone ? h(kit.Row, { label: '' }, h(LinkStatus, { page })) : null,
+        lines ? h(kit.Row, { label: '' }, lines) : null,
         PHONE.fields.map(({ field, k }) => h(kit.StagedRow, { key: field, k, staged, field, inputProps: { disabled: page.disabled } })),
         trust ? h(kit.Row, { label: '' }, h(kit.Line, null, trust)) : null,
         phone ? h(kit.Row, { label: '' }, h(kit.Line, null, h(TunnelStatus, { page }))) : null)

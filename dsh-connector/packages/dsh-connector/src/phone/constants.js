@@ -194,6 +194,7 @@ export const IDENTITY = Object.freeze({
   curve: 'P-256',
   commonName: 'fishball',
   notAfter: '99991231235959Z',
+  backdateMs: 86400000,
   /** Bytes of the random serial number (positive: the top bit is cleared). */
   serialBytes: 16,
   signHash: 'sha256',
@@ -219,6 +220,7 @@ export const PHONE_LISTENER = Object.freeze({
   errorEvent: 'error',
   /** A relay stream joins the server as one more connection (tls.Server accepts any Duplex). */
   connectionEvent: 'connection',
+  closeEvent: 'close',
 })
 /** The LAN bind's, mDNS's and the relay link's states as the settings page shows them. */
 export const LINK_STATE = Object.freeze({ off: 'off', starting: 'starting', on: 'on', failed: 'failed', unavailable: 'unavailable' })
@@ -252,6 +254,13 @@ export const MDNS = Object.freeze({
   maxPointerHops: 16,
   labelSeparator: '.',
   messageEvent: 'message',
+  textEncoding: 'utf8',
+  u16Bytes: 2,
+  u32Bytes: 4,
+  srvPriority: 0,
+  srvWeight: 0,
+  /** RFC 6762 §6: a shared answer waits a random 20–120 ms. */
+  answerDelayMs: Object.freeze({ min: 20, max: 120 }),
 })
 
 /**
@@ -268,6 +277,15 @@ export const RELAY = Object.freeze({
   signedPrefix: 'fishball-relay-host-v1:',
   signedSeparator: ':',
   binaryType: 'arraybuffer',
+  /** ECDSA signature encoding of the hello (DER), as design §6.4 states for the relay. */
+  signatureEncoding: 'der',
+  /** Streams accepted at once: far above one phone's needs, a bound on a misbehaving relay. */
+  maxStreams: 32,
+  /** A write waits while the socket holds more than this, checking every `drainPollMs`. */
+  sendBufferBytes: 1048576,
+  drainPollMs: 10,
+  /** WebSocket readyState OPEN: past it (closing, closed) a write no longer waits. */
+  openState: 1,
   backoff: Object.freeze({ firstMs: 1000, factor: 2, maxMs: 60000 }),
   /** A relay base URL must not carry a comma: it is one item of the QR's comma-joined list. */
   forbiddenChar: ',',

@@ -9,16 +9,20 @@
  * `createPhoneLink(deps)` → `{configure(plan | undefined), endpoints(), gate(), identity(), status(), close()}`;
  * `plan` = `{mode, relayUrl}` (relayUrl: a usable URL or null). Every change runs on one serial chain.
  */
+import { Socket } from 'node:net'
+import { HTTP_STATUS } from '../../mcp-schema/index.js'
 import { diagnosticOf } from '../errors.js'
+import { URL_BASE } from '../mcp/http/constants.js'
+import { SILENT_LOGGER } from '../mcp/oauth/constants.js'
 import { serialChain } from '../serial.js'
 import { lanAddresses } from './addresses.js'
 import { ENDPOINT_TYPE, LINK_STATE, LOG, MODE_USES, PHONE_LISTENER, QR } from './constants.js'
 import { phoneGateFor } from './gate.js'
 
-const SILENT_LOGGER = Object.freeze({ warn() {} })
-const URL_BASE = 'http://phone.invalid'
-const NOT_FOUND = 404
 const sameList = (a, b) => a.length === b.length && a.every((value, index) => value === b[index])
+const NO_ADDRESSES = Object.freeze([])
+/** The LAN side in a state without a bind. */
+const lanAt = (state) => Object.freeze({ state, port: null, addresses: NO_ADDRESSES })
 
 /** The route of a request path, or undefined (a URL that cannot be parsed has none). */
 function routeOf(routes, url) {
@@ -40,7 +44,9 @@ export function createPhoneLink({ identity: identityStore, createServer, routes,
   let identity
   let server
   let mode = null
-  let lan = Object.freeze({ state: LINK_STATE.off, port: null, addresses: Object.freeze([]) })
+  let lan = lanAt(LINK_STATE.off)
+  /** Sockets the LAN bind accepted (relay streams are Duplexes, not sockets), ended when the bind closes. */
+  const lanSockets = new Set()
   let relay
   let watch
   let gate
@@ -50,11 +56,21 @@ export function createPhoneLink({ identity: identityStore, createServer, routes,
     marks.mark(req)
     const route = routeOf(routes, req.url)
     if (route === undefined) {
-      res.statusCode = NOT_FOUND
+      res.statusCode = HTTP_STATUS.notFound
       res.end()
       return
     }
     route(req, res)
+  }
+
+  function makeServer() {
+    const made = createServer({ key: identity.key, cert: identity.cert }, dispatch)
+    made.on(PHONE_LISTENER.connectionEvent, (socket) => {
+      if (!(socket instanceof Socket)) return
+      lanSockets.add(socket)
+      socket.once(PHONE_LISTENER.closeEvent, () => lanSockets.delete(socket))
+    })
+    return made
   }
 
   /** Listens on `port`; resolves the bound port or rejects with the listen error. */
@@ -66,6 +82,16 @@ export function createPhoneLink({ identity: identityStore, createServer, routes,
     server.listen(port, PHONE_LISTENER.bindHost)
   })
 
+  /**
+   * Stops listening on the LAN. Its open connections (an MCP listen stream lives an hour) are ended
+   * first, since `close()` waits for them and would hold the chain; relay streams are left alone.
+   */
+  async function closeLan() {
+    for (const socket of lanSockets) socket.destroy()
+    lanSockets.clear()
+    if (server?.listening) await new Promise((resolve) => server.close(() => resolve()))
+  }
+
   async function bindLan() {
     if (lan.state === LINK_STATE.on) return
     let port
@@ -75,12 +101,18 @@ export function createPhoneLink({ identity: identityStore, createServer, routes,
       if (identity.port === null || error?.code !== PHONE_LISTENER.portInUse) throw error
       port = await listen(PHONE_LISTENER.anyPort)
     }
-    if (port !== identity.port) {
-      await identityStore.savePort(port)
-      identity = await identityStore.load()
+    try {
+      if (port !== identity.port) {
+        await identityStore.savePort(port)
+        identity = await identityStore.load()
+      }
+      lan = Object.freeze({ state: LINK_STATE.on, port, addresses: lanAddresses(interfaces()) })
+      await mdns.configure(Object.freeze({ instanceId: identity.instanceId, port, addresses: lan.addresses }))
+    } catch (error) {
+      // Never bound while reported failed: the next attempt would find the port still listening.
+      await closeLan()
+      throw error
     }
-    lan = Object.freeze({ state: LINK_STATE.on, port, addresses: lanAddresses(interfaces()) })
-    await mdns.configure(Object.freeze({ instanceId: identity.instanceId, port, addresses: lan.addresses }))
     watch = timers.setInterval(() => { void chain(refreshAddresses) }, PHONE_LISTENER.addressRefreshMs)
     watch?.unref?.()
   }
@@ -97,13 +129,19 @@ export function createPhoneLink({ identity: identityStore, createServer, routes,
     timers.clearInterval(watch)
     watch = undefined
     await mdns.configure(undefined)
-    if (server?.listening) await new Promise((resolve) => server.close(() => resolve()))
-    lan = Object.freeze({ state: LINK_STATE.off, port: null, addresses: Object.freeze([]) })
+    await closeLan()
+    lan = lanAt(LINK_STATE.off)
   }
 
   function closeRelay() {
     relay?.close()
     relay = undefined
+  }
+
+  /** Hands a relay stream to the server; one that arrives after the server is gone is ended. */
+  function accept(duplex) {
+    if (server === undefined) duplex.destroy()
+    else server.emit(PHONE_LISTENER.connectionEvent, duplex)
   }
 
   async function stop() {
@@ -117,19 +155,17 @@ export function createPhoneLink({ identity: identityStore, createServer, routes,
   async function apply(plan) {
     if (plan === undefined) return stop()
     identity ??= await identityStore.load()
-    server ??= createServer({ key: identity.key, cert: identity.cert }, dispatch)
+    server ??= makeServer()
     mode = plan.mode
     if (MODE_USES.lan.includes(plan.mode)) {
       try { await bindLan() } catch (error) {
         logger.warn(LOG.format, LOG.lanFailed, diagnosticOf(error))
-        lan = Object.freeze({ state: LINK_STATE.failed, port: null, addresses: Object.freeze([]) })
+        lan = lanAt(LINK_STATE.failed)
       }
     } else await unbindLan()
     const relayUrl = MODE_USES.relay.includes(plan.mode) ? plan.relayUrl : null
     if (relay !== undefined && relay.url !== relayUrl) closeRelay()
-    if (relayUrl !== null && relay === undefined) {
-      relay = createRelay({ url: relayUrl, identity, accept: (duplex) => server?.emit(PHONE_LISTENER.connectionEvent, duplex) })
-    }
+    if (relayUrl !== null && relay === undefined) relay = createRelay({ url: relayUrl, identity, accept })
   }
 
   const relayState = () => (relay?.status() ?? (mode !== null && MODE_USES.relay.includes(mode) ? LINK_STATE.unavailable : LINK_STATE.off))

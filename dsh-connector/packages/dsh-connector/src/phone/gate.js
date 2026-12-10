@@ -9,7 +9,7 @@
  * Per-entry limits (`admit`) stay DSH's gate's: one budget per token whichever door it uses.
  */
 import { createRequestGate } from '../mcp/http/index.js'
-import { PHONE_LISTENER } from './constants.js'
+import { PHONE_LISTENER, QR } from './constants.js'
 
 export function createRequestMarks() {
   const marked = new WeakSet()
@@ -24,13 +24,13 @@ export const virtualHostOf = (instanceId) => instanceId + PHONE_LISTENER.virtual
 
 /**
  * The phone listener's own gate: TLS, the LAN addresses on the listener port (exact authorities) and
- * the relay's virtual host are trusted; loopback is trusted by the gate's own rule.
+ * the relay's virtual host are trusted. Loopback names (and the wildcard bind address) also pass, by
+ * the gate's own rule: only this computer can dial them, so they open nothing to the LAN.
  * @param view - `{instanceId, port, addresses}`
  * @param facts - `{approvalPort, now}` of DSH's listener facts
  */
 export function phoneGateFor({ instanceId, port, addresses }, { approvalPort, now }) {
-  const sep = ':'
-  const trustedHosts = [...(port === null ? [] : addresses.map((address) => address + sep + port)), virtualHostOf(instanceId)]
+  const trustedHosts = [...(port === null ? [] : addresses.map((address) => address + QR.hostPortSeparator + port)), virtualHostOf(instanceId)]
   return createRequestGate(Object.freeze({ host: PHONE_LISTENER.bindHost, secure: true, trustedHosts, approvalPort, now }))
 }
 

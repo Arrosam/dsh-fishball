@@ -164,7 +164,7 @@ function createKeyedQueue() {
  *   this client (C-WIRE / C-OAUTH-WEB know the approval port; design §5.5a item 8)
  * @param deps.now - injected clock
  * @param deps.logger - background log
- * @returns `{register(handler), formRoute(path, handler), handleToken(req, res), handleProtectedResource(req, res),
+ * @returns `{register(handler), formRoute(path, handler), grantRoute(path, grantTypes), handleToken(req, res), handleProtectedResource(req, res),
  *   handleAuthorizationServer(req, res), routes}`: `register` is the K1b `GrantRegistry`; `routes`
  *   are the three DSH `WebRoute`s (exact) for `webServer.register`; `formRoute` builds one more
  *   route on the same pipeline with a fixed handler (the phone redemption).
@@ -319,6 +319,19 @@ export function createTokenEndpoint({ gate, failureLimiter, tokenStore, tokenReg
     const fixed = Object.freeze({ handler })
     return Object.freeze({ kind: ROUTE_KIND, path, handler: guarded(serveForm(() => fixed)) })
   }
+  /**
+   * The token route limited to `grantTypes` (the phone listener serves client_credentials renewal
+   * only, docs/design/connector-mcp-qr/zero-config-pairing.md §3.1): another grant type is
+   * `unsupported_grant_type`, as an unregistered one is; everything else is the token route's.
+   * @returns a WebRoute (exact)
+   */
+  function grantRoute(path, grantTypes) {
+    const handlerOf = (form) => {
+      const grantType = form[GRANT_DISPATCH.formField]
+      return grantType === undefined || grantTypes.includes(grantType) ? grantHandlerOf(form) : { error: OAUTH_ERROR.unsupportedGrantType }
+    }
+    return Object.freeze({ kind: ROUTE_KIND, path, handler: guarded(serveForm(handlerOf)) })
+  }
   const handleProtectedResource = guarded((req, res, origin) => writeJson(res, HTTP_STATUS.ok, {}, protectedResourceMetadata(origin)))
   const handleAuthorizationServer = guarded((req, res, origin) =>
     writeJson(res, HTTP_STATUS.ok, {}, authorizationServerMetadata(origin, approvalOrigin(req, origin))))
@@ -326,6 +339,7 @@ export function createTokenEndpoint({ gate, failureLimiter, tokenStore, tokenReg
   return Object.freeze({
     register,
     formRoute,
+    grantRoute,
     handleToken,
     handleProtectedResource,
     handleAuthorizationServer,

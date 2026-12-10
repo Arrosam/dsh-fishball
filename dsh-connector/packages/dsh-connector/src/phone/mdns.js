@@ -14,14 +14,11 @@
  */
 import { diagnosticOf } from '../errors.js'
 import { serialChain } from '../serial.js'
-import { LINK_STATE, LOG, MDNS, QR } from './constants.js'
+import { SILENT_LOGGER } from '../mcp/oauth/constants.js'
+import { LINK_STATE, LOG, MDNS, PHONE_LISTENER, QR } from './constants.js'
 
-const SILENT_LOGGER = Object.freeze({ warn() {} })
-const U16 = 2
-const U32 = 4
-const IPV4_BYTES = 4
-const SOCKET_ERROR = 'error'
-const SRV_FIXED = Object.freeze({ priority: 0, weight: 0 })
+const { u16Bytes: U16, u32Bytes: U32 } = MDNS
+const SOCKET_ERROR = PHONE_LISTENER.errorEvent
 const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 
 /** A DNS name as labels (no compression). */
@@ -58,13 +55,14 @@ export function responsePacket({ instanceId, port, addresses }, ttlOverride = un
   const T = MDNS.type
   const names = serviceNames(instanceId)
   const ttl = (own) => ttlOverride ?? own
+  // TXT `v` is the pairing format's version on purpose: an app that knows QR v2 knows this service.
   const txt = Buffer.concat([[MDNS.txt.version, QR.version], [MDNS.txt.id, instanceId]].map(([key, value]) => {
     const entry = Buffer.from(key + MDNS.txtAssign + value)
     return Buffer.concat([Buffer.from([entry.length]), entry])
   }))
   const records = [
     resourceRecord(names.service, T.ptr, false, ttl(MDNS.otherTtlS), encodeName(names.instance)),
-    resourceRecord(names.instance, T.srv, true, ttl(MDNS.hostTtlS), Buffer.concat([u16(SRV_FIXED.priority), u16(SRV_FIXED.weight), u16(port), encodeName(names.host)])),
+    resourceRecord(names.instance, T.srv, true, ttl(MDNS.hostTtlS), Buffer.concat([u16(MDNS.srvPriority), u16(MDNS.srvWeight), u16(port), encodeName(names.host)])),
     resourceRecord(names.instance, T.txt, true, ttl(MDNS.otherTtlS), txt),
     ...addresses.map((address) => resourceRecord(names.host, T.a, true, ttl(MDNS.hostTtlS), Buffer.from(address.split(MDNS.labelSeparator).map(Number)))),
   ]
@@ -89,13 +87,13 @@ function readName(packet, offset) {
       continue
     }
     if (at + 1 + length > packet.length) return undefined
-    labels.push(packet.toString('utf8', at + 1, at + 1 + length))
+    labels.push(packet.toString(MDNS.textEncoding, at + 1, at + 1 + length))
     at += 1 + length
   }
   return undefined
 }
 
-/** The questions of a query packet `[{name, type}]`; a response or a malformed packet has none. */
+/** The questions of a query packet `[{name, type, unicast}]` (`unicast`: the QU bit); a response or a malformed packet has none. */
 export function questionsOf(packet) {
   if (packet.length < MDNS.headerBytes || (packet.readUInt16BE(U16) & MDNS.queryFlagMask) !== 0) return []
   const count = packet.readUInt16BE(U16 * 2)
@@ -104,7 +102,7 @@ export function questionsOf(packet) {
   for (let index = 0; index < count; index += 1) {
     const read = readName(packet, at)
     if (read === undefined || read.next + U16 * 2 > packet.length) return []
-    questions.push({ name: read.name, type: packet.readUInt16BE(read.next) })
+    questions.push({ name: read.name, type: packet.readUInt16BE(read.next), unicast: (packet.readUInt16BE(read.next + U16) & MDNS.unicastResponse) !== 0 })
     at = read.next + U16 * 2
   }
   return questions
@@ -125,6 +123,7 @@ export function asksFor(question, instanceId) {
  * @param deps.logger - `{warn}`
  */
 export function createMdnsResponder({ createSocket, timers = globalThis, logger = SILENT_LOGGER }) {
+  const warn = (error) => logger.warn(LOG.format, LOG.mdnsFailed, diagnosticOf(error))
   const chain = serialChain()
   let service
   let socket
@@ -137,26 +136,37 @@ export function createMdnsResponder({ createSocket, timers = globalThis, logger 
       try {
         socket.setMulticastInterface(address)
         await new Promise((resolve, reject) => socket.send(packet, MDNS.port, MDNS.group, (error) => (error ? reject(error) : resolve())))
-      } catch (error) { logger.warn(LOG.format, LOG.mdnsFailed, diagnosticOf(error)) }
+      } catch (error) { warn(error) }
     }
   }
 
   async function open(next) {
     const opened = createSocket({ type: MDNS.socketType, reuseAddr: true })
-    opened.on(MDNS.messageEvent, (packet) => {
-      if (service !== undefined && socket === opened && questionsOf(packet).some((question) => asksFor(question, service.instanceId))) {
-        void send(responsePacket(service), service.addresses)
-      }
+    // RFC 6762: a QU question (or a query from a port other than 5353) is answered to the asker
+    // directly; others on the group. The shared PTR answer waits a random 20–120 ms (§6), so many
+    // responders do not answer in the same instant.
+    opened.on(MDNS.messageEvent, (packet, from) => {
+      const current = service
+      if (current === undefined || socket !== opened) return
+      const asked = questionsOf(packet).filter((question) => asksFor(question, current.instanceId))
+      if (asked.length === 0) return
+      const unicast = from?.port !== MDNS.port || asked.some((question) => question.unicast)
+      const delayMs = MDNS.answerDelayMs.min + Math.floor(Math.random() * (MDNS.answerDelayMs.max - MDNS.answerDelayMs.min))
+      timers.setTimeout(() => {
+        if (service !== current) return
+        if (unicast) opened.send(responsePacket(current), from.port, from.address, (error) => { if (error) warn(error) })
+        else void send(responsePacket(current), current.addresses)
+      }, delayMs)
     })
     await new Promise((resolve, reject) => {
       opened.once(SOCKET_ERROR, reject)
       opened.bind(MDNS.port, () => { opened.off(SOCKET_ERROR, reject); resolve() })
     })
     // Errors after the bind (an interface gone) are logged, never thrown into the host.
-    opened.on(SOCKET_ERROR, (error) => logger.warn(LOG.format, LOG.mdnsFailed, diagnosticOf(error)))
+    opened.on(SOCKET_ERROR, (error) => warn(error))
     opened.setMulticastTTL(MDNS.multicastTtl)
     for (const address of next.addresses) {
-      try { opened.addMembership(MDNS.group, address) } catch (error) { logger.warn(LOG.format, LOG.mdnsFailed, diagnosticOf(error)) }
+      try { opened.addMembership(MDNS.group, address) } catch (error) { warn(error) }
     }
     socket = opened
   }
@@ -186,7 +196,7 @@ export function createMdnsResponder({ createSocket, timers = globalThis, logger 
       try {
         await open(next)
       } catch (error) {
-        logger.warn(LOG.format, LOG.mdnsFailed, diagnosticOf(error))
+        warn(error)
         state = LINK_STATE.failed
         return
       }

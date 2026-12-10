@@ -45,7 +45,7 @@ A second HTTPS server owned by the connector, **separate from DSH's web listener
 
 | Rule | Value |
 |---|---|
-| Serves | `POST /api/agent/mcp` (MCP), `POST /api/agent/oauth/token` (hourly `client_credentials` renewal), `POST /api/agent/oauth/pair` (the pairing exchange, §5). Every other path: `404`. **The Web GUI, the approval page and every other `/api` route are never on it.** |
+| Serves | `POST /api/agent/mcp` (MCP), `POST /api/agent/oauth/token` (hourly renewal; **`client_credentials` only**, other grant types are `unsupported_grant_type`), `POST /api/agent/oauth/pair` (the pairing exchange, §5). Every other path: `404`. **The Web GUI, the approval page and every other `/api` route are never on it.** |
 | Handlers | The very same route handlers DSH's listener runs (one MCP endpoint, one token pipeline: limits, failure limiter, presence, sessions are shared). Only the Host rule differs (§3.3) |
 | Bind | `0.0.0.0` (all IPv4 interfaces) while the connection mode includes the LAN; the port is chosen by the OS on first use and then kept (stored with the identity) so a saved phone keeps finding it; if it is taken later a new one is chosen and stored |
 | TLS | Always. Self-signed certificate (§3.2). Also satisfies Android 9+’s ban on cleartext HTTP |
@@ -73,6 +73,8 @@ listener the connector instead accepts, automatically:
 - `<each current LAN IPv4>:<listener port>` (exact authority), and
 - `<instance id>.fishball.invalid` (the relay’s virtual host, §6; `.invalid` is reserved and never resolves).
 
+Loopback names also pass (the shared gate’s rule); only this computer can dial them.
+
 The rule applies only to requests that arrived on the phone listener (they are marked by the listener itself,
 not by any header a client could forge), so DSH’s own listener keeps its rule. `Origin` is still refused
 (a browser cannot use this door, and it also cannot complete a TLS handshake with a self-signed key). The
@@ -96,7 +98,10 @@ While the listener is bound, the connector answers mDNS (RFC 6762/6763) on `224.
 | TXT | `v=2`, `id=<instance id>` |
 | A | each LAN address |
 
-It announces on start and after an address change, answers queries, and says goodbye (TTL 0) on close.
+It announces on start and after an address change, answers queries (QU questions and queries from a
+port other than 5353 unicast to the asker, others on the group after a random 20–120 ms), and says
+goodbye (TTL 0) on close. Known simplifications: every answer lists the A records of all interfaces,
+and an address change re-announces the whole service (goodbye, then announce) rather than only its A records.
 mDNS is **only for re-discovery** after a DHCP change (Android `NsdManager`); the QR never carries a `.local`
 name, because Android resolves those inconsistently. An mDNS failure (port 5353 unavailable) is reported in
 the state and does not stop the listener.
@@ -147,9 +152,9 @@ redemption.
 |---|---|
 | Form | `client_id` = the phone’s new agent id (`fbm-<random>`, 1–64 of `[A-Za-z0-9_-]`), `code` = the QR’s code |
 | No code / no valid id | 400 `invalid_request` / 401 `invalid_client`, not counted |
-| id already held by another agent of this DSH | 400 `invalid_grant` (`id-taken`), not counted, the code is **not** used up |
 | Unknown, expired or used code | 400 `invalid_grant`, **counted** by the failure limiter (a guess) |
-| Valid code | The code is used up **at once** (before any await: a race has one winner); a phone token entry **Fishball Mobile** is created (so no entry exists for a QR nobody scanned), the id is bound to it as a machine pair, and an access token is issued exactly as `client_credentials` issues one |
+| id already held by another agent of this DSH | 400 `invalid_grant` (`id-taken`), not counted; the code is put back, still usable. Judged after the code, so only a code holder learns whether an id exists |
+| Valid code | The code is used up **at once** (before any await: a race has one winner) and is *in flight* until the exchange settles (the listener stays open; its expiry no longer removes it); a phone token entry **Fishball Mobile** is created (so no entry exists for a QR nobody scanned), the id is bound to it as a machine pair, and an access token is issued exactly as `client_credentials` issues one |
 | Success | 200, `no-store`: `access_token`, `token_type`, `expires_in`, `scope`, `client_id`, `name`, `mcp_url`, and **`client_secret`** = the long-term `dsht_` token, returned this once over the pinned TLS |
 | A failure after the entry was made | The entry is removed again; 500 |
 
@@ -203,14 +208,16 @@ All messages on WebSocket (`wss://`), base URL `R` = `phone.relayUrl` or the bui
 |---|---|---|
 | 1 | DSH → relay | connect `R/v1/host?id=<instance id>` (control socket) |
 | 2 | relay → DSH | text `{"t":"challenge","nonce":"<b64url>"}` |
-| 3 | DSH → relay | text `{"t":"hello","spki":"<b64url DER SPKI>","sig":"<b64url ECDSA-SHA256 over 'fishball-relay-host-v1:<id>:<nonce>'>"}` |
+| 3 | DSH → relay | text `{"t":"hello","spki":"<b64url DER SPKI>","sig":"<b64url ECDSA-SHA256, DER-encoded (ASN.1 SEQUENCE r, s), over the UTF-8 text 'fishball-relay-host-v1:<id>:<nonce>'>"}` |
 | 4 | relay | binds `id` → `spki` on first use (TOFU) and refuses another key later; answers `{"t":"ready"}` |
 | 5 | phone → relay | connect `R/v1/connect?id=<instance id>` (binary) |
 | 6 | relay → DSH | `{"t":"open","stream":"<unguessable id>"}` on the control socket |
 | 7 | DSH → relay | connect `R/v1/accept?id=<instance id>&stream=<stream>` (binary); the relay splices it to the phone’s socket |
 | 8 | both | the phone’s pinned TLS + HTTP/1.1 run through the splice |
 
-The connector reconnects the control socket with a backoff (1 s doubling to 60 s) while the relay is wanted.
+The connector reconnects the control socket with a backoff (1 s doubling to 60 s) while the relay is wanted,
+accepts at most 32 streams at once, applies send backpressure (1 MiB per stream) and ends every stream when
+the link closes.
 Relay-side limits (streams per id, bytes, idle time) belong to the relay service.
 
 ---
@@ -222,12 +229,12 @@ Relay-side limits (streams per id, bytes, idle time) belong to the relay service
 | Pair phone always enabled | done | `client.js` |
 | Identity store, self-signed cert, fingerprint | done | `identity.js`, `cert.js` |
 | Address enumeration | done | `addresses.js` |
-| Phone listener (routes, Host rule, lifecycle) | done | `listener.js`, `gate.js` |
+| Phone listener (routes, Host rule, lifecycle) | done | `link.js`, `gate.js` |
 | mDNS responder | done | `mdns.js` |
 | One-time codes + exchange | done | `codes.js`, `exchange.js` |
 | QR v2 | done | `qr.js` |
 | Connection mode setting + selection | done | `src/settings`, `link.js`, Phone card |
-| Relay client (control + accept sockets, TLS splice) | done, tested against a fake relay | `relay.js` |
+| Relay client (control + accept sockets, TLS splice) | done; unit-tested with a fake WebSocket (no relay service exists yet) | `relay.js` |
 | **Relay service** (the server of §6.4) and its default URL | **remaining** | a separate deployable |
 | Phone app (contract §8) | remaining (App milestone) | Android repo |
 | IPv6 endpoints | not planned for Phase 1 | — |
@@ -272,3 +279,7 @@ Relay-side limits (streams per id, bytes, idle time) belong to the relay service
 
 - **O1** Keep the M3 Cloudflare tunnel card (Advanced → Phone) or remove it now that the QR no longer uses it?
 - **O2** Who hosts the relay service and at which URL (the built-in default)?
+- **O3** Any enabled phone entry keeps the phone listener open, so after an upgrade an entry made by M3’s
+  tunnel flow also opens it at start (and may trigger the firewall prompt without a Pair phone press).
+  No M3 phone app was shipped, so such entries exist only in labs; keep, or count only entries made by
+  the exchange?

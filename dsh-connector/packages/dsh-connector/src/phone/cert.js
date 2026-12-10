@@ -11,14 +11,17 @@ import { IDENTITY } from './constants.js'
 
 /** DER tags and object identifiers (X.690, RFC 5280, RFC 5758). */
 const DER = Object.freeze({
-  integer: 0x02, bitString: 0x03, oid: 0x06, utf8String: 0x0c, generalizedTime: 0x18, sequence: 0x30, set: 0x31,
+  integer: 0x02, bitString: 0x03, oid: 0x06, utf8String: 0x0c, utcTime: 0x17, generalizedTime: 0x18, sequence: 0x30, set: 0x31,
   explicitVersion: 0xa0, version3: 2, longLengthFlag: 0x80, shortLengthMax: 0x7f, byteBits: 8, byteMask: 0xff,
   signBit: 0x80, positiveMask: 0x7f, noUnusedBits: 0,
+  /** A serial's first byte is set into 0x40–0x7f: positive and non-zero, so its INTEGER is minimal DER (strict parsers such as BoringSSL refuse a needless leading zero). */
+  serialFirstBit: 0x40,
   oidEcdsaSha256: '2a8648ce3d040302',
   oidCommonName: '550403',
   hex: 'hex',
-  /** GeneralizedTime of "now": YYYYMMDDHHMMSSZ (ISO without separators and fraction). */
+  /** YYYYMMDDHHMMSSZ: ISO without separators and fraction; UTCTime drops the century (RFC 5280 §4.1.2.5: UTCTime through 2049). */
   isoStrip: /[-:T]|\.\d+/g,
+  centuryChars: 2,
   pemLabel: 'CERTIFICATE',
   pemLineChars: 64,
 })
@@ -38,8 +41,8 @@ const oid = (hex) => tlv(DER.oid, Buffer.from(hex, DER.hex))
 /** A non-negative INTEGER: a leading zero byte when the top bit is set. */
 const integer = (bytes) => tlv(DER.integer, bytes[0] & DER.signBit ? Buffer.concat([Buffer.alloc(1), bytes]) : bytes)
 const name = (commonName) => sequence(tlv(DER.set, sequence(oid(DER.oidCommonName), tlv(DER.utf8String, Buffer.from(commonName)))))
-const time = (text) => tlv(DER.generalizedTime, Buffer.from(text))
-const generalizedTimeOf = (date) => date.toISOString().replace(DER.isoStrip, '')
+const generalizedTime = (text) => tlv(DER.generalizedTime, Buffer.from(text))
+const utcTime = (date) => tlv(DER.utcTime, Buffer.from(date.toISOString().replace(DER.isoStrip, '').slice(DER.centuryChars)))
 
 /** PEM armour of a DER certificate (RFC 7468). */
 function pemOf(der) {
@@ -54,7 +57,7 @@ function pemOf(der) {
  */
 export function selfSignedCertificate({ privateKey, publicKey }, now) {
   const serial = randomBytes(IDENTITY.serialBytes)
-  serial[0] &= DER.positiveMask
+  serial[0] = (serial[0] & DER.positiveMask) | DER.serialFirstBit
   const algorithm = sequence(oid(DER.oidEcdsaSha256))
   const subject = name(IDENTITY.commonName)
   const tbs = sequence(
@@ -62,7 +65,8 @@ export function selfSignedCertificate({ privateKey, publicKey }, now) {
     integer(serial),
     algorithm,
     subject,
-    sequence(time(generalizedTimeOf(now)), time(IDENTITY.notAfter)),
+    // notBefore a day early, so a phone whose clock is behind still sees a valid range.
+    sequence(utcTime(new Date(now.getTime() - IDENTITY.backdateMs)), generalizedTime(IDENTITY.notAfter)),
     subject,
     publicKey.export(IDENTITY.spkiExport),
   )

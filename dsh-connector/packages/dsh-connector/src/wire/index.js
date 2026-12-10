@@ -33,7 +33,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import https from 'node:https'
 import { hostname, networkInterfaces, tmpdir } from 'node:os'
 import { resolve } from 'node:path'
-import { APPROVAL_LISTENER, HOSTS, PATHS } from '../../mcp-schema/index.js'
+import { APPROVAL_LISTENER, GRANT, HOSTS, PATHS } from '../../mcp-schema/index.js'
 import { createContributions } from '../contrib/index.js'
 import { diagnosticOf } from '../errors.js'
 import { HOSTED_SERVICE, createHostedTokens, openHostedStore } from '../hosted/index.js'
@@ -305,10 +305,14 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
     }))
     phoneLink = createPhoneLink({
       identity: phoneIdentity, createServer: https.createServer, marks, interfaces: networkInterfaces,
-      routes: new Map([[PATHS.mcp, endpoint.handler], [PATHS.token, tokenEndpoint.handleToken], [PATHS.pairExchange, exchangeRoute.handler]]),
+      routes: new Map([
+        [PATHS.mcp, endpoint.handler],
+        [PATHS.token, tokenEndpoint.grantRoute(PATHS.token, [GRANT.clientCredentials]).handler],
+        [PATHS.pairExchange, exchangeRoute.handler],
+      ]),
       mdns: createMdnsResponder({ createSocket, logger }),
       createRelay: (options) => createRelayLink({ WebSocket: globalThis.WebSocket, ...options, logger }),
-      facts: Object.freeze({ approvalPort, now: Date.now }), logger,
+      facts: Object.freeze({ approvalPort, now: facts.now }), logger,
     })
     phone = createPhone({
       readSettings: settings.read, tokens, hostTrust: createHostTrust(facts),
