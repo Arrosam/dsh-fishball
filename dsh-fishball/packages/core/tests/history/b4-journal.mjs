@@ -20,7 +20,7 @@ import { REQ as DUR, assertDurableOrder, assertSwapOrder, contentOf, exists, his
 /** §2.3 and the B4 interface spec, restated; never read from the implementation. */
 const REQ = Object.freeze({
   /** The success path in order (§2.10 "States"). */
-  success: Object.freeze(['pending', 'planned', 'archived', 'archive-verified', 'fenced', 'successor-staged',
+  success: Object.freeze(['pending', 'planned', 'archived', 'archive-verified', 'fenced', 'backed-up', 'successor-staged',
     'published', 'done']),
   /** No transition entry; nothing leaves rolled-back or paused, not even a same-state update. */
   terminal: Object.freeze(['done', 'rolled-back', 'paused']),
@@ -39,7 +39,7 @@ const REQ = Object.freeze({
   pointerMaxChars: 4096,
   /** A pointer with a usable sessionId but an invalid generation or manifest fails closed with this reason (owner 2026-12-06). */
   pointerFields: 'pointer-fields',
-  layout: Object.freeze({ history: 'history', journal: 'journal.json', manifest: 'manifest.json', seqMap: 'seqmap.json', separator: '/' }),
+  layout: Object.freeze({ history: 'history', journal: 'journal.json', manifest: 'manifest.json', seqMap: 'seqmap.json', backup: 'backup', separator: '/' }),
   fishball: 'fishball',
   pointerFile: 'chat.json',
   prevSuffix: '.prev',
@@ -126,17 +126,16 @@ export function registerJournalCases() {
     })
   }
   for (const g of [0, 1, 12]) {
-    tempCase('HT-JNL-EP-02', 'generation ' + g, 'paths(' + g + ') (folder, journal, manifest, seqMap) and manifestRef(' + g + ') name <directory>/history/' + g + '/…; the store is frozen', async (root) => {
+    tempCase('HT-JNL-EP-02', 'generation ' + g, 'paths(' + g + '), manifestRef(' + g + ') and backupPath(' + g + ', name) name <directory>/history/' + g + '/…; the store is frozen', async (root) => {
       const { store, directory } = await storeIn(root)
       const folder = path.join(directory, REQ.layout.history, String(g))
       assert.ok(Object.isFrozen(store))
-      // No backup is written any more (owner decision after review 4), so a backup path is not part of the contract.
-      const { folder: at, journal, manifest, seqMap } = store.paths(g)
-      assert.deepEqual({ folder: at, journal, manifest, seqMap }, {
+      assert.deepEqual({ ...store.paths(g) }, {
         folder, journal: path.join(folder, REQ.layout.journal), manifest: path.join(folder, REQ.layout.manifest),
-        seqMap: path.join(folder, REQ.layout.seqMap),
+        seqMap: path.join(folder, REQ.layout.seqMap), backup: path.join(folder, REQ.layout.backup),
       })
       assert.equal(store.manifestRef(g), [REQ.layout.history, g, REQ.layout.manifest].join(REQ.layout.separator))
+      assert.equal(store.backupPath(g, REQ.pointerFile), path.join(folder, REQ.layout.backup, REQ.pointerFile))
     })
   }
 
@@ -408,7 +407,7 @@ export function registerJournalCases() {
     })
   }
 
-  // ============================================================== manifest, seqmap (EP)
+  // ============================================================== manifest, seqmap, backup (EP)
   const DOCS = [
     ['manifest', MANIFEST, (store, value) => store.writeManifest(value), (store) => store.readManifest(MANIFEST.generation), (store) => store.paths(MANIFEST.generation).manifest, { ...MANIFEST, current: '' }],
     ['seqmap', SEQMAP, (store, value) => store.writeSeqMap(MANIFEST.generation, value), (store) => store.readSeqMap(MANIFEST.generation), (store) => store.paths(MANIFEST.generation).seqMap, { ...SEQMAP, turns: undefined }],
