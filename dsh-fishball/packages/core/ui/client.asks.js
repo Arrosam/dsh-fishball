@@ -292,6 +292,21 @@ window.__ModuleLoader__.load({
       }
       return -1
     }
+    /**
+     * The draft's end in DSH's span coordinates, where every chip counts as one character: the
+     * clipboard draft's length less each chip's extra length. Known only when the draft's chips are
+     * this question's quote (at `at`, which must have been found) and reference chips: any other
+     * line in quote form may be another Quote chip of unknown extent, and then this answers undefined.
+     */
+    function spanEnd(draft, at, quoteText, chips) {
+      if (at < 0) return undefined
+      let lineStart = 0
+      for (const line of draft.split(Q_.newline)) {
+        if (line.startsWith(Q_.marker) && (lineStart < at || lineStart > at + quoteText.length)) return undefined
+        lineStart += line.length + Q_.newline.length
+      }
+      return draft.length - (quoteText.length - 1) - chips.reduce((sum, { length }) => sum + length - 1, 0)
+    }
     /** A call into DSH's input face: its answer, or false when it refused or threw (a draft being sent is read-only). */
     const tryInput = (call) => { try { return call() !== false } catch { return false } }
 
@@ -320,20 +335,24 @@ window.__ModuleLoader__.load({
         release(row) { if (draft.trim() === quoteTextOf(row.question).trim()) tryInput(() => inputActions.setDraft('')) },
         /**
          * An option pressed: its text is added at the end of the draft (the owner, 2026-12-10: decided
-         * for the end; DSH reports no collapsed caret, captureInsertion answers the draft's end for
-         * one, so "where the user left the cursor" is not knowable). A range the user selected is not
-         * replaced: the text goes right after it. A separator goes first when the draft holds text
-         * besides quotes. If the question is no longer quoted and cannot be quoted again (a draft
-         * being sent), nothing is typed: an unquoted text could never answer it. It answers nothing.
+         * for the end). A range the user selected is not replaced: the text goes right after it. A
+         * separator goes first when the draft holds text besides quotes. If the question is no longer
+         * quoted and cannot be quoted again (a draft being sent), nothing is typed: an unquoted text
+         * could never answer it. It answers nothing by itself.
          *
-         * DSH maps the draft's very end to the end of its last block by its own child count, which
-         * lands BEFORE text typed after a quote (seen on dev-1: a second option went between the
-         * quote and the first). So when the draft ends in plain text, its last character is replaced
-         * by itself plus the option text: an offset inside text maps exactly.
+         * Two DSH behaviours seen on dev-1 shape where it goes:
+         * - after an insertText, DSH still reports the caret where it was before it (right after the
+         *   quote), so a second option went between the quote and the first; the end is therefore
+         *   computed from the draft (`spanEnd`) whenever the draft is known to hold only this
+         *   question's quote and reference chips, and DSH's caret is used only otherwise;
+         * - DSH maps the draft's very end to the end of its last block by its own child count, which
+         *   lands before text that follows a quote chip; so when the draft ends in plain text, its
+         *   last character is replaced by itself plus the option text: an offset inside text maps exactly.
          */
         pick(row, label) {
+          const quoteText = quoteTextOf(row.question)
           const at = quoteAt(draft, row.question)
-          const rest = at < 0 ? draft : draft.slice(0, at) + draft.slice(at + quoteTextOf(row.question).length)
+          const rest = at < 0 ? draft : draft.slice(0, at) + draft.slice(at + quoteText.length)
           const answered = rest.split(Q_.newline).some((line) => line.trim() !== '' && !line.startsWith(Q_.marker))
           if (!quote(row)) return
           const text = (answered ? ASKS_UI.choiceSeparator : '') + label
@@ -341,16 +360,16 @@ window.__ModuleLoader__.load({
           // after it, another quote (a last line in quote form that is not this quote's last line
           // continued by text), or a reference chip. Rewriting a chip's last character would replace
           // the whole chip, so those take the plain end insertion.
-          const quoteEnd = at < 0 ? -1 : at + quoteTextOf(row.question).length
+          const quoteEnd = at < 0 ? -1 : at + quoteText.length
           const lastLineStart = draft.lastIndexOf(Q_.newline) + 1
           const continuesQuote = quoteEnd >= 0 && lastLineStart <= quoteEnd && draft.length > quoteEnd
           const otherQuoteEnds = draft.startsWith(Q_.marker, lastLineStart) && !continuesQuote
           const plainEnd = draft !== '' && quoteEnd !== draft.length && !otherQuoteEnds
             && !chips.some(({ offset, length }) => offset + length === draft.length)
           tryInput(() => {
-            const { start, end, draftRev } = inputActions.captureInsertion()
-            const atEnd = start === end && plainEnd && end > 0
-            return atEnd
+            const { start, end: caret, draftRev } = inputActions.captureInsertion()
+            const end = start === caret ? spanEnd(draft, at, quoteText, chips) ?? caret : caret
+            return start === caret && plainEnd && end > 0
               ? inputActions.insertText(draft.slice(-1) + text, { start: end - 1, end, draftRev })
               : inputActions.insertText(text, { start: end, end, draftRev })
           })
