@@ -137,7 +137,10 @@ window.__ModuleLoader__.load({
         `.${C.figure} button{display:block;max-width:100%;padding:0;border:0;background:none;cursor:zoom-in}`,
         `.${C.figure} img{display:block;width:auto;height:auto;max-width:100%;max-height:var(--fb-img-max);border-radius:6px;background:var(--dsw-alias-bg-layer-3);box-shadow:0 0 0 1px var(--dsw-alias-border-l3)}`,
         `.${C.figure} figcaption{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12)}`,
-        `.${C.viewer}{position:absolute;inset:0;z-index:90;display:grid;place-items:center;padding:24px;border:0;background:var(--dsw-alias-bg-mask-photo);cursor:zoom-out}`,
+        // The viewer fits the image whole inside the window, keeping its ratio. Its single grid cell is pinned to
+        // the viewer's box (minmax(0,1fr)): with an auto track the img's max-height:100% has no definite height
+        // to resolve against, so a taller-than-window image overflowed and was cut off.
+        `.${C.viewer}{position:absolute;inset:0;z-index:90;display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr);place-items:center;padding:24px;border:0;background:var(--dsw-alias-bg-mask-photo);cursor:zoom-out}`,
         `.${C.viewer} img{display:block;max-width:100%;max-height:100%;border-radius:8px;box-shadow:var(--dsw-shadow-lv3)}`,
         `.${C.answer}{margin-top:auto;display:grid;gap:8px;padding:10px 16px;border-top:1px solid color-mix(in srgb,var(--fb-edge) 55%,transparent);background:color-mix(in srgb,var(--fb-kind) 3%,var(--fb-surf));border-radius:0 0 13px 13px}`,
         `.${C.qLine}{display:flex;gap:8px;align-items:baseline}`,

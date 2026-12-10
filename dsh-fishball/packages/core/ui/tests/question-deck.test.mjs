@@ -1203,6 +1203,63 @@ deckCase('DECK-IMG-ST-01', 'viewer', 'R10 (+ the lead\'s update 6): clicking an 
   assert.equal(s.viewer, false, 'a click closes it')
 })
 
+/**
+ * v9 image display (relayed by the lead, 2026-12-11): the viewer shows the image whole — scaled down to fit the
+ * viewer's box with its aspect kept, never cut off — and never upscales a small one. EP of the image against the
+ * viewer box (taller, wider, smaller), each row closing by one of the two ways (Esc, click).
+ */
+const VIEW_FIT = Object.freeze({
+  rows: Object.freeze([
+    ['tall 400×3000', { url: svg(400, 3000, '#7a3'), width: 400, height: 3000 }, 'Escape', false],
+    ['wide 3000×400', { url: svg(3000, 400, '#37a'), width: 3000, height: 400 }, 'click', false],
+    ['small 120×80', { url: svg(120, 80, '#a37'), width: 120, height: 80 }, 'click', true],
+  ]),
+  /** Sub-pixel layout rounding allowed on edges and sizes. */
+  px: 1,
+})
+/** Page-side: the viewer img's rect and natural size, the viewer's rect and its rect clipped by every clipping ancestor and the viewport. */
+const VIEWER_FIT = String(function viewerFit() {
+  const v = document.querySelector('[data-fishball-deck-viewer]')
+  const i = v?.querySelector('img')
+  if (!v || !i || !i.complete || !i.naturalWidth) return null
+  const rect = (r) => ({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height })
+  const box = rect(v.getBoundingClientRect())
+  const visible = { left: Math.max(box.left, 0), top: Math.max(box.top, 0), right: Math.min(box.right, innerWidth), bottom: Math.min(box.bottom, innerHeight) }
+  for (let a = v.parentElement; a; a = a.parentElement) {
+    const cs = getComputedStyle(a)
+    if (cs.overflowX === 'visible' && cs.overflowY === 'visible') continue
+    const r = a.getBoundingClientRect()
+    visible.left = Math.max(visible.left, r.left); visible.top = Math.max(visible.top, r.top)
+    visible.right = Math.min(visible.right, r.right); visible.bottom = Math.min(visible.bottom, r.bottom)
+  }
+  return { img: rect(i.getBoundingClientRect()), natural: { width: i.naturalWidth, height: i.naturalHeight }, viewer: box, visible, objectFit: getComputedStyle(i).objectFit }
+})
+const inside = (inner, outer, px) => inner.left >= outer.left - px && inner.top >= outer.top - px && inner.right <= outer.right + px && inner.bottom <= outer.bottom + px
+for (const [row, image, close, natural] of VIEW_FIT.rows) {
+  deckCase('DECK-IMG-ST-02', row, 'R10 (v9 image display): a ' + row + ' image clicked → the viewer shows it whole: its img lies inside the viewer\'s rect and visible rect, rendered ratio = natural ratio' + (natural ? ', at its natural size (no upscaling)' : ', scaled down to fit') + '; ' + (close === 'Escape' ? 'Esc' : 'a click') + ' closes it', async (t) => {
+    const d = await opened(t, deckFrame([qCard([free('q', 'FBTEST-FIT?')], { context: 'FBTEST fit', images: [image] })]))
+    await d.clickOn(HOOK.figure + ' button')
+    let s = await until(d, (x) => x.viewer)
+    assert.equal(s.viewer, true, 'the viewer opened')
+    assert.ok(await d.wait('(' + VIEWER_FIT + ')() !== null'), 'the viewer image loads')
+    const m = await d.run('(' + VIEWER_FIT + ')()')
+    t.diagnostic(show(m))
+    assert.deepEqual(m.natural, { width: image.width, height: image.height }, 'natural size')
+    assert.ok(inside(m.img, m.viewer, VIEW_FIT.px), 'img inside the viewer: ' + show(m))
+    assert.ok(inside(m.img, m.visible, VIEW_FIT.px), 'img inside the viewer\'s visible rect: ' + show(m))
+    assert.ok(Math.abs(m.img.width - m.img.height * image.width / image.height) <= VIEW_FIT.px, 'aspect kept (width vs height·ratio): ' + show(m))
+    if (natural) {
+      assert.ok(Math.abs(m.img.width - image.width) <= VIEW_FIT.px && Math.abs(m.img.height - image.height) <= VIEW_FIT.px, 'natural size, not upscaled: ' + show(m))
+    } else {
+      assert.ok(m.img.width < image.width && m.img.height < image.height, 'scaled down: ' + show(m))
+    }
+    if (close === 'Escape') await d.key('Escape')
+    else await d.clickOn(HOOK.viewer)
+    s = await until(d, (x) => !x.viewer)
+    assert.equal(s.viewer, false, (close === 'Escape' ? 'Esc' : 'a click') + ' closes it')
+  })
+}
+
 // ============================================================================ R11 review rows
 for (const lang of ['en', 'zh']) {
   for (const [label, step] of [['task review', undefined], ['step review', { name: 'FBTEST second check', stage: 1, stages: 2 }]]) {
