@@ -10,6 +10,7 @@ import Schema from '@deepseek-ai/schemastery'
 import { APPROVAL_LISTENER } from '../../mcp-schema/constants.js'
 // The approval listener's own port bounds: the setting accepts exactly what it can bind.
 import { PORT_RANGE } from '../mcp/oauth-web/constants.js'
+import { CONNECTION_MODE } from '../phone/constants.js'
 import { SETTING, SETTING_TEXT } from './constants.js'
 
 /**
@@ -35,10 +36,13 @@ export const SETTINGS_SCHEMA = Object.freeze({
     // Optional, with no default: unset or whitespace-only uses the OS hostname.
     [SETTING.dshName[1]]: Schema.string().description(SETTING_TEXT.dshName).volatile(),
   }),
-  // Phone pairing (docs/design/connector-mcp-qr §3.3): optional, no defaults; empty means unset.
+  // Phone pairing (docs/design/connector-mcp-qr §3.3): the tunnel fields are optional, no defaults,
+  // empty means unset; `connection` defaults to automatic (zero-config-pairing.md §6.3).
   [SETTING.publicMcpUrl[0]]: Schema.object({
     [SETTING.publicMcpUrl[1]]: Schema.string().description(SETTING_TEXT.publicMcpUrl).volatile(),
     [SETTING.tunnelCredentialsFile[1]]: Schema.string().description(SETTING_TEXT.tunnelCredentialsFile).volatile(),
     [SETTING.cloudflared[1]]: Schema.string().description(SETTING_TEXT.cloudflared).volatile(),
+    [SETTING.connection[1]]: Schema.union(Object.values(CONNECTION_MODE)).default(CONNECTION_MODE.auto).description(SETTING_TEXT.connection).volatile(),
+    [SETTING.relayUrl[1]]: Schema.string().description(SETTING_TEXT.relayUrl).volatile(),
   }),
 })

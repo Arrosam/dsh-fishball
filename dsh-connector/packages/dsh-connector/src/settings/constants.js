@@ -34,6 +34,10 @@ export const SETTING = Object.freeze({
   publicMcpUrl: Object.freeze(['phone', 'publicMcpUrl']),
   tunnelCredentialsFile: Object.freeze(['phone', 'tunnelCredentialsFile']),
   cloudflared: Object.freeze(['phone', 'cloudflared']),
+  // Zero-config pairing (docs/design/connector-mcp-qr/zero-config-pairing.md §6.3): the connection
+  // mode (default automatic, so nothing needs choosing) and an optional relay base URL.
+  connection: Object.freeze(['phone', 'connection']),
+  relayUrl: Object.freeze(['phone', 'relayUrl']),
 })
 
 /** DSH's settings-service path edits (dsh-settings SettingsPathOp). */
@@ -64,6 +68,8 @@ export const SETTING_TEXT = Object.freeze({
   publicMcpUrl: 'The public https URL of this DSH\'s MCP endpoint (https://<host>/api/agent/mcp) that a paired phone uses. Its host is the name the connector\'s Cloudflare tunnel publishes; add it to DSH\'s --trusted-host.',
   tunnelCredentialsFile: 'The credentials file cloudflared tunnel create wrote (~/.cloudflared/<tunnel id>.json). The connector runs that tunnel while a phone token exists.',
   cloudflared: 'The cloudflared program. Empty: cloudflared from PATH.',
+  connection: 'How a paired phone reaches this DSH: auto (same Wi-Fi first, then the internet relay), lan (same Wi-Fi only) or internet (relay only).',
+  relayUrl: 'The relay a phone uses from other networks (wss://…). Empty: the built-in relay, when there is one.',
 })
 
 /** Programming errors (thrown, never shown to a user). */
