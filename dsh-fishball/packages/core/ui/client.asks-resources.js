@@ -1,0 +1,145 @@
+/**
+ * The ask deck's resources (docs/design/question-card-redesign, v9, approved 2026-12-10): every
+ * constant, layout and motion value, and the copy. A part of client.asks.js; each later part reads
+ * them from the kit. Values marked "mockup" are copied from mockup-v9.html, the approved design.
+ */
+window.__ModuleLoader__.load({
+  id: 'fishball-ui',
+  chunk: 'client.asks-resources.js',
+  factory() {
+    function part() {
+      const ASKS_UI = Object.freeze({
+        locale: 'fishball-asks',
+        // The closed pile: DSH's session-scoped dock above the composer, before DSH's own docks there
+        // (todo 0, goal 10, queue 20, both SDKs).
+        dock: Object.freeze({ slot: 'conversation.input.dock', id: 'fishball-asks', order: -10 }),
+        // The open deck takes the composer seat (DSH's `conversation.composer` chain, as DSH's own
+        // question card does): the resident composer stays mounted, hidden, with its draft.
+        seat: Object.freeze({ slot: 'conversation.composer', id: 'fishball-asks-deck' }),
+        // A Task Board review (or any amenity) contributes its own decision row through this child slot.
+        rowSlot: 'fishball.waiting.row',
+        reviewSource: 'fishball-taskboard',
+        // The conversation's scroll body (dsh-client-ui-conversation): the window reaches from its top
+        // edge (the page header's bottom) down to the composer seat (v5 ①).
+        scrollBody: '[data-conversation-scroll]',
+        // Core's published answer route and card vocabulary, restated (fishball-ui imports nothing of core, Q-G2).
+        answer: 'api/fishball/asks/answer',
+        cardsField: 'cards',
+        openState: 'open',
+        questionKind: 'question',
+        approveFlag: 'approve',
+        // The press key of the one answer request: a send is one POST, all or nothing.
+        sendKey: 'fishball-asks:send',
+        /** sessionStorage keys: the deck's open state, captured answers, per-question drafts, adopted returns. */
+        storage: Object.freeze({ open: 'fishball-asks:open', openValue: '1', answers: 'fishball-asks:answers', drafts: 'fishball-asks:drafts', adopted: 'fishball-asks:returned' }),
+        /** How the composer text maps to options (v2 ④): a multi-select pick lists its labels with this separator. */
+        choiceSeparator: ', ',
+        // Image markers in a card's context (owner, 2026-12-10): `![caption](image:n)`, n counted from 1.
+        imageMarker: /!\[([^\]\n]*)\]\(image:(\d+)\)/g,
+        imageBase: 1,
+        /** Card kinds (v3 ⑤): the tag word and the colour token of each. */
+        kinds: Object.freeze({ ask: 'ask', approval: 'approval', review: 'review' }),
+        kindInk: Object.freeze({ ask: '--dsw-alias-state-business-primary', approval: '--dsw-alias-state-warn-primary', review: '--dsw-alias-state-done-primary' }),
+        timeLocale: Object.freeze({ en: 'en', zh: 'zh-CN' }),
+        // Below this container width the deck uses its narrow layout (v4 ①, the mockup's 600px).
+        narrowPx: 600,
+        // The head's sent note stays this long (v4 ④: it replaces the head's title instead of adding a row).
+        sentNoteMs: 2600,
+        badgeMax: 99,
+      })
+
+      /**
+       * The folder stack (mockup LAYOUT). step: how far each card behind rises above the one in front.
+       * Paired (two tabs per row, v4 ①) only when two tabs of pairMinTab fit; then each card rises half
+       * a step and its tab sits on the side opposite the one in front. inset/stagger: px per depth.
+       */
+      const LAYOUT = Object.freeze({
+        step: 38, pairMinTab: 220, maxBack: Object.freeze({ pair: 4, single: 3 }),
+        wide: Object.freeze({ side: 16, inset: 12, stagger: 22 }),
+        narrow: Object.freeze({ side: 8, inset: 6, stagger: 12 }),
+        side: Object.freeze({ left: 'left', right: 'right' }),
+      })
+
+      /** Motion (mockup MOTION, v8 timings). Springs are damped oscillators; the fling is a projectile. */
+      const MOTION = Object.freeze({
+        open: Object.freeze({ ms: 760, zeta: 0.72, hz: 2.0, past: 16 }),
+        close: Object.freeze({ ms: 260 }),
+        push: Object.freeze({ ms: 640, zeta: 0.58, hz: 2.7 }),
+        cross: Object.freeze({ ms: 640, zeta: 0.86, hz: 2.4 }),
+        enter: Object.freeze({ ms: 640, zeta: 0.84, hz: 2.1, dy: 26, fadeFor: 0.24, afterOut: 0.55 }),
+        surface: Object.freeze({ ms: 420, zeta: 0.9, hz: 3.2, dy: 16, fadeFor: 0.12, afterOut: 0.5 }),
+        pop: Object.freeze({ ms: 520, zeta: 0.45, hz: 3.2, dy: 14 }),
+        fling: Object.freeze({
+          ms: 950, press: 0.07, pressScale: 0.035, flightScale: 0.965, fadeAt: 0.42, fadeFor: 0.3,
+          answer: Object.freeze({ vx: 620, vy: -420, g: 3300, spin: 46 }),
+          skip: Object.freeze({ vx: -560, vy: -300, g: 3300, spin: -40 }),
+        }),
+        slideOut: Object.freeze({ ms: 180, past: 48, fadeFrom: 0.6 }),
+        dropChain: Object.freeze({ stagger: 45, minSteps: 2, targetAfter: 0.55 }),
+        closeAfterLast: 220,
+        // Below these a FLIP delta is rounding, not a move.
+        epsilonPx: 0.5, epsilonScale: 0.002,
+        // A sliding-out copy sits above the live layers; the one in front paints over the ones behind it.
+        slideZ: 30,
+        // rAF does not run in a background window, so a timer races it (mockup `tick`).
+        tickMs: 20,
+      })
+
+      /** v9 ①: hovering a card behind lifts the WHOLE card (tab and body) this far, straight up. */
+      const HOVER = Object.freeze({ ms: 180, lift: 6 })
+      /** v9 ②: an image in a card is capped at this height (px), wide / narrow; the viewer shows it whole. */
+      const IMAGE = Object.freeze({ maxH: Object.freeze({ wide: 260, narrow: 200 }) })
+
+      const en = {
+        waiting: 'Waiting for you',
+        open: 'Open the questions',
+        close: 'Close',
+        previous: 'Previous',
+        next: 'Next',
+        sendAnswered: 'Send answered',
+        sendShort: 'Send',
+        skip: 'Skip',
+        answered: 'Answered',
+        skipped: 'Skipped',
+        pickAny: 'Pick any',
+        'kind.ask': 'Question', 'kind.approval': 'Approval', 'kind.review': 'Review',
+        highRisk: 'High risk',
+        approves: 'Approves the high-risk action',
+        placeholder: 'Type your answer, or pick an option',
+        reviewPlaceholder: 'Decide on the card above',
+        sendLabel: 'Send answer',
+        sent: (count) => 'Sent ' + count + (count === 1 ? ' answer' : ' answers'),
+        waitingForFishball: 'waiting for Fishball',
+        refused: 'Nothing was sent: Fishball refused these answers as a whole. Your answers are kept; send again.',
+        review: 'Task review', stepReview: 'Review stage',
+      }
+      const zh = {
+        waiting: '等你处理',
+        open: '打开问题',
+        close: '关闭',
+        previous: '上一个',
+        next: '下一个',
+        sendAnswered: '发送已回答',
+        sendShort: '发送',
+        skip: '跳过',
+        answered: '已回答',
+        skipped: '已跳过',
+        pickAny: '多选',
+        'kind.ask': '问题', 'kind.approval': '审批', 'kind.review': '复核',
+        highRisk: '高风险',
+        approves: '选择此项即批准该高风险操作',
+        placeholder: '输入你的回答，或选择一个选项',
+        reviewPlaceholder: '请在上方卡片中处理',
+        sendLabel: '发送回答',
+        sent: (count) => '已发送 ' + count + ' 个回答',
+        waitingForFishball: '等待 Fishball 读取',
+        refused: '没有发送任何回答：Fishball 整体拒绝了这些回答。你的回答已保留，请重新发送。',
+        review: '任务复核', stepReview: '复核阶段',
+      }
+      // Separators of a review step's label ("Review stage 2/4: name"), as the old row wrote it.
+      const REVIEW_LABEL = Object.freeze({ word: ' ', stage: '/', label: ': ' })
+      return { ASKS_UI, LAYOUT, MOTION, HOVER, IMAGE, COPY: Object.freeze({ en, zh }), REVIEW_LABEL }
+    }
+    return { part }
+  },
+})
