@@ -30,6 +30,9 @@ const startRow = (startInput) => [
   closed({ ...startInput.properties, ...brief }, [...(startInput.required ?? []), 'purpose']), false, START_CODES,
 ]
 
+/** A Watchdog tool's MCP hints: it changes Watchdog's state only (never destructive, closed world). */
+export const annotationsOf = (idempotentHint) => ({ readOnlyHint: false, destructiveHint: false, idempotentHint, openWorldHint: false })
+
 /**
  * @param call - core.js `call(toolName, args, principalKey)`
  * @param startInput - `dshConnectorSessions.startInput`, or undefined when the connector offers no `start`
@@ -38,7 +41,7 @@ export function watchdogTools(call, startInput) {
   const rows = startInput === undefined ? ROWS : [...ROWS, startRow(startInput)]
   return rows.map(([name, description, inputSchema, idempotentHint, codes = CODES]) => ({
     name, description, inputSchema, codes,
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint, openWorldHint: false },
+    annotations: annotationsOf(idempotentHint),
     execute: (args, { principal }) => call(name, args, principal.key),
   }))
 }

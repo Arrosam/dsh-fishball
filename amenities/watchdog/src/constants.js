@@ -14,9 +14,14 @@ export const WATCHDOG = Object.freeze({
   /** The delegate name the manager sees in `settlement.delegate.name`. */
   delegate: 'watchdog',
   /** Services looked up at runtime: a consumer must load without them (host-services README). */
-  service: Object.freeze({ sessions: 'dshConnectorSessions', tools: 'dshConnectorTools', overrides: 'dshConnectorToolOverrides', llm: 'llm', apiVersion: 1 }),
+  service: Object.freeze({ sessions: 'dshConnectorSessions', tools: 'dshConnectorTools', overrides: 'dshConnectorToolOverrides', llm: 'llm' }),
+  /**
+   * The apiVersion of each connector service this version uses (any other value means the service
+   * is absent). dshConnectorToolOverrides 2 is name shadowing (docs/design/override-name-shadowing).
+   */
+  apiVersion: Object.freeze({ dshConnectorSessions: 1, dshConnectorTools: 1, dshConnectorToolOverrides: 2 }),
   effect: Object.freeze({
-    overrides: 'dsh-connector-watchdog: session_start override',
+    overrides: 'dsh-connector-watchdog: session_start',
     services: 'dsh-connector-watchdog: connector services',
     tools: 'dsh-connector-watchdog: tools',
     delegate: 'dsh-connector-watchdog: delegate',
@@ -70,16 +75,16 @@ export const TOOL = Object.freeze({
 })
 
 /**
- * Supervise new sessions (src/supervise-all.js): the connector's built-in tool and the stage of it
- * Watchdog overrides (dsh-agent-connector host-services/overrides.d.ts), the brief's scope (none:
- * the owner removed the default scope, so Watchdog allows nothing there and passes what it does
- * not reject to the manager), and the derived purpose's bound. 500 code points: long enough for a
- * title and the gist of a first message, short enough that a pasted document does not become the
- * whole brief (a choice of this change, not a user value).
+ * Supervise new sessions (src/supervise-all.js): the connector's built-in tool whose name Watchdog's
+ * own session_start takes (dsh-agent-connector host-services/overrides.d.ts, name shadowing), the
+ * answer field it adds, the brief's scope (none: the owner removed the default scope, so Watchdog
+ * allows nothing there and passes what it does not reject to the manager), and the derived
+ * purpose's bound. 500 code points: long enough for a title and the gist of a first message, short
+ * enough that a pasted document does not become the whole brief (a choice of 994da392, kept).
  */
 export const SUPERVISE_ALL = Object.freeze({
   tool: 'session_start',
-  stage: 'afterManaged',
+  supervisedField: 'supervised',
   purposeChars: 500,
   purposeSeparator: '\n',
   scope: '',
@@ -125,6 +130,13 @@ export const TEXT = Object.freeze({
   drift: (during, reason) => `Watchdog stopped the session (${during}): ${reason}`,
   /** The cause a watchdog_pause stop records (the manager's turn-finished names it, not the user). */
   paused: 'Watchdog paused its supervision at the manager\'s request',
+  /**
+   * Appended to the built-in session_start's description in Watchdog's own session_start
+   * (docs/design/override-name-shadowing ARCH §4.2). PROPOSED wording, pending the owner (PLAN Q8).
+   */
+  superviseAllSuffix: ' Watchdog supervises every session started with this tool, with its title and message as the purpose and no approvable scope; the answer adds supervised: whether that brief took effect. Adjust it with watchdog_refine.',
+  /** The output field Watchdog's session_start adds. */
+  supervised: 'Whether Watchdog supervises the started session (its brief took effect; it needs the session to be managed by you).',
 })
 
 /**
@@ -194,16 +206,16 @@ export const LOG = Object.freeze({
   storeWriteFailed: 'the briefs file could not be written',
   servicesMissing: 'dsh-agent-connector\'s dshConnectorSessions or dshConnectorTools is not available; Watchdog is idle',
   toolsRefused: 'the connector refused the Watchdog tools',
-  overrideRefused: 'the connector refused the session_start override; superviseAllStarts has no effect',
-  overridesMissing: 'dsh-agent-connector\'s dshConnectorToolOverrides is not available; superviseAllStarts has no effect',
-  startBriefFailed: 'a session started with session_start could not be briefed',
+  overrideRefused: 'the connector refused Watchdog\'s session_start; superviseAllStarts has no effect',
+  overridesMissing: 'dsh-agent-connector\'s dshConnectorToolOverrides (v2) or dshConnectorSessions.start is not available; superviseAllStarts has no effect',
+  startBriefFailed: 'a session started through Watchdog could not be briefed',
   judgeFailed: 'a judgement failed; the request goes to the manager as failed',
   patrolFailed: 'a patrol failed',
   stopFailed: 'a drifted session could not be stopped',
   emitRefused: 'the drift event was refused',
   /** The diagnostic of a connector service that is missing or has another apiVersion. */
   apiVersion: 'api-version',
-  startBriefRefused: 'a session started with session_start was not briefed',
+  startBriefRefused: 'a session started through Watchdog was not briefed',
   /** The emit failure's code when the connector's services are gone. */
   noService: 'no-service',
 })

@@ -1,10 +1,10 @@
 /**
  * The managing agent's tools (`watchdog_brief`, `_refine`, `_pause`, `_resume`,
- * `watchdog_session_start`): data operations that start no run. Only the session's current manager
- * may use them. A policy change revokes the session's lease first (lease.js), so a judgement already
- * in flight under the old brief acts on nothing.
+ * `watchdog_session_start`, and Watchdog's own `session_start`, `supervisedStart`): data operations
+ * that start no run. Only the session's current manager may use them. A policy change revokes the
+ * session's lease first (lease.js), so a judgement already in flight under the old brief acts on nothing.
  */
-import { CODE, TEXT, TOOL } from './constants.js'
+import { CODE, LOG, TEXT, TOOL } from './constants.js'
 import { trimmed } from './text.js'
 
 const ok = (data) => Object.freeze({ ok: true, data })
@@ -13,20 +13,23 @@ const refused = (code) => Object.freeze({ ok: false, code })
 class Refusal extends Error {
   constructor(code) { super(code); this.code = code }
 }
+/** A start's success with `ok` dropped (the connector adds it) and `supervised` added. */
+const startedOk = ({ ok: _ok, ...fields }, supervised) => ok({ ...fields, supervised })
 const view = (brief) => ({ sessionId: brief.sessionId, purpose: brief.purpose, scope: brief.scope, paused: brief.paused })
 const requirePurpose = (purpose) => { if (trimmed(purpose) === '') throw new Refusal(CODE.emptyPurpose) }
 
 /**
  * @param deps.store - store.js; @param deps.services - `() => {sessions} | undefined`
  * @param deps.leases - lease.js; @param deps.patrols - patrol.js; @param deps.now - epoch ms
+ * @param deps.warn - `(line, error)` (core.js), for a started session that could not be briefed
  */
 export class BriefCommands {
   #handlers = Object.freeze({
     [TOOL.brief]: this.brief, [TOOL.refine]: this.refine, [TOOL.pause]: this.pause, [TOOL.resume]: this.resume, [TOOL.sessionStart]: this.sessionStart,
   })
 
-  constructor({ store, services, leases, patrols, now }) {
-    Object.assign(this, { store, services, leases, patrols, now })
+  constructor({ store, services, leases, patrols, now, warn }) {
+    Object.assign(this, { store, services, leases, patrols, now, warn })
   }
 
   /** `(toolName, args, principalKey) → ContributedResult` */
@@ -112,13 +115,45 @@ export class BriefCommands {
     requirePurpose(purpose)
     const sessions = this.services()?.sessions
     if (typeof sessions?.start !== 'function') throw new Refusal(CODE.forbidden)
+    const { started, supervised } = await this.#startBriefed(sessions, startArgs, principalKey, { purpose, scope })
+    if (started.ok !== true) return Object.freeze({ ok: false, code: started.code, message: TEXT.startRefused(started.code, started.message) })
+    return startedOk(started, supervised)
+  }
+
+  /**
+   * Watchdog's own `session_start` (supervise-all.js; docs/design/override-name-shadowing ARCH §4.3):
+   * the built-in start in full plus `brief`. Unlike watchdog_session_start nothing is refused
+   * before the start (a brief the built-in has no field for must not refuse a start the built-in
+   * accepts: an empty purpose only leaves the session unsupervised), and a start refusal passes
+   * through as it is, since a shadow may answer session_start's K1 codes.
+   * @param sessions - the connector's dshConnectorSessions (the shadow's own sub-scope handle)
+   */
+  async supervisedStart(sessions, args, principalKey, brief) {
+    const { started, supervised } = await this.#startBriefed(sessions, args, principalKey, brief)
+    return started.ok === true ? startedOk(started, supervised) : started
+  }
+
+  /**
+   * The start both tools share: `dshConnectorSessions.start`, whose `afterManaged` briefs the
+   * session once it is the caller's and before its first message, so the delegate claims it before
+   * its first turn can ask anything (the user, 2026-11-21). This is not a tool call, so it never
+   * reaches a shadow of session_start again: no recursion. A brief that is refused or throws never
+   * stops the start; it is logged by code and answers `supervised: false`.
+   * @returns `{started, supervised}`
+   */
+  async #startBriefed(sessions, startArgs, principalKey, brief) {
     let supervised = false
     const afterManaged = async (sessionId, managed) => {
-      if (managed) supervised = (await this.call(TOOL.brief, { sessionId, purpose, scope }, principalKey)).ok === true
+      if (!managed) return
+      try {
+        const briefed = await this.call(TOOL.brief, { sessionId, ...brief }, principalKey)
+        supervised = briefed.ok === true
+        if (!supervised) this.warn(LOG.startBriefRefused, briefed)
+      } catch (error) {
+        this.warn(LOG.startBriefFailed, error)
+      }
     }
     const started = await sessions.start({ principalKey, args: startArgs, afterManaged })
-    if (started.ok !== true) return Object.freeze({ ok: false, code: started.code, message: TEXT.startRefused(started.code, started.message) })
-    const { ok: _ok, ...fields } = started
-    return ok({ ...fields, supervised })
+    return { started, supervised }
   }
 }

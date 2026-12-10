@@ -9,8 +9,9 @@
  * It needs dsh-agent-connector's `dshConnectorSessions` (its permission delegate, reads, Stop) and
  * `dshConnectorTools` (its four tools and its drift event), both looked up at runtime: without them
  * the row loads and stays idle (host-services README: a consumer never lists them in `inject`).
- * With `superviseAllStarts` on (the default) it also overrides the connector's `session_start` through
- * `dshConnectorToolOverrides` (src/supervise-all.js), so every started session is briefed.
+ * With `superviseAllStarts` on (the default) it also registers its own `session_start` under the
+ * built-in's name through `dshConnectorToolOverrides` v2 (name shadowing; src/supervise-all.js): the
+ * built-in start plus a brief, so every session started with it is supervised.
  * It depends on nothing of the Fishball side.
  */
 import path from 'node:path'
@@ -28,7 +29,10 @@ export const inject = ['sessionController']
 export { Config }
 
 const PROFILE_CONTEXT = 'profileContext'
-const usable = (service) => service?.apiVersion === WATCHDOG.service.apiVersion
+/** Whether the connector's service `name` is the version this Watchdog uses (else it counts as absent). */
+const usable = (scope, name) => scope[name]?.apiVersion === WATCHDOG.apiVersion[name]
+/** Whether dshConnectorSessions offers what Watchdog's session_start needs (start and session_start's schemas and text). */
+const startable = (sessions) => typeof sessions.start === 'function' && sessions.startOutput !== undefined && typeof sessions.startDescription === 'string'
 
 /**
  * The row's settings are volatile (src/config.js): `runWithSettings` runs the body below with their
@@ -60,8 +64,7 @@ async function applyWith(ctx, config) {
 
   ctx.inject([WATCHDOG.service.sessions, WATCHDOG.service.tools], (scope) => {
     const sessions = scope[WATCHDOG.service.sessions]
-    const contributions = scope[WATCHDOG.service.tools]
-    if (!usable(sessions) || !usable(contributions)) {
+    if (!usable(scope, WATCHDOG.service.sessions) || !usable(scope, WATCHDOG.service.tools)) {
       logger.warn(LOG.format, WATCHDOG.name, LOG.servicesMissing, LOG.apiVersion)
       return
     }
@@ -86,16 +89,18 @@ async function applyWith(ctx, config) {
   })
 
   // superviseAllStarts: a separate sub-scope, so Watchdog's tools and delegate work without the
-  // override service, and the override leaves with that service alone.
-  if (watchdog.startOverride === undefined) return
-  ctx.inject([WATCHDOG.service.overrides], (scope) => {
-    if (!usable(scope[WATCHDOG.service.overrides])) {
+  // override service, and Watchdog's session_start leaves with either service alone. It uses this
+  // sub-scope's own sessions handle, never the tools sub-scope's `connector` (ARCH §4.1).
+  if (watchdog.startShadow === undefined) return
+  ctx.inject([WATCHDOG.service.sessions, WATCHDOG.service.overrides], (scope) => {
+    const sessions = scope[WATCHDOG.service.sessions]
+    if (!usable(scope, WATCHDOG.service.overrides) || !usable(scope, WATCHDOG.service.sessions) || !startable(sessions)) {
       logger.warn(LOG.format, WATCHDOG.name, LOG.overridesMissing, LOG.apiVersion)
       return
     }
     scope.effect(() => {
       // Called through the sub-scope's own handle, so the connector traces this package as its owner.
-      try { return scope[WATCHDOG.service.overrides].override(watchdog.startOverride) } catch (error) {
+      try { return scope[WATCHDOG.service.overrides].register(watchdog.startShadow(sessions)) } catch (error) {
         logger.warn(LOG.format, WATCHDOG.name, LOG.overrideRefused, error?.code ?? error?.message)
         return () => {}
       }

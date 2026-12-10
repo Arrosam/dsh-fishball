@@ -22,7 +22,7 @@ import { DRIFT_EVENT, LOG, TEXT, WATCHDOG } from './constants.js'
 import { PatrolCheck, PermissionCheck } from './judgement.js'
 import { SupervisionLeases } from './lease.js'
 import { PatrolScheduler } from './patrol.js'
-import { startOverride } from './supervise-all.js'
+import { startShadow } from './supervise-all.js'
 import { clip } from './text.js'
 
 export function createWatchdog({ store, services, judge, config, timers = globalThis, now = Date.now, logger, defer = setImmediate }) {
@@ -63,7 +63,7 @@ export function createWatchdog({ store, services, judge, config, timers = global
   const permission = new PermissionCheck(ports)
   const patrolCheck = new PatrolCheck(ports)
   const patrols = new PatrolScheduler({ store, config, timers, check: (sessionId) => patrolCheck.patrol(sessionId) })
-  const commands = new BriefCommands({ store, services, leases, patrols, now })
+  const commands = new BriefCommands({ store, services, leases, patrols, now, warn })
   const call = (toolName, args, principalKey) => commands.call(toolName, args, principalKey)
 
   return Object.freeze({
@@ -75,8 +75,13 @@ export function createWatchdog({ store, services, judge, config, timers = global
     }),
     /** `(toolName, args, principalKey) → ContributedResult` */
     call,
-    /** The session_start override (supervise-all.js), or undefined while superviseAllStarts is off. */
-    startOverride: startOverride({ config, call, warn }),
+    /**
+     * Watchdog's own session_start for a dshConnectorSessions handle (supervise-all.js), or
+     * undefined while superviseAllStarts is off (on unless explicitly false: default on,
+     * src/config.js; a snapshot may leave an unset field undefined).
+     */
+    startShadow: config.superviseAllStarts === false ? undefined
+      : (sessions) => startShadow({ sessions, supervisedStart: (...args) => commands.supervisedStart(...args) }),
     /** For the cases: fire a patrol now. */
     patrol: (sessionId) => patrols.fire(sessionId),
     close() {
