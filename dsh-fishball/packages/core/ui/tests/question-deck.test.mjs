@@ -1,0 +1,1012 @@
+/**
+ * fishball-ui's question deck (owner-approved design v9, relayed by the lead, 2026-12-10): the closed pile in
+ * DSH's `conversation.input.dock`, the deck window in the `conversation.composer` chain, answering into the
+ * composer copy, sending, returned answers, images and contributed review rows. Black-box rows written from
+ * the requirements R1–R11 alone (client.asks*.js was not read), in a real Chromium page
+ * (./support/deck-live.mjs) on DSH's page styles, with trusted pointer and keyboard input.
+ *
+ * Techniques: decision tables (DT) for manager / frame / card partitions, option and text → wire answer,
+ * refusal reply × language; equivalence partitions (EP) for titles, image markers and storage; boundary
+ * values (BVA) for the pile count (0, 1, 99, 100), the pairing width (471/472 for the 440px content rule,
+ * 599/600 for narrow), the behind-card caps and blank text; state transitions (ST) for open/close, arrivals,
+ * capture, send, refusal, staleness and returned answers. The hit-area rows (R6) probe Chromium's
+ * elementFromPoint beside, above and on each back tab and move the real pointer there.
+ */
+import assert from 'node:assert/strict'
+import { after } from 'node:test'
+import { chromeBinary } from 'fishball-test-helpers/browser'
+import { caseTest } from 'fishball-test-helpers/cases'
+import { removedPermissionCard } from './support/ask-card.mjs'
+import { BROWSER, deckLive } from './support/deck-live.mjs'
+import { HOOK, MANAGER, OTHER, STORE, WORDS, deckFrame, entryKey, free, freeCards, multi, qCard, reviewRow, single } from './support/deck-cards.mjs'
+
+const live = deckLive()
+after(() => live.stop())
+
+/** Layout numbers of the requirement (R5, R6, R8, R10) and the test's own tolerances. */
+const GEOM = Object.freeze({
+  pairContent: 440, sidePad: 16, narrowPad: 8, narrowBelow: 600, wideBehind: 4, singleBehind: 3,
+  lift: -6, liftSeconds: '0.18s', liftSettleMs: 320, epsilon: 1, edge: 3, room: 6,
+  imageMax: Object.freeze({ wide: 260, narrow: 200 }), wide: 760, narrow: 520, singleColumn: 440,
+  sentMs: 2600, sentSlackMs: 900, far: Object.freeze({ x: 1150, y: 880 }),
+})
+const show = (v) => JSON.stringify(v)
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** A browser row: skipped where no Chromium exists. */
+function deckCase(id, row, title, fn) {
+  caseTest(id, row, title, async (t) => {
+    if (!chromeBinary()) { t.skip(BROWSER.skipNoChrome); return }
+    await fn(t)
+  })
+}
+/** A fresh page that has shown `frame`, with the deck opened from the pile. */
+async function opened(t, frame, options) {
+  const d = await live.open(t, options)
+  await d.deliver(frame)
+  await d.openDeck()
+  return d
+}
+/** Poll the page state until `check(state)` holds; answers the last state. */
+async function until(d, check, budget = 3000) {
+  const end = Date.now() + budget
+  let s = await d.state()
+  while (!check(s) && Date.now() < end) { await sleep(30); s = await d.state() }
+  return s
+}
+/** Capture `text` as the front question's answer (typed, then Enter). */
+async function answer(d, text) { await d.replace(text); await d.key('Enter') }
+const frontKey = async (d) => (await d.state()).deck?.front?.key ?? null
+const order = (s) => [s.deck.front.key, ...s.deck.backs.map((b) => b.key)]
+const bodiesOf = async (d) => (await d.posts()).map((p) => p.body)
+
+// ============================================================================ R1 manager only
+const MGR = Object.freeze({
+  rows: Object.freeze([
+    ['manager session, frame names it', { session: MANAGER, manager: MANAGER }, true],
+    ['another session', { session: OTHER, manager: MANAGER }, false],
+    ['frame without a manager (null)', { session: MANAGER, manager: null }, false],
+    ['frame without a manager (absent)', { session: MANAGER, manager: undefined }, false],
+    ['frame names another manager', { session: MANAGER, manager: OTHER }, false],
+  ]),
+})
+for (const [row, { session, manager }, draws] of MGR.rows) {
+  deckCase('DECK-MGR-DT-01', row, 'R1: ' + row + ' → ' + (draws ? 'the pile draws (count 1) and opens the deck' : 'nothing draws: no pile, the default composer stays, no deck entry'), async (t) => {
+    const d = await live.open(t, { session })
+    const card = qCard([free('q', 'FBTEST-R1 manager only?')])
+    const frame = { cards: [card] }
+    if (manager !== undefined) frame.managerSessionId = manager
+    await d.deliver(frame)
+    const s = await d.state()
+    assert.equal(s.deck, null, 'no window before a click')
+    if (!draws) {
+      assert.equal(s.pile, null, 'no pile: ' + show(s.pile))
+      assert.equal(s.defaultComposer, true)
+      assert.deepEqual(await d.run('deckProbe.composerEntries()'), [])
+      return
+    }
+    assert.equal(s.pile?.count, '1')
+    await d.openDeck()
+    assert.equal((await d.state()).deck.count, '1 / 1')
+  })
+}
+
+deckCase('DECK-MGR-EP-01', 'card partitions', 'R1: of an own open question card, a managed-question card, an answered and a closed own card, an own card of another session and the removed permission card, only the first is an entry (N = 1)', async (t) => {
+  const own = qCard([free('q', 'FBTEST-EP the only entry?')])
+  const cards = [
+    own,
+    { ...qCard([free('q', 'FBTEST-EP managed')]), kind: 'managed-question' },
+    qCard([free('q', 'FBTEST-EP answered')], { state: 'answered' }),
+    qCard([free('q', 'FBTEST-EP closed')], { state: 'closed' }),
+    qCard([free('q', 'FBTEST-EP other session')], { sessionId: OTHER }),
+    removedPermissionCard({ sessionId: MANAGER }),
+  ]
+  const d = await opened(t, deckFrame(cards))
+  const s = await d.state()
+  assert.equal(s.pile.count, '1', show(s.pile))
+  assert.equal(s.deck.count, '1 / 1')
+  assert.equal(s.deck.front.key, entryKey(own))
+  assert.deepEqual(s.deck.backs, [])
+})
+
+deckCase('DECK-MGR-ST-01', 'registrations', 'R1/R4: the pile is dock entry fishball-asks (order -10); no composer entry while closed; open → one conversation.composer entry fishball-asks-deck that selects only the manager and declares fishball.waiting.row {list, session}; close ⌄ → disposed, the default composer back, open not stored', async (t) => {
+  const d = await live.open(t)
+  await d.deliver(deckFrame([qCard([free('q', 'FBTEST-REG?')])]))
+  assert.deepEqual(await d.run('deckProbe.dockEntries()'), [{ id: 'fishball-asks', order: -10 }])
+  assert.deepEqual(await d.run('deckProbe.composerEntries()'), [], 'closed: no composer entry')
+  await d.openDeck()
+  const [entry, ...more] = await d.run('deckProbe.composerEntries()')
+  assert.equal(more.length, 0)
+  assert.equal(entry.id, 'fishball-asks-deck')
+  assert.equal(entry.other, null, 'another session is not selected')
+  assert.deepEqual(entry.mine, { sessionId: MANAGER })
+  assert.deepEqual(entry.children, { 'fishball.waiting.row': { kind: 'list', scope: 'session' } })
+  const s = await d.state()
+  assert.equal(s.defaultComposer, false)
+  assert.equal(s.storage.open, '1')
+  assert.ok(s.deck.text.includes(WORDS.waiting), 'head: ' + s.deck.text)
+  await d.clickOn(HOOK.close)
+  const closed = await until(d, (x) => x.deck === null)
+  assert.equal(closed.deck, null, 'close ⌄ closes the window')
+  assert.deepEqual(await d.run('deckProbe.composerEntries()'), [])
+  assert.equal(closed.defaultComposer, true)
+  assert.notEqual(closed.storage.open, '1')
+  assert.equal(closed.pile?.count, '1', 'the pile is back')
+})
+
+// ============================================================================ R2 entries, titles, kinds
+deckCase('DECK-ENTRY-EP-01', 'title partitions', 'R2: a card\'s title is its first non-blank header, else its first question text (header given | empty | spaces | absent | blank first, header on the second); back tabs read "<tag><title>" and "<title> · i/n" when the card has n > 1 questions', async (t) => {
+  const given = qCard([free('q', 'FBTEST-T1 given header?', { header: 'FBTEST header' })])
+  const empty = qCard([free('q', 'FBTEST-T2 empty header?', { header: '' })])
+  const spaces = qCard([free('q', 'FBTEST-T3 spaces header?', { header: '   ' })])
+  const later = qCard([free('q1', 'FBTEST-T4 first blank?', { header: ' ' }), free('q2', 'FBTEST-T4 second?', { header: 'FBTEST second header' })])
+  const d = await opened(t, deckFrame([given, empty, spaces, later]), { width: GEOM.wide })
+  const s = await d.state()
+  assert.equal(s.deck.front.key, entryKey(given))
+  assert.equal(s.deck.front.title, 'FBTEST header')
+  assert.equal(s.deck.front.tag, WORDS.tag.question)
+  const tabs = Object.fromEntries(s.deck.backs.map((b) => [b.key, b.tab]))
+  const q = WORDS.tag.question
+  assert.deepEqual(tabs, {
+    [entryKey(empty)]: q + 'FBTEST-T2 empty header?',
+    [entryKey(spaces)]: q + 'FBTEST-T3 spaces header?',
+    [entryKey(later, later.questions[0])]: q + 'FBTEST second header · 1/2',
+    [entryKey(later, later.questions[1])]: q + 'FBTEST second header · 2/2',
+  })
+})
+
+deckCase('DECK-ENTRY-ST-01', 'arrival order', 'R2: entries follow askedAt (whatever the frame order), a card\'s questions consecutive, then the contributed rows', async (t) => {
+  const first = qCard([free('a', 'FBTEST-O1 first?'), free('b', 'FBTEST-O1 second?')])
+  const second = qCard([free('a', 'FBTEST-O2?')])
+  const third = qCard([free('a', 'FBTEST-O3?')])
+  const row = reviewRow('fbtest-order-row', 'FBTEST-O review')
+  const d = await opened(t, deckFrame([third, first, second], [row]), { width: GEOM.wide, rowSlot: true })
+  const s = await d.state()
+  const keys = order(s)
+  assert.deepEqual(keys.slice(0, 4), [entryKey(first, first.questions[0]), entryKey(first, first.questions[1]), entryKey(second), entryKey(third)])
+  assert.equal(keys.length, 5)
+  const last = s.deck.backs.at(-1)
+  assert.equal(last.depth, 4)
+  assert.ok(last.tab.startsWith(WORDS.tag.review) && last.tab.includes('FBTEST-O review'), 'the row is last: ' + show(last))
+})
+
+deckCase('DECK-ENTRY-DT-01', 'kinds', 'R2: a question with an approve:true option → tag Approval, a High risk chip, "Approves the high-risk action" on that option only; options without approve and free text → Question, no chip; a contributed row → Review', async (t) => {
+  const approval = qCard([single('q', 'FBTEST-K deploy to prod?', ['Hold', { label: 'Deploy', approve: true }])])
+  const plain = qCard([single('q', 'FBTEST-K which mirror?', ['North', 'South'])])
+  const text = qCard([free('q', 'FBTEST-K any notes?')])
+  const d = await opened(t, deckFrame([approval, plain, text], [reviewRow('fbtest-kind-row', 'FBTEST-K review')]), { rowSlot: true })
+  const seen = []
+  for (let i = 0; i < 4; i++) {
+    const s = await d.state()
+    seen.push(s.deck.front)
+    await d.clickOn(HOOK.next)
+  }
+  const [a, p, f, r] = seen
+  assert.equal(a.tag, WORDS.tag.approval)
+  assert.ok(a.text.includes(WORDS.highRisk), 'High risk chip: ' + a.text)
+  assert.deepEqual(a.options.map((o) => [o.label, o.text.includes(WORDS.approves)]), [['Hold', false], ['Deploy', true]])
+  for (const [front, label] of [[p, 'options'], [f, 'free text']]) {
+    assert.equal(front.tag, WORDS.tag.question, label)
+    assert.equal(front.text.includes(WORDS.highRisk), false, label + ': no High risk chip')
+    assert.equal(front.text.includes(WORDS.approves), false, label)
+  }
+  assert.equal(r.tag, WORDS.tag.review)
+})
+
+// ============================================================================ R3 the closed pile
+for (const [n, shown] of [[1, '1'], [99, '99'], [100, WORDS.cap]]) {
+  deckCase('DECK-PILE-BVA-01', n + ' entries', 'R3: ' + n + ' pending entries → the pile reads "' + WORDS.waiting + ' · ' + shown + '" with data-fishball-asks-count=' + n + ' (99+ above 99), the front\'s tag and title on the line', async (t) => {
+    const card = qCard(Array.from({ length: n }, (_x, i) => free('q' + i, 'FBTEST-BVA question ' + (i + 1) + '?')))
+    const d = await live.open(t)
+    await d.deliver(deckFrame([card]))
+    const s = await d.state()
+    assert.ok(s.pile, 'the pile draws')
+    assert.equal(s.pile.count, String(n))
+    assert.ok(s.pile.text.includes(WORDS.waiting + ' · ' + shown), s.pile.text)
+    if (n > 99) assert.equal(s.pile.text.includes('· ' + n), false)
+    assert.ok(s.pile.text.includes(WORDS.tag.question) && s.pile.text.includes('FBTEST-BVA question 1?'), 'front tag and title: ' + s.pile.text)
+    assert.equal(s.deck, null, 'not opened by an arrival')
+  })
+}
+deckCase('DECK-PILE-BVA-01', '0 entries', 'R3: an empty frame → no pile line', async (t) => {
+  const d = await live.open(t)
+  await d.deliver(deckFrame([]))
+  const s = await d.state()
+  assert.equal(s.pile?.count ?? null, null, show(s.pile))
+  assert.equal(s.deck, null)
+})
+
+for (const lang of ['en', 'zh']) {
+  deckCase('DECK-PILE-ST-01', 'open by click ' + lang, 'R3 (' + lang + '): the pile toggle (aria-label "' + WORDS.openLabel[lang] + '", class fb-deck-pile) opens the deck on a click', async (t) => {
+    const d = await live.open(t, { lang })
+    await d.deliver(deckFrame([qCard([free('q', 'FBTEST-OPEN?')])]))
+    const s = await d.state()
+    assert.equal(s.pile.label, WORDS.openLabel[lang])
+    assert.ok(String(s.pile.toggleClass).split(/\s+/).includes('fb-deck-pile'))
+    await d.openDeck()
+    assert.ok((await d.state()).deck, 'the deck opened')
+  })
+}
+
+deckCase('DECK-PILE-ST-02', 'arrival dot', 'R3: first frame → no dot; the same frame again → no dot; a new entry on the live stream while closed → the amber dot, and the deck does not open', async (t) => {
+  const d = await live.open(t)
+  const a = qCard([free('q', 'FBTEST-DOT a?')])
+  await d.deliver(deckFrame([a]))
+  assert.equal((await d.state()).pile.dot, false, 'first frame')
+  await d.deliver(deckFrame([a]))
+  assert.equal((await d.state()).pile.dot, false, 'unchanged frame')
+  await d.deliver(deckFrame([a, qCard([free('q', 'FBTEST-DOT b?')])]))
+  const s = await d.state()
+  assert.equal(s.pile.dot, true, 'arrival while closed')
+  assert.equal(s.pile.count, '2')
+  assert.equal(s.deck, null, 'no auto-open')
+})
+
+deckCase('DECK-PILE-ST-03', 'conversation switch', 'R3: entries first seen because the user switched into the manager\'s conversation are no arrival: no dot', async (t) => {
+  const d = await live.open(t, { session: OTHER })
+  await d.deliver(deckFrame([qCard([free('q', 'FBTEST-SWITCH?')])]))
+  assert.equal((await d.state()).pile, null, 'nothing in another conversation')
+  await d.switchSession(MANAGER)
+  const s = await d.state()
+  assert.equal(s.pile?.count, '1')
+  assert.equal(s.pile.dot, false, 'a switch is not an arrival')
+})
+
+deckCase('DECK-PILE-ST-04', 'answered count', 'R3: no answer → no ✓; 2 of 3 answered, closed → the pile reads "✓ 2"', async (t) => {
+  const d = await opened(t, deckFrame(freeCards(3, 'FBTEST-DONE')))
+  await d.clickOn(HOOK.close)
+  assert.equal((await d.state()).pile.done, null, 'nothing answered')
+  await d.openDeck()
+  await answer(d, 'FBTEST one')
+  await answer(d, 'FBTEST two')
+  assert.equal((await d.posts()).length, 0, 'one entry is still unanswered')
+  await d.clickOn(HOOK.close)
+  const s = await until(d, (x) => x.deck === null)
+  assert.equal(s.pile.done, WORDS.done(2), show(s.pile))
+})
+
+deckCase('DECK-PILE-ST-05', 'in flight not counted', 'R3: N counts entries not in flight: 3 entries, one answered and sent with "Send answered" (held) → the pile reads 2', async (t) => {
+  const d = await opened(t, deckFrame(freeCards(3, 'FBTEST-FLIGHT')))
+  await d.reply({ hold: true, status: 200, json: { ok: true } })
+  await answer(d, 'FBTEST flight')
+  await d.clickOn(HOOK.early)
+  const s = await until(d, (x) => x.posts === 1 && x.pile?.count === '2')
+  assert.equal(s.posts, 1)
+  assert.equal(s.pile?.count, '2', show(s.pile))
+  await d.release()
+})
+
+// ============================================================================ R4 the open window
+deckCase('DECK-WIN-ST-01', 'counter and stepping', 'R4: head "Waiting for you", "1 / 3"; › → "2 / 3" and the next entry in front; ‹ → "1 / 3" again', async (t) => {
+  const cards = freeCards(3, 'FBTEST-STEP')
+  const d = await opened(t, deckFrame(cards))
+  let s = await d.state()
+  assert.ok(s.deck.text.includes(WORDS.waiting))
+  assert.equal(s.deck.count, '1 / 3')
+  await d.clickOn(HOOK.next)
+  s = await d.state()
+  assert.equal(s.deck.count, '2 / 3')
+  assert.equal(s.deck.front.key, entryKey(cards[1]))
+  await d.clickOn(HOOK.prev)
+  s = await d.state()
+  assert.equal(s.deck.count, '1 / 3')
+  assert.equal(s.deck.front.key, entryKey(cards[0]))
+})
+for (const [n, disabled] of [[1, true], [2, false]]) {
+  deckCase('DECK-WIN-BVA-01', n + ' card(s)', 'R4/R5: with ' + n + ' card(s) ‹ and › are ' + (disabled ? 'disabled' : 'enabled'), async (t) => {
+    const d = await opened(t, deckFrame(freeCards(n, 'FBTEST-NAV')))
+    const s = await d.state()
+    assert.equal(s.deck.prev, disabled)
+    assert.equal(s.deck.next, disabled)
+  })
+}
+
+deckCase('DECK-WIN-ST-02', 'arrivals join the back', 'R4: while open, a frame adding a card (even one asked earlier) never changes the front; N grows and the new entry is behind', async (t) => {
+  const [a, b] = freeCards(2, 'FBTEST-ARR')
+  const early = qCard([free('q', 'FBTEST-ARR early?')], { askedAt: a.askedAt - 3_600_000 })
+  const d = await opened(t, deckFrame([a, b]), { width: GEOM.wide })
+  const before = await frontKey(d)
+  await d.deliver(deckFrame([a, b, early]))
+  const s = await d.state()
+  assert.equal(s.deck.front.key, before)
+  assert.match(s.deck.count, /\/ 3$/)
+  assert.ok(s.deck.backs.some((x) => x.key === entryKey(early)), 'the arrival is behind: ' + show(s.deck.backs))
+})
+
+deckCase('DECK-WIN-DT-01', 'front content', 'R4: the front shows its chips and ask time, then the card context, the question detail, the question, its options and the footer (Skip), in that order', async (t) => {
+  const card = qCard([single('q', 'FBTEST-C the question?', ['FBTEST-C yes', 'FBTEST-C no'], { header: 'FBTEST-C head', detail: 'FBTEST-C detail words' })], { context: 'FBTEST-C context words' })
+  const d = await opened(t, deckFrame([card]))
+  const { front } = (await d.state()).deck
+  assert.ok(front.context?.includes('FBTEST-C context words'), show(front))
+  assert.ok(front.detail?.includes('FBTEST-C detail words'))
+  assert.equal(front.question, 'FBTEST-C the question?')
+  const time = new Date(card.askedAt).toLocaleString('en')
+  const at = (s) => front.text.indexOf(s)
+  const marks = [time, 'FBTEST-C context words', 'FBTEST-C detail words', 'FBTEST-C the question?', 'FBTEST-C yes', 'Skip']
+  assert.ok(marks.every((m) => at(m) >= 0), 'every part shows: ' + front.text)
+  assert.deepEqual([...marks].sort((x, y) => at(x) - at(y)), marks, 'order: ' + front.text)
+})
+
+deckCase('DECK-WIN-ST-03', 'open survives a reload', 'R4 (+ the lead\'s update 3): an open deck is stored (fishball-asks:open = 1) and is open again after a reload', async (t) => {
+  const frame = deckFrame(freeCards(2, 'FBTEST-RELOAD'))
+  const d = await opened(t, frame)
+  assert.equal((await d.state()).storage.open, '1')
+  await d.reload()
+  await d.deliver(frame)
+  const s = await until(d, (x) => x.deck !== null)
+  assert.ok(s.deck, 'the deck is open after the reload')
+})
+
+
+// ============================================================================ R5 stack geometry
+/** Page-side: the deck's geometry (viewport CSS px). */
+const GEOMETRY = String(function geometry() {
+  const rect = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height } }
+  const root = document.querySelector('[data-fishball-deck]')
+  if (!root) return null
+  const front = root.querySelector('[data-fishball-deck-front]')
+  const scroll = root.closest('[data-conversation-scroll]')
+  return {
+    root: rect(root), sheet: rect(root.querySelector('section.fb-deck-sheet')), scroll: rect(scroll), stack: rect(root.querySelector('.fb-deck-stack')),
+    front: front && { box: rect(front), tab: rect(front.querySelector('.fb-deck-tab')) },
+    layers: [...root.querySelectorAll('.fb-deck-layer.fb-deck-back')].map((el) => ({ key: el.getAttribute('data-key'), depth: Number(el.getAttribute('data-fishball-deck-depth')), layer: rect(el), tab: rect(el.querySelector('.fb-deck-tab')), body: rect(el.querySelector('.fb-deck-body')) })),
+  }
+})
+const geometry = (d) => d.run('(' + GEOMETRY + ')()')
+
+// R5 as corrected by the lead (2026-12-10): the pairing rule uses the active layout's side padding,
+// (width − 2·side) ≥ 440 with side = 8px below 600px and 16px from 600px. Boundaries: 455/456 (narrow, 439/440),
+// 471/472 (the old 16px reading's edge, both paired now), 599/600 (narrow/wide).
+for (const width of [GEOM.singleColumn, 455, 456, 471, 472, 599, 600, GEOM.wide]) {
+  deckCase('DECK-GEOM-BVA-01', 'width ' + width, 'R5: at a ' + width + 'px column the window pairs two tabs per row iff (its width − 2·side) ≥ 440 with side 8px below 600px and 16px from 600px, is marked narrow iff its width < 600, and keeps the front card that side padding from its sides', async (t) => {
+    const d = await opened(t, deckFrame(freeCards(6, 'FBTEST-W')), { width })
+    const s = await d.state()
+    const g = await geometry(d)
+    const w = g.root.width
+    t.diagnostic('window width ' + w)
+    const pad = w < GEOM.narrowBelow ? GEOM.narrowPad : GEOM.sidePad
+    assert.equal(s.deck.pair, w - 2 * pad >= GEOM.pairContent, 'pairing at ' + w + 'px (content ' + (w - 2 * pad) + 'px)')
+    assert.equal(s.deck.narrow, w < GEOM.narrowBelow, 'narrow at ' + w + 'px')
+    assert.ok(Math.abs(g.front.box.left - g.root.left - pad) <= GEOM.epsilon, 'left side padding ' + (g.front.box.left - g.root.left) + ' ≠ ' + pad)
+    assert.ok(Math.abs(g.root.right - g.front.box.right - pad) <= GEOM.epsilon, 'right side padding ' + (g.root.right - g.front.box.right) + ' ≠ ' + pad)
+    assert.equal(s.deck.backs.length, s.deck.pair ? GEOM.wideBehind : GEOM.singleBehind, 'cards behind with 6 entries')
+  })
+}
+
+for (const [mode, width, n, behind] of [['paired', GEOM.wide, 1, 0], ['paired', GEOM.wide, 2, 1], ['paired', GEOM.wide, 5, 4], ['paired', GEOM.wide, 6, 4], ['single', GEOM.singleColumn, 4, 3], ['single', GEOM.singleColumn, 5, 3]]) {
+  deckCase('DECK-GEOM-BVA-02', mode + ' ' + n + ' entries', 'R5: ' + mode + ' tabs with ' + n + ' entries → ' + behind + ' card(s) behind at depths 1..' + behind + (mode === 'paired' ? ', odd depths on the right, even on the left' : ''), async (t) => {
+    const d = await opened(t, deckFrame(freeCards(n, 'FBTEST-DEPTH')), { width })
+    const { deck } = await d.state()
+    assert.equal(deck.pair, mode === 'paired', 'precondition: ' + mode)
+    assert.deepEqual(deck.backs.map((b) => b.depth), Array.from({ length: behind }, (_x, i) => i + 1))
+    if (mode === 'paired') assert.deepEqual(deck.backs.map((b) => b.side), deck.backs.map((b) => (b.depth % 2 ? 'right' : 'left')))
+  })
+}
+
+deckCase('DECK-GEOM-01', 'sheet height', 'R5: section.fb-deck-sheet is as tall as the distance from the closest [data-conversation-scroll] ancestor\'s top to the seat\'s top', async (t) => {
+  const d = await opened(t, deckFrame(freeCards(3, 'FBTEST-SHEET')))
+  const g = await geometry(d)
+  assert.ok(g.sheet && g.scroll, 'sheet and scroll ancestor: ' + show(g))
+  const expected = g.root.top - g.scroll.top
+  assert.ok(Math.abs(g.sheet.height - expected) <= GEOM.epsilon, 'sheet ' + g.sheet.height + ' vs ' + expected)
+})
+
+// ============================================================================ R6 the hit area
+/** Page-side: which card's own tab or body is under (x, y): a back card's key, 'front', or null. */
+const OWNER = String(function owner(x, y) {
+  const el = document.elementFromPoint(x, y)
+  const part = el?.closest('.fb-deck-tab, .fb-deck-body')
+  if (!part) return null
+  const layer = part.closest('.fb-deck-layer')
+  if (part.closest('[data-fishball-deck-front]')) return 'front'
+  if (layer?.matches('.fb-deck-back')) return layer.getAttribute('data-key')
+  return null
+})
+const ownerAt = (d, p) => d.run('(' + OWNER + ')(' + p.x + ',' + p.y + ')')
+/** Page-side: every back card's lift: computed translate/transition, tab and body tops, the hover mark. */
+const LIFTS = String(function lifts() {
+  return [...document.querySelectorAll('.fb-deck-layer.fb-deck-back')].map((el) => {
+    const s = getComputedStyle(el)
+    return { key: el.getAttribute('data-key'), hover: el.hasAttribute('data-fishball-deck-hover'), translate: s.translate, transform: s.transform, property: s.transitionProperty, duration: s.transitionDuration,
+      tab: el.querySelector('.fb-deck-tab').getBoundingClientRect().top, body: el.querySelector('.fb-deck-body').getBoundingClientRect().top }
+  })
+})
+/** Page-side: a point of `key`'s own body that is the top element there (scanning its box), or null. */
+const BODY_SPOT = String(function bodySpot(key, box) {
+  for (let y = box.top + 1; y < box.bottom; y += 2) {
+    for (let x = box.left + 2; x < box.right; x += 12) {
+      const b = document.elementFromPoint(x, y)?.closest('.fb-deck-body')
+      if (b && b.closest('.fb-deck-layer')?.getAttribute('data-key') === key) return { x, y }
+    }
+  }
+  return null
+})
+/** Page-side: a point of `key`'s own tab that is the top element there (its centre when visible), or null. */
+const TAB_SPOT = String(function tabSpot(key) {
+  const layer = [...document.querySelectorAll('.fb-deck-layer.fb-deck-back')].find((el) => el.getAttribute('data-key') === key)
+  const tab = layer?.querySelector('.fb-deck-tab')
+  if (!tab) return null
+  const r = tab.getBoundingClientRect()
+  const mine = (x, y) => document.elementFromPoint(x, y)?.closest('.fb-deck-tab') === tab
+  const c = { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  if (mine(c.x, c.y)) return c
+  for (let y = r.top + 1; y < r.bottom; y += 2) for (let x = r.left + 2; x < r.right; x += 8) if (mine(x, y)) return { x, y }
+  return null
+})
+const tabSpot = (d, key) => d.run('(' + TAB_SPOT + ')(' + JSON.stringify(key) + ')')
+/** The deck once its back cards are settled (no key drawn twice while a card moves). */
+const settled = (d) => until(d, (s) => s.deck && new Set(s.deck.backs.map((b) => b.key)).size === s.deck.backs.length && !s.deck.backs.some((b) => b.key === s.deck.front?.key), 1500)
+/** Wait until no back card moves (the window's own opening or reordering motion has ended). */
+async function steady(d, budget = 2000) {
+  const end = Date.now() + budget
+  let last = show(await d.run('(' + LIFTS + ')()'))
+  while (Date.now() < end) {
+    await sleep(120)
+    const now = show(await d.run('(' + LIFTS + ')()'))
+    if (now === last) return
+    last = now
+  }
+}
+const lifts = async (d) => Object.fromEntries((await d.run('(' + LIFTS + ')()')).map((l) => [l.key, l]))
+const lifted = (l) => l.hover || (l.translate !== 'none' && l.translate !== '0px' && l.translate !== '0px 0px')
+const centre = (r) => ({ x: r.left + r.width / 2, y: r.top + r.height / 2 })
+async function away(d) { await d.move(GEOM.far.x, GEOM.far.y); await sleep(GEOM.liftSettleMs) }
+/** Points strictly outside `layer`'s tab and body: beside its tab (both sides, near and far) and in the band above it. */
+function outsidePoints({ layer, tab, body }, bounds) {
+  const y = tab.top + tab.height / 2
+  const pts = []
+  if (tab.left - layer.left >= GEOM.room) pts.push(['beside the tab, far left', layer.left + GEOM.edge, y], ['beside the tab, near left', tab.left - GEOM.edge, y])
+  if (layer.right - tab.right >= GEOM.room) pts.push(['beside the tab, far right', layer.right - GEOM.edge, y], ['beside the tab, near right', tab.right + GEOM.edge, y])
+  if (tab.top - layer.top >= GEOM.room) pts.push(['the band above the tab', tab.left + tab.width / 2, layer.top + GEOM.edge])
+  const inside = (r, x, yy) => x >= r.left && x <= r.right && yy >= r.top && yy <= r.bottom
+  return pts.map(([where, x, yy]) => ({ where, x, y: yy })).filter((p) => !inside(tab, p.x, p.y) && !inside(body, p.x, p.y) && inside(bounds, p.x, p.y))
+}
+
+for (const [mode, width, n] of [['paired', GEOM.wide, 5], ['single', GEOM.singleColumn, 4]]) {
+  deckCase('DECK-HIT-ST-01', mode + ' tab hover lifts', 'R6 (' + mode + '): the pointer on each back card\'s tab lifts that card alone — the hover mark, computed translate "0px -6px", tab and body both 6px higher, a 0.18s transition — and leaving drops it back', async (t) => {
+    const d = await opened(t, deckFrame(freeCards(n, 'FBTEST-LIFT')), { width })
+    await away(d)
+    await steady(d)
+    const g = await geometry(d)
+    const rest = await lifts(d)
+    for (const L of g.layers) {
+      const p = await tabSpot(d, L.key)
+      assert.ok(p, 'depth ' + L.depth + ': some point of its tab is reachable (elementFromPoint)')
+      assert.equal(await ownerAt(d, p), L.key)
+      await d.move(p.x, p.y)
+      await sleep(GEOM.liftSettleMs)
+      const now = await lifts(d)
+      const up = now[L.key]
+      assert.deepEqual(Object.values(now).filter(lifted).map((l) => l.key), [L.key], 'depth ' + L.depth + ': only it is lifted')
+      assert.equal(up.translate, '0px ' + GEOM.lift + 'px', 'computed translate: ' + show(up))
+      assert.ok(Math.abs(up.tab - rest[L.key].tab - GEOM.lift) <= 0.5, 'the tab moved ' + (up.tab - rest[L.key].tab))
+      assert.ok(Math.abs(up.body - rest[L.key].body - GEOM.lift) <= 0.5, 'the body moved ' + (up.body - rest[L.key].body))
+      const props = up.property.split(',').map((x) => x.trim())
+      const durations = up.duration.split(',').map((x) => x.trim())
+      const at = props.findIndex((x) => ['translate', 'transform', 'all'].includes(x))
+      assert.ok(at >= 0 && durations[at % durations.length] === GEOM.liftSeconds, 'transition ' + up.property + ' / ' + up.duration)
+      await away(d)
+      const dropped = (await lifts(d))[L.key]
+      assert.equal(lifted(dropped), false, 'depth ' + L.depth + ' dropped back: ' + show(dropped))
+    }
+  })
+
+  deckCase('DECK-HIT-EP-01', mode + ' outside does not lift', 'R6 (' + mode + '): the pointer beside each back tab within its layer box, in the band above it and on the window background lifts no card other than the one whose own tab or body is under it (elementFromPoint)', async (t) => {
+    const d = await opened(t, deckFrame(freeCards(n, 'FBTEST-OUT')), { width })
+    await steady(d)
+    const g = await geometry(d)
+    const points = g.layers.flatMap((L) => outsidePoints(L, g.sheet).map((p) => ({ ...p, of: L.key, depth: L.depth })))
+    points.push({ where: 'window background', x: g.sheet.left + GEOM.edge, y: g.sheet.top + GEOM.edge, of: null, depth: 0 })
+    t.diagnostic(points.length + ' points')
+    assert.ok(points.length > 1, 'precondition: there are points outside the tabs: ' + show(g.layers))
+    const wrong = []
+    for (const p of points) {
+      const owner = await ownerAt(d, p)
+      await away(d)
+      await d.move(p.x, p.y)
+      await sleep(GEOM.liftSettleMs)
+      const up = Object.values(await lifts(d)).filter(lifted).map((l) => l.key)
+      const expected = owner && owner !== 'front' ? [owner] : []
+      if (show(up) !== show(expected)) wrong.push({ point: p.where, depth: p.depth, x: Math.round(p.x), y: Math.round(p.y), under: owner, lifted: up })
+    }
+    assert.deepEqual(wrong, [], 'cards lifted from outside their own tab and body')
+  })
+
+  deckCase('DECK-HIT-EP-02', mode + ' outside does not select', 'R6 (' + mode + '): a click beside a back tab, above it or on the window background where no card\'s own tab or body is under the pointer changes neither the front nor n / N', async (t) => {
+    const d = await opened(t, deckFrame(freeCards(n, 'FBTEST-NOSEL')), { width })
+    await steady(d)
+    const g = await geometry(d)
+    const candidates = g.layers.flatMap((L) => outsidePoints(L, g.sheet).map((p) => ({ ...p, depth: L.depth })))
+    candidates.push({ where: 'window background', x: g.sheet.left + GEOM.edge, y: g.sheet.top + GEOM.edge, depth: 0 })
+    const wrong = []
+    let tried = 0
+    for (const p of candidates) {
+      if (await ownerAt(d, p) !== null) continue
+      tried += 1
+      const before = await settled(d)
+      await d.click(p.x, p.y)
+      const after_ = await settled(d)
+      if (after_.deck?.front?.key !== before.deck.front.key || after_.deck?.count !== before.deck.count) wrong.push({ point: p.where, depth: p.depth, x: Math.round(p.x), y: Math.round(p.y), from: before.deck.front.key, to: after_.deck?.front?.key })
+    }
+    t.diagnostic(tried + ' empty points clicked')
+    assert.ok(tried > 0, 'precondition: an empty point exists')
+    assert.deepEqual(wrong, [], 'a click outside every card selected one')
+  })
+}
+
+for (const [mode, width, n, depths] of [['paired', GEOM.wide, 5, [1, 2, 3, 4]], ['single', GEOM.singleColumn, 4, [1, 3]]]) {
+  for (const depth of depths) {
+    deckCase('DECK-HIT-ST-02', mode + ' click depth ' + depth, 'R6 (' + mode + '): a click on the tab of the card at depth ' + depth + ' makes it the front (n / N follows) and moves the ' + depth + ' card(s) in front of it to the back, in order', async (t) => {
+      const cards = freeCards(n, 'FBTEST-ROT')
+      const d = await opened(t, deckFrame(cards), { width })
+      const all = cards.map((c) => entryKey(c))
+      const before = await d.state()
+      assert.deepEqual(order(before), all.slice(0, 1 + before.deck.backs.length), 'precondition: arrival order')
+      const target = before.deck.backs.find((b) => b.depth === depth)
+      const p = await tabSpot(d, target.key)
+      assert.ok(p, 'precondition: its tab is reachable')
+      await d.click(p.x, p.y)
+      const s = await settled(d)
+      const rotated = [...all.slice(depth), ...all.slice(0, depth)]
+      assert.equal(s.deck.front.key, target.key)
+      assert.equal(s.deck.count, (depth + 1) + ' / ' + n)
+      assert.deepEqual(order(s), rotated.slice(0, 1 + s.deck.backs.length), 'the cards in front went to the back in order')
+    })
+  }
+}
+
+deckCase('DECK-HIT-ST-03', 'tab to body keeps the lift', 'R6: from a back card\'s tab to a point of its own body (found by elementFromPoint) the card stays lifted', async (t) => {
+  const d = await opened(t, deckFrame(freeCards(5, 'FBTEST-BODY')), { width: GEOM.wide })
+  const g = await geometry(d)
+  let checked = 0
+  for (const L of g.layers) {
+    const p = await tabSpot(d, L.key)
+    if (!p) continue
+    await away(d)
+    await d.move(p.x, p.y)
+    await sleep(GEOM.liftSettleMs)
+    // The lifted card's body: scan its box for a point whose top element is its own body.
+    const now = (await geometry(d)).layers.find((x) => x.key === L.key)
+    const spot = await d.run('(' + BODY_SPOT + ')(' + JSON.stringify(L.key) + ',' + JSON.stringify(now.body) + ')')
+    if (!spot) { t.diagnostic('depth ' + L.depth + ': no visible body point'); continue }
+    checked += 1
+    await d.move(spot.x, spot.y)
+    await sleep(GEOM.liftSettleMs)
+    const up = (await lifts(d))[L.key]
+    assert.equal(lifted(up), true, 'depth ' + L.depth + ' dropped when the pointer moved from its tab to its body')
+  }
+  assert.ok(checked > 0, 'precondition: a back card shows part of its body')
+})
+
+
+// ============================================================================ R7 answering
+deckCase('DECK-ANS-DT-01', 'single choice', 'R7: single choice — a click on an option puts its label in the composer copy (radio, checked); another option replaces it; editing "Stable" to "Stable, but" unchecks it', async (t) => {
+  const d = await opened(t, deckFrame([qCard([single('q', 'FBTEST-S which branch?', ['Preview', 'Stable'])])]))
+  const checked = (s) => s.deck.front.options.filter((o) => o.checked === 'true').map((o) => o.label)
+  let s = await d.state()
+  assert.deepEqual(s.deck.front.options.map((o) => o.role), ['radio', 'radio'])
+  assert.deepEqual(checked(s), [], 'nothing pre-selected')
+  await d.clickOn(HOOK.option('Preview'))
+  s = await d.state()
+  assert.equal(s.deck.composer.value, 'Preview')
+  assert.deepEqual(checked(s), ['Preview'])
+  await d.clickOn(HOOK.option('Stable'))
+  s = await d.state()
+  assert.equal(s.deck.composer.value, 'Stable', 'single choice replaces the text')
+  assert.deepEqual(checked(s), ['Stable'])
+  await d.replace('Stable, but')
+  s = await d.state()
+  assert.equal(s.deck.composer.value, 'Stable, but')
+  assert.deepEqual(checked(s), [], 'an edited text no longer equals the label')
+  assert.equal((await d.posts()).length, 0)
+})
+
+deckCase('DECK-ANS-DT-02', 'multiple choice', 'R7: multi choice — clicks toggle labels in a ", "-separated list (Lint → "Lint"; Smoke tests → "Lint, Smoke tests"; Lint again → "Smoke tests"); checkboxes checked while listed', async (t) => {
+  const d = await opened(t, deckFrame([qCard([multi('q', 'FBTEST-M which checks?', ['Lint', 'Smoke tests'])])]))
+  const checked = (s) => s.deck.front.options.filter((o) => o.checked === 'true').map((o) => o.label)
+  assert.deepEqual((await d.state()).deck.front.options.map((o) => o.role), ['checkbox', 'checkbox'])
+  for (const [label, value, on] of [['Lint', 'Lint', ['Lint']], ['Smoke tests', 'Lint, Smoke tests', ['Lint', 'Smoke tests']], ['Lint', 'Smoke tests', ['Smoke tests']]]) {
+    await d.clickOn(HOOK.option(label))
+    const s = await d.state()
+    assert.equal(s.deck.composer.value, value, 'after ' + label)
+    assert.deepEqual(checked(s), on, 'after ' + label)
+  }
+})
+
+deckCase('DECK-ANS-ST-01', 'Enter captures', 'R7: Enter with text captures it for the front question: no POST yet, the composer empties, the card goes behind with ✓ on its tab, the next unanswered card is the front', async (t) => {
+  const cards = freeCards(3, 'FBTEST-CAP')
+  const d = await opened(t, deckFrame(cards))
+  await answer(d, 'FBTEST captured')
+  const s = await d.state()
+  assert.equal((await d.posts()).length, 0, 'nothing posted while entries are unanswered')
+  assert.equal(s.deck.composer.value, '')
+  assert.equal(s.deck.front.key, entryKey(cards[1]))
+  const back = s.deck.backs.find((b) => b.key === entryKey(cards[0]))
+  assert.ok(back, 'the answered card is behind: ' + show(s.deck.backs))
+  assert.ok(back.tab.includes(WORDS.tick), 'its tab shows ✓: ' + back.tab)
+  assert.equal(s.deck.backs.at(-1).key, entryKey(cards[0]), 'at the back')
+})
+
+for (const [label, text] of [['empty', ''], ['spaces', '   ']]) {
+  deckCase('DECK-ANS-BVA-01', label, 'R7: ' + label + ' text: Enter and the send button capture nothing (front unchanged, no ✓)', async (t) => {
+    const cards = freeCards(2, 'FBTEST-BLANK')
+    const d = await opened(t, deckFrame(cards))
+    if (text) await d.type(text)
+    await d.key('Enter')
+    await d.clickOn(HOOK.send).catch(() => {})
+    const s = await d.state()
+    assert.equal(s.deck.front.key, entryKey(cards[0]))
+    assert.equal(s.deck.backs.some((b) => b.tab.includes(WORDS.tick)), false)
+    assert.equal(s.deck.early, null, 'nothing answered')
+  })
+}
+
+deckCase('DECK-ANS-ST-02', 'Shift+Enter and the send button', 'R7: Shift+Enter inserts a newline (no capture); the send button then captures the two-line text', async (t) => {
+  const cards = freeCards(2, 'FBTEST-NL')
+  const d = await opened(t, deckFrame(cards))
+  await d.type('one')
+  await d.key('Enter', ['shift'])
+  await d.type('two')
+  let s = await d.state()
+  assert.equal(s.deck.composer.value, 'one\ntwo')
+  assert.equal(s.deck.front.key, entryKey(cards[0]), 'no capture')
+  assert.equal(s.deck.send.label, WORDS.sendLabel)
+  await d.clickOn(HOOK.send)
+  s = await d.state()
+  assert.equal(s.deck.front.key, entryKey(cards[1]), 'captured by the send button')
+  assert.equal(s.deck.early?.n, '1')
+})
+
+deckCase('DECK-ANS-ST-03', 'Enter while composing', 'R7: an Enter keydown during IME composition (isComposing) captures nothing', async (t) => {
+  const cards = freeCards(2, 'FBTEST-IME')
+  const d = await opened(t, deckFrame(cards))
+  await d.type('拼音')
+  await d.run('(() => { const a = document.querySelector(' + JSON.stringify(HOOK.composer) + '); a.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 229, isComposing: true, bubbles: true, cancelable: true })); return true })()')
+  await d.settle()
+  const s = await d.state()
+  assert.equal(s.deck.front.key, entryKey(cards[0]))
+  assert.equal(s.deck.early, null)
+})
+
+deckCase('DECK-ANS-ST-04', 'drafts', 'R7: a draft typed on a card is kept when stepping away and back, and across a reload (fishball-asks:drafts)', async (t) => {
+  const cards = freeCards(2, 'FBTEST-DRAFT')
+  const frame = deckFrame(cards)
+  const d = await opened(t, frame)
+  await d.type('FBTEST draft A')
+  await d.clickOn(HOOK.next)
+  assert.equal((await d.state()).deck.composer.value, '', 'the other card has no draft')
+  await d.clickOn(HOOK.prev)
+  assert.equal((await d.state()).deck.composer.value, 'FBTEST draft A')
+  const stored = JSON.parse((await d.state()).storage.drafts ?? '{}')
+  assert.equal(stored[entryKey(cards[0])], 'FBTEST draft A', 'stored under the entry key: ' + show(stored))
+  await d.reload()
+  await d.deliver(frame)
+  let s = await until(d, (x) => x.deck !== null)
+  if (!s.deck) { await d.openDeck(); s = await d.state() }
+  if (s.deck.front.key !== entryKey(cards[0])) { await d.clickOn(HOOK.prev); s = await d.state() }
+  assert.equal(s.deck.front.key, entryKey(cards[0]))
+  assert.equal(s.deck.composer.value, 'FBTEST draft A', 'the draft survived the reload')
+  assert.equal((await d.posts()).length, 0)
+})
+
+const STORAGE_FAULTS = Object.freeze([
+  ['absent', 'function () { Object.defineProperty(window, "sessionStorage", { configurable: true, get: () => undefined }) }'],
+  ['getter throws', 'function () { Object.defineProperty(window, "sessionStorage", { configurable: true, get() { throw new DOMException("fbtest: storage refused", "SecurityError") } }) }'],
+  ['methods throw', 'function () { const no = () => { throw new DOMException("fbtest: storage refused", "QuotaExceededError") }; Object.defineProperty(window, "sessionStorage", { configurable: true, get: () => ({ length: 0, key: no, getItem: no, setItem: no, removeItem: no, clear: no }) }) }'],
+])
+for (const [label, fault] of STORAGE_FAULTS) {
+  deckCase('DECK-STORE-EP-01', 'sessionStorage ' + label, 'R7/R8 (the lead, 2026-12-10): with sessionStorage ' + label + ' the deck still opens, keeps a draft across stepping, captures answers and sends one POST (state lives in memory)', async (t) => {
+    const cards = freeCards(2, 'FBTEST-STORE')
+    const d = await live.open(t, { beforeLoad: fault })
+    await d.deliver(deckFrame(cards))
+    await d.openDeck()
+    await d.type('FBTEST kept')
+    await d.clickOn(HOOK.next)
+    await d.clickOn(HOOK.prev)
+    assert.equal((await d.state()).deck.composer.value, 'FBTEST kept')
+    await d.key('Enter')
+    await answer(d, 'FBTEST second')
+    const bodies = await bodiesOf(d)
+    assert.deepEqual(bodies, [{ cards: [
+      { cardId: cards[0].cardId, answers: [{ id: 'q', selected: [], custom: 'FBTEST kept' }] },
+      { cardId: cards[1].cardId, answers: [{ id: 'q', selected: [], custom: 'FBTEST second' }] },
+    ] }])
+  })
+}
+
+// ============================================================================ R8 sending
+/** Each rule's own one-question card, what is done on it, and the wire answer (R8's mapping). */
+const WIRE = Object.freeze([
+  ['skip', () => single('q', 'FBTEST-WIRE skip?', ['A', 'B']), { skip: true }, { selected: [] }],
+  ['single, text = a label', () => single('q', 'FBTEST-WIRE label?', ['Preview', 'Stable']), { option: 'Stable' }, { selected: ['Stable'] }],
+  ['single, other text', () => single('q', 'FBTEST-WIRE other?', ['Preview', 'Stable']), { text: 'Preview please' }, { selected: [], custom: 'Preview please' }],
+  ['free text', () => free('q', 'FBTEST-WIRE free?'), { text: 'Nightly report' }, { selected: [], custom: 'Nightly report' }],
+  ['multi, labels only', () => multi('q', 'FBTEST-WIRE multi?', ['Lint', 'Smoke tests']), { text: 'Lint, Smoke tests' }, { selected: ['Lint', 'Smoke tests'] }],
+  ['multi, repeated label, text order', () => multi('q', 'FBTEST-WIRE dedup?', ['Lint', 'Smoke tests']), { text: 'Smoke tests, Lint, Lint' }, { selected: ['Smoke tests', 'Lint'] }],
+  ['multi, labels and free parts', () => multi('q', 'FBTEST-WIRE mixed?', ['Lint', 'Smoke tests']), { text: 'Lint, also docs, more' }, { selected: ['Lint'], custom: 'also docs, more' }],
+  ['multi, no label', () => multi('q', 'FBTEST-WIRE none?', ['Lint', 'Smoke tests']), { text: 'nothing listed' }, { selected: [], custom: 'nothing listed' }],
+])
+deckCase('DECK-SEND-DT-01', 'wire mapping', 'R8: every rule of the mapping in one deck (skip; single = label; single other; free; multi labels; multi dedup in text order; multi labels + rest as custom; multi no label) → once all are answered ONE POST to the page-relative route, cards in arrival order', async (t) => {
+  const cards = WIRE.map(([, make]) => qCard([make()]))
+  const d = await opened(t, deckFrame(cards))
+  for (const [i, [rule, , act]] of WIRE.entries()) {
+    assert.equal(await frontKey(d), entryKey(cards[i]), 'front for ' + rule)
+    if (act.skip) await d.clickOn(HOOK.skip)
+    else if (act.option) { await d.clickOn(HOOK.option(act.option)); await d.run('document.querySelector(' + JSON.stringify(HOOK.composer) + ').focus(), true'); await d.key('Enter') }
+    else await answer(d, act.text)
+    if (i < WIRE.length - 1) assert.equal((await d.posts()).length, 0, 'not yet after ' + rule)
+  }
+  const posts = await d.posts()
+  assert.equal(posts.length, 1, 'one POST')
+  assert.equal(posts[0].method, 'POST')
+  const base = await d.run('document.baseURI')
+  assert.equal(new URL(posts[0].written, base).href, new URL('api/fishball/asks/answer', base).href, 'page-relative route: ' + posts[0].written)
+  assert.deepEqual(posts[0].body, { cards: WIRE.map(([, , , wire], i) => ({ cardId: cards[i].cardId, answers: [{ id: 'q', ...wire }] })) })
+})
+
+deckCase('DECK-SEND-ST-01', 'grouped by card', 'R8: a two-question card and a one-question card answered out of order (the later card first) → one POST, cards in arrival order, each card\'s answers together', async (t) => {
+  const a = qCard([free('q1', 'FBTEST-G a1?'), free('q2', 'FBTEST-G a2?')])
+  const b = qCard([free('q1', 'FBTEST-G b1?')])
+  const d = await opened(t, deckFrame([a, b]))
+  await d.clickOn(HOOK.next)
+  await d.clickOn(HOOK.next)
+  assert.equal(await frontKey(d), entryKey(b))
+  await answer(d, 'FBTEST b1')
+  await answer(d, 'FBTEST a1')
+  await answer(d, 'FBTEST a2')
+  const bodies = await bodiesOf(d)
+  assert.equal(bodies.length, 1)
+  const [body] = bodies
+  assert.deepEqual(body.cards.map((c) => c.cardId), [a.cardId, b.cardId])
+  const answers = Object.fromEntries(body.cards.map((c) => [c.cardId, Object.fromEntries(c.answers.map((x) => [x.id, x]))]))
+  assert.deepEqual(answers, {
+    [a.cardId]: { q1: { id: 'q1', selected: [], custom: 'FBTEST a1' }, q2: { id: 'q2', selected: [], custom: 'FBTEST a2' } },
+    [b.cardId]: { q1: { id: 'q1', selected: [], custom: 'FBTEST b1' } },
+  })
+})
+
+deckCase('DECK-SEND-ST-02', 'Send answered', 'R8: "Send answered" is hidden with 0 answered, shows 1 after one capture; pressed → one POST with that answer only; the rest stay (N 2); "Sent 1 answer… · waiting for Fishball" shows, then is gone after 2.6s', async (t) => {
+  const cards = freeCards(3, 'FBTEST-EARLY')
+  const d = await opened(t, deckFrame(cards))
+  assert.equal((await d.state()).deck.early, null, '0 answered: hidden')
+  await answer(d, 'FBTEST early')
+  const s1 = await d.state()
+  assert.ok(s1.deck.early?.text.includes(WORDS.sendAnswered), show(s1.deck.early))
+  assert.equal(s1.deck.early.n, '1')
+  await d.clickOn(HOOK.early)
+  const sentAt = Date.now()
+  assert.deepEqual(await bodiesOf(d), [{ cards: [{ cardId: cards[0].cardId, answers: [{ id: 'q', selected: [], custom: 'FBTEST early' }] }] }])
+  const s2 = await until(d, (x) => x.sent.length > 0)
+  assert.ok(s2.deck, 'entries remain, the window stays')
+  assert.match(s2.deck.count, /\/ 2$/, 'the sent entry left at once')
+  assert.ok(s2.sent.every((x) => x.n === '1'), show(s2.sent))
+  assert.ok(s2.sent.some((x) => x.text.includes(WORDS.sent(1)) && x.text.includes(WORDS.sentTail)), show(s2.sent))
+  await sleep(Math.max(0, GEOM.sentMs - GEOM.sentSlackMs - (Date.now() - sentAt)))
+  assert.ok((await d.state()).sent.length > 0, 'still shown before 2.6s')
+  const s3 = await until(d, (x) => x.sent.length === 0, GEOM.sentMs + GEOM.sentSlackMs)
+  assert.deepEqual(s3.sent, [], 'gone after 2.6s')
+  assert.equal(s3.posts, 1)
+})
+
+deckCase('DECK-SEND-ST-03', 'all sent closes', 'R8 (+ the lead\'s update 3): the last capture sends everything; then a live frame without those cards closes the window, disposes the composer entry and brings the default composer back', async (t) => {
+  const cards = freeCards(2, 'FBTEST-ALL')
+  const d = await opened(t, deckFrame(cards))
+  await answer(d, 'FBTEST one')
+  await answer(d, 'FBTEST two')
+  assert.equal((await d.posts()).length, 1)
+  const s1 = await until(d, (x) => x.sent.length > 0)
+  assert.ok(s1.sent.some((x) => x.n === '2' && x.text.includes(WORDS.sent(2))), show(s1.sent))
+  await d.deliver(deckFrame([]))
+  const s2 = await until(d, (x) => x.deck === null, GEOM.sentMs + GEOM.sentSlackMs)
+  assert.equal(s2.deck, null, 'the window closed')
+  assert.deepEqual(await d.run('deckProbe.composerEntries()'), [])
+  assert.equal(s2.defaultComposer, true)
+})
+
+const REFUSALS = Object.freeze([
+  ['409 expired', { status: 409, json: { ok: false, code: 'expired' } }, WORDS.expired],
+  ['200 ok:false', { status: 200, json: { ok: false, code: 'already-settled' } }, null],
+  ['500', { status: 500, json: { error: 'fbtest' } }, null],
+])
+for (const lang of ['en', 'zh']) {
+  for (const [why, reply, reason] of REFUSALS) {
+    deckCase('DECK-REFUSE-DT-01', lang + ', ' + why, 'R8 (' + lang + '): a refused "Send answered" (' + why + ') brings the entries back with their answers and shows an alert starting with the batch sentence, then the reason; sending again posts the same body', async (t) => {
+      const cards = freeCards(3, 'FBTEST-REF')
+      const d = await opened(t, deckFrame(cards), { lang })
+      await d.reply(reply)
+      await answer(d, 'FBTEST r1')
+      await answer(d, 'FBTEST r2')
+      await d.clickOn(HOOK.early)
+      const s = await until(d, (x) => x.alerts.length > 0)
+      assert.equal(s.posts, 1)
+      const alert = s.deck.alerts.find((a) => a.startsWith(WORDS.refusal[lang]))
+      assert.ok(alert, 'the window shows the refusal: ' + show(s.alerts))
+      assert.ok(alert.slice(WORDS.refusal[lang].length).trim().length > 0, 'a reason follows: ' + alert)
+      if (reason && lang === 'en') assert.ok(alert.includes(reason), alert)
+      assert.equal(s.deck.early?.n, '2', 'both answers kept')
+      assert.match(s.deck.count, /\/ 3$/, 'the entries are back')
+      await d.reply({ status: 200, json: { ok: true } })
+      await d.clickOn(HOOK.early)
+      const bodies = await bodiesOf(d)
+      assert.equal(bodies.length, 2)
+      assert.deepEqual(bodies[1], bodies[0], 'the same answers again')
+    })
+  }
+}
+
+deckCase('DECK-REFUSE-ST-01', 'refused last send', 'R8 (+ the lead\'s update 4): a refused automatic send of the last answer shows the refusal in the pile line as well, and every entry comes back answered', async (t) => {
+  const cards = freeCards(2, 'FBTEST-LAST')
+  const d = await opened(t, deckFrame(cards))
+  await d.reply({ status: 409, json: { ok: false, code: 'expired' } })
+  await answer(d, 'FBTEST l1')
+  await answer(d, 'FBTEST l2')
+  const s = await until(d, (x) => x.alerts.length > 0)
+  assert.equal(s.posts, 1)
+  assert.ok(s.pile?.text.includes(WORDS.refusal.en), 'the pile shows the refusal: ' + show(s.pile))
+  await d.clickOn(HOOK.close).catch(() => {})
+  const closed = await d.state()
+  assert.equal(closed.pile?.count, '2')
+  assert.equal(closed.pile?.done, WORDS.done(2))
+})
+
+deckCase('DECK-STALE-ST-01', 'stale locks', 'R8: a stale stream locks the options, Skip, "Send answered" and the composer copy and shows the stale notice; a fresh frame unlocks them', async (t) => {
+  const card = qCard([single('q1', 'FBTEST-STALE a?', ['Yes', 'No']), single('q2', 'FBTEST-STALE b?', ['Yes', 'No'])])
+  const d = await opened(t, deckFrame([card]))
+  await answer(d, 'Yes')
+  await d.fail(false)
+  const s = await d.state()
+  assert.equal(s.deck.notice, 'stale')
+  assert.ok(s.deck.front.options.every((o) => o.disabled), 'options locked')
+  assert.equal(s.deck.front.skip?.disabled, true, 'Skip locked')
+  assert.equal(s.deck.early?.disabled, true, 'Send answered locked')
+  assert.equal(s.deck.composer.disabled, true, 'composer locked')
+  await d.deliver(deckFrame([card]))
+  const r = await d.state()
+  assert.equal(r.deck.notice, null)
+  assert.ok(r.deck.front.options.every((o) => !o.disabled))
+  assert.equal(r.deck.front.skip?.disabled, false)
+  assert.equal(r.deck.composer.disabled, false)
+  assert.equal((await d.posts()).length, 0)
+})
+
+// ============================================================================ R9 returned answers
+deckCase('DECK-RET-ST-01', 'returned answers', 'R9: returnedAnswers on a pending card arrive as a captured answer (nothing posted); sent, the same returnedAt does not adopt it again, a newer returnedAt does', async (t) => {
+  const card = qCard([single('q1', 'FBTEST-RET which?', ['Preview', 'Stable'])])
+  const other = qCard([free('q', 'FBTEST-RET other?')])
+  const returned = (at) => ({ ...card, returnedAnswers: [{ id: 'q1', selected: ['Preview'], returnedAt: at }] })
+  const T1 = card.askedAt + 600_000
+  const d = await opened(t, deckFrame([returned(T1), other]))
+  let s = await d.state()
+  assert.equal(s.posts, 0, 'nothing sent on arrival')
+  assert.equal(s.deck.early?.n, '1', 'the returned answer counts as captured')
+  await d.clickOn(HOOK.early)
+  assert.deepEqual(await bodiesOf(d), [{ cards: [{ cardId: card.cardId, answers: [{ id: 'q1', selected: ['Preview'] }] }] }])
+  await d.deliver(deckFrame([returned(T1), other]))
+  s = await d.state()
+  assert.equal(s.deck.early, null, 'the same returnedAt is adopted once')
+  await d.deliver(deckFrame([returned(T1 + 1), other]))
+  s = await until(d, (x) => x.deck?.early?.n === '1')
+  assert.equal(s.deck.early?.n, '1', 'a newer returnedAt brings it back captured')
+  assert.ok(order(s).includes(entryKey(card)), 'the entry reappears')
+  assert.equal(s.posts, 1)
+})
+
+
+// ============================================================================ R10 images
+const svg = (w, h, fill) => 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '"><rect width="' + w + '" height="' + h + '" fill="' + fill + '"/></svg>')
+const IMAGES = Object.freeze([
+  { url: svg(400, 300, '#a33'), width: 400, height: 300, caption: 'one' },
+  { url: svg(300, 300, '#3a3'), width: 300, height: 300, caption: 'two' },
+  { url: svg(200, 100, '#33a'), width: 200, height: 100, caption: 'three' },
+  { url: svg(240, 120, '#aa3'), width: 240, height: 120, caption: 'four' },
+])
+/** Page-side: the context's text runs and figures in document order. */
+const SEQUENCE = String(function sequence() {
+  const ctx = document.querySelector('[data-fishball-deck-front] [data-fishball-deck-context]')
+  if (!ctx) return null
+  const out = []
+  const walk = (node) => {
+    for (const child of node.childNodes) {
+      if (child.nodeType === 1 && child.matches('figure.fb-deck-figure')) {
+        const img = child.querySelector('img')
+        out.push({ image: img?.getAttribute('src'), width: img?.getAttribute('width'), height: img?.getAttribute('height'), caption: child.querySelector('figcaption')?.textContent.trim() ?? null })
+      } else if (child.nodeType === 3) {
+        const text = child.textContent.replace(/\s+/g, ' ').trim()
+        if (!text) continue
+        if (out.length && out.at(-1).text !== undefined) out.at(-1).text += ' ' + text
+        else out.push({ text })
+      } else if (child.nodeType === 1) walk(child)
+    }
+  }
+  walk(ctx)
+  return out
+})
+deckCase('DECK-IMG-EP-01', 'marker grammar', 'R10 (+ the lead\'s update 1): "![c](image:2)", "[c](image:1)" and "![c]( image:3 )" place images 2, 1, 3 between the text around them with the marker caption; "![m](image:9)" (missing) stays text; image 4 (unreferenced) follows the context; each img has its width/height', async (t) => {
+  const context = 'Before ![Chart A](image:2) middle [plain](image:1) after ![x]( image:3 ) end ![missing](image:9) tail'
+  const d = await opened(t, deckFrame([qCard([free('q', 'FBTEST-IMG?')], { context, images: IMAGES })]))
+  const seq = await d.run('(' + SEQUENCE + ')()')
+  assert.ok(seq, 'a context')
+  const shape = seq.map((x) => (x.text !== undefined ? 'text' : 'image'))
+  assert.deepEqual(shape, ['text', 'image', 'text', 'image', 'text', 'image', 'text', 'image'], show(seq))
+  const imgs = seq.filter((x) => x.image)
+  assert.deepEqual(imgs.map((x) => [x.image, x.caption, x.width, x.height]), [
+    [IMAGES[1].url, 'Chart A', '300', '300'], [IMAGES[0].url, 'plain', '400', '300'], [IMAGES[2].url, 'x', '200', '100'], [IMAGES[3].url, 'four', '240', '120'],
+  ])
+  const texts = seq.filter((x) => x.text !== undefined).map((x) => x.text)
+  assert.ok(texts[0].includes('Before') && texts[1].includes('middle') && texts[2].includes('after'), show(texts))
+  assert.ok(texts[3].includes('end') && texts[3].includes('image:9') && texts[3].includes('tail'), 'a missing image stays text: ' + show(texts))
+})
+
+for (const [mode, width] of [['wide', GEOM.wide], ['narrow', GEOM.narrow]]) {
+  deckCase('DECK-IMG-BVA-01', mode, 'R10 (' + mode + '): a 1200×900 image shows within the card\'s width and at most ' + GEOM.imageMax[mode] + 'px tall, its aspect kept', async (t) => {
+    const big = { url: svg(1200, 900, '#555'), width: 1200, height: 900 }
+    const d = await opened(t, deckFrame([qCard([free('q', 'FBTEST-SIZE?')], { context: 'FBTEST size', images: [big] })]), { width })
+    assert.ok(await d.wait('(() => { const i = document.querySelector(' + JSON.stringify(HOOK.figure + ' img') + '); return !!i && i.complete && i.getBoundingClientRect().height > 0 })()'), 'the image loads')
+    const m = await d.run('(() => { const i = document.querySelector(' + JSON.stringify(HOOK.figure + ' img') + '); const r = i.getBoundingClientRect(); const card = i.closest("[data-fishball-deck-front]").getBoundingClientRect(); return { w: r.width, h: r.height, card: card.width, maxHeight: getComputedStyle(i).maxHeight } })()')
+    t.diagnostic(show(m))
+    assert.ok(m.h <= GEOM.imageMax[mode] + 0.5, 'height ' + m.h)
+    assert.ok(m.w <= m.card + 0.5, 'width ' + m.w + ' within ' + m.card)
+    assert.ok(Math.abs(m.w / m.h - 1200 / 900) < 0.02, 'aspect ' + m.w / m.h)
+    assert.equal(m.maxHeight, GEOM.imageMax[mode] + 'px')
+  })
+}
+
+deckCase('DECK-IMG-ST-01', 'viewer', 'R10 (+ the lead\'s update 6): clicking an image opens the viewer showing it whole and takes focus; Esc closes it and focus returns to the image; clicking the viewer closes it too', async (t) => {
+  const d = await opened(t, deckFrame([qCard([free('q', 'FBTEST-VIEW?')], { context: 'FBTEST view', images: [IMAGES[0]] })]))
+  await d.clickOn(HOOK.figure + ' button')
+  let s = await until(d, (x) => x.viewer)
+  assert.equal(s.viewer, true, 'the viewer opened')
+  const v = await d.run('(() => { const v = document.querySelector("[data-fishball-deck-viewer]"); const i = v.querySelector("img"); const r = i.getBoundingClientRect(); return { src: i.getAttribute("src"), w: r.width, h: r.height, inView: r.top >= 0 && r.left >= 0 && r.bottom <= innerHeight && r.right <= innerWidth, focus: v.contains(document.activeElement) } })()')
+  assert.equal(v.src, IMAGES[0].url)
+  assert.ok(v.inView && Math.abs(v.w / v.h - 4 / 3) < 0.02, 'shown whole: ' + show(v))
+  assert.equal(v.focus, true, 'focus is in the viewer')
+  await d.key('Escape')
+  s = await until(d, (x) => !x.viewer)
+  assert.equal(s.viewer, false, 'Esc closes it')
+  assert.equal(await d.run('!!document.activeElement?.closest(' + JSON.stringify(HOOK.figure) + ')'), true, 'focus back on the image')
+  await d.clickOn(HOOK.figure + ' button')
+  await until(d, (x) => x.viewer)
+  await d.clickOn(HOOK.viewer)
+  s = await until(d, (x) => !x.viewer)
+  assert.equal(s.viewer, false, 'a click closes it')
+})
+
+// ============================================================================ R11 review rows
+for (const lang of ['en', 'zh']) {
+  for (const [label, step] of [['task review', undefined], ['step review', { name: 'FBTEST second check', stage: 1, stages: 2 }]]) {
+    deckCase('DECK-REV-ST-01', label + ' ' + lang, 'R11 (' + lang + '): a contributed ' + label + ' is a Review entry; in front, fishball.waiting.row draws inside the card with {row, stale: false, expanded: true, refresh}; the chip reads ' + (step ? '"Review stage 1/2: <step>"' : '"Task review"') + '; the composer copy is disabled (placeholder "' + WORDS.reviewPlaceholder + '" in en)', async (t) => {
+      const row = reviewRow('fbtest-rev-' + lang, 'FBTEST review task', step ? { step } : {})
+      const d = await opened(t, deckFrame([], [row]), { rowSlot: true, lang })
+      const s = await d.state()
+      assert.equal(s.deck.front.rows.length, 1, 'the row slot draws inside the front card: ' + show(s.deck.front))
+      assert.equal(s.deck.front.rows[0], row.id)
+      assert.equal(s.deck.front.tag && s.deck.front.tag.length > 0, true)
+      if (lang === 'en') assert.equal(s.deck.front.tag, WORDS.tag.review)
+      const props = await d.run('deckProbe.rowProps[' + JSON.stringify(row.id) + ']')
+      assert.deepEqual(props, { id: row.id, title: row.title, stale: false, expanded: true, refresh: 'function' })
+      assert.equal(s.deck.composer.disabled, true)
+      if (lang === 'en') assert.equal(s.deck.composer.placeholder, WORDS.reviewPlaceholder)
+      const chip = step ? (lang === 'en' ? WORDS.stage.en(1, 2, step.name) : WORDS.stage.zh) : WORDS.taskReview[lang]
+      assert.ok(s.deck.front.text.includes(chip), 'chip ' + chip + ' in ' + s.deck.front.text)
+      if (step && lang === 'zh') assert.ok(s.deck.front.text.includes('1/2') && s.deck.front.text.includes(step.name), s.deck.front.text)
+    })
+  }
+}
+
+deckCase('DECK-REV-ST-02', 'stale and withdrawn', 'R11: with a question and a review: the review is after the question; while stale its slot gets stale: true; a frame without the row withdraws it and the question stays', async (t) => {
+  const card = qCard([free('q', 'FBTEST-REV question?')])
+  const row = reviewRow('fbtest-rev-st', 'FBTEST review st')
+  const d = await opened(t, deckFrame([card], [row]), { rowSlot: true })
+  let s = await d.state()
+  assert.equal(s.deck.front.key, entryKey(card))
+  await d.clickOn(HOOK.next)
+  s = await d.state()
+  assert.deepEqual(s.deck.front.rows, [row.id])
+  await d.fail(false)
+  assert.equal((await d.run('deckProbe.rowProps[' + JSON.stringify(row.id) + ']')).stale, true)
+  await d.deliver(deckFrame([card], []))
+  s = await d.state()
+  assert.equal(s.deck.count, '1 / 1')
+  assert.equal(s.deck.front.key, entryKey(card))
+  assert.deepEqual(s.deck.front.rows, [])
+})

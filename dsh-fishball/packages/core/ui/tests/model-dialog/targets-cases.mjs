@@ -609,7 +609,9 @@ export function registerTargetsCases() {
     p.world.fetchOther = async (call) => { const at = new URL(call.url).pathname; p.posts.push({ ...call, path: at, json: JSON.parse(call.body ?? 'null') }); return { status: SEAM_TARGETS.http.ok, json: { ok: true } } }
     for (const s of p.askStreams()) s.deliver(askFrame(cards, FIXTURE.managerSession))
     await p.settle()
-    const cardsDrawn = () => p.nodes().filter((n) => n.props[ASK_CARD.card] !== undefined && n.props[ASK_CARD.card] !== false)
+    // The question deck (design v9, 2026-12-10): an own card is an entry of the closed pile, counted by
+    // [data-fishball-asks-count]; a card that is not drawn adds no entry (no pile at all when it is alone).
+    const cardsDrawn = () => p.nodes().filter((n) => n.props[ASK_CARD.pileCount] !== undefined && n.props[ASK_CARD.pileCount] !== false)
     return { ...p, cardsDrawn }
   }
   const sourceOf = (name = FIXTURE.names.plain) => ({ targetId: FIXTURE.ids[0], endpointEpoch: FIXTURE.epoch, serverName: name, name })
@@ -619,7 +621,8 @@ export function registerTargetsCases() {
     t('TGT-ASK-EP-01', `no source ${lang}`, `(${lang}) a target permission card (with its source) draws no card, no ${show(ASK_SOURCE.sourcePrefix[lang])} source line and no [${ASK_SOURCE.sourceHook}]; an own question card beside it is drawn without a source line`, async (c) => {
       const mine = own()
       const p = await askPage(c, [permission({ source: sourceOf(FIXTURE.names.markup) }), mine], { lang })
-      assert.deepEqual(p.cardsDrawn().map((n) => String(n.props[ASK_CARD.card])), [mine.handle])
+      assert.deepEqual(p.cardsDrawn().map((n) => String(n.props[ASK_CARD.pileCount])), ['1'], 'only the own card is an entry')
+      assert.ok(p.text(p.nodes()).includes(mine.questions[0].question), 'the own card\'s question is on the pile line')
       assert.deepEqual(p.nodes().filter((n) => n.props[ASK_SOURCE.sourceHook] !== undefined).map((n) => n.tag), [], 'a DSH source line')
       assert.equal(p.text(p.nodes()).includes(FIXTURE.names.markup), false, 'the permission\'s source name is shown')
     })

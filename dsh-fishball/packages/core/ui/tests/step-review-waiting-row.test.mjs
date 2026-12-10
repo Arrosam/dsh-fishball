@@ -1,38 +1,30 @@
-// TBPS-R-11 (the hostile review of 2026-12-06, the Task Board's procedure §0): the collapsed chat waiting panel names a
-// procedure step review by its stage. The board's frame row carries the step {name, stage, stages} at its top level (core
-// wraps each frame row as row.contributed); the collapsed line reads "Review stage n/N: <step>" beside the task title.
-// Same harness as acceptance-task-review-waiting; no implementation file was read.
+// TBPS-R-11 (the hostile review of 2026-12-06, the Task Board's procedure §0), re-baselined for the question deck
+// (design v9; the lead, 2026-12-10): a procedure step review is a contributed row carrying step {name, stage, stages};
+// when it is the front card its meta row shows the chip "Review stage <stage>/<stages>: <name>" (zh "复核阶段 …"),
+// beside the task title on its tab, and the row (with its step) reaches the fishball.waiting.row slot.
+// Live Chromium page (./support/deck-live.mjs); no implementation file was read.
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
-import { FORM } from 'fishball-test-helpers/manager-question-cards'
-import { byAttr, textOf } from 'fishball-test-helpers/react-shim'
-import { ASK, askCard } from './support/ask-card.mjs'
-import { PAGE_STREAM } from './support/page-stream.mjs'
-import { uiPage } from './support/ui-page.mjs'
+import { after } from 'node:test'
+import { chromeBinary } from 'fishball-test-helpers/browser'
+import { caseTest } from 'fishball-test-helpers/cases'
+import { BROWSER, deckLive } from './support/deck-live.mjs'
+import { WORDS, deckFrame, free, qCard, reviewRow } from './support/deck-cards.mjs'
 
-const UI = Object.freeze({ source: 'fishball-taskboard', panel: 'data-fishball-asks', toggle: 'data-fishball-asks-toggle',
-  slot: 'fishball.waiting.row', id: 'r_fbtest_step_review', title: 'fbtest procedure task',
-  step: Object.freeze({ name: 'fbtest second check', stage: 1, stages: 2 }) })
-const LABEL = 'Review stage ' + UI.step.stage + '/' + UI.step.stages + ': ' + UI.step.name
+const live = deckLive()
+after(() => live.stop())
+const UI = Object.freeze({ id: 'r_fbtest_step_review', title: 'fbtest procedure task', step: Object.freeze({ name: 'fbtest second check', stage: 1, stages: 2 }) })
+const LABEL = WORDS.stage.en(UI.step.stage, UI.step.stages, UI.step.name)
 
-test('TBPS-R-11: the collapsed waiting panel shows a step review as "' + LABEL + '"', async (t) => {
-  const page = await uiPage(t, { prepareWorld(world) {
-    world.services.slots.register({ name: UI.slot, id: UI.source }, ({ row }) => world.React.createElement('span', null, row.title))
-  } })
-  const { world } = page
-  const key = 'step-review-manager'
-  await page.mountAll(key, FORM.slot, { sessionId: FORM.sessionId })
-  const trees = () => world.entries(FORM.slot).flatMap((_, i) => world.shim.treeOf(key + i))
-  const panel = () => byAttr(trees(), UI.panel)
-  const row = { id: UI.id, source: UI.source, title: UI.title, step: { ...UI.step } }
-  await page.deliver(PAGE_STREAM.topic.asks, { managerSessionId: FORM.sessionId, cards: [askCard({ sessionId: FORM.sessionId })], rows: [row] })
-  assert.equal(panel().length, 1, 'the waiting panel')
-  const toggle = byAttr(panel(), UI.toggle)[0]
-  if (String(toggle?.props[ASK.expanded]) === 'true') {
-    toggle.props.onClick({ currentTarget: { focus() {} } })
-    await page.settle()
-  }
-  assert.equal(String(byAttr(panel(), UI.toggle)[0]?.props[ASK.expanded]), 'false', 'precondition: collapsed')
-  const text = textOf(panel()[0])
-  assert.ok(text.includes(LABEL) && text.includes(UI.title), 'the collapsed line: ' + text)
+caseTest('TBPS-R-11', 'the front step review shows "' + LABEL + '"', 'a step review behind a question; brought to the front its chip reads "' + LABEL + '", its tab the task title, and its slot row is drawn', async (t) => {
+  if (!chromeBinary()) { t.skip(BROWSER.skipNoChrome); return }
+  const d = await live.open(t, { rowSlot: true })
+  await d.deliver(deckFrame([qCard([free('q', 'FBTEST-STEP question?')])], [reviewRow(UI.id, UI.title, { step: { ...UI.step } })]))
+  assert.ok((await d.state()).pile, 'the waiting pile')
+  await d.openDeck()
+  await d.clickOn('[data-fishball-deck-next]')
+  const { front } = (await d.state()).deck
+  assert.equal(front.tag, WORDS.tag.review)
+  assert.ok(front.title.includes(UI.title), 'the tab: ' + front.tab)
+  assert.ok(front.text.includes(LABEL), 'the chip: ' + front.text)
+  assert.deepEqual(front.rows, [UI.id])
 })

@@ -1,47 +1,42 @@
-// Core UI owns the waiting-panel chrome; the Task Board amenity owns the row actions.
+// Core UI owns the waiting chrome (the question deck, design v9, 2026-12-10); the Task Board amenity owns the
+// row's own actions, drawn through the fishball.waiting.row slot the deck's composer entry declares.
+// Live Chromium page (./support/deck-live.mjs); no implementation file was read.
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
-import { FORM } from 'fishball-test-helpers/manager-question-cards'
-import { byAttr, textOf } from 'fishball-test-helpers/react-shim'
-import { ASK, askCard } from './support/ask-card.mjs'
-import { PAGE_STREAM } from './support/page-stream.mjs'
-import { uiPage } from './support/ui-page.mjs'
+import { after } from 'node:test'
+import { chromeBinary } from 'fishball-test-helpers/browser'
+import { caseTest } from 'fishball-test-helpers/cases'
+import { BROWSER, deckLive } from './support/deck-live.mjs'
+import { OTHER, WORDS, deckFrame, entryKey, free, qCard, reviewRow } from './support/deck-cards.mjs'
 
-const UI = Object.freeze({ title: 'Review the fixture reconciliation', source: 'fishball-taskboard',
-  marker: 'data-fishball-waiting-source', panel: 'data-fishball-asks', toggle: 'data-fishball-asks-toggle',
-  violet: '--dsw-alias-state-done-primary', slot: 'fishball.waiting.row', id: 'r_fbtest_review' })
+const live = deckLive()
+after(() => live.stop())
+const UI = Object.freeze({ title: 'Review the fixture reconciliation', id: 'r_fbtest_review' })
 
-test('TBPICK-PANEL-ST: pending review sits in the violet waiting panel alongside questions', async (t) => {
-  const page = await uiPage(t, { prepareWorld(world) {
-    world.services.slots.register({ name: UI.slot, id: UI.source }, ({ row }) =>
-      world.React.createElement('span', null, row.title))
-  } })
-  const { world } = page
-  const manager = 'review-manager'
-  const other = 'review-other'
-  await page.mountAll(manager, FORM.slot, { sessionId: FORM.sessionId })
-  await page.mountAll(other, FORM.slot, { sessionId: FORM.otherSessionId })
-  const trees = (key) => world.entries(FORM.slot).flatMap((_, i) => world.shim.treeOf(key + i))
-  const normal = askCard({ sessionId: FORM.sessionId })
-  const deliver = (rows) => page.deliver(PAGE_STREAM.topic.asks, { managerSessionId: FORM.sessionId, cards: [normal], rows })
-  const panel = () => byAttr(trees(manager), UI.panel)
-  const rows = () => byAttr(panel(), UI.marker, UI.source)
-  await deliver([{ id: UI.id, source: UI.source, title: UI.title }])
-  assert.equal(panel().length, 1)
-  assert.ok(textOf(panel()[0]).includes('Waiting for you'))
-  const toggle = byAttr(panel(), UI.toggle)[0]
-  if (String(toggle?.props[ASK.expanded]) === 'false') {
-    toggle.props.onClick({ currentTarget: { focus() {} } })
-    await page.settle()
-  }
-  assert.equal(rows().length, 1)
-  assert.ok(textOf(rows()[0]).includes(UI.title))
-  assert.equal(byAttr(trees(other), UI.marker, UI.source).length, 0, 'no review in another conversation')
-  const css = world.page.styleTexts().join('\n')
-  const rules = [...css.matchAll(/([^{}]+)\{([^{}]+)\}/g)]
-  assert.ok(rules.some(([, selector, declaration]) => selector.includes(UI.marker) && selector.includes(UI.source) &&
-    /background[^:]*:/.test(declaration) && declaration.includes(UI.violet)), 'review row has a violet background')
-  await deliver([])
-  assert.equal(rows().length, 0)
-  assert.equal(byAttr(panel(), ASK.card).length, 1, 'question remains after review withdrawal')
+caseTest('TBPICK-PANEL-ST', 'review beside questions', 'a pending review is a Review entry of the deck after the questions, its row drawn by the fishball.waiting.row slot; none in another conversation; withdrawn by a frame, the question stays', async (t) => {
+  if (!chromeBinary()) { t.skip(BROWSER.skipNoChrome); return }
+  const question = qCard([free('q', 'FBTEST-TB question?')])
+  const row = reviewRow(UI.id, UI.title)
+  const other = await live.open(t, { session: OTHER, rowSlot: true })
+  await other.deliver(deckFrame([question], [row]))
+  const elsewhere = await other.state()
+  assert.equal(elsewhere.pile, null, 'no waiting chrome in another conversation')
+  assert.equal(await other.run('document.querySelectorAll("[data-fbtest-row]").length'), 0, 'no review in another conversation')
+
+  const d = await live.open(t, { rowSlot: true })
+  await d.deliver(deckFrame([question], [row]))
+  assert.equal((await d.state()).pile.count, '2')
+  await d.openDeck()
+  let s = await d.state()
+  assert.ok(s.deck.text.includes(WORDS.waiting))
+  assert.equal(s.deck.front.key, entryKey(question))
+  const back = s.deck.backs.find((b) => b.tab.includes(UI.title))
+  assert.ok(back && back.tab.startsWith(WORDS.tag.review), 'the review is behind the question: ' + JSON.stringify(s.deck.backs))
+  await d.clickOn('[data-fishball-deck-next]')
+  s = await d.state()
+  assert.deepEqual(s.deck.front.rows, [UI.id], 'the slot draws the row inside the card')
+  await d.deliver(deckFrame([question], []))
+  s = await d.state()
+  assert.equal(s.deck.count, '1 / 1', 'the review was withdrawn')
+  assert.equal(s.deck.front.key, entryKey(question), 'the question remains')
+  assert.equal(await d.run('document.querySelectorAll("[data-fbtest-row]").length'), 0)
 })

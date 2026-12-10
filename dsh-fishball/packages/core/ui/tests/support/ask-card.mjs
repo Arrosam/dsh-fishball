@@ -11,6 +11,8 @@
 /** The cards' public hooks and the contract's words. */
 export const ASK = Object.freeze({
   card: 'data-fishball-ask',
+  /** The question deck's closed pile counts the pending entries here (design v9, 2026-12-10). */
+  pileCount: 'data-fishball-asks-count',
   expanded: 'aria-expanded',
   choice: 'data-fishball-ask-choice',
   /** The removed DSH source line's hook (TGT-ASK, the approved redesign, 2026-11-29). */

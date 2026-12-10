@@ -1,29 +1,28 @@
-# R-FIX-FUI F3 (stream health) and F9 (ask-card time locale)
+# R-FIX-FUI F3 (stream health) and F9 (ask time locale), re-baselined for the question deck
 
 Requirement: the R-FIX-FUI brief F3 and F9 (lead, 2026-11-18), with the review additions (Reconnect
-reopens every fishball-ui stream; a stream closed and then re-subscribed reads stale). The user asked
-(2026-11-18) to keep the strip rows minimal (it is being redesigned) and put the depth in the ask and
-pairing cards; the pairing card's own health rows are in `../pairing`.
+reopens every fishball-ui stream; a stream closed and then re-subscribed reads stale), re-baselined for the
+question deck (owner-approved design v9, R8: a stale stream locks the options, Skip, Send answered and the
+composer copy and shows the stream notice) and the lead's rule of 2026-12-10: the asks stream is held while
+the closed pile OR the open window is mounted, and released when neither is or the asks plugin is disposed.
 
-All rows are component level: every fishball-ui `conversation.input.dock` entry mounted for Fishball's
-own conversation in fishball-ui's page world (`../support/ui-page.mjs`: fishball-ui's real client and
-chunks alone in fishball-test-helpers' scripted DSH page), over the page's one connection
-(`../support/page-stream.mjs`) on the helpers' EventSource stand-in with real `readyState`. The ask cards
-are AskCard fixtures (`../support/ask-card.mjs`, packages/core/contracts/ask-card.d.ts). Entry file:
-`../stream.test.mjs`; run `node scripts/test.mjs fishball-ui -- --test-name-pattern='HEALTH|TIME'`.
+Two pages. The connection's lifecycle rows that need only the closed pile use the scripted DSH page
+(`page.mjs` over `../support/ui-page.mjs`). Every row about the open window uses the live Chromium deck page
+(`../support/deck-live.mjs`), because DSH renders the window through the `conversation.composer` chain, which
+the scripted page does not provide. Entry file: `../stream.test.mjs`; run
+`node scripts/test.mjs fishball-ui --file=stream`.
 
 | Id | Technique | Expected outcome |
 | --- | --- | --- |
-| HEALTH-ST-00 | ST | No frame, no error → no notice, no stale mark |
-| HEALTH-DT-01 asks | DT (health × lang) | Notice in the asks dock, cards readable, every choice and the reason box disabled; Reconnect on closed |
-| HEALTH-ST-04 | ST | Asks stale → valid frame re-enables |
-| HEALTH-EP-01 | EP | Not JSON / null / no cards array / an array do not count as fresh |
-| HEALTH-ST-05 | ST | Closed → Reconnect → stale → frame → live |
-| HEALTH-ST-06 | ST | Re-baselined (MULTI-3 D): one Reconnect reopens the asks stream, stale until its frame (sidebar + asks: TGT-SB-ST-06) |
-| HEALTH-ST-07 | ST | Closed, unmount, remount → stale (not closed) |
-| HEALTH-ST-08 | ST | Unmount closes every EventSource |
-| TIME-DT-01 en / zh | DT (UI language × runtime default) | The time is `new Date(askedAt).toLocaleString('en' | 'zh-CN')`, never the realm's forced default |
+| HEALTH-ST-00 | ST | No frame, no error → no notice |
+| HEALTH-DT-01 asks `<stale\|closed> <en\|zh>` (4) | DT (health × lang) | The window shows the notice in the language and `[data-fishball-asks-stale]`; the cached front card stays readable; options, Skip, Send answered and the composer copy are locked; Reconnect only when closed |
+| HEALTH-ST-04 | ST | Stale → a valid frame unlocks them and the notice goes |
+| HEALTH-EP-01 | EP | Not JSON / null / no cards array / an array do not count as fresh: still stale and locked |
+| HEALTH-ST-05 | ST | Closed → Reconnect → one open stream, stale → frame → live |
+| HEALTH-ST-07 | ST | Closed, every asks view unmounted, remounted → stale (not closed) |
+| HEALTH-ST-08 | ST | Unmounting every asks view (the closed pile) closes every EventSource |
+| HEALTH-ST-09 | ST | The pile unmounted with the window open keeps the stream and frames still reach the window; the window closed too → no stream; the pile again → one; disposing the asks plugin → none |
+| TIME-DT-01 en / zh | DT (UI language × runtime default) | The front card's time is `new Date(askedAt).toLocaleString('en' \| 'zh-CN')`, never the page's forced default |
 
-**Retired (MULTI-3 requirement D):** the strip card is withdrawn, so HEALTH-DT-01 strip and
-HEALTH-ST-01 / 02 / 03 are no longer registered. The sidebar list's health rows are
-`../model-dialog` TGT-SB-ST-06. The ask-card fixtures carry MULTI-0's `handle` and `source`.
+**Retired:** the strip card rows (MULTI-3 requirement D: HEALTH-DT-01 strip, HEALTH-ST-01 / 02 / 03); the old
+pile's row controls (Confirm, Skip, answer box per row) are replaced by the deck's controls above.
