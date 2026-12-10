@@ -19,7 +19,7 @@ import { after } from 'node:test'
 import { chromeBinary } from 'fishball-test-helpers/browser'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { removedPermissionCard } from './support/ask-card.mjs'
-import { BROWSER, deckLive } from './support/deck-live.mjs'
+import { BROWSER, DECK_LIVE, deckLive } from './support/deck-live.mjs'
 import { HOOK, MANAGER, OTHER, STORE, WORDS, deckFrame, entryKey, free, freeCards, multi, qCard, reviewRow, single } from './support/deck-cards.mjs'
 
 const live = deckLive()
@@ -34,6 +34,8 @@ const GEOM = Object.freeze({
 })
 const show = (v) => JSON.stringify(v)
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+/** An SVG data URL of a w×h image of one colour. */
+const svg = (w, h, fill) => 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '"><rect width="' + w + '" height="' + h + '" fill="' + fill + '"/></svg>')
 
 /** A browser row: skipped where no Chromium exists. */
 function deckCase(id, row, title, fn) {
@@ -358,6 +360,243 @@ deckCase('DECK-WIN-ST-03', 'open survives a reload', 'R4 (+ the lead\'s update 3
   assert.ok(s.deck, 'the deck is open after the reload')
 })
 
+// ============================================================================ R4 the front card's layout (the owner, 2026-12-11)
+// Every description (the meta line with chips and time, the context with its images, the question's detail) sits
+// directly above the question and its options. A short card keeps all of it together at the bottom of the card's
+// scroll area, the free space above it; a long card scrolls, opens at its top (message first) and nothing is cut.
+// Hooks: the scroll area [data-fishball-deck-scroll], the descriptions .fb-deck-message, the question and options
+// .fb-deck-answer (a review row has no answer block: its row is the last thing in the message).
+/** The layout rows' own numbers (CSS px / ms). */
+const LAYOUT = Object.freeze({
+  /** Long text: this many repetitions of a sentence overflow any column the rows use. */
+  longRepeat: 160,
+  /** Tall images: three 400×300 images (each capped at the R10 height) overflow the default column. */
+  tallImages: 3,
+  /** How long a row waits for the card to stop moving after the window opens. */
+  steadyMs: 2000, pollMs: 60,
+})
+/** Page-side: the front card's scroll area, its message and answer block, and where the descriptions are. */
+const CARD_LAYOUT = String(function cardLayout() {
+  const front = document.querySelector('[data-fishball-deck-front]')
+  const area = front?.querySelector('[data-fishball-deck-scroll]')
+  if (!area) return null
+  const rect = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { top: r.top, bottom: r.bottom } }
+  const message = front.querySelector('.fb-deck-message')
+  const answer = front.querySelector('.fb-deck-answer')
+  const within = (selector) => [...front.querySelectorAll(selector)].map((el) => ({ inMessage: !!message?.contains(el), inAnswer: !!answer?.contains(el) }))
+  return {
+    area: rect(area), clientHeight: area.clientHeight, scrollHeight: area.scrollHeight, scrollTop: area.scrollTop,
+    message: rect(message), answer: rect(answer),
+    parts: { context: within('[data-fishball-deck-context]'), detail: within('[data-fishball-deck-detail]'), figure: within('figure.fb-deck-figure'), row: within('[data-fbtest-row]'), question: within('.fb-deck-q-text'), option: within('[data-fishball-deck-option]') },
+    loaded: [...front.querySelectorAll('img')].every((i) => i.complete && i.naturalWidth > 0),
+  }
+})
+/** The front card's layout once its images loaded and it stopped moving (the window's own opening motion). */
+async function cardLayout(d) {
+  const read = () => d.run('(' + CARD_LAYOUT + ')()')
+  const end = Date.now() + LAYOUT.steadyMs
+  let last = await read()
+  while (Date.now() < end) {
+    await sleep(LAYOUT.pollMs)
+    const now = await read()
+    if (now?.loaded && show(now) === show(last)) return now
+    last = now
+  }
+  return last
+}
+const near = (a, b) => Math.abs(a - b) <= GEOM.epsilon
+/**
+ * Assert the requirement's layout: the descriptions directly above the answer block (no gap); content that fits sits
+ * at the bottom with all the free space above it; content that does not fit scrolls from its top. Answers whether it
+ * overflowed.
+ */
+function assertCardLayout(m, note) {
+  assert.ok(m?.message, note + ': a message block: ' + show(m))
+  const last = m.answer ?? m.message
+  const content = last.bottom - m.message.top
+  if (m.answer) assert.ok(near(m.answer.top, m.message.bottom), note + ': no gap between the descriptions and the question block: ' + show(m))
+  const overflow = m.scrollHeight > m.clientHeight
+  if (!overflow) {
+    assert.ok(near(last.bottom, m.area.bottom), note + ': the content ends at the scroll area\'s bottom: ' + show(m))
+    assert.ok(near(m.message.top - m.area.top, m.clientHeight - content), note + ': all the free space is above the descriptions: ' + show(m))
+  } else {
+    assert.equal(m.scrollTop, 0, note + ': opened scrolled to its top')
+    assert.ok(near(m.message.top, m.area.top), note + ': the message is first, at the scroll area\'s top: ' + show(m))
+    assert.ok(Math.abs(m.scrollHeight - content) <= GEOM.epsilon, note + ': nothing cut (scrollHeight = content): ' + show(m))
+  }
+  return overflow
+}
+/** Assert every description is in the message and the question and options in the answer block. */
+function assertCardParts(m, note) {
+  for (const part of ['context', 'detail', 'figure', 'row']) assert.ok(m.parts[part].every((p) => p.inMessage && !p.inAnswer), note + ': ' + part + ' is a description: ' + show(m.parts))
+  for (const part of ['question', 'option']) assert.ok(m.parts[part].every((p) => p.inAnswer), note + ': ' + part + ' is in the answer block: ' + show(m.parts))
+}
+const longWords = (tag) => ('FBTEST-' + tag + ' a long description sentence. ').repeat(LAYOUT.longRepeat)
+const pic = (w, h, fill) => ({ url: svg(w, h, fill), width: w, height: h })
+/** Short cards (EP): no descriptions; context and detail; context with an image; a narrow window. */
+const SHORT_CARDS = Object.freeze([
+  ['question only', () => qCard([single('q', 'FBTEST-L only?', ['Yes', 'No'])]), {}],
+  ['context and detail', () => qCard([single('q', 'FBTEST-L both?', ['Yes', 'No'], { detail: 'FBTEST-L detail' })], { context: 'FBTEST-L context' }), {}],
+  ['context with an image', () => qCard([free('q', 'FBTEST-L image?')], { context: 'FBTEST-L before ![pic](image:1) after', images: [pic(200, 100, '#3a7')] }), {}],
+  ['multi choice, narrow window', () => qCard([multi('q', 'FBTEST-L narrow?', ['Lint', 'Docs'], { detail: 'FBTEST-L detail' })], { context: 'FBTEST-L context' }), { width: GEOM.narrow }],
+])
+for (const [row, make, options] of SHORT_CARDS) {
+  deckCase('DECK-LAYOUT-EP-01', row, 'R4 layout (the owner, 2026-12-11): a short card (' + row + ') → the descriptions directly above the question and options (no gap), the whole content at the bottom of the scroll area, the free space above it', async (t) => {
+    const d = await opened(t, deckFrame([make()]), options)
+    const m = await cardLayout(d)
+    assertCardParts(m, row)
+    assert.equal(assertCardLayout(m, row), false, 'precondition: a short card fits: ' + show(m))
+    assert.ok(m.message.top - m.area.top > GEOM.epsilon, 'blank space above the message: ' + show(m))
+  })
+}
+
+const LONG_CARDS = Object.freeze([
+  ['long text', () => qCard([single('q', 'FBTEST-L long?', ['Yes', 'No'], { detail: longWords('detail') })], { context: longWords('context') })],
+  ['tall images', () => qCard([free('q', 'FBTEST-L tall?')], { context: 'FBTEST-L images', images: Array.from({ length: LAYOUT.tallImages }, () => pic(400, 300, '#a73')) })],
+])
+for (const [row, make] of LONG_CARDS) {
+  deckCase('DECK-LAYOUT-ST-01', row, 'R4 layout (the owner, 2026-12-11): a long card (' + row + ') opens scrolled to its top with the message first; the question and options follow the descriptions at the end; scrolled to the end, the last option is at the scroll area\'s bottom (nothing cut)', async (t) => {
+    const d = await opened(t, deckFrame([make()]))
+    const m = await cardLayout(d)
+    assertCardParts(m, row)
+    assert.equal(assertCardLayout(m, row), true, 'precondition: a long card overflows: ' + show(m))
+    await d.run('(() => { const a = document.querySelector("[data-fishball-deck-front] [data-fishball-deck-scroll]"); a.scrollTop = a.scrollHeight; return true })()')
+    const end = await cardLayout(d)
+    assert.ok(end.scrollTop > 0, 'the scroll area scrolls')
+    assert.ok(near(end.answer.bottom, end.area.bottom), 'the answer block ends the content: ' + show(end))
+  })
+}
+
+// BVA around the exact fit: the column is sized so that the scroll area is the content's height − 1, = and + 1 px
+// (the window's height follows the column, R5). The fit is measured first on a page of the default column.
+for (const offset of [-1, 0, 1]) {
+  deckCase('DECK-LAYOUT-BVA-01', 'fit ' + (offset > 0 ? '+' : '') + offset, 'R4 layout (the owner, 2026-12-11): a scroll area ' + (offset ? Math.abs(offset) + 'px ' + (offset > 0 ? 'taller' : 'shorter') + ' than' : 'exactly as tall as') + ' the card\'s content → ' + (offset < 0 ? 'it scrolls, from its top' : 'nothing scrolls, the content fills it from the bottom' + (offset ? ', the 1px free above' : ' edge to edge')), async (t) => {
+    const make = () => qCard([single('q', 'FBTEST-FIT the question?', ['Yes', 'No'], { detail: 'FBTEST-FIT detail' })], { context: 'FBTEST-FIT context' })
+    const probe = await cardLayout(await opened(t, deckFrame([make()])))
+    const content = Math.ceil(probe.answer.bottom - probe.message.top)
+    const height = DECK_LIVE.height - (probe.clientHeight - content) + offset
+    const d = await opened(t, deckFrame([make()]), { height })
+    const m = await cardLayout(d)
+    assert.equal(m.clientHeight, content + offset, 'precondition: the scroll area is the content ' + offset + 'px: ' + show(m))
+    assert.equal(assertCardLayout(m, 'fit ' + offset), offset < 0, 'overflow iff the area is shorter than the content')
+    if (offset === 0) assert.ok(near(m.message.top, m.area.top), 'exact fit: the message at the top: ' + show(m))
+  })
+}
+
+deckCase('DECK-LAYOUT-EP-02', 'review row', 'R4 layout (the owner, 2026-12-11) / R11: a review row (non-answerable) card\'s content — its chips and the fishball.waiting.row slot — sits at the bottom of the scroll area, the free space above it', async (t) => {
+  const d = await opened(t, deckFrame([], [reviewRow('fbtest-layout-row', 'FBTEST-L review')]), { rowSlot: true })
+  const m = await cardLayout(d)
+  assert.equal(m.answer, null, 'precondition: no answer block on a review card')
+  assert.equal(m.parts.row.length, 1, 'precondition: the row slot draws: ' + show(m.parts))
+  assertCardParts(m, 'review')
+  assert.equal(assertCardLayout(m, 'review'), false, 'precondition: a short review card')
+  assert.ok(m.message.top - m.area.top > GEOM.epsilon, 'blank space above: ' + show(m))
+})
+
+// ============================================================================ R4 exit animations play once (the owner, 2026-12-11)
+// An answer or a Skip flings a copy of the card sideways; a manual switch (‹ ›) drops copies of the cards in front
+// down and out. Those copies are the deck's exit animation and play once, in the window they were made for: closing
+// the window right after and reopening it from the pile shows no copy of those cards again. Hooks: an exit copy is a
+// .fb-deck-ghost element carrying the card's data-key; a fling's copy is also .fb-deck-flung.
+const EXIT = Object.freeze({
+  /** How long a row watches the reopened window: well past any exit animation (a fling takes about 1s). */
+  watchMs: 1600,
+  budgetMs: 3000,
+})
+/** Page-side, installed before the deck opens: records every exit copy as it appears (inserted or reclassed). */
+const EXIT_PROBE = String(function installExitProbe() {
+  const seen = []
+  const ghost = 'fb-deck-ghost'
+  const note = (el) => seen.push({ key: el.getAttribute('data-key'), flung: el.classList.contains('fb-deck-flung') })
+  new MutationObserver((records) => {
+    for (const r of records) {
+      if (r.type === 'attributes') { if (r.target.classList.contains(ghost) && !String(r.oldValue ?? '').split(/\s+/).includes(ghost)) note(r.target); continue }
+      for (const n of r.addedNodes) if (n.nodeType === 1) for (const el of [n, ...n.querySelectorAll('.' + ghost)]) if (el.classList.contains(ghost)) note(el)
+    }
+  }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'], attributeOldValue: true })
+  window.exitProbe = { count: () => seen.length, since: (n) => seen.slice(n) }
+})
+/** A fresh page with the exit probe, showing `frame`, the deck opened. */
+async function exitDeck(t, frame) {
+  const d = await live.open(t)
+  await d.run('(' + EXIT_PROBE + ')(), true')
+  await d.deliver(frame)
+  await d.openDeck()
+  return d
+}
+const exitMark = (d) => d.run('exitProbe.count()')
+const exitsSince = (d, mark) => d.run('exitProbe.since(' + mark + ')')
+/** Close ⌄ at once, wait for the window to be gone, reopen it from the pile; answers the probe mark at the reopen. */
+async function closeAndReopen(d) {
+  await d.clickOn(HOOK.close)
+  assert.equal((await until(d, (x) => x.deck === null)).deck, null, 'the window closed')
+  const mark = await exitMark(d)
+  await d.openDeck()
+  return mark
+}
+/** Assert that over the watch period after `mark` no copy of `keys` and no fling appeared. */
+async function assertNoReplay(d, mark, keys, note) {
+  await sleep(EXIT.watchMs)
+  const after_ = await exitsSince(d, mark)
+  assert.deepEqual(after_.filter((x) => keys.includes(x.key)), [], note + ': an exit copy of the exited card(s) replayed in the reopened window')
+  assert.deepEqual(after_.filter((x) => x.flung), [], note + ': a fling played in the reopened window without an answer')
+  assert.ok((await d.state()).deck, note + ': the reopened window is open')
+}
+/** The exit rows: what is done on the open deck (`before` first, its own animation let finish), and whether it flings. */
+const EXITS = Object.freeze([
+  ['answer', null, (d) => answer(d, 'FBTEST-EXIT answer'), true],
+  ['skip', null, (d) => d.clickOn(HOOK.skip), true],
+  ['manual switch ›', null, async (d) => { await d.clickOn(HOOK.next); await d.clickOn(HOOK.next) }, false],
+  ['manual switch ‹', (d) => d.clickOn(HOOK.next), (d) => d.clickOn(HOOK.prev), false],
+  ['answer, then Send answered (sent note)', null, async (d) => { await answer(d, 'FBTEST-EXIT early'); await d.clickOn(HOOK.early) }, true],
+])
+for (const [row, before, act, flings] of EXITS) {
+  deckCase('DECK-EXIT-ST-01', row, 'R4 exit (the owner, 2026-12-11): ' + row + ' → its exit copies (' + (flings ? 'a fling' : 'drop-out ghosts') + ') play; close ⌄ at once and reopen from the pile → no copy of those cards and no fling appears in the reopened window', async (t) => {
+    const d = await exitDeck(t, deckFrame(freeCards(4, 'FBTEST-EXIT')))
+    if (before) { await before(d); await sleep(EXIT.watchMs) }
+    const start = await exitMark(d)
+    await act(d)
+    const exits = await exitsSince(d, start)
+    assert.ok(exits.length > 0, 'precondition: the exit animation played')
+    assert.ok(exits.every((x) => x.flung === flings), (flings ? 'answers fling' : 'switches drop, no fling') + ': ' + show(exits))
+    const mark = await closeAndReopen(d)
+    await assertNoReplay(d, mark, exits.map((x) => x.key), row)
+  })
+}
+
+deckCase('DECK-EXIT-ST-02', 'fresh answer animates', 'R4 exit (the owner, 2026-12-11), the control: answer, close ⌄, reopen (no replay); then answering the front in the reopened window flings that card', async (t) => {
+  const d = await exitDeck(t, deckFrame(freeCards(3, 'FBTEST-EXIT2')))
+  const start = await exitMark(d)
+  await answer(d, 'FBTEST-EXIT2 first')
+  const first = (await exitsSince(d, start)).map((x) => x.key)
+  const mark = await closeAndReopen(d)
+  await assertNoReplay(d, mark, first, 'reopened')
+  const front = await frontKey(d)
+  const again = await exitMark(d)
+  await answer(d, 'FBTEST-EXIT2 second')
+  const end = Date.now() + EXIT.budgetMs
+  let fresh = await exitsSince(d, again)
+  while (!fresh.some((x) => x.flung && x.key === front) && Date.now() < end) { await sleep(30); fresh = await exitsSince(d, again) }
+  assert.ok(fresh.some((x) => x.flung && x.key === front), 'the fresh answer flings its card: ' + show(fresh))
+  assert.deepEqual(fresh.filter((x) => first.includes(x.key)), [], 'still no copy of the first answered card')
+})
+
+deckCase('DECK-EXIT-ST-03', 'last send closes', 'R4 exit (the owner, 2026-12-11) / R8: answering the last card sends everything (both cards fling); the frame without them closes the window; a new card arrives and the owner reopens from the pile at once → no copy of the sent cards and no fling', async (t) => {
+  const cards = freeCards(2, 'FBTEST-EXIT3')
+  const d = await exitDeck(t, deckFrame(cards))
+  const start = await exitMark(d)
+  await answer(d, 'FBTEST-EXIT3 one')
+  await answer(d, 'FBTEST-EXIT3 two')
+  assert.equal((await d.posts()).length, 1, 'precondition: the last answer sent everything')
+  const exited = (await exitsSince(d, start)).filter((x) => x.flung).map((x) => x.key)
+  assert.deepEqual([...new Set(exited)].sort(), cards.map((c) => entryKey(c)).sort(), 'precondition: both cards flung')
+  await d.deliver(deckFrame([]))
+  assert.equal((await until(d, (x) => x.deck === null, GEOM.sentMs + GEOM.sentSlackMs)).deck, null, 'the window closed')
+  const mark = await exitMark(d)
+  await d.deliver(deckFrame([qCard([free('q', 'FBTEST-EXIT3 new?')])]))
+  await d.openDeck()
+  await assertNoReplay(d, mark, exited, 'reopened after the last send')
+})
 
 // ============================================================================ R5 stack geometry
 /** Page-side: the deck's geometry (viewport CSS px). */
@@ -1283,7 +1522,6 @@ deckCase('DECK-RET-ST-01', 'returned answers', 'R9: returnedAnswers on a pending
 
 
 // ============================================================================ R10 images
-const svg = (w, h, fill) => 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '"><rect width="' + w + '" height="' + h + '" fill="' + fill + '"/></svg>')
 const IMAGES = Object.freeze([
   { url: svg(400, 300, '#a33'), width: 400, height: 300, caption: 'one' },
   { url: svg(300, 300, '#3a3'), width: 300, height: 300, caption: 'two' },
