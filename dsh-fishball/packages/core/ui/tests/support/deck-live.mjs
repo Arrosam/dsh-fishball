@@ -8,11 +8,22 @@
  * - React is ./deck-react.mjs (DOM kept across renders, so hover, focus, typing and transitions are a
  *   browser's); LITE's own React still runs the fishball-page client, whose slots are inert here;
  * - DSH's conversation column is modelled minimally: a [data-conversation-scroll] column holding the
- *   transcript, the `conversation.input.dock` seat (the closed pile) and the composer seat. The composer
- *   seat shows a stand-in default composer until a `conversation.composer` chain entry is registered whose
- *   `select(owner)` matches the current session; then that entry renders there with
- *   `{sessionId, matched, renderSlot, t}` (DSH's ComposerChainProps plus the slot faces), and
+ *   transcript, the `conversation.input.dock` seat and the composer seat. The composer seat shows a
+ *   stand-in of DSH's own composer (a textarea showing the session's input draft; typing in it edits the
+ *   draft) unless a `conversation.composer` chain entry is registered whose `select(owner)` matches the
+ *   current session (recorded so a case can see that none is); dock entries render with
+ *   `{sessionId, renderSlot, inputActions, useInput, t}` (DSH's SessionStandardProps input face), and
  *   `renderSlot(key, owner)` renders every entry of the child slot `key` with the owner props;
+ * - the session input (DSH's InputState / InputActions, approach D 2026-12-11) is a scripted model:
+ *   `{draft, draftRev, phase, occurrences}` (occurrences: reference chips `{offset, length, …}` a case sets);
+ *   `useInput(selector)` subscribes with useSyncExternalStore; `captureInsertion()` answers
+ *   `{start, end, draftRev}` (the caret at the draft's end; a case may skew its draftRev so that only a
+ *   write using the rendered draftRev passes the guard);
+ *   `insertText(text, span)` applies only when span.draftRev is current, phase is 'plain' and
+ *   0 ≤ start ≤ end ≤ draft length (DSH's revision guard; false otherwise), bumps draftRev, and every call
+ *   is recorded; a case edits the draft as the user would and scripts DSH's send phases
+ *   (`sending`, then `plain` with the draft cleared on acceptance or kept on refusal);
+ *   `noInput: true` mounts the dock without the input face (a host without it);
  * - a case may register a recording `fishball.waiting.row` occupant (`rowSlot`), as the Task Board does;
  * - the primitives are stand-ins drawn with the same React: Button (<button type=button>), Tag
  *   (<span data-tone>), Tooltip (its child), StateDot, icons (<svg aria-hidden>), MarkdownText (a <div> of
@@ -38,6 +49,7 @@ export const DECK_LIVE = Object.freeze({
   primitives: '@deepseek-ai/dsh-client-ui-primitives',
   manager: 'fbtest-deck-manager', other: 'fbtest-deck-other',
   slot: Object.freeze({ dock: 'conversation.input.dock', composer: 'conversation.composer', row: 'fishball.waiting.row' }),
+  phase: Object.freeze({ plain: 'plain', sending: 'sending' }),
   stream: 'api/fishball/page/events', topic: 'asks', answerRoute: 'api/fishball/asks/answer',
   ids: Object.freeze({ scroll: 'fbtest-conversation', dock: 'fbtest-dock-seat', composer: 'fbtest-composer-seat', transcript: 'fbtest-transcript' }),
   /** The column's default box (CSS px) and the tab's viewport. */
@@ -50,7 +62,7 @@ export const DECK_LIVE = Object.freeze({
 function prepareDeck(seams, spec) {
   // The page's own slot occupants are not subjects here.
   seams.ctx.slots.register = () => () => {}
-  window.deckProbe = { seams, spec, log: { errors: [], requires: [], primitives: [] }, posts: [], rowProps: {}, composers: [] }
+  window.deckProbe = { seams, spec, log: { errors: [], requires: [], primitives: [] }, posts: [], rowProps: {}, composers: [], inserts: [], captures: 0 }
 }
 
 /** Runs in the child realm: builds the conversation column and loads fishball-ui's entry. */
@@ -148,9 +160,43 @@ async function loadDeck() {
   const tOf = (options) => (options.locale === undefined ? {} : { t: locale.bind(options.locale) })
   const injectedOf = (options, sessionId) => (typeof options.inject === 'function' ? options.inject(sessionId) ?? {} : {})
   const renderSlot = (key, owner = {}) => listOf(key).map(({ options, Component }) => h(Component, { key: options.id, ...tOf(options), ...owner }))
+  // --- the session input (DSH's InputState and InputActions) ---------------------------------------------
+  const input = { draft: '', draftRev: 0, phase: spec.phase.plain, occurrences: [] }
+  probe.captureSkew = 0
+  const inputListeners = new Set()
+  let inputSnapshot = Object.freeze({ ...input })
+  const publish = () => { inputSnapshot = Object.freeze({ ...input }); for (const fn of [...inputListeners]) fn(); composerRoot?.rerender() }
+  const subscribeInput = (fn) => { inputListeners.add(fn); return () => inputListeners.delete(fn) }
+  const useInput = (selector) => R.React.useSyncExternalStore(subscribeInput, () => selector(inputSnapshot))
+  const inputActions = Object.freeze({
+    captureInsertion() { probe.captures += 1; return { start: input.draft.length, end: input.draft.length, draftRev: input.draftRev + probe.captureSkew } },
+    insertText(text, span) {
+      const ok = typeof text === 'string' && !!span && span.draftRev === input.draftRev && input.phase === spec.phase.plain
+        && Number.isInteger(span.start) && Number.isInteger(span.end) && span.start >= 0 && span.start <= span.end && span.end <= input.draft.length
+      probe.inserts.push({ text, span: span ? { start: span.start, end: span.end, draftRev: span.draftRev } : null, draftBefore: input.draft, rev: input.draftRev, phase: input.phase, ok })
+      if (!ok) return false
+      input.draft = input.draft.slice(0, span.start) + text + input.draft.slice(span.end)
+      input.draftRev += 1
+      publish()
+      return true
+    },
+    insertQuote() { probe.log.errors.push('fbtest: insertQuote called'); return false },
+    setDraft(text) { probe.log.errors.push('fbtest: setDraft called: ' + JSON.stringify(text)) },
+    persistDraft() {}, addAttachments: () => false, removeAttachment() {},
+  })
+  probe.input = () => ({ ...input })
+  /** The user edits DSH's composer: the whole draft becomes `text` (a new revision). */
+  probe.setDraft = (text) => { input.draft = String(text); input.draftRev += 1; publish() }
+  probe.setPhase = (phase) => { input.phase = phase; publish() }
+  /** Reference chips in the draft (a new revision). */
+  probe.setOccurrences = (list) => { input.occurrences = list; input.draftRev += 1; publish() }
+  /** DSH ends a send: back to plain, the draft cleared when accepted, kept when refused. */
+  probe.endSend = (accepted) => { input.phase = spec.phase.plain; if (accepted) { input.draft = ''; input.draftRev += 1 } publish() }
+  const inputFace = () => (spec.noInput ? {} : { inputActions, useInput })
+
   const renderDock = () => {
     if (!probe.dockShown()) return null
-    const out = listOf(spec.slot.dock).map(({ options, Component }) => h(Component, { key: options.id, ...tOf(options), ...injectedOf(options, probe.session), sessionId: probe.session }))
+    const out = listOf(spec.slot.dock).map(({ options, Component }) => h(Component, { key: options.id, ...tOf(options), ...injectedOf(options, probe.session), sessionId: probe.session, renderSlot, ...inputFace() }))
     return out.length ? out : null
   }
   const renderComposer = () => {
@@ -159,11 +205,12 @@ async function loadDeck() {
       const matched = typeof options.select === 'function' ? options.select(owner) : owner
       if (matched) return h(Component, { key: options.id, ...tOf(options), ...owner, matched, renderSlot })
     }
-    return h('div', { 'data-fbtest-default-composer': '' }, h('textarea', { placeholder: 'fbtest default composer', rows: 2 }))
+    return h('div', { 'data-fbtest-default-composer': '' }, h('textarea', { placeholder: 'fbtest default composer', rows: 2, value: input.draft, onChange: (event) => probe.setDraft(event.target.value) }))
   }
   probe.dockShown = () => !probe.dockHidden
+  let composerRoot = null
   const dockRoot = R.createRootOf(dockSeat, renderDock)
-  const composerRoot = R.createRootOf(composerSeat, renderComposer)
+  composerRoot = R.createRootOf(composerSeat, renderComposer)
   const rerender = () => { dockRoot.rerender(); composerRoot.rerender() }
   probe.switchSession = (id) => { probe.session = id; rerender() }
   const slots = {
@@ -178,7 +225,8 @@ async function loadDeck() {
     entries: (name) => listOf(name),
   }
   probe.composerEntries = () => listOf(spec.slot.composer).map(({ options }) => ({ id: options.id, children: options.children ?? null, other: options.select?.({ sessionId: spec.other }) ?? null, mine: options.select?.({ sessionId: spec.manager }) ?? null }))
-  probe.dockEntries = () => listOf(spec.slot.dock).map(({ options }) => ({ id: options.id, order: options.order ?? null }))
+  probe.dockEntries = () => listOf(spec.slot.dock).map(({ options }) => ({ id: options.id, order: options.order ?? null, children: options.children ?? null }))
+  probe.slotNames = () => [...entries.keys()].filter((name) => listOf(name).length > 0)
   if (spec.rowSlot) {
     const RowProbe = ({ row, stale, expanded, refresh }) => {
       probe.rowProps[row?.id] = { id: row?.id, title: row?.title, stale, expanded, refresh: typeof refresh }
@@ -277,7 +325,7 @@ function deckState() {
   const toggle = pileEl && q('[data-fishball-asks-toggle]', pileEl)
   const countEl = pileEl && q('[data-fishball-asks-count]', pileEl)
   const pile = pileEl ? {
-    text: text(pileEl), label: toggle?.getAttribute('aria-label') ?? null, toggleClass: toggle?.getAttribute('class') ?? null,
+    visible: shown(pileEl), text: text(pileEl), label: toggle?.getAttribute('aria-label') ?? null, toggleClass: toggle?.getAttribute('class') ?? null,
     count: countEl?.getAttribute('data-fishball-asks-count') ?? null, countText: text(countEl),
     dot: shown(q('.fb-deck-dot', pileEl)), done: shown(q('.fb-deck-done', pileEl)) ? text(q('.fb-deck-done', pileEl)) : null,
   } : null
@@ -318,6 +366,7 @@ function deckState() {
     sent: qa('[data-fishball-deck-sent]').filter(shown).map((el) => ({ n: el.getAttribute('data-fishball-deck-sent'), text: text(el) })),
     viewer: shown(q('[data-fishball-deck-viewer]')),
     defaultComposer: !!q('[data-fbtest-default-composer]'),
+    draft: window.deckProbe.input().draft,
     alerts: qa('[role="alert"]').map(text),
     notices: qa('[data-fishball-stream-notice]').map((el) => el.getAttribute('data-fishball-stream-notice')),
     storage: Object.fromEntries(['open', 'answers', 'drafts', 'returned'].map((k) => { try { return [k, window.sessionStorage?.getItem('fishball-asks:' + k) ?? null] } catch { return [k, null] } })),
@@ -332,7 +381,7 @@ const chunkFiles = () => readdirSync(UI.dir).filter((f) => DECK_LIVE.asksChunk.t
 
 /**
  * Start (once per file) the LITE environment; null without Chromium (`open` then throws: guard with chromeBinary()).
- * `open(t, options)` opens a fresh tab: { width, height, lang, session, rowSlot, beforeLoad (page source run before the entry) }.
+ * `open(t, options)` opens a fresh tab: { width, height, lang, session, rowSlot, noInput, beforeLoad (page source run before the entry) }.
  */
 export function deckLive() {
   let started
@@ -351,7 +400,7 @@ export function deckLive() {
     async open(t, options = {}) {
       const live = await env()
       if (!live) throw new Error('fbtest: no Chromium')
-      const spec = { ...DECK_LIVE, chunks: chunkFiles(), width: options.width ?? DECK_LIVE.width, height: options.height ?? DECK_LIVE.height, session: options.session ?? DECK_LIVE.manager, rowSlot: !!options.rowSlot }
+      const spec = { ...DECK_LIVE, chunks: chunkFiles(), width: options.width ?? DECK_LIVE.width, height: options.height ?? DECK_LIVE.height, session: options.session ?? DECK_LIVE.manager, rowSlot: !!options.rowSlot, noInput: !!options.noInput }
       const tab = await live.openChild()
       tabs.add(tab)
       t.after(() => closeTab(tab))
@@ -409,6 +458,24 @@ export function deckLive() {
           await settle()
         },
         posts: () => run('deckProbe.posts'),
+        /** DSH's session input now: { draft, draftRev, phase }. */
+        input: () => run('deckProbe.input()'),
+        /** Every insertText call: { text, span, draftBefore, rev, phase, ok }. */
+        inserts: () => run('deckProbe.inserts'),
+        /** The user edits DSH's composer: the draft becomes `text`. */
+        async setDraft(text) { await run('deckProbe.setDraft(' + JSON.stringify(text) + '), true'); await settle() },
+        /** DSH's submit phase (`sending` while a message is admitted). */
+        /** Reference chips in the draft: [{ offset, length }] (filled to DSH's Occurrence shape). */
+        async setOccurrences(list) { await run('deckProbe.setOccurrences(' + JSON.stringify(list.map((o, i) => ({ occurrenceId: i + 1, source: 'fbtest', ref: 'fbtest-' + i, label: 'fbtest chip', ...o }))) + '), true'); await settle() },
+        /** captureInsertion answers draftRev + `skew` from now on. */
+        skewCapture: (skew) => run('deckProbe.captureSkew = ' + Number(skew) + ', true'),
+        /** One sessionStorage item (null when absent or unreadable). */
+        stored: (key) => run('(() => { try { return sessionStorage.getItem(' + JSON.stringify(key) + ') } catch { return null } })()'),
+        async setPhase(phase) { await run('deckProbe.setPhase(' + JSON.stringify(phase) + '), true'); await settle() },
+        /** DSH ends the send: plain again, the draft cleared (accepted) or kept (refused). */
+        async endSend(accepted) { await run('deckProbe.endSend(' + JSON.stringify(!!accepted) + '), true'); await settle() },
+        /** The user's Send from DSH's composer: sending, then plain with the draft cleared or kept. */
+        async sendDraft(accepted = true) { await handle.setPhase(DECK_LIVE.phase.sending); await handle.endSend(accepted) },
         async reply(answer) { await run('deckProbe.reply = ' + JSON.stringify(answer) + ', true') },
         release: () => run('(deckProbe.release?.(), true)'),
         async openDeck() {

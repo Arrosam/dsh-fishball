@@ -12,9 +12,8 @@ window.__ModuleLoader__.load({
       const C = Object.freeze({
         id: 'fishball-asks-style', pile: 'fb-deck-pile', miniTabs: 'fb-deck-mini-tabs', dot: 'fb-deck-dot', count: 'fb-deck-count',
         peek: 'fb-deck-peek', done: 'fb-deck-done', chevron: 'fb-deck-chevron', sentLine: 'fb-deck-sent', tick: 'fb-deck-tick', wait: 'fb-deck-wait',
-        seat: 'fb-deck-seat', sheet: 'fb-deck-sheet', head: 'fb-deck-head', hello: 'fb-deck-hello', gap: 'fb-deck-gap', early: 'fb-deck-early',
-        earlyN: 'fb-deck-early-n', earlyLong: 'fb-deck-early-long', earlyShort: 'fb-deck-early-short', nav: 'fb-deck-nav', icon: 'fb-deck-icon',
-        refusal: 'fb-deck-refusal', stack: 'fb-deck-stack', layer: 'fb-deck-layer', back: 'fb-deck-back', front: 'fb-deck-front',
+        seat: 'fb-deck-seat', sheet: 'fb-deck-sheet', head: 'fb-deck-head', hello: 'fb-deck-hello', gap: 'fb-deck-gap',
+        nav: 'fb-deck-nav', icon: 'fb-deck-icon', stack: 'fb-deck-stack', layer: 'fb-deck-layer', back: 'fb-deck-back', front: 'fb-deck-front',
         tab: 'fb-deck-tab', tag: 'fb-deck-tag', title: 'fb-deck-title', ok: 'fb-deck-ok', body: 'fb-deck-body', scrollWrap: 'fb-deck-scrollwrap',
         scroll: 'fb-deck-scroll', message: 'fb-deck-message', meta: 'fb-deck-meta', chips: 'fb-deck-chips', chip: 'fb-deck-chip',
         shield: 'fb-deck-shield', time: 'fb-deck-time', context: 'fb-deck-context', figure: 'fb-deck-figure', detail: 'fb-deck-detail',
@@ -56,7 +55,7 @@ window.__ModuleLoader__.load({
         `.${C.wait}{display:inline-flex;align-items:center;gap:6px;color:var(--dsw-alias-label-tertiary)}`,
         `.${C.wait}::before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor;animation:fb-deck-pulse 1.2s infinite}`,
         '@keyframes fb-deck-pulse{50%{opacity:.25}}',
-        // The seat: the composer copy, with the window lying OVER the conversation above it (v4 ②, v5 ①).
+        // The open dock: the window lies OVER the conversation above DSH's composer (v4 ②, v5 ①).
         `.${C.seat}{position:relative;container-type:inline-size;display:flex;flex-direction:column}`,
         `.${C.sheet}{position:absolute;left:0;right:0;bottom:100%;z-index:1;display:flex;flex-direction:column;padding:0 var(--fb-side) 8px;background:var(--fb-sheet);box-shadow:0 -.5px 0 var(--dsw-alias-border-l2),0 -10px 24px -14px var(--fb-lift);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13)}`,
         `.${C.seat}{--fb-side:${LAYOUT.wide.side}px}`,
@@ -69,21 +68,13 @@ window.__ModuleLoader__.load({
         `.${C.hello}::before{content:'';flex:none;width:8px;height:8px;border-radius:50%;background:var(--dsw-alias-state-business-primary);box-shadow:0 0 0 3px color-mix(in srgb,var(--dsw-alias-state-business-primary) 22%,transparent);animation:fb-deck-breathe 2.4s ease-in-out infinite}`,
         '@keyframes fb-deck-breathe{50%{box-shadow:0 0 0 6px transparent}}',
         `.${C.gap}{flex:1}`,
-        `.${C.early}{flex:none;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 12px;border:0;border-radius:999px;background:var(--fb-card);box-shadow:0 0 0 1px var(--fb-edge-base);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12);font-weight:600;white-space:nowrap;cursor:pointer}`,
-        `.${C.early}:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-solid)}`,
-        `.${C.early}:disabled{opacity:.5;cursor:default}`,
-        `.${C.earlyN}{display:grid;place-items:center;min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:var(--fb-ok);color:var(--dsw-alias-label-on-color);font-size:11px}`,
-        `.${C.earlyShort}{display:none}`,
-        `.${C.seat}[${A.narrow}] .${C.earlyLong}{display:none}`,
-        `.${C.seat}[${A.narrow}] .${C.earlyShort}{display:inline}`,
         // A fixed-width count: ‹ › never shift as it changes (v4 ④).
         `.${C.nav}{display:inline-flex;align-items:center;gap:2px;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12);font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}`,
         `.${C.nav} .${C.count}{display:inline-block;min-width:46px;text-align:center;color:inherit}`,
         `.${C.icon}{flex:none;display:grid;place-items:center;width:28px;height:28px;padding:0;border:0;border-radius:var(--dsw-radius-sm);background:none;color:var(--dsw-alias-label-secondary);cursor:pointer}`,
         `.${C.icon}:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}`,
         `.${C.icon}:disabled{opacity:.35;cursor:default}`,
-        `.${C.icon}:focus-visible,.${C.early}:focus-visible,.${C.option}:focus-visible,.${C.ghostBtn}:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-alias-state-business-primary);outline-offset:1px}`,
-        `.${C.refusal}{margin:0 6px 6px;color:var(--dsw-alias-state-error-primary);font:var(--dsw-font-xxs-12)}`,
+        `.${C.icon}:focus-visible,.${C.option}:focus-visible,.${C.ghostBtn}:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-alias-state-business-primary);outline-offset:1px}`,
         // The folder stack (v3 ⑥, v4 ①). Back layers take NO z-index, so they paint deepest-first by DOM order.
         `.${C.stack}{position:relative;flex:1 1 auto;display:flex;flex-direction:column;min-height:0}`,
         // THE HIT AREA (the owner's correction of the v9 mockup, 2026-12-10): a layer's box is wider than
@@ -192,6 +183,9 @@ window.__ModuleLoader__.load({
         `.${C.cmpPrimary}:hover:not(:disabled){background:var(--dsw-alias-button-info-hover)}`,
         `.${C.cmpPrimary}:disabled{opacity:.4;cursor:default}`,
         `.${C.cmpDock}{min-height:22px;padding-top:4px}`,
+        // On the card's answer block (approach D) the field sits flush in the block: no seat padding, no dock row.
+        `.${C.answer} .${C.cmpRoot}{padding:0;background:none}`,
+        `.${C.answer} .${C.cmpDock}{display:none}`,
         // A pick flashes the copy's edge in the question's kind colour: the option went INTO the composer.
         `.${C.cmpCard}.${C.cmpFlash}{animation:fb-cmp-flash 520ms var(--fb-ease)}`,
         '@keyframes fb-cmp-flash{25%{box-shadow:var(--dsw-elevation-soft),0 0 0 3px color-mix(in srgb,var(--fb-kind) 45%,transparent)}}',

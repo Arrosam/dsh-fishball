@@ -1,18 +1,22 @@
 /**
- * fishball-ui's question deck (owner-approved design v9, relayed by the lead, 2026-12-10): the closed pile in
- * DSH's `conversation.input.dock`, the deck window in the `conversation.composer` chain, answering into the
- * composer copy, sending, returned answers, images and contributed review rows. Black-box rows written from
- * the requirements R1–R11 alone (client.asks*.js was not read), in a real Chromium page
- * (./support/deck-live.mjs) on DSH's page styles, with trusted pointer and keyboard input.
+ * fishball-ui's question deck (owner-approved design v9, relayed by the lead, 2026-12-10), with the owner's
+ * approach D (2026-12-11): the deck registers only in DSH's `conversation.input.dock` (the closed pile, and
+ * the open answer window over the conversation); the card is the answer editor (options, pick warning, the
+ * answer field with its confirm arrow, Skip); every answer change is written as ONE block at the start of
+ * DSH's composer draft through the session's public input face, and DSH's own Send sends it (no POST).
+ * Black-box rows written from the requirements alone (client.asks*.js was read only to wire the harness:
+ * hook names and copy), in a real Chromium page (./support/deck-live.mjs) on DSH's page styles, with trusted
+ * pointer and keyboard input and a scripted session input (draft, draftRev, phase; insertText recorded).
  *
- * Techniques: decision tables (DT) for manager / frame / card partitions, option and text → wire answer,
- * refusal reply × language; equivalence partitions (EP) for titles, image markers and storage; boundary
- * values (BVA) for the pile count (0, 1, 99, 100), the pairing width (471/472 for the 440px content rule,
- * 599/600 for narrow), the behind-card caps and blank text; state transitions (ST) for open/close, arrivals,
- * capture, send, refusal, staleness and returned answers; for the window height, EP of its re-measure triggers, BVA of
- * the distance around the clamp at 0 and the rounding, a DT of the reference top, and ST of open → move → event and
- * close → reopen. The hit-area rows (R6) probe Chromium's
- * elementFromPoint beside, above and on each back tab and move the real pointer there.
+ * Techniques: decision tables (DT) for manager / frame / card partitions, kinds, option and text → block
+ * answer; equivalence partitions (EP) for titles, image markers, storage, block formatting and host faces;
+ * boundary values (BVA) for the pile count (0, 1, 99, 100), the pairing width (471/472 for the 440px content
+ * rule, 599/600 for narrow), the behind-card caps, blank text and "typed" text for the pick warning; state
+ * transitions (ST) for open/close, arrivals, confirm, adoption, DSH's send phases (accepted / refused),
+ * staleness and returned answers; for the window height, EP of its re-measure triggers, BVA of the distance
+ * around the clamp at 0 and the rounding, a DT of the reference top, and ST of open → move → event and
+ * close → reopen. The hit-area rows probe Chromium's elementFromPoint beside, above and on each back tab and
+ * move the real pointer there.
  */
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
@@ -20,7 +24,7 @@ import { chromeBinary } from 'fishball-test-helpers/browser'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { removedPermissionCard } from './support/ask-card.mjs'
 import { BROWSER, DECK_LIVE, deckLive } from './support/deck-live.mjs'
-import { HOOK, MANAGER, OTHER, STORE, WORDS, deckFrame, entryKey, free, freeCards, multi, qCard, reviewRow, single } from './support/deck-cards.mjs'
+import { BLOCK, HOOK, MANAGER, OTHER, STORE, WORDS, blockOf, deckFrame, entryKey, free, freeCards, multi, projectedCard, qCard, reviewCard, single } from './support/deck-cards.mjs'
 
 const live = deckLive()
 after(() => live.stop())
@@ -62,7 +66,6 @@ async function until(d, check, budget = 3000) {
 async function answer(d, text) { await d.replace(text); await d.key('Enter') }
 const frontKey = async (d) => (await d.state()).deck?.front?.key ?? null
 const order = (s) => [s.deck.front.key, ...s.deck.backs.map((b) => b.key)]
-const bodiesOf = async (d) => (await d.posts()).map((p) => p.body)
 /** The front's options whose aria-checked is "true", in option order. */
 const pickedLabels = (s) => s.deck.front.options.filter((o) => o.checked === 'true').map((o) => o.label)
 /** Of `labels`, those clicked an odd number of times in `clicks`, in option order (what a multi-select toggle leaves picked). */
@@ -82,6 +85,49 @@ async function perform(d, act, afterPick) {
   else if (act.clicks) await capture(d)
   else await answer(d, act.text)
 }
+
+/**
+ * R5 timing (the lead, 2026-12-11): after DSH returns to 'plain' with the block still in the draft, the deck waits
+ * ASKS_UI.sendSettleMs (500ms). The block leaving the draft within that window is a SENT draft (DSH clears an
+ * accepted draft just after 'plain'); still there after it, the send was REFUSED: nothing is marked sent, and a card
+ * change made during the send is written then. A later manual clear never counts as a send. The rows keep well
+ * clear of the 500ms edge (timer jitter): inside at 150ms, outside at 900ms.
+ */
+const SETTLE = Object.freeze({ ms: 500, inside: 150, outside: 900 })
+/** DSH's composer draft now. */
+const draftNow = async (d) => (await d.input()).draft
+/** Poll until DSH's draft is `want`; answers the last draft. */
+async function untilDraft(d, want, budget = 3000) {
+  const end = Date.now() + budget
+  let now = await draftNow(d)
+  while (now !== want && Date.now() < end) { await sleep(30); now = await draftNow(d) }
+  return now
+}
+/** Assert DSH's draft becomes `want`. */
+async function assertDraft(d, want, note) { assert.equal(await untilDraft(d, want), want, note) }
+/** Step with › until `key` is the front (at most `n` steps); answers the state. */
+async function bringToFront(d, key, n = 8) {
+  let s = await d.state()
+  for (let i = 0; i < n && s.deck?.front?.key !== key; i++) { await d.clickOn(HOOK.next); s = await d.state() }
+  assert.equal(s.deck?.front?.key, key, 'precondition: ' + key + ' is the front: ' + show(s.deck && order(s)))
+  return s
+}
+/** Wait until the front card stops moving (its entry motion after a fling): a pointer aimed at it then lands. */
+async function frontSteady(d, budget = 2000) {
+  const read = () => d.run('(() => { const r = document.querySelector(' + show(HOOK.front) + ')?.getBoundingClientRect(); return r ? [r.x, r.y, r.width, r.height].join() : null })()')
+  const end = Date.now() + budget
+  let last = await read()
+  while (Date.now() < end) { await sleep(60); const now = await read(); if (now !== null && now === last) return; last = now }
+}
+/** R2: the deck never offers a "Send answered" button and never POSTs an answer. */
+async function assertNoSendPort(d, note = '') {
+  const s = await d.state()
+  assert.equal(await d.run('document.querySelectorAll(' + show(HOOK.early) + ').length'), 0, note + ': no Send answered button')
+  assert.equal(s.posts, 0, note + ': no POST to ' + DECK_LIVE.answerRoute)
+}
+/** The ✓ of a back tab of `key` (null when the card is not behind). */
+const tickOf = (s, key) => { const b = s.deck?.backs.find((x) => x.key === key); return b ? b.tab.includes(WORDS.tick) : null }
+
 
 // ============================================================================ R1 manager only
 const MGR = Object.freeze({
@@ -124,28 +170,36 @@ deckCase('DECK-MGR-EP-01', 'card partitions', 'R1: of an own open question card,
     qCard([free('q', 'FBTEST-EP other session')], { sessionId: OTHER }),
     removedPermissionCard({ sessionId: MANAGER }),
   ]
-  const d = await opened(t, deckFrame(cards))
+  const d = await live.open(t)
+  await d.deliver(deckFrame(cards))
+  assert.equal((await d.state()).pile?.count, '1', 'closed pile')
+  await d.openDeck()
   const s = await d.state()
-  assert.equal(s.pile.count, '1', show(s.pile))
   assert.equal(s.deck.count, '1 / 1')
   assert.equal(s.deck.front.key, entryKey(own))
   assert.deepEqual(s.deck.backs, [])
 })
 
-deckCase('DECK-MGR-ST-01', 'registrations', 'R1/R4: the pile is dock entry fishball-asks (order -10); no composer entry while closed; open → one conversation.composer entry fishball-asks-deck that selects only the manager and declares fishball.waiting.row {list, session}; close ⌄ → disposed, the default composer back, open not stored', async (t) => {
+deckCase('DECK-MGR-ST-01', 'registrations', 'R1 (approach D): only the dock entry fishball-asks (order -10) of conversation.input.dock, declaring the list slot fishball.waiting.row; nothing in conversation.composer closed or open; DSH\'s composer stays; open → the window drawn in the dock seat and the pile line not shown; close ⌄ → the pile line again, open not stored', async (t) => {
   const d = await live.open(t)
   await d.deliver(deckFrame([qCard([free('q', 'FBTEST-REG?')])]))
-  assert.deepEqual(await d.run('deckProbe.dockEntries()'), [{ id: 'fishball-asks', order: -10 }])
+  const [dock, ...moreDocks] = await d.run('deckProbe.dockEntries()')
+  assert.equal(moreDocks.length, 0, 'one dock entry')
+  assert.equal(dock.id, 'fishball-asks')
+  assert.equal(dock.order, -10)
+  assert.equal(dock.children?.['fishball.waiting.row']?.kind, 'list', 'the child list slot: ' + show(dock.children))
   assert.deepEqual(await d.run('deckProbe.composerEntries()'), [], 'closed: no composer entry')
+  let s = await d.state()
+  assert.equal(s.pile?.visible, true, 'closed: the pile line')
+  assert.equal(s.defaultComposer, true)
   await d.openDeck()
-  const [entry, ...more] = await d.run('deckProbe.composerEntries()')
-  assert.equal(more.length, 0)
-  assert.equal(entry.id, 'fishball-asks-deck')
-  assert.equal(entry.other, null, 'another session is not selected')
-  assert.deepEqual(entry.mine, { sessionId: MANAGER })
-  assert.deepEqual(entry.children, { 'fishball.waiting.row': { kind: 'list', scope: 'session' } })
-  const s = await d.state()
-  assert.equal(s.defaultComposer, false)
+  assert.deepEqual(await d.run('deckProbe.composerEntries()'), [], 'open: no composer entry')
+  assert.equal((await d.run('deckProbe.dockEntries()')).length, 1, 'open: still the one dock entry')
+  assert.equal((await d.run('deckProbe.slotNames()')).includes(DECK_LIVE.slot.composer), false, 'nothing registered in conversation.composer')
+  s = await d.state()
+  assert.equal(s.defaultComposer, true, 'DSH\'s composer stays visible')
+  assert.equal(await d.run('!!document.getElementById(' + show(DECK_LIVE.ids.dock) + ').querySelector(' + show(HOOK.deck) + ')'), true, 'the window is drawn by the dock component')
+  assert.ok(s.pile === null || s.pile.visible === false, 'open: the pile line is not shown: ' + show(s.pile))
   assert.equal(s.storage.open, '1')
   assert.ok(s.deck.text.includes(WORDS.waiting), 'head: ' + s.deck.text)
   await d.clickOn(HOOK.close)
@@ -154,7 +208,9 @@ deckCase('DECK-MGR-ST-01', 'registrations', 'R1/R4: the pile is dock entry fishb
   assert.deepEqual(await d.run('deckProbe.composerEntries()'), [])
   assert.equal(closed.defaultComposer, true)
   assert.notEqual(closed.storage.open, '1')
-  assert.equal(closed.pile?.count, '1', 'the pile is back')
+  assert.equal(closed.pile?.visible, true, 'the pile line is back')
+  assert.equal(closed.pile?.count, '1')
+  await assertNoSendPort(d, 'registrations')
 })
 
 // ============================================================================ R2 entries, titles, kinds
@@ -178,42 +234,43 @@ deckCase('DECK-ENTRY-EP-01', 'title partitions', 'R2: a card\'s title is its fir
   })
 })
 
-deckCase('DECK-ENTRY-ST-01', 'arrival order', 'R2: entries follow askedAt (whatever the frame order), a card\'s questions consecutive, then the contributed rows', async (t) => {
+deckCase('DECK-ENTRY-ST-01', 'arrival order', 'R2/R8: entries follow askedAt (whatever the frame order), a card\'s questions consecutive; a review card is an entry in its own askedAt place', async (t) => {
   const first = qCard([free('a', 'FBTEST-O1 first?'), free('b', 'FBTEST-O1 second?')])
   const second = qCard([free('a', 'FBTEST-O2?')])
   const third = qCard([free('a', 'FBTEST-O3?')])
-  const row = reviewRow('fbtest-order-row', 'FBTEST-O review')
-  const d = await opened(t, deckFrame([third, first, second], [row]), { width: GEOM.wide, rowSlot: true })
+  const review = reviewCard('fbtest-order-review', 'FBTEST-O review')
+  const d = await opened(t, deckFrame([review, third, first, second]), { width: GEOM.wide })
   const s = await d.state()
-  const keys = order(s)
-  assert.deepEqual(keys.slice(0, 4), [entryKey(first, first.questions[0]), entryKey(first, first.questions[1]), entryKey(second), entryKey(third)])
-  assert.equal(keys.length, 5)
+  assert.deepEqual(order(s), [entryKey(first, first.questions[0]), entryKey(first, first.questions[1]), entryKey(second), entryKey(third), entryKey(review)])
   const last = s.deck.backs.at(-1)
   assert.equal(last.depth, 4)
-  assert.ok(last.tab.startsWith(WORDS.tag.review) && last.tab.includes('FBTEST-O review'), 'the row is last: ' + show(last))
+  assert.ok(last.tab.startsWith(WORDS.tag.review) && last.tab.includes('FBTEST-O review'), 'the review is last: ' + show(last))
 })
 
-deckCase('DECK-ENTRY-DT-01', 'kinds', 'R2: a question with an approve:true option → tag Approval, a High risk chip, "Approves the high-risk action" on that option only; options without approve and free text → Question, no chip; a contributed row → Review', async (t) => {
-  const approval = qCard([single('q', 'FBTEST-K deploy to prod?', ['Hold', { label: 'Deploy', approve: true }])])
-  const plain = qCard([single('q', 'FBTEST-K which mirror?', ['North', 'South'])])
-  const text = qCard([free('q', 'FBTEST-K any notes?')])
-  const d = await opened(t, deckFrame([approval, plain, text], [reviewRow('fbtest-kind-row', 'FBTEST-K review')]), { rowSlot: true })
-  const seen = []
-  for (let i = 0; i < 4; i++) {
-    const s = await d.state()
-    seen.push(s.deck.front)
-    await d.clickOn(HOOK.next)
+/**
+ * R8 kinds (DT): source × an approve:true option → tag, the High risk chip, the Task review chip. A review is
+ * a card of source 'fishball-taskboard:review'; any other projected or own card is Approval with an
+ * approve:true option, else Question.
+ */
+const KINDS = Object.freeze([
+  ['own, approve option', () => qCard([single('q', 'FBTEST-K deploy to prod?', ['Hold', { label: 'Deploy', approve: true }])]), 'approval'],
+  ['own, options without approve', () => qCard([single('q', 'FBTEST-K which mirror?', ['North', 'South'])]), 'question'],
+  ['own, free text', () => qCard([free('q', 'FBTEST-K any notes?')]), 'question'],
+  ['review source', () => reviewCard('fbtest-kind-review', 'FBTEST-K review'), 'review'],
+  ['other projected source, approve option', () => projectedCard([single('q', 'FBTEST-K projected approve?', ['No', { label: 'Yes', approve: true }])], 'fishball-taskboard:feedback'), 'approval'],
+  ['other projected source, no approve', () => projectedCard([single('q', 'FBTEST-K projected plain?', ['Fine', 'Not fine'])], 'fishball-taskboard:feedback'), 'question'],
+])
+deckCase('DECK-ENTRY-DT-01', 'kinds', 'R8: ' + KINDS.map(([row, , kind]) => row + ' → ' + kind).join('; ') + '; Approval shows the High risk chip and "Approves the high-risk action" on the approve option only; only a review shows the Task review chip', async (t) => {
+  const cards = KINDS.map(([, make]) => make())
+  const d = await opened(t, deckFrame(cards))
+  for (const [i, [row, , kind]] of KINDS.entries()) {
+    const front = (await bringToFront(d, entryKey(cards[i]))).deck.front
+    const tag = { approval: WORDS.tag.approval, question: WORDS.tag.question, review: WORDS.tag.review }[kind]
+    assert.equal(front.tag, tag, row)
+    assert.equal(front.text.includes(WORDS.taskReview.en), kind === 'review', row + ': the Task review chip: ' + front.text)
+    assert.equal(front.text.includes(WORDS.highRisk), kind === 'approval', row + ': the High risk chip: ' + front.text)
+    if (kind === 'approval') assert.deepEqual(front.options.map((o) => o.text.includes(WORDS.approves)), cards[i].questions[0].options.map((o) => o.approve === true), row)
   }
-  const [a, p, f, r] = seen
-  assert.equal(a.tag, WORDS.tag.approval)
-  assert.ok(a.text.includes(WORDS.highRisk), 'High risk chip: ' + a.text)
-  assert.deepEqual(a.options.map((o) => [o.label, o.text.includes(WORDS.approves)]), [['Hold', false], ['Deploy', true]])
-  for (const [front, label] of [[p, 'options'], [f, 'free text']]) {
-    assert.equal(front.tag, WORDS.tag.question, label)
-    assert.equal(front.text.includes(WORDS.highRisk), false, label + ': no High risk chip')
-    assert.equal(front.text.includes(WORDS.approves), false, label)
-  }
-  assert.equal(r.tag, WORDS.tag.review)
 })
 
 // ============================================================================ R3 the closed pile
@@ -278,7 +335,7 @@ deckCase('DECK-PILE-ST-03', 'conversation switch', 'R3: entries first seen becau
 deckCase('DECK-PILE-ST-04', 'answered count', 'R3: no answer → no ✓; 2 of 3 answered, closed → the pile reads "✓ 2"', async (t) => {
   const d = await opened(t, deckFrame(freeCards(3, 'FBTEST-DONE')))
   await d.clickOn(HOOK.close)
-  assert.equal((await d.state()).pile.done, null, 'nothing answered')
+  assert.equal((await until(d, (x) => x.deck === null)).pile?.done, null, 'nothing answered')
   await d.openDeck()
   await answer(d, 'FBTEST one')
   await answer(d, 'FBTEST two')
@@ -288,15 +345,16 @@ deckCase('DECK-PILE-ST-04', 'answered count', 'R3: no answer → no ✓; 2 of 3 
   assert.equal(s.pile.done, WORDS.done(2), show(s.pile))
 })
 
-deckCase('DECK-PILE-ST-05', 'in flight not counted', 'R3: N counts entries not in flight: 3 entries, one answered and sent with "Send answered" (held) → the pile reads 2', async (t) => {
+deckCase('DECK-PILE-ST-05', 'sent not counted', 'R3/R5: 3 entries, one answered and sent from DSH\'s composer (sending, then plain with the draft cleared) → the window reads n / 2 and, closed, the pile reads 2', async (t) => {
   const d = await opened(t, deckFrame(freeCards(3, 'FBTEST-FLIGHT')))
-  await d.reply({ hold: true, status: 200, json: { ok: true } })
   await answer(d, 'FBTEST flight')
-  await d.clickOn(HOOK.early)
-  const s = await until(d, (x) => x.posts === 1 && x.pile?.count === '2')
-  assert.equal(s.posts, 1)
-  assert.equal(s.pile?.count, '2', show(s.pile))
-  await d.release()
+  await d.sendDraft(true)
+  const s = await until(d, (x) => /\/ 2$/.test(x.deck?.count ?? ''))
+  assert.match(s.deck.count, /\/ 2$/)
+  await d.clickOn(HOOK.close)
+  const closed = await until(d, (x) => x.deck === null)
+  assert.equal(closed.pile?.count, '2', show(closed.pile))
+  await assertNoSendPort(d)
 })
 
 // ============================================================================ R4 the open window
@@ -483,11 +541,10 @@ for (const offset of [-1, 0, 1]) {
   })
 }
 
-deckCase('DECK-LAYOUT-EP-02', 'review row', 'R4 layout (the owner, 2026-12-11) / R11: a review row (non-answerable) card\'s content — its chips and the fishball.waiting.row slot — sits at the bottom of the scroll area, the free space above it', async (t) => {
-  const d = await opened(t, deckFrame([], [reviewRow('fbtest-layout-row', 'FBTEST-L review')]), { rowSlot: true })
+deckCase('DECK-LAYOUT-EP-02', 'review card', 'R4 layout (the owner, 2026-12-11) / R8: a review card — a question card like any other — keeps its descriptions directly above its question and options, the content at the bottom of the scroll area, the free space above it', async (t) => {
+  const d = await opened(t, deckFrame([reviewCard('fbtest-layout-review', 'FBTEST-L review')]))
   const m = await cardLayout(d)
-  assert.equal(m.answer, null, 'precondition: no answer block on a review card')
-  assert.equal(m.parts.row.length, 1, 'precondition: the row slot draws: ' + show(m.parts))
+  assert.ok(m.answer, 'a review card has the answer block: ' + show(m))
   assertCardParts(m, 'review')
   assert.equal(assertCardLayout(m, 'review'), false, 'precondition: a short review card')
   assert.ok(m.message.top - m.area.top > GEOM.epsilon, 'blank space above: ' + show(m))
@@ -548,7 +605,7 @@ const EXITS = Object.freeze([
   ['skip', null, (d) => d.clickOn(HOOK.skip), true],
   ['manual switch ›', null, async (d) => { await d.clickOn(HOOK.next); await d.clickOn(HOOK.next) }, false],
   ['manual switch ‹', (d) => d.clickOn(HOOK.next), (d) => d.clickOn(HOOK.prev), false],
-  ['answer, then Send answered (sent note)', null, async (d) => { await answer(d, 'FBTEST-EXIT early'); await d.clickOn(HOOK.early) }, true],
+  ['answer, then sent from DSH\'s composer (sent note)', null, async (d) => { await answer(d, 'FBTEST-EXIT early'); await d.sendDraft(true) }, true],
 ])
 for (const [row, before, act, flings] of EXITS) {
   deckCase('DECK-EXIT-ST-01', row, 'R4 exit (the owner, 2026-12-11): ' + row + ' → its exit copies (' + (flings ? 'a fling' : 'drop-out ghosts') + ') play; close ⌄ at once and reopen from the pile → no copy of those cards and no fling appears in the reopened window', async (t) => {
@@ -581,22 +638,96 @@ deckCase('DECK-EXIT-ST-02', 'fresh answer animates', 'R4 exit (the owner, 2026-1
   assert.deepEqual(fresh.filter((x) => first.includes(x.key)), [], 'still no copy of the first answered card')
 })
 
-deckCase('DECK-EXIT-ST-03', 'last send closes', 'R4 exit (the owner, 2026-12-11) / R8: answering the last card sends everything (both cards fling); the frame without them closes the window; a new card arrives and the owner reopens from the pile at once → no copy of the sent cards and no fling', async (t) => {
+deckCase('DECK-EXIT-ST-03', 'last answer closes', 'R4 exit (the owner, 2026-12-11) / R7: answering the last card flings it and closes the window; the user sends from DSH\'s composer, the frame drops the cards, a new card arrives and the owner reopens from the pile at once → no copy of the answered cards and no fling', async (t) => {
   const cards = freeCards(2, 'FBTEST-EXIT3')
   const d = await exitDeck(t, deckFrame(cards))
   const start = await exitMark(d)
   await answer(d, 'FBTEST-EXIT3 one')
   await answer(d, 'FBTEST-EXIT3 two')
-  assert.equal((await d.posts()).length, 1, 'precondition: the last answer sent everything')
   const exited = (await exitsSince(d, start)).filter((x) => x.flung).map((x) => x.key)
   assert.deepEqual([...new Set(exited)].sort(), cards.map((c) => entryKey(c)).sort(), 'precondition: both cards flung')
+  assert.equal((await until(d, (x) => x.deck === null, GEOM.sentMs + GEOM.sentSlackMs)).deck, null, 'the window closed after the last answer')
+  await d.sendDraft(true)
   await d.deliver(deckFrame([]))
-  assert.equal((await until(d, (x) => x.deck === null, GEOM.sentMs + GEOM.sentSlackMs)).deck, null, 'the window closed')
   const mark = await exitMark(d)
   await d.deliver(deckFrame([qCard([free('q', 'FBTEST-EXIT3 new?')])]))
   await d.openDeck()
-  await assertNoReplay(d, mark, exited, 'reopened after the last send')
+  await assertNoReplay(d, mark, exited, 'reopened after the last answer and the send')
+  await assertNoSendPort(d)
 })
+
+// ============================================================================ R10 the last card's exit plays to its end (owner bug, 2026-12-11)
+// When the LAST card leaves the deck (the last answerable question confirmed or skipped, or the last cards sent
+// from DSH's composer) its exit copies (a fling, or drop-outs) play to their end: the window may slide away, but it
+// stays MOUNTED, the copy inside it, until every exit in flight has ended; only then is the deck no longer open
+// (fishball-asks:open cleared) and the window unmounted. Real Chromium timers, sampled page-side every frame.
+const LAST = Object.freeze({
+  /** MOTION.fling.ms (the requirement's fling duration) and the slack allowed for timer and frame rounding. */
+  flingMs: 950, slackMs: 120,
+  watchMs: 4000, sampleMs: 16,
+})
+/** Page-side: samples every frame the deck root, every exit copy (.fb-deck-ghost) and the stored open state. */
+const LAST_PROBE = String(function installLastProbe(sampleMs, watchMs, hooks) {
+  const samples = []
+  const start = performance.now()
+  const stored = () => { try { return sessionStorage.getItem('fishball-asks:open') } catch { return null } }
+  const ghosts = new Map()
+  const tick = () => {
+    const t = performance.now() - start
+    const root = document.querySelector(hooks.deck)
+    for (const g of document.querySelectorAll('.fb-deck-ghost')) if (!ghosts.has(g)) ghosts.set(g, { key: g.getAttribute('data-key'), flung: g.classList.contains('fb-deck-flung'), from: t, to: null })
+    const flying = []
+    for (const [g, rec] of ghosts) {
+      if (rec.to === null && !g.isConnected) rec.to = t
+      if (g.isConnected) flying.push({ key: rec.key, inRoot: !!root && root.contains(g) })
+    }
+    samples.push({ t, root: !!root, open: stored(), flying })
+    if (t < watchMs) setTimeout(tick, sampleMs)
+  }
+  tick()
+  window.lastProbe = { samples: () => samples, ghosts: () => [...ghosts.values()] }
+})
+/** Start sampling now, run `act`, wait the watch period; answers { samples, ghosts }. */
+async function watchLast(d, act) {
+  await d.run('(' + LAST_PROBE + ')(' + LAST.sampleMs + ',' + LAST.watchMs + ',' + show(HOOK) + '), true')
+  await act()
+  await sleep(LAST.watchMs)
+  return { samples: await d.run('lastProbe.samples()'), ghosts: await d.run('lastProbe.ghosts()') }
+}
+/** The R10 oracle over one watch. */
+function assertLastExit({ samples, ghosts }, { flung }, note) {
+  const exits = ghosts.filter((g) => !flung || g.flung)
+  assert.ok(exits.length > 0, note + ': precondition: the last exit played (' + (flung ? 'a fling' : 'exit copies') + '): ' + show(ghosts))
+  assert.ok(exits.every((g) => g.to !== null), note + ': every exit ended within the watch: ' + show(exits))
+  if (flung) for (const g of exits) assert.ok(g.to - g.from >= LAST.flingMs - LAST.slackMs, note + ': the fling ran its course (' + Math.round(g.to - g.from) + 'ms < ' + LAST.flingMs + 'ms): ' + show(g))
+  const inFlight = samples.filter((s) => s.flying.length > 0)
+  assert.ok(inFlight.length > 0, note + ': precondition: sampled in flight')
+  const bad = inFlight.filter((s) => !s.root || s.flying.some((f) => !f.inRoot) || s.open !== '1')
+  assert.deepEqual(bad.slice(0, 3), [], note + ': while an exit is in flight the window is mounted, the copy inside it, the deck still open')
+  const end = Math.max(...exits.map((g) => g.to))
+  const gone = samples.find((s) => !s.root)
+  assert.ok(gone, note + ': the window unmounts afterwards')
+  assert.ok(gone.t >= end, note + ': unmounted at ' + Math.round(gone.t) + 'ms, before the exit ended at ' + Math.round(end) + 'ms')
+  assert.notEqual(samples.at(-1).open, '1', note + ': the deck is no longer open at the end')
+}
+const LAST_ROWS = Object.freeze([
+  ['a single card, answered', 1, async (d) => answer(d, 'FBTEST-LAST one'), true],
+  ['a single card, skipped', 1, async (d) => d.clickOn(HOOK.skip), true],
+  ['two cards, the second answered last', 2, async (d) => answer(d, 'FBTEST-LAST two'), true, async (d) => answer(d, 'FBTEST-LAST first')],
+  ['two cards, the second skipped last', 2, async (d) => d.clickOn(HOOK.skip), true, async (d) => answer(d, 'FBTEST-LAST first')],
+])
+for (const [row, n, act, flung, before] of LAST_ROWS) {
+  deckCase('DECK-LAST-ST-01', row, 'R10: ' + row + ' → the last card\'s fling plays its whole ' + LAST.flingMs + 'ms inside the still-mounted window (the deck still open); only after it ends is the window unmounted and the deck closed', async (t) => {
+    const d = await opened(t, deckFrame(freeCards(n, 'FBTEST-LAST')))
+    // The earlier card's own fling ends first: the watch then sees only the last card's exit.
+    if (before) { await before(d); await sleep(EXIT.watchMs); await frontSteady(d) }
+    const watch = await watchLast(d, () => act(d))
+    assertLastExit(watch, { flung }, row)
+    const s = await d.state()
+    assert.equal(s.deck, null)
+    assert.equal(s.pile?.done, WORDS.done(n), show(s.pile))
+  })
+}
 
 // ============================================================================ R5 stack geometry
 /** Page-side: the deck's geometry (viewport CSS px). */
@@ -682,7 +813,8 @@ const HEIGHT = Object.freeze({
  */
 const HEIGHT_PROBE = String(function installHeightProbe(spec, hooks, step) {
   const area = document.getElementById(spec.ids.scroll)
-  const seat = document.getElementById(spec.ids.composer)
+  // The deck (open window included) is drawn by the dock entry (approach D): the seat that moves is the dock's.
+  const seat = document.getElementById(spec.ids.dock)
   const listeners = []
   const capture = (o) => (typeof o === 'boolean' ? o : !!o?.capture)
   const drop = (fn, c) => { const i = listeners.findIndex((r) => r.fn === fn && r.capture === c); if (i >= 0) listeners.splice(i, 1) }
@@ -733,9 +865,13 @@ async function heightPage(t, { before, n = 2, ...options } = {}) {
   return d
 }
 /** heightPage, then the deck opened from the pile. */
-async function heightDeck(t, options) {
+async function heightDeck(t, options = {}) {
   const d = await heightPage(t, options)
-  await d.openDeck()
+  if (!options.scriptOpen) { await d.openDeck(); return d }
+  // The pile line rides the dock seat: lifted out of the column it cannot take a pointer, so it is clicked by script.
+  await d.run('document.querySelector(' + show(HOOK.toggle) + ').click(), true')
+  assert.ok(await d.wait('!!document.querySelector(' + show(HOOK.deck) + ')'), 'the deck opened')
+  await d.settle()
   return d
 }
 const measure = (d) => d.run('heightProbe.measure()')
@@ -815,7 +951,7 @@ for (const [distance, px] of DISTANCES) {
 
 deckCase('DECK-HEIGHT-BVA-02', 'clamped on open', 'R5 height: the seat is already above the scroll area top when the window opens → 0px', async (t) => {
   // The seat is lifted by the whole column plus a step: whatever the layout, its top is above the column's.
-  const d = await heightDeck(t, { before: (x) => x.run('heightProbe.shift(-' + (x.spec.height + HEIGHT.step) + '), true') })
+  const d = await heightDeck(t, { scriptOpen: true, before: (x) => x.run('heightProbe.shift(-' + (x.spec.height + HEIGHT.step) + '), true') })
   const m = await assertMeasured(d, 'on open')
   assert.ok(m.raw < 0, 'precondition: root above the scroll area: ' + show(m))
   assert.equal(m.inline, '0px')
@@ -1139,64 +1275,110 @@ for (const [row, labels, clicks] of TOGGLES) {
 }
 
 /**
- * The multi-select pick warning (the owner, 2026-12-11: "有输入的时候点选项会弹出提示…再次点击才会生效"). ST: each row
- * is a sequence of steps on the front card, each followed by what the front shows: whether ONE warning
- * (role=status, the language's words) is up, the composer text, and the checked options. `labelsOnly` (where
- * which options stay checked is not specified) asks only that the text be exactly the checked labels, `has` among them.
+ * The pick warning (R6, the owner's rule "丢字二次确认", 2026-12-11; reported broken for single-select). ST: each
+ * row is a sequence of steps on the front card, each followed by what the front shows: whether ONE warning
+ * (the language's words) is up, the field's text, and the checked options. `labelsOnly` (where which options
+ * stay checked is not specified) asks only that the text be exactly the checked labels, `has` among them.
+ * "Typed" (BVA / EP): single-select — non-blank and not exactly (trimmed) one option's label; multi-select —
+ * any comma-separated item that is not an option label (labels may hold ", ").
  */
-const PICKS = Object.freeze({ labels: Object.freeze(['Lint', 'Smoke tests', 'Docs']), notes: 'FBTEST notes', more: 'FBTEST notes more', extra: 'Lint, FBTEST extra' })
+const PICKS = Object.freeze({ labels: Object.freeze(['Lint', 'Smoke tests', 'Docs']), notes: 'FBTEST notes', more: 'FBTEST notes more', extra: 'Lint, FBTEST extra', edited: 'FBTEST edited in the composer' })
 const [LINT, SMOKE] = PICKS.labels
 const STEP = Object.freeze({
-  type: (text) => ['type', text], click: (label) => ['click', label], next: ['next'], prev: ['prev'],
+  type: (text) => ['type', text], click: (label) => ['click', label], next: ['next'], prev: ['prev'], tab: ['tab'],
+  /** The user edits the answer in DSH's composer block (adoption): `from` → `to` in the draft. */
+  adopt: (from, to) => ['adopt', [from, to]],
 })
 const warned = (value, picked = []) => ({ warn: true, value, picked })
 const applied = (value, picked) => ({ warn: false, value, picked })
 const ofLabels = (picked) => applied(picked.join(CHOICE.separator), picked)
 const typed = (value) => ({ warn: false, value })
 const WARN_ROWS = Object.freeze([
-  ['free text, the same option twice', 'en', multi, [
+  // multi-select
+  ['multi: free text, the same option twice', 'en', multi, [
     [STEP.type(PICKS.notes), typed(PICKS.notes)], [STEP.click(LINT), warned(PICKS.notes)], [STEP.click(LINT), ofLabels([LINT])]]],
-  ['free text, the same option twice (zh)', 'zh', multi, [
+  ['multi: free text, the same option twice (zh)', 'zh', multi, [
     [STEP.type(PICKS.notes), typed(PICKS.notes)], [STEP.click(LINT), warned(PICKS.notes)], [STEP.click(LINT), ofLabels([LINT])]]],
-  ['empty, then only picked labels: no warning', 'en', multi, [
+  ['multi: empty, then only picked labels: no warning', 'en', multi, [
     [STEP.click(LINT), ofLabels([LINT])], [STEP.click(SMOKE), ofLabels([LINT, SMOKE])], [STEP.click(LINT), ofLabels([SMOKE])]]],
-  ['picked labels plus typed text', 'en', multi, [
+  ['multi: spaces only is not typed', 'en', multi, [
+    [STEP.type('   '), typed('   ')], [STEP.click(LINT), { warn: false, labelsOnly: true, has: LINT }]]],
+  ['multi: picked labels plus typed text', 'en', multi, [
     [STEP.click(LINT), ofLabels([LINT])], [STEP.type(PICKS.extra), typed(PICKS.extra)],
     [STEP.click(SMOKE), { warn: true, value: PICKS.extra }], [STEP.click(SMOKE), { warn: false, labelsOnly: true, has: SMOKE }]]],
-  ['typing removes the warning', 'en', multi, [
+  ['multi: labels holding ", " typed exactly are not typed text', 'en', multi, [
+    [STEP.type(CHOICE.comma[0] + CHOICE.separator + CHOICE.comma[2]), typed(CHOICE.comma[0] + CHOICE.separator + CHOICE.comma[2])],
+    [STEP.click(CHOICE.comma[1]), ofLabels([...CHOICE.comma])]], CHOICE.comma],
+  ['multi: typing removes the warning', 'en', multi, [
     [STEP.type(PICKS.notes), typed(PICKS.notes)], [STEP.click(LINT), warned(PICKS.notes)],
     [STEP.type(PICKS.more), typed(PICKS.more)], [STEP.click(LINT), warned(PICKS.more)], [STEP.click(LINT), ofLabels([LINT])]]],
-  ['another option moves the warning', 'en', multi, [
+  ['multi: another option moves the warning', 'en', multi, [
     [STEP.type(PICKS.notes), typed(PICKS.notes)], [STEP.click(LINT), warned(PICKS.notes)],
     [STEP.click(SMOKE), warned(PICKS.notes)], [STEP.click(SMOKE), ofLabels([SMOKE])]]],
-  ['moved, then back to the first option', 'en', multi, [
+  ['multi: moved, then back to the first option', 'en', multi, [
     [STEP.type(PICKS.notes), typed(PICKS.notes)], [STEP.click(LINT), warned(PICKS.notes)], [STEP.click(SMOKE), warned(PICKS.notes)],
     [STEP.click(LINT), warned(PICKS.notes)], [STEP.click(LINT), ofLabels([LINT])]]],
-  ['switching cards removes the warning', 'en', multi, [
+  ['multi: switching cards removes the warning', 'en', multi, [
     [STEP.type(PICKS.notes), typed(PICKS.notes)], [STEP.click(LINT), warned(PICKS.notes)],
     [STEP.next, applied('', [])], [STEP.prev, applied(PICKS.notes, [])], [STEP.click(LINT), warned(PICKS.notes)], [STEP.click(LINT), ofLabels([LINT])]]],
-  ['single-select is unchanged', 'en', single, [
-    [STEP.type(PICKS.notes), typed(PICKS.notes)], [STEP.click(LINT), applied(LINT, [LINT])], [STEP.click(SMOKE), applied(SMOKE, [SMOKE])]]],
+  // single-select (the owner's report)
+  ['single: free text, the same option twice', 'en', single, [
+    [STEP.type(PICKS.notes), typed(PICKS.notes)], [STEP.click(LINT), warned(PICKS.notes)], [STEP.click(LINT), applied(LINT, [LINT])]]],
+  ['single: free text, the same option twice (zh)', 'zh', single, [
+    [STEP.type(PICKS.notes), typed(PICKS.notes)], [STEP.click(LINT), warned(PICKS.notes)], [STEP.click(LINT), applied(LINT, [LINT])]]],
+  ['single: empty, then a label replaced by a label: no warning', 'en', single, [
+    [STEP.click(LINT), applied(LINT, [LINT])], [STEP.click(SMOKE), applied(SMOKE, [SMOKE])]]],
+  ['single: spaces only is not typed', 'en', single, [
+    [STEP.type('   '), typed('   ')], [STEP.click(LINT), applied(LINT, [LINT])]]],
+  ['single: a label typed with spaces around is not typed', 'en', single, [
+    [STEP.type('  ' + SMOKE + ' '), typed('  ' + SMOKE + ' ')], [STEP.click(LINT), applied(LINT, [LINT])]]],
+  ['single: a label plus words is typed', 'en', single, [
+    [STEP.type(LINT + ' please'), typed(LINT + ' please')], [STEP.click(LINT), warned(LINT + ' please')], [STEP.click(LINT), applied(LINT, [LINT])]]],
+  ['single: another option moves the warning', 'en', single, [
+    [STEP.type(PICKS.notes), typed(PICKS.notes)], [STEP.click(LINT), warned(PICKS.notes)],
+    [STEP.click(SMOKE), warned(PICKS.notes)], [STEP.click(SMOKE), applied(SMOKE, [SMOKE])]]],
+  ['single: typing removes the warning', 'en', single, [
+    [STEP.type(PICKS.notes), typed(PICKS.notes)], [STEP.click(LINT), warned(PICKS.notes)],
+    [STEP.type(PICKS.more), typed(PICKS.more)], [STEP.click(LINT), warned(PICKS.more)], [STEP.click(LINT), applied(LINT, [LINT])]]],
+  ['single: ‹ › removes the warning', 'en', single, [
+    [STEP.type(PICKS.notes), typed(PICKS.notes)], [STEP.click(LINT), warned(PICKS.notes)],
+    [STEP.next, applied('', [])], [STEP.prev, applied(PICKS.notes, [])], [STEP.click(LINT), warned(PICKS.notes)], [STEP.click(LINT), applied(LINT, [LINT])]]],
+  ['single: a back tab removes the warning', 'en', single, [
+    [STEP.type(PICKS.notes), typed(PICKS.notes)], [STEP.click(LINT), warned(PICKS.notes)], [STEP.tab, applied('', [])],
+    [STEP.tab, applied(PICKS.notes, [])], [STEP.click(LINT), warned(PICKS.notes)], [STEP.click(LINT), applied(LINT, [LINT])]]],
+  ['single: adoption removes the warning', 'en', single, [
+    [STEP.type(PICKS.notes), typed(PICKS.notes)], [STEP.click(LINT), warned(PICKS.notes)],
+    [STEP.adopt(PICKS.notes, PICKS.edited), typed(PICKS.edited)], [STEP.click(LINT), warned(PICKS.edited)], [STEP.click(LINT), applied(LINT, [LINT])]]],
 ])
 /** Do one step of a WARN_ROWS sequence on the deck. */
 async function stepOn(d, [kind, arg]) {
   if (kind === 'type') await d.replace(arg)
   else if (kind === 'click') await pick(d, [arg])
-  else await d.clickOn(HOOK[kind])
+  else if (kind === 'tab') {
+    const s = await settled(d)
+    const p = await tabSpot(d, s.deck.backs[0].key)
+    assert.ok(p, 'precondition: a back tab is reachable')
+    await d.click(p.x, p.y)
+    await settled(d)
+  } else if (kind === 'adopt') {
+    const [from, to] = arg
+    const end = Date.now() + 3000
+    let draft = await draftNow(d)
+    while (!draft.includes(from) && Date.now() < end) { await sleep(30); draft = await draftNow(d) }
+    assert.ok(draft.includes(from), 'precondition: the block holds ' + show(from) + ': ' + show(draft))
+    await d.setDraft(draft.replace(from, to))
+  } else await d.clickOn(HOOK[kind])
 }
-for (const [row, lang, make, steps] of WARN_ROWS) {
-  deckCase('DECK-ANS-ST-06', row, 'R7 (pick warning, ' + lang + '): ' + steps.map(([[kind, arg], want]) => kind + (arg === undefined ? '' : ' ' + show(arg)) + ' → ' + (want.warn ? 'warning' : 'no warning') + (want.value === undefined ? '' : ', text ' + show(want.value))).join('; '), async (t) => {
-    const d = await opened(t, deckFrame([qCard([make('q', 'FBTEST-WARN ' + row + '?', PICKS.labels)]), qCard([make('q', 'FBTEST-WARN other?', PICKS.labels)])]), { lang })
+for (const [row, lang, make, steps, labels = PICKS.labels] of WARN_ROWS) {
+  deckCase('DECK-ANS-ST-06', row, 'R6 (pick warning, ' + lang + '): ' + steps.map(([[kind, arg], want]) => kind + (arg === undefined ? '' : ' ' + show(arg)) + ' → ' + (want.warn ? 'warning' : 'no warning') + (want.value === undefined ? '' : ', text ' + show(want.value))).join('; '), async (t) => {
+    const d = await opened(t, deckFrame([qCard([make('q', 'FBTEST-WARN ' + row + '?', labels)]), qCard([make('q', 'FBTEST-WARN other?', labels)])]), { lang })
     for (const [i, [step, want]] of steps.entries()) {
       await stepOn(d, step)
       const s = await d.state()
-      const at = 'after step ' + (i + 1) + ' (' + step.join(' ') + ')'
+      const at = 'after step ' + (i + 1) + ' (' + step.map((x) => (typeof x === 'string' ? x : show(x))).join(' ') + ')'
       const { warnings, options } = s.deck.front
       assert.equal(warnings.length, want.warn ? 1 : 0, at + ': warnings ' + show(warnings))
-      if (want.warn) {
-        assert.equal(warnings[0].role, 'status', at)
-        assert.ok(warnings[0].text.includes(WORDS.pickWarning[lang]), at + ': ' + warnings[0].text)
-      }
+      if (want.warn) assert.ok(warnings[0].text.includes(WORDS.pickWarning[lang]), at + ': ' + warnings[0].text)
       if (want.value !== undefined) assert.equal(s.deck.composer.value, want.value, at + ': text')
       if (want.picked !== undefined) assert.deepEqual(pickedLabels(s), want.picked, at + ': checked')
       if (want.labelsOnly) {
@@ -1207,22 +1389,23 @@ for (const [row, lang, make, steps] of WARN_ROWS) {
   })
 }
 
-deckCase('DECK-ANS-ST-01', 'Enter captures', 'R7: Enter with text captures it for the front question: no POST yet, the composer empties, the card goes behind with ✓ on its tab, the next unanswered card is the front', async (t) => {
+deckCase('DECK-ANS-ST-01', 'Enter confirms', 'R2/R7: Enter with text confirms the front question: the card is flung and goes behind with ✓ on its tab, the next unanswered card is the front with its own empty field; DSH\'s draft holds the block; nothing is POSTed', async (t) => {
   const cards = freeCards(3, 'FBTEST-CAP')
   const d = await opened(t, deckFrame(cards))
   await answer(d, 'FBTEST captured')
   const s = await d.state()
-  assert.equal((await d.posts()).length, 0, 'nothing posted while entries are unanswered')
   assert.equal(s.deck.composer.value, '')
   assert.equal(s.deck.front.key, entryKey(cards[1]))
   const back = s.deck.backs.find((b) => b.key === entryKey(cards[0]))
   assert.ok(back, 'the answered card is behind: ' + show(s.deck.backs))
   assert.ok(back.tab.includes(WORDS.tick), 'its tab shows ✓: ' + back.tab)
   assert.equal(s.deck.backs.at(-1).key, entryKey(cards[0]), 'at the back')
+  await assertDraft(d, blockOf([[cards[0], cards[0].questions[0], 'FBTEST captured']]), 'the block')
+  await assertNoSendPort(d, 'Enter')
 })
 
 for (const [label, text] of [['empty', ''], ['spaces', '   ']]) {
-  deckCase('DECK-ANS-BVA-01', label, 'R7: ' + label + ' text: Enter and the send button capture nothing (front unchanged, no ✓)', async (t) => {
+  deckCase('DECK-ANS-BVA-01', label, 'R2: ' + label + ' text: Enter and the arrow confirm nothing (front unchanged, no ✓), the draft stays empty', async (t) => {
     const cards = freeCards(2, 'FBTEST-BLANK')
     const d = await opened(t, deckFrame(cards))
     if (text) await d.type(text)
@@ -1231,36 +1414,46 @@ for (const [label, text] of [['empty', ''], ['spaces', '   ']]) {
     const s = await d.state()
     assert.equal(s.deck.front.key, entryKey(cards[0]))
     assert.equal(s.deck.backs.some((b) => b.tab.includes(WORDS.tick)), false)
-    assert.equal(s.deck.early, null, 'nothing answered')
+    assert.equal(s.draft, '', 'no block: nothing is answered')
+    await assertNoSendPort(d, label)
   })
 }
 
-deckCase('DECK-ANS-ST-02', 'Shift+Enter and the send button', 'R7: Shift+Enter inserts a newline (no capture); the send button then captures the two-line text', async (t) => {
-  const cards = freeCards(2, 'FBTEST-NL')
-  const d = await opened(t, deckFrame(cards))
-  await d.type('one')
-  await d.key('Enter', ['shift'])
-  await d.type('two')
-  let s = await d.state()
-  assert.equal(s.deck.composer.value, 'one\ntwo')
-  assert.equal(s.deck.front.key, entryKey(cards[0]), 'no capture')
-  assert.equal(s.deck.send.label, WORDS.sendLabel)
-  await d.clickOn(HOOK.send)
-  s = await d.state()
-  assert.equal(s.deck.front.key, entryKey(cards[1]), 'captured by the send button')
-  assert.equal(s.deck.early?.n, '1')
-})
+for (const lang of ['en', 'zh']) {
+  deckCase('DECK-ANS-ST-02', 'Shift+Enter and the arrow ' + lang, 'R2 (' + lang + '): Shift+Enter inserts a newline (no confirm); the arrow (aria-label "' + WORDS.sendLabel[lang] + '") then confirms the two-line text, which the block keeps as two lines', async (t) => {
+    const cards = freeCards(2, 'FBTEST-NL')
+    const d = await opened(t, deckFrame(cards), { lang })
+    await d.type('one')
+    await d.key('Enter', ['shift'])
+    await d.type('two')
+    let s = await d.state()
+    assert.equal(s.deck.composer.value, 'one\ntwo')
+    assert.equal(s.deck.front.key, entryKey(cards[0]), 'no confirm')
+    assert.equal(s.deck.send.label, WORDS.sendLabel[lang])
+    await d.clickOn(HOOK.send)
+    s = await d.state()
+    assert.equal(s.deck.front.key, entryKey(cards[1]), 'confirmed by the arrow')
+    assert.equal(tickOf(s, entryKey(cards[0])), true, 'its tab shows ✓')
+    await assertDraft(d, blockOf([[cards[0], cards[0].questions[0], 'one\ntwo']]))
+  })
+}
 
-deckCase('DECK-ANS-ST-03', 'Enter while composing', 'R7: an Enter keydown during IME composition (isComposing) captures nothing', async (t) => {
-  const cards = freeCards(2, 'FBTEST-IME')
-  const d = await opened(t, deckFrame(cards))
-  await d.type('拼音')
-  await d.run('(() => { const a = document.querySelector(' + JSON.stringify(HOOK.composer) + '); a.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 229, isComposing: true, bubbles: true, cancelable: true })); return true })()')
-  await d.settle()
-  const s = await d.state()
-  assert.equal(s.deck.front.key, entryKey(cards[0]))
-  assert.equal(s.deck.early, null)
-})
+const IME_ENTERS = Object.freeze([
+  ['isComposing', '{ key: "Enter", code: "Enter", keyCode: 229, isComposing: true, bubbles: true, cancelable: true }'],
+  ['keyCode 229 only', '{ key: "Enter", code: "Enter", keyCode: 229, bubbles: true, cancelable: true }'],
+])
+for (const [row, init] of IME_ENTERS) {
+  deckCase('DECK-ANS-ST-03', 'Enter while composing: ' + row, 'R2: an Enter keydown during IME composition (' + row + ') confirms nothing', async (t) => {
+    const cards = freeCards(2, 'FBTEST-IME')
+    const d = await opened(t, deckFrame(cards))
+    await d.type('拼音')
+    await d.run('(() => { const a = document.querySelector(' + JSON.stringify(HOOK.composer) + '); a.dispatchEvent(new KeyboardEvent("keydown", ' + init + ')); return true })()')
+    await d.settle()
+    const s = await d.state()
+    assert.equal(s.deck.front.key, entryKey(cards[0]))
+    assert.equal(s.deck.backs.some((b) => b.tab.includes(WORDS.tick)), false, 'nothing confirmed')
+  })
+}
 
 deckCase('DECK-ANS-ST-04', 'drafts', 'R7: a draft typed on a card is kept when stepping away and back, and across a reload (fishball-asks:drafts)', async (t) => {
   const cards = freeCards(2, 'FBTEST-DRAFT')
@@ -1289,7 +1482,7 @@ const STORAGE_FAULTS = Object.freeze([
   ['methods throw', 'function () { const no = () => { throw new DOMException("fbtest: storage refused", "QuotaExceededError") }; Object.defineProperty(window, "sessionStorage", { configurable: true, get: () => ({ length: 0, key: no, getItem: no, setItem: no, removeItem: no, clear: no }) }) }'],
 ])
 for (const [label, fault] of STORAGE_FAULTS) {
-  deckCase('DECK-STORE-EP-01', 'sessionStorage ' + label, 'R7/R8 (the lead, 2026-12-10): with sessionStorage ' + label + ' the deck still opens, keeps a draft across stepping, captures answers and sends one POST (state lives in memory)', async (t) => {
+  deckCase('DECK-STORE-EP-01', 'sessionStorage ' + label, 'R2/R3 (the lead, 2026-12-10): with sessionStorage ' + label + ' the deck still opens, keeps a draft across stepping, confirms answers and writes the block (state lives in memory)', async (t) => {
     const cards = freeCards(2, 'FBTEST-STORE')
     const d = await live.open(t, { beforeLoad: fault })
     await d.deliver(deckFrame(cards))
@@ -1300,80 +1493,143 @@ for (const [label, fault] of STORAGE_FAULTS) {
     assert.equal((await d.state()).deck.composer.value, 'FBTEST kept')
     await d.key('Enter')
     await answer(d, 'FBTEST second')
-    const bodies = await bodiesOf(d)
-    assert.deepEqual(bodies, [{ cards: [
-      { cardId: cards[0].cardId, answers: [{ id: 'q', selected: [], custom: 'FBTEST kept' }] },
-      { cardId: cards[1].cardId, answers: [{ id: 'q', selected: [], custom: 'FBTEST second' }] },
-    ] }])
+    await assertDraft(d, blockOf([[cards[0], cards[0].questions[0], 'FBTEST kept'], [cards[1], cards[1].questions[0], 'FBTEST second']]))
+    await assertNoSendPort(d, label)
   })
 }
 
-// ============================================================================ R8 sending
-/** Each rule's own one-question card, what is done on it, and the wire answer (R8's mapping). */
-const WIRE = Object.freeze([
-  ['skip', () => single('q', 'FBTEST-WIRE skip?', ['A', 'B']), { skip: true }, { selected: [] }],
-  ['single, text = a label', () => single('q', 'FBTEST-WIRE label?', ['Preview', 'Stable']), { clicks: ['Stable'] }, { selected: ['Stable'] }],
-  ['single, other text', () => single('q', 'FBTEST-WIRE other?', ['Preview', 'Stable']), { text: 'Preview please' }, { selected: [], custom: 'Preview please' }],
-  ['free text', () => free('q', 'FBTEST-WIRE free?'), { text: 'Nightly report' }, { selected: [], custom: 'Nightly report' }],
-  ['multi, labels only', () => multi('q', 'FBTEST-WIRE multi?', ['Lint', 'Smoke tests']), { text: 'Lint, Smoke tests' }, { selected: ['Lint', 'Smoke tests'] }],
-  ['multi, repeated label, text order', () => multi('q', 'FBTEST-WIRE dedup?', ['Lint', 'Smoke tests']), { text: 'Smoke tests, Lint, Lint' }, { selected: ['Smoke tests', 'Lint'] }],
-  ['multi, labels and free parts', () => multi('q', 'FBTEST-WIRE mixed?', ['Lint', 'Smoke tests']), { text: 'Lint, also docs, more' }, { selected: ['Lint'], custom: 'also docs, more' }],
-  ['multi, no label', () => multi('q', 'FBTEST-WIRE none?', ['Lint', 'Smoke tests']), { text: 'nothing listed' }, { selected: [], custom: 'nothing listed' }],
+// ============================================================================ R3 the composer block
+/**
+ * Each rule's own one-question card, how it is answered, and the answer line of its block section (R3: the
+ * field's text trimmed, or [skip]). All in one deck: after each answer DSH's draft is exactly the block of the
+ * answers so far, in deck arrival order; the last answer closes the window (R7).
+ */
+const RULES = Object.freeze([
+  ['skip', () => single('q', 'FBTEST-WIRE skip?', ['A', 'B']), { skip: true }, BLOCK.skip],
+  ['single, option clicked', () => single('q', 'FBTEST-WIRE label?', ['Preview', 'Stable']), { clicks: ['Stable'] }, 'Stable'],
+  ['single, other text', () => single('q', 'FBTEST-WIRE other?', ['Preview', 'Stable']), { text: 'Preview please' }, 'Preview please'],
+  ['free text', () => free('q', 'FBTEST-WIRE free?'), { text: 'Nightly report' }, 'Nightly report'],
+  ['free text, padded', () => free('q', 'FBTEST-WIRE padded?'), { text: '   FBTEST padded   ' }, 'FBTEST padded'],
+  ['multi, labels typed', () => multi('q', 'FBTEST-WIRE multi?', ['Lint', 'Smoke tests']), { text: 'Lint, Smoke tests' }, 'Lint, Smoke tests'],
+  ['multi, labels clicked in reverse', () => multi('q', 'FBTEST-WIRE clicks?', ['Lint', 'Smoke tests']), { clicks: ['Smoke tests', 'Lint'] }, 'Lint, Smoke tests'],
+  ['multi, labels and free parts', () => multi('q', 'FBTEST-WIRE mixed?', ['Lint', 'Smoke tests']), { text: 'Lint, also docs, more' }, 'Lint, also docs, more'],
 ])
-deckCase('DECK-SEND-DT-01', 'wire mapping', 'R8: every rule of the mapping in one deck (skip; single = label; single other; free; multi labels; multi dedup in text order; multi labels + rest as custom; multi no label) → once all are answered ONE POST to the page-relative route, cards in arrival order', async (t) => {
-  const cards = WIRE.map(([, make]) => qCard([make()]))
+deckCase('DECK-BLOCK-DT-01', 'answer rules', 'R3: ' + RULES.map(([rule, , , line]) => rule + ' → ' + show(line)).join('; ') + ' → after each answer DSH\'s draft is exactly the block of the answered questions in arrival order; no POST', async (t) => {
+  const cards = RULES.map(([, make]) => qCard([make()]))
   const d = await opened(t, deckFrame(cards))
-  for (const [i, [rule, , act]] of WIRE.entries()) {
+  const done = []
+  for (const [i, [rule, , act, line]] of RULES.entries()) {
     assert.equal(await frontKey(d), entryKey(cards[i]), 'front for ' + rule)
+    await frontSteady(d)
     await perform(d, act)
-    if (i < WIRE.length - 1) assert.equal((await d.posts()).length, 0, 'not yet after ' + rule)
+    done.push([cards[i], cards[i].questions[0], line])
+    await assertDraft(d, blockOf(done), 'the block after ' + rule)
   }
-  const posts = await d.posts()
-  assert.equal(posts.length, 1, 'one POST')
-  assert.equal(posts[0].method, 'POST')
-  const base = await d.run('document.baseURI')
-  assert.equal(new URL(posts[0].written, base).href, new URL('api/fishball/asks/answer', base).href, 'page-relative route: ' + posts[0].written)
-  assert.deepEqual(posts[0].body, { cards: WIRE.map(([, , , wire], i) => ({ cardId: cards[i].cardId, answers: [{ id: 'q', ...wire }] })) })
+  await assertNoSendPort(d)
 })
 
-// DT of the multi-select fix: option labels (comma / prefix / spaced) × how the answer is given (clicks, typed text,
-// skip) × single or multi → the wire answer. Picked options go out as their exact original labels, never as custom.
-const LABEL_WIRE = Object.freeze([
-  ['multi, one comma label clicked', () => multi('q', 'FBTEST-LW ship?', CHOICE.comma), { clicks: [SHIP] }, { selected: [SHIP] }],
-  ['multi, two comma labels clicked in reverse order', () => multi('q', 'FBTEST-LW reverse?', CHOICE.comma), { clicks: [LATER, SHIP] }, { selected: [SHIP, LATER] }],
-  ['multi, all clicked in mixed order', () => multi('q', 'FBTEST-LW all?', CHOICE.comma), { clicks: [NO, LATER, SHIP] }, { selected: [SHIP, NO, LATER] }],
-  ['multi, a comma label ticked and unticked', () => multi('q', 'FBTEST-LW untick?', CHOICE.comma), { clicks: [SHIP, NO, SHIP] }, { selected: [NO] }],
-  ['multi, comma label + free text typed', () => multi('q', 'FBTEST-LW typed?', CHOICE.comma), { text: SHIP + ', call me first' }, { selected: [SHIP], custom: 'call me first' }],
-  ['multi prefix, the longer label typed', () => multi('q', 'FBTEST-LW long?', CHOICE.prefix), { text: SHIP }, { selected: [SHIP] }],
-  ['multi prefix, the shorter label typed', () => multi('q', 'FBTEST-LW short?', CHOICE.prefix), { text: YES }, { selected: [YES] }],
-  ['multi prefix, both typed', () => multi('q', 'FBTEST-LW both?', CHOICE.prefix), { text: SHIP + ', ' + YES }, { selected: [SHIP, YES] }],
-  ['multi prefix, the longer label clicked', () => multi('q', 'FBTEST-LW click long?', CHOICE.prefix), { clicks: [SHIP] }, { selected: [SHIP] }],
-  ['multi, spaced labels clicked', () => multi('q', 'FBTEST-LW spaced?', CHOICE.spaced), { clicks: [RED, BLUE] }, { selected: [RED, BLUE] }],
-  ['multi, spaced labels typed trimmed', () => multi('q', 'FBTEST-LW spaced typed?', CHOICE.spaced), { text: RED.trim() + ', ' + BLUE.trim() }, { selected: [RED, BLUE] }],
-  ['single, a spaced label clicked', () => single('q', 'FBTEST-LW red?', CHOICE.spaced), { clicks: [RED] }, { selected: [RED] }],
-  ['single, a spaced label typed trimmed', () => single('q', 'FBTEST-LW blue?', CHOICE.spaced), { text: BLUE.trim() }, { selected: [BLUE] }],
-  ['single, a comma label clicked', () => single('q', 'FBTEST-LW proceed?', CHOICE.proceed), { clicks: [PROCEED] }, { selected: [PROCEED] }],
-  ['single, a comma label typed with a trailing space', () => single('q', 'FBTEST-LW proceed typed?', CHOICE.proceed), { text: PROCEED + ' ' }, { selected: [PROCEED] }],
-  ['single, a prefix of the label typed', () => single('q', 'FBTEST-LW prefix?', CHOICE.proceed), { text: YES }, { selected: [], custom: YES }],
-  ['multi, a comma label picked, then Skip', () => multi('q', 'FBTEST-LW skip?', CHOICE.comma), { clicks: [SHIP], skip: true }, { selected: [] }],
+/** DT of option labels (comma / prefix / spaced) × clicks / typed / skip × single / multi → the answer line. */
+const LABEL_LINES = Object.freeze([
+  ['multi, one comma label clicked', () => multi('q', 'FBTEST-LW ship?', CHOICE.comma), { clicks: [SHIP] }, SHIP],
+  ['multi, two comma labels clicked in reverse order', () => multi('q', 'FBTEST-LW reverse?', CHOICE.comma), { clicks: [LATER, SHIP] }, SHIP + ', ' + LATER],
+  ['multi, all clicked in mixed order', () => multi('q', 'FBTEST-LW all?', CHOICE.comma), { clicks: [NO, LATER, SHIP] }, SHIP + ', ' + NO + ', ' + LATER],
+  ['multi, a comma label ticked and unticked', () => multi('q', 'FBTEST-LW untick?', CHOICE.comma), { clicks: [SHIP, NO, SHIP] }, NO],
+  ['multi, comma label + free text typed', () => multi('q', 'FBTEST-LW typed?', CHOICE.comma), { text: SHIP + ', call me first' }, SHIP + ', call me first'],
+  ['multi prefix, the longer label clicked', () => multi('q', 'FBTEST-LW click long?', CHOICE.prefix), { clicks: [SHIP] }, SHIP],
+  ['multi, spaced labels clicked', () => multi('q', 'FBTEST-LW spaced?', CHOICE.spaced), { clicks: [RED, BLUE] }, (RED + ', ' + BLUE).trim()],
+  ['single, a spaced label clicked', () => single('q', 'FBTEST-LW red?', CHOICE.spaced), { clicks: [RED] }, RED.trim()],
+  ['single, a comma label clicked', () => single('q', 'FBTEST-LW proceed?', CHOICE.proceed), { clicks: [PROCEED] }, PROCEED],
+  ['single, a comma label typed with a trailing space', () => single('q', 'FBTEST-LW proceed typed?', CHOICE.proceed), { text: PROCEED + ' ' }, PROCEED],
+  ['multi, a comma label picked, then Skip', () => multi('q', 'FBTEST-LW skip?', CHOICE.comma), { clicks: [SHIP], skip: true }, BLOCK.skip],
 ])
-deckCase('DECK-SEND-DT-02', 'option labels', 'R7/R8 (multi-select fix): ' + LABEL_WIRE.map(([rule]) => rule).join('; ') + ' → each clicked option shows checked before the answer is captured, and the ONE POST carries, per card, exactly {id, selected: <the exact original labels>} (custom only for free text)', async (t) => {
-  const questions = LABEL_WIRE.map(([, make]) => make())
+deckCase('DECK-BLOCK-DT-02', 'option labels', 'R3/R6: ' + LABEL_LINES.map(([rule]) => rule).join('; ') + ' → each clicked option shows checked before the answer is confirmed, and the block\'s answer line is the field\'s text trimmed (labels in option order) or [skip]', async (t) => {
+  const questions = LABEL_LINES.map(([, make]) => make())
   const cards = questions.map((q) => qCard([q]))
   const d = await opened(t, deckFrame(cards))
-  for (const [i, [rule, , act]] of LABEL_WIRE.entries()) {
+  const done = []
+  for (const [i, [rule, , act, line]] of LABEL_LINES.entries()) {
     assert.equal(await frontKey(d), entryKey(cards[i]), 'front for ' + rule)
     const labels = questions[i].options.map((o) => o.label)
     const expected = questions[i].multi_select ? toggled(labels, act.clicks ?? []) : (act.clicks ?? []).slice(-1)
+    await frontSteady(d)
     await perform(d, act, async () => assert.deepEqual(pickedLabels(await d.state()), expected, 'checked for ' + rule))
+    done.push([cards[i], questions[i], line])
+    await assertDraft(d, blockOf(done), 'the block after ' + rule)
   }
-  await until(d, (s) => s.posts > 0) // the send follows the last answer asynchronously: a harness wait, not an oracle
-  const bodies = await bodiesOf(d)
-  assert.equal(bodies.length, 1, 'one POST')
-  assert.deepEqual(bodies[0], { cards: LABEL_WIRE.map(([, , , wire], i) => ({ cardId: cards[i].cardId, answers: [{ id: 'q', ...wire }] })) })
 })
 
-deckCase('DECK-SEND-ST-01', 'grouped by card', 'R8: a two-question card and a one-question card answered out of order (the later card first) → one POST, cards in arrival order, each card\'s answers together', async (t) => {
+/** EP of the block's own formatting: whitespace runs in the question, an id needing encoding, a multi-line answer. */
+deckCase('DECK-BLOCK-EP-01', 'formatting', 'R3: a question with newline / tab / space runs reads with single spaces, trimmed; a question id "q 1/ä?" is encodeURIComponent-ed in the header; a two-line answer keeps its lines; the block ends with [/ask] and a newline', async (t) => {
+  const spaced = qCard([free('q', '  FBTEST-F  spaced\n\tquestion   here?  ')])
+  const odd = qCard([free('q 1/ä?', 'FBTEST-F odd id?')])
+  const lines = qCard([free('q', 'FBTEST-F lines?')])
+  const d = await opened(t, deckFrame([spaced, odd, lines]))
+  await answer(d, 'FBTEST spaced answer')
+  await answer(d, 'FBTEST odd answer')
+  await d.type('first line')
+  await d.key('Enter', ['shift'])
+  await d.type('second line')
+  await d.key('Enter')
+  const want = [
+    '[ask:' + spaced.cardId + '/q] FBTEST-F spaced question here?', 'FBTEST spaced answer',
+    '[ask:' + odd.cardId + '/' + encodeURIComponent('q 1/ä?') + '] FBTEST-F odd id?', 'FBTEST odd answer',
+    '[ask:' + lines.cardId + '/q] FBTEST-F lines?', 'first line', 'second line', '[/ask]', '',
+  ].join('\n')
+  assert.equal(blockOf([[spaced, spaced.questions[0], 'FBTEST spaced answer'], [odd, odd.questions[0], 'FBTEST odd answer'], [lines, lines.questions[0], 'first line\nsecond line']]), want, 'the oracle agrees with the literal')
+  await assertDraft(d, want)
+})
+
+/** The insertText span contract: start 0, end = the previous block's length, the draft revision captured now. */
+function assertSpans(inserts, note) {
+  for (const [i, x] of inserts.entries()) {
+    const end = x.draftBefore.startsWith('[ask:') ? x.draftBefore.indexOf(BLOCK.end + BLOCK.newline) + (BLOCK.end + BLOCK.newline).length : 0
+    assert.equal(x.phase, DECK_LIVE.phase.plain, note + ': insert ' + i + ' only while plain: ' + show(x))
+    assert.deepEqual(x.span, { start: 0, end, draftRev: x.rev }, note + ': insert ' + i + ' span: ' + show(x))
+    assert.equal(x.ok, true, note + ': insert ' + i + ' applied: ' + show(x))
+  }
+}
+deckCase('DECK-BLOCK-ST-01', 'every change writes', 'R3: a pick (not confirmed) writes the block; typing in the field rewrites it; blank text removes it (block ""); each insertText spans {start 0, end = the previous block\'s length, the current draftRev}; stepping ‹ › and an unchanged frame write nothing', async (t) => {
+  const card = qCard([single('q', 'FBTEST-W which branch?', ['Preview', 'Stable'])])
+  const other = qCard([free('q', 'FBTEST-W other?')])
+  const frame = deckFrame([card, other])
+  const d = await opened(t, frame)
+  const q = card.questions[0]
+  assert.deepEqual(await d.inserts(), [], 'nothing answered: nothing written')
+  await d.clickOn(HOOK.option('Stable'))
+  await assertDraft(d, blockOf([[card, q, 'Stable']]), 'a pick writes')
+  await d.replace('Stable plus')
+  await assertDraft(d, blockOf([[card, q, 'Stable plus']]), 'typing writes')
+  await d.replace('')
+  await assertDraft(d, '', 'blank text removes the block')
+  assertSpans(await d.inserts(), 'writes')
+  await d.clickOn(HOOK.option('Preview'))
+  await assertDraft(d, blockOf([[card, q, 'Preview']]))
+  const count = (await d.inserts()).length
+  await d.clickOn(HOOK.next)
+  await d.clickOn(HOOK.prev)
+  await d.deliver(frame)
+  await sleep(200)
+  assert.equal((await d.inserts()).length, count, 'no write when the block is unchanged')
+  assertSpans(await d.inserts(), 'all')
+})
+
+deckCase('DECK-BLOCK-ST-02', 'the user\'s text stays', 'R3: with the user\'s own text in DSH\'s draft, the block goes before it ([/ask]\\n then the text), is rewritten in place on each change, and removing the last answer leaves only the user\'s text', async (t) => {
+  const cards = freeCards(3, 'FBTEST-OWN')
+  const d = await opened(t, deckFrame(cards))
+  const own = 'FBTEST my own words\nsecond line'
+  await d.setDraft(own)
+  await answer(d, 'FBTEST one')
+  const b1 = blockOf([[cards[0], cards[0].questions[0], 'FBTEST one']])
+  await assertDraft(d, b1 + own, 'block then the user\'s text')
+  await d.type('FBTEST two typing')
+  const b2 = blockOf([[cards[0], cards[0].questions[0], 'FBTEST one'], [cards[1], cards[1].questions[0], 'FBTEST two typing']])
+  await assertDraft(d, b2 + own, 'rewritten in place')
+  await d.replace('')
+  await assertDraft(d, b1 + own, 'the unanswered question leaves the block')
+  assertSpans(await d.inserts(), 'own text')
+})
+
+deckCase('DECK-BLOCK-ST-03', 'arrival order', 'R3: a two-question card and a one-question card answered out of order (the later card first) → the block lists the questions in deck arrival order, each card\'s questions together', async (t) => {
   const a = qCard([free('q1', 'FBTEST-G a1?'), free('q2', 'FBTEST-G a2?')])
   const b = qCard([free('q1', 'FBTEST-G b1?')])
   const d = await opened(t, deckFrame([a, b]))
@@ -1381,104 +1637,334 @@ deckCase('DECK-SEND-ST-01', 'grouped by card', 'R8: a two-question card and a on
   await d.clickOn(HOOK.next)
   assert.equal(await frontKey(d), entryKey(b))
   await answer(d, 'FBTEST b1')
+  await assertDraft(d, blockOf([[b, b.questions[0], 'FBTEST b1']]))
+  await bringToFront(d, entryKey(a, a.questions[0]))
   await answer(d, 'FBTEST a1')
+  await bringToFront(d, entryKey(a, a.questions[1]))
   await answer(d, 'FBTEST a2')
-  const bodies = await bodiesOf(d)
-  assert.equal(bodies.length, 1)
-  const [body] = bodies
-  assert.deepEqual(body.cards.map((c) => c.cardId), [a.cardId, b.cardId])
-  const answers = Object.fromEntries(body.cards.map((c) => [c.cardId, Object.fromEntries(c.answers.map((x) => [x.id, x]))]))
-  assert.deepEqual(answers, {
-    [a.cardId]: { q1: { id: 'q1', selected: [], custom: 'FBTEST a1' }, q2: { id: 'q2', selected: [], custom: 'FBTEST a2' } },
-    [b.cardId]: { q1: { id: 'q1', selected: [], custom: 'FBTEST b1' } },
-  })
+  await assertDraft(d, blockOf([[a, a.questions[0], 'FBTEST a1'], [a, a.questions[1], 'FBTEST a2'], [b, b.questions[0], 'FBTEST b1']]))
 })
 
-deckCase('DECK-SEND-ST-02', 'Send answered', 'R8: "Send answered" is hidden with 0 answered, shows 1 after one capture; pressed → one POST with that answer only; the rest stay (N 2); "Sent 1 answer… · waiting for Fishball" shows, then is gone after 2.6s', async (t) => {
-  const cards = freeCards(3, 'FBTEST-EARLY')
+deckCase('DECK-BLOCK-ST-04', 'not while sending', 'R3/R5: while DSH\'s phase is "sending" an answer change calls no insertText; DSH refuses (plain, the draft kept past the ' + SETTLE.ms + 'ms settle window) → nothing is sent and the block then carries the change', async (t) => {
+  const cards = freeCards(3, 'FBTEST-HOLD')
   const d = await opened(t, deckFrame(cards))
-  assert.equal((await d.state()).deck.early, null, '0 answered: hidden')
-  await answer(d, 'FBTEST early')
-  const s1 = await d.state()
-  assert.ok(s1.deck.early?.text.includes(WORDS.sendAnswered), show(s1.deck.early))
-  assert.equal(s1.deck.early.n, '1')
-  await d.clickOn(HOOK.early)
-  const sentAt = Date.now()
-  assert.deepEqual(await bodiesOf(d), [{ cards: [{ cardId: cards[0].cardId, answers: [{ id: 'q', selected: [], custom: 'FBTEST early' }] }] }])
-  const s2 = await until(d, (x) => x.sent.length > 0)
-  assert.ok(s2.deck, 'entries remain, the window stays')
-  assert.match(s2.deck.count, /\/ 2$/, 'the sent entry left at once')
-  assert.ok(s2.sent.every((x) => x.n === '1'), show(s2.sent))
-  assert.ok(s2.sent.some((x) => x.text.includes(WORDS.sent(1)) && x.text.includes(WORDS.sentTail)), show(s2.sent))
-  await sleep(Math.max(0, GEOM.sentMs - GEOM.sentSlackMs - (Date.now() - sentAt)))
-  assert.ok((await d.state()).sent.length > 0, 'still shown before 2.6s')
-  const s3 = await until(d, (x) => x.sent.length === 0, GEOM.sentMs + GEOM.sentSlackMs)
-  assert.deepEqual(s3.sent, [], 'gone after 2.6s')
-  assert.equal(s3.posts, 1)
+  await answer(d, 'FBTEST one')
+  const b1 = blockOf([[cards[0], cards[0].questions[0], 'FBTEST one']])
+  await assertDraft(d, b1)
+  await d.setPhase(DECK_LIVE.phase.sending)
+  await answer(d, 'FBTEST two')
+  await sleep(200)
+  assert.deepEqual((await d.inserts()).filter((x) => x.phase !== DECK_LIVE.phase.plain), [], 'no insertText while sending')
+  await d.endSend(false)
+  await sleep(SETTLE.outside)
+  const s = await d.state()
+  assert.match(s.deck.count, /\/ 3$/, 'nothing was sent')
+  assert.deepEqual(s.sent, [])
+  await assertDraft(d, blockOf([[cards[0], cards[0].questions[0], 'FBTEST one'], [cards[1], cards[1].questions[0], 'FBTEST two']]), 'back to plain: the change is written')
 })
 
-deckCase('DECK-SEND-ST-03', 'all sent closes', 'R8 (+ the lead\'s update 3): the last capture sends everything; then a live frame without those cards closes the window, disposes the composer entry and brings the default composer back', async (t) => {
+// ============================================================================ R4 adoption of the user's edits in DSH's composer
+deckCase('DECK-ADOPT-ST-01', 'edited answer', 'R4: the user edits an answer inside the block in DSH\'s composer → the deck adopts it (the card\'s field shows it), does not overwrite the draft, and the next write carries the edit', async (t) => {
+  const cards = freeCards(3, 'FBTEST-ADOPT')
+  const d = await opened(t, deckFrame(cards))
+  await answer(d, 'FBTEST one')
+  const b1 = blockOf([[cards[0], cards[0].questions[0], 'FBTEST one']])
+  await assertDraft(d, b1)
+  const edited = blockOf([[cards[0], cards[0].questions[0], 'FBTEST one, edited\nin the composer']])
+  const before = (await d.inserts()).length
+  await d.setDraft(edited + 'FBTEST tail')
+  await sleep(200)
+  assert.equal(await draftNow(d), edited + 'FBTEST tail', 'the user\'s edit is not overwritten')
+  assert.equal((await d.inserts()).length, before, 'no write over the edit')
+  const s = await bringToFront(d, entryKey(cards[0]))
+  assert.equal(s.deck.composer.value, 'FBTEST one, edited\nin the composer', 'the field shows the adopted text')
+  await bringToFront(d, entryKey(cards[1]))
+  await answer(d, 'FBTEST two')
+  await assertDraft(d, blockOf([[cards[0], cards[0].questions[0], 'FBTEST one, edited\nin the composer'], [cards[1], cards[1].questions[0], 'FBTEST two']]) + 'FBTEST tail', 'the next write keeps the edit and the user\'s text')
+})
+
+deckCase('DECK-ADOPT-ST-02', 'skip and answer', 'R4: the user turns an answer into [skip] and an unanswered question\'s section is added by hand → the first counts as skipped, the second as answered with that text (ticks), and the next write keeps both', async (t) => {
+  const cards = freeCards(4, 'FBTEST-ADOPT2')
+  const d = await opened(t, deckFrame(cards))
+  await answer(d, 'FBTEST one')
+  await assertDraft(d, blockOf([[cards[0], cards[0].questions[0], 'FBTEST one']]))
+  await d.setDraft(blockOf([[cards[0], cards[0].questions[0], BLOCK.skip], [cards[2], cards[2].questions[0], 'FBTEST three by hand']]))
+  await sleep(200)
+  const s = await bringToFront(d, entryKey(cards[2]))
+  assert.equal(s.deck.composer.value, 'FBTEST three by hand', 'the hand-written answer is the field\'s text')
+  await bringToFront(d, entryKey(cards[1]))
+  await answer(d, 'FBTEST two')
+  await assertDraft(d, blockOf([[cards[0], cards[0].questions[0], BLOCK.skip], [cards[1], cards[1].questions[0], 'FBTEST two'], [cards[2], cards[2].questions[0], 'FBTEST three by hand']]))
+  const after_ = await d.state()
+  for (const c of [cards[0], cards[2]]) assert.notEqual(tickOf(after_, entryKey(c)), false, 'answered: ' + show(after_.deck.backs))
+})
+
+deckCase('DECK-ADOPT-ST-03', 'deleted section', 'R4: the user deletes one question\'s section from the block → that question\'s answer stays as it was (the field, the ✓)', async (t) => {
+  const cards = freeCards(3, 'FBTEST-ADOPT3')
+  const d = await opened(t, deckFrame(cards))
+  await answer(d, 'FBTEST one')
+  await answer(d, 'FBTEST two')
+  await assertDraft(d, blockOf([[cards[0], cards[0].questions[0], 'FBTEST one'], [cards[1], cards[1].questions[0], 'FBTEST two']]))
+  await d.setDraft(blockOf([[cards[1], cards[1].questions[0], 'FBTEST two']]))
+  await sleep(200)
+  const s0 = await d.state()
+  assert.equal(tickOf(s0, entryKey(cards[0])), true, 'still answered: ' + show(s0.deck.backs))
+  const s = await bringToFront(d, entryKey(cards[0]))
+  assert.equal(s.deck.composer.value, 'FBTEST one', 'its answer as it was')
+})
+
+// ============================================================================ R5 send detection
+deckCase('DECK-SENT-ST-01', 'accepted send', 'R5: one of 3 answered; DSH sends the draft (sending, then plain with the draft cleared) → that question leaves (n / 2), "Sent 1 answer · waiting for Fishball" shows, the window stays; nothing POSTed', async (t) => {
+  const cards = freeCards(3, 'FBTEST-SEND')
+  const d = await opened(t, deckFrame(cards))
+  await answer(d, 'FBTEST sent')
+  await assertDraft(d, blockOf([[cards[0], cards[0].questions[0], 'FBTEST sent']]))
+  await d.sendDraft(true)
+  const s = await until(d, (x) => x.sent.length > 0)
+  assert.ok(s.deck, 'entries remain, the window stays')
+  assert.match(s.deck.count, /\/ 2$/, 'the sent question left')
+  assert.equal(order(s).includes(entryKey(cards[0])), false)
+  assert.ok(s.sent.every((x) => x.n === '1'), show(s.sent))
+  assert.ok(s.sent.some((x) => x.text.includes(WORDS.sent(1)) && x.text.includes(WORDS.sentTail)), show(s.sent))
+  await sleep(200)
+  assert.equal(await draftNow(d), '', 'nothing is written back after the send')
+  await assertNoSendPort(d)
+})
+
+deckCase('DECK-SENT-ST-02', 'all sent closes', 'R5/R7: both questions answered (the window closes after the last), reopened from the pile; DSH sends the draft → both leave and the window closes, nothing left', async (t) => {
   const cards = freeCards(2, 'FBTEST-ALL')
   const d = await opened(t, deckFrame(cards))
   await answer(d, 'FBTEST one')
   await answer(d, 'FBTEST two')
-  assert.equal((await d.posts()).length, 1)
-  const s1 = await until(d, (x) => x.sent.length > 0)
-  assert.ok(s1.sent.some((x) => x.n === '2' && x.text.includes(WORDS.sent(2))), show(s1.sent))
-  await d.deliver(deckFrame([]))
-  const s2 = await until(d, (x) => x.deck === null, GEOM.sentMs + GEOM.sentSlackMs)
-  assert.equal(s2.deck, null, 'the window closed')
-  assert.deepEqual(await d.run('deckProbe.composerEntries()'), [])
-  assert.equal(s2.defaultComposer, true)
+  const closed = await until(d, (x) => x.deck === null)
+  assert.equal(closed.deck, null, 'the last answer closes the window')
+  assert.equal(closed.pile?.done, WORDS.done(2))
+  await d.openDeck()
+  await d.sendDraft(true)
+  const s = await until(d, (x) => x.deck === null)
+  assert.equal(s.deck, null, 'nothing left: the window closed')
+  assert.equal(s.pile?.count ?? null, null, 'no pending entry: ' + show(s.pile))
+  assert.equal(s.defaultComposer, true)
 })
 
-const REFUSALS = Object.freeze([
-  ['409 expired', { status: 409, json: { ok: false, code: 'expired' } }, WORDS.expired],
-  ['200 ok:false', { status: 200, json: { ok: false, code: 'already-settled' } }, null],
-  ['500', { status: 500, json: { error: 'fbtest' } }, null],
+deckCase('DECK-SENT-ST-03', 'refused send', 'R5: DSH refuses (sending, then plain with the block still in the draft) → nothing is marked sent (n / 3, ✓ kept, no sent line); the user types after the block → still nothing; a later accepted send → sent', async (t) => {
+  const cards = freeCards(3, 'FBTEST-REFUSE')
+  const d = await opened(t, deckFrame(cards))
+  await answer(d, 'FBTEST kept')
+  const b1 = blockOf([[cards[0], cards[0].questions[0], 'FBTEST kept']])
+  await assertDraft(d, b1)
+  await d.sendDraft(false)
+  await sleep(SETTLE.outside)
+  let s = await d.state()
+  assert.match(s.deck.count, /\/ 3$/)
+  assert.equal(tickOf(s, entryKey(cards[0])), true)
+  assert.deepEqual(s.sent, [])
+  assert.equal(s.draft, b1)
+  await d.setDraft(b1 + 'FBTEST more')
+  await sleep(200)
+  s = await d.state()
+  assert.match(s.deck.count, /\/ 3$/, 'an edit is not a send')
+  assert.deepEqual(s.sent, [])
+  await d.sendDraft(true)
+  s = await until(d, (x) => /\/ 2$/.test(x.deck?.count ?? ''))
+  assert.match(s.deck.count, /\/ 2$/, 'the accepted send')
+})
+
+deckCase('DECK-SENT-ST-04', 'refused, then the draft cleared by hand', 'R5: DSH returns to plain with the block kept; ' + SETTLE.outside + 'ms later (past the ' + SETTLE.ms + 'ms settle window: refused) the user deletes the whole draft by hand (no send phase) → nothing is marked sent: the question stays answered in the deck', async (t) => {
+  const cards = freeCards(3, 'FBTEST-REFUSE2')
+  const d = await opened(t, deckFrame(cards))
+  await answer(d, 'FBTEST kept')
+  await assertDraft(d, blockOf([[cards[0], cards[0].questions[0], 'FBTEST kept']]))
+  await d.sendDraft(false)
+  await sleep(SETTLE.outside)
+  await d.setDraft('')
+  await sleep(300)
+  const s = await d.state()
+  assert.match(s.deck.count, /\/ 3$/, 'no question left: ' + show(order(s)))
+  assert.deepEqual(s.sent, [], 'no sent line')
+  assert.equal(tickOf(s, entryKey(cards[0])), true, 'still answered')
+})
+
+deckCase('DECK-SENT-ST-06', 'cleared just after plain', 'R5: DSH returns to plain with the block still in the draft and clears it ' + SETTLE.inside + 'ms later (within the ' + SETTLE.ms + 'ms settle window) → an accepted send: the question leaves (n / 2) and the sent line shows', async (t) => {
+  const cards = freeCards(3, 'FBTEST-LATECLEAR')
+  const d = await opened(t, deckFrame(cards))
+  await answer(d, 'FBTEST late')
+  await assertDraft(d, blockOf([[cards[0], cards[0].questions[0], 'FBTEST late']]))
+  await d.sendDraft(false)
+  await sleep(SETTLE.inside)
+  await d.setDraft('')
+  const s = await until(d, (x) => x.sent.length > 0)
+  assert.match(s.deck.count, /\/ 2$/, 'the question left')
+  assert.ok(s.sent.some((x) => x.text.includes(WORDS.sent(1))), show(s.sent))
+})
+
+deckCase('DECK-SENT-ST-05', 'own text only', 'R5: no answered question; the user sends their own text (sending, plain, cleared) → nothing leaves the deck, no sent line, no write', async (t) => {
+  const cards = freeCards(2, 'FBTEST-OWNSEND')
+  const d = await opened(t, deckFrame(cards))
+  await d.setDraft('FBTEST just chatting')
+  await d.sendDraft(true)
+  await sleep(200)
+  const s = await d.state()
+  assert.equal(s.deck.count, '1 / 2')
+  assert.deepEqual(s.sent, [])
+  assert.deepEqual(await d.inserts(), [])
+})
+
+// ============================================================================ R11 the composer link: the manager's own dock, live frames only
+deckCase('DECK-LINK-ST-01', 'another session', 'R11: a block written in the manager\'s conversation; switched to another session (its own draft, then one holding an edited copy of the block) → no insertText, nothing adopted, the stored composer record untouched; back in the manager\'s, the card\'s answer is as it was', async (t) => {
+  const cards = freeCards(2, 'FBTEST-LINK')
+  const d = await opened(t, deckFrame(cards))
+  await answer(d, 'FBTEST one')
+  const b1 = blockOf([[cards[0], cards[0].questions[0], 'FBTEST one']])
+  await assertDraft(d, b1)
+  const record = await d.stored(STORE.composer)
+  const count = (await d.inserts()).length
+  await d.switchSession(OTHER)
+  await d.setDraft('FBTEST other conversation')
+  await sleep(200)
+  await d.setDraft(blockOf([[cards[0], cards[0].questions[0], 'FBTEST edited elsewhere']]))
+  await sleep(300)
+  assert.equal((await d.inserts()).length, count, 'no insertText in another session')
+  assert.equal(await d.stored(STORE.composer), record, 'the stored composer record is untouched')
+  await d.setDraft(b1)
+  await d.switchSession(MANAGER)
+  await sleep(200)
+  let s = await d.state()
+  if (!s.deck) { await d.openDeck(); s = await d.state() }
+  s = await bringToFront(d, entryKey(cards[0]))
+  assert.equal(s.deck.composer.value, 'FBTEST one', 'nothing adopted from the other session')
+})
+
+deckCase('DECK-LINK-ST-02', 'before the first live frame', 'R11: a block written, then a reload (DSH\'s draft now empty; sessionStorage kept) → before any frame arrives: no insertText and the stored composer record untouched (the block is not cleared)', async (t) => {
+  const cards = freeCards(2, 'FBTEST-EARLYLINK')
+  const d = await opened(t, deckFrame(cards))
+  await answer(d, 'FBTEST one')
+  await assertDraft(d, blockOf([[cards[0], cards[0].questions[0], 'FBTEST one']]))
+  const record = await d.stored(STORE.composer)
+  assert.ok(record, 'precondition: a stored composer record')
+  await d.reload()
+  await d.setDraft(blockOf([[cards[0], cards[0].questions[0], 'FBTEST edited before a frame']]))
+  await sleep(400)
+  assert.deepEqual(await d.inserts(), [], 'no insertText before the first live frame')
+  assert.equal(await d.stored(STORE.composer), record, 'the stored composer record is untouched')
+})
+
+deckCase('DECK-LINK-ST-03', 'stale stream', 'R11: the stream goes stale (no live frame) → an answer-block edit in DSH\'s composer is not adopted or overwritten and nothing is written; the stored record is untouched', async (t) => {
+  const cards = freeCards(2, 'FBTEST-STALELINK')
+  const d = await opened(t, deckFrame(cards))
+  await answer(d, 'FBTEST one')
+  await assertDraft(d, blockOf([[cards[0], cards[0].questions[0], 'FBTEST one']]))
+  const record = await d.stored(STORE.composer)
+  const count = (await d.inserts()).length
+  await d.fail(false)
+  await d.setDraft('')
+  await sleep(300)
+  assert.equal((await d.inserts()).length, count, 'no write while stale')
+  assert.equal(await d.stored(STORE.composer), record, 'the record is untouched')
+})
+
+// ============================================================================ R12 guarded writes
+deckCase('DECK-GUARD-ST-01', 'rendered draftRev', 'R12: captureInsertion answers a skewed draftRev → the block is still written, its span carrying the draftRev of the rendered draft', async (t) => {
+  const cards = freeCards(2, 'FBTEST-REV')
+  const d = await opened(t, deckFrame(cards))
+  await d.skewCapture(1000)
+  await answer(d, 'FBTEST one')
+  await assertDraft(d, blockOf([[cards[0], cards[0].questions[0], 'FBTEST one']]), 'written with the rendered draftRev')
+  assertSpans(await d.inserts(), 'rendered draftRev')
+})
+
+/** R12 DT: what the draft holds before the next write → written or skipped (no insertText call at all). */
+const GUARDS = Object.freeze([
+  ['a \\r in the raw draft', async (d) => d.setDraft('FBTEST own\r\nline'), false],
+  ['no \\r (control)', async (d) => d.setDraft('FBTEST own\nline'), true],
+  ['a header line below the user\'s text, no block at the start', async (d, c) => d.setDraft('FBTEST own\n' + blockOf([[c[1], c[1].questions[0], 'FBTEST hand']])), false],
 ])
-for (const lang of ['en', 'zh']) {
-  for (const [why, reply, reason] of REFUSALS) {
-    deckCase('DECK-REFUSE-DT-01', lang + ', ' + why, 'R8 (' + lang + '): a refused "Send answered" (' + why + ') brings the entries back with their answers and shows an alert starting with the batch sentence, then the reason; sending again posts the same body', async (t) => {
-      const cards = freeCards(3, 'FBTEST-REF')
-      const d = await opened(t, deckFrame(cards), { lang })
-      await d.reply(reply)
-      await answer(d, 'FBTEST r1')
-      await answer(d, 'FBTEST r2')
-      await d.clickOn(HOOK.early)
-      const s = await until(d, (x) => x.alerts.length > 0)
-      assert.equal(s.posts, 1)
-      const alert = s.deck.alerts.find((a) => a.startsWith(WORDS.refusal[lang]))
-      assert.ok(alert, 'the window shows the refusal: ' + show(s.alerts))
-      assert.ok(alert.slice(WORDS.refusal[lang].length).trim().length > 0, 'a reason follows: ' + alert)
-      if (reason && lang === 'en') assert.ok(alert.includes(reason), alert)
-      assert.equal(s.deck.early?.n, '2', 'both answers kept')
-      assert.match(s.deck.count, /\/ 3$/, 'the entries are back')
-      await d.reply({ status: 200, json: { ok: true } })
-      await d.clickOn(HOOK.early)
-      const bodies = await bodiesOf(d)
-      assert.equal(bodies.length, 2)
-      assert.deepEqual(bodies[1], bodies[0], 'the same answers again')
-    })
-  }
+for (const [row, prepare, writes] of GUARDS) {
+  deckCase('DECK-GUARD-DT-01', row, 'R12: ' + row + ' → the next answer ' + (writes ? 'writes the block at the start' : 'is not written: no insertText, the draft as the user left it'), async (t) => {
+    const cards = freeCards(3, 'FBTEST-GUARD')
+    const d = await opened(t, deckFrame(cards))
+    await prepare(d, cards)
+    const draft = await draftNow(d)
+    await sleep(200)
+    const count = (await d.inserts()).length
+    await answer(d, 'FBTEST one')
+    await sleep(300)
+    if (writes) await assertDraft(d, blockOf([[cards[0], cards[0].questions[0], 'FBTEST one']]) + draft)
+    else {
+      assert.equal((await d.inserts()).length, count, 'no insertText')
+      assert.equal(await draftNow(d), draft, 'no second block is added')
+    }
+  })
 }
 
-deckCase('DECK-REFUSE-ST-01', 'refused last send', 'R8 (+ the lead\'s update 4): a refused automatic send of the last answer shows the refusal in the pile line as well, and every entry comes back answered', async (t) => {
-  const cards = freeCards(2, 'FBTEST-LAST')
-  const d = await opened(t, deckFrame(cards))
-  await d.reply({ status: 409, json: { ok: false, code: 'expired' } })
-  await answer(d, 'FBTEST l1')
-  await answer(d, 'FBTEST l2')
-  const s = await until(d, (x) => x.alerts.length > 0)
-  assert.equal(s.posts, 1)
-  assert.ok(s.pile?.text.includes(WORDS.refusal.en), 'the pile shows the refusal: ' + show(s.pile))
-  await d.clickOn(HOOK.close).catch(() => {})
-  const closed = await d.state()
-  assert.equal(closed.pile?.count, '2')
-  assert.equal(closed.pile?.done, WORDS.done(2))
+// BVA of a reference chip's offset against the old block [0, length): inside → skipped, at its end → written.
+for (const [row, at, writes] of [['offset 0', () => 0, false], ['offset length − 1', (n) => n - 1, false], ['offset length (just after)', (n) => n, true]]) {
+  deckCase('DECK-GUARD-BVA-01', row, 'R12: a reference chip starting at ' + row + ' of the old block → the next answer ' + (writes ? 'is written' : 'is not written (no insertText)'), async (t) => {
+    const cards = freeCards(3, 'FBTEST-CHIP')
+    const d = await opened(t, deckFrame(cards))
+    await answer(d, 'FBTEST one')
+    const b1 = blockOf([[cards[0], cards[0].questions[0], 'FBTEST one']])
+    await assertDraft(d, b1)
+    await d.setOccurrences([{ offset: at(b1.length), length: 1 }])
+    const count = (await d.inserts()).length
+    await answer(d, 'FBTEST two')
+    await sleep(300)
+    if (writes) await assertDraft(d, blockOf([[cards[0], cards[0].questions[0], 'FBTEST one'], [cards[1], cards[1].questions[0], 'FBTEST two']]))
+    else {
+      assert.equal((await d.inserts()).length, count, 'no insertText over a chip')
+      assert.equal(await draftNow(d), b1)
+    }
+  })
+}
+
+// ============================================================================ R13 close runs once
+deckCase('DECK-CLOSE-ST-01', 'double close', 'R13: close ⌄ pressed twice while the window is closing → it closes once (the pile back, open not stored, no error); reopened at once, the window stays open (no second close lands later)', async (t) => {
+  const d = await opened(t, deckFrame(freeCards(2, 'FBTEST-CLOSE2')))
+  await d.run('(() => { const b = document.querySelector(' + show(HOOK.close) + '); b.click(); b.click(); return true })()')
+  await sleep(60)
+  await d.run('(() => { document.querySelector(' + show(HOOK.close) + ')?.click(); return true })()')
+  const closed = await until(d, (x) => x.deck === null)
+  assert.equal(closed.deck, null)
+  assert.notEqual(closed.storage.open, '1')
+  assert.equal(closed.pile?.visible, true)
+  await d.openDeck()
+  await sleep(800)
+  const s = await d.state()
+  assert.ok(s.deck, 'the reopened window stays open')
+  assert.equal(s.storage.open, '1')
+  assert.deepEqual(await d.errors(), [])
 })
 
-deckCase('DECK-STALE-ST-01', 'stale locks', 'R8: a stale stream locks the options, Skip, "Send answered" and the composer copy and shows the stale notice; a fresh frame unlocks them', async (t) => {
+// ============================================================================ R7 answered state
+const CLOSES = Object.freeze([
+  ['2 cards, answer 1', 2, ['a'], false],
+  ['2 cards, answer 2', 2, ['a', 'a'], true],
+  ['2 cards, skip 2', 2, ['s', 's'], true],
+  ['3 cards, answer 1 and skip 1', 3, ['a', 's'], false],
+  ['3 cards, skip, answer, answer', 3, ['s', 'a', 'a'], true],
+])
+for (const [row, n, acts, closes] of CLOSES) {
+  deckCase('DECK-DONE-BVA-01', row, 'R7: ' + row + ' → ' + (closes ? 'the last unanswered one confirmed: the window closes after the fling; the pile reads ✓ ' + acts.length : 'one still unanswered: the window stays, the answered tabs show ✓'), async (t) => {
+    const cards = freeCards(n, 'FBTEST-DONE-' + n)
+    const d = await opened(t, deckFrame(cards))
+    for (const act of acts) {
+      if (act === 's') await d.clickOn(HOOK.skip)
+      else await answer(d, 'FBTEST done')
+    }
+    if (closes) {
+      const s = await until(d, (x) => x.deck === null)
+      assert.equal(s.deck, null, 'closed')
+      assert.equal(s.pile?.done, WORDS.done(acts.length), show(s.pile))
+    } else {
+      await sleep(400)
+      const s = await d.state()
+      assert.ok(s.deck, 'still open')
+      for (const c of cards.slice(0, acts.length)) assert.equal(tickOf(s, entryKey(c)), true, 'answered ✓: ' + show(s.deck.backs))
+    }
+  })
+}
+
+deckCase('DECK-STALE-ST-01', 'stale locks', 'a stale stream locks the options, Skip and the field and shows the stale notice; a fresh frame unlocks them', async (t) => {
   const card = qCard([single('q1', 'FBTEST-STALE a?', ['Yes', 'No']), single('q2', 'FBTEST-STALE b?', ['Yes', 'No'])])
   const d = await opened(t, deckFrame([card]))
   await answer(d, 'Yes')
@@ -1487,38 +1973,50 @@ deckCase('DECK-STALE-ST-01', 'stale locks', 'R8: a stale stream locks the option
   assert.equal(s.deck.notice, 'stale')
   assert.ok(s.deck.front.options.every((o) => o.disabled), 'options locked')
   assert.equal(s.deck.front.skip?.disabled, true, 'Skip locked')
-  assert.equal(s.deck.early?.disabled, true, 'Send answered locked')
-  assert.equal(s.deck.composer.disabled, true, 'composer locked')
+  assert.equal(s.deck.composer.disabled, true, 'field locked')
   await d.deliver(deckFrame([card]))
   const r = await d.state()
   assert.equal(r.deck.notice, null)
   assert.ok(r.deck.front.options.every((o) => !o.disabled))
   assert.equal(r.deck.front.skip?.disabled, false)
   assert.equal(r.deck.composer.disabled, false)
-  assert.equal((await d.posts()).length, 0)
+  await assertNoSendPort(d)
 })
 
-// ============================================================================ R9 returned answers
-deckCase('DECK-RET-ST-01', 'returned answers', 'R9: returnedAnswers on a pending card arrive as a captured answer (nothing posted); sent, the same returnedAt does not adopt it again, a newer returnedAt does', async (t) => {
+// ============================================================================ returned answers
+deckCase('DECK-RET-ST-01', 'returned answers', 'returnedAnswers on a pending card arrive as an answer (the pile reads ✓ 1) and the block carries it; nothing is posted', async (t) => {
   const card = qCard([single('q1', 'FBTEST-RET which?', ['Preview', 'Stable'])])
   const other = qCard([free('q', 'FBTEST-RET other?')])
-  const returned = (at) => ({ ...card, returnedAnswers: [{ id: 'q1', selected: ['Preview'], returnedAt: at }] })
-  const T1 = card.askedAt + 600_000
-  const d = await opened(t, deckFrame([returned(T1), other]))
-  let s = await d.state()
-  assert.equal(s.posts, 0, 'nothing sent on arrival')
-  assert.equal(s.deck.early?.n, '1', 'the returned answer counts as captured')
-  await d.clickOn(HOOK.early)
-  assert.deepEqual(await bodiesOf(d), [{ cards: [{ cardId: card.cardId, answers: [{ id: 'q1', selected: ['Preview'] }] }] }])
-  await d.deliver(deckFrame([returned(T1), other]))
-  s = await d.state()
-  assert.equal(s.deck.early, null, 'the same returnedAt is adopted once')
-  await d.deliver(deckFrame([returned(T1 + 1), other]))
-  s = await until(d, (x) => x.deck?.early?.n === '1')
-  assert.equal(s.deck.early?.n, '1', 'a newer returnedAt brings it back captured')
-  assert.ok(order(s).includes(entryKey(card)), 'the entry reappears')
-  assert.equal(s.posts, 1)
+  const returned = { ...card, returnedAnswers: [{ id: 'q1', selected: ['Preview'], returnedAt: card.askedAt + 600_000 }] }
+  const d = await live.open(t)
+  await d.deliver(deckFrame([returned, other]))
+  const s = await until(d, (x) => x.pile?.done === WORDS.done(1))
+  assert.equal(s.pile?.done, WORDS.done(1), show(s.pile))
+  await assertDraft(d, blockOf([[card, card.questions[0], 'Preview']]))
+  await assertNoSendPort(d)
 })
+
+// ============================================================================ R9 a host without the input face
+deckCase('DECK-HOST-EP-01', 'no input face', 'R9: a dock without inputActions / useInput still draws the pile and the deck; picks, typing and confirm work (fling, ✓), the last answer closes the window; no error', async (t) => {
+  const cards = [qCard([single('q', 'FBTEST-HOST pick?', ['Yes', 'No'])]), qCard([free('q', 'FBTEST-HOST text?')])]
+  const d = await live.open(t, { noInput: true })
+  await d.deliver(deckFrame(cards))
+  assert.equal((await d.state()).pile?.count, '2')
+  await d.openDeck()
+  await d.clickOn(HOOK.option('Yes'))
+  assert.equal((await d.state()).deck.composer.value, 'Yes')
+  await d.key('Enter')
+  let s = await d.state()
+  assert.equal(s.deck.front.key, entryKey(cards[1]))
+  assert.equal(tickOf(s, entryKey(cards[0])), true)
+  await answer(d, 'FBTEST host')
+  s = await until(d, (x) => x.deck === null)
+  assert.equal(s.deck, null)
+  assert.equal(s.pile?.done, WORDS.done(2))
+  assert.deepEqual(await d.inserts(), [], 'nothing written')
+  assert.deepEqual(await d.errors(), [])
+})
+
 
 
 // ============================================================================ R10 images
@@ -1656,42 +2154,55 @@ for (const [row, image, close, natural] of VIEW_FIT.rows) {
   })
 }
 
-// ============================================================================ R11 review rows
+// ============================================================================ R8 review cards
 for (const lang of ['en', 'zh']) {
-  for (const [label, step] of [['task review', undefined], ['step review', { name: 'FBTEST second check', stage: 1, stages: 2 }]]) {
-    deckCase('DECK-REV-ST-01', label + ' ' + lang, 'R11 (' + lang + '): a contributed ' + label + ' is a Review entry; in front, fishball.waiting.row draws inside the card with {row, stale: false, expanded: true, refresh}; the chip reads ' + (step ? '"Review stage 1/2: <step>"' : '"Task review"') + '; the composer copy is disabled (placeholder "' + WORDS.reviewPlaceholder + '" in en)', async (t) => {
-      const row = reviewRow('fbtest-rev-' + lang, 'FBTEST review task', step ? { step } : {})
-      const d = await opened(t, deckFrame([], [row]), { rowSlot: true, lang })
-      const s = await d.state()
-      assert.equal(s.deck.front.rows.length, 1, 'the row slot draws inside the front card: ' + show(s.deck.front))
-      assert.equal(s.deck.front.rows[0], row.id)
-      assert.equal(s.deck.front.tag && s.deck.front.tag.length > 0, true)
-      if (lang === 'en') assert.equal(s.deck.front.tag, WORDS.tag.review)
-      const props = await d.run('deckProbe.rowProps[' + JSON.stringify(row.id) + ']')
-      assert.deepEqual(props, { id: row.id, title: row.title, stale: false, expanded: true, refresh: 'function' })
-      assert.equal(s.deck.composer.disabled, true)
-      if (lang === 'en') assert.equal(s.deck.composer.placeholder, WORDS.reviewPlaceholder)
-      const chip = step ? (lang === 'en' ? WORDS.stage.en(1, 2, step.name) : WORDS.stage.zh) : WORDS.taskReview[lang]
-      assert.ok(s.deck.front.text.includes(chip), 'chip ' + chip + ' in ' + s.deck.front.text)
-      if (step && lang === 'zh') assert.ok(s.deck.front.text.includes('1/2') && s.deck.front.text.includes(step.name), s.deck.front.text)
-    })
-  }
+  deckCase('DECK-REV-ST-01', 'task review ' + lang, 'R8 (' + lang + '): a card of source fishball-taskboard:review is a Review — tag "' + WORDS.reviewTag[lang] + '", the "' + WORDS.taskReview[lang] + '" chip — and answers like a question: its option, the field and the arrow, no Skip (requiresAnswer); a pick writes the block; typed text over the pick warns first; Enter flings it, ✓ on its tab, the next card in front', async (t) => {
+    const review = reviewCard('fbtest-rev-' + lang, 'FBTEST review task')
+    const question = qCard([free('q', 'FBTEST-REV question?')])
+    const d = await opened(t, deckFrame([review, question]), { lang })
+    let s = await d.state()
+    const q = review.questions[0]
+    assert.equal(s.deck.front.key, entryKey(review))
+    assert.equal(s.deck.front.tag, WORDS.reviewTag[lang])
+    assert.ok(s.deck.front.text.includes(WORDS.taskReview[lang]), 'the chip: ' + s.deck.front.text)
+    assert.deepEqual(s.deck.front.options.map((o) => o.label), ['Accept'])
+    assert.equal(s.deck.front.skip, null, 'no Skip on a requiresAnswer card')
+    assert.ok(s.deck.composer && !s.deck.composer.disabled, 'the field is enabled')
+    assert.equal(s.deck.send?.label, WORDS.sendLabel[lang])
+    await d.clickOn(HOOK.option('Accept'))
+    assert.equal((await d.state()).deck.composer.value, 'Accept')
+    await assertDraft(d, blockOf([[review, q, 'Accept']]))
+    await d.replace('FBTEST fix the docs first')
+    await d.clickOn(HOOK.option('Accept'))
+    // The warned click leaves focus on the option: confirm from the field (Enter there).
+    s = await d.state()
+    assert.equal(s.deck.front.warnings.length, 1, 'the pick warning')
+    assert.ok(s.deck.front.warnings[0].text.includes(WORDS.pickWarning[lang]))
+    assert.equal(s.deck.composer.value, 'FBTEST fix the docs first')
+    await capture(d)
+    s = await d.state()
+    assert.equal(s.deck.front.key, entryKey(question), 'the next card')
+    assert.equal(tickOf(s, entryKey(review)), true, '✓ on the review\'s tab')
+    await assertDraft(d, blockOf([[review, q, 'FBTEST fix the docs first']]))
+    await assertNoSendPort(d)
+  })
 }
 
-deckCase('DECK-REV-ST-02', 'stale and withdrawn', 'R11: with a question and a review: the review is after the question; while stale its slot gets stale: true; a frame without the row withdraws it and the question stays', async (t) => {
+deckCase('DECK-REV-ST-02', 'stale and withdrawn', 'R8: with a question and a review: the review is after the question (askedAt); while stale its option and field lock like any card\'s; a frame without the review withdraws it and the question stays', async (t) => {
   const card = qCard([free('q', 'FBTEST-REV question?')])
-  const row = reviewRow('fbtest-rev-st', 'FBTEST review st')
-  const d = await opened(t, deckFrame([card], [row]), { rowSlot: true })
+  const review = reviewCard('fbtest-rev-st', 'FBTEST review st')
+  const d = await opened(t, deckFrame([review, card]))
   let s = await d.state()
   assert.equal(s.deck.front.key, entryKey(card))
   await d.clickOn(HOOK.next)
   s = await d.state()
-  assert.deepEqual(s.deck.front.rows, [row.id])
+  assert.equal(s.deck.front.key, entryKey(review))
   await d.fail(false)
-  assert.equal((await d.run('deckProbe.rowProps[' + JSON.stringify(row.id) + ']')).stale, true)
-  await d.deliver(deckFrame([card], []))
+  s = await d.state()
+  assert.ok(s.deck.front.options.every((o) => o.disabled), 'locked while stale')
+  assert.equal(s.deck.composer.disabled, true)
+  await d.deliver(deckFrame([card]))
   s = await d.state()
   assert.equal(s.deck.count, '1 / 1')
   assert.equal(s.deck.front.key, entryKey(card))
-  assert.deepEqual(s.deck.front.rows, [])
 })

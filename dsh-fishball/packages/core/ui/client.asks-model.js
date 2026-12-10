@@ -18,8 +18,14 @@ window.__ModuleLoader__.load({
       const keyOf = (...parts) => JSON.stringify(parts)
       /** A card's title (ARCH §4.3): its first header, else its first question; shared by its entries. */
       const titleOf = (card) => card.questions.find((question) => question.header?.trim())?.header.trim() ?? card.questions[0]?.question ?? ''
-      /** Variants are derived, never declared by the model (ARCH §4.3): an approve option makes an approval. */
-      const kindOf = (question) => (question.options ?? []).some((option) => option[ASKS_UI.approveFlag] === true) ? K.approval : K.ask
+      /**
+       * Variants are derived, never declared by the model (ARCH §4.3): a Task Board review question (its
+       * projected card's source) is a review, an approve option makes an approval.
+       */
+      const kindOf = (card, question) => {
+        if (card.source === ASKS_UI.reviewSource) return K.review
+        return (question.options ?? []).some((option) => option[ASKS_UI.approveFlag] === true) ? K.approval : K.ask
+      }
       const contributedRows = (rows) => (Array.isArray(rows) ? rows : [])
         .filter((row) => typeof row?.id === 'string' && typeof row.source === 'string' && typeof row.title === 'string')
 
@@ -32,7 +38,7 @@ window.__ModuleLoader__.load({
         const cards = frame.cards.filter((card) => isOpenQuestion(card) && card.sessionId === sessionId)
           .slice().sort((a, b) => a.askedAt - b.askedAt)
         const questions = cards.flatMap((card) => card.questions.map((question, index) => Object.freeze({
-          key: keyOf(card.cardId, question.id), kind: kindOf(question), title: titleOf(card), card, question,
+          key: keyOf(card.cardId, question.id), kind: kindOf(card, question), title: titleOf(card), card, question,
           index, of: card.questions.length, answerable: true,
         })))
         const rows = contributedRows(frame.rows).map((row) => Object.freeze({
@@ -103,47 +109,80 @@ window.__ModuleLoader__.load({
       }
       /**
        * Whether picking an option would clear text the user typed (the owner, 2026-12-11: such a pick
-       * first warns, and takes effect on a second click). Asked for multi-select questions, where a pick
-       * rebuilds the text from the picked labels and drops its free items; a single-select pick replaces
-       * the text as before.
+       * first warns, and takes effect only on a second click of the same option; "丢字二次确认"). A pick
+       * rebuilds the text from option labels, so what it drops is the typed part: a multi-select text's
+       * free items, or a single-select text that is not exactly one option's label. The owner reported
+       * (2026-12-11) that a single-select pick replaced typed text silently: v9 asked only multi-select.
        */
-      const clearsTyping = (question, text) => question.multi_select === true && listOf(question.options ?? [], text).rest.some(Boolean)
-      /**
-       * The wire answer (core's `{id, selected, custom?}`) of a captured composer text: a skip has no
-       * selection and no text; option texts become `selected` (each label exactly as core gave it),
-       * anything else `custom`.
-       */
-      function wireAnswerOf(question, captured) {
-        if (captured.skipped) return { id: question.id, selected: [] }
-        const text = trimmed(captured.text)
-        const options = question.options ?? []
-        if (question.multi_select !== true) {
-          const option = options.find((item) => textOf(item) === text)
-          return option ? { id: question.id, selected: [option.label] } : { id: question.id, selected: [], custom: text }
-        }
-        const { picks, rest } = listOf(options, text)
-        const selected = [...new Set(picks)].map((index) => options[index].label)
-        const custom = [...new Set(rest.filter(Boolean))].join(SEPARATOR)
-        return { id: question.id, selected, ...(custom ? { custom } : {}) }
+      function clearsTyping(question, text) {
+        if (question.multi_select === true) return listOf(question.options ?? [], text).rest.some(Boolean)
+        return trimmed(text) !== '' && !pickedOf(question, text).some(Boolean)
       }
       /** A returned answer (DSH did not deliver it) as the composer text it was given with. */
       const textOfAnswer = ({ selected, custom }) => [...selected, ...(custom ? [custom] : [])].join(SEPARATOR)
       const isSkipAnswer = ({ selected, custom }) => selected.length === 0 && !custom
 
-      /**
-       * One POST body `{cards: [{cardId, answers}]}` for the captured entries `keys` (ONE Fishball
-       * message, grouped by card, in arrival order: the owner, 2026-11-29/30).
+      /** A question's text: what was typed or picked for it, else its captured answer (v9 per-question drafts). */
+      const draftOf = (state, key) => state.drafts[key] ?? (state.answers[key] && !state.answers[key].skipped ? state.answers[key].text : '')
+
+      /*
+       * Approach D (the owner, 2026-12-11: "card = answer editor, real composer = sole send port"): the
+       * card keeps each question's answer; every change is rendered as ONE block at the start of DSH's
+       * own composer draft, which the user sends as an ordinary message (images, attachments and every
+       * composer plugin stay DSH's). Core recognises the block's header lines (fishball-core
+       * QUESTION_CARD.composerAnswer, restated in ASKS_UI.composerBlock).
        */
-      function sendBodyOf(entries, answers, keys) {
-        const byCard = new Map()
-        for (const entry of entries) {
-          if (!entry.answerable || !keys.includes(entry.key) || !answers[entry.key]) continue
-          const list = byCard.get(entry.card.cardId) ?? []
-          list.push(wireAnswerOf(entry.question, answers[entry.key]))
-          byCard.set(entry.card.cardId, list)
-        }
-        return { [ASKS_UI.cardsField]: [...byCard].map(([cardId, answersOfCard]) => ({ cardId, answers: answersOfCard })) }
+      const B = ASKS_UI.composerBlock
+      const lineOf = (text) => text.replace(B.lineEnd, B.newline)
+      /** What the block says for one question: its text, the skip token, or '' (not answered yet). */
+      function blockAnswerOf(state, key) {
+        if (state.drafts[key] === undefined && state.answers[key]?.skipped === true) return B.skip
+        return trimmed(draftOf(state, key))
       }
+      /** One rule for "answered": a question whose block line says something (a review row is never answered here). */
+      const isAnswered = (entry, state) => Boolean(entry?.answerable && blockAnswerOf(state, entry.key))
+      const headerOf = ({ card, question }) => B.open + card.cardId + B.idSeparator + encodeURIComponent(question.id) + B.close
+        + B.space + trimmed(question.question.replace(B.spaces, B.space))
+      /**
+       * The composer block for the answered questions of `entries` not already sent, in deck arrival order:
+       * a header line and the answer under it for each, then the end line and its line break (so the
+       * user's own text starts on a line of its own). '' when nothing is answered.
+       */
+      function composerBlockOf(entries, state) {
+        const lines = entries.filter((entry) => entry.answerable && !state.sending.includes(entry.key))
+          .flatMap((entry) => { const answer = blockAnswerOf(state, entry.key); return answer ? [headerOf(entry), lineOf(answer)] : [] })
+        return lines.length ? [...lines, B.end].join(B.newline) + B.newline : ''
+      }
+      /**
+       * The block at the start of a composer `draft`: through its end line and that line's break, or to
+       * the draft's end when the user removed the end line; '' when the draft does not start with a header.
+       */
+      function blockRegionOf(draft) {
+        const lines = draft.split(B.newline)
+        if (!B.header.test(lines[0])) return ''
+        let at = 0
+        for (const line of lines) {
+          at += line.length
+          if (trimmed(line) === B.end) return draft.slice(0, Math.min(draft.length, at + B.newline.length))
+          at += B.newline.length
+        }
+        return draft
+      }
+      /** A block's sections `[{cardId, questionId, text}]`, each text trimmed; an undecodable id is null. */
+      function sectionsOf(region) {
+        const sections = []
+        for (const line of region.split(B.newline)) {
+          if (trimmed(line) === B.end) break
+          const header = B.header.exec(line)
+          if (header === null) { sections.at(-1)?.lines.push(line); continue }
+          let questionId = null
+          try { questionId = decodeURIComponent(header[2]) } catch { /* not a question id core issued */ }
+          sections.push({ cardId: header[1], questionId, lines: [] })
+        }
+        return sections.map(({ cardId, questionId, lines }) => ({ cardId, questionId, text: trimmed(lines.join(B.newline)) }))
+      }
+      /** The entry a block section answers, if it is still in the deck. */
+      const entryOfSection = (entries, { cardId, questionId }) => entries.find((entry) => entry.answerable && entry.card.cardId === cardId && entry.question.id === questionId)
 
       /**
        * The deck order: the keys still listed keep their place, new ones join the BACK (v2 ①: an
@@ -215,13 +254,18 @@ window.__ModuleLoader__.load({
       const onlyValid = (value, valid) => Object.fromEntries(Object.entries(record(value)).filter(([, item]) => valid(item)))
       const without = (map, keys) => Object.fromEntries(Object.entries(map).filter(([key]) => !keys.includes(key)))
       const S = ASKS_UI.storage
+      const NO_COMPOSER = Object.freeze({ region: '', block: '' })
+      const composerOf = (value) => (typeof value?.region === 'string' && typeof value.block === 'string' ? { region: value.region, block: value.block } : NO_COMPOSER)
+      const SKIPPED = Object.freeze({ text: '', skipped: true })
 
       /**
        * The deck's browser-local state (one owner for it, shared by the closed pile and the open
-       * window, which live in two different slot trees): open, order, captured answers (accumulate
-       * until sent, v2 ⑥), drafts per question (kept across switching, closing and reloads), the keys
-       * in flight, the head's sent note, the last refusal and a pick awaiting confirmation. `motion` carries the last change's
-       * animation description to the window (consumed once, by sequence).
+       * window): open, order, captured answers (accumulate until sent, v2 ⑥), drafts per question (kept
+       * across switching, closing and reloads), the keys the user's composer message carried (until core
+       * drops them), the head's sent note, a pick awaiting confirmation and `composer`: the block last
+       * written to (or read from) DSH's composer, `region`, with the block of the deck's state it stands
+       * for, `block`. `motion` carries the last change's animation description to the window (consumed
+       * once, by sequence).
        */
       function deckStore() {
         let state = Object.freeze({
@@ -231,11 +275,11 @@ window.__ModuleLoader__.load({
           drafts: Object.freeze(onlyValid(readJson(S.drafts, {}), (text) => typeof text === 'string')),
           sending: Object.freeze([]),
           sentNote: null,
-          refused: null,
           // The option pick waiting for its confirming second click ({key, index}), see clearsTyping.
           pickWarning: null,
           arrived: 0,
           motion: null,
+          composer: Object.freeze(composerOf(readJson(S.composer, NO_COMPOSER))),
         })
         const listeners = new Set()
         let motionSeq = 0
@@ -244,6 +288,7 @@ window.__ModuleLoader__.load({
           if (next.open !== state.open) write(S.open, next.open ? S.openValue : null)
           if (next.answers !== state.answers) writeJson(S.answers, next.answers)
           if (next.drafts !== state.drafts) writeJson(S.drafts, next.drafts)
+          if (next.composer !== state.composer) writeJson(S.composer, next.composer.region ? next.composer : {})
           state = next
           for (const listener of [...listeners]) listener()
         }
@@ -275,15 +320,36 @@ window.__ModuleLoader__.load({
             write(S.adopted, current.length ? JSON.stringify(current.map(({ key }) => key)) : null)
             if (fresh.length === 0) return
             const answers = { ...state.answers }
-            for (const { entry, item } of fresh) answers[entry.key] = isSkipAnswer(item) ? { text: '', skipped: true } : { text: textOfAnswer(item) }
+            for (const { entry, item } of fresh) answers[entry.key] = isSkipAnswer(item) ? SKIPPED : { text: textOfAnswer(item) }
             set({ answers: Object.freeze(answers), sending: Object.freeze(state.sending.filter((key) => !fresh.some(({ entry }) => entry.key === key))) })
           },
+          /**
+           * The user edited the block in DSH's composer: each section still in the deck becomes that
+           * question's text (`[skip]`: skipped), so the card shows what the composer says and a later
+           * rewrite of the block loses nothing typed there. A section the user deleted is not an answer
+           * withdrawn: its question keeps its answer.
+           */
+          adoptComposer(entries, region) {
+            const drafts = { ...state.drafts }
+            const answers = { ...state.answers }
+            const seen = new Set()
+            for (const section of sectionsOf(region)) {
+              const entry = entryOfSection(entries, section)
+              if (entry === undefined || seen.has(entry.key)) continue
+              seen.add(entry.key)
+              if (section.text === B.skip) { delete drafts[entry.key]; answers[entry.key] = SKIPPED } else drafts[entry.key] = section.text
+            }
+            const next = { ...state, drafts, answers }
+            set({ drafts: Object.freeze(drafts), answers: Object.freeze(answers), pickWarning: null, composer: Object.freeze({ region, block: composerBlockOf(entries, next) }) })
+          },
+          /** The block now in DSH's composer, written by the deck for its state's `block`. */
+          wrote(region, block) { set({ composer: Object.freeze({ region, block }) }) },
         })
       }
 
       return {
-        entriesOf, pickedOf, pickText, clearsTyping, wireAnswerOf, sendBodyOf, reconcileOrder, rotated, stackGeometry,
-        contextPieces, deckStore, without,
+        entriesOf, pickedOf, pickText, clearsTyping, draftOf, isAnswered, composerBlockOf, blockRegionOf, sectionsOf, entryOfSection,
+        reconcileOrder, rotated, stackGeometry, contextPieces, deckStore, without,
       }
     }
     return { part }

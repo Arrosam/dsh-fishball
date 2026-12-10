@@ -4,15 +4,15 @@
  * chunk of fishball-ui's client, started by client.js as `asksPart`. The card store and its routes
  * stay core's (src/asks/); the drawing is fishball-ui's (R-FB-14).
  *
- * The card is the primary answer channel (the owner, 2026-12-10: "要求在卡片中包含所有回答所需的信
- * 息，还是以卡片为主要的沟通方式"): everything needed to answer is on the card, and the answer is given
- * through the deck's own composer copy, never DSH's composer. It runs only where fishball-ui runs
+ * The card is the answer editor (the owner, 2026-12-10: "要求在卡片中包含所有回答所需的信息，还是以卡片
+ * 为主要的沟通方式"; approach D, 2026-12-11): everything needed to answer is on the card, and the
+ * answers are written into DSH's own composer, the one send port. It runs only where fishball-ui runs
  * beside core, and draws in the manager's conversation only.
  *
  * This entry loads its parts (package-local chunks, as the Task Board's entry does) in kit order, each
  * adding to one frozen kit: resources → model → motion → style → composer → card → deck. It then
- * registers the closed pile in `conversation.input.dock` and, while the deck is open, the window in
- * the `conversation.composer` chain.
+ * registers the deck in `conversation.input.dock`: the pile line while closed, the window while open,
+ * DSH's composer staying visible below both.
  */
 window.__ModuleLoader__.load({
   id: 'fishball-ui',
@@ -35,43 +35,19 @@ window.__ModuleLoader__.load({
       .reduce((kit, module) => Object.freeze({ ...kit, ...module.part(kit) }), base)
 
     /**
-     * The deck's two registrations. The window is registered only while the deck is open (as DSH's own
-     * question card registers its takeover per request), for the manager's conversation only, and
-     * owns the review rows' child slot, the only place they are drawn now.
+     * The deck's one registration, in DSH's session-scoped dock above the composer (approach D: no
+     * composer takeover, so DSH's composer stays the send port). It owns the review rows' child slot,
+     * the only place they are drawn.
      */
     function applyDeck(kit, ctx) {
       const { ASKS_UI } = kit
       const deck = kit.createDeck({ ctx })
       const Pile = kit.makePile(deck)
-      const Seat = kit.makeSeat(deck)
       ctx.effect(() => kit.mountStyle(kit.DECK_CSS.id, kit.deckCss), 'fishball asks: styles')
       ctx.effect(() => ctx.slots.inject(ASKS_UI.dock.slot, () => ctx.slots.register({
         name: ASKS_UI.dock.slot, id: ASKS_UI.dock.id, order: ASKS_UI.dock.order, inject: (sessionId) => ({ sessionId }),
-      }, Pile)), 'fishball asks: pile')
-      ctx.effect(() => ctx.slots.inject(ASKS_UI.seat.slot, () => {
-        let manager = null
-        let dispose = null
-        // Follows the deck's open state only: the manager's id is read from the last frame the opening view
-        // drew (the page keeps its one Fishball connection only while a view reads it, never for this
-        // watcher). A window whose manager changed closes itself (client.asks-deck.js).
-        const sync = () => {
-          const id = deck.stream.get().frame.managerSessionId
-          const want = deck.store.get().open && typeof id === 'string' ? id : null
-          if (want === manager) return
-          dispose?.()
-          dispose = null
-          manager = want
-          if (want === null) return
-          dispose = ctx.slots.register({
-            name: ASKS_UI.seat.slot, id: ASKS_UI.seat.id,
-            select: (owner) => (owner.sessionId === want ? { sessionId: want } : null),
-            children: { [ASKS_UI.rowSlot]: { kind: 'list', scope: 'session' } },
-          }, Seat)
-        }
-        const offStore = deck.store.subscribe(sync)
-        sync()
-        return () => { offStore(); dispose?.() }
-      }), 'fishball asks: deck')
+        children: { [ASKS_UI.rowSlot]: { kind: 'list', scope: 'session' } },
+      }, Pile)), 'fishball asks: deck')
     }
 
     /** The part as a client plugin over fishball-ui's kit (client.js `kit`). */

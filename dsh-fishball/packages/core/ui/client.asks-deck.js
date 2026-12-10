@@ -1,16 +1,18 @@
 /**
- * The ask deck (design v9, approved by the owner 2026-12-10: "这个设计对了…开始开发吧"). The card is
- * the answer channel: everything needed to answer is on it, and the answer is given through the
- * composer copy in the seat, never through DSH's own composer.
+ * The ask deck (design v9, approved by the owner 2026-12-10: "这个设计对了…开始开发吧"), with the
+ * owner's approach D (2026-12-11): the card is the answer EDITOR (everything needed to answer is on
+ * it; each question is picked or typed on its card), and DSH's own composer is the one SEND port.
  *
  * - Closed: one pile line in DSH's `conversation.input.dock` above the composer (`Pile`).
- * - Open: the `conversation.composer` chain elects `Seat`, which takes the composer seat (DSH keeps
- *   its own composer mounted beneath, hidden, with its draft) and lays the answer window OVER the
- *   whole conversation area above it (v4 ②, v5 ①): a fixed height measured from the page, never from
- *   the card (v4 ④), a head (Send answered, ‹ n / N ›, close), and the folder stack.
- * - Answers accumulate (v2 ⑥): the copy's send captures the front question's answer and the deck moves
- *   on; when every question is answered all go in ONE request (ONE Fishball message); Send answered
- *   sends what is answered so far.
+ * - Open: the same dock draws the answer window OVER the whole conversation area above the composer
+ *   (v4 ②, v5 ①): a fixed height measured from the page, never from the card (v4 ④), a head
+ *   (‹ n / N ›, close) and the folder stack. DSH's composer stays visible and usable below it.
+ * - Answers accumulate (v2 ⑥): every change is written as one block at the start of DSH's composer
+ *   draft (`useComposerSync`), so the user's one Send carries every answer, with any images,
+ *   attachments or text of their own, as ONE ordinary message. A card's arrow (or Enter) confirms its
+ *   answer and the deck moves on; once all are answered the window gives way to the composer.
+ * - Nothing here sends, intercepts DSH's Enter or reads its private state: the deck uses only DSH's
+ *   public input face (`useInput` draft and phase, `inputActions.captureInsertion/insertText`).
  *
  * A part of client.asks.js.
  */
@@ -20,7 +22,8 @@ window.__ModuleLoader__.load({
   factory() {
     function part(kit) {
       const { React, h, ASKS_UI, LAYOUT, MOTION, COPY, DECK_CSS: C, DECK_ATTR: A, motion: M } = kit
-      const { entriesOf, pickText, clearsTyping, sendBodyOf, rotated, stackGeometry, without, BackLayer, FrontCard, ImageViewer, ComposerCopy, tabTitle } = kit
+      const { entriesOf, pickText, clearsTyping, draftOf, isAnswered, composerBlockOf, blockRegionOf, sectionsOf, entryOfSection, rotated, stackGeometry, without, BackLayer, FrontCard, ImageViewer, tabTitle } = kit
+      const PHASE = ASKS_UI.inputPhase
       const { seconds } = M
       const ICON = ASKS_UI.icon
       const HOOK = ASKS_UI.hook
@@ -32,6 +35,7 @@ window.__ModuleLoader__.load({
       const LIVE_LAYER = '.' + C.layer + ':not(.' + C.ghost + ')'
       const TAB = '.' + C.tab
       const NO_FRAME = Object.freeze({ managerSessionId: null, cards: Object.freeze([]) })
+      const NO_CHIPS = Object.freeze([])
 
       /** The deck's shared model: one frame stream, one store, one press store, for both slot trees. */
       function createDeck({ ctx }) {
@@ -39,7 +43,6 @@ window.__ModuleLoader__.load({
         const store = kit.deckStore()
         // The page language the window last drew in: the stamp and a refusal are written in it.
         let lang = Object.keys(COPY)[0]
-        const presses = kit.pressStore()
         /** The window's DOM, while open (the controller animates through it). */
         const view = { root: null, sheet: null, stack: null, ghosts: null, flings: null, composer: null }
         let sentTimer
@@ -48,7 +51,6 @@ window.__ModuleLoader__.load({
         const visibleOrder = (state = store.get()) => state.order.filter((key) => !state.sending.includes(key))
         const entryOf = (key) => lastEntries.find((entry) => entry.key === key)
         const frontKey = () => visibleOrder()[0]
-        const answeredOf = (keys, answers) => keys.filter((key) => isAnswered(entryOf(key), answers))
         const liveLayers = () => (view.stack ? [...view.stack.querySelectorAll(LIVE_LAYER)] : [])
         const layerOf = (key) => liveLayers().find((element) => element.dataset.key === key)
 
@@ -90,7 +92,7 @@ window.__ModuleLoader__.load({
             drops.forEach((_, index) => { enter[goneRound[index]] = index * gap + seconds(O.ms) * MOTION.surface.afterOut })
             if (steps >= MOTION.dropChain.minSteps) enter[target] = (drops.length - 1) * gap + seconds(O.ms) * MOTION.dropChain.targetAfter
           } else if (answeredKey !== undefined) enter[answeredKey] = 0
-          store.move({ ...patch, pickWarning: null, order: Object.freeze([...rotated(order, steps), ...state.sending]) },
+          move({ ...patch, pickWarning: null, order: Object.freeze([...rotated(order, steps), ...state.sending]) },
             { kind: MOTION.kind.rotate, before, drops, enter, surface: drops.length > 0, fling })
         }
 
@@ -109,59 +111,90 @@ window.__ModuleLoader__.load({
           return { copy, box: M.rel(front, view.flings), kind }
         }
 
-        /** After a capture or a skip: fling the front away; send all once every question is answered (v2 ⑥). */
+        /**
+         * When the exit animations already started end (epoch ms). The flying copies live in the window's
+         * own layers, so unmounting the window ends them wherever they are: the owner (2026-12-11) saw the
+         * last card's exit cut off, because the window closed (slid away and unmounted) `closeAfterLast` +
+         * `close.ms` after the answer, while the fling runs `fling.ms`. Every change goes through `move`,
+         * which records how long its exits run, and `close` keeps the window mounted until they end (no rule
+         * for "the last card": any close waits for the exits in flight).
+         */
+        let exitsEnd = 0
+        const exitMs = ({ fling, drops }) => Math.max(fling ? MOTION.fling.ms : 0,
+          drops.length ? (drops.length - 1) * MOTION.dropChain.stagger + MOTION.slideOut.ms : 0)
+        function move(patch, motion) {
+          exitsEnd = Math.max(exitsEnd, Date.now() + exitMs(motion))
+          store.move(patch, motion)
+        }
+        /** The window slides away shortly after its last card left (v3 ④), unless what it would leave changed meanwhile. */
+        const closeAfter = (stillDone) => setTimeout(() => { if (stillDone()) close() }, MOTION.closeAfterLast)
+        const allAnswered = (state) => visibleOrder(state).filter((key) => entryOf(key)?.answerable).every((key) => isAnswered(entryOf(key), state))
+
+        /**
+         * After a confirm or a skip: fling the front away and move on to the next unanswered card. Once
+         * every question is answered the composer holds them all, so the window gives way to it: the
+         * user sends from DSH's composer (approach D).
+         */
         function advance(kind, captured) {
           const state = store.get()
           const key = frontKey()
-          const answers = Object.freeze({ ...state.answers, [key]: captured })
-          const drafts = Object.freeze(without(state.drafts, [key]))
+          const patch = { answers: Object.freeze({ ...state.answers, [key]: captured }), drafts: Object.freeze(without(state.drafts, [key])) }
+          const next = { ...state, ...patch }
           const fling = flingOf(kind)
           const order = visibleOrder(state)
-          const answered = answeredOf(order, answers)
-          if (answered.length === order.filter((item) => entryOf(item)?.answerable).length) {
-            store.set({ answers, drafts })
-            send(answered, fling)
+          if (allAnswered(next)) {
+            move({ ...patch, pickWarning: null }, { kind: MOTION.kind.rotate, before: snap(), drops: [], enter: {}, surface: false, fling })
+            closeAfter(() => allAnswered(store.get()))
             return
           }
           let steps = 1
-          while (answers[order[steps]]) steps += 1
-          rotate(steps, { answeredKey: key, patch: { answers, drafts }, fling })
+          while (isAnswered(entryOf(order[steps]), next)) steps += 1
+          rotate(steps, { answeredKey: key, patch, fling })
         }
 
-        /** Captures the copy's text as the front question's answer (v2 ⑤); nothing reaches Fishball yet. */
-        function capture(text) { if (frontKey() && entryOf(frontKey())?.answerable) advance(EXIT.answer, Object.freeze({ text: text.trim() })) }
-        function skip() { if (frontKey()) advance(EXIT.skip, Object.freeze({ text: '', skipped: true })) }
+        /** Confirms the front question's typed or picked text (v2 ⑤); it is already in the composer. */
+        function capture(text) { if (frontKey() && entryOf(frontKey())?.answerable && text.trim()) advance(EXIT.answer, Object.freeze({ text: text.trim() })) }
+        function skip() { if (entryOf(frontKey())?.answerable) advance(EXIT.skip, Object.freeze({ text: '', skipped: true })) }
 
         /**
-         * ONE answer request for `keys` (v2 ⑥: one Fishball message). The sent cards leave the deck at
-         * once and wait for the frame that drops them; a refusal brings them back with their answers.
+         * The user's composer message carried the block of `keys` (DSH accepted it): those cards leave the
+         * deck at once and wait for the frame that drops them (core settles them once DSH admits the
+         * message, which a busy Fishball does only at its next step).
          */
-        function send(keys, fling) {
+        function markSent(keys) {
           const state = store.get()
-          const body = sendBodyOf(lastEntries, state.answers, keys)
-          if (body[ASKS_UI.cardsField].length === 0 || presses.get(ASKS_UI.sendKey).sending) return
-          const sent = answeredOf(keys, state.answers)
-          const before = snap()
+          const sent = keys.filter((key) => state.order.includes(key) && !state.sending.includes(key))
+          if (sent.length === 0) return
           const sending = Object.freeze([...state.sending, ...sent])
-          const left = state.order.filter((key) => !sending.includes(key))
-          store.move({ sending, sentNote: sent.length, refused: null }, { kind: MOTION.kind.rotate, before, drops: [], enter: {}, surface: false, fling })
+          move({ sending, sentNote: sent.length, pickWarning: null }, { kind: MOTION.kind.rotate, before: snap(), drops: [], enter: {}, surface: false })
           clearTimeout(sentTimer)
           sentTimer = setTimeout(() => store.set({ sentNote: null }), ASKS_UI.sentNoteMs)
-          // The window slides away after the last card (v3 ④), unless a card arrived meanwhile.
-          if (left.length === 0) setTimeout(() => { if (visibleOrder().length === 0) close() }, MOTION.closeAfterLast)
-          const sentLang = lang
-          // The reply's refusal, read once: `settle` runs only for a press that is not stale, so a stale
-          // press leaves it null.
-          let why = null
-          void presses.run(ASKS_UI.sendKey, () => kit.press(ASKS_UI.answer, body), (reply) => { why = kit.refusalText(reply, sentLang); return { refused: why } })
-            .then(({ stale }) => {
-              if (stale || why === null) return
-              const now = store.get()
-              clearTimeout(sentTimer)
-              store.set({ sending: Object.freeze(now.sending.filter((key) => !sent.includes(key))), sentNote: null, refused: kit.joinSentences(sentLang, COPY[sentLang].refused, why) })
-            })
+          closeAfter(() => visibleOrder().length === 0)
         }
-        const sendAnswered = () => { const state = store.get(); send(answeredOf(visibleOrder(state), state.answers)) }
+
+        /**
+         * Writes `block` over the block at the start of DSH's composer `draft` (approach D), through DSH's
+         * public, revision-guarded insertText: the user's own text, chips and attachments after it stay.
+         * A block in the draft that differs from the one the deck last wrote holds the user's edits:
+         * those are adopted first (useComposerSync), never overwritten here.
+         */
+        function writeComposer(inputActions, { draft, draftRev, raw, chips }, block) {
+          const { composer } = store.get()
+          const region = blockRegionOf(draft)
+          if (region !== '' && region !== composer.region) return
+          if (region === block) { store.wrote(region, block); return }
+          // Only spans whose draft offsets are DSH's detect offsets: plain text with no reference chip and no CR
+          // inside the block, and no block further down (the user typed above it: writing would add a second one).
+          if (raw.includes(ASKS_UI.composerBlock.cr) || chips.some(({ offset }) => offset < region.length)) return
+          if (region === '' && draft.split(ASKS_UI.composerBlock.newline).some((line) => ASKS_UI.composerBlock.header.test(line))) return
+          let written = false
+          try {
+            // The revision of the draft the span was measured on, so an edit made since then refuses it.
+            written = inputActions.insertText(block, { start: 0, end: region.length, draftRev }) === true
+          } catch { written = false }
+          // Refused (a draft being sent is read-only, or it changed meanwhile): the next change tries again.
+          if (written) store.wrote(block, block)
+        }
 
         function pick(index) {
           const key = frontKey()
@@ -178,12 +211,24 @@ window.__ModuleLoader__.load({
         }
         // Typing answers the warning too: the text it was about has changed.
         const setDraft = (text) => { const key = frontKey(); if (key) store.set({ pickWarning: null, drafts: Object.freeze({ ...store.get().drafts, [key]: text }) }) }
-        const draftOf = (state, key) => state.drafts[key] ?? (state.answers[key] && !state.answers[key].skipped ? state.answers[key].text : '')
 
         const open = () => store.set({ open: true, arrived: 0 })
+        /**
+         * Slides the window away (v3 ④), then unmounts it once the exits in flight have played (`exitsEnd`):
+         * meanwhile the slid-away sheet is hidden and only the flying copies, in the window's own top layer,
+         * still show.
+         */
+        let closing = false
         function close() {
-          if (!store.get().open) return
-          const done = () => store.set({ open: false })
+          if (!store.get().open || closing) return
+          closing = true
+          const unmount = () => { closing = false; store.set({ open: false }) }
+          const done = () => {
+            const left = exitsEnd - Date.now()
+            if (left <= 0) { unmount(); return }
+            if (view.sheet) view.sheet.style.visibility = ASKS_UI.hidden
+            setTimeout(unmount, left)
+          }
           if (view.sheet) M.slideClose(view.sheet, done)
           else done()
         }
@@ -220,7 +265,7 @@ window.__ModuleLoader__.load({
         }
 
         const setLang = (next) => { lang = next }
-        return Object.freeze({ ctx, setLang, stream, store, presses, view, visibleOrder, draftOf, hold, clearHover, rotate, capture, skip, sendAnswered, pick, setDraft, open, close })
+        return Object.freeze({ ctx, setLang, stream, store, view, visibleOrder, draftOf, hold, clearHover, rotate, capture, skip, markSent, writeComposer, pick, setDraft, open, close })
       }
 
       const useStore = (deck) => React.useSyncExternalStore(deck.store.subscribe, deck.store.get)
@@ -229,8 +274,6 @@ window.__ModuleLoader__.load({
       const useFrame = (deck) => React.useSyncExternalStore(deck.stream.subscribe, deck.stream.get)
       /** The entries in the deck's order, without the ones in flight. */
       const shownEntries = (deck, state, entries) => deck.visibleOrder(state).map((key) => entries.find((entry) => entry.key === key)).filter(Boolean)
-      /** One rule for "answered": a question with a captured answer (a review row is never answered here). */
-      const isAnswered = (entry, answers) => Boolean(entry?.answerable && answers[entry.key])
       /**
        * What both deck views draw from: the page language and its copy, the frame, the store, this
        * conversation's entries and the ones shown. Mounting it keeps the deck following the frames.
@@ -246,12 +289,80 @@ window.__ModuleLoader__.load({
         return { lang, copy: COPY[lang], frame, health, state, entries, shown: shownEntries(deck, state, entries) }
       }
 
-      /** The closed pile line (v2 ①, v3 ⑤): the waiting count, the front's tag and title, three mini tabs. */
+      /** DSH's composer draft as the clipboard projection with line breaks normalised. */
+      const draftText = (draft) => (typeof draft === 'string' ? draft.replace(ASKS_UI.composerBlock.lineEnd, ASKS_UI.composerBlock.newline) : '')
+      /** The deck keys a composer block names (its sections still in the deck). */
+      const keysOfBlock = (entries, region) => sectionsOf(region).map((section) => entryOfSection(entries, section)?.key).filter(Boolean)
+
+      /**
+       * Approach D's one link between the deck and DSH's composer, through DSH's public session input
+       * face only (`useInput`, `inputActions`, the standard props of every session slot):
+       * 1. the user's edits of the block in the composer become the cards' answers (adoptComposer), so
+       *    nothing typed there is lost when the block is written again ("丢字二次确认": a rewrite only ever
+       *    replaces the deck's own text);
+       * 2. every change of the deck's answers rewrites the block at the start of the draft;
+       * 3. the user's own Send of a draft holding the block (DSH's `sending` phase, then `plain` with the
+       *    block gone: DSH cleared the accepted draft) marks those questions sent. DSH may publish `plain` a
+       *    moment before it clears the draft (seen on dev-1 for 6ee469284), so a block still there at `plain`
+       *    is given `ASKS_UI.sendSettleMs` to go; still there then, the send was refused: nothing is sent, and
+       *    a change made meanwhile is written at once (the next Send must carry it).
+       * A host without the input face gets a deck that cannot write the draft, never no deck.
+       */
+      function useComposerSync(deck, { inputActions, useInput }, entries, state, active) {
+        const raw = useInput ? useInput((input) => input.draft) : ''
+        const draft = draftText(raw)
+        const draftRev = useInput ? useInput((input) => input.draftRev) : 0
+        const chips = (useInput ? useInput((input) => input.occurrences) : null) ?? NO_CHIPS
+        const phase = useInput ? useInput((input) => input.phase) : PHASE.plain
+        const block = composerBlockOf(entries, state)
+        // The send in flight: the keys its block named and, once DSH is `plain` again, the refusal timer.
+        const sending = React.useRef(null)
+        const latest = React.useRef(null)
+        latest.current = { draft, draftRev, raw: typeof raw === 'string' ? raw : '', chips, entries, active }
+        /** Writes the deck's block if it differs from what the composer holds (never during a send). */
+        const write = () => {
+          // Read again from the store: an adoption in this same commit has already moved it on, and writing
+          // the block this render saw would overwrite the user's edits it adopted.
+          const now = deck.store.get()
+          const next = composerBlockOf(latest.current.entries, now)
+          if (!inputActions || !latest.current.active || sending.current !== null || next === now.composer.block) return
+          deck.writeComposer(inputActions, latest.current, next)
+        }
+        const settle = () => { clearTimeout(sending.current?.timer); sending.current = null }
+        React.useEffect(() => () => clearTimeout(sending.current?.timer), [])
+        React.useEffect(() => {
+          // Only the manager's own dock on a live frame: elsewhere, or before the first frame, the deck has no
+          // entries, and reading the draft then would adopt or clear the block against an empty deck.
+          if (!active) return
+          const region = blockRegionOf(draft)
+          if (phase === PHASE.sending) {
+            if (region !== '' && sending.current === null) sending.current = { keys: keysOfBlock(entries, region), timer: null }
+            return
+          }
+          if (phase !== PHASE.plain) return
+          const sent = sending.current
+          if (sent !== null) {
+            if (region === '') { settle(); deck.markSent(sent.keys); deck.store.wrote('', ''); return }
+            if (sent.timer === null) sent.timer = setTimeout(() => { if (sending.current === sent) { settle(); write() } }, ASKS_UI.sendSettleMs)
+            return
+          }
+          if (region !== '' && region !== deck.store.get().composer.region) deck.store.adoptComposer(entries, region)
+        }, [draft, phase, active])
+        React.useEffect(() => { if (phase === PHASE.plain) write() }, [block, phase, active])
+      }
+
+      /**
+       * The dock (v2 ①, v3 ⑤): closed, the pile line (the waiting count, the front's tag and title, three
+       * mini tabs); open, the answer window over the conversation. It also keeps the composer in step with
+       * the cards, open or closed.
+       */
       function makePile(deck) {
-        return function FishballAsks({ sessionId }) {
+        const Window = makeWindow(deck)
+        return function FishballAsks({ sessionId, renderSlot, inputActions, useInput }) {
           const { lang, copy, frame, health, state, entries, shown } = useDeckView(deck, sessionId)
           const live = health === kit.HEALTH.live && frame !== NO_FRAME && frame.managerSessionId != null
           const own = Boolean(sessionId) && sessionId === frame.managerSessionId
+          useComposerSync(deck, { inputActions, useInput }, entries, state, own && live)
           // A new entry while the deck is closed lights the amber dot until it opens (v2 ①); never the
           // first frame of a newly shown conversation.
           const seen = React.useRef(null)
@@ -264,14 +375,13 @@ window.__ModuleLoader__.load({
             if (fresh && !deck.store.get().open) { deck.store.set({ arrived: deck.store.get().arrived + 1 }); kit.motion.pop(pile.current) }
           })
           if (!own) return null
+          if (state.open) return h(Window, { sessionId, renderSlot })
           if (shown.length === 0 && !state.sentNote) return null
-          const answered = shown.filter((entry) => isAnswered(entry, state.answers)).length
+          const answered = shown.filter((entry) => isAnswered(entry, state)).length
           const front = shown[0]
           return h('div', { className: kit.css.dock, [HOOK.pile]: true, [HOOK.stale]: health === kit.HEALTH.live ? undefined : health },
             state.sentNote ? h(SentLine, { copy, count: state.sentNote }) : null,
             h(kit.StreamNotice, { health, lang }),
-            // A refusal after the window closed itself (the last answer was sent) still reaches the user.
-            h(Refusal, { text: state.refused }),
             front ? h('button', {
               ref: pile, type: 'button', className: C.pile, [A.kind]: front.kind, 'aria-label': copy.open, [HOOK.toggle]: true,
               [A.arrived]: state.arrived ? true : undefined, onClick: deck.open,
@@ -286,24 +396,20 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const Refusal = ({ text }) => (text ? h('p', { className: C.refusal, role: 'alert' }, text) : null)
-
       function SentLine({ copy, count }) {
         return h('div', { className: C.sentLine, role: 'status', [HOOK.sent]: count },
           h('span', { className: C.tick, 'aria-hidden': true }, ASKS_UI.tick), h('span', null, copy.sent(count)), h('span', { className: C.wait }, copy.waitingForFishball))
       }
 
-      /** The open window in the composer seat (the `conversation.composer` chain entry). */
-      function makeSeat(deck) {
-        return function FishballAskDeck({ matched, sessionId: current, renderSlot }) {
-          const sessionId = matched?.sessionId ?? current
+      /** The open window, drawn in the dock above DSH's composer (approach D: the composer stays visible). */
+      function makeWindow(deck) {
+        return function FishballAskDeck({ sessionId, renderSlot }) {
           const { lang, copy, frame, health, state, entries, shown } = useDeckView(deck, sessionId)
           React.useEffect(() => deck.setLang(lang), [lang])
           // The manager moved to another conversation (history trim): this window closes; the pile there reopens it.
           React.useEffect(() => { if (frame.managerSessionId != null && frame.managerSessionId !== sessionId) deck.store.set({ open: false }) }, [frame.managerSessionId, sessionId])
-          const { sending } = kit.usePress(deck.presses, ASKS_UI.sendKey)
           const stale = health !== kit.HEALTH.live
-          const locked = stale || sending
+          const locked = stale
           const refs = { root: React.useRef(null), sheet: React.useRef(null), stack: React.useRef(null), ghosts: React.useRef(null), flings: React.useRef(null), scroll: React.useRef(null), composer: React.useRef(null) }
           const [size, setSize] = React.useState({ width: 0, height: 0 })
           const [zoom, setZoom] = React.useState(null)
@@ -311,9 +417,9 @@ window.__ModuleLoader__.load({
           const geometry = stackGeometry(size.width, narrow, LAYOUT)
 
           // v5 ①: the window reaches from the top of the conversation's scroll area (the page header's
-          // bottom) down to the seat: measured from the page, never from the card (v4 ④).
-          // The seat also MOVES without resizing, so sizes alone are not enough: opening shrinks DSH's sticky
-          // composer seat from the closed composer (the pile line, a typed draft) to this copy, and the
+          // bottom) down to the dock: measured from the page, never from the card (v4 ④).
+          // The dock also MOVES without resizing, so sizes alone are not enough: opening swaps the pile line
+          // for this window's in-flow part and DSH's composer below grows with its draft, and the
           // scroll area clamps its scrollTop to the shorter content only after this effect has measured
           // (seen in the lab: the root sat 63px high here, more with a tall draft). The seat then lands lower
           // with no size change, so a window measured before that stayed too short with the transcript
@@ -331,6 +437,10 @@ window.__ModuleLoader__.load({
             const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null
             observer?.observe(root)
             if (scroller) observer?.observe(scroller)
+            // Approach D: DSH's composer below the dock grows with the answers' block, which lifts the dock
+            // without resizing it; the composer band it sits in (an ancestor) does resize, so every ancestor
+            // up to the scroll area is watched too (seen in the lab: the window's head went under the page header).
+            for (let box = root.parentElement; box && box !== scroller; box = box.parentElement) observer?.observe(box)
             scroller?.addEventListener('scroll', measure, { passive: true })
             addEventListener('resize', measure)
             return () => { observer?.disconnect(); scroller?.removeEventListener('scroll', measure); removeEventListener('resize', measure) }
@@ -370,8 +480,8 @@ window.__ModuleLoader__.load({
 
           const front = shown[0]
           const frontKey = front?.key
-          const text = frontKey ? deck.draftOf(state, frontKey) : ''
-          // A card always opens at its top, message first (v5 ③); the copy takes the focus.
+          const text = frontKey ? draftOf(state, frontKey) : ''
+          // A card always opens at its top, message first (v5 ③); its answer field takes the focus.
           const markMore = () => {
             const scroll = refs.scroll.current
             scroll?.parentElement.toggleAttribute(A.more, scroll.scrollTop + scroll.clientHeight < scroll.scrollHeight - ASKS_UI.moreEpsilonPx)
@@ -399,20 +509,17 @@ window.__ModuleLoader__.load({
             select: (depth) => deck.rotate(depth),
           }), [])
 
-          const answered = shown.filter((entry) => isAnswered(entry, state.answers))
           const backs = shown.slice(1, 1 + geometry.max)
           // "n / N" counts in arrival order among the cards still in the deck (v2 ①).
           const position = shown.length ? entries.filter((entry) => shown.includes(entry)).indexOf(front) + 1 : 0
           const single = shown.length < 2
           const renderRow = (row) => renderSlot?.(ASKS_UI.rowSlot, { row, stale, expanded: true, refresh: deck.stream.refresh }, { only: row.source })
-          const placeholder = front?.answerable ? copy.placeholder : copy.reviewPlaceholder
+          const field = { api: refs.composer, value: text, onChange: deck.setDraft, onSubmit: deck.capture, placeholder: copy.placeholder, sendLabel: copy.sendLabel, disabled: locked }
           return h('div', { ref: refs.root, className: C.seat, [A.narrow]: narrow || undefined, [HOOK.deck]: true, [HOOK.stale]: stale ? health : undefined },
             h('section', { ref: refs.sheet, className: C.sheet, style: { height: size.height + 'px' }, 'aria-label': copy.waiting },
               h('div', { className: C.head },
                 state.sentNote ? h(SentLine, { copy, count: state.sentNote }) : h('span', { className: C.hello }, copy.waiting),
                 h('span', { className: C.gap }),
-                answered.length ? h('button', { type: 'button', className: C.early, disabled: locked, onClick: deck.sendAnswered, [HOOK.early]: true },
-                  h('span', { className: C.earlyN }, answered.length), h('span', { className: C.earlyLong }, copy.sendAnswered), h('span', { className: C.earlyShort }, copy.sendShort)) : null,
                 h('span', { className: C.nav },
                   h('button', { type: 'button', className: C.icon, 'aria-label': copy.previous, disabled: single, onClick: () => deck.rotate(-1), [HOOK.prev]: true }, h(Chevron, { way: 'left', size: ICON.navSize })),
                   h('span', { className: C.count, [HOOK.count]: true }, position + ' / ' + shown.length),
@@ -420,29 +527,24 @@ window.__ModuleLoader__.load({
                 // Close sits where the pile line's chevron opened it.
                 h('button', { type: 'button', className: C.icon, 'aria-label': copy.close, onClick: deck.close, [HOOK.close]: true }, h(Chevron, { way: 'down' }))),
               h(kit.StreamNotice, { health, lang }),
-              h(Refusal, { text: state.refused }),
               // The band for the tabs is reserved for the most cards this width shows (v4 ④): the front card's top never moves.
               h('div', { ref: refs.stack, className: C.stack, [A.pair]: geometry.pair || undefined, style: { paddingTop: geometry.reserve + 'px' } },
                 [...backs].reverse().map((entry) => {
                   const depth = backs.indexOf(entry) + 1
-                  return h(BackLayer, { key: entry.key, entry, depth, geometry, copy, answered: Boolean(state.answers[entry.key]), on: hoverOn })
+                  return h(BackLayer, { key: entry.key, entry, depth, geometry, copy, answered: isAnswered(entry, state), on: hoverOn })
                 }),
                 front ? h(FrontCard, {
                   key: front.key, entry: front, copy, lang, text, answer: state.answers[front.key], locked,
                   warned: state.pickWarning?.key === front.key, scroll: refs.scroll, onScroll: markMore,
-                  onPick: deck.pick, onSkip: deck.skip, onZoom: setZoom, renderRow,
+                  onPick: deck.pick, onSkip: deck.skip, onZoom: setZoom, renderRow, field,
                 }) : null,
                 h('div', { ref: refs.ghosts, className: C.ghosts })),
               h(ImageViewer, { image: zoom, onClose: () => setZoom(null) })),
-            h(ComposerCopy, {
-              api: refs.composer, value: text, onChange: deck.setDraft, onSubmit: deck.capture, placeholder, sendLabel: copy.sendLabel,
-              disabled: locked || !front?.answerable, kind: front?.kind,
-            }),
             h('div', { ref: refs.flings, className: C.flings }))
         }
       }
 
-      return { createDeck, makePile, makeSeat, tabTitle }
+      return { createDeck, makePile, tabTitle }
     }
     return { part }
   },

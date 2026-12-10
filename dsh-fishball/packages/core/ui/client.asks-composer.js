@@ -1,13 +1,10 @@
 /**
- * The composer copy in the seat (design v2 ②–⑤): it renders as DSH's own composer card (InputBar's
- * values, client.asks-style.js), and differs only in its context: its draft belongs to the front
- * question, and its send is captured as that question's answer, never sent to Fishball. DSH's real
- * composer stays mounted beneath, hidden, with its own draft (the `conversation.composer` chain).
- *
- * DSH exposes no public way to bind its composer bar to another draft and submit target, so this is
- * a copy of its card with the controls an answer uses: the text and the send arrow. Enter sends,
- * Shift+Enter breaks a line, Enter while an IME composes only confirms the candidate (InputBar's keys).
- * A part of client.asks.js.
+ * The front question's answer field (design v2 ②–⑤, approach D 2026-12-11): a copy of DSH's composer
+ * card (InputBar's values, client.asks-style.js) drawn on the card's answer block. Its text is the
+ * question's own draft; its arrow (or Enter) confirms that answer and the deck moves on. It never
+ * sends: the deck writes every answer into DSH's real composer, which stays visible below the window
+ * and is the one send port. Enter confirms, Shift+Enter breaks a line, Enter while an IME composes
+ * only confirms the candidate (InputBar's keys). A part of client.asks.js.
  */
 window.__ModuleLoader__.load({
   id: 'fishball-ui',
@@ -19,7 +16,7 @@ window.__ModuleLoader__.load({
     function part({ React, h, ASKS_UI, DECK_CSS: C, DECK_ATTR: A }) {
       const HOOK = ASKS_UI.hook
       /**
-       * `value`/`onChange` is the front question's draft; `onSubmit(text)` captures it. `api` (a ref)
+       * `value`/`onChange` is the front question's draft; `onSubmit(text)` confirms it. `api` (a ref)
        * gets `focusEnd()` and `flash()` for the window. `kind` colours the pick flash.
        */
       function ComposerCopy({ value, onChange, onSubmit, placeholder, sendLabel, disabled, kind, api }) {
@@ -51,7 +48,7 @@ window.__ModuleLoader__.load({
         const submit = () => { if (!blank && !disabled) onSubmit(value) }
         const onKeyDown = (event) => {
           if (event.key !== KEY.enter || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === ASKS_UI.imeKeyCode) return
-          // Enter inside the copy never reaches DSH's own composer (ARCH §6 rule 4).
+          // Enter inside the field is the field's own; it never reaches DSH's composer (ARCH §6 rule 4).
           event.preventDefault()
           event.stopPropagation()
           submit()

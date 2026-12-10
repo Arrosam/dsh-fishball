@@ -1,8 +1,10 @@
 /**
- * The question deck's test data and the approved design's words (v9, relayed by the lead): Fishball's own
- * question cards as core serves them on the page connection's `asks` topic, the contributed review rows,
- * and the public hooks the deck draws. Every value is test data in the contract's shape or a word of the
- * requirements; nothing comes from the implementation.
+ * The question deck's test data and the approved design's words (v9, relayed by the lead; approach D, the
+ * owner 2026-12-11): Fishball's own question cards as core serves them on the page connection's `asks`
+ * topic, projected cards (a Task Board review is a card of source 'fishball-taskboard:review' with
+ * requiresAnswer: true), the answers' block the deck writes into DSH's composer draft, and the public hooks
+ * the deck draws. Every value is test data in the contract's shape or a word of the requirements; nothing
+ * comes from the implementation.
  */
 import { DECK_LIVE } from './deck-live.mjs'
 
@@ -13,28 +15,23 @@ export const OTHER = DECK_LIVE.other
 export const WORDS = Object.freeze({
   waiting: 'Waiting for you',
   openLabel: Object.freeze({ en: 'Open the questions', zh: '打开问题' }),
-  sendAnswered: 'Send answered',
   placeholder: 'Type your answer, or pick an option',
-  reviewPlaceholder: 'Decide on the card above',
-  sendLabel: 'Send answer',
+  /** The card field's arrow (approach D): it confirms the answer, it never sends. */
+  sendLabel: Object.freeze({ en: 'Confirm this answer', zh: '确认此回答' }),
   tag: Object.freeze({ question: 'Question', approval: 'Approval', review: 'Review' }),
+  reviewTag: Object.freeze({ en: 'Review', zh: '复核' }),
   highRisk: 'High risk',
   approves: 'Approves the high-risk action',
+  /** "Sent N answers · waiting for Fishball" (a prefix: the count's noun may be singular for 1). */
   sent: (n) => 'Sent ' + n + ' answer',
   sentTail: 'waiting for Fishball',
-  refusal: Object.freeze({
-    en: 'Nothing was sent: Fishball refused these answers as a whole. Your answers are kept; send again.',
-    zh: '没有发送任何回答：Fishball 整体拒绝了这些回答。你的回答已保留，请重新发送。',
-  }),
-  /** The kit's refusal reason for code 'expired' (fishball-ui's refusal words). */
-  expired: 'This request is no longer open.',
   taskReview: Object.freeze({ en: 'Task review', zh: '任务复核' }),
   stage: Object.freeze({ en: (s, n, name) => 'Review stage ' + s + '/' + n + ': ' + name, zh: '复核阶段' }),
   done: (k) => '✓ ' + k,
   tick: '✓',
   cap: '99+',
-  /** The multi-select pick warning (the owner, 2026-12-11): an option clicked while the answer box holds typed text. */
-  pickWarning: Object.freeze({ en: 'Changing the options will clear the answer box', zh: '更改选项会清空对话框' }),
+  /** The pick warning (the owner's rule "丢字二次确认", 2026-12-11): an option clicked while the field holds typed text. */
+  pickWarning: Object.freeze({ en: 'Selecting an option will clear the text you typed', zh: '选择选项会覆盖掉输入的文本' }),
 })
 
 /** The public hooks (selectors) of the pile and the deck window. */
@@ -45,14 +42,15 @@ export const HOOK = Object.freeze({
   front: '[data-fishball-deck-front]', back: '.fb-deck-layer.fb-deck-back', tab: '.fb-deck-tab', body: '.fb-deck-body',
   option: (label) => '[data-fishball-deck-front] [data-fishball-deck-option="' + label + '"]',
   skip: '[data-fishball-deck-front] [data-fishball-deck-skip]',
-  composer: '[data-fishball-deck-composer] textarea', send: '[data-fishball-deck-send]',
+  composer: '[data-fishball-deck-composer] textarea', send: '[data-fishball-deck-send]', sent: '[data-fishball-deck-sent]',
+  warning: '[data-fishball-deck-front] [data-fishball-deck-pick-warning]', dshComposer: '[data-fbtest-default-composer] textarea',
   figure: '[data-fishball-deck-front] figure.fb-deck-figure', viewer: '[data-fishball-deck-viewer]',
   backTab: (key) => '.fb-deck-layer.fb-deck-back[data-key=' + JSON.stringify(String(key)) + '] .fb-deck-tab',
   retry: '[data-fishball-stream-retry]',
 })
 
 /** sessionStorage keys (interface facts). */
-export const STORE = Object.freeze({ open: 'fishball-asks:open', answers: 'fishball-asks:answers', drafts: 'fishball-asks:drafts', returned: 'fishball-asks:returned' })
+export const STORE = Object.freeze({ open: 'fishball-asks:open', answers: 'fishball-asks:answers', drafts: 'fishball-asks:drafts', returned: 'fishball-asks:returned', composer: 'fishball-asks:composer' })
 
 const AT = Date.UTC(2026, 11, 1, 9, 30)
 let made = 0
@@ -69,7 +67,30 @@ export const multi = (id, question, labels, extra = {}) => ({ id, question, opti
 export const deckFrame = (cards, rows, managerSessionId = MANAGER) => ({ managerSessionId, cards, ...(rows ? { rows } : {}) })
 /** A deck entry's key: JSON.stringify([cardId, questionId]). */
 export const entryKey = (card, q = card.questions[0]) => JSON.stringify([card.cardId, q.id])
-/** A contributed review row (the Task Board's shape). */
-export const reviewRow = (id, title, extra = {}) => ({ id, source: 'fishball-taskboard', title, ...extra })
+/** The Task Board's projected review source (a review is a question card of this source). */
+export const REVIEW_SOURCE = 'fishball-taskboard:review'
+/**
+ * A Task Board review as core projects it (fishball-taskboard src/panels.js): one question whose id is the
+ * review id, the task title as its header, one option (Accept / Approve), requiresAnswer and the source.
+ */
+export const reviewCard = (id, title, { question = 'Accept this task? Or type what to change to send it back.', option = 'Accept', ...extra } = {}) =>
+  qCard([single(id, question, [option], { header: title })], { cardId: id, requiresAnswer: true, source: REVIEW_SOURCE, ...extra })
+/** Another amenity's projected card (any other source). */
+export const projectedCard = (questions, source, extra = {}) => qCard(questions, { requiresAnswer: true, source, ...extra })
+
+/** The answers' block's words (R3): one section per answered question, then the end line. */
+export const BLOCK = Object.freeze({ skip: '[skip]', end: '[/ask]', newline: '\n' })
+/**
+ * The block the deck writes at the start of DSH's draft for `answers` = [[card, question, answer]] in deck
+ * order; `answer` is the text (trimmed here) or BLOCK.skip. No answers → ''.
+ */
+export function blockOf(answers) {
+  if (answers.length === 0) return ''
+  const lines = answers.flatMap(([card, q, text]) => [
+    '[ask:' + card.cardId + '/' + encodeURIComponent(q.id) + '] ' + q.question.replace(/\s+/g, ' ').trim(),
+    text === BLOCK.skip ? BLOCK.skip : text.trim(),
+  ])
+  return [...lines, BLOCK.end].join(BLOCK.newline) + BLOCK.newline
+}
 /** A one-question card for each of `n` free-text questions. */
 export const freeCards = (n, prefix = 'FBTEST-Q') => Array.from({ length: n }, (_x, i) => qCard([free('q', prefix + ' ' + (i + 1) + '?')]))

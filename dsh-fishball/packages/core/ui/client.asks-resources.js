@@ -13,25 +13,40 @@ window.__ModuleLoader__.load({
         // The closed pile: DSH's session-scoped dock above the composer, before DSH's own docks there
         // (todo 0, goal 10, queue 20, both SDKs).
         dock: Object.freeze({ slot: 'conversation.input.dock', id: 'fishball-asks', order: -10 }),
-        // The open deck takes the composer seat (DSH's `conversation.composer` chain, as DSH's own
-        // question card does): the resident composer stays mounted, hidden, with its draft.
-        seat: Object.freeze({ slot: 'conversation.composer', id: 'fishball-asks-deck' }),
-        // A Task Board review (or any amenity) contributes its own decision row through this child slot.
+        // The open deck draws in the same dock, its window lying over the conversation above it; DSH's own
+        // composer stays visible below it as the one send port (approach D, the owner, 2026-12-11).
+        // An amenity may contribute its own decision row through this child slot.
         rowSlot: 'fishball.waiting.row',
-        reviewSource: 'fishball-taskboard',
+        // The projected question source of Task Board reviews (fishball-taskboard src/panels.js REVIEW_SOURCE):
+        // a review is a question card like any other (the owner, 2026-12-11), only its tag says Review.
+        reviewSource: 'fishball-taskboard:review',
         // The conversation's scroll body (dsh-client-ui-conversation): the window reaches from its top
         // edge (the page header's bottom) down to the composer seat (v5 ①).
         scrollBody: '[data-conversation-scroll]',
-        // Core's published answer route and card vocabulary, restated (fishball-ui imports nothing of core, Q-G2).
-        answer: 'api/fishball/asks/answer',
-        cardsField: 'cards',
+        // Core's card vocabulary, restated (fishball-ui imports nothing of core, Q-G2).
         openState: 'open',
         questionKind: 'question',
         approveFlag: 'approve',
-        // The press key of the one answer request: a send is one POST, all or nothing.
-        sendKey: 'fishball-asks:send',
-        /** sessionStorage keys: the deck's open state, captured answers, per-question drafts, adopted returns. */
-        storage: Object.freeze({ open: 'fishball-asks:open', openValue: '1', answers: 'fishball-asks:answers', drafts: 'fishball-asks:drafts', adopted: 'fishball-asks:returned' }),
+        /**
+         * sessionStorage keys: the deck's open state, captured answers, per-question drafts, adopted returns,
+         * and the block last written to DSH's composer with the block it stood for.
+         */
+        storage: Object.freeze({ open: 'fishball-asks:open', openValue: '1', answers: 'fishball-asks:answers', drafts: 'fishball-asks:drafts', adopted: 'fishball-asks:returned', composer: 'fishball-asks:composer' }),
+        /**
+         * The answers' block in DSH's composer draft (approach D), core's QUESTION_CARD.composerAnswer
+         * restated: per answered question a header line `[ask:<cardId>/<encoded question id>] <question>`
+         * and the answer under it (`[skip]` for a skip), then `[/ask]`; the user's own text follows.
+         */
+        composerBlock: Object.freeze({
+          open: '[ask:', idSeparator: '/', close: ']', end: '[/ask]', skip: '[skip]', space: ' ', newline: '\n', cr: '\r',
+          header: /^\[ask:([^\s/\]]+)\/([^\s\]]+)\](?:[ \t].*)?$/, spaces: /\s+/g, lineEnd: /\r\n?/g,
+        }),
+        // DSH's composer submit phases (InputState.phase): an ordinary message is `sending` until the Host
+        // accepts or refuses it; the editor is read-only meanwhile.
+        inputPhase: Object.freeze({ plain: 'plain', sending: 'sending' }),
+        // How long a block may stay in the draft after DSH is `plain` again before the send counts as
+        // refused (DSH clears an accepted draft just after publishing `plain`; dev-1, 6ee469284).
+        sendSettleMs: 500,
         /** How the composer text maps to options (v2 ④): a multi-select pick lists its labels with this separator. */
         choiceSeparator: ', ',
         // Image markers in a card's context (owner, 2026-12-10): `![caption](image:n)`, n counted from 1.
@@ -51,13 +66,15 @@ window.__ModuleLoader__.load({
         tick: '✓',
         // How an entry left the front: answered or skipped (the fling's direction and stamp).
         exit: Object.freeze({ answer: 'answer', skip: 'skip' }),
+        // The slid-away window's sheet while its last exits still play (client.asks-deck.js close).
+        hidden: 'hidden',
         // The front card's scroll area, found again on a copy of it (the drop keeps its scroll position).
         scrollHook: 'data-fishball-deck-scroll',
         // The views' hook attributes (no styling, nothing the CSS reads: DECK_ATTR has those): what the
         // window looks up again (the count it pops), and stable handles for the tests and the lab.
         hook: Object.freeze({
           pile: 'data-fishball-asks', stale: 'data-fishball-asks-stale', toggle: 'data-fishball-asks-toggle', pileCount: 'data-fishball-asks-count',
-          deck: 'data-fishball-deck', sent: 'data-fishball-deck-sent', early: 'data-fishball-deck-early', prev: 'data-fishball-deck-prev',
+          deck: 'data-fishball-deck', sent: 'data-fishball-deck-sent', prev: 'data-fishball-deck-prev',
           next: 'data-fishball-deck-next', count: 'data-fishball-deck-count', close: 'data-fishball-deck-close',
           card: 'data-fishball-deck-card', front: 'data-fishball-deck-front', context: 'data-fishball-deck-context', detail: 'data-fishball-deck-detail',
           option: 'data-fishball-deck-option', skip: 'data-fishball-deck-skip', viewer: 'data-fishball-deck-viewer',
@@ -124,23 +141,19 @@ window.__ModuleLoader__.load({
         close: 'Close',
         previous: 'Previous',
         next: 'Next',
-        sendAnswered: 'Send answered',
-        sendShort: 'Send',
         skip: 'Skip',
         answered: 'Answered',
         skipped: 'Skipped',
         pickAny: 'Pick any',
-        pickClears: 'Changing the options will clear the answer box',
+        pickClears: 'Selecting an option will clear the text you typed',
         'kind.ask': 'Question', 'kind.approval': 'Approval', 'kind.review': 'Review',
         highRisk: 'High risk',
         approves: 'Approves the high-risk action',
         placeholder: 'Type your answer, or pick an option',
-        reviewPlaceholder: 'Decide on the card above',
-        sendLabel: 'Send answer',
+        sendLabel: 'Confirm this answer',
         sent: (count) => 'Sent ' + count + (count === 1 ? ' answer' : ' answers'),
         waitingForFishball: 'waiting for Fishball',
-        refused: 'Nothing was sent: Fishball refused these answers as a whole. Your answers are kept; send again.',
-        review: 'Task review', stepReview: 'Review stage',
+        review: 'Task review',
       }
       const zh = {
         waiting: '等你处理',
@@ -148,27 +161,21 @@ window.__ModuleLoader__.load({
         close: '关闭',
         previous: '上一个',
         next: '下一个',
-        sendAnswered: '发送已回答',
-        sendShort: '发送',
         skip: '跳过',
         answered: '已回答',
         skipped: '已跳过',
         pickAny: '多选',
-        pickClears: '更改选项会清空对话框',
+        pickClears: '选择选项会覆盖掉输入的文本',
         'kind.ask': '问题', 'kind.approval': '审批', 'kind.review': '复核',
         highRisk: '高风险',
         approves: '选择此项即批准该高风险操作',
         placeholder: '输入你的回答，或选择一个选项',
-        reviewPlaceholder: '请在上方卡片中处理',
-        sendLabel: '发送回答',
+        sendLabel: '确认此回答',
         sent: (count) => '已发送 ' + count + ' 个回答',
         waitingForFishball: '等待 Fishball 读取',
-        refused: '没有发送任何回答：Fishball 整体拒绝了这些回答。你的回答已保留，请重新发送。',
-        review: '任务复核', stepReview: '复核阶段',
+        review: '任务复核',
       }
-      // Separators of a review step's label ("Review stage 2/4: name"), as the old row wrote it.
-      const REVIEW_LABEL = Object.freeze({ word: ' ', stage: '/', label: ': ' })
-      return { ASKS_UI, LAYOUT, MOTION, HOVER, IMAGE, COPY: Object.freeze({ en, zh }), REVIEW_LABEL }
+      return { ASKS_UI, LAYOUT, MOTION, HOVER, IMAGE, COPY: Object.freeze({ en, zh }) }
     }
     return { part }
   },

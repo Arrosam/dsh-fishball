@@ -10,15 +10,12 @@ window.__ModuleLoader__.load({
   factory() {
     const VIEWER_CLOSE_KEY = 'Escape'
     const SHIELD = 'M8 1.5l5.5 2v4.2c0 3.3-2.3 5.7-5.5 6.8C4.8 13.4 2.5 11 2.5 7.7V3.5z'
-    function part({ React, h, ui, ASKS_UI, LAYOUT, REVIEW_LABEL, DECK_CSS: C, DECK_ATTR: A, pickedOf, contextPieces }) {
+    function part({ React, h, ui, ASKS_UI, LAYOUT, DECK_CSS: C, DECK_ATTR: A, pickedOf, contextPieces, ComposerCopy }) {
       const { MarkdownText } = ui
       const HOOK = ASKS_UI.hook
       const Shield = () => h('svg', { width: ASKS_UI.icon.shieldSize, height: ASKS_UI.icon.shieldSize, viewBox: '0 0 16 16', 'aria-hidden': true }, h('path', { d: SHIELD, fill: 'currentColor' }))
       /** "Title · 2/3" on a tab behind: a card of several questions says where this one sits. */
       const tabTitle = (entry, withPlace) => entry.title + (withPlace && entry.of > 1 ? ' · ' + (entry.index + 1) + '/' + entry.of : '')
-      const reviewLabel = (copy, step) => (step
-        ? copy.stepReview + REVIEW_LABEL.word + step.stage + REVIEW_LABEL.stage + step.stages + REVIEW_LABEL.label + step.name
-        : copy.review)
 
       function Tab({ entry, copy, title, answered }) {
         return h('div', { className: C.tab },
@@ -68,7 +65,7 @@ window.__ModuleLoader__.load({
         const askedAt = card?.askedAt
         const chips = [
           ...(approval ? [h('span', { key: 'risk', className: C.chip + ' ' + C.shield }, h(Shield), copy.highRisk)] : []),
-          ...(entry.row?.source === ASKS_UI.reviewSource ? [h('span', { key: 'review', className: C.chip }, reviewLabel(copy, entry.row.step))] : []),
+          ...(entry.kind === ASKS_UI.kinds.review ? [h('span', { key: 'review', className: C.chip }, copy.review)] : []),
         ]
         return h('div', { className: C.message },
           chips.length || askedAt ? h('div', { className: C.meta },
@@ -79,8 +76,11 @@ window.__ModuleLoader__.load({
           children)
       }
 
-      /** The answer block (v5 ②③): the question, its options (a pick fills the composer copy) and the Skip row. */
-      function AnswerBlock({ entry, copy, text, answer, locked, warned, onPick, onSkip }) {
+      /**
+       * The answer block (v5 ②③): the question, its options, its answer field (a pick fills it; its arrow
+       * or Enter confirms the answer, approach D: the card is the answer editor) and the Skip row.
+       */
+      function AnswerBlock({ entry, copy, text, answer, locked, warned, onPick, onSkip, field }) {
         const { question, card } = entry
         const multi = question.multi_select === true
         const picked = pickedOf(question, text)
@@ -103,6 +103,7 @@ window.__ModuleLoader__.load({
               option.description ? h('span', null, option.description) : null)))) : null,
           // A pick that would clear the typed text waits for a second click (the owner, 2026-12-11).
           warned ? h('p', { className: C.pickWarning, role: 'status', [HOOK.pickWarning]: true }, copy.pickClears) : null,
+          h(ComposerCopy, { ...field, kind: entry.kind }),
           h('footer', { className: C.foot },
             h('span', { className: C.state, [A.ok]: answer ? true : undefined }, state),
             card.requiresAnswer ? null : h('button', { type: 'button', className: C.ghostBtn, disabled: locked, onClick: onSkip, [HOOK.skip]: true }, copy.skip)))
@@ -112,14 +113,14 @@ window.__ModuleLoader__.load({
        * The front card. `scroll` is its scroll area's ref (the window marks "more below" and resets it
        * to the top on every switch, v5 ③); `renderRow` draws a contributed row's own decision UI.
        */
-      function FrontCard({ entry, copy, lang, text, answer, locked, warned, scroll, onScroll, onPick, onSkip, onZoom, renderRow }) {
+      function FrontCard({ entry, copy, lang, text, answer, locked, warned, scroll, onScroll, onPick, onSkip, onZoom, renderRow, field }) {
         return h('article', { className: C.layer + ' ' + C.front, 'data-key': entry.key, [A.kind]: entry.kind, [A.side]: LAYOUT.side.left, [HOOK.card]: entry.key, [HOOK.front]: true },
           h(Tab, { entry, copy, title: entry.title }),
           h('div', { className: C.body },
             h('div', { className: C.scrollWrap },
               h('div', { ref: scroll, className: C.scroll, onScroll, [ASKS_UI.scrollHook]: true },
                 h(Message, { entry, copy, lang, onZoom }, entry.row ? renderRow(entry.row) : null),
-                entry.answerable ? h(AnswerBlock, { entry, copy, text, answer, locked, warned, onPick, onSkip }) : null))))
+                entry.answerable ? h(AnswerBlock, { entry, copy, text, answer, locked, warned, onPick, onSkip, field }) : null))))
       }
 
       /**
