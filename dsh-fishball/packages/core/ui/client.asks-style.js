@@ -37,11 +37,11 @@ window.__ModuleLoader__.load({
       const css = [
         // Surfaces (v3 ①): the window one step off the page, cards one step lighter than the window, and
         // an edge that differs from both, mixed from DSH's own tokens so both themes follow.
-        `.${C.seat},.${C.pile}{--fb-sheet:color-mix(in srgb,var(--dsw-alias-bg-base) 94%,var(--dsw-alias-label-primary));--fb-card:var(--dsw-specific-input-major);--fb-edge-base:color-mix(in srgb,var(--dsw-alias-bg-base) 80%,var(--dsw-alias-label-primary));--fb-lift:rgba(0,0,0,.2);--fb-ease:cubic-bezier(.2,0,0,1);--fb-t:180ms;--fb-ok:var(--dsw-alias-state-success-primary);--fb-hover-lift:${HOVER.lift}px;--fb-hover-ms:${HOVER.ms}ms;--fb-img-max:${IMAGE.maxH.wide}px}`,
+        `.${C.seat},.${C.pile}{--fb-sheet:color-mix(in srgb,var(--dsw-alias-bg-base) 94%,var(--dsw-alias-label-primary));--fb-card:var(--dsw-specific-input-major);--fb-edge-base:color-mix(in srgb,var(--dsw-alias-bg-base) 80%,var(--dsw-alias-label-primary));--fb-lift:var(--dsw-alias-bg-mask-1);--fb-ease:cubic-bezier(.2,0,0,1);--fb-t:180ms;--fb-ok:var(--dsw-alias-state-success-primary);--fb-hover-lift:${HOVER.lift}px;--fb-hover-ms:${HOVER.ms}ms;--fb-img-max:${IMAGE.maxH.wide}px}`,
         `.${C.seat} *,.${C.seat} *::before,.${C.seat} *::after,.${C.pile} *{box-sizing:border-box}`,
         ...kindRules,
         // The closed pile: one line above the composer, little folder tabs peeking above it.
-        `.${C.pile}{position:relative;display:flex;align-items:center;gap:8px;width:100%;height:40px;margin:9px 0 0;padding:0 6px 0 8px;border:1px solid var(--fb-edge-base);border-radius:12px;background:var(--fb-card);box-shadow:0 4px 14px rgba(0,0,0,.05);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-strong-13);text-align:start;cursor:pointer}`,
+        `.${C.pile}{position:relative;display:flex;align-items:center;gap:8px;width:100%;height:40px;margin:9px 0 0;padding:0 6px 0 8px;border:1px solid var(--fb-edge-base);border-radius:12px;background:var(--fb-card);box-shadow:var(--dsw-shadow-lv2);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-strong-13);text-align:start;cursor:pointer}`,
         `.${C.pile}:hover{background:var(--dsw-alias-bg-layer-2)}`,
         `.${C.pile}:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-alias-state-business-primary);outline-offset:2px}`,
         `.${C.miniTabs}{position:absolute;left:14px;top:-9px;display:flex;gap:4px}`,
@@ -127,18 +127,18 @@ window.__ModuleLoader__.load({
         `.${C.message}{display:flex;flex-direction:column;gap:10px;padding:12px 16px}`,
         `.${C.meta}{display:flex;align-items:flex-start;gap:8px}`,
         `.${C.chips}{flex:1;display:flex;flex-wrap:wrap;gap:4px 6px}`,
-        `.${C.chip}{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:10px;background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12)}`,
+        `.${C.chip}{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:10px;background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12)}`,
         `.${C.chip}.${C.shield}{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 16%,transparent);color:var(--dsw-alias-state-warn-label);font-weight:600}`,
         `.${C.time}{flex:none;margin-inline-start:auto;padding-top:1px;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums}`,
-        `.${C.context},.${C.detail}{margin:0;padding:10px 12px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xs-13);overflow-wrap:anywhere}`,
+        `.${C.context},.${C.detail}{margin:0;padding:10px 12px;border-radius:var(--dsw-radius-sm);background:var(--dsw-specific-selector);color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xs-13);overflow-wrap:anywhere}`,
         // v9 ②: an image is never wider than the card nor taller than the cap; its width/height attributes
         // reserve its box before it loads, so nothing jumps when it arrives.
         `.${C.figure}{margin:8px 0;display:flex;flex-direction:column;align-items:flex-start;gap:4px}`,
         `.${C.figure} button{display:block;max-width:100%;padding:0;border:0;background:none;cursor:zoom-in}`,
         `.${C.figure} img{display:block;width:auto;height:auto;max-width:100%;max-height:var(--fb-img-max);border-radius:6px;background:var(--dsw-alias-bg-layer-3);box-shadow:0 0 0 1px var(--dsw-alias-border-l3)}`,
         `.${C.figure} figcaption{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12)}`,
-        `.${C.viewer}{position:absolute;inset:0;z-index:90;display:grid;place-items:center;padding:24px;border:0;background:rgba(10,12,16,.78);cursor:zoom-out}`,
-        `.${C.viewer} img{display:block;max-width:100%;max-height:100%;border-radius:8px;box-shadow:0 18px 50px rgba(0,0,0,.45)}`,
+        `.${C.viewer}{position:absolute;inset:0;z-index:90;display:grid;place-items:center;padding:24px;border:0;background:var(--dsw-alias-bg-mask-photo);cursor:zoom-out}`,
+        `.${C.viewer} img{display:block;max-width:100%;max-height:100%;border-radius:8px;box-shadow:var(--dsw-shadow-lv3)}`,
         `.${C.answer}{margin-top:auto;display:grid;gap:8px;padding:10px 16px;border-top:1px solid color-mix(in srgb,var(--fb-edge) 55%,transparent);background:color-mix(in srgb,var(--fb-kind) 3%,var(--fb-surf));border-radius:0 0 13px 13px}`,
         `.${C.qLine}{display:flex;gap:8px;align-items:baseline}`,
         `.${C.qText}{flex:1;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:var(--dsw-font-s-strong-14)}`,
@@ -178,7 +178,9 @@ window.__ModuleLoader__.load({
         '@media (pointer:coarse){.' + C.cmpCard + '{font-size:max(16px,var(--dsh-content-font-size,14px))}}',
         `.${C.cmpScroll}{max-height:var(--dsh-composer-text-max-height,336px);overflow-y:auto;margin-right:4px}`,
         `.${C.cmpInput}{display:block;box-sizing:border-box;width:100%;min-height:36px;margin:0;padding:4px 8px 0 14px;border:0;outline:none;resize:none;overflow:hidden;background:none;font-family:var(--dsw-font-family);font-size:inherit;line-height:inherit;white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;color:var(--dsw-alias-label-primary);caret-color:var(--dsw-alias-state-business-primary)}`,
-        `.${C.cmpInput}::placeholder{color:var(--dsw-alias-label-caption);opacity:1}`,
+        // UI-FIX-F (kept): DSH's caption ink is under 4.5:1 on the input fill, so the copy's hint uses the
+        // secondary label, as the old answer boxes did; typed text stays primary, so it still reads as a hint.
+        `.${C.cmpInput}::placeholder{color:var(--dsw-alias-label-secondary);opacity:1}`,
         `.${C.cmpInput}:disabled{color:var(--dsw-alias-label-tertiary);cursor:not-allowed}`,
         `.${C.cmpRow}{display:flex;align-items:center;justify-content:flex-end;gap:12px;padding:2px 8px 6px;min-width:0}`,
         `.${C.cmpPrimary}{display:grid;place-items:center;flex:none;width:34px;height:34px;border:none;border-radius:999px;background:var(--dsw-alias-button-info-fill);color:var(--dsw-alias-label-on-color);cursor:pointer;transition:background-color 100ms ease;transform:translateY(-2px)}`,

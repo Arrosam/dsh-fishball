@@ -51,6 +51,9 @@ window.__ModuleLoader__.load({
       ctx.effect(() => ctx.slots.inject(ASKS_UI.seat.slot, () => {
         let manager = null
         let dispose = null
+        // Follows the deck's open state only: the manager's id is read from the last frame the opening view
+        // drew (the page keeps its one Fishball connection only while a view reads it, never for this
+        // watcher). A window whose manager changed closes itself (client.asks-deck.js).
         const sync = () => {
           const id = deck.stream.get().frame.managerSessionId
           const want = deck.store.get().open && typeof id === 'string' ? id : null
@@ -66,9 +69,8 @@ window.__ModuleLoader__.load({
           }, Seat)
         }
         const offStore = deck.store.subscribe(sync)
-        const offStream = deck.stream.subscribe(sync)
         sync()
-        return () => { offStore(); offStream(); dispose?.() }
+        return () => { offStore(); dispose?.() }
       }), 'fishball asks: deck')
     }
 

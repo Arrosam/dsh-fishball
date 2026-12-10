@@ -225,9 +225,11 @@ window.__ModuleLoader__.load({
         return function FishballAsks({ sessionId }) {
           const lang = kit.useLang(deck.ctx)
           const copy = COPY[lang]
-          useDeckSync(deck)
           const { frame, health } = useFrame(deck)
           const state = useStore(deck)
+          // After the view's own frame subscription: the first subscriber is the one told that a
+          // re-opened stream reads stale (kit topicStream), and that must be what this view draws.
+          useDeckSync(deck)
           const live = health === kit.HEALTH.live && frame !== NO_FRAME && frame.managerSessionId != null
           const entries = React.useMemo(() => entriesOf(frame, sessionId), [frame, sessionId])
           const own = Boolean(sessionId) && sessionId === frame.managerSessionId
@@ -279,12 +281,14 @@ window.__ModuleLoader__.load({
           const sessionId = matched?.sessionId ?? current
           const lang = kit.useLang(deck.ctx)
           React.useEffect(() => deck.setLang(lang), [lang])
-          useDeckSync(deck)
           const copy = COPY[lang]
           const { frame, health } = useFrame(deck)
           const state = useStore(deck)
+          useDeckSync(deck)
           const entries = React.useMemo(() => entriesOf(frame, sessionId), [frame, sessionId])
           const shown = shownEntries(deck, state, entries)
+          // The manager moved to another conversation (history trim): this window closes; the pile there reopens it.
+          React.useEffect(() => { if (frame.managerSessionId != null && frame.managerSessionId !== sessionId) deck.store.set({ open: false }) }, [frame.managerSessionId, sessionId])
           const { sending } = kit.usePress(deck.presses, ASKS_UI.sendKey)
           const stale = health !== kit.HEALTH.live
           const locked = stale || sending
