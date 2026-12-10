@@ -15,10 +15,9 @@ const MAIL_GUARD = Object.freeze({
 
 /**
  * SEC M-1 (security review 2026-12-08): the durable mark that a conversation held an admitted mail notice. History
- * rotation (history/successor-events.js) drops a compacted notice but carries the model-written checkpoint, which
- * may restate the notice's sender-chosen text; it writes this record into the successor whenever the frozen log
- * held a notice or this record, so the guard below stays in force across every later rotation. Only a conversation
- * that never held mail (a fresh one, not a successor) has no guard: the same condition as before rotation existed.
+ * trim, now withdrawn (DESIGN §39), wrote it into a successor whose frozen log held a notice or this record: the
+ * successor carried the model-written checkpoint, which may restate the notice's sender-chosen text. Nothing writes
+ * it any more, but such a successor may still be the manager, so the guard below still keys on it.
  */
 export const MAIL_EXPOSURE = Object.freeze({ type: 'plugin:fishball/mail-exposure', data: Object.freeze({}) })
 
@@ -31,10 +30,10 @@ function isMailNotice(event) {
   return event.type === HOST.userMessage && isMailNoticeMessage(event.data)
 }
 
-/** An admitted mail notice, or the mark a rotation carried for one (MAIL_EXPOSURE). */
+/** An admitted mail notice, or the mark an earlier build's rotation carried for one (MAIL_EXPOSURE). */
 const isMailExposure = (event) => event.type === MAIL_EXPOSURE.type || isMailNotice(event)
 
-/** Whether a session log exposes its agent to mail: what the guard keys on, and what rotation carries. */
+/** Whether a session log exposes its agent to mail: what the guard keys on. */
 export const holdsMailExposure = (events) => events.some(isMailExposure)
 
 /** The Agent owns this guard, not the amenity: an older admitted notice can be replayed after either restarts. */
