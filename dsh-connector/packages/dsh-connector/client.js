@@ -131,8 +131,8 @@ window.__ModuleLoader__.load({
       Object.freeze({ field: 'approvalPendingPerClient', k: 'cn.limit.approvalPending' }),
     ])
     /**
-     * Tool override rows (docs/design/override-name-shadowing UI.md §2.2): the states of src/overrides
-     * OVERRIDE_STATE, each with its StateLine tone; `active` uses the kit's word, the others this page's.
+     * Tool override rows (docs/design/override-name-shadowing UI.md §2.2): the states of src/contrib
+     * constants.js SHADOW.state, each with its StateLine tone; `active` uses the kit's word, the others this page's.
      * The built-in row's sub line names the connector's package, which owns the built-in tools.
      */
     const OVERRIDE = Object.freeze({

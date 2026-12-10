@@ -12,12 +12,10 @@
  * `createToolOverrides({contributions})` → `{service, provide, list}`. It has no `close`: the
  * registry closes with `contributions.provide`'s effect.
  */
-import { HOST, SHADOW } from '../contrib/constants.js'
+import { HOST } from '../contrib/constants.js'
 import { LABEL, OVERRIDES_API, SERVICE_REUSED } from './constants.js'
 
 export { OVERRIDES_API } from './constants.js'
-/** A row's state in the owner's view (settings state `overrides`). */
-export const OVERRIDE_STATE = SHADOW.state
 
 /** @param deps.contributions - src/contrib's createContributions result (its `shadows`) */
 export function createToolOverrides({ contributions }) {
