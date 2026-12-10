@@ -193,14 +193,29 @@ window.__ModuleLoader__.load({
           // Nothing left to answer here (answered elsewhere, withdrawn): the window closes.
           if (state.open && visibleOrder(state).length === 0 && !state.sentNote) store.set({ open: false })
         }
-        /** The controller owns the frame → store sync for both slot trees; returns its disposer. */
-        const start = () => { const off = stream.subscribe(follow); follow(); return off }
+        /**
+         * The controller owns the frame → store sync for both slot trees, but only while one of them is
+         * mounted: the page keeps one Fishball connection only while a view reads it (kit's page stream,
+         * CONN-*). Each mounted view holds a reference; the last one to leave releases the subscription.
+         */
+        let readers = 0
+        let release = null
+        function hold() {
+          readers += 1
+          if (readers === 1) { release = stream.subscribe(follow); follow() }
+          return () => {
+            readers -= 1
+            if (readers === 0) { release?.(); release = null }
+          }
+        }
 
         const setLang = (next) => { lang = next }
-        return Object.freeze({ ctx, setLang, stream, store, presses, view, visibleOrder, draftOf, start, clearHover, rotate, capture, skip, sendAnswered, pick, setDraft, open, close })
+        return Object.freeze({ ctx, setLang, stream, store, presses, view, visibleOrder, draftOf, hold, clearHover, rotate, capture, skip, sendAnswered, pick, setDraft, open, close })
       }
 
       const useStore = (deck) => React.useSyncExternalStore(deck.store.subscribe, deck.store.get)
+      /** A mounted view keeps the deck following the frames (see `hold`). */
+      const useDeckSync = (deck) => React.useEffect(deck.hold, [])
       const useFrame = (deck) => React.useSyncExternalStore(deck.stream.subscribe, deck.stream.get)
       /** The entries in the deck's order, without the ones in flight. */
       const shownEntries = (deck, state, entries) => deck.visibleOrder(state).map((key) => entries.find((entry) => entry.key === key)).filter(Boolean)
@@ -210,6 +225,7 @@ window.__ModuleLoader__.load({
         return function FishballAsks({ sessionId }) {
           const lang = kit.useLang(deck.ctx)
           const copy = COPY[lang]
+          useDeckSync(deck)
           const { frame, health } = useFrame(deck)
           const state = useStore(deck)
           const live = health === kit.HEALTH.live && frame !== NO_FRAME && frame.managerSessionId != null
@@ -263,6 +279,7 @@ window.__ModuleLoader__.load({
           const sessionId = matched?.sessionId ?? current
           const lang = kit.useLang(deck.ctx)
           React.useEffect(() => deck.setLang(lang), [lang])
+          useDeckSync(deck)
           const copy = COPY[lang]
           const { frame, health } = useFrame(deck)
           const state = useStore(deck)
