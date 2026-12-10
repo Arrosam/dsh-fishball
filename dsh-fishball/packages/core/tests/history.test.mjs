@@ -27,6 +27,7 @@ import { registerT9FlushCases } from './history/t9-flush.mjs'
 import { registerMailGuardCases } from './history/t9-mailguard.mjs'
 import { registerArchiveTitleCases } from './history/q6-archive-title.mjs'
 import { registerSuccessorStateCases } from './history/q11-successor-state.mjs'
+import { registerT10GuardCases } from './history/t10-guards.mjs'
 import { registerOccurrenceCases } from './history/t10-occ.mjs'
 import { registerCardCases } from './history/t10-card.mjs'
 import { registerKeepCases } from './history/t11-keep.mjs'
@@ -58,6 +59,7 @@ registerT9FlushCases()
 registerMailGuardCases()
 registerArchiveTitleCases()
 registerSuccessorStateCases()
+registerT10GuardCases()
 registerOccurrenceCases()
 registerCardCases()
 registerKeepCases()
