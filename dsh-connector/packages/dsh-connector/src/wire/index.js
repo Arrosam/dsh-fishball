@@ -30,6 +30,7 @@
 import { spawn } from 'node:child_process'
 import { createSocket } from 'node:dgram'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import http from 'node:http'
 import https from 'node:https'
 import { hostname, networkInterfaces, tmpdir } from 'node:os'
 import { resolve } from 'node:path'
@@ -48,7 +49,7 @@ import { createCoreTools } from '../mcp/tools/index.js'
 import { createToolOverrides } from '../overrides/index.js'
 import { openPairStore } from '../pairs/index.js'
 import {
-  createMdnsResponder, createPairingCodes, createPairingExchange, createPhone, createPhoneLink, createPhoneRedemption, createRelayLink,
+  createMdnsResponder, createPairingCodes, createPairingExchange, createPhone, createPhoneLink, createPhoneRedemption, createTunnelOrigin,
   createRequestMarks, createTunnel, openPhoneIdentity, phoneAwareGate,
 } from '../phone/index.js'
 import { createRevocation } from '../revocation/index.js'
@@ -311,7 +312,7 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
         [PATHS.pairExchange, exchangeRoute.handler],
       ]),
       mdns: createMdnsResponder({ createSocket, logger }),
-      createRelay: (options) => createRelayLink({ WebSocket: globalThis.WebSocket, ...options, logger }),
+      createOrigin: (options) => createTunnelOrigin({ createServer: http.createServer, ...options }),
       facts: Object.freeze({ approvalPort, now: facts.now }), logger,
     })
     phone = createPhone({

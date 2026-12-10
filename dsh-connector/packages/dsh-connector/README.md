@@ -162,9 +162,12 @@ spaces. A whitespace-only setting counts as unset.
 Settings for pairing the Fishball phone app (see [Pair a phone](#pair-a-phone)). All are optional.
 
 - **Connection** (`phone.connection`): `auto` (default), `lan` or `internet`; see [Pair a phone](#pair-a-phone).
-- **Relay URL** (`phone.relayUrl`): a `wss://` relay for phones on other networks. Empty: the built-in relay, when there is one.
+- **Tunnel hostname** (`phone.tunnelHostname`): the hostname your Cloudflare **named** tunnel
+  publishes for phones on other networks (a bare name such as `phone.example.com`; see
+  [Internet through a Cloudflare tunnel](#internet-through-a-cloudflare-tunnel)). Empty: same Wi-Fi only.
+- **Tunnel credentials file** and **cloudflared**: below; the Internet path needs the credentials file too.
 
-The tunnel fields below are for reaching DSH's own listener through Cloudflare and are not needed to pair:
+The Public MCP URL is for reaching DSH's own listener through Cloudflare (the older M3 way) and is not needed to pair:
 
 - **Public MCP URL** (`phone.publicMcpUrl`): `https://<public host>/api/agent/mcp`. Only an
   `https` URL with exactly that path and no query, fragment or user name counts; anything else is
@@ -175,17 +178,19 @@ The tunnel fields below are for reaching DSH's own listener through Cloudflare a
   secret stays in that file and never enters DSH's settings.
 - **cloudflared** (`phone.cloudflared`): the program to run. Empty: `cloudflared` from `PATH`.
 
-**The tunnel.** The connector runs `cloudflared` itself while the Public MCP URL is valid, a
-credentials file is set and at least one switched-on phone token exists (made by **Pair phone**,
-scanned or not). It writes a private config that publishes only these paths on the public host and
-answers every other path 404, so DSH's own pages and the approval port are never on it:
-`/api/agent/mcp`, `/api/agent/oauth/token`, `/api/agent/oauth/ticket`,
+**The tunnel.** The connector runs one `cloudflared` itself while a credentials file is set and
+something needs it: the Internet path (a valid **Tunnel hostname**, **Connection** Automatic or
+Internet, and a paired phone or a valid pairing code) and/or the older Public MCP URL (valid, with a
+switched-on phone token). It writes a private config that publishes only the phone's paths and
+answers every other path 404, so DSH's own pages and the approval port are never on it: on the
+tunnel hostname, `/v1/connect` (the phone's WebSocket, to the connector's loopback tunnel origin);
+on the Public MCP URL's host, `/api/agent/mcp`, `/api/agent/oauth/token`, `/api/agent/oauth/ticket`,
 `/.well-known/oauth-protected-resource/api/agent/mcp` and
-`/.well-known/oauth-authorization-server/api/agent/oauth`. cloudflared forwards the public `Host`
-unchanged. If cloudflared stops, the connector starts it again after 1 second, then waits twice as
+`/.well-known/oauth-authorization-server/api/agent/oauth` (to DSH's listener; cloudflared forwards
+the public `Host` unchanged). It never reads or changes `~/.cloudflared/config.yml`. If cloudflared stops, the connector starts it again after 1 second, then waits twice as
 long each time, up to 60 seconds; after a run of 60 seconds the wait starts again at 1 second. A
-settings change restarts it with the new values. When the last phone token is switched off or
-deleted, or the settings are cleared, the connector stops it (`SIGTERM`, then `SIGKILL` after 5
+settings change restarts it with the new values. When nothing needs it any more (the last phone token
+switched off or deleted and no code left, or the settings cleared), the connector stops it (`SIGTERM`, then `SIGKILL` after 5
 seconds). If DSH exits without unloading the connector, the connector kills cloudflared on the way
 out; if DSH itself is killed (`SIGKILL`), cloudflared is left running and must be stopped by hand.
 The card shows the tunnel's state: off, starting, connected, restarting or failed (with
@@ -307,12 +312,11 @@ on first use; the QR carries the certificate key's fingerprint, and the app trus
 **Advanced → Phone → Connection** chooses the way:
 
 - **Automatic** (default): the same Wi-Fi first (every IPv4 address of this computer is in the QR,
-  and the app tries them all at once), the internet relay when that fails.
+  and the app tries them all at once), the internet (Cloudflare tunnel) when that fails.
 - **Same Wi-Fi**: the local network only. After a network change the app finds this computer
   again over mDNS (`_fishball._tcp`) without a new scan.
-- **Internet**: a relay that both sides dial out to; it carries only encrypted bytes. The relay is
-  used when **Relay URL** is set or a built-in relay exists (none is deployed yet), so until then
-  **Internet** has no way to pair and **Automatic** means the same Wi-Fi.
+- **Internet**: through your Cloudflare named tunnel only; nothing listens on the LAN. It needs a
+  one-time setup (below); until then **Internet** has no way to pair and **Automatic** means the same Wi-Fi.
 
 **Firewall.** The first time the listener opens, macOS or Windows may ask whether to allow incoming
 connections. If you deny it, the phone cannot reach this computer over Wi-Fi and the computer cannot
@@ -334,12 +338,38 @@ phone token and no unused code is left, the phone listener closes.
 400 `invalid_request` (no code), 401 `invalid_client` (no valid id), 400 `invalid_grant` (an
 unknown, used or expired code, counted like a wrong token; or `id-taken`, not counted). From then
 on it renews hourly with client credentials at `/api/agent/oauth/token` on the same listener, with
-`resource` = the MCP URL of the endpoint in use, and sends no `Origin`. Over the relay the `Host` is
-`<id>.fishball.invalid`.
+`resource` = the MCP URL of the endpoint in use, and sends no `Origin`. For `relay@wss://<host>` it
+opens a WebSocket to `wss://<host>/v1/connect?id=<id>` (no `Origin`), runs the same pinned TLS
+inside its binary messages, and sends `Host: <id>.fishball.invalid`.
 
-The older route `/api/agent/oauth/ticket` and the **Public MCP URL** / tunnel settings stay for a
-phone reaching DSH's own listener through a Cloudflare tunnel; they are optional and no longer
-needed to pair.
+### Internet through a Cloudflare tunnel
+
+The phone reaches this computer from other networks through a Cloudflare **named** tunnel (free on
+Cloudflare's Zero Trust free plan) on a domain you have on Cloudflare. A quick tunnel
+(`trycloudflare.com`, no account) is not supported: its address changes every time cloudflared
+starts, and a paired phone would lose this computer.
+
+Cloudflare sees only encrypted bytes: the phone's TLS runs inside the WebSocket and is pinned to the
+connector's own key, not to Cloudflare's certificate. The connector's tunnel origin listens on
+`127.0.0.1` only (no firewall prompt) and accepts only `/v1/connect` with this DSH's instance id.
+
+One-time setup, on the computer that runs DSH (`cloudflared` installed and logged in with
+`cloudflared tunnel login` for your domain):
+
+1. `cloudflared tunnel create fishball-phone`: writes `~/.cloudflared/<tunnel id>.json`. Use a tunnel
+   of its own: two cloudflareds running one tunnel with different configs would share its traffic.
+2. `cloudflared tunnel route dns fishball-phone phone.example.com`: the hostname, on your domain.
+3. In **Advanced → Phone**: **Tunnel hostname** `phone.example.com`, **Tunnel credentials file**
+   `~/.cloudflared/<tunnel id>.json`, **Connection** Automatic (or Internet).
+4. Press **Pair phone**: the QR now also lists `relay@wss://phone.example.com`, and the card shows
+   "Cloudflare tunnel connected" once cloudflared is up.
+
+The connector runs `cloudflared tunnel run` itself with a generated config; your
+`~/.cloudflared/config.yml` and your other tunnels are not touched. WebSockets must be enabled for
+the zone (Cloudflare dashboard → Network → WebSockets; on by default).
+
+The older route `/api/agent/oauth/ticket` and the **Public MCP URL** stay for a phone reaching
+DSH's own listener through a Cloudflare tunnel; they are optional and no longer needed to pair.
 
 ## Session routing
 

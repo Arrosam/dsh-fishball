@@ -99,9 +99,10 @@ export const TUNNEL = Object.freeze({
 
 /**
  * The generated cloudflared config (YAML; every value written as a JSON string, which is a valid
- * YAML double-quoted scalar). Ingress publishes only the phone's paths on the public host and
- * answers everything else 404 (design §3.2): DSH's own UI and the approval port are never routed.
- * `noTLSVerify` is set only when DSH's listener is TLS, and only for the loopback hop to it.
+ * YAML double-quoted scalar). Ingress publishes only the phone's paths (zero-config-pairing.md §6:
+ * the tunnel origin's WebSocket path; M3 §3.2: its paths on DSH's listener) and answers everything
+ * else 404: DSH's own UI and the approval port are never routed. `noTLSVerify` is set only for a TLS
+ * origin (DSH's listener when it is TLS), and only for the loopback hop to it.
  */
 export const TUNNEL_CONFIG = Object.freeze({
   tunnel: 'tunnel',
@@ -264,31 +265,104 @@ export const MDNS = Object.freeze({
 })
 
 /**
- * The relay link (design §6.4). `defaultUrl` is empty until the Fishball relay service is deployed
- * (design O2): until then a relay runs only with `phone.relayUrl` set.
+ * The Internet path (design §6, owner 2026-12-10: “用 Cloudflare 免费隧道”): a Cloudflare **named** tunnel,
+ * run by the supervised cloudflared (TUNNEL), publishes one path on the owner's tunnel hostname and
+ * sends it to this loopback-only WebSocket origin. Each phone WebSocket carries the phone's TLS,
+ * pinned to this instance's key, and is handed to the phone listener as one more connection, so
+ * Cloudflare sees only ciphertext. Loopback only: no firewall prompt, nothing on the LAN.
+ * - `path`, `query.id`: the phone dials `wss://<hostname><path>?id=<instance id>` (the QR's
+ *   `relay@wss://<hostname>`, the phone contract unchanged from the relay design);
+ * - `endpointScheme`: the QR's relay base URL is this scheme + the tunnel hostname;
+ * - `serviceScheme`: cloudflared reaches the origin in plain HTTP on loopback (the bytes inside are TLS).
  */
-export const RELAY = Object.freeze({
-  defaultUrl: '',
-  schemes: Object.freeze(['wss:']),
-  path: Object.freeze({ host: '/v1/host', accept: '/v1/accept', connect: '/v1/connect' }),
-  query: Object.freeze({ id: 'id', stream: 'stream' }),
-  message: Object.freeze({ challenge: 'challenge', hello: 'hello', ready: 'ready', open: 'open' }),
-  field: Object.freeze({ type: 't', nonce: 'nonce', spki: 'spki', sig: 'sig', stream: 'stream' }),
-  signedPrefix: 'fishball-relay-host-v1:',
-  signedSeparator: ':',
-  binaryType: 'arraybuffer',
-  /** ECDSA signature encoding of the hello (DER), as design §6.4 states for the relay. */
-  signatureEncoding: 'der',
-  /** Streams accepted at once: far above one phone's needs, a bound on a misbehaving relay. */
-  maxStreams: 32,
-  /** A write waits while the socket holds more than this, checking every `drainPollMs`. */
-  sendBufferBytes: 1048576,
-  drainPollMs: 10,
-  /** WebSocket readyState OPEN: past it (closing, closed) a write no longer waits. */
-  openState: 1,
-  backoff: Object.freeze({ firstMs: 1000, factor: 2, maxMs: 60000 }),
-  /** A relay base URL must not carry a comma: it is one item of the QR's comma-joined list. */
-  forbiddenChar: ',',
+export const TUNNEL_ORIGIN = Object.freeze({
+  bindHost: '127.0.0.1',
+  anyPort: 0,
+  path: '/v1/connect',
+  query: Object.freeze({ id: 'id' }),
+  endpointScheme: 'wss://',
+  serviceScheme: 'http://',
+  portSeparator: ':',
+  upgradeEvent: 'upgrade',
+  listeningEvent: 'listening',
+  errorEvent: 'error',
+  closeEvent: 'close',
+  dataEvent: 'data',
+  endEvent: 'end',
+  /**
+   * WebSockets open at once: far above one phone's needs (the removed relay's cap), a bound on a
+   * stranger who knows the hostname and the id.
+   */
+  maxSockets: 32,
+  /** A browser always sends `Origin` on a WebSocket; the phone never does (design §3.3's rule). */
+  originHeader: 'origin',
+})
+
+/**
+ * RFC 6455, server side, as far as the origin needs it (Node has a WebSocket client but no server,
+ * and the connector adds no dependency for this, as for its certificate writer): binary and
+ * continuation frames are one byte stream (message boundaries mean nothing to TLS), ping is answered,
+ * close is echoed, text and unknown opcodes end the socket. `pingIntervalMs`: the origin pings every
+ * WebSocket on this period (busy or not: simpler, and a ping is 2 bytes) so Cloudflare's edge does not
+ * drop a quiet long-lived MCP listen stream (its idle limit is ~100 s).
+ */
+export const WEBSOCKET = Object.freeze({
+  guid: '258EAFA5-E914-47DA-95CA-C5AB0DC85B11',
+  version: '13',
+  acceptHash: 'sha1',
+  keyEncoding: 'base64',
+  keyBytes: 16,
+  header: Object.freeze({ upgrade: 'upgrade', version: 'sec-websocket-version', key: 'sec-websocket-key' }),
+  upgradeToken: 'websocket',
+  getMethod: 'GET',
+  switching: 'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ',
+  headEnd: '\r\n\r\n',
+  /** A refused upgrade: the status line, then the connection is closed. */
+  refusal: Object.freeze({ notFound: 'HTTP/1.1 404 Not Found', badRequest: 'HTTP/1.1 400 Bad Request', forbidden: 'HTTP/1.1 403 Forbidden', busy: 'HTTP/1.1 503 Service Unavailable' }),
+  /** Header lists (`Upgrade: websocket, …`) are comma-separated. */
+  listSeparator: ',',
+  refusalTail: '\r\nConnection: close\r\nContent-Length: 0\r\n\r\n',
+  opcode: Object.freeze({ continuation: 0x0, text: 0x1, binary: 0x2, close: 0x8, ping: 0x9, pong: 0xa }),
+  fin: 0x80,
+  rsvMask: 0x70,
+  opcodeMask: 0x0f,
+  maskBit: 0x80,
+  lengthMask: 0x7f,
+  length16: 126,
+  length64: 127,
+  /** The largest length the 16-bit form carries. */
+  maxLength16: 0xffff,
+  maskKeyBytes: 4,
+  /** Control frames carry at most 125 bytes (RFC 6455 §5.5). */
+  maxControlBytes: 125,
+  /** One frame's payload limit: far above a TLS record (16 KiB + overhead), a bound on a bad peer. */
+  maxFrameBytes: 1048576,
+  /** `reserved`: codes never sent in a close frame (RFC 6455 §7.4.1); `max`: the highest code a frame may carry. */
+  closeCode: Object.freeze({ normal: 1000, protocol: 1002, unsupported: 1003, tooBig: 1009, reserved: Object.freeze([1004, 1005, 1006, 1015]), max: 4999 }),
+  pingIntervalMs: 30000,
+})
+
+/**
+ * The tunnel hostname setting (`phone.tunnelHostname`): a DNS name of at least two labels, each 1–63
+ * of `[a-z0-9-]` not starting or ending with `-`, at most 253 characters; compared lowercase.
+ */
+export const TUNNEL_HOSTNAME = Object.freeze({
+  maxLength: 253,
+  minLabels: 2,
+  labelSeparator: '.',
+  label: /^(?!-)[a-z0-9-]{1,63}(?<!-)$/,
+})
+
+/**
+ * The phone link's Internet state (LINK_STATE) from the supervised cloudflared's (TUNNEL_STATE),
+ * while the origin is bound: the phone reaches this computer only once the tunnel is connected.
+ */
+export const TUNNEL_LINK_STATE = Object.freeze({
+  [TUNNEL_STATE.off]: LINK_STATE.starting,
+  [TUNNEL_STATE.starting]: LINK_STATE.starting,
+  [TUNNEL_STATE.connected]: LINK_STATE.on,
+  [TUNNEL_STATE.restarting]: LINK_STATE.failed,
+  [TUNNEL_STATE.failed]: LINK_STATE.failed,
 })
 
 /** Log lines (`logger.warn(LOG.format, line, code)`): codes only, never a path, a host or cloudflared output. */
@@ -299,6 +373,6 @@ export const LOG = Object.freeze({
   syncFailed: 'phone pairing: the tunnel could not follow the new phone entry',
   lanFailed: 'phone listener: the LAN bind failed',
   mdnsFailed: 'phone listener: mDNS is unavailable',
-  relayDown: 'phone relay: the link is down; retrying',
+  originFailed: 'phone tunnel: the loopback origin could not listen',
   exchangeRollbackFailed: 'phone pairing: removing the entry of a failed exchange failed',
 })

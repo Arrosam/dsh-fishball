@@ -4,10 +4,11 @@
  * ways it is reached, per connection mode (CONNECTION_MODE, MODE_USES):
  * - LAN: bound on all IPv4 interfaces at the stored port (the OS picks the first; a taken port is
  *   replaced and stored), announced over mDNS, addresses re-read every PHONE_LISTENER.addressRefreshMs;
- * - relay: an outbound relay link whose streams are fed to the same server.
+ * - Internet: a loopback tunnel origin (./tunnel-origin.js) that the supervised Cloudflare tunnel
+ *   publishes; each phone WebSocket it accepts is fed to the same server.
  *
- * `createPhoneLink(deps)` → `{configure(plan | undefined), endpoints(), gate(), identity(), status(), close()}`;
- * `plan` = `{mode, relayUrl}` (relayUrl: a usable URL or null). Every change runs on one serial chain.
+ * `createPhoneLink(deps)` → `{configure(plan | undefined), endpoints(), gate(), identity(), origin(), status(), close()}`;
+ * `plan` = `{mode, tunnelHost}` (tunnelHost: a usable tunnel hostname or null). Every change runs on one serial chain.
  */
 import { Socket } from 'node:net'
 import { HTTP_STATUS } from '../../mcp-schema/index.js'
@@ -16,7 +17,7 @@ import { URL_BASE } from '../mcp/http/constants.js'
 import { SILENT_LOGGER } from '../mcp/oauth/constants.js'
 import { serialChain } from '../serial.js'
 import { lanAddresses } from './addresses.js'
-import { ENDPOINT_TYPE, LINK_STATE, LOG, MODE_USES, PHONE_LISTENER, QR } from './constants.js'
+import { ENDPOINT_TYPE, LINK_STATE, LOG, MODE_USES, PHONE_LISTENER, QR, TUNNEL_ORIGIN } from './constants.js'
 import { phoneGateFor } from './gate.js'
 
 const sameList = (a, b) => a.length === b.length && a.every((value, index) => value === b[index])
@@ -36,18 +37,19 @@ function routeOf(routes, url) {
  * @param deps.marks - ./gate.js `createRequestMarks()`
  * @param deps.interfaces - node:os `networkInterfaces`
  * @param deps.mdns - ./mdns.js responder
- * @param deps.createRelay - `({url, identity, accept}) => relay link` (./relay.js)
+ * @param deps.createOrigin - `({instanceId, accept}) => tunnel origin` (./tunnel-origin.js)
  * @param deps.facts - `{approvalPort, now}` for the phone gate
  */
-export function createPhoneLink({ identity: identityStore, createServer, routes, marks, interfaces, mdns, createRelay, facts, timers = globalThis, logger = SILENT_LOGGER }) {
+export function createPhoneLink({ identity: identityStore, createServer, routes, marks, interfaces, mdns, createOrigin, facts, timers = globalThis, logger = SILENT_LOGGER }) {
   const chain = serialChain()
   let identity
   let server
   let mode = null
   let lan = lanAt(LINK_STATE.off)
-  /** Sockets the LAN bind accepted (relay streams are Duplexes, not sockets), ended when the bind closes. */
+  /** Sockets the LAN bind accepted (tunnel streams are Duplexes, not sockets), ended when the bind closes. */
   const lanSockets = new Set()
-  let relay
+  /** The bound tunnel origin and the hostname it is published on: `{origin, host}` or undefined. */
+  let internet
   let watch
   let gate
   let gateKey
@@ -84,7 +86,7 @@ export function createPhoneLink({ identity: identityStore, createServer, routes,
 
   /**
    * Stops listening on the LAN. Its open connections (an MCP listen stream lives an hour) are ended
-   * first, since `close()` waits for them and would hold the chain; relay streams are left alone.
+   * first, since `close()` waits for them and would hold the chain; tunnel streams are left alone.
    */
   async function closeLan() {
     for (const socket of lanSockets) socket.destroy()
@@ -133,19 +135,31 @@ export function createPhoneLink({ identity: identityStore, createServer, routes,
     lan = lanAt(LINK_STATE.off)
   }
 
-  function closeRelay() {
-    relay?.close()
-    relay = undefined
+  async function closeInternet() {
+    const current = internet
+    internet = undefined
+    await current?.origin.close()
   }
 
-  /** Hands a relay stream to the server; one that arrives after the server is gone is ended. */
+  /** Binds the tunnel origin (once; a new hostname keeps it: only the tunnel's ingress changes). */
+  async function openInternet(host) {
+    if (internet !== undefined) {
+      internet = Object.freeze({ ...internet, host })
+      return
+    }
+    const origin = createOrigin({ instanceId: identity.instanceId, accept })
+    await origin.listen()
+    internet = Object.freeze({ origin, host })
+  }
+
+  /** Hands a tunnel stream to the server; one that arrives after the server is gone is ended. */
   function accept(duplex) {
     if (server === undefined) duplex.destroy()
     else server.emit(PHONE_LISTENER.connectionEvent, duplex)
   }
 
   async function stop() {
-    closeRelay()
+    await closeInternet()
     await unbindLan()
     server?.closeAllConnections?.()
     server = undefined
@@ -163,19 +177,23 @@ export function createPhoneLink({ identity: identityStore, createServer, routes,
         lan = lanAt(LINK_STATE.failed)
       }
     } else await unbindLan()
-    const relayUrl = MODE_USES.relay.includes(plan.mode) ? plan.relayUrl : null
-    if (relay !== undefined && relay.url !== relayUrl) closeRelay()
-    if (relayUrl !== null && relay === undefined) relay = createRelay({ url: relayUrl, identity, accept })
+    const tunnelHost = MODE_USES.relay.includes(plan.mode) ? plan.tunnelHost : null
+    if (tunnelHost === null) return closeInternet()
+    try { await openInternet(tunnelHost) } catch (error) {
+      logger.warn(LOG.format, LOG.originFailed, diagnosticOf(error))
+      await closeInternet()
+    }
   }
 
-  const relayState = () => (relay?.status() ?? (mode !== null && MODE_USES.relay.includes(mode) ? LINK_STATE.unavailable : LINK_STATE.off))
+  /** The origin's side of the Internet state; ./index.js refines `on` by the tunnel's own state. */
+  const relayState = () => (internet !== undefined ? LINK_STATE.on : mode !== null && MODE_USES.relay.includes(mode) ? LINK_STATE.unavailable : LINK_STATE.off)
 
   return Object.freeze({
     configure: (plan) => chain(() => apply(plan)),
-    /** The QR's endpoints now (design §4): LAN first (the phone races them), then the relay. */
+    /** The QR's endpoints now (design §4): LAN first (the phone races them), then the tunnel (`relay@wss://<host>`). */
     endpoints() {
       const lanItems = lan.state === LINK_STATE.on ? lan.addresses.map((address) => ({ type: ENDPOINT_TYPE.lan, address: address + QR.hostPortSeparator + lan.port })) : []
-      return Object.freeze([...lanItems, ...(relay === undefined ? [] : [{ type: ENDPOINT_TYPE.relay, address: relay.url }])])
+      return Object.freeze([...lanItems, ...(internet === undefined ? [] : [{ type: ENDPOINT_TYPE.relay, address: TUNNEL_ORIGIN.endpointScheme + internet.host }])])
     },
     /** The phone gate for the current addresses (rebuilt only when they change). */
     gate() {
@@ -188,6 +206,8 @@ export function createPhoneLink({ identity: identityStore, createServer, routes,
       return gate
     },
     identity: () => identity,
+    /** The bound tunnel origin's cloudflared service (`http://127.0.0.1:<port>`) and hostname, or undefined. */
+    origin: () => (internet === undefined ? undefined : Object.freeze({ service: internet.origin.service(), host: internet.host })),
     status: () => Object.freeze({
       open: server !== undefined,
       lan: Object.freeze({ state: lan.state, port: lan.port, addresses: lan.addresses }),

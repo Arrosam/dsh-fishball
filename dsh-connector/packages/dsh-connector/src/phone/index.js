@@ -1,15 +1,18 @@
 /**
  * Phone pairing, the connector side: M3's Phone settings and supervised tunnel (docs/design/connector-mcp-qr
  * README), and the zero-config pairing that replaced its QR (zero-config-pairing.md): the phone link
- * (LAN listener + relay), one-time codes and QR v2.
+ * (LAN listener + the Cloudflare tunnel's loopback origin), one-time codes and QR v2.
  *
  * `createPhone({readSettings, tokens, hostTrust, listener, tunnel, link, codes, dshName, logger})` →
  * - `state()`: the settings page's `phone` block: M3's Public MCP URL judgement and tunnel status
- *   (the Phone card), plus `connection` (CONNECTION_MODE), `relay` (whether a relay URL is usable),
- *   `link` (the phone link's status) and `pairings` (the codes, ./codes.js `list`);
- * - `sync()`: the tunnel follows M3's plan; the phone link is open while an **enabled phone entry**
- *   exists or a code can still be used, in the connection mode's shape (design §3.1, §6.3). C-WIRE
- *   calls it after every settings change (every token list change included) and when a code expires;
+ *   (the Phone card), plus `connection` (CONNECTION_MODE), `relay` (whether the Internet path is
+ *   set up: a valid tunnel hostname and a credentials file), `tunnelHost`, `link` (the phone link's
+ *   status; its `relay` follows the tunnel once the origin is bound) and `pairings` (./codes.js `list`);
+ * - `sync()`: the phone link is open while an **enabled phone entry** exists or a code can still be
+ *   used, in the connection mode's shape (design §3.1, §6.3); then the one supervised cloudflared runs
+ *   the rules that are wanted: the tunnel origin's WebSocket path (Internet path, design §6) and M3's
+ *   paths. C-WIRE calls it after every settings change (every token list change included) and when a
+ *   code expires;
  * - `pair()`: **Pair phone**, always available (design §2): opens the link, issues a one-time code
  *   and draws QR v2: `{ok: true, pairingId, payload, svg, expiresAt, endpoints, dshName}`; or
  *   `{ok: false, code}`: `no-endpoint` (nothing the mode can list), `operation-failed` (the link or
@@ -20,12 +23,13 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { HOSTS, PATHS } from '../../mcp-schema/index.js'
 import { diagnosticOf } from '../errors.js'
-import { CONNECTION_MODE, HOME_PREFIX, LOG, ORIGIN_SERVICE, PAIR_FAILED, PAIR_REFUSAL, READY_REASON, RELAY, TUNNEL } from './constants.js'
-import { parsePublicMcpUrl, settingText } from './public-url.js'
+import {
+  CONNECTION_MODE, HOME_PREFIX, LINK_STATE, LOG, ORIGIN_SERVICE, PAIR_FAILED, PAIR_REFUSAL, READY_REASON, TUNNEL, TUNNEL_LINK_STATE, TUNNEL_ORIGIN,
+} from './constants.js'
+import { parsePublicMcpUrl, settingText, tunnelHostnameOf } from './public-url.js'
 import { loadQrRenderer, pairingPayload } from './qr.js'
-import { isRelayUrl } from './relay.js'
 
-export { parsePublicMcpUrl } from './public-url.js'
+export { parsePublicMcpUrl, tunnelHostnameOf } from './public-url.js'
 export { createTunnel } from './tunnel.js'
 export { createPhoneRedemption } from './redeem.js'
 export { pairingPayload, qrSvg } from './qr.js'
@@ -34,7 +38,7 @@ export { openPhoneIdentity } from './identity.js'
 export { createPairingCodes } from './codes.js'
 export { createPairingExchange } from './exchange.js'
 export { createMdnsResponder } from './mdns.js'
-export { createRelayLink, isRelayUrl } from './relay.js'
+export { createTunnelOrigin } from './tunnel-origin.js'
 export { createPhoneLink } from './link.js'
 export { createRequestMarks, phoneAwareGate } from './gate.js'
 
@@ -49,6 +53,9 @@ export const PHONE_PATHS = Object.freeze([
   PATHS.protectedResourcePrefix + PATHS.mcp,
   PATHS.authorizationServerPrefix + PATHS.issuer,
 ])
+
+/** The tunnel origin's one published path (design §6.2). */
+const ORIGIN_PATHS = Object.freeze([TUNNEL_ORIGIN.path])
 
 /** A credentials path, with a leading `~/` under the home folder (cloudflared's own place for it). */
 const credentialsPath = (text) => (text.startsWith(HOME_PREFIX) ? join(homedir(), text.slice(HOME_PREFIX.length)) : text)
@@ -66,7 +73,7 @@ export function originService({ host, port, secure }) {
 }
 
 /**
- * @param deps.readSettings - `() => {phone: {publicMcpUrl, tunnelCredentialsFile, cloudflared, connection, relayUrl}}` (src/settings `read`)
+ * @param deps.readSettings - `() => {phone: {publicMcpUrl, tunnelCredentialsFile, cloudflared, connection, tunnelHostname}}` (src/settings `read`)
  * @param deps.tokens - the token registry (`list`: entries with `phone` and `enabled`)
  * @param deps.hostTrust - `(authority) => boolean`, the gate's Host rule (src/mcp/http `createHostTrust`)
  * @param deps.listener - `() => {host, port, secure}`: DSH's web listener now
@@ -90,34 +97,56 @@ export function createPhone({ readSettings, tokens, hostTrust, listener, tunnel,
 
   const hasPhoneEntry = () => tokens.list().some((entry) => entry.phone === true && entry.enabled)
 
+  /**
+   * M3's rule (README §3.2): its paths on the Public MCP URL's host to DSH's listener. Kept while the
+   * link is wanted (not only once an entry exists, as M3 had it): every rule runs in one cloudflared and
+   * a plan change restarts it, so the entry the pairing exchange makes must not change the plan and
+   * drop the phone's first tunnel session.
+   */
+  function m3Rules(now) {
+    if (!now.url.valid || !linkWanted()) return []
+    const current = listener()
+    return [Object.freeze({ hostname: now.url.hostname, paths: PHONE_PATHS, service: originService(current), tls: current.secure === true })]
+  }
+
+  /** The Internet path's rule (design §6): the WebSocket path on the tunnel hostname to the bound origin. */
+  function originRules() {
+    const origin = link.origin()
+    return origin === undefined ? [] : [Object.freeze({ hostname: origin.host, paths: ORIGIN_PATHS, service: origin.service, tls: false })]
+  }
+
   /** What the tunnel should run now (see the module comment), or undefined. */
   function plan() {
     const now = settingsNow()
-    if (!now.url.valid || now.credentials === undefined || !hasPhoneEntry()) return undefined
-    const current = listener()
-    return Object.freeze({
-      hostname: now.url.hostname,
-      credentialsFile: credentialsPath(now.credentials),
-      program: now.program,
-      service: originService(current),
-      tls: current.secure === true,
-      paths: PHONE_PATHS,
-    })
+    if (now.credentials === undefined) return undefined
+    const rules = [...originRules(), ...m3Rules(now)]
+    if (rules.length === 0) return undefined
+    return Object.freeze({ credentialsFile: credentialsPath(now.credentials), program: now.program, rules: Object.freeze(rules) })
   }
 
-  /** The connection mode and the usable relay URL (the setting, else the built-in default; null: none). */
+  /** The connection mode and the tunnel hostname, when the tunnel can run (a credentials file is set; null: no Internet path). */
   function linkPlan() {
-    const { connection, relayUrl } = readSettings().phone
-    const url = settingText(relayUrl) ?? RELAY.defaultUrl
+    const { connection, tunnelHostname, tunnelCredentialsFile } = readSettings().phone
+    const host = settingText(tunnelCredentialsFile) === undefined ? undefined : tunnelHostnameOf(tunnelHostname)
     return Object.freeze({
       mode: Object.values(CONNECTION_MODE).includes(connection) ? connection : CONNECTION_MODE.auto,
-      relayUrl: isRelayUrl(url) ? url : null,
+      tunnelHost: host ?? null,
     })
   }
   const linkWanted = () => hasPhoneEntry() || codes.pending()
 
-  /** Resolves once the tunnel and the link follow the settings; rejects (nothing changed) when they cannot be read. */
-  const sync = async () => { await Promise.all([tunnel.configure(plan()), link.configure(linkWanted() ? linkPlan() : undefined)]) }
+  /**
+   * Resolves once the link and then the tunnel follow the settings (the tunnel's rule needs the
+   * origin the link binds). The tunnel follows even when the link could not (M3's rule needs no link);
+   * rejects when the link cannot change.
+   */
+  async function sync() {
+    try {
+      await link.configure(linkWanted() ? linkPlan() : undefined)
+    } finally {
+      await tunnel.configure(plan())
+    }
+  }
   const failed = (code) => Object.freeze({ ok: false, code })
 
   async function pair() {
@@ -131,7 +160,8 @@ export function createPhone({ readSettings, tokens, hostTrust, listener, tunnel,
       sync().catch((error) => logger.warn(LOG.format, LOG.syncFailed, diagnosticOf(error)))
       return failed(code)
     }
-    try { await link.configure(linkPlan()) } catch { return withdraw(PAIR_FAILED) }
+    // The code just issued keeps the link wanted, so this opens it (and the tunnel) in the mode's shape.
+    try { await sync() } catch { return withdraw(PAIR_FAILED) }
     const endpoints = link.endpoints()
     if (endpoints.length === 0) return withdraw(PAIR_REFUSAL.noEndpoint)
     const identity = link.identity()
@@ -148,10 +178,14 @@ export function createPhone({ readSettings, tokens, hostTrust, listener, tunnel,
     state() {
       const now = settingsNow()
       const linkNow = linkPlan()
+      const linkStatus = link.status()
+      const tunnelStatus = tunnel.status()
       return Object.freeze({
         connection: linkNow.mode,
-        relay: linkNow.relayUrl !== null,
-        link: link.status(),
+        relay: linkNow.tunnelHost !== null,
+        tunnelHost: linkNow.tunnelHost,
+        // A bound origin is reachable only through a connected tunnel (TUNNEL_LINK_STATE).
+        link: linkStatus.relay === LINK_STATE.on ? Object.freeze({ ...linkStatus, relay: TUNNEL_LINK_STATE[tunnelStatus.state] }) : linkStatus,
         pairings: codes.list(),
         publicMcpUrl: now.raw,
         valid: now.url.valid,
@@ -160,7 +194,7 @@ export function createPhone({ readSettings, tokens, hostTrust, listener, tunnel,
         credentialsSet: now.credentials !== undefined,
         ready: now.reason === null,
         reason: now.reason,
-        tunnel: tunnel.status(),
+        tunnel: tunnelStatus,
       })
     },
     close: async () => { codes.close(); await Promise.all([tunnel.close(), link.close()]) },

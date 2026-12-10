@@ -43,6 +43,6 @@ export const SETTINGS_SCHEMA = Object.freeze({
     [SETTING.tunnelCredentialsFile[1]]: Schema.string().description(SETTING_TEXT.tunnelCredentialsFile).volatile(),
     [SETTING.cloudflared[1]]: Schema.string().description(SETTING_TEXT.cloudflared).volatile(),
     [SETTING.connection[1]]: Schema.union(Object.values(CONNECTION_MODE)).default(CONNECTION_MODE.auto).description(SETTING_TEXT.connection).volatile(),
-    [SETTING.relayUrl[1]]: Schema.string().description(SETTING_TEXT.relayUrl).volatile(),
+    [SETTING.tunnelHostname[1]]: Schema.string().description(SETTING_TEXT.tunnelHostname).volatile(),
   }),
 })

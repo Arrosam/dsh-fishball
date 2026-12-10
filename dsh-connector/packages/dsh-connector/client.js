@@ -97,7 +97,7 @@ window.__ModuleLoader__.load({
       tunnelCredentialsFile: Object.freeze(['phone', 'tunnelCredentialsFile']),
       cloudflared: Object.freeze(['phone', 'cloudflared']),
       connection: Object.freeze(['phone', 'connection']),
-      relayUrl: Object.freeze(['phone', 'relayUrl']),
+      tunnelHostname: Object.freeze(['phone', 'tunnelHostname']),
     })
     /**
      * Phone pairing (docs/design/connector-mcp-qr §4.1): the supervised tunnel's healthy state (src/phone
@@ -113,17 +113,17 @@ window.__ModuleLoader__.load({
       /** The connection modes (src/phone CONNECTION_MODE), in the control's order; automatic is the default. */
       modes: Object.freeze(['auto', 'lan', 'internet']),
       defaultMode: 'auto',
-      /** A link that is up or failed (src/phone LINK_STATE); the relay's other states are shown by their words. */
+      /** A link that is up or failed (src/phone LINK_STATE); the Internet path's other states are shown by their words. */
       linkOn: 'on',
       linkFailed: 'failed',
       linkOff: 'off',
       linkUnavailable: 'unavailable',
-      /** Each link state's dot tone; a relay that is merely absent or connecting is not an error. */
+      /** Each link state's dot tone; an Internet path that is merely absent or connecting is not an error. */
       linkTone: Object.freeze({ on: 'ok', starting: 'idle', unavailable: 'idle', failed: 'bad', off: 'idle' }),
-      /** The relay's "unavailable" line is shown only where the relay is the sole way (Internet). */
+      /** The Internet path's "unavailable" line is shown only where it is the sole way (Internet mode). */
       relayOnlyMode: 'internet',
       fields: Object.freeze([
-        Object.freeze({ field: 'relayUrl', k: 'cn.phone.relayUrl' }),
+        Object.freeze({ field: 'tunnelHostname', k: 'cn.phone.tunnelHostname' }),
         Object.freeze({ field: 'publicMcpUrl', k: 'cn.phone.publicUrl' }),
         Object.freeze({ field: 'tunnelCredentialsFile', k: 'cn.phone.credentials' }),
         Object.freeze({ field: 'cloudflared', k: 'cn.phone.cloudflared' }),
@@ -278,10 +278,10 @@ window.__ModuleLoader__.load({
       'phone.failed.no-endpoint': 'No way to reach this computer: connect it to a network, or choose another Connection under Advanced → Phone.',
       'phone.lan.on': 'Same Wi-Fi: port {port} on {addresses}',
       'phone.lan.failed': 'Same Wi-Fi: the listener could not start',
-      'phone.relay.on': 'Internet relay connected',
-      'phone.relay.starting': 'Internet relay connecting',
-      'phone.relay.failed': 'Internet relay unreachable; retrying',
-      'phone.relay.unavailable': 'No internet relay available',
+      'phone.relay.on': 'Internet: Cloudflare tunnel connected',
+      'phone.relay.starting': 'Internet: Cloudflare tunnel connecting',
+      'phone.relay.failed': 'Internet: Cloudflare tunnel down; retrying',
+      'phone.relay.unavailable': 'Internet: set the tunnel hostname and credentials file first',
       'phone.waiting': 'Waiting for the phone…',
       'phone.paired': 'Paired: {name}',
       'phone.notYou': 'Not you? Remove',
@@ -338,10 +338,10 @@ window.__ModuleLoader__.load({
       'phone.failed.no-endpoint': '手机无法连到这台电脑：请连接网络，或在“高级 → 手机”中选择其他连接方式。',
       'phone.lan.on': '同一 Wi-Fi：{addresses} 的端口 {port}',
       'phone.lan.failed': '同一 Wi-Fi：监听无法启动',
-      'phone.relay.on': '互联网中继已连接',
-      'phone.relay.starting': '互联网中继连接中',
-      'phone.relay.failed': '无法连到互联网中继；正在重试',
-      'phone.relay.unavailable': '没有可用的互联网中继',
+      'phone.relay.on': '互联网：Cloudflare 隧道已连接',
+      'phone.relay.starting': '互联网：Cloudflare 隧道连接中',
+      'phone.relay.failed': '互联网：Cloudflare 隧道断开；正在重试',
+      'phone.relay.unavailable': '互联网：请先设置隧道主机名和凭据文件',
       'phone.waiting': '等待手机…',
       'phone.paired': '已配对：{name}',
       'phone.notYou': '不是你？删除',
@@ -686,7 +686,7 @@ window.__ModuleLoader__.load({
     /** Pair refusals with their own words (src/phone PAIR_REFUSAL); any other code is shown as itself. */
     const PAIR_FAILURE = Object.freeze({ 'no-endpoint': 'phone.failed.no-endpoint' })
 
-    /** The phone link's LAN and relay lines (Phone card), or null while the link is closed or before the first state read. */
+    /** The phone link's LAN and Internet (Cloudflare tunnel) lines (Phone card), or null while the link is closed or before the first state read. */
     function linkLines(page) {
       const { kit, t } = page
       const phone = page.state?.phone
@@ -1215,4 +1215,4 @@ window.__ModuleLoader__.load({
     return { name: PAGE.id, inject: ['slots', 'locale', 'configForms'], apply, ui: UI_CLIENT }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 479062a06fd59756 */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 6c797bdc0e2a3c6e */

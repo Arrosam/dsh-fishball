@@ -2,13 +2,14 @@
  * The supervised Cloudflare tunnel (docs/design/connector-mcp-qr §3.2; owner decision Q1,
  * 2026-12-09: the connector itself starts and supervises `cloudflared`).
  *
- * `configure(plan)` says what should run: a plan `{hostname, credentialsFile, program, service, tls,
- * paths}` or `undefined` (nothing). The caller (./index.js) decides when a tunnel is wanted; this
- * module only runs it:
+ * `configure(plan)` says what should run: a plan `{credentialsFile, program, rules}`, each rule
+ * `{hostname, paths, service, tls}` (zero-config-pairing.md §6: the phone's WebSocket path to the
+ * tunnel origin; M3's rule: its paths to DSH's listener), or `undefined` (nothing). The caller
+ * (./index.js) decides when a tunnel is wanted; this module only runs it:
  * - a new plan stops the current run (if any) and starts one with the plan; the same plan again is a
  *   no-op, so the caller may call it on every settings change;
  * - a run reads the tunnel id from the credentials file, writes a private generated config (only
- *   the plan's paths on the plan's host, everything else 404) and spawns
+ *   each rule's paths on its host, everything else 404) and spawns
  *   `cloudflared tunnel --no-autoupdate --config <file> run <id>`;
  * - a run that ends while wanted (exit, spawn error, unreadable credentials) is restarted after
  *   TUNNEL.backoff (doubling, capped; reset after a stable run);
@@ -33,17 +34,25 @@ const pathPattern = (paths) => TUNNEL_CONFIG.pathOpen
   + paths.map((path) => path.replace(TUNNEL_CONFIG.regexSpecial, TUNNEL_CONFIG.regexEscape)).join(TUNNEL_CONFIG.pathJoin)
   + TUNNEL_CONFIG.pathClose
 
-/** The generated cloudflared config (TUNNEL_CONFIG): the plan's paths on its host, the rest 404. */
+/** One ingress rule's lines: its paths on its host to its service (TLS origins unverified: loopback hop). */
+function ruleLines(rule) {
+  const K = TUNNEL_CONFIG
+  return [
+    field(K.itemIndent, K.hostname, quoted(rule.hostname)),
+    field(K.fieldIndent, K.path, quoted(pathPattern(rule.paths))),
+    field(K.fieldIndent, K.service, quoted(rule.service)),
+    ...(rule.tls ? [K.fieldIndent + K.originRequest + K.keySeparator.trimEnd(), field(K.nestedIndent, K.noTLSVerify, K.trueValue)] : []),
+  ]
+}
+
+/** The generated cloudflared config (TUNNEL_CONFIG): each rule's paths on its host, in order, the rest 404. */
 export function configText(plan, tunnelId) {
   const K = TUNNEL_CONFIG
   return [
     field('', K.tunnel, quoted(tunnelId)),
     field('', K.credentialsFile, quoted(plan.credentialsFile)),
     K.ingress + K.keySeparator.trimEnd(),
-    field(K.itemIndent, K.hostname, quoted(plan.hostname)),
-    field(K.fieldIndent, K.path, quoted(pathPattern(plan.paths))),
-    field(K.fieldIndent, K.service, quoted(plan.service)),
-    ...(plan.tls ? [K.fieldIndent + K.originRequest + K.keySeparator.trimEnd(), field(K.nestedIndent, K.noTLSVerify, K.trueValue)] : []),
+    ...plan.rules.flatMap(ruleLines),
     field(K.itemIndent, K.service, quoted(K.notFoundService)),
   ].join(TUNNEL.lineSeparator) + TUNNEL.lineSeparator
 }

@@ -76,7 +76,7 @@ export function createSettings({ ctx, config, namespace, limits, volatileEvent, 
       tunnelCredentialsFile: liveAt(config, SETTING.tunnelCredentialsFile),
       cloudflared: liveAt(config, SETTING.cloudflared),
       connection: liveAt(config, SETTING.connection),
-      relayUrl: liveAt(config, SETTING.relayUrl),
+      tunnelHostname: liveAt(config, SETTING.tunnelHostname),
     }),
   })
 
