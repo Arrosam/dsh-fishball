@@ -140,6 +140,10 @@ async function openPage(t, { open = true, storage = STORAGE.working(), answer = 
  * ONE space, after which the user's own text continues on the quote's last line (the owner, 2026-12-10).
  */
 const COMPOSER = Object.freeze({ quotePrefix: '> ', newline: '\n', afterQuote: ' ', separator: ', ' })
+/** DSH's published InputState.phase values: 'sending' is an ordinary message awaiting the Host; the rest but 'plain' are slash-command paths. */
+const PHASE = Object.freeze({ plain: 'plain', adjudicating: 'adjudicating', claimed: 'claimed', submitting: 'submitting', sending: 'sending' })
+/** Send-like actions the double records; the pile must call none of them. */
+const NO_SEND_METHODS = Object.freeze(['send', 'submit', 'sendMessage', 'submitDraft'])
 const quoteOf = (text) => text.split(COMPOSER.newline).map((line) => COMPOSER.quotePrefix + line).join(COMPOSER.newline)
 
 /** How DSH's insertQuote answers (EP): accepted, refused (returns false), or throwing. */
@@ -195,9 +199,12 @@ const chipBoundary = /^(\s|$)/
  * setDraft replaces the draft. Every edit bumps draftRev. `type(text, occurrences, quotes)` is the user editing the
  * draft (caret at its end); `spans` are the spans insertText received, `captured` the spans captureInsertion returned
  * and `lengths` the draft's detect length at each capture.
+ * DSH's send pipeline (InputState.phase, default 'plain'): `drive(phase, draft)` moves the phase and, when `draft` is
+ * given, the draft too, in one published state ('' clears it as DSH does on an accepted send). The double also offers
+ * recording send / submit actions so a case can prove the pile never sends (NO_SEND_METHODS).
  */
 function composerOf(React) {
-  let state = { draft: '', draftRev: 0, occurrences: [] }
+  let state = { draft: '', draftRev: 0, occurrences: [], phase: PHASE.plain }
   let quotes = []
   let caret = 0
   const listeners = new Set()
@@ -207,10 +214,18 @@ function composerOf(React) {
   const lengths = []
   const chips = () => byOffset([...quotes, ...state.occurrences])
   const length = () => detectLength(state.draft, chips())
-  const set = (draft, occurrences, quoteChips) => {
-    state = { draft, draftRev: state.draftRev + 1, occurrences }
+  const publish = () => { for (const fn of [...listeners]) fn() }
+  const set = (draft, occurrences, quoteChips, phase = state.phase) => {
+    state = { draft, draftRev: state.draftRev + 1, occurrences, phase }
     quotes = quoteChips
-    for (const fn of [...listeners]) fn()
+    publish()
+  }
+  /** The user's (or DSH's) edit to `text`: quote chips are the given texts, else the quotes DSH wrote still whole in it. */
+  const edit = (text, occurrences, quoteTexts, phase) => {
+    const known = quoteTexts ?? locate(text, quotes.map(({ text: quote }) => quote))
+      .filter(({ offset, length: size }) => chipBoundary.test(text.slice(offset + size))).map(({ offset, length: size }) => text.slice(offset, offset + size))
+    set(text, occurrences, locate(text, known).map((chip) => ({ ...chip, text: text.slice(chip.offset, chip.offset + chip.length) })), phase)
+    caret = length()
   }
   const subscribe = (fn) => { listeners.add(fn); return () => listeners.delete(fn) }
   const double = {
@@ -221,6 +236,7 @@ function composerOf(React) {
     quoteOutcome: QUOTE_OUTCOME.accepted,
     caret: dshCaret,
     draft: () => state.draft,
+    phase: () => state.phase,
     /** Every chip of the current draft (quote and reference chips, clipboard offsets). */
     chips,
     /**
@@ -228,10 +244,12 @@ function composerOf(React) {
      * `quotes` (default: the quotes DSH wrote that the text still holds whole); the caret ends at the draft's end.
      */
     async type(text, occurrences = [], quoteTexts) {
-      const known = quoteTexts ?? locate(text, quotes.map(({ text: quote }) => quote))
-        .filter(({ offset, length: size }) => chipBoundary.test(text.slice(offset + size))).map(({ offset, length: size }) => text.slice(offset, offset + size))
-      set(text, occurrences, locate(text, known).map((chip) => ({ ...chip, text: text.slice(chip.offset, chip.offset + chip.length) })))
-      caret = length()
+      edit(text, occurrences, quoteTexts)
+      await settle()
+    },
+    /** DSH publishes `phase`, and the draft `draft` with it when given (its chips kept as `type` keeps them). */
+    async drive(phase, draft) {
+      if (draft === undefined) { state = { ...state, phase }; publish() } else edit(draft, draft === state.draft ? state.occurrences : [], undefined, phase)
       await settle()
     },
   }
@@ -261,6 +279,8 @@ function composerOf(React) {
       return true
     },
     setDraft(text) { calls.push({ method: 'setDraft', text }); set(text, [], []); caret = length() },
+    // Never DSH's way to send for a slot; recorded so a call from the pile would show (it must never happen).
+    ...Object.fromEntries(NO_SEND_METHODS.map((method) => [method, (...args) => { calls.push({ method, args }) }])),
     captureInsertion() {
       const span = double.caret({ at: caret, length: length(), draftRev: state.draftRev })
       captured.push(span)
@@ -1272,4 +1292,237 @@ caseTest('ASK-ROWS-ST-04', 'an opened question stays open', 'a lone question row
   assert.equal(fullOf(page), true, 'the open question keeps the page')
   assert.deepEqual(callsAfter(page, 1), [], 'the draft is not touched')
   assert.equal(page.composer.draft(), quoted)
+})
+
+
+// ===================================================== a sent answer advances the page (the owner, 2026-12-10)
+/**
+ * The user answers an open question by sending DSH's draft through DSH's own pipeline; the pile watches useInput's
+ * phase and draft. An ACCEPTED send of a draft holding the open question's quote ('sending', then the draft cleared and
+ * 'plain', in either order) marks that question's row [data-fishball-ask-sent] (it stays listed until the card stream
+ * drops it) and, once the sent draft is gone, opens the next pending question (full page) and quotes it (insertQuote).
+ * Next: another unsent question of the same card, first in row order; else the first unsent question of any other card;
+ * else no row stays open and nothing is quoted. A refused send ('sending' -> 'plain', draft kept), a send without the
+ * quote and slash-command phases ('adjudicating' / 'claimed' / 'submitting') mark and advance nothing. The open question
+ * leaving the pile opens the next one by the same rule. The pile itself never sends and the advance never calls setDraft.
+ * Techniques: ST ASK-SEND-ST-01 (accepted send, both orders), -ST-02 (refused, then edited), -ST-03 (the open question
+ * leaves the pile), -ST-04 (three answers in a row); DT -DT-01 (which question opens next); EP -EP-01 (the draft at the
+ * send, with BVA one character off and empty), -EP-02 (slash-command phases).
+ */
+const SENT = 'data-fishball-ask-sent'
+const sendQ = (id) => Object.freeze({ id, question: 'FBTEST ' + id + ' which way?', options: Object.freeze([{ label: 'Left' }, { label: 'Right' }]) })
+const SQ = Object.freeze(Object.fromEntries(['a1', 'a2', 'a3', 'b1', 'b2', 'c1'].map((id) => [id, sendQ(id)])))
+const sendCard = (id, questions) => card('send-card-' + id, questions)
+/** A marker is truthy: present and not false / 'false' / empty. */
+const isSent = (page, ask, q) => { const value = rowOf(page, ask, q).props[SENT]; return Boolean(value) && String(value) !== 'false' }
+const openRows = (page) => page.rows().filter((row) => String(disclosure(row)?.props[ASK.expanded]) === 'true')
+const quotesAfter = (page, from) => callsAfter(page, from).filter(({ method }) => method === 'insertQuote')
+/** DSH accepting the send: the draft is cleared and the phase returns to 'plain', in either order. */
+const ACCEPTED = Object.freeze([
+  ['draft cleared while sending, then plain', [[PHASE.sending], [PHASE.sending, ''], [PHASE.plain]]],
+  ['plain first with the quote still there, then the draft cleared', [[PHASE.sending], [PHASE.plain], [PHASE.plain, '']]],
+])
+const [[, ACCEPT]] = ACCEPTED
+
+/** A page showing `cards` with `q` of `ask` opened (quoted) and the draft then `draftOf(quoted draft)`. */
+async function openToSend(t, cards, ask, q, draftOf = (draft) => draft + 'Left') {
+  const page = await openPage(t)
+  await page.show(cards)
+  await openRow(page, ask, q)
+  await page.composer.type(draftOf(page.composer.draft()))
+  return page
+}
+/**
+ * DSH runs `steps` ([phase, draft?] each). While the sent question's quote is still in the draft, nothing may be quoted
+ * (the next question waits for the sent draft to be gone). Returns the call index before the send.
+ */
+async function runSend(page, q, steps) {
+  const from = page.composer.calls.length
+  for (const [phase, draft] of steps) {
+    await page.composer.drive(phase, draft)
+    if (page.composer.draft().includes(quoteOf(q.question))) {
+      assert.deepEqual(quotesAfter(page, from), [], 'nothing is quoted while the sent quote is still in the draft (' + phase + ')')
+    }
+  }
+  return from
+}
+/** The pile never sends: no answer posted, no send-like or setDraft call since `from`, the other composer untouched. */
+function expectNoSend(page, from) {
+  assert.deepEqual(callsAfter(page, from).filter(({ method }) => method === 'setDraft' || NO_SEND_METHODS.includes(method)), [], 'no setDraft or send call')
+  assert.deepEqual(page.answers(), [], 'nothing is sent from the pile')
+  assert.deepEqual(page.otherComposer.calls, [], 'another conversation\'s composer is untouched')
+}
+/** `q` was answered: marked, still listed; `next` (or nothing) is open and is the only thing quoted since `from`. */
+function expectAdvanced(page, from, ask, q, next) {
+  assert.equal(isSent(page, ask, q), true, q.id + ' is marked sent')
+  if (next) {
+    const [nextAsk, nextQ] = next
+    assert.equal(isOpenRow(page, nextAsk, nextQ), true, nextQ.id + ' opens next')
+    assert.equal(openRows(page).length, 1, 'one row is open')
+    assert.equal(fullOf(page), true, 'the pile stays full-page')
+    assert.equal(isSent(page, nextAsk, nextQ), false, 'the next question is not marked')
+    assert.deepEqual(quotesAfter(page, from), [{ method: 'insertQuote', text: nextQ.question }], 'the next question is quoted once')
+    assert.equal(page.composer.draft(), bareQuote(nextQ))
+  } else {
+    assert.deepEqual(openRows(page).map((row) => row.props[ASK.card]), [], 'no row stays open')
+    assert.equal(fullOf(page), false, 'the pile is not full-page')
+    assert.deepEqual(quotesAfter(page, from), [], 'nothing is quoted')
+  }
+  expectNoSend(page, from)
+}
+/** Nothing happened since `from`: `q` unmarked and still open, nothing quoted, nothing sent. */
+function expectStayed(page, from, ask, q) {
+  assert.equal(isSent(page, ask, q), false, q.id + ' is not marked sent')
+  assert.equal(isOpenRow(page, ask, q), true, q.id + ' stays open')
+  assert.equal(openRows(page).length, 1, 'no other row opened')
+  assert.deepEqual(quotesAfter(page, from), [], 'nothing new is quoted')
+  expectNoSend(page, from)
+}
+
+for (const [order, steps] of ACCEPTED) {
+  for (const [label, draftOf] of [['an answer after the quote', (draft) => draft + 'Left'], ['only the quote (BVA)', (draft) => draft]]) {
+    caseTest('ASK-SEND-ST-01', order + ', ' + label, 'a1 open, the draft ' + label + ', DSH accepts the send (' + order + ') -> a1 is marked [' + SENT + '] and still listed; a2 opens full-page and is quoted only once the sent draft is gone; a frame dropping a1 removes it', async (t) => {
+      const ask = sendCard('a', [SQ.a1, SQ.a2])
+      const page = await openToSend(t, [ask], ask, SQ.a1, draftOf)
+      assert.equal(isSent(page, ask, SQ.a1), false, 'not marked before the send')
+      assert.equal(page.composer.phase(), PHASE.plain, 'the double starts plain')
+      const from = await runSend(page, SQ.a1, steps)
+      expectAdvanced(page, from, ask, SQ.a1, [ask, SQ.a2])
+      await page.show([ask])
+      assert.equal(isSent(page, ask, SQ.a1), true, 'the sent row stays listed and marked while the card stream holds it')
+      assert.equal(isOpenRow(page, ask, SQ.a2), true)
+      assert.deepEqual(quotesAfter(page, from), [{ method: 'insertQuote', text: SQ.a2.question }], 'an unchanged frame quotes nothing more')
+      const dropped = { ...ask, questions: [SQ.a2] }
+      await page.show([dropped])
+      assert.equal(page.rows().filter((row) => findAll([row], (node) => String(node.props[QUESTION_HOOK]) === SQ.a1.id).length).length, 0, 'the stream dropped a1')
+      assert.equal(isOpenRow(page, dropped, SQ.a2), true, 'a2 stays open')
+      assert.deepEqual(quotesAfter(page, from), [{ method: 'insertQuote', text: SQ.a2.question }])
+      expectNoSend(page, from)
+    })
+  }
+}
+
+/** [label, cards, answers: [ask, q, next ([ask, q] or null)] in order; the first q is opened by the user]. */
+const A3 = sendCard('a', [SQ.a1, SQ.a2, SQ.a3])
+const A1 = sendCard('a', [SQ.a1])
+const A12 = sendCard('a', [SQ.a1, SQ.a2])
+const B1 = sendCard('b', [SQ.b1])
+const B12 = sendCard('b', [SQ.b1, SQ.b2])
+const C1 = sendCard('c', [SQ.c1])
+for (const [label, cards, answers] of [
+  ['same card, a later question unsent', [A3, B1], [[A3, SQ.a1, [A3, SQ.a2]]]],
+  ['same card, the first question in row order unsent (a2 answered -> a1, not a3)', [A3, B1], [[A3, SQ.a2, [A3, SQ.a1]]]],
+  ['same card exhausted -> the other card', [A1, B12], [[A1, SQ.a1, [B12, SQ.b1]]]],
+  ['same card\'s other question already sent -> the other card', [A12, B1], [[A12, SQ.a1, [A12, SQ.a2]], [A12, SQ.a2, [B1, SQ.b1]]]],
+  ['another card earlier in the pile -> its first question', [A1, B1, C1], [[B1, SQ.b1, [A1, SQ.a1]]]],
+  ['the other card\'s first question already sent -> its next one', [A1, B12], [[B12, SQ.b1, [B12, SQ.b2]], [B12, SQ.b2, [A1, SQ.a1]], [A1, SQ.a1, null]]],
+  ['a lone question -> nothing (BVA)', [A1], [[A1, SQ.a1, null]]],
+]) {
+  caseTest('ASK-SEND-DT-01', label, 'accepted sends in order; each next question: an unsent one of the same card first (row order), else the first unsent of another card, else none open and nothing quoted', async (t) => {
+    const [[firstAsk, firstQ]] = answers
+    const page = await openToSend(t, cards, firstAsk, firstQ)
+    for (const [index, [ask, q, next]] of answers.entries()) {
+      if (index) await page.composer.type(page.composer.draft() + 'Right')
+      assert.equal(isOpenRow(page, ask, q), true, q.id + ' is open before its send')
+      const from = await runSend(page, q, ACCEPT)
+      expectAdvanced(page, from, ask, q, next)
+    }
+  })
+}
+
+for (const [label, draftOf, counts] of [
+  ['the quote and an answer', (q) => quotedWith(q, 'Left'), true],
+  ['the quote and an answer over further lines', (q) => quotedWith(q, 'Left\nbecause it is shorter'), true],
+  ['words before the quote and an answer after it', (q) => 'FBTEST context\n' + quotedWith(q, 'Left'), true],
+  ['the quote removed, other words', () => 'FBTEST Left, I think', false],
+  ['the quote with one character changed (BVA)', (q) => quotedWith(q, 'Left').replace('which', 'Which'), false],
+  ['the quote with its "> " removed', (q) => q.question + COMPOSER.afterQuote + 'Left', false],
+  ['only another question\'s quote', () => quotedWith(SQ.a2, 'Left'), false],
+  ['an empty draft (BVA)', () => '', false],
+]) {
+  caseTest('ASK-SEND-EP-01', label, 'a1 open, the draft at the send holds ' + label + '; DSH accepts it -> ' + (counts ? 'a1 is marked sent and a2 opens and is quoted' : 'no marker, a1 stays open, nothing quoted'), async (t) => {
+    const ask = sendCard('a', [SQ.a1, SQ.a2])
+    const page = await openToSend(t, [ask], ask, SQ.a1, () => draftOf(SQ.a1))
+    const from = await runSend(page, SQ.a1, ACCEPT)
+    if (counts) expectAdvanced(page, from, ask, SQ.a1, [ask, SQ.a2])
+    else expectStayed(page, from, ask, SQ.a1)
+  })
+}
+
+for (const [label, draftOf] of [['an answer after the quote', (draft) => draft + 'Left'], ['only the quote', (draft) => draft]]) {
+  caseTest('ASK-SEND-ST-02', 'refused, ' + label, 'a1 open with ' + label + '; DSH refuses the send (sending -> plain, the draft kept) -> no marker, a1 stays open, nothing quoted; the user then edits the draft (quote kept) -> still nothing', async (t) => {
+    const ask = sendCard('a', [SQ.a1, SQ.a2])
+    const page = await openToSend(t, [ask], ask, SQ.a1, draftOf)
+    const kept = page.composer.draft()
+    const from = await runSend(page, SQ.a1, [[PHASE.sending], [PHASE.plain]])
+    assert.equal(page.composer.draft(), kept, 'DSH kept the draft')
+    expectStayed(page, from, ask, SQ.a1)
+    await page.composer.type(kept + ' or maybe Right')
+    expectStayed(page, from, ask, SQ.a1)
+    await page.composer.type(kept)
+    expectStayed(page, from, ask, SQ.a1)
+  })
+}
+
+for (const [label, phases] of [
+  [PHASE.adjudicating, [PHASE.adjudicating]],
+  [PHASE.claimed, [PHASE.claimed]],
+  [PHASE.submitting, [PHASE.submitting]],
+  ['adjudicating -> claimed -> submitting', [PHASE.adjudicating, PHASE.claimed, PHASE.submitting]],
+]) {
+  caseTest('ASK-SEND-EP-02', label, 'a1 open, quoted with an answer; DSH goes through ' + label + ' then plain with the draft cleared (a slash command, not a send) -> no marker, no advance, nothing quoted', async (t) => {
+    const ask = sendCard('a', [SQ.a1, SQ.a2])
+    const page = await openToSend(t, [ask], ask, SQ.a1)
+    const from = await runSend(page, SQ.a1, [...phases.map((phase) => [phase]), [PHASE.plain, '']])
+    expectStayed(page, from, ask, SQ.a1)
+    assert.equal(isOpenRow(page, ask, SQ.a2), false, 'a2 is not opened')
+  })
+}
+
+/**
+ * The open question leaves the pile (the user cleared the draft first, so no quote of it remains): [label, cards,
+ * questions answered first (accepted), the question open then, the frame after, the question that opens next or null].
+ */
+const settledA1 = { ...A1, state: ASK.state.answered }
+const A2only = sendCard('a', [SQ.a2])
+const A13 = sendCard('a', [SQ.a1, SQ.a3])
+for (const [label, cards, sent, open, frame, next] of [
+  ['dropped from its card -> the card\'s next question', [A12, B1], [], [A12, SQ.a1], [A2only, B1], [A2only, SQ.a2]],
+  ['its card settled (answered) -> the other card', [A1, B1], [], [A1, SQ.a1], [settledA1, B1], [B1, SQ.b1]],
+  ['its card gone -> the other card', [A1, B12], [], [A1, SQ.a1], [B12], [B12, SQ.b1]],
+  ['the last pending question gone -> nothing (BVA)', [A1], [], [A1, SQ.a1], [], null],
+  ['a sent question of its card is skipped', [A3], [[A3, SQ.a1]], [A3, SQ.a2], [A13], [A13, SQ.a3]],
+]) {
+  caseTest('ASK-SEND-ST-03', label, 'the open question leaves the pile in a card stream frame -> the next pending question opens (full page) and is quoted, by the same next-question rule; nothing is sent', async (t) => {
+    const [firstAsk, firstQ] = sent[0] ?? open
+    const page = await openToSend(t, cards, firstAsk, firstQ)
+    for (const [ask, q] of sent) expectAdvanced(page, await runSend(page, q, ACCEPT), ask, q, open)
+    await page.composer.type('')
+    const from = page.composer.calls.length
+    await page.show(frame)
+    if (next) {
+      const [nextAsk, nextQ] = next
+      assert.equal(isOpenRow(page, nextAsk, nextQ), true, nextQ.id + ' opens')
+      assert.equal(openRows(page).length, 1, 'one row is open')
+      assert.equal(fullOf(page), true, 'the pile stays full-page')
+      assert.deepEqual(quotesAfter(page, from), [{ method: 'insertQuote', text: nextQ.question }])
+      assert.equal(page.composer.draft(), bareQuote(nextQ))
+    } else {
+      assert.deepEqual(openRows(page), [], 'no row is open')
+      assert.equal(fullOf(page), false, 'the pile is not full-page')
+      assert.deepEqual(quotesAfter(page, from), [], 'nothing is quoted')
+    }
+    expectNoSend(page, from)
+  })
+}
+
+caseTest('ASK-SEND-ST-04', 'three answers in a row', 'a 3-question card: q1 answered (accepted) -> q2 open and quoted; q2 answered -> q3 open and quoted; q3 answered -> nothing open; all three stay listed, marked sent', async (t) => {
+  const page = await openToSend(t, [A3], A3, SQ.a1)
+  for (const [q, next] of [[SQ.a1, SQ.a2], [SQ.a2, SQ.a3], [SQ.a3, null]]) {
+    if (q !== SQ.a1) await page.composer.type(page.composer.draft() + 'Right')
+    const from = await runSend(page, q, ACCEPT)
+    expectAdvanced(page, from, A3, q, next && [A3, next])
+  }
+  assert.deepEqual(A3.questions.filter((q) => !isSent(page, A3, q)).map(({ id }) => id), [], 'every answered row is listed and marked')
+  assert.deepEqual(page.composer.calls.filter(({ method }) => NO_SEND_METHODS.includes(method)), [], 'the pile sent nothing')
 })
