@@ -160,6 +160,11 @@ spaces. A whitespace-only setting counts as unset.
 
 Settings for pairing the Fishball phone app (see [Pair a phone](#pair-a-phone)). All are optional.
 
+- **Connection** (`phone.connection`): `auto` (default), `lan` or `internet`; see [Pair a phone](#pair-a-phone).
+- **Relay URL** (`phone.relayUrl`): a `wss://` relay for phones on other networks. Empty: the built-in relay, when there is one.
+
+The tunnel fields below are for reaching DSH's own listener through Cloudflare and are not needed to pair:
+
 - **Public MCP URL** (`phone.publicMcpUrl`): `https://<public host>/api/agent/mcp`. Only an
   `https` URL with exactly that path and no query, fragment or user name counts; anything else is
   shown as invalid. Its host is the name the connector's tunnel publishes. The card shows whether
@@ -291,42 +296,49 @@ routing.
 ## Pair a phone
 
 The Fishball phone app connects to this DSH as its own agent, **Fishball Mobile**, with full power
-like any other agent. It reaches the connector over the internet through a Cloudflare tunnel that
-the connector runs itself (see [Phone](#phone)).
+like any other agent. **Nothing has to be set up**: press **Pair phone** in **Access tokens**, scan
+the QR code with the app, done. (Design: docs/design/connector-mcp-qr/zero-config-pairing.md.)
 
-**Once, on this computer:**
+**How the phone reaches this computer.** Pressing **Pair phone** opens a separate HTTPS listener
+for the phone. It serves only `/api/agent/mcp`, `/api/agent/oauth/token` and the pairing exchange
+`/api/agent/oauth/pair`; DSH's own pages are never on it. Its certificate is made by the connector
+on first use; the QR carries the certificate key's fingerprint, and the app trusts only that key.
+**Advanced → Phone → Connection** chooses the way:
 
-1. Create a named tunnel and its DNS name with `cloudflared`: `cloudflared tunnel login`,
-   `cloudflared tunnel create <name>` (it writes `~/.cloudflared/<tunnel id>.json`) and
-   `cloudflared tunnel route dns <name> <public host>`.
-2. Start DSH with `--trusted-host <public host>`.
-3. In **Advanced → Phone**, set **Public MCP URL** to `https://<public host>/api/agent/mcp` and
-   **Tunnel credentials file** to the file from step 1.
+- **Automatic** (default): the same Wi-Fi first (every IPv4 address of this computer is in the QR,
+  and the app tries them all at once), the internet relay when that fails.
+- **Same Wi-Fi**: the local network only. After a network change the app finds this computer
+  again over mDNS (`_fishball._tcp`) without a new scan.
+- **Internet**: a relay that both sides dial out to; it carries only encrypted bytes. The relay is
+  used when **Relay URL** is set or a built-in relay exists (none is deployed yet), so until then
+  **Internet** has no way to pair and **Automatic** means the same Wi-Fi.
 
-**For each phone:** in **Access tokens**, press **Pair phone** (it is unavailable, with the reason,
-until the three settings above are complete and DSH trusts the host). The connector creates a new
-token labelled **Fishball Mobile**, starts the tunnel, and shows a QR code. Scan it with the app.
-The dialog then shows **Paired** with the agent's name; **Not you? Remove** deletes the token at once.
+**Firewall.** The first time the listener opens, macOS or Windows may ask whether to allow incoming
+connections. If you deny it, the phone cannot reach this computer over Wi-Fi and the computer cannot
+tell; allow the program in the firewall settings, or use **Internet** (no prompt).
 
-- The QR holds the token itself and the Public MCP URL (`fishball://pair?v=1&mcp=…&t=…&n=…`). It
-  does not expire. **Anyone who photographs it holds a full-power credential until you switch the
-  token off or delete it.** Close the dialog when you have scanned it.
-- One press makes one token and one QR. Closing the dialog before scanning keeps the token (tagged
-  **Phone**, under *Never paired*); its QR cannot be shown again. Delete it and press **Pair phone**
-  again for a new code.
-- The first phone that redeems the code keeps the token; the same code then refuses any other
-  device. **Off** and **Delete** work as for every token; deleting removes the pairing too, so the
-  phone needs a new QR. The tunnel stops when no switched-on phone token is left.
+**The QR** (`fishball://pair?v=2&id=…&eps=…&fp=…&code=…&n=…`) holds no long-lived credential:
+only a one-time code that works once, for 5 minutes. The phone exchanges it, over the pinned TLS, for
+its own token; only then is the token entry **Fishball Mobile** (tagged **Phone**) created. The
+dialog follows the code and shows **Paired** with the agent's name (**Not you? Remove** deletes it at
+once), or that the code expired. **Off** and **Delete** work as for every token; when no switched-on
+phone token and no unused code is left, the phone listener closes.
 
-**What the app does** (the contract for the app): it reads `mcp` and `t` from the QR, picks its own
-agent id (1–64 of `A–Z`, `a–z`, `0–9`, `_`, `-`) and POSTs `client_id=<id>&client_secret=<t>`
-(form, or HTTP Basic) to `<origin>/api/agent/oauth/ticket`. The answer (`no-store`) is a standard
-token response (`access_token`, `token_type`, `expires_in`, `scope`) plus `client_id`, `name`
-and `mcp_url`. The id is bound as a machine client named **Fishball Mobile** (or a generated name
-when that one is taken). The same id may redeem again; anything else (a token not made by **Pair
-phone**, a different id after pairing, an unknown token) is 401 `invalid_client`, counted like a
-wrong token. From then on it renews hourly with client credentials at `/api/agent/oauth/token`
-(see [Machine clients](#machine-clients-client-credentials)) and sends no `Origin`.
+**What the app does** (the contract for the app): parse the QR (refuse unless `v=2`); try every
+`lan@ip:port` endpoint at once with TLS accepting only the key whose
+`base64url(SHA-256(SubjectPublicKeyInfo))` equals `fp` (no CA or host name check), and a
+`relay@<url>` one after 2 seconds; POST `client_id=<new id>&code=<code>` (form) to
+`/api/agent/oauth/pair`. The answer (`no-store`) is a standard token response plus `client_id`,
+`name`, `mcp_url` and `client_secret` (the long-term token, returned this once). Refusals:
+400 `invalid_request` (no code), 401 `invalid_client` (no valid id), 400 `invalid_grant` (an
+unknown, used or expired code, counted like a wrong token; or `id-taken`, not counted). From then
+on it renews hourly with client credentials at `/api/agent/oauth/token` on the same listener, with
+`resource` = the MCP URL of the endpoint in use, and sends no `Origin`. Over the relay the `Host` is
+`<id>.fishball.invalid`.
+
+The older route `/api/agent/oauth/ticket` and the **Public MCP URL** / tunnel settings stay for a
+phone reaching DSH's own listener through a Cloudflare tunnel; they are optional and no longer
+needed to pair.
 
 ## Session routing
 
