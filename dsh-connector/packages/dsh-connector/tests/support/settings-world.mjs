@@ -59,6 +59,16 @@ function applied(value, ops) {
   return next
 }
 
+/**
+ * The state route's sidebar.name (the owner, 2026-12-10): the name the entry's sidebar button shows: the item's
+ * displayName trimmed (blank = none) ▸ the pair's name ▸ null; null while unpaired and for a hosted pair whose name
+ * the connector generated (`pair.nameGenerated`).
+ */
+const sidebarName = (item, pair, paired, hosted) => {
+  if (!paired) return null
+  return item.displayName?.trim() || (hosted && pair.nameGenerated ? null : pair.name ?? null)
+}
+
 /** One state-route entry for a token item: unpaired unless `world.pairs[key]` says otherwise. */
 export function stateEntry(item, pair = {}) {
   const paired = pair.paired ?? pair.id !== undefined
@@ -66,7 +76,7 @@ export function stateEntry(item, pair = {}) {
   return {
     key: item.key, label: item.label, enabled: item.enabled, paired, id: pair.id ?? null, name: pair.name ?? null, lastSeenAt: null,
     connected: pair.connected ?? false, hosted, phone: pair.phone ?? false,
-    sidebar: { show: item.sidebar !== false, url: pair.url ?? null, source: pair.source ?? (hosted ? WORLD.source.local : WORLD.source.none) },
+    sidebar: { show: item.sidebar !== false, url: pair.url ?? null, source: pair.source ?? (hosted ? WORLD.source.local : WORLD.source.none), name: sidebarName(item, pair, paired, hosted) },
     agentUrl: pair.agentUrl ?? null, quickAccessOverride: pair.override ?? null,
   }
 }
@@ -77,7 +87,7 @@ export function stateEntry(item, pair = {}) {
  * @param options.lang - the page language.
  * @param options.connector - the connector row's settings value (`tokens`, `approval`, limits…); null: not served.
  * @param options.members - `{[rowId]: value}` of the served member rows (dsh-connector-adapter, -watchdog).
- * @param options.pairs - `{[entryKey]: {id, name, connected, hosted, url, source, agentUrl, override}}`.
+ * @param options.pairs - `{[entryKey]: {id, name, nameGenerated, connected, hosted, url, source, agentUrl, override}}`.
  * @param options.bundles - what remote.pluginManager.listBundles answers.
  * @param options.phone - the state route's phone block (M3), `world.phone` afterwards.
  */

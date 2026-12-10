@@ -4,7 +4,7 @@
  * - set_access_url({url: string|null}) is the one offer: any http(s) URL without user or password, query kept
  *   unchanged, null withdraws; anything else is invalid-arguments. It is a volatile offer per pairing; a
  *   revocation clears it. set_page_url and the Exposed URL are gone.
- * - GET settings/state per entry: hosted, sidebar {show, url, source}, agentUrl (no exposedUrl);
+ * - GET settings/state per entry: hosted, sidebar {show, url, source, name}, agentUrl (no exposedUrl);
  *   quickAccessPublishedUrl equals agentUrl. Hosted: Override URL ▸ its offer, only while it is the current hosted
  *   entry (eligible: made by createHosted, enabled, paired, not succeeded; the connected one, else the first in
  *   settings order) ▸ local (url null); other agents: Override URL ▸ its offer ▸ none; show = sidebar !== false;
@@ -25,7 +25,8 @@ export const SIDEBAR = Object.freeze({
   /** The state route's entry fields the settings redesign adds, and the one single sidebar URL removed. */
   stateFields: Object.freeze(['agentUrl', 'hosted', 'sidebar']),
   removedFields: Object.freeze(['exposedUrl']),
-  sidebarFields: Object.freeze(['show', 'source', 'url']),
+  /** name: the owner, 2026-12-10 ("the Sidebar settings also show the target Fishball's current display name"). */
+  sidebarFields: Object.freeze(['name', 'show', 'source', 'url']),
   source: Object.freeze({ override: 'override', agent: 'agent', local: 'local', none: 'none' }),
   quickAccessRoute: '/api/dsh-connector/settings/quick-access',
   refusal: Object.freeze({ invalid: 'invalid-arguments', nameInvalid: K1.REFUSAL.nameInvalid }),
@@ -43,7 +44,9 @@ export const HOSTED = Object.freeze({
 /**
  * Display name (the owner's bug report, 2026-12-09): the token item's optional displayName names the agent's sidebar
  * button only (owner displayName ▸ the agent's own name; hosted: ▸ its chosen name ▸ null); trimmed, blank = none;
- * never the token's label; Hand over targets and marks keep the agent's own name. Fixture names below.
+ * never the token's label; Hand over targets and marks keep the agent's own name. The owner (2026-12-10): the settings
+ * state route's sidebar.name states that same name per entry: displayName ▸ the agent's own name (a non-hosted agent's
+ * generated name too) ▸ null; null while unpaired and for a hosted entry's generated name. Fixture names below.
  */
 export const DISPLAY = Object.freeze({
   field: 'displayName',

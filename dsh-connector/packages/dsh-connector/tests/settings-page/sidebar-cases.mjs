@@ -8,7 +8,10 @@
  * never "Exposed URL"). Display name (owner bug report, 2026-12-09): EP of the drawer's starting value (saved
  * displayName or empty, never the label) and a decision table of Save (saved none / a name × typed empty, blank,
  * the same, another, the label, padded with spaces) → one write of only that item's displayName (trimmed), its
- * removal, or no write.
+ * removal, or no write. Sidebar name (the owner, 2026-12-10): a decision table of the row's title (the state route's
+ * sidebar.name ▸ hosted "Fishball" ▸ "ID: <id>" ▸ the token label; the order buttons and the Show switch keep the
+ * label), the sub line "<label> · <url or —> · <source word>", and a state transition of the title through a Display
+ * name save (read back at once, before the next state poll), its clearing, and the agent's own rename (next poll).
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'dsh-connector-test-helpers/cases'
@@ -43,6 +46,15 @@ const orderButton = (v, key, arrow) => v.button([WORD.order, labelOf(key), arrow
 const showSwitch = (v, key) => v.switchNamed(WORD.show + WORD.separator + labelOf(key), row(v, key))
 /** The paired keys in a written list, in order. */
 const pairedOrder = (list) => list.map((i) => i.key).filter((key) => PAIRED.includes(key))
+/** The row's title: the innermost text-bearing span holding its ↑ order button (the name beside the arrows). */
+function titleOf(v, key) {
+  const up = orderButton(v, key, WORD.up)
+  const holders = v.find((n) => n.tag === 'span' && v.text(n).trim() !== '' && v.find((m) => m === up, n).length > 0, row(v, key))
+  assert.ok(holders.length > 0, 'no title beside the order buttons of ' + key)
+  return v.text(holders.at(-1)).trim()
+}
+/** Fixture: a wait shorter than the page's 1 s state poll (client.js), so only the read right after a save can pass it. */
+const AFTER_SAVE_MS = 500
 async function openDrawer(v, key) {
   await v.press(v.button(WORD.edit, row(v, key)))
   return () => row(v, key)
@@ -61,11 +73,11 @@ export function registerSidebarCases(sdk) {
     [S.local, { id: 'host', connected: true, hosted: true }, null],
     [S.none, { id: 'laptop', connected: true }, null],
   ]) {
-    caseTest(sdk, 'SET-SB-DT-01', 'source ' + source + (pair.hosted ? ' hosted' : ''), `source ${source}${pair.hosted ? ' (hosted)' : ''} → the row reads "${url ?? WORD.noUrl}${WORD.separator}${WORD.source[source]}", never "${WORD.removedSource}"`, async (t) => {
+    caseTest(sdk, 'SET-SB-DT-01', 'source ' + source + (pair.hosted ? ' hosted' : ''), `source ${source}${pair.hosted ? ' (hosted)' : ''} → the row's sub line reads "Navigator${WORD.separator}${url ?? WORD.noUrl}${WORD.separator}${WORD.source[source]}" (the token label first), never "${WORD.removedSource}"`, async (t) => {
       const key = 'fbtest-nav'
       const { v } = await open(t, sdk, { list: [item(key, 'Navigator')], pairs: { [key]: pair } })
       const text = v.text(row(v, key))
-      assert.ok(text.includes((url ?? WORD.noUrl) + WORD.separator + WORD.source[source]) && !text.includes(WORD.removedSource), text)
+      assert.ok(text.includes(['Navigator', url ?? WORD.noUrl, WORD.source[source]].join(WORD.separator)) && !text.includes(WORD.removedSource), text)
     })
   }
 
@@ -226,6 +238,55 @@ export function registerSidebarCases(sdk) {
       const text = v.find((n) => v.shown(n) && n.tag === 'span', drawer()).map((n) => v.text(n))
       assert.ok(text.includes(WORD.hostedFrom) && text.includes(URL_OF.offered), JSON.stringify(text))
       assert.equal(text.includes(WORD.overrideWins), wins)
+    })
+  }
+
+  // Decision table of the row's title (the owner, 2026-12-10): [rule, the pair, the item's displayName, the title].
+  // The pair's name is the agent's own; nameGenerated marks one the connector made up (hidden for a hosted entry).
+  for (const [rule, pair, displayName, title] of [
+    [1, { id: 'nav', name: 'Pathfinder', connected: true }, undefined, 'Pathfinder'],
+    [2, { id: 'nav', name: 'Pathfinder', connected: true }, NAME.saved, NAME.saved],
+    [3, { id: 'nav', name: 'agent-7f3a', nameGenerated: true, connected: true }, undefined, 'agent-7f3a'],
+    [4, { id: 'nav', connected: true }, undefined, WORD.idTitle('nav')],
+    [5, { id: 'nav', connected: true }, NAME.saved, NAME.saved],
+    [6, { id: 'host', name: '鱼丸', hosted: true, connected: true }, undefined, '鱼丸'],
+    [7, { id: 'host', name: 'agent-7f3a', nameGenerated: true, hosted: true, connected: true }, undefined, WORD.hostedTitle],
+    [8, { id: 'host', name: 'agent-7f3a', nameGenerated: true, hosted: true, connected: true }, NAME.saved, NAME.saved],
+    [9, { paired: true, connected: true }, undefined, 'Navigator'],
+  ]) {
+    const what = `${pair.hosted ? 'hosted' : 'agent'} ${pair.id === undefined ? 'without an id' : pair.name === undefined ? 'nameless' : pair.nameGenerated ? 'name generated' : 'named'}${displayName === undefined ? '' : ', Display name ' + JSON.stringify(displayName)}`
+    caseTest(sdk, 'SET-SB-DT-04', 'title rule ' + rule, `${what} → the row's title is "${title}"; the sub line still starts with the token label "Navigator"; the order buttons and the Show switch keep the label`, async (t) => {
+      const key = 'fbtest-nav'
+      const list = [item(key, 'Navigator', displayName === undefined ? {} : { displayName }), item('fbtest-board', 'Board')]
+      const { v } = await open(t, sdk, { list, pairs: { [key]: pair, 'fbtest-board': PAIRS['fbtest-board'] } })
+      assert.equal(titleOf(v, key), title)
+      assert.ok(v.text(row(v, key)).includes('Navigator' + WORD.separator), 'the sub line: ' + v.text(row(v, key)))
+      assert.equal(orderButton(v, key, WORD.down).props.disabled, false, 'the ↓ order button named after the label')
+      assert.equal(showSwitch(v, key).props['aria-checked'], true, 'the Show switch named after the label')
+    })
+  }
+
+  // State transition of the title (R3): [the pair, its title without a Display name].
+  for (const [kind, pair, own] of [
+    ['agent', { id: 'nav', name: 'Pathfinder', connected: true }, 'Pathfinder'],
+    ['hosted, name generated', { id: 'nav', name: 'agent-7f3a', nameGenerated: true, hosted: true, connected: true }, WORD.hostedTitle],
+  ]) {
+    caseTest(sdk, 'SET-SB-ST-04', 'live title ' + kind, `${kind}: title "${own}" → Display name "${NAME.saved}" saved → "${NAME.saved}" at once (the state route re-read right after the save, before the next poll) → Display name cleared and saved → "${own}" at once → the agent renames itself "${NAME.other}" → "${NAME.other}" on the next poll; the sub line keeps the token label`, async (t) => {
+      const key = 'fbtest-nav'
+      const { w, v } = await open(t, sdk, { list: [item(key, 'Navigator')], pairs: { [key]: pair } })
+      assert.equal(titleOf(v, key), own, 'before')
+      for (const [typed, title] of [[NAME.saved, NAME.saved], [NAME.empty, own]]) {
+        const drawer = await openDrawer(v, key)
+        await v.type(v.field(WORD.displayName, drawer()), typed)
+        const reads = w.reads(WORLD.route.state)
+        await v.press(v.button(WORD.save, drawer()))
+        assert.ok(await w.until(() => titleOf(v, key) === title, AFTER_SAVE_MS), `the title after saving ${JSON.stringify(typed)}: ${titleOf(v, key)}`)
+        assert.ok(w.reads(WORLD.route.state) > reads, 'the state route was not read after the save')
+      }
+      // set_name: a hosted entry's generated name was replaced by a chosen one; the rule shows it either way.
+      w.pairs[key] = { ...pair, name: NAME.other, nameGenerated: false }
+      assert.ok(await w.until(() => titleOf(v, key) === NAME.other), 'the title after the agent renamed itself: ' + titleOf(v, key))
+      assert.equal(v.text(row(v, key)).includes('Navigator' + WORD.separator), true, 'the sub line lost the token label')
     })
   }
 }

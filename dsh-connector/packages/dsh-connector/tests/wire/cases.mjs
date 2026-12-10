@@ -648,7 +648,7 @@ function machineRows(sdk) {
     assert.deepEqual(await tokensOf(w), before)
   })
   // AUTH-UC-09 (integration part) / R13: the state route.
-  row(sdk, 'AUTH-UC-09', 'main (R13)', 'GET state: owner-only JSON no-store {ok, entries, approval, overrides, phone} (no designated since C-WIRE-2, q5; phone since M3); entries in settings order with {key, label, enabled, paired, id, name, lastSeenAt, connected, quickAccessOverride, quickAccessPublishedUrl, quickAccessSource, quickAccessUrl, hosted, sidebar, agentUrl}', async (t) => {
+  row(sdk, 'AUTH-UC-09', 'main (R13)', 'GET state: owner-only JSON no-store {ok, entries, approval, overrides, phone} (no designated since C-WIRE-2, q5; phone since M3); entries in settings order with {key, label, enabled, paired, id, name, lastSeenAt, connected, quickAccessOverride, quickAccessPublishedUrl, quickAccessSource, quickAccessUrl, hosted, sidebar {show, url, source, name}, agentUrl}; sidebar.name: unpaired → null, a named or name-generated non-hosted agent → its name', async (t) => {
     const w = await main(sdk)
     const e1 = await createToken(w, FIXTURE.label.a)
     const e2 = await pairedPrincipal(t, w, { label: FIXTURE.label.b, name: fresh(FIXTURE.name.a) })
@@ -671,8 +671,14 @@ function machineRows(sdk) {
       assert.deepEqual([entry.quickAccessOverride, entry.quickAccessUrl, entry.quickAccessSource, entry.quickAccessPublishedUrl], [null, null, null, null])
       // Other cases of this shared DSH make hosted entries: nothing is offered or overridden, so a hosted entry
       // opens the local default and any other none (their rules: ../sidebar).
-      assert.deepEqual([entry.sidebar, entry.agentUrl], [{ show: true, url: null, source: entry.hosted ? 'local' : 'none' }, null])
+      // The owner, 2026-12-10: sidebar also names the entry's sidebar button (its rules: ../sidebar SIDEBAR-DT-02).
+      const { name, ...sidebar } = entry.sidebar
+      assert.deepEqual(Object.keys(entry.sidebar).sort(), ['name', 'show', 'source', 'url'])
+      assert.ok(name === null || typeof name === 'string', 'sidebar.name: ' + JSON.stringify(entry.sidebar))
+      assert.deepEqual([sidebar, entry.agentUrl], [{ show: true, url: null, source: entry.hosted ? 'local' : 'none' }, null])
     }
+    // e1 unpaired: no name; e2 named; e3's generated name is shown, as it is not hosted.
+    assert.deepEqual([e1, e2, e3].map((e) => json.entries.find((x) => x.key === e.entryKey).sidebar.name), [null, e2.paired.name, e3.paired.name], 'sidebar.name')
     assert.deepEqual([e1, e2, e3].map((e) => json.entries.find((x) => x.key === e.entryKey).hosted), [false, false, false], 'a page-made token is hosted')
     assert.deepEqual([e1, e2, e3].map((e) => json.entries.find((x) => x.key === e.entryKey)[PHONE_SETTINGS.entryKey]), [false, false, false], 'a page-made token is a phone entry')
     const r1 = json.entries.find((e) => e.key === e1.entryKey)

@@ -5,28 +5,83 @@
  * item's sidebar field (absent / true / false); a state transition showing that changing it keeps the entry, its
  * pairing, its offer and its generation. Display name (the owner's bug report, 2026-12-09): EP of the token item's
  * displayName (absent / a name / blank) through DSH's real settings service: accepted as written, no default, kept by
- * a later write of another item, and never the token's label.
+ * a later write of another item, and never the token's label. Sidebar name (the owner, 2026-12-10): a decision table
+ * (hosted / other agent × its name chosen / generated, unpaired) walked as state transitions of displayName (absent,
+ * a name, padded, blank, removed) and set_name (another name, null): sidebar.name = displayName trimmed ▸ the agent's
+ * own name ▸ null; a hosted entry's generated name and an unpaired token's → null; the hosted one equals the UI
+ * snapshot's hosted.name.
  */
 import assert from 'node:assert/strict'
 import { row } from 'dsh-connector-test-helpers/connector-world/rows'
-import { DISPLAY, K1, SIDEBAR, SURFACE, URLS } from './constants.mjs'
-import { agent, changeItem, entryOf, expectSidebar, okCall, setOverride, sidebarWorld, tokensOf } from './steps.mjs'
+import { DISPLAY, HOSTED, K1, SIDEBAR, SURFACE, URLS } from './constants.mjs'
+import { agent, changeItem, entryOf, eventually, expectSidebar, okCall, setOverride, sidebarWorld, snapshot, tokensOf } from './steps.mjs'
 
 const { TOOL } = K1
 const S = SIDEBAR.source
 const withoutSidebar = ({ sidebar: _sidebar, ...rest }) => rest
 const withoutDisplayName = ({ [DISPLAY.field]: _name, ...rest }) => rest
+/** The token item's displayName set to `value` (undefined: the field removed), as the settings page saves it. */
+const setDisplayName = (w, key, value) => changeItem(w, key, (i) => (value === undefined ? withoutDisplayName(i) : { ...i, [DISPLAY.field]: value }))
 
 export function registerStateCases(sdk) {
-  row(sdk, 'SIDEBAR-EP-02', 'fields', `every state entry carries ${SIDEBAR.stateFields.join(', ')}, never ${SIDEBAR.removedFields.join(', ')}; sidebar is {${SIDEBAR.sidebarFields.join(', ')}}; an unpaired token: not hosted, shown, no URL, source none`, async (t) => {
+  row(sdk, 'SIDEBAR-EP-02', 'fields', `every state entry carries ${SIDEBAR.stateFields.join(', ')}, never ${SIDEBAR.removedFields.join(', ')}; sidebar is {${SIDEBAR.sidebarFields.join(', ')}}; an unpaired token: not hosted, shown, no URL, source none, no name`, async (t) => {
     const w = await sidebarWorld(sdk)
     const unused = await agent(t, w, { pair: false })
     const entry = await entryOf(w, unused.entryKey)
     assert.deepEqual(SIDEBAR.stateFields.filter((field) => !Object.hasOwn(entry, field)), [], JSON.stringify(entry))
     assert.deepEqual(SIDEBAR.removedFields.filter((field) => Object.hasOwn(entry, field)), [], JSON.stringify(entry))
     assert.deepEqual(Object.keys(entry.sidebar).sort(), [...SIDEBAR.sidebarFields])
-    assert.deepEqual([entry.hosted, entry.sidebar, entry.agentUrl], [false, { show: true, url: null, source: S.none }, null])
+    assert.deepEqual([entry.hosted, entry.sidebar, entry.agentUrl], [false, { show: true, url: null, source: S.none, name: null }, null])
   })
+
+  // The owner, 2026-12-10: [kind, hosted, the name sent with pair (undefined: none, so a generated one)]. Each walk:
+  // displayName absent → a name → padded (trimmed) → blank → removed, then set_name another name, then set_name null.
+  for (const [kind, hosted, sent] of [
+    ['hosted, name chosen', true, HOSTED.name],
+    ['hosted, name generated', true, undefined],
+    ['other agent, name chosen', false, DISPLAY.agentName],
+    ['other agent, name generated', false, undefined],
+  ]) {
+    const own = hosted && sent === undefined ? 'null (generated, hosted)' : 'its own name'
+    row(sdk, 'SIDEBAR-DT-02', kind, `${kind}: sidebar.name: no displayName → ${own} → displayName "${DISPLAY.name}" → it → "${DISPLAY.padded}" → trimmed → blank → ${own} → removed → ${own} → set_name "${DISPLAY.other}" → it → set_name null → ${hosted ? 'null' : 'its generated name'}${hosted ? '; always the UI snapshot\'s hosted.name' : ''}`, async (t) => {
+      const w = await sidebarWorld(sdk)
+      const a = await agent(t, w, { hosted, ...(sent === undefined ? {} : { name: sent }) })
+      if (sent !== undefined) assert.equal(a.name, sent, 'precondition: pair did not keep the sent name')
+      const ownName = hosted && sent === undefined ? null : a.name
+      const expectName = async (name, what) => {
+        await expectSidebar(w, a.entryKey, { name }, what)
+        if (!hosted) return
+        await eventually(async () => (await snapshot(w)).hosted?.name === name)
+        assert.equal((await snapshot(w)).hosted?.name, name, 'the UI snapshot\'s hosted.name: ' + what)
+      }
+      for (const [what, value, name] of [
+        ['no displayName', undefined, ownName],
+        ['displayName set', DISPLAY.name, DISPLAY.name],
+        ['displayName padded', DISPLAY.padded, DISPLAY.padded.trim()],
+        ['displayName blank', DISPLAY.blank, ownName],
+        ['displayName removed', undefined, ownName],
+      ]) {
+        await setDisplayName(w, a.entryKey, value)
+        await expectName(name, what)
+      }
+      await okCall(a.client, TOOL.setName, { name: DISPLAY.other })
+      await expectName(DISPLAY.other, 'set_name another name')
+      const generated = await okCall(a.client, TOOL.setName, { name: null })
+      assert.equal(typeof generated.name, 'string', 'set_name null answered no generated name: ' + JSON.stringify(generated))
+      await expectName(hosted ? null : generated.name, 'set_name null')
+    })
+  }
+
+  for (const [kind, hosted] of [['hosted', true], ['other agent', false]]) {
+    row(sdk, 'SIDEBAR-DT-02', 'unpaired ' + kind, `an unpaired ${kind} token: sidebar.name null without a displayName and with displayName "${DISPLAY.name}"`, async (t) => {
+      const w = await sidebarWorld(sdk)
+      const a = await agent(t, w, { hosted, pair: false })
+      await expectSidebar(w, a.entryKey, { name: null }, 'no displayName')
+      await setDisplayName(w, a.entryKey, DISPLAY.name)
+      assert.equal((await tokensOf(w)).find((i) => i.key === a.entryKey)[DISPLAY.field], DISPLAY.name, 'harness: displayName not saved')
+      await expectSidebar(w, a.entryKey, { name: null }, 'displayName set')
+    })
+  }
 
   // One walk per kind: [hosted, the source without any URL, the offered URL].
   for (const [kind, hosted, none] of [['hosted entry', true, S.local], ['other agent', false, S.none]]) {
