@@ -469,8 +469,9 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
     onChange: (fn) => subscribe(listeners, fn),
     answer,
     /**
-     * Image n (1-based) of a pending card of the manager's: `{bytes, type}`, or undefined for an
-     * unknown card or index, a settled card, or a copy no longer on disk.
+     * Image n (1-based) of an unsettled card of the manager's: `{bytes, type}`, or undefined for an
+     * unknown card or index, a settled card, or a copy no longer on disk. A card whose answers are
+     * queued but not yet delivered is still served: a refused or returned send shows it again.
      */
     async image(cardId, n) {
       const record = typeof cardId === 'string' ? table.get(cardId) : undefined
