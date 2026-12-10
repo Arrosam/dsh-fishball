@@ -96,6 +96,8 @@ window.__ModuleLoader__.load({
       publicMcpUrl: Object.freeze(['phone', 'publicMcpUrl']),
       tunnelCredentialsFile: Object.freeze(['phone', 'tunnelCredentialsFile']),
       cloudflared: Object.freeze(['phone', 'cloudflared']),
+      connection: Object.freeze(['phone', 'connection']),
+      relayUrl: Object.freeze(['phone', 'relayUrl']),
     })
     /**
      * Phone pairing (docs/design/connector-mcp-qr §4.1): the supervised tunnel's healthy state (src/phone
@@ -108,7 +110,15 @@ window.__ModuleLoader__.load({
       /** The QR's drawn size, in CSS pixels: large enough for a phone camera across a desk. */
       qrSizePx: 240,
       emptyBody: '{}',
+      /** The connection modes (src/phone CONNECTION_MODE), in the control's order; automatic is the default. */
+      modes: Object.freeze(['auto', 'lan', 'internet']),
+      defaultMode: 'auto',
+      /** A link that is up or failed (src/phone LINK_STATE); the relay's other states are shown by their words. */
+      linkOn: 'on',
+      linkFailed: 'failed',
+      linkOff: 'off',
       fields: Object.freeze([
+        Object.freeze({ field: 'relayUrl', k: 'cn.phone.relayUrl' }),
         Object.freeze({ field: 'publicMcpUrl', k: 'cn.phone.publicUrl' }),
         Object.freeze({ field: 'tunnelCredentialsFile', k: 'cn.phone.credentials' }),
         Object.freeze({ field: 'cloudflared', k: 'cn.phone.cloudflared' }),
@@ -251,12 +261,22 @@ window.__ModuleLoader__.load({
       'phone.why.spawn-failed': 'cloudflared could not be started',
       'phone.why.credentials-unreadable': 'the credentials file cannot be read',
       'phone.why.config-unwritable': 'the tunnel config cannot be written',
-      'phone.revoked': 'This token was switched off or deleted: the code no longer works.',
+      'phone.revoked': 'This phone\'s token was switched off or deleted.',
       'phone.title': 'Pair phone',
-      'phone.scan': 'Scan this code with the Fishball app. It pairs the phone with {name} at {host}.',
-      'phone.warning': 'This code is the phone\'s key and does not expire: anyone who photographs it can pair until you switch the token off or delete it. It is shown only now.',
-      'phone.creating': 'Creating the phone token…',
-      'phone.failed': 'No phone token was created ({code}).',
+      'phone.scan': 'Scan this code with the Fishball app to pair it with {name}.',
+      'phone.expires': 'Valid until {time}, once',
+      'phone.expired': 'This code has expired. Press Pair phone again.',
+      'phone.via.lan': 'Same Wi-Fi',
+      'phone.via.relay': 'Internet',
+      'phone.creating': 'Making a pairing code…',
+      'phone.failed': 'No pairing code was made ({code}).',
+      'phone.failed.no-endpoint': 'No way to reach this computer: connect it to a network, or choose another Connection under Advanced → Phone.',
+      'phone.lan.on': 'Same Wi-Fi: port {port} on {addresses}',
+      'phone.lan.failed': 'Same Wi-Fi: the listener could not start',
+      'phone.relay.on': 'Internet relay connected',
+      'phone.relay.starting': 'Internet relay connecting',
+      'phone.relay.failed': 'Internet relay unreachable; retrying',
+      'phone.relay.unavailable': 'No internet relay available',
       'phone.waiting': 'Waiting for the phone…',
       'phone.paired': 'Paired: {name}',
       'phone.notYou': 'Not you? Remove',
@@ -301,12 +321,22 @@ window.__ModuleLoader__.load({
       'phone.why.spawn-failed': '无法启动 cloudflared',
       'phone.why.credentials-unreadable': '无法读取凭据文件',
       'phone.why.config-unwritable': '无法写入隧道配置',
-      'phone.revoked': '该 token 已关闭或删除：此码不再有效。',
+      'phone.revoked': '这台手机的 token 已关闭或删除。',
       'phone.title': '配对手机',
-      'phone.scan': '用 Fishball App 扫描此码，手机将与 {host} 上的 {name} 配对。',
-      'phone.warning': '此码就是手机的钥匙，且不会过期：在你关闭或删除该 token 之前，任何拍下它的人都能配对。它只显示这一次。',
-      'phone.creating': '正在创建手机 token…',
-      'phone.failed': '没有创建手机 token（{code}）。',
+      'phone.scan': '用 Fishball App 扫描此码，与 {name} 配对。',
+      'phone.expires': '有效至 {time}，仅可使用一次',
+      'phone.expired': '此码已过期，请再次点击“配对手机”。',
+      'phone.via.lan': '同一 Wi-Fi',
+      'phone.via.relay': '互联网',
+      'phone.creating': '正在生成配对码…',
+      'phone.failed': '没有生成配对码（{code}）。',
+      'phone.failed.no-endpoint': '手机无法连到这台电脑：请连接网络，或在“高级 → 手机”中选择其他连接方式。',
+      'phone.lan.on': '同一 Wi-Fi：{addresses} 的端口 {port}',
+      'phone.lan.failed': '同一 Wi-Fi：监听无法启动',
+      'phone.relay.on': '互联网中继已连接',
+      'phone.relay.starting': '互联网中继连接中',
+      'phone.relay.failed': '无法连到互联网中继；正在重试',
+      'phone.relay.unavailable': '没有可用的互联网中继',
       'phone.waiting': '等待手机…',
       'phone.paired': '已配对：{name}',
       'phone.notYou': '不是你？删除',
@@ -648,7 +678,21 @@ window.__ModuleLoader__.load({
       return h(kit.StateLine, { tone: PHONE.tone[tunnel.state] ?? PHONE.tone.failed }, t('phone.tunnel.' + tunnel.state, { reason }))
     }
 
-    /** Why Pair phone is unavailable (state route `phone.reason`), in the page's words; null when it is ready. */
+    /** Pair refusals with their own words (src/phone PAIR_REFUSAL); any other code is shown as itself. */
+    const PAIR_FAILURE = Object.freeze({ 'no-endpoint': 'phone.failed.no-endpoint' })
+
+    /** The phone link's LAN and relay lines (Phone card); nothing while the link is closed or before the first state read. */
+    function LinkStatus({ page }) {
+      const { kit, t } = page
+      const link = page.state?.phone?.link
+      if (!link?.open) return null
+      const lan = link.lan.state === PHONE.linkOn ? h(kit.StateLine, { tone: 'ok' }, t('phone.lan.on', { port: link.lan.port, addresses: link.lan.addresses.join(SEPARATOR) }))
+        : link.lan.state === PHONE.linkFailed ? h(kit.StateLine, { tone: 'bad' }, t('phone.lan.failed')) : null
+      const relay = link.relay === PHONE.linkOff ? null : h(kit.StateLine, { tone: link.relay === PHONE.linkOn ? 'ok' : 'bad' }, t('phone.relay.' + link.relay))
+      return h(kit.Line, null, lan, relay)
+    }
+
+    /** Why the tunnel cannot run (state route `phone.reason`), in the page's words; null when it can. */
     const phoneReason = (t, phone) => (phone?.reason ? t('phone.reason.' + phone.reason, { host: phone.host ?? '' }) : null)
 
     /**
@@ -660,23 +704,31 @@ window.__ModuleLoader__.load({
     function PairPhoneDialog({ page, pairing, close }) {
       const { kit, t } = page
       const immediate = useImmediate(page)
-      const entry = pairing.ok ? page.entryOf(pairing.entryKey) : undefined
+      // The code's entry, once the phone exchanged it (state route `phone.pairings`); kept after the code leaves the list.
+      const record = pairing.ok ? (page.state?.phone?.pairings ?? []).find((each) => each.id === pairing.pairingId) : undefined
+      const [entryKey, setEntryKey] = React.useState(null)
+      React.useEffect(() => { if (record?.entryKey) setEntryKey(record.entryKey) }, [record?.entryKey])
+      const entry = entryKey === null ? undefined : page.entryOf(entryKey)
       const paired = entry?.paired === true
       // Switched off or deleted elsewhere while open (once the state lists it at all).
-      const revoked = pairing.ok && page.known && (entry === undefined || !entry.enabled)
+      const revoked = entryKey !== null && page.known && (entry === undefined || !entry.enabled)
+      const expired = pairing.ok && entryKey === null && page.known && (record === undefined || Date.now() >= record.expiresAt)
       const remove = async () => {
-        if (await immediate.run(() => page.writeList((items) => items.filter((item) => item.key !== pairing.entryKey)))) close()
+        if (await immediate.run(() => page.writeList((items) => items.filter((item) => item.key !== entryKey)))) close()
       }
+      const failure = PAIR_FAILURE[pairing.code]
+      const via = pairing.ok ? [...new Set(pairing.endpoints.map((endpoint) => endpoint.type))].map((type) => t('phone.via.' + type)).join(SEPARATOR) : ''
       const body = pairing.pending ? h('p', { className: kit.css.purpose, role: 'status' }, t('phone.creating'))
-        : !pairing.ok ? h(kit.FieldError, { text: t('phone.failed', { code: pairing.code ?? ROUTE.unreadable }) })
+        : !pairing.ok ? h(kit.FieldError, { text: failure ? t(failure) : t('phone.failed', { code: pairing.code ?? ROUTE.unreadable }) })
           : revoked ? h(kit.StateLine, { tone: 'bad' }, t('phone.revoked'))
-          : paired ? h(kit.StateLine, { tone: 'ok' }, t('phone.paired', { name: agentName(t, entry) ?? pairing.label }))
+          : paired ? h(kit.StateLine, { tone: 'ok' }, t('phone.paired', { name: agentName(t, entry) ?? kit.copy.word('phone') }))
+          : expired ? h(kit.StateLine, { tone: 'bad' }, t('phone.expired'))
             : h('div', { style: { display: 'grid', gap: '10px', justifyItems: 'center' } },
-              h('div', { [DATA.phoneQr]: pairing.entryKey, role: 'img', 'aria-label': t('phone.title'), style: { width: PHONE.qrSizePx + 'px', height: PHONE.qrSizePx + 'px' },
+              h('div', { [DATA.phoneQr]: pairing.pairingId, role: 'img', 'aria-label': t('phone.title'), style: { width: PHONE.qrSizePx + 'px', height: PHONE.qrSizePx + 'px' },
                 dangerouslySetInnerHTML: { __html: pairing.svg } }),
-              h('p', { className: kit.css.purpose }, t('phone.scan', { name: pairing.dshName, host: pairing.host })),
-              h('p', { className: kit.css.error }, t('phone.warning')),
-              h(kit.Line, null, h(TunnelStatus, { page }), h(kit.StateLine, { tone: 'idle' }, t('phone.waiting'))))
+              h('p', { className: kit.css.purpose }, t('phone.scan', { name: pairing.dshName })),
+              h(kit.Line, null, h(kit.StateLine, { tone: 'idle' }, via), h(kit.StateLine, { tone: 'idle' }, t('phone.expires', { time: new Date(pairing.expiresAt).toLocaleTimeString() }))),
+              h(kit.StateLine, { tone: 'idle' }, t('phone.waiting')))
       // Not closable while the token is being made: its answer is the only time its QR can be shown.
       const closeNow = pairing.pending ? () => {} : close
       return h(Modal, {
@@ -799,14 +851,11 @@ window.__ModuleLoader__.load({
       const [fresh, setFresh] = React.useState(() => new Set())
       const [pairing, setPairing] = React.useState(null)
       const immediate = useImmediate(page)
-      const phone = page.state?.phone
-      const notReady = phoneReason(page.t, phone)
       // Created on the press, not in the dialog's effect, so a re-mounted dialog never makes a second token.
       const pairPhone = async () => {
         setPairing({ pending: true })
         const answer = await call(ROUTE.phonePair, { ...ROUTE.post, body: PHONE.emptyBody })
         setPairing(answer)
-        if (answer.ok && typeof answer.entryKey === 'string') setFresh((current) => new Set([...current, answer.entryKey]))
         await page.runtime.read()
       }
       const needle = query.trim().toLowerCase()
@@ -828,8 +877,9 @@ window.__ModuleLoader__.load({
             h(kit.Button, { type: 'button', size: 'sm', variant: 'primary', disabled: page.disabled, 'aria-expanded': creating, onClick: () => setCreating(true) },
               h(IconPlusOutlineRegular, { size: ICON }), kit.copy.label('cn.newToken')),
             h(kit.InfoTip, { k: 'cn.newToken' })),
-          h('span', { className: kit.css.check, title: notReady ?? undefined },
-            h(kit.Button, { type: 'button', size: 'sm', variant: 'outline', disabled: page.disabled || phone?.ready !== true || pairing !== null, [DATA.pairPhone]: phone?.reason ?? true, onClick: () => void pairPhone() },
+          // Always available (zero-config pairing, design §2): nothing has to be set up first.
+          h('span', { className: kit.css.check },
+            h(kit.Button, { type: 'button', size: 'sm', variant: 'outline', disabled: page.disabled || pairing !== null, [DATA.pairPhone]: true, onClick: () => void pairPhone() },
               kit.copy.label('cn.pairPhone')),
             h(kit.InfoTip, { k: 'cn.pairPhone' }))),
         h(NewTokenPanel, { key: 'new', page, open: creating, close: () => setCreating(false), onCreated: (key) => setFresh((current) => new Set([...current, key])) }),
@@ -1018,7 +1068,14 @@ window.__ModuleLoader__.load({
       // A set URL is judged: invalid, or its host trusted or not (an unset one needs no line).
       const trust = phone?.publicMcpUrl == null ? null
         : phone.valid && phone.trusted ? h(kit.StateLine, { tone: 'ok' }, t('phone.trusted', { host: phone.host })) : h(kit.StateLine, { tone: 'bad' }, phoneReason(t, phone))
-      return h(kit.Card, { k: 'cn.card.phone', state: page.cardState, dirty: staged.dirty, saved: staged.saved, footer: staged.footer, [DATA.phone]: phone?.tunnel?.state ?? '' },
+      const immediate = useImmediate(page)
+      const mode = valueAt(page.value, SETTING_PATH.connection) ?? PHONE.defaultMode
+      const setMode = (next) => immediate.run(() => page.write([op(SETTING_PATH.connection, next)]))
+      return h(kit.Card, { k: 'cn.card.phone', state: page.cardState, dirty: staged.dirty, saved: staged.saved || immediate.saved, footer: staged.footer, [DATA.phone]: phone?.tunnel?.state ?? '' },
+        immediate.error,
+        h(kit.Row, { k: 'cn.phone.connection' }, h(kit.Segmented, { id: 'dsh-connector-phone-connection', label: kit.copy.label('cn.phone.connection'), value: mode, onChange: (next) => void setMode(next),
+          options: PHONE.modes.map((value) => ({ value, label: kit.copy.label('cn.phone.connection.' + value) })) })),
+        phone ? h(kit.Row, { label: '' }, h(LinkStatus, { page })) : null,
         PHONE.fields.map(({ field, k }) => h(kit.StagedRow, { key: field, k, staged, field, inputProps: { disabled: page.disabled } })),
         trust ? h(kit.Row, { label: '' }, h(kit.Line, null, trust)) : null,
         phone ? h(kit.Row, { label: '' }, h(kit.Line, null, h(TunnelStatus, { page }))) : null)
