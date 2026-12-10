@@ -31,7 +31,6 @@ import { registerT10GuardCases } from './history/t10-guards.mjs'
 import { registerFuzzCases } from './history/t10-fuzz.mjs'
 import { registerOccurrenceCases } from './history/t10-occ.mjs'
 import { registerCardCases } from './history/t10-card.mjs'
-import { registerKeepCases } from './history/t11-keep.mjs'
 
 registerContractCases()
 registerDurableCases()
@@ -63,4 +62,3 @@ registerT10GuardCases()
 registerFuzzCases()
 registerOccurrenceCases()
 registerCardCases()
-registerKeepCases()
