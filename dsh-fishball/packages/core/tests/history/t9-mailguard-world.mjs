@@ -2,11 +2,6 @@
  * HT-MAILGUARD's child side (a dsh-world extension): ../manager/mail-wake-world.mjs's ops plus spiedCall (one tool call
  * in a manager turn, recording every sessionQuery method it executes), compactManager (DSH's compactNow), latestJournal
  * and carries (whether a stored user/message holds a text). Parent side: ./t9-mailguard.mjs.
- *
- * HISTORY-SIZE (owner, 2026-12-09): a compaction switches the manager only while its stored log is larger than
- * historyTrim.thresholdMB (at least 1 MB, default 50 MB); this scenario's logs are a few KB. Before its first compaction
- * compactManager therefore wraps DSH's sessionPersistence.stat once to report every size N.inflateBytes larger (a
- * stand-in for a long-lived manager log); everything else stat answers is DSH's.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -19,8 +14,6 @@ const N = Object.freeze({
   compaction: 'compaction', userMessage: 'user/message', text: 'text',
   /** Marks a sessionQuery method this module already wraps (the service object can be reached twice). */
   wrapped: Symbol('fbtest-mailguard-spy'),
-  /** Added to every reported stored-log size: more than the default threshold (50 MB = 50,000,000 bytes). */
-  inflateBytes: 50_000_001,
 })
 
 const readJson = (file) => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : undefined)
@@ -48,18 +41,6 @@ export function ops(input) {
       query[key] = wrapper
     }
   }
-  /** Wraps the current sessionPersistence.stat once: sizeBytes reported N.inflateBytes larger (see the header). */
-  function inflateSizes() {
-    const persistence = ctx.sessionPersistence
-    const stat = persistence.stat
-    if (stat[N.wrapped]) return
-    const wrapper = async function (...args) {
-      const found = await stat.apply(this, args)
-      return found?.sizeBytes === undefined ? found : { ...found, sizeBytes: found.sizeBytes + N.inflateBytes }
-    }
-    wrapper[N.wrapped] = true
-    persistence.stat = wrapper
-  }
   return {
     ...mailOps(input),
     async spiedCall({ sessionId, tool, args }) {
@@ -69,7 +50,6 @@ export function ops(input) {
       return { ...call, executed: executed.slice(from) }
     },
     async compactManager({ sessionId }) {
-      inflateSizes()
       const live = ctx.agents.get(sessionId)
       return Boolean(await ctx.agentPresets.serviceFor(live, N.compaction).compactNow(live, new AbortController().signal))
     },

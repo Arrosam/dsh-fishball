@@ -2,7 +2,7 @@
  * Shared data, fakes and the rig of the B6 areas (b6-fence, b6-rotation, b6-recovery; ARCHITECTURE.md §2.3–§2.5).
  * Registration-free; history's modules are imported bound to the current DSH and only their exports are used.
  * Real: journal.js, durable.js, rebind.js, fence.js and the B1/B2/B3/B7 builders on a temp folder. Fakes: FakeSessions
- * (SessionStore in memory, one real file per session; stage / flush / readCold / lease / stat only, I1), FakeManager (the
+ * (SessionStore in memory, one real file per session; stage / readCold / lease / stat only, I1), FakeManager (the
  * session port: publish through the journal store's swap; the live manager follows the disk pointer when a quiesce
  * ends, I5), Participant (a recording RebindParticipant), B7's FakeQuery. The manager log is the T1 unit profile.
  * A Rig is one profile home that survives restarts; rig.boot() makes one process over the same files and sessions.
@@ -153,8 +153,6 @@ export class FakeSessions {
     }
     await this.put(stored, events)
   }
-  /** SessionStore.flush(id): DSH's write of a live session's unflushed tail; this store holds no live session. */
-  async flush(id) { await this.#enter('flush', [id]) }
   async readCold(id) {
     await this.#enter('readCold', [id])
     const stored = this.archives.get(id)
@@ -315,11 +313,9 @@ export class Rig {
   /**
    * One process: options enabled(live), faults, query (FakeQuery options), durable(real) → port,
    * failJournal(next) → Error, lock (fence lock override), backoffMs (the retry backoff; 0: a notice retries at once),
-   * recoverBackoffMs (recover()'s pause between attempts on a busy process lock; omitted: the coordinator's default),
-   * thresholdBytes (HISTORY-SIZE: the stored-log size a switch must exceed, read at each attempt; default () => 0, so
-   * every stored log, which is never empty, is larger and the cases written before the threshold keep switching).
+   * recoverBackoffMs (recover()'s pause between attempts on a busy process lock; omitted: the coordinator's default).
    */
-  async boot({ enabled = () => true, faults, query = {}, durable, failJournal, lock, backoffMs = 0, recoverBackoffMs, thresholdBytes = () => 0 } = {}) {
+  async boot({ enabled = () => true, faults, query = {}, durable, failJournal, lock, backoffMs = 0, recoverBackoffMs } = {}) {
     const M = await modules()
     const real = await this.files()
     const rig = this
@@ -355,7 +351,7 @@ export class Rig {
       // DSH's session projection registry for the hand-off's operational-state check (I3)
       operational: () => this.operational,
       enabled: (live) => { enabledCalls.push(live?.id); this.note('enabled'); return enabled(live, proc) },
-      newId: (...args) => this.newId(...args), now: () => this.now(), logger: log.logger, backoffMs, thresholdBytes,
+      newId: (...args) => this.newId(...args), now: () => this.now(), logger: log.logger, backoffMs,
       ...(recoverBackoffMs === undefined ? {} : { recoverBackoffMs }),
       faults: async (arg) => { faultLog.push(plain(arg)); this.note('fault:' + arg?.point + ':' + arg?.phase); await faults?.(arg) },
     })

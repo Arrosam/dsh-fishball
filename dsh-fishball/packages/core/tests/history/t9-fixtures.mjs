@@ -205,9 +205,7 @@ const SINK = Object.freeze({ note() {} })
  * - recover: pass the coordinator's recover() to session.start() (default true, as main/index.js does);
  * - newId(prefix?) (rotation only): the coordinator's id source (default prefix + UUID); backoffMs (rotation only, default 0);
  * - filesWrap(files), portWrap(port) (rotation only): decorators of the journal store and the session port the
- *   coordinator gets (a fault after a real write, e.g. a failed read-back after the rename);
- * - thresholdBytes() (rotation and history): HISTORY-SIZE's stored-log size a switch must exceed, read at each attempt;
- *   default () => 0, so every stored manager log is larger and the cases written before the threshold keep switching.
+ *   coordinator gets (a fault after a real write, e.g. a failed read-back after the rename).
  */
 export class T9Process {
   static async open(home, options = {}) {
@@ -245,9 +243,8 @@ export class T9Process {
     this.port = this.manager.historyPort()
     this.participants = (options.participants ?? T9.participants).map((id) => new Participant(id, SINK))
     const logger = ctx.logger(T9.loggerName)
-    const thresholdBytes = options.thresholdBytes ?? (() => 0)
     if (options.coordinator === 'history') {
-      this.coordinator = M.index.createHistory(ctx, { session: this.port, participants: this.participants, thresholdBytes, logger })
+      this.coordinator = M.index.createHistory(ctx, { session: this.port, participants: this.participants, logger })
     } else if (options.coordinator !== 'none') {
       const registry = M.rebind.createRebindRegistry()
       for (const participant of this.participants) registry.register(participant)
@@ -262,7 +259,7 @@ export class T9Process {
         operational: () => ctx.get(T9.services.projections),
         enabled: (live) => (options.enabled ?? (() => true))(live),
         newId: options.newId ?? ((prefix) => (typeof prefix === 'string' ? prefix : REQ.successorPrefix) + randomUUID()),
-        now: () => Date.now(), logger, backoffMs: options.backoffMs ?? 0, thresholdBytes,
+        now: () => Date.now(), logger, backoffMs: options.backoffMs ?? 0,
         faults: async (arg) => { this.faultLog.push(plain(arg)); await options.faults?.(arg) },
       })
     }
