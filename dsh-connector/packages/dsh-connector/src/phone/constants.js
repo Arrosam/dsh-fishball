@@ -251,6 +251,8 @@ export const PHONE_LISTENER = Object.freeze({
   secureEvent: 'secure',
   timeoutEvent: 'timeout',
   requestEvent: 'request',
+  /** A ServerResponse's event once it is fully handed to the socket. */
+  finishEvent: 'finish',
   /**
    * LAN connections at once (TCP sockets of the bind): far above one phone's needs (a few racing
    * attempts plus one MCP stream), a bound on a LAN host that opens sockets and does nothing.
@@ -258,8 +260,10 @@ export const PHONE_LISTENER = Object.freeze({
   maxConnections: 32,
   /**
    * A tunnel stream is TLS-terminated by the link itself (so its per-client address can be set on
-   * the TLS socket, see link.js); one that stays silent this long before its first request (TLS
-   * handshake included) is dropped, so a stranger cannot hold one of the origin's WebSockets idle.
+   * the TLS socket, see link.js). Each turn in which the caller owes bytes (the TLS handshake and its
+   * first request, then each next request) must end within this, counted in all and not from the last
+   * byte; else the stream is dropped, so a stranger with no credential cannot hold one of the origin's
+   * WebSockets (a partial request body, a trickle).
    */
   tunnelHandshakeTimeoutMs: 30000,
   /** The TLS socket field the request handlers read as the caller's address (net.Socket's). */
@@ -341,6 +345,12 @@ export const TUNNEL_ORIGIN = Object.freeze({
    */
   maxSockets: 32,
   /**
+   * WebSockets one client address (`clientAddressHeader`) may hold at once: a phone needs a few (an
+   * MCP listen stream, a request connection, a token renewal); a quarter of `maxSockets`, so one
+   * address alone cannot take every slot and leave the owner's phone a 503.
+   */
+  maxSocketsPerAddress: 8,
+  /**
    * Plain (not yet upgraded) connections at once, and how long one may stay silent: cloudflared pools
    * a few origin connections, a stranger could open many and send nothing. Upgraded sockets leave
    * this count (they are bounded by `maxSockets` and the WebSocket idle rule).
@@ -379,7 +389,7 @@ export const WEBSOCKET = Object.freeze({
   switching: 'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ',
   headEnd: '\r\n\r\n',
   /** A refused upgrade: the status line, then the connection is closed. */
-  refusal: Object.freeze({ notFound: 'HTTP/1.1 404 Not Found', badRequest: 'HTTP/1.1 400 Bad Request', forbidden: 'HTTP/1.1 403 Forbidden', busy: 'HTTP/1.1 503 Service Unavailable' }),
+  refusal: Object.freeze({ notFound: 'HTTP/1.1 404 Not Found', badRequest: 'HTTP/1.1 400 Bad Request', forbidden: 'HTTP/1.1 403 Forbidden', busy: 'HTTP/1.1 503 Service Unavailable', tooMany: 'HTTP/1.1 429 Too Many Requests' }),
   /** Header lists (`Upgrade: websocket, …`) are comma-separated. */
   listSeparator: ',',
   refusalTail: '\r\nConnection: close\r\nContent-Length: 0\r\n\r\n',
@@ -444,5 +454,6 @@ export const LOG = Object.freeze({
   lanFailed: 'phone listener: the LAN bind failed',
   mdnsFailed: 'phone listener: mDNS is unavailable',
   originFailed: 'phone tunnel: the loopback origin could not listen',
+  serverFailed: 'phone link: a listening server reported an error; it keeps listening',
   exchangeRollbackFailed: 'phone pairing: removing the entry of a failed exchange failed',
 })

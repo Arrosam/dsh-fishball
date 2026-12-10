@@ -16,6 +16,9 @@
  *   Transition of the idle count (pings 1..2, the 3rd tick drops a silent peer; any frame resets). R4b the
  *   fragmentation rule (Equivalence Partitioning over valid and invalid sequences). R4c Boundary Value on the
  *   connections not yet upgraded (32 kept, the 33rd dropped; an upgraded one no longer counts) and their idle limit.
+ * - The lead, 2026-12-11 (R1): Boundary Value on the WebSockets of one client address (7 / 8 accepted, the 9th 429;
+ *   another address unaffected; a close frees a slot) and the overall cap (32 over 4 addresses, the 33rd 503, judged
+ *   before the per-address cap). R3: a listening server's later 'error' is logged (deps.logger) or silent, never thrown.
  * Level: component over src/phone/tunnel-origin.js with node:http, raw TCP clients (zcp-ws.mjs) and fake intervals.
  */
 import assert from 'node:assert/strict'
@@ -26,15 +29,15 @@ import net from 'node:net'
 import os from 'node:os'
 import { Duplex } from 'node:stream'
 import { caseTest } from 'dsh-connector-test-helpers/cases'
-import { CERT, CLIENT_IP, HTTP_STATUS, PHONE_HOST, TUNNEL_ORIGIN, WS, ZCP_SUBJECT, ZF, ZWAIT } from './zcp-constants.mjs'
-import { within } from './zcp-fakes.mjs'
+import { CERT, CLIENT_IP, HTTP_STATUS, LOG, PHONE_HOST, TUNNEL_ORIGIN, WS, ZCP_SUBJECT, ZF, ZWAIT } from './zcp-constants.mjs'
+import { serverError, warnRecorder, within } from './zcp-fakes.mjs'
 import { zcp } from './zcp-subject.mjs'
 import { pinnedRequest } from './zcp-tls.mjs'
 import { acceptOf, clientFrame, closeCodeOf, closePayload, connectPath, newKey, rawClient, serverFrame, upgradeHeaders, wsDuplex } from './zcp-ws.mjs'
 
 const ID = Object.freeze({
   up: 'ZCP-ORIGIN-DT-01', plain: 'ZCP-ORIGIN-EP-01', frames: 'ZCP-ORIGIN-EP-02', len: 'ZCP-ORIGIN-BVA-01', cap: 'ZCP-ORIGIN-BVA-02',
-  st: 'ZCP-ORIGIN-ST-01', codec: 'ZCP-ORIGIN-EP-03', uc: 'ZCP-ORIGIN-UC-01',
+  st: 'ZCP-ORIGIN-ST-01', codec: 'ZCP-ORIGIN-EP-03', uc: 'ZCP-ORIGIN-UC-01', perAddress: 'ZCP-ORIGIN-BVA-04', errors: 'ZCP-ORIGIN-ST-04',
   client: 'ZCP-ORIGIN-DT-02', idle: 'ZCP-ORIGIN-ST-02', frag: 'ZCP-ORIGIN-ST-03', plain2: 'ZCP-ORIGIN-BVA-03',
 })
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -61,7 +64,7 @@ function watch(duplex) {
 }
 
 /** A tunnel origin over node:http with fake intervals; `servers` are the servers it made, `accepted` the duplexes it handed on. */
-export async function originWorld(t, sdk, { instanceId = ZF.instanceId, accept } = {}) {
+export async function originWorld(t, sdk, { instanceId = ZF.instanceId, accept, logger } = {}) {
   const mod = await zcp(sdk, 'origin')
   const servers = []
   const intervals = []
@@ -76,16 +79,17 @@ export async function originWorld(t, sdk, { instanceId = ZF.instanceId, accept }
     instanceId,
     accept: accept ?? ((duplex) => { accepted.push(watch(duplex)) }),
     timers,
+    ...(logger === undefined ? {} : { logger }),
   })
   for (const member of ZCP_SUBJECT.originMembers) assert.equal(typeof origin?.[member], 'function', 'the origin has no ' + member + '()')
   const clients = []
   const w = { mod, origin, servers, intervals, accepted, clients }
   w.client = () => { const c = rawClient(origin.port()); clients.push(c); return c }
-  /** A client upgraded and its accepted duplex. */
-  w.open = async () => {
+  /** A client upgraded from `clientIp` and its accepted duplex. */
+  w.open = async (clientIp = CLIENT_IP.v4) => {
     const before = accepted.length
     const c = w.client()
-    const answer = await c.request()
+    const answer = await c.request({ headers: upgradeHeaders(newKey(), clientIp) })
     assert.equal(answer.status, WS.status.switching, answer.statusLine)
     await until(() => accepted.length > before, 'accept(duplex)')
     return { c, d: accepted[before] }
@@ -462,16 +466,80 @@ export function registerOriginCases(sdk) {
       await expectClose(c, WS.closeCode.protocol, part)
     })
   }
-  caseTest(sdk, ID.cap, 'sockets', `${WS.maxSockets} WebSockets open at once are all accepted; one more upgrade → ${WS.status.unavailable}, then closed, accept() not called for it`, async (t) => {
-    const w = await listening(t, sdk)
-    for (let i = 0; i < WS.maxSockets; i += 1) await w.open()
-    assert.equal(w.accepted.length, WS.maxSockets)
+  // R1: the overall cap is reached over addresses that each stay within their own cap; it is judged first.
+  const ADDRESSES_AT_CAP = WS.maxSockets / WS.maxSocketsPerAddress
+  /** Opens `n` WebSockets from `clientIp`, each answered 101. */
+  const openFrom = async (w, clientIp, n) => { const out = []; for (let i = 0; i < n; i += 1) out.push(await w.open(clientIp)); return out }
+  /** One more upgrade from `clientIp` is refused with `status`, then the connection is closed; accept() not called for it. */
+  const refusedFrom = async (w, clientIp, status) => {
+    const before = w.accepted.length
     const extra = w.client()
-    const answer = await extra.request()
-    assert.equal(answer.status, WS.status.unavailable, answer.statusLine)
+    const answer = await extra.request({ headers: upgradeHeaders(newKey(), clientIp) })
+    assert.equal(answer.status, status, answer.statusLine)
     await extra.endedWithin()
-    assert.equal(w.accepted.length, WS.maxSockets)
+    assert.equal(w.accepted.length, before, 'accept() was called for a refused upgrade')
+  }
+  /** `ADDRESSES_AT_CAP` addresses with `WS.maxSocketsPerAddress` WebSockets each: the overall cap. */
+  const fillOverall = async (w) => { for (let a = 0; a < ADDRESSES_AT_CAP; a += 1) await openFrom(w, CLIENT_IP.nth(a), WS.maxSocketsPerAddress) }
+  for (const [part, extraIp] of [['a new address', CLIENT_IP.nth(ADDRESSES_AT_CAP)], ['an address already at its own cap (overall first)', CLIENT_IP.nth(0)]]) {
+    caseTest(sdk, ID.cap, 'sockets, ' + part, `${WS.maxSockets} WebSockets over ${ADDRESSES_AT_CAP} addresses (${WS.maxSocketsPerAddress} each) are all accepted; one more upgrade from ${part} → ${WS.status.unavailable}, then closed, accept() not called for it`, async (t) => {
+      const w = await listening(t, sdk)
+      await fillOverall(w)
+      assert.equal(w.accepted.length, WS.maxSockets)
+      await refusedFrom(w, extraIp, WS.status.unavailable)
+    })
+  }
+
+  // ---------------------------------------------------------------- R1: the per-address cap
+  for (const n of [WS.maxSocketsPerAddress - 1, WS.maxSocketsPerAddress]) {
+    caseTest(sdk, ID.perAddress, n + ' from one address', `${n} WebSockets from one address are all accepted (101), each a Duplex with that remoteAddress`, async (t) => {
+      const w = await listening(t, sdk)
+      await openFrom(w, CLIENT_IP.v4, n)
+      assert.deepEqual(w.accepted.map((a) => a.duplex.remoteAddress), Array(n).fill(CLIENT_IP.v4))
+    })
+  }
+  caseTest(sdk, ID.perAddress, 'one more from that address', `${WS.maxSocketsPerAddress} open from one address: the ${WS.maxSocketsPerAddress + 1}th upgrade from it → ${WS.status.tooMany}, then closed, accept() not called; the open ones stay open`, async (t) => {
+    const w = await listening(t, sdk)
+    const open = await openFrom(w, CLIENT_IP.v4, WS.maxSocketsPerAddress)
+    await refusedFrom(w, CLIENT_IP.v4, WS.status.tooMany)
+    assert.deepEqual(open.filter(({ c }) => c.ended), [], 'a WebSocket within the cap was ended')
   })
+  for (const [part, other] of [['another IPv4', CLIENT_IP.otherV4], ['an IPv6', CLIENT_IP.v6]]) {
+    caseTest(sdk, ID.perAddress, 'other address: ' + part, `${WS.maxSocketsPerAddress} open from ${CLIENT_IP.v4}: an upgrade from ${other} → 101 (the cap is per address)`, async (t) => {
+      const w = await listening(t, sdk)
+      await openFrom(w, CLIENT_IP.v4, WS.maxSocketsPerAddress)
+      const { d } = await w.open(other)
+      assert.equal(d.duplex.remoteAddress, other)
+    })
+  }
+  caseTest(sdk, ID.perAddress, 'after a close', `${WS.maxSocketsPerAddress} open from one address, the next refused ${WS.status.tooMany}; one of them closes: one new upgrade from it → 101, the one after → ${WS.status.tooMany} again (a refused upgrade did not take a slot)`, async (t) => {
+    const w = await listening(t, sdk)
+    const [first] = await openFrom(w, CLIENT_IP.v4, WS.maxSocketsPerAddress)
+    await refusedFrom(w, CLIENT_IP.v4, WS.status.tooMany)
+    await first.c.send(clientFrame(WS.op.close, closePayload(WS.closeCode.normal)))
+    await expectClose(first.c, WS.closeCode.normal, 'the echo')
+    first.c.destroy()
+    await first.c.endedWithin()
+    await until(() => first.d.ended || first.d.closed, 'the duplex ending')
+    await sleep(ZWAIT.quietMs)
+    await w.open(CLIENT_IP.v4)
+    await refusedFrom(w, CLIENT_IP.v4, WS.status.tooMany)
+  })
+
+  // ---------------------------------------------------------------- R3: a listening server's later error
+  /** [row, the origin's logger option (undefined: none given), whether a warn is expected] */
+  const SERVER_ERRORS = Object.freeze([['deps.logger given', true], ['no logger (silent default)', false]])
+  for (const [part, given] of SERVER_ERRORS) {
+    caseTest(sdk, ID.errors, part, `listening, the server emits 'error' (${ZF.acceptErrorCode}): no throw, the origin keeps its port${given ? '; logger.warn(LOG.format, LOG.serverFailed, ' + ZF.acceptErrorCode + ')' : ''}`, async (t) => {
+      const logger = warnRecorder()
+      const w = await listening(t, sdk, given ? { logger } : {})
+      const port = w.origin.port()
+      assert.doesNotThrow(() => w.servers[0].emit('error', serverError()))
+      assert.deepEqual(logger.warns, given ? [[LOG.format, LOG.serverFailed, ZF.acceptErrorCode]] : [])
+      assert.equal(w.origin.port(), port)
+      await w.open()
+    })
+  }
   caseTest(sdk, ID.frames, 'writes out', 'bytes written to the duplex reach the client as unmasked binary (or continuation) frames whose payloads concatenate to them', async (t) => {
     const w = await listening(t, sdk)
     const { c, d } = await w.open()

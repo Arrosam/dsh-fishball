@@ -306,6 +306,8 @@ export function createTokenEndpoint({ gate, failureLimiter, tokenStore, tokenReg
   }
 
   const handleToken = guarded(serveForm(grantHandlerOf))
+  /** An exact WebRoute at `path` on the form pipeline, its handler chosen per form by `handlerOf`. */
+  const formPipelineRoute = (path, handlerOf) => Object.freeze({ kind: ROUTE_KIND, path, handler: guarded(serveForm(handlerOf)) })
 
   /**
    * Another form route on this pipeline with one fixed handler (the pairing exchange at
@@ -317,7 +319,7 @@ export function createTokenEndpoint({ gate, failureLimiter, tokenStore, tokenReg
   function formRoute(path, handler) {
     if (handler === null || typeof handler !== 'object' || typeof handler.handle !== 'function') throw new TypeError(MISUSE.handler)
     const fixed = Object.freeze({ handler })
-    return Object.freeze({ kind: ROUTE_KIND, path, handler: guarded(serveForm(() => fixed)) })
+    return formPipelineRoute(path, () => fixed)
   }
   /**
    * The token route limited to `grantTypes` (the phone listener serves client_credentials renewal
@@ -330,7 +332,7 @@ export function createTokenEndpoint({ gate, failureLimiter, tokenStore, tokenReg
       const grantType = form[GRANT_DISPATCH.formField]
       return grantType === undefined || grantTypes.includes(grantType) ? grantHandlerOf(form) : { error: OAUTH_ERROR.unsupportedGrantType }
     }
-    return Object.freeze({ kind: ROUTE_KIND, path, handler: guarded(serveForm(handlerOf)) })
+    return formPipelineRoute(path, handlerOf)
   }
   const handleProtectedResource = guarded((req, res, origin) => writeJson(res, HTTP_STATUS.ok, {}, protectedResourceMetadata(origin)))
   const handleAuthorizationServer = guarded((req, res, origin) =>

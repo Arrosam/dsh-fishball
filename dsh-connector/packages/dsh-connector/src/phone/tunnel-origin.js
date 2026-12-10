@@ -6,16 +6,17 @@
  * this instance's key) and is handed to the phone listener as one more connection (`accept`), so
  * Cloudflare relays only ciphertext and every rule of the LAN path applies unchanged.
  *
- * `createTunnelOrigin({createServer, instanceId, accept, timers})` → `{listen(), port(), service(), close()}`.
+ * `createTunnelOrigin({createServer, instanceId, accept, timers, logger})` → `{listen(), port(), service(), close()}`.
  * Each accepted stream carries the phone's own address as `remoteAddress` (the edge's
  * TUNNEL_ORIGIN.clientAddressHeader), as a TCP socket would, so the token and MCP endpoints' per-address
- * limits keep every Internet caller apart.
+ * limits keep every Internet caller apart; the origin's own WebSocket cap is per address too.
  */
 import { createHash } from 'node:crypto'
 import { isIP } from 'node:net'
 import { Duplex } from 'node:stream'
 import { HTTP_STATUS } from '../../mcp-schema/index.js'
 import { URL_BASE } from '../mcp/http/constants.js'
+import { SILENT_LOGGER } from '../mcp/oauth/constants.js'
 import { SOCKET_TIMEOUT, TUNNEL_ORIGIN, WEBSOCKET } from './constants.js'
 import { listenOn } from './listen.js'
 
@@ -211,10 +212,13 @@ function clientAddressOf(req) {
  * @param deps.instanceId - this instance's id (the only `id` accepted)
  * @param deps.accept - `(duplex) => void`: hands a phone's stream (with `remoteAddress`) to the phone listener
  * @param deps.timers - `{setInterval, clearInterval}` (the keep-alive pings)
+ * @param deps.logger - `{warn}` (a listening server's later errors)
  */
-export function createTunnelOrigin({ createServer, instanceId, accept, timers = globalThis }) {
+export function createTunnelOrigin({ createServer, instanceId, accept, timers = globalThis, logger = SILENT_LOGGER }) {
   /** Upgraded sockets, destroyed when the origin closes (a WebSocket would keep `close()` waiting). */
   const sockets = new Set()
+  /** Open WebSockets per client address: one address may hold only TUNNEL_ORIGIN.maxSocketsPerAddress of them. */
+  const perAddress = new Map()
   /** Connections not (yet) upgraded: capped and timed out, so silent strangers cannot pile them up. */
   const plain = new Set()
   let bound = null
@@ -235,22 +239,32 @@ export function createTunnelOrigin({ createServer, instanceId, accept, timers = 
     socket.on(TUNNEL_ORIGIN.errorEvent, () => {})
     const refusal = sockets.size >= TUNNEL_ORIGIN.maxSockets ? WEBSOCKET.refusal.busy : refusalOf(req, instanceId)
     if (refusal !== undefined) return refuse(socket, refusal)
+    // refusalOf has checked the address: an accepted upgrade always has one.
+    const address = clientAddressOf(req)
+    const held = perAddress.get(address) ?? 0
+    if (held >= TUNNEL_ORIGIN.maxSocketsPerAddress) return refuse(socket, WEBSOCKET.refusal.tooMany)
     // Now a WebSocket: the plain rules end, the WebSocket's own idle rule takes over.
     plain.delete(socket)
     socket.setTimeout(SOCKET_TIMEOUT.none)
     socket.write(WEBSOCKET.switching + acceptKeyOf(req.headers[WEBSOCKET.header.key]) + WEBSOCKET.headEnd)
     if (head?.length > 0) socket.unshift(head)
     sockets.add(socket)
-    socket.once(TUNNEL_ORIGIN.closeEvent, () => sockets.delete(socket))
+    perAddress.set(address, held + 1)
+    socket.once(TUNNEL_ORIGIN.closeEvent, () => {
+      sockets.delete(socket)
+      const left = perAddress.get(address) - 1
+      if (left === 0) perAddress.delete(address)
+      else perAddress.set(address, left)
+    })
     const stream = webSocketStream(socket, timers)
-    stream.remoteAddress = clientAddressOf(req)
+    stream.remoteAddress = address
     accept(stream)
   })
 
   return Object.freeze({
     /** Listens on a loopback port the OS picks; resolves it, or rejects with the listen error. */
     listen: async () => {
-      bound = await listenOn(server, TUNNEL_ORIGIN.anyPort, TUNNEL_ORIGIN.bindHost)
+      bound = await listenOn(server, TUNNEL_ORIGIN.anyPort, TUNNEL_ORIGIN.bindHost, logger)
       return bound
     },
     /** The bound port, or null. */
@@ -258,8 +272,8 @@ export function createTunnelOrigin({ createServer, instanceId, accept, timers = 
     /** The cloudflared ingress service for the bound port (`http://127.0.0.1:<port>`). */
     service: () => (bound === null ? null : TUNNEL_ORIGIN.serviceScheme + TUNNEL_ORIGIN.bindHost + TUNNEL_ORIGIN.portSeparator + bound),
     close: () => new Promise((resolve) => {
+      // Each socket's own 'close' leaves the counts (sockets, perAddress).
       for (const socket of sockets) socket.destroy()
-      sockets.clear()
       bound = null
       if (!server.listening) return resolve()
       server.close(() => resolve())

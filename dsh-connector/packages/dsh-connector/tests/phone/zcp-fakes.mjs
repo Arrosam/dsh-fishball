@@ -10,6 +10,7 @@
  */
 import { EventEmitter } from 'node:events'
 import { settle } from 'dsh-connector-test-helpers/wait'
+import { ZF } from './zcp-constants.mjs'
 
 /** The storage-domain table, over memory. */
 export function memoryTable() {
@@ -86,6 +87,14 @@ export function within(promise, ms, label) {
   let timer
   const limit = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('fbtest: ' + label + ' did not happen within ' + ms + ' ms')), ms) })
   return Promise.race([promise, limit]).finally(() => clearTimeout(timer))
+}
+
+/** R3: a server error after listening (an accept failure) with `code`. */
+export const serverError = (code = ZF.acceptErrorCode) => Object.assign(new Error('fbtest: accept failed'), { code })
+/** A {warn} logger recording each call's arguments. */
+export function warnRecorder() {
+  const warns = []
+  return { warns, warn: (...args) => { warns.push(args) } }
 }
 
 /** An os.networkInterfaces()-like answer: {name: [[address, family, internal, netmask], ...]} (netmask default /24). */

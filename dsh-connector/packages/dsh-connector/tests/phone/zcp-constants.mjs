@@ -25,6 +25,7 @@ export const ZCP_SUBJECT = Object.freeze({
   origin: Object.freeze({ file: file('tunnel-origin'), names: Object.freeze(['createTunnelOrigin', 'acceptKeyOf', 'encodeFrame', 'decodeFrame', 'webSocketStream']) }),
   exchange: Object.freeze({ file: file('exchange'), names: Object.freeze(['createPairingExchange']) }),
   link: Object.freeze({ file: file('link'), names: Object.freeze(['createPhoneLink']) }),
+  listen: Object.freeze({ file: file('listen'), names: Object.freeze(['listenOn']) }),
   index: Object.freeze({ file: file('index'), names: Object.freeze(['createPhone', 'createPairingCodes', 'createPhoneLink', 'createTunnelOrigin', 'tunnelHostnameOf', 'CONNECTION_MODE', 'PAIR_REFUSAL', 'PAIRING_STATE', 'LINK_STATE']) }),
   codesMembers: Object.freeze(['issue', 'take', 'paired', 'restore', 'drop', 'list', 'pending', 'close']),
   linkMembers: Object.freeze(['configure', 'endpoints', 'gate', 'identity', 'origin', 'status', 'close']),
@@ -168,11 +169,16 @@ export const WS = Object.freeze({
   pingIntervalMs: 30000,
   /** The lead, 2026-12-11: at most this many WebSockets at once; one more upgrade is refused 503. */
   maxSockets: 32,
+  /**
+   * The lead, 2026-12-11 (R1): at most this many WebSockets at once from one client address (cf-connecting-ip); one
+   * more from that address is refused 429; the overall cap is judged first.
+   */
+  maxSocketsPerAddress: 8,
   /** Close codes a peer may not send (RFC 6455 §7.4: below 1000, reserved 1005 / 1006, above 4999). */
   invalidCloseCodes: Object.freeze([999, 1004, 1005, 1006, 1015, 5000]),
   /** The edges of the codes a peer may send (RFC 6455 §7.4.1–7.4.2). */
   validCloseCodes: Object.freeze([1000, 1003, 1007, 1014, 3000, 4999]),
-  status: Object.freeze({ switching: 101, badRequest: 400, forbidden: 403, notFound: 404, unavailable: 503 }),
+  status: Object.freeze({ switching: 101, badRequest: 400, forbidden: 403, notFound: 404, tooMany: 429, unavailable: 503 }),
   /** The lead, 2026-12-11 (audit round, R4a): a peer that sent no frame through this many pings is dropped at the next tick. */
   idlePings: 2,
   /** R4c: at most this many connections not yet upgraded at once; one more is destroyed at once. */
@@ -191,6 +197,8 @@ export const CLIENT_IP = Object.freeze({
   otherV4: '198.51.100.23',
   v6: '2001:db8::7',
   mapped: '::ffff:203.0.113.7',
+  /** Fixture: the i-th of many distinct client addresses (TEST-NET-3), for the caps across addresses. */
+  nth: (i) => '203.0.113.' + (100 + i),
   /** [row, value]: not an IP address for node:net isIP. */
   invalid: Object.freeze([
     ['empty', ''],
@@ -204,7 +212,20 @@ export const CLIENT_IP = Object.freeze({
 })
 
 /** R2 / R3 (the lead, 2026-12-11): the phone listener's limits. */
-export const PHONE_LISTENER = Object.freeze({ maxConnections: 32 })
+export const PHONE_LISTENER = Object.freeze({
+  maxConnections: 32,
+  /**
+   * R2 (the lead, 2026-12-11): each turn a tunnel caller owes bytes in (TLS handshake + first request, then each next
+   * request after a response finished) must end within this, counted from the turn's start (bytes do not extend it).
+   */
+  tunnelHandshakeTimeoutMs: 30000,
+})
+
+/** R3 (the lead, 2026-12-11): a listening server's later 'error' is logged as logger.warn(format, serverFailed, code). */
+export const LOG = Object.freeze({
+  format: '%s (%s)',
+  serverFailed: 'phone link: a listening server reported an error; it keeps listening',
+})
 
 /** §6.3: the link's Internet state while the origin is bound, from the supervised cloudflared's state. */
 export const TUNNEL_LINK = Object.freeze({ off: 'starting', starting: 'starting', connected: 'on', restarting: 'failed', failed: 'failed' })
@@ -283,6 +304,8 @@ export const ZF = Object.freeze({
   /** A path beside the exchange that no listener registers (the control of an unregistered route). */
   unknownOauthPath: '/api/agent/oauth/fbtest-unregistered',
   guiPaths: Object.freeze(['/', '/api/dsh-connector/settings/state']),
+  /** R3: the code of a server error after listening (an accept failure). */
+  acceptErrorCode: 'EMFILE',
   /** R5: the on-link interface of the mDNS cases (fake asker 192.0.2.99 of zcp-fakes.mjs is inside it). */
   mdnsLink: Object.freeze({ address: '192.0.2.10', netmask: '255.255.255.0', asker: '192.0.2.99' }),
 })

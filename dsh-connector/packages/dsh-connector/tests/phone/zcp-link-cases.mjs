@@ -11,6 +11,9 @@
  *   the GUI's included, 404); requests are marked as the phone listener's.
  * - The lead, 2026-12-11 (audit round): R2 a route handler sees each tunnel client's own address (the edge's
  *   cf-connecting-ip) as req.socket.remoteAddress, a LAN client its TCP peer; R3 the HTTPS server's maxConnections.
+ * - The lead, 2026-12-11 (R3 listen errors): an 'error' on the listening LAN server or on the tunnel origin's server
+ *   the link made does not throw and is warned through the link's logger (LOG.serverFailed). The client-turn deadline of
+ *   tunnel streams (R2 of that round) is in zcp-turn-cases.mjs, over linkWorld({timers, routes}).
  * Level: component, a real node:https server on all interfaces; the interface list is faked with 127.0.0.1 as a
  * non-internal address so the phone can be simulated on loopback; mDNS is a fake, the origin a fake (zcp-fakes.mjs
  * fakeOrigins) or the real one (the use case).
@@ -20,13 +23,13 @@ import http from 'node:http'
 import https from 'node:https'
 import { caseTest } from 'dsh-connector-test-helpers/cases'
 import { recordingLogger } from './fakes.mjs'
-import { CLIENT_IP, ENDPOINT, HTTP_STATUS, LINK, MDNS, MODE, PATHS, PHONE_HOST, PHONE_LISTENER, TUNNEL_ORIGIN, ZCP_SUBJECT, ZF } from './zcp-constants.mjs'
-import { fakeOrigins, interfacesOf, memoryTable } from './zcp-fakes.mjs'
+import { CLIENT_IP, ENDPOINT, HTTP_STATUS, LINK, LOG, MDNS, MODE, PATHS, PHONE_HOST, PHONE_LISTENER, TUNNEL_ORIGIN, ZCP_SUBJECT, ZF } from './zcp-constants.mjs'
+import { fakeOrigins, interfacesOf, memoryTable, serverError } from './zcp-fakes.mjs'
 import { zcp } from './zcp-subject.mjs'
 import { pinnedRequest, refused } from './zcp-tls.mjs'
 import { connectPath, wsDuplex } from './zcp-ws.mjs'
 
-const ID = Object.freeze({ mode: 'ZCP-LINK-DT-01', st: 'ZCP-LINK-ST-01', uc: 'ZCP-LINK-UC-01', origin: 'ZCP-LINK-ST-02', address: 'ZCP-LINK-UC-02', cap: 'ZCP-LINK-BVA-01' })
+const ID = Object.freeze({ mode: 'ZCP-LINK-DT-01', st: 'ZCP-LINK-ST-01', uc: 'ZCP-LINK-UC-01', origin: 'ZCP-LINK-ST-02', address: 'ZCP-LINK-UC-02', cap: 'ZCP-LINK-BVA-01', errors: 'ZCP-LINK-ST-03' })
 /** An IPv4 address as Node may report it on a dual-stack socket (::ffff:a.b.c.d) → a.b.c.d. */
 const plainV4 = (address) => String(address).replace(/^::ffff:/, '')
 const ROUTED = Object.freeze([PATHS.mcp, PATHS.token, PATHS.pairExchange])
@@ -42,9 +45,10 @@ function fakeMdns() {
 
 /**
  * A link over a memory identity table (or `table`), the loopback interface list, fake mDNS and fake origins (or
- * `createOrigin`, e.g. the real tunnel origin).
+ * `createOrigin`, e.g. the real tunnel origin), on `timers` (default the real ones); `routes` are [path, handler]
+ * entries served besides the routed paths.
  */
-export async function linkWorld(t, sdk, { table = memoryTable(), createOrigin, failListen = false } = {}) {
+export async function linkWorld(t, sdk, { table = memoryTable(), createOrigin, failListen = false, timers = globalThis, routes: extraRoutes = [] } = {}) {
   const { createRequestMarks } = await zcp(sdk, 'gate')
   const servers = []
   const identity = (await zcp(sdk, 'identity')).createIdentityStore(table)
@@ -54,13 +58,13 @@ export async function linkWorld(t, sdk, { table = memoryTable(), createOrigin, f
     seen.push({ path: p, marked: marks.owns(req.headers), host: req.headers.host, address: req.socket.remoteAddress })
     res.writeHead(HTTP_STATUS.ok, { 'content-type': 'application/json' })
     res.end(JSON.stringify({ served: p }))
-  }]))
+  }]).concat(extraRoutes))
   const mdns = fakeMdns()
   const origins = fakeOrigins({ port: ZF.originPort, service: TUNNEL_ORIGIN.service, failListen })
   const logger = recordingLogger()
   const link = (await zcp(sdk, 'link')).createPhoneLink({
     identity, createServer: (...args) => { const s = https.createServer(...args); servers.push(s); return s }, createHttpServer: http.createServer, routes, marks, interfaces: () => interfacesOf({ lo0: [[ZF.loopback, 'IPv4', false]] }),
-    mdns, createOrigin: createOrigin ?? origins.create, facts: { approvalPort: () => ZF.approvalPort, now: () => Date.now() }, timers: globalThis, logger,
+    mdns, createOrigin: createOrigin ?? origins.create, facts: { approvalPort: () => ZF.approvalPort, now: () => Date.now() }, timers, logger,
   })
   for (const member of ZCP_SUBJECT.linkMembers) assert.equal(typeof link[member], 'function', 'the link has no ' + member + '()')
   t.after(() => link.configure(undefined))
@@ -207,6 +211,31 @@ export function registerLinkCases(sdk) {
     assert.ok(w.servers.length > 0, 'createServer was not used')
     assert.deepEqual(w.servers.map((s) => s.maxConnections), w.servers.map(() => PHONE_LISTENER.maxConnections))
   })
+
+  // ---------------------------------------------------------------- R3: a listening server's later error
+  /** [row, the plan, the server of the link's own that errs] */
+  const SERVER_ERRORS = Object.freeze([
+    ['LAN listener', plan(MODE.lan), (w) => w.servers[0]],
+    ['tunnel origin', plan(MODE.internet, ZF.tunnelHost), (w) => w.originServers[0]],
+  ])
+  for (const [part, chosen, serverOf] of SERVER_ERRORS) {
+    caseTest(sdk, ID.errors, part, `${part} listening, its server emits 'error' (${ZF.acceptErrorCode}): no throw; the link's logger warns ${LOG.serverFailed} with the code; the link stays open`, async (t) => {
+      const { createTunnelOrigin } = await zcp(sdk, 'origin')
+      const originServers = []
+      const w = await linkWorld(t, sdk, {
+        createOrigin: ({ instanceId, accept, logger }) => createTunnelOrigin({ createServer: (...args) => { const s = http.createServer(...args); originServers.push(s); return s }, instanceId, accept, timers: globalThis, logger }),
+      })
+      w.originServers = originServers
+      await w.link.configure(chosen)
+      const server = serverOf(w)
+      assert.ok(server?.listening, 'the ' + part + ' server is not listening')
+      assert.doesNotThrow(() => server.emit('error', serverError()))
+      const warned = w.logger.lines.filter((l) => l.level === 'warn' && l.text.includes(LOG.serverFailed))
+      assert.equal(warned.length, 1, JSON.stringify(w.logger.lines))
+      assert.ok(warned[0].text.includes(ZF.acceptErrorCode), warned[0].text)
+      assert.equal(w.link.status().open, true)
+    })
+  }
 
   caseTest(sdk, ID.st, 'off', 'a new link: not open, LAN off, relay off, no endpoint, no origin', async (t) => {
     const w = await linkWorld(t, sdk)

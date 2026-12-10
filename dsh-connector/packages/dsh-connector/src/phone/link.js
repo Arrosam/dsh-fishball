@@ -19,13 +19,13 @@ import { HTTP_STATUS } from '../../mcp-schema/index.js'
 import { diagnosticOf } from '../errors.js'
 import { URL_BASE } from '../mcp/http/constants.js'
 import { SILENT_LOGGER } from '../mcp/oauth/constants.js'
+import { sameJson } from '../same-json.js'
 import { serialChain } from '../serial.js'
 import { lanAddresses } from './addresses.js'
-import { ENDPOINT_TYPE, LINK_STATE, LOG, MODE_USES, PHONE_LISTENER, QR, SOCKET_TIMEOUT, TUNNEL_ORIGIN } from './constants.js'
+import { ENDPOINT_TYPE, LINK_STATE, LOG, MODE_USES, PHONE_LISTENER, QR, TUNNEL_ORIGIN } from './constants.js'
 import { phoneGateFor } from './gate.js'
 import { listenOn } from './listen.js'
 
-const sameList = (a, b) => a.length === b.length && a.every((value, index) => value === b[index])
 const NO_ADDRESSES = Object.freeze([])
 /** The LAN side in a state without a bind. */
 const lanAt = (state) => Object.freeze({ state, port: null, addresses: NO_ADDRESSES })
@@ -43,8 +43,9 @@ function routeOf(routes, url) {
  * @param deps.marks - ./gate.js `createRequestMarks()`
  * @param deps.interfaces - node:os `networkInterfaces`
  * @param deps.mdns - ./mdns.js responder
- * @param deps.createOrigin - `({instanceId, accept}) => tunnel origin` (./tunnel-origin.js)
+ * @param deps.createOrigin - `({instanceId, accept, logger}) => tunnel origin` (./tunnel-origin.js)
  * @param deps.facts - `{approvalPort, now}` for the phone gate
+ * @param deps.timers - `{setInterval, clearInterval, setTimeout, clearTimeout}` (address refresh, tunnel stream deadlines)
  */
 export function createPhoneLink({ identity: identityStore, createServer, createHttpServer, routes, marks, interfaces, mdns, createOrigin, facts, timers = globalThis, logger = SILENT_LOGGER }) {
   const chain = serialChain()
@@ -61,7 +62,14 @@ export function createPhoneLink({ identity: identityStore, createServer, createH
   let internet
   let watch
   let gate
-  let gateKey
+  /** The `{port, addresses}` the current gate was built for. */
+  let gateFacts
+  /**
+   * Per tunnel TLS socket: the request it is serving whose response has not finished, and the
+   * function that restarts its client-turn deadline (see `accept`).
+   */
+  const serving = new WeakMap()
+  const deadlines = new WeakMap()
 
   function dispatch(req, res) {
     marks.mark(req)
@@ -83,12 +91,20 @@ export function createPhoneLink({ identity: identityStore, createServer, createH
       socket.once(PHONE_LISTENER.closeEvent, () => lanSockets.delete(socket))
     })
     streamServer = createHttpServer(dispatch)
-    // A request arrived: the stream is in use (an MCP listen stream may then stay quiet for long).
-    streamServer.on(PHONE_LISTENER.requestEvent, (req) => req.socket.setTimeout(SOCKET_TIMEOUT.none))
+    streamServer.on(PHONE_LISTENER.requestEvent, (req, res) => {
+      serving.set(req.socket, req)
+      // The response is out: the client's turn again (a kept-alive connection's next request).
+      res.once(PHONE_LISTENER.finishEvent, () => {
+        serving.delete(req.socket)
+        deadlines.get(req.socket)?.()
+      })
+    })
     secureContext = createSecureContext(credentials)
   }
 
-  const listen = (port) => listenOn(server, port, PHONE_LISTENER.bindHost)
+  const listen = (port) => listenOn(server, port, PHONE_LISTENER.bindHost, logger)
+  /** Announces this instance's LAN bind over mDNS. */
+  const announce = (port, addresses) => mdns.configure(Object.freeze({ instanceId: identity.instanceId, port, addresses }))
 
   /**
    * Stops listening on the LAN. Its open connections (an MCP listen stream lives an hour) are ended
@@ -115,7 +131,7 @@ export function createPhoneLink({ identity: identityStore, createServer, createH
         identity = await identityStore.load()
       }
       lan = Object.freeze({ state: LINK_STATE.on, port, addresses: lanAddresses(interfaces()) })
-      await mdns.configure(Object.freeze({ instanceId: identity.instanceId, port, addresses: lan.addresses }))
+      await announce(port, lan.addresses)
     } catch (error) {
       // Never bound while reported failed: the next attempt would find the port still listening.
       await closeLan()
@@ -128,9 +144,9 @@ export function createPhoneLink({ identity: identityStore, createServer, createH
   async function refreshAddresses() {
     if (lan.state !== LINK_STATE.on) return
     const addresses = lanAddresses(interfaces())
-    if (sameList(addresses, lan.addresses)) return
+    if (sameJson(addresses, lan.addresses)) return
     lan = Object.freeze({ ...lan, addresses })
-    await mdns.configure(Object.freeze({ instanceId: identity.instanceId, port: lan.port, addresses }))
+    await announce(lan.port, addresses)
   }
 
   async function unbindLan() {
@@ -153,7 +169,7 @@ export function createPhoneLink({ identity: identityStore, createServer, createH
       internet = Object.freeze({ ...internet, host })
       return
     }
-    const origin = createOrigin({ instanceId: identity.instanceId, accept })
+    const origin = createOrigin({ instanceId: identity.instanceId, accept, logger })
     await origin.listen()
     internet = Object.freeze({ origin, host })
   }
@@ -161,8 +177,15 @@ export function createPhoneLink({ identity: identityStore, createServer, createH
   /**
    * Takes a tunnel stream: runs the server side of its TLS with the instance key, then hands the TLS
    * socket, carrying the stream's `remoteAddress` (the phone's address, ./tunnel-origin.js), to the
-   * stream server. A stream silent for PHONE_LISTENER.tunnelHandshakeTimeoutMs before its handshake
-   * is done is dropped; one that arrives after the servers are gone is ended.
+   * stream server. One that arrives after the servers are gone is ended.
+   *
+   * The client-turn deadline: the stream server never listens, so none of Node's header and request
+   * timers run on it, and an idle timer would not do either (a caller can trickle a byte at a time,
+   * and the WebSocket below answers pings for it). So each turn in which the caller owes bytes — the
+   * TLS handshake and the first request, then the next request after each response — gets
+   * PHONE_LISTENER.tunnelHandshakeTimeoutMs in all. When it runs out the stream is dropped, unless a
+   * request has fully arrived and its response is not finished: then the wait is DSH's (a tool call, an
+   * MCP listen stream that stays open for long), and the response's end starts the next turn.
    */
   function accept(duplex) {
     if (streamServer === undefined) return duplex.destroy()
@@ -172,9 +195,16 @@ export function createPhoneLink({ identity: identityStore, createServer, createH
     Object.defineProperty(secure, PHONE_LISTENER.remoteAddressField, { value: duplex.remoteAddress, enumerable: true })
     const drop = () => { secure.destroy(); duplex.destroy() }
     secure.on(PHONE_LISTENER.errorEvent, drop)
-    // Cleared by the stream server's first request (makeServers): a server that never listens runs
-    // none of Node's header and request timers, so this is the only bound before a request.
-    secure.setTimeout(PHONE_LISTENER.tunnelHandshakeTimeoutMs, drop)
+    let deadline
+    const expire = () => { if (serving.get(secure)?.complete !== true) drop() }
+    const startTurn = () => {
+      timers.clearTimeout(deadline)
+      deadline = timers.setTimeout(expire, PHONE_LISTENER.tunnelHandshakeTimeoutMs)
+      deadline?.unref?.()
+    }
+    deadlines.set(secure, startTurn)
+    secure.once(PHONE_LISTENER.closeEvent, () => timers.clearTimeout(deadline))
+    startTurn()
     secure.once(PHONE_LISTENER.secureEvent, () => target.emit(PHONE_LISTENER.connectionEvent, secure))
   }
 
@@ -182,7 +212,6 @@ export function createPhoneLink({ identity: identityStore, createServer, createH
     await closeInternet()
     await unbindLan()
     server?.closeAllConnections?.()
-    streamServer?.closeAllConnections?.()
     server = undefined
     streamServer = undefined
     mode = null
@@ -220,10 +249,10 @@ export function createPhoneLink({ identity: identityStore, createServer, createH
     /** The phone gate for the current addresses (rebuilt only when they change). */
     gate() {
       if (identity === undefined) return undefined
-      const key = JSON.stringify([lan.port, lan.addresses])
-      if (key !== gateKey) {
-        gate = phoneGateFor({ instanceId: identity.instanceId, port: lan.port, addresses: lan.addresses }, facts)
-        gateKey = key
+      const current = { port: lan.port, addresses: lan.addresses }
+      if (!sameJson(current, gateFacts)) {
+        gate = phoneGateFor({ instanceId: identity.instanceId, ...current }, facts)
+        gateFacts = current
       }
       return gate
     },
