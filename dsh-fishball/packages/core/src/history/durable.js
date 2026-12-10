@@ -45,9 +45,8 @@ const spaceAware = (error) => error?.code === DURABLE.errno.noSpace ? new Histor
 /**
  * @param {typeof nodeFs} [fs] - the node:fs/promises surface used: open, rename, link, mkdir, readFile,
  *   readdir, rm, copyFile, statfs.
- * @param {{root?: string}} [options] - `root`: the topmost folder makeDirectory makes durable (`<home>/fishball`)
  */
-export function createDurableFiles(fs = nodeFs, { root } = {}) {
+export function createDurableFiles(fs = nodeFs) {
   /** Open, run `fn`, fsync and close: the one place a file's content is made durable. */
   async function synced(file, flag, fn) {
     const handle = await fs.open(file, flag, DURABLE.fileMode)
@@ -66,17 +65,15 @@ export function createDurableFiles(fs = nodeFs, { root } = {}) {
   }
 
   /**
-   * Create `directory` and any missing parent, then fsync the parent of every folder from `directory` up to `root`
-   * (without a root: up to the first one created, else `directory` itself), on every call (review P2-11, §2.10 I7):
-   * a new generation folder must survive power loss before the journal that names it, and a retry after a failed
-   * sync must not skip a folder only because it now exists.
+   * Create `directory` and any missing parent, each made durable in its own parent (review P2-11): a new
+   * generation folder must survive power loss before the journal that names it.
    */
   async function makeDirectory(directory) {
     const first = await fs.mkdir(directory, { recursive: true, mode: DURABLE.directoryMode })
-    const top = root ?? first ?? directory
-    for (let current = directory; ; current = path.dirname(current)) {
-      await syncDirectory(path.dirname(current))
-      if (current === top || path.dirname(current) === current) return
+    if (first === undefined) return
+    for (let created = directory; ; created = path.dirname(created)) {
+      await syncDirectory(path.dirname(created))
+      if (created === first || path.dirname(created) === created) return
     }
   }
 
