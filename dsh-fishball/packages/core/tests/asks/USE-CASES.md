@@ -195,3 +195,31 @@ turn-end `toUser`, collected row answers, plan-review answers) are withdrawn.
   withdrawing that card and the first card's last question → nothing more.
 - The notices settle on loop turns plus a 30 ms spell instead of 300 ms: the notices have no timer of their
   own (one dispatch per feed change).
+
+## Question card context, detail and images (C1 / C3, 2026-12-10)
+
+Fishball's `ask_user` takes an optional card-level `context` (Markdown, ≤ 4000 characters), a per-question
+`detail` (Markdown, ≤ 2000) and `images: [{path, caption?}]` (≤ 6 absolute paths to PNG / JPEG / GIF / WebP
+files by magic bytes, ≤ 10 MB each), placed in context as `![…](image:n)`. Core keeps copies; the owner-only
+GET /api/fishball/asks/image?card&n serves them until the card settles, when they are deleted. Rows:
+[content.mjs](<content.mjs>), image fixtures [images.mjs](<images.mjs>).
+
+| Id | Technique | Rows |
+| --- | --- | --- |
+| CARD-EP-01 | EP | QUESTION_CARD.limits; QUESTION_PARAMETERS has optional context / images / detail, top level closed |
+| CARD-EP-02 | EP | context and detail kept verbatim; absent when not given (images too) |
+| CARD-BVA-01 | BVA | context 1 / 4000 (also CJK) / 4001; detail 2000 (also CJK) / 2001 on questions[1] → filed whole or "<path>: at most N characters" |
+| CARD-EP-03 | EP | context / detail as number, object, array, boolean → "<path>: must be a string when given" |
+| CARD-EP-04 | EP | PNG, GIF, JPEG SOF0 / SOF2, WebP VP8 / VP8L / VP8X → listed {url, width, height}, served bytes, type, nosniff, private; type by magic bytes, not extension; order, captions, page-relative encoded url; unreferenced images |
+| CARD-EP-05 | EP | images[1] relative, text, BMP, empty, missing, directory, bare string, null, no path, numeric path, numeric caption; images not an array → refusal naming the path, nothing filed, no copy left |
+| CARD-BVA-02 / -03 | BVA | 6 / 7 images; 10 MB / 10 MB + 1 byte |
+| CARD-BVA-04 | BVA | image:2 of 2 filed; image:3 of 2, image:1 of 0, image:7 of 6 → "context: image:n has no images[n-1]" |
+| CARD-DT-01 | DT | four problems in one call → all listed |
+| CARD-DT-02 | DT | route options like events; unknown card, n 0 / 3 of 2 / 7 / abc / -1 / 1.5 / missing, card missing, a card without images, a missing copy → 404 |
+| CARD-ST-01 | ST | original overwritten / deleted after filing → the filed bytes still served |
+| CARD-ST-02 | ST | withdraw one of two → served; withdraw the rest → 404, copies deleted |
+| CARD-ST-03 | ST | answered in two sends, not yet delivered → served; delivered → 404, copies deleted; one send likewise |
+| CARD-ST-04 | ST | two cards: settling one deletes only its copies |
+| CARD-ST-05 | ST | restart keeps context, detail, images and serving |
+| CARD-EP-06 | EP | questionSchema.parse: a stored record with and without context / detail / images |
+| CARD-PROMPT-EP-01 | EP | PERSONA_ROLE names context, detail, image:; no "file each as a one-line card row"; the tool description names them |

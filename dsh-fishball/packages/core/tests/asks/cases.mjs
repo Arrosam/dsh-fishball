@@ -111,17 +111,19 @@ export function registerAskCases() {
   })
 
   // ============================================================== ASKQ-UC-02: the routes
-  row(ID.uc02, 'registration', 'registerAskRoutes registers exactly GET events and POST answer; its disposer withdraws both and ends an open stream', async (t) => {
+  // Question card images (2026-12-10) add the third owner-only route, GET image.
+  row(ID.uc02, 'registration', 'registerAskRoutes registers exactly GET events, POST answer and GET image; its disposer withdraws all three and ends an open stream', async (t) => {
     const w = await worldFor(t)
     const r = await routesFor(w.questions)
-    assert.deepEqual([...r.routes.keys()].sort(), [ROUTE.answer, ROUTE.events].sort())
+    assert.deepEqual([...r.routes.keys()].sort(), [ROUTE.answer, ROUTE.events, ROUTE.image].sort())
     assert.deepEqual(r.routes.get(ROUTE.events).methods, [ROUTE.get])
     assert.deepEqual(r.routes.get(ROUTE.answer).methods, [ROUTE.post])
+    assert.deepEqual(r.routes.get(ROUTE.image).methods, [ROUTE.get])
     const response = await r.routes.get(ROUTE.events).fetch(request(ROUTE.events, ROUTE.get))
     const stream = frames(response)
     await stream.next()
     await r.dispose()
-    assert.equal(r.disposed(), 2)
+    assert.equal(r.disposed(), 3)
     await assert.rejects(stream.next(WAIT.frameMs), /the SSE stream ended/, 'the stream did not end with the routes')
   })
   row(ID.uc02, 'unbuildable frame', 'GET events: a frame that cannot be built ends that stream and its subscription; the card store\'s change listener does not throw', async (t) => {

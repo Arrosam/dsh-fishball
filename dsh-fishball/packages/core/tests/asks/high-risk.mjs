@@ -36,8 +36,8 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import { importBound } from 'fishball-test-helpers/bind'
 import { TOOL, TOOLS as K1_TOOLS, TARGET_STATE } from 'fishball-test-helpers/connector-contract/mcp-schema'
-import { AGENT, FIXTURE, SUBJECT } from './constants.mjs'
-import { FakeManager, json, row, turns, worldFor } from './world.mjs'
+import { FIXTURE, SUBJECT } from './constants.mjs'
+import { AdmittingManager, json, row, sendAnswers, turns, worldFor } from './world.mjs'
 import { connectorTools } from '../support/targets-oracle.mjs'
 
 /** The requirements' words. */
@@ -84,25 +84,6 @@ function argsOf(tool, { decision, risk, ref, sessionId = REQ.sessionId, requestI
 }
 
 /**
- * The idle manager stand-in whose replies DSH can admit: `admit(message)` appends a user/message event with
- * its id and fires it to the store's session watchers (`watch`).
- */
-class AdmittingManager extends FakeManager {
-  status = AGENT.status.idle
-  #events = []
-  #watchers = new Set()
-  admittedEvents() { return this.#events }
-  watch(fn) { this.#watchers.add(fn); return () => this.#watchers.delete(fn) }
-  async admit(message) {
-    const event = { type: AGENT.event.admitted, data: { id: message.id, role: AGENT.userRole } }
-    this.#events.push(event)
-    this.inbox.nextStep = this.inbox.nextStep.filter((m) => m.id !== message.id)
-    for (const fn of this.#watchers) fn(this.session, event)
-    await turns()
-  }
-}
-
-/**
  * A world: the cards with an admitting manager; `send(cards, {admit})` sends and, by default, has DSH admit it;
  * `gate(options)` is the real gate over these cards' `useApproval`.
  */
@@ -112,14 +93,7 @@ async function cardWorld(t) {
   return Object.assign(w, {
     gate: (options) => gateFor({ useApproval: (ref, request, give) => w.questions.useApproval(ref, request, give), ...options }),
     agent,
-    async send(cards, { admit = true } = {}) {
-      const result = await w.questions.answer(cards)
-      assert.deepEqual(result, { ok: true }, 'harness: the send was refused: ' + json(result))
-      const message = agent.inbox.nextStep.at(-1)
-      assert.ok(message, 'harness: nothing was steered')
-      if (admit) await agent.admit(message)
-      return message
-    },
+    send: (cards, options) => sendAnswers(w, agent, cards, options),
   })
 }
 

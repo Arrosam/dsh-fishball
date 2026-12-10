@@ -63,6 +63,35 @@ export class FakeManager {
 }
 
 /**
+ * The idle manager stand-in whose replies DSH can admit: `admit(message)` appends a user/message event with
+ * its id and fires it to the store's session watchers (`watch`).
+ */
+export class AdmittingManager extends FakeManager {
+  status = AGENT.status.idle
+  #events = []
+  #watchers = new Set()
+  admittedEvents() { return this.#events }
+  watch(fn) { this.#watchers.add(fn); return () => this.#watchers.delete(fn) }
+  async admit(message) {
+    const event = { type: AGENT.event.admitted, data: { id: message.id, role: AGENT.userRole } }
+    this.#events.push(event)
+    this.inbox.nextStep = this.inbox.nextStep.filter((m) => m.id !== message.id)
+    for (const fn of this.#watchers) fn(this.session, event)
+    await turns()
+  }
+}
+
+/** Sends `cards` through the store's answer and, by default, has DSH admit the one steered message; answers that message. */
+export async function sendAnswers(w, agent, cards, { admit = true } = {}) {
+  const result = await w.questions.answer(cards)
+  assert.deepEqual(result, { ok: true }, 'harness: the send was refused: ' + json(result))
+  const message = agent.inbox.nextStep.at(-1)
+  assert.ok(message, 'harness: nothing was steered')
+  if (admit) await agent.admit(message)
+  return message
+}
+
+/**
  * The world of one case: the question cards over a real table, owned by `FIXTURE.managerSession`;
  * `agent` (optional) is the live manager the store resolves for answers, and its `watch` (when it has
  * one) the store's `watchSession(fn)`, through which DSH's session events (an admitted reply) reach it.
@@ -76,7 +105,7 @@ export async function worldFor(t, { agent } = {}) {
   let closers = []
   const closeAll = async () => { while (closers.length > 0) await closers.pop()() }
   t.after(async () => { await closeAll(); dirs.removeAll() })
-  const world = { root, mod }
+  const world = { root, mod, imageDir: path.join(root, FIXTURE.dirs.images) }
   async function open() {
     const p = await dshPartsOnce()
     const ctx = new p[DSH.cordis].Context()
@@ -87,6 +116,8 @@ export async function worldFor(t, { agent } = {}) {
     const opened = await mod.questions.openQuestionCards(ctx, await importDsh(DSH.storageDomain))
     closers.push(() => opened.close())
     const questions = mod.questions.createQuestionCards({
+      // Core's copies of card images; not created beforehand (production's <home>/fishball/question-images may not exist yet).
+      imageDirectory: world.imageDir,
       table: opened.table, ownsSession: (id) => id === FIXTURE.managerSession, resolveAgent: async (id) => (id === FIXTURE.managerSession ? agent : undefined),
       flush: async () => true, watchSession: (fn) => agent?.watch?.(fn) ?? (() => {}), logger: ctx.logger(FIXTURE.loggerName),
     })
@@ -96,6 +127,8 @@ export async function worldFor(t, { agent } = {}) {
   await open()
   Object.assign(world, {
     async restart() { await closeAll(); await open() },
+    /** Fishball's own ask_user call with the whole input (context, images…); resolves its result or rejects. */
+    file: (input) => world.questions.toolFor(FIXTURE.managerSession).execute(structuredClone(input)),
     /** Fishball's own ask_user call; answers its cardId. */
     async ask(...qs) {
       const result = await world.questions.toolFor(FIXTURE.managerSession).execute({ questions: structuredClone(qs) })

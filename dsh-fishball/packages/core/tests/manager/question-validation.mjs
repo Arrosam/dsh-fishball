@@ -35,7 +35,8 @@ const ERR = Object.freeze({
     questions: 'required, a non-empty array of question objects',
     // B1 (the user, 2026-12-01): a question may also name the request its approve option approves; D1(b) of the wake
     // prompt optimization (2026-12-08): and the request it asks about.
-    question: 'must be an object {id, question, header?, options?, multi_select?, request?, about?}',
+    // C1 (2026-12-10): and its Markdown detail.
+    question: 'must be an object {id, question, header?, detail?, options?, multi_select?, request?, about?}',
     string: 'required, a non-empty string',
     distinctId: (j) => 'must be distinct; already used by questions[' + j + '].id',
     optionalString: 'must be a string when given',

@@ -4,8 +4,11 @@
 import { registerAskCases } from './asks/cases.mjs'
 import { registerAskNoticeCases } from './asks/notices.mjs'
 import { registerHighRiskCases } from './asks/high-risk.mjs'
+import { registerCardContentCases } from './asks/content.mjs'
 
 registerAskCases()
 registerAskNoticeCases()
 // H3 (the user, 2026-11-30): the high-risk approval gate on Fishball's own question cards.
 registerHighRiskCases()
+// C1 / C3 (2026-12-10): a card's context, a question's detail and the card's images.
+registerCardContentCases()

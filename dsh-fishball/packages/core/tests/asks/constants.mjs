@@ -38,10 +38,11 @@ export const CODE = Object.freeze({
   alreadySettled: REFUSAL.alreadySettled,
 })
 
-/** The two owner-only Fetch routes and their documented statuses (R2). */
+/** The owner-only Fetch routes and their documented statuses (R2; image: question card images, 2026-12-10). */
 export const ROUTE = Object.freeze({
   events: '/api/fishball/asks/events',
   answer: '/api/fishball/asks/answer',
+  image: '/api/fishball/asks/image',
   get: 'GET',
   post: 'POST',
   sse: 'text/event-stream',
@@ -84,7 +85,7 @@ export const FIXTURE = Object.freeze({
   otherSession: 'fbtest-s2',
   loggerName: 'fbtest-asks',
   tempPrefix: 'fbtest-asks-',
-  dirs: Object.freeze({ domain: 'domain' }),
+  dirs: Object.freeze({ domain: 'domain', images: 'question-images' }),
   origin: 'http://127.0.0.1:4000',
   jsonType: 'application/json',
   unreadableBody: '{not json',
