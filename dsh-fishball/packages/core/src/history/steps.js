@@ -270,17 +270,20 @@ export function createSteps(deps) {
     await durably(FAULT.rebind, () => registry.rebind({ from, to, createdAt: header.createdAt, seqMap: to === source ? inverted(physical, from) : physical }))
   }
 
-  /** Release the source lease a generation kept past its fence (§2.8 layer 1); idempotent. */
-  function release(generation) {
+  /** The source lease a generation kept past its fence (§2.8 layer 1), now the caller's to release. */
+  function take(generation) {
     const held = memo.get(generation)
     const lease = held?.lease
     if (held !== undefined) held.lease = undefined
-    return lease?.release()
+    return lease
   }
 
+  /** Release a generation's kept lease; idempotent. */
+  const release = (generation) => take(generation)?.release()
+
   /**
-   * Every kept lease, when a job ends (done, a halt, a pause, a crash, close). A refused release is logged, never
-   * thrown: it must not replace a crash or keep the other leases.
+   * Every kept lease (a job that ends without cleanup: a halt, a pause, a crash, close). A refused release
+   * is logged, never thrown: it must not replace a crash or keep the other leases.
    */
   async function releaseAll() {
     for (const generation of memo.keys()) {
@@ -317,7 +320,7 @@ export function createSteps(deps) {
       // Another pointer than ours at the switch back (I2): never overwritten; the coordinator stops at published.
       if (error?.reason === ROTATION.moved) throw new Crash(error)
       // A refused fence is retried by the next job (meanwhile finish is retried forward, equally safe).
-      if (error?.code === CODE.deferred) return journal
+      if (error instanceof Crash || error?.code === CODE.deferred) throw error
       logger?.warn(LOG.paused, journal.generation, error?.code ?? CODE.stepFailed)
       return write(journal, STATE.paused, { failure: failure ?? { code: codeOf(error), at: journal.state } })
     } finally {

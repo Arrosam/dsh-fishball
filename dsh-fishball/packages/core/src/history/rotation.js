@@ -57,16 +57,7 @@ export function createRotation(deps) {
    * (start-up recovery quiesces nothing).
    */
   const settleWith = (journal, failure, quiesce) => settle({
-    files, writer, logger,
-    flip: (current, why) => steps.flip(current, why, quiesce),
-    // The pointer names the source after publication: something else moved it (or a flip crashed after its switch).
-    // Under the quiesce, so a live manager left on the successor follows the disk when it ends; then everything has
-    // followed the disk and no new rotation starts in this process (§2.10 I5).
-    back: async (current, why) => {
-      const settled = await quiesce(() => steps.back(current, why))
-      stop(CODE.pointerMoved)
-      return settled
-    },
+    files, writer, logger, flip: (current, why) => steps.flip(current, why, quiesce), back: (current, why) => steps.back(current, why),
   }, journal, failure)
   const quiesceManager = (fn) => manager.quiesce(fn)
 
@@ -139,7 +130,7 @@ export function createRotation(deps) {
   const job = () => fence.exclusive(async () => {
     if (closed || searchOff) return
     const latest = await settleWith(await files.latestJournal(), undefined, quiesceManager)
-    if (closed || latest?.state === STATE.paused) return
+    if (latest?.state === STATE.paused) return
     await (isRunning(latest) ? drive(latest) : startNew(latest))
   })
 
@@ -156,7 +147,7 @@ export function createRotation(deps) {
         }
       } catch (error) {
         if (error instanceof Crash) {
-          stop(codeOf(error.error))
+          closed = true
           throw error.error
         }
         // Something the failure policy could not settle (recovery refused, a journal write failed): stop.
@@ -183,9 +174,6 @@ export function createRotation(deps) {
       notice()
     }
   }
-
-  // The manager followed chat.json back to the source by itself (§2.10 I5): a job moves the references after it.
-  manager.onMoved?.(() => notice())
 
   return Object.freeze({
     observe,
