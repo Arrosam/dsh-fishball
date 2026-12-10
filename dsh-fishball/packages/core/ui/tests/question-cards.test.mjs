@@ -149,66 +149,124 @@ const QUOTE_OUTCOME = Object.freeze({
   throws: () => { throw new Error('fixture: insertQuote failed') },
 })
 /**
- * DSH's captureInsertion counts in detect coordinates, where every reference chip (an `occurrences` entry, given in the
- * draft's clipboard coordinates) is one character. `detectLength` is the draft's length in those coordinates;
- * `toClipboard` maps a detect position back to the draft string (the double applies insertText there).
+ * DSH's span coordinates ("detect"): every chip, a quote chip or a reference chip, counts as ONE character. The draft
+ * (useInput state.draft) is the clipboard projection: a quote chip appears as its full "> " lines text, a reference
+ * chip as its occurrence text (useInput state.occurrences, { offset, length } in the draft). `chips` are both kinds,
+ * by offset; `detectLength` is the draft's length in detect coordinates, `toClipboard` maps a detect position back
+ * to the draft string (the double applies insertText there).
  */
-const byOffset = (occurrences) => [...occurrences].sort((a, b) => a.offset - b.offset)
-const detectLength = ({ draft, occurrences = [] }) => occurrences.reduce((length, { length: chip }) => length - chip + 1, draft.length)
-function toClipboard(occurrences, at) {
+const byOffset = (chips) => [...chips].sort((a, b) => a.offset - b.offset)
+const detectLength = (draft, chips) => chips.reduce((length, { length: chip }) => length - chip + 1, draft.length)
+function toClipboard(chips, at) {
   let shift = 0
-  for (const { offset, length } of byOffset(occurrences)) {
+  for (const { offset, length } of byOffset(chips)) {
     if (offset - shift >= at) break
     shift += length - 1
   }
   return at + shift
 }
-/** DSH's captured caret (TokenSpan) by default: collapsed at the draft's end (detect coordinates), at the current revision. */
-const caretAtEnd = (state) => ({ start: detectLength(state), end: detectLength(state), draftRev: state.draftRev })
+/**
+ * DSH's captured span (TokenSpan) by default: collapsed at DSH's caret. The caret is where the user's last edit left it
+ * (the end after typing, setDraft or insertQuote) and is STALE after a programmatic insertText: it keeps reporting the
+ * pre-insert position (seen on dev-1, 2026-12-10). The function gets { at: caret, length: detect length, draftRev }.
+ */
+const dshCaret = ({ at, draftRev }) => ({ start: at, end: at, draftRev })
+
+/** Where the quote chips `quotes` (their clipboard texts, in order) lie in `draft`; a text not found is no chip. */
+function locate(draft, quotes) {
+  const found = []
+  let from = 0
+  for (const text of quotes) {
+    const offset = draft.indexOf(text, from)
+    if (offset < 0) continue
+    found.push({ offset, length: text.length })
+    from = offset + text.length
+  }
+  return found
+}
+/** A quote DSH wrote is still a chip when its whole text is followed by the draft's end or white space. */
+const chipBoundary = /^(\s|$)/
 
 /**
  * DSH's session input face as a session slot receives it (inputActions, useInput): a test double that records every
- * call and keeps the draft as DSH does: insertQuote writes the quote and one space (unless `quoteOutcome` refuses or
- * throws), captureInsertion returns `caret(state)` (collapsed at the end by default, in detect coordinates),
- * insertText(text, span) replaces span.start..span.end (mapped back to the draft) with the text, setDraft replaces the draft. Every edit bumps draftRev. `type(text)` is the user
- * editing the draft; `spans` are the spans insertText received, `captured` the spans captureInsertion returned.
+ * call and keeps the draft as DSH does: insertQuote writes a quote chip and one space (unless `quoteOutcome` refuses
+ * or throws), captureInsertion returns `caret(view)` in detect coordinates (dshCaret by default: stale after
+ * insertText), insertText(text, span) replaces span.start..span.end (detect, mapped back to the draft) with the text,
+ * setDraft replaces the draft. Every edit bumps draftRev. `type(text, occurrences, quotes)` is the user editing the
+ * draft (caret at its end); `spans` are the spans insertText received, `captured` the spans captureInsertion returned
+ * and `lengths` the draft's detect length at each capture.
  */
 function composerOf(React) {
   let state = { draft: '', draftRev: 0, occurrences: [] }
+  let quotes = []
+  let caret = 0
   const listeners = new Set()
   const calls = []
   const spans = []
   const captured = []
-  const set = (draft, occurrences = []) => { state = { draft, draftRev: state.draftRev + 1, occurrences }; for (const fn of [...listeners]) fn() }
+  const lengths = []
+  const chips = () => byOffset([...quotes, ...state.occurrences])
+  const length = () => detectLength(state.draft, chips())
+  const set = (draft, occurrences, quoteChips) => {
+    state = { draft, draftRev: state.draftRev + 1, occurrences }
+    quotes = quoteChips
+    for (const fn of [...listeners]) fn()
+  }
   const subscribe = (fn) => { listeners.add(fn); return () => listeners.delete(fn) }
   const double = {
     calls,
     spans,
     captured,
+    lengths,
     quoteOutcome: QUOTE_OUTCOME.accepted,
-    caret: caretAtEnd,
+    caret: dshCaret,
     draft: () => state.draft,
-    /** The user edits the draft to `text`, holding reference chips at `occurrences` ({ offset, length } in the draft). */
-    async type(text, occurrences = []) { set(text, occurrences); await settle() },
+    /** Every chip of the current draft (quote and reference chips, clipboard offsets). */
+    chips,
+    /**
+     * The user edits the draft to `text`, holding reference chips at `occurrences` and quote chips whose texts are
+     * `quotes` (default: the quotes DSH wrote that the text still holds whole); the caret ends at the draft's end.
+     */
+    async type(text, occurrences = [], quoteTexts) {
+      const known = quoteTexts ?? locate(text, quotes.map(({ text: quote }) => quote))
+        .filter(({ offset, length: size }) => chipBoundary.test(text.slice(offset + size))).map(({ offset, length: size }) => text.slice(offset, offset + size))
+      set(text, occurrences, locate(text, known).map((chip) => ({ ...chip, text: text.slice(chip.offset, chip.offset + chip.length) })))
+      caret = length()
+      await settle()
+    },
   }
   const inputActions = {
     insertQuote(text) {
       calls.push({ method: 'insertQuote', text })
       const accepted = double.quoteOutcome()
-      if (accepted) set(state.draft + quoteOf(text) + COMPOSER.afterQuote)
+      if (accepted) {
+        const quote = quoteOf(text)
+        set(state.draft + quote + COMPOSER.afterQuote, state.occurrences, [...quotes, { offset: state.draft.length, length: quote.length, text: quote }])
+        caret = length()
+      }
       return accepted
     },
     insertText(text, span) {
       calls.push({ method: 'insertText', text })
       spans.push(span)
-      const { start, end } = span ?? caretAtEnd(state)
-      const at = (position) => toClipboard(state.occurrences, position)
-      // Chips before the span keep their offsets; the fixtures only insert after every chip.
-      set(state.draft.slice(0, at(start)) + text + state.draft.slice(at(end)), state.occurrences)
+      const all = chips()
+      const start = toClipboard(all, span.start)
+      const end = toClipboard(all, span.end)
+      const delta = text.length - (end - start)
+      // Chips before the span keep their offsets, chips after it move with the text, chips inside it are replaced.
+      const moved = (list) => list.filter(({ offset, length: size }) => offset + size <= start || offset >= end)
+        .map((chip) => (chip.offset >= end ? { ...chip, offset: chip.offset + delta } : chip))
+      set(state.draft.slice(0, start) + text + state.draft.slice(end), moved(state.occurrences), moved(quotes))
+      // DSH's caret is not moved by a programmatic insertText (stale).
       return true
     },
-    setDraft(text) { calls.push({ method: 'setDraft', text }); set(text) },
-    captureInsertion() { const span = double.caret(state); captured.push(span); return span },
+    setDraft(text) { calls.push({ method: 'setDraft', text }); set(text, [], []); caret = length() },
+    captureInsertion() {
+      const span = double.caret({ at: caret, length: length(), draftRev: state.draftRev })
+      captured.push(span)
+      lengths.push(length())
+      return span
+    },
   }
   double.props = { inputActions, useInput: (select) => select(React.useSyncExternalStore(subscribe, () => state)) }
   return double
@@ -782,18 +840,24 @@ function expectNothingAnswered(page, q) {
 }
 const callsAfter = (page, from) => page.composer.calls.slice(from)
 /**
- * Where an option press types (the owner, 2026-12-10): always at the end. When DSH's capture is collapsed, past the
- * draft's start and the draft ends in plain text, the press rewrites the draft's last character with itself plus the
- * text (span end-1..end) — DSH maps the very end before text that follows a quote chip; otherwise (an empty draft, a
- * draft ending in a quote or a reference chip, a selection, or a capture at 0) it types the text alone at end..end.
+ * Where an option press types (the owner, 2026-12-10): always at the end. DSH's captured caret is stale after a
+ * programmatic insertText, so for a collapsed capture the press computes the draft's end in detect coordinates
+ * (draft.length minus each chip's length - 1) while this question's quote is found and no other quote line lies outside
+ * it, else it falls back to the captured end; in every fixture here both equal the draft's detect length at the press.
+ * When that collapsed end is past 0 and the draft ends in plain text, the press rewrites the draft's last character
+ * with itself plus the text (span end-1..end) — DSH maps the very end before text that follows a quote chip; otherwise
+ * (an empty draft, a draft ending in a quote or a reference chip) it types the text alone at end..end. A ranged capture
+ * (a selection) types the text alone at the capture's end: a selection is never replaced.
  */
 const END = Object.freeze({ plain: true, notPlain: false })
-/** The last press typed `typed` into `draft` (the draft at the press) at DSH's captured end, as END says. */
+/** The last press typed `typed` into `draft` (the draft at the press) at the end END says, at the captured revision. */
 function expectTyped(page, draft, typed, plainEnd) {
   const captured = page.composer.captured.at(-1)
   assert.ok(captured, 'the insertion point is captured (captureInsertion)')
-  const { end, draftRev } = captured
-  const rewrites = plainEnd && captured.start === end && end > 0
+  const { draftRev } = captured
+  const collapsed = captured.start === captured.end
+  const end = collapsed ? page.composer.lengths.at(-1) : captured.end
+  const rewrites = plainEnd && collapsed && end > 0
   assert.deepEqual(page.composer.calls.at(-1), { method: 'insertText', text: rewrites ? draft.at(-1) + typed : typed })
   // The span is built in the page's realm; compare its fields, not its prototype.
   assert.deepEqual({ ...page.composer.spans.at(-1) }, { start: rewrites ? end - 1 : end, end, draftRev }, 'a selection is never replaced')
@@ -966,11 +1030,11 @@ const SAME_LINE = Object.freeze({
 /** The draft DSH holds once `q` is quoted and the user typed `after` behind the quote's space. */
 const quotedWith = (q, after = '') => quoteOf(q.question) + COMPOSER.afterQuote + after
 /** A page with `questions` on one card, `q` opened and the draft then set to `draft`; returns the call index after that. */
-async function openWithDraft(t, questions, q, draft, occurrences = []) {
+async function openWithDraft(t, questions, q, draft, occurrences = [], quotes = undefined) {
   const page = await openPage(t)
   await page.show([card('same-line-card', questions)])
   await expand(page, q)
-  await page.composer.type(draft, occurrences)
+  await page.composer.type(draft, occurrences, quotes)
   return { page, from: page.composer.calls.length }
 }
 
@@ -995,24 +1059,27 @@ for (const q of [SAME_LINE.one, SAME_LINE.two]) {
   }
 }
 
-// DSH reports a collapsed caret at the draft's end wherever it is; a collapsed capture inside the text is not an input.
-for (const [label, caret] of [
-  ['a collapsed caret at the end (default)', caretAtEnd],
-  ['a collapsed capture at the draft\'s start (BVA: end 0)', ({ draftRev }) => ({ start: 0, end: 0, draftRev })],
-  ['a selection inside the user\'s words', ({ draft, draftRev }) => ({ start: draft.length - 6, end: draft.length - 2, draftRev })],
-  ['a selection of one character at the end (BVA)', ({ draft, draftRev }) => ({ start: draft.length - 1, end: draft.length, draftRev })],
-  ['a selection of the whole draft (BVA)', ({ draft, draftRev }) => ({ start: 0, end: draft.length, draftRev })],
+// Captures in detect coordinates (the quote chip is one character). A collapsed capture anywhere (DSH's caret may be
+// stale) types at the computed draft end; a selection types at its own end and replaces nothing.
+for (const [label, caret, ranged] of [
+  ['a collapsed caret at the end (default)', dshCaret, false],
+  ['a collapsed capture at the draft\'s start (BVA: end 0, still typed at the computed end)', ({ draftRev }) => ({ start: 0, end: 0, draftRev }), false],
+  ['a collapsed capture one before the end (BVA: stale, still typed at the computed end)', ({ length, draftRev }) => ({ start: length - 1, end: length - 1, draftRev }), false],
+  ['a selection inside the user\'s words', ({ length, draftRev }) => ({ start: length - 6, end: length - 2, draftRev }), true],
+  ['a selection of one character at the end (BVA)', ({ length, draftRev }) => ({ start: length - 1, end: length, draftRev }), true],
+  ['a selection of the whole draft (BVA)', ({ length, draftRev }) => ({ start: 0, end: length, draftRev }), true],
 ]) {
-  caseTest('ASK-COMPOSER-EP-04', label, 'with ' + label + ' captured (captureInsertion), the option press types at the capture\'s end at the captured revision — rewriting the plain last character only for a collapsed capture past 0: a selection is never replaced', async (t) => {
+  caseTest('ASK-COMPOSER-EP-04', label, 'with ' + label + ' captured (captureInsertion), the option press types at the captured revision: a collapsed capture at the computed end (rewriting the plain last character), a selection at its own end with nothing replaced', async (t) => {
     const draft = quotedWith(SAME_LINE.one, SAME_LINE.words)
     const { page, from } = await openWithDraft(t, [SAME_LINE.one], SAME_LINE.one, draft)
+    const chips = page.composer.chips()
     page.composer.caret = caret
     await pressOption(page, SAME_LINE.one, 'Blue')
     assert.deepEqual(methodsAfter(page, from), ['insertText'])
     const typed = COMPOSER.separator + 'Blue'
     expectTyped(page, draft, typed, END.plain)
-    const { end } = page.composer.captured.at(-1)
-    assert.equal(page.composer.draft(), draft.slice(0, end) + typed + draft.slice(end), 'the label is inserted, nothing selected is removed')
+    const at = ranged ? toClipboard(chips, page.composer.captured.at(-1).end) : draft.length
+    assert.equal(page.composer.draft(), draft.slice(0, at) + typed + draft.slice(at), 'the label is inserted, nothing selected is removed')
     expectNothingAnswered(page, SAME_LINE.one)
   })
 }
@@ -1045,20 +1112,22 @@ const OTHER_QUOTE = quoteOf('FBTEST some other text')
 const CHIP = '@fbtest-notes.md'
 /** The draft `before` followed by one reference chip and then `after`, with the chip's occurrence. */
 const withChip = (before, after = '') => ({ draft: before + CHIP + after, occurrences: [{ offset: before.length, length: CHIP.length }] })
-for (const [label, q, { draft, occurrences = [] }, typed, plainEnd] of [
+/** The draft `before` (holding SAME_LINE.one's quote chip) followed by another quote chip and then `after`. */
+const withOther = (before, after = '') => ({ draft: before + OTHER_QUOTE + after, quotes: [quoteOf(SAME_LINE.one.question), OTHER_QUOTE] })
+for (const [label, q, { draft, occurrences = [], quotes }, typed, plainEnd] of [
   ['exactly the quote, its space deleted (BVA)', SAME_LINE.one, { draft: quoteOf(SAME_LINE.one.question) }, 'Blue', END.notPlain],
   ['exactly the 2-line quote, its space deleted', SAME_LINE.two, { draft: quoteOf(SAME_LINE.two.question) }, 'Blue', END.notPlain],
   ['the quote and its one space (BVA: the space is plain)', SAME_LINE.one, { draft: quotedWith(SAME_LINE.one) }, 'Blue', END.plain],
   ['the quote and one character on its line (BVA)', SAME_LINE.one, { draft: quotedWith(SAME_LINE.one, 'x') }, COMPOSER.separator + 'Blue', END.plain],
   ['the 2-line quote and words on its last line', SAME_LINE.two, { draft: quotedWith(SAME_LINE.two, SAME_LINE.words) }, COMPOSER.separator + 'Blue', END.plain],
-  ['words, then another quote ends the draft', SAME_LINE.one, { draft: quotedWith(SAME_LINE.one, SAME_LINE.words) + COMPOSER.newline + OTHER_QUOTE }, COMPOSER.separator + 'Blue', END.notPlain],
-  ['no answer, another quote ends the draft', SAME_LINE.one, { draft: quotedWith(SAME_LINE.one) + COMPOSER.newline + OTHER_QUOTE }, 'Blue', END.notPlain],
-  ['another quote, then one character on a new line (BVA)', SAME_LINE.one, { draft: quotedWith(SAME_LINE.one) + COMPOSER.newline + OTHER_QUOTE + COMPOSER.newline + 'k' }, COMPOSER.separator + 'Blue', END.plain],
+  ['words, then another quote ends the draft', SAME_LINE.one, withOther(quotedWith(SAME_LINE.one, SAME_LINE.words) + COMPOSER.newline), COMPOSER.separator + 'Blue', END.notPlain],
+  ['no answer, another quote ends the draft', SAME_LINE.one, withOther(quotedWith(SAME_LINE.one) + COMPOSER.newline), 'Blue', END.notPlain],
+  ['another quote, then one character on a new line (BVA)', SAME_LINE.one, withOther(quotedWith(SAME_LINE.one) + COMPOSER.newline, COMPOSER.newline + 'k'), COMPOSER.separator + 'Blue', END.plain],
   ['a reference chip ends the draft', SAME_LINE.one, withChip(quotedWith(SAME_LINE.one, 'see ')), COMPOSER.separator + 'Blue', END.notPlain],
   ['a reference chip, then one space (BVA)', SAME_LINE.one, withChip(quotedWith(SAME_LINE.one, 'see '), ' '), COMPOSER.separator + 'Blue', END.plain],
 ]) {
   caseTest('ASK-COMPOSER-DT-06', label, 'the open question quoted, the draft ' + label + ', the caret collapsed at the end -> no insertQuote; insertText ' + (plainEnd ? 'rewrites the last character with itself + ' : 'types ') + JSON.stringify(typed) + (plainEnd ? ' (end-1..end)' : ' at end..end'), async (t) => {
-    const { page, from } = await openWithDraft(t, [q], q, draft, occurrences)
+    const { page, from } = await openWithDraft(t, [q], q, draft, occurrences, quotes)
     await pressOption(page, q, 'Blue')
     assert.deepEqual(methodsAfter(page, from), ['insertText'], 'the quote is found; it is not inserted again')
     expectTyped(page, draft, typed, plainEnd)
@@ -1095,14 +1164,14 @@ for (const [label, draftOf, outcome, typed] of [
   })
 }
 
-for (const [label, opened_, draftOf] of [
-  ['the longer question\'s bare quote, the shorter question open', SAME_LINE.short, () => quotedWith(SAME_LINE.long)],
-  ['the longer question\'s quote and words, the shorter question open', SAME_LINE.short, () => quotedWith(SAME_LINE.long, SAME_LINE.words)],
-  ['the shorter question\'s quote and words, the longer question open', SAME_LINE.long, () => quotedWith(SAME_LINE.short, SAME_LINE.words)],
+for (const [label, opened_, draftOf, chip] of [
+  ['the longer question\'s bare quote, the shorter question open', SAME_LINE.short, () => quotedWith(SAME_LINE.long), SAME_LINE.long],
+  ['the longer question\'s quote and words, the shorter question open', SAME_LINE.short, () => quotedWith(SAME_LINE.long, SAME_LINE.words), SAME_LINE.long],
+  ['the shorter question\'s quote and words, the longer question open', SAME_LINE.long, () => quotedWith(SAME_LINE.short, SAME_LINE.words), SAME_LINE.short],
 ]) {
   caseTest('ASK-COMPOSER-EP-05', label, 'questions "' + SAME_LINE.short.question + '" and "' + SAME_LINE.long.question + '": with ' + label + ', the open question is not taken as quoted; an option press quotes it (insertQuote) before typing', async (t) => {
     const draft = draftOf()
-    const { page, from } = await openWithDraft(t, [SAME_LINE.short, SAME_LINE.long], opened_, draft)
+    const { page, from } = await openWithDraft(t, [SAME_LINE.short, SAME_LINE.long], opened_, draft, [], [quoteOf(chip.question)])
     await pressOption(page, opened_, 'Now')
     const calls = callsAfter(page, from)
     assert.deepEqual(calls.map(({ method }) => method), ['insertQuote', 'insertText'])
@@ -1130,3 +1199,77 @@ for (const [label, q, draftOf, cleared] of [
     expectNothingAnswered(page, q)
   })
 }
+
+/**
+ * Regression (dev-1, 2026-12-10): DSH's caret stays where it was after a programmatic insertText, so consecutive
+ * presses must still go to the draft's end, in order, under the one quote. The double reports that stale caret.
+ * Technique: ST over three presses (quote + own words -> +Red -> +Blue -> +Green).
+ */
+const RGB = Object.freeze({ id: 'rgb', question: 'FBTEST Which colours?', multi_select: true, options: Object.freeze([{ label: 'Red' }, { label: 'Blue' }, { label: 'Green' }]) })
+caseTest('ASK-COMPOSER-ST-05', 'consecutive presses with a stale caret', 'draft "<quote> maybe", pressing Red, then Blue, then Green (DSH\'s caret stale after each insertText) -> "<quote> maybe, Red, Blue, Green": one quote, in order, each press at the computed end', async (t) => {
+  const draft = quotedWith(RGB, 'maybe')
+  const { page, from } = await openWithDraft(t, [RGB], RGB, draft)
+  let expected = draft
+  for (const label of ['Red', 'Blue', 'Green']) {
+    await pressOption(page, RGB, label)
+    expectTyped(page, expected, COMPOSER.separator + label, END.plain)
+    expected += COMPOSER.separator + label
+    assert.equal(page.composer.draft(), expected, 'after ' + label)
+  }
+  const [first, ...later] = page.composer.captured.slice(-3)
+  assert.ok(later.every(({ end }) => end === first.end), 'the double reports DSH\'s stale caret after insertText')
+  assert.deepEqual(methodsAfter(page, from), ['insertText', 'insertText', 'insertText'], 'no second quote')
+  assert.equal(page.composer.draft().split(quoteOf(RGB.question)).length - 1, 1, 'one quote')
+  expectNothingAnswered(page, RGB)
+})
+
+/**
+ * Which row starts open (the owner, 2026-12-10, as before the composer answers): a lone contributed review row starts
+ * expanded; once a second row arrives the pile is in multi-row mode and that row collapses; a question row the user
+ * opened stays open when another row arrives; a lone question row never starts open (it would quote into the draft).
+ * Techniques: ST (lone review -> + a row), EP over the arriving row (a review row, a question row).
+ */
+const SECOND_REVIEW = Object.freeze({ ...REVIEW.row, id: 'r_fbtest_second_review', title: 'FBTEST review the changelog' })
+const reviewRows = (page) => byAttr(page.dock(), REVIEW.hook).filter((row) => String(row.props[REVIEW.hook]) === REVIEW.source)
+const reviewOpen = (page, title) => {
+  const rows = reviewRows(page).filter((row) => textOf(row).includes(title))
+  assert.ok(rows.length > 0, 'the review row is drawn: ' + title)
+  return String(disclosure(rows[0])?.props[ASK.expanded]) === 'true'
+}
+async function deliverRows(page, cards, rows) {
+  await page.frame({ managerSessionId: FORM.sessionId, cards, rows })
+  if (pileOpen(page) === 'false') await press(page.pile().toggle)
+}
+const loneQuestion = card('lone-question', [CQ.pick])
+for (const [label, cards, rows] of [
+  ['a second review row', [], [REVIEW.row, SECOND_REVIEW]],
+  ['a question row', [loneQuestion], [REVIEW.row]],
+]) {
+  caseTest('ASK-ROWS-ST-03', 'lone review row, then ' + label, 'a lone contributed review row starts expanded (quoting nothing, not full-page); ' + label + ' arriving collapses it', async (t) => {
+    const page = await openPage(t)
+    await deliverRows(page, [], [REVIEW.row])
+    assert.equal(reviewOpen(page, REVIEW.row.title), true, 'a lone review row starts expanded')
+    assert.equal(fullOf(page), false, 'a review row does not take the page')
+    assert.deepEqual(page.composer.calls, [], 'a review row quotes nothing')
+    await deliverRows(page, cards, rows)
+    assert.equal(reviewOpen(page, REVIEW.row.title), false, 'a second row collapses it')
+    if (cards.length) toggleOf(page, CQ.pick, false)
+    else assert.equal(reviewOpen(page, SECOND_REVIEW.title), false, 'the arriving review row starts collapsed')
+    assert.deepEqual(page.composer.calls, [], 'nothing is quoted')
+  })
+}
+
+caseTest('ASK-ROWS-ST-04', 'an opened question stays open', 'a lone question row starts collapsed; once the user opens it, a review row arriving leaves it open (the review row collapsed) and its quote in place', async (t) => {
+  const page = await openPage(t)
+  await deliverRows(page, [loneQuestion], [])
+  toggleOf(page, CQ.pick, false)
+  assert.deepEqual(page.composer.calls, [], 'a lone question row never starts open')
+  await expand(page, CQ.pick)
+  const quoted = page.composer.draft()
+  await deliverRows(page, [loneQuestion], [REVIEW.row])
+  toggleOf(page, CQ.pick, true)
+  assert.equal(reviewOpen(page, REVIEW.row.title), false, 'the arriving review row stays collapsed')
+  assert.equal(fullOf(page), true, 'the open question keeps the page')
+  assert.deepEqual(callsAfter(page, 1), [], 'the draft is not touched')
+  assert.equal(page.composer.draft(), quoted)
+})
