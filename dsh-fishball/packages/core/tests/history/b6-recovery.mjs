@@ -16,7 +16,7 @@ import assert from 'node:assert/strict'
 import { after } from 'node:test'
 import fsp from 'node:fs/promises'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { B6, LOG, REQ, Rig, between, changeFrozenPrefix, hostError, modules, nth, plain, rejectsHistory, stateIndex } from './b6-fixtures.mjs'
+import { B6, LOG, REQ, Rig, between, hostError, modules, nth, plain, rejectsHistory, stateIndex } from './b6-fixtures.mjs'
 
 const rigs = []
 after(() => { for (const rig of rigs) rig.dispose() })
@@ -65,10 +65,8 @@ async function stateOf(rig) {
   return { journal: await rig.latest(), pointer: await rig.pointer(), ids: rig.store.ids(), digest: await rig.sourceDigest().catch(() => undefined) }
 }
 
-/** §2.10 I2: the codes a guard refusal pauses with. */
-const PAUSE_CODES = Object.freeze(['history-pointer-unknown', 'history-corrupt', 'history-not-owned', 'history-late-write'])
-/** The per-class assertions right after recovery (§2.7 table; §2.10 for pausedKept). */
-async function assertRecovered(rig, cls, before) {
+/** The per-class assertions right after recovery (§2.7 table). */
+async function assertRecovered(rig, cls, before, { corrupt = false } = {}) {
   const now = await stateOf(rig)
   const j = now.journal
   const stored = (id) => rig.store.has(id)
@@ -87,24 +85,14 @@ async function assertRecovered(rig, cls, before) {
       break
     case 'rollBack':
       assert.equal(j.state, REQ.rolledBack)
-      assert.equal(j.failure, undefined, 'a crash rollback records no failure')
+      if (corrupt) assert.equal(j.failure?.code, REQ.code.corrupt)
+      else assert.equal(j.failure, undefined, 'a crash rollback records no failure')
       if (j.successor) assert.equal(stored(j.successor.sessionId), false, 'successor kept')
       for (const a of j.archives) assert.equal(stored(a.sessionId), false, 'archive kept ' + a.sessionId)
-      assert.equal(await rig.backupExists(j.generation), false, 'backup kept')
+      assert.equal(await rig.backupExists(j.generation), corrupt, 'backup kept only when it no longer matches the old log')
       assert.deepEqual(now.pointer, { sessionId: rig.source })
       assert.ok(stored(rig.source) && stored(B6.unrelated))
       assert.equal(rig.store.retired.has(rig.source), false)
-      break
-    case 'pausedKept':
-      // §2.10 I1/I2: the source no longer holds its frozen content, so the roll back's guard refuses: paused with the
-      // refusal's code (a crash intent has no failure of its own), and every copy kept.
-      assert.equal(j.state, REQ.paused)
-      assert.ok(PAUSE_CODES.includes(j.failure?.code), 'failure ' + JSON.stringify(j.failure ?? null))
-      if (j.successor) assert.ok(stored(j.successor.sessionId), 'successor deleted')
-      for (const a of j.archives) assert.ok(stored(a.sessionId), 'archive deleted ' + a.sessionId)
-      assert.equal(await rig.backupExists(j.generation), true, 'backup deleted')
-      assert.deepEqual(now.pointer, { sessionId: rig.source })
-      assert.ok(stored(rig.source) && stored(B6.unrelated))
       break
     case 'published':
       assert.ok(stateIndex(j.state) >= stateIndex('published'), 'journal ' + j.state)
@@ -138,7 +126,7 @@ const cut = (point, phase = 'after', occurrence = 1) => async (rig) => { const r
 const full = (setup) => async (rig) => { const proc = await rig.start({}, setup); await rig.until(SETTLED); await rig.quiet(); await proc.rotation.close() }
 const other = (rig) => rig.writePointer({ sessionId: B6.other })
 const ROWS = [
-  // [row, reach, change, class]
+  // [row, reach, change, class, options]
   ['none, pointer names the source', async () => {}, undefined, 'nothing'],
   ['none, no pointer (fresh profile)', async () => {}, (rig) => rig.removePointer(), 'nothing'],
   ['cleaned, successor', full(), undefined, 'nothing'],
@@ -153,8 +141,7 @@ const ROWS = [
   ['archived, source', cut('journal:archived'), undefined, 'dropUnverified'],
   ['fenced, source', cut('journal:fenced'), undefined, 'rollBack'],
   ['backed-up, source', cut('journal:backed-up'), undefined, 'rollBack'],
-  // §2.10: the source is judged by its frozen prefix (a later append is allowed), so the change is inside it.
-  ['backed-up, source, the old log\'s frozen prefix changed', cut('journal:backed-up'), (rig) => changeFrozenPrefix(rig, rig.source), 'pausedKept'],
+  ['backed-up, source, the old log no longer matches the backup', cut('journal:backed-up'), (rig) => fsp.appendFile(rig.store.fileOf(rig.source), '\n'), 'rollBack', { corrupt: true }],
   ['successor-staged, source', cut('journal:successor-staged'), undefined, 'rollBack'],
   ['successor-staged, successor (the rename was durable)', cut('pointer'), undefined, 'published'],
   ['published, source (the rename was lost)', cut('journal:published'), (rig) => rig.writePointer({ sessionId: rig.source }), 'rollBack'],
@@ -181,7 +168,7 @@ const ENTRY = Object.freeze({
 export function registerRecoveryCases() {
   const t = (id, row, title, fn) => caseTest(id, row, title, { timeout: 180000 }, fn)
 
-  for (const [row, reach, change, cls] of ROWS) {
+  for (const [row, reach, change, cls, options = {}] of ROWS) {
     for (const [entry, open] of Object.entries(ENTRY)) {
       t('HT-REC-DT-01', row + ' [' + entry + ']', 'recovery of ' + row + ' through ' + entry + ' → ' + cls, async () => {
         const rig = await rigOf()
@@ -196,7 +183,7 @@ export function registerRecoveryCases() {
           return
         }
         await recover()
-        await assertRecovered(rig, cls, before)
+        await assertRecovered(rig, cls, before, options)
         if (proc && (cls === 'forward' || cls === 'published')) {
           await proc.manager.load()
           await proc.rotation.resume()
