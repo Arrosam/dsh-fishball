@@ -8,19 +8,10 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { CODE, TOOL } from '../src/constants.js'
 import { watchdogTools } from '../src/tools.js'
-import { ALLOW, CONFIG, MS, P, PURPOSE, Q, ROOT, watchdogWorld } from './world.mjs'
+import { ALLOW, CONFIG, MS, P, PURPOSE, Q, ROOT, refusesWith, startsWith, watchdogWorld } from './world.mjs'
 
 const START_ARGS = Object.freeze({ folder: '/work/login', title: 'Login fix', message: 'Fix the login bug', attachments: [] })
 const startCall = (w, args = {}) => w.wd.call(TOOL.sessionStart, { ...START_ARGS, purpose: PURPOSE, ...args }, P)
-/** A scripted start: manager(principalKey) manages ROOT, afterManaged runs, what Watchdog set up then is recorded. */
-const startsWith = ({ managed = true, manager = (key) => key, answer = {} } = {}) => async (input, w) => {
-  w.state.starts.push({ principalKey: input.principalKey, args: input.args })
-  if (managed) w.state.manager = manager(input.principalKey)
-  await input.afterManaged(ROOT, managed)
-  w.state.duringStart = { claims: w.claims(), brief: w.store.get(ROOT), timers: [...w.timers.pending.values()] }
-  return { ok: true, sessionId: ROOT, managed, running: true, ...answer }
-}
-const refusesWith = (code, message) => async (input, w) => { w.state.starts.push({ args: input.args }); return { ok: false, code, message } }
 const startWorld = (t, start, verdicts) => watchdogWorld(t, { manager: undefined, start, verdicts })
 
 test('UC: start(principalKey, args without purpose and scope); briefed inside afterManaged (stored, patrol armed, claimed) → {ok, data: start\'s fields + supervised: true}', async (t) => {

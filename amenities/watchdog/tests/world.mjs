@@ -40,6 +40,7 @@ function script(call, answer) {
  * verdicts: the judge's answers in call order; a later call is held until answer(i, value) and
  * ignores its signal (a judge that answers late). start(input, w): dshConnectorSessions.start.
  * config: settings added to (or replacing) CONFIG, e.g. superviseAllStarts (unset: on) or a stale defaultScope.
+ * state.managerError: sessions.managerOf throws it while set (a brief that throws).
  */
 export async function watchdogWorld(t, { manager = P, messages = [], verdicts = [], start, dir, config = {} } = {}) {
   const logs = []
@@ -52,7 +53,7 @@ export async function watchdogWorld(t, { manager = P, messages = [], verdicts = 
   const w = { store, state, timers, logs }
   const sessions = {
     rootOf: (id) => (id === CHILD ? ROOT : id),
-    managerOf: (id) => (id === ROOT ? state.manager : undefined),
+    managerOf: (id) => { if (state.managerError) throw state.managerError; return id === ROOT ? state.manager : undefined },
     read: async ({ maxMessages }) => { await state.reading; return { messages: state.messages.slice(-maxMessages), truncated: state.messages.length > maxMessages } },
     stop: async (input) => { state.stops.push({ ...input }); await state.stopping },
     ...(start && { start: (input) => start(input, w) }),
@@ -69,6 +70,7 @@ export async function watchdogWorld(t, { manager = P, messages = [], verdicts = 
   t.after(() => wd.close())
   return Object.assign(w, {
     wd,
+    sessions,
     disconnect: () => { connected = false },
     claims: () => wd.delegate.claims(ROOT),
     watermark: () => store.get(ROOT).watermark,
@@ -78,6 +80,27 @@ export async function watchdogWorld(t, { manager = P, messages = [], verdicts = 
     async answer(i, value) { await flush(); assert.ok(state.calls[i], 'judge call ' + i + ' was made'); state.calls[i].resolve(value) },
     async runDeferred() { for (const fn of state.deferred.splice(0)) fn(); await flush() },
   })
+}
+
+/**
+ * A scripted dshConnectorSessions.start (the `start` option): manager(principalKey) manages ROOT,
+ * afterManaged runs, what Watchdog set up then is recorded in state.duringStart. As the connector's
+ * start does (sessions.d.ts), a throw from afterManaged is recorded (state.afterManagedErrors) and the
+ * start still answers.
+ */
+export const startsWith = ({ managed = true, manager = (key) => key, answer = {} } = {}) => async (input, w) => {
+  w.state.starts.push({ principalKey: input.principalKey, args: input.args })
+  if (managed) w.state.manager = manager(input.principalKey)
+  try { await input.afterManaged(ROOT, managed) } catch (error) { (w.state.afterManagedErrors ??= []).push(error) }
+  w.state.duringStart = { claims: w.claims(), brief: w.store.get(ROOT), timers: [...w.timers.pending.values()] }
+  return { ok: true, sessionId: ROOT, managed, running: true, ...answer }
+}
+/** A K1 start refusal: {ok: false, code} and message when given. */
+export const startRefusal = (code, message) => ({ ok: false, code, ...(message === undefined ? {} : { message }) })
+/** A start that answers startRefusal(code, message), never calling afterManaged. */
+export const refusesWith = (code, message) => async (input, w) => {
+  w.state.starts.push({ principalKey: input.principalKey, args: input.args })
+  return startRefusal(code, message)
 }
 
 export const JUDGE_MODEL = Object.freeze({ provider: 'cheap', model: 'mini' })
