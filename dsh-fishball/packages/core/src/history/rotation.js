@@ -79,10 +79,7 @@ export function createRotation(deps) {
       logger?.warn(LOG.searchDisabled, code)
     }
     const journal = await files.readJournal(stale.generation)
-    const settled = await settleWith(journal, { code, at: journal.state }, quiesceManager)
-    // A compare-and-swap that found another pointer (§2.10 I2, I5): nothing more starts in this process.
-    if (error?.reason === HISTORY.rotation.moved) stop(code)
-    return settled
+    return settleWith(journal, { code, at: journal.state }, quiesceManager)
   }
 
   /** Run the table from `journal` while `more(state)` holds; stops at a terminal state, a failure or close(). */
