@@ -5,7 +5,8 @@
  * The root carries the services the implementer relayed as the row's surface: `sessionController`
  * (required, unread), `profileContext` (a temp home: briefs.json lives under it), and fake
  * `dshConnectorSessions` (a session the fixture principal manages, an empty bounded read that is
- * recorded, a Stop that is recorded) and `dshConnectorTools` (records the registered tools).
+ * recorded, a Stop that is recorded; with `start`, session_start's members and a recorded start)
+ * and `dshConnectorTools` (records the registered tools).
  * Time is node:test MockTimers on setTimeout and Date (the row uses the global timers); real time
  * passes only in `settle`, which spins on setImmediate.
  * A patrol is observed as one `sessions.read` call: the patrol reads the session's new messages
@@ -41,12 +42,35 @@ export const storedBrief = (sessionId, { paused = false } = {}) => ({
 })
 
 /**
- * Opens a world. `briefs`: records written to briefs.json before the row starts (a restart with
- * stored briefs). `overrides`: `{apiVersion}` provides a fake `dshConnectorToolOverrides` that
- * records each `override(definition)` in `w.overrides.live` until its disposer runs (`all` keeps
- * every one); absent, the service is not provided.
+ * The start-capable members of the fake dshConnectorSessions (`start` option: true, or `{omit, refuse}`
+ * to leave members out as an older connector does, or to refuse every start with FIXTURE.startRefusal).
+ * The start records its input in `starts` and, unless refused, awaits afterManaged(FIXTURE.session, true)
+ * before answering, as the connector's start does.
  */
-export async function watchdogWorld(t, sdk, { config = {}, briefs, overrides } = {}) {
+function startMembers(start, starts) {
+  if (!start) return {}
+  const { omit = [], refuse = false } = start === true ? {} : start
+  const members = {
+    ...FIXTURE.start,
+    async start(input) {
+      starts.push({ principalKey: input.principalKey, args: input.args })
+      if (refuse) return FIXTURE.startRefusal
+      await input.afterManaged?.(FIXTURE.session, true)
+      return { ok: true, sessionId: FIXTURE.session, managed: true, running: true }
+    },
+  }
+  for (const name of omit) delete members[name]
+  return members
+}
+
+/**
+ * Opens a world. `briefs`: records written to briefs.json before the row starts (a restart with
+ * stored briefs). `overrides`: `{apiVersion, refuse}` provides a fake `dshConnectorToolOverrides`
+ * whose `register(definition)` records it in `w.overrides.live` until its disposer runs (`all` keeps
+ * every one), or with `refuse` throws an error with that code; absent, the service is not provided.
+ * `start`: see startMembers. `tools`: false leaves dshConnectorTools out; `{apiVersion}` provides it with that version.
+ */
+export async function watchdogWorld(t, sdk, { config = {}, briefs, overrides, start, tools: withTools = true } = {}) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: TIME.epochMs })
   const root = await realpath(os.tmpdir())
   const home = await mkdtemp(path.join(root, FIXTURE.tempPrefix))
@@ -64,6 +88,7 @@ export async function watchdogWorld(t, sdk, { config = {}, briefs, overrides } =
   const stops = []
   const tools = new Map()
   const delegates = new Set()
+  const starts = []
   ctx.provide(WATCHDOG.inject, {})
   ctx.provide(WATCHDOG.services.profile, { name: 'fbtest', home, dir: home, cwd: home })
   ctx.provide(WATCHDOG.services.sessions, {
@@ -73,9 +98,10 @@ export async function watchdogWorld(t, sdk, { config = {}, briefs, overrides } =
     managerOf: () => FIXTURE.principal.key,
     async read(input) { reads.push({ ...input, at: Date.now() }); return { messages: [], truncated: false } },
     async stop(input) { stops.push(input) },
+    ...startMembers(start, starts),
   })
-  ctx.provide(WATCHDOG.services.tools, {
-    apiVersion: WATCHDOG.services.apiVersion,
+  if (withTools) ctx.provide(WATCHDOG.services.tools, {
+    apiVersion: withTools.apiVersion ?? WATCHDOG.services.apiVersion,
     register(def) { tools.set(def.name, def); return () => { if (tools.get(def.name) === def) tools.delete(def.name) } },
     emit: async () => ({ ok: true, eventId: 'fbtest-event' }),
     mine: () => [...tools.keys()].map((name) => ({ name, publicName: WATCHDOG.name + '.' + name, state: 'active' })),
@@ -84,7 +110,10 @@ export async function watchdogWorld(t, sdk, { config = {}, briefs, overrides } =
   if (overrides !== undefined) {
     ctx.provide(WATCHDOG.services.overrides, {
       apiVersion: overrides.apiVersion,
-      override(def) { overrideLog.all.push(def); overrideLog.live.add(def); return () => overrideLog.live.delete(def) },
+      register(def) {
+        if (overrides.refuse) throw Object.assign(new Error(overrides.refuse), { code: overrides.refuse })
+        overrideLog.all.push(def); overrideLog.live.add(def); return () => overrideLog.live.delete(def)
+      },
     })
   }
   ctx.loader.builtins[WATCHDOG.name] = mod
@@ -98,8 +127,14 @@ export async function watchdogWorld(t, sdk, { config = {}, briefs, overrides } =
     await rm(target, { recursive: true, force: true })
   })
   const fiber = () => ctx.loader.resolve(id)?.fiber
+  /** A contributed definition's execute as the connector runs it for the fixture principal. */
+  async function run(def, args) {
+    const result = await def.execute(args, { principal: FIXTURE.principal, protocolVersion: FIXTURE.protocolVersion, signal: new AbortController().signal })
+    await settle(ctx)
+    return result
+  }
   const w = {
-    mod, ctx, logs, reads, stops, tools, delegates, home, fiber, overrides: overrideLog,
+    mod, ctx, logs, reads, stops, starts, tools, delegates, home, fiber, overrides: overrideLog,
     active: () => fiber()?.state === SDK.fiberActive,
     async configure(next) {
       await ctx.loader.update(id, { config: next }).catch(() => {})
@@ -111,9 +146,13 @@ export async function watchdogWorld(t, sdk, { config = {}, briefs, overrides } =
     async call(name, args) {
       const def = tools.get(name)
       assert.ok(def, 'no tool ' + name + ' registered: ' + [...tools.keys()])
-      const result = await def.execute(args, { principal: FIXTURE.principal, protocolVersion: FIXTURE.protocolVersion, signal: new AbortController().signal })
-      await settle(ctx)
-      return result
+      return run(def, args)
+    },
+    /** The one live registration through dshConnectorToolOverrides, called as the connector would. */
+    async shadow(args) {
+      const live = [...overrideLog.live]
+      assert.equal(live.length, 1, 'live registrations: ' + live.length)
+      return run(live[0], args)
     },
     /** The patrols (reads) of one session since `from` (an index into reads). */
     patrolsOf: (sessionId, from = 0) => reads.slice(from).filter((r) => r.sessionId === sessionId),

@@ -15,10 +15,16 @@ export const WATCHDOG = Object.freeze({
   name: 'dsh-connector-watchdog',
   entry: path.resolve(import.meta.dirname, '../../index.js'),
   inject: 'sessionController',
-  services: Object.freeze({ sessions: 'dshConnectorSessions', tools: 'dshConnectorTools', overrides: 'dshConnectorToolOverrides', apiVersion: 1, profile: 'profileContext' }),
-  /** The override Watchdog registers: session_start's afterManaged stage only. */
-  startOverride: Object.freeze({ tool: 'session_start', stage: 'afterManaged' }),
+  /** apiVersion: dshConnectorSessions' and dshConnectorTools'; overridesApiVersion: dshConnectorToolOverrides v2 (name shadowing). */
+  services: Object.freeze({ sessions: 'dshConnectorSessions', tools: 'dshConnectorTools', overrides: 'dshConnectorToolOverrides', apiVersion: 1, overridesApiVersion: 2, profile: 'profileContext' }),
+  /**
+   * Watchdog's own session_start, registered under the built-in's name (docs/design/override-name-shadowing
+   * ARCH §4): it answers the start's fields plus `supervised`.
+   */
+  shadow: Object.freeze({ tool: 'session_start', supervised: 'supervised' }),
   tool: Object.freeze({ brief: 'watchdog_brief', refine: 'watchdog_refine', pause: 'watchdog_pause', resume: 'watchdog_resume' }),
+  /** Registered beside `tool` only when the connector offers dshConnectorSessions.start. */
+  sessionStart: 'watchdog_session_start',
   store: Object.freeze({ dir: 'dsh-connector-watchdog', file: 'briefs.json', version: 1 }),
 })
 
@@ -64,6 +70,16 @@ export const FIXTURE = Object.freeze({
   purpose: 'fbtest: fix the login bug',
   protocolVersion: '2026-07-28',
   tempPrefix: 'fbtest-wd-live-',
+  /** dshConnectorSessions' session_start members (sessions.d.ts) as a start-capable fake offers them; fixture values. */
+  start: Object.freeze({
+    startInput: Object.freeze({ type: 'object', properties: Object.freeze({ folder: Object.freeze({ type: 'string' }), title: Object.freeze({ type: 'string' }), message: Object.freeze({ type: 'string' }) }), required: Object.freeze(['folder', 'title', 'message']), additionalProperties: false }),
+    startOutput: Object.freeze({ type: 'object', properties: Object.freeze({ sessionId: Object.freeze({ type: 'string' }), managed: Object.freeze({ type: 'boolean' }), running: Object.freeze({ type: 'boolean' }) }), required: Object.freeze(['sessionId', 'managed', 'running']) }),
+    startDescription: 'fbtest: Start a new session in a folder with a first message.',
+  }),
+  /** A start refusal a fake start answers (K1 code with the connector's words). */
+  startRefusal: Object.freeze({ ok: false, code: 'invalid-arguments', message: 'Invalid arguments: folder: expected a non-empty string' }),
+  /** A connector refusal of the shadow's registration (overrides.d.ts ShadowRefusalCode). */
+  registerRefusal: 'tool-exists',
   /** Intervals in seconds used by the rows (inside 60..86400). */
   interval: Object.freeze({ first: 600, second: 900, short: 120 }),
   reads: Object.freeze({ messages: 20, bytes: 4096 }),
