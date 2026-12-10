@@ -259,6 +259,9 @@ export function createManagerSession(ctx, options) {
   let switching
   // The whole clear in flight, its open included: a second request joins it.
   let clearing
+  // The id a clear recorded and no Session has yet: its open creates rather than resumes, so a
+  // fresh session is not reported as a lost log (resumeSession's `recreated`).
+  let unborn
 
   /**
    * X1 (manager.sessionId(), GET api/fishball/session) names the manager only once it is
@@ -636,7 +639,9 @@ export function createManagerSession(ctx, options) {
     await resolvePreset()
     if (closed) unavailable()
     const existing = sessionId === undefined ? undefined : agents.get(sessionId)
-    const live = existing ?? await (sessionId === undefined ? createSession(agents, chosen) : resumeSession(agents, sessionId, chosen))
+    const live = existing ?? await (sessionId === undefined ? createSession(agents, chosen)
+      : sessionId === unborn ? createWithId(agents, sessionId, chosen) : resumeSession(agents, sessionId, chosen))
+    if (live.id === unborn) unborn = undefined
     if (closed) unavailable()
     // A live Agent missed by this generation's creation hook may carry old presentation. Only
     // adopt an idle restore with an already-durable cutoff and no turns since that live restore.
@@ -761,7 +766,8 @@ export function createManagerSession(ctx, options) {
     if (closed) unavailable()
     await stopTurn(old)
     if (closed) unavailable()
-    await record(newSessionId())
+    unborn = newSessionId()
+    await record(unborn)
     announce()
     const workspace = await managerWorkspace(registry)
     for (const id of new Set([old, ...workspace.sessionIds])) {
@@ -779,7 +785,7 @@ export function createManagerSession(ctx, options) {
    * joined rather than repeated: requests at once give one fresh Session.
    * @param {{around?: (work: () => Promise<void>) => Promise<void>}} [options]
    */
-  function clear({ around = (work) => work() } = {}) {
+  async function clear({ around = (work) => work() } = {}) {
     if (closed) unavailable()
     clearing ??= (async () => {
       switching = (async () => {
