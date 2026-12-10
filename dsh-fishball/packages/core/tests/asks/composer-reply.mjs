@@ -12,7 +12,9 @@
  * - every quoted question gets the same answer; each quote answers at most one pending question, oldest card first;
  * - no matching quote, or only quotes (an empty answer), settles nothing; withdrawn questions are not settled;
  * - an amenity's (sourced) question is settled through its provider's onAnswer; with the provider gone it stays pending;
- * - core's own reply (the answer route's message) is unaffected.
+ * - core's own reply (the answer route's message) is unaffected;
+ * - a blockquote line may have up to three leading spaces before its '>' (the owner, 2026-12-10); four make it no
+ *   quote (BVA 0 / 1 / 3 / 4).
  * Techniques: DT ASKQ-REPLY-DT-01 (quote x rest -> settles), DT -DT-02 (source -> settles), DT -DT-03 (answer text
  * -> approval), EP -EP-01 (answer text -> the provider's answer), BVA -BVA-01 (quotes 0 / 1 / 2, duplicates),
  * ST -ST-01 (pending -> withdrawn / answered -> quoted again), ST -ST-02 (provider gone -> back), UC -UC-01 (core's
@@ -54,7 +56,9 @@ let seq = 0
 const NO_SOURCE = Symbol('no source')
 const said = (text, source = REPLY.owner) => ({ id: 'fbtest-cr-' + ++seq, ...(source === NO_SOURCE ? {} : { source }), content: [{ type: 'text', text }] })
 /** DSH's Quote in the sent message: every line prefixed "> ". */
-const quote = (text) => text.split('\n').map((line) => REPLY.quoteMarker + line).join('\n')
+const quote = (text, indent = 0) => text.split('\n').map((line) => ' '.repeat(indent) + REPLY.quoteMarker + line).join('\n')
+/** The most leading spaces a blockquote marker may have (the owner, 2026-12-10). */
+const MAX_INDENT = 3
 /** The composer's usual shape: the quote, a blank line, the answer. */
 const reply = (answer, ...questions) => [...questions.map((q) => quote(q.question ?? q)), answer].join('\n\n')
 
@@ -106,6 +110,10 @@ export function registerComposerReplyCases() {
     ['the quote rewrapped over two lines (multi-line blockquote)', quote(flat.replace(' gets ', '\ngets ')) + '\n\nStable', true],
     ['white space runs and padding inside the quote', '>   ' + flat.replaceAll(' ', '  \t') + '   \n\nStable', true],
     ['the quote directly followed by the answer line', quote(flat) + '\nStable', true],
+    ['the quote indented by one space before ">"', quote(flat, 1) + '\n\nStable', true],
+    ['the quote indented by three spaces before ">" (BVA: the most)', quote(flat, MAX_INDENT) + '\n\nStable', true],
+    ['the rewrapped quote indented by three spaces on each line', quote(flat.replace(' gets ', '\ngets '), MAX_INDENT) + '\n\nStable', true],
+    ['the quote indented by four spaces before ">" (BVA: one too many)', quote(flat, MAX_INDENT + 1) + '\n\nStable', false],
     ['no quote: the answer alone', 'Stable', false],
     ['the question text without the quote marker', flat + '\n\nStable', false],
     ['the question text after other text on the line', 'see ' + quote(flat) + '\n\nStable', false],
