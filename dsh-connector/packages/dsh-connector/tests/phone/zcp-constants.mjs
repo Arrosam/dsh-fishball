@@ -22,12 +22,13 @@ export const ZCP_SUBJECT = Object.freeze({
   qr: Object.freeze({ file: file('qr'), names: Object.freeze(['pairingPayload', 'endpointText']) }),
   mdns: Object.freeze({ file: file('mdns'), names: Object.freeze(['encodeName', 'serviceNames', 'responsePacket', 'questionsOf', 'asksFor', 'createMdnsResponder']) }),
   gate: Object.freeze({ file: file('gate'), names: Object.freeze(['createRequestMarks', 'phoneAwareGate', 'phoneGateFor', 'virtualHostOf']) }),
-  relay: Object.freeze({ file: file('relay'), names: Object.freeze(['isRelayUrl', 'relayEndpoint', 'helloText', 'socketStream', 'createRelayLink']) }),
+  origin: Object.freeze({ file: file('tunnel-origin'), names: Object.freeze(['createTunnelOrigin', 'acceptKeyOf', 'encodeFrame', 'decodeFrame', 'webSocketStream']) }),
   exchange: Object.freeze({ file: file('exchange'), names: Object.freeze(['createPairingExchange']) }),
   link: Object.freeze({ file: file('link'), names: Object.freeze(['createPhoneLink']) }),
-  index: Object.freeze({ file: file('index'), names: Object.freeze(['createPhone', 'createPairingCodes', 'createPhoneLink', 'CONNECTION_MODE', 'PAIR_REFUSAL', 'PAIRING_STATE', 'LINK_STATE']) }),
+  index: Object.freeze({ file: file('index'), names: Object.freeze(['createPhone', 'createPairingCodes', 'createPhoneLink', 'createTunnelOrigin', 'tunnelHostnameOf', 'CONNECTION_MODE', 'PAIR_REFUSAL', 'PAIRING_STATE', 'LINK_STATE']) }),
   codesMembers: Object.freeze(['issue', 'take', 'paired', 'restore', 'drop', 'list', 'pending', 'close']),
-  linkMembers: Object.freeze(['configure', 'endpoints', 'gate', 'identity', 'status', 'close']),
+  linkMembers: Object.freeze(['configure', 'endpoints', 'gate', 'identity', 'origin', 'status', 'close']),
+  originMembers: Object.freeze(['listen', 'port', 'service', 'close']),
 })
 
 /** §3.2: the certificate and the fingerprint. */
@@ -124,19 +125,95 @@ export const PHONE_HOST = Object.freeze({
   routes: Object.freeze([PATHS.mcp, PATHS.token, PATHS.pairExchange]),
 })
 
-/** §6.4: the relay protocol. */
-export const RELAY = Object.freeze({
-  hostPath: '/v1/host',
-  acceptPath: '/v1/accept',
-  helloPrefix: 'fishball-relay-host-v1:',
-  message: Object.freeze({ challenge: 'challenge', hello: 'hello', ready: 'ready', open: 'open' }),
-  backoff: Object.freeze({ firstMs: 1000, factor: 2, maxMs: 60000 }),
-  state: Object.freeze({ starting: 'starting', on: 'on', failed: 'failed', off: 'off' }),
-  hash: 'sha256',
+/**
+ * §6.2: the tunnel origin (a loopback WebSocket origin the Cloudflare tunnel publishes). The phone dials
+ * `wss://<tunnel host>/v1/connect?id=<instance id>`; the QR lists `relay@wss://<tunnel host>`; cloudflared reaches the
+ * origin as `http://127.0.0.1:<port>`.
+ */
+export const TUNNEL_ORIGIN = Object.freeze({
+  path: '/v1/connect',
+  idParam: 'id',
+  loopback: '127.0.0.1',
+  service: (port) => 'http://127.0.0.1:' + port,
+  endpoint: (host) => 'wss://' + host,
+  /** The ingress path regex the design spells for the origin rule. */
+  pathRegex: '^(/v1/connect)$',
 })
 
+/** RFC 6455 as the origin applies it (design §6.2 "Stream"; the lead's relay of the limits, 2026-12-10). */
+export const WS = Object.freeze({
+  guid: '258EAFA5-E914-47DA-95CA-C5AB0DC85B11',
+  version: '13',
+  keyBytes: 16,
+  /** RFC 6455 §1.3's own example. */
+  rfcKey: 'dGhlIHNhbXBsZSBub25jZQ==',
+  rfcAccept: 's3pPLMBiTxaQ9kYGzzhZRbK+xOo=',
+  op: Object.freeze({ continuation: 0x0, text: 0x1, binary: 0x2, close: 0x8, ping: 0x9, pong: 0xa }),
+  /** Opcodes RFC 6455 reserves: the lowest and highest of the data and the control ranges. */
+  unknownOps: Object.freeze([0x3, 0x7, 0xb, 0xf]),
+  rsv: Object.freeze([['RSV1', 0x40], ['RSV2', 0x20], ['RSV3', 0x10]]),
+  closeCode: Object.freeze({ normal: 1000, protocol: 1002, unsupported: 1003, tooBig: 1009 }),
+  maxControlPayload: 125,
+  maxPayload: 1048576,
+  /** The length-field boundaries (7-bit, 16-bit, 64-bit forms). */
+  len7Max: 125,
+  len16Marker: 126,
+  len16Max: 65535,
+  len64Marker: 127,
+  pingIntervalMs: 30000,
+  /** The lead, 2026-12-11: at most this many WebSockets at once; one more upgrade is refused 503. */
+  maxSockets: 32,
+  /** Close codes a peer may not send (RFC 6455 §7.4: below 1000, reserved 1005 / 1006, above 4999). */
+  invalidCloseCodes: Object.freeze([999, 1004, 1005, 1006, 1015, 5000]),
+  /** The edges of the codes a peer may send (RFC 6455 §7.4.1–7.4.2). */
+  validCloseCodes: Object.freeze([1000, 1003, 1007, 1014, 3000, 4999]),
+  status: Object.freeze({ switching: 101, badRequest: 400, forbidden: 403, notFound: 404, unavailable: 503 }),
+})
+
+/** §6.3: the link's Internet state while the origin is bound, from the supervised cloudflared's state. */
+export const TUNNEL_LINK = Object.freeze({ off: 'starting', starting: 'starting', connected: 'on', restarting: 'failed', failed: 'failed' })
+
 /** Settings (§6.3): the phone section's new fields. */
-export const ZCP_SETTINGS = Object.freeze({ connection: 'connection', relayUrl: 'relayUrl', defaultConnection: 'auto' })
+export const ZCP_SETTINGS = Object.freeze({ connection: 'connection', tunnelHostname: 'tunnelHostname', defaultConnection: 'auto' })
+
+/**
+ * §6.3 / the lead's relay of tunnelHostnameOf: a hostname of at least two labels, each 1–63 of [a-z0-9-] not starting or
+ * ending with '-', at most 253 characters in all, no scheme, port or path; trimmed and lowercased. Built here from
+ * those rules (fixture data).
+ */
+const label = (n, c = 'a') => c.repeat(n)
+export const HOSTNAME = Object.freeze({
+  /** [row, value, expected] */
+  valid: Object.freeze([
+    ['two labels', 'phone.example.org', 'phone.example.org'],
+    ['shortest (two 1-char labels)', 'a.b', 'a.b'],
+    ['upper case', 'Phone.Example.ORG', 'phone.example.org'],
+    ['padded', '  phone.example.org\t', 'phone.example.org'],
+    ['inner hyphen and digits', 'ph-1.ex4mple.org', 'ph-1.ex4mple.org'],
+    ['punycode label', 'xn--bcher-kva.example', 'xn--bcher-kva.example'],
+    ['label of 63', label(63) + '.example', label(63) + '.example'],
+    ['253 in all', [label(63), label(63), label(63), label(61)].join('.'), [label(63), label(63), label(63), label(61)].join('.')],
+  ]),
+  invalid: Object.freeze([
+    ['one label', 'localhost'],
+    ['label of 64', label(64) + '.example'],
+    ['254 in all', [label(63), label(63), label(63), label(62)].join('.')],
+    ['leading hyphen', '-phone.example.org'],
+    ['trailing hyphen', 'phone-.example.org'],
+    ['empty label', 'phone..example.org'],
+    ['trailing dot', 'phone.example.org.'],
+    ['leading dot', '.phone.example.org'],
+    ['underscore', 'pho_ne.example.org'],
+    ['non-ASCII', 'phöne.example.org'],
+    ['inner space', 'phone .example.org'],
+    ['scheme', 'wss://phone.example.org'],
+    ['https scheme', 'https://phone.example.org'],
+    ['port', 'phone.example.org:443'],
+    ['path', 'phone.example.org/v1/connect'],
+    ['user', 'user@phone.example.org'],
+  ]),
+  unset: Object.freeze([['undefined', undefined], ['null', null], ['empty', ''], ['spaces', '   '], ['number', 42], ['object', Object.freeze({})]]),
+})
 
 /** Fixture data: not product values. */
 export const ZF = Object.freeze({
@@ -147,8 +224,14 @@ export const ZF = Object.freeze({
   lanB: '10.0.0.7',
   port: 47321,
   otherPort: 47322,
-  relayUrl: 'wss://relay.example/fishball',
-  otherRelayUrl: 'wss://relay2.example/base',
+  /** A relay endpoint's address as the QR lists it (wss://<tunnel host>). */
+  relayUrl: 'wss://relay.example',
+  tunnelHost: 'phone.example.org',
+  otherTunnelHost: 'phone2.example.org',
+  originPort: 47901,
+  tunnelCredentials: '/Users/owner/.cloudflared/fbtest-zcp.json',
+  publicMcpUrl: 'https://dsh.example.org/api/agent/mcp',
+  publicHost: 'dsh.example.org',
   dshName: 'Studio DSH',
   unicodeDshName: 'Studio DSH & ünï/?=#,@',
   agentId: 'fbm-0123456789abcdef',
@@ -156,8 +239,6 @@ export const ZF = Object.freeze({
   badIds: Object.freeze([['empty', ''], ['dot', 'fbm.1'], ['space', 'fbm 1'], ['65 chars', 'a'.repeat(65)], ['slash', 'a/b'], ['non-ASCII', 'é']]),
   edgeIds: Object.freeze([['1 char', 'a'], ['64 chars', 'a'.repeat(64)]]),
   approvalPort: 47615,
-  nonce: 'bm9uY2UtZmJ0ZXN0',
-  stream: 'fbtest-stream-1',
   wrongCode: 'AAAAAAAAAAAAAAAAAAAAAA',
   loopback: '127.0.0.1',
   foreignHost: 'evil.example',
@@ -169,4 +250,4 @@ export const ZF = Object.freeze({
 })
 
 /** Harness timing (ms): not product values. */
-export const ZWAIT = Object.freeze({ eventuallyMs: 5000, pollMs: 20, socketMs: 4000 })
+export const ZWAIT = Object.freeze({ eventuallyMs: 5000, pollMs: 20, socketMs: 4000, quietMs: 100 })

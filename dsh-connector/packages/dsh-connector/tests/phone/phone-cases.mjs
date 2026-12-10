@@ -6,7 +6,8 @@
  *   brief's precedence (one test per rule).
  * - sync(): Decision Table over URL validity × credentials × phone entries (enabled, disabled,
  *   non-phone) → configure(plan) or configure(undefined); Equivalence Partitioning on the plan's
- *   fields (program default, '~/' expansion, TLS listener, hostname without port).
+ *   fields (program default, '~/' expansion, TLS listener, hostname without port). Amended by zero-config pairing
+ *   (§6.2): the plan is {credentialsFile, program, rules}; with no tunnel origin M3's rule is the only one.
  * - pair() and the QR payload: superseded by zero-config pairing (zero-config-pairing.md §2, §4): Pair phone no
  *   longer needs readiness, makes no token entry and draws QR v2; see zcp-phone-cases.mjs and zcp-codes-cases.mjs.
  *   The readiness rows stay: the M3 tunnel card (Advanced → Phone) still shows them; they gate nothing.
@@ -56,14 +57,21 @@ export function registerPhoneCases(sdk) {
     env.phone = await makePhone(sdk, { ...env.deps, link: fakeLink(), codes: idleCodes() })
     return env
   }
-  /** The plan sync() should hand the tunnel for `phone` settings and `listener` (task brief A.6). */
-  const expectedPlan = async (phone, listener = FIXTURE.listener) => ({
-    hostname: new URL(phone.publicMcpUrl).hostname,
+  /**
+   * The plan sync() should hand the tunnel for `phone` settings and `listener` (task brief A.6; zero-config-pairing.md
+   * §6.2: {credentialsFile, program, rules}). The link has no tunnel origin here, so M3's rule is the only one.
+   * `override` replaces plan fields (credentialsFile, program) and rule fields (hostname).
+   */
+  const expectedPlan = async (phone, listener = FIXTURE.listener, { hostname, ...top } = {}) => ({
     credentialsFile: phone.tunnelCredentialsFile,
     program: phone.cloudflared ?? PAIRING.defaultProgram,
-    service: (await phoneModule(sdk)).originService(listener),
-    tls: listener.secure === true,
-    paths: [...PHONE_PATH_LIST],
+    rules: [{
+      hostname: hostname ?? new URL(phone.publicMcpUrl).hostname,
+      paths: [...PHONE_PATH_LIST],
+      service: (await phoneModule(sdk)).originService(listener),
+      tls: listener.secure === true,
+    }],
+    ...top,
   })
   const lastConfigure = (env) => {
     assert.ok(env.tunnel.configures.length > 0, 'sync never called configure')
@@ -122,10 +130,10 @@ export function registerPhoneCases(sdk) {
     ['localhost listener', { ...READY }, { ...FIXTURE.listener, host: 'localhost' }, {}],
   ])
   for (const [part, phone, listener, override] of PLANS) {
-    caseTest(sdk, ID.plan, part, 'the plan: hostname, credentialsFile, program, service, tls, paths', async () => {
+    caseTest(sdk, ID.plan, part, 'the plan: credentialsFile, program and one rule {hostname, paths, service, tls}', async () => {
       const env = await world({ phone, entries: [PHONE_ON], listener })
       await env.phone.sync()
-      assert.deepEqual(lastConfigure(env), { ...(await expectedPlan(phone, listener)), ...override })
+      assert.deepEqual(lastConfigure(env), await expectedPlan(phone, listener, override))
     })
   }
 

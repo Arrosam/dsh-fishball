@@ -18,10 +18,14 @@ import path from 'node:path'
 import { caseTest, caseName } from 'dsh-connector-test-helpers/cases'
 import test from 'node:test'
 import { CONFIG, FIXTURE, ORIGIN, PATHS, PHONE_PATH_LIST as EXPECTED_PATHS } from './constants.mjs'
-import { planOf } from './fakes.mjs'
+import { TUNNEL_ORIGIN } from './zcp-constants.mjs'
+import { planOf, ruleOf } from './fakes.mjs'
 import { phoneModule, tunnelModule, yamlOf } from './subject.mjs'
 
-const ID = Object.freeze({ origin: 'PHONE-ORIGIN-EP-01', paths: 'PHONE-PATHS-EP-01', cfg: 'PHONE-CFG-EP-01', cfgBva: 'PHONE-CFG-BVA-01', cloudflared: 'PHONE-CFG-CF-01' })
+const ID = Object.freeze({ origin: 'PHONE-ORIGIN-EP-01', paths: 'PHONE-PATHS-EP-01', cfg: 'PHONE-CFG-EP-01', cfgBva: 'PHONE-CFG-BVA-01', cloudflared: 'PHONE-CFG-CF-01', rules: 'PHONE-CFG-DT-01' })
+/** zero-config-pairing.md §6.2: the tunnel origin's rule (plain HTTP on loopback) and M3's (fixture ports). */
+const ORIGIN_RULE = Object.freeze({ hostname: FIXTURE.otherHostname, paths: Object.freeze([TUNNEL_ORIGIN.path]), service: TUNNEL_ORIGIN.service(47901), tls: false })
+const M3_TLS_RULE = Object.freeze({ hostname: FIXTURE.hostname, service: 'https://127.0.0.1:47999', tls: true })
 
 /** Whether `program` runs from PATH. */
 function onPath(program) {
@@ -95,6 +99,31 @@ export function registerConfigCases(sdk) {
     const re = new RegExp(rule.path)
     assert.equal(re.test(PATHS.mcp), true)
     assert.equal(re.test(PATHS.token), false)
+  })
+
+  // ---- several rules (zero-config-pairing.md §6.2: the origin rule, then M3's) ----
+  const both = () => planOf({ rules: [ruleOf(ORIGIN_RULE), ruleOf(M3_TLS_RULE)] })
+  caseTest(sdk, ID.rules, 'origin then M3', 'two rules → ingress [origin rule, M3 rule, http_status:404] in that order, each {hostname, path, service}; noTLSVerify only on the TLS rule, none at the top', async () => {
+    const { doc } = await readBack(sdk, both())
+    const ingress = doc[CONFIG.ingressKey]
+    assert.equal(ingress.length, 3, JSON.stringify(ingress))
+    assert.deepEqual(ingress[0], { hostname: ORIGIN_RULE.hostname, path: TUNNEL_ORIGIN.pathRegex, service: ORIGIN_RULE.service })
+    assert.deepEqual([ingress[1].hostname, ingress[1].service, ingress[1][CONFIG.originRequestKey]?.[CONFIG.noTlsVerifyKey]], [M3_TLS_RULE.hostname, M3_TLS_RULE.service, true])
+    assert.deepEqual(ingress[2], { service: CONFIG.catchAll })
+    assert.equal(doc[CONFIG.originRequestKey], undefined, 'a top-level originRequest applies to every rule')
+    const m3 = new RegExp(ingress[1].path)
+    for (const p of EXPECTED_PATHS) assert.ok(m3.test(p), p + ' is not published on the M3 rule')
+    assert.equal(m3.test(TUNNEL_ORIGIN.path), false)
+  })
+  caseTest(sdk, ID.rules, 'order kept', 'the rules reversed → ingress in the reversed order', async () => {
+    const { doc } = await readBack(sdk, planOf({ rules: [ruleOf(M3_TLS_RULE), ruleOf(ORIGIN_RULE)] }))
+    assert.deepEqual(doc[CONFIG.ingressKey].map((r) => r.hostname ?? r.service), [M3_TLS_RULE.hostname, ORIGIN_RULE.hostname, CONFIG.catchAll])
+  })
+  caseTest(sdk, ID.rules, 'origin path exact', 'the origin rule\'s regex matches /v1/connect and nothing longer, shorter or prefixed', async () => {
+    const { doc } = await readBack(sdk, both())
+    const re = new RegExp(doc[CONFIG.ingressKey][0].path)
+    assert.equal(re.test(TUNNEL_ORIGIN.path), true)
+    for (const p of [TUNNEL_ORIGIN.path + 'x', TUNNEL_ORIGIN.path + '/', '/v1/connec', '/x' + TUNNEL_ORIGIN.path, '/v1', '/', PATHS.mcp]) assert.equal(re.test(p), false, p + ' is published')
   })
 
   // ---- cloudflared's own checker (optional) ----

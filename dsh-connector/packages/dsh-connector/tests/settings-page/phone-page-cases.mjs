@@ -3,7 +3,7 @@
  * docs/design/connector-mcp-qr §3.3; the lead's relay of the page, 2026-12-10): the Pair phone button (always enabled
  * but while the page is read-only or a pairing dialog is open), the pair dialog (pending, refused, no-endpoint, the
  * QR, expired, Close, paired → Not you? Remove / Done, revoked), the Phone tag, and the Advanced tab's Phone card
- * (Connection, the three staged tunnel fields, the trust line and the tunnel line). Techniques: Decision Table
+ * (Connection, the four staged tunnel fields, the trust line, the tunnel line and the Internet line). Techniques: Decision Table
  * (button enabled by writable × dialog open × the old readiness; the tunnel line by state), State Transition
  * (dialog: closed → pending → shown → paired / expired → closed), Equivalence Partitioning (tag by entry kind; field
  * values set / padded / blank; Connection modes). Level: the real client.js in the scripted page of
@@ -18,13 +18,14 @@ import { READY_REASON, TUNNEL_REASON, TUNNEL_STATE } from '../phone/constants.mj
 import { listWrites, withTokens } from './fixtures.mjs'
 import { openPlugin } from './page.mjs'
 
-const ID = Object.freeze({ button: 'SET-PHONE-DT-01', dialog: 'SET-PHONE-ST-01', expiry: 'SET-PHONE-BVA-01', tag: 'SET-PHONE-EP-01', card: 'SET-PHONE-ST-02', line: 'SET-PHONE-DT-02', zh: 'SET-PHONE-EP-02', mode: 'SET-PHONE-EP-03' })
+const ID = Object.freeze({ button: 'SET-PHONE-DT-01', dialog: 'SET-PHONE-ST-01', expiry: 'SET-PHONE-BVA-01', tag: 'SET-PHONE-EP-01', card: 'SET-PHONE-ST-02', line: 'SET-PHONE-DT-02', zh: 'SET-PHONE-EP-02', mode: 'SET-PHONE-EP-03', relay: 'SET-PHONE-DT-03' })
 /** Fixture: what a paired phone shows, and how long the page's state poll may take (a harness wait). */
 const F = Object.freeze({
   host: 'dsh.example.org',
   url: 'https://dsh.example.org/api/agent/mcp',
   credentials: '/Users/owner/.cloudflared/fbtest.json',
   credentialsSpaced: '  /Users/o w/creds.json ',
+  tunnelHost: 'phone.example.org',
   program: '/opt/fbtest/cloudflared',
   dshName: 'Studio DSH',
   pairingId: 'fbtest-pairing-1',
@@ -194,28 +195,63 @@ export function registerPhonePageCases(sdk) {
     const { w, v } = await openPlugin(t, sdk, { tab: 'advanced', connector: { tokens: [], phone: saved }, phone })
     return { w, v, c: stagedCard(w, v, PAGE.card.phone, WORLD.ns.connector, (card, name) => v.field(name, card)) }
   }
-  const FIELDS = Object.freeze([[WORD.publicUrl, PAGE.path.publicMcpUrl], [WORD.credentials, PAGE.path.tunnelCredentialsFile], [WORD.cloudflared, PAGE.path.cloudflared]])
+  const FIELDS = Object.freeze([[WORD.tunnelHostname, PAGE.path.tunnelHostname], [WORD.publicUrl, PAGE.path.publicMcpUrl], [WORD.credentials, PAGE.path.tunnelCredentialsFile], [WORD.cloudflared, PAGE.path.cloudflared]])
   const byPath = (ops) => [...ops].sort((a, b) => a.path.join('.').localeCompare(b.path.join('.')))
-  caseTest(sdk, ID.card, 'fields', 'three fields in order: Public MCP URL, Tunnel credentials file, cloudflared', async (t) => {
+  caseTest(sdk, ID.card, 'fields', 'four fields in order: Tunnel hostname, Public MCP URL, Tunnel credentials file, cloudflared', async (t) => {
     const { v, c } = await phoneCard(t)
     const labels = v.find((n) => n.tag === 'label', c.card()).map((n) => v.text(n).trim()).filter((l) => FIELDS.some(([name]) => name === l))
     assert.deepEqual(labels, FIELDS.map(([name]) => name))
   })
-  caseTest(sdk, ID.card, 'save', 'the three typed, one Save → one write setting each path, trimmed (inner spaces kept)', async (t) => {
+  caseTest(sdk, ID.card, 'save', 'the four typed, one Save → one write setting each path, trimmed (inner spaces kept)', async (t) => {
     const { c } = await phoneCard(t)
-    const typed = [' ' + F.url + ' ', F.credentialsSpaced, F.program]
+    const typed = [' ' + F.tunnelHost + ' ', ' ' + F.url + ' ', F.credentialsSpaced, F.program]
     for (const [i, [name]] of FIELDS.entries()) await c.type(name, typed[i])
     await c.save()
     assert.deepEqual(c.writes().map(byPath), [byPath(FIELDS.map(([, path], i) => set(path, typed[i].trim())))])
   })
   for (const [part, blank] of [['empty', ''], ['spaces', '   ']]) {
     caseTest(sdk, ID.card, 'blank ' + part, 'a field cleared (' + JSON.stringify(blank) + ') → Save unsets its path only', async (t) => {
-      const { c } = await phoneCard(t, { saved: { publicMcpUrl: F.url, tunnelCredentialsFile: F.credentials, cloudflared: F.program } })
+      const { c } = await phoneCard(t, { saved: { tunnelHostname: F.tunnelHost, publicMcpUrl: F.url, tunnelCredentialsFile: F.credentials, cloudflared: F.program } })
       await c.type(WORD.cloudflared, blank)
       await c.save()
       assert.deepEqual(c.writes(), [[unset(PAGE.path.cloudflared)]])
     })
+    caseTest(sdk, ID.card, 'tunnel hostname blank ' + part, 'the Tunnel hostname cleared (' + JSON.stringify(blank) + ') → Save unsets phone.tunnelHostname only', async (t) => {
+      const { c } = await phoneCard(t, { saved: { tunnelHostname: F.tunnelHost, tunnelCredentialsFile: F.credentials } })
+      await c.type(WORD.tunnelHostname, blank)
+      await c.save()
+      assert.deepEqual(c.writes(), [[unset(PAGE.path.tunnelHostname)]])
+    })
   }
+  caseTest(sdk, ID.card, 'no relayUrl field', 'the card has no relay URL field (phone.tunnelHostname replaced phone.relayUrl)', async (t) => {
+    const { v, c } = await phoneCard(t)
+    assert.ok(!/relay url/i.test(v.text(c.card())), v.text(c.card()))
+  })
+
+  // ---- the Internet (Cloudflare tunnel) line (zero-config-pairing.md §6.3) ----
+  const linkOpen = (relay) => ({ ...WORLD.phone.link, open: true, lan: { state: 'on', port: 47321, addresses: ['192.0.2.20'] }, mdns: 'on', relay })
+  const RELAY_LINES = Object.freeze([
+    ['on', 'auto', WORD.relayLine.on],
+    ['starting', 'auto', WORD.relayLine.starting],
+    ['failed', 'auto', WORD.relayLine.failed],
+    ['on', 'internet', WORD.relayLine.on],
+    ['unavailable', 'internet', WORD.relayLine.unavailable],
+    ['unavailable', 'auto', null],
+    ['off', 'lan', null],
+    ['off', 'auto', null],
+  ])
+  for (const [relay, connection, line] of RELAY_LINES) {
+    caseTest(sdk, ID.relay, relay + ' in ' + connection, `the link open, its relay ${relay}, Connection ${connection} → ${line === null ? 'no Internet line' : JSON.stringify(line)}`, async (t) => {
+      const { v, c } = await phoneCard(t, { phone: { ...READY, connection, link: linkOpen(relay) } })
+      const text = v.text(c.card())
+      if (line === null) assert.ok(!text.includes(WORD.relayPrefix), 'an Internet line: ' + text)
+      else assert.ok(text.includes(line), line + ' not in: ' + text)
+    })
+  }
+  caseTest(sdk, ID.relay, 'link closed', 'the link closed (relay off): no Internet line', async (t) => {
+    const { v, c } = await phoneCard(t, { phone: { ...READY, connection: 'internet' } })
+    assert.ok(!v.text(c.card()).includes(WORD.relayPrefix), v.text(c.card()))
+  })
   caseTest(sdk, ID.line, 'trusted', 'a set URL whose host is trusted: "DSH trusts <host>"', async (t) => {
     const { v, c } = await phoneCard(t, { saved: { publicMcpUrl: F.url } })
     assert.ok(v.text(c.card()).includes(WORD.trusts(F.host)), v.text(c.card()))
@@ -280,6 +316,12 @@ export function registerPhonePageCases(sdk) {
     assert.ok(name !== '' && name !== WORD.pairPhone, 'Pair phone in zh: ' + name)
     await v.selectTab('advanced')
     const text = v.text(v.card(PAGE.card.phone))
-    for (const word of [WORD.publicUrl, WORD.credentials, 'retrying', WORD.waitingPhone]) assert.ok(!text.includes(word), 'English in zh: ' + word)
+    for (const word of [WORD.tunnelHostname, WORD.publicUrl, WORD.credentials, 'retrying', WORD.waitingPhone]) assert.ok(!text.includes(word), 'English in zh: ' + word)
+  })
+  caseTest(sdk, ID.zh, 'Internet line', 'in zh the Internet line (link open, relay on) is not the English words', async (t) => {
+    const { v } = await open(t, sdk, { lang: F.zh, phone: { ...READY, link: { ...WORLD.phone.link, open: true, relay: 'on' } } })
+    await v.selectTab('advanced')
+    const text = v.text(v.card(PAGE.card.phone))
+    for (const word of Object.values(WORD.relayLine)) assert.ok(!text.includes(word), 'English in zh: ' + word)
   })
 }

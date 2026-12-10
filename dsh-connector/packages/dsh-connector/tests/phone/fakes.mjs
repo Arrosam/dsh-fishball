@@ -20,8 +20,13 @@ import { PassThrough } from 'node:stream'
 import { settle } from 'dsh-connector-test-helpers/wait'
 import { FIXTURE, PAIRING, PHONE_PATH_LIST, TOKEN_VALUE, TUNNEL_OFF } from './constants.mjs'
 
-/** A tunnel plan (task brief A.4: {hostname, credentialsFile, program, service, tls, paths}). */
-export const planOf = (overrides = {}) => ({ hostname: FIXTURE.hostname, credentialsFile: FIXTURE.credentialsFile, program: FIXTURE.program, service: FIXTURE.service, tls: false, paths: [...PHONE_PATH_LIST], ...overrides })
+/** One ingress rule of a tunnel plan (zero-config-pairing.md §6.2: {hostname, paths, service, tls}). */
+export const ruleOf = ({ hostname = FIXTURE.hostname, paths = [...PHONE_PATH_LIST], service = FIXTURE.service, tls = false } = {}) => ({ hostname, paths: [...paths], service, tls })
+/**
+ * A one-rule tunnel plan ({credentialsFile, program, rules: [rule]}); `overrides` may name the plan's credentialsFile /
+ * program and the rule's hostname / paths / service / tls, or give `rules` outright.
+ */
+export const planOf = ({ credentialsFile = FIXTURE.credentialsFile, program = FIXTURE.program, rules, ...rule } = {}) => ({ credentialsFile, program, rules: rules ?? [ruleOf(rule)] })
 
 /** An injected clock and timer queue. */
 export function fakeTime(start = FIXTURE.t0) {

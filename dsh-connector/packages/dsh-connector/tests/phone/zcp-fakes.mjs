@@ -5,8 +5,7 @@
  * - `memoryTable()`: the storage-domain table {get(key), put(key, value)} over a Map (puts are recorded).
  * - `FakeUdp`: `createSocket(options)` → a dgram-like socket (bind, on/once/off, addMembership,
  *   setMulticastTTL, setMulticastInterface, send, close); `failBind` makes bind emit 'error'.
- * - `FakeWebSocket`: a WHATWG-like WebSocket class (addEventListener, send, close) whose instances a case
- *   drives (`open()`, `receive(data)`, `drop()`); every instance is kept in `FakeWebSocket.made`.
+ * - `fakeOrigins()`: the phone link's `createOrigin` port, recording every tunnel origin it made.
  * - `interfacesOf(map)`: an os.networkInterfaces()-like answer.
  */
 import { EventEmitter } from 'node:events'
@@ -82,44 +81,6 @@ export class FakeUdp {
   sent() { return this.sockets.flatMap((s) => s.sent) }
 }
 
-/** A WHATWG-like WebSocket the case drives. */
-export class FakeWebSocket {
-  static made = []
-  static reset() { FakeWebSocket.made = [] }
-  constructor(url) {
-    this.url = String(url)
-    this.sent = []
-    this.closed = false
-    this.readyState = 0
-    this.binaryType = 'blob'
-    this.bufferedAmount = 0
-    this.listeners = new Map()
-    FakeWebSocket.made.push(this)
-  }
-  addEventListener(type, fn, options) { if (!this.listeners.has(type)) this.listeners.set(type, []); this.listeners.get(type).push({ fn, once: options?.once === true }) }
-  removeEventListener(type, fn) { this.listeners.set(type, (this.listeners.get(type) ?? []).filter((l) => l.fn !== fn)) }
-  #emit(type, event) {
-    for (const l of [...(this.listeners.get(type) ?? [])]) {
-      if (l.once) this.removeEventListener(type, l.fn)
-      l.fn(event)
-    }
-    this['on' + type]?.(event)
-  }
-  send(data) { this.sent.push(data) }
-  close() {
-    if (this.closed) return
-    this.closed = true
-    this.readyState = 3
-    this.#emit('close', { code: 1000, reason: '' })
-  }
-  async open() { this.readyState = 1; this.#emit('open', {}); await settle() }
-  async receive(data) { this.#emit('message', { data }); await settle() }
-  /** The far side drops the socket. */
-  async drop() { if (this.closed) return; this.closed = true; this.readyState = 3; this.#emit('close', { code: 1006, reason: '' }); await settle() }
-  /** The sent text messages, parsed. */
-  json() { return this.sent.filter((m) => typeof m === 'string').map((m) => JSON.parse(m)) }
-}
-
 /** `promise`, or a rejection naming `label` after `ms` (a harness bound, so a stuck case fails instead of hanging). */
 export function within(promise, ms, label) {
   let timer
@@ -132,18 +93,21 @@ export const interfacesOf = (map) => Object.fromEntries(Object.entries(map).map(
 
 /**
  * A fake phone link (createPhoneLink's shape): records configure(plan) / close(); `endpoints` while open,
- * `identity` and `status` as given. `failConfigure` makes configure(plan) reject.
+ * `identity`, `status` and `origin()` (`originValue`, {service, host} or undefined) as given. `failConfigure` makes
+ * configure(plan) reject. `calls` (when given) receives 'link' at each configure, to show the order against the tunnel.
  */
-export function fakeLink({ endpoints = [], identity = { instanceId: '', fingerprint: '' }, status = { open: false } } = {}) {
-  const link = { plans: [], closes: 0, endpointList: endpoints, failConfigure: false }
+export function fakeLink({ endpoints = [], identity = { instanceId: '', fingerprint: '' }, status = { open: false }, origin, calls } = {}) {
+  const link = { plans: [], closes: 0, endpointList: endpoints, failConfigure: false, originValue: origin, statusValue: status }
   link.configure = async (plan) => {
+    calls?.push('link')
     link.plans.push(plan === undefined ? undefined : { ...plan })
     if (plan !== undefined && link.failConfigure) throw new Error('fbtest: listen failed')
   }
+  link.origin = () => link.originValue
   link.endpoints = () => (link.open() ? link.endpointList : [])
   link.identity = () => identity
   link.gate = () => undefined
-  link.status = () => status
+  link.status = () => link.statusValue
   link.close = async () => { link.closes += 1; link.plans.push(undefined) }
   /** Open: the last call configured a plan. */
   link.open = () => link.plans.length > 0 && link.plans.at(-1) !== undefined
@@ -153,4 +117,28 @@ export function fakeLink({ endpoints = [], identity = { instanceId: '', fingerpr
 /** A pairing-codes port with nothing pending (for cases about other parts of the phone module). */
 export function idleCodes() {
   return { issue: () => { throw new Error('fbtest: no code expected') }, take: () => undefined, paired() {}, restore() {}, drop() {}, list: () => [], pending: () => false, close() {} }
+}
+/**
+ * The link's createOrigin port: each origin it makes records its options ({instanceId, accept}), listen() calls and
+ * close(); listen() answers `port` (or rejects when `failListen`), and port() / service() follow it.
+ */
+export function fakeOrigins({ port, service, failListen = false }) {
+  const origins = { made: [], failListen }
+  origins.create = (options) => {
+    const o = { options, listens: 0, closes: 0, bound: null }
+    o.listen = async () => {
+      o.listens += 1
+      if (origins.failListen) throw Object.assign(new Error('fbtest: EADDRNOTAVAIL'), { code: 'EADDRNOTAVAIL' })
+      o.bound = port
+      return port
+    }
+    o.port = () => o.bound
+    o.service = () => (o.bound === null ? null : service(o.bound))
+    o.close = async () => { o.closes += 1; o.bound = null }
+    origins.made.push(o)
+    return o
+  }
+  /** The origins made and not closed since their last listen. */
+  origins.live = () => origins.made.filter((o) => o.bound !== null)
+  return origins
 }

@@ -49,7 +49,7 @@ export const WORLD = Object.freeze({
   phone: Object.freeze({
     publicMcpUrl: null, valid: false, host: null, trusted: false, credentialsSet: false, ready: false, reason: 'no-public-url',
     tunnel: Object.freeze({ state: 'off', reason: null, restarts: 0 }),
-    connection: 'auto', relay: false, pairings: Object.freeze([]),
+    connection: 'auto', relay: false, tunnelHost: null, pairings: Object.freeze([]),
     link: Object.freeze({ open: false, lan: Object.freeze({ state: 'off', port: null, addresses: Object.freeze([]) }), mdns: 'off', relay: 'off' }),
   }),
   /** Fixture: what the scripted Pair phone route answers when a case scripts nothing. */
@@ -111,7 +111,7 @@ export const PAGE = Object.freeze({
   groupShown: 4,
   path: Object.freeze({
     port: Object.freeze(['approval', 'port']), dshName: Object.freeze(['approval', 'dshName']),
-    connection: Object.freeze(['phone', 'connection']),
+    connection: Object.freeze(['phone', 'connection']), tunnelHostname: Object.freeze(['phone', 'tunnelHostname']),
     publicMcpUrl: Object.freeze(['phone', 'publicMcpUrl']), tunnelCredentialsFile: Object.freeze(['phone', 'tunnelCredentialsFile']), cloudflared: Object.freeze(['phone', 'cloudflared']),
   }),
   limits: Object.freeze(['maxQueuedInputs', 'argumentExcerptBytes', 'maxMessageBytes', 'readSessionMessages', 'readSessionBytes']),
@@ -182,6 +182,15 @@ export const WORD = Object.freeze({
   expired: 'This code has expired. Press Pair phone again.',
   connection: 'Connection',
   connectionModes: Object.freeze([['auto', 'Automatic'], ['lan', 'Same Wi-Fi'], ['internet', 'Internet']]),
+  tunnelHostname: 'Tunnel hostname',
+  /** The Internet (Cloudflare tunnel) line by the link's relay state (zero-config-pairing.md §6.3; the lead's relay of the copy, 2026-12-10). */
+  relayLine: Object.freeze({
+    on: 'Internet: Cloudflare tunnel connected',
+    starting: 'Internet: Cloudflare tunnel connecting',
+    failed: 'Internet: Cloudflare tunnel down; retrying',
+    unavailable: 'Internet: set the tunnel hostname and credentials file first',
+  }),
+  relayPrefix: 'Internet: ',
   publicUrl: 'Public MCP URL', credentials: 'Tunnel credentials file', cloudflared: 'cloudflared', trusts: (host) => 'DSH trusts ' + host,
   /** The tunnel line: restarting and failed name their reason in words (review 2026-12-09), so only the frame is fixed. */
   tunnel: Object.freeze({ off: 'off', starting: 'starting', connected: 'connected', restarting: Object.freeze(['restarting (']), failed: Object.freeze(['failed: ', '; retrying']) }),

@@ -235,7 +235,7 @@ function staticRows(sdk) {
     const limits = { ...S.limits, approvalPendingPerClient: 16 }
     for (const [k, d] of Object.entries(limits)) assert.equal(value[k], d, 'default of ' + k)
     // Amended by M3 (docs/design/connector-mcp-qr §3.3): the optional phone section, every field undefined.
-    // Amended by zero-config pairing (zero-config-pairing.md §6.3): connection defaults to auto, relayUrl is optional.
+    // Amended by zero-config pairing (zero-config-pairing.md §6.3): connection defaults to auto, tunnelHostname is optional.
     assert.deepEqual(value[PHONE_SETTINGS.section], { ...Object.fromEntries(PHONE_SETTINGS.fields.map((f) => [f, undefined])), ...PHONE_SETTINGS.zeroConfigDefaults })
     // Name shadowing (docs/design/override-name-shadowing ARCH §6.2) removed disabledOverrides with the v1 overrides.
     assert.deepEqual(Object.keys(value).sort(), [S.tokens, S.approval, PHONE_SETTINGS.section, ...Object.keys(limits)].sort())

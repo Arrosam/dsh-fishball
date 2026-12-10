@@ -2,8 +2,8 @@
  * ZCP-SET: the zero-config settings and contract additions (design §5, §6.3, §6.4).
  *
  * - The row's Config (Schemastery, as DSH resolves it): Equivalence Partitioning on phone.connection (each mode,
- *   missing → auto, an unknown word / a number refused) and phone.relayUrl (a string kept, missing → undefined,
- *   a number refused).
+ *   missing → auto, an unknown word / a number refused) and phone.tunnelHostname (a string kept as stored,
+ *   validated at use; missing → undefined; a number refused).
  * - mcp-schema (K1): PATHS.pairExchange and its POST-only token-surface route.
  * Level: unit over the plugin entry's Config (../wire/subject.mjs resolveConfig) and mcp-schema.
  */
@@ -24,19 +24,19 @@ export function registerZcpSettingsCases(sdk) {
       assert.equal((await phoneOf(sdk, stored === undefined ? {} : { [ZCP_SETTINGS.connection]: stored }))[ZCP_SETTINGS.connection], expected)
     })
   }
-  caseTest(sdk, ID.mode, 'no phone section', 'no phone section at all: phone.connection resolves to auto, relayUrl undefined', async () => {
+  caseTest(sdk, ID.mode, 'no phone section', 'no phone section at all: phone.connection resolves to auto, tunnelHostname undefined', async () => {
     const phone = await phoneOf(sdk, undefined)
-    assert.deepEqual([phone[ZCP_SETTINGS.connection], phone[ZCP_SETTINGS.relayUrl]], [ZCP_SETTINGS.defaultConnection, undefined])
+    assert.deepEqual([phone[ZCP_SETTINGS.connection], phone[ZCP_SETTINGS.tunnelHostname]], [ZCP_SETTINGS.defaultConnection, undefined])
   })
   for (const [part, stored] of [['unknown word', 'bluetooth'], ['number', 1]]) {
     caseTest(sdk, ID.mode, 'refused ' + part, `phone.connection ${JSON.stringify(stored)} is refused by the schema`, async () => {
       await assert.rejects(phoneOf(sdk, { [ZCP_SETTINGS.connection]: stored }))
     })
   }
-  for (const [part, stored, ok] of [['wss URL', ZF.relayUrl, true], ['any string (validated at use)', 'ws://x', true], ['missing', undefined, true], ['number', 42, false]]) {
-    caseTest(sdk, ID.relay, part, `phone.relayUrl ${JSON.stringify(stored)} → ${ok ? 'kept as stored' : 'refused'}`, async () => {
-      const input = stored === undefined ? {} : { [ZCP_SETTINGS.relayUrl]: stored }
-      if (ok) assert.equal((await phoneOf(sdk, input))[ZCP_SETTINGS.relayUrl], stored)
+  for (const [part, stored, ok] of [['hostname', ZF.tunnelHost, true], ['any string (validated at use)', 'wss://x', true], ['missing', undefined, true], ['number', 42, false]]) {
+    caseTest(sdk, ID.relay, part, `phone.tunnelHostname ${JSON.stringify(stored)} → ${ok ? 'kept as stored' : 'refused'}`, async () => {
+      const input = stored === undefined ? {} : { [ZCP_SETTINGS.tunnelHostname]: stored }
+      if (ok) assert.equal((await phoneOf(sdk, input))[ZCP_SETTINGS.tunnelHostname], stored)
       else await assert.rejects(phoneOf(sdk, input))
     })
   }

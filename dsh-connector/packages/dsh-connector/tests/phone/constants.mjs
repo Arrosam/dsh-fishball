@@ -55,8 +55,8 @@ export const SUBJECT = Object.freeze({
 export const PHONE_SETTINGS = Object.freeze({
   section: 'phone',
   fields: Object.freeze(['publicMcpUrl', 'tunnelCredentialsFile', 'cloudflared']),
-  /** Zero-config pairing (zero-config-pairing.md §6.3, §6.4): the Connection mode (default auto) and the optional relay URL. */
-  zeroConfigDefaults: Object.freeze({ connection: 'auto', relayUrl: undefined }),
+  /** Zero-config pairing (zero-config-pairing.md §6.3, §6.4): the Connection mode (default auto) and the optional tunnel hostname. */
+  zeroConfigDefaults: Object.freeze({ connection: 'auto', tunnelHostname: undefined }),
   /** The state route's phone block key (task brief D). */
   stateKey: 'phone',
   /** Each state entry's marker (task brief D). */
