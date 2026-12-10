@@ -169,8 +169,8 @@ export async function settingsWorld(t, { sdk, lang = WORLD.lang, connector = {},
       world.pairs[body.entryKey] = { ...world.pairs[body.entryKey], override: body.url }
       return { ok: true }
     },
-    /** M3: a case answers Pair phone through `world.answers`; unscripted, the host is not ready. */
-    [WORLD.route.phonePair]: () => ({ ok: false, code: WORLD.phone.reason }),
+    /** A case answers Pair phone through `world.answers`; unscripted, the pairing fails. */
+    [WORLD.route.phonePair]: () => ({ ...WORLD.pairUnscripted }),
   }
   async function pageFetch(input, init = {}) {
     const url = new URL(String(input instanceof Request ? input.url : input))

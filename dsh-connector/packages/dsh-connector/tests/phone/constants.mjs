@@ -55,6 +55,8 @@ export const SUBJECT = Object.freeze({
 export const PHONE_SETTINGS = Object.freeze({
   section: 'phone',
   fields: Object.freeze(['publicMcpUrl', 'tunnelCredentialsFile', 'cloudflared']),
+  /** Zero-config pairing (zero-config-pairing.md §6.3, §6.4): the Connection mode (default auto) and the optional relay URL. */
+  zeroConfigDefaults: Object.freeze({ connection: 'auto', relayUrl: undefined }),
   /** The state route's phone block key (task brief D). */
   stateKey: 'phone',
   /** Each state entry's marker (task brief D). */
@@ -196,14 +198,12 @@ export const TUNNEL_OFF = Object.freeze({ state: TUNNEL_STATE.off, reason: null,
 export const READY_REASON = Object.freeze({ noUrl: 'no-public-url', invalidUrl: 'invalid-public-url', untrusted: 'host-not-trusted', noCredentials: 'no-credentials' })
 export const PHONE_STATE_KEYS = Object.freeze(['publicMcpUrl', 'valid', 'host', 'trusted', 'credentialsSet', 'ready', 'reason', 'tunnel'])
 
-/** Pairing (design §4, §5.2). */
+/** Pairing (design §4, §5.2). The v1 payload and the M3 answer shape were superseded by zero-config pairing (zcp-constants.mjs QR2, PAIR_ANSWER). */
 export const PAIRING = Object.freeze({
   label: 'Fishball Mobile',
-  payload: ({ mcpUrl, token, dshName }) => `fishball://pair?v=1&mcp=${encodeURIComponent(mcpUrl)}&t=${encodeURIComponent(token)}&n=${encodeURIComponent(dshName)}`,
   /** qrcode's call the design names (§5.2: an SVG string, error correction M). */
   qrOptions: Object.freeze({ type: 'svg', errorCorrectionLevel: 'M' }),
   svgStart: '<svg',
-  answerKeys: Object.freeze(['ok', 'entryKey', 'label', 'payload', 'svg', 'host', 'dshName']),
   operationFailed: 'operation-failed',
   defaultProgram: 'cloudflared',
   homePrefix: '~/',
@@ -297,7 +297,6 @@ export const WIRE = Object.freeze({
   host: 'wire-tunnel.example',
   /** A credentials file that does not exist: the tunnel fails before any spawn, so no cloudflared runs. */
   missingCredentials: '/nonexistent/fbtest-phone-creds.json',
-  tokenParam: 't',
   mcpProbe: Object.freeze({ jsonrpc: '2.0', id: 1, method: 'server/discover', params: {} }),
   mcpAccept: 'application/json, text/event-stream',
 })

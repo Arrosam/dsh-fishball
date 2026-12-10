@@ -9,6 +9,7 @@ import { registerTrustCases } from './trust-cases.mjs'
 import { registerTunnelCases } from './tunnel-cases.mjs'
 import { registerUrlCases } from './url-cases.mjs'
 import { registerWireCases } from './wire-cases.mjs'
+import { registerZcpWireCases } from './zcp-wire-cases.mjs'
 
 forEachVersion((version) => {
   registerUrlCases(version)
@@ -18,4 +19,5 @@ forEachVersion((version) => {
   registerPhoneCases(version)
   registerRedeemCases(version)
   registerWireCases(version)
+  registerZcpWireCases(version)
 })

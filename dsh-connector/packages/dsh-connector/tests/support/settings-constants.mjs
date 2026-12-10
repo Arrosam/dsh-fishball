@@ -42,11 +42,18 @@ export const WORLD = Object.freeze({
     Object.freeze({ id: 'thinker', name: 'Thinker', reasoning: Object.freeze({ efforts: Object.freeze([Object.freeze({ id: 'low', name: 'Low' }), Object.freeze({ id: 'high', name: 'High' })]), defaultEffort: 'low' }) }),
   ]) })]) }),
   revision: 1,
-  /** Fixture: the state route's phone block when a case sets none (M3: nothing configured, tunnel off). */
+  /**
+   * Fixture: the state route's phone block when a case sets none: nothing configured (M3: tunnel off, not ready;
+   * zero-config pairing: Connection automatic, no relay, the phone link closed, no pairing code).
+   */
   phone: Object.freeze({
     publicMcpUrl: null, valid: false, host: null, trusted: false, credentialsSet: false, ready: false, reason: 'no-public-url',
     tunnel: Object.freeze({ state: 'off', reason: null, restarts: 0 }),
+    connection: 'auto', relay: false, pairings: Object.freeze([]),
+    link: Object.freeze({ open: false, lan: Object.freeze({ state: 'off', port: null, addresses: Object.freeze([]) }), mdns: 'off', relay: 'off' }),
   }),
+  /** Fixture: what the scripted Pair phone route answers when a case scripts nothing. */
+  pairUnscripted: Object.freeze({ ok: false, code: 'operation-failed' }),
   /** Fixture: what the scripted create route makes. */
   createdKey: (n) => 'fbtest-created-' + n,
   createdValue: (n) => 'dsht_fbtestcreatedvalue' + n,
@@ -104,6 +111,7 @@ export const PAGE = Object.freeze({
   groupShown: 4,
   path: Object.freeze({
     port: Object.freeze(['approval', 'port']), dshName: Object.freeze(['approval', 'dshName']),
+    connection: Object.freeze(['phone', 'connection']),
     publicMcpUrl: Object.freeze(['phone', 'publicMcpUrl']), tunnelCredentialsFile: Object.freeze(['phone', 'tunnelCredentialsFile']), cloudflared: Object.freeze(['phone', 'cloudflared']),
   }),
   limits: Object.freeze(['maxQueuedInputs', 'argumentExcerptBytes', 'maxMessageBytes', 'readSessionMessages', 'readSessionBytes']),
@@ -165,12 +173,19 @@ export const WORD = Object.freeze({
   serverName: 'Server name', mcpUrl: 'MCP URL', notSetModel: '—', effortNotSet: 'Not set',
   listInvalid: 'Not a valid value.', listUnique: 'Each entry needs its own name.',
   /** M3 phone words (the lead's relay of design §3.3 / §4.1, 2026-12-09). */
-  pairPhone: 'Pair phone', phoneTag: 'Phone', close: 'Close', creatingPhone: 'Creating the phone token…', waitingPhone: 'Waiting for the phone…',
-  phoneFailed: (code) => 'No phone token was created (' + code + ')', paired: (name) => 'Paired: ' + name, notYou: 'Not you? Remove',
+  pairPhone: 'Pair phone', phoneTag: 'Phone', close: 'Close', waitingPhone: 'Waiting for the phone…',
+  paired: (name) => 'Paired: ' + name, notYou: 'Not you? Remove',
+  /** Zero-config pairing (zero-config-pairing.md §5, §6.3; the lead's relay of the copy, 2026-12-10). */
+  creatingPhone: 'Making a pairing code…',
+  phoneFailed: (code) => 'No pairing code was made (' + code + ').',
+  noEndpoint: 'No way to reach this computer: connect it to a network, or choose another Connection under Advanced → Phone.',
+  expired: 'This code has expired. Press Pair phone again.',
+  connection: 'Connection',
+  connectionModes: Object.freeze([['auto', 'Automatic'], ['lan', 'Same Wi-Fi'], ['internet', 'Internet']]),
   publicUrl: 'Public MCP URL', credentials: 'Tunnel credentials file', cloudflared: 'cloudflared', trusts: (host) => 'DSH trusts ' + host,
   /** The tunnel line: restarting and failed name their reason in words (review 2026-12-09), so only the frame is fixed. */
   tunnel: Object.freeze({ off: 'off', starting: 'starting', connected: 'connected', restarting: Object.freeze(['restarting (']), failed: Object.freeze(['failed: ', '; retrying']) }),
-  revoked: 'This token was switched off or deleted: the code no longer works.',
+  revoked: 'This phone\'s token was switched off or deleted.',
   /** The pencil's accessible name (the owner's request, 2026-12-10); zh: 重命名 · <label>. */
   rename: (label) => 'Rename · ' + label,
   renameZh: (label) => '重命名 · ' + label,

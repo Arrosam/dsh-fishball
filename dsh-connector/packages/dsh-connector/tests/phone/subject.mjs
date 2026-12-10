@@ -24,7 +24,7 @@ import { resolveRuntimePackages } from '../pairs/subject.mjs'
 import { SUBJECT } from './constants.mjs'
 
 /** `file` bound to `sdk`, with `names` exported. */
-async function bound(sdk, file, names) {
+export async function bound(sdk, file, names) {
   assert.ok(fs.existsSync(file), `${path.relative(REPO, file)} does not exist`)
   resolveRuntimePackages()
   const mod = await importBound(sdk, file)

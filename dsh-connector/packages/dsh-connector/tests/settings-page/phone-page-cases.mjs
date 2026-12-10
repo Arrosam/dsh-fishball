@@ -1,11 +1,13 @@
 /**
- * M3 phone pairing on the connector's settings page (docs/design/connector-mcp-qr §3.3, §4.1; the lead's relay of
- * the P3 page, 2026-12-09): the Pair phone button and why it is disabled, the pair dialog (pending, refused, the QR,
- * Close, paired → Not you? Remove / Done), the Phone tag, and the Advanced tab's Phone card (three staged fields,
- * the trust line and the tunnel line). Techniques: Decision Table (button enabled by readiness × writable; the
- * tunnel line by state), State Transition (dialog: closed → pending → shown → paired → closed), Equivalence
- * Partitioning (tag by entry kind; field values set / padded / blank). Level: the real client.js in the scripted
- * page of ../support/settings-world.mjs.
+ * Phone pairing on the connector's settings page (zero-config-pairing.md §2, §5, §6.3, superseding the M3 gate of
+ * docs/design/connector-mcp-qr §3.3; the lead's relay of the page, 2026-12-10): the Pair phone button (always enabled
+ * but while the page is read-only or a pairing dialog is open), the pair dialog (pending, refused, no-endpoint, the
+ * QR, expired, Close, paired → Not you? Remove / Done, revoked), the Phone tag, and the Advanced tab's Phone card
+ * (Connection, the three staged tunnel fields, the trust line and the tunnel line). Techniques: Decision Table
+ * (button enabled by writable × dialog open × the old readiness; the tunnel line by state), State Transition
+ * (dialog: closed → pending → shown → paired / expired → closed), Equivalence Partitioning (tag by entry kind; field
+ * values set / padded / blank; Connection modes). Level: the real client.js in the scripted page of
+ * ../support/settings-world.mjs.
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'dsh-connector-test-helpers/cases'
@@ -16,7 +18,7 @@ import { READY_REASON, TUNNEL_REASON, TUNNEL_STATE } from '../phone/constants.mj
 import { listWrites, withTokens } from './fixtures.mjs'
 import { openPlugin } from './page.mjs'
 
-const ID = Object.freeze({ button: 'SET-PHONE-DT-01', dialog: 'SET-PHONE-ST-01', tag: 'SET-PHONE-EP-01', card: 'SET-PHONE-ST-02', line: 'SET-PHONE-DT-02', zh: 'SET-PHONE-EP-02' })
+const ID = Object.freeze({ button: 'SET-PHONE-DT-01', dialog: 'SET-PHONE-ST-01', expiry: 'SET-PHONE-BVA-01', tag: 'SET-PHONE-EP-01', card: 'SET-PHONE-ST-02', line: 'SET-PHONE-DT-02', zh: 'SET-PHONE-EP-02', mode: 'SET-PHONE-EP-03' })
 /** Fixture: what a paired phone shows, and how long the page's state poll may take (a harness wait). */
 const F = Object.freeze({
   host: 'dsh.example.org',
@@ -25,34 +27,38 @@ const F = Object.freeze({
   credentialsSpaced: '  /Users/o w/creds.json ',
   program: '/opt/fbtest/cloudflared',
   dshName: 'Studio DSH',
+  pairingId: 'fbtest-pairing-1',
   phoneKey: 'fbtest-phone-1',
   agentId: 'fbm-fbtest',
   agentName: 'Fishball Mobile',
   svg: '<svg xmlns="http://www.w3.org/2000/svg" data-fbtest-qr="1"><path d="M0 0h1v1H0z"/></svg>',
+  payload: 'fishball://pair?v=2&id=fbtest&eps=lan%40192.0.2.20%3A47321&fp=fbtestfp&code=fbtestcode&n=Studio%20DSH',
+  validMs: 300000,
   pollMs: 20000,
   zh: 'zh',
 })
 const READY = Object.freeze({ ...WORLD.phone, publicMcpUrl: F.url, valid: true, host: F.host, trusted: true, credentialsSet: true, ready: true, reason: null, tunnel: Object.freeze({ state: TUNNEL_STATE.connected, reason: null, restarts: 0 }) })
-/** One not-ready phone block per reason. */
+/** The M3 not-ready phone blocks, one per reason: none of them gates Pair phone any more. */
 const NOT_READY = Object.freeze({
   [READY_REASON.noUrl]: { ...WORLD.phone },
   [READY_REASON.invalidUrl]: { ...READY, publicMcpUrl: 'http://dsh.example.org/api/agent/mcp', valid: false, host: null, trusted: false, ready: false, reason: READY_REASON.invalidUrl },
   [READY_REASON.untrusted]: { ...READY, trusted: false, ready: false, reason: READY_REASON.untrusted },
   [READY_REASON.noCredentials]: { ...READY, credentialsSet: false, ready: false, reason: READY_REASON.noCredentials },
 })
-const OK_ANSWER = Object.freeze({ ok: true, entryKey: F.phoneKey, label: F.agentName, payload: 'fishball://pair?v=1&mcp=x&t=y&n=z', svg: F.svg, host: F.host, dshName: F.dshName })
-/** The phone entry as the host lists it once Pair phone made it (unscanned). */
+/** A pairing answer as the pair route gives it; `expiresAt` relative to now (the page compares with Date.now()). */
+const okAnswer = (validMs = F.validMs) => ({ ok: true, pairingId: F.pairingId, payload: F.payload, svg: F.svg, expiresAt: Date.now() + validMs, endpoints: [{ type: 'lan', address: '192.0.2.20:47321' }], dshName: F.dshName })
+/** The phone entry as the host lists it once the exchange made it. */
 const PHONE_ITEM = Object.freeze({ label: F.agentName, enabled: true, key: F.phoneKey })
 const OTHER_ITEM = Object.freeze({ label: 'Laptop', enabled: true, key: 'fbtest-laptop' })
+const pairing = (state, entryKey = null) => ({ id: F.pairingId, state, entryKey, expiresAt: Date.now() + F.validMs })
 
-const open = (t, sdk, { phone = READY, list = [OTHER_ITEM, PHONE_ITEM], pairs = { [F.phoneKey]: { phone: true } }, ...rest } = {}) => openPlugin(t, sdk, { connector: withTokens(list), pairs, phone, ...rest })
+/** Opens the page; by default nothing phone-related is configured and no phone entry exists (a fresh install). */
+const open = (t, sdk, { phone = WORLD.phone, list = [OTHER_ITEM], pairs = {}, ...rest } = {}) => openPlugin(t, sdk, { connector: withTokens(list), pairs, phone, ...rest })
 /** The Pair phone button (the marked node, or the button inside it). */
 function pairButton(v) {
   const marked = v.one(v.byAttr(PAGE.attr.pairPhone), 'Pair phone mark')
   return marked.tag === 'button' ? marked : v.one(v.find((n) => n.tag === 'button', marked), 'Pair phone button')
 }
-/** The title of the nearest node that wraps the button and has one. */
-const wrapperTitle = (v, button) => v.find((n) => typeof n.props.title === 'string' && v.find((x) => x === button, n).length > 0).map((n) => n.props.title).at(-1)
 const dialogs = (v) => v.find((n) => n.props.role === WORLD.role.dialog).filter((n) => v.shown(n))
 const dialog = (v) => v.one(dialogs(v), 'pair dialog')
 const qrNodes = (v) => v.byAttr(PAGE.attr.phoneQr)
@@ -64,86 +70,92 @@ async function pressPair(w, v, answer) {
 
 export function registerPhonePageCases(sdk) {
   // ---- the button ----
-  caseTest(sdk, ID.button, 'ready', 'phone.ready and a writable page: Pair phone is enabled', async (t) => {
+  caseTest(sdk, ID.button, 'fresh install', 'nothing configured (empty phone settings, no phone entry) and a writable page: Pair phone is enabled', async (t) => {
     const { v } = await open(t, sdk)
     const button = pairButton(v)
     assert.notEqual(button.props.disabled, true)
     assert.equal((button.props['aria-label'] ?? v.text(button)).trim(), WORD.pairPhone)
   })
-  caseTest(sdk, ID.button, 'not writable', 'ready, but the settings are read-only: Pair phone is disabled', async (t) => {
+  caseTest(sdk, ID.button, 'old reasons', 'each M3 not-ready phone block (no URL, invalid URL, untrusted host, no credentials) leaves Pair phone enabled', async (t) => {
+    for (const [reason, phone] of Object.entries(NOT_READY)) {
+      const { v } = await open(t, sdk, { phone })
+      assert.notEqual(pairButton(v).props.disabled, true, reason + ' disabled Pair phone')
+    }
+  })
+  caseTest(sdk, ID.button, 'not writable', 'the settings are read-only: Pair phone is disabled', async (t) => {
     const { w, v } = await open(t, sdk)
     await w.setWritable(false)
     assert.equal(pairButton(v).props.disabled, true)
   })
-  caseTest(sdk, ID.button, 'reasons', 'each not-ready reason disables it with a reason in the wrapper\'s title; the four titles differ; host-not-trusted names the host', async (t) => {
-    const titles = {}
-    for (const [reason, phone] of Object.entries(NOT_READY)) {
-      const { v } = await open(t, sdk, { phone })
-      const button = pairButton(v)
-      assert.equal(button.props.disabled, true, reason + ' left Pair phone enabled')
-      titles[reason] = wrapperTitle(v, button)
-      assert.ok(typeof titles[reason] === 'string' && titles[reason].trim() !== '', reason + ': no reason title')
-    }
-    assert.equal(new Set(Object.values(titles)).size, Object.keys(titles).length, 'two reasons share one text: ' + JSON.stringify(titles))
-    assert.ok(titles[READY_REASON.untrusted].includes(F.host), 'host-not-trusted does not name the host: ' + titles[READY_REASON.untrusted])
-  })
 
   // ---- the dialog ----
-  caseTest(sdk, ID.dialog, 'pending → shown → Close', 'one POST {}; "Pair phone" dialog pending, then the QR of the entry, the DSH name, the host, the no-expiry warning, the tunnel line and "Waiting for the phone…", only Close; Pair phone disabled meanwhile; Close drops it (no second POST, the QR gone)', async (t) => {
+  caseTest(sdk, ID.dialog, 'pending → shown → Close', 'one POST {} to the pair route; "Pair phone" dialog pending (Making a pairing code…), then the QR (the answer\'s SVG, marked with its pairing id), the DSH name and "Waiting for the phone…", only Close; Pair phone disabled meanwhile; Close drops it (no second POST, the QR gone, Pair phone enabled)', async (t) => {
     const { w, v } = await open(t, sdk)
     const later = deferred()
     await pressPair(w, v, later.promise)
     assert.deepEqual(w.posts(WORLD.route.phonePair), [{}])
     assert.ok(v.text(dialog(v)).includes(WORD.pairPhone), 'the dialog is not titled Pair phone')
     assert.ok(v.text(dialog(v)).includes(WORD.creatingPhone), 'no pending line: ' + v.text(dialog(v)))
-    assert.equal(pairButton(v).props.disabled, true, 'Pair phone enabled while its dialog is open')
-    // While the request is pending the dialog cannot be closed (review 2026-12-09): no Done, and any close control is ignored.
+    assert.equal(pairButton(v).props.disabled, true, 'Pair phone enabled while its request is pending')
     assert.equal(v.buttons(WORD.done, dialog(v)).length, 0)
     for (const closer of v.buttons(WORD.close, dialog(v))) await v.press(closer)
     assert.equal(dialogs(v).length, 1, 'the pending dialog closed')
-    later.resolve(OK_ANSWER)
+    later.resolve(okAnswer())
     assert.ok(await w.until(() => qrNodes(v).length === 1), 'no QR shown')
     const qr = v.one(qrNodes(v), 'QR')
-    assert.equal(qr.props[PAGE.attr.phoneQr], F.phoneKey)
+    assert.equal(qr.props[PAGE.attr.phoneQr], F.pairingId)
     assert.equal(qr.props.dangerouslySetInnerHTML?.__html, F.svg, 'the QR is not the answer\'s SVG')
     const text = v.text(dialog(v))
-    for (const word of [F.dshName, F.host, WORD.waitingPhone, WORD.tunnel.connected]) assert.ok(text.includes(word), 'the dialog does not show ' + word + ': ' + text)
+    for (const word of [F.dshName, WORD.waitingPhone]) assert.ok(text.includes(word), 'the dialog does not show ' + word + ': ' + text)
+    assert.ok(!text.includes(WORD.expired), 'a fresh code shows expired')
     assert.deepEqual([v.buttons(WORD.done, dialog(v)).length, v.buttons(WORD.notYou, dialog(v)).length], [0, 0], 'Done or Remove before pairing')
-    assert.equal(pairButton(v).props.disabled, true)
+    assert.equal(pairButton(v).props.disabled, true, 'Pair phone enabled while its dialog is open')
     await v.press(v.buttons(WORD.close, dialog(v))[0])
     assert.deepEqual(dialogs(v), [])
     assert.ok(!JSON.stringify(v.tree()).includes(F.svg), 'the QR is still in the page')
     assert.equal(w.posts(WORLD.route.phonePair).length, 1)
     assert.notEqual(pairButton(v).props.disabled, true, 'Pair phone stays disabled after Close')
   })
-  caseTest(sdk, ID.dialog, 'refused', '{ok: false, code} → "No phone token was created (<code>)", no QR', async (t) => {
+  caseTest(sdk, ID.dialog, 'refused', '{ok: false, code: operation-failed} → "No pairing code was made (operation-failed).", no QR', async (t) => {
     const { w, v } = await open(t, sdk)
-    await pressPair(w, v, { ok: false, code: READY_REASON.untrusted })
-    assert.ok(await w.until(() => v.text(dialog(v)).includes(WORD.phoneFailed(READY_REASON.untrusted))), 'no refusal line: ' + v.text(dialog(v)))
+    await pressPair(w, v, { ...WORLD.pairUnscripted })
+    assert.ok(await w.until(() => v.text(dialog(v)).includes(WORD.phoneFailed(WORLD.pairUnscripted.code))), 'no refusal line: ' + v.text(dialog(v)))
     assert.deepEqual(qrNodes(v), [])
   })
-  /** Opens the dialog with the QR shown, then the host reports the entry paired. */
+  caseTest(sdk, ID.dialog, 'no endpoint', '{ok: false, code: no-endpoint} → its own message (reach this computer / choose another Connection), no QR', async (t) => {
+    const { w, v } = await open(t, sdk)
+    await pressPair(w, v, { ok: false, code: 'no-endpoint' })
+    assert.ok(await w.until(() => v.text(dialog(v)).includes(WORD.noEndpoint)), 'no no-endpoint message: ' + v.text(dialog(v)))
+    assert.deepEqual(qrNodes(v), [])
+  })
+  caseTest(sdk, ID.expiry, 'past expiresAt', 'the answer\'s expiresAt has passed and no entry was paired: "This code has expired"; no Done', async (t) => {
+    const { w, v } = await open(t, sdk)
+    await pressPair(w, v, okAnswer(-1))
+    assert.ok(await w.until(() => dialogs(v).length === 1 && v.text(dialog(v)).includes(WORD.expired), F.pollMs), 'no expired line: ' + v.text(dialog(v)))
+    assert.equal(v.buttons(WORD.done, dialog(v)).length, 0)
+  })
+  caseTest(sdk, ID.expiry, 'left the list unpaired', 'the code was listed waiting, then left state.phone.pairings without pairing: "This code has expired"', async (t) => {
+    const { w, v } = await open(t, sdk)
+    w.phone.pairings = [pairing('waiting')]
+    await pressPair(w, v, okAnswer())
+    assert.ok(await w.until(() => qrNodes(v).length === 1), 'no QR shown')
+    await w.until(() => w.reads(WORLD.route.state) > 1, F.pollMs)
+    w.phone.pairings = []
+    assert.ok(await w.until(() => v.text(dialog(v)).includes(WORD.expired), F.pollMs), 'no expired line: ' + v.text(dialog(v)))
+  })
+  /** Opens the dialog with the QR shown, then the host reports the code paired with a new phone entry. */
   async function pairedDialog(t) {
     const opened = await open(t, sdk)
     const { w, v } = opened
-    await pressPair(w, v, OK_ANSWER)
+    await pressPair(w, v, okAnswer())
     assert.ok(await w.until(() => qrNodes(v).length === 1), 'no QR shown')
     w.pairs[F.phoneKey] = { phone: true, id: F.agentId, name: F.agentName, connected: true }
+    w.phone.pairings = [pairing('paired', F.phoneKey)]
+    await w.serveAgain(WORLD.ns.connector, withTokens([OTHER_ITEM, PHONE_ITEM]))
     assert.ok(await w.until(() => v.text(dialog(v)).includes(WORD.paired(F.agentName)), F.pollMs), 'the dialog never showed Paired: ' + v.text(dialog(v)))
     return opened
   }
-  for (const [part, list] of [['switched off', [OTHER_ITEM, { ...PHONE_ITEM, enabled: false }]], ['deleted', [OTHER_ITEM]]]) {
-    caseTest(sdk, ID.dialog, 'shown → ' + part, `the entry is ${part} while the QR is shown: "${WORD.revoked}" and only Close`, async (t) => {
-      const { w, v } = await open(t, sdk)
-      await pressPair(w, v, OK_ANSWER)
-      assert.ok(await w.until(() => qrNodes(v).length === 1), 'no QR shown')
-      await w.serveAgain(WORLD.ns.connector, withTokens(list))
-      assert.ok(await w.until(() => v.text(dialog(v)).includes(WORD.revoked), F.pollMs), 'no revoked line: ' + v.text(dialog(v)))
-      assert.deepEqual([v.buttons(WORD.done, dialog(v)).length, v.buttons(WORD.notYou, dialog(v)).length], [0, 0])
-      assert.ok(v.buttons(WORD.close, dialog(v)).length > 0, 'no Close')
-    })
-  }
-  caseTest(sdk, ID.dialog, 'paired → Done', 'the state lists the entry paired: "Paired: <name>", Not you? Remove and Done; Done closes and writes nothing', async (t) => {
+  caseTest(sdk, ID.dialog, 'paired → Done', 'state.phone.pairings lists the code paired with an entry that is paired: "Paired: <name>", Not you? Remove and Done; Done closes and writes nothing', async (t) => {
     const { w, v } = await pairedDialog(t)
     assert.equal(v.buttons(WORD.notYou, dialog(v)).length, 1)
     await v.press(v.button(WORD.done, dialog(v)))
@@ -155,6 +167,13 @@ export function registerPhonePageCases(sdk) {
     await v.press(v.button(WORD.notYou, dialog(v)))
     assert.deepEqual(listWrites(w), [[OTHER_ITEM]])
     assert.ok(await w.until(() => dialogs(v).length === 0), 'the dialog stayed open')
+  })
+  caseTest(sdk, ID.dialog, 'paired → revoked', 'the paired phone entry is deleted while the dialog is open: the revoked line and only Close', async (t) => {
+    const { w, v } = await pairedDialog(t)
+    await w.serveAgain(WORLD.ns.connector, withTokens([OTHER_ITEM]))
+    assert.ok(await w.until(() => v.text(dialog(v)).includes(WORD.revoked), F.pollMs), 'no revoked line: ' + v.text(dialog(v)))
+    assert.deepEqual([v.buttons(WORD.done, dialog(v)).length, v.buttons(WORD.notYou, dialog(v)).length], [0, 0])
+    assert.ok(v.buttons(WORD.close, dialog(v)).length > 0, 'no Close')
   })
 
   // ---- the Phone tag ----
@@ -223,6 +242,36 @@ export function registerPhonePageCases(sdk) {
       assert.equal(String(c.card().props[PAGE.attr.phone] ?? v.byAttr(PAGE.attr.phone, undefined, c.card())[0]?.props[PAGE.attr.phone]), state)
     })
   }
+
+  // ---- Connection (zero-config-pairing.md §6.3) ----
+  const radioGroup = (v, c) => v.one(v.find((n) => n.props.role === WORLD.role.radiogroup && n.props['aria-label'] === WORD.connection, c.card()), 'Connection control')
+  const radios = (v, c) => v.find((n) => n.props.role === WORLD.role.radio, radioGroup(v, c))
+  const checked = (v, c) => radios(v, c).filter((n) => n.props['aria-checked'] === true).map((n) => v.text(n).trim())
+  const labelOf = (mode) => WORD.connectionModes.find(([m]) => m === mode)[1]
+  caseTest(sdk, ID.mode, 'options', 'the Phone card has a Connection control: Automatic, Same Wi-Fi, Internet in this order; nothing saved → Automatic checked', async (t) => {
+    const { v, c } = await phoneCard(t)
+    assert.deepEqual(radios(v, c).map((n) => v.text(n).trim()), WORD.connectionModes.map(([, label]) => label))
+    assert.deepEqual(checked(v, c), [labelOf('auto')])
+  })
+  for (const [mode, label] of WORD.connectionModes) {
+    caseTest(sdk, ID.mode, 'saved ' + mode, 'phone.connection saved as ' + mode + ': ' + label + ' is checked', async (t) => {
+      const { v, c } = await phoneCard(t, { saved: { connection: mode } })
+      assert.deepEqual(checked(v, c), [label])
+    })
+  }
+  for (const [mode, label] of WORD.connectionModes.filter(([m]) => m !== 'auto')) {
+    caseTest(sdk, ID.mode, 'choose ' + mode, 'pressing ' + label + ' writes phone.connection = ' + mode + ' once (no Save needed) and checks it', async (t) => {
+      const { w, v, c } = await phoneCard(t)
+      await v.press(radios(v, c).find((n) => v.text(n).trim() === label))
+      assert.deepEqual(c.writes(), [[set(PAGE.path.connection, mode)]])
+      assert.ok(await w.until(() => checked(v, c)[0] === label), 'not checked after the write: ' + checked(v, c))
+    })
+  }
+  caseTest(sdk, ID.mode, 'read-only', 'a read-only page: every Connection option is disabled', async (t) => {
+    const { w, v, c } = await phoneCard(t)
+    await w.setWritable(false)
+    assert.deepEqual(radios(v, c).map((n) => n.props.disabled === true), WORD.connectionModes.map(() => true))
+  })
 
   // ---- zh ----
   caseTest(sdk, ID.zh, 'words', 'in zh the button, the card\'s field labels and the tunnel line are not the English words', async (t) => {

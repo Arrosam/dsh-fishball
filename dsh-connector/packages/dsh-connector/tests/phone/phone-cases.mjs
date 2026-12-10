@@ -7,30 +7,34 @@
  * - sync(): Decision Table over URL validity × credentials × phone entries (enabled, disabled,
  *   non-phone) → configure(plan) or configure(undefined); Equivalence Partitioning on the plan's
  *   fields (program default, '~/' expansion, TLS listener, hostname without port).
- * - pair(): Use Case (main: a ready phone; E1: each not-ready reason; E2: the create fails).
- * - qr.js: Equivalence Partitioning on the payload's characters; the SVG is the qrcode drawing of
- *   exactly the payload.
+ * - pair() and the QR payload: superseded by zero-config pairing (zero-config-pairing.md §2, §4): Pair phone no
+ *   longer needs readiness, makes no token entry and draws QR v2; see zcp-phone-cases.mjs and zcp-codes-cases.mjs.
+ *   The readiness rows stay: the M3 tunnel card (Advanced → Phone) still shows them; they gate nothing.
+ * - qr.js: the SVG is the qrcode drawing of exactly the payload (skipped when this checkout lacks qrcode).
  * Level: unit over src/phone/index.js and src/phone/qr.js with fake ports (fakes.mjs).
  */
 import assert from 'node:assert/strict'
 import os from 'node:os'
 import path from 'node:path'
-import QRCode from 'qrcode'
 import { caseTest } from 'dsh-connector-test-helpers/cases'
-import { settle } from 'dsh-connector-test-helpers/wait'
 import { FIXTURE, PAIRING, PHONE_PATH_LIST, PHONE_STATE_KEYS, PUBLIC_URL, READY_REASON, TUNNEL_STATE } from './constants.mjs'
-import { phoneDeps, tokenValue } from './fakes.mjs'
+import { phoneDeps } from './fakes.mjs'
+import { fakeLink, idleCodes } from './zcp-fakes.mjs'
+import { qrcodeMissing } from './zcp-subject.mjs'
 import { makePhone, phoneModule, qrModule } from './subject.mjs'
 
 const ID = Object.freeze({
-  ready: 'PHONE-READY-DT-01', readyEp: 'PHONE-READY-EP-01', sync: 'PHONE-SYNC-DT-01', plan: 'PHONE-SYNC-EP-01', pair: 'PHONE-PAIR-UC-01', qr: 'PHONE-QR-EP-01',
+  ready: 'PHONE-READY-DT-01', readyEp: 'PHONE-READY-EP-01', sync: 'PHONE-SYNC-DT-01', plan: 'PHONE-SYNC-EP-01', qr: 'PHONE-QR-EP-01',
 })
 /** A ready phone's settings (valid URL, credentials set). */
 const READY = Object.freeze({ publicMcpUrl: PUBLIC_URL.valid, tunnelCredentialsFile: FIXTURE.credentialsFile })
 const PHONE_ON = Object.freeze({ phone: true, enabled: true })
 /** A status the fake tunnel answers, to show state() passes it through. */
 const TUNNEL_SEEN = Object.freeze({ state: TUNNEL_STATE.restarting, reason: 'exited', restarts: 2 })
-const qrcodeSvg = (payload) => QRCode.toString(payload, { ...PAIRING.qrOptions })
+/** qrcode's own drawing of `payload` (the package is loaded only by the rows that need it). */
+const qrcodeSvg = async (payload) => (await import(PAIRING.qrcode)).default.toString(payload, { ...PAIRING.qrOptions })
+/** A payload to draw (fixture data). */
+const SAMPLE_PAYLOAD = 'fishball://pair?v=2&id=x&eps=lan%40192.0.2.1%3A1&fp=y&code=z&n=Studio%20DSH'
 
 /** [rule, phone settings, trusted, expected fields] — precedence: URL unset, invalid, untrusted, no credentials. */
 const READY_TABLE = Object.freeze([
@@ -44,19 +48,12 @@ const READY_TABLE = Object.freeze([
   ...FIXTURE.blanks.map(([part, blank]) => [`4 credentials ${part}`, { publicMcpUrl: PUBLIC_URL.valid, tunnelCredentialsFile: blank }, true, { valid: true, host: PUBLIC_URL.validHost, trusted: true, credentialsSet: false, ready: false, reason: READY_REASON.noCredentials }]),
   ['5 ready', { ...READY }, true, { publicMcpUrl: PUBLIC_URL.valid, valid: true, host: PUBLIC_URL.validHost, trusted: true, credentialsSet: true, ready: true, reason: null }],
 ])
-/** The not-ready inputs of pair(), one per reason. */
-const NOT_READY = Object.freeze([
-  [READY_REASON.noUrl, { tunnelCredentialsFile: FIXTURE.credentialsFile }, true],
-  [READY_REASON.invalidUrl, { ...READY, publicMcpUrl: PUBLIC_URL.invalid[0][1] }, true],
-  [READY_REASON.untrusted, { ...READY }, false],
-  [READY_REASON.noCredentials, { publicMcpUrl: PUBLIC_URL.valid }, true],
-])
 const pick = (object, keys) => Object.fromEntries(keys.map((k) => [k, object[k]]))
 
 export function registerPhoneCases(sdk) {
   const world = async (options) => {
     const env = phoneDeps(options)
-    env.phone = await makePhone(sdk, env.deps)
+    env.phone = await makePhone(sdk, { ...env.deps, link: fakeLink(), codes: idleCodes() })
     return env
   }
   /** The plan sync() should hand the tunnel for `phone` settings and `listener` (task brief A.6). */
@@ -81,7 +78,8 @@ export function registerPhoneCases(sdk) {
     caseTest(sdk, ID.ready, rule, `state() → ${JSON.stringify(expected)}; tunnel is tunnel.status()`, async () => {
       const env = await world({ phone, trusted, status: TUNNEL_SEEN })
       const state = env.phone.state()
-      assert.deepEqual(Object.keys(state).sort(), [...PHONE_STATE_KEYS].sort())
+      // Amended by zero-config pairing: state() also carries connection, relay, link and pairings (zcp-phone-cases.mjs).
+      for (const key of PHONE_STATE_KEYS) assert.ok(Object.hasOwn(state, key), 'state() has no ' + key)
       assert.deepEqual(pick(state, Object.keys(expected)), expected)
       assert.deepEqual(state.tunnel, { ...TUNNEL_SEEN })
     })
@@ -131,73 +129,21 @@ export function registerPhoneCases(sdk) {
     })
   }
 
-  // ---------------------------------------------------------------- pair()
-  for (const [reason, phone, trusted] of NOT_READY) {
-    caseTest(sdk, ID.pair, `E1 (${reason})`, `not ready: {ok: false, code: ${reason}}; no token entry is created`, async () => {
-      const env = await world({ phone, trusted, entries: [] })
-      assert.deepEqual(await env.phone.pair(), { ok: false, code: reason })
-      assert.equal(env.tokens.createCalls, 0)
-      assert.deepEqual(env.tokens.list(), [])
-    })
-  }
-  for (const [part, url, host, dshName] of [
-    ['main', PUBLIC_URL.valid, PUBLIC_URL.validHost, FIXTURE.dshName],
-    ['main (port, special name)', PUBLIC_URL.withPort, PUBLIC_URL.withPortHost, FIXTURE.unicodeDshName],
-  ]) {
-    caseTest(sdk, ID.pair, part, 'ready: one phone entry; {ok, entryKey, label, payload, svg, host, dshName}; the payload carries the URL, the new token and the DSH name; the SVG draws exactly the payload; the tunnel is re-synced with a plan', async () => {
-      const env = await world({ phone: { ...READY, publicMcpUrl: url }, dshName })
-      const answer = await env.phone.pair()
-      assert.equal(env.tokens.createCalls, 1)
-      const [made] = env.tokens.made
-      assert.deepEqual(Object.keys(answer).sort(), [...PAIRING.answerKeys].sort())
-      const payload = PAIRING.payload({ mcpUrl: new URL(url).href, token: made.value, dshName })
-      assert.deepEqual({ ...answer, svg: undefined }, { ok: true, entryKey: made.entryKey, label: PAIRING.label, payload, svg: undefined, host, dshName })
-      assert.ok(answer.svg.startsWith(PAIRING.svgStart), 'not an SVG: ' + answer.svg.slice(0, 40))
-      assert.equal(answer.svg, await qrcodeSvg(payload), 'the SVG is not the QR of the payload')
-      // The re-sync is fire-and-forget (review 2026-12-09): it is awaited here only as a harness settle.
-      await settle()
-      const plan = lastConfigure(env)
-      assert.notEqual(plan, undefined, 'the tunnel was not re-synced with a plan after the phone entry was made')
-      assert.equal(plan.hostname, new URL(url).hostname)
-    })
-  }
-  caseTest(sdk, ID.pair, 'E2 (create fails)', 'tokens.createPhone rejects: {ok: false, code: operation-failed}', async () => {
-    const env = await world({ phone: { ...READY } })
-    env.tokens.failCreate = true
-    assert.deepEqual(await env.phone.pair(), { ok: false, code: PAIRING.operationFailed })
+  // ---------------------------------------------------------------- qr.js (the drawing)
+  const qrRow = (part, title, fn) => caseTest(sdk, ID.qr, part, title, async (t) => {
+    const reason = await qrcodeMissing()
+    if (reason) { t.skip(reason); return }
+    await fn()
   })
-  caseTest(sdk, ID.pair, 'A1 (two presses)', 'two presses: two entries, two different tokens, two different payloads (one token = one QR)', async () => {
-    const env = await world({ phone: { ...READY } })
-    const [a, b] = [await env.phone.pair(), await env.phone.pair()]
-    assert.equal(env.tokens.createCalls, 2)
-    assert.notEqual(a.entryKey, b.entryKey)
-    assert.notEqual(a.payload, b.payload)
-  })
-
-  // ---------------------------------------------------------------- qr.js
-  const payloadCases = Object.freeze([
-    ['plain', { mcpUrl: PUBLIC_URL.valid, token: tokenValue(), dshName: FIXTURE.dshName }],
-    ['special characters', { mcpUrl: PUBLIC_URL.withPort, token: tokenValue(), dshName: FIXTURE.unicodeDshName }],
-  ])
-  for (const [part, input] of payloadCases) {
-    caseTest(sdk, ID.qr, `payload (${part})`, 'pairingPayload is fishball://pair?v=1&mcp=…&t=…&n=… with each value encodeURIComponent-ed; a URL parser reads each value back', async () => {
-      const payload = (await qrModule(sdk)).pairingPayload(input)
-      assert.equal(payload, PAIRING.payload(input))
-      const params = new URL(payload).searchParams
-      assert.deepEqual([params.get('v'), params.get('mcp'), params.get('t'), params.get('n')], ['1', input.mcpUrl, input.token, input.dshName])
-    })
-  }
-  caseTest(sdk, ID.qr, 'svg', 'qrSvg(payload) resolves the qrcode SVG (error correction M) of exactly the payload', async () => {
-    const payload = PAIRING.payload(payloadCases[0][1])
-    const svg = await (await qrModule(sdk)).qrSvg(payload)
+  qrRow('svg', 'qrSvg(payload) resolves the qrcode SVG (error correction M) of exactly the payload', async () => {
+    const svg = await (await qrModule(sdk)).qrSvg(SAMPLE_PAYLOAD)
     assert.ok(svg.startsWith(PAIRING.svgStart))
-    assert.equal(svg, await qrcodeSvg(payload))
+    assert.equal(svg, await qrcodeSvg(SAMPLE_PAYLOAD))
   })
-  caseTest(sdk, ID.qr, 'renderer', 'loadQrRenderer() resolves a drawer whose SVG equals qrSvg\'s', async () => {
+  qrRow('renderer', 'loadQrRenderer() resolves a drawer whose SVG equals qrSvg\'s', async () => {
     const mod = await qrModule(sdk)
     assert.equal(typeof mod.loadQrRenderer, 'function', 'qr.js exports no loadQrRenderer()')
     const draw = await mod.loadQrRenderer()
-    const payload = PAIRING.payload(payloadCases[1][1])
-    assert.equal(await draw(payload), await mod.qrSvg(payload))
+    assert.equal(await draw(SAMPLE_PAYLOAD), await mod.qrSvg(SAMPLE_PAYLOAD))
   })
 }
