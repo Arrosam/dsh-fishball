@@ -73,6 +73,14 @@ window.__ModuleLoader__.load({
        */
       // `after`: the space DSH's editor puts after an inserted quote (ui-conversation runtime insertQuote).
       quote: Object.freeze({ prefix: '> ', marker: '>', after: ' ', lineEnd: /\r\n?/g, newline: '\n' }),
+      /**
+       * DSH's composer submit phases (ui-conversation InputState.phase, restated): a message is
+       * `sending` until the Host accepts or refuses it, then `plain` again; an accepted one has left
+       * the draft (DSH clears it), a refused one is still there.
+       */
+      inputPhase: Object.freeze({ sending: 'sending', plain: 'plain' }),
+      // A question the user sent an answer to, until the card stream drops it (core settles it once DSH admits the message).
+      sentAttribute: 'data-fishball-ask-sent',
       // A row arriving while the pile is folded rings the dot twice (one ring each); the phase
       // words alternate so a second arrival replays it.
       ringMs: 800,
@@ -141,12 +149,14 @@ window.__ModuleLoader__.load({
       waiting: [['circle', { cx: 8, cy: 8, r: 5.75 }]],
       open: [['circle', { cx: 8, cy: 8, r: 5.75 }], ['circle', { cx: 8, cy: 8, r: 2.5, fill: 'currentColor', stroke: 'none' }]],
       chevron: [['path', { d: 'M4.5 6.25 8 9.75l3.5-3.5' }]],
+      // Sent: the answer left the composer; the row stays until core settles it.
+      sent: [['circle', { cx: 8, cy: 8, r: 5.75, fill: 'currentColor', fillOpacity: 0.16 }], ['path', { d: 'm5.6 8.1 1.7 1.7 3.2-3.5' }]],
       review: [['rect', { x: 3.5, y: 2.5, width: 9, height: 11, rx: 1.5 }], ['path', { d: 'm5.5 8 1.7 1.7 3.3-3.4' }]],
       // The approving option's marker: a shield (the removed permission rows' glyph, restored here).
       approves: [['path', { d: 'M8 1.9 12.9 3.7v3.7c0 3-2 5.3-4.9 6.7-2.9-1.4-4.9-3.7-4.9-6.7V3.7z' }], ['path', { d: 'M8 5.4v3' }], ['circle', { cx: 8, cy: 10.4, r: 0.4, fill: 'currentColor' }]],
     })
     // The glyph names chosen by state.
-    const GLYPH_NAME = Object.freeze({ waiting: 'waiting', open: 'open', chevron: 'chevron', approves: 'approves', review: 'review' })
+    const GLYPH_NAME = Object.freeze({ waiting: 'waiting', open: 'open', sent: 'sent', chevron: 'chevron', approves: 'approves', review: 'review' })
     const SVG = Object.freeze({ viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true })
     const Icon = ({ name, className }) => h('svg', { ...SVG, className }, GLYPH[name].map(([tag, props], index) => h(tag, { key: index, ...props })))
 
@@ -323,10 +333,16 @@ window.__ModuleLoader__.load({
       const draft = normal(useInput ? useInput((state) => state.draft) : '')
       // Reference chips (clipboard offsets), so the draft's end is known to be a chip or plain text (pick).
       const chips = useInput ? useInput((state) => state.occurrences) : []
+      // The submit phase, so the dock sees the user's own send of the reply (OpenAsks).
+      const phase = useInput ? useInput((state) => state.phase) : ASKS_UI.inputPhase.plain
       /** Quotes an opened question into the draft (DSH's Quote) unless it already does; whether the draft now quotes it. */
       const quote = (row) => quoteAt(draft, row.question) >= 0
         || tryInput(() => inputActions.insertQuote(row.question.question, { label: t('header.question'), title: titleOf(row), body: row.question.question }))
       return Object.freeze({
+        phase,
+        draft,
+        /** Whether the draft quotes this question. */
+        quotes: (question) => quoteAt(draft, question) >= 0,
         quote,
         /**
          * On closing a question: a draft that is still just its quote is cleared, so the quote cannot
@@ -481,15 +497,16 @@ window.__ModuleLoader__.load({
           h('div', { className: C.body, id: panelId, hidden: !expanded }, children))
       }
 
-      function AskRow({ row, expanded, toggle, t, stale, lang, composer }) {
+      function AskRow({ row, expanded, toggle, t, stale, lang, composer, sent }) {
         const { card, question } = row
         const session = ASKS_UI.ownSessionLabel
         return h(WaitingRow, {
           row, expanded, toggle, label: session,
-          glyph: expanded ? GLYPH_NAME.open : GLYPH_NAME.waiting,
+          glyph: sent ? GLYPH_NAME.sent : expanded ? GLYPH_NAME.open : GLYPH_NAME.waiting,
           attributes: {
             'data-fishball-ask': cardKeyOf(card), 'data-fishball-ask-question': question.id,
             'data-fishball-ask-state': card.state, 'data-fishball-ask-kind': ASKS_UI.questionKind,
+            [ASKS_UI.sentAttribute]: sent || undefined,
           },
         }, expanded && h('div', { className: C.from },
           h('span', { className: C.kind }, t('header.question')),
@@ -527,6 +544,68 @@ window.__ModuleLoader__.load({
           if (!closing && row.question !== undefined && !stale) composer.quote(row)
           setOpened(closing ? null : row.key)
         }
+        /**
+         * The owner, 2026-12-10: the user's own send of the reply counts as answering, and the page
+         * moves on to the next question. The send is DSH's own (the composer's Send or Enter, with
+         * every composer plugin in its pipeline); the dock only watches DSH's submit phase. A
+         * `sending` phase while the open question's quote is in the draft, followed by `plain` with
+         * the quote gone (DSH cleared the accepted draft), is that question's answer sent: it is
+         * marked sent and the next question opens, quoted. A refused send keeps the draft and the
+         * question. Core still settles the card only once DSH admits the message (composer-reply.js).
+         */
+        const [sent, setSent] = React.useState(() => new Set())
+        const sending = React.useRef(null)
+        // The draft first seen `plain` after that send while it still quoted the question.
+        const afterSend = React.useRef(null)
+        // The question the page moved on to; it is quoted once DSH has cleared the sent draft.
+        const advanced = React.useRef(null)
+        // The open question as last drawn, so its leaving the pile (settled or withdrawn) advances too.
+        const lastOpen = React.useRef(null)
+        const nextAfter = (row, done) => {
+          const waiting = rows.filter((other) => other.question !== undefined && other.key !== row.key && !done.has(other.key))
+          return waiting.find((other) => cardKeyOf(other.card) === cardKeyOf(row.card)) ?? waiting[0]
+        }
+        const advance = (row, done) => {
+          const next = nextAfter(row, done)
+          advanced.current = next?.key ?? null
+          setOpened(next?.key ?? null)
+        }
+        React.useEffect(() => {
+          const P = ASKS_UI.inputPhase
+          if (composer.phase === P.sending) {
+            if (open?.question !== undefined && composer.quotes(open.question)) { sending.current = open; afterSend.current = null }
+            return
+          }
+          const row = sending.current
+          if (composer.phase !== P.plain || row === null) return
+          // DSH may publish `plain` a moment before it clears the accepted draft: while the quote is
+          // still there, wait for the next draft. A refused send keeps the draft until the user edits
+          // it, which ends the wait.
+          if (composer.quotes(row.question)) {
+            if (afterSend.current === null) afterSend.current = composer.draft
+            else if (afterSend.current !== composer.draft) { sending.current = null; afterSend.current = null }
+            return
+          }
+          sending.current = null
+          afterSend.current = null
+          const done = new Set(sent).add(row.key)
+          setSent(done)
+          if (opened === row.key) advance(row, done)
+        }, [composer.phase, composer.draft])
+        React.useEffect(() => {
+          if (open !== undefined) { lastOpen.current = open; return }
+          const left = lastOpen.current
+          lastOpen.current = null
+          if (left?.question !== undefined && opened === left.key) advance(left, sent)
+        })
+        // Quote the question moved on to once the sent draft is gone (DSH clears it after the phase settles).
+        React.useEffect(() => {
+          const next = advanced.current
+          if (next === null || next !== open?.key || composer.phase !== ASKS_UI.inputPhase.plain) return
+          if (rows.some((row) => row.question !== undefined && sent.has(row.key) && composer.quotes(row.question))) return
+          advanced.current = null
+          if (!stale) composer.quote(open)
+        })
         // Folded, the heading names what waits: the row titles as one quiet line.
         const peek = rows.map(titleOf).join(ASKS_UI.summarySeparator)
         return h('section', {
@@ -561,7 +640,7 @@ window.__ModuleLoader__.load({
                     attributes: { 'data-fishball-waiting-source': row.contributed.source },
                   },
                     renderSlot?.(ASKS_UI.rowSlot, { row: row.contributed, stale, expanded: expanded && pileOpen, refresh: stream.refresh }, { only: row.contributed.source }))
-                  : h(AskRow, { ...props, t, stale, lang, composer })
+                  : h(AskRow, { ...props, t, stale, lang, composer, sent: sent.has(row.key) })
               }))))
       }
 

@@ -62,11 +62,12 @@ export const QUESTION_CARD = Object.freeze({
    * into the composer with DSH's Quote, which the sent message carries as a Markdown blockquote (each
    * line `> `, ui-primitives formatQuoteText). The owner's own admitted message that quotes a pending
    * question's exact text answers it with the message's unquoted text (composer-reply.js).
-   * `quoteLine`: a blockquote line and its marker, so any answer line the user starts with `>` reads
+   * `quoteLine`: a blockquote line and its marker (up to three leading spaces, as Markdown and DSH's
+   * message-quotes rule read one), so any answer line the user starts with `>` reads
    * as a quote too; `lineBreak`: any line ending; `space`: runs of white space, compared as one
    * space, since a quote may be rewrapped. Only the owner's message counts (manager/owner-source.js).
    */
-  composerReply: Object.freeze({ quoteLine: /^> ?/, lineBreak: /\r\n?|\n/, lineJoin: '\n', space: /\s+/g, oneSpace: ' ' }),
+  composerReply: Object.freeze({ quoteLine: /^ {0,3}> ?/, lineBreak: /\r\n?|\n/, lineJoin: '\n', space: /\s+/g, oneSpace: ' ' }),
   answerUnavailable: 'Fishball question answer could not be durably queued',
   /** Log line (printf) when DSH did not deliver a reply and its questions went back to the pile (questions.js `release`). */
   answerReturned: 'question answer did not reach Fishball; %d card(s) back in the pile',
