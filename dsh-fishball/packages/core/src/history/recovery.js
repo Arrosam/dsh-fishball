@@ -18,12 +18,8 @@ async function pointerOf(files) {
   }
 }
 
-/**
- * §2.0's settle table on the durable `journal` (`deps.writer` is steps.js createWriter's); `deps.late` is I6's check after
- * done. `failure` ({code}) goes with an `abandoned` result: an attempt that ended in its commit settles its own staging
- * journal by this same table, so an error at a switch that took effect still publishes (forward only).
- */
-export async function settle(deps, journal, failure) {
+/** §2.0's settle table on the durable `journal` (`deps.writer` is steps.js createWriter's); `deps.late` is I6's check after done. */
+export async function settle(deps, journal) {
   if (journal?.state === STATE.done) await deps.late?.(journal)
   if (journal?.state !== STATE.staging && journal?.state !== STATE.published) return journal
   // Only this generation's switch writes its successor's id to chat.json.
@@ -34,5 +30,5 @@ export async function settle(deps, journal, failure) {
     : (switched ? undefined : STATE.done)
   if (next === undefined) return journal
   deps.logger?.info?.(LOG.recovered, journal.generation, journal.state, next)
-  return deps.writer.journal(journal, next, next === STATE.abandoned && failure !== undefined ? { failure } : {})
+  return deps.writer.journal(journal, next)
 }
