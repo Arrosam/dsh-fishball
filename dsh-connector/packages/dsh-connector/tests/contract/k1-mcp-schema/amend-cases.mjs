@@ -13,7 +13,7 @@
 import assert from 'node:assert/strict'
 import { blankComments } from '../k3-host-services/declarations.mjs'
 import { caseTest, declarationText } from './cases.mjs'
-import { MOVED_LIMITS, TICKET } from './constants.mjs'
+import { MOVED_LIMITS, PAIR_EXCHANGE, TICKET } from './constants.mjs'
 
 const ID = 'K1-AMEND-8'
 export function registerK1AmendCases(sdk) {
@@ -33,6 +33,11 @@ export function registerK1AmendCases(sdk) {
   caseTest(sdk, 'K1-AMEND-M3', 'PATHS.ticket', `PATHS.ticket is ${TICKET.path}, under ${TICKET.agentPrefix}`, (mod) => {
     assert.equal(mod.PATHS?.ticket, TICKET.path)
     assert.ok(mod.PATHS.ticket.startsWith(TICKET.agentPrefix))
+  })
+  // Zero-config pairing (docs/design/connector-mcp-qr/zero-config-pairing.md §5): the code exchange path.
+  caseTest(sdk, 'K1-AMEND-ZCP', 'PATHS.pairExchange', `PATHS.pairExchange is ${PAIR_EXCHANGE.path}, under ${TICKET.agentPrefix}`, (mod) => {
+    assert.equal(mod.PATHS?.pairExchange, PAIR_EXCHANGE.path)
+    assert.ok(mod.PATHS.pairExchange.startsWith(TICKET.agentPrefix))
   })
   caseTest(sdk, ID, 'listen-stream Retry-After (value)', 'REQUEST_GATE.inFlightRetryAfterMs is a positive number', (mod) => {
     assert.equal(typeof mod.REQUEST_GATE?.inFlightRetryAfterMs, 'number')

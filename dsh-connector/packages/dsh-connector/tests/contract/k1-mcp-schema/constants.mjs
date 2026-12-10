@@ -38,6 +38,7 @@ export const MCP = Object.freeze({
 export const PATHS = Object.freeze({ mcp: '/api/agent/mcp', issuer: '/api/agent/oauth', token: '/api/agent/oauth/token' })
 /** M3 (docs/design/connector-mcp-qr §5.3): the QR redemption endpoint, under DSH's agent API prefix. */
 export const TICKET = Object.freeze({ path: '/api/agent/oauth/ticket', agentPrefix: '/api/agent/' })
+export const PAIR_EXCHANGE = Object.freeze({ path: '/api/agent/oauth/pair' })
 /** RFC 9728 / RFC 8414 path-inserted well-known prefixes (R-OA-01); the AS one is cross-checked with the SDK's own builder. */
 export const WELL_KNOWN = Object.freeze({ resource: '/.well-known/oauth-protected-resource', server: '/.well-known/oauth-authorization-server', base: 'http://127.0.0.1' })
 /** Design §5.5a (D§5.5a): the approval listener serves only these two paths. */

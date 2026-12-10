@@ -892,7 +892,7 @@ export declare const PAIR_ADVICE: { readonly idMatches: "continue with this toke
 export declare const PAIR_ONLY: { readonly methods: readonly ["server/discover", "tools/list"]; readonly tools: readonly ["pair"] }
 export declare const PAIR_STATE: { readonly paired: "paired"; readonly unpaired: "unpaired" }
 export declare const PAIR_TIMING: { readonly lastSeenWriteIntervalMs: 60000 }
-export declare const PATHS: { readonly mcp: "/api/agent/mcp"; readonly issuer: "/api/agent/oauth"; readonly token: "/api/agent/oauth/token"; readonly ticket: "/api/agent/oauth/ticket"; readonly protectedResourcePrefix: "/.well-known/oauth-protected-resource"; readonly authorizationServerPrefix: "/.well-known/oauth-authorization-server"; readonly authorize: "/authorize"; readonly decision: "/authorize/decision" }
+export declare const PATHS: { readonly mcp: "/api/agent/mcp"; readonly issuer: "/api/agent/oauth"; readonly token: "/api/agent/oauth/token"; readonly ticket: "/api/agent/oauth/ticket"; readonly pairExchange: "/api/agent/oauth/pair"; readonly protectedResourcePrefix: "/.well-known/oauth-protected-resource"; readonly authorizationServerPrefix: "/.well-known/oauth-authorization-server"; readonly authorize: "/authorize"; readonly decision: "/authorize/decision" }
 export declare const PAYLOAD_LIMITS: { readonly sessionsListed: 100; readonly attachmentEnvelopeBytes: number; readonly imageBytes: number; readonly imagePixels: 4194304; readonly imagesPerMessage: 20; readonly attachmentsPerMessage: 20; readonly chunkBytes: number; readonly hostRefTtlMs: number; readonly reasonChars: 500; readonly feedbackChars: 500; readonly customChars: 500; readonly labelChars: 200; readonly titleChars: 200; readonly quoteBytes: 2048; readonly grantPrefixChars: 512; readonly questionsPerRequest: 32; readonly selectedLabelsPerAnswer: 32 }
 export declare const PKCE: { readonly method: "S256" }
 export declare const PLAN_REVIEW: "plan-review"
@@ -910,6 +910,7 @@ export declare const REQUEST_GATE: {
     readonly token: {
       readonly "/api/agent/oauth/token": readonly ["POST"]
       readonly "/api/agent/oauth/ticket": readonly ["POST"]
+      readonly "/api/agent/oauth/pair": readonly ["POST"]
       readonly "/.well-known/oauth-protected-resource/api/agent/mcp": readonly ["GET"]
       readonly "/.well-known/oauth-authorization-server/api/agent/oauth": readonly ["GET"]
     }

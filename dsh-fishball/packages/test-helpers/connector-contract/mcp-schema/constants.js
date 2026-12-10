@@ -64,6 +64,9 @@ export const PATHS = Object.freeze({
   // Phone pairing's redemption (docs/design/connector-mcp-qr §5.3; amendment PHONE-QR, owner
   // decisions 2026-12-09): the token endpoint's pipeline, not an OAuth grant, not in the metadata.
   ticket: '/api/agent/oauth/ticket',
+  // Zero-config pairing's code exchange (docs/design/connector-mcp-qr/zero-config-pairing.md §5):
+  // the token endpoint's pipeline, served only on the phone listener, not an OAuth grant.
+  pairExchange: '/api/agent/oauth/pair',
   // RFC 9728 §3.1 / RFC 8414 §3.1: the well-known segment is inserted before the path.
   protectedResourcePrefix: '/.well-known/oauth-protected-resource',
   authorizationServerPrefix: '/.well-known/oauth-authorization-server',
@@ -551,6 +554,7 @@ export const REQUEST_GATE = Object.freeze({
     [GATE_SURFACE.token]: Object.freeze({
       [PATHS.token]: Object.freeze([HTTP_METHOD.post]),
       [PATHS.ticket]: Object.freeze([HTTP_METHOD.post]),
+      [PATHS.pairExchange]: Object.freeze([HTTP_METHOD.post]),
       [PATHS.protectedResourcePrefix + PATHS.mcp]: Object.freeze([HTTP_METHOD.get]),
       [PATHS.authorizationServerPrefix + PATHS.issuer]: Object.freeze([HTTP_METHOD.get]),
     }),
