@@ -17,7 +17,6 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { HISTORY } from './constants.js'
 import { JournalSchema, ManifestSchema, PointerSchema, SeqMapSchema } from './schema.js'
-import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import { createDurableFiles, DURABLE, serialize } from './durable.js'
 import { HistoryError } from './errors.js'
 
@@ -83,7 +82,7 @@ function admits(stored, next) {
  * @param {{directory: string, pointerFile: string, files?: ReturnType<typeof createDurableFiles>, now?: () => number}} options
  *   `directory` is `<home>/fishball`, `pointerFile` its chat.json (both owned by session.js).
  */
-export function createJournalStore({ directory, pointerFile, files = createDurableFiles(undefined, { root: directory }), now = Date.now, lock = withFileLock } = {}) {
+export function createJournalStore({ directory, pointerFile, files = createDurableFiles(undefined, { root: directory }), now = Date.now } = {}) {
   if (![directory, pointerFile].every((value) => typeof value === 'string' && path.isAbsolute(value))) throw new TypeError(JOURNAL.message.paths)
   const historyFolder = path.join(directory, HISTORY.files.directory)
 
@@ -155,35 +154,24 @@ export function createJournalStore({ directory, pointerFile, files = createDurab
   }
 
   /**
-   * Every pointer write, in this and any other process, is serialized by one lock on chat.json (§2.10 I2): the first
-   * record and the rotation's switches never interleave, and each still compares the file before it links its own.
+   * The rotation's switch (§2.10 I2): chat.json becomes `pointer` only while it holds `expected` (durable.js swap);
+   * `check` runs right before the switch.
    */
-  const locked = async (fn) => {
-    await files.makeDirectory(directory)
-    return lock(pointerFile, fn)
-  }
-
-  /** The rotation's switch (§2.10 I2): chat.json becomes `pointer` only while it holds `expected`; `check` runs right before. */
   async function writePointer(pointer, expected, check) {
     const valid = pointerOf(pointer)
-    await locked(() => files.swap(pointerFile, valid, expected, check))
+    await files.swap(pointerFile, valid, expected, check)
     return valid
   }
 
   /**
-   * The first manager's record (session.js): create-if-absent, or over `foreign`, the exact text of a file readRecord
-   * ignored (not a pointer), only while it still holds those bytes; anything else is never overwritten.
+   * The first manager's record (session.js): written only while no valid pointer exists, inside the manager's
+   * activation slot, so it never races a rotation (which needs a pointer); a damaged file it replaces was never ours.
    */
-  async function recordPointer(pointer, foreign) {
+  async function recordPointer(pointer) {
     const valid = pointerOf(pointer)
-    await locked(async () => {
-      if (await readPointer().then((stored) => stored !== undefined, () => false)) throw new HistoryError(CODE.publishFailed, HISTORY.rotation.moved)
-      await files.swap(pointerFile, valid, foreign)
-    })
+    await files.writeJson(pointerFile, valid)
     return valid
   }
-
-  const readPointer = () => read(pointerFile, PointerSchema, { maxChars: JOURNAL.pointerChars }, pointerReason)
 
   return Object.freeze({
     /** `<home>/fishball`: the topmost folder history makes durable (durable.js makeDirectory). */
@@ -192,13 +180,11 @@ export function createJournalStore({ directory, pointerFile, files = createDurab
     /** The rotation's process lock (fence.js), beside the generation folders. */
     lockFile: path.join(historyFolder, HISTORY.files.lock),
     manifestRef: (generation) => path.posix.join(HISTORY.files.directory, String(generation), HISTORY.files.manifest),
-    readPointer,
-    /** chat.json's text as it is (readRecord keeps an ignored file's, so the first record replaces only that). */
-    readPointerText: () => files.readText(pointerFile),
+    readPointer: () => read(pointerFile, PointerSchema, { maxChars: JOURNAL.pointerChars }, pointerReason),
     writePointer,
     recordPointer,
     /** A crash inside a switch left no chat.json: its aside copy goes back (start-up recovery, before any read). */
-    repairPointer: () => locked(() => files.repair(pointerFile)),
+    repairPointer: () => files.repair(pointerFile),
     readJournal,
     writeJournal,
     generations,
