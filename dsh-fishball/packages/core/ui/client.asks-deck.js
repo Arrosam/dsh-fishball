@@ -343,7 +343,10 @@ window.__ModuleLoader__.load({
           React.useLayoutEffect(() => { if (refs.sheet.current) M.slideOpen(refs.sheet.current) }, [])
 
           // Motion of the last change (consumed once): FLIP of the layers, drops, the fling; arrivals float in.
-          const played = React.useRef(0)
+          // A motion stored before this window mounted belongs to a window that is gone (its ghosts and
+          // fling were cut from that DOM): it counts as played, or closing right after an answer and
+          // reopening would replay the answered card's exit (the owner, 2026-12-11).
+          const played = React.useRef(state.motion?.seq ?? 0)
           const rendered = React.useRef(null)
           React.useLayoutEffect(() => {
             const stack = refs.stack.current
