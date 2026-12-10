@@ -327,17 +327,5 @@ export function createSteps(deps) {
     return write(journal, STATE.rolledBack, { failure })
   }
 
-  /**
-   * §2.10 I6: a write the old source accepted after the switch. The source log larger than at the backup is read; an
-   * accepted write after its frozen head flips the pointer back (the successor unwritten) or pauses. A source the owner
-   * removed by hand is not an error.
-   */
-  async function late(journal, quiesce) {
-    const location = (await store.stat(journal.sourceSessionId))?.location
-    const size = location === undefined ? undefined : (await stat(location.path).catch(() => undefined))?.size
-    if (!(size > journal.backup.bytes) || !acceptedWrite(await store.readCold(journal.sourceSessionId), journal.frozen.head)) return journal
-    return flip(journal, { code: CODE.lateWrite, at: journal.state }, quiesce)
-  }
-
-  return Object.freeze({ actions, flip, back, late, nextCoverage, releaseAll })
+  return Object.freeze({ actions, flip, back, nextCoverage, releaseAll })
 }

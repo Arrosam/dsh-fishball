@@ -67,7 +67,6 @@ export function createRotation(deps) {
       stop(CODE.pointerMoved)
       return settled
     },
-    late: (current) => steps.late(current, quiesce),
   }, journal, failure)
   const quiesceManager = (fn) => manager.quiesce(fn)
 
