@@ -1,0 +1,132 @@
+/**
+ * The ask deck's cards (design v3–v9): a card is a folder, a tab on a body. The front card shows its
+ * whole message (chips, time, context with its images, the question's detail) and then, in the same
+ * scroll area, the answer block (the question, its options, the Skip row). A card behind shows its tab
+ * and the top edge of its body. A part of client.asks.js.
+ */
+window.__ModuleLoader__.load({
+  id: 'fishball-ui',
+  chunk: 'client.asks-card.js',
+  factory() {
+    const SHIELD = 'M8 1.5l5.5 2v4.2c0 3.3-2.3 5.7-5.5 6.8C4.8 13.4 2.5 11 2.5 7.7V3.5z'
+    function part({ React, h, ui, ASKS_UI, REVIEW_LABEL, DECK_CSS: C, DECK_ATTR: A, pickedOf, contextPieces }) {
+      const { MarkdownText } = ui
+      const Shield = () => h('svg', { width: 12, height: 12, viewBox: '0 0 16 16', 'aria-hidden': true }, h('path', { d: SHIELD, fill: 'currentColor' }))
+      /** "Title · 2/3" on a tab behind: a card of several questions says where this one sits. */
+      const tabTitle = (entry, withPlace) => entry.title + (withPlace && entry.of > 1 ? ' · ' + (entry.index + 1) + '/' + entry.of : '')
+      const reviewLabel = (copy, step) => (step
+        ? copy.stepReview + REVIEW_LABEL.word + step.stage + REVIEW_LABEL.stage + step.stages + REVIEW_LABEL.label + step.name
+        : copy.review)
+
+      function Tab({ entry, copy, title, answered }) {
+        return h('div', { className: C.tab },
+          h('span', { className: C.tag }, copy['kind.' + entry.kind]),
+          h('span', { className: C.title }, title),
+          answered ? h('span', { className: C.ok, 'aria-label': copy.answered }, '✓') : null)
+      }
+
+      /**
+       * A card behind (v4 ①, v9 ①). Only its tab and its body take the pointer (the layer box itself
+       * does not: client.asks-style.js); the window owns hover and click through `on` handlers.
+       */
+      function BackLayer({ entry, depth, geometry, copy, answered, on }) {
+        return h('div', {
+          className: C.layer + ' ' + C.back, 'data-key': entry.key, [A.kind]: entry.kind, [A.depth]: depth, [A.side]: geometry.sideOf(depth),
+          'data-fishball-deck-card': entry.key,
+          style: { '--fb-d': depth, '--fb-stagger': geometry.stagger + 'px', top: (geometry.reserve - depth * geometry.step) + 'px', left: depth * geometry.inset + 'px', right: depth * geometry.inset + 'px' },
+          onPointerOver: on.over, onPointerOut: on.out, onClick: () => on.select(depth),
+        }, h(Tab, { entry, copy, title: tabTitle(entry, true), answered }), h('div', { className: C.body }))
+      }
+
+      function Figure({ image, caption, onZoom }) {
+        return h('figure', { className: C.figure },
+          h('button', { type: 'button', onClick: () => onZoom({ url: image.url, caption }), 'aria-label': caption || undefined },
+            h('img', { src: image.url, width: image.width, height: image.height, alt: caption ?? '', loading: 'lazy', decoding: 'async' })),
+          caption ? h('figcaption', null, caption) : null)
+      }
+
+      /** The card's context (Markdown through DSH's own sanitising renderer) with its images in place. */
+      function Context({ card, onZoom }) {
+        const pieces = contextPieces(card.context, card.images)
+        if (pieces.length === 0) return null
+        return h('div', { className: C.context, 'data-fishball-deck-context': true }, pieces.map((piece, index) => (piece.image
+          ? h(Figure, { key: 'image-' + index, image: piece.image, caption: piece.caption, onZoom })
+          : h(MarkdownText, { key: 'text-' + index, text: piece.text }))))
+      }
+
+      function Message({ entry, copy, lang, onZoom, children }) {
+        const { card, question } = entry
+        const approval = entry.kind === ASKS_UI.kinds.approval
+        const askedAt = card?.askedAt
+        const chips = [
+          ...(approval ? [h('span', { key: 'risk', className: C.chip + ' ' + C.shield }, h(Shield), copy.highRisk)] : []),
+          ...(entry.row?.source === ASKS_UI.reviewSource ? [h('span', { key: 'review', className: C.chip }, reviewLabel(copy, entry.row.step))] : []),
+        ]
+        return h('div', { className: C.message },
+          chips.length || askedAt ? h('div', { className: C.meta },
+            h('div', { className: C.chips }, chips),
+            askedAt ? h('time', { className: C.time, dateTime: new Date(askedAt).toISOString() }, new Date(askedAt).toLocaleString(ASKS_UI.timeLocale[lang])) : null) : null,
+          card ? h(Context, { card, onZoom }) : null,
+          question?.detail ? h('div', { className: C.detail, 'data-fishball-deck-detail': true }, h(MarkdownText, { text: question.detail })) : null,
+          children)
+      }
+
+      /** The answer block (v5 ②③): the question, its options (a pick fills the composer copy) and the Skip row. */
+      function AnswerBlock({ entry, copy, text, answer, locked, onPick, onSkip }) {
+        const { question, card } = entry
+        const multi = question.multi_select === true
+        const picked = pickedOf(question, text)
+        const state = answer ? (answer.skipped ? '✓ ' + copy.skipped : '✓ ' + copy.answered + ' · “' + answer.text + '”') : ''
+        return h('div', { className: C.answer },
+          h('div', { className: C.qLine },
+            h('p', { className: C.qText }, question.question),
+            multi ? h('span', { className: C.qHint }, copy.pickAny) : null,
+            entry.of > 1 ? h('span', { className: C.qHint }, (entry.index + 1) + '/' + entry.of) : null),
+          (question.options ?? []).length ? h('div', { className: C.options, role: multi ? 'group' : 'radiogroup', 'aria-label': question.question },
+            question.options.map((option, index) => h('button', {
+              key: option.label, type: 'button', className: C.option, role: multi ? 'checkbox' : 'radio', 'aria-checked': picked[index],
+              [A.multi]: multi || undefined, disabled: locked, onClick: () => onPick(index), 'data-fishball-deck-option': option.label,
+            },
+            h('span', { className: C.mark, 'aria-hidden': true }),
+            h('span', { className: C.optBody },
+              h('b', null, option.label),
+              // The user must see that this choice authorises a high-risk request (the user, 2026-11-30).
+              option[ASKS_UI.approveFlag] === true ? h('span', { className: C.approves }, h(Shield), copy.approves) : null,
+              option.description ? h('span', null, option.description) : null)))) : null,
+          h('footer', { className: C.foot },
+            h('span', { className: C.state, [A.ok]: answer ? true : undefined }, state),
+            card.requiresAnswer ? null : h('button', { type: 'button', className: C.ghostBtn, disabled: locked, onClick: onSkip, 'data-fishball-deck-skip': true }, copy.skip)))
+      }
+
+      /**
+       * The front card. `scroll` is its scroll area's ref (the window marks "more below" and resets it
+       * to the top on every switch, v5 ③); `renderRow` draws a contributed row's own decision UI.
+       */
+      function FrontCard({ entry, copy, lang, text, answer, locked, scroll, onScroll, onPick, onSkip, onZoom, renderRow }) {
+        return h('article', { className: C.layer + ' ' + C.front, 'data-key': entry.key, [A.kind]: entry.kind, [A.side]: 'left', 'data-fishball-deck-card': entry.key, 'data-fishball-deck-front': true },
+          h(Tab, { entry, copy, title: entry.title }),
+          h('div', { className: C.body },
+            h('div', { className: C.scrollWrap },
+              h('div', { ref: scroll, className: C.scroll, onScroll, 'data-fishball-deck-scroll': true },
+                h(Message, { entry, copy, lang, onZoom }, entry.row ? renderRow(entry.row) : null),
+                entry.answerable ? h(AnswerBlock, { entry, copy, text, answer, locked, onPick, onSkip }) : null))))
+      }
+
+      /** v9 ②: an image at full size over the window; a click on it or Esc closes it. No new buttons. */
+      function ImageViewer({ image, onClose }) {
+        React.useEffect(() => {
+          if (!image) return undefined
+          const onKey = (event) => { if (event.key === 'Escape') { event.stopPropagation(); onClose() } }
+          document.addEventListener('keydown', onKey, true)
+          return () => document.removeEventListener('keydown', onKey, true)
+        }, [image])
+        if (!image) return null
+        return h('button', { type: 'button', className: C.viewer, onClick: onClose, 'aria-label': image.caption || undefined, 'data-fishball-deck-viewer': true },
+          h('img', { src: image.url, alt: image.caption ?? '' }))
+      }
+
+      return { BackLayer, FrontCard, ImageViewer, tabTitle }
+    }
+    return { part }
+  },
+})
