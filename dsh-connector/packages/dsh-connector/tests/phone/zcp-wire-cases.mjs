@@ -3,7 +3,7 @@
  * at all, and the "phone" (this test, over pinned TLS to an endpoint of the QR) runs the design's app contract (§8):
  * the exchange on the phone listener, client_credentials renewal, the MCP endpoint with the bearer; the phone listener
  * serves nothing else (the Web GUI and the settings routes are 404 there); DSH's own listener has no exchange route.
- * Use Case (main flow and its refusals). The rows that need a drawn QR are skipped with the reason when this checkout
+ * Use Case (main flow and its refusals; R9 2026-12-11: id-taken judged by the pair store, also in a race). The rows that need a drawn QR are skipped with the reason when this checkout
  * lacks the qrcode package (the pair route then cannot answer a QR).
  */
 import assert from 'node:assert/strict'
@@ -12,7 +12,7 @@ import { caseName } from 'dsh-connector-test-helpers/cases'
 import { BUDGET, SURFACE } from 'dsh-connector-test-helpers/connector-world/constants'
 import { scenario } from 'dsh-connector-test-helpers/connector-world/world'
 import { until } from 'dsh-connector-test-helpers/wait'
-import { FIXTURE, HTTP, PAIR_ROUTE, PHONE_SETTINGS, TOKEN_VALUE, WIRE } from './constants.mjs'
+import { FAILURE_LIMIT, FIXTURE, HTTP, PAIR_ROUTE, PHONE_SETTINGS, TOKEN_VALUE, WIRE } from './constants.mjs'
 import { CODE, ENDPOINT, EXCHANGE, HTTP_STATUS, OAUTH_ERROR, PATHS, QR2, ZF } from './zcp-constants.mjs'
 import { qrcodeMissing } from './zcp-subject.mjs'
 import { pinnedRequest } from './zcp-tls.mjs'
@@ -101,6 +101,39 @@ export function registerZcpWireCases(sdk) {
     const again = await exchange(qr, freshId())
     assert.equal(again.status, HTTP_STATUS.badRequest, again.text)
     assert.equal(again.json?.error, EXCHANGE.invalidGrant)
+  })
+  // R9 (the lead, 2026-12-11): 'id taken' is judged once, by the pair store's bind.
+  const entryCount = async (w) => (await stateOf(w)).entries.length
+  const assertIdTaken = (res) => {
+    assert.equal(res.status, HTTP_STATUS.badRequest, res.text)
+    assert.deepEqual([res.json?.error, res.json?.error_description], [EXCHANGE.invalidGrant, EXCHANGE.idTaken])
+  }
+  qrRow('id taken', `an id another phone already paired with: the second code's exchange is 400 invalid_grant id-taken, ${FAILURE_LIMIT.perKeyPerWindow + 1} times over (never counted, never 429), no entry is left; the same code then pairs a fresh id`, async () => {
+    const w = await zcpWorld(sdk)
+    const [first, second] = [await pair(w), await pair(w)]
+    const clientId = freshId()
+    const won = await exchange(first, clientId)
+    assert.equal(won.status, HTTP_STATUS.ok, won.text)
+    const before = await entryCount(w)
+    for (let i = 0; i <= FAILURE_LIMIT.perKeyPerWindow; i += 1) assertIdTaken(await exchange(second, clientId))
+    assert.equal(await entryCount(w), before, 'an id-taken exchange left a token entry')
+    const fresh = await exchange(second, freshId())
+    assert.equal(fresh.status, HTTP_STATUS.ok, 'the code was used up by id-taken: ' + fresh.text)
+    assert.equal(await entryCount(w), before + 1)
+  })
+  qrRow('race for one id', 'two codes exchanged at once for one fresh id: exactly one 200 and one 400 invalid_grant id-taken (never 500); exactly one new phone entry; the losing code then pairs a fresh id', async () => {
+    const w = await zcpWorld(sdk)
+    const [a, b] = [await pair(w), await pair(w)]
+    const before = await entryCount(w)
+    const clientId = freshId()
+    const answers = await Promise.all([exchange(a, clientId), exchange(b, clientId)])
+    assert.deepEqual(answers.map((r) => r.status).sort(), [HTTP_STATUS.ok, HTTP_STATUS.badRequest], answers.map((r) => r.status + ' ' + r.text).join(' | '))
+    const loser = answers.findIndex((r) => r.status !== HTTP_STATUS.ok)
+    assertIdTaken(answers[loser])
+    const state = await stateOf(w)
+    assert.equal(state.entries.length, before + 1, 'entries after the race')
+    const fresh = await exchange(loser === 0 ? a : b, freshId())
+    assert.equal(fresh.status, HTTP_STATUS.ok, 'the losing code was used up: ' + fresh.text)
   })
   qrRow('only the phone routes', 'the phone listener serves the Web GUI root and the settings state route as 404, and refuses a foreign Host', async () => {
     const w = await zcpWorld(sdk)

@@ -4,14 +4,14 @@
  * - `clientFrame(opcode, payload, options)`: one client frame (masked unless `masked: false`; FIN, RSV bits as given).
  * - `rawClient(port)`: a TCP client that sends a hand-written upgrade request and then frames, and reads the
  *   answer's status line and headers and every server frame after it (`frame()`, `closed`).
- * - `wsDuplex(url)`: Node's own WebSocket client (undici) as a byte Duplex, the way the app carries its TLS inside
- *   the WebSocket (binary messages in, binary messages out).
+ * - `wsDuplex(url, clientIp)`: Node's own WebSocket client (undici) as a byte Duplex, the way the app carries its TLS
+ *   inside the WebSocket (binary messages in, binary messages out), with the edge's client address header.
  * - `acceptOf(key)`: Sec-WebSocket-Accept computed independently (RFC 6455 §4.2.2).
  */
 import { createHash, randomBytes } from 'node:crypto'
 import net from 'node:net'
 import { Duplex } from 'node:stream'
-import { TUNNEL_ORIGIN, WS, ZF, ZWAIT } from './zcp-constants.mjs'
+import { CLIENT_IP, TUNNEL_ORIGIN, WS, ZF, ZWAIT } from './zcp-constants.mjs'
 import { within } from './zcp-fakes.mjs'
 
 const CRLF = '\r\n'
@@ -25,8 +25,14 @@ export const acceptOf = (key) => createHash('sha1').update(key + WS.guid).digest
 export const newKey = (bytes = WS.keyBytes) => randomBytes(bytes).toString('base64')
 /** The origin's connect path for `id` (null: no id parameter). */
 export const connectPath = (id = ZF.instanceId, path = TUNNEL_ORIGIN.path) => (id === null ? path : path + '?' + TUNNEL_ORIGIN.idParam + '=' + encodeURIComponent(id))
-/** A valid upgrade request's headers for `key`. */
-export const upgradeHeaders = (key = newKey()) => ({ host: TUNNEL_ORIGIN.loopback, upgrade: 'websocket', connection: 'Upgrade', 'sec-websocket-version': WS.version, 'sec-websocket-key': key })
+/**
+ * A valid upgrade request's headers for `key`, with the edge's client address `clientIp` (R1: every upgrade the edge
+ * relays carries one; `null` leaves the header out).
+ */
+export const upgradeHeaders = (key = newKey(), clientIp = CLIENT_IP.v4) => ({
+  host: TUNNEL_ORIGIN.loopback, upgrade: 'websocket', connection: 'Upgrade', 'sec-websocket-version': WS.version, 'sec-websocket-key': key,
+  ...(clientIp === null ? {} : { [CLIENT_IP.header]: clientIp }),
+})
 
 /** The length field of a payload of `n` bytes: [7-bit value, extended bytes]. */
 function lengthField(n) {
@@ -77,6 +83,10 @@ export function rawClient(port) {
   c.closed = new Promise((resolve) => socket.once('close', () => { c.ended = true; wake(); resolve() }))
   const changed = () => new Promise((resolve) => c.waiters.push(resolve))
   const connected = new Promise((resolve, reject) => { socket.once('connect', resolve); socket.once('error', reject) })
+  // A client the origin drops before any request (R4c) may never be awaited: its rejection is not unhandled.
+  connected.catch(() => {})
+  /** Resolves once the TCP connection is open (rejects when it failed). */
+  c.connected = connected
   c.request = async ({ method = 'GET', path = connectPath(), headers = upgradeHeaders() } = {}) => {
     await connected
     socket.write(method + ' ' + path + ' HTTP/1.1' + CRLF + Object.entries(headers).map(([k, v]) => k + ': ' + v + CRLF).join('') + CRLF)
@@ -117,9 +127,10 @@ export function rawClient(port) {
   return c
 }
 
-/** Node's WebSocket client (undici) to `url` as a byte Duplex, resolved once open. */
-export function wsDuplex(url) {
-  const ws = new WebSocket(url)
+/** Node's WebSocket client (undici) to `url` as a byte Duplex, resolved once open; sent as the edge would, with `clientIp` (R1). */
+export function wsDuplex(url, clientIp = CLIENT_IP.v4) {
+  // undici's WebSocketInit takes extra request headers (not in the browser API).
+  const ws = new WebSocket(url, { headers: { [CLIENT_IP.header]: clientIp } })
   ws.binaryType = 'arraybuffer'
   const duplex = new Duplex({
     read() {},

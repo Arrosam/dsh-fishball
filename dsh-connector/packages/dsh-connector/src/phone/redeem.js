@@ -28,6 +28,8 @@ const UNAUTHENTICATED = refused(OAUTH_ERROR.invalidClient, false)
 const BAD_CREDENTIAL = refused(OAUTH_ERROR.invalidClient, true)
 /** The id names another agent here: judged only after the code and the entry's secret, so only a code holder learns it. */
 export const ID_TAKEN = refused(OAUTH_ERROR.invalidGrant, false, EXCHANGE_REFUSAL.idTaken)
+/** Whether a redemption answer is the id-taken refusal (judged by value: the answer is a GrantResult, not an identity). */
+export const isIdTaken = (result) => result.ok === false && result.error === ID_TAKEN.error && result.description === ID_TAKEN.description
 
 /**
  * @param deps.tokenStore - the K1 `OAuthTokenStore` (`putAccess`)

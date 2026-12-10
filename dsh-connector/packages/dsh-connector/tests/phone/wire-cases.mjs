@@ -1,7 +1,7 @@
 /**
  * PHONE-WIRE: the phone pieces wired in a real DSH (connector-world, one boot per SDK): the state route's phone
- * block and phone marker, the owner-only Pair phone route, and the redemption route registered on DSH's listener
- * (design §4.2 steps 1–4, §5.3; task brief C, D): the route's registration and owner-only refusal. The M3 flow end
+ * block and phone marker, the owner-only Pair phone route, and the retired redemption route (design §4.2 steps 1–4,
+ * §5.3; task brief C, D; the lead 2026-12-11, R7): the ticket path is 404 on DSH's listener; owner-only refusal. The M3 flow end
  * to end (a v1 QR carrying a token) was superseded by zero-config pairing; its end-to-end rows are zcp-wire-cases.mjs.
  * The Public MCP URL host is one of the world's --trusted-host names; the credentials file does not exist, so the tunnel fails before spawning anything.
  */
@@ -21,8 +21,8 @@ const world = (sdk) => scenario(sdk, WIRE.scenario, {
   rowConfig: () => ({ approval: { port: 0 }, [PHONE_SETTINGS.section]: { publicMcpUrl: WIRE.publicMcpUrl, tunnelCredentialsFile: WIRE.missingCredentials } }),
 })
 const stateOf = async (w) => (await w.owner(HTTP.get, SURFACE.route.state)).json
-/** The phone's redemption, through the public host. */
-const redeem = (w, clientId, secret, method = HTTP.post) => w.raw(method, PATHS.ticket, {
+/** A redemption-shaped form request to `path` (the retired ticket route, or a control path), through the public host. */
+const redeem = (w, clientId, secret, method = HTTP.post, path = PATHS.ticket) => w.raw(method, path, {
   hostHeader: WIRE.host,
   headers: { [HTTP.contentType]: HTTP.form },
   body: method === HTTP.post ? new URLSearchParams({ [REDEEM.clientId]: clientId, [REDEEM.clientSecret]: secret }).toString() : undefined,
@@ -35,9 +35,18 @@ export function registerWireCases(sdk) {
     const phone = (await stateOf(w))[PHONE_SETTINGS.stateKey]
     assert.deepEqual([phone?.publicMcpUrl, phone?.valid, phone?.host, phone?.trusted, phone?.credentialsSet, phone?.ready, phone?.reason], [WIRE.publicMcpUrl, true, WIRE.host, true, true, true, null], JSON.stringify(phone))
   })
-  row('route registered', `the redemption route is on DSH's listener: GET ${PATHS.ticket} is 405 (not 404)`, async () => {
+  // The lead, 2026-12-11 (audit round, R7): the QR v1 ticket route is retired; the redemption runs only inside the pairing exchange.
+  // "Like any unknown path": DSH answers an unregistered path of a raw (not signed-in) request as it does (401 in this
+  // world), so the row compares with that control rather than a fixed 404.
+  row('ticket route gone', `DSH's listener no longer serves ${PATHS.ticket}: POST and GET there answer exactly as an unregistered path beside it (no 405, no OAuth answer)`, async () => {
     const w = await world(sdk)
-    assert.equal((await redeem(w, freshId(), FIXTURE.agentId, HTTP.get)).status, HTTP_STATUS.methodNotAllowed)
+    for (const method of [HTTP.post, HTTP.get]) {
+      const ticket = await redeem(w, freshId(), FIXTURE.agentId, method)
+      const control = await redeem(w, freshId(), FIXTURE.agentId, method, WIRE.unregisteredPath)
+      assert.equal(ticket.status, control.status, method + ': the ticket path answers ' + ticket.status + ' ' + ticket.text + ', an unregistered path ' + control.status)
+      assert.notEqual(ticket.status, HTTP_STATUS.methodNotAllowed)
+      assert.equal(ticket.json?.error, undefined, method + ': an OAuth answer: ' + ticket.text)
+    }
   })
   row('owner-only', 'Pair phone without the owner\'s login is refused and creates no entry', async () => {
     const w = await world(sdk)

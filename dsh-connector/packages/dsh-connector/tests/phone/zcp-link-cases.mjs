@@ -9,6 +9,8 @@
  * - Use Case: the phone reaches the listener over pinned TLS (LAN) and through the real tunnel origin (Node's
  *   WebSocket client, TLS inside it, Host <id>.fishball.invalid); only the routes map is served (every other path,
  *   the GUI's included, 404); requests are marked as the phone listener's.
+ * - The lead, 2026-12-11 (audit round): R2 a route handler sees each tunnel client's own address (the edge's
+ *   cf-connecting-ip) as req.socket.remoteAddress, a LAN client its TCP peer; R3 the HTTPS server's maxConnections.
  * Level: component, a real node:https server on all interfaces; the interface list is faked with 127.0.0.1 as a
  * non-internal address so the phone can be simulated on loopback; mDNS is a fake, the origin a fake (zcp-fakes.mjs
  * fakeOrigins) or the real one (the use case).
@@ -18,13 +20,15 @@ import http from 'node:http'
 import https from 'node:https'
 import { caseTest } from 'dsh-connector-test-helpers/cases'
 import { recordingLogger } from './fakes.mjs'
-import { ENDPOINT, HTTP_STATUS, LINK, MDNS, MODE, PATHS, PHONE_HOST, TUNNEL_ORIGIN, ZCP_SUBJECT, ZF } from './zcp-constants.mjs'
+import { CLIENT_IP, ENDPOINT, HTTP_STATUS, LINK, MDNS, MODE, PATHS, PHONE_HOST, PHONE_LISTENER, TUNNEL_ORIGIN, ZCP_SUBJECT, ZF } from './zcp-constants.mjs'
 import { fakeOrigins, interfacesOf, memoryTable } from './zcp-fakes.mjs'
 import { zcp } from './zcp-subject.mjs'
 import { pinnedRequest, refused } from './zcp-tls.mjs'
 import { connectPath, wsDuplex } from './zcp-ws.mjs'
 
-const ID = Object.freeze({ mode: 'ZCP-LINK-DT-01', st: 'ZCP-LINK-ST-01', uc: 'ZCP-LINK-UC-01', origin: 'ZCP-LINK-ST-02' })
+const ID = Object.freeze({ mode: 'ZCP-LINK-DT-01', st: 'ZCP-LINK-ST-01', uc: 'ZCP-LINK-UC-01', origin: 'ZCP-LINK-ST-02', address: 'ZCP-LINK-UC-02', cap: 'ZCP-LINK-BVA-01' })
+/** An IPv4 address as Node may report it on a dual-stack socket (::ffff:a.b.c.d) → a.b.c.d. */
+const plainV4 = (address) => String(address).replace(/^::ffff:/, '')
 const ROUTED = Object.freeze([PATHS.mcp, PATHS.token, PATHS.pairExchange])
 
 /** A fake mDNS responder recording configure(). */
@@ -42,11 +46,12 @@ function fakeMdns() {
  */
 export async function linkWorld(t, sdk, { table = memoryTable(), createOrigin, failListen = false } = {}) {
   const { createRequestMarks } = await zcp(sdk, 'gate')
+  const servers = []
   const identity = (await zcp(sdk, 'identity')).createIdentityStore(table)
   const marks = createRequestMarks()
   const seen = []
   const routes = new Map(ROUTED.map((p) => [p, (req, res) => {
-    seen.push({ path: p, marked: marks.owns(req.headers), host: req.headers.host })
+    seen.push({ path: p, marked: marks.owns(req.headers), host: req.headers.host, address: req.socket.remoteAddress })
     res.writeHead(HTTP_STATUS.ok, { 'content-type': 'application/json' })
     res.end(JSON.stringify({ served: p }))
   }]))
@@ -54,12 +59,12 @@ export async function linkWorld(t, sdk, { table = memoryTable(), createOrigin, f
   const origins = fakeOrigins({ port: ZF.originPort, service: TUNNEL_ORIGIN.service, failListen })
   const logger = recordingLogger()
   const link = (await zcp(sdk, 'link')).createPhoneLink({
-    identity, createServer: https.createServer, routes, marks, interfaces: () => interfacesOf({ lo0: [[ZF.loopback, 'IPv4', false]] }),
+    identity, createServer: (...args) => { const s = https.createServer(...args); servers.push(s); return s }, createHttpServer: http.createServer, routes, marks, interfaces: () => interfacesOf({ lo0: [[ZF.loopback, 'IPv4', false]] }),
     mdns, createOrigin: createOrigin ?? origins.create, facts: { approvalPort: () => ZF.approvalPort, now: () => Date.now() }, timers: globalThis, logger,
   })
   for (const member of ZCP_SUBJECT.linkMembers) assert.equal(typeof link[member], 'function', 'the link has no ' + member + '()')
   t.after(() => link.configure(undefined))
-  return { table, identity, marks, seen, mdns, origins, logger, link }
+  return { table, identity, marks, seen, mdns, origins, logger, link, servers }
 }
 const plan = (mode, tunnelHost = null) => ({ mode, tunnelHost })
 const lanEndpoint = (port) => ({ type: ENDPOINT.lan, address: ZF.loopback + ':' + port })
@@ -150,6 +155,57 @@ export function registerLinkCases(sdk) {
     const res = await pinnedRequest({ socket, fingerprint: w.link.identity().fingerprint, hostHeader: instanceId + PHONE_HOST.virtualSuffix, path: PATHS.pairExchange, body: '' })
     assert.equal(res.status, HTTP_STATUS.ok, res.text)
     assert.deepEqual(w.seen.map((s) => [s.path, s.marked]), [[PATHS.pairExchange, true]])
+  })
+
+  // ---------------------------------------------------------------- R2: each client's own address
+  /** The link in `mode` (tunnel host set) over the real tunnel origin. */
+  const tunnelWorld = async (t, mode) => {
+    const { createTunnelOrigin } = await zcp(sdk, 'origin')
+    const w = await linkWorld(t, sdk, { createOrigin: ({ instanceId, accept }) => createTunnelOrigin({ createServer: http.createServer, instanceId, accept, timers: globalThis }) })
+    await w.link.configure(plan(mode, ZF.tunnelHost))
+    w.instanceId = w.link.identity().instanceId
+    /** One pinned request through a new WebSocket from `clientIp`. */
+    w.viaTunnel = async (clientIp, path = PATHS.pairExchange) => {
+      const socket = await wsDuplex(w.link.origin().service.replace(/^http:/, 'ws:') + connectPath(w.instanceId), clientIp)
+      t.after(() => socket.destroy())
+      return pinnedRequest({ socket, fingerprint: w.link.identity().fingerprint, hostHeader: w.instanceId + PHONE_HOST.virtualSuffix, path, body: '' })
+    }
+    return w
+  }
+  for (const [part, value] of [['IPv4', CLIENT_IP.v4], ['IPv6', CLIENT_IP.v6]]) {
+    caseTest(sdk, ID.address, 'tunnel ' + part, `through the real tunnel origin with ${CLIENT_IP.header}: ${value}: the route handler's req.socket.remoteAddress is exactly ${value}`, async (t) => {
+      const w = await tunnelWorld(t, MODE.internet)
+      const res = await w.viaTunnel(value)
+      assert.equal(res.status, HTTP_STATUS.ok, res.text)
+      assert.deepEqual(w.seen.map((s) => s.address), [value])
+    })
+  }
+  caseTest(sdk, ID.address, 'two tunnel clients', 'two WebSockets with two client addresses, each requesting every route: each request is seen with its own client\'s address (two different addresses)', async (t) => {
+    const w = await tunnelWorld(t, MODE.internet)
+    for (const value of [CLIENT_IP.v4, CLIENT_IP.otherV4]) {
+      for (const path of ROUTED) {
+        const res = await w.viaTunnel(value, path)
+        assert.equal(res.status, HTTP_STATUS.ok, path + ': ' + res.text)
+      }
+    }
+    assert.deepEqual(w.seen.map((s) => s.address), [...ROUTED.map(() => CLIENT_IP.v4), ...ROUTED.map(() => CLIENT_IP.otherV4)])
+  })
+  caseTest(sdk, ID.address, 'LAN keeps the TCP peer', 'auto with a tunnel host: a LAN request is seen with its TCP peer (loopback here), a tunnel request with its client address', async (t) => {
+    const w = await tunnelWorld(t, MODE.auto)
+    const port = w.link.status().lan.port
+    const lan = await pinnedRequest({ port, fingerprint: w.link.identity().fingerprint, hostHeader: ZF.loopback + ':' + port, path: PATHS.pairExchange, body: '' })
+    assert.equal(lan.status, HTTP_STATUS.ok, lan.text)
+    const relayed = await w.viaTunnel(CLIENT_IP.v4)
+    assert.equal(relayed.status, HTTP_STATUS.ok, relayed.text)
+    assert.deepEqual([plainV4(w.seen[0].address), w.seen[1].address], [ZF.loopback, CLIENT_IP.v4])
+  })
+
+  // ---------------------------------------------------------------- R3: the LAN listener's connection cap
+  caseTest(sdk, ID.cap, 'maxConnections', `lan: the HTTPS server the link made has maxConnections ${PHONE_LISTENER.maxConnections}`, async (t) => {
+    const w = await linkWorld(t, sdk)
+    await w.link.configure(plan(MODE.lan))
+    assert.ok(w.servers.length > 0, 'createServer was not used')
+    assert.deepEqual(w.servers.map((s) => s.maxConnections), w.servers.map(() => PHONE_LISTENER.maxConnections))
   })
 
   caseTest(sdk, ID.st, 'off', 'a new link: not open, LAN off, relay off, no endpoint, no origin', async (t) => {

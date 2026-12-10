@@ -8,6 +8,8 @@
  *   response, truncated, pointer cycle — the cycle runs in a worker so a loop cannot hang the run).
  * - asksFor: Decision Table name × type.
  * - createMdnsResponder: State Transition off → on (announce) → answer → off (goodbye) and off → failed (bind).
+ * - R5 (the lead, 2026-12-11; RFC 6762 §11): Boundary Value on the asker's address against each non-internal IPv4
+ *   interface's subnet (first / last address, one outside either end, /32, /16), internal interfaces, IPv6 askers.
  * Level: unit with a fake dgram socket factory and the fake clock.
  */
 import assert from 'node:assert/strict'
@@ -18,10 +20,12 @@ import { caseTest } from 'dsh-connector-test-helpers/cases'
 import { fakeTime, recordingLogger } from './fakes.mjs'
 import { MDNS, ZCP_SUBJECT, ZF, ZWAIT } from './zcp-constants.mjs'
 import { cycleQuery, nameBytes, pointerQuery, queryOf, readPacket, responseWithQuestion, truncatedQuery } from './zcp-dns.mjs'
-import { FakeUdp } from './zcp-fakes.mjs'
+import { FakeUdp, interfacesOf } from './zcp-fakes.mjs'
 import { zcp } from './zcp-subject.mjs'
 
-const ID = Object.freeze({ names: 'ZCP-MDNS-EP-01', packet: 'ZCP-MDNS-EP-02', ttl: 'ZCP-MDNS-BVA-01', questions: 'ZCP-MDNS-EP-03', asks: 'ZCP-MDNS-DT-01', responder: 'ZCP-MDNS-ST-01' })
+const ID = Object.freeze({ names: 'ZCP-MDNS-EP-01', packet: 'ZCP-MDNS-EP-02', ttl: 'ZCP-MDNS-BVA-01', questions: 'ZCP-MDNS-EP-03', asks: 'ZCP-MDNS-DT-01', responder: 'ZCP-MDNS-ST-01', link: 'ZCP-MDNS-BVA-02' })
+/** The default interface list: one non-internal IPv4 interface the fake asker is on (R5), and loopback. */
+const ON_LINK = Object.freeze({ en0: [[ZF.mdnsLink.address, 'IPv4', false, ZF.mdnsLink.netmask]], lo0: [['127.0.0.1', 'IPv4', true, '255.0.0.0']] })
 const T = MDNS.type
 const SERVICE = Object.freeze({ instanceId: ZF.instanceId, port: ZF.port, addresses: Object.freeze([ZF.lanA, ZF.lanB]) })
 const ANNOUNCE_GAP_MS = 1000
@@ -114,10 +118,10 @@ export function registerMdnsCases(sdk) {
   }
 
   // ---------------------------------------------------------------- createMdnsResponder
-  async function responder() {
+  async function responder(interfaces = ON_LINK) {
     const udp = new FakeUdp()
     const time = fakeTime(ZF.t0)
-    const r = (await zcp(sdk, 'mdns')).createMdnsResponder({ createSocket: udp.createSocket, timers: time.timers, logger: recordingLogger() })
+    const r = (await zcp(sdk, 'mdns')).createMdnsResponder({ createSocket: udp.createSocket, interfaces: () => interfacesOf(interfaces), timers: time.timers, logger: recordingLogger() })
     return { udp, time, r }
   }
   const toGroup = (sent) => sent.filter((s) => s.port === MDNS.port && s.address === MDNS.group)
@@ -158,6 +162,43 @@ export function registerMdnsCases(sdk) {
     await time.advance(ANSWER_DELAY_MAX_MS)
     assert.ok(udp.sent().length > before, 'the host query was not answered')
   })
+  // ---------------------------------------------------------------- R5: only on-link askers are answered
+  const v4 = (address, netmask, internal = false) => [address, 'IPv4', internal, netmask]
+  const LAN24 = Object.freeze({ en0: [v4('192.168.1.20', '255.255.255.0')] })
+  /** [row, interfaces, asker address, family, answered] */
+  const LINK_TABLE = Object.freeze([
+    ['first address of the subnet', LAN24, '192.168.1.0', 'IPv4', true],
+    ['last address of the subnet', LAN24, '192.168.1.255', 'IPv4', true],
+    ['the interface address itself', LAN24, '192.168.1.20', 'IPv4', true],
+    ['one below the subnet', LAN24, '192.168.0.255', 'IPv4', false],
+    ['one above the subnet', LAN24, '192.168.2.0', 'IPv4', false],
+    ['another network', LAN24, '10.0.0.7', 'IPv4', false],
+    ['/32: the address itself', { en0: [v4('10.0.0.7', '255.255.255.255')] }, '10.0.0.7', 'IPv4', true],
+    ['/32: the next address', { en0: [v4('10.0.0.7', '255.255.255.255')] }, '10.0.0.8', 'IPv4', false],
+    ['/32: the address before', { en0: [v4('10.0.0.7', '255.255.255.255')] }, '10.0.0.6', 'IPv4', false],
+    ['/16: last address', { en0: [v4('10.4.0.7', '255.255.0.0')] }, '10.4.255.255', 'IPv4', true],
+    ['/16: one above', { en0: [v4('10.4.0.7', '255.255.0.0')] }, '10.5.0.0', 'IPv4', false],
+    ['second interface', { en0: [v4('192.168.1.20', '255.255.255.0')], en1: [v4('172.16.5.1', '255.255.255.0')] }, '172.16.5.200', 'IPv4', true],
+    ['internal interface only matches', { lo0: [v4('127.0.0.1', '255.0.0.0', true)], en0: [v4('192.168.1.20', '255.255.255.0')] }, '127.0.0.5', 'IPv4', false],
+    ['no interfaces', {}, '192.168.1.21', 'IPv4', false],
+    ['IPv6 asker', { en0: [v4('192.168.1.20', '255.255.255.0'), ['fe80::1', 'IPv6', false, 'ffff:ffff:ffff:ffff::']] }, 'fe80::2', 'IPv6', false],
+  ])
+  for (const [part, interfaces, address, family, answered] of LINK_TABLE) {
+    caseTest(sdk, ID.link, part, `a query for the service from ${address} → ${answered ? 'answered' : 'no answer at all (no unicast, no multicast)'}`, async () => {
+      const { udp, time, r } = await responder(interfaces)
+      await r.configure(SERVICE)
+      await time.advance(ANNOUNCE_GAP_MS * 10)
+      const before = udp.sent().length
+      await udp.last.receive(queryOf([[MDNS.service, T.PTR]]), { address, port: MDNS.port, family, size: 0 })
+      await time.advance(ANSWER_DELAY_MAX_MS)
+      const answers = udp.sent().slice(before)
+      if (answered) {
+        assert.ok(answers.length > 0, 'an on-link asker was not answered')
+        for (const s of answers) assertResponse(s.buffer, SERVICE, (type) => MDNS.ttl[type])
+      } else assert.deepEqual(answers.map((s) => [s.address, s.port]), [], 'an off-link asker was answered')
+    })
+  }
+
   caseTest(sdk, ID.responder, 'on → off (goodbye)', 'configure(undefined): a goodbye (every TTL 0) is sent, the socket closed, status off', async () => {
     const { udp, time, r } = await responder()
     await r.configure(SERVICE)

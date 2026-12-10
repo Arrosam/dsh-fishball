@@ -4,7 +4,8 @@
  * - phoneGateFor: Decision Table over Host (each LAN address with the listener port / wrong port / no port, the
  *   relay's virtual host, loopback, foreign, empty) × surface (mcp, token), then Origin present, then a wrong method.
  * - phoneAwareGate: Decision Table over the request's mark (marked by the phone listener / not) → which gate checks;
- *   admit is always DSH's. A header a client sends cannot mark a request (Equivalence Partitioning).
+ *   admit is always DSH's. A header a client sends cannot mark a request (Equivalence Partitioning). R6 (the lead,
+ *   2026-12-11): with no phone gate, a marked request is 403 and DSH's gate is not consulted.
  * Level: unit; requests are the RequestGate's {method, path, headers} (mcp-schema REQUEST_GATE).
  */
 import assert from 'node:assert/strict'
@@ -82,6 +83,24 @@ export function registerGateCases(sdk) {
       assert.equal(gate.check(req, 'mcp').status, expected)
       assert.equal(gate.admit(req, 'mcp', {}).by, 'dsh')
       assert.equal(phone.admits.length, 0)
+    })
+  }
+  // The lead, 2026-12-11 (R6): a marked request while the phone gate is gone (the link closing) is refused, never DSH's.
+  for (const [part, marked] of [['marked, no phone gate', true], ['unmarked, no phone gate', false]]) {
+    caseTest(sdk, ID.aware, part, marked ? 'phoneGate() undefined, a request marked by the phone listener → exactly {pass: false, status: 403, headers: {}, body: null}; DSH\'s check is not called' : 'phoneGate() undefined, an unmarked request → DSH\'s check', async () => {
+      const { createRequestMarks, phoneAwareGate } = await zcp(sdk, 'gate')
+      const marks = createRequestMarks()
+      const dsh = taggedGate('dsh')
+      const req = gateRequest('mcp', at(ZF.lanA))
+      if (marked) marks.mark({ headers: req.headers })
+      const result = phoneAwareGate(dsh, marks, () => undefined).check(req, 'mcp')
+      if (marked) {
+        assert.deepEqual({ ...result }, { pass: false, status: HTTP_STATUS.forbidden, headers: {}, body: null })
+        assert.deepEqual(dsh.checks, [], 'DSH\'s gate was consulted for a phone request')
+      } else {
+        assert.equal(result.status, 'dsh')
+        assert.deepEqual(dsh.checks, ['mcp'])
+      }
     })
   }
   caseTest(sdk, ID.aware, 'forged mark', 'a request with a copy of a marked request\'s headers (same names and values) is not marked: DSH\'s check', async () => {

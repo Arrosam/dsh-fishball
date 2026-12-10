@@ -21,7 +21,7 @@ import { OAUTH_ERROR, isAgentId } from '../../mcp-schema/index.js'
 import { diagnosticOf } from '../errors.js'
 import { SILENT_LOGGER } from '../mcp/oauth/constants.js'
 import { EXCHANGE_FIELD, LOG } from './constants.js'
-import { ID_TAKEN, refused } from './redeem.js'
+import { ID_TAKEN, isIdTaken, refused } from './redeem.js'
 
 const NO_CODE = refused(OAUTH_ERROR.invalidRequest, false)
 const NO_CLIENT = refused(OAUTH_ERROR.invalidClient, false)
@@ -53,7 +53,7 @@ export function createPairingExchange({ codes, tokens, redemption, removeToken, 
       try {
         created = await tokens.createPhone()
         const result = await redemption.handle(form, Object.freeze({ ...ctx, client: Object.freeze({ ...ctx.client, secret: created.value }) }))
-        if (result === ID_TAKEN) {
+        if (isIdTaken(result)) {
           await removeEntry(created.entryKey)
           codes.restore(id)
           return ID_TAKEN

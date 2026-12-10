@@ -11,6 +11,11 @@
  *   port() null); the keep-alive ping every 30 s on the injected timers.
  * - Use Case: Node's own WebSocket client carrying pinned TLS to an https server through the origin (Host
  *   <id>.fishball.invalid), with bodies spanning many frames.
+ * - The lead, 2026-12-11 (audit round): R1 Decision Table over the client address header (missing / empty / not an
+ *   IP / IPv4 / IPv6 / mapped) and its place after the 404 and 403 rules; the stream's remoteAddress. R4a State
+ *   Transition of the idle count (pings 1..2, the 3rd tick drops a silent peer; any frame resets). R4b the
+ *   fragmentation rule (Equivalence Partitioning over valid and invalid sequences). R4c Boundary Value on the
+ *   connections not yet upgraded (32 kept, the 33rd dropped; an upgraded one no longer counts) and their idle limit.
  * Level: component over src/phone/tunnel-origin.js with node:http, raw TCP clients (zcp-ws.mjs) and fake intervals.
  */
 import assert from 'node:assert/strict'
@@ -21,7 +26,7 @@ import net from 'node:net'
 import os from 'node:os'
 import { Duplex } from 'node:stream'
 import { caseTest } from 'dsh-connector-test-helpers/cases'
-import { CERT, HTTP_STATUS, PHONE_HOST, TUNNEL_ORIGIN, WS, ZCP_SUBJECT, ZF, ZWAIT } from './zcp-constants.mjs'
+import { CERT, CLIENT_IP, HTTP_STATUS, PHONE_HOST, TUNNEL_ORIGIN, WS, ZCP_SUBJECT, ZF, ZWAIT } from './zcp-constants.mjs'
 import { within } from './zcp-fakes.mjs'
 import { zcp } from './zcp-subject.mjs'
 import { pinnedRequest } from './zcp-tls.mjs'
@@ -30,7 +35,9 @@ import { acceptOf, clientFrame, closeCodeOf, closePayload, connectPath, newKey, 
 const ID = Object.freeze({
   up: 'ZCP-ORIGIN-DT-01', plain: 'ZCP-ORIGIN-EP-01', frames: 'ZCP-ORIGIN-EP-02', len: 'ZCP-ORIGIN-BVA-01', cap: 'ZCP-ORIGIN-BVA-02',
   st: 'ZCP-ORIGIN-ST-01', codec: 'ZCP-ORIGIN-EP-03', uc: 'ZCP-ORIGIN-UC-01',
+  client: 'ZCP-ORIGIN-DT-02', idle: 'ZCP-ORIGIN-ST-02', frag: 'ZCP-ORIGIN-ST-03', plain2: 'ZCP-ORIGIN-BVA-03',
 })
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 /** Fixture: a body large enough to span many TLS records and WebSocket frames. */
 const BIG_BODY_BYTES = 200 * 1024
 const bytes = (n) => randomBytes(n)
@@ -227,6 +234,166 @@ export function registerOriginCases(sdk) {
       assert.deepEqual(w.accepted, [])
     })
   }
+
+  // ---------------------------------------------------------------- R1: the edge's client address
+  const noIp = (headers = upgradeHeaders()) => { const { [CLIENT_IP.header]: _, ...rest } = headers; return rest }
+  const CLIENT_REFUSED = Object.freeze([
+    ['no client address', { headers: noIp() }, WS.status.badRequest],
+    ...CLIENT_IP.invalid.map(([part, value]) => ['client address ' + part, { headers: upgradeHeaders(newKey(), value) }, WS.status.badRequest]),
+    // The 404 and 403 rules are judged before the address, as before.
+    ['no client address, other path', { path: ZF.unknownPath + '?id=' + ZF.instanceId, headers: noIp() }, WS.status.notFound],
+    ['no client address, another instance id', { path: connectPath(ZF.otherInstanceId), headers: noIp() }, WS.status.notFound],
+    ['no client address, an Origin header', { headers: { ...noIp(), origin: ZF.foreignOrigin } }, WS.status.forbidden],
+    ['client address not an IP, an Origin header', { headers: { ...upgradeHeaders(newKey(), CLIENT_IP.invalid[1][1]), origin: ZF.foreignOrigin } }, WS.status.forbidden],
+  ])
+  for (const [part, request, status] of CLIENT_REFUSED) {
+    caseTest(sdk, ID.client, part, `${part} → ${status}, then the connection is closed; accept() not called`, async (t) => {
+      const w = await listening(t, sdk)
+      const c = w.client()
+      const answer = await c.request(request)
+      assert.equal(answer.status, status, answer.statusLine)
+      await c.endedWithin()
+      assert.deepEqual(w.accepted, [])
+    })
+  }
+  for (const [part, value] of [['IPv4', CLIENT_IP.v4], ['IPv6', CLIENT_IP.v6], ['IPv4-mapped IPv6', CLIENT_IP.mapped]]) {
+    caseTest(sdk, ID.client, 'client address ' + part, `${CLIENT_IP.header}: ${value} → 101; the accepted Duplex's remoteAddress is exactly ${value}`, async (t) => {
+      const w = await listening(t, sdk)
+      const c = w.client()
+      const answer = await c.request({ headers: upgradeHeaders(newKey(), value) })
+      assert.equal(answer.status, WS.status.switching, answer.statusLine)
+      await until(() => w.accepted.length === 1, 'accept(duplex)')
+      assert.equal(w.accepted[0].duplex.remoteAddress, value)
+    })
+  }
+  caseTest(sdk, ID.client, 'two clients', 'two WebSockets with two client addresses → two Duplexes, each with its own remoteAddress', async (t) => {
+    const w = await listening(t, sdk)
+    for (const value of [CLIENT_IP.v4, CLIENT_IP.otherV4]) {
+      const answer = await w.client().request({ headers: upgradeHeaders(newKey(), value) })
+      assert.equal(answer.status, WS.status.switching, answer.statusLine)
+    }
+    await until(() => w.accepted.length === 2, 'accept(duplex) twice')
+    assert.deepEqual(w.accepted.map((a) => a.duplex.remoteAddress).sort(), [CLIENT_IP.v4, CLIENT_IP.otherV4].sort())
+  })
+
+  // ---------------------------------------------------------------- R4a: a silent peer is dropped
+  /** Fires the keep-alive once and expects a ping. */
+  const pingTick = async (w, c, label) => {
+    w.tick()
+    const f = await c.frame()
+    assert.equal(f.opcode, WS.op.ping, label + ': not a ping but opcode ' + f.opcode)
+  }
+  /** Fires the keep-alive once and expects the connection to end with no close frame. */
+  const dropTick = async (w, c, d) => {
+    w.tick()
+    await c.endedWithin()
+    assert.deepEqual(c.framesNow().filter((f) => f.opcode === WS.op.close).map((f) => f.opcode), [], 'a close frame was sent to a silent peer')
+    await until(() => d.ended || d.closed, 'the duplex ending')
+  }
+  caseTest(sdk, ID.idle, 'silent peer', `no frame from the peer: ticks 1..${WS.idlePings} each send a ping; tick ${WS.idlePings + 1} ends the connection with no close frame`, async (t) => {
+    const w = await listening(t, sdk)
+    const { c, d } = await w.open()
+    for (let i = 1; i <= WS.idlePings; i += 1) await pingTick(w, c, 'tick ' + i)
+    await sleep(ZWAIT.quietMs)
+    assert.equal(c.ended, false, 'dropped before tick ' + (WS.idlePings + 1))
+    await dropTick(w, c, d)
+  })
+  /** [row, the frame the peer sends, how the case knows the origin read it] */
+  const RESETS = Object.freeze([
+    ['pong', () => clientFrame(WS.op.pong, Buffer.from('k')), async () => sleep(ZWAIT.quietMs)],
+    ['ping', () => clientFrame(WS.op.ping, Buffer.from('k')), async (c) => { const f = await c.frame(); assert.equal(f.opcode, WS.op.pong) }],
+    ['binary', () => clientFrame(WS.op.binary, Buffer.from('k')), async (c, d) => until(() => d.received.length === 1, 'the byte')],
+  ])
+  for (const [part, frame, read] of RESETS) {
+    caseTest(sdk, ID.idle, 'reset by ' + part, `after ${WS.idlePings} unanswered pings the peer sends a ${part}: the count restarts — ${WS.idlePings} more ticks ping, the one after ends the connection`, async (t) => {
+      const w = await listening(t, sdk)
+      const { c, d } = await w.open()
+      for (let i = 1; i <= WS.idlePings; i += 1) await pingTick(w, c, 'tick ' + i)
+      await c.send(frame())
+      await read(c, d)
+      for (let i = 1; i <= WS.idlePings; i += 1) await pingTick(w, c, 'tick ' + i + ' after the ' + part)
+      await dropTick(w, c, d)
+    })
+  }
+
+  // ---------------------------------------------------------------- R4b: fragmentation
+  const bin = (text, fin = true) => clientFrame(WS.op.binary, Buffer.from(text), { fin })
+  const cont = (text, fin = true) => clientFrame(WS.op.continuation, Buffer.from(text), { fin })
+  /** [row, the frames sent, the payload of the refused frame] */
+  const FRAG_REFUSED = Object.freeze([
+    ['continuation, nothing started', () => [cont('cd')], 'cd'],
+    ['continuation FIN 0, nothing started', () => [cont('cd', false)], 'cd'],
+    ['continuation after a whole binary', () => [bin('ab'), cont('cd')], 'cd'],
+    ['continuation after a finished fragmented message', () => [bin('ab', false), cont('cd'), cont('ef')], 'ef'],
+    ['binary inside a fragmented message', () => [bin('ab', false), bin('cd')], 'cd'],
+    ['binary after a continuation FIN 0', () => [bin('ab', false), cont('cd', false), bin('ef')], 'ef'],
+  ])
+  for (const [part, frames, refusedPayload] of FRAG_REFUSED) {
+    caseTest(sdk, ID.frag, part, `${part} → the server closes with ${WS.closeCode.protocol}; the stream ends`, async (t) => {
+      const w = await listening(t, sdk)
+      const { c, d } = await w.open()
+      await c.send(Buffer.concat(frames()))
+      await expectClose(c, WS.closeCode.protocol, part)
+      await until(() => d.ended || d.closed, 'the duplex ending')
+      // Bytes of the frames before the offending one may be read (pushed as received); never the refused frame's own.
+      assert.ok(!d.received.toString().includes(refusedPayload), 'the refused frame was read: ' + d.received.toString())
+    })
+  }
+  const FRAG_VALID = Object.freeze([
+    ['fragmented then whole', () => [bin('ab', false), cont('cd'), bin('ef')], 'abcdef'],
+    ['three fragments', () => [bin('ab', false), cont('cd', false), cont('ef')], 'abcdef'],
+    ['pong inside a fragmented message', () => [bin('ab', false), clientFrame(WS.op.pong, Buffer.from('z')), cont('cd')], 'abcd'],
+    ['two whole binaries', () => [bin('ab'), bin('cd')], 'abcd'],
+  ])
+  for (const [part, frames, expected] of FRAG_VALID) {
+    caseTest(sdk, ID.frag, part, `${part} → the bytes ${expected} in order; no close frame`, async (t) => {
+      const w = await listening(t, sdk)
+      const { c, d } = await w.open()
+      await c.send(Buffer.concat(frames()))
+      await until(() => d.received.length >= expected.length, 'the bytes')
+      await sleep(ZWAIT.quietMs)
+      assert.equal(d.received.toString(), expected)
+      assert.deepEqual(c.framesNow().filter((f) => f.opcode === WS.op.close), [])
+      assert.equal(c.ended, false)
+    })
+  }
+
+  // ---------------------------------------------------------------- R4c: connections not yet upgraded
+  /** `n` plain TCP connections, each open (none upgraded). */
+  const plainClients = async (w, n) => {
+    const out = []
+    for (let i = 0; i < n; i += 1) { const c = w.client(); await c.connected; out.push(c) }
+    await sleep(ZWAIT.quietMs)
+    return out
+  }
+  caseTest(sdk, ID.plain2, 'cap', `${WS.maxPlainConnections} connections not yet upgraded are kept; the ${WS.maxPlainConnections + 1}th is ended at once; one of the kept upgrades (101) and then no longer counts: a new connection is kept, the one after it is ended`, async (t) => {
+    const w = await listening(t, sdk)
+    const held = await plainClients(w, WS.maxPlainConnections)
+    const extra = w.client()
+    await extra.endedWithin()
+    assert.deepEqual(held.filter((c) => c.ended).length, 0, 'a connection within the cap was ended')
+    const answer = await held[0].request()
+    assert.equal(answer.status, WS.status.switching, answer.statusLine)
+    const [next] = await plainClients(w, 1)
+    assert.equal(next.ended, false, 'a connection within the cap (after an upgrade) was ended')
+    const over = w.client()
+    await over.endedWithin()
+    const late = await next.request()
+    assert.equal(late.status, WS.status.switching, late.statusLine)
+  })
+  caseTest(sdk, ID.plain2, 'upgraded do not count', `one WebSocket open, then ${WS.maxPlainConnections} plain connections: all kept`, async (t) => {
+    const w = await listening(t, sdk)
+    await w.open()
+    const held = await plainClients(w, WS.maxPlainConnections)
+    assert.deepEqual(held.filter((c) => c.ended).length, 0)
+  })
+  caseTest(sdk, ID.plain2, 'idle (real time)', `a connection that sends nothing is still open ${WS.plainIdleMs - ZWAIT.socketMs} ms in and ended by ${WS.plainIdleMs + ZWAIT.socketMs} ms`, async (t) => {
+    const w = await listening(t, sdk)
+    const [c] = await plainClients(w, 1)
+    await sleep(WS.plainIdleMs - ZWAIT.socketMs)
+    assert.equal(c.ended, false, 'ended before the idle limit')
+    await within(c.closed, 2 * ZWAIT.socketMs, 'the idle drop')
+  })
 
   // ---------------------------------------------------------------- frames: the stream
   caseTest(sdk, ID.frames, 'binary in order', 'two binary frames → the duplex reads their bytes concatenated (message boundaries do not matter)', async (t) => {

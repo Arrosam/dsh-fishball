@@ -88,8 +88,8 @@ export function within(promise, ms, label) {
   return Promise.race([promise, limit]).finally(() => clearTimeout(timer))
 }
 
-/** An os.networkInterfaces()-like answer: {name: [[address, family, internal], ...]}. */
-export const interfacesOf = (map) => Object.fromEntries(Object.entries(map).map(([name, rows]) => [name, rows.map(([address, family, internal = false]) => ({ address, family, internal, netmask: '255.255.255.0', mac: '00:00:00:00:00:00', cidr: null }))]))
+/** An os.networkInterfaces()-like answer: {name: [[address, family, internal, netmask], ...]} (netmask default /24). */
+export const interfacesOf = (map) => Object.fromEntries(Object.entries(map).map(([name, rows]) => [name, rows.map(([address, family, internal = false, netmask = '255.255.255.0']) => ({ address, family, internal, netmask, mac: '00:00:00:00:00:00', cidr: null }))]))
 
 /**
  * A fake phone link (createPhoneLink's shape): records configure(plan) / close(); `endpoints` while open,

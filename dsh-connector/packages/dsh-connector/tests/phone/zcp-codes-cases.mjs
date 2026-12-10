@@ -40,20 +40,32 @@ const ctxOf = (clientId, now = ZF.t0) => ({ origin: 'https://' + ZF.lanA + ':' +
 /** The redemption's success body (fixture). */
 const REDEEMED = Object.freeze({ access_token: 'fbtest-access', token_type: 'Bearer', expires_in: 3600, scope: 'full', name: EXCHANGE.label, mcp_url: 'https://' + ZF.lanA + ':' + ZF.port + '/api/agent/mcp' })
 
-/** The exchange over real codes and fake tokens / pairs / redemption, recording every call. */
+/** The redemption's answer for an id another pair holds (R9: the pair store's bind is the one judge of it). */
+const ID_TAKEN = Object.freeze({ ok: false, error: EXCHANGE.invalidGrant, countedFailure: false, description: EXCHANGE.idTaken })
+
+/**
+ * The exchange over real codes and fake tokens / redemption, recording every call. The fake redemption binds each id to
+ * the first secret it redeems (as the pair store's bind does, atomically after a tick so two exchanges can interleave);
+ * an id bound to another secret, or listed in `taken`, answers ID_TAKEN.
+ */
 async function exchangeWorld(sdk, { taken = [], refuse = false, failCreate = false } = {}) {
   const w = await codesWorld(sdk)
   w.tokens = new FakePhoneTokens()
   w.tokens.failCreate = failCreate
   w.redemptions = []
   w.removed = []
+  const binds = new Map(taken.map((id, i) => [id, 'fbtest-other-' + i]))
   w.exchange = (await zcp(sdk, 'exchange')).createPairingExchange({
     codes: w.codes,
     tokens: w.tokens,
-    pairs: { list: () => taken.map((id, i) => ({ id, entryKey: 'fbtest-other-' + i, principalKey: 'p' + i, name: 'Other' })) },
     redemption: { handle: async (form, ctx) => {
       w.redemptions.push({ form: { ...form }, ctx: structuredClone(ctx) })
-      return refuse ? { ok: false, error: 'invalid_client', countedFailure: true } : { ok: true, body: { ...REDEEMED, client_id: ctx.client.clientId } }
+      await new Promise((resolve) => setImmediate(resolve))
+      if (refuse) return { ok: false, error: EXCHANGE.invalidClient, countedFailure: true }
+      const holder = binds.get(ctx.client.clientId)
+      if (holder !== undefined && holder !== ctx.client.secret) return ID_TAKEN
+      binds.set(ctx.client.clientId, ctx.client.secret)
+      return { ok: true, body: { ...REDEEMED, client_id: ctx.client.clientId } }
     } },
     removeToken: async (entryKey) => { w.removed.push(entryKey) },
     logger: recordingLogger(),
@@ -230,13 +242,35 @@ export function registerCodesCases(sdk) {
       assert.equal(w.tokens.createCalls, 0)
     })
   }
-  caseTest(sdk, ID.ex, '3 id taken', 'the id is held by another agent → invalid_grant, description id-taken, not counted; the code is NOT used up (a second try with a fresh id pairs)', async () => {
+  /** Entries the exchange made and did not remove again. */
+  const standing = (w) => w.tokens.made.map((m) => m.entryKey).filter((key) => !w.removed.includes(key))
+  const withDescription = (answer) => ({ ...pick(answer), description: answer?.description })
+  caseTest(sdk, ID.ex, '3 id taken', 'the id is held by another pair (the redemption says id-taken) → invalid_grant, description id-taken, not counted; no entry stands; the code is NOT used up (a second try with a fresh id pairs)', async () => {
     const w = await exchangeWorld(sdk, { taken: [ZF.agentId] })
     const answer = await w.send(ZF.agentId)
-    assert.deepEqual({ ...pick(answer), description: answer.description }, { ...refused(EXCHANGE.invalidGrant, false), description: EXCHANGE.idTaken })
-    assert.equal(w.tokens.createCalls, 0)
+    assert.deepEqual(withDescription(answer), { ...refused(EXCHANGE.invalidGrant, false), description: EXCHANGE.idTaken })
+    assert.deepEqual(standing(w), [], 'an entry made for an id-taken exchange still stands')
     assert.equal(w.codes.pending(), true, 'the code was used up by an id-taken refusal')
     assert.equal((await w.send(ZF.otherAgentId)).ok, true)
+    assert.equal(standing(w).length, 1)
+  })
+  caseTest(sdk, ID.ex, '3 id taken, repeated', 'id-taken several times over with one code: each answer is id-taken (not counted), the code stays waiting, no entry stands', async () => {
+    const w = await exchangeWorld(sdk, { taken: [ZF.agentId] })
+    for (let i = 0; i < 3; i += 1) assert.deepEqual(withDescription(await w.send(ZF.agentId)), { ...refused(EXCHANGE.invalidGrant, false), description: EXCHANGE.idTaken })
+    assert.deepEqual(pickPairing(listed(w.codes, w.issued.id)), { state: CODE.state.waiting, entryKey: null })
+    assert.deepEqual(standing(w), [])
+  })
+  caseTest(sdk, ID.ex, '3 race for one id', 'two codes, two exchanges at once for one fresh id: exactly one pairs, the other is invalid_grant id-taken (not counted); one entry stands; the losing code stays usable (a fresh id pairs with it)', async () => {
+    const w = await exchangeWorld(sdk)
+    const second = w.codes.issue()
+    const answers = await Promise.all([w.send(ZF.agentId), w.send(ZF.agentId, second.code)])
+    assert.deepEqual(answers.map((a) => a.ok).sort(), [false, true])
+    const loser = answers.findIndex((a) => !a.ok)
+    assert.deepEqual(withDescription(answers[loser]), { ...refused(EXCHANGE.invalidGrant, false), description: EXCHANGE.idTaken })
+    assert.equal(standing(w).length, 1, 'entries standing: ' + JSON.stringify(standing(w)))
+    const losingCode = loser === 0 ? w.issued.code : second.code
+    assert.equal((await w.send(ZF.otherAgentId, losingCode)).ok, true, 'the losing code was used up')
+    assert.equal(standing(w).length, 2)
   })
   caseTest(sdk, ID.ex, '3 id taken, bad code', 'the id is taken and the code unknown: the code is checked first → invalid_grant, counted', async () => {
     const w = await exchangeWorld(sdk, { taken: [ZF.agentId] })

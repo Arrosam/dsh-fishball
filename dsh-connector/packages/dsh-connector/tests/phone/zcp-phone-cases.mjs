@@ -11,7 +11,8 @@
  * - tunnelHostnameOf: Equivalence Partitioning and Boundary Value (labels of 63 / 64, 253 / 254 in all).
  * - sync(): Decision Table over (enabled phone entry) × (pending code) → the link opened with the mode's plan or closed;
  *   the order link → tunnel (also when the link fails); the tunnel plan by Decision Table over credentials × the
- *   link's origin × M3's Public MCP URL rule (design §6.2 Ingress); pair() opens the tunnel too.
+ *   link's origin × M3's Public MCP URL rule (design §6.2 Ingress); pair() opens the tunnel too. R11 (owner decision
+ *   M2, 2026-12-11): Decision Table mode × URL × tunnel host — lan publishes nothing, auto / internet as before.
  * Level: unit over src/phone/index.js with fakes (fakes.mjs, zcp-fakes.mjs fakeLink).
  */
 import assert from 'node:assert/strict'
@@ -25,7 +26,7 @@ import { qrcodeMissing, zcp } from './zcp-subject.mjs'
 
 const ID = Object.freeze({
   pair: 'ZCP-PHONE-UC-01', mode: 'ZCP-PHONE-EP-01', relay: 'ZCP-PHONE-EP-02', pass: 'ZCP-PHONE-EP-03', sync: 'ZCP-PHONE-DT-01',
-  host: 'ZCP-PHONE-EP-04', hostBva: 'ZCP-PHONE-BVA-01', order: 'ZCP-PHONE-ST-01', plan: 'ZCP-PHONE-DT-02', relayState: 'ZCP-PHONE-DT-03',
+  host: 'ZCP-PHONE-EP-04', hostBva: 'ZCP-PHONE-BVA-01', order: 'ZCP-PHONE-ST-01', plan: 'ZCP-PHONE-DT-02', relayState: 'ZCP-PHONE-DT-03', modePlan: 'ZCP-PHONE-DT-04',
 })
 const FINGERPRINT = 'q1w2e3r4t5y6u7i8o9p0-_ASDFGHJKLZXCVBNMqwertyu'
 const LAN_EPS = Object.freeze([Object.freeze({ type: ENDPOINT.lan, address: ZF.lanA + ':' + ZF.port })])
@@ -208,6 +209,35 @@ export function registerPhoneZcpCases(sdk) {
       assert.ok(env.tunnel.configures.length > 0, 'sync never configured the tunnel')
       const want = rules === null ? undefined : { credentialsFile: ZF.tunnelCredentials, program: PAIRING.defaultProgram, rules: await Promise.all(rules.map(async (r) => (r === 'origin' ? { ...originRule, paths: [...originRule.paths] } : m3Rule()))) }
       assert.deepEqual(env.tunnel.configures.at(-1), want)
+    })
+  }
+  // R11 (the lead, 2026-12-11; owner decision M2): Same Wi-Fi publishes nothing through the tunnel. Decision table over
+  // mode × Public MCP URL × tunnel hostname (credentials set, an enabled phone entry); the fake link reports an origin
+  // as a real one would (bound only when the mode uses the Internet and a tunnel host is set).
+  const MODE_PLAN_TABLE = Object.freeze([MODE.auto, MODE.lan, MODE.internet].flatMap((mode) => [false, true].flatMap((url) => [false, true].map((host) => {
+    const rules = mode === MODE.lan ? [] : [...(host ? ['origin'] : []), ...(url ? ['m3'] : [])]
+    return [mode, url, host, rules.length === 0 ? null : rules]
+  }))))
+  for (const [mode, url, host, rules] of MODE_PLAN_TABLE) {
+    const part = `mode ${mode}, URL ${url ? 'valid' : 'unset'}, tunnel host ${host ? 'set' : 'unset'}`
+    caseTest(sdk, ID.modePlan, part, `sync() → tunnel.configure(${rules === null ? 'undefined' : '{credentialsFile, program, rules: [' + rules.join(', ') + ']}'})`, async () => {
+      const phone = { connection: mode, tunnelCredentialsFile: ZF.tunnelCredentials, ...(host ? { tunnelHostname: ZF.tunnelHost } : {}), ...(url ? { publicMcpUrl: ZF.publicMcpUrl } : {}) }
+      const env = await phoneWorld(sdk, { phone, entries: [PHONE_ON], origin: host && mode !== MODE.lan ? ORIGIN : undefined })
+      await env.phone.sync()
+      await settle()
+      assert.ok(env.tunnel.configures.length > 0, 'sync never configured the tunnel')
+      const want = rules === null ? undefined : { credentialsFile: ZF.tunnelCredentials, program: PAIRING.defaultProgram, rules: await Promise.all(rules.map(async (r) => (r === 'origin' ? { ...originRule, paths: [...originRule.paths] } : m3Rule()))) }
+      assert.deepEqual(env.tunnel.configures.at(-1), want)
+    })
+  }
+  for (const [part, entries, code] of [['a pending code, no entry', [], true], ['a disabled phone entry and a code', [{ phone: true, enabled: false }], true]]) {
+    caseTest(sdk, ID.modePlan, 'mode lan, URL valid, tunnel host set, ' + part, 'the link is wanted by a code: sync() → tunnel.configure(undefined) all the same (lan publishes nothing)', async () => {
+      const env = await phoneWorld(sdk, { phone: { ...SET_UP, connection: MODE.lan, publicMcpUrl: ZF.publicMcpUrl }, entries })
+      if (code) env.codes.issue()
+      await env.phone.sync()
+      await settle()
+      assert.ok(env.tunnel.configures.length > 0, 'sync never configured the tunnel')
+      assert.equal(env.tunnel.configures.at(-1), undefined)
     })
   }
   caseTest(sdk, ID.pair, 'pair opens the tunnel', 'nothing paired yet, the tunnel set up: pair() configures the tunnel with the origin rule (Pair phone reaches the phone over the internet too)', async (t) => {

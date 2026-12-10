@@ -1,5 +1,9 @@
 /**
- * The redemption world (design §5.3; task brief C): the real token store, failure limiter, bearer
+ * The redemption world (design §5.3; task brief C). The lead, 2026-12-11 (R7): DSH's listener no longer registers the
+ * ticket route; the redemption runs only inside the pairing exchange, through the same token-endpoint pipeline. This
+ * world keeps that pipeline around the handler, mounted on the harness's own server at the K1 path PATHS.ticket (a
+ * test mount, not DSH's listener), and offers the handler itself as `redemption` for direct handle() rows.
+ * It wires the real token store, failure limiter, bearer
  * verifier and token endpoint of C-OAUTH (bound as ../oauth/subject.mjs binds them), the real
  * request gate (src/mcp/http), the real pair store (../pairs/subject.mjs), and the phone
  * redemption handler mounted with the endpoint's own `formRoute(PATHS.ticket, handler)`, as the
@@ -79,7 +83,8 @@ export async function redeemWorld(t, sdk) {
   const verifier = stores.made.verifier({ tokenStore, tokenRegistry: tokens, pairStore: pairs.store })
   const endpoint = stores.made.endpoint({ gate, failureLimiter, tokenStore, tokenRegistry: tokens, pairStore: pairs.store, secure: facts.secure, approvalOrigin, now: clock.now, logger })
   assert.equal(typeof endpoint?.[SUBJECT.formRoute], 'function', 'the token endpoint has no formRoute()')
-  const ticket = endpoint[SUBJECT.formRoute](PATHS.ticket, createPhoneRedemption({ tokenStore, tokenRegistry: tokens, pairStore: pairs.store }))
+  const redemption = createPhoneRedemption({ tokenStore, tokenRegistry: tokens, pairStore: pairs.store })
+  const ticket = endpoint[SUBJECT.formRoute](PATHS.ticket, redemption)
   assert.equal(ticket?.kind, SUBJECT.exactRoute, 'formRoute is not an exact WebRoute')
   assert.equal(ticket?.path, PATHS.ticket)
   assert.equal(typeof ticket?.handler, 'function')
@@ -97,7 +102,7 @@ export async function redeemWorld(t, sdk) {
   t.after(() => new Promise((resolve) => { server.closeAllConnections(); server.close(resolve) }))
   const port = server.address().port
   return {
-    clock, logger, tokens, pairs, facts, port, verifier, failureLimiter, remoteAddresses,
+    clock, logger, tokens, pairs, facts, port, verifier, failureLimiter, remoteAddresses, redemption,
     hostHeader: (host = LISTEN_HOST) => (HOSTS.loopbackNames.includes(host) ? `${host}:${port}` : host),
     origin: (host = LISTEN_HOST) => (HOSTS.loopbackNames.includes(host) ? `${HOSTS.loopbackScheme}//${host}:${port}` : `${HOSTS.remoteScheme}//${host}`),
     send: (req) => send(port, req),

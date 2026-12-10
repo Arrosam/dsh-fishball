@@ -2,7 +2,8 @@
  * ZCP-CERT, ZCP-ID, ZCP-ADDR: the phone listener's identity (design §3.2) and its address candidates (§3.4).
  *
  * - cert.js: Equivalence Partitioning (one valid key pair → a self-signed X.509 v3 the node:crypto parser
- *   accepts), Boundary Value (notAfter is the last second of 9999), the fingerprint against an independent hash.
+ *   accepts), Boundary Value (notAfter is the last second of 9999; R8 notBefore = now - 1 day across the
+ *   2049 / 2050 UTCTime / GeneralizedTime edge), the fingerprint against an independent hash.
  * - identity.js: State Transition (empty table → made → loaded again / by a new store; port null → saved → resaved).
  * - addresses.js: Equivalence Partitioning over family (IPv4 / 4 / IPv6 / 6) × internal, deduplication and order.
  * Level: unit over the modules with node:crypto and a memory table.
@@ -44,6 +45,37 @@ export function registerIdentityCases(sdk) {
     assert.equal(new Date(cert.validTo).toISOString(), CERT.notAfterIso)
     assert.ok(new Date(cert.validFrom).getTime() <= ZF.t0, 'notBefore ' + cert.validFrom + ' is after now')
   })
+  // R8 (the lead, 2026-12-11): notBefore = now - 1 day; UTCTime (YYMMDDHHMMSSZ) through 2049, GeneralizedTime from 2050.
+  /** The DER of a time value: tag, length, ASCII. */
+  const timeDer = (date) => {
+    const iso = date.toISOString()
+    const digits = iso.slice(0, 4) + iso.slice(5, 7) + iso.slice(8, 10) + iso.slice(11, 13) + iso.slice(14, 16) + iso.slice(17, 19) + 'Z'
+    const utc = date.getUTCFullYear() <= CERT.lastUtcTimeYear
+    const text = Buffer.from(utc ? digits.slice(2) : digits, 'latin1')
+    return { utc, der: Buffer.concat([Buffer.from([utc ? CERT.utcTimeTag : CERT.generalizedTimeTag, text.length]), text]) }
+  }
+  const NOT_BEFORE_TABLE = Object.freeze([
+    ['fixture now (2026)', ZF.t0, true],
+    ['notBefore 2049-12-31T23:59:59Z', Date.UTC(2049, 11, 31, 23, 59, 59) + CERT.backdateMs, true],
+    ['notBefore 2050-01-01T00:00:00Z', Date.UTC(2050, 0, 1, 0, 0, 0) + CERT.backdateMs, false],
+    ['notBefore 2050-01-01T00:00:01Z', Date.UTC(2050, 0, 1, 0, 0, 1) + CERT.backdateMs, false],
+    ['notBefore 2049-01-01T00:00:00Z', Date.UTC(2049, 0, 1, 0, 0, 0) + CERT.backdateMs, true],
+  ])
+  for (const [part, nowMs, utc] of NOT_BEFORE_TABLE) {
+    caseTest(sdk, ID.certBva, part, `now ${new Date(nowMs).toISOString()} → notBefore = now - 1 day as ${utc ? 'UTCTime (0x17)' : 'GeneralizedTime (0x18)'}; node:crypto parses it and validFrom is that instant`, async () => {
+      const { selfSignedCertificate } = await zcp(sdk, 'cert')
+      const keys = keyPair()
+      const notBefore = new Date(nowMs - CERT.backdateMs)
+      const cert = new X509Certificate(selfSignedCertificate(keys, new Date(nowMs)))
+      assert.equal(new Date(cert.validFrom).toISOString(), notBefore.toISOString())
+      const want = timeDer(notBefore)
+      assert.equal(want.utc, utc, 'harness: the row and the year rule disagree')
+      assert.ok(includes(cert.raw, want.der), 'notBefore is not encoded as ' + want.der.toString('hex'))
+      assert.equal(new Date(cert.validTo).toISOString(), CERT.notAfterIso)
+      assert.equal(cert.verify(keys.publicKey), true)
+    })
+  }
+
   caseTest(sdk, ID.certDer, 'many keys', 'every certificate is valid DER: ' + CERT.sampleSize + ' fresh key pairs all give a certificate node:crypto parses (random serials and signatures cover the INTEGER edge cases: a leading 0x00 or high-bit byte)', async () => {
     const { selfSignedCertificate } = await zcp(sdk, 'cert')
     const refused = []

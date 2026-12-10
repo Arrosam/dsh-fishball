@@ -49,6 +49,11 @@ export const CERT = Object.freeze({
   /** Harness: certificates made to hit a random leading-byte edge (about 1 in 256 each) with near certainty. */
   sampleSize: 3000,
   spki: Object.freeze({ type: 'spki', format: 'der' }),
+  /** R8 (the lead, 2026-12-11): notBefore = now - 1 day, UTCTime through 2049, GeneralizedTime from 2050 (RFC 5280 §4.1.2.5). */
+  backdateMs: 86400000,
+  utcTimeTag: 0x17,
+  generalizedTimeTag: 0x18,
+  lastUtcTimeYear: 2049,
   uuidPattern: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
 })
 
@@ -168,7 +173,38 @@ export const WS = Object.freeze({
   /** The edges of the codes a peer may send (RFC 6455 §7.4.1–7.4.2). */
   validCloseCodes: Object.freeze([1000, 1003, 1007, 1014, 3000, 4999]),
   status: Object.freeze({ switching: 101, badRequest: 400, forbidden: 403, notFound: 404, unavailable: 503 }),
+  /** The lead, 2026-12-11 (audit round, R4a): a peer that sent no frame through this many pings is dropped at the next tick. */
+  idlePings: 2,
+  /** R4c: at most this many connections not yet upgraded at once; one more is destroyed at once. */
+  maxPlainConnections: 32,
+  /** R4c: a connection not yet upgraded and inactive this long is destroyed. */
+  plainIdleMs: 10000,
 })
+
+/**
+ * R1 (the lead, 2026-12-11): the edge's client address header. An upgrade must carry a node:net isIP address there; the
+ * accepted stream's remoteAddress is exactly that value. Addresses are documentation ranges (fixture data).
+ */
+export const CLIENT_IP = Object.freeze({
+  header: 'cf-connecting-ip',
+  v4: '203.0.113.7',
+  otherV4: '198.51.100.23',
+  v6: '2001:db8::7',
+  mapped: '::ffff:203.0.113.7',
+  /** [row, value]: not an IP address for node:net isIP. */
+  invalid: Object.freeze([
+    ['empty', ''],
+    ['a word', 'phone'],
+    ['with a port', '203.0.113.7:443'],
+    ['octet 256', '203.0.113.256'],
+    ['three octets', '203.0.113'],
+    ['bracketed IPv6', '[2001:db8::7]'],
+    ['two addresses', '203.0.113.7, 198.51.100.23'],
+  ]),
+})
+
+/** R2 / R3 (the lead, 2026-12-11): the phone listener's limits. */
+export const PHONE_LISTENER = Object.freeze({ maxConnections: 32 })
 
 /** §6.3: the link's Internet state while the origin is bound, from the supervised cloudflared's state. */
 export const TUNNEL_LINK = Object.freeze({ off: 'starting', starting: 'starting', connected: 'on', restarting: 'failed', failed: 'failed' })
@@ -247,6 +283,8 @@ export const ZF = Object.freeze({
   /** A path beside the exchange that no listener registers (the control of an unregistered route). */
   unknownOauthPath: '/api/agent/oauth/fbtest-unregistered',
   guiPaths: Object.freeze(['/', '/api/dsh-connector/settings/state']),
+  /** R5: the on-link interface of the mDNS cases (fake asker 192.0.2.99 of zcp-fakes.mjs is inside it). */
+  mdnsLink: Object.freeze({ address: '192.0.2.10', netmask: '255.255.255.0', asker: '192.0.2.99' }),
 })
 
 /** Harness timing (ms): not product values. */

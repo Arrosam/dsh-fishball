@@ -12,12 +12,12 @@
 import path from 'node:path'
 import { REPO } from 'dsh-connector-test-helpers/legacy'
 import {
-  FAILURE_LIMIT, HOSTS, HTTP_STATUS, OAUTH_ERROR, OAUTH_ERROR_STATUS, OAUTH_METADATA, PATHS, RATE_LIMITS, REQUEST_GATE, SCOPE, TOKEN_RESPONSE_HEADERS, TOKEN_VALUE,
+  CLIENT_AUTH, FAILURE_LIMIT, HOSTS, HTTP_STATUS, OAUTH_ERROR, OAUTH_ERROR_STATUS, OAUTH_METADATA, PATHS, RATE_LIMITS, REQUEST_GATE, SCOPE, TOKEN_RESPONSE_HEADERS, TOKEN_VALUE,
   authorizationServerMetadata, oauthErrorBody, oauthUrls, tokenResponse,
 } from '../../mcp-schema/index.js'
 
 export {
-  FAILURE_LIMIT, HOSTS, HTTP_STATUS, OAUTH_ERROR, OAUTH_ERROR_STATUS, OAUTH_METADATA, PATHS, RATE_LIMITS, REQUEST_GATE, SCOPE, TOKEN_RESPONSE_HEADERS, TOKEN_VALUE,
+  CLIENT_AUTH, FAILURE_LIMIT, HOSTS, HTTP_STATUS, OAUTH_ERROR, OAUTH_ERROR_STATUS, OAUTH_METADATA, PATHS, RATE_LIMITS, REQUEST_GATE, SCOPE, TOKEN_RESPONSE_HEADERS, TOKEN_VALUE,
   authorizationServerMetadata, oauthErrorBody, oauthUrls, tokenResponse,
 }
 
@@ -146,8 +146,11 @@ export const ORIGIN = Object.freeze({
   service: (scheme, authority, port) => `${scheme}://${authority}:${port}`,
 })
 
-/** K1 PATHS of the five phone routes (design §3.2 table), in the brief's order. */
-export const PHONE_PATH_LIST = Object.freeze([PATHS.mcp, PATHS.token, PATHS.ticket, PATHS.protectedResourcePrefix + PATHS.mcp, PATHS.authorizationServerPrefix + PATHS.issuer])
+/**
+ * K1 PATHS of the phone routes the M3 rule publishes (design §3.2 table), in the brief's order. The lead, 2026-12-11
+ * (audit round, R7): the QR v1 ticket route is gone, so PATHS.ticket is no longer published (it stays in K1).
+ */
+export const PHONE_PATH_LIST = Object.freeze([PATHS.mcp, PATHS.token, PATHS.protectedResourcePrefix + PATHS.mcp, PATHS.authorizationServerPrefix + PATHS.issuer])
 
 /** The generated cloudflared config (design §3.2; task brief A.4). */
 export const CONFIG = Object.freeze({
@@ -160,7 +163,7 @@ export const CONFIG = Object.freeze({
   ruleKeys: Object.freeze(['hostname', 'path', 'service']),
   /** Paths the published rule must refuse (exact match only; the dot is literal). */
   notPublished: Object.freeze([
-    '/', '', '/api/agent/mcpx', '/api/agent/mcp/', '/x/api/agent/mcp', '/api/agent/oauth', '/api/agent/oauth/tokens', '/api/agent/oauth/ticketx',
+    '/', '', '/api/agent/mcpx', '/api/agent/mcp/', '/x/api/agent/mcp', '/api/agent/oauth', '/api/agent/oauth/tokens', '/api/agent/oauth/ticketx', PATHS.ticket,
     '/.well-knownXoauth-protected-resource/api/agent/mcp', '/Xwell-known/oauth-authorization-server/api/agent/oauth',
     '/.well-known/oauth-protected-resource/api/agent/mcpx', '/api/agentXmcp', '/api/dsh-connector/settings/state', '/api/agent/mcp/api/agent/mcp',
   ]),
@@ -299,6 +302,8 @@ export const WIRE = Object.freeze({
   missingCredentials: '/nonexistent/fbtest-phone-creds.json',
   mcpProbe: Object.freeze({ jsonrpc: '2.0', id: 1, method: 'server/discover', params: {} }),
   mcpAccept: 'application/json, text/event-stream',
+  /** A path beside the OAuth routes that nothing registers (the control of a retired route). */
+  unregisteredPath: '/api/agent/oauth/fbtest-unregistered',
 })
 
 /** Harness timing (ms): not product values. */

@@ -57,7 +57,7 @@ export function registerConfigCases(sdk) {
   }
 
   // ---- PHONE_PATHS ----
-  caseTest(sdk, ID.paths, 'exactly', 'PHONE_PATHS is exactly [mcp, token, ticket, RFC 9728 metadata, RFC 8414 metadata] of K1 PATHS', async () => {
+  caseTest(sdk, ID.paths, 'exactly', 'PHONE_PATHS is exactly [mcp, token, RFC 9728 metadata, RFC 8414 metadata] of K1 PATHS (no ticket path: the QR v1 route is gone)', async () => {
     assert.deepEqual([...(await phoneModule(sdk)).PHONE_PATHS], [...EXPECTED_PATHS])
   })
 

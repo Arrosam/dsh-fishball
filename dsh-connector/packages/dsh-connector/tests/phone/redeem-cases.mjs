@@ -1,5 +1,7 @@
 /**
- * PHONE-REDEEM: POST /api/agent/oauth/ticket, the QR redemption (design §5.1, §5.3, §6.1; task
+ * PHONE-REDEEM: the QR redemption (createPhoneRedemption) inside the token-endpoint pipeline, as the pairing exchange
+ * runs it (redeem-world.mjs mounts it on the harness's own server; DSH no longer serves the ticket route, R7). The
+ * lead, 2026-12-11 (R9): an id another pair holds is invalid_grant id-taken, not counted (rule 7) (design §5.1, §5.3, §6.1; task
  * brief C). Decision Table (one test per rule: gate, client authentication, which entry, paired to
  * whom), State Transition of the phone entry (unpaired → paired to id → refused for another id →
  * Off / Deleted), Boundary Value Analysis on the agent id (1 and 64 characters, 65 refused) and on
@@ -9,14 +11,17 @@
 import assert from 'node:assert/strict'
 import { caseTest } from 'dsh-connector-test-helpers/cases'
 import { INVALID, assertError, assertLimited, assertToken, shape, tokenRequest, verify } from '../oauth/cases.mjs'
+import { EXCHANGE } from './zcp-constants.mjs'
 import {
-  FAILURE_LIMIT, FIXTURE, HTTP, HTTP_STATUS, OAUTH_ERROR, OAUTH_METADATA, PAIRING, PATHS, REDEEM, SCOPE, TOKEN_RESPONSE_HEADERS, oauthUrls, tokenResponse,
+  CLIENT_AUTH, FAILURE_LIMIT, FIXTURE, HTTP, HTTP_STATUS, OAUTH_ERROR, OAUTH_METADATA, PAIRING, PATHS, REDEEM, SCOPE, TOKEN_RESPONSE_HEADERS, oauthUrls, tokenResponse,
 } from './constants.mjs'
 import { tokenValue } from './fakes.mjs'
 import { redeemWorld } from './redeem-world.mjs'
 
 const ID = Object.freeze({ dt: 'PHONE-REDEEM-DT-01', st: 'PHONE-REDEEM-ST-01', bva: 'PHONE-REDEEM-BVA-01', ep: 'PHONE-REDEEM-EP-01' })
 const AUTH = Object.freeze({ post: 'post', basic: 'basic', idOnly: 'id-only' })
+/** Fixture: the FailureLimiter key a direct handle() passes (the handler does not read it). */
+const REDEEM_FAILURE_KEY = 'fbtest-failure-key'
 
 /** One redemption request (form, client_secret_post by default) under `host`. */
 function redeem(w, { clientId, secret, auth = AUTH.post, host, method = HTTP.post, headers = {} } = {}) {
@@ -163,17 +168,15 @@ export function registerRedeemCases(sdk) {
   })
 
   // ---- refusals: one answer for all, counted ----
-  const REFUSALS = Object.freeze([
+  /** The refused credentials (the entry or token is not one Pair phone made). */
+  const CREDENTIAL_REFUSALS = Object.freeze([
     ['non-phone entry', (w) => ({ clientId: FIXTURE.agentId, secret: w.tokens.add().value })],
     ['hosted entry', (w) => ({ clientId: FIXTURE.agentId, secret: w.tokens.add({ hosted: true }).value })],
     ['unknown token', () => ({ clientId: FIXTURE.agentId, secret: tokenValue() })],
+  ])
+  const REFUSALS = Object.freeze([
+    ...CREDENTIAL_REFUSALS,
     ...FIXTURE.badIds.map(([part, id]) => [`invalid id (${part})`, (w) => ({ clientId: id, secret: phoneEntry(w).value })]),
-    ['id bound to another entry', async (w) => {
-      const other = w.tokens.add()
-      const bound = await w.pairs.store.pair(other.entryKey, FIXTURE.agentId, undefined, w.clock.now())
-      assert.equal(bound?.ok, true, 'harness: the other pair was not made')
-      return { clientId: FIXTURE.agentId, secret: phoneEntry(w).value }
-    }],
   ])
   for (const [part, make] of REFUSALS) {
     row(ID.dt, `6 (${part})`, '401 invalid_client, counted toward the failure limit (the next after perKeyPerWindow is 429 with Retry-After); no pair is made', async (w) => {
@@ -192,6 +195,43 @@ export function registerRedeemCases(sdk) {
     assertInvalidClient(answers[0])
     for (const s of rest) assert.deepEqual(s, first)
   })
+
+  // ---- rule 7: the id is held by another pair (R9: invalid_grant id-taken, not counted) ----
+  /** A phone entry's request for FIXTURE.agentId while another entry's pair holds that id. */
+  const takenId = async (w) => {
+    const other = w.tokens.add()
+    const bound = await w.pairs.store.pair(other.entryKey, FIXTURE.agentId, undefined, w.clock.now())
+    assert.equal(bound?.ok, true, 'harness: the other pair was not made')
+    return { clientId: FIXTURE.agentId, secret: phoneEntry(w).value }
+  }
+  const assertIdTaken = (res) => {
+    assertError(res, OAUTH_ERROR.invalidGrant)
+    assert.equal(res.body?.error_description, EXCHANGE.idTaken)
+  }
+  row(ID.dt, '7 (id bound to another entry)', `400 invalid_grant, error_description id-taken, not counted: ${FAILURE_LIMIT.perKeyPerWindow + 1} in a row are all id-taken (never 429); no pair is made`, async (w) => {
+    const request = await takenId(w)
+    const before = w.pairs.snapshot()
+    for (let i = 0; i <= FAILURE_LIMIT.perKeyPerWindow; i += 1) assertIdTaken(await redeem(w, request))
+    assert.deepEqual(w.pairs.snapshot(), before, 'an id-taken refusal changed the pairs')
+  })
+  /** One direct handle() of the redemption (the K1 GrantContext, client_secret_post). */
+  const handle = (w, { clientId, secret }) => w.redemption.handle(
+    Object.freeze(Object.assign(Object.create(null), { [REDEEM.clientId]: clientId, [REDEEM.clientSecret]: secret })),
+    { origin: w.origin(), client: { method: CLIENT_AUTH.post, clientId, secret }, failureKey: REDEEM_FAILURE_KEY, now: w.clock.now() },
+  )
+  row(ID.dt, '7 (handle: id taken)', 'handle(form, ctx) for an id another pair holds → exactly {ok: false, error: invalid_grant, countedFailure: false, description: id-taken}', async (w) => {
+    assert.deepEqual({ ...(await handle(w, await takenId(w))) }, { ok: false, error: OAUTH_ERROR.invalidGrant, countedFailure: false, description: EXCHANGE.idTaken })
+  })
+  for (const [part, make] of [...CREDENTIAL_REFUSALS, ['paired to another id', async (w) => {
+    const e = phoneEntry(w)
+    assertRedeemed(w, await redeem(w, { clientId: FIXTURE.thirdAgentId, secret: e.value }), FIXTURE.thirdAgentId)
+    return { clientId: FIXTURE.agentId, secret: e.value }
+  }]]) {
+    row(ID.dt, `6 (handle: ${part})`, 'handle(form, ctx) → {ok: false, error: invalid_client, countedFailure: true} (other credential failures stay counted)', async (w) => {
+      const answer = await handle(w, await make(w))
+      assert.deepEqual([answer?.ok, answer?.error, answer?.countedFailure], [false, OAUTH_ERROR.invalidClient, true])
+    })
+  }
 
   // ---- not advertised, not logged ----
   row(ID.ep, 'metadata', 'authorization-server metadata: grant_types_supported unchanged; no value names the ticket path', async (w) => {
