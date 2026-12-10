@@ -10,7 +10,6 @@
  * never cancels". The manager itself is quiesced by the session port before hold() is called.
  */
 import path from 'node:path'
-import { AsyncLocalStorage } from 'node:async_hooks'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import { HISTORY } from './constants.js'
 import { createDurableFiles } from './durable.js'
@@ -75,16 +74,18 @@ export function createFence({ lockFile, store, registry, lock = withFileLock, du
   /**
    * The process lock alone: one writer of the history files across processes. The coordinator holds it for a
    * whole job and for recovery (review P1-6), so generation allocation, every journal write and recovery are
-   * serialized across processes. The lock file is per pid, not re-entrant, so the holder's own async chain (a job's
-   * hold()) runs under the lock it already holds, while any other caller in this process waits for it as another
-   * process does: re-entry is decided by the call chain, never by a shared counter.
+   * serialized across processes; a hold() inside that span reuses it (the lock file is per pid, not
+   * re-entrant). One coordinator per process runs one job at a time, so a nested call is always that job's.
    */
-  const holder = new AsyncLocalStorage()
+  let depth = 0
   async function exclusive(fn) {
-    if (holder.getStore() === lockFile) return fn()
+    if (depth > 0) return fn()
     // I7: history/ is usually created here first, so its entry in fishball/ is fsynced here too.
     await durable.makeDirectory(path.dirname(lockFile))
-    return lock(lockFile, () => holder.run(lockFile, fn))
+    return lock(lockFile, async () => {
+      depth += 1
+      try { return await fn() } finally { depth -= 1 }
+    })
   }
 
   return Object.freeze({ hold, exclusive })
