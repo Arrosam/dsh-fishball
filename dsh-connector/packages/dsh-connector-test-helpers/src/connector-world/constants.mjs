@@ -82,8 +82,11 @@ export const SURFACE = Object.freeze({
     removedAllowHighRisk: 'allowHighRisk',
     maxQueuedInputs: 'maxQueuedInputs',
     maxMessageBytes: 'maxMessageBytes',
-    /** Connector tool overrides (docs/design/connector-tool-override): the owner's off switches, a list of override ids, [] by default. */
-    disabledOverrides: 'disabledOverrides',
+    /**
+     * Removed with the v1 tool overrides (docs/design/override-name-shadowing ARCH §6.2): the owner view is read-only,
+     * so the setting is gone and a stored value is inert.
+     */
+    removedDisabledOverrides: 'disabledOverrides',
     /**
      * The kept limits and their defaults. C-WIRE-2 (decision list item 9) removed maxActiveWatches,
      * maxPendingApprovals and auditEntriesKept (the user: "No cap on pending approvals"; q6 no audit)
@@ -205,6 +208,8 @@ export const FIXTURE = Object.freeze({
   handKey: 'fbtest-wire-hand-key',
   id: Object.freeze({ a: 'wire-agent-a', b: 'wire-agent-b', c: 'wire-agent-c' }),
   name: Object.freeze({ a: 'Navigator', renamed: 'Pathfinder' }),
+  /** A v1 override id (`<namespace>:<tool>`) an alpha profile may have saved in disabledOverrides (ARCH §6.2). */
+  v1OverrideId: 'dsh-connector-watchdog:session_start',
   unknownSession: 'session-fbtest-wire-no-such-session',
   instanceId: 'fbtest-wire-instance',
   remoteRedirect: 'https://remote.example/cb',

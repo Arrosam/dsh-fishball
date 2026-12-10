@@ -234,11 +234,10 @@ function staticRows(sdk) {
     // approvalPendingPerClient (security review 2026-12-08 F1) is beside the shared helper's limits: default 16.
     const limits = { ...S.limits, approvalPendingPerClient: 16 }
     for (const [k, d] of Object.entries(limits)) assert.equal(value[k], d, 'default of ' + k)
-    // Connector tool overrides: the owner's off switches, none by default.
-    assert.deepEqual(value[S.disabledOverrides], [])
     // Amended by M3 (docs/design/connector-mcp-qr §3.3): the optional phone section, every field undefined.
     assert.deepEqual(value[PHONE_SETTINGS.section], Object.fromEntries(PHONE_SETTINGS.fields.map((f) => [f, undefined])))
-    assert.deepEqual(Object.keys(value).sort(), [S.tokens, S.approval, S.disabledOverrides, PHONE_SETTINGS.section, ...Object.keys(limits)].sort())
+    // Name shadowing (docs/design/override-name-shadowing ARCH §6.2) removed disabledOverrides with the v1 overrides.
+    assert.deepEqual(Object.keys(value).sort(), [S.tokens, S.approval, PHONE_SETTINGS.section, ...Object.keys(limits)].sort())
   })
   // H1 / H2 / NO-DIRECT part 2: removed switches do not change the kept settings, even when malformed.
   row(sdk, 'C-WIRE-R2', 'removed switch matrix', 'stored requests switches do not change the kept settings', async () => {
@@ -251,6 +250,19 @@ function staticRows(sdk) {
         })
         for (const key of [S.tokens, S.approval, ...Object.keys(S.limits)]) assert.deepEqual(value[key], plain[key], label + ': ' + key)
       }
+    }
+  })
+  // ARCH §6.2: a disabledOverrides saved by the v1 overrides loads, is not a setting and changes nothing.
+  // Config may carry the unknown key through (Schemastery); what must hold is that it is not a setting and changes no other.
+  row(sdk, 'C-WIRE-R2', 'removed disabledOverrides', 'a stored disabledOverrides (ids, empty, malformed) resolves, and every other setting equals that of {}', async () => {
+    const plain = await resolveConfig(sdk, {})
+    for (const stored of [[FIXTURE.v1OverrideId], [], 'off', [1]]) {
+      const label = S.removedDisabledOverrides + '=' + JSON.stringify(stored)
+      const value = await resolveConfig(sdk, { [S.removedDisabledOverrides]: stored }).catch((cause) => {
+        throw new Error(label + ': stored setting did not resolve', { cause })
+      })
+      const { [S.removedDisabledOverrides]: _stored, ...kept } = value
+      assert.deepEqual(kept, plain, label)
     }
   })
   row(sdk, 'C-WIRE-R2', 'dshName EP', 'approval.dshName accepts strings and refuses numbers', async () => {

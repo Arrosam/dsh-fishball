@@ -60,16 +60,15 @@ export function registerRestartCases(sdk) {
   })
 
   // ------------------------------------------------------------------------- settings (the user's decisions)
-  // Connector tool overrides add disabledOverrides: the owner's off switches, none by default.
+  // Name shadowing (docs/design/override-name-shadowing ARCH §6.2) removed disabledOverrides with the v1 overrides.
   // Amended by M3 (docs/design/connector-mcp-qr §3.3): the optional phone section, every field unset by default.
-  row(sdk, 'IX-SET-01', 'EP (settings schema and defaults)', `the settings hold exactly tokens, approval, ${SURFACE.settings.disabledOverrides}, ${PHONE_SETTINGS.section}, ${Object.keys(RELAYED.kept).join(', ')}; limits retain their defaults, ${SURFACE.settings.disabledOverrides} is [], ${PHONE_SETTINGS.fields.join(' / ')} unset; no ${REQUESTS} section`, async () => {
+  row(sdk, 'IX-SET-01', 'EP (settings schema and defaults)', `the settings hold exactly tokens, approval, ${PHONE_SETTINGS.section}, ${Object.keys(RELAYED.kept).join(', ')} (no ${SURFACE.settings.removedDisabledOverrides}); limits retain their defaults, ${PHONE_SETTINGS.fields.join(' / ')} unset; no ${REQUESTS} section`, async () => {
     const w = await world(sdk)
     const { value: v } = await w.settings()
     // approvalPendingPerClient (security review 2026-12-08 F1) joins the kept limits, default 16.
     const kept = { ...RELAYED.kept, approvalPendingPerClient: 16 }
-    assert.deepEqual(Object.keys(v).sort(), [SET.tokens, SET.approval, SURFACE.settings.disabledOverrides, PHONE_SETTINGS.section, ...Object.keys(kept)].sort())
+    assert.deepEqual(Object.keys(v).sort(), [SET.tokens, SET.approval, PHONE_SETTINGS.section, ...Object.keys(kept)].sort())
     for (const [k, d] of Object.entries(kept)) assert.equal(v[k], d, k)
-    assert.deepEqual(v[SURFACE.settings.disabledOverrides], [])
     for (const field of PHONE_SETTINGS.fields) assert.equal(v[PHONE_SETTINGS.section]?.[field], undefined, PHONE_SETTINGS.section + '.' + field)
   })
   row(sdk, 'IX-SET-02', 'EP (removed fields)', `none of ${RELAYED.removed.join(', ')} is a setting; no routing.agentToken (${DECISION_TEXT.q5}); no requests.${REMOVED_REQUESTS.join(' / ')} in the value or the schema (NO-DIRECT-TO-USER part 2, H1, H2)`, async () => {
