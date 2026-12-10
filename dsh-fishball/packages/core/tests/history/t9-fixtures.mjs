@@ -176,9 +176,7 @@ const SINK = Object.freeze({ note() {} })
  * - seed: stage the T1 manager fixture and point chat.json at it before the manager starts (a fresh home);
  * - enabled(live) (rotation only, default true), faults (rotation only), durablePort (spyFs options for
  *   durable.js's fs port), storeWrap(store) (a SessionStore decorator), onRequest (the model's request hook);
- * - recover: pass the coordinator's recover() to session.start() (default true, as main/index.js does);
- * - filesWrap(files), portWrap(port) (rotation only): decorators of the journal store and the session port the
- *   coordinator gets (a fault after a real write, e.g. a failed read-back after the rename).
+ * - recover: pass the coordinator's recover() to session.start() (default true, as main/index.js does).
  */
 export class T9Process {
   static async open(home, options = {}) {
@@ -221,9 +219,9 @@ export class T9Process {
       for (const participant of this.participants) registry.register(participant)
       this.faultLog = []
       this.coordinator = M.rotation.createRotation({
-        files: options.filesWrap ? options.filesWrap(this.port.files) : this.port.files,
+        files: this.port.files,
         durable: options.durablePort ? M.durable.createDurableFiles(spyFs(options.durablePort).port) : M.durable.createDurableFiles(),
-        store: this.store, manager: options.portWrap ? options.portWrap(this.port) : this.port, registry,
+        store: this.store, manager: this.port, registry,
         fence: M.fence.createFence({ lockFile: home.lockFile, store: this.store, registry }),
         query: ctx.get(T9.services.query),
         projections: () => ctx.sessions.messageProjections,
