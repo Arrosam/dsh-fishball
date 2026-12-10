@@ -1,34 +1,42 @@
 /**
- * Phone pairing (docs/design/connector-mcp-qr; owner decisions Q1–Q7, 2026-12-09), the connector
- * side: the Phone settings as the page shows them, and the supervised tunnel's plan.
+ * Phone pairing, the connector side: M3's Phone settings and supervised tunnel (docs/design/connector-mcp-qr
+ * README), and the zero-config pairing that replaced its QR (zero-config-pairing.md): the phone link
+ * (LAN listener + relay), one-time codes and QR v2.
  *
- * `createPhone({readSettings, tokens, hostTrust, listener, tunnel})` →
- * - `state()`: the settings page's `phone` block: the Public MCP URL and whether it is valid, its
- *   host and whether DSH trusts it (the gate's own rule), whether a credentials file is set,
- *   `reason` (READY_REASON, or null when **Pair phone** is ready) and the tunnel's status;
- * - `sync()`: tells the tunnel what should run now. It is wanted while the Public MCP URL is valid,
- *   a credentials file is set and at least one **enabled phone entry** exists (made by **Pair
- *   phone**, scanned or not: the QR never expires, Q4); C-WIRE calls it after every settings
- *   change, which includes every token list change;
- * - `pair()`: **Pair phone** (owner decisions Q3, Q4): when ready, one new phone entry and its QR
- *   (`{ok: true, entryKey, label, payload, svg, host, dshName}`; the payload carries the token and
- *   the Public MCP URL, no expiry); otherwise `{ok: false, code}` (READY_REASON, or
- *   `operation-failed` when the entry could not be written) and nothing is made;
- * - `close()`: stops the tunnel.
+ * `createPhone({readSettings, tokens, hostTrust, listener, tunnel, link, codes, dshName, logger})` →
+ * - `state()`: the settings page's `phone` block: M3's Public MCP URL judgement and tunnel status
+ *   (the Phone card), plus `connection` (CONNECTION_MODE), `relay` (whether a relay URL is usable),
+ *   `link` (the phone link's status) and `pairings` (the codes, ./codes.js `list`);
+ * - `sync()`: the tunnel follows M3's plan; the phone link is open while an **enabled phone entry**
+ *   exists or a code can still be used, in the connection mode's shape (design §3.1, §6.3). C-WIRE
+ *   calls it after every settings change (every token list change included) and when a code expires;
+ * - `pair()`: **Pair phone**, always available (design §2): opens the link, issues a one-time code
+ *   and draws QR v2: `{ok: true, pairingId, payload, svg, expiresAt, endpoints, dshName}`; or
+ *   `{ok: false, code}`: `no-endpoint` (nothing the mode can list), `operation-failed` (the link or
+ *   the QR failed). No token entry is made here: the exchange makes it (./exchange.js);
+ * - `close()`: stops the tunnel and the link.
  */
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { HOSTS, PATHS, TOKEN_VALUE } from '../../mcp-schema/index.js'
+import { HOSTS, PATHS } from '../../mcp-schema/index.js'
 import { diagnosticOf } from '../errors.js'
-import { HOME_PREFIX, LOG, ORIGIN_SERVICE, PAIR_FAILED, READY_REASON, TOKEN_ENCODING, TUNNEL } from './constants.js'
+import { CONNECTION_MODE, HOME_PREFIX, LOG, ORIGIN_SERVICE, PAIR_FAILED, PAIR_REFUSAL, READY_REASON, RELAY, TUNNEL } from './constants.js'
 import { parsePublicMcpUrl, settingText } from './public-url.js'
 import { loadQrRenderer, pairingPayload } from './qr.js'
+import { isRelayUrl } from './relay.js'
 
 export { parsePublicMcpUrl } from './public-url.js'
 export { createTunnel } from './tunnel.js'
 export { createPhoneRedemption } from './redeem.js'
 export { pairingPayload, qrSvg } from './qr.js'
-export { READY_REASON, TUNNEL_REASON, TUNNEL_STATE } from './constants.js'
+export { CONNECTION_MODE, LINK_STATE, PAIRING_STATE, PAIR_REFUSAL, READY_REASON, TUNNEL_REASON, TUNNEL_STATE } from './constants.js'
+export { openPhoneIdentity } from './identity.js'
+export { createPairingCodes } from './codes.js'
+export { createPairingExchange } from './exchange.js'
+export { createMdnsResponder } from './mdns.js'
+export { createRelayLink, isRelayUrl } from './relay.js'
+export { createPhoneLink } from './link.js'
+export { createRequestMarks, phoneAwareGate } from './gate.js'
 
 /**
  * The exact paths the tunnel publishes (design §3.2): the MCP endpoint, the token endpoint, the QR
@@ -41,9 +49,6 @@ export const PHONE_PATHS = Object.freeze([
   PATHS.protectedResourcePrefix + PATHS.mcp,
   PATHS.authorizationServerPrefix + PATHS.issuer,
 ])
-
-/** A token-shaped stand-in (TOKEN_VALUE's prefix and length) for the trial QR of `pair()`. */
-const STAND_IN_TOKEN = TOKEN_VALUE.generatedPrefix + Buffer.alloc(TOKEN_VALUE.generatedBytes).toString(TOKEN_ENCODING)
 
 /** A credentials path, with a leading `~/` under the home folder (cloudflared's own place for it). */
 const credentialsPath = (text) => (text.startsWith(HOME_PREFIX) ? join(homedir(), text.slice(HOME_PREFIX.length)) : text)
@@ -61,15 +66,17 @@ export function originService({ host, port, secure }) {
 }
 
 /**
- * @param deps.readSettings - `() => {phone: {publicMcpUrl, tunnelCredentialsFile, cloudflared}}` (src/settings `read`)
+ * @param deps.readSettings - `() => {phone: {publicMcpUrl, tunnelCredentialsFile, cloudflared, connection, relayUrl}}` (src/settings `read`)
  * @param deps.tokens - the token registry (`list`: entries with `phone` and `enabled`)
  * @param deps.hostTrust - `(authority) => boolean`, the gate's Host rule (src/mcp/http `createHostTrust`)
  * @param deps.listener - `() => {host, port, secure}`: DSH's web listener now
  * @param deps.tunnel - ./tunnel.js `createTunnel(...)`
+ * @param deps.link - ./link.js `createPhoneLink(...)`
+ * @param deps.codes - ./codes.js `createPairingCodes(...)`
  * @param deps.dshName - `() => string`: the DSH base name (the approval page's), shown by the app
  * @param deps.logger - `{warn}`
  */
-export function createPhone({ readSettings, tokens, hostTrust, listener, tunnel, dshName, logger }) {
+export function createPhone({ readSettings, tokens, hostTrust, listener, tunnel, link, codes, dshName, logger }) {
   /** The Phone settings, judged now. */
   function settingsNow() {
     const { publicMcpUrl, tunnelCredentialsFile, cloudflared } = readSettings().phone
@@ -98,33 +105,41 @@ export function createPhone({ readSettings, tokens, hostTrust, listener, tunnel,
     })
   }
 
-  /** Resolves once the tunnel follows the plan; rejects (nothing changed) when the settings cannot be read. */
-  const sync = async () => tunnel.configure(plan())
+  /** The connection mode and the usable relay URL (the setting, else the built-in default; null: none). */
+  function linkPlan() {
+    const { connection, relayUrl } = readSettings().phone
+    const url = settingText(relayUrl) ?? RELAY.defaultUrl
+    return Object.freeze({
+      mode: Object.values(CONNECTION_MODE).includes(connection) ? connection : CONNECTION_MODE.auto,
+      relayUrl: isRelayUrl(url) ? url : null,
+    })
+  }
+  const linkWanted = () => hasPhoneEntry() || codes.pending()
+
+  /** Resolves once the tunnel and the link follow the settings; rejects (nothing changed) when they cannot be read. */
+  const sync = async () => { await Promise.all([tunnel.configure(plan()), link.configure(linkWanted() ? linkPlan() : undefined)]) }
+  const failed = (code) => Object.freeze({ ok: false, code })
 
   async function pair() {
-    const now = settingsNow()
-    if (now.reason !== null) return Object.freeze({ ok: false, code: now.reason })
     let draw
-    let created
-    // The drawer is loaded before the entry exists, so a profile without `qrcode` never leaves a
-    // token whose QR nobody saw. The registry logged a failed write with the label; the answer
-    // carries the code only.
+    // The drawer is loaded first, so a profile without `qrcode` issues no code at all.
+    try { draw = await loadQrRenderer() } catch { return failed(PAIR_FAILED) }
+    const issued = codes.issue()
+    // A code that is never shown is dropped, and the link follows (it may close again).
+    const withdraw = (code) => {
+      codes.drop(issued.id)
+      sync().catch((error) => logger.warn(LOG.format, LOG.syncFailed, diagnosticOf(error)))
+      return failed(code)
+    }
+    try { await link.configure(linkPlan()) } catch { return withdraw(PAIR_FAILED) }
+    const endpoints = link.endpoints()
+    if (endpoints.length === 0) return withdraw(PAIR_REFUSAL.noEndpoint)
+    const identity = link.identity()
     const name = dshName()
-    const payloadWith = (token) => pairingPayload({ mcpUrl: now.url.url, token, dshName: name })
-    // A trial QR with a stand-in token of the real token's length: a QR depends only on the
-    // payload's length, so if this draws, the real one does too (a very long DSH name or URL could
-    // exceed a QR's capacity), and no token is ever made whose QR cannot be shown.
-    try {
-      draw = await loadQrRenderer()
-      await draw(payloadWith(STAND_IN_TOKEN))
-    } catch { return Object.freeze({ ok: false, code: PAIR_FAILED }) }
-    try { created = await tokens.createPhone() } catch { return Object.freeze({ ok: false, code: PAIR_FAILED }) }
-    const payload = payloadWith(created.value)
-    const svg = await draw(payload)
-    // The registry's write already fired a settings change, which syncs the tunnel; this one only
-    // makes sure, and is not awaited, so the answer never waits behind a tunnel stop.
-    sync().catch((error) => logger.warn(LOG.format, LOG.syncFailed, diagnosticOf(error)))
-    return Object.freeze({ ok: true, entryKey: created.entryKey, label: created.label, payload, svg, host: now.url.host, dshName: name })
+    const payload = pairingPayload({ instanceId: identity.instanceId, endpoints, fingerprint: identity.fingerprint, code: issued.code, dshName: name })
+    let svg
+    try { svg = await draw(payload) } catch { return withdraw(PAIR_FAILED) }
+    return Object.freeze({ ok: true, pairingId: issued.id, payload, svg, expiresAt: issued.expiresAt, endpoints, dshName: name })
   }
 
   return Object.freeze({
@@ -132,7 +147,12 @@ export function createPhone({ readSettings, tokens, hostTrust, listener, tunnel,
     pair,
     state() {
       const now = settingsNow()
+      const linkNow = linkPlan()
       return Object.freeze({
+        connection: linkNow.mode,
+        relay: linkNow.relayUrl !== null,
+        link: link.status(),
+        pairings: codes.list(),
         publicMcpUrl: now.raw,
         valid: now.url.valid,
         host: now.url.valid ? now.url.host : null,
@@ -143,6 +163,6 @@ export function createPhone({ readSettings, tokens, hostTrust, listener, tunnel,
         tunnel: tunnel.status(),
       })
     },
-    close: () => tunnel.close(),
+    close: async () => { codes.close(); await Promise.all([tunnel.close(), link.close()]) },
   })
 }

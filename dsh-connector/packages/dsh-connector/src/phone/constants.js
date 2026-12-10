@@ -14,15 +14,19 @@ export const READY_REASON = Object.freeze({
 })
 
 /**
- * The QR payload (design §5.2): a `fishball://` deep link, not `https`, so a camera that opens a
- * browser never puts the token in its history. `v` lets the app refuse a payload it does not know.
+ * The QR payload (docs/design/connector-mcp-qr/zero-config-pairing.md §4): a `fishball://` deep link,
+ * not `https`, so a camera that opens a browser never puts the code in its history. `v` lets the app
+ * refuse a payload it does not know; `eps` is a comma-joined list of `<type>@<address>` items.
  */
 export const QR = Object.freeze({
   prefix: 'fishball://pair?',
-  version: '1',
-  field: Object.freeze({ version: 'v', mcp: 'mcp', token: 't', name: 'n' }),
+  version: '2',
+  field: Object.freeze({ version: 'v', id: 'id', endpoints: 'eps', fingerprint: 'fp', code: 'code', name: 'n' }),
   assign: '=',
   join: '&',
+  endpointJoin: ',',
+  typeSeparator: '@',
+  hostPortSeparator: ':',
   /** `qrcode`'s options: an SVG string, error correction M (15 %, enough for a screen). */
   options: Object.freeze({ type: 'svg', errorCorrectionLevel: 'M' }),
 })
@@ -144,10 +148,139 @@ export const TUNNEL_REASON = Object.freeze({
   config: 'config-unwritable',
 })
 
+// ---------------------------------------------------------------------------------------------
+// Zero-config pairing (docs/design/connector-mcp-qr/zero-config-pairing.md; owner 2026-12-10:
+// LAN direct + relay planned together, the connection user-selectable, nothing to configure).
+// ---------------------------------------------------------------------------------------------
+
+/** The `phone.connection` setting (design §6.3): which endpoints the QR lists and which links run. */
+export const CONNECTION_MODE = Object.freeze({ auto: 'auto', lan: 'lan', internet: 'internet' })
+/** Modes per link: the LAN bind (+ mDNS) and the relay link each run only in these. */
+export const MODE_USES = Object.freeze({
+  lan: Object.freeze([CONNECTION_MODE.auto, CONNECTION_MODE.lan]),
+  relay: Object.freeze([CONNECTION_MODE.auto, CONNECTION_MODE.internet]),
+})
+
+/** An endpoint of the QR's `eps` list: `<type>@<address>` (design §4). */
+export const ENDPOINT_TYPE = Object.freeze({ lan: 'lan', relay: 'relay' })
+
+/**
+ * The one-time pairing code (design §5): 128 random bits; valid for `ttlMs` (the owner's range was
+ * 2–5 min: the upper end, since installing the app may come first); a paired code stays listed for
+ * `pairedVisibleMs` so the open dialog's 1 s poll always sees "paired".
+ */
+export const PAIR_CODE = Object.freeze({ bytes: 16, encoding: 'base64url', ttlMs: 300000, pairedVisibleMs: 300000, digest: 'sha256' })
+export const PAIRING_STATE = Object.freeze({ waiting: 'waiting', paired: 'paired' })
+/** Why **Pair phone** made no code: no endpoint the connection mode can list (design §6.3). */
+export const PAIR_REFUSAL = Object.freeze({ noEndpoint: 'no-endpoint' })
+
+/** The exchange's form fields and answer fields (design §5). */
+export const EXCHANGE_FIELD = Object.freeze({ code: 'code', clientSecret: 'client_secret' })
+/** The exchange's refusal descriptions (OAuth `error_description`). */
+export const EXCHANGE_REFUSAL = Object.freeze({ idTaken: 'id-taken' })
+
+/**
+ * The phone's identity (design §3.2): one record in the connector's own storage domain. The key is
+ * ECDSA P-256; the certificate is self-signed and valid "forever" (RFC 5280 §4.1.2.5's 99991231235959Z):
+ * the phone pins the key, never the dates or a host name.
+ */
+export const IDENTITY = Object.freeze({
+  domain: 'dsh_connector_phone',
+  version: 1,
+  layout: 'per-record',
+  table: 'identity',
+  recordKey: 'self',
+  keyType: 'ec',
+  curve: 'P-256',
+  commonName: 'fishball',
+  notAfter: '99991231235959Z',
+  /** Bytes of the random serial number (positive: the top bit is cleared). */
+  serialBytes: 16,
+  signHash: 'sha256',
+  fingerprintHash: 'sha256',
+  fingerprintEncoding: 'base64url',
+  privateExport: Object.freeze({ type: 'pkcs8', format: 'pem' }),
+  spkiExport: Object.freeze({ type: 'spki', format: 'der' }),
+})
+
+/**
+ * The phone listener (design §3.1, §3.3): all IPv4 interfaces; the OS picks the first port; the
+ * relay's virtual host `<instance id><virtualHostSuffix>` (`.invalid` never resolves, RFC 2606);
+ * the addresses are re-read every `addressRefreshMs` (Node has no address-change event).
+ */
+export const PHONE_LISTENER = Object.freeze({
+  bindHost: '0.0.0.0',
+  anyPort: 0,
+  addressRefreshMs: 10000,
+  virtualHostSuffix: '.fishball.invalid',
+  family: 'IPv4',
+  portInUse: 'EADDRINUSE',
+  listeningEvent: 'listening',
+  errorEvent: 'error',
+  /** A relay stream joins the server as one more connection (tls.Server accepts any Duplex). */
+  connectionEvent: 'connection',
+})
+/** The LAN bind's, mDNS's and the relay link's states as the settings page shows them. */
+export const LINK_STATE = Object.freeze({ off: 'off', starting: 'starting', on: 'on', failed: 'failed', unavailable: 'unavailable' })
+
+/** mDNS / DNS-SD (RFC 6762, 6763; design §3.5). TTLs are RFC 6762 §10's recommendations. */
+export const MDNS = Object.freeze({
+  group: '224.0.0.251',
+  port: 5353,
+  socketType: 'udp4',
+  multicastTtl: 255,
+  serviceType: '_fishball._tcp.local',
+  instancePrefix: 'fishball-',
+  localSuffix: '.local',
+  txt: Object.freeze({ version: 'v', id: 'id' }),
+  txtAssign: '=',
+  hostTtlS: 120,
+  otherTtlS: 4500,
+  goodbyeTtlS: 0,
+  announceCount: 2,
+  announceGapMs: 1000,
+  type: Object.freeze({ a: 1, ptr: 12, txt: 16, srv: 33, any: 255 }),
+  classIn: 1,
+  cacheFlush: 0x8000,
+  /** QU bit of a question's class (RFC 6762 §5.4), masked off before comparing the class. */
+  unicastResponse: 0x8000,
+  responseFlags: 0x8400,
+  queryFlagMask: 0x8000,
+  headerBytes: 12,
+  pointerMask: 0xc0,
+  pointerOffsetMask: 0x3fff,
+  maxPointerHops: 16,
+  labelSeparator: '.',
+  messageEvent: 'message',
+})
+
+/**
+ * The relay link (design §6.4). `defaultUrl` is empty until the Fishball relay service is deployed
+ * (design O2): until then a relay runs only with `phone.relayUrl` set.
+ */
+export const RELAY = Object.freeze({
+  defaultUrl: '',
+  schemes: Object.freeze(['wss:']),
+  path: Object.freeze({ host: '/v1/host', accept: '/v1/accept', connect: '/v1/connect' }),
+  query: Object.freeze({ id: 'id', stream: 'stream' }),
+  message: Object.freeze({ challenge: 'challenge', hello: 'hello', ready: 'ready', open: 'open' }),
+  field: Object.freeze({ type: 't', nonce: 'nonce', spki: 'spki', sig: 'sig', stream: 'stream' }),
+  signedPrefix: 'fishball-relay-host-v1:',
+  signedSeparator: ':',
+  binaryType: 'arraybuffer',
+  backoff: Object.freeze({ firstMs: 1000, factor: 2, maxMs: 60000 }),
+  /** A relay base URL must not carry a comma: it is one item of the QR's comma-joined list. */
+  forbiddenChar: ',',
+})
+
 /** Log lines (`logger.warn(LOG.format, line, code)`): codes only, never a path, a host or cloudflared output. */
 export const LOG = Object.freeze({
   format: '%s (%s)',
   tunnelDown: 'phone tunnel: cloudflared is not running; retrying',
   cleanupFailed: 'phone tunnel: removing the generated config failed',
   syncFailed: 'phone pairing: the tunnel could not follow the new phone entry',
+  lanFailed: 'phone listener: the LAN bind failed',
+  mdnsFailed: 'phone listener: mDNS is unavailable',
+  relayDown: 'phone relay: the link is down; retrying',
+  exchangeRollbackFailed: 'phone pairing: removing the entry of a failed exchange failed',
 })
