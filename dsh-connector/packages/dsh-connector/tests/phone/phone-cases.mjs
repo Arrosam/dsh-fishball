@@ -11,7 +11,7 @@
  * - pair() and the QR payload: superseded by zero-config pairing (zero-config-pairing.md §2, §4): Pair phone no
  *   longer needs readiness, makes no token entry and draws QR v2; see zcp-phone-cases.mjs and zcp-codes-cases.mjs.
  *   The readiness rows stay: the M3 tunnel card (Advanced → Phone) still shows them; they gate nothing.
- * - qr.js: the SVG is the qrcode drawing of exactly the payload (skipped when this checkout lacks qrcode).
+ * - qr.js: the SVG is the qrcode drawing of exactly the payload (fails when this checkout lacks qrcode).
  * Level: unit over src/phone/index.js and src/phone/qr.js with fake ports (fakes.mjs).
  */
 import assert from 'node:assert/strict'
@@ -21,7 +21,7 @@ import { caseTest } from 'dsh-connector-test-helpers/cases'
 import { FIXTURE, PAIRING, PHONE_PATH_LIST, PHONE_STATE_KEYS, PUBLIC_URL, READY_REASON, TUNNEL_STATE } from './constants.mjs'
 import { phoneDeps } from './fakes.mjs'
 import { fakeLink, idleCodes } from './zcp-fakes.mjs'
-import { qrcodeMissing } from './zcp-subject.mjs'
+import { requireQrcode } from './zcp-subject.mjs'
 import { makePhone, phoneModule, qrModule } from './subject.mjs'
 
 const ID = Object.freeze({
@@ -138,9 +138,8 @@ export function registerPhoneCases(sdk) {
   }
 
   // ---------------------------------------------------------------- qr.js (the drawing)
-  const qrRow = (part, title, fn) => caseTest(sdk, ID.qr, part, title, async (t) => {
-    const reason = await qrcodeMissing()
-    if (reason) { t.skip(reason); return }
+  const qrRow = (part, title, fn) => caseTest(sdk, ID.qr, part, title, async () => {
+    await requireQrcode()
     await fn()
   })
   qrRow('svg', 'qrSvg(payload) resolves the qrcode SVG (error correction M) of exactly the payload', async () => {

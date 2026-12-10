@@ -3,8 +3,8 @@
  * pair(), state() and sync() over a fake phone link and the real pairing codes.
  *
  * - pair(): Use Case (main: a QR v2 of the link's endpoints and identity, no token entry made; E1 no endpoint;
- *   E2 the link fails; E3 no QR renderer). Rows that draw a QR need the qrcode package and are skipped with the
- *   reason when this checkout lacks it; E3 is the row that runs exactly then.
+ *   E2 the link fails; E3 no QR renderer). Rows that draw a QR need the pinned qrcode package and fail the run when
+ *   this checkout lacks it; E3 is the row that runs exactly then.
  * - state(): Equivalence Partitioning on phone.connection (each mode / missing / invalid) and phone.tunnelHostname ×
  *   the credentials file (valid / padded upper case / invalid / unset; credentials set / not); state().link.relay by
  *   Decision Table over the link's relay × the tunnel's state; state().pairings passes the codes' answer through.
@@ -22,7 +22,7 @@ import { fakeTime, phoneDeps, recordingLogger } from './fakes.mjs'
 import { FIXTURE, PAIRING, PHONE_PATH_LIST, TUNNEL_STATE } from './constants.mjs'
 import { CODE, ENDPOINT, HOSTNAME, LINK, MODE, PAIR_ANSWER, QR2, TUNNEL_LINK, TUNNEL_ORIGIN, ZCP_SETTINGS, ZF } from './zcp-constants.mjs'
 import { fakeLink } from './zcp-fakes.mjs'
-import { qrcodeMissing, zcp } from './zcp-subject.mjs'
+import { qrcodeMissing, requireQrcode, zcp } from './zcp-subject.mjs'
 
 const ID = Object.freeze({
   pair: 'ZCP-PHONE-UC-01', mode: 'ZCP-PHONE-EP-01', relay: 'ZCP-PHONE-EP-02', pass: 'ZCP-PHONE-EP-03', sync: 'ZCP-PHONE-DT-01',
@@ -54,11 +54,9 @@ async function phoneWorld(sdk, { phone = {}, entries = [], endpoints, origin, li
 const lastPlan = (env) => env.link.plans.filter(Boolean).at(-1)
 
 export function registerPhoneZcpCases(sdk) {
-  const qrNeeded = async (t) => { const reason = await qrcodeMissing(); if (reason) t.skip(reason); return reason !== undefined }
-
   // ---------------------------------------------------------------- pair()
-  caseTest(sdk, ID.pair, 'main', 'nothing configured (empty phone settings, no entries): {ok, pairingId, payload, svg, expiresAt, endpoints, dshName}; payload = QR v2 of the link identity, its endpoints and a fresh code; expiresAt = now + 5 min; no token entry; the code is listed waiting; the link is open', async (t) => {
-    if (await qrNeeded(t)) return
+  caseTest(sdk, ID.pair, 'main', 'nothing configured (empty phone settings, no entries): {ok, pairingId, payload, svg, expiresAt, endpoints, dshName}; payload = QR v2 of the link identity, its endpoints and a fresh code; expiresAt = now + 5 min; no token entry; the code is listed waiting; the link is open', async () => {
+    await requireQrcode()
     const env = await phoneWorld(sdk)
     const answer = await env.phone.pair()
     assert.deepEqual(Object.keys(answer).sort(), [...PAIR_ANSWER.keys].sort())
@@ -73,23 +71,23 @@ export function registerPhoneZcpCases(sdk) {
     assert.equal(lastPlan(env).mode, MODE.auto)
     assert.equal(env.link.open(), true)
   })
-  caseTest(sdk, ID.pair, 'A1 two presses', 'two presses: two pending codes, two different payloads', async (t) => {
-    if (await qrNeeded(t)) return
+  caseTest(sdk, ID.pair, 'A1 two presses', 'two presses: two pending codes, two different payloads', async () => {
+    await requireQrcode()
     const env = await phoneWorld(sdk)
     const [a, b] = [await env.phone.pair(), await env.phone.pair()]
     assert.notEqual(a.payload, b.payload)
     assert.notEqual(a.pairingId, b.pairingId)
   })
-  caseTest(sdk, ID.pair, 'E1 no endpoint', 'the link has no endpoint for the mode: {ok: false, code: no-endpoint}; no code stays pending; the link is closed again (no phone entry)', async (t) => {
-    if (await qrNeeded(t)) return
+  caseTest(sdk, ID.pair, 'E1 no endpoint', 'the link has no endpoint for the mode: {ok: false, code: no-endpoint}; no code stays pending; the link is closed again (no phone entry)', async () => {
+    await requireQrcode()
     const env = await phoneWorld(sdk, { endpoints: [] })
     assert.deepEqual(await env.phone.pair(), { ok: false, code: PAIR_ANSWER.noEndpoint })
     await settle()
     assert.equal(env.codes.pending(), false)
     assert.equal(env.link.open(), false)
   })
-  caseTest(sdk, ID.pair, 'E2 link fails', 'the link cannot be configured: {ok: false, code: operation-failed}; no code stays pending', async (t) => {
-    if (await qrNeeded(t)) return
+  caseTest(sdk, ID.pair, 'E2 link fails', 'the link cannot be configured: {ok: false, code: operation-failed}; no code stays pending', async () => {
+    await requireQrcode()
     const env = await phoneWorld(sdk)
     env.link.failConfigure = true
     assert.deepEqual(await env.phone.pair(), { ok: false, code: PAIR_ANSWER.operationFailed })
@@ -240,8 +238,8 @@ export function registerPhoneZcpCases(sdk) {
       assert.equal(env.tunnel.configures.at(-1), undefined)
     })
   }
-  caseTest(sdk, ID.pair, 'pair opens the tunnel', 'nothing paired yet, the tunnel set up: pair() configures the tunnel with the origin rule (Pair phone reaches the phone over the internet too)', async (t) => {
-    if (await qrNeeded(t)) return
+  caseTest(sdk, ID.pair, 'pair opens the tunnel', 'nothing paired yet, the tunnel set up: pair() configures the tunnel with the origin rule (Pair phone reaches the phone over the internet too)', async () => {
+    await requireQrcode()
     const env = await phoneWorld(sdk, { phone: SET_UP, origin: ORIGIN })
     assert.equal((await env.phone.pair()).ok, true)
     await settle()

@@ -211,6 +211,8 @@ export const PAIRING = Object.freeze({
   defaultProgram: 'cloudflared',
   homePrefix: '~/',
   qrcode: 'qrcode',
+  /** Why a QR row fails when qrcode does not resolve (a test-run failure, never a skip: see zcp-subject.mjs requireQrcode). */
+  qrcodeNotInstalled: 'the pinned dependency qrcode is not installed in this checkout: run npm install',
 })
 
 /** The redemption endpoint (design §5.3). */

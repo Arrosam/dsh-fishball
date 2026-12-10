@@ -3,8 +3,8 @@
  * at all, and the "phone" (this test, over pinned TLS to an endpoint of the QR) runs the design's app contract (§8):
  * the exchange on the phone listener, client_credentials renewal, the MCP endpoint with the bearer; the phone listener
  * serves nothing else (the Web GUI and the settings routes are 404 there); DSH's own listener has no exchange route.
- * Use Case (main flow and its refusals; R9 2026-12-11: id-taken judged by the pair store, also in a race). The rows that need a drawn QR are skipped with the reason when this checkout
- * lacks the qrcode package (the pair route then cannot answer a QR).
+ * Use Case (main flow and its refusals; R9 2026-12-11: id-taken judged by the pair store, also in a race). The rows that need a drawn QR fail the run when this checkout
+ * lacks the pinned qrcode package (the pair route then cannot answer a QR).
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -14,7 +14,7 @@ import { scenario } from 'dsh-connector-test-helpers/connector-world/world'
 import { until } from 'dsh-connector-test-helpers/wait'
 import { FAILURE_LIMIT, FIXTURE, HTTP, PAIR_ROUTE, PHONE_SETTINGS, TOKEN_VALUE, WIRE } from './constants.mjs'
 import { CODE, ENDPOINT, EXCHANGE, HTTP_STATUS, OAUTH_ERROR, PATHS, QR2, ZF } from './zcp-constants.mjs'
-import { qrcodeMissing } from './zcp-subject.mjs'
+import { requireQrcode } from './zcp-subject.mjs'
 import { pinnedRequest } from './zcp-tls.mjs'
 
 const ID = 'ZCP-WIRE-UC-01'
@@ -55,10 +55,9 @@ const exchange = (qr, clientId, code = qr.code) => {
 
 export function registerZcpWireCases(sdk) {
   const row = (part, title, fn) => test(caseName(sdk, ID, part, title), T, fn)
-  /** A row that needs the pair route to draw a QR: skipped with the reason when qrcode is missing. */
+  /** A row that needs the pair route to draw a QR: fails when qrcode is missing. */
   const qrRow = (part, title, fn) => row(part, title, async (t) => {
-    const reason = await qrcodeMissing()
-    if (reason) { t.skip(reason); return }
+    await requireQrcode()
     await fn(t)
   })
 
