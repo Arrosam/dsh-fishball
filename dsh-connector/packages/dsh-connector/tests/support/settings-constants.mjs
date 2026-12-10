@@ -103,7 +103,7 @@ export const PAGE = Object.freeze({
   /** A long group shows this many rows before "Show {n} more" (design mockup.js UNUSED_SHOWN). */
   groupShown: 4,
   path: Object.freeze({
-    port: Object.freeze(['approval', 'port']), dshName: Object.freeze(['approval', 'dshName']), disabledOverrides: Object.freeze(['disabledOverrides']),
+    port: Object.freeze(['approval', 'port']), dshName: Object.freeze(['approval', 'dshName']),
     publicMcpUrl: Object.freeze(['phone', 'publicMcpUrl']), tunnelCredentialsFile: Object.freeze(['phone', 'tunnelCredentialsFile']), cloudflared: Object.freeze(['phone', 'cloudflared']),
   }),
   limits: Object.freeze(['maxQueuedInputs', 'argumentExcerptBytes', 'maxMessageBytes', 'readSessionMessages', 'readSessionBytes']),
@@ -132,9 +132,32 @@ export const WORD = Object.freeze({
   patrol: 'Patrol interval', judgeTime: 'Judgement time limit', msgs: 'Messages per check', bytes: 'Bytes per check',
   /** "Supervise new sessions" (the owner, 2026-12-09) replaced "Supervise all starts" and the "Default scope" row, which is never shown. */
   superviseAll: 'Supervise new sessions', superviseAllZh: '监督新会话', removedScope: 'Default scope', judgeModel: 'Judge model',
+  /** The tip under name shadowing (docs/design/override-name-shadowing UI.md §3, "proposed"). */
   superviseAllTip: Object.freeze({
-    en: "On: sessions an agent starts with the connector's session_start and manages are supervised, with title and message as purpose. Handed-over sessions and sessions started in DSH are not. Default on.",
-    zh: '开启：agent 通过 connector 的 session_start 启动并管理的会话受监督，以标题和消息为目的；移交的会话和在 DSH 中启动的会话不受监督。默认开启。',
+    en: "On: agents' session_start is Watchdog's. It starts the session as the built-in one does and supervises it, with title and message as purpose. Handed-over sessions and sessions started in DSH are not supervised. Default on.",
+    zh: '开启：agent 使用的 session_start 是 Watchdog 的。它像内置的一样启动会话，并以标题和消息为目的监督该会话；移交的会话和在 DSH 中启动的会话不受监督。默认开启。',
+  }),
+  /** The Tool overrides tab under name shadowing (UI.md §2.2, §2.4): read-only groups of a built-in tool's registrations. */
+  overrides: Object.freeze({
+    purpose: Object.freeze({
+      en: "Plugin tools registered under a built-in tool's name. Only the last registered is exposed.",
+      zh: '以内置工具同名注册的插件工具。只暴露最后注册的一个。',
+    }),
+    state: Object.freeze({
+      active: Object.freeze({ en: 'Active', zh: '生效' }),
+      shadowed: Object.freeze({ en: 'Shadowed', zh: '被遮蔽' }),
+      quarantined: Object.freeze({ en: 'Quarantined', zh: '已隔离' }),
+    }),
+    builtIn: Object.freeze({ en: 'Built in', zh: '内置' }),
+    /** The Built in row's sub line: the connector's own package label. */
+    builtInSub: 'dsh-connector',
+    none: Object.freeze({ en: 'No overrides', zh: '没有覆盖' }),
+    /** Removed by UI.md §2.4 / D2: the v1 tab purpose, the card's purpose line and the Mode tag. */
+    removed: Object.freeze([
+      "Plugins that hook the connector's built-in tools. Switch one off to skip it.",
+      'Each plugin hook on a connector tool, with its own switch.',
+      'Mode',
+    ]),
   }),
   metadataUrl: 'Client metadata URL', port: 'Port', dshName: 'DSH name',
   invalid: Object.freeze({ range: (min, max) => min + '–' + max, n1: '≥ 1', useHttps: 'Use https', notUrl: 'Not a URL', noUser: 'No user or password' }),
