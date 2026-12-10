@@ -133,20 +133,13 @@ export function createDurableFiles(fs = nodeFs, { root } = {}) {
     }
   }
 
-  /**
-   * Move exactly the current pointer aside; put it back unless it is `expected`. A rename that reports an error may still
-   * have moved it, so the pointer is put back then too (I2: nothing reads an absent pointer).
-   */
+  /** Move exactly the current pointer aside; put it back unless it is `expected`. */
   async function takeAside(file, aside, expected) {
-    try {
-      await fs.rename(file, aside)
-    } catch (error) {
-      if (isMissing(error)) throw moved(error)
-      await restore(file, () => linkBack(aside, file), error)
-    }
+    try { await fs.rename(file, aside) } catch (error) { throw isMissing(error) ? moved(error) : error }
     const current = await readJson(aside).catch(() => undefined)
     if (isDeepStrictEqual(current, expected)) return
-    await restore(file, () => linkBack(aside, file), moved())
+    await linkBack(aside, file)
+    throw moved()
   }
 
   /**
@@ -177,7 +170,7 @@ export function createDurableFiles(fs = nodeFs, { root } = {}) {
     } catch (failed) {
       throw new HistoryError(HISTORY.logCode.pointerUnknown, undefined, failed)
     }
-    throw cause instanceof HistoryError ? cause : new HistoryError(HISTORY.logCode.publishFailed, undefined, cause)
+    throw new HistoryError(HISTORY.logCode.publishFailed, undefined, cause)
   }
 
   /** After a crash between the aside rename and the link (§2.10 I2): no `file`, so its aside copy is linked back. */
