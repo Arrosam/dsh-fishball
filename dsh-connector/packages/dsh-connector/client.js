@@ -210,6 +210,8 @@ window.__ModuleLoader__.load({
       hostedTitle: 'Fishball',
       rename: 'Rename',
       idPrefix: 'ID:',
+      // Marks the Sidebar row's token label as auxiliary: the row is named by its sidebar button (the owner, 2026-12-10).
+      tokenPrefix: 'Token:',
       saveFailed: 'The settings were not saved.',
       stateFailed: 'The connector\'s status could not be read ({code}).',
       quickAccessClearFailed: 'Could not restore the Fishball URL.',
@@ -259,6 +261,7 @@ window.__ModuleLoader__.load({
       hostedTitle: 'Fishball',
       rename: '重命名',
       idPrefix: 'ID:',
+      tokenPrefix: 'Token:',
       saveFailed: '设置没有保存。',
       stateFailed: '无法读取连接器的状态（{code}）。',
       quickAccessClearFailed: '未能恢复 Fishball URL。',
@@ -839,7 +842,8 @@ window.__ModuleLoader__.load({
 
     /**
      * One paired agent's sidebar row: order, the name its sidebar button shows now (the state route's
-     * sidebar `name`, kept live by its poll; the owner, 2026-12-10), the token label, Hosted, the URL its entry opens and its source, Show in
+     * sidebar `name`, kept live by its poll; the owner, 2026-12-10) as its title and accessible name, the token label
+     * only as an aid on the sub line (display name first; the owner, 2026-12-10), Hosted, the URL its entry opens and its source, Show in
      * sidebar, and Edit, which folds open the drawer (display name, Override URL; for the hosted Fishball also the
      * Quick access URL it sent and whether the override wins). Offline agents are dimmed but keep every control.
      */
@@ -884,18 +888,18 @@ window.__ModuleLoader__.load({
       const shownName = sidebar.name ?? (entry?.hosted ? t('hostedTitle') : agentName(t, entry) ?? label)
       const close = () => { staged.discard(); setOpen(false) }
       const save = async () => { if (await staged.submit()) setOpen(false) }
-      const orderButton = ({ step, arrow }, Icon) => h(kit.Button, { type: 'button', size: 'sm', variant: 'ghost', 'aria-label': [kit.copy.label('cn.sidebar.order'), label, arrow].join(SEPARATOR),
+      const orderButton = ({ step, arrow }, Icon) => h(kit.Button, { type: 'button', size: 'sm', variant: 'ghost', 'aria-label': [kit.copy.label('cn.sidebar.order'), shownName, arrow].join(SEPARATOR),
         disabled: page.disabled || position + step < 0 || position + step >= count, onClick: () => move(position, step), style: { height: '16px', padding: 0 } }, h(Icon, { size: 10 }))
       return h('div', { 'data-flip': item.key, [DATA.agent]: item.key },
         h(kit.Item, {
           name: h('span', null, h('span', { style: { display: 'inline-flex', flexDirection: 'column', verticalAlign: 'middle', marginInlineEnd: '8px' } },
             orderButton(MOVE.up, IconChevronUpOutlineRegular), orderButton(MOVE.down, IconChevronDownOutlineRegular)), shownName),
-          sub: label + SEPARATOR + (sidebar.url ?? NO_URL) + SEPARATOR + kit.copy.word(SOURCE_WORD[sidebar.source] ?? SOURCE_WORD.none),
+          sub: t('tokenPrefix') + ' ' + label + SEPARATOR + (sidebar.url ?? NO_URL) + SEPARATOR + kit.copy.word(SOURCE_WORD[sidebar.source] ?? SOURCE_WORD.none),
           dim: entry?.connected !== true,
           tags: entry?.hosted ? h(kit.KitTag, { tone: 'accent' }, kit.copy.word('hosted')) : null,
           end: h(React.Fragment, null,
             entry?.connected ? null : h(kit.StateLine, { tone: GROUP.offline.tone }, kit.copy.label(GROUP.offline.k)),
-            h('span', { className: kit.css.check }, h(kit.Switch, { checked: sidebar.show, label: kit.copy.label('cn.sidebar.show') + SEPARATOR + label, disabled: page.disabled, onChange: (on) => void show(on) }), h(kit.InfoTip, { k: 'cn.sidebar.show' })),
+            h('span', { className: kit.css.check }, h(kit.Switch, { checked: sidebar.show, label: kit.copy.label('cn.sidebar.show') + SEPARATOR + shownName, disabled: page.disabled, onChange: (on) => void show(on) }), h(kit.InfoTip, { k: 'cn.sidebar.show' })),
             h(kit.Button, { type: 'button', size: 'sm', variant: 'outline', 'aria-expanded': open, disabled: page.disabled, onClick: () => (open ? close() : setOpen(true)) }, kit.copy.word('edit'))),
         }),
         h(kit.Collapse, { open },
