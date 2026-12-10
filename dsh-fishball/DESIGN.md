@@ -513,20 +513,6 @@ session as part of this change.
 | Withdraw | Fishball calls unprefixed `ask_user_withdraw({cardId, questionIds?})`, which returns at once with `{ok, cardId, withdrawn, answered, skipped, unknown}`; omitted `questionIds` means every pending question. Withdrawn rows leave the pile live; answered and skipped questions stand and are only reported; a later answer to a withdrawn question is refused `expired` and nothing is delivered. An unknown or foreign cardId is the refusal `unknown-card`. It reaches only Fishball's own question cards. |
 | Boundary | The cards and answers are local to Fishball; there is no new connector tool or protocol change. Managed sessions' questions, plan reviews and permission requests never show in the pile (below). |
 
-### Answering through the composer (the owner, 2026-12-09)
-
-Supersedes "Answer in the pile" and the browser's use of "Deliver the answer" above: the pile no longer marks, batches or sends answers. The answer route stays in core for older pages. Task-board review rows and every other card are unchanged.
-
-| Point | Decision |
-|---|---|
-| Asking | Everything needing the owner's response is an `ask_user` card (persona, "Asking the user"; already the rule). |
-| Open = full page | Rows start collapsed. Opening a question row makes the pile fill DSH's conversation scrollport above the composer seat (`data-fishball-asks-full`); other rows are hidden; the row's own toggle, in the same place, closes it. An amenity's review row still opens in place. |
-| Reply box | DSH's own composer, through the session slot's standard `inputActions`/`useInput`. Opening a question quotes it into the draft (DSH's Quote: `> ` lines); closing it clears a draft that is still only that quote. |
-| Options | An option is a button that adds its label at the end of the draft (after `, ` when the draft already holds an answer; after a range the user selected, never replacing it). Nothing is picked or answered by it; the user edits freely. Decided 2026-12-10 (owner left the choice): the end, because DSH's input face reports no collapsed caret. DSH maps the draft's very end before text that follows a quote chip, so when the draft ends in plain text the page rewrites that last character as itself plus the label. |
-| Counts when sent | Core settles a question only when the owner's own composer message (source `kind: user`, no `principal`) is admitted to the manager and quotes that question's exact text (whitespace-insensitive); the rest of the message is the answer. Several quoted questions get the same answer; a message with only quotes answers nothing. An amenity question is settled through its provider first (`src/asks/composer-reply.js`, `questions.js` `settleReply`). |
-| Approval | A reply that is exactly the approving option's label is recorded as that option and approves (high-risk gate unchanged); an edited reply is free text and approves nothing. |
-| Limits | No Skip button (the user can say so in words). A message removed from DSH's queue before admission answers nothing; the row stays. |
-
 ### Managed-session questions and plan reviews stay with Fishball (2026-11-30)
 
 The user: the English original of a managed session's question must never reach them in Fishball. The 2026-11-28 phase 2 ("rows in the pile", handed to the user by `question_answer` `toUser` or automatically at the end of a Fishball turn) is removed; on 2026-11-30 both copies showed and the English row, answered first, overrode the user's answer to Fishball's own Chinese card. Later the same day the user made it final and extended it to permissions: "Do not allow cards to go directly to the user. Managed sessions' questions can only go to Fishball. Only Fishball may ask the user. Delete ALL code for managed sessions asking the user directly."

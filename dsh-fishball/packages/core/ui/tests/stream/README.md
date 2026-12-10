@@ -15,7 +15,7 @@ are AskCard fixtures (`../support/ask-card.mjs`, packages/core/contracts/ask-car
 | Id | Technique | Expected outcome |
 | --- | --- | --- |
 | HEALTH-ST-00 | ST | No frame, no error → no notice, no stale mark |
-| HEALTH-DT-01 asks | DT (health × lang) | Notice in the asks dock, cards readable, every option of the open row disabled (since 2026-12-09 the options are the row's only controls); Reconnect on closed |
+| HEALTH-DT-01 asks | DT (health × lang) | Notice in the asks dock, cards readable, every choice and the reason box disabled; Reconnect on closed |
 | HEALTH-ST-04 | ST | Asks stale → valid frame re-enables |
 | HEALTH-EP-01 | EP | Not JSON / null / no cards array / an array do not count as fresh |
 | HEALTH-ST-05 | ST | Closed → Reconnect → stale → frame → live |

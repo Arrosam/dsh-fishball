@@ -140,15 +140,17 @@ target's tools are renamed together; an old name is never reused for another tar
 
 For its own clarifications, Fishball calls
 `ask_user({questions: [{id, question, header?, options?: [{label, description?}], multi_select?}]})`.
-`multi_select: true` makes a question multi-choice: the user may pick several options. A camelCase `multiSelect` is refused with a pointer to
+`multi_select: true` makes a question multi-choice: the card shows checkboxes and the answer's
+`selected` lists every ticked label. A camelCase `multiSelect` is refused with a pointer to
 `multi_select`; other unknown fields are dropped.
 The tool persists one local card for the batch and returns `{cardId}` without waiting. These
 cards are the only rows of the Waiting for you pile (core's `asks` page-stream topic). Only the
 Fishball owner can see and answer them. The bounded pile scrolls between its question rows.
-Opening a question makes it fill the page above DSH's composer and quotes it into the composer;
-an option only types its label there. The owner's own sent message that quotes the question
-answers it with the rest of its text (`src/asks/composer-reply.js`; DESIGN.md "Answering through
-the composer").
+Confirm or Skip only marks the answer (the row shows it; it can be changed, or removed with Undo)
+and opens the next unmarked question in the pile, whichever card it belongs to; nothing is sent
+while any question waits. Once every question in the pile is marked, all of Fishball's own cards
+are sent together as ONE message, and the pile's footer button "Send answered questions" sends the
+answers marked so far the same way (the rest stay pending).
 `ask_user_withdraw({cardId, questionIds?})` removes still-pending questions from one of these cards
 at once (omitted `questionIds`: all pending); it reports which were withdrawn, already answered,
 skipped or unknown, and nothing is ever delivered for a withdrawn question.

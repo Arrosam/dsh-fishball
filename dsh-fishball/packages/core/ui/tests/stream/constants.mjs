@@ -17,14 +17,12 @@ export const TIME = Object.freeze({
 export const DOCK = Object.freeze({ slot: 'conversation.input.dock', mountKey: 'fbtest-stream-dock-', root: 'data-fishball-asks' })
 
 /**
- * The cards' question options. Re-baselined by the owner's composer answers (2026-12-09): an open question row's
- * only controls are its options (each types its label into DSH's composer); Skip, Confirm and the answer box are
- * gone, so the cards carry these two options and every one is a control.
+ * Each open question row draws Skip, Confirm and one answer box (the free-text card of ../support/ask-card.mjs).
+ * Re-baselined by R5 (2026-11-30): the permission card's Allow, Reject and reason box are removed.
  */
-export const OPTIONS = Object.freeze([Object.freeze({ label: 'FBTEST Preview' }), Object.freeze({ label: 'FBTEST Stable' })])
-export const CONTROLS_PER_CARD = OPTIONS.length
-/** Live, every option can be used. */
-export const LIVE_ENABLED_PER_CARD = OPTIONS.length
+export const CONTROLS_PER_CARD = 3
+/** Live with nothing chosen: Confirm waits for an answer (ASK-QUESTIONS-DT-01), so Skip and the box are enabled. */
+export const LIVE_ENABLED_PER_CARD = 2
 
 /** Bad `asks` frames (HEALTH-EP-01): text that is not the topic's shape. */
 export const BAD_FRAMES = Object.freeze([['not JSON', '{oops'], ['null', 'null'], ['no cards array', 'cards-not-array'], ['an array', '[]']])

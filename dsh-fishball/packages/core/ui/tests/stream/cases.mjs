@@ -15,14 +15,12 @@
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { ASK, askCards, askFrame } from '../support/ask-card.mjs'
-import { BAD_FRAMES, CONTROLS_PER_CARD, HEALTH, HEALTH_HOOK, LANGS, LIVE_ENABLED_PER_CARD, NOTICE_TEXT, OPTIONS, TIME } from './constants.mjs'
+import { BAD_FRAMES, CONTROLS_PER_CARD, HEALTH, HEALTH_HOOK, LANGS, LIVE_ENABLED_PER_CARD, NOTICE_TEXT, TIME } from './constants.mjs'
 import { dockPage } from './page.mjs'
 
 const show = (v) => JSON.stringify(v)
 /** Bad frame text: a frame whose `cards` is not an array is spelled from the fixture manager. */
 const badText = (raw) => (raw === 'cards-not-array' ? JSON.stringify({ ...askFrame([]), cards: 'x' }) : raw)
-/** `n` own cards whose question offers OPTIONS (the open row's controls). */
-const choiceCards = (n) => askCards(n).map((card) => ({ ...card, questions: card.questions.map((q) => ({ ...q, options: OPTIONS })) }))
 
 /** The page realm's Date and Intl with `forced` as their default locale (F9). */
 function forceDefaultLocale(forced) {
@@ -44,16 +42,12 @@ function forceDefaultLocale(forced) {
 export function registerStreamCases() {
   const noticeOf = (p, among) => p.byHook(HEALTH_HOOK.notice, undefined, among)
   const within = (p) => p.within(p.root())
-  /** The open question row's controls: its option buttons (not the row's own toggle). */
+  /** The open question row's controls: its buttons (Skip, Confirm) and its answer box (R5: no permission choices). */
   const askControls = (p) => {
     const row = p.byHook(ASK.card, undefined, within(p)).find((r) => p.within(r).some((n) => String(n.props[ASK.expanded]) === 'true'))
     const inRow = row ? p.within(row) : []
-    return inRow.filter((n) => n.tag === 'button' && n.props[ASK.expanded] === undefined)
+    return [...inRow.filter((n) => n.tag === 'button' && n.props[ASK.expanded] === undefined), ...inRow.filter((n) => n.tag === 'textarea')]
   }
-  /** Whether a control can be used: neither it nor a fieldset around it is disabled (HTML's disabled fieldset). */
-  const usable = (p, control) => control.props.disabled !== true
-    && !p.nodes().some((n) => n.tag === 'fieldset' && n.props.disabled === true && p.within(n).includes(control))
-  const enabledOf = (p) => askControls(p).filter((n) => usable(p, n))
   async function disclose(p, card) {
     const [root] = p.byHook(ASK.card, card.handle)
     const toggle = p.within(root).find((n) => n.props[ASK.expanded] !== undefined)
@@ -68,15 +62,15 @@ export function registerStreamCases() {
 
   for (const lang of LANGS) {
     for (const [health, closed] of [[HEALTH.stale, false], [HEALTH.closed, true]]) {
-      caseTest('HEALTH-DT-01', `asks ${health} ${lang}`, `(${lang}) ask cards, error ${closed ? 'CLOSED' : 'reconnecting'} → the ${health} notice in the asks dock, [${HEALTH_HOOK.asksStale}=${health}], the cards still readable, every option disabled${closed ? ', Reconnect' : ''}`, async (c) => {
+      caseTest('HEALTH-DT-01', `asks ${health} ${lang}`, `(${lang}) ask cards, error ${closed ? 'CLOSED' : 'reconnecting'} → the ${health} notice in the asks dock, [${HEALTH_HOOK.asksStale}=${health}], the cards still readable, every choice and the reason box disabled${closed ? ', Reconnect' : ''}`, async (c) => {
         const p = await dockPage(c, { lang })
-        const cards = choiceCards(2)
+        const cards = askCards(2)
         await p.deliverAsks(askFrame(cards))
         for (const card of cards) {
           await disclose(p, card)
           const controls = askControls(p)
           assert.equal(controls.length, CONTROLS_PER_CARD)
-          assert.equal(enabledOf(p).length, LIVE_ENABLED_PER_CARD, 'precondition: live controls enabled')
+          assert.equal(controls.filter((n) => n.props.disabled !== true).length, LIVE_ENABLED_PER_CARD, 'precondition: live controls enabled')
         }
         await p.fail(closed)
         const root = p.root()
@@ -95,36 +89,33 @@ export function registerStreamCases() {
           await disclose(p, card)
           const controls = askControls(p)
           assert.equal(controls.length, CONTROLS_PER_CARD, `controls ${controls.length}`)
-          assert.deepEqual(enabledOf(p).map((n) => n.tag), [], 'enabled while ' + health)
+          assert.deepEqual(controls.filter((n) => n.props.disabled !== true).map((n) => n.tag), [], 'enabled while ' + health)
         }
         assert.equal(p.byHook(HEALTH_HOOK.retry, undefined, within(p)).length, closed ? 1 : 0)
       })
     }
   }
-  caseTest('HEALTH-ST-04', 'asks recovery', 'asks stale → a fresh valid frame re-enables the open row\'s options; the notice goes', async (c) => {
+  caseTest('HEALTH-ST-04', 'asks recovery', 'asks stale → a fresh valid frame re-enables Skip and the answer box (Confirm waits for an answer); the notice goes', async (c) => {
     const p = await dockPage(c)
-    const cards = choiceCards(1)
+    const cards = askCards(1)
     await p.deliverAsks(askFrame(cards))
-    // A row starts closed (2026-12-09: only the user's press opens a question).
-    await disclose(p, cards[0])
     await p.fail(false)
     await p.deliverAsks(askFrame(cards))
     assert.deepEqual(noticeOf(p, within(p)), [])
     assert.equal(askControls(p).length, CONTROLS_PER_CARD)
-    assert.equal(enabledOf(p).length, LIVE_ENABLED_PER_CARD)
+    assert.equal(askControls(p).filter((n) => n.props.disabled !== true).length, LIVE_ENABLED_PER_CARD)
   })
   caseTest('HEALTH-EP-01', 'invalid ask frames', 'malformed ask payloads preserve the stale notice and leave a cached question locked', async (c) => {
     const p = await dockPage(c)
-    const cards = choiceCards(1)
+    const cards = askCards(1)
     await p.deliverAsks(askFrame(cards))
-    await disclose(p, cards[0])
     await p.fail(false)
     for (const [label, raw] of BAD_FRAMES) {
       await p.deliverAsksRaw(badText(raw))
       assert.equal(p.byHook(HEALTH_HOOK.notice, HEALTH.stale, within(p)).length, 1, label)
       const controls = askControls(p)
       assert.equal(controls.length, CONTROLS_PER_CARD, label)
-      assert.deepEqual(enabledOf(p), [], label)
+      assert.ok(controls.every((n) => n.props.disabled === true), label)
     }
   })
   caseTest('HEALTH-ST-05', 'asks closed → Reconnect → stale → live', 'asks closed → Reconnect: the notice is stale (not closed) until a frame arrives, then gone', async (c) => {
@@ -166,8 +157,6 @@ export function registerStreamCases() {
       const p = await dockPage(c, { lang, onSandbox: forceDefaultLocale(forced) })
       const [card] = askCards(1)
       await p.deliverAsks(askFrame([card]))
-      // The time is part of an opened row; a row starts closed (2026-12-09).
-      await disclose(p, card)
       const expected = new Date(card.askedAt).toLocaleString(TIME.locale[lang])
       const wrong = new Date(card.askedAt).toLocaleString(forced)
       assert.notEqual(expected, wrong, 'precondition: the two locales write the time differently')

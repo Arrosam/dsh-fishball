@@ -1,31 +1,23 @@
-// Fishball's question cards in the composer dock, with the page stream and answer route scripted.
-//
-// Re-baselined by the owner's composer answers (2026-12-09; DESIGN.md "Answering through the composer"): an opened
-// question takes the whole page above DSH's composer and quotes itself into the draft; its options only type their
-// label at the caret; closing a question clears a draft that is still only its quote; nothing is marked, batched or
-// sent from the pile. The rows of the removed behaviour were retired with it: ASK-QUESTIONS-ST-02/-ST-04/-DT-01 (answer
-// forms, Skip, Send / Skip enablement), ASK-PILE-ST-06 (drafts survive folding), ASK-WITHDRAW-UI-02 (a refused late
-// send), ASK-BATCH-*, ASK-BOX-* (the answer box), ASK-PANEL-*, ASK-MERGED-*, ASK-RETURNED-*, ASK-REFUSAL-*,
-// ASK-FILLER-BVA-01/-EP-02 (sends), ASK-APPROVES-ST-01 (Confirm) and ASK-MULTI-* (radios / checkboxes); ASK-ROWS-ST-02
-// now pins that rows start collapsed. The composer rows are ASK-COMPOSER-* at the end of this file.
+// Fishball's question forms in the composer dock, with the page stream and answer route scripted.
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
+import { after } from 'node:test'
+import { BROWSER as LIVE_BROWSER, chromeBinary } from 'fishball-test-helpers/browser'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { FORM, batch, freeBatch } from 'fishball-test-helpers/manager-question-cards'
+import { FORM, batch, batchAnswers, freeBatch, freeAnswers } from 'fishball-test-helpers/manager-question-cards'
 import { STAND_IN } from 'fishball-test-helpers/dsh-primitives'
-import { byAttr, findAll, textOf, walk } from 'fishball-test-helpers/react-shim'
+import { byAttr, deferred, edit, findAll, textOf, walk } from 'fishball-test-helpers/react-shim'
 import { settle } from 'fishball-test-helpers/scripted-page'
 import { ASK, askCard, askCards, askFrame, removedPermissionCard } from './support/ask-card.mjs'
 import { PAGE_STREAM } from './support/page-stream.mjs'
 import { uiPage } from './support/ui-page.mjs'
+import { asksLive } from './support/asks-live.mjs'
 
 const UI = Object.freeze({
   manager: 'manager-dock', other: 'other-dock',
   when: Date.UTC(2026, 0, 1), post: 'POST', ok: 200,
-  pileTitle: 'Waiting for you',
-  /** The removed answer controls' labels (en): none may be drawn any more (2026-12-09). */
-  removedActions: Object.freeze(['Confirm', 'Skip', 'Send', 'Send answered questions', 'Undo']),
+  pileTitle: 'Waiting for you', send: 'Confirm', skip: 'Skip',
   countLimit: 99, conflict: 409, expired: 'expired', expiredText: 'This request is no longer open.', alert: 'alert',
   /** One-line rows (the user, 2026-11-28): "<session> · <header or question text>". */
   separator: ' · ', ownSession: 'Fishball', kindTag: 'Tag', questionKind: 'Question',
@@ -93,20 +85,15 @@ async function openPage(t, { open = true, storage = STORAGE.working(), answer = 
   })
   const { world } = p
   assert.ok(world.entries(FORM.slot).length > 0, 'question cards belong in the composer permission dock')
-  // Each conversation's own DSH composer (the session slot's input face).
-  const composer = composerOf(world.React)
-  const otherComposer = composerOf(world.React)
-  const mountManager = () => p.mountAll(UI.manager, FORM.slot, { sessionId: FORM.sessionId, ...composer.props })
+  const mountManager = () => p.mountAll(UI.manager, FORM.slot, { sessionId: FORM.sessionId })
   await mountManager()
-  await p.mountAll(UI.other, FORM.slot, { sessionId: FORM.otherSessionId, ...otherComposer.props })
+  await p.mountAll(UI.other, FORM.slot, { sessionId: FORM.otherSessionId })
   const rows = (name = UI.manager) => byAttr(world.entries(FORM.slot).flatMap((_entry, i) => world.shim.treeOf(name + i)), ASK.card)
   const pile = () => {
     const tree = p.tree()
     return { section: byAttr(tree, UI.pile.section)[0], toggle: byAttr(tree, UI.pile.toggle)[0], region: byAttr(tree, UI.pile.rows)[0] }
   }
   const page = {
-    composer,
-    otherComposer,
     rows,
     pile,
     dock: p.tree,
@@ -133,163 +120,6 @@ async function openPage(t, { open = true, storage = STORAGE.working(), answer = 
     answers: (route = FORM.answer) => world.fetches.filter(({ path, method }) => path === route && method === UI.post).map((call) => call.json()),
   }
   return page
-}
-
-/**
- * DSH's Quote in the draft (useInput state.draft, the clipboard projection): every line of the text behind "> ", then
- * ONE space, after which the user's own text continues on the quote's last line (the owner, 2026-12-10).
- */
-const COMPOSER = Object.freeze({ quotePrefix: '> ', newline: '\n', afterQuote: ' ', separator: ', ' })
-/** DSH's published InputState.phase values: 'sending' is an ordinary message awaiting the Host; the rest but 'plain' are slash-command paths. */
-const PHASE = Object.freeze({ plain: 'plain', adjudicating: 'adjudicating', claimed: 'claimed', submitting: 'submitting', sending: 'sending' })
-/** Send-like actions the double records; the pile must call none of them. */
-const NO_SEND_METHODS = Object.freeze(['send', 'submit', 'sendMessage', 'submitDraft'])
-const quoteOf = (text) => text.split(COMPOSER.newline).map((line) => COMPOSER.quotePrefix + line).join(COMPOSER.newline)
-
-/** How DSH's insertQuote answers (EP): accepted, refused (returns false), or throwing. */
-const QUOTE_OUTCOME = Object.freeze({
-  accepted: () => true,
-  refused: () => false,
-  throws: () => { throw new Error('fixture: insertQuote failed') },
-})
-/**
- * DSH's span coordinates ("detect"): every chip, a quote chip or a reference chip, counts as ONE character. The draft
- * (useInput state.draft) is the clipboard projection: a quote chip appears as its full "> " lines text, a reference
- * chip as its occurrence text (useInput state.occurrences, { offset, length } in the draft). `chips` are both kinds,
- * by offset; `detectLength` is the draft's length in detect coordinates, `toClipboard` maps a detect position back
- * to the draft string (the double applies insertText there).
- */
-const byOffset = (chips) => [...chips].sort((a, b) => a.offset - b.offset)
-const detectLength = (draft, chips) => chips.reduce((length, { length: chip }) => length - chip + 1, draft.length)
-function toClipboard(chips, at) {
-  let shift = 0
-  for (const { offset, length } of byOffset(chips)) {
-    if (offset - shift >= at) break
-    shift += length - 1
-  }
-  return at + shift
-}
-/**
- * DSH's captured span (TokenSpan) by default: collapsed at DSH's caret. The caret is where the user's last edit left it
- * (the end after typing, setDraft or insertQuote) and is STALE after a programmatic insertText: it keeps reporting the
- * pre-insert position (seen on dev-1, 2026-12-10). The function gets { at: caret, length: detect length, draftRev }.
- */
-const dshCaret = ({ at, draftRev }) => ({ start: at, end: at, draftRev })
-
-/** Where the quote chips `quotes` (their clipboard texts, in order) lie in `draft`; a text not found is no chip. */
-function locate(draft, quotes) {
-  const found = []
-  let from = 0
-  for (const text of quotes) {
-    const offset = draft.indexOf(text, from)
-    if (offset < 0) continue
-    found.push({ offset, length: text.length })
-    from = offset + text.length
-  }
-  return found
-}
-/** A quote DSH wrote is still a chip when its whole text is followed by the draft's end or white space. */
-const chipBoundary = /^(\s|$)/
-
-/**
- * DSH's session input face as a session slot receives it (inputActions, useInput): a test double that records every
- * call and keeps the draft as DSH does: insertQuote writes a quote chip and one space (unless `quoteOutcome` refuses
- * or throws), captureInsertion returns `caret(view)` in detect coordinates (dshCaret by default: stale after
- * insertText), insertText(text, span) replaces span.start..span.end (detect, mapped back to the draft) with the text,
- * setDraft replaces the draft. Every edit bumps draftRev. `type(text, occurrences, quotes)` is the user editing the
- * draft (caret at its end); `spans` are the spans insertText received, `captured` the spans captureInsertion returned
- * and `lengths` the draft's detect length at each capture.
- * DSH's send pipeline (InputState.phase, default 'plain'): `drive(phase, draft)` moves the phase and, when `draft` is
- * given, the draft too, in one published state ('' clears it as DSH does on an accepted send). The double also offers
- * recording send / submit actions so a case can prove the pile never sends (NO_SEND_METHODS).
- */
-function composerOf(React) {
-  let state = { draft: '', draftRev: 0, occurrences: [], phase: PHASE.plain }
-  let quotes = []
-  let caret = 0
-  const listeners = new Set()
-  const calls = []
-  const spans = []
-  const captured = []
-  const lengths = []
-  const chips = () => byOffset([...quotes, ...state.occurrences])
-  const length = () => detectLength(state.draft, chips())
-  const publish = () => { for (const fn of [...listeners]) fn() }
-  const set = (draft, occurrences, quoteChips, phase = state.phase) => {
-    state = { draft, draftRev: state.draftRev + 1, occurrences, phase }
-    quotes = quoteChips
-    publish()
-  }
-  /** The user's (or DSH's) edit to `text`: quote chips are the given texts, else the quotes DSH wrote still whole in it. */
-  const edit = (text, occurrences, quoteTexts, phase) => {
-    const known = quoteTexts ?? locate(text, quotes.map(({ text: quote }) => quote))
-      .filter(({ offset, length: size }) => chipBoundary.test(text.slice(offset + size))).map(({ offset, length: size }) => text.slice(offset, offset + size))
-    set(text, occurrences, locate(text, known).map((chip) => ({ ...chip, text: text.slice(chip.offset, chip.offset + chip.length) })), phase)
-    caret = length()
-  }
-  const subscribe = (fn) => { listeners.add(fn); return () => listeners.delete(fn) }
-  const double = {
-    calls,
-    spans,
-    captured,
-    lengths,
-    quoteOutcome: QUOTE_OUTCOME.accepted,
-    caret: dshCaret,
-    draft: () => state.draft,
-    phase: () => state.phase,
-    /** Every chip of the current draft (quote and reference chips, clipboard offsets). */
-    chips,
-    /**
-     * The user edits the draft to `text`, holding reference chips at `occurrences` and quote chips whose texts are
-     * `quotes` (default: the quotes DSH wrote that the text still holds whole); the caret ends at the draft's end.
-     */
-    async type(text, occurrences = [], quoteTexts) {
-      edit(text, occurrences, quoteTexts)
-      await settle()
-    },
-    /** DSH publishes `phase`, and the draft `draft` with it when given (its chips kept as `type` keeps them). */
-    async drive(phase, draft) {
-      if (draft === undefined) { state = { ...state, phase }; publish() } else edit(draft, draft === state.draft ? state.occurrences : [], undefined, phase)
-      await settle()
-    },
-  }
-  const inputActions = {
-    insertQuote(text) {
-      calls.push({ method: 'insertQuote', text })
-      const accepted = double.quoteOutcome()
-      if (accepted) {
-        const quote = quoteOf(text)
-        set(state.draft + quote + COMPOSER.afterQuote, state.occurrences, [...quotes, { offset: state.draft.length, length: quote.length, text: quote }])
-        caret = length()
-      }
-      return accepted
-    },
-    insertText(text, span) {
-      calls.push({ method: 'insertText', text })
-      spans.push(span)
-      const all = chips()
-      const start = toClipboard(all, span.start)
-      const end = toClipboard(all, span.end)
-      const delta = text.length - (end - start)
-      // Chips before the span keep their offsets, chips after it move with the text, chips inside it are replaced.
-      const moved = (list) => list.filter(({ offset, length: size }) => offset + size <= start || offset >= end)
-        .map((chip) => (chip.offset >= end ? { ...chip, offset: chip.offset + delta } : chip))
-      set(state.draft.slice(0, start) + text + state.draft.slice(end), moved(state.occurrences), moved(quotes))
-      // DSH's caret is not moved by a programmatic insertText (stale).
-      return true
-    },
-    setDraft(text) { calls.push({ method: 'setDraft', text }); set(text, [], []); caret = length() },
-    // Never DSH's way to send for a slot; recorded so a call from the pile would show (it must never happen).
-    ...Object.fromEntries(NO_SEND_METHODS.map((method) => [method, (...args) => { calls.push({ method, args }) }])),
-    captureInsertion() {
-      const span = double.caret({ at: caret, length: length(), draftRev: state.draftRev })
-      captured.push(span)
-      lengths.push(length())
-      return span
-    },
-  }
-  double.props = { inputActions, useInput: (select) => select(React.useSyncExternalStore(subscribe, () => state)) }
-  return double
 }
 
 /** The one title line a row shows: "<session> · <header>", the question text standing in for a blank header. */
@@ -341,7 +171,35 @@ async function press(node) {
   await settle()
 }
 
+const option = (page, prompt, label) => findAll(rowFor(page, prompt).children, (node) =>
+  node.tag === 'input' && node.props.value === label)[0]
+
+async function choose(page, prompt, label) {
+  const input = option(page, prompt, label)
+  assert.ok(input && !input.props.disabled && typeof input.props.onChange === 'function', 'no actionable choice for ' + label)
+  const target = { checked: !input.props.checked, value: input.props.value }
+  input.props.onChange({ target, currentTarget: target })
+  await settle()
+}
+
+function textField(page, prompt) {
+  const [field] = findAll(rowFor(page, prompt).children, (node) => node.tag === 'textarea' || node.tag === 'input' && node.props.type === 'text')
+  assert.ok(field && !field.props.disabled && typeof field.props.onChange === 'function', 'missing editable field: ' + titleOf(prompt))
+  return field
+}
+
+async function writeAnswer(page, prompt, text) {
+  edit(textField(page, prompt), text)
+  await settle()
+}
+
 const rowAction = (page, prompt, label) => visibleButton(rowFor(page, prompt).children, label)
+/**
+ * Merged send (the user, 2026-11-30, C/D): every send of Fishball's own cards is ONE POST {cards: [{cardId, answers}]},
+ * cards in panel order, answers in question order; a lone row's send too (the lead, 2026-11-30: one code path).
+ */
+const ownPost = (...cards) => ({ cards })
+const postFor = (ask, answer) => ownPost({ cardId: ask.cardId, answers: [answer] })
 const kindTags = (node) => findAll([node], (child) => child.props[STAND_IN.primitive] === UI.kindTag).map(textOf)
 /** The row kind word ("Question", "Permission") shown in an open body (a Tag or the redesign's kind label). */
 const showsKind = (row, word) => visibleText(row).includes(word)
@@ -374,22 +232,14 @@ function expectCollapsedRow(page, prompt) {
   if (prompt.header?.trim()) assert.ok(!textOf(toggle).includes(prompt.question), 'the question text is not in the row header')
 }
 
-/** An option's button in an open row: its label is the button's own bold text. */
-const labelOf = (button) => findAll([button], (node) => node.tag === 'b').map(textOf)[0]
-const optionButton = (node, label) => findAll([node], (n) => n.tag === 'button' && n.props[ASK.expanded] === undefined && labelOf(n) === label)[0]
-
-/**
- * An open question row shows the question and its options with descriptions, each option a button; the composer is
- * the reply box, so no answer box, choice input, Confirm, Skip, Send or Undo is drawn.
- */
+/** An open question row shows the question, options with descriptions, the custom box, Confirm and Skip. */
 function expectQuestionBody(page, prompt) {
   const row = rowFor(page, prompt)
   const shown = visibleText(row)
   const words = [prompt.question, ...(prompt.options ?? []).flatMap(({ label, description }) => (description ? [label, description] : [label]))]
   assert.deepEqual(words.filter((word) => !shown.includes(word)), [], 'the open row must show its question and options')
-  for (const { label } of prompt.options ?? []) assert.ok(optionButton(row, label), 'option ' + label + ' is a button')
-  assert.deepEqual(findAll(row.children, (node) => ['textarea', 'input'].includes(node.tag)).map((node) => node.tag), [], 'no answer box or choice input')
-  for (const label of UI.removedActions) assert.equal(rowAction(page, prompt, label), undefined, label)
+  assert.equal(findAll(row.children, (node) => node.tag === 'textarea').length, 1, 'the custom-answer box')
+  for (const label of [UI.send, UI.skip]) assert.ok(rowAction(page, prompt, label), label)
   assert.ok(showsKind(row, UI.questionKind), 'the Question kind stays in the open body')
 }
 
@@ -404,7 +254,7 @@ caseTest('ASK-QUESTIONS-ST-01', 'disclosure and ownership', 'each question has i
   for (const prompt of questions) {
     toggleOf(page, prompt, false)
     expectCollapsedRow(page, prompt)
-    assert.deepEqual(findAll(rowFor(page, prompt).children, (node) => node.tag === 'button' && node.props[ASK.expanded] === undefined && visibleText(node) !== ''), [], 'a collapsed question shows no option')
+    assert.equal(rowAction(page, prompt, UI.send), undefined, 'a collapsed question must hide its answer controls')
   }
   await expand(page, FORM.first)
   await expand(page, FORM.second)
@@ -412,6 +262,42 @@ caseTest('ASK-QUESTIONS-ST-01', 'disclosure and ownership', 'each question has i
   await press(toggleOf(page, FORM.second, true))
   toggleOf(page, FORM.second, false)
   assert.deepEqual(page.answers(), [], 'expanding and collapsing should not answer anything')
+})
+
+// Updated for batched answers (the user, 2026-11-29, R1–R3): on a card with two or more pending questions a
+// row's Confirm only marks it; the card is sent once every pending question is marked. A one-question
+// card still sends at once. The drafts stay separate as before.
+// Updated for panel-wide batching (the user, 2026-11-30): a Confirm only marks while any question row of
+// the panel is unmarked; the last mark sends every card at once, one POST each. The drafts stay separate as before.
+// Updated for the merged send (the user, 2026-11-30): the last mark sends ONE POST {cards} for both cards.
+caseTest('ASK-QUESTIONS-ST-02', 'answer forms', 'single-choice, multi-choice and free-text drafts stay separate even when cards share a question id; nothing is sent until every row of the panel is marked, then ONE POST {cards} carries both cards, each with its own answers', async (t) => {
+  const page = await openPage(t)
+  await page.show([multi, free])
+  const [preview, stable] = FORM.first.options.map(({ label }) => label)
+  await expand(page, FORM.first)
+  await choose(page, FORM.first, stable)
+  await choose(page, FORM.first, preview)
+  assert.equal(option(page, FORM.first, stable).props.checked, false, 'a radio answer replaces the previous choice')
+  await expand(page, FORM.second)
+  assert.ok(FORM.second.options.every(({ label }) => !option(page, FORM.second, label).props.checked))
+  for (const { label } of FORM.second.options) await choose(page, FORM.second, label)
+  await expand(page, FORM.free)
+  assert.equal(textField(page, FORM.free).props.value, '', 'the equal id on another card must not inherit the first draft')
+  await writeAnswer(page, FORM.free, FORM.text)
+  await expand(page, FORM.first)
+  assert.equal(option(page, FORM.first, preview).props.checked, true, 'the first row must retain its draft across collapses')
+  await press(rowAction(page, FORM.first, UI.send))
+  assert.deepEqual(page.answers(), [], 'a row only marks its answer while other rows of the panel are unmarked')
+  await opened(page, FORM.free)
+  assert.equal(textField(page, FORM.free).props.value, FORM.text, 'the other card must retain its draft')
+  await press(rowAction(page, FORM.free, UI.send))
+  assert.deepEqual(page.answers(), [], 'a one-question card only marks too while another card has an unmarked row')
+  await opened(page, FORM.second)
+  assert.ok(FORM.second.options.every(({ label }) => option(page, FORM.second, label).props.checked), 'the sibling row must retain its draft after another mark')
+  await press(rowAction(page, FORM.second, UI.send))
+  assert.deepEqual(page.answers(), [ownPost({ cardId: multi.cardId, answers: batchAnswers }, { cardId: free.cardId, answers: freeAnswers })], 'the last mark sends both cards in one POST, in panel order, each with only its own answers')
+  await page.show([{ ...multi, state: ASK.state.answered }, { ...free, state: ASK.state.answered }])
+  assert.deepEqual(page.rows(), [], 'settled requests must leave the dock')
 })
 
 // This is a style contract, not a geometry measurement. Match the class-based
@@ -452,7 +338,7 @@ function fieldFor(tree, question) {
     node.children.some((child) => child.tag === 'legend' && textOf(child).startsWith(question.question)))[0]
 }
 
-caseTest('ASK-QUESTIONS-ST-03', 'long-card reachability', 'four questions share a bounded pile and reveal only one question\'s options at a time', async (t) => {
+caseTest('ASK-QUESTIONS-ST-03', 'long-card reachability', 'four questions share a bounded pile and reveal only one question form at a time', async (t) => {
   const page = await openPage(t)
   await page.show([long])
   expectPile(page, long.questions.length)
@@ -471,7 +357,9 @@ caseTest('ASK-QUESTIONS-ST-03', 'long-card reachability', 'four questions share 
     const field = fieldFor(rowFor(page, prompt).children, prompt)
     assert.ok(field, 'missing question controls: ' + prompt.question)
     assert.deepEqual(fields, [field], 'expanding a row renders only its own question controls')
-    for (const control of [field]) {
+    const send = rowAction(page, prompt, UI.send)
+    assert.ok(send, 'the open row must have its own Send action')
+    for (const control of [field, send]) {
       const path = [...ancestry(control)]
       assert.ok(path.includes(pile), 'all question controls must be reachable in the shared scroller')
       for (const item of path.slice(0, path.indexOf(pile))) {
@@ -483,6 +371,74 @@ caseTest('ASK-QUESTIONS-ST-03', 'long-card reachability', 'four questions share 
   }
 })
 
+const parentsOf = (tree) => new Map([...walk(tree)].map(({ node, parent }) => [node, parent]))
+const isStandIn = (name) => (node) => node.props[STAND_IN.primitive] === name
+
+// Requirement B (the user, 2026-11-28): Skip is one step. Updated by the redesign (the user, 2026-11-29):
+// Skip comes first, then the primary Confirm; on a card with several pending questions Skip marks the
+// question skipped (R2) and the bottom button sends the marks (R4), still in the skip wire shape.
+caseTest('ASK-QUESTIONS-ST-04', 'one-step skip', 'Skip (secondary) then Confirm (primary) share the bottom line; Skip marks the skip shape at once, whatever the draft, and the bottom button sends it', async (t) => {
+  const page = await openPage(t)
+  await page.show([long])
+  await expand(page, LONG.skip)
+  const send = rowAction(page, LONG.skip, UI.send)
+  const skip = rowAction(page, LONG.skip, UI.skip)
+  assert.ok(send && skip, 'an open question row offers Confirm and Skip')
+  const parents = parentsOf(page.dock())
+  const line = parents.get(send)
+  assert.equal(parents.get(skip), line, 'Skip and Confirm must sit in the same row container')
+  assert.ok(line.children.indexOf(skip) < line.children.indexOf(send), 'Skip comes first')
+  assert.equal(send.props[STAND_IN.variant], UI.primary, 'Confirm is the primary action')
+  assert.notEqual(skip.props[STAND_IN.variant], UI.primary, 'Skip is a secondary action')
+  assert.equal(skip.props[UI.pressed], undefined, 'Skip has no toggled state')
+  assert.ok(send.props.disabled, 'Send waits for an answer')
+  assert.ok(!skip.props.disabled, 'Skip needs no answer')
+  await press(skip)
+  assert.deepEqual(page.answers(), [], 'Skip on a four-question card marks, it does not post')
+
+  // A draft does not turn Skip into Send: the skip shape still carries no selection and no text.
+  await expand(page, LONG.notes)
+  await writeAnswer(page, LONG.notes, FORM.text)
+  await press(rowAction(page, LONG.notes, UI.skip))
+  await press(byAttr(page.dock(), 'data-fishball-asks-send')[0])
+  assert.deepEqual(page.answers(), [ownPost({ cardId: long.cardId, answers: [{ id: LONG.notes.id, selected: [] }, { id: LONG.skip.id, selected: [] }] })],
+    'the skip wire shape, both skips in question order in one POST')
+  const remaining = long.questions.filter((prompt) => prompt !== LONG.skip && prompt !== LONG.notes)
+  await page.show([{ ...long, questions: remaining }])
+  expectPile(page, remaining.length)
+  assert.deepEqual(namedRows(page, LONG.skip), [], 'only the answered questions leave the pile')
+})
+
+// Updated for panel-wide batching (the user, 2026-11-30): Skip on one row of three only marks, so the
+// "locked while sending" state is reached by the panel's last mark (the auto send of both cards).
+caseTest('ASK-QUESTIONS-DT-01', 'Send and Skip enablement', 'nothing chosen: Send disabled, Skip enabled; an option or custom text enables Send; sending or a stale stream disables both', async (t) => {
+  const gate = deferred()
+  const page = await openPage(t, { answer: () => gate.promise })
+  await page.show([multi, free])
+  const buttons = (prompt) => [rowAction(page, prompt, UI.send), rowAction(page, prompt, UI.skip)].map((node) => Boolean(node.props.disabled))
+  await expand(page, FORM.first)
+  assert.deepEqual(buttons(FORM.first), [true, false], 'nothing chosen')
+  await choose(page, FORM.first, FORM.first.options[1].label)
+  assert.deepEqual(buttons(FORM.first), [false, false], 'an option chosen')
+  await expand(page, FORM.free)
+  assert.deepEqual(buttons(FORM.free), [true, false], 'no text yet')
+  await writeAnswer(page, FORM.free, FORM.text)
+  assert.deepEqual(buttons(FORM.free), [false, false], 'custom text entered')
+  await press(rowAction(page, FORM.free, UI.skip))
+  assert.deepEqual(page.answers(), [], 'one of three rows marked: nothing is sent')
+  await opened(page, FORM.first)
+  await press(rowAction(page, FORM.first, UI.send))
+  await opened(page, FORM.second)
+  await press(rowAction(page, FORM.second, UI.skip))
+  assert.equal(page.answers().length, 1, 'the last mark sends both cards in one POST (merged send, 2026-11-30)')
+  await opened(page, FORM.free)
+  assert.deepEqual(buttons(FORM.free), [true, true], 'locked while its answer is being sent')
+  gate.resolve(answered())
+  await settle()
+  await page.fail(false)
+  await opened(page, FORM.first)
+  assert.deepEqual(buttons(FORM.first), [true, true], 'locked while the stream is stale')
+})
 
 const ownsText = (node, text) => node.children.some((child) => typeof child === 'string' && child.includes(text))
 const pileHeading = (tree) => findAll(tree, (node) => ownsText(node, UI.pileTitle))
@@ -512,8 +468,7 @@ caseTest('ASK-PILE-BVA-01', '0, 1, 2, 99 and 100', 'one shared Waiting for you h
   assert.deepEqual(pileHeading(page.dock()), [], 'no empty heading')
   await page.show([free])
   expectPile(page, 1)
-  // Rows start collapsed (2026-12-09), a lone one too.
-  toggleOf(page, FORM.free, false)
+  toggleOf(page, FORM.free, true)
   const singles = askCards(UI.countLimit, { sessionId: FORM.sessionId })
   const history = askCard({ state: ASK.state.answered, sessionId: FORM.sessionId })
   for (const count of [batch.length, batch.length + 1, UI.countLimit, UI.countLimit + 1]) {
@@ -555,7 +510,7 @@ caseTest('ASK-PILE-EP-02', 'only own questions are actionable', 'foreign and unt
   assert.deepEqual(byAttr(tree, ASK.source), [])
   assert.ok(!tree.map(visibleText).join('').includes(ASK.removed.permission), 'no visible Permission label')
   await opened(page, FORM.free)
-  expectQuestionBody(page, FORM.free)
+  assert.equal(findAll(rowFor(page, FORM.free).children, (node) => node.tag === 'textarea').length, 1)
   assert.deepEqual(page.answers(), [])
 })
 
@@ -589,7 +544,7 @@ caseTest('ASK-ROWS-EP-01', 'header partitions', 'collapsed rows: "Fishball · <h
   }
 })
 
-caseTest('ASK-ROWS-ST-01', 'three-question card', 'a 3-question card is 3 collapsed one-line rows; opening one shows its question and its options (buttons) with descriptions, no answer box or Confirm / Skip, while the others stay one line', async (t) => {
+caseTest('ASK-ROWS-ST-01', 'three-question card', 'a 3-question card is 3 collapsed one-line rows; opening one shows its question, options with descriptions, custom box, Send and Skip while the others stay one line', async (t) => {
   const three = card(ROWS.cardId, HEADERS.slice(0, 3).map(([, prompt]) => prompt))
   const page = await openPage(t)
   await page.show([three])
@@ -606,14 +561,12 @@ caseTest('ASK-ROWS-ST-01', 'three-question card', 'a 3-question card is 3 collap
   for (const prompt of three.questions) expectCollapsedRow(page, prompt)
 })
 
-caseTest('ASK-ROWS-ST-02', 'lone row', 'a lone question row starts collapsed (DESIGN, 2026-12-09: rows start collapsed) and the frame touches no composer; opening it shows its whole body under the one title line', async (t) => {
+caseTest('ASK-ROWS-ST-02', 'lone row', 'a lone question row starts open with its whole body under the one title line', async (t) => {
   const page = await openPage(t)
   const [, prompt] = HEADERS[1]
   await page.show([card(ROWS.cardId, [prompt])])
   expectPile(page, 1)
-  expectCollapsedRow(page, prompt)
-  assert.deepEqual(page.composer.calls, [], 'a frame quotes nothing')
-  await expand(page, prompt)
+  toggleOf(page, prompt, true)
   expectTitleLine(page, prompt)
   expectQuestionBody(page, prompt)
 })
@@ -682,7 +635,7 @@ for (const [label, storage] of Object.entries(STORAGE)) {
     expectFolded(page, 1)
     await press(page.pile().toggle)
     expectUnfolded(page)
-    toggleOf(page, FORM.free, false)
+    toggleOf(page, FORM.free, true)
     await press(page.pile().toggle)
     expectFolded(page, 1)
     assert.deepEqual(page.errors(), [], 'storage trouble must not break the page')
@@ -717,8 +670,26 @@ caseTest('ASK-PILE-ST-05', 'arrival into an empty pile', 'folded and live, the f
   assert.equal(arrivedOf(page), true)
 })
 
+caseTest('ASK-PILE-ST-06', 'drafts survive folding', 'text typed into a row and a chosen option survive folding and unfolding the pile', async (t) => {
+  const page = await openPage(t)
+  await page.show([multi, free])
+  await expand(page, FORM.first)
+  await choose(page, FORM.first, FORM.first.options[1].label)
+  await expand(page, FORM.free)
+  await writeAnswer(page, FORM.free, FORM.text)
+  await press(page.pile().toggle)
+  await press(page.pile().toggle)
+  toggleOf(page, FORM.free, true)
+  assert.equal(textField(page, FORM.free).props.value, FORM.text)
+  await expand(page, FORM.first)
+  assert.equal(option(page, FORM.first, FORM.first.options[1].label).props.checked, true)
+  assert.deepEqual(page.answers(), [], 'folding sends nothing')
+})
+
 // ===================================================== withdrawn questions (the user, 2026-11-28)
-caseTest('ASK-WITHDRAW-UI-01', 'live removal', 'a frame without the withdrawn questions removes their rows and lowers the count; the rest stay shown and can be opened', async (t) => {
+// Updated for panel-wide batching (the user, 2026-11-30): the kept question is answered with the other
+// card's row, since a lone mark no longer sends while another row of the panel is pending.
+caseTest('ASK-WITHDRAW-UI-01', 'live removal', 'a frame without the withdrawn questions removes their rows and lowers the count; the rest stay answerable', async (t) => {
   const page = await openPage(t)
   await page.show([long, free])
   expectPile(page, long.questions.length + 1)
@@ -729,10 +700,295 @@ caseTest('ASK-WITHDRAW-UI-01', 'live removal', 'a frame without the withdrawn qu
   assert.deepEqual(page.rows().filter((row) => row.props[ASK.card] === long.handle).map((row) => titleLineOf(disclosure(row))[0]?.props.title), kept.map(titleOf),
     'only the kept question of the withdrawing card has a row')
   await opened(page, LONG.skip)
-  expectQuestionBody(page, LONG.skip)
-  assert.deepEqual(page.answers(), [], 'the pile sends nothing')
+  await choose(page, LONG.skip, LONG.skip.options[0].label)
+  await press(rowAction(page, LONG.skip, UI.send))
+  assert.deepEqual(page.answers(), [], 'the free card\'s row is still unmarked')
+  await opened(page, FORM.free)
+  await writeAnswer(page, FORM.free, FORM.text)
+  await press(rowAction(page, FORM.free, UI.send))
+  assert.deepEqual(page.answers(), [ownPost({ cardId: long.cardId, answers: [{ id: LONG.skip.id, selected: [LONG.skip.options[0].label] }] }, { cardId: free.cardId, answers: freeAnswers })],
+    'the kept question is sent with only its own answer, beside the other card, in one POST')
   await page.show([])
   assert.deepEqual(page.rows(), [])
+})
+
+// Updated for the merged send (the lead, 2026-11-30): every refusal of a question send shows once beside the
+// footer, never inside a row, a lone row's send included.
+caseTest('ASK-WITHDRAW-UI-02', 'late click', 'answering a row already withdrawn on the server (409 expired) shows "This request is no longer open." once, beside the footer, not in the row', async (t) => {
+  const page = await openPage(t, { answer: () => ({ status: UI.conflict, json: { ok: false, code: UI.expired } }) })
+  await page.show([free])
+  await press(rowAction(page, FORM.free, UI.skip))
+  expectFooterRefusal(page, UI.expiredText)
+})
+
+// ===================================================== batched answers (the user, 2026-11-29: R1–R7)
+/**
+ * Black-box rows from the requirements alone. A card is "batched" while it has two or more pending
+ * questions: a row's Confirm / Skip then only marks that question (no POST), and focus moves to the
+ * first unmarked pending question of the same card; the last mark sends the card as ONE POST. The
+ * bottom Send answer sends what is marked, one POST per card. Techniques: DT (pending count 1 vs 2+ ×
+ * Send / Skip × source row kind), ST (unmarked -> marked -> re-marked -> sent -> gone; refused ->
+ * still marked), EP (where the marks live: remount, reload in the same tab, a new tab, stale marks),
+ * BVA (pending count 1 | 2, the bottom button at 0 | 1 marks).
+ */
+const MARK = Object.freeze({
+  question: 'data-fishball-ask-question', marked: 'data-fishball-ask-marked', send: 'data-fishball-asks-send',
+  answered: 'answered', skipped: 'skipped', storageKey: 'fishball-asks:marked',
+  /** The bottom button's label (the redesign, the user, 2026-11-29). */
+  bottomLabel: 'Send answered questions', skippedWord: 'Skipped',
+  /** Its progress indicator: role progressbar, now = marked count, max = pending questions of batched cards. */
+  progress: 'progressbar',
+})
+const BIG = Object.freeze({
+  third: { id: 'owner', question: 'Who owns the rollout?', options: [{ label: 'Ops' }, { label: 'Dev' }] },
+  fourth: { id: 'window', question: 'Which window should it use?', options: [{ label: 'Night' }, { label: 'Day' }] },
+})
+const four = card('four-card', [FORM.first, FORM.second, BIG.third, BIG.fourth])
+const two = card('two-card', [...batch])
+/**
+ * A second own question card for the cross-card rows. NO-DIRECT-TO-USER (the user, 2026-11-30): a managed
+ * session's question is never a row, so these rows (once "own + managed") are own + own now.
+ */
+let others = 0
+const otherCard = (questions) => card('other-card-' + ++others, questions)
+/**
+ * A managed session's question card as the removed phase-2 frame carried it (kind 'managed-question', a handle):
+ * R5 (2026-11-30) draws no card whose kind is not 'question', so rows only check it is ignored.
+ */
+const REMOVED_KIND = Object.freeze({ managed: 'managed-question' })
+const managedCard = (questions) => ({ ...card('managed-card-' + ++others, questions), kind: REMOVED_KIND.managed, handle: 'fbtest-managed-handle-' + others })
+
+/** The row of question \`q\` on \`ask\` (by the card's handle and the question hook), whatever its title. */
+function rowOf(page, ask, q) {
+  const matches = page.rows().filter((row) => String(row.props[ASK.card]) === String(ask.handle) &&
+    findAll([row], (node) => String(node.props[MARK.question]) === q.id).length > 0)
+  assert.equal(matches.length, 1, 'expected one row for ' + ask.handle + '/' + q.id)
+  return matches[0]
+}
+const hookOf = (page, ask, q) => findAll([rowOf(page, ask, q)], (node) => String(node.props[MARK.question]) === q.id)[0]
+const markOf = (page, ask, q) => hookOf(page, ask, q).props[MARK.marked] ?? null
+const isOpenRow = (page, ask, q) => String(disclosure(rowOf(page, ask, q)).props[ASK.expanded]) === 'true'
+async function openRow(page, ask, q) {
+  if (!isOpenRow(page, ask, q)) await press(disclosure(rowOf(page, ask, q)))
+  assert.ok(isOpenRow(page, ask, q), 'the row did not open: ' + q.id)
+}
+const inRow = (page, ask, q, predicate) => findAll(rowOf(page, ask, q).children, predicate)
+const choiceOf = (page, ask, q, label) => inRow(page, ask, q, (node) => node.tag === 'input' && node.props.value === label)[0]
+async function pick(page, ask, q, label) {
+  await openRow(page, ask, q)
+  const input = choiceOf(page, ask, q, label)
+  assert.ok(input && !input.props.disabled, 'no actionable choice ' + label)
+  const target = { checked: !input.props.checked, value: input.props.value }
+  input.props.onChange({ target, currentTarget: target })
+  await settle()
+}
+async function typeAnswer(page, ask, q, text) {
+  await openRow(page, ask, q)
+  const [field] = inRow(page, ask, q, (node) => node.tag === 'textarea')
+  assert.ok(field && !field.props.disabled, 'no answer box on ' + q.id)
+  edit(field, text)
+  await settle()
+}
+const actionOf = (page, ask, q, label) => visibleButton(rowOf(page, ask, q).children, label)
+async function act(page, ask, q, label) { await openRow(page, ask, q); await press(actionOf(page, ask, q, label)) }
+const answerFor = (ask, q, label) => (label === UI.skip ? { id: q.id, selected: [] } : undefined)
+
+/** The bottom Send answer button, and whether a user can see it (present, not inside a hidden subtree). */
+function bottomOf(page) {
+  const tree = page.dock()
+  const [button] = byAttr(tree, MARK.send)
+  if (!button) return { button: undefined, shown: false }
+  const parents = parentsOf(tree)
+  let shown = true
+  for (let at = button; at; at = parents.get(at)) if (at.props.hidden === true) shown = false
+  return { button, shown, parent: parents.get(button), parents }
+}
+const posts = (page) => page.answers()
+/** Alerts in the dock carrying `text`, and those of them inside a row. */
+const alertsWith = (page, text) => findAll(page.dock(), (node) => node.props.role === UI.alert && textOf(node).includes(text))
+const inAnyRow = (page, node) => page.rows().some((row) => findAll([row], (n) => n === node).length > 0)
+/** A send's refusal: shown exactly once, beside the footer (in the bottom button's area), in no row. */
+function expectFooterRefusal(page, text) {
+  const alerts = alertsWith(page, text)
+  assert.equal(alerts.length, 1, 'the refusal is shown exactly once: ' + alerts.length)
+  assert.equal(inAnyRow(page, alerts[0]), false, 'the refusal is not inside a row')
+  const { parent, parents } = bottomOf(page)
+  assert.ok(parent, 'the footer (bottom button) is shown beside the refusal')
+  const area = parents.get(parent) ?? parent
+  assert.ok(findAll([area], (n) => n === alerts[0]).length > 0, 'the refusal sits in the footer area beside the bottom button')
+}
+/** A sent row awaiting its frame: Confirm / Skip absent or disabled. */
+function expectLocked(page, ask, q) {
+  for (const label of [UI.send, UI.skip]) {
+    const button = actionOf(page, ask, q, label)
+    assert.ok(!button || button.props.disabled, q.id + ': ' + label + ' is locked after its send')
+  }
+}
+const byCard = (bodies) => [...bodies].sort((a, b) => String(a.cardId ?? a.handle).localeCompare(String(b.cardId ?? b.handle)))
+
+/** The last focused element is \`ask\`/\`q\`'s header button, scrolled into view; that row alone is open. */
+function expectFocusOn(page, ask, q) {
+  const toggle = disclosure(rowOf(page, ask, q))
+  assert.ok(isOpenRow(page, ask, q), 'focus moved to ' + q.id + ' but its row is not expanded')
+  assert.equal(page.rows().filter((row) => String(disclosure(row)?.props[ASK.expanded]) === 'true').length, 1, 'the other rows collapse')
+  const focused = page.lastFocused()
+  assert.ok(focused, 'nothing received focus')
+  assert.equal(focused.localName, 'button', 'focus is on a button')
+  // The page DOM writes a host prop as ./fake-dom does: true as '', a string as itself (harness rule).
+  const written = (value) => (value === true ? '' : String(value))
+  assert.ok(focused.hasAttribute(ASK.expanded), 'the focused button is a row header')
+  for (const name of [ASK.expanded, UI.controls, 'id']) {
+    if (typeof toggle.props[name] === 'string' || toggle.props[name] === true) {
+      assert.equal(focused.getAttribute(name), written(toggle.props[name]), 'the focused button is not the header of ' + q.id + ' (' + name + ')')
+    }
+  }
+  // That the row is scrolled into view is layout, measured in Chromium (ASK-BATCH-LIVE-01).
+}
+
+// Updated for the merged send (the user, 2026-11-30, E): after an accepted send the row stays locked as answered
+// until the next frame drops it (no longer "no mark").
+caseTest('ASK-BATCH-DT-01', 'one pending question: Send', 'a card whose pending questions number exactly one: its Confirm POSTs at once with that one answer; the row then stays answered and locked until the next frame drops it', async (t) => {
+  const page = await openPage(t)
+  await page.show([free])
+  await typeAnswer(page, free, FORM.free, FORM.text)
+  await act(page, free, FORM.free, UI.send)
+  assert.deepEqual(posts(page), [postFor(free, freeAnswers[0])])
+  assert.equal(markOf(page, free, FORM.free), MARK.answered, 'the sent row shows as answered')
+  expectLocked(page, free, FORM.free)
+  await page.show([{ ...free, state: ASK.state.answered }])
+  assert.deepEqual(page.rows(), [], 'the next frame drops it')
+})
+
+caseTest('ASK-BATCH-DT-01', 'one pending of two: Skip', 'a two-question card with one question left pending (BVA 1): Skip POSTs at once {id, selected: []}', async (t) => {
+  const page = await openPage(t)
+  await page.show([{ ...two, questions: [FORM.second] }])
+  await act(page, two, FORM.second, UI.skip)
+  assert.deepEqual(posts(page), [postFor(two, { id: FORM.second.id, selected: [] })])
+})
+
+for (const label of [UI.send, UI.skip]) {
+  caseTest('ASK-BATCH-DT-01', 'two pending: ' + label, 'a card with two pending questions (BVA 2): ' + label + ' on the first row does not POST; the row is marked ' + (label === UI.send ? 'answered' : 'skipped') + ', stays in the pile, and focus moves to the second row (expanded, its header focused; the scroll is ASK-BATCH-LIVE-01)', async (t) => {
+    const page = await openPage(t)
+    await page.show([two])
+    if (label === UI.send) await pick(page, two, FORM.first, FORM.first.options[1].label)
+    await act(page, two, FORM.first, label)
+    assert.deepEqual(posts(page), [], 'marking does not POST')
+    assert.equal(markOf(page, two, FORM.first), label === UI.send ? MARK.answered : MARK.skipped)
+    assert.equal(markOf(page, two, FORM.second), null)
+    // The redesign (the user, 2026-11-29): a marked row's title line shows the given answer, or "Skipped".
+    const given = label === UI.send ? FORM.first.options[1].label : MARK.skippedWord
+    assert.ok(visibleText(disclosure(rowOf(page, two, FORM.first))).includes(given), 'the marked row shows ' + given)
+    expectPile(page, 2)
+    expectFocusOn(page, two, FORM.second)
+  })
+}
+
+// Updated for panel-wide batching (the user, 2026-11-30): focus goes to the first unmarked row of the whole
+// panel, whichever card holds it; the last mark sends both cards at once, the 4-question card still in question order.
+caseTest('ASK-BATCH-ST-01', 'focus order', 'a 2-question card above a 4-question card: marking four/Q3 moves focus to the panel\'s first unmarked row (two/Q1); marking four/Q1 leaves it there; marking two/Q1, two/Q2 then four/Q2 moves it to two/Q2, four/Q2, then four/Q4; marking four/Q4 sends ONE POST {cards} (merged send, 2026-11-30), the 4-question card\'s answers in question order', async (t) => {
+  const page = await openPage(t)
+  const cards = [two, four]
+  await page.show(cards)
+  const [q1, q2, q3, q4] = four.questions
+  await pick(page, four, q3, q3.options[0].label)
+  await act(page, four, q3, UI.send)
+  expectFocusOnFirstUnmarked(page, cards, [two, FORM.first])
+  await pick(page, four, q1, q1.options[1].label)
+  await act(page, four, q1, UI.send)
+  expectFocusOnFirstUnmarked(page, cards, [two, FORM.first])
+  await act(page, two, FORM.first, UI.skip)
+  expectFocusOnFirstUnmarked(page, cards, [two, FORM.second])
+  await act(page, two, FORM.second, UI.skip)
+  expectFocusOnFirstUnmarked(page, cards, [four, q2])
+  await act(page, four, q2, UI.skip)
+  expectFocusOnFirstUnmarked(page, cards, [four, q4])
+  assert.deepEqual(posts(page), [], 'nothing is sent before the last mark of the panel')
+  await typeAnswer(page, four, q4, FORM.text)
+  await act(page, four, q4, UI.send)
+  assert.deepEqual(posts(page), [ownPost(
+    { cardId: two.cardId, answers: [{ id: FORM.first.id, selected: [] }, { id: FORM.second.id, selected: [] }] },
+    { cardId: four.cardId, answers: [
+      { id: q1.id, selected: [q1.options[1].label] }, { id: q2.id, selected: [] },
+      { id: q3.id, selected: [q3.options[0].label] }, { id: q4.id, selected: [], custom: FORM.text },
+    ] },
+  )], 'ONE POST {cards} in panel order; every marked answer in question order, the skips as {id, selected: []}')
+})
+
+caseTest('ASK-BATCH-ST-02', 're-mark', 'a marked row re-opened shows its marked values; changing it and marking again replaces the mark (answered -> answered with the new choice -> skipped); the auto send carries the last mark', async (t) => {
+  const page = await openPage(t)
+  await page.show([two])
+  const [preview, stable] = FORM.first.options.map(({ label }) => label)
+  await pick(page, two, FORM.first, preview)
+  await act(page, two, FORM.first, UI.send)
+  await openRow(page, two, FORM.first)
+  assert.equal(choiceOf(page, two, FORM.first, preview).props.checked, true, 'the marked choice is shown again')
+  await pick(page, two, FORM.first, stable)
+  await act(page, two, FORM.first, UI.send)
+  assert.equal(markOf(page, two, FORM.first), MARK.answered)
+  await openRow(page, two, FORM.first)
+  assert.equal(choiceOf(page, two, FORM.first, stable).props.checked, true, 'the new mark replaced the old one')
+  await act(page, two, FORM.first, UI.skip)
+  assert.equal(markOf(page, two, FORM.first), MARK.skipped, 'Skip replaces an answered mark')
+  assert.deepEqual(posts(page), [])
+  await pick(page, two, FORM.second, FORM.second.options[0].label)
+  await act(page, two, FORM.second, UI.send)
+  assert.deepEqual(posts(page), [ownPost({ cardId: two.cardId, answers: [{ id: FORM.first.id, selected: [] }, { id: FORM.second.id, selected: [FORM.second.options[0].label] }] })])
+})
+
+// Re-baselined by R5 (2026-11-30): a frame with only a (removed) permission card draws no pile, so no bottom button.
+caseTest('ASK-BATCH-BVA-01', 'bottom button', 'the bottom Send answer: absent with only a removed permission card and while the pile is folded; shown and disabled at 0 marks (a filled but unmarked draft does not count); enabled at 1 mark', async (t) => {
+  const page = await openPage(t, { open: false })
+  await page.show([removedPermissionCard({ sessionId: FORM.sessionId })], { unfold: false })
+  assert.equal(bottomOf(page).shown, false, 'no question row: no bottom button')
+  await page.show([two], { unfold: false })
+  await press(page.pile().toggle)
+  assert.equal(pileOpen(page), 'true')
+  let bottom = bottomOf(page)
+  assert.ok(bottom.shown, 'a question row in the open pile shows the bottom button')
+  assert.ok(bottom.button.props.disabled, 'nothing marked: disabled')
+  assert.equal(textOf(bottom.button).trim(), MARK.bottomLabel, 'it says ' + MARK.bottomLabel)
+  await pick(page, two, FORM.first, FORM.first.options[0].label)
+  assert.ok(bottomOf(page).button.props.disabled, 'a draft that was not marked does not enable it')
+  await act(page, two, FORM.first, UI.send)
+  bottom = bottomOf(page)
+  assert.ok(bottom.shown && !bottom.button.props.disabled, 'one mark enables it')
+  const [progress] = findAll(page.dock(), (node) => node.props.role === MARK.progress)
+  assert.ok(progress, 'a progress indicator beside the bottom button')
+  assert.deepEqual([String(progress.props['aria-valuenow']), String(progress.props['aria-valuemax'])], ['1', String(two.questions.length)], 'progress: 1 of the 2 pending questions')
+  assert.ok(!byAttr(rowOf(page, two, FORM.first).children, MARK.send).length, 'the bottom button is not a row control')
+  await press(page.pile().toggle)
+  assert.equal(bottomOf(page).shown, false, 'a folded pile shows no bottom button')
+})
+
+// Updated for panel-wide batching (the user, 2026-11-30): after the new frame the panel's first unmarked
+// row is the other card's question, so the jump after marking four/Q2 goes there, not to four/Q4.
+caseTest('ASK-BATCH-ST-03', 'partial send', 'marks on two cards, a draft on a third question: the bottom button sends ONE POST {cards} with only the marked answers (merged send, 2026-11-30); the next frame drops them and clears the marks; a later mark and bottom send carries only the newly marked answer', async (t) => {
+  const page = await openPage(t)
+  await page.show([two, four])
+  const [q1, q2, q3, q4] = four.questions
+  await act(page, four, q1, UI.skip)
+  await pick(page, four, q3, q3.options[1].label)
+  await act(page, four, q3, UI.send)
+  await pick(page, two, FORM.second, FORM.second.options[1].label)
+  await act(page, two, FORM.second, UI.send)
+  await typeAnswer(page, four, q4, FORM.text)
+  assert.deepEqual(posts(page), [])
+  await press(bottomOf(page).button)
+  assert.deepEqual(posts(page), [ownPost(
+    { cardId: two.cardId, answers: [{ id: FORM.second.id, selected: [FORM.second.options[1].label] }] },
+    { cardId: four.cardId, answers: [{ id: q1.id, selected: [] }, { id: q3.id, selected: [q3.options[1].label] }] },
+  )], 'ONE POST {cards} in panel order, only the marked answers; the unmarked draft is not sent')
+  await page.show([{ ...two, questions: [FORM.first] }, { ...four, questions: [q2, q4] }])
+  expectPile(page, 3)
+  assert.ok(bottomOf(page).button.props.disabled, 'the sent marks are cleared')
+  for (const q of [q2, q4]) assert.equal(markOf(page, four, q), null)
+  await openRow(page, four, q4)
+  const [box] = inRow(page, four, q4, (node) => node.tag === 'textarea')
+  assert.equal(box.props.value, FORM.text, 'the unmarked draft stays open on the card')
+  await act(page, four, q2, UI.skip)
+  expectFocusOnFirstUnmarked(page, [{ ...two, questions: [FORM.first] }, { ...four, questions: [q2, q4] }], [two, FORM.first])
+  await press(bottomOf(page).button)
+  assert.deepEqual(posts(page).slice(1), [postFor(four, { id: q2.id, selected: [] })], 'a later send carries only the newly marked one')
 })
 
 // ASK-BATCH-EP-01 'managed questions' withdrawn: NO-DIRECT-TO-USER (the user, 2026-11-30), a managed session's
@@ -745,8 +1001,7 @@ const NO_DIRECT_UI = Object.freeze({
   removed: Object.freeze(["'managed-question'", "'plan-review'", 'managedTextMaxChars', "'header.managed-question'", "'header.plan-review'",
     "'plan.approve'", "'plan.reject'", "'plan.feedback'", "'plan.hint'", 'data-fishball-ask-plan',
     "'header.permission'", 'Allow once', 'data-fishball-ask-source', 'data-fishball-ask-choice']),
-  // The composer answers (2026-12-09) removed the Skip and Confirm keys; the own-question header key stays.
-  kept: Object.freeze(["'header.question'"]),
+  kept: Object.freeze(["'header.question'", "'question.skip'", "'question.submit'"]),
 })
 caseTest('ASK-NODIRECT-UI-01', 'removed row kinds', 'client.asks.js names no managed-question, plan-review or permission kind, glyph, plan body, plan.* or header.managed-question / header.plan-review / header.permission key, no Allow once, no source or choice hook and no managedTextMaxChars; the own-question keys stay', async () => {
   const text = await readFile(NO_DIRECT_UI.chunk, 'utf8')
@@ -754,36 +1009,1025 @@ caseTest('ASK-NODIRECT-UI-01', 'removed row kinds', 'client.asks.js names no man
   assert.deepEqual(NO_DIRECT_UI.kept.filter((token) => !text.includes(token)), [])
 })
 
-// ASK-FILLER-EP-03 (NO-DIRECT-TO-USER): the footer's managed filler answer is gone, and its words with it.
+caseTest('ASK-BATCH-EP-02', 'marks survive', 'marks are kept in sessionStorage "fishball-asks:marked": they survive a remount and a reload of the same tab (and then complete the card); a new tab starts without marks', async (t) => {
+  const store = memoryStorage()
+  const first = await openPage(t, { storage: STORAGE.working(store) })
+  await first.show([four])
+  const [q1, q2, q3, q4] = four.questions
+  await pick(first, four, q2, q2.options[0].label)
+  await act(first, four, q2, UI.send)
+  await act(first, four, q4, UI.skip)
+  assert.notEqual(store.getItem(MARK.storageKey), null, 'the marks are written under ' + MARK.storageKey)
+  await first.remount()
+  await first.show([four])
+  assert.deepEqual([q2, q4].map((q) => markOf(first, four, q)), [MARK.answered, MARK.skipped], 'marks survive a remount')
+
+  const reloaded = await openPage(t, { storage: STORAGE.working(store) })
+  await reloaded.show([four])
+  assert.deepEqual(four.questions.map((q) => markOf(reloaded, four, q)), [null, MARK.answered, null, MARK.skipped], 'marks survive a reload of the tab')
+  await openRow(reloaded, four, q2)
+  assert.equal(choiceOf(reloaded, four, q2, q2.options[0].label).props.checked, true, 'the marked value is shown after the reload')
+  await act(reloaded, four, q1, UI.skip)
+  await act(reloaded, four, q3, UI.skip)
+  assert.deepEqual(posts(reloaded), [ownPost({ cardId: four.cardId, answers: [
+    { id: q1.id, selected: [] }, { id: q2.id, selected: [q2.options[0].label] }, { id: q3.id, selected: [] }, { id: q4.id, selected: [] },
+  ] })], 'the restored marks complete the card')
+
+  const fresh = await openPage(t)
+  await fresh.show([four])
+  assert.deepEqual(four.questions.map((q) => markOf(fresh, four, q)), [null, null, null, null], 'a new tab has no marks')
+  assert.ok(bottomOf(fresh).button.props.disabled)
+})
+
+caseTest('ASK-BATCH-EP-03', 'stale marks', 'a reload whose frame no longer lists a marked question ignores that mark: the bottom button stays disabled, and the one question left pending answers at once with only its own answer', async (t) => {
+  const store = memoryStorage()
+  const first = await openPage(t, { storage: STORAGE.working(store) })
+  await first.show([two])
+  await act(first, two, FORM.first, UI.skip)
+  const reloaded = await openPage(t, { storage: STORAGE.working(store) })
+  await reloaded.show([{ ...two, questions: [FORM.second] }])
+  assert.ok(bottomOf(reloaded).button.props.disabled, 'a mark of a question no longer pending is ignored')
+  await act(reloaded, two, FORM.second, UI.skip)
+  assert.deepEqual(posts(reloaded), [postFor(two, { id: FORM.second.id, selected: [] })])
+})
+
+caseTest('ASK-BATCH-ST-04', 'stale stream', 'while the stream is stale nothing can be sent: row Confirm / Skip and the bottom button are disabled, marks stay; a live frame enables them again', async (t) => {
+  const page = await openPage(t)
+  await page.show([four])
+  await act(page, four, four.questions[0], UI.skip)
+  await page.fail(false)
+  await openRow(page, four, four.questions[1])
+  for (const label of [UI.send, UI.skip]) assert.ok(actionOf(page, four, four.questions[1], label).props.disabled, label + ' is locked')
+  assert.ok(bottomOf(page).button.props.disabled, 'the bottom button is locked')
+  assert.deepEqual(posts(page), [])
+  await page.show([four])
+  assert.equal(markOf(page, four, four.questions[0]), MARK.skipped, 'the mark survives the stale period')
+  assert.ok(!bottomOf(page).button.props.disabled)
+})
+
+const refusedReply = () => ({ status: UI.conflict, json: { ok: false, code: UI.expired } })
+// Updated for the merged send (the lead, 2026-11-30): an automatic send's refusal shows once beside the footer, not in a row.
+caseTest('ASK-BATCH-ST-05', 'refused auto send', 'the auto send refused: the marks stay, the refusal text shows once (role=alert) beside the footer and in no row, and marking again after it re-sends the whole card', async (t) => {
+  let reply = refusedReply
+  const page = await openPage(t, { answer: () => reply() })
+  await page.show([two])
+  await act(page, two, FORM.first, UI.skip)
+  await act(page, two, FORM.second, UI.skip)
+  assert.equal(posts(page).length, 1)
+  assert.deepEqual([FORM.first, FORM.second].map((q) => markOf(page, two, q)), [MARK.skipped, MARK.skipped], 'a refused send keeps the marks')
+  expectFooterRefusal(page, UI.expiredText)
+  reply = answered
+  await act(page, two, FORM.second, UI.skip)
+  assert.deepEqual(posts(page).at(-1), ownPost({ cardId: two.cardId, answers: [{ id: FORM.first.id, selected: [] }, { id: FORM.second.id, selected: [] }] }))
+})
+
+caseTest('ASK-BATCH-ST-06', 'refused bottom send', 'a bottom send refused: the marks stay and the refusal text shows (role=alert) beside the bottom button; a retry from the bottom button sends the same marks', async (t) => {
+  let reply = refusedReply
+  const page = await openPage(t, { answer: () => reply() })
+  await page.show([four])
+  await act(page, four, four.questions[1], UI.skip)
+  await press(bottomOf(page).button)
+  const expected = postFor(four, { id: four.questions[1].id, selected: [] })
+  assert.deepEqual(posts(page), [expected])
+  assert.equal(markOf(page, four, four.questions[1]), MARK.skipped, 'the mark stays')
+  // Review fix (the lead's relay, 2026-11-29): a bottom send's refusal is shown once, beside the button, not also in a row.
+  await openRow(page, four, four.questions[1])
+  expectFooterRefusal(page, UI.expiredText)
+  assert.ok(!bottomOf(page).button.props.disabled, 'the bottom button can retry')
+  reply = answered
+  await press(bottomOf(page).button)
+  assert.deepEqual(posts(page).at(-1), expected)
+})
+
+caseTest('ASK-BATCH-ST-07', 'sent, awaiting the frame', 'after an accepted send and before the next frame drops them, the sent questions stay shown as answered and locked; marking the remaining question neither re-sends them nor moves focus to them; the bottom button stays disabled (nothing unsent); the next frame removes them', async (t) => {
+  const page = await openPage(t)
+  const [q1, q2, q3] = four.questions
+  const three = { ...four, questions: [q1, q2, q3] }
+  await page.show([three])
+  await act(page, three, q1, UI.skip)
+  await act(page, three, q2, UI.skip)
+  await press(bottomOf(page).button)
+  const sent = ownPost({ cardId: three.cardId, answers: [{ id: q1.id, selected: [] }, { id: q2.id, selected: [] }] })
+  assert.deepEqual(posts(page), [sent])
+  for (const q of [q1, q2]) {
+    assert.equal(markOf(page, three, q), MARK.skipped, q.id + ' still shows as answered')
+    await openRow(page, three, q)
+    for (const label of [UI.send, UI.skip]) {
+      const button = actionOf(page, three, q, label)
+      assert.ok(!button || button.props.disabled, q.id + ': ' + label + ' is locked after its send')
+    }
+  }
+  assert.ok(bottomOf(page).button.props.disabled, 'nothing is unsent: the bottom button stays disabled')
+  const focusBefore = page.focusCount()
+  await act(page, three, q3, UI.skip)
+  assert.deepEqual(posts(page).slice(1), [postFor(three, { id: q3.id, selected: [] })], 'the remaining question is sent alone; the sent ones are not re-sent')
+  for (const q of [q1, q2]) assert.ok(!isOpenRow(page, three, q) || page.focusCount() === focusBefore || page.lastFocused()?.getAttribute('aria-controls') !== String(disclosure(rowOf(page, three, q)).props['aria-controls']), 'focus did not jump to the sent ' + q.id)
+  await page.show([{ ...three, state: ASK.state.answered }])
+  assert.deepEqual(page.rows(), [], 'the next frame drops them')
+})
+
+// Re-baselined by NO-DIRECT-TO-USER (the user, 2026-11-30): the replaced managed offer half is withdrawn (a managed
+// session's question is never a row); the stale-label half stays.
+caseTest('ASK-BATCH-EP-04', 'stale labels', 'a stored mark whose chosen label is no longer an option of its question is ignored', async (t) => {
+  const store = memoryStorage()
+  const [m1, m2] = [FORM.first, FORM.second]
+  const own = card('label-card', [m1, m2])
+  const second = await openPage(t, { storage: STORAGE.working(store) })
+  await second.show([own])
+  await pick(second, own, m1, m1.options[1].label)
+  await act(second, own, m1, UI.send)
+  assert.equal(markOf(second, own, m1), MARK.answered)
+  const relabelled = { ...own, questions: [{ ...m1, options: [m1.options[0], { label: 'Canary' }] }, m2] }
+  const reloaded = await openPage(t, { storage: STORAGE.working(store) })
+  await reloaded.show([relabelled])
+  assert.equal(markOf(reloaded, relabelled, relabelled.questions[0]), null, 'a mark naming a label that is no longer an option is ignored')
+  assert.ok(bottomOf(reloaded).button.props.disabled, 'nothing is marked')
+})
+
+// ===================================================== R2 in Chromium: the jump scrolls the row into view
+const TEN = card('ten-card', Array.from({ length: 10 }, (_x, i) => ({ id: 'q' + (i + 1), question: 'Question ' + (i + 1) + '?', options: [{ label: 'Yes' }, { label: 'No' }] })))
+caseTest('ASK-BATCH-LIVE-01', 'jump out of view', 'in Chromium, a 10-question card: Skip on Q1..Q8 in turn; the last jump moves focus to Q9 below the fold: Q9 is expanded, its header is focused and visible inside the pile\'s scroller', async (t) => {
+  if (!chromeBinary()) { t.skip(LIVE_BROWSER.skipNoChrome); return }
+  const page = await live.open(t, TEN, { needsBox: false })
+  const state = await page.evaluate('(' + String(async function jump() {
+    // The row's header is its first button (LITE's harness React drops an aria-expanded of false).
+    const header = (id) => document.querySelector('[data-fishball-ask-question="' + id + '"] button')
+    const row = (id) => document.querySelector('[data-fishball-ask-question="' + id + '"]')
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 120))
+    // Unfold the pile (its section carries data-fishball-asks-open while open) before measuring.
+    for (let i = 0; i < 40 && !document.querySelector('[data-fishball-asks-open]'); i++) {
+      if (i % 5 === 0) document.querySelector('[data-fishball-asks-toggle]')?.click()
+      await settle()
+    }
+    if (!document.querySelector('[data-fishball-asks-open]')) return { missing: 'an open pile' }
+    for (let i = 0; i < 40 && !header('q10'); i++) await settle()
+    if (!row('q1')) return { missing: 'rows' }
+    // LITE's harness React rebuilds the DOM on each render: every element is looked up again after an action.
+    const scrollerOf = () => { let at = row('q1')?.parentElement; while (at && !['auto', 'scroll'].includes(getComputedStyle(at).overflowY)) at = at.parentElement; return at }
+    if (!scrollerOf()) return { missing: 'scroller' }
+    // Skip Q1..Q8 one after the other: each Skip jumps to the next unmarked row, the last one to Q9. LITE's harness
+    // React rebuilds the DOM (scroller back at the top) on each render, so Q9, below the fold, is only in view if the
+    // jump scrolls the pile's scroller to it.
+    const inView = (el) => { const r = el.getBoundingClientRect(); const s = scrollerOf().getBoundingClientRect(); return r.top >= s.top - 1 && r.bottom <= s.bottom + 1 }
+    header('q1').click(); await settle()
+    for (let n = 1; n <= 8; n++) {
+      const skip = [...row('q' + n).querySelectorAll('button')].find((b) => b.textContent.trim() === 'Skip')
+      if (!skip) return { missing: 'Skip on q' + n }
+      skip.click(); await settle()
+    }
+    const active = document.activeElement
+    const scroller = scrollerOf()
+    return {
+      overflows: scroller.scrollHeight > scroller.clientHeight, scrollTop: scroller.scrollTop,
+      focusedRow: active?.closest('[data-fishball-ask-question]')?.getAttribute('data-fishball-ask-question') ?? null,
+      focusedIsHeader: active === header(active?.closest('[data-fishball-ask-question]')?.getAttribute('data-fishball-ask-question') ?? ''),
+      // The open row carries data-fishball-ask-expanded (LITE's React writes true as '' and drops false).
+      expanded: row('q9')?.hasAttribute('data-fishball-ask-expanded') ?? false,
+      marked: row('q8')?.getAttribute('data-fishball-ask-marked'),
+      after: header('q9') ? inView(header('q9')) : null,
+    }
+  }) + ')()')
+  assert.equal(state.missing, undefined, JSON.stringify(state))
+  assert.ok(state.overflows, 'precondition: the pile scrolls: ' + JSON.stringify(state))
+  assert.equal(state.marked, MARK.skipped, 'Q8 is marked skipped')
+  assert.deepEqual([state.focusedRow, state.focusedIsHeader, state.expanded], ['q9', true, true], 'focus is on Q9\'s expanded header: ' + JSON.stringify(state))
+  assert.equal(state.after, true, 'Q9 (below the fold) is scrolled into view inside the pile: ' + JSON.stringify(state))
+  assert.deepEqual(await page.errors(), [])
+})
+
+// ===================================================== R10: the growing answer box (live Chromium)
+/**
+ * R10 as the user changed it (2026-11-29, relayed by the lead): EVERY answer box (a question's own answer,
+ * a permission's reason, a plan review's feedback) is 2 text lines tall when empty, grows with its text to
+ * 4 lines, then stays at 4 lines and scrolls inside itself (it is then marked data-fishball-ask-scrollable);
+ * text wraps, overflow-x hidden; the native scrollbar is hidden and an overlay thumb shows only while the
+ * pointer is over the box or it scrolls (data-fishball-ask-scrollbar). BVA over the text: 0, 1, 4, 5, 8 lines.
+ * Measured in Chromium: clientHeight / scrollHeight against the box's own computed line height and padding.
+ */
+const BOX = Object.freeze({ epsilonPx: 1, emptyLines: 2, growMax: 4, longWord: 'x'.repeat(400), idleMs: 6000,
+  lines: (n) => Array.from({ length: n }, (_x, i) => 'line ' + (i + 1)).join('\n') })
+const live = asksLive()
+after(() => live.stop())
+const near = (a, b) => Math.abs(a - b) <= BOX.epsilonPx
+const linesTall = (m, n) => m.padTop + m.padBottom + n * m.lineHeight
+const show = (m) => JSON.stringify(m)
+/** One open answer box of each kind (the lone row of the pile starts open). */
+const BOX_KINDS = Object.freeze([
+  ['question', () => card('box-question', [FORM.free])],
+  // 'plan feedback' and 'permission reason' withdrawn: NO-DIRECT-TO-USER parts 1 and 2 (the user, 2026-11-30, R5).
+])
+
+for (const [kind, make] of BOX_KINDS) {
+  caseTest('ASK-BOX-BVA-01', kind + ': 0, 1, 4, 5 and 8 lines', 'the ' + kind + ' box: empty and 1 line -> 2 lines tall; 4 lines -> 4 lines tall, not scrollable; 5 and 8 lines -> stays 4 lines, scrolls inside (scrollable); a 400-character word wraps, overflow-x hidden', async (t) => {
+    if (!chromeBinary()) { t.skip(LIVE_BROWSER.skipNoChrome); return }
+    const box = await live.open(t, make())
+    const empty = await box.metrics()
+    assert.equal(empty.missing, undefined, 'no answer box')
+    assert.equal(empty.boxes, 1, 'one open answer box')
+    assert.ok(near(empty.clientHeight, linesTall(empty, BOX.emptyLines)), 'empty: 2 lines tall, got ' + show(empty))
+    const one = await box.type('one line')
+    assert.ok(near(one.clientHeight, linesTall(one, BOX.emptyLines)), '1 line: still 2 lines tall, got ' + show(one))
+    const four_ = await box.type(BOX.lines(BOX.growMax))
+    assert.ok(near(four_.clientHeight, linesTall(four_, BOX.growMax)), '4 lines: 4 lines tall, got ' + show(four_))
+    assert.ok(four_.scrollHeight <= four_.clientHeight + BOX.epsilonPx, '4 lines fit without scrolling')
+    assert.equal(four_.scrollable, false, '4 lines: not scrollable')
+    for (const n of [BOX.growMax + 1, 2 * BOX.growMax]) {
+      const m = await box.type(BOX.lines(n))
+      assert.ok(near(m.clientHeight, linesTall(m, BOX.growMax)), n + ' lines: the height stays at 4 lines, got ' + show(m))
+      assert.ok(m.scrollHeight >= m.clientHeight + m.lineHeight - BOX.epsilonPx, n + ' lines scroll inside the box')
+      assert.equal(m.scrollable, true, n + ' lines: marked scrollable')
+      assert.ok(['auto', 'scroll'].includes(m.overflowY), n + ' lines: it scrolls vertically (overflow-y ' + m.overflowY + ')')
+    }
+    const wide = await box.type(BOX.longWord)
+    assert.equal(wide.overflowX, 'hidden', 'no horizontal scrollbar')
+    assert.ok(wide.scrollWidth <= wide.clientWidth + BOX.epsilonPx, 'a long word wraps: ' + show(wide))
+    assert.deepEqual(await box.errors(), [])
+  })
+}
+
+caseTest('ASK-BOX-ST-01', 'overlay scrollbar', 'hovered at 4 lines (no overflow): no thumb; with 8 lines: the native scrollbar is hidden; the overlay thumb is invisible normally, visible while the pointer is over the box, invisible after it leaves, visible while it scrolls and invisible again after a pause', async (t) => {
+  if (!chromeBinary()) { t.skip(LIVE_BROWSER.skipNoChrome); return }
+  const box = await live.open(t, card('bar-card', [FORM.free]))
+  await box.leave()
+  // Review fix (the lead's relay, 2026-11-29): the thumb needs overflow AND hover/scroll; at 4 lines (no overflow) a hover shows nothing.
+  await box.type(BOX.lines(BOX.growMax))
+  await box.hover()
+  const fits = await box.until(String((m) => m.thumbOpacity !== 0), 400)
+  assert.equal(fits.thumbOpacity, 0, 'hovered without overflow: the thumb stays invisible, got ' + show(fits))
+  await box.leave()
+  const idle = await box.type(BOX.lines(2 * BOX.growMax))
+  assert.equal(idle.scrollbarWidth, 'none', 'the native scrollbar is hidden: ' + show(idle))
+  assert.equal(idle.thumbOpacity, 0, 'not hovered: the overlay thumb is invisible, got ' + show(idle))
+  const visible = String((m) => m.scrollbarShown && m.thumbOpacity > 0)
+  const invisible = String((m) => !m.scrollbarShown && m.thumbOpacity === 0)
+  await box.hover()
+  const hovered = await box.until(visible)
+  assert.ok(hovered.scrollbarShown && hovered.thumbOpacity > 0, 'hovered: the thumb shows, got ' + show(hovered))
+  await box.leave()
+  const left = await box.until(invisible)
+  assert.ok(!left.scrollbarShown && left.thumbOpacity === 0, 'the pointer left: invisible again, got ' + show(left))
+  await box.scroll()
+  const scrolling = await box.until(visible)
+  assert.ok(scrolling.scrollbarShown && scrolling.thumbOpacity > 0, 'while scrolling: the thumb shows, got ' + show(scrolling))
+  const after_ = await box.until(invisible, BOX.idleMs)
+  assert.ok(!after_.scrollbarShown && after_.thumbOpacity === 0, 'after scrolling stops: invisible again, got ' + show(after_))
+})
+
+
+// ===================================================== the whole panel decides (the user, 2026-11-30: R1–R6)
+/**
+ * Black-box rows from the requirements alone. Auto-send now waits for EVERY pending question row of the
+ * "Waiting for you" panel, across every one of Fishball's own cards ({cardId, answers}; a managed session's
+ * question is never a row since NO-DIRECT-TO-USER, 2026-11-30, so the rows once "own + managed" use two own
+ * cards); until then Confirm / Skip only marks and focus goes to the first unmarked question row of the
+ * panel, top to bottom (read from the drawn row order), whichever card holds it. Techniques: DT (which card
+ * is marked last × Confirm / Skip), ST (a card arrives mid-answer: marked → still marked → all sent),
+ * BVA (1 | 2 question rows in the panel, a permission row beside the one), EP (the skip shape and the
+ * never-touched / drafted-but-unmarked question).
+ */
+const PANEL = Object.freeze({
+  /** Test data: a third own card's lone question and labels marked "(Recommended)". */
+  extra: { id: 'panel-extra', question: 'Should the panel test add a changelog?', options: [{ label: 'Yes' }, { label: 'No' }] },
+  recommended: { id: 'panel-rec', question: 'Which mirror should the panel test use?', options: [{ label: 'North (Recommended)' }, { label: 'South' }] },
+  recommendedMulti: { id: 'panel-rec-multi', question: 'Which regions should the panel test cover?', multi_select: true, options: [{ label: 'East (Recommended)' }, { label: 'West' }] },
+  selected: 'data-selected',
+})
+/** Every question row of the panel in drawn order: {handle, id, mark}. */
+const panelOrder = (page) => page.rows().flatMap((row) => findAll([row], (node) => node.props[MARK.question] !== undefined).slice(0, 1)
+  .map((hook) => ({ handle: String(row.props[ASK.card]), id: String(hook.props[MARK.question]), mark: hook.props[MARK.marked] ?? null })))
+/** Focus is on the first unmarked question row of the panel, top to bottom; `expected` (optional) names it. */
+function expectFocusOnFirstUnmarked(page, cards, expected) {
+  const first = panelOrder(page).find((row) => row.mark === null)
+  assert.ok(first, 'no unmarked question row is left')
+  const ask = cards.find((c) => String(c.handle) === first.handle)
+  const q = ask.questions.find((item) => item.id === first.id)
+  if (expected) assert.deepEqual([first.handle, first.id], [String(expected[0].handle), expected[1].id], 'the first unmarked row of the panel')
+  expectFocusOn(page, ask, q)
+}
+/** Give `q` an answer (its first option, or text when it has none) and press `label`; answers the expected item. */
+async function markRow(page, ask, q, label) {
+  if (label === UI.send) {
+    if (q.options?.length) await pick(page, ask, q, q.options[0].label)
+    else await typeAnswer(page, ask, q, FORM.text)
+  }
+  await act(page, ask, q, label)
+  if (label === UI.skip) return { id: q.id, selected: [] }
+  return q.options?.length ? { id: q.id, selected: [q.options[0].label] } : { id: q.id, selected: [], custom: FORM.text }
+}
+// NO-DIRECT-TO-USER (R2/R5, 2026-11-30): only Fishball's own cards are rows, so every body is the merged {cards} send.
+const bodyKey = (ask) => ({ cardId: ask.cardId })
+/** The one POST body for `ask` alone: {cards: [{cardId, answers}]}. */
+const bodyFor = (ask, answers) => ownPost({ cardId: ask.cardId, answers })
+/** The POSTed bodies as one entry per card. */
+const sentCards = (bodies) => bodies.flatMap((body) => (Array.isArray(body.cards) ? body.cards : [body]))
+/** R3: compare entries by card, each card's answers keyed by question id (their order is not the subject). */
+const keyed = (bodies) => byCard(bodies).map((body) => ({ ...body, answers: [...body.answers].sort((a, b) => a.id.localeCompare(b.id)) }))
+/**
+ * The POSTs since `from` carry exactly `entries` (one per card); the merged send (2026-11-30): every card
+ * travels in ONE {cards} POST, never as a {cardId, answers} body, and no body carries a handle (no managed send).
+ */
+function expectSent(page, from, entries, message) {
+  const bodies = posts(page).slice(from)
+  assert.deepEqual(keyed(sentCards(bodies)), keyed(entries), message)
+  assert.equal(bodies.length, entries.length ? 1 : 0, 'the cards travel in exactly one POST: ' + JSON.stringify(bodies))
+  for (const body of bodies) assert.deepEqual(Object.keys(body), ['cards'], 'a POST is {cards: [...]}: ' + JSON.stringify(body))
+}
+/** The POST count when `cards` are sent together: one for every card at once. */
+const postCount = (cards) => (cards.length ? 1 : 0)
+
+// Updated for the merged send (the lead, 2026-11-30, final rule 1/2): Fishball's {cards} POST waits for every question row.
+for (const label of [UI.send, UI.skip]) {
+  for (const last of ['two-question', 'one-question']) {
+    caseTest('ASK-PANEL-DT-01', label + ', ' + last + ' card marked last', 'own two-question card + another own one-question card: ' + label + ' marks without a POST (even the one-question card\'s only row while the other card is pending); focus goes to the first unmarked row of the panel; the last mark sends both cards at once in one {cards} POST, each with only its own answers', async (t) => {
+      const page = await openPage(t)
+      // The lone question shares its id with the two-question card's first (FORM.free / FORM.first: 'branch'): answers stay per card.
+      const lone = otherCard([FORM.free])
+      const cards = [two, lone]
+      await page.show(cards)
+      const steps = last === 'two-question'
+        ? [[lone, FORM.free], [two, FORM.first], [two, FORM.second]]
+        : [[two, FORM.first], [two, FORM.second], [lone, FORM.free]]
+      const given = new Map(cards.map((c) => [c, []]))
+      for (const [index, [ask, q]] of steps.entries()) {
+        given.get(ask).push(await markRow(page, ask, q, label))
+        if (index === steps.length - 1) break
+        assert.equal(markOf(page, ask, q), label === UI.send ? MARK.answered : MARK.skipped, 'the row is marked')
+        assert.deepEqual(posts(page), [], 'nothing is sent while a row is unmarked (after ' + ask.handle + '/' + q.id + ')')
+        expectFocusOnFirstUnmarked(page, cards)
+      }
+      assert.equal(posts(page).length, postCount(cards), 'both cards go in one send: ' + JSON.stringify(posts(page)))
+      expectSent(page, 0, cards.map((c) => ({ ...bodyKey(c), answers: given.get(c) })), 'both cards in one {cards} POST, each with only its own answers')
+    })
+  }
+}
+
+caseTest('ASK-PANEL-DT-02', 'three cards, focus across cards', 'own 2-question card, another own 2-question card, own 1-question card: marking rows out of order always moves focus to the first unmarked question row of the whole panel, top to bottom, in whichever card it is; one {cards} POST only after the last mark', async (t) => {
+  const page = await openPage(t)
+  const middle = otherCard([BIG.third, BIG.fourth])
+  const lone = card('panel-lone', [PANEL.extra])
+  const cards = [two, middle, lone]
+  await page.show(cards)
+  const order = panelOrder(page)
+  assert.equal(order.length, 5, 'five question rows: ' + JSON.stringify(order))
+  const find = ({ handle, id }) => { const ask = cards.find((c) => String(c.handle) === handle); return [ask, ask.questions.find((q) => q.id === id)] }
+  // Mark the last drawn row first, then the first, then the middle ones from the bottom up.
+  const sequence = [order[4], order[0], order[3], order[2], order[1]].map(find)
+  const given = new Map(cards.map((c) => [c, []]))
+  for (const [index, [ask, q]] of sequence.entries()) {
+    const label = index % 2 ? UI.skip : UI.send
+    given.get(ask).push(await markRow(page, ask, q, label))
+    if (index === sequence.length - 1) break
+    assert.deepEqual(posts(page), [], 'no POST after mark ' + (index + 1))
+    expectFocusOnFirstUnmarked(page, cards)
+  }
+  assert.equal(posts(page).length, postCount(cards), 'one {cards} POST for every card (merged send, 2026-11-30)')
+  expectSent(page, 0, cards.map((c) => ({ ...bodyKey(c), answers: given.get(c) })), 'each card its own answers')
+})
+
+/** BVA over the panel's question rows: exactly 1 sends at once; 2 (on two one-question cards) waits. */
+const LONE_PANELS = Object.freeze([
+  ['1 own row', () => [card('panel-one', [PANEL.extra])], true],
+  // R5: a (removed) permission card beside it draws no row, so the own row is still the panel's only one.
+  ['1 own row beside a removed permission card', () => [card('panel-one-p', [PANEL.extra]), removedPermissionCard({ sessionId: FORM.sessionId })], true],
+  ['2 rows on two own one-question cards', () => [card('panel-two-a', [PANEL.extra]), card('panel-two-b', [FORM.free])], false],
+])
+for (const [name, make, atOnce] of LONE_PANELS) {
+  for (const label of [UI.send, UI.skip]) {
+    const outcome = atOnce ? 'sends it at once (one POST)' : 'only marks it (no POST) and focus goes to the other row'
+    caseTest('ASK-PANEL-BVA-01', name + ': ' + label, 'a panel with ' + name + ': ' + label + ' on the first question row ' + outcome, async (t) => {
+      const page = await openPage(t)
+      const cards = make()
+      await page.show(cards)
+      const [ask] = cards
+      const q = ask.questions[0]
+      const item = await markRow(page, ask, q, label)
+      if (atOnce) {
+        assert.deepEqual(posts(page), [bodyFor(ask, [item])], 'the only question row sends at once')
+      } else {
+        assert.deepEqual(posts(page), [], 'two question rows in the panel: the first mark does not send')
+        expectFocusOnFirstUnmarked(page, cards, [cards[1], cards[1].questions[0]])
+      }
+    })
+  }
+}
+
+/** R2: what arrives mid-answer (an own card; the managed-card partition was withdrawn 2026-11-30) × the earlier marks. */
+for (const [kind, arriving] of [['own', () => card('panel-arrived', [PANEL.extra])]]) {
+  caseTest('ASK-PANEL-ST-01', 'a ' + kind + ' card arrives mid-answer', 'Q1 of a two-question card answered, then a frame adds a ' + kind + ' card: Q1 keeps its mark and its chosen value; skipping Q2 does NOT send and focus jumps to the new card\'s question; marking it sends both cards at once', async (t) => {
+    const page = await openPage(t)
+    await page.show([two])
+    const first = await markRow(page, two, FORM.first, UI.send)
+    assert.deepEqual(posts(page), [])
+    const added = arriving()
+    const cards = [two, added]
+    await page.show(cards)
+    assert.equal(markOf(page, two, FORM.first), MARK.answered, 'the new card does not reset an earlier mark')
+    assert.equal(markOf(page, two, FORM.second), null)
+    assert.equal(markOf(page, added, PANEL.extra), null, 'the new card\'s question is pending')
+    await openRow(page, two, FORM.first)
+    assert.equal(choiceOf(page, two, FORM.first, FORM.first.options[0].label).props.checked, true, 'the marked value is kept')
+    const second = await markRow(page, two, FORM.second, UI.skip)
+    assert.equal(markOf(page, two, FORM.second), MARK.skipped)
+    assert.deepEqual(posts(page), [], 'finishing the earlier card does not send while the new own card\'s question is pending')
+    expectFocusOnFirstUnmarked(page, cards, [added, PANEL.extra])
+    const third = await markRow(page, added, PANEL.extra, UI.send)
+    assert.equal(posts(page).length, postCount(cards), 'both cards are sent once, in one {cards} POST')
+    expectSent(page, 0, [{ ...bodyKey(two), answers: [first, second] }, { ...bodyKey(added), answers: [third] }])
+  })
+}
+
+caseTest('ASK-PANEL-ST-02', 'arrivals keep skips and drafts', 'two frames add cards one after the other while marks and a draft exist: skipped and answered marks stay, the unmarked draft stays unmarked and unsent, the bottom button still counts only the marks', async (t) => {
+  const page = await openPage(t)
+  const first = otherCard([BIG.third, BIG.fourth])
+  await page.show([first])
+  await markRow(page, first, BIG.third, UI.skip)
+  const lone = card('panel-later', [PANEL.extra])
+  await page.show([first, lone])
+  await pick(page, lone, PANEL.extra, PANEL.extra.options[1].label)
+  const later = card('panel-latest', [FORM.free])
+  await page.show([first, lone, later])
+  assert.deepEqual([markOf(page, first, BIG.third), markOf(page, first, BIG.fourth), markOf(page, lone, PANEL.extra), markOf(page, later, FORM.free)],
+    [MARK.skipped, null, null, null], 'only the skip is a mark; the draft is not')
+  await openRow(page, lone, PANEL.extra)
+  assert.equal(choiceOf(page, lone, PANEL.extra, PANEL.extra.options[1].label).props.checked, true, 'the draft survives two arrivals')
+  assert.deepEqual(posts(page), [])
+  await press(bottomOf(page).button)
+  assert.deepEqual(posts(page), [bodyFor(first, [{ id: BIG.third.id, selected: [] }])], 'the bottom button sends only the mark')
+})
+
+caseTest('ASK-PANEL-ST-03', 'bottom button across cards', 'marks on two own cards with other rows pending: the bottom button sends one POST per card with marks (only the marked answers); the unmarked rows stay pending and a card with no marks gets no POST', async (t) => {
+  const page = await openPage(t)
+  const second = otherCard([BIG.third, BIG.fourth])
+  const untouched = card('panel-untouched', [PANEL.extra])
+  await page.show([two, second, untouched])
+  const own = await markRow(page, two, FORM.second, UI.send)
+  const skipped = await markRow(page, second, BIG.fourth, UI.skip)
+  assert.deepEqual(posts(page), [])
+  await press(bottomOf(page).button)
+  assert.equal(posts(page).length, 1, 'one {cards} POST for every card with marks: ' + JSON.stringify(posts(page)))
+  expectSent(page, 0, [{ ...bodyKey(two), answers: [own] }, { ...bodyKey(second), answers: [skipped] }])
+  for (const [ask, q] of [[two, FORM.first], [second, BIG.third], [untouched, PANEL.extra]]) assert.equal(markOf(page, ask, q), null, q.id + ' stays pending')
+})
+
+/** R6: Skip's shape whatever the draft (EP: no draft, an option, typed text, both) on an own card (the managed partition was withdrawn 2026-11-30). */
+const DRAFTS = Object.freeze([
+  ['no draft', async () => {}],
+  ['an option picked', async (page, ask, q) => pick(page, ask, q, q.options[0].label)],
+  ['text typed', async (page, ask, q) => typeAnswer(page, ask, q, FORM.text)],
+  ['an option and text', async (page, ask, q) => { await pick(page, ask, q, q.options[0].label); await typeAnswer(page, ask, q, FORM.text) }],
+])
+for (const [kind, make] of [['own', (qs) => card('panel-skip', qs)]]) {
+  for (const [draft, prepare] of DRAFTS) {
+    caseTest('ASK-PANEL-EP-01', kind + ' card, ' + draft, 'Skip on a ' + kind + ' card\'s row after ' + draft + ' sends {id, selected: []} with no custom, alone (one-row panel) and as a mark completed by a second row', async (t) => {
+      const page = await openPage(t)
+      const ask = make([PANEL.recommended, PANEL.extra])
+      await page.show([ask])
+      await prepare(page, ask, PANEL.recommended)
+      await act(page, ask, PANEL.recommended, UI.skip)
+      assert.equal(markOf(page, ask, PANEL.recommended), MARK.skipped)
+      await act(page, ask, PANEL.extra, UI.skip)
+      assert.deepEqual(posts(page), [bodyFor(ask, [{ id: PANEL.recommended.id, selected: [] }, { id: PANEL.extra.id, selected: [] }])])
+      for (const item of sentCards(posts(page))[0].answers) assert.ok(!('custom' in item), 'a skip carries no custom: ' + JSON.stringify(item))
+    })
+  }
+}
+
+caseTest('ASK-PANEL-EP-02', 'untouched and drafted rows are never sent', 'two own cards: one row confirmed, one skipped, one drafted but not marked, one never touched; the bottom button sends only the two marks; the drafted and the untouched rows are in no POST', async (t) => {
+  const page = await openPage(t)
+  const second = otherCard([BIG.third, BIG.fourth])
+  await page.show([two, second])
+  const confirmed = await markRow(page, two, FORM.first, UI.send)
+  await pick(page, two, FORM.second, FORM.second.options[1].label)
+  const skipped = await markRow(page, second, BIG.fourth, UI.skip)
+  assert.deepEqual(posts(page), [])
+  await press(bottomOf(page).button)
+  expectSent(page, 0, [{ ...bodyKey(two), answers: [confirmed] }, { ...bodyKey(second), answers: [skipped] }])
+  const sentIds = sentCards(posts(page)).flatMap((body) => body.answers.map((a) => body.cardId + '/' + a.id))
+  for (const [ask, q] of [[two, FORM.second], [second, BIG.third]]) assert.ok(!sentIds.includes(ask.handle + '/' + q.id), q.id + ' was never marked and is not sent')
+})
+
+for (const [kind, make] of [['own', (qs) => card('panel-fresh', qs)]]) {
+  caseTest('ASK-PANEL-EP-03', kind + ' card: nothing pre-selected', 'a ' + kind + ' card whose first options end in "(Recommended)" (single and multi): opened, no option is checked or data-selected, Confirm is disabled, and nothing is sent', async (t) => {
+    const page = await openPage(t)
+    const ask = make([PANEL.recommended, PANEL.recommendedMulti])
+    await page.show([ask])
+    for (const q of ask.questions) {
+      await openRow(page, ask, q)
+      const inputs = inRow(page, ask, q, (node) => node.tag === 'input')
+      assert.equal(inputs.length, q.options.length, 'one control per option')
+      assert.deepEqual(inputs.filter((node) => isSet(node, 'checked')).map((node) => node.props.value), [], 'no option is checked on render: ' + q.id)
+      assert.deepEqual(inRow(page, ask, q, (node) => isSet(node, PANEL.selected)).map(textOf), [], 'no option is data-selected on render: ' + q.id)
+      assert.deepEqual(inRow(page, ask, q, (node) => String(node.props['aria-checked']) === 'true').map(textOf), [], 'no option reads as checked: ' + q.id)
+      assert.ok(actionOf(page, ask, q, UI.send).props.disabled, 'Confirm waits for a choice: ' + q.id)
+    }
+    assert.deepEqual(posts(page), [])
+  })
+}
+
+// ===================================================== R2 in Chromium: a card arrives mid-answer
+const PANEL_LIVE = Object.freeze({
+  manager: 'fbtest-live-manager', shotEnv: 'FB_SHOT_DIR', shot: 'ASK-PANEL-LIVE-01.png',
+  a: card('live-panel-a', [{ id: 'la1', question: 'Live A first?', options: [{ label: 'Yes' }, { label: 'No' }] }, { id: 'la2', question: 'Live A second?', options: [{ label: 'Yes' }, { label: 'No' }] }]),
+  b: card('live-panel-b', [{ id: 'lb1', question: 'Live B only?', options: [{ label: 'Yes' }, { label: 'No' }] }]),
+})
+caseTest('ASK-PANEL-LIVE-01', 'card arrives mid-answer', 'in Chromium: own card A (2 questions), Skip A1; a frame adds card B (1 question); Skip A2 → no POST, and focus is on B\'s question header, expanded (a PNG of the panel goes to $FB_SHOT_DIR when set)', async (t) => {
+  if (!chromeBinary()) { t.skip(LIVE_BROWSER.skipNoChrome); return }
+  const page = await live.open(t, PANEL_LIVE.a, { needsBox: false })
+  const own = (c) => ({ ...c, sessionId: PANEL_LIVE.manager })
+  const frame = { managerSessionId: PANEL_LIVE.manager, cards: [own(PANEL_LIVE.a), own(PANEL_LIVE.b)] }
+  const state = await page.evaluate('(' + String(async function arrive(frame) {
+    const posted = window.__panelPosts = []
+    // Uncaught page errors (a render that throws empties the panel); reported with the state.
+    const thrown = []
+    window.addEventListener('error', (e) => thrown.push(String(e.error?.stack ?? e.message).split('\n').slice(0, 2).join(' ')))
+    const base = window.fetch.bind(window)
+    // Record the answer POSTs and accept them (200 {ok:true}); other requests go through.
+    window.fetch = async (url, init = {}) => {
+      if (String(init.method ?? 'GET').toUpperCase() !== 'POST') return base(url, init)
+      posted.push({ url: String(url), body: (() => { try { return JSON.parse(init.body) } catch { return String(init.body) } })() })
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 120))
+    // LITE's harness React rebuilds the DOM on each render: every element is looked up again after an action.
+    const row = (id) => document.querySelector('[data-fishball-ask-question="' + id + '"]')
+    const header = (id) => row(id)?.querySelector('button')
+    const skipOf = (id) => [...(row(id)?.querySelectorAll('button') ?? [])].find((b) => b.textContent.trim() === 'Skip')
+    for (let i = 0; i < 40 && !document.querySelector('[data-fishball-asks-open]'); i++) {
+      if (i % 5 === 0) document.querySelector('[data-fishball-asks-toggle]')?.click()
+      await settle()
+    }
+    for (let i = 0; i < 40 && !row('la2'); i++) await settle()
+    if (!row('la1')) return { missing: 'A rows' }
+    const skip = async (id) => {
+      if (!skipOf(id)) { header(id)?.click(); await settle() }
+      const button = skipOf(id)
+      if (!button) return false
+      button.click(); await settle()
+      return true
+    }
+    if (!await skip('la1')) return { missing: 'Skip on la1' }
+    const afterFirst = posted.length
+    window.asksProbe.deliver(frame)
+    for (let i = 0; i < 40 && !row('lb1'); i++) await settle()
+    if (!row('lb1')) return { missing: 'B row' }
+    const beforeSecond = ['la1', 'la2', 'lb1'].map((id) => row(id)?.getAttribute('data-fishball-ask-marked') ?? null)
+    if (!await skip('la2')) return { missing: 'Skip on la2' }
+    await settle()
+    const active = document.activeElement
+    const focusedRow = active?.closest('[data-fishball-ask-question]')?.getAttribute('data-fishball-ask-question') ?? null
+    return {
+      afterFirst, posts: posted.length, bodies: posted,
+      marks: ['la1', 'la2', 'lb1'].map((id) => row(id)?.getAttribute('data-fishball-ask-marked') ?? null),
+      focusedRow, focusedIsHeader: Boolean(active) && active === header('lb1'),
+      expanded: row('lb1')?.hasAttribute('data-fishball-ask-expanded') ?? false,
+      headerExpanded: header('lb1')?.getAttribute('aria-expanded') ?? null,
+      beforeSecond, rowsLeft: document.querySelectorAll('[data-fishball-ask-question]').length, thrown,
+    }
+  }) + ')(' + JSON.stringify(frame) + ')')
+  const dir = process.env[PANEL_LIVE.shotEnv]
+  if (dir) await page.screenshot(path.join(dir, PANEL_LIVE.shot))
+  assert.equal(state.missing, undefined, JSON.stringify(state))
+  assert.equal(state.afterFirst, 0, 'Skip on A1 of a 2-question panel does not POST')
+  assert.deepEqual(state.beforeSecond, [MARK.skipped, null, null], 'the arriving frame keeps A1 skipped: ' + JSON.stringify(state))
+  assert.deepEqual(state.thrown, [], 'the page threw (rows left: ' + state.rowsLeft + '): ' + JSON.stringify(state))
+  assert.equal(state.posts, 0, 'no POST while B\'s question is pending: ' + JSON.stringify(state.bodies))
+  assert.deepEqual(state.marks, [MARK.skipped, MARK.skipped, null], 'A1 and A2 skipped, B pending: ' + JSON.stringify(state))
+  assert.deepEqual([state.focusedRow, state.focusedIsHeader, state.expanded], ['lb1', true, true], 'focus is on B\'s expanded header: ' + JSON.stringify(state))
+  assert.deepEqual(await page.errors(), [])
+})
+
+
+// ===================================================== merged send (the user, 2026-11-30: A–E; the lead's final rules)
+/**
+ * Black-box rows from the requirements alone. Confirm / Skip only stores a local mark (the row shows the answer or
+ * "Skipped", stays editable; Undo removes an unsent mark). Fishball's own cards travel in ONE POST
+ * {cards: [{cardId, answers}]} (panel order, question order): automatically once every own question row is marked
+ * (an unmarked managed row does not hold it back, the lead's final rule 1), or from the footer with only the marks so
+ * far. A managed card still POSTs {handle, answers} once every question row of the panel is marked, or from the
+ * footer. A send's refusal shows once beside the footer and keeps the marks. Regression rows B1–B3 are the user's
+ * staging reports. Techniques: BVA (1 | 2 | 3 own cards; 0 | some | all rows marked), DT (row kind × what is still
+ * unmarked → sends or waits), ST (unmarked → marked → undone / re-marked → sent → locked → dropped; refused → still
+ * marked), EP (where marks live: re-render, a new card, a reload, a frame without a manager; en / zh labels).
+ */
+const MERGED = Object.freeze({
+  undo: 'data-fishball-ask-undo',
+  label: Object.freeze({ en: Object.freeze({ undo: 'Undo', send: MARK.bottomLabel }), zh: Object.freeze({ undo: '撤销', send: '发送已回答的问题' }) }),
+  third: card('merged-third', [{ id: 'merged-q', question: 'Should the merged send test tag the build?', options: [{ label: 'Tag' }, { label: 'Skip tag' }] }]),
+})
+/** The Undo control of an open row (by its hook; visible, not inside a hidden subtree), or undefined. */
+function undoOf(page, ask, q) {
+  const row = rowOf(page, ask, q)
+  const parents = parentsOf([row])
+  return findAll(row.children, (node) => node.props[MERGED.undo] !== undefined).find((node) => {
+    for (let at = node; at; at = parents.get(at)) if (at.props.hidden === true) return false
+    return true
+  })
+}
+/**
+ * The last focused element is `button` (a row action of `ask`/`q`): a button inside that row's hook element
+ * (data-fishball-ask-question), not its header, and carrying the same attributes the action's host props set.
+ */
+function expectFocusOnAction(page, ask, q, button, name) {
+  const focused = page.lastFocused()
+  assert.ok(focused, 'nothing received focus')
+  assert.equal(focused.localName, 'button', 'focus is on a button')
+  assert.equal(focused.hasAttribute(ASK.expanded), false, 'focus is not on the row header')
+  // The page DOM's parent is the nearest host element with a ref (fake-dom hostRef), so the row hook is not an
+  // ancestor there; the button is told apart by the attributes its host props write (variant, disabled, data-/aria-).
+  const written = (value) => (value === true ? '' : String(value))
+  const own = Object.entries(button.props).filter(([key, value]) => /^(data-|aria-)/.test(key) && (typeof value === 'string' || value === true))
+  for (const [key, value] of own) assert.equal(focused.getAttribute(key), written(value), 'the focused button is not ' + name + ' (' + key + ')')
+  assert.equal(focused.hasAttribute('disabled'), Boolean(button.props.disabled), 'the focused button is not ' + name + ' (disabled)')
+  for (const other of [UI.send, UI.skip].filter((label) => label !== name)) {
+    const node = actionOf(page, ask, q, other)
+    const distinct = node && Object.entries(node.props).filter(([key, value]) => /^(data-|aria-)/.test(key) && (typeof value === 'string' || value === true) && button.props[key] !== value)
+    if (distinct?.length) assert.ok(distinct.some(([key, value]) => focused.getAttribute(key) !== written(value)), 'focus is on ' + other + ', not ' + name)
+  }
+}
+/** Every own card's answers given so far, in one {cards} body: `entries` is [[ask, [answers…]], …] in panel order. */
+const cardsBody = (entries) => ownPost(...entries.map(([ask, answers]) => ({ cardId: ask.cardId, answers })))
+const marksOf = (page, ask) => ask.questions.map((q) => markOf(page, ask, q))
+
+for (const label of [UI.send, UI.skip]) {
+  caseTest('ASK-MERGED-REG-B1', label + ' with several rows pending', 'regression B1: two own cards (three rows): ' + label + ' on one row stores the mark only — no POST at all; the row stays in the pile marked, its value shown; the footer is enabled', async (t) => {
+    const page = await openPage(t)
+    await page.show([two, free])
+    await markRow(page, two, FORM.second, label)
+    assert.deepEqual(posts(page), [], 'a mark with other rows pending is not sent (nor queued)')
+    assert.equal(markOf(page, two, FORM.second), label === UI.send ? MARK.answered : MARK.skipped)
+    const shown = label === UI.send ? FORM.second.options[0].label : MARK.skippedWord
+    assert.ok(visibleText(disclosure(rowOf(page, two, FORM.second))).includes(shown), 'the marked row shows ' + shown)
+    expectPile(page, 3)
+    assert.ok(!bottomOf(page).button.props.disabled, 'a mark enables the footer')
+    assert.notEqual(page.storage().getItem(MARK.storageKey), null, 'the mark is stored in ' + MARK.storageKey)
+  })
+}
+
+caseTest('ASK-MERGED-REG-B2', 'footer with some confirmed', 'regression B2: three own cards, two rows confirmed on two cards (one skipped, one answered), others untouched or drafted: the footer sends exactly ONE POST {cards} with exactly those two, in panel order; the other rows stay pending and unmarked; the footer is then disabled (nothing unsent)', async (t) => {
+  const page = await openPage(t)
+  const cards = [two, free, MERGED.third]
+  await page.show(cards)
+  const [q3] = MERGED.third.questions
+  const skipped = await markRow(page, MERGED.third, q3, UI.skip)
+  const answeredItem = await markRow(page, two, FORM.first, UI.send)
+  await pick(page, two, FORM.second, FORM.second.options[1].label)
+  assert.deepEqual(posts(page), [])
+  await press(bottomOf(page).button)
+  assert.deepEqual(posts(page), [cardsBody([[two, [answeredItem]], [MERGED.third, [skipped]]])], 'one POST, only the marked answers, panel order')
+  assert.deepEqual([markOf(page, two, FORM.second), markOf(page, free, FORM.free)], [null, null], 'the unmarked rows stay unmarked')
+  assert.ok(bottomOf(page).button.props.disabled, 'nothing unsent: the footer is disabled')
+  await page.show([{ ...two, questions: [FORM.second] }, free])
+  expectPile(page, 2)
+  await openRow(page, two, FORM.second)
+  assert.equal(choiceOf(page, two, FORM.second, FORM.second.options[1].label).props.checked, true, 'the unmarked draft is kept')
+})
+
+for (const count of [2, 3]) {
+  caseTest('ASK-MERGED-REG-B3', count + ' cards all answered', 'regression B3: ' + count + ' own cards, every row marked out of order: the last mark sends exactly ONE POST {cards} carrying every card (panel order, answers in question order), not only the first card', async (t) => {
+    const page = await openPage(t)
+    const cards = [two, free, MERGED.third].slice(0, count)
+    await page.show(cards)
+    const rows = cards.flatMap((ask) => ask.questions.map((q) => [ask, q])).reverse()
+    const given = new Map(cards.map((ask) => [ask, []]))
+    for (const [index, [ask, q]] of rows.entries()) {
+      given.get(ask).unshift(await markRow(page, ask, q, index % 2 ? UI.skip : UI.send))
+      if (index < rows.length - 1) assert.deepEqual(posts(page), [], 'no POST before the last own row is marked')
+    }
+    assert.deepEqual(posts(page), [cardsBody(cards.map((ask) => [ask, given.get(ask)]))], 'exactly one POST with every card')
+  })
+}
+
+caseTest('ASK-MERGED-ST-01', 'Undo', 'Undo: absent on an unmarked row; on a marked unsent row it reads "Undo", and pressing it makes the row pending again (no mark, no POST), keeps the undone values as an editable draft and puts focus on that row\'s Confirm; the other marks stay; finishing the remaining rows then does not send (the undone row is pending)', async (t) => {
+  const page = await openPage(t)
+  await page.show([two, free])
+  await openRow(page, two, FORM.first)
+  assert.equal(undoOf(page, two, FORM.first), undefined, 'no Undo on an unmarked row')
+  const kept = await markRow(page, two, FORM.first, UI.send)
+  await markRow(page, free, FORM.free, UI.skip)
+  await openRow(page, two, FORM.first)
+  const undo = undoOf(page, two, FORM.first)
+  assert.ok(undo, 'a marked unsent row offers Undo')
+  assert.equal(textOf(undo).trim(), MERGED.label.en.undo)
+  const focusBefore = page.focusCount()
+  await press(undo)
+  // A focus move may be scheduled after the render (a frame later in a browser); give it one quiet pause.
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  await settle()
+  assert.equal(markOf(page, two, FORM.first), null, 'Undo removes the mark')
+  assert.equal(markOf(page, free, FORM.free), MARK.skipped, 'the other mark stays')
+  assert.deepEqual(posts(page), [])
+  assert.ok(isOpenRow(page, two, FORM.first), 'the undone row stays open')
+  assert.equal(choiceOf(page, two, FORM.first, kept.selected[0]).props.checked, true, 'the undone value is the draft')
+  assert.ok(!actionOf(page, two, FORM.first, UI.send).props.disabled, 'the draft can be confirmed again')
+  assert.equal(undoOf(page, two, FORM.first), undefined, 'no Undo once the row is pending again')
+  assert.ok(page.focusCount() > focusBefore, 'Undo moves focus')
+  const focused = page.lastFocused()
+  assert.equal(focused?.localName, 'button', 'focus is on a button')
+  assert.equal(focused.hasAttribute(ASK.expanded), false, 'focus is on the row\'s Confirm, not its header')
+  await markRow(page, two, FORM.second, UI.skip)
+  assert.deepEqual(posts(page), [], 'the undone row is pending, so nothing is sent')
+  await act(page, two, FORM.first, UI.send)
+  assert.deepEqual(posts(page), [cardsBody([[two, [kept, { id: FORM.second.id, selected: [] }]], [free, [{ id: FORM.free.id, selected: [] }]]])])
+})
+
+caseTest('ASK-MERGED-ST-02', 'edit a confirmed mark', 'a confirmed row reopened shows its mark as the draft; a new pick + Confirm replaces the mark and the row shows the new answer, still with no POST; Skip then replaces it again; the final send carries only the last mark', async (t) => {
+  const page = await openPage(t)
+  await page.show([two, free])
+  const [preview, stable] = FORM.first.options.map(({ label: l }) => l)
+  await pick(page, two, FORM.first, preview)
+  await act(page, two, FORM.first, UI.send)
+  await openRow(page, two, FORM.first)
+  assert.equal(choiceOf(page, two, FORM.first, preview).props.checked, true)
+  await pick(page, two, FORM.first, stable)
+  await act(page, two, FORM.first, UI.send)
+  assert.ok(visibleText(disclosure(rowOf(page, two, FORM.first))).includes(stable), 'the row shows the new answer')
+  assert.deepEqual(posts(page), [])
+  await act(page, two, FORM.first, UI.skip)
+  assert.equal(markOf(page, two, FORM.first), MARK.skipped)
+  const second = await markRow(page, two, FORM.second, UI.send)
+  const third = await markRow(page, free, FORM.free, UI.send)
+  assert.deepEqual(posts(page), [cardsBody([[two, [{ id: FORM.first.id, selected: [] }, second]], [free, [third]]])])
+})
+
+caseTest('ASK-MERGED-ST-03', 'in flight, sent, dropped', 'a footer send in flight: the footer is disabled and the marked rows offer no Undo and cannot be re-confirmed; accepted: the sent rows stay answered and locked (no Undo) and the footer stays disabled until the next frame drops them; an unmarked row stays answerable', async (t) => {
+  const gate = deferred()
+  const page = await openPage(t, { answer: () => gate.promise })
+  await page.show([two, free])
+  const item = await markRow(page, two, FORM.first, UI.skip)
+  await press(bottomOf(page).button)
+  assert.deepEqual(posts(page), [cardsBody([[two, [item]]])])
+  assert.ok(bottomOf(page).button.props.disabled, 'disabled while the send is in flight')
+  await openRow(page, two, FORM.first)
+  assert.equal(undoOf(page, two, FORM.first), undefined, 'no Undo while the send is in flight')
+  expectLocked(page, two, FORM.first)
+  gate.resolve(answered())
+  await settle()
+  await openRow(page, two, FORM.first)
+  assert.equal(markOf(page, two, FORM.first), MARK.skipped, 'the sent row stays shown as answered')
+  assert.equal(undoOf(page, two, FORM.first), undefined, 'no Undo on a sent row')
+  expectLocked(page, two, FORM.first)
+  assert.ok(bottomOf(page).button.props.disabled, 'nothing unsent')
+  await openRow(page, free, FORM.free)
+  await typeAnswer(page, free, FORM.free, FORM.text)
+  assert.ok(!actionOf(page, free, FORM.free, UI.send).props.disabled, 'an unmarked row stays answerable')
+  await page.show([{ ...two, questions: [FORM.second] }, free])
+  assert.equal(page.rows().filter((row) => String(row.props[ASK.card]) === two.handle).length, 1, 'the next frame drops the sent row')
+})
+
+caseTest('ASK-MERGED-ST-04', 'refused combined send', 'every own row marked: the ONE {cards} POST is refused (409 expired): every mark stays (unsent, Undo offered again), the refusal shows once beside the footer and in no row; the footer retry sends the same body once more', async (t) => {
+  let reply = refusedReply
+  const page = await openPage(t, { answer: () => reply() })
+  await page.show([two, free])
+  const given = [await markRow(page, two, FORM.first, UI.send), await markRow(page, two, FORM.second, UI.skip), await markRow(page, free, FORM.free, UI.send)]
+  const body = cardsBody([[two, given.slice(0, 2)], [free, given.slice(2)]])
+  assert.deepEqual(posts(page), [body])
+  assert.deepEqual([...marksOf(page, two), ...marksOf(page, free)], [MARK.answered, MARK.skipped, MARK.answered], 'a refused send keeps every mark')
+  expectFooterRefusal(page, UI.expiredText)
+  await openRow(page, two, FORM.second)
+  assert.ok(undoOf(page, two, FORM.second), 'the refused marks are unsent: Undo is offered')
+  assert.ok(!bottomOf(page).button.props.disabled, 'the footer can retry')
+  reply = answered
+  await press(bottomOf(page).button)
+  assert.deepEqual(posts(page), [body, body], 'the retry sends the same body once')
+  assert.equal(alertsWith(page, UI.expiredText).length, 0, 'the refusal is gone once the marks are sent')
+})
+
+caseTest('ASK-MERGED-EP-01', 'marks persist', 'marks live in sessionStorage "fishball-asks:marked": a re-render, a new own card arriving, a frame with managerSessionId null and a reload of the same tab all keep them (value shown, Undo offered); after the reload, marking the rest sends ONE {cards} POST with the restored marks', async (t) => {
+  const store = memoryStorage()
+  const first = await openPage(t, { storage: STORAGE.working(store) })
+  await first.show([two])
+  const a = await markRow(first, two, FORM.first, UI.send)
+  await first.remount()
+  await first.show([two])
+  assert.equal(markOf(first, two, FORM.first), MARK.answered, 'kept across a re-render')
+  await first.show([two, free])
+  assert.equal(markOf(first, two, FORM.first), MARK.answered, 'kept when a new card arrives')
+  await first.frame({ managerSessionId: null, cards: [] })
+  await first.show([two, free])
+  assert.equal(markOf(first, two, FORM.first), MARK.answered, 'a frame without a manager does not erase the marks')
+  const b = await markRow(first, free, FORM.free, UI.skip)
+  assert.deepEqual(posts(first), [], 'two.second is still pending')
+
+  const reloaded = await openPage(t, { storage: STORAGE.working(store) })
+  await reloaded.show([two, free])
+  assert.deepEqual([markOf(reloaded, two, FORM.first), markOf(reloaded, two, FORM.second), markOf(reloaded, free, FORM.free)], [MARK.answered, null, MARK.skipped], 'kept across a reload of the tab')
+  await openRow(reloaded, two, FORM.first)
+  assert.equal(choiceOf(reloaded, two, FORM.first, a.selected[0]).props.checked, true, 'the marked value is shown after the reload')
+  assert.ok(undoOf(reloaded, two, FORM.first), 'a restored mark is unsent: Undo is offered')
+  const c = await markRow(reloaded, two, FORM.second, UI.skip)
+  assert.deepEqual(posts(reloaded), [cardsBody([[two, [a, c]], [free, [b]]])], 'one POST with the restored marks')
+})
+
+// Re-baselined by NO-DIRECT-TO-USER (R2/R5, 2026-11-30): a managed card or a permission is never a row. With them
+// in the frame, the footer sends ONE {cards} POST for the own marks and nothing else (no {handle} POST, no choice).
+caseTest('ASK-MERGED-EP-02', 'own cards beside non-question cards', 'two own cards beside a managed-question card and a removed permission card in the frame: neither of those is drawn; the footer sends ONE {cards} POST for both own cards\' marks and no other POST; unmarked rows stay pending', async (t) => {
+  const page = await openPage(t)
+  const managed = managedCard([BIG.third, BIG.fourth])
+  const approval = removedPermissionCard({ sessionId: FORM.sessionId })
+  await page.show([two, managed, free, approval])
+  assert.deepEqual(page.rows().filter((row) => [managed.handle, approval.handle].includes(String(row.props[ASK.card]))), [], 'a non-question card has a row')
+  const own1 = await markRow(page, two, FORM.second, UI.send)
+  const own2 = await markRow(page, free, FORM.free, UI.send)
+  assert.deepEqual(posts(page), [], 'an own row is still unmarked: nothing automatic yet')
+  await press(bottomOf(page).button)
+  assert.deepEqual(page.answers(), [cardsBody([[two, [own1]], [free, [own2]]])], 'one {cards} POST, nothing for the non-question cards')
+  assert.equal(markOf(page, two, FORM.first), null, 'unmarked own rows stay pending')
+})
+caseTest('ASK-MERGED-DT-01', 'own rows decide the send', 'DT over what else is in the frame when the last own row is marked: a managed-question card → the {cards} POST goes (that card is not a row); a removed permission card → it goes; another own row unmarked → nothing goes', async (t) => {
+  for (const [name, extra, sends] of [['managed-question card', () => managedCard([BIG.third]), true], ['removed permission card', () => removedPermissionCard({ sessionId: FORM.sessionId }), true], ['another own row unmarked', () => MERGED.third, false]]) {
+    await t.test(name, async (st) => {
+      const page = await openPage(st)
+      const other = extra()
+      await page.show([two, other])
+      const given = [await markRow(page, two, FORM.first, UI.skip), await markRow(page, two, FORM.second, UI.skip)]
+      assert.deepEqual(page.answers(), sends ? [cardsBody([[two, given]])] : [], name)
+    })
+  }
+})
+caseTest('ASK-MERGED-EP-03', 'zh labels', 'in zh the footer reads "发送已回答的问题" and a marked row\'s Undo reads "撤销"', async (t) => {
+  const page = await openPage(t)
+  await page.show([two, free])
+  await markRow(page, two, FORM.first, UI.skip)
+  await page.setLang('zh')
+  await page.show([two, free])
+  assert.equal(textOf(bottomOf(page).button).trim(), MERGED.label.zh.send)
+  await openRow(page, two, FORM.first)
+  const undo = undoOf(page, two, FORM.first)
+  assert.ok(undo, 'Undo on the marked row')
+  assert.equal(textOf(undo).trim(), MERGED.label.zh.undo)
+})
+
+
+caseTest('ASK-MERGED-ST-01b', 'Undo after Skip', 'a row marked with Skip, reopened, Undo -> the row is pending (no mark, no POST), the draft is empty so Confirm is disabled, and focus lands on that row\'s Skip button (not lost); the other row\'s mark stays', async (t) => {
+  const page = await openPage(t)
+  await page.show([two, free])
+  await markRow(page, two, FORM.first, UI.skip)
+  await markRow(page, free, FORM.free, UI.skip)
+  await openRow(page, two, FORM.first)
+  const undo = undoOf(page, two, FORM.first)
+  assert.ok(undo, 'a skipped, unsent row offers Undo')
+  const focusBefore = page.focusCount()
+  await press(undo)
+  assert.equal(markOf(page, two, FORM.first), null, 'Undo removes the skip')
+  assert.equal(markOf(page, free, FORM.free), MARK.skipped, 'the other mark stays')
+  assert.deepEqual(posts(page), [])
+  assert.ok(isOpenRow(page, two, FORM.first), 'the undone row stays open')
+  assert.ok(FORM.first.options.every(({ label: l }) => !choiceOf(page, two, FORM.first, l).props.checked), 'a skip leaves no draft')
+  assert.ok(actionOf(page, two, FORM.first, UI.send).props.disabled, 'Confirm is disabled with an empty draft')
+  const skip = actionOf(page, two, FORM.first, UI.skip)
+  assert.ok(skip && !skip.props.disabled, 'Skip is offered again')
+  assert.ok(page.focusCount() > focusBefore, 'Undo moves focus (it is not lost)')
+  expectFocusOnAction(page, two, FORM.first, skip, 'Skip')
+})
+
+
+// ===================================================== returned answers and the batch refusal (the user, 2026-11-30, final: R3, R5)
+/**
+ * R3: a card that comes back carries returnedAnswers [{id, selected, custom?, returnedAt}]; its rows show up MARKED with
+ * those answers (unsent), so ONE footer press re-sends them in one {cards} POST; an Undo of a returned mark stays undone
+ * across re-renders of the same frame, and a later return (a new returnedAt) marks the row again. R5: a refused combined
+ * send shows one alert beside the footer starting with the "Nothing was sent…" sentence (en / zh), then the reason;
+ * the marks are kept. Techniques: ST (returned → marked → sent; returned → undone → re-rendered → returned again),
+ * EP (answered / skipped / custom returned answers; en / zh), DT (refusal reason partitions).
+ */
+const RETURNED = Object.freeze({
+  at: Date.UTC(2026, 0, 2),
+  later: Date.UTC(2026, 0, 3),
+  refusal: Object.freeze({
+    en: 'Nothing was sent: Fishball refused these answers as a whole. Your answers are kept; check the rows and send again.',
+    zh: '没有发送任何回答：Fishball 整体拒绝了这些回答。你的回答已保留，请检查后重新发送。',
+  }),
+})
+const returnedCard = (ask, answers, at = RETURNED.at) => ({ ...ask, returnedAnswers: answers.map((answer) => ({ ...answer, returnedAt: at })) })
+
+caseTest('ASK-RETURNED-ST-01', 'returned rows arrive marked', 'R3: two own cards come back with returnedAnswers (an answered, a skipped and a custom answer) beside an untouched row: those rows show MARKED with the returned answers (answered / skipped), the untouched one is pending; nothing is sent on arrival; ONE footer press re-sends exactly the returned answers in one {cards} POST', async (t) => {
+  const page = await openPage(t)
+  const back = [{ id: FORM.first.id, selected: [FORM.first.options[1].label] }, { id: FORM.second.id, selected: [] }]
+  const backFree = [{ id: FORM.free.id, selected: [], custom: FORM.text }]
+  await page.show([returnedCard(two, back), returnedCard(free, backFree), MERGED.third])
+  assert.deepEqual(posts(page), [], 'a returned card is not sent on arrival')
+  assert.deepEqual([...marksOf(page, two), ...marksOf(page, free), ...marksOf(page, MERGED.third)], [MARK.answered, MARK.skipped, MARK.answered, null], 'returned rows are marked, the untouched one is not')
+  assert.ok(visibleText(disclosure(rowOf(page, two, FORM.first))).includes(FORM.first.options[1].label), 'the returned answer is shown')
+  await openRow(page, two, FORM.first)
+  assert.equal(choiceOf(page, two, FORM.first, FORM.first.options[1].label).props.checked, true, 'the returned pick is the draft')
+  assert.ok(undoOf(page, two, FORM.first), 'a returned mark is unsent: Undo is offered')
+  const bottom = bottomOf(page)
+  assert.ok(bottom.shown && !bottom.button.props.disabled, 'the footer can send them')
+  await press(bottom.button)
+  assert.deepEqual(posts(page), [cardsBody([[two, back], [free, backFree]])], 'one press, one {cards} POST with the returned answers')
+})
+
+caseTest('ASK-RETURNED-ST-02', 'Undo of a returned mark, then a new return', 'R3: Undo on a returned row makes it pending and it stays pending across re-renders and repeated frames with the SAME returnedAt; a frame with a NEW returnedAt marks it again', async (t) => {
+  const page = await openPage(t)
+  const back = [{ id: FORM.first.id, selected: [FORM.first.options[0].label] }]
+  await page.show([returnedCard(two, back), free])
+  assert.equal(markOf(page, two, FORM.first), MARK.answered, 'precondition: the returned row is marked')
+  await openRow(page, two, FORM.first)
+  await press(undoOf(page, two, FORM.first))
+  assert.equal(markOf(page, two, FORM.first), null, 'Undo removes the returned mark')
+  await page.remount()
+  await page.show([returnedCard(two, back), free])
+  assert.equal(markOf(page, two, FORM.first), null, 'the undo survives a re-render with the same returnedAt')
+  await page.show([returnedCard(two, back), free, MERGED.third])
+  assert.equal(markOf(page, two, FORM.first), null, 'the undo survives another frame with the same returnedAt')
+  assert.deepEqual(posts(page), [])
+  await page.show([returnedCard(two, back, RETURNED.later), free, MERGED.third])
+  assert.equal(markOf(page, two, FORM.first), MARK.answered, 'a new return marks the row again')
+})
+
+caseTest('ASK-RETURNED-ST-03', 'returned rows complete the panel', 'R3 + C: when every own row is marked by returned answers plus the user\'s own marks, the last own mark sends ONE {cards} POST with both', async (t) => {
+  const page = await openPage(t)
+  const back = [{ id: FORM.first.id, selected: [] }, { id: FORM.second.id, selected: [FORM.second.options[0].label] }]
+  await page.show([returnedCard(two, back), free])
+  assert.deepEqual(posts(page), [])
+  const item = await markRow(page, free, FORM.free, UI.send)
+  assert.deepEqual(posts(page), [cardsBody([[two, back], [free, [item]]])])
+})
+
+for (const lang of ['en', 'zh']) {
+  for (const [why, reply, reason] of [
+    ['409 expired', () => ({ status: UI.conflict, json: { ok: false, code: UI.expired } }), UI.expiredText],
+    ['409 already-settled', () => ({ status: UI.conflict, json: { ok: false, code: 'already-settled' } }), null],
+  ]) {
+    caseTest('ASK-REFUSAL-EP-01', lang + ', ' + why, 'R5 (' + lang + '): a refused combined footer send shows ONE alert beside the footer starting with the "nothing was sent" sentence, followed by the reason; in no row; every mark kept', async (t) => {
+      const page = await openPage(t, { answer: reply })
+      await page.show([two, free])
+      // The row helpers find Confirm / Skip by their English labels; the language changes before the send.
+      await markRow(page, two, FORM.first, UI.skip)
+      await markRow(page, free, FORM.free, UI.skip)
+      if (lang !== 'en') { await page.setLang(lang); await page.show([two, free]) }
+      assert.equal(posts(page).length, 0, 'two.second is unmarked, so nothing is automatic')
+      await press(bottomOf(page).button)
+      assert.equal(posts(page).length, 1)
+      const alerts = findAll(page.dock(), (node) => node.props.role === UI.alert)
+      assert.equal(alerts.length, 1, 'one alert: ' + alerts.map(textOf).join(' | '))
+      assert.equal(inAnyRow(page, alerts[0]), false, 'not inside a row')
+      const { parent, parents } = bottomOf(page)
+      assert.ok(findAll([parents.get(parent) ?? parent], (n) => n === alerts[0]).length > 0, 'beside the footer')
+      const text = squeeze(textOf(alerts[0]))
+      assert.ok(text.startsWith(RETURNED.refusal[lang]), 'the alert starts with the batch sentence: ' + text)
+      const rest = text.slice(RETURNED.refusal[lang].length).trim()
+      assert.ok(rest.length > 0, 'the reason follows the sentence: ' + text)
+      if (reason && lang === 'en') assert.ok(rest.includes(reason), 'the reason is the refusal text: ' + text)
+      assert.deepEqual([markOf(page, two, FORM.first), markOf(page, free, FORM.free)], [MARK.skipped, MARK.skipped], 'the marks are kept')
+    })
+  }
+}
+
+
+// ===================================================== no managed partial send (NO-DIRECT-TO-USER, R2/R5, 2026-11-30)
+/**
+ * The footer's managed partial send (R7 of the questions-merged-send work: a managed card's unmarked questions
+ * filled with "not answered yet — ask again later" in a {handle, answers} POST) is gone with the managed rows: a
+ * managed session's question is never a row, so nothing is ever sent for it. The ASK-FILLER rows now pin its absence:
+ * BVA over the own marks beside a managed card (0 | 1 | 2), EP (automatic send), and the chunk's own words.
+ */
 const FILLER = Object.freeze({ custom: 'not answered yet \u2014 ask again later', chunk: path.join(import.meta.dirname, '..', 'client.asks.js') })
+const MANAGED3 = Object.freeze([FORM.first, BIG.third, BIG.fourth])
+/** Every POSTed answer, flattened. */
+const allAnswers = (page) => posts(page).flatMap((body) => (Array.isArray(body.cards) ? body.cards.flatMap((c) => c.answers) : body.answers ?? []))
+function expectNoManagedSend(page, managed) {
+  assert.deepEqual(posts(page).filter((body) => 'handle' in body), [], 'a {handle} POST')
+  assert.deepEqual(allAnswers(page).filter((a) => a.custom === FILLER.custom), [], 'a filler answer was sent')
+  assert.deepEqual(posts(page).flatMap((body) => body.cards ?? []).filter((c) => c.cardId === managed.cardId), [], 'the managed card was sent')
+}
+
+for (const marked of [0, 1, 2]) {
+  caseTest('ASK-FILLER-BVA-01', marked + ' own mark(s) beside a managed card', 'NO-DIRECT-TO-USER: a managed 3-question card in the frame beside an own 3-question card with ' + marked + ' row(s) marked: the managed card draws no row, and the footer sends ' + (marked ? 'ONE {cards} POST with only the own marks' : 'nothing (disabled)') + '; never a {handle} POST or a filler', async (t) => {
+    const page = await openPage(t)
+    const managed = managedCard([...MANAGED3])
+    const own = otherCard([...MANAGED3])
+    await page.show([managed, own])
+    assert.equal(page.rows().filter((row) => String(row.props[ASK.card]) === String(managed.handle)).length, 0, 'the managed card has a row')
+    const given = []
+    for (const q of MANAGED3.slice(0, marked)) given.push(await markRow(page, own, q, given.length ? UI.skip : UI.send))
+    if (marked) await press(bottomOf(page).button)
+    else assert.ok(bottomOf(page).button?.props.disabled !== false, 'with no mark the footer sends nothing')
+    assert.deepEqual(page.answers(), marked ? [cardsBody([[own, given]])] : [])
+    expectNoManagedSend(page, managed)
+  })
+}
+caseTest('ASK-FILLER-EP-02', 'automatic send has no filler', 'every own row marked beside a managed card: the automatic send is ONE {cards} POST with exactly the marks; no filler, no {handle} POST', async (t) => {
+  const page = await openPage(t)
+  const managed = managedCard([BIG.third, BIG.fourth])
+  await page.show([managed, free])
+  const own = await markRow(page, free, FORM.free, UI.send)
+  assert.deepEqual(page.answers(), [cardsBody([[free, [own]]])])
+  expectNoManagedSend(page, managed)
+})
 caseTest('ASK-FILLER-EP-03', 'no filler words', 'client.asks.js holds no "not answered yet — ask again later" filler text', async () => {
   const text = await readFile(FILLER.chunk, 'utf8')
   assert.equal(text.includes(FILLER.custom), false)
   assert.equal(text.includes('not answered yet'), false)
 })
 
-/** The question hook on a row, naming its question id. */
-const QUESTION_HOOK = 'data-fishball-ask-question'
-/** The row of question `q` on `ask` (by the card's handle and the question hook), whatever its title. */
-function rowOf(page, ask, q) {
-  const matches = page.rows().filter((row) => String(row.props[ASK.card]) === String(ask.handle) &&
-    findAll([row], (node) => String(node.props[QUESTION_HOOK]) === q.id).length > 0)
-  assert.equal(matches.length, 1, 'expected one row for ' + ask.handle + '/' + q.id)
-  return matches[0]
-}
-const isOpenRow = (page, ask, q) => String(disclosure(rowOf(page, ask, q)).props[ASK.expanded]) === 'true'
-async function openRow(page, ask, q) {
-  if (!isOpenRow(page, ask, q)) await press(disclosure(rowOf(page, ask, q)))
-  assert.ok(isOpenRow(page, ask, q), 'the row did not open: ' + q.id)
-}
-const inRow = (page, ask, q, predicate) => findAll(rowOf(page, ask, q).children, predicate)
 
 // ===================================================== B2: the approving option's marker (the user, 2026-12-01)
 /**
  * An option with approve: true shows a small marker: an element with data-fishball-ask-approves holding a shield svg and
  * the text "Choosing this approves one high-risk request" (zh "选择此项即批准一个高风险请求"); an option without
- * approve: true has none. Pressing it only types its label into the composer (ASK-COMPOSER-DT-02). Techniques: EP over
- * the option (approve true / false / absent) × language.
+ * approve: true has none. Choosing it is still an ordinary choice (marked, sent as its label). Techniques: EP over the
+ * option (approve true / false / absent) × language; ST (pick → Confirm → sent).
  */
 const APPROVES = Object.freeze({
   hook: 'data-fishball-ask-approves',
@@ -794,8 +2038,15 @@ const APPROVES = Object.freeze({
     options: Object.freeze([{ label: 'Approve', approve: true }, { label: 'Decline', approve: false }, { label: 'Ask me later' }]),
   }),
 })
-/** The option's own box: its button (2026-12-09: an option is one button). */
-const optionBox = (page, ask, q, label) => optionButton(rowOf(page, ask, q), label)
+/** The option's own box: the nearest ancestor of its input that is not shared with another option's input. */
+function optionBox(page, ask, q, label) {
+  const row = rowOf(page, ask, q)
+  const parents = parentsOf([row])
+  const inputs = inRow(page, ask, q, (node) => node.tag === 'input' && q.options.some((o) => o.label === node.props.value))
+  let box = choiceOf(page, ask, q, label)
+  while (parents.get(box) && findAll([parents.get(box)], (n) => inputs.includes(n)).length === 1) box = parents.get(box)
+  return box
+}
 for (const lang of ['en', 'zh']) {
   caseTest('ASK-APPROVES-EP-01', lang, '(' + lang + ') the approve: true option shows one marker [' + APPROVES.hook + '] with a shield svg and "' + APPROVES.text[lang] + '"; the approve: false and plain options show none', async (t) => {
     const page = await openPage(t, { lang })
@@ -821,708 +2072,127 @@ caseTest('ASK-APPROVES-EP-02', 'no approve option', 'a card with no approve opti
     assert.deepEqual(byAttr(page.dock(), APPROVES.hook), [], 'a marker on ' + prompt.id)
   }
 })
-
-// ===================================================== answering through DSH's composer (the owner, 2026-12-09)
-/**
- * Black-box rows from the owner's requirements (DESIGN.md "Answering through the composer"): opening a question row
- * makes the pile take the whole page ([data-fishball-asks-full]) and inserts DSH's Quote of the question into the
- * composer (inputActions.insertQuote); the same row toggle closes it and clears the draft (setDraft('')) only while it is
- * still exactly that quote; an option press only types its label at the caret (inputActions.insertText), after ", "
- * when the draft already holds an answer besides the quote; it selects, marks or sends nothing; review rows contributed
- * by an amenity open in place. The composer is a recording double of DSH's input face (composerOf).
- * Techniques: ST ASK-COMPOSER-ST-01 (closed -> open -> closed), -ST-02 (one open row -> another), -ST-03 (multi-choice
- * presses); DT -DT-01 (the draft at closing -> cleared or kept), -DT-02 (the draft at a press -> separator or not);
- * EP -EP-01 (row kind -> full page), -EP-02 (a multi-line question), -EP-03 (the approving option); UC -UC-01.
- */
-const FULL = 'data-fishball-asks-full'
-const CQ = Object.freeze({
-  pick: Object.freeze({ id: 'cq-pick', question: 'FBTEST Which branch gets the release?', options: Object.freeze([{ label: 'Preview', description: 'FBTEST early builds' }, { label: 'Stable' }]) }),
-  multi: Object.freeze({ id: 'cq-multi', question: 'FBTEST Which checks should run?', multi_select: true, options: Object.freeze([{ label: 'Lint' }, { label: 'Unit tests' }, { label: 'Docs build' }]) }),
-  lines: Object.freeze({ id: 'cq-lines', question: 'FBTEST Anything else?\nSay it in your own words.' }),
-})
-const composerCard = card('composer-card', [CQ.pick, CQ.multi, CQ.lines])
-/** The draft DSH holds right after quoting `q` into an empty composer. */
-const bareQuote = (q) => quoteOf(q.question) + COMPOSER.afterQuote
-const fullOf = (page) => isSet(page.pile().section, FULL)
-/** Press `label` of the open question `q`. */
-async function pressOption(page, q, label) {
-  const button = optionButton(rowFor(page, q), label)
-  assert.ok(button, 'no option button ' + label)
-  await press(button)
-}
-/** What a press must never do: post an answer, touch another conversation's composer, or mark an option chosen. */
-function expectNothingAnswered(page, q) {
-  assert.deepEqual(page.answers(), [], 'nothing is sent from the pile')
-  assert.deepEqual(page.otherComposer.calls, [], 'another conversation\'s composer is untouched')
-  const chosen = (q.options ?? []).map(({ label }) => optionButton(rowFor(page, q), label))
-    .filter((button) => ['aria-pressed', 'aria-checked', 'aria-selected', 'data-selected'].some((name) => isSet(button, name) && String(button.props[name]) !== 'false'))
-  assert.deepEqual(chosen.map(labelOf), [], 'an option press selects nothing')
-}
-const callsAfter = (page, from) => page.composer.calls.slice(from)
-/**
- * Where an option press types (the owner, 2026-12-10): always at the end. DSH's captured caret is stale after a
- * programmatic insertText, so for a collapsed capture the press computes the draft's end in detect coordinates
- * (draft.length minus each chip's length - 1) while this question's quote is found and no other quote line lies outside
- * it, else it falls back to the captured end; in every fixture here both equal the draft's detect length at the press.
- * When that collapsed end is past 0 and the draft ends in plain text, the press rewrites the draft's last character
- * with itself plus the text (span end-1..end) — DSH maps the very end before text that follows a quote chip; otherwise
- * (an empty draft, a draft ending in a quote or a reference chip) it types the text alone at end..end. A ranged capture
- * (a selection) types the text alone at the capture's end: a selection is never replaced.
- */
-const END = Object.freeze({ plain: true, notPlain: false })
-/** The last press typed `typed` into `draft` (the draft at the press) at the end END says, at the captured revision. */
-function expectTyped(page, draft, typed, plainEnd) {
-  const captured = page.composer.captured.at(-1)
-  assert.ok(captured, 'the insertion point is captured (captureInsertion)')
-  const { draftRev } = captured
-  const collapsed = captured.start === captured.end
-  const end = collapsed ? page.composer.lengths.at(-1) : captured.end
-  const rewrites = plainEnd && collapsed && end > 0
-  assert.deepEqual(page.composer.calls.at(-1), { method: 'insertText', text: rewrites ? draft.at(-1) + typed : typed })
-  // The span is built in the page's realm; compare its fields, not its prototype.
-  assert.deepEqual({ ...page.composer.spans.at(-1) }, { start: rewrites ? end - 1 : end, end, draftRev }, 'a selection is never replaced')
-}
-const methodsAfter = (page, from) => callsAfter(page, from).map(({ method }) => method)
-
-caseTest('ASK-COMPOSER-ST-01', 'open, then close', 'closed -> opening a question quotes its text into the composer (one insertQuote) and makes the pile full-page; the same toggle closes it: the bare quote is cleared (setDraft("")) and the pile is no longer full-page; nothing is sent', async (t) => {
+caseTest('ASK-APPROVES-ST-01', 'choosing it is ordinary', 'picking the marked option and pressing Confirm sends it as an ordinary choice: {cards: [{cardId, answers: [{id, selected: ["Approve"]}]}]}', async (t) => {
   const page = await openPage(t)
-  await page.show([composerCard])
-  assert.equal(fullOf(page), false, 'closed: not full-page')
-  assert.deepEqual(page.composer.calls, [], 'a frame touches no composer')
-  await expand(page, CQ.pick)
-  assert.deepEqual(page.composer.calls, [{ method: 'insertQuote', text: CQ.pick.question }])
-  assert.equal(page.composer.draft(), bareQuote(CQ.pick))
-  assert.equal(fullOf(page), true, 'an open question takes the whole page')
-  expectQuestionBody(page, CQ.pick)
-  await press(toggleOf(page, CQ.pick, true))
-  assert.deepEqual(callsAfter(page, 1), [{ method: 'setDraft', text: '' }])
-  assert.equal(page.composer.draft(), '')
-  assert.equal(fullOf(page), false, 'closed again: not full-page')
-  expectNothingAnswered(page, CQ.pick)
+  const ask = card('approves-send', [APPROVES.question])
+  await page.show([ask])
+  await pick(page, ask, APPROVES.question, 'Approve')
+  assert.equal(choiceOf(page, ask, APPROVES.question, 'Approve').props.checked, true)
+  await act(page, ask, APPROVES.question, UI.send)
+  assert.deepEqual(page.answers(), [ownPost({ cardId: ask.cardId, answers: [{ id: APPROVES.question.id, selected: ['Approve'] }] })])
 })
 
-for (const [label, edit, cleared] of [
-  ['still only the quote', (draft) => draft, true],
-  ['the quote and an answer', (draft) => draft + 'Stable', false],
-  ['the quote and only white space after it (BVA)', (draft) => draft + '   ', true],
-  ['the quote removed, other words', () => 'FBTEST something else', false],
-  ['only another question\'s quote', () => bareQuote(CQ.multi), false],
-  ['the quote with one character changed', (draft) => draft.replace('release', 'Release'), false],
+
+// ===================================================== multi-choice questions (the lead, 2026-12-01, R5: fix-ask-user-multiselect)
+/**
+ * Black-box rows from the requirement alone. A multi_select question draws checkboxes inside role="group"; a single-choice
+ * one (multi_select absent or false) radios inside role="radiogroup". Ticking several checkboxes then Confirm sends selected
+ * with all of them in the order they were ticked; Confirm is disabled with 0 ticked and no text, enabled with >= 1 ticked
+ * (or text), and disabled again after unticking back to 0; Skip sends selected: []. Already covered elsewhere: a radio
+ * answer replaces the previous one (ASK-QUESTIONS-ST-02), nothing pre-checked and Confirm disabled on render
+ * (ASK-PANEL-EP-03), Skip's shape on a single-choice row (ASK-PANEL-EP-01). Techniques: EP (multi_select true / false /
+ * absent), BVA (ticked 0 / 1 / 2 / 5 of 5, back to 0), ST (tick → untick → tick → Confirm), DT (ticked × text → Confirm).
+ */
+const CHOICE = Object.freeze({
+  five: { id: 'multi-five', question: 'Which checks should run before the release?', multi_select: true,
+    options: ['Lint', 'Unit tests', 'Smoke tests', 'Docs build', 'Benchmarks'].map((label) => ({ label })) },
+  single: { id: 'multi-single', question: 'Which branch gets the release?', options: [{ label: 'Preview' }, { label: 'Stable' }] },
+  singleFalse: { id: 'multi-single-false', question: 'Which mirror serves the release?', multi_select: false, options: [{ label: 'North' }, { label: 'South' }] },
+  role: Object.freeze({ multi: 'group', single: 'radiogroup' }),
+  type: Object.freeze({ multi: 'checkbox', single: 'radio' }),
+})
+const labelsOf = (q) => q.options.map(({ label }) => label)
+/** The option inputs of `q`'s open row, and the element with `role` that holds every one of them. */
+function choiceGroup(page, ask, q, role) {
+  const inputs = inRow(page, ask, q, (node) => node.tag === 'input' && labelsOf(q).includes(node.props.value))
+  assert.equal(inputs.length, q.options.length, 'one input per option: ' + q.id)
+  const groups = inRow(page, ask, q, (node) => node.props.role === role && inputs.every((input) => findAll([node], (n) => n === input).length === 1))
+  return { inputs, groups }
+}
+const confirmDisabled = (page, ask, q) => Boolean(actionOf(page, ask, q, UI.send).props.disabled)
+
+for (const [kind, q, role, type] of [
+  ['multi_select true', CHOICE.five, CHOICE.role.multi, CHOICE.type.multi],
+  ['multi_select absent', CHOICE.single, CHOICE.role.single, CHOICE.type.single],
+  ['multi_select false', CHOICE.singleFalse, CHOICE.role.single, CHOICE.type.single],
 ]) {
-  caseTest('ASK-COMPOSER-DT-01', 'close with ' + label, 'a question opened, the draft then ' + label + ', the row closed -> the draft is ' + (cleared ? 'cleared (setDraft(""))' : 'kept as the user left it (no setDraft)'), async (t) => {
+  caseTest('ASK-MULTI-EP-01', kind, 'a question with ' + kind + ': every option is an input of type ' + type + ' inside one element with role="' + role + '"; no ' + (type === CHOICE.type.multi ? 'radio' : 'checkbox') + ' and no role="' + (role === CHOICE.role.multi ? CHOICE.role.single : CHOICE.role.multi) + '" around them', async (t) => {
     const page = await openPage(t)
-    await page.show([composerCard])
-    await expand(page, CQ.pick)
-    const draft = edit(page.composer.draft())
-    await page.composer.type(draft)
-    const from = page.composer.calls.length
-    await press(toggleOf(page, CQ.pick, true))
-    assert.deepEqual(callsAfter(page, from).filter(({ method }) => method === 'setDraft'), cleared ? [{ method: 'setDraft', text: '' }] : [])
-    assert.equal(page.composer.draft(), cleared ? '' : draft)
-    expectNothingAnswered(page, CQ.pick)
+    const ask = card('multi-ep-' + q.id, [q])
+    await page.show([ask])
+    await openRow(page, ask, q)
+    const { inputs, groups } = choiceGroup(page, ask, q, role)
+    assert.deepEqual(inputs.map((node) => node.props.type), q.options.map(() => type), 'input types')
+    assert.ok(groups.length >= 1, 'no role="' + role + '" holds the options')
+    const other = role === CHOICE.role.multi ? CHOICE.role.single : CHOICE.role.multi
+    assert.deepEqual(choiceGroup(page, ask, q, other).groups, [], 'a role="' + other + '" holds the options')
   })
 }
 
-for (const [label, edit, typed] of [
-  ['only the quote', (draft) => draft, 'Preview'],
-  ['the quote and white space (BVA: no answer yet)', (draft) => draft + ' \n ', 'Preview'],
-  ['the quote and an option already typed', (draft) => draft + 'Stable', COMPOSER.separator + 'Preview'],
-  ['the quote and own words', (draft) => draft + 'FBTEST not sure', COMPOSER.separator + 'Preview'],
-]) {
-  caseTest('ASK-COMPOSER-DT-02', 'press with ' + label, 'the draft holds ' + label + '; pressing an option types ' + JSON.stringify(typed) + ' at the draft\'s end (insertText, rewriting the plain last character) and does nothing else', async (t) => {
+caseTest('ASK-MULTI-ST-01', 'ticking order', 'a 5-option multi_select question: tick C, A, E (out of option order) then Confirm -> ONE POST whose selected is [C, A, E], the order of ticking; every ticked box stays checked', async (t) => {
+  const page = await openPage(t)
+  const ask = card('multi-order', [CHOICE.five])
+  await page.show([ask])
+  const [a, , c, , e] = labelsOf(CHOICE.five)
+  for (const label of [c, a, e]) await pick(page, ask, CHOICE.five, label)
+  assert.deepEqual(labelsOf(CHOICE.five).filter((label) => choiceOf(page, ask, CHOICE.five, label).props.checked), [a, c, e], 'several boxes stay ticked')
+  await act(page, ask, CHOICE.five, UI.send)
+  assert.deepEqual(posts(page), [postFor(ask, { id: CHOICE.five.id, selected: [c, a, e] })])
+})
+
+for (const count of [1, 2, 5]) {
+  caseTest('ASK-MULTI-BVA-01', count + ' of 5 ticked', 'a 5-option multi_select question with ' + count + ' box(es) ticked: Confirm is enabled and sends exactly those ' + count + ' labels in ticking order', async (t) => {
     const page = await openPage(t)
-    await page.show([composerCard])
-    await expand(page, CQ.pick)
-    const draft = edit(page.composer.draft())
-    await page.composer.type(draft)
-    const from = page.composer.calls.length
-    await pressOption(page, CQ.pick, 'Preview')
-    assert.deepEqual(methodsAfter(page, from), ['insertText'])
-    expectTyped(page, draft, typed, END.plain)
-    assert.equal(page.composer.draft(), draft + typed, 'the label is only typed; the user may edit it before sending')
-    toggleOf(page, CQ.pick, true)
-    expectNothingAnswered(page, CQ.pick)
+    const ask = card('multi-bva-' + count, [CHOICE.five])
+    await page.show([ask])
+    await openRow(page, ask, CHOICE.five)
+    assert.equal(confirmDisabled(page, ask, CHOICE.five), true, '0 ticked, no text: disabled')
+    const ticked = labelsOf(CHOICE.five).slice(0, count).reverse()
+    for (const label of ticked) await pick(page, ask, CHOICE.five, label)
+    assert.equal(confirmDisabled(page, ask, CHOICE.five), false, count + ' ticked: enabled')
+    await act(page, ask, CHOICE.five, UI.send)
+    assert.deepEqual(posts(page), [postFor(ask, { id: CHOICE.five.id, selected: ticked })])
   })
 }
 
-caseTest('ASK-COMPOSER-ST-02', 'another row opened', 'a question open with a bare quote -> opening another question clears that quote and quotes the new one; with an answer typed, the draft is kept and the new quote is added; only one row is open', async (t) => {
+caseTest('ASK-MULTI-ST-02', 'untick back to 0', 'multi_select: 0 ticked -> disabled; tick A -> enabled; tick B -> enabled; untick A -> enabled; untick B (0) -> disabled again and nothing sent; tick B again and Confirm sends [B]', async (t) => {
   const page = await openPage(t)
-  await page.show([composerCard])
-  await expand(page, CQ.pick)
-  await expand(page, CQ.multi)
-  toggleOf(page, CQ.pick, false)
-  assert.deepEqual(callsAfter(page, 1), [{ method: 'setDraft', text: '' }, { method: 'insertQuote', text: CQ.multi.question }])
-  assert.equal(page.composer.draft(), bareQuote(CQ.multi), 'only the open question is quoted')
-  const answered = page.composer.draft() + 'Lint'
-  await page.composer.type(answered)
-  const from = page.composer.calls.length
-  await expand(page, CQ.pick)
-  assert.deepEqual(callsAfter(page, from), [{ method: 'insertQuote', text: CQ.pick.question }], 'a draft with an answer is never cleared')
-  assert.equal(page.composer.draft(), answered + bareQuote(CQ.pick))
-  assert.equal(fullOf(page), true)
-  expectNothingAnswered(page, CQ.pick)
-})
-
-caseTest('ASK-COMPOSER-ST-03', 'multi-choice presses', 'a multi_select question: pressing Lint, then Docs build types "Lint" then ", Docs build"; the draft reads "<quote>Lint, Docs build"; nothing is selected or sent', async (t) => {
-  const page = await openPage(t)
-  await page.show([composerCard])
-  await expand(page, CQ.multi)
-  await pressOption(page, CQ.multi, 'Lint')
-  expectTyped(page, bareQuote(CQ.multi), 'Lint', END.plain)
-  await pressOption(page, CQ.multi, 'Docs build')
-  expectTyped(page, bareQuote(CQ.multi) + 'Lint', COMPOSER.separator + 'Docs build', END.plain)
-  assert.deepEqual(methodsAfter(page, 1), ['insertText', 'insertText'])
-  assert.equal(page.composer.draft(), bareQuote(CQ.multi) + 'Lint' + COMPOSER.separator + 'Docs build')
-  expectNothingAnswered(page, CQ.multi)
-})
-
-caseTest('ASK-COMPOSER-EP-02', 'multi-line question', 'a question whose text has two lines is quoted with its whole text; closing it with the bare (two-line) quote clears the draft', async (t) => {
-  const page = await openPage(t)
-  await page.show([composerCard])
-  await expand(page, CQ.lines)
-  assert.deepEqual(page.composer.calls, [{ method: 'insertQuote', text: CQ.lines.question }])
-  await press(toggleOf(page, CQ.lines, true))
-  assert.deepEqual(callsAfter(page, 1), [{ method: 'setDraft', text: '' }])
-  assert.equal(page.composer.draft(), '')
-})
-
-caseTest('ASK-COMPOSER-EP-03', 'the approving option', 'pressing the approve: true option types its label "Approve" into the composer, as any option; nothing is sent or approved from the pile', async (t) => {
-  const page = await openPage(t)
-  await page.show([card('composer-approve', [APPROVES.question])])
-  await expand(page, APPROVES.question)
-  await pressOption(page, APPROVES.question, 'Approve')
-  assert.deepEqual(methodsAfter(page, 1), ['insertText'])
-  expectTyped(page, bareQuote(APPROVES.question), 'Approve', END.plain)
-  assert.equal(page.composer.draft(), bareQuote(APPROVES.question) + 'Approve')
-  expectNothingAnswered(page, APPROVES.question)
-})
-
-caseTest('ASK-COMPOSER-UC-01', 'no answer controls', 'with a question open, the dock draws no Confirm, Skip, Send, Send answered questions or Undo button and no bottom send button anywhere', async (t) => {
-  const page = await openPage(t)
-  await page.show([composerCard, free])
-  await expand(page, CQ.pick)
-  for (const label of UI.removedActions) assert.equal(visibleButton(page.dock(), label), undefined, label)
-  assert.deepEqual(byAttr(page.dock(), 'data-fishball-asks-send'), [], 'the bottom send button')
-})
-
-/** A task-board review row contributed to the pile (core forwards an amenity's frame rows as `rows`). */
-const REVIEW = Object.freeze({ source: 'fishball-taskboard', hook: 'data-fishball-waiting-source',
-  row: Object.freeze({ id: 'r_fbtest_composer_review', source: 'fishball-taskboard', title: 'FBTEST review the release notes' }) })
-caseTest('ASK-COMPOSER-EP-01', 'review rows open in place', 'a contributed task-board review row opens in place (expanded, the pile not full-page) and quotes nothing; a question row beside it opens full-page and quotes; back to the review row: the bare quote is cleared and the page is no longer full', async (t) => {
-  const page = await openPage(t)
-  await page.frame({ managerSessionId: FORM.sessionId, cards: [composerCard], rows: [REVIEW.row] })
-  if (pileOpen(page) === 'false') await press(page.pile().toggle)
-  const review = () => byAttr(page.dock(), REVIEW.hook).find((row) => String(row.props[REVIEW.hook]) === REVIEW.source)
-  assert.ok(review(), 'the review row is drawn')
-  await press(disclosure(review()))
-  assert.equal(String(disclosure(review()).props[ASK.expanded]), 'true', 'the review row opened')
-  assert.equal(fullOf(page), false, 'a review row does not take the page')
-  assert.deepEqual(page.composer.calls, [], 'a review row quotes nothing')
-  await expand(page, CQ.pick)
-  assert.equal(fullOf(page), true)
-  assert.deepEqual(page.composer.calls, [{ method: 'insertQuote', text: CQ.pick.question }])
-  await press(disclosure(review()))
-  assert.deepEqual(callsAfter(page, 1), [{ method: 'setDraft', text: '' }])
-  assert.equal(fullOf(page), false)
-})
-
-// ===================================================== the quote as DSH's draft holds it (the owner, 2026-12-10)
-/**
- * DSH's draft holds the quote as "> " + each question line, then ONE space, after which the user's own text goes on
- * the quote's last line (and possibly further lines). An option press then finds the quote (no second insertQuote)
- * and types ", " + label when the draft holds text besides the quote, the bare label when only the quote and its
- * space are there. insertText's span is DSH's captured caret collapsed to its end (a selection is never replaced). A
- * quote that is really gone is quoted again first; a refused or failing insertQuote types nothing. A quote of another
- * question whose text merely starts with this question's text is not this question's quote. Closing clears a draft that
- * is just the quote plus white space and keeps one with text after the quote.
- * Techniques: DT ASK-COMPOSER-DT-03 (draft after the quote -> label or ", " + label), -DT-04 (quote absent x
- * insertQuote outcome), -DT-05 (close: draft -> cleared or kept), -DT-06 (the draft's tail -> plain end or not); EP
- * -EP-04 (capture: collapsed at the end / at 0 / range, BVA), -EP-05 (prefix-sharing questions), -EP-06 (the owner's
- * example in detect coordinates). The press placement (END, expectTyped) follows the owner's 2026-12-10 decision.
- */
-const SAME_LINE = Object.freeze({
-  one: Object.freeze({ id: 'sl-one', question: 'FBTEST Which colour?', options: Object.freeze([{ label: 'Blue' }, { label: 'Green' }]) }),
-  two: Object.freeze({ id: 'sl-two', question: 'FBTEST Which colour?\nPick one shade.', options: Object.freeze([{ label: 'Blue' }, { label: 'Green' }]) }),
-  short: Object.freeze({ id: 'sl-short', question: 'FBTEST Deploy', options: Object.freeze([{ label: 'Now' }, { label: 'Later' }]) }),
-  long: Object.freeze({ id: 'sl-long', question: 'FBTEST Deploy?', options: Object.freeze([{ label: 'Now' }, { label: 'Later' }]) }),
-  words: 'Blue please',
-})
-/** The draft DSH holds once `q` is quoted and the user typed `after` behind the quote's space. */
-const quotedWith = (q, after = '') => quoteOf(q.question) + COMPOSER.afterQuote + after
-/** A page with `questions` on one card, `q` opened and the draft then set to `draft`; returns the call index after that. */
-async function openWithDraft(t, questions, q, draft, occurrences = [], quotes = undefined) {
-  const page = await openPage(t)
-  await page.show([card('same-line-card', questions)])
-  await expand(page, q)
-  await page.composer.type(draft, occurrences, quotes)
-  return { page, from: page.composer.calls.length }
-}
-
-for (const q of [SAME_LINE.one, SAME_LINE.two]) {
-  const lines = q.question.split(COMPOSER.newline).length + '-line'
-  for (const [label, after, typed] of [
-    ['only the quote and its one space (BVA)', '', 'Blue'],
-    ['the quote, its space and white space (BVA: no answer yet)', ' \n ', 'Blue'],
-    ['one character on the quote\'s last line (BVA)', 'x', COMPOSER.separator + 'Blue'],
-    ['own words on the quote\'s last line', SAME_LINE.words, COMPOSER.separator + 'Blue'],
-    ['own words on the quote\'s last line and further lines', SAME_LINE.words + '\nand more\nlines', COMPOSER.separator + 'Blue'],
-  ]) {
-    caseTest('ASK-COMPOSER-DT-03', lines + ' question, ' + label, 'a ' + lines + ' question quoted in the draft, followed by ' + label + '; pressing Blue calls no insertQuote and types ' + JSON.stringify(typed) + ' (insertText)', async (t) => {
-      const draft = quotedWith(q, after)
-      const { page, from } = await openWithDraft(t, [q], q, draft)
-      await pressOption(page, q, 'Blue')
-      assert.deepEqual(methodsAfter(page, from), ['insertText'], 'the quote is found; it is not inserted again')
-      expectTyped(page, draft, typed, END.plain)
-      assert.equal(page.composer.draft(), draft + typed)
-      expectNothingAnswered(page, q)
-    })
+  const ask = card('multi-untick', [CHOICE.five])
+  await page.show([ask])
+  const [a, b] = labelsOf(CHOICE.five)
+  await openRow(page, ask, CHOICE.five)
+  const steps = [[null, true], [a, false], [b, false], [a, false], [b, true]]
+  for (const [label, disabled] of steps) {
+    if (label) await pick(page, ask, CHOICE.five, label)
+    assert.equal(confirmDisabled(page, ask, CHOICE.five), disabled, 'after toggling ' + label + ': Confirm disabled = ' + disabled)
   }
-}
-
-// Captures in detect coordinates (the quote chip is one character). A collapsed capture anywhere (DSH's caret may be
-// stale) types at the computed draft end; a selection types at its own end and replaces nothing.
-for (const [label, caret, ranged] of [
-  ['a collapsed caret at the end (default)', dshCaret, false],
-  ['a collapsed capture at the draft\'s start (BVA: end 0, still typed at the computed end)', ({ draftRev }) => ({ start: 0, end: 0, draftRev }), false],
-  ['a collapsed capture one before the end (BVA: stale, still typed at the computed end)', ({ length, draftRev }) => ({ start: length - 1, end: length - 1, draftRev }), false],
-  ['a selection inside the user\'s words', ({ length, draftRev }) => ({ start: length - 6, end: length - 2, draftRev }), true],
-  ['a selection of one character at the end (BVA)', ({ length, draftRev }) => ({ start: length - 1, end: length, draftRev }), true],
-  ['a selection of the whole draft (BVA)', ({ length, draftRev }) => ({ start: 0, end: length, draftRev }), true],
-]) {
-  caseTest('ASK-COMPOSER-EP-04', label, 'with ' + label + ' captured (captureInsertion), the option press types at the captured revision: a collapsed capture at the computed end (rewriting the plain last character), a selection at its own end with nothing replaced', async (t) => {
-    const draft = quotedWith(SAME_LINE.one, SAME_LINE.words)
-    const { page, from } = await openWithDraft(t, [SAME_LINE.one], SAME_LINE.one, draft)
-    const chips = page.composer.chips()
-    page.composer.caret = caret
-    await pressOption(page, SAME_LINE.one, 'Blue')
-    assert.deepEqual(methodsAfter(page, from), ['insertText'])
-    const typed = COMPOSER.separator + 'Blue'
-    expectTyped(page, draft, typed, END.plain)
-    const at = ranged ? toClipboard(chips, page.composer.captured.at(-1).end) : draft.length
-    assert.equal(page.composer.draft(), draft.slice(0, at) + typed + draft.slice(at), 'the label is inserted, nothing selected is removed')
-    expectNothingAnswered(page, SAME_LINE.one)
-  })
-}
-
-/**
- * The owner's example (2026-12-10): DSH's draft "> FBTEST Which colour? Red" with its quote counted as one character,
- * captured collapsed at {5, 5}; the press rewrites the "d" before the end: insertText("d, Blue", {4, 5}).
- */
-caseTest('ASK-COMPOSER-EP-06', 'the quote counted as one character', 'draft "<quote> Red", capture collapsed at 5 (the quote chip + " Red") -> insertText("d, Blue", {start: 4, end: 5}) at the captured revision', async (t) => {
-  const q = SAME_LINE.one
-  const after = 'Red'
-  const { page, from } = await openWithDraft(t, [q], q, quotedWith(q, after))
-  const quoteChip = 1
-  const end = quoteChip + COMPOSER.afterQuote.length + after.length
-  page.composer.caret = ({ draftRev }) => ({ start: end, end, draftRev })
-  await pressOption(page, q, 'Blue')
-  assert.deepEqual(callsAfter(page, from), [{ method: 'insertText', text: after.at(-1) + COMPOSER.separator + 'Blue' }])
-  const { draftRev } = page.composer.captured.at(-1)
-  assert.deepEqual({ ...page.composer.spans.at(-1) }, { start: end - 1, end, draftRev })
-  expectNothingAnswered(page, q)
+  assert.deepEqual(labelsOf(CHOICE.five).filter((label) => choiceOf(page, ask, CHOICE.five, label).props.checked), [], 'nothing is ticked')
+  assert.deepEqual(posts(page), [])
+  await pick(page, ask, CHOICE.five, b)
+  await act(page, ask, CHOICE.five, UI.send)
+  assert.deepEqual(posts(page), [postFor(ask, { id: CHOICE.five.id, selected: [b] })], 'an unticked label is not sent')
 })
 
-/**
- * Does the draft end in plain text (the owner, 2026-12-10)? Not when it ends exactly with this question's quote, when
- * another quote ends it, or when a reference chip ends it; yes when the quote's own last line is continued, when plain
- * text follows another quote or a chip. Separator: ", " only when the draft without this question's quote has a
- * non-blank line not starting with ">". Techniques: DT over the draft's tail, BVA one character either side.
- */
-const OTHER_QUOTE = quoteOf('FBTEST some other text')
-const CHIP = '@fbtest-notes.md'
-/** The draft `before` followed by one reference chip and then `after`, with the chip's occurrence. */
-const withChip = (before, after = '') => ({ draft: before + CHIP + after, occurrences: [{ offset: before.length, length: CHIP.length }] })
-/** The draft `before` (holding SAME_LINE.one's quote chip) followed by another quote chip and then `after`. */
-const withOther = (before, after = '') => ({ draft: before + OTHER_QUOTE + after, quotes: [quoteOf(SAME_LINE.one.question), OTHER_QUOTE] })
-for (const [label, q, { draft, occurrences = [], quotes }, typed, plainEnd] of [
-  ['exactly the quote, its space deleted (BVA)', SAME_LINE.one, { draft: quoteOf(SAME_LINE.one.question) }, 'Blue', END.notPlain],
-  ['exactly the 2-line quote, its space deleted', SAME_LINE.two, { draft: quoteOf(SAME_LINE.two.question) }, 'Blue', END.notPlain],
-  ['the quote and its one space (BVA: the space is plain)', SAME_LINE.one, { draft: quotedWith(SAME_LINE.one) }, 'Blue', END.plain],
-  ['the quote and one character on its line (BVA)', SAME_LINE.one, { draft: quotedWith(SAME_LINE.one, 'x') }, COMPOSER.separator + 'Blue', END.plain],
-  ['the 2-line quote and words on its last line', SAME_LINE.two, { draft: quotedWith(SAME_LINE.two, SAME_LINE.words) }, COMPOSER.separator + 'Blue', END.plain],
-  ['words, then another quote ends the draft', SAME_LINE.one, withOther(quotedWith(SAME_LINE.one, SAME_LINE.words) + COMPOSER.newline), COMPOSER.separator + 'Blue', END.notPlain],
-  ['no answer, another quote ends the draft', SAME_LINE.one, withOther(quotedWith(SAME_LINE.one) + COMPOSER.newline), 'Blue', END.notPlain],
-  ['another quote, then one character on a new line (BVA)', SAME_LINE.one, withOther(quotedWith(SAME_LINE.one) + COMPOSER.newline, COMPOSER.newline + 'k'), COMPOSER.separator + 'Blue', END.plain],
-  ['a reference chip ends the draft', SAME_LINE.one, withChip(quotedWith(SAME_LINE.one, 'see ')), COMPOSER.separator + 'Blue', END.notPlain],
-  ['a reference chip, then one space (BVA)', SAME_LINE.one, withChip(quotedWith(SAME_LINE.one, 'see '), ' '), COMPOSER.separator + 'Blue', END.plain],
-]) {
-  caseTest('ASK-COMPOSER-DT-06', label, 'the open question quoted, the draft ' + label + ', the caret collapsed at the end -> no insertQuote; insertText ' + (plainEnd ? 'rewrites the last character with itself + ' : 'types ') + JSON.stringify(typed) + (plainEnd ? ' (end-1..end)' : ' at end..end'), async (t) => {
-    const { page, from } = await openWithDraft(t, [q], q, draft, occurrences, quotes)
-    await pressOption(page, q, 'Blue')
-    assert.deepEqual(methodsAfter(page, from), ['insertText'], 'the quote is found; it is not inserted again')
-    expectTyped(page, draft, typed, plainEnd)
-    assert.equal(page.composer.draft(), draft + typed, 'the text lands at the draft\'s end')
-    expectNothingAnswered(page, q)
-  })
-}
-
-for (const [label, draftOf, outcome, typed] of [
-  ['an empty draft (BVA), insertQuote accepted', () => '', 'accepted', 'Blue'],
-  ['an empty draft, insertQuote refused (false)', () => '', 'refused', null],
-  ['an empty draft, insertQuote throwing', () => '', 'throws', null],
-  ['the quote with its "> " removed, insertQuote refused', (q) => q.question + COMPOSER.afterQuote + SAME_LINE.words, 'refused', null],
-]) {
-  caseTest('ASK-COMPOSER-DT-04', 'quote gone, ' + label, 'the open question\'s quote is gone from the draft (' + label + '); an option press calls insertQuote with the question first, then ' + (typed ? 'insertText ' + JSON.stringify(typed) : 'no insertText'), async (t) => {
-    const q = SAME_LINE.one
-    const draft = draftOf(q)
-    const { page, from } = await openWithDraft(t, [q], q, draft)
-    page.composer.quoteOutcome = QUOTE_OUTCOME[outcome]
-    await pressOption(page, q, 'Blue')
-    const calls = callsAfter(page, from)
-    assert.deepEqual(calls.slice(0, 1), [{ method: 'insertQuote', text: q.question }], 'the quote is inserted first')
-    if (typed) {
-      assert.deepEqual(calls.map(({ method }) => method), ['insertQuote', 'insertText'])
-      // The plain-end decision reads the draft as the press found it: an empty draft (the owner's "draft is empty"
-      // row) types the text alone at the captured end, after DSH has written the quote.
-      expectTyped(page, draft + quotedWith(q), typed, END.notPlain)
-      assert.equal(page.composer.draft(), draft + quotedWith(q) + typed)
-    } else {
-      assert.deepEqual(calls.filter(({ method }) => method === 'insertText'), [], 'nothing is typed when the quote was not inserted')
-      assert.equal(page.composer.draft(), draft, 'the draft is left as it was')
-    }
-    expectNothingAnswered(page, q)
-  })
-}
-
-for (const [label, opened_, draftOf, chip] of [
-  ['the longer question\'s bare quote, the shorter question open', SAME_LINE.short, () => quotedWith(SAME_LINE.long), SAME_LINE.long],
-  ['the longer question\'s quote and words, the shorter question open', SAME_LINE.short, () => quotedWith(SAME_LINE.long, SAME_LINE.words), SAME_LINE.long],
-  ['the shorter question\'s quote and words, the longer question open', SAME_LINE.long, () => quotedWith(SAME_LINE.short, SAME_LINE.words), SAME_LINE.short],
-]) {
-  caseTest('ASK-COMPOSER-EP-05', label, 'questions "' + SAME_LINE.short.question + '" and "' + SAME_LINE.long.question + '": with ' + label + ', the open question is not taken as quoted; an option press quotes it (insertQuote) before typing', async (t) => {
-    const draft = draftOf()
-    const { page, from } = await openWithDraft(t, [SAME_LINE.short, SAME_LINE.long], opened_, draft, [], [quoteOf(chip.question)])
-    await pressOption(page, opened_, 'Now')
-    const calls = callsAfter(page, from)
-    assert.deepEqual(calls.map(({ method }) => method), ['insertQuote', 'insertText'])
-    assert.equal(calls[0].text, opened_.question)
-    assert.ok(calls[1].text.endsWith('Now'), 'the label is typed: ' + JSON.stringify(calls[1].text))
-    expectNothingAnswered(page, opened_)
-  })
-}
-
-for (const [label, q, draftOf, cleared] of [
-  ['its quote and the one space (BVA)', SAME_LINE.one, (x) => quotedWith(x), true],
-  ['its quote, the space and more white space', SAME_LINE.one, (x) => quotedWith(x, '  \n\t '), true],
-  ['its 2-line quote and the one space', SAME_LINE.two, (x) => quotedWith(x), true],
-  ['its quote and one character on the same line (BVA)', SAME_LINE.one, (x) => quotedWith(x, 'x'), false],
-  ['its quote and words on the same line', SAME_LINE.one, (x) => quotedWith(x, SAME_LINE.words), false],
-  ['its 2-line quote and words on the last line', SAME_LINE.two, (x) => quotedWith(x, 'more text'), false],
-  ['a longer question\'s quote that starts with its text', SAME_LINE.short, () => quotedWith(SAME_LINE.long), false],
-]) {
-  caseTest('ASK-COMPOSER-DT-05', 'close with ' + label, 'a question open, the draft ' + label + ', the row closed -> the draft is ' + (cleared ? 'cleared (setDraft(""))' : 'kept (no setDraft)'), async (t) => {
-    const draft = draftOf(q)
-    const { page, from } = await openWithDraft(t, q === SAME_LINE.short ? [SAME_LINE.short, SAME_LINE.long] : [q], q, draft)
-    await press(toggleOf(page, q, true))
-    assert.deepEqual(callsAfter(page, from).filter(({ method }) => method === 'setDraft'), cleared ? [{ method: 'setDraft', text: '' }] : [])
-    assert.equal(page.composer.draft(), cleared ? '' : draft)
-    expectNothingAnswered(page, q)
-  })
-}
-
-/**
- * Regression (dev-1, 2026-12-10): DSH's caret stays where it was after a programmatic insertText, so consecutive
- * presses must still go to the draft's end, in order, under the one quote. The double reports that stale caret.
- * Technique: ST over three presses (quote + own words -> +Red -> +Blue -> +Green).
- */
-const RGB = Object.freeze({ id: 'rgb', question: 'FBTEST Which colours?', multi_select: true, options: Object.freeze([{ label: 'Red' }, { label: 'Blue' }, { label: 'Green' }]) })
-caseTest('ASK-COMPOSER-ST-05', 'consecutive presses with a stale caret', 'draft "<quote> maybe", pressing Red, then Blue, then Green (DSH\'s caret stale after each insertText) -> "<quote> maybe, Red, Blue, Green": one quote, in order, each press at the computed end', async (t) => {
-  const draft = quotedWith(RGB, 'maybe')
-  const { page, from } = await openWithDraft(t, [RGB], RGB, draft)
-  let expected = draft
-  for (const label of ['Red', 'Blue', 'Green']) {
-    await pressOption(page, RGB, label)
-    expectTyped(page, expected, COMPOSER.separator + label, END.plain)
-    expected += COMPOSER.separator + label
-    assert.equal(page.composer.draft(), expected, 'after ' + label)
-  }
-  const [first, ...later] = page.composer.captured.slice(-3)
-  assert.ok(later.every(({ end }) => end === first.end), 'the double reports DSH\'s stale caret after insertText')
-  assert.deepEqual(methodsAfter(page, from), ['insertText', 'insertText', 'insertText'], 'no second quote')
-  assert.equal(page.composer.draft().split(quoteOf(RGB.question)).length - 1, 1, 'one quote')
-  expectNothingAnswered(page, RGB)
-})
-
-/**
- * Which row starts open (the owner, 2026-12-10, as before the composer answers): a lone contributed review row starts
- * expanded; once a second row arrives the pile is in multi-row mode and that row collapses; a question row the user
- * opened stays open when another row arrives; a lone question row never starts open (it would quote into the draft).
- * Techniques: ST (lone review -> + a row), EP over the arriving row (a review row, a question row).
- */
-const SECOND_REVIEW = Object.freeze({ ...REVIEW.row, id: 'r_fbtest_second_review', title: 'FBTEST review the changelog' })
-const reviewRows = (page) => byAttr(page.dock(), REVIEW.hook).filter((row) => String(row.props[REVIEW.hook]) === REVIEW.source)
-const reviewOpen = (page, title) => {
-  const rows = reviewRows(page).filter((row) => textOf(row).includes(title))
-  assert.ok(rows.length > 0, 'the review row is drawn: ' + title)
-  return String(disclosure(rows[0])?.props[ASK.expanded]) === 'true'
-}
-async function deliverRows(page, cards, rows) {
-  await page.frame({ managerSessionId: FORM.sessionId, cards, rows })
-  if (pileOpen(page) === 'false') await press(page.pile().toggle)
-}
-const loneQuestion = card('lone-question', [CQ.pick])
-for (const [label, cards, rows] of [
-  ['a second review row', [], [REVIEW.row, SECOND_REVIEW]],
-  ['a question row', [loneQuestion], [REVIEW.row]],
-]) {
-  caseTest('ASK-ROWS-ST-03', 'lone review row, then ' + label, 'a lone contributed review row starts expanded (quoting nothing, not full-page); ' + label + ' arriving collapses it', async (t) => {
-    const page = await openPage(t)
-    await deliverRows(page, [], [REVIEW.row])
-    assert.equal(reviewOpen(page, REVIEW.row.title), true, 'a lone review row starts expanded')
-    assert.equal(fullOf(page), false, 'a review row does not take the page')
-    assert.deepEqual(page.composer.calls, [], 'a review row quotes nothing')
-    await deliverRows(page, cards, rows)
-    assert.equal(reviewOpen(page, REVIEW.row.title), false, 'a second row collapses it')
-    if (cards.length) toggleOf(page, CQ.pick, false)
-    else assert.equal(reviewOpen(page, SECOND_REVIEW.title), false, 'the arriving review row starts collapsed')
-    assert.deepEqual(page.composer.calls, [], 'nothing is quoted')
-  })
-}
-
-caseTest('ASK-ROWS-ST-04', 'an opened question stays open', 'a lone question row starts collapsed; once the user opens it, a review row arriving leaves it open (the review row collapsed) and its quote in place', async (t) => {
-  const page = await openPage(t)
-  await deliverRows(page, [loneQuestion], [])
-  toggleOf(page, CQ.pick, false)
-  assert.deepEqual(page.composer.calls, [], 'a lone question row never starts open')
-  await expand(page, CQ.pick)
-  const quoted = page.composer.draft()
-  await deliverRows(page, [loneQuestion], [REVIEW.row])
-  toggleOf(page, CQ.pick, true)
-  assert.equal(reviewOpen(page, REVIEW.row.title), false, 'the arriving review row stays collapsed')
-  assert.equal(fullOf(page), true, 'the open question keeps the page')
-  assert.deepEqual(callsAfter(page, 1), [], 'the draft is not touched')
-  assert.equal(page.composer.draft(), quoted)
-})
-
-
-// ===================================================== a sent answer advances the page (the owner, 2026-12-10)
-/**
- * The user answers an open question by sending DSH's draft through DSH's own pipeline; the pile watches useInput's
- * phase and draft. An ACCEPTED send of a draft holding the open question's quote ('sending', then the draft cleared and
- * 'plain', in either order) marks that question's row [data-fishball-ask-sent] (it stays listed until the card stream
- * drops it) and, once the sent draft is gone, opens the next pending question (full page) and quotes it (insertQuote).
- * Next: another unsent question of the same card, first in row order; else the first unsent question of any other card;
- * else no row stays open and nothing is quoted. A refused send ('sending' -> 'plain', draft kept), a send without the
- * quote and slash-command phases ('adjudicating' / 'claimed' / 'submitting') mark and advance nothing. The open question
- * leaving the pile opens the next one by the same rule. The pile itself never sends and the advance never calls setDraft.
- * Techniques: ST ASK-SEND-ST-01 (accepted send, both orders), -ST-02 (refused, then edited), -ST-03 (the open question
- * leaves the pile), -ST-04 (three answers in a row); DT -DT-01 (which question opens next); EP -EP-01 (the draft at the
- * send, with BVA one character off and empty), -EP-02 (slash-command phases).
- */
-const SENT = 'data-fishball-ask-sent'
-const sendQ = (id) => Object.freeze({ id, question: 'FBTEST ' + id + ' which way?', options: Object.freeze([{ label: 'Left' }, { label: 'Right' }]) })
-const SQ = Object.freeze(Object.fromEntries(['a1', 'a2', 'a3', 'b1', 'b2', 'c1'].map((id) => [id, sendQ(id)])))
-const sendCard = (id, questions) => card('send-card-' + id, questions)
-/** A marker is truthy: present and not false / 'false' / empty. */
-const isSent = (page, ask, q) => { const value = rowOf(page, ask, q).props[SENT]; return Boolean(value) && String(value) !== 'false' }
-const openRows = (page) => page.rows().filter((row) => String(disclosure(row)?.props[ASK.expanded]) === 'true')
-const quotesAfter = (page, from) => callsAfter(page, from).filter(({ method }) => method === 'insertQuote')
-/** DSH accepting the send: the draft is cleared and the phase returns to 'plain', in either order. */
-const ACCEPTED = Object.freeze([
-  ['draft cleared while sending, then plain', [[PHASE.sending], [PHASE.sending, ''], [PHASE.plain]]],
-  ['plain first with the quote still there, then the draft cleared', [[PHASE.sending], [PHASE.plain], [PHASE.plain, '']]],
-])
-const [[, ACCEPT]] = ACCEPTED
-
-/** A page showing `cards` with `q` of `ask` opened (quoted) and the draft then `draftOf(quoted draft)`. */
-async function openToSend(t, cards, ask, q, draftOf = (draft) => draft + 'Left') {
-  const page = await openPage(t)
-  await page.show(cards)
-  await openRow(page, ask, q)
-  await page.composer.type(draftOf(page.composer.draft()))
-  return page
-}
-/**
- * DSH runs `steps` ([phase, draft?] each). While the sent question's quote is still in the draft, nothing may be quoted
- * (the next question waits for the sent draft to be gone). Returns the call index before the send.
- */
-async function runSend(page, q, steps) {
-  const from = page.composer.calls.length
-  for (const [phase, draft] of steps) {
-    await page.composer.drive(phase, draft)
-    if (page.composer.draft().includes(quoteOf(q.question))) {
-      assert.deepEqual(quotesAfter(page, from), [], 'nothing is quoted while the sent quote is still in the draft (' + phase + ')')
-    }
-  }
-  return from
-}
-/** The pile never sends: no answer posted, no send-like or setDraft call since `from`, the other composer untouched. */
-function expectNoSend(page, from) {
-  assert.deepEqual(callsAfter(page, from).filter(({ method }) => method === 'setDraft' || NO_SEND_METHODS.includes(method)), [], 'no setDraft or send call')
-  assert.deepEqual(page.answers(), [], 'nothing is sent from the pile')
-  assert.deepEqual(page.otherComposer.calls, [], 'another conversation\'s composer is untouched')
-}
-/** `q` was answered: marked, still listed; `next` (or nothing) is open and is the only thing quoted since `from`. */
-function expectAdvanced(page, from, ask, q, next) {
-  assert.equal(isSent(page, ask, q), true, q.id + ' is marked sent')
-  if (next) {
-    const [nextAsk, nextQ] = next
-    assert.equal(isOpenRow(page, nextAsk, nextQ), true, nextQ.id + ' opens next')
-    assert.equal(openRows(page).length, 1, 'one row is open')
-    assert.equal(fullOf(page), true, 'the pile stays full-page')
-    assert.equal(isSent(page, nextAsk, nextQ), false, 'the next question is not marked')
-    assert.deepEqual(quotesAfter(page, from), [{ method: 'insertQuote', text: nextQ.question }], 'the next question is quoted once')
-    assert.equal(page.composer.draft(), bareQuote(nextQ))
-  } else {
-    assert.deepEqual(openRows(page).map((row) => row.props[ASK.card]), [], 'no row stays open')
-    assert.equal(fullOf(page), false, 'the pile is not full-page')
-    assert.deepEqual(quotesAfter(page, from), [], 'nothing is quoted')
-  }
-  expectNoSend(page, from)
-}
-/** Nothing happened since `from`: `q` unmarked and still open, nothing quoted, nothing sent. */
-function expectStayed(page, from, ask, q) {
-  assert.equal(isSent(page, ask, q), false, q.id + ' is not marked sent')
-  assert.equal(isOpenRow(page, ask, q), true, q.id + ' stays open')
-  assert.equal(openRows(page).length, 1, 'no other row opened')
-  assert.deepEqual(quotesAfter(page, from), [], 'nothing new is quoted')
-  expectNoSend(page, from)
-}
-
-for (const [order, steps] of ACCEPTED) {
-  for (const [label, draftOf] of [['an answer after the quote', (draft) => draft + 'Left'], ['only the quote (BVA)', (draft) => draft]]) {
-    caseTest('ASK-SEND-ST-01', order + ', ' + label, 'a1 open, the draft ' + label + ', DSH accepts the send (' + order + ') -> a1 is marked [' + SENT + '] and still listed; a2 opens full-page and is quoted only once the sent draft is gone; a frame dropping a1 removes it', async (t) => {
-      const ask = sendCard('a', [SQ.a1, SQ.a2])
-      const page = await openToSend(t, [ask], ask, SQ.a1, draftOf)
-      assert.equal(isSent(page, ask, SQ.a1), false, 'not marked before the send')
-      assert.equal(page.composer.phase(), PHASE.plain, 'the double starts plain')
-      const from = await runSend(page, SQ.a1, steps)
-      expectAdvanced(page, from, ask, SQ.a1, [ask, SQ.a2])
+caseTest('ASK-MULTI-DT-01', 'text with 0 or 2 ticked', 'multi_select, decision table ticked × text: 0 ticked + text -> enabled, sends {selected: [], custom}; 2 ticked + text -> sends both labels and the custom text', async (t) => {
+  for (const [label, ticked] of [['0 ticked', []], ['2 ticked', labelsOf(CHOICE.five).slice(1, 3)]]) {
+    await t.test(label, async (st) => {
+      const page = await openPage(st)
+      const ask = card('multi-text-' + ticked.length, [CHOICE.five])
       await page.show([ask])
-      assert.equal(isSent(page, ask, SQ.a1), true, 'the sent row stays listed and marked while the card stream holds it')
-      assert.equal(isOpenRow(page, ask, SQ.a2), true)
-      assert.deepEqual(quotesAfter(page, from), [{ method: 'insertQuote', text: SQ.a2.question }], 'an unchanged frame quotes nothing more')
-      const dropped = { ...ask, questions: [SQ.a2] }
-      await page.show([dropped])
-      assert.equal(page.rows().filter((row) => findAll([row], (node) => String(node.props[QUESTION_HOOK]) === SQ.a1.id).length).length, 0, 'the stream dropped a1')
-      assert.equal(isOpenRow(page, dropped, SQ.a2), true, 'a2 stays open')
-      assert.deepEqual(quotesAfter(page, from), [{ method: 'insertQuote', text: SQ.a2.question }])
-      expectNoSend(page, from)
+      for (const item of ticked) await pick(page, ask, CHOICE.five, item)
+      await typeAnswer(page, ask, CHOICE.five, FORM.text)
+      assert.equal(confirmDisabled(page, ask, CHOICE.five), false, 'text enables Confirm')
+      await act(page, ask, CHOICE.five, UI.send)
+      assert.deepEqual(posts(page), [postFor(ask, { id: CHOICE.five.id, selected: ticked, custom: FORM.text })])
     })
   }
-}
+})
 
-/** [label, cards, answers: [ask, q, next ([ask, q] or null)] in order; the first q is opened by the user]. */
-const A3 = sendCard('a', [SQ.a1, SQ.a2, SQ.a3])
-const A1 = sendCard('a', [SQ.a1])
-const A12 = sendCard('a', [SQ.a1, SQ.a2])
-const B1 = sendCard('b', [SQ.b1])
-const B12 = sendCard('b', [SQ.b1, SQ.b2])
-const C1 = sendCard('c', [SQ.c1])
-for (const [label, cards, answers] of [
-  ['same card, a later question unsent', [A3, B1], [[A3, SQ.a1, [A3, SQ.a2]]]],
-  ['same card, the first question in row order unsent (a2 answered -> a1, not a3)', [A3, B1], [[A3, SQ.a2, [A3, SQ.a1]]]],
-  ['same card exhausted -> the other card', [A1, B12], [[A1, SQ.a1, [B12, SQ.b1]]]],
-  ['same card\'s other question already sent -> the other card', [A12, B1], [[A12, SQ.a1, [A12, SQ.a2]], [A12, SQ.a2, [B1, SQ.b1]]]],
-  ['another card earlier in the pile -> its first question', [A1, B1, C1], [[B1, SQ.b1, [A1, SQ.a1]]]],
-  ['the other card\'s first question already sent -> its next one', [A1, B12], [[B12, SQ.b1, [B12, SQ.b2]], [B12, SQ.b2, [A1, SQ.a1]], [A1, SQ.a1, null]]],
-  ['a lone question -> nothing (BVA)', [A1], [[A1, SQ.a1, null]]],
-]) {
-  caseTest('ASK-SEND-DT-01', label, 'accepted sends in order; each next question: an unsent one of the same card first (row order), else the first unsent of another card, else none open and nothing quoted', async (t) => {
-    const [[firstAsk, firstQ]] = answers
-    const page = await openToSend(t, cards, firstAsk, firstQ)
-    for (const [index, [ask, q, next]] of answers.entries()) {
-      if (index) await page.composer.type(page.composer.draft() + 'Right')
-      assert.equal(isOpenRow(page, ask, q), true, q.id + ' is open before its send')
-      const from = await runSend(page, q, ACCEPT)
-      expectAdvanced(page, from, ask, q, next)
-    }
-  })
-}
-
-for (const [label, draftOf, counts] of [
-  ['the quote and an answer', (q) => quotedWith(q, 'Left'), true],
-  ['the quote and an answer over further lines', (q) => quotedWith(q, 'Left\nbecause it is shorter'), true],
-  ['words before the quote and an answer after it', (q) => 'FBTEST context\n' + quotedWith(q, 'Left'), true],
-  ['the quote removed, other words', () => 'FBTEST Left, I think', false],
-  ['the quote with one character changed (BVA)', (q) => quotedWith(q, 'Left').replace('which', 'Which'), false],
-  ['the quote with its "> " removed', (q) => q.question + COMPOSER.afterQuote + 'Left', false],
-  ['only another question\'s quote', () => quotedWith(SQ.a2, 'Left'), false],
-  ['an empty draft (BVA)', () => '', false],
-]) {
-  caseTest('ASK-SEND-EP-01', label, 'a1 open, the draft at the send holds ' + label + '; DSH accepts it -> ' + (counts ? 'a1 is marked sent and a2 opens and is quoted' : 'no marker, a1 stays open, nothing quoted'), async (t) => {
-    const ask = sendCard('a', [SQ.a1, SQ.a2])
-    const page = await openToSend(t, [ask], ask, SQ.a1, () => draftOf(SQ.a1))
-    const from = await runSend(page, SQ.a1, ACCEPT)
-    if (counts) expectAdvanced(page, from, ask, SQ.a1, [ask, SQ.a2])
-    else expectStayed(page, from, ask, SQ.a1)
-  })
-}
-
-for (const [label, draftOf] of [['an answer after the quote', (draft) => draft + 'Left'], ['only the quote', (draft) => draft]]) {
-  caseTest('ASK-SEND-ST-02', 'refused, ' + label, 'a1 open with ' + label + '; DSH refuses the send (sending -> plain, the draft kept) -> no marker, a1 stays open, nothing quoted; the user then edits the draft (quote kept) -> still nothing', async (t) => {
-    const ask = sendCard('a', [SQ.a1, SQ.a2])
-    const page = await openToSend(t, [ask], ask, SQ.a1, draftOf)
-    const kept = page.composer.draft()
-    const from = await runSend(page, SQ.a1, [[PHASE.sending], [PHASE.plain]])
-    assert.equal(page.composer.draft(), kept, 'DSH kept the draft')
-    expectStayed(page, from, ask, SQ.a1)
-    await page.composer.type(kept + ' or maybe Right')
-    expectStayed(page, from, ask, SQ.a1)
-    await page.composer.type(kept)
-    expectStayed(page, from, ask, SQ.a1)
-  })
-}
-
-for (const [label, phases] of [
-  [PHASE.adjudicating, [PHASE.adjudicating]],
-  [PHASE.claimed, [PHASE.claimed]],
-  [PHASE.submitting, [PHASE.submitting]],
-  ['adjudicating -> claimed -> submitting', [PHASE.adjudicating, PHASE.claimed, PHASE.submitting]],
-]) {
-  caseTest('ASK-SEND-EP-02', label, 'a1 open, quoted with an answer; DSH goes through ' + label + ' then plain with the draft cleared (a slash command, not a send) -> no marker, no advance, nothing quoted', async (t) => {
-    const ask = sendCard('a', [SQ.a1, SQ.a2])
-    const page = await openToSend(t, [ask], ask, SQ.a1)
-    const from = await runSend(page, SQ.a1, [...phases.map((phase) => [phase]), [PHASE.plain, '']])
-    expectStayed(page, from, ask, SQ.a1)
-    assert.equal(isOpenRow(page, ask, SQ.a2), false, 'a2 is not opened')
-  })
-}
-
-/**
- * The open question leaves the pile (the user cleared the draft first, so no quote of it remains): [label, cards,
- * questions answered first (accepted), the question open then, the frame after, the question that opens next or null].
- */
-const settledA1 = { ...A1, state: ASK.state.answered }
-const A2only = sendCard('a', [SQ.a2])
-const A13 = sendCard('a', [SQ.a1, SQ.a3])
-for (const [label, cards, sent, open, frame, next] of [
-  ['dropped from its card -> the card\'s next question', [A12, B1], [], [A12, SQ.a1], [A2only, B1], [A2only, SQ.a2]],
-  ['its card settled (answered) -> the other card', [A1, B1], [], [A1, SQ.a1], [settledA1, B1], [B1, SQ.b1]],
-  ['its card gone -> the other card', [A1, B12], [], [A1, SQ.a1], [B12], [B12, SQ.b1]],
-  ['the last pending question gone -> nothing (BVA)', [A1], [], [A1, SQ.a1], [], null],
-  ['a sent question of its card is skipped', [A3], [[A3, SQ.a1]], [A3, SQ.a2], [A13], [A13, SQ.a3]],
-]) {
-  caseTest('ASK-SEND-ST-03', label, 'the open question leaves the pile in a card stream frame -> the next pending question opens (full page) and is quoted, by the same next-question rule; nothing is sent', async (t) => {
-    const [firstAsk, firstQ] = sent[0] ?? open
-    const page = await openToSend(t, cards, firstAsk, firstQ)
-    for (const [ask, q] of sent) expectAdvanced(page, await runSend(page, q, ACCEPT), ask, q, open)
-    await page.composer.type('')
-    const from = page.composer.calls.length
-    await page.show(frame)
-    if (next) {
-      const [nextAsk, nextQ] = next
-      assert.equal(isOpenRow(page, nextAsk, nextQ), true, nextQ.id + ' opens')
-      assert.equal(openRows(page).length, 1, 'one row is open')
-      assert.equal(fullOf(page), true, 'the pile stays full-page')
-      assert.deepEqual(quotesAfter(page, from), [{ method: 'insertQuote', text: nextQ.question }])
-      assert.equal(page.composer.draft(), bareQuote(nextQ))
-    } else {
-      assert.deepEqual(openRows(page), [], 'no row is open')
-      assert.equal(fullOf(page), false, 'the pile is not full-page')
-      assert.deepEqual(quotesAfter(page, from), [], 'nothing is quoted')
-    }
-    expectNoSend(page, from)
-  })
-}
-
-caseTest('ASK-SEND-ST-04', 'three answers in a row', 'a 3-question card: q1 answered (accepted) -> q2 open and quoted; q2 answered -> q3 open and quoted; q3 answered -> nothing open; all three stay listed, marked sent', async (t) => {
-  const page = await openToSend(t, [A3], A3, SQ.a1)
-  for (const [q, next] of [[SQ.a1, SQ.a2], [SQ.a2, SQ.a3], [SQ.a3, null]]) {
-    if (q !== SQ.a1) await page.composer.type(page.composer.draft() + 'Right')
-    const from = await runSend(page, q, ACCEPT)
-    expectAdvanced(page, from, A3, q, next && [A3, next])
-  }
-  assert.deepEqual(A3.questions.filter((q) => !isSent(page, A3, q)).map(({ id }) => id), [], 'every answered row is listed and marked')
-  assert.deepEqual(page.composer.calls.filter(({ method }) => NO_SEND_METHODS.includes(method)), [], 'the pile sent nothing')
+caseTest('ASK-MULTI-EP-02', 'Skip with boxes ticked', 'a multi_select question with two boxes ticked: Skip sends {id, selected: []} with no custom', async (t) => {
+  const page = await openPage(t)
+  const ask = card('multi-skip', [CHOICE.five])
+  await page.show([ask])
+  for (const label of labelsOf(CHOICE.five).slice(0, 2)) await pick(page, ask, CHOICE.five, label)
+  await act(page, ask, CHOICE.five, UI.skip)
+  assert.deepEqual(posts(page), [postFor(ask, { id: CHOICE.five.id, selected: [] })])
 })
