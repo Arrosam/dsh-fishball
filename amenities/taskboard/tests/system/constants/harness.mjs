@@ -57,4 +57,4 @@ export const FIXTURE = Object.freeze({
   name: (label) => 'fbtest ' + label + ' ' + unique(),
 })
 /** Harness timing only; never an oracle. */
-export const WAIT = Object.freeze({ pollMs: 100, quietMs: 1500, untilMs: 20000, testMs: 240000, expiryMarginMs: 1500, gapMarginMs: 2000, stopMarginMs: 750 })
+export const WAIT = Object.freeze({ pollMs: 100, quietMs: 1500, untilMs: 20000, testMs: 240000, expiryMarginMs: 1500, gapMarginMs: 2000 })

@@ -109,8 +109,8 @@ export const BLOCK = Object.freeze({
 })
 export const REVIEW = Object.freeze({ whatToReview: 'fbtest result', howToVerify: 'fbtest compare' })
 export const PROCEDURE = (names = [['A', 'B'], ['C']]) => ({ name: 'fbtest procedure', stages: names.map((steps) => ({ steps: steps.map((name) => ({ name })) })) })
-/** Contract §5 (unchanged by v4): the wake gap; the harness steps the clock past it before each stop. */
-export const WAKE_GAP_MS = 30_000
+/** Test data: the clock step before each stop (the board has no gap of its own: the wake idle trigger, 2026-12-10). */
+export const TEST_INTERVAL_MS = 30_000
 /** Test data: the one fake target sessions attach on. */
 const TARGET = Object.freeze({ targetId: 't-fbtestv4aaaaaaaaaa', endpointEpoch: 'e-fbtestv4aaaaaaaaaa', name: 'fbtest-v4' })
 
@@ -152,7 +152,7 @@ export async function v4World(t, { limits = {}, states = {}, runPoll = async () 
   let stops = 0
   const stateOf = (binding) => states[binding.sessionId] ?? SESSION_STATE.idle
   const scheduler = createScheduler({
-    // settled: the shared idle wake's quiet() (wake-unified); stop() below stands for a stop after the idle gap.
+    // settled: the shared idle wake's quiet(); stop() below stands for a stop once Fishball is idle (the wake idle trigger).
     store, now: () => at, newId, stateOf, deliverable: () => true, settled: () => true, logger: { warn: () => {} }, runPoll,
     notify: async (notice) => { notices.push(notice); return { ok: true } },
   })
@@ -170,9 +170,9 @@ export async function v4World(t, { limits = {}, states = {}, runPoll = async () 
     doc: () => store.read(),
     task: (id) => store.read().tasks.find((task) => task.id === id),
     view: (id) => service.view({ taskIds: [id] }).tasks[0],
-    /** One settled Fishball stop (a new stop key) after the wake gap, then the host's draining evaluation. */
+    /** One settled Fishball stop (a new stop key) TEST_INTERVAL_MS later, then the host's draining evaluation. */
     async stop() {
-      at += WAKE_GAP_MS
+      at += TEST_INTERVAL_MS
       await scheduler.evaluate('fbtest-stop-' + ++stops)
       await setImmediate()
       await scheduler.evaluate()

@@ -7,8 +7,8 @@
  * wake is fishball-shared's wake notice. Its headline "Task board: <n> task(s) need(s) you; the longest-standing has
  * woken you <k>× over <age>." (pluralized as the old heading was: "1 task needs you", "2 tasks need you"); "Why now: "
  * (the last turn ended and each task below still needs you); "Clears when: " (a session runs or waits, or its status
- * changes; ending the turn without an option does NOT stop it: it comes back after each of Fishball's turns, at least
- * 30 s apart); per entry the task id, JSON-quoted title, status, its age in that status, "woken <w>× since <age> ago",
+ * changes; ending the turn without an option does NOT stop it: the board wakes Fishball again as soon as it is idle
+ * after each of its turns — the wake idle trigger, the owner 2026-12-10: no fixed 30 s wait any more); per entry the task id, JSON-quoted title, status, its age in that status, "woken <w>× since <age> ago",
  * the session lines as before, a "Why:" line by unit kind and lettered options listing only the moves allowedTargets
  * permits and the actions valid for the unit kind; "If nothing applies yet: " (choose blocked with a hook or watching
  * rather than ending the turn; ending it changes nothing). The old fixed per-status instruction sentences are gone, so
@@ -21,14 +21,14 @@ export const BOARD_WAKE = Object.freeze({
   headline: /^Task board: (\d+) (task needs|tasks need) you; the longest-standing has woken you (\d+)× over (\d+[smhd](?: \d+[smhd])?)\.$/,
   /** The headline's start for `n` tasks. */
   headlineStart: (n) => 'Task board: ' + n + (n === 1 ? ' task needs you;' : ' tasks need you;'),
-  /** Clears when: ending the turn does NOT stop the wake, and the 30 s gap. */
+  /** Clears when: ending the turn does NOT stop the wake. */
   notStopped: /\bnot stop/i,
-  gap: /\b30 ?s\b/,
-  /** Wake-unified (the lead, 2026-12-09): the Clears-when gap is measured from Fishball's idleness, not between wakes. */
-  idleGap: 'once you have been idle for 30s',
-  oldGap: 'at least 30s apart',
+  /** The wake idle trigger (the owner, 2026-12-10; the lead's wording): Clears when says it comes back as soon as Fishball is idle. */
+  idleRule: 'the board wakes you again as soon as you are idle after each of your turns',
   /** The prompt guide's wording of the same rule. */
-  guideIdle: /idle for 30 ?s/,
+  guideIdle: 'it comes back as soon as you are idle after each of your turns',
+  /** The retired fixed-wait wordings (PW R3 "at least 30s apart", wake-unified "once you have been idle for 30s"): never shown. */
+  oldGaps: Object.freeze(['at least 30s apart', 'once you have been idle for', /\b30 ?s\b/]),
   /** The quiet exit names the non-waking choices (v4 §5.2: "choose blocked with a hook"; watching and todo are gone from it). */
   quietChoices: Object.freeze(['blocked']),
   /** "woken <w>× since <age> ago" on an entry. */
@@ -74,10 +74,14 @@ export const NTW = Object.freeze({
  */
 export const TURN_END = Object.freeze({ completed: 'completed', aborted: 'aborted', interrupted: 'interrupted', disposed: 'disposed', error: 'error', failure: 'fbtest-turn-failure' })
 /**
- * PW R3 (the owner, 2026-12-05), wake-unified (2026-12-09): the idle gap (fishball-shared IDLE_WAKE.gapMs): a stop is
- * evaluated only once Fishball has been idle this long since its latest turn end (world.mjs ownerTurn / idleGap).
+ * The wake idle trigger (the owner, 2026-12-10: "不应该是回合结束 30s 后这种固定的机制…只要会话是 idle 状态就发出"): a
+ * stop is evaluated as soon as Fishball is idle after its latest turn; the fixed 30 s gap (PW R3, wake-unified) is gone
+ * and the board defines no gap of its own. OLD_GAP_MS is that retired gap, kept only as a bound: a wake that comes well
+ * inside it proves there is no fixed wait any more.
  */
-export const WAKE_GAP_MS = 30_000
+export const OLD_GAP_MS = 30_000
+/** Test data: a spacing between stops or a hook interval on a fake clock (any value; once the old gap's 30 s). */
+export const TEST_INTERVAL_MS = 30_000
 const HEAD = '- Task '
 const SESSION_LINE = '· session '
 /** Each entry of a wake text: the lines from one head up to the next head. */

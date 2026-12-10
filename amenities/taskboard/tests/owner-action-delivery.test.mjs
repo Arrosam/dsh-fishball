@@ -4,7 +4,7 @@
 // waiting or unknown session); and owner instructions merged into a settled stop.
 import assert from 'node:assert/strict'
 import { assertWakeView, inProgressUnattached, row, sessionOf, setWorker, worker } from './system/cases.mjs'
-import { FIXTURE, NTW, OWNER, ROUTE, SEND_BACK, SESSION_STATE, STATUS, TARGET, TOOL, TURN_END, BOARD_WAKE, WAKE_ENTRY, WAKE_GAP_MS, WATCH_WAKE } from './system/constants.mjs'
+import { FIXTURE, NTW, OWNER, ROUTE, SEND_BACK, SESSION_STATE, STATUS, TARGET, TOOL, TURN_END, BOARD_WAKE, WAKE_ENTRY, OLD_GAP_MS, WATCH_WAKE } from './system/constants.mjs'
 import { assertOneReopenWake, bodyOf, closedTask, drop, dropAnswer, reopen, reopenBodyOf, reopenWakes } from './system/owner.mjs'
 import { json, sharedWorld } from './system/world.mjs'
 
@@ -33,11 +33,12 @@ row(world, 'TB-OWNER-DELIVERY-01', 'spent cycle', '(updated, PW R1 c, R3, R5 c; 
   const [spent] = await tb.wakesOf(active, initial)
   assert.ok(spent, 'regular reminder spent this idle opportunity')
   const mark = await tb.noticeMark()
+  const issuedAt = Date.now()
   await issueReopen(tb, closed)
   await tb.quiet()
   const [notice] = await wakesWithKeys(tb, closed, mark, 1)
   assertInstruction(notice)
-  assert.ok(notice.at - spent.at < WAKE_GAP_MS, 'delivered inside the previous wake\'s gap')
+  assert.ok(notice.at - issuedAt < OLD_GAP_MS, 'delivered at once, no manager turn in between: ' + (notice.at - issuedAt) + ' ms')
   await assertWakeView(tb, closed, STATUS.inProgress, NTW.wakeState.due)
   await tb.ok(TOOL.update, { id: active, status: STATUS.done })
   await tb.ownerTurn()
@@ -77,9 +78,12 @@ row(world, 'R3-P2-cause', 'queued while busy', 'two Reopens issued during a runn
   assertInstruction((await wakesWithKeys(tb, queued, mark, 1))[0])
   assert.deepEqual((await tb.noticesOf(resolved, mark)).filter((n) => String(n.text).includes(QUOTED)).map((n) => n.text), [], 'no obsolete instruction')
 })
-row(world, 'TB-OWNER-DELIVERY-03', 'failed coordinator turn', '(updated, PW R4; wake-unified) the board turn the Reopen wake started fails (error): no stop, so no further wake even after the gap; the next completed owner turn re-sends the instruction', async (tb) => {
+row(world, 'TB-OWNER-DELIVERY-03', 'failed coordinator turn', '(updated, PW R4; wake idle trigger) the board turn the Reopen wake started fails (error): no stop, so no further wake even once Fishball is idle; the next completed owner turn re-sends the instruction', async (tb) => {
   const closed = await closedTask(tb, 'explicit instruction after failure', STATUS.done)
   await tb.quiet()
+  // Harness: a wake an earlier row left accepted with no manager turn after it (the fake core starts none) keeps the board
+  // waiting for a turn end (87126df8); one owner turn first, so this row's Reopen is a first delivery to an idle Fishball.
+  await tb.ownerTurn()
   const manager = { sessionId: tb.manager }
   const stops = (await tb.call('turnEnds', manager)).length
   const mark = await tb.noticeMark()
@@ -88,9 +92,8 @@ row(world, 'TB-OWNER-DELIVERY-03', 'failed coordinator turn', '(updated, PW R4; 
   await issueReopen(tb, closed)
   await tb.wakesUntil(closed, mark, 1)
   await tb.quiet()
-  assert.deepEqual((await tb.call('turnEnds', manager)).slice(stops).map((stop) => stop.kind), [TURN_END.error], 'precondition: the turn failed')
-  // Wake-unified: a whole idle gap after the failed turn's end (it ended before this quiet returned).
-  await tb.idleGap(Date.now())
+  assert.deepEqual((await tb.call('turnEnds', manager)).slice(stops).map((stop) => stop.kind), [TURN_END.error], 'precondition: the turn failed; notices ' + json((await tb.notices(mark)).map((n) => [n.pluginId, n.wake, n.startedTurn, n.receipt, String(n.text).slice(0, 60)])))
+  await tb.quiet()
   assert.ok((await wakesWithKeys(tb, closed, mark, 1))[0].startedTurn, 'only the delivery that started the failed turn')
   await tb.ownerTurn()
   assertInstruction((await wakesWithKeys(tb, closed, mark, 2))[1])
@@ -156,8 +159,8 @@ row(world, 'TBPICK-NUDGE-ST', 'busy → settled', '(updated, PW; v4: no passive 
     await tb.taskWhen(waiting, (t) => t.status === STATUS.blocked && t.block?.unlockedAt, 'the dependency unlocks in place')
     assert.deepEqual(await tb.wakes(mark), [], 'events accumulate without waking a busy manager')
   })
-  // Wake-unified: the owner's first delivery is not gap-bound; once core accepted it, the busy turn's stop is superseded
-  // (87126df8): the unlock rides the next manager turn's stop, after its idle gap.
+  // The owner's first delivery goes at once; once core accepted it, the busy turn's stop is superseded (87126df8): the
+  // unlock rides the next manager turn's stop, as soon as Fishball is idle after it (the wake idle trigger).
   await assertBatch(tb, mark, [reviewing], [FLOW.feedback])
   const fed = await tb.noticeMark()
   await tb.ownerTurn()

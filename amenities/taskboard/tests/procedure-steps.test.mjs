@@ -6,7 +6,7 @@
 // Step done / review / Drop / Reopen / PROCEDURE_INCOMPLETE: procedure-flow; the parallel wakes: procedure-parallel.
 import assert from 'node:assert/strict'
 import { until } from 'fishball-test-helpers/wait'
-import { AUTHORED, PROCEDURE, ROUTE, SESSION_STATE, STATUS, TOOL, WAIT, WAKE_GAP_MS } from './system/constants.mjs'
+import { AUTHORED, PROCEDURE, ROUTE, SESSION_STATE, STATUS, TOOL, WAIT } from './system/constants.mjs'
 import { inputs, refusedWith, row, setWorker } from './system/cases.mjs'
 import { approve } from './system/owner.mjs'
 import {
@@ -23,8 +23,8 @@ const STAGE = 1
 const specOf = (a = 'A', b = 'B') => [['Prep'], [a, b], ['Z']]
 /** §0 step block: the task's → blocked evidence (a reason and a hook) on one step. */
 const blockStep = (tb, id, name, block = AUTHORED.block) => stepOk(tb, id, name, step.block, { block })
-// Harness: a time hook that resolves well before the next owner turn (which first waits out the wake gap).
-const SOON_MS = WAKE_GAP_MS / 10
+// Harness: a time hook that resolves a little after it is set (the row waits for it before the next owner turn).
+const SOON_MS = 3_000
 
 /** v4: a row's step left as the stage opened it: in_progress with no session. */
 const UNSTAFFED = 'unstaffed'
@@ -95,7 +95,7 @@ row(world, 'TBPS-DT-03', 'step block', '§0 block {stepId, block}: on a pending 
 
 /** Test data: consecutive settled stops an unstaffed step keeps waking at (more than any bound). */
 const STOPS = 4
-row(world, 'TBPS-ST-06', 'unstaffed step persists', '§0 (the owner\'s correction, 2026-12-06: no wake limit), v4 §4: a started task\'s unstaffed step B (in_progress, no session) wakes at each of ' + STOPS + ' consecutive settled stops (>= ' + WAKE_GAP_MS + ' ms apart, a new key each, its own entry) and is never blocked by the host (B and the task stay in_progress); an attach staffs it (B and the task in_progress). A procedure task created blocked on a pending hook beside it keeps its procedure unopened and is never named', async (tb) => {
+row(world, 'TBPS-ST-06', 'unstaffed step persists', '§0 (the owner\'s correction, 2026-12-06: no wake limit), v4 §4: a started task\'s unstaffed step B (in_progress, no session) wakes at each of ' + STOPS + ' consecutive settled stops (each as soon as Fishball is idle after its turn: the wake idle trigger, 2026-12-10; a new key each, its own entry) and is never blocked by the host (B and the task stay in_progress); an attach staffs it (B and the task in_progress). A procedure task created blocked on a pending hook beside it keeps its procedure unopened and is never named', async (tb) => {
   const id = await startedTask(tb, 'unstaffed persists', [['Prep'], ['B']])
   const passive = await taskWith(tb, 'held', [['A', 'B']], { status: STATUS.blocked, block: AUTHORED.block })
   const t = await tb.task(id)
@@ -105,10 +105,7 @@ row(world, 'TBPS-ST-06', 'unstaffed step persists', '§0 (the owner\'s correctio
   const wakes = await tb.wakesOf(id, mark)
   assert.equal(wakes.length, STOPS, 'one wake per stop: ' + json(wakes.map((n) => n.text)))
   assert.equal(new Set(wakes.map((n) => n.dedupeKey)).size, STOPS, 'a new key each')
-  for (const [i, n] of wakes.entries()) {
-    assertStepEntry(n, t, 'B')
-    if (i > 0) assert.ok(n.at - wakes[i - 1].at >= WAKE_GAP_MS, 'the gap apart')
-  }
+  for (const n of wakes) assertStepEntry(n, t, 'B')
   assert.deepEqual(await tb.wakesOf(passive, mark), [], 'a blocked procedure task on a pending hook is quiet')
   assertStatuses(await tb.task(passive), { A: status.pending, B: status.pending }, 'its procedure stays unopened')
   const still = await tb.task(id)

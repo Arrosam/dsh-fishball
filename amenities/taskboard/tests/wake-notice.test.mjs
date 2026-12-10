@@ -5,7 +5,8 @@
 // status table of C §3.1 in unit/constants.mjs TABLE; ages by fishball-shared ageText's rule, worked out by hand):
 // - the headline "Task board: <n> task(s) need(s) you; the longest-standing has woken you <k>× over <age>." (k the
 //   highest per-unit streak count among the woken units, age = now − the earliest streak since); "Why now: ";
-//   "Clears when: " saying ending the turn does NOT stop it and the 30 s gap; the quiet exit naming blocked / watching;
+//   "Clears when: " saying ending the turn does NOT stop it and (the wake idle trigger, 2026-12-10) that the board wakes
+//   Fishball again as soon as it is idle after each of its turns, with no 30 s wording; the quiet exit naming blocked / watching;
 // - per entry: id, JSON-quoted title, status, its age in that status, "woken <w>× since <age> ago", session lines, a
 //   "Why:" line, lettered options listing every move allowedTargets permits now (and no move it refuses) and the actions
 //   of the unit kind (no session: taskboard_attach; an idle session: prompt it; a fired watch: its watch named);
@@ -18,7 +19,7 @@ import { addTasks, armWatchingTask, updateTask } from '../src/board.js'
 import { attach, closeBindings } from '../src/tasks.js'
 import { emptyDoc } from '../src/store.js'
 import { saveWatch } from '../src/watches.js'
-import { BOARD_WAKE, HOSTILE_TITLE, SESSION_STATE, STATUS, TABLE, WAKE_ENTRY, WAKE_GAP_MS, WATCH_TABLE } from './unit/constants.mjs'
+import { BOARD_WAKE, HOSTILE_TITLE, SESSION_STATE, STATUS, TABLE, WAKE_ENTRY, TEST_INTERVAL_MS, WATCH_TABLE } from './unit/constants.mjs'
 import { START, WATCH, boardScheduler, ids, schedulerFixture } from './unit/scheduler.mjs'
 import { WATCH as WATCH_TEXT, WATCH_WAKE } from './system/constants.mjs'
 
@@ -71,7 +72,8 @@ function assertShape(notice, { n, k, age }) {
   assert.deepEqual([notice.n, notice.k, notice.age], [n, k, age], 'n, k, age in ' + json(notice.headline))
   assert.ok(notice.headline.startsWith(BOARD_WAKE.headlineStart(n)), 'pluralized: ' + notice.headline)
   assert.ok(notice.why, 'no "Why now:" line: ' + notice.text)
-  assert.ok(notice.clears && BOARD_WAKE.notStopped.test(notice.clears) && BOARD_WAKE.gap.test(notice.clears), 'Clears when: ending the turn does NOT stop it, 30 s apart: ' + json(notice.clears))
+  assert.ok(notice.clears && BOARD_WAKE.notStopped.test(notice.clears) && notice.clears.includes(BOARD_WAKE.idleRule), 'Clears when: ending the turn does NOT stop it, back as soon as idle: ' + json(notice.clears))
+  assert.deepEqual(BOARD_WAKE.oldGaps.filter((old) => (typeof old === 'string' ? notice.clears.includes(old) : old.test(notice.clears))), [], 'no fixed-wait wording: ' + json(notice.clears))
   assert.ok(notice.quiet && BOARD_WAKE.quietChoices.every((word) => notice.quiet.includes(word)), 'the quiet exit names blocked and watching: ' + json(notice.quiet))
 }
 /** One entry: head (id, quoted title, status), "woken <w>× since <age> ago", a Why line, options for exactly `allowed`. */
@@ -92,7 +94,7 @@ function assertEntry(notice, task, { status, woken, since, allowed, refused = []
 }
 const taskOf = (f, id) => f.store.read().tasks.find((task) => task.id === id)
 
-test('TBWN-UC-01: one stop 5 minutes after two tasks went in_progress (one with no session, one with an idle session) wakes once: the headline "2 tasks need you; … woken you 1× over 0s.", Why now, Clears when (NOT stopped by ending the turn, 30 s apart), the quiet exit, and per task its head, age in status, "woken 1× since 0s ago", Why, options for every allowed move (taskboard_attach without a session, the session to prompt with one) and waiting for an outside event (taskboard_write_watch_hook)', async (t) => {
+test('TBWN-UC-01: one stop 5 minutes after two tasks went in_progress (one with no session, one with an idle session) wakes once: the headline "2 tasks need you; … woken you 1× over 0s.", Why now, Clears when (NOT stopped by ending the turn, back as soon as idle after each turn), the quiet exit, and per task its head, age in status, "woken 1× since 0s ago", Why, options for every allowed move (taskboard_attach without a session, the session to prompt with one) and waiting for an outside event (taskboard_write_watch_hook)', async (t) => {
   const f = seam(t, [{ title: 'fbtest no session', session: 's-fbtest-gone', kind: 'unattended' }, { title: 'fbtest idle session', session: 's-fbtest-idle', kind: 'attached' }])
   f.advance(5 * MINUTE)
   await f.evaluate('s1')
@@ -110,7 +112,7 @@ test('TBWN-UC-01: one stop 5 minutes after two tasks went in_progress (one with 
 
 test('TBWN-DT-01: a blocked task whose time hook resolved: its entry (status blocked, "woken 1×") offers every move the table allows from blocked (awaiting_review, done, dropped) and not watching', async (t) => {
   const f = seam(t, [{ title: 'fbtest unlocked', session: 's-fbtest-unlocked', kind: 'unlocked' }])
-  f.advance(WAKE_GAP_MS)
+  f.advance(TEST_INTERVAL_MS)
   await f.evaluate('s1')
   const task = taskOf(f, f.taskIds[0])
   assert.ok(task.status === STATUS.blocked && task.block?.unlockedAt, 'precondition: the hook resolved in place: ' + json(task))
@@ -205,23 +207,23 @@ test('TBWN-ST-01: the streak: wakes at 0, +30 s, (restart) +60 s count 1, 2, 3 w
   const t0 = f.now()
   await step('s1', { n: 1, k: 1, age: AGE.zero, entries: [[a, 1, AGE.zero]] })
   assert.deepEqual(streak(a), { since: t0, count: 1 })
-  f.advance(WAKE_GAP_MS)
+  f.advance(TEST_INTERVAL_MS)
   await step('s2', { n: 1, k: 2, age: AGE.gap, entries: [[a, 2, AGE.gap]] })
   assert.deepEqual(streak(a), { since: t0, count: 2 })
   f.restart()
-  f.advance(WAKE_GAP_MS)
+  f.advance(TEST_INTERVAL_MS)
   f.states['s-fbtest-late'] = SESSION_STATE.idle
   await step('s3', { n: 2, k: 3, age: AGE.twoGaps, entries: [[a, 3, AGE.twoGaps], [b, 1, AGE.zero]] })
   assert.deepEqual([streak(a), streak(b)], [{ since: t0, count: 3 }, { since: f.now(), count: 1 }], 'persisted across the restart')
   // A gets a running session: no longer due.
   await f.store.change((doc) => ({ doc: attach(doc, { taskId: a, ...TARGET, sessionId: 's-fbtest-again', title: '' }, { at: f.now(), newId: f.newId }).doc }))
   f.states['s-fbtest-again'] = SESSION_STATE.running
-  f.advance(WAKE_GAP_MS)
+  f.advance(TEST_INTERVAL_MS)
   const without = await step('s4', { n: 1, k: 2, age: AGE.gap, entries: [[b, 2, AGE.gap]] })
   assert.deepEqual(without.entry(a), [], 'A is not named while its session runs')
   assert.equal(streak(a), undefined, 'A\'s streak is removed once it is no longer due')
   f.states['s-fbtest-again'] = SESSION_STATE.idle
-  f.advance(WAKE_GAP_MS)
+  f.advance(TEST_INTERVAL_MS)
   await step('s5', { n: 2, k: 3, age: AGE.twoGaps, entries: [[a, 1, AGE.zero], [b, 3, AGE.twoGaps]] })
   assert.deepEqual(streak(a), { since: f.now(), count: 1 }, 'A\'s streak restarts')
 })

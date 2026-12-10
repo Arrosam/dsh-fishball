@@ -8,7 +8,7 @@ import path from 'node:path'
 import { after } from 'node:test'
 import { bootWorld, newHome, removeHome } from 'fishball-test-helpers/dsh-world'
 import { sleep, until } from 'fishball-test-helpers/wait'
-import { AUTHORED, FAKE_CORE, PROJECT, ROUTE, STATUS, STORE, SUBJECT, TARGET, TOOL, TURN_END, WAIT, WAKE_GAP_MS, WATCH } from './constants.mjs'
+import { AUTHORED, FAKE_CORE, PROJECT, ROUTE, STATUS, STORE, SUBJECT, TARGET, TOOL, TURN_END, WAIT, WATCH } from './constants.mjs'
 
 export const json = (value) => JSON.stringify(value)
 export const pick = (value, keys) => Object.fromEntries(keys.filter((k) => Object.hasOwn(value ?? {}, k)).map((k) => [k, value[k]]))
@@ -140,12 +140,12 @@ export class Taskboard {
   }
 
   /**
-   * One owner turn and its stop's wake. Wake-unified (the owner, 2026-12-09): a completed turn end is a stop, evaluated
-   * only once Fishball has been idle WAKE_GAP_MS since that turn's end; so the turn, then the idle gap (idleGap).
+   * One owner turn and its stop's wake. The wake idle trigger (the owner, 2026-12-10): a completed turn end is a stop,
+   * evaluated as soon as Fishball is idle after it (no fixed wait), so turnNow's quiet spell already covers its wake.
    */
-  async ownerTurn() { await this.turnNow(); await this.idleGap() }
+  async ownerTurn() { await this.turnNow() }
   /**
-   * One owner turn, then quiet; no idle gap (its stop is not evaluated yet). Records when it was asked (`startedAt`, a
+   * One owner turn, then quiet (its stop's wake, if any, has come by then). Records when it was asked (`startedAt`, a
    * lower bound of its end) and when it had ended (`endedAt`, an upper bound).
    */
   async turnNow() {
@@ -154,30 +154,12 @@ export class Taskboard {
     this.endedAt = Date.now()
     await this.quiet()
   }
-  /** A turn whose model request fails (turn/end error: no stop; its end restarts the idle gap), then quiet. */
+  /** A turn whose model request fails (turn/end error: no stop), then quiet. */
   async failedTurn() { await this.call('failNextTurn', { sessionId: this.manager, code: TURN_END.failure }); await this.turnNow() }
-  /**
-   * Wake-unified: waits until WAKE_GAP_MS has passed since `from` (default: the end of this harness's latest turn, else
-   * now), then quiet: by then a stop of that turn has been evaluated. gapMarginMs because `endedAt` is read a little
-   * after the turn/end. The gap no longer runs from the last wake (PW R3's old rule).
-   */
-  async idleGap(from = this.endedAt ?? Date.now()) {
-    const remaining = from + WAKE_GAP_MS + WAIT.gapMarginMs - Date.now()
-    if (remaining > 0) await sleep(remaining)
-    await this.quiet()
-  }
-  /**
-   * Wake-unified: waits only until the latest turn's stop has just been evaluated (WAKE_GAP_MS + stopMarginMs after
-   * `endedAt`), with no quiet spell: for rows whose next deadline (a judge hold) follows soon after.
-   */
-  async stopDue() {
-    const remaining = this.endedAt + WAKE_GAP_MS + WAIT.stopMarginMs - Date.now()
-    if (remaining > 0) await sleep(remaining)
-  }
   async lastWakeAt() { return Math.max(0, ...(await this.wakes()).map((n) => n.at)) }
   async wakesUntil(taskId, from, count) {
     let found = []
-    await until(async () => { found = await this.wakesOf(taskId, from); return found.length >= count }, WAKE_GAP_MS + WAIT.untilMs, WAIT.pollMs)
+    await until(async () => { found = await this.wakesOf(taskId, from); return found.length >= count }, WAIT.untilMs, WAIT.pollMs)
     return found
   }
   async heldTurn() {

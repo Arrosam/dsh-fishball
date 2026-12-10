@@ -5,7 +5,7 @@
 // unstaffed-step wake bound are procedure-steps. v4 §4: a step has no todo; an opened step with no session is in_progress
 // ("Needs a session"), written "unstaffed" in the row labels.
 import assert from 'node:assert/strict'
-import { PROCEDURE, ROUTE, SESSION_STATE, STATUS, WAKE_GAP_MS } from './system/constants.mjs'
+import { PROCEDURE, ROUTE, SESSION_STATE, STATUS, OLD_GAP_MS } from './system/constants.mjs'
 import { inputs, row, setWorker } from './system/cases.mjs'
 import { assertHeading, assertNotNamed, assertStepEntry, entriesOfTask, finish, inReview, reviewStep, staff, stepOk, stepsOf, taskWith } from './system/procedures.mjs'
 import { ask, stateIs } from './system/waiting.mjs'
@@ -86,7 +86,7 @@ row(world, 'TBPS-DT-01', 'one stop, per step', '§0 at one settled stop over ' +
 })
 
 // ---------------------------------------------------------------- persistence, handoff, the owner's Stop
-row(world, 'TBPS-ST-01', '(a) persists until running', '§0 with A done (released by taskboard_step) and B unstaffed (in_progress, no session): a stop wakes B (one entry, the Needs a session options); (updated, wake-unified) the next stop wakes B again only once Fishball has been idle the gap since that stop\'s turn end (none at its end; a new key, >= ' + WAKE_GAP_MS + ' ms after that turn started, the same entry); B attached idle (in_progress): the next stop wakes B with its session and the unattended instruction; B running: the next stop wakes nothing', async (tb) => {
+row(world, 'TBPS-ST-01', '(a) persists until running', '§0 with A done (released by taskboard_step) and B unstaffed (in_progress, no session): a stop wakes B (one entry, the Needs a session options); (updated, wake idle trigger) the next stop wakes B again as soon as Fishball is idle after that turn (a new key, well inside the old ' + OLD_GAP_MS + ' ms gap, the same entry); B attached idle (in_progress): the next stop wakes B with its session and the unattended instruction; B running: the next stop wakes nothing', async (tb) => {
   const { id } = await built(tb, 'persist', SPEC, [PREP, ['A', 'done']])
   const gate = await tb.task(id)
   await tb.quiet()
@@ -98,11 +98,9 @@ row(world, 'TBPS-ST-01', '(a) persists until running', '§0 with A done (release
   assertStepEntry(first, gate, 'B')
   assertNotNamed(first, gate, 'A')
   await tb.turnNow()
-  assert.equal((await tb.wakesOf(id, mark)).length, 1, 'no wake at the turn end')
-  await tb.idleGap()
   const wakes = await tb.wakesOf(id, mark)
-  assert.equal(wakes.length, 2, 'the stop wakes after the idle gap')
-  assert.ok(wakes[1].dedupeKey !== first.dedupeKey && wakes[1].at - tb.startedAt >= WAKE_GAP_MS, 'a new key, the idle gap after the turn')
+  assert.equal(wakes.length, 2, 'the stop wakes as soon as Fishball is idle')
+  assert.ok(wakes[1].dedupeKey !== first.dedupeKey && wakes[1].at - tb.endedAt < OLD_GAP_MS, 'a new key, no fixed wait after the turn: ' + (wakes[1].at - tb.endedAt) + ' ms')
   assertStepEntry(wakes[1], gate, 'B')
   const b = await staff(tb, id, 'B')
   await tb.taskWhen(id, stateIs(b.s, SESSION_STATE.idle), 'B idle')
@@ -120,7 +118,7 @@ row(world, 'TBPS-ST-01', '(a) persists until running', '§0 with A done (release
   await tb.ownerTurn()
   assert.deepEqual((await tb.wakesOf(id, later)).map((n) => n.text), [], 'a running step no longer wakes')
 })
-row(world, 'TBPS-ST-02', '(e) handoff drops a step', '§0 with A idle (in_progress) and B unstaffed: a stop wakes both (two entries of "1 task", R9); (updated, wake-unified) another stop, then A\'s session runs before the idle gap since that stop\'s turn ends: the stop\'s wake carries B\'s entry only', async (tb) => {
+row(world, 'TBPS-ST-02', '(e) handoff drops a step', '§0 with A idle (in_progress) and B unstaffed: a stop wakes both (two entries of "1 task", R9); (updated, wake idle trigger) another turn during which A\'s session starts running: the wake as soon as Fishball is idle after it carries B\'s entry only', async (tb) => {
   const { id, staffed } = await built(tb, 'handoff', SPEC, [PREP, ['A', 'idle']])
   await settled(tb, { id, staffed })
   const t = await tb.task(id)
@@ -132,13 +130,14 @@ row(world, 'TBPS-ST-02', '(e) handoff drops a step', '§0 with A idle (in_progre
   assertHeading(first, 1)
   assertStepEntry(first, t, 'A', [staffed.A.s])
   assertStepEntry(first, t, 'B')
-  await tb.turnNow()
-  await setWorker(tb, staffed.A.s, { running: true })
-  await tb.taskWhen(id, stateIs(staffed.A.s, SESSION_STATE.running), 'A runs')
-  assert.ok(Date.now() - tb.endedAt < WAKE_GAP_MS, 'precondition: A runs inside the idle gap')
-  await tb.idleGap()
+  await tb.whileTurnHeld(async () => {
+    await setWorker(tb, staffed.A.s, { running: true })
+    await tb.taskWhen(id, stateIs(staffed.A.s, SESSION_STATE.running), 'A runs')
+    assert.equal((await tb.wakesOf(id, mark)).length, 1, 'no wake mid-turn')
+  })
+  await tb.quiet()
   const wakes = await tb.wakesOf(id, mark)
-  assert.equal(wakes.length, 2, 'the stop wakes after the idle gap')
+  assert.equal(wakes.length, 2, 'the stop wakes as soon as Fishball is idle')
   assertHeading(wakes[1], 1)
   assertStepEntry(wakes[1], await tb.task(id), 'B')
   assertNotNamed(wakes[1], t, 'A')
@@ -152,7 +151,7 @@ row(world, 'TBPS-ST-03', '(k) owner Stop', '§0 in a three-way stage (A running,
   assert.ok((await tb.read()).paused, 'precondition: paused')
   await setWorker(tb, staffed.A.s, { running: false })
   await tb.taskWhen(id, stateIs(staffed.A.s, SESSION_STATE.idle), 'A idle')
-  await tb.idleGap()
+  await tb.quiet()
   assert.deepEqual((await tb.wakesOf(id, mark)).map((n) => n.text), [], 'nothing wakes while paused')
   assert.equal((await tb.post(ROUTE.settings, { resume: true })).status, ROUTE.status.ok)
   const t = await tb.task(id)

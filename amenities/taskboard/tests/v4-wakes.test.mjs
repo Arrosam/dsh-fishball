@@ -5,7 +5,7 @@
 // stop a settled Fishball turn after the wake gap.
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { BLOCK, HOOK_DEF, PROCEDURE, REVIEW, SESSION_STATE, START, STATUS, WAKE, WAKE_GAP_MS, WATCH_STATE, answer, json, refused, stepNamed, v4World } from './v4-support.mjs'
+import { BLOCK, HOOK_DEF, PROCEDURE, REVIEW, SESSION_STATE, START, STATUS, WAKE, TEST_INTERVAL_MS, WATCH_STATE, answer, json, refused, stepNamed, v4World } from './v4-support.mjs'
 
 /** The entries of task id in the wakes from mark; asserts there are count of those wakes. */
 function entriesOf(w, id, mark, count) {
@@ -45,7 +45,7 @@ test('TB4-WK-ST-01: a new in_progress task wakes after every stop until a sessio
 
 test('TB4-WK-ST-02: a blocked task with a pending hook is quiet; its time hook resolving unlocks it in place and it wakes ("blocked"); a re-block with a new pending hook makes it quiet again', async (t) => {
   const w = await v4World(t)
-  const due = new Date(START + 3 * WAKE_GAP_MS).toISOString()
+  const due = new Date(START + 3 * TEST_INTERVAL_MS).toISOString()
   const id = await w.addOne('fbtest wk blocked', { status: STATUS.blocked, block: BLOCK.time(due) })
   await stopsWake(w, id, false, 'pending hook')
   const mark = w.notices.length
@@ -71,7 +71,7 @@ test('TB4-WK-ST-03: README §9: M0 in_progress and M1–M7 blocked on {item: i-1
 
 test('TB4-WK-ST-04: an armed watching task is quiet; when it fires it wakes with what it watched for and its reaction note (exact pieces) and the three options, after every stop; a re-arm makes it quiet until it fires again; a drop ends it', async (t) => {
   const w = await v4World(t)
-  const hook = HOOK_DEF.timer('Unread mail from dispatch', 3 * WAKE_GAP_MS)
+  const hook = HOOK_DEF.timer('Unread mail from dispatch', 3 * TEST_INTERVAL_MS)
   const id = await w.watching('Release mail', hook, { note: 'Then follow up with the release notes.' })
   const armId = w.task(id).watch.id
   await stopsWake(w, id, false, 'armed')

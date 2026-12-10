@@ -1,7 +1,8 @@
-// TBPS-BVA-01 (the owner, m06828; procedure §0 with PW R3's SCHEDULE.wakeGapMs): a parallel step's own wake at the scheduler seam
-// (src/scheduler.js createScheduler over an in-memory board built with the board's own operations, an injected clock).
-// The system rows (procedure-parallel) keep the transport. Wake-unified (2026-12-09): the gap is no longer the scheduler's
-// (it runs from the latest turn end on the shared idle wake: fishball-shared IW-BVA-01), so here a stop wakes at once.
+// TBPS-BVA-01 (the owner, m06828; procedure §0): a parallel step's own wake at the scheduler seam (src/scheduler.js
+// createScheduler over an in-memory board built with the board's own operations, an injected clock). The system rows
+// (procedure-parallel) keep the transport. The wake idle trigger (the owner, 2026-12-10): the board has no gap (the old
+// SCHEDULE.wakeGapMs is gone); a stop is evaluated as soon as Fishball is idle (fishball-shared idle-wake), so here a stop
+// wakes at once however soon after the last wake; TEST_INTERVAL_MS is only test spacing.
 import assert from 'node:assert/strict'
 import { setImmediate } from 'node:timers/promises'
 import test from 'node:test'
@@ -10,7 +11,7 @@ import { stepped } from '../src/procedures.js'
 import { attach, closeBindings, settleProcedure, withChange } from '../src/tasks.js'
 import { emptyDoc } from '../src/store.js'
 import { PARALLEL } from './system/constants/parallel.mjs'
-import { ENTRY_HEAD, SESSION_STATE, STATUS, WAKE_GAP_MS } from './unit/constants.mjs'
+import { ENTRY_HEAD, SESSION_STATE, STATUS, TEST_INTERVAL_MS } from './unit/constants.mjs'
 import { START, boardScheduler, ids } from './unit/scheduler.mjs'
 
 /** Harness: microtask turns for a mocked timer's evaluation to reach notify; test data: the board, target and sessions. */
@@ -69,27 +70,27 @@ test('TBPS-BVA-01: (updated, wake-unified) with A done and B unstaffed (v4: in_p
   f.advance(1)
   await f.evaluate('s2')
   wakes(2, PARALLEL.optionTools.unstaffed, 'a stop 1 ms after the last wake')
-  f.advance(WAKE_GAP_MS - 1)
+  f.advance(TEST_INTERVAL_MS - 1)
   await settle()
   wakes(2, PARALLEL.optionTools.unstaffed, 'no timer of its own')
   await f.evaluate('s3')
   wakes(3, PARALLEL.optionTools.unstaffed, 'a stop 29 999 ms after the last wake')
   await f.evaluate('s3')
-  f.advance(WAKE_GAP_MS)
+  f.advance(TEST_INTERVAL_MS)
   await f.evaluate()
   wakes(3, PARALLEL.optionTools.unstaffed, 'one wake per stop; time alone is no stop')
   // The owner's correction (2026-12-06): no wake limit; the step keeps waking and the host never blocks it.
-  f.advance(WAKE_GAP_MS)
+  f.advance(TEST_INTERVAL_MS)
   await f.evaluate('s3b')
   wakes(4, PARALLEL.optionTools.unstaffed, 'a fourth stop: a fourth wake')
   const still = task().procedure.stages[1].steps.find((s) => s.id === built.steps.b)
   assert.deepEqual([still.status, still.blockedReason ?? null, still.sessions ?? [], task().status], [STATUS.inProgress, null, [], STATUS.inProgress], json(task().procedure))
   await f.store.change((doc) => ({ doc: bound(doc, built.taskId, built.steps.b, SESSION.b, built.newId) }))
-  f.advance(WAKE_GAP_MS)
+  f.advance(TEST_INTERVAL_MS)
   await f.evaluate('s4')
   wakes(5, PARALLEL.optionTools.in_progress, 'B staffed, idle', STATUS.inProgress)
   states[SESSION.b] = SESSION_STATE.running
-  f.advance(WAKE_GAP_MS)
+  f.advance(TEST_INTERVAL_MS)
   await f.evaluate('s5')
   wakes(5, PARALLEL.optionTools.in_progress, 'B running', STATUS.inProgress)
 })

@@ -4,7 +4,7 @@
 // leaves them pending. Unit rows over the scheduler and the service.
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { BLOCK, CODE, EVIDENCE, HOOK_DEF, REVIEW, START, STATUS, WAKE, WAKE_GAP_MS, WATCH_CAUSE, WATCH_STATE, json, refused, v4World } from './v4-support.mjs'
+import { BLOCK, CODE, EVIDENCE, HOOK_DEF, REVIEW, START, STATUS, WAKE, TEST_INTERVAL_MS, WATCH_CAUSE, WATCH_STATE, json, refused, v4World } from './v4-support.mjs'
 
 /** A watching task with a dependent blocked on it and a bystander blocked on a far time hook. */
 async function watched(w, hook, extra = {}) {
@@ -48,7 +48,7 @@ function assertOneWake(w, { watchId, dependent }, mark) {
 
 test('TB4-DF-ST-01: a timer watch fires one interval after arming: in that one commit the watching task records the fire (still watching) and its dependent unlocks with resolution {dependency, at, taskId, fired: true}; one watch:<armId> cause; the dependent rides in the same wake', async (t) => {
   const w = await v4World(t)
-  const f = await watched(w, HOOK_DEF.timer('fbtest df timer', 2 * WAKE_GAP_MS))
+  const f = await watched(w, HOOK_DEF.timer('fbtest df timer', 2 * TEST_INTERVAL_MS))
   const mark = w.notices.length
   await w.stop()
   assert.equal(w.task(f.watchId).watch.state, WATCH_STATE.armed, 'one interval - 30 s: still armed')
@@ -75,7 +75,7 @@ test('TB4-DF-ST-02: a taskDone watch fires when its source is marked done ("task
 
 test('TB4-DF-ST-03: a time watch at an explicit instant and a poll watch whose check matches fire the same way and unlock their dependents', async (t) => {
   for (const [label, hook, evidence] of [
-    ['time', HOOK_DEF.time('fbtest df time', START + 2 * WAKE_GAP_MS), EVIDENCE.timer],
+    ['time', HOOK_DEF.time('fbtest df time', START + 2 * TEST_INTERVAL_MS), EVIDENCE.timer],
     ['poll', HOOK_DEF.poll('fbtest df poll', 60_000), EVIDENCE.poll],
   ]) {
     await t.test(label, async (t) => {
@@ -93,7 +93,7 @@ test('TB4-DF-ST-03: a time watch at an explicit instant and a poll watch whose c
 
 test('TB4-DF-EP-01: blocking on a watching task: armed is accepted; fired and not re-armed is refused invalid-input block.hook.taskId (taskboard_update and taskboard_add, like a done work task); re-armed it is accepted again', async (t) => {
   const w = await v4World(t)
-  const watchId = await w.watching('fbtest df ep', HOOK_DEF.timer('fbtest df ep hook', WAKE_GAP_MS))
+  const watchId = await w.watching('fbtest df ep', HOOK_DEF.timer('fbtest df ep hook', TEST_INTERVAL_MS))
   const done = await w.addOne('fbtest df done task')
   await w.ok({ id: done, status: STATUS.done })
   const a = await w.addOne('fbtest df ep a')
@@ -114,7 +114,7 @@ test('TB4-DF-EP-01: blocking on a watching task: armed is accepted; fired and no
 
 test('TB4-DF-ST-04: a re-arm does not block an unlocked dependent again: it stays unlocked and keeps waking', async (t) => {
   const w = await v4World(t)
-  const f = await watched(w, HOOK_DEF.timer('fbtest df rearm', WAKE_GAP_MS))
+  const f = await watched(w, HOOK_DEF.timer('fbtest df rearm', TEST_INTERVAL_MS))
   await w.stop()
   const unlockedAt = w.task(f.dependent).block.unlockedAt
   assert.ok(unlockedAt != null, 'precondition: unlocked')
@@ -127,7 +127,7 @@ test('TB4-DF-ST-04: a re-arm does not block an unlocked dependent again: it stay
 
 test('TB4-DF-ST-05: dropping an armed watching task leaves its dependents pending and quiet, even past the time the timer would have fired', async (t) => {
   const w = await v4World(t)
-  const f = await watched(w, HOOK_DEF.timer('fbtest df drop', WAKE_GAP_MS))
+  const f = await watched(w, HOOK_DEF.timer('fbtest df drop', TEST_INTERVAL_MS))
   await w.ok({ id: f.watchId, status: STATUS.dropped })
   const mark = w.notices.length
   await w.stop()
