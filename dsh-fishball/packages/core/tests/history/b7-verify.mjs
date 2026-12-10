@@ -19,7 +19,6 @@ import { importRuntime } from 'fishball-test-helpers/runtime'
 import { generate } from 'fishball-test-helpers/session-fixture'
 import { TempDirsHelper } from 'fishball-test-helpers/temp-dirs'
 import { moduleOf } from './b2-fixtures.mjs'
-import { sharedRegistry } from './b6-fixtures.mjs'
 import {
   CONTEXT, FakeQuery, FakeStore, OFFLOAD, OK, PLAN, REQ, archiveId, cursorOf, deepFreeze, eventsOf, failed, managerLog,
   planOf, restaged, storedOf, text, turnsOf, verifyOf, withGap,
@@ -325,7 +324,7 @@ export function registerVerifyCases() {
   ]) {
     t('HT-VER-DT-04', row, 'verifyContext with ' + row + ' → ' + (expected.ok ? 'ok' : expected.reason), async () => {
       const { verifyContext } = await verifyOf()
-      const args = [managerLog(CONTEXT.source, source), { id: SUCC, events: managerLog(SUCC, successor) }, projections, await sharedRegistry()]
+      const args = [managerLog(CONTEXT.source, source), { id: SUCC, events: managerLog(SUCC, successor) }, ...(projections ? [projections] : [])]
       assert.deepEqual(await verifyContext(...args), expected)
     })
   }
@@ -344,7 +343,7 @@ export function registerVerifyCases() {
     const source = deepFreeze(managerLog(CONTEXT.source))
     const successor = deepFreeze({ id: SUCC, events: managerLog(SUCC) })
     const before = structuredClone(successor)
-    const pending = verifyContext(source, successor, undefined, await sharedRegistry())
+    const pending = verifyContext(source, successor)
     assert.equal(typeof pending?.then, 'function', 'returns a Promise')
     assert.deepEqual(await pending, OK)
     assert.deepEqual(successor, before)
