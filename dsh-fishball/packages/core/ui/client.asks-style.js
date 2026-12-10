@@ -62,7 +62,7 @@ window.__ModuleLoader__.load({
         `.${C.seat}{--fb-side:${LAYOUT.wide.side}px}`,
         // The window's content keeps the composer card's width (DSH's shared width axis), so the card and the
         // composer copy under it line up as in the design's frame, on any column width.
-        `.${C.sheet}>*{width:100%;max-width:var(--dsh-composer-card-max-width,100%);margin-inline:auto}`,
+        `.${C.sheet}>*:not(.${C.viewer}){width:100%;max-width:var(--dsh-composer-card-max-width,100%);margin-inline:auto}`,
         `.${C.seat}[${A.narrow}]{--fb-side:${LAYOUT.narrow.side}px;--fb-img-max:${IMAGE.maxH.narrow}px}`,
         `.${C.head}{flex:none;display:flex;align-items:center;gap:8px;height:44px;padding:0 2px 0 6px;font:var(--dsw-font-xs-strong-13)}`,
         `.${C.hello}{display:inline-flex;align-items:center;gap:8px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}`,
