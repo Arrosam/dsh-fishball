@@ -35,5 +35,5 @@ registerQuestionValidationCases()
 registerPendingRequestCases()
 // The wake prompt optimization (2026-12-08): the reminder's wake notice, D1 arrival and asked-request rules, counters.
 registerPendingNoticeCases()
-// Wake-unified (the owner's rule, 2026-12-09): the reminder waits the shared 30 s idle gap after Fishball's latest turn end.
+// Wake-unified (2026-12-09) and the wake idle trigger (2026-12-10): the reminder goes as soon as Fishball is idle after its latest turn.
 registerPendingIdleCases()

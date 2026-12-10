@@ -29,9 +29,10 @@
  * shape, not these rows' facts: each request's first line still carries target, session, quoted title,
  * kind and id, and ask_user / question_answer / approval_answer still appear.
  *
- * Wake-unified (the owner, 2026-12-09): the reminder is no longer sent at the work turn's end but once Fishball has
- * been idle 30 s since its latest turn end; these rows' facts are unchanged and observed after that gap (the world's
- * `settle()` lets Fishball stay idle for it on the fake clock); the timing itself is PEND-IDLE (./pending-idle.mjs).
+ * Wake-unified (the owner, 2026-12-09) and the wake idle trigger (2026-12-10): the reminder is not sent inside the
+ * work turn's end but as soon as the manager agent is idle after it (next tick, no wait); these rows' facts are
+ * unchanged and observed after that tick (the world's `settle()` runs it on the fake clock, the fake agent reads
+ * idle after each turn); the timing itself is PEND-IDLE (./pending-idle.mjs).
  *
  * Techniques: UC (PEND-UC-01), DT (PEND-DT-01 source kinds, PEND-DT-02 turn-end reasons, PEND-DT-03 read
  * failures), EP (PEND-EP-01 kinds, PEND-EP-02 target states, PEND-EP-03 other sessions, PEND-EP-04 failing
@@ -56,7 +57,7 @@ function assertGuidance(text) {
 
 export function registerPendingRequestCases() {
   // ============================================================== PEND-UC-01
-  row('PEND-UC-01', 'main; PEND-EP-01 plan; PEND-ST-01 no answers sent', '(updated, wake-unified: once Fishball has been idle 30 s since the turn end) a work turn ends while a managed session has a permission, a question and a plan review undecided → one notify {pluginId, dedupeKey, text, wake: true}: the reads are sessions_list {limit: 100} then approvals_list {sessionId}, only (it never answers anything); the text lists all three ("permission request", "question", "plan review") with target, session, quoted title, kind and id, and the ask_user / answer guidance', async () => {
+  row('PEND-UC-01', 'main; PEND-EP-01 plan; PEND-ST-01 no answers sent', '(updated, wake idle trigger: as soon as the agent is idle after the turn end) a work turn ends while a managed session has a permission, a question and a plan review undecided → one notify {pluginId, dedupeKey, text, wake: true}: the reads are sessions_list {limit: 100} then approvals_list {sessionId}, only (it never answers anything); the text lists all three ("permission request", "question", "plan review") with target, session, quoted title, kind and id, and the ask_user / answer guidance', async () => {
     const approvals = [request('permission'), request('question'), request('plan')]
     const w = await watched([A], onePlan(approvals))
     const seq = w.turn(['user'])

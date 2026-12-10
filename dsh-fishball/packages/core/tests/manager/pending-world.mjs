@@ -6,15 +6,19 @@
  * notify / logger and, for PEND-WN, the optional ports `cards()`, `targets.toolName(view, rawName)`
  * and `now()` on a fake clock that also stamps every session event's `time`.
  *
- * Wake-unified (the owner's rule of 2026-12-09, relayed by the lead): the reminder is timed by
- * fishball-shared/idle-wake on the module's default timers (globalThis setTimeout) and its `now` port
- * (default Date.now). Each row therefore runs under node:test MockTimers ('setTimeout' and 'Date',
- * started at R.clockStart): `w.clock.now` reads the mocked Date, `w.tick(ms)` moves it and fires due
- * timers, and the harness waits spin on setImmediate (never mocked). `w.settle()` first lets Fishball
- * stay idle for the whole 30 s gap (R.idleGapMs), the rows that predate the change keep their facts
- * that way; the PEND-IDLE rows pass {idle: false} and move the clock themselves. The real X2 agentCtx
- * has `effect`: the module registers its disposer there, so the fake records it and `w.dispose()`
- * runs it (teardown).
+ * Wake-unified (the owner's rule of 2026-12-09) and the wake idle trigger (the owner, 2026-12-10:
+ * "不应该是回合结束 30s 后这种固定的机制…只要会话是 idle 状态就发出"), relayed by the lead: the reminder is fired
+ * by fishball-shared/idle-wake (no gap) as soon as the manager agent is idle after its latest turn: the
+ * agent reads `status === 'idle'`, and the agentCtx event 'agent/status' {agent, status: 'idle'} of that
+ * same agent is its idle edge. The fake agent therefore has a `status`: begin() makes it 'running',
+ * end() 'idle' with an 'agent/status' event (unless end(…, {status: 'running'}) keeps it running, as DSH
+ * may right after turn/end; `w.status(s)` then moves it, `w.statusOf(other, s)` emits another agent's).
+ * The idle wake fires on a zero-delay timer, so each row still runs under node:test MockTimers
+ * ('setTimeout' and 'Date', started at R.clockStart): `w.clock.now` reads the mocked Date, `w.tick(ms)`
+ * moves it and fires due timers (tick(0) fires the zero-delay one), and the harness waits spin on
+ * setImmediate (never mocked). `w.settle()` first runs that next tick (R.nextTickMs); the PEND-IDLE rows
+ * pass {idle: false} and move the clock themselves. The real X2 agentCtx has `effect`: the module
+ * registers its disposer there, so the fake records it and `w.dispose()` runs it (teardown).
  */
 import assert from 'node:assert/strict'
 import path from 'node:path'
@@ -30,6 +34,9 @@ export const R = Object.freeze({
   entry: path.join(import.meta.dirname, '..', '..', 'src', 'manager', 'pending-requests.js'),
   pluginId: 'fishball-core-pending-requests',
   sessionEvent: 'session/event',
+  /** The agent's status event (payload {agent, status}) and the two statuses the reminder reads. */
+  agentStatus: 'agent/status',
+  status: Object.freeze({ idle: 'idle', running: 'running' }),
   type: Object.freeze({ turnStart: 'turn/start', turnEnd: 'turn/end', userMessage: 'user/message' }),
   workSources: Object.freeze(['user', 'fishball-event', 'schedule']),
   nonWorkSources: Object.freeze(['time-context', 'runtime-context', 'compact-checkpoint']),
@@ -55,8 +62,8 @@ export const R = Object.freeze({
   otherSession: 'fbtest-other-session',
   /** The fake clock's first reading (ms); a fixed instant keeps ages exact. */
   clockStart: Date.UTC(2026, 11, 8, 0, 0, 0),
-  /** Wake-unified: the idle gap since Fishball's latest turn end before the reminder (IDLE_WAKE.gapMs). */
-  idleGapMs: 30_000,
+  /** Wake idle trigger: no wait after the turn — the reminder goes on the next timer tick once idle. */
+  nextTickMs: 0,
   /** MockTimers: the APIs the fake clock replaces. */
   mockedApis: Object.freeze(['setTimeout', 'Date']),
   waitMs: 5000, quietMs: 150,
@@ -117,6 +124,7 @@ export function worldOf(views, plan = {}) {
   const notified = []
   const warnings = []
   const listeners = new Set()
+  const statusListeners = new Set()
   const managerSession = { id: R.managerSession }
   const notifyState = { failures: 0 }
   const clock = { get now() { return Date.now() } }
@@ -145,9 +153,10 @@ export function worldOf(views, plan = {}) {
   }
   const agentCtx = {
     on(name, fn) {
-      assert.equal(name, R.sessionEvent, 'subscribed to ' + name)
-      listeners.add(fn)
-      return () => listeners.delete(fn)
+      assert.ok(name === R.sessionEvent || name === R.agentStatus, 'subscribed to ' + name)
+      const set = name === R.sessionEvent ? listeners : statusListeners
+      set.add(fn)
+      return () => set.delete(fn)
     },
     /** X2's effect: runs `execute` now, keeps the disposer it returns for teardown. */
     effect(execute) {
@@ -159,9 +168,12 @@ export function worldOf(views, plan = {}) {
   }
   let seq = 0
   const emit = (subject, type, data) => { seq += 1; for (const fn of [...listeners]) fn(subject, { type, seq, time: clock.now, data }) }
+  /** The live manager agent; its `status` is what DSH's agent reads. */
+  const agent = { id: R.managerSession, session: managerSession, status: R.status.idle }
+  const emitStatus = (subject, status) => { for (const fn of [...statusListeners]) fn({ agent: subject, status }) }
   const world = {
-    calls, notified, warnings, notifyState, listeners, managerSession, clock, cards: [], disposers,
-    agentCtx, agent: { id: R.managerSession, session: managerSession }, targets,
+    calls, notified, warnings, notifyState, listeners, statusListeners, managerSession, clock, cards: [], disposers,
+    agentCtx, agent, targets,
     async notify(input) {
       notified.push(structuredClone(input))
       if (notifyState.failures > 0) { notifyState.failures -= 1; throw new Error(R.fault) }
@@ -173,20 +185,33 @@ export function worldOf(views, plan = {}) {
      * or a whole source), ended with `reason`. turn/start is stamped with the clock's current reading.
      * Answers the turn/end seq.
      */
-    turn(kinds, reason = R.reason.completed, subject = managerSession) {
+    turn(kinds, reason = R.reason.completed, subject = managerSession, options = {}) {
       world.begin(kinds, subject)
-      return world.end(reason, subject)
+      return world.end(reason, subject, options)
     },
-    /** The first half of a turn: turn/start, then one user/message per kind (see turn). */
+    /** The first half of a turn: the manager agent reads running, turn/start, then one user/message per kind (see turn). */
     begin(kinds, subject = managerSession) {
+      if (subject === managerSession) world.status(R.status.running)
       emit(subject, R.type.turnStart, { turn: seq })
       for (const kind of kinds) emit(subject, R.type.userMessage, { id: 'm' + seq, role: 'user', source: typeof kind === 'string' ? { kind } : kind, content: [] })
     },
-    /** The second half: turn/end with `reason`; answers its seq. */
-    end(reason = R.reason.completed, subject = managerSession) {
+    /**
+     * The second half: turn/end with `reason`; answers its seq. For the manager's session the agent then
+     * reads `status` (default idle, with its 'agent/status' event); {status: 'running'} keeps it running.
+     */
+    end(reason = R.reason.completed, subject = managerSession, { status = R.status.idle } = {}) {
       emit(subject, R.type.turnEnd, { turn: seq, reason })
-      return seq
+      const ended = seq
+      if (subject === managerSession && status !== agent.status) world.status(status)
+      return ended
     },
+    /** The manager agent's status changes to `status`; its 'agent/status' event unless {emit: false}. */
+    status(status, { emit: send = true } = {}) {
+      agent.status = status
+      if (send) emitStatus(agent, status)
+    },
+    /** An 'agent/status' event of another agent (`other`), the manager agent unchanged. */
+    statusOf(other, status) { emitStatus(other, status) },
     /** Moves the fake clock `ms` (firing due timers), then lets the async work it started run. */
     async tick(ms) {
       timers.tick(ms)
@@ -200,13 +225,13 @@ export function worldOf(views, plan = {}) {
     /** Teardown: runs the disposers registered through agentCtx.effect. */
     dispose() { for (const dispose of disposers.splice(0)) dispose() },
     /**
-     * Harness wait. Unless `idle: false`, Fishball first stays idle for the whole gap (R.idleGapMs on
-     * the fake clock, the reminder's wait since the latest turn end); then until `count` notify calls,
-     * then a quiet spell in real time (a negative oracle needs it too).
+     * Harness wait. Unless `idle: false`, the zero-delay timer first runs (R.nextTickMs on the fake clock:
+     * the reminder needs no wait once idle); then until `count` notify calls, then a quiet spell in real
+     * time (a negative oracle needs it too).
      */
     async settle(count = 0, { idle = true } = {}) {
       await drain()
-      if (idle) await world.tick(R.idleGapMs)
+      if (idle) await world.tick(R.nextTickMs)
       if (count > 0) await until(() => notified.length >= count)
       await settleFor(R.quietMs)
     },

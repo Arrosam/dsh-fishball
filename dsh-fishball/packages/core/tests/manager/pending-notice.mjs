@@ -35,8 +35,9 @@
  *   r: reminders that listed this request, this one included, restarting at 1 after it disappeared from
  *   the live list; both in memory only.
  *
- * Wake-unified (2026-12-09): each reminder is observed after the 30 s idle gap (./pending-world.mjs settle()); ages
- * read at the reminder therefore include that gap (PEND-WN-DT-02 "answered or withdrawn").
+ * Wake idle trigger (the owner, 2026-12-10): each reminder goes on the next tick once Fishball is idle
+ * (./pending-world.mjs settle() moves the clock 0 ms), so ages read at the reminder are the request's own
+ * (PEND-WN-DT-02 "answered or withdrawn").
  *
  * Techniques: UC (PEND-WN-UC-01), EP (-EP-01 tool names, -EP-02 quoted data), DT (-DT-01 arrival,
  * -DT-02 linked cards, -DT-03 why now, -DT-04 options by kind and card), BVA (-DT-01's at vs turn start:
@@ -91,8 +92,6 @@ const AGE = Object.freeze({
   twoDays: Object.freeze({ ms: 51 * HOUR, text: '2d 3h' }),
   hour: Object.freeze({ ms: HOUR, text: '1h' }),
   seconds: Object.freeze({ ms: 45_000, text: '45s' }),
-  /** Wake-unified: AGE.five read after two 30 s idle gaps (5m + 60 s). */
-  fiveAfterTwoGaps: Object.freeze({ ms: 6 * MINUTE, text: '6m' }),
 })
 /** A request of `kind` waiting `age` at FIX.now. */
 const waiting = (kind, age = AGE.five, fields = {}) => request(kind, { at: FIX.now - age.ms, ...fields })
@@ -317,14 +316,14 @@ export function registerPendingNoticeCases() {
     const w = await noticeWorld([x, y], { cards: [card(FIX.cardId, [aboutQ('qa', x)])] })
     await noReminder(w)
   })
-  row('PEND-WN-DT-02', 'answered or withdrawn', '(updated, wake-unified) the linked question leaves the open cards (answered or withdrawn) → X is listed again at the next work turn end', async () => {
+  row('PEND-WN-DT-02', 'answered or withdrawn', '(updated, wake idle trigger) the linked question leaves the open cards (answered or withdrawn) → X is listed again at the next work turn end', async () => {
     const x = waiting('permission')
     const w = await noticeWorld([x], { cards: [card(FIX.cardId, [aboutQ('qa', x)])] })
     await noReminder(w)
     w.cards.length = 0
     const notice = parse((await remind(w)).text)
-    // (updated, wake-unified) each reminder check waits the 30 s idle gap: two gaps later the 5m request reads 6m.
-    assertItem(notice, x, { age: AGE.fiveAfterTwoGaps.text, tool: FIX.qualified(A, WN.raw.permission) })
+    // (updated, wake idle trigger) no wait before a reminder: the 5m request still reads 5m.
+    assertItem(notice, x, { age: AGE.five.text, tool: FIX.qualified(A, WN.raw.permission) })
   })
 
   // ============================================================== PEND-WN-DT-03: Why now names what the turn handled

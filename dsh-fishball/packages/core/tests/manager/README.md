@@ -24,13 +24,13 @@ entry imports and registers each one explicitly, in this order:
 | [question-validation.mjs](<question-validation.mjs>) | what ask_user accepts; the answer summary | MGR-QVAL, MGR-QSUM, MGR-QMULTI, MGR-QABOUT |
 | [pending-requests.mjs](<pending-requests.mjs>) | the turn-end reminder of undecided requests (unit) | PEND |
 | [pending-notice.mjs](<pending-notice.mjs>) | the reminder's wake notice, its D1 rules and counters (unit) | PEND-WN |
-| [pending-idle.mjs](<pending-idle.mjs>) | when the reminder goes: the shared 30 s idle gap after the latest turn end (unit, wake-unified) | PEND-IDLE |
+| [pending-idle.mjs](<pending-idle.mjs>) | when the reminder goes: as soon as the manager agent is idle after the latest turn (next tick; the 'agent/status' idle edge of that agent; unit, wake idle trigger) | PEND-IDLE-BVA-01/02, -DT-01/02, -ST-01..05 |
 
 Fixtures (no cases): [ptc-host.mjs](<ptc-host.mjs>) (the in-process host over the installed SDK and the
 `ManagerHostWorld` base; `PtcWorld` and `QuestionWorld` override its mount, call and inspect),
 [question-fixture.mjs](<question-fixture.mjs>) (`QuestionWorld` and the question oracles),
 [inproc.mjs](<inproc.mjs>) and [reminder-fixture.mjs](<reminder-fixture.mjs>) (the reminder words, sizing and
-delivery helpers), [pending-world.mjs](<pending-world.mjs>) (the pending-request reminder's unit world under MockTimers, shared by PEND, PEND-WN and PEND-IDLE; wake-unified: `settle()` lets Fishball stay idle for the 30 s gap first, so the older rows keep their facts), [constants.mjs](<constants.mjs>), and the mail-wake world of the sibling entries
+delivery helpers), [pending-world.mjs](<pending-world.mjs>) (the pending-request reminder's unit world under MockTimers, shared by PEND, PEND-WN and PEND-IDLE; wake idle trigger: the fake agent has a `status` and emits 'agent/status'; `settle()` first runs the zero-delay tick, so the older rows keep their facts), [constants.mjs](<constants.mjs>), and the mail-wake world of the sibling entries
 ([mail-wake-world.mjs](<mail-wake-world.mjs>), [mail-wake-fixture.mjs](<mail-wake-fixture.mjs>)).
 
 ## How it is observed
