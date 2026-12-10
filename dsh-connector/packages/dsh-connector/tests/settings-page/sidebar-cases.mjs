@@ -9,9 +9,11 @@
  * displayName or empty, never the label) and a decision table of Save (saved none / a name × typed empty, blank,
  * the same, another, the label, padded with spaces) → one write of only that item's displayName (trimmed), its
  * removal, or no write. Sidebar name (the owner, 2026-12-10): a decision table of the row's title (the state route's
- * sidebar.name ▸ hosted "Fishball" ▸ "ID: <id>" ▸ the token label; the order buttons and the Show switch keep the
- * label), the sub line "<label> · <url or —> · <source word>", and a state transition of the title through a Display
- * name save (read back at once, before the next state poll), its clearing, and the agent's own rename (next poll).
+ * sidebar.name ▸ hosted "Fishball" ▸ "ID: <id>" ▸ the token label), the sub line "Token: <label or No label> · <url
+ * or —> · <source word>", and a state transition of the title through a Display name save (read back at once, before
+ * the next state poll), its clearing, and the agent's own rename (next poll). The row is identified by that shown
+ * name (the owner, 2026-12-10): the order buttons are "Order · <shown name> · ↑/↓" and the switch "Show in sidebar ·
+ * <shown name>"; the token label is only the sub line's.
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'dsh-connector-test-helpers/cases'
@@ -32,23 +34,37 @@ const PAIRS = Object.freeze({
 })
 const PAIRED = Object.freeze(['fbtest-host', 'fbtest-nav', 'fbtest-laptop', 'fbtest-board'])
 const labelOf = (key) => LIST.find((i) => i.key === key).label
+/** The shown name of each PAIRS row (nameless pairs: hosted "Fishball", another agent "ID: <id>"). */
+const SHOWN = Object.freeze({ 'fbtest-host': WORD.hostedTitle, 'fbtest-nav': WORD.idTitle('nav'), 'fbtest-laptop': WORD.idTitle('laptop'), 'fbtest-board': WORD.idTitle('board') })
+/** Fixture languages: the page's default and Chinese. */
+const LANG = Object.freeze({ en: WORLD.lang, zh: 'zh' })
 /** Display names (fixture values): a saved one, another, and blanks (empty, whitespace only). */
 const NAME = Object.freeze({ saved: 'Scout', other: 'Pilot', empty: '', blank: '   ', pad: (name) => '  ' + name + '  ' })
 /** LIST with the item of `key` changed by `change`. */
 const listWith = (key, change, list = LIST) => list.map((i) => (i.key === key ? change({ ...i }) : i))
 const withoutDisplayName = ({ displayName: _name, ...rest }) => rest
 
-const open = (t, sdk, { list = LIST, pairs = PAIRS } = {}) => openPlugin(t, sdk, { tab: 'sidebar', connector: withTokens(list), pairs })
+const open = (t, sdk, { list = LIST, pairs = PAIRS, ...options } = {}) => openPlugin(t, sdk, { tab: 'sidebar', connector: withTokens(list), pairs, ...options })
 const rowKeys = (v) => v.byAttr(PAGE.attr.agent).map((n) => n.props[PAGE.attr.agent])
 const row = (v, key) => v.one(v.byAttr(PAGE.attr.agent, key), 'agent row ' + key)
 const card = (v) => v.card(PAGE.card.agents)
-const orderButton = (v, key, arrow) => v.button([WORD.order, labelOf(key), arrow].join(WORD.separator), row(v, key))
-const showSwitch = (v, key) => v.switchNamed(WORD.show + WORD.separator + labelOf(key), row(v, key))
+/** A row's controls, named after its shown name (`name`, by default the PAIRS row's). */
+const orderButton = (v, key, arrow, name = SHOWN[key]) => v.button([WORD.order, name, arrow].join(WORD.separator), row(v, key))
+const showSwitch = (v, key, name = SHOWN[key]) => v.switchNamed(WORD.show + WORD.separator + name, row(v, key))
+/** Both order buttons and the Show switch of a row carry `name`. */
+function assertControlsNamed(v, key, name) {
+  for (const arrow of [WORD.up, WORD.down]) orderButton(v, key, arrow, name)
+  showSwitch(v, key, name)
+}
+/** The sub line's opening: "Token: <label>" and the separator. */
+const subLineStart = (label) => WORD.token(label) + WORD.separator
 /** The paired keys in a written list, in order. */
 const pairedOrder = (list) => list.map((i) => i.key).filter((key) => PAIRED.includes(key))
+/** The row's ↑ order button, whatever it is named. */
+const upButton = (v, key) => v.one(v.find((n) => n.tag === 'button' && String(n.props['aria-label'] ?? '').startsWith(WORD.order + WORD.separator) && String(n.props['aria-label']).endsWith(WORD.separator + WORD.up), row(v, key)), 'the ↑ order button of ' + key)
 /** The row's title: the innermost text-bearing span holding its ↑ order button (the name beside the arrows). */
 function titleOf(v, key) {
-  const up = orderButton(v, key, WORD.up)
+  const up = upButton(v, key)
   const holders = v.find((n) => n.tag === 'span' && v.text(n).trim() !== '' && v.find((m) => m === up, n).length > 0, row(v, key))
   assert.ok(holders.length > 0, 'no title beside the order buttons of ' + key)
   return v.text(holders.at(-1)).trim()
@@ -73,11 +89,22 @@ export function registerSidebarCases(sdk) {
     [S.local, { id: 'host', connected: true, hosted: true }, null],
     [S.none, { id: 'laptop', connected: true }, null],
   ]) {
-    caseTest(sdk, 'SET-SB-DT-01', 'source ' + source + (pair.hosted ? ' hosted' : ''), `source ${source}${pair.hosted ? ' (hosted)' : ''} → the row's sub line reads "Navigator${WORD.separator}${url ?? WORD.noUrl}${WORD.separator}${WORD.source[source]}" (the token label first), never "${WORD.removedSource}"`, async (t) => {
+    caseTest(sdk, 'SET-SB-DT-01', 'source ' + source + (pair.hosted ? ' hosted' : ''), `source ${source}${pair.hosted ? ' (hosted)' : ''} → the row's sub line reads "${WORD.token('Navigator')}${WORD.separator}${url ?? WORD.noUrl}${WORD.separator}${WORD.source[source]}" (the token label first), never "${WORD.removedSource}"`, async (t) => {
       const key = 'fbtest-nav'
       const { v } = await open(t, sdk, { list: [item(key, 'Navigator')], pairs: { [key]: pair } })
       const text = v.text(row(v, key))
-      assert.ok(text.includes(['Navigator', url ?? WORD.noUrl, WORD.source[source]].join(WORD.separator)) && !text.includes(WORD.removedSource), text)
+      assert.ok(text.includes([WORD.token('Navigator'), url ?? WORD.noUrl, WORD.source[source]].join(WORD.separator)) && !text.includes(WORD.removedSource), text)
+    })
+  }
+
+  // BVA of the label: empty → "Token: " then the language's no-label word (zh's separator and source words unasserted).
+  for (const lang of [LANG.en, LANG.zh]) {
+    caseTest(sdk, 'SET-SB-DT-01', 'no label ' + lang, `${lang}: an empty token label → the sub line starts "${WORD.token(WORD.noLabel[lang])}"`, async (t) => {
+      const key = 'fbtest-nav'
+      const { v } = await open(t, sdk, { list: [item(key, '')], pairs: { [key]: { id: 'nav', connected: true } }, lang })
+      const text = v.text(row(v, key))
+      assert.ok(text.includes(WORD.token(WORD.noLabel[lang])), text)
+      if (lang === LANG.en) assert.ok(text.includes(subLineStart(WORD.noLabel.en) + WORD.noUrl + WORD.separator + WORD.source[S.none]), text)
     })
   }
 
@@ -93,7 +120,7 @@ export function registerSidebarCases(sdk) {
     [WORD.down, 'fbtest-nav', ['fbtest-host', 'fbtest-laptop', 'fbtest-nav', 'fbtest-board']],
     [WORD.up, 'fbtest-board', ['fbtest-host', 'fbtest-nav', 'fbtest-board', 'fbtest-laptop']],
   ]) {
-    caseTest(sdk, 'SET-SB-ST-01', 'move ' + arrow, `${labelOf(key)} ${arrow} → one list write: the agents in the new order, every token kept as it was`, async (t) => {
+    caseTest(sdk, 'SET-SB-ST-01', 'move ' + arrow, `${WORD.order}${WORD.separator}${SHOWN[key]}${WORD.separator}${arrow} → one list write: the agents in the new order, every token kept as it was`, async (t) => {
       const { w, v } = await open(t, sdk)
       await v.press(orderButton(v, key, arrow))
       const [written, ...more] = listWrites(w)
@@ -255,14 +282,14 @@ export function registerSidebarCases(sdk) {
     [9, { paired: true, connected: true }, undefined, 'Navigator'],
   ]) {
     const what = `${pair.hosted ? 'hosted' : 'agent'} ${pair.id === undefined ? 'without an id' : pair.name === undefined ? 'nameless' : pair.nameGenerated ? 'name generated' : 'named'}${displayName === undefined ? '' : ', Display name ' + JSON.stringify(displayName)}`
-    caseTest(sdk, 'SET-SB-DT-04', 'title rule ' + rule, `${what} → the row's title is "${title}"; the sub line still starts with the token label "Navigator"; the order buttons and the Show switch keep the label`, async (t) => {
+    caseTest(sdk, 'SET-SB-DT-04', 'title rule ' + rule, `${what} → the row's title is "${title}"; the sub line still starts "${WORD.token('Navigator')}"; the order buttons and the Show switch are named "${title}"`, async (t) => {
       const key = 'fbtest-nav'
       const list = [item(key, 'Navigator', displayName === undefined ? {} : { displayName }), item('fbtest-board', 'Board')]
       const { v } = await open(t, sdk, { list, pairs: { [key]: pair, 'fbtest-board': PAIRS['fbtest-board'] } })
       assert.equal(titleOf(v, key), title)
-      assert.ok(v.text(row(v, key)).includes('Navigator' + WORD.separator), 'the sub line: ' + v.text(row(v, key)))
-      assert.equal(orderButton(v, key, WORD.down).props.disabled, false, 'the ↓ order button named after the label')
-      assert.equal(showSwitch(v, key).props['aria-checked'], true, 'the Show switch named after the label')
+      assert.ok(v.text(row(v, key)).includes(subLineStart('Navigator')), 'the sub line: ' + v.text(row(v, key)))
+      assert.equal(orderButton(v, key, WORD.down, title).props.disabled, false, 'the ↓ order button named after the shown name')
+      assert.equal(showSwitch(v, key, title).props['aria-checked'], true, 'the Show switch named after the shown name')
     })
   }
 
@@ -271,10 +298,11 @@ export function registerSidebarCases(sdk) {
     ['agent', { id: 'nav', name: 'Pathfinder', connected: true }, 'Pathfinder'],
     ['hosted, name generated', { id: 'nav', name: 'agent-7f3a', nameGenerated: true, hosted: true, connected: true }, WORD.hostedTitle],
   ]) {
-    caseTest(sdk, 'SET-SB-ST-04', 'live title ' + kind, `${kind}: title "${own}" → Display name "${NAME.saved}" saved → "${NAME.saved}" at once (the state route re-read right after the save, before the next poll) → Display name cleared and saved → "${own}" at once → the agent renames itself "${NAME.other}" → "${NAME.other}" on the next poll; the sub line keeps the token label`, async (t) => {
+    caseTest(sdk, 'SET-SB-ST-04', 'live title ' + kind, `${kind}: title "${own}" → Display name "${NAME.saved}" saved → "${NAME.saved}" at once (the state route re-read right after the save, before the next poll) → Display name cleared and saved → "${own}" at once → the agent renames itself "${NAME.other}" → "${NAME.other}" on the next poll; the order buttons and the Show switch follow the shown name; the sub line keeps "${WORD.token('Navigator')}"`, async (t) => {
       const key = 'fbtest-nav'
       const { w, v } = await open(t, sdk, { list: [item(key, 'Navigator')], pairs: { [key]: pair } })
       assert.equal(titleOf(v, key), own, 'before')
+      assertControlsNamed(v, key, own)
       for (const [typed, title] of [[NAME.saved, NAME.saved], [NAME.empty, own]]) {
         const drawer = await openDrawer(v, key)
         await v.type(v.field(WORD.displayName, drawer()), typed)
@@ -282,11 +310,13 @@ export function registerSidebarCases(sdk) {
         await v.press(v.button(WORD.save, drawer()))
         assert.ok(await w.until(() => titleOf(v, key) === title, AFTER_SAVE_MS), `the title after saving ${JSON.stringify(typed)}: ${titleOf(v, key)}`)
         assert.ok(w.reads(WORLD.route.state) > reads, 'the state route was not read after the save')
+        assertControlsNamed(v, key, title)
       }
       // set_name: a hosted entry's generated name was replaced by a chosen one; the rule shows it either way.
       w.pairs[key] = { ...pair, name: NAME.other, nameGenerated: false }
       assert.ok(await w.until(() => titleOf(v, key) === NAME.other), 'the title after the agent renamed itself: ' + titleOf(v, key))
-      assert.equal(v.text(row(v, key)).includes('Navigator' + WORD.separator), true, 'the sub line lost the token label')
+      assertControlsNamed(v, key, NAME.other)
+      assert.equal(v.text(row(v, key)).includes(subLineStart('Navigator')), true, 'the sub line lost the token label')
     })
   }
 }

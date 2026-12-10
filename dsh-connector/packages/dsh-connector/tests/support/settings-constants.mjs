@@ -115,6 +115,8 @@ export const WORD = Object.freeze({
   show: 'Show in sidebar', order: 'Order', edit: 'Edit', save: 'Save', discard: 'Discard', displayName: 'Display name', overrideUrl: 'Override URL',
   /** A Sidebar row's title without a name (the owner, 2026-12-10; as the sidebar draws it): hosted, another agent. */
   hostedTitle: 'Fishball', idTitle: (id) => 'ID: ' + id,
+  /** A Sidebar row's sub line opens with its token label (the owner, 2026-12-10; the same literal prefix in en and zh). */
+  token: (label) => 'Token: ' + label, noLabel: Object.freeze({ en: 'No label', zh: '无标签' }),
   hosted: 'Hosted', hostedFrom: 'From Fishball', overrideWins: 'Override wins', noUrl: '—', separator: ' · ', up: '↑', down: '↓',
   source: Object.freeze({ override: 'Override', agent: 'From agent', local: 'Local default', none: 'Not set' }),
   /** The source word the single sidebar URL removed (the Exposed URL): never shown. */
