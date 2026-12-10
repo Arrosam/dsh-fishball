@@ -56,15 +56,20 @@ const MANAGER_SESSION = Object.freeze({
     workspaceRegistry: 'workspaceRegistry',
   }),
   agentCreated: 'agent/created',
+  /** The workspace registry methods the manager calls (dsh-workspace). */
+  registryCreate: 'create',
+  registryArchive: 'archiveSession',
   /**
-   * Clear (owner, 2026-12-10): the running turn is stopped as DSH's own archive stop does it
-   * (dsh-agent `workspace/session-stop`: a user cancel without keepInbox, so queued input is
-   * discarded rather than waking the archived session later); every earlier session is archived
-   * with DSH's stopActivity, which also stops its jobs and subagents.
+   * Clear (owner, 2026-12-10): the running turn is cancelled without keepInbox, as DSH's own archive
+   * stop does (dsh-agent `workspace/session-stop`), so queued input is discarded rather than waking
+   * the archived session later. The cause is a hook's, not the user's: a user cancel is what mail
+   * wake reads as the owner's Stop (mail-wake.js nextStop), which would hold every later mail wake,
+   * a side effect nobody asked of a clear. Every earlier session is archived with DSH's
+   * stopActivity, which also stops its jobs and subagents.
    */
   clear: Object.freeze({
     status: 'running',
-    stop: Object.freeze({ kind: 'user' }),
+    stop: Object.freeze({ kind: 'hook', reason: 'fishball-clear' }),
     archive: Object.freeze({ stopActivity: true }),
     /** dsh-workspace's refusal for an id with no live session and no log: nothing to archive. */
     unknownSession: 'WorkspaceUnknownSessionError',
@@ -250,8 +255,10 @@ export function createManagerSession(ctx, options) {
   let started = false
   let closed = false
   let stopWatchingAgents
-  // The clear in flight (switchSession): activations wait for it, so none opens the old Session.
+  // The switch of a clear in flight: activations wait for it, so none opens the old Session.
   let switching
+  // The whole clear in flight, its open included: a second request joins it.
+  let clearing
 
   /**
    * X1 (manager.sessionId(), GET api/fishball/session) names the manager only once it is
@@ -390,7 +397,6 @@ export function createManagerSession(ctx, options) {
     sessionId = parsed.sessionId
   }
 
-  /** Fishball's persona in the agent's own scope, then the caller's setup, on create and on every resume. */
   /**
    * The manager's composition, on create and on every resume: core's own agent preset first (the
    * registry's default, `fishball`, which core's patch sets: its tools are the manager's read-only
@@ -442,8 +448,11 @@ export function createManagerSession(ctx, options) {
     return mkdir(cwd, { recursive: true, mode: limits.directoryMode })
   }
 
+  /** A new manager session id, prefixed so the log is recognisable beside older ones. */
+  const newSessionId = () => MANAGER_SESSION.sessionPrefix + randomUUID()
+
   async function createSession(agents, selection) {
-    const id = MANAGER_SESSION.sessionPrefix + randomUUID()
+    const id = newSessionId()
     await record(id)
     return createWithId(agents, id, selection)
   }
@@ -523,10 +532,7 @@ export function createManagerSession(ctx, options) {
    * Rejects with the underlying error; the caller decides whether that blocks.
    */
   async function attachWorkspace(live) {
-    const registry = ctx.get(services.workspaceRegistry)
-    if (typeof registry?.create !== 'function') throw new TypeError(MANAGER_SESSION.message.noWorkspaces)
-    await ensureFolder()
-    const workspace = await registry.create(cwd)
+    const workspace = await managerWorkspace(requireRegistry())
     if (await storedElsewhere(live)) {
       logger?.warn(MANAGER_SESSION.log.storedElsewhere, live.id)
     } else {
@@ -534,6 +540,21 @@ export function createManagerSession(ctx, options) {
     }
     attached = live
     announce()
+  }
+
+  /** The workspace registry; `members` names the methods the caller needs besides create. */
+  function requireRegistry(...members) {
+    const registry = ctx.get(services.workspaceRegistry)
+    if (![MANAGER_SESSION.registryCreate, ...members].every((member) => typeof registry?.[member] === 'function')) {
+      throw new TypeError(MANAGER_SESSION.message.noWorkspaces)
+    }
+    return registry
+  }
+
+  /** The workspace over the manager's folder; the folder is made first because create refuses a missing one. */
+  async function managerWorkspace(registry) {
+    await ensureFolder()
+    return registry.create(cwd)
   }
 
   /** One attach attempt per live agent at a time: concurrent activations share it. */
@@ -644,7 +665,7 @@ export function createManagerSession(ctx, options) {
 
   /** One preparation owner: concurrent activations share it. */
   function prepare() {
-    if (switching !== undefined) return switching.then(prepare)
+    if (switching !== undefined) return switching.then(prepare, prepare)
     const live = liveAgent()
     if (live !== undefined) return Promise.resolve(live)
     if (activation === undefined) {
@@ -697,17 +718,10 @@ export function createManagerSession(ctx, options) {
   }
 
   /**
-   * The workspace registry, or a refusal before anything changes: clear cannot archive without it.
+   * Stop the running turn of the Session `id`, if DSH holds it live, and wait until it is idle, so
+   * the archive below finds no turn to stop again with a user cause. Unbounded, like the owner's own
+   * stop: DSH's cancel aborts the turn's model call and tool signals.
    */
-  function requireWorkspaces() {
-    const registry = ctx.get(services.workspaceRegistry)
-    if (typeof registry?.create !== 'function' || typeof registry.archiveSession !== 'function') {
-      throw new TypeError(MANAGER_SESSION.message.noWorkspaces)
-    }
-    return registry
-  }
-
-  /** Stop the running turn of the Session `id`, if DSH holds it live, and wait until it is idle. */
   async function stopTurn(id) {
     const live = id === undefined ? undefined : ctx.get(services.agents)?.get?.(id)
     if (live?.status !== MANAGER_SESSION.clear.status) return
@@ -716,14 +730,15 @@ export function createManagerSession(ctx, options) {
   }
 
   /**
-   * Archive `id` with DSH's own archive (meow-memory's dream sweep and DSH's schedule gate skip
+   * Archive `id` with DSH's own archive (meow-memory's dream sweep and DSH's schedules skip
    * archived sessions, so nothing wakes it again). An id DSH never stored is not an error: the
    * record can name a Session whose first create failed. Any other failure is logged and does not
-   * undo the clear; the Session stays in the manager's workspace, so the next clear archives it.
+   * undo the clear; a workspace member is tried again by the next clear, a Session outside the
+   * workspace (its attach failed, or its home moved) is not.
    */
   async function archive(registry, id) {
     try {
-      await registry.archiveSession(id, MANAGER_SESSION.clear.archive)
+      await registry[MANAGER_SESSION.registryArchive](id, MANAGER_SESSION.clear.archive)
     } catch (error) {
       if (error?.name === MANAGER_SESSION.clear.unknownSession) return
       const detail = failureDetail(error)
@@ -741,13 +756,14 @@ export function createManagerSession(ctx, options) {
    * attached there too); the new Session does not exist yet, so it is never among them.
    */
   async function switchSession() {
-    const registry = requireWorkspaces()
+    const registry = requireRegistry(MANAGER_SESSION.registryArchive)
     const old = sessionId
+    if (closed) unavailable()
     await stopTurn(old)
     if (closed) unavailable()
-    await record(MANAGER_SESSION.sessionPrefix + randomUUID())
+    await record(newSessionId())
     announce()
-    const workspace = await registry.create(cwd)
+    const workspace = await managerWorkspace(registry)
     for (const id of new Set([old, ...workspace.sessionIds])) {
       if (id !== undefined && id !== sessionId) await archive(registry, id)
     }
@@ -755,18 +771,25 @@ export function createManagerSession(ctx, options) {
 
   /**
    * Clear (owner, 2026-12-10): Fishball starts over in a fresh Session, opened the way the page
-   * opens it (activateAttached), and resolves to it. An activation in flight finishes first, so it
-   * cannot publish the old Session after the switch; a clear already switching is joined rather
-   * than repeated, so two requests at once give one fresh Session.
+   * opens it (activateAttached), and resolves to it. `switching` is claimed at once, so no
+   * activation starts on the old Session; one already in flight finishes first (its open may join
+   * the caller's serial queue, so it is awaited before `around`). `around` runs the switch
+   * itself: the manager service passes its notice queue's serial section, so no notice is
+   * accepted into the old Session after the record moves. A clear in flight, open included, is
+   * joined rather than repeated: requests at once give one fresh Session.
+   * @param {{around?: (work: () => Promise<void>) => Promise<void>}} [options]
    */
-  async function clear() {
+  function clear({ around = (work) => work() } = {}) {
     if (closed) unavailable()
-    if (switching === undefined) {
-      await activation?.catch(() => {})
-      switching ??= switchSession().finally(() => { switching = undefined })
-    }
-    await switching
-    return activateAttached()
+    clearing ??= (async () => {
+      switching = (async () => {
+        while (activation !== undefined) await activation.catch(() => {})
+        await around(switchSession)
+      })().finally(() => { switching = undefined })
+      await switching
+      return activateAttached()
+    })().finally(() => { clearing = undefined })
+    return clearing
   }
 
   /**

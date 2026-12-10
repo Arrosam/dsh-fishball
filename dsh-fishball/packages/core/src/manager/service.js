@@ -395,9 +395,7 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     const held = await exclusive(check)
     if (held) return held
     // Activation can join setup/recovery, so do not hold the journal writer across it.
-    const live = await session.activate()
-    await mail.prepare(live)
-    return exclusive(async () => {
+    return onManager(async (live) => {
       if (dirty) await compact()
       const held = await check()
       if (held) return held
@@ -408,7 +406,23 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
         await save(entry)
       }
       return { status: await mail.handoff(live, entry) ? RECEIPT.queued : RECEIPT.held, delivery: pending }
-    })
+    }, mail.prepare)
+  }
+  /**
+   * Run `work(live)` in the serial section with the manager as it is there. A clear switches the
+   * manager inside this section (clearSession), so a manager activated before the switch is no longer
+   * the owner's here; activation is then repeated (it waits for the switch), and nothing is accepted
+   * into the old Session after the record moved. Activation stays outside the section: it can join
+   * setup and recovery, which take the section themselves. `prepare` runs on each activated manager
+   * before the section (mail's hand-off state).
+   */
+  async function onManager(work, prepare = async () => {}) {
+    for (;;) {
+      const live = await session.activate()
+      await prepare(live)
+      const done = await exclusive(async () => (session.ownsSession(live.id) ? { result: await work(live) } : undefined))
+      if (done !== undefined) return done.result
+    }
   }
   function noticeMessage(input) {
     const source = input.pluginId === PENDING_REQUESTS.pluginId ? pendingRequestNoticeSource()
@@ -422,8 +436,7 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     input = JSON.parse(JSON.stringify(input))
     if (isMail(input)) return notifyMail(input)
     if (typeof input.dedupeKey === 'string' && input.dedupeKey.startsWith(MAIL_WAKE.prefix)) throw invalidMail()
-    const live = await session.activate()
-    return exclusive(async () => {
+    return onManager(async (live) => {
       requireQueue(live)
       let entry = notices.get(input.dedupeKey)
       if (dirty) await compact()
@@ -468,7 +481,7 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
    * outside core, such as the QQ plugin, which then follows manager.sessionId() as before.
    */
   function clearSession() {
-    return afterReady(MEMBER.clear, () => session.clear())
+    return afterReady(MEMBER.clear, () => session.clear({ around: exclusive }))
   }
   /** ensureSession's gate: wait for appReady, run `activation`, resolve to its session id; refuse once retired. */
   async function afterReady(member, activation) {
