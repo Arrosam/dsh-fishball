@@ -55,9 +55,7 @@ const REQ = Object.freeze({
   /** Names that moved to direct-reply.js's DIRECT (a later block): no longer in HISTORY.event, and no HISTORY.block. */
   withdrawnEvents: Object.freeze(['stepStart', 'stepEnd', 'assistantMessage', 'settledAttempt']),
   withdrawnBlock: 'block',
-  /** Q11: the successor's fixed title, and the state re-seeded from before the cut (every goal change; the last of each other kind). */
-  successor: Object.freeze({ headTurn: 1, headStep: 1, systemSource: 'system-prompt', title: 'Fishball' }),
-  reseed: Object.freeze({ all: Object.freeze(['goal/change']), latest: Object.freeze(['permission/preset', 'todo/write', 'working-directory/change']) }),
+  successor: Object.freeze({ headTurn: 1, headStep: 1, systemSource: 'system-prompt' }),
   checkpointSource: 'compact-checkpoint',
   config: Object.freeze({ enabled: 'enabled', defaultEnabled: true }),
   schemas: Object.freeze(['PointerSchema', 'SourceRefSchema', 'CoverageSchema', 'SeqMapSchema', 'ManifestSchema', 'JournalSchema']),
@@ -225,12 +223,9 @@ export function registerContractCases() {
     for (const key of REQ.withdrawnEvents) assert.equal(Object.hasOwn(h.event, key), false, 'HISTORY.event.' + key)
     assert.equal(Object.hasOwn(h, REQ.withdrawnBlock), false, 'HISTORY.' + REQ.withdrawnBlock)
   })
-  t('HT-CON-EP-11', 'successor', 'HISTORY.successor is {headTurn 1, headStep 1, systemSource system-prompt, title Fishball, reseed {all: goal/change, latest: permission/preset, todo/write, working-directory/change}} and checkpointSource compact-checkpoint', async () => {
+  t('HT-CON-EP-11', 'successor', 'HISTORY.successor is {headTurn 1, headStep 1, systemSource system-prompt} and checkpointSource compact-checkpoint', async () => {
     const h = await history()
-    const { reseed, ...rest } = h.successor
-    assert.deepEqual(rest, { ...REQ.successor })
-    // The order of the latest kinds is not part of the contract (re-seeded events keep log order).
-    assert.deepEqual({ all: [...reseed.all], latest: [...reseed.latest].sort() }, { all: [...REQ.reseed.all], latest: [...REQ.reseed.latest] })
+    assert.deepEqual({ ...h.successor }, { ...REQ.successor })
     assert.equal(h.checkpointSource, REQ.checkpointSource)
   })
 
