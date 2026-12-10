@@ -45,6 +45,10 @@ export async function ops({ ctx, model, agentOf, eventSummary, errorInfo, plain,
   const live = (sessionId) => { const a = ctx.agents.get(sessionId); if (!a) throw new Error('no live agent for ' + sessionId); return a }
 
   const stockView = (s) => ({ ...s, closed: Boolean(s.signal?.aborted) })
+  const sessionsMember = (member) => {
+    const s = ctx.get(IX.delegate.service)[member]
+    return { schema: plain(s), frozen: Object.isFrozen(s), deepFrozen: frozenObjects.unfrozen(s, IX.delegate.service).length === 0, type: typeof s }
+  }
   const openCard = (sessionId) => [...store.cards].reverse().find((c) => c.sessionId === sessionId && c.state === IX.card.open)
   const resultsOf = (sessionId) => live(sessionId).session.snapshotEvents().filter((e) => e.type === IX.dsh.toolResult).map((e) => {
     const m = e.data?.message ?? {}
@@ -114,11 +118,9 @@ export async function ops({ ctx, model, agentOf, eventSummary, errorInfo, plain,
         return { threw: errorInfo(e), calls }
       }
     },
-    /** dshConnectorSessions.startInput as JSON, and whether it (and its nested objects) is frozen. */
-    startInput() {
-      const s = ctx.get(IX.delegate.service).startInput
-      return { schema: plain(s), frozen: Object.isFrozen(s), deepFrozen: frozenObjects.unfrozen(s, IX.delegate.service).length === 0, type: typeof s }
-    },
+    /** dshConnectorSessions[member] (startInput, startOutput, startDescription) as JSON, and whether it (and its nested objects) is frozen. */
+    sessionsMember: ({ member }) => sessionsMember(member),
+    startInput: () => sessionsMember(IX.start.member.input),
     registerErrors: () => store.registerErrors,
     /** A session in a fresh folder on `preset` (no turn). */
     async createIn({ name, preset }) {

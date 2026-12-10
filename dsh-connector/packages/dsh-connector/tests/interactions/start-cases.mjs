@@ -34,6 +34,22 @@ export function registerStartCases(sdk) {
     assert.equal(s.frozen, true, 'startInput is not frozen')
   })
 
+  // docs/design/override-name-shadowing ARCH §4.5: the K1 session_start success branch without ok, and its description.
+  row(sdk, 'SRV-START-01', 'EP (startOutput)', 'startOutput deep-equals K1 session_start\'s success branch (ok: const true) with ok removed from properties and required, and is deeply frozen', async () => {
+    const w = await world(sdk)
+    const s = await w.call('sessionsMember', { member: S.member.output })
+    const success = K1.toolDefinition(TOOL.sessionStart).outputSchema.oneOf.find((branch) => branch.properties?.ok?.const === true)
+    const { ok: _ok, ...properties } = success.properties
+    const expected = { ...success, properties, required: success.required.filter((key) => key !== 'ok') }
+    assert.deepEqual(s.schema, JSON.parse(JSON.stringify(expected)))
+    assert.deepEqual([s.frozen, s.deepFrozen], [true, true], 'startOutput is not deeply frozen')
+  })
+  row(sdk, 'SRV-START-01', 'EP (startDescription)', 'startDescription is K1 session_start\'s description', async () => {
+    const w = await world(sdk)
+    const s = await w.call('sessionsMember', { member: S.member.description })
+    assert.deepEqual([s.type, s.schema], ['string', K1.toolDefinition(TOOL.sessionStart).description])
+  })
+
   row(sdk, 'SRV-START-02', 'UC + ST (start → managed → afterManaged → first message)', 'start({principalKey, args, afterManaged}) → {ok, sessionId, managed: true, running: boolean}; managerOf = principalKey (P\'s sessions_list lists it); afterManaged(sessionId, true) ran once, after the session was managed and while it had no user message and no model request — still none after it waited; then the first message is delivered and a turn runs', async (t) => {
     const w = await world(sdk)
     const p = await principal(t, w)

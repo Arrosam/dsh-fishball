@@ -124,6 +124,8 @@ export const IX = Object.freeze({
     /** A failure is "logged": a warn or error line, not DSH's own client-module warning every boot of this harness writes. */
     logTypes: Object.freeze(['warn', 'error']),
     bootNoiseLogger: 'client-module-registry',
+    /** dshConnectorSessions' session_start members (host-services/sessions.d.ts; startOutput / startDescription: ARCH §4.5). */
+    member: Object.freeze({ input: 'startInput', output: 'startOutput', description: 'startDescription' }),
   }),
   /** DSH approval outcomes (dsh-user-approval). */
   outcome: Object.freeze({ allowed: 'allowed-once', rejected: 'rejected', cancelled: 'cancelled', unavailable: 'unavailable', notAsked: 'not-asked' }),
