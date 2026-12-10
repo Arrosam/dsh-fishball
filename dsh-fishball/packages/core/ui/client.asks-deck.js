@@ -300,19 +300,28 @@ window.__ModuleLoader__.load({
 
           // v5 ①: the window reaches from the top of the conversation's scroll area (the page header's
           // bottom) down to the seat: measured from the page, never from the card (v4 ④).
+          // The seat also MOVES without resizing, so sizes alone are not enough: opening shrinks DSH's sticky
+          // composer seat from the closed composer (the pile line, a typed draft) to this copy, and the
+          // scroll area clamps its scrollTop to the shorter content only after this effect has measured
+          // (seen in the lab: the root sat 63px high here, more with a tall draft). The seat then lands lower
+          // with no size change, so a window measured before that stayed too short with the transcript
+          // showing above it. The clamp, like any scroll of the scroll area, fires a scroll event there.
           React.useLayoutEffect(() => {
             const root = refs.root.current
             const scroller = root?.closest(ASKS_UI.scrollBody)
             const measure = () => {
               const top = scroller ? scroller.getBoundingClientRect().top : 0
-              setSize({ width: root.clientWidth, height: Math.max(0, Math.round(root.getBoundingClientRect().top - top)) })
+              const next = { width: root.clientWidth, height: Math.max(0, Math.round(root.getBoundingClientRect().top - top)) }
+              // Unchanged: keep the state, so scrolling under the open window does not re-render it.
+              setSize((now) => (now.width === next.width && now.height === next.height ? now : next))
             }
             measure()
             const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null
             observer?.observe(root)
             if (scroller) observer?.observe(scroller)
+            scroller?.addEventListener('scroll', measure, { passive: true })
             addEventListener('resize', measure)
-            return () => { observer?.disconnect(); removeEventListener('resize', measure) }
+            return () => { observer?.disconnect(); scroller?.removeEventListener('scroll', measure); removeEventListener('resize', measure) }
           }, [])
           React.useLayoutEffect(() => {
             Object.assign(deck.view, { root: refs.root.current, sheet: refs.sheet.current, stack: refs.stack.current, ghosts: refs.ghosts.current, flings: refs.flings.current, composer: refs.composer.current })
