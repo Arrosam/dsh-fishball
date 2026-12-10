@@ -68,6 +68,15 @@ export function createRotation(deps) {
       return settled
     },
     late: (current) => steps.late(current, quiesce),
+    flip: (current, why) => steps.flip(current, why, quiesce),
+    // The pointer names the source after publication: something else moved it (or a flip crashed after its switch).
+    // Under the quiesce, so a live manager left on the successor follows the disk when it ends; then everything has
+    // followed the disk and no new rotation starts in this process (§2.10 I5).
+    back: async (current, why) => {
+      const settled = await quiesce(() => steps.back(current, why))
+      stop(CODE.pointerMoved)
+      return settled
+    },
   }, journal, failure)
   const quiesceManager = (fn) => manager.quiesce(fn)
 
@@ -80,7 +89,10 @@ export function createRotation(deps) {
     if (error instanceof Crash) throw error
     const code = codeOf(error)
     if (code === CODE.deferred) {
-      logger?.info?.(LOG.deferred, stale.sourceSessionId, error?.reason ?? code)
+    const settled = await settleWith(journal, { code, at: journal.state }, quiesceManager)
+    // A compare-and-swap that found another pointer (§2.10 I2, I5): nothing more starts in this process.
+    if (error?.reason === HISTORY.rotation.moved) stop(code)
+    return settled
       return stale
     }
     logger?.warn(LOG.failed, stale.generation, stale.state, code)
@@ -90,6 +102,9 @@ export function createRotation(deps) {
     }
     const journal = await files.readJournal(stale.generation)
     const settled = await settleWith(journal, { code, at: journal.state }, quiesceManager)
+    // A compare-and-swap that found another pointer (§2.10 I2, I5): nothing more starts in this process.
+    if (error?.reason === HISTORY.rotation.moved) stop(code)
+    return settled
     // A compare-and-swap that found another pointer (§2.10 I2, I5): nothing more starts in this process.
     if (error?.reason === HISTORY.rotation.moved) stop(code)
     return settled
@@ -125,7 +140,7 @@ export function createRotation(deps) {
     if (allowed !== true) return
     const pointer = await files.readPointer()
     if (pointer?.sessionId !== live.id) return
-    const covered = await steps.nextCoverage(pointer.sessionId, await store.readCold(pointer.sessionId))
+    if (closed || latest?.state === STATE.paused) return
     if (covered === undefined) return
     const { compactionId, endSeq } = covered.boundary
     if (latest?.failure !== undefined && latest.trigger.compactionId === compactionId) return
@@ -137,12 +152,12 @@ export function createRotation(deps) {
   }
 
   /** One job under the process lock: settle first (in-process the manager may be live), then the table or a new generation. */
-  const job = () => fence.exclusive(async () => {
+    if (closed || latest?.state === STATE.paused) return
     if (closed || searchOff) return
     const latest = await settleWith(await files.latestJournal(), undefined, quiesceManager)
-    if (closed || latest?.state === STATE.paused) return
+    if (latest?.state === STATE.paused) return
     await (isRunning(latest) ? drive(latest) : startNew(latest))
-  })
+          stop(codeOf(error.error))
 
   /** Run jobs one at a time; requests while one runs collapse into one rerun. A crash or an escaped failure stops the coordinator. */
   function schedule() {
@@ -154,10 +169,10 @@ export function createRotation(deps) {
           // A lease kept past the fence lives only within its job (§2.8 layer 1): a job that stops
           // before cleanup (a halt, a pause, a crash) gives it back.
           try { await job() } finally { await steps.releaseAll() }
-        }
+          stop(codeOf(error.error))
       } catch (error) {
         if (error instanceof Crash) {
-          stop(codeOf(error.error))
+          closed = true
           throw error.error
         }
         // Something the failure policy could not settle (recovery refused, a journal write failed): stop.
@@ -169,6 +184,9 @@ export function createRotation(deps) {
     })()
     return running
   }
+
+  // The manager followed chat.json back to the source by itself (§2.10 I5): a job moves the references after it.
+  manager.onMoved?.(() => notice())
 
   /** Queue a job; its outcome is logged (a crash also closes the coordinator). */
   function notice() {
@@ -182,11 +200,11 @@ export function createRotation(deps) {
     } else if (armed?.sessionId === live.id && settles(event)) {
       armed = undefined
       notice()
-    }
-  }
-
   // The manager followed chat.json back to the source by itself (§2.10 I5): a job moves the references after it.
   manager.onMoved?.(() => notice())
+
+    }
+  }
 
   return Object.freeze({
     observe,
