@@ -30,7 +30,9 @@ export interface DshConnectorToolOverrides {
    * `limits.argumentBytes` is ignored), and the built-in's payload rules are not applied (a
    * stand-in calling `dshConnectorSessions.start` gets them there); an input refusal carries the
    * built-in's advice; K1's refusal codes are answered as they are; a withdrawal lets running calls
-   * finish; a timeout answers `contributor-failed` but counts only if the call then fails.
+   * finish; a timeout answers `contributor-failed` and counts as a failure at once, while the call
+   * keeps its in-flight slot until `execute` settles (a `queue-full` refused while every slot is
+   * held by such calls counts too), so a hung tool is quarantined and the built-in comes back.
    * The connector does not check that the tool stays compatible with the built-in it shadows.
    * @throws an error whose `code` is a ShadowRefusalCode
    */

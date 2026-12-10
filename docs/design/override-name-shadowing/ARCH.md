@@ -236,8 +236,8 @@ They differ only where a shadow stands in for a K1 tool:
 | Refusal codes answered as they are | `def.codes` ∪ K2 `SHARED_CODES` | `def.codes` ∪ `SHARED_CODES` ∪ **K1 `REFUSAL`** | `invalid-arguments`, `too-large`, `feature-off`, … from `sessions.start` must reach the caller as the built-in answers them. `contributor-failed` and `tool-withdrawn` are not in K1 `REFUSAL`, so they stay the connector's own. |
 | Refusal message | redacted, cut to `TOOL_LIMITS.messageChars` (500) | the same | the redaction is a security rule for plugin text; a field list over 500 code points is cut (accepted) |
 | Withdrawal while running | aborted → `tool-withdrawn` | **drained**: not aborted; the call answers its real result (still bounded by the timeout). `registry.close()` (connector unload) still aborts | a start answered `tool-withdrawn` may already have created its session (PLAN §2.1 item 4, Q4) |
-| Timeout (30 s) | `contributor-failed`, counted at once | `contributor-failed` answered at once; the outcome is **counted when `execute` settles**: a failure only if it threw or its value fails `shape`; a late success counts as a success. Logged once per activation (`LOG.lateResult`) | a slow but successful start must not push the whole package toward quarantine |
-| In-flight bound | 16 per contributor | the same (shadow calls count with the package's K2 calls) | accepted; the per-principal endpoint limits apply first |
+| Timeout (30 s) | `contributor-failed`, counted at once | `contributor-failed` answered and **counted as a failure at once**, no grace; the late outcome (success or not) is only logged once per activation (`LOG.lateResult`), never counted, and resets nothing. The timed-out call does **not** fall back to the built-in | owner ruling on audit M1 (2026-12): a hung or always-late stand-in must reach the quarantine that brings the built-in back; its `execute` may still be running, so a built-in rerun could duplicate the start |
+| In-flight bound | 16 per contributor; a timed-out call frees its slot at the timeout | 16, shared with the package's K2 calls; a call **keeps its slot until `execute` settles**, also after its timeout or a client cancel. When every slot is held by calls past their timeout, `queue-full` is answered and **counted as a failure** (`stalled`) | hung calls stay bounded, and calls that never settle still reach the quarantine. Quarantine withdraws the shadow at once: later calls run the built-in, which never waits on the plugin's slots |
 
 What that means for a `session_start` stand-in:
 
@@ -248,13 +248,13 @@ What that means for a `session_start` stand-in:
 | arguments over 64 KiB, within the endpoint and payload limits | accepted | accepted (argument-bytes check skipped) |
 | domain refusal (`feature-off`, `too-large`, …) | K1 code | the same K1 code |
 | unexpected failure in the start | `operation-failed` | `operation-failed` (`sessions.start` maps it) |
-| start runs over 30 s | answered when done (DSH's MCP client gives up at 60 s) | `contributor-failed` at 30 s; the session may still be created; counted only if it then fails |
+| start runs over 30 s | answered when done (DSH's MCP client gives up at 60 s) | `contributor-failed` at 30 s, counted; the session may still be created |
 | plugin throws / bad shape | — | `contributor-failed`, counted (K2) |
 | shadow withdrawn mid-call | — | the real result (drain) |
-| 17th concurrent call of the package | accepted | `queue-full` |
+| 17th concurrent call of the package | accepted | `queue-full` (counted when all 16 are past their timeout) |
 
-**Is that acceptable for the stand-in?** Yes, with the two shadow-only rules above (no argument-bytes cap,
-deferred timeout counting). What remains different is the 30 s answer cap and the in-flight bound. A start
+**Is that acceptable for the stand-in?** Yes, with the shadow-only rules above (no argument-bytes cap,
+slots held until `execute` settles). What remains different is the 30 s answer cap and the in-flight bound. A start
 is create → title → model → manage → brief (one store write) → first message queued; it does not wait for
 the turn (`running` is a flag), so 30 s is far above its normal run time, and DSH's own MCP client gives
 up at 60 s anyway. A timed-out start that still creates its session invites a duplicate start, the risk a
@@ -416,10 +416,10 @@ There is no v1 consumer besides Watchdog (`git grep dshConnectorToolOverrides`).
 
 Connector (`dsh-connector-contrib` logger; namespaces, tool names and codes only, never arguments,
 results, principals or tokens, R-SEC-02):
-- `LOG.registered` / `LOG.refused` reused for shadows (with the bare name);
+- `LOG.registeredShadow` (`contributor %s registered a shadow of built-in tool %s`) for a shadow; `LOG.refused` reused (with the bare name);
 - `LOG.exposed` (new, info): `tool %s served by %s` on every change of a name's exposed tool;
-- `LOG.lateResult` (new, warn, once per activation): a shadow's call answered at the timeout settled
-  later (with its outcome kind).
+- `LOG.lateResult` (new, warn, once per activation): a shadow's call answered (and counted) at the
+  timeout settled later (with its outcome kind).
 
 Watchdog: `LOG.overridesMissing`, `LOG.overrideRefused`, `LOG.startBriefRefused`, `LOG.startBriefFailed`
 kept (wording adjusted where it names the mechanism).
@@ -434,7 +434,7 @@ kept (wording adjusted where it names the mechanism).
 | Q2 | What is "last registered"? | The newest **visible** registration by registry-wide `seq`; a re-registration becomes the newest; leaving or quarantine exposes the next newest, else the built-in. Shadowable: K1 core names only (`tool-invalid` otherwise). Across DSH restarts and connector reloads, the plugins' load order decides. Exposure changes are logged (`LOG.exposed`) and shown (§2.7). | Resolved |
 | Q3 | Pair-only scope / `pair` | `pair` is **not shadowable**; every other shadow is full-power only (pair-only callers still see `pair` alone). One constant (`SHADOW.names`), so the owner's answer is a one-line change. | Recommended; **owner OK needed** (the spec says "自带工具" without exception) |
 | Q4 | Toggle flips / re-applies mid-call | Shadow withdrawals **drain** in-flight calls (§3.3). The shadow stays inside `runWithSettings`'s child: the Watchdog core it calls restarts with that child on any setting change, so registering it outside would only move the gap. During a re-apply (child teardown → store reopen → register, milliseconds) calls fall back to the built-in and start unsupervised, and two `list_changed` notices go out. Accepted. | Resolved |
-| Q5 | The 30 s ceiling | Keep K2's ceiling; count a shadow's timeout only when `execute` settles as failed; no argument-bytes cap for shadows (§3.3). | Resolved; **owner**: may a shadow declare a longer limit than K2's? (deferred; default no) |
+| Q5 | The 30 s ceiling | Keep K2's ceiling; no argument-bytes cap for shadows (§3.3). A shadow's timeout is counted at once and its call holds its slot until `execute` settles (owner ruling on audit M1, replacing the earlier deferred count). | Resolved; **owner**: may a shadow declare a longer limit than K2's? (deferred; default no) |
 | Q6 | Owner control | A read-only "Tool overrides" list (§2.7), no switches; `disabledOverrides` removed and inert (§6.2). Control: Watchdog's toggle, or disabling the plugin. | Recommended; **owner OK needed** (plus M2's UI words) |
 | Q7 | Empty derived purpose | Start anyway; the brief refuses `empty-purpose`, logged, `supervised: false` (§4.3). | Resolved |
 | Q8 | Schemas, description | Input `startInput`; output `startOutput` + `supervised`; description `startDescription` + one sentence (§4.2, §4.5). | Resolved; **the owner writes the sentence** |

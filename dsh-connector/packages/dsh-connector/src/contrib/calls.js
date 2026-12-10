@@ -28,14 +28,19 @@
  *   built-in's `advice` / `emptyArrays`;
  * - it may answer K1's refusal codes as they are, besides its own and K2's shared ones;
  * - a withdrawal drains its running calls (registry.js) instead of aborting them;
- * - at its timeout it answers `contributor-failed` at once, but the outcome is counted when
- *   `execute` settles: a failure only if it threw or its value is a bad shape.
+ * - a call keeps its in-flight slot until `execute` settles. Its timeout still answers
+ *   `contributor-failed` and counts as a failure at once, like a K2 tool's; the late outcome is
+ *   only logged, never counted (owner ruling on audit M1: a hung or always-late stand-in must still
+ *   reach the quarantine that brings the built-in back, ARCH §3.3). It does not fall back to the
+ *   built-in either: its `execute` may still be running, and a second start could duplicate it;
+ * - when every slot of its package is held by such overdue calls, the `queue-full` refusal counts
+ *   as a failure too (FAILURE_KIND.stalled), so calls that never settle still reach the quarantine.
+ * These differences are the registration's CALL_POLICY (constants.js).
  */
 import { REFUSAL, okResult, refusalResult } from '../../mcp-schema/index.js'
 import { ABORT_REASON, CALL_CODE, SCHEMA_SUBSET, SHARED_CODES, TOOL_LIMITS, TOOLS_API } from '../../tools/index.js'
 import { redact } from 'dsh-connector-shared/redact'
 import { FAILURE_KIND, LOG, RESULT_FIELD, RESULT_KEYS, SHADOW } from './constants.js'
-import { isShadow } from './registry.js'
 import { byteLength, snapshotJson } from './json.js'
 import { validateValue } from '../schema-value/index.js'
 import { argumentsRefusal } from '../schema-value/refusal.js'
@@ -50,7 +55,7 @@ const SETTLED = Object.freeze({ value: 'value', error: 'error', aborted: 'aborte
 const K1_CODES = Object.freeze(Object.values(REFUSAL))
 
 /** Whether `reg` may answer refusal `code` as it is (else it becomes `operation-failed`). */
-const answers = (reg, code) => (reg.def.codes ?? []).includes(code) || SHARED_CODES.includes(code) || (isShadow(reg) && K1_CODES.includes(code))
+const answers = (reg, code) => (reg.def.codes ?? []).includes(code) || SHARED_CODES.includes(code) || (reg.policy.k1Codes && K1_CODES.includes(code))
 
 /** The secret-shape scrub first, then the cut to TOOL_LIMITS.messageChars code points (design §13.5). */
 const safeMessage = (message) => [...redact(message)].slice(0, TOOL_LIMITS.messageChars).join('')
@@ -97,15 +102,36 @@ function shape(reg, value) {
  * @param {{warn: Function}} deps.logger
  */
 export function createCalls({ registry, logger }) {
-  /** `contributor-failed`, logged once per (activation, kind) and counted (R-EXT-08, R-EXT-09). */
-  function failed(reg, kind) {
+  /** Log `line` (namespace, tool name, `detail`) once per activation and `key` (R-EXT-08). */
+  function logOnce(reg, key, line, detail) {
     const { act } = reg
-    if (!act.loggedFailures.has(kind)) {
-      act.loggedFailures.add(kind)
-      logger.warn(LOG.failed, act.namespace, reg.def.name, kind)
-    }
-    registry.count(act, true)
+    if (act.loggedFailures.has(key)) return
+    act.loggedFailures.add(key)
+    logger.warn(line, act.namespace, reg.def.name, detail)
+  }
+
+  /** Count one failure of `kind` toward the quarantine, logged once per (activation, kind) (R-EXT-08, R-EXT-09). */
+  function countFailure(reg, kind) {
+    logOnce(reg, kind, LOG.failed, kind)
+    registry.count(reg.act, true)
+  }
+
+  /** `contributor-failed`, counted (see `countFailure`). */
+  function failed(reg, kind) {
+    countFailure(reg, kind)
     return refusalResult(CALL_CODE.contributorFailed)
+  }
+
+  /**
+   * `queue-full` when the activation's in-flight slots are taken. When every one is held by a call
+   * past its timeout (only a draining registration's can be: CALL_POLICY), the refusal counts as a
+   * failure (FAILURE_KIND.stalled; module comment).
+   */
+  function queueRefusal(reg) {
+    const running = registry.callsOf(reg.act)
+    if (running.length < TOOL_LIMITS.contributorInFlightCalls) return undefined
+    if (running.every((record) => record.overdue)) countFailure(reg, FAILURE_KIND.stalled)
+    return refusalResult(CALL_CODE.queueFull)
   }
 
   /**
@@ -113,17 +139,17 @@ export function createCalls({ registry, logger }) {
    * arguments come from the MCP layer as parsed JSON, so they are measured as given; the schema
    * check needs no snapshot. `options` are a shadow's built-in argument options (`advice`,
    * `emptyArrays`; schema-value/refusal.js); a shadow's bytes are not capped (module comment).
+   * A stalled `queue-full` is counted (`queueRefusal`).
    */
   function precheck(reg, args, options) {
     if (exceedsToolInputLimit(args)) return refusalResult(CALL_CODE.limitExceeded)
     let text
     try { text = JSON.stringify(args) } catch { return refusalResult(CALL_CODE.invalidArguments) }
     if (text === undefined) return refusalResult(CALL_CODE.invalidArguments)
-    if (!isShadow(reg) && byteLength(text) > reg.limits.argumentBytes) return refusalResult(CALL_CODE.limitExceeded)
+    if (reg.policy.capsArgumentBytes && byteLength(text) > reg.limits.argumentBytes) return refusalResult(CALL_CODE.limitExceeded)
     const refused = argumentsRefusal(reg.def.inputSchema, args, { ...options, invalidCode: CALL_CODE.invalidArguments })
     if (refused !== undefined) return refusalResult(refused.code, {}, refused.message)
-    if (registry.runningFor(reg.act) >= TOOL_LIMITS.contributorInFlightCalls) return refusalResult(CALL_CODE.queueFull)
-    return undefined
+    return queueRefusal(reg)
   }
 
   /**
@@ -131,18 +157,29 @@ export function createCalls({ registry, logger }) {
    * dropped (design §13.4 step 2). The in-flight bound counts calls the connector still waits for:
    * a contributor that ignores its signal can keep work running after the abort, which the
    * connector cannot stop (in-process code, design §13.5 "what containment does not cover").
-   * An aborted outcome carries `late`, the still-running `execute`'s own outcome promise (absent
-   * when it never started), for a shadow's deferred timeout count.
+   * A draining registration's call (CALL_POLICY) instead keeps its slot, and its timer, until
+   * `execute` settles: the timer marks it `overdue` even after a client abort, so a hung call
+   * always ends up overdue (`queueRefusal`). An aborted outcome carries `late`, the still-running
+   * `execute`'s own outcome promise (absent when it never started), for its late-result log.
    * @returns {Promise<{settled: string, value?: unknown, reason?: string, late?: Promise<object>}>}
    */
   async function run(reg, args, principal, clientSignal) {
     const controller = new AbortController()
     const abort = (reason) => { if (!controller.signal.aborted) controller.abort(reason) }
     const onClientAbort = () => abort(CLIENT_REASONS.includes(clientSignal.reason) ? clientSignal.reason : ABORT_REASON.cancelled)
-    const untrack = registry.track({ registration: reg, abort })
-    const timer = setTimeout(() => abort(ABORT_REASON.timeout), reg.limits.timeoutMs)
+    const record = { registration: reg, abort, overdue: false }
+    const untrack = registry.track(record)
+    const timer = setTimeout(() => {
+      record.overdue = true
+      abort(ABORT_REASON.timeout)
+    }, reg.limits.timeoutMs)
     // A pending contributor call never keeps the DSH process alive on its own.
     timer.unref?.()
+    const release = () => {
+      clearTimeout(timer)
+      untrack()
+    }
+    let executed
     clientSignal?.addEventListener('abort', onClientAbort, { once: true })
     if (clientSignal?.aborted) onClientAbort()
     try {
@@ -152,7 +189,7 @@ export function createCalls({ registry, logger }) {
         signal: controller.signal,
       })
       // A synchronous return or throw is contained like a promise (K2 README); not started once aborted.
-      const executed = controller.signal.aborted ? undefined : Promise.resolve().then(() => reg.def.execute(args, call))
+      executed = controller.signal.aborted ? undefined : Promise.resolve().then(() => reg.def.execute(args, call))
         .then((value) => ({ settled: SETTLED.value, value }), () => ({ settled: SETTLED.error }))
       const aborted = new Promise((resolve) => {
         if (controller.signal.aborted) resolve()
@@ -160,9 +197,10 @@ export function createCalls({ registry, logger }) {
       }).then(() => ({ settled: SETTLED.aborted, reason: controller.signal.reason, late: executed }))
       return await (executed === undefined ? aborted : Promise.race([executed, aborted]))
     } finally {
-      clearTimeout(timer)
       clientSignal?.removeEventListener('abort', onClientAbort)
-      untrack()
+      // `executed` never rejects (both outcomes are mapped above).
+      if (reg.policy.drains && executed !== undefined) void executed.then(release)
+      else release()
     }
   }
 
@@ -173,21 +211,19 @@ export function createCalls({ registry, logger }) {
   const settledOutcome = (reg, outcome) => (outcome.settled === SETTLED.error ? { failure: FAILURE_KIND.threw } : shape(reg, outcome.value))
 
   /**
-   * A shadow answered at its timeout: its outcome is counted once `execute` settles, a failure
-   * only if it threw or is a bad shape, a late success as a success (ARCH §3.3); logged once per
-   * activation. An `execute` that never settles is never counted.
+   * A draining registration's timed-out call that settles later: its outcome is logged once per
+   * activation and never counted, the timeout already was (module comment). A failure of the log
+   * itself must not become an unhandled rejection, which ends the process.
    */
-  function countLate(reg, late) {
-    void late?.then((outcome) => {
-      const { failure } = settledOutcome(reg, outcome)
-      if (!reg.act.loggedFailures.has(SHADOW.lateKey)) {
-        reg.act.loggedFailures.add(SHADOW.lateKey)
-        logger.warn(LOG.lateResult, reg.act.namespace, reg.def.name, failure ?? SHADOW.lateSuccess)
-      }
-      if (failure === undefined) registry.count(reg.act, false)
-      else failed(reg, failure)
-    })
-    return refusalResult(CALL_CODE.contributorFailed)
+  function logLate(reg, late) {
+    late?.then((outcome) => logOnce(reg, SHADOW.lateKey, LOG.lateResult, settledOutcome(reg, outcome).failure ?? SHADOW.lateSuccess))
+      .catch(() => {})
+  }
+
+  /** A timeout: `contributor-failed`, counted at once (module comment). */
+  function timedOut(reg, late) {
+    if (reg.policy.drains) logLate(reg, late)
+    return failed(reg, FAILURE_KIND.timeout)
   }
 
   /** The pipeline of one resolved registration (steps 2–4, `execute`, the result's shape). */
@@ -198,7 +234,7 @@ export function createCalls({ registry, logger }) {
     const outcome = await run(reg, input, context.principal, context.signal)
     if (outcome.settled === SETTLED.aborted) {
       if (outcome.reason === ABORT_REASON.withdrawn) return refusalResult(CALL_CODE.toolWithdrawn)
-      if (outcome.reason === ABORT_REASON.timeout) return isShadow(reg) ? countLate(reg, outcome.late) : failed(reg, FAILURE_KIND.timeout)
+      if (outcome.reason === ABORT_REASON.timeout) return timedOut(reg, outcome.late)
       return refusalResult(CALL_CODE.operationFailed)
     }
     const shaped = settledOutcome(reg, outcome)
