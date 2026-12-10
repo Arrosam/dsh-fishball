@@ -11,8 +11,9 @@ import { createHandover } from '../events/handover.js'
 import { emitIsolated, subscribe } from '../link/listeners.js'
 import { renderJson } from '../tool-output.js'
 import { HIGH_RISK } from './high-risk.js'
-import { ASK_LOG, ASK_TOOL, ASK_TOOL_DEFINITION, CARD_STATE, QUESTION_CARD as Q } from './constants.js'
-import { answersOf, isRecord, isSkip, questionProblems, questionsOf, questionSchema, QUESTION_PARAMETERS, WITHDRAW_PARAMETERS, withdrawalOf } from './question-shape.js'
+import { ASK_LOG, ASK_ROUTE, ASK_TOOL, ASK_TOOL_DEFINITION, CARD_STATE, QUESTION_CARD as Q, QUESTION_IMAGE } from './constants.js'
+import { createImageStore, readImages } from './images.js'
+import { answersOf, askProblems, isRecord, isSkip, questionsOf, questionSchema, QUESTION_PARAMETERS, WITHDRAW_PARAMETERS, withdrawalOf } from './question-shape.js'
 
 const { refusal: REFUSAL } = MCP
 const refusal = (code) => ({ ok: false, code })
@@ -60,8 +61,19 @@ const invalidText = (problems) => `${Q.invalid.lead} ${problems.join(Q.invalid.s
 const textBlock = (text) => ({ type: 'text', text })
 const replyContentHash = (text) => createHash('sha256').update(text).digest('hex')
 
-export function createQuestionCards({ table, resolveAgent, ownsSession, flush, watchSession, logger, waiting, managerSessionId }) {
+/** A listed card's images: the route's url for each, with its pixel size and caption. */
+const listedImages = (cardId, images) => images.map(({ width, height, caption }, index) => ({
+  url: ASK_ROUTE.imageUrl(cardId, index + 1), width, height, ...(caption === undefined ? {} : { caption }),
+}))
+
+/**
+ * @param {object} options
+ * @param {string} options.imageDirectory absolute directory of core's copies of card images (main:
+ *   <profile home>/fishball/question-images); a card's copies go when it settles
+ */
+export function createQuestionCards({ table, resolveAgent, ownsSession, flush, watchSession, logger, waiting, managerSessionId, imageDirectory }) {
   const listeners = new Set()
+  const images = createImageStore(imageDirectory)
   const warnFailed = (error) => logger?.warn(ASK_LOG.commitFailed, Q.kind, codeOf(error))
   let tail = Promise.resolve()
   let closed = false
@@ -76,6 +88,16 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
   }
   const publish = () => emitIsolated(listeners)
   const records = () => [...table.entries()].map(([, record]) => record)
+  /**
+   * Stores a card's next state; a settled stub keeps no images, so their copies go with it. A
+   * failed removal is only logged: the answer stands, and the next start's prune removes them.
+   */
+  async function save(record, next) {
+    await table.put(next.cardId, next)
+    if (next.settled && record[QUESTION_IMAGE.field]) await images.remove(next.cardId).catch((error) => logger?.warn(ASK_LOG.imageCleanupFailed, codeOf(error)))
+  }
+  // Copies of cards that settled or were never stored (a crash between the copy and the table write).
+  void run(() => images.prune(new Set(records().filter(({ settled, [QUESTION_IMAGE.field]: kept }) => !settled && kept).map(({ cardId }) => cardId))))
   // The provider owns the live question; Core stores only its ordinary reply/outbox state.
   const projected = () => {
     const sessionId = managerSessionId?.()
@@ -184,7 +206,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
       }
       const completed = confirmedIds(record, reply)
       const approvedIds = [...new Set([...(record.approvedIds ?? []), ...approvedBy(record, reply)])]
-      await table.put(record.cardId, settledOr(record, { ...record, skippedIds: skippedIds(record), answeredIds: completed, approvedIds, outbox: outbox.filter((item) => item !== reply) }))
+      await save(record, settledOr(record, { ...record, skippedIds: skippedIds(record), answeredIds: completed, approvedIds, outbox: outbox.filter((item) => item !== reply) }))
       if (completed.length !== answeredIds.length) changed = true
     }
     if (partsOf(messageId).length === 0) outstanding.delete(messageId)
@@ -414,7 +436,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
       }
       const added = report.withdrawn.filter((id) => !withdrawnIds.includes(id))
       if (added.length > 0) {
-        await table.put(cardId, settledOr(record, { ...record, withdrawnIds: [...withdrawnIds, ...added] }))
+        await save(record, settledOr(record, { ...record, withdrawnIds: [...withdrawnIds, ...added] }))
         publish()
       }
       return report
@@ -427,12 +449,14 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
       const live = projected()
       const visible = [...records().filter(({ source }) => !source), ...live.map(({ cardId }) => recordOf(cardId, live)).filter((record) => record?.source)]
       return Object.freeze(visible.flatMap((record) => {
-        const { sessionId, cardId, askedAt } = record
+        const { sessionId, cardId, askedAt, [Q.invalid.contextField]: context, [QUESTION_IMAGE.field]: kept } = record
         const pending = pendingOf(record)
         // Answers DSH did not deliver come back marked; projected feedback can't be skipped.
         const returned = (record.returnedAnswers ?? []).filter(({ id }) => pending.some((question) => question.id === id))
         return pending.length === 0 ? [] : [{
           kind: Q.kind, handle: cardId, cardId, sessionId, questions: pending, askedAt, state: CARD_STATE.open,
+          ...(context === undefined ? {} : { [Q.invalid.contextField]: context }),
+          ...(kept === undefined ? {} : { [QUESTION_IMAGE.field]: listedImages(cardId, kept) }),
           ...(record.source ? { requiresAnswer: true } : {}),
           ...(returned.length > 0 ? { returnedAnswers: returned } : {}),
         }]
@@ -444,6 +468,18 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
     },
     onChange: (fn) => subscribe(listeners, fn),
     answer,
+    /**
+     * Image n (1-based) of a pending card of the manager's: `{bytes, type}`, or undefined for an
+     * unknown card or index, a settled card, or a copy no longer on disk.
+     */
+    async image(cardId, n) {
+      const record = typeof cardId === 'string' ? table.get(cardId) : undefined
+      const kept = record && !record.settled && !record.source && ownsSession(record.sessionId) ? record[QUESTION_IMAGE.field] : undefined
+      const meta = Number.isSafeInteger(n) && n >= 1 ? kept?.[n - 1] : undefined
+      if (meta === undefined) return undefined
+      const bytes = await images.read(cardId, n)
+      return bytes === undefined ? undefined : { bytes, type: meta.type }
+    },
     useApproval,
     toolFor: (sessionId) => ({
       name: ASK_TOOL.fileCard,
@@ -452,13 +488,29 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
       output: { schema: ASK_TOOL_DEFINITION.schema, render: renderJson },
       async execute(input) {
         // A raw definition gets no validation from DSH (constants.js ASK_TOOL_DEFINITION).
-        const problems = questionProblems(input?.questions)
+        const problems = askProblems(input)
         if (problems.length > 0) throw new TypeError(invalidText(problems))
+        // The files are read once, here: the copy kept is the bytes checked.
+        const read = await readImages(input[QUESTION_IMAGE.field])
+        if (read.problems.length > 0) throw new TypeError(invalidText(read.problems))
         const questions = questionsOf(input.questions)
+        const context = input[Q.invalid.contextField]
         const result = await run(async () => {
           if (!ownsSession(sessionId)) return refusal(REFUSAL.expired)
           const cardId = Q.idPrefix + randomUUID()
-          await table.put(cardId, { cardId, questions, sessionId, askedAt: Date.now() })
+          const record = {
+            cardId, questions, sessionId, askedAt: Date.now(),
+            ...(context === undefined ? {} : { [Q.invalid.contextField]: context }),
+            ...(read.images.length === 0 ? {} : { [QUESTION_IMAGE.field]: read.images.map(({ bytes, ...kept }) => kept) }),
+          }
+          // Copies first, so a stored card never names a missing copy; a failed write leaves none.
+          try {
+            if (read.images.length > 0) await images.save(cardId, read.images)
+            await table.put(cardId, record)
+          } catch (error) {
+            await images.remove(cardId).catch(() => {})
+            throw error
+          }
           publish()
           return { cardId }
         })

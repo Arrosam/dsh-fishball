@@ -17,6 +17,9 @@
  *   `invalid-arguments`. Nothing is sent to a target. There are no permission or managed cards
  *   (the user, 2026-11-30: only Fishball asks the user), so a body with neither field is
  *   `invalid-arguments`.
+ * - GET `ASK_ROUTE.image` `?card=<cardId>&n=<n>`: `service.image`, core's copy of a pending card's
+ *   image n (1-based) with the type core sniffed, nosniff and a private cache header; 404 for an
+ *   unknown card or index, a settled card or a copy gone from disk.
  */
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
 import { MCP } from '../../contracts/constants.js'
@@ -61,6 +64,13 @@ export function registerAskRoutes(ctx, { service, managerSessionId, onManagerCha
     return unsubscribe
   })
 
+  async function image(request) {
+    const query = new URL(request.url).searchParams
+    const found = await service.image(query.get(ASK_ROUTE.imageQuery.card), Number(query.get(ASK_ROUTE.imageQuery.n)))
+    if (found === undefined) return new Response(null, { status: ASK_HTTP.notFound })
+    return new Response(found.bytes, { status: ASK_HTTP.ok, headers: ASK_ROUTE.imageHeaders(found.type) })
+  }
+
   async function answer(request) {
     let body
     try { body = await request.json() } catch { return json(ASK_HTTP.badRequest, { ok: false, code: REFUSAL.invalidArguments }) }
@@ -74,5 +84,6 @@ export function registerAskRoutes(ctx, { service, managerSessionId, onManagerCha
   return routes.install([
     { path: ASK_ROUTE.events, methods: [HTTP.get], fetch: events },
     { path: ASK_ROUTE.answer, methods: [HTTP.post], fetch: answer },
+    { path: ASK_ROUTE.image, methods: [HTTP.get], fetch: image },
   ])
 }

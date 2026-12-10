@@ -28,9 +28,10 @@
  * target reconnects the parent; a change of `model` is applied to the live manager; a change of the
  * quick access URL is offered to every target, the parent included (targets/offer.js).
  */
+import path from 'node:path'
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
 import { SEAM_PAGE_STREAM, SEAM_TARGETS, UI_SEAM } from 'fishball-shared/ui-seam'
-import { QUESTION_CARD } from '../asks/constants.js'
+import { QUESTION_CARD, QUESTION_IMAGE } from '../asks/constants.js'
 import { createQuestionCards, openQuestionCards } from '../asks/questions.js'
 import { createAskNotices } from '../asks/notices.js'
 import { createWaitingRows } from '../asks/waiting.js'
@@ -151,6 +152,8 @@ export async function apply(ctx, config) {
     flush: (log) => ctx.get(QUESTION_CARD.services.sessions).flush(log),
     watchSession: (fn) => ctx.on(QUESTION_CARD.event.session, fn), logger,
     waiting: () => waiting, managerSessionId: session.sessionId,
+    // Core's private directory under the profile home, as reminders.js keeps its store: it survives a restart.
+    imageDirectory: path.join(ctx.get(QUESTION_IMAGE.profileService).home, ...QUESTION_IMAGE.directory),
   })
   // New question rows get one Fishball notice (asks/notices.js). `targets` is bound below; a notice
   // before then has no target to go to.

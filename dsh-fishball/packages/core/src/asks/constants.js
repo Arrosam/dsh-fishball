@@ -77,10 +77,28 @@ export const QUESTION_CARD = Object.freeze({
      * model copied that, and the card was silently filed single-choice (user-reported twice).
      */
     misnamed: Object.freeze({ multiSelect: 'multi_select' }),
-    exampleCall: Object.freeze({ questions: [{ id: 'q1', question: 'Which colour should the button be?', header: 'Colour', options: [{ label: 'Red', description: 'Warm accent' }, { label: 'Blue' }] }] }),
+    // Must itself be accepted, so it names no image: a sample path would be no file on the user's machine.
+    exampleCall: Object.freeze({
+      context: 'The Pay page redesign (session "checkout-ui") is ready; the banner colour is the last open choice.',
+      questions: [{ id: 'q1', question: 'Which colour should the banner be?', header: 'Colour', detail: 'Red matches the sale campaign; blue matches the rest of the app.', options: [{ label: 'Red', description: 'Warm accent, stands out during the sale' }, { label: 'Blue' }] }],
+    }),
+    /** The top-level fields besides `questions`, each the root of its own reported paths. */
+    contextField: 'context',
+    detailField: 'detail',
     rule: Object.freeze({
       questions: 'required, a non-empty array of question objects',
-      question: 'must be an object {id, question, header?, options?, multi_select?, request?, about?}',
+      question: 'must be an object {id, question, header?, detail?, options?, multi_select?, request?, about?}',
+      tooLong: (limit) => `at most ${limit} characters`,
+      images: 'must be an array of image objects {path, caption?} when given',
+      tooManyImages: (limit) => `at most ${limit} images`,
+      image: 'must be an object {path, caption?}',
+      imageType: 'must be an absolute path to a PNG, JPEG, GIF or WebP file',
+      imageMissing: 'no readable file at this path',
+      imageNotFile: 'must be a regular file',
+      imageTooLarge: (megabytes) => `file is larger than ${megabytes} MB`,
+      imageSize: 'could not read the image\'s width and height',
+      caption: 'must be one line of text when given',
+      imageReference: (n) => `image:${n} has no images[${n - 1}]`,
       text: 'required, a non-empty string',
       distinctId: (index) => `must be distinct; already used by questions[${index}].id`,
       optionalText: 'must be a string when given',
@@ -98,6 +116,12 @@ export const QUESTION_CARD = Object.freeze({
       approveNeeded: 'needs exactly one option with approve: true',
     }),
   }),
+  /**
+   * Caps on what one card carries, refused and never truncated (a cut-off context would hide facts
+   * the user answers from). contextChars/detailChars are ARCH §4.1's example values; maxImages and
+   * maxImageBytes are the lead's assumption (2026-12-10), kept here so they can be changed in one place.
+   */
+  limits: Object.freeze({ contextChars: 4000, detailChars: 2000, maxImages: 6, maxImageBytes: 10 * 1024 * 1024 }),
   fileUnavailable: 'Fishball question card could not be saved',
   malformed: 'fishball-core: malformed local question card',
   /** ask_user_withdraw (the user, 2026-11-28: "允许fishball移除掉提问卡内的问题"). */
@@ -136,9 +160,25 @@ export const ASK_TOOL_DEFINITION = Object.freeze({ schema: Object.freeze({}) })
  * The owner-only Fetch routes of the Fishball DSH the card is drawn from (core's own page; the main
  * DSH registers nothing, R-UI-12, Q-U2). Paths are relative to DSH's page in the browser half.
  */
+const IMAGE_PATH = '/api/fishball/asks/image'
+
 export const ASK_ROUTE = Object.freeze({
   events: '/api/fishball/asks/events',
   answer: '/api/fishball/asks/answer',
+  /** GET `?card=<cardId>&n=<n>` (n 1-based): core's stored copy of a pending card's image n. */
+  image: IMAGE_PATH,
+  imageQuery: Object.freeze({ card: 'card', n: 'n' }),
+  /**
+   * A listed image's url: page-relative, without the leading slash, as the browser half calls its
+   * other routes (client 'api/fishball/asks/answer'), so it resolves under DSH's page base.
+   */
+  imageUrl: (cardId, n) => `${IMAGE_PATH.slice(1)}?card=${encodeURIComponent(cardId)}&n=${n}`,
+  /**
+   * A card's copy never changes under its (card, n) URL, so the browser may keep it; private, as
+   * the owner's screenshots must not sit in a shared cache. nosniff: served only as the type core
+   * sniffed itself.
+   */
+  imageHeaders: (type) => ({ 'content-type': type, 'x-content-type-options': 'nosniff', 'cache-control': 'private, max-age=86400' }),
   /** One send of Fishball's own question cards: `{cards: [{cardId, answers}]}` (questions.js `answer`). */
   cardsField: 'cards',
   /** The older one-card body `{cardId, answers}`, a send of that one card; `cards` wins when a body has both. */
@@ -153,8 +193,55 @@ export const ASK_HTTP = Object.freeze({
   conflict: 409,
 })
 
+/**
+ * A card's images (the owner, 2026-12-10): Fishball names absolute local files, core keeps a copy of
+ * each with the card, in its private directory under the profile home (as reminders.js keeps its
+ * store), one directory per card, so a later change of the original never reaches the card.
+ */
+export const QUESTION_IMAGE = Object.freeze({
+  field: 'images',
+  profileService: 'profileContext',
+  /** Under the profile home: core's own directory (reminders.js STORE.directory), then the cards'. */
+  directory: Object.freeze(['fishball', 'question-images']),
+  directoryMode: 0o700,
+  fileMode: 0o600,
+  bytesPerMegabyte: 1024 * 1024,
+  /** Context's placement marker: a Markdown image or link whose URL is image:n (1-based). */
+  reference: /\]\(\s*image:(\d+)\s*\)/g,
+  lineBreak: /[\r\n]/,
+  /**
+   * The four accepted formats, told apart by their magic bytes; width and height are read from the
+   * header (images.js). Offsets are byte offsets from the start of the file.
+   */
+  format: Object.freeze({
+    png: Object.freeze({ type: 'image/png', magic: Object.freeze([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), width: 16, height: 20 }),
+    gif: Object.freeze({ type: 'image/gif', magic: Object.freeze(['GIF87a', 'GIF89a']), magicAt: 0, width: 6, height: 8 }),
+    jpeg: Object.freeze({
+      type: 'image/jpeg', magic: Object.freeze([0xff, 0xd8, 0xff]), firstSegment: 2, markerPrefix: 0xff,
+      // Start-of-frame markers C0–CF carry the size, except C4 (DHT), C8 (JPG) and CC (DAC).
+      sof: Object.freeze({ first: 0xc0, last: 0xcf, not: Object.freeze([0xc4, 0xc8, 0xcc]) }),
+      // Markers without a length field: TEM, RST0–7, SOI, EOI.
+      standalone: Object.freeze({ tem: 0x01, first: 0xd0, last: 0xd9 }),
+      // In a frame segment, from its marker: the length (2 bytes), precision (1), height, width.
+      length: 2, height: 5, width: 7, markerBytes: 2,
+    }),
+    webp: Object.freeze({
+      type: 'image/webp', riff: 'RIFF', riffAt: 0, webp: 'WEBP', webpAt: 8, chunkAt: 12, fourCc: 4,
+      // Lossy: 14-bit sizes after the key frame's start code.
+      vp8: Object.freeze({ chunk: 'VP8 ', width: 26, height: 28, mask: 0x3fff }),
+      // Lossless: after the 0x2F signature byte, 14-bit width-1 then 14-bit height-1, little-endian bits.
+      vp8l: Object.freeze({ chunk: 'VP8L', bits: 21, sizeBits: 14, mask: 0x3fff }),
+      // Extended: 24-bit canvas width-1 and height-1.
+      vp8x: Object.freeze({ chunk: 'VP8X', width: 24, height: 27 }),
+    }),
+  }),
+  /** The errno of an absent copy or original: the route answers not found, a filing names the path. */
+  missing: 'ENOENT',
+})
+
 /** Background log lines (printf format); never a question, reason or token. */
 export const ASK_LOG = Object.freeze({
   commitFailed: 'ask card %s: the answer could not be sent (%s)',
   noticeFailed: 'Fishball notice for new asks failed (%s)',
+  imageCleanupFailed: 'ask card images could not be removed (%s)',
 })

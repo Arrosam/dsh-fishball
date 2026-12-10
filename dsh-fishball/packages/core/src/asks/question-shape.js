@@ -1,5 +1,6 @@
 /** The native ask-user vocabulary, with Fishball's own non-blocking lifecycle. */
-import { QUESTION_CARD } from './constants.js'
+import path from 'node:path'
+import { QUESTION_CARD, QUESTION_IMAGE } from './constants.js'
 
 const string = { type: 'string' }
 const arrayOf = (items, bounds = {}) => ({ type: 'array', items, ...bounds })
@@ -13,11 +14,16 @@ const option = objectOf({ label: string, description: string, [QUESTION_CARD.app
 /** The request an approve option authorises (QUESTION_CARD.requestField), or the one a question is about (aboutField): the same shape. */
 const request = objectOf({ [QUESTION_CARD.requestFields.sessionId]: string, [QUESTION_CARD.requestFields.requestId]: string }, Object.values(QUESTION_CARD.requestFields))
 const question = objectOf({
-  id: string, header: string, question: string, options: arrayOf(option), multi_select: { type: 'boolean' },
+  id: string, header: string, question: string, [QUESTION_CARD.invalid.detailField]: string, options: arrayOf(option), multi_select: { type: 'boolean' },
   [QUESTION_CARD.requestField]: request, [QUESTION_CARD.aboutField]: request,
 }, ['id', 'question'])
+const image = objectOf({ path: string, caption: string }, ['path'])
 
-export const QUESTION_PARAMETERS = objectOf({ questions: arrayOf(question, { minItems: 1 }) }, ['questions'])
+export const QUESTION_PARAMETERS = objectOf({
+  [QUESTION_CARD.invalid.contextField]: string,
+  [QUESTION_IMAGE.field]: arrayOf(image, { maxItems: QUESTION_CARD.limits.maxImages }),
+  questions: arrayOf(question, { minItems: 1 }),
+}, ['questions'])
 export const WITHDRAW_PARAMETERS = objectOf({ cardId: string, questionIds: arrayOf(string) }, ['cardId'])
 
 const isString = (value) => typeof value === 'string'
@@ -28,7 +34,19 @@ const isBoolean = (value) => typeof value === 'boolean'
 const unique = (values) => new Set(values).size === values.length
 
 const RULE = QUESTION_CARD.invalid.rule
-const at = (path, rule) => path + QUESTION_CARD.invalid.pathSeparator + rule
+const LIMIT = QUESTION_CARD.limits
+const { contextField: CONTEXT, detailField: DETAIL } = QUESTION_CARD.invalid
+/** One refusal problem, "<path>: <rule>" (also images.js's, for the checks that read the file). */
+export const problemAt = (path, rule) => path + QUESTION_CARD.invalid.pathSeparator + rule
+const at = problemAt
+/** Characters as the user sees them (code points), so an emoji counts once against a cap. */
+const characters = (text) => [...text].length
+/** An optional Markdown field: a string within `limit` characters, refused (never truncated) otherwise. */
+function textProblems(path, value, limit) {
+  if (value === undefined) return []
+  if (!isString(value)) return [at(path, RULE.optionalText)]
+  return characters(value) > limit ? [at(path, RULE.tooLong(limit))] : []
+}
 /** Each later repeat of a value: [index, index of its first use]. */
 function repeats(values) {
   const first = new Map()
@@ -95,6 +113,7 @@ export function questionProblems(questions, path = QUESTION_CARD.invalid.field) 
       ...(nonBlank(item.id) ? [] : [at(`${here}.id`, RULE.text)]),
       ...(nonBlank(item.question) ? [] : [at(`${here}.question`, RULE.text)]),
       ...(optional(item.header, isString) ? [] : [at(`${here}.header`, RULE.optionalText)]),
+      ...textProblems(`${here}.${DETAIL}`, item[DETAIL], LIMIT.detailChars),
       ...(item.options === undefined ? [] : optionProblems(`${here}.options`, item.options)),
       ...(optional(item.multi_select, isBoolean) ? [] : [at(`${here}.multi_select`, RULE.flag)]),
       ...Object.entries(QUESTION_CARD.invalid.misnamed).filter(([wrong]) => Object.hasOwn(item, wrong)).map(([wrong, right]) => at(`${here}.${wrong}`, RULE.misnamed(right))),
@@ -106,11 +125,53 @@ export function questionProblems(questions, path = QUESTION_CARD.invalid.field) 
   return [...problems, ...repeats(ids).map(([index, first]) => at(`${path}[${index}].id`, RULE.distinctId(first)))]
 }
 
+/**
+ * The shape problems of ask_user's `images`, before any file is read (images.js reads them): at
+ * most `maxImages` objects {path, caption?}, each path absolute and each caption one line.
+ */
+function imageProblems(images) {
+  const field = QUESTION_IMAGE.field
+  if (images === undefined) return []
+  if (!Array.isArray(images)) return [at(field, RULE.images)]
+  if (images.length > LIMIT.maxImages) return [at(field, RULE.tooManyImages(LIMIT.maxImages))]
+  return images.flatMap((item, index) => {
+    const here = `${field}[${index}]`
+    if (!isRecord(item)) return [at(here, RULE.image)]
+    return [
+      ...(isString(item.path) && path.isAbsolute(item.path) ? [] : [at(`${here}.path`, RULE.imageType)]),
+      ...(optional(item.caption, (caption) => isString(caption) && !QUESTION_IMAGE.lineBreak.test(caption)) ? [] : [at(`${here}.caption`, RULE.caption)]),
+    ]
+  })
+}
+
+/** Each image:n the context places must name one of the card's images (n is 1-based). */
+function referenceProblems(context, images) {
+  if (!isString(context)) return []
+  const count = Array.isArray(images) ? images.length : 0
+  const named = new Set([...context.matchAll(QUESTION_IMAGE.reference)].map(([, n]) => Number(n)))
+  return [...named].filter((n) => n < 1 || n > count).map((n) => at(CONTEXT, RULE.imageReference(n)))
+}
+
+/**
+ * Every problem of an ask_user call that needs no file read: its questions, then `context`, the
+ * images its context places, and the shape of `images`. Empty when the call may go on to read its images.
+ */
+export function askProblems(input) {
+  const { questions, [CONTEXT]: context, [QUESTION_IMAGE.field]: images } = isRecord(input) ? input : {}
+  return [
+    ...questionProblems(questions),
+    ...textProblems(CONTEXT, context, LIMIT.contextChars),
+    ...referenceProblems(context, images),
+    ...imageProblems(images),
+  ]
+}
+
 export function questionsOf(questions) {
   if (questionProblems(questions).length > 0) return undefined
-  return questions.map(({ id, header, question, options, multi_select, [QUESTION_CARD.requestField]: approves, [QUESTION_CARD.aboutField]: about }) => ({
+  return questions.map(({ id, header, question, [DETAIL]: detail, options, multi_select, [QUESTION_CARD.requestField]: approves, [QUESTION_CARD.aboutField]: about }) => ({
     id, question,
     ...(header === undefined ? {} : { header }),
+    ...(detail === undefined ? {} : { [DETAIL]: detail }),
     ...(options === undefined ? {} : { options: options.map(({ label, description, [QUESTION_CARD.approveFlag]: approve }) => ({ label, ...(description === undefined ? {} : { description }), ...(approve === true ? { [QUESTION_CARD.approveFlag]: true } : {}) })) }),
     ...(multi_select === undefined ? {} : { multi_select }),
     ...(approves === undefined ? {} : { [QUESTION_CARD.requestField]: requestOf(approves) }),
@@ -153,6 +214,12 @@ const validReply = (questions, reply, cardId) => isRecord(reply) && nonBlank(rep
   && (reply.cards === undefined || (Array.isArray(reply.cards) && reply.cards.every(nonBlank) && unique(reply.cards) && reply.cards.includes(cardId)))
   && optional(reply.queuedAt, Number.isSafeInteger) && optional(reply.contentHash, nonBlank)
 
+const IMAGE_TYPES = new Set(Object.values(QUESTION_IMAGE.format).map(({ type }) => type))
+const isSize = (value) => Number.isSafeInteger(value) && value > 0
+/** A stored card's images (records of older builds have none): what list() and the image route read. */
+const storedImages = (images) => Array.isArray(images) && images.every((item) => isRecord(item)
+  && IMAGE_TYPES.has(item.type) && isSize(item.width) && isSize(item.height) && optional(item.caption, isString))
+
 export const questionSchema = Object.freeze({
   parse(value) {
     if (!isRecord(value) || !nonBlank(value.cardId) || !nonBlank(value.sessionId)) throw new TypeError(QUESTION_CARD.malformed)
@@ -162,7 +229,8 @@ export const questionSchema = Object.freeze({
         || !optional(value.approvedRequests, (requests) => isRecord(requests) && Object.values(requests).every(isRequest))) throw new TypeError(QUESTION_CARD.malformed)
       return value
     }
-    if (!Number.isSafeInteger(value.askedAt) || questionsOf(value.questions) === undefined) throw new TypeError(QUESTION_CARD.malformed)
+    if (!Number.isSafeInteger(value.askedAt) || questionsOf(value.questions) === undefined
+      || !optional(value[CONTEXT], isString) || !optional(value[QUESTION_IMAGE.field], storedImages)) throw new TypeError(QUESTION_CARD.malformed)
     if (value.reply !== undefined) {
       // Older builds kept one full-batch reply. Normalize on read so an upgrade can recover it.
       if (!validReply(value.questions, value.reply, value.cardId) || value.reply.answers.length !== value.questions.length) throw new TypeError(QUESTION_CARD.malformed)
