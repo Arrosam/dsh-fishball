@@ -31,7 +31,7 @@ const REQ = Object.freeze({
   denial: 'Sensitive tools are disabled in this manager conversation because it contains untrusted mail notices.',
   /** §2.3: a rotation that ran to its end. */
   done: 'done',
-  terminal: Object.freeze(['done', 'rolled-back']),
+  terminal: Object.freeze(['done', 'rolled-back', 'paused']),
 })
 
 const MG = Object.freeze({
