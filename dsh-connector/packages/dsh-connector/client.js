@@ -142,6 +142,7 @@ window.__ModuleLoader__.load({
       notice: 'data-dsh-connector-notice',
       reveal: 'data-dsh-connector-reveal',
       agent: 'data-dsh-connector-sidebar-agent',
+      displayNameUnset: 'data-dsh-connector-display-name-unset',
       approval: 'data-dsh-connector-approval',
       limits: 'data-dsh-connector-limits',
       override: 'data-dsh-connector-override',
@@ -212,6 +213,8 @@ window.__ModuleLoader__.load({
       idPrefix: 'ID:',
       // Marks the Sidebar row's token label as auxiliary: the row is named by its sidebar button (the owner, 2026-12-10).
       tokenPrefix: 'Token:',
+      // Tags a Sidebar row whose title is the agent's own name because no Display name is saved.
+      displayNameUnset: 'No display name',
       saveFailed: 'The settings were not saved.',
       stateFailed: 'The connector\'s status could not be read ({code}).',
       quickAccessClearFailed: 'Could not restore the Fishball URL.',
@@ -262,6 +265,7 @@ window.__ModuleLoader__.load({
       rename: '重命名',
       idPrefix: 'ID:',
       tokenPrefix: 'Token:',
+      displayNameUnset: '未设置显示名称',
       saveFailed: '设置没有保存。',
       stateFailed: '无法读取连接器的状态（{code}）。',
       quickAccessClearFailed: '未能恢复 Fishball URL。',
@@ -884,8 +888,11 @@ window.__ModuleLoader__.load({
         return items
       }))
       const label = item.label || t('labelEmpty')
-      // As the sidebar draws it: a hosted row without a name reads "Fishball", another agent its bound id.
-      const shownName = sidebar.name ?? (entry?.hosted ? t('hostedTitle') : agentName(t, entry) ?? label)
+      // The saved Display name comes first from the settings list itself, so the row names the agent by it
+      // even when the state route's sidebar `name` is absent (a connector server not yet restarted onto it)
+      // or one poll behind a save. Otherwise as the sidebar draws it: the agent's own name, a hosted row
+      // without one reads "Fishball", another agent its bound id.
+      const shownName = displayName || (sidebar.name ?? (entry?.hosted ? t('hostedTitle') : agentName(t, entry) ?? label))
       const close = () => { staged.discard(); setOpen(false) }
       const save = async () => { if (await staged.submit()) setOpen(false) }
       const orderButton = ({ step, arrow }, Icon) => h(kit.Button, { type: 'button', size: 'sm', variant: 'ghost', 'aria-label': [kit.copy.label('cn.sidebar.order'), shownName, arrow].join(SEPARATOR),
@@ -896,7 +903,9 @@ window.__ModuleLoader__.load({
             orderButton(MOVE.up, IconChevronUpOutlineRegular), orderButton(MOVE.down, IconChevronDownOutlineRegular)), shownName),
           sub: t('tokenPrefix') + ' ' + label + SEPARATOR + (sidebar.url ?? NO_URL) + SEPARATOR + kit.copy.word(SOURCE_WORD[sidebar.source] ?? SOURCE_WORD.none),
           dim: entry?.connected !== true,
-          tags: entry?.hosted ? h(kit.KitTag, { tone: 'accent' }, kit.copy.word('hosted')) : null,
+          // Without a saved Display name the title is not the owner's choice: say so rather than pass it off as one.
+          tags: h(React.Fragment, null, entry?.hosted ? h(kit.KitTag, { tone: 'accent' }, kit.copy.word('hosted')) : null,
+            displayName === '' ? h(kit.KitTag, { tone: 'plain', [DATA.displayNameUnset]: true }, t('displayNameUnset')) : null),
           end: h(React.Fragment, null,
             entry?.connected ? null : h(kit.StateLine, { tone: GROUP.offline.tone }, kit.copy.label(GROUP.offline.k)),
             h('span', { className: kit.css.check }, h(kit.Switch, { checked: sidebar.show, label: kit.copy.label('cn.sidebar.show') + SEPARATOR + shownName, disabled: page.disabled, onChange: (on) => void show(on) }), h(kit.InfoTip, { k: 'cn.sidebar.show' })),
