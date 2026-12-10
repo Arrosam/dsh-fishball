@@ -22,8 +22,10 @@
  * A shadow (registry.js; docs/design/override-name-shadowing ARCH §3.3) runs the same pipeline
  * through `callShadow`, standing in for a built-in tool, so it must not refuse what the built-in
  * accepts nor hide the built-in's answers:
- * - its argument bytes are not capped (the endpoint and element limits and the built-in's payload
- *   rules still apply), and its input refusal takes the built-in's `advice` / `emptyArrays`;
+ * - its argument bytes are not capped (a declared `limits.argumentBytes` is ignored; the endpoint
+ *   and element limits still apply). The built-in's payload rules are not applied here: a stand-in
+ *   that starts through `dshConnectorSessions.start` gets them there. Its input refusal takes the
+ *   built-in's `advice` / `emptyArrays`;
  * - it may answer K1's refusal codes as they are, besides its own and K2's shared ones;
  * - a withdrawal drains its running calls (registry.js) instead of aborting them;
  * - at its timeout it answers `contributor-failed` at once, but the outcome is counted when

@@ -961,8 +961,9 @@ window.__ModuleLoader__.load({
       const { kit, t } = page
       const groups = page.state?.overrides ?? []
       const stateWord = (state) => (state === OVERRIDE.active ? kit.copy.word('active') : t(OVERRIDE.stateKey + state))
-      const row = (entry, index) => h(kit.Item, {
-        key: entry.builtIn ? OVERRIDE.builtInPackage : entry.plugin + ':' + index,
+      const row = (entry) => h(kit.Item, {
+        // One present registration per plugin and name (ARCH §2.2), so the package names the row.
+        key: entry.builtIn ? OVERRIDE.builtInPackage : entry.plugin,
         name: entry.builtIn ? kit.copy.word('builtIn') : entry.plugin,
         sub: h('span', { className: kit.css.mono }, entry.builtIn ? OVERRIDE.builtInPackage : entry.version),
         dim: entry.state !== OVERRIDE.active,

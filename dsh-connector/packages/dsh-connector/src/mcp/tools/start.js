@@ -8,9 +8,22 @@
  * can ask for anything (the user, 2026-11-21: close the gap when the session is created).
  */
 import { REFUSAL } from '../../../mcp-schema/index.js'
-import { diagnosticOf } from '../../errors.js'
+import { FolderRefusal, diagnosticOf, refusalDetail } from '../../errors.js'
 import { hasVisibleCharacter } from '../../text.js'
-import { LOG } from './constants.js'
+import { FOLDER_ADVICE, LOG } from './constants.js'
+
+/**
+ * session_start's folder advice (schema-value/refusal.js `advice`) for arguments whose `folder` is
+ * missing, not a string, or empty. Shared by the tool, a shadow of it and the plugin start, so a
+ * stand-in refuses a bad folder in the built-in's words.
+ */
+export const startFolderAdvice = (args) => (typeof args?.folder !== 'string' || args.folder.length === 0 ? FOLDER_ADVICE : undefined)
+
+/**
+ * The message of a thrown domain refusal: a placement refusal's folder advice (never the thrown
+ * text), else an ArgumentRefusal's own words. Shared by the core tools and the plugin start.
+ */
+export const refusalMessage = (error) => (error instanceof FolderRefusal ? FOLDER_ADVICE : refusalDetail(error))
 
 /**
  * @param deps.sessions - the domain's `sessions` port (`start`)

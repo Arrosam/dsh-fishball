@@ -89,12 +89,14 @@ async function applyWith(ctx, config) {
   })
 
   // superviseAllStarts: a separate sub-scope, so Watchdog's tools and delegate work without the
-  // override service, and Watchdog's session_start leaves with either service alone. It uses this
-  // sub-scope's own sessions handle, never the tools sub-scope's `connector` (ARCH §4.1).
+  // override service, and Watchdog's session_start leaves with the override service alone. It starts
+  // through this sub-scope's own sessions handle. It also needs dshConnectorTools: the brief and the
+  // permission delegate live in the sub-scope above, and a session_start that says Watchdog
+  // supervises must not be exposed while Watchdog cannot.
   if (watchdog.startShadow === undefined) return
-  ctx.inject([WATCHDOG.service.sessions, WATCHDOG.service.overrides], (scope) => {
+  ctx.inject([WATCHDOG.service.sessions, WATCHDOG.service.tools, WATCHDOG.service.overrides], (scope) => {
     const sessions = scope[WATCHDOG.service.sessions]
-    if (!usable(scope, WATCHDOG.service.overrides) || !usable(scope, WATCHDOG.service.sessions) || !startable(sessions)) {
+    if (![WATCHDOG.service.overrides, WATCHDOG.service.sessions, WATCHDOG.service.tools].every((name) => usable(scope, name)) || !startable(sessions)) {
       logger.warn(LOG.format, WATCHDOG.name, LOG.overridesMissing, LOG.apiVersion)
       return
     }

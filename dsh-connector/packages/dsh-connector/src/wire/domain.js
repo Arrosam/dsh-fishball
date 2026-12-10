@@ -28,10 +28,10 @@ import { rootSessionOf, storedRootOf, titleOf } from '../session-info.js'
 import { DOMAIN } from './constants.js'
 import { RESULT_FIELD } from '../contrib/constants.js'
 import { LOG } from '../domain/constants.js'
-import { RefusalError, diagnosticOf, refusalDetail } from '../errors.js'
+import { RefusalError, diagnosticOf } from '../errors.js'
 import { argumentsRefusal } from '../schema-value/refusal.js'
 import { payloadRefusal } from '../mcp/tools/payload-rules.js'
-import { startManaged } from '../mcp/tools/start.js'
+import { refusalMessage, startFolderAdvice, startManaged } from '../mcp/tools/start.js'
 import { EMPTY_ARRAYS } from '../mcp/tools/constants.js'
 
 /** The port's role words → K1 READ_ROLE: only the connector's own sender is renamed. */
@@ -192,13 +192,14 @@ export async function createSessionDomain(ctx, { storageDomain, readLimits, rout
      * argument set answers `message` naming each field, as the `session_start` tool does.
      */
     async function start({ principalKey, args, afterManaged }) {
-      const argumentRefusal = argumentsRefusal(START_INPUT, args, { rule: (checked) => payloadRefusal(TOOL.sessionStart, checked, now()), invalidCode: REFUSAL.invalidArguments, emptyArrays: EMPTY_ARRAYS })
+      // The tool's folder advice too, so a stand-in for session_start refuses in its words (ARCH §3.3).
+      const argumentRefusal = argumentsRefusal(START_INPUT, args, { rule: (checked) => payloadRefusal(TOOL.sessionStart, checked, now()), invalidCode: REFUSAL.invalidArguments, advice: startFolderAdvice, emptyArrays: EMPTY_ARRAYS })
       if (argumentRefusal !== undefined) return refused(argumentRefusal.code, argumentRefusal.message)
       try {
         // manageWorkNow: the native start's work assignment (routing/index.js), so checkTurn holds.
         return Object.freeze(await startManaged({ sessions, managed: routing.managed, logger, manage: routing.manageWorkNow }, args, principalKey, afterManaged))
       } catch (error) {
-        if (error instanceof RefusalError) return refused(error.code, refusalDetail(error))
+        if (error instanceof RefusalError) return refused(error.code, refusalMessage(error))
         logger.warn(LOG.format, LOG.pluginStartFailed, diagnosticOf(error))
         return refused(REFUSAL.operationFailed)
       }

@@ -9,10 +9,10 @@
  * when `apiVersion === 2` and treats any other value as the service being absent.
  */
 import type { Dispose } from './index.js'
-import type { ContributedTool } from '../tools/index.js'
+import type { ContributedTool, RegisterRefusal } from '../tools/index.js'
 
-export type ShadowRefusalCode =
-  'tool-invalid' | 'tool-exists' | 'contributor-unidentified' | 'namespace-reserved' | 'registry-closed'
+/** K2's registration refusals: a shadow is refused as a contributed tool is. */
+export type ShadowRefusalCode = RegisterRefusal
 
 export interface DshConnectorToolOverrides {
   readonly apiVersion: 2
@@ -26,7 +26,9 @@ export interface DshConnectorToolOverrides {
    * the connector.
    *
    * Its calls run the contributed-tool pipeline (K2 limits and quarantine, shared with the
-   * plugin's K2 tools) with these differences: no argument-bytes cap; an input refusal carries the
+   * plugin's K2 tools) with these differences: no argument-bytes cap (a declared
+   * `limits.argumentBytes` is ignored), and the built-in's payload rules are not applied (a
+   * stand-in calling `dshConnectorSessions.start` gets them there); an input refusal carries the
    * built-in's advice; K1's refusal codes are answered as they are; a withdrawal lets running calls
    * finish; a timeout answers `contributor-failed` but counts only if the call then fails.
    * The connector does not check that the tool stays compatible with the built-in it shadows.

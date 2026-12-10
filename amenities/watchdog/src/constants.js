@@ -7,19 +7,21 @@
 /** The settings' seconds as timer milliseconds. */
 export const MS_PER_SECOND = 1000
 
+/** Services looked up at runtime: a consumer must load without them (host-services README). */
+const SERVICE = Object.freeze({ sessions: 'dshConnectorSessions', tools: 'dshConnectorTools', overrides: 'dshConnectorToolOverrides', llm: 'llm' })
+
 export const WATCHDOG = Object.freeze({
   name: 'dsh-connector-watchdog',
   /** Its agent preset (notes 1.24 "Watchdog也是一个预设"), declared in the bundle's cordis.patch.yml. */
   preset: 'watchdog',
   /** The delegate name the manager sees in `settlement.delegate.name`. */
   delegate: 'watchdog',
-  /** Services looked up at runtime: a consumer must load without them (host-services README). */
-  service: Object.freeze({ sessions: 'dshConnectorSessions', tools: 'dshConnectorTools', overrides: 'dshConnectorToolOverrides', llm: 'llm' }),
+  service: SERVICE,
   /**
    * The apiVersion of each connector service this version uses (any other value means the service
    * is absent). dshConnectorToolOverrides 2 is name shadowing (docs/design/override-name-shadowing).
    */
-  apiVersion: Object.freeze({ dshConnectorSessions: 1, dshConnectorTools: 1, dshConnectorToolOverrides: 2 }),
+  apiVersion: Object.freeze({ [SERVICE.sessions]: 1, [SERVICE.tools]: 1, [SERVICE.overrides]: 2 }),
   effect: Object.freeze({
     overrides: 'dsh-connector-watchdog: session_start',
     services: 'dsh-connector-watchdog: connector services',

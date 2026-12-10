@@ -46,11 +46,12 @@
  */
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { PAIR_ONLY, REFUSAL, SCOPE, TOOL, TOOLS, okResult, refusalResult } from '../../../mcp-schema/index.js'
-import { FolderRefusal, RefusalError, diagnosticOf, refusalDetail } from '../../errors.js'
+import { RefusalError, diagnosticOf } from '../../errors.js'
 import { validateValue } from '../../schema-value/index.js'
 import { argumentsRefusal } from '../../schema-value/refusal.js'
 import { exceedsToolInputLimit } from '../../schema-value/tool-input.js'
-import { EMPTY_ARRAYS, ENVELOPE_KEYS, FOLDER_ADVICE, LOG, TOOLS_METHOD, UNKNOWN_TOOL } from './constants.js'
+import { EMPTY_ARRAYS, ENVELOPE_KEYS, LOG, TOOLS_METHOD, UNKNOWN_TOOL } from './constants.js'
+import { refusalMessage, startFolderAdvice } from './start.js'
 import { payloadRefusal } from './payload-rules.js'
 
 /** The codes a refusal may carry: K1's vocabulary only (R-CON-02). */
@@ -72,8 +73,7 @@ const PAIR_ONLY_TOOLS = TOOLS.filter((definition) => PAIR_ONLY.tools.includes(de
 const fullPower = (caller) => caller.scope === SCOPE.full
 
 /** session_start's folder advice for arguments whose `folder` is missing, not a string, or empty. */
-const folderAdvice = (name) => (name !== TOOL.sessionStart ? undefined
-  : (args) => (typeof args?.folder !== 'string' || args.folder.length === 0 ? FOLDER_ADVICE : undefined))
+const folderAdvice = (name) => (name === TOOL.sessionStart ? startFolderAdvice : undefined)
 const unknownTool = () => new ProtocolError(ProtocolErrorCode.InvalidParams, UNKNOWN_TOOL)
 
 /** A domain refusal's code, when it is K1 vocabulary. */
@@ -114,7 +114,7 @@ export function createDispatch({ handlers, contributions, pairs, now, logger }) 
   function thrown(error) {
     const code = refusalCode(error)
     if (code === undefined) return failed(LOG.toolFailed, diagnosticOf(error))
-    return refusalResult(code, {}, error instanceof FolderRefusal ? FOLDER_ADVICE : refusalDetail(error))
+    return refusalResult(code, {}, refusalMessage(error))
   }
 
   /** Steps 3–4: the refusal of arguments K1's input schema or the payload rules refuse, or undefined. */
