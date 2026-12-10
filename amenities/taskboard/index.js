@@ -99,7 +99,7 @@ export async function apply(ctx, config) {
       onGone: (targetId, endpointEpoch, listed) => void closeUnclaimed(store, (item) => item.targetId === targetId && item.endpointEpoch === endpointEpoch && !listed.has(item.sessionId), END_REASON.released, now()),
     })
     const stateOf = (item) => sessions.stateOf(item.targetId, item.endpointEpoch, item.sessionId)
-    disposers.push(...registerPanels({ instance, current, store, onBoard, stateOf, now, logger }))
+    disposers.push(...registerPanels({ instance, current, store, onBoard, stateOf, now, logger, owner: () => bound }))
     const scheduler = createScheduler({
       store, stateOf, deliverable, now, newId, logger, settled: () => idleWake.quiet(),
       notify: async (input) => {

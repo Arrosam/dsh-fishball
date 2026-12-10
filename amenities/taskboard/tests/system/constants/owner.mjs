@@ -72,15 +72,36 @@ export const APPROVE = Object.freeze({
 export const REVIEW_DECISION = Object.freeze({ statusChanged: 'REVIEW_STATUS_CHANGED', replaced: 'REVIEW_REPLACED', busy: 'REVIEW_SESSION_BUSY', unavailable: 'REVIEW_UNAVAILABLE' })
 /**
  * V3 Send back (the lead's contract, "Owner routes"): the route, the feedback bound (code points after trimming), the
- * refusal codes, the wake's dedupe-key ending and the waiting panel's source and row keys.
+ * refusal codes and the wake's dedupe-key ending. The waiting panel's review row is gone (the owner, 2026-12-11): see
+ * REVIEW_CARD.
  */
 export const SEND_BACK = Object.freeze({
   route: '/api/fishball-taskboard/send-back',
   feedbackMax: 500, field: 'feedback',
   code: REVIEW_DECISION,
   dedupeEnd: (reviewId) => 'owner:' + reviewId,
-  source: 'fishball-taskboard',
-  rowKeys: Object.freeze(['id', 'review', 'sessions', 'taskId', 'title', 'version']),
-  sessionKeys: Object.freeze(['bindingId', 'sessionId', 'state', 'title']),
   feedback: (label) => 'fbtest feedback ' + label + ' ' + unique(),
+})
+
+/**
+ * The owner's decision of 2026-12-11 (T1–T4): a pending review is a question card in the waiting panel, exactly like
+ * Fishball's question card. The Task Board registers waiting source `source` with a questions provider and no rows; the
+ * old row source (`retiredSource`) is gone. One card per pending review (a task's own review while awaiting_review, each
+ * step review of a running procedure): cardId and question.id are the review id, askedAt the task's updatedAt, header
+ * the task title, the question by kind, one option (Accept for a final review, Approve for a step review) and a Markdown
+ * detail with the review fields and the current roster ('- <title or sessionId> (<state>)'; a step's own workers only;
+ * the Sessions section omitted when none). The feedback questions provider is unchanged (`feedbackSource`).
+ */
+export const REVIEW_CARD = Object.freeze({
+  source: 'fishball-taskboard:review',
+  retiredSource: 'fishball-taskboard',
+  feedbackSource: 'fishball-taskboard:feedback',
+  question: Object.freeze({
+    final: 'Accept this task? Or type what to change to send it back.',
+    step: (stage, stages, name) => 'Review stage ' + stage + '/' + stages + ': ' + name + '. Approve this step? Or type what to change to send it back.',
+  }),
+  option: Object.freeze({ final: 'Accept', step: 'Approve' }),
+  heading: Object.freeze({ what: '**What to accept**', how: '**How to verify**', sessions: '**Sessions**' }),
+  bullet: '- ',
+  sessionLine: (name, state) => REVIEW_CARD.bullet + name + ' (' + state + ')',
 })

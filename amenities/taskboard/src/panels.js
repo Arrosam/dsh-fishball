@@ -1,5 +1,5 @@
 /**
- * What core's chat panels show of the board: the waiting panel's review rows and feedback questions,
+ * What core's chat panels show of the board: the waiting deck's review and feedback questions,
  * and the sidebar's status notices (they follow committed task status, not wakes or close follow-up).
  */
 import { createNotifyTransport } from 'fishball-shared/notify-transport'
@@ -83,46 +83,89 @@ function feedbackProvider(store, now) {
 }
 
 /**
- * The chat waiting panel's review rows, with each row's current roster. Rows are republished on any
- * board or session-state change that changes them (a detach of the last worker, an idle attach,
- * inventory reconciliation), keyed by the review ID so the panel keeps the owner's typed feedback.
+ * The owner's reviews as question cards in core's waiting deck (the owner, 2026-12-11: the Review card
+ * behaves exactly like the question card). Each pending review (a task's own, or a procedure step's) is
+ * one projected question: its facts and current roster in the detail, one option (Accept for a task's
+ * final review, Approve for a step's) and the answer field for a Send back reason. Like every question
+ * card it is answered in the deck, written into the composer block and decided only when the owner's
+ * composer message is admitted (core calls `onAnswer`): the chosen option approves; typed text sends
+ * the review back with that text as the owner's instruction. A refusal (a worker running, the review
+ * replaced) throws, so core keeps the card pending.
  */
-function reviewProvider({ store, onBoard, stateOf }) {
-  const list = () => {
-    const doc = store.read()
-    const row = (task, review, bindings, step) => ({
-      id: review.id, taskId: task.id, title: task.title, version: task.version, review, ...(step ? { step } : {}),
-      sessions: bindings.map((binding) => ({ bindingId: binding.bindingId, sessionId: binding.sessionId, title: binding.title, state: stateOf(binding) })),
-    })
-    return doc.tasks.flatMap((task) => {
-      const review = reviewOf(task)
-      const bindings = activeBindings(doc, task.id)
-      return [
-        ...(review ? [row(task, review, bindings)] : []),
-        // A step review names its stage (n of N) for the owner's "Review stage n/N: <step>" (2026-12-06).
-        ...stepReviews(task).map(({ id, name, review_record: { id: reviewId, kind, whatToReview, howToVerify } }) => row(
-          task, { id: reviewId, kind, whatToReview, howToVerify }, bindings.filter((binding) => binding.stepId === id),
-          { id, name, stage: task.procedure.stage + 1, stages: task.procedure.stages.length })),
-      ]
-    })
-  }
+const REVIEW_SOURCE = NAMESPACE + ':review'
+const REVIEW_QUESTION = Object.freeze({
+  option: Object.freeze({ final: 'Accept', step: 'Approve' }),
+  question: Object.freeze({
+    final: 'Accept this task? Or type what to change to send it back.',
+    step: (step) => `Review stage ${step.stage}/${step.stages}: ${step.name}. Approve this step? Or type what to change to send it back.`,
+  }),
+  detail: Object.freeze({ whatToReview: '**What to accept**', howToVerify: '**How to verify**', sessions: '**Sessions**', paragraph: '\n\n', line: '\n', item: (session) => `- ${session.title || session.sessionId} (${session.state})` }),
+})
+const reviewDetail = ({ review, sessions }) => {
+  const D = REVIEW_QUESTION.detail
+  return [
+    D.whatToReview + D.line + review.whatToReview,
+    D.howToVerify + D.line + review.howToVerify,
+    ...(sessions.length ? [D.sessions + D.line + sessions.map(D.item).join(D.line)] : []),
+  ].join(D.paragraph)
+}
+/** Each pending review with its current roster: `{task, review, step?, sessions}` (a step's own workers only). */
+function pendingReviews(doc, stateOf) {
+  return doc.tasks.flatMap((task) => {
+    const review = reviewOf(task)
+    const bindings = activeBindings(doc, task.id)
+    const roster = (list) => list.map((binding) => ({ sessionId: binding.sessionId, title: binding.title, state: stateOf(binding) }))
+    return [
+      ...(review ? [{ task, review, sessions: roster(bindings) }] : []),
+      ...stepReviews(task).map(({ id, name, review_record: { id: reviewId, kind, whatToReview, howToVerify } }) => ({
+        task, review: { id: reviewId, kind, whatToReview, howToVerify }, sessions: roster(bindings.filter((binding) => binding.stepId === id)),
+        step: { id, name, stage: task.procedure.stage + 1, stages: task.procedure.stages.length },
+      })),
+    ]
+  })
+}
+const optionOf = ({ step }) => (step ? REVIEW_QUESTION.option.step : REVIEW_QUESTION.option.final)
+const reviewCard = (found) => ({
+  cardId: found.review.id,
+  askedAt: found.task.updatedAt,
+  question: {
+    id: found.review.id, header: found.task.title,
+    question: found.step ? REVIEW_QUESTION.question.step(found.step) : REVIEW_QUESTION.question.final,
+    detail: reviewDetail(found), options: [{ label: optionOf(found) }],
+  },
+})
+
+function reviewQuestionProvider({ store, onBoard, stateOf, owner }) {
+  const cards = () => pendingReviews(store.read(), stateOf).map(reviewCard)
   return {
-    list,
+    list: () => [],
     onChange: (fn) => {
-      let last = JSON.stringify(list())
+      let last = JSON.stringify(cards())
       return onBoard(() => {
-        const next = JSON.stringify(list())
+        const next = JSON.stringify(cards())
         if (next === last) return
         last = next
         fn()
       })
     },
+    questions: {
+      list: cards,
+      async onAnswer({ cardId, questionId, selected, custom }) {
+        // A review already decided or replaced is no longer listed: a replay is a no-op.
+        const found = pendingReviews(store.read(), stateOf).find(({ review }) => review.id === cardId && cardId === questionId)
+        const service = owner()
+        if (!found || !service) return
+        const decision = { taskId: found.task.id, reviewId: found.review.id }
+        if (selected?.length === 1 && selected[0] === optionOf(found)) await service.approve({ ...decision, expectedVersion: found.task.version })
+        else if (custom?.trim()) await service.sendBack({ ...decision, feedback: custom.trim() })
+      },
+    },
   }
 }
 
-/** The panels on the bound core (`current()`); answers their disposers. Review rows follow binding and session-state changes too (onBoard hears both). */
-export function registerPanels({ instance, current, store, onBoard, stateOf, now, logger }) {
-  const reviews = instance.waiting?.register(NAMESPACE, reviewProvider({ store, onBoard, stateOf }))
+/** The panels on the bound core (`current()`); answers their disposers. Review cards follow binding and session-state changes too (onBoard hears both). */
+export function registerPanels({ instance, current, store, onBoard, stateOf, now, logger, owner }) {
+  const reviews = instance.waiting?.register(REVIEW_SOURCE, reviewQuestionProvider({ store, onBoard, stateOf, owner }))
   const feedback = instance.waiting?.register(FEEDBACK_SOURCE, feedbackProvider(store, now))
   return [reviews, feedback, watchStatusNotices({ store, instance: current, logger, reviewsInPanel: Boolean(reviews) })].filter(Boolean)
 }

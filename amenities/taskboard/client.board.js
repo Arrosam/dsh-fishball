@@ -11,7 +11,7 @@ window.__ModuleLoader__.load({
       openStatusesOf, statusText, classes, joinText, countLabel, projectTarget, button, iconButton, native, Notice, Empty,
       Section, Fish, SessionList, runningOf, liveState, countText, tallyText, Glyph, FolderIcon, Root, createFeed,
       useFeed, Corner, Screen, BoardPane, usePlaces, FlowIcon, TaskFlow, ProcedureLibrary, draftOf,
-      ProcedureEditorScreen, needsOf, taskDecision, makeReviewRow, useQuote, Summary, StatusSections, FolderRows,
+      ProcedureEditorScreen, needsOf, taskDecision, useQuote, Summary, StatusSections, FolderRows,
       ProjectDeleteDialog, useProjectDelete,
     }) {
       const { IconChecklistOutlineRegular, IconCloseOutlineRegular, IconSettingsOutlineRegular, IconTrashOutlineRegular } = ui
@@ -359,7 +359,6 @@ window.__ModuleLoader__.load({
         const slot = (name, registration, make, label) => ctx.effect(() => ctx.slots.inject(name, () => ctx.slots.register({ name, locale: BOARD.locale, ...registration }, make())), BOARD.name + ': ' + label)
         slot(BOARD.tabSlot, { key: BOARD.name }, () => makeTab(ctx, feed, t), 'tab body')
         slot(BOARD.header.slot, { id: BOARD.header.id, order: BOARD.header.order }, () => makeHeaderEntry(ctx, feed, t), 'header entry')
-        slot(BOARD.waitingSlot, { id: BOARD.name }, () => makeReviewRow(ctx, t), 'chat review row')
       }
       return { apply }
     }

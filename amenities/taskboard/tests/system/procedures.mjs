@@ -3,7 +3,7 @@
  * tools, a task's step views by name, staffing a step with a new session and the checks the rows reuse.
  */
 import assert from 'node:assert/strict'
-import { AUTHORED, FIXTURE, JUDGE, PARALLEL, PROCEDURE, SEND_BACK, TARGET, TOOL, WAKE_ENTRY } from './constants.mjs'
+import { AUTHORED, FIXTURE, JUDGE, PARALLEL, PROCEDURE, TARGET, TOOL, WAKE_ENTRY } from './constants.mjs'
 import { worker } from './cases.mjs'
 import { json } from './world.mjs'
 
@@ -136,5 +136,5 @@ export function assertStepEntry(notice, task, name, sessionIds = []) {
 export const assertNotNamed = (notice, task, name) => assert.deepEqual(entriesOfStep(notice, stepIdOf(task, name)), [], 'step ' + name + ' is not named: ' + notice.text)
 
 // ---------------------------------------------------------------- the waiting panel, wakes
-/** Q8: the task's row in the Waiting-for-you provider (the task review row reused), or undefined. */
-export const waitingRow = async (tb, taskId) => (await tb.call('coreWaitingRows', { source: SEND_BACK.source })).find((r) => r.taskId === taskId)
+/** Q8, updated 2026-12-11: the task's review card in the Waiting-for-you panel (REVIEW_CARD), or undefined. */
+export { reviewCard as waitingRow } from './waiting.mjs'

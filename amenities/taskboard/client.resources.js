@@ -9,8 +9,6 @@ window.__ModuleLoader__.load({
         name: entry.name,
         locale: 'fishball-taskboard',
         kind: 'fishball-taskboard',
-        waitingSlot: 'fishball.waiting.row',
-        feedbackChars: 500,
         /**
          * The board's motion tokens (the owner, 2026-12-06): what appears, leaves, moves and changes colour or
          * state, as CSS (client.style.js, one class per motion); the scrollport only measures and adds the
@@ -30,7 +28,7 @@ window.__ModuleLoader__.load({
           board: 'api/fishball-taskboard/board', events: 'api/fishball-taskboard/events',
           settings: 'api/fishball-taskboard/settings', models: 'api/fishball-taskboard/models',
           drop: 'api/fishball-taskboard/drop', approve: 'api/fishball-taskboard/approve', reopen: 'api/fishball-taskboard/reopen',
-          sendBack: 'api/fishball-taskboard/send-back', projectDelete: 'api/fishball-taskboard/project/delete',
+          projectDelete: 'api/fishball-taskboard/project/delete',
           procedure: 'api/fishball-taskboard/procedure',
         }),
         /** Home in the view's navigation: no Project (the host's Projects at Home have no parent). */
@@ -218,7 +216,6 @@ window.__ModuleLoader__.load({
           resume: 'resume', settings: 'settings', back: 'back',
           toggleCompleted: 'toggle-completed', ancestors: 'ancestors', deleteProject: 'delete-project', confirmDelete: 'confirm-delete-project',
           drop: 'drop', confirmDrop: 'confirm-drop', approve: 'approve', reopen: 'reopen', confirmReopen: 'confirm-reopen', cancel: 'cancel',
-          sendBack: 'send-back', confirmSendBack: 'confirm-send-back',
           procedures: 'procedures', newProcedure: 'new-procedure', openProcedure: 'open-procedure', saveProcedure: 'save-procedure',
           deleteProcedure: 'delete-procedure', confirmDeleteProcedure: 'confirm-delete-procedure', taskProcedure: 'task-procedure', approveStep: 'approve-step',
           expandZone: 'expand-zone', clearFilter: 'clear-filter',
@@ -229,7 +226,6 @@ window.__ModuleLoader__.load({
           drop: Object.freeze({ name: 'drop', route: 'drop', done: 'dropped', unstopped: 'droppedUnstopped' }),
           approve: Object.freeze({ name: 'approve', route: 'approve', done: 'approved', unstopped: 'approvedUnstopped' }),
           reopen: Object.freeze({ name: 'reopen', route: 'reopen', done: 'reopened' }),
-          sendBack: Object.freeze({ name: 'sendBack', route: 'sendBack', done: 'sentBack' }),
           deleteProject: Object.freeze({ name: 'deleteProject', route: 'projectDelete', done: 'projectDeleted', unstopped: 'projectDeletedUnstopped', stale: 'projectChanged' }),
           approveStep: Object.freeze({ name: 'approveStep', route: 'approve', done: 'approved', unstopped: 'approvedUnstopped' }),
           saveProcedure: Object.freeze({ name: 'saveProcedure', route: 'procedure', done: 'procedureSaved' }),
@@ -250,7 +246,6 @@ window.__ModuleLoader__.load({
           toggle: 'fb-tb-toggle', chevron: 'fb-tb-chevron', mirror: 'fb-tb-mirror', condensed: 'fb-tb-condensed', line: 'fb-tb-line', mark: 'fb-tb-mark', details: 'fb-tb-details',
           group: 'fb-tb-group', groupToggle: 'fb-tb-group-toggle', memo: 'fb-tb-memo', section: 'fb-tb-section', subheading: 'fb-tb-subheading',
           notice: 'fb-tb-notice', error: 'fb-tb-error', empty: 'fb-tb-empty', select: 'fb-tb-select',
-          reviewBody: 'fb-tb-review', reviewFact: 'fb-tb-review-fact', reviewActions: 'fb-tb-review-actions',
           sessions: 'fb-tb-sessions', session: 'fb-tb-session', shortId: 'fb-tb-short-id', badge: 'fb-tb-badge',
           screen: 'fb-tb-screen', top: 'fb-tb-top', corner: 'fb-tb-corner', srOnly: 'fb-tb-sr-only',
           stepBadge: 'fb-tb-step-badge', watchBadge: 'fb-tb-watch-badge', loop: 'fb-tb-loop', judge: 'fb-tb-judge', judgeMark: 'fb-tb-judge-mark', judgeText: 'fb-tb-judge-text', charCount: 'fb-tb-char-count',
@@ -304,8 +299,6 @@ window.__ModuleLoader__.load({
         dropped: 'Task dropped.', droppedUnstopped: 'Task dropped. These sessions could not be stopped and were only detached: {sessions}. Fishball has been told.',
         reopenTask: 'Reopen task', reopenPlaceholder: 'Why reopen / how to continue (required)', confirmReopen: 'Reopen', reopened: 'Task reopened.',
         approve: 'Approve', approveTask: 'Approve {title}', approved: 'Approved: {title}.',
-        sendBack: 'Send back', sentBack: 'Sent back: {title}.', reviewFeedback: 'Reason or question for Fishball (the task goes back to In progress)',
-        whatToReview: 'What to accept', howToVerify: 'How to verify',
         reviewUnavailable: 'Not done: session {session} could not be reached. Try again once it is available.',
         approvedUnstopped: 'Approved: {title}. These sessions could not be stopped and were only detached: {sessions}. Fishball has been told.',
         // Procedures.
@@ -357,8 +350,6 @@ window.__ModuleLoader__.load({
         dropped: '任务已放弃。', droppedUnstopped: '任务已放弃。以下会话无法停止，仅已解除关联：{sessions}。已告知 Fishball。',
         reopenTask: '重新打开任务', reopenPlaceholder: '为什么重新打开 / 如何继续（必填）', confirmReopen: '重新打开', reopened: '任务已重新打开。',
         approve: '批准', approveTask: '批准 {title}', approved: '已批准：{title}。',
-        sendBack: '退回', sentBack: '已退回：{title}。', reviewFeedback: '给 Fishball 的理由或问题（任务会回到进行中）',
-        whatToReview: '验收内容', howToVerify: '如何验证',
         reviewUnavailable: '未完成：无法连接会话 {session}。请在它可用后重试。',
         approvedUnstopped: '已批准：{title}。以下会话无法停止，仅已解除关联：{sessions}。已告知 Fishball。',
         procedures: '流程', globalProcedures: '全局流程', global: '全局', newProcedure: '新建流程', editProcedure: '编辑流程',

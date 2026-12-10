@@ -1,17 +1,17 @@
 /**
  * TBPS-R-10 (the hostile review of 2026-12-06): wording by review kind. A final review (kind final, every plain task's
  * review too) reads AP.label ("Accept" / "接受"); a step review (kind step) reads AP.stepLabel ("Approve" / "批准") with
- * "Review stage n/N: <step>" — on the Project card, in Home's Needs you and in the published waiting-row slot.
+ * "Review stage n/N: <step>" — on the Project card and in Home's Needs you. The waiting panel's wording is the review
+ * card's (the owner, 2026-12-11; the system rows of review-cards: an Accept option for a final review, Approve for a step).
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { findAll, textOf } from 'fishball-test-helpers/react-shim'
-import { AP, HOME, HOOK, PROCEDURE_COPY, TASKBOARD } from './constants.mjs'
+import { AP, HOME, HOOK, PROCEDURE_COPY } from './constants.mjs'
 import { board, boardTab, task } from './page.mjs'
 import { id, norm, onBoard, rowOf, show } from './board-readers.mjs'
 
 const REVIEW = Object.freeze({ whatToReview: 'fbtest check it', howToVerify: 'fbtest compare', createdAt: 1 })
-const SLOT = 'fishball.waiting.row'
 const STEP = Object.freeze({ id: 'ps_fbtest_wording', name: 'fbtest wording step' })
 const PLAIN = 1
 const STEPPED = 2
@@ -46,24 +46,6 @@ export function registerReviewWordingCases() {
       const homeRow = (n) => tab.byAttr(HOME.hook.row, id(n))[0]
       assert.ok(homeRow(PLAIN) && homeRow(STEPPED), 'both rows in Needs you: ' + show(tab.byAttr(HOME.hook.row).map((r) => r.props[HOME.hook.row])))
       assertWording(lang, homeRow(PLAIN), homeRow(STEPPED), 'Home')
-    })
-    caseTest('TBPS-R-10', 'waiting row ' + lang, '(' + lang + ') the published waiting-row slot: a final review row reads "' + AP.label[lang] + '", a step review row (step {name, stage, stages}) "' + AP.stepLabel[lang] + '"', async (c) => {
-      const tab = await boardTab(c, { lang })
-      const { world } = tab
-      const entry = world.entries(SLOT).find(({ options }) => options.id === TASKBOARD.moduleId)
-      assert.ok(entry, 'the waiting-row slot')
-      const rowOfKind = (n, review, more = {}) => ({ id: review.id, source: TASKBOARD.moduleId, taskId: id(n), title: 'fbtest wording ' + n, version: 1, review, ...more })
-      const rows = {
-        final: rowOfKind(PLAIN, { id: 'r_fbtest_wording_final', kind: 'final', ...REVIEW }),
-        step: rowOfKind(STEPPED, { id: 'r_fbtest_wording_step', kind: 'step', ...REVIEW }, { step: { id: STEP.id, name: STEP.name, stage: 1, stages: 1 } }),
-      }
-      const trees = {}
-      for (const [kind, row] of Object.entries(rows)) {
-        world.shim.mount(SLOT + kind, () => world.renderEntry(entry, { row, expanded: true, stale: false, refresh() {} }))
-        await tab.settle()
-        trees[kind] = { tag: 'div', props: {}, children: world.shim.treeOf(SLOT + kind) }
-      }
-      assertWording(lang, trees.final, trees.step, 'waiting row')
     })
   }
 }

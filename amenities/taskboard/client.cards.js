@@ -1,7 +1,8 @@
 /**
  * A Project page and the owner's review decisions: its task cards (quote, Drop / Reopen / Approve, wake,
  * sessions, note, procedure stage), summary counts, status sections, child folders and Delete project's
- * dialog; the one source of every Approve, Home's Needs you and the chat review row. A part of client.js.
+ * dialog; the one source of every Approve and Home's Needs you (a review's chat card is core's question deck,
+ * fed by src/panels.js). A part of client.js.
  */
 window.__ModuleLoader__.load({
   id: 'fishball-taskboard',
@@ -49,58 +50,6 @@ window.__ModuleLoader__.load({
       }
 
       const taskDecision = ({ id, version }, fields) => ({ taskId: id, expectedVersion: version, ...fields })
-
-      /** The chat waiting panel's review row: the review's facts, the roster, Send back (with a required line) and Approve. */
-      function makeReviewRow(ctx, t) {
-        return function TaskReview({ row, stale, expanded, refresh }) {
-          useLanguage(ctx)
-          const write = useWrite(t)
-          const [editing, setEditing] = React.useState(false)
-          const [feedback, setFeedback] = React.useState('')
-          const decided = React.useRef(false)
-          const pressing = React.useRef(false)
-          const review = row.review
-          if (!review?.id || !expanded) return null
-          const blocked = stale || decided.current || write.busy
-          const submit = async (kind, fields) => {
-            if (blocked || pressing.current) return
-            pressing.current = true
-            try {
-              // Send back decides by the review ID alone; Approve also names the task version it saw.
-              const payload = kind === BOARD.owner.sendBack
-                ? { taskId: row.taskId, reviewId: review.id, ...fields }
-                : taskDecision({ id: row.taskId, version: row.version }, { reviewId: review.id, ...fields })
-              const result = await write.send(BOARD.route[kind.route], payload, kind, { title: row.title })
-              if (result.done) decided.current = true
-              else if (result.stale) refresh?.()
-            } finally { pressing.current = false }
-          }
-          const fact = (label, text) => h('p', { className: S.reviewFact }, h('strong', null, t(label)), h('br'), text)
-          const cancel = () => { setEditing(false); setFeedback(''); write.clear() }
-          const canSend = sendable(feedback, BOARD.feedbackChars)
-          return h('div', { className: S.reviewBody, 'data-fishball-task-review': review.id },
-            row.step ? h('p', { className: S.reviewFact }, h('strong', null, t('stepReviewOf', { stage: row.step.stage, stages: row.step.stages, step: row.step.name }))) : null,
-            fact('whatToReview', review.whatToReview),
-            fact('howToVerify', review.howToVerify),
-            // The current roster, refreshed in place on attach, detach and state changes (same row, same draft).
-            h(SessionList, { t, sessions: list(row.sessions), title: row.title }),
-            editing && h('textarea', {
-              className: S.input, autoFocus: true, value: feedback, disabled: blocked, 'aria-label': t('reviewFeedback'),
-              placeholder: t('reviewFeedback'), onChange: (event) => setFeedback(event.target.value),
-              onKeyDown: (event) => { if (event.key === BOARD.key.escape && !blocked) { event.preventDefault(); cancel() } },
-            }),
-            h('div', { className: S.reviewActions }, editing ? [
-              button(t('cancel'), cancel, { key: BOARD.action.cancel, disabled: blocked }),
-              button(t('sendBack'), () => { if (canSend) void submit(BOARD.owner.sendBack, { feedback }) }, {
-                key: BOARD.action.confirmSendBack, [HOOK.action]: BOARD.action.confirmSendBack, variant: BOARD.variant.primary, disabled: blocked || !canSend,
-              }),
-            ] : [
-              button(t('sendBack'), () => { setEditing(true); write.clear() }, { key: BOARD.action.sendBack, [HOOK.action]: BOARD.action.sendBack, disabled: blocked }),
-              button(t((row.step ? REVIEW_LABEL.step : REVIEW_LABEL.final).button), () => void submit(BOARD.owner.approve), { key: BOARD.action.approve, [HOOK.action]: BOARD.action.approve, variant: BOARD.variant.primary, disabled: blocked }),
-            ]),
-            !write.outcome?.done && write.outcome?.error && h(Notice, { text: write.outcome.text, error: true }))
-        }
-      }
 
       /** A muted note; a long one (BOARD.note) is clamped behind Show more / Show less. */
       function Note({ id, text, view }) {
@@ -384,7 +333,7 @@ window.__ModuleLoader__.load({
         }
         return { preview, titleId, ask, confirm, cancel: () => setPreview(undefined) }
       }
-      return { needsOf, taskDecision, makeReviewRow, useQuote, Summary, StatusSections, FolderRows, ProjectDeleteDialog, useProjectDelete }
+      return { needsOf, taskDecision, useQuote, Summary, StatusSections, FolderRows, ProjectDeleteDialog, useProjectDelete }
     }
     return { part }
   },

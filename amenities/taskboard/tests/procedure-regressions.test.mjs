@@ -1,6 +1,6 @@
 // Regressions of the hostile review of procedure §0 (2026-12-06, relayed by the lead; TBPS-R-*), written failing-first from
 // the lead's expected behaviour. R1 (the destructive v3_2 upgrade) is in fresh-install, R10 (Accept / Approve wording)
-// in view/review-wording-cases and acceptance-review-actions, R11 (core's collapsed waiting row) in fishball-ui's tests.
+// in view/review-wording-cases and review-cards (the waiting panel's review card, 2026-12-11), R11 (core's collapsed waiting row) in fishball-ui's tests.
 import assert from 'node:assert/strict'
 import { until } from 'fishball-test-helpers/wait'
 import { AUTHORED, BLOCKED_REASON, FAKE_CORE, FIXTURE, PARALLEL, PROCEDURE, ROUTE, SEND_BACK, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, WATCH_WAKE } from './system/constants.mjs'

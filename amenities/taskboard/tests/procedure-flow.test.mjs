@@ -238,7 +238,7 @@ row(world, 'TBPF-DT-03', 'review refusals', 'done of a review step: without a pa
   assertStatuses(await tb.task(id), { R: status.inProgress })
   assert.deepEqual(await sessionOps(tb, from), [])
 })
-row(world, 'TBPF-ST-08', 'step review approve', '(updated, §0) done of a review step with a payload: the step awaiting_review with its record (kind step), the task awaiting_review, the session kept, nothing stopped, a Waiting-for-you row keyed by the record id, no wake at an owner stop; Approve with that reviewId marks the step done (decision approved, its workers), stops then releases its session, advances (v4: B in_progress with no session, the task in_progress) and the row leaves', async (tb) => {
+row(world, 'TBPF-ST-08', 'step review approve', '(updated, §0) done of a review step with a payload: the step awaiting_review with its record (kind step), the task awaiting_review, the session kept, nothing stopped, a Waiting-for-you review card keyed by the record id, no wake at an owner stop; Approve with that reviewId marks the step done (decision approved, its workers), stops then releases its session, advances (v4: B in_progress with no session, the task in_progress) and the card leaves', async (tb) => {
   const id = await taskWith(tb, 'step approve', [[reviewStep('R')], ['B']])
   const { s, bindingId } = await staff(tb, id, 'R')
   const from = await tb.call('coreBridgeCount')
@@ -247,7 +247,7 @@ row(world, 'TBPF-ST-08', 'step review approve', '(updated, §0) done of a review
   const record = stepsOf(t).R.review_record
   assert.deepEqual([t.status, stepsOf(t).R.status, record?.whatToReview, record?.kind, stepsOf(t).R.sessions, await sessionOps(tb, from)], [STATUS.awaitingReview, status.awaitingReview, AUTHORED.review.whatToReview, PROCEDURE.reviewKind.step, [bindingId], []], json(t))
   const r = await waitingRow(tb, id)
-  assert.deepEqual([r?.id, r?.taskId], [record.id, id])
+  assert.deepEqual([r?.cardId, r?.question?.id, r?.question?.header], [record.id, record.id, t.title], 'the review card (REVIEW_CARD): ' + json(r))
   // A step awaiting the owner's review never wakes Fishball, like an awaiting_review task.
   await tb.quiet()
   const mark = await tb.noticeMark()
@@ -260,7 +260,7 @@ row(world, 'TBPF-ST-08', 'step review approve', '(updated, §0) done of a review
   assert.deepEqual([after.status, stepsOf(after).R.review_record ?? null, stepsOf(after).R.decision, stepsOf(after).R.workers, after.sessions, await waitingRow(tb, id)], [STATUS.inProgress, null, PROCEDURE.decision.approved, [s], [], undefined])
   await stoppedThenReleased(tb, approveFrom, s)
 })
-row(world, 'TBPF-ST-09', 'step review send back', '(v4 §4) Send back of a step review: the step and the task in_progress with no record, the idle session still attached, nothing stopped, one wake keyed owner:<reviewId>, the row gone; a step review whose session runs again is superseded: the step and the task in_progress without a record', async (tb) => {
+row(world, 'TBPF-ST-09', 'step review send back', '(v4 §4) Send back of a step review: the step and the task in_progress with no record, the idle session still attached, nothing stopped, one wake keyed owner:<reviewId>, the card gone; a step review whose session runs again is superseded: the step and the task in_progress without a record', async (tb) => {
   const id = await taskWith(tb, 'step send back', [[reviewStep('R')], ['B']])
   const { s, bindingId, recordId } = await inReview(tb, id, 'R')
   await tb.quiet()

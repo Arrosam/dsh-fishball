@@ -78,7 +78,7 @@ export const GLYPH = Object.freeze({
   cancel: 'IconCloseOutlineRegular', px: 16,
 })
 export const AP = Object.freeze({
-  action: 'approve', slot: 'fishball.waiting.row', owners: 'fb-tb-owners', notice: 'fb-tb-notice', variant: 'outline', route: '/api/fishball-taskboard/approve',
+  action: 'approve', owners: 'fb-tb-owners', notice: 'fb-tb-notice', variant: 'outline', route: '/api/fishball-taskboard/approve',
   // R10 (the hostile review, 2026-12-06): a final review (every plain task's too) reads Accept; a step review keeps Approve.
   label: Object.freeze({ en: 'Accept', zh: '接受' }),
   stepLabel: Object.freeze({ en: 'Approve', zh: '批准' }),
@@ -255,7 +255,8 @@ export const PROCEDURE_COPY = Object.freeze({
   stepHook: 'data-fishball-step',
 })
 // Task Board v4 (docs/design/taskboard-v4, the owner's final answers of 2026-12-09): the watching kind's card (an eye "Watch"
-// badge, a chip "Watching" or "Fired", a watch line), no To do anywhere (`todo`: the removed copy), Send back's field hint.
+// badge, a chip "Watching" or "Fired", a watch line), no To do anywhere (`todo`: the removed copy). Send back's field hint
+// left with the waiting-panel review row (REVIEW_ROW).
 export const V4 = Object.freeze({
   kind: Object.freeze({ work: 'work', watching: 'watching' }),
   state: Object.freeze({ armed: 'armed', fired: 'fired' }),
@@ -265,5 +266,7 @@ export const V4 = Object.freeze({
   // The watch line: "Fired <time> · <hook title>" once fired, "<hook title> · next <time>" while armed (time: the board's clock).
   line: Object.freeze({ fired: Object.freeze({ head: 'Fired ', tail: (title) => ' · ' + title }), armed: Object.freeze({ head: (title) => title + ' · next ' }) }),
   todo: Object.freeze({ status: 'todo', en: 'To do', zh: '待办' }),
-  sendBack: Object.freeze({ action: 'send-back', hint: 'Reason or question for Fishball (the task goes back to In progress)' }),
 })
+// The owner's decision of 2026-12-11: a pending review is core's question card (the system rows of review-cards), so the
+// client no longer contributes its review row (Send back / Approve) to the waiting panel's row slot.
+export const REVIEW_ROW = Object.freeze({ slot: 'fishball.waiting.row' })

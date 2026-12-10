@@ -126,6 +126,8 @@ export const ops = ({ ctx, model, world }) => {
     coreBridgeCount: () => core().bridgeCalls.length,
     async promptSections({ sessionId }) { return (await ctx.get('systemPrompt').assemble({ scope: await world.agentOf(sessionId) })).sections.map((s) => ({ name: s.name, text: s.text })) },
     coreWaitingRows: ({ source }) => core().waitingProviders.get(source)?.list() ?? [],
+    /** The registered waiting-provider sources (a removed source is no longer among them). */
+    coreWaitingSources: () => [...core().waitingProviders.keys()],
     coreWaitingQuestions: ({ source }) => core().waitingProviders.get(source)?.questions?.list() ?? [],
     // Stands in for core's admission of a free-text question reply.
     coreWaitingAnswer: ({ source, ...answer }) => core().waitingProviders.get(source)?.questions?.onAnswer(answer) ?? null,

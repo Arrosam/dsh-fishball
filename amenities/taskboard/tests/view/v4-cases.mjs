@@ -1,14 +1,15 @@
 /**
  * Task Board v4 on the board tab (TBV4-*; docs/design/taskboard-v4/README.md "Owner's final answers (2026-12-09)", §7 UI
  * impact; contract §8): Home's four numerals, no To do anywhere, a Project's Watching section (fired first), the watching
- * card (eye Watch badge, Watching / Fired chip, watch line), a dropped watching card, and Send back's field hint.
+ * card (eye Watch badge, Watching / Fired chip, watch line) and a dropped watching card (Send back's field hint left with
+ * the waiting-panel review row, 2026-12-11).
  * The stacked bar without watching is status-bar-cases' (TBBAR-BVA-01). Test data: one Project, every open status.
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { STAND_IN } from 'fishball-test-helpers/dsh-primitives'
 import { findAll, textOf } from 'fishball-test-helpers/react-shim'
-import { AP, BOUND, HOME, HOOK, Q, SHARE, TASKBOARD, THEME, V3, V4 } from './constants.mjs'
+import { BOUND, HOME, HOOK, Q, SHARE, THEME, V3, V4 } from './constants.mjs'
 import { DEFAULT_PROJECT, board, boardTab, inChromium, project, task, watchOf } from './page.mjs'
 import { attrOn, hasClass, id, norm, openCompleted, ownBy, pulseCount, pulseOf, rowOf, show, tr } from './board-readers.mjs'
 
@@ -147,21 +148,5 @@ export function registerV4Cases() {
     const [watching, fired] = await inChromium(tab, { theme: THEME.light, width: BOUND.tabPx }, (page) => page.evaluate(probe, { watching: sel('watching', ARMED[0]), fired: sel(V4.state.fired, FIRED_N[0]) }))
     assert.ok(watching && fired, 'both chips drawn: ' + show([watching, fired]))
     assert.notDeepEqual(fired, watching, 'Fired looks like Watching: ' + show(fired))
-  })
-  // ================================================================ Send back's hint (the chat waiting panel's review row)
-  caseTest('TBV4-SB-01', 'send back hint', 'the published waiting-row slot\'s review row: Send back opens a field whose placeholder reads "' + V4.sendBack.hint + '"', async (c) => {
-    const tab = await boardTab(c)
-    const entry = tab.world.entries(AP.slot).find(({ options }) => options.id === TASKBOARD.moduleId)
-    assert.ok(entry, 'the waiting-row slot')
-    const row = { id: 'r_fbtest_v4_send', source: TASKBOARD.moduleId, taskId: id(3), title: 'fbtest v4 send back', version: 1, review: { id: 'r_fbtest_v4_send', kind: 'final', whatToReview: 'fbtest check', howToVerify: 'fbtest compare', createdAt: 1 } }
-    const key = AP.slot + '-v4'
-    tab.world.shim.mount(key, () => tab.world.renderEntry(entry, { row, expanded: true, stale: false, refresh() {} }))
-    await tab.settle()
-    const tree = () => tab.world.shim.treeOf(key)
-    const sendBack = tab.byAttr(HOOK.action, V4.sendBack.action, tree())[0]
-    assert.ok(sendBack, 'a Send back control')
-    await tab.press(sendBack, 'Send back')
-    const hints = findAll(tree(), (n) => n.props?.[V4.hook.placeholder] !== undefined).map((n) => n.props[V4.hook.placeholder])
-    assert.deepEqual(hints, [V4.sendBack.hint], 'the field\'s placeholder')
   })
 }
