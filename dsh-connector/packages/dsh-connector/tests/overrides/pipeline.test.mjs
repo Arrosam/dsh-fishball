@@ -1,11 +1,12 @@
 /**
  * A shadow's call through the contributed-tool pipeline (ARCH §3.2, §3.3; host-services/overrides.d.ts v2): which
  * refusal codes it answers as they are, the built-in's argument advice, no argument-bytes cap, the drain on
- * withdrawal, the 30 s timeout counted only when the call settles as failed, and the in-flight bound shared with the
- * package's K2 tools. Each shadow-only rule is shown beside the K2 tool's unchanged rule.
+ * withdrawal, the 30 s timeout counted as a failure at once (the owner, 2026-12-10: a late result re-counts nothing),
+ * and the in-flight bound shared with the package's K2 tools. Each shadow-only rule is shown beside the K2 tool's unchanged rule.
  * Techniques: Decision Table (refusal code class × tool kind), Boundary Value Analysis (argument bytes at the 64 KiB
- * ceiling and one more; the 16th / 17th call in flight; the timeout at T − 1 and T), State Transition (withdrawal
- * and connector unload while a call runs; a timed-out call settling later).
+ * ceiling and one more; the 16th / 17th call in flight; the timeout at T − 1 and T; the timeout as the 4th / 5th
+ * counted failure), State Transition (withdrawal and connector unload while a call runs; a timed-out call settling
+ * later).
  */
 import assert from 'node:assert/strict'
 import { forEachVersion } from 'dsh-connector-test-helpers/cases'
@@ -118,15 +119,15 @@ forEachVersion((sdk) => {
     assert.equal((await reply).code, CALL_CODE.toolWithdrawn)
   })
 
-  // ---- the 30 s timeout, counted when the call settles ----
+  // ---- the 30 s timeout, counted as a failure at once (the owner, 2026-12-10) ----
   const timeoutMs = TOOL_LIMITS.ceiling.timeoutMs
   /**
-   * `QUARANTINING_FAILURES - 1` counted failures, then one call held past the timeout; `settle` is what it
-   * resolves with afterwards. Answers once the late result was taken in.
+   * `failures` counted failures, then one call held past the timeout; `settle` is what it resolves with
+   * afterwards. Answers once the late result was taken in.
    */
-  async function timedOut(t, world, c, settle) {
+  async function timedOut(t, world, c, failures, settle) {
     c.behaviour[named] = throwing
-    for (let i = 1; i < QUARANTINING_FAILURES; i++) assert.equal((await world.answer(named, ARGS)).code, CALL_CODE.contributorFailed)
+    for (let i = 1; i <= failures; i++) assert.equal((await world.answer(named, ARGS)).code, CALL_CODE.contributorFailed)
     t.mock.timers.enable({ apis: ['setTimeout'] })
     try {
       // The held execute keeps running past its abort, so it settles only with `settle`.
@@ -141,20 +142,21 @@ forEachVersion((sdk) => {
       t.mock.timers.reset()
     }
   }
-  shadowCase(sdk, ID.time, 'late success', `${QUARANTINING_FAILURES - 1} failures, then a call still running at ${timeoutMs} ms (answered contributor-failed) that later succeeds → not counted: the shadow stays exposed`, async (t) => {
-    const { world, cs: [c] } = await withShadows(t, sdk, [FIXTURE.pkg.alpha, [named]])
-    await timedOut(t, world, c, ok({ [FIXTURE.served]: c.pkg }))
-    delete c.behaviour[named]
-    await assertExposed(world, named, c)
-  }, { timeout: WAIT.ceilingTestMs })
-
-  shadowCase(sdk, ID.time, 'late failure', `${QUARANTINING_FAILURES - 1} failures, then a call still running at ${timeoutMs} ms that later fails → counted: the package is quarantined and the built-in exposed`, async (t) => {
-    const { world, cs: [c] } = await withShadows(t, sdk, [FIXTURE.pkg.alpha, [named]])
-    await timedOut(t, world, c, FIXTURE.badResult)
-    delete c.behaviour[named]
-    await assertExposed(world, named, null)
-    assert.equal(world.rows()[0].rows[0].state, SHADOWING.state.quarantined)
-  }, { timeout: WAIT.ceilingTestMs })
+  // Decision table: the late result (success / failure) × the timeout as the 4th or 5th counted failure. The timeout
+  // is counted at once and the late result never, so only the failure count decides.
+  for (const [result, settle] of [['succeeds', (c) => ok({ [FIXTURE.served]: c.pkg })], ['fails', () => FIXTURE.badResult]]) {
+    for (const failures of [QUARANTINING_FAILURES - 2, QUARANTINING_FAILURES - 1]) {
+      const quarantined = failures + 1 === QUARANTINING_FAILURES
+      shadowCase(sdk, ID.time, `late ${result === 'succeeds' ? 'success' : 'failure'} after ${failures}`, `${failures} failures, then a call still running at ${timeoutMs} ms (answered contributor-failed, counted as failure ${failures + 1}) that later ${result} → the late result is not counted: ${quarantined ? 'the package is quarantined and the built-in exposed' : 'the shadow stays exposed'}`, async (t) => {
+        const { world, cs: [c] } = await withShadows(t, sdk, [FIXTURE.pkg.alpha, [named]])
+        await timedOut(t, world, c, failures, settle(c))
+        delete c.behaviour[named]
+        if (!quarantined) return assertExposed(world, named, c)
+        await assertExposed(world, named, null)
+        assert.equal(world.rows()[0].rows[0].state, SHADOWING.state.quarantined)
+      }, { timeout: WAIT.ceilingTestMs })
+    }
+  }
 
   // ---- the in-flight bound ----
   const bound = TOOL_LIMITS.contributorInFlightCalls
