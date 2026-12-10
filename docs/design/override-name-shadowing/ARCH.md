@@ -451,8 +451,9 @@ sentence, M2's UI words.
 
 The owner approved this design ("批准，进入开发", 2026-12-10). Implemented with every recommendation
 above: `pair` not shadowable (Q3), K2's 30 s ceiling kept (Q5), read-only owner list and
-`disabledOverrides` removed (Q6), UI.md's proposed words (UI-Q2) and tip text. Still the owner's to
-confirm or reword: the Q8 sentence (Watchdog `TEXT.superviseAllSuffix`, a proposal) and UI.md's words.
+`disabledOverrides` removed (Q6), UI.md's proposed words (UI-Q2) and tip text. The owner confirmed all
+of these after development (2026-12-10), including the Q8 sentence (Watchdog `TEXT.superviseAllSuffix`)
+and UI.md's words as implemented.
 
 Differences from the text above, decided in development:
 - `createContributions`' non-service member is `shadows: {register, exposed, call, rows}`: dispatch
