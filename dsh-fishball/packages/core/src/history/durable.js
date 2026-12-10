@@ -138,8 +138,10 @@ export function createDurableFiles(fs = nodeFs) {
       await synced(temp, DURABLE.flag.update, (handle) => handle.chmod(DURABLE.fileMode))
     })
     const [source, copy] = await Promise.all([digestOf(from), digestOf(to)])
-    // A mismatched copy is kept (§2.10 I1: nothing is deleted); it is never journaled, so nothing relies on it.
-    if (source.bytes !== copy.bytes || source.sha256 !== copy.sha256) throw new HistoryError(HISTORY.logCode.corrupt)
+    if (source.bytes !== copy.bytes || source.sha256 !== copy.sha256) {
+      await remove(to)
+      throw new HistoryError(HISTORY.logCode.corrupt)
+    }
     return source
   }
 
@@ -157,5 +159,11 @@ export function createDurableFiles(fs = nodeFs) {
     try { return await fs.readdir(directory) } catch (error) { ignoreMissing(error); return [] }
   }
 
-  return Object.freeze({ writeJson, readJson, makeDirectory, syncDirectory, digestOf, copyWithDigest, freeBytes, ensureSpace, list })
+  /** Remove a file or folder (absent is fine) and make the removal durable. */
+  async function remove(target) {
+    await fs.rm(target, { recursive: true, force: true })
+    await syncDirectory(path.dirname(target)).catch(ignoreMissing)
+  }
+
+  return Object.freeze({ writeJson, readJson, makeDirectory, syncDirectory, digestOf, copyWithDigest, freeBytes, ensureSpace, list, remove })
 }

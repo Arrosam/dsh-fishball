@@ -10,8 +10,7 @@
  * copy kept (`stop`).
  *
  * The fenced span (fenced → backed-up → successor-staged → published) runs inside the fence action, so
- * the old log stays leased and the manager quiesced until the pointer is published; `finish` then reopens the
- * successor and moves the references (state `done`). Nothing is ever deleted (§2.10 I1).
+ * the old log stays leased and the manager quiesced until the pointer is published.
  */
 import { randomUUID } from 'node:crypto'
 import { newManagerSessionId } from '../manager/session.js'
@@ -19,7 +18,6 @@ import { HISTORY } from './constants.js'
 import { settles } from './coverage.js'
 import { createSteps } from './steps.js'
 import { settle } from './recovery.js'
-import { codeOf } from './errors.js'
 import { Crash, createWriter } from './writer.js'
 
 const { state: STATE, transitions: TRANSITIONS, logCode: CODE, log: LOG, event: EVENT } = HISTORY
@@ -28,6 +26,8 @@ const { state: STATE, transitions: TRANSITIONS, logCode: CODE, log: LOG, event: 
 const FENCED_SPAN = Object.freeze([STATE.fenced, STATE.backedUp, STATE.successorStaged])
 
 const isRunning = (journal) => journal !== undefined && Object.hasOwn(TRANSITIONS, journal.state)
+/** The journal's failure code: a history code, else history-step-failed (never a message). */
+const codeOf = (error) => (Object.values(CODE).includes(error?.code) ? error.code : CODE.stepFailed)
 const defaultId = (prefix) => (prefix === undefined ? newManagerSessionId() : prefix + randomUUID())
 
 /**
@@ -53,38 +53,33 @@ export function createRotation(deps) {
   }
 
   /**
-   * §2.10's one reconcile on the durable `journal`, with the ways back after publication: `quiesce` for the flip
-   * (start-up recovery quiesces nothing).
+   * §2.10's one reconcile on the durable `journal`, with the deps of the reverse body: `quiesce` for its flip (start-up
+   * recovery quiesces nothing). `run` false only journals a roll back intent (the failure handler).
    */
-  const settleWith = (journal, failure, quiesce) => settle({
-    files, writer, logger, flip: (current, why) => steps.flip(current, why, quiesce), back: (current, why) => steps.back(current, why),
-  }, journal, failure)
+  const settleWith = (journal, failure, run, quiesce) => settle({ files, store, writer, logger, flip: (reversed) => steps.flip(reversed, quiesce) }, journal, failure, run)
   const quiesceManager = (fn) => manager.quiesce(fn)
 
   /**
-   * The failure handler: a deferral journals nothing (the next notice retries); any other failure goes to settle with
-   * the journal as it is on disk. A failure after publication happens in `finish`, outside any quiesce, so its flip
-   * never waits on the quiesce it failed in.
+   * The failure handler: the action's failure goes to settle with the journal as it is on disk (I4, review P2-9),
+   * which journals the decision (a roll back intent, a pause, the switch's own `published`) and the job halts; a
+   * roll back runs from the job's own settle, never inside the quiesce it failed in.
    */
   async function fail(stale, error) {
     if (error instanceof Crash) throw error
     const code = codeOf(error)
-    if (code === CODE.deferred) {
-      logger?.info?.(LOG.deferred, stale.sourceSessionId, error?.reason ?? code)
-      return stale
-    }
-    logger?.warn(LOG.failed, stale.generation, stale.state, code)
+    if (code === CODE.deferred) logger?.info?.(LOG.deferred, stale.sourceSessionId, error?.reason ?? code)
+    else logger?.warn(LOG.failed, stale.generation, stale.state, code)
     if (code === CODE.searchDisabled && !searchOff) {
       searchOff = true
       logger?.warn(LOG.searchDisabled, code)
     }
     const journal = await files.readJournal(stale.generation)
-    return settleWith(journal, { code, at: journal.state }, quiesceManager)
+    return settleWith(journal, { code, at: journal.state }, false)
   }
 
-  /** Run the table from `journal` while `more(state)` holds; stops at a terminal state, a failure or close(). */
+  /** Run the table from `journal` while `more(state)` holds; stops at a terminal state, a failure, a roll back intent or close(). */
   async function drive(journal, more = () => true) {
-    while (!closed && isRunning(journal) && more(journal.state)) {
+    while (!closed && isRunning(journal) && !journal.reverse && more(journal.state)) {
       const { action } = TRANSITIONS[journal.state]
       try {
         journal = await steps.actions[action](journal, (fenced) => drive(fenced, (state) => FENCED_SPAN.includes(state)))
@@ -123,12 +118,16 @@ export function createRotation(deps) {
     return drive(journal)
   }
 
-  /** One job under the process lock: settle first (in-process the manager may be live), then the table or a new generation. */
+  /**
+   * One job under the process lock: settle first (in-process the manager may be live), then the table or a new
+   * generation; a roll back the failure handler journaled then runs through the same settle a restart would run (I5).
+   */
   const job = () => fence.exclusive(async () => {
     if (closed || searchOff) return
-    const latest = await settleWith(await files.latestJournal(), undefined, quiesceManager)
+    let latest = await settleWith(await files.latestJournal(), undefined, true, quiesceManager)
     if (latest?.state === STATE.paused) return
-    await (isRunning(latest) ? drive(latest) : startNew(latest))
+    latest = isRunning(latest) ? await drive(latest) : await startNew(latest)
+    if (latest?.reverse && isRunning(latest)) await settleWith(latest, undefined, true, quiesceManager)
   })
 
   /** Run jobs one at a time; requests while one runs collapse into one rerun. A crash or an escaped failure stops the coordinator. */
@@ -179,7 +178,7 @@ export function createRotation(deps) {
      * §2.5 under the process lock, before any manager exists (a replayed roll back quiesces nothing). A refusal
      * fails closed and also stops this coordinator, so neither app ready nor a notice can advance it (review P1-2).
      */
-    recover: () => fence.exclusive(async () => settleWith(await files.latestJournal(), undefined, (fn) => fn({}))).catch((error) => {
+    recover: () => fence.exclusive(async () => settleWith(await files.latestJournal(), undefined, true, (fn) => fn({}))).catch((error) => {
       stop(codeOf(error instanceof Crash ? error.error : error))
       throw error instanceof Crash ? error.error : error
     }),
