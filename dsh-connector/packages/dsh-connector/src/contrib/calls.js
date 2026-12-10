@@ -18,11 +18,22 @@
  * data over min(declared, ceiling) bytes, and data failing `outputSchema`.
  * Uncounted endings: the tool's withdrawal (`tool-withdrawn`), and the client's cancel, disconnect
  * or revocation (`operation-failed`, which the client no longer waits for; Fishball 2026-11-14).
+ *
+ * A shadow (registry.js; docs/design/override-name-shadowing ARCH §3.3) runs the same pipeline
+ * through `callShadow`, standing in for a built-in tool, so it must not refuse what the built-in
+ * accepts nor hide the built-in's answers:
+ * - its argument bytes are not capped (the endpoint and element limits and the built-in's payload
+ *   rules still apply), and its input refusal takes the built-in's `advice` / `emptyArrays`;
+ * - it may answer K1's refusal codes as they are, besides its own and K2's shared ones;
+ * - a withdrawal drains its running calls (registry.js) instead of aborting them;
+ * - at its timeout it answers `contributor-failed` at once, but the outcome is counted when
+ *   `execute` settles: a failure only if it threw or its value is a bad shape.
  */
-import { okResult, refusalResult } from '../../mcp-schema/index.js'
+import { REFUSAL, okResult, refusalResult } from '../../mcp-schema/index.js'
 import { ABORT_REASON, CALL_CODE, SCHEMA_SUBSET, SHARED_CODES, TOOL_LIMITS, TOOLS_API } from '../../tools/index.js'
 import { redact } from 'dsh-connector-shared/redact'
-import { FAILURE_KIND, LOG, RESULT_FIELD, RESULT_KEYS } from './constants.js'
+import { FAILURE_KIND, LOG, RESULT_FIELD, RESULT_KEYS, SHADOW } from './constants.js'
+import { isShadow } from './registry.js'
 import { byteLength, snapshotJson } from './json.js'
 import { validateValue } from '../schema-value/index.js'
 import { argumentsRefusal } from '../schema-value/refusal.js'
@@ -33,6 +44,11 @@ const ANY_OBJECT = Object.freeze({ type: SCHEMA_SUBSET.root })
 /** The client-side abort reasons the MCP layer may give its signal; any other reason is `cancelled`. */
 const CLIENT_REASONS = Object.freeze([ABORT_REASON.cancelled, ABORT_REASON.disconnected, ABORT_REASON.revoked])
 const SETTLED = Object.freeze({ value: 'value', error: 'error', aborted: 'aborted' })
+/** K1's refusal codes: a shadow answers them as the built-in it stands in for does. */
+const K1_CODES = Object.freeze(Object.values(REFUSAL))
+
+/** Whether `reg` may answer refusal `code` as it is (else it becomes `operation-failed`). */
+const answers = (reg, code) => (reg.def.codes ?? []).includes(code) || SHARED_CODES.includes(code) || (isShadow(reg) && K1_CODES.includes(code))
 
 /** The secret-shape scrub first, then the cut to TOOL_LIMITS.messageChars code points (design §13.5). */
 const safeMessage = (message) => [...redact(message)].slice(0, TOOL_LIMITS.messageChars).join('')
@@ -67,8 +83,7 @@ function shape(reg, value) {
     const code = value[RESULT_FIELD.code]
     const message = value[RESULT_FIELD.message]
     if (typeof code !== 'string' || (message !== undefined && typeof message !== 'string')) return { failure: FAILURE_KIND.shape }
-    const allowed = (reg.def.codes ?? []).includes(code) || SHARED_CODES.includes(code)
-    return { result: refusalResult(allowed ? code : CALL_CODE.operationFailed, {}, message === undefined ? undefined : safeMessage(message)) }
+    return { result: refusalResult(answers(reg, code) ? code : CALL_CODE.operationFailed, {}, message === undefined ? undefined : safeMessage(message)) }
   } catch {
     return { failure: FAILURE_KIND.shape }
   }
@@ -94,15 +109,16 @@ export function createCalls({ registry, logger }) {
   /**
    * The checks before `execute` (steps 2–4 above): a refusal result, or undefined to run. The
    * arguments come from the MCP layer as parsed JSON, so they are measured as given; the schema
-   * check needs no snapshot.
+   * check needs no snapshot. `options` are a shadow's built-in argument options (`advice`,
+   * `emptyArrays`; schema-value/refusal.js); a shadow's bytes are not capped (module comment).
    */
-  function precheck(reg, args) {
+  function precheck(reg, args, options) {
     if (exceedsToolInputLimit(args)) return refusalResult(CALL_CODE.limitExceeded)
     let text
     try { text = JSON.stringify(args) } catch { return refusalResult(CALL_CODE.invalidArguments) }
     if (text === undefined) return refusalResult(CALL_CODE.invalidArguments)
-    if (byteLength(text) > reg.limits.argumentBytes) return refusalResult(CALL_CODE.limitExceeded)
-    const refused = argumentsRefusal(reg.def.inputSchema, args, { invalidCode: CALL_CODE.invalidArguments })
+    if (!isShadow(reg) && byteLength(text) > reg.limits.argumentBytes) return refusalResult(CALL_CODE.limitExceeded)
+    const refused = argumentsRefusal(reg.def.inputSchema, args, { ...options, invalidCode: CALL_CODE.invalidArguments })
     if (refused !== undefined) return refusalResult(refused.code, {}, refused.message)
     if (registry.runningFor(reg.act) >= TOOL_LIMITS.contributorInFlightCalls) return refusalResult(CALL_CODE.queueFull)
     return undefined
@@ -113,7 +129,9 @@ export function createCalls({ registry, logger }) {
    * dropped (design §13.4 step 2). The in-flight bound counts calls the connector still waits for:
    * a contributor that ignores its signal can keep work running after the abort, which the
    * connector cannot stop (in-process code, design §13.5 "what containment does not cover").
-   * @returns {Promise<{settled: string, value?: unknown, reason?: string}>}
+   * An aborted outcome carries `late`, the still-running `execute`'s own outcome promise (absent
+   * when it never started), for a shadow's deferred timeout count.
+   * @returns {Promise<{settled: string, value?: unknown, reason?: string, late?: Promise<object>}>}
    */
   async function run(reg, args, principal, clientSignal) {
     const controller = new AbortController()
@@ -131,14 +149,14 @@ export function createCalls({ registry, logger }) {
         protocolVersion: TOOLS_API.protocolVersion,
         signal: controller.signal,
       })
+      // A synchronous return or throw is contained like a promise (K2 README); not started once aborted.
+      const executed = controller.signal.aborted ? undefined : Promise.resolve().then(() => reg.def.execute(args, call))
+        .then((value) => ({ settled: SETTLED.value, value }), () => ({ settled: SETTLED.error }))
       const aborted = new Promise((resolve) => {
         if (controller.signal.aborted) resolve()
         controller.signal.addEventListener('abort', resolve, { once: true })
-      }).then(() => ({ settled: SETTLED.aborted, reason: controller.signal.reason }))
-      // A synchronous return or throw is contained like a promise (K2 README); not started once aborted.
-      const executed = controller.signal.aborted ? aborted : Promise.resolve().then(() => reg.def.execute(args, call))
-        .then((value) => ({ settled: SETTLED.value, value }), () => ({ settled: SETTLED.error }))
-      return await Promise.race([executed, aborted])
+      }).then(() => ({ settled: SETTLED.aborted, reason: controller.signal.reason, late: executed }))
+      return await (executed === undefined ? aborted : Promise.race([executed, aborted]))
     } finally {
       clearTimeout(timer)
       clientSignal?.removeEventListener('abort', onClientAbort)
@@ -147,30 +165,69 @@ export function createCalls({ registry, logger }) {
   }
 
   /**
-   * One contributed `tools/call`.
-   * @param {string} publicName
-   * @param {unknown} args the request's `arguments` (an absent one is `{}`)
-   * @param {{principal: {key: string, name: string | null}, signal?: AbortSignal}} context
-   * @returns {Promise<object | undefined>} a CallToolResult, or undefined for an unknown tool
+   * A settled `execute` outcome (not aborted): its failure kind, or undefined with its result.
+   * @returns {{failure?: string, result?: object}}
    */
-  async function call(publicName, args, { principal, signal }) {
-    const reg = registry.resolve(publicName)
-    if (reg === undefined) return undefined
+  const settledOutcome = (reg, outcome) => (outcome.settled === SETTLED.error ? { failure: FAILURE_KIND.threw } : shape(reg, outcome.value))
+
+  /**
+   * A shadow answered at its timeout: its outcome is counted once `execute` settles, a failure
+   * only if it threw or is a bad shape, a late success as a success (ARCH §3.3); logged once per
+   * activation. An `execute` that never settles is never counted.
+   */
+  function countLate(reg, late) {
+    void late?.then((outcome) => {
+      const { failure } = settledOutcome(reg, outcome)
+      if (!reg.act.loggedFailures.has(SHADOW.lateKey)) {
+        reg.act.loggedFailures.add(SHADOW.lateKey)
+        logger.warn(LOG.lateResult, reg.act.namespace, reg.def.name, failure ?? SHADOW.lateSuccess)
+      }
+      if (failure === undefined) registry.count(reg.act, false)
+      else failed(reg, failure)
+    })
+    return refusalResult(CALL_CODE.contributorFailed)
+  }
+
+  /** The pipeline of one resolved registration (steps 2–4, `execute`, the result's shape). */
+  async function invoke(reg, args, context, options) {
     const input = args ?? {}
-    const refused = precheck(reg, input)
+    const refused = precheck(reg, input, options)
     if (refused !== undefined) return refused
-    const outcome = await run(reg, input, principal, signal)
+    const outcome = await run(reg, input, context.principal, context.signal)
     if (outcome.settled === SETTLED.aborted) {
       if (outcome.reason === ABORT_REASON.withdrawn) return refusalResult(CALL_CODE.toolWithdrawn)
-      if (outcome.reason === ABORT_REASON.timeout) return failed(reg, FAILURE_KIND.timeout)
+      if (outcome.reason === ABORT_REASON.timeout) return isShadow(reg) ? countLate(reg, outcome.late) : failed(reg, FAILURE_KIND.timeout)
       return refusalResult(CALL_CODE.operationFailed)
     }
-    if (outcome.settled === SETTLED.error) return failed(reg, FAILURE_KIND.threw)
-    const shaped = shape(reg, outcome.value)
+    const shaped = settledOutcome(reg, outcome)
     if (shaped.failure !== undefined) return failed(reg, shaped.failure)
     registry.count(reg.act, false)
     return shaped.result
   }
 
-  return Object.freeze({ call })
+  /**
+   * One contributed `tools/call`. `context.principal` is read only once the name resolved, so the
+   * MCP layer may pass it as a getter.
+   * @param {string} publicName
+   * @param {unknown} args the request's `arguments` (an absent one is `{}`)
+   * @param {{principal: {key: string, name: string | null}, signal?: AbortSignal}} context
+   * @returns {Promise<object | undefined>} a CallToolResult, or undefined for an unknown tool
+   */
+  async function call(publicName, args, context) {
+    const reg = registry.resolve(publicName)
+    return reg === undefined ? undefined : invoke(reg, args, context)
+  }
+
+  /**
+   * A `tools/call` of built-in name `name` through its exposed shadow (ARCH §3.2), or undefined
+   * when none is exposed (the MCP layer runs the built-in). One resolution per call, so there is no
+   * window between "is it shadowed" and "call it".
+   * @param {object} options the built-in's argument options (`advice`, `emptyArrays`)
+   */
+  async function callShadow(name, args, context, options) {
+    const reg = registry.resolveShadow(name)
+    return reg === undefined ? undefined : invoke(reg, args, context, options)
+  }
+
+  return Object.freeze({ call, callShadow })
 }

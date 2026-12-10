@@ -110,6 +110,13 @@ export interface DshConnectorSessions {
   /** session_start's K1 input schema, for a plugin tool that takes the same arguments. Frozen. */
   readonly startInput: Readonly<Record<string, unknown>>
   /**
+   * session_start's K1 success schema without `ok` (the contributed tool's data schema; the
+   * connector adds `ok`), for a plugin tool that answers what session_start answers. Frozen.
+   */
+  readonly startOutput: Readonly<Record<string, unknown>>
+  /** session_start's K1 description, for a plugin tool that extends it. */
+  readonly startDescription: string
+  /**
    * `session_start` for `principalKey` (the principal a contributed tool's call came from): the
    * same schema check, payload rules and start, and the new session is managed by that principal.
    * `afterManaged(sessionId, managed)` is awaited after the session is managed and before its first
@@ -117,7 +124,8 @@ export interface DshConnectorSessions {
    * holds from the session's first turn (the user, 2026-11-21). A throw from it is logged and the
    * start still answers. Refusals are K1 codes (`invalid-arguments`, `limit-exceeded`, …).
    * The session gets the native start's tracked-work assignment, so `session_read`'s `checkTurn`
-   * holds for it. Tool overrides (overrides.d.ts) never run here: this is not a tool call.
+   * holds for it. This is not a tool call, so a shadow of `session_start` (overrides.d.ts) never
+   * runs here: a shadow may call it without recursion.
    */
   start(input: {
     principalKey: string

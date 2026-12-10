@@ -26,6 +26,7 @@ import { createSessionTools } from '../domain/session-tools.js'
 import { createWording } from '../domain/wording.js'
 import { rootSessionOf, storedRootOf, titleOf } from '../session-info.js'
 import { DOMAIN } from './constants.js'
+import { RESULT_FIELD } from '../contrib/constants.js'
 import { LOG } from '../domain/constants.js'
 import { RefusalError, diagnosticOf, refusalDetail } from '../errors.js'
 import { argumentsRefusal } from '../schema-value/refusal.js'
@@ -43,8 +44,23 @@ function neutral(message) {
 
 const refused = (code, message) => Object.freeze(message === undefined ? { ok: false, code } : { ok: false, code, message })
 
+const START_TOOL = TOOLS.find((definition) => definition.name === TOOL.sessionStart)
 /** session_start's K1 input schema: what `dshConnectorSessions.start` takes as `args` (frozen). */
-const START_INPUT = TOOLS.find((definition) => definition.name === TOOL.sessionStart).inputSchema
+const START_INPUT = START_TOOL.inputSchema
+/**
+ * session_start's K1 success branch without `ok`: the data schema of a plugin tool that answers
+ * what session_start answers (a shadow of it, docs/design/override-name-shadowing ARCH §4.5). C-EXT
+ * adds `ok` itself and refuses a data schema that declares it.
+ */
+const START_OUTPUT = (() => {
+  const success = START_TOOL.outputSchema.oneOf.find((branch) => branch.properties[RESULT_FIELD.ok].const === true)
+  const notOk = (key) => key !== RESULT_FIELD.ok
+  return Object.freeze({
+    ...success,
+    properties: Object.freeze(Object.fromEntries(Object.entries(success.properties).filter(([key]) => notOk(key)))),
+    required: Object.freeze(success.required.filter(notOk)),
+  })
+})()
 
 /**
  * @param ctx - the connector row's context
@@ -195,6 +211,9 @@ export async function createSessionDomain(ctx, { storageDomain, readLimits, rout
       read: ({ sessionId, maxMessages, maxBytes }) => sessions.read({ sessionId, maxMessages, maxBytes }),
       stop: async ({ sessionId, reason }) => { await port.stop({ sessionId, reason }) },
       startInput: START_INPUT,
+      startOutput: START_OUTPUT,
+      // The built-in's own text, so a shadow extends it without a second copy that could drift.
+      startDescription: START_TOOL.description,
       start,
     })
     const provide = (target) => target.effect(() => target.provide(SESSIONS_SERVICE.name, service), SESSIONS_SERVICE.label)

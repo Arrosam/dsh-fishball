@@ -1,55 +1,43 @@
 /**
- * The connector's tool-override service `dshConnectorToolOverrides`
- * (docs/design/connector-tool-override; contract host-services/overrides.d.ts): a plugin wraps or
- * replaces a built-in (K1 core) tool's body. Composition only:
- * - table.js: who may override, ownership, order, the owner's view;
- * - chain.js: one call through the active overrides, with validation, isolation and loop protection;
- * - dispatch.js (C-TOOLS) calls `run` at its step 5, so the MCP contract is unchanged.
+ * The connector's tool-override service `dshConnectorToolOverrides` v2
+ * (docs/design/override-name-shadowing ARCH §2.6; contract host-services/overrides.d.ts): a plugin
+ * registers a tool under a built-in (K1 core) tool's bare name, and of all tools of that name only
+ * the last registered live one is exposed; the others, the built-in included, are not.
  *
- * `createToolOverrides({logger, disabled, timeoutMs?})` → `{service, provide, list, run, close}`.
- * K2's `dshConnectorTools` stays as frozen: this is a separate service with the same caller
- * identity (Cordis' tracker, so `this.ctx` is the caller's context).
+ * Composition only: the shadows live in the contribution registry (src/contrib, `shadows`), so a
+ * shadow has its package's identity, lifetime, quarantine and list notices; dispatch.js (C-TOOLS)
+ * lists and routes them. K2's `dshConnectorTools` stays as frozen: this is a separate service
+ * with the same caller identity (Cordis' tracker, so `this.ctx` is the caller's context).
+ *
+ * `createToolOverrides({contributions})` → `{service, provide, list}`. It has no `close`: the
+ * registry closes with `contributions.provide`'s effect.
  */
-import { HOST } from '../contrib/constants.js'
-import { createChain } from './chain.js'
+import { HOST, SHADOW } from '../contrib/constants.js'
 import { LABEL, OVERRIDES_API, SERVICE_REUSED } from './constants.js'
-import { createOverrideTable } from './table.js'
 
-export { OVERRIDES_API, OVERRIDE_MODE, OVERRIDE_REFUSAL, OVERRIDE_STATE } from './constants.js'
+export { OVERRIDES_API } from './constants.js'
+/** A row's state in the owner's view (settings state `overrides`). */
+export const OVERRIDE_STATE = SHADOW.state
 
-/**
- * @param deps.logger - `{info, warn}`
- * @param [deps.disabled] - `() => string[]`: the owner's disabled override ids, read live
- * @param [deps.timeoutMs] - one hook's bound (chain.js)
- */
-export function createToolOverrides({ logger, disabled = () => [], timeoutMs }) {
-  const table = createOverrideTable({ logger, disabled })
-  const chain = createChain({ table, logger, timeoutMs })
+/** @param deps.contributions - src/contrib's createContributions result (its `shadows`) */
+export function createToolOverrides({ contributions }) {
   let provided = false
 
   const service = Object.freeze({
     [HOST.tracker]: HOST.trackerOptions,
     apiVersion: OVERRIDES_API.version,
-    override(definition) { return table.register(this?.[HOST.trackerOptions.property], definition) },
+    register(definition) { return contributions.shadows.register(this?.[HOST.trackerOptions.property], definition) },
   })
 
   return Object.freeze({
     service,
-    /** Provides the service on the connector row's context; the table closes when the row unloads. */
+    /** Provides the service on the connector row's context (once per connector activation). */
     provide(ctx) {
       if (provided) throw new Error(SERVICE_REUSED)
       provided = true
-      table.bindHost(ctx.fiber)
-      return ctx.effect(() => {
-        const dispose = ctx.provide(OVERRIDES_API.service, service)
-        return () => {
-          table.close()
-          dispose?.()
-        }
-      }, LABEL.service)
+      return ctx.effect(() => ctx.provide(OVERRIDES_API.service, service), LABEL.service)
     },
-    list: table.list,
-    run: chain.run,
-    close: table.close,
+    /** The owner's view: per shadowed built-in name, its registrations and the built-in (ARCH §2.7). */
+    list: contributions.shadows.rows,
   })
 }

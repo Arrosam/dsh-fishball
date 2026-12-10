@@ -234,14 +234,14 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
 
     // Step 4: HTTP.
     const contributions = createContributions({ mailbox, router: routing.router, sessionExists: sessionExistsIn(ctx), onToolsChanged: () => endpoint?.toolsChanged(), logger })
-    const overrides = createToolOverrides({ logger, disabled: () => settings.read().disabledOverrides })
+    const overrides = createToolOverrides({ contributions })
     const domain = await createSessionDomain(ctx, { storageDomain, readLimits: limits, routing, stoppedByManager: sessions.stoppedByManager, logger })
     closers.push(() => domain.close())
     const quickAccess = createQuickAccess({ tokens, pairs, isHosted: hosted.isHosted, currentHosted: hosted.currentHosted })
     closers.push(tokens.onRevoked(quickAccess.revoke))
     const populate = createCoreTools({
       pairs, mailbox, managed: routing.managed, manageWork: routing.manageWork, checkCurrentTurn: routing.checkCurrentTurn,
-      domain, contributions, overrides, quickAccess, now: Date.now, logger,
+      domain, contributions, quickAccess, now: Date.now, logger,
     })
     endpoint = createMcpEndpoint({
       gate, verifier, failures, pairs, secure: facts.secure,
@@ -329,7 +329,9 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
  * in settings order, its pair state, bound id, name, `lastSeenAt` and whether it is connected
  * now; and the approval listener's status and port. No value or digest: neither reaches here.
  * C-WIRE-2 dropped `designated` with the designated agent (the user's answer q5, 2026-11-17).
- * `overrides` is the plugins' tool overrides as the owner sees them (src/overrides `list`).
+ * `overrides` is the plugins' shadows of built-in tools as the owner sees them (src/overrides `list`:
+ * per shadowed name `{tool, rows}`, rows newest first and the built-in last, each `{plugin,
+ * version, state}` or `{builtIn: true, state}`; docs/design/override-name-shadowing ARCH §2.7).
  * `phone` is the Phone card's block (src/phone `state`: Public MCP URL, trust, tunnel status).
  * Each entry's `hosted`, `sidebar` (`{show, url, source, name}`) and `agentUrl` are
  * quick-access.js `sidebar` (IMPLEMENTATION.md "Connector").

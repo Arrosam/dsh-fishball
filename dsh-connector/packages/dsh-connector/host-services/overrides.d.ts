@@ -1,74 +1,36 @@
 /**
- * `dshConnectorToolOverrides`: a plugin wraps or replaces the body of one of the connector's
- * built-in (K1 core) tools (the owner's decision, 方案 B: any built-in tool, not only
- * session_start). Provided by dsh-connector (src/overrides). Types only; the rules are
- * docs/design/connector-tool-override/README.md at the repository root.
+ * `dshConnectorToolOverrides` v2: name shadowing (the owner, 2026-12-10: a plugin tool registered
+ * under a built-in tool's name hides every other tool of that name, the built-in included; only
+ * the last registered is exposed). Provided by dsh-connector (src/overrides over the contribution
+ * registry). Types only; the rules are docs/design/override-name-shadowing/ARCH.md at the
+ * repository root.
  *
- * The MCP contract does not change: names and schemas stay K1's, the input checks run before any
- * hook, and every answer a hook produces must fit the tool's K1 output schema.
+ * v1 (wrap / replace / stages around a built-in's body) is gone: a consumer uses this service only
+ * when `apiVersion === 2` and treats any other value as the service being absent.
  */
 import type { Dispose } from './index.js'
+import type { ContributedTool } from '../tools/index.js'
 
-/** A tool's structured answer: what the MCP result's `structuredContent` carries. */
-export type ToolAnswer =
-  | ({ readonly ok: true } & Readonly<Record<string, unknown>>)
-  | ({ readonly ok: false; readonly code: string; readonly message?: string } & Readonly<Record<string, unknown>>)
-
-export interface OverrideCall {
-  /** The K1 core tool name. */
-  readonly tool: string
-  /** A copy of the arguments as they stand at this hook. */
-  readonly args: Readonly<Record<string, unknown>>
-  /** The calling principal, as a contributed tool sees it. */
-  readonly principal: { readonly key: string; readonly name: string | null }
-  /** Aborts on the hook timeout and on the client's cancel. */
-  readonly signal: AbortSignal
-}
-
-/** session_start's `afterManaged` stage: after the session is managed, before its first message. */
-export interface AfterManagedStage {
-  readonly sessionId: string
-  readonly managed: boolean
-}
-
-interface OverrideBase {
-  /** A K1 core tool name (`session_start`, `session_read`, …); contributed tools cannot be overridden. */
-  readonly tool: string
-  /** The inner points the tool's body offers; only session_start offers one, `afterManaged`. */
-  readonly stages?: { readonly afterManaged?: (input: AfterManagedStage, call: OverrideCall) => unknown }
-  /** `open` (default): a failing hook is skipped. `closed`: the call answers `operation-failed`. Stage failures never block. */
-  readonly failure?: 'open' | 'closed'
-}
-
-export interface WrapOverride extends OverrideBase {
-  /** New arguments (checked again against the tool's input schema and payload rules), or undefined to keep them. */
-  readonly before?: (args: Readonly<Record<string, unknown>>, call: OverrideCall) => unknown
-  /** A new answer (checked against the tool's output schema), or undefined to keep it. */
-  readonly after?: (answer: ToolAnswer, call: OverrideCall) => unknown
-  readonly replace?: undefined
-}
-
-export interface ReplaceOverride extends OverrideBase {
-  /**
-   * The body in place of the built-in. `next(args?)` runs the built-in once (a second call fails
-   * the replacement). Only the first enabled replacement of a tool, in namespace order, runs.
-   */
-  readonly replace: (args: Readonly<Record<string, unknown>>, call: OverrideCall, next: (args?: Readonly<Record<string, unknown>>) => Promise<ToolAnswer>) => unknown
-  readonly before?: undefined
-  readonly after?: undefined
-}
-
-export type ToolOverride = WrapOverride | ReplaceOverride
-
-export type OverrideRefusalCode = 'override-invalid' | 'override-exists' | 'contributor-unidentified' | 'registry-closed'
+export type ShadowRefusalCode =
+  'tool-invalid' | 'tool-exists' | 'contributor-unidentified' | 'namespace-reserved' | 'registry-closed'
 
 export interface DshConnectorToolOverrides {
-  readonly apiVersion: 1
+  readonly apiVersion: 2
   /**
-   * One override per plugin and tool, id `<plugin namespace>:<tool>`. It ends with the disposer,
-   * with the fiber that registered it, or with the connector. The owner can switch it off in the
-   * connector's settings (`disabledOverrides`).
-   * @throws an error whose `code` is an OverrideRefusalCode
+   * Registers `definition` under its bare name, which must be a built-in (K1 core) tool's name
+   * other than `pair` (any other name is `tool-invalid`). Of all tools registered under one name
+   * only the newest live one is exposed (`tools/list` in the built-in's slot, `tools/call` by that
+   * name); the others, the built-in included, are not. When it leaves (dispose, unload, reload,
+   * quarantine) the next newest, else the built-in, is exposed again. One live registration per
+   * plugin and name (`tool-exists`). It ends with the disposer, the fiber that registered it, or
+   * the connector.
+   *
+   * Its calls run the contributed-tool pipeline (K2 limits and quarantine, shared with the
+   * plugin's K2 tools) with these differences: no argument-bytes cap; an input refusal carries the
+   * built-in's advice; K1's refusal codes are answered as they are; a withdrawal lets running calls
+   * finish; a timeout answers `contributor-failed` but counts only if the call then fails.
+   * The connector does not check that the tool stays compatible with the built-in it shadows.
+   * @throws an error whose `code` is a ShadowRefusalCode
    */
-  override(definition: ToolOverride): Dispose
+  register(definition: ContributedTool): Dispose
 }

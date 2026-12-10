@@ -11,8 +11,6 @@
  * - `approval.port`: the approval listener's port (R-OA-20, Q-OA-7 A);
  * - `approval.dshName`: the raw base of the MCP server name and the approval page's DSH name;
  *   unset or whitespace-only uses `node:os.hostname()` (MULTI-2);
- * - `disabledOverrides`: the ids (`<plugin namespace>:<tool>`) of the plugins' tool overrides the
- *   owner switched off (docs/design/connector-tool-override "Owner control").
  * - `phone.*`: phone pairing (docs/design/connector-mcp-qr §3.3). The credentials setting is the
  *   *location* of the file `cloudflared tunnel create` wrote: the tunnel secret stays in that file
  *   and never enters the settings document (owner decision Q1, 2026-12-09).
@@ -22,6 +20,8 @@
  * switch now lives on the managing agent's side, e.g. Fishball's own setting), and
  * `requests.autoRejectIncompleteArguments` because incomplete arguments are always rejected now.
  * A stored value of any of them is ignored: the row's Schema.object keeps unknown keys, unread.
+ * `disabledOverrides` (the v1 tool overrides' owner switches) went with v1: name shadowing has no
+ * switches (docs/design/override-name-shadowing ARCH §6.2); a stored value is inert the same way.
  * C-WIRE-2 withdrew `routing.agentToken`, the designated agent (the user's answer q5, 2026-11-17:
  * "Remove agentToken entirely").
  */
@@ -29,7 +29,6 @@ export const SETTING = Object.freeze({
   tokens: Object.freeze(['tokens']),
   approvalPort: Object.freeze(['approval', 'port']),
   dshName: Object.freeze(['approval', 'dshName']),
-  disabledOverrides: Object.freeze(['disabledOverrides']),
   // Phone pairing (docs/design/connector-mcp-qr §3.3): the Public MCP URL the QR carries, the
   // cloudflared credentials file the supervised tunnel runs with, and the cloudflared program.
   publicMcpUrl: Object.freeze(['phone', 'publicMcpUrl']),

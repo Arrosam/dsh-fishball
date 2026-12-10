@@ -5,7 +5,8 @@
  *
  * Every service is a Cordis service provided in-process to plugins of the same DSH. None is
  * reachable over MCP, HTTP or from a browser, and none carries a token value. Each has
- * `apiVersion: 1`; a consumer treats any other value as the service being absent (UIM-EP-01 #5).
+ * `apiVersion: 1` except `dshConnectorToolOverrides` (`2`, name shadowing); a consumer treats any
+ * other value than the one it knows as the service being absent (UIM-EP-01 #5).
  *
  * Providers and consumers are listed once, in README.md. Values marked PROPOSED are product
  * choices: frozen as they stand (decided 3 = A), and the user may still change them.
@@ -37,7 +38,7 @@ export type {
 } from './child.js'
 export type { DshConnectorUi, UiSnapshot, UiMark, UiTarget, UiAttention, UiNotice, UiRoutes } from './ui.js'
 export type { DshConnectorSessions, PermissionDelegate, DelegatedRequest, DelegatedDescriptor, DelegateVerdict, SessionReadMessage } from './sessions.js'
-export type { DshConnectorToolOverrides, ToolOverride, WrapOverride, ReplaceOverride, OverrideCall, ToolAnswer, AfterManagedStage, OverrideRefusalCode } from './overrides.js'
+export type { DshConnectorToolOverrides, ShadowRefusalCode } from './overrides.js'
 
 import type { DshConnectorHandover } from './handover.js'
 import type { DshConnectorTokens } from './tokens.js'
