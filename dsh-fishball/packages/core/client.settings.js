@@ -5,8 +5,7 @@
  *
  * The settings redesign (docs/design/settings-redesign, approved 2026-12-06; contracts in IMPLEMENTATION.md):
  * one page, the same in both hosts (Fishball → Settings → Fishball, and Plugins → fishball-core), as five tabs:
- * - General: Fishball's model and effort, the sidebar logo with its live preview, the identity (name, id), the
- *   history size that switches Fishball to a new session;
+ * - General: Fishball's model and effort, the sidebar logo with its live preview, the identity (name, id);
  * - Connections: the DSH targets (MULTI-1: add, per target its URL, its own write-only token, Connect / Cancel /
  *   Retry, Remove; a URL change to another endpoint and a removal ask first, Q07), in a hosted child the Exposed
  *   URL with its Test and the Fishball port, the quick access URL and the client metadata URL, and the bounds on a
@@ -37,7 +36,6 @@ window.__ModuleLoader__.load({
      * - `wake`: `contracts/constants.js` `WAKE`; `highRisk`: src/asks/high-risk.js; `brand`: `SEAM_BRAND`;
      * - `toolText`: src/bridge/constants.js `TOOL_TEXT`;
      * - `noticeJournal`: src/manager/journal-limits.js `NOTICE_JOURNAL`;
-     * - `historyTrim`: src/history/config.js `HISTORY_SIZE`;
      * - `exposure`: the Quick access URL Test route (src/exposure/routes.js);
      * - `hosted`: the instance's child-side row namespace and its launch routes (IMPLEMENTATION.md, Instance).
      */
@@ -69,7 +67,6 @@ window.__ModuleLoader__.load({
         wake: Object.freeze(['wake']),
         toolText: Object.freeze(['toolText']),
         noticeJournal: Object.freeze(['noticeJournal']),
-        historyTrim: Object.freeze(['historyTrim']),
       }),
       highRiskDefault: true,
       wake: Object.freeze({
@@ -94,7 +91,6 @@ window.__ModuleLoader__.load({
         keys: 'keys', slackPercent: 'slackPercent', maxMiB: 'maxMiB',
         defaults: Object.freeze({ keys: 10000, slackPercent: 25, maxMiB: 128 }),
       }),
-      historyTrim: Object.freeze({ threshold: 'thresholdMB', defaults: Object.freeze({ thresholdMB: 50 }) }),
       brand: Object.freeze({ default: 'fishball', style: Object.freeze({ fishball: 'fishball', deepseek: 'deepseek' }) }),
       exposure: Object.freeze({ test: 'api/fishball/exposure/test' }),
       hosted: Object.freeze({
@@ -701,14 +697,6 @@ window.__ModuleLoader__.load({
           { name: J.maxMiB, k: 'fb.journalMax', rule: card.kit.rules.n1, unit: 'MiB' }] })
     }
 
-    /** HISTORY-SIZE: the manager's stored-log size above which a compaction switches it to a new session. */
-    function HistoryCard({ card }) {
-      const H = SHARED.historyTrim
-      return h(NumbersCard, { card, id: 'fb.card.history', path: SHARED.path.historyTrim, defaults: H.defaults,
-        dataset: { card: 'data-fishball-history', field: 'data-fishball-history-setting' },
-        fields: [{ name: H.threshold, k: 'fb.historyThreshold', rule: card.kit.rules.n1, unit: 'MB' }] })
-    }
-
     /**
      * SEC-M1: the bounds on a target's own tool descriptions and input schemas before Fishball's model reads them
      * (src/bridge/index.js).
@@ -876,7 +864,7 @@ window.__ModuleLoader__.load({
         h(kit.FieldError, { text: refusal })) : null
       const S = PAGE.section
       const sections = [
-        { id: S.general, key: 'fb.general', render: () => [h(ModelCard, { key: 'model', card }), h(LogoCard, { key: 'logo', card }), h(IdentityCard, { key: 'identity', card }), h(HistoryCard, { key: 'history', card })] },
+        { id: S.general, key: 'fb.general', render: () => [h(ModelCard, { key: 'model', card }), h(LogoCard, { key: 'logo', card }), h(IdentityCard, { key: 'identity', card })] },
         { id: S.connections, key: 'fb.connections', render: () => [h(ConnectionsSection, { key: 'connections', card }), h(ToolTextCard, { key: 'toolText', card })] },
         { id: S.approvals, key: 'fb.approvals', render: () => [h(ApprovalsCard, { key: 'approvals', card }), h(WakeCard, { key: 'wake', card }), h(EventsCard, { key: 'events', card }), h(JournalCard, { key: 'journal', card })] },
         { id: S.addons, key: 'fb.addons', render: ({ registry }) => renderSlot?.(addonSlot, { registry, hosted, requestRestart: () => setRestart((current) => ({ ...current, asked: true })) }) ?? null },
