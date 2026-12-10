@@ -13,13 +13,14 @@
  * opened is `failed` and changes nothing else: the QR's addresses still work.
  */
 import { diagnosticOf } from '../errors.js'
+import { sameJson } from '../same-json.js'
 import { serialChain } from '../serial.js'
 import { SILENT_LOGGER } from '../mcp/oauth/constants.js'
+import { isOnLink } from './addresses.js'
 import { LINK_STATE, LOG, MDNS, PHONE_LISTENER, QR } from './constants.js'
 
 const { u16Bytes: U16, u32Bytes: U32 } = MDNS
 const SOCKET_ERROR = PHONE_LISTENER.errorEvent
-const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 
 /** A DNS name as labels (no compression). */
 export function encodeName(name) {
@@ -119,10 +120,11 @@ export function asksFor(question, instanceId) {
 
 /**
  * @param deps.createSocket - node:dgram `createSocket`
+ * @param deps.interfaces - node:os `networkInterfaces` (read per query: the on-link check)
  * @param deps.timers - `{setTimeout, clearTimeout}`
  * @param deps.logger - `{warn}`
  */
-export function createMdnsResponder({ createSocket, timers = globalThis, logger = SILENT_LOGGER }) {
+export function createMdnsResponder({ createSocket, interfaces, timers = globalThis, logger = SILENT_LOGGER }) {
   const warn = (error) => logger.warn(LOG.format, LOG.mdnsFailed, diagnosticOf(error))
   const chain = serialChain()
   let service
@@ -144,10 +146,12 @@ export function createMdnsResponder({ createSocket, timers = globalThis, logger 
     const opened = createSocket({ type: MDNS.socketType, reuseAddr: true })
     // RFC 6762: a QU question (or a query from a port other than 5353) is answered to the asker
     // directly; others on the group. The shared PTR answer waits a random 20–120 ms (§6), so many
-    // responders do not answer in the same instant.
+    // responders do not answer in the same instant. Only a query from the local link is answered
+    // (RFC 6762 §11): a unicast query from elsewhere would make this a reflector and hand the
+    // instance id and every LAN address to an off-link asker.
     opened.on(MDNS.messageEvent, (packet, from) => {
       const current = service
-      if (current === undefined || socket !== opened) return
+      if (current === undefined || socket !== opened || !isOnLink(from?.address, interfaces())) return
       const asked = questionsOf(packet).filter((question) => asksFor(question, current.instanceId))
       if (asked.length === 0) return
       const unicast = from?.port !== MDNS.port || asked.some((question) => question.unicast)

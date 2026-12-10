@@ -6,19 +6,22 @@
  * this instance's key) and is handed to the phone listener as one more connection (`accept`), so
  * Cloudflare relays only ciphertext and every rule of the LAN path applies unchanged.
  *
- * `createTunnelOrigin({createServer, instanceId, accept, timers})` → `{listen(), port(), close()}`.
+ * `createTunnelOrigin({createServer, instanceId, accept, timers})` → `{listen(), port(), service(), close()}`.
+ * Each accepted stream carries the phone's own address as `remoteAddress` (the edge's
+ * TUNNEL_ORIGIN.clientAddressHeader), as a TCP socket would, so the token and MCP endpoints' per-address
+ * limits keep every Internet caller apart.
  */
 import { createHash } from 'node:crypto'
+import { isIP } from 'node:net'
 import { Duplex } from 'node:stream'
 import { HTTP_STATUS } from '../../mcp-schema/index.js'
 import { URL_BASE } from '../mcp/http/constants.js'
-import { TUNNEL_ORIGIN, WEBSOCKET } from './constants.js'
+import { SOCKET_TIMEOUT, TUNNEL_ORIGIN, WEBSOCKET } from './constants.js'
+import { listenOn } from './listen.js'
 
 const OP = WEBSOCKET.opcode
 const EMPTY = Buffer.alloc(0)
-const U16_BYTES = 2
-const U64_BYTES = 8
-const SHORT_HEAD = 2
+const { u16Bytes: U16_BYTES, u64Bytes: U64_BYTES, shortHeadBytes: SHORT_HEAD } = WEBSOCKET
 
 /** `Sec-WebSocket-Accept` for a client key (RFC 6455 §4.2.2). */
 export const acceptKeyOf = (key) => createHash(WEBSOCKET.acceptHash).update(key + WEBSOCKET.guid).digest(WEBSOCKET.keyEncoding)
@@ -93,13 +96,19 @@ const closePayload = (code) => {
  * An upgraded socket as a byte Duplex: data frames (binary and their continuations) are pushed as
  * received, written chunks go out as binary frames (the socket's own write callback gives the
  * backpressure), a ping is answered, a close is echoed, anything else (text, unknown opcodes,
- * malformed frames) closes with its code. Never destroyed with an error: the TLS layer above sees an
- * ordinary end, as for a dropped LAN socket.
+ * malformed frames, a continuation with no message started or a new message before the last one
+ * finished, RFC 6455 §5.4) closes with its code. A peer silent through WEBSOCKET.idlePingIntervals
+ * pings is dropped. Never destroyed with an error: the TLS layer above sees an ordinary end, as for
+ * a dropped LAN socket.
  */
 export function webSocketStream(socket, timers = globalThis) {
   let pending = EMPTY
   let closing = false
   let pinger
+  /** Whether a fragmented data message is open (its last frame had FIN clear). */
+  let inMessage = false
+  /** Ping ticks since the peer last sent anything. */
+  let silentTicks = 0
   const send = (opcode, payload, done) => socket.write(encodeFrame(opcode, payload), done)
 
   const stream = new Duplex({
@@ -131,6 +140,9 @@ export function webSocketStream(socket, timers = globalThis) {
 
   function onFrame(frame) {
     if (frame.opcode === OP.binary || frame.opcode === OP.continuation) {
+      // A continuation must continue an open message, and a new message must not start inside one.
+      if ((frame.opcode === OP.continuation) !== inMessage) return finish(closePayload(WEBSOCKET.closeCode.protocol))
+      inMessage = !frame.fin
       if (!stream.push(frame.payload)) socket.pause()
     } else if (frame.opcode === OP.ping) send(OP.pong, frame.payload)
     // The peer's close is echoed with its code (or none; an unsendable one becomes a protocol error).
@@ -140,6 +152,7 @@ export function webSocketStream(socket, timers = globalThis) {
 
   socket.on(TUNNEL_ORIGIN.dataEvent, (chunk) => {
     if (closing) return
+    silentTicks = 0
     pending = pending.length === 0 ? chunk : Buffer.concat([pending, chunk])
     while (!closing && pending.length > 0) {
       const frame = decodeFrame(pending)
@@ -151,7 +164,13 @@ export function webSocketStream(socket, timers = globalThis) {
   })
   socket.once(TUNNEL_ORIGIN.endEvent, () => stream.push(null))
   socket.once(TUNNEL_ORIGIN.closeEvent, () => stream.destroy())
-  pinger = timers.setInterval(() => { if (!closing) send(OP.ping, EMPTY) }, WEBSOCKET.pingIntervalMs)
+  pinger = timers.setInterval(() => {
+    if (closing) return
+    // A dead peer gets no close handshake: it would never answer it.
+    if (silentTicks >= WEBSOCKET.idlePingIntervals) return stream.destroy()
+    silentTicks += 1
+    send(OP.ping, EMPTY)
+  }, WEBSOCKET.pingIntervalMs)
   pinger?.unref?.()
   return stream
 }
@@ -172,24 +191,43 @@ function refusalOf(req, instanceId) {
   const key = req.headers[H.key]
   const keyOk = typeof key === 'string' && Buffer.from(key, WEBSOCKET.keyEncoding).length === WEBSOCKET.keyBytes
   const ok = req.method === WEBSOCKET.getMethod && listHas(req.headers[H.upgrade], WEBSOCKET.upgradeToken)
-    && req.headers[H.version] === WEBSOCKET.version && keyOk
+    && req.headers[H.version] === WEBSOCKET.version && keyOk && clientAddressOf(req) !== undefined
   return ok ? undefined : WEBSOCKET.refusal.badRequest
+}
+
+/**
+ * The phone's address as Cloudflare's edge reports it (TUNNEL_ORIGIN.clientAddressHeader), or
+ * undefined when it is absent or not an IP address. An upgrade without one is refused: the edge
+ * always sets it, and a stream without its own address would fall back into the one bucket every
+ * tunnel caller shares (all arrive from cloudflared on loopback).
+ */
+function clientAddressOf(req) {
+  const value = req.headers[TUNNEL_ORIGIN.clientAddressHeader]
+  return typeof value === 'string' && isIP(value) !== TUNNEL_ORIGIN.notAnIp ? value : undefined
 }
 
 /**
  * @param deps.createServer - node:http `createServer`
  * @param deps.instanceId - this instance's id (the only `id` accepted)
- * @param deps.accept - `(duplex) => void`: hands a phone's stream to the phone listener
+ * @param deps.accept - `(duplex) => void`: hands a phone's stream (with `remoteAddress`) to the phone listener
  * @param deps.timers - `{setInterval, clearInterval}` (the keep-alive pings)
  */
 export function createTunnelOrigin({ createServer, instanceId, accept, timers = globalThis }) {
   /** Upgraded sockets, destroyed when the origin closes (a WebSocket would keep `close()` waiting). */
   const sockets = new Set()
+  /** Connections not (yet) upgraded: capped and timed out, so silent strangers cannot pile them up. */
+  const plain = new Set()
   let bound = null
   const server = createServer((req, res) => {
     // Plain requests are never served: the tunnel publishes only the WebSocket path.
     res.statusCode = HTTP_STATUS.notFound
     res.end()
+  })
+  server.on(TUNNEL_ORIGIN.connectionEvent, (socket) => {
+    if (plain.size >= TUNNEL_ORIGIN.maxPlainConnections) return socket.destroy()
+    plain.add(socket)
+    socket.setTimeout(TUNNEL_ORIGIN.plainIdleTimeoutMs, () => socket.destroy())
+    socket.once(TUNNEL_ORIGIN.closeEvent, () => plain.delete(socket))
   })
   server.on(TUNNEL_ORIGIN.upgradeEvent, (req, socket, head) => {
     // Node drops its own socket error listener on 'upgrade': without one, a peer that resets during
@@ -197,22 +235,24 @@ export function createTunnelOrigin({ createServer, instanceId, accept, timers = 
     socket.on(TUNNEL_ORIGIN.errorEvent, () => {})
     const refusal = sockets.size >= TUNNEL_ORIGIN.maxSockets ? WEBSOCKET.refusal.busy : refusalOf(req, instanceId)
     if (refusal !== undefined) return refuse(socket, refusal)
+    // Now a WebSocket: the plain rules end, the WebSocket's own idle rule takes over.
+    plain.delete(socket)
+    socket.setTimeout(SOCKET_TIMEOUT.none)
     socket.write(WEBSOCKET.switching + acceptKeyOf(req.headers[WEBSOCKET.header.key]) + WEBSOCKET.headEnd)
     if (head?.length > 0) socket.unshift(head)
     sockets.add(socket)
     socket.once(TUNNEL_ORIGIN.closeEvent, () => sockets.delete(socket))
-    accept(webSocketStream(socket, timers))
+    const stream = webSocketStream(socket, timers)
+    stream.remoteAddress = clientAddressOf(req)
+    accept(stream)
   })
 
   return Object.freeze({
     /** Listens on a loopback port the OS picks; resolves it, or rejects with the listen error. */
-    listen: () => new Promise((resolve, reject) => {
-      const failed = (error) => { server.off(TUNNEL_ORIGIN.listeningEvent, done); reject(error) }
-      const done = () => { server.off(TUNNEL_ORIGIN.errorEvent, failed); bound = server.address().port; resolve(bound) }
-      server.once(TUNNEL_ORIGIN.errorEvent, failed)
-      server.once(TUNNEL_ORIGIN.listeningEvent, done)
-      server.listen(TUNNEL_ORIGIN.anyPort, TUNNEL_ORIGIN.bindHost)
-    }),
+    listen: async () => {
+      bound = await listenOn(server, TUNNEL_ORIGIN.anyPort, TUNNEL_ORIGIN.bindHost)
+      return bound
+    },
     /** The bound port, or null. */
     port: () => bound,
     /** The cloudflared ingress service for the bound port (`http://127.0.0.1:<port>`). */

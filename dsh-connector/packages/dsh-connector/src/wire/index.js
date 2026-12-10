@@ -296,22 +296,20 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
     let phone
     const syncPhone = () => { phone?.sync().catch((error) => logger.warn(LOG.format, LOG.phoneSyncFailed, diagnosticOf(error))) }
     const codes = createPairingCodes({ onChange: syncPhone })
-    // The QR redemption (docs/design/connector-mcp-qr §5.3) and the zero-config code exchange
-    // (zero-config-pairing.md §5), both on the token endpoint's own pipeline; the exchange is served
-    // only by the phone listener.
+    // The zero-config code exchange (zero-config-pairing.md §5) on the token endpoint's own pipeline,
+    // served only by the phone listener; it runs the phone redemption (docs/design/connector-mcp-qr §5.3).
     const redemption = createPhoneRedemption({ tokenStore: oauthStore, tokenRegistry: tokens, pairStore: pairs })
-    const ticketRoute = tokenEndpoint.formRoute(PATHS.ticket, redemption)
     const exchangeRoute = tokenEndpoint.formRoute(PATHS.pairExchange, createPairingExchange({
-      codes, tokens, pairs, redemption, removeToken: settings.writer.removeToken, logger,
+      codes, tokens, redemption, removeToken: settings.writer.removeToken, logger,
     }))
     phoneLink = createPhoneLink({
-      identity: phoneIdentity, createServer: https.createServer, marks, interfaces: networkInterfaces,
+      identity: phoneIdentity, createServer: https.createServer, createHttpServer: http.createServer, marks, interfaces: networkInterfaces,
       routes: new Map([
         [PATHS.mcp, endpoint.handler],
         [PATHS.token, tokenEndpoint.grantRoute(PATHS.token, [GRANT.clientCredentials]).handler],
         [PATHS.pairExchange, exchangeRoute.handler],
       ]),
-      mdns: createMdnsResponder({ createSocket, logger }),
+      mdns: createMdnsResponder({ createSocket, interfaces: networkInterfaces, logger }),
       createOrigin: (options) => createTunnelOrigin({ createServer: http.createServer, ...options }),
       facts: Object.freeze({ approvalPort, now: facts.now }), logger,
     })
@@ -325,7 +323,7 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
     closers.push(settings.onChange(syncPhone))
     syncPhone()
 
-    for (const route of [...tokenEndpoint.routes, ticketRoute, Object.freeze({ kind: ROUTE_KIND, path: PATHS.mcp, handler: endpoint.handler })]) {
+    for (const route of [...tokenEndpoint.routes, Object.freeze({ kind: ROUTE_KIND, path: PATHS.mcp, handler: endpoint.handler })]) {
       closers.push(webServer.register(route))
     }
 

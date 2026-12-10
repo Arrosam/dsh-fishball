@@ -5,20 +5,25 @@
  * - LAN: bound on all IPv4 interfaces at the stored port (the OS picks the first; a taken port is
  *   replaced and stored), announced over mDNS, addresses re-read every PHONE_LISTENER.addressRefreshMs;
  * - Internet: a loopback tunnel origin (./tunnel-origin.js) that the supervised Cloudflare tunnel
- *   publishes; each phone WebSocket it accepts is fed to the same server.
+ *   publishes; each phone WebSocket it accepts is TLS-terminated here with the same key and fed to a
+ *   plain HTTP server with the same routes. The link does the TLS itself, rather than injecting the
+ *   stream into the HTTPS server, because only then does it hold the TLS socket and can give it the
+ *   stream's per-client `remoteAddress`: Node's TLS server keeps no link from its socket to an
+ *   injected Duplex, and every tunnel caller would share one address in the per-address limits.
  *
  * `createPhoneLink(deps)` → `{configure(plan | undefined), endpoints(), gate(), identity(), origin(), status(), close()}`;
  * `plan` = `{mode, tunnelHost}` (tunnelHost: a usable tunnel hostname or null). Every change runs on one serial chain.
  */
-import { Socket } from 'node:net'
+import { TLSSocket, createSecureContext } from 'node:tls'
 import { HTTP_STATUS } from '../../mcp-schema/index.js'
 import { diagnosticOf } from '../errors.js'
 import { URL_BASE } from '../mcp/http/constants.js'
 import { SILENT_LOGGER } from '../mcp/oauth/constants.js'
 import { serialChain } from '../serial.js'
 import { lanAddresses } from './addresses.js'
-import { ENDPOINT_TYPE, LINK_STATE, LOG, MODE_USES, PHONE_LISTENER, QR, TUNNEL_ORIGIN } from './constants.js'
+import { ENDPOINT_TYPE, LINK_STATE, LOG, MODE_USES, PHONE_LISTENER, QR, SOCKET_TIMEOUT, TUNNEL_ORIGIN } from './constants.js'
 import { phoneGateFor } from './gate.js'
+import { listenOn } from './listen.js'
 
 const sameList = (a, b) => a.length === b.length && a.every((value, index) => value === b[index])
 const NO_ADDRESSES = Object.freeze([])
@@ -32,7 +37,8 @@ function routeOf(routes, url) {
 
 /**
  * @param deps.identity - ./identity.js store (`load`, `savePort`)
- * @param deps.createServer - node:https `createServer`
+ * @param deps.createServer - node:https `createServer` (the LAN bind)
+ * @param deps.createHttpServer - node:http `createServer` (tunnel streams, after the link's own TLS)
  * @param deps.routes - `Map<path, (req, res) => void>`: the only paths served (design §3.1)
  * @param deps.marks - ./gate.js `createRequestMarks()`
  * @param deps.interfaces - node:os `networkInterfaces`
@@ -40,13 +46,16 @@ function routeOf(routes, url) {
  * @param deps.createOrigin - `({instanceId, accept}) => tunnel origin` (./tunnel-origin.js)
  * @param deps.facts - `{approvalPort, now}` for the phone gate
  */
-export function createPhoneLink({ identity: identityStore, createServer, routes, marks, interfaces, mdns, createOrigin, facts, timers = globalThis, logger = SILENT_LOGGER }) {
+export function createPhoneLink({ identity: identityStore, createServer, createHttpServer, routes, marks, interfaces, mdns, createOrigin, facts, timers = globalThis, logger = SILENT_LOGGER }) {
   const chain = serialChain()
   let identity
   let server
+  /** The HTTP server of tunnel streams (TLS already done by `accept`) and their TLS context. */
+  let streamServer
+  let secureContext
   let mode = null
   let lan = lanAt(LINK_STATE.off)
-  /** Sockets the LAN bind accepted (tunnel streams are Duplexes, not sockets), ended when the bind closes. */
+  /** Sockets the LAN bind accepted, ended when the bind closes. */
   const lanSockets = new Set()
   /** The bound tunnel origin and the hostname it is published on: `{origin, host}` or undefined. */
   let internet
@@ -65,24 +74,21 @@ export function createPhoneLink({ identity: identityStore, createServer, routes,
     route(req, res)
   }
 
-  function makeServer() {
-    const made = createServer({ key: identity.key, cert: identity.cert }, dispatch)
-    made.on(PHONE_LISTENER.connectionEvent, (socket) => {
-      if (!(socket instanceof Socket)) return
+  function makeServers() {
+    const credentials = { key: identity.key, cert: identity.cert }
+    server = createServer(credentials, dispatch)
+    server.maxConnections = PHONE_LISTENER.maxConnections
+    server.on(PHONE_LISTENER.connectionEvent, (socket) => {
       lanSockets.add(socket)
       socket.once(PHONE_LISTENER.closeEvent, () => lanSockets.delete(socket))
     })
-    return made
+    streamServer = createHttpServer(dispatch)
+    // A request arrived: the stream is in use (an MCP listen stream may then stay quiet for long).
+    streamServer.on(PHONE_LISTENER.requestEvent, (req) => req.socket.setTimeout(SOCKET_TIMEOUT.none))
+    secureContext = createSecureContext(credentials)
   }
 
-  /** Listens on `port`; resolves the bound port or rejects with the listen error. */
-  const listen = (port) => new Promise((resolve, reject) => {
-    const failed = (error) => { server.off(PHONE_LISTENER.listeningEvent, bound); reject(error) }
-    const bound = () => { server.off(PHONE_LISTENER.errorEvent, failed); resolve(server.address().port) }
-    server.once(PHONE_LISTENER.errorEvent, failed)
-    server.once(PHONE_LISTENER.listeningEvent, bound)
-    server.listen(port, PHONE_LISTENER.bindHost)
-  })
+  const listen = (port) => listenOn(server, port, PHONE_LISTENER.bindHost)
 
   /**
    * Stops listening on the LAN. Its open connections (an MCP listen stream lives an hour) are ended
@@ -152,24 +158,40 @@ export function createPhoneLink({ identity: identityStore, createServer, routes,
     internet = Object.freeze({ origin, host })
   }
 
-  /** Hands a tunnel stream to the server; one that arrives after the server is gone is ended. */
+  /**
+   * Takes a tunnel stream: runs the server side of its TLS with the instance key, then hands the TLS
+   * socket, carrying the stream's `remoteAddress` (the phone's address, ./tunnel-origin.js), to the
+   * stream server. A stream silent for PHONE_LISTENER.tunnelHandshakeTimeoutMs before its handshake
+   * is done is dropped; one that arrives after the servers are gone is ended.
+   */
   function accept(duplex) {
-    if (server === undefined) duplex.destroy()
-    else server.emit(PHONE_LISTENER.connectionEvent, duplex)
+    if (streamServer === undefined) return duplex.destroy()
+    const target = streamServer
+    const secure = new TLSSocket(duplex, { isServer: true, secureContext })
+    // An own property shadows net.Socket's `remoteAddress` getter, which knows no address for a Duplex.
+    Object.defineProperty(secure, PHONE_LISTENER.remoteAddressField, { value: duplex.remoteAddress, enumerable: true })
+    const drop = () => { secure.destroy(); duplex.destroy() }
+    secure.on(PHONE_LISTENER.errorEvent, drop)
+    // Cleared by the stream server's first request (makeServers): a server that never listens runs
+    // none of Node's header and request timers, so this is the only bound before a request.
+    secure.setTimeout(PHONE_LISTENER.tunnelHandshakeTimeoutMs, drop)
+    secure.once(PHONE_LISTENER.secureEvent, () => target.emit(PHONE_LISTENER.connectionEvent, secure))
   }
 
   async function stop() {
     await closeInternet()
     await unbindLan()
     server?.closeAllConnections?.()
+    streamServer?.closeAllConnections?.()
     server = undefined
+    streamServer = undefined
     mode = null
   }
 
   async function apply(plan) {
     if (plan === undefined) return stop()
     identity ??= await identityStore.load()
-    server ??= makeServer()
+    if (server === undefined) makeServers()
     mode = plan.mode
     if (MODE_USES.lan.includes(plan.mode)) {
       try { await bindLan() } catch (error) {

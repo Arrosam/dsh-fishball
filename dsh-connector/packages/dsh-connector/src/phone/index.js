@@ -11,7 +11,7 @@
  * - `sync()`: the phone link is open while an **enabled phone entry** exists or a code can still be
  *   used, in the connection mode's shape (design §3.1, §6.3); then the one supervised cloudflared runs
  *   the rules that are wanted: the tunnel origin's WebSocket path (Internet path, design §6) and M3's
- *   paths. C-WIRE calls it after every settings change (every token list change included) and when a
+ *   paths (only in a mode with the Internet path: Same Wi-Fi publishes nothing). C-WIRE calls it after every settings change (every token list change included) and when a
  *   code expires;
  * - `pair()`: **Pair phone**, always available (design §2): opens the link, issues a one-time code
  *   and draws QR v2: `{ok: true, pairingId, payload, svg, expiresAt, endpoints, dshName}`; or
@@ -24,7 +24,7 @@ import { join } from 'node:path'
 import { HOSTS, PATHS } from '../../mcp-schema/index.js'
 import { diagnosticOf } from '../errors.js'
 import {
-  CONNECTION_MODE, HOME_PREFIX, LINK_STATE, LOG, ORIGIN_SERVICE, PAIR_FAILED, PAIR_REFUSAL, READY_REASON, TUNNEL, TUNNEL_LINK_STATE, TUNNEL_ORIGIN,
+  CONNECTION_MODE, HOME_PREFIX, LINK_STATE, LOG, MODE_USES, ORIGIN_SERVICE, PAIR_FAILED, PAIR_REFUSAL, READY_REASON, TUNNEL, TUNNEL_LINK_STATE, TUNNEL_ORIGIN,
 } from './constants.js'
 import { parsePublicMcpUrl, settingText, tunnelHostnameOf } from './public-url.js'
 import { loadQrRenderer, pairingPayload } from './qr.js'
@@ -43,13 +43,13 @@ export { createPhoneLink } from './link.js'
 export { createRequestMarks, phoneAwareGate } from './gate.js'
 
 /**
- * The exact paths the tunnel publishes (design §3.2): the MCP endpoint, the token endpoint, the QR
- * redemption, the two metadata documents. Nothing else of DSH's listener is reachable on the public host.
+ * The exact paths M3's rule publishes (design §3.2): the MCP endpoint, the token endpoint, the two
+ * metadata documents. Nothing else of DSH's listener is reachable on the public host. (QR v1's
+ * redemption path, PATHS.ticket, is no longer served.)
  */
 export const PHONE_PATHS = Object.freeze([
   PATHS.mcp,
   PATHS.token,
-  PATHS.ticket,
   PATHS.protectedResourcePrefix + PATHS.mcp,
   PATHS.authorizationServerPrefix + PATHS.issuer,
 ])
@@ -101,10 +101,12 @@ export function createPhone({ readSettings, tokens, hostTrust, listener, tunnel,
    * M3's rule (README §3.2): its paths on the Public MCP URL's host to DSH's listener. Kept while the
    * link is wanted (not only once an entry exists, as M3 had it): every rule runs in one cloudflared and
    * a plan change restarts it, so the entry the pairing exchange makes must not change the plan and
-   * drop the phone's first tunnel session.
+   * drop the phone's first tunnel session. Never in a mode without the Internet path (owner
+   * 2026-12-11, M2: Same Wi-Fi turns the public exposure off completely): DSH's own listener is then
+   * not published at all, even with an older Public MCP URL and credentials file still set.
    */
   function m3Rules(now) {
-    if (!now.url.valid || !linkWanted()) return []
+    if (!now.url.valid || !linkWanted() || !MODE_USES.relay.includes(linkPlan().mode)) return []
     const current = listener()
     return [Object.freeze({ hostname: now.url.hostname, paths: PHONE_PATHS, service: originService(current), tls: current.secure === true })]
   }

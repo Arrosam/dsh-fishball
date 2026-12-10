@@ -7,24 +7,7 @@
  * random serial and the signature.
  */
 import { createHash, randomBytes, sign } from 'node:crypto'
-import { IDENTITY } from './constants.js'
-
-/** DER tags and object identifiers (X.690, RFC 5280, RFC 5758). */
-const DER = Object.freeze({
-  integer: 0x02, bitString: 0x03, oid: 0x06, utf8String: 0x0c, utcTime: 0x17, generalizedTime: 0x18, sequence: 0x30, set: 0x31,
-  explicitVersion: 0xa0, version3: 2, longLengthFlag: 0x80, shortLengthMax: 0x7f, byteBits: 8, byteMask: 0xff,
-  signBit: 0x80, positiveMask: 0x7f, noUnusedBits: 0,
-  /** A serial's first byte is set into 0x40–0x7f: positive and non-zero, so its INTEGER is minimal DER (strict parsers such as BoringSSL refuse a needless leading zero). */
-  serialFirstBit: 0x40,
-  oidEcdsaSha256: '2a8648ce3d040302',
-  oidCommonName: '550403',
-  hex: 'hex',
-  /** YYYYMMDDHHMMSSZ: ISO without separators and fraction; UTCTime drops the century (RFC 5280 §4.1.2.5: UTCTime through 2049). */
-  isoStrip: /[-:T]|\.\d+/g,
-  centuryChars: 2,
-  pemLabel: 'CERTIFICATE',
-  pemLineChars: 64,
-})
+import { DER, IDENTITY } from './constants.js'
 
 function lengthOf(n) {
   if (n <= DER.shortLengthMax) return Buffer.from([n])
@@ -42,7 +25,11 @@ const oid = (hex) => tlv(DER.oid, Buffer.from(hex, DER.hex))
 const integer = (bytes) => tlv(DER.integer, bytes[0] & DER.signBit ? Buffer.concat([Buffer.alloc(1), bytes]) : bytes)
 const name = (commonName) => sequence(tlv(DER.set, sequence(oid(DER.oidCommonName), tlv(DER.utf8String, Buffer.from(commonName)))))
 const generalizedTime = (text) => tlv(DER.generalizedTime, Buffer.from(text))
-const utcTime = (date) => tlv(DER.utcTime, Buffer.from(date.toISOString().replace(DER.isoStrip, '').slice(DER.centuryChars)))
+/** A validity date in the type RFC 5280 §4.1.2.5 requires for its year. */
+function validityTime(date) {
+  const text = date.toISOString().replace(DER.isoStrip, '')
+  return date.getUTCFullYear() <= DER.utcTimeLastYear ? tlv(DER.utcTime, Buffer.from(text.slice(DER.centuryChars))) : generalizedTime(text)
+}
 
 /** PEM armour of a DER certificate (RFC 7468). */
 function pemOf(der) {
@@ -66,7 +53,7 @@ export function selfSignedCertificate({ privateKey, publicKey }, now) {
     algorithm,
     subject,
     // notBefore a day early, so a phone whose clock is behind still sees a valid range.
-    sequence(utcTime(new Date(now.getTime() - IDENTITY.backdateMs)), generalizedTime(IDENTITY.notAfter)),
+    sequence(validityTime(new Date(now.getTime() - IDENTITY.backdateMs)), generalizedTime(IDENTITY.notAfter)),
     subject,
     publicKey.export(IDENTITY.spkiExport),
   )

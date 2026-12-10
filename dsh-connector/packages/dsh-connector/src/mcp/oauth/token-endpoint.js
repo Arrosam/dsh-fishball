@@ -167,7 +167,7 @@ function createKeyedQueue() {
  * @returns `{register(handler), formRoute(path, handler), grantRoute(path, grantTypes), handleToken(req, res), handleProtectedResource(req, res),
  *   handleAuthorizationServer(req, res), routes}`: `register` is the K1b `GrantRegistry`; `routes`
  *   are the three DSH `WebRoute`s (exact) for `webServer.register`; `formRoute` builds one more
- *   route on the same pipeline with a fixed handler (the phone redemption).
+ *   route on the same pipeline with a fixed handler (the pairing exchange).
  */
 export function createTokenEndpoint({ gate, failureLimiter, tokenStore, tokenRegistry, pairStore, secure, approvalOrigin, now, logger = SILENT_LOGGER }) {
   const handlers = new Map()
@@ -308,8 +308,8 @@ export function createTokenEndpoint({ gate, failureLimiter, tokenStore, tokenReg
   const handleToken = guarded(serveForm(grantHandlerOf))
 
   /**
-   * Another form route on this pipeline with one fixed handler (the phone redemption at
-   * PATHS.ticket, docs/design/connector-mcp-qr §5.3): the same gate on the `token` surface, form
+   * Another form route on this pipeline with one fixed handler (the pairing exchange at
+   * PATHS.pairExchange, zero-config-pairing.md §5): the same gate on the `token` surface, form
    * rules, client authentication, limits and queue, so the rules are written once. The handler
    * answers a K1b GrantResult; it is not a grant type and is never advertised.
    * @returns a DSH `WebRoute` (exact) for `webServer.register`

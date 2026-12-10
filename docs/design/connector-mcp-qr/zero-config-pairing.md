@@ -52,6 +52,7 @@ A second HTTPS server owned by the connector, **separate from DSH's web listener
 | Handlers | The very same route handlers DSH's listener runs (one MCP endpoint, one token pipeline: limits, failure limiter, presence, sessions are shared). Only the Host rule differs (§3.3) |
 | Bind | `0.0.0.0` (all IPv4 interfaces) while the connection mode includes the LAN; the port is chosen by the OS on first use and then kept (stored with the identity) so a saved phone keeps finding it; if it is taken later a new one is chosen and stored |
 | TLS | Always. Self-signed certificate (§3.2). Also satisfies Android 9+’s ban on cleartext HTTP |
+| Connections | At most 32 LAN sockets at once (far above one phone's racing attempts plus its MCP stream) |
 | Opens | When **Pair phone** is pressed (the press is the owner’s consent), before the QR is drawn |
 | Stays open | While an enabled phone token exists or a pairing code is still valid |
 | Closes | When the last phone token is switched off or deleted and no code is pending; on connector unload |
@@ -76,7 +77,11 @@ listener the connector instead accepts, automatically:
 - `<each current LAN IPv4>:<listener port>` (exact authority), and
 - `<instance id>.fishball.invalid` (the virtual host used inside the tunnel, §6; `.invalid` is reserved and never resolves).
 
-Loopback names also pass (the shared gate’s rule); only this computer can dial them.
+Loopback names also pass (the shared gate’s rule). This is **not** access control: the gate only reads the
+`Host` header, which any LAN client can set to `localhost`. The Host rule is a fence against DNS rebinding
+(a browser page whose name was re-pointed at this computer sends its own name); access is the bearer token
+or the pairing code, over pinned TLS. A request the phone listener marked while its gate is already gone
+(the listener just closed) is refused 403, never judged by DSH’s own gate.
 
 The rule applies only to requests that arrived on the phone listener (they are marked by the listener itself,
 not by any header a client could forge), so DSH’s own listener keeps its rule. `Origin` is still refused
@@ -105,6 +110,9 @@ It announces on start and after an address change, answers queries (QU questions
 port other than 5353 unicast to the asker, others on the group after a random 20–120 ms), and says
 goodbye (TTL 0) on close. Known simplifications: every answer lists the A records of all interfaces,
 and an address change re-announces the whole service (goodbye, then announce) rather than only its A records.
+Only queries from the local link are answered (RFC 6762 §11): the asker's address must be inside the subnet
+of one of this computer's non-internal IPv4 interfaces; anything else is ignored, so the responder is no
+reflector and tells no off-link asker the instance id or the LAN addresses.
 mDNS is **only for re-discovery** after a DHCP change (Android `NsdManager`); the QR never carries a `.local`
 name, because Android resolves those inconsistently. An mDNS failure (port 5353 unavailable) is reported in
 the state and does not stop the listener.
@@ -149,14 +157,15 @@ exchange.
 
 `POST /api/agent/oauth/pair`, `application/x-www-form-urlencoded`, **only on the phone listener** (LAN or tunnel),
 run on the token endpoint’s pipeline (gate, form rules, limits, failure limiter, per-key queue), like M3’s
-redemption.
+redemption (whose own public route, `/api/agent/oauth/ticket`, went with QR v1: it is no longer registered
+on DSH’s listener nor published through the tunnel; the exchange runs the redemption internally).
 
 | Step | Rule |
 |---|---|
 | Form | `client_id` = the phone’s new agent id (`fbm-<random>`, 1–64 of `[A-Za-z0-9_-]`), `code` = the QR’s code |
 | No code / no valid id | 400 `invalid_request` / 401 `invalid_client`, not counted |
 | Unknown, expired or used code | 400 `invalid_grant`, **counted** by the failure limiter (a guess) |
-| id already held by another agent of this DSH | 400 `invalid_grant` (`id-taken`), not counted; the code is put back, still usable. Judged after the code, so only a code holder learns whether an id exists |
+| id already held by another agent of this DSH | 400 `invalid_grant` (`id-taken`), not counted; the entry made for the attempt is removed and the code put back, still usable. Judged by the pair store when it binds the id (the one source of truth, so two exchanges racing for one id get one success and one `id-taken`, never a 500), after the code, so only a code holder learns whether an id exists |
 | Valid code | The code is used up **at once** (before any await: a race has one winner) and is *in flight* until the exchange settles (the listener stays open; its expiry no longer removes it); a phone token entry **Fishball Mobile** is created (so no entry exists for a QR nobody scanned), the id is bound to it as a machine pair, and an access token is issued exactly as `client_credentials` issues one |
 | Success | 200, `no-store`: `access_token`, `token_type`, `expires_in`, `scope`, `client_id`, `name`, `mcp_url`, and **`client_secret`** = the long-term `dsht_` token, returned this once over the pinned TLS |
 | A failure after the entry was made | The entry is removed again; 500 |
@@ -196,9 +205,9 @@ phone ──wss://<tunnel host>/v1/connect?id=<id>──▶ Cloudflare edge ─�
 |---|---|
 | Tunnel | A Cloudflare **named** tunnel of the owner's (§6.4), run by the connector's existing cloudflared supervisor (M3 README §3.2: backoff, stop on unload, killed at host exit) with a generated config. The owner's `~/.cloudflared/config.yml` is never read or written |
 | Ingress | `hostname: <tunnel host>`, `path: ^(/v1/connect)$` → `http://127.0.0.1:<origin port>`; everything else `http_status:404`. (M3's Public MCP URL rule, if set, is a second rule in the same config while the link is wanted, so the entry a pairing creates never changes the plan and restarts cloudflared under the new phone; O1) |
-| Tunnel origin | A connector-owned HTTP server on **127.0.0.1 only** (port chosen by the OS; the generated config follows it). Accepts only a WebSocket upgrade (RFC 6455, version 13) of `GET /v1/connect?id=<this instance id>` **without an `Origin` header**; anything else: 404 / 400 / 403; at most 32 WebSockets at once (then 503). No HTTP route is served |
-| Stream | Binary (and continuation) frames are one byte stream (message boundaries mean nothing to TLS); ping is answered, close echoed (an unsendable close code is answered 1002); text frames, unknown opcodes and malformed or > 1 MiB frames close the socket. The origin pings every 30 s so Cloudflare does not drop an idle long-lived MCP stream. Node has a WebSocket client but no server; the small codec is the connector's own (no new dependency, as for the certificate writer) |
-| Hand-off | Each accepted WebSocket is given to the **same phone listener** as one more connection (`tls.Server` accepts any Duplex), so §3.3–§5 (Host rule with `<id>.fishball.invalid`, routes, pairing exchange, tokens) apply unchanged |
+| Tunnel origin | A connector-owned HTTP server on **127.0.0.1 only** (port chosen by the OS; the generated config follows it). Accepts only a WebSocket upgrade (RFC 6455, version 13) of `GET /v1/connect?id=<this instance id>` **without an `Origin` header** and with a valid IP address in `Cf-Connecting-Ip` (set by Cloudflare's edge); anything else: 404 / 400 / 403; at most 32 WebSockets at once (then 503). At most 32 not-yet-upgraded connections at once (more are dropped), each dropped after 10 s of silence. No HTTP route is served |
+| Stream | Binary (and continuation) frames are one byte stream (message boundaries mean nothing to TLS); ping is answered, close echoed (an unsendable close code is answered 1002); text frames, unknown opcodes, malformed or > 1 MiB frames, a continuation with no message started and a new message inside an unfinished one (RFC 6455 §5.4) close the socket. The origin pings every 30 s so Cloudflare does not drop an idle long-lived MCP stream; a peer from which nothing at all arrived through two pings is dropped at the third. Node has a WebSocket client but no server; the small codec is the connector's own (no new dependency, as for the certificate writer) |
+| Hand-off | Each accepted WebSocket carries the phone's own address (`Cf-Connecting-Ip`) as its `remoteAddress`. The phone link runs the TLS over it itself (same key) and feeds the TLS socket, with that address, to an HTTP server with the **same routes and handlers**, so §3.3–§5 (Host rule with `<id>.fishball.invalid`, routes, pairing exchange, tokens) apply unchanged and the per-address limits (failure limiter, refusal ceiling) keep every Internet caller apart: every stream comes from cloudflared on loopback, so without it they would share one address. (Node's TLS server keeps no link from its socket to an injected Duplex, hence the link's own TLS.) A stream silent for 30 s before its first request is dropped |
 
 **What Cloudflare sees:** only ciphertext. It cannot read tokens or MCP traffic and cannot impersonate the
 DSH (no private key; the phone pins `fp`). It can drop or delay traffic, and it sees connection metadata
@@ -218,7 +227,7 @@ Setting `phone.connection` (Advanced → Phone → **Connection**):
 | Mode | Phone listener on LAN + mDNS | Tunnel origin + tunnel rule | QR `eps` |
 |---|---|---|---|
 | **Automatic** (default) | yes | yes, when the tunnel is set up (below) | all `lan@…` + `relay@wss://<tunnel host>` |
-| **Local network** | yes | no | `lan@…` only |
+| **Local network** | yes | no (nothing at all: see below) | `lan@…` only |
 | **Internet** | **no** (no firewall prompt; the origin is loopback only) | yes | `relay@wss://<tunnel host>` only |
 
 "Set up" means `phone.tunnelHostname` is a valid hostname **and** `phone.tunnelCredentialsFile` is set. In
@@ -228,6 +237,11 @@ tunnel, Local network with no LAN address), **Pair phone** answers `no-endpoint`
 tunnel runs while the link is wanted (an enabled phone entry or a valid code) and stops with it. The card's
 Internet line follows cloudflared: connecting, connected, or down (retrying); "set up the tunnel first" in
 Internet mode when it is not set up.
+
+**Local network publishes nothing through the tunnel** (owner 2026-12-11, audit M2: “彻底关掉，更隐私”): M3’s older
+Public MCP URL rule (DSH’s own listener: `/api/agent/mcp`, `/token` and the two metadata documents) runs only in
+Automatic and Internet, so an older Public MCP URL and credentials file still in the settings never expose
+DSH’s listener while the owner chose Local network.
 
 ### 6.4 URL stability: named tunnel, not quick tunnel
 
@@ -321,7 +335,9 @@ the zone (dashboard → Network → WebSockets; default on). Undo: clear the two
 | Browser / DNS rebinding | Self-signed key (browser cannot handshake), `Origin` refused, exact Host rule |
 | Code guessing | 128-bit code, failure limiter + address ceiling of the token pipeline |
 | Cloudflare (tunnel) | Sees ciphertext and connection metadata only; cannot impersonate (no private key, phone pins `fp`); can only drop traffic |
-| Tunnel origin abuse | Loopback only; only `/v1/connect` with this instance id; `Origin` refused (no browser); it yields only a TLS stream into the phone listener |
+| Tunnel origin abuse | Loopback only; only `/v1/connect` with this instance id (not a secret: it is in the QR and mDNS TXT); `Origin` refused (no browser); it yields only a TLS stream into the phone listener. Each stream keeps the caller's own address (`Cf-Connecting-Ip`), so a stranger's guesses never use up the phone's per-address limits; silent or dead sockets are dropped (pre-upgrade 10 s, WebSocket two unanswered pings, 30 s before the first request), plain connections capped at 32 |
+| Same Wi-Fi mode | Nothing is published through the tunnel, not even M3's older Public MCP URL rule (owner 2026-12-11, audit M2) |
+| Which credentials the phone listener accepts | **Owner decision 2026-12-11 (audit M3: “保持现状”)**: the phone listener runs the full MCP endpoint and `client_credentials` renewal and accepts **any** valid credential of this DSH, not only phone entries. Deliberate, not an oversight: the routes are the very handlers DSH's listener runs (one pipeline, one set of limits), a token is the same power whichever door it uses, and the listener adds reachability (LAN / tunnel), not power. The weighing: a stolen non-phone token becomes usable from the LAN or the tunnel, not only on this computer; it is accepted because every token is revocable (Off / Delete) and the door is TLS-pinned, Origin-refused and limited like DSH's own |
 | Stolen phone | **Off** / **Delete** in Access tokens (unchanged) |
 | TLS key at rest | In the connector’s DSH storage domain (DSH profile), like the other connector state |
 

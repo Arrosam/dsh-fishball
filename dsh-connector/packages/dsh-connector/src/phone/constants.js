@@ -205,6 +205,27 @@ export const IDENTITY = Object.freeze({
   spkiExport: Object.freeze({ type: 'spki', format: 'der' }),
 })
 
+/** The certificate writer's (./cert.js) DER tags and object identifiers (X.690, RFC 5280, RFC 5758). */
+export const DER = Object.freeze({
+  integer: 0x02, bitString: 0x03, oid: 0x06, utf8String: 0x0c, utcTime: 0x17, generalizedTime: 0x18, sequence: 0x30, set: 0x31,
+  explicitVersion: 0xa0, version3: 2, longLengthFlag: 0x80, shortLengthMax: 0x7f, byteBits: 8, byteMask: 0xff,
+  signBit: 0x80, positiveMask: 0x7f, noUnusedBits: 0,
+  /** A serial's first byte is set into 0x40–0x7f: positive and non-zero, so its INTEGER is minimal DER (strict parsers such as BoringSSL refuse a needless leading zero). */
+  serialFirstBit: 0x40,
+  oidEcdsaSha256: '2a8648ce3d040302',
+  oidCommonName: '550403',
+  hex: 'hex',
+  /**
+   * YYYYMMDDHHMMSSZ: ISO without separators and fraction. RFC 5280 §4.1.2.5: a validity date through
+   * `utcTimeLastYear` is UTCTime (the century dropped), a later one GeneralizedTime.
+   */
+  isoStrip: /[-:T]|\.\d+/g,
+  centuryChars: 2,
+  utcTimeLastYear: 2049,
+  pemLabel: 'CERTIFICATE',
+  pemLineChars: 64,
+})
+
 /**
  * The phone listener (design §3.1, §3.3): all IPv4 interfaces; the OS picks the first port; the
  * relay's virtual host `<instance id><virtualHostSuffix>` (`.invalid` never resolves, RFC 2606);
@@ -216,13 +237,37 @@ export const PHONE_LISTENER = Object.freeze({
   addressRefreshMs: 10000,
   virtualHostSuffix: '.fishball.invalid',
   family: 'IPv4',
+  /** IPv4's family as a number: node:net `isIP`'s answer, and `family` as Node 18.0–18.3 reported it (both spellings are accepted). */
+  familyNumber: 4,
+  /** A dotted IPv4 address: four octets, each 0–255. */
+  ipv4Separator: '.',
+  ipv4OctetRange: 256,
   portInUse: 'EADDRINUSE',
-  listeningEvent: 'listening',
   errorEvent: 'error',
-  /** A relay stream joins the server as one more connection (tls.Server accepts any Duplex). */
+  /** A LAN socket joins the bind (net.Server 'connection'); a tunnel stream is injected into the stream server the same way (any Duplex). */
   connectionEvent: 'connection',
   closeEvent: 'close',
+  /** TLSSocket's event once the handshake is done, and net.Socket's inactivity event. */
+  secureEvent: 'secure',
+  timeoutEvent: 'timeout',
+  requestEvent: 'request',
+  /**
+   * LAN connections at once (TCP sockets of the bind): far above one phone's needs (a few racing
+   * attempts plus one MCP stream), a bound on a LAN host that opens sockets and does nothing.
+   */
+  maxConnections: 32,
+  /**
+   * A tunnel stream is TLS-terminated by the link itself (so its per-client address can be set on
+   * the TLS socket, see link.js); one that stays silent this long before its first request (TLS
+   * handshake included) is dropped, so a stranger cannot hold one of the origin's WebSockets idle.
+   */
+  tunnelHandshakeTimeoutMs: 30000,
+  /** The TLS socket field the request handlers read as the caller's address (net.Socket's). */
+  remoteAddressField: 'remoteAddress',
 })
+/** net.Socket `setTimeout`'s value for "no inactivity timeout". */
+export const SOCKET_TIMEOUT = Object.freeze({ none: 0 })
+
 /** The LAN bind's, mDNS's and the relay link's states as the settings page shows them. */
 export const LINK_STATE = Object.freeze({ off: 'off', starting: 'starting', on: 'on', failed: 'failed', unavailable: 'unavailable' })
 
@@ -284,7 +329,8 @@ export const TUNNEL_ORIGIN = Object.freeze({
   serviceScheme: 'http://',
   portSeparator: ':',
   upgradeEvent: 'upgrade',
-  listeningEvent: 'listening',
+  connectionEvent: 'connection',
+  timeoutEvent: 'timeout',
   errorEvent: 'error',
   closeEvent: 'close',
   dataEvent: 'data',
@@ -294,6 +340,21 @@ export const TUNNEL_ORIGIN = Object.freeze({
    * stranger who knows the hostname and the id.
    */
   maxSockets: 32,
+  /**
+   * Plain (not yet upgraded) connections at once, and how long one may stay silent: cloudflared pools
+   * a few origin connections, a stranger could open many and send nothing. Upgraded sockets leave
+   * this count (they are bounded by `maxSockets` and the WebSocket idle rule).
+   */
+  maxPlainConnections: 32,
+  plainIdleTimeoutMs: 10000,
+  /**
+   * The phone's own address, set by Cloudflare's edge on every request it forwards (a client cannot
+   * set it through the edge). Every tunnel stream arrives from cloudflared on loopback, so without it
+   * all Internet callers would share one address bucket of the token and MCP limits.
+   */
+  clientAddressHeader: 'cf-connecting-ip',
+  /** node:net `isIP`'s answer for a string that is no IP address. */
+  notAnIp: 0,
   /** A browser always sends `Origin` on a WebSocket; the phone never does (design §3.3's rule). */
   originHeader: 'origin',
 })
@@ -340,6 +401,15 @@ export const WEBSOCKET = Object.freeze({
   /** `reserved`: codes never sent in a close frame (RFC 6455 §7.4.1); `max`: the highest code a frame may carry. */
   closeCode: Object.freeze({ normal: 1000, protocol: 1002, unsupported: 1003, tooBig: 1009, reserved: Object.freeze([1004, 1005, 1006, 1015]), max: 4999 }),
   pingIntervalMs: 30000,
+  /**
+   * A peer from which nothing at all arrived (not even a pong) through this many ping intervals is
+   * dropped at the next one: Cloudflare keeps a dead WebSocket open, and it would hold a socket slot.
+   */
+  idlePingIntervals: 2,
+  /** Field sizes of a frame head (RFC 6455 §5.2): the 2-byte short head, then a 16- or 64-bit length; a close code is 16-bit. */
+  shortHeadBytes: 2,
+  u16Bytes: 2,
+  u64Bytes: 8,
 })
 
 /**

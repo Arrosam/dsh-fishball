@@ -21,11 +21,11 @@
  */
 import { join } from 'node:path'
 import { diagnosticOf } from '../errors.js'
+import { sameJson } from '../same-json.js'
 import { serialChain } from '../serial.js'
 import { LOG, TUNNEL, TUNNEL_CONFIG, TUNNEL_REASON, TUNNEL_STATE } from './constants.js'
 
 const SILENT_LOGGER = Object.freeze({ warn() {} })
-const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 const quoted = (value) => JSON.stringify(value)
 const field = (indent, key, value) => indent + key + TUNNEL_CONFIG.keySeparator + value
 

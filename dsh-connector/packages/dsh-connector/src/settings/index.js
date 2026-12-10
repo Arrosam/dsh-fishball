@@ -33,6 +33,7 @@
  */
 import { APPROVAL_LISTENER } from '../../mcp-schema/index.js'
 import { diagnosticOf } from '../errors.js'
+import { sameJson } from '../same-json.js'
 import { serialChain } from '../serial.js'
 import { SYNC_REASON } from '../tokens/index.js'
 import { HMR_TRANSACTION_FIELD, LOG, MISUSE, PATH_OP, SETTING, SETTINGS_SERVICE } from './constants.js'
@@ -45,8 +46,6 @@ function liveAt(config, path) {
   const raw = path.reduce((node, key) => node?.[key], config)
   return raw !== null && typeof raw === 'object' && typeof raw.get === 'function' ? raw.get() : raw
 }
-
-const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 
 /**
  * @param {object} deps
