@@ -56,6 +56,19 @@ const MANAGER_SESSION = Object.freeze({
     workspaceRegistry: 'workspaceRegistry',
   }),
   agentCreated: 'agent/created',
+  /**
+   * Clear (owner, 2026-12-10): the running turn is stopped as DSH's own archive stop does it
+   * (dsh-agent `workspace/session-stop`: a user cancel without keepInbox, so queued input is
+   * discarded rather than waking the archived session later); every earlier session is archived
+   * with DSH's stopActivity, which also stops its jobs and subagents.
+   */
+  clear: Object.freeze({
+    status: 'running',
+    stop: Object.freeze({ kind: 'user' }),
+    archive: Object.freeze({ stopActivity: true }),
+    /** dsh-workspace's refusal for an id with no live session and no log: nothing to archive. */
+    unknownSession: 'WorkspaceUnknownSessionError',
+  }),
   logger: 'fishball-manager-session',
   writerHeld: 'SessionAlreadyOwnedError',
   /** dsh-session-persistence's refusal for an id with no durable log (both SDKs). */
@@ -83,6 +96,7 @@ const MANAGER_SESSION = Object.freeze({
     workspaceFailed: 'Fishball session %s could not join its workspace (%s: %s)',
     modelFailed: 'Fishball session %s could not apply its model (%s: %s)',
     restartRequired: 'Fishball session %s needs a quiescent restart before changing its presentation',
+    archiveFailed: 'Fishball session %s could not be archived (%s: %s); the next clear tries again',
   }),
   message: Object.freeze({
     prefix: 'fishball manager session: ',
@@ -196,7 +210,7 @@ function composePresentation(agentCtx, live, ptc, logger, options) {
  * @param {() => (boolean|undefined)} [options.ptc] - Fishball's stored PTC setting.
  * @param {object} [options.logger] - defaults to `ctx.logger(MANAGER_SESSION.logger)`.
  * @returns {Readonly<{start(): Promise<void>, close(): void, activate(): Promise<object>,
- *   activateAttached(): Promise<object>, sessionId(): string|undefined,
+ *   activateAttached(): Promise<object>, clear(): Promise<object>, sessionId(): string|undefined,
  *   onChange(fn: (sessionId: string|undefined) => void): () => void,
  *   resolveAgent(id: string, next: Function): any, applyModel(): Promise<void>}>}
  *   start reads the durable record (never creates a Session by itself); activate and
@@ -236,6 +250,8 @@ export function createManagerSession(ctx, options) {
   let started = false
   let closed = false
   let stopWatchingAgents
+  // The clear in flight (switchSession): activations wait for it, so none opens the old Session.
+  let switching
 
   /**
    * X1 (manager.sessionId(), GET api/fishball/session) names the manager only once it is
@@ -628,6 +644,7 @@ export function createManagerSession(ctx, options) {
 
   /** One preparation owner: concurrent activations share it. */
   function prepare() {
+    if (switching !== undefined) return switching.then(prepare)
     const live = liveAgent()
     if (live !== undefined) return Promise.resolve(live)
     if (activation === undefined) {
@@ -677,6 +694,79 @@ export function createManagerSession(ctx, options) {
     const live = await prepare()
     if (!await tryAttach(live)) sessionFailed()
     return live
+  }
+
+  /**
+   * The workspace registry, or a refusal before anything changes: clear cannot archive without it.
+   */
+  function requireWorkspaces() {
+    const registry = ctx.get(services.workspaceRegistry)
+    if (typeof registry?.create !== 'function' || typeof registry.archiveSession !== 'function') {
+      throw new TypeError(MANAGER_SESSION.message.noWorkspaces)
+    }
+    return registry
+  }
+
+  /** Stop the running turn of the Session `id`, if DSH holds it live, and wait until it is idle. */
+  async function stopTurn(id) {
+    const live = id === undefined ? undefined : ctx.get(services.agents)?.get?.(id)
+    if (live?.status !== MANAGER_SESSION.clear.status) return
+    live.cancel(MANAGER_SESSION.clear.stop)
+    await live.whenIdle()
+  }
+
+  /**
+   * Archive `id` with DSH's own archive (meow-memory's dream sweep and DSH's schedule gate skip
+   * archived sessions, so nothing wakes it again). An id DSH never stored is not an error: the
+   * record can name a Session whose first create failed. Any other failure is logged and does not
+   * undo the clear; the Session stays in the manager's workspace, so the next clear archives it.
+   */
+  async function archive(registry, id) {
+    try {
+      await registry.archiveSession(id, MANAGER_SESSION.clear.archive)
+    } catch (error) {
+      if (error?.name === MANAGER_SESSION.clear.unknownSession) return
+      const detail = failureDetail(error)
+      logger?.warn(MANAGER_SESSION.log.archiveFailed, id, detail.name, detail.message)
+    }
+  }
+
+  /**
+   * The switch of a clear, in this order (owner, 2026-12-10: "强行停掉当前回合再清空"): stop the
+   * current turn, then point the durable record at a new id, then archive every earlier session.
+   * The record moves before the archive: a crash in between leaves the record on the new id and the
+   * old Session unarchived in the manager's workspace (the next clear archives it), never a record
+   * that names an archived Session. "Every earlier session" is the old record's Session plus every
+   * member of the workspace over the manager's folder (earlier builds' history-trim sessions were
+   * attached there too); the new Session does not exist yet, so it is never among them.
+   */
+  async function switchSession() {
+    const registry = requireWorkspaces()
+    const old = sessionId
+    await stopTurn(old)
+    if (closed) unavailable()
+    await record(MANAGER_SESSION.sessionPrefix + randomUUID())
+    announce()
+    const workspace = await registry.create(cwd)
+    for (const id of new Set([old, ...workspace.sessionIds])) {
+      if (id !== undefined && id !== sessionId) await archive(registry, id)
+    }
+  }
+
+  /**
+   * Clear (owner, 2026-12-10): Fishball starts over in a fresh Session, opened the way the page
+   * opens it (activateAttached), and resolves to it. An activation in flight finishes first, so it
+   * cannot publish the old Session after the switch; a clear already switching is joined rather
+   * than repeated, so two requests at once give one fresh Session.
+   */
+  async function clear() {
+    if (closed) unavailable()
+    if (switching === undefined) {
+      await activation?.catch(() => {})
+      switching ??= switchSession().finally(() => { switching = undefined })
+    }
+    await switching
+    return activateAttached()
   }
 
   /**
@@ -746,6 +836,7 @@ export function createManagerSession(ctx, options) {
     close,
     activate,
     activateAttached,
+    clear,
     sessionId: managerId,
     recordedId: () => sessionId,
     directReply: () => managerId() === undefined ? undefined : agentPresentations.get(agent)?.cutover,

@@ -37,7 +37,7 @@ const MANAGER_SERVICE = Object.freeze({
     queueUnavailable: 'durable-queue-unavailable', wakeUnsupported: 'pending-wake-unsupported',
     notReady: 'manager-not-ready', closed: 'closed',
   }),
-  member: Object.freeze({ setup: 'manager.registerSetup', notify: 'manager.notify', ensure: 'manager.ensureSession' }),
+  member: Object.freeze({ setup: 'manager.registerSetup', notify: 'manager.notify', ensure: 'manager.ensureSession', clear: 'manager.clearSession' }),
   boundsMessage: 'userTexts requires nonnegative integer bounds',
   tooLarge: 'notice journal %s is %s bytes, over its %s-byte start-up bound (noticeJournal.maxMiB); notices are unavailable until a restart with a smaller file or a higher noticeJournal.maxMiB',
 })
@@ -70,7 +70,7 @@ function observeAcceptance(index, event) {
  * @returns {{manager: Readonly<object>, setup(agentCtx: object, live: object): Promise<void>,
  *   published(live: object): Promise<void>, start(): Promise<void>, close(): void,
  *   markReady(): void, resumePending(): Promise<void>,
- *   bind(session: {activate: Function, activateAttached: Function, sessionId: Function}): void}}
+ *   bind(session: {activate: Function, activateAttached: Function, clear: Function, sessionId: Function}): void}}
  *   setup and published are the manager session's options of the same names; bind takes that
  *   session (src/manager/session.js) before anything activates it.
  */
@@ -458,22 +458,36 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
    * rejects here (route 503) and is retried on the next call. Resolves to the live session id;
    * the route validates it rather than coercing it.
    */
-  async function ensureSession() {
-    refuseClosed()
-    await untilRetired(readiness.promise)
-    refuseClosed()
-    const live = await untilRetired(session.activateAttached())
-    refuseClosed()
+  function ensureSession() {
+    return afterReady(MEMBER.ensure, () => session.activateAttached())
+  }
+  /**
+   * Clear (owner, 2026-12-10): Fishball starts over in a fresh Session (session.clear: the running
+   * turn is stopped, every earlier session archived). Gated and refused exactly like ensureSession,
+   * whose page-open contract it shares; resolves to the fresh session id. The entry for a caller
+   * outside core, such as the QQ plugin, which then follows manager.sessionId() as before.
+   */
+  function clearSession() {
+    return afterReady(MEMBER.clear, () => session.clear())
+  }
+  /** ensureSession's gate: wait for appReady, run `activation`, resolve to its session id; refuse once retired. */
+  async function afterReady(member, activation) {
+    refuseClosed(member)
+    await untilRetired(readiness.promise, member)
+    refuseClosed(member)
+    const live = await untilRetired(activation(), member)
+    refuseClosed(member)
     return live.id
   }
-  function refuseClosed() {
-    if (closed) throw new ExtensionError(CODE.closed, MEMBER.ensure)
+  function refuseClosed(member) {
+    if (closed) throw new ExtensionError(CODE.closed, member)
   }
-  /** Settle like `work`, unless this generation is retired first; then refuse. */
-  function untilRetired(work) {
+  /** Settle like `work`, unless this generation is retired first; then refuse as `member`. */
+  function untilRetired(work, member) {
     const release = Promise.withResolvers()
-    releases.add(release.reject)
-    return Promise.race([work, release.promise]).finally(() => { releases.delete(release.reject) })
+    const retire = () => release.reject(new ExtensionError(CODE.closed, member))
+    releases.add(retire)
+    return Promise.race([work, release.promise]).finally(() => { releases.delete(retire) })
   }
   async function recover(live) {
     return exclusive(async () => {
@@ -526,7 +540,7 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
 
   function close() {
     closed = true
-    for (const release of releases) release(new ExtensionError(CODE.closed, MEMBER.ensure))
+    for (const retire of releases) retire()
     releases.clear()
     offTurn()
     mail.close()
@@ -538,7 +552,7 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     current = undefined
   }
   const manager = Object.freeze({
-    sessionId: () => session?.sessionId(), directReply: () => session?.directReply?.(), ensureSession, registerSetup, notify, userTexts,
+    sessionId: () => session?.sessionId(), directReply: () => session?.directReply?.(), ensureSession, clearSession, registerSetup, notify, userTexts,
     registerMailWakePolicy: mail.register, refreshMailWakePolicy: mail.refresh, mailWakeStatus, resumeMailWakeAfterOwnerStop: mail.resumeAfterStop, mailWakeStopped: () => {
       // A refused journal never loaded the durable Stop, so "not stopped" would be a guess: refuse instead.
       requireJournal()

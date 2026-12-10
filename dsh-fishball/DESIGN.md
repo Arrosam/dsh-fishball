@@ -689,7 +689,7 @@ Fishball at the owner's own public address.
 | Open in new window | On a framed hosted URL and on quick access rows (Safari, sites that refuse framing). |
 | Trusted host | dsh-instance passes the Quick access URL's non-loopback host as `--trusted-host` (Restart needed after a change). |
 
-## 39. History trim withdrawn (2026-12-10)
+## 39. History trim withdrawn; clear session (2026-12-10)
 
 **History trim is withdrawn** (the owner, 2026-12-10: "找到之前的 commit，逐步撤回就行了"). Its commits were reverted one by
 one, so a compaction no longer switches the manager to a successor session; the manager keeps one session until the
@@ -697,3 +697,14 @@ owner clears it. The former §39 and `docs/design/history-trim/` are in git (sta
 builds rotated out stay where they are, in the manager's workspace, until a clear archives them. Core's mail guard still
 treats the mark `plugin:fishball/mail-exposure` (SEC M-1) as a mail notice, because a successor earlier builds wrote
 may still be the manager.
+
+**Clear session** (the owner, 2026-12-10): Fishball starts over in a fresh session.
+
+| Point | Decision |
+|---|---|
+| Entry | `fishballInstance.manager.clearSession()` (apiVersion 2, additive) → the fresh session id. Gated and refused like `ensureSession` (waits for app ready; `closed` once the generation retires). For callers outside core, such as the QQ plugin, which then follows `manager.sessionId()` as before |
+| A turn in flight | stopped first ("强行停掉当前回合再清空"): DSH's own user cancel, as DSH's archive stop does it (queued input is discarded), then core waits for the agent to be idle |
+| Order | stop → the record `<home>/fishball/chat.json` names a new id → archive → open the new session attached (as the page does). A crash after the record moves leaves the old session unarchived, never a record naming an archived session; the next clear archives it |
+| Old sessions | archived ("旧会话归档"): the old manager and every other member of the workspace over the manager's folder (earlier builds' history-trim sessions are members too), with DSH's `workspaceRegistry.archiveSession(id, {stopActivity: true})`, which also stops their jobs and subagents. What hangs on the old session stays with it: no card, reminder, mail Stop or queued notice is moved. meow-memory's dream sweep and DSH's schedules skip archived sessions; core's reminders for the old id find no owner and are not delivered. A session DSH never stored is skipped; any other archive failure is logged and retried by the next clear |
+| Concurrency | an activation in flight finishes first; activations during the switch wait for it; two clears at once give one fresh session |
+| Not in core | the QQ plugin's command and its stop of following Fishball's new session (qqbot-fork); the Fishball page does not follow a clear while it is open (it reads the session on open) |
