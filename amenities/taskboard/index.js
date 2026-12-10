@@ -87,10 +87,10 @@ export async function apply(ctx, config) {
     let turnGeneration = 0
     /**
      * Each completed turn's stop reaches the scheduler only through fishball-shared's idle wake, the one
-     * timer every persistent wake uses (the owner, 2026-12-09; docs/design/wake-unified): once Fishball
-     * has been idle for SCHEDULE.wakeGapMs since its latest turn ended, never counted from the last wake.
+     * trigger every persistent wake uses (the owner, 2026-12-09; docs/design/wake-unified): as soon as
+     * Fishball is idle after its latest turn, with no fixed wait (the owner, 2026-12-10; docs/design/wake-idle-trigger).
      */
-    const idleWake = createIdleWake({ gapMs: SCHEDULE.wakeGapMs, now, isIdle: () => live?.status === HOST.idle, onDue: (due) => void stopped(due).catch((error) => logger.warn(LOG.notifyFailed, error?.code ?? error?.message)) })
+    const idleWake = createIdleWake({ now, isIdle: () => live?.status === HOST.idle, onDue: (due) => void stopped(due).catch((error) => logger.warn(LOG.notifyFailed, error?.code ?? error?.message)) })
     disposers.push(() => { disposed = true; idleWake.dispose() })
     const deliverable = (doc) => doc.paused === null && live?.status === HOST.idle
     const sessions = createSessions({
@@ -149,7 +149,7 @@ export async function apply(ctx, config) {
     disposers.push(instance.events.observeTurnFinished((event) => returns.observe(event)))
 
     /**
-     * Fishball is truly idle after a turn: evaluate its stop (`payload`; undefined after a failed turn, which is
+     * Fishball is idle after a turn: evaluate its stop (`payload`; undefined after a failed turn, which is
      * no stop but may still hand off a wake reserved before it). Not idle any more after the refresh: ask again,
      * unless a turn start withdrew it.
      */
@@ -187,7 +187,7 @@ export async function apply(ctx, config) {
           return
         }
         if (event.type !== HOST.turnEnd) return
-        // Every turn end measures the gap again, a failed or stopped one too.
+        // Every turn end arms the idle trigger again, a failed or stopped one too.
         idleWake.turnEnded(event.time)
         const reason = event.data?.reason
         if (reason?.kind === HOST.aborted && reason.reason?.kind === HOST.humanCancel) {
@@ -195,8 +195,8 @@ export async function apply(ctx, config) {
           void store.change((doc) => ({ doc: { ...doc, heldStop: null, paused: { reason: PAUSE_REASON.ownerStop, at: now() } } })).catch(() => {})
           return
         }
-        // Every completed turn is a stop (a notice-only one too); a failed turn is not (the owner, 2026-12-05), but its
-        // gap still ends in an evaluation, so a wake reserved before it is handed off (mayHandOff, scheduler.js).
+        // Every completed turn is a stop (a notice-only one too); a failed turn is not (the owner, 2026-12-05), but the
+        // idle after it still ends in an evaluation, so a wake reserved before it is handed off (mayHandOff, scheduler.js).
         idleWake.request(canRepeatAfter(event) ? agent.session.id + TEXT.keySeparator + event.seq : undefined)
       })
       agentCtx.on(HOST.agentStatus, ({ agent: subject, status }) => {
@@ -221,7 +221,7 @@ export async function apply(ctx, config) {
         // A turn running at setup settles by its own end; one started during this refresh superseded the setup's stop.
         if (disposed || generation !== turnGeneration) return
         if (agent.status === HOST.idle) {
-          // The gap runs from the last turn's end, as after any turn: a long-idle Fishball is woken at once.
+          // Idle at setup, as after any turn: the stop goes at once.
           idleWake.turnEnded(lastStop?.time ?? now())
           idleWake.request(bootstrap)
         }

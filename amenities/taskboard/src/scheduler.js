@@ -1,7 +1,7 @@
 /**
  * Reserve one merged wake per settled coordinator stop while any wake condition holds; retry it under
- * the same dedupe key. A stop reaches `evaluate` only once Fishball has been idle for SCHEDULE.wakeGapMs
- * since its latest turn ended (fishball-shared's idle wake, index.js), so the plan has no gap of its own.
+ * the same dedupe key. A stop reaches `evaluate` as soon as Fishball is idle after its latest turn
+ * (fishball-shared's idle wake, index.js), so the plan has no timing of its own.
  */
 import { isDeepStrictEqual } from 'node:util'
 import { NAMESPACE } from './constants/host.js'
@@ -85,7 +85,7 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
   const wakes = { ...next.wakes }
   const available = deliverable && !next.outbox.some((item) => item.cycle)
   // Each settled stop may carry one wake while any condition holds (the owner, 2026-12-05); the stop itself
-  // comes only after the idle gap (the owner, 2026-12-09).
+  // comes once Fishball is idle (the owner, 2026-12-09 and 2026-12-10).
   const canReserve = available && stopKey != null && next.stops !== stopKey
   // Reopen and Send back are new explicit owner instructions, not repeat reminders from an already-spent stop.
   const pending = next.outbox.filter((item) => item.wake && !item.cycle && (canReserve || item.instruction))
@@ -200,7 +200,7 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
   return { doc: { ...next, wakes, outbox, heldStop }, nextAt }
 }
 
-/** `settled()`: Fishball is truly idle after its latest turn (fishball-shared's idle wake, the same gap as a stop). */
+/** `settled()`: Fishball is idle after its latest turn (fishball-shared's idle wake, the same reading as a stop). */
 export function createScheduler({ store, stateOf, deliverable, settled, notify, now, newId, logger, runPoll }) {
   let timer
   let tail = Promise.resolve()
@@ -324,8 +324,8 @@ export function createScheduler({ store, stateOf, deliverable, settled, notify, 
 
   let currentCycle
   /**
-   * A wake reserved at a stop is handed off only while Fishball is truly idle (`settled`): one left over when a
-   * turn started waits for the idle gap after that turn, whatever its outcome. An owner instruction's own cycle
+   * A wake reserved at a stop is handed off only while Fishball is idle (`settled`): one left over when a
+   * turn started waits until Fishball is idle after that turn, whatever its outcome. An owner instruction's own cycle
    * goes when deliverable.
    */
   const mayHandOff = (item) => item.cycle === item.noticeId || settled()

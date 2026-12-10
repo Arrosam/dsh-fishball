@@ -39,9 +39,10 @@
  * - How it is sent: `wake: true`, one per work turn end (`dedupeKey` names the session and the
  *   `turn/end` seq), so Fishball handles it as its own turn. It is a persistent wake, so it is timed
  *   by fishball-shared's idle wake like every other (the owner, 2026-12-09; docs/design/wake-unified):
- *   it goes only once Fishball has been idle for IDLE_WAKE.gapMs since its latest turn ended. A turn
- *   that starts first (a board wake, the owner's message) postpones it to that turn's end plus the
- *   gap; a newer work turn end replaces it; the owner's Stop withdraws it. If a turn starts while a
+ *   it goes as soon as Fishball is idle after that turn, with no fixed wait (the owner, 2026-12-10;
+ *   docs/design/wake-idle-trigger): the manager agent reads `idle`, or its next idle edge. A turn
+ *   that starts first (a board wake, the owner's message) postpones it until Fishball is idle after
+ *   that turn; a newer work turn end replaces it; the owner's Stop withdraws it. If a turn starts while a
  *   check is still reading, the check sends nothing and waits for that turn's end; if another work
  *   turn ends meanwhile, only the newer check may send.
  */
@@ -214,7 +215,7 @@ function optionsFor(kinds, hasCards) {
  * Follows one live manager agent (an X2 setup: `agentCtx.on` ends with it).
  * @param {object} options
  * @param {object} options.agentCtx the manager agent's scope
- * @param {{session: object}} options.agent the live manager agent
+ * @param {{session: object, status: string}} options.agent the live manager agent
  * @param {{list(): {targets: object[]}|undefined, callTool(source: object, name: string, args: object): Promise<object>, toolName?(source: object, rawName: string): string|undefined}} options.targets
  *   `toolName`: the model-facing name the target's façade offers for a connector tool now (undefined: show the raw name)
  * @param {() => readonly object[]} [options.cards] Fishball's open question cards (asks/questions.js `list`)
@@ -278,8 +279,10 @@ export function watchPendingRequests({ agentCtx, agent, targets, cards = () => [
     setRepeat = repeat
   }
 
-  const wake = createIdleWake({ now, onDue: (due) => void remind(due).catch((error) => logger?.warn(P.log.notifyFailed, codeOf(error))) })
+  // Idle is the agent's own reading: DSH may still read it running right after turn/end, so its idle edge pokes.
+  const wake = createIdleWake({ now, isIdle: () => agent.status === HOST.idle, onDue: (due) => void remind(due).catch((error) => logger?.warn(P.log.notifyFailed, codeOf(error))) })
   agentCtx.effect(() => () => wake.dispose())
+  agentCtx.on(HOST.agentStatus, ({ agent: subject, status }) => { if (subject === agent && status === HOST.idle) wake.poke() })
 
   agentCtx.on(HOST.sessionEvent, (subject, event) => {
     if (subject !== session) return
@@ -297,7 +300,7 @@ export function watchPendingRequests({ agentCtx, agent, targets, cards = () => [
     } else if (event.type === HOST.turnEnd) {
       const ended = turn
       turn = newTurn(undefined)
-      // Every turn end measures the gap again; only a work turn end asks for a reminder.
+      // Every turn end arms the idle trigger again; only a work turn end asks for a reminder.
       wake.turnEnded(event.time)
       if (!remindable(event.data?.reason)) return wake.cancel()
       if (ended.sources.size === 0) return

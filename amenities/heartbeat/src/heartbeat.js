@@ -53,7 +53,9 @@ export function heartbeatText({ position, limit, idleSeconds, focus }) {
  * and core's followup leaves the heartbeat queued behind it, so it runs right after that turn.
  *
  * The timer is fishball-shared's idle wake, the one every persistent wake uses (the owner, 2026-12-09;
- * docs/design/wake-unified): the heartbeat's gap is the interval, its anchor the turn `lastEnd` names.
+ * docs/design/wake-unified). The others fire as soon as Fishball is idle (the owner, 2026-12-10); the
+ * heartbeat alone passes a gap, because its wait is the owner's own setting (keep the provider cache warm
+ * `intervalSeconds` after a turn), not a fixed brake: the interval, its anchor the turn `lastEnd` names.
  *
  * @param {object} options
  * @param {object} options.agentCtx - the X2 scope (`on`, `effect`); its disposal stops everything.

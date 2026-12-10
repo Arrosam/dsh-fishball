@@ -1,38 +1,41 @@
 /**
- * fishball-shared's one wake timer: every persistent Fishball wake (a wake that comes back while its
- * condition holds) times itself here, so they all follow one rule (the owner, 2026-12-09: "所有的持续唤醒
+ * fishball-shared's one wake trigger: every persistent Fishball wake (a wake that comes back while its
+ * condition holds) is fired here, so they all follow one rule (the owner, 2026-12-09: "所有的持续唤醒
  * 功能应该都走同一套逻辑，复用一样的代码"; docs/design/wake-unified). Users: fishball-taskboard's board
  * wakes (its stops), fishball-core's undecided-request reminder and fishball-heartbeat.
  *
- * The rule: a requested wake fires only once Fishball is truly idle, that is
- * - no turn is open, and the caller's `isIdle()` agrees (the manager agent reads idle), and
- * - at least `gapMs` passed since Fishball's LATEST turn ended. Each `turnStarted()` stops the countdown
- *   and each `turnEnded(at)` starts it again from `at` (the caller names the end that counts: the
- *   heartbeat keeps the last turn that sent a model request). The gap is never measured from the last wake:
- *   a turn longer than the gap would otherwise use it up, and the next wake would start right after
- *   the reply (the bug this module replaced).
- * A wake that comes due while `isIdle()` is false waits for `poke()` (the caller's idle edge). The
- * callback gets `still()`, true only while no turn has started since it fired, so a caller that reads
- * something first (a refresh, a connector read) checks again before it notifies, and `again()`, which
- * asks for the same wake once more (after the next turn's gap) unless it was withdrawn or replaced since.
+ * The rule (the owner, 2026-12-10: "不应该是回合结束 30s 后这种固定的机制…只要会话是 idle 状态就发出";
+ * docs/design/wake-idle-trigger): a requested wake fires as soon as Fishball is idle, that is
+ * - no turn is open: a `turnEnded(at)` came after the latest `turnStarted()`, and
+ * - the caller's `isIdle()` agrees (the manager agent reads `idle`: DSH may still read it running right
+ *   after turn/end, so the caller `poke()`s on the agent's idle edge).
+ * There is no fixed wait after a turn: the default gap is none. A caller whose own setting is a wait
+ * passes it as `gapMs` (only the heartbeat: the owner's interval, measured from the turn end it names).
+ * Each `turnStarted()` withdraws the firing and each `turnEnded(at)` arms it again, so a wake never
+ * lands inside a turn. The firing goes through the platform timer even without a gap, so it never runs
+ * on the caller's event-publication path.
+ * The callback gets `still()`, true only while no turn has started since it fired and Fishball still
+ * reads idle, so a caller that reads something first (a refresh, a connector read) checks again before
+ * it notifies, and `again()`, which asks for the same wake once more (when Fishball is next idle)
+ * unless it was withdrawn or replaced since.
  *
  * The timer is the platform's setTimeout (`ctx.timeout` needs a timer service no row can require of
  * every DSH it loads in), unref'd so a pending wake never keeps a stopping process alive.
  */
 
 export const IDLE_WAKE = Object.freeze({
-  /** The least idle time before a persistent wake (the owner's task board gap, 2026-12-05). */
-  gapMs: 30_000,
+  /** No wait after a turn: a persistent wake fires as soon as Fishball is idle (the owner, 2026-12-10). */
+  gapMs: 0,
 })
 
-/** When a wake requested after a turn that ended at `endedAt` is due. */
+/** When a wake requested after a turn that ended at `endedAt` is due (at once without a gap). */
 export const idleDueAt = (endedAt, gapMs) => endedAt + gapMs
 
 /**
  * @param {object} options
  * @param {(due: {payload: unknown, dueAt: number, still: () => boolean, again: () => void}) => void} options.onDue
- *   called once per request, when it is due and Fishball is truly idle
- * @param {number} [options.gapMs] the idle gap (IDLE_WAKE.gapMs by default)
+ *   called once per request, when it is due and Fishball is idle
+ * @param {number} [options.gapMs] a caller's own wait after the turn end (none by default: IDLE_WAKE.gapMs)
  * @param {() => boolean} [options.isIdle] the caller's own idle reading, besides the turn events
  * @param {() => number} [options.now] epoch milliseconds, the clock turn ends are stamped with
  * @param {{setTimeout: Function, clearTimeout: Function}} [options.timers]
@@ -72,6 +75,7 @@ export function createIdleWake({ onDue, gapMs = IDLE_WAKE.gapMs, isIdle = () => 
   function arm() {
     clear()
     if (!waiting()) return
+    // Without a gap this is a zero delay: it only moves the firing off the caller's event path.
     // Capped at the gap: a wall clock set back must not ask for more (Node replaces an over-limit delay with 1 ms).
     const delay = Math.min(Math.max(idleDueAt(endedAt, gapMs) - now(), 0), gapMs)
     // The timer itself waited the delay, so it fires without comparing the clock again.
@@ -82,15 +86,15 @@ export function createIdleWake({ onDue, gapMs = IDLE_WAKE.gapMs, isIdle = () => 
   return Object.freeze({
     /** A turn started: nothing fires until a turn ends again. */
     turnStarted() { open = true; generation += 1; clear() },
-    /** A turn ended at `at`: the gap is measured again from it. */
+    /** A turn ended at `at`: a requested wake fires once Fishball reads idle (after the gap, if any). */
     turnEnded(at = now()) { open = false; endedAt = at; arm() },
-    /** Want a wake (replacing any earlier request); it fires after the gap from the latest turn end. */
+    /** Want a wake (replacing any earlier request); it fires once Fishball is idle after its latest turn end. */
     request(payload) { requests += 1; request = { payload }; arm() },
     /** Withdraw the requested wake. */
     cancel() { requests += 1; request = undefined; clear() },
-    /** Whether Fishball is truly idle now: no turn open, the gap since the latest turn end passed, `isIdle()`. */
+    /** Whether Fishball is idle now: no turn open since the latest turn end (and its gap, if any), `isIdle()`. */
     quiet,
-    /** The caller's idle reading may have changed: fire a request already due. */
+    /** The caller's idle reading may have changed (the agent's idle edge): fire a request already due. */
     poke() { if (timer === undefined && waiting() && now() >= idleDueAt(endedAt, gapMs)) fire() },
     dispose() { disposed = true; request = undefined; clear() },
   })

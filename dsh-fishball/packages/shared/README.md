@@ -22,7 +22,7 @@ shared across the two sides.
 | `notify-transport` | best-effort sidebar notices over embed-UI: parent or connected targets, epoch-bound, no retry, clipped to 4000 code points | fishball-core's asks, fishball-taskboard's notices |
 | `recommended` | Fishball's curated recommended plugins: `RECOMMENDED_PLUGINS`, `RECOMMENDED_CATEGORY`, `recommendedList()` | fishball-core's persona, fishball-ui's Recommended tab |
 | `wake-notice` | the one shape of a repeating wake (`wakeNotice`: headline, Why now, Clears when, items, lettered options, quiet exit), `letteredOptions`, `ageText`, `WAKE_NOTICE` labels | fishball-core's undecided-request reminder, fishball-taskboard's wakes, fishball-heartbeat's text |
-| `idle-wake` | the one timer of every persistent wake (`createIdleWake`, `idleDueAt`, `IDLE_WAKE.gapMs`): a requested wake fires only when no turn is open and the gap has passed since Fishball's latest turn ended ([wake-unified](<../../../docs/design/wake-unified/README.md>)) | fishball-core's undecided-request reminder, fishball-taskboard's stops, fishball-heartbeat |
+| `idle-wake` | the one trigger of every persistent wake (`createIdleWake`, `idleDueAt`, `IDLE_WAKE.gapMs`, 0): a requested wake fires as soon as Fishball is idle (no turn open since its latest turn end, and the caller's `isIdle()`, poked on the agent's idle edge); only a caller's own setting adds a gap (the heartbeat's interval) ([wake-unified](<../../../docs/design/wake-unified/README.md>), [wake-idle-trigger](<../../../docs/design/wake-idle-trigger/README.md>)) | fishball-core's undecided-request reminder, fishball-taskboard's stops, fishball-heartbeat |
 
 ### Binding an amenity to core
 
