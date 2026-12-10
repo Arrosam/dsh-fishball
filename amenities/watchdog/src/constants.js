@@ -209,7 +209,7 @@ export const LOG = Object.freeze({
   servicesMissing: 'dsh-agent-connector\'s dshConnectorSessions or dshConnectorTools is not available; Watchdog is idle',
   toolsRefused: 'the connector refused the Watchdog tools',
   overrideRefused: 'the connector refused Watchdog\'s session_start; superviseAllStarts has no effect',
-  overridesMissing: 'dsh-agent-connector\'s dshConnectorToolOverrides (v2) or dshConnectorSessions.start is not available; superviseAllStarts has no effect',
+  overridesMissing: 'dsh-agent-connector\'s dshConnectorToolOverrides (v2), dshConnectorTools or dshConnectorSessions.start is not available; superviseAllStarts has no effect',
   startBriefFailed: 'a session started through Watchdog could not be briefed',
   judgeFailed: 'a judgement failed; the request goes to the manager as failed',
   patrolFailed: 'a patrol failed',

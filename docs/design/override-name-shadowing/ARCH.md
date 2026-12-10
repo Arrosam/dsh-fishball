@@ -279,8 +279,10 @@ In `index.js`, v1's sub-scope `ctx.inject([dshConnectorToolOverrides], …)` bec
 
 It registers through `scope[overrides].register(definition)` inside `scope.effect`, so the connector
 traces Watchdog's package as the owner and the registration ends with the sub-scope. A refusal is logged
-by code (`LOG.overrideRefused`) and nothing is registered. The shadow uses the `sessions` handle of its
-**own** sub-scope, so it never depends on the K2 tools sub-scope's `services()` being up.
+by code (`LOG.overrideRefused`) and nothing is registered. The shadow starts through the `sessions` handle
+of its **own** sub-scope. (Development, review M-2: the brief and the permission delegate still live in
+the K2 tools sub-scope, so the shadow's sub-scope also injects `dshConnectorTools` and registers only
+while it is usable: a session_start that says Watchdog supervises is never exposed while it cannot.)
 
 `WATCHDOG.service.apiVersion` (one value for every service today) splits into per-service versions:
 `sessions: 1, tools: 1, overrides: 2`.
@@ -442,3 +444,25 @@ kept (wording adjusted where it names the mechanism).
 
 Owner decisions needed before or during M2 / M3 (none blocks M1): Q3, Q5 (a longer limit), Q6, the Q8
 sentence, M2's UI words.
+
+---
+
+## 9. Development record (branch `feat/override-name-shadowing`)
+
+The owner approved this design ("批准，进入开发", 2026-12-10). Implemented with every recommendation
+above: `pair` not shadowable (Q3), K2's 30 s ceiling kept (Q5), read-only owner list and
+`disabledOverrides` removed (Q6), UI.md's proposed words (UI-Q2) and tip text. Still the owner's to
+confirm or reword: the Q8 sentence (Watchdog `TEXT.superviseAllSuffix`, a proposal) and UI.md's words.
+
+Differences from the text above, decided in development:
+- `createContributions`' non-service member is `shadows: {register, exposed, call, rows}`: dispatch
+  calls `shadows.call` (C-EXT resolves once inside), so no `resolve` is exposed (§2.6, §3.2).
+- `dshConnectorSessions.start` refuses a bad folder with session_start's folder advice (schema refusal
+  and placement `FolderRefusal`), shared with dispatch (`start.js`), so a stand-in keeps the built-in's
+  words (review M-1; §3.3 "payload rule" row).
+- Watchdog's shadow also needs `dshConnectorTools` (§4.1 note). The brief's refusal or failure is
+  logged by `BriefCommands` for both `watchdog_session_start` and the shadow.
+- The connector's `client.settings-kit.js` is generated: the copy changes live in
+  `dsh-fishball/packages/core/client.settings-kit.js` (`node scripts/client-stamps.mjs`).
+- Accepted (review L-5): a same-package re-registration whose old holder is already dead logs
+  `served by built-in` then the new holder; clients get one coalesced `list_changed`.
