@@ -66,7 +66,10 @@ export function createQuickAccess({ tokens, pairs, isHosted, currentHosted }) {
   /**
    * An entry's sidebar entry (IMPLEMENTATION.md "Connector"): Override URL ▸ its agent's quick access
    * URL ▸ the local default (hosted, url null) or none. `show` is the token entry's `sidebar` field
-   * (absent = shown).
+   * (absent = shown). `name` is the name its sidebar button shows: the owner's Display name, else the
+   * agent's own name; null for none, or for a hosted entry's connector-generated name (a placeholder,
+   * not the user's choice; the user, 2026-12-09), where the row reads "Fishball". The settings page's
+   * Sidebar tab shows the same name (the owner, 2026-12-10).
    */
   function sidebar(entryKey) {
     const pair = pairs.pairOf(entryKey)
@@ -77,7 +80,8 @@ export function createQuickAccess({ tokens, pairs, isHosted, currentHosted }) {
     const [url, source] = typeof override === 'string' ? [override, SIDEBAR_SOURCE.override]
       : agentUrl !== null ? [agentUrl, SIDEBAR_SOURCE.agent]
         : [null, hosted ? SIDEBAR_SOURCE.local : SIDEBAR_SOURCE.none]
-    return Object.freeze({ hosted, show: tokens.get(entryKey)?.sidebar !== false, url, source, agentUrl })
+    const agentName = hosted && pair?.nameGenerated === true ? null : pair?.name ?? null
+    return Object.freeze({ hosted, show: tokens.get(entryKey)?.sidebar !== false, url, source, agentUrl, name: ownerName(entryKey) ?? agentName })
   }
 
   return Object.freeze({
@@ -102,17 +106,12 @@ export function createQuickAccess({ tokens, pairs, isHosted, currentHosted }) {
       return pair === undefined ? null : ownerName(pair.entryKey)
     },
     /**
-     * The current hosted entry's sidebar entry (currentHosted), or null without one. `name` is the
-     * owner's Display name, else the name its agent chose (the hosted Fishball's `identity.name`, sent by `pair`/`set_name`), or
-     * a page-bound name; null for a name the connector generated (a cleared or never-usable name: a
-     * placeholder, not the user's choice; the user, 2026-12-09) or none. The row then reads "Fishball".
+     * The current hosted entry's sidebar entry (currentHosted), or null without one. Its agent's own
+     * name is the hosted Fishball's `identity.name` (sent by `pair`/`set_name`) or a page-bound name.
      */
     hostedSidebar() {
       const entryKey = currentHosted()
-      if (entryKey === undefined) return null
-      const pair = pairs.pairOf(entryKey)
-      const agentName = pair?.nameGenerated === true ? null : pair?.name ?? null
-      return Object.freeze({ ...sidebar(entryKey), name: ownerName(entryKey) ?? agentName })
+      return entryKey === undefined ? null : sidebar(entryKey)
     },
     revoke: access.revoke,
     onChange(listener) {

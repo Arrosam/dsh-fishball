@@ -206,6 +206,8 @@ window.__ModuleLoader__.load({
       lang: 'en',
       summary: 'Tokens for agents that connect to this DSH.',
       labelEmpty: 'No label',
+      // The sidebar's hosted row without a name reads this (dsh-connector-ui client.shell.js hostedTitle).
+      hostedTitle: 'Fishball',
       rename: 'Rename',
       idPrefix: 'ID:',
       saveFailed: 'The settings were not saved.',
@@ -254,6 +256,7 @@ window.__ModuleLoader__.load({
       lang: 'zh',
       summary: '连接到此 DSH 的 agent 所用的 token。',
       labelEmpty: '无标签',
+      hostedTitle: 'Fishball',
       rename: '重命名',
       idPrefix: 'ID:',
       saveFailed: '设置没有保存。',
@@ -835,7 +838,8 @@ window.__ModuleLoader__.load({
     // ---------------------------------------------------------------- Sidebar
 
     /**
-     * One paired agent's sidebar row: order, display name, Hosted, the URL its entry opens and its source, Show in
+     * One paired agent's sidebar row: order, the name its sidebar button shows now (the state route's
+     * sidebar `name`, kept live by its poll; the owner, 2026-12-10), the token label, Hosted, the URL its entry opens and its source, Show in
      * sidebar, and Edit, which folds open the drawer (display name, Override URL; for the hosted Fishball also the
      * Quick access URL it sent and whether the override wins). Offline agents are dimmed but keep every control.
      */
@@ -864,6 +868,8 @@ window.__ModuleLoader__.load({
             items[index] = name === '' ? rest : { ...rest, displayName: name }
             return items
           })) return { name: t('saveFailed') }
+          // The row's name is the state route's: read it now rather than at the next poll.
+          if (name !== displayName) await page.runtime.read()
           return true
         },
       })
@@ -874,6 +880,8 @@ window.__ModuleLoader__.load({
         return items
       }))
       const label = item.label || t('labelEmpty')
+      // As the sidebar draws it: a hosted row without a name reads "Fishball", another agent its bound id.
+      const shownName = sidebar.name ?? (entry?.hosted ? t('hostedTitle') : agentName(t, entry) ?? label)
       const close = () => { staged.discard(); setOpen(false) }
       const save = async () => { if (await staged.submit()) setOpen(false) }
       const orderButton = ({ step, arrow }, Icon) => h(kit.Button, { type: 'button', size: 'sm', variant: 'ghost', 'aria-label': [kit.copy.label('cn.sidebar.order'), label, arrow].join(SEPARATOR),
@@ -881,8 +889,8 @@ window.__ModuleLoader__.load({
       return h('div', { 'data-flip': item.key, [DATA.agent]: item.key },
         h(kit.Item, {
           name: h('span', null, h('span', { style: { display: 'inline-flex', flexDirection: 'column', verticalAlign: 'middle', marginInlineEnd: '8px' } },
-            orderButton(MOVE.up, IconChevronUpOutlineRegular), orderButton(MOVE.down, IconChevronDownOutlineRegular)), label),
-          sub: (sidebar.url ?? NO_URL) + SEPARATOR + kit.copy.word(SOURCE_WORD[sidebar.source] ?? SOURCE_WORD.none),
+            orderButton(MOVE.up, IconChevronUpOutlineRegular), orderButton(MOVE.down, IconChevronDownOutlineRegular)), shownName),
+          sub: label + SEPARATOR + (sidebar.url ?? NO_URL) + SEPARATOR + kit.copy.word(SOURCE_WORD[sidebar.source] ?? SOURCE_WORD.none),
           dim: entry?.connected !== true,
           tags: entry?.hosted ? h(kit.KitTag, { tone: 'accent' }, kit.copy.word('hosted')) : null,
           end: h(React.Fragment, null,
