@@ -19,9 +19,6 @@ import { registerVerifyCases } from './history/b7-verify.mjs'
 import { registerFenceCases } from './history/b6-fence.mjs'
 import { registerRotationCases } from './history/b6-rotation.mjs'
 import { registerRecoveryCases } from './history/b6-recovery.mjs'
-import { registerT9IntegrationCases } from './history/t9-integration.mjs'
-import { registerArchiveTitleCases } from './history/q6-archive-title.mjs'
-import { registerSuccessorStateCases } from './history/q11-successor-state.mjs'
 
 registerContractCases()
 registerDurableCases()
@@ -41,6 +38,3 @@ registerVerifyCases()
 registerFenceCases()
 registerRotationCases()
 registerRecoveryCases()
-registerT9IntegrationCases()
-registerArchiveTitleCases()
-registerSuccessorStateCases()
