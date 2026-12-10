@@ -20,14 +20,12 @@
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import { after } from 'node:test'
 import { generate } from 'fishball-test-helpers/session-fixture'
 import { TempDirsHelper } from 'fishball-test-helpers/temp-dirs'
 import { settleFor, until, untilOrFail } from 'fishball-test-helpers/wait'
 import { importRuntime } from 'fishball-test-helpers/runtime'
 import { dshVerdict, moduleOf } from './b2-fixtures.mjs'
 import { FakeQuery } from './b7-fixtures.mjs'
-export { rejectsHistory } from './b4-durable.mjs'
 
 /** §2.3, §2.5, §2.7 and §2.10 restated (never read from the implementation). */
 export const REQ = Object.freeze({
@@ -84,7 +82,7 @@ export const historyError = async (code, reason) => new (await modules()).errors
 export const hostError = (text = RIG.hostError) => Object.assign(new Error(text), { name: 'HostError' })
 
 // ================================================================= the manager log (T1 generator)
-export const once = (build) => { let value; return () => (value ??= build()) }
+const once = (build) => { let value; return () => (value ??= build()) }
 /** Completed compactions of a log with their settled seq and the first turn/end after it (a clean cut). */
 function boundariesOf(events) {
   return events.filter((e) => e.type === REQ.event.compactionEnd && !e.data?.error).map((end) => {
@@ -123,7 +121,7 @@ export async function planOracle(events, sessionId) {
 
 // ================================================================= fakes
 const plain = (value) => value === undefined ? undefined : JSON.parse(JSON.stringify(value))
-export const lineOf = (value) => JSON.stringify(value) + '\n'
+const lineOf = (value) => JSON.stringify(value) + '\n'
 
 /** SessionStore (§2.2) in memory; each session also has a real jsonl file at stat().location.path. */
 export class FakeSessions {
@@ -265,7 +263,8 @@ export function recordingLogger(rig) {
 
 const temps = new TempDirsHelper()
 /** The journal store's synchronous members (path arithmetic), passed through unwrapped. */
-const SYNC_FILES = Object.freeze(['paths', 'manifestRef'])
+// backupPath: an older journal store's (synchronous) member; passed through unwrapped while a store still has it.
+const SYNC_FILES = Object.freeze(['paths', 'manifestRef', 'backupPath'])
 /** history/<g>/backup: where older cores kept the source's copy (only ever read now). */
 const LEGACY_BACKUP = Object.freeze({ folder: 'history', backup: 'backup' })
 
@@ -433,11 +432,6 @@ export class Rig {
 }
 export { until }
 
-const rigs = []
-after(() => { for (const rig of rigs) rig.dispose() })
-/** A Rig disposed when the run ends. */
-export const rigOf = async (options) => { const rig = await Rig.create(options); rigs.push(rig); return rig }
-
 /** A crash run: faults throw at the occurrence-th (point, phase) whose normalized point equals point. */
 export function crashAt(rig, normalize, point, phase, occurrence = 1) {
   const crash = { error: new Error(RIG.crash), thrown: false }
@@ -460,6 +454,16 @@ export async function assertNothingDeleted(rig, earlier, label = '') {
     if (bytes !== undefined) assert.ok(now.sessions[id]?.startsWith(bytes), label + 'session ' + id + ' rewritten or truncated')
   }
   for (const g of earlier.backups) assert.ok(now.backups.includes(g), label + 'backup of generation ' + g + ' deleted')
+}
+
+/** Assert a rejection is a HistoryError with code (and reason). */
+export async function rejectsHistory(promise, code, reason) {
+  let caught
+  await assert.rejects(promise, (error) => { caught = error; return true })
+  assert.equal(caught?.name, 'HistoryError', 'not a HistoryError: ' + (caught?.stack ?? caught))
+  assert.equal(caught.code, code, 'code (' + caught.message + ')')
+  if (reason !== undefined) assert.equal(caught.reason, reason, 'reason (' + caught.message + ')')
+  return caught
 }
 
 /** The content-search-disabled error of DSH's session query. */

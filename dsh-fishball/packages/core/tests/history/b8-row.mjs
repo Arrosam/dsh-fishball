@@ -19,7 +19,9 @@ import path from 'node:path'
 import { importBound } from 'fishball-test-helpers/bind'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { importDsh } from 'fishball-test-helpers/dsh'
-import { CORE } from './b2-fixtures.mjs'
+
+/** fishball-core's folder (tests/history/ is two levels below it). */
+const CORE = path.join(import.meta.dirname, '..', '..')
 
 /** The row's contract as the requirements state it; never read from the implementation. */
 const REQ = Object.freeze({
@@ -97,21 +99,22 @@ function assertService(world, mount, enabled) {
 }
 
 export function registerRowCases() {
+  const t = (id, row, title, fn) => caseTest(id, row, title, fn)
   /** One case on a world of mounts, disposed afterwards. */
-  const withRows = (id, row, title, configs, fn) => caseTest(id, row, title, async (tc) => {
+  const withRows = (id, row, title, configs, fn) => t(id, row, title, async (tc) => {
     const world = await mountRows(configs)
     tc.after(world.dispose)
     await fn(world)
   })
 
   // ============================================================== the module (EP)
-  caseTest('HT-ROW-EP-01', 'exports', 'row.js is a cordis plugin module: a non-empty name and an apply function', async () => {
+  t('HT-ROW-EP-01', 'exports', 'row.js is a cordis plugin module: a non-empty name and an apply function', async () => {
     const row = await rowModule()
     assert.equal(typeof row.name, 'string')
     assert.ok(row.name.length > 0, 'empty name')
     assert.equal(typeof row.apply, 'function')
   })
-  caseTest('HT-ROW-EP-02', 'Config', 'row.js exports the very Config object config.js exports', async () => {
+  t('HT-ROW-EP-02', 'Config', 'row.js exports the very Config object config.js exports', async () => {
     const [row, config] = await Promise.all([rowModule(), importBound(REQ.file.config)])
     assert.ok(config.Config, 'config.js exports no Config')
     assert.equal(row.Config, config.Config)

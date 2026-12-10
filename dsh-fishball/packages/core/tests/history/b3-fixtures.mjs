@@ -19,12 +19,15 @@ import { importBound } from 'fishball-test-helpers/bind'
 import { importRuntime } from 'fishball-test-helpers/runtime'
 import { assertStorable } from 'fishball-test-helpers/session-fixture'
 import { FIX, Log, plain, span, text } from './b1-log.mjs'
-import { CORE, historyTitleOf, moduleOf } from './b2-fixtures.mjs'
+import { historyTitleOf } from './b2-fixtures.mjs'
 
-export { rebindModule } from './b5-fixtures.mjs'
-export const successorModule = () => moduleOf('successor-events')
-export const errorsModule = () => moduleOf('errors')
-export const directReplyModule = () => importBound(path.join(CORE, 'src', 'manager', 'direct-reply.js'))
+/** fishball-core's folder (tests/history/ is two levels below it). */
+const CORE = path.join(import.meta.dirname, '..', '..')
+const bound = (file) => importBound(path.join(CORE, 'src', file))
+export const successorModule = () => bound(path.join('history', 'successor-events.js'))
+export const errorsModule = () => bound(path.join('history', 'errors.js'))
+export const rebindModule = () => bound(path.join('history', 'rebind.js'))
+export const directReplyModule = () => bound(path.join('manager', 'direct-reply.js'))
 export const dshSession = () => importRuntime('dsh-session')
 /** DSH's image-offload message projection (its package's ./projection export). */
 export const imageOffloadProjection = async () => (await importRuntime('dsh-compaction-image-offload', path.join('lib', 'types', 'projection.js'))).imageOffloadProjection
@@ -177,13 +180,6 @@ export class SourceLog extends Log {
     const reply = answer === undefined ? undefined : this.say(answer)
     this.stepEnd()
     return { reply, end: this.turnEnd() }
-  }
-
-  /** close(answer), then the direct-reply marker of its reply. */
-  closeMarked(answer) {
-    const closed = this.close(answer)
-    this.marker(closed.reply)
-    return closed
   }
 
   /** One tool step (call announced, called, settled; the result cites its call), then the next step opens. */
@@ -381,7 +377,8 @@ function opening(b, { cutover = {}, header = [toolDef(DATA.tool.alpha)] } = {}) 
   const t1 = b.open(A[0])
   const h1 = b.header(header)
   const c1 = b.context()
-  const t1c = b.closeMarked(R[0])
+  const t1c = b.close(R[0])
+  b.marker(t1c.reply)
   const t2 = b.open(A[1], principal)
   return { t1, h1, c1, t1c, t2 }
 }
@@ -401,10 +398,12 @@ export function splitTurn({ cutover, before, edge, atCut, tail } = {}) {
   edge?.(b)
   const t3 = b.open(A[2])
   atCut?.(b)
-  const t3c = b.closeMarked(R[2])
+  const t3c = b.close(R[2])
+  b.marker(t3c.reply)
   const { checkpoint } = b.between([t1.user, t3.user])
   b.open(A[3])
-  const t4c = b.closeMarked(R[3])
+  const t4c = b.close(R[3])
+  b.marker(t4c.reply)
   tail?.(b)
   const e = b.events
   return {
@@ -423,11 +422,13 @@ function queuedInput({ nextStep = false } = {}) {
   const queued = b.queued(DATA.queued)
   b.splice(REQ.inboxTarget.turn, { inserted: [queued] })
   if (nextStep) b.splice(REQ.inboxTarget.step, { inserted: [b.queued(DATA.steered)] })
-  const t3c = b.closeMarked(R[2])
+  const t3c = b.close(R[2])
+  b.marker(t3c.reply)
   const sel = b.selection(DATA.otherModel)
   const { checkpoint } = b.between([t1.user, t3c.reply])
   b.openQueued(queued)
-  const t4c = b.closeMarked(R[3])
+  const t4c = b.close(R[3])
+  b.marker(t4c.reply)
   const e = b.events
   return {
     events: e,
@@ -443,13 +444,15 @@ function toolPairs() {
   b.close(R[1])
   const t3 = b.open(A[2])
   const step3 = b.toolStep()
-  const t3c = b.closeMarked(R[2])
+  const t3c = b.close(R[2])
+  b.marker(t3c.reply)
   const { checkpoint } = b.between([t1.user, step3.result])
   b.open(A[3])
   const pruned = b.toolStep()
   const { replacement } = b.meteredPrune(pruned.result)
   b.toolStep()
-  const t4c = b.closeMarked(R[3])
+  const t4c = b.close(R[3])
+  b.marker(t4c.reply)
   const e = b.events
   return {
     events: e,
@@ -466,11 +469,13 @@ function offloadedImages() {
   const t2c = b.close(R[1])
   const t3 = b.open([text(A[2]), DATA.image])
   const step = b.toolStep({ content: [text(DATA.imageCaption), DATA.image] })
-  const t3c = b.closeMarked(R[2])
+  const t3c = b.close(R[2])
+  b.marker(t3c.reply)
   const { checkpoint } = b.between([t1.user, t2c.reply])
   b.open(A[3])
   b.offload([{ seq: t3.user, imageIndexes: [0] }, { seq: step.result, imageIndexes: [0] }])
-  const t4c = b.closeMarked(R[3])
+  const t4c = b.close(R[3])
+  b.marker(t4c.reply)
   const e = b.events
   return {
     events: e, needsProjection: true,
@@ -490,12 +495,14 @@ function developerAdditions() {
   const t3 = b.open(A[2])
   b.developer(DATA.tool.alpha, h1)
   b.developer(DATA.tool.beta, h2)
-  const t3c = b.closeMarked(R[2])
+  const t3c = b.close(R[2])
+  b.marker(t3c.reply)
   const { checkpoint } = b.between([t1.user, t2c.reply])
   b.open(A[3])
   const h4 = b.header([alpha, beta, toolDef(DATA.tool.gamma)], DATA.headerReason.change)
   b.developer(DATA.tool.gamma, h4)
-  const t4c = b.closeMarked(R[3])
+  const t4c = b.close(R[3])
+  b.marker(t4c.reply)
   const e = b.events
   return {
     events: e,
@@ -520,7 +527,8 @@ function legacyTurns() {
   b.endSeed()
   b.cutover()
   const t4 = b.open(A[3])
-  const t4c = b.closeMarked(R[3])
+  const t4c = b.close(R[3])
+  b.marker(t4c.reply)
   b.open(A[4], principal)
   const t5c = b.close(R[4])
   const e = b.events
@@ -539,7 +547,8 @@ function logOnlyRecords() {
   const t3 = b.open(A[2])
   b.title()
   b.titleRequest(t3.user)
-  const t3c = b.closeMarked(R[2])
+  const t3c = b.close(R[2])
+  b.marker(t3c.reply)
   b.endSeed()
   b.note()
   b.selection(DATA.otherModel)
@@ -547,7 +556,8 @@ function logOnlyRecords() {
   b.failedBracket()
   const { checkpoint } = b.between([t1.user, t2c.reply])
   b.open(A[3])
-  const t4c = b.closeMarked(R[3])
+  const t4c = b.close(R[3])
+  b.marker(t4c.reply)
   const e = b.events
   return {
     events: e,
@@ -564,9 +574,11 @@ function noCompaction() {
   const t1 = b.open(A[0])
   b.header()
   b.context()
-  const t1c = b.closeMarked(R[0])
+  const t1c = b.close(R[0])
+  b.marker(t1c.reply)
   b.open(A[1])
-  const t2c = b.closeMarked(R[1])
+  const t2c = b.close(R[1])
+  b.marker(t2c.reply)
   const e = b.events
   return {
     events: e,
@@ -583,7 +595,8 @@ function markerTable() {
   const { checkpoint } = b.between([t1.user, t2c.reply])
   const turns = []
   const owner = b.open(A[2])
-  turns.push({ start: owner.start, ...b.closeMarked(R[2]) })
+  turns.push({ start: owner.start, ...b.close(R[2]) })
+  b.marker(turns.at(-1).reply)
   const send = b.open(A[3])
   const args = { [FIX.tool.argument]: R[3] }
   b.say([text(DATA.calling), b.callBlock(FIX.tool.send, args)])
@@ -596,7 +609,8 @@ function markerTable() {
   b.attempt()
   turns.push({ start: failed.start, end: b.failTurn() })
   const retry = b.open([], FIX.source.retry)
-  turns.push({ start: retry.start, ...b.closeMarked(R[4]) })
+  turns.push({ start: retry.start, ...b.close(R[4]) })
+  b.marker(turns.at(-1).reply)
   const notice = b.open(A[5], FIX.source.notice)
   turns.push({ start: notice.start, ...b.close(R[5]) })
   const e = b.events
@@ -621,10 +635,12 @@ export async function secondRotation() {
   const find = (type, turn) => s.find((x) => x.type === type && (turn === undefined || x.data.turn === turn)).seq
   const b = SourceLog.over(s, foldSurface)
   b.open(A[4])
-  const t4c = b.closeMarked(R[4])
+  const t4c = b.close(R[4])
+  b.marker(t4c.reply)
   const { checkpoint } = b.between([s.find((x) => x.type === E.user && x.data.source?.kind === FIX.source.checkpoint).seq, find(E.assistant, 2)])
   b.open(A[5])
-  const t5c = b.closeMarked(R[5])
+  const t5c = b.close(R[5])
+  b.marker(t5c.reply)
   const e = b.events
   return {
     events: e, firstEvents: first.events, firstExpected: expected, firstOptions,

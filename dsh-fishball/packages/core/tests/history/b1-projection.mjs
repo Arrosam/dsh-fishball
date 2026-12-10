@@ -15,12 +15,15 @@
  * turn, time of the first contributing event, SourceRefs through origin.seqMap).
  */
 import assert from 'node:assert/strict'
+import path from 'node:path'
+import { importBound } from 'fishball-test-helpers/bind'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { BRACKET, FIX, Log, originOf, plain, ref, text } from './b1-log.mjs'
-import { moduleOf } from './b2-fixtures.mjs'
-import { directReplyModule as directReply } from './b3-fixtures.mjs'
 
-const projectFn = async () => (await moduleOf('projection')).project
+/** fishball-core's folder (tests/history/ is two levels below it). */
+const CORE = path.join(import.meta.dirname, '..', '..')
+const projectFn = async () => (await importBound(path.join(CORE, 'src', 'history', 'projection.js'))).project
+const directReply = () => importBound(path.join(CORE, 'src', 'manager', 'direct-reply.js'))
 
 /** Requirement-side values of these cases. */
 const REQ = Object.freeze({
@@ -114,6 +117,8 @@ async function check(b, from, expected, origin = originOf()) {
 }
 
 export function registerProjectionCases() {
+  const t = (id, row, title, fn) => caseTest(id, row, title, fn)
+
   // ============================================================== EP: user-message source kinds
   const notOwner = [
     ['owner via another principal', FIX.source.principal, REQ.ask],
@@ -123,26 +128,26 @@ export function registerProjectionCases() {
     ['mail', FIX.source.mail, REQ.event],
     ['reminder', FIX.source.reminder, REQ.event],
   ]
-  caseTest('HT-PRJ-EP-01', 'owner', 'a genuine owner message becomes the turn\'s user, with the answer as prose; time is the owner message\'s', async () => {
+  t('HT-PRJ-EP-01', 'owner', 'a genuine owner message becomes the turn\'s user, with the answer as prose; time is the owner message\'s', async () => {
     const { b, from } = fresh()
     const x = turn(b, owner(), answer())
     await check(b, from, [archived(b, [x.user, [REQ.ask]], [entry(K.prose, x.steps[0], [REQ.answer])])])
   })
   for (const [row, source, content] of notOwner) {
-    caseTest('HT-PRJ-EP-01', row, 'a ' + row + ' user message contributes nothing; the answer stands alone with its own time', async () => {
+    t('HT-PRJ-EP-01', row, 'a ' + row + ' user message contributes nothing; the answer stands alone with its own time', async () => {
       const { b, from } = fresh()
       const x = turn(b, { content, source }, answer())
       await check(b, from, [archived(b, null, [entry(K.prose, x.steps[0], [REQ.answer])], x.steps[0])])
     })
   }
-  caseTest('HT-PRJ-EP-01', 'checkpoint', 'a compaction checkpoint (and its bracket) contributes nothing', async () => {
+  t('HT-PRJ-EP-01', 'checkpoint', 'a compaction checkpoint (and its bracket) contributes nothing', async () => {
     const b = new Log()
     const prelude = b.exchange(REQ.prelude.ask, REQ.prelude.answer)
     const from = b.next
     const x = turn(b, null, (l) => { l.compaction(REQ.compactionId, BRACKET.completed, [prelude.user, prelude.reply]); return l.say(REQ.answer) })
     await check(b, from, [archived(b, null, [entry(K.prose, x.steps[0], [REQ.answer])], x.steps[0])])
   })
-  caseTest('HT-PRJ-EP-01', 'prelude only', 'the head turn alone (system message, no content) emits no ArchiveTurn', async () => {
+  t('HT-PRJ-EP-01', 'prelude only', 'the head turn alone (system message, no content) emits no ArchiveTurn', async () => {
     const b = new Log()
     turn(b, null, (l) => l.head())
     await check(b, 0, [])
@@ -219,7 +224,7 @@ export function registerProjectionCases() {
     }],
   ]
   for (const [row, build] of sends) {
-    caseTest('HT-PRJ-EP-02', row, row + ' projects by the reply rules (sent, direct-reply, legacy-sent or nothing)', async () => {
+    t('HT-PRJ-EP-02', row, row + ' projects by the reply rules (sent, direct-reply, legacy-sent or nothing)', async () => {
       const { b, from } = fresh()
       const { x, entries } = build(b)
       await check(b, from, [archived(b, [x.user, [REQ.ask]], entries)])
@@ -242,7 +247,7 @@ export function registerProjectionCases() {
     ['seq = afterSeq + 1', (b) => ({ afterSeq: b.next + ANSWER_AFTER_CUTOVER - 1 }), 0, K.directReply],
   ]
   for (const [row, patch, markerTurn, kind] of replies) {
-    caseTest('HT-PRJ-DT-01', row, 'direct-reply rule, ' + row + ': the assistant message is ' + kind, async () => {
+    t('HT-PRJ-DT-01', row, 'direct-reply rule, ' + row + ': the assistant message is ' + kind, async () => {
       const { b, from } = fresh()
       if (patch) b.cutover(patch(b))
       const x = turn(b, owner(), answer())
@@ -253,39 +258,39 @@ export function registerProjectionCases() {
   }
 
   // ============================================================== BVA: blocks
-  caseTest('HT-PRJ-BVA-01', 'verbatim', 'whitespace, Markdown, multilingual and emoji blocks stay separate and byte-equal (user and assistant)', async () => {
+  t('HT-PRJ-BVA-01', 'verbatim', 'whitespace, Markdown, multilingual and emoji blocks stay separate and byte-equal (user and assistant)', async () => {
     const { b, from } = fresh()
     const x = turn(b, owner(REQ.verbatim.map(text)), answer([...REQ.verbatim].reverse().map(text)))
     await check(b, from, [archived(b, [x.user, REQ.verbatim], [entry(K.prose, x.steps[0], [...REQ.verbatim].reverse())])])
   })
-  caseTest('HT-PRJ-BVA-02', 'image only', 'an image-only owner message and a reasoning-only answer: no ArchiveTurn', async () => {
+  t('HT-PRJ-BVA-02', 'image only', 'an image-only owner message and a reasoning-only answer: no ArchiveTurn', async () => {
     const { b, from } = fresh()
     turn(b, owner([FIX.image]), answer([{ type: 'reasoning', text: REQ.reasoning }]))
     await check(b, from, [])
   })
-  caseTest('HT-PRJ-BVA-02', 'image only with answer', 'an image-only owner message gives no user; the answer stands with its own time', async () => {
+  t('HT-PRJ-BVA-02', 'image only with answer', 'an image-only owner message gives no user; the answer stands with its own time', async () => {
     const { b, from } = fresh()
     const x = turn(b, owner([FIX.image]), answer())
     await check(b, from, [archived(b, null, [entry(K.prose, x.steps[0], [REQ.answer])], x.steps[0])])
   })
-  caseTest('HT-PRJ-BVA-03', 'text beside image', 'text blocks around an image survive in order; the image is dropped', async () => {
+  t('HT-PRJ-BVA-03', 'text beside image', 'text blocks around an image survive in order; the image is dropped', async () => {
     const { b, from } = fresh()
     const [before, after] = REQ.besideImage
     const x = turn(b, owner([text(before), FIX.image, text(after)]), answer())
     await check(b, from, [archived(b, [x.user, REQ.besideImage], [entry(K.prose, x.steps[0], [REQ.answer])])])
   })
-  caseTest('HT-PRJ-BVA-03', 'reasoning and tool calls', 'reasoning and tool-call blocks are dropped from assistant prose', async () => {
+  t('HT-PRJ-BVA-03', 'reasoning and tool calls', 'reasoning and tool-call blocks are dropped from assistant prose', async () => {
     const { b, from } = fresh()
     const x = turn(b, owner(), (l) => l.say([{ type: 'reasoning', text: REQ.reasoning }, text(REQ.working), l.callBlock(FIX.tool.other, REQ.readArgs)]))
     await check(b, from, [archived(b, [x.user, [REQ.ask]], [entry(K.prose, x.steps[0], [REQ.working])])])
   })
-  caseTest('HT-PRJ-BVA-04', 'identical turns', 'the same owner text and answer twice are kept twice (identity, not text)', async () => {
+  t('HT-PRJ-BVA-04', 'identical turns', 'the same owner text and answer twice are kept twice (identity, not text)', async () => {
     const { b, from } = fresh()
     const x = turn(b, owner(), answer())
     const y = turn(b, owner(), answer())
     await check(b, from, [x, y].map((z) => archived(b, [z.user, [REQ.ask]], [entry(K.prose, z.steps[0], [REQ.answer])])))
   })
-  caseTest('HT-PRJ-BVA-04', 'identical sends', 'two sends of the same text are two sent entries', async () => {
+  t('HT-PRJ-BVA-04', 'identical sends', 'two sends of the same text are two sent entries', async () => {
     const { b, from } = fresh()
     b.cutover()
     const sent = []
@@ -294,7 +299,7 @@ export function registerProjectionCases() {
   })
 
   // ============================================================== ST: turn structure
-  caseTest('HT-PRJ-ST-01', 'steering', 'a second owner message after assistant entries opens a new ArchiveTurn with its own time', async () => {
+  t('HT-PRJ-ST-01', 'steering', 'a second owner message after assistant entries opens a new ArchiveTurn with its own time', async () => {
     const { b, from } = fresh()
     let steer
     const x = turn(b, owner(), answer(REQ.working), (l) => { steer = l.user(REQ.steer); return l.say(REQ.answer) })
@@ -303,7 +308,7 @@ export function registerProjectionCases() {
       archived(b, [steer, [REQ.steer]], [entry(K.prose, x.steps[1], [REQ.answer])]),
     ])
   })
-  caseTest('HT-PRJ-ST-01', 'two owner messages', 'two owner messages in a row: the first keeps an empty assistant list, the second gets the answer', async () => {
+  t('HT-PRJ-ST-01', 'two owner messages', 'two owner messages in a row: the first keeps an empty assistant list, the second gets the answer', async () => {
     const { b, from } = fresh()
     let second
     const x = turn(b, owner(), (l) => { second = l.user(REQ.steer); return l.say(REQ.answer) })
@@ -312,7 +317,7 @@ export function registerProjectionCases() {
       archived(b, [second, [REQ.steer]], [entry(K.prose, x.steps[0], [REQ.answer])]),
     ])
   })
-  caseTest('HT-PRJ-ST-02', 'entries in seq order', 'prose, a send and the final prose of one turn keep seq order', async () => {
+  t('HT-PRJ-ST-02', 'entries in seq order', 'prose, a send and the final prose of one turn keep seq order', async () => {
     const { b, from } = fresh()
     b.cutover()
     let s
@@ -325,20 +330,20 @@ export function registerProjectionCases() {
       entry(K.prose, s.said, [REQ.working]), entry(K.sent, s.result, [REQ.sent]), entry(K.prose, x.steps[1], [REQ.answer]),
     ])])
   })
-  caseTest('HT-PRJ-ST-03', 'turn brackets', 'turn/end closes an ArchiveTurn: two turns without owner messages stay two', async () => {
+  t('HT-PRJ-ST-03', 'turn brackets', 'turn/end closes an ArchiveTurn: two turns without owner messages stay two', async () => {
     const { b, from } = fresh()
     const x = turn(b, { content: REQ.event, source: FIX.source.connector }, answer())
     const y = turn(b, { content: REQ.event, source: FIX.source.reminder }, answer())
     await check(b, from, [x, y].map((z) => archived(b, null, [entry(K.prose, z.steps[0], [REQ.answer])], z.steps[0])))
   })
   // One outside event only: whether later outside events join that ArchiveTurn is not specified.
-  caseTest('HT-PRJ-ST-03', 'outside a turn', 'an owner message without its turn/start opens its own ArchiveTurn; the next bracketed turn is separate', async () => {
+  t('HT-PRJ-ST-03', 'outside a turn', 'an owner message without its turn/start opens its own ArchiveTurn; the next bracketed turn is separate', async () => {
     const { b } = fresh()
     const x = turn(b, owner())
     const y = turn(b, owner(), answer())
     await check(b, x.user, [archived(b, [x.user, [REQ.ask]], []), archived(b, [y.user, [REQ.ask]], [entry(K.prose, y.steps[0], [REQ.answer])])])
   })
-  caseTest('HT-PRJ-ST-04', 'split turn', 'a split turn (its turn brackets and owner message only, as coverage gives it) keeps the owner message', async () => {
+  t('HT-PRJ-ST-04', 'split turn', 'a split turn (its turn brackets and owner message only, as coverage gives it) keeps the owner message', async () => {
     const { b, from } = fresh()
     const x = turn(b, owner(), answer())
     const events = await b.valid()
@@ -346,14 +351,14 @@ export function registerProjectionCases() {
     assert.ok(from <= x.start)
     assert.deepEqual(plain((await projectFn())(covered, originOf())), plain([archived(b, [x.user, [REQ.ask]], [])]))
   })
-  caseTest('HT-PRJ-ST-05', 'seqMap', 'carried events keep their original SourceRef (origin.seqMap); others use origin.sessionId', async () => {
+  t('HT-PRJ-ST-05', 'seqMap', 'carried events keep their original SourceRef (origin.seqMap); others use origin.sessionId', async () => {
     const { b, from } = fresh()
     const x = turn(b, owner(), answer(), answer(REQ.working))
     const origin = originOf([[x.user, ref(REQ.carriedBase, FIX.carriedFrom)], [x.steps[0], ref(REQ.carriedBase + 1, FIX.carriedFrom)]])
     await check(b, from, [archived(b, [x.user, [REQ.ask]], [entry(K.prose, x.steps[0], [REQ.answer], origin), entry(K.prose, x.steps[1], [REQ.working], origin)], x.user, origin)], origin)
   })
 
-  caseTest('HT-PRJ-ST-03', 'two events outside a turn', 'each content event outside an open turn opens its own ArchiveTurn', async () => {
+  t('HT-PRJ-ST-03', 'two events outside a turn', 'each content event outside an open turn opens its own ArchiveTurn', async () => {
     const { b } = fresh()
     const x = turn(b, owner(), answer())
     await check(b, x.user, [archived(b, [x.user, [REQ.ask]], []), archived(b, null, [entry(K.prose, x.steps[0], [REQ.answer])], x.steps[0])])
@@ -378,7 +383,7 @@ export function registerProjectionCases() {
     ['non-owner message with an envelope', [C.readable + envelope(multi)], FIX.source.connector, null],
   ]
   for (const [row, texts, source, kept] of cards) {
-    caseTest('HT-PRJ-EP-05', row, 'card answer, ' + row + ': user keeps ' + (kept ? JSON.stringify(kept) : 'nothing'), async () => {
+    t('HT-PRJ-EP-05', row, 'card answer, ' + row + ': user keeps ' + (kept ? JSON.stringify(kept) : 'nothing'), async () => {
       const { b, from } = fresh()
       const x = turn(b, { content: texts.map(text), source }, answer())
       const reply = [entry(K.prose, x.steps[0], [REQ.answer])]
@@ -387,7 +392,7 @@ export function registerProjectionCases() {
   }
 
   // ============================================================== EP: direct-reply.js exports (smoke)
-  caseTest('HT-PRJ-EP-03', 'exports', 'direct-reply.js exports DIRECT (object) and ownerMessage, hasReply, deliveredMessage, turnReducer (functions)', async () => {
+  t('HT-PRJ-EP-03', 'exports', 'direct-reply.js exports DIRECT (object) and ownerMessage, hasReply, deliveredMessage, turnReducer (functions)', async () => {
     const mod = await directReply()
     for (const name of REQ.exports.object) assert.equal(typeof mod[name], 'object', name)
     for (const name of REQ.exports.functions) assert.equal(typeof mod[name], 'function', name)
@@ -396,7 +401,7 @@ export function registerProjectionCases() {
     ['owner', FIX.source.owner, REQ.ask, true], ['owner, empty content', FIX.source.owner, [], false],
     ...notOwner.map(([r, s, c]) => [r, s, c, false]),
   ]) {
-    caseTest('HT-PRJ-EP-04', row, 'ownerMessage(' + row + ' message) is ' + (genuine ? 'truthy' : 'falsy'), async () => {
+    t('HT-PRJ-EP-04', row, 'ownerMessage(' + row + ' message) is ' + (genuine ? 'truthy' : 'falsy'), async () => {
       const { ownerMessage } = await directReply()
       const b = new Log()
       const seq = b.user(content, source)

@@ -155,15 +155,17 @@ async function stateOf(events) {
 }
 
 export function registerSuccessorStateCases() {
+  const t = (id, row, title, fn) => caseTest(id, row, title, fn)
+
   for (const name of Object.keys(ROWS)) {
-    caseTest('HT-SST-EP-01', name, name + ': fixture check: DSH accepts the source and dsh-goal folds it; the requirement-derived successor is storable', async () => {
+    t('HT-SST-EP-01', name, name + ': fixture check: DSH accepts the source and dsh-goal folds it; the requirement-derived successor is storable', async () => {
       const { s, options, expected } = await built(name)
       const { Session } = await dshSession()
       Session.create(options.origin.sessionId, structuredClone(s.events))
       await stateOf(s.events)
       if (expected !== undefined) await storable(expected.events, options.sessionId)
     })
-    caseTest('HT-SST-DT-01', name, name + ': turn 1 re-seeds, after the header and context copies, every goal/change and the last todo/write, working-directory/change and permission/preset before the cut, in log order', async () => {
+    t('HT-SST-DT-01', name, name + ': turn 1 re-seeds, after the header and context copies, every goal/change and the last todo/write, working-directory/change and permission/preset before the cut, in log order', async () => {
       const { s, oracle, actual } = await built(name)
       const head = actual.events.slice(0, headEnd(actual.events) + 1)
       const seeded = head.filter((e) => STATE_KINDS.includes(e.type))
@@ -171,7 +173,7 @@ export function registerSuccessorStateCases() {
       const lastCopy = head.findLast((e) => e.type === E.header || e.type === E.context)
       for (const e of seeded) assert.ok(lastCopy === undefined || e.seq > lastCopy.seq, 're-seeded ' + e.type + ' at ' + e.seq + ' before the copies')
     })
-    caseTest('HT-SST-DT-02', name, name + ': the only session/title is {title \'' + STATE.title + '\' (options.createdAt), messageSeqs [], source user} right after turn 1\'s turn/end; no title request is carried', async () => {
+    t('HT-SST-DT-02', name, name + ': the only session/title is {title \'' + STATE.title + '\' (options.createdAt), messageSeqs [], source user} right after turn 1\'s turn/end; no title request is carried', async () => {
       const { actual } = await built(name)
       const titles = actual.events.filter((e) => e.type === E.title)
       assert.equal(titles.length, 1, 'session/title events')
@@ -180,7 +182,7 @@ export function registerSuccessorStateCases() {
       assert.equal(titles[0].data.title, STATE.title)
       assert.equal(actual.events.some((e) => e.type === E.titleRequest), false, 'a session/title-llm-request was carried')
     })
-    caseTest('HT-SST-DT-03', name, name + ': state events from the cut on travel with the tail: the SeqMap lists exactly the carried tail, and every state event after turn 1 is one of its copies', async () => {
+    t('HT-SST-DT-03', name, name + ': state events from the cut on travel with the tail: the SeqMap lists exactly the carried tail, and every state event after turn 1 is one of its copies', async () => {
       const { s, options, actual, oracle } = await built(name)
       assert.deepEqual(plain(actual.seqMap.seqs.map((e) => e.source)), oracle.carried.map((seq) => ({ sessionId: options.origin.sessionId, seq })))
       const listed = new Map(actual.seqMap.seqs.map((e) => [e.successorSeq, e.source.seq]))
@@ -192,33 +194,33 @@ export function registerSuccessorStateCases() {
       assert.equal(after.length, oracle.carried.filter((seq) => STATE_KINDS.includes(s.events[seq].type)).length, 'carried state events')
     })
     if (!OPEN_LAYOUT.includes(name)) {
-      caseTest('HT-SST-ST-01', name, name + ': the events equal the contract layout (head with copies and re-seeded state, title, model, cutover, checkpoint, tail)', async () => {
+      t('HT-SST-ST-01', name, name + ': the events equal the contract layout (head with copies and re-seeded state, title, model, cutover, checkpoint, tail)', async () => {
         const { expected, actual } = await built(name)
         assert.deepEqual(plain(actual.events), plain(expected.events))
       })
     }
-    caseTest('HT-SST-EP-02', name, name + ': DSH\'s stored-V4 check and Session.create accept the successor under an unseeded header', async () => {
+    t('HT-SST-EP-02', name, name + ': DSH\'s stored-V4 check and Session.create accept the successor under an unseeded header', async () => {
       const { options, actual } = await built(name)
       await storable(actual.events, options.sessionId)
     })
-    caseTest('HT-SST-EP-03', name, name + ': deriveMessages() of the successor equals the source\'s (node 0 excluded on both sides)', async () => {
+    t('HT-SST-EP-03', name, name + ': deriveMessages() of the successor equals the source\'s (node 0 excluded on both sides)', async () => {
       const { s, options, actual } = await built(name)
       assert.deepEqual(await modelContext(options.sessionId, actual.events), await modelContext(options.origin.sessionId, s.events))
     })
-    caseTest('HT-SST-EP-04', name, name + ': installDirectReplies(existingOnly) accepts the successor and adds nothing', async () => {
+    t('HT-SST-EP-04', name, name + ': installDirectReplies(existingOnly) accepts the successor and adds nothing', async () => {
       const { options, actual } = await built(name)
       const verdict = await directReplies(options.sessionId, actual.events)
       assert.equal(verdict.error, undefined, verdict.error)
       assert.deepEqual(verdict.appended, [])
     })
-    caseTest('HT-SST-EP-05', name, name + ': the successor folds to the source\'s state: dsh-goal foldGoal, todos, working directory, permission preset', async () => {
+    t('HT-SST-EP-05', name, name + ': the successor folds to the source\'s state: dsh-goal foldGoal, todos, working directory, permission preset', async () => {
       const { s, actual } = await built(name)
       assert.deepEqual(await stateOf(actual.events), await stateOf(s.events))
     })
   }
 
   for (const [row, createdAt, literal] of CREATED) {
-    caseTest('HT-SST-BVA-01', row, 'createdAt ' + row + ' → the title ' + (literal ?? 'of the cut event\'s time'), async () => {
+    t('HT-SST-BVA-01', row, 'createdAt ' + row + ' → the title ' + (literal ?? 'of the cut event\'s time'), async () => {
       const s = splitTurn()
       const { cut } = await tailOracle(s.events)
       const { events } = await (await successorModule()).successorEvents(s.events, baseOptions(createdAt === undefined ? {} : { createdAt }))
@@ -229,7 +231,7 @@ export function registerSuccessorStateCases() {
   }
 
   // One real rotation over the B6 rig (fake ports, real coordinator): steps.js reads now() once for the header and the title.
-  caseTest('HT-SST-ST-02', 'rotation', 'after one rotation each stored history session has one session/title = historyTitle of its stored header.createdAt (successor: its creation; archive: its first turn)', async () => {
+  t('HT-SST-ST-02', 'rotation', 'after one rotation each stored history session has one session/title = historyTitle of its stored header.createdAt (successor: its creation; archive: its first turn)', async () => {
     const rig = await Rig.create()
     let proc
     try {

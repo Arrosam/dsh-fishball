@@ -79,7 +79,9 @@ const DATED = Object.freeze([
 const ACROSS_MIDNIGHT = DATED[2]
 
 export function registerArchiveTitleCases() {
-  caseTest('HT-ATT-EP-01', 'exports', 'archive-events.js exports historyTitle; HISTORY.title is {prefix \'Fishball\uFF1A\', isoChars 19, utc Z}', async () => {
+  const t = (id, row, title, fn) => caseTest(id, row, title, fn)
+
+  t('HT-ATT-EP-01', 'exports', 'archive-events.js exports historyTitle; HISTORY.title is {prefix \'Fishball\uFF1A\', isoChars 19, utc Z}', async () => {
     const { historyTitle } = await archiveModule()
     const { HISTORY } = await moduleOf('constants')
     assert.equal(typeof historyTitle, 'function')
@@ -88,14 +90,14 @@ export function registerArchiveTitleCases() {
   })
 
   for (const [row, iso, stamp] of INSTANTS) {
-    caseTest('HT-ATT-BVA-01', row, row + ': historyTitle(' + iso + ') is \'' + titleOf(stamp) + '\'', async () => {
+    t('HT-ATT-BVA-01', row, row + ': historyTitle(' + iso + ') is \'' + titleOf(stamp) + '\'', async () => {
       const { historyTitle } = await archiveModule()
       assert.equal(historyTitle(ms(iso)), titleOf(stamp))
     })
   }
 
   for (const zone of ZONES) {
-    caseTest('HT-ATT-EP-02', zone, 'process TZ ' + zone + ': every boundary instant gives its UTC stamp, and archiveEvents gives the same log as under UTC', async () => {
+    t('HT-ATT-EP-02', zone, 'process TZ ' + zone + ': every boundary instant gives its UTC stamp, and archiveEvents gives the same log as under UTC', async () => {
       const { historyTitle, archiveEvents } = await archiveModule()
       const [, turns, created] = ACROSS_MIDNIGHT
       const header = { ...HEADER, createdAt: ms(created) }
@@ -108,7 +110,7 @@ export function registerArchiveTitleCases() {
   }
 
   for (const [row, turns, created, stamp] of DATED) {
-    caseTest('HT-ATT-DT-01', row, row + ': exactly one session/title, right after turn 1\'s turn/end, {title \'' + titleOf(stamp) + '\', messageSeqs [], source user}; DSH accepts the log', async () => {
+    t('HT-ATT-DT-01', row, row + ': exactly one session/title, right after turn 1\'s turn/end, {title \'' + titleOf(stamp) + '\', messageSeqs [], source user}; DSH accepts the log', async () => {
       const { archiveEvents, historyTitle } = await archiveModule()
       const header = { ...HEADER, createdAt: ms(created) }
       const log = archiveEvents(turns, header)
