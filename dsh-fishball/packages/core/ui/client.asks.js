@@ -501,8 +501,17 @@ window.__ModuleLoader__.load({
       function OpenAsks({ rows, t, lang, health, pileOpen, togglePile, arrived, renderSlot, composer }) {
         const rowsId = React.useId()
         const rootRef = React.useRef(null)
-        // The one opened row, if it is still listed (an answered or withdrawn question leaves).
-        const [opened, setOpened] = React.useState(null)
+        // The one opened row, if it is still listed (an answered or withdrawn question leaves). An
+        // amenity's row alone in the pile starts open, as every lone row did before (its look is
+        // unchanged); a question never opens by itself, since opening it takes the page and quotes it.
+        const [opened, setOpened] = React.useState(() => (rows.length === 1 && rows[0].contributed ? rows[0].key : null))
+        // As before for those rows: entering multi-row mode collapses the open row (a question the
+        // user opened stays open: closing it under them would drop the page they reply from).
+        const [multiple, setMultiple] = React.useState(rows.length > 1)
+        if (multiple !== rows.length > 1) {
+          setMultiple(rows.length > 1)
+          if (rows.length > 1 && rows.find((row) => row.key === opened)?.contributed) setOpened(null)
+        }
         const open = rows.find((row) => row.key === opened)
         const stale = health !== kit.HEALTH.live
         // An opened question takes the page; an amenity's row opens in place, as before.
