@@ -116,14 +116,16 @@ window.__ModuleLoader__.load({
         `.${C.front}>.${C.tab}{padding:5px 14px 7px 7px}`,
         `.${C.front} .${C.title}{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;color:var(--dsw-alias-label-primary);font:var(--dsw-font-s-strong-14)}`,
         `.${C.front}>.${C.body}{box-shadow:0 -8px 16px -10px var(--fb-lift),0 12px 30px -12px var(--fb-lift)}`,
-        // v5 ②③: ONE scroll area holds the message and then the answer block; the answer's auto margin
-        // puts short cards' options at the bottom (blank middle) and long cards' right after the message.
+        // v5 ②③: ONE scroll area holds the message and then the answer block. The message's auto margin
+        // puts a short card's whole content, every description with the question, together at the bottom
+        // (blank top; the owner, 2026-12-11: descriptions split top and bottom read as separate). A long
+        // card has no free space, so the margin is 0 and the area scrolls from the top.
         `.${C.scrollWrap}{position:relative;flex:1 1 auto;min-height:0;display:flex;flex-direction:column}`,
         `.${C.scrollWrap}::after{content:'';position:absolute;left:1px;right:10px;bottom:0;height:30px;pointer-events:none;background:linear-gradient(transparent,var(--fb-surf));opacity:0;transition:opacity 160ms}`,
         `.${C.scrollWrap}[${A.more}]::after{opacity:1}`,
         `.${C.scroll}{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;scrollbar-width:thin}`,
         `.${C.scroll}>*{flex-shrink:0}`,
-        `.${C.message}{display:flex;flex-direction:column;gap:10px;padding:12px 16px}`,
+        `.${C.message}{margin-top:auto;display:flex;flex-direction:column;gap:10px;padding:12px 16px}`,
         `.${C.meta}{display:flex;align-items:flex-start;gap:8px}`,
         `.${C.chips}{flex:1;display:flex;flex-wrap:wrap;gap:4px 6px}`,
         `.${C.chip}{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:10px;background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12)}`,
@@ -141,7 +143,7 @@ window.__ModuleLoader__.load({
         // to resolve against, so a taller-than-window image overflowed and was cut off.
         `.${C.viewer}{position:absolute;inset:0;z-index:90;display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr);place-items:center;padding:24px;border:0;background:var(--dsw-alias-bg-mask-photo);cursor:zoom-out}`,
         `.${C.viewer} img{display:block;max-width:100%;max-height:100%;border-radius:8px;box-shadow:var(--dsw-shadow-lv3)}`,
-        `.${C.answer}{margin-top:auto;display:grid;gap:8px;padding:10px 16px;border-top:1px solid color-mix(in srgb,var(--fb-edge) 55%,transparent);background:color-mix(in srgb,var(--fb-kind) 3%,var(--fb-surf));border-radius:0 0 13px 13px}`,
+        `.${C.answer}{display:grid;gap:8px;padding:10px 16px;border-top:1px solid color-mix(in srgb,var(--fb-edge) 55%,transparent);background:color-mix(in srgb,var(--fb-kind) 3%,var(--fb-surf));border-radius:0 0 13px 13px}`,
         `.${C.qLine}{display:flex;gap:8px;align-items:baseline}`,
         `.${C.qText}{flex:1;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:var(--dsw-font-s-strong-14)}`,
         `.${C.qHint}{flex:none;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums}`,
