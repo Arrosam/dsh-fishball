@@ -343,9 +343,8 @@ export function createSteps(deps) {
       // switch): never paused with the references split; the next job rebinds forward by the disk pointer until every
       // participant follows it.
       if (journal.state === STATE.published) return journal
-      // From done (a late write) a refused fence makes the whole job wait (settle's WAIT): no new generation may start and
-      // leave the late write unwatched; the next job retries.
-      if (error?.code === CODE.deferred) throw error
+      // A refused fence is retried by the next job.
+      if (error?.code === CODE.deferred) return journal
       logger?.warn(LOG.paused, journal.generation, error?.code ?? CODE.stepFailed)
       return write(journal, STATE.paused, { failure: failure ?? { code: codeOf(error), at: journal.state } })
     } finally {
