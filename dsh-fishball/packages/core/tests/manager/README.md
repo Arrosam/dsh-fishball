@@ -16,6 +16,7 @@ entry imports and registers each one explicitly, in this order:
 | [question-lifecycle.mjs](<question-lifecycle.mjs>) | a card's lifecycle and withdrawal | MGR-QUESTION (offer, cardId, reload/restart, refused steer, withdraw) |
 | [question-batching.mjs](<question-batching.mjs>) | several answers / cards in one send | MGR-QBATCH, MGR-MERGED BVA/REG/EP/DT-01/ST-01/ST-02 |
 | [question-delivery.mjs](<question-delivery.mjs>) | held delivery and restart (R1–R4) | MGR-MERGED ST-03…05, DT-02…10; MGR-QUESTION partial restart |
+| [question-composer.mjs](<question-composer.mjs>) | answers from DSH's composer through the real manager (approach D, 2026-12-11) | CARD-COMPOSER-SYS-DT-01 (owner / non-owner × block / no block) |
 | [manager-session.mjs](<manager-session.mjs>) | the manager session over DSH's agents | RFIX-F05, F06, F18 |
 | [reminder-store.mjs](<reminder-store.mjs>) | the reminder store and its bounds | R3-CORE-REM-STORE-BVA-01, RFIX-F07, RFIX2 CREATE/UPDATE/ABOVE-DT/FULL |
 | [reminder-delivery.mjs](<reminder-delivery.mjs>) | a reminder coming due | RFIX-F08, RFIX2 DELIVER/ABOVE-ST, RFIX-F15 |
@@ -186,6 +187,18 @@ From the lead's requirements R1 (the reminder's wake notice) and decisions D1 / 
   across a reload).
 - The PEND rows moved their world to [pending-world.mjs](<pending-world.mjs>); their facts still hold under the
   new text (each request's first line carries target, session, quoted title, kind and id).
+
+## Answers from DSH's composer (approach D, 2026-12-11)
+
+An admitted owner message (source `{kind: 'user'}`, no principal) now settles question cards: with an
+`[ask:<cardId>/<questionId>]` block its sections, without one every pending own question as free text (C4). So
+`busy()` in [question-fixture.mjs](<question-fixture.mjs>) keeps the manager busy with a NON-OWNER message
+(`NON_OWNER`, an agent principal): the MGR-QUESTION / MGR-QBATCH / MGR-MERGED route rows (queued, Stop, model
+error, give-back, restart) check the answer route as before, and the busy turn no longer answers their cards. The
+description rows follow C6: MGR-QBATCH-EP-01 accepts "ONE ordinary user message", MGR-MERGED-EP-02 (C6) checks
+the `[ask:<cardId>/<questionId>]`, `[skip]` and `[/ask]` literals, the user's own text and images after the block
+and the no-block fallback (instead of "grouped by cardId"), and MGR-QMULTI-EP-01 "the answer lists every ticked
+option" (instead of `selected`). The store-level rows are ../asks/composer.mjs.
 
 ## Regression rows
 

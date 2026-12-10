@@ -96,9 +96,10 @@ export async function sendAnswers(w, agent, cards, { admit = true } = {}) {
  * `agent` (optional) is the live manager the store resolves for answers, and its `watch` (when it has
  * one) the store's `watchSession(fn)`, through which DSH's session events (an admitted reply) reach it.
  * `t.after` closes it and removes its root. `restart()` closes the store and opens a new one over
- * the same table.
+ * the same table. `cards` (optional) adds or replaces createQuestionCards options (e.g. `waiting`,
+ * `managerSessionId`, `ownsSession` for the composer rows' projected cards and a replaced manager).
  */
-export async function worldFor(t, { agent } = {}) {
+export async function worldFor(t, { agent, cards = {} } = {}) {
   const dirs = new TempDirsHelper()
   const root = dirs.make(FIXTURE.tempPrefix)
   const mod = await subject()
@@ -120,6 +121,7 @@ export async function worldFor(t, { agent } = {}) {
       imageDirectory: world.imageDir,
       table: opened.table, ownsSession: (id) => id === FIXTURE.managerSession, resolveAgent: async (id) => (id === FIXTURE.managerSession ? agent : undefined),
       flush: async () => true, watchSession: (fn) => agent?.watch?.(fn) ?? (() => {}), logger: ctx.logger(FIXTURE.loggerName),
+      ...cards,
     })
     closers.push(() => questions.close())
     Object.assign(world, { ctx, questions })

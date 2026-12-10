@@ -24,7 +24,8 @@ const BATCH = Object.freeze({
   unknownId: 'fbtest-not-a-question-of-this-card',
   /** R9: the old promise, gone; the new ones, found in prose. */
   ownMessage: /\bits own (?:user )?message\b|\banswered independently\b/i,
-  together: /\btogether\b|\bone (?:user )?message\b|\bsame (?:user )?message\b/i,
+  // C6 (approach D, 2026-12-11): "ONE ordinary user message".
+  together: /\btogether\b|\bone (?:later )?(?:ordinary )?(?:user )?message\b|\bsame (?:user )?message\b/i,
   later: /\blater\b/i,
   skipped: /\bskip/i,
 })
@@ -34,8 +35,18 @@ const MERGED = Object.freeze({
   perCard: /\bone (?:user )?message (?:per|for each|for every) (?:card|cardId)\b|\bper cardId\b|\beach card(?:Id)?\b[^.]*\bits own (?:user )?message\b/i,
   combined: /\b(?:one|a single|single|combined)\b[^.]*\bmessage\b/i,
   everyCard: /\b(?:every|all|each|several)\b[^.]*\bcards?\b|\bcards?\b[^.]*\b(?:every|all|each)\b/i,
-  grouped: /\bgroup\w*\b[^.]*\bcardId\b|\bcardId\b[^.]*\bgroup\w*/i,
-  questionIds: /\bquestion ids?\b|\bquestion `?id`?s?\b/i,
+})
+/**
+ * C6 (approach D, the owner, 2026-12-11): the answers arrive as ONE ordinary user message whose leading block has a
+ * header line [ask:<cardId>/<questionId>] per answer, [skip] for a skipped one and [/ask] at its end, possibly followed
+ * by the user's own text and images; a message without the block answers the pending questions as free text. These
+ * replace MGR-MERGED EP-02's "grouped by cardId with question ids" (the {cards} envelope of the POST route).
+ */
+const COMPOSER = Object.freeze({
+  literals: Object.freeze(['[ask:<cardId>/<questionId>]', '[skip]', '[/ask]']),
+  ordinary: /\bordinary user message\b/i,
+  ownText: /\bown text\b[^.]*\bimages?\b/i,
+  fallback: /\bwithout (?:that|the) block\b[^.]*\bfree text\b/i,
 })
 /** The answers for `indexes` of FOUR.questions, in the order the indexes are given. */
 const answersAt = (indexes) => indexes.map((index) => FOUR.answers[index])
@@ -298,11 +309,12 @@ export function registerQuestionBatchingCases() {
     }, { modelHook: held.hook })
   }))
 
-  caseTest(MERGED.id, 'EP-02 description and persona', 'the ask_user description and Fishball\'s own guidance say ONE combined message per send covers every answered card, grouped by cardId with question ids; neither says one message per cardId', options, (t) => withWorld(t, async ({ boot, inspect }) => {
+  caseTest(MERGED.id, 'EP-02 description and persona (C6)', 'the ask_user description and Fishball\'s own guidance say the answers arrive as ONE ordinary user message whose block has an [ask:<cardId>/<questionId>] header per answer, [skip] for a skip and [/ask] at its end, possibly followed by the user\'s own text and images, and that a message without the block answers the pending questions as free text; neither says one message per cardId', options, (t) => withWorld(t, async ({ boot, inspect }) => {
     await boot(async ({ manager }) => {
       for (const [label, text] of await proseOf(inspect, manager, (line) => line.includes(FORM.ask) || line.includes('cardId'))) {
         assert.doesNotMatch(text, MERGED.perCard, label + ' still promises one message per card')
-        for (const pattern of [MERGED.combined, MERGED.everyCard, MERGED.grouped, MERGED.questionIds]) assert.match(text, pattern, label + ': ' + text)
+        for (const literal of COMPOSER.literals) assert.ok(text.includes(literal), label + ' must name ' + literal + ': ' + text)
+        for (const pattern of [MERGED.combined, COMPOSER.ordinary, COMPOSER.ownText, COMPOSER.fallback]) assert.match(text, pattern, label + ': ' + text)
       }
     })
   }))

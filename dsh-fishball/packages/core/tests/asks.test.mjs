@@ -5,6 +5,7 @@ import { registerAskCases } from './asks/cases.mjs'
 import { registerAskNoticeCases } from './asks/notices.mjs'
 import { registerHighRiskCases } from './asks/high-risk.mjs'
 import { registerCardContentCases } from './asks/content.mjs'
+import { registerComposerAnswerCases } from './asks/composer.mjs'
 
 registerAskCases()
 registerAskNoticeCases()
@@ -12,3 +13,5 @@ registerAskNoticeCases()
 registerHighRiskCases()
 // C1 / C3 (2026-12-10): a card's context, a question's detail and the card's images.
 registerCardContentCases()
+// Approach D (the owner, 2026-12-11): answers sent as one ordinary owner message from DSH's composer.
+registerComposerAnswerCases()

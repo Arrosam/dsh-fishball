@@ -10,6 +10,7 @@ import { registerPendingRequestCases } from './manager/pending-requests.mjs'
 import { registerPersonaCases } from './manager/persona.mjs'
 import { registerPtcCases } from './manager/ptc.mjs'
 import { registerQuestionBatchingCases } from './manager/question-batching.mjs'
+import { registerQuestionComposerCases } from './manager/question-composer.mjs'
 import { registerQuestionDeliveryCases } from './manager/question-delivery.mjs'
 import { registerQuestionLifecycleCases } from './manager/question-lifecycle.mjs'
 import { registerQuestionValidationCases } from './manager/question-validation.mjs'
@@ -21,6 +22,8 @@ registerPtcCases()
 registerQuestionLifecycleCases()
 registerQuestionBatchingCases()
 registerQuestionDeliveryCases()
+// Approach D (the owner, 2026-12-11): answers from DSH's composer as one ordinary owner message, through the real manager.
+registerQuestionComposerCases()
 // R-FIX-CORE / R-FIX-CORE-2 / R3-CORE in-process rows: the manager session, the reminder store, reminder delivery.
 registerManagerSessionCases()
 registerReminderStoreCases()

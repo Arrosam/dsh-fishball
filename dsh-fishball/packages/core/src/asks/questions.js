@@ -7,11 +7,13 @@ import { createUserMessage, freezeMessage } from '@deepseek-ai/dsh-llm'
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
 import { MCP } from '../../contracts/constants.js'
 import { codeOf } from '../events/diagnostics.js'
+import { isOwnerSource } from '../manager/owner-source.js'
 import { createHandover } from '../events/handover.js'
 import { emitIsolated, subscribe } from '../link/listeners.js'
 import { renderJson } from '../tool-output.js'
 import { HIGH_RISK } from './high-risk.js'
 import { ASK_LOG, ASK_ROUTE, ASK_TOOL, ASK_TOOL_DEFINITION, CARD_STATE, QUESTION_CARD as Q, QUESTION_IMAGE } from './constants.js'
+import { composerAnswer, composerSections, messageText } from './composer-answer.js'
 import { createImageStore, readImages } from './images.js'
 import { answersOf, askProblems, isRecord, isSkip, questionsOf, questionSchema, QUESTION_PARAMETERS, WITHDRAW_PARAMETERS, withdrawalOf } from './question-shape.js'
 
@@ -162,7 +164,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
       const approves = questions.find((question) => question.id === id)?.[Q.requestField]
       return approves === undefined ? [] : [[id, approves]]
     }))
-    return { cardId, sessionId, ...(record.source ? { source: record.source } : {}), settled: true, answeredIds, skippedIds: skippedIds(record), withdrawnIds, approvedIds, usedApprovalIds, approvedRequests }
+    return { cardId, sessionId, ...(record.source ? { source: record.source } : {}), settled: true, answeredIds, skippedIds: skippedIds(next), withdrawnIds, approvedIds, usedApprovalIds, approvedRequests }
   }
 
   /**
@@ -173,6 +175,30 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
   const approvedBy = (record, { answers }) => answers.filter(({ id, selected }) => selected.length === 1
     && record.questions.find((question) => question.id === id)?.options?.some((option) => option.label === selected[0] && option[Q.approveFlag] === true))
     .map(({ id }) => id)
+
+  /**
+   * Records `answers` (delivered to Fishball) on their card, shared by an admitted reply and an
+   * owner's composer message. `rest`: the card's other changes (a reply's share leaving its outbox).
+   * A projected card's provider takes each answer first; with the provider gone the card is left as
+   * it is (a reply stays in its outbox to be replayed; a composer answer is given back, settleComposer).
+   * Returns whether new ids were answered.
+   */
+  async function settle(record, answers, rest = {}) {
+    if (record.source) {
+      // Recovery can replay this idempotent callback, without steering the message again.
+      const provider = waiting?.()?.questionSource(record.source)
+      if (!provider) return false
+      for (const { id, selected, custom } of answers) {
+        await provider.onAnswer({ cardId: record.cardId, questionId: id, selected, custom })
+      }
+    }
+    const { answeredIds = [] } = record
+    const completed = confirmedIds(record, { answers })
+    const approvedIds = [...new Set([...(record.approvedIds ?? []), ...approvedBy(record, { answers })])]
+    const skipped = [...new Set([...skippedIds(record), ...answers.filter(isSkip).map(({ id }) => id)])]
+    await save(record, settledOr(record, { ...record, ...rest, skippedIds: skipped, answeredIds: completed, approvedIds }))
+    return completed.length !== answeredIds.length
+  }
 
   /** Records every share of an admitted reply as answered; each card keeps its later replies queued. */
   async function complete(message) {
@@ -194,20 +220,8 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
     }
     let changed = false
     for (const { record, reply } of parts) {
-      const { answeredIds = [], outbox } = record
-      if (record.source) {
-        // Leave the durably admitted reply in its outbox until its provider can settle it. Recovery
-        // can replay this idempotent callback, without steering the message again.
-        const provider = waiting?.()?.questionSource(record.source)
-        if (!provider) continue
-        for (const { id, selected, custom } of reply.answers) {
-          await provider.onAnswer({ cardId: record.cardId, questionId: id, selected, custom })
-        }
-      }
-      const completed = confirmedIds(record, reply)
-      const approvedIds = [...new Set([...(record.approvedIds ?? []), ...approvedBy(record, reply)])]
-      await save(record, settledOr(record, { ...record, skippedIds: skippedIds(record), answeredIds: completed, approvedIds, outbox: outbox.filter((item) => item !== reply) }))
-      if (completed.length !== answeredIds.length) changed = true
+      // A projected card whose provider is gone keeps the durably admitted reply in its outbox.
+      if (await settle(record, reply.answers, { outbox: record.outbox.filter((item) => item !== reply) })) changed = true
     }
     if (partsOf(messageId).length === 0) outstanding.delete(messageId)
     if (changed) publish()
@@ -228,12 +242,82 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
     }
   }
 
+  /** The manager's cards the panel may show: its own stored cards, then the projected ones. */
+  function visibleRecords(live = projected()) {
+    return [...records().filter(({ source }) => !source), ...live.map(({ cardId }) => recordOf(cardId, live)).filter((record) => record?.source)]
+  }
+
+  /**
+   * The answers an owner's composer message gives, `[{record, answers}]` (approach D, the owner,
+   * 2026-12-11: the card edits the answer, DSH's composer sends it). With an answer block, each
+   * section answers the one pending question it names (the first section for a question wins); a
+   * projected card cannot be skipped. Without one, a non-blank message answers every pending
+   * question of Fishball's own cards with its whole text as free text, never a selection, so it
+   * never approves. Projected questions are left out (the lead, 2026-12-11): an amenity (a Task
+   * Board review or feedback) projects a decision there, and a chat message must never decide it.
+   */
+  function composerAnswers(text) {
+    const live = projected()
+    const { marked, sections } = composerSections(text)
+    if (!marked) {
+      const custom = text.trim()
+      if (custom === '') return []
+      return visibleRecords(live).filter(({ source }) => !source).map((record) => ({ record, answers: pendingOf(record).map(({ id }) => ({ id, selected: [], custom })) }))
+        .filter(({ answers }) => answers.length > 0)
+    }
+    const byCard = new Map()
+    const seen = new Set()
+    for (const { cardId, questionId, answer } of sections) {
+      const key = JSON.stringify([cardId, questionId])
+      if (seen.has(key)) continue
+      seen.add(key)
+      const record = recordOf(cardId, live)
+      const question = pendingOf(record).find(({ id }) => id === questionId)
+      const given = question && composerAnswer(question, answer)
+      if (!given || (record.source && isSkip(given))) continue
+      if (!byCard.has(cardId)) byCard.set(cardId, { record, answers: [] })
+      byCard.get(cardId).answers.push(given)
+    }
+    return [...byCard.values()]
+  }
+
+  /** Settles what an admitted owner composer message answers (after its flush); one publish. */
+  async function settleComposer(message) {
+    let changed = false
+    for (const { record, answers } of composerAnswers(messageText(message))) {
+      // One card's failure never holds back the others of the same message. A card that could not be
+      // settled (its provider refused, e.g. a Task Board review with a worker still running, or is gone)
+      // gets its answers back on the pile, marked (returnedAnswers, as an undelivered reply's), so the
+      // deck shows it again instead of keeping it hidden as sent.
+      let settled = false
+      try { settled = await settle(record, answers) || !(record.source && !waiting?.()?.questionSource(record.source)) } catch (error) { warnFailed(error) }
+      if (!settled) await giveBackAnswers(record, answers)
+      changed = true
+    }
+    if (changed) publish()
+  }
+  /** A composer answer the card could not take back on it, stamped (release's returnedAnswers shape). */
+  async function giveBackAnswers(record, answers) {
+    const ids = new Set(answers.map(({ id }) => id))
+    const at = Date.now()
+    const kept = (record.returnedAnswers ?? []).filter(({ id }) => !ids.has(id))
+    await table.put(record.cardId, { ...record, returnedAnswers: [...kept, ...answers.map((answer) => ({ ...answer, returnedAt: at }))] })
+    logger?.warn(Q.answerReturned, 1)
+  }
+
+  // Core's own replies are owner-source too (Q.replySource): they settle through their outbox, and
+  // one no longer queued (its text carries the envelope prefix) must not be read as composer text.
+  const isComposerMessage = (message) => isOwnerSource(message) && !messageText(message).includes(Q.answerPrefix)
+
   const unwatch = watchSession((log, event) => {
-    if (event.type !== Q.event.admitted || !ownsSession(log.id) || !outstanding.has(event.data.id)) return
+    if (event.type !== Q.event.admitted || !ownsSession(log.id)) return
+    const message = event.data
+    const ours = outstanding.has(message.id)
+    if (!ours && !isComposerMessage(message)) return
     void run(async () => {
-      if (partsOf(event.data.id).length === 0) return
+      if (ours && partsOf(message.id).length === 0) return
       if (!await flush(log)) throw new Error(Q.answerUnavailable)
-      await complete(event.data)
+      await (ours ? complete(message) : settleComposer(message))
     })
   })
 
@@ -446,9 +530,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
   return Object.freeze({
     /** The panel's cards, oldest first: every card of the manager with a pending question. */
     list: () => {
-      const live = projected()
-      const visible = [...records().filter(({ source }) => !source), ...live.map(({ cardId }) => recordOf(cardId, live)).filter((record) => record?.source)]
-      return Object.freeze(visible.flatMap((record) => {
+      return Object.freeze(visibleRecords().flatMap((record) => {
         const { sessionId, cardId, askedAt, [Q.invalid.contextField]: context, [QUESTION_IMAGE.field]: kept } = record
         const pending = pendingOf(record)
         // Answers DSH did not deliver come back marked; projected feedback can't be skipped.
@@ -457,7 +539,8 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
           kind: Q.kind, handle: cardId, cardId, sessionId, questions: pending, askedAt, state: CARD_STATE.open,
           ...(context === undefined ? {} : { [Q.invalid.contextField]: context }),
           ...(kept === undefined ? {} : { [QUESTION_IMAGE.field]: listedImages(cardId, kept) }),
-          ...(record.source ? { requiresAnswer: true } : {}),
+          // A projected card names its source, so the deck can tag it (a Task Board review reads as Review).
+          ...(record.source ? { requiresAnswer: true, source: record.source } : {}),
           ...(returned.length > 0 ? { returnedAnswers: returned } : {}),
         }]
       }).sort((a, b) => a.askedAt - b.askedAt))

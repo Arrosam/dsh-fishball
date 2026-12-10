@@ -169,8 +169,11 @@ export const PERSONA_WATCHDOG = Object.freeze({
 export const MULTI = Object.freeze({
   id: 'MGR-QMULTI',
   flagWords: 'multi_select: true',
-  /** "selected lists every ticked option", found in one sentence of prose (all three meanings). */
-  everyTicked: Object.freeze([/\bselected\b/, /\b(?:every|each|all)\b/i, /\b(?:tick\w*|check\w*)\b/i]),
+  /**
+   * "the answer lists every ticked option", found in one sentence of prose (all three meanings). Approach D
+   * (2026-12-11, C6): the answer arrives as a line of the composer block, no longer as a `selected` array.
+   */
+  everyTicked: Object.freeze([/\banswer\b/i, /\b(?:every|each|all)\b/i, /\b(?:tick\w*|check\w*)\b/i]),
   camelField: 'multiSelect',
   camelRule: 'not a field; use multi_select',
   five: Object.freeze({ id: 'fbtest-checks', question: 'Which checks should run?', multi_select: true,

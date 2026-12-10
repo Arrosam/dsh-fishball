@@ -278,13 +278,13 @@ export function registerQuestionValidationCases() {
   })
 
   // ---------------------------------------------------------------- R1 of multiselect: the description; R3: filing
-  booted(MULTI.id, 'EP-01 description', 'the ask_user description offered to the manager contains "multi_select: true" and says selected lists every ticked option', async ({ manager, inspect }) => {
+  booted(MULTI.id, 'EP-01 description', 'the ask_user description offered to the manager contains "multi_select: true" and says the answer lists every ticked option', async ({ manager, inspect }) => {
     const tool = (await inspect(manager)).tools.find(({ name }) => name === FORM.ask)
     assert.equal(typeof tool?.description, 'string', 'Fishball must offer ' + FORM.ask)
     const text = tool.description
     assert.ok(text.includes(MULTI.flagWords), 'the description must contain ' + JSON.stringify(MULTI.flagWords) + ': ' + text)
     const sentences = text.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean)
-    assert.ok(sentences.some((s) => MULTI.everyTicked.every((pattern) => pattern.test(s))), 'one sentence must say selected lists every ticked option: ' + text)
+    assert.ok(sentences.some((s) => MULTI.everyTicked.every((pattern) => pattern.test(s))), 'one sentence must say the answer lists every ticked option: ' + text)
   })
 
   booted(MULTI.id, 'BVA-02 filed', 'multi_select: true with 5 options is filed; the listed card keeps multi_select: true and all 5 options', async ({ manager, snapshot }) => {
