@@ -75,17 +75,13 @@ export function createDurableFiles(fs = nodeFs) {
     }
   }
 
-  /**
-   * The commit protocol of every write: `fill` leaves a synced temp, which then replaces `file`. `check`, a
-   * caller's compare-and-swap (I3), runs on the synced temp immediately before the rename: as late as POSIX allows.
-   */
-  async function commit(file, fill, check) {
+  /** The commit protocol of every write: `fill` leaves a synced temp, which then replaces `file`. */
+  async function commit(file, fill) {
     const directory = path.dirname(file)
     const temp = file + HISTORY.files.tempSuffix
     await makeDirectory(directory)
     try {
       await fill(temp)
-      await check?.()
       await fs.rename(temp, file)
     } catch (error) {
       await fs.rm(temp, { force: true })
@@ -94,8 +90,8 @@ export function createDurableFiles(fs = nodeFs) {
     await syncDirectory(directory)
   }
 
-  function writeJson(file, value, check) {
-    return commit(file, (temp) => synced(temp, DURABLE.flag.write, (handle) => handle.writeFile(serialize(value))), check)
+  function writeJson(file, value) {
+    return commit(file, (temp) => synced(temp, DURABLE.flag.write, (handle) => handle.writeFile(serialize(value))))
   }
 
   /** Parsed JSON, or undefined when the file is absent; a file we could not have written is corrupt. */
@@ -165,5 +161,5 @@ export function createDurableFiles(fs = nodeFs) {
     await syncDirectory(path.dirname(target)).catch(ignoreMissing)
   }
 
-  return Object.freeze({ writeJson, readJson, makeDirectory, syncDirectory, digestOf, copyWithDigest, freeBytes, ensureSpace, list, remove })
+  return Object.freeze({ writeJson, readJson, syncDirectory, digestOf, copyWithDigest, freeBytes, ensureSpace, list, remove })
 }

@@ -10,9 +10,10 @@
  * never cancels". The manager itself is quiesced by the session port before hold() is called.
  */
 import path from 'node:path'
+import { mkdir } from 'node:fs/promises'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import { HISTORY } from './constants.js'
-import { createDurableFiles } from './durable.js'
+import { DURABLE } from './durable.js'
 import { HistoryError } from './errors.js'
 
 const { defer: DEFER } = HISTORY.rotation
@@ -26,10 +27,10 @@ async function orDefer(reason, fn) {
 
 /**
  * @param {{lockFile: string, store: import('./types.js').SessionStore,
- *   registry: {blockers(id: string): Promise<string[]>}, lock?: typeof withFileLock, durable?: object}} deps
- *   `lockFile` is `<home>/fishball/history/rotation` (HISTORY.files.lock); `durable` creates its folder (I7)
+ *   registry: {blockers(id: string): Promise<string[]>}, lock?: typeof withFileLock}} deps
+ *   `lockFile` is `<home>/fishball/history/rotation` (HISTORY.files.lock)
  */
-export function createFence({ lockFile, store, registry, lock = withFileLock, durable = createDurableFiles() }) {
+export function createFence({ lockFile, store, registry, lock = withFileLock }) {
   /**
    * Hold the fence over session `id` while `fn({events, keep})` runs on its frozen log (seq 0 … H, H ≥ minHead).
    * `keep()` hands the write lease to the caller (`{release()}`, idempotent); hold then drops the process lock only.
@@ -69,8 +70,7 @@ export function createFence({ lockFile, store, registry, lock = withFileLock, du
   let depth = 0
   async function exclusive(fn) {
     if (depth > 0) return fn()
-    // I7: history/ is usually created here first, so its entry in fishball/ is fsynced here too.
-    await durable.makeDirectory(path.dirname(lockFile))
+    await mkdir(path.dirname(lockFile), { recursive: true, mode: DURABLE.directoryMode })
     return lock(lockFile, async () => {
       depth += 1
       try { return await fn() } finally { depth -= 1 }

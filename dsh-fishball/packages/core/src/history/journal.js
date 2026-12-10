@@ -28,8 +28,7 @@ const JOURNAL = Object.freeze({
   pointerChars: 4096,
   /** The failure edges each HISTORY.onFailure policy allows (§2.3, §2.6, §2.8); defer stays put. */
   failureEdges: Object.freeze({
-    // paused: a guard refusal (§2.10 I2) keeps every copy, before publication too.
-    [ON_FAILURE.rollBack]: Object.freeze([STATE.rolledBack, STATE.paused]),
+    [ON_FAILURE.rollBack]: Object.freeze([STATE.rolledBack]),
     [ON_FAILURE.rollBackUnlessWritten]: Object.freeze([STATE.rolledBack, STATE.paused]),
     [ON_FAILURE.defer]: Object.freeze([]),
     // T9 §2.8 layer 3: a late write to the old log pauses a complete generation (the coordinator takes
@@ -150,14 +149,11 @@ export function createJournalStore({ directory, pointerFile, files = createDurab
     return Math.max(published, ...await generations()) + 1
   }
 
-  /**
-   * chat.json: an older core reads only its `sessionId`, so the extended pointer stays within its limit.
-   * `check` is the caller's compare-and-swap, run right before the rename (durable.js commit, I3).
-   */
-  async function writePointer(pointer, check) {
+  /** chat.json: an older core reads only its `sessionId`, so the extended pointer stays within its limit. */
+  async function writePointer(pointer) {
     const valid = validated(PointerSchema, pointer, CODE.publishFailed)
     if (serialize(valid).length > JOURNAL.pointerChars) throw new HistoryError(CODE.publishFailed, DURABLE.read.tooLarge)
-    await files.writeJson(pointerFile, valid, check)
+    await files.writeJson(pointerFile, valid)
     return valid
   }
 

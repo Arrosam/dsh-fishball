@@ -5,7 +5,6 @@
  * which no failure policy handles, and the coordinator rethrows the original error.
  */
 import { HISTORY } from './constants.js'
-import { eventsDigest } from './session-store.js'
 
 const { fault: FAULT } = HISTORY.rotation
 
@@ -17,9 +16,6 @@ export class Crash extends Error {
     this.error = error
   }
 }
-
-/** Whether two journals are the same write, `updatedAt` aside (canonical digest: key order and absent fields do not count). */
-export const sameJournal = (a, b) => a !== undefined && b !== undefined && eventsDigest({ ...a, updatedAt: 0 }) === eventsDigest({ ...b, updatedAt: 0 })
 
 /**
  * @param {{files: ReturnType<typeof import('./journal.js').createJournalStore>,
@@ -38,20 +34,8 @@ export function createWriter({ files, faults }) {
     return result
   }
 
-  /**
-   * Write `journal` in `state` with `patch` applied; journal.js refuses an edge HISTORY.transitions lacks. A write
-   * that reports an error may still have renamed (I4): the durable journal decides, never the error.
-   */
-  const journal = (current, state, patch = {}) => durably(FAULT.journal + state, async () => {
-    const next = { ...current, ...patch, state }
-    try {
-      return await files.writeJournal(next)
-    } catch (error) {
-      const stored = await files.readJournal(current.generation).catch(() => undefined)
-      if (sameJournal(stored, next)) return stored
-      throw error
-    }
-  })
+  /** Write `journal` in `state` with `patch` applied; journal.js refuses an edge HISTORY.transitions lacks. */
+  const journal = (current, state, patch = {}) => durably(FAULT.journal + state, () => files.writeJournal({ ...current, ...patch, state }))
 
   return Object.freeze({ durably, journal })
 }

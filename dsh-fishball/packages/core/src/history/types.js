@@ -91,10 +91,9 @@
  *   archives: {sessionId: SessionId, intent: true, staged?: true, verified?: true, digest?: string}[],
  *   successor?: {sessionId: SessionId, stagedHead?: Seq, digest?: string},
  *   backup?: {path: string, bytes: number, sha256: string},
- *   frozen?: {head: Seq, digest: string}, reverse?: true,
  *   failure?: {code: string, at: RotationState},
  *   updatedAt: number,
- * }} Journal  `frozen`: the source at the fence; `reverse`: the roll back intent (ARCHITECTURE.md §2.10)
+ * }} Journal
  */
 
 /**
@@ -122,7 +121,7 @@
  *   lease(id: SessionId): Promise<{release(): Promise<void>}>,
  *   stat(id: SessionId): Promise<object|undefined>,
  *   retire(id: SessionId): Promise<void>,
- *   remove(id: SessionId, guard?: () => Promise<void>, held?: object): Promise<void>,
+ *   remove(id: SessionId): Promise<void>,
  *   restore(id: SessionId): Promise<void>,
  * }} SessionStore  `restore` (B6) undoes `retire`: unarchiveSession, then the cwd's workspace membership
  */
@@ -180,7 +179,7 @@
  * @typedef {{
  *   live(): object|undefined,
  *   quiesce(fn: (frozen: {id: SessionId}) => Promise<any>): Promise<any>,
- *   publish(next: Pointer, check?: () => Promise<void>): Promise<void>,
+ *   publish(next: Pointer): Promise<void>,
  *   reopen(): Promise<object>,
  *   recorded(): Pointer|undefined,
  *   files: object,
