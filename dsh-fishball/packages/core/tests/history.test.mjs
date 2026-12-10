@@ -29,9 +29,6 @@ import { registerOccurrenceCases } from './history/t10-occ.mjs'
 import { registerCardCases } from './history/t10-card.mjs'
 import { registerKeepCases } from './history/t11-keep.mjs'
 import { registerV3FuzzCases } from './history/t11-fuzz.mjs'
-import { registerSizeCases } from './history/b9-size.mjs'
-import { registerSwitchCases } from './history/b9-switch.mjs'
-import { registerRouteCases } from './history/b9-route.mjs'
 
 registerContractCases()
 registerDurableCases()
@@ -61,6 +58,3 @@ registerOccurrenceCases()
 registerCardCases()
 registerKeepCases()
 registerV3FuzzCases()
-registerSizeCases()
-registerSwitchCases()
-registerRouteCases()

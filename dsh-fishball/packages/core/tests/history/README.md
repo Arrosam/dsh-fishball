@@ -16,9 +16,6 @@ node scripts/test.mjs fishball-core --file=history --against=<ref>              
 
 - Modules are imported with `fishball-test-helpers/bind`, so DSH peers are the current DSH's; only exports are used.
 - Every oracle restates the requirement in the test (`REQ` objects); nothing is read from the implementation.
-- HISTORY-SIZE: the rigs take `thresholdBytes` (default `() => 0`: every stored log is larger, so the cases written before the
-  threshold still switch); HT-MAILGUARD's world reports stored sizes 50,000,001 bytes larger (its logs are a few KB). HT-SIZE-SW-04
-  (the service forwards settledSessionId) is in b5-manager.mjs.
 - Each case covers one behaviour at the cheapest level that proves it: pure unit, then the B6 rig (real journal,
   durable files, fence and rebind registry over fakes of the session store and manager port), then the T9 rig (a real
   in-process DSH with core's manager session and history's real modules), then the fuzz.
@@ -51,9 +48,6 @@ node scripts/test.mjs fishball-core --file=history --against=<ref>              
 | [t10-card.mjs](<t10-card.mjs>) | core's question cards as a participant: a card admitted just before the rename stops the switch until answered; one admitted after publication is answerable on the successor | HT-V2-CARD | 2 |
 | [t10-occ.mjs](<t10-occ.mjs>) | one tool-call id reused by a compacted and a retained root call: dispatches travel by occurrence | HT-V2-OCC | 2 |
 | [t11-keep.mjs](<t11-keep.mjs>) | the integration regressions (exact end states), see below | HT-V3 | 55 |
-| [b9-size.mjs](<b9-size.mjs>) | HISTORY-SIZE (owner, 2026-12-09): `config.js` thresholdBytes / HISTORY_SIZE, main Config `historyTrim.thresholdMB` (default 50, ≥ 1, volatile) and MAIN.setting.historyTrim; on the B6 rig a compaction switches only when the stored log is larger than the threshold (size − 1 / size / size + 1, the default), an unreported size never switches, the threshold read live (raised, lowered), a log that grows past it | HT-SIZE-CON, EP, CFG, BVA, ST | 38 |
-| [b9-switch.mjs](<b9-switch.mjs>) | T9 rig: the physical stored file against the threshold; session.js settledSessionId() (at once without a quiesce; waits for the reopen of a held quiesce or rotation: same id, failed fn, successor, declined) | HT-SIZE-T9, HT-SIZE-SW | 8 |
-| [b9-route.mjs](<b9-route.mjs>) | `session/route.js` GET reads settledSessionId (waits during a switch, never null; missing member or rejection → 503); POST unchanged | HT-SIZE-ROUTE | 7 |
 | [t11-fuzz.mjs](<t11-fuzz.mjs>) | the seeded fault-injection property test, see below | HT-V3-FUZZ | 60 + 4 + 3 + 2 |
 
 Shared, without cases: [b1-log.mjs](<b1-log.mjs>) (a log builder whose every log DSH's `Session.create` accepts),

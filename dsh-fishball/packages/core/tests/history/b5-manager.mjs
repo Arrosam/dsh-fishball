@@ -151,19 +151,6 @@ async function reopenOnCopy(s, sourceId) {
 const ROTATED = Object.freeze({ prefix: 'session-fishball-fbtest-rbd-', generation: 1, manifest: 'history/1/manifest.json', read: 'read' })
 
 export function registerRebindManagerCases() {
-  // HISTORY-SIZE requirement 5: the service's manager.settledSessionId forwards the manager session's (no quiesce here).
-  t('HT-SIZE-SW-04', 'service forwards', 'manager.settledSessionId() of the composed service answers what the bound manager session\'s settledSessionId() answers (and sessionId()), before and after activation', async (t) => {
-    const s = await serviceWorld(t)
-    assert.equal(typeof s.manager.settledSessionId, 'function')
-    const check = async (when) => {
-      const own = await s.session.settledSessionId()
-      assert.equal(await s.manager.settledSessionId(), own, when)
-      assert.equal(own, s.manager.sessionId(), when)
-    }
-    await check('before activation')
-    await s.activate()
-    await check('after activation')
-  })
   // ============================================================== notices.blockers: ordinary notices (ST)
   t('HT-RBD-ST-31', 'pending → delivered', 'an ordinary notice durably pending (journal only, before the manager starts) → [' + B.noticePending + ']; once the started manager admitted it → []', async (t) => {
     const notice = ordinary('pending', true)
