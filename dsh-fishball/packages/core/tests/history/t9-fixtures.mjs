@@ -335,8 +335,7 @@ export function t9Scope(t) {
 }
 /**
  * A seeded rotation process whose job crashes (§2.7 faults) at (point, phase); answers the source id and the
- * latest journal once the process is closed (and the closed process: its recording participants). setup(p) runs
- * before ready().
+ * latest journal once the process is closed. setup(p) runs before ready().
  */
 export async function cutRun(s, point, phase, { occurrence = 1, setup } = {}) {
   const crash = crashAt(point, phase, occurrence)
@@ -345,7 +344,7 @@ export async function cutRun(s, point, phase, { occurrence = 1, setup } = {}) {
   const outcome = await p.ready().then(() => undefined, (e) => e)
   if (outcome !== crash.error) throw new Error('harness: the job did not crash at ' + point + ' ' + phase + ' (' + (outcome?.message ?? 'no crash') + ')')
   await p.close()
-  return { source: s.home.seeded.header.id, journal: await s.home.latest(), proc: p }
+  return { source: s.home.seeded.header.id, journal: await s.home.latest() }
 }
 
 /** idOf(agent or handle): the session id of what resolveAgent / activate / resume answered. */
