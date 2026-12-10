@@ -61,6 +61,25 @@ async function answer(d, text) { await d.replace(text); await d.key('Enter') }
 const frontKey = async (d) => (await d.state()).deck?.front?.key ?? null
 const order = (s) => [s.deck.front.key, ...s.deck.backs.map((b) => b.key)]
 const bodiesOf = async (d) => (await d.posts()).map((p) => p.body)
+/** The front's options whose aria-checked is "true", in option order. */
+const pickedLabels = (s) => s.deck.front.options.filter((o) => o.checked === 'true').map((o) => o.label)
+/** Of `labels`, those clicked an odd number of times in `clicks`, in option order (what a multi-select toggle leaves picked). */
+const toggled = (labels, clicks) => labels.filter((l) => clicks.filter((c) => c === l).length % 2 === 1)
+/** Click each option label in turn on the front card. */
+async function pick(d, clicks) { for (const label of clicks) await d.clickOn(HOOK.option(label)) }
+/** Capture the composer copy's text as it is (focus, then Enter). */
+async function capture(d) { await d.run('document.querySelector(' + JSON.stringify(HOOK.composer) + ').focus(), true'); await d.key('Enter') }
+/**
+ * Answer the front question by `act`: { clicks } (option clicks, then the composer's text is captured), { text } (typed),
+ * and { skip } (Skip, after any clicks); `afterPick` (optional) runs between the clicks and the capture.
+ */
+async function perform(d, act, afterPick) {
+  await pick(d, act.clicks ?? [])
+  if (afterPick) await afterPick()
+  if (act.skip) await d.clickOn(HOOK.skip)
+  else if (act.clicks) await capture(d)
+  else await answer(d, act.text)
+}
 
 // ============================================================================ R1 manager only
 const MGR = Object.freeze({
@@ -814,7 +833,7 @@ deckCase('DECK-HIT-ST-03', 'tab to body keeps the lift', 'R6: from a back card\'
 // ============================================================================ R7 answering
 deckCase('DECK-ANS-DT-01', 'single choice', 'R7: single choice — a click on an option puts its label in the composer copy (radio, checked); another option replaces it; editing "Stable" to "Stable, but" unchecks it', async (t) => {
   const d = await opened(t, deckFrame([qCard([single('q', 'FBTEST-S which branch?', ['Preview', 'Stable'])])]))
-  const checked = (s) => s.deck.front.options.filter((o) => o.checked === 'true').map((o) => o.label)
+  const checked = pickedLabels
   let s = await d.state()
   assert.deepEqual(s.deck.front.options.map((o) => o.role), ['radio', 'radio'])
   assert.deepEqual(checked(s), [], 'nothing pre-selected')
@@ -835,7 +854,7 @@ deckCase('DECK-ANS-DT-01', 'single choice', 'R7: single choice — a click on an
 
 deckCase('DECK-ANS-DT-02', 'multiple choice', 'R7: multi choice — clicks toggle labels in a ", "-separated list (Lint → "Lint"; Smoke tests → "Lint, Smoke tests"; Lint again → "Smoke tests"); checkboxes checked while listed', async (t) => {
   const d = await opened(t, deckFrame([qCard([multi('q', 'FBTEST-M which checks?', ['Lint', 'Smoke tests'])])]))
-  const checked = (s) => s.deck.front.options.filter((o) => o.checked === 'true').map((o) => o.label)
+  const checked = pickedLabels
   assert.deepEqual((await d.state()).deck.front.options.map((o) => o.role), ['checkbox', 'checkbox'])
   for (const [label, value, on] of [['Lint', 'Lint', ['Lint']], ['Smoke tests', 'Lint, Smoke tests', ['Lint', 'Smoke tests']], ['Lint', 'Smoke tests', ['Smoke tests']]]) {
     await d.clickOn(HOOK.option(label))
@@ -844,6 +863,110 @@ deckCase('DECK-ANS-DT-02', 'multiple choice', 'R7: multi choice — clicks toggl
     assert.deepEqual(checked(s), on, 'after ' + label)
   }
 })
+
+/**
+ * Option labels of the multi-select fix (the lead, 2026-12-11): labels holding the ", " separator, a label that is a
+ * prefix of another, labels with leading / trailing spaces (core accepts them) and a single-select comma label.
+ */
+const CHOICE = Object.freeze({
+  comma: Object.freeze(['Yes, ship it', 'No', 'Later, maybe']),
+  prefix: Object.freeze(['Yes', 'Yes, ship it']),
+  spaced: Object.freeze([' Red', 'Blue ', 'Green']),
+  proceed: Object.freeze(['Yes, proceed', 'No']),
+  separator: ', ',
+})
+const [SHIP, NO, LATER] = CHOICE.comma
+const [YES] = CHOICE.prefix
+const [RED, BLUE] = CHOICE.spaced
+const [PROCEED] = CHOICE.proceed
+// ST of the multi-select toggles: every click flips one option; after each, the picked options are exactly those
+// clicked an odd number of times and the composer copy lists them in option order joined by ", ".
+const TOGGLES = Object.freeze([
+  ['comma labels, on then off', CHOICE.comma, [SHIP, LATER, NO, SHIP, LATER, NO]],
+  ['comma labels, another order', CHOICE.comma, [LATER, NO, SHIP, NO]],
+  ['a label prefix of another', CHOICE.prefix, [SHIP, YES, SHIP, YES]],
+])
+for (const [row, labels, clicks] of TOGGLES) {
+  deckCase('DECK-ANS-ST-05', row, 'R7 (multi-select fix): options ' + show(labels) + ', clicks ' + show(clicks) + ' → after each click the checked options are exactly those clicked an odd number of times, and the composer copy lists them in option order joined by ", "', async (t) => {
+    const d = await opened(t, deckFrame([qCard([multi('q', 'FBTEST-TOGGLE ' + row + '?', labels)])]))
+    for (const [i, label] of clicks.entries()) {
+      await pick(d, [label])
+      const on = toggled(labels, clicks.slice(0, i + 1))
+      const s = await d.state()
+      assert.deepEqual(pickedLabels(s), on, 'checked after click ' + (i + 1) + ' (' + label + ')')
+      assert.equal(s.deck.composer.value, on.join(CHOICE.separator), 'text after click ' + (i + 1) + ' (' + label + ')')
+    }
+  })
+}
+
+/**
+ * The multi-select pick warning (the owner, 2026-12-11: "有输入的时候点选项会弹出提示…再次点击才会生效"). ST: each row
+ * is a sequence of steps on the front card, each followed by what the front shows: whether ONE warning
+ * (role=status, the language's words) is up, the composer text, and the checked options. `labelsOnly` (where
+ * which options stay checked is not specified) asks only that the text be exactly the checked labels, `has` among them.
+ */
+const PICKS = Object.freeze({ labels: Object.freeze(['Lint', 'Smoke tests', 'Docs']), notes: 'FBTEST notes', more: 'FBTEST notes more', extra: 'Lint, FBTEST extra' })
+const [LINT, SMOKE] = PICKS.labels
+const STEP = Object.freeze({
+  type: (text) => ['type', text], click: (label) => ['click', label], next: ['next'], prev: ['prev'],
+})
+const warned = (value, picked = []) => ({ warn: true, value, picked })
+const applied = (value, picked) => ({ warn: false, value, picked })
+const ofLabels = (picked) => applied(picked.join(CHOICE.separator), picked)
+const typed = (value) => ({ warn: false, value })
+const WARN_ROWS = Object.freeze([
+  ['free text, the same option twice', 'en', multi, [
+    [STEP.type(PICKS.notes), typed(PICKS.notes)], [STEP.click(LINT), warned(PICKS.notes)], [STEP.click(LINT), ofLabels([LINT])]]],
+  ['free text, the same option twice (zh)', 'zh', multi, [
+    [STEP.type(PICKS.notes), typed(PICKS.notes)], [STEP.click(LINT), warned(PICKS.notes)], [STEP.click(LINT), ofLabels([LINT])]]],
+  ['empty, then only picked labels: no warning', 'en', multi, [
+    [STEP.click(LINT), ofLabels([LINT])], [STEP.click(SMOKE), ofLabels([LINT, SMOKE])], [STEP.click(LINT), ofLabels([SMOKE])]]],
+  ['picked labels plus typed text', 'en', multi, [
+    [STEP.click(LINT), ofLabels([LINT])], [STEP.type(PICKS.extra), typed(PICKS.extra)],
+    [STEP.click(SMOKE), { warn: true, value: PICKS.extra }], [STEP.click(SMOKE), { warn: false, labelsOnly: true, has: SMOKE }]]],
+  ['typing removes the warning', 'en', multi, [
+    [STEP.type(PICKS.notes), typed(PICKS.notes)], [STEP.click(LINT), warned(PICKS.notes)],
+    [STEP.type(PICKS.more), typed(PICKS.more)], [STEP.click(LINT), warned(PICKS.more)], [STEP.click(LINT), ofLabels([LINT])]]],
+  ['another option moves the warning', 'en', multi, [
+    [STEP.type(PICKS.notes), typed(PICKS.notes)], [STEP.click(LINT), warned(PICKS.notes)],
+    [STEP.click(SMOKE), warned(PICKS.notes)], [STEP.click(SMOKE), ofLabels([SMOKE])]]],
+  ['moved, then back to the first option', 'en', multi, [
+    [STEP.type(PICKS.notes), typed(PICKS.notes)], [STEP.click(LINT), warned(PICKS.notes)], [STEP.click(SMOKE), warned(PICKS.notes)],
+    [STEP.click(LINT), warned(PICKS.notes)], [STEP.click(LINT), ofLabels([LINT])]]],
+  ['switching cards removes the warning', 'en', multi, [
+    [STEP.type(PICKS.notes), typed(PICKS.notes)], [STEP.click(LINT), warned(PICKS.notes)],
+    [STEP.next, applied('', [])], [STEP.prev, applied(PICKS.notes, [])], [STEP.click(LINT), warned(PICKS.notes)], [STEP.click(LINT), ofLabels([LINT])]]],
+  ['single-select is unchanged', 'en', single, [
+    [STEP.type(PICKS.notes), typed(PICKS.notes)], [STEP.click(LINT), applied(LINT, [LINT])], [STEP.click(SMOKE), applied(SMOKE, [SMOKE])]]],
+])
+/** Do one step of a WARN_ROWS sequence on the deck. */
+async function stepOn(d, [kind, arg]) {
+  if (kind === 'type') await d.replace(arg)
+  else if (kind === 'click') await pick(d, [arg])
+  else await d.clickOn(HOOK[kind])
+}
+for (const [row, lang, make, steps] of WARN_ROWS) {
+  deckCase('DECK-ANS-ST-06', row, 'R7 (pick warning, ' + lang + '): ' + steps.map(([[kind, arg], want]) => kind + (arg === undefined ? '' : ' ' + show(arg)) + ' → ' + (want.warn ? 'warning' : 'no warning') + (want.value === undefined ? '' : ', text ' + show(want.value))).join('; '), async (t) => {
+    const d = await opened(t, deckFrame([qCard([make('q', 'FBTEST-WARN ' + row + '?', PICKS.labels)]), qCard([make('q', 'FBTEST-WARN other?', PICKS.labels)])]), { lang })
+    for (const [i, [step, want]] of steps.entries()) {
+      await stepOn(d, step)
+      const s = await d.state()
+      const at = 'after step ' + (i + 1) + ' (' + step.join(' ') + ')'
+      const { warnings, options } = s.deck.front
+      assert.equal(warnings.length, want.warn ? 1 : 0, at + ': warnings ' + show(warnings))
+      if (want.warn) {
+        assert.equal(warnings[0].role, 'status', at)
+        assert.ok(warnings[0].text.includes(WORDS.pickWarning[lang]), at + ': ' + warnings[0].text)
+      }
+      if (want.value !== undefined) assert.equal(s.deck.composer.value, want.value, at + ': text')
+      if (want.picked !== undefined) assert.deepEqual(pickedLabels(s), want.picked, at + ': checked')
+      if (want.labelsOnly) {
+        assert.equal(s.deck.composer.value, pickedLabels(s).join(CHOICE.separator), at + ': only the checked labels ' + show(options))
+        assert.ok(pickedLabels(s).includes(want.has), at + ': ' + want.has + ' checked')
+      }
+    }
+  })
+}
 
 deckCase('DECK-ANS-ST-01', 'Enter captures', 'R7: Enter with text captures it for the front question: no POST yet, the composer empties, the card goes behind with ✓ on its tab, the next unanswered card is the front', async (t) => {
   const cards = freeCards(3, 'FBTEST-CAP')
@@ -950,7 +1073,7 @@ for (const [label, fault] of STORAGE_FAULTS) {
 /** Each rule's own one-question card, what is done on it, and the wire answer (R8's mapping). */
 const WIRE = Object.freeze([
   ['skip', () => single('q', 'FBTEST-WIRE skip?', ['A', 'B']), { skip: true }, { selected: [] }],
-  ['single, text = a label', () => single('q', 'FBTEST-WIRE label?', ['Preview', 'Stable']), { option: 'Stable' }, { selected: ['Stable'] }],
+  ['single, text = a label', () => single('q', 'FBTEST-WIRE label?', ['Preview', 'Stable']), { clicks: ['Stable'] }, { selected: ['Stable'] }],
   ['single, other text', () => single('q', 'FBTEST-WIRE other?', ['Preview', 'Stable']), { text: 'Preview please' }, { selected: [], custom: 'Preview please' }],
   ['free text', () => free('q', 'FBTEST-WIRE free?'), { text: 'Nightly report' }, { selected: [], custom: 'Nightly report' }],
   ['multi, labels only', () => multi('q', 'FBTEST-WIRE multi?', ['Lint', 'Smoke tests']), { text: 'Lint, Smoke tests' }, { selected: ['Lint', 'Smoke tests'] }],
@@ -963,9 +1086,7 @@ deckCase('DECK-SEND-DT-01', 'wire mapping', 'R8: every rule of the mapping in on
   const d = await opened(t, deckFrame(cards))
   for (const [i, [rule, , act]] of WIRE.entries()) {
     assert.equal(await frontKey(d), entryKey(cards[i]), 'front for ' + rule)
-    if (act.skip) await d.clickOn(HOOK.skip)
-    else if (act.option) { await d.clickOn(HOOK.option(act.option)); await d.run('document.querySelector(' + JSON.stringify(HOOK.composer) + ').focus(), true'); await d.key('Enter') }
-    else await answer(d, act.text)
+    await perform(d, act)
     if (i < WIRE.length - 1) assert.equal((await d.posts()).length, 0, 'not yet after ' + rule)
   }
   const posts = await d.posts()
@@ -974,6 +1095,43 @@ deckCase('DECK-SEND-DT-01', 'wire mapping', 'R8: every rule of the mapping in on
   const base = await d.run('document.baseURI')
   assert.equal(new URL(posts[0].written, base).href, new URL('api/fishball/asks/answer', base).href, 'page-relative route: ' + posts[0].written)
   assert.deepEqual(posts[0].body, { cards: WIRE.map(([, , , wire], i) => ({ cardId: cards[i].cardId, answers: [{ id: 'q', ...wire }] })) })
+})
+
+// DT of the multi-select fix: option labels (comma / prefix / spaced) × how the answer is given (clicks, typed text,
+// skip) × single or multi → the wire answer. Picked options go out as their exact original labels, never as custom.
+const LABEL_WIRE = Object.freeze([
+  ['multi, one comma label clicked', () => multi('q', 'FBTEST-LW ship?', CHOICE.comma), { clicks: [SHIP] }, { selected: [SHIP] }],
+  ['multi, two comma labels clicked in reverse order', () => multi('q', 'FBTEST-LW reverse?', CHOICE.comma), { clicks: [LATER, SHIP] }, { selected: [SHIP, LATER] }],
+  ['multi, all clicked in mixed order', () => multi('q', 'FBTEST-LW all?', CHOICE.comma), { clicks: [NO, LATER, SHIP] }, { selected: [SHIP, NO, LATER] }],
+  ['multi, a comma label ticked and unticked', () => multi('q', 'FBTEST-LW untick?', CHOICE.comma), { clicks: [SHIP, NO, SHIP] }, { selected: [NO] }],
+  ['multi, comma label + free text typed', () => multi('q', 'FBTEST-LW typed?', CHOICE.comma), { text: SHIP + ', call me first' }, { selected: [SHIP], custom: 'call me first' }],
+  ['multi prefix, the longer label typed', () => multi('q', 'FBTEST-LW long?', CHOICE.prefix), { text: SHIP }, { selected: [SHIP] }],
+  ['multi prefix, the shorter label typed', () => multi('q', 'FBTEST-LW short?', CHOICE.prefix), { text: YES }, { selected: [YES] }],
+  ['multi prefix, both typed', () => multi('q', 'FBTEST-LW both?', CHOICE.prefix), { text: SHIP + ', ' + YES }, { selected: [SHIP, YES] }],
+  ['multi prefix, the longer label clicked', () => multi('q', 'FBTEST-LW click long?', CHOICE.prefix), { clicks: [SHIP] }, { selected: [SHIP] }],
+  ['multi, spaced labels clicked', () => multi('q', 'FBTEST-LW spaced?', CHOICE.spaced), { clicks: [RED, BLUE] }, { selected: [RED, BLUE] }],
+  ['multi, spaced labels typed trimmed', () => multi('q', 'FBTEST-LW spaced typed?', CHOICE.spaced), { text: RED.trim() + ', ' + BLUE.trim() }, { selected: [RED, BLUE] }],
+  ['single, a spaced label clicked', () => single('q', 'FBTEST-LW red?', CHOICE.spaced), { clicks: [RED] }, { selected: [RED] }],
+  ['single, a spaced label typed trimmed', () => single('q', 'FBTEST-LW blue?', CHOICE.spaced), { text: BLUE.trim() }, { selected: [BLUE] }],
+  ['single, a comma label clicked', () => single('q', 'FBTEST-LW proceed?', CHOICE.proceed), { clicks: [PROCEED] }, { selected: [PROCEED] }],
+  ['single, a comma label typed with a trailing space', () => single('q', 'FBTEST-LW proceed typed?', CHOICE.proceed), { text: PROCEED + ' ' }, { selected: [PROCEED] }],
+  ['single, a prefix of the label typed', () => single('q', 'FBTEST-LW prefix?', CHOICE.proceed), { text: YES }, { selected: [], custom: YES }],
+  ['multi, a comma label picked, then Skip', () => multi('q', 'FBTEST-LW skip?', CHOICE.comma), { clicks: [SHIP], skip: true }, { selected: [] }],
+])
+deckCase('DECK-SEND-DT-02', 'option labels', 'R7/R8 (multi-select fix): ' + LABEL_WIRE.map(([rule]) => rule).join('; ') + ' → each clicked option shows checked before the answer is captured, and the ONE POST carries, per card, exactly {id, selected: <the exact original labels>} (custom only for free text)', async (t) => {
+  const questions = LABEL_WIRE.map(([, make]) => make())
+  const cards = questions.map((q) => qCard([q]))
+  const d = await opened(t, deckFrame(cards))
+  for (const [i, [rule, , act]] of LABEL_WIRE.entries()) {
+    assert.equal(await frontKey(d), entryKey(cards[i]), 'front for ' + rule)
+    const labels = questions[i].options.map((o) => o.label)
+    const expected = questions[i].multi_select ? toggled(labels, act.clicks ?? []) : (act.clicks ?? []).slice(-1)
+    await perform(d, act, async () => assert.deepEqual(pickedLabels(await d.state()), expected, 'checked for ' + rule))
+  }
+  await until(d, (s) => s.posts > 0) // the send follows the last answer asynchronously: a harness wait, not an oracle
+  const bodies = await bodiesOf(d)
+  assert.equal(bodies.length, 1, 'one POST')
+  assert.deepEqual(bodies[0], { cards: LABEL_WIRE.map(([, , , wire], i) => ({ cardId: cards[i].cardId, answers: [{ id: 'q', ...wire }] })) })
 })
 
 deckCase('DECK-SEND-ST-01', 'grouped by card', 'R8: a two-question card and a one-question card answered out of order (the later card first) → one POST, cards in arrival order, each card\'s answers together', async (t) => {

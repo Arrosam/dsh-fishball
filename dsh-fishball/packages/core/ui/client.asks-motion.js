@@ -101,13 +101,18 @@ window.__ModuleLoader__.load({
         }
       }
 
+      /** An exit copy's flight: placed at `box` in `container`, animated by `frame` for `ms`, then removed. */
+      function playExit(copy, box, container, ms, frame, extra) {
+        place(copy, box, extra)
+        container.appendChild(copy)
+        run(ms, frame, () => copy.remove())
+      }
+
       /** v3 ④: a copy of the answered front card is thrown off under gravity, a stamp saying what happened. */
       function fling(copy, box, layer, kind) {
         const P = MOTION.fling
         const v = P[kind]
-        place(copy, box)
-        layer.appendChild(copy)
-        run(P.ms, (t) => {
+        playExit(copy, box, layer, P.ms, (t) => {
           if (t < P.press) { copy.style.transform = 'scale(' + (1 - P.pressScale * (t / P.press)) + ')'; return }
           const u = t - P.press
           const x = v.vx * u
@@ -115,7 +120,7 @@ window.__ModuleLoader__.load({
           const turn = v.spin * u + 0.5 * v.spin * u * u
           copy.style.transform = 'translate(' + x + 'px,' + y + 'px) rotate(' + turn + 'deg) scale(' + P.flightScale + ')'
           copy.style.opacity = String(1 - clamp01((u - P.fadeAt) / P.fadeFor))
-        }, () => copy.remove())
+        })
       }
 
       /**
@@ -125,15 +130,14 @@ window.__ModuleLoader__.load({
       function slideOut(copy, box, container, scrollTop, delay, layer) {
         const O = MOTION.slideOut
         const distance = box.height + O.past
-        place(copy, box, { zIndex: String(MOTION.slideZ + layer), visibility: 'visible', transform: '', opacity: '' })
-        container.appendChild(copy)
-        const scroll = copy.querySelector('[' + scrollHook + ']')
-        if (scroll) scroll.scrollTop = scrollTop || 0
-        run(O.ms + delay * MOTION.msPerSecond, (t) => {
+        playExit(copy, box, container, O.ms + delay * MOTION.msPerSecond, (t) => {
           const p = clamp01((t - delay) * MOTION.msPerSecond / O.ms)
           copy.style.transform = 'translateY(' + distance * p * p + 'px)'
           copy.style.opacity = String(1 - Math.max(0, (p - O.fadeFrom) / (1 - O.fadeFrom)))
-        }, () => copy.remove())
+        }, { zIndex: String(MOTION.slideZ + layer), visibility: 'visible', transform: '', opacity: '' })
+        // A scroll position holds only in the page: the copy is in it now, before anything is painted.
+        const scroll = copy.querySelector('[' + scrollHook + ']')
+        if (scroll) scroll.scrollTop = scrollTop || 0
       }
 
       /** v3 ④: the whole window slides out of the composer seat on a spring; closing drops it back. */

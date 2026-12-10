@@ -34,6 +34,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { importBound } from 'fishball-test-helpers/bind'
 import { until } from 'fishball-test-helpers/wait'
+import { TempDirsHelper } from 'fishball-test-helpers/temp-dirs'
 import { FIXTURE, ROUTE, SUBJECT, WAIT } from './constants.mjs'
 import { AdmittingManager, routesFor, row, sendAnswers, worldFor } from './world.mjs'
 import { JPEG_SOF, MIME, bmp, gif, jpeg, png, webpVp8, webpVp8l, webpVp8x } from './images.mjs'
@@ -65,7 +66,7 @@ const ID = Object.freeze({
   ep01: 'CARD-EP-01', ep02: 'CARD-EP-02', ep03: 'CARD-EP-03', ep04: 'CARD-EP-04', ep05: 'CARD-EP-05', ep06: 'CARD-EP-06', ep07: 'CARD-EP-07',
   bva01: 'CARD-BVA-01', bva02: 'CARD-BVA-02', bva03: 'CARD-BVA-03', bva04: 'CARD-BVA-04',
   dt01: 'CARD-DT-01', dt02: 'CARD-DT-02', st01: 'CARD-ST-01', st02: 'CARD-ST-02', st03: 'CARD-ST-03', st04: 'CARD-ST-04', st05: 'CARD-ST-05',
-  persona: 'CARD-PROMPT-EP-01',
+  persona: 'CARD-PROMPT-EP-01', store: 'CARD-STORE-EP-01', storeSt: 'CARD-STORE-ST-01',
 })
 /** Fixture images by format, of known size (width ≠ height, values over 255 where the field is wider than a byte). */
 const FORMATS = Object.freeze([
@@ -135,6 +136,29 @@ async function imageRoute(t, w) {
   }
 }
 const images = (...paths) => paths.map((p) => ({ path: p }))
+/**
+ * The image store module (createImageStore, readImages) and one image read as filing reads it, with its bytes;
+ * the source file lives in a temporary folder removed after `t`.
+ */
+async function storeFixture(t) {
+  const dirs = new TempDirsHelper()
+  t.after(() => dirs.removeAll())
+  const root = dirs.make(FIXTURE.tempPrefix)
+  const mod = await importBound(path.join(SUBJECT.packageDir, 'src', 'asks', 'images.js'))
+  const bytes = png(3, 2)
+  const file = path.join(root, 'a.png')
+  fs.writeFileSync(file, bytes)
+  const read = await mod.readImages(images(file))
+  assert.deepEqual(read.problems, [], 'harness: the fixture image was refused')
+  return { mod, root, bytes, images: read.images }
+}
+/** An image store created without a directory: no copy is kept (C3 fix, 2026-12-11). */
+const STORE = Object.freeze({
+  cardId: 'fbtest-store-card',
+  ns: Object.freeze([1, LIMIT.maxImages]),
+  /** createImageStore called with no argument and with an explicit undefined (one partition of JS). */
+  noDirectory: Object.freeze([['no argument', (m) => m.createImageStore()], ['undefined', (m) => m.createImageStore(undefined)]]),
+})
 /**
  * A delivered card's images: 404 for every n and no copy left. Settling follows DSH's admission asynchronously,
  * so the harness waits (bounded by WAIT.settleMs, never an oracle) before the asserts.
@@ -467,6 +491,31 @@ export function registerCardContentCases() {
     const reply = await (await imageRoute(t, w)).get(cardId, 1)
     assert.equal(reply.status, ROUTE.status.ok)
     assert.ok(reply.bytes.equals(data))
+  })
+
+  // ============================================================== the image store without a directory
+  for (const [label, make] of STORE.noDirectory) {
+    row(ID.store, 'no directory, ' + label, 'createImageStore with ' + label + ': read(cardId, n) resolves undefined for n ' + STORE.ns.join(', ') + '; remove and prune are no-ops; save(cardId, images) rejects with an Error that is not a TypeError, and read is still undefined after it', async (t) => {
+      const { mod, images: read } = await storeFixture(t)
+      const store = make(mod)
+      for (const n of STORE.ns) assert.equal(await store.read(STORE.cardId, n), undefined, 'read n=' + n)
+      await assert.doesNotReject(async () => { await store.remove(STORE.cardId) }, 'remove')
+      await assert.doesNotReject(async () => { await store.prune(new Set([STORE.cardId])) }, 'prune')
+      await assert.rejects(store.save(STORE.cardId, read), (error) => {
+        assert.ok(error instanceof Error, 'not an Error: ' + error)
+        assert.ok(!(error instanceof TypeError), 'a TypeError (a crash, not a clear refusal): ' + error.message)
+        assert.ok(error.message.trim().length > 0, 'no message')
+        return true
+      })
+      assert.equal(await store.read(STORE.cardId, 1), undefined, 'a refused save kept a copy')
+    })
+  }
+  row(ID.storeSt, 'with a directory', 'createImageStore(directory): save(cardId, images) then read(cardId, 1) answers the same bytes (unchanged)', async (t) => {
+    const { mod, root, bytes, images: read } = await storeFixture(t)
+    const store = mod.createImageStore(path.join(root, FIXTURE.dirs.images))
+    await store.save(STORE.cardId, read)
+    const copy = await store.read(STORE.cardId, 1)
+    assert.ok(copy && Buffer.from(copy).equals(bytes), 'read answered other bytes')
   })
 
   // ============================================================== older records

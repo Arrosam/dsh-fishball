@@ -12,6 +12,7 @@ window.__ModuleLoader__.load({
     const SHIELD = 'M8 1.5l5.5 2v4.2c0 3.3-2.3 5.7-5.5 6.8C4.8 13.4 2.5 11 2.5 7.7V3.5z'
     function part({ React, h, ui, ASKS_UI, LAYOUT, REVIEW_LABEL, DECK_CSS: C, DECK_ATTR: A, pickedOf, contextPieces }) {
       const { MarkdownText } = ui
+      const HOOK = ASKS_UI.hook
       const Shield = () => h('svg', { width: ASKS_UI.icon.shieldSize, height: ASKS_UI.icon.shieldSize, viewBox: '0 0 16 16', 'aria-hidden': true }, h('path', { d: SHIELD, fill: 'currentColor' }))
       /** "Title · 2/3" on a tab behind: a card of several questions says where this one sits. */
       const tabTitle = (entry, withPlace) => entry.title + (withPlace && entry.of > 1 ? ' · ' + (entry.index + 1) + '/' + entry.of : '')
@@ -34,7 +35,7 @@ window.__ModuleLoader__.load({
       function BackLayer({ entry, depth, geometry, copy, answered, on }) {
         return h('div', {
           className: C.layer + ' ' + C.back, 'data-key': entry.key, [A.kind]: entry.kind, [A.depth]: depth, [A.side]: geometry.sideOf(depth),
-          'data-fishball-deck-card': entry.key, 'aria-hidden': true,
+          [HOOK.card]: entry.key, 'aria-hidden': true,
           style: { '--fb-d': depth, '--fb-stagger': geometry.stagger + 'px', top: (geometry.reserve - depth * geometry.step) + 'px', left: depth * geometry.inset + 'px', right: depth * geometry.inset + 'px' },
           onPointerOver: on.over, onPointerOut: on.out, onClick: () => on.select(depth),
         }, h(Tab, { entry, copy, title: tabTitle(entry, true), answered }), h('div', { className: C.body }))
@@ -56,7 +57,7 @@ window.__ModuleLoader__.load({
       function Context({ card, onZoom }) {
         const pieces = contextPieces(card.context, card.images)
         if (pieces.length === 0) return null
-        return h('div', { className: C.context, 'data-fishball-deck-context': true }, pieces.map((piece, index) => (piece.image
+        return h('div', { className: C.context, [HOOK.context]: true }, pieces.map((piece, index) => (piece.image
           ? h(Figure, { key: 'image-' + index, image: piece.image, caption: piece.caption, onZoom })
           : h(MarkdownText, { key: 'text-' + index, text: piece.text }))))
       }
@@ -74,12 +75,12 @@ window.__ModuleLoader__.load({
             h('div', { className: C.chips }, chips),
             askedAt ? h('time', { className: C.time, dateTime: new Date(askedAt).toISOString() }, new Date(askedAt).toLocaleString(ASKS_UI.timeLocale[lang])) : null) : null,
           card ? h(Context, { card, onZoom }) : null,
-          question?.detail ? h('div', { className: C.detail, 'data-fishball-deck-detail': true }, h(MarkdownText, { text: question.detail })) : null,
+          question?.detail ? h('div', { className: C.detail, [HOOK.detail]: true }, h(MarkdownText, { text: question.detail })) : null,
           children)
       }
 
       /** The answer block (v5 ②③): the question, its options (a pick fills the composer copy) and the Skip row. */
-      function AnswerBlock({ entry, copy, text, answer, locked, onPick, onSkip }) {
+      function AnswerBlock({ entry, copy, text, answer, locked, warned, onPick, onSkip }) {
         const { question, card } = entry
         const multi = question.multi_select === true
         const picked = pickedOf(question, text)
@@ -92,7 +93,7 @@ window.__ModuleLoader__.load({
           (question.options ?? []).length ? h('div', { className: C.options, role: multi ? 'group' : 'radiogroup', 'aria-label': question.question },
             question.options.map((option, index) => h('button', {
               key: option.label, type: 'button', className: C.option, role: multi ? 'checkbox' : 'radio', 'aria-checked': picked[index],
-              [A.multi]: multi || undefined, disabled: locked, onClick: () => onPick(index), 'data-fishball-deck-option': option.label,
+              [A.multi]: multi || undefined, disabled: locked, onClick: () => onPick(index), [HOOK.option]: option.label,
             },
             h('span', { className: C.mark, 'aria-hidden': true }),
             h('span', { className: C.optBody },
@@ -100,23 +101,25 @@ window.__ModuleLoader__.load({
               // The user must see that this choice authorises a high-risk request (the user, 2026-11-30).
               option[ASKS_UI.approveFlag] === true ? h('span', { className: C.approves }, h(Shield), copy.approves) : null,
               option.description ? h('span', null, option.description) : null)))) : null,
+          // A pick that would clear the typed text waits for a second click (the owner, 2026-12-11).
+          warned ? h('p', { className: C.pickWarning, role: 'status', [HOOK.pickWarning]: true }, copy.pickClears) : null,
           h('footer', { className: C.foot },
             h('span', { className: C.state, [A.ok]: answer ? true : undefined }, state),
-            card.requiresAnswer ? null : h('button', { type: 'button', className: C.ghostBtn, disabled: locked, onClick: onSkip, 'data-fishball-deck-skip': true }, copy.skip)))
+            card.requiresAnswer ? null : h('button', { type: 'button', className: C.ghostBtn, disabled: locked, onClick: onSkip, [HOOK.skip]: true }, copy.skip)))
       }
 
       /**
        * The front card. `scroll` is its scroll area's ref (the window marks "more below" and resets it
        * to the top on every switch, v5 ③); `renderRow` draws a contributed row's own decision UI.
        */
-      function FrontCard({ entry, copy, lang, text, answer, locked, scroll, onScroll, onPick, onSkip, onZoom, renderRow }) {
-        return h('article', { className: C.layer + ' ' + C.front, 'data-key': entry.key, [A.kind]: entry.kind, [A.side]: LAYOUT.side.left, 'data-fishball-deck-card': entry.key, 'data-fishball-deck-front': true },
+      function FrontCard({ entry, copy, lang, text, answer, locked, warned, scroll, onScroll, onPick, onSkip, onZoom, renderRow }) {
+        return h('article', { className: C.layer + ' ' + C.front, 'data-key': entry.key, [A.kind]: entry.kind, [A.side]: LAYOUT.side.left, [HOOK.card]: entry.key, [HOOK.front]: true },
           h(Tab, { entry, copy, title: entry.title }),
           h('div', { className: C.body },
             h('div', { className: C.scrollWrap },
               h('div', { ref: scroll, className: C.scroll, onScroll, [ASKS_UI.scrollHook]: true },
                 h(Message, { entry, copy, lang, onZoom }, entry.row ? renderRow(entry.row) : null),
-                entry.answerable ? h(AnswerBlock, { entry, copy, text, answer, locked, onPick, onSkip }) : null))))
+                entry.answerable ? h(AnswerBlock, { entry, copy, text, answer, locked, warned, onPick, onSkip }) : null))))
       }
 
       /**
@@ -134,7 +137,7 @@ window.__ModuleLoader__.load({
           return () => { document.removeEventListener('keydown', onKey, true); opener?.focus?.({ preventScroll: true }) }
         }, [image])
         if (!image) return null
-        return h('button', { ref: viewer, type: 'button', className: C.viewer, onClick: onClose, 'aria-label': image.caption || undefined, 'data-fishball-deck-viewer': true },
+        return h('button', { ref: viewer, type: 'button', className: C.viewer, onClick: onClose, 'aria-label': image.caption || undefined, [HOOK.viewer]: true },
           h('img', { src: image.url, alt: image.caption ?? '' }))
       }
 

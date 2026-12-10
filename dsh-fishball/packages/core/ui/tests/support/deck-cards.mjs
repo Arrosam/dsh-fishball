@@ -33,6 +33,8 @@ export const WORDS = Object.freeze({
   done: (k) => '✓ ' + k,
   tick: '✓',
   cap: '99+',
+  /** The multi-select pick warning (the owner, 2026-12-11): an option clicked while the answer box holds typed text. */
+  pickWarning: Object.freeze({ en: 'Changing the options will clear the answer box', zh: '更改选项会清空对话框' }),
 })
 
 /** The public hooks (selectors) of the pile and the deck window. */

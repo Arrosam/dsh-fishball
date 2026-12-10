@@ -41,9 +41,48 @@ window.__ModuleLoader__.load({
         return [...questions, ...rows]
       }
 
-      const contentOf = (option) => option.label
+      const SEPARATOR = ASKS_UI.choiceSeparator
       const trimmed = (text) => text.trim()
-      const partsOf = (text) => text.split(ASKS_UI.choiceSeparator).map(trimmed).filter(Boolean)
+      /**
+       * An option as the composer writes it: its label trimmed. Core accepts a label with outer spaces
+       * (" Red"), but the composer text is trimmed when captured, so the label is matched trimmed and
+       * only the wire answer carries it as given.
+       */
+      const textOf = (option) => trimmed(option.label)
+      /** Where the next item starts at or after `at`: past any white space. */
+      const itemStart = (text, at) => text.length - text.slice(at).trimStart().length
+      /**
+       * A multi-select composer text read as its list (v2 ④): `picks`, the indexes of the options it
+       * names, in order, and `rest`, its free-text items. The text is matched against the KNOWN labels,
+       * never split first: a label may itself contain the separator ("Yes, ship it"). An item is a
+       * label followed by the separator or the end; anything else runs to the next separator as free
+       * text. Of all readings the one with the fewest free items wins (the first by option order on a
+       * tie), so a text that pickText built always reads back as options only, never as free text.
+       * Only labels that are themselves lists of other labels ("A, B" beside "A" and "B") stay ambiguous.
+       */
+      function listOf(options, text) {
+        const known = options.map((option, index) => ({ index, text: textOf(option) })).filter((item) => item.text)
+        const best = new Map()
+        const readFrom = (at) => {
+          const start = itemStart(text, at)
+          if (start >= text.length) return { picks: [], rest: [] }
+          if (best.has(start)) return best.get(start)
+          const nextSeparator = text.indexOf(SEPARATOR, start)
+          const freeEnd = nextSeparator < 0 ? text.length : nextSeparator
+          const tail = readFrom(nextSeparator < 0 ? text.length : nextSeparator + SEPARATOR.length)
+          let reading = { picks: tail.picks, rest: [trimmed(text.slice(start, freeEnd)), ...tail.rest] }
+          for (const { index, text: label } of known) {
+            if (!text.startsWith(label, start)) continue
+            const after = itemStart(text, start + label.length)
+            if (after < text.length && !text.startsWith(SEPARATOR, after)) continue
+            const next = readFrom(after < text.length ? after + SEPARATOR.length : after)
+            if (next.rest.length < reading.rest.length) reading = { picks: [index, ...next.picks], rest: next.rest }
+          }
+          best.set(start, reading)
+          return reading
+        }
+        return readFrom(0)
+      }
       /**
        * Which options show as picked for the composer `text` (v2 ④): an option is picked only while
        * the text still IS that option (single) or lists it (multi). An edited "Approve, but …" is free
@@ -51,33 +90,44 @@ window.__ModuleLoader__.load({
        */
       function pickedOf(question, text) {
         const options = question.options ?? []
-        if (question.multi_select === true) { const parts = partsOf(text); return options.map((option) => parts.includes(contentOf(option))) }
-        return options.map((option) => trimmed(text) === contentOf(option))
+        if (question.multi_select === true) { const { picks } = listOf(options, text); return options.map((_, index) => picks.includes(index)) }
+        return options.map((option) => trimmed(text) === textOf(option))
       }
       /** The composer text after picking option `index` (v2 ④): single replaces it, multi toggles that label. */
       function pickText(question, text, index) {
         const options = question.options ?? []
-        if (question.multi_select !== true) return contentOf(options[index])
+        if (question.multi_select !== true) return textOf(options[index])
         const picked = pickedOf(question, text)
         picked[index] = !picked[index]
-        return options.filter((_, at) => picked[at]).map(contentOf).join(ASKS_UI.choiceSeparator)
+        return options.filter((_, at) => picked[at]).map(textOf).join(SEPARATOR)
       }
       /**
+       * Whether picking an option would clear text the user typed (the owner, 2026-12-11: such a pick
+       * first warns, and takes effect on a second click). Asked for multi-select questions, where a pick
+       * rebuilds the text from the picked labels and drops its free items; a single-select pick replaces
+       * the text as before.
+       */
+      const clearsTyping = (question, text) => question.multi_select === true && listOf(question.options ?? [], text).rest.some(Boolean)
+      /**
        * The wire answer (core's `{id, selected, custom?}`) of a captured composer text: a skip has no
-       * selection and no text; option texts become `selected`, anything else `custom`.
+       * selection and no text; option texts become `selected` (each label exactly as core gave it),
+       * anything else `custom`.
        */
       function wireAnswerOf(question, captured) {
         if (captured.skipped) return { id: question.id, selected: [] }
         const text = trimmed(captured.text)
-        const labels = new Set((question.options ?? []).map(contentOf))
-        if (question.multi_select !== true) return labels.has(text) ? { id: question.id, selected: [text] } : { id: question.id, selected: [], custom: text }
-        const parts = [...new Set(partsOf(text))]
-        const selected = parts.filter((item) => labels.has(item))
-        const rest = parts.filter((item) => !labels.has(item)).join(ASKS_UI.choiceSeparator)
-        return { id: question.id, selected, ...(rest ? { custom: rest } : {}) }
+        const options = question.options ?? []
+        if (question.multi_select !== true) {
+          const option = options.find((item) => textOf(item) === text)
+          return option ? { id: question.id, selected: [option.label] } : { id: question.id, selected: [], custom: text }
+        }
+        const { picks, rest } = listOf(options, text)
+        const selected = [...new Set(picks)].map((index) => options[index].label)
+        const custom = [...new Set(rest.filter(Boolean))].join(SEPARATOR)
+        return { id: question.id, selected, ...(custom ? { custom } : {}) }
       }
       /** A returned answer (DSH did not deliver it) as the composer text it was given with. */
-      const textOfAnswer = ({ selected, custom }) => [...selected, ...(custom ? [custom] : [])].join(ASKS_UI.choiceSeparator)
+      const textOfAnswer = ({ selected, custom }) => [...selected, ...(custom ? [custom] : [])].join(SEPARATOR)
       const isSkipAnswer = ({ selected, custom }) => selected.length === 0 && !custom
 
       /**
@@ -170,7 +220,7 @@ window.__ModuleLoader__.load({
        * The deck's browser-local state (one owner for it, shared by the closed pile and the open
        * window, which live in two different slot trees): open, order, captured answers (accumulate
        * until sent, v2 ⑥), drafts per question (kept across switching, closing and reloads), the keys
-       * in flight, the head's sent note and the last refusal. `motion` carries the last change's
+       * in flight, the head's sent note, the last refusal and a pick awaiting confirmation. `motion` carries the last change's
        * animation description to the window (consumed once, by sequence).
        */
       function deckStore() {
@@ -182,6 +232,8 @@ window.__ModuleLoader__.load({
           sending: Object.freeze([]),
           sentNote: null,
           refused: null,
+          // The option pick waiting for its confirming second click ({key, index}), see clearsTyping.
+          pickWarning: null,
           arrived: 0,
           motion: null,
         })
@@ -230,7 +282,7 @@ window.__ModuleLoader__.load({
       }
 
       return {
-        entriesOf, pickedOf, pickText, wireAnswerOf, sendBodyOf, reconcileOrder, rotated, stackGeometry,
+        entriesOf, pickedOf, pickText, clearsTyping, wireAnswerOf, sendBodyOf, reconcileOrder, rotated, stackGeometry,
         contextPieces, deckStore, without,
       }
     }

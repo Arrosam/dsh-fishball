@@ -238,6 +238,8 @@ export const QUESTION_IMAGE = Object.freeze({
   }),
   /** The errno of an absent copy or original: the route answers not found, a filing names the path. */
   missing: 'ENOENT',
+  /** A save into an image store created without a directory (images.js createImageStore). */
+  noDirectory: 'Question images cannot be kept: no image directory was given.',
 })
 
 /** Background log lines (printf format); never a question, reason or token. */

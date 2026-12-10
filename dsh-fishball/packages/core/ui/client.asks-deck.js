@@ -20,9 +20,10 @@ window.__ModuleLoader__.load({
   factory() {
     function part(kit) {
       const { React, h, ASKS_UI, LAYOUT, MOTION, COPY, DECK_CSS: C, DECK_ATTR: A, motion: M } = kit
-      const { entriesOf, pickText, sendBodyOf, rotated, stackGeometry, without, BackLayer, FrontCard, ImageViewer, ComposerCopy, tabTitle } = kit
+      const { entriesOf, pickText, clearsTyping, sendBodyOf, rotated, stackGeometry, without, BackLayer, FrontCard, ImageViewer, ComposerCopy, tabTitle } = kit
       const { seconds } = M
       const ICON = ASKS_UI.icon
+      const HOOK = ASKS_UI.hook
       const EXIT = ASKS_UI.exit
       const SCROLL = '[' + ASKS_UI.scrollHook + ']'
       const CHEVRON = Object.freeze({ up: 'M4 10l4-4 4 4', down: 'M4 6l4 4 4-4', left: 'M10 4L6 8l4 4', right: 'M6 4l4 4-4 4' })
@@ -47,6 +48,7 @@ window.__ModuleLoader__.load({
         const visibleOrder = (state = store.get()) => state.order.filter((key) => !state.sending.includes(key))
         const entryOf = (key) => lastEntries.find((entry) => entry.key === key)
         const frontKey = () => visibleOrder()[0]
+        const answeredOf = (keys, answers) => keys.filter((key) => isAnswered(entryOf(key), answers))
         const liveLayers = () => (view.stack ? [...view.stack.querySelectorAll(LIVE_LAYER)] : [])
         const layerOf = (key) => liveLayers().find((element) => element.dataset.key === key)
 
@@ -88,7 +90,7 @@ window.__ModuleLoader__.load({
             drops.forEach((_, index) => { enter[goneRound[index]] = index * gap + seconds(O.ms) * MOTION.surface.afterOut })
             if (steps >= MOTION.dropChain.minSteps) enter[target] = (drops.length - 1) * gap + seconds(O.ms) * MOTION.dropChain.targetAfter
           } else if (answeredKey !== undefined) enter[answeredKey] = 0
-          store.move({ ...patch, order: Object.freeze([...rotated(order, steps), ...state.sending]) },
+          store.move({ ...patch, pickWarning: null, order: Object.freeze([...rotated(order, steps), ...state.sending]) },
             { kind: MOTION.kind.rotate, before, drops, enter, surface: drops.length > 0, fling })
         }
 
@@ -115,10 +117,10 @@ window.__ModuleLoader__.load({
           const drafts = Object.freeze(without(state.drafts, [key]))
           const fling = flingOf(kind)
           const order = visibleOrder(state)
-          const unanswered = order.filter((item) => entryOf(item)?.answerable && !answers[item])
-          if (unanswered.length === 0) {
+          const answered = answeredOf(order, answers)
+          if (answered.length === order.filter((item) => entryOf(item)?.answerable).length) {
             store.set({ answers, drafts })
-            send(order.filter((item) => answers[item]), fling)
+            send(answered, fling)
             return
           }
           let steps = 1
@@ -138,7 +140,7 @@ window.__ModuleLoader__.load({
           const state = store.get()
           const body = sendBodyOf(lastEntries, state.answers, keys)
           if (body[ASKS_UI.cardsField].length === 0 || presses.get(ASKS_UI.sendKey).sending) return
-          const sent = keys.filter((key) => entryOf(key)?.answerable && state.answers[key])
+          const sent = answeredOf(keys, state.answers)
           const before = snap()
           const sending = Object.freeze([...state.sending, ...sent])
           const left = state.order.filter((key) => !sending.includes(key))
@@ -148,26 +150,34 @@ window.__ModuleLoader__.load({
           // The window slides away after the last card (v3 ④), unless a card arrived meanwhile.
           if (left.length === 0) setTimeout(() => { if (visibleOrder().length === 0) close() }, MOTION.closeAfterLast)
           const sentLang = lang
-          void presses.run(ASKS_UI.sendKey, () => kit.press(ASKS_UI.answer, body), (reply) => ({ refused: kit.refusalText(reply, sentLang) }))
-            .then(({ answer, stale }) => {
-              if (stale || kit.refusalText(answer, sentLang) === null) return
+          // The reply's refusal, read once: `settle` runs only for a press that is not stale, so a stale
+          // press leaves it null.
+          let why = null
+          void presses.run(ASKS_UI.sendKey, () => kit.press(ASKS_UI.answer, body), (reply) => { why = kit.refusalText(reply, sentLang); return { refused: why } })
+            .then(({ stale }) => {
+              if (stale || why === null) return
               const now = store.get()
               clearTimeout(sentTimer)
-              store.set({ sending: Object.freeze(now.sending.filter((key) => !sent.includes(key))), sentNote: null, refused: kit.joinSentences(sentLang, COPY[sentLang].refused, kit.refusalText(answer, sentLang)) })
+              store.set({ sending: Object.freeze(now.sending.filter((key) => !sent.includes(key))), sentNote: null, refused: kit.joinSentences(sentLang, COPY[sentLang].refused, why) })
             })
         }
-        const sendAnswered = () => { const state = store.get(); send(visibleOrder(state).filter((key) => entryOf(key)?.answerable && state.answers[key])) }
+        const sendAnswered = () => { const state = store.get(); send(answeredOf(visibleOrder(state), state.answers)) }
 
         function pick(index) {
           const key = frontKey()
           const entry = entryOf(key)
           if (!entry?.answerable) return
           const state = store.get()
-          store.set({ drafts: Object.freeze({ ...state.drafts, [key]: pickText(entry.question, draftOf(state, key), index) }) })
+          const text = draftOf(state, key)
+          // A pick that would clear typed text only warns; the same option clicked again applies it.
+          const warned = state.pickWarning?.key === key && state.pickWarning.index === index
+          if (!warned && clearsTyping(entry.question, text)) { store.set({ pickWarning: Object.freeze({ key, index }) }); return }
+          store.set({ pickWarning: null, drafts: Object.freeze({ ...state.drafts, [key]: pickText(entry.question, text, index) }) })
           view.composer?.flash()
           view.composer?.focusEnd()
         }
-        const setDraft = (text) => { const key = frontKey(); if (key) store.set({ drafts: Object.freeze({ ...store.get().drafts, [key]: text }) }) }
+        // Typing answers the warning too: the text it was about has changed.
+        const setDraft = (text) => { const key = frontKey(); if (key) store.set({ pickWarning: null, drafts: Object.freeze({ ...store.get().drafts, [key]: text }) }) }
         const draftOf = (state, key) => state.drafts[key] ?? (state.answers[key] && !state.answers[key].skipped ? state.answers[key].text : '')
 
         const open = () => store.set({ open: true, arrived: 0 })
@@ -219,19 +229,28 @@ window.__ModuleLoader__.load({
       const useFrame = (deck) => React.useSyncExternalStore(deck.stream.subscribe, deck.stream.get)
       /** The entries in the deck's order, without the ones in flight. */
       const shownEntries = (deck, state, entries) => deck.visibleOrder(state).map((key) => entries.find((entry) => entry.key === key)).filter(Boolean)
+      /** One rule for "answered": a question with a captured answer (a review row is never answered here). */
+      const isAnswered = (entry, answers) => Boolean(entry?.answerable && answers[entry.key])
+      /**
+       * What both deck views draw from: the page language and its copy, the frame, the store, this
+       * conversation's entries and the ones shown. Mounting it keeps the deck following the frames.
+       */
+      function useDeckView(deck, sessionId) {
+        const lang = kit.useLang(deck.ctx)
+        const { frame, health } = useFrame(deck)
+        const state = useStore(deck)
+        // After the view's own frame subscription: the first subscriber is the one told that a
+        // re-opened stream reads stale (kit topicStream), and that must be what this view draws.
+        useDeckSync(deck)
+        const entries = React.useMemo(() => entriesOf(frame, sessionId), [frame, sessionId])
+        return { lang, copy: COPY[lang], frame, health, state, entries, shown: shownEntries(deck, state, entries) }
+      }
 
       /** The closed pile line (v2 ①, v3 ⑤): the waiting count, the front's tag and title, three mini tabs. */
       function makePile(deck) {
         return function FishballAsks({ sessionId }) {
-          const lang = kit.useLang(deck.ctx)
-          const copy = COPY[lang]
-          const { frame, health } = useFrame(deck)
-          const state = useStore(deck)
-          // After the view's own frame subscription: the first subscriber is the one told that a
-          // re-opened stream reads stale (kit topicStream), and that must be what this view draws.
-          useDeckSync(deck)
+          const { lang, copy, frame, health, state, entries, shown } = useDeckView(deck, sessionId)
           const live = health === kit.HEALTH.live && frame !== NO_FRAME && frame.managerSessionId != null
-          const entries = React.useMemo(() => entriesOf(frame, sessionId), [frame, sessionId])
           const own = Boolean(sessionId) && sessionId === frame.managerSessionId
           // A new entry while the deck is closed lights the amber dot until it opens (v2 ①); never the
           // first frame of a newly shown conversation.
@@ -245,23 +264,22 @@ window.__ModuleLoader__.load({
             if (fresh && !deck.store.get().open) { deck.store.set({ arrived: deck.store.get().arrived + 1 }); kit.motion.pop(pile.current) }
           })
           if (!own) return null
-          const shown = shownEntries(deck, state, entries)
           if (shown.length === 0 && !state.sentNote) return null
-          const answered = shown.filter((entry) => state.answers[entry.key]).length
+          const answered = shown.filter((entry) => isAnswered(entry, state.answers)).length
           const front = shown[0]
-          return h('div', { className: kit.css.dock, 'data-fishball-asks': true, 'data-fishball-asks-stale': health === kit.HEALTH.live ? undefined : health },
+          return h('div', { className: kit.css.dock, [HOOK.pile]: true, [HOOK.stale]: health === kit.HEALTH.live ? undefined : health },
             state.sentNote ? h(SentLine, { copy, count: state.sentNote }) : null,
             h(kit.StreamNotice, { health, lang }),
             // A refusal after the window closed itself (the last answer was sent) still reaches the user.
             h(Refusal, { text: state.refused }),
             front ? h('button', {
-              ref: pile, type: 'button', className: C.pile, [A.kind]: front.kind, 'aria-label': copy.open, 'data-fishball-asks-toggle': true,
+              ref: pile, type: 'button', className: C.pile, [A.kind]: front.kind, 'aria-label': copy.open, [HOOK.toggle]: true,
               [A.arrived]: state.arrived ? true : undefined, onClick: deck.open,
             },
             h('span', { className: C.miniTabs, 'aria-hidden': true }, shown.slice(0, LAYOUT.maxBack.single).map((entry) => h('i', { key: entry.key, [A.kind]: entry.kind }))),
             h('span', { className: C.tag }, copy['kind.' + front.kind]),
             state.arrived ? h('span', { className: C.dot, 'aria-hidden': true }) : null,
-            h('span', null, copy.waiting, ' ', h('span', { className: C.count, 'data-fishball-asks-count': shown.length }, '· ' + (shown.length > ASKS_UI.badgeMax ? ASKS_UI.badgeMax + '+' : shown.length))),
+            h('span', null, copy.waiting, ' ', h('span', { className: C.count, [HOOK.pileCount]: shown.length }, '· ' + (shown.length > ASKS_UI.badgeMax ? ASKS_UI.badgeMax + '+' : shown.length))),
             h('span', { className: C.peek }, front.title),
             answered ? h('span', { className: C.done }, ASKS_UI.tick + ' ' + answered) : null,
             h('span', { className: C.chevron, 'aria-hidden': true }, h(Chevron, { way: 'up' }))) : null)
@@ -271,7 +289,7 @@ window.__ModuleLoader__.load({
       const Refusal = ({ text }) => (text ? h('p', { className: C.refusal, role: 'alert' }, text) : null)
 
       function SentLine({ copy, count }) {
-        return h('div', { className: C.sentLine, role: 'status', 'data-fishball-deck-sent': count },
+        return h('div', { className: C.sentLine, role: 'status', [HOOK.sent]: count },
           h('span', { className: C.tick, 'aria-hidden': true }, ASKS_UI.tick), h('span', null, copy.sent(count)), h('span', { className: C.wait }, copy.waitingForFishball))
       }
 
@@ -279,14 +297,8 @@ window.__ModuleLoader__.load({
       function makeSeat(deck) {
         return function FishballAskDeck({ matched, sessionId: current, renderSlot }) {
           const sessionId = matched?.sessionId ?? current
-          const lang = kit.useLang(deck.ctx)
+          const { lang, copy, frame, health, state, entries, shown } = useDeckView(deck, sessionId)
           React.useEffect(() => deck.setLang(lang), [lang])
-          const copy = COPY[lang]
-          const { frame, health } = useFrame(deck)
-          const state = useStore(deck)
-          useDeckSync(deck)
-          const entries = React.useMemo(() => entriesOf(frame, sessionId), [frame, sessionId])
-          const shown = shownEntries(deck, state, entries)
           // The manager moved to another conversation (history trim): this window closes; the pile there reopens it.
           React.useEffect(() => { if (frame.managerSessionId != null && frame.managerSessionId !== sessionId) deck.store.set({ open: false }) }, [frame.managerSessionId, sessionId])
           const { sending } = kit.usePress(deck.presses, ASKS_UI.sendKey)
@@ -348,7 +360,7 @@ window.__ModuleLoader__.load({
               // v6 ②: a tab that comes in from behind (a new question) floats up and fades in.
               const fresh = layers.filter((element) => !rendered.current.has(element.dataset.key))
               fresh.forEach((element) => M.floatIn(element))
-              if (fresh.length) kit.motion.pop(stack.parentElement.querySelector('[data-fishball-deck-count]'))
+              if (fresh.length) kit.motion.pop(stack.parentElement.querySelector('[' + HOOK.count + ']'))
             }
             rendered.current = new Set(keys)
           })
@@ -384,26 +396,26 @@ window.__ModuleLoader__.load({
             select: (depth) => deck.rotate(depth),
           }), [])
 
-          const answered = shown.filter((entry) => entry.answerable && state.answers[entry.key])
+          const answered = shown.filter((entry) => isAnswered(entry, state.answers))
           const backs = shown.slice(1, 1 + geometry.max)
           // "n / N" counts in arrival order among the cards still in the deck (v2 ①).
           const position = shown.length ? entries.filter((entry) => shown.includes(entry)).indexOf(front) + 1 : 0
           const single = shown.length < 2
           const renderRow = (row) => renderSlot?.(ASKS_UI.rowSlot, { row, stale, expanded: true, refresh: deck.stream.refresh }, { only: row.source })
           const placeholder = front?.answerable ? copy.placeholder : copy.reviewPlaceholder
-          return h('div', { ref: refs.root, className: C.seat, [A.narrow]: narrow || undefined, 'data-fishball-deck': true, 'data-fishball-asks-stale': stale ? health : undefined },
+          return h('div', { ref: refs.root, className: C.seat, [A.narrow]: narrow || undefined, [HOOK.deck]: true, [HOOK.stale]: stale ? health : undefined },
             h('section', { ref: refs.sheet, className: C.sheet, style: { height: size.height + 'px' }, 'aria-label': copy.waiting },
               h('div', { className: C.head },
                 state.sentNote ? h(SentLine, { copy, count: state.sentNote }) : h('span', { className: C.hello }, copy.waiting),
                 h('span', { className: C.gap }),
-                answered.length ? h('button', { type: 'button', className: C.early, disabled: locked, onClick: deck.sendAnswered, 'data-fishball-deck-early': true },
+                answered.length ? h('button', { type: 'button', className: C.early, disabled: locked, onClick: deck.sendAnswered, [HOOK.early]: true },
                   h('span', { className: C.earlyN }, answered.length), h('span', { className: C.earlyLong }, copy.sendAnswered), h('span', { className: C.earlyShort }, copy.sendShort)) : null,
                 h('span', { className: C.nav },
-                  h('button', { type: 'button', className: C.icon, 'aria-label': copy.previous, disabled: single, onClick: () => deck.rotate(-1), 'data-fishball-deck-prev': true }, h(Chevron, { way: 'left', size: ICON.navSize })),
-                  h('span', { className: C.count, 'data-fishball-deck-count': true }, position + ' / ' + shown.length),
-                  h('button', { type: 'button', className: C.icon, 'aria-label': copy.next, disabled: single, onClick: () => deck.rotate(1), 'data-fishball-deck-next': true }, h(Chevron, { way: 'right', size: ICON.navSize }))),
+                  h('button', { type: 'button', className: C.icon, 'aria-label': copy.previous, disabled: single, onClick: () => deck.rotate(-1), [HOOK.prev]: true }, h(Chevron, { way: 'left', size: ICON.navSize })),
+                  h('span', { className: C.count, [HOOK.count]: true }, position + ' / ' + shown.length),
+                  h('button', { type: 'button', className: C.icon, 'aria-label': copy.next, disabled: single, onClick: () => deck.rotate(1), [HOOK.next]: true }, h(Chevron, { way: 'right', size: ICON.navSize }))),
                 // Close sits where the pile line's chevron opened it.
-                h('button', { type: 'button', className: C.icon, 'aria-label': copy.close, onClick: deck.close, 'data-fishball-deck-close': true }, h(Chevron, { way: 'down' }))),
+                h('button', { type: 'button', className: C.icon, 'aria-label': copy.close, onClick: deck.close, [HOOK.close]: true }, h(Chevron, { way: 'down' }))),
               h(kit.StreamNotice, { health, lang }),
               h(Refusal, { text: state.refused }),
               // The band for the tabs is reserved for the most cards this width shows (v4 ④): the front card's top never moves.
@@ -413,7 +425,8 @@ window.__ModuleLoader__.load({
                   return h(BackLayer, { key: entry.key, entry, depth, geometry, copy, answered: Boolean(state.answers[entry.key]), on: hoverOn })
                 }),
                 front ? h(FrontCard, {
-                  key: front.key, entry: front, copy, lang, text, answer: state.answers[front.key], locked, scroll: refs.scroll, onScroll: markMore,
+                  key: front.key, entry: front, copy, lang, text, answer: state.answers[front.key], locked,
+                  warned: state.pickWarning?.key === front.key, scroll: refs.scroll, onScroll: markMore,
                   onPick: deck.pick, onSkip: deck.skip, onZoom: setZoom, renderRow,
                 }) : null,
                 h('div', { ref: refs.ghosts, className: C.ghosts })),

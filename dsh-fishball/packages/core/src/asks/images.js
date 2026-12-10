@@ -14,6 +14,14 @@ import { problemAt } from './question-shape.js'
 const F = QUESTION_IMAGE.format
 const RULE = QUESTION_CARD.invalid.rule
 const { maxImageBytes } = QUESTION_CARD.limits
+/** readImage's refusals, one each: the rule a named file breaks. */
+const REFUSED = Object.freeze({
+  missing: Object.freeze({ rule: RULE.imageMissing }),
+  notFile: Object.freeze({ rule: RULE.imageNotFile }),
+  tooLarge: Object.freeze({ rule: RULE.imageTooLarge(maxImageBytes / QUESTION_IMAGE.bytesPerMegabyte) }),
+  type: Object.freeze({ rule: RULE.imageType }),
+  size: Object.freeze({ rule: RULE.imageSize }),
+})
 
 const ascii = (bytes, at, length) => String.fromCharCode(...bytes.subarray(at, at + length))
 const startsWith = (bytes, magic) => magic.every((byte, index) => bytes[index] === byte)
@@ -81,15 +89,14 @@ export function sniffImage(bytes) {
  * cap is read, so a file that grew since the check cannot exceed it.
  */
 async function readImage(file) {
-  const tooLarge = { rule: RULE.imageTooLarge(maxImageBytes / QUESTION_IMAGE.bytesPerMegabyte) }
   let stats
-  try { stats = await stat(file) } catch { return { rule: RULE.imageMissing } }
-  if (!stats.isFile()) return { rule: RULE.imageNotFile }
-  if (stats.size > maxImageBytes) return tooLarge
+  try { stats = await stat(file) } catch { return REFUSED.missing }
+  if (!stats.isFile()) return REFUSED.notFile
+  if (stats.size > maxImageBytes) return REFUSED.tooLarge
   let handle
-  try { handle = await open(file, FS.O_RDONLY | FS.O_NONBLOCK) } catch { return { rule: RULE.imageMissing } }
+  try { handle = await open(file, FS.O_RDONLY | FS.O_NONBLOCK) } catch { return REFUSED.missing }
   try {
-    if (!(await handle.stat()).isFile()) return { rule: RULE.imageNotFile }
+    if (!(await handle.stat()).isFile()) return REFUSED.notFile
     const buffer = new Uint8Array(maxImageBytes + 1)
     let length = 0
     while (length < buffer.length) {
@@ -97,13 +104,13 @@ async function readImage(file) {
       if (bytesRead === 0) break
       length += bytesRead
     }
-    if (length > maxImageBytes) return tooLarge
+    if (length > maxImageBytes) return REFUSED.tooLarge
     const bytes = buffer.slice(0, length)
     const sniffed = sniffImage(bytes)
-    if (sniffed === undefined) return { rule: RULE.imageType }
-    if (sniffed.width === undefined) return { rule: RULE.imageSize }
+    if (sniffed === undefined) return REFUSED.type
+    if (sniffed.width === undefined) return REFUSED.size
     return { image: { bytes, ...sniffed } }
-  } catch { return { rule: RULE.imageMissing } } finally { await handle.close() }
+  } catch { return REFUSED.missing } finally { await handle.close() }
 }
 
 /**
@@ -132,11 +139,16 @@ const removeTree = (target) => rm(target, { recursive: true, force: true })
  * generated id, never caller text: callers look the card up before naming it here.
  */
 export function createImageStore(directory) {
+  // Without a directory (a host that gave none) no copy is ever kept: there is nothing to read, remove
+  // or prune, and a save refuses with a clear error, so filing a card with images fails rather than
+  // storing a card that names copies which do not exist.
+  const kept = directory !== undefined
   const cardDirectory = (cardId) => path.join(directory, cardId)
   const fileOf = (cardId, n) => path.join(cardDirectory(cardId), String(n))
   return Object.freeze({
     /** Writes and syncs every copy, so a card the table holds never lists an image lost in a crash. */
     async save(cardId, images) {
+      if (!kept) throw new Error(QUESTION_IMAGE.noDirectory)
       await mkdir(cardDirectory(cardId), { recursive: true, mode: QUESTION_IMAGE.directoryMode })
       await Promise.all(images.map(async ({ bytes }, index) => {
         const handle = await open(fileOf(cardId, index + 1), 'w', QUESTION_IMAGE.fileMode)
@@ -145,15 +157,14 @@ export function createImageStore(directory) {
     },
     /** Image n's bytes, or undefined when its copy is gone. */
     async read(cardId, n) {
+      if (!kept) return undefined
       const bytes = await unlessMissing(() => readFile(fileOf(cardId, n)))
       return bytes === undefined ? undefined : new Uint8Array(bytes)
     },
-    // Without a directory no copy was ever kept: nothing to remove (a card without images never needs one).
-    remove: async (cardId) => { if (directory !== undefined) await removeTree(cardDirectory(cardId)) },
+    remove: async (cardId) => { if (kept) await removeTree(cardDirectory(cardId)) },
     /** Removes every card directory not in `keep` (copies a crash or an older settle left behind). */
     async prune(keep) {
-      // Without a directory (a host that gave none) no copy was ever kept, so there is nothing to prune.
-      if (directory === undefined) return
+      if (!kept) return
       const names = await unlessMissing(() => readdir(directory)) ?? []
       await Promise.all(names.filter((name) => !keep.has(name)).map((name) => removeTree(path.join(directory, name))))
     },

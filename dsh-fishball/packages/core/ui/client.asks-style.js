@@ -20,7 +20,7 @@ window.__ModuleLoader__.load({
         shield: 'fb-deck-shield', time: 'fb-deck-time', context: 'fb-deck-context', figure: 'fb-deck-figure', detail: 'fb-deck-detail',
         answer: 'fb-deck-answer', qLine: 'fb-deck-q-line', qText: 'fb-deck-q-text', qHint: 'fb-deck-q-hint', options: 'fb-deck-options',
         option: 'fb-deck-option', mark: 'fb-deck-mark', optBody: 'fb-deck-opt-body', approves: 'fb-deck-approves', foot: 'fb-deck-foot',
-        state: 'fb-deck-state', ghostBtn: 'fb-deck-ghost-btn', ghost: 'fb-deck-ghost', flung: 'fb-deck-flung', stamp: 'fb-deck-stamp',
+        state: 'fb-deck-state', pickWarning: 'fb-deck-pick-warning', ghostBtn: 'fb-deck-ghost-btn', ghost: 'fb-deck-ghost', flung: 'fb-deck-flung', stamp: 'fb-deck-stamp',
         ghosts: 'fb-deck-ghosts', flings: 'fb-deck-flings', viewer: 'fb-deck-viewer',
         cmpRoot: 'fb-cmp-root', cmpCard: 'fb-cmp-card', cmpScroll: 'fb-cmp-scroll', cmpInput: 'fb-cmp-input',
         cmpRow: 'fb-cmp-row', cmpPrimary: 'fb-cmp-primary', cmpFlash: 'fb-cmp-flash', cmpDock: 'fb-cmp-dock',
@@ -86,12 +86,11 @@ window.__ModuleLoader__.load({
         `.${C.refusal}{margin:0 6px 6px;color:var(--dsw-alias-state-error-primary);font:var(--dsw-font-xxs-12)}`,
         // The folder stack (v3 ⑥, v4 ①). Back layers take NO z-index, so they paint deepest-first by DOM order.
         `.${C.stack}{position:relative;flex:1 1 auto;display:flex;flex-direction:column;min-height:0}`,
-        `.${C.layer}{--fb-surf:var(--fb-card);--fb-edge:color-mix(in srgb,var(--fb-kind) 42%,var(--fb-edge-base));display:flex;flex-direction:column;min-height:0}`,
         // THE HIT AREA (the owner's correction of the v9 mockup, 2026-12-10): a layer's box is wider than
-        // its tab, so its empty band beside the tab must not catch the pointer. Only the card itself, its
-        // tab and its body, is hoverable and clickable; the rest of the layer box lets the pointer through
-        // to whatever is really drawn there.
-        `.${C.layer}{pointer-events:none}`,
+        // its tab, so its empty band beside the tab must not catch the pointer (pointer-events:none). Only
+        // the card itself, its tab and its body, is hoverable and clickable; the rest of the layer box lets
+        // the pointer through to whatever is really drawn there.
+        `.${C.layer}{--fb-surf:var(--fb-card);--fb-edge:color-mix(in srgb,var(--fb-kind) 42%,var(--fb-edge-base));display:flex;flex-direction:column;min-height:0;pointer-events:none}`,
         `.${C.layer}>.${C.tab},.${C.layer}>.${C.body}{pointer-events:auto}`,
         `.${C.tab}{position:relative;z-index:1;flex:none;align-self:flex-start;display:flex;align-items:center;gap:8px;max-width:calc(100% - 48px);min-height:30px;margin-bottom:-2px;padding:4px 14px 6px 6px;border:1px solid var(--fb-edge);border-bottom:0;border-radius:11px 11px 0 0;background:color-mix(in srgb,var(--fb-kind) 13%,var(--fb-surf));box-shadow:0 -5px 12px -8px var(--fb-lift)}`,
         `.${C.tag}{flex:none;height:20px;padding:0 8px;border-radius:6px;background:var(--fb-kind);color:var(--dsw-alias-bg-base);font-size:10.5px;font-weight:700;line-height:20px;letter-spacing:.04em;text-transform:uppercase}`,
@@ -162,6 +161,7 @@ window.__ModuleLoader__.load({
         `.${C.option}[aria-checked=true] .${C.optBody} span{color:var(--dsw-alias-label-secondary)}`,
         `.${C.optBody} .${C.approves}{display:inline-flex;align-items:center;gap:4px;color:var(--dsw-alias-state-warn-label);font-weight:600}`,
         // The bottom row is always present, so it keeps one height and Skip stays in one place (v4 ④).
+        `.${C.pickWarning}{margin:6px 0 0;color:var(--dsw-alias-state-warn-primary);font:var(--dsw-font-xxs-12)}`,
         `.${C.foot}{display:flex;align-items:center;gap:8px;min-height:26px}`,
         `.${C.state}{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12)}`,
         `.${C.state}[${A.ok}]{color:var(--fb-ok)}`,

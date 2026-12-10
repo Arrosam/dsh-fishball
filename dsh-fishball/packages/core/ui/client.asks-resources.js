@@ -53,6 +53,16 @@ window.__ModuleLoader__.load({
         exit: Object.freeze({ answer: 'answer', skip: 'skip' }),
         // The front card's scroll area, found again on a copy of it (the drop keeps its scroll position).
         scrollHook: 'data-fishball-deck-scroll',
+        // The views' hook attributes (no styling, nothing the CSS reads: DECK_ATTR has those): what the
+        // window looks up again (the count it pops), and stable handles for the tests and the lab.
+        hook: Object.freeze({
+          pile: 'data-fishball-asks', stale: 'data-fishball-asks-stale', toggle: 'data-fishball-asks-toggle', pileCount: 'data-fishball-asks-count',
+          deck: 'data-fishball-deck', sent: 'data-fishball-deck-sent', early: 'data-fishball-deck-early', prev: 'data-fishball-deck-prev',
+          next: 'data-fishball-deck-next', count: 'data-fishball-deck-count', close: 'data-fishball-deck-close',
+          card: 'data-fishball-deck-card', front: 'data-fishball-deck-front', context: 'data-fishball-deck-context', detail: 'data-fishball-deck-detail',
+          option: 'data-fishball-deck-option', skip: 'data-fishball-deck-skip', viewer: 'data-fishball-deck-viewer',
+          composer: 'data-fishball-deck-composer', send: 'data-fishball-deck-send', pickWarning: 'data-fishball-deck-pick-warning',
+        }),
         // Overflow below this many px is rounding, not "more below" (the fade at the card's lower edge).
         moreEpsilonPx: 2,
         // Safari confirms an IME candidate with an Enter whose keyCode is 229 (InputBar's guard too).
@@ -120,6 +130,7 @@ window.__ModuleLoader__.load({
         answered: 'Answered',
         skipped: 'Skipped',
         pickAny: 'Pick any',
+        pickClears: 'Changing the options will clear the answer box',
         'kind.ask': 'Question', 'kind.approval': 'Approval', 'kind.review': 'Review',
         highRisk: 'High risk',
         approves: 'Approves the high-risk action',
@@ -143,6 +154,7 @@ window.__ModuleLoader__.load({
         answered: '已回答',
         skipped: '已跳过',
         pickAny: '多选',
+        pickClears: '更改选项会清空对话框',
         'kind.ask': '问题', 'kind.approval': '审批', 'kind.review': '复核',
         highRisk: '高风险',
         approves: '选择此项即批准该高风险操作',
