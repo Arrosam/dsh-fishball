@@ -22,7 +22,7 @@ export const ZCP_SUBJECT = Object.freeze({
   qr: Object.freeze({ file: file('qr'), names: Object.freeze(['pairingPayload', 'endpointText']) }),
   mdns: Object.freeze({ file: file('mdns'), names: Object.freeze(['encodeName', 'serviceNames', 'responsePacket', 'questionsOf', 'asksFor', 'createMdnsResponder']) }),
   gate: Object.freeze({ file: file('gate'), names: Object.freeze(['createRequestMarks', 'phoneAwareGate', 'phoneGateFor', 'virtualHostOf']) }),
-  origin: Object.freeze({ file: file('tunnel-origin'), names: Object.freeze(['createTunnelOrigin', 'acceptKeyOf', 'encodeFrame', 'decodeFrame', 'webSocketStream']) }),
+  origin: Object.freeze({ file: file('tunnel-origin'), names: Object.freeze(['createTunnelOrigin', 'acceptKeyOf', 'encodeFrame', 'decodeFrame', 'webSocketStream', 'addressBucketOf']) }),
   exchange: Object.freeze({ file: file('exchange'), names: Object.freeze(['createPairingExchange']) }),
   link: Object.freeze({ file: file('link'), names: Object.freeze(['createPhoneLink']) }),
   listen: Object.freeze({ file: file('listen'), names: Object.freeze(['listenOn']) }),
@@ -199,6 +199,34 @@ export const CLIENT_IP = Object.freeze({
   mapped: '::ffff:203.0.113.7',
   /** Fixture: the i-th of many distinct client addresses (TEST-NET-3), for the caps across addresses. */
   nth: (i) => '203.0.113.' + (100 + i),
+  /** Fixture (MED-A): the i-th distinct address inside the /64 `prefix64` (documentation range 2001:db8::/32). */
+  inPrefix: (i) => '2001:db8:1:2:0:0:0:' + (i + 1).toString(16),
+  prefix64: '2001:db8:1:2::/64',
+  /** Fixture: an address in the next /64. */
+  nextPrefix: '2001:db8:1:3::1',
+  /**
+   * MED-A: [row, address, its per-address cap bucket]. IPv4 → itself; IPv6 → its /64 as the first 4 groups in
+   * lowercase hex without leading zeros + '::/64'; an IPv6 with a dotted IPv4 tail stays as written.
+   */
+  buckets: Object.freeze([
+    ['IPv4', '203.0.113.7', '203.0.113.7'],
+    ['IPv4 other', '198.51.100.23', '198.51.100.23'],
+    ['IPv6 uncompressed, upper case, leading zeros', '2001:0DB8:0001:0002:FFFF:0000:0000:0001', '2001:db8:1:2::/64'],
+    ['IPv6 elided tail, upper case, leading zeros (the relay example)', '2001:0DB8:0001:0002:ffff::1', '2001:db8:1:2::/64'],
+    ['IPv6 compressed inside the prefix', '2001:db8::1', '2001:db8:0:0::/64'],
+    ['IPv6 elision spanning the prefix end', '2001:db8:1::2:3', '2001:db8:1:0::/64'],
+    ['IPv6 loopback', '::1', '0:0:0:0::/64'],
+    ['IPv6 unspecified', '::', '0:0:0:0::/64'],
+    ['IPv6 mixed-case groups with leading zeros', '2001:0db8:00A0:000b::', '2001:db8:a0:b::/64'],
+    ['IPv6 link-local upper case', 'FE80::ABCD', 'fe80:0:0:0::/64'],
+    ['/64 first address', '2001:db8:1:2::', '2001:db8:1:2::/64'],
+    ['/64 last address', '2001:db8:1:2:ffff:ffff:ffff:ffff', '2001:db8:1:2::/64'],
+    ['next /64 first address', '2001:db8:1:3::', '2001:db8:1:3::/64'],
+    ['previous /64 last address', '2001:db8:1:1:ffff:ffff:ffff:ffff', '2001:db8:1:1::/64'],
+    ['dotted IPv4 tail', '::ffff:1.2.3.4', '::ffff:1.2.3.4'],
+    ['dotted IPv4 tail, upper case', '::FFFF:1.2.3.4', '::FFFF:1.2.3.4'],
+    ['dotted IPv4 tail after full groups', '2001:db8:1:2:3:4:1.2.3.4', '2001:db8:1:2:3:4:1.2.3.4'],
+  ]),
   /** [row, value]: not an IP address for node:net isIP. */
   invalid: Object.freeze([
     ['empty', ''],
@@ -215,10 +243,16 @@ export const CLIENT_IP = Object.freeze({
 export const PHONE_LISTENER = Object.freeze({
   maxConnections: 32,
   /**
-   * R2 (the lead, 2026-12-11): each turn a tunnel caller owes bytes in (TLS handshake + first request, then each next
-   * request after a response finished) must end within this, counted from the turn's start (bytes do not extend it).
+   * Re-audit MED-A (the lead, 2026-12-11): a tunnel stream lives in turns of this, each counted in total from its start
+   * (bytes do not extend it). The first starts at accept(); a new one starts only when a vouched (2xx) response finishes.
+   * At a turn's end the stream is dropped unless a wholly arrived request's response is still open; that response's end
+   * then starts a new turn when vouched, else drops the stream at once.
    */
-  tunnelHandshakeTimeoutMs: 30000,
+  tunnelTurnMs: 30000,
+  /** MED-A: the statuses that vouch for the caller (every phone route answers 2xx only to an authenticated caller). */
+  vouchedStatus: Object.freeze({ min: 200, max: 299 }),
+  /** Fixture: 2xx statuses inside the vouched range (HTTP_STATUS names neither). */
+  otherVouched: Object.freeze({ accepted: 202, noContent: 204 }),
 })
 
 /** R3 (the lead, 2026-12-11): a listening server's later 'error' is logged as logger.warn(format, serverFailed, code). */

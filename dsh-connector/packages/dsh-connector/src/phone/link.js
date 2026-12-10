@@ -30,6 +30,13 @@ const NO_ADDRESSES = Object.freeze([])
 /** The LAN side in a state without a bind. */
 const lanAt = (state) => Object.freeze({ state, port: null, addresses: NO_ADDRESSES })
 
+/**
+ * Whether a response proves its caller held a credential: every phone route answers a success only
+ * to a caller it authenticated (MCP: a verified bearer; the token route: client credentials; the
+ * pairing exchange: a live pairing code). Refusals, 404s and challenges are answered to anyone.
+ */
+const isVouched = (status) => status >= PHONE_LISTENER.vouchedStatus.min && status <= PHONE_LISTENER.vouchedStatus.max
+
 /** The route of a request path, or undefined (a URL that cannot be parsed has none). */
 function routeOf(routes, url) {
   try { return routes.get(new URL(url, URL_BASE).pathname) } catch { return undefined }
@@ -39,7 +46,8 @@ function routeOf(routes, url) {
  * @param deps.identity - ./identity.js store (`load`, `savePort`)
  * @param deps.createServer - node:https `createServer` (the LAN bind)
  * @param deps.createHttpServer - node:http `createServer` (tunnel streams, after the link's own TLS)
- * @param deps.routes - `Map<path, (req, res) => void>`: the only paths served (design §3.1)
+ * @param deps.routes - `Map<path, (req, res) => void>`: the only paths served (design §3.1); each
+ *   answers a 2xx only to a caller it authenticated (`isVouched`: tunnel streams live on that)
  * @param deps.marks - ./gate.js `createRequestMarks()`
  * @param deps.interfaces - node:os `networkInterfaces`
  * @param deps.mdns - ./mdns.js responder
@@ -66,10 +74,10 @@ export function createPhoneLink({ identity: identityStore, createServer, createH
   let gateFacts
   /**
    * Per tunnel TLS socket: the request it is serving whose response has not finished, and the
-   * function that restarts its client-turn deadline (see `accept`).
+   * function that ends a response for its client-turn deadline (see `accept`).
    */
   const serving = new WeakMap()
-  const deadlines = new WeakMap()
+  const responded = new WeakMap()
 
   function dispatch(req, res) {
     marks.mark(req)
@@ -93,10 +101,9 @@ export function createPhoneLink({ identity: identityStore, createServer, createH
     streamServer = createHttpServer(dispatch)
     streamServer.on(PHONE_LISTENER.requestEvent, (req, res) => {
       serving.set(req.socket, req)
-      // The response is out: the client's turn again (a kept-alive connection's next request).
       res.once(PHONE_LISTENER.finishEvent, () => {
         serving.delete(req.socket)
-        deadlines.get(req.socket)?.()
+        responded.get(req.socket)?.(isVouched(res.statusCode))
       })
     })
     secureContext = createSecureContext(credentials)
@@ -181,11 +188,14 @@ export function createPhoneLink({ identity: identityStore, createServer, createH
    *
    * The client-turn deadline: the stream server never listens, so none of Node's header and request
    * timers run on it, and an idle timer would not do either (a caller can trickle a byte at a time,
-   * and the WebSocket below answers pings for it). So each turn in which the caller owes bytes — the
-   * TLS handshake and the first request, then the next request after each response — gets
-   * PHONE_LISTENER.tunnelHandshakeTimeoutMs in all. When it runs out the stream is dropped, unless a
-   * request has fully arrived and its response is not finished: then the wait is DSH's (a tool call, an
-   * MCP listen stream that stays open for long), and the response's end starts the next turn.
+   * and the WebSocket below answers pings for it). So each turn gets PHONE_LISTENER.tunnelTurnMs in
+   * all: the first from the stream's start (TLS handshake included), each next one from the end of a
+   * **vouched** response (`isVouched`). Any other response (a 404, a 401 challenge, a refusal) starts
+   * nothing: it is answered to anyone, and if it did a caller with no credential could hold the stream
+   * forever with one cheap request per turn (re-audit MED-A). When the turn runs out the stream is
+   * dropped, unless a request has fully arrived and its response is not finished: that wait is DSH's
+   * (a tool call, an MCP listen stream that stays open for long), and the response's end decides — a
+   * vouched one starts the next turn, any other drops the stream.
    */
   function accept(duplex) {
     if (streamServer === undefined) return duplex.destroy()
@@ -196,13 +206,22 @@ export function createPhoneLink({ identity: identityStore, createServer, createH
     const drop = () => { secure.destroy(); duplex.destroy() }
     secure.on(PHONE_LISTENER.errorEvent, drop)
     let deadline
-    const expire = () => { if (serving.get(secure)?.complete !== true) drop() }
+    /** The turn ran out while DSH was answering: the response's end decides. */
+    let overdue = false
+    const expire = () => {
+      if (serving.get(secure)?.complete === true) overdue = true
+      else drop()
+    }
     const startTurn = () => {
+      overdue = false
       timers.clearTimeout(deadline)
-      deadline = timers.setTimeout(expire, PHONE_LISTENER.tunnelHandshakeTimeoutMs)
+      deadline = timers.setTimeout(expire, PHONE_LISTENER.tunnelTurnMs)
       deadline?.unref?.()
     }
-    deadlines.set(secure, startTurn)
+    responded.set(secure, (vouched) => {
+      if (vouched) startTurn()
+      else if (overdue) drop()
+    })
     secure.once(PHONE_LISTENER.closeEvent, () => timers.clearTimeout(deadline))
     startTurn()
     secure.once(PHONE_LISTENER.secureEvent, () => target.emit(PHONE_LISTENER.connectionEvent, secure))

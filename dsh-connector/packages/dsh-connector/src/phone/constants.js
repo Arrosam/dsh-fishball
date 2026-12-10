@@ -260,12 +260,15 @@ export const PHONE_LISTENER = Object.freeze({
   maxConnections: 32,
   /**
    * A tunnel stream is TLS-terminated by the link itself (so its per-client address can be set on
-   * the TLS socket, see link.js). Each turn in which the caller owes bytes (the TLS handshake and its
-   * first request, then each next request) must end within this, counted in all and not from the last
-   * byte; else the stream is dropped, so a stranger with no credential cannot hold one of the origin's
-   * WebSockets (a partial request body, a trickle).
+   * the TLS socket, see link.js). It lives in turns of this length, counted in all and not from the
+   * last byte: the first from the stream's start, each next one from the end of a vouched response
+   * (`vouchedStatus`); a stream whose turn runs out with no answer pending is dropped. So a stranger
+   * with no credential holds one of the origin's WebSockets about this long at most, however it spends
+   * it (a trickle, a partial body, a 404 or 401 every few seconds; re-audit MED-A).
    */
-  tunnelHandshakeTimeoutMs: 30000,
+  tunnelTurnMs: 30000,
+  /** The statuses that vouch for a tunnel caller: a success, which every phone route gives only to a caller it authenticated. */
+  vouchedStatus: Object.freeze({ min: 200, max: 299 }),
   /** The TLS socket field the request handlers read as the caller's address (net.Socket's). */
   remoteAddressField: 'remoteAddress',
 })
@@ -350,6 +353,15 @@ export const TUNNEL_ORIGIN = Object.freeze({
    * address alone cannot take every slot and leave the owner's phone a 503.
    */
   maxSocketsPerAddress: 8,
+  /**
+   * IPv6 text, for the cap's address buckets (tunnel-origin.js `addressBucketOf`): an address counts
+   * as its first `prefixGroups` 16-bit groups (a /64, the smallest block a host is handed, RFC 4291
+   * §2.5.1 / RFC 6177), written as `<groups>::/64`.
+   */
+  ipv6: Object.freeze({
+    family: 6, groups: 8, prefixGroups: 4, radix: 16, zeroGroup: '0',
+    groupSeparator: ':', elision: '::', zoneSeparator: '%', ipv4Tail: '.', prefixSuffix: '::/64',
+  }),
   /**
    * Plain (not yet upgraded) connections at once, and how long one may stay silent: cloudflared pools
    * a few origin connections, a stranger could open many and send nothing. Upgraded sockets leave

@@ -9,7 +9,8 @@
  * `createTunnelOrigin({createServer, instanceId, accept, timers, logger})` → `{listen(), port(), service(), close()}`.
  * Each accepted stream carries the phone's own address as `remoteAddress` (the edge's
  * TUNNEL_ORIGIN.clientAddressHeader), as a TCP socket would, so the token and MCP endpoints' per-address
- * limits keep every Internet caller apart; the origin's own WebSocket cap is per address too.
+ * limits keep every Internet caller apart; the origin's own WebSocket cap is per address too (an IPv6
+ * caller's /64 counting as one address, `addressBucketOf`).
  */
 import { createHash } from 'node:crypto'
 import { isIP } from 'node:net'
@@ -208,6 +209,26 @@ function clientAddressOf(req) {
 }
 
 /**
+ * The bucket of a client address for the per-address WebSocket cap: an IPv4 address is its own; an
+ * IPv6 address counts as its /64 (TUNNEL_ORIGIN.ipv6.prefixGroups), since one host, a home router's
+ * client included, is handed a whole /64 and could rotate through its addresses for free (re-audit
+ * MED-A). An IPv6 text with a dotted IPv4 tail (`::ffff:a.b.c.d`) stays whole: its /64 would be one
+ * bucket shared by every IPv4 caller.
+ */
+export function addressBucketOf(address) {
+  const V6 = TUNNEL_ORIGIN.ipv6
+  if (isIP(address) !== V6.family || address.includes(V6.ipv4Tail)) return address
+  const [head, tail] = address.split(V6.zoneSeparator)[0].split(V6.elision)
+  const groupsOf = (part) => (part === undefined || part === '' ? [] : part.split(V6.groupSeparator))
+  const left = groupsOf(head)
+  const right = groupsOf(tail)
+  // `::` (if any) stands for the zero groups the written ones leave out.
+  const groups = tail === undefined ? left : [...left, ...Array(V6.groups - left.length - right.length).fill(V6.zeroGroup), ...right]
+  const prefix = groups.slice(0, V6.prefixGroups).map((group) => Number.parseInt(group, V6.radix).toString(V6.radix))
+  return prefix.join(V6.groupSeparator) + V6.prefixSuffix
+}
+
+/**
  * @param deps.createServer - node:http `createServer`
  * @param deps.instanceId - this instance's id (the only `id` accepted)
  * @param deps.accept - `(duplex) => void`: hands a phone's stream (with `remoteAddress`) to the phone listener
@@ -217,7 +238,7 @@ function clientAddressOf(req) {
 export function createTunnelOrigin({ createServer, instanceId, accept, timers = globalThis, logger = SILENT_LOGGER }) {
   /** Upgraded sockets, destroyed when the origin closes (a WebSocket would keep `close()` waiting). */
   const sockets = new Set()
-  /** Open WebSockets per client address: one address may hold only TUNNEL_ORIGIN.maxSocketsPerAddress of them. */
+  /** Open WebSockets per client address bucket (`addressBucketOf`): one may hold only TUNNEL_ORIGIN.maxSocketsPerAddress of them. */
   const perAddress = new Map()
   /** Connections not (yet) upgraded: capped and timed out, so silent strangers cannot pile them up. */
   const plain = new Set()
@@ -241,7 +262,8 @@ export function createTunnelOrigin({ createServer, instanceId, accept, timers = 
     if (refusal !== undefined) return refuse(socket, refusal)
     // refusalOf has checked the address: an accepted upgrade always has one.
     const address = clientAddressOf(req)
-    const held = perAddress.get(address) ?? 0
+    const bucket = addressBucketOf(address)
+    const held = perAddress.get(bucket) ?? 0
     if (held >= TUNNEL_ORIGIN.maxSocketsPerAddress) return refuse(socket, WEBSOCKET.refusal.tooMany)
     // Now a WebSocket: the plain rules end, the WebSocket's own idle rule takes over.
     plain.delete(socket)
@@ -249,12 +271,12 @@ export function createTunnelOrigin({ createServer, instanceId, accept, timers = 
     socket.write(WEBSOCKET.switching + acceptKeyOf(req.headers[WEBSOCKET.header.key]) + WEBSOCKET.headEnd)
     if (head?.length > 0) socket.unshift(head)
     sockets.add(socket)
-    perAddress.set(address, held + 1)
+    perAddress.set(bucket, held + 1)
     socket.once(TUNNEL_ORIGIN.closeEvent, () => {
       sockets.delete(socket)
-      const left = perAddress.get(address) - 1
-      if (left === 0) perAddress.delete(address)
-      else perAddress.set(address, left)
+      const left = perAddress.get(bucket) - 1
+      if (left === 0) perAddress.delete(bucket)
+      else perAddress.set(bucket, left)
     })
     const stream = webSocketStream(socket, timers)
     stream.remoteAddress = address

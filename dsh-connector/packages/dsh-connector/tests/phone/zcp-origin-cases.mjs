@@ -19,6 +19,10 @@
  * - The lead, 2026-12-11 (R1): Boundary Value on the WebSockets of one client address (7 / 8 accepted, the 9th 429;
  *   another address unaffected; a close frees a slot) and the overall cap (32 over 4 addresses, the 33rd 503, judged
  *   before the per-address cap). R3: a listening server's later 'error' is logged (deps.logger) or silent, never thrown.
+ * - Re-audit MED-A: the per-address cap counts per bucket (addressBucketOf: IPv4 itself, IPv6 its /64, a dotted IPv4
+ *   tail as written). Equivalence Partitioning of addressBucketOf (IPv4 / compressed, uncompressed, upper-case IPv6 /
+ *   dotted tail) with the /64 edges; Boundary Value through the origin: 8 addresses of one /64 fill its bucket, a 9th
+ *   address of it is 429, another /64 and an IPv4 are accepted, a close frees a slot of the /64.
  * Level: component over src/phone/tunnel-origin.js with node:http, raw TCP clients (zcp-ws.mjs) and fake intervals.
  */
 import assert from 'node:assert/strict'
@@ -39,6 +43,7 @@ const ID = Object.freeze({
   up: 'ZCP-ORIGIN-DT-01', plain: 'ZCP-ORIGIN-EP-01', frames: 'ZCP-ORIGIN-EP-02', len: 'ZCP-ORIGIN-BVA-01', cap: 'ZCP-ORIGIN-BVA-02',
   st: 'ZCP-ORIGIN-ST-01', codec: 'ZCP-ORIGIN-EP-03', uc: 'ZCP-ORIGIN-UC-01', perAddress: 'ZCP-ORIGIN-BVA-04', errors: 'ZCP-ORIGIN-ST-04',
   client: 'ZCP-ORIGIN-DT-02', idle: 'ZCP-ORIGIN-ST-02', frag: 'ZCP-ORIGIN-ST-03', plain2: 'ZCP-ORIGIN-BVA-03',
+  bucket: 'ZCP-ORIGIN-EP-04', prefix: 'ZCP-ORIGIN-BVA-05',
 })
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 /** Fixture: a body large enough to span many TLS records and WebSocket frames. */
@@ -512,18 +517,61 @@ export function registerOriginCases(sdk) {
       assert.equal(d.duplex.remoteAddress, other)
     })
   }
+  /** Closes the open WebSocket `one` ({c, d}) cleanly and waits until the origin let it go. */
+  const closeOne = async (one) => {
+    await one.c.send(clientFrame(WS.op.close, closePayload(WS.closeCode.normal)))
+    await expectClose(one.c, WS.closeCode.normal, 'the echo')
+    one.c.destroy()
+    await one.c.endedWithin()
+    await until(() => one.d.ended || one.d.closed, 'the duplex ending')
+    await sleep(ZWAIT.quietMs)
+  }
   caseTest(sdk, ID.perAddress, 'after a close', `${WS.maxSocketsPerAddress} open from one address, the next refused ${WS.status.tooMany}; one of them closes: one new upgrade from it → 101, the one after → ${WS.status.tooMany} again (a refused upgrade did not take a slot)`, async (t) => {
     const w = await listening(t, sdk)
     const [first] = await openFrom(w, CLIENT_IP.v4, WS.maxSocketsPerAddress)
     await refusedFrom(w, CLIENT_IP.v4, WS.status.tooMany)
-    await first.c.send(clientFrame(WS.op.close, closePayload(WS.closeCode.normal)))
-    await expectClose(first.c, WS.closeCode.normal, 'the echo')
-    first.c.destroy()
-    await first.c.endedWithin()
-    await until(() => first.d.ended || first.d.closed, 'the duplex ending')
-    await sleep(ZWAIT.quietMs)
+    await closeOne(first)
     await w.open(CLIENT_IP.v4)
     await refusedFrom(w, CLIENT_IP.v4, WS.status.tooMany)
+  })
+
+  // ---------------------------------------------------------------- MED-A: the cap's address buckets
+  for (const [part, address, bucket] of CLIENT_IP.buckets) {
+    caseTest(sdk, ID.bucket, part, `addressBucketOf('${address}') → '${bucket}'`, async () => {
+      const { addressBucketOf } = await zcp(sdk, 'origin')
+      assert.equal(addressBucketOf(address), bucket)
+    })
+  }
+  caseTest(sdk, ID.bucket, 'adjacent /64s differ', `addressBucketOf: two addresses of ${CLIENT_IP.prefix64} share a bucket; ${CLIENT_IP.nextPrefix} (the next /64) is in another`, async () => {
+    const { addressBucketOf } = await zcp(sdk, 'origin')
+    assert.equal(addressBucketOf(CLIENT_IP.inPrefix(0)), addressBucketOf(CLIENT_IP.inPrefix(WS.maxSocketsPerAddress)))
+    assert.notEqual(addressBucketOf(CLIENT_IP.nextPrefix), addressBucketOf(CLIENT_IP.inPrefix(0)))
+  })
+  /** One WebSocket from each of the first `WS.maxSocketsPerAddress` addresses of the /64: its bucket full. */
+  const fillPrefix = async (w) => { const out = []; for (let i = 0; i < WS.maxSocketsPerAddress; i += 1) out.push(await w.open(CLIENT_IP.inPrefix(i))); return out }
+  const NEXT_IN_PREFIX = CLIENT_IP.inPrefix(WS.maxSocketsPerAddress)
+  caseTest(sdk, ID.prefix, 'one /64 full', `${WS.maxSocketsPerAddress} WebSockets from ${WS.maxSocketsPerAddress} different addresses of ${CLIENT_IP.prefix64} are accepted; one from yet another address of it → ${WS.status.tooMany}, accept() not called; the open ones stay open`, async (t) => {
+    const w = await listening(t, sdk)
+    const open = await fillPrefix(w)
+    assert.deepEqual(w.accepted.map((a) => a.duplex.remoteAddress), open.map((_, i) => CLIENT_IP.inPrefix(i)))
+    await refusedFrom(w, NEXT_IN_PREFIX, WS.status.tooMany)
+    assert.deepEqual(open.filter(({ c }) => c.ended), [], 'a WebSocket within the cap was ended')
+  })
+  for (const [part, other] of [['the next /64', CLIENT_IP.nextPrefix], ['an IPv4', CLIENT_IP.v4]]) {
+    caseTest(sdk, ID.prefix, 'other bucket: ' + part, `${CLIENT_IP.prefix64} full: an upgrade from ${other} → 101 (another bucket)`, async (t) => {
+      const w = await listening(t, sdk)
+      await fillPrefix(w)
+      const { d } = await w.open(other)
+      assert.equal(d.duplex.remoteAddress, other)
+    })
+  }
+  caseTest(sdk, ID.prefix, 'after a close', `${CLIENT_IP.prefix64} full, the next address of it refused ${WS.status.tooMany}; one of its WebSockets closes: that next address → 101, one more address of it → ${WS.status.tooMany}`, async (t) => {
+    const w = await listening(t, sdk)
+    const [first] = await fillPrefix(w)
+    await refusedFrom(w, NEXT_IN_PREFIX, WS.status.tooMany)
+    await closeOne(first)
+    await w.open(NEXT_IN_PREFIX)
+    await refusedFrom(w, CLIENT_IP.inPrefix(WS.maxSocketsPerAddress + 1), WS.status.tooMany)
   })
 
   // ---------------------------------------------------------------- R3: a listening server's later error
