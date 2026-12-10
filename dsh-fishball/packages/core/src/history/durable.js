@@ -173,9 +173,15 @@ export function createDurableFiles(fs = nodeFs, { root } = {}) {
     await putBack(file, aside, cause)
   }
 
-  /** After a crash between the aside rename and the link (§2.10 I2): no `file`, so its aside copy goes back (no alias). */
+  /** After a crash between the aside rename and the link (§2.10 I2): no `file`, so its aside copy is linked back. */
   async function repair(file) {
-    if (await textOf(file) === undefined && await textOf(file + HISTORY.files.asideSuffix) !== undefined) await putBack(file, file + HISTORY.files.asideSuffix)
+    try {
+      await fs.link(file + HISTORY.files.asideSuffix, file)
+    } catch (error) {
+      if (isMissing(error) || error?.code === DURABLE.errno.exists) return
+      throw error
+    }
+    await syncDirectory(path.dirname(file))
   }
 
   /** Parsed JSON, or undefined when the file is absent; a file we could not have written is corrupt. */
