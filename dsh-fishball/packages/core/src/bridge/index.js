@@ -49,7 +49,6 @@ import { isEventType } from '../link/schema.js'
 import { CODE, FACADE, LOG, MISUSE, TEXT, TOOL_OUTPUT, TOOL_TEXT } from './constants.js'
 import { imageContent } from './image.js'
 import { offerOf } from './names.js'
-import { wholeSetting } from '../settings/whole.js'
 
 export { FACADE, MODEL_NAME, TEXT as FACADE_TEXT, TOOL_TEXT } from './constants.js'
 export { modelNameOf, offerOf } from './names.js'
@@ -132,7 +131,8 @@ const schemaChars = (tool) => charsOf(JSON.stringify(tool.inputSchema ?? null)).
  * default: an absent or malformed value from any caller of this seam never lifts a bound.
  */
 function limitsOf(given) {
-  return Object.fromEntries(Object.keys(TOOL_TEXT.defaults).map((key) => [key, wholeSetting(given, key, TOOL_TEXT)]))
+  const valid = (key) => Number.isSafeInteger(given?.[key]) && given[key] >= TOOL_TEXT.bounds[key]
+  return Object.fromEntries(Object.keys(TOOL_TEXT.defaults).map((key) => [key, valid(key) ? given[key] : TOOL_TEXT.defaults[key]]))
 }
 
 /**

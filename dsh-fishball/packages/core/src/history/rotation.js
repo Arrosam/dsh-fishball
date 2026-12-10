@@ -147,13 +147,11 @@ export function createRotation(deps) {
     // Outside the process lock (§2.5 Locks): the manager may stay busy for long, and a start-up settle in this process
     // (core reloaded while this job waits) or in another one must not wait for it.
     await live.whenIdle()
-    // HISTORY-SIZE (owner, 2026-12-09): only a stored log larger than the threshold switches; a smaller one stays the
-    // manager, and the next completed compaction asks again. Flushed first, so the size covers the compaction; checked
-    // before the log is read, since below the threshold (the usual case) the whole log need not be decoded. A size DSH
-    // does not report (absent) is not larger; a failing stat stops the coordinator like any host read.
-    await store.flush(source)
-    if (!((await store.stat(source))?.sizeBytes > thresholdBytes())) return
     const events = await store.readCold(source)
+    // HISTORY-SIZE (owner, 2026-12-09): only a stored log larger than the threshold switches; a smaller one stays the
+    // manager, and the next completed compaction asks again. Read after readCold's flush, so the size covers the
+    // compaction; a size DSH does not report is not larger.
+    if (!((await store.stat(source))?.sizeBytes > thresholdBytes())) return
     const covered = await steps.coverageOf(source, events)
     if (covered === undefined) return
     const base = { version: HISTORY.journalVersion, sourceSessionId: source, trigger: { compactionId: covered.boundary.compactionId, endSeq: covered.boundary.endSeq } }

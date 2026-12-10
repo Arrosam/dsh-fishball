@@ -102,9 +102,6 @@ Core's own page on DSH's Plugins page (`client.js` with `client.settings.js`, in
   to recognise a repeat, how far past that it may grow before one compaction trims it back, and the
   largest file start-up reads (a larger one is left untouched and logged; notices are refused until a
   restart reads a smaller file, the rest of core runs). DESIGN §20.
-- **History** (`historyTrim.thresholdMB`, default 50, ≥ 1, decimal MB): a completed compaction switches
-  Fishball to a new session only while its stored log is larger than this. A save applies from the next
-  compaction. DESIGN §39.
 
 ### Programmatic tool calling
 

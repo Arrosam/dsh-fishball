@@ -13,8 +13,10 @@ const SESSION_ROUTE = Object.freeze({
   read: HTTP.get,
   ensure: HTTP.post,
   service: MAIN.service,
-  // The read waits for a history-trim switch in flight (session.js settledSessionId), so the page follows it.
-  readMember: 'settledSessionId',
+  readMember: 'sessionId',
+  // The read waits for a history-trim switch in flight (session.js settledSessionId); optional beside the contract's
+  // sessionId, so a manager without it reads as before.
+  settledMember: 'settledSessionId',
   ensureMember: 'ensureSession',
   // The one `fishballInstance` version core provides (MULTI-0: 2), defined once by the main row.
   apiVersion: MAIN.apiVersion,
@@ -42,7 +44,7 @@ function manager(ctx, member) {
 /** The boundary is additive, private to the native authenticated Fishball page route. */
 async function sessionView(ctx, ensure) {
   const owner = manager(ctx, ensure ? SESSION_ROUTE.ensureMember : SESSION_ROUTE.readMember)
-  const sessionId = ensure ? await owner.ensureSession() : await owner.settledSessionId()
+  const sessionId = ensure ? await owner.ensureSession() : await (owner[SESSION_ROUTE.settledMember] ?? owner.sessionId)()
   if ((ensure || sessionId !== undefined) && !isSessionId(sessionId)) throw new Error()
   const directReply = sessionId === undefined ? undefined : owner.directReply?.()
   return { sessionId: sessionId ?? null, directReply: directReply && directReply.sessionId === sessionId ? directReply : null }

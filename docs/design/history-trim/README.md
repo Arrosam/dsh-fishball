@@ -1,6 +1,6 @@
 # History trim for the Fishball manager
 
-**Decision:** enable history trim by default in the Fishball session preset. After successful compaction, move superseded conversation text to an ordinary, searchable DSH session and give the manager a smaller active session. Use DSH’s existing history search and session reader. No Fishball search, custom index, viewer or change to compaction policy. **Amended (owner, 2026-12-09):** one Core setting, `historyTrim.thresholdMB` (default 50 MB): a compaction rotates only while the manager's stored log is larger than it ([ARCHITECTURE.md](ARCHITECTURE.md) Q7).
+**Decision:** enable history trim by default in the Fishball session preset. After successful compaction, move superseded conversation text to an ordinary, searchable DSH session and give the manager a smaller active session. Use DSH’s existing history search and session reader. No Fishball search, custom index, viewer, Core setting or change to compaction policy.
 
 ## Why rotate?
 

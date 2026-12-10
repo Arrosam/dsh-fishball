@@ -692,8 +692,8 @@ Fishball at the owner's own public address.
 ## 39. Manager history trim (2026-12-06)
 
 **Why.** The manager's one session log grows without bound (a measured 28.7 MB log decodes 82.8 MB on every cold
-resume), while compaction already shadows most of it. History trim moves the superseded part out after a
-completed compaction once the log passes a size threshold (When, below): plain-text **archive sessions** (ordinary DSH sessions in the manager's cwd, found only
+resume), while compaction already shadows most of it. History trim moves the superseded part out after each
+completed compaction: plain-text **archive sessions** (ordinary DSH sessions in the manager's cwd, found only
 through the manager's `session_search` tools) and a **successor** session that carries the live tail, then switches
 the manager pointer (`chat.json`) to the successor and deletes the old log folder once the switch, the reopen and
 the old session's retirement are verified.
@@ -701,7 +701,7 @@ the old session's retirement are verified.
 | Point | Decision |
 |---|---|
 | Where | fishball-core `src/history/`; switch row `history-trim` in the fishball preset (on by default, `{enabled: false}` opts out); recovery always runs before the manager activates |
-| When | after the first settled model attempt following a completed compaction (Q4), only while the manager's stored log (`sizeBytes`, the compressed file on disk) is larger than core's setting `historyTrim.thresholdMB` (default 50 MB; owner, 2026-12-09); smaller, the manager stays as it is; deferred while the manager is busy or a card, notice, mail hand-off or reminder is pending |
+| When | after the first settled model attempt following a completed compaction (Q4); deferred while the manager is busy or a card, notice, mail hand-off or reminder is pending |
 | Safety | journaled state machine with its commit point at the pointer rename, fsynced files, process lock + DSH write lease, rollback of rotation-owned objects only, fail closed on an unknown pointer |
 | Decided | every history session is titled `Fishball：<start, ISO UTC>` (archives: first turn; successor: creation), so consecutive titles delimit segments (Q6); the successor carries everything but the context (Q11) |
 | Decided | a message that reached the old session after the switch is kept there, not re-delivered (Q12); the session-query tools stay blocked by the mail guard in mail-notice conversations |
