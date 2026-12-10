@@ -96,6 +96,8 @@ export const PAGE = Object.freeze({
     pairPhone: 'data-dsh-connector-pair-phone', phoneQr: 'data-dsh-connector-phone-qr', phone: 'data-dsh-connector-phone',
     /** The owner's pencil (2026-12-10): a token row's rename button (= its entry key) and the inline label editor it opens. */
     rename: 'data-dsh-connector-rename-token', labelEditor: 'data-dsh-connector-label-editor',
+    /** The owner (2026-12-10): a Sidebar row's plain tag while no Display name is saved. */
+    displayNameUnset: 'data-dsh-connector-display-name-unset',
   }),
   group: Object.freeze({ connected: 'connected', offline: 'offline', unused: 'unused' }),
   /** A long group shows this many rows before "Show {n} more" (design mockup.js UNUSED_SHOWN). */
@@ -117,6 +119,8 @@ export const WORD = Object.freeze({
   hostedTitle: 'Fishball', idTitle: (id) => 'ID: ' + id,
   /** A Sidebar row's sub line opens with its token label (the owner, 2026-12-10; the same literal prefix in en and zh). */
   token: (label) => 'Token: ' + label, noLabel: Object.freeze({ en: 'No label', zh: '无标签' }),
+  /** The tag of a Sidebar row with no Display name saved (the owner, 2026-12-10). */
+  displayNameUnset: Object.freeze({ en: 'No display name', zh: '未设置显示名称' }),
   hosted: 'Hosted', hostedFrom: 'From Fishball', overrideWins: 'Override wins', noUrl: '—', separator: ' · ', up: '↑', down: '↓',
   source: Object.freeze({ override: 'Override', agent: 'From agent', local: 'Local default', none: 'Not set' }),
   /** The source word the single sidebar URL removed (the Exposed URL): never shown. */

@@ -69,14 +69,18 @@ const sidebarName = (item, pair, paired, hosted) => {
   return item.displayName?.trim() || (hosted && pair.nameGenerated ? null : pair.name ?? null)
 }
 
-/** One state-route entry for a token item: unpaired unless `world.pairs[key]` says otherwise. */
+/**
+ * One state-route entry for a token item: unpaired unless `world.pairs[key]` says otherwise. A pair carrying its own
+ * `sidebarName` key answers that sidebar.name verbatim instead: undefined drops the field (an older connector server
+ * not yet restarted), a string is a stale name (one poll behind a save).
+ */
 export function stateEntry(item, pair = {}) {
   const paired = pair.paired ?? pair.id !== undefined
   const hosted = pair.hosted ?? false
   return {
     key: item.key, label: item.label, enabled: item.enabled, paired, id: pair.id ?? null, name: pair.name ?? null, lastSeenAt: null,
     connected: pair.connected ?? false, hosted, phone: pair.phone ?? false,
-    sidebar: { show: item.sidebar !== false, url: pair.url ?? null, source: pair.source ?? (hosted ? WORLD.source.local : WORLD.source.none), name: sidebarName(item, pair, paired, hosted) },
+    sidebar: { show: item.sidebar !== false, url: pair.url ?? null, source: pair.source ?? (hosted ? WORLD.source.local : WORLD.source.none), name: Object.hasOwn(pair, 'sidebarName') ? pair.sidebarName : sidebarName(item, pair, paired, hosted) },
     agentUrl: pair.agentUrl ?? null, quickAccessOverride: pair.override ?? null,
   }
 }
@@ -87,7 +91,7 @@ export function stateEntry(item, pair = {}) {
  * @param options.lang - the page language.
  * @param options.connector - the connector row's settings value (`tokens`, `approval`, limits…); null: not served.
  * @param options.members - `{[rowId]: value}` of the served member rows (dsh-connector-adapter, -watchdog).
- * @param options.pairs - `{[entryKey]: {id, name, nameGenerated, connected, hosted, url, source, agentUrl, override}}`.
+ * @param options.pairs - `{[entryKey]: {id, name, nameGenerated, connected, hosted, url, source, agentUrl, override, sidebarName}}`.
  * @param options.bundles - what remote.pluginManager.listBundles answers.
  * @param options.phone - the state route's phone block (M3), `world.phone` afterwards.
  */

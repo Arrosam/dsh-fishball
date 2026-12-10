@@ -13,7 +13,11 @@
  * or —> · <source word>", and a state transition of the title through a Display name save (read back at once, before
  * the next state poll), its clearing, and the agent's own rename (next poll). The row is identified by that shown
  * name (the owner, 2026-12-10): the order buttons are "Order · <shown name> · ↑/↓" and the switch "Show in sidebar ·
- * <shown name>"; the token label is only the sub line's.
+ * <shown name>"; the token label is only the sub line's. Saved Display name first (the owner, 2026-12-10): a decision
+ * table of the title over the saved displayName (a name, one character, empty, absent) × the state route's
+ * sidebar.name (current, missing on an older server, stale, null) × the pair (hosted or not, named or not), with the
+ * "No display name" tag shown exactly when no name is saved; EP of that tag's words by language; and a state
+ * transition of title and tag through a save and a clearing while the state route lags (no name field, a stale one).
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'dsh-connector-test-helpers/cases'
@@ -43,6 +47,12 @@ const NAME = Object.freeze({ saved: 'Scout', other: 'Pilot', empty: '', blank: '
 /** LIST with the item of `key` changed by `change`. */
 const listWith = (key, change, list = LIST) => list.map((i) => (i.key === key ? change({ ...i }) : i))
 const withoutDisplayName = ({ displayName: _name, ...rest }) => rest
+/** Fixture: the owner's bug report (2026-12-10): the hosted entry's token label and its saved Display name. */
+const FISH = Object.freeze({ label: 'instance', name: '🐟丸' })
+/** Fixture: one-character Display name (BVA). */
+const ONE_CHAR = 'A'
+/** The state route's sidebar.name as a lagging server answers it (settings-world pair.sidebarName). */
+const SERVER = Object.freeze({ older: Object.freeze({ sidebarName: undefined }), stale: (name) => ({ sidebarName: name }), none: Object.freeze({ sidebarName: null }) })
 
 const open = (t, sdk, { list = LIST, pairs = PAIRS, ...options } = {}) => openPlugin(t, sdk, { tab: 'sidebar', connector: withTokens(list), pairs, ...options })
 const rowKeys = (v) => v.byAttr(PAGE.attr.agent).map((n) => n.props[PAGE.attr.agent])
@@ -71,6 +81,19 @@ function titleOf(v, key) {
 }
 /** Fixture: a wait shorter than the page's 1 s state poll (client.js), so only the read right after a save can pass it. */
 const AFTER_SAVE_MS = 500
+/** The row's "No display name" tag is shown (in `lang`'s words) exactly when `unset`. */
+function assertUnsetTag(v, key, unset, lang = LANG.en) {
+  const tags = v.byAttr(PAGE.attr.displayNameUnset, undefined, row(v, key)).filter((n) => v.shown(n))
+  if (!unset) return assert.deepEqual(tags.map((n) => v.text(n)), [], 'the unset tag is shown with a Display name saved')
+  assert.equal(tags.length, 1, 'no unset tag without a Display name')
+  assert.equal(v.text(tags[0]).trim(), WORD.displayNameUnset[lang])
+}
+/** Edit → Display name `typed` → Save. */
+async function saveDisplayName(v, key, typed) {
+  const drawer = await openDrawer(v, key)
+  await v.type(v.field(WORD.displayName, drawer()), typed)
+  await v.press(v.button(WORD.save, drawer()))
+}
 async function openDrawer(v, key) {
   await v.press(v.button(WORD.edit, row(v, key)))
   return () => row(v, key)
@@ -317,6 +340,79 @@ export function registerSidebarCases(sdk) {
       assert.ok(await w.until(() => titleOf(v, key) === NAME.other), 'the title after the agent renamed itself: ' + titleOf(v, key))
       assertControlsNamed(v, key, NAME.other)
       assert.equal(v.text(row(v, key)).includes(subLineStart('Navigator')), true, 'the sub line lost the token label')
+    })
+  }
+
+  // Decision table of the title, the saved Display name first (the owner, 2026-12-10): [rule, the token label, the pair
+  // (with how the state route answers its sidebar.name; none given: current), the item's displayName, the title].
+  // The "No display name" tag shows exactly when displayName is absent or empty.
+  const NAMED = Object.freeze({ id: 'nav', name: 'Pathfinder', connected: true })
+  const NAMELESS = Object.freeze({ id: 'nav', connected: true })
+  const HOSTED = Object.freeze({ id: 'host', hosted: true, connected: true })
+  for (const [rule, label, pair, displayName, title] of [
+    [1, FISH.label, { ...HOSTED, ...SERVER.older }, FISH.name, FISH.name],
+    [2, 'Navigator', { ...NAMED, ...SERVER.older }, NAME.saved, NAME.saved],
+    [3, 'Navigator', { ...NAMELESS, ...SERVER.stale(NAME.other) }, NAME.saved, NAME.saved],
+    [4, 'Navigator', { ...HOSTED, name: 'agent-7f3a', nameGenerated: true, ...SERVER.stale(NAME.other) }, NAME.saved, NAME.saved],
+    [5, 'Navigator', { ...NAMED, ...SERVER.older }, ONE_CHAR, ONE_CHAR],
+    [6, 'Navigator', NAMED, undefined, 'Pathfinder'],
+    [7, 'Navigator', { ...NAMED, ...SERVER.stale(NAME.other) }, NAME.empty, NAME.other],
+    [8, 'Navigator', { ...HOSTED, ...SERVER.older }, NAME.empty, WORD.hostedTitle],
+    [9, FISH.label, { ...HOSTED, ...SERVER.older }, undefined, WORD.hostedTitle],
+    [10, 'Navigator', { ...HOSTED, name: '鱼丸', ...SERVER.older }, undefined, WORD.hostedTitle],
+    [11, 'Navigator', { ...NAMED, ...SERVER.older }, undefined, 'Pathfinder'],
+    [12, 'Navigator', { ...NAMELESS, ...SERVER.older }, undefined, WORD.idTitle('nav')],
+    [13, 'Navigator', { ...NAMELESS, ...SERVER.none }, NAME.empty, WORD.idTitle('nav')],
+  ]) {
+    const unset = !displayName
+    const server = !Object.hasOwn(pair, 'sidebarName') ? 'current' : pair.sidebarName === undefined ? 'missing' : pair.sidebarName === null ? 'null' : 'stale ' + JSON.stringify(pair.sidebarName)
+    const what = `${pair.hosted ? 'hosted' : 'agent'} ${pair.name === undefined ? 'nameless' : pair.nameGenerated ? 'name generated' : 'named'}, sidebar.name ${server}, Display name ${displayName === undefined ? 'absent' : JSON.stringify(displayName)}`
+    caseTest(sdk, 'SET-SB-DT-05', 'saved name first ' + rule, `${what} → title "${title}", ${unset ? 'the "' + WORD.displayNameUnset.en + '" tag' : 'no unset tag'}; the order buttons and the Show switch are named "${title}"; the sub line starts "${WORD.token(label)}"${pair.hosted ? '; tagged ' + WORD.hosted : ''}`, async (t) => {
+      const key = 'fbtest-nav'
+      const list = [item(key, label, displayName === undefined ? {} : { displayName }), item('fbtest-board', 'Board')]
+      const { v } = await open(t, sdk, { list, pairs: { [key]: pair, 'fbtest-board': PAIRS['fbtest-board'] } })
+      assert.equal(titleOf(v, key), title)
+      assertControlsNamed(v, key, title)
+      assertUnsetTag(v, key, unset)
+      const text = v.text(row(v, key))
+      // The owner's bug report: the sub line of a hosted entry without a URL is "Token: instance · — · Local default".
+      const sub = pair.hosted ? [WORD.token(label), WORD.noUrl, WORD.source[S.local]].join(WORD.separator) : subLineStart(label)
+      assert.ok(text.includes(sub), 'the sub line: ' + text)
+      assert.equal(text.includes(WORD.hosted), pair.hosted === true, 'the Hosted tag: ' + text)
+    })
+  }
+
+  // EP of the unset tag's words: [language] × [no Display name, one saved].
+  for (const lang of [LANG.en, LANG.zh]) {
+    for (const displayName of [undefined, NAME.saved]) {
+      const unset = displayName === undefined
+      caseTest(sdk, 'SET-SB-EP-06', `unset tag ${lang} ${unset ? 'unset' : 'set'}`, `${lang}: ${unset ? 'no Display name → the tag "' + WORD.displayNameUnset[lang] + '"' : 'Display name "' + displayName + '" shown, no unset tag'}`, async (t) => {
+        const key = 'fbtest-nav'
+        const { v } = await open(t, sdk, { list: [item(key, 'Navigator', unset ? {} : { displayName })], pairs: { [key]: NAMED }, lang })
+        assertUnsetTag(v, key, unset, lang)
+        // titleOf finds the title by the English order word, so here the row only has to show the name.
+        if (!unset) assert.ok(v.text(row(v, key)).includes(displayName), 'the Display name is not shown')
+      })
+    }
+  }
+
+  // State transition while the state route lags (the owner, 2026-12-10): [kind, label, pair, the fallback title].
+  for (const [kind, label, pair, own] of [
+    ['older server', FISH.label, { ...HOSTED, ...SERVER.older }, WORD.hostedTitle],
+    ['stale sidebar.name', 'Navigator', { ...NAMED, ...SERVER.stale('Pathfinder') }, 'Pathfinder'],
+  ]) {
+    caseTest(sdk, 'SET-SB-ST-05', 'lagging state ' + kind, `${kind}: "${own}" with the unset tag → Display name "${FISH.name}" saved → "${FISH.name}" at once, no tag → cleared and saved → "${own}" at once, the tag back; the controls follow; the sub line keeps "${WORD.token(label)}"`, async (t) => {
+      const key = 'fbtest-nav'
+      const { w, v } = await open(t, sdk, { list: [item(key, label)], pairs: { [key]: pair } })
+      assert.equal(titleOf(v, key), own, 'before')
+      assertUnsetTag(v, key, true)
+      for (const [typed, title, unset] of [[FISH.name, FISH.name, false], [NAME.empty, own, true]]) {
+        await saveDisplayName(v, key, typed)
+        assert.ok(await w.until(() => titleOf(v, key) === title, AFTER_SAVE_MS), `the title after saving ${JSON.stringify(typed)}: ${titleOf(v, key)}`)
+        assertControlsNamed(v, key, title)
+        assertUnsetTag(v, key, unset)
+        assert.ok(v.text(row(v, key)).includes(subLineStart(label)), 'the sub line lost the token label')
+      }
     })
   }
 }
