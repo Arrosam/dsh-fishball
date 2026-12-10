@@ -16,7 +16,6 @@
  */
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { isDeepStrictEqual } from 'node:util'
 import { mkdir, realpath } from 'node:fs/promises'
 import { installModelSelection } from '@deepseek-ai/dsh-agent'
 import { setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
@@ -30,8 +29,6 @@ import { emitIsolated, subscribe } from '../link/listeners.js'
 import { createJournalStore } from '../history/journal.js'
 import { DURABLE } from '../history/durable.js'
 import { HistoryError } from '../history/errors.js'
-import { HISTORY } from '../history/constants.js'
-import { deferred } from '../history/fence.js'
 
 const MANAGER_SESSION = Object.freeze({
   /** The one sandbox and approval policy Fishball's session is hard-wired to (8.4, D8). */
@@ -118,9 +115,6 @@ export class ManagerSessionError extends Error {
   }
 }
 
-/** A new manager session id (the first manager, or history trim's successor). */
-export const newManagerSessionId = () => MANAGER_SESSION.sessionPrefix + randomUUID()
-
 function unavailable() { throw new ManagerSessionError(MANAGER_SESSION.error.unavailable, MANAGER_SESSION.message.unavailable) }
 function sessionFailed() { throw new ManagerSessionError(MANAGER_SESSION.error.session, MANAGER_SESSION.message.session) }
 function usage(message) { return new TypeError(MANAGER_SESSION.message.prefix + message) }
@@ -149,20 +143,18 @@ function sameSelection(a, b) {
 }
 
 /**
- * The last model choice DSH recorded in a log, or undefined. 0.2.1 has no Agent-owned selector, so
- * a restart restores the choice from the same durable events the 0.2.2 AgentModel reads through its
- * projection; history trim's successor keeps the same choice (history/steps.js).
+ * The last model choice DSH recorded in this Session's log, or undefined. 0.2.1 has no
+ * Agent-owned selector, so a restart restores the choice from the same durable events the 0.2.2
+ * AgentModel reads through its projection.
  */
-export function selectionIn(events) {
+function recordedSelection(live) {
   let selection
-  for (const event of events) {
+  for (const event of live.session.snapshotEvents()) {
     if (event.type === MANAGER_SESSION.modelEvent.selection) selection = selectionOf(event.data)
     else if (event.type === MANAGER_SESSION.modelEvent.header) selection = selectionOf(event.data?.header?.config) ?? selection
   }
   return selection
 }
-
-const recordedSelection = (live) => selectionIn(live.session.snapshotEvents())
 
 /** The diagnosable part of an unexpected failure: name, code and message only, never request data. */
 function failureDetail(error) {
@@ -238,11 +230,6 @@ export function createManagerSession(ctx, options) {
   // Distinct unroutable settings already logged, so a setting is reported once, not per activation.
   const reported = new Set()
   let sessionId
-  // The pointer as last read or written (history trim's port reads it; sessionId is its sessionId).
-  let pointer
-  // The AgentHandle of each agent this module created or resumed: only its holder may dispose it,
-  // which history trim's quiesce does (dsh-agent AgentHandle).
-  const handles = new WeakMap()
   // The live agent this module composed and published. Publication does not wait for the workspace
   // attach: notices refuse an unpublished manager (manager-not-ready), and background work must
   // not stop on a workspace problem (Fishball's decision, 2026-11-11).
@@ -369,12 +356,8 @@ export function createManagerSession(ctx, options) {
    * the two must not make the next start create a second Session.
    */
   async function record(id) {
-    adopt(await historyFiles.writePointer({ sessionId: id }))
-  }
-
-  function adopt(next) {
-    pointer = next
-    sessionId = next.sessionId
+    await historyFiles.writePointer({ sessionId: id })
+    sessionId = id
   }
 
   /**
@@ -383,9 +366,9 @@ export function createManagerSession(ctx, options) {
    * fails closed, so no activation creates a second manager over it (owner, 2026-12-06).
    */
   async function readRecord() {
-    let stored
+    let pointer
     try {
-      stored = await historyFiles.readPointer()
+      pointer = await historyFiles.readPointer()
     } catch (error) {
       const history = error instanceof HistoryError
       const warning = history ? RECORD_WARNING[error.reason] : undefined
@@ -394,9 +377,10 @@ export function createManagerSession(ctx, options) {
       else logger?.warn(MANAGER_SESSION.log.recordUnreadable, String(error?.code ?? error))
       return
     }
-    if (stored !== undefined) adopt(stored)
+    if (pointer !== undefined) sessionId = pointer.sessionId
   }
 
+  /** Fishball's persona in the agent's own scope, then the caller's setup, on create and on every resume. */
   /**
    * The manager's composition, on create and on every resume: core's own agent preset first (the
    * registry's default, `fishball`, which core's patch sets: its tools are the manager's read-only
@@ -450,7 +434,7 @@ export function createManagerSession(ctx, options) {
 
   async function createSession(agents, selection) {
     if (recordRefusal !== undefined) throw recordRefusal
-    const id = newManagerSessionId()
+    const id = MANAGER_SESSION.sessionPrefix + randomUUID()
     await record(id)
     return createWithId(agents, id, selection)
   }
@@ -458,20 +442,16 @@ export function createManagerSession(ctx, options) {
   /** Create the Session the record names (the record is written already). */
   async function createWithId(agents, id, selection) {
     await ensureFolder()
-    return owned(await agents.create({
+    const handle = await agents.create({
       sessionId: id, meta: { cwd, ...(presetId === undefined ? {} : { agentPreset: presetId }) }, agentOptions: agentOptions(selection), setup: configure,
-    }))
-  }
-
-  function owned(handle) {
-    handles.set(handle.agent, handle)
+    })
     return handle.agent
   }
 
   async function resumeSession(agents, id, selection) {
     for (let attempt = 1; ; attempt++) {
       try {
-        return owned(await agents.resume({ resumeSessionId: id, agentOptions: agentOptions(selection), setup: composePersona }))
+        return (await agents.resume({ resumeSessionId: id, agentOptions: agentOptions(selection), setup: composePersona })).agent
       } catch (error) {
         const live = agents.get(id)
         if (live !== undefined) return live
@@ -743,60 +723,9 @@ export function createManagerSession(ctx, options) {
     return activate()
   }
 
-  /**
-   * History trim's quiesce (ARCHITECTURE.md §2.7 session port): hold the activation slot, dispose an
-   * idle manager this module owns, run `fn`, then let the slot open the session the pointer names
-   * (the successor once published), so activations waiting on prepare() get the reopened manager.
-   * A busy or foreign-owned manager defers before anything changes.
-   */
-  async function quiesce(fn) {
-    while (activation !== undefined) await activation.catch(() => {})
-    if (closed) unavailable()
-    const live = liveAgent()
-    const handle = live === undefined ? undefined : handles.get(live)
-    if (live !== undefined && handle === undefined) throw deferred(HISTORY.rotation.defer.notOwned)
-    // runMaintenance refuses an agent with active work; the coordinator awaited whenIdle() before this.
-    try { await live?.runMaintenance(async () => {}) } catch (error) { throw deferred(HISTORY.rotation.defer.busy, error) }
-    const outcome = Promise.withResolvers()
-    activation = (async () => {
-      try {
-        if (live !== undefined) {
-          agent = undefined
-          announce()
-          await handle.dispose()
-        }
-        outcome.resolve(await fn({ id: sessionId }))
-      } catch (error) {
-        outcome.reject(error)
-      }
-      return open()
-    })().finally(() => { activation = undefined })
-    // Waiters on prepare() observe a failed reopen; nothing else awaits it.
-    activation.catch(() => {})
-    return outcome.promise
-  }
-
-  /** Publish history's pointer (the commit point): fsynced, re-read, then the recorded one. */
-  async function publish(next) {
-    const written = await historyFiles.writePointer(next)
-    const read = await historyFiles.readPointer()
-    if (!isDeepStrictEqual(read, written)) throw new HistoryError(HISTORY.logCode.publishFailed)
-    adopt(read)
-  }
-
-  /**
-   * @param {{recover?: () => Promise<unknown>}} [options] history trim's startup recovery, awaited before
-   *   the record is read; a refusal keeps the manager unactivated, as a damaged record does
-   */
-  async function start({ recover } = {}) {
+  async function start() {
     if (started) return
-    try {
-      await recover?.()
-      await readRecord()
-    } catch (error) {
-      recordRefusal = error
-      logger?.warn(MANAGER_SESSION.log.recordRefused, String(error?.code ?? error?.name ?? error))
-    }
+    await readRecord()
     if (closed || started) return
     // DSH releases queued work after this hook, so mount every Fishball contribution here, not
     // just the persona. Recovery can wake the agent and must stay outside factory maintenance.
@@ -833,9 +762,5 @@ export function createManagerSession(ctx, options) {
     resolveAgent,
     applyModel,
     currentModel,
-    /** History trim's narrow port (ARCHITECTURE.md §2.2, §2.7); only createHistory uses it. */
-    historyPort: () => Object.freeze({
-      live: liveAgent, quiesce, publish, reopen: activate, recorded: () => pointer, files: historyFiles, policy: MANAGER_SESSION.policy,
-    }),
   })
 }

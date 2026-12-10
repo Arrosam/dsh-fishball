@@ -49,8 +49,6 @@ import { registerMessageTools } from '../manager/message-user.js'
 import { createReminders } from '../manager/reminders.js'
 import { createManagerService } from '../manager/service.js'
 import { createManagerSession } from '../manager/session.js'
-import { HISTORY } from '../history/constants.js'
-import { createHistory } from '../history/index.js'
 import { watchPendingRequests } from '../manager/pending-requests.js'
 import { attachPrivateSkills } from '../manager/skills.js'
 import { createPageStream } from '../page/stream.js'
@@ -207,22 +205,9 @@ export async function apply(ctx, config) {
     })
   }))
 
-  // History trim (src/history/, ARCHITECTURE.md §2.7): every holder of the manager's id is a rebind
-  // participant, in HISTORY.rebind.participant order. Its recovery runs before the record is read, so
-  // no manager is activated over a half-finished rotation, whether trim is enabled or not.
-  const history = createHistory(ctx, {
-    session: session.historyPort(),
-    participants: [...service.participants, reminders.participant, questions.participant],
-    logger: ctx.logger(HISTORY.logger),
-  })
-  ctx.effect(() => () => { void history.close() })
-  ctx.effect(() => service.manager.registerSetup(MAIN.setupId.history, (agentCtx, live) => {
-    agentCtx.on(HISTORY.event.sessionEvent, (subject, event) => { if (subject === live.session) history.observe(live, event) })
-  }))
-
   // Install the native resume hook as soon as its contributions are registered. Waiting for
   // target convergence first could allow a native resume to run without the mail guard.
-  await session.start({ recover: history.recover })
+  await session.start()
   // Before app ready, converge the parent's epoch so the hosted attach cannot probe a record
   // core is about to retire (the instance waits for childReadiness).
   await targets.settled()
@@ -273,8 +258,6 @@ export async function apply(ctx, config) {
     void targets.settled().then(() => events.recover()).catch(warn(MAIN.text.recover)).finally(() => recovery.resolve())
     void service.resumePending().catch(warn(MAIN.text.resume))
     void questions.recover((id) => ctx.get(QUESTION_CARD.services.agents)?.get(id)).catch(warn(MAIN.text.questionRecovery))
-    // A started rotation continues (and a missed boundary is found) once the plugins are ready.
-    void history.resume().catch(warn(MAIN.text.history))
     // The settings page shows the id in force: an empty `identity.id` gets the generated one (identity.js).
     void saveGeneratedId(ctx, () => setting('id'), generated.id).catch(warn(MAIN.text.saveId))
   }
