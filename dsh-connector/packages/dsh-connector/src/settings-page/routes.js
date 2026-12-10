@@ -60,15 +60,15 @@ export function routes({ tokens, state, setQuickAccess, pairPhone, logger }) {
     } catch { return refused(HTTP.serverError, REFUSAL.operationFailed) }
   }
   /**
-   * **Pair phone** (docs/design/connector-mcp-qr §4.1): one new phone entry and its QR. Like
-   * `create`, the one answer that carries the token (inside `payload` and `svg`), sent `no-store`.
-   * Not ready → 409 with the reason; a failure → 500 `operation-failed`. Logs the label only.
+   * **Pair phone** (docs/design/connector-mcp-qr/zero-config-pairing.md §4): a one-time code and
+   * its QR, sent `no-store` (the code is in `payload` and `svg`). A refusal → 409 with its code; a
+   * failure → 500 `operation-failed`. Logs that a code was issued, never the code.
    */
   async function phonePair() {
     let answer
     try { answer = await pairPhone() } catch { return refused(HTTP.serverError, CREATE_ERROR.operationFailed) }
     if (!answer.ok) return refused(answer.code === CREATE_ERROR.operationFailed ? HTTP.serverError : HTTP.conflict, answer.code)
-    logger.info(LOG.created, answer.label)
+    logger.info(LOG.pairingCode)
     return json(HTTP.ok, answer)
   }
   return [
