@@ -61,7 +61,8 @@ All routes are on DSH's own web listener, except the approval page.
 | --- | --- |
 | `/api/agent/mcp` | The MCP endpoint (Streamable HTTP, protocol revision `2026-07-28` only). |
 | `/api/agent/oauth` | The OAuth issuer. The token endpoint is `/api/agent/oauth/token`. |
-| `/api/agent/oauth/ticket` | Phone pairing: the phone redeems its QR here (see [Pair a phone](#pair-a-phone)). |
+| `/api/agent/oauth/ticket` | Phone pairing through a tunnel: a token-carrying v1 QR is redeemed here. |
+| `/api/agent/oauth/pair` | Phone pairing: the one-time code exchange, on the phone listener only (see [Pair a phone](#pair-a-phone)). |
 | `/.well-known/oauth-protected-resource/api/agent/mcp` | Protected-resource metadata (RFC 9728). |
 | `/.well-known/oauth-authorization-server/api/agent/oauth` | Authorization-server metadata (RFC 8414). |
 | `/authorize` on the approval port | The approval page, where a person authorizes a browser client. |
