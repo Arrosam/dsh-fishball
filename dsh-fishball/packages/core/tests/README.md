@@ -30,7 +30,8 @@ Counts are the pre-merge baseline for entries present before the staging port. S
 | `link-save.test.mjs` | [link-save/](<link-save/USE-CASES.md>) | saved credentials and Connect over DSH's real credential store and authorization | REM-UC/ST-*, FLS-*, EFIX3-LS-*, MULTI-CRED-*, RFIX-F01/F10/F16-* | 54 |
 | `link.test.mjs` | [link/](<link/README.md>) | the MCP link: target URL classes, status, drop and return, where the secret may go, client-import failures | REM-UC-02, REM-EP-01, REM-DT-01, F-LINK, LNK-FIX3-*, RFIX-F02/F03/F04-* | 40 |
 | `mail-wake.test.mjs` | — | guarded manager mail handoff, stable keys, Stop/Resume, five durable crash cuts, non-mail regression | MAIL-* | 8 |
-| `manager.test.mjs` | [manager/](<manager/README.md>) | the manager session: reminders, singleton, generated identity, model, review fixes, Watchdog persona | MGR-REM/SET/ID/MOD-*, RFIX-F05…F18, RFIX2-*, WD-PERSONA-* | 116 |
+| `manager.test.mjs` | [manager/](<manager/README.md>) | the manager session: reminders, singleton, generated identity, model, review fixes, Watchdog persona, clear (session.clear and manager.clearSession) | MGR-REM/SET/ID/MOD-*, RFIX-F05…F18, RFIX2-*, WD-PERSONA-*, CLR-* | 116 (+28 CLR) |
+| `mail-guard-sec.test.mjs` | [manager/](<manager/README.md>) | SEC M-1: the manager's mail guard keys on the `plugin:fishball/mail-exposure` mark as on an admitted mail notice (mail-guard.js public API over a fake agent scope) | SEC-M-1-EP-01, -DT-01…03, -ST-01 | 11 |
 | [direct-reply.test.mjs](direct-reply.test.mjs) | — | Manager chat cutover, first-run prompt and eligible final replies | — | 7 |
 | `members.test.mjs` | [members/](<members/README.md>) | the members core depends on and bundles: manifests, patches (core carries each member's rows), DSH's inspection, pack listing, member imports | AM-* | 21 |
 | `package.test.mjs` | [package/](<package/README.md>) | core's manifest, bundle patch and shipped source (static) | HOST-EP-03 and the package rows | 9 |

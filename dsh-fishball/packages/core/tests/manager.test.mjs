@@ -1,6 +1,7 @@
 // fishball-core's manager area, registered once on the current DSH (fishball-test-helpers/dsh DSH_VERSION). Each
 // suite module is registration-free, one per business area; this entry registers them in order. See manager/README.md.
 import { registerManagerCases } from './manager/cases.mjs'
+import { registerClearSessionCases } from './manager/clear-session.mjs'
 import { registerGeneratedIdCases } from './manager/generated-id.mjs'
 import { registerManagerSessionCases } from './manager/manager-session.mjs'
 import { registerPendingIdleCases } from './manager/pending-idle.mjs'
@@ -37,3 +38,5 @@ registerPendingRequestCases()
 registerPendingNoticeCases()
 // Wake-unified (2026-12-09) and the wake idle trigger (2026-12-10): the reminder goes as soon as Fishball is idle after its latest turn.
 registerPendingIdleCases()
+// Clear (owner, 2026-12-10): session.clear() and the service's manager.clearSession().
+registerClearSessionCases()

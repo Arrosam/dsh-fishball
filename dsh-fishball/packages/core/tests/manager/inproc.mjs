@@ -32,6 +32,8 @@ export const INPROC = Object.freeze({
   llm: 'dsh-llm',
   persistence: 'dsh-session-persistence-jsonl',
   sessionPersistence: 'dsh-session-persistence',
+  /** DSH's session persistence service (`ctx.get`), whose flush core's notice queue awaits. */
+  sessionPersistenceService: 'sessionPersistence',
   checkpoint: 'dsh-session-checkpoint-policy',
   agentLoop: 'dsh-agent-loop',
   defaultModel: 'dsh-agent-default-model',
@@ -41,7 +43,7 @@ export const INPROC = Object.freeze({
     'dsh-session', 'dsh-session-projection', 'dsh-agent', 'dsh-system-prompt',
     'dsh-tools', 'dsh-llm', 'dsh-storage', 'dsh-sandbox-policy', 'dsh-user-approval',
   ]),
-  services: Object.freeze({ agents: 'agents', profileContext: 'profileContext' }),
+  services: Object.freeze({ agents: 'agents', profileContext: 'profileContext', workspaceRegistry: 'workspaceRegistry' }),
   provider: 'fbtest-rfix',
   models: Object.freeze({ dshDefault: 'fbtest-rfix-default', a: 'fbtest-rfix-a', b: 'fbtest-rfix-b', c: 'fbtest-rfix-c' }),
   modelText: 'fbtest rfix ok',
@@ -61,6 +63,8 @@ export const INPROC = Object.freeze({
   modules: Object.freeze({
     session: path.join(SRC, 'manager', 'session.js'),
     reminders: path.join(SRC, 'manager', 'reminders.js'),
+    service: path.join(SRC, 'manager', 'service.js'),
+    mailGuard: path.join(SRC, 'manager', 'mail-guard.js'),
     schedule: path.join(SRC, 'manager', 'reminder-schedule.js'),
     persona: path.join(SRC, 'manager', 'persona.js'),
     personaText: path.join(SRC, 'persona.js'),
@@ -119,7 +123,11 @@ function fakeModel(LlmAdapter, state) {
  * - `reminders`: also run core's reminders on the manager (its tools in the manager's scope);
  * - `faults.create(options, base)` / `faults.resume(options, base)`: wrap DSH's agents calls;
  * - `globalPrompt(ctx)`: registers global prompt entries before the manager (F18);
- * - `onRequest(options)`: acts inside a model request; returning `'aborted'` ends it with no answer.
+ * - `onRequest(options)`: acts inside a model request; returning `'aborted'` ends it with no answer;
+ * - `workspaceRegistry`: provided as DSH's `workspaceRegistry` service (a fake of dsh-workspace's public API);
+ *   omitted, the world composes none;
+ * - `service`: also compose core's manager service around the session as core's main row does (its setup,
+ *   published and prepareMailWake, bind, start), marked ready after the session starts (`world.service`).
  * `world.close()` closes everything; `t.after` removes the root.
  */
 export async function openInproc(t, options = {}) {
@@ -147,6 +155,7 @@ export async function openInproc(t, options = {}) {
   ctx.llm.registerAdapter([INPROC.provider], fakeModel(p[INPROC.llm].LlmAdapter, state))
   await ctx.plugin(p[INPROC.agentLoop].default, { agents: [], maxParallelToolCalls: 1 }).await()
   ctx.provide(INPROC.services.profileContext, { home: root })
+  if (options.workspaceRegistry !== undefined) ctx.provide(INPROC.services.workspaceRegistry, options.workspaceRegistry)
   options.globalPrompt?.(ctx)
 
   // DSH's agent service, as the manager reads it (`ctx.get('agents')`), with the case's faults.
@@ -158,16 +167,23 @@ export async function openInproc(t, options = {}) {
   }
 
   const sessionMod = await coreModule(INPROC.modules.session)
+  const service = options.service ? (await coreModule(INPROC.modules.service)).createManagerService(ctx) : undefined
   let reminders
   const setupScopes = []
   const manager = sessionMod.createManagerSession(ctx, {
-    setup: (agentCtx) => { setupScopes.push(agentCtx); reminders?.registerTools(agentCtx.tools) },
-    published: async () => {},
+    setup: async (agentCtx, live) => { setupScopes.push(agentCtx); reminders?.registerTools(agentCtx.tools); await service?.setup(agentCtx, live) },
+    published: async (live) => { await service?.published(live) },
+    prepareMailWake: service?.prepareMailWake,
     model: options.model ?? (() => undefined),
   })
+  if (service) {
+    service.bind(manager)
+    await service.start()
+  }
   // The order of core's main row (main/index.js): the record is read (`start()`) before the
   // reminders are created, so their startup delivery can resolve the manager.
   await manager.start()
+  service?.markReady()
   if (options.reminders) {
     const remindersMod = await coreModule(INPROC.modules.reminders)
     reminders = remindersMod.createReminders(ctx, { resolveAgent: (id, next) => manager.resolveAgent(id, next) })
@@ -175,7 +191,7 @@ export async function openInproc(t, options = {}) {
 
   let closed = false
   const world = {
-    root, ctx, p, manager, reminders, logs, calls, state, setupScopes,
+    root, ctx, p, manager, service, reminders, logs, calls, state, setupScopes,
     /** The manager's live agent (activating it). */
     activate: () => manager.activate(),
     /** One manager tool run on behalf of the live agent; returns `{isError, json}` of the model-facing text. */
@@ -219,6 +235,7 @@ export async function openInproc(t, options = {}) {
       if (closed) return
       closed = true
       reminders?.close()
+      service?.close()
       manager.close()
       await ctx.fiber.dispose()
     },

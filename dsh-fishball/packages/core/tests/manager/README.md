@@ -24,6 +24,7 @@ entry imports and registers each one explicitly, in this order:
 | [question-validation.mjs](<question-validation.mjs>) | what ask_user accepts; the answer summary | MGR-QVAL, MGR-QSUM, MGR-QMULTI, MGR-QABOUT |
 | [pending-requests.mjs](<pending-requests.mjs>) | the turn-end reminder of undecided requests (unit) | PEND |
 | [pending-notice.mjs](<pending-notice.mjs>) | the reminder's wake notice, its D1 rules and counters (unit) | PEND-WN |
+| [clear-session.mjs](<clear-session.mjs>) | clear: Fishball starts over in a fresh session (owner, 2026-12-10); session.clear() in inproc over a fake workspace registry, the service's manager.clearSession() over a bound fake port | CLR-ST-01…07, CLR-DT-01…03, CLR-BVA-01, CLR-SVC-ST-01/02, -EP-01, -DT-01 |
 | [pending-idle.mjs](<pending-idle.mjs>) | when the reminder goes: as soon as the manager agent is idle after the latest turn (next tick; the 'agent/status' idle edge of that agent; unit, wake idle trigger) | PEND-IDLE-BVA-01/02, -DT-01/02, -ST-01..05 |
 
 Fixtures (no cases): [ptc-host.mjs](<ptc-host.mjs>) (the in-process host over the installed SDK and the
@@ -32,6 +33,36 @@ Fixtures (no cases): [ptc-host.mjs](<ptc-host.mjs>) (the in-process host over th
 [inproc.mjs](<inproc.mjs>) and [reminder-fixture.mjs](<reminder-fixture.mjs>) (the reminder words, sizing and
 delivery helpers), [pending-world.mjs](<pending-world.mjs>) (the pending-request reminder's unit world under MockTimers, shared by PEND, PEND-WN and PEND-IDLE; wake idle trigger: the fake agent has a `status` and emits 'agent/status'; `settle()` first runs the zero-delay tick, so the older rows keep their facts), [constants.mjs](<constants.mjs>), and the mail-wake world of the sibling entries
 ([mail-wake-world.mjs](<mail-wake-world.mjs>), [mail-wake-fixture.mjs](<mail-wake-fixture.mjs>)).
+
+[sec-mailmark.mjs](<sec-mailmark.mjs>) is registered by its own entry, [../mail-guard-sec.test.mjs](<../mail-guard-sec.test.mjs>): SEC-M-1-EP-01 (MAIL_EXPOSURE and
+holdsMailExposure), -DT-01 (seven logs × denied / permitted tools / another agent), -DT-02 (mark and notice denied alike),
+-ST-01 (the guard turns on when the mark or a notice is appended), -DT-03 (no guard registry: the mark or a notice throws
+the incompatible error, a clean log does not). Ported from the removed history/sec-mailmark.mjs without its history fixtures.
+
+## Clear (2026-12-10)
+
+From the owner's decision only, and its update (2d1ff891: hook cancel, joins while opening, folder
+first, serialised with notices), in [clear-session.mjs](<clear-session.mjs>) (28 rows). [inproc.mjs](<inproc.mjs>) takes a
+`workspaceRegistry` option and a `service` option (core's manager service composed around the session as the main row does); the rows provide a fake of dsh-workspace's public API (`create(path)` → `{sessionIds,
+attachSession}`, `archiveSession(id, options)`) that logs each call with the id `chat.json` names at that moment, and spy on
+the live agent's `cancel` / `whenIdle`.
+- -ST-01: a running turn is cancelled `{kind: 'hook', reason: 'fishball-clear'}` and awaited idle; while it is not idle `chat.json` is unchanged and
+  nothing is archived; every archive sees the new id recorded and gets `{stopActivity: true}`; the fresh session (prefix
+  `session-fishball-`, a new id) is created, attached after the archives, returned, and `sessionId()` / `activate()` name it.
+- -DT-01: an idle manager is not cancelled; on a fresh home (no `chat.json`, no folder) `<home>/fishball/assistant` exists
+  before `workspaceRegistry.create` and only its members are archived.
+- -BVA-01: members empty / the old manager only / the old manager twice plus others → each id once, never the new id.
+- -DT-02: `WorkspaceUnknownSessionError` is ignored without a warning naming the id; another rejection is warned; neither
+  (nor every archive failing) fails the clear. -DT-03: a registry without `create`, `archiveSession` or both, or none at all
+  → TypeError, no cancel, `chat.json` unchanged.
+- -ST-02 clear twice; -ST-03 a restart resumes the fresh id; -ST-04 two concurrent clears, or a second clear while the first
+  is opening the fresh session (agents.create held) → one agent, one create, one record switch; -ST-05 activate / activateAttached during the switch wait and return the fresh agent; -ST-06 onChange hears
+  undefined then the new id, never the old; -ST-07 after close → ManagerSessionError `chat-unavailable`.
+- CLR-SVC: clearSession waits for markReady, resolves to the id of the agent clear returned; after close, or pending at
+  close (before ready or in clear), it rejects ExtensionError `closed` naming `manager.clearSession` (a pending
+  ensureSession still names `manager.ensureSession`). -ST-02 (in-process, real service): a waking notice holds the serial
+  section (its flush held); clearSession queues behind it; a second notify activates the old manager and queues behind the
+  clear → it is accepted into the new session, never the old one.
 
 ## How it is observed
 
