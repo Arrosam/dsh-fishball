@@ -16,6 +16,13 @@ export const WD = Object.freeze({
     removed: Object.freeze({ provider: 'fishball-test', model: 'fbtest-removed-model' }),
   }),
   row: 'dsh-connector-watchdog',
+  /** The package the connector names as a contributed tool's contributor (tools/list `_meta`). */
+  pkg: 'dsh-connector-watchdog',
+  /**
+   * "Supervise new sessions" (docs/design/override-name-shadowing ARCH §4): while on (the default)
+   * Watchdog's own session_start shadows the built-in and answers its fields plus `supervised`.
+   */
+  superviseAll: Object.freeze({ field: 'superviseAllStarts', supervised: 'supervised' }),
   presetRow: 'preset-watchdog',
   /** Public names: `<namespace>.<local>` with the bundle's namespace (K2). */
   tool: Object.freeze({

@@ -17,26 +17,35 @@ import {
   argsFor, call, cid, decided, eventually, free, handOver, managed, ofType, okCall, pending, principal, quiet, reconnect, resultsOf, session, step, stockFor,
   takeBack, tok, waitEvents, world,
 } from 'dsh-connector-test-helpers/connector-world/interactions'
-import { SHARED_CODES } from 'dsh-agent-connector/tools'
+import { CONTRIBUTOR_META_KEY, SHARED_CODES } from 'dsh-agent-connector/tools'
 import { findBriefs } from './briefs.mjs'
 import { WD } from './constants.mjs'
 
 const wdWorld = (sdk, label = WD.scenario.main) => world(sdk, label, WD.env)
 
 /**
- * Sets or clears `dsh-connector-watchdog`'s `model` setting through DSH's real settings service
- * (the same path the Settings page writes) and waits for Watchdog's live re-apply to settle.
+ * Sets (or with value undefined clears) one of `dsh-connector-watchdog`'s settings through DSH's real
+ * settings service (the same path the Settings page writes) and waits until `applied(tools)` holds
+ * for `p`'s tools/list (Watchdog's live re-apply settled).
  */
-async function setWatchdogModel(w, p, model) {
-  const op = model === undefined ? { op: 'unset', path: ['model'] } : { op: 'set', path: ['model'], value: model }
+async function setWatchdog(w, p, field, value, applied, what) {
+  const op = value === undefined ? { op: 'unset', path: [field] } : { op: 'set', path: [field], value }
   const res = await w.call('call', { service: 'settings', method: 'mutate', args: [WD.row, [op]] })
   assert.equal(res.threw, undefined, 'settings.mutate threw: ' + JSON.stringify(res))
+  assert.ok(await eventually(async () => applied((await p.client.listTools()).tools)), what)
+}
+
+/** Sets or clears Watchdog's `model` setting; Watchdog's tools are listed iff it is set. */
+async function setWatchdogModel(w, p, model) {
   const want = model !== undefined
-  const settled = await eventually(async () => {
-    const names = (await p.client.listTools()).tools.map((x) => x.name)
-    return names.includes(WD.tool.brief) === want
-  })
-  assert.ok(settled, 'Watchdog did not ' + (want ? 'enable' : 'disable') + ' after model change')
+  await setWatchdog(w, p, 'model', model, (tools) => tools.some((x) => x.name === WD.tool.brief) === want, 'Watchdog did not ' + (want ? 'enable' : 'disable') + ' after model change')
+}
+
+/** The contributor tools/list names for the listed session_start (undefined: the built-in is exposed). */
+const startServedBy = (tools) => tools.find((x) => x.name === TOOL.sessionStart)?._meta?.[CONTRIBUTOR_META_KEY]?.plugin
+/** Sets "Supervise new sessions"; the listed session_start is Watchdog's iff it is on. */
+async function setSuperviseAll(w, p, on) {
+  await setWatchdog(w, p, WD.superviseAll.field, on, (tools) => (startServedBy(tools) === WD.pkg) === on, 'session_start is not ' + (on ? 'Watchdog\'s' : 'the built-in') + ' after the switch')
 }
 
 /** Boots a Watchdog world, pairs a principal, and configures Watchdog's dedicated model (enabled). */
@@ -154,8 +163,9 @@ export function registerWatchdogLiveCases(sdk) {
     await free(w, r.sessionId)
   })
 
-  row(sdk, 'WD-L12', 'ST (contrast: session_start, then watchdog_brief — the known window)', 'a session started with session_start asks before any brief: its first request is a normal offer to the manager with no delegate field; a watchdog_brief afterwards succeeds but the waiting request stays with the manager (the judge is not asked for it)', async (t) => {
+  row(sdk, 'WD-L12', 'ST (contrast: the built-in session_start, then watchdog_brief — the known window)', 'with "Supervise new sessions" off (the built-in session_start exposed), a session started with session_start asks before any brief: its first request is a normal offer to the manager with no delegate field; a watchdog_brief afterwards succeeds but the waiting request stays with the manager (the judge is not asked for it)', async (t) => {
     const { w, p } = await enabledWd(t, sdk)
+    await setSuperviseAll(w, p, false)
     const s = await startedFirstAsking(w, p, { judge: WD.answer.allow('should not be asked') })
     const { purpose, scope, ...coreArgs } = s.args
     const started = await okCall(p.client, TOOL.sessionStart, coreArgs)
@@ -193,6 +203,33 @@ export function registerWatchdogLiveCases(sdk) {
       if (k1 !== null) assert.equal(r.message, WD.startRefused(k1, detail), label)
       assert.deepEqual(await w.call('sessionIds'), before, label + ': a session was created')
     }
+  })
+
+  row(sdk, 'WD-L16', 'ST (Supervise new sessions: Watchdog\'s own session_start shadows the built-in)', 'on (the default) → the listed session_start is Watchdog\'s (its _meta names the package, its output adds supervised); a session it starts answers supervised: true and is briefed once (purpose "<title>\\n<message>", scope ""; a later watchdog_brief → conflict); off → the built-in is listed again and its start is not briefed (watchdog_brief succeeds); on again → Watchdog\'s', async (t) => {
+    const { w, p } = await enabledWd(t, sdk)
+    const listed = (await p.client.listTools()).tools.find((x) => x.name === TOOL.sessionStart)
+    assert.equal(startServedBy([listed]), WD.pkg, 'session_start is not Watchdog\'s while the switch is on: ' + JSON.stringify(listed?._meta))
+    // K2 advertises a contributed tool's output as oneOf [success with ok, refusal].
+    assert.ok(listed.outputSchema?.oneOf?.some((branch) => branch.properties?.[WD.superviseAll.supervised]), 'no supervised in the output schema')
+    const folder = await w.call('folder', { name: tok('wdshadow') })
+    const args = () => ({ folder, title: 'WD shadow ' + tok('t'), message: 'Begin. ' + tok('first'), attachments: [] })
+    const on = args()
+    const started = await okCall(p.client, TOOL.sessionStart, on)
+    assert.deepEqual([started.managed, started[WD.superviseAll.supervised]], [true, true], JSON.stringify(started))
+    assert.equal((await wd(p, WD.tool.brief, { sessionId: started.sessionId, purpose: WD.purpose(tok('again')) })).code, WD.code.conflict)
+    const stored = await eventually(() => findBriefs(w.home).filter((x) => x.sessionId === started.sessionId).length === 1)
+    assert.ok(stored, 'the started session is not briefed exactly once in briefs.json')
+    const [brief] = findBriefs(w.home).filter((x) => x.sessionId === started.sessionId)
+    assert.deepEqual([brief.purpose, brief.scope], [on.title + '\n' + on.message, ''])
+    await free(w, started.sessionId)
+
+    await setSuperviseAll(w, p, false)
+    const plain = await okCall(p.client, TOOL.sessionStart, args())
+    assert.equal(WD.superviseAll.supervised in plain, false, 'the built-in answered supervised: ' + JSON.stringify(plain))
+    assert.equal((await wd(p, WD.tool.brief, { sessionId: plain.sessionId, purpose: WD.purpose(tok('late')) })).ok, true, 'the built-in start was briefed')
+    await free(w, plain.sessionId)
+
+    await setSuperviseAll(w, p, true)
   })
 
   row(sdk, 'WD-L02', 'EP (brief: who, what)', 'only the manager may brief; an empty purpose and a second brief are refused; a later manager replaces an earlier manager\'s brief', async (t) => {
