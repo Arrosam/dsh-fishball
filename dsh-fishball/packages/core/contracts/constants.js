@@ -293,6 +293,8 @@ export const MCP = Object.freeze({
     sessionsList: 'sessions_list',
     // The connector's listing tools for session_start's `folder` (a workspaceId), `model` and `preset`.
     workspacesList: 'workspaces_list',
+    // DSH-WORKSPACE-CREATE: DSH creates a workspace inside its DSH workspace folder (<Documents>/deepseek-harness).
+    workspaceCreate: 'workspace_create',
     modelsList: 'models_list',
     presetsList: 'presets_list',
     sessionStart: 'session_start',

@@ -87,6 +87,8 @@ export function createHandlers({ pairs, mailbox, managed, manageWork, checkCurre
     },
     // DISCOVERY-TOOLS: this DSH's choices for session_start, not a session's data, so no session table.
     [TOOL.workspacesList]: async () => ok({ workspaces: await workspaces.list() }),
+    // DSH-WORKSPACE-CREATE: a DSH-wide create, not a session's, so no session table; the range check is the domain's.
+    [TOOL.workspaceCreate]: async (args) => ok(await workspaces.create(args)),
     [TOOL.modelsList]: async () => ok(await models.list()),
     [TOOL.presetsList]: async () => ok({ presets: await presets.list() }),
     // The start and its manage are start.js's, shared with dshConnectorSessions.start. A tool

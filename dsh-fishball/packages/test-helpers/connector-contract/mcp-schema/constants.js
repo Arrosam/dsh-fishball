@@ -247,6 +247,8 @@ export const INSUFFICIENT_SCOPE_REASON = Object.freeze({ notPaired: 'not-paired'
 export const TOOL = Object.freeze({
   sessionsList: 'sessions_list',
   workspacesList: 'workspaces_list',
+  // DSH-WORKSPACE-CREATE (the owner, 2026-12-10): DSH creates a workspace inside the DSH workspace folder.
+  workspaceCreate: 'workspace_create',
   modelsList: 'models_list',
   presetsList: 'presets_list',
   sessionStart: 'session_start',

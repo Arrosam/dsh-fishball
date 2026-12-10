@@ -44,7 +44,7 @@ domain's operation codes, payload vocabularies and payload bounds are this modul
 
 ## Tools (`TOOLS`, in `tools/list` order)
 
-`sessions_list`, `workspaces_list`, `models_list`, `presets_list`, `session_start`, `session_message`,
+`sessions_list`, `workspaces_list`, `workspace_create`, `models_list`, `presets_list`, `session_start`, `session_message`,
 `session_redirect`, `session_stop`, `session_read`, `session_release`, `approvals_list`, `approval_answer`, `question_answer`,
 `prompts_list`, `prompt_answer`, `grants_list`, `grant_revoke`, `attachment_put`, `attachment_read`,
 `inbox_poll`, `inbox_ack`, `pair`, `set_name`, `set_access_url`.
@@ -742,6 +742,25 @@ document. It accepts only a token entry made by the settings page's **Pair phone
 that token bind the id as a machine pair named `Fishball Mobile` (or the pair already bound to
 this id), and the answer is `tokenResponse`'s fields plus `client_id`, `name` and `mcp_url`.
 Every other credential is 401 `invalid_client`, counted as a failed credential.
+
+## DSH-WORKSPACE-CREATE amendment (2026-12-10): workspace_create
+
+Additive, the owner's spec of 2026-12-10: an agent has DSH create a workspace, only inside the DSH
+workspace folder, with no approval card and no wait for the user. One full-scope core tool, after
+`workspaces_list`; no other tool changes.
+
+- **The DSH workspace folder** is `<Documents>/deepseek-harness`: the folder
+  dsh-api-workspace-controller makes DSH's first-use workspace in (`default-workspace`), Documents
+  being its config's `documentsDirectory` or the OS's Documents folder.
+- **`workspace_create({path})`** → `{workspace: {workspaceId, title, path, available}, created}`.
+  `path` is an absolute directory strictly inside that folder; a missing folder is made first
+  (recursively). The create is DSH's own `workspaceController.create({path})`, the command DSH's
+  UI calls, so a folder that already is a workspace answers it with `created: false` and the title
+  is DSH's (the folder name). `workspace` has `workspaces_list`'s shape.
+- **Refusals**: a relative path, a path outside the folder or the folder itself (compared with
+  symlinks resolved) is `forbidden`, with a `message` naming the DSH workspace folder; a path that
+  exists and is not a directory is `conflict`; a DSH without the workspace commands or without a
+  Documents folder is `feature-off`; anything else DSH throws is `operation-failed`.
 
 ## Left to a task (not frozen here)
 

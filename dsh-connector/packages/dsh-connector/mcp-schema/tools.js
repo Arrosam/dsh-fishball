@@ -47,6 +47,11 @@ const DEFINITIONS = [
   tool(TOOL.workspacesList, 'List the workspaces registered in this DSH: their workspaceId (pass it as session_start\'s folder), title, absolute path, and whether that directory exists now.',
     object({}),
     success({ workspaces: array(workspaceSummary()) })),
+  // DSH-WORKSPACE-CREATE (the owner, 2026-12-10): DSH's own workspace create, only inside the DSH
+  // workspace folder (<Documents>/deepseek-harness, the folder of DSH's first-use workspace).
+  tool(TOOL.workspaceCreate, 'Have DSH create a workspace for a folder inside the DSH workspace folder (<Documents>/deepseek-harness on the DSH host) and return it; pass its workspaceId as session_start\'s folder. path is an absolute directory strictly inside that folder; a missing folder is made first. Any other path is refused forbidden, and the refusal names the DSH workspace folder. A folder that already is a workspace returns it with created false.',
+    object({ path: string() }),
+    success({ workspace: workspaceSummary(), created: boolean() })),
   tool(TOOL.modelsList, 'List the models this DSH can start a session on now. Pass a model\'s exact model string (provider/model) as session_start\'s model, and optionally one of its reasoningEfforts as reasoningEffort.',
     object({}),
     success({ models: array(modelSummary()), defaultModel: defaultModel(), unavailableProviders: array(unavailableProvider()) })),

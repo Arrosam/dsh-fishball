@@ -205,6 +205,36 @@ export const ANSWER_RULE = Object.freeze({
 })
 
 /**
+ * workspace_create (DSH-WORKSPACE-CREATE, the owner 2026-12-10; dsh-workspace.js). The DSH workspace
+ * is the folder DSH itself keeps its workspaces in: dsh-api-workspace-controller makes its first-use
+ * workspace at `<Documents>/deepseek-harness/default-workspace`, where Documents is its config's
+ * `documentsDirectory` or the OS's Documents folder. DSH does not export that lookup
+ * (`defaultWorkspaceDirectory` is internal to the controller's bundle), so `documentsLookup`
+ * restates its per-platform commands, and `folder` its `deepseek-harness` segment.
+ * - `linuxHomeIsNone`: DSH treats an xdg answer equal to the home directory as "no Documents".
+ * - `conflictCodes`: mkdir's answers for a path that exists but is not a directory.
+ * - `text`: the refusals' own words (connector text and the DSH folder only, never the argument).
+ */
+export const DSH_WORKSPACE = Object.freeze({
+  folder: 'deepseek-harness',
+  documentsLookup: Object.freeze({
+    darwin: Object.freeze(['osascript', Object.freeze(['-e', 'POSIX path of (path to documents folder from user domain without folder creation)'])]),
+    win32: Object.freeze(['powershell.exe', Object.freeze(['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); [Environment]::GetFolderPath([Environment+SpecialFolder]::MyDocuments, [Environment+SpecialFolderOption]::DoNotVerify)'])]),
+    linux: Object.freeze(['xdg-user-dir', Object.freeze(['DOCUMENTS'])]),
+  }),
+  linuxPlatform: 'linux',
+  trailingNewlines: /[\r\n]+$/,
+  missingCode: 'ENOENT',
+  conflictCodes: Object.freeze(['EEXIST', 'ENOTDIR']),
+  parent: '..',
+  text: Object.freeze({
+    notAbsolute: 'path must be an absolute directory on the DSH host.',
+    outside: (root) => `path is outside the DSH workspace. A workspace can only be created strictly inside ${root}.`,
+    notDirectory: 'path exists and is not a directory.',
+  }),
+})
+
+/**
  * Log lines: `logger.warn(LOG.format, line, code)`; never an argument, a reason or a session's text,
  * except `highRiskAllowed`, whose manager's reason is the record of a high-risk approval.
  */

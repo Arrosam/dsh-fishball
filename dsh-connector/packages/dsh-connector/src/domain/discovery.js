@@ -8,12 +8,16 @@
  * SESSION-PRESETS adds DSH's agent presets (`presets_list`, presets.js), the roster session_start's
  * `preset` is checked against.
  *
+ * DSH-WORKSPACE-CREATE adds `workspaces.create` (dsh-workspace.js): DSH's own workspace create,
+ * answered with the same summary as `workspaces_list`.
+ *
  * None is scoped to managed sessions: each describes this DSH, not a session. Whether to scope or
  * hide workspaces per agent is a product decision not taken (see the package README).
  */
 import { REFUSAL } from '../../mcp-schema/index.js'
 import { RefusalError } from '../errors.js'
 import { modelCatalog, modelRoute, reasoningEffortsOf } from '../model-catalog.js'
+import { createDshWorkspace } from './dsh-workspace.js'
 import { isDirectory } from './folder.js'
 import { presetRoster } from './presets.js'
 import { defined } from './support.js'
@@ -34,9 +38,14 @@ export function modelsOf(catalog) {
   }
 }
 
+/** One registry entity as workspaces_list and workspace_create show it. */
+const workspaceSummaryOf = async (workspace) => ({
+  workspaceId: workspace.id, title: workspace.title, path: workspace.path, available: await isDirectory(workspace.path),
+})
+
 /**
- * @param ctx - the row's context (`sessionController`, `workspaceRegistry`)
- * @returns `{models: {list}, workspaces: {list}, presets: {list}}`, the discovery part of C-TOOLS' domain port
+ * @param ctx - the row's context (`sessionController`, `workspaceRegistry`, `workspaceController`)
+ * @returns `{models: {list}, workspaces: {list, create}, presets: {list}}`, the discovery part of C-TOOLS' domain port
  */
 export function createDiscovery(ctx) {
   return Object.freeze({
@@ -49,9 +58,8 @@ export function createDiscovery(ctx) {
       },
     }),
     workspaces: Object.freeze({
-      list: () => Promise.all(ctx.workspaceRegistry.list().map(async (workspace) => ({
-        workspaceId: workspace.id, title: workspace.title, path: workspace.path, available: await isDirectory(workspace.path),
-      }))),
+      list: () => Promise.all(ctx.workspaceRegistry.list().map(workspaceSummaryOf)),
+      create: createDshWorkspace(ctx, workspaceSummaryOf),
     }),
     presets: Object.freeze({ list: () => presetRoster(ctx) }),
   })

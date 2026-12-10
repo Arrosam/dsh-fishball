@@ -112,6 +112,8 @@ export const OPTIONAL_SERVICE = Object.freeze({
   sessionTitle: 'sessionTitle',
   /** DSH's agent preset registry (dsh-web-app's roster): presets_list and session_start's preset (src/domain/presets.js). */
   agentPresets: 'agentPresets',
+  /** DSH's workspace commands (dsh-api-workspace-controller, a dsh-web-app row): workspace_create calls its `create` and reads its first-use folder config (src/domain/dsh-workspace.js). */
+  workspaceController: 'workspaceController',
 })
 
 /**
