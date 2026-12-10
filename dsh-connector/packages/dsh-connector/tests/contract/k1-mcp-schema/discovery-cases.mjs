@@ -25,7 +25,8 @@ export function registerDiscoveryContractCases(sdk) {
     assert.deepEqual([...mod.TOOL_NAMES], [...D.all])
     assert.deepEqual(mod.TOOLS.map((t) => t.name), [...D.all])
     const at = mod.TOOL_NAMES.indexOf(D.after)
-    assert.deepEqual(mod.TOOL_NAMES.slice(at + 1, at + 3), [D.names.workspacesList, D.names.modelsList])
+    // DSH-WORKSPACE-CREATE (2026-12-10) puts workspace_create between the two.
+    assert.deepEqual(mod.TOOL_NAMES.slice(at + 1, at + 4), [D.names.workspacesList, D.workspaceCreate, D.names.modelsList])
   })
   caseTest(sdk, 'DISCOVERY-EP-01', 'declarations', 'the public TOOL declaration names both tools', () => {
     const [, text] = declarationText()

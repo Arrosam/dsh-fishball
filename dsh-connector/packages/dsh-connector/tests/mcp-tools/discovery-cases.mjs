@@ -66,12 +66,12 @@ async function world(t, sdk, outcomes = {}) {
 const callTool = (client, name, args) => client.callTool({ name, ...(args === undefined ? {} : { arguments: args }) })
 
 function partitions(sdk) {
-  caseTest(sdk, ID.ep, 'tools/list (full)', 'a full caller lists workspaces_list and models_list right after sessions_list, then presets_list (SESSION-PRESETS), each with the closed empty input', async (t) => {
+  caseTest(sdk, ID.ep, 'tools/list (full)', 'a full caller lists workspaces_list right after sessions_list, then workspace_create (DSH-WORKSPACE-CREATE), models_list and presets_list (SESSION-PRESETS); the discovery tools each with the closed empty input', async (t) => {
     const { client } = await world(t, sdk)
     const listed = (await client.listTools()).tools
     const names = listed.map((x) => x.name)
     const at = names.indexOf(TOOL.sessionsList)
-    assert.deepEqual(names.slice(at, at + 5), [TOOL.sessionsList, TOOL.workspacesList, TOOL.modelsList, TOOL.presetsList, TOOL.sessionStart])
+    assert.deepEqual(names.slice(at, at + 6), [TOOL.sessionsList, TOOL.workspacesList, TOOL.workspaceCreate, TOOL.modelsList, TOOL.presetsList, TOOL.sessionStart])
     for (const spec of SPECS) {
       const tool = listed.find((x) => x.name === spec.tool)
       assert.deepEqual(tool.inputSchema, D.emptyInput, spec.tool)

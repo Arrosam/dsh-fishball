@@ -6,6 +6,7 @@ import { registerK1Cases } from './cases.mjs'
 import { registerConnToolsContractCases } from './conn-tools-cases.mjs'
 import { registerDiscoveryContractCases } from './discovery-cases.mjs'
 import { registerPresetsContractCases } from './presets-cases.mjs'
+import { registerWorkspaceCreateContractCases } from './workspace-create-cases.mjs'
 import { registerPageUrlContractCases } from './page-url-cases.mjs'
 import { registerReportContractCases } from './report-cases.mjs'
 import { registerRunningSubagentsContractCases } from './running-subagents-cases.mjs'
@@ -24,6 +25,7 @@ forEachVersion((version) => {
   registerConnToolsContractCases(version)
   registerDiscoveryContractCases(version)
   registerPresetsContractCases(version)
+  registerWorkspaceCreateContractCases(version)
   registerPageUrlContractCases(version)
   registerReportContractCases(version)
   registerRunningSubagentsContractCases(version)

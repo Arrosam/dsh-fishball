@@ -8,6 +8,8 @@ import { CORE_TOOLS } from './constants.mjs'
 export const DISCOVERY_TOOLS = Object.freeze({
   /** TOOL member → tool name, as the requirement names them. */
   names: Object.freeze({ modelsList: 'models_list', workspacesList: 'workspaces_list' }),
+  /** DSH-WORKSPACE-CREATE (2026-12-10): listed between workspaces_list and models_list. */
+  workspaceCreate: 'workspace_create',
   /** They follow sessions_list in tools/list order. */
   after: 'sessions_list',
   all: CORE_TOOLS,

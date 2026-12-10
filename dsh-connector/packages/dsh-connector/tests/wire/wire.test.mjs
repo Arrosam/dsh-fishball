@@ -8,6 +8,7 @@ import { registerDiscoveryWireCases } from './discovery-cases.mjs'
 import { registerPresetsWireCases } from './presets-cases.mjs'
 import { registerTaskboardCheckTurnCases } from './taskboard-check-turn-cases.mjs'
 import { registerRunningSubagentsWireCases } from './running-subagents-cases.mjs'
+import { registerWorkspaceCreateWireCases } from './workspace-create-cases.mjs'
 
 forEachVersion((version) => {
   registerWireCases(version)
@@ -17,4 +18,5 @@ forEachVersion((version) => {
   registerPresetsWireCases(version)
   registerTaskboardCheckTurnCases(version)
   registerRunningSubagentsWireCases(version)
+  registerWorkspaceCreateWireCases(version)
 })
