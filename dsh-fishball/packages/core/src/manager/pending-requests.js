@@ -46,7 +46,7 @@
  *   check is still reading, the check sends nothing and waits for that turn's end; if another work
  *   turn ends meanwhile, only the newer check may send.
  */
-import { createIdleWake } from 'fishball-shared/idle-wake'
+import { agentIdle, createIdleWake, onAgentIdle } from 'fishball-shared/idle-wake'
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
 import { WAKE_NOTICE, ageText, wakeNotice } from 'fishball-shared/wake-notice'
 import { MCP, MESSAGE } from '../../contracts/constants.js'
@@ -279,10 +279,10 @@ export function watchPendingRequests({ agentCtx, agent, targets, cards = () => [
     setRepeat = repeat
   }
 
-  // Idle is the agent's own reading: DSH may still read it running right after turn/end, so its idle edge pokes.
-  const wake = createIdleWake({ now, isIdle: () => agent.status === HOST.idle, onDue: (due) => void remind(due).catch((error) => logger?.warn(P.log.notifyFailed, codeOf(error))) })
+  // Idle is the agent's own reading: DSH still reads it running at turn/end, so its idle edge pokes.
+  const wake = createIdleWake({ now, isIdle: () => agentIdle(agent), onDue: (due) => void remind(due).catch((error) => logger?.warn(P.log.notifyFailed, codeOf(error))) })
   agentCtx.effect(() => () => wake.dispose())
-  agentCtx.on(HOST.agentStatus, ({ agent: subject, status }) => { if (subject === agent && status === HOST.idle) wake.poke() })
+  onAgentIdle(agentCtx, agent, () => wake.poke())
 
   agentCtx.on(HOST.sessionEvent, (subject, event) => {
     if (subject !== session) return

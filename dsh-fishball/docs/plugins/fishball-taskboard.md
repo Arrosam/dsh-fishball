@@ -578,7 +578,7 @@ Both are additive fields of the persisted `wakes` map and change no timing. The 
 wake only when something actually changed (a new report, a status change), and otherwise to stay silent.
 
 The owner's instructions (Reopen, Send back) are first delivered as a wake without waiting for a new
-settled stop or the gap. Approve and Drop are information only; an Approve notice is delivered once.
+settled stop. Approve and Drop are information only; an Approve notice is delivered once.
 Retries use the same dedupe key and text: after a failed delivery the board retries on its own timer,
 5 s doubling to a 5-minute cap (`SCHEDULE.notifyRetry`), until core accepts it. Before its first
 delivery attempt a reserved wake drops each cause that no longer stands (a task closed, an owner
@@ -588,7 +588,7 @@ return handling.
 
 ## 6. Removed routine settings
 
-There are no routines, wake limits, durations or expiries; the only spacing is §5's minimum gap.
+There are no routines, wake limits, durations or expiries; there is no spacing: a wake fires as soon as Fishball is idle (§5).
 
 ## 7. Auto-update model: the step judge
 

@@ -7,8 +7,8 @@
  * The rule (the owner, 2026-12-10: "不应该是回合结束 30s 后这种固定的机制…只要会话是 idle 状态就发出";
  * docs/design/wake-idle-trigger): a requested wake fires as soon as Fishball is idle, that is
  * - no turn is open: a `turnEnded(at)` came after the latest `turnStarted()`, and
- * - the caller's `isIdle()` agrees (the manager agent reads `idle`: DSH may still read it running right
- *   after turn/end, so the caller `poke()`s on the agent's idle edge).
+ * - the caller's `isIdle()` agrees (`agentIdle`: the manager agent reads `idle`; DSH still reads it running
+ *   at turn/end, so the caller `poke()`s on the agent's idle edge, `onAgentIdle`).
  * There is no fixed wait after a turn: the default gap is none. A caller whose own setting is a wait
  * passes it as `gapMs` (only the heartbeat: the owner's interval, measured from the turn end it names).
  * Each `turnStarted()` withdraws the firing and each `turnEnded(at)` arms it again, so a wake never
@@ -26,7 +26,23 @@
 export const IDLE_WAKE = Object.freeze({
   /** No wait after a turn: a persistent wake fires as soon as Fishball is idle (the owner, 2026-12-10). */
   gapMs: 0,
+  /** DSH's agent state event (`{agent, status}`) and its idle status: the explicit idle reading. */
+  statusEvent: 'agent/status',
+  idle: 'idle',
 })
+
+/**
+ * Whether the manager agent reads idle. DSH appends turn/end while the agent still reads running and
+ * switches it to idle just after, so at turn/end this is always false; its idle edge follows at once
+ * (onAgentIdle). The status also reads idle during maintenance (compaction): a wake sent then is queued
+ * by core's followup and runs when the maintenance ends, never inside a turn.
+ */
+export const agentIdle = (agent) => agent?.status === IDLE_WAKE.idle
+
+/** Call `listener` on each idle edge of `agent` (the `poke()` every caller of a status-reading `isIdle` needs). */
+export function onAgentIdle(agentCtx, agent, listener) {
+  agentCtx.on(IDLE_WAKE.statusEvent, ({ agent: subject, status }) => { if (subject === agent && status === IDLE_WAKE.idle) listener() })
+}
 
 /** When a wake requested after a turn that ended at `endedAt` is due (at once without a gap). */
 export const idleDueAt = (endedAt, gapMs) => endedAt + gapMs
@@ -95,7 +111,9 @@ export function createIdleWake({ onDue, gapMs = IDLE_WAKE.gapMs, isIdle = () => 
     /** Whether Fishball is idle now: no turn open since the latest turn end (and its gap, if any), `isIdle()`. */
     quiet,
     /** The caller's idle reading may have changed (the agent's idle edge): fire a request already due. */
-    poke() { if (timer === undefined && waiting() && now() >= idleDueAt(endedAt, gapMs)) fire() },
+    // Waiting with no timer pending means its timer already fired (arm sets one whenever waiting holds), so the
+    // wake is due: no clock comparison, which a wall clock set back between turn/end and the idle edge would fail.
+    poke() { if (timer === undefined && waiting()) fire() },
     dispose() { disposed = true; request = undefined; clear() },
   })
 }

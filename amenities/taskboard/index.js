@@ -4,7 +4,7 @@
  * scheduler only while a compatible `fishballInstance` is bound. Its browser half is client.js.
  */
 import { defineDomain } from '@deepseek-ai/dsh-storage-domain'
-import { createIdleWake } from 'fishball-shared/idle-wake'
+import { agentIdle, createIdleWake, onAgentIdle } from 'fishball-shared/idle-wake'
 import { followInstance, reportCoreMissing } from 'fishball-shared/instance-follower'
 import { END_REASON } from './src/constants/closes.js'
 import { HOST, NAMESPACE } from './src/constants/host.js'
@@ -90,7 +90,7 @@ export async function apply(ctx, config) {
      * trigger every persistent wake uses (the owner, 2026-12-09; docs/design/wake-unified): as soon as
      * Fishball is idle after its latest turn, with no fixed wait (the owner, 2026-12-10; docs/design/wake-idle-trigger).
      */
-    const idleWake = createIdleWake({ now, isIdle: () => live?.status === HOST.idle, onDue: (due) => void stopped(due).catch((error) => logger.warn(LOG.notifyFailed, error?.code ?? error?.message)) })
+    const idleWake = createIdleWake({ now, isIdle: () => agentIdle(live), onDue: (due) => void stopped(due).catch((error) => logger.warn(LOG.notifyFailed, error?.code ?? error?.message)) })
     disposers.push(() => { disposed = true; idleWake.dispose() })
     const deliverable = (doc) => doc.paused === null && live?.status === HOST.idle
     const sessions = createSessions({
@@ -199,9 +199,8 @@ export async function apply(ctx, config) {
         // idle after it still ends in an evaluation, so a wake reserved before it is handed off (mayHandOff, scheduler.js).
         idleWake.request(canRepeatAfter(event) ? agent.session.id + TEXT.keySeparator + event.seq : undefined)
       })
-      agentCtx.on(HOST.agentStatus, ({ agent: subject, status }) => {
-        if (subject !== agent || status !== HOST.idle) return
-        // The agent may still read running right after turn/end: a stop already due goes on this idle edge.
+      onAgentIdle(agentCtx, agent, () => {
+        // The agent still reads running at turn/end: a stop already due goes on this idle edge.
         idleWake.poke()
         void scheduler.evaluate()
       })
