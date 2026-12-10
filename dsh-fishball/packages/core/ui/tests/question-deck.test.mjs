@@ -9,7 +9,9 @@
  * refusal reply × language; equivalence partitions (EP) for titles, image markers and storage; boundary
  * values (BVA) for the pile count (0, 1, 99, 100), the pairing width (471/472 for the 440px content rule,
  * 599/600 for narrow), the behind-card caps and blank text; state transitions (ST) for open/close, arrivals,
- * capture, send, refusal, staleness and returned answers. The hit-area rows (R6) probe Chromium's
+ * capture, send, refusal, staleness and returned answers; for the window height, EP of its re-measure triggers, BVA of
+ * the distance around the clamp at 0 and the rounding, a DT of the reference top, and ST of open → move → event and
+ * close → reopen. The hit-area rows (R6) probe Chromium's
  * elementFromPoint beside, above and on each back tab and move the real pointer there.
  */
 import assert from 'node:assert/strict'
@@ -389,6 +391,236 @@ deckCase('DECK-GEOM-01', 'sheet height', 'R5: section.fb-deck-sheet is as tall a
   assert.ok(g.sheet && g.scroll, 'sheet and scroll ancestor: ' + show(g))
   const expected = g.root.top - g.scroll.top
   assert.ok(Math.abs(g.sheet.height - expected) <= GEOM.epsilon, 'sheet ' + g.sheet.height + ' vs ' + expected)
+})
+
+// ============================================================================ R5 the window height (design v5 ①, v4 ④)
+// Contract: while open, the <section> sheet's inline height is max(0, round(root.top − scrollArea.top)) px, the
+// scroll area being the root's closest [data-conversation-scroll] ancestor (reference top 0 without one).
+// Measured on mount; re-measured on a root resize, a scroll-area resize, window 'resize' and a scroll event on
+// the scroll area (the seat can move without any size change: DSH clamps scrollTop after the window opened).
+// After the window closes, scroll events on the scroll area reach nothing.
+/** The rows' own numbers (CSS px / ms). */
+const HEIGHT = Object.freeze({
+  /** A move of the seat that changes no size. */
+  move: 40,
+  /** A resize step of the scroll area or the root. */
+  step: 24,
+  /** The field defect: the seat sat 1688 − 1380 = 308px higher on reopen, then moved down without a size change. */
+  raise: 308,
+  /** How far the column is pushed down the page in the reference-top rows. */
+  pageOffset: 37,
+  /** How long a row waits to show that nothing re-measured (several frames). */
+  quietMs: 250,
+  /** The column's content in the real-scroll row: this many column heights, so it overflows. */
+  overflow: 3,
+  /** How long a row waits for a re-measure. */
+  budgetMs: 3000,
+})
+
+/**
+ * Page-side, installed before the deck opens: measures the window height against the contract, moves the
+ * composer seat without resizing anything (position: relative; top), fires the triggers, and records the
+ * scroll listeners the scroll area holds (added, removed, or aborted through their signal).
+ */
+const HEIGHT_PROBE = String(function installHeightProbe(spec, hooks, step) {
+  const area = document.getElementById(spec.ids.scroll)
+  const seat = document.getElementById(spec.ids.composer)
+  const listeners = []
+  const capture = (o) => (typeof o === 'boolean' ? o : !!o?.capture)
+  const drop = (fn, c) => { const i = listeners.findIndex((r) => r.fn === fn && r.capture === c); if (i >= 0) listeners.splice(i, 1) }
+  const add = area.addEventListener.bind(area)
+  const remove = area.removeEventListener.bind(area)
+  area.addEventListener = (type, fn, o) => {
+    add(type, fn, o)
+    if (type !== 'scroll' || listeners.some((r) => r.fn === fn && r.capture === capture(o))) return
+    listeners.push({ fn, capture: capture(o) })
+    o?.signal?.addEventListener('abort', () => drop(fn, capture(o)))
+  }
+  area.removeEventListener = (type, fn, o) => { remove(type, fn, o); if (type === 'scroll') drop(fn, capture(o)) }
+  const root = () => document.querySelector(hooks.deck)
+  const measure = () => {
+    const r = root()
+    if (!r) return null
+    const ref = r.closest('[data-conversation-scroll]')
+    const raw = r.getBoundingClientRect().top - (ref ? ref.getBoundingClientRect().top : 0)
+    return { inline: r.querySelector(hooks.sheet)?.style.height ?? null, raw, expected: Math.max(0, Math.round(raw)) + 'px' }
+  }
+  const grow = (el, prop) => { el.style[prop] = (el.getBoundingClientRect().height + step) + 'px' }
+  window.heightProbe = {
+    measure,
+    listeners: () => listeners.length,
+    /** Move the seat (no size change, no event) so that root.top − reference top = distance; answers the new distance. */
+    place(distance) {
+      const now = measure().raw
+      seat.style.position = 'relative'
+      seat.style.top = ((parseFloat(seat.style.top) || 0) + distance - now) + 'px'
+      return measure().raw
+    },
+    /** Shift the seat by dy (no size change, no event); works while the window is closed too. */
+    shift(dy) { seat.style.position = 'relative'; seat.style.top = ((parseFloat(seat.style.top) || 0) + dy) + 'px' },
+    fire: {
+      scroll: () => area.dispatchEvent(new Event('scroll')),
+      windowResize: () => window.dispatchEvent(new Event('resize')),
+      areaResize: () => grow(area, 'height'),
+      rootResize: () => grow(root(), 'minHeight'),
+    },
+  }
+})
+/** A fresh page with the height probe installed, then `before(d)` (page set-up), showing `n` cards in the closed pile. */
+async function heightPage(t, { before, n = 2, ...options } = {}) {
+  const d = await live.open(t, options)
+  await d.run('(' + HEIGHT_PROBE + ')(' + show(d.spec) + ',' + show(HOOK) + ',' + HEIGHT.step + '), true')
+  if (before) await before(d)
+  await d.deliver(deckFrame(freeCards(n, 'FBTEST-HEIGHT')))
+  return d
+}
+/** heightPage, then the deck opened from the pile. */
+async function heightDeck(t, options) {
+  const d = await heightPage(t, options)
+  await d.openDeck()
+  return d
+}
+const measure = (d) => d.run('heightProbe.measure()')
+const place = async (d, distance) => { const raw = await d.run('heightProbe.place(' + distance + ')'); await d.settle(); return raw }
+const fire = async (d, trigger) => { await d.run('heightProbe.fire.' + trigger + '(), true'); await d.settle() }
+/** Wait for the inline height to agree with the contract; answers the last measurement. */
+async function untilMeasured(d) {
+  const end = Date.now() + HEIGHT.budgetMs
+  let m = await measure(d)
+  while (m && m.inline !== m.expected && Date.now() < end) { await sleep(30); m = await measure(d) }
+  return m
+}
+/** Assert the window shows the contract's height now (after waiting for it). */
+async function assertMeasured(d, note) {
+  const m = await untilMeasured(d)
+  assert.ok(m, note + ': the window is open')
+  assert.equal(m.inline, m.expected, note + ': ' + show(m))
+  return m
+}
+/** Assert the inline height stays `inline` over the quiet period (no re-measure without an event). */
+async function assertStays(d, inline, note) {
+  await sleep(HEIGHT.quietMs)
+  const m = await measure(d)
+  assert.equal(m.inline, inline, note + ': ' + show(m))
+  return m
+}
+
+deckCase('DECK-HEIGHT-ST-01', 'open', 'R5 height: on open the sheet\'s inline height is round(root.top − scroll area top) px', async (t) => {
+  const d = await heightDeck(t)
+  const m = await assertMeasured(d, 'measured on mount')
+  assert.ok(m.raw > 0, 'precondition: the seat is below the scroll area top: ' + show(m))
+  assert.deepEqual(await d.errors(), [])
+})
+
+// The triggers (EP) after a move that changed no size, and the move with no event at all (the boundary).
+const TRIGGERS = Object.freeze([
+  ['scroll event on the scroll area', 'scroll'],
+  ['window resize', 'windowResize'],
+  ['scroll-area resize', 'areaResize'],
+  ['root resize', 'rootResize'],
+])
+for (const [row, trigger] of TRIGGERS) {
+  deckCase('DECK-HEIGHT-ST-02', row, 'R5 height: the seat moves up ' + HEIGHT.move + 'px without a size change → the height stays stale; then a ' + row + ' → re-measured', async (t) => {
+    const d = await heightDeck(t)
+    const before = await assertMeasured(d, 'on open')
+    await place(d, before.raw - HEIGHT.move)
+    const stale = await assertStays(d, before.inline, 'a move alone does not re-measure')
+    assert.notEqual(stale.expected, before.inline, 'precondition: the move changed the contract height: ' + show(stale))
+    await fire(d, trigger)
+    const after = await assertMeasured(d, 'after the ' + row)
+    assert.notEqual(after.inline, before.inline, 'the height changed')
+    assert.deepEqual(await d.errors(), [])
+  })
+}
+
+deckCase('DECK-HEIGHT-ST-03', 'no move', 'R5 height: a scroll event without any move or size change leaves the height as it was', async (t) => {
+  const d = await heightDeck(t)
+  const before = await assertMeasured(d, 'on open')
+  await fire(d, 'scroll')
+  await assertStays(d, before.inline, 'same geometry, same height')
+  assert.equal((await measure(d)).expected, before.inline)
+})
+
+// BVA of the distance around the clamp at 0 and the rounding: distance → px.
+const DISTANCES = Object.freeze([[-HEIGHT.move, 0], [-1, 0], [-0.25, 0], [0, 0], [0.25, 0], [0.75, 1], [1, 1], [HEIGHT.move + 0.25, HEIGHT.move], [HEIGHT.move + 0.75, HEIGHT.move + 1]])
+for (const [distance, px] of DISTANCES) {
+  deckCase('DECK-HEIGHT-BVA-01', 'distance ' + distance, 'R5 height: root.top − scroll area top = ' + distance + 'px, then a scroll event → ' + px + 'px (rounded, never negative)', async (t) => {
+    const d = await heightDeck(t)
+    await assertMeasured(d, 'on open')
+    const raw = await place(d, distance)
+    assert.equal(raw, distance, 'precondition: the seat sits at the distance')
+    await fire(d, 'scroll')
+    const m = await assertMeasured(d, 'after the scroll event')
+    assert.equal(m.inline, px + 'px')
+  })
+}
+
+deckCase('DECK-HEIGHT-BVA-02', 'clamped on open', 'R5 height: the seat is already above the scroll area top when the window opens → 0px', async (t) => {
+  // The seat is lifted by the whole column plus a step: whatever the layout, its top is above the column's.
+  const d = await heightDeck(t, { before: (x) => x.run('heightProbe.shift(-' + (x.spec.height + HEIGHT.step) + '), true') })
+  const m = await assertMeasured(d, 'on open')
+  assert.ok(m.raw < 0, 'precondition: root above the scroll area: ' + show(m))
+  assert.equal(m.inline, '0px')
+})
+
+// DT: the reference top — the closest [data-conversation-scroll] ancestor's top, or 0 without one — with the
+// column pushed down the page so the two differ.
+for (const [row, ancestor] of [['scroll ancestor', true], ['no scroll ancestor', false]]) {
+  deckCase('DECK-HEIGHT-DT-01', row, 'R5 height: with the column ' + HEIGHT.pageOffset + 'px down the page and ' + (ancestor ? 'a' : 'no') + ' [data-conversation-scroll] ancestor, the reference top is ' + (ancestor ? 'that ancestor\'s top' : '0'), async (t) => {
+    const d = await heightDeck(t, { before: (x) => x.run('(() => { document.body.style.paddingTop = ' + show(HEIGHT.pageOffset + 'px') + '; ' + (ancestor ? '' : 'document.querySelector("[data-conversation-scroll]").removeAttribute("data-conversation-scroll"); ') + 'return true })()') })
+    const m = await assertMeasured(d, 'on open')
+    const top = await d.run('document.querySelector(' + show(HOOK.deck) + ').getBoundingClientRect().top')
+    const scrollTop = await d.run('document.getElementById(' + show(d.spec.ids.scroll) + ').getBoundingClientRect().top')
+    assert.equal(scrollTop, HEIGHT.pageOffset, 'precondition: the column starts ' + HEIGHT.pageOffset + 'px down')
+    assert.equal(m.inline, Math.max(0, Math.round(ancestor ? top - scrollTop : top)) + 'px')
+  })
+}
+
+deckCase('DECK-HEIGHT-ST-04', 'real scroll', 'R5 height: in an overflowing conversation, scrolling the scroll area (a real scrollTop change and its scroll event) re-measures', async (t) => {
+  const d = await heightDeck(t, { before: async (x) => {
+    await x.run('(() => { const a = document.getElementById(' + show(x.spec.ids.scroll) + '); document.getElementById(' + show(x.spec.ids.transcript) + ').style.minHeight = (a.clientHeight * ' + HEIGHT.overflow + ') + "px"; a.scrollTop = a.scrollHeight; return true })()')
+  } })
+  const before = await assertMeasured(d, 'on open at the bottom')
+  await d.run('(() => { const a = document.getElementById(' + show(d.spec.ids.scroll) + '); a.scrollTop -= ' + HEIGHT.move + '; return true })()')
+  await d.settle()
+  const after = await assertMeasured(d, 'after scrolling up ' + HEIGHT.move + 'px')
+  assert.notEqual(after.inline, before.inline, 'the seat moved down and the height followed: ' + show({ before, after }))
+})
+
+deckCase('DECK-HEIGHT-ST-05', 'field reopen', 'R5 height (the field defect): open → close ⌄ → a draft in DSH\'s composer, the seat ' + HEIGHT.raise + 'px higher → reopen: measured there; the seat moves back down without a size change and a scroll event arrives → corrected to the first height', async (t) => {
+  const d = await heightDeck(t)
+  const first = await assertMeasured(d, 'first open')
+  assert.ok(first.raw > HEIGHT.raise, 'precondition: room for the raise: ' + show(first))
+  await d.clickOn(HOOK.close)
+  assert.equal((await until(d, (x) => x.deck === null)).deck, null, 'closed')
+  await d.run('(() => { const a = document.querySelector("[data-fbtest-default-composer] textarea"); a.focus(); return true })()')
+  await d.tab.type('FBTEST draft in DSH composer')
+  await d.run('heightProbe.shift(-' + HEIGHT.raise + '), true')
+  await d.openDeck()
+  const reopened = await assertMeasured(d, 'reopened with the seat higher')
+  assert.notEqual(reopened.inline, first.inline, 'measured anew on reopen, not the first height')
+  await d.run('heightProbe.shift(' + HEIGHT.raise + '), true')
+  await d.settle()
+  await assertStays(d, reopened.inline, 'the move down alone changes nothing')
+  await fire(d, 'scroll')
+  const corrected = await assertMeasured(d, 'after the scroll event')
+  assert.equal(corrected.inline, first.inline, 'back to the first height')
+  assert.deepEqual(await d.errors(), [])
+})
+
+deckCase('DECK-HEIGHT-ST-06', 'unmount', 'R5 height: open adds a scroll listener on the scroll area; close ⌄ removes it, and later moves and scroll events raise no error', async (t) => {
+  const d = await heightPage(t)
+  const baseline = await d.run('heightProbe.listeners()')
+  await d.openDeck()
+  assert.ok(await d.run('heightProbe.listeners()') > baseline, 'open: a scroll listener on the scroll area')
+  await d.clickOn(HOOK.close)
+  assert.equal((await until(d, (x) => x.deck === null)).deck, null, 'closed')
+  assert.equal(await d.run('heightProbe.listeners()'), baseline, 'close: the scroll listener is gone')
+  await d.run('heightProbe.shift(-' + HEIGHT.move + '), true')
+  await fire(d, 'scroll')
+  await sleep(HEIGHT.quietMs)
+  assert.equal(await measure(d), null, 'no window')
+  assert.deepEqual(await d.errors(), [])
 })
 
 // ============================================================================ R6 the hit area
