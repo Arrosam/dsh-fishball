@@ -270,10 +270,8 @@ const LEGACY_BACKUP = Object.freeze({ folder: 'history', backup: 'backup' })
 
 /** One profile home; boot() starts one process over it. */
 export class Rig {
-  /** operational: DSH's session projection registry the coordinator compares state with at the hand-off (absent: none). */
-  static async create({ events = LOG().events, header = LOG().header, pointer = true, operational } = {}) {
+  static async create({ events = LOG().events, header = LOG().header, pointer = true } = {}) {
     const rig = new Rig()
-    rig.operational = operational
     rig.root = temps.make(RIG.prefix)
     rig.directory = path.join(rig.root, RIG.fishball)
     rig.pointerFile = path.join(rig.directory, RIG.pointer)
@@ -359,8 +357,6 @@ export class Rig {
     proc.rotation = M.rotation.createRotation({
       files, durable: durableFiles, store: this.store, manager, registry, fence, query: proc.query,
       projections: () => [],
-      // DSH's session projection registry for the hand-off's operational-state check (§2.10 round 4); none by default
-      operational: () => this.operational,
       enabled: (live) => { enabledCalls.push(live?.id); this.note('enabled'); return enabled(live, proc) },
       newId: (...args) => this.newId(...args), now: () => this.now(), logger: log.logger,
       faults: async (arg) => { faultLog.push(plain(arg)); this.note('fault:' + arg?.point + ':' + arg?.phase); await faults?.(arg) },
