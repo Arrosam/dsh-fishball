@@ -24,12 +24,11 @@ const sameJournal = (a, b) => a?.generation === b?.generation && a?.state === b?
 const defaultId = (prefix) => (prefix === undefined ? newManagerSessionId() : prefix + randomUUID())
 
 /**
- * `thresholdBytes()`: the stored-log size above which an attempt switches (history/config.js HISTORY_SIZE).
  * `backoffMs` (test-only override of HISTORY.rotation.retry.backoffMs): the pause after an attempt that did not publish;
  * `recoverBackoffMs` (test-only override of HISTORY.rotation.recover.backoffMs): recover()'s pause after a busy lock.
  */
 export function createRotation(deps) {
-  const { files, store, manager, registry, enabled, thresholdBytes, logger, faults, fence } = deps
+  const { files, store, manager, registry, enabled, logger, faults, fence } = deps
   const now = deps.now ?? Date.now
   const backoffMs = deps.backoffMs ?? RETRY.backoffMs
   const recoverBackoffMs = deps.recoverBackoffMs ?? RECOVER.backoffMs
@@ -148,10 +147,6 @@ export function createRotation(deps) {
     // (core reloaded while this job waits) or in another one must not wait for it.
     await live.whenIdle()
     const events = await store.readCold(source)
-    // HISTORY-SIZE (owner, 2026-12-09): only a stored log larger than the threshold switches; a smaller one stays the
-    // manager, and the next completed compaction asks again. Read after readCold's flush, so the size covers the
-    // compaction; a size DSH does not report is not larger.
-    if (!((await store.stat(source))?.sizeBytes > thresholdBytes())) return
     const covered = await steps.coverageOf(source, events)
     if (covered === undefined) return
     const base = { version: HISTORY.journalVersion, sourceSessionId: source, trigger: { compactionId: covered.boundary.compactionId, endSeq: covered.boundary.endSeq } }

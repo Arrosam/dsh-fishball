@@ -19,8 +19,6 @@
  * The page restates the defaults (client.settings.js `SHARED.noticeJournal`; a browser chunk cannot
  * import this module): keep them in step.
  */
-import { wholeSetting } from '../settings/whole.js'
-
 export const NOTICE_JOURNAL = Object.freeze({
   setting: 'noticeJournal',
   defaults: Object.freeze({ keys: 10_000, slackPercent: 25, maxMiB: 128 }),
@@ -29,7 +27,8 @@ export const NOTICE_JOURNAL = Object.freeze({
   bytesPerMiB: 1024 * 1024,
 })
 
-const whole = (raw, key) => wholeSetting(raw, key, NOTICE_JOURNAL)
+const { defaults: DEFAULTS, bounds: BOUNDS } = NOTICE_JOURNAL
+const whole = (raw, key) => (Number.isSafeInteger(raw?.[key]) && raw[key] >= BOUNDS[key] ? raw[key] : DEFAULTS[key])
 
 /**
  * Check the raw settings at this boundary: anything absent or out of bounds reads as its default, the

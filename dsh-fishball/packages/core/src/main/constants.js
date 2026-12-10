@@ -11,12 +11,9 @@ import { PENDING_REQUESTS } from '../manager/pending-requests.js'
 import { HIGH_RISK } from '../asks/high-risk.js'
 import { TOOL_TEXT } from '../bridge/constants.js'
 import { NOTICE_JOURNAL } from '../manager/journal-limits.js'
-import { HISTORY_SIZE } from '../history/config.js'
 
 /** A group's dotted setting names (`WAKE.setting`, `TOOL_TEXT.setting`) as the nested key paths `valueAt` reads. */
 const pathsOf = (setting) => Object.freeze(Object.fromEntries(Object.entries(setting).map(([key, dotted]) => [key, Object.freeze(dotted.split('.'))])))
-/** A group's fields under its one setting (`NOTICE_JOURNAL`, `HISTORY_SIZE`), one nested path per field of its defaults. */
-const groupPaths = ({ setting, defaults }) => Object.freeze(Object.fromEntries(Object.keys(defaults).map((key) => [key, Object.freeze([setting, key])])))
 
 export const MAIN = Object.freeze({
   /** The row id and Cordis plugin name: also its settings namespace (SETTINGS.namespace, FISHBALL_MODEL). */
@@ -60,9 +57,7 @@ export const MAIN = Object.freeze({
     /** SEC-M1: the bounds on a target's own tool text (`TOOL_TEXT.setting`'s dotted names). */
     toolText: pathsOf(TOOL_TEXT.setting),
     /** NOTICE-JOURNAL: the notify journal's limits, one nested path per field (manager/journal-limits.js). */
-    noticeJournal: groupPaths(NOTICE_JOURNAL),
-    /** HISTORY-SIZE: the size above which a compaction switches the manager (history/config.js). */
-    historyTrim: groupPaths(HISTORY_SIZE),
+    noticeJournal: Object.freeze(Object.fromEntries(Object.keys(NOTICE_JOURNAL.defaults).map((key) => [key, Object.freeze([NOTICE_JOURNAL.setting, key])]))),
   }),
   /** DSH settings' path op that writes the generated id into `identity.id` (identity.js saveGeneratedId). */
   settingsOp: 'set',
