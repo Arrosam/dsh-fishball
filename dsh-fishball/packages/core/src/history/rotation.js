@@ -57,16 +57,7 @@ export function createRotation(deps) {
    * (start-up recovery quiesces nothing).
    */
   const settleWith = (journal, failure, quiesce) => settle({
-    files, writer, logger,
-    flip: (current, why) => steps.flip(current, why, quiesce),
-    // The pointer names the source after publication: something else moved it (or a flip crashed after its switch).
-    // Under the quiesce, so a live manager left on the successor follows the disk when it ends; then everything has
-    // followed the disk and no new rotation starts in this process (§2.10 I5).
-    back: async (current, why) => {
-      const settled = await quiesce(() => steps.back(current, why))
-      stop(CODE.pointerMoved)
-      return settled
-    },
+    files, writer, logger, flip: (current, why) => steps.flip(current, why, quiesce), back: (current, why) => steps.back(current, why),
   }, journal, failure)
   const quiesceManager = (fn) => manager.quiesce(fn)
 
@@ -89,9 +80,6 @@ export function createRotation(deps) {
     }
     const journal = await files.readJournal(stale.generation)
     const settled = await settleWith(journal, { code, at: journal.state }, quiesceManager)
-    // A compare-and-swap that found another pointer (§2.10 I2, I5): nothing more starts in this process.
-    if (error?.reason === HISTORY.rotation.moved) stop(code)
-    return settled
     // A compare-and-swap that found another pointer (§2.10 I2, I5): nothing more starts in this process.
     if (error?.reason === HISTORY.rotation.moved) stop(code)
     return settled
@@ -139,7 +127,7 @@ export function createRotation(deps) {
   }
 
   /** One job under the process lock: settle first (in-process the manager may be live), then the table or a new generation. */
-    if (closed || latest?.state === STATE.paused) return
+  const job = () => fence.exclusive(async () => {
     if (closed || searchOff) return
     const latest = await settleWith(await files.latestJournal(), undefined, quiesceManager)
     if (latest?.state === STATE.paused) return
@@ -156,7 +144,7 @@ export function createRotation(deps) {
           // A lease kept past the fence lives only within its job (§2.8 layer 1): a job that stops
           // before cleanup (a halt, a pause, a crash) gives it back.
           try { await job() } finally { await steps.releaseAll() }
-          stop(codeOf(error.error))
+        }
       } catch (error) {
         if (error instanceof Crash) {
           closed = true
@@ -184,9 +172,6 @@ export function createRotation(deps) {
     } else if (armed?.sessionId === live.id && settles(event)) {
       armed = undefined
       notice()
-  // The manager followed chat.json back to the source by itself (§2.10 I5): a job moves the references after it.
-  manager.onMoved?.(() => notice())
-
     }
   }
 
