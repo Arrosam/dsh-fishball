@@ -1,99 +1,130 @@
 /**
  * Oracle values of fishball-shared's `./idle-wake` cases. Sources, never idle-wake.js's code:
  * - IW-R, the owner's rule of 2026-12-09 ("所有的持续唤醒功能应该都走同一套逻辑，复用一样的代码"), relayed
- *   by the lead with the design doc docs/design/wake-unified and the module's public API:
- *   IDLE_WAKE = frozen {gapMs: 30000}; idleDueAt(endedAt, gapMs) → endedAt + gapMs;
- *   createIdleWake({onDue, gapMs = IDLE_WAKE.gapMs, isIdle = () => true, now = Date.now, timers}) →
- *   frozen {turnStarted, turnEnded(at = now()), request(payload), cancel, poke, dispose};
- *   a request fires onDue once, with {payload, dueAt, still}, when a turn has ended and none is open
- *   since, dueAt = latest end + gap has passed (timer delay clamp(dueAt − now, 0, gap): capped at the
- *   gap when the clock was set back) and isIdle() is true; the order of request / turnEnded does not
- *   matter; with no turnEnded nothing fires; turnStarted clears the timer and keeps the request;
- *   elapsed while not idle, the request waits for poke() (no timer pending, a request, no turn open,
- *   now ≥ dueAt, isIdle()); cancel withdraws; nothing fires after dispose; still() is true only while
- *   not disposed, no turn started since that firing, no turn open and isIdle(); the timer handle is
- *   unref'd when it has unref.
- * - The review update (the lead, dd5a24e8): onDue also gets again(): it re-requests the same payload
- *   (fired after the next turn end + gap) unless request() or cancel() was called since that firing;
- *   the controller has quiet(): true iff no turn open, a turn has ended, now() ≥ latest end + gap and
- *   isIdle().
- * - The lead's worked example: a wake accepted at t, a turn t..t+50 s → the next wake not before
- *   t+80 s; a turn ending 29 999 ms ago → no wake yet, at 30 000 ms → the wake.
+ *   by the lead with the design doc docs/design/wake-unified and the module's public API.
+ * - IW-I, the owner's directive of 2026-12-10 ("不应该是回合结束 30s 后这种固定的机制，重新设计，改成只要
+ *   会话是 idle 状态就发出"; docs/design/wake-idle-trigger), relayed by the lead as the behaviour contract:
+ *   IDLE_WAKE = deeply frozen {gapMs: 0}; idleDueAt(endedAt, gapMs) → endedAt + gapMs;
+ *   createIdleWake({onDue, gapMs = IDLE_WAKE.gapMs (0), isIdle = () => true, now = Date.now,
+ *   timers = globalThis}) → frozen {turnStarted, turnEnded(at = now()), request(payload), cancel, quiet,
+ *   poke, dispose}. "Idle" = no turn open (a turnEnded after the latest turnStarted, at least one
+ *   turnEnded) and isIdle(). With the default gap a request plus a turn end (either order) fires onDue
+ *   once on the next timer tick (a zero-delay setTimeout via `timers`, never synchronously inside
+ *   turnEnded / request) when isIdle() is true at that tick; otherwise nothing, and a later poke() fires
+ *   it once isIdle() is true. poke() does nothing while a turn is open, without a request, before any
+ *   turn end, while the zero-delay timer is still pending, or when isIdle() is false. turnStarted()
+ *   withdraws a pending firing and keeps the request; the next turnEnded re-arms it. cancel() and
+ *   dispose() withdraw. A newer request replaces the older. quiet() iff no turn open, a turn has ended
+ *   (and the gap since it passed — at once with gap 0) and isIdle(). onDue gets {payload, dueAt = endedAt
+ *   + gap, still(), again()}: still() true only while no turn started since the firing, not disposed and
+ *   isIdle(); again() re-requests the same payload (fires when next idle) unless request() or cancel()
+ *   was called since that firing, or disposed. A caller-supplied gapMs > 0 (the heartbeat's interval)
+ *   still fires at endedAt + gapMs, not before; a set-back clock waits at most gapMs.
+ * - The lead's source update (cb354303): IDLE_WAKE is deeply frozen {gapMs: 0, statusEvent:
+ *   'agent/status', idle: 'idle'}; agentIdle(agent) is agent?.status === 'idle'; onAgentIdle(agentCtx,
+ *   agent, listener) listens on 'agent/status' and calls listener only for that agent with status
+ *   'idle'; poke() no longer compares the clock: once the armed timer has fired, a waiting request fires
+ *   on poke when isIdle(), so a wall clock set back between the turn end and the idle edge does not block
+ *   it (with a caller gap, poke still does nothing while that gap's timer is pending).
  *
  * Steps are the world's script (world.mjs). Times are ms after T0. A fire is [payload, at, dueAt].
  */
 
 /** IW-R: the exports the users import. */
-export const EXPORTS = Object.freeze(['IDLE_WAKE', 'idleDueAt', 'createIdleWake'])
-/** IW-R: IDLE_WAKE, exactly (the owner's board gap of 2026-12-05). */
-export const IDLE_WAKE_VALUE = Object.freeze({ gapMs: 30_000 })
+export const EXPORTS = Object.freeze(['IDLE_WAKE', 'idleDueAt', 'createIdleWake', 'agentIdle', 'onAgentIdle'])
+/** IW-I, cb354303: IDLE_WAKE, exactly: no wait after a turn, DSH's agent status event and its idle status. */
+export const IDLE_WAKE_VALUE = Object.freeze({ gapMs: 0, statusEvent: 'agent/status', idle: 'idle' })
 /** IW-R: the controller's methods. */
 export const METHODS = Object.freeze(['turnStarted', 'turnEnded', 'request', 'cancel', 'poke', 'dispose', 'quiet'])
 
 const rows = (list) => Object.freeze(list.map((row) => Object.freeze(row)))
-const GAP = IDLE_WAKE_VALUE.gapMs
+/** IW-I: a caller's own wait (the heartbeat passes its interval); 30 s is just a sample value. */
+const CALLER_GAP = 30_000
 const HOUR = 3_600_000
 const fire = (payload, at, dueAt = at) => [payload, at, dueAt]
 
 /** IW-BVA-02: idleDueAt is the end plus the gap. */
 export const DUE_AT = rows([
-  { label: 'end 0, the board gap', endedAt: 0, gapMs: GAP, expected: GAP },
-  { label: 'an epoch instant, the board gap', endedAt: 1_700_000_000_000, gapMs: GAP, expected: 1_700_000_030_000 },
+  { label: 'end 0, the default gap (0)', endedAt: 0, gapMs: IDLE_WAKE_VALUE.gapMs, expected: 0 },
+  { label: 'an epoch instant, the default gap (0)', endedAt: 1_700_000_000_000, gapMs: 0, expected: 1_700_000_000_000 },
+  { label: 'an epoch instant, a 30 s caller gap', endedAt: 1_700_000_000_000, gapMs: CALLER_GAP, expected: 1_700_000_030_000 },
   { label: 'a 5 s heartbeat interval', endedAt: 1_000, gapMs: 5_000, expected: 6_000 },
-  { label: 'a gap of 0', endedAt: 42, gapMs: 0, expected: 42 },
+  { label: 'a 1 ms gap', endedAt: 42, gapMs: 1, expected: 43 },
 ])
 
-/** IW-BVA-01: the gap measured from the latest turn end, on and beside its edge. */
-export const GAP_EDGES = rows([
+/** IW-BVA-01: the default gap — the next timer tick after the latest turn end, never synchronous. */
+export const NEXT_TICK = rows([
   {
-    label: 'turn ended now, requested: none at 29 999 ms, the wake at 30 000 ms (lead)',
-    steps: [['end', 0], ['request', 'a'], ['advance', GAP - 1], ['count'], ['advance', 1], ['count']],
-    expected: { counts: [0, 1], fires: [fire('a', GAP)] },
+    label: 'turn ended, then requested: nothing inside request(); the wake on the next tick (0 ms later)',
+    steps: [['end', 0], ['request', 'a'], ['count'], ['advance', 0], ['count']],
+    expected: { counts: [0, 1], fires: [fire('a', 0)] },
   },
   {
-    label: 'turn ended 10 s before the request: the gap still runs from the end (30 000, not 40 000)',
-    steps: [['end', 0], ['advance', 10_000], ['request', 'a'], ['advance', GAP - 10_000 - 1], ['count'], ['advance', 1], ['count']],
-    expected: { counts: [0, 1], fires: [fire('a', GAP)] },
+    label: 'requested, then the turn ends: nothing inside turnEnded(); the wake on the next tick',
+    steps: [['request', 'a'], ['end', 0], ['count'], ['advance', 0], ['count']],
+    expected: { counts: [0, 1], fires: [fire('a', 0)] },
   },
   {
-    label: 'turn ended 29 999 ms ago: 1 ms left',
-    steps: [['end', 0], ['advance', GAP - 1], ['request', 'a'], ['count'], ['advance', 1], ['count']],
-    expected: { counts: [0, 1], fires: [fire('a', GAP)] },
+    label: 'turn ended an hour ago (a long-idle Fishball): the request fires on the next tick',
+    steps: [['end', 0], ['advance', HOUR], ['request', 'a'], ['count'], ['advance', 0], ['count']],
+    expected: { counts: [0, 1], fires: [fire('a', HOUR, 0)] },
   },
   {
-    label: 'turn ended 30 000 ms ago: due now (a timer of 0)',
-    steps: [['end', 0], ['advance', GAP], ['request', 'a'], ['advance', 0], ['count']],
-    expected: { counts: [1], fires: [fire('a', GAP)] },
+    label: 'turn ended 1 ms ago: the next tick, no wait',
+    steps: [['end', 0], ['advance', 1], ['request', 'a'], ['advance', 0], ['count']],
+    expected: { counts: [1], fires: [fire('a', 1, 0)] },
   },
   {
-    label: 'turn ended an hour ago (a long-idle Fishball): due now',
-    steps: [['end', 0], ['advance', HOUR], ['request', 'a'], ['advance', 0], ['count']],
-    expected: { counts: [1], fires: [fire('a', HOUR, GAP)] },
+    label: 'clock set back (the end an hour ahead of now): still the next tick (the wait is capped at the gap, 0)',
+    steps: [['end', HOUR], ['request', 'a'], ['advance', 0], ['count']],
+    expected: { counts: [1], fires: [fire('a', 0, HOUR)] },
   },
   {
-    label: 'clock set back (the end an hour ahead of now): the delay is capped at the gap',
-    steps: [['end', HOUR], ['request', 'a'], ['advance', GAP - 1], ['count'], ['advance', 1], ['count']],
-    expected: { counts: [0, 1], fires: [fire('a', GAP, HOUR + GAP)] },
+    label: 'fired once: an hour more fires nothing else',
+    steps: [['end', 0], ['request', 'a'], ['advance', 0], ['advance', HOUR], ['count']],
+    expected: { counts: [1], fires: [fire('a', 0)] },
+  },
+])
+
+/** IW-BVA-03: a caller's own gap (the heartbeat's interval) is still waited from the latest turn end. */
+export const CALLER_GAP_EDGES = rows([
+  {
+    label: 'a 30 s caller gap: none at 29 999 ms, the wake at 30 000 ms',
+    gapMs: CALLER_GAP,
+    steps: [['end', 0], ['request', 'a'], ['advance', CALLER_GAP - 1], ['count'], ['advance', 1], ['count']],
+    expected: { counts: [0, 1], fires: [fire('a', CALLER_GAP)] },
   },
   {
-    label: 'a 5 s gap: none at 4 999 ms, the wake at 5 000 ms',
+    label: 'a 30 s caller gap, turn ended 10 s before the request: still 30 000 ms from the end',
+    gapMs: CALLER_GAP,
+    steps: [['end', 0], ['advance', 10_000], ['request', 'a'], ['advance', CALLER_GAP - 10_000 - 1], ['count'], ['advance', 1], ['count']],
+    expected: { counts: [0, 1], fires: [fire('a', CALLER_GAP)] },
+  },
+  {
+    label: 'a 30 s caller gap, clock set back an hour: waits at most the gap',
+    gapMs: CALLER_GAP,
+    steps: [['end', HOUR], ['request', 'a'], ['advance', CALLER_GAP - 1], ['count'], ['advance', 1], ['count']],
+    expected: { counts: [0, 1], fires: [fire('a', CALLER_GAP, HOUR + CALLER_GAP)] },
+  },
+  {
+    label: 'a 5 s caller gap, a poke before due fires nothing; a turn inside the gap restarts it from its end',
     gapMs: 5_000,
-    steps: [['end', 0], ['request', 'a'], ['advance', 4_999], ['count'], ['advance', 1], ['count']],
-    expected: { counts: [0, 1], fires: [fire('a', 5_000)] },
+    steps: [['end', 0], ['request', 'a'], ['advance', 2_000], ['poke'], ['start'], ['advance', 1_000], ['end', 3_000], ['advance', 4_999], ['count'], ['advance', 1], ['count']],
+    expected: { counts: [0, 1], fires: [fire('a', 8_000)] },
   },
 ])
 
 /** IW-EP-01: partitions of the request and the turn end (order, absence, default instant, payload). */
 export const PARTITIONS = rows([
   {
-    label: 'request before the turn end: fires a gap after the end',
-    steps: [['request', 'a'], ['advance', 5_000], ['end', 5_000], ['advance', GAP - 1], ['count'], ['advance', 1]],
-    expected: { counts: [0], fires: [fire('a', 5_000 + GAP)] },
+    label: 'request before the turn end: nothing before the end, fires on the tick after it',
+    steps: [['request', 'a'], ['advance', 5_000], ['count'], ['end', 5_000], ['advance', 0]],
+    expected: { counts: [0], fires: [fire('a', 5_000)] },
   },
   {
-    label: 'request after the turn end: fires a gap after the end',
+    label: 'request after the turn end: fires on the next tick',
     steps: [['end', 0], ['advance', 5_000], ['request', 'a'], ['advance', HOUR]],
-    expected: { counts: [], fires: [fire('a', GAP)] },
+    expected: { counts: [], fires: [fire('a', 5_000, 0)] },
   },
   {
     label: 'no turn end ever: nothing fires',
@@ -103,7 +134,7 @@ export const PARTITIONS = rows([
   {
     label: 'turnEnded() with no instant ends at now()',
     steps: [['advance', 7_000], ['end'], ['request', 'a'], ['advance', HOUR]],
-    expected: { counts: [], fires: [fire('a', 7_000 + GAP)] },
+    expected: { counts: [], fires: [fire('a', 7_000)] },
   },
   {
     label: 'a turn end and no request: nothing fires',
@@ -111,79 +142,105 @@ export const PARTITIONS = rows([
     expected: { counts: [], fires: [] },
   },
   {
-    label: 'a newer request replaces the earlier one: one fire, the newer payload, the gap from the end',
-    steps: [['end', 0], ['request', 'a'], ['advance', 10_000], ['request', 'b'], ['advance', HOUR]],
-    expected: { counts: [], fires: [fire('b', GAP)] },
+    label: 'a newer request before the tick replaces the earlier one: one fire, the newer payload',
+    steps: [['end', 0], ['request', 'a'], ['request', 'b'], ['advance', HOUR]],
+    expected: { counts: [], fires: [fire('b', 0)] },
   },
   {
-    label: 'a request fires once: a later turn and gap without a new request fire nothing',
-    steps: [['end', 0], ['request', 'a'], ['advance', GAP], ['start'], ['advance', 1_000], ['end', GAP + 1_000], ['advance', HOUR]],
-    expected: { counts: [], fires: [fire('a', GAP)] },
+    label: 'a newer request while waiting for idle replaces the earlier one: the idle edge fires the newer only',
+    steps: [['idle', false], ['end', 0], ['request', 'a'], ['advance', 1_000], ['request', 'b'], ['advance', 1_000], ['idle', true], ['poke'], ['advance', HOUR]],
+    expected: { counts: [], fires: [fire('b', 2_000, 0)] },
+  },
+  {
+    label: 'a request fires once: a later turn end without a new request fires nothing',
+    steps: [['end', 0], ['request', 'a'], ['advance', 0], ['start'], ['advance', 1_000], ['end', 1_000], ['advance', HOUR]],
+    expected: { counts: [], fires: [fire('a', 0)] },
   },
 ])
 
 /**
- * IW-DT-01: at the gap's end — requested? turn ended? turn open? idle? cancelled / disposed? —
+ * IW-DT-01: at the next tick — requested? turn ended? turn open? idle? cancelled / disposed? —
  * fires or not. Every row runs to an hour so a later timer would show.
  */
 export const AT_DUE = rows([
-  { label: 'requested, ended, closed, idle → fires', steps: [['end', 0], ['request', 'a'], ['advance', HOUR]], expected: { counts: [], fires: [fire('a', GAP)] } },
+  { label: 'requested, ended, closed, idle → fires', steps: [['end', 0], ['request', 'a'], ['advance', HOUR]], expected: { counts: [], fires: [fire('a', 0)] } },
   { label: 'not requested → none', steps: [['end', 0], ['advance', HOUR]], expected: { counts: [], fires: [] } },
   { label: 'requested, never ended → none', steps: [['request', 'a'], ['advance', HOUR]], expected: { counts: [], fires: [] } },
-  { label: 'requested, ended, a turn open since → none', steps: [['end', 0], ['request', 'a'], ['advance', 1_000], ['start'], ['advance', HOUR]], expected: { counts: [], fires: [] } },
-  { label: 'requested, ended, closed, not idle → none (waits for poke)', steps: [['idle', false], ['end', 0], ['request', 'a'], ['advance', HOUR]], expected: { counts: [], fires: [] } },
-  { label: 'requested then cancelled → none', steps: [['end', 0], ['request', 'a'], ['advance', 1_000], ['cancel'], ['advance', HOUR]], expected: { counts: [], fires: [] } },
-  { label: 'requested then disposed → none', steps: [['end', 0], ['request', 'a'], ['advance', 1_000], ['dispose'], ['advance', HOUR]], expected: { counts: [], fires: [] } },
+  { label: 'requested, ended, a turn started before the tick → none (mid-turn)', steps: [['end', 0], ['request', 'a'], ['start'], ['advance', HOUR]], expected: { counts: [], fires: [] } },
+  { label: 'requested, ended, closed, not idle at the tick → none (waits for poke)', steps: [['idle', false], ['end', 0], ['request', 'a'], ['advance', HOUR]], expected: { counts: [], fires: [] } },
+  { label: 'not idle when requested, idle again before the tick → fires', steps: [['idle', false], ['end', 0], ['request', 'a'], ['idle', true], ['advance', HOUR]], expected: { counts: [], fires: [fire('a', 0)] } },
+  { label: 'requested then cancelled before the tick → none', steps: [['end', 0], ['request', 'a'], ['cancel'], ['advance', HOUR]], expected: { counts: [], fires: [] } },
+  { label: 'requested then disposed before the tick → none', steps: [['end', 0], ['request', 'a'], ['dispose'], ['advance', HOUR]], expected: { counts: [], fires: [] } },
 ])
 
-/** The prefix of every poke row: the gap elapsed while the caller was busy, so the request waits. */
-const ELAPSED_BUSY = Object.freeze([['idle', false], ['end', 0], ['request', 'a'], ['advance', GAP + 5_000], ['count']])
+/** The prefix of every poke row: the tick passed while the caller was busy, so the request waits. */
+const ELAPSED_BUSY = Object.freeze([['idle', false], ['end', 0], ['request', 'a'], ['advance', 5_000], ['count']])
 
-/** IW-DT-02: poke() — fires only with no timer pending, a request, no turn open, now ≥ dueAt and idle. */
+/** IW-DT-02: poke() — fires only with no timer pending, a request, a turn ended, none open and idle. */
 export const POKE = rows([
-  { label: 'elapsed busy, now idle → poke fires at once', steps: [...ELAPSED_BUSY, ['idle', true], ['poke'], ['count']], expected: { counts: [0, 1], fires: [fire('a', GAP + 5_000, GAP)] } },
-  { label: 'elapsed busy, still busy → poke fires nothing', steps: [...ELAPSED_BUSY, ['poke'], ['advance', HOUR], ['count']], expected: { counts: [0, 0], fires: [] } },
-  { label: 'elapsed busy, a turn open, idle → poke fires nothing', steps: [...ELAPSED_BUSY, ['start'], ['idle', true], ['poke'], ['advance', HOUR], ['count']], expected: { counts: [0, 0], fires: [] } },
-  { label: 'elapsed busy, cancelled, idle → poke fires nothing', steps: [...ELAPSED_BUSY, ['cancel'], ['idle', true], ['poke'], ['advance', HOUR], ['count']], expected: { counts: [0, 0], fires: [] } },
-  { label: 'elapsed busy, disposed, idle → poke fires nothing', steps: [...ELAPSED_BUSY, ['dispose'], ['idle', true], ['poke'], ['advance', HOUR], ['count']], expected: { counts: [0, 0], fires: [] } },
+  { label: 'busy at the tick, now idle → poke fires at once', steps: [...ELAPSED_BUSY, ['idle', true], ['poke'], ['count']], expected: { counts: [0, 1], fires: [fire('a', 5_000, 0)] } },
+  { label: 'busy at the tick, now idle, no poke → nothing (the idle edge is the caller\'s poke)', steps: [...ELAPSED_BUSY, ['idle', true], ['advance', HOUR], ['count']], expected: { counts: [0, 0], fires: [] } },
+  { label: 'busy, still busy → poke fires nothing', steps: [...ELAPSED_BUSY, ['poke'], ['advance', HOUR], ['count']], expected: { counts: [0, 0], fires: [] } },
+  { label: 'busy, a turn open, idle → poke fires nothing', steps: [...ELAPSED_BUSY, ['start'], ['idle', true], ['poke'], ['advance', HOUR], ['count']], expected: { counts: [0, 0], fires: [] } },
+  { label: 'busy, cancelled, idle → poke fires nothing', steps: [...ELAPSED_BUSY, ['cancel'], ['idle', true], ['poke'], ['advance', HOUR], ['count']], expected: { counts: [0, 0], fires: [] } },
+  { label: 'busy, disposed, idle → poke fires nothing', steps: [...ELAPSED_BUSY, ['dispose'], ['idle', true], ['poke'], ['advance', HOUR], ['count']], expected: { counts: [0, 0], fires: [] } },
+  { label: 'a turn ended, no request, idle → poke fires nothing', steps: [['idle', false], ['end', 0], ['advance', 5_000], ['idle', true], ['poke'], ['advance', HOUR], ['count']], expected: { counts: [0], fires: [] } },
+  { label: 'requested, no turn ended yet, idle → poke fires nothing', steps: [['request', 'a'], ['advance', 5_000], ['poke'], ['advance', HOUR], ['count']], expected: { counts: [0], fires: [] } },
   {
-    label: 'before due (idle) → poke fires nothing; the timer fires at the gap',
-    steps: [['end', 0], ['request', 'a'], ['advance', 10_000], ['poke'], ['count'], ['advance', HOUR]],
-    expected: { counts: [0], fires: [fire('a', GAP)] },
+    label: 'the zero-delay timer still pending → poke fires nothing; the timer fires once',
+    steps: [['end', 0], ['request', 'a'], ['poke'], ['count'], ['advance', 0], ['count'], ['poke'], ['advance', HOUR], ['count']],
+    expected: { counts: [0, 1, 1], fires: [fire('a', 0)] },
   },
   {
-    label: 'the clock past due but the timer still pending → poke fires nothing; the timer fires once',
-    steps: [['end', 0], ['request', 'a'], ['clock', GAP + 1_000], ['poke'], ['count'], ['advance', 0], ['count'], ['advance', HOUR]],
-    expected: { counts: [0, 1], fires: [fire('a', GAP + 1_000, GAP)] },
+    label: 'busy, a turn started and ended at 10 s, idle by then → fires on the tick after that end (no poke needed)',
+    steps: [...ELAPSED_BUSY, ['start'], ['advance', 5_000], ['end', 10_000], ['idle', true], ['count'], ['advance', 0], ['count']],
+    expected: { counts: [0, 0, 1], fires: [fire('a', 10_000)] },
   },
   {
-    label: 'elapsed busy, a turn started and ended at 40 s, idle → fires a gap after that end (70 s), not on the old due',
-    steps: [...ELAPSED_BUSY, ['start'], ['advance', 5_000], ['end', 40_000], ['idle', true], ['poke'], ['count'], ['advance', HOUR]],
-    expected: { counts: [0, 0], fires: [fire('a', 40_000 + GAP)] },
+    label: 'clock set back an hour between the turn end and the idle edge: busy at the tick, idle → poke fires (cb354303)',
+    steps: [['idle', false], ['end', HOUR], ['request', 'a'], ['advance', 0], ['count'], ['idle', true], ['poke'], ['count']],
+    expected: { counts: [0, 1], fires: [fire('a', 0, HOUR)] },
+  },
+  {
+    label: 'a 5 s caller gap, idle before it passed → poke fires nothing while its timer is pending; the timer fires at 5 s',
+    gapMs: 5_000,
+    steps: [['end', 0], ['request', 'a'], ['advance', 1_000], ['poke'], ['count'], ['advance', 4_000], ['count']],
+    expected: { counts: [0, 1], fires: [fire('a', 5_000)] },
+  },
+  {
+    label: 'a 5 s caller gap, busy when it passed → poke fires at the idle edge',
+    gapMs: 5_000,
+    steps: [['idle', false], ['end', 0], ['request', 'a'], ['advance', 6_000], ['count'], ['idle', true], ['poke'], ['count']],
+    expected: { counts: [0, 1], fires: [fire('a', 6_000, 5_000)] },
+  },
+  {
+    label: 'poked twice after firing → still one fire',
+    steps: [...ELAPSED_BUSY, ['idle', true], ['poke'], ['poke'], ['advance', HOUR], ['count']],
+    expected: { counts: [0, 1], fires: [fire('a', 5_000, 0)] },
   },
 ])
 
 /** IW-ST-01: request → turnStarted → turnEnded → fire, and the transitions around it. */
 export const TRANSITIONS = rows([
   {
-    label: 'a wake at 0, a turn 0..50 s: the next not before 80 s (lead: the old gap from the last wake would give 50 s)',
-    steps: [['end', 0], ['request', 'a'], ['start'], ['advance', 50_000], ['count'], ['end', 50_000], ['advance', GAP - 1], ['count'], ['advance', 1]],
-    expected: { counts: [0, 0], fires: [fire('a', 80_000)] },
+    label: 'requested, a turn starts before the tick and lasts 50 s: nothing mid-turn; fires on the tick after it ends',
+    steps: [['end', 0], ['request', 'a'], ['start'], ['advance', 50_000], ['count'], ['end', 50_000], ['count'], ['advance', 0]],
+    expected: { counts: [0, 0], fires: [fire('a', 50_000)] },
   },
   {
-    label: 'a turn starts inside the gap (20 s) and ends at 25 s: kept, fires at 55 s',
-    steps: [['end', 0], ['request', 'a'], ['advance', 20_000], ['start'], ['advance', 5_000], ['end', 25_000], ['advance', GAP - 1], ['count'], ['advance', 1]],
-    expected: { counts: [0], fires: [fire('a', 55_000)] },
-  },
-  {
-    label: 'requested while a turn is open: fires a gap after that turn ends',
+    label: 'requested while a turn is open: nothing until it ends at 40 s, then the next tick',
     steps: [['end', 0], ['start'], ['advance', 5_000], ['request', 'a'], ['advance', 35_000], ['count'], ['end', 40_000], ['advance', HOUR]],
-    expected: { counts: [0], fires: [fire('a', 70_000)] },
+    expected: { counts: [0], fires: [fire('a', 40_000)] },
   },
   {
-    label: 'cancel, a new turn end: none; requested again: fires a gap after the latest end',
+    label: 'requested before any turn, a turn starts and ends: fires on the tick after that end',
+    steps: [['request', 'a'], ['start'], ['advance', 3_000], ['count'], ['end', 3_000], ['advance', HOUR]],
+    expected: { counts: [0], fires: [fire('a', 3_000)] },
+  },
+  {
+    label: 'cancel, a new turn end: none; requested again: fires on the next tick',
     steps: [['end', 0], ['request', 'a'], ['cancel'], ['advance', 10_000], ['start'], ['end', 10_000], ['advance', HOUR], ['count'], ['request', 'b'], ['advance', 0]],
-    expected: { counts: [0], fires: [fire('b', 10_000 + HOUR, 10_000 + GAP)] },
+    expected: { counts: [0], fires: [fire('b', 10_000 + HOUR, 10_000)] },
   },
   {
     label: 'disposed: a later request, turn end and poke fire nothing',
@@ -191,9 +248,9 @@ export const TRANSITIONS = rows([
     expected: { counts: [], fires: [] },
   },
   {
-    label: 'fired, then a new request after a later turn: fires again, a gap after that turn',
-    steps: [['end', 0], ['request', 'a'], ['advance', GAP], ['start'], ['advance', 5_000], ['end', GAP + 5_000], ['request', 'b'], ['advance', HOUR]],
-    expected: { counts: [], fires: [fire('a', GAP), fire('b', 2 * GAP + 5_000)] },
+    label: 'fired, then a new request after a later turn: fires again on the tick after that turn',
+    steps: [['end', 0], ['request', 'a'], ['advance', 0], ['start'], ['advance', 5_000], ['end', 5_000], ['request', 'b'], ['advance', HOUR]],
+    expected: { counts: [], fires: [fire('a', 0), fire('b', 5_000)] },
   },
 ])
 
@@ -201,57 +258,85 @@ export const TRANSITIONS = rows([
 export const STILL = rows([
   {
     label: 'true at once; false once a turn starts; still false after that turn ends',
-    steps: [['end', 0], ['request', 'a'], ['advance', GAP], ['still'], ['start'], ['still'], ['end', GAP + 1_000], ['still']],
+    steps: [['end', 0], ['request', 'a'], ['advance', 0], ['still'], ['start'], ['still'], ['end', 1_000], ['still']],
     expected: [true, false, false],
   },
   {
     label: 'false while the caller is not idle; true again once idle (no turn started)',
-    steps: [['end', 0], ['request', 'a'], ['advance', GAP], ['idle', false], ['still'], ['idle', true], ['still']],
+    steps: [['end', 0], ['request', 'a'], ['advance', 0], ['idle', false], ['still'], ['idle', true], ['still']],
     expected: [false, true],
   },
   {
     label: 'false after dispose',
-    steps: [['end', 0], ['request', 'a'], ['advance', GAP], ['dispose'], ['still']],
+    steps: [['end', 0], ['request', 'a'], ['advance', 0], ['dispose'], ['still']],
     expected: [false],
   },
   {
     label: 'a new request or a cancel does not start a turn: still true',
-    steps: [['end', 0], ['request', 'a'], ['advance', GAP], ['request', 'b'], ['still'], ['cancel'], ['still']],
+    steps: [['end', 0], ['request', 'a'], ['advance', 0], ['request', 'b'], ['still'], ['cancel'], ['still']],
     expected: [true, true],
   },
 ])
 
-/** The prefix of every again() row: 'a' fired at the gap, then a turn starts at 31 s. */
-const FIRED_THEN_TURN = Object.freeze([['end', 0], ['request', 'a'], ['advance', GAP], ['advance', 1_000], ['start']])
+/** The prefix of every again() row: 'a' fired on the tick after the end at 0, then a turn starts at 1 s. */
+const FIRED_THEN_TURN = Object.freeze([['end', 0], ['request', 'a'], ['advance', 0], ['advance', 1_000], ['start']])
 
 /** IW-ST-03: again() of a firing (dd5a24e8). */
 export const AGAIN = rows([
   {
-    label: 'again() during the next turn: the same payload fires a gap after that turn ends (35 s → 65 s)',
-    steps: [...FIRED_THEN_TURN, ['again'], ['advance', 4_000], ['end', 35_000], ['advance', GAP - 1], ['count'], ['advance', 1], ['advance', HOUR]],
-    expected: { counts: [1], fires: [fire('a', GAP), fire('a', 35_000 + GAP)] },
+    label: 'again() during the next turn: the same payload fires on the tick after that turn ends (5 s)',
+    steps: [...FIRED_THEN_TURN, ['again'], ['advance', 4_000], ['count'], ['end', 5_000], ['count'], ['advance', 0], ['advance', HOUR]],
+    expected: { counts: [1, 1], fires: [fire('a', 0), fire('a', 5_000)] },
+  },
+  {
+    label: 'again() while still idle (no turn since): the same payload fires on the next tick',
+    steps: [['end', 0], ['request', 'a'], ['advance', 0], ['advance', 1_000], ['again'], ['count'], ['advance', 0], ['advance', HOUR]],
+    expected: { counts: [1], fires: [fire('a', 0), fire('a', 1_000, 0)] },
   },
   {
     label: 'a newer request since the firing: again() changes nothing, only the newer one fires',
-    steps: [...FIRED_THEN_TURN, ['request', 'b'], ['again'], ['advance', 4_000], ['end', 35_000], ['advance', HOUR]],
-    expected: { counts: [], fires: [fire('a', GAP), fire('b', 35_000 + GAP)] },
+    steps: [...FIRED_THEN_TURN, ['request', 'b'], ['again'], ['advance', 4_000], ['end', 5_000], ['advance', HOUR]],
+    expected: { counts: [], fires: [fire('a', 0), fire('b', 5_000)] },
   },
   {
     label: 'cancel() since the firing (the owner\'s Stop): again() does not undo it',
-    steps: [...FIRED_THEN_TURN, ['cancel'], ['again'], ['advance', 4_000], ['end', 35_000], ['advance', HOUR]],
-    expected: { counts: [], fires: [fire('a', GAP)] },
+    steps: [...FIRED_THEN_TURN, ['cancel'], ['again'], ['advance', 4_000], ['end', 5_000], ['advance', HOUR]],
+    expected: { counts: [], fires: [fire('a', 0)] },
   },
   {
     label: 'disposed: again() fires nothing',
-    steps: [...FIRED_THEN_TURN, ['dispose'], ['again'], ['advance', 4_000], ['end', 35_000], ['advance', HOUR]],
-    expected: { counts: [], fires: [fire('a', GAP)] },
+    steps: [...FIRED_THEN_TURN, ['dispose'], ['again'], ['advance', 4_000], ['end', 5_000], ['advance', HOUR]],
+    expected: { counts: [], fires: [fire('a', 0)] },
   },
 ])
 
-/** IW-DT-03: quiet() — no turn open, a turn ended, the gap passed since it, idle (no request needed). */
+/** IW-DT-03: quiet() — no turn open, a turn ended (and a caller gap passed), idle (no request needed). */
 export const QUIET = rows([
   { label: 'no turn ended yet → false', steps: [['advance', HOUR], ['quiet']], expected: [false] },
-  { label: 'ended, 29 999 ms later → false; at 30 000 ms → true (no request)', steps: [['end', 0], ['advance', GAP - 1], ['quiet'], ['advance', 1], ['quiet']], expected: [false, true] },
-  { label: 'the gap passed, then a turn opens → false; it ends → false until a gap after that end', steps: [['end', 0], ['advance', GAP], ['quiet'], ['start'], ['quiet'], ['advance', 5_000], ['end', GAP + 5_000], ['quiet'], ['advance', GAP], ['quiet']], expected: [true, false, false, true] },
-  { label: 'the gap passed but the caller is not idle → false; idle again → true', steps: [['end', 0], ['advance', GAP], ['idle', false], ['quiet'], ['idle', true], ['quiet']], expected: [false, true] },
+  { label: 'ended → true at once (no wait, no request)', steps: [['end', 0], ['quiet'], ['advance', 1], ['quiet']], expected: [true, true] },
+  { label: 'a turn opens → false; it ends → true at once', steps: [['end', 0], ['quiet'], ['start'], ['quiet'], ['advance', 5_000], ['end', 5_000], ['quiet']], expected: [true, false, true] },
+  { label: 'ended but the caller is not idle → false; idle again → true', steps: [['end', 0], ['idle', false], ['quiet'], ['idle', true], ['quiet']], expected: [false, true] },
+  { label: 'a 30 s caller gap: 29 999 ms after the end → false; 30 000 ms → true', gapMs: CALLER_GAP, steps: [['end', 0], ['advance', CALLER_GAP - 1], ['quiet'], ['advance', 1], ['quiet']], expected: [false, true] },
+])
+
+/** IW-EP-02 (cb354303): agentIdle(agent) — only a status of exactly 'idle' reads idle. */
+export const AGENT_IDLE = rows([
+  { label: "status 'idle' → true", agent: { status: 'idle' }, expected: true },
+  { label: "status 'running' → false", agent: { status: 'running' }, expected: false },
+  { label: "status 'IDLE' (case differs) → false", agent: { status: 'IDLE' }, expected: false },
+  { label: 'no status → false', agent: {}, expected: false },
+  { label: 'agent undefined → false', agent: undefined, expected: false },
+  { label: 'agent null → false', agent: null, expected: false },
+])
+
+/**
+ * IW-DT-04 (cb354303): onAgentIdle(agentCtx, agent, listener) — which 'agent/status' payloads call the
+ * listener. `who` is 'same' (the agent passed) or 'other' (another agent object, even with the same id).
+ */
+export const ON_AGENT_IDLE = rows([
+  { label: 'the same agent, idle → called', events: [['same', 'idle']], expected: 1 },
+  { label: 'the same agent, running → not called', events: [['same', 'running']], expected: 0 },
+  { label: 'another agent (same id), idle → not called', events: [['other', 'idle']], expected: 0 },
+  { label: 'another agent, running → not called', events: [['other', 'running']], expected: 0 },
+  { label: 'running, idle, running, idle of the same agent → called on each idle edge', events: [['same', 'running'], ['same', 'idle'], ['same', 'running'], ['same', 'idle']], expected: 2 },
 ])
