@@ -7,6 +7,8 @@
 > 4. 不做 Cloudflare Access 旁路；隧道只是普通 HTTPS，只放行 `/api/agent/*` 的几条路径，靠 connector 自己的 OAuth 和限流保护。
 > 5. M3 = P1–P3，用 curl 模拟手机验收；P4（真机/模拟器端到端）移到 App 里程碑。
 
+> **Superseded in part (2026-12-10):** pairing is now zero-config — LAN direct + relay, QR v2, Pair phone always enabled. See [zero-config-pairing.md](<zero-config-pairing.md>); it replaces §3.3's gate and §5's QR format here.
+
 Status: **owner decisions recorded 2026-12-09 (card question-882e936b); P1–P3 implemented on this branch.** Branch `design/connector-mcp-qr` from local `staging` 811673c6.
 Procedure: the standard feature procedure (design → owner decisions → phases, each with black-box tests by a separate subagent, an independent review and a local commit).
 Clickable mockup: [mockup/index.html](<mockup/index.html>) (screenshots in [mockup/screens/](<mockup/screens/>)). The mockup predates the decisions: its countdown, "expired" and "New code" states are obsolete (§4.1 is authoritative).
