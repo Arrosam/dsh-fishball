@@ -153,9 +153,7 @@ async function reopenOnCopy(s, sourceId) {
   // Records naming the session (direct replies' cutover) name the successor, as a successor's own do (§2.4).
   try { await writer.append(JSON.parse(JSON.stringify(events).replaceAll(sourceId, successor.id))); await writer.flush() } finally { await writer.close() }
   const port = s.session.historyPort()
-  // The switch expects the pointer the port recorded (§2.10 I2 compare-and-swap).
-  const expected = port.recorded()
-  await port.quiesce(() => port.publish({ sessionId: successor.id, generation: ROTATED.generation, manifest: ROTATED.manifest }, expected))
+  await port.quiesce(() => port.publish({ sessionId: successor.id, generation: ROTATED.generation, manifest: ROTATED.manifest }))
   assert.equal((await port.reopen())?.id, successor.id, 'harness: the reopened manager is not the successor')
   await sleep(INPROC.wait.quietMs)
   const seqMap = { seqs: events.map((e) => ({ successorSeq: e.seq, source: { sessionId: sourceId, seq: e.seq } })), turns: [] }
