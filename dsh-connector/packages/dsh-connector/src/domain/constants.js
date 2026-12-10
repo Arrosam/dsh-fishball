@@ -229,7 +229,7 @@ export const DSH_WORKSPACE = Object.freeze({
   parent: '..',
   text: Object.freeze({
     notAbsolute: 'path must be an absolute directory on the DSH host.',
-    outside: (root) => `path is outside the DSH workspace. A workspace can only be created strictly inside ${root}.`,
+    outside: (root) => `path is not inside the DSH workspace. A workspace can only be created strictly inside ${root}.`,
     notDirectory: 'path exists and is not a directory.',
   }),
 })

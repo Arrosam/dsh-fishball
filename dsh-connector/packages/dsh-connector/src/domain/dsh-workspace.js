@@ -59,6 +59,9 @@ function strictlyInside(parent, child) {
   return rel !== '' && !isAbsolute(rel) && rel !== DSH_WORKSPACE.parent && !rel.startsWith(DSH_WORKSPACE.parent + sep)
 }
 
+/** mkdir's or realpath's answer for a path that exists but is not a directory → `conflict`; anything else as thrown. */
+const notDirectoryOr = (error) => (DSH_WORKSPACE.conflictCodes.includes(error?.code) ? new ArgumentRefusal(REFUSAL.conflict, DSH_WORKSPACE.text.notDirectory) : error)
+
 /**
  * @param ctx - the row's context (`workspaceRegistry`; `workspaceController` read with ctx.get)
  * @param summaryOf - discovery.js's registry entity → workspaces_list summary, so both tools agree
@@ -75,15 +78,24 @@ export function createDshWorkspace(ctx, summaryOf) {
     try { folder = await dshWorkspaceFolder(controller) } catch { folder = undefined }
     if (folder === undefined) throw new RefusalError(REFUSAL.featureOff)
     const target = resolve(path)
-    if (!strictlyInside(await canonicalOf(folder), await canonicalOf(target))) {
-      throw new ArgumentRefusal(REFUSAL.forbidden, DSH_WORKSPACE.text.outside(folder))
-    }
+    const outside = () => new ArgumentRefusal(REFUSAL.forbidden, DSH_WORKSPACE.text.outside(folder))
+    const folderCanonical = await canonicalOf(folder)
+    let targetCanonical
     try {
-      await mkdir(target, { recursive: true })
+      targetCanonical = await canonicalOf(target)
     } catch (error) {
-      if (DSH_WORKSPACE.conflictCodes.includes(error?.code)) throw new ArgumentRefusal(REFUSAL.conflict, DSH_WORKSPACE.text.notDirectory)
-      throw error
+      // A path the disk cannot resolve (a file on the way, no access, a loop) is refused as out of
+      // range unless it is plainly inside, so an outside path never answers a vaguer code.
+      if (!strictlyInside(folder, target)) throw outside()
+      throw notDirectoryOr(error)
     }
+    if (!strictlyInside(folderCanonical, targetCanonical)) throw outside()
+    // The folders are made before DSH registers them, as DSH's own initializeDefault does; a failed
+    // create leaves them, empty, and a retry registers them.
+    try { await mkdir(target, { recursive: true }) } catch (error) { throw notDirectoryOr(error) }
+    // Checked again on what mkdir produced, so a symlink swapped in after the first check is caught;
+    // the window left (until DSH's own realpath of the same path) is accepted.
+    if (!strictlyInside(folderCanonical, await realpath(target))) throw outside()
     const { created } = await controller.create({ path: target })
     return { workspace: await summaryOf(await ctx.workspaceRegistry.resolveByPath(target)), created: created === true }
   }
