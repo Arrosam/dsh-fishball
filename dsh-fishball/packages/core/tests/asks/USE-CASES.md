@@ -271,4 +271,6 @@ watchers hear admitted user/message events, the real waiting rows as the project
 | CARD-COMPOSER-ST-02 ×5 | ST | approve question: the approve label (also padded) → useApproval ok, then used; Decline, free text naming it, `[skip]` → user-approval-not-given (the no-header "Approve" row moved to DT-05: it settles nothing) |
 | CARD-COMPOSER-ST-03 | ST | A1: a block answers one question → a no-header message (an option label) changes nothing, own or projected → a later block answers the rest once |
 | CARD-COMPOSER-EP-05 | EP | A2: QUESTION_CARD.description says a message without the block answers nothing; no longer that it answers the pending questions |
+| CARD-REFUSED-EP-01 ×5 | EP | D1 (item D): onAnswer throws with a reason → the given-back answer carries it; no reason, empty, blank or a non-string → given back without one |
+| CARD-REFUSED-ST-01 | ST | D1: refused with a reason → kept across a restart → a later block settles it → no stale reason when listed again |
 | CARD-COMPOSER-SYS-DT-01 ×4 | DT | through the real manager: owner block → the card settles; owner plain text (A1), non-owner block / plain → stays listed |

@@ -12,7 +12,7 @@ import { APPROVE, FAKE_CORE, FIXTURE, PROCEDURE, REVIEW_CARD, SEND_BACK, SESSION
 import { inputs, row, sessionOf, setWorker, worker } from './system/cases.mjs'
 import { activityHas, openTask, reviewTask, sessionOps } from './system/owner.mjs'
 import { inReview, reviewStep, staff, startedTask, STEP_REVIEW, stepOk, stepsOf, taskWith, assertStatuses } from './system/procedures.mjs'
-import { answerReview, assertRoster, reviewCard, reviewCards } from './system/waiting.mjs'
+import { answerOutcome, answerReview, assertRoster, reviewCard, reviewCards } from './system/waiting.mjs'
 import { connected, failed, json, sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-review-cards')
@@ -28,8 +28,8 @@ const cardById = async (tb, cardId) => (await reviewCards(tb)).find((c) => c.car
 
 /** T1: the card's identity, header, question, single option and the Markdown detail's review fields in order (C: Chinese headings). */
 function assertCard(card, task, review, question, option) {
-  assert.deepEqual([card?.cardId, card?.askedAt, card?.question?.id, card?.question?.header, card?.question?.question, card?.question?.options],
-    [review.id, task.updatedAt, review.id, task.title, question, [{ label: option }]], 'the card: ' + json(card))
+  assert.deepEqual([card?.cardId, card?.askedAt, card?.question?.id, card?.question?.header, card?.question?.question, card?.question?.options, card?.question?.maxLength],
+    [review.id, task.updatedAt, review.id, task.title, question, [{ label: option }], REVIEW_CARD.maxLength], 'the card (D2: maxLength ' + REVIEW_CARD.maxLength + '): ' + json(card))
   const detail = String(card.question.detail ?? '')
   const at = [REVIEW_CARD.heading.what, review.whatToReview, REVIEW_CARD.heading.how, review.howToVerify].map((s) => detail.indexOf(s))
   assert.ok(at.every((i, n) => i >= 0 && (n === 0 || i > at[n - 1])), REVIEW_CARD.heading.what + ', then ' + REVIEW_CARD.heading.how + ', each with its text: ' + json(detail))
@@ -237,4 +237,61 @@ row(world, 'RC-T3-06', 'step decisions', 'T3 on a step review of [R] → [B]: ['
   await tb.quiet()
   const wakes = (await tb.wakes(mark)).filter((n) => String(n.dedupeKey).endsWith(SEND_BACK.dedupeEnd(review.recordId)))
   assert.equal(wakes.length, 1, 'one owner wake: ' + json(wakes))
+})
+
+// ================================================================ D2: why a reply was refused (item D, 2026-12-11)
+/** D2: the reply refused with exactly `reason`: nothing changed, the card stays pending. */
+async function assertRefused(tb, id, cardId, answer, reason, why) {
+  const before = await tb.task(id)
+  const outcome = await answerOutcome(tb, cardId, answer)
+  assert.deepEqual([outcome.taken, outcome.reason], [false, reason], why + ': the refusal\'s reason: ' + json(outcome))
+  const after = await tb.task(id)
+  assert.deepEqual([after.status, after.version, after.review?.id], [before.status, before.version, before.review?.id], why + ': nothing changed')
+  assert.ok(await cardById(tb, cardId), why + ': the card stays pending')
+}
+const replies = (label) => [[OPTION.final, { selected: [OPTION.final] }], ['send back', { selected: [], custom: typed(label) }]]
+row(world, 'RC-D2-01', 'busy and unreachable reasons', 'D2: ' + OPTION.final + ' and a typed send back while the attached session (titled, or untitled: its id) runs or waits → refused with "' + REVIEW_CARD.refused.busy('<session>', '<state>') + '"; its target unreachable → "' + REVIEW_CARD.refused.unreachable('<session>') + '"; nothing changes, the card stays', async (tb) => {
+  for (const [state, flags] of [[SESSION_STATE.running, { running: true }], [SESSION_STATE.waiting, { running: false, pendingInteraction: true }]]) {
+    await inputs(replies(state).map(([label, answer]) => [state + ' / ' + label, answer]), async (label, answer) => {
+      const f = await filed(tb, 'reason ' + label)
+      await setWorker(tb, f.session.sessionId, { ...flags, quiet: true })
+      try { await assertRefused(tb, f.id, f.reviewId, answer, REVIEW_CARD.refused.busy(FIXTURE.remoteTitle, state), label) } finally { await tb.call('coreTargetsNotify') }
+    })
+  }
+  const id = await tb.addOne(FIXTURE.title('reason untitled'))
+  const untitled = await staffFree(tb, id, TITLE.untitled)
+  await tb.ok(TOOL.update, { id, status: STATUS.awaitingReview, review: { whatToReview: 'fbtest what', howToVerify: 'fbtest how' } })
+  await tb.quiet()
+  const reviewId = (await tb.task(id)).review.id
+  await setWorker(tb, untitled, { running: true, quiet: true })
+  try { await assertRefused(tb, id, reviewId, { selected: [OPTION.final] }, REVIEW_CARD.refused.busy(untitled, SESSION_STATE.running), 'untitled: its id') } finally { await tb.call('coreTargetsNotify') }
+  const f = await filed(tb, 'reason unreachable')
+  try {
+    await tb.call('coreTargets', { targets: [failed(TARGET.a)] })
+    await tb.taskWhen(f.id, (t) => sessionOf(t, f.session.sessionId)?.state === SESSION_STATE.unknown, 'precondition: unknown')
+    await inputs(replies('unreachable'), (label, answer) => assertRefused(tb, f.id, f.reviewId, answer, REVIEW_CARD.refused.unreachable(FIXTURE.remoteTitle), 'unreachable / ' + label))
+  } finally { await tb.call('coreTargets', { targets: [connected(TARGET.a)] }) }
+})
+/** D2 BVA: the Send back reason's length in code points after trimming (500 accepted, 501 refused). */
+const ASTRAL = '\u{1F600}'
+const FEEDBACK = Object.freeze([
+  ['500 characters', 'x'.repeat(SEND_BACK.feedbackMax), true],
+  ['501 characters', 'x'.repeat(SEND_BACK.feedbackMax + 1), false],
+  ['500 astral characters (1000 UTF-16 units)', ASTRAL.repeat(SEND_BACK.feedbackMax), true],
+  ['501 astral characters', ASTRAL.repeat(SEND_BACK.feedbackMax + 1), false],
+  ['500 characters padded with blanks (trimmed)', '  ' + 'x'.repeat(SEND_BACK.feedbackMax) + ' \n', true],
+])
+row(world, 'RC-D2-02', 'send back length', 'D2: a typed send back of ' + FEEDBACK.map(([label, , ok]) => label + (ok ? ' → sent back' : ' → refused "' + REVIEW_CARD.refused.tooLong(SEND_BACK.feedbackMax) + '"')).join('; '), async (tb) => {
+  await inputs(FEEDBACK, async (label, custom, ok) => {
+    const f = await filed(tb, 'length ' + label)
+    if (!ok) return assertRefused(tb, f.id, f.reviewId, { selected: [], custom }, REVIEW_CARD.refused.tooLong(SEND_BACK.feedbackMax), label)
+    assert.deepEqual(await answerOutcome(tb, f.reviewId, { selected: [], custom }), { taken: true }, label)
+    await tb.taskWhen(f.id, (t) => t.status === STATUS.inProgress, label + ': sent back')
+  })
+})
+row(world, 'RC-D2-03', 'gone review', 'D2: a reply to a review no longer listed (decided) stays a silent no-op: onAnswer resolves (no refusal, no reason)', async (tb) => {
+  const f = await filed(tb, 'gone')
+  await answerReview(tb, f.reviewId, { selected: [OPTION.final] })
+  await tb.taskWhen(f.id, (t) => t.status === STATUS.done, 'decided')
+  for (const [label, answer] of replies('gone')) assert.deepEqual(await answerOutcome(tb, f.reviewId, answer), { taken: true }, label)
 })

@@ -132,6 +132,18 @@ export const ops = ({ ctx, model, world }) => {
     // Stands in for core's admission of a free-text question reply.
     coreWaitingAnswer: ({ source, ...answer }) => core().waitingProviders.get(source)?.questions?.onAnswer(answer) ?? null,
     /**
+     * The same admission, reporting how onAnswer ended instead of rejecting: { taken: true } when it resolved, else
+     * { taken: false, reason, code, message } of what it threw (D2: the refusal's own owner-facing `reason`).
+     */
+    async coreWaitingAnswerOutcome({ source, ...answer }) {
+      try {
+        await core().waitingProviders.get(source)?.questions?.onAnswer(answer)
+        return { taken: true }
+      } catch (error) {
+        return { taken: false, reason: error?.reason ?? null, code: error?.code ?? null, message: String(error?.message ?? error) }
+      }
+    },
+    /**
      * Counts a waiting provider's (`kind` waiting) or page topic's (`kind` topic) onChange calls from now on; with
      * `taskId` a topic also records that task of its frame at each call (coreWatchFrames). The board tells its listeners
      * inside each commit, so a frame read there is exactly what that commit wrote (no later commit can interleave).

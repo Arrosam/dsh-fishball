@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
   factory() {
     const VIEWER_CLOSE_KEY = 'Escape'
     const SHIELD = 'M8 1.5l5.5 2v4.2c0 3.3-2.3 5.7-5.5 6.8C4.8 13.4 2.5 11 2.5 7.7V3.5z'
-    function part({ React, h, ui, ASKS_UI, LAYOUT, DECK_CSS: C, DECK_ATTR: A, pickedOf, contextPieces, ComposerCopy }) {
+    function part({ React, h, ui, ASKS_UI, LAYOUT, DECK_CSS: C, DECK_ATTR: A, pickedOf, refusalOf, overLimitOf, contextPieces, ComposerCopy }) {
       const { MarkdownText } = ui
       const HOOK = ASKS_UI.hook
       const Shield = () => h('svg', { width: ASKS_UI.icon.shieldSize, height: ASKS_UI.icon.shieldSize, viewBox: '0 0 16 16', 'aria-hidden': true }, h('path', { d: SHIELD, fill: 'currentColor' }))
@@ -76,7 +76,7 @@ window.__ModuleLoader__.load({
           children)
       }
 
-      /** A one-line notice above the answer field (a pick that would clear typing, text that does not approve). */
+      /** A one-line notice above the answer field (a pick that would clear typing, text that does not approve, a refusal, a length bound). */
       const WarnLine = ({ hook, text }) => h('p', { className: C.pickWarning, role: 'status', [hook]: true }, text)
       /**
        * Whether the field's text is free text on an approval card (it picks no option): only the option marked `approve` approves
@@ -106,6 +106,8 @@ window.__ModuleLoader__.load({
         const multi = question.multi_select === true
         const picked = pickedOf(question, text)
         const state = statusText(copy, status)
+        const refused = refusalOf(entry)
+        const limit = overLimitOf(question, text)
         return h('div', { className: C.answer },
           h('div', { className: C.qLine },
             h('p', { className: C.qText }, question.question),
@@ -125,7 +127,11 @@ window.__ModuleLoader__.load({
           // A pick that would clear the typed text waits for a second click (the owner, 2026-12-11).
           warned ? h(WarnLine, { hook: HOOK.pickWarning, text: copy.pickClears }) : null,
           notApproving(entry, picked, text) ? h(WarnLine, { hook: HOOK.notApproving, text: copy.notApproving }) : null,
-          h(ComposerCopy, { ...field, kind: entry.kind }),
+          // Why the card is back: the reason its provider refused the last answer with (a worker still running…).
+          refused ? h(WarnLine, { hook: HOOK.refused, text: refused }) : null,
+          // Over the question's bound the answer is held back here (its provider would refuse it anyway).
+          limit ? h(WarnLine, { hook: HOOK.tooLong, text: copy.tooLong(limit) }) : null,
+          h(ComposerCopy, { ...field, kind: entry.kind, held: limit > 0 }),
           h('footer', { className: C.foot },
             h('span', { className: C.state, [A.ok]: status ? true : undefined }, state),
             card.requiresAnswer ? null : h('button', { type: 'button', className: C.ghostBtn, disabled: locked, onClick: onSkip, [HOOK.skip]: true }, copy.skip)))

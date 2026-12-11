@@ -33,6 +33,8 @@ export const WORDS = Object.freeze({
   pickWarning: Object.freeze({ en: 'Selecting an option will clear the text you typed', zh: '选择选项会覆盖掉输入的文本' }),
   /** P2 (the owner, 2026-12-11): an approval card's field holds free text that picks no option. */
   notApproving: Object.freeze({ en: 'Typed text does not approve. To approve, pick the approving option.', zh: '输入的文字不会批准该请求。要批准，请选择批准选项。' }),
+  /** D4: a question's maxLength exceeded by the field's trimmed text (code points). */
+  tooLong: Object.freeze({ en: (n) => 'At most ' + n + ' characters.', zh: (n) => '最多 ' + n + ' 字。' }),
   /** E1: the front card's footer status: "✓ Skipped" or "✓ Answered · “<text>”" (en / zh). */
   status: Object.freeze({
     skipped: Object.freeze({ en: '✓ Skipped', zh: '✓ 已跳过' }),

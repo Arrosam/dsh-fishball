@@ -149,6 +149,16 @@ window.__ModuleLoader__.load({
         if (state.drafts[key] === undefined && state.answers[key]?.skipped === true) return B.skip
         return trimmed(draftOf(state, key))
       }
+      /**
+       * Why this question's last answer came back (item D, 2026-12-11): the reason the provider gave when it
+       * refused it (core keeps it on the given-back answer), or undefined. Data from the refusal, not a guess.
+       */
+      const refusalOf = (entry) => entry.card?.returnedAnswers?.find((item) => item.id === entry.question?.id)?.[ASKS_UI.refusedReason]
+      /** The bound `text` exceeds (the question's maxLength, in code points as the provider counts), or 0. */
+      const overLimitOf = (question, text) => {
+        const max = question?.[ASKS_UI.answerMaxField]
+        return Number.isSafeInteger(max) && [...trimmed(text)].length > max ? max : 0
+      }
       /** One rule for "answered": a question whose block line says something (a review row is never answered here). */
       const isAnswered = (entry, state) => Boolean(entry?.answerable && blockAnswerOf(state, entry.key))
       /** The deck's order without the keys a composer message already carried (they wait for core to drop them). */
@@ -378,7 +388,7 @@ window.__ModuleLoader__.load({
       }
 
       return {
-        entriesOf, pickedOf, pickText, clearsTyping, draftOf, withText, blockAnswerOf, isAnswered, visibleOrderOf, expandedKeyOf, composerBlockOf, blockRegionOf, sectionsOf, entryOfSection,
+        entriesOf, pickedOf, pickText, clearsTyping, draftOf, withText, refusalOf, overLimitOf, blockAnswerOf, isAnswered, visibleOrderOf, expandedKeyOf, composerBlockOf, blockRegionOf, sectionsOf, entryOfSection,
         reconcileOrder, rotated, stackGeometry, contextPieces, deckStore, without,
       }
     }

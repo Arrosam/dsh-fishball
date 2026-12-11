@@ -8,7 +8,9 @@ import { ACTIVITY, LOG, REVIEW_CARD } from './constants/presentation.js'
 import { STATUS } from './constants/statuses.js'
 import { HOOK, pendingHook, unlockBlock } from './blocks.js'
 import { activeBindings, unitsOf, withActivity } from './tasks.js'
-import { reviewOf } from './reviews.js'
+import { refusalValue } from './input.js'
+import { CODE } from './constants/transitions.js'
+import { REVIEW, reviewOf } from './reviews.js'
 import { stepReviews } from './procedures.js'
 
 const STATUS_NOTICE = Object.freeze({
@@ -124,8 +126,24 @@ const reviewCard = (found) => ({
     id: found.review.id, header: found.task.title,
     question: found.step ? REVIEW_CARD.question.step(found.step) : REVIEW_CARD.question.final,
     detail: reviewDetail(found), options: [{ label: optionOf(found) }],
+    // A Send back reason's bound (REVIEW.feedback): the deck holds a longer one back before it is sent.
+    [REVIEW_CARD.answerMaxField]: REVIEW.feedback.max,
   },
 })
+
+const REFUSED = REVIEW_CARD.refused
+/** `error` with the owner-facing `reason` core keeps on the given-back answer (REVIEW_CARD.refused.field). */
+const withReason = (error, reason) => Object.assign(error, { [REFUSED.field]: reason })
+/** Why the board refused `found`'s decision, from the refusal it threw (code and details), in the card's words. */
+function refusedReason(error, found) {
+  const refused = refusalValue(error)
+  const session = (id) => found.sessions.find((item) => item.sessionId === id)?.title || id
+  if (refused.code === CODE.reviewSessionBusy) return REFUSED.busy(session(refused.sessionId), refused.state)
+  if (refused.code === CODE.reviewUnavailable) return REFUSED.unreachable(session(refused.sessionId))
+  if (refused.code === CODE.invalidInput && refused.field === REFUSED.feedbackField) return REFUSED.tooLong(REVIEW.feedback.max)
+  if (refused.code === CODE.stale) return REFUSED.stale
+  return REFUSED.other(refused.code)
+}
 
 function reviewQuestionProvider({ store, onBoard, stateOf, owner }) {
   const cards = () => pendingReviews(store.read(), stateOf).map(reviewCard)
@@ -145,11 +163,17 @@ function reviewQuestionProvider({ store, onBoard, stateOf, owner }) {
       async onAnswer({ cardId, questionId, selected, custom }) {
         // A review already decided or replaced is no longer listed: a replay is a no-op.
         const found = pendingReviews(store.read(), stateOf).find(({ review }) => review.id === cardId && cardId === questionId)
+        if (!found) return
+        // An unbound board cannot decide: refused (core gives the answer back with the reason), never a silent no-op.
         const service = owner()
-        if (!found || !service) return
+        if (!service) throw withReason(Object.assign(new Error(CODE.unavailable), { code: CODE.unavailable }), REFUSED.boardUnavailable)
         const decision = { taskId: found.task.id, reviewId: found.review.id }
-        if (selected?.length === 1 && selected[0] === optionOf(found)) await service.approve({ ...decision, expectedVersion: found.task.version })
-        else if (custom?.trim()) await service.sendBack({ ...decision, feedback: custom.trim() })
+        try {
+          if (selected?.length === 1 && selected[0] === optionOf(found)) await service.approve({ ...decision, expectedVersion: found.task.version })
+          else if (custom?.trim()) await service.sendBack({ ...decision, feedback: custom.trim() })
+        } catch (error) {
+          throw withReason(error, refusedReason(error, found))
+        }
       },
     },
   }

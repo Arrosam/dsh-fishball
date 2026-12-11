@@ -2440,6 +2440,94 @@ deckCase('DECK-STATUS-ST-04', 'reload after an edit', 'E2: Small confirmed, then
   await assertStatus(d, WORDS.status.answered.en(SIZE.large), 'after the reload')
 })
 
+// ============================================================================ D why a card came back; the answer's length
+// Item D (2026-12-11). D3: a question whose given-back answer (returnedAnswers[]) carries a reason shows that reason,
+// as given, on the card (data-fishball-deck-refused); none without a reason. D4: a question with maxLength N: while the
+// field's trimmed text is longer than N code points the card shows "At most N characters." / "最多 N 字。"
+// (data-fishball-deck-too-long) and neither the arrow nor Enter confirms; at N it confirms; no maxLength, no bound.
+/** Test data: a given-back answer, with `reason` when given (the Task Board's words). */
+const returnedOf = (card, q, extra = {}) => ({ id: q.id, selected: [], custom: 'FBTEST given back', returnedAt: card.askedAt + 600_000, ...extra })
+const REASON = Object.freeze({ busy: '未完成：会话 fbtest worker 正在工作（running），请在它空闲后重试。', other: 'FBTEST any words the provider gave' })
+for (const [row, make, reason] of [
+  ['a review card, the busy reason', () => reviewCard('fbtest-refused-review', 'FBTEST-D review'), REASON.busy],
+  ['a question card, any reason', () => qCard([free('q', 'FBTEST-D question?')]), REASON.other],
+  ['a review card, no reason', () => reviewCard('fbtest-refused-plain', 'FBTEST-D plain'), null],
+]) {
+  deckCase('DECK-REFUSED-EP-01', row, 'D3/D5: ' + row + ' given back → ' + (reason ? 'the card shows the reason as given' : 'no reason line') + '; the next card (nothing given back) shows none', async (t) => {
+    const card = make()
+    const q = card.questions[0]
+    const given = { ...card, returnedAnswers: [returnedOf(card, q, reason ? { reason } : {})] }
+    const other = qCard([free('q', 'FBTEST-D other?')])
+    const d = await opened(t, deckFrame([given, other]))
+    let s = await d.state()
+    assert.equal(s.deck.front.key, entryKey(card), 'precondition: the given-back card in front')
+    assert.deepEqual(s.deck.front.refused, reason ? [reason] : [], 'the reason line')
+    await d.clickOn(HOOK.next)
+    s = await d.state()
+    assert.equal(s.deck.front.key, entryKey(other))
+    assert.deepEqual(s.deck.front.refused, [], 'no reason on a card with nothing given back')
+  })
+}
+deckCase('DECK-REFUSED-EP-02', 'per question', 'D3: a two-question card with only its second question given back with a reason → the reason shows on the second question\'s entry only', async (t) => {
+  const card = qCard([free('a', 'FBTEST-D first?'), free('b', 'FBTEST-D second?')])
+  const given = { ...card, returnedAnswers: [returnedOf(card, card.questions[1], { reason: REASON.other })] }
+  const d = await opened(t, deckFrame([given]))
+  const s = await bringToFront(d, entryKey(card, card.questions[0]))
+  assert.deepEqual(s.deck.front.refused, [], 'the first question has none')
+  const second = await bringToFront(d, entryKey(card, card.questions[1]))
+  assert.deepEqual(second.deck.front.refused, [REASON.other])
+})
+
+/** D4 BVA: N = LIMIT.max; texts of N-1, N, N+1 code points (plain and astral) and N padded with blanks. */
+const LIMIT = Object.freeze({ max: 5, astral: '\u{1F600}', plain: 'x', pad: '  ' })
+const LENGTHS = Object.freeze([
+  ['N-1', LIMIT.plain.repeat(LIMIT.max - 1), true],
+  ['N', LIMIT.plain.repeat(LIMIT.max), true],
+  ['N+1', LIMIT.plain.repeat(LIMIT.max + 1), false],
+  ['N astral (2N UTF-16 units)', LIMIT.astral.repeat(LIMIT.max), true],
+  ['N+1 astral', LIMIT.astral.repeat(LIMIT.max + 1), false],
+  ['N padded with blanks (trimmed)', LIMIT.pad + LIMIT.plain.repeat(LIMIT.max) + LIMIT.pad, true],
+])
+for (const [row, text, ok] of LENGTHS) {
+  for (const [way, press] of ROTATION.confirm) {
+    deckCase('DECK-LONG-BVA-01', row + ', ' + way, 'D4: maxLength ' + LIMIT.max + ', field text of ' + row + ' → ' + (ok ? 'no too-long line; ' + way + ' confirms' : 'the line "' + WORDS.tooLong.en(LIMIT.max) + '"; ' + way + ' does nothing (the card stays in front, unanswered)'), async (t) => {
+      const cards = [qCard([free('q', 'FBTEST-L short?', { maxLength: LIMIT.max })]), qCard([free('q', 'FBTEST-L other?')])]
+      const d = await opened(t, deckFrame(cards))
+      await d.replace(text)
+      let s = await d.state()
+      assert.equal(s.deck.composer.value, text, 'precondition: the field holds the text')
+      assert.deepEqual(s.deck.front.tooLong, ok ? [] : [WORDS.tooLong.en(LIMIT.max)])
+      if (ok) {
+        s = await confirmBy(d, () => press(d))
+        assert.equal(s.deck.front.key, entryKey(cards[1]), 'confirmed')
+        assert.equal(tickOf(s, entryKey(cards[0])), true)
+        return
+      }
+      await press(d)
+      await sleep(FLASH.ms + FLASH.slackMs)
+      s = await d.state()
+      assert.equal(s.deck.front.key, entryKey(cards[0]), 'not confirmed')
+      assert.deepEqual(await ownerOf(d, entryKey(cards[0])), { answer: false, draft: text }, 'no confirmed answer')
+    })
+  }
+}
+deckCase('DECK-LONG-ST-01', 'the line follows the text', 'D4 (zh): maxLength ' + LIMIT.max + ': N+1 → "' + WORDS.tooLong.zh(LIMIT.max) + '"; cut to N → gone and Enter confirms; a question without maxLength takes 600 characters with no line', async (t) => {
+  const cards = [qCard([free('q', 'FBTEST-L bounded?', { maxLength: LIMIT.max })]), qCard([free('q', 'FBTEST-L unbounded?')])]
+  const d = await opened(t, deckFrame(cards), { lang: 'zh' })
+  await d.replace(LIMIT.plain.repeat(LIMIT.max + 1))
+  assert.deepEqual((await d.state()).deck.front.tooLong, [WORDS.tooLong.zh(LIMIT.max)])
+  await d.replace(LIMIT.plain.repeat(LIMIT.max))
+  assert.deepEqual((await d.state()).deck.front.tooLong, [])
+  let s = await confirmBy(d, () => d.key('Enter'))
+  assert.equal(s.deck.front.key, entryKey(cards[1]))
+  const long = LIMIT.plain.repeat(600)
+  await d.replace(long)
+  assert.deepEqual((await d.state()).deck.front.tooLong, [], 'no maxLength: unbounded')
+  await confirmBy(d, () => d.key('Enter'))
+  s = await until(d, (x) => x.deck === null)
+  assert.equal(s.pile?.done, WORDS.done(2), 'both confirmed, the window closed: ' + show(s.pile))
+})
+
 // ============================================================================ R13 close runs once
 deckCase('DECK-CLOSE-ST-01', 'double close', 'R13: close ⌄ pressed twice while the window is closing → it closes once (the pile back, open not stored, no error); reopened at once, the window stays open (no second close lands later)', async (t) => {
   const d = await opened(t, deckFrame(freeCards(2, 'FBTEST-CLOSE2')))

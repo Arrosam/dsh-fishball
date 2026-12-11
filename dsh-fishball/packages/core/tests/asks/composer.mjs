@@ -73,6 +73,8 @@ const Q = Object.freeze({
     options: Object.freeze([{ label: 'Approve', approve: true }, { label: 'Decline' }]) }),
 })
 const NOT_APPROVED = 'user-approval-not-given'
+/** D1: the refusal's reason field (QUESTION_CARD.refusedReason) and a reason as the Task Board words them (test data). */
+const REFUSED = Object.freeze({ field: 'reason', reason: '未完成：会话 fbtest worker 正在工作（running），请在它空闲后重试。' })
 
 const header = (cardId, questionId, question = 'FBTEST the question') => '[ask:' + cardId + '/' + encodeURIComponent(questionId) + ']' + (question === '' ? '' : ' ' + question)
 /** A block of [cardId, questionId, answer] sections, ended by [/ask], then 'after' (the owner's own text). */
@@ -98,7 +100,10 @@ class ComposerManager extends AdmittingManager {
   }
 }
 
-/** An amenity's question source: its live cards, and every onAnswer it received (JSON copies). */
+/**
+ * An amenity's question source: its live cards, and every onAnswer it received (JSON copies). `fail()` → falsy: the
+ * answer is taken; true: onAnswer throws a plain Error; an Error: onAnswer throws that one (D1: it may carry a reason).
+ */
 function questionSource(cards, { fail = () => false } = {}) {
   let live = cards.map((card) => ({ askedAt: 1, ...card }))
   const calls = []
@@ -107,7 +112,9 @@ function questionSource(cards, { fail = () => false } = {}) {
     list: () => live,
     async onAnswer(answer) {
       calls.push(JSON.parse(json(answer)))
-      if (fail()) throw new Error('fbtest: the provider refused the answer')
+      const refusal = fail()
+      if (refusal instanceof Error) throw refusal
+      if (refusal) throw new Error('fbtest: the provider refused the answer')
       live = live.filter(({ cardId }) => cardId !== answer.cardId)
     },
   }
@@ -143,7 +150,7 @@ async function composerWorld(t) {
       return { source, dispose, goneWhileSettling: () => { armed = true } }
     },
     pending: (cardId) => (w.questions.list().find((card) => card.cardId === cardId)?.questions ?? []).map(({ id }) => id),
-    /** C7: the listed card's returnedAnswers without their returnedAt (each checked to be a time). */
+    /** C7 / D1: the listed card's returnedAnswers without their returnedAt (each checked to be a time); a reason stays. */
     returned(cardId) {
       const items = w.questions.list().find((card) => card.cardId === cardId)?.returnedAnswers ?? []
       for (const item of items) assert.ok(Number.isFinite(item.returnedAt), 'returnedAt must be a time: ' + json(item))
@@ -447,6 +454,43 @@ export function registerComposerAnswerCases() {
       assert.deepEqual(w.returned(P.card), [{ id: Q.single.id, selected: ['Stable'] }])
     })
   }
+
+  // ============================================================== D1: the refusal's reason on the given-back answer
+  /** A provider refusal: an Error carrying `reason` (QUESTION_CARD.refusedReason) when one is given. */
+  const refusalWith = (...reason) => Object.assign(new Error('fbtest: the provider refused the answer'), reason.length ? { [REFUSED.field]: reason[0] } : {})
+  for (const [label, error, kept] of [
+    ['a reason', () => refusalWith(REFUSED.reason), REFUSED.reason],
+    ['no reason', () => refusalWith(), undefined],
+    ['an empty reason', () => refusalWith(''), undefined],
+    ['a blank reason', () => refusalWith(' \t\n '), undefined],
+    ['a reason that is not a string', () => refusalWith(42), undefined],
+  ]) {
+    row('CARD-REFUSED-EP-01', label, 'D1: onAnswer throws an error with ' + label + ' → the answer is given back' + (kept === undefined ? ' without a reason' : ' carrying that reason') + '; the question is listed again', async (t) => {
+      const w = await composerWorld(t)
+      w.project([projectedCard(P.card, Q.single)], { fail: error })
+      await w.say(block([[P.card, Q.single.id, 'Stable']]))
+      assert.deepEqual(w.pending(P.card), [Q.single.id])
+      assert.deepEqual(w.returned(P.card), [{ id: Q.single.id, selected: ['Stable'], ...(kept === undefined ? {} : { [REFUSED.field]: kept }) }])
+    })
+  }
+  row('CARD-REFUSED-ST-01', 'reason across a restart, cleared on settling', 'D1: refused with a reason → given back with it; after a restart still listed with it (the stored record is valid); a later block answers it (the provider takes it) → it settles; listed again by its provider after another restart, no stale returned answer or reason', async (t) => {
+    const w = await composerWorld(t)
+    let refuse = true
+    const { source, dispose } = w.project([projectedCard(P.card, Q.single)], { fail: () => (refuse ? refusalWith(REFUSED.reason) : false) })
+    await w.say(block([[P.card, Q.single.id, 'Stable']]))
+    const given = [{ id: Q.single.id, selected: ['Stable'], [REFUSED.field]: REFUSED.reason }]
+    assert.deepEqual(w.returned(P.card), given)
+    await w.restart()
+    assert.deepEqual(w.returned(P.card), given, 'the reason survives a restart')
+    refuse = false
+    await w.say(block([[P.card, Q.single.id, 'Preview']]))
+    assert.deepEqual(source.calls.at(-1), { cardId: P.card, questionId: Q.single.id, selected: ['Preview'] })
+    assert.deepEqual(w.pending(P.card), [], 'settled')
+    await w.restart()
+    dispose()
+    w.project([projectedCard(P.card, Q.single)])
+    assert.deepEqual(w.returned(P.card), [], 'no stale reason once settled')
+  })
 
   // ============================================================== A1: a message without a header line (DT)
   /**

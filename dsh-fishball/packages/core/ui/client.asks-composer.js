@@ -17,9 +17,10 @@ window.__ModuleLoader__.load({
       const HOOK = ASKS_UI.hook
       /**
        * `value`/`onChange` is the front question's draft; `onSubmit(text)` confirms it. `api` (a ref)
-       * gets `focusEnd()` and `flash()` for the window. `kind` colours the pick flash.
+       * gets `focusEnd()` and `flash()` for the window. `kind` colours the pick flash. `held`: the text can be
+       * edited but not confirmed (over the question's length bound).
        */
-      function ComposerCopy({ value, onChange, onSubmit, placeholder, sendLabel, disabled, kind, api }) {
+      function ComposerCopy({ value, onChange, onSubmit, placeholder, sendLabel, disabled, held = false, kind, api }) {
         const input = React.useRef(null)
         const card = React.useRef(null)
         // The text area grows with its text; the scroll box above it caps it (InputBar's 14-line cap).
@@ -40,7 +41,7 @@ window.__ModuleLoader__.load({
           flash() { M.flash(card.current, C.flash) },
         }), [])
         const blank = value.trim() === ''
-        const submit = () => { if (!blank && !disabled) onSubmit(value) }
+        const submit = () => { if (!blank && !disabled && !held) onSubmit(value) }
         const onKeyDown = (event) => {
           if (event.key !== KEY.enter || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === ASKS_UI.imeKeyCode) return
           // Enter inside the field is the field's own; it never reaches DSH's composer (ARCH §6 rule 4).
@@ -57,7 +58,7 @@ window.__ModuleLoader__.load({
               })),
             h('div', { className: C.cmpRow },
               h('button', {
-                type: 'button', className: C.cmpPrimary, 'aria-label': sendLabel, disabled: disabled || blank,
+                type: 'button', className: C.cmpPrimary, 'aria-label': sendLabel, disabled: disabled || blank || held,
                 // Keep the caret in the text while the arrow is pressed.
                 onMouseDown: (event) => event.preventDefault(), onClick: submit, [HOOK.send]: true,
               }, h('svg', { viewBox: '0 0 16 16', width: 16, height: 16, 'aria-hidden': true }, h('path', { d: SEND_PATH, fill: 'currentColor' }))))),

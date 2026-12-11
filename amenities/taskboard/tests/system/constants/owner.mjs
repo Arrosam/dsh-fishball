@@ -106,6 +106,21 @@ export const REVIEW_CARD = Object.freeze({
   /** The English label of before item C: no longer an option of the card. */
   formerOption: Object.freeze({ final: 'Accept', step: 'Approve' }),
   heading: Object.freeze({ what: '**验收内容**', how: '**如何验证**', sessions: '**关联会话**' }),
+  /** D2: the review question's answer bound (code points, as the Send back feedback). */
+  maxLength: 500,
+  /**
+   * D2 (item D, 2026-12-11): why a reply was refused, as the reason onAnswer throws (`field`, core's
+   * QUESTION_CARD.refusedReason): built from the board's own refusal. <session> is the session's title, else its id.
+   */
+  refused: Object.freeze({
+    field: 'reason',
+    busy: (session, state) => '未完成：会话 ' + session + ' 正在工作（' + state + '），请在它空闲后重试。',
+    unreachable: (session) => '未完成：无法连接会话 ' + session + '。请在它可用后重试。',
+    tooLong: (max) => '未完成：退回理由最多 ' + max + ' 字。',
+    stale: '未完成：任务已更新，请重新查看后再决定。',
+    boardUnavailable: '未完成：任务板暂不可用，请稍后重试。',
+    other: (code) => '未完成：' + code,
+  }),
   bullet: '- ',
   sessionLine: (name, state) => REVIEW_CARD.bullet + name + ' (' + state + ')',
 })
