@@ -142,7 +142,8 @@ function refusedReason(error, found) {
   if (refused.code === CODE.reviewUnavailable) return REFUSED.unreachable(session(refused.sessionId))
   if (refused.code === CODE.invalidInput && refused.field === REFUSED.feedbackField) return REFUSED.tooLong(REVIEW.feedback.max)
   if (refused.code === CODE.stale) return REFUSED.stale
-  return REFUSED.other(refused.code)
+  // refusalValue files a code the board does not list under board-unavailable; the reason names the code thrown.
+  return REFUSED.other(typeof error?.code === 'string' ? error.code : refused.code)
 }
 
 function reviewQuestionProvider({ store, onBoard, stateOf, owner }) {
