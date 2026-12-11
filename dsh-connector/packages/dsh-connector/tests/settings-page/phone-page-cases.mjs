@@ -1,181 +1,88 @@
 /**
- * Phone pairing on the connector's settings page (zero-config-pairing.md §2, §5, §6.3, superseding the M3 gate of
- * docs/design/connector-mcp-qr §3.3; the lead's relay of the page, 2026-12-10): the Pair phone button (always enabled
- * but while the page is read-only or a pairing dialog is open), the pair dialog (pending, refused, no-endpoint, the
- * QR, expired, Close, paired → Not you? Remove / Done, revoked), the Phone tag, and the Advanced tab's Phone card
- * (Connection, the four staged tunnel fields, the trust line, the tunnel line and the Internet line). Techniques: Decision Table
- * (button enabled by writable × dialog open × the old readiness; the tunnel line by state), State Transition
- * (dialog: closed → pending → shown → paired / expired → closed), Equivalence Partitioning (tag by entry kind; field
- * values set / padded / blank; Connection modes). Level: the real client.js in the scripted page of
- * ../support/settings-world.mjs.
+ * Phone on the connector's settings page after the token-first redesign (ARCH §7.5, §8): items 1 (R1.6: no Pair phone
+ * button, pair dialog, QR or pair request, no LAN or Internet link lines) and 5 (R5.4: the Advanced tab's Phone card
+ * holds exactly one field, cloudflared — saved trimmed, a blank unsets it — and no Connection control, no Tunnel
+ * hostname / Public MCP URL / Tunnel credentials file field, no "DSH trusts" line; R5.5: the kit copy keeps no key of
+ * the removed controls, and the cloudflared tip is exactly the requirement's, EN and ZH). The tunnel (the lead's brief
+ * P7, 2026-12-11) puts back one thing under the field: the tunnel status line of the state route's phone.tunnel (the
+ * reveal panel's line, the off line included, ./tunnel-status.mjs), the card marked data-dsh-connector-phone=<state>,
+ * and never a QR. The Phone tag on phone entries stays. Techniques: Equivalence Partitioning (tag by entry kind; field
+ * value set / padded / blank; the removed controls on each tab, with and without a stale state block and stale saved
+ * keys); a decision table of the card's status line (state × reason, en and zh).
+ * Level: the real client.js in the scripted page of ../support/settings-world.mjs; the kit copy read as data from the
+ * connector package's own client.settings-kit.js.
  */
 import assert from 'node:assert/strict'
-import { caseTest } from 'dsh-connector-test-helpers/cases'
-import { deferred } from 'dsh-test-support/wait'
+import { readFile } from 'node:fs/promises'
 import { PAGE, WORD, WORLD } from '../support/settings-constants.mjs'
 import { set, stagedCard, unset } from '../support/staged.mjs'
-import { READY_REASON, TUNNEL_REASON, TUNNEL_STATE } from '../phone/constants.mjs'
-import { listWrites, withTokens } from './fixtures.mjs'
+import { ROUTE } from './constants.mjs'
+import { withTokens } from './fixtures.mjs'
 import { openPlugin } from './page.mjs'
+import { TUNNEL, assertStatusWords, phoneBlock, statusWords, tunnel } from './tunnel-status.mjs'
 
-const ID = Object.freeze({ button: 'SET-PHONE-DT-01', dialog: 'SET-PHONE-ST-01', expiry: 'SET-PHONE-BVA-01', tag: 'SET-PHONE-EP-01', card: 'SET-PHONE-ST-02', line: 'SET-PHONE-DT-02', zh: 'SET-PHONE-EP-02', mode: 'SET-PHONE-EP-03', relay: 'SET-PHONE-DT-03' })
-/** Fixture: what a paired phone shows, and how long the page's state poll may take (a harness wait). */
+const ID = Object.freeze({ gone: 'SET-PHONE-GONE-EP-01', tag: 'SET-PHONE-EP-01', card: 'SET-PHONE-ST-02', status: 'SET-PHONE-DT-01', kit: 'SET-PHONE-KIT-EP-01' })
+const GONE = WORD.removedPhone
+/** Fixture: what an older connector stored and answered for the phone. */
 const F = Object.freeze({
   host: 'dsh.example.org',
   url: 'https://dsh.example.org/api/agent/mcp',
   credentials: '/Users/owner/.cloudflared/fbtest.json',
-  credentialsSpaced: '  /Users/o w/creds.json ',
   tunnelHost: 'phone.example.org',
   program: '/opt/fbtest/cloudflared',
-  dshName: 'Studio DSH',
-  pairingId: 'fbtest-pairing-1',
+  programPadded: '  /opt/o w/cloudflared ',
   phoneKey: 'fbtest-phone-1',
-  agentId: 'fbm-fbtest',
-  agentName: 'Fishball Mobile',
-  svg: '<svg xmlns="http://www.w3.org/2000/svg" data-fbtest-qr="1"><path d="M0 0h1v1H0z"/></svg>',
-  payload: 'fishball://pair?v=2&id=fbtest&eps=lan%40192.0.2.20%3A47321&fp=fbtestfp&code=fbtestcode&n=Studio%20DSH',
-  validMs: 300000,
-  pollMs: 20000,
-  zh: 'zh',
+  lanAddress: '192.0.2.20',
+  lanPort: 47321,
 })
-const READY = Object.freeze({ ...WORLD.phone, publicMcpUrl: F.url, valid: true, host: F.host, trusted: true, credentialsSet: true, ready: true, reason: null, tunnel: Object.freeze({ state: TUNNEL_STATE.connected, reason: null, restarts: 0 }) })
-/** The M3 not-ready phone blocks, one per reason: none of them gates Pair phone any more. */
-const NOT_READY = Object.freeze({
-  [READY_REASON.noUrl]: { ...WORLD.phone },
-  [READY_REASON.invalidUrl]: { ...READY, publicMcpUrl: 'http://dsh.example.org/api/agent/mcp', valid: false, host: null, trusted: false, ready: false, reason: READY_REASON.invalidUrl },
-  [READY_REASON.untrusted]: { ...READY, trusted: false, ready: false, reason: READY_REASON.untrusted },
-  [READY_REASON.noCredentials]: { ...READY, credentialsSet: false, ready: false, reason: READY_REASON.noCredentials },
+/** The phone keys item 5 removed, still saved in the settings (a profile of an older build). */
+const LEGACY_SAVED = Object.freeze({ publicMcpUrl: F.url, tunnelCredentialsFile: F.credentials, connection: 'internet', tunnelHostname: F.tunnelHost })
+/**
+ * A state route phone block as a connector before items 1 and 5 answered it (ready, the tunnel connected, an open link
+ * with a LAN listener and its relay on). The page must draw none of it.
+ */
+const LEGACY_STATE = Object.freeze({
+  publicMcpUrl: F.url, valid: true, host: F.host, trusted: true, credentialsSet: true, ready: true, reason: null,
+  tunnel: { state: 'connected', reason: null, restarts: 0 },
+  connection: 'internet', relay: true, tunnelHost: F.tunnelHost, pairings: [],
+  link: { open: true, lan: { state: 'on', port: F.lanPort, addresses: [F.lanAddress] }, mdns: 'on', relay: 'on' },
 })
-/** A pairing answer as the pair route gives it; `expiresAt` relative to now (the page compares with Date.now()). */
-const okAnswer = (validMs = F.validMs) => ({ ok: true, pairingId: F.pairingId, payload: F.payload, svg: F.svg, expiresAt: Date.now() + validMs, endpoints: [{ type: 'lan', address: '192.0.2.20:47321' }], dshName: F.dshName })
-/** The phone entry as the host lists it once the exchange made it. */
-const PHONE_ITEM = Object.freeze({ label: F.agentName, enabled: true, key: F.phoneKey })
+const PHONE_ITEM = Object.freeze({ label: 'Fishball Mobile', enabled: true, key: F.phoneKey })
 const OTHER_ITEM = Object.freeze({ label: 'Laptop', enabled: true, key: 'fbtest-laptop' })
-const pairing = (state, entryKey = null) => ({ id: F.pairingId, state, entryKey, expiresAt: Date.now() + F.validMs })
+/** The kit copy: the connector package's own copy table, read as data; the removed keys and the tip (R5.5). */
+const KIT = Object.freeze({
+  file: new URL('../../client.settings-kit.js', import.meta.url),
+  removedKey: /"[lptwv]\.cn\.phone\.(?:connection[^"]*|tunnelHostname[^"]*|publicUrl[^"]*|credentials[^"]*)"/g,
+  tipKey: 't.cn.phone.cloudflared',
+  /** R5.5's tip, with the tunnel's sentence the lead added (2026-12-11): a changed program restarts the quick tunnel (ARCH §3.7). */
+  tips: Object.freeze([
+    'The cloudflared program. Empty: cloudflared from PATH. Changing it restarts the tunnel, which then has a new address.',
+    'cloudflared 程序。留空：使用 PATH 中的 cloudflared。修改后隧道会重启，地址随之改变。',
+  ]),
+})
 
-/** Opens the page; by default nothing phone-related is configured and no phone entry exists (a fresh install). */
-const open = (t, sdk, { phone = WORLD.phone, list = [OTHER_ITEM], pairs = {}, ...rest } = {}) => openPlugin(t, sdk, { connector: withTokens(list), pairs, phone, ...rest })
-/** The Pair phone button (the marked node, or the button inside it). */
-function pairButton(v) {
-  const marked = v.one(v.byAttr(PAGE.attr.pairPhone), 'Pair phone mark')
-  return marked.tag === 'button' ? marked : v.one(v.find((n) => n.tag === 'button', marked), 'Pair phone button')
-}
-const dialogs = (v) => v.find((n) => n.props.role === WORLD.role.dialog).filter((n) => v.shown(n))
-const dialog = (v) => v.one(dialogs(v), 'pair dialog')
-const qrNodes = (v) => v.byAttr(PAGE.attr.phoneQr)
-/** Presses Pair phone with the route answering `answer` (a value or a promise). */
-async function pressPair(w, v, answer) {
-  w.answers[WORLD.route.phonePair] = () => answer
-  await v.press(pairButton(v))
-}
+/** Opens the page; by default nothing phone-related is configured (a fresh install) and one ordinary entry exists. */
+const open = (t, sdk, { list = [OTHER_ITEM], pairs = {}, ...rest } = {}) => openPlugin(t, sdk, { connector: withTokens(list), pairs, ...rest })
 
-export function registerPhonePageCases(sdk) {
-  // ---- the button ----
-  caseTest(sdk, ID.button, 'fresh install', 'nothing configured (empty phone settings, no phone entry) and a writable page: Pair phone is enabled', async (t) => {
-    const { v } = await open(t, sdk)
-    const button = pairButton(v)
-    assert.notEqual(button.props.disabled, true)
-    assert.equal((button.props['aria-label'] ?? v.text(button)).trim(), WORD.pairPhone)
-  })
-  caseTest(sdk, ID.button, 'old reasons', 'each M3 not-ready phone block (no URL, invalid URL, untrusted host, no credentials) leaves Pair phone enabled', async (t) => {
-    for (const [reason, phone] of Object.entries(NOT_READY)) {
-      const { v } = await open(t, sdk, { phone })
-      assert.notEqual(pairButton(v).props.disabled, true, reason + ' disabled Pair phone')
-    }
-  })
-  caseTest(sdk, ID.button, 'not writable', 'the settings are read-only: Pair phone is disabled', async (t) => {
-    const { w, v } = await open(t, sdk)
-    await w.setWritable(false)
-    assert.equal(pairButton(v).props.disabled, true)
-  })
-
-  // ---- the dialog ----
-  caseTest(sdk, ID.dialog, 'pending → shown → Close', 'one POST {} to the pair route; "Pair phone" dialog pending (Making a pairing code…), then the QR (the answer\'s SVG, marked with its pairing id), the DSH name and "Waiting for the phone…", only Close; Pair phone disabled meanwhile; Close drops it (no second POST, the QR gone, Pair phone enabled)', async (t) => {
-    const { w, v } = await open(t, sdk)
-    const later = deferred()
-    await pressPair(w, v, later.promise)
-    assert.deepEqual(w.posts(WORLD.route.phonePair), [{}])
-    assert.ok(v.text(dialog(v)).includes(WORD.pairPhone), 'the dialog is not titled Pair phone')
-    assert.ok(v.text(dialog(v)).includes(WORD.creatingPhone), 'no pending line: ' + v.text(dialog(v)))
-    assert.equal(pairButton(v).props.disabled, true, 'Pair phone enabled while its request is pending')
-    assert.equal(v.buttons(WORD.done, dialog(v)).length, 0)
-    for (const closer of v.buttons(WORD.close, dialog(v))) await v.press(closer)
-    assert.equal(dialogs(v).length, 1, 'the pending dialog closed')
-    later.resolve(okAnswer())
-    assert.ok(await w.until(() => qrNodes(v).length === 1), 'no QR shown')
-    const qr = v.one(qrNodes(v), 'QR')
-    assert.equal(qr.props[PAGE.attr.phoneQr], F.pairingId)
-    assert.equal(qr.props.dangerouslySetInnerHTML?.__html, F.svg, 'the QR is not the answer\'s SVG')
-    const text = v.text(dialog(v))
-    for (const word of [F.dshName, WORD.waitingPhone]) assert.ok(text.includes(word), 'the dialog does not show ' + word + ': ' + text)
-    assert.ok(!text.includes(WORD.expired), 'a fresh code shows expired')
-    assert.deepEqual([v.buttons(WORD.done, dialog(v)).length, v.buttons(WORD.notYou, dialog(v)).length], [0, 0], 'Done or Remove before pairing')
-    assert.equal(pairButton(v).props.disabled, true, 'Pair phone enabled while its dialog is open')
-    await v.press(v.buttons(WORD.close, dialog(v))[0])
-    assert.deepEqual(dialogs(v), [])
-    assert.ok(!JSON.stringify(v.tree()).includes(F.svg), 'the QR is still in the page')
-    assert.equal(w.posts(WORLD.route.phonePair).length, 1)
-    assert.notEqual(pairButton(v).props.disabled, true, 'Pair phone stays disabled after Close')
-  })
-  caseTest(sdk, ID.dialog, 'refused', '{ok: false, code: operation-failed} → "No pairing code was made (operation-failed).", no QR', async (t) => {
-    const { w, v } = await open(t, sdk)
-    await pressPair(w, v, { ...WORLD.pairUnscripted })
-    assert.ok(await w.until(() => v.text(dialog(v)).includes(WORD.phoneFailed(WORLD.pairUnscripted.code))), 'no refusal line: ' + v.text(dialog(v)))
-    assert.deepEqual(qrNodes(v), [])
-  })
-  caseTest(sdk, ID.dialog, 'no endpoint', '{ok: false, code: no-endpoint} → its own message (reach this computer / choose another Connection), no QR', async (t) => {
-    const { w, v } = await open(t, sdk)
-    await pressPair(w, v, { ok: false, code: 'no-endpoint' })
-    assert.ok(await w.until(() => v.text(dialog(v)).includes(WORD.noEndpoint)), 'no no-endpoint message: ' + v.text(dialog(v)))
-    assert.deepEqual(qrNodes(v), [])
-  })
-  caseTest(sdk, ID.expiry, 'past expiresAt', 'the answer\'s expiresAt has passed and no entry was paired: "This code has expired"; no Done', async (t) => {
-    const { w, v } = await open(t, sdk)
-    await pressPair(w, v, okAnswer(-1))
-    assert.ok(await w.until(() => dialogs(v).length === 1 && v.text(dialog(v)).includes(WORD.expired), F.pollMs), 'no expired line: ' + v.text(dialog(v)))
-    assert.equal(v.buttons(WORD.done, dialog(v)).length, 0)
-  })
-  caseTest(sdk, ID.expiry, 'left the list unpaired', 'the code was listed waiting, then left state.phone.pairings without pairing: "This code has expired"', async (t) => {
-    const { w, v } = await open(t, sdk)
-    w.phone.pairings = [pairing('waiting')]
-    await pressPair(w, v, okAnswer())
-    assert.ok(await w.until(() => qrNodes(v).length === 1), 'no QR shown')
-    await w.until(() => w.reads(WORLD.route.state) > 1, F.pollMs)
-    w.phone.pairings = []
-    assert.ok(await w.until(() => v.text(dialog(v)).includes(WORD.expired), F.pollMs), 'no expired line: ' + v.text(dialog(v)))
-  })
-  /** Opens the dialog with the QR shown, then the host reports the code paired with a new phone entry. */
-  async function pairedDialog(t) {
-    const opened = await open(t, sdk)
-    const { w, v } = opened
-    await pressPair(w, v, okAnswer())
-    assert.ok(await w.until(() => qrNodes(v).length === 1), 'no QR shown')
-    w.pairs[F.phoneKey] = { phone: true, id: F.agentId, name: F.agentName, connected: true }
-    w.phone.pairings = [pairing('paired', F.phoneKey)]
-    await w.serveAgain(WORLD.ns.connector, withTokens([OTHER_ITEM, PHONE_ITEM]))
-    assert.ok(await w.until(() => v.text(dialog(v)).includes(WORD.paired(F.agentName)), F.pollMs), 'the dialog never showed Paired: ' + v.text(dialog(v)))
-    return opened
+export function registerPhonePageCases(sdk, counter) {
+  const caseTest = (...args) => counter.caseTest(...args)
+  // ---- what item 1 removed (R1.6) ----
+  /** The removed pairing controls are absent from the current tab: no Pair phone mark or button, no QR, no shown dialog. */
+  const assertNoPairing = (v, where) => {
+    assert.deepEqual(v.byAttr(PAGE.attr.pairPhone), [], where + ': a Pair phone mark')
+    assert.deepEqual(v.buttons(GONE.pairPhone), [], where + ': a Pair phone button')
+    assert.deepEqual(v.byAttr(PAGE.attr.phoneQr), [], where + ': a pairing QR')
+    assert.deepEqual(v.find((n) => n.props.role === WORLD.role.dialog).filter((n) => v.shown(n)), [], where + ': a dialog')
   }
-  caseTest(sdk, ID.dialog, 'paired → Done', 'state.phone.pairings lists the code paired with an entry that is paired: "Paired: <name>", Not you? Remove and Done; Done closes and writes nothing', async (t) => {
-    const { w, v } = await pairedDialog(t)
-    assert.equal(v.buttons(WORD.notYou, dialog(v)).length, 1)
-    await v.press(v.button(WORD.done, dialog(v)))
-    assert.deepEqual(dialogs(v), [])
-    assert.deepEqual(w.writes(), [])
-  })
-  caseTest(sdk, ID.dialog, 'paired → Not you? Remove', 'Remove writes the token list once without the phone entry and closes', async (t) => {
-    const { w, v } = await pairedDialog(t)
-    await v.press(v.button(WORD.notYou, dialog(v)))
-    assert.deepEqual(listWrites(w), [[OTHER_ITEM]])
-    assert.ok(await w.until(() => dialogs(v).length === 0), 'the dialog stayed open')
-  })
-  caseTest(sdk, ID.dialog, 'paired → revoked', 'the paired phone entry is deleted while the dialog is open: the revoked line and only Close', async (t) => {
-    const { w, v } = await pairedDialog(t)
-    await w.serveAgain(WORLD.ns.connector, withTokens([OTHER_ITEM]))
-    assert.ok(await w.until(() => v.text(dialog(v)).includes(WORD.revoked), F.pollMs), 'no revoked line: ' + v.text(dialog(v)))
-    assert.deepEqual([v.buttons(WORD.done, dialog(v)).length, v.buttons(WORD.notYou, dialog(v)).length], [0, 0])
-    assert.ok(v.buttons(WORD.close, dialog(v)).length > 0, 'no Close')
-  })
+  for (const [part, options] of [['fresh install', {}], ['a phone entry', { list: [OTHER_ITEM, PHONE_ITEM], pairs: { [F.phoneKey]: { phone: true } } }], ['stale phone block', { phone: LEGACY_STATE }]]) {
+    caseTest(sdk, ID.gone, 'no Pair phone: ' + part, 'the Tokens tab and the Advanced tab show no Pair phone button, no pairing QR and no dialog; the page never requests the former pair route', async (t) => {
+      const { w, v } = await open(t, sdk, options)
+      assertNoPairing(v, 'tokens tab')
+      await v.selectTab('advanced')
+      assertNoPairing(v, 'advanced tab')
+      assert.deepEqual(w.fetches.filter((f) => f.path === ROUTE.phonePair), [], 'a request to ' + ROUTE.phonePair)
+    })
+  }
 
   // ---- the Phone tag ----
   caseTest(sdk, ID.tag, 'tags', 'a phone entry\'s row shows the Phone tag; a hosted row keeps Hosted without it; a plain row has neither', async (t) => {
@@ -190,138 +97,77 @@ export function registerPhonePageCases(sdk) {
     assert.deepEqual(v.byAttr(PAGE.attr.phone, undefined, row(OTHER_ITEM.key)), [])
   })
 
-  // ---- the Advanced tab's Phone card ----
-  const phoneCard = async (t, { phone = READY, saved = {} } = {}) => {
-    const { w, v } = await openPlugin(t, sdk, { tab: 'advanced', connector: { tokens: [], phone: saved }, phone })
+  // ---- the Advanced tab's Phone card: cloudflared only (R5.4) ----
+  const phoneCard = async (t, { phone, saved = {}, lang } = {}) => {
+    const { w, v } = await openPlugin(t, sdk, { tab: 'advanced', connector: { tokens: [], phone: saved }, phone, ...(lang ? { lang } : {}) })
     return { w, v, c: stagedCard(w, v, PAGE.card.phone, WORLD.ns.connector, (card, name) => v.field(name, card)) }
   }
-  const FIELDS = Object.freeze([[WORD.tunnelHostname, PAGE.path.tunnelHostname], [WORD.publicUrl, PAGE.path.publicMcpUrl], [WORD.credentials, PAGE.path.tunnelCredentialsFile], [WORD.cloudflared, PAGE.path.cloudflared]])
-  const byPath = (ops) => [...ops].sort((a, b) => a.path.join('.').localeCompare(b.path.join('.')))
-  caseTest(sdk, ID.card, 'fields', 'four fields in order: Tunnel hostname, Public MCP URL, Tunnel credentials file, cloudflared', async (t) => {
-    const { v, c } = await phoneCard(t)
-    const labels = v.find((n) => n.tag === 'label', c.card()).map((n) => v.text(n).trim()).filter((l) => FIELDS.some(([name]) => name === l))
-    assert.deepEqual(labels, FIELDS.map(([name]) => name))
+  const labelsOf = (v, card) => v.find((n) => n.tag === 'label', card).map((n) => v.text(n).trim()).filter((l) => l !== '')
+  for (const [part, options] of [['fresh install', {}], ['stale keys and state', { phone: LEGACY_STATE, saved: { ...LEGACY_SAVED, cloudflared: F.program } }]]) {
+    caseTest(sdk, ID.card, 'one field: ' + part, 'the Phone card\'s only field is cloudflared: one label, one input; no Connection control, no other phone field', async (t) => {
+      const { v, c } = await phoneCard(t, options)
+      assert.deepEqual(labelsOf(v, c.card()), [WORD.cloudflared])
+      assert.equal(v.find((n) => n.tag === 'input' || n.tag === 'textarea', c.card()).length, 1, 'inputs in the card')
+      assert.deepEqual(v.find((n) => n.props.role === WORLD.role.radiogroup || n.props.role === WORLD.role.radio, c.card()), [], 'a Connection control')
+    })
+    caseTest(sdk, ID.card, 'no lines: ' + part, 'the Phone card draws no trust line, no LAN or Internet line, no former tunnel line frame, and none of the removed words or stored values', async (t) => {
+      const { v, c } = await phoneCard(t, options)
+      const text = v.text(c.card())
+      const words = [GONE.connection, ...GONE.connectionModes, ...GONE.fields, GONE.trusts, GONE.relayPrefix, ...GONE.tunnel, F.host, F.tunnelHost, F.url, F.credentials, F.lanAddress, String(F.lanPort)]
+      assert.deepEqual(words.filter((word) => text.includes(word)), [], 'in the card: ' + text)
+    })
+  }
+  caseTest(sdk, ID.card, 'saved shown', 'a saved phone.cloudflared is the field\'s value', async (t) => {
+    const { c } = await phoneCard(t, { saved: { cloudflared: F.program } })
+    assert.equal(c.input(WORD.cloudflared).props.value, F.program)
   })
-  caseTest(sdk, ID.card, 'save', 'the four typed, one Save → one write setting each path, trimmed (inner spaces kept)', async (t) => {
+  caseTest(sdk, ID.card, 'save', 'a padded path typed, one Save → one write setting phone.cloudflared trimmed (inner spaces kept), nothing else', async (t) => {
     const { c } = await phoneCard(t)
-    const typed = [' ' + F.tunnelHost + ' ', ' ' + F.url + ' ', F.credentialsSpaced, F.program]
-    for (const [i, [name]] of FIELDS.entries()) await c.type(name, typed[i])
+    await c.type(WORD.cloudflared, F.programPadded)
     await c.save()
-    assert.deepEqual(c.writes().map(byPath), [byPath(FIELDS.map(([, path], i) => set(path, typed[i].trim())))])
+    assert.deepEqual(c.writes(), [[set(PAGE.path.cloudflared, F.programPadded.trim())]])
   })
   for (const [part, blank] of [['empty', ''], ['spaces', '   ']]) {
-    caseTest(sdk, ID.card, 'blank ' + part, 'a field cleared (' + JSON.stringify(blank) + ') → Save unsets its path only', async (t) => {
-      const { c } = await phoneCard(t, { saved: { tunnelHostname: F.tunnelHost, publicMcpUrl: F.url, tunnelCredentialsFile: F.credentials, cloudflared: F.program } })
+    caseTest(sdk, ID.card, 'blank ' + part, 'cloudflared cleared (' + JSON.stringify(blank) + ') → Save unsets phone.cloudflared only', async (t) => {
+      const { c } = await phoneCard(t, { saved: { cloudflared: F.program } })
       await c.type(WORD.cloudflared, blank)
       await c.save()
       assert.deepEqual(c.writes(), [[unset(PAGE.path.cloudflared)]])
     })
-    caseTest(sdk, ID.card, 'tunnel hostname blank ' + part, 'the Tunnel hostname cleared (' + JSON.stringify(blank) + ') → Save unsets phone.tunnelHostname only', async (t) => {
-      const { c } = await phoneCard(t, { saved: { tunnelHostname: F.tunnelHost, tunnelCredentialsFile: F.credentials } })
-      await c.type(WORD.tunnelHostname, blank)
-      await c.save()
-      assert.deepEqual(c.writes(), [[unset(PAGE.path.tunnelHostname)]])
-    })
   }
-  caseTest(sdk, ID.card, 'no relayUrl field', 'the card has no relay URL field (phone.tunnelHostname replaced phone.relayUrl)', async (t) => {
-    const { v, c } = await phoneCard(t)
-    assert.ok(!/relay url/i.test(v.text(c.card())), v.text(c.card()))
-  })
 
-  // ---- the Internet (Cloudflare tunnel) line (zero-config-pairing.md §6.3) ----
-  const linkOpen = (relay) => ({ ...WORLD.phone.link, open: true, lan: { state: 'on', port: 47321, addresses: ['192.0.2.20'] }, mdns: 'on', relay })
-  const RELAY_LINES = Object.freeze([
-    ['on', 'auto', WORD.relayLine.on],
-    ['starting', 'auto', WORD.relayLine.starting],
-    ['failed', 'auto', WORD.relayLine.failed],
-    ['on', 'internet', WORD.relayLine.on],
-    ['unavailable', 'internet', WORD.relayLine.unavailable],
-    ['unavailable', 'auto', null],
-    ['off', 'lan', null],
-    ['off', 'auto', null],
-  ])
-  for (const [relay, connection, line] of RELAY_LINES) {
-    caseTest(sdk, ID.relay, relay + ' in ' + connection, `the link open, its relay ${relay}, Connection ${connection} → ${line === null ? 'no Internet line' : JSON.stringify(line)}`, async (t) => {
-      const { v, c } = await phoneCard(t, { phone: { ...READY, connection, link: linkOpen(relay) } })
-      const text = v.text(c.card())
-      if (line === null) assert.ok(!text.includes(WORD.relayPrefix), 'an Internet line: ' + text)
-      else assert.ok(text.includes(line), line + ' not in: ' + text)
-    })
-  }
-  caseTest(sdk, ID.relay, 'link closed', 'the link closed (relay off): no Internet line', async (t) => {
-    const { v, c } = await phoneCard(t, { phone: { ...READY, connection: 'internet' } })
-    assert.ok(!v.text(c.card()).includes(WORD.relayPrefix), v.text(c.card()))
-  })
-  caseTest(sdk, ID.line, 'trusted', 'a set URL whose host is trusted: "DSH trusts <host>"', async (t) => {
-    const { v, c } = await phoneCard(t, { saved: { publicMcpUrl: F.url } })
-    assert.ok(v.text(c.card()).includes(WORD.trusts(F.host)), v.text(c.card()))
-  })
-  for (const reason of [READY_REASON.untrusted, READY_REASON.invalidUrl]) {
-    caseTest(sdk, ID.line, reason, 'a set URL that is ' + reason + ': no "DSH trusts" line', async (t) => {
-      const { v, c } = await phoneCard(t, { phone: NOT_READY[reason], saved: { publicMcpUrl: NOT_READY[reason].publicMcpUrl } })
-      assert.ok(!v.text(c.card()).includes(WORD.trusts(F.host)), v.text(c.card()))
-    })
-  }
-  for (const [state, reason, word] of [
-    [TUNNEL_STATE.off, null, [WORD.tunnel.off]],
-    [TUNNEL_STATE.starting, null, [WORD.tunnel.starting]],
-    [TUNNEL_STATE.connected, null, [WORD.tunnel.connected]],
-    [TUNNEL_STATE.restarting, TUNNEL_REASON.exited, WORD.tunnel.restarting],
-    [TUNNEL_STATE.failed, TUNNEL_REASON.credentials, WORD.tunnel.failed],
-    [TUNNEL_STATE.failed, TUNNEL_REASON.missing, WORD.tunnel.failed],
+  // ---- the card's tunnel status line (brief P7): a decision table of state × reason, en and zh ----
+  for (const [lang, status] of [
+    ['en', tunnel(TUNNEL.state.off)], ['en', tunnel(TUNNEL.state.starting)], ['en', tunnel(TUNNEL.state.failed, 'cloudflared-missing')],
+    ['en', tunnel(TUNNEL.state.restarting, TUNNEL.exited)], ['en', tunnel(TUNNEL.state.starting, 'door-unavailable')],
+    ['zh', tunnel(TUNNEL.state.off)], ['zh', tunnel(TUNNEL.state.failed, 'spawn-failed')],
   ]) {
-    caseTest(sdk, ID.line, `tunnel ${state}${reason ? ' (' + reason + ')' : ''}`, `tunnel ${state} → the card's line has ${JSON.stringify(word)}${reason ? ', the reason in words (not the code)' : ''}, and the card carries ${PAGE.attr.phone}=${state}`, async (t) => {
-      const { v, c } = await phoneCard(t, { phone: { ...READY, tunnel: { state, reason, restarts: 1 } } })
-      const text = v.text(c.card())
-      for (const part of word) assert.ok(text.includes(part), part + ' not in: ' + text)
-      if (reason) assert.ok(!text.includes(reason), 'the raw reason code is shown: ' + text)
-      assert.equal(String(c.card().props[PAGE.attr.phone] ?? v.byAttr(PAGE.attr.phone, undefined, c.card())[0]?.props[PAGE.attr.phone]), state)
+    caseTest(sdk, ID.status, `${status.state}/${status.reason ?? 'none'} ${lang}`, `state phone.tunnel ${status.state} / ${status.reason} → the Phone card is marked ${status.state} and says the tunnel line under the cloudflared field; no QR`, async (t) => {
+      const { v, c } = await phoneCard(t, { phone: phoneBlock(status), lang })
+      assert.equal(c.card().props[PAGE.attr.phone], status.state)
+      assertStatusWords(v, c.card(), lang, status, 'Phone card')
+      const order = v.find(() => true, c.card())
+      const input = v.one(v.find((n) => n.tag === 'input', c.card()), 'the cloudflared input')
+      const holders = order.filter((n) => v.text(n).includes(statusWords(lang, status).tag))
+      assert.ok(order.indexOf(input) < order.indexOf(holders.at(-1)), 'the status line is not under the cloudflared field')
+      assert.deepEqual(v.byAttr(PAGE.attr.phoneQr), [])
     })
   }
-
-  // ---- Connection (zero-config-pairing.md §6.3) ----
-  const radioGroup = (v, c) => v.one(v.find((n) => n.props.role === WORLD.role.radiogroup && n.props['aria-label'] === WORD.connection, c.card()), 'Connection control')
-  const radios = (v, c) => v.find((n) => n.props.role === WORLD.role.radio, radioGroup(v, c))
-  const checked = (v, c) => radios(v, c).filter((n) => n.props['aria-checked'] === true).map((n) => v.text(n).trim())
-  const labelOf = (mode) => WORD.connectionModes.find(([m]) => m === mode)[1]
-  caseTest(sdk, ID.mode, 'options', 'the Phone card has a Connection control: Automatic, Same Wi-Fi, Internet in this order; nothing saved → Automatic checked', async (t) => {
-    const { v, c } = await phoneCard(t)
-    assert.deepEqual(radios(v, c).map((n) => v.text(n).trim()), WORD.connectionModes.map(([, label]) => label))
-    assert.deepEqual(checked(v, c), [labelOf('auto')])
-  })
-  for (const [mode, label] of WORD.connectionModes) {
-    caseTest(sdk, ID.mode, 'saved ' + mode, 'phone.connection saved as ' + mode + ': ' + label + ' is checked', async (t) => {
-      const { v, c } = await phoneCard(t, { saved: { connection: mode } })
-      assert.deepEqual(checked(v, c), [label])
-    })
-  }
-  for (const [mode, label] of WORD.connectionModes.filter(([m]) => m !== 'auto')) {
-    caseTest(sdk, ID.mode, 'choose ' + mode, 'pressing ' + label + ' writes phone.connection = ' + mode + ' once (no Save needed) and checks it', async (t) => {
-      const { w, v, c } = await phoneCard(t)
-      await v.press(radios(v, c).find((n) => v.text(n).trim() === label))
-      assert.deepEqual(c.writes(), [[set(PAGE.path.connection, mode)]])
-      assert.ok(await w.until(() => checked(v, c)[0] === label), 'not checked after the write: ' + checked(v, c))
-    })
-  }
-  caseTest(sdk, ID.mode, 'read-only', 'a read-only page: every Connection option is disabled', async (t) => {
-    const { w, v, c } = await phoneCard(t)
-    await w.setWritable(false)
-    assert.deepEqual(radios(v, c).map((n) => n.props.disabled === true), WORD.connectionModes.map(() => true))
+  caseTest(sdk, ID.status, 'ready en', 'state phone.tunnel ready at a hostname → the Phone card is marked ready; no QR and no svg on the Advanced tab', async (t) => {
+    const { v, c } = await phoneCard(t, { phone: phoneBlock(tunnel(TUNNEL.state.ready, null, TUNNEL.host.a)) })
+    assert.equal(c.card().props[PAGE.attr.phone], TUNNEL.state.ready)
+    assert.deepEqual(v.byAttr(PAGE.attr.phoneQr), [])
+    assert.equal(JSON.stringify(v.tree()).includes(WORLD.qr.svg(TUNNEL.host.a)), false)
   })
 
-  // ---- zh ----
-  caseTest(sdk, ID.zh, 'words', 'in zh the button, the card\'s field labels and the tunnel line are not the English words', async (t) => {
-    const { v } = await open(t, sdk, { lang: F.zh })
-    const name = (pairButton(v).props['aria-label'] ?? v.text(pairButton(v))).trim()
-    assert.ok(name !== '' && name !== WORD.pairPhone, 'Pair phone in zh: ' + name)
-    await v.selectTab('advanced')
-    const text = v.text(v.card(PAGE.card.phone))
-    for (const word of [WORD.tunnelHostname, WORD.publicUrl, WORD.credentials, 'retrying', WORD.waitingPhone]) assert.ok(!text.includes(word), 'English in zh: ' + word)
+  // ---- the kit copy (R5.5) ----
+  caseTest(sdk, ID.kit, 'removed keys', 'client.settings-kit.js holds no cn.phone.connection*, cn.phone.tunnelHostname, cn.phone.publicUrl or cn.phone.credentials key (EN or ZH)', async () => {
+    const source = await readFile(KIT.file, 'utf8')
+    assert.deepEqual(source.match(KIT.removedKey) ?? [], [])
   })
-  caseTest(sdk, ID.zh, 'Internet line', 'in zh the Internet line (link open, relay on) is not the English words', async (t) => {
-    const { v } = await open(t, sdk, { lang: F.zh, phone: { ...READY, link: { ...WORLD.phone.link, open: true, relay: 'on' } } })
-    await v.selectTab('advanced')
-    const text = v.text(v.card(PAGE.card.phone))
-    for (const word of Object.values(WORD.relayLine)) assert.ok(!text.includes(word), 'English in zh: ' + word)
+  caseTest(sdk, ID.kit, 'cloudflared tip', `the cloudflared tip is exactly ${JSON.stringify(KIT.tips[0])} (EN) and ${JSON.stringify(KIT.tips[1])} (ZH)`, async () => {
+    const source = await readFile(KIT.file, 'utf8')
+    const tips = [...source.matchAll(new RegExp('"' + KIT.tipKey.replaceAll('.', '\\.') + '"\\s*:\\s*("(?:[^"\\\\]|\\\\.)*")', 'g'))].map((m) => JSON.parse(m[1]))
+    assert.deepEqual(tips, [...KIT.tips])
   })
 }

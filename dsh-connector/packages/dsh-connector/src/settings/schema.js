@@ -10,7 +10,6 @@ import Schema from '@deepseek-ai/schemastery'
 import { APPROVAL_LISTENER } from '../../mcp-schema/constants.js'
 // The approval listener's own port bounds: the setting accepts exactly what it can bind.
 import { PORT_RANGE } from '../mcp/oauth-web/constants.js'
-import { CONNECTION_MODE } from '../phone/constants.js'
 import { SETTING, SETTING_TEXT } from './constants.js'
 
 /**
@@ -36,13 +35,11 @@ export const SETTINGS_SCHEMA = Object.freeze({
     // Optional, with no default: unset or whitespace-only uses the OS hostname.
     [SETTING.dshName[1]]: Schema.string().description(SETTING_TEXT.dshName).volatile(),
   }),
-  // Phone pairing (docs/design/connector-mcp-qr §3.3): the tunnel fields are optional, no defaults,
-  // empty means unset; `connection` defaults to automatic (zero-config-pairing.md §6.3).
-  [SETTING.publicMcpUrl[0]]: Schema.object({
-    [SETTING.publicMcpUrl[1]]: Schema.string().description(SETTING_TEXT.publicMcpUrl).volatile(),
-    [SETTING.tunnelCredentialsFile[1]]: Schema.string().description(SETTING_TEXT.tunnelCredentialsFile).volatile(),
+  // The phone tunnel's program (docs/design/zero-config-pairing/ARCH.md §3.5): optional, no
+  // default, empty means cloudflared from PATH. The settings this section had for the owner's named
+  // tunnel and the connection mode went with token-first pairing; a profile that still holds them
+  // loads (Schema.object keeps an undeclared key, unread).
+  [SETTING.cloudflared[0]]: Schema.object({
     [SETTING.cloudflared[1]]: Schema.string().description(SETTING_TEXT.cloudflared).volatile(),
-    [SETTING.connection[1]]: Schema.union(Object.values(CONNECTION_MODE)).default(CONNECTION_MODE.auto).description(SETTING_TEXT.connection).volatile(),
-    [SETTING.tunnelHostname[1]]: Schema.string().description(SETTING_TEXT.tunnelHostname).volatile(),
   }),
 })

@@ -10,4 +10,4 @@
  * calling `apply`, the SettingsWriter binding) is C-WIRE's; the settings page is src/settings-page.
  */
 export { createTokenRegistry, findDuplicates, generateTokenValue, TokenCreateError } from './registry.js'
-export { CREATE_ERROR, HOSTED_TOKEN, PHONE_TOKEN, SYNC_REASON, TOKEN_STORE } from './constants.js'
+export { CREATE_ERROR, EXPOSE, HOSTED_TOKEN, SYNC_REASON, TOKEN_STORE } from './constants.js'

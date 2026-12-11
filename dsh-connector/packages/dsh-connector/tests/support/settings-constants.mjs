@@ -12,7 +12,8 @@ export const WORLD = Object.freeze({
   lang: 'en',
   baseURI: 'http://dsh.test/',
   moduleId: 'dsh-agent-connector',
-  client: path.join(CONNECTOR, 'client.js'),
+  /** FBTEST_CONNECTOR_CLIENT: another client.js (a base-commit copy beside the same chunks), for a regression check. */
+  client: process.env.FBTEST_CONNECTOR_CLIENT ?? path.join(CONNECTOR, 'client.js'),
   frontendAssets: Object.freeze(['@deepseek-ai', 'dsh-web-frontend', 'dist', 'assets']),
   ns: Object.freeze({ connector: 'dsh-connector', adapter: 'dsh-connector-adapter', watchdog: 'dsh-connector-watchdog' }),
   tokensField: 'tokens',
@@ -24,8 +25,8 @@ export const WORLD = Object.freeze({
     notice: '/api/dsh-connector/tokens/notice',
     create: '/api/dsh-connector/tokens/create',
     quickAccess: '/api/dsh-connector/settings/quick-access',
-    /** M3 (docs/design/connector-mcp-qr §4.2): Pair phone. */
-    phonePair: '/api/dsh-connector/phone/pair',
+    /** The reveal panel's tunnel QR route (ARCH §7.2): POST exactly {entryKey, value}. */
+    phoneQr: '/api/dsh-connector/phone/qr',
   }),
   get: 'GET',
   post: 'POST',
@@ -42,18 +43,6 @@ export const WORLD = Object.freeze({
     Object.freeze({ id: 'thinker', name: 'Thinker', reasoning: Object.freeze({ efforts: Object.freeze([Object.freeze({ id: 'low', name: 'Low' }), Object.freeze({ id: 'high', name: 'High' })]), defaultEffort: 'low' }) }),
   ]) })]) }),
   revision: 1,
-  /**
-   * Fixture: the state route's phone block when a case sets none: nothing configured (M3: tunnel off, not ready;
-   * zero-config pairing: Connection automatic, no relay, the phone link closed, no pairing code).
-   */
-  phone: Object.freeze({
-    publicMcpUrl: null, valid: false, host: null, trusted: false, credentialsSet: false, ready: false, reason: 'no-public-url',
-    tunnel: Object.freeze({ state: 'off', reason: null, restarts: 0 }),
-    connection: 'auto', relay: false, tunnelHost: null, pairings: Object.freeze([]),
-    link: Object.freeze({ open: false, lan: Object.freeze({ state: 'off', port: null, addresses: Object.freeze([]) }), mdns: 'off', relay: 'off' }),
-  }),
-  /** Fixture: what the scripted Pair phone route answers when a case scripts nothing. */
-  pairUnscripted: Object.freeze({ ok: false, code: 'operation-failed' }),
   /** Fixture: what the scripted create route makes. */
   createdKey: (n) => 'fbtest-created-' + n,
   createdValue: (n) => 'dsht_fbtestcreatedvalue' + n,
@@ -69,6 +58,26 @@ export const WORLD = Object.freeze({
   settleRounds: 40,
   waitMs: 3000,
   pollMs: 50,
+  /** More timers fired in one advance than this is a page that keeps rescheduling at once (a harness guard). */
+  clockGuard: 10000,
+  consoleLevels: Object.freeze(['error', 'warn', 'log', 'info', 'debug', 'trace', 'dir', 'table']),
+  consoleError: 'error',
+  storageAreas: Object.freeze(['localStorage', 'sessionStorage']),
+  /** Fixture: what a refused clipboard write throws. */
+  clipboardRefusal: 'fbtest: the clipboard refused the write',
+  /**
+   * The scripted phone/qr route (ARCH §7.2, §7.3): its refusal code, the tunnel state that draws a QR, the tunnel a
+   * state route without a phone block stands for, and fixture answers (an svg naming its hostname, no quotes, so a
+   * serialized tree can be searched for it; the v1 MCP URL; a DSH name).
+   */
+  qr: Object.freeze({
+    notExposable: 'not-exposable',
+    ready: 'ready',
+    offTunnel: Object.freeze({ state: 'off', reason: null, hostname: null, since: null, restarts: 0 }),
+    svg: (hostname) => '<svg><title>fbtest-qr for ' + hostname + '</title></svg>',
+    mcpUrl: (hostname) => 'https://' + hostname + '/api/agent/mcp',
+    dshName: 'Fishball lab',
+  }),
 })
 
 /** The connector's page surfaces: slots, keys, the Settings section and its data attributes. */
@@ -99,20 +108,27 @@ export const PAGE = Object.freeze({
     row: 'data-dsh-connector-token-row', group: 'data-dsh-connector-token-group', newToken: 'data-dsh-connector-new-token', reveal: 'data-dsh-connector-reveal',
     agent: 'data-dsh-connector-sidebar-agent', override: 'data-dsh-connector-override', limit: 'data-dsh-connector-limit',
     watchdogLimit: 'data-dsh-connector-watchdog-limit', adapterServer: 'data-dsh-connector-adapter-server', deleteUnused: 'data-dsh-connector-delete-unused',
-    /** M3: the Pair phone button, the dialog's QR (= its entry key), the Phone tag and the Phone card (= the tunnel state). */
+    /** M3: the Pair phone button and the dialog's QR (both removed by token-first item 1, R1.6: asserted absent), the Phone tag and the Phone card (= the tunnel state). */
     pairPhone: 'data-dsh-connector-pair-phone', phoneQr: 'data-dsh-connector-phone-qr', phone: 'data-dsh-connector-phone',
     /** The owner's pencil (2026-12-10): a token row's rename button (= its entry key) and the inline label editor it opens. */
     rename: 'data-dsh-connector-rename-token', labelEditor: 'data-dsh-connector-label-editor',
     /** The owner (2026-12-10): a Sidebar row's plain tag while no Display name is saved. */
     displayNameUnset: 'data-dsh-connector-display-name-unset',
+    /**
+     * The token-first reveal panel (docs/design/phone-pairing-ui; the lead's brief P1–P6, 2026-12-11): the toolbar's one
+     * button (New token / Cancel / Done), the panel (= its entry key), the value, the phone zone, the Tunnel choice, and
+     * the tunnel status line (= its state; its reason or '').
+     */
+    panelToggle: 'data-dsh-connector-panel-toggle', revealValue: 'data-dsh-connector-reveal-value', phoneZone: 'data-dsh-connector-phone-zone',
+    tunnelChoice: 'data-dsh-connector-tunnel-choice', tunnel: 'data-dsh-connector-tunnel', tunnelReason: 'data-dsh-connector-tunnel-reason',
   }),
   group: Object.freeze({ connected: 'connected', offline: 'offline', unused: 'unused' }),
   /** A long group shows this many rows before "Show {n} more" (design mockup.js UNUSED_SHOWN). */
   groupShown: 4,
   path: Object.freeze({
     port: Object.freeze(['approval', 'port']), dshName: Object.freeze(['approval', 'dshName']),
-    connection: Object.freeze(['phone', 'connection']), tunnelHostname: Object.freeze(['phone', 'tunnelHostname']),
-    publicMcpUrl: Object.freeze(['phone', 'publicMcpUrl']), tunnelCredentialsFile: Object.freeze(['phone', 'tunnelCredentialsFile']), cloudflared: Object.freeze(['phone', 'cloudflared']),
+    /** The one phone setting left (token-first item 5, R5.4). */
+    cloudflared: Object.freeze(['phone', 'cloudflared']),
   }),
   limits: Object.freeze(['maxQueuedInputs', 'argumentExcerptBytes', 'maxMessageBytes', 'readSessionMessages', 'readSessionBytes']),
 })
@@ -172,30 +188,60 @@ export const WORD = Object.freeze({
   discardQ: 'Discard changes?', keep: 'Keep editing', readOnly: 'Read-only', add: 'Add', remove: 'Remove',
   serverName: 'Server name', mcpUrl: 'MCP URL', notSetModel: '—', effortNotSet: 'Not set',
   listInvalid: 'Not a valid value.', listUnique: 'Each entry needs its own name.',
-  /** M3 phone words (the lead's relay of design §3.3 / §4.1, 2026-12-09). */
-  pairPhone: 'Pair phone', phoneTag: 'Phone', close: 'Close', waitingPhone: 'Waiting for the phone…',
-  paired: (name) => 'Paired: ' + name, notYou: 'Not you? Remove',
-  /** Zero-config pairing (zero-config-pairing.md §5, §6.3; the lead's relay of the copy, 2026-12-10). */
-  creatingPhone: 'Making a pairing code…',
-  phoneFailed: (code) => 'No pairing code was made (' + code + ').',
-  noEndpoint: 'No way to reach this computer: connect it to a network, or choose another Connection under Advanced → Phone.',
-  expired: 'This code has expired. Press Pair phone again.',
-  connection: 'Connection',
-  connectionModes: Object.freeze([['auto', 'Automatic'], ['lan', 'Same Wi-Fi'], ['internet', 'Internet']]),
-  tunnelHostname: 'Tunnel hostname',
-  /** The Internet (Cloudflare tunnel) line by the link's relay state (zero-config-pairing.md §6.3; the lead's relay of the copy, 2026-12-10). */
-  relayLine: Object.freeze({
-    on: 'Internet: Cloudflare tunnel connected',
-    starting: 'Internet: Cloudflare tunnel connecting',
-    failed: 'Internet: Cloudflare tunnel down; retrying',
-    unavailable: 'Internet: set the tunnel hostname and credentials file first',
+  /** M3 phone words (the lead's relay of design §3.3 / §4.1, 2026-12-09): the Phone tag and the cloudflared field stay. */
+  phoneTag: 'Phone', cloudflared: 'cloudflared',
+  /**
+   * Phone words the token-first redesign removed, asserted absent: Pair phone (item 1); the Connection control and its
+   * modes, the three tunnel fields, the trust line and the tunnel line (item 5); the Internet link line (item 1).
+   */
+  removedPhone: Object.freeze({
+    pairPhone: 'Pair phone',
+    connection: 'Connection',
+    connectionModes: Object.freeze(['Automatic', 'Same Wi-Fi']),
+    fields: Object.freeze(['Tunnel hostname', 'Public MCP URL', 'Tunnel credentials file']),
+    trusts: 'DSH trusts',
+    relayPrefix: 'Internet: ',
+    /** The tunnel line's frames (review 2026-12-09). */
+    tunnel: Object.freeze(['restarting (', 'failed: ', '; retrying']),
   }),
-  relayPrefix: 'Internet: ',
-  publicUrl: 'Public MCP URL', credentials: 'Tunnel credentials file', cloudflared: 'cloudflared', trusts: (host) => 'DSH trusts ' + host,
-  /** The tunnel line: restarting and failed name their reason in words (review 2026-12-09), so only the frame is fixed. */
-  tunnel: Object.freeze({ off: 'off', starting: 'starting', connected: 'connected', restarting: Object.freeze(['restarting (']), failed: Object.freeze(['failed: ', '; retrying']) }),
-  revoked: 'This phone\'s token was switched off or deleted.',
   /** The pencil's accessible name (the owner's request, 2026-12-10); zh: 重命名 · <label>. */
   rename: (label) => 'Rename · ' + label,
   renameZh: (label) => '重命名 · ' + label,
+  /** The token-first reveal panel and the tunnel status line, en / zh (the lead's brief P1–P7, 2026-12-11). */
+  reveal: Object.freeze({
+    en: Object.freeze({
+      newToken: 'New token', cancel: 'Cancel', done: 'Done', shownOnce: 'Shown once', tokenCaption: 'Token', copy: 'Copy', copied: 'Copied',
+      copyFailed: 'Copy failed; select the token and copy it by hand.', connectPhone: 'Connect a phone', tunnel: 'Tunnel', tunnelChosen: '✓ Tunnel',
+      advanced: 'Advanced → Phone', back: 'Back', notOffered: (code) => 'The tunnel could not be offered for this token (' + code + ').',
+      starting: 'Starting', off: 'Tunnel off (it runs while a switched-on token has chosen the tunnel)', failed: 'Failed to start',
+      disconnected: 'Tunnel disconnected', retrying: (fix) => fix + ' · retrying automatically', connected: 'Tunnel connected',
+      hostnameCaption: 'Tunnel hostname', waiting: 'Waiting for the phone to scan', qrLabel: 'QR code to connect a phone',
+      paired: 'Paired', notYou: 'Not you? Delete', revoked: 'Revoked',
+      reasons: Object.freeze({
+        'cloudflared-missing': Object.freeze(['cloudflared is missing', 'install cloudflared, or set its path under Advanced → Phone']),
+        exited: Object.freeze(['cloudflared exited', 'check the cloudflared process']),
+        'spawn-failed': Object.freeze(['cloudflared could not be started', 'check that cloudflared may be executed']),
+        'config-unwritable': Object.freeze(['the tunnel config cannot be written', 'check that the temporary folder is writable']),
+        'no-hostname': Object.freeze(['no tunnel address was received', "check this computer's internet connection"]),
+        'door-unavailable': Object.freeze(['the local entry for the tunnel could not open', 'check that a loopback port can be opened']),
+      }),
+    }),
+    zh: Object.freeze({
+      newToken: '新建 token', cancel: '取消', done: '完成', shownOnce: '只显示一次', copy: '复制', copied: '已复制',
+      copyFailed: '复制失败；请选中 token 手动复制。', connectPhone: '用手机连接', tunnel: '隧道', tunnelChosen: '✓ 隧道',
+      advanced: '高级 → 手机', back: '返回', notOffered: (code) => '无法为此 token 提供隧道（' + code + '）。',
+      starting: '正在启动', off: '隧道未运行（有启用且选择了隧道的 token 时运行）', failed: '启动失败',
+      disconnected: '隧道已断开', retrying: (fix) => fix + ' · 自动重试中', connected: '隧道已连接',
+      hostnameCaption: '隧道主机名', waiting: '等待手机扫码', qrLabel: '手机连接二维码',
+      paired: '已配对', notYou: '不是你？删除', revoked: '已撤销',
+      reasons: Object.freeze({
+        'cloudflared-missing': Object.freeze(['缺少 cloudflared', '安装 cloudflared，或在「高级 → 手机」中设置它的路径']),
+        exited: Object.freeze(['cloudflared 已退出', '检查 cloudflared 进程']),
+        'spawn-failed': Object.freeze(['无法启动 cloudflared', '检查 cloudflared 的执行权限']),
+        'config-unwritable': Object.freeze(['无法写入隧道配置', '检查临时目录的写入权限']),
+        'no-hostname': Object.freeze(['没有得到隧道地址', '检查本机的互联网连接']),
+        'door-unavailable': Object.freeze(['无法打开隧道的本机入口', '检查本机能否打开回环端口']),
+      }),
+    }),
+  }),
 })

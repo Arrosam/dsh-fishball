@@ -738,7 +738,7 @@ Owner decisions on docs/design/connector-mcp-qr (card question-882e936b). `PATHS
 `/api/agent/oauth/ticket`, on the `token` gate surface with `POST` only (`REQUEST_GATE.routes`),
 so it inherits that surface's `Origin` refusal. It is served by the token endpoint's own form
 pipeline with a fixed handler: not a grant, not in `grant_types_supported`, not in either metadata
-document. It accepts only a token entry made by the settings page's **Pair phone**: client id +
+document. It accepts only a token entry the owner exposed through a phone QR (`phone`): client id +
 that token bind the id as a machine pair named `Fishball Mobile` (or the pair already bound to
 this id), and the answer is `tokenResponse`'s fields plus `client_id`, `name` and `mcp_url`.
 Every other credential is 401 `invalid_client`, counted as a failed credential.

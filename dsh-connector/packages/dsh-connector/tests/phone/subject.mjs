@@ -1,16 +1,17 @@
 /**
- * The one place that binds the M3 phone cases to the relayed modules (task brief M3, 2026-12-09):
+ * The one place that binds the phone cases to the relayed modules (task brief M3, 2026-12-09; token-first items 1, 2
+ * and 5, the lead 2026-12-11):
  *
- *   src/phone/public-url.js   parsePublicMcpUrl(value) → frozen {set, valid[, url, host, hostname]}
- *   src/phone/index.js        parsePublicMcpUrl, originService({host, port, secure}), PHONE_PATHS,
- *                             createPhone({readSettings, tokens, hostTrust, listener, tunnel, dshName})
- *                               → {state(), sync(), pair()}, createTunnel, READY_REASON, TUNNEL_STATE, TUNNEL_REASON
- *   src/phone/tunnel.js       configText(plan, tunnelId), createTunnel({spawn, files, tmpdir, timers, now, logger})
- *                               → {configure(plan | undefined), status(), close()}
- *   src/phone/qr.js           pairingPayload({mcpUrl, token, dshName}), qrSvg(payload) → Promise<string>
+ *   src/phone/index.js        createPhoneRedemption, doorRoutes, pairingPayload, qrSvg (item 5, R5.2), and item 3's
+ *                             createTunnel, TUNNEL_STATE, TUNNEL_REASON, createTunnelDoor, createRequestMarks,
+ *                             tunnelAwareGate, tunnelGateFor, createPhone (the lead's R1–R3, R5)
+ *   src/phone/tunnel.js       createTunnel (as re-exported), hostnameIn(line) (item 3, R1)
+ *   src/phone/constants.js    the phone vocabulary (read only for what it no longer exports, R5.2)
+ *   src/phone/qr.js           pairingPayload({mcpUrl, token, dshName}) → the v1 payload, loadQrRenderer(),
+ *                             qrSvg(payload) → Promise<string>
  *   src/phone/redeem.js       createPhoneRedemption({tokenStore, tokenRegistry, pairStore}) → the ticket handler
- *   src/mcp/http/gate.js      createHostTrust(facts) → (authority) → boolean; createRequestGate(facts)
- *   src/mcp/http/index.js     re-exports both
+ *   src/phone/routes.js       doorRoutes({mcpHandler, tokenEndpoint, redemption}) → a Map path → handler (item 2)
+ *   src/mcp/http/index.js     createHostTrust(facts), createRequestGate(facts)
  *
  * Every module is imported bound to the SDK under test (its `@deepseek-ai/*` imports resolve to that
  * SDK). Nothing else of the modules is read.
@@ -19,7 +20,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { REPO } from 'dsh-connector-test-helpers/legacy'
-import { importBound, requireSdk } from 'dsh-connector-test-helpers/sdk'
+import { importBound } from 'dsh-connector-test-helpers/sdk'
 import { resolveRuntimePackages } from '../pairs/subject.mjs'
 import { SUBJECT } from './constants.mjs'
 
@@ -33,26 +34,11 @@ export async function bound(sdk, file, names) {
 }
 
 export const phoneModule = (sdk) => bound(sdk, SUBJECT.phone, SUBJECT.exports.phone)
-export const publicUrlModule = (sdk) => bound(sdk, SUBJECT.publicUrl, SUBJECT.exports.publicUrl)
+/** src/phone/index.js with item 3's exports (the quick tunnel, the door, the marks, the gate, createPhone). */
+export const item3Module = (sdk) => bound(sdk, SUBJECT.phone, SUBJECT.exports.item3)
 export const tunnelModule = (sdk) => bound(sdk, SUBJECT.tunnel, SUBJECT.exports.tunnel)
+export const phoneConstantsModule = (sdk) => bound(sdk, SUBJECT.phoneConstants, SUBJECT.exports.phoneConstants)
 export const qrModule = (sdk) => bound(sdk, SUBJECT.qr, SUBJECT.exports.qr)
 export const redeemModule = (sdk) => bound(sdk, SUBJECT.redeem, SUBJECT.exports.redeem)
-export const gateModule = (sdk) => bound(sdk, SUBJECT.gate, SUBJECT.exports.gate)
+export const routesModule = (sdk) => bound(sdk, SUBJECT.routes, SUBJECT.exports.routes)
 export const httpModule = (sdk) => bound(sdk, SUBJECT.httpIndex, SUBJECT.exports.httpIndex)
-
-/** DSH's own YAML package of `sdk` (a connector peer), to read the generated config as cloudflared would. */
-export const yamlOf = (sdk) => requireSdk(sdk, 'yaml')
-
-/** A tunnel supervisor over the fakes of `deps` (fakes.mjs tunnelDeps), with its members required. */
-export async function makeTunnel(sdk, deps) {
-  const tunnel = (await tunnelModule(sdk)).createTunnel(deps)
-  for (const member of SUBJECT.tunnelMembers) assert.equal(typeof tunnel?.[member], 'function', `the tunnel has no ${member}()`)
-  return tunnel
-}
-
-/** A phone over the fakes of `deps` (fakes.mjs phoneDeps), with its members required. */
-export async function makePhone(sdk, deps) {
-  const phone = (await phoneModule(sdk)).createPhone(deps)
-  for (const member of SUBJECT.phoneMembers) assert.equal(typeof phone?.[member], 'function', `the phone has no ${member}()`)
-  return phone
-}

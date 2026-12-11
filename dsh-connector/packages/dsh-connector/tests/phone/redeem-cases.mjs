@@ -1,6 +1,7 @@
 /**
- * PHONE-REDEEM: the QR redemption (createPhoneRedemption) inside the token-endpoint pipeline, as the pairing exchange
- * runs it (redeem-world.mjs mounts it on the harness's own server; DSH no longer serves the ticket route, R7). The
+ * PHONE-REDEEM: the QR redemption (createPhoneRedemption) inside the token-endpoint pipeline (redeem-world.mjs mounts
+ * it on the harness's own server over a faked registry; DSH does not serve the ticket route, R7; token-first item 2
+ * puts it on the tunnel door's route map over the real registry: door-routes-cases.mjs). The
  * lead, 2026-12-11 (R9): an id another pair holds is invalid_grant id-taken, not counted (rule 7) (design §5.1, §5.3, §6.1; task
  * brief C). Decision Table (one test per rule: gate, client authentication, which entry, paired to
  * whom), State Transition of the phone entry (unpaired → paired to id → refused for another id →
@@ -11,7 +12,6 @@
 import assert from 'node:assert/strict'
 import { caseTest } from 'dsh-connector-test-helpers/cases'
 import { INVALID, assertError, assertLimited, assertToken, shape, tokenRequest, verify } from '../oauth/cases.mjs'
-import { EXCHANGE } from './zcp-constants.mjs'
 import {
   CLIENT_AUTH, FAILURE_LIMIT, FIXTURE, HTTP, HTTP_STATUS, OAUTH_ERROR, OAUTH_METADATA, PAIRING, PATHS, REDEEM, SCOPE, TOKEN_RESPONSE_HEADERS, oauthUrls, tokenResponse,
 } from './constants.mjs'
@@ -168,7 +168,7 @@ export function registerRedeemCases(sdk) {
   })
 
   // ---- refusals: one answer for all, counted ----
-  /** The refused credentials (the entry or token is not one Pair phone made). */
+  /** The refused credentials (the entry is not a phone entry, or the token matches no entry). */
   const CREDENTIAL_REFUSALS = Object.freeze([
     ['non-phone entry', (w) => ({ clientId: FIXTURE.agentId, secret: w.tokens.add().value })],
     ['hosted entry', (w) => ({ clientId: FIXTURE.agentId, secret: w.tokens.add({ hosted: true }).value })],
@@ -206,7 +206,7 @@ export function registerRedeemCases(sdk) {
   }
   const assertIdTaken = (res) => {
     assertError(res, OAUTH_ERROR.invalidGrant)
-    assert.equal(res.body?.error_description, EXCHANGE.idTaken)
+    assert.equal(res.body?.error_description, REDEEM.idTaken)
   }
   row(ID.dt, '7 (id bound to another entry)', `400 invalid_grant, error_description id-taken, not counted: ${FAILURE_LIMIT.perKeyPerWindow + 1} in a row are all id-taken (never 429); no pair is made`, async (w) => {
     const request = await takenId(w)
@@ -220,7 +220,7 @@ export function registerRedeemCases(sdk) {
     { origin: w.origin(), client: { method: CLIENT_AUTH.post, clientId, secret }, failureKey: REDEEM_FAILURE_KEY, now: w.clock.now() },
   )
   row(ID.dt, '7 (handle: id taken)', 'handle(form, ctx) for an id another pair holds → exactly {ok: false, error: invalid_grant, countedFailure: false, description: id-taken}', async (w) => {
-    assert.deepEqual({ ...(await handle(w, await takenId(w))) }, { ok: false, error: OAUTH_ERROR.invalidGrant, countedFailure: false, description: EXCHANGE.idTaken })
+    assert.deepEqual({ ...(await handle(w, await takenId(w))) }, { ok: false, error: OAUTH_ERROR.invalidGrant, countedFailure: false, description: REDEEM.idTaken })
   })
   for (const [part, make] of [...CREDENTIAL_REFUSALS, ['paired to another id', async (w) => {
     const e = phoneEntry(w)

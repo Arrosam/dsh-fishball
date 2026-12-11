@@ -241,9 +241,10 @@ function gateOf(make, facts) {
 /**
  * A C-HTTP world on loopback for `t`: the gate built from `facts` (defaults: DSH's listener on
  * loopback http, no trusted hosts), the route mounted on PATHS.mcp, and the fakes.
+ * `addressOf` (token-first item 3, R4), when given, is handed to the endpoint as its caller-address port.
  * Returns {port, host, gate, verifier, failures, tokens, pairs, hints, logger, clock, principal, request, connect}.
  */
-export async function httpWorld(t, sdk, facts = {}, { failures = new FakeFailures() } = {}) {
+export async function httpWorld(t, sdk, facts = {}, { failures = new FakeFailures(), addressOf } = {}) {
   const make = await factories(sdk)
   const { gate, clock, logger, facts: listenerFacts } = gateOf(make, facts)
   const verifier = new FakeVerifier()
@@ -251,6 +252,8 @@ export async function httpWorld(t, sdk, facts = {}, { failures = new FakeFailure
   const pairs = new FakePairs()
   const route = await make.route({
     gate, verifier, failures, pairs, originOf: fakeOriginOf, secure: listenerFacts.secure, readEvents, logger, now: clock.now,
+    // Token-first item 3 (R4): the caller address for the failure limiter, injected only when a case names one.
+    ...(addressOf === undefined ? {} : { addressOf }),
   })
   assert.equal(typeof route?.handler, 'function', 'the route has no handler(req, res)')
   assert.equal(typeof route?.hints?.resourceUpdated, 'function', 'the route has no hints.resourceUpdated (K1 HintSink)')

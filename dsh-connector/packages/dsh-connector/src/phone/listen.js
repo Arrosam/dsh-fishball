@@ -1,6 +1,6 @@
 /**
- * The phone link's one listen step, shared by the LAN bind (./link.js) and the tunnel origin
- * (./tunnel-origin.js): both need the port the OS bound and a listen error as a rejection.
+ * The tunnel door's listen step (./door.js): the port the OS bound, and a listen error as a
+ * rejection.
  */
 import { diagnosticOf } from '../errors.js'
 import { SERVER_EVENT } from '../mcp/oauth-web/constants.js'

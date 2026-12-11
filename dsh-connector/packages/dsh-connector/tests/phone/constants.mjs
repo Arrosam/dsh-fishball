@@ -1,222 +1,125 @@
 /**
- * Vocabulary for the M3 phone cases (docs/design/connector-mcp-qr/README.md §3–§6, §9): the Public
- * MCP URL rule, the shared host trust, the tunnel's origin service, generated config and
- * supervisor, the phone readiness / sync / pairing, the QR payload, and the redemption route.
+ * Vocabulary for the phone cases after the token-first redesign (docs/design/zero-config-pairing/ARCH.md §1, §4, §5,
+ * §8; the lead's items 1, 2 and 5, 2026-12-11): the QR v1 payload, the ticket redemption and the tunnel door's route
+ * map, what the redesign removed (the zero-config machinery, then the named tunnel, the Public MCP URL and the
+ * Connection mode), and the one phone setting left (phone.cloudflared).
  *
- * Product values are the design's and the task brief's (expected values, written here once), or
- * K1's (`mcp-schema`). The modules' own layout (SUBJECT) is the surface the lead relayed; nothing
- * else of `src/phone/`, `src/tokens/registry.js`, `src/mcp/oauth/token-endpoint.js` or
- * `src/settings-page/` is read. The rest is fixture data and harness timing, which are not product
- * values.
+ * Product values are the design's and the requirements' (expected values, written here once), or K1's (`mcp-schema`).
+ * The modules' own layout (SUBJECT) is the surface the lead relayed; nothing else of `src/phone/`,
+ * `src/tokens/registry.js`, `src/mcp/oauth/token-endpoint.js` or `src/settings-page/` is read. The rest is fixture
+ * data and harness timing, which are not product values.
  */
 import path from 'node:path'
 import { REPO } from 'dsh-connector-test-helpers/legacy'
 import {
-  CLIENT_AUTH, FAILURE_LIMIT, HOSTS, HTTP_STATUS, OAUTH_ERROR, OAUTH_ERROR_STATUS, OAUTH_METADATA, PATHS, RATE_LIMITS, REQUEST_GATE, SCOPE, TOKEN_RESPONSE_HEADERS, TOKEN_VALUE,
-  authorizationServerMetadata, oauthErrorBody, oauthUrls, tokenResponse,
+  CLIENT_AUTH, FAILURE_LIMIT, HOSTS, HTTP_STATUS, OAUTH_ERROR, OAUTH_METADATA, PATHS, SCOPE, TOKEN_RESPONSE_HEADERS, TOKEN_VALUE,
+  oauthUrls, tokenResponse,
 } from '../../mcp-schema/index.js'
 
-export {
-  CLIENT_AUTH, FAILURE_LIMIT, HOSTS, HTTP_STATUS, OAUTH_ERROR, OAUTH_ERROR_STATUS, OAUTH_METADATA, PATHS, RATE_LIMITS, REQUEST_GATE, SCOPE, TOKEN_RESPONSE_HEADERS, TOKEN_VALUE,
-  authorizationServerMetadata, oauthErrorBody, oauthUrls, tokenResponse,
-}
+export { CLIENT_AUTH, FAILURE_LIMIT, HOSTS, HTTP_STATUS, OAUTH_ERROR, OAUTH_METADATA, PATHS, SCOPE, TOKEN_RESPONSE_HEADERS, TOKEN_VALUE, oauthUrls, tokenResponse }
 
 const CONNECTOR = path.join(REPO, 'packages', 'dsh-connector')
 const SRC = path.join(CONNECTOR, 'src')
 
-/** The relayed module surface (task brief M3, 2026-12-09). */
+/** The relayed module surface (task brief M3, 2026-12-09; token-first items 1, 2 and 5). */
 export const SUBJECT = Object.freeze({
   phone: path.join(SRC, 'phone', 'index.js'),
-  publicUrl: path.join(SRC, 'phone', 'public-url.js'),
-  tunnel: path.join(SRC, 'phone', 'tunnel.js'),
+  phoneConstants: path.join(SRC, 'phone', 'constants.js'),
   qr: path.join(SRC, 'phone', 'qr.js'),
+  /** The quick-tunnel supervisor (item 3): createTunnel, hostnameIn. */
+  tunnel: path.join(SRC, 'phone', 'tunnel.js'),
   redeem: path.join(SRC, 'phone', 'redeem.js'),
-  gate: path.join(SRC, 'mcp', 'http', 'gate.js'),
+  routes: path.join(SRC, 'phone', 'routes.js'),
   httpIndex: path.join(SRC, 'mcp', 'http', 'index.js'),
   exports: Object.freeze({
-    phone: Object.freeze(['parsePublicMcpUrl', 'originService', 'PHONE_PATHS', 'createPhone', 'createTunnel', 'READY_REASON', 'TUNNEL_STATE', 'TUNNEL_REASON']),
-    publicUrl: Object.freeze(['parsePublicMcpUrl']),
-    tunnel: Object.freeze(['configText', 'createTunnel']),
+    phone: Object.freeze(['createPhoneRedemption', 'doorRoutes', 'pairingPayload', 'qrSvg']),
+    /** The tunnel door's route map (item 2): src/phone/routes.js, re-exported by src/phone/index.js. */
+    routes: Object.freeze(['doorRoutes']),
     qr: Object.freeze(['pairingPayload', 'qrSvg']),
     redeem: Object.freeze(['createPhoneRedemption']),
-    gate: Object.freeze(['createHostTrust', 'createRequestGate']),
     httpIndex: Object.freeze(['createHostTrust', 'createRequestGate']),
+    phoneConstants: Object.freeze([]),
+    /** What item 3 adds to src/phone/index.js (the lead's R1–R3, R5, 2026-12-11). */
+    item3: Object.freeze(['createTunnel', 'TUNNEL_REASON', 'TUNNEL_STATE', 'createTunnelDoor', 'createRequestMarks', 'tunnelAwareGate', 'tunnelGateFor', 'createPhone']),
+    tunnel: Object.freeze(['createTunnel', 'hostnameIn']),
   }),
-  /** createTunnel's answer and createPhone's answer. */
-  tunnelMembers: Object.freeze(['configure', 'status', 'close']),
-  phoneMembers: Object.freeze(['state', 'sync', 'pair']),
   /** The token endpoint's shared-pipeline route maker (design §5.3 "one implementation, two routes"). */
   formRoute: 'formRoute',
   /** A DSH WebRoute's kind for an exact path. */
   exactRoute: 'exact',
 })
 
-/** The settings' phone section (design §3.3): config path and its three optional fields. */
+/** The settings' phone section after item 5 (R5.1): one optional field, cloudflared. */
 export const PHONE_SETTINGS = Object.freeze({
   section: 'phone',
-  fields: Object.freeze(['publicMcpUrl', 'tunnelCredentialsFile', 'cloudflared']),
-  /** Zero-config pairing (zero-config-pairing.md §6.3, §6.4): the Connection mode (default auto) and the optional tunnel hostname. */
-  zeroConfigDefaults: Object.freeze({ connection: 'auto', tunnelHostname: undefined }),
-  /** The state route's phone block key (task brief D). */
+  fields: Object.freeze(['cloudflared']),
+  /** The four keys item 5 removed: a stored profile may still carry them; nothing reads them. */
+  removedFields: Object.freeze(['publicMcpUrl', 'tunnelCredentialsFile', 'connection', 'tunnelHostname']),
+  /** The state route's phone block key (removed by item 5, R5.3; back with item 3, R7: {tunnel, cloudflaredSet}). */
   stateKey: 'phone',
-  /** Each state entry's marker (task brief D). */
+  /** Each state entry's marker (task brief D; kept). */
   entryKey: 'phone',
 })
 
-/** Design §3.3: the Public MCP URL rule. */
-export const PUBLIC_URL = Object.freeze({
-  valid: 'https://dsh.example.org/api/agent/mcp',
-  validHost: 'dsh.example.org',
-  withPort: 'https://h.example:8443/api/agent/mcp',
-  withPortHost: 'h.example:8443',
-  withPortHostname: 'h.example',
-  /** Unset: not a string, or blank. */
-  unset: Object.freeze([
-    ['undefined', undefined], ['null', null], ['number', 42], ['boolean', true], ['object', Object.freeze({})], ['array', Object.freeze([])],
-    ['empty', ''], ['spaces', '   '], ['tab and newline', '\t\n'],
-  ]),
-  /** Set but invalid (one row per class). */
-  invalid: Object.freeze([
-    ['http scheme', 'http://dsh.example.org/api/agent/mcp'],
-    ['other scheme', 'ftp://dsh.example.org/api/agent/mcp'],
-    ['trailing slash', 'https://dsh.example.org/api/agent/mcp/'],
-    ['upper-case path', 'https://dsh.example.org/api/agent/MCP'],
-    ['root path', 'https://dsh.example.org/'],
-    ['no path', 'https://dsh.example.org'],
-    ['other path', 'https://dsh.example.org/api/agent/oauth/token'],
-    ['longer path', 'https://dsh.example.org/api/agent/mcp/x'],
-    ['query', 'https://dsh.example.org/api/agent/mcp?a=1'],
-    ['empty query', 'https://dsh.example.org/api/agent/mcp?'],
-    ['fragment', 'https://dsh.example.org/api/agent/mcp#x'],
-    ['empty fragment', 'https://dsh.example.org/api/agent/mcp#'],
-    ['user', 'https://user@dsh.example.org/api/agent/mcp'],
-    ['user and password', 'https://user:pw@dsh.example.org/api/agent/mcp'],
-    ['unparseable', 'not a url'],
-    ['relative', '/api/agent/mcp'],
-  ]),
-  /** The parse answers (task brief A.1). */
-  unsetAnswer: Object.freeze({ set: false, valid: false }),
-  invalidAnswer: Object.freeze({ set: true, valid: false }),
-})
-
-/** Host trust (design §3.3, gate.js hostTrust; task brief A.2). The listener is non-loopback TLS so that only the Host decides. */
-export const TRUST = Object.freeze({
-  facts: Object.freeze({ host: '192.0.2.10', secure: true, trustedHosts: Object.freeze(['tunnel.example', 'pinned.example:8443']) }),
-  approvalPort: 47615,
-  /** [row, authority, trusted] */
-  table: Object.freeze([
-    ['loopback localhost', 'localhost', true],
-    ['loopback localhost, port', 'localhost:1234', true],
-    ['loopback v4', '127.0.0.1', true],
-    ['loopback v4, port', '127.0.0.1:80', true],
-    ['loopback v6', '[::1]', true],
-    ['loopback v6, port', '[::1]:8080', true],
-    ['bind address', '192.0.2.10', true],
-    ['bind address, port', '192.0.2.10:47615', true],
-    ['port-less entry', 'tunnel.example', true],
-    ['port-less entry, a port', 'tunnel.example:443', true],
-    ['port-less entry, another port', 'tunnel.example:8443', true],
-    ['entry with port, exact', 'pinned.example:8443', true],
-    ['entry with port, bare host', 'pinned.example', false],
-    ['entry with port, other port', 'pinned.example:9443', false],
-    ['unknown host', 'evil.example', false],
-    ['unknown host, port', 'evil.example:8443', false],
-    ['subdomain of an entry', 'sub.tunnel.example', false],
-    ['suffix of an entry', 'eviltunnel.example', false],
-    ['other loopback address', '127.0.0.2', false],
-    ['other address', '192.0.2.11', false],
-    ['empty', '', false],
-    ['userinfo', 'user@tunnel.example', false],
-    ['userinfo on loopback', 'user@localhost', false],
-    ['path', 'tunnel.example/x', false],
-    ['leading space', ' tunnel.example', false],
-    ['trailing space', 'tunnel.example ', false],
-    ['inner space', 'tunnel .example', false],
-  ]),
-})
-
-/** originService (design §3.2 "its bound address, 127.0.0.1 for a wildcard bind"). */
-export const ORIGIN = Object.freeze({
-  port: 47999,
-  wildcards: Object.freeze([['empty', ''], ['0.0.0.0', '0.0.0.0'], ['::', '::'], ['[::]', '[::]'], ['undefined', undefined]]),
-  wildcardAuthority: '127.0.0.1',
-  /** [row, host, expected authority] */
-  kept: Object.freeze([['localhost', 'localhost', 'localhost'], ['127.0.0.1', '127.0.0.1', '127.0.0.1'], ['IPv6 ::1', '::1', '[::1]']]),
-  scheme: Object.freeze({ plain: 'http', tls: 'https' }),
-  service: (scheme, authority, port) => `${scheme}://${authority}:${port}`,
-})
-
-/**
- * K1 PATHS of the phone routes the M3 rule publishes (design §3.2 table), in the brief's order. The lead, 2026-12-11
- * (audit round, R7): the QR v1 ticket route is gone, so PATHS.ticket is no longer published (it stays in K1).
- */
-export const PHONE_PATH_LIST = Object.freeze([PATHS.mcp, PATHS.token, PATHS.protectedResourcePrefix + PATHS.mcp, PATHS.authorizationServerPrefix + PATHS.issuer])
-
-/** The generated cloudflared config (design §3.2; task brief A.4). */
-export const CONFIG = Object.freeze({
-  tunnelKey: 'tunnel',
-  credentialsKey: 'credentials-file',
-  ingressKey: 'ingress',
-  originRequestKey: 'originRequest',
-  noTlsVerifyKey: 'noTLSVerify',
-  catchAll: 'http_status:404',
-  ruleKeys: Object.freeze(['hostname', 'path', 'service']),
-  /** Paths the published rule must refuse (exact match only; the dot is literal). */
-  notPublished: Object.freeze([
-    '/', '', '/api/agent/mcpx', '/api/agent/mcp/', '/x/api/agent/mcp', '/api/agent/oauth', '/api/agent/oauth/tokens', '/api/agent/oauth/ticketx', PATHS.ticket,
-    '/.well-knownXoauth-protected-resource/api/agent/mcp', '/Xwell-known/oauth-authorization-server/api/agent/oauth',
-    '/.well-known/oauth-protected-resource/api/agent/mcpx', '/api/agentXmcp', '/api/dsh-connector/settings/state', '/api/agent/mcp/api/agent/mcp',
-  ]),
-  /** cloudflared's own checker (optional rows, skipped when it is not on PATH). */
-  cloudflared: 'cloudflared',
-  validateArgs: (file) => ['tunnel', '--config', file, 'ingress', 'validate'],
-  ruleArgs: (file, url) => ['tunnel', '--config', file, 'ingress', 'rule', url],
-  matchedRule: (n) => new RegExp(`Matched rule #${n}\\b`),
-  publishedRule: 0,
-  catchAllRule: 1,
-  tempPrefix: 'fbtest-phone-cf-',
-  configFile: 'config.yml',
-  probeScheme: 'https://',
-})
-
-/** The tunnel supervisor's frozen values (task brief A.5; src/phone/constants.js TUNNEL, written here from the brief). */
-export const TUNNEL = Object.freeze({
-  backoff: Object.freeze({ firstMs: 1000, factor: 2, maxMs: 60000, stableMs: 60000 }),
-  stopGraceMs: 5000,
-  signal: Object.freeze({ stop: 'SIGTERM', kill: 'SIGKILL' }),
-  connectedMarker: 'Registered tunnel connection',
-  credentialsIdField: 'TunnelID',
-  /** Review 2026-12-09: cloudflared gets a 3 s grace of its own, inside the supervisor's stop grace. */
-  args: (configFile, tunnelId) => ['tunnel', '--no-autoupdate', '--grace-period', '3s', '--config', configFile, 'run', tunnelId],
-  /** Review 2026-12-09: an unfinished stderr line is kept to its last this many characters. */
-  maxPendingChars: 4096,
-  configMode: 0o600,
-  configFile: 'config.yml',
-})
-export const TUNNEL_STATE = Object.freeze({ off: 'off', starting: 'starting', connected: 'connected', restarting: 'restarting', failed: 'failed' })
-export const TUNNEL_REASON = Object.freeze({ exited: 'exited', missing: 'cloudflared-missing', spawnFailed: 'spawn-failed', credentials: 'credentials-unreadable', config: 'config-unwritable' })
-export const TUNNEL_OFF = Object.freeze({ state: TUNNEL_STATE.off, reason: null, restarts: 0 })
-
-/** Readiness (design §3.3 Pair phone enabled; task brief A.6), in precedence order. */
-export const READY_REASON = Object.freeze({ noUrl: 'no-public-url', invalidUrl: 'invalid-public-url', untrusted: 'host-not-trusted', noCredentials: 'no-credentials' })
-export const PHONE_STATE_KEYS = Object.freeze(['publicMcpUrl', 'valid', 'host', 'trusted', 'credentialsSet', 'ready', 'reason', 'tunnel'])
-
-/** Pairing (design §4, §5.2). The v1 payload and the M3 answer shape were superseded by zero-config pairing (zcp-constants.mjs QR2, PAIR_ANSWER). */
+/** Pairing (design §4, §5.2; ARCH §4, §5). */
 export const PAIRING = Object.freeze({
   label: 'Fishball Mobile',
   /** qrcode's call the design names (§5.2: an SVG string, error correction M). */
   qrOptions: Object.freeze({ type: 'svg', errorCorrectionLevel: 'M' }),
-  svgStart: '<svg',
-  operationFailed: 'operation-failed',
-  defaultProgram: 'cloudflared',
-  homePrefix: '~/',
+  /** An SVG document: optional whitespace and XML prolog, then the svg element. */
+  svgStart: /^\s*(?:<\?xml[^>]*\?>\s*)?<svg\b/,
+  /** The pinned QR drawer, imported for real by the QR rows (a missing package fails the run, never a skip). */
   qrcode: 'qrcode',
-  /** Why a QR row fails when qrcode does not resolve (a test-run failure, never a skip: see zcp-subject.mjs requireQrcode). */
-  qrcodeNotInstalled: 'the pinned dependency qrcode is not installed in this checkout: run npm install',
 })
 
-/** The redemption endpoint (design §5.3). */
+/**
+ * The QR payload v1 and the installed app's published parsing rules (item 1, R1.1; ARCH §1, §4), restated here as
+ * the independent decoder of qr-cases.mjs.
+ */
+export const QR_V1 = Object.freeze({
+  prefix: 'fishball://pair?',
+  scheme: 'fishball:',
+  host: 'pair',
+  version: '1',
+  /** The fields in their fixed order. */
+  field: Object.freeze({ version: 'v', mcp: 'mcp', token: 't', name: 'n' }),
+  order: Object.freeze(['v', 'mcp', 't', 'n']),
+  mcpScheme: 'https:',
+  /** A quick-tunnel-like host (fixture). */
+  tunnelHost: 'abc-def.trycloudflare.com',
+})
+
+/**
+ * The phone module after item 3 (the lead's R8, 2026-12-11, superseding item 5's "exactly the four"): the four the
+ * token-first flow kept plus what item 3 brings back (the quick-tunnel supervisor, the door, the request marks, the
+ * tunnel gate, createPhone), and what stays gone — files, exports of src/phone/index.js and of src/phone/constants.js.
+ * listen.js and gate.js are item 3's again (the door's listen step and the tunnel gate), so item 1's list no longer
+ * names them; tunnel.js is back as the quick-tunnel supervisor.
+ */
+export const PHONE_SURFACE = Object.freeze({
+  exports: Object.freeze(['createPhoneRedemption', 'doorRoutes', 'pairingPayload', 'qrSvg', ...SUBJECT.exports.item3]),
+  removedExports: Object.freeze([
+    'createPairingCodes', 'createPairingExchange', 'createTunnelOrigin', 'createPhoneLink', 'openPhoneIdentity', 'createMdnsResponder',
+    'LINK_STATE', 'PAIRING_STATE', 'PAIR_REFUSAL', 'tunnelHostnameOf', 'phoneAwareGate', 'phoneGateFor', 'virtualHostOf',
+  ]),
+  removedFiles: Object.freeze(['codes.js', 'exchange.js', 'tunnel-origin.js', 'link.js', 'identity.js', 'cert.js', 'addresses.js', 'mdns.js']),
+  /** What item 5 removed and item 3 does not bring back (R8): the named tunnel's Public MCP URL and vocabulary. */
+  item5: Object.freeze({
+    removedFiles: Object.freeze(['public-url.js']),
+    removedExports: Object.freeze(['parsePublicMcpUrl', 'tunnelHostnameOf', 'CONNECTION_MODE', 'READY_REASON', 'PHONE_PATHS', 'originService']),
+    /** src/phone/constants.js still exports none of these. */
+    removedConstants: Object.freeze(['READY_REASON', 'CONNECTION_MODE', 'PUBLISHING_MODES', 'TUNNEL_CONFIG', 'ORIGIN_SERVICE', 'HOME_PREFIX']),
+  }),
+  dir: path.join(SRC, 'phone'),
+  /** src/tokens/index.js no longer exports this; the registry has no createPhone (R1.5). */
+  removedTokenExport: 'PHONE_TOKEN',
+  removedRegistryMember: 'createPhone',
+})
+
+/** The redemption endpoint (design §5.3; ARCH §5). */
 export const REDEEM = Object.freeze({
+  /** T4: the error_description of an id another entry holds. */
+  idTaken: 'id-taken',
   /** The success body beyond K1's token fields. */
   extraKeys: Object.freeze(['client_id', 'name', 'mcp_url']),
   clientId: 'client_id',
@@ -225,63 +128,35 @@ export const REDEEM = Object.freeze({
   bearer: 'Bearer',
 })
 
-/** Settings-page phone route (task brief D). */
+/** The settings page's former Pair phone route (task brief D), removed by item 1 (R1.6). */
 export const PAIR_ROUTE = Object.freeze({
   path: '/api/dsh-connector/phone/pair',
   key: 'phonePair',
-  ok: 200,
-  conflict: 409,
-  serverError: 500,
+  /** An unregistered path beside it, the control the removed route must answer like. */
+  unregistered: '/api/dsh-connector/phone/fbtest-unregistered',
 })
 
 /** HTTP's own vocabulary (RFC 9110, RFC 6749 §2.3.1), not product values. */
 export const HTTP = Object.freeze({
   post: 'POST',
   get: 'GET',
-  put: 'PUT',
   contentType: 'content-type',
   cacheControl: 'cache-control',
   allow: 'allow',
   authorization: 'authorization',
   origin: 'origin',
-  date: 'date',
   form: 'application/x-www-form-urlencoded',
   jsonType: 'application/json',
-  noStore: /\bno-store\b/i,
-  json: /^application\/json\b/i,
   basicSeparator: ':',
 })
+
+/** The listener trust facts the redemption world's gate uses (K1b GateListenerFacts.approvalPort). */
+export const TRUST = Object.freeze({ approvalPort: 47615 })
 
 /** Fixture data: not product values. */
 export const FIXTURE = Object.freeze({
   t0: Date.UTC(2026, 11, 9),
-  tmpdir: '/fbtest-tmp',
-  tunnelId: 'fbtest-tunnel-0001',
-  otherTunnelId: 'fbtest-tunnel-0002',
-  /** A credentials path and hostname that must never be logged (design §3.2). */
-  credentialsFile: '/Users/owner/.cloudflared/fbtest-secret-creds.json',
-  otherCredentialsFile: '/Users/owner/.cloudflared/fbtest-other-creds.json',
-  hostname: 'fbtest-secret-host.example.org',
-  otherHostname: 'fbtest-other-host.example.org',
-  program: '/opt/fbtest/bin/cloudflared',
-  service: 'http://127.0.0.1:47999',
-  stderrSecret: 'fbtest-stderr-secret-line',
-  /** A credentials path YAML would misread unquoted. */
-  awkwardCredentialsFile: '/Users/o w/.cloudflared/a: b #c.json',
-  notJson: '{TunnelID: oops',
-  noIdJson: JSON.stringify({ AccountTag: 'fbtest-account' }),
-  emptyIdJson: JSON.stringify({ TunnelID: '' }),
-  errno: Object.freeze({ missing: 'ENOENT', denied: 'EACCES', spawnClose: -2 }),
-  exitCode: 1,
-  failedWrite: 'fbtest: the write failed',
-  listener: Object.freeze({ host: '0.0.0.0', port: 47999, secure: false }),
   dshName: 'Studio DSH',
-  unicodeDshName: 'Studio DSH & ünï/?=#',
-  /** A '~/' credentials setting and the part after it. */
-  homeCredentials: '~/.cloudflared/fbtest.json',
-  homeRest: '.cloudflared/fbtest.json',
-  tildeInside: '/srv/~/fbtest.json',
-  blanks: Object.freeze([['empty', ''], ['spaces', '   '], ['undefined', undefined]]),
   agentId: 'fbm-0123456789abcdef',
   otherAgentId: 'fbm-fedcba9876543210',
   thirdAgentId: 'fbm-third',
@@ -291,16 +166,17 @@ export const FIXTURE = Object.freeze({
   trustedHost: 'fb.example',
   untrustedHost: 'evil.example',
   foreignOrigin: 'https://evil.example',
-  tempPrefix: 'fbtest-phone-',
-  ownerLabel: 'Agent A',
 })
 
-/** The wired connector (connector-world): a DSH started with --trusted-host wire-tunnel.example (worker.mjs). */
+/**
+ * The wired connector (connector-world): a DSH started with --trusted-host wire-tunnel.example (worker.mjs). The four
+ * removed phone keys are still stored in its profile (item 5, R5.1: a stored profile carrying them still loads).
+ */
 export const WIRE = Object.freeze({
   scenario: 'phone',
   publicMcpUrl: 'https://wire-tunnel.example/api/agent/mcp',
   host: 'wire-tunnel.example',
-  /** A credentials file that does not exist: the tunnel fails before any spawn, so no cloudflared runs. */
+  /** A credentials file that does not exist (a removed key's value, fixture). */
   missingCredentials: '/nonexistent/fbtest-phone-creds.json',
   mcpProbe: Object.freeze({ jsonrpc: '2.0', id: 1, method: 'server/discover', params: {} }),
   mcpAccept: 'application/json, text/event-stream',
@@ -308,5 +184,85 @@ export const WIRE = Object.freeze({
   unregisteredPath: '/api/agent/oauth/fbtest-unregistered',
 })
 
-/** Harness timing (ms): not product values. */
-export const WAIT = Object.freeze({ testMs: 60000, eventuallyMs: 5000, pollMs: 20 })
+/** The four removed phone keys, as an old profile stored them (fixture values, "valid" by the old rules). */
+export const LEGACY_PHONE = Object.freeze({
+  publicMcpUrl: WIRE.publicMcpUrl,
+  connection: 'internet',
+  tunnelHostname: 'fbtest-legacy-tunnel.example',
+})
+
+/**
+ * The quick-tunnel supervisor (token-first item 3, the lead's R1, 2026-12-11): what it writes and runs, its timing
+ * and its status vocabulary, written here as the requirement spells them (expected values, not read from src/).
+ */
+export const QUICK_TUNNEL = Object.freeze({
+  tempPrefix: 'dsh-connector-tunnel-',
+  configFile: 'config.yml',
+  configText: 'no-autoupdate: true\n',
+  configMode: 0o600,
+  args: (config, service) => ['tunnel', '--no-autoupdate', '--grace-period', '3s', '--config', config, '--url', service],
+  stdio: Object.freeze(['ignore', 'ignore', 'pipe']),
+  rmOptions: Object.freeze({ recursive: true, force: true }),
+  readyMarker: 'Registered tunnel connection',
+  hostSuffix: '.trycloudflare.com',
+  readyTimeoutMs: 30000,
+  backoff: Object.freeze({ firstMs: 1000, factor: 2, maxMs: 60000, stableMs: 60000 }),
+  stopGraceMs: 5000,
+  signal: Object.freeze({ stop: 'SIGTERM', kill: 'SIGKILL' }),
+  /** Node's spawn error code for a missing program. */
+  missing: 'ENOENT',
+  /** The default program when phone.cloudflared is unset or blank (R5). */
+  defaultProgram: 'cloudflared',
+  /** The service the tunnel points at: the door's loopback URL (R5). */
+  serviceOf: (port) => 'http://127.0.0.1:' + port,
+})
+
+/** status().state values (R1). */
+export const TUNNEL_STATE = Object.freeze({ off: 'off', starting: 'starting', ready: 'ready', restarting: 'restarting', failed: 'failed' })
+/** status().reason values (R1; door-unavailable is createPhone's, R5). */
+export const TUNNEL_REASON = Object.freeze({
+  exited: 'exited', missing: 'cloudflared-missing', spawnFailed: 'spawn-failed', config: 'config-unwritable', noHostname: 'no-hostname', doorUnavailable: 'door-unavailable',
+})
+/** The status of a supervisor that runs nothing. */
+export const TUNNEL_OFF = Object.freeze({ state: TUNNEL_STATE.off, reason: null, hostname: null, since: null, restarts: 0 })
+
+/** The tunnel door (R2). */
+export const DOOR = Object.freeze({
+  listenHost: '127.0.0.1',
+  loopbackPeers: Object.freeze(['127.0.0.1', '::1', '::ffff:127.0.0.1']),
+  callerHeader: 'cf-connecting-ip',
+  maxInFlight: 32,
+  maxInFlightPerAddress: 8,
+  retryAfter: '1',
+  state: Object.freeze({ closed: 'closed', open: 'open', failed: 'failed' }),
+  /** Node's server timers the door sets against slowloris (ARCH §3.1). */
+  timers: Object.freeze({ headersMs: 10000, requestMs: 30000, keepAliveMs: 5000 }),
+})
+
+/** The settings page's phone QR route (R6) and createPhone's answers (R5). */
+export const PHONE_QR = Object.freeze({
+  path: '/api/dsh-connector/phone/qr',
+  notExposable: 'not-exposable',
+  exposed: 'exposed',
+  conflict: 409,
+  keys: Object.freeze(['entryKey', 'value']),
+})
+
+/** The v1 payload the requirement spells (R5; the same rule as qr-cases.mjs). */
+export const payloadOf = ({ mcpUrl, token, dshName }) => QR_V1.prefix + 'v=' + QR_V1.version + '&mcp=' + encodeURIComponent(mcpUrl) + '&t=' + encodeURIComponent(token) + '&n=' + encodeURIComponent(dshName)
+/** Fixture data of the item 3 unit rows: not product values. */
+export const TUNNEL_FIXTURE = Object.freeze({
+  tmpdir: '/fbtest-tmp',
+  program: '/opt/fbtest/bin/cloudflared',
+  otherProgram: '/opt/fbtest/bin/cloudflared-2',
+  service: 'http://127.0.0.1:47101',
+  otherService: 'http://127.0.0.1:47102',
+  hostname: 'fbtest-abc-123.trycloudflare.com',
+  otherHostname: 'fbtest-def-456.trycloudflare.com',
+  exitCode: 1,
+  spawnClose: -2,
+  failedWrite: 'fbtest: scripted file failure',
+  doorPort: 47201,
+  dshName: 'Studio DSH & Co',
+  svg: '<svg xmlns="http://www.w3.org/2000/svg" data-fbtest="qr"/>',
+})

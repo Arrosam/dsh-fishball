@@ -34,10 +34,16 @@ export function registerK1AmendCases(sdk) {
     assert.equal(mod.PATHS?.ticket, TICKET.path)
     assert.ok(mod.PATHS.ticket.startsWith(TICKET.agentPrefix))
   })
-  // Zero-config pairing (docs/design/connector-mcp-qr/zero-config-pairing.md §5): the code exchange path.
-  caseTest(sdk, 'K1-AMEND-ZCP', 'PATHS.pairExchange', `PATHS.pairExchange is ${PAIR_EXCHANGE.path}, under ${TICKET.agentPrefix}`, (mod) => {
-    assert.equal(mod.PATHS?.pairExchange, PAIR_EXCHANGE.path)
-    assert.ok(mod.PATHS.pairExchange.startsWith(TICKET.agentPrefix))
+  // Token-first item 1 (R1.4; docs/design/zero-config-pairing/ARCH.md §8): the zero-config code exchange path is gone.
+  caseTest(sdk, 'K1-AMEND-ZCP', 'PATHS.pairExchange gone', `PATHS.pairExchange is undefined and no PATHS value is ${PAIR_EXCHANGE.path}; PATHS.ticket stays`, (mod) => {
+    assert.equal(Object.hasOwn(mod.PATHS, PAIR_EXCHANGE.key), false)
+    assert.equal(mod.PATHS[PAIR_EXCHANGE.key], undefined)
+    assert.deepEqual(Object.values(mod.PATHS).filter((p) => p === PAIR_EXCHANGE.path), [])
+    assert.equal(mod.PATHS.ticket, TICKET.path)
+  })
+  caseTest(sdk, 'K1-AMEND-ZCP', 'token routes', 'REQUEST_GATE.routes.token has exactly the token path, the ticket path and the two metadata documents', (mod) => {
+    const P = mod.PATHS
+    assert.deepEqual(Object.keys(mod.REQUEST_GATE.routes.token).sort(), [P.token, P.ticket, P.protectedResourcePrefix + P.mcp, P.authorizationServerPrefix + P.issuer].sort())
   })
   caseTest(sdk, ID, 'listen-stream Retry-After (value)', 'REQUEST_GATE.inFlightRetryAfterMs is a positive number', (mod) => {
     assert.equal(typeof mod.REQUEST_GATE?.inFlightRetryAfterMs, 'number')

@@ -17,7 +17,8 @@ copied again, whole and unchanged, on branch `feat/settings-redesign` (`set_page
 `set_access_url` README section it had missed), and again on branch `feat/single-sidebar-url`
 (`set_page_url` removed), and again on branch `design/connector-mcp-qr` (the PHONE-QR amendment:
 `PATHS.ticket`, its gate route and `TokenEntry.phone`), and again on branch
-`feat/connector-dsh-workspace-create` (the DSH-WORKSPACE-CREATE amendment: `workspace_create`). Before that the
+`feat/connector-dsh-workspace-create` (the DSH-WORKSPACE-CREATE amendment: `workspace_create`), and its code files again
+on branch `feat/phone-pairing-token-first` (`PATHS.pairExchange` and its gate route removed). Before that the
 copy was the one of `test/fixtures/dsh-connector-contract/` at 165b734c
 and had fallen behind the source.
 

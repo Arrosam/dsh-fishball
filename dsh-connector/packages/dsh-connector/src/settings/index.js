@@ -5,8 +5,8 @@
  * - `SETTINGS_SCHEMA` (schema.js): the V3 fields of the row's Config.
  * - `createSettings({ctx, config, namespace, limits, volatileEvent, logger})` →
  *   `{read, onChange, writer, restoreTokens, bind, start, follow, drain}`:
- *   - `read()`: the live limits, approval page settings and phone
- *     pairing settings (`phone`: raw values, unchecked; src/phone judges them);
+ *   - `read()`: the live limits, approval page settings and the phone
+ *     tunnel's program (`phone.cloudflared`: the raw value, unchecked);
  *   - `onChange(fn) → dispose`: fires after every applied change, **after `TokenRegistry.apply`
  *     of it has resolved** (the routing contract, routing/index.js: a re-enable, an added or a
  *     removed entry reaches routing and revocation only through this port);
@@ -70,13 +70,7 @@ export function createSettings({ ctx, config, namespace, limits, volatileEvent, 
     maxMessageBytes: limits().maxMessageBytes,
     approvalPort: liveAt(config, SETTING.approvalPort) ?? APPROVAL_LISTENER.defaultPort,
     dshName: liveAt(config, SETTING.dshName),
-    phone: Object.freeze({
-      publicMcpUrl: liveAt(config, SETTING.publicMcpUrl),
-      tunnelCredentialsFile: liveAt(config, SETTING.tunnelCredentialsFile),
-      cloudflared: liveAt(config, SETTING.cloudflared),
-      connection: liveAt(config, SETTING.connection),
-      tunnelHostname: liveAt(config, SETTING.tunnelHostname),
-    }),
+    phone: Object.freeze({ cloudflared: liveAt(config, SETTING.cloudflared) }),
   })
 
   function fire() {

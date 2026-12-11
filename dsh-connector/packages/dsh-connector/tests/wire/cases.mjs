@@ -32,7 +32,7 @@ const S = SURFACE.settings
 // The settings redesign adds hosted, sidebar and agentUrl; the single sidebar URL removed exposedUrl (their rules: ../sidebar).
 // M3 (task brief D) adds each entry's phone marker.
 const STATE_ENTRY_KEYS = Object.freeze([...SURFACE.stateEntryKeys, 'quickAccessPublishedUrl', 'quickAccessSource', 'quickAccessUrl', 'agentUrl', 'hosted', 'sidebar', PHONE_SETTINGS.entryKey].sort())
-/** M3 (task brief D): the state answer also carries the phone block. */
+/** M3 (task brief D) added the state answer's phone block; token-first item 5 (R5.3) removed it; item 3 (R7) brings it back. */
 const STATE_KEYS = Object.freeze([...SURFACE.stateKeys, PHONE_SETTINGS.stateKey].sort())
 let counter = 0
 /** A fresh fixture id (ids are unique per connector, R-ID-13). */
@@ -226,7 +226,7 @@ function staticRows(sdk) {
   // Re-baselined by C-WIRE-2 (q5: no routing object; item 8: approval.dshName optional, unset; item 9: the removed fields).
   // Re-baselined by the NO-DIRECT-TO-USER amendment, part 2, and H1 / H2 (the user, 2026-11-30, final): the whole
   // `requests` section is gone (autoEscalatePermissions, allowHighRisk, autoRejectIncompleteArguments).
-  row(sdk, 'C-WIRE-R2', 'schema', 'Config resolves {} to exactly tokens [], approval {port: APPROVAL_LISTENER.defaultPort, dshName: undefined}, phone {publicMcpUrl, tunnelCredentialsFile, cloudflared: undefined} and the kept limits at their defaults; no routing and no requests section (no autoEscalatePermissions, allowHighRisk or autoRejectIncompleteArguments)', async () => {
+  row(sdk, 'C-WIRE-R2', 'schema', 'Config resolves {} to exactly tokens [], approval {port: APPROVAL_LISTENER.defaultPort, dshName: undefined}, phone {cloudflared: undefined} (token-first item 5) and the kept limits at their defaults; no routing and no requests section (no autoEscalatePermissions, allowHighRisk or autoRejectIncompleteArguments)', async () => {
     const value = await resolveConfig(sdk, {})
     assert.deepEqual(value[S.tokens], [])
     // Unset optional dshName resolves to a present key with value undefined (Schemastery; relayed 2026-11-17).
@@ -234,9 +234,9 @@ function staticRows(sdk) {
     // approvalPendingPerClient (security review 2026-12-08 F1) is beside the shared helper's limits: default 16.
     const limits = { ...S.limits, approvalPendingPerClient: 16 }
     for (const [k, d] of Object.entries(limits)) assert.equal(value[k], d, 'default of ' + k)
-    // Amended by M3 (docs/design/connector-mcp-qr §3.3): the optional phone section, every field undefined.
-    // Amended by zero-config pairing (zero-config-pairing.md §6.3): connection defaults to auto, tunnelHostname is optional.
-    assert.deepEqual(value[PHONE_SETTINGS.section], { ...Object.fromEntries(PHONE_SETTINGS.fields.map((f) => [f, undefined])), ...PHONE_SETTINGS.zeroConfigDefaults })
+    // Amended by M3 (docs/design/connector-mcp-qr §3.3): the optional phone section, every field undefined; token-first
+    // item 5 (R5.1) leaves only cloudflared (no Connection default, no URL or tunnel fields).
+    assert.deepEqual(value[PHONE_SETTINGS.section], Object.fromEntries(PHONE_SETTINGS.fields.map((f) => [f, undefined])))
     // Name shadowing (docs/design/override-name-shadowing ARCH §6.2) removed disabledOverrides with the v1 overrides.
     assert.deepEqual(Object.keys(value).sort(), [S.tokens, S.approval, PHONE_SETTINGS.section, ...Object.keys(limits)].sort())
   })
@@ -661,7 +661,7 @@ function machineRows(sdk) {
     assert.deepEqual(await tokensOf(w), before)
   })
   // AUTH-UC-09 (integration part) / R13: the state route.
-  row(sdk, 'AUTH-UC-09', 'main (R13)', 'GET state: owner-only JSON no-store {ok, entries, approval, overrides, phone} (no designated since C-WIRE-2, q5; phone since M3); entries in settings order with {key, label, enabled, paired, id, name, lastSeenAt, connected, quickAccessOverride, quickAccessPublishedUrl, quickAccessSource, quickAccessUrl, hosted, sidebar {show, url, source, name}, agentUrl}; sidebar.name: unpaired → null, a named or name-generated non-hosted agent → its name', async (t) => {
+  row(sdk, 'AUTH-UC-09', 'main (R13)', 'GET state: owner-only JSON no-store {ok, entries, approval, overrides, phone} (no designated since C-WIRE-2, q5; the phone block back since token-first item 3); entries in settings order with {key, label, enabled, paired, id, name, lastSeenAt, connected, quickAccessOverride, quickAccessPublishedUrl, quickAccessSource, quickAccessUrl, hosted, sidebar {show, url, source, name}, agentUrl}; sidebar.name: unpaired → null, a named or name-generated non-hosted agent → its name', async (t) => {
     const w = await main(sdk)
     const e1 = await createToken(w, FIXTURE.label.a)
     const e2 = await pairedPrincipal(t, w, { label: FIXTURE.label.b, name: fresh(FIXTURE.name.a) })

@@ -196,8 +196,11 @@ function replayed(req, body, caller) {
  *   (C-TOOLS, C-EXT; C-WIRE composes them); pair-only callers get `pair` only (R-OA-04)
  * @param {() => number} ports.now injected clock
  * @param {{warn(...args: unknown[]): void}} ports.logger
+ * @param {(req: object) => string | undefined} [ports.addressOf] the caller's address when the socket's
+ *   peer is not the caller (the tunnel door's mark, docs/design/zero-config-pairing/ARCH.md §3.4);
+ *   undefined falls back to the socket's peer. The failure limiter's key only, never a trust input
  */
-export function createMcpEndpoint({ gate, verifier, failures, pairs, secure, readEvents, dshName = hostname, populate = () => {}, now, logger }) {
+export function createMcpEndpoint({ gate, verifier, failures, pairs, secure, readEvents, dshName = hostname, populate = () => {}, now, logger, addressOf = () => undefined }) {
   const onerror = (error) => logger.warn(LOG.format, LOG.sdkError, diagnosticOf(error))
   // MCP Implementation.name has no tool-name grammar. Keep the base verbatim, even its suffix.
   const serverInfo = () => ({ name: dshName() + SERVER_IDENTITY.suffix, version: SERVER_VERSION })
@@ -226,7 +229,7 @@ export function createMcpEndpoint({ gate, verifier, failures, pairs, secure, rea
   /** Steps 2–3: the caller, or undefined once a refusal has been written. */
   function authenticate(req, res, url, origin) {
     if (url.searchParams.has(BEARER_CHALLENGE.queryParameter)) return void writeRefusal(res, QUERY_TOKEN)
-    const failureKey = { remoteAddress: req.socket?.remoteAddress ?? UNKNOWN_ADDRESS }
+    const failureKey = { remoteAddress: addressOf(req) ?? req.socket?.remoteAddress ?? UNKNOWN_ADDRESS }
     const at = now()
     // Verified first (X-SEC X-03): a valid bearer always passes, so one client's refused bearers on
     // a shared address (loopback, the user's tunnel) never lock out another, the hosted agent

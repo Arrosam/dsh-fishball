@@ -22,8 +22,10 @@
  * of being overwritten. Override URLs use the connector's quick-access route.
  *
  * The reveal (R-TOK-11): Create POSTs `{label}` to the owner-only create route; its one answer carries the value.
- * The value lives only in the new-token panel's state, shown once with Copy and Done; Done drops it and nothing
- * re-opens it. It is never put in a URL, the settings document, the console or storage.
+ * The value lives only in the reveal panel's state (docs/design/phone-pairing-ui), shown once with Copy and, under
+ * it, 用手机连接：隧道 (the tunnel QR, drawn only once the tunnel is ready); 完成, where 新建 token was, drops it and
+ * nothing re-opens it. It is never put in a URL, the settings document, the console or storage; it leaves the
+ * page only to the owner-only phone/qr route that exposes the token the owner just saw.
  */
 /**
  * The package's npm name (the user, 2026-11-17: `dsh-connector` is taken on npm). The Loader
@@ -81,7 +83,7 @@ window.__ModuleLoader__.load({
       notice: 'api/dsh-connector/tokens/notice',
       state: 'api/dsh-connector/settings/state',
       quickAccess: 'api/dsh-connector/settings/quick-access',
-      phonePair: 'api/dsh-connector/phone/pair',
+      phoneQr: 'api/dsh-connector/phone/qr',
       post: Object.freeze({ method: 'POST', cache: 'no-store', credentials: 'same-origin', headers: Object.freeze({ 'content-type': 'application/json' }) }),
       get: Object.freeze({ method: 'GET', cache: 'no-store', credentials: 'same-origin' }),
       /** The answer that could not be read: shown as this code. */
@@ -93,42 +95,47 @@ window.__ModuleLoader__.load({
     const SETTING_PATH = Object.freeze({
       approvalPort: Object.freeze(['approval', 'port']),
       dshName: Object.freeze(['approval', 'dshName']),
-      publicMcpUrl: Object.freeze(['phone', 'publicMcpUrl']),
-      tunnelCredentialsFile: Object.freeze(['phone', 'tunnelCredentialsFile']),
       cloudflared: Object.freeze(['phone', 'cloudflared']),
-      connection: Object.freeze(['phone', 'connection']),
-      tunnelHostname: Object.freeze(['phone', 'tunnelHostname']),
+    })
+    /** The Phone card's one field (docs/design/zero-config-pairing/ARCH.md §7.5), with its copy key. */
+    const PHONE_FIELD = Object.freeze({ field: 'cloudflared', k: 'cn.phone.cloudflared' })
+    /**
+     * The tunnel's states (src/phone TUNNEL_STATE; ARCH §3.7), each with its badge's word key and tone, and the
+     * reason's copy-key prefixes (src/phone TUNNEL_REASON values follow them). A browser chunk cannot import the
+     * Node module: change both together.
+     */
+    const TUNNEL = Object.freeze({
+      off: 'off', starting: 'starting', ready: 'ready',
+      exitedReason: 'exited',
+      word: Object.freeze({ off: 'phone.state.off', starting: 'phone.state.starting', ready: 'phone.state.ready', restarting: 'phone.state.restarting', failed: 'phone.state.failed' }),
+      tone: Object.freeze({ off: 'plain', starting: 'warn', ready: 'ok', restarting: 'bad', failed: 'bad' }),
+      why: 'phone.why.',
+      fix: 'phone.fix.',
     })
     /**
-     * Phone pairing (docs/design/connector-mcp-qr §4.1): the supervised tunnel's healthy state (src/phone
-     * TUNNEL_STATE.connected) and the Phone fields, in their card's order, with their copy keys. A browser chunk
-     * cannot import the Node module: change both together.
+     * The reveal panel's layout (docs/design/phone-pairing-ui settings.css: the dashed token line, the phone zone
+     * under a rule, the QR in a white frame with its quiet zone in both themes, the details beside it and under it
+     * when narrow).
      */
-    const PHONE = Object.freeze({
-      /** Each tunnel state's dot tone (the kit's StateLine tones). */
-      tone: Object.freeze({ off: 'idle', starting: 'idle', connected: 'ok', restarting: 'bad', failed: 'bad' }),
-      /** The QR's drawn size, in CSS pixels: large enough for a phone camera across a desk. */
-      qrSizePx: 240,
-      emptyBody: '{}',
-      /** The connection modes (src/phone CONNECTION_MODE), in the control's order; automatic is the default. */
-      modes: Object.freeze(['auto', 'lan', 'internet']),
-      defaultMode: 'auto',
-      /** A link that is up or failed (src/phone LINK_STATE); the Internet path's other states are shown by their words. */
-      linkOn: 'on',
-      linkFailed: 'failed',
-      linkOff: 'off',
-      linkUnavailable: 'unavailable',
-      /** Each link state's dot tone; an Internet path that is merely absent or connecting is not an error. */
-      linkTone: Object.freeze({ on: 'ok', starting: 'idle', unavailable: 'idle', failed: 'bad', off: 'idle' }),
-      /** The Internet path's "unavailable" line is shown only where it is the sole way (Internet mode). */
-      relayOnlyMode: 'internet',
-      fields: Object.freeze([
-        Object.freeze({ field: 'tunnelHostname', k: 'cn.phone.tunnelHostname' }),
-        Object.freeze({ field: 'publicMcpUrl', k: 'cn.phone.publicUrl' }),
-        Object.freeze({ field: 'tunnelCredentialsFile', k: 'cn.phone.credentials' }),
-        Object.freeze({ field: 'cloudflared', k: 'cn.phone.cloudflared' }),
-      ]),
+    const REVEAL_STYLE = Object.freeze({
+      body: Object.freeze({ display: 'grid', gap: '14px' }),
+      tokenField: Object.freeze({ display: 'grid', gap: '6px' }),
+      tokenLine: Object.freeze({ padding: '8px 10px', borderRadius: 'var(--dsw-radius-sm)', border: '.5px dashed var(--dsw-alias-border-l4)', background: 'var(--dsw-alias-bg-layer-3)' }),
+      tokenValue: Object.freeze({ userSelect: 'all', overflowWrap: 'anywhere' }),
+      phoneZone: Object.freeze({ display: 'grid', gap: '10px', paddingTop: '14px', borderTop: '.5px solid var(--dsw-alias-settings-card-stroke)' }),
+      statusBox: Object.freeze({ padding: '12px 14px', borderRadius: 'var(--dsw-radius-md)', background: 'var(--dsw-alias-bg-layer-3)' }),
+      qrLayout: Object.freeze({ display: 'flex', flexWrap: 'wrap', gap: '24px', alignItems: 'center', padding: '16px', borderRadius: 'var(--dsw-radius-md)', background: 'var(--dsw-alias-bg-layer-3)' }),
+      qrFrame: Object.freeze({ width: '240px', height: '240px', padding: '8px', boxSizing: 'border-box', background: '#ffffff', borderRadius: 'var(--dsw-radius-sm)' }),
+      // Beside the code while there is room (the owner checks the host while the phone points at the code), under it when narrow.
+      qrDetails: Object.freeze({ display: 'grid', gap: '6px', justifyItems: 'start', flex: '1 1 180px', minWidth: 0 }),
+      hostname: Object.freeze({ overflowWrap: 'anywhere' }),
     })
+    /** The chosen connection method's mark before its word (the design's ✓ 隧道). */
+    const CHOSEN_MARK = '✓ '
+    /** One reveal panel per created entry: a new Create mounts a fresh panel (its value, QR and choice start over). */
+    const REVEAL_KEY = 'reveal:'
+    /** A destructive text button's colour (Delete unused, 不是你？删除). */
+    const DANGER_TEXT = Object.freeze({ color: 'var(--dsw-alias-state-error-primary)' })
     /** The `approval.port` bounds (src/settings/constants.js PORT_RANGE). */
     const PORT_RANGE = Object.freeze({ min: 0, max: 65535 })
     /** The approval listener's healthy status (mcp/oauth-web LISTENER_STATUS.ok); any other is shown by its words. */
@@ -160,6 +167,7 @@ window.__ModuleLoader__.load({
       row: 'data-dsh-connector-token-row',
       group: 'data-dsh-connector-token-group',
       newToken: 'data-dsh-connector-new-token',
+      panelToggle: 'data-dsh-connector-panel-toggle',
       notice: 'data-dsh-connector-notice',
       reveal: 'data-dsh-connector-reveal',
       agent: 'data-dsh-connector-sidebar-agent',
@@ -167,9 +175,13 @@ window.__ModuleLoader__.load({
       approval: 'data-dsh-connector-approval',
       limits: 'data-dsh-connector-limits',
       override: 'data-dsh-connector-override',
-      pairPhone: 'data-dsh-connector-pair-phone',
-      phoneQr: 'data-dsh-connector-phone-qr',
       phone: 'data-dsh-connector-phone',
+      revealValue: 'data-dsh-connector-reveal-value',
+      phoneZone: 'data-dsh-connector-phone-zone',
+      phoneQr: 'data-dsh-connector-phone-qr',
+      tunnel: 'data-dsh-connector-tunnel',
+      tunnelReason: 'data-dsh-connector-tunnel-reason',
+      tunnelChoice: 'data-dsh-connector-tunnel-choice',
       renameToken: 'data-dsh-connector-rename-token',
       labelEditor: 'data-dsh-connector-label-editor',
     })
@@ -245,47 +257,41 @@ window.__ModuleLoader__.load({
       notice: 'These tokens are duplicated or were added by hand, so they refuse service until this is fixed: {labels}. Delete them and create new ones.',
       noticeSeparator: '; ',
       labelSeparator: ', ',
-      revealHint: 'Copy it now: this is the only time it is shown. If you lose it, delete the token and create a new one.',
       copied: 'Copied',
       copyFailed: 'Copy failed; select the token and copy it by hand.',
       'approval.approval-port-in-use': 'the port is in use; it is tried again every 30 seconds. Choose another port or free this one.',
       'overrideState.shadowed': 'Shadowed',
       'overrideState.quarantined': 'Quarantined',
-      'phone.reason.no-public-url': 'Set the Public MCP URL under Advanced → Phone first.',
-      'phone.reason.invalid-public-url': 'The Public MCP URL must be https://<host>/api/agent/mcp (Advanced → Phone).',
-      'phone.reason.host-not-trusted': 'DSH does not trust {host}: start DSH with --trusted-host {host}.',
-      'phone.reason.no-credentials': 'Set the tunnel credentials file under Advanced → Phone first.',
-      'phone.trusted': 'DSH trusts {host}',
-      'phone.tunnel.off': 'Tunnel off (it runs while a phone token is switched on)',
-      'phone.tunnel.starting': 'Tunnel starting',
-      'phone.tunnel.connected': 'Tunnel connected',
-      'phone.tunnel.restarting': 'Tunnel restarting ({reason})',
-      'phone.tunnel.failed': 'Tunnel failed: {reason}; retrying',
-      'phone.why.exited': 'cloudflared stopped',
-      'phone.why.cloudflared-missing': 'cloudflared was not found',
+      'phone.tokenField': 'Token',
+      'phone.connect': 'Connect a phone',
+      'phone.tunnel': 'Tunnel',
+      'phone.settings': 'Advanced → Phone',
+      'phone.back': 'Back',
+      'phone.qrAlt': 'QR code to connect a phone',
+      'phone.qrFailed': 'The tunnel could not be offered for this token ({code}).',
+      'phone.hostname': 'Tunnel hostname',
+      'phone.waiting': 'Waiting for the phone to scan',
+      'phone.retrying': 'retrying automatically',
+      'phone.paired': 'Paired',
+      'phone.notYou': 'Not you? Delete',
+      'phone.revoked': 'Revoked',
+      'phone.state.off': 'Tunnel off (it runs while a switched-on token has chosen the tunnel)',
+      'phone.state.starting': 'Starting',
+      'phone.state.ready': 'Tunnel connected',
+      'phone.state.restarting': 'Tunnel disconnected',
+      'phone.state.failed': 'Failed to start',
+      'phone.why.exited': 'cloudflared exited',
+      'phone.why.cloudflared-missing': 'cloudflared is missing',
       'phone.why.spawn-failed': 'cloudflared could not be started',
-      'phone.why.credentials-unreadable': 'the credentials file cannot be read',
       'phone.why.config-unwritable': 'the tunnel config cannot be written',
-      'phone.revoked': 'This phone\'s token was switched off or deleted.',
-      'phone.title': 'Pair phone',
-      'phone.scan': 'Scan this code with the Fishball app to pair it with {name}.',
-      'phone.expires': 'Valid until {time}, once',
-      'phone.expired': 'This code has expired. Press Pair phone again.',
-      'phone.via.lan': 'Same Wi-Fi',
-      'phone.via.relay': 'Internet',
-      'phone.creating': 'Making a pairing code…',
-      'phone.failed': 'No pairing code was made ({code}).',
-      'phone.failed.no-endpoint': 'No way to reach this computer: connect it to a network, or choose another Connection under Advanced → Phone.',
-      'phone.lan.on': 'Same Wi-Fi: port {port} on {addresses}',
-      'phone.lan.failed': 'Same Wi-Fi: the listener could not start',
-      'phone.relay.on': 'Internet: Cloudflare tunnel connected',
-      'phone.relay.starting': 'Internet: Cloudflare tunnel connecting',
-      'phone.relay.failed': 'Internet: Cloudflare tunnel down; retrying',
-      'phone.relay.unavailable': 'Internet: set the tunnel hostname and credentials file first',
-      'phone.waiting': 'Waiting for the phone…',
-      'phone.paired': 'Paired: {name}',
-      'phone.notYou': 'Not you? Remove',
-      'phone.close': 'Close',
+      'phone.why.no-hostname': 'no tunnel address was received',
+      'phone.why.door-unavailable': 'the local entry for the tunnel could not open',
+      'phone.fix.exited': 'check the cloudflared process',
+      'phone.fix.cloudflared-missing': 'install cloudflared, or set its path under Advanced → Phone',
+      'phone.fix.spawn-failed': 'check that cloudflared may be executed',
+      'phone.fix.config-unwritable': 'check that the temporary folder is writable',
+      'phone.fix.no-hostname': 'check this computer\'s internet connection',
+      'phone.fix.door-unavailable': 'check that a loopback port can be opened',
     }
     const zh = {
       lang: 'zh',
@@ -305,47 +311,41 @@ window.__ModuleLoader__.load({
       notice: '这些 token 重复或是手动添加的，在修复之前拒绝服务：{labels}。请删除它们并新建。',
       noticeSeparator: '；',
       labelSeparator: '、',
-      revealHint: '请现在复制：它只显示这一次。如果丢失，请删除该 token 并新建一个。',
       copied: '已复制',
       copyFailed: '复制失败；请选中 token 手动复制。',
       'approval.approval-port-in-use': '端口被占用；每 30 秒重试一次。请换一个端口或释放此端口。',
       'overrideState.shadowed': '被遮蔽',
       'overrideState.quarantined': '已隔离',
-      'phone.reason.no-public-url': '请先在“高级 → 手机”中设置公网 MCP URL。',
-      'phone.reason.invalid-public-url': '公网 MCP URL 必须是 https://<主机>/api/agent/mcp（高级 → 手机）。',
-      'phone.reason.host-not-trusted': 'DSH 不信任 {host}：请用 --trusted-host {host} 启动 DSH。',
-      'phone.reason.no-credentials': '请先在“高级 → 手机”中设置隧道凭据文件。',
-      'phone.trusted': 'DSH 信任 {host}',
-      'phone.tunnel.off': '隧道未运行（有启用的手机 token 时运行）',
-      'phone.tunnel.starting': '隧道启动中',
-      'phone.tunnel.connected': '隧道已连接',
-      'phone.tunnel.restarting': '隧道重启中（{reason}）',
-      'phone.tunnel.failed': '隧道失败：{reason}；正在重试',
-      'phone.why.exited': 'cloudflared 已退出',
-      'phone.why.cloudflared-missing': '找不到 cloudflared',
-      'phone.why.spawn-failed': '无法启动 cloudflared',
-      'phone.why.credentials-unreadable': '无法读取凭据文件',
-      'phone.why.config-unwritable': '无法写入隧道配置',
-      'phone.revoked': '这台手机的 token 已关闭或删除。',
-      'phone.title': '配对手机',
-      'phone.scan': '用 Fishball App 扫描此码，与 {name} 配对。',
-      'phone.expires': '有效至 {time}，仅可使用一次',
-      'phone.expired': '此码已过期，请再次点击“配对手机”。',
-      'phone.via.lan': '同一 Wi-Fi',
-      'phone.via.relay': '互联网',
-      'phone.creating': '正在生成配对码…',
-      'phone.failed': '没有生成配对码（{code}）。',
-      'phone.failed.no-endpoint': '手机无法连到这台电脑：请连接网络，或在“高级 → 手机”中选择其他连接方式。',
-      'phone.lan.on': '同一 Wi-Fi：{addresses} 的端口 {port}',
-      'phone.lan.failed': '同一 Wi-Fi：监听无法启动',
-      'phone.relay.on': '互联网：Cloudflare 隧道已连接',
-      'phone.relay.starting': '互联网：Cloudflare 隧道连接中',
-      'phone.relay.failed': '互联网：Cloudflare 隧道断开；正在重试',
-      'phone.relay.unavailable': '互联网：请先设置隧道主机名和凭据文件',
-      'phone.waiting': '等待手机…',
-      'phone.paired': '已配对：{name}',
+      'phone.tokenField': 'Token',
+      'phone.connect': '用手机连接',
+      'phone.tunnel': '隧道',
+      'phone.settings': '高级 → 手机',
+      'phone.back': '返回',
+      'phone.qrAlt': '手机连接二维码',
+      'phone.qrFailed': '无法为此 token 提供隧道（{code}）。',
+      'phone.hostname': '隧道主机名',
+      'phone.waiting': '等待手机扫码',
+      'phone.retrying': '自动重试中',
+      'phone.paired': '已配对',
       'phone.notYou': '不是你？删除',
-      'phone.close': '关闭',
+      'phone.revoked': '已撤销',
+      'phone.state.off': '隧道未运行（有启用且选择了隧道的 token 时运行）',
+      'phone.state.starting': '正在启动',
+      'phone.state.ready': '隧道已连接',
+      'phone.state.restarting': '隧道已断开',
+      'phone.state.failed': '启动失败',
+      'phone.why.exited': 'cloudflared 已退出',
+      'phone.why.cloudflared-missing': '缺少 cloudflared',
+      'phone.why.spawn-failed': '无法启动 cloudflared',
+      'phone.why.config-unwritable': '无法写入隧道配置',
+      'phone.why.no-hostname': '没有得到隧道地址',
+      'phone.why.door-unavailable': '无法打开隧道的本机入口',
+      'phone.fix.exited': '检查 cloudflared 进程',
+      'phone.fix.cloudflared-missing': '安装 cloudflared，或在「高级 → 手机」中设置它的路径',
+      'phone.fix.spawn-failed': '检查 cloudflared 的执行权限',
+      'phone.fix.config-unwritable': '检查临时目录的写入权限',
+      'phone.fix.no-hostname': '检查本机的互联网连接',
+      'phone.fix.door-unavailable': '检查本机能否打开回环端口',
     }
 
     const routeUrl = (path) => new URL(path, document.baseURI).toString()
@@ -626,21 +626,18 @@ window.__ModuleLoader__.load({
     // ---------------------------------------------------------------- Access tokens
 
     /**
-     * New token: a panel that folds open under the filters: name, Create (the owner-only create route), then the
-     * value once with Copy and Done (R-TOK-11). Done drops the value and closes the panel; the new row rises in
-     * under Never paired (`onCreated` marks its key).
+     * New token: a form that folds open under the filters: name and Create (the owner-only create route, R-TOK-11).
+     * Its one answer opens the reveal panel (`onCreated` gets `{entryKey, label, value}`); the toolbar's button
+     * cancels the form.
      */
-    function NewTokenPanel({ page, open, close, onCreated }) {
+    function NewTokenForm({ page, open, onCreated }) {
       const { kit, t } = page
       const [name, setName] = React.useState('')
-      const [value, setValue] = React.useState(null)
       const [problem, setProblem] = React.useState(null)
       const [busy, setBusy] = React.useState(false)
-      const [copied, setCopied] = React.useState(null)
       const input = React.useRef(null)
       const id = React.useId()
-      React.useEffect(() => { if (open) input.current?.focus() }, [open])
-      const reset = () => { setName(''); setValue(null); setProblem(null); setCopied(null); close() }
+      React.useEffect(() => { if (open) input.current?.focus(); else { setName(''); setProblem(null) } }, [open])
       const create = async (event) => {
         event?.preventDefault()
         if (busy || name.trim() === '') { input.current?.focus(); return }
@@ -648,107 +645,116 @@ window.__ModuleLoader__.load({
         setProblem(null)
         const answer = await call(ROUTE.create, { ...ROUTE.post, body: JSON.stringify({ label: name.trim() }) })
         setBusy(false)
-        if (!answer.ok || typeof answer.value !== 'string') { setProblem(t('createFailed', { code: answer.code ?? ROUTE.unreadable })); return }
-        if (typeof answer.entryKey === 'string') onCreated(answer.entryKey)
-        setValue(answer.value)
+        if (!answer.ok || typeof answer.value !== 'string' || typeof answer.entryKey !== 'string') { setProblem(t('createFailed', { code: answer.code ?? ROUTE.unreadable })); return }
+        onCreated({ entryKey: answer.entryKey, label: answer.label ?? name.trim(), value: answer.value })
         await page.runtime.read()
-      }
-      const copy = async () => {
-        try { await navigator.clipboard.writeText(value); setCopied(true) } catch { setCopied(false) }
       }
       return h(kit.Collapse, { open },
         h('form', { onSubmit: (event) => void create(event), style: { display: 'grid', gap: '10px', padding: '12px 16px', border: '1px dashed var(--dsw-alias-border-l4)', borderRadius: 'var(--dsw-radius-xl)' }, [DATA.newToken]: true },
           h(kit.Line, null,
-            h('div', { className: kit.css.grow }, h(kit.TextInput, { ref: input, id, value: name, placeholder: kit.copy.word('tokenName'), 'aria-label': kit.copy.word('tokenName'), disabled: page.disabled || value !== null || busy,
+            h('div', { className: kit.css.grow }, h(kit.TextInput, { ref: input, id, value: name, placeholder: kit.copy.word('tokenName'), 'aria-label': kit.copy.word('tokenName'), disabled: page.disabled || busy,
               invalid: Boolean(problem), errorId: id + '-error', onChange: (event) => { setName(event.target.value); setProblem(null) } })),
-            value === null ? h(kit.Button, { type: 'submit', size: 'sm', variant: 'primary', disabled: page.disabled || busy || name.trim() === '' }, kit.copy.word('create')) : null,
-            value === null ? h(kit.Button, { type: 'button', size: 'sm', variant: 'ghost', onClick: reset }, kit.copy.word('cancel')) : null),
-          h(kit.FieldError, { id: id + '-error', text: problem }),
-          h(kit.Collapse, { open: value !== null },
-            value === null ? null : h('div', { style: { display: 'grid', gap: '8px' } },
-              h(kit.Line, { style: { padding: '8px 10px', borderRadius: 'var(--dsw-radius-sm)', border: '.5px dashed var(--dsw-alias-border-l4)', background: 'var(--dsw-alias-bg-layer-3)' } },
-                h('span', { className: kit.css.mono + ' ' + kit.css.grow, style: { userSelect: 'all' }, [DATA.reveal]: true }, value),
-                h(kit.KitTag, { tone: 'warn' }, kit.copy.word('tokenOnce')),
-                h(kit.Button, { type: 'button', size: 'sm', variant: 'outline', onClick: () => void copy() }, kit.copy.word('copy')),
-                h(kit.Button, { type: 'button', size: 'sm', variant: 'primary', onClick: reset }, kit.copy.word('done'))),
-              h('p', { className: kit.css.purpose, role: 'status' }, copied === null ? t('revealHint') : t(copied ? 'copied' : 'copyFailed'))))))
+            h(kit.Button, { type: 'submit', size: 'sm', variant: 'primary', disabled: page.disabled || busy || name.trim() === '' }, kit.copy.word('create'))),
+          h(kit.FieldError, { id: id + '-error', text: problem })))
     }
-
-    /** The supervised tunnel's state as one status line (Phone card, pair dialog); nothing before the first state read. */
-    function TunnelStatus({ page }) {
-      const { kit, t } = page
-      const tunnel = page.state?.phone?.tunnel
-      if (!tunnel) return null
-      const reason = tunnel.reason ? t('phone.why.' + tunnel.reason) : ''
-      return h(kit.StateLine, { tone: PHONE.tone[tunnel.state] ?? PHONE.tone.failed }, t('phone.tunnel.' + tunnel.state, { reason }))
-    }
-
-    /** Pair refusals with their own words (src/phone PAIR_REFUSAL); any other code is shown as itself. */
-    const PAIR_FAILURE = Object.freeze({ 'no-endpoint': 'phone.failed.no-endpoint' })
-
-    /** The phone link's LAN and Internet (Cloudflare tunnel) lines (Phone card), or null while the link is closed or before the first state read. */
-    function linkLines(page) {
-      const { kit, t } = page
-      const phone = page.state?.phone
-      const link = phone?.link
-      if (!link?.open) return null
-      const lan = link.lan.state === PHONE.linkOn ? h(kit.StateLine, { tone: PHONE.linkTone.on }, t('phone.lan.on', { port: link.lan.port, addresses: link.lan.addresses.join(SEPARATOR) }))
-        : link.lan.state === PHONE.linkFailed ? h(kit.StateLine, { tone: PHONE.linkTone.failed }, t('phone.lan.failed')) : null
-      const hidden = link.relay === PHONE.linkOff || (link.relay === PHONE.linkUnavailable && phone.connection !== PHONE.relayOnlyMode)
-      const relay = hidden ? null : h(kit.StateLine, { tone: PHONE.linkTone[link.relay] ?? PHONE.linkTone.failed }, t('phone.relay.' + link.relay))
-      return lan || relay ? h(kit.Line, null, lan, relay) : null
-    }
-
-    /** Why the tunnel cannot run (state route `phone.reason`), in the page's words; null when it can. */
-    const phoneReason = (t, phone) => (phone?.reason ? t('phone.reason.' + phone.reason, { host: phone.host ?? '' }) : null)
 
     /**
-     * Pair phone (docs/design/connector-mcp-qr §4.1): `pairing` is the pair route's answer (`{pending: true}`
-     * while it runs). The QR (an SVG the connector drew) lives only in this state; closing drops it and nothing
-     * re-opens it. Once the new entry is paired the dialog says so, with Done and "Not you? Remove", which
-     * deletes the entry at once.
+     * The tunnel's state as one status line (the reveal panel while it waits, and Advanced → Phone): its badge,
+     * and for a failure the reason, what fixes it and that it retries by itself (docs/design/phone-pairing-ui
+     * DESIGN.md 状态判定). A `starting` that still carries a reason is a retry after that failure, so the failure
+     * stays on screen instead of flickering. `off` is said only where asked (`showOff`).
      */
-    function PairPhoneDialog({ page, pairing, close }) {
+    function TunnelStatus({ page, tunnel, showOff = false }) {
       const { kit, t } = page
+      if (!tunnel || (tunnel.state === TUNNEL.off && !showOff)) return null
+      const failing = tunnel.reason !== null && tunnel.reason !== undefined && tunnel.state !== TUNNEL.ready
+      const badge = failing ? (tunnel.reason === TUNNEL.exitedReason ? TUNNEL.word.restarting : TUNNEL.word.failed) : TUNNEL.word[tunnel.state] ?? TUNNEL.word.failed
+      return h(kit.Line, { role: 'status', [DATA.tunnel]: tunnel.state, [DATA.tunnelReason]: tunnel.reason ?? '' },
+        h(kit.KitTag, { tone: failing ? 'bad' : TUNNEL.tone[tunnel.state] ?? 'bad' }, t(badge)),
+        failing ? h('strong', null, t(TUNNEL.why + tunnel.reason)) : null,
+        failing ? h('span', { className: kit.css.muted }, t(TUNNEL.fix + tunnel.reason) + SEPARATOR + t('phone.retrying')) : null)
+    }
+
+    /**
+     * The one reveal (docs/design/phone-pairing-ui DESIGN.md; ARCH.md §2, §7.5): the new token's text with Copy,
+     * and under it "用手机连接：隧道". Choosing 隧道 exposes this token (the phone/qr route); the QR appears under
+     * the text only while the panel still holds the value, the entry is enabled and unpaired, and the tunnel is
+     * ready with the hostname the QR was drawn for; in any other state no scannable code is shown. A paired entry
+     * replaces the reveal with its pair and "不是你？删除"; an entry switched off or deleted elsewhere replaces it
+     * with 已撤销. The toolbar's 完成 drops the value and the QR; it never revokes the entry.
+     */
+    function RevealPanel({ page, reveal }) {
+      const { kit, t } = page
+      const [copied, setCopied] = React.useState(null)
+      const [exposed, setExposed] = React.useState(false)
+      const [qr, setQr] = React.useState(null)
+      const [problem, setProblem] = React.useState(null)
+      const [inline, setInline] = React.useState(false)
+      const asking = React.useRef(false)
       const immediate = useImmediate(page)
-      // The code's entry, once the phone exchanged it (state route `phone.pairings`); kept after the code leaves the list.
-      const record = pairing.ok ? (page.state?.phone?.pairings ?? []).find((each) => each.id === pairing.pairingId) : undefined
-      const [entryKey, setEntryKey] = React.useState(null)
-      React.useEffect(() => { if (record?.entryKey) setEntryKey(record.entryKey) }, [record?.entryKey])
-      const entry = entryKey === null ? undefined : page.entryOf(entryKey)
-      const paired = entry?.paired === true
-      // Switched off or deleted elsewhere while open (once the state lists it at all).
-      const revoked = entryKey !== null && page.known && (entry === undefined || !entry.enabled)
-      // Expiry by the pair answer's own time: right after the answer the state may not list the code yet.
-      // A code that leaves the list unpaired before then (its exchange failed) counts as expired too.
-      const [listed, setListed] = React.useState(false)
-      React.useEffect(() => { if (record !== undefined) setListed(true) }, [record !== undefined])
-      const expired = pairing.ok && entryKey === null && (Date.now() >= pairing.expiresAt || (listed && page.known && record === undefined))
-      const remove = async () => {
-        if (await immediate.run(() => page.writeList((items) => items.filter((item) => item.key !== entryKey)))) close()
+      const entry = page.entryOf(reveal.entryKey)
+      const tunnel = page.state?.phone?.tunnel
+      // Revoked only once the state has listed the entry: right after Create the state may predate it.
+      const seen = React.useRef(false)
+      if (entry !== undefined) seen.current = true
+      const revoked = page.known && seen.current && (entry === undefined || !entry.enabled)
+      const paired = exposed && entry?.paired === true
+      const ready = tunnel?.state === TUNNEL.ready
+      // Every condition must be known to hold now: a failed state read hides the code too.
+      const shown = page.known && exposed && !revoked && !paired && ready && qr !== null && qr.hostname === tunnel.hostname
+      // One request at a time; a waiting answer only marks the choice (the state poll follows the tunnel).
+      const ask = React.useCallback(async () => {
+        if (asking.current) return
+        asking.current = true
+        const answer = await call(ROUTE.phoneQr, { ...ROUTE.post, body: JSON.stringify({ entryKey: reveal.entryKey, value: reveal.value }) })
+        asking.current = false
+        if (!answer.ok) { setProblem(t('phone.qrFailed', { code: answer.code ?? ROUTE.unreadable })); return }
+        setProblem(null)
+        setExposed(true)
+        if (answer.ready === true && typeof answer.svg === 'string') setQr({ svg: answer.svg, hostname: answer.hostname })
+        await page.runtime.read()
+      }, [reveal.entryKey, reveal.value, t, page.runtime.read])
+      // A ready tunnel without a QR for its hostname (first ready, or a new hostname after a restart) is asked again.
+      React.useEffect(() => {
+        if (exposed && !revoked && !paired && ready && qr?.hostname !== tunnel.hostname) void ask()
+      }, [exposed, revoked, paired, ready, tunnel?.hostname, qr?.hostname, ask])
+      const copy = async () => {
+        try { await navigator.clipboard.writeText(reveal.value); setCopied(true) } catch { setCopied(false) }
       }
-      const failure = PAIR_FAILURE[pairing.code]
-      const via = pairing.ok ? [...new Set(pairing.endpoints.map((endpoint) => endpoint.type))].map((type) => t('phone.via.' + type)).join(SEPARATOR) : ''
-      const body = pairing.pending ? h('p', { className: kit.css.purpose, role: 'status' }, t('phone.creating'))
-        : !pairing.ok ? h(kit.FieldError, { text: failure ? t(failure) : t('phone.failed', { code: pairing.code ?? ROUTE.unreadable }) })
-          : revoked ? h(kit.StateLine, { tone: 'bad' }, t('phone.revoked'))
-          : paired ? h(kit.StateLine, { tone: 'ok' }, t('phone.paired', { name: agentName(t, entry) ?? kit.copy.word('phone') }))
-          : expired ? h(kit.StateLine, { tone: 'bad' }, t('phone.expired'))
-            : h('div', { style: { display: 'grid', gap: '10px', justifyItems: 'center' } },
-              h('div', { [DATA.phoneQr]: pairing.pairingId, role: 'img', 'aria-label': t('phone.title'), style: { width: PHONE.qrSizePx + 'px', height: PHONE.qrSizePx + 'px' },
-                dangerouslySetInnerHTML: { __html: pairing.svg } }),
-              h('p', { className: kit.css.purpose }, t('phone.scan', { name: pairing.dshName })),
-              h(kit.Line, null, h(kit.StateLine, { tone: 'idle' }, via), h(kit.StateLine, { tone: 'idle' }, t('phone.expires', { time: new Date(pairing.expiresAt).toLocaleTimeString() }))),
-              h(kit.StateLine, { tone: 'idle' }, t('phone.waiting')))
-      // Not closable while the token is being made: its answer is the only time its QR can be shown.
-      const closeNow = pairing.pending ? () => {} : close
-      return h(Modal, {
-        open: true, onClose: closeNow, closeLabel: t('phone.close'), title: t('phone.title'),
-        footer: pairing.pending ? null : paired && !revoked ? h(React.Fragment, null,
-          h(kit.Button, { type: 'button', variant: 'ghost', disabled: page.disabled, onClick: () => void remove(), style: { color: 'var(--dsw-alias-state-error-primary)' } }, t('phone.notYou')),
-          h(kit.Button, { type: 'button', variant: 'primary', onClick: close }, kit.copy.word('done')))
-          : h(kit.Button, { type: 'button', variant: 'outline', onClick: close }, t('phone.close')),
-      }, body, immediate.error)
+      const remove = () => immediate.run(() => page.writeList((items) => items.filter((item) => item.key !== reveal.entryKey)))
+      const result = revoked ? h(kit.Line, null, h(kit.KitTag, { tone: 'bad' }, t('phone.revoked')), h('span', null, reveal.label))
+        : paired ? h(kit.Line, null, h(kit.KitTag, { tone: 'ok' }, t('phone.paired')), h('span', null, agentName(t, entry) ?? kit.copy.word('phone')),
+          h(kit.Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: page.disabled, onClick: () => void remove(), style: DANGER_TEXT }, t('phone.notYou')))
+          : null
+      // Ready but no QR for this hostname yet: still "starting" to the owner, never an old code.
+      const waiting = ready ? { ...tunnel, state: TUNNEL.starting } : tunnel
+      const status = inline ? h(PhoneCard, { page })
+        : !exposed ? null
+          : shown ? h('div', { style: REVEAL_STYLE.qrLayout },
+            h('div', { [DATA.phoneQr]: qr.hostname, role: 'img', 'aria-label': t('phone.qrAlt'), style: REVEAL_STYLE.qrFrame, dangerouslySetInnerHTML: { __html: qr.svg } }),
+            h('div', { style: REVEAL_STYLE.qrDetails },
+              h(TunnelStatus, { page, tunnel }),
+              h('span', { className: kit.css.muted }, t('phone.hostname')),
+              h('span', { className: kit.css.mono, style: REVEAL_STYLE.hostname }, qr.hostname),
+              h('span', { className: kit.css.muted }, t('phone.waiting'))))
+            : h('div', { style: REVEAL_STYLE.statusBox }, h(TunnelStatus, { page, tunnel: waiting, showOff: true }))
+      return h(kit.Card, { title: reveal.label, purpose: null, [DATA.reveal]: reveal.entryKey, end: result ? null : h(kit.KitTag, { tone: 'warn' }, kit.copy.word('tokenOnce')) },
+        result ?? h('div', { style: REVEAL_STYLE.body },
+          h('div', { style: REVEAL_STYLE.tokenField },
+            h('span', { className: kit.css.muted }, t('phone.tokenField')),
+            h(kit.Line, { style: REVEAL_STYLE.tokenLine },
+              h('span', { className: kit.css.mono + ' ' + kit.css.grow, style: REVEAL_STYLE.tokenValue, [DATA.revealValue]: true }, reveal.value),
+              h(kit.Button, { type: 'button', size: 'sm', variant: 'outline', onClick: () => void copy() }, copied === true ? t('copied') : kit.copy.word('copy'))),
+            copied === false ? h(kit.FieldError, { text: t('copyFailed') }) : null),
+          h('section', { style: REVEAL_STYLE.phoneZone, [DATA.phoneZone]: true },
+            h(kit.Line, null,
+              h('strong', null, t('phone.connect')),
+              h(kit.Button, { type: 'button', size: 'sm', variant: 'outline', 'aria-pressed': exposed, disabled: page.disabled || exposed || inline, onClick: () => void ask(), [DATA.tunnelChoice]: true },
+                (exposed ? CHOSEN_MARK : '') + t('phone.tunnel')),
+              h('span', { className: kit.css.end }, h(kit.Button, { type: 'button', size: 'sm', variant: 'ghost', 'aria-expanded': inline, onClick: () => setInline(!inline) }, t(inline ? 'phone.back' : 'phone.settings')))),
+            h(kit.FieldError, { text: problem }),
+            status),
+          immediate.error))
     }
 
     /**
@@ -846,7 +852,7 @@ window.__ModuleLoader__.load({
           h('button', { type: 'button', 'aria-expanded': open, onClick: toggle, style: { display: 'inline-flex', alignItems: 'center', gap: '6px', padding: 0, border: 0, background: 'none', color: 'inherit', font: 'inherit', cursor: 'pointer' } },
             h(open ? IconChevronDownOutlineRegular : IconChevronUpOutlineRegular, { size: ICON }), kit.copy.label(k) + SEPARATOR + rows.length),
           h(kit.InfoTip, { k }),
-          onDeleteUnused ? h('span', { className: kit.css.end }, h(kit.Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: page.disabled, onClick: onDeleteUnused, style: { color: 'var(--dsw-alias-state-error-primary)' } },
+          onDeleteUnused ? h('span', { className: kit.css.end }, h(kit.Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: page.disabled, onClick: onDeleteUnused, style: DANGER_TEXT },
             kit.copy.label('cn.deleteUnused')), h(kit.InfoTip, { k: 'cn.deleteUnused' })) : null),
         h(kit.Collapse, { open },
           shown.map(({ item, index }) => h(TokenRow, { key: item.key + ':' + index, page, immediate, item, index, fresh: fresh.has(item.key) })),
@@ -858,23 +864,23 @@ window.__ModuleLoader__.load({
       const [query, setQuery] = React.useState('')
       const [filter, setFilter] = React.useState(ALL)
       const [creating, setCreating] = React.useState(false)
+      // The one reveal `{entryKey, label, value}`: the value lives only here, until 完成 (R-TOK-11).
+      const [reveal, setReveal] = React.useState(null)
       const [confirm, setConfirm] = React.useState(false)
       const [fresh, setFresh] = React.useState(() => new Set())
-      const [pairing, setPairing] = React.useState(null)
       const immediate = useImmediate(page)
-      // Created on the press, not in the dialog's effect, so a re-mounted dialog never makes a second token.
-      const pairPhone = async () => {
-        setPairing({ pending: true })
-        const answer = await call(ROUTE.phonePair, { ...ROUTE.post, body: PHONE.emptyBody })
-        setPairing(answer)
-        await page.runtime.read()
-      }
       const needle = query.trim().toLowerCase()
       const rows = page.list.map((item, index) => ({ item, index, entry: page.entryOf(item.key) }))
         .filter(({ item, entry }) => needle === '' || [item.label, entry?.name ?? ''].join(' ').toLowerCase().includes(needle))
       const groups = Object.keys(GROUP).filter((id) => filter === ALL || filter === id)
         .map((id) => [id, rows.filter((row) => groupOf(row.entry) === id)]).filter(([, members]) => members.length > 0)
       const unused = new Set(page.list.filter((item) => groupOf(page.entryOf(item.key)) === GROUP_ID.unused).map((item) => item.key))
+      const open = creating || reveal !== null
+      const toggle = () => { if (open) { setCreating(false); setReveal(null) } else setCreating(true) }
+      const created = (next) => {
+        setReveal(next)
+        if (typeof next.entryKey === 'string') setFresh((current) => new Set([...current, next.entryKey]))
+      }
       const deleteUnused = async () => {
         setConfirm(false)
         await immediate.run(() => page.writeList((items) => items.filter((item) => !unused.has(item.key))))
@@ -884,17 +890,14 @@ window.__ModuleLoader__.load({
           h('div', { className: kit.css.grow }, h(kit.TextInput, { type: 'search', value: query, placeholder: kit.copy.word('search'), 'aria-label': kit.copy.word('search'), onChange: (event) => setQuery(event.target.value) })),
           h(kit.Segmented, { id: 'dsh-connector-token-filter', label: kit.copy.label('cn.card.tokens'), value: filter, onChange: setFilter,
             options: [{ value: ALL, label: kit.copy.word('all') }, ...Object.entries(GROUP).map(([id, group]) => ({ value: id, label: kit.copy.label(group.k) }))] }),
+          // One button where 新建 token is: 取消 while the name form is open, 完成 while a value is shown
+          // (it drops the value and the QR, never the entry; docs/design/phone-pairing-ui DESIGN.md).
           h('span', { className: kit.css.check },
-            h(kit.Button, { type: 'button', size: 'sm', variant: 'primary', disabled: page.disabled, 'aria-expanded': creating, onClick: () => setCreating(true) },
-              h(IconPlusOutlineRegular, { size: ICON }), kit.copy.label('cn.newToken')),
-            h(kit.InfoTip, { k: 'cn.newToken' })),
-          // Always available (zero-config pairing, design §2): nothing has to be set up first.
-          h('span', { className: kit.css.check },
-            h(kit.Button, { type: 'button', size: 'sm', variant: 'outline', disabled: page.disabled || pairing !== null, [DATA.pairPhone]: true, onClick: () => void pairPhone() },
-              kit.copy.label('cn.pairPhone')),
-            h(kit.InfoTip, { k: 'cn.pairPhone' }))),
-        h(NewTokenPanel, { key: 'new', page, open: creating, close: () => setCreating(false), onCreated: (key) => setFresh((current) => new Set([...current, key])) }),
-        pairing ? h(PairPhoneDialog, { key: 'pair', page, pairing, close: () => setPairing(null) }) : null,
+            h(kit.Button, { type: 'button', size: 'sm', variant: 'primary', disabled: page.disabled && !open, 'aria-expanded': open, onClick: toggle, [DATA.panelToggle]: true },
+              reveal !== null ? kit.copy.word('done') : creating ? kit.copy.word('cancel') : h(React.Fragment, null, h(IconPlusOutlineRegular, { size: ICON }), kit.copy.label('cn.newToken'))),
+            open ? null : h(kit.InfoTip, { k: 'cn.newToken' }))),
+        h(NewTokenForm, { key: 'new', page, open: creating && reveal === null, onCreated: created }),
+        reveal === null ? null : h(RevealPanel, { key: REVEAL_KEY + reveal.entryKey, page, reveal }),
         h(Notice, { key: 'notice', page }),
         h(kit.Card, { key: 'tokens', k: 'cn.card.tokens', state: page.listState, saved: immediate.saved, end: h('span', { className: kit.css.muted }, String(page.list.length)), [DATA.root]: true },
           immediate.error,
@@ -1062,35 +1065,23 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Phone pairing (docs/design/connector-mcp-qr §3.3): the Public MCP URL, the tunnel credentials file and the
-     * cloudflared program, staged together and saved trimmed (blank unsets); under them the connector's judgement
-     * (URL invalid, host trusted or not) and the tunnel's state.
+     * Advanced → Phone: the cloudflared program, saved trimmed (blank unsets: cloudflared from PATH), and the
+     * tunnel's status under it (ARCH §7.5). Also drawn inside the reveal panel (「高级 → 手机」), so a missing
+     * cloudflared can be fixed without leaving the token that is being shown.
      */
     function PhoneCard({ page }) {
       const { kit, t } = page
-      const phone = page.known ? page.state.phone : undefined
-      const saved = Object.fromEntries(PHONE.fields.map(({ field }) => [field, valueAt(page.value, SETTING_PATH[field]) ?? '']))
+      const { field, k } = PHONE_FIELD
+      const saved = { [field]: valueAt(page.value, SETTING_PATH[field]) ?? '' }
       const staged = kit.useStaged({
         id: 'cn.card.phone', values: saved,
-        // Saved trimmed: a stray space would make a path unreadable; blank unsets.
-        save: async (draft) => (await page.write(PHONE.fields.filter(({ field }) => draft[field] !== saved[field])
-          .map(({ field }) => op(SETTING_PATH[field], draft[field].trim())))) || { [PHONE.fields[0].field]: t('saveFailed') },
+        // Saved trimmed: a stray space would make the path unrunnable; blank unsets.
+        save: async (draft) => (await page.write([op(SETTING_PATH[field], draft[field].trim())])) || { [field]: t('saveFailed') },
       })
-      // A set URL is judged: invalid, or its host trusted or not (an unset one needs no line).
-      const trust = phone?.publicMcpUrl == null ? null
-        : phone.valid && phone.trusted ? h(kit.StateLine, { tone: 'ok' }, t('phone.trusted', { host: phone.host })) : h(kit.StateLine, { tone: 'bad' }, phoneReason(t, phone))
-      const immediate = useImmediate(page)
-      const mode = valueAt(page.value, SETTING_PATH.connection) ?? PHONE.defaultMode
-      const setMode = (next) => immediate.run(() => page.write([op(SETTING_PATH.connection, next)]))
-      const lines = linkLines(page)
-      return h(kit.Card, { k: 'cn.card.phone', state: page.cardState, dirty: staged.dirty, saved: staged.saved || immediate.saved, footer: staged.footer, [DATA.phone]: phone?.tunnel?.state ?? '' },
-        immediate.error,
-        h(kit.Row, { k: 'cn.phone.connection' }, h(kit.Segmented, { id: 'dsh-connector-phone-connection', label: kit.copy.label('cn.phone.connection'), value: mode, disabled: page.disabled, onChange: (next) => void setMode(next),
-          options: PHONE.modes.map((value) => ({ value, label: kit.copy.label('cn.phone.connection.' + value) })) })),
-        lines ? h(kit.Row, { label: '' }, lines) : null,
-        PHONE.fields.map(({ field, k }) => h(kit.StagedRow, { key: field, k, staged, field, inputProps: { disabled: page.disabled } })),
-        trust ? h(kit.Row, { label: '' }, h(kit.Line, null, trust)) : null,
-        phone ? h(kit.Row, { label: '' }, h(kit.Line, null, h(TunnelStatus, { page }))) : null)
+      const tunnel = page.known ? page.state.phone?.tunnel : undefined
+      return h(kit.Card, { k: 'cn.card.phone', state: page.cardState, dirty: staged.dirty, saved: staged.saved, footer: staged.footer, [DATA.phone]: tunnel?.state ?? '' },
+        h(kit.StagedRow, { k, staged, field, inputProps: { disabled: page.disabled } }),
+        tunnel ? h(kit.Row, { label: '' }, h(TunnelStatus, { page, tunnel, showOff: true })) : null)
     }
 
     /** The safety limits, staged together; each a whole number of 1 or more. */
@@ -1215,4 +1206,4 @@ window.__ModuleLoader__.load({
     return { name: PAGE.id, inject: ['slots', 'locale', 'configForms'], apply, ui: UI_CLIENT }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 6c797bdc0e2a3c6e */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): dc6c19db7f37bc4b */

@@ -1,13 +1,18 @@
 /**
  * The settings page's owner-only Fetch routes (design §5.9 steps 2–4; R-TOK-11). `create` is the
  * only route that ever answers a token value: once, in a JSON body sent `Cache-Control: no-store`,
- * never in a URL, a log or an error. A refusal carries a code only.
+ * never in a URL, a log or an error. `phone/qr` takes back the value the page was just shown and
+ * answers a QR that encodes it, the same way (docs/design/zero-config-pairing/ARCH.md §7.2). A
+ * refusal carries a code only.
  */
 import { API_CODE, HTTP, HTTP_METHOD, RESPONSE_HEADERS } from '../constants.js'
 import { REFUSAL } from '../../mcp-schema/index.js'
 import { parseAccessUrl } from '../ui/quick-access.js'
 import { CREATE_ERROR } from '../tokens/index.js'
 import { LOG, SETTINGS_PAGE } from './constants.js'
+
+/** The phone/qr log's outcome words besides a refusal code. */
+const QR_OUTCOME = Object.freeze({ ready: 'ready', waiting: 'waiting' })
 
 const json = (status, value) => new Response(JSON.stringify(value), { status, headers: RESPONSE_HEADERS.json })
 const refused = (status, code) => json(status, { ok: false, code })
@@ -31,11 +36,11 @@ async function bodyOf(request) {
  * @param {{tokens: {create: (label: string) => Promise<{entryKey: string, label: string, value: string}>, notice: () => object | undefined}, logger: object}} options
  * @param [options.state] - `() => object`: the page's read-only state (C-WIRE); its route is
  *   registered only when it is given
- * @param [options.pairPhone] - `() => Promise<{ok: true, …} | {ok: false, code}>` (src/phone `pair`);
- *   its route is registered only when it is given
+ * @param [options.phoneQr] - `(entryKey, value) => Promise<object>` (src/phone `qr`); its route is
+ *   registered only when it is given
  * @returns {{path: string, methods: string[], fetch: (request: Request) => Promise<Response>}[]}
  */
-export function routes({ tokens, state, setQuickAccess, pairPhone, logger }) {
+export function routes({ tokens, state, setQuickAccess, phoneQr, logger }) {
   async function create(request) {
     const body = await bodyOf(request)
     if (body === undefined) return refused(HTTP.badRequest, API_CODE.badBody)
@@ -59,21 +64,27 @@ export function routes({ tokens, state, setQuickAccess, pairPhone, logger }) {
       return saved ? json(HTTP.ok, { ok: true }) : refused(HTTP.conflict, REFUSAL.forbidden)
     } catch { return refused(HTTP.serverError, REFUSAL.operationFailed) }
   }
-  /**
-   * **Pair phone** (docs/design/connector-mcp-qr/zero-config-pairing.md §4): a one-time code and
-   * its QR, sent `no-store` (the code is in `payload` and `svg`). A refusal → 409 with its code; a
-   * failure → 500 `operation-failed`. Logs that a code was issued, never the code.
-   */
-  async function phonePair() {
+  async function qr(request) {
+    const body = await bodyOf(request)
+    const keys = body === undefined ? [] : Object.keys(body)
+    if (keys.length !== SETTINGS_PAGE.phoneQrFields.length || !SETTINGS_PAGE.phoneQrFields.every((key) => typeof body[key] === 'string')) {
+      return refused(HTTP.badRequest, API_CODE.badBody)
+    }
     let answer
-    try { answer = await pairPhone() } catch { return refused(HTTP.serverError, CREATE_ERROR.operationFailed) }
-    if (!answer.ok) return refused(answer.code === CREATE_ERROR.operationFailed ? HTTP.serverError : HTTP.conflict, answer.code)
-    logger.info(LOG.pairingCode)
+    try { answer = await phoneQr(body.entryKey, body.value) } catch {
+      logger.info(LOG.phoneQr, REFUSAL.operationFailed)
+      return refused(HTTP.serverError, REFUSAL.operationFailed)
+    }
+    if (!answer.ok) {
+      logger.info(LOG.phoneQr, answer.code)
+      return refused(HTTP.conflict, answer.code)
+    }
+    logger.info(LOG.phoneQr, answer.ready ? QR_OUTCOME.ready : QR_OUTCOME.waiting)
     return json(HTTP.ok, answer)
   }
   return [
+    ...(phoneQr === undefined ? [] : [{ path: SETTINGS_PAGE.route.phoneQr, methods: [HTTP_METHOD.post], fetch: qr }]),
     { path: SETTINGS_PAGE.route.create, methods: [HTTP_METHOD.post], fetch: create },
-    ...(pairPhone === undefined ? [] : [{ path: SETTINGS_PAGE.route.phonePair, methods: [HTTP_METHOD.post], fetch: phonePair }]),
     { path: SETTINGS_PAGE.route.notice, methods: [HTTP_METHOD.get], fetch: async () => json(HTTP.ok, { ok: true, notice: tokens.notice() ?? null }) },
     ...(setQuickAccess === undefined ? [] : [{ path: SETTINGS_PAGE.route.quickAccess, methods: [HTTP_METHOD.post], fetch: override }]),
     ...(state === undefined ? [] : [{ path: SETTINGS_PAGE.route.state, methods: [HTTP_METHOD.get], fetch: async () => json(HTTP.ok, { ok: true, ...state() }) }]),

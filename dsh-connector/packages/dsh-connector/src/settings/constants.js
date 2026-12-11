@@ -11,9 +11,8 @@
  * - `approval.port`: the approval listener's port (R-OA-20, Q-OA-7 A);
  * - `approval.dshName`: the raw base of the MCP server name and the approval page's DSH name;
  *   unset or whitespace-only uses `node:os.hostname()` (MULTI-2);
- * - `phone.*`: phone pairing (docs/design/connector-mcp-qr §3.3). The credentials setting is the
- *   *location* of the file `cloudflared tunnel create` wrote: the tunnel secret stays in that file
- *   and never enters the settings document (owner decision Q1, 2026-12-09).
+ * - `phone.cloudflared`: the cloudflared program the phone tunnel runs (docs/design/zero-config-pairing/ARCH.md
+ *   §3.5); empty uses `cloudflared` from PATH.
  * The `requests` section is gone (the user, 2026-11-30, final): `requests.autoEscalatePermissions`
  * went with `escalate` (NO-DIRECT-TO-USER amendment, part 2, mcp-schema README),
  * `requests.allowHighRisk` with the connector's owner switch (HIGH-RISK-APPROVAL amendment; the
@@ -22,6 +21,9 @@
  * A stored value of any of them is ignored: the row's Schema.object keeps unknown keys, unread.
  * `disabledOverrides` (the v1 tool overrides' owner switches) went with v1: name shadowing has no
  * switches (docs/design/override-name-shadowing ARCH §6.2); a stored value is inert the same way.
+ * `phone.publicMcpUrl`, `phone.tunnelCredentialsFile`, `phone.tunnelHostname` (the owner's named tunnel)
+ * and `phone.connection` (LAN or Internet) went with token-first pairing (owner decisions D1, D2,
+ * 2026-12-11: a quick tunnel only, nothing to configure); a stored value is inert the same way.
  * C-WIRE-2 withdrew `routing.agentToken`, the designated agent (the user's answer q5, 2026-11-17:
  * "Remove agentToken entirely").
  */
@@ -29,16 +31,7 @@ export const SETTING = Object.freeze({
   tokens: Object.freeze(['tokens']),
   approvalPort: Object.freeze(['approval', 'port']),
   dshName: Object.freeze(['approval', 'dshName']),
-  // Phone pairing (docs/design/connector-mcp-qr §3.3): the Public MCP URL the QR carries, the
-  // cloudflared credentials file the supervised tunnel runs with, and the cloudflared program.
-  publicMcpUrl: Object.freeze(['phone', 'publicMcpUrl']),
-  tunnelCredentialsFile: Object.freeze(['phone', 'tunnelCredentialsFile']),
   cloudflared: Object.freeze(['phone', 'cloudflared']),
-  // Zero-config pairing (docs/design/connector-mcp-qr/zero-config-pairing.md §6.3): the connection
-  // mode (default automatic, so nothing needs choosing) and the hostname of the owner's Cloudflare
-  // named tunnel, the Internet path (§6; it runs with the credentials file and program above).
-  connection: Object.freeze(['phone', 'connection']),
-  tunnelHostname: Object.freeze(['phone', 'tunnelHostname']),
 })
 
 /** DSH's settings-service path edits (dsh-settings SettingsPathOp). */
@@ -66,11 +59,7 @@ export const SETTING_TEXT = Object.freeze({
   tokenDisplayName: 'The name this sidebar shows for the agent. It does not rename the agent or its token.',
   approvalPort: 'The port of the approval page that browser agents sign in on. It binds the same host as DSH.',
   dshName: 'The DSH name shown on the approval page and advertised over MCP with -DSH appended. Empty: the OS device name.',
-  publicMcpUrl: 'The public https URL of this DSH\'s MCP endpoint (https://<host>/api/agent/mcp) that a paired phone uses. Its host is the name the connector\'s Cloudflare tunnel publishes; add it to DSH\'s --trusted-host.',
-  tunnelCredentialsFile: 'The credentials file cloudflared tunnel create wrote (~/.cloudflared/<tunnel id>.json). The connector runs that tunnel while a phone is paired or a pairing code is valid.',
   cloudflared: 'The cloudflared program. Empty: cloudflared from PATH.',
-  connection: 'How a paired phone reaches this DSH: auto (same Wi-Fi first, then the internet through the Cloudflare tunnel), lan (same Wi-Fi only) or internet (the tunnel only).',
-  tunnelHostname: 'The hostname your Cloudflare named tunnel publishes for phones on other networks (e.g. phone.example.com; cloudflared tunnel route dns). The connector runs that tunnel with the credentials file below. Empty: same Wi-Fi only.',
 })
 
 /** Programming errors (thrown, never shown to a user). */
